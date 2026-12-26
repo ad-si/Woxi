@@ -357,10 +357,10 @@ mod integrate_infinite_constant {
   use super::*;
 
   #[test]
-  fn neg_infinity_over_0_to_infinity_is_neg_infinity() {
+  fn neg_infinity_over_0_to_infinity_diverges() {
     assert_eq!(
       interpret("Integrate[-Infinity, {x, 0, Infinity}]").unwrap(),
-      "-Infinity"
+      "Integrate[-Infinity, {x, 0, Infinity}]"
     );
   }
 
@@ -1342,7 +1342,7 @@ mod integrate_exp_of_quadratic {
   fn completes_the_square() {
     assert_eq!(
       interpret("Integrate[Exp[-y^2 + y], y]").unwrap(),
-      "-1/2*(E^(1/4)*Sqrt[Pi]*Erf[1/2 - y])"
+      "(E^(1/4)*Sqrt[Pi]*Erf[(-1 + 2*y)/2])/2"
     );
     assert_eq!(
       interpret("Integrate[Exp[-y^2 + 2 y + 1], y]").unwrap(),
@@ -1362,7 +1362,7 @@ mod integrate_exp_of_quadratic {
   fn definite_shifted_gaussian() {
     assert_eq!(
       interpret("Integrate[Exp[-(x - y)^2], {y, -1/2, 1/2}]").unwrap(),
-      "(Sqrt[Pi]*Erf[1/2 - x])/2 + (Sqrt[Pi]*Erf[1/2 + x])/2"
+      "(Sqrt[Pi]*(Erf[1/2 - x] + Erf[1/2 + x]))/2"
     );
   }
 }
@@ -2771,7 +2771,7 @@ mod differentiate_piecewise {
     clear_state();
     let result =
       interpret_with_stdout("D[Piecewise[{{s t^2, t < 0.2}}, 3], s]").unwrap();
-    assert_eq!(result.result, "Piecewise[{{t^2, t < 0.2}}, 0]");
+    assert_eq!(result.result, "Piecewise[{{0, t >= 0.2}}, t^2]");
     assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     clear_state();
     let result = interpret_with_stdout(
@@ -2786,6 +2786,22 @@ mod differentiate_piecewise {
       interpret_with_stdout("PiecewiseExpand[Piecewise[{{2 x, y < 0.5}}, 3]]")
         .unwrap();
     assert_eq!(result.result, "Piecewise[{{3, y >= 0.5}}, 2*x]");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+  }
+
+  /// Pieces between machine bounds written as reversed chains split the
+  /// line without messages, as their exact counterparts do.
+  #[test]
+  fn reversed_chain_with_machine_bounds() {
+    clear_state();
+    let result = interpret_with_stdout(
+      "D[Piecewise[{{q, x < 0}, {0, 0.5 > x > 0}, {2 q, x > 0.5}}], q]",
+    )
+    .unwrap();
+    assert_eq!(
+      result.result,
+      "Piecewise[{{1, x < 0}, {0, 0.5 > x > 0}, {2, x > 0.5}}, 0]"
+    );
     assert!(result.warnings.is_empty(), "{:?}", result.warnings);
   }
 
@@ -7102,9 +7118,11 @@ mod nintegrate {
   }
 
   // Helper to extract (re, im) from a "k.kkk", "k.kkk*I" or
-  // "k.kkk + k.kkk*I" NIntegrate result string.
+  // "k.kkk + k.kkk*I" NIntegrate result string (parts may carry a
+  // "*^e" exponent).
   fn parse_complex(s: &str) -> (f64, f64) {
-    let s = s.trim();
+    let s = s.trim().replace("*^", "e");
+    let s = s.as_str();
     if let Some(stripped) = s.strip_suffix("*I") {
       if let Some(idx) = stripped.rfind(" + ") {
         return (
@@ -7163,6 +7181,30 @@ mod nintegrate {
   #[test]
   fn nintegrate_contour_starts_real() {
     assert_approx_complex("NIntegrate[z, {z, 2, 2 I}]", -4.0, 0.0, 1e-8);
+  }
+
+  // The quadrature samples only interior points of each segment, so an
+  // integrand that is 0/0 at a waypoint but finite next to it still
+  // integrates: (1/w - w)/(2 w (1/w^2 + w^2 + 1)) = (1 - w^2)/(2 (w^4 + w^2 + 1)),
+  // whose antiderivative is Log[(w^2 + w + 1)/(w^2 - w + 1)]/4.
+  #[test]
+  fn nintegrate_contour_removable_singularity_at_waypoint() {
+    let result = woxi::interpret_with_stdout(
+      "NIntegrate[(1/w - w)/(2 w (1/w^2 + w^2 + 1)), {w, 0, 1/2 + I/2}]",
+    )
+    .unwrap();
+    assert!(
+      result.warnings.is_empty(),
+      "unexpected messages: {:?}",
+      result.warnings
+    );
+    // Log[(z^2 + z + 1)/(z^2 - z + 1)]/4 at z = (1 + I)/2.
+    let (re, im) = parse_complex(&result.result);
+    assert!(
+      (re - 0.3206186696826921).abs() < 1e-9
+        && (im - 0.14700065088689188).abs() < 1e-9,
+      "got {re} + {im}*I"
+    );
   }
 
   // The argument principle: (1/(2 Pi I)) times the contour integral of
@@ -20600,16 +20642,16 @@ mod fourier_sin_transform {
     // Integer w > 1 → symbolic Pi/Sqrt[2*Pi].
     assert_eq!(
       interpret("FourierSinTransform[Cos[t]/t, t, 2]").unwrap(),
-      "Pi/Sqrt[2*Pi]"
+      "Sqrt[Pi/2]"
     );
   }
 
   #[test]
   fn cos_over_t_integer_w_equals_one() {
-    // w = 1 boundary: Pi/(2*Sqrt[2*Pi]).
+    // w = 1 boundary: Sqrt[Pi/2]/2.
     assert_eq!(
       interpret("FourierSinTransform[Cos[t]/t, t, 1]").unwrap(),
-      "Pi/(2*Sqrt[2*Pi])"
+      "Sqrt[Pi/2]/2"
     );
   }
 }
@@ -23105,9 +23147,26 @@ mod z_transform {
       interpret("ZTransform[Sin[n^2], n, z]").unwrap(),
       "ZTransform[Sin[n^2], n, z]"
     );
+  }
+
+  #[test]
+  fn sums_are_combined_into_one_fraction() {
+    for (code, expected) in [
+      ("2^n + 3^n", "(z*(-5 + 2*z))/((-3 + z)*(-2 + z))"),
+      ("2^n + n", "(z*(-1 - z + z^2))/((-2 + z)*(-1 + z)^2)"),
+      ("2^n + 1", "(z*(-3 + 2*z))/((-2 + z)*(-1 + z))"),
+      ("3 n + 2", "(z*(1 + 2*z))/(-1 + z)^2"),
+    ] {
+      let call = format!("ZTransform[{code}, n, z]");
+      assert_eq!(interpret(&call).unwrap(), expected, "{code}");
+    }
+    // wolframscript writes `(z + z^3)/(-1 + z)^3`.
     assert_eq!(
-      interpret("ZTransform[n^2 + n + 1, n, z]").unwrap(),
-      "ZTransform[1 + n + n^2, n, z]"
+      interpret(
+        "Together[ZTransform[n^2 + n + 1, n, z] - (z + z^3)/(-1 + z)^3]"
+      )
+      .unwrap(),
+      "0"
     );
   }
 }
@@ -23330,7 +23389,7 @@ mod convolve {
     );
     assert_eq!(
       interpret("Convolve[UnitBox[x], E^(-x^2), x, y]").unwrap(),
-      "(Sqrt[Pi]*Erf[1/2 - y])/2 + (Sqrt[Pi]*Erf[1/2 + y])/2"
+      "(Sqrt[Pi]*(Erf[1/2 - y] + Erf[1/2 + y]))/2"
     );
     // Either argument may be the box.
     assert_eq!(
@@ -23355,10 +23414,10 @@ mod convolve {
   }
 
   #[test]
-  fn unit_box_with_non_smooth_function_stays_unevaluated() {
+  fn unit_box_with_non_smooth_function() {
     assert_eq!(
       interpret("Convolve[UnitBox[x], UnitStep[x], x, y]").unwrap(),
-      "Convolve[UnitBox[x], UnitStep[x], x, y]"
+      "Piecewise[{{1, 2*y > 1}, {1/2 + y, Inequality[-1/2, Less, y, LessEqual, 1/2]}}, 0]"
     );
     assert_eq!(
       interpret("Convolve[f[x], g[x], x, y, Assumptions -> y > 0]").unwrap(),
@@ -24173,6 +24232,8 @@ mod infinite_log_series {
       "Sum[n^(3/2), {n, 1, Infinity}]",
       "Sum[1/n, {n, 5, Infinity}]",
       "Sum[1/n + 1/(n + 1), {n, 1, Infinity}]",
+      "Sum[2^n, {n, 1, Infinity}]",
+      "Sum[(-1)^n, {n, 1, Infinity}]",
     ] {
       clear_state();
       interpret(call).unwrap();
@@ -24184,11 +24245,9 @@ mod infinite_log_series {
         "expected Sum::div for {call}, got {msgs:?}"
       );
     }
-    // Silent classes: exponential/oscillating/Log-mixed terms, plus the
-    // telescoping sum whose combined form is convergent
+    // Silent: a logarithm over the index, and the telescoping sum whose
+    // combined form is convergent
     for call in [
-      "Sum[2^n, {n, 1, Infinity}]",
-      "Sum[(-1)^n, {n, 1, Infinity}]",
       "Sum[Log[n]/n, {n, 1, Infinity}]",
       "Sum[1/n - 1/(n + 1), {n, 1, Infinity}]",
     ] {
@@ -28537,7 +28596,7 @@ mod asymptotic_special_series {
       interpret("ToString[Series[Gamma[x], {x, Infinity, 0}], InputForm]")
         .unwrap(),
       "E^SeriesData[x, Infinity, {-1 + Log[x]}, -1, 1, 1]*SeriesData[x, Infinity, \
-       {Sqrt[2*Pi]}, 1, 3, 2]"
+       {Sqrt[2*Pi]}, 1, 2, 2]"
     );
     assert_eq!(
       interpret("Simplify[Normal[Series[Erfc[x], {x, Infinity, 0}]]]").unwrap(),
@@ -28579,7 +28638,8 @@ mod asymptotic_special_series {
     assert_eq!(
       interpret("ToString[Series[x Erfc[x], {x, Infinity, 3}], InputForm]")
         .unwrap(),
-      "SeriesData[x, Infinity, {1/Sqrt[Pi], 0, -1/2*1/Sqrt[Pi]}, 0, 4, 1]/E^x^2"
+      "E^SeriesData[x, Infinity, {-1}, -2, 5, 1]*SeriesData[x, Infinity, \
+       {1/Sqrt[Pi], 0, -1/2*1/Sqrt[Pi]}, 0, 4, 1]"
     );
   }
 
@@ -29556,6 +29616,27 @@ mod nd_eigensystem {
       .unwrap(),
       "{0.812, 2.632, 4.777}"
     );
+  }
+
+  // A step potential whose steps sit at machine numbers, between pieces
+  // written as reversed chains (`0.5 > x > 0`), is solved as its exact
+  // counterpart is, with no messages. It used to report Reduce::nsmet while
+  // splitting the coefficients of the operator.
+  #[test]
+  fn step_potential_with_machine_bounds() {
+    let eigenvalues = |half: &str| {
+      clear_state();
+      let result = interpret_with_stdout(&format!(
+        "pot[x_] := Piecewise[{{{{1, x < 0}}, {{0, {half} > x > 0}}, \
+         {{2, x > {half}}}}}]; \
+         Round[NDEigenvalues[-Laplacian[u[x], {{x}}] + pot[x] u[x], u[x], \
+         {{x, -3, 5}}, 2], 10.^-4]"
+      ))
+      .unwrap();
+      assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+      result.result
+    };
+    assert_eq!(eigenvalues("0.5"), eigenvalues("1/2"));
   }
 }
 
@@ -31784,7 +31865,7 @@ mod integrate_substitution_fallbacks {
   fn variable_outside_exponential_is_not_substituted() {
     assert_eq!(
       interpret("Integrate[x E^x/(1 + E^x), x]").unwrap(),
-      "Integrate[(E^x*x)/(1 + E^x), x]"
+      "x*Log[1 + E^x] + PolyLog[2, -E^x]"
     );
   }
 
@@ -33404,21 +33485,130 @@ mod nintegrate_box_cubature {
     );
   }
 
+  // The condition is compiled once for all slices of a region, whose
+  // crossings then depend on where the slice is taken: in a coefficient, a
+  // negation, a sliding limit, or a comparison that has to be scanned.
+  #[test]
+  fn region_slices_follow_the_outer_variable_at_sliding_limits() {
+    for (integral, value) in [
+      (
+        "Boole[u v < 1/3], {u, 0, 1}, {v, 0, 1}",
+        (1.0 + 3f64.ln()) / 3.0,
+      ),
+      (
+        "Boole[!(u^2 + v^2 > 1)], {u, -1, 1}, {v, -2, u}",
+        std::f64::consts::FRAC_PI_2,
+      ),
+      ("Boole[v^3 + u < 1], {u, 0, 1}, {v, 0, 1}", 0.75),
+      ("Boole[1/u > v], {u, 0, 2}, {v, 0, 2}", 1.0 + 4f64.ln()),
+    ] {
+      assert_rel(&format!("NIntegrate[{integral}]"), value, 1e-7);
+    }
+  }
+
+  // The inner slices of an area are cut by a condition that is compiled
+  // once in both variables; the outer one may enter it through any
+  // function, next to a quadratic comparison and to one that is not.
+  #[test]
+  fn region_slices_follow_the_outer_variable_through_any_function() {
+    assert_rel(
+      "NIntegrate[Boole[y < Sin[x]], {x, 0, Pi}, {y, 0, 1}]",
+      2.0,
+      1e-9,
+    );
+    assert_rel(
+      "NIntegrate[Boole[x y^2 < 1/2 && y > Cos[x]/2], {x, 0, 2}, {y, -1, 1}]",
+      1.045_351_286_587_1,
+      1e-9,
+    );
+  }
+
+  // However a quadratic side is written, its roots bound the region; a
+  // cubic one still goes through the scan.
+  #[test]
+  fn region_crossings_of_differently_written_comparisons() {
+    for (condition, expected) in [
+      ("(x - 1)^2 <= 1/4", 1.0),
+      ("x (2 - x)/2 >= 3/8", 1.0),
+      ("-(x - 1) (x - 1) + 1/4 > 0 || x > 5/2", 1.5),
+      ("!(2 x + 1 < 3)", 2.0),
+      ("1/4 < x^2 < 4", 1.5),
+      ("x^3 < 8", 2.0),
+    ] {
+      assert_rel(
+        &format!("NIntegrate[Boole[{condition}], {{x, 0, 3}}]"),
+        expected,
+        1e-9,
+      );
+    }
+  }
+
+  // The inner slices of an iterated integral depend on the outer variable
+  // through the coefficients, a divisor or a transcendental function.
+  #[test]
+  fn region_slices_follow_the_outer_variable() {
+    for (condition, expected) in [
+      ("x y < 1/2", f64::midpoint(1.0, std::f64::consts::LN_2)),
+      ("y/(1 + x) < 1/2 && y^2 > x^2", 0.25),
+      ("y < Sin[Pi x]", std::f64::consts::FRAC_2_PI),
+    ] {
+      assert_rel(
+        &format!("NIntegrate[Boole[{condition}], {{x, 0, 1}}, {{y, 0, 1}}]"),
+        expected,
+        1e-6,
+      );
+    }
+  }
+
   // A region bounded by quadratic comparisons has its crossings solved
-  // for, not scanned: the ball's volume took 7 s of 400-point scans.
+  // for, not scanned: the ball's volume took 7 s of 400-point scans. The
+  // same region written with `Abs` is no polynomial and still scanned, so
+  // it tells the two apart however fast the machine is (about 10 to 1).
   #[test]
   fn quadric_region_crossings_are_solved() {
-    let start = std::time::Instant::now();
     assert_rel(
       "NIntegrate[Boole[x^2 + 2 y^2 + 3 z^2 < 1 && x > 0.2], \
        {x, -1, 1}, {y, -1, 1}, {z, -1, 1}]",
       0.601_943_386_955_968_2,
       1e-8,
     );
+    let fastest = |region: &str| {
+      let code =
+        format!("NIntegrate[Boole[{region}], {{x, -1, 1}}, {{y, -1, 1}}]");
+      (0..3)
+        .map(|_| {
+          let start = std::time::Instant::now();
+          assert_rel(&code, 0.829_775_118_697_608_4, 1e-8);
+          start.elapsed()
+        })
+        .min()
+        .unwrap()
+    };
+    let solved = fastest("x^2 + 2 y^2 < 1 && x > 0.2");
+    let scanned = fastest("Abs[x^2 + 2 y^2] < 1 && x > 0.2");
     assert!(
-      start.elapsed() < std::time::Duration::from_secs(4),
-      "took {:?}",
-      start.elapsed()
+      solved * 2 < scanned,
+      "solved in {solved:?}, scanned in {scanned:?}"
+    );
+  }
+
+  // Only comparisons that are visibly polynomials of degree at most 2 in
+  // the inner variable have their crossings solved; a function of it
+  // (`Exp[y] > 1`) or a product of degree 3 is left to the scan and still
+  // gives the exact region.
+  #[test]
+  fn non_quadric_region_crossings_are_scanned() {
+    // Half the ellipse x^2 + y^2/2 < 1: Pi/Sqrt[2].
+    assert_rel(
+      "NIntegrate[Boole[x^2 + y^2/2 < 1 && Exp[y] > 1], {x, -2, 2}, {y, -2, 2}]",
+      std::f64::consts::PI / std::f64::consts::SQRT_2,
+      1e-6,
+    );
+    // A cubic in the inner variable y: the area under x^(1/3) is 3/4.
+    assert_rel(
+      "NIntegrate[Boole[y y y < x], {x, 0, 1}, {y, 0, 1}]",
+      0.75,
+      1e-6,
     );
   }
 
@@ -33698,6 +33888,332 @@ mod integrate_rational_scaled_denominator {
     ] {
       assert_eq!(interpret(input).unwrap(), expected, "{input}");
     }
+  }
+}
+
+mod integrate_with_kinks {
+  use super::*;
+
+  fn check(cases: &[(&str, &str)]) {
+    for (code, expected) in cases {
+      let input_form = format!("ToString[{code}, InputForm]");
+      assert_eq!(interpret(&input_form).unwrap(), *expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn antiderivatives_are_continuous() {
+    check(&[
+      ("Integrate[Max[0,x],x]", "Piecewise[{{0, x <= 0}}, x^2/2]"),
+      (
+        "Integrate[Min[1,x],x]",
+        "Piecewise[{{x^2/2, x <= 1}}, -1/2 + x]",
+      ),
+      (
+        "Integrate[Max[x,x^2],x]",
+        "Piecewise[{{x^3/3, x <= 0}, {x^2/2, Inequality[0, Less, x, LessEqual, 1]}}, 1/6 + x^3/3]",
+      ),
+      (
+        "Integrate[Max[0,x] Cos[x],x]",
+        "Piecewise[{{0, x <= 0}}, -1 + Cos[x] + x*Sin[x]]",
+      ),
+      (
+        "Integrate[Max[1,x] Exp[x],x]",
+        "Piecewise[{{E^x, x <= 1}}, E + E^x*(-1 + x)]",
+      ),
+      (
+        "Integrate[Max[0,x,2],x]",
+        "Piecewise[{{2*x, x <= 2}}, 2 + x^2/2]",
+      ),
+      ("Integrate[Ramp[x],x]", "Piecewise[{{0, x <= 0}}, x^2/2]"),
+      (
+        "Integrate[Clip[x],x]",
+        "Piecewise[{{-x, x <= -1}, {1/2 + x^2/2, Inequality[-1, Less, x, LessEqual, 1]}}, x]",
+      ),
+      (
+        "Integrate[UnitTriangle[x],x]",
+        "Piecewise[{{0, x <= -1}, {1/2 + x + x^2/2, Inequality[-1, Less, x, LessEqual, 0]}, {1/2 + x - x^2/2, Inequality[0, Less, x, LessEqual, 1]}}, 1]",
+      ),
+      (
+        "Integrate[UnitBox[x],x]",
+        "Piecewise[{{0, x <= -1/2}, {1/2 + x, Inequality[-1/2, Less, x, LessEqual, 1/2]}}, 1]",
+      ),
+      (
+        "Integrate[Floor[x] Cos[x],x]",
+        "Integrate[Cos[x]*Floor[x], x]",
+      ),
+    ]);
+  }
+
+  // Integration by parts gave these a jump at the kink, and so a wrong value.
+  #[test]
+  fn definite_integrals_are_split() {
+    check(&[
+      ("Integrate[Max[0,x] Cos[x],{x,-Pi,Pi}]", "-2"),
+      ("Integrate[Max[0,x] Cos[2x],{x,-Pi,Pi}]", "0"),
+      ("Integrate[Max[0,x] Exp[x],{x,-1,2}]", "1 + E^2"),
+      ("Integrate[Min[1,x] Cos[x],{x,0,2}]", "-1 + Cos[1] + Sin[2]"),
+      (
+        "Integrate[Max[x,1-x] Sin[x],{x,0,1}]",
+        "1 - Cos[1] - 2*Sin[1/2] + Sin[1]",
+      ),
+      ("Integrate[Ramp[x] Cos[x],{x,-Pi,Pi}]", "-2"),
+      ("Integrate[Clip[x],{x,-2,3}]", "1"),
+      ("Integrate[Clip[x,{0,1}] x,{x,-1,3}]", "13/3"),
+      (
+        "Integrate[UnitTriangle[x] Cos[x],{x,-2,2}]",
+        "-2*(-1 + Cos[1])",
+      ),
+      ("Integrate[UnitBox[x] x^2,{x,-Infinity,Infinity}]", "1/12"),
+    ]);
+  }
+
+  // These came back as machine numbers.
+  #[test]
+  fn steps_give_exact_values() {
+    check(&[
+      (
+        "Integrate[Floor[x] Cos[x],{x,0,3}]",
+        "-Sin[1] - Sin[2] + 2*Sin[3]",
+      ),
+      ("Integrate[Floor[x] Exp[x],{x,0,3}]", "-E - E^2 + 2*E^3"),
+      (
+        "Integrate[Ceiling[x] Log[x],{x,1,3}]",
+        "-5 - 2*Log[2] + 9*Log[3]",
+      ),
+    ]);
+  }
+}
+
+mod fourier_series {
+  use super::*;
+
+  fn check(cases: &[(&str, &str)]) {
+    for (code, expected) in cases {
+      let input_form = format!("ToString[{code}, InputForm]");
+      assert_eq!(interpret(&input_form).unwrap(), *expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn exponential() {
+    check(&[
+      (
+        "FourierSeries[x, x, 2]",
+        "I/E^(I*x) - I*E^(I*x) - (I/2)/E^((2*I)*x) + (I/2)*E^((2*I)*x)",
+      ),
+      (
+        "FourierSeries[x^2, x, 2]",
+        "-2/E^(I*x) - 2*E^(I*x) + 1/(2*E^((2*I)*x)) + E^((2*I)*x)/2 + Pi^2/3",
+      ),
+      (
+        "FourierSeries[Abs[x], x, 2]",
+        "-2/(E^(I*x)*Pi) - (2*E^(I*x))/Pi + Pi/2",
+      ),
+      (
+        "FourierSeries[UnitStep[x], x, 2]",
+        "1/2 + I/(E^(I*x)*Pi) - (I*E^(I*x))/Pi",
+      ),
+      ("FourierSeries[1, x, 2]", "1"),
+      ("FourierSeries[Cos[x], x, 2]", "1/(2*E^(I*x)) + E^(I*x)/2"),
+      (
+        "FourierSeries[a x+b, x, 2]",
+        "b + (I*a)/E^(I*x) - I*a*E^(I*x) - ((I/2)*a)/E^((2*I)*x) + (I/2)*a*E^((2*I)*x)",
+      ),
+      ("FourierSeries[x^2,x,0]", "Pi^2/3"),
+      (
+        "FourierSeries[x,x,1,FourierParameters->{1,Pi}]",
+        "I/(E^(I*Pi*x)*Pi) - (I*E^(I*Pi*x))/Pi",
+      ),
+      (
+        "FourierSeries[Piecewise[{{1,0<x<1}}],x,1]",
+        "1/(2*Pi) + (I - I*Cos[1] + Sin[1])/(2*E^(I*x)*Pi) + (E^(I*x)*(-I + I*Cos[1] + Sin[1]))/(2*Pi)",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn trigonometric() {
+    check(&[
+      (
+        "FourierTrigSeries[x, x, 3]",
+        "2*Sin[x] - Sin[2*x] + (2*Sin[3*x])/3",
+      ),
+      (
+        "FourierTrigSeries[x^2, x, 3]",
+        "Pi^2/3 + 4*(-Cos[x] + Cos[2*x]/4 - Cos[3*x]/9)",
+      ),
+      (
+        "FourierTrigSeries[a x^2+b x+c,x,2]",
+        "c + (a*Pi^2)/3 + 4*a*(-Cos[x] + Cos[2*x]/4) - 2*b*(-Sin[x] + Sin[2*x]/2)",
+      ),
+      (
+        "FourierTrigSeries[Sign[x], x, 3]",
+        "(4*Sin[x])/Pi + (4*Sin[3*x])/(3*Pi)",
+      ),
+      (
+        "FourierTrigSeries[Sin[x]^3,x,3]",
+        "(3*Sin[x])/4 - Sin[3*x]/4",
+      ),
+      (
+        "FourierTrigSeries[x,x,1,FourierParameters->{1,2Pi}]",
+        "Sin[2*Pi*x]/Pi",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn half_range() {
+    check(&[
+      (
+        "FourierSinSeries[1, x, 3]",
+        "(4*Sin[x])/Pi + (4*Sin[3*x])/(3*Pi)",
+      ),
+      (
+        "FourierSinSeries[x, x, 3]",
+        "-2*(-Sin[x] + Sin[2*x]/2 - Sin[3*x]/3)",
+      ),
+      ("FourierSinSeries[a x,x,2]", "-2*a*(-Sin[x] + Sin[2*x]/2)"),
+      ("FourierSinSeries[Cos[x], x, 3]", "(8*Sin[2*x])/(3*Pi)"),
+      (
+        "FourierCosSeries[x, x, 3]",
+        "Pi/2 - (4*Cos[x])/Pi - (4*Cos[3*x])/(9*Pi)",
+      ),
+      (
+        "FourierCosSeries[3x^2,x,2]",
+        "3*(Pi^2/3 + 4*(-Cos[x] + Cos[2*x]/4))",
+      ),
+      (
+        "FourierCosSeries[a x^2+b,x,2]",
+        "(2*b + (2*a*Pi^2)/3)/2 - 4*a*Cos[x] + a*Cos[2*x]",
+      ),
+      (
+        "FourierCosSeries[Sin[x], x, 3]",
+        "2/Pi - (4*Cos[2*x])/(3*Pi)",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn invalid_orders_stay() {
+    check(&[
+      ("FourierSeries[x, x, -1]", "FourierSeries[x, x, -1]"),
+      ("FourierSinSeries[x, x, 0]", "FourierSinSeries[x, x, 0]"),
+      ("FourierSeries[x, x, n]", "FourierSeries[x, x, n]"),
+    ]);
+  }
+}
+
+mod integrate_angle_sum {
+  use super::*;
+
+  fn check(cases: &[(&str, &str)]) {
+    for (code, expected) in cases {
+      assert_eq!(interpret(code).unwrap(), *expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn shifted_circular_functions_are_expanded() {
+    check(&[
+      (
+        "Integrate[Sin[a x + b], x]",
+        "-((Cos[b]*Cos[a*x])/a) + (Sin[b]*Sin[a*x])/a",
+      ),
+      (
+        "Integrate[Cos[a x + b], x]",
+        "(Cos[a*x]*Sin[b])/a + (Cos[b]*Sin[a*x])/a",
+      ),
+      (
+        "Integrate[Sin[a x - b], x]",
+        "-((Cos[b]*Cos[a*x])/a) - (Sin[b]*Sin[a*x])/a",
+      ),
+      (
+        "Integrate[Sin[a x/2 + b], x]",
+        "(-2*Cos[b]*Cos[(a*x)/2])/a + (2*Sin[b]*Sin[(a*x)/2])/a",
+      ),
+      (
+        "Integrate[Sin[Pi x + 1], x]",
+        "-((Cos[1]*Cos[Pi*x])/Pi) + (Sin[1]*Sin[Pi*x])/Pi",
+      ),
+      (
+        "Integrate[Sin[x + 1], x]",
+        "-(Cos[1]*Cos[x]) + Sin[1]*Sin[x]",
+      ),
+      ("Integrate[Cos[x + y], x]", "Cos[y]*Sin[x] + Cos[x]*Sin[y]"),
+      (
+        "Integrate[Sin[2 x + y], x]",
+        "-1/2*(Cos[2*x]*Cos[y]) + (Sin[2*x]*Sin[y])/2",
+      ),
+      (
+        "Integrate[Sin[1 - 2 x], x]",
+        "(Cos[1]*Cos[2*x])/2 + (Sin[1]*Sin[2*x])/2",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn other_shifts_keep_their_argument() {
+    check(&[
+      ("Integrate[Sin[2 x + 1], x]", "-1/2*Cos[1 + 2*x]"),
+      ("Integrate[Sin[2 x + 3 y], x]", "-1/2*Cos[2*x + 3*y]"),
+      ("Integrate[Sin[x - y], x]", "-Cos[x - y]"),
+      (
+        "Integrate[Sin[Sqrt[a] x + b], x]",
+        "-(Cos[b + Sqrt[a]*x]/Sqrt[a])",
+      ),
+      // Neither do the steps of a multiple integral.
+      ("Integrate[Sin[x + y], x, y]", "-Sin[x + y]"),
+    ]);
+  }
+
+  #[test]
+  fn hyperbolic_functions_use_exponentials_for_numbers() {
+    check(&[
+      (
+        "Integrate[Sinh[a x + b], x]",
+        "(Cosh[b]*Cosh[a*x])/a + (Sinh[b]*Sinh[a*x])/a",
+      ),
+      (
+        "Integrate[Sinh[a x + 1], x]",
+        "((1 + E^2)*Cosh[a*x] + (-1 + E^2)*Sinh[a*x])/(2*a*E)",
+      ),
+      (
+        "Integrate[c Cosh[x + 2], x]",
+        "(c*((-1 + E^4)*Cosh[x] + (1 + E^4)*Sinh[x]))/(2*E^2)",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn coefficients_and_sums() {
+    check(&[
+      (
+        "Integrate[3 Sin[x + y], x]",
+        "3*(-(Cos[x]*Cos[y]) + Sin[x]*Sin[y])",
+      ),
+      (
+        "Integrate[Cos[x + y]/(p + q), x]",
+        "(Cos[y]*Sin[x] + Cos[x]*Sin[y])/(p + q)",
+      ),
+      ("Integrate[-Sin[x + y], x]", "Cos[x]*Cos[y] - Sin[x]*Sin[y]"),
+      (
+        "Integrate[2 Sin[x + y] + Cos[2 x], x]",
+        "-2*Cos[x]*Cos[y] + Sin[2*x]/2 + 2*Sin[x]*Sin[y]",
+      ),
+      (
+        "Integrate[x + a Cos[a x + b], x]",
+        "x^2/2 + Cos[a*x]*Sin[b] + Cos[b]*Sin[a*x]",
+      ),
+      (
+        "Integrate[Sin[a x + b] + g[x], x]",
+        "Integrate[g[x] + Sin[b + a*x], x]",
+      ),
+      (
+        "DSolve[y'[x] == Cos[x + 1], y[x], x]",
+        "{{y[x] -> C[1] + Cos[x]*Sin[1] + Cos[1]*Sin[x]}}",
+      ),
+    ]);
   }
 }
 
@@ -36864,6 +37380,509 @@ mod nsum_oscillating {
       assert!(result.warnings.iter().any(|w| w.contains(
         "NSum::bdmtd: Foo is not a valid specification of a numerical summation approximation algorithm."
       )));
+    }
+  }
+}
+
+// Expectations are the InputForm of wolframscript.
+mod exponential_integrals {
+  use super::*;
+
+  fn check(cases: &[(&str, &str)]) {
+    for (code, expected) in cases {
+      let input_form = format!("ToString[{code}, InputForm]");
+      assert_eq!(interpret(&input_form).unwrap(), *expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn over_a_shifted_pole() {
+    check(&[
+      (
+        "Integrate[Sin[x+1]/x,x]",
+        "CosIntegral[x]*Sin[1] + Cos[1]*SinIntegral[x]",
+      ),
+      (
+        "Integrate[Cos[a x+b]/x,x]",
+        "Cos[b]*CosIntegral[a*x] - Sin[b]*SinIntegral[a*x]",
+      ),
+      (
+        "Integrate[Sin[x]/(x+1),x]",
+        "-(CosIntegral[1 + x]*Sin[1]) + Cos[1]*SinIntegral[1 + x]",
+      ),
+      (
+        "Integrate[Cos[x]/(x+1),x]",
+        "Cos[1]*CosIntegral[1 + x] + Sin[1]*SinIntegral[1 + x]",
+      ),
+      (
+        "Integrate[Sin[x]/(x-a),x]",
+        "CosIntegral[-a + x]*Sin[a] - Cos[a]*SinIntegral[a - x]",
+      ),
+      (
+        "Integrate[Sin[a x]/(x+b),x]",
+        "-(CosIntegral[a*b + a*x]*Sin[a*b]) + Cos[a*b]*SinIntegral[a*b + a*x]",
+      ),
+      (
+        "Integrate[Sin[x]/(2x+1),x]",
+        "(-(CosIntegral[1/2 + x]*Sin[1/2]) + Cos[1/2]*SinIntegral[1/2 + x])/2",
+      ),
+      (
+        "Integrate[Sin[a x+b]/(c x+d),x]",
+        "(CosIntegral[(a*d)/c + a*x]*Sin[b - (a*d)/c] + Cos[b - (a*d)/c]*SinIntegral[(a*d)/c + a*x])/c",
+      ),
+      (
+        "Integrate[Cosh[a x+b]/x,x]",
+        "Cosh[b]*CoshIntegral[a*x] + Sinh[b]*SinhIntegral[a*x]",
+      ),
+      ("Integrate[Exp[x+1]/x,x]", "E*ExpIntegralEi[x]"),
+      ("Integrate[Exp[2x+3]/x,x]", "E^3*ExpIntegralEi[2*x]"),
+      ("Integrate[Exp[x]/(x+1),x]", "ExpIntegralEi[1 + x]/E"),
+      (
+        "Integrate[Exp[a x]/(x+b),x]",
+        "ExpIntegralEi[a*b + a*x]/E^(a*b)",
+      ),
+      (
+        "Integrate[Exp[a x+b]/(c x+d),x]",
+        "(E^(b - (a*d)/c)*ExpIntegralEi[(a*d)/c + a*x])/c",
+      ),
+      ("Integrate[Exp[-x]/(x+1),x]", "E*ExpIntegralEi[-1 - x]"),
+      ("Integrate[Exp[-x]/(x-2),x]", "ExpIntegralEi[2 - x]/E^2"),
+      ("Integrate[2^x/x,x]", "ExpIntegralEi[x*Log[2]]"),
+      (
+        "Integrate[2^x/(x+1),x]",
+        "ExpIntegralEi[Log[2] + x*Log[2]]/2",
+      ),
+      (
+        "Integrate[Exp[x]/(2x+1),x]",
+        "ExpIntegralEi[1/2 + x]/(2*Sqrt[E])",
+      ),
+      (
+        "Integrate[3 Sin[x+1]/x,x]",
+        "3*(CosIntegral[x]*Sin[1] + Cos[1]*SinIntegral[x])",
+      ),
+      (
+        "Integrate[Sin[x+1]/(3x),x]",
+        "(CosIntegral[x]*Sin[1] + Cos[1]*SinIntegral[x])/3",
+      ),
+      (
+        "Integrate[Sin[x+1]/x+x,x]",
+        "x^2/2 + CosIntegral[x]*Sin[1] + Cos[1]*SinIntegral[x]",
+      ),
+      (
+        "Integrate[x Exp[x]/(x+1),x]",
+        "E^x - ExpIntegralEi[1 + x]/E",
+      ),
+      (
+        "Integrate[x Sin[x]/(x+1),x]",
+        "-Cos[x] + CosIntegral[1 + x]*Sin[1] - Cos[1]*SinIntegral[1 + x]",
+      ),
+      ("Integrate[Sin[x]Cos[x]/x,x]", "SinIntegral[2*x]/2"),
+      (
+        "Integrate[Sin[x]/(1-x),x]",
+        "-(CosIntegral[1 - x]*Sin[1]) + Cos[1]*SinIntegral[1 - x]",
+      ),
+      (
+        "Integrate[Cos[x]/(1-x),x]",
+        "-(Cos[1]*CosIntegral[1 - x]) - Sin[1]*SinIntegral[1 - x]",
+      ),
+      ("Integrate[Exp[x]/(1-x),x]", "-(E*ExpIntegralEi[-1 + x])"),
+    ]);
+  }
+
+  #[test]
+  fn over_poles_of_higher_order_and_several_poles() {
+    check(&[
+      ("Integrate[Exp[x]/x^2,x]", "-(E^x/x) + ExpIntegralEi[x]"),
+      (
+        "Integrate[Exp[a x]/x^2,x]",
+        "-(E^(a*x)/x) + a*ExpIntegralEi[a*x]",
+      ),
+      (
+        "Integrate[Exp[a x+b]/x^2,x]",
+        "-(E^(b + a*x)/x) + a*E^b*ExpIntegralEi[a*x]",
+      ),
+      (
+        "Integrate[Exp[x]/(x+1)^2,x]",
+        "-(E^x/(1 + x)) + ExpIntegralEi[1 + x]/E",
+      ),
+      ("Integrate[Sin[x]/x^2,x]", "CosIntegral[x] - Sin[x]/x"),
+      ("Integrate[Cos[x]/x^2,x]", "-(Cos[x]/x) - SinIntegral[x]"),
+      (
+        "Integrate[Cos[x]/x^3,x]",
+        "-1/2*Cos[x]/x^2 - CosIntegral[x]/2 + Sin[x]/(2*x)",
+      ),
+      (
+        "Integrate[Sin[a x]/x^2,x]",
+        "a*CosIntegral[a*x] - Sin[a*x]/x",
+      ),
+      (
+        "Integrate[Sin[x]/(x+1)^2,x]",
+        "Cos[1]*CosIntegral[1 + x] - Sin[x]/(1 + x) + Sin[1]*SinIntegral[1 + x]",
+      ),
+      (
+        "Integrate[Sin[x]/(x(x+1)),x]",
+        "CosIntegral[1 + x]*Sin[1] + SinIntegral[x] - Cos[1]*SinIntegral[1 + x]",
+      ),
+      (
+        "Integrate[Exp[x]/(x^2-1),x]",
+        "(E*ExpIntegralEi[-1 + x])/2 - ExpIntegralEi[1 + x]/(2*E)",
+      ),
+      (
+        "Integrate[Exp[x]/(x(x+1)),x]",
+        "ExpIntegralEi[x] - ExpIntegralEi[1 + x]/E",
+      ),
+      (
+        "Integrate[x^2 Exp[x]/(x+1),x]",
+        "E^x*(-2 + x) + ExpIntegralEi[1 + x]/E",
+      ),
+      (
+        "Integrate[Sin[x]^2/x,x]",
+        "-1/2*CosIntegral[2*x] + Log[x]/2",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn between_limits() {
+    check(&[
+      (
+        "Integrate[Sin[x]/(x+1),{x,0,Infinity}]",
+        "(Pi*Cos[1])/2 + CosIntegral[1]*Sin[1] - Cos[1]*SinIntegral[1]",
+      ),
+      (
+        "Integrate[Cos[x]/(x+1),{x,0,Infinity}]",
+        "-(Cos[1]*CosIntegral[1]) + (Pi*Sin[1])/2 - Sin[1]*SinIntegral[1]",
+      ),
+      (
+        "Integrate[Sin[x]/x^2,{x,1,2}]",
+        "-CosIntegral[1] + CosIntegral[2] + Sin[1] - Sin[2]/2",
+      ),
+      ("Integrate[Sin[x]^2/x^2,{x,0,Infinity}]", "Pi/2"),
+      ("Integrate[Sin[x]^3/x^3,{x,0,Infinity}]", "(3*Pi)/8"),
+      ("Integrate[Sin[x]Cos[x]/x,{x,0,Infinity}]", "Pi/4"),
+      ("Integrate[Exp[-x] /x,{x,1,Infinity}]", "-ExpIntegralEi[-1]"),
+      (
+        "Integrate[(1-Exp[-x])/x,{x,0,1}]",
+        "EulerGamma - ExpIntegralEi[-1]",
+      ),
+      ("Integrate[Sin[x]^3/x,{x,0,Infinity}]", "Pi/4"),
+      ("Integrate[Cos[x]Sin[x]/x,{x,0,1}]", "SinIntegral[2]/2"),
+    ]);
+  }
+
+  #[test]
+  fn limits() {
+    check(&[
+      ("Limit[Log[x]-CosIntegral[2x],x->0]", "-EulerGamma - Log[2]"),
+      ("Limit[Log[x]-ExpIntegralEi[x],x->0]", "Indeterminate"),
+      (
+        "Limit[Log[x]-ExpIntegralEi[x],x->0,Direction->\"FromAbove\"]",
+        "-EulerGamma",
+      ),
+      (
+        "Limit[Log[x]-ExpIntegralEi[-x],x->0,Direction->\"FromAbove\"]",
+        "-EulerGamma",
+      ),
+      ("Limit[CosIntegral[x]-CosIntegral[2x],x->0]", "-Log[2]"),
+      ("Limit[CoshIntegral[x]-Log[x],x->0]", "EulerGamma"),
+      ("Limit[x ExpIntegralEi[x],x->0]", "0"),
+      ("Limit[x CosIntegral[x],x->0]", "0"),
+      ("Limit[CosIntegral[x],x->0]", "-Infinity"),
+      ("Limit[ExpIntegralEi[x],x->0]", "-Infinity"),
+      ("Limit[CosIntegral[x]/Log[x],x->0]", "1"),
+      ("Limit[(CosIntegral[x]-Log[x]-EulerGamma)/x^2,x->0]", "-1/4"),
+      ("Limit[CosIntegral[x-1]-Log[x-1],x->1]", "EulerGamma"),
+      (
+        "Limit[CosIntegral[x-1]-Log[x-1],x->1,Direction->\"FromAbove\"]",
+        "EulerGamma",
+      ),
+      (
+        "Limit[ExpIntegralEi[x-1]-ExpIntegralEi[2x-2],x->1,Direction->\"FromBelow\"]",
+        "-Log[2]",
+      ),
+      ("Limit[1+1/Log[x],x->0,Direction->\"FromAbove\"]", "1"),
+      (
+        "Limit[1+1/Log[x]+x^2/Log[x],x->0,Direction->\"FromAbove\"]",
+        "1",
+      ),
+      ("Limit[2+1/Log[x-1],x->1,Direction->\"FromAbove\"]", "2"),
+      ("Limit[Cos[x]+1/Log[x],x->0,Direction->\"FromAbove\"]", "1"),
+      ("Limit[Floor[x],x->2,Direction->\"FromBelow\"]", "1"),
+      ("Limit[Ceiling[x]+x,x->2,Direction->\"FromAbove\"]", "5"),
+      ("Limit[Sign[x]+Sqrt[x],x->0,Direction->\"FromAbove\"]", "1"),
+      (
+        "Limit[FractionalPart[x],x->3,Direction->\"FromBelow\"]",
+        "1",
+      ),
+      (
+        "Limit[ArcTan[1/x],x->0,Direction->\"FromBelow\"]",
+        "-1/2*Pi",
+      ),
+      ("Limit[Exp[1/x],x->0,Direction->\"FromBelow\"]", "0"),
+      ("Limit[1/(1+Exp[1/x]),x->0,Direction->\"FromAbove\"]", "0"),
+    ]);
+  }
+
+  #[test]
+  fn z_transforms() {
+    check(&[
+      ("ZTransform[a^n b,n,z]", "-((b*z)/(a - z))"),
+      ("ZTransform[n+1,n,z]", "z^2/(-1 + z)^2"),
+      ("ZTransform[3 2^n,n,z]", "(3*z)/(-2 + z)"),
+      ("ZTransform[2^(n+1),n,z]", "(2*z)/(-2 + z)"),
+      ("ZTransform[2^(-n),n,z]", "(2*z)/(-1 + 2*z)"),
+      ("ZTransform[n 2^n,n,z]", "(2*z)/(-2 + z)^2"),
+      ("ZTransform[(n+1) a^n,n,z]", "z^2/(a - z)^2"),
+      (
+        "ZTransform[a^n Sin[n],n,z]",
+        "(a*z*Sin[1])/(a^2 + z^2 - 2*a*z*Cos[1])",
+      ),
+      (
+        "ZTransform[a^n Cos[b n],n,z]",
+        "(z*(z - a*Cos[b]))/(a^2 + z^2 - 2*a*z*Cos[b])",
+      ),
+      ("ZTransform[a^n/n!,n,z]", "E^(a/z)"),
+      ("ZTransform[Exp[2n],n,z]", "-(z/(E^2 - z))"),
+      ("ZTransform[Exp[a n],n,z]", "z/(-E^a + z)"),
+      ("ZTransform[Exp[I n],n,z]", "-(z/(E^I - z))"),
+      ("ZTransform[(a b)^n,n,z]", "-(z/(a*b - z))"),
+      ("ZTransform[(a/b)^n,n,z]", "(b*z)/(-a + b*z)"),
+      ("ZTransform[(a+b)^n,n,z]", "-(z/(a + b - z))"),
+      ("ZTransform[a^(2n),n,z]", "z/(-a^2 + z)"),
+      ("ZTransform[(-1)^n,n,z]", "z/(1 + z)"),
+      ("ZTransform[(-2)^n,n,z]", "z/(2 + z)"),
+      ("ZTransform[c n^2,n,z]", "(c*z*(1 + z))/(-1 + z)^3"),
+      ("ZTransform[c,n,z]", "(c*z)/(-1 + z)"),
+      (
+        "ZTransform[n a^n + b,n,z]",
+        "(a*z)/(a - z)^2 + (b*z)/(-1 + z)",
+      ),
+      ("ZTransform[DiscreteDelta[n],n,z]", "1"),
+      ("ZTransform[UnitStep[n],n,z]", "z/(-1 + z)"),
+      ("ZTransform[(2/3)^n,n,z]", "(3*z)/(-2 + 3*z)"),
+      ("ZTransform[Pi^n,n,z]", "-(z/(Pi - z))"),
+      ("ZTransform[5 a^n,n,z]", "(-5*z)/(a - z)"),
+      ("ZTransform[-a^n,n,z]", "z/(a - z)"),
+      ("ZTransform[c 2^n,n,z]", "(c*z)/(-2 + z)"),
+      ("ZTransform[c n,n,z]", "(c*z)/(-1 + z)^2"),
+    ]);
+  }
+
+  #[test]
+  fn series() {
+    check(&[
+      (
+        "Series[SinIntegral[x],{x,0,4}]",
+        "SeriesData[x, 0, {1, 0, -1/18}, 1, 5, 1]",
+      ),
+      (
+        "Series[SinIntegral[2x],{x,0,4}]",
+        "SeriesData[x, 0, {2, 0, -4/9}, 1, 5, 1]",
+      ),
+      (
+        "Series[SinhIntegral[x],{x,0,4}]",
+        "SeriesData[x, 0, {1, 0, 1/18}, 1, 5, 1]",
+      ),
+      (
+        "Series[CosIntegral[x],{x,0,4}]",
+        "SeriesData[x, 0, {EulerGamma + Log[x], 0, -1/4, 0, 1/96}, 0, 5, 1]",
+      ),
+      (
+        "Series[CoshIntegral[x],{x,0,4}]",
+        "SeriesData[x, 0, {EulerGamma + Log[x], 0, 1/4, 0, 1/96}, 0, 5, 1]",
+      ),
+      (
+        "Series[ExpIntegralE[1,x],{x,0,4}]",
+        "SeriesData[x, 0, {-EulerGamma - Log[x], 1, -1/4, 1/18, -1/96}, 0, 5, 1]",
+      ),
+      (
+        "Series[ExpIntegralE[2,x],{x,0,4}]",
+        "SeriesData[x, 0, {1, -1 + EulerGamma + Log[x], -1/2, 1/12, -1/72}, 0, 5, 1]",
+      ),
+      (
+        "Series[DawsonF[x],{x,0,4}]",
+        "SeriesData[x, 0, {1, 0, -2/3}, 1, 5, 1]",
+      ),
+      (
+        "Series[PolyGamma[0,1+x],{x,0,4}]",
+        "SeriesData[x, 0, {-EulerGamma, Pi^2/6, PolyGamma[2, 1]/2, Pi^4/90, PolyGamma[4, 1]/24}, 0, 5, 1]",
+      ),
+      (
+        "Series[PolyGamma[0,x],{x,0,4}]",
+        "SeriesData[x, 0, {-1, -EulerGamma, Pi^2/6, PolyGamma[2, 1]/2, Pi^4/90, PolyGamma[4, 1]/24}, -1, 5, 1]",
+      ),
+      (
+        "Series[PolyLog[2,x],{x,0,4}]",
+        "SeriesData[x, 0, {1, 1/4, 1/9, 1/16}, 1, 5, 1]",
+      ),
+      (
+        "Series[PolyLog[3,x],{x,0,4}]",
+        "SeriesData[x, 0, {1, 1/8, 1/27, 1/64}, 1, 5, 1]",
+      ),
+      (
+        "Series[LambertW[x],{x,0,4}]",
+        "SeriesData[x, 0, {1, -1, 3/2, -8/3}, 1, 5, 1]",
+      ),
+      (
+        "Series[ProductLog[x],{x,0,4}]",
+        "SeriesData[x, 0, {1, -1, 3/2, -8/3}, 1, 5, 1]",
+      ),
+      (
+        "Series[StruveH[0,x],{x,0,4}]",
+        "SeriesData[x, 0, {2/Pi, 0, -2/(9*Pi)}, 1, 5, 1]",
+      ),
+      (
+        "Series[Gamma[0,x],{x,0,4}]",
+        "SeriesData[x, 0, {-EulerGamma - Log[x], 1, -1/4, 1/18, -1/96}, 0, 5, 1]",
+      ),
+      (
+        "Series[HarmonicNumber[x],{x,0,4}]",
+        "SeriesData[x, 0, {Pi^2/6, PolyGamma[2, 1]/2, Pi^4/90, PolyGamma[4, 1]/24}, 1, 5, 1]",
+      ),
+      (
+        "Series[KelvinBer[0,x],{x,0,4}]",
+        "SeriesData[x, 0, {1, 0, 0, 0, -1/64}, 0, 5, 1]",
+      ),
+      (
+        "Series[Exp[SinIntegral[x]],{x,0,4}]",
+        "SeriesData[x, 0, {1, 1, 1/2, 1/9, -1/72}, 0, 5, 1]",
+      ),
+      (
+        "Series[SinIntegral[x]/x,{x,0,4}]",
+        "SeriesData[x, 0, {1, 0, -1/18, 0, 1/600}, 0, 5, 1]",
+      ),
+      (
+        "Series[CosIntegral[x],{x,1,2}]",
+        "SeriesData[x, 1, {CosIntegral[1], Cos[1], (-Cos[1] - Sin[1])/2}, 0, 3, 1]",
+      ),
+      ("SeriesCoefficient[SinIntegral[x],{x,0,3}]", "-1/18"),
+      ("Normal[Series[SinIntegral[x]^2,{x,0,4}]]", "x^2 - x^4/9"),
+    ]);
+  }
+
+  // `Cos[2 x]/x^2` once sent the rules around in a circle.
+  #[test]
+  fn squared_sine_over_square_terminates() {
+    check(&[(
+      "Chop[N[D[Integrate[Sin[x]^2/x^2, x], x] - Sin[x]^2/x^2 /. x -> 13/10]]",
+      "0",
+    )]);
+  }
+}
+
+mod exponentials_and_error_functions {
+  use super::*;
+
+  // The remaining Gaussian is an error function whose argument leads with a
+  // positive constant.
+  #[test]
+  fn exponential_times_erf() {
+    clear_state();
+    for (input, expected) in [
+      (
+        r#"Integrate[E^x Erf[x], x]"#,
+        r#"E^(1/4)*Erf[1/2 - x] + E^x*Erf[x]"#,
+      ),
+      (
+        r#"Integrate[E^x Erf[2 x], x]"#,
+        r#"E^(1/16)*Erf[1/4 - 2*x] + E^x*Erf[2*x]"#,
+      ),
+      (
+        r#"Integrate[E^(3 x) Erf[2 x + 1], x]"#,
+        r#"(-(Erf[1/4 + 2*x]/E^(15/16)) + E^(3*x)*Erf[1 + 2*x])/3"#,
+      ),
+      (
+        r#"Integrate[E^(a x) Erf[b x], x]"#,
+        r#"(E^(a*x)*Erf[b*x] + E^(a^2/(4*b^2))*Erf[a/(2*b) - b*x])/a"#,
+      ),
+      (
+        r#"Integrate[E^(-x) Erf[2 x], x]"#,
+        r#"-(Erf[2*x]/E^x) + E^(1/16)*Erf[(1 + 8*x)/4]"#,
+      ),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{input}, InputForm]")).unwrap(),
+        expected,
+        "{input}"
+      );
+    }
+  }
+
+  // Three simple real poles go over one denominator.
+  #[test]
+  fn inverse_laplace_of_simple_poles() {
+    clear_state();
+    for (input, expected) in [
+      (
+        r#"InverseLaplaceTransform[1/((s + 1) (s - 2) (s + 3)), s, t]"#,
+        r#"(3 - 5*E^(2*t) + 2*E^(5*t))/(30*E^(3*t))"#,
+      ),
+      (
+        r#"InverseLaplaceTransform[1/((s + 1) (s + 2) (s + 5)), s, t]"#,
+        r#"(1 - 4*E^(3*t) + 3*E^(4*t))/(12*E^(5*t))"#,
+      ),
+      (
+        r#"InverseLaplaceTransform[1/(s (s + 1)), s, t]"#,
+        r#"1 - E^(-t)"#,
+      ),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{input}, InputForm]")).unwrap(),
+        expected,
+        "{input}"
+      );
+    }
+  }
+
+  // The order of the leading terms, and the exponent of `x^k Erfc[x]`.
+  #[test]
+  fn series_at_infinity_keep_the_order() {
+    clear_state();
+    for (input, expected) in [
+      (
+        r#"Series[Gamma[x], {x, Infinity, 0}]"#,
+        r#"E^SeriesData[x, Infinity, {-1 + Log[x]}, -1, 1, 1]*SeriesData[x, Infinity, {Sqrt[2*Pi]}, 1, 2, 2]"#,
+      ),
+      (
+        r#"Series[x Erfc[x], {x, Infinity, 3}]"#,
+        r#"E^SeriesData[x, Infinity, {-1}, -2, 5, 1]*SeriesData[x, Infinity, {1/Sqrt[Pi], 0, -1/2*1/Sqrt[Pi]}, 0, 4, 1]"#,
+      ),
+      (
+        r#"Series[x^2 Erfc[x], {x, Infinity, 3}]"#,
+        r#"E^SeriesData[x, Infinity, {-1}, -2, 6, 1]*SeriesData[x, Infinity, {1/Sqrt[Pi], 0, -1/2*1/Sqrt[Pi], 0, 3/(4*Sqrt[Pi])}, -1, 4, 1]"#,
+      ),
+      (
+        r#"Series[Erfc[x], {x, Infinity, 3}]"#,
+        r#"SeriesData[x, Infinity, {1/Sqrt[Pi], 0, -1/2*1/Sqrt[Pi]}, 1, 4, 1]/E^x^2"#,
+      ),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{input}, InputForm]")).unwrap(),
+        expected,
+        "{input}"
+      );
+    }
+  }
+
+  // An imaginary slope stays one coefficient of the variable.
+  #[test]
+  fn laplace_equation_with_imaginary_slopes() {
+    clear_state();
+    for (input, expected) in [
+      (
+        r#"DSolveValue[D[u[x, y], x, x] + D[u[x, y], y, y] == 0, u, {x, y}]"#,
+        r#"Function[{x, y}, C[1][I*x + y] + C[2][(-I)*x + y]]"#,
+      ),
+      (
+        r#"DSolveValue[D[u[x, y], x, x] + 4 D[u[x, y], y, y] == 0, u, {x, y}]"#,
+        r#"Function[{x, y}, C[1][(2*I)*x + y] + C[2][(-2*I)*x + y]]"#,
+      ),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{input}, InputForm]")).unwrap(),
+        expected,
+        "{input}"
+      );
     }
   }
 }

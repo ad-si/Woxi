@@ -355,13 +355,7 @@ fn main() {
       {
         // Re-render through the same bindings the widget uses so the SVG
         // bytes can be captured (the iced handle doesn't expose them).
-        let mut bindings: Vec<(String, String)> = state
-          .controls
-          .iter()
-          .filter(|c| c.binds_variable())
-          .map(|c| (c.name().to_string(), c.current_code()))
-          .collect();
-        bindings.extend(state.state.iter().cloned());
+        let mut bindings = state.bindings();
         if let Ok(ov) = std::env::var("OVERRIDE") {
           for kv in split_top_level_commas(&ov) {
             if let Some((k, v)) = kv.split_once('=') {
