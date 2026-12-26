@@ -83438,8 +83438,8 @@ pub fn manipulate_spec_to_json(spec: &ManipulateSpec) -> String {
   )
 }
 
-/// The layout a display `Grid`'s options set: `ItemSize` column widths and
-/// the `Dividers` lines. All empty when the grid gives no such options, in
+/// The layout a display `Grid`'s options set: `ItemSize` column widths,
+/// the `Dividers` lines and the columns' `Alignment`. All empty when the grid gives no such options, in
 /// which case each column is as wide as its widest cell.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DisplayGridLayout {
@@ -83451,10 +83451,85 @@ pub struct DisplayGridLayout {
   /// For each of the `rows + 1` horizontal line positions (the top edge
   /// first), whether a divider is drawn there.
   pub row_dividers: Vec<bool>,
+  /// Each column's horizontal `Alignment` (empty when the grid gives none,
+  /// in which case every column is centered).
+  pub column_alignments: Vec<GridColumnAlign>,
+}
+
+/// How a display grid lines up the cells of one column (the horizontal
+/// part of a `Grid`'s `Alignment`).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum GridColumnAlign {
+  Left,
+  #[default]
+  Center,
+  Right,
+  /// On a character of the cells' text (`"."` or `Decimal` lines numbers
+  /// up on their decimal points); a cell without it aligns with the
+  /// character at its right edge.
+  Char(char),
+}
+
+impl GridColumnAlign {
+  /// The column alignment one horizontal `Alignment` value names, or
+  /// `None` for a value that is not a horizontal alignment.
+  fn from_expr(expr: &Expr) -> Option<Self> {
+    if let Some(c) = alignment_char(expr) {
+      return Some(GridColumnAlign::Char(c));
+    }
+    match expr {
+      Expr::Identifier(s) => match s.as_str() {
+        "Left" => Some(GridColumnAlign::Left),
+        "Right" => Some(GridColumnAlign::Right),
+        "Center" => Some(GridColumnAlign::Center),
+        _ => None,
+      },
+      _ => None,
+    }
+  }
+
+  /// The per-column alignments the horizontal part of an `Alignment`
+  /// spec gives `n_cols` columns: one value for every column, or a list by
+  /// position (a nested list cycling over the columns). Columns the spec
+  /// leaves out are centered. `None` when the spec sets no horizontal
+  /// alignment (a lone vertical value like `Top`).
+  fn columns(spec: &Expr, n_cols: usize) -> Option<Vec<Self>> {
+    let horizontal = match spec {
+      Expr::List(items) => items.first()?,
+      other => other,
+    };
+    match horizontal {
+      Expr::List(items) => Some(
+        (0..n_cols)
+          .map(|j| {
+            grid_spec_entry_at(items, j + 1, n_cols)
+              .and_then(Self::from_expr)
+              .unwrap_or_default()
+          })
+          .collect(),
+      ),
+      single => Self::from_expr(single).map(|a| vec![a; n_cols]),
+    }
+  }
 }
 
 impl DisplayGridLayout {
-  /// Read `ItemSize` and `Dividers` from a `Grid`'s options for a grid of
+  /// Whether any divider line is drawn.
+  pub fn has_dividers(&self) -> bool {
+    self
+      .column_dividers
+      .iter()
+      .chain(&self.row_dividers)
+      .any(|&on| on)
+  }
+
+  /// The horizontal alignment of (0-based) column `j`.
+  pub fn column_alignment(&self, j: usize) -> GridColumnAlign {
+    self.column_alignments.get(j).copied().unwrap_or_default()
+  }
+
+  /// Read `ItemSize`, `Dividers` and `Alignment` from a `Grid`'s options
+  /// for a grid of
   /// `n_rows` × `n_cols` cells.
   pub fn from_options(options: &[Expr], n_rows: usize, n_cols: usize) -> Self {
     let mut layout = DisplayGridLayout::default();
@@ -83489,6 +83564,12 @@ impl DisplayGridLayout {
           };
           layout.column_dividers = divider_positions(cols, n_cols + 1);
           layout.row_dividers = divider_positions(rows, n_rows + 1);
+        }
+        // `Alignment -> h` or `{h, v}`, of which the columns use `h`.
+        "Alignment" => {
+          if let Some(aligns) = GridColumnAlign::columns(replacement, n_cols) {
+            layout.column_alignments = aligns;
+          }
         }
         _ => {}
       }
@@ -92718,6 +92799,48 @@ mod manipulate_display_grid_layout_tests {
     );
     assert_eq!(layout.column_dividers, vec![false, true, true, false]);
     assert_eq!(layout.row_dividers, vec![false, true]);
+  }
+
+  /// `Alignment -> {{h1, h2, …}, v}` aligns each column by position, a
+  /// nested list cycling; a single value aligns every column, a
+  /// one-character string (or `Decimal`) on that character, and a lone
+  /// vertical value leaves the columns centered.
+  #[test]
+  fn alignment_sets_column_alignments() {
+    let (_, layout) = grid_of(
+      r#"Grid[{{"a", Dynamic[v], "c"}}, Alignment -> {{Center, "."}}]"#,
+    );
+    assert_eq!(
+      layout.column_alignments,
+      vec![
+        GridColumnAlign::Center,
+        GridColumnAlign::Char('.'),
+        GridColumnAlign::Center
+      ]
+    );
+
+    let (_, layout) = grid_of(
+      r#"Grid[{{"a", Dynamic[v], "c"}}, Alignment -> {{Left, {Right}}, Top}]"#,
+    );
+    assert_eq!(
+      layout.column_alignments,
+      vec![
+        GridColumnAlign::Left,
+        GridColumnAlign::Right,
+        GridColumnAlign::Right
+      ]
+    );
+
+    let (_, layout) =
+      grid_of(r#"Grid[{{"a", Dynamic[v]}}, Alignment -> Decimal]"#);
+    assert_eq!(
+      layout.column_alignments,
+      vec![GridColumnAlign::Char('.'); 2]
+    );
+    assert_eq!(layout.column_alignment(5), GridColumnAlign::Center);
+
+    let (_, layout) = grid_of(r#"Grid[{{"a", Dynamic[v]}}, Alignment -> Top]"#);
+    assert_eq!(layout, DisplayGridLayout::default());
   }
 
   /// `Style[…, Underlined]` (or `FontVariations -> {"Underline" -> True}`)
