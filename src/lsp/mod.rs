@@ -40,12 +40,12 @@ pub use server::{Document, Server, all_call_forms};
 /// without a preceding `shutdown` or dropped the connection.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_stdio() -> std::io::Result<i32> {
-  use std::io::{BufReader, ErrorKind};
+  use std::io::ErrorKind;
 
   // Anything the interpreter or a panic would print must not end up on
   // stdout: that stream carries the protocol.
   let stdin = std::io::stdin();
-  let mut reader = BufReader::new(stdin.lock());
+  let mut reader = stdin.lock();
   let stdout = std::io::stdout();
   let mut writer = stdout.lock();
 

@@ -275,59 +275,15 @@ pub fn dispatch_math_functions(
     "Min" => {
       return Some(crate::functions::math_ast::min_ast(args));
     }
-    "RankedMax" if args.len() == 2 => {
-      // Lists rank their elements; associations rank their values.
-      let items: Option<Vec<Expr>> = match &args[0] {
-        Expr::List(items) => Some(items.to_vec()),
-        Expr::Association(pairs) => {
-          Some(pairs.iter().map(|(_, v)| v.clone()).collect())
-        }
-        _ => None,
-      };
-      if let Some(mut sorted) = items {
-        // Ascending sort; positive k picks from the high end, negative k
-        // from the low end. `RankedMax[list, -n]` = n-th smallest.
-        sorted.sort_by(|a, b| {
-          let fa = crate::functions::math_ast::try_eval_to_f64(a);
-          let fb = crate::functions::math_ast::try_eval_to_f64(b);
-          fa.partial_cmp(&fb).unwrap_or(std::cmp::Ordering::Equal)
-        });
-        if let Some(k) = expr_to_i128(&args[1]) {
-          let len = sorted.len() as i128;
-          let idx = if k > 0 { len - k } else { -k - 1 };
-          if (0..len).contains(&idx) {
-            return Some(Ok(sorted[idx as usize].clone()));
-          }
-        }
-      }
-      return Some(Ok(unevaluated("RankedMax", args)));
+    "RankedMax" | "RankedMin" if args.len() == 2 => {
+      return Some(ranked_element(name, args));
     }
-    "RankedMin" if args.len() == 2 => {
-      // Lists rank their elements; associations rank their values.
-      let items: Option<Vec<Expr>> = match &args[0] {
-        Expr::List(items) => Some(items.to_vec()),
-        Expr::Association(pairs) => {
-          Some(pairs.iter().map(|(_, v)| v.clone()).collect())
-        }
-        _ => None,
-      };
-      if let Some(mut sorted) = items {
-        // Ascending sort; positive k picks from the low end, negative k
-        // from the high end. `RankedMin[list, -n]` = n-th largest.
-        sorted.sort_by(|a, b| {
-          let fa = crate::functions::math_ast::try_eval_to_f64(a);
-          let fb = crate::functions::math_ast::try_eval_to_f64(b);
-          fa.partial_cmp(&fb).unwrap_or(std::cmp::Ordering::Equal)
-        });
-        if let Some(k) = expr_to_i128(&args[1]) {
-          let len = sorted.len() as i128;
-          let idx = if k > 0 { k - 1 } else { len + k };
-          if (0..len).contains(&idx) {
-            return Some(Ok(sorted[idx as usize].clone()));
-          }
-        }
-      }
-      return Some(Ok(unevaluated("RankedMin", args)));
+    "PDF" | "CDF" | "SurvivalFunction" | "HazardFunction" | "InverseCDF"
+    | "Quantile"
+      if let [distribution, x] = args
+        && let Some(value) = beyond_the_numbers(name, distribution, x) =>
+    {
+      return Some(Ok(value.unwrap_or_else(|| unevaluated(name, args))));
     }
     "Quantile" | "Quartiles" | "InterquartileRange" | "QuartileDeviation"
     | "QuartileSkewness" | "MedianDeviation"
@@ -337,6 +293,14 @@ pub fn dispatch_math_functions(
           crate::functions::math_ast::quantile_data_refusal(name, args) =>
     {
       return Some(Ok(call));
+    }
+    // A matrix without columns has none to describe.
+    "Quantile" | "Quartiles" | "InterquartileRange" | "QuartileDeviation"
+    | "MedianDeviation"
+      if matches!(args.first(), Some(Expr::List(rows))
+        if crate::functions::math_ast::holds_only_empty_rows(rows)) =>
+    {
+      return Some(Ok(unevaluated(name, args)));
     }
     "Quantile" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::math_ast::quantile_ast(args));
@@ -675,7 +639,7 @@ pub fn dispatch_math_functions(
     "GCD" => {
       return Some(crate::functions::math_ast::gcd_ast(args));
     }
-    "ExtendedGCD" if args.len() >= 2 => {
+    "ExtendedGCD" => {
       return Some(crate::functions::math_ast::extended_gcd_ast(args));
     }
     "LCM" => {
@@ -1123,6 +1087,24 @@ pub fn dispatch_math_functions(
       return Some(crate::functions::survival_ast::survival_model_fit_ast(
         args,
       ));
+    }
+    // Sparse data are the list they stand for.
+    "Likelihood" | "LogLikelihood"
+      if matches!(args, [_, Expr::FunctionCall { name, .. }]
+        if name == "SparseArray") =>
+    {
+      let dense =
+        crate::evaluator::evaluate_function_call_ast("Normal", &args[1..]);
+      return Some(match dense {
+        Ok(ref data @ Expr::List(_)) => {
+          crate::evaluator::evaluate_function_call_ast(
+            name,
+            &[args[0].clone(), data.clone()],
+          )
+        }
+        Ok(_) => Ok(unevaluated(name, args)),
+        Err(e) => Err(e),
+      });
     }
     "Likelihood" if args.len() == 2 => {
       return Some(crate::functions::math_ast::likelihood_ast(args));
@@ -1701,17 +1683,24 @@ pub fn dispatch_math_functions(
     "PolyGamma" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::math_ast::polygamma_ast(args));
     }
-    // LegendreP[n, m, a, z] — type 1 is the default LegendreP[n, m, z];
-    // other types stay unevaluated.
-    "LegendreP" if args.len() == 4 => {
-      if matches!(&args[2], Expr::Integer(1)) {
-        return Some(crate::functions::math_ast::legendre_p_ast(&[
-          args[0].clone(),
-          args[1].clone(),
-          args[3].clone(),
-        ]));
-      }
-      return Some(Ok(unevaluated("LegendreP", args)));
+    // LegendreP[n, m, a, z] and LegendreQ[n, m, a, z]: type 1 is the
+    // default LegendreP[n, m, z]; the others are evaluated for inexact
+    // arguments.
+    "LegendreP" | "LaguerreL" | "HermiteH" | "ChebyshevT" | "ChebyshevU"
+      if let Some(polynomial) =
+        crate::functions::math_ast::inexact_degree(name, args) =>
+    {
+      return Some(Ok(polynomial));
+    }
+    // U_n(1) = 1 + n
+    "ChebyshevU" if args.len() == 2 && matches!(args[1], Expr::Integer(1)) => {
+      return Some(evaluate_expr_to_expr(&plus2(
+        Expr::Integer(1),
+        args[0].clone(),
+      )));
+    }
+    "LegendreP" | "LegendreQ" if args.len() == 4 => {
+      return Some(crate::functions::math_ast::legendre_typed_ast(name, args));
     }
     "LegendreP" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::math_ast::legendre_p_ast(args));
@@ -1721,25 +1710,6 @@ pub fn dispatch_math_functions(
     }
     "SphericalHarmonicY" if args.len() == 4 => {
       return Some(crate::functions::math_ast::spherical_harmonic_y_ast(args));
-    }
-    // LegendreQ[n, m, a, z] — type 1 is the default LegendreQ[n, m, z];
-    // other types (and unevaluated type-1 calls) stay as they are.
-    "LegendreQ" if args.len() == 4 => {
-      if matches!(&args[2], Expr::Integer(1)) {
-        return Some(
-          match crate::functions::math_ast::legendre_q_ast(&[
-            args[0].clone(),
-            args[1].clone(),
-            args[3].clone(),
-          ]) {
-            Ok(Expr::FunctionCall { ref name, .. }) if name == "LegendreQ" => {
-              Ok(unevaluated("LegendreQ", args))
-            }
-            other => other,
-          },
-        );
-      }
-      return Some(Ok(unevaluated("LegendreQ", args)));
     }
     "LegendreQ" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::math_ast::legendre_q_ast(args));
@@ -2521,6 +2491,11 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           crate::functions::math_ast::quantile_distribution_closed_form(
             dist_name, dargs, &args[1],
           )
+          .or_else(|| {
+            crate::functions::math_ast::symbolic_quantiles::symbolic_quantile(
+              dist_name, dargs, &args[1],
+            )
+          })
       {
         return Some(Ok(result));
       }
@@ -2547,6 +2522,14 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         crate::functions::math_ast::probability_family_arguments(name, args)
       {
         return Some(Ok(held));
+      }
+      // Nothing is distributed as an invalid distribution.
+      if let Expr::FunctionCall { name: h, args: d } = &args[1]
+        && h == "Distributed"
+        && d.len() == 2
+        && crate::functions::math_ast::distribution_parameters::has_bad_parameters(&d[1])
+      {
+        return Some(Ok(unevaluated(name, args)));
       }
       // The options (`Assumptions -> …`, `Method -> …`) are currently
       // ignored: only the event and the distribution are passed on.
@@ -2711,7 +2694,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     "Sinc" if args.len() == 1 => {
       // Sinc is even: Sinc[-x] = Sinc[x]. Fold the negation before the Sin[x]/x
       // rewrite below (Sin[-x] = -Sin[x] would otherwise expand it incorrectly).
-      if let Some(pos) = crate::functions::math_ast::strip_negation(&args[0]) {
+      if let Some(pos) =
+        crate::functions::math_ast::strip_negation_to_upper_half(&args[0])
+      {
         return Some(crate::evaluator::evaluate_function_call_ast(
           "Sinc",
           &[pos],
@@ -2867,7 +2852,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       if contains_float_expr(&args[0])
         && let Some((a, b)) =
           crate::functions::math_ast::try_extract_complex_float(&args[0])
-        && b != 0.0
+        && (b != 0.0 || a < 0.0)
       {
         // Compute 2·arcsin(sqrt(z)) via Hull–Fairgrieve–Tang decomposition at
         // ~130 bits of precision, then round to f64. Working in extended
@@ -2971,7 +2956,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           _ => false,
         }
       }
-      if contains_arcsin(&result) {
+      let inexact = contains_float_expr(&args[0]);
+      if contains_arcsin(&result)
+        // An exact argument outside the range of `Haversine` stays.
+        || (!inexact
+          && crate::functions::math_ast::try_eval_to_f64(&args[0])
+            .is_some_and(|x| !(0.0..=1.0).contains(&x)))
+      {
         return Some(Ok(unevaluated("InverseHaversine", args)));
       }
       return Some(Ok(result));
@@ -3449,8 +3440,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     // smallest m >= 1 for which k^m is congruent to one of the rᵢ modulo n.
     // Stays unevaluated when no power of k reaches any residue.
     "MultiplicativeOrder" if args.len() == 3 => {
-      if let (Expr::Integer(k), Expr::Integer(n), Expr::List(residues)) =
-        (&args[0], &args[1], &args[2])
+      // A single residue stands for the list of it.
+      let residues = match &args[2] {
+        Expr::List(residues) => &residues[..],
+        single => std::slice::from_ref(single),
+      };
+      if let (Expr::Integer(k), Expr::Integer(n)) = (&args[0], &args[1])
         && *n > 0
       {
         // Normalize the target residues into [0, n).
@@ -4150,6 +4145,14 @@ crate::syntax::MessagePiece::Text("].".to_string()),
     "TrigToExp" if args.len() == 1 => {
       return Some(trig_to_exp_ast(&args[0]));
     }
+    // (An empty list is a list of no options.)
+    "TrigExpand" | "TrigReduce" if matches!(args, [_, Expr::List(options)] if options.is_empty()) =>
+    {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name,
+        &args[..1],
+      ));
+    }
     "TrigExpand" if args.len() == 1 => {
       return Some(crate::functions::math_ast::trig_expand_ast(args));
     }
@@ -4410,6 +4413,13 @@ crate::syntax::MessagePiece::Text("].".to_string()),
         return Some(crate::evaluator::evaluate_expr_to_expr(&result));
       }
     }
+    "ContinuedFractionK"
+      if (args.len() == 2 || args.len() == 3)
+        && let Some(message) = continued_fraction_iterator_message(args) =>
+    {
+      crate::emit_message(&message);
+      return Some(Ok(unevaluated("ContinuedFractionK", args)));
+    }
     "ContinuedFractionK" if args.len() == 2 => {
       // ContinuedFractionK[f, {i, imax}] (imin defaults to 1) or
       // ContinuedFractionK[f, {i, imin, imax}].
@@ -4426,14 +4436,17 @@ crate::syntax::MessagePiece::Text("].".to_string()),
           .unwrap_or_else(|_| imin_src.clone());
         let imax_expr = crate::evaluator::evaluate_expr_to_expr(&imax_src)
           .unwrap_or_else(|_| imax_src.clone());
-        // ContinuedFractionK[1, {n, 1, Infinity}] = -1 + GoldenRatio, the
-        // fixed point of x = 1/(1 + x).
-        if matches!(&args[0], Expr::Integer(1))
-          && matches!(&imin_expr, Expr::Integer(1))
-          && matches!(&imax_expr, Expr::Identifier(s) if s == "Infinity")
+        if matches!(&imax_expr, Expr::Identifier(s) if s == "Infinity")
+          && let Some(value) = periodic_continued_fraction(
+            &Expr::Integer(1),
+            &args[0],
+            &args[1],
+            var,
+          )
         {
-          let result = plus(vec![Expr::Integer(-1), id_expr("GoldenRatio")]);
-          return Some(crate::evaluator::evaluate_expr_to_expr(&result));
+          return Some(value.map(|v| {
+            v.unwrap_or_else(|| unevaluated("ContinuedFractionK", args))
+          }));
         }
         if let (Expr::Integer(imin), Expr::Integer(imax)) =
           (&imin_expr, &imax_expr)
@@ -4456,17 +4469,6 @@ crate::syntax::MessagePiece::Text("].".to_string()),
         }
       }
     }
-    // Only a list is an iterator.
-    "ContinuedFractionK"
-      if args.len() == 3 && !matches!(&args[2], Expr::List(_)) =>
-    {
-      crate::emit_message(&crate::syntax::format_message_with_expr(
-        "ContinuedFractionK::itform: Argument ",
-        &args[2],
-        " at position 3 does not have the correct form for an iterator.",
-      ));
-      return Some(Ok(unevaluated("ContinuedFractionK", args)));
-    }
     "ContinuedFractionK" if args.len() == 3 => {
       // ContinuedFractionK[f, g, {n, nmin, nmax}] =
       //   f1/(g1 + f2/(g2 + ... + fk/gk)), with fi, gi = f, g at n = i.
@@ -4485,6 +4487,14 @@ crate::syntax::MessagePiece::Text("].".to_string()),
           .unwrap_or_else(|_| nmin_src.clone());
         let nmax_expr = crate::evaluator::evaluate_expr_to_expr(&nmax_src)
           .unwrap_or_else(|_| nmax_src.clone());
+        if matches!(&nmax_expr, Expr::Identifier(s) if s == "Infinity")
+          && let Some(value) =
+            periodic_continued_fraction(&args[0], &args[1], &args[2], var)
+        {
+          return Some(value.map(|v| {
+            v.unwrap_or_else(|| unevaluated("ContinuedFractionK", args))
+          }));
+        }
         if let (Expr::Integer(nmin), Expr::Integer(nmax)) =
           (&nmin_expr, &nmax_expr)
         {
@@ -4623,6 +4633,43 @@ crate::syntax::MessagePiece::Text("].".to_string()),
       ]));
       return Some(Ok(unevaluated("CircleThrough", args)));
     }
+    "CircleThrough"
+      if args.len() == 1
+        && matches!(&args[0], Expr::List(points)
+        if (2..=3).contains(&points.len())
+        && (1..points.len()).any(|k| {
+          points[..k]
+            .iter()
+            .any(|p| crate::evaluator::expr_equal(p, &points[k]))
+        })) =>
+    {
+      // A repeated point says nothing new.
+      let Expr::List(points) = &args[0] else {
+        unreachable!()
+      };
+      let mut distinct: Vec<Expr> = Vec::new();
+      for p in points {
+        if !distinct.iter().any(|d| crate::evaluator::expr_equal(d, p)) {
+          distinct.push(p.clone());
+        }
+      }
+      return Some(match distinct.as_slice() {
+        [point @ Expr::List(_)] => {
+          Ok(call("Circle", vec![point.clone(), Expr::Integer(0)]))
+        }
+        // The smallest circle through two points.
+        [a @ Expr::List(_), b @ Expr::List(_)] => {
+          Ok(crate::functions::primitive_rules::form(
+            "Circle[(a$ + b$)/2, EuclideanDistance[a$, b$]/2]",
+            &[("a$", a), ("b$", b)],
+          ))
+        }
+        _ => crate::evaluator::evaluate_function_call_ast(
+          "CircleThrough",
+          &[Expr::List(distinct.into())],
+        ),
+      });
+    }
     "CircleThrough" if args.len() == 1 => {
       if let Expr::List(ref pts) = args[0]
         && pts.len() == 3
@@ -4693,6 +4740,46 @@ crate::syntax::MessagePiece::Text("].".to_string()),
             vec![Expr::List(vec![h_eval, k_eval].into()), r_eval],
           )));
         }
+      }
+      // More points lie on the circle through three of them, or on none.
+      if let Expr::List(ref points) = args[0]
+        && points.len() > 3
+        && points.iter().all(|p| {
+          matches!(p, Expr::List(c) if c.len() == 2
+            && c.iter().all(crate::functions::predicate_ast::is_numeric_q))
+        })
+      {
+        let mut distinct: Vec<Expr> = Vec::new();
+        for p in points {
+          if !distinct.iter().any(|d| crate::evaluator::expr_equal(d, p)) {
+            distinct.push(p.clone());
+          }
+        }
+        let circle = distinct.get(..3).and_then(|three| {
+          crate::evaluator::evaluate_function_call_ast(
+            "CircleThrough",
+            &[Expr::List(three.to_vec().into())],
+          )
+          .ok()
+        });
+        if let Some(Expr::FunctionCall { name, args: found }) = &circle
+          && name == "Circle"
+        {
+          let checked = crate::evaluator::evaluate_function_call_ast(
+            "CircleThrough",
+            &[Expr::List(distinct.clone().into()), found[0].clone()],
+          );
+          if let Ok(Expr::FunctionCall { name, .. }) = &checked
+            && name == "Circle"
+            && distinct.len() == points.len()
+          {
+            return Some(checked);
+          }
+        }
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "CircleThrough::indep: CircleThrough does not exist for {}.",
+          &[&args[0]],
+        ));
       }
     }
     "CoordinateBounds" if args.len() == 1 || args.len() == 2 => {
@@ -5106,16 +5193,6 @@ crate::syntax::MessagePiece::Text("].".to_string()),
               });
             }
           }
-          return Some(Ok(Expr::List(result.into())));
-        }
-      }
-    }
-    "Downsample" if args.len() == 2 => {
-      // Downsample[list, n] — take every n-th element
-      if let (Expr::List(elems), Some(n)) = (&args[0], expr_to_i128(&args[1])) {
-        let n = n as usize;
-        if n > 0 {
-          let result: Vec<Expr> = elems.iter().step_by(n).cloned().collect();
           return Some(Ok(Expr::List(result.into())));
         }
       }
@@ -6464,6 +6541,7 @@ fn qfactorial_ast(
     return value;
   }
   let n = match crate::functions::math_ast::expr_to_i128(n_expr) {
+    Some(n) if n < 0 => return Ok(id_expr("ComplexInfinity")),
     // Past the machine integers it stays as it is.
     Some(n) if (0..=i64::MAX as i128).contains(&n) => n as usize,
     _ => {
@@ -9552,6 +9630,24 @@ fn pairwise_column_statistic(
   let Expr::List(rows) = &dense else {
     return uneval();
   };
+  // A vector goes with itself.
+  if !rows.iter().any(|r| matches!(r, Expr::List(_))) {
+    if rows.len() < 2
+      || !rows
+        .iter()
+        .all(crate::functions::predicate_ast::is_numeric_q)
+    {
+      crate::emit_message(&format!(
+        "{name}::rctneqln: The arguments to {name} are not a pair of vectors \
+         or matrices of equal length."
+      ));
+      return uneval();
+    }
+    return crate::evaluator::evaluate_expr_to_expr(&call(
+      name,
+      vec![dense.clone(), dense],
+    ));
+  }
   let mut width = None;
   for row in rows {
     let Expr::List(r) = row else {
@@ -9696,6 +9792,19 @@ fn parity_reflection(
     Expr::Integer(n) => Some(*n),
     _ => None,
   };
+  // These go by the imaginary part of a complex number, not by the sign of
+  // its leading term.
+  if matches!(
+    name,
+    "FresnelC" | "FresnelS" | "SinIntegral" | "SinhIntegral" | "Sinc"
+  ) && args.len() == 1
+    && crate::functions::math_ast::numeric_utils::try_extract_complex_f64(
+      &args[0],
+    )
+    .is_some_and(|(re, im)| re != 0.0 && im != 0.0)
+  {
+    return None;
+  }
   let (idx, odd) = match (name, args.len()) {
     (
       "JacobiSN" | "JacobiSD" | "JacobiSC" | "JacobiNS" | "JacobiDS"
@@ -10144,4 +10253,224 @@ fn apply_sides(f: &Expr, rel: &Expr) -> Option<Expr> {
       })
     }
   }
+}
+
+/// `RankedMax[data, n]` and `RankedMin[data, n]`: the `n`-th largest or
+/// smallest element, counted from the other end for a negative `n`. An
+/// association ranks its values. What is no real number has no place among
+/// the others, except that the extreme ranks are `Max` and `Min`.
+fn ranked_element(name: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let stay = || Ok(unevaluated(name, args));
+  let items: Vec<Expr> = match &args[0] {
+    Expr::List(items) => items.to_vec(),
+    Expr::Association(pairs) => pairs.iter().map(|(_, v)| v.clone()).collect(),
+    _ => return stay(),
+  };
+  let Some(rank) = expr_to_i128(&args[1]) else {
+    return stay();
+  };
+  let count = items.len() as i128;
+  if rank == 0 {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "{name}::intnz: Nonzero integer expected at position {{}} in 2."
+      ),
+      &[&unevaluated(name, args)],
+    ));
+    return stay();
+  }
+  if rank.abs() > count {
+    crate::emit_message(&format!(
+      "{name}::rank: The rank {rank} is not an integer between 1 and {count}."
+    ));
+    return stay();
+  }
+  // The position in ascending order.
+  let from_low = (name == "RankedMin") == (rank > 0);
+  let position = if from_low {
+    rank.abs() - 1
+  } else {
+    count - rank.abs()
+  };
+  let mut values = Vec::with_capacity(items.len());
+  for item in &items {
+    match crate::functions::math_ast::try_eval_to_f64(item) {
+      Some(v) => values.push((v, item)),
+      None if position == 0 || position == count - 1 => {
+        let head = if position == 0 { "Min" } else { "Max" };
+        return crate::evaluator::evaluate_function_call_ast(
+          head,
+          &[Expr::List(items.clone().into())],
+        );
+      }
+      None => return stay(),
+    }
+  }
+  values.sort_by(|a, b| a.0.total_cmp(&b.0));
+  Ok(values[position as usize].1.clone())
+}
+
+/// What is wrong with the iterator of a `ContinuedFractionK` call.
+fn continued_fraction_iterator_message(args: &[Expr]) -> Option<String> {
+  let position = args.len();
+  let iterator = args.last()?;
+  let itform = || {
+    Some(crate::syntax::format_message_with_expr(
+      "ContinuedFractionK::itform: Argument ",
+      iterator,
+      &format!(
+        " at position {position} does not have the correct form for an \
+         iterator."
+      ),
+    ))
+  };
+  match iterator {
+    Expr::List(items) if items.len() == 2 || items.len() == 3 => matches!(
+      &items[0],
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..)
+        | Expr::String(_)
+    )
+    .then(|| {
+      crate::syntax::format_message_with_expr(
+        "ContinuedFractionK::itraw: Raw object ",
+        &items[0],
+        " cannot be used as an iterator.",
+      )
+    }),
+    Expr::List(items) if items.len() > 3 => itform(),
+    Expr::List(_) => None,
+    _ if position == 3 => itform(),
+    _ => None,
+  }
+}
+
+/// A function of a distribution of numbers at an infinity or a string: the
+/// cumulative ones come to 0 and 1 at the infinities; everything else stays
+/// unevaluated (`Some(None)`). `None` for any other argument, and for the
+/// distributions built from data or others, whose outcomes need not be
+/// numbers.
+fn beyond_the_numbers(
+  name: &str,
+  distribution: &Expr,
+  x: &Expr,
+) -> Option<Option<Expr>> {
+  let Expr::FunctionCall { name: head, .. } = distribution else {
+    return None;
+  };
+  if !head.ends_with("Distribution")
+    || matches!(
+      head.as_str(),
+      "CategoricalDistribution"
+        | "EmpiricalDistribution"
+        | "DataDistribution"
+        | "ProbabilityDistribution"
+        | "TransformedDistribution"
+        | "MixtureDistribution"
+        | "ParameterMixtureDistribution"
+        | "ProductDistribution"
+        | "CopulaDistribution"
+        | "MarginalDistribution"
+        | "TruncatedDistribution"
+        | "CensoredDistribution"
+        | "OrderDistribution"
+        | "SplicedDistribution"
+        | "ReliabilityDistribution"
+        | "FailureDistribution"
+        | "StandbyDistribution"
+    )
+  {
+    return None;
+  }
+  if let Expr::List(items) = x {
+    if !items
+      .iter()
+      .any(|i| beyond_the_numbers(name, distribution, i).is_some())
+    {
+      return None;
+    }
+    let values = items
+      .iter()
+      .map(|i| call(name, vec![distribution.clone(), i.clone()]))
+      .collect();
+    return Some(evaluate_expr_to_expr(&Expr::List(values)).ok());
+  }
+  // No density off the real line; the other functions are not defined there
+  // unless one formula covers the whole line.
+  if crate::functions::predicate_ast::is_complex_number(x) {
+    if name == "PDF" {
+      return Some(Some(Expr::Integer(0)));
+    }
+    let covers_the_line =
+      matches!(head.as_str(), "NormalDistribution" | "GumbelDistribution")
+        && matches!(name, "CDF" | "SurvivalFunction");
+    return (!covers_the_line).then_some(None);
+  }
+  let positive = matches!(x, Expr::Identifier(s) | Expr::Constant(s)
+    if s == "Infinity");
+  if !positive
+    && !matches!(x, Expr::String(_))
+    && !crate::functions::predicate_ast::is_directed_infinity(x)
+  {
+    return None;
+  }
+  let negative = crate::functions::is_neg_infinity(x);
+  Some(match name {
+    "CDF" | "SurvivalFunction" if positive || negative => {
+      Some(Expr::Integer(i128::from(positive == (name == "CDF"))))
+    }
+    _ => None,
+  })
+}
+
+/// The value `x = f/(g + x)` of the endless continued fraction
+/// `f/(g + f/(g + …))`: `None` unless both are exact and free of the index,
+/// `Some(None)` when it does not converge, which is reported.
+fn periodic_continued_fraction(
+  f: &Expr,
+  g: &Expr,
+  spec: &Expr,
+  var: &str,
+) -> Option<Result<Option<Expr>, InterpreterError>> {
+  use crate::functions::calculus_ast::is_constant_wrt;
+  use crate::functions::primitive_rules::form;
+  if ![f, g]
+    .into_iter()
+    .all(|e| is_constant_wrt(e, var) && !crate::syntax::contains_inexact(e))
+  {
+    return None;
+  }
+  let value = |e: &Expr| crate::functions::math_ast::try_eval_to_f64(e);
+  let numeric = |e: &Expr| crate::functions::predicate_ast::is_numeric_q(e);
+  let parts = [("f$", f), ("g$", g)];
+  if numeric(f) && numeric(g) {
+    let (p, q) = (value(f)?, value(g)?);
+    if q <= 0.0 || p.mul_add(4.0, q * q) < 0.0 {
+      for _ in 0..3 {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "ContinuedFractionK::div: The continued fraction {} does not \
+           converge.",
+          &[&call(
+            "ContinuedFractionK",
+            vec![f.clone(), g.clone(), spec.clone()],
+          )],
+        ));
+      }
+      return Some(Ok(None));
+    }
+    // The golden ratio goes by its name.
+    if p == 1.0 && q == 1.0 {
+      return Some(Ok(Some(form("GoldenRatio - 1", &[]))));
+    }
+    return Some(Ok(Some(form(
+      "Simplify[(Sqrt[g$^2 + 4 f$] - g$)/2]",
+      &parts,
+    ))));
+  }
+  Some(Ok(Some(form(
+    "Simplify[2 f$/(g$ + Sqrt[Expand[g$^2 + 4 f$]])]",
+    &parts,
+  ))))
 }
