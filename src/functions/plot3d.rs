@@ -26730,19 +26730,22 @@ fn with_plot_label_framed(
       let keep = crate::functions::plot::preserve_blanks_attr(&line.markup);
       let _ = writeln!(
         out,
-        "{}<text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" \
+        "{}<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" \
            font-family=\"sans-serif\" font-size=\"{font_size:.0}\" \
            fill=\"{fill}\"{style_attrs}{keep}>{}</text>",
-        line.frame_rect, line.baseline, line.markup
+        line.frame_rect, line.cx, line.baseline, line.markup
       );
     }
     out
   } else {
-    let label = styled.svg_scaled_stacked(1.0, cx, line_height);
+    // A `Column` title lines its rows up at one edge, as on a 2-D plot.
+    let (alignment, xs) = styled.line_anchors(cx, font_size, 1.0, 1.0);
+    let (x, anchor) = (xs[0], alignment.text_anchor());
+    let label = styled.svg_scaled_stacked_at(1.0, &xs, line_height);
     // A run of blanks the label asks for (`Row[{a, "   ", b}]`) is kept.
     let keep = crate::functions::plot::preserve_blanks_attr(&label);
     format!(
-      "<text x=\"{cx:.1}\" y=\"17\" text-anchor=\"middle\" \
+      "<text x=\"{x:.1}\" y=\"17\" text-anchor=\"{anchor}\" \
          font-family=\"sans-serif\" font-size=\"{font_size:.0}\" \
          fill=\"{fill}\"{style_attrs}{keep}>{label}</text>\n"
     )
@@ -26757,10 +26760,11 @@ fn with_plot_label_framed(
   )
 }
 
-/// One line of a framed 3-D title: its box (possibly empty), its baseline
-/// and its typeset markup.
+/// One line of a framed 3-D title: its box (possibly empty), the middle of
+/// the line, its baseline and its typeset markup.
 struct FramedTitleLine {
   frame_rect: String,
+  cx: f64,
   baseline: f64,
   markup: String,
 }
@@ -26790,45 +26794,66 @@ fn framed_label_svg(
     .iter()
     .map(|m| markup_font_size(m).unwrap_or(font_size))
     .collect();
-  let rect =
-    |frame: &crate::functions::chart::LabelFrame, w: f64, top: f64, h: f64| {
-      let fill = frame
-        .background
-        .as_ref()
-        .map_or_else(|| "none".to_string(), |c| c.to_svg_rgb());
-      let stroke = frame.stroke.as_ref().map_or_else(
-        || {
-          crate::functions::graphics::theme()
-            .framed_border
-            .to_string()
-        },
-        |c| c.to_svg_rgb(),
-      );
-      format!(
-        "<rect x=\"{:.1}\" y=\"{top:.1}\" width=\"{w:.1}\" \
+  let rect = |frame: &crate::functions::chart::LabelFrame,
+              cx: f64,
+              w: f64,
+              top: f64,
+              h: f64| {
+    let fill = frame
+      .background
+      .as_ref()
+      .map_or_else(|| "none".to_string(), |c| c.to_svg_rgb());
+    let stroke = frame.stroke.as_ref().map_or_else(
+      || {
+        crate::functions::graphics::theme()
+          .framed_border
+          .to_string()
+      },
+      |c| c.to_svg_rgb(),
+    );
+    format!(
+      "<rect x=\"{:.1}\" y=\"{top:.1}\" width=\"{w:.1}\" \
        height=\"{h:.1}\" fill=\"{fill}\" stroke=\"{stroke}\" \
        stroke-width=\"1\"/>\n",
-        cx - w / 2.0
-      )
-    };
+      cx - w / 2.0
+    )
+  };
+  let line_margin = |i: usize| match styled.line_frames.get(i) {
+    Some(Some(_)) => MARGIN,
+    _ => 0.0,
+  };
+  // The width of each line, its own box included. A `Column` lines these
+  // up at one edge of the block, which is centered on `cx` as a whole.
+  let widths: Vec<f64> = markups
+    .iter()
+    .zip(&sizes)
+    .enumerate()
+    .map(|(i, (m, s))| text_width(m, *s) + 2.0 * line_margin(i))
+    .collect();
+  let block_width = widths.iter().copied().fold(0.0, f64::max);
+  let line_cx = |w: f64| {
+    use crate::functions::graphics::ColumnAlignment;
+    match styled.line_alignment {
+      ColumnAlignment::Left => cx - (block_width - w) / 2.0,
+      ColumnAlignment::Center => cx,
+      ColumnAlignment::Right => cx + (block_width - w) / 2.0,
+    }
+  };
   let mut lines = Vec::with_capacity(markups.len());
   // A whole framed title has a margin above its first line.
   let outer = if styled.frame.is_some() { MARGIN } else { 0.0 };
   let mut y = 1.0 + outer;
   for (i, (markup, size)) in markups.iter().zip(&sizes).enumerate() {
     let frame = styled.line_frames.get(i).and_then(Option::as_ref);
-    let margin = if frame.is_some() { MARGIN } else { 0.0 };
+    let margin = line_margin(i);
     let line_h = line_height(*size);
+    let cx = line_cx(widths[i]);
     let frame_rect = frame.map_or_else(String::new, |f| {
-      rect(
-        f,
-        text_width(markup, *size) + 2.0 * margin,
-        y,
-        line_h + 2.0 * margin,
-      )
+      rect(f, cx, widths[i], y, line_h + 2.0 * margin)
     });
     lines.push(FramedTitleLine {
       frame_rect,
+      cx,
       baseline: y + margin + ascent(*size),
       markup: markup.clone(),
     });
@@ -26836,14 +26861,9 @@ fn framed_label_svg(
   }
   let height = y + outer + 2.0;
   if let Some(frame) = &styled.frame {
-    let w = markups
-      .iter()
-      .zip(&sizes)
-      .map(|(m, s)| text_width(m, *s))
-      .fold(0.0, f64::max)
-      + 2.0 * MARGIN;
+    let w = block_width + 2.0 * MARGIN;
     if let Some(first) = lines.first_mut() {
-      first.frame_rect = rect(frame, w, 1.0, y + MARGIN - 1.0);
+      first.frame_rect = rect(frame, cx, w, 1.0, y + MARGIN - 1.0);
     }
   }
   Some((lines, height))

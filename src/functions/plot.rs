@@ -6602,34 +6602,11 @@ pub(crate) fn plot_labels_svg(
     }
     let title_pitch = line_pitch(fs / sf) * sf;
     labels_svg.push_str(&title_frame_svg(sl, cx, ty, fs, sf, title_pitch));
-    // A `Column` title lines its rows up at one edge (the left one unless
-    // it asks otherwise), the block as a whole centered over the plot;
-    // every other title centers each line on its own.
-    let alignment = if sl.extra_lines.is_empty() || !sl.segments.is_empty() {
-      crate::functions::graphics::ColumnAlignment::Center
-    } else {
-      sl.line_alignment
-    };
+    // A `Column` title lines its rows up at one edge, the block as a whole
+    // centered over the plot.
+    let (alignment, line_xs) = sl.line_anchors(cx, fs / sf, fit, sf);
     let anchor = alignment.text_anchor();
-    let bold = if sl.bold {
-      plot_padding::BOLD_WIDTH_SCALE
-    } else {
-      1.0
-    };
-    let tx = if alignment == crate::functions::graphics::ColumnAlignment::Center
-    {
-      cx
-    } else {
-      let w = sl.widest_line_width(fs / sf, fit) * sf * bold;
-      alignment.anchor_x(cx, w)
-    };
-    // The lines of one item of a `Column` center on that item.
-    let line_xs: Vec<f64> = sl
-      .line_group_shifts(alignment, fs / sf, fit, sf * bold)
-      .iter()
-      .map(|shift| tx + shift)
-      .collect();
-    let tx = line_xs.first().copied().unwrap_or(tx);
+    let tx = line_xs[0];
     // A plain string with line breaks stacks its lines too.
     let body = if sl.markup.is_none()
       && sl.extra_line_count() == 0
@@ -6643,8 +6620,6 @@ pub(crate) fn plot_labels_svg(
         cx,
         title_pitch,
       )
-    } else if sl.line_groups.is_empty() {
-      sl.svg_scaled_stacked(sf * fit, tx, title_pitch)
     } else {
       sl.svg_scaled_stacked_at(sf * fit, &line_xs, title_pitch)
     };
@@ -6795,12 +6770,14 @@ fn chart_title_svg(
     return frame
       + &inline_segments_svg(&sl.segments, cx, ty, fs, fill, style_attrs, sf);
   }
+  let (alignment, xs) = sl.line_anchors(cx, fs / sf, 1.0, sf);
+  let (x, anchor) = (xs[0], alignment.text_anchor());
   frame
     + &format!(
-      "<text x=\"{cx:.decimals$}\" y=\"{ty:.decimals$}\" text-anchor=\"middle\" \
+      "<text x=\"{x:.decimals$}\" y=\"{ty:.decimals$}\" text-anchor=\"{anchor}\" \
        font-family=\"sans-serif\" font-size=\"{fs:.0}\" \
        fill=\"{fill}\"{style_attrs}>{}</text>\n",
-      sl.svg_scaled_stacked(sf, cx, pitch)
+      sl.svg_scaled_stacked_at(sf, &xs, pitch)
     )
 }
 
