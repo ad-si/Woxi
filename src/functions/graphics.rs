@@ -44048,6 +44048,15 @@ fn decimal_split_width(cell: &Expr, ch: char) -> Option<(f64, f64)> {
   {
     cell = &args[0];
   }
+  // A picture (graphic, image, nested grid) or a `Spacer` is not a line of
+  // text: it has no characters to line up and keeps its own width, even
+  // when the markup standing in for it has no tags.
+  if matches!(cell, Expr::FunctionCall { name, .. } if name == "Spacer")
+    || grid_cell_graphic(cell).is_some()
+    || grid_image_shown_size(cell).is_some()
+  {
+    return None;
+  }
   let s = expr_to_svg_markup(cell);
   if s.contains('<') {
     return None;
@@ -47141,6 +47150,11 @@ fn grid_svg_styled_internal_reporting(
   // wraps to a fixed `ItemSize` width, but a picture cannot, so such a
   // column still grows to hold it.
   let mut rigid_widths: Vec<f64> = vec![0.0; num_cols];
+  // Each single-column cell's measured width, by position, so a column
+  // aligned on a character still holds the items that have no characters
+  // to align (pictures, spacers), which keep their own width.
+  let mut cell_widths: std::collections::HashMap<(usize, usize), f64> =
+    std::collections::HashMap::new();
   // A `BaseForm` cell shows its digits in the fixed-width face, unless a
   // `Text[…]` wrapper (on it, or on the whole grid) sets it in the
   // proportional text face as it does any other text.
@@ -47181,8 +47195,11 @@ fn grid_svg_styled_internal_reporting(
       let cols = span_width(row, j);
       if cols > 1 {
         spans.push((j, cols, w));
-      } else if w > col_widths[j] {
-        col_widths[j] = w;
+      } else {
+        cell_widths.insert((i, j), w);
+        if w > col_widths[j] {
+          col_widths[j] = w;
+        }
       }
     }
   }
@@ -47228,7 +47245,20 @@ fn grid_svg_styled_internal_reporting(
     .collect();
   for (j, dims) in col_decimal_dims.iter().enumerate() {
     if let Some((max_int, max_frac)) = dims {
-      col_widths[j] = (max_int + max_frac) * char_width + col_pad(j);
+      // The items without characters to align are centered in the column
+      // (see the render pass), so it is at least as wide as the widest.
+      let unaligned_w = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| {
+          row.get(j).is_some_and(|cell| {
+            decimal_split_width(cell, col_char(j)).is_none()
+          })
+        })
+        .filter_map(|(i, _)| cell_widths.get(&(i, j)).copied())
+        .fold(0.0_f64, f64::max);
+      col_widths[j] =
+        ((max_int + max_frac) * char_width + col_pad(j)).max(unaligned_w);
     }
   }
   // `ItemSize` fixes a column's width at `w` of the front end's item-size
