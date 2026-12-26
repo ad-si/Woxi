@@ -65,6 +65,81 @@ const INTEGER_NAME_LANGUAGES: &[&str] = &[
   "Welsh",
 ];
 
+/// Whether `e` is a nonempty list of zeros.
+fn is_zero_vector(e: &Expr) -> bool {
+  matches!(e, Expr::List(items) if !items.is_empty()
+    && items.iter().all(|i| matches!(i, Expr::Integer(0))
+      || matches!(i, Expr::Real(x) if *x == 0.0)))
+}
+
+/// Whether the (nested) list `e` has a symbol for an entry.
+fn holds_symbolic_entries(e: &Expr) -> bool {
+  match e {
+    Expr::List(items) => items.iter().any(|i| {
+      holds_symbolic_entries(i)
+        || matches!(i, Expr::Identifier(s) if !matches!(
+          s.as_str(),
+          "Infinity" | "Indeterminate" | "ComplexInfinity" | "Overflow"
+        ))
+    }),
+    _ => false,
+  }
+}
+
+/// Whether all entries of the (nested) list `e` satisfy `test`.
+fn entries_all(e: &Expr, test: &dyn Fn(&Expr) -> bool) -> bool {
+  match e {
+    Expr::List(items) => items.iter().all(|i| entries_all(i, test)),
+    one => test(one),
+  }
+}
+
+/// Whether a `NumericArray` of the type `kind` can hold the list `data`.
+pub(crate) fn numeric_array_holds(kind: &str, data: &Expr) -> bool {
+  numeric_array_type(kind).is_none_or(|fits| entries_all(data, &*fits))
+    && !matches!(
+      crate::evaluator::evaluate_function_call_ast(
+        "ArrayQ",
+        std::slice::from_ref(data)
+      ),
+      Ok(Expr::Identifier(ref b)) if b == "False"
+    )
+}
+
+/// The entries that the numeric array type `kind` can hold as they are.
+fn numeric_array_type(kind: &str) -> Option<Box<dyn Fn(&Expr) -> bool>> {
+  let bits = |prefix: &str| -> Option<u32> {
+    kind
+      .strip_prefix(prefix)?
+      .parse()
+      .ok()
+      .filter(|b| matches!(b, 8 | 16 | 32 | 64))
+  };
+  if let Some(bits) = bits("Integer") {
+    let bound = 1i128 << (bits - 1);
+    return Some(Box::new(
+      move |e| matches!(e, Expr::Integer(n) if (-bound..bound).contains(n)),
+    ));
+  }
+  if let Some(bits) = bits("UnsignedInteger") {
+    let bound = 1i128 << bits;
+    return Some(Box::new(
+      move |e| matches!(e, Expr::Integer(n) if (0..bound).contains(n)),
+    ));
+  }
+  match kind {
+    "Real32" | "Real64" | "ComplexReal32" | "ComplexReal64" => {
+      Some(Box::new(|e| {
+        !matches!(e, Expr::Identifier(s) if !matches!(
+          s.as_str(),
+          "Infinity" | "Indeterminate" | "ComplexInfinity" | "Overflow"
+        ))
+      }))
+    }
+    _ => None,
+  }
+}
+
 /// The message about the arguments of `name[args…]`, if they are none the
 /// function takes.
 pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
@@ -691,6 +766,173 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[&spec[2]],
       ))
     }
+    ("DiscreteAsymptotic" | "Asymptotic", [_, Expr::Rule { .. }, option])
+      if let Some((Expr::Identifier(o), order, _)) =
+        crate::functions::expr_form::rule_parts(option)
+        && o == "SeriesTermGoal"
+        && crate::functions::predicate_ast::is_numeric_q(order)
+        && !matches!(order, Expr::Integer(n) if *n > 0) =>
+    {
+      let or_infinity = if name == "Asymptotic" {
+        " or Infinity"
+      } else {
+        ""
+      };
+      Some(format_message_slots(
+        &format!(
+          "{name}::aord: Approximation order specification {{}} should be a \
+           positive integer{or_infinity}."
+        ),
+        &[order],
+      ))
+    }
+    ("DivideSides" | "MultiplySides", [_, Expr::Integer(0), ..]) => {
+      let verb = if name == "DivideSides" {
+        "divide"
+      } else {
+        "multiply"
+      };
+      Some(format!(
+        "{name}::arg2: Cannot {verb} sides of an equation or an inequality \
+         by 0."
+      ))
+    }
+    (
+      "Discriminant",
+      [_, var @ (Expr::Rule { .. } | Expr::RuleDelayed { .. })],
+    )
+    | (
+      "Resultant",
+      [_, _, var @ (Expr::Rule { .. } | Expr::RuleDelayed { .. })],
+    ) if !matches!(
+      crate::functions::expr_form::rule_parts(var),
+      Some((Expr::Identifier(o), _, _)) if o == "Modulus" || o == "Method"
+    ) =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::ivar: {{}} is not a valid variable."),
+        &[var],
+      ))
+    }
+    ("RotationTransform", [Expr::List(pair)] | [Expr::List(pair), _])
+      if pair.len() == 2
+        && pair.iter().all(|v| matches!(v, Expr::List(_)))
+        && let Some(zero) = pair.iter().find(|v| is_zero_vector(v)) =>
+    {
+      Some(format_message_slots(
+        "RotationTransform::idir: Direction vector {} has zero magnitude.",
+        &[zero],
+      ))
+    }
+    ("RotationTransform", [_, axis])
+      if crate::functions::predicate_ast::is_numeric_q(axis) =>
+    {
+      Some(format_message_slots(
+        "RotationTransform::inpf2: {} is not a vector or a list of two \
+         vectors.",
+        &[axis],
+      ))
+    }
+    ("RotationTransform", [_, axis @ Expr::List(items), ..])
+      if items.len() == 3 && is_zero_vector(axis) =>
+    {
+      Some(format_message_slots(
+        "RotationTransform::idir: Direction vector {} has zero magnitude.",
+        &[axis],
+      ))
+    }
+    (
+      "RotationTransform",
+      [_, axis @ Expr::List(direction), point @ Expr::List(through)],
+    ) if !direction.iter().any(|v| matches!(v, Expr::List(_)))
+      && !through.iter().any(|v| matches!(v, Expr::List(_)))
+      && (direction.len() != through.len() || direction.len() == 2) =>
+    {
+      Some(if direction.len() == through.len() {
+        format_message_slots(
+          "RotationTransform::v3d: {} is not a vector of length 3.",
+          &[axis],
+        )
+      } else {
+        format_message_slots(
+          "RotationTransform::idim: {} and {} must have the same length.",
+          &[axis, point],
+        )
+      })
+    }
+    (
+      "Downsample" | "Upsample",
+      [
+        array @ Expr::List(items),
+        Expr::Integer(factor @ 1..),
+        offset,
+        ..,
+      ],
+    ) if !items.iter().any(|i| matches!(i, Expr::List(_)))
+      && !matches!(offset, Expr::Integer(o) if (1..=*factor).contains(o))
+      && !matches!(offset, Expr::List(_)) =>
+    {
+      let _ = array;
+      Some(format_message_slots(
+        &format!(
+          "{name}::phase: {{}} is not a positive machine integer not larger \
+           than a corresponding factor or a vector of such numbers of length \
+           1."
+        ),
+        &[offset],
+      ))
+    }
+    ("NumericArray", [data]) if holds_symbolic_entries(data) => {
+      Some(format_message_slots(
+        "NumericArray::nata: Elements in {} are inconsistent with all \
+         supported types.",
+        &[data],
+      ))
+    }
+    ("NumericArray", [data, Expr::String(kind)])
+      if let Some(fits) = numeric_array_type(kind)
+        && (matches!(data, Expr::List(_))
+          || crate::functions::predicate_ast::is_numeric_q(data)) =>
+    {
+      let ragged = !matches!(data, Expr::List(_))
+        || matches!(
+          crate::evaluator::evaluate_function_call_ast(
+            "ArrayQ",
+            std::slice::from_ref(data)
+          ),
+          Ok(Expr::Identifier(ref b)) if b == "False"
+        );
+      if ragged {
+        return Some(format_message_slots(
+          "NumericArray::lend: The argument at position 1 in {} should be a \
+           list of data.",
+          &[&call()],
+        ));
+      }
+      if entries_all(data, &fits) {
+        return None;
+      }
+      Some(format_message_slots(
+        &format!(
+          "NumericArray::nconvsa: The argument {{}} cannot be automatically \
+           converted to a NumericArray of type {kind}. Try using one of the \
+           following conversion methods: \"Round\", \"ClipAndCoerce\" or \
+           \"ClipAndRound\"."
+        ),
+        &[data],
+      ))
+    }
+    ("Subsequences", [_, _, part])
+      if matches!(part, Expr::Identifier(s) if s != "All" && s != "None")
+        || matches!(part, Expr::String(_) | Expr::Real(_)) =>
+    {
+      Some(format_message_slots(
+        "Subsequences::seq: Position 3 of {} must be All, None, m, {m}, \
+         {m, n} or {m, n, s}, where m and n are integers and s is a nonzero \
+         integer.",
+        &[&call()],
+      ))
+    }
     ("Curl", [Expr::List(field), Expr::List(vars), Expr::String(_)])
       if vars.len() == 2
         && field.len() != 2
@@ -738,6 +980,17 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[&spec[0]],
       ))
     }
+    ("BernsteinBasis", [degree, _, _])
+      if matches!(degree, Expr::Integer(..=-1) | Expr::Real(_))
+        || matches!(degree, Expr::FunctionCall { name, .. }
+          if name == "Rational" || name == "Complex") =>
+    {
+      Some(format_message_slots(
+        "BernsteinBasis::intnm: Non-negative machine-sized integer expected \
+         at position 1 in {}.",
+        &[&call()],
+      ))
+    }
     ("CardinalBSplineBasis", [degree, _])
       if matches!(degree, Expr::Real(_) | Expr::String(_) | Expr::List(_))
         || matches!(degree, Expr::FunctionCall { name, .. }
@@ -782,6 +1035,14 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
          be a numeric vector of length {} in order to conform with the \
          domain specified.",
         classes.len()
+      ))
+    }
+    ("Root", [number @ (Expr::Integer(_) | Expr::Real(_)), f, ..])
+      if matches!(f, Expr::Function { .. }) =>
+    {
+      Some(format_message_slots(
+        "Root::nup: {} is not a univariate polynomial.",
+        &[number],
       ))
     }
     (

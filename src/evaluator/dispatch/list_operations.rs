@@ -4309,23 +4309,65 @@ pub fn dispatch_list_operations(
     "Subsequences" if !args.is_empty() && args.len() <= 2 => {
       return Some(list_helpers_ast::subsequences_ast(args));
     }
-    // Subsequences[list, nspec, s]: only the first s subsequences.
+    // Subsequences[list, nspec, s]: the subsequences that Take picks by s.
     "Subsequences" if args.len() == 3 => {
-      let Expr::Integer(limit) = &args[2] else {
-        return Some(Ok(unevaluated(name, args)));
+      let all = match list_helpers_ast::subsequences_ast(&args[..2]) {
+        Ok(all @ Expr::List(_)) => all,
+        Ok(_) => return Some(Ok(unevaluated(name, args))),
+        Err(e) => return Some(Err(e)),
       };
-      if *limit < 0 {
-        return Some(Ok(unevaluated(name, args)));
+      let taken = crate::quietly(|| {
+        crate::evaluator::evaluate_function_call_ast(
+          "Take",
+          &[all.clone(), args[2].clone()],
+        )
+      });
+      if let Ok(Expr::List(_)) = taken {
+        return Some(taken);
       }
-      let limit = *limit as usize;
-      return Some(list_helpers_ast::subsequences_ast(&args[..2]).map(
-        |r| match r {
-          Expr::List(ref items) if items.len() > limit => {
-            Expr::List(items[..limit].to_vec().into())
+      if matches!(&args[2], Expr::List(p)
+        if matches!(p.as_slice(), [Expr::Integer(0)]))
+      {
+        return Some(Ok(Expr::List(vec![].into())));
+      }
+      let Expr::List(items) = &all else {
+        unreachable!()
+      };
+      let span: Option<Vec<i128>> = match &args[2] {
+        Expr::Integer(n) if *n >= 0 => Some(vec![1, *n, 1]),
+        Expr::Integer(n) => Some(vec![*n, -1, 1]),
+        Expr::List(parts) => {
+          let given: Option<Vec<i128>> =
+            parts.iter().map(expr_to_i128).collect();
+          match given.as_deref() {
+            Some([m]) => Some(vec![*m, *m, 1]),
+            Some([m, n]) => Some(vec![*m, *n, 1]),
+            Some([_, _, _]) => given,
+            _ => None,
           }
-          other => other,
-        },
-      ));
+        }
+        _ => None,
+      };
+      if let Some(span) = span {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          &format!(
+            "Subsequences::take: Not all elements were found when attempting \
+             to take the sequence {{}} from {{}}, which has length {}.",
+            items.len()
+          ),
+          &[
+            &Expr::List(
+              span
+                .into_iter()
+                .map(Expr::Integer)
+                .collect::<Vec<_>>()
+                .into(),
+            ),
+            &unevaluated(name, &args[..2]),
+          ],
+        ));
+      }
+      return Some(Ok(unevaluated(name, args)));
     }
     "Groupings" if args.len() == 2 => {
       return Some(list_helpers_ast::groupings_ast(args));

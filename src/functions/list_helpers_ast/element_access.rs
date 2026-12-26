@@ -183,6 +183,42 @@ fn atomic_arg_result(
   list: &Expr,
   default: Option<&Expr>,
 ) -> Option<Result<Expr, InterpreterError>> {
+  // `x_?t` is `PatternTest[x_, t]`, `x_:v` is `Optional[x_, v]`.
+  let parts = match list {
+    Expr::PatternTest {
+      name,
+      head,
+      blank_type,
+      test,
+    } => Some((
+      Expr::Pattern {
+        name: name.clone(),
+        head: head.clone(),
+        blank_type: *blank_type,
+      },
+      test.as_ref().clone(),
+    )),
+    Expr::PatternOptional {
+      name,
+      head,
+      default: Some(value),
+    } => Some((
+      Expr::Pattern {
+        name: name.clone(),
+        head: head.clone(),
+        blank_type: 1,
+      },
+      value.as_ref().clone(),
+    )),
+    _ => None,
+  };
+  if let Some((pattern, second)) = parts {
+    return match fname {
+      "First" => Some(Ok(pattern)),
+      "Last" => Some(Ok(second)),
+      _ => None,
+    };
+  }
   if !crate::functions::list_helpers_ast::sorting::is_atomic_arg(list) {
     return None;
   }

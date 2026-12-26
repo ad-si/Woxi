@@ -19875,10 +19875,10 @@ pub fn evaluate_interpolating_function(
   }
 
   if !(2..=4).contains(&func_args.len()) || call_args.len() != 1 {
-    return Err(InterpreterError::EvaluationError(
-      "InterpolatingFunction expects domain and data, called with one argument"
-        .into(),
-    ));
+    return Ok(Expr::CurriedCall {
+      func: Box::new(call("InterpolatingFunction", func_args.to_vec())),
+      args: call_args.to_vec(),
+    });
   }
 
   // Tensor-valued data: `{{x, {…}}, …}` interpolates component-wise.

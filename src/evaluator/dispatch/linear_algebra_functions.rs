@@ -53,6 +53,39 @@ fn kernel_width_check(
   Ok(radii.iter().map(|r| (*r).min(MACHINE)).collect())
 }
 
+/// The radius `head[r, w]` works with: a negative one covers the width, or
+/// is 0 in a list of radii.
+fn radius_within(radius: &Expr, width: &Expr) -> Expr {
+  let negative = |e: &Expr| {
+    crate::functions::math_ast::try_eval_to_f64(e).is_some_and(|r| r < 0.0)
+  };
+  match radius {
+    Expr::List(items) if items.iter().any(negative) => Expr::List(
+      items
+        .iter()
+        .map(|r| {
+          if negative(r) {
+            Expr::Integer(0)
+          } else {
+            r.clone()
+          }
+        })
+        .collect::<Vec<_>>()
+        .into(),
+    ),
+    Expr::List(_) => radius.clone(),
+    one if negative(one) => {
+      let widths = match width {
+        Expr::List(items) => items.to_vec(),
+        w => vec![w.clone()],
+      };
+      let widest = widths.iter().filter_map(expr_to_i128).max().unwrap_or(0);
+      Expr::Integer(widest / 2)
+    }
+    _ => radius.clone(),
+  }
+}
+
 /// `BoxMatrix[r, w]` / `DiamondMatrix[r, w]`: the structuring element of
 /// radius `r` centered in a grid `w` wide along each dimension, zero
 /// elsewhere. Both radius and width may be given per dimension.
@@ -79,6 +112,7 @@ fn structuring_element_in_width(
     kernel_width_ilsmp(name, width);
     Some(Ok(unevaluated(name, args)))
   };
+  let radius = &radius_within(radius, width);
   let (Some(radii), Some(widths)) = (spec(radius), spec(width)) else {
     return ilsmp();
   };
@@ -1223,25 +1257,26 @@ pub fn dispatch_linear_algebra_functions(
     }
     // DiskMatrix[r, w]: the disk centered in a w×w (or w1×w2×…) array.
     "DiskMatrix" if args.len() == 2 => {
+      let radius = &radius_within(&args[0], &args[1]);
       let spec = |e: &Expr| -> Option<Vec<i128>> {
         match e {
           Expr::List(elems) => elems.iter().map(cross_radius).collect(),
           other => cross_radius(other).map(|r| vec![r]),
         }
       };
-      let real_radii: Option<Vec<f64>> = match &args[0] {
+      let real_radii: Option<Vec<f64>> = match radius {
         Expr::List(elems) => elems.iter().map(disk_radius).collect(),
         other => disk_radius(other).map(|r| vec![r]),
       };
       if let (Some(radii), Some(widths), Some(real_radii)) =
-        (spec(&args[0]), spec(&args[1]), real_radii)
+        (spec(radius), spec(&args[1]), real_radii)
       {
         let radii =
           match kernel_width_check(name, &args[1], &radii, &widths, args) {
             Ok(radii) => radii,
             Err(result) => return Some(result),
           };
-        let rank = match (&args[0], &args[1]) {
+        let rank = match (radius, &args[1]) {
           (Expr::List(_), _) | (_, Expr::List(_)) => {
             radii.len().max(widths.len())
           }
@@ -3127,7 +3162,7 @@ pub fn dispatch_linear_algebra_functions(
         && pair.len() == 2
         && let (Expr::List(u), Expr::List(v)) = (&pair[0], &pair[1])
         && u.len() == v.len()
-        && u.len() >= 3
+        && (u.len() >= 3 || u.len() == 2 && args.len() == 2)
         && args.len() <= 2
       {
         let n = u.len();

@@ -1,7 +1,7 @@
 use super::*;
 
 pub mod arg_count;
-mod argument_messages;
+pub(crate) mod argument_messages;
 mod association_functions;
 mod audio_functions;
 mod boolean_functions;

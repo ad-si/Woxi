@@ -14970,8 +14970,29 @@ pub fn string_take_drop_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     return Ok(Expr::List(per_string.into()));
   }
-  let taken = string_take_ast(args)?;
-  let dropped = string_drop_ast(args)?;
+  let (taken, dropped) = crate::quietly(|| {
+    Ok::<_, InterpreterError>((string_take_ast(args)?, string_drop_ast(args)?))
+  })?;
+  let left = |e: &Expr, head: &str| matches!(e, Expr::FunctionCall { name, .. } if name == head);
+  if left(&taken, "StringTake") || left(&dropped, "StringDrop") {
+    let number = crate::functions::list_helpers_ast::expr_to_i128;
+    let span = match &args[1] {
+      Expr::List(items) => match items.as_slice() {
+        [m] => number(m).map(|m| (m, m)),
+        [m, n, ..] => number(m).zip(number(n)),
+        [] => None,
+      },
+      one => number(one).map(|n| if n < 0 { (n, -1) } else { (1, n) }),
+    };
+    match (&args[0], span) {
+      (Expr::String(s), Some((m, n))) => crate::emit_message(&format!(
+        "StringTakeDrop::take: Cannot take positions {m} through {n} in {s}."
+      )),
+      (Expr::String(_), None) => emit_seqs("StringTakeDrop", args),
+      _ => emit_strse("StringTakeDrop", args),
+    }
+    return Ok(unevaluated("StringTakeDrop", args));
+  }
   Ok(Expr::List(vec![taken, dropped].into()))
 }
 

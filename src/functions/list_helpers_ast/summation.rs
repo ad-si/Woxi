@@ -1255,6 +1255,9 @@ pub fn product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if reports_complex_bounds(args, "Product") {
     return Ok(unevaluated("Product", args));
   }
+  if let Some(value) = with_distinct_indices(args, product_ast)? {
+    return Ok(value);
+  }
   if let Some(expanded) = expand_index_dependent_symbols(args) {
     return product_ast(&expanded);
   }
@@ -1813,6 +1816,30 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
                 vec![one_plus_a, max_expr.clone()],
               ));
             }
+          }
+
+          // From a later start the first factors are divided out:
+          //   Product[k + a, {k, 3, n}]
+          //     = Pochhammer[1 + a, n]/((1 + a) (2 + a)).
+          if let Some(first @ 2..=20) = min_concrete
+            && max_concrete.is_none()
+            && !max_is_infinity
+            && let Some(a) = linear_shift_of_var(body, &var_name)
+            && !crate::functions::predicate_ast::is_numeric_q(&a)
+          {
+            let one_plus_a = crate::evaluator::evaluate_expr_to_expr(&plus2(
+              Expr::Integer(1),
+              a.clone(),
+            ))?;
+            let skipped = times(
+              (1..first)
+                .map(|k| plus2(Expr::Integer(k), a.clone()))
+                .collect(),
+            );
+            return crate::evaluator::evaluate_expr_to_expr(&div2(
+              call("Pochhammer", vec![one_plus_a, max_expr.clone()]),
+              skipped,
+            ));
           }
 
           // Rational telescoping product:
@@ -2855,6 +2882,51 @@ fn expand_index_dependent_symbols(args: &[Expr]) -> Option<Vec<Expr>> {
   Some(new_args)
 }
 
+/// `work` on a multiple sum or product whose inner index has the name of an
+/// outer one, `Sum[k, {k, 3}, {k, 4}]`, with the inner one renamed: it hides
+/// the outer one in the summand and in later ranges. `None` if no index is
+/// repeated or the value still holds the new name.
+fn with_distinct_indices(
+  args: &[Expr],
+  work: fn(&[Expr]) -> Result<Expr, InterpreterError>,
+) -> Result<Option<Expr>, InterpreterError> {
+  const FRESH: &str = "$woxiInnerIndex";
+  let index = |spec: &Expr| match spec {
+    Expr::List(items) if items.len() >= 2 => match &items[0] {
+      Expr::Identifier(name) => Some(name.clone()),
+      _ => None,
+    },
+    _ => None,
+  };
+  let Some((at, name)) = (2..args.len()).rev().find_map(|j| {
+    let name = index(&args[j])?;
+    args[1..j]
+      .iter()
+      .any(|spec| index(spec).as_ref() == Some(&name))
+      .then_some((j, name))
+  }) else {
+    return Ok(None);
+  };
+  let fresh_name = format!("{FRESH}{at}");
+  let fresh = Expr::Identifier(fresh_name.clone());
+  let mut renamed = args.to_vec();
+  renamed[0] =
+    crate::syntax::substitute_index_variable(&args[0], &name, &fresh);
+  if let Expr::List(items) = &args[at] {
+    let mut items = items.to_vec();
+    items[0] = fresh.clone();
+    renamed[at] = Expr::List(items.into());
+  }
+  for spec in &mut renamed[at + 1..] {
+    *spec = crate::syntax::substitute_index_variable(spec, &name, &fresh);
+  }
+  let value = work(&renamed)?;
+  Ok(
+    (!crate::functions::polynomial_ast::contains_var(&value, &fresh_name))
+      .then_some(value),
+  )
+}
+
 pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let depth = SUM_DEPTH.get();
   if depth == 0 {
@@ -2978,6 +3050,9 @@ fn sum_ast_nested(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if reports_complex_bounds(args, "Sum") {
     return Ok(unevaluated("Sum", args));
+  }
+  if let Some(value) = with_distinct_indices(args, sum_ast)? {
+    return Ok(value);
   }
   if let Some(expanded) = expand_index_dependent_symbols(args) {
     return sum_ast(&expanded);

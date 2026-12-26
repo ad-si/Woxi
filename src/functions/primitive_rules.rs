@@ -841,6 +841,11 @@ fn wave_or_inverse(
   if head == "Log" {
     return (k == 1).then(|| logarithm_of(m, argument, var)).flatten();
   }
+  if k == 1
+    && let Some(value) = wave_about_a_point(m, head, argument, var)
+  {
+    return Some(value);
+  }
   let c = multiple(argument, var)?;
   let u = argument;
   let template = match (m, head, k) {
@@ -904,6 +909,47 @@ fn wave_or_inverse(
     )));
   }
   with_cuts(eval(&div2(value, pow2(c, int(m + 1)))))
+}
+
+/// `x^m Tan[a x + b]` and `x^m Coth[a x + b]`. With `e` the exponential
+/// `-E^(2 I u)` or `E^(2 u)`, whose logarithm has the slope `s`, the function
+/// is a constant plus a multiple of `PolyLog[0, e]`, and
+/// `PolyLog[j, e]/s` is an integral of `PolyLog[j - 1, e]`.
+fn wave_about_a_point(
+  m: i128,
+  head: &str,
+  u: &Expr,
+  var: &str,
+) -> Option<Expr> {
+  if !(1..=MAX_POWER).contains(&m) {
+    return None;
+  }
+  let (a, _) = linear(u, var)?;
+  let (lead, weight, e, s) = match head {
+    "Tan" => ("I", "2 I", "-E^(2 I u$)", "2 I a$"),
+    "Coth" => ("-1", "-2", "E^Expand[2 u$]", "2 a$"),
+    _ => return None,
+  };
+  let mut terms = vec![format!("({lead}) x$^{}/{}", m + 1, m + 1)];
+  let mut falling = 1i128;
+  for j in 0..=m {
+    let sign = if j % 2 == 0 { "" } else { "-" };
+    let polylog = if j == 0 {
+      format!("(-Log[1 - ({e})])")
+    } else {
+      format!("PolyLog[{}, {e}]", j + 1)
+    };
+    terms.push(format!(
+      "({weight}) ({sign}{falling}) x$^{} {polylog}/({s})^{}",
+      m - j,
+      j + 1
+    ));
+    falling *= m - j;
+  }
+  with_cuts(form(
+    &terms.join(" + "),
+    &[("x$", &id_expr(var)), ("u$", u), ("a$", &a)],
+  ))
 }
 
 /// `u^m f[u]`, integrated by parts `m` times into polylogarithms of orders

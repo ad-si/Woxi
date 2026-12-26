@@ -5790,6 +5790,44 @@ pub fn majority_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(call("Majority", sorted))
 }
 
+/// The arguments of `BooleanMinterms` or `BooleanMaxterms` with a single
+/// index as a list of one, and rows of 0 and 1 as rows of truth values.
+fn listed_terms(args: &[Expr]) -> Vec<Expr> {
+  let mut out = args.to_vec();
+  let count = match args.get(1) {
+    Some(Expr::Integer(n)) => *n,
+    Some(Expr::List(vars)) => vars.len() as i128,
+    _ => return out,
+  };
+  match &args[0] {
+    Expr::Integer(k) if (1..=32).contains(&count) => {
+      let index = k.rem_euclid(1i128 << count);
+      out[0] = Expr::List(vec![Expr::Integer(index)].into());
+    }
+    Expr::List(rows)
+      if !rows.is_empty()
+        && rows.iter().all(|row| {
+          matches!(row, Expr::List(cells) if !cells.is_empty()
+            && cells.iter().all(|c| matches!(c, Expr::Integer(_))))
+        }) =>
+    {
+      let row = |r: &Expr| match r {
+        Expr::List(cells) => Expr::List(
+          cells
+            .iter()
+            .map(|c| bool_expr(matches!(c, Expr::Integer(n) if n % 2 != 0)))
+            .collect::<Vec<_>>()
+            .into(),
+        ),
+        other => other.clone(),
+      };
+      out[0] = Expr::List(rows.iter().map(row).collect::<Vec<_>>().into());
+    }
+    _ => {}
+  }
+  out
+}
+
 /// `BooleanMinterms[spec, n]` / `BooleanMaxterms[spec, n]` — the same
 /// function as the variable-list form, but of an unnamed `n` variables, so
 /// wolframscript hands back the opaque `BooleanFunction["BDD" -> …]`
@@ -5854,6 +5892,7 @@ fn boolean_terms_object(
 /// specification gives False. Boolean expressions and other malformed
 /// specifications emit ::bspec.
 pub fn boolean_minterms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let args = &listed_terms(args)[..];
   if let Some(object) = boolean_terms_object("BooleanMinterms", args, true) {
     return object;
   }
@@ -6065,6 +6104,7 @@ pub fn unate_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// empty specification is True, and covering every index collapses to
 /// False.
 pub fn boolean_maxterms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let args = &listed_terms(args)[..];
   let unevaluated = || unevaluated("BooleanMaxterms", args);
   if args.len() != 2 {
     return Ok(unevaluated());

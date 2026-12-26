@@ -16495,17 +16495,32 @@ Found by replacing one part of a test snippet by another value.
   grouped differently.
 - `Exp[1.*^10]` and other results past about `10^(6 10^8)` are `Infinity` or
   `Overflow[]`; WL has arbitrary-precision numbers up to `$MaxNumber`.
-- `Integrate[1/(Exp[x] - 3), {x, 2, Infinity}]` stays unevaluated.
 - A negative string term does not sort by its string (`"e" - "c"` is
   `-"c" + "e"` in WL).
 - `ContinuedFractionK[n, {n, 1, Infinity}]` and other infinite continued
   fractions with polynomial terms, and symbolic lengths, stay unevaluated.
 - `MittagLefflerE` of negative orders, of order `3/2` and with three
   arguments has no closed forms.
-- `Asymptotic[f, {x, x0, n}]` is not expanded for `x0 != 0`.
 - `Reduce[E^x <= c, x]` and `Reduce[Abs[x]^3 <= 2, x]` treat `x` as real.
 - `Series[Sign[x + 1], {x, 0, 2}]` differentiates `Sign`.
 - `GaussianMatrix[{3, 0.7}, {3, 3, 1}]` (derivatives of higher rank) stays
   unevaluated.
 - `Sum[KroneckerDelta[n - m], {n, 0, Infinity}]` is `UnitStep[m]` in WL.
 - `Solve[x^2 == 2, Modulus -> 7]` needs its variables named.
+- `Reduce[x^3 + x == y && y > 0, x]` gives the radicals instead of `Root`
+  objects of the real and imaginary parts, and `Reduce[x^6 + x^3 == y, x]`
+  stays unevaluated.
+- `Reduce[x^4 - y^2 == 0, x]` has roots of `y^2` instead of `Sqrt[y]`, and
+  `Reduce[E^b > 12, b]` treats `b` as real.
+- `Solve[E^b == 12 a, b, Reals]` does not state the condition `a > 0`.
+- `Series[EllipticE[m], {m, 1, 1}]` (logarithmic terms) stays unevaluated.
+- `Trace[expr, form]` is not implemented.
+- `Integrate[x^2 Cot[2 x], x]` keeps its factors apart, and
+  `Integrate[x^3 Tanh[2 x + 1], x]` stays unevaluated.
+- `Sum[1/2^k, {k, 1, Infinity}, {k, 1, Infinity}]` (an index given twice) is 1
+  in WL and diverges here.
+- `FourierCosTransform[Exp[-t^3], t, w]` stays unevaluated.
+- `AdjacencyMatrix` of a graph with loops gives a list, not a `SparseArray`.
+- `NIntegrate` complains once about symbolic limits or integrands, WL three
+  times.
+- Messages about numbers as arguments (`Clip::rtwo`) are laid out in one line.

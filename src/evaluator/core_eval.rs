@@ -7212,10 +7212,9 @@ pub fn compare_values(
   // A chain of three or more with a number in it that has no order is
   // reported three times over, and loses the ends that are known to hold.
   if let Some(op) = monotone_op
-    && operators.len() >= 2
     && let Some(message) = unorderable_message(op, &values)
   {
-    for _ in 0..3 {
+    for _ in 0..if operators.len() == 1 { 1 } else { 3 } {
       crate::emit_message(&message);
     }
     let decided = |k: usize| {

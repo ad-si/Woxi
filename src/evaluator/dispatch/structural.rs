@@ -131,7 +131,9 @@ pub fn dispatch_structural(
         (expr_to_i128(&args[0]), expr_to_i128(&args[1]))
       {
         if d == 0 {
-          return Some(Ok(id_expr("ComplexInfinity")));
+          return Some(crate::evaluator::evaluate_function_call_ast(
+            "Divide", args,
+          ));
         }
         return Some(Ok(crate::functions::math_ast::make_rational(n, d)));
       }

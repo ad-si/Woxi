@@ -1913,7 +1913,11 @@ pub fn hurwitz_lerch_phi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       && let Some(value) =
         crate::functions::infinite_sums::rational_alternating_zeta(*order, a)
     {
-      return Ok(value);
+      return if matches!(a, Expr::Integer(_)) {
+        crate::evaluator::evaluate_function_call_ast("Expand", &[value])
+      } else {
+        Ok(value)
+      };
     }
     match s {
       Expr::Integer(0) => return Ok(make_rational(1, 2)),

@@ -4035,10 +4035,10 @@ mod chained_order_comparisons {
     let (result, w) = run("1 < I < 0");
     assert_eq!(result, "False");
     assert_eq!(w.len(), 4, "{w:?}");
-    // No numeric partner: no message.
+    // A symbolic partner makes no difference.
     let (result, w) = run("x < I");
     assert_eq!(result, "x < I");
-    assert!(w.is_empty(), "{w:?}");
+    assert_eq!(w.len(), 1, "{w:?}");
     let (result, w) = run("I < x < 2");
     assert_eq!(result, "I < x < 2");
     assert_eq!(w.len(), 4, "{w:?}");

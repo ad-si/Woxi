@@ -2697,6 +2697,22 @@ pub fn round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Round[x, a] - round x to nearest multiple of a
     let eval_a = crate::evaluator::evaluate_expr_to_expr(&args[1])?;
     let eval_x = crate::evaluator::evaluate_expr_to_expr(&args[0])?;
+    // An exact multiple of the step stays.
+    if crate::functions::predicate_ast::is_numeric_q(&eval_a)
+      && !crate::syntax::contains_inexact(&eval_a)
+      && !crate::syntax::contains_inexact(&eval_x)
+      && !matches!(eval_a, Expr::Integer(_))
+      && !matches!(try_eval_to_f64(&eval_a), Some(a) if a == 0.0)
+      && matches!(
+        crate::evaluator::evaluate_expr_to_expr(&div2(
+          eval_x.clone(),
+          eval_a.clone()
+        ))?,
+        Expr::Integer(_)
+      )
+    {
+      return Ok(eval_x);
+    }
 
     // Complex x with a real step: round the real and imaginary parts
     // componentwise (Round[a + b I, c] = Round[a, c] + Round[b, c] I).

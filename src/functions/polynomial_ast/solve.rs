@@ -4062,9 +4062,49 @@ pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(solutions) = super::solve_periodic::solve_bounded_product(args)
     .or_else(|| super::solve_periodic::solve_mixed_product(args))
   {
-    return Ok(with_logarithms_of_primes(solutions));
+    return Ok(with_logarithms_of_primes(solutions, false));
   }
   let solved = solve_ast_unchecked(args)?;
+  // With parameters, roots of an irreducible polynomial of degree 5 or more.
+  if let [
+    Expr::Comparison {
+      operands,
+      operators,
+    },
+    Expr::Identifier(var),
+  ] = args
+    && matches!(operators[..], [ComparisonOp::Equal])
+    && matches!(&solved, Expr::FunctionCall { name, .. } if name == "Solve")
+    && crate::functions::polynomial_ast::is_polynomial(&operands[0], var)
+    && crate::functions::polynomial_ast::is_polynomial(&operands[1], var)
+    && crate::functions::polynomial_ast::exponent::max_power_int(
+      &operands[0],
+      var,
+    )
+    .max(crate::functions::polynomial_ast::exponent::max_power_int(
+      &operands[1],
+      var,
+    ))
+    .is_some_and(|degree| (5..=1000).contains(&degree))
+    && let Some(cases) = super::reduce::parametric_roots(
+      &minus2(operands[0].clone(), operands[1].clone()),
+      var,
+    )?
+  {
+    let mut solutions = Vec::new();
+    for case in super::reduce::collect_or_terms(&cases) {
+      let Expr::Comparison {
+        operands: sides, ..
+      } = &case
+      else {
+        return Ok(solved);
+      };
+      solutions.push(Expr::List(
+        vec![rule_expr(sides[0].clone(), sides[1].clone())].into(),
+      ));
+    }
+    return Ok(Expr::List(solutions.into()));
+  }
   // Squaring the radicals of an inexact system away lets candidates through
   // that solve the squared equations only (the sign of a `Sqrt` flipped, or
   // complex roots the machine rounding of the elimination kept): those that
@@ -4091,7 +4131,10 @@ pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(solutions);
   }
   if matches!(args.get(2), Some(Expr::Identifier(d)) if d == "Reals") {
-    return Ok(with_logarithms_of_primes(solved));
+    return Ok(with_logarithms_of_primes(
+      solved,
+      has_natural_exponential(&args[0]),
+    ));
   }
   Ok(solved)
 }
@@ -4357,10 +4400,20 @@ fn without_infinite_bounds(system: &Expr) -> Option<Expr> {
   Some(call("And", kept))
 }
 
+/// Whether `e` has a power of `E` with a symbol in the exponent.
+pub(super) fn has_natural_exponential(e: &Expr) -> bool {
+  crate::functions::integrate_kernels::as_power(e).is_some_and(
+    |(base, exponent)| {
+      matches!(base, Expr::Constant(c) | Expr::Identifier(c) if c == "E")
+        && !crate::functions::predicate_ast::is_numeric_q(&exponent)
+    },
+  ) || crate::syntax::any_child(e, has_natural_exponential)
+}
+
 /// Solutions over the reals have their quotients of logarithms of rational
 /// numbers written with the logarithms of primes, so that `Log[8]/Log[2]`
-/// is 3.
-fn with_logarithms_of_primes(solved: Expr) -> Expr {
+/// is 3; with `natural`, for an equation in `E^x`, all of them.
+pub(super) fn with_logarithms_of_primes(solved: Expr, natural: bool) -> Expr {
   fn in_primes(e: &Expr) -> Option<Expr> {
     let Expr::FunctionCall { name, args } = e else {
       return None;
@@ -4452,7 +4505,7 @@ fn with_logarithms_of_primes(solved: Expr) -> Expr {
   let Expr::List(solutions) = &solved else {
     return solved;
   };
-  if !solutions.iter().any(divides_by_logarithm) {
+  if !natural && !solutions.iter().any(divides_by_logarithm) {
     return solved;
   }
   let rewritten =
@@ -14680,21 +14733,11 @@ fn try_solve_inverse_function(
         call1("Log", val.clone())
       }
       // ArcXxxDegrees[inner] == val → inner == Xxx[val Degree]. The
-      // degree-flavored arc functions invert to ordinary trig functions
-      // applied to `val * Degree`.
+      // degree-flavored arc functions invert to the trig functions of
+      // degrees.
       "ArcSinDegrees" | "ArcCosDegrees" | "ArcTanDegrees" | "ArcCotDegrees"
       | "ArcSecDegrees" | "ArcCscDegrees" => {
-        let inverse_name = match name.as_str() {
-          "ArcSinDegrees" => "Sin",
-          "ArcCosDegrees" => "Cos",
-          "ArcTanDegrees" => "Tan",
-          "ArcCotDegrees" => "Cot",
-          "ArcSecDegrees" => "Sec",
-          "ArcCscDegrees" => "Csc",
-          _ => unreachable!(),
-        };
-        let val_deg = times2(val.clone(), const_expr("Degree"));
-        call1(inverse_name, val_deg)
+        call1(name.strip_prefix("Arc")?, val.clone())
       }
       "Log10" => {
         // Log10[inner] == val → inner == 10^val

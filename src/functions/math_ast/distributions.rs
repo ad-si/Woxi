@@ -997,6 +997,36 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  if let Expr::FunctionCall { name, args: dargs } = &args[0]
+    && name == "LogLogisticDistribution"
+    && let [g, s] = &dargs[..]
+  {
+    let x = &args[1];
+    let value = pow2(
+      plus2(int(1), pow2(div2(x.clone(), s.clone()), g.clone())),
+      int(-1),
+    );
+    return eval(&call(
+      "Piecewise",
+      vec![
+        Expr::List(
+          vec![Expr::List(
+            vec![
+              value,
+              Expr::Comparison {
+                operands: vec![x.clone(), int(0)],
+                operators: vec![ComparisonOp::Greater],
+              },
+            ]
+            .into(),
+          )]
+          .into(),
+        ),
+        int(1),
+      ],
+    ));
+  }
+
   let cdf = cdf_ast(args)?;
   if matches!(&cdf, Expr::FunctionCall { name, .. } if name == "CDF") {
     return Ok(unevaluated("SurvivalFunction", args));
@@ -1720,6 +1750,21 @@ pub fn quantile_distribution_closed_form(
       let igr =
         call("InverseGammaRegularized", vec![half_v, int(0), q.clone()]);
       eval(&times2(int(2), igr)).ok()
+    }
+    // Quantile[NakagamiDistribution[m, w], q]
+    //   = Sqrt[w InverseGammaRegularized[m, 0, q]/m].
+    "NakagamiDistribution" if dargs.len() == 2 && is_exact_q => {
+      if q_num == 0.0 {
+        return Some(int(0));
+      }
+      if q_num == 1.0 {
+        return Some(infinity());
+      }
+      let igr = call(
+        "InverseGammaRegularized",
+        vec![dargs[0].clone(), int(0), q.clone()],
+      );
+      eval(&sqrt(div2(times2(dargs[1].clone(), igr), dargs[0].clone()))).ok()
     }
     // Quantile[BetaDistribution[a, b], q] = InverseBetaRegularized[q, a, b].
     // For an exact interior q wolframscript returns an algebraic Root object,

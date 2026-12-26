@@ -4633,6 +4633,43 @@ crate::syntax::MessagePiece::Text("].".to_string()),
       ]));
       return Some(Ok(unevaluated("CircleThrough", args)));
     }
+    "CircleThrough"
+      if args.len() == 1
+        && matches!(&args[0], Expr::List(points)
+        if (2..=3).contains(&points.len())
+        && (1..points.len()).any(|k| {
+          points[..k]
+            .iter()
+            .any(|p| crate::evaluator::expr_equal(p, &points[k]))
+        })) =>
+    {
+      // A repeated point says nothing new.
+      let Expr::List(points) = &args[0] else {
+        unreachable!()
+      };
+      let mut distinct: Vec<Expr> = Vec::new();
+      for p in points {
+        if !distinct.iter().any(|d| crate::evaluator::expr_equal(d, p)) {
+          distinct.push(p.clone());
+        }
+      }
+      return Some(match distinct.as_slice() {
+        [point @ Expr::List(_)] => {
+          Ok(call("Circle", vec![point.clone(), Expr::Integer(0)]))
+        }
+        // The smallest circle through two points.
+        [a @ Expr::List(_), b @ Expr::List(_)] => {
+          Ok(crate::functions::primitive_rules::form(
+            "Circle[(a$ + b$)/2, EuclideanDistance[a$, b$]/2]",
+            &[("a$", a), ("b$", b)],
+          ))
+        }
+        _ => crate::evaluator::evaluate_function_call_ast(
+          "CircleThrough",
+          &[Expr::List(distinct.into())],
+        ),
+      });
+    }
     "CircleThrough" if args.len() == 1 => {
       if let Expr::List(ref pts) = args[0]
         && pts.len() == 3
@@ -4703,6 +4740,46 @@ crate::syntax::MessagePiece::Text("].".to_string()),
             vec![Expr::List(vec![h_eval, k_eval].into()), r_eval],
           )));
         }
+      }
+      // More points lie on the circle through three of them, or on none.
+      if let Expr::List(ref points) = args[0]
+        && points.len() > 3
+        && points.iter().all(|p| {
+          matches!(p, Expr::List(c) if c.len() == 2
+            && c.iter().all(crate::functions::predicate_ast::is_numeric_q))
+        })
+      {
+        let mut distinct: Vec<Expr> = Vec::new();
+        for p in points {
+          if !distinct.iter().any(|d| crate::evaluator::expr_equal(d, p)) {
+            distinct.push(p.clone());
+          }
+        }
+        let circle = distinct.get(..3).and_then(|three| {
+          crate::evaluator::evaluate_function_call_ast(
+            "CircleThrough",
+            &[Expr::List(three.to_vec().into())],
+          )
+          .ok()
+        });
+        if let Some(Expr::FunctionCall { name, args: found }) = &circle
+          && name == "Circle"
+        {
+          let checked = crate::evaluator::evaluate_function_call_ast(
+            "CircleThrough",
+            &[Expr::List(distinct.clone().into()), found[0].clone()],
+          );
+          if let Ok(Expr::FunctionCall { name, .. }) = &checked
+            && name == "Circle"
+            && distinct.len() == points.len()
+          {
+            return Some(checked);
+          }
+        }
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "CircleThrough::indep: CircleThrough does not exist for {}.",
+          &[&args[0]],
+        ));
       }
     }
     "CoordinateBounds" if args.len() == 1 || args.len() == 2 => {
@@ -6464,6 +6541,7 @@ fn qfactorial_ast(
     return value;
   }
   let n = match crate::functions::math_ast::expr_to_i128(n_expr) {
+    Some(n) if n < 0 => return Ok(id_expr("ComplexInfinity")),
     // Past the machine integers it stays as it is.
     Some(n) if (0..=i64::MAX as i128).contains(&n) => n as usize,
     _ => {

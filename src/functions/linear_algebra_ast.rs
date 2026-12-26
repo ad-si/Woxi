@@ -19899,103 +19899,117 @@ pub fn ldl_decomposition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let n = matrix.len();
 
   // Exact entries only; inexact matrices are a documented gap.
-  let mut entries: Vec<Vec<GQNum>> = Vec::with_capacity(n);
-  for row in &matrix {
-    let mut out_row = Vec::with_capacity(n);
-    for cell in row {
-      if let Some(v) = expr_to_gq(cell) {
-        out_row.push(v);
-      } else {
-        let has_real = matrix
-          .iter()
-          .any(|r| r.iter().any(|e| matches!(e, Expr::Real(_))));
-        if !has_real {
-          crate::emit_message(&crate::syntax::format_message_with_expr(
-            "LDLDecomposition::herm: The matrix ",
-            &args[0],
-            " is not Hermitian or real and symmetric.",
-          ));
-        }
-        return Ok(unevaluated());
-      }
-    }
-    entries.push(out_row);
-  }
-
-  // Hermitian check: a[i][j] must equal conj(a[j][i]) (real diagonal).
-  let hermitian =
-    (0..n).all(|i| (i..n).all(|j| entries[i][j] == entries[j][i].conj()));
-  if !hermitian {
+  let not_hermitian = || {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "LDLDecomposition::herm: The matrix ",
       &args[0],
       " is not Hermitian or real and symmetric.",
     ));
+  };
+  let no_pivot = || {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "LDLDecomposition::nopiv: Encountered a zero pivot while attempting LDLDecomposition on matrix ",
+      &args[0],
+      ".",
+    ));
+  };
+  if matrix.iter().flatten().any(crate::syntax::contains_inexact) {
     return Ok(unevaluated());
   }
-
-  // Factorize: d_j = a_jj − Σ_k |l_jk|²·d_k;  l_ij = (a_ij − Σ_k
-  // l_ik·conj(l_jk)·d_k)/d_j. A zero pivot anywhere is ::nopiv.
-  let factor = || -> Option<Result<(Vec<Vec<GQNum>>, Vec<GQNum>), ()>> {
-    let mut l = vec![vec![GQNum::zero(); n]; n];
-    let mut d = vec![GQNum::zero(); n];
-    for j in 0..n {
-      let mut dj = entries[j][j];
-      for k in 0..j {
-        dj = dj.sub(&l[j][k].mul(&l[j][k].conj())?.mul(&d[k])?)?;
-      }
-      if dj.is_zero() {
-        return Some(Err(()));
-      }
-      d[j] = dj;
-      l[j][j] = GQNum::one();
-      for i in j + 1..n {
-        let mut x = entries[i][j];
-        for k in 0..j {
-          x = x.sub(&l[i][k].mul(&l[j][k].conj())?.mul(&d[k])?)?;
-        }
-        l[i][j] = x.div(&dj)?;
-      }
-    }
-    Some(Ok((l, d)))
-  };
-  let (l, d) = match factor() {
-    Some(Ok(ld)) => ld,
-    Some(Err(())) => {
-      crate::emit_message(&crate::syntax::format_message_with_expr(
-        "LDLDecomposition::nopiv: Encountered a zero pivot while attempting LDLDecomposition on matrix ",
-        &args[0],
-        ".",
-      ));
+  let rational: Option<Vec<Vec<GQNum>>> = matrix
+    .iter()
+    .map(|row| row.iter().map(expr_to_gq).collect())
+    .collect();
+  // `l[i][j]` below the diagonal, and `d`.
+  let (l, d_vals): (Vec<Vec<Expr>>, Vec<Expr>) = if let Some(entries) = rational
+  {
+    // Hermitian check: a[i][j] must equal conj(a[j][i]) (real diagonal).
+    let hermitian =
+      (0..n).all(|i| (i..n).all(|j| entries[i][j] == entries[j][i].conj()));
+    if !hermitian {
+      not_hermitian();
       return Ok(unevaluated());
     }
-    None => return Ok(unevaluated()), // i128 overflow
+
+    // Factorize: d_j = a_jj − Σ_k |l_jk|²·d_k;  l_ij = (a_ij − Σ_k
+    // l_ik·conj(l_jk)·d_k)/d_j. A zero pivot anywhere is ::nopiv.
+    let factor = || -> Option<Result<(Vec<Vec<GQNum>>, Vec<GQNum>), ()>> {
+      let mut l = vec![vec![GQNum::zero(); n]; n];
+      let mut d = vec![GQNum::zero(); n];
+      for j in 0..n {
+        let mut dj = entries[j][j];
+        for k in 0..j {
+          dj = dj.sub(&l[j][k].mul(&l[j][k].conj())?.mul(&d[k])?)?;
+        }
+        if dj.is_zero() {
+          return Some(Err(()));
+        }
+        d[j] = dj;
+        l[j][j] = GQNum::one();
+        for i in j + 1..n {
+          let mut x = entries[i][j];
+          for k in 0..j {
+            x = x.sub(&l[i][k].mul(&l[j][k].conj())?.mul(&d[k])?)?;
+          }
+          l[i][j] = x.div(&dj)?;
+        }
+      }
+      Some(Ok((l, d)))
+    };
+    let (l, d) = match factor() {
+      Some(Ok(ld)) => ld,
+      Some(Err(())) => {
+        no_pivot();
+        return Ok(unevaluated());
+      }
+      None => return Ok(unevaluated()), // i128 overflow
+    };
+    let rendered: Option<(Vec<Vec<Expr>>, Vec<Expr>)> = (|| {
+      Some((
+        l.iter()
+          .map(|row| row.iter().map(gq_to_expr).collect())
+          .collect::<Option<_>>()?,
+        d.iter().map(gq_to_expr).collect::<Option<_>>()?,
+      ))
+    })();
+    let Some(rendered) = rendered else {
+      return Ok(unevaluated());
+    };
+    rendered
+  } else {
+    match symbolic_ldl(&matrix)? {
+      Some(Ok(parts)) => parts,
+      Some(Err(())) => {
+        no_pivot();
+        return Ok(unevaluated());
+      }
+      None => {
+        not_hermitian();
+        return Ok(unevaluated());
+      }
+    }
   };
 
-  // Render L as a full unit-lower-triangular matrix and D as values.
-  let mut l_rows: Vec<Expr> = Vec::with_capacity(n);
-  for i in 0..n {
-    let mut row: Vec<Expr> = Vec::with_capacity(n);
-    for j in 0..n {
-      row.push(match j.cmp(&i) {
-        std::cmp::Ordering::Less => match gq_to_expr(&l[i][j]) {
-          Some(e) => e,
-          None => return Ok(unevaluated()),
-        },
-        std::cmp::Ordering::Equal => Expr::Integer(1),
-        std::cmp::Ordering::Greater => Expr::Integer(0),
-      });
-    }
-    l_rows.push(Expr::List(row.into()));
-  }
-  let l_full = Expr::List(l_rows.into());
-  let mut d_vals: Vec<Expr> = Vec::with_capacity(n);
-  for v in &d {
-    match gq_to_expr(v) {
-      Some(e) => d_vals.push(e),
-      None => return Ok(unevaluated()),
-    }
-  }
+  let l_full = Expr::List(
+    l.iter()
+      .enumerate()
+      .map(|(i, row)| {
+        Expr::List(
+          row
+            .iter()
+            .enumerate()
+            .map(|(j, v)| match j.cmp(&i) {
+              std::cmp::Ordering::Less => v.clone(),
+              std::cmp::Ordering::Equal => Expr::Integer(1),
+              std::cmp::Ordering::Greater => Expr::Integer(0),
+            })
+            .collect::<Vec<_>>()
+            .into(),
+        )
+      })
+      .collect::<Vec<_>>()
+      .into(),
+  );
 
   Ok(match target {
     Target::Structured => Expr::List(
@@ -20035,12 +20049,9 @@ pub fn ldl_decomposition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           let v = if i == j {
             Expr::Integer(1)
           } else {
-            match gq_to_expr(&l[i][j]) {
-              Some(e) => e,
-              None => return Ok(unevaluated()),
-            }
+            l[i][j].clone()
           };
-          if !(l[i][j].is_zero() && i != j) {
+          if !(matches!(v, Expr::Integer(0)) && i != j) {
             l_nz.push((i, j, v));
           }
         }
@@ -20059,6 +20070,64 @@ pub fn ldl_decomposition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       )
     }
   })
+}
+
+/// `L D L*` of a Hermitian matrix of exact numbers beyond the Gaussian
+/// rationals: the entries of `L` and of `D`, `Err` at a zero pivot; `None`
+/// if the matrix is not Hermitian.
+#[allow(clippy::type_complexity)]
+fn symbolic_ldl(
+  matrix: &[Vec<Expr>],
+) -> Result<Option<Result<(Vec<Vec<Expr>>, Vec<Expr>), ()>>, InterpreterError> {
+  use crate::evaluator::evaluate_function_call_ast;
+  let n = matrix.len();
+  let simple = |e: Expr| evaluate_function_call_ast("Expand", &[e]);
+  let zero = |e: &Expr| -> Result<bool, InterpreterError> {
+    Ok(matches!(
+      evaluate_function_call_ast("Simplify", std::slice::from_ref(e))?,
+      Expr::Integer(0)
+    ))
+  };
+  let conj = |e: &Expr| call1("Conjugate", e.clone());
+  for i in 0..n {
+    for j in i..n {
+      if !crate::functions::predicate_ast::is_numeric_q(&matrix[i][j])
+        || !zero(&minus2(matrix[i][j].clone(), conj(&matrix[j][i])))?
+      {
+        return Ok(None);
+      }
+    }
+  }
+  let mut l = vec![vec![Expr::Integer(0); n]; n];
+  let mut d: Vec<Expr> = Vec::with_capacity(n);
+  for j in 0..n {
+    let reduced = |i: usize,
+                   l: &[Vec<Expr>],
+                   d: &[Expr]|
+     -> Result<Expr, InterpreterError> {
+      let mut terms = vec![matrix[i][j].clone()];
+      for (k, pivot) in d.iter().enumerate().take(j) {
+        terms.push(times(vec![
+          Expr::Integer(-1),
+          l[i][k].clone(),
+          conj(&l[j][k]),
+          pivot.clone(),
+        ]));
+      }
+      simple(plus(terms))
+    };
+    let pivot = reduced(j, &l, &d)?;
+    if zero(&pivot)? {
+      return Ok(Some(Err(())));
+    }
+    for i in j + 1..n {
+      let x = reduced(i, &l, &d)?;
+      l[i][j] =
+        crate::evaluator::evaluate_expr_to_expr(&div2(x, pivot.clone()))?;
+    }
+    d.push(pivot);
+  }
+  Ok(Some(Ok((l, d))))
 }
 
 /// CoordinateTransform[src -> dst, pt] for the named coordinate systems

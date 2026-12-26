@@ -3323,7 +3323,15 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
       named_char_to_expr(s)
     }
     // An omitted element or argument (`{a,,b}`, `f[a,]`) is `Null`.
-    Rule::OmittedArg | Rule::OmittedTrailingArg => null_expr(),
+    Rule::OmittedArg
+    | Rule::OmittedTrailingArg
+    | Rule::AssociationOmittedLast => {
+      crate::emit_message(
+        "Syntax::com: Warning: comma encountered with no adjacent \
+         expression. The expression will be treated as Null. .",
+      );
+      null_expr()
+    }
     Rule::Identifier
       if pair.as_str().starts_with(HOISTED_PREFIX)
         && let Some(literal) =
@@ -6479,8 +6487,10 @@ fn parse_association(pair: Pair<Rule>) -> Expr {
     let args: Vec<Expr> = inner_pairs
       .into_iter()
       .map(|p| match p.as_rule() {
-        Rule::AssociationItem => parse_association_item(p),
-        _ => pair_to_expr(p.into_inner().next().unwrap()),
+        Rule::AssociationNonRuleItem => {
+          pair_to_expr(p.into_inner().next().unwrap())
+        }
+        _ => pair_to_expr(p),
       })
       .collect();
     call("Association", args)
@@ -11904,6 +11914,9 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
         && args.len() == 2
         && is_output
         && let Expr::List(_) = &args[0]
+        && matches!(&args[1], Expr::String(t)
+          if crate::evaluator::dispatch::argument_messages::
+            numeric_array_holds(t, &args[0]))
         && !matches!(&args[1], Expr::String(t)
           if !crate::evaluator::dispatch::evaluation_control::NUMERIC_ARRAY_TYPES
             .contains(&t.as_str()))

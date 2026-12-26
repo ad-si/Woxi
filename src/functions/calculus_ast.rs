@@ -1560,6 +1560,11 @@ fn definite_by_antiderivative(
     let antideriv = simplify(antideriv);
     let antideriv =
       crate::evaluator::evaluate_expr_to_expr(&antideriv).unwrap_or(antideriv);
+    let antideriv = if symbols.is_empty() {
+      real_logarithms(&antideriv, var, lo, hi)
+    } else {
+      antideriv
+    };
     if antiderivative_is_contradicted(&args[0], &antideriv, var) {
       return Ok(unevaluated("Integrate", args));
     }
@@ -1785,6 +1790,112 @@ fn unbounded_logarithm(e: &Expr, var: &str) -> Option<Expr> {
   .ok()
 }
 
+/// `primitive` with `Log[-g]` for each `Log[g]` of an exponential whose `g`
+/// is negative from `lo` to `hi`: they differ by a constant, and the first is
+/// real there.
+fn real_logarithms(primitive: &Expr, var: &str, lo: &Expr, hi: &Expr) -> Expr {
+  use crate::functions::math_ast::{
+    try_eval_to_f64, try_eval_to_f64_with_infinity,
+  };
+  let has_exponential = |g: &Expr| {
+    fn exponential(e: &Expr, var: &str) -> bool {
+      crate::functions::integrate_kernels::as_power(e).is_some_and(
+        |(base, exponent)| {
+          is_constant_wrt(base, var) && !is_constant_wrt(&exponent, var)
+        },
+      ) || crate::syntax::any_child(e, |c| exponential(c, var))
+    }
+    exponential(g, var)
+  };
+  if let Expr::FunctionCall { name, args } = primitive
+    && name == "Log"
+    && let [g] = &args[..]
+    && has_exponential(g)
+    && let (Some(l), Some(h)) = (
+      try_eval_to_f64_with_infinity(lo),
+      try_eval_to_f64_with_infinity(hi),
+    )
+  {
+    let (l, h) = (l.max(h.min(0.0) - 50.0), h.min(l.max(0.0) + 50.0));
+    const SAMPLES: i32 = 16;
+    let negative = (0..=SAMPLES).all(|k| {
+      // (The ends may be zeros of `g`.)
+      let t = (f64::from(k) + 0.5) / (f64::from(SAMPLES) + 1.0);
+      let at = Expr::Real(l + (h - l) * t);
+      crate::evaluator::evaluate_expr_to_expr(
+        &crate::syntax::substitute_variable(g, var, &at),
+      )
+      .ok()
+      .and_then(|v| try_eval_to_f64(&v))
+      .is_some_and(|v| v < 0.0)
+    });
+    if negative
+      && let Ok(turned) = crate::evaluator::evaluate_function_call_ast(
+        "Expand",
+        &[neg(g.clone())],
+      )
+    {
+      return call1("Log", turned);
+    }
+  }
+  crate::syntax::map_children(primitive, &|c| real_logarithms(c, var, lo, hi))
+}
+
+/// The integral of `f`, which depends on nothing but `var`, over a range
+/// with an infinite end, by the limits of its antiderivative; `None` unless
+/// quadrature agrees.
+fn improper_by_limits(
+  f: &Expr,
+  var: &str,
+  lo: &Expr,
+  hi: &Expr,
+) -> Option<Expr> {
+  use crate::evaluator::{evaluate_expr_to_expr, evaluate_function_call_ast};
+  use crate::functions::math_ast::try_eval_to_f64;
+  if !(is_negative_infinity(lo) || is_infinity(hi))
+    || crate::syntax::contains_inexact(f)
+  {
+    return None;
+  }
+  let mut names = std::collections::BTreeSet::new();
+  for e in [f, lo, hi] {
+    crate::functions::assumed_sign::parameters(e, &mut names);
+  }
+  names.remove(var);
+  if !names.is_empty() {
+    return None;
+  }
+  crate::quietly(|| {
+    let primitive =
+      evaluate_function_call_ast("Integrate", &[f.clone(), id_expr(var)])
+        .ok()?;
+    if expr_contains_head(&primitive, "Integrate") {
+      return None;
+    }
+    let primitive = real_logarithms(&primitive, var, lo, hi);
+    let at = |end: &Expr| -> Option<Expr> {
+      if is_infinity(end) || is_negative_infinity(end) {
+        limit_ast(&[primitive.clone(), rule_expr(id_expr(var), end.clone())])
+          .ok()
+      } else {
+        evaluate_expr_to_expr(&crate::syntax::substitute_variable(
+          &primitive, var, end,
+        ))
+        .ok()
+      }
+    };
+    let (upper, lower) = (at(hi)?, at(lo)?);
+    let value =
+      evaluate_function_call_ast("Simplify", &[minus2(upper, lower)]).ok()?;
+    let exact = try_eval_to_f64(&value)?;
+    let range = Expr::List(vec![id_expr(var), lo.clone(), hi.clone()].into());
+    let numeric = try_eval_to_f64(
+      &evaluate_function_call_ast("NIntegrate", &[f.clone(), range]).ok()?,
+    )?;
+    ((exact - numeric).abs() <= 1e-6 * (1.0 + numeric.abs())).then_some(value)
+  })
+}
+
 /// `Integrate[f, spec1, …, specN]` for at least two variables: the last one
 /// is integrated first.
 fn integrate_iterated(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -1834,6 +1945,33 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "Integrate expects at least 2 arguments".into(),
     ));
+  }
+
+  // A function call is no variable either.
+  let well_formed =
+    |spec: &&Expr| !matches!(spec, Expr::List(items) if items.len() < 3);
+  if let Some(call) =
+    args[1..].iter().take_while(well_formed).find_map(|spec| {
+      let variable = match spec {
+        Expr::List(items) if items.len() >= 3 => &items[0],
+        one => one,
+      };
+      matches!(variable, Expr::FunctionCall { name, args }
+      if !args.is_empty()
+        && !matches!(
+          name.as_str(),
+          "Plus" | "Times" | "Power" | "Rational" | "Complex" | "Abs"
+        )
+        && !crate::functions::predicate_ast::is_numeric_q(variable)
+        && crate::evaluator::attributes::get_builtin_attributes(name)
+          .contains(
+            crate::evaluator::attributes::Attributes::NumericFunction,
+          ))
+      .then_some(variable)
+    })
+  {
+    emit_invalid_variable("Integrate", call);
+    return Ok(unevaluated("Integrate", args));
   }
 
   // Every spec is checked before anything is integrated: the first that
@@ -2187,6 +2325,15 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             )
           {
             crate::functions::integrate_singular::emit_idiv(&args[0], lo, hi);
+            return Ok(value);
+          }
+          if matches!(&value, Expr::FunctionCall { name, args: left }
+            if name == "Integrate" && left.len() == args.len())
+            && reported() == before
+            && let Some(checked) =
+              improper_by_limits(&args[0], &var_name, lo, hi)
+          {
+            return Ok(checked);
           }
           Ok(value)
         },
@@ -23808,6 +23955,8 @@ pub fn pade_approximant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ),
   ])?;
   let mut c = vec![(0i128, 1i128); order + 1];
+  // What all coefficients have in common, as `E^3` for `Exp[x]` at 3.
+  let mut common = Expr::Integer(1);
   match &series {
     Expr::FunctionCall { name, args: sd }
       if name == "SeriesData" && sd.len() == 6 =>
@@ -23824,8 +23973,22 @@ pub fn pade_approximant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if den != 1 {
         return unevaluated();
       }
+      if coeffs.iter().any(|cf| series_coeff_to_rat(cf).is_none())
+        && let Some(first) =
+          coeffs.iter().find(|cf| !matches!(cf, Expr::Integer(0)))
+      {
+        common = first.clone();
+      }
       for (i, cf) in coeffs.iter().enumerate() {
         let k = nmin + i as i128;
+        let cf = &if matches!(common, Expr::Integer(1)) {
+          cf.clone()
+        } else {
+          crate::evaluator::evaluate_function_call_ast(
+            "Simplify",
+            &[div2(cf.clone(), common.clone())],
+          )?
+        };
         if k < 0 {
           return unevaluated(); // Laurent terms — out of scope.
         }
@@ -23837,7 +24000,9 @@ pub fn pade_approximant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
       }
     }
-    // Series returned a bare value (f free of the variable): constant function.
+    // A function free of the variable.
+    _ if is_constant_wrt(&args[0], &var) => return Ok(args[0].clone()),
+    // Series returned a bare value.
     other => match series_coeff_to_rat(other) {
       Some(r) => c[0] = r,
       None => return unevaluated(),
@@ -23892,7 +24057,7 @@ pub fn pade_approximant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     minus2(Expr::Identifier(var.clone()), x0.clone())
   };
-  let build_poly = |coeffs: &[(i128, i128)]| -> Expr {
+  let build_poly = |coeffs: &[(i128, i128)], common: &Expr| -> Expr {
     let mut terms: Vec<Expr> = Vec::new();
     for (k, &coef) in coeffs.iter().enumerate() {
       if coef == (0, 1) {
@@ -23903,9 +24068,12 @@ pub fn pade_approximant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         1 => base.clone(),
         _ => pow2(base.clone(), Expr::Integer(k as i128)),
       };
-      let term =
-        crate::functions::math_ast::times_ast(&[rat_to_expr(coef), power])
-          .unwrap_or(Expr::Integer(0));
+      let term = crate::functions::math_ast::times_ast(&[
+        rat_to_expr(coef),
+        common.clone(),
+        power,
+      ])
+      .unwrap_or(Expr::Integer(0));
       terms.push(term);
     }
     if terms.is_empty() {
@@ -23916,8 +24084,8 @@ pub fn pade_approximant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::evaluator::evaluate_expr_to_expr(&sum).unwrap_or(sum)
   };
 
-  let p_expr = build_poly(&p);
-  let q_expr = build_poly(&q_full);
+  let p_expr = build_poly(&p, &common);
+  let q_expr = build_poly(&q_full, &Expr::Integer(1));
 
   // Result P/Q. Building Times[P, Power[Q, -1]] keeps the displayed form as a
   // ratio of the two polynomials (Woxi does not auto-combine it).
@@ -26903,7 +27071,16 @@ fn series_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Evaluate current derivative at x0
     let substituted =
       crate::syntax::substitute_variable(&current_expr, &var_name, &x0);
-    let value = crate::evaluator::evaluate_expr_to_expr(&substituted)?;
+    let value = if k == 0 {
+      crate::evaluator::evaluate_expr_to_expr(&substituted)?
+    } else {
+      crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&substituted))?
+    };
+    // Past a singular derivative there is none to take, and expanding them
+    // grows without bounds.
+    if k >= 1 && is_singular_series_value(&value) {
+      return Ok(unevaluated("Series", args));
+    }
 
     if k >= 1 {
       factorial *= num_bigint::BigInt::from(k);
@@ -33458,7 +33635,14 @@ pub fn asymptotic_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         "Series",
         &[f.clone(), args[1].clone()],
       )?;
-      crate::evaluator::evaluate_function_call_ast("Normal", &[series])
+      let terms =
+        crate::evaluator::evaluate_function_call_ast("Normal", &[series])?;
+      // About a point other than 0 the powers are multiplied out.
+      if matches!(&items[1], Expr::Integer(x0) if *x0 != 0) {
+        crate::evaluator::evaluate_function_call_ast("Expand", &[terms])
+      } else {
+        Ok(terms)
+      }
     }
     // x -> x0 → leading term.
     Expr::Rule {
@@ -33467,6 +33651,10 @@ pub fn asymptotic_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } => {
       let var = match pattern.as_ref() {
         Expr::Identifier(name) => name.clone(),
+        // A point for something else than a variable changes nothing.
+        Expr::FunctionCall { .. } | Expr::BinaryOp { .. } => {
+          return Ok(f.clone());
+        }
         _ => return unevaluated(),
       };
       let x0 = replacement.as_ref().clone();

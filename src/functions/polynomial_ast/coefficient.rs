@@ -59,6 +59,11 @@ pub fn coefficient_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   crate::evaluator::evaluate_expr_to_expr(&result)
 }
 
+/// Whether `Coefficient[f, form, e]` can take `e` for an exponent.
+fn is_exponent(e: &Expr) -> bool {
+  crate::functions::predicate_ast::is_numeric_q(e)
+}
+
 fn coefficient_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 2 || args.len() > 3 {
     return Err(InterpreterError::EvaluationError(
@@ -77,6 +82,9 @@ fn coefficient_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
       | Expr::BigInteger(_)
       | Expr::BigFloat(_, _)
   ) || matches!(&args[1], Expr::FunctionCall { name, .. } if name == "Rational");
+  if is_number_literal && args.len() == 3 && !is_exponent(&args[2]) {
+    return Ok(Expr::Integer(0));
+  }
   if is_number_literal {
     crate::emit_message(&format!(
       "Coefficient::ivar: {} is not a valid variable.",

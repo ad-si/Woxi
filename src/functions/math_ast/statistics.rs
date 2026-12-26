@@ -660,16 +660,29 @@ pub(crate) fn mixture_weighted_component_quantity(
   dargs: &[Expr],
   quantity: impl Fn(&Expr) -> Result<Expr, InterpreterError>,
 ) -> Result<Option<Expr>, InterpreterError> {
+  let Expr::List(weights) = &dargs[0] else {
+    return Ok(None);
+  };
+  // Distribute the normalizing weight into every term — Σ (w_i/W) q(d_i) —
+  // rather than dividing the summed numerator, so the result matches
+  // wolframscript's form (e.g. `1/(2 Sqrt[2 Pi]) + …` instead of `(… )/2`).
+  let inv_w = pow(plus(weights.to_vec()), Expr::Integer(-1));
+  mixture_total(dargs, Some(inv_w), quantity)
+}
+
+/// Σ s w_i q(d_i) for a mixture's arguments, with the factor `s`, if any, in
+/// each term.
+fn mixture_total(
+  dargs: &[Expr],
+  scale: Option<Expr>,
+  quantity: impl Fn(&Expr) -> Result<Expr, InterpreterError>,
+) -> Result<Option<Expr>, InterpreterError> {
   let (Expr::List(weights), Expr::List(dists)) = (&dargs[0], &dargs[1]) else {
     return Ok(None);
   };
   if weights.is_empty() || weights.len() != dists.len() {
     return Ok(None);
   }
-  // Distribute the normalizing weight into every term — Σ (w_i/W) q(d_i) —
-  // rather than dividing the summed numerator, so the result matches
-  // wolframscript's form (e.g. `1/(2 Sqrt[2 Pi]) + …` instead of `(… )/2`).
-  let inv_w = pow(plus(weights.to_vec()), Expr::Integer(-1));
   let mut terms: Vec<Expr> = Vec::with_capacity(weights.len());
   for (w, d) in weights.iter().zip(dists.iter()) {
     let q = quantity(d)?;
@@ -680,7 +693,10 @@ pub(crate) fn mixture_weighted_component_quantity(
     {
       return Ok(None);
     }
-    terms.push(times(vec![w.clone(), inv_w.clone(), q]));
+    let mut factors = vec![w.clone()];
+    factors.extend(scale.clone());
+    factors.push(q);
+    terms.push(times(factors));
   }
   let result = plus(terms);
   Ok(Some(crate::evaluator::evaluate_expr_to_expr(&result)?))
@@ -1044,10 +1060,14 @@ pub fn mean_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } if dist_name == "MixtureDistribution" && dargs.len() == 2 => {
       // Mean of a mixture is the weight-normalized average of the component
       // means: Σ w_i Mean[dist_i] / Σ w_i.
-      match mixture_weighted_component_quantity(dargs, |d| {
-        mean_ast(std::slice::from_ref(d))
-      })? {
-        Some(mean) => Ok(mean),
+      let Expr::List(weights) = &dargs[0] else {
+        return Ok(unevaluated("Mean", args));
+      };
+      match mixture_total(dargs, None, |d| mean_ast(std::slice::from_ref(d)))? {
+        Some(total) => crate::evaluator::evaluate_expr_to_expr(&div2(
+          total,
+          plus(weights.to_vec()),
+        )),
         None => Ok(unevaluated("Mean", args)),
       }
     }

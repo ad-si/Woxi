@@ -367,6 +367,7 @@ pub fn dispatch_calculus_functions(
   // These map over a list of expressions in the first argument.
   if let Some(Expr::List(items)) = args.first()
     && maps_over_first_list(name, args.len())
+    && (name != "SeriesCoefficient" || matches!(&args[1], Expr::List(_)))
   {
     let mapped: Result<Vec<Expr>, InterpreterError> = items
       .iter()

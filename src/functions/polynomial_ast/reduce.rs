@@ -2095,6 +2095,16 @@ pub fn linear_solution_form(value: &Expr) -> Expr {
   else {
     return together;
   };
+  // Only the numeric content is taken out if the factors are no shorter:
+  // `y == x + x^3`, `y == 2*(x + x^3)`.
+  let leaves = |e: &Expr| match call_fn("LeafCount", std::slice::from_ref(e)) {
+    Ok(Expr::Integer(n)) => n,
+    _ => 0,
+  };
+  let factored = match call_fn("FactorTerms", std::slice::from_ref(&num)) {
+    Ok(terms) if leaves(&terms) < leaves(&factored) => terms,
+    _ => factored,
+  };
   let factored_text = crate::syntax::expr_to_string(&factored);
   if factored_text.starts_with('-')
     || factored_text == crate::syntax::expr_to_string(&num)
@@ -2236,6 +2246,12 @@ fn reduce_equation(
     return Ok(result);
   }
 
+  if domain.is_none()
+    && let Some(result) = parametric_roots(&expanded, var)?
+  {
+    return Ok(result);
+  }
+
   // Use the Solve infrastructure to find roots
   let eq_expr = Expr::Comparison {
     operands: vec![lhs.clone(), rhs.clone()],
@@ -2323,6 +2339,13 @@ fn reduce_equation(
     return Ok(bool_expr(false));
   }
   let solve_result = solve_ast(&[eq_expr.clone(), id_expr(var)])?;
+  let solve_result = if domain == Some("Reals")
+    && super::solve::has_natural_exponential(&eq_expr)
+  {
+    super::solve::with_logarithms_of_primes(solve_result, true)
+  } else {
+    solve_result
+  };
 
   // Convert Solve result (list of rules) to Or of equalities
   if let Expr::List(solutions) = &solve_result {
@@ -2416,6 +2439,142 @@ fn reduce_equation(
       vec![make_equality(lhs, rhs), id_expr(var)]
     },
   ))
+}
+
+/// `Reduce[f == 0, x]` for a polynomial with parameters in its coefficients
+/// and an irreducible factor of degree 3 or more that is no polynomial in a
+/// power of `x`: the roots of that factor are `Root` objects.
+pub(super) fn parametric_roots(
+  expanded: &Expr,
+  var: &str,
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::functions::predicate_ast::is_numeric_q;
+  let zero = Expr::Integer(0);
+  let polynomial = crate::evaluator::evaluate_function_call_ast(
+    "Numerator",
+    &[crate::evaluator::evaluate_function_call_ast(
+      "Together",
+      std::slice::from_ref(expanded),
+    )?],
+  )?;
+  if !crate::functions::polynomial_ast::is_polynomial(&polynomial, var) {
+    return Ok(None);
+  }
+  let coefficients = |e: &Expr| -> Option<Vec<Expr>> {
+    match crate::evaluator::evaluate_function_call_ast(
+      "CoefficientList",
+      &[e.clone(), id_expr(var)],
+    ) {
+      Ok(Expr::List(ref items)) => Some(items.to_vec()),
+      _ => None,
+    }
+  };
+  let given = coefficients(&polynomial).unwrap_or_default();
+  if given.len() < 4 || given.iter().all(is_numeric_q) {
+    return Ok(None);
+  }
+  let factored = factor_ast(std::slice::from_ref(&polynomial))?;
+  let factors: Vec<Expr> = collect_multiplicative_factors(&factored)
+    .into_iter()
+    .map(
+      |f| match crate::functions::integrate_kernels::as_power(&f) {
+        Some((base, Expr::Integer(1..))) => base.clone(),
+        _ => f,
+      },
+    )
+    .filter(|f| !is_constant_wrt(f, var))
+    .collect();
+  // A leading coefficient that may vanish is told apart.
+  if let [_] = factors.as_slice()
+    && let [lower @ .., lead] = given.as_slice()
+    && matches!(lead, Expr::Identifier(_))
+    && lower.iter().all(is_numeric_q)
+    && lower.iter().skip(1).any(|c| !matches!(c, Expr::Integer(0)))
+  {
+    let lower_part = crate::evaluator::evaluate_expr_to_expr(&plus(
+      lower
+        .iter()
+        .enumerate()
+        .map(|(k, c)| {
+          times2(c.clone(), pow2(id_expr(var), Expr::Integer(k as i128)))
+        })
+        .collect(),
+    ))?;
+    let vanishing = reduce_equation(&lower_part, &zero, var, None)?;
+    let general = root_cases(given.clone(), var)?;
+    return Ok(Some(or2(
+      and2(make_equality(lead, &zero), vanishing),
+      and2(
+        make_comparison(lead, &zero, CompOp::NotEqual),
+        build_or(general),
+      ),
+    )));
+  }
+  // The coefficients of a factor whose roots stay `Root` objects.
+  let kept = |f: &Expr| -> Option<Vec<Expr>> {
+    let c = coefficients(f)?;
+    let step = c
+      .iter()
+      .enumerate()
+      .filter(|(k, e)| *k > 0 && !matches!(e, Expr::Integer(0)))
+      .fold(0, |g, (k, _)| gcd_i128(g, k as i128));
+    (c.len() > 3
+      && step == 1
+      && !c.iter().all(is_numeric_q)
+      && c.last().is_some_and(is_numeric_q))
+    .then_some(c)
+  };
+  if !factors.iter().any(|f| kept(f).is_some()) {
+    return Ok(None);
+  }
+  let mut cases = Vec::new();
+  for factor in &factors {
+    let Some(c) = kept(factor) else {
+      let case = reduce_equation(factor, &zero, var, None)?;
+      if !matches!(&case, Expr::Identifier(b) if b == "False") {
+        cases.extend(collect_or_terms(&case));
+      }
+      continue;
+    };
+    cases.extend(root_cases(c, var)?);
+  }
+  Ok(Some(build_or(cases)))
+}
+
+/// `var == Root[p &, k]` for each root of the polynomial with the
+/// coefficients `c`, whose leading one is made positive.
+fn root_cases(
+  mut c: Vec<Expr>,
+  var: &str,
+) -> Result<Vec<Expr>, InterpreterError> {
+  let mut cases = Vec::new();
+  if c.last().and_then(try_eval_to_f64).is_some_and(|l| l < 0.0) {
+    c = c
+      .into_iter()
+      .map(|e| {
+        crate::evaluator::evaluate_function_call_ast("Expand", &[neg(e)])
+      })
+      .collect::<Result<_, _>>()?;
+  }
+  let degree = c.len() as i128 - 1;
+  let body = crate::evaluator::evaluate_expr_to_expr(&plus(
+    c.into_iter()
+      .enumerate()
+      .map(|(k, coefficient)| {
+        times2(coefficient, pow2(Expr::Slot(1), Expr::Integer(k as i128)))
+      })
+      .collect(),
+  ))?;
+  let function = Expr::Function {
+    body: Box::new(body),
+  };
+  for k in 1..=degree {
+    cases.push(make_equality(
+      &id_expr(var),
+      &call("Root", vec![function.clone(), Expr::Integer(k)]),
+    ));
+  }
+  Ok(cases)
 }
 
 /// `Reduce[f == 0, x, Reals]` for `f` a polynomial of high degree in `x^g`
@@ -2566,24 +2725,16 @@ fn try_reduce_arc_degrees(
     return Ok(None);
   }
 
-  // Build the corresponding trig threshold in radians:
-  //   threshold = TrigF[rhs * Pi / 180].
-  let trig_name = match lname.as_str() {
-    "ArcCosDegrees" => "Cos",
-    "ArcSinDegrees" => "Sin",
-    "ArcTanDegrees" => "Tan",
-    "ArcCotDegrees" => "Cot",
-    "ArcCscDegrees" => "Csc",
-    "ArcSecDegrees" => "Sec",
+  // The threshold is the trig function of `rhs` degrees.
+  let threshold = match lname.strip_prefix("Arc") {
+    Some(inverse) if inverse.ends_with("Degrees") => {
+      crate::evaluator::evaluate_function_call_ast(
+        inverse,
+        std::slice::from_ref(rhs),
+      )?
+    }
     _ => return Ok(None),
   };
-  let radians = times(vec![
-    rhs.clone(),
-    id_expr("Pi"),
-    call("Rational", vec![Expr::Integer(1), Expr::Integer(180)]),
-  ]);
-  let threshold_expr = call1(trig_name, radians);
-  let threshold = crate::evaluator::evaluate_expr_to_expr(&threshold_expr)?;
 
   // Helper: build a 3-way bounded interval `low op1 var op2 high`.
   let bounded = |low: Expr, op1: CompOp, op2: CompOp, high: Expr| -> Expr {
