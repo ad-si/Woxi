@@ -3146,3 +3146,73 @@ mod decimal_range_tick_step {
     );
   }
 }
+
+/// A `PlotLabel` sits above an explicit `ImagePadding`: in a fixed
+/// `ImageSize -> {w, h}` its band narrows the plotting area along with
+/// shortening it (keeping the `AspectRatio`), also when a top `FrameLabel`
+/// shares the top padding below it; and an empty label still claims its
+/// line, as Wolfram sets `PlotLabel -> ""` like any other one-line label.
+mod plot_label_over_explicit_padding {
+  use super::*;
+
+  /// The width, in display points, of the widest horizontal two-point
+  /// polyline (the frame's bottom edge).
+  fn frame_width(svg: &str) -> f64 {
+    svg
+      .split("points=\"")
+      .skip(1)
+      .filter_map(|t| {
+        let pts: Vec<(f64, f64)> = t[..t.find('"').unwrap()]
+          .split_whitespace()
+          .map(|p| {
+            let (x, y) = p.split_once(',').unwrap();
+            (x.parse().unwrap(), y.parse().unwrap())
+          })
+          .collect();
+        (pts.len() == 2 && pts[0].1 == pts[1].1)
+          .then(|| (pts[1].0 - pts[0].0).abs() / 10.0)
+      })
+      .fold(0.0, f64::max)
+  }
+
+  fn plot(opts: &str) -> String {
+    svg_of(&format!(
+      "Plot[x, {{x, 0, 1}}, Frame -> True, \
+       ImagePadding -> {{{{45, 10}}, {{35, 35}}}}, \
+       ImageSize -> {{360, 200}}{opts}]"
+    ))
+  }
+
+  #[test]
+  fn title_narrows_the_plot_with_a_top_frame_label() {
+    let alone = frame_width(&plot(", PlotLabel -> \"ab\""));
+    let stacked = frame_width(&plot(
+      ", PlotLabel -> \"ab\", FrameLabel -> {{\"y\", \"\"}, {\"x\", \"t\"}}",
+    ));
+    let untitled = frame_width(&plot(""));
+    assert!((untitled - 210.3).abs() < 0.5, "{untitled}");
+    assert!(alone < untitled - 15.0, "{alone}");
+    assert!((stacked - alone).abs() < 0.5, "{stacked} vs {alone}");
+  }
+
+  #[test]
+  fn empty_title_claims_its_line_in_a_plot() {
+    let empty = frame_width(&plot(", PlotLabel -> \"\""));
+    let titled = frame_width(&plot(", PlotLabel -> \"ab\""));
+    let none = frame_width(&plot(", PlotLabel -> None"));
+    assert!((empty - titled).abs() < 0.5, "{empty} vs {titled}");
+    assert!(none > empty + 15.0, "{none} vs {empty}");
+  }
+
+  #[test]
+  fn empty_title_claims_its_line_in_graphics() {
+    let size = |label: &str| {
+      svg_size(&svg_of(&format!(
+        "Graphics[{{Line[{{{{0, 0}}, {{1, 1}}}}]}}, Frame -> True, \
+         PlotLabel -> {label}]"
+      )))
+    };
+    assert_eq!(size("\"\""), size("\"a\""));
+    assert!(size("\"\"").1 > size("None").1);
+  }
+}

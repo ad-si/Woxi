@@ -9544,6 +9544,10 @@ pub fn bubble_histogram_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Expr::List(items) = &data else {
     return Ok(invalid_dataset("BubbleHistogram", args));
   };
+  let is_pair = |e: &Expr| matches!(e, Expr::List(p) if p.len() == 2);
+  if !items.is_empty() && !items.iter().any(is_pair) {
+    return Ok(invalid_dataset("BubbleHistogram", args));
+  }
 
   // Parse the {x, y} pairs, silently skipping entries that aren't numeric
   // pairs (mirrors how the other charts treat unparseable points).
