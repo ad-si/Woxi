@@ -8380,7 +8380,15 @@ pub(crate) fn graphics_text_content(expr: &Expr) -> String {
       MARK_UNMAPPED_SUBSCRIPTS.with(|flag| flag.set(true));
       let runs = inline_box_label_runs(s, false);
       MARK_UNMAPPED_SUBSCRIPTS.with(|flag| flag.set(false));
-      runs.map_or_else(|| s.clone(), |runs| flatten_label_runs(&runs))
+      // A group without an explicit box (`\!\(TraditionalForm\`π\)`) splits
+      // into no box segment, but its markers and form name show nothing.
+      runs.map_or_else(
+        || {
+          let cs: Vec<char> = normalize_box_markers(s).chars().collect();
+          parse_box_units(&cs).iter().map(box_expr_to_plain).collect()
+        },
+        |runs| flatten_label_runs(&runs),
+      )
     }
     Expr::String(s) => s.clone(),
     // An entity whose name is known reads as that name.

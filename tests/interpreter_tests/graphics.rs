@@ -48902,6 +48902,9 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         format!("<tspan baseline-shift=\"sub\" font-size=\"70%\">{s}</tspan>")
       };
       assert!(text("\\!\\(x\\^k\\)").ends_with(&format!("x{}", sup("k"))));
+      // Without any box in it the group is its text; the form name and the
+      // markers show nothing.
+      assert!(text("\\!\\(TraditionalForm\\`\\[Pi]\\)").ends_with(">\u{03C0}"));
       assert!(
         text("\\!\\(TraditionalForm\\`\\(y(x)\\)\\^2\\)")
           .ends_with(&format!("y(x){}", sup("2")))
