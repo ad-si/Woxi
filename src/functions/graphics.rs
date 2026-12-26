@@ -79574,15 +79574,13 @@ fn script_runs(
       restyle(&mut runs, &|t| {
         format!("{SUPERSCRIPT_START}{t}{SUPERSCRIPT_END}")
       });
-    } else if !superscript
-      && text
-        .chars()
-        .any(|c| unicode_script_char(c, false).is_none())
-    {
-      // No subscript glyphs for some letter (`Subscript["V", "y"]`): keep
-      // the whole script as plain text flagged as a subscript, so the UI
-      // sets it lowered and smaller instead of drawing it full size next
-      // to the base (or as a half-mapped mix of glyphs and letters).
+    } else if !superscript && picture_subscript_needs_lowering(&text) {
+      // A subscript with a letter (`Subscript["V", "y"]`, `Subscript["T",
+      // "min"]`): keep the whole script as plain text flagged as a
+      // subscript, so the UI sets it lowered and smaller instead of drawing
+      // it full size next to the base, or as Unicode letter subscripts
+      // (`ₘᵢₙ`) that most fonts lack, which drew `T_min` with glyphs from
+      // fallback fonts while `T_ref` beside it was a real script.
       runs.extend(script_runs.iter().filter(|r| !r.text.is_empty()).map(|r| {
         LabelRun {
           subscript: true,
@@ -79680,7 +79678,24 @@ fn is_italic_directive(dir: &Expr) -> bool {
 /// Concatenate the text of a run sequence, discarding styling. Used where a
 /// plain string is needed (JSON export, Unicode-script folding).
 fn flatten_label_runs(runs: &[LabelRun]) -> String {
-  runs.iter().map(|r| r.text.as_str()).collect()
+  runs
+    .iter()
+    .map(|r| {
+      // Plain text has no lowered script, so a subscript run whose letters
+      // all have Unicode subscript glyphs reads as those glyphs (`Hₐ`,
+      // `Σᵤ`) there; the runs themselves keep the real script.
+      if r.subscript
+        && r
+          .text
+          .chars()
+          .all(|c| unicode_script_char(c, false).is_some())
+      {
+        std::borrow::Cow::Owned(to_unicode_script(&r.text, false))
+      } else {
+        std::borrow::Cow::Borrowed(r.text.as_str())
+      }
+    })
+    .collect()
 }
 
 /// Whether a superscript box holds only prime marks (`′`, `″`, `‴`), the
@@ -87921,12 +87936,19 @@ mod manipulate_label_tests {
     assert_eq!(to_unicode_script("ABCS", true), "\u{1D2C}\u{1D2E}CS");
   }
 
+  /// A Greek superscript uses its Unicode modifier letter, while a Greek
+  /// subscript is lowered as a real script run: the letter subscript glyphs
+  /// (`ᵪ`, `ₘ`, …) are missing from most fonts.
   #[test]
-  fn greek_superscript_and_subscript_use_unicode_letters() {
+  fn greek_superscript_uses_unicode_letter_and_subscript_is_lowered() {
     let sup = call("Superscript", vec![id_expr("x"), str_expr("\u{03B2}")]);
     assert_eq!(runs(&sup), vec![run("x", false), run("\u{1D5D}", false)]);
     let sub = call("Subscript", vec![id_expr("x"), str_expr("\u{03C7}")]);
-    assert_eq!(runs(&sub), vec![run("x", false), run("\u{1D6A}", false)]);
+    let lowered = LabelRun {
+      subscript: true,
+      ..run("\u{03C7}", false)
+    };
+    assert_eq!(runs(&sub), vec![run("x", false), lowered]);
   }
 
   /// A subscript letter with no Unicode subscript glyph (`y`, `z`, a
@@ -87976,9 +87998,17 @@ mod manipulate_label_tests {
     // than becoming a half-mapped mix of glyphs and plain letters.
     let label = call("Subscript", vec![id_expr("v"), str_expr("xy")]);
     assert_eq!(runs(&label), vec![run("v", false), sub_run("xy")]);
-    // Fully mappable scripts still fold into Unicode subscript glyphs.
+    // A letter with a Unicode subscript glyph is lowered too, since most
+    // fonts lack those glyphs; only the plain text spells it with them.
     let label = call("Subscript", vec![str_expr("V"), str_expr("x")]);
-    assert_eq!(runs(&label), vec![run("V", false), run("\u{2093}", false)]);
+    assert_eq!(runs(&label), vec![run("V", false), sub_run("x")]);
+    assert_eq!(flatten_label_runs(&runs(&label)), "V\u{2093}");
+    // Digit subscripts keep their reliable Unicode glyphs.
+    let label = call("Subscript", vec![str_expr("V"), str_expr("12")]);
+    assert_eq!(
+      runs(&label),
+      vec![run("V", false), run("\u{2081}\u{2082}", false)]
+    );
     // Inside a `Row` caption, as a Manipulate control label writes it.
     let row = call1(
       "Row",
