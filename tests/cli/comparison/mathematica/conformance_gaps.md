@@ -1585,6 +1585,14 @@ once breaks many other matches (`N[1/Sqrt[2]]` is `0.7071067811865475`
 in wolframscript, not the correctly rounded `…476`), so wolframscript's `N`
 uses machine arithmetic too.
 
+The machine DFT behind `Fourier` sums such sines and cosines, so it inherits
+the difference: `Fourier[{1, 2, 3, 4, 5}, {2}]` is
+`{-1.118033988749895 - 1.5388417685876266*I}` in wolframscript (the
+nearest double to `-Sqrt[5]/2`) and `{-1.1180339887498951 - …}` in Woxi on
+Linux, which makes the `seed_10_mutations` fuzz regression fail there.
+Reducing the angles modulo the period does not recover wolframscript's
+digits, which follow FFTW's own summation order.
+
 ### Machine `InverseErf` last-bit differences
 
 ```sh

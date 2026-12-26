@@ -16645,6 +16645,47 @@ mod findroot_secant_domain_backtracking {
   }
 }
 
+// The secant method's steps are controlled by a line search on `f^2/2`, as
+// in wolframscript. Without one, a residual with a plateau on one side of
+// the root and a steep wall on the other sends the plain secant iterates
+// bouncing over the root until the iterations run out, and FindRoot used to
+// hand back a point that was no root at all.
+mod findroot_secant_line_search {
+  use super::*;
+
+  #[test]
+  fn plateau_and_steep_wall() {
+    assert_eq!(
+      interpret(
+        "Abs[(x /. FindRoot[1 - Exp[-30 x - 1], {x, 0.01, 0.2}]) + 1/30] \
+         < 10^-12"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "Abs[(x /. FindRoot[{1 - Exp[-30 x - 1] == 0}, {x, 0.01, 0.2}]) \
+         + 1/30] < 10^-12"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  #[test]
+  fn saturating_residual() {
+    assert_eq!(
+      interpret(
+        "Abs[(x /. FindRoot[ArcTan[20 x + 1], {x, 0.1, 0.5}]) + 1/20] \
+         < 10^-12"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+}
+
 mod laplace_transform {
   use super::*;
 
