@@ -12662,6 +12662,15 @@ internal heuristic); Woxi gives the nearest integers `1001` and `-1001`.
 
 ## `CylindricalDecomposition` and `Reduce` of polynomial inequalities
 
+Linear formulas are decomposed exactly, but where two bounds of a variable
+tie (`y > x && y > -x` at `x == 0`) the tie goes to the cell of the bound
+listed later (`(x < 0 && y > -x) || (x >= 0 && y > x)`), and cells from
+different disjuncts are merged only when they are adjacent pieces of the
+same cell. A closed interval whose ends meet somewhere stays one closed
+cell (`x >= 0 && 0 <= y <= x`, as `Reduce` writes it), and is a point only
+where its ends meet everywhere. Wolfram may attach the boundary to the other side, split it
+into a cell of its own, or merge cells differently. Nonlinear formulas go
+through `Reduce` over the reals and stay unevaluated where it does.
 Polynomial inequalities in two to four real variables are decomposed when
 every later variable enters with degree one or two or as `a y^n + b` with an
 even `n`. A boundary point goes to the cell on its left whose description
