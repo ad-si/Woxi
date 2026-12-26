@@ -19307,18 +19307,6 @@ fn frame_tick_label(
 
 /// Wolfram's grid lines: mid gray, 0.2 points wide, under whatever
 /// `GridLinesStyle` and per-line styles add.
-/// Whether one entry of a `{xstyle, ystyle}` option value is a style of its
-/// own — a list or `Directive` of directives, or `None`/`Automatic` — as
-/// opposed to a bare directive of a single style (`{Red, Dashed}`).
-pub(crate) fn is_axis_style_entry(entry: &Expr) -> bool {
-  match entry {
-    Expr::List(_) => true,
-    Expr::FunctionCall { name, .. } => name == "Directive",
-    Expr::Identifier(s) => s == "None" || s == "Automatic",
-    _ => false,
-  }
-}
-
 fn default_grid_line_style() -> StyleState {
   StyleState {
     color: Color::gray(0.5),
@@ -23349,6 +23337,10 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                       .map_or_default(|sl| sl.line_alignment);
                 }
                 plot_label = Some(lines);
+              } else {
+                // An empty label (`PlotLabel -> ""`) draws nothing, but it
+                // still takes up the title's line, as `Null` does.
+                plot_label = Some(vec![String::new()]);
               }
             }
           }
@@ -23504,9 +23496,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           };
           // `{xstyle, ystyle}` styles the two sets of lines apart.
           grid_style = match replacement {
-            Expr::List(items)
-              if items.len() == 2 && items.iter().all(is_axis_style_entry) =>
-            {
+            Expr::List(items) if items.len() == 2 => {
               (styled(&items[0]), styled(&items[1]))
             }
             other => (styled(other), styled(other)),
@@ -24568,7 +24558,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && !aspect_ratio_full
     && requested_aspect.is_finite()
     && requested_aspect > 0.0)
-    .then(|| svg_h / requested_aspect)
+    .then_some(svg_h / requested_aspect)
     .filter(|&w| w < svg_w);
   // A bare drawing flatter than the box is centered in the room below the
   // `PlotLabel`, which stays right above the drawing instead of at the top
@@ -26124,7 +26114,7 @@ fn is_italic_greek_letter(c: char) -> bool {
 /// without depending on the codepoint's glyph coverage.
 pub(crate) fn letter_for_double_struck_glyph(c: char) -> Option<char> {
   match c {
-    '\u{2146}' => Some('d'),              // \[DifferentialD]
+    '\u{2146}' | '\u{F74C}' => Some('d'), // \[DifferentialD]
     '\u{2147}' | '\u{F74D}' => Some('e'), // \[ExponentialE]
     '\u{2148}' | '\u{F74E}' => Some('i'), // \[ImaginaryI]
     '\u{2149}' => Some('j'),              // \[ImaginaryJ]
@@ -27260,7 +27250,7 @@ fn legacy_grid_box_lines(
     for gap in 0..count.saturating_sub(1) {
       let on = match replacement.as_ref() {
         Expr::List(items) => {
-          items.get(gap).or_else(|| items.last()).is_some_and(&is_on)
+          items.get(gap).or_else(|| items.last()).is_some_and(is_on)
         }
         other => is_on(other),
       };
@@ -27886,16 +27876,29 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
       "FractionBox"
         if crate::functions::graphics::is_fraction_box_args(args) =>
       {
-        let size = if BOX_SCRIPT_LEVEL.with(std::cell::Cell::get) == 0
-          && !BOX_INLINE_TEXT_MATH.with(std::cell::Cell::get)
-        {
+        let display = BOX_SCRIPT_LEVEL.with(std::cell::Cell::get) == 0
+          && !BOX_INLINE_TEXT_MATH.with(std::cell::Cell::get);
+        let size = if display {
           font_size
         } else {
           let floor = 0.75 * BOX_ROOT_FONT_SIZE.with(std::cell::Cell::get);
           (font_size * 0.75).max(floor).min(font_size)
         };
-        let num = layout_box_nested(&args[0], size);
-        let den = layout_box_nested(&args[1], size);
+        // A fraction set inline (in a grid cell, in running text, inside
+        // another fraction or a script) is a script level down, where
+        // Wolfram sets binary operators tight, as in a script: `(s−a)`,
+        // not `(s − a)`. A displayed fraction keeps the medium spaces.
+        let (num, den) = if display {
+          (
+            layout_box_nested(&args[0], size),
+            layout_box_nested(&args[1], size),
+          )
+        } else {
+          (
+            layout_script_box(&args[0], size),
+            layout_script_box(&args[1], size),
+          )
+        };
         let frac_w = num.width.max(den.width) + 4.0;
         // The rule and the space around it grow with large type: a 14 pt
         // (or smaller) fraction has a 0.8 pt rule with 3 pt gaps, an 80 pt
@@ -33086,6 +33089,11 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
           // Single non-list arg: just render it
           boxes_to_svg(&args[0])
         }
+      }
+
+      // A derivative's primes stay inline (see `is_prime_mark_box`).
+      "SuperscriptBox" if args.len() == 2 && is_prime_mark_box(&args[1]) => {
+        format!("{}{}", boxes_to_svg(&args[0]), boxes_to_svg(&args[1]))
       }
 
       // SuperscriptBox[base, exp]
@@ -52290,7 +52298,7 @@ impl LocatorHandle {
   /// The graphics point at the SVG coordinates `(x, y)` of the group.
   pub fn graphics_point(&self, x: f64, y: f64) -> Option<(f64, f64)> {
     let (a, b, c, d) = self.map;
-    (b != 0.0 && d != 0.0).then(|| ((x - a) / b, (y - c) / d))
+    (b != 0.0 && d != 0.0).then_some(((x - a) / b, (y - c) / d))
   }
 }
 
@@ -52386,11 +52394,27 @@ impl CellPlaceholder {
   }
 }
 
+/// What a `Tooltip[content, tip]` cell draws; the tip only shows on hover.
+fn tooltip_content(item: &Expr) -> Option<&Expr> {
+  match item {
+    Expr::FunctionCall { name, args }
+      if name == "Tooltip" && !args.is_empty() =>
+    {
+      Some(tooltip_content(&args[0]).unwrap_or(&args[0]))
+    }
+    _ => None,
+  }
+}
+
 /// The value a layout cell shows: a bare variable resolves to the picture
 /// it holds, and a user function returning a `Dynamic[…]` (a
 /// `DynamicModule` holding a clickable square) to the picture or `Button`
 /// inside it now.
 fn resolve_layout_cell(item: &Expr) -> Expr {
+  // `Tooltip[picture, tip]` takes up its cell like the picture itself.
+  if let Some(content) = tooltip_content(item) {
+    return resolve_layout_cell(content);
+  }
   // An inline call (`GraphicsGrid[{{Plot[…], Plot[…]}}]`) gets its
   // `ImageSize` injected before it ever evaluates. A bare variable
   // holding an already-rendered picture (`g1 = Graphics[…];
@@ -52622,7 +52646,11 @@ fn render_items_at_widths(
           with_cell_image_size_shaped(&target, widths[item_idx], golden_cells)
         }
       };
-      let evaluated = evaluate_expr_to_expr(&rewritten).ok()?;
+      let evaluated =
+        crate::functions::plot3d::with_graphics_inset_cells(|| {
+          evaluate_expr_to_expr(&rewritten)
+        })
+        .ok()?;
       let mut svg = layout_cell_svg(&evaluated);
       if svg.is_empty() {
         return None;
@@ -53330,6 +53358,7 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let auto_size = opts.target_width.is_none() && !opts.aspect_full;
   if auto_size {
     let natural_width = |item: &Expr| -> Option<f64> {
+      let item = tooltip_content(item).unwrap_or(item);
       // A pressable picture (`Button[Graphics[…], …]`, possibly behind a
       // `Dynamic`) is as wide as the button draws it.
       if let Some(w) = button_picture_cell_width(item) {
@@ -74773,7 +74802,7 @@ pub fn degree_multiple(expr: &Expr) -> Option<f64> {
     }
     _ => return None,
   };
-  (d != 0).then(|| n as f64 / d as f64)
+  (d != 0).then_some(n as f64 / d as f64)
 }
 
 /// [`eval_manipulate_bound`] extended to bounds on the imaginary axis: a
@@ -79225,6 +79254,16 @@ fn flatten_label_runs(runs: &[LabelRun]) -> String {
   runs.iter().map(|r| r.text.as_str()).collect()
 }
 
+/// Whether a superscript box holds only prime marks (`′`, `″`, `‴`), the
+/// script `Derivative[n][f]` typesets as. In the text of a label those marks
+/// follow the base inline at full size, the way [`derivative_prime_marks`]
+/// spells them: the prime glyph already sits at the top of the line, so a
+/// raised, shrunken prime would float above the letter.
+pub(crate) fn is_prime_mark_box(script: &Expr) -> bool {
+  matches!(script, Expr::String(s) if !s.is_empty()
+    && s.chars().all(|c| matches!(c, '\u{2032}' | '\u{2033}' | '\u{2034}')))
+}
+
 /// The mark the Wolfram Language typesets `Derivative[n][f]` with: a prime
 /// per order up to three (`y′`, `y″`, `y‴`) and a parenthesized superscript
 /// order beyond that (`y⁽⁴⁾`).
@@ -79536,14 +79575,13 @@ fn parse_manipulate_control(
   }
 
   // Head can be either a plain symbol `u` or `{u, uinit}` / `{u, uinit, ulbl}`.
-  // A control without a caption is labeled with its variable, typeset the
-  // way the FrontEnd sets a symbol in a Manipulate panel: a one-letter
-  // name (`t`, `θ`, `μ`) in italics, a longer one (`m1`, `speed`) upright.
+  // A control without a caption is labeled with its variable, upright like
+  // any plain caption (`k`, `m1`, `speed`). The FrontEnd slants only a lone
+  // lowercase Greek letter (`θ`, `μ`), which `italicize_label_greek` does
+  // for every control label.
   let default_run = |n: &str| {
-    let s = default_control_label(n);
     vec![LabelRun {
-      italic: is_single_letter_symbol(&s),
-      text: s,
+      text: default_control_label(n),
       ..Default::default()
     }]
   };
@@ -81673,6 +81711,52 @@ fn is_styled_arithmetic_label(label: &Expr) -> bool {
   arithmetic && styled(label)
 }
 
+/// Whether a choice label is a sum, product, quotient or power with a
+/// `TraditionalForm[…]` operand, possibly styled (`TraditionalForm[Sin[x]]^2`,
+/// `2 TraditionalForm[f[x]]`). The FrontEnd typesets the formula within the
+/// arithmetic, italic letters included, which text would set upright.
+fn is_traditional_form_arithmetic_label(label: &Expr) -> bool {
+  use crate::syntax::{BinaryOperator, UnaryOperator};
+  fn operand(e: &Expr) -> bool {
+    match e {
+      Expr::FunctionCall { name, args }
+        if name == "TraditionalForm" && args.len() == 1 =>
+      {
+        true
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Style" && !args.is_empty() =>
+      {
+        operand(&args[0])
+      }
+      _ => is_traditional_form_arithmetic_label(e),
+    }
+  }
+  match label {
+    Expr::BinaryOp {
+      op:
+        BinaryOperator::Plus
+        | BinaryOperator::Minus
+        | BinaryOperator::Times
+        | BinaryOperator::Divide
+        | BinaryOperator::Power,
+      left,
+      right,
+    } => operand(left) || operand(right),
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand: e,
+    } => operand(e),
+    Expr::FunctionCall { name, args } => {
+      matches!(
+        name.as_str(),
+        "Times" | "Plus" | "Power" | "Sqrt" | "Divide" | "Subtract" | "Minus"
+      ) && args.iter().any(operand)
+    }
+    _ => false,
+  }
+}
+
 /// Whether a choice label is written as arithmetic (`-Pi/4`, `x + 1`,
 /// `Sqrt[2]`), the only labels worth evaluating just to typeset the result.
 fn is_arithmetic_label(label: &Expr) -> bool {
@@ -81943,6 +82027,13 @@ fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
       if name == "HoldForm" && args.len() == 1 =>
     {
       stacked_standard_form_svg(label)
+    }
+    // Arithmetic around a formula in `TraditionalForm`
+    // (`TraditionalForm[Log[x]]^2`) is typeset like the bare formula, so
+    // its letters stay italic next to `TraditionalForm[…]` choices.
+    _ if is_traditional_form_arithmetic_label(label) => {
+      let evaluated = crate::evaluator::evaluate_expr_to_expr(label).ok()?;
+      standard_form_box_svg(&evaluated)
     }
     // A product, quotient or power of styled text (`Style["k", Italic]^-1`,
     // `1/Row[{Style["k", Italic], "!"}]`) is typeset in StandardForm as

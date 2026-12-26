@@ -173,6 +173,37 @@ pub fn pseudo_inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(matrix_to_expr(inv));
   }
 
+  // A symbolic row or column v: its conjugate over |v|^2.
+  if nrows == 1 || ncols == 1 {
+    let entries: Vec<Expr> = matrix.iter().flatten().cloned().collect();
+    let symbolic = !entries
+      .iter()
+      .all(crate::functions::predicate_ast::is_numeric_q);
+    if symbolic {
+      let eval = crate::evaluator::evaluate_expr_to_expr;
+      let conjugates = entries
+        .iter()
+        .map(|e| eval(&call1("Conjugate", e.clone())))
+        .collect::<Result<Vec<_>, _>>()?;
+      let square = eval(&plus(
+        entries
+          .iter()
+          .zip(&conjugates)
+          .map(|(e, c)| times2(e.clone(), c.clone()))
+          .collect(),
+      ))?;
+      let quotients = conjugates
+        .into_iter()
+        .map(|c| eval(&call1("Together", div2(c, square.clone()))))
+        .collect::<Result<Vec<_>, _>>()?;
+      return Ok(matrix_to_expr(if nrows == 1 {
+        quotients.into_iter().map(|q| vec![q]).collect()
+      } else {
+        vec![quotients]
+      }));
+    }
+  }
+
   // Complex matrices need the conjugate transpose throughout — with the
   // plain transpose the Gram products degenerate (C.Transpose[C] of the
   // row (1, I) is 1 + I² = 0) and rank-deficient complex matrices stayed
@@ -200,14 +231,15 @@ pub fn pseudo_inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       (&right, &left)
     };
-  if let Some(result) = first().or_else(second) {
+  // (A singular product of symbolic rows is no news to the caller.)
+  if let Some(result) = crate::quietly(|| first().or_else(second)) {
     return Ok(result);
   }
 
   // Rank-deficient matrices: compute the Moore-Penrose pseudoinverse exactly
   // via a rank factorization A = B·C (B = pivot columns of A, C = the non-zero
   // RREF rows), giving A+ = Cᵀ (C Cᵀ)⁻¹ (Bᵀ B)⁻¹ Bᵀ.
-  if let Some(result) = rank_factor_pseudoinverse(&matrix) {
+  if let Some(result) = crate::quietly(|| rank_factor_pseudoinverse(&matrix)) {
     return Ok(result);
   }
 
@@ -1391,6 +1423,71 @@ fn sparse_matrix_vector_dot(
   Some(Ok(Expr::List(out.into())))
 }
 
+/// Do the elements of a list mix rows with other elements, or rows of
+/// different lengths?
+fn is_ragged(items: &[Expr]) -> bool {
+  let width = |e: &Expr| match e {
+    Expr::List(row) => Some(row.len()),
+    _ => None,
+  };
+  items
+    .first()
+    .is_some_and(|first| items.iter().any(|e| width(e) != width(first)))
+}
+
+/// A decomposition of a matrix with rational entries through the integer
+/// matrix over their common denominator, which then divides the normal form
+/// (the second part). `None` for a matrix of integers or with other entries.
+fn rational_decomposition(
+  name: &str,
+  matrix: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let Expr::List(rows) = matrix else {
+    return Ok(None);
+  };
+  let mut common = BigInt::from(1);
+  for row in rows {
+    let Expr::List(cells) = row else {
+      return Ok(None);
+    };
+    for cell in cells {
+      match cell {
+        Expr::Integer(_) | Expr::BigInteger(_) => {}
+        Expr::FunctionCall { name, args }
+          if name == "Rational" && args.len() == 2 =>
+        {
+          let Some(d) = crate::functions::math_ast::expr_to_bigint(&args[1])
+          else {
+            return Ok(None);
+          };
+          let shared = num_integer_gcd(&common, &d);
+          common = common / shared * d;
+        }
+        _ => return Ok(None),
+      }
+    }
+  }
+  if common == BigInt::from(1) {
+    return Ok(None);
+  }
+  let common = crate::functions::math_ast::bigint_to_expr(common);
+  let scaled = crate::evaluator::evaluate_expr_to_expr(&times2(
+    common.clone(),
+    matrix.clone(),
+  ))?;
+  let whole = crate::evaluator::evaluate_function_call_ast(name, &[scaled])?;
+  let Expr::List(parts) = &whole else {
+    return Ok(None);
+  };
+  let mut parts = parts.to_vec();
+  if parts.len() < 2 {
+    return Ok(None);
+  }
+  parts[1] =
+    crate::evaluator::evaluate_expr_to_expr(&div2(parts[1].clone(), common))?;
+  Ok(Some(Expr::List(parts.into())))
+}
+
 pub fn dot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return Err(InterpreterError::EvaluationError(
@@ -1515,6 +1612,14 @@ pub fn dot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       args[1].clone(),
       Expr::Integer(1),
     ]);
+  }
+
+  // Lists of unequal rows, or of rows and other elements, are no tensors.
+  if let (Expr::List(a), Expr::List(b)) = (&args[0], &args[1])
+    && (is_ragged(a) || is_ragged(b))
+  {
+    crate::emit_message("Dot::rect: Nonrectangular tensor encountered.");
+    return Ok(unevaluated("Dot", args));
   }
 
   if let Some(product) = machine_dot(&args[0], &args[1]) {
@@ -1920,17 +2025,94 @@ pub fn array_dot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return unevaluated();
   }
-  // The contraction depth must be a non-negative integer.
+  let (a, b) = (&args[0], &args[1]);
+  // The contraction depth must be a non-negative integer, or a list of the
+  // pairs of levels to contract.
   let k = match &args[2] {
     Expr::Integer(n) if *n >= 0 => *n as usize,
-    _ => return unevaluated(),
+    Expr::Identifier(s)
+      if !crate::functions::predicate_ast::is_numeric_q(&args[2])
+        && !crate::evaluator::functions::is_builtin_symbol(s) =>
+    {
+      return unevaluated();
+    }
+    spec => {
+      let pairs = match spec {
+        Expr::List(pairs) => pairs
+          .iter()
+          .map(|pair| match pair {
+            Expr::List(levels) => match &levels[..] {
+              [Expr::Integer(i), Expr::Integer(j)] => Some((*i, *j)),
+              _ => None,
+            },
+            _ => None,
+          })
+          .collect::<Option<Vec<_>>>(),
+        _ => None,
+      };
+      let distinct = |levels: Vec<i128>| {
+        levels
+          .iter()
+          .enumerate()
+          .all(|(i, l)| !levels[..i].contains(l))
+      };
+      let Some(pairs) = pairs.filter(|p| {
+        distinct(p.iter().map(|(i, _)| *i).collect())
+          && distinct(p.iter().map(|(_, j)| *j).collect())
+      }) else {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "ArrayDot::bspec: ",
+          spec,
+          " is not a valid ArrayDot specification.",
+        ));
+        return unevaluated();
+      };
+      let (Some(da), Some(db)) = (tensor_dims(a), tensor_dims(b)) else {
+        return unevaluated();
+      };
+      let outside = |level: i128, rank: usize| {
+        (!(1..=rank as i128).contains(&level)).then_some((level, rank))
+      };
+      if let Some((level, rank)) = pairs
+        .iter()
+        .find_map(|(i, j)| outside(*i, da.len()).or(outside(*j, db.len())))
+      {
+        crate::emit_message(&format!(
+          "ArrayDot::lspec: The level specification {level} should be an \
+           integer between 1 and {rank}."
+        ));
+        return unevaluated();
+      }
+      let product = call("TensorProduct", vec![a.clone(), b.clone()]);
+      if pairs.is_empty() {
+        return crate::evaluator::evaluate_expr_to_expr(&product);
+      }
+      let levels = pairs
+        .iter()
+        .map(|(i, j)| {
+          Expr::List(
+            vec![Expr::Integer(*i), Expr::Integer(*j + da.len() as i128)]
+              .into(),
+          )
+        })
+        .collect::<Vec<_>>();
+      return crate::evaluator::evaluate_expr_to_expr(&call(
+        "TensorContract",
+        vec![product, Expr::List(levels.into())],
+      ));
+    }
   };
-  let (a, b) = (&args[0], &args[1]);
   let (Some(da), Some(db)) = (tensor_dims(a), tensor_dims(b)) else {
     return unevaluated();
   };
 
   // k may not exceed the depth (rank) of either array.
+  let symbolic = |e: &Expr, d: &[usize]| {
+    d.is_empty() && !crate::functions::predicate_ast::is_numeric_q(e)
+  };
+  if symbolic(a, &da) || symbolic(b, &db) {
+    return unevaluated();
+  }
   if k > da.len() || k > db.len() {
     let bad = if k > da.len() { a } else { b };
     crate::emit_message(&crate::syntax::format_message_with_expr(
@@ -1944,16 +2126,16 @@ pub fn array_dot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The contracted dimensions must line up.
   let a_contract = &da[da.len() - k..];
   let b_contract = &db[..k];
-  if a_contract != b_contract {
-    crate::emit_message(&crate::syntax::format_message_pieces(&[
-      crate::syntax::MessagePiece::Text("Dot::dotsh: Tensors ".to_string()),
-      crate::syntax::MessagePiece::Expr(a),
-      crate::syntax::MessagePiece::Text(" and ".to_string()),
-      crate::syntax::MessagePiece::Expr(b),
-      crate::syntax::MessagePiece::Text(
-        " have incompatible shapes.".to_string(),
+  if let Some((m, _)) = a_contract.iter().zip(b_contract).find(|(m, n)| m != n)
+  {
+    // (WL gives the dimension of the first array twice.)
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "ArrayDot::bdims: The dimensions {m} in {{}} and {m} in {{}} do not \
+         match."
       ),
-    ]));
+      &[a, b],
+    ));
     return unevaluated();
   }
 
@@ -2303,20 +2485,15 @@ fn is_polynomial_matrix(matrix: &[Vec<Expr>]) -> bool {
     if crate::functions::math_ast::numeric_utils::contains_inexact_real(e) {
       return false;
     }
-    if let Ok(Expr::List(ref vs)) = crate::evaluator::evaluate_function_call_ast(
-      "Variables",
-      std::slice::from_ref(e),
-    ) {
-      for v in vs {
-        if !symbols
-          .iter()
-          .any(|s| crate::evaluator::pattern_matching::expr_equal(s, v))
-        {
-          symbols.push(v.clone());
-        }
+    let kernels =
+      crate::functions::math_ast::polynomial_kernels(std::slice::from_ref(e));
+    for v in kernels {
+      if !symbols
+        .iter()
+        .any(|s| crate::evaluator::pattern_matching::expr_equal(s, &v))
+      {
+        symbols.push(v);
       }
-    } else {
-      return false;
     }
   }
   let vars = Expr::List(symbols.into());
@@ -6066,6 +6243,48 @@ fn unwrap_single_matrix_list(args: &[Expr]) -> Option<Vec<Expr>> {
   Some(new_args)
 }
 
+/// `Eigenvalues[m]` as the user reads it: of two conjugate irrational
+/// eigenvalues one of which nearly cancels, that one is written as the
+/// quotient of their product and the other.
+pub fn eigenvalues_for_display(
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let values = eigenvalues_ast(args)?;
+  let Expr::List(items) = &values else {
+    return Ok(values);
+  };
+  let mut items = items.to_vec();
+  for i in 0..items.len() {
+    for j in i + 1..items.len() {
+      let mut pair = [items[i].clone(), items[j].clone()];
+      if !pair
+        .iter()
+        .all(crate::functions::predicate_ast::is_numeric_q)
+        || pair.iter().any(|v| {
+          crate::functions::math_ast::contains_inexact_real(v)
+            || !matches!(v, Expr::FunctionCall { .. } | Expr::BinaryOp { .. })
+            || crate::functions::assumed_sign::mentions_imaginary_unit(v)
+        })
+      {
+        continue;
+      }
+      let product = evaluate_expr_to_expr(&call1(
+        "Expand",
+        times2(pair[0].clone(), pair[1].clone()),
+      ))?;
+      if crate::functions::polynomial_ast::rewrite_canceling_root(
+        &mut pair, &product,
+      )
+      .is_some()
+        && matches!(product, Expr::Integer(_))
+      {
+        [items[i], items[j]] = pair;
+      }
+    }
+  }
+  Ok(Expr::List(items.into()))
+}
+
 pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(inner) = unwrap_single_matrix_list(args) {
     return eigenvalues_ast(&inner);
@@ -6140,7 +6359,12 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // closed-form `(tr ± Sqrt[tr² − 4·det]) / 2`. Sort descending so the
   // result matches `Eigenvalues[{{1.5, 0.5}, {0.5, 2.0}}]`
   // → `{2.3090169…, 1.1909830…}`.
+  let inexact = matrix
+    .iter()
+    .flatten()
+    .any(crate::functions::math_ast::contains_inexact_real);
   if n == 2
+    && inexact
     && let (Some(a), Some(b), Some(c), Some(d)) = (
       try_eval_to_f64(&matrix[0][0]),
       try_eval_to_f64(&matrix[0][1]),
@@ -6165,19 +6389,23 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
-  // Triangular (incl. diagonal) matrices with symbolic entries: the
-  // eigenvalues are the diagonal entries, in matrix order. (All-numeric
-  // matrices are handled by the integer/float paths above, which also sort,
-  // so this only fires when at least one entry is symbolic or complex —
-  // otherwise the generic characteristic-polynomial path would print an
-  // unsimplified `(a + b ± Sqrt[a² − 2ab + b²]) / 2` instead of `{a, b}`.)
-  if !matrix_all_numeric(&matrix) && is_triangular_matrix(&matrix) {
+  // Triangular (incl. diagonal) matrices: the eigenvalues are the diagonal
+  // entries. (Inexact real matrices are handled by the float paths.)
+  if !(inexact && matrix_all_numeric(&matrix)) && is_triangular_matrix(&matrix)
+  {
     // Complex-numeric diagonals sort like wolframscript: descending
     // magnitude, ties ascending by (Re, Im) — Eigenvalues[{{I, 0}, {0, 2}}]
     // is {2, I} and {{2 I, 0}, {0, -2}} gives {-2, 2 I}. Symbolic entries
     // follow in canonical order: {{x, 0, 0}, {0, 2, 0}, {0, 0, -3}} gives
     // {-3, 2, x}.
-    let diag: Vec<Expr> = (0..n).map(|i| matrix[i][i].clone()).collect();
+    let mut diag: Vec<Expr> = (0..n).map(|i| matrix[i][i].clone()).collect();
+    if diag
+      .iter()
+      .all(crate::functions::predicate_ast::is_numeric_q)
+    {
+      sort_eigenvalues(&mut diag);
+      return Ok(Expr::List(diag.into()));
+    }
     return Ok(Expr::List(sort_with_canonical(diag).into()));
   }
 
@@ -6240,6 +6468,15 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       times(vec![Expr::Integer(-2), a.clone(), d.clone()]),
       pow(d.clone(), Expr::Integer(2)),
     ]);
+    // The squares of a cosine and a sine of the same number add up.
+    let disc = if crate::functions::predicate_ast::is_numeric_q(&disc)
+      && expr_contains_head(&disc, "Cos")
+      && expr_contains_head(&disc, "Sin")
+    {
+      evaluate_expr_to_expr(&call1("Simplify", disc))?
+    } else {
+      disc
+    };
     let (sqrt_disc, halve) = discriminant_root(&disc)?;
     let trace = plus(vec![a, d]);
     let lambda_minus = div2(
@@ -6547,6 +6784,11 @@ fn discriminant_root(disc: &Expr) -> Result<(Expr, bool), InterpreterError> {
       evaluate_expr_to_expr(&call1("PowerExpand", call1("Sqrt", quarter)))?;
     return Ok((times(vec![Expr::Integer(2), root]), true));
   }
+  // A numeric discriminant (`{{a, 5}, {1, a}}`).
+  if content % 4 == 0 && content != 0 && matches!(rest, Expr::Integer(1)) {
+    let root = call1("Sqrt", Expr::Integer(content / 4));
+    return Ok((times(vec![Expr::Integer(2), root]), true));
+  }
   let r = (content.unsigned_abs() as f64).sqrt().round() as i128;
   if content != 0 && content != 1 && r * r == content.abs() {
     let rest = if content < 0 {
@@ -6766,10 +7008,11 @@ fn symbolic_3x3_eigenvalues(
 fn symbolic_2x2_eigenvectors(
   matrix: &[Vec<Expr>],
 ) -> Result<Option<Expr>, InterpreterError> {
-  if matrix
-    .iter()
-    .flatten()
-    .all(crate::functions::predicate_ast::is_numeric_q)
+  if matrix.iter().flatten().all(|e| expr_to_gq(e).is_some())
+    || matrix
+      .iter()
+      .flatten()
+      .any(crate::functions::math_ast::contains_inexact_real)
   {
     return Ok(None);
   }
@@ -8529,8 +8772,9 @@ fn normalize_symbolic_eigenvector(v: Vec<Expr>) -> Vec<Expr> {
     if g == 0 {
       return v;
     }
-    let leading_neg = ints.iter().find(|&&x| x != 0).is_some_and(|&x| x < 0);
-    let sign: i128 = if leading_neg { -1 } else { 1 };
+    // The last entry is positive, as in a null space: `{-1, 0, 1}`.
+    let last_neg = ints.iter().rfind(|&&x| x != 0).is_some_and(|&x| x < 0);
+    let sign: i128 = if last_neg { -1 } else { 1 };
     return ints
       .into_iter()
       .map(|x| Expr::Integer(sign * (x / g)))
@@ -11386,59 +11630,144 @@ pub fn lattice_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("LatticeReduce", args));
   }
 
-  // Extract the matrix of integer vectors
-  let Expr::List(rows) = &args[0] else {
-    return Ok(unevaluated("LatticeReduce", args));
+  let rows: Option<Vec<&[Expr]>> = match &args[0] {
+    Expr::List(rows) => rows
+      .iter()
+      .map(|row| match row {
+        Expr::List(elems) => Some(elems.as_slice()),
+        _ => None,
+      })
+      .collect(),
+    e if crate::functions::predicate_ast::is_numeric_q(e) => None,
+    // (Anything else may still become a matrix.)
+    _ => return Ok(unevaluated("LatticeReduce", args)),
   };
-
-  if rows.is_empty() {
-    return Ok(Expr::List(vec![].into()));
-  }
-
-  // Parse into Vec<Vec<i128>>
-  let mut basis: Vec<Vec<i128>> = Vec::new();
-  for row in rows {
-    match row {
-      Expr::List(elems) => {
-        let mut vec = Vec::new();
-        for e in elems {
-          match e {
-            Expr::Integer(n) => vec.push(*n),
-            _ => {
-              return Ok(unevaluated("LatticeReduce", args));
-            }
-          }
-        }
-        basis.push(vec);
-      }
-      _ => {
-        return Ok(unevaluated("LatticeReduce", args));
-      }
-    }
-  }
-
-  // Verify all vectors have the same dimension
-  let dim = basis[0].len();
-  if basis.iter().any(|v| v.len() != dim) {
+  let rectangular = rows.filter(|rows| {
+    !rows.is_empty() && rows.iter().all(|r| r.len() == rows[0].len())
+  });
+  let Some(rows) = rectangular else {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "LatticeReduce::matrix: Argument ",
       &args[0],
-      " at position 1 is not a nonempty \
-       rectangular matrix.",
+      " at position 1 is not a nonempty rectangular matrix.",
     ));
+    return Ok(unevaluated("LatticeReduce", args));
+  };
+  if rows[0].is_empty() {
     return Ok(unevaluated("LatticeReduce", args));
   }
 
-  // Run LLL algorithm
+  // The rows as integers over a common denominator.
+  let fractions: Option<Vec<Vec<(i128, i128)>>> = rows
+    .iter()
+    .map(|row| {
+      row
+        .iter()
+        .map(|e| match e {
+          Expr::Real(_) => None,
+          _ => crate::functions::math_ast::expr_to_rational(e),
+        })
+        .collect()
+    })
+    .collect();
+  let Some(fractions) = fractions else {
+    // (Gaussian rationals would do, too.)
+    if !rows
+      .iter()
+      .flat_map(|r| r.iter())
+      .any(crate::functions::predicate_ast::is_complex_number)
+    {
+      crate::emit_message(
+        "LatticeReduce::latm: The matrix contains an entry that is not \
+         rational.",
+      );
+    }
+    return Ok(unevaluated("LatticeReduce", args));
+  };
+  let mut scale: i128 = 1;
+  for (_, den) in fractions.iter().flatten() {
+    let common = scale / crate::functions::math_ast::gcd_i128(scale, *den);
+    let Some(lcm) = common.checked_mul(*den) else {
+      return Ok(unevaluated("LatticeReduce", args));
+    };
+    scale = lcm;
+  }
+  let scaled: Option<Vec<Vec<i128>>> = fractions
+    .iter()
+    .map(|row| {
+      row
+        .iter()
+        .map(|(num, den)| num.checked_mul(scale / den))
+        .collect()
+    })
+    .collect();
+  let Some(mut basis) = scaled else {
+    return Ok(unevaluated("LatticeReduce", args));
+  };
+
+  // Vectors that depend on each other give way to a basis of the lattice
+  // they span, the rows of their Hermite normal form.
+  if let Some(independent) = independent_lattice_basis(&basis) {
+    basis = independent;
+  }
   let result = lll_reduce(&mut basis);
 
   // Convert back to Expr
   let result_rows: Vec<Expr> = result
     .iter()
-    .map(|row| Expr::List(row.iter().map(|&n| Expr::Integer(n)).collect()))
+    .map(|row| {
+      Expr::List(
+        row
+          .iter()
+          .map(|&n| crate::functions::math_ast::make_rational(n, scale))
+          .collect(),
+      )
+    })
     .collect();
 
   Ok(Expr::List(result_rows.into()))
+}
+
+/// The nonzero rows of the Hermite normal form of `rows` when they depend on
+/// each other, `None` when they are a basis of their lattice already.
+fn independent_lattice_basis(rows: &[Vec<i128>]) -> Option<Vec<Vec<i128>>> {
+  let matrix = Expr::List(
+    rows
+      .iter()
+      .map(|r| {
+        Expr::List(
+          r.iter()
+            .map(|&v| Expr::Integer(v))
+            .collect::<Vec<_>>()
+            .into(),
+        )
+      })
+      .collect::<Vec<_>>()
+      .into(),
+  );
+  let Expr::List(ref parts) = hermite_decomposition_ast(&[matrix]).ok()? else {
+    return None;
+  };
+  let [_, Expr::List(hermite)] = parts.as_slice() else {
+    return None;
+  };
+  let nonzero: Vec<Vec<i128>> = hermite
+    .iter()
+    .map(|r| match r {
+      Expr::List(items) => items
+        .iter()
+        .map(|v| match v {
+          Expr::Integer(v) => Some(*v),
+          _ => None,
+        })
+        .collect::<Option<Vec<i128>>>(),
+      _ => None,
+    })
+    .collect::<Option<Vec<_>>>()?
+    .into_iter()
+    .filter(|r| r.iter().any(|&v| v != 0))
+    .collect();
+  (nonzero.len() < rows.len()).then_some(nonzero)
 }
 
 fn dot_f64(a: &[f64], b: &[f64]) -> f64 {
@@ -11675,6 +12004,19 @@ pub fn find_integer_null_vector_ast(
     }
   }
 
+  let within_bound = |relation: &[i128]| match args.get(1) {
+    Some(bound) => {
+      let norm = relation.iter().map(|&c| (c as f64).powi(2)).sum::<f64>();
+      try_eval_to_f64(bound).is_none_or(|b| norm.sqrt() <= b)
+    }
+    None => true,
+  };
+  if let Some(relation) = pslq(&vals).filter(|r| within_bound(r)) {
+    return Ok(Expr::List(
+      relation.into_iter().map(Expr::Integer).collect(),
+    ));
+  }
+
   // Determine scaling factor based on desired precision
   // Use 10^(precision/2) as scaling factor
   let precision: f64 = 15.0; // default working precision
@@ -11778,6 +12120,97 @@ pub fn find_integer_null_vector_ast(
   }
 
   Ok(Expr::List(coeffs.into_iter().map(Expr::Integer).collect()))
+}
+
+/// The PSLQ algorithm of Ferguson and Bailey: the integer relation of `x` it
+/// comes to first, in machine arithmetic. `None` when a value is zero, when
+/// the numbers have none within reach, or when the relation does not hold.
+fn pslq(x: &[f64]) -> Option<Vec<i128>> {
+  const EPS: f64 = 1e-12;
+  const LARGEST: f64 = 1e7;
+  let n = x.len();
+  if n < 2 || x.iter().any(|v| *v == 0.0 || !v.is_finite()) {
+    return None;
+  }
+  let gamma = 2.0 / 3f64.sqrt();
+  let norm = x.iter().map(|v| v * v).sum::<f64>().sqrt();
+  let s: Vec<f64> = (0..n)
+    .map(|k| x[k..].iter().map(|v| v * v).sum::<f64>().sqrt() / norm)
+    .collect();
+  let mut y: Vec<f64> = x.iter().map(|v| v / norm).collect();
+  let mut h = vec![vec![0.0; n - 1]; n];
+  for i in 0..n {
+    for j in 0..i.min(n - 1) {
+      h[i][j] = -y[i] * y[j] / (s[j] * s[j + 1]);
+    }
+    if i < n - 1 {
+      h[i][i] = s[i + 1] / s[i];
+    }
+  }
+  // The columns of `b` are the candidate relations.
+  let mut b: Vec<Vec<i128>> = (0..n)
+    .map(|i| (0..n).map(|j| i128::from(i == j)).collect())
+    .collect();
+  let reduce = |from: usize,
+                y: &mut Vec<f64>,
+                h: &mut Vec<Vec<f64>>,
+                b: &mut Vec<Vec<i128>>|
+   -> Option<()> {
+    for i in from..n {
+      for j in (0..i.min(n - 1)).rev() {
+        let t = (h[i][j] / h[j][j] + 0.5).floor();
+        if t == 0.0 {
+          continue;
+        }
+        if !t.is_finite() || t.abs() > 1e15 {
+          return None;
+        }
+        y[j] += t * y[i];
+        for k in 0..=j {
+          h[i][k] -= t * h[j][k];
+        }
+        for row in b.iter_mut() {
+          row[j] = row[j].checked_add((t as i128).checked_mul(row[i])?)?;
+        }
+      }
+    }
+    Some(())
+  };
+  reduce(1, &mut y, &mut h, &mut b)?;
+  for _ in 0..200 * n {
+    if let Some(j) = (0..n).find(|&j| y[j].abs() < EPS) {
+      let relation: Vec<i128> = b.iter().map(|row| row[j]).collect();
+      let (mut sum, mut used) = (0.0, 0.0f64);
+      for (&c, &v) in relation.iter().zip(x) {
+        sum += c as f64 * v;
+        used = used.max((c as f64 * v).abs());
+      }
+      return (sum.abs() <= used * 1e-12
+        && relation.iter().all(|&c| (c as f64).abs() < LARGEST))
+      .then_some(relation);
+    }
+    let m = (0..n - 1).max_by(|&i, &j| {
+      let size = |i: usize| gamma.powi(i as i32 + 1) * h[i][i].abs();
+      // (The first of equal ones.)
+      size(i).total_cmp(&size(j)).then(j.cmp(&i))
+    })?;
+    y.swap(m, m + 1);
+    h.swap(m, m + 1);
+    for row in &mut b {
+      row.swap(m, m + 1);
+    }
+    if m + 2 < n {
+      let t = h[m][m].hypot(h[m][m + 1]);
+      let (c, d) = (h[m][m] / t, h[m][m + 1] / t);
+      for row in &mut h[m..] {
+        let (p, q) = (row[m], row[m + 1]);
+        row[m] = c * p + d * q;
+        row[m + 1] = c * q - d * p;
+      }
+    }
+    reduce(m + 1, &mut y, &mut h, &mut b)?;
+  }
+  None
 }
 
 /// FindIntegerNullVector of complex numbers: Gaussian integers `c_k = a_k +
@@ -12842,6 +13275,25 @@ fn find_fit_weighted(
   let constraints = &constraints[..];
   let args = [data_expr.clone(), model, params_expr, var_expr.clone()];
   let args = &args[..];
+  // A number or a string is no parameter.
+  let listed = match &args[2] {
+    Expr::List(items) => items.to_vec(),
+    single => vec![single.clone()],
+  };
+  if let Some(bad) =
+    listed.iter().zip(&param_items).find_map(|(item, given)| {
+      (!matches!(item, Expr::Identifier(_) | Expr::List(_))
+        || matches!(given, Expr::String(_)))
+      .then_some(given)
+    })
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{caller}::ivar: "),
+      bad,
+      " is not a valid variable.",
+    ));
+    return Ok(unevaluated(caller, args));
+  }
   let data_expr = &args[0];
   let model = &args[1];
   let params_expr = &args[2];
@@ -12956,7 +13408,32 @@ fn find_fit_weighted(
     )));
   };
 
-  let (x_vals, y_vals) = extract_fit_data_multi(data_list, vars.len(), caller)?;
+  let Ok((x_vals, y_vals)) =
+    extract_fit_data_multi(data_list, vars.len(), caller)
+  else {
+    // Symbolic data: the parameters of a linear model would solve a linear
+    // system.
+    let linear = param_names.iter().all(|p| {
+      evaluate_expr_to_expr(&call("D", vec![model.clone(), id_expr(p)]))
+        .is_ok_and(|d| {
+          !param_names
+            .iter()
+            .any(|q| crate::functions::polynomial_ast::contains_var(&d, q))
+        })
+    });
+    let symbolic_place = data_list.iter().any(|row| {
+      matches!(row, Expr::List(cells) if cells.split_last().is_some_and(
+        |(_, place)| place.iter().any(|c| try_eval_to_f64(c).is_none())
+      ))
+    });
+    if linear && symbolic_place {
+      crate::emit_message(&format!(
+        "{caller}::fitm: Unable to solve for the fit parameters; the design \
+         matrix is nonrectangular, non-numerical or could not be inverted."
+      ));
+    }
+    return Ok(unevaluated(caller, args));
+  };
   // With no data every parameter fits as 0 (wolframscript-verified:
   // `FindFit[{}, a x + b, {a, b}, x]` is `{a -> 0, b -> 0}`).
   if x_vals.is_empty() {
@@ -13545,16 +14022,9 @@ pub fn vector_angle_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Build ArcCos[u.Conjugate[v] / (Norm[u] * Norm[v])] and evaluate. The
   // conjugate matters for complex vectors (VectorAngle[{1, I}, {1, -I}]
-  // is Pi/2, not 0) and wolframscript keeps a genuinely complex cosine
-  // symbolic (VectorAngle[{1, 0}, {I, 0}] = ArcCos[-I]). Real vectors
-  // skip the wrapper so the symbolic path is unchanged.
-  let complex =
-    contains_imaginary_unit(&args[0]) || contains_imaginary_unit(&args[1]);
-  let second = if complex {
-    evaluate_expr_to_expr(&call1("Conjugate", args[1].clone()))?
-  } else {
-    args[1].clone()
-  };
+  // is Pi/2, not 0) and symbolic ones, and wolframscript keeps a genuinely
+  // complex cosine symbolic (VectorAngle[{1, 0}, {I, 0}] = ArcCos[-I]).
+  let second = evaluate_expr_to_expr(&call1("Conjugate", args[1].clone()))?;
   let dot_expr = call("Dot", vec![args[0].clone(), second]);
   let norm_u = call1("Norm", args[0].clone());
   let norm_v = call1("Norm", args[1].clone());
@@ -16178,6 +16648,26 @@ pub fn cholesky_decomposition_ast(
     eval_expr(&call1("Conjugate", e.clone()))
   };
 
+  for i in 0..n {
+    for j in 0..i {
+      let (a, b) = (&matrix[i][j], &matrix[j][i]);
+      if !crate::evaluator::expr_equal(a, b)
+        && !crate::evaluator::expr_equal(a, &conj(b)?)
+        && !matches!(
+          (try_eval_to_f64(a), try_eval_to_f64(b)),
+          (Some(x), Some(y)) if (x - y).abs() <= 1e-12 * x.abs().max(y.abs())
+        )
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "CholeskyDecomposition::herm: The matrix ",
+          &args[0],
+          " is not Hermitian or real and symmetric.",
+        ));
+        return Ok(unevaluated());
+      }
+    }
+  }
+
   for j in 0..n {
     // Diagonal: radicand = A[j][j] - sum_{k<j} |U[k][j]|^2
     let mut radicand = matrix[j][j].clone();
@@ -17310,6 +17800,11 @@ pub fn smith_decomposition_ast(
     ));
   }
 
+  if let Some(rational) =
+    rational_decomposition("SmithDecomposition", &args[0])?
+  {
+    return Ok(rational);
+  }
   let Some(matrix) = expr_to_matrix(&args[0]) else {
     return Ok(unevaluated("SmithDecomposition", args));
   };
@@ -17321,12 +17816,9 @@ pub fn smith_decomposition_ast(
     .map(|row| row.iter().map(expr_to_bigint).collect::<Option<Vec<_>>>())
     .collect::<Option<Vec<Vec<BigInt>>>>()
   else {
-    // Matches wolframscript: emit SmithDecomposition::latm when an
-    // entry isn't a rational (integer-coefficient matrices satisfy
-    // this trivially; non-integer rationals would otherwise need a
-    // denominator-clearing step Woxi doesn't yet do).
     crate::emit_message(
-      "SmithDecomposition::latm: Matrix contains an entry that is not rational.",
+      "SmithDecomposition::latm: The matrix contains an entry that is not \
+       rational.",
     );
     return Ok(unevaluated("SmithDecomposition", args));
   };
@@ -18358,19 +18850,11 @@ pub fn jordan_decomposition_ast(
     return Ok(Expr::List(vec![s, diag(l1, l2)].into()));
   }
 
+  // Distinct eigenvalues: the columns are the eigenvectors.
   if !repeated {
-    let s = if c_zero {
-      // Upper triangular: (1, 0) for λ = a, (b/(d - a), 1) for λ = d
-      let vd = (ev(div2(b.clone(), sub(d.clone(), a.clone())))?, one.clone());
-      let va = (one.clone(), zero.clone());
-      let (col1, col2) = if same(&l1, &a) { (va, vd) } else { (vd, va) };
-      matrix(col1, col2)
-    } else {
-      // ((λ - d)/c, 1) for both eigenvalues
-      let x1 = ev(div2(sub(l1.clone(), d.clone()), c.clone()))?;
-      let x2 = ev(div2(sub(l2.clone(), d.clone()), c.clone()))?;
-      matrix((x1, one.clone()), (x2, one.clone()))
-    };
+    let vectors =
+      evaluate_expr_to_expr(&call1("Eigenvectors", args[0].clone()))?;
+    let s = evaluate_expr_to_expr(&call1("Transpose", vectors))?;
     return Ok(Expr::List(vec![s, diag(l1, l2)].into()));
   }
 
@@ -19492,103 +19976,117 @@ pub fn ldl_decomposition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let n = matrix.len();
 
   // Exact entries only; inexact matrices are a documented gap.
-  let mut entries: Vec<Vec<GQNum>> = Vec::with_capacity(n);
-  for row in &matrix {
-    let mut out_row = Vec::with_capacity(n);
-    for cell in row {
-      if let Some(v) = expr_to_gq(cell) {
-        out_row.push(v);
-      } else {
-        let has_real = matrix
-          .iter()
-          .any(|r| r.iter().any(|e| matches!(e, Expr::Real(_))));
-        if !has_real {
-          crate::emit_message(&crate::syntax::format_message_with_expr(
-            "LDLDecomposition::herm: The matrix ",
-            &args[0],
-            " is not Hermitian or real and symmetric.",
-          ));
-        }
-        return Ok(unevaluated());
-      }
-    }
-    entries.push(out_row);
-  }
-
-  // Hermitian check: a[i][j] must equal conj(a[j][i]) (real diagonal).
-  let hermitian =
-    (0..n).all(|i| (i..n).all(|j| entries[i][j] == entries[j][i].conj()));
-  if !hermitian {
+  let not_hermitian = || {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "LDLDecomposition::herm: The matrix ",
       &args[0],
       " is not Hermitian or real and symmetric.",
     ));
+  };
+  let no_pivot = || {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "LDLDecomposition::nopiv: Encountered a zero pivot while attempting LDLDecomposition on matrix ",
+      &args[0],
+      ".",
+    ));
+  };
+  if matrix.iter().flatten().any(crate::syntax::contains_inexact) {
     return Ok(unevaluated());
   }
-
-  // Factorize: d_j = a_jj − Σ_k |l_jk|²·d_k;  l_ij = (a_ij − Σ_k
-  // l_ik·conj(l_jk)·d_k)/d_j. A zero pivot anywhere is ::nopiv.
-  let factor = || -> Option<Result<(Vec<Vec<GQNum>>, Vec<GQNum>), ()>> {
-    let mut l = vec![vec![GQNum::zero(); n]; n];
-    let mut d = vec![GQNum::zero(); n];
-    for j in 0..n {
-      let mut dj = entries[j][j];
-      for k in 0..j {
-        dj = dj.sub(&l[j][k].mul(&l[j][k].conj())?.mul(&d[k])?)?;
-      }
-      if dj.is_zero() {
-        return Some(Err(()));
-      }
-      d[j] = dj;
-      l[j][j] = GQNum::one();
-      for i in j + 1..n {
-        let mut x = entries[i][j];
-        for k in 0..j {
-          x = x.sub(&l[i][k].mul(&l[j][k].conj())?.mul(&d[k])?)?;
-        }
-        l[i][j] = x.div(&dj)?;
-      }
-    }
-    Some(Ok((l, d)))
-  };
-  let (l, d) = match factor() {
-    Some(Ok(ld)) => ld,
-    Some(Err(())) => {
-      crate::emit_message(&crate::syntax::format_message_with_expr(
-        "LDLDecomposition::nopiv: Encountered a zero pivot while attempting LDLDecomposition on matrix ",
-        &args[0],
-        ".",
-      ));
+  let rational: Option<Vec<Vec<GQNum>>> = matrix
+    .iter()
+    .map(|row| row.iter().map(expr_to_gq).collect())
+    .collect();
+  // `l[i][j]` below the diagonal, and `d`.
+  let (l, d_vals): (Vec<Vec<Expr>>, Vec<Expr>) = if let Some(entries) = rational
+  {
+    // Hermitian check: a[i][j] must equal conj(a[j][i]) (real diagonal).
+    let hermitian =
+      (0..n).all(|i| (i..n).all(|j| entries[i][j] == entries[j][i].conj()));
+    if !hermitian {
+      not_hermitian();
       return Ok(unevaluated());
     }
-    None => return Ok(unevaluated()), // i128 overflow
+
+    // Factorize: d_j = a_jj − Σ_k |l_jk|²·d_k;  l_ij = (a_ij − Σ_k
+    // l_ik·conj(l_jk)·d_k)/d_j. A zero pivot anywhere is ::nopiv.
+    let factor = || -> Option<Result<(Vec<Vec<GQNum>>, Vec<GQNum>), ()>> {
+      let mut l = vec![vec![GQNum::zero(); n]; n];
+      let mut d = vec![GQNum::zero(); n];
+      for j in 0..n {
+        let mut dj = entries[j][j];
+        for k in 0..j {
+          dj = dj.sub(&l[j][k].mul(&l[j][k].conj())?.mul(&d[k])?)?;
+        }
+        if dj.is_zero() {
+          return Some(Err(()));
+        }
+        d[j] = dj;
+        l[j][j] = GQNum::one();
+        for i in j + 1..n {
+          let mut x = entries[i][j];
+          for k in 0..j {
+            x = x.sub(&l[i][k].mul(&l[j][k].conj())?.mul(&d[k])?)?;
+          }
+          l[i][j] = x.div(&dj)?;
+        }
+      }
+      Some(Ok((l, d)))
+    };
+    let (l, d) = match factor() {
+      Some(Ok(ld)) => ld,
+      Some(Err(())) => {
+        no_pivot();
+        return Ok(unevaluated());
+      }
+      None => return Ok(unevaluated()), // i128 overflow
+    };
+    let rendered: Option<(Vec<Vec<Expr>>, Vec<Expr>)> = (|| {
+      Some((
+        l.iter()
+          .map(|row| row.iter().map(gq_to_expr).collect())
+          .collect::<Option<_>>()?,
+        d.iter().map(gq_to_expr).collect::<Option<_>>()?,
+      ))
+    })();
+    let Some(rendered) = rendered else {
+      return Ok(unevaluated());
+    };
+    rendered
+  } else {
+    match symbolic_ldl(&matrix)? {
+      Some(Ok(parts)) => parts,
+      Some(Err(())) => {
+        no_pivot();
+        return Ok(unevaluated());
+      }
+      None => {
+        not_hermitian();
+        return Ok(unevaluated());
+      }
+    }
   };
 
-  // Render L as a full unit-lower-triangular matrix and D as values.
-  let mut l_rows: Vec<Expr> = Vec::with_capacity(n);
-  for i in 0..n {
-    let mut row: Vec<Expr> = Vec::with_capacity(n);
-    for j in 0..n {
-      row.push(match j.cmp(&i) {
-        std::cmp::Ordering::Less => match gq_to_expr(&l[i][j]) {
-          Some(e) => e,
-          None => return Ok(unevaluated()),
-        },
-        std::cmp::Ordering::Equal => Expr::Integer(1),
-        std::cmp::Ordering::Greater => Expr::Integer(0),
-      });
-    }
-    l_rows.push(Expr::List(row.into()));
-  }
-  let l_full = Expr::List(l_rows.into());
-  let mut d_vals: Vec<Expr> = Vec::with_capacity(n);
-  for v in &d {
-    match gq_to_expr(v) {
-      Some(e) => d_vals.push(e),
-      None => return Ok(unevaluated()),
-    }
-  }
+  let l_full = Expr::List(
+    l.iter()
+      .enumerate()
+      .map(|(i, row)| {
+        Expr::List(
+          row
+            .iter()
+            .enumerate()
+            .map(|(j, v)| match j.cmp(&i) {
+              std::cmp::Ordering::Less => v.clone(),
+              std::cmp::Ordering::Equal => Expr::Integer(1),
+              std::cmp::Ordering::Greater => Expr::Integer(0),
+            })
+            .collect::<Vec<_>>()
+            .into(),
+        )
+      })
+      .collect::<Vec<_>>()
+      .into(),
+  );
 
   Ok(match target {
     Target::Structured => Expr::List(
@@ -19628,12 +20126,9 @@ pub fn ldl_decomposition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           let v = if i == j {
             Expr::Integer(1)
           } else {
-            match gq_to_expr(&l[i][j]) {
-              Some(e) => e,
-              None => return Ok(unevaluated()),
-            }
+            l[i][j].clone()
           };
-          if !(l[i][j].is_zero() && i != j) {
+          if !(matches!(v, Expr::Integer(0)) && i != j) {
             l_nz.push((i, j, v));
           }
         }
@@ -19652,6 +20147,64 @@ pub fn ldl_decomposition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       )
     }
   })
+}
+
+/// `L D L*` of a Hermitian matrix of exact numbers beyond the Gaussian
+/// rationals: the entries of `L` and of `D`, `Err` at a zero pivot; `None`
+/// if the matrix is not Hermitian.
+#[allow(clippy::type_complexity)]
+fn symbolic_ldl(
+  matrix: &[Vec<Expr>],
+) -> Result<Option<Result<(Vec<Vec<Expr>>, Vec<Expr>), ()>>, InterpreterError> {
+  use crate::evaluator::evaluate_function_call_ast;
+  let n = matrix.len();
+  let simple = |e: Expr| evaluate_function_call_ast("Expand", &[e]);
+  let zero = |e: &Expr| -> Result<bool, InterpreterError> {
+    Ok(matches!(
+      evaluate_function_call_ast("Simplify", std::slice::from_ref(e))?,
+      Expr::Integer(0)
+    ))
+  };
+  let conj = |e: &Expr| call1("Conjugate", e.clone());
+  for i in 0..n {
+    for j in i..n {
+      if !crate::functions::predicate_ast::is_numeric_q(&matrix[i][j])
+        || !zero(&minus2(matrix[i][j].clone(), conj(&matrix[j][i])))?
+      {
+        return Ok(None);
+      }
+    }
+  }
+  let mut l = vec![vec![Expr::Integer(0); n]; n];
+  let mut d: Vec<Expr> = Vec::with_capacity(n);
+  for j in 0..n {
+    let reduced = |i: usize,
+                   l: &[Vec<Expr>],
+                   d: &[Expr]|
+     -> Result<Expr, InterpreterError> {
+      let mut terms = vec![matrix[i][j].clone()];
+      for (k, pivot) in d.iter().enumerate().take(j) {
+        terms.push(times(vec![
+          Expr::Integer(-1),
+          l[i][k].clone(),
+          conj(&l[j][k]),
+          pivot.clone(),
+        ]));
+      }
+      simple(plus(terms))
+    };
+    let pivot = reduced(j, &l, &d)?;
+    if zero(&pivot)? {
+      return Ok(Some(Err(())));
+    }
+    for i in j + 1..n {
+      let x = reduced(i, &l, &d)?;
+      l[i][j] =
+        crate::evaluator::evaluate_expr_to_expr(&div2(x, pivot.clone()))?;
+    }
+    d.push(pivot);
+  }
+  Ok(Some(Ok((l, d))))
 }
 
 /// CoordinateTransform[src -> dst, pt] for the named coordinate systems
@@ -19682,6 +20235,31 @@ pub fn coordinate_transform_ast(
       transformed.push(result);
     }
     return Ok(Expr::List(transformed.into()));
+  }
+  // A chart with its dimension, `{"Cartesian", 2}`.
+  if let (
+    Expr::Rule {
+      pattern,
+      replacement,
+    },
+    Expr::List(pt),
+  ) = (&args[0], &args[1])
+  {
+    use crate::functions::transformed_field::chart_name;
+    let (from, to) = (
+      chart_name(pattern, pt.len()),
+      chart_name(replacement, pt.len()),
+    );
+    if !std::ptr::eq(from, pattern.as_ref())
+      || !std::ptr::eq(to, replacement.as_ref())
+    {
+      let transform = rule_expr(from.clone(), to.clone());
+      let result = coordinate_transform_ast(&[transform, args[1].clone()])?;
+      return Ok(match &result {
+        Expr::List(_) => result,
+        _ => unevaluated(args),
+      });
+    }
   }
   // A chart with parameters (`{"Bipolar", {a}}`) or another chart of the
   // table maps to Cartesian coordinates through the chart table.
@@ -19728,6 +20306,30 @@ pub fn coordinate_transform_ast(
   };
 
   let components: Vec<Expr> = match (src.as_str(), dst.as_str(), pt.len()) {
+    _ if src == dst
+      && matches!(
+        (src.as_str(), pt.len()),
+        ("Polar", 2) | ("Spherical" | "Cylindrical", 3)
+      ) =>
+    {
+      pt.to_vec()
+    }
+    ("Cylindrical", "Spherical", 3) => {
+      let (r, t, z) = (&pt[0], &pt[1], &pt[2]);
+      vec![
+        norm(&[r, z]),
+        call("ArcTan", vec![z.clone(), r.clone()]),
+        t.clone(),
+      ]
+    }
+    ("Spherical", "Cylindrical", 3) => {
+      let (r, t, p) = (&pt[0], &pt[1], &pt[2]);
+      vec![
+        times(vec![r.clone(), call1("Sin", t.clone())]),
+        p.clone(),
+        times(vec![r.clone(), call1("Cos", t.clone())]),
+      ]
+    }
     ("Polar", "Cartesian", 2) => {
       let (r, t) = (&pt[0], &pt[1]);
       vec![
@@ -19798,8 +20400,27 @@ pub fn coordinate_transform_data_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("CoordinateTransformData", args));
-  if args.len() != 2 && args.len() != 3 {
+  if args.is_empty() || args.len() > 3 {
     return unevaluated();
+  }
+  const PROPERTIES: [&str; 6] = [
+    "InverseMappingJacobian",
+    "Mapping",
+    "MappingJacobian",
+    "MappingJacobianDeterminant",
+    "OrthonormalBasisRotation",
+    "StandardName",
+  ];
+  let properties = || {
+    Expr::List(
+      PROPERTIES
+        .iter()
+        .map(|p| Expr::String((*p).to_string()))
+        .collect(),
+    )
+  };
+  if matches!(args, [Expr::String(p)] if p == "Properties") {
+    return Ok(properties());
   }
   // A transformation is `from -> to` (or an entry list led by one).
   if !matches!(&args[0], Expr::Rule { .. })
@@ -19846,6 +20467,17 @@ pub fn coordinate_transform_data_ast(
       crate::functions::coordinate_charts::chart_dimension(other, dim_hint)
     }
   };
+  if property == "Properties" {
+    return Ok(properties());
+  }
+  if !PROPERTIES.contains(&property.as_str()) {
+    crate::emit_message(&format!(
+      "CoordinateTransformData::notprop: {property} is not a known property \
+       for CoordinateTransformData. Use \
+       CoordinateTransformData[\"Properties\"] for a list of properties."
+    ));
+    return unevaluated();
+  }
   let Some(n) = dimension(pattern).or_else(|| dimension(replacement)) else {
     return unevaluated();
   };
@@ -19868,6 +20500,30 @@ pub fn coordinate_transform_data_ast(
   let value = match property.as_str() {
     "Mapping" => mapping.clone(),
     "MappingJacobian" => jacobian()?,
+    "OrthonormalBasisRotation" => {
+      match crate::functions::transformed_field::orthonormal_basis_rotation(
+        pattern,
+        replacement,
+        &symbols,
+      )? {
+        Some(rows) => Expr::List(
+          rows.into_iter().map(|row| Expr::List(row.into())).collect(),
+        ),
+        None => return unevaluated(),
+      }
+    }
+    // The inverse mapping's Jacobian, at the mapped point.
+    "InverseMappingJacobian" => {
+      evaluate_expr_to_expr(&call1("Simplify", call1("Inverse", jacobian()?)))?
+    }
+    "StandardName" => Expr::List(
+      vec![
+        transform.clone(),
+        Expr::String("Euclidean".to_string()),
+        Expr::Integer(n as i128),
+      ]
+      .into(),
+    ),
     "MappingJacobianDeterminant" => evaluate_expr_to_expr(&call(
       "Simplify",
       vec![call("Det", vec![jacobian()?])],
@@ -19886,6 +20542,7 @@ pub fn coordinate_transform_data_ast(
   match args.get(2) {
     Some(Expr::List(pt)) if pt.len() == n => bind(pt),
     Some(_) => unevaluated(),
+    None if property == "StandardName" => Ok(value),
     None => {
       // Evaluate the mapping on placeholder coordinates and put the
       // `#1[[i]]` parts in afterwards: evaluated, `#1[[1]]` is `1`.
@@ -19962,6 +20619,11 @@ pub fn hermite_decomposition_ast(
   use crate::functions::math_ast::{bigint_to_expr, expr_to_bigint};
   use num_traits::{One, Signed, Zero};
   let unevaluated = || unevaluated("HermiteDecomposition", args);
+  if let Some(rational) =
+    rational_decomposition("HermiteDecomposition", &args[0])?
+  {
+    return Ok(rational);
+  }
   // Parse an integer matrix; the elimination runs on BigInt because the
   // transformation matrix grows quickly.
   let rows = match &args[0] {
@@ -19983,7 +20645,13 @@ pub fn hermite_decomposition_ast(
         Expr::Integer(_) | Expr::BigInteger(_) => {
           row.push(expr_to_bigint(c).unwrap());
         }
-        _ => return Ok(unevaluated()),
+        _ => {
+          crate::emit_message(
+            "HermiteDecomposition::latm: The matrix contains an entry that \
+             is not rational.",
+          );
+          return Ok(unevaluated());
+        }
       }
     }
     m.push(row);

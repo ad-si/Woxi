@@ -23,6 +23,14 @@ $ wo 'Compile[{{x, _Real, 0}}, Clip[x, {-4, 4}]][-5.]'
 -4.
 ```
 
+A body whose result Compile types as integer stays exact, even with real
+arguments:
+
+```scrut
+$ wo 'Compile[{x}, If[x < 2, 1, 0]][1.]'
+1
+```
+
 A rank-`n` `_Real` argument is converted element by element:
 
 ```scrut
