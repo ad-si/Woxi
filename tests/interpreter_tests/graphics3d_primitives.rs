@@ -1561,6 +1561,61 @@ mod line_depth_offset {
 mod vertex_colors {
   use super::*;
 
+  /// The values of the `opacity` and `fill-opacity` attributes in `svg`.
+  fn opacities(svg: &str) -> Vec<f64> {
+    svg
+      .split("opacity=\"")
+      .skip(1)
+      .filter_map(|rest| rest.split('"').next()?.parse().ok())
+      .collect()
+  }
+
+  // `{r, g, b, a}` quadruples are RGBA colors: corners of differing alpha
+  // make the face translucent, each fan triangle with the mean opacity of
+  // its corners, rather than the colors being dropped.
+  #[test]
+  fn complex_vertex_colors_with_differing_alphas() {
+    let s = svg(
+      "Graphics3D[GraphicsComplex[{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, \
+       {0, 1, 0}}, Polygon[{1, 2, 3, 4}], VertexColors -> {{1, 0, 0, 1}, \
+       {1, 0, 0, 0.5}, {1, 0, 0, 0.2}, {1, 0, 0, 0}}]]",
+    );
+    let mut found = opacities(&s);
+    found.sort_by(f64::total_cmp);
+    let expected = [(1.0 + 0.2 + 0.0) / 3.0, (1.0 + 0.5 + 0.2) / 3.0];
+    assert_eq!(found.len(), 2, "{s}");
+    for (f, e) in found.iter().zip(expected) {
+      assert!((f - e).abs() < 1e-9, "{found:?} vs {expected:?}");
+    }
+  }
+
+  #[test]
+  fn polygon_vertex_colors_with_rgbcolor_alphas() {
+    let s = svg(
+      "Graphics3D[Polygon[{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}, \
+       VertexColors -> {RGBColor[1, 0, 0, 1], RGBColor[0, 1, 0, 0.4], \
+       RGBColor[0, 0, 1, 0.1]}]]",
+    );
+    let found = opacities(&s);
+    assert_eq!(found.len(), 1, "{s}");
+    assert!((found[0] - 0.5).abs() < 1e-9, "{found:?}");
+  }
+
+  // Opaque quadruples color the face like the triples do.
+  #[test]
+  fn opaque_rgba_quadruples_color_the_face() {
+    let quads = svg(
+      "Graphics3D[Polygon[{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}, \
+       VertexColors -> {{1, 0, 0, 1}, {1, 0, 0, 1}, {1, 0, 0, 1}}]]",
+    );
+    let triples = svg(
+      "Graphics3D[Polygon[{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}, \
+       VertexColors -> {{1, 0, 0}, {1, 0, 0}, {1, 0, 0}}]]",
+    );
+    assert_eq!(quads, triples);
+    assert!(opacities(&quads).is_empty(), "{quads}");
+  }
+
   // The corner colors are blended across the face instead of the face
   // being drawn in one flat color.
   #[test]

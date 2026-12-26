@@ -12111,6 +12111,12 @@ struct StyleState3D {
   /// `VertexColors` of the polygon or line being added: one RGB color per
   /// vertex, blended across the face (or along the line) between them.
   vertex_colors: Option<std::sync::Arc<Vec<(f64, f64, f64)>>>,
+  /// The opacity of each vertex of `vertex_colors`, when the colors carry
+  /// alphas that differ (`{r, g, b, a}` or `RGBColor[r, g, b, a]`): each
+  /// triangle of the face is drawn with the mean opacity of its corners.
+  /// `None` when the colors are opaque or share one opacity (then folded
+  /// into `opacity`).
+  vertex_alphas: Option<std::sync::Arc<Vec<f64>>>,
   /// `VertexNormals` of the polygon being added: one normal per vertex,
   /// lighting each corner with its own normal so a mesh of flat facets
   /// shades as the smooth surface it samples.
@@ -12229,6 +12235,7 @@ impl Default for StyleState3D {
       texture: None,
       texture_coords: None,
       vertex_colors: None,
+      vertex_alphas: None,
       vertex_normals: None,
       arrowheads: None,
       font_size: None,
@@ -14865,13 +14872,16 @@ fn transformed_surface_normals(
 /// With `colors` (the complex's `VertexColors`, one color per point) each
 /// `Polygon` facet carries the colors of its own corners as
 /// `VertexColors`, blended across it (and its mean color as a plain
-/// directive). With `tex` (its `VertexTextureCoordinates`, one `(u, v)`
+/// directive). With `alphas` (the colors' opacities, one per point, when
+/// they differ) each facet's corner colors carry their opacity as
+/// `{r, g, b, a}`. With `tex` (its `VertexTextureCoordinates`, one `(u, v)`
 /// per point) and `normals` (its `VertexNormals`) each facet likewise
 /// carries the coordinates and normals of its own corners.
 fn resolve_complex_indices(
   expr: &Expr,
   points: &[Expr],
   colors: Option<&[(f64, f64, f64)]>,
+  alphas: Option<&[f64]>,
   tex: Option<&[(f64, f64)]>,
   normals: Option<&[[f64; 3]]>,
 ) -> Expr {
@@ -14921,8 +14931,20 @@ fn resolve_complex_indices(
         && !args.is_empty()
         && (colors.is_some() || tex.is_some() || normals.is_some()) =>
     {
-      let corner_colors: Option<Vec<[f64; 3]>> =
-        colors.map(|c| c.iter().map(|&(r, g, b)| [r, g, b]).collect());
+      let corner_colors: Option<Vec<Vec<f64>>> = colors.map(|c| {
+        c.iter()
+          .enumerate()
+          .map(|(i, &(r, g, b))| match alphas.and_then(|a| a.get(i)) {
+            Some(&a) => vec![r, g, b, a],
+            None => vec![r, g, b],
+          })
+          .collect()
+      });
+      let color_slices: Option<Vec<&[f64]>> = corner_colors
+        .as_ref()
+        .map(|c| c.iter().map(Vec::as_slice).collect());
+      let normal_slices: Option<Vec<&[f64]>> =
+        normals.map(|n| n.iter().map(<[f64; 3]>::as_slice).collect());
       let facet = |indices: &Expr| -> Expr {
         // Not `args.to_vec()`: that copied every facet's indices for each
         // facet.
@@ -14953,7 +14975,7 @@ fn resolve_complex_indices(
           }
         }
         // The corner colors and normals of this facet, as bare triples.
-        let per_corner = |name: &str, values: &[[f64; 3]]| -> Option<Expr> {
+        let per_corner = |name: &str, values: &[&[f64]]| -> Option<Expr> {
           let Expr::List(items) = indices else {
             return None;
           };
@@ -14975,12 +14997,12 @@ fn resolve_complex_indices(
             Expr::List(picked?.into()),
           ))
         };
-        if let Some(colors) = &corner_colors
+        if let Some(colors) = &color_slices
           && let Some(rule) = per_corner("VertexColors", colors)
         {
           new_args.push(rule);
         }
-        if let Some(normals) = normals
+        if let Some(normals) = &normal_slices
           && let Some(rule) = per_corner("VertexNormals", normals)
         {
           new_args.push(rule);
@@ -15016,7 +15038,9 @@ fn resolve_complex_indices(
         Expr::FunctionCall { name: inner, .. }
           if name == "Arrow" && matches!(inner.as_str(), "Tube" | "Line") =>
         {
-          resolve_complex_indices(&args[0], points, colors, tex, normals)
+          resolve_complex_indices(
+            &args[0], points, colors, alphas, tex, normals,
+          )
         }
         first => substitute(first, points),
       };
@@ -15037,7 +15061,7 @@ fn resolve_complex_indices(
         .enumerate()
         .map(|(i, a)| match a {
           Expr::Integer(_) if slots.contains(&i) => substitute(a, points),
-          _ => resolve_complex_indices(a, points, colors, tex, normals),
+          _ => resolve_complex_indices(a, points, colors, alphas, tex, normals),
         })
         .collect();
       Expr::FunctionCall {
@@ -15048,7 +15072,9 @@ fn resolve_complex_indices(
     Expr::List(items) => Expr::List(
       items
         .iter()
-        .map(|e| resolve_complex_indices(e, points, colors, tex, normals))
+        .map(|e| {
+          resolve_complex_indices(e, points, colors, alphas, tex, normals)
+        })
         .collect::<Vec<_>>()
         .into(),
     ),
@@ -15056,7 +15082,9 @@ fn resolve_complex_indices(
       name: name.clone(),
       args: args
         .iter()
-        .map(|e| resolve_complex_indices(e, points, colors, tex, normals))
+        .map(|e| {
+          resolve_complex_indices(e, points, colors, alphas, tex, normals)
+        })
         .collect::<Vec<_>>()
         .into(),
     },
@@ -15065,10 +15093,11 @@ fn resolve_complex_indices(
 }
 
 /// The per-point colors of a `GraphicsComplex`'s `VertexColors -> {…}`
-/// option, as unit-range RGB triples.
-fn complex_vertex_colors(
-  options: &[Expr],
-) -> Option<(Vec<(f64, f64, f64)>, Option<f64>)> {
+/// option, as unit-range RGB triples, with their opacity: one shared by
+/// every point, or (when the points' alphas differ) one per point.
+type VertexPalette = (Vec<(f64, f64, f64)>, Option<f64>, Option<Vec<f64>>);
+
+fn complex_vertex_colors(options: &[Expr]) -> Option<VertexPalette> {
   fn color(expr: &Expr) -> Option<crate::functions::graphics::Color> {
     match expr {
       Expr::FunctionCall { name, args } if name == "Directive" => {
@@ -15091,11 +15120,22 @@ fn complex_vertex_colors(
     if !matches!(pattern.as_ref(), Expr::Identifier(k) if k == "VertexColors") {
       return None;
     }
-    // A list of bare numeric triples (what a resolved complex facet
-    // carries) needs no evaluation.
+    // A list of bare numeric triples or quadruples (what a resolved
+    // complex facet carries) needs no evaluation.
     let numeric = |c: &Expr| {
-      matches!(c, Expr::List(rgb) if rgb.len() == 3
+      matches!(c, Expr::List(rgb) if (rgb.len() == 3 || rgb.len() == 4)
         && rgb.iter().all(|v| matches!(v, Expr::Real(_) | Expr::Integer(_))))
+    };
+    // A bare `{r, g, b}` triple or `{r, g, b, a}` quadruple of numbers (what
+    // a stored complex holds) is an RGB(A) color too.
+    let bare = |c: &Expr| -> Option<Vec<f64>> {
+      match c {
+        Expr::List(rgb) if rgb.len() == 3 || rgb.len() == 4 => rgb
+          .iter()
+          .map(crate::functions::math_ast::expr_to_f64)
+          .collect(),
+        _ => None,
+      }
     };
     let value = match replacement.as_ref() {
       Expr::List(items) if items.iter().all(numeric) => {
@@ -15109,15 +15149,7 @@ fn complex_vertex_colors(
     let colors = items
       .iter()
       .map(|c| {
-        // A bare `{r, g, b}` triple (what a stored complex holds) is an
-        // RGB color too.
-        if let Expr::List(rgb) = c
-          && rgb.len() == 3
-          && let Some(v) = rgb
-            .iter()
-            .map(crate::functions::math_ast::expr_to_f64)
-            .collect::<Option<Vec<f64>>>()
-        {
+        if let Some(v) = bare(c) {
           return Some((v[0], v[1], v[2]));
         }
         color(c).map(|c| (c.r, c.g, c.b))
@@ -15128,16 +15160,24 @@ fn complex_vertex_colors(
         })
       })
       .collect::<Option<Vec<_>>>()?;
-    let opacity = items
+    let alphas: Vec<f64> = items
       .iter()
       .map(|c| {
+        if let Some(v) = bare(c) {
+          return v.get(3).map_or(1.0, |a| a.clamp(0.0, 1.0));
+        }
         let mut style = StyleState3D::default();
         apply_3d_directive(c, &mut style);
         style.opacity
       })
+      .collect();
+    let uniform = alphas
+      .iter()
+      .copied()
       .reduce(|a, b| if a == b { a } else { f64::NAN })
       .filter(|a| a.is_finite());
-    Some((colors, opacity))
+    let per_vertex = uniform.is_none().then_some(alphas);
+    Some((colors, uniform, per_vertex))
   })
 }
 
@@ -15776,14 +15816,17 @@ fn collect_3d_primitives_styled(
                 c.truncate(pts.len());
                 std::sync::Arc::new(c)
               });
-            let palette = complex_vertex_colors(&args[1..]);
-            if let Some((_, Some(alpha))) = &palette {
+            let palette = complex_vertex_colors(&args[1..])
+              .filter(|p| p.0.len() == pts.len());
+            if let Some((_, Some(alpha), _)) = &palette {
               style.opacity *= alpha;
             }
-            style.vertex_colors = palette
-              .map(|p| p.0)
-              .filter(|c| c.len() == pts.len())
-              .map(std::sync::Arc::new);
+            let (colors, alphas) = match palette {
+              Some((colors, _, alphas)) => (Some(colors), alphas),
+              None => (None, None),
+            };
+            style.vertex_colors = colors.map(std::sync::Arc::new);
+            style.vertex_alphas = alphas.map(std::sync::Arc::new);
             style.vertex_normals = parse_vertex_normals3d(&args[1..])
               .filter(|n| n.len() == pts.len())
               .map(std::sync::Arc::new);
@@ -16686,10 +16729,13 @@ fn collect_3d_primitives_styled(
           if let Ok(Expr::List(ref points)) = evaluate_expr_to_expr(&args[0]) {
             let palette = complex_vertex_colors(&args[2..]);
             let saved = style.clone();
-            if let Some((_, Some(alpha))) = &palette {
+            if let Some((_, Some(alpha), _)) = &palette {
               style.opacity *= alpha;
             }
-            let colors = palette.map(|p| p.0);
+            let (colors, alphas) = match palette {
+              Some((colors, _, alphas)) => (Some(colors), alphas),
+              None => (None, None),
+            };
             let tex = parse_texture_coords3d(&args[2..]);
             let normals = parse_vertex_normals3d(&args[2..])
               .filter(|n| n.len() == points.len());
@@ -16697,6 +16743,7 @@ fn collect_3d_primitives_styled(
               &args[1],
               points,
               colors.as_deref(),
+              alphas.as_deref().filter(|a| a.len() == points.len()),
               tex.as_deref(),
               normals.as_deref(),
             );
@@ -22913,6 +22960,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             texture: None,
             texture_coords: None,
             vertex_colors: None,
+            vertex_alphas: None,
             vertex_normals: None,
             arrowheads: None,
             font_size: None,
@@ -23115,7 +23163,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // each fan triangle (corners 0, i + 1, i + 2), drawn as a fine grid of
     // sub-triangles each in its interpolated color. `VertexNormals` light
     // each corner with its own normal instead of the face's.
-    let (vertex_colors, vertex_normals) = match prim {
+    let (vertex_colors, vertex_alphas, vertex_normals) = match prim {
       Primitive3D::Polygon3D {
         points,
         holes,
@@ -23124,18 +23172,23 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && holed_boundaries.is_empty()
         && points.len() >= 3 =>
       {
+        let colors = style
+          .vertex_colors
+          .as_ref()
+          .filter(|c| c.len() == points.len());
         (
+          colors,
           style
-            .vertex_colors
+            .vertex_alphas
             .as_ref()
-            .filter(|c| c.len() == points.len()),
+            .filter(|a| colors.is_some() && a.len() == points.len()),
           style
             .vertex_normals
             .as_ref()
             .filter(|n| n.len() == points.len()),
         )
       }
-      _ => (None, None),
+      _ => (None, None, None),
     };
     // A textured polygon shows its image rather than a color gradient:
     // its `VertexNormals` then light each fan triangle as a whole (see
@@ -23186,6 +23239,13 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           .0
         };
         let lit = [corner(0, v0), corner(i + 1, v1), corner(i + 2, v2)];
+        // Corners of differing opacity: the triangle takes their mean.
+        let opacity = match vertex_alphas {
+          Some(alphas) => {
+            prim_opacity * (alphas[0] + alphas[i + 1] + alphas[i + 2]) / 3.0
+          }
+          None => prim_opacity,
+        };
         let center = tri_center(v0, v1, v2);
         triangle_vertices.push([v0, v1, v2]);
         all_triangles.push(Triangle {
@@ -23198,7 +23258,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           projected: [v0, v1, v2].map(|p| project(p, &camera)),
           depth: depth(center, &camera),
           color: average_color(lit),
-          opacity: prim_opacity,
+          opacity,
           texture: None,
           vertex_colors: Some(lit),
         });
