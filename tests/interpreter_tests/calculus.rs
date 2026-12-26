@@ -11620,6 +11620,31 @@ mod ndsolve {
     );
   }
 
+  // A chaotic system amplifies every local error, so the default grid has
+  // to meet NDSolve's default goals (about 8 digits per step) for the
+  // trajectory to stay on the true one: with the error estimated for the
+  // two half steps while the whole step was kept, the Lorenz system had
+  // drifted to {13.96, 13.24, 35.01} by t == 20.
+  #[test]
+  fn chaotic_lorenz_system_follows_the_true_trajectory() {
+    let result = interpret(
+      "{x[20], y[20], z[20]} /. First[NDSolve[{x'[t] == 10 (y[t] - x[t]), \
+       y'[t] == x[t] (28 - z[t]) - y[t], z'[t] == x[t] y[t] - 8/3 z[t], \
+       x[0] == 1, y[0] == 1, z[0] == 1}, {x, y, z}, {t, 0, 20}]]",
+    )
+    .unwrap();
+    let values: Vec<f64> = result
+      .trim_matches(|c| c == '{' || c == '}')
+      .split(", ")
+      .map(|v| v.parse().unwrap())
+      .collect();
+    // A step of 2*10^-5 time units gives the reference trajectory.
+    let reference = [13.7932, 12.9518, 34.9016];
+    for (v, r) in values.iter().zip(reference) {
+      assert!((v - r).abs() < 0.05, "{result}");
+    }
+  }
+
   // Dry friction that sticks at the belt speed puts a jump of the right-hand
   // side inside every step; refinement stops once halving no longer pays
   // instead of bisecting to the limit (DryFriction: 717185 grid points).
