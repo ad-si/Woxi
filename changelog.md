@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- The curves of `ParametricPlot3D` honor `Mesh`, `MeshFunctions`,
+    `MeshStyle` and `MeshShading`: mesh points mark the curve at values of
+    its parameter (or of the given `f[x, y, z, t]`), and the stretches
+    between them cycle through the shading styles. All four were ignored.
 - A `"Directional"` light placed at a scene point shines toward the middle of
     the `Graphics3D` box, a surface extracted from a 3D plot keeps its
     `MeshStyle` lists and the default lights of its `PlotStyle` color, and
