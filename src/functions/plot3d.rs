@@ -27133,7 +27133,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // six triangles, each of which asks for it.
   let color_cache: std::cell::RefCell<
     std::collections::HashMap<(i64, i64, i64), Option<StyleState3D>>,
-  > = Default::default();
+  > = std::cell::RefCell::default();
   let color_at = |p: Point3D| -> Option<StyleState3D> {
     if !color_fn.is_set() {
       return None;
