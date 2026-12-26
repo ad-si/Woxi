@@ -37,3 +37,50 @@ fn real_domain_filters_high_degree_polynomial_roots() {
     "4",
   );
 }
+
+#[test]
+fn closed_interval_bounds_keep_the_point_where_they_meet() {
+  // At x == 0 the bounds of y meet; that point stays in the closed cell
+  // instead of becoming a cell of its own.
+  assert_reduces(
+    "Reduce[0 <= y <= x, {x, y}, Reals]",
+    "x >= 0 && Inequality[0, LessEqual, y, LessEqual, x]",
+  );
+  assert_reduces(
+    "Reduce[b >= 5/6 && c >= 1/2 && b + c <= 2, {b, c}, Reals]",
+    "Inequality[5/6, LessEqual, b, LessEqual, 3/2] && \
+     Inequality[1/2, LessEqual, c, LessEqual, 2 - b]",
+  );
+}
+
+#[test]
+fn inequalities_make_their_variables_real_without_a_domain() {
+  assert_reduces(
+    "Reduce[x >= 0 && y >= 0 && x + y <= 1, {x, y}]",
+    "Inequality[0, LessEqual, x, LessEqual, 1] && \
+     Inequality[0, LessEqual, y, LessEqual, 1 - x]",
+  );
+  assert_reduces(
+    "Reduce[x > 0 && y > 0 && x + y < 1, {x, y}]",
+    "Inequality[0, Less, x, Less, 1] && Inequality[0, Less, y, Less, 1 - x]",
+  );
+  assert_reduces(
+    "Reduce[{x >= 0 && y >= 0 && x + y <= 1}, {x, y}]",
+    "Inequality[0, LessEqual, x, LessEqual, 1] && \
+     Inequality[0, LessEqual, y, LessEqual, 1 - x]",
+  );
+}
+
+#[test]
+fn inexact_linear_inequality_systems_are_solved_exactly_and_numericized() {
+  assert_reduces(
+    "Reduce[{b >= 2.5/3 && c >= 0.5 && b + c <= 2}, {b, c}, Reals]",
+    "Inequality[0.8333333333333334, LessEqual, b, LessEqual, 1.5] && \
+     Inequality[0.5, LessEqual, c, LessEqual, 2. - 1.*b]",
+  );
+  assert_reduces(
+    "Rationalize[Reduce[{b >= 2.5/3 && c >= 0.5 && b + c <= 2}, Reals]]",
+    "Inequality[5/6, LessEqual, b, LessEqual, 3/2] && \
+     Inequality[1/2, LessEqual, c, LessEqual, 2 - b]",
+  );
+}

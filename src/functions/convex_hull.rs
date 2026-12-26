@@ -90,8 +90,11 @@ fn convex_hull_mesh_2d(pts: &[Expr], args: &[Expr], opts: &[Expr]) -> Expr {
   // Counter-clockwise hull as a list of input indices (strict corners only).
   let hull = convex_hull_ccw(&unique);
   if hull.len() < 3 {
-    // Fewer than three affinely independent points: wolframscript issues a
-    // message and leaves the call unevaluated.
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ConvexHullMesh::affind: ",
+      &args[0],
+      " should be a list of 3 or more affinely independent points.",
+    ));
     return unevaluated("ConvexHullMesh", args);
   }
 

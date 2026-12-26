@@ -1807,16 +1807,66 @@ pub fn music_duration_from_value(value: Expr) -> Expr {
 /// `MusicTimeSignature[<|"Numerator" -> n, "Denominator" -> d|>]`. Non-integer
 /// or already-canonical arguments are left untouched (`None`).
 pub fn music_time_signature(args: &[Expr]) -> Option<Expr> {
-  let [Expr::Integer(n), Expr::Integer(d)] = args else {
-    return None;
+  let positive = |e: &Expr| matches!(e, Expr::Integer(n) if *n > 0);
+  let signature = |values: &[Expr]| {
+    let names = ["Numerator", "Denominator"];
+    music_assoc(
+      "MusicTimeSignature",
+      names.into_iter().zip(values.iter().cloned()).collect(),
+    )
   };
-  Some(music_assoc(
-    "MusicTimeSignature",
-    vec![
-      ("Numerator", Expr::Integer(*n)),
-      ("Denominator", Expr::Integer(*d)),
-    ],
-  ))
+  let call = || unevaluated("MusicTimeSignature", args);
+  match args {
+    [] => return Some(signature(&[])),
+    // `"3/4"`.
+    [Expr::String(text)] => {
+      let parts: Option<Vec<Expr>> = text
+        .split('/')
+        .map(|n| n.trim().parse().ok().map(Expr::Integer))
+        .collect();
+      if let Some(parts) = parts
+        && parts.len() == 2
+        && parts.iter().all(positive)
+      {
+        return Some(signature(&parts));
+      }
+      crate::emit_message(
+        "MusicTimeSignature::args: MusicTimeSignature called with invalid \
+         parameters.",
+      );
+      return Some(call());
+    }
+    // `{3, 4}`.
+    [Expr::List(parts)] if parts.is_empty() => return Some(signature(&[])),
+    [Expr::List(parts)] if parts.len() == 2 && parts.iter().all(positive) => {
+      return Some(signature(parts));
+    }
+    // (Properties, a rational and groups of beats are not read.)
+    _ if args.iter().any(|a| {
+      matches!(
+        a,
+        Expr::Association(_) | Expr::Rule { .. } | Expr::String(_)
+      ) || matches!(a, Expr::List(parts) if args.len() == 2 || parts.len() != 2)
+        || matches!(a, Expr::FunctionCall { .. })
+    }) =>
+    {
+      return None;
+    }
+    _ => {}
+  }
+  if let Some((bad, property)) = args
+    .iter()
+    .zip(["Numerator", "Denominator"])
+    .find(|(a, _)| !positive(a))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "MusicTimeSignature::pvinv2: ",
+      bad,
+      &format!(" is not a valid value for the \"{property}\" property."),
+    ));
+    return Some(call());
+  }
+  Some(signature(args))
 }
 
 /// `MusicRest[]` / `MusicRest[duration]` — canonicalize to the association form.
@@ -2357,6 +2407,7 @@ fn message_form(expr: &Expr) -> String {
 /// string, …) emits `MusicScale::passc` and leaves the scale unevaluated.
 pub fn music_scale(args: &[Expr]) -> Option<Expr> {
   match args {
+    [] => Some(music_assoc("MusicScale", vec![])),
     [_, second, ..] if !matches!(second, Expr::Association(_)) => {
       crate::emit_message_to_stdout(&format!(
         "MusicScale::passc: {} is not a valid property association.",
