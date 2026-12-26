@@ -150,6 +150,96 @@ mod solids {
     );
   }
 
+  /// Of several translucent faces lying exactly on one another, only the
+  /// last one drawn is seen, as in Wolfram's depth peeling: a wall shared by
+  /// two translucent cells is not a blend of both cells' colors. The part
+  /// of a face that sticks out from under the later one keeps its color.
+  /// Regression: every coincident face was composited, so the shared walls
+  /// came out too dark and tinted by the hidden color.
+  #[test]
+  fn coincident_translucent_faces_show_the_last_one_only() {
+    let square = "Polygon[{{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}}]";
+    // The same square listed from another corner, so it is triangulated
+    // along the other diagonal.
+    let turned = "Polygon[{{2, 0, 0}, {2, 2, 0}, {0, 2, 0}, {0, 0, 0}}]";
+    // Covers only the right half.
+    let half = "Polygon[{{1, 0, 0}, {2, 0, 0}, {2, 2, 0}, {1, 2, 0}}]";
+    let red = "Glow[Red], Black";
+    let blue = "Glow[Blue], Black";
+    let scene = |prims: &str| {
+      svg(&format!(
+        "Graphics3D[{{{prims}}}, PlotRange -> 3, Boxed -> False, \
+         Lighting -> None]"
+      ))
+    };
+    // Screen area filled in each color, by the shoelace formula.
+    let area = |s: &str, color: &str| -> f64 {
+      s.lines()
+        .filter(|l| l.contains(&format!("fill=\"{color}\"")))
+        .filter_map(|l| {
+          l.split_once("points=\"").or_else(|| l.split_once(" d=\""))
+        })
+        .flat_map(|(_, rest)| rest.split('"').next().unwrap().split('Z'))
+        .map(|ring| {
+          let p: Vec<(f64, f64)> = ring
+            .split_whitespace()
+            .filter_map(|t| {
+              let (x, y) = t.trim_start_matches(['M', 'L']).split_once(',')?;
+              Some((x.parse().ok()?, y.parse().ok()?))
+            })
+            .collect();
+          (0..p.len())
+            .map(|k| {
+              let (a, b) = (p[k], p[(k + 1) % p.len()]);
+              a.0 * b.1 - b.0 * a.1
+            })
+            .sum::<f64>()
+            .abs()
+            / 2.0
+        })
+        .sum()
+    };
+    let (r, b) = ("rgb(255,0,0)", "rgb(0,0,255)");
+    let whole = area(&scene(&format!("{red}, Opacity[0.5], {square}")), r);
+    assert!(whole > 100.0, "{whole}");
+    // The pieces of an opaque face reach half a pixel over each other.
+    let near = |got: f64, want: f64| (got - want).abs() < 0.05 * whole;
+
+    // `Opacity[1]` takes part in the translucent pass like any other.
+    for (first, second) in [("0.5", "0.3"), ("1", "0.3"), ("0.3", "1")] {
+      for top in [square, turned] {
+        let s = scene(&format!(
+          "{{Opacity[{first}], {red}, {square}}}, \
+           {{Opacity[{second}], {blue}, {top}}}"
+        ));
+        assert!(area(&s, r) == 0.0, "{first} {second} {top}: {s}");
+        assert!(near(area(&s, b), whole), "{first} {second} {top}: {s}");
+      }
+    }
+
+    // A face covered in part is cut, without outlining the cut.
+    let s = scene(&format!(
+      "{{Opacity[0.5], {red}, {square}}}, {{Opacity[0.5], {blue}, {half}}}"
+    ));
+    let covered = area(&s, b);
+    assert!(covered > 0.2 * whole, "{s}");
+    assert!(near(area(&s, r) + covered, whole), "{s}");
+
+    // A plainly opaque face is drawn before the translucent ones and stays.
+    let s = scene(&format!(
+      "{{{red}, {square}}}, {{Opacity[0.5], {blue}, {square}}}"
+    ));
+    assert!(near(area(&s, r), whole), "{s}");
+
+    // Faces in different planes are all kept.
+    let s = scene(&format!(
+      "{{Opacity[0.5], {red}, {square}}}, \
+       {{Opacity[0.5], {blue}, Translate[{square}, {{0, 0, 1}}]}}"
+    ));
+    assert!(near(area(&s, r), whole), "{s}");
+    assert!(area(&s, b) > 0.5 * whole, "{s}");
+  }
+
   /// Lines and dots inside a see-through sphere are painted between its
   /// far and near halves without cutting either half into many separately
   /// composited layers. Regression: every run of line pieces closed the
@@ -3193,6 +3283,76 @@ mod ticks {
     assert!(!box_faces.is_empty(), "{s}");
     // The far edge is drawn in several pieces, the others in one or more.
     assert!(edge_lines > 4, "{s}");
+  }
+
+  // The far edge of a floor passes behind a roller lying on it and comes
+  // out beyond the roller's end. Regression: the piece of the edge that is
+  // only partly hidden was drawn whole, up to 23 pixels across the roller.
+  #[test]
+  fn outline_edge_stops_where_a_roller_starts_to_hide_it() {
+    let attr = |line: &str, name: &str| {
+      let rest = line.split(&format!(" {name}=\"")).nth(1);
+      let value = rest.expect("attribute").split('"').next();
+      value.expect("value").to_string()
+    };
+    // Even-odd test of a point against a polygon.
+    let inside = |poly: &[(f64, f64)], (x, y): (f64, f64)| {
+      let mut odd = false;
+      for (i, &(x1, y1)) in poly.iter().enumerate() {
+        let (x2, y2) = poly[(i + 1) % poly.len()];
+        if (y1 > y) != (y2 > y) && x < x1 + (y - y1) * (x2 - x1) / (y2 - y1) {
+          odd = !odd;
+        }
+      }
+      odd
+    };
+    for x in ["1.2", "1.6", "2.1", "2.5", "2.9", "3.4"] {
+      let s = svg(&format!(
+        "Graphics3D[{{{{Blue, EdgeForm[Red], \
+         Polygon[{{{{0, 0, 0}}, {{4, 0, 0}}, {{4, 2, 0}}, {{0, 2, 0}}}}]}}, \
+         {{Yellow, EdgeForm[None], \
+         Cylinder[{{{{{x}, 0, 1/6}}, {{{x}, 2, 1/6}}}}, 1/6]}}}}, \
+         ViewPoint -> {{3, -4, 1}}, Boxed -> False, ImageSize -> 400]"
+      ));
+      // The roller's facets painted so far (the only smoothly shaded ones),
+      // and the length of the floor's edges drawn over them.
+      let mut facets: Vec<Vec<(f64, f64)>> = Vec::new();
+      let (mut across, mut visible) = (0.0_f64, 0.0);
+      for line in s.lines() {
+        if line.starts_with("<polygon") && attr(line, "fill").contains("url(") {
+          let points = attr(line, "points");
+          let points = points.split(' ').map(|p| {
+            let (x, y) = p.split_once(',').expect("point");
+            (x.parse().expect("number"), y.parse().expect("number"))
+          });
+          facets.push(points.collect());
+        } else if line.starts_with("<line ")
+          && attr(line, "stroke") == "rgb(255,0,0)"
+        {
+          let [x1, y1, x2, y2] = ["x1", "y1", "x2", "y2"]
+            .map(|name| attr(line, name).parse::<f64>().expect("number"));
+          let length = (x2 - x1).hypot(y2 - y1);
+          // Sampled every quarter of a pixel.
+          let samples = (length * 4.0).ceil().max(1.0);
+          let step = length / samples;
+          for i in 0..samples as usize {
+            let t = (i as f64 + 0.5) / samples;
+            let at = (x1 + t * (x2 - x1), y1 + t * (y2 - y1));
+            if facets.iter().any(|f| inside(f, at)) {
+              across += step;
+            } else {
+              visible += step;
+            }
+          }
+        }
+      }
+      assert!(!facets.is_empty(), "{s}");
+      assert!(visible > 200.0, "edges missing at x = {x}: {visible}");
+      assert!(
+        across < 10.0,
+        "edge drawn {across} across the roller at x = {x}"
+      );
+    }
   }
 
   // The fan triangles of a translucent cap touch the outline on one side

@@ -24,6 +24,14 @@ recorded so they are not investigated twice.
 form depends on which count is too large. Woxi leaves the call unevaluated
 without a message.
 
+### Long message arguments are not abbreviated
+
+Wolfram prints the expressions inside a message in `Short` form, so a long
+list reads `{1, 2, 3, 4, 5, …, <<990>>}`. Woxi does not implement `Short`, so
+it prints every element. On a large array, such as a 512×512 matrix passed to
+`Fourier` with a string inside, that makes messages megabytes long, and laying
+them out in Woxi Studio takes minutes.
+
 ### `ListPlot3D` of a height array with a three-range `DataRange`
 
 `ListPlot3D[matrix, DataRange -> {{x0, x1}, {y0, y1}, {z0, z1}}]` reports
@@ -8976,7 +8984,10 @@ Found comparing `Export[…, "SVG"]` of both engines:
   but a `Grid` without `Spacings` adds nothing in Woxi, so the two do not
   meet at Wolfram's default `v`. (Measured off a stored front-end
   rendering of a `Text@Grid` table, not re-verified against
-  wolframscript.)
+  wolframscript.) A lone `Spacings -> h` is `{h, Automatic}` in both
+  engines: a snapshot of `Grid[…, ItemSize -> {{6, 2}}, Spacings -> 1]`
+  of 18 pt rows has a row pitch of about 21 pt, the same as without
+  `Spacings`.
 - A `TableHeadings` rule adds 1 pt to the gap it sits in only in Wolfram.
 - Table and typeset text is 14 pt in Woxi, 13 pt in Wolfram, so every
   table is about 8% larger (the row pitch, 1.33 em, and the column gaps
@@ -9650,7 +9661,9 @@ internal hash order. Woxi keeps input order.
   coordinates, orientation and choice between symmetry-equivalent vertex
   placements are not reproduced. Small graphs with several cycles now use
   this layout too, including `HypercubeGraph[3]` and the reviewed six-vertex
-  `GraphPlot`; they no longer fall back to a circle. `GraphPlot3D` also uses
+  `GraphPlot`; they no longer fall back to a circle. `HypercubeGraph[2]` is
+  drawn as a diamond (a square standing on a corner), where WL draws an
+  axis-aligned square. `GraphPlot3D` also uses
   its own deterministic force layout, scaled like the 2D spring layouts so
   its edges are 1 long on average (the 3D scale itself is not verified
   against wolframscript), and turned onto its principal axes (widest
@@ -12479,6 +12492,9 @@ The linear gauges' `GaugeMarkers -> "BarMarker"` (parallel bars from the
 start of the scale, one strip per value) and `GaugeLabels` placement (a
 text beside the scale, `Placed[label, side]` picking the side) approximate
 WL's look rather than reproduce its geometry.
+`AngularGauge` takes only one marker other than its needle, `GaugeMarkers ->
+Placed[ChartElementData["Sector"], "DivisionInterval"]`, always as a ring of
+20 sectors.
 `AngularGauge` draws its `GaugeLabels` across the dial below the hub, but
 ignores `ScaleOrigin`: WL turns the scale for it (`ScaleOrigin -> Left`
 starts the scale at the right and runs it clockwise around the whole

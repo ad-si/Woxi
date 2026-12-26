@@ -5957,6 +5957,10 @@ pub fn from_julian_date_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// period — by default `tmax - tmin` — has to be a finite positive number,
 /// else `Clock::period` is reported (the value is still `tmin`). An iterator
 /// of the wrong length reports `Clock::vals` and stays unevaluated.
+///
+/// While a live widget runs its body it says how long the clock has been
+/// going ([`crate::set_clock_time`]); the clock then shows where it has got
+/// to in its cycle, and asks to be shown again.
 pub fn clock_ast(args: &[Expr]) -> Option<Expr> {
   let (tmin, tmax) = match args.first() {
     None => (Expr::Integer(0), Expr::Integer(1)),
@@ -5976,7 +5980,7 @@ pub fn clock_ast(args: &[Expr]) -> Option<Expr> {
   let period = match args.get(1) {
     Some(p) => p.clone(),
     None => crate::functions::math_ast::plus_ast(&[
-      tmax,
+      tmax.clone(),
       crate::functions::math_ast::times_ast(&[Expr::Integer(-1), tmin.clone()])
         .ok()?,
     ])
@@ -5992,6 +5996,23 @@ pub fn clock_ast(args: &[Expr]) -> Option<Expr> {
       &numeric,
       " is not a finite positive number.",
     ));
+  } else if let Some(elapsed) = crate::clock_time() {
+    let number = crate::functions::math_ast::try_eval_to_f64;
+    let step = match args.first() {
+      Some(Expr::List(items)) => items.get(2).and_then(number),
+      _ => None,
+    };
+    if let (Some(lo), Some(hi), Some(period)) =
+      (number(&tmin), number(&tmax), number(&numeric))
+    {
+      crate::request_timed_refresh(0.0);
+      let along = (hi - lo) * (elapsed / period).rem_euclid(1.0);
+      let along = match step {
+        Some(dt) if dt != 0.0 => (along / dt).floor() * dt,
+        _ => along,
+      };
+      return Some(Expr::Real(lo + along));
+    }
   }
   Some(tmin)
 }

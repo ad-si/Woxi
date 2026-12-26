@@ -2145,6 +2145,41 @@ mod graph_rendering {
   }
 
   #[test]
+  fn graph_default_style_nested_directive_lists() {
+    // A list of directives nested in the list a style option takes applies
+    // its members to every edge (or vertex), like a flat list or a
+    // `Directive` does.
+    for style in [
+      "{{Red, Thickness[0.01]}}",
+      "{{Red}, {Thickness[0.01]}}",
+      "{Directive[{Red, Thickness[0.01]}]}",
+    ] {
+      let result = interpret(&format!(
+        "ExportString[Graph[{{1, 2, 3}}, {{1 <-> 2, 2 <-> 3}}, \
+         EdgeStyle -> {style}], \"SVG\"]"
+      ))
+      .unwrap();
+      assert_eq!(
+        result
+          .matches("stroke=\"rgb(255,0,0)\" stroke-width=\"3.59\"")
+          .count(),
+        2,
+        "{style}: {result}"
+      );
+    }
+    let result = interpret(
+      "ExportString[Graph[{1, 2, 3}, {1 <-> 2, 2 <-> 3}, \
+       VertexStyle -> {{Green}}], \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(
+      result.matches("fill=\"rgb(0,255,0)\"").count(),
+      3,
+      "{result}"
+    );
+  }
+
+  #[test]
   fn graph_directed_tree_with_two_branches_puts_root_on_top() {
     // Two edges leading away from one vertex make a tree with that vertex
     // as its root, drawn above its two children — not a horizontal path.
@@ -11844,6 +11879,28 @@ mod wolfram_graph_layouts {
     // Its one child takes the whole turn, so it lands straight below.
     let below_root = pts[1].0 == root.0 && pts[1].1 > root.1;
     assert!(below_root, "{pts:?}");
+  }
+
+  #[test]
+  fn tree_plot_draws_a_graph_with_a_cycle_by_its_spanning_tree() {
+    // The edge `3 -> 1` closes a cycle, so the graph is no tree; the
+    // drawing hangs the breadth-first spanning tree from the root: 2 and 3
+    // side by side below it, the root midway between them, and the chain
+    // 4, 5, 6 straight below 3.
+    let pts = svg_vertex_centers(
+      "TreePlot[{1 -> 2, 2 -> 3, 3 -> 1, 3 -> 4, 4 -> 5, 5 -> 6}, Top, 1]",
+    );
+    assert_eq!(pts.len(), 6, "{pts:?}");
+    let [root, two, three, four, five, six] = pts[..] else {
+      unreachable!()
+    };
+    assert_eq!(two.1, three.1, "{pts:?}");
+    assert!(root.1 < two.1, "{pts:?}");
+    assert!((2 * root.0 - two.0 - three.0).abs() <= 1, "{pts:?}");
+    for (upper, lower) in [(three, four), (four, five), (five, six)] {
+      assert_eq!(upper.0, lower.0, "{pts:?}");
+      assert!(upper.1 < lower.1, "{pts:?}");
+    }
   }
 
   #[test]
