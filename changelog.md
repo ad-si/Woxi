@@ -12,6 +12,9 @@
 - Woxi Studio shows the choices of a `PopupMenu` over images as thumbnails
     and selects the one that was picked; every entry used to read `-Image-`
     and pick the first image.
+- A `Delimiter` in the choices of a `PopupMenu` or the items of an
+    `ActionMenu` draws a separator line in the menus of Woxi Studio, and in
+    the `PopupMenu`s of the Playground, where it used to be dropped.
 - A two-parameter `ParametricPlot` evaluates its `ColorFunction` once per
     vertex instead of up to four times, which makes slow ones up to about
     2.5 times faster.

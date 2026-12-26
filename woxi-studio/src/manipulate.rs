@@ -154,6 +154,9 @@ pub enum ControlState {
     /// tip]`, parallel to `values` (see
     /// `ManipulateControl::Discrete::value_tooltips`).
     value_tooltips: Vec<Option<String>>,
+    /// The menu's separator lines, each before the choice at that position
+    /// (see `ManipulateControl::Discrete::value_separators`).
+    value_separators: Vec<usize>,
     current_index: usize,
     /// The true current value's InputForm, kept only while it matches none
     /// of `values` (mirrors `ManipulateControl::Discrete::initial_overflow`
@@ -946,7 +949,8 @@ impl ControlState {
 }
 
 /// A discrete control's freshly resolved choice list, as
-/// `(control name, (values, labels, rendered labels, styled-label runs))`.
+/// `(control name, (values, labels, rendered labels, styled-label runs,
+/// tooltips, separator positions))`.
 type ResolvedChoices = (
   String,
   (
@@ -955,6 +959,7 @@ type ResolvedChoices = (
     Vec<Option<String>>,
     Vec<Vec<LabelRun>>,
     Vec<Option<String>>,
+    Vec<usize>,
   ),
 );
 
@@ -5600,8 +5605,17 @@ impl ManipulateState {
   /// what Wolfram shows when the current level falls off the end.
   fn apply_dynamic_values(&mut self, resolved: &[ResolvedChoices]) -> bool {
     let mut selection_moved = false;
-    for (name, (new_values, new_labels, new_svgs, new_runs, new_tooltips)) in
-      resolved
+    for (
+      name,
+      (
+        new_values,
+        new_labels,
+        new_svgs,
+        new_runs,
+        new_tooltips,
+        new_separators,
+      ),
+    ) in resolved
     {
       let Some(ControlState::Discrete {
         values,
@@ -5609,6 +5623,7 @@ impl ManipulateState {
         value_label_svgs,
         value_label_runs,
         value_tooltips,
+        value_separators,
         current_index,
         ..
       }) = self.controls.iter_mut().find(
@@ -5630,6 +5645,7 @@ impl ManipulateState {
         && value_labels == new_labels
         && *value_label_runs == *new_runs
         && value_tooltips == new_tooltips
+        && value_separators == new_separators
         && value_label_svgs
           .iter()
           .map(|h| h.as_ref().map(svg::Handle::id))
@@ -5643,6 +5659,7 @@ impl ManipulateState {
       *value_label_svgs = new_handles;
       value_label_runs.clone_from(new_runs);
       value_tooltips.clone_from(new_tooltips);
+      value_separators.clone_from(new_separators);
       let kept = selected.and_then(|v| values.iter().position(|nv| *nv == v));
       *current_index = kept.unwrap_or_else(|| values.len().saturating_sub(1));
       selection_moved |= kept.is_none();
@@ -5784,6 +5801,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         value_label_svgs,
         value_label_runs,
         value_tooltips,
+        value_separators,
         initial_index,
         initial_overflow,
         popup,
@@ -5806,6 +5824,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
           .collect(),
         value_label_runs: value_label_runs.clone(),
         value_tooltips: value_tooltips.clone(),
+        value_separators: value_separators.clone(),
         current_index: *initial_index,
         overflow: initial_overflow.clone(),
         popup: *popup,

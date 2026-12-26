@@ -4522,6 +4522,7 @@ fn picture_menu<'a>(
   labels: &[String],
   icons: &[Option<svg::Handle>],
   tooltips: &[Option<String>],
+  separators: &[usize],
   selected: Option<usize>,
   text_size: f32,
   enabled: bool,
@@ -4561,7 +4562,7 @@ fn picture_menu<'a>(
   let mut menu = Column::new().push(trigger).spacing(4);
   if open && enabled {
     let count = labels.len();
-    let entries = (0..count).map(|i| {
+    let entry = |i: usize| {
       let entry = button(face(i))
         .padding([4, 8])
         .style(move |theme: &Theme, status| {
@@ -4577,8 +4578,21 @@ fn picture_menu<'a>(
         })
         .on_press(on_select(i));
       with_choice_tooltip(entry.into(), tooltips.get(i))
-    });
-    menu = menu.push(Column::with_children(entries));
+    };
+    // A plain line rather than a `rule`, which would stretch the menu to the
+    // full width of the panel.
+    let line =
+      || text(MENU_SEPARATOR.repeat(MIN_SEPARATOR_LENGTH)).size(text_size);
+    let mut entries = Column::new();
+    for i in 0..=count {
+      if separators.contains(&i) {
+        entries = entries.push(line());
+      }
+      if i < count {
+        entries = entries.push(entry(i));
+      }
+    }
+    menu = menu.push(entries);
   }
   menu.into()
 }
@@ -5518,6 +5532,7 @@ fn render_manipulate_widget<'a>(
         value_label_svgs,
         value_label_runs,
         value_tooltips,
+        value_separators,
         current_index,
         overflow,
         popup,
@@ -5848,6 +5863,7 @@ fn render_manipulate_widget<'a>(
             value_labels,
             value_label_svgs,
             value_tooltips,
+            value_separators,
             (!has_overflow).then_some(*current_index),
             choice_size,
             enabled,
@@ -5862,8 +5878,9 @@ fn render_manipulate_widget<'a>(
           let selected = (!has_overflow)
             .then(|| items.get(*current_index).cloned())
             .flatten();
+          let items = with_menu_separators(items, value_separators);
           let on_select = move |choice: PopupChoice| {
-            if enabled {
+            if enabled && !choice.separator {
               Message::ManipulateDiscreteIndexChanged(
                 cell_idx,
                 ctrl_idx,
@@ -6425,6 +6442,7 @@ fn render_manipulate_widget<'a>(
       .map(|(index, (label, _))| PopupChoice {
         index,
         label: label.clone(),
+        separator: false,
       })
       .collect();
     let on_select = move |chosen: PopupChoice| {
@@ -6644,6 +6662,9 @@ fn render_manipulate_widget<'a>(
 struct PopupChoice {
   index: usize,
   label: String,
+  /// The line a `Delimiter` draws before the choice at `index`, not a choice
+  /// itself: picking it does nothing.
+  separator: bool,
 }
 
 impl std::fmt::Display for PopupChoice {
@@ -6661,7 +6682,49 @@ fn popup_choices<'a>(
     .map(|(index, label)| PopupChoice {
       index,
       label: label.clone(),
+      separator: false,
     })
+    .collect()
+}
+
+/// The box-drawing character a menu's separator line is made of. An iced
+/// `pick_list` lists nothing but text, so the line has to be text too.
+const MENU_SEPARATOR: &str = "─";
+
+/// The least number of characters in a menu's separator line.
+const MIN_SEPARATOR_LENGTH: usize = 4;
+
+/// Insert the lines of a menu's `Delimiter`s into its entries, each before
+/// the choice at that position (or after the last one). The choices keep
+/// their own `index`. The line is about as wide as the longest label, whose
+/// characters average half the width of the line's.
+fn with_menu_separators(
+  items: Vec<PopupChoice>,
+  separators: &[usize],
+) -> Vec<PopupChoice> {
+  if separators.is_empty() {
+    return items;
+  }
+  let longest = items
+    .iter()
+    .map(|item| item.label.chars().count())
+    .max()
+    .unwrap_or(0);
+  let line =
+    MENU_SEPARATOR.repeat(longest.div_ceil(2).max(MIN_SEPARATOR_LENGTH));
+  let separator = |index: usize| {
+    separators.contains(&index).then(|| PopupChoice {
+      index,
+      label: line.clone(),
+      separator: true,
+    })
+  };
+  let count = items.len();
+  items
+    .into_iter()
+    .enumerate()
+    .flat_map(|(i, item)| separator(i).into_iter().chain([item]))
+    .chain(separator(count))
     .collect()
 }
 
@@ -7074,7 +7137,11 @@ fn render_display_node<'a>(
         None => b.into(),
       }
     }
-    DisplayNode::ActionMenu { label, items } => {
+    DisplayNode::ActionMenu {
+      label,
+      items,
+      separators,
+    } => {
       // A menu button (`ActionMenu["rotate", {"piece 1" :> …, …}]`): always
       // shows `label` (never a chosen item, unlike `Popup`'s dropdown);
       // picking an item runs its own held action, the same as `Button`.
@@ -7084,10 +7151,15 @@ fn render_display_node<'a>(
         .map(|(index, (item_label, _))| PopupChoice {
           index,
           label: item_label.clone(),
+          separator: false,
         })
         .collect();
+      let entries = with_menu_separators(entries, separators);
       let actions = items.clone();
       let on_select = move |chosen: PopupChoice| {
+        if chosen.separator {
+          return Message::Noop;
+        }
         Message::ManipulateDisplayAction(
           cell_idx,
           actions[chosen.index].1.clone(),
@@ -7103,6 +7175,7 @@ fn render_display_node<'a>(
       target,
       current,
       choices,
+      separators,
       enabled,
       setter,
     } => {
@@ -7118,11 +7191,12 @@ fn render_display_node<'a>(
       // control's `Enabled` condition gets (see `disabled_slider_style`).
       let enabled = *enabled;
       let (items, selected) = popup_menu_state(choices, current);
+      let items = with_menu_separators(items, separators);
       let target = target.clone();
       let setter = setter.clone();
       let choices_owned = choices.clone();
       let on_select = move |chosen: PopupChoice| {
-        if !enabled {
+        if !enabled || chosen.separator {
           return Message::Noop;
         }
         let value = &choices_owned[chosen.index].0;
@@ -22257,6 +22331,78 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
     let (_, selected_second) = popup_menu_state(&choices, "2");
     assert_eq!(selected_first.map(|c| c.index), Some(0));
     assert_eq!(selected_second.map(|c| c.index), Some(1));
+  }
+
+  /// The `Delimiter`s of a menu's choice list are lines between the choices:
+  /// they show in the dropdown without shifting the choices' own positions.
+  /// Regression: they were dropped, running the menu's sections together.
+  #[test]
+  fn manipulate_popup_menu_draws_its_delimiters() {
+    let code = "Manipulate[n, {{n, 3, \"size\"}, \
+      {1 -> \"tiny\", Delimiter, 3 -> \"medium sized\", 4 -> \"big\", \
+       Delimiter, Delimiter, 9 -> \"huge\", Delimiter}, \
+      ControlType -> PopupMenu}]";
+    let mut state = instantiate_stored_manipulate(code, "")
+      .expect("the popup Manipulate must build a widget");
+    let manipulate::ControlState::Discrete {
+      value_labels,
+      value_separators,
+      current_index,
+      ..
+    } = &state.controls[0]
+    else {
+      panic!("expected a discrete control");
+    };
+    assert_eq!(*current_index, 1);
+    assert_eq!(value_separators, &[1, 3, 4]);
+    let plain = popup_choices(value_labels.iter());
+    assert_eq!(with_menu_separators(plain.clone(), &[]), plain);
+    let menu = with_menu_separators(plain, value_separators);
+    let shown: Vec<&str> = menu.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(
+      shown,
+      [
+        "tiny",
+        "──────",
+        "medium sized",
+        "big",
+        "──────",
+        "huge",
+        "──────"
+      ]
+    );
+    let choices: Vec<usize> = menu
+      .iter()
+      .filter(|c| !c.separator)
+      .map(|c| c.index)
+      .collect();
+    assert_eq!(choices, [0, 1, 2, 3]);
+    assert!(state.select_discrete_index(0, choices[3]));
+    state.reevaluate();
+    assert_eq!(state.text_output.as_deref(), Some("9"));
+  }
+
+  /// A choice list that follows another control moves its separators along.
+  #[test]
+  fn manipulate_popup_menu_delimiters_follow_a_dynamic_choice_list() {
+    let code = "Manipulate[{k, n}, {{k, 1}, {1, 2}}, \
+      {{n, 1}, Dynamic[If[k == 1, {1, Delimiter, 2, 3}, \
+        {1, 2, Delimiter, 3}]], ControlType -> PopupMenu}]";
+    let mut state = instantiate_stored_manipulate(code, "")
+      .expect("the popup Manipulate must build a widget");
+    let separators = |state: &manipulate::ManipulateState| {
+      let manipulate::ControlState::Discrete {
+        value_separators, ..
+      } = &state.controls[1]
+      else {
+        panic!("expected a discrete control");
+      };
+      value_separators.clone()
+    };
+    assert_eq!(separators(&state), [1]);
+    assert!(state.select_discrete_index(0, 1));
+    state.reevaluate();
+    assert_eq!(separators(&state), [2]);
   }
 
   /// A `Manipulator[Dynamic[slot], {0, 3, 1}]` drawn inside a display
