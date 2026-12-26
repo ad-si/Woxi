@@ -1016,6 +1016,83 @@ mod default_values {
 mod compile {
   use super::*;
 
+  // `{w, True | False}` declares a Boolean argument: it takes `True` or
+  // `False`, and unlike a real argument it does not make the result real.
+  #[test]
+  fn boolean_arguments() {
+    clear_state();
+    assert_eq!(
+      interpret("Compile[{{w, True | False}}, If[w, 1, 2]][True]").unwrap(),
+      "1"
+    );
+    assert_eq!(
+      interpret(
+        "Compile[{{w, True | False}, {n, _Integer}}, If[w, n, -n]][False, 3]"
+      )
+      .unwrap(),
+      "-3"
+    );
+    assert_eq!(
+      interpret(
+        "Compile[{{w, True | False}}, If[w, 1, 2], \
+         RuntimeAttributes -> {Listable}][{True, False}]"
+      )
+      .unwrap(),
+      "{1, 2}"
+    );
+    assert_eq!(
+      interpret(
+        "Compile[{{x, _Real}, {w, False | True}}, If[w, x, -x]][2, True]"
+      )
+      .unwrap(),
+      "2."
+    );
+  }
+
+  // `{a, b} = list` assigns the locals of the pattern the matching parts.
+  #[test]
+  fn destructuring_assignment() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Compile[{{v, _Real, 1}}, Block[{a = 0., b = 0.}, {a, b} = v; a - b]]\
+         [{5., 2.}]"
+      )
+      .unwrap(),
+      "3."
+    );
+    assert_eq!(
+      interpret(
+        "Compile[{{x, _Real}}, Module[{a = 0., b = 0., c = 0.}, \
+         {a, {b, c}} = {x, {2. x, 3.}}; a + 10 b + 100 c]][1]"
+      )
+      .unwrap(),
+      "321."
+    );
+  }
+
+  // A Listable compiled function threads over every level an argument has
+  // beyond its declared rank, passing the arguments that do not thread
+  // (a matrix, a Boolean) whole to each element.
+  #[test]
+  fn listable_threading_with_broadcast_arguments() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "f = Compile[{{p, _Real, 1}, {m, _Real, 2}, {w, True | False}}, \
+         If[w, {m[[1, 2]] p[[1]], m[[2, 1]] p[[2]]}, -p], \
+         RuntimeAttributes -> {Listable}]; \
+         {f[{{{1., 0.}, {0., 1.}}, {{1., 1.}, {2., 2.}}}, \
+         {{0., 3.}, {5., 0.}}, True], \
+         f[{{1., 2.}}, {{0., 3.}, {5., 0.}}, False], \
+         f[{1, 2}, {{0, 3}, {5, 0}}, {True, False}]}"
+      )
+      .unwrap(),
+      "{{{{3., 0.}, {0., 5.}}, {{3., 5.}, {6., 10.}}}, {{-1., -2.}}, \
+       {{3., 10.}, {-1., -2.}}}"
+    );
+  }
+
   // Compiled code that meets a singularity or overflows stops with a
   // numerical error and reruns uncompiled, so the result is the exact
   // symbolic value rather than a machine infinity that passes as `_Real`.

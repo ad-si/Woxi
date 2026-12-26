@@ -154,6 +154,9 @@ enum N {
   Seq(Vec<N>),
   Set(usize, Box<N>),
   SetPart(usize, Vec<N>, Box<N>),
+  /// `{a, {b, c}} = value`: each local of the pattern takes the matching
+  /// part of the value.
+  SetList(Target, Box<N>),
   /// `x += d` etc.: the slot, the operation, the operand, whether the old
   /// value is returned (`x++`).
   Update(usize, char, Box<N>, bool),
@@ -182,6 +185,14 @@ enum N {
   Break,
   Continue,
   Return(Option<Box<N>>),
+}
+
+/// The left side of a destructuring assignment: a local, or a list of
+/// targets matched element by element.
+#[derive(Debug)]
+enum Target {
+  Slot(usize),
+  List(Vec<Target>),
 }
 
 /// The translator's view of names: scopes of local slots, innermost last.
@@ -443,6 +454,20 @@ impl Comp {
         };
         Some((self.lookup(n)?, args[1..].iter().collect()))
       }
+      _ => None,
+    }
+  }
+
+  /// The locals of a destructuring pattern `{a, {b, c}}`.
+  fn list_target(&self, e: &Expr) -> Option<Target> {
+    match e {
+      Expr::Identifier(n) => Some(Target::Slot(self.lookup(n)?)),
+      Expr::List(items) => Some(Target::List(
+        items
+          .iter()
+          .map(|i| self.list_target(i))
+          .collect::<Option<_>>()?,
+      )),
       _ => None,
     }
   }
@@ -728,6 +753,10 @@ impl Comp {
       "CompoundExpression" => N::Seq(all(self)?),
       "Module" | "Block" | "With" if args.len() == 2 => {
         self.scoped(&args[0], &args[1])?
+      }
+      "Set" if args.len() == 2 && matches!(args[0], Expr::List(_)) => {
+        let value = self.c(&args[1])?;
+        N::SetList(self.list_target(&args[0])?, Box::new(value))
       }
       "Set" if args.len() == 2 => {
         let value = self.c(&args[1])?;
@@ -2164,6 +2193,34 @@ impl Machine<'_> {
         let r = set_part(&mut target, &idx, value.clone());
         self.env[*s] = target;
         r?;
+        Ok(value)
+      }
+      N::SetList(target, v) => {
+        let value = self.eval(v)?;
+        // Check the whole shape first: a mismatch assigns nothing.
+        fn fits(t: &Target, v: &V) -> bool {
+          match t {
+            Target::Slot(_) => true,
+            Target::List(ts) => matches!(v, V::L(vs)
+              if vs.len() == ts.len()
+                && ts.iter().zip(vs.iter()).all(|(t, v)| fits(t, v))),
+          }
+        }
+        fn assign(env: &mut [V], t: &Target, v: &V) {
+          match (t, v) {
+            (Target::Slot(s), _) => env[*s] = v.clone(),
+            (Target::List(ts), V::L(vs)) => {
+              for (t, v) in ts.iter().zip(vs.iter()) {
+                assign(env, t, v);
+              }
+            }
+            _ => {}
+          }
+        }
+        if !fits(target, &value) {
+          return fail();
+        }
+        assign(&mut self.env, target, &value);
         Ok(value)
       }
       N::Update(s, op, operand, post) => {

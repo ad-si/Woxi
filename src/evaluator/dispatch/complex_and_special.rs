@@ -629,9 +629,14 @@ pub fn dispatch_complex_and_special(
     "MousePosition" => {
       // A live widget delivering a mouse event over a graphic sets the
       // pointer's graphics coordinates for the event's action.
-      let graphics_form =
-        matches!(args.first(), Some(Expr::String(f)) if f == "Graphics");
-      if graphics_form && let Some((x, y)) = crate::mouse_position() {
+      let position = match args.first() {
+        Some(Expr::String(f)) if f == "Graphics" => crate::mouse_position(),
+        Some(Expr::String(f)) if f == "GraphicsScaled" => {
+          crate::mouse_position_scaled()
+        }
+        _ => None,
+      };
+      if let Some((x, y)) = position {
         return Some(Ok(Expr::List(vec![Expr::Real(x), Expr::Real(y)].into())));
       }
       if crate::is_visual_mode() {
