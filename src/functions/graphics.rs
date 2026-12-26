@@ -45138,15 +45138,53 @@ fn labeled_cell_in_grid_family(cell: &Expr, style: &GridStyle) -> Expr {
   call("Labeled", new_args)
 }
 
-/// [`labeled_cell_in_grid_family`] for a cell of a grid written with the
-/// options `grid_opts`, for layouts that compose the grid's pictures
-/// without the table engine.
-pub(crate) fn labeled_cell_in_grid_options(
+/// A cell of a grid written with the options `grid_opts`, set in the grid's
+/// `BaseStyle`, for layouts that compose the grid's pictures without the
+/// table engine: text, numbers and nested layouts beside a picture take the
+/// base style's face, size, weight, slant and color, under any directives of
+/// their own. Pictures, and the cells of a grid without a `BaseStyle`, are
+/// returned unchanged.
+pub(crate) fn composed_cell_in_grid_options(
   cell: &Expr,
   grid_opts: &[Expr],
 ) -> Expr {
-  let style = grid_base_style(grid_opts, &GridStyle::default());
-  labeled_cell_in_grid_family(cell, &style)
+  let mut style = grid_base_style(grid_opts, &GridStyle::default());
+  // A named style such as `"Menu"` stands for a proportional face.
+  if style.text_face && style.font_family.is_none() {
+    style.font_family = Some(grid_text_family(&style));
+  }
+  if matches!(cell, Expr::FunctionCall { name, .. } if name == "Labeled") {
+    return labeled_cell_in_grid_family(cell, &style);
+  }
+  if matches!(
+    strip_style_wrappers(cell),
+    Expr::Graphics { .. } | Expr::Image { .. }
+  ) {
+    return cell.clone();
+  }
+  let mut directives = grid_style_directives(&style);
+  if let Some(family) = &style.font_family {
+    directives.push(rule_expr(id_expr("FontFamily"), str_expr(family)));
+  }
+  if directives.is_empty() {
+    return cell.clone();
+  }
+  // The cell's own directives come last, so they still take precedence.
+  let (content, own): (&Expr, &[Expr]) = match cell {
+    Expr::FunctionCall { name, args }
+      if name == "Style" && !args.is_empty() =>
+    {
+      (&args[0], &args[1..])
+    }
+    _ => (cell, &[]),
+  };
+  call(
+    "Style",
+    std::iter::once(content.clone())
+      .chain(directives)
+      .chain(own.iter().cloned())
+      .collect::<Vec<_>>(),
+  )
 }
 
 /// A `Grid` nested in a cell of a styled grid (`Style[Grid[{{Grid[…]},
@@ -45335,6 +45373,20 @@ fn column_cell_in_grid_style(cell: &Expr, style: &GridStyle) -> Expr {
     return call(
       "Style",
       std::iter::once(row).chain(directives).collect::<Vec<_>>(),
+    );
+  }
+  // One given an alignment or options (`Column[{…}, Center, ItemSize -> 7]`)
+  // keeps its own layout, set in the grid's style.
+  if let Expr::FunctionCall { args, .. } = cell
+    && let Some(Expr::List(items)) = args.first()
+    && !items.is_empty()
+    && items.iter().all(is_plain_text_item)
+  {
+    return call(
+      "Style",
+      std::iter::once(cell.clone())
+        .chain(directives)
+        .collect::<Vec<_>>(),
     );
   }
   cell.clone()

@@ -55775,6 +55775,76 @@ mod graphics_grid {
     }
   }
 
+  /// A `Grid`'s `BaseStyle` reaches the text cells beside a picture, in
+  /// whichever kind of cell they stand, and a cell's own directives still
+  /// win. The grid used to compose such cells in the default monospace face.
+  #[test]
+  fn grid_base_style_reaches_text_cells_beside_pictures() {
+    let tag_of = |code: &str, text: &str| -> String {
+      clear_state();
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      let end = svg
+        .find(&format!(">{text}<"))
+        .unwrap_or_else(|| panic!("{code}: no {text} in {svg}"));
+      svg[svg[..end].rfind("<text").unwrap()..end].to_string()
+    };
+    let grid = |cell: &str, opts: &str| {
+      format!(
+        "Grid[{{{{Graphics[Disk[], ImageSize -> 50], {cell}}}, \
+         {{\"below\", 7}}}}{opts}]"
+      )
+    };
+    let menu = ", BaseStyle -> {\"Menu\"}";
+    for (cell, text) in [
+      ("\"side\"", "side"),
+      ("\"side\"", "below"),
+      ("\"side\"", "7"),
+      ("Style[2.5]", "2.5"),
+      ("Column[{Style[2.5]}, Center, ItemSize -> 7]", "2.5"),
+      ("Grid[{{\"in\"}, {\"ner\"}}]", "ner"),
+    ] {
+      let code = grid(cell, menu);
+      let tag = tag_of(&code, text);
+      assert!(tag.contains("sans-serif"), "{code}: {tag}");
+      assert!(!tag.contains("monospace"), "{code}: {tag}");
+      assert!(tag.contains("font-size=\"12"), "{code}: {tag}");
+    }
+    let sized = grid("\"side\"", ", BaseStyle -> {20, Red}");
+    let tag = tag_of(&sized, "side");
+    assert!(tag.contains("font-size=\"20"), "{tag}");
+    assert!(tag.contains("rgb(255,0,0)"), "{tag}");
+    let own = grid("Style[\"side\", 30]", menu);
+    let tag = tag_of(&own, "side");
+    assert!(tag.contains("font-size=\"30"), "{tag}");
+    assert!(!tag.contains("monospace"), "{tag}");
+  }
+
+  /// A `Column` cell given an alignment or options is set in the grid's
+  /// face and style like a bare one.
+  #[test]
+  fn aligned_column_cell_takes_the_grid_style() {
+    for (opts, size) in [(", BaseStyle -> \"Menu\"", "12"), ("", "14")] {
+      clear_state();
+      let code = format!(
+        "Grid[{{{{\"left\", Column[{{\"up\", 2.5}}, Center, \
+         ItemSize -> 7]}}}}{opts}]"
+      );
+      let svg = interpret_with_stdout(&code).unwrap().graphics.unwrap();
+      let tags: Vec<&str> = svg
+        .match_indices("<text")
+        .map(|(i, _)| &svg[i..i + svg[i..].find('>').unwrap()])
+        .collect();
+      assert_eq!(tags.len(), 3, "{code}: {svg}");
+      for tag in tags {
+        assert!(!tag.contains("monospace"), "{code}: {tag}");
+        assert!(
+          tag.contains(&format!("font-size=\"{size}\"")),
+          "{code}: {tag}"
+        );
+      }
+    }
+  }
+
   /// The `"GenericButton"` stylesheet style (the face of button labels)
   /// sets text at 12 points in a proportional face; explicit sizes and
   /// weights written next to it still apply.
