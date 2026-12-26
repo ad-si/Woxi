@@ -12426,6 +12426,7 @@ fn frame_typeset_picture(
     &fill,
     &fill_opacity,
     frame_rounding_radius(frame_opts),
+    "",
   ));
   svg.push_str(&format!(
     "<g transform=\"translate({left:.2},{top:.2})\">{picture}</g></svg>"
@@ -12446,6 +12447,7 @@ fn label_box_rect(
   fill: &str,
   fill_opacity: &str,
   radius: f64,
+  dash: &str,
 ) -> String {
   let corners = |w: f64, h: f64| {
     let r = radius.min(w / 2.0).min(h / 2.0);
@@ -12458,7 +12460,7 @@ fn label_box_rect(
   match frame_color {
     Some(frame_color) => format!(
       "<rect x=\"0.5\" y=\"0.5\" width=\"{:.2}\" height=\"{:.2}\"{} \
-       fill=\"{fill}\"{fill_opacity} stroke=\"{}\"{}/>",
+       fill=\"{fill}\"{fill_opacity} stroke=\"{}\"{}{dash}/>",
       w - 1.0,
       h - 1.0,
       corners(w - 1.0, h - 1.0),
@@ -12474,6 +12476,20 @@ fn label_box_rect(
        fill=\"{fill}\"{fill_opacity}/>",
       corners(w, h)
     ),
+    None => String::new(),
+  }
+}
+
+/// The `stroke-dasharray` attribute of a framed label's border under the
+/// dashing in effect (empty when strokes are solid). The label picture has
+/// no image width of its own, so a fractional dash length is read against
+/// Wolfram's default 360-point graphic, as the frame's thickness is.
+fn label_frame_dash_attr(dashing: Option<&Vec<f64>>) -> String {
+  match dashing {
+    Some(dashes) => {
+      let px = dash_array_px(dashes, |d| if d < 0.0 { -d } else { d * 360.0 });
+      format!(" stroke-dasharray=\"{}\"", px.join(","))
+    }
     None => String::new(),
   }
 }
@@ -12516,6 +12532,7 @@ pub(crate) fn framed_tick_label_picture(
     background,
     &opts,
     (None, None),
+    None,
   ))
 }
 
@@ -12540,6 +12557,7 @@ fn framed_label_picture(
   background: Option<Color>,
   frame_opts: &[Expr],
   pane_size: (Option<f64>, Option<f64>),
+  ranges: Option<Vec<StyledRange>>,
 ) -> (String, f64, f64) {
   use crate::functions::plot_padding::{line_pitch, text_width};
   let fs = style.font_size;
@@ -12604,8 +12622,9 @@ fn framed_label_picture(
       }
     }
     _ => {
-      // Each line keeps the styled runs (`Style[…, Italic]`) on it.
-      let ranges = styled_text_ranges(content, text);
+      // Each line keeps the styled runs (`Style[…, Italic]`, or the italic
+      // letters of a label set in `TraditionalForm`) on it.
+      let ranges = ranges.unwrap_or_else(|| styled_text_ranges(content, text));
       let fill = color.to_svg_rgb();
       let mut start = 0;
       for line in text.split('\n') {
@@ -12717,6 +12736,7 @@ fn framed_label_picture(
     &fill,
     &fill_opacity,
     frame_rounding_radius(frame_opts),
+    &label_frame_dash_attr(style.dashing.as_ref()),
   ));
   let ff_attr = if style.font_family.is_empty() {
     String::new()
@@ -13356,8 +13376,16 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
   // A graphic's `FormatType` is `TraditionalForm`: a mathematical label
   // (`Row[{"|", HoldForm[D - F], "| = ", 5.}]`, a bare symbol `x`) sets its
   // one-letter symbols in italics.
-  let traditional =
-    traditional_text_runs(content).filter(|runs| runs.iter().any(|r| r.italic));
+  // A lowercase Greek letter standing alone as a word of the label's text
+  // (the `β` of `Row[{"β = ", 52., "°"}]`) is a single-letter variable in
+  // that form as well and drawn in italics, unless a directive chose the
+  // slant or turned single-letter italics off.
+  let greek_italics = !upright_letters
+    && !local_style.font_style_set
+    && local_style.font_style != "italic"
+    && !SINGLE_LETTER_ITALICS_OFF.with(std::cell::Cell::get);
+  let traditional = traditional_label_runs(content, greek_italics)
+    .filter(|runs| runs.iter().any(|r| r.italic));
   let text = match &traditional {
     Some(runs) => flatten_label_runs(runs),
     None => graphics_text_content(content),
@@ -13467,6 +13495,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
       background,
       frame_opts,
       (pane_width, pane_height),
+      traditional.as_deref().map(label_runs_ranges),
     );
     let (svg, w, h) = align_inset_picture(svg, w, h, offset);
     // An `Offset[{dx, dy}, pos]` anchor (a row of a split `Column`) moves
@@ -17583,6 +17612,12 @@ pub(crate) fn dash_array_px(
   dashes: &[f64],
   to_px: impl Fn(f64) -> f64,
 ) -> Vec<String> {
+  // A pattern of nothing but zero lengths (`Dashing[{0}]`, `Dashing[{0,
+  // 0}]`) has no extent at all: Wolfram draws it as one-pixel dots one
+  // pixel apart, a fine dotted stroke, rather than as a solid line.
+  if !dashes.is_empty() && dashes.iter().all(|&d| to_px(d) <= 0.0) {
+    return vec!["1.0".to_string(), "1.0".to_string()];
+  }
   let has_zero = dashes.iter().any(|&d| to_px(d) <= 0.0);
   let repeats = if dashes.len() % 2 == 1 && has_zero {
     2
@@ -19920,6 +19955,27 @@ fn styled_text_ranges(content: &Expr, text: &str) -> Vec<StyledRange> {
 /// parts is the concatenation of their runs. `None` when some part is not
 /// one of these, so the label keeps its plain text.
 fn traditional_text_runs(content: &Expr) -> Option<Vec<LabelRun>> {
+  traditional_label_runs(content, false)
+}
+
+/// [`traditional_text_runs`], with `greek_italics` also setting each
+/// lowercase Greek letter that stands alone as a word of the label's plain
+/// strings (`"β = "`) in italics, as a graphic's `TraditionalForm` draws
+/// it. Typeset parts (a `Subscript` base, box code) keep their own slant.
+fn traditional_label_runs(
+  content: &Expr,
+  greek_italics: bool,
+) -> Option<Vec<LabelRun>> {
+  let plain_runs = |text: String| {
+    let mut runs = vec![LabelRun {
+      text,
+      ..Default::default()
+    }];
+    if greek_italics {
+      italicize_label_greek(&mut runs);
+    }
+    runs
+  };
   let plain = |text: String| LabelRun {
     text,
     ..Default::default()
@@ -19942,7 +19998,7 @@ fn traditional_text_runs(content: &Expr) -> Option<Vec<LabelRun>> {
           unit
         };
         match (&unit, is_box_code) {
-          (Expr::String(run), false) => runs.push(plain(run.clone())),
+          (Expr::String(run), false) => runs.extend(plain_runs(run.clone())),
           (_, true) if let Some(unit_runs) = traditional_box_runs(&unit) => {
             runs.extend(unit_runs);
           }
@@ -19954,7 +20010,7 @@ fn traditional_text_runs(content: &Expr) -> Option<Vec<LabelRun>> {
     Expr::String(_)
     | Expr::Integer(_)
     | Expr::BigInteger(_)
-    | Expr::Real(_) => Some(vec![plain(graphics_text_content(content))]),
+    | Expr::Real(_) => Some(plain_runs(graphics_text_content(content))),
     Expr::FunctionCall { name, args }
       if name == "Row" && matches!(args.len(), 1 | 2) =>
     {
@@ -19976,7 +20032,7 @@ fn traditional_text_runs(content: &Expr) -> Option<Vec<LabelRun>> {
         {
           runs.push(plain(sep.clone()));
         }
-        runs.extend(traditional_text_runs(item)?);
+        runs.extend(traditional_label_runs(item, greek_italics)?);
       }
       Some(runs)
     }
@@ -22014,6 +22070,10 @@ fn render_primitive_smoothing_as_given(
             if f.radius > 0.0 {
               attrs.push_str(&format!(" rx=\"{:.2}\"", f.radius));
             }
+            // The border is stroked with the dashing in effect, like the
+            // lines around it (`Dashed, Text[Framed[…], pos]` gets a dashed
+            // frame).
+            attrs.push_str(&dash_attr(style.dashing.as_ref(), bb, svg_w));
             attrs
           }
           None => String::new(),

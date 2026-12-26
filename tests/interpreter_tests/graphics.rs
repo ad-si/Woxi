@@ -3175,6 +3175,40 @@ mod graphics {
       }
     }
 
+    /// A lowercase Greek letter standing alone as a word of a longer graphics
+    /// label (`Row[{"β = ", 52., "°"}]`, `"α = 1"`) is a single-letter
+    /// variable in the graphic's `TraditionalForm` too: it alone is drawn in
+    /// italics, the rest of the label upright. A letter inside a word, `π`,
+    /// and a label whose directive picks the slant stay upright.
+    #[test]
+    fn lone_greek_words_of_a_text_label_are_italic() {
+      let italic_runs = |code: &str| -> Vec<String> {
+        export_svg(code)
+          .split("font-style=\"italic\">")
+          .skip(1)
+          .filter_map(|s| s.split('<').next().map(str::to_string))
+          .collect()
+      };
+      assert_eq!(
+        italic_runs("Graphics[Text[Row[{\"β = \", 52., \"°\"}], {0, 0}]]"),
+        ["β"]
+      );
+      assert_eq!(italic_runs("Graphics[Text[\"α = 1\", {0, 0}]]"), ["α"]);
+      assert_eq!(
+        italic_runs("Graphics[{Red, Text[\"θ and φ\", {0, 0}]}]"),
+        ["θ", "φ"]
+      );
+      for code in [
+        "Graphics[Text[\"αβ = 1\", {0, 0}]]",
+        "Graphics[Text[\"π = 3.14\", {0, 0}]]",
+        "Graphics[Text[Style[\"α = 1\", Plain], {0, 0}]]",
+        "Graphics[Text[Style[\"α = 1\", SingleLetterItalics -> False], \
+         {0, 0}]]",
+      ] {
+        assert!(italic_runs(code).is_empty(), "{code}");
+      }
+    }
+
     /// A positionless `Text[label]` in a plot's `Epilog` sits at the origin,
     /// as it does in `Graphics`, instead of being dropped.
     #[test]
@@ -4533,6 +4567,47 @@ mod graphics {
       // A numeric dash follows the image width: 5% of 400 is 20, of 800, 40.
       assert_eq!(dashes(&line("Dashing[{0.05, 0.05}]", 400)), ["20.0,20.0"]);
       assert_eq!(dashes(&line("Dashing[{0.05, 0.05}]", 800)), ["40.0,40.0"]);
+    }
+
+    /// A dash pattern of nothing but zero lengths (`Dashing[{0}]`) has no
+    /// extent, which an SVG `stroke-dasharray` of zeros draws as a solid
+    /// line; Wolfram draws it as one-pixel dots one pixel apart. A zero
+    /// among nonzero lengths keeps its meaning (a zero gap stays zero).
+    #[test]
+    fn all_zero_dashing_draws_a_fine_dotted_stroke() {
+      let dashes = |dir: &str| -> Vec<String> {
+        export_svg(&format!(
+          "Graphics[{{{dir}, Line[{{{{0, 0}}, {{10, 0}}}}]}}, \
+           PlotRange -> {{{{0, 10}}, {{-1, 1}}}}, ImageSize -> 400]"
+        ))
+        .split("stroke-dasharray=\"")
+        .skip(1)
+        .filter_map(|s| s.split('"').next().map(str::to_string))
+        .collect()
+      };
+      assert_eq!(dashes("Dashing[{0}]"), ["1.0,1.0"]);
+      assert_eq!(dashes("Dashing[{0, 0}]"), ["1.0,1.0"]);
+      assert_eq!(dashes("AbsoluteDashing[{0}]"), ["1.0,1.0"]);
+      assert_eq!(dashes("Dashing[{0.05, 0}]"), ["20.0,0.0"]);
+    }
+
+    /// The border of a `Framed` label is stroked with the dashing in
+    /// effect, like the lines drawn around it.
+    #[test]
+    fn framed_text_border_follows_the_dashing_in_effect() {
+      let svg = export_svg(
+        "Graphics[{Dashed, Line[{{0, 0}, {1, 1}}], \
+         Text[Framed[\"v = 1\"], {0.5, 0.5}]}]",
+      );
+      let rect = svg
+        .split("<rect")
+        .skip(1)
+        .filter_map(|r| r.split('>').next())
+        .find(|r| r.contains("stroke=\""))
+        .expect("framed label border");
+      assert!(rect.contains("stroke-dasharray=\"4.0,4.0\""), "{rect}");
+      let solid = export_svg("Graphics[{Text[Framed[\"v = 1\"], {0.5, 0.5}]}]");
+      assert!(!solid.contains("stroke-dasharray"), "{solid}");
     }
 
     /// `Dashing[None]` (and the equivalent `Dashing[{}]`) turns dashing
