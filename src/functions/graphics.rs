@@ -43423,6 +43423,14 @@ fn grid_cell_graphic(cell: &Expr) -> Option<(String, f64, f64)> {
   if let Some(svg) = traditional_inline_box_cell_svg(cell) {
     return parse_svg_dimensions(&svg).map(|d| (svg, d.nat_w, d.nat_h));
   }
+  // `Rotate[text, θ]` is drawn turned, as it is on its own, rather than
+  // being set upright by the text pass.
+  if let Expr::FunctionCall { name, args } = cell
+    && crate::evaluator::dispatch::io_functions::is_display_rotate(name, args)
+  {
+    let svg = crate::evaluator::expr_to_svg(cell);
+    return parse_svg_dimensions(&svg).map(|d| (svg, d.nat_w, d.nat_h));
+  }
   // A list holding buttons (or other controls) draws them as pressable
   // controls inside its braces, as it does as a `Column` item.
   if matches!(cell, Expr::List(_))

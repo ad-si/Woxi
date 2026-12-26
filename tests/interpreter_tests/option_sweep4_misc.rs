@@ -251,6 +251,42 @@ mod subgraph_directed {
       "True"
     );
   }
+
+  /// `Subgraph[g, vs, opts]` is the induced subgraph with the options
+  /// applied. Regression: trailing options left the call unevaluated, so
+  /// `EdgeCount` complained that no graph was given.
+  #[test]
+  fn trailing_options_are_passed_on() {
+    let g = "g = Graph[{1 -> 2, 2 -> 3, 3 -> 1, 3 -> 4}];";
+    assert_eq!(
+      interpret(&format!(
+        "{g} s = Subgraph[g, {{1, 2, 3}}, VertexLabels -> \"Name\", \
+         ImageSize -> 100]; {{Head[s], VertexList[s], EdgeCount[s]}}"
+      ))
+      .unwrap(),
+      "{Graph, {1, 2, 3}, 3}"
+    );
+    assert_eq!(
+      interpret(
+        "EdgeList[Subgraph[CycleGraph[5], {1, 2, 3}, \
+         GraphLayout -> \"CircularEmbedding\", ImagePadding -> 20]]"
+      )
+      .unwrap(),
+      "{1 \u{f3d4} 2, 2 \u{f3d4} 3}"
+    );
+    assert_eq!(
+      interpret(
+        "Subgraph[{1 -> 2, 2 -> 3}, {1, 2}, ImageSize -> 50] // EdgeList"
+      )
+      .unwrap(),
+      "{1 \u{f3d5} 2}"
+    );
+    // A surplus argument that is no option leaves the call alone.
+    assert_eq!(
+      interpret("Subgraph[CycleGraph[3], {1, 2}, 7]").unwrap(),
+      "Subgraph[Graph[<3>, <3>], {1, 2}, 7]"
+    );
+  }
 }
 
 mod string_template_defaults {
