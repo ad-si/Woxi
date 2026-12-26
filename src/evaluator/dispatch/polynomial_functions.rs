@@ -198,18 +198,26 @@ fn reject_invalid_constraints(
   }
   let constraints = optimization_constraints(name, args);
   let bad = constraints.iter().find(|c| !is_valid_constraint(c))?;
-  // The exact optimizers name the whole constraint as written
-  // (`x > 1 && f`), not the part of it that is bad.
+  // The exact optimizers name all the constraints together
+  // (`x^2 <= 4 && y`), not the part of them that is bad.
   let written = match args.first() {
-    Some(Expr::List(items)) if exact => items
-      .iter()
-      .skip(1)
-      .find(|c| !is_valid_constraint(c))
-      .cloned(),
+    Some(Expr::List(items)) if exact && items.len() > 1 => {
+      crate::evaluator::evaluate_expr_to_expr(&call("And", items[1..].to_vec()))
+        .ok()
+    }
     _ => None,
   };
   let bad = written.as_ref().unwrap_or(bad);
-  if numerical {
+  // With machine numbers they leave the problem to the numerical ones.
+  let inexact = exact
+    && matches!(name, "Minimize" | "Maximize")
+    && args.iter().any(crate::syntax::contains_inexact);
+  if numerical || inexact {
+    let name = if inexact {
+      format!("N{name}")
+    } else {
+      name.to_string()
+    };
     let sorted = crate::evaluator::evaluate_function_call_ast(
       "Sort",
       &[Expr::List(constraints.clone().into())],

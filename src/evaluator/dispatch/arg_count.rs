@@ -1583,7 +1583,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Surd" => Some((2, 2)),
     "Symbol" => Some((1, 1)),
     "SymbolName" => Some((1, 1)),
-    "SymbolQ" => Some((1, 1)),
     "SymmetricMatrixQ" => Some((1, 1)),
     "SymmetricPolynomial" => Some((2, 2)),
     "SymmetricReduction" => Some((2, 3)),

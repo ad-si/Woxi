@@ -357,10 +357,10 @@ mod integrate_infinite_constant {
   use super::*;
 
   #[test]
-  fn neg_infinity_over_0_to_infinity_is_neg_infinity() {
+  fn neg_infinity_over_0_to_infinity_diverges() {
     assert_eq!(
       interpret("Integrate[-Infinity, {x, 0, Infinity}]").unwrap(),
-      "-Infinity"
+      "Integrate[-Infinity, {x, 0, Infinity}]"
     );
   }
 

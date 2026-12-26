@@ -16474,3 +16474,22 @@ Found by replacing one part of a test snippet by another value.
   `Cycles::intpoint`, and `CellularAutomaton::offts` for a list of steps.
 - `StringSplit["a1b2", {"1", Sqrt[2]}]` accepts the invalid pattern.
 - `AsymptoticLess[Sin[x], 1, a -> Infinity]` is `Sin[x] == 0` in WL.
+- `BooleanConvert`, `BooleanMinterms` and `BooleanMinimize` choose another of
+  the minimal forms for some functions of four or more variables
+  (`BooleanConvert[BooleanFunction[51569, 4][a, b, c, d]]`).
+- `SatisfiabilityInstances[If[a, b, c], {a, b, c}]` finds another instance.
+- `Divisible[6, 2, 2]` is `True` and `Divisible[7, 2, 1]` is `False` in WL,
+  which accepts more than two arguments.
+- `GegenbauerC[1/2, 2, x]` and other half-integer degrees stay unevaluated.
+- `FindFit` and `NonlinearModelFit` with symbolic data stay unevaluated where
+  WL solves for the parameters; the property argument of `FindFit` is ignored.
+- `RomanNumeral[5000]` stays unevaluated.
+- `Integrate[Sin[x^3], x]`, `Integrate[x LogIntegral[x], x]` and
+  `ContinuedFractionK[k, {k, a}]` stay unevaluated.
+- `FourierCoefficient[t^4, t, n]` stays unevaluated for degrees above 3
+  unless `n` is 0.
+- `Sum[n, {n, Infinity, 3}]` is `-Infinity` and stays unevaluated in WL, as
+  does `Sum[n, {n, Sqrt[-2], 4}]`.
+- `ExpandAll` does not report unknown options.
+- `Integrate[Log[2 x + 1]^2, x]` and `Integrate[ArcTan[2 x + 1], x]` are
+  grouped differently.

@@ -53,11 +53,81 @@ thread_local! {
     const { std::cell::Cell::new(false) };
 }
 
+/// A comparison of the sign or argument of a real variable with a number, as
+/// the ranges of the variable where it holds: `Arg[x] == Pi` is `x < 0`.
+fn sign_comparison(
+  operands: &[Expr],
+  operators: &[ComparisonOp],
+  variables: &[Expr],
+) -> Option<Expr> {
+  use crate::functions::math_ast::try_eval_to_f64;
+  let ([left, right], [op]) = (operands, operators) else {
+    return None;
+  };
+  let measured = |e: &Expr| match e {
+    Expr::FunctionCall { name, args }
+      if (name == "Arg" || name == "Sign")
+        && args.len() == 1
+        && variables
+          .iter()
+          .any(|v| crate::evaluator::expr_equal(v, &args[0])) =>
+    {
+      Some((name == "Arg", args[0].clone()))
+    }
+    _ => None,
+  };
+  let ((argument, x), number, flipped) = match (measured(left), measured(right))
+  {
+    (Some(m), None) => (m, try_eval_to_f64(right)?, false),
+    (None, Some(m)) => (m, try_eval_to_f64(left)?, true),
+    _ => return None,
+  };
+  let compare = |op: ComparisonOp, bound: i128| Expr::Comparison {
+    operands: vec![x.clone(), Expr::Integer(bound)],
+    operators: vec![op],
+  };
+  let ranges = if argument {
+    vec![
+      (std::f64::consts::PI, compare(ComparisonOp::Less, 0)),
+      (0.0, compare(ComparisonOp::GreaterEqual, 0)),
+    ]
+  } else {
+    vec![
+      (-1.0, compare(ComparisonOp::Less, 0)),
+      (0.0, compare(ComparisonOp::Equal, 0)),
+      (1.0, compare(ComparisonOp::Greater, 0)),
+    ]
+  };
+  let holds = |value: f64| {
+    let (a, b) = if flipped {
+      (number, value)
+    } else {
+      (value, number)
+    };
+    Some(match op {
+      ComparisonOp::Equal => a == b,
+      ComparisonOp::NotEqual => a != b,
+      ComparisonOp::Less => a < b,
+      ComparisonOp::LessEqual => a <= b,
+      ComparisonOp::Greater => a > b,
+      ComparisonOp::GreaterEqual => a >= b,
+      _ => return None,
+    })
+  };
+  let mut kept = Vec::new();
+  for (value, range) in ranges {
+    if holds(value)? {
+      kept.push(range);
+    }
+  }
+  Some(call("Or", kept))
+}
+
 fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Real variables are their own conjugates and real parts.
   if let [condition, variables, Expr::Identifier(domain)] = args
     && domain == "Reals"
-    && ["Conjugate", "Re", "Im"]
+    && ["Conjugate", "Re", "Im", "Arg", "Sign"]
       .iter()
       .any(|h| crate::functions::dsolve_tools::mentions_head(condition, h))
   {
@@ -67,6 +137,14 @@ fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     fn real_parts(e: &Expr, variables: &[Expr]) -> Expr {
       match e {
+        Expr::Comparison {
+          operands,
+          operators,
+        } if let Some(ranges) =
+          sign_comparison(operands, operators, variables) =>
+        {
+          ranges
+        }
         Expr::FunctionCall { name, args }
           if args.len() == 1
             && variables

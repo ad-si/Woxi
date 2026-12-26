@@ -965,6 +965,27 @@ fn try_expand_function(name: &str, args: &[Expr]) -> Option<Expr> {
           Some(factors.into_iter().reduce(mk_times).unwrap_or(mk_int(1)))
         }
         // Symbolic n (2-argument form only): the Gamma-function ratio.
+        // With a step h: h^n Gamma[1 + x/h]/Gamma[1 - n + x/h], the power
+        // being x^n/(x/h)^n unless h is a positive number.
+        _ if let Some(h) = h
+          && !matches!(n, Expr::Integer(_)) =>
+        {
+          let ratio = || div2(x.clone(), h.clone());
+          let positive = crate::functions::math_ast::try_eval_to_f64(h)
+            .is_some_and(|v| v > 0.0);
+          let power = if positive {
+            pow(h.clone(), n.clone())
+          } else {
+            mk_div(pow(x.clone(), n.clone()), pow(ratio(), n.clone()))
+          };
+          Some(mk_div(
+            mk_times(power, call1("Gamma", mk_plus(mk_int(1), ratio()))),
+            call1(
+              "Gamma",
+              plus(vec![mk_int(1), mk_times(mk_int(-1), n.clone()), ratio()]),
+            ),
+          ))
+        }
         _ if h.is_none() => Some(mk_div(
           call1("Gamma", mk_plus(mk_int(1), x.clone())),
           call1(

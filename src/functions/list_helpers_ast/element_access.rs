@@ -2597,14 +2597,20 @@ pub fn delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let is_multiple_positions =
         pos_list.iter().all(|p| matches!(p, Expr::List(_)));
 
-      if is_multiple_positions
-        && let Some(bad) = pos_list.iter().find_map(|p| match p {
-          Expr::List(path) => path
-            .iter()
-            .find(|i| matches!(i, Expr::Identifier(_) | Expr::Real(_))),
+      let is_bad = |i: &Expr| match i {
+        Expr::Identifier(s) => s != "All",
+        Expr::Real(_) => true,
+        _ => false,
+      };
+      let bad = if is_multiple_positions {
+        pos_list.iter().find_map(|p| match p {
+          Expr::List(path) => path.iter().find(|i| is_bad(i)),
           _ => None,
         })
-      {
+      } else {
+        pos_list.iter().find(|i| is_bad(i))
+      };
+      if let Some(bad) = bad {
         crate::emit_message(&crate::syntax::format_message_slots(
           "Delete::psl: Position specification {} in {} is not a \
            machine-sized integer or a list of machine-sized integers.",

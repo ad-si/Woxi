@@ -555,6 +555,13 @@ pub fn dispatch_calculus_functions(
     "D" if args.len() == 1 => {
       return Some(Ok(args[0].clone()));
     }
+    // A derivative of what is indeterminate is so as well.
+    "D" | "Dt"
+      if matches!(args.first(), Some(Expr::Identifier(s))
+        if s == "Indeterminate") =>
+    {
+      return Some(Ok(id_expr("Indeterminate")));
+    }
     // D and Dt thread over the sides of a rule.
     "D" | "Dt"
       if args.len() >= 2 - usize::from(name == "Dt")
@@ -906,7 +913,9 @@ pub fn dispatch_calculus_functions(
       }
       // SeriesCoefficient[f, {x, 0, n}] with a *symbolic* index n — closed forms
       // for a handful of standard functions, returned as a Piecewise.
-      if let Some(result) = symbolic_series_coefficient(&args[0], &args[1]) {
+      if let Some(result) = symbolic_series_coefficient(&args[0], &args[1])
+        .or_else(|| shifted_series_coefficient(&args[0], &args[1]))
+      {
         return Some(crate::evaluator::evaluate_expr_to_expr(&result));
       }
       if let Some(result) =
@@ -6119,6 +6128,72 @@ fn dsolve_target_functions(target: &Expr, var: &Expr) -> Option<Vec<Expr>> {
   let mut found = Vec::new();
   collect(target, &mut found);
   (!found.is_empty()).then(|| found.iter().map(|name| id_expr(name)).collect())
+}
+
+/// `SeriesCoefficient[f, {x, x0, n}]` for a logarithm of a linear function,
+/// and for a sine or cosine away from 0.
+fn shifted_series_coefficient(f: &Expr, spec: &Expr) -> Option<Expr> {
+  let Expr::List(parts) = spec else {
+    return None;
+  };
+  let [Expr::Identifier(x), center, n @ Expr::Identifier(nvar)] =
+    parts.as_slice()
+  else {
+    return None;
+  };
+  let Expr::FunctionCall { name, args } = f else {
+    return None;
+  };
+  let [argument] = args.as_slice() else {
+    return None;
+  };
+  if crate::functions::polynomial_ast::contains_var(center, x)
+    || crate::functions::polynomial_ast::contains_var(argument, nvar)
+  {
+    return None;
+  }
+  let ev = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let int = Expr::Integer;
+  let slope = ev(&call("D", vec![argument.clone(), id_expr(x)]))?;
+  if crate::functions::polynomial_ast::contains_var(&slope, x)
+    || matches!(slope, Expr::Integer(0))
+  {
+    return None;
+  }
+  let value = ev(&crate::syntax::substitute_variable(argument, x, center))?;
+  let when = |coefficient: Expr, condition: Expr| {
+    Expr::List(vec![coefficient, condition].into())
+  };
+  let compare = |op: ComparisonOp, bound: i128| Expr::Comparison {
+    operands: vec![n.clone(), int(bound)],
+    operators: vec![op],
+  };
+  let cases = match name.as_str() {
+    "Log" if !matches!(value, Expr::Integer(0)) => {
+      let ratio = ev(&div2(slope, value.clone()))?;
+      let terms = times(vec![
+        pow2(ev(&neg(ratio))?, n.clone()),
+        pow2(n.clone(), int(-1)),
+      ]);
+      let mut cases =
+        vec![when(neg(terms), compare(ComparisonOp::GreaterEqual, 1))];
+      let constant = ev(&call1("Log", value))?;
+      if !matches!(constant, Expr::Integer(0)) {
+        cases.push(when(constant, compare(ComparisonOp::Equal, 0)));
+      }
+      cases
+    }
+    "Sin" | "Cos" if !matches!(value, Expr::Integer(0)) => {
+      let phase = plus2(value, div2(times2(n.clone(), id_expr("Pi")), int(2)));
+      let term = div2(
+        times2(pow2(slope, n.clone()), call1(name, phase)),
+        call1("Factorial", n.clone()),
+      );
+      vec![when(term, compare(ComparisonOp::GreaterEqual, 0))]
+    }
+    _ => return None,
+  };
+  Some(call("Piecewise", vec![Expr::List(cases.into()), int(0)]))
 }
 
 fn symbolic_series_coefficient(f: &Expr, spec: &Expr) -> Option<Expr> {

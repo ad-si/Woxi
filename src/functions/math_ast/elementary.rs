@@ -3283,6 +3283,16 @@ fn mod3_ast(m: &Expr, n: &Expr, d: &Expr) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Real(result));
   }
 
+  // With a complex number, `m` less the multiple of `n` that the quotient of
+  // the difference counts.
+  if [m, n, d].iter().all(|e| numeric_complex_value(e).is_some()) {
+    let quotient = quotient_ast(&[m.clone(), n.clone(), d.clone()])?;
+    return crate::evaluator::evaluate_expr_to_expr(&minus2(
+      m.clone(),
+      times2(n.clone(), quotient),
+    ));
+  }
+
   // Symbolic
   Ok(call("Mod", vec![m.clone(), n.clone(), d.clone()]))
 }
@@ -3374,6 +3384,14 @@ pub fn quotient_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ));
       }
       return Ok(Expr::Integer(((a - c) / b).floor() as i128));
+    }
+    // With a complex number, the quotient of the difference.
+    if args.iter().all(|a| numeric_complex_value(a).is_some()) {
+      let difference = crate::evaluator::evaluate_expr_to_expr(&minus2(
+        args[0].clone(),
+        args[2].clone(),
+      ))?;
+      return quotient_ast(&[difference, args[1].clone()]);
     }
     return Ok(unevaluated("Quotient", args));
   }

@@ -1252,6 +1252,9 @@ pub fn product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(result) = trivial_iteration(args, "Product")? {
     return Ok(result);
   }
+  if reports_complex_bounds(args, "Product") {
+    return Ok(unevaluated("Product", args));
+  }
   if let Some(expanded) = expand_index_dependent_symbols(args) {
     return product_ast(&expanded);
   }
@@ -1309,6 +1312,51 @@ fn doubling_product(args: &[Expr]) -> Option<Expr> {
   let last = at(u, &plus2(hi.clone(), Expr::Integer(1)));
   let less = |e: Expr| plus2(Expr::Integer(-1), e);
   ev(&div2(less(last), less(first)))
+}
+
+/// Says so when an iterator cannot count from one of its bounds to the other,
+/// being complex numbers whose distance is no real multiple of the step
+/// (`{n, 1, 2 I}`; `{n, I, I + 3}` and `{n, 0, 3 I, I}` can).
+fn reports_complex_bounds(args: &[Expr], head: &str) -> bool {
+  use crate::functions::math_ast::try_extract_complex_float;
+  use crate::functions::predicate_ast::{is_complex_number, is_numeric_expr};
+  let countless = |spec: &&Expr| {
+    let Expr::List(items) = spec else {
+      return false;
+    };
+    let (min, max, step) = match items.as_slice() {
+      [_, max] => (Expr::Integer(1), max, Expr::Integer(1)),
+      [_, min, max] => (min.clone(), max, Expr::Integer(1)),
+      [_, min, max, step] => (min.clone(), max, step.clone()),
+      _ => return false,
+    };
+    let bounds = [&min, max, &step];
+    if !bounds.iter().any(|b| is_complex_number(b))
+      || !bounds
+        .iter()
+        .all(|b| is_complex_number(b) || is_numeric_expr(b))
+    {
+      return false;
+    }
+    let [Some(a), Some(b), Some(d)] = bounds.map(try_extract_complex_float)
+    else {
+      return false;
+    };
+    let (re, im) = (b.0 - a.0, b.1 - a.1);
+    im * d.0 - re * d.1 != 0.0
+  };
+  let Some(spec) = args.iter().skip(1).find(countless) else {
+    return false;
+  };
+  // (Reported on both ways the bounds are tried.)
+  for _ in 0..2 {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::iterb: Iterator "),
+      spec,
+      " does not have appropriate bounds.",
+    ));
+  }
+  true
 }
 
 /// An iterator of a multiple Sum or Product: a list or a variable. With one
@@ -2918,6 +2966,9 @@ fn terms_stay_away_from_zero(body: &Expr, var: &str) -> bool {
 fn sum_ast_nested(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(result) = trivial_iteration(args, "Sum")? {
     return Ok(result);
+  }
+  if reports_complex_bounds(args, "Sum") {
+    return Ok(unevaluated("Sum", args));
   }
   if let Some(expanded) = expand_index_dependent_symbols(args) {
     return sum_ast(&expanded);

@@ -3297,6 +3297,11 @@ fn rank_statistic_forms(
         _ => rctneqln(),
       }
     }
+    // A vector goes with itself.
+    [Expr::List(x)] if x.len() > 1 => match to_f64s(x) {
+      Some(values) => pair(&values, &values, !has_real(x)),
+      None => rctneqln(),
+    },
     [_] | [_, _] => rctneqln(),
     _ => unevaluated(),
   }

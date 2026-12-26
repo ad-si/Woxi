@@ -172,6 +172,18 @@ fn gcd_of_rational_functions(
 
 /// Extract `Modulus -> n` (n > 1) from an option argument, in either the
 /// `Expr::Rule` or `Rule[...]` form.
+/// The arguments without a `Modulus -> 0`, which asks for no modulus.
+pub(super) fn without_zero_modulus(args: &[Expr]) -> Vec<Expr> {
+  args
+    .iter()
+    .filter(|a| {
+      !matches!(crate::functions::expr_form::rule_parts(a),
+        Some((Expr::Identifier(o), Expr::Integer(0), _)) if o == "Modulus")
+    })
+    .cloned()
+    .collect()
+}
+
 pub(super) fn extract_modulus_option(opt: &Expr) -> Option<i128> {
   if let Expr::Rule {
     pattern,

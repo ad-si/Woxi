@@ -6707,6 +6707,11 @@ fn discriminant_root(disc: &Expr) -> Result<(Expr, bool), InterpreterError> {
       evaluate_expr_to_expr(&call1("PowerExpand", call1("Sqrt", quarter)))?;
     return Ok((times(vec![Expr::Integer(2), root]), true));
   }
+  // A numeric discriminant (`{{a, 5}, {1, a}}`).
+  if content % 4 == 0 && content != 0 && matches!(rest, Expr::Integer(1)) {
+    let root = call1("Sqrt", Expr::Integer(content / 4));
+    return Ok((times(vec![Expr::Integer(2), root]), true));
+  }
   let r = (content.unsigned_abs() as f64).sqrt().round() as i128;
   if content != 0 && content != 1 && r * r == content.abs() {
     let rest = if content < 0 {
@@ -11623,7 +11628,11 @@ pub fn lattice_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("LatticeReduce", args));
   };
 
-  // Run LLL algorithm
+  // Vectors that depend on each other give way to a basis of the lattice
+  // they span, the rows of their Hermite normal form.
+  if let Some(independent) = independent_lattice_basis(&basis) {
+    basis = independent;
+  }
   let result = lll_reduce(&mut basis);
 
   // Convert back to Expr
@@ -11640,6 +11649,48 @@ pub fn lattice_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .collect();
 
   Ok(Expr::List(result_rows.into()))
+}
+
+/// The nonzero rows of the Hermite normal form of `rows` when they depend on
+/// each other, `None` when they are a basis of their lattice already.
+fn independent_lattice_basis(rows: &[Vec<i128>]) -> Option<Vec<Vec<i128>>> {
+  let matrix = Expr::List(
+    rows
+      .iter()
+      .map(|r| {
+        Expr::List(
+          r.iter()
+            .map(|&v| Expr::Integer(v))
+            .collect::<Vec<_>>()
+            .into(),
+        )
+      })
+      .collect::<Vec<_>>()
+      .into(),
+  );
+  let Expr::List(ref parts) = hermite_decomposition_ast(&[matrix]).ok()? else {
+    return None;
+  };
+  let [_, Expr::List(hermite)] = parts.as_slice() else {
+    return None;
+  };
+  let nonzero: Vec<Vec<i128>> = hermite
+    .iter()
+    .map(|r| match r {
+      Expr::List(items) => items
+        .iter()
+        .map(|v| match v {
+          Expr::Integer(v) => Some(*v),
+          _ => None,
+        })
+        .collect::<Option<Vec<i128>>>(),
+      _ => None,
+    })
+    .collect::<Option<Vec<_>>>()?
+    .into_iter()
+    .filter(|r| r.iter().any(|&v| v != 0))
+    .collect();
+  (nonzero.len() < rows.len()).then_some(nonzero)
 }
 
 fn dot_f64(a: &[f64], b: &[f64]) -> f64 {
@@ -11876,6 +11927,19 @@ pub fn find_integer_null_vector_ast(
     }
   }
 
+  let within_bound = |relation: &[i128]| match args.get(1) {
+    Some(bound) => {
+      let norm = relation.iter().map(|&c| (c as f64).powi(2)).sum::<f64>();
+      try_eval_to_f64(bound).is_none_or(|b| norm.sqrt() <= b)
+    }
+    None => true,
+  };
+  if let Some(relation) = pslq(&vals).filter(|r| within_bound(r)) {
+    return Ok(Expr::List(
+      relation.into_iter().map(Expr::Integer).collect(),
+    ));
+  }
+
   // Determine scaling factor based on desired precision
   // Use 10^(precision/2) as scaling factor
   let precision: f64 = 15.0; // default working precision
@@ -11979,6 +12043,97 @@ pub fn find_integer_null_vector_ast(
   }
 
   Ok(Expr::List(coeffs.into_iter().map(Expr::Integer).collect()))
+}
+
+/// The PSLQ algorithm of Ferguson and Bailey: the integer relation of `x` it
+/// comes to first, in machine arithmetic. `None` when a value is zero, when
+/// the numbers have none within reach, or when the relation does not hold.
+fn pslq(x: &[f64]) -> Option<Vec<i128>> {
+  const EPS: f64 = 1e-12;
+  const LARGEST: f64 = 1e7;
+  let n = x.len();
+  if n < 2 || x.iter().any(|v| *v == 0.0 || !v.is_finite()) {
+    return None;
+  }
+  let gamma = 2.0 / 3f64.sqrt();
+  let norm = x.iter().map(|v| v * v).sum::<f64>().sqrt();
+  let s: Vec<f64> = (0..n)
+    .map(|k| x[k..].iter().map(|v| v * v).sum::<f64>().sqrt() / norm)
+    .collect();
+  let mut y: Vec<f64> = x.iter().map(|v| v / norm).collect();
+  let mut h = vec![vec![0.0; n - 1]; n];
+  for i in 0..n {
+    for j in 0..i.min(n - 1) {
+      h[i][j] = -y[i] * y[j] / (s[j] * s[j + 1]);
+    }
+    if i < n - 1 {
+      h[i][i] = s[i + 1] / s[i];
+    }
+  }
+  // The columns of `b` are the candidate relations.
+  let mut b: Vec<Vec<i128>> = (0..n)
+    .map(|i| (0..n).map(|j| i128::from(i == j)).collect())
+    .collect();
+  let reduce = |from: usize,
+                y: &mut Vec<f64>,
+                h: &mut Vec<Vec<f64>>,
+                b: &mut Vec<Vec<i128>>|
+   -> Option<()> {
+    for i in from..n {
+      for j in (0..i.min(n - 1)).rev() {
+        let t = (h[i][j] / h[j][j] + 0.5).floor();
+        if t == 0.0 {
+          continue;
+        }
+        if !t.is_finite() || t.abs() > 1e15 {
+          return None;
+        }
+        y[j] += t * y[i];
+        for k in 0..=j {
+          h[i][k] -= t * h[j][k];
+        }
+        for row in b.iter_mut() {
+          row[j] = row[j].checked_add((t as i128).checked_mul(row[i])?)?;
+        }
+      }
+    }
+    Some(())
+  };
+  reduce(1, &mut y, &mut h, &mut b)?;
+  for _ in 0..200 * n {
+    if let Some(j) = (0..n).find(|&j| y[j].abs() < EPS) {
+      let relation: Vec<i128> = b.iter().map(|row| row[j]).collect();
+      let (mut sum, mut used) = (0.0, 0.0f64);
+      for (&c, &v) in relation.iter().zip(x) {
+        sum += c as f64 * v;
+        used = used.max((c as f64 * v).abs());
+      }
+      return (sum.abs() <= used * 1e-12
+        && relation.iter().all(|&c| (c as f64).abs() < LARGEST))
+      .then_some(relation);
+    }
+    let m = (0..n - 1).max_by(|&i, &j| {
+      let size = |i: usize| gamma.powi(i as i32 + 1) * h[i][i].abs();
+      // (The first of equal ones.)
+      size(i).total_cmp(&size(j)).then(j.cmp(&i))
+    })?;
+    y.swap(m, m + 1);
+    h.swap(m, m + 1);
+    for row in &mut b {
+      row.swap(m, m + 1);
+    }
+    if m + 2 < n {
+      let t = h[m][m].hypot(h[m][m + 1]);
+      let (c, d) = (h[m][m] / t, h[m][m + 1] / t);
+      for row in &mut h[m..] {
+        let (p, q) = (row[m], row[m + 1]);
+        row[m] = c * p + d * q;
+        row[m + 1] = c * q - d * p;
+      }
+    }
+    reduce(m + 1, &mut y, &mut h, &mut b)?;
+  }
+  None
 }
 
 /// FindIntegerNullVector of complex numbers: Gaussian integers `c_k = a_k +
@@ -13043,6 +13198,25 @@ fn find_fit_weighted(
   let constraints = &constraints[..];
   let args = [data_expr.clone(), model, params_expr, var_expr.clone()];
   let args = &args[..];
+  // A number or a string is no parameter.
+  let listed = match &args[2] {
+    Expr::List(items) => items.to_vec(),
+    single => vec![single.clone()],
+  };
+  if let Some(bad) =
+    listed.iter().zip(&param_items).find_map(|(item, given)| {
+      (!matches!(item, Expr::Identifier(_) | Expr::List(_))
+        || matches!(given, Expr::String(_)))
+      .then_some(given)
+    })
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{caller}::ivar: "),
+      bad,
+      " is not a valid variable.",
+    ));
+    return Ok(unevaluated(caller, args));
+  }
   let data_expr = &args[0];
   let model = &args[1];
   let params_expr = &args[2];
@@ -13157,7 +13331,32 @@ fn find_fit_weighted(
     )));
   };
 
-  let (x_vals, y_vals) = extract_fit_data_multi(data_list, vars.len(), caller)?;
+  let Ok((x_vals, y_vals)) =
+    extract_fit_data_multi(data_list, vars.len(), caller)
+  else {
+    // Symbolic data: the parameters of a linear model would solve a linear
+    // system.
+    let linear = param_names.iter().all(|p| {
+      evaluate_expr_to_expr(&call("D", vec![model.clone(), id_expr(p)]))
+        .is_ok_and(|d| {
+          !param_names
+            .iter()
+            .any(|q| crate::functions::polynomial_ast::contains_var(&d, q))
+        })
+    });
+    let symbolic_place = data_list.iter().any(|row| {
+      matches!(row, Expr::List(cells) if cells.split_last().is_some_and(
+        |(_, place)| place.iter().any(|c| try_eval_to_f64(c).is_none())
+      ))
+    });
+    if linear && symbolic_place {
+      crate::emit_message(&format!(
+        "{caller}::fitm: Unable to solve for the fit parameters; the design \
+         matrix is nonrectangular, non-numerical or could not be inverted."
+      ));
+    }
+    return Ok(unevaluated(caller, args));
+  };
   // With no data every parameter fits as 0 (wolframscript-verified:
   // `FindFit[{}, a x + b, {a, b}, x]` is `{a -> 0, b -> 0}`).
   if x_vals.is_empty() {

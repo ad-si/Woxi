@@ -13699,6 +13699,20 @@ fn compute_find_shortest_curve(
     return unevaluated();
   };
 
+  // Points of another dimension than the curve's.
+  if name == "Circle"
+    && let Some(bad) = [s, t]
+      .into_iter()
+      .find(|p| matches!(p, Expr::List(c) if c.len() != 2))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "FindShortestCurve::realnl: ",
+      bad,
+      " should be a real-valued point or list of points in dimension 2.",
+    ));
+    return unevaluated();
+  }
+
   match name.as_str() {
     "Circle" => {
       let Some((center, radius)) = circle_center_radius(args, 2) else {
@@ -18817,16 +18831,38 @@ fn compute_perimeter(expr: &Expr) -> Result<Expr, InterpreterError> {
           times(vec![Expr::Integer(2), const_expr("Pi"), r]),
         ]))
       }
-      // DiskSegment (circular only) — chord + arc:
-      // 2 r Sin[Δθ/2] + r Δθ. Elliptical segments need elliptic
-      // integrals and stay unevaluated.
+      // DiskSegment — chord + arc: 2 r Sin[Δθ/2] + r Δθ.
       "DiskSegment" => {
-        let Some((_, rx, _ry, th1, th2, d)) = disk_segment_parts(args) else {
+        let Some((_, rx, ry, th1, th2, d)) = disk_segment_parts(args) else {
           return unevaluated();
         };
-        // Elliptical case: the radius argument is a list.
-        if matches!(&args[1], Expr::List(_)) || d < 0.0 {
+        if d < 0.0 {
           return unevaluated();
+        }
+        // Elliptical case (the radius argument is a list): the elliptic arc
+        // and, as wolframscript has it, the distances of its ends from the
+        // center in place of the chord.
+        if matches!(&args[1], Expr::List(_)) {
+          let squared = |e: Expr| pow2(e, Expr::Integer(2));
+          let distance = |theta: &Expr| {
+            call1(
+              "Sqrt",
+              plus2(
+                squared(times2(rx.clone(), call1("Cos", theta.clone()))),
+                squared(times2(ry.clone(), call1("Sin", theta.clone()))),
+              ),
+            )
+          };
+          let m =
+            minus2(Expr::Integer(1), squared(div2(rx.clone(), ry.clone())));
+          let arc_to =
+            |theta: &Expr| call("EllipticE", vec![theta.clone(), m.clone()]);
+          let arc = times2(ry.clone(), minus2(arc_to(&th2), arc_to(&th1)));
+          return crate::evaluator::evaluate_expr_to_expr(&plus(vec![
+            distance(&th1),
+            distance(&th2),
+            arc,
+          ]));
         }
         let dt = disk_segment_dtheta(&th1, &th2)?;
         let half_dt = div2(dt.clone(), Expr::Integer(2));

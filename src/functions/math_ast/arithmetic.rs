@@ -17166,6 +17166,26 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
       return power_two(base, &numeric);
     }
   }
+  // A machine-number exponent makes an exact numeric base a machine number:
+  // `Sin[2]^2.` is `0.826821810431806`, `Sqrt[2]^2.` `2.0000000000000004`.
+  if matches!(exp, Expr::Real(e) if e.is_finite() && *e != 0.0)
+    && matches!(
+      base,
+      Expr::FunctionCall { .. } | Expr::BinaryOp { .. } | Expr::UnaryOp { .. }
+    )
+    && !matches!(base, Expr::FunctionCall { name, .. } if name == "Rational")
+    && !super::numeric_utils::contains_inexact_real(base)
+    && try_extract_complex_exact(base).is_none()
+    && crate::functions::predicate_ast::is_numeric_q(base)
+  {
+    let numeric = crate::evaluator::evaluate_function_call_ast(
+      "N",
+      std::slice::from_ref(base),
+    )?;
+    if super::numeric_utils::contains_inexact_real(&numeric) {
+      return power_two(&numeric, exp);
+    }
+  }
   // The machine complex zero, like any inexact zero, has no reciprocal and
   // no zeroth power.
   if is_machine_complex_zero(base)

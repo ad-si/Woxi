@@ -2105,6 +2105,14 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // infinite `c` evaluates to Indeterminate. Handle the signed-Infinity
     // case directly. A non-empty range is any range where lo and hi aren't
     // structurally identical (compared via their printed form).
+    if (is_infinity(&args[0]) || is_negative_infinity(&args[0]))
+      && [lo, hi]
+        .iter()
+        .any(|bound| is_infinity(bound) || is_negative_infinity(bound))
+    {
+      crate::functions::integrate_singular::emit_idiv(&args[0], lo, hi);
+      return Ok(unevaluated("Integrate", args));
+    }
     if is_constant_wrt(&args[0], &var_name) {
       let lo_ne_hi = expr_to_string(lo) != expr_to_string(hi);
       // -Infinity must be returned through the evaluator so it gets
@@ -5101,9 +5109,38 @@ fn is_constant_wrt_first(args: &[Expr], var: &str) -> bool {
   args.len() == 2 && is_constant_wrt(&args[0], var)
 }
 
+fn is_product(e: &Expr) -> bool {
+  matches!(
+    e,
+    Expr::BinaryOp {
+      op: BinaryOperator::Times,
+      ..
+    }
+  ) || matches!(e, Expr::FunctionCall { name, .. } if name == "Times")
+}
+
+/// The factors of a (nested) product.
+fn flatten_product(e: &Expr, factors: &mut Vec<Expr>) {
+  match e {
+    Expr::BinaryOp {
+      op: BinaryOperator::Times,
+      left,
+      right,
+    } => {
+      flatten_product(left, factors);
+      flatten_product(right, factors);
+    }
+    Expr::FunctionCall { name, args } if name == "Times" => {
+      args.iter().for_each(|a| flatten_product(a, factors));
+    }
+    other => factors.push(other.clone()),
+  }
+}
+
 fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
   crate::evaluator::check_limits()?;
   match expr {
+    Expr::Identifier(name) if name == "Indeterminate" => Ok(expr.clone()),
     // An association is not differentiated, not even when constant.
     Expr::Association(_) => Ok(call("D", vec![expr.clone(), id_expr(var)])),
     // Constants
@@ -5176,6 +5213,18 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
         });
         Ok(carried.unwrap_or(Expr::Integer(0)))
       }
+    }
+
+    // A product of more than two factors has one term for each of them.
+    Expr::BinaryOp {
+      op: BinaryOperator::Times,
+      left,
+      right,
+    } if is_product(left) || is_product(right) => {
+      let mut factors = Vec::new();
+      flatten_product(expr, &mut factors);
+      let sum = differentiate(&call("Times", factors), var)?;
+      crate::evaluator::evaluate_expr_to_expr(&sum)
     }
 
     // Binary operations
@@ -8965,9 +9014,7 @@ fn try_integrate_trig_power(base: &Expr, n: i128, var: &str) -> Option<Expr> {
   }
   let (name, arg) = match base {
     Expr::FunctionCall { name, args } if args.len() == 1 => {
-      let is_sin = name == "Sin";
-      let is_cos = name == "Cos";
-      if !is_sin && !is_cos {
+      if !matches!(name.as_str(), "Sin" | "Cos" | "Sinh" | "Cosh") {
         return None;
       }
       (name.as_str(), &args[0])
@@ -8975,23 +9022,32 @@ fn try_integrate_trig_power(base: &Expr, n: i128, var: &str) -> Option<Expr> {
     _ => return None,
   };
 
-  // Match linear argument a*x
-  let coeff = try_match_linear_arg(arg, var)?;
-  let is_sin = name == "Sin";
+  // Match linear argument a*x + b
+  let coeff = try_match_linear_arg(arg, var)
+    .or_else(|| extract_linear_coefficient(arg, var))?;
+  let hyperbolic = matches!(name, "Sinh" | "Cosh");
+  let is_sin = matches!(name, "Sin" | "Sinh");
+  let (sine_head, cosine_head) = if hyperbolic {
+    ("Sinh", "Cosh")
+  } else {
+    ("Sin", "Cos")
+  };
 
   // An odd power of a cosine is a polynomial in the sine (u = Sin[a x]),
   // as wolframscript writes it: `∫ Cos[x]^5 dx` is
-  // `Sin[x] - (2*Sin[x]^3)/3 + Sin[x]^5/5`. (Odd powers of a sine keep the
-  // multiple-angle form below, as they do there.)
+  // `Sin[x] - (2*Sin[x]^3)/3 + Sin[x]^5/5`, and `∫ Cosh[x]^3 dx` is
+  // `Sinh[x] + Sinh[x]^3/3`. (Odd powers of a sine keep the multiple-angle
+  // form below, as they do there.)
   if !is_sin && n % 2 != 0 {
     let m = n / 2;
     let sine = Expr::FunctionCall {
-      name: "Sin".to_string(),
+      name: sine_head.to_string(),
       args: vec![arg.clone()].into(),
     };
     let terms: Vec<Expr> = (0..=m)
       .map(|k| {
-        let c = binomial_coeff_big(m, k) * if k % 2 == 0 { 1 } else { -1 };
+        let positive = hyperbolic || k % 2 == 0;
+        let c = binomial_coeff_big(m, k) * if positive { 1 } else { -1 };
         times(vec![
           crate::functions::math_ast::make_rational_expr(
             &c,
@@ -9022,8 +9078,9 @@ fn try_integrate_trig_power(base: &Expr, n: i128, var: &str) -> Option<Expr> {
   let is_odd = n % 2 != 0;
 
   if !is_odd {
-    // Constant term: C(n,m) / 2^n * x
-    let binom_mid = binomial_coeff_big(n, m);
+    // Constant term: C(n,m) / 2^n * x, negative for Sinh[x]^2, Sinh[x]^6, …
+    let negative = hyperbolic && is_sin && m % 2 != 0;
+    let binom_mid = binomial_coeff_big(n, m) * if negative { -1 } else { 1 };
     let denom = BigInt::from(1) << n; // 2^n
     let (const_num, const_den) =
       crate::functions::math_ast::rat_reduce_bigint(&binom_mid, &denom);
@@ -9050,7 +9107,7 @@ fn try_integrate_trig_power(base: &Expr, n: i128, var: &str) -> Option<Expr> {
     let binom = binomial_coeff_big(n, k);
 
     // Build the trig argument: freq * a * x
-    let freq_arg = if matches!(&coeff, Expr::Integer(1)) {
+    let freq_arg = if matches!(arg, Expr::Identifier(_)) {
       if freq == 1 {
         id_expr(var)
       } else {
@@ -9064,7 +9121,13 @@ fn try_integrate_trig_power(base: &Expr, n: i128, var: &str) -> Option<Expr> {
     // sign = (-1)^(m-k) for the Chebyshev expansion, then *(-1) for integral of sin
     // = (-1)^(m-k+1)
     // For cos^n: sign = +1 (Chebyshev) and integral of cos gives sin (no sign change)
-    let coeff_num = if is_sin && (m - k + is_odd as i128) % 2 != 0 {
+    // The terms of Sinh^n alternate from the highest frequency down.
+    let flipped = if hyperbolic {
+      k % 2 != 0
+    } else {
+      (m - k + is_odd as i128) % 2 != 0
+    };
+    let coeff_num = if is_sin && flipped {
       -2 * binom
     } else {
       2 * binom
@@ -9072,8 +9135,14 @@ fn try_integrate_trig_power(base: &Expr, n: i128, var: &str) -> Option<Expr> {
 
     // Integrated: sin(freq*x)/(freq) for both sin^n and cos^n even powers
     // cos(freq*x)/(freq) for sin^n odd powers.
-    let integrated_trig =
-      call1(if is_sin && is_odd { "Cos" } else { "Sin" }, freq_arg);
+    let integrated_trig = call1(
+      if is_sin && is_odd {
+        cosine_head
+      } else {
+        sine_head
+      },
+      freq_arg,
+    );
 
     // Total coefficient: coeff_num / (freq * 4^m)
     let denom = BigInt::from(freq) << n; // freq * 2^n
@@ -9799,6 +9868,8 @@ fn try_integrate_linear_shift(expr: &Expr, var: &str) -> Option<Expr> {
     }
   }
   let arg = match expr {
+    // (Has a rule of its own for any linear argument.)
+    Expr::FunctionCall { name, .. } if name == "LogIntegral" => return None,
     Expr::FunctionCall { args, .. } if args.len() == 1 => &args[0],
     Expr::BinaryOp {
       op: BinaryOperator::Power,
@@ -9868,7 +9939,90 @@ fn try_integrate_linear_shift(expr: &Expr, var: &str) -> Option<Expr> {
     return None;
   }
   let antiderivative = integrate(&plain, var)?;
+  if let Some((base, Expr::Integer(n))) =
+    crate::functions::integrate_kernels::as_power(expr)
+    && let Expr::FunctionCall { name, .. } = &base
+    && n > 1
+    && let Some(scaled) =
+      shifted_trig_power(name, n, &antiderivative, var, arg, &a)
+  {
+    return Some(scaled);
+  }
   Some(div2(substitute_expr(&antiderivative, &var_expr, arg), a))
+}
+
+/// `F[a x + b]/a` in the form Wolfram writes it for the antiderivative `F`
+/// of the `n`-th power of a circular or hyperbolic function.
+fn shifted_trig_power(
+  head: &str,
+  n: i128,
+  antiderivative: &Expr,
+  var: &str,
+  arg: &Expr,
+  slope: &Expr,
+) -> Option<Expr> {
+  use crate::evaluator::evaluate_expr_to_expr;
+  use crate::functions::polynomial_ast::{
+    collect_additive_terms, contains_var, substitute_expr,
+  };
+  let var_expr = id_expr(var);
+  let evaluate = |e: Expr| evaluate_expr_to_expr(&e).ok();
+  let terms = collect_additive_terms(antiderivative);
+  let scaled_terms = |divisor: Expr| -> Option<Vec<Expr>> {
+    terms
+      .iter()
+      .map(|t| {
+        evaluate(div2(substitute_expr(t, &var_expr, arg), divisor.clone()))
+      })
+      .collect()
+  };
+  let distributed = || evaluate(plus(scaled_terms(slope.clone())?));
+  let simplified = || evaluate(call1("Simplify", distributed()?));
+  let wave = matches!(head, "Sin" | "Cos" | "Sinh" | "Cosh");
+  if !wave {
+    return match head {
+      "Tan" | "Cot" if n % 2 == 1 => simplified(),
+      "Tan" | "Cot" | "Sec" | "Csc" => distributed(),
+      _ => None,
+    };
+  }
+  let unit = matches!(slope, Expr::Integer(1 | -1));
+  if n % 2 == 1 || (n == 2 && unit) {
+    return distributed();
+  }
+  let offset =
+    evaluate(minus2(arg.clone(), times2(slope.clone(), var_expr.clone())))?;
+  let numeric_offset = crate::functions::predicate_ast::is_numeric_q(&offset);
+  if n > 4 || (numeric_offset && !unit) {
+    return simplified();
+  }
+  let numeric_slope = !matches!(slope, Expr::Identifier(_))
+    && crate::functions::predicate_ast::is_numeric_q(slope);
+  if n == 2 && head == "Sin" && numeric_slope {
+    return distributed();
+  }
+  if n == 2 && head == "Cos" && numeric_slope {
+    return simplified();
+  }
+  // The linear argument stays together: `(2 (b + a x) + Sin[…])/(4 a)`.
+  let common: i128 = if n == 2 { 4 } else { 32 };
+  let sign: i128 = if n == 2 && head == "Sin" { -1 } else { 1 };
+  let parts: Vec<Expr> = terms
+    .iter()
+    .map(|t| {
+      let part = evaluate(times2(Expr::Integer(sign * common), t.clone()))?;
+      // `(c x) /. x -> u` with the sum `u` not multiplied out.
+      Some(if contains_var(&part, var) {
+        substitute_expr(&part, &var_expr, arg)
+      } else {
+        part
+      })
+    })
+    .collect::<Option<_>>()?;
+  evaluate(div2(
+    plus(parts),
+    times2(Expr::Integer(sign * common), slope.clone()),
+  ))
 }
 
 /// ∫ f[b + c x] dx for a coefficient `c` that is a sum (`2 - y`), which
@@ -15338,6 +15492,40 @@ fn integrate_by_rules(expr: &Expr, var: &str) -> Option<Expr> {
             ));
           }
           None
+        }
+        // ∫ ExpIntegralE[n, a x + b] dx = -ExpIntegralE[1 + n, a x + b]/a
+        "ExpIntegralE" if args.len() == 2 && is_constant_wrt(&args[0], var) => {
+          let slope = extract_linear_coefficient(&args[1], var)?;
+          Some(neg(div2(
+            call(
+              "ExpIntegralE",
+              vec![plus2(Expr::Integer(1), args[0].clone()), args[1].clone()],
+            ),
+            slope,
+          )))
+        }
+        // ∫ LogIntegral[a x] dx = x LogIntegral[a x] - Ei[2 Log[a x]]/a, and
+        // with an offset b also b Ei[Log[a x + b]]/a.
+        "LogIntegral" if args.len() == 1 => {
+          let u = &args[0];
+          let slope = extract_linear_coefficient(u, var)?;
+          let offset = crate::evaluator::evaluate_expr_to_expr(&minus2(
+            u.clone(),
+            times2(slope.clone(), id_expr(var)),
+          ))
+          .ok()?;
+          let ei = |e: Expr| call1("ExpIntegralEi", e);
+          let log = || call1("Log", u.clone());
+          let double = ei(times2(Expr::Integer(2), log()));
+          let correction = if matches!(offset, Expr::Integer(0)) {
+            double
+          } else {
+            plus2(neg(times2(offset, ei(log()))), double)
+          };
+          Some(minus2(
+            times2(id_expr(var), expr.clone()),
+            div2(correction, slope),
+          ))
         }
         // Integration by parts of the exponential/trig integral functions
         // (argument = x); each is x F[x] plus the elementary ∫ x F'[x]:

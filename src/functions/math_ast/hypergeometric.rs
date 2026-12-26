@@ -232,6 +232,11 @@ pub fn hypergeometric_pfq_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       return Ok(unevaluated("HypergeometricPFQ", args));
     }
+    if matches!(z, Expr::Integer(1))
+      && try_eval_to_f64(&a_list[0]).is_some_and(|a| a > 0.0)
+    {
+      return Ok(id_expr("ComplexInfinity"));
+    }
     let one_minus_z = plus(vec![Expr::Integer(1), neg(z.clone())]);
     let neg_a = neg(a_list[0].clone());
     let pow = pow(one_minus_z, neg_a);

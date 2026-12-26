@@ -97,6 +97,27 @@ fn extract_span_from_items(
   step_expr: Option<&Expr>,
   rebuild: impl FnOnce(Vec<Expr>) -> Expr,
 ) -> Result<Expr, InterpreterError> {
+  let whole = |e: &Expr| match e {
+    Expr::Integer(_) | Expr::BigInteger(_) => true,
+    Expr::Real(f) => f.fract() == 0.0,
+    Expr::Identifier(s) => s == "All",
+    Expr::FunctionCall { name, .. } => name == "UpTo",
+    _ => false,
+  };
+  if [Some(start_expr), Some(end_expr), step_expr]
+    .into_iter()
+    .flatten()
+    .any(|e| !whole(e))
+  {
+    crate::emit_message_to_stdout(&crate::syntax::format_message_with_expr(
+      "Part::span: ",
+      index,
+      " is not a valid Span specification. A Span specification should be 1, \
+       2 or 3 machine-sized integers separated by ;;. (Any of the integers \
+       can be omitted or replaced with All.)",
+    ));
+    return Ok(part_take_unevaluated(expr, index));
+  }
   let len = items.len() as i64;
   let start_raw = if matches!(start_expr, Expr::Identifier(s) if s == "All") {
     1

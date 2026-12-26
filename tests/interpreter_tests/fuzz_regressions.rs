@@ -19708,4 +19708,2074 @@ mod mutated_test_snippets {
       assert_eq!(warnings, [message], "{input}");
     }
   }
+
+  // Mutations of seed 7.
+  #[test]
+  fn seed_7_mutations() {
+    for (input, expected) in [
+      ("Reverse[<|a->1,b->2|>,1]/.a->b", "<|b -> 2, a -> 1|>"),
+      ("Reverse[<|a->1,b->2|>]/.a->b", "<|b -> 2, a -> 1|>"),
+      ("<|a->1,b->2|>/.a->b", "<|a -> 1, b -> 2|>"),
+      ("<|b->2,a->1|>/.a->b", "<|b -> 2, a -> 1|>"),
+      ("<|a->1,b->2|>/.a->c", "<|a -> 1, b -> 2|>"),
+      ("<|a->1,b->a|>/.a->c", "<|a -> 1, b -> c|>"),
+      (
+        r#"g[n_/;n>10]:="big";g[n_/;n>0]:="small";g[n_]:="zero";g[22]"#,
+        "big",
+      ),
+      (r#"g[n_/;n>0]:="small";g[n_]:="zero";g[22]"#, "small"),
+      ("FindIntegerNullVector[{2,6}]", "{-3, 1}"),
+      ("FindIntegerNullVector[{1,2,10}]", "{0, -5, 1}"),
+      ("FindIntegerNullVector[{1,2}]", "{-2, 1}"),
+      ("FindIntegerNullVector[{3,5}]", "{-5, 3}"),
+      ("FindIntegerNullVector[{1,1}]", "{1, -1}"),
+      ("FindIntegerNullVector[{1,2,3}]", "{1, 1, -1}"),
+      ("FindIntegerNullVector[{4,6,9}]", "{0, 3, -2}"),
+      ("LatticeReduce[{{1,-1},{0,1},{2,3}}]", "{{1, 0}, {0, 1}}"),
+      ("LatticeReduce[{{1,1},{0,1},{2,3}}]", "{{1, 0}, {0, 1}}"),
+      ("LatticeReduce[{{1,0},{0,1},{2,3}}]", "{{1, 0}, {0, 1}}"),
+      ("Integrate[Cosh[3x]^3,x]", "Sinh[3*x]/3 + Sinh[3*x]^3/9"),
+      ("Integrate[Cosh[x]^3,x]", "Sinh[x] + Sinh[x]^3/3"),
+      ("Integrate[Sinh[3x]^3,x]", "-1/4*Cosh[3*x] + Cosh[9*x]/36"),
+      ("Integrate[Cos[3x]^3,x]", "Sin[3*x]/3 - Sin[3*x]^3/9"),
+      (
+        "Integrate[Cosh[2x]^5,x]",
+        "Sinh[2*x]/2 + Sinh[2*x]^3/3 + Sinh[2*x]^5/10",
+      ),
+      (
+        "Integrate[Sinh[2x]^5,x]",
+        "(5*Cosh[2*x])/16 - (5*Cosh[6*x])/96 + Cosh[10*x]/160",
+      ),
+      ("2FortranForm[Exp[x]]", "2*FortranForm[E^x]"),
+      ("2CForm[Exp[x]]", "2*CForm[E^x]"),
+      ("2TeXForm[Exp[x]]", "2*TeXForm[E^x]"),
+      ("Abs[1/2-I f[x]]", "Abs[1/2 - I*f[x]]"),
+      ("Quotient[7/2,3/(2I),0]", "2*I"),
+      ("Quotient[7,2,1]", "3"),
+      ("Quotient[7.5,2,1]", "3"),
+      ("Quotient[7,2I,1]", "-3*I"),
+      ("Quotient[7,2I]", "-4*I"),
+      ("Depth[GegenbauerC[1/2,1,x]]", "5"),
+      (
+        "GegenbauerC[1/2,1,x]",
+        "Sin[(3*ArcCos[x])/2]/(Sqrt[1 - x]*Sqrt[1 + x])",
+      ),
+      ("GegenbauerC[2,1/2,x]", "(-1 + 3*x^2)/2"),
+      (
+        "DSolve[y''[x]+y[x]==Sin[x],y[x],x]",
+        "{{y[x] -> C[1]*Cos[x] + C[2]*Sin[x] + (-2*x*Cos[x] - 2*Cos[x]^2*Sin[x] + Cos[x]*Sin[2*x])/4}}",
+      ),
+      (
+        "DSolve[y''[x]+4y[x]==Sin[2x],y[x],x]",
+        "{{y[x] -> C[1]*Cos[2*x] + C[2]*Sin[2*x] + (-4*x*Cos[2*x] - Cos[4*x]*Sin[2*x] + Cos[2*x]*Sin[4*x])/16}}",
+      ),
+      ("f[;;2I]", "f[Span[1, 2*I]]"),
+      (
+        "PDF[LogSeriesDistribution[t],Infinity]",
+        "PDF[LogSeriesDistribution[t], Infinity]",
+      ),
+      (
+        "PDF[PoissonDistribution[t],Infinity]",
+        "PDF[PoissonDistribution[t], Infinity]",
+      ),
+      (
+        "PDF[NormalDistribution[],Infinity]",
+        "PDF[NormalDistribution[0, 1], Infinity]",
+      ),
+      ("CDF[NormalDistribution[],Infinity]", "1"),
+      (
+        "PDF[GeometricDistribution[1/2],Infinity]",
+        "PDF[GeometricDistribution[1/2], Infinity]",
+      ),
+      ("Reduce[Arg[x]>=0,x,Reals]", "True"),
+      ("Reduce[Arg[x]==0,x,Reals]", "x >= 0"),
+      ("Reduce[Sign[x]==1,x,Reals]", "x > 0"),
+      ("ValueQ[FactorList[y-x]]", "True"),
+      ("ValueQ[1+1]", "True"),
+      ("ValueQ[f[x]]", "False"),
+      ("ValueQ[Sin[x]]", "True"),
+      ("ValueQ[Sin[0]]", "True"),
+      ("ValueQ[5]", "False"),
+      ("Cot[2/3]^-2.", "0.619121732714184"),
+      ("Sin[2]^2.", "0.826821810431806"),
+      ("Pi^-2.", "0.10132118364233778"),
+      ("Log[3]^1.5", "1.1515072557929922"),
+      ("Sqrt[2]^2.", "2.0000000000000004"),
+      ("BooleanMinterms[{3,2,6},{b,c}]", "b"),
+      ("BooleanMinterms[{3,2},{b,c}]", "b"),
+      ("BooleanMinterms[{1,2,3},{b,c}]", "b || c"),
+      (
+        "BooleanMinterms[{2,6,4},{a,b,c}]",
+        "(a &&  !c) || (b &&  !c)",
+      ),
+      ("BooleanMaxterms[{3,2},{b,c}]", "b"),
+      (
+        "Perimeter[DiskSegment[{0,0},{3,2},{0,Pi}]]",
+        "6 + 4*EllipticE[-5/4]",
+      ),
+      (
+        "Perimeter[DiskSegment[{0,0},{3,2},{0,Pi/2}]]",
+        "5 + 2*EllipticE[-5/4]",
+      ),
+      ("Area[DiskSegment[{0,0},{3,2},{0,Pi}]]", "3*Pi"),
+      ("Normalize[{0,-1.5}]", "{0., -1.}"),
+      ("Normalize[{0,3,4.}]", "{0., 0.6000000000000001, 0.8}"),
+      ("Normalize[{1.,0}]", "{1., 0.}"),
+      ("Eigenvalues[{{a,5},{1,a}}]", "{-Sqrt[5] + a, Sqrt[5] + a}"),
+      ("Eigenvalues[{{a,2},{1,a}}]", "{-Sqrt[2] + a, Sqrt[2] + a}"),
+      (
+        "Eigenvalues[{{a,3},{2,b}}]",
+        "{(a + b - Sqrt[24 + a^2 - 2*a*b + b^2])/2, (a + b + Sqrt[24 + a^2 - 2*a*b + b^2])/2}",
+      ),
+      (
+        "Eigensystem[{{a,5},{1,a}}]",
+        "{{-Sqrt[5] + a, Sqrt[5] + a}, {{-Sqrt[5], 1}, {Sqrt[5], 1}}}",
+      ),
+      ("Apart[(a+c)(b+d)]", "b*(a + c) + (a + c)*d"),
+      ("Apart[(a+b)(c+d)]", "(a + b)*c + (a + b)*d"),
+      ("Apart[(x+1)(y+2)]", "2*(1 + x) + (1 + x)*y"),
+      ("Apart[(x+1)(x+2)]", "2 + 3*x + x^2"),
+      ("GoodmanKruskalGamma[{2,3,1,5,4}]", "1"),
+      ("KendallTau[{2,3,1}]", "1"),
+      (
+        "SeriesCoefficient[Log[8+x],{x,-1,n}]",
+        "Piecewise[{{-((-1/7)^n/n), n >= 1}, {Log[7], n == 0}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[Log[1+x],{x,0,n}]",
+        "Piecewise[{{-((-1)^n/n), n >= 1}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[Log[2+3x],{x,0,n}]",
+        "Piecewise[{{-((-3/2)^n/n), n >= 1}, {Log[2], n == 0}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[1/(3+x),{x,1,n}]",
+        "Piecewise[{{(-1)^n*4^(-1 - n), n >= 0}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[Exp[x],{x,1,n}]",
+        "Piecewise[{{E/n!, n >= 0}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[Sin[x],{x,1,n}]",
+        "Piecewise[{{Sin[1 + (n*Pi)/2]/n!, n >= 0}}, 0]",
+      ),
+      ("ValueQ[{1,2}]", "False"),
+      ("ValueQ[List]", "False"),
+      ("ValueQ[Sin]", "False"),
+      ("ValueQ[a->b]", "True"),
+      ("ValueQ[a==b]", "True"),
+      ("ValueQ[#&]", "True"),
+      ("ValueQ[f[1][2]]", "False"),
+      ("ValueQ[Automatic[1]]", "False"),
+      ("ValueQ[Hold[x]]", "False"),
+      ("ValueQ[Rational[1,2]]", "True"),
+      ("ValueQ[Rule[a,b]]", "True"),
+      ("ValueQ[Circle[]]", "True"),
+      ("ValueQ[Graphics[{}]]", "True"),
+      ("ValueQ[Plot[x,{x,0,1}]]", "True"),
+      (r#"ValueQ["a"]"#, "False"),
+      ("ValueQ[x^2]", "True"),
+      ("ValueQ[-x]", "True"),
+      ("ValueQ[x+1]", "True"),
+      ("ValueQ[$Version]", "True"),
+      ("ValueQ[Pi]", "False"),
+      ("ValueQ[Red]", "True"),
+      ("ValueQ[If[a,b]]", "True"),
+      ("ValueQ[HoldForm[1]]", "False"),
+      ("ValueQ[<|a->1|>]", "True"),
+      ("ValueQ[f/@{1}]", "True"),
+      ("ValueQ[x;y]", "True"),
+      ("ValueQ[!a]", "True"),
+      ("ValueQ[a&&b]", "True"),
+      ("ValueQ[x[[1]]]", "True"),
+      (r#"ValueQ[Quantity[1,"Meters"]]"#, "True"),
+      ("ValueQ[Interval[{1,2}]]", "True"),
+      ("ValueQ[x_]", "False"),
+      ("ValueQ[x__]", "False"),
+      ("ValueQ[Integrate[x,x]]", "True"),
+      ("ValueQ[Legended[1,2]]", "True"),
+      ("ValueQ[Missing[]]", "False"),
+      (r#"ValueQ[Missing["a"]]"#, "False"),
+      ("ValueQ[Style[1,2]]", "True"),
+      ("ValueQ[Mean[{1,2}]]", "True"),
+      ("ValueQ[Sin[x,y]]", "True"),
+      ("ValueQ[1.5]", "False"),
+      ("ValueQ[f[]]", "False"),
+      ("f[]:=1;ValueQ[f[2]]", "True"),
+      ("f[1][2]=3;ValueQ[f[1][2]]", "True"),
+      ("f[1][2]=3;ValueQ[f[1]]", "True"),
+      ("ValueQ[Integer]", "False"),
+      ("ValueQ[Slot[1]]", "False"),
+      ("ValueQ[x|y]", "False"),
+      ("ValueQ[x..]", "False"),
+      ("ValueQ[Row[{1}]]", "True"),
+      ("<|{a}->1,b->2|>/.a->c", "<|{a} -> 1, b -> 2|>"),
+      ("<|f[a]->1,b->2|>/.a->c", "<|f[a] -> 1, b -> 2|>"),
+      ("<|a->1|>/.x_Symbol:>g[x]", "g[Association][a -> 1]"),
+      ("<|a->1|>/.x_Integer:>g[x]", "<|a -> g[1]|>"),
+      ("<|1->1|>/.x_Integer:>g[x]", "<|1 -> g[1]|>"),
+      ("ReplaceAll[<|a->1|>,a->b]", "<|a -> 1|>"),
+      ("ReplaceRepeated[<|a->a|>,a->b]", "<|a -> b|>"),
+      ("<|a->1|>/.(a->1)->5", "<|a -> 1|>"),
+      ("<|a->1|>/.Rule->List", "<|a -> 1|>"),
+      ("<|a->1|>/.Association->f", "f[a -> 1]"),
+      ("Replace[<|a->1|>,a->b,{1}]", "<|a -> 1|>"),
+      ("Replace[<|a->1|>,a->b,All]", "<|a -> 1|>"),
+      ("Replace[<|a->1|>,1->b,All]", "<|a -> b|>"),
+      ("Replace[<|a->1|>,1->b,{1}]", "<|a -> b|>"),
+      ("<|a->b|>/.{a->1,b->2}", "<|a -> 2|>"),
+      (r#"<|"a"->"b"|>/."a"->1"#, "<|a -> b|>"),
+      ("<|a:>b|>/.b->2", "<|a :> 2|>"),
+      ("<|a:>b+a|>/.a->2", "<|a :> b + 2|>"),
+      ("{<|a->b|>,a}/.a->1", "{<|a -> b|>, 1}"),
+      ("f[<|a->a|>]/.a->1", "f[<|a -> 1|>]"),
+      ("Normal[<|a->a|>/.a->1]", "{a -> 1}"),
+      ("x=<|a->1|>;x/.a->b", "<|a -> 1|>"),
+      ("Block[{a=3},<|a->1|>]", "<|3 -> 1|>"),
+      ("With[{a=3},<|a->a|>]", "<|3 -> 3|>"),
+      ("Function[a,<|a->a|>][3]", "<|3 -> 3|>"),
+      ("Function[<|#->#|>][3]", "<|3 -> 3|>"),
+      ("f[z_]:=<|z->z|>;f[2]", "<|2 -> 2|>"),
+      ("{1}/.x_:><|x->1|>", "<|{1} -> 1|>"),
+      ("Module[{a},a=3;<|a->a|>]", "<|3 -> 3|>"),
+      ("LatticeReduce[{{0,1},{1,0},{2,3}}]", "{{1, 0}, {0, 1}}"),
+      ("LatticeReduce[{{0,1},{1,0}}]", "{{0, 1}, {1, 0}}"),
+      ("LatticeReduce[{{1,-1},{0,1}}]", "{{0, 1}, {1, 0}}"),
+      ("LatticeReduce[{{1,1},{0,1}}]", "{{0, 1}, {1, 0}}"),
+      ("LatticeReduce[{{0,1},{1,1}}]", "{{0, 1}, {1, 0}}"),
+      (
+        "LatticeReduce[{{1,-1},{0,1},{2,3},{5,7}}]",
+        "{{1, 0}, {0, 1}}",
+      ),
+      ("LatticeReduce[{{2,1},{1,2},{1,1}}]", "{{1, 0}, {0, 1}}"),
+      ("LatticeReduce[{{1,2},{2,4}}]", "{{1, 2}}"),
+      ("LatticeReduce[{{1,2},{2,4},{3,7}}]", "{{1, 0}, {0, 1}}"),
+      ("LatticeReduce[{{4,2},{6,4},{1,1}}]", "{{1, 1}, {-1, 1}}"),
+      (
+        "LatticeReduce[{{1,2,3},{4,5,6},{7,8,9}}]",
+        "{{-2, -1, 0}, {-1, 1, 3}}",
+      ),
+      (
+        "LatticeReduce[{{1,2,3},{4,5,6},{7,8,10}}]",
+        "{{0, 0, 1}, {-1, 1, 0}, {2, 1, 0}}",
+      ),
+      (
+        "LatticeReduce[{{1,2,3},{4,5,6},{7,8,10},{1,1,1}}]",
+        "{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}",
+      ),
+      (
+        "LatticeReduce[{{1,0,12345},{0,1,12345}}]",
+        "{{-1, 1, 0}, {1, 0, 12345}}",
+      ),
+      ("LatticeReduce[{{3},{5}}]", "{{1}}"),
+      ("LatticeReduce[{{6},{4},{9}}]", "{{1}}"),
+      ("LatticeReduce[{{0,0},{1,2}}]", "{{1, 2}}"),
+      ("FindIntegerNullVector[{2,1}]", "{1, -2}"),
+      ("FindIntegerNullVector[{3,7}]", "{7, -3}"),
+      ("FindIntegerNullVector[{7,3}]", "{-3, 7}"),
+      ("FindIntegerNullVector[{-3,7}]", "{7, 3}"),
+      ("FindIntegerNullVector[{3,-7}]", "{7, 3}"),
+      ("FindIntegerNullVector[{1,3}]", "{-3, 1}"),
+      ("FindIntegerNullVector[{2,2}]", "{1, -1}"),
+      ("FindIntegerNullVector[{1,-1}]", "{1, 1}"),
+      ("FindIntegerNullVector[{1,1,1}]", "{1, 0, -1}"),
+      ("FindIntegerNullVector[{1,1,2}]", "{1, -1, 0}"),
+      ("FindIntegerNullVector[{1,2,2}]", "{0, 1, -1}"),
+      ("FindIntegerNullVector[{1,2,4}]", "{0, -2, 1}"),
+      ("FindIntegerNullVector[{1,2,5}]", "{-1, -2, 1}"),
+      ("FindIntegerNullVector[{1,3,10}]", "{-1, -3, 1}"),
+      ("FindIntegerNullVector[{2,3,5}]", "{1, 1, -1}"),
+      ("FindIntegerNullVector[{2,3,7}]", "{-2, -1, 1}"),
+      ("FindIntegerNullVector[{3,2,1}]", "{1, -1, -1}"),
+      ("FindIntegerNullVector[{10,2,1}]", "{1, -4, -2}"),
+      ("FindIntegerNullVector[{1,2,3,4}]", "{0, -2, 0, 1}"),
+      ("FindIntegerNullVector[{1,2,3,4,5}]", "{0, 1, 1, 0, -1}"),
+      ("FindIntegerNullVector[{12,18,30}]", "{1, 1, -1}"),
+      ("FindIntegerNullVector[{1,10,100}]", "{0, -10, 1}"),
+      ("FindIntegerNullVector[{1/2,1/3}]", "{2, -3}"),
+      ("FindIntegerNullVector[{1.5,2.5}]", "{-5, 3}"),
+      ("FindIntegerNullVector[{Log[2],Log[4]}]", "{-2, 1}"),
+      (
+        "FindIntegerNullVector[{Log[2],Log[3],Log[6]}]",
+        "{1, 1, -1}",
+      ),
+      (
+        "FindIntegerNullVector[{Pi,ArcTan[1/5],ArcTan[1/239]}]",
+        "{1, -16, 4}",
+      ),
+      (
+        "FindIntegerNullVector[{1,GoldenRatio,GoldenRatio^2}]",
+        "{1, 1, -1}",
+      ),
+      ("FindIntegerNullVector[{1,Sqrt[2],Sqrt[8]}]", "{0, 2, -1}"),
+      ("BooleanMinterms[{1,3},{b,c}]", "c"),
+      ("BooleanMaxterms[{1,3},{b,c}]", "c"),
+      ("BooleanMinimize[BooleanFunction[10,2]@@{b,c}]", "c"),
+      (r#"BooleanConvert[BooleanFunction[10,2]@@{b,c},"DNF"]"#, "c"),
+      ("BooleanMinterms[{0,2,3},{b,c}]", "b ||  !c"),
+      ("BooleanMaxterms[{0,2,3},{b,c}]", "b &&  !c"),
+      ("BooleanMinimize[BooleanFunction[13,2]@@{b,c}]", "b ||  !c"),
+      (
+        r#"BooleanConvert[BooleanFunction[13,2]@@{b,c},"DNF"]"#,
+        "b ||  !c",
+      ),
+      ("BooleanMinterms[{2,3,0},{b,c}]", "b ||  !c"),
+      ("BooleanMaxterms[{2,3,0},{b,c}]", "b &&  !c"),
+      ("BooleanMinimize[BooleanFunction[12,2]@@{b,c}]", "b"),
+      (r#"BooleanConvert[BooleanFunction[12,2]@@{b,c},"DNF"]"#, "b"),
+      ("BooleanMinterms[{3,2,0},{b,c}]", "b ||  !c"),
+      ("BooleanMaxterms[{3,2,0},{b,c}]", "b &&  !c"),
+      ("BooleanMinterms[{1,2},{b,c}]", "(b &&  !c) || ( !b && c)"),
+      ("BooleanMaxterms[{1,2},{b,c}]", "( !b || c) && (b ||  !c)"),
+      (
+        "BooleanMinimize[BooleanFunction[6,2]@@{b,c}]",
+        "(b &&  !c) || ( !b && c)",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[6,2]@@{b,c},"DNF"]"#,
+        "(b &&  !c) || ( !b && c)",
+      ),
+      ("BooleanMinterms[{0,1},{b,c}]", " !b"),
+      ("BooleanMaxterms[{0,1},{b,c}]", " !b"),
+      ("BooleanMinimize[BooleanFunction[3,2]@@{b,c}]", " !b"),
+      (
+        r#"BooleanConvert[BooleanFunction[3,2]@@{b,c},"DNF"]"#,
+        " !b",
+      ),
+      ("BooleanMinterms[{2,1},{b,c}]", "(b &&  !c) || ( !b && c)"),
+      ("BooleanMaxterms[{2,1},{b,c}]", "( !b || c) && (b ||  !c)"),
+      ("BooleanMinterms[{3,1,2},{b,c}]", "b || c"),
+      ("BooleanMaxterms[{3,1,2},{b,c}]", "b && c"),
+      ("BooleanMinimize[BooleanFunction[14,2]@@{b,c}]", "b || c"),
+      (
+        r#"BooleanConvert[BooleanFunction[14,2]@@{b,c},"DNF"]"#,
+        "b || c",
+      ),
+      ("BooleanMinterms[{2,0},{b,c}]", " !c"),
+      ("BooleanMaxterms[{2,0},{b,c}]", " !c"),
+      ("BooleanMinimize[BooleanFunction[5,2]@@{b,c}]", " !c"),
+      (
+        r#"BooleanConvert[BooleanFunction[5,2]@@{b,c},"DNF"]"#,
+        " !c",
+      ),
+      (
+        "BooleanMinterms[{4,5,3},{a,b,c}]",
+        "(a &&  !b) || ( !a && b && c)",
+      ),
+      (
+        "BooleanMaxterms[{4,5,3},{a,b,c}]",
+        "( !a || b || c) && (a ||  !b)",
+      ),
+      (
+        "BooleanMinimize[BooleanFunction[56,3]@@{a,b,c}]",
+        "(a &&  !b) || ( !a && b && c)",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[56,3]@@{a,b,c},"DNF"]"#,
+        "(a &&  !b) || ( !a && b && c)",
+      ),
+      ("BooleanMinterms[{4,3,7,6,2,5,1},{a,b,c}]", "a || b || c"),
+      ("BooleanMaxterms[{4,3,7,6,2,5,1},{a,b,c}]", "a && b && c"),
+      (
+        "BooleanMinimize[BooleanFunction[254,3]@@{a,b,c}]",
+        "a || b || c",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[254,3]@@{a,b,c},"DNF"]"#,
+        "a || b || c",
+      ),
+      (
+        "BooleanMinterms[{3,2,5,0,6,7},{a,b,c}]",
+        "(a && c) || ( !a &&  !c) || b",
+      ),
+      (
+        "BooleanMaxterms[{3,2,5,0,6,7},{a,b,c}]",
+        "( !a ||  !c) && (a || c) && b",
+      ),
+      (
+        "BooleanMinimize[BooleanFunction[237,3]@@{a,b,c}]",
+        "(a && c) || ( !a &&  !c) || b",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[237,3]@@{a,b,c},"DNF"]"#,
+        "(a && c) || ( !a &&  !c) || b",
+      ),
+      ("BooleanMinterms[{2,5,7,4,0,6,3},{a,b,c}]", "a || b ||  !c"),
+      ("BooleanMaxterms[{2,5,7,4,0,6,3},{a,b,c}]", "a && b &&  !c"),
+      (
+        "BooleanMinimize[BooleanFunction[253,3]@@{a,b,c}]",
+        "a || b ||  !c",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[253,3]@@{a,b,c},"DNF"]"#,
+        "a || b ||  !c",
+      ),
+      (
+        "BooleanMinterms[{4,2,0,5,3,6,1},{a,b,c}]",
+        " !a ||  !b ||  !c",
+      ),
+      (
+        "BooleanMaxterms[{4,2,0,5,3,6,1},{a,b,c}]",
+        " !a &&  !b &&  !c",
+      ),
+      (
+        "BooleanMinimize[BooleanFunction[127,3]@@{a,b,c}]",
+        " !a ||  !b ||  !c",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[127,3]@@{a,b,c},"DNF"]"#,
+        " !a ||  !b ||  !c",
+      ),
+      (
+        "BooleanMinterms[{5,6},{a,b,c}]",
+        "(a && b &&  !c) || (a &&  !b && c)",
+      ),
+      (
+        "BooleanMaxterms[{5,6},{a,b,c}]",
+        "(a ||  !b || c) && (a || b ||  !c)",
+      ),
+      (
+        "BooleanMinimize[BooleanFunction[96,3]@@{a,b,c}]",
+        "(a && b &&  !c) || (a &&  !b && c)",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[96,3]@@{a,b,c},"DNF"]"#,
+        "(a && b &&  !c) || (a &&  !b && c)",
+      ),
+      (
+        "BooleanMinterms[{6,1},{a,b,c}]",
+        "(a && b &&  !c) || ( !a &&  !b && c)",
+      ),
+      (
+        "BooleanMaxterms[{6,1},{a,b,c}]",
+        "( !a ||  !b || c) && (a || b ||  !c)",
+      ),
+      (
+        "BooleanMinimize[BooleanFunction[66,3]@@{a,b,c}]",
+        "(a && b &&  !c) || ( !a &&  !b && c)",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[66,3]@@{a,b,c},"DNF"]"#,
+        "(a && b &&  !c) || ( !a &&  !b && c)",
+      ),
+      (
+        "BooleanMinterms[{4,3},{a,b,c}]",
+        "(a &&  !b &&  !c) || ( !a && b && c)",
+      ),
+      (
+        "BooleanMaxterms[{4,3},{a,b,c}]",
+        "( !a || b || c) && (a ||  !b ||  !c)",
+      ),
+      (
+        "BooleanMinimize[BooleanFunction[24,3]@@{a,b,c}]",
+        "(a &&  !b &&  !c) || ( !a && b && c)",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[24,3]@@{a,b,c},"DNF"]"#,
+        "(a &&  !b &&  !c) || ( !a && b && c)",
+      ),
+      ("BooleanMinterms[{1,0,4,5,6},{a,b,c}]", "(a &&  !c) ||  !b"),
+      ("BooleanMaxterms[{1,0,4,5,6},{a,b,c}]", "(a ||  !c) &&  !b"),
+      (
+        "BooleanMinimize[BooleanFunction[115,3]@@{a,b,c}]",
+        "(a &&  !c) ||  !b",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[115,3]@@{a,b,c},"DNF"]"#,
+        "(a &&  !c) ||  !b",
+      ),
+      (
+        "BooleanMinterms[{5,4,2,6,1},{a,b,c}]",
+        "(a &&  !b) || (b &&  !c) || ( !b && c)",
+      ),
+      (
+        "BooleanMaxterms[{5,4,2,6,1},{a,b,c}]",
+        "(a ||  !b) && ( !b || c) && (b ||  !c)",
+      ),
+      (
+        "BooleanMinimize[BooleanFunction[118,3]@@{a,b,c}]",
+        "(a &&  !b) || (b &&  !c) || ( !b && c)",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[118,3]@@{a,b,c},"DNF"]"#,
+        "(a &&  !b) || (b &&  !c) || ( !b && c)",
+      ),
+      ("BooleanMinterms[{4,0},{a,b,c}]", " !b &&  !c"),
+      ("BooleanMaxterms[{4,0},{a,b,c}]", " !b ||  !c"),
+      (
+        "BooleanMinimize[BooleanFunction[17,3]@@{a,b,c}]",
+        " !b &&  !c",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[17,3]@@{a,b,c},"DNF"]"#,
+        " !b &&  !c",
+      ),
+      (
+        "BooleanMinterms[{1,4},{a,b,c}]",
+        "(a &&  !b &&  !c) || ( !a &&  !b && c)",
+      ),
+      (
+        "BooleanMaxterms[{1,4},{a,b,c}]",
+        "( !a ||  !b || c) && (a ||  !b ||  !c)",
+      ),
+      (
+        "BooleanMinimize[BooleanFunction[18,3]@@{a,b,c}]",
+        "(a &&  !b &&  !c) || ( !a &&  !b && c)",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[18,3]@@{a,b,c},"DNF"]"#,
+        "(a &&  !b &&  !c) || ( !a &&  !b && c)",
+      ),
+      (
+        "BooleanMinterms[{6,15},{a,b,c,d}]",
+        "(a && b && c && d) || ( !a && b && c &&  !d)",
+      ),
+      (
+        "BooleanMaxterms[{6,15},{a,b,c,d}]",
+        "( !a || b || c ||  !d) && (a || b || c || d)",
+      ),
+      (
+        "BooleanMinimize[BooleanFunction[32832,4]@@{a,b,c,d}]",
+        "(a && b && c && d) || ( !a && b && c &&  !d)",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[32832,4]@@{a,b,c,d},"DNF"]"#,
+        "(a && b && c && d) || ( !a && b && c &&  !d)",
+      ),
+      (
+        "BooleanMinterms[{8,2,11,0,5,13},{a,b,c,d}]",
+        "(a &&  !b && c && d) || ( !a &&  !b &&  !d) || (b &&  !c && d) || ( !b &&  !c &&  !d)",
+      ),
+      (
+        "BooleanMaxterms[{8,2,11,0,5,13},{a,b,c,d}]",
+        "( !a ||  !b ||  !d) && (a ||  !b || c || d) && ( !b ||  !c ||  !d) && (b ||  !c || d)",
+      ),
+      (
+        "BooleanMinimize[BooleanFunction[10533,4]@@{a,b,c,d}]",
+        "(a &&  !b && c && d) || ( !a &&  !b &&  !d) || (b &&  !c && d) || ( !b &&  !c &&  !d)",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[10533,4]@@{a,b,c,d},"DNF"]"#,
+        "(a &&  !b && c && d) || ( !a &&  !b &&  !d) || (b &&  !c && d) || ( !b &&  !c &&  !d)",
+      ),
+      (
+        "BooleanMinterms[{4,14,13,6,12,7,8},{a,b,c,d}]",
+        "(a && b &&  !c) || (a &&  !c &&  !d) || ( !a && b && c) || (b &&  !d)",
+      ),
+      (
+        "BooleanMaxterms[{4,14,13,6,12,7,8},{a,b,c,d}]",
+        "( !a || b || c) && (a || b ||  !c) && (a ||  !c ||  !d) && (b ||  !d)",
+      ),
+      (
+        "BooleanMinimize[BooleanFunction[29136,4]@@{a,b,c,d}]",
+        "(a && b &&  !c) || (a &&  !c &&  !d) || ( !a && b && c) || (b &&  !d)",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[29136,4]@@{a,b,c,d},"DNF"]"#,
+        "(a && b &&  !c) || (a &&  !c &&  !d) || ( !a && b && c) || (b &&  !d)",
+      ),
+      (
+        "BooleanMinterms[{3,9,12,8,4,6,15,11},{a,b,c,d}]",
+        "(a &&  !b &&  !c) || (a && c && d) || ( !a && b &&  !d) || (b &&  !c &&  !d) || ( !b && c && d)",
+      ),
+      (
+        "BooleanMaxterms[{3,9,12,8,4,6,15,11},{a,b,c,d}]",
+        "( !a || b ||  !d) && (a ||  !b ||  !c) && (a || c || d) && ( !b || c || d) && (b ||  !c ||  !d)",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[39768,4]@@{a,b,c,d},"DNF"]"#,
+        "(a &&  !b &&  !c) || (a && c && d) || ( !a && b &&  !d) || (b &&  !c &&  !d) || ( !b && c && d)",
+      ),
+      (
+        "BooleanMinimize[BooleanFunction[51569,4]@@{a,b,c,d}]",
+        "(a && c && d) || ( !a && b &&  !c) || (b && c &&  !d) || ( !b &&  !c &&  !d)",
+      ),
+      (
+        "BooleanMinterms[{12,9},{a,b,c,d}]",
+        "(a && b &&  !c &&  !d) || (a &&  !b &&  !c && d)",
+      ),
+      (
+        "BooleanMaxterms[{12,9},{a,b,c,d}]",
+        "(a ||  !b ||  !c || d) && (a || b ||  !c ||  !d)",
+      ),
+      (
+        "BooleanMinimize[BooleanFunction[4608,4]@@{a,b,c,d}]",
+        "(a && b &&  !c &&  !d) || (a &&  !b &&  !c && d)",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[4608,4]@@{a,b,c,d},"DNF"]"#,
+        "(a && b &&  !c &&  !d) || (a &&  !b &&  !c && d)",
+      ),
+      (
+        "BooleanMinterms[{1,10,14,5},{a,b,c,d}]",
+        "(a && c &&  !d) || ( !a &&  !c && d)",
+      ),
+      (
+        "BooleanMaxterms[{1,10,14,5},{a,b,c,d}]",
+        "( !a ||  !c || d) && (a || c ||  !d)",
+      ),
+      (
+        "BooleanMinimize[BooleanFunction[17442,4]@@{a,b,c,d}]",
+        "(a && c &&  !d) || ( !a &&  !c && d)",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[17442,4]@@{a,b,c,d},"DNF"]"#,
+        "(a && c &&  !d) || ( !a &&  !c && d)",
+      ),
+      (
+        "BooleanMinterms[{11,10,5,9,15,4,7,0,8},{a,b,c,d}]",
+        "(a &&  !b) || ( !a && b &&  !c) || (b && c && d) || ( !b &&  !c &&  !d)",
+      ),
+      (
+        "BooleanMaxterms[{11,10,5,9,15,4,7,0,8},{a,b,c,d}]",
+        "( !a || b ||  !c) && (a ||  !b) && ( !b ||  !c ||  !d) && (b || c || d)",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[36785,4]@@{a,b,c,d},"DNF"]"#,
+        "(a &&  !b) || ( !a && b &&  !c) || (b && c && d) || ( !b &&  !c &&  !d)",
+      ),
+      (
+        "BooleanMinterms[{11,4},{a,b,c,d}]",
+        "(a &&  !b && c && d) || ( !a && b &&  !c &&  !d)",
+      ),
+      (
+        "BooleanMaxterms[{11,4},{a,b,c,d}]",
+        "( !a || b ||  !c ||  !d) && (a ||  !b || c || d)",
+      ),
+      (
+        "BooleanMinimize[BooleanFunction[2064,4]@@{a,b,c,d}]",
+        "(a &&  !b && c && d) || ( !a && b &&  !c &&  !d)",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[2064,4]@@{a,b,c,d},"DNF"]"#,
+        "(a &&  !b && c && d) || ( !a && b &&  !c &&  !d)",
+      ),
+      (
+        "BooleanMinterms[{9,15,14,5,2,12,11,10,8},{a,b,c,d}]",
+        "(a &&  !b) || (a && c) || (a &&  !d) || ( !a && b &&  !c && d) || ( !b && c &&  !d)",
+      ),
+      (
+        "BooleanMaxterms[{9,15,14,5,2,12,11,10,8},{a,b,c,d}]",
+        "( !a || b ||  !c || d) && (a ||  !b) && (a || c) && (a ||  !d) && ( !b || c ||  !d)",
+      ),
+      (
+        "BooleanMinimize[BooleanFunction[57124,4]@@{a,b,c,d}]",
+        "(a &&  !b) || (a && c) || (a &&  !d) || ( !a && b &&  !c && d) || ( !b && c &&  !d)",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[57124,4]@@{a,b,c,d},"DNF"]"#,
+        "(a &&  !b) || (a && c) || (a &&  !d) || ( !a && b &&  !c && d) || ( !b && c &&  !d)",
+      ),
+      (
+        "BooleanMinterms[{9,12,6,1,0,15},{a,b,c,d}]",
+        "(a && b && c && d) || (a && b &&  !c &&  !d) || ( !a && b && c &&  !d) || ( !a &&  !b &&  !c) || ( !b &&  !c && d)",
+      ),
+      (
+        "BooleanMaxterms[{9,12,6,1,0,15},{a,b,c,d}]",
+        "( !a ||  !b ||  !c) && ( !a || b || c ||  !d) && (a || b ||  !c ||  !d) && (a || b || c || d) && ( !b ||  !c || d)",
+      ),
+      (
+        "BooleanMinimize[BooleanFunction[37443,4]@@{a,b,c,d}]",
+        "(a && b && c && d) || (a && b &&  !c &&  !d) || ( !a && b && c &&  !d) || ( !a &&  !b &&  !c) || ( !b &&  !c && d)",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[37443,4]@@{a,b,c,d},"DNF"]"#,
+        "(a && b && c && d) || (a && b &&  !c &&  !d) || ( !a && b && c &&  !d) || ( !a &&  !b &&  !c) || ( !b &&  !c && d)",
+      ),
+      (
+        "BooleanMinterms[{9,8,3,10},{a,b,c,d}]",
+        "(a &&  !b &&  !c) || (a &&  !b &&  !d) || ( !a &&  !b && c && d)",
+      ),
+      (
+        "BooleanMaxterms[{9,8,3,10},{a,b,c,d}]",
+        "( !a ||  !b || c || d) && (a ||  !b ||  !c) && (a ||  !b ||  !d)",
+      ),
+      (
+        "BooleanMinimize[BooleanFunction[1800,4]@@{a,b,c,d}]",
+        "(a &&  !b &&  !c) || (a &&  !b &&  !d) || ( !a &&  !b && c && d)",
+      ),
+      (
+        r#"BooleanConvert[BooleanFunction[1800,4]@@{a,b,c,d},"DNF"]"#,
+        "(a &&  !b &&  !c) || (a &&  !b &&  !d) || ( !a &&  !b && c && d)",
+      ),
+      ("Sum[n,{n,I,I+3}]", "6 + 4*I"),
+      ("Product[n,{n,I,I+3}]", "-10"),
+      ("Table[n,{n,I,I+3}]", "{I, 1 + I, 2 + I, 3 + I}"),
+      ("Sum[n,{n,0,3I,I}]", "6*I"),
+      ("Table[n,{n,0,3I,I}]", "{0, I, 2*I, 3*I}"),
+      ("Sum[n,{n,0,Pi}]", "6"),
+      ("Sum[n,{n,a,a+3}]", "6 + 4*a"),
+      ("Sum[2^n,{n,-Infinity,3}]", "16"),
+      ("Quotient[7,2,I]", "4"),
+      ("Quotient[a,2,1]", "Quotient[a, 2, 1]"),
+      ("Quotient[7+I,2]", "4"),
+      ("Quotient[7+I,2+I]", "3 - I"),
+      ("Quotient[7+I,2+I,1]", "3 - I"),
+      ("Quotient[1.5+I,2+I,1]", "0"),
+      ("Quotient[Pi,2,1]", "1"),
+      ("Quotient[Pi,I]", "-4*I"),
+      ("Quotient[Pi,I,1]", "-3*I"),
+      ("Mod[7,2I,1]", "1"),
+      ("Mod[7+I,2,1]", "1 + I"),
+      ("Mod[1/2+I,2/3]", "-1/6 - I/3"),
+      ("Mod[Pi,I]", "-4 + Pi"),
+      (
+        "PDF[ExponentialDistribution[1],Infinity]",
+        "PDF[ExponentialDistribution[1], Infinity]",
+      ),
+      (
+        "PDF[ExponentialDistribution[1],-Infinity]",
+        "PDF[ExponentialDistribution[1], -Infinity]",
+      ),
+      (
+        "PDF[UniformDistribution[],Infinity]",
+        "PDF[UniformDistribution[{0, 1}], Infinity]",
+      ),
+      (
+        "PDF[BinomialDistribution[3,1/2],Infinity]",
+        "PDF[BinomialDistribution[3, 1/2], Infinity]",
+      ),
+      ("CDF[ExponentialDistribution[1],Infinity]", "1"),
+      ("CDF[PoissonDistribution[2],Infinity]", "1"),
+      ("CDF[NormalDistribution[],-Infinity]", "0"),
+      (
+        "CDF[NormalDistribution[],ComplexInfinity]",
+        "CDF[NormalDistribution[0, 1], ComplexInfinity]",
+      ),
+      (
+        "PDF[NormalDistribution[],ComplexInfinity]",
+        "PDF[NormalDistribution[0, 1], ComplexInfinity]",
+      ),
+      ("PDF[NormalDistribution[],Indeterminate]", "Indeterminate"),
+      ("SurvivalFunction[NormalDistribution[],Infinity]", "0"),
+      (
+        "HazardFunction[NormalDistribution[],Infinity]",
+        "HazardFunction[NormalDistribution[0, 1], Infinity]",
+      ),
+      (
+        "PDF[NormalDistribution[],{1,Infinity}]",
+        "{1/Sqrt[2*E*Pi], PDF[NormalDistribution[0, 1], Infinity]}",
+      ),
+      (
+        r#"PDF[NormalDistribution[],"a"]"#,
+        "PDF[NormalDistribution[0, 1], a]",
+      ),
+      ("PDF[NormalDistribution[],1+I]", "0"),
+      ("CDF[NormalDistribution[],1+I]", "Erfc[(-1 - I)/Sqrt[2]]/2"),
+      (
+        r#"CDF[NormalDistribution[],"a"]"#,
+        "CDF[NormalDistribution[0, 1], a]",
+      ),
+      (
+        "Quantile[NormalDistribution[],Infinity]",
+        "Quantile[NormalDistribution[0, 1], Infinity]",
+      ),
+      ("Integrate[Cosh[x]^2,x]", "x/2 + Sinh[2*x]/4"),
+      (
+        "Integrate[Cosh[x]^4,x]",
+        "(3*x)/8 + Sinh[2*x]/4 + Sinh[4*x]/32",
+      ),
+      (
+        "Integrate[Cosh[x]^7,x]",
+        "Sinh[x] + Sinh[x]^3 + (3*Sinh[x]^5)/5 + Sinh[x]^7/7",
+      ),
+      (
+        "Integrate[Cosh[a x+b]^3,x]",
+        "Sinh[b + a*x]/a + Sinh[b + a*x]^3/(3*a)",
+      ),
+      (
+        "Integrate[Sinh[a x+b]^3,x]",
+        "(-3*Cosh[b + a*x])/(4*a) + Cosh[3*(b + a*x)]/(12*a)",
+      ),
+      (
+        "Integrate[Sin[a x+b]^3,x]",
+        "(-3*Cos[b + a*x])/(4*a) + Cos[3*(b + a*x)]/(12*a)",
+      ),
+      (
+        "Integrate[Cos[a x+b]^3,x]",
+        "Sin[b + a*x]/a - Sin[b + a*x]^3/(3*a)",
+      ),
+      (
+        "Integrate[Cos[x]^5,x]",
+        "Sin[x] - (2*Sin[x]^3)/3 + Sin[x]^5/5",
+      ),
+      (
+        "Integrate[Cos[x]^7,x]",
+        "Sin[x] - Sin[x]^3 + (3*Sin[x]^5)/5 - Sin[x]^7/7",
+      ),
+      (
+        "Integrate[Sinh[x]^5,x]",
+        "(5*Cosh[x])/8 - (5*Cosh[3*x])/48 + Cosh[5*x]/80",
+      ),
+      ("Integrate[Cosh[x]^3 Sinh[x],x]", "Cosh[x]^4/4"),
+      (
+        "Integrate[Cosh[x]^3 Sinh[x]^2,x]",
+        "-1/8*Sinh[x] + Sinh[3*x]/48 + Sinh[5*x]/80",
+      ),
+      ("GegenbauerC[1/3,1,x]", "ChebyshevU[1/3, x]"),
+      (
+        "GegenbauerC[3/2,1,x]",
+        "Sin[(5*ArcCos[x])/2]/(Sqrt[1 - x]*Sqrt[1 + x])",
+      ),
+      (
+        "GegenbauerC[-1/2,1,x]",
+        "Sin[ArcCos[x]/2]/(Sqrt[1 - x]*Sqrt[1 + x])",
+      ),
+      ("GegenbauerC[n,1,x]", "ChebyshevU[n, x]"),
+      ("GegenbauerC[1/2,1/2,x]", "LegendreP[1/2, x]"),
+      ("GegenbauerC[a,x]", "(2*ChebyshevT[a, x])/a"),
+      ("GegenbauerC[1/2,x]", "4*Cos[ArcCos[x]/2]"),
+      ("Integrate[Cosh[x]^3,{x,0,1}]", "Sinh[1] + Sinh[1]^3/3"),
+      ("Sin[2]^1.5", "0.867079549216214"),
+      ("f[2]^2.", "f[2]^2."),
+      ("Pi^1.5", "5.568327996831708"),
+      ("E^1.5", "4.4816890703380645"),
+      ("(1+Sqrt[2])^2.", "5.82842712474619"),
+      ("Gamma[1/3]^2.", "7.176711672742095"),
+      ("Gamma[1/3] 2.", "5.357877069415496"),
+      ("Sin[2]+2.", "2.909297426825682"),
+      (
+        "Sin[2]^(1.+I)",
+        "0.9051901419462727 - 0.08632854310766878*I",
+      ),
+      ("Sqrt[2]^3.", "2.8284271247461907"),
+      ("(2Sqrt[2])^2.", "8.000000000000002"),
+      ("2^2.", "4."),
+      ("Pi^-1.", "0.3183098861837907"),
+      ("Sin[2]^x", "Sin[2]^x"),
+      ("Sqrt[Sin[2]]^2.", "0.9092974268256817"),
+      ("Log[3]^-0.5", "0.9540645820000013"),
+      ("Reduce[Sign[x]>=0,x,Reals]", "x >= 0"),
+      ("Reduce[Arg[x]==Pi,x,Reals]", "x < 0"),
+      ("Reduce[Arg[x]>0,x,Reals]", "x < 0"),
+      ("Reduce[Arg[x]<0,x,Reals]", "False"),
+      ("Reduce[Sign[x]!=0,x,Reals]", "x < 0 || x > 0"),
+      ("Reduce[Sign[x]==2,x,Reals]", "False"),
+      ("Reduce[Sign[x]==-1,x,Reals]", "x < 0"),
+      ("Reduce[Sign[x]==0,x,Reals]", "x == 0"),
+      ("Reduce[Arg[x]==1,x,Reals]", "False"),
+      (
+        "Reduce[Arg[x]>0&&x>-3,x,Reals]",
+        "Inequality[-3, Less, x, Less, 0]",
+      ),
+      ("Reduce[Sign[x]<1,x,Reals]", "x <= 0"),
+      (
+        "Reduce[Sign[x]==1&&x<5,x,Reals]",
+        "Inequality[0, Less, x, Less, 5]",
+      ),
+      ("KendallTau[{1,2,3}]", "1"),
+      ("SpearmanRho[{1,2,3}]", "1"),
+      ("BlomqvistBeta[{1,2,3}]", "1"),
+      ("GoodmanKruskalGamma[{1.5,2.5}]", "1."),
+      ("KendallTau[{1.5,2.5}]", "1."),
+      ("Correlation[{1,2,3}]", "1"),
+      ("Root[1/#-2&,1]", "1/2"),
+      ("Root[a #-2&,1]", "2/a"),
+      ("Root[#^3+a&,1]", "Root[a + #1^3 & , 1]"),
+      ("CDF[BernoulliDistribution[1/3],Infinity]", "1"),
+      ("CDF[GeometricDistribution[1/3],Infinity]", "1"),
+      ("CDF[DiscreteUniformDistribution[{1,4}],Infinity]", "1"),
+      ("CDF[PoissonDistribution[2],-Infinity]", "0"),
+      ("CDF[GammaDistribution[2,3],Infinity]", "1"),
+      ("CDF[WeibullDistribution[2,3],Infinity]", "1"),
+      ("CDF[PoissonDistribution[t],Infinity]", "1"),
+      ("CDF[NormalDistribution[m,s],Infinity]", "1"),
+      ("SurvivalFunction[PoissonDistribution[2],Infinity]", "0"),
+      (
+        "PDF[NormalDistribution[m,s],Infinity]",
+        "PDF[NormalDistribution[m, s], Infinity]",
+      ),
+      (
+        "PDF[WeibullDistribution[2,3],DirectedInfinity[I]]",
+        "PDF[WeibullDistribution[2, 3], DirectedInfinity[I]]",
+      ),
+      (
+        r#"SurvivalFunction[NormalDistribution[],"a"]"#,
+        "SurvivalFunction[NormalDistribution[0, 1], a]",
+      ),
+      (
+        r#"HazardFunction[NormalDistribution[],"a"]"#,
+        "HazardFunction[NormalDistribution[0, 1], a]",
+      ),
+      (
+        "HazardFunction[ExponentialDistribution[2],Infinity]",
+        "HazardFunction[ExponentialDistribution[2], Infinity]",
+      ),
+      (
+        "InverseCDF[NormalDistribution[],Infinity]",
+        "InverseCDF[NormalDistribution[0, 1], Infinity]",
+      ),
+      (
+        "InverseCDF[NormalDistribution[],2]",
+        "InverseCDF[NormalDistribution[0, 1], 2]",
+      ),
+      (
+        "Quantile[NormalDistribution[],2]",
+        "Quantile[NormalDistribution[0, 1], 2]",
+      ),
+      (
+        "Quantile[ExponentialDistribution[1],Infinity]",
+        "Quantile[ExponentialDistribution[1], Infinity]",
+      ),
+      (
+        "Quantile[NormalDistribution[],-1]",
+        "Quantile[NormalDistribution[0, 1], -1]",
+      ),
+      (
+        "Quantile[NormalDistribution[],I]",
+        "Quantile[NormalDistribution[0, 1], I]",
+      ),
+      (
+        "Integrate[Sin[a x+b]^4,x]",
+        "(12*(b + a*x) - 8*Sin[2*(b + a*x)] + Sin[4*(b + a*x)])/(32*a)",
+      ),
+      (
+        "Integrate[Sin[a x+b]^2,x]",
+        "-1/4*(-2*(b + a*x) + Sin[2*(b + a*x)])/a",
+      ),
+      (
+        "Integrate[Sin[2x+b]^3,x]",
+        "(-3*Cos[b + 2*x])/8 + Cos[3*(b + 2*x)]/24",
+      ),
+      (
+        "Integrate[Sin[2x+1]^3,x]",
+        "(-3*Cos[1 + 2*x])/8 + Cos[3*(1 + 2*x)]/24",
+      ),
+      ("Integrate[Cos[2x+1]^2,x]", "(2 + 4*x + Sin[2 + 4*x])/8"),
+      (
+        "Integrate[Cos[2x+1]^3,x]",
+        "Sin[1 + 2*x]/2 - Sin[1 + 2*x]^3/6",
+      ),
+      (
+        "Integrate[Cosh[2x+1]^4,x]",
+        "(12 + 24*x + 8*Sinh[2 + 4*x] + Sinh[4 + 8*x])/64",
+      ),
+      ("Integrate[Cosh[2x+1]^2,x]", "(2 + 4*x + Sinh[2 + 4*x])/8"),
+      (
+        "Integrate[Sinh[2x+1]^3,x]",
+        "(-3*Cosh[1 + 2*x])/8 + Cosh[3*(1 + 2*x)]/24",
+      ),
+      (
+        "Integrate[Sin[x+1]^3,x]",
+        "(-3*Cos[1 + x])/4 + Cos[3*(1 + x)]/12",
+      ),
+      (
+        "Integrate[Sin[1-x]^3,x]",
+        "(3*Cos[1 - x])/4 - Cos[3*(1 - x)]/12",
+      ),
+      (
+        "Integrate[Cos[a x+b]^5,x]",
+        "Sin[b + a*x]/a - (2*Sin[b + a*x]^3)/(3*a) + Sin[b + a*x]^5/(5*a)",
+      ),
+      (
+        "Integrate[Cos[x+b]^4,x]",
+        "(12*(b + x) + 8*Sin[2*(b + x)] + Sin[4*(b + x)])/32",
+      ),
+      (
+        "Integrate[Cosh[2x+b]^3,x]",
+        "Sinh[b + 2*x]/2 + Sinh[b + 2*x]^3/6",
+      ),
+      (
+        "Integrate[Sinh[x+b]^5,x]",
+        "(5*Cosh[b + x])/8 - (5*Cosh[3*(b + x)])/48 + Cosh[5*(b + x)]/80",
+      ),
+      (
+        "Integrate[Sinh[x+b]^4,x]",
+        "(12*(b + x) - 8*Sinh[2*(b + x)] + Sinh[4*(b + x)])/32",
+      ),
+      (
+        "Integrate[Sinh[a x]^3,x]",
+        "(-3*Cosh[a*x])/(4*a) + Cosh[3*a*x]/(12*a)",
+      ),
+      (
+        "Integrate[Sinh[2x]^4,x]",
+        "(3*x)/8 - Sinh[4*x]/8 + Sinh[8*x]/64",
+      ),
+      (
+        "Integrate[Cosh[x/2]^4,x]",
+        "(3*x)/8 + Sinh[x]/2 + Sinh[2*x]/16",
+      ),
+      (
+        "Integrate[3 Sin[a x+b]^3,x]",
+        "3*((-3*Cos[b + a*x])/(4*a) + Cos[3*(b + a*x)]/(12*a))",
+      ),
+      (
+        "Integrate[c Cos[a x+b]^3,x]",
+        "c*(Sin[b + a*x]/a - Sin[b + a*x]^3/(3*a))",
+      ),
+      (
+        "Integrate[Sin[x+Pi/3]^3,x]",
+        "-Sin[Pi/6 - x] + Sin[Pi/6 - x]^3/3",
+      ),
+      ("ValueQ[Blue]", "True"),
+      ("ValueQ[Thick]", "True"),
+      ("ValueQ[True]", "False"),
+      ("ValueQ[Black]", "True"),
+      ("ValueQ[Dashed]", "True"),
+      ("ValueQ[Large]", "False"),
+      ("BooleanConvert[!b&&!a]", " !b &&  !a"),
+      ("BooleanConvert[d&&!b&&d]", " !b && d"),
+      (r#"BooleanConvert[b&&a,"SOP"]"#, "b && a"),
+      ("BooleanConvert[(b&&a)||(b&&!a)]", "b"),
+      ("BooleanConvert[b||a]", "a || b"),
+      ("BooleanConvert[!(a||b)]", " !a &&  !b"),
+      ("BooleanConvert[f[x]&&a>1]", "f[x] && a > 1"),
+      (
+        "Quantile[NormalDistribution[],-Infinity]",
+        "Quantile[NormalDistribution[0, 1], -Infinity]",
+      ),
+      (
+        "Quantile[PoissonDistribution[2],Infinity]",
+        "Quantile[PoissonDistribution[2], Infinity]",
+      ),
+      (
+        "PDF[PoissonDistribution[2],{1,Infinity}]",
+        "{2/E^2, PDF[PoissonDistribution[2], Infinity]}",
+      ),
+      (
+        "CDF[NormalDistribution[],{1,Infinity}]",
+        "{Erfc[-(1/Sqrt[2])]/2, 1}",
+      ),
+      ("PDF[ExponentialDistribution[1],1+I]", "0"),
+      ("PDF[PoissonDistribution[2],1+I]", "0"),
+      ("PDF[PoissonDistribution[2],I]", "0"),
+      (
+        "CDF[ExponentialDistribution[1],2 I]",
+        "CDF[ExponentialDistribution[1], 2*I]",
+      ),
+      ("PDF[UniformDistribution[],I]", "0"),
+      (
+        "HazardFunction[NormalDistribution[],1+I]",
+        "HazardFunction[NormalDistribution[0, 1], 1 + I]",
+      ),
+      (
+        "Integrate[Sin[2x+b]^2,x]",
+        "(b + 2*x)/4 - Sin[2*(b + 2*x)]/8",
+      ),
+      (
+        "Integrate[Cos[2x+b]^2,x]",
+        "(2*b + 4*x + Sin[2*(b + 2*x)])/8",
+      ),
+      (
+        "Integrate[Cos[a x+b]^2,x]",
+        "(2*(b + a*x) + Sin[2*(b + a*x)])/(4*a)",
+      ),
+      (
+        "Integrate[Cosh[a x+b]^2,x]",
+        "(2*(b + a*x) + Sinh[2*(b + a*x)])/(4*a)",
+      ),
+      (
+        "Integrate[Sinh[a x+b]^2,x]",
+        "(-2*(b + a*x) + Sinh[2*(b + a*x)])/(4*a)",
+      ),
+      ("Integrate[Sinh[2x+1]^2,x]", "(-2 - 4*x + Sinh[2 + 4*x])/8"),
+      ("Integrate[Sin[2x+1]^2,x]", "(2 + 4*x - Sin[2 + 4*x])/8"),
+      (
+        "Integrate[Cos[2x+b]^4,x]",
+        "(12*(b + 2*x) + 8*Sin[2*(b + 2*x)] + Sin[4*(b + 2*x)])/64",
+      ),
+      (
+        "Integrate[Sin[2x+b]^4,x]",
+        "(12*(b + 2*x) - 8*Sin[2*(b + 2*x)] + Sin[4*(b + 2*x)])/64",
+      ),
+      (
+        "Integrate[Cos[a x+1]^4,x]",
+        "(12 + 12*a*x + 8*Sin[2 + 2*a*x] + Sin[4 + 4*a*x])/(32*a)",
+      ),
+      (
+        "Integrate[Cos[a x+1]^2,x]",
+        "(2 + 2*a*x + Sin[2 + 2*a*x])/(4*a)",
+      ),
+      (
+        "Integrate[Sin[x+1]^4,x]",
+        "(12*(1 + x) - 8*Sin[2*(1 + x)] + Sin[4*(1 + x)])/32",
+      ),
+      (
+        "Integrate[Sin[x+b]^8,x]",
+        "(840*b + 840*x - 672*Sin[2*(b + x)] + 168*Sin[4*(b + x)] - 32*Sin[6*(b + x)] + 3*Sin[8*(b + x)])/3072",
+      ),
+      ("Integrate[Cos[b-x]^2,x]", "(-b + x)/2 - Sin[2*(b - x)]/4"),
+      (
+        "Integrate[Sin[b-x]^3,x]",
+        "(3*Cos[b - x])/4 - Cos[3*(b - x)]/12",
+      ),
+      ("Integrate[Cos[b-x]^3,x]", "-Sin[b - x] + Sin[b - x]^3/3"),
+      (
+        "Integrate[Tan[a x+b]^2,x]",
+        "-(ArcTan[Tan[b + a*x]]/a) + Tan[b + a*x]/a",
+      ),
+      (
+        "Integrate[Tan[2x+1]^3,x]",
+        "(2*Log[Cos[1 + 2*x]] + Sec[1 + 2*x]^2)/4",
+      ),
+      (
+        "Integrate[Tan[a x+b]^3,x]",
+        "(2*Log[Cos[b + a*x]] + Sec[b + a*x]^2)/(2*a)",
+      ),
+      ("Integrate[Sec[a x+b]^2,x]", "Tan[b + a*x]/a"),
+      (
+        "Integrate[Sec[2x+1]^3,x]",
+        "ArcTanh[Sin[1 + 2*x]]/4 + (Sec[1 + 2*x]*Tan[1 + 2*x])/4",
+      ),
+      (
+        "Integrate[Sinh[1-x]^3,x]",
+        "(3*Cosh[1 - x])/4 - Cosh[3*(1 - x)]/12",
+      ),
+      (
+        "CDF[LogisticDistribution[],1+I]",
+        "CDF[LogisticDistribution[0, 1], 1 + I]",
+      ),
+      (
+        "CDF[GumbelDistribution[],1+I]",
+        "CDF[GumbelDistribution[0, 1], 1 + I]",
+      ),
+      (
+        "CDF[ExtremeValueDistribution[],1+I]",
+        "CDF[ExtremeValueDistribution[0, 1], 1 + I]",
+      ),
+      (
+        "CDF[CauchyDistribution[],1+I]",
+        "CDF[CauchyDistribution[0, 1], 1 + I]",
+      ),
+      (
+        "CDF[StudentTDistribution[3],1+I]",
+        "CDF[StudentTDistribution[3], 1 + I]",
+      ),
+      (
+        "CDF[LaplaceDistribution[],1+I]",
+        "CDF[LaplaceDistribution[0, 1], 1 + I]",
+      ),
+      (
+        "CDF[GammaDistribution[2,1],1+I]",
+        "CDF[GammaDistribution[2, 1], 1 + I]",
+      ),
+      (
+        "CDF[UniformDistribution[],1+I]",
+        "CDF[UniformDistribution[{0, 1}], 1 + I]",
+      ),
+      (
+        "CDF[PoissonDistribution[2],1+I]",
+        "CDF[PoissonDistribution[2], 1 + I]",
+      ),
+      (
+        "SurvivalFunction[LogisticDistribution[],1+I]",
+        "SurvivalFunction[LogisticDistribution[0, 1], 1 + I]",
+      ),
+      (
+        "SurvivalFunction[ExponentialDistribution[1],1+I]",
+        "SurvivalFunction[ExponentialDistribution[1], 1 + I]",
+      ),
+      ("PDF[LaplaceDistribution[],1+I]", "0"),
+      ("PDF[CauchyDistribution[],I]", "0"),
+      (
+        "InverseCDF[NormalDistribution[],1+I]",
+        "InverseCDF[NormalDistribution[0, 1], 1 + I]",
+      ),
+      (
+        "Quantile[ExponentialDistribution[1],I]",
+        "Quantile[ExponentialDistribution[1], I]",
+      ),
+      (
+        "CDF[NormalDistribution[],{I,1}]",
+        "{Erfc[-I/Sqrt[2]]/2, Erfc[-(1/Sqrt[2])]/2}",
+      ),
+      ("HararyGraph[a,3]", "HararyGraph[a, 3]"),
+      (
+        "Integrate[LogIntegral[x],x]",
+        "-ExpIntegralEi[2*Log[x]] + x*LogIntegral[x]",
+      ),
+      (
+        "Integrate[LogIntegral[2x],x]",
+        "-1/2*ExpIntegralEi[2*Log[2*x]] + x*LogIntegral[2*x]",
+      ),
+      ("BetaRegularized[z,1,b]", "1 - (1 - z)^b"),
+      ("BetaRegularized[z,a,1]", "-0^a + z^a"),
+      ("Beta[z,1,b]", "(1 - (1 - z)^b)/b"),
+      ("NullSpace[a]", "NullSpace[a]"),
+      ("HypergeometricPFQ[{3},{},1]", "ComplexInfinity"),
+      (
+        "HypergeometricPFQ[{a},{},1]",
+        "HypergeometricPFQ[{a}, {}, 1]",
+      ),
+      ("HypergeometricPFQ[{-3},{},1]", "0"),
+      ("Subresultants[x^2,x+1,x]", "{1, 1}"),
+      (
+        "FunctionExpand[ExpIntegralE[1,z]]",
+        "-ExpIntegralEi[-z] + (-Log[-z^(-1)] + Log[-z])/2 - Log[z]",
+      ),
+      (
+        "D[Factor[x^6-1],x]",
+        "(-1 + x)*(1 + x)*(1 + 2*x)*(1 - x + x^2) + (-1 + x)*(1 + x)*(-1 + 2*x)*(1 + x + x^2) + (-1 + x)*(1 - x + x^2)*(1 + x + x^2) + (1 + x)*(1 - x + x^2)*(1 + x + x^2)",
+      ),
+      ("Discriminant[3,x]", "1/9"),
+      ("SymbolQ[a,b]", "SymbolQ[a, b]"),
+      ("HermiteH[n,0]", "(2^n*Sqrt[Pi])/Gamma[(1 - n)/2]"),
+      ("HermiteH[3.,n]", "-12.*n + 8.*n^3"),
+      ("HermiteH[1/2,0]", "Sqrt[2*Pi]/Gamma[1/4]"),
+      ("LegendreP[n,0]", "LegendreP[n, 0]"),
+      ("LegendreP[n,1]", "1"),
+      ("ChebyshevT[n,0]", "Cos[(n*Pi)/2]"),
+      ("ChebyshevU[n,0]", "Cos[(n*Pi)/2]"),
+      ("NumberForm[]", "NumberForm[]"),
+      ("CForm[a,b]", "CForm[a, b]"),
+      ("CForm[]", "CForm[]"),
+      ("TeXForm[a,b]", "TeXForm[a, b]"),
+      ("RomanNumeral[4999]", "MMMMCMXCIX"),
+      ("FourierCoefficient[t^4,t,0]", "Pi^4/5"),
+      ("FourierCoefficient[t^2,t,0]", "Pi^2/3"),
+      ("FourierCoefficient[t,t,0]", "0"),
+      ("FourierCoefficient[Cos[t],t,0]", "0"),
+      (r#"StringCases["a"->"b"]["abc"]"#, "{b}"),
+      ("Integrate[ExpIntegralE[2,x],x]", "-ExpIntegralE[3, x]"),
+      ("Integrate[ExpIntegralE[1,x],x]", "-ExpIntegralE[2, x]"),
+      (
+        "FunctionExpand[FactorialPower[y,n,3]]",
+        "(3^n*Gamma[1 + y/3])/Gamma[1 - n + y/3]",
+      ),
+      (
+        "FunctionExpand[FactorialPower[y,n]]",
+        "Gamma[1 + y]/Gamma[1 - n + y]",
+      ),
+      ("FactorialPower[y,3,2]", "FactorialPower[y, 3, 2]"),
+      ("Integrate[Infinity,{x,0,1}]", "Infinity"),
+      (r#"StringTake["abc",{}]"#, ""),
+      ("D[Indeterminate,x]", "Indeterminate"),
+      ("Dt[Indeterminate,x]", "Indeterminate"),
+      ("Dt[Indeterminate]", "Indeterminate"),
+      ("D[Infinity,x]", "0"),
+      ("D[ComplexInfinity,x]", "0"),
+      ("Dt[Infinity,x]", "0"),
+      ("D[{x,Indeterminate},x]", "{1, Indeterminate}"),
+      ("D[a Indeterminate,x]", "Indeterminate"),
+      (
+        "Integrate[LogIntegral[a x+b],x]",
+        "-((-(b*ExpIntegralEi[Log[b + a*x]]) + ExpIntegralEi[2*Log[b + a*x]])/a) + x*LogIntegral[b + a*x]",
+      ),
+      (
+        "Integrate[LogIntegral[x]^2,x]",
+        "Integrate[LogIntegral[x]^2, x]",
+      ),
+      ("Integrate[ExpIntegralE[n,x],x]", "-ExpIntegralE[1 + n, x]"),
+      (
+        "Integrate[ExpIntegralE[2,3x],x]",
+        "-1/3*ExpIntegralE[3, 3*x]",
+      ),
+      (
+        "Integrate[ExpIntegralE[2,a x+b],x]",
+        "-(ExpIntegralE[3, b + a*x]/a)",
+      ),
+      ("Integrate[ExpIntegralE[0,x],x]", "ExpIntegralEi[-x]"),
+      ("Integrate[ExpIntegralE[1/2,x],x]", "-ExpIntegralE[3/2, x]"),
+      ("Subresultants[x^2,x,Sin[x]]", "{1}"),
+      (
+        "D[(x+1)(x+2)(x+3),x]",
+        "(1 + x)*(2 + x) + (1 + x)*(3 + x) + (2 + x)*(3 + x)",
+      ),
+      (
+        "D[(x+1)(x+2)(x+3)(x+4),x]",
+        "(1 + x)*(2 + x)*(3 + x) + (1 + x)*(2 + x)*(4 + x) + (1 + x)*(3 + x)*(4 + x) + (2 + x)*(3 + x)*(4 + x)",
+      ),
+      (
+        "D[a(x+1)(x+2)(x+3),x]",
+        "a*(1 + x)*(2 + x) + a*(1 + x)*(3 + x) + a*(2 + x)*(3 + x)",
+      ),
+      (
+        "D[x (x+1)(x+2),x]",
+        "x*(1 + x) + x*(2 + x) + (1 + x)*(2 + x)",
+      ),
+      ("D[Sin[x]Cos[x]Tan[x],x]", "2*Cos[x]*Sin[x]"),
+      (
+        "D[x^2 (x+1)^2 (x+2)^2,x]",
+        "2*x^2*(1 + x)^2*(2 + x) + 2*x^2*(1 + x)*(2 + x)^2 + 2*x*(1 + x)^2*(2 + x)^2",
+      ),
+      (
+        "D[f[x]g[x]h[x]k[x],x]",
+        "g[x]*h[x]*k[x]*Derivative[1][f][x] + f[x]*h[x]*k[x]*Derivative[1][g][x] + f[x]*g[x]*k[x]*Derivative[1][h][x] + f[x]*g[x]*h[x]*Derivative[1][k][x]",
+      ),
+      ("SymbolQ[]", "SymbolQ[]"),
+      ("SymbolQ[a,b,c]", "SymbolQ[a, b, c]"),
+      ("HermiteH[n,0.]", "(2^n*Sqrt[Pi])/Gamma[(1 - n)/2]"),
+      ("HermiteH[-1,0]", "Sqrt[Pi]/2"),
+      ("HermiteH[1/3,0]", "(2^(1/3)*Sqrt[Pi])/Gamma[1/3]"),
+      ("HermiteH[2.,n]", "-2. + 4.*n^2"),
+      ("HermiteH[3.,x+1]", "-12.*(1. + x) + 8.*(1. + x)^3"),
+      ("HermiteH[4.,x]", "12. - 48.*x^2 + 16.*x^4"),
+      ("LegendreP[3.,x]", "0.5*(-3.*x + 5.*x^3)"),
+      ("ChebyshevT[3.,x]", "-3.*x + 4.*x^3"),
+      ("LegendreP[n,-1]", "LegendreP[n, -1]"),
+      ("LegendreP[a+b,1]", "1"),
+      ("LegendreP[1/2,1]", "1"),
+      ("LegendreP[n,1.]", "1."),
+      ("ChebyshevT[n,1]", "ChebyshevT[n, 1]"),
+      ("ChebyshevU[n,1]", "1 + n"),
+      ("LaguerreL[n,0]", "LaguerreL[n, 0]"),
+      ("GegenbauerC[n,1,0]", "Cos[(n*Pi)/2]"),
+      ("FourierCoefficient[t^3,t,0]", "0"),
+      ("FourierCoefficient[Exp[t],t,0]", "(-E^(-Pi) + E^Pi)/(2*Pi)"),
+      ("FourierCoefficient[Abs[t],t,0]", "Pi/2"),
+      ("FourierCoefficient[Sin[t]^2,t,0]", "1/2"),
+      ("FourierCosCoefficient[t^2,t,0]", "(2*Pi^2)/3"),
+      ("VectorAngle[a,b]", "VectorAngle[a, b]"),
+      (
+        "FunctionExpand[FactorialPower[y,n,a]]",
+        "(y^n*Gamma[1 + y/a])/((y/a)^n*Gamma[1 - n + y/a])",
+      ),
+      (
+        "FunctionExpand[FactorialPower[y,n,-1]]",
+        "(y^n*Gamma[1 - y])/((-y)^n*Gamma[1 - n - y])",
+      ),
+      ("Expand[x,Modulus->3]", "x"),
+      ("Expand[(a+b)^2,Trig->True]", "a^2 + 2*a*b + b^2"),
+      ("Integrate[Infinity,x]", "x*Infinity"),
+      ("Integrate[-Infinity,{x,0,1}]", "-Infinity"),
+      ("Integrate[ComplexInfinity,{x,0,1}]", "ComplexInfinity"),
+      ("Integrate[Indeterminate,{x,0,1}]", "Indeterminate"),
+      ("ToString[(1+2n)! b]", "b (1 + 2 n)!"),
+      ("BooleanConvert[If[a,b,c]]", "(a && b) || ( !a && c)"),
+      (
+        r#"BooleanConvert[If[a,b,c],"CNF"]"#,
+        "( !a || b) && (a || c)",
+      ),
+      (
+        "BooleanConvert[Xor[a,b]||If[a,c,d]]",
+        "(a &&  !b) || ( !a && b) || (b && c) || ( !b && d)",
+      ),
+      ("BooleanVariables[If[a,b,c]&&d]", "{a, b, c, d}"),
+      ("SatisfiabilityCount[If[a,b,c]]", "4"),
+      ("UnateQ[If[a,b,c]]", "False"),
+      (
+        "BooleanConvert[Xor[Nand[!d,c],!b]]",
+        "(b &&  !c) || (b && d) || ( !b && c &&  !d)",
+      ),
+      (
+        r#"BooleanConvert[Xor[Nand[!d,c],!b],"CNF"]"#,
+        "( !b ||  !c || d) && (b || c) && (b ||  !d)",
+      ),
+      (
+        "BooleanConvert[Xor[b,d,b||!c]]",
+        "(b && d) || ( !b &&  !c &&  !d) || (c && d)",
+      ),
+      (
+        r#"BooleanConvert[Implies[!b,d]&&Nand[!c,!a],"CNF"]"#,
+        "(a || c) && (b || d)",
+      ),
+      (
+        "BooleanConvert[Nand[Xor[d,!a],!d||c||!a]]",
+        "(a &&  !c) || (a &&  !d) || ( !a && d)",
+      ),
+      ("FindIntegerNullVector[{2,4,6}]", "{1, 1, -1}"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+    reports(
+      "ShiftRegisterSequence[2+x,Modulus->2]",
+      "ShiftRegisterSequence[2 + x, Modulus -> 2]",
+      &[
+        "ShiftRegisterSequence::nupi: 2 + x is not a univariate polynomial function with integer coefficients of degree greater than 1.",
+      ],
+    );
+    reports(
+      "Product[r^n,{n,2I,11}]",
+      "Product[r^n, {n, 2*I, 11}]",
+      &[
+        "Product::iterb: Iterator {n, 2 I, 11} does not have appropriate bounds.",
+        "Product::iterb: Iterator {n, 2 I, 11} does not have appropriate bounds.",
+      ],
+    );
+    reports(
+      "Product[n,{n,1,2I}]",
+      "Product[n, {n, 1, 2*I}]",
+      &[
+        "Product::iterb: Iterator {n, 1, 2 I} does not have appropriate bounds.",
+        "Product::iterb: Iterator {n, 1, 2 I} does not have appropriate bounds.",
+      ],
+    );
+    reports(
+      "Sum[n,{n,2I,11}]",
+      "Sum[n, {n, 2*I, 11}]",
+      &[
+        "Sum::iterb: Iterator {n, 2 I, 11} does not have appropriate bounds.",
+        "Sum::iterb: Iterator {n, 2 I, 11} does not have appropriate bounds.",
+      ],
+    );
+    reports(
+      "Sum[n,{n,1,2I}]",
+      "Sum[n, {n, 1, 2*I}]",
+      &[
+        "Sum::iterb: Iterator {n, 1, 2 I} does not have appropriate bounds.",
+        "Sum::iterb: Iterator {n, 1, 2 I} does not have appropriate bounds.",
+      ],
+    );
+    reports(
+      "FindShortestCurve[Circle[],{1,0},{1,0,1}]",
+      "FindShortestCurve[Circle[{0, 0}], {1, 0}, {1, 0, 1}]",
+      &[
+        "FindShortestCurve::realnl: {1, 0, 1} should be a real-valued point or list of points in dimension 2.",
+      ],
+    );
+    reports(
+      "Range[5][[;;2I]]",
+      "{1, 2, 3, 4, 5}[[Span[1, 2*I]]]",
+      &[
+        "Part::span: 1 ;; 2 I is not a valid Span specification. A Span specification should be 1, 2 or 3 machine-sized integers separated by ;;. (Any of the integers can be omitted or replaced with All.)",
+      ],
+    );
+    reports(
+      "Range[5][[1.5;;3]]",
+      "{1, 2, 3, 4, 5}[[Span[1.5, 3]]]",
+      &[
+        "Part::span: 1.5 ;; 3 is not a valid Span specification. A Span specification should be 1, 2 or 3 machine-sized integers separated by ;;. (Any of the integers can be omitted or replaced with All.)",
+      ],
+    );
+    reports(
+      "Range[5][[a;;3]]",
+      "{1, 2, 3, 4, 5}[[Span[a, 3]]]",
+      &[
+        "Part::span: a ;; 3 is not a valid Span specification. A Span specification should be 1, 2 or 3 machine-sized integers separated by ;;. (Any of the integers can be omitted or replaced with All.)",
+      ],
+    );
+    reports(
+      "FindFit[{{t,3}},a x,{a},x]",
+      "FindFit[{{t, 3}}, a*x, {a}, x]",
+      &[
+        "FindFit::fitm: Unable to solve for the fit parameters; the design matrix is nonrectangular, non-numerical or could not be inverted.",
+      ],
+    );
+    reports(
+      "ContinuedFractionK[k,{1,k,5}]",
+      "ContinuedFractionK[k, {1, k, 5}]",
+      &[
+        "ContinuedFractionK::itraw: Raw object 1 cannot be used as an iterator.",
+      ],
+    );
+    reports(
+      "FindFit[{{1,2},{2,5},{3,10}},a x^2+b,{a,-2},x]",
+      "FindFit[{{1, 2}, {2, 5}, {3, 10}}, b + a*x^2, {a, -2}, x]",
+      &["FindFit::ivar: -2 is not a valid variable."],
+    );
+    reports(
+      "Root[Sin[#]-#-1&,2]",
+      "Root[Sin[#1] - #1 - 1 & , 2]",
+      &["Root::npoly: -1 + Sin[#1] - #1 is not a polynomial in #1."],
+    );
+    reports(
+      "Sum[f[n],{n,2I,11}]",
+      "Sum[f[n], {n, 2*I, 11}]",
+      &[
+        "Sum::iterb: Iterator {n, 2 I, 11} does not have appropriate bounds.",
+        "Sum::iterb: Iterator {n, 2 I, 11} does not have appropriate bounds.",
+      ],
+    );
+    reports(
+      "Sum[1,{n,1,2I}]",
+      "Sum[1, {n, 1, 2*I}]",
+      &[
+        "Sum::iterb: Iterator {n, 1, 2 I} does not have appropriate bounds.",
+        "Sum::iterb: Iterator {n, 1, 2 I} does not have appropriate bounds.",
+      ],
+    );
+    reports(
+      "Sum[n,{n,1.5,2I}]",
+      "Sum[n, {n, 1.5, 2*I}]",
+      &[
+        "Sum::iterb: Iterator {n, 1.5, 2 I} does not have appropriate bounds.",
+        "Sum::iterb: Iterator {n, 1.5, 2 I} does not have appropriate bounds.",
+      ],
+    );
+    reports(
+      "Sum[n,{n,1,10,I}]",
+      "Sum[n, {n, 1, 10, I}]",
+      &[
+        "Sum::iterb: Iterator {n, 1, 10, I} does not have appropriate bounds.",
+        "Sum::iterb: Iterator {n, 1, 10, I} does not have appropriate bounds.",
+      ],
+    );
+    reports(
+      "KendallTau[{1,1}]",
+      "Indeterminate",
+      &[
+        "KendallTau::zrvr: The input data has zero variance. The statistic cannot be computed.",
+      ],
+    );
+    reports(
+      "KendallTau[{1}]",
+      "KendallTau[{1}]",
+      &[
+        "KendallTau::rctneqln: The arguments to KendallTau are not a pair of vectors or matrices of equal length.",
+      ],
+    );
+    reports(
+      "KendallTau[{}]",
+      "KendallTau[{}]",
+      &[
+        "KendallTau::rctneqln: The arguments to KendallTau are not a pair of vectors or matrices of equal length.",
+      ],
+    );
+    reports(
+      "KendallTau[{a,b}]",
+      "KendallTau[{a, b}]",
+      &[
+        "KendallTau::rctneqln: The arguments to KendallTau are not a pair of vectors or matrices of equal length.",
+      ],
+    );
+    reports(
+      "GoodmanKruskalGamma[{1,1}]",
+      "Indeterminate",
+      &[
+        "GoodmanKruskalGamma::zrvr: The input data has zero variance. The statistic cannot be computed.",
+      ],
+    );
+    reports(
+      "Root[Sin[#]&,1]",
+      "Root[Sin[#1] & , 1]",
+      &["Root::npoly: Sin[#1] is not a polynomial in #1."],
+    );
+    reports(
+      "Root[Sqrt[#]-2&,1]",
+      "Root[Sqrt[#1] - 2 & , 1]",
+      &["Root::npoly: -2 + Sqrt[#1] is not a polynomial in #1."],
+    );
+    reports(
+      "Root[{Sin[#]-#-1&,-1.9},1]",
+      "Root[{Sin[#1] - #1 - 1 & , -1.9}, 1]",
+      &[
+        "Root::plst: {Sin[#1] - #1 - 1 & , -1.9} is not a pair of nonempty lists of equal length.",
+      ],
+    );
+    reports(
+      "Root[Abs[#]-1&,1]",
+      "Root[Abs[#1] - 1 & , 1]",
+      &["Root::npoly: -1 + Abs[#1] is not a polynomial in #1."],
+    );
+    reports(
+      "FindFit[{{1,2},{2,3}},a x,{a,3},x]",
+      "FindFit[{{1, 2}, {2, 3}}, a*x, {a, 3}, x]",
+      &["FindFit::ivar: 3 is not a valid variable."],
+    );
+    reports(
+      "FindFit[{1,2},a x^2,{a},{x,2}]",
+      "FindFit[{1, 2}, a*x^2, {a}, {x, 2}]",
+      &["General::ivar: 2 is not a valid variable."],
+    );
+    reports(
+      "FindFit[{1,2},a x^2,{a},2]",
+      "FindFit[{1, 2}, a*x^2, {a}, 2]",
+      &["General::ivar: 2 is not a valid variable."],
+    );
+    reports(
+      "LinearModelFit[{{t,3}},x,x]",
+      "LinearModelFit[{{t, 3}}, x, x]",
+      &[
+        "LinearModelFit::desmat: Unable to construct a numeric design matrix. Nominal variables may need to be specified, or non-numeric entries for numeric variables may need to be replaced.",
+      ],
+    );
+    reports(
+      "FindMinimum[x^2,2]",
+      "FindMinimum[x^2, 2]",
+      &[
+        "FindMinimum::fdssnv: Search specification 2 without variables should be a list with 1 to 4 elements.",
+      ],
+    );
+    reports(
+      "FindMinimum[x^2,{x,1},{3,1}]",
+      "FindMinimum[x^2, {x, 1}, {3, 1}]",
+      &["FindMinimum::ivar: 3 is not a valid variable."],
+    );
+    reports(
+      "NMinimize[x^2,2]",
+      "NMinimize[x^2, 2]",
+      &["NMinimize::ivar: 2 is not a valid variable."],
+    );
+    reports(
+      "NMinimize[x^2,{x,2}]",
+      "NMinimize[x^2, {x, 2}]",
+      &["NMinimize::ivar: 2 is not a valid variable."],
+    );
+    reports(
+      "Minimize[x^2,Pi]",
+      "Minimize[x^2, Pi]",
+      &["Minimize::ivar: Pi is not a valid variable."],
+    );
+    reports(
+      "NArgMin[x^2,2]",
+      "NArgMin[x^2, 2]",
+      &["NArgMin::ivar: 2 is not a valid variable."],
+    );
+    reports(
+      "ArgMin[x^2,2]",
+      "ArgMin[x^2, 2]",
+      &["ArgMin::ivar: 2 is not a valid variable."],
+    );
+    reports(
+      "ContinuedFractionK[k,{k,1,5,2}]",
+      "ContinuedFractionK[k, {k, 1, 5, 2}]",
+      &[
+        "ContinuedFractionK::itform: Argument {k, 1, 5, 2} at position 2 does not have the correct form for an iterator.",
+      ],
+    );
+    reports(
+      r#"ContinuedFractionK[k,{"a",1,5}]"#,
+      "ContinuedFractionK[k, {a, 1, 5}]",
+      &[
+        "ContinuedFractionK::itraw: Raw object a cannot be used as an iterator.",
+      ],
+    );
+    reports(
+      "ContinuedFractionK[1,k,{2,1,5}]",
+      "ContinuedFractionK[1, k, {2, 1, 5}]",
+      &[
+        "ContinuedFractionK::itraw: Raw object 2 cannot be used as an iterator.",
+      ],
+    );
+    reports(
+      "ShiftRegisterSequence[x]",
+      "ShiftRegisterSequence[x]",
+      &[
+        "ShiftRegisterSequence::nupi: x is not a univariate polynomial function with integer coefficients of degree greater than 1.",
+      ],
+    );
+    reports(
+      "ShiftRegisterSequence[1]",
+      "ShiftRegisterSequence[1]",
+      &[
+        "ShiftRegisterSequence::rlpec: 1 is expected to be a polynomial; an integer n > 1; a pair {n, taps}; or a triple {n, taps, f}.",
+      ],
+    );
+    reports(
+      "ShiftRegisterSequence[a]",
+      "ShiftRegisterSequence[a]",
+      &[
+        "ShiftRegisterSequence::nupi: a is not a univariate polynomial function with integer coefficients of degree greater than 1.",
+      ],
+    );
+    reports(
+      "ShiftRegisterSequence[Sin[x]]",
+      "ShiftRegisterSequence[Sin[x]]",
+      &[
+        "ShiftRegisterSequence::nupi: Sin[x] is not a univariate polynomial function with integer coefficients of degree greater than 1.",
+      ],
+    );
+    reports(
+      "ShiftRegisterSequence[1+x+x^2,Modulus->4]",
+      "ShiftRegisterSequence[1 + x + x^2, Modulus -> 4]",
+      &[
+        "ShiftRegisterSequence::modfp: The value of the option Modulus -> 4 should be a prime number.",
+      ],
+    );
+    reports(
+      "ShiftRegisterSequence[1+x+x^2,Modulus->1]",
+      "ShiftRegisterSequence[1 + x + x^2, Modulus -> 1]",
+      &[
+        "ShiftRegisterSequence::modfp: The value of the option Modulus -> 1 should be a prime number.",
+      ],
+    );
+    reports(
+      "ShiftRegisterSequence[-3]",
+      "ShiftRegisterSequence[-3]",
+      &[
+        "ShiftRegisterSequence::rlpec: -3 is expected to be a polynomial; an integer n > 1; a pair {n, taps}; or a triple {n, taps, f}.",
+      ],
+    );
+    reports(
+      "ShiftRegisterSequence[0]",
+      "ShiftRegisterSequence[0]",
+      &[
+        "ShiftRegisterSequence::rlpec: 0 is expected to be a polynomial; an integer n > 1; a pair {n, taps}; or a triple {n, taps, f}.",
+      ],
+    );
+    reports(
+      "ShiftRegisterSequence[1.5]",
+      "ShiftRegisterSequence[1.5]",
+      &[
+        "ShiftRegisterSequence::rlpec: 1.5 is expected to be a polynomial; an integer n > 1; a pair {n, taps}; or a triple {n, taps, f}.",
+      ],
+    );
+    reports(
+      "Maximize[{x,y},x]",
+      "Maximize[{x, y}, x]",
+      &[
+        "Maximize::consf: Invalid constraint y encountered. Constraints should be equations, inequalities or variable domain specifications.",
+      ],
+    );
+    reports(
+      "Maximize[{x,x<3,y,z},x]",
+      "Maximize[{x, x < 3, y, z}, x]",
+      &[
+        "Maximize::consf: Invalid constraint x < 3 && y && z encountered. Constraints should be equations, inequalities or variable domain specifications.",
+      ],
+    );
+    reports(
+      "Maximize[{x,x<3&&y},x]",
+      "Maximize[{x, x < 3 && y}, x]",
+      &[
+        "Maximize::consf: Invalid constraint x < 3 && y encountered. Constraints should be equations, inequalities or variable domain specifications.",
+      ],
+    );
+    reports(
+      "NMaximize[{x,x<3,y},x]",
+      "NMaximize[{x, x < 3, y}, x]",
+      &[
+        "NMaximize::bcons: The following constraints are not valid: {y, x < 3}. Constraints should be equalities, inequalities or domain specifications involving the variables.",
+      ],
+    );
+    reports(
+      "Minimize[{x^2,x<3,2},x]",
+      "Minimize[{x^2, x < 3, 2}, x]",
+      &[
+        "Minimize::consf: Invalid constraint x < 3 && 2 encountered. Constraints should be equations, inequalities or variable domain specifications.",
+      ],
+    );
+    reports(
+      "Minimize[{x,x>3,2.5},x]",
+      "Minimize[{x, x > 3, 2.5}, x]",
+      &[
+        "NMinimize::bcons: The following constraints are not valid: {2.5, x > 3}. Constraints should be equalities, inequalities or domain specifications involving the variables.",
+      ],
+    );
+    reports(
+      "Maximize[{x,x>3,2.5},x]",
+      "Maximize[{x, x > 3, 2.5}, x]",
+      &[
+        "NMaximize::bcons: The following constraints are not valid: {2.5, x > 3}. Constraints should be equalities, inequalities or domain specifications involving the variables.",
+      ],
+    );
+    reports(
+      "NArgMax[{x,x<3,y},x]",
+      "NArgMax[{x, x < 3, y}, x]",
+      &[
+        "NArgMax::bcons: The following constraints are not valid: {y, x < 3}. Constraints should be equalities, inequalities or domain specifications involving the variables.",
+      ],
+    );
+    reports(
+      "MaxValue[{x,x<3,y},x]",
+      "MaxValue[{x, x < 3, y}, x]",
+      &[
+        "MaxValue::consf: Invalid constraint x < 3 && y encountered. Constraints should be equations, inequalities or variable domain specifications.",
+      ],
+    );
+    reports(
+      "Quantile[{1,2,3},Infinity]",
+      "Quantile[{1, 2, 3}, Infinity]",
+      &[
+        "Quantile::nquan: The Quantile specification Infinity should be a number or a list of numbers between 0 and 1.",
+      ],
+    );
+    reports(
+      "FlattenAt[{1,{2,3}},a]",
+      "FlattenAt[{1, {2, 3}}, a]",
+      &[
+        "FlattenAt::psl: Position specification a in {1, {2, 3}} is not a machine-sized integer or a list of machine-sized integers.",
+      ],
+    );
+    reports(
+      "FlattenAt[{1,{2,3}},{{1,2,3}}]",
+      "FlattenAt[{1, {2, 3}}, {{1, 2, 3}}]",
+      &["FlattenAt::partw: Part {1, 2, 3} of {1, {2, 3}} does not exist."],
+    );
+    reports(
+      "RootApproximant[a]",
+      "RootApproximant[a]",
+      &[
+        "RootApproximant::blnotn: The value of the argument a in position 1 is not a number.",
+      ],
+    );
+    reports(
+      r#"RootApproximant["a"]"#,
+      "RootApproximant[a]",
+      &[
+        "RootApproximant::blnotn: The value of the argument a in position 1 is not a number.",
+      ],
+    );
+    reports(
+      "HararyGraph[2 I,3]",
+      "HararyGraph[2*I, 3]",
+      &[
+        "HararyGraph::intpm: Positive machine-sized integer expected at position 1 in HararyGraph[2 I, 3].",
+      ],
+    );
+    reports(
+      "Function[EvenQ[x],x][3]",
+      "Function[EvenQ[x], x][3]",
+      &[
+        "Function::flpar: Parameter specification EvenQ[x] in Function[EvenQ[x], x] should be a symbol or a list of symbols.",
+        "Function::flpar: Parameter specification EvenQ[x] in Function[EvenQ[x], x] should be a symbol or a list of symbols.",
+      ],
+    );
+    reports(
+      "AlphabeticOrder[1,2]",
+      "AlphabeticOrder[1, 2]",
+      &["AlphabeticOrder::nstr: The argument 1 is not a string."],
+    );
+    reports(
+      r#"AlphabeticOrder["a",2]"#,
+      "AlphabeticOrder[a, 2]",
+      &["AlphabeticOrder::nstr: The argument 2 is not a string."],
+    );
+    reports(
+      "SatisfiableQ[a,b]",
+      "SatisfiableQ[a, b]",
+      &["SatisfiableQ::boolv: a is not Boolean valued at {True}."],
+    );
+    reports(
+      "SatisfiableQ[a,{b}]",
+      "SatisfiableQ[a, {b}]",
+      &["SatisfiableQ::boolv: a is not Boolean valued at {True}."],
+    );
+    reports(
+      "LexicographicSort[a]",
+      "LexicographicSort[a]",
+      &[
+        "LexicographicSort::normal: Nonatomic expression expected at position 1 in LexicographicSort[a].",
+      ],
+    );
+    reports(
+      "LexicographicSort[3]",
+      "LexicographicSort[3]",
+      &[
+        "LexicographicSort::normal: Nonatomic expression expected at position 1 in LexicographicSort[3].",
+      ],
+    );
+    reports(
+      "NullSpace[{1,2}]",
+      "NullSpace[{1, 2}]",
+      &[
+        "NullSpace::matrix: Argument {1, 2} at position 1 is not a nonempty rectangular matrix.",
+      ],
+    );
+    reports(
+      "Subresultants[x^2,x,2]",
+      "Subresultants[x^2, x, 2]",
+      &["Subresultants::ivar: 2 is not a valid variable."],
+    );
+    reports(
+      "GraphUnion[1,2]",
+      "GraphUnion[1, 2]",
+      &[
+        "GraphUnion::graph: A graph object is expected at position 1 in GraphUnion[1, 2].",
+      ],
+    );
+    reports(
+      "GraphIntersection[a,b]",
+      "GraphIntersection[a, b]",
+      &[
+        "GraphIntersection::graph: A graph object is expected at position 1 in GraphIntersection[a, b].",
+      ],
+    );
+    reports(
+      "Discriminant[x^2+1,x,Modulus->4]",
+      "Discriminant[1 + x^2, x, Modulus -> 4]",
+      &[
+        "Discriminant::modp: The value of the option Modulus -> 4 should be a prime number or zero.",
+      ],
+    );
+    reports(
+      "Exponent[Limit[a,x->0]]",
+      "Exponent[a]",
+      &[
+        "Exponent::argtu: Exponent called with 1 argument; 2 or 3 arguments are expected.",
+      ],
+    );
+    reports(
+      "ChineseRemainder[{1,2},{3}]",
+      "ChineseRemainder[{1, 2}, {3}]",
+      &[
+        "ChineseRemainder::pilist: The arguments to ChineseRemainder must be two lists of integers of identical length, with the second list containing only positive integers.",
+      ],
+    );
+    reports(
+      "ChineseRemainder[{1,2}]",
+      "ChineseRemainder[{1, 2}]",
+      &[
+        "ChineseRemainder::argtu: ChineseRemainder called with 1 argument; 2 or 3 arguments are expected.",
+      ],
+    );
+    reports(
+      "VectorAngle[{1,2},{1,2,3}]",
+      "VectorAngle[{1, 2}, {1, 2, 3}]",
+      &[
+        "VectorAngle::length: The vectors {1, 2} and {1, 2, 3} have different lengths.",
+      ],
+    );
+    reports(
+      "VectorAngle[1,2]",
+      "VectorAngle[1, 2]",
+      &["VectorAngle::vec: Input 1 is not a vector."],
+    );
+    reports(
+      "Integrate[-Infinity,{x,-1,Infinity}]",
+      "Integrate[-Infinity, {x, -1, Infinity}]",
+      &[
+        "Integrate::idiv: Integral of -Infinity does not converge on {-1, Infinity}.",
+      ],
+    );
+    reports(
+      r#"StringDrop["abc",a]"#,
+      "StringDrop[abc, a]",
+      &[
+        "StringDrop::seqs: Sequence specification (+n, -n, {+n}, {-n}, {m, n} or {m, n, s}) expected at position 2 in StringDrop[abc, a].",
+      ],
+    );
+    reports(
+      "Delete[{1,2},a]",
+      "Delete[{1, 2}, a]",
+      &[
+        "Delete::pkspec: The expression a cannot be used as a part specification. Use Key[a] instead.",
+      ],
+    );
+    reports(
+      "Delete[{1,2},{a}]",
+      "Delete[{1, 2}, {a}]",
+      &[
+        "Delete::psl: Position specification a in {1, 2} is not a machine-sized integer or a list of machine-sized integers.",
+      ],
+    );
+    reports(
+      "Function[1,x][3]",
+      "Function[1, x][3]",
+      &[
+        "Function::flpar: Parameter specification 1 in Function[1, x] should be a symbol or a list of symbols.",
+        "Function::flpar: Parameter specification 1 in Function[1, x] should be a symbol or a list of symbols.",
+      ],
+    );
+    reports(
+      "Function[{x,1},x][3]",
+      "Function[{x, 1}, x][3]",
+      &[
+        "Function::flpar: Parameter specification {x, 1} in Function[{x, 1}, x] should be a symbol or a list of symbols.",
+        "Function::flpar: Parameter specification {x, 1} in Function[{x, 1}, x] should be a symbol or a list of symbols.",
+      ],
+    );
+    reports(
+      "Subresultants[x^2,x,a+b]",
+      "Subresultants[x^2, x, a + b]",
+      &["Subresultants::ivar: a + b is not a valid variable."],
+    );
+    reports(
+      "Discriminant[x^2+1,x,Modulus->6]",
+      "Discriminant[1 + x^2, x, Modulus -> 6]",
+      &[
+        "Discriminant::modp: The value of the option Modulus -> 6 should be a prime number or zero.",
+      ],
+    );
+    reports(
+      "Discriminant[Sin[x],x]",
+      "Discriminant[Sin[x], x]",
+      &["Discriminant::poly2: Sin[x] is not a well-formed polynomial in x."],
+    );
+    reports(
+      "Discriminant[x^2+1,x,Modulus->a]",
+      "Discriminant[1 + x^2, x, Modulus -> a]",
+      &["Discriminant::modint: Modulus a must be an integer."],
+    );
+    reports(
+      "Resultant[x^2+1,x+1,x,Modulus->4]",
+      "Resultant[1 + x^2, 1 + x, x, Modulus -> 4]",
+      &[
+        "Resultant::modp: The value of the option Modulus -> 4 should be a prime number or zero.",
+      ],
+    );
+    reports(
+      "StringQ[a,b]",
+      "StringQ[a, b]",
+      &[
+        "StringQ::argx: StringQ called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "VectorAngle[{1,2},1]",
+      "VectorAngle[{1, 2}, 1]",
+      &["VectorAngle::vec: Input 1 is not a vector."],
+    );
+    reports(
+      "VectorAngle[{},{}]",
+      "VectorAngle[{}, {}]",
+      &["VectorAngle::vec: Input {} is not a vector."],
+    );
+    reports(
+      "VectorAngle[{{1}},{1}]",
+      "VectorAngle[{{1}}, {1}]",
+      &["VectorAngle::vec: Input {{1}} is not a vector."],
+    );
+    reports(
+      "VectorAngle[{1,2,3},{1,2}]",
+      "VectorAngle[{1, 2, 3}, {1, 2}]",
+      &[
+        "VectorAngle::length: The vectors {1, 2, 3} and {1, 2} have different lengths.",
+      ],
+    );
+    reports(
+      "Collect[x+x a,x,Foo->1]",
+      "Collect[x + a*x, x, Foo -> 1]",
+      &["Collect::optx: Unknown option Foo in Collect[x + a x, x, Foo -> 1]."],
+    );
+    reports(
+      "Simplify[x,Foo->1]",
+      "Simplify[x, Foo -> 1]",
+      &["Simplify::optx: Unknown option Foo in Simplify[x, Foo -> 1]."],
+    );
+    reports(
+      "TrigExpand[Sin[2x],Foo->1]",
+      "TrigExpand[Sin[2*x], Foo -> 1]",
+      &[
+        "TrigExpand::optx: Unknown option Foo in TrigExpand[Sin[2 x], Foo -> 1].",
+      ],
+    );
+    reports(
+      "Integrate[Infinity,{x,0,Infinity}]",
+      "Integrate[Infinity, {x, 0, Infinity}]",
+      &[
+        "Integrate::idiv: Integral of Infinity does not converge on {0, Infinity}.",
+      ],
+    );
+    reports(
+      "Integrate[Infinity,{x,1,1}]",
+      "Indeterminate",
+      &["Infinity::indet: Indeterminate expression 0 Infinity encountered."],
+    );
+    reports(
+      "Delete[{1,2},{{a}}]",
+      "Delete[{1, 2}, {{a}}]",
+      &[
+        "Delete::psl: Position specification a in {1, 2} is not a machine-sized integer or a list of machine-sized integers.",
+      ],
+    );
+    reports(
+      "Delete[{1,2},{1,a}]",
+      "Delete[{1, 2}, {1, a}]",
+      &[
+        "Delete::psl: Position specification a in {1, 2} is not a machine-sized integer or a list of machine-sized integers.",
+      ],
+    );
+    reports(
+      "Delete[{1,2},{1.}]",
+      "Delete[{1, 2}, {1.}]",
+      &[
+        "Delete::psl: Position specification 1. in {1, 2} is not a machine-sized integer or a list of machine-sized integers.",
+      ],
+    );
+    reports(
+      "Delete[{1,2},{{1},{a}}]",
+      "Delete[{1, 2}, {{1}, {a}}]",
+      &[
+        "Delete::psl: Position specification a in {1, 2} is not a machine-sized integer or a list of machine-sized integers.",
+      ],
+    );
+    reports(
+      "Delete[f[1,2],{a}]",
+      "Delete[f[1, 2], {a}]",
+      &[
+        "Delete::psl: Position specification a in f[1, 2] is not a machine-sized integer or a list of machine-sized integers.",
+      ],
+    );
+    reports(
+      "HararyGraph[(1+2n)!,3]",
+      "HararyGraph[(1 + 2*n)!, 3]",
+      &[
+        "HararyGraph::intpm: Positive machine-sized integer expected at position 1 in HararyGraph[(1 + 2 n)!, 3].",
+      ],
+    );
+  }
 }

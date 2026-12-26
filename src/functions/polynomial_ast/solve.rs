@@ -17149,6 +17149,23 @@ fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let var_name = "\u{2620}root\u{2620}"; // unique internal variable
   let poly = crate::syntax::substitute_slots(body, &[id_expr(var_name)]);
 
+  // A function that is no polynomial (nor the reciprocal of one) has no
+  // numbered roots.
+  let numerator = crate::evaluator::evaluate_expr_to_expr(&call1(
+    "Numerator",
+    call1("Together", poly.clone()),
+  ))?;
+  if !crate::functions::polynomial_ast::is_polynomial(&numerator, var_name) {
+    let shown =
+      crate::evaluator::evaluate_expr_to_expr(body).unwrap_or(*body.clone());
+    crate::emit_message(&crate::syntax::message_with_expr_2d(
+      "Root::npoly: ",
+      &shown,
+      " is not a polynomial in #1.",
+    ));
+    return Ok(unevaluated("Root", args));
+  }
+
   // wolframscript reports an explicit value only when the polynomial factors
   // over the rationals into pieces of degree at most 2, and then in the
   // quadratic-formula form: Root[x^3 - 8, 2] is -1 - I Sqrt[3], while the

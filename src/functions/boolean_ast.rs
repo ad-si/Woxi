@@ -3544,8 +3544,33 @@ pub fn boolean_convert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
-  let dnf = || canonicalize_dnf(&normalize_not(&to_dnf(expr)));
+  // A conjunction of literals is a normal form as it is written.
+  let normalized = normalize_not(expr);
+  let is_literal = |e: &Expr| {
+    let atom = match e {
+      Expr::UnaryOp {
+        op: UnaryOperator::Not,
+        operand,
+      } => operand.as_ref(),
+      other => other,
+    };
+    variables
+      .iter()
+      .any(|v| crate::evaluator::expr_equal(v, atom))
+  };
+  let literals = matches!(&normalized, Expr::FunctionCall { name, args }
+    if name == "And"
+      && args.len() == variables.len()
+      && args.iter().all(is_literal));
+  let dnf = || match &table {
+    _ if literals => normalized.clone(),
+    Some(table) => truth_table_to_expr(table, &variables),
+    None => canonicalize_dnf(&normalize_not(&to_dnf(expr))),
+  };
   let cnf = || -> Result<Expr, InterpreterError> {
+    if let Some(table) = &table {
+      return Ok(truth_table_to_cnf(table, &variables));
+    }
     let cnf =
       sort_boolean_expr(&normalize_not(&reduce_cnf_clauses(&to_cnf(expr))));
     match &table {
@@ -4042,26 +4067,113 @@ pub fn truth_table_to_expr(table: &[bool], vars: &[Expr]) -> Expr {
   if n == 0 {
     return bool_expr(table.first().copied().unwrap_or(false));
   }
-  // `implicants_to_expr` reads variable `i` off bit `1 << i`, while the
-  // table index puts the first variable in the highest bit, so the two bit
-  // orders are mirror images of each other.
-  let minterms: Vec<u64> = (0..(1u64 << n))
-    .filter(|bits| {
-      let index: usize = (0..n)
-        .map(|i| ((bits >> i) as usize & 1) << (n - 1 - i))
-        .sum();
-      table[index]
-    })
+  implicants_to_expr(&irredundant_cover(table, n), vars)
+}
+
+/// The conjunctive counterpart of [`truth_table_to_expr`]: the negated terms
+/// of the negated function.
+pub fn truth_table_to_cnf(table: &[bool], vars: &[Expr]) -> Expr {
+  let negated: Vec<bool> = table.iter().map(|v| !v).collect();
+  if vars.is_empty() {
+    return bool_expr(table.first().copied().unwrap_or(false));
+  }
+  cover_to_expr(&irredundant_cover(&negated, vars.len()), vars, true)
+}
+
+/// An irredundant sum of prime implicants of a truth table (Minato and
+/// Morreale). The last variable is split on first, which is what
+/// wolframscript's choice among such sums agrees with most often.
+fn irredundant_cover(table: &[bool], n: usize) -> Vec<Implicant> {
+  /// Covers `lower` without leaving `upper`; `order` are the variables, the
+  /// first of which the halves of the tables belong to.
+  fn cover(
+    lower: &[bool],
+    upper: &[bool],
+    order: &[usize],
+  ) -> (Vec<Implicant>, Vec<bool>) {
+    if !lower.contains(&true) {
+      return (Vec::new(), vec![false; lower.len()]);
+    }
+    if !upper.contains(&false) {
+      let all = Implicant { mask: 0, value: 0 };
+      return (vec![all], vec![true; lower.len()]);
+    }
+    let combine = |a: &[bool], b: &[bool], f: fn(bool, bool) -> bool| {
+      a.iter()
+        .zip(b)
+        .map(|(a, b)| f(*a, *b))
+        .collect::<Vec<bool>>()
+    };
+    let minus = |a: &[bool], b: &[bool]| combine(a, b, |a, b| a && !b);
+    let or = |a: &[bool], b: &[bool]| combine(a, b, |a, b| a || b);
+    let half = lower.len() / 2;
+    let (low0, low1) = lower.split_at(half);
+    let (up0, up1) = upper.split_at(half);
+    let (without, covered0) = cover(&minus(low0, up1), up0, &order[1..]);
+    let (with, covered1) = cover(&minus(low1, up0), up1, &order[1..]);
+    let (free, covered) = cover(
+      &or(&minus(low0, &covered0), &minus(low1, &covered1)),
+      &combine(up0, up1, |a, b| a && b),
+      &order[1..],
+    );
+    let bit = 1u64 << order[0];
+    let mut terms = free;
+    terms.extend(without.into_iter().map(|t| Implicant {
+      mask: t.mask | bit,
+      value: t.value,
+    }));
+    terms.extend(with.into_iter().map(|t| Implicant {
+      mask: t.mask | bit,
+      value: t.value | bit,
+    }));
+    let mut all = or(&covered0, &covered);
+    all.extend(or(&covered1, &covered));
+    (terms, all)
+  }
+  let order: Vec<usize> = std::iter::once(n - 1).chain(0..n - 1).collect();
+  // The table with the last variable in the highest bit of the index.
+  let rotated: Vec<bool> = (0..table.len())
+    .map(|i| table[(i << 1 | i >> (n - 1)) & (table.len() - 1)])
     .collect();
-  if minterms.is_empty() {
-    return bool_expr(false);
+  cover(&rotated, &rotated, &order).0
+}
+
+/// `If[p, q, r]` among the connectives of a Boolean expression as
+/// `(p && q) || (!p && r)`.
+pub fn expand_conditionals(expr: &Expr) -> Expr {
+  match expr {
+    Expr::FunctionCall { name, args } if name == "If" && args.len() == 3 => {
+      eliminate_connectives(expr)
+    }
+    Expr::FunctionCall { name, .. }
+      if !matches!(
+        name.as_str(),
+        "And"
+          | "Or"
+          | "Not"
+          | "Xor"
+          | "Xnor"
+          | "Nand"
+          | "Nor"
+          | "Implies"
+          | "Equivalent"
+          | "Majority"
+      ) =>
+    {
+      expr.clone()
+    }
+    Expr::FunctionCall { .. }
+    | Expr::List(_)
+    | Expr::UnaryOp {
+      op: UnaryOperator::Not,
+      ..
+    }
+    | Expr::BinaryOp {
+      op: BinaryOperator::And | BinaryOperator::Or,
+      ..
+    } => crate::syntax::map_children(expr, &|c| expand_conditionals(c)),
+    _ => expr.clone(),
   }
-  if minterms.len() == (1usize << n) {
-    return bool_expr(true);
-  }
-  let primes = quine_mccluskey(&minterms, n);
-  let cover = greedy_cover(&primes, &minterms);
-  implicants_to_expr(&cover, vars)
 }
 
 /// Rewrites every `BooleanFunction[bdd][v1, …, vn]` inside an expression to
@@ -4589,8 +4701,23 @@ fn greedy_cover(primes: &[Implicant], minterms: &[u64]) -> Vec<Implicant> {
 /// `BooleanFunction[k, n, vars]` accepts any expression per position (a
 /// Demonstration typically passes styled labels), not just symbols.
 fn implicants_to_expr(implicants: &[Implicant], vars: &[Expr]) -> Expr {
+  cover_to_expr(implicants, vars, false)
+}
+
+/// The sum of the implicants or, when `negated`, the product of clauses its
+/// negation is.
+fn cover_to_expr(
+  implicants: &[Implicant],
+  vars: &[Expr],
+  negated: bool,
+) -> Expr {
+  let (outer, inner) = if negated {
+    ("And", "Or")
+  } else {
+    ("Or", "And")
+  };
   if implicants.is_empty() {
-    return bool_expr(false);
+    return bool_expr(negated);
   }
 
   // wolframscript writes the terms in descending order of their literal
@@ -4621,22 +4748,22 @@ fn implicants_to_expr(implicants: &[Implicant], vars: &[Expr]) -> Expr {
       let bit = 1u64 << i;
       if imp.mask & bit != 0 {
         let var = var.clone();
-        if imp.value & bit != 0 {
-          literals.push(var);
-        } else {
+        if (imp.value & bit != 0) == negated {
           literals.push(Expr::UnaryOp {
             op: UnaryOperator::Not,
             operand: Box::new(var),
           });
+        } else {
+          literals.push(var);
         }
       }
     }
     let term = if literals.is_empty() {
-      bool_expr(true)
+      bool_expr(!negated)
     } else if literals.len() == 1 {
       literals.remove(0)
     } else {
-      call("And", literals)
+      call(inner, literals)
     };
     terms.push(term);
   }
@@ -4644,7 +4771,7 @@ fn implicants_to_expr(implicants: &[Implicant], vars: &[Expr]) -> Expr {
   if terms.len() == 1 {
     terms.remove(0)
   } else {
-    call("Or", terms)
+    call(outer, terms)
   }
 }
 
@@ -5818,36 +5945,40 @@ pub fn boolean_minterms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(bool_expr(true));
   }
 
-  let terms: Vec<Expr> = rows
+  let Some(table) = table_of_rows(&rows, nvars) else {
+    return Ok(cover_to_expr(&implicants_of_rows(&rows, true), vars, false));
+  };
+  Ok(truth_table_to_expr(&table, vars))
+}
+
+/// The truth table that holds for the assignments beginning with one of the
+/// rows, unless there are too many variables to write it out.
+fn table_of_rows(rows: &[Vec<bool>], nvars: usize) -> Option<Vec<bool>> {
+  if nvars > 16 {
+    return None;
+  }
+  let mut table = vec![false; 1 << nvars];
+  for row in rows {
+    let prefix = row.iter().fold(0usize, |k, b| k << 1 | *b as usize);
+    let free = nvars - row.len();
+    table[prefix << free..(prefix + 1) << free].fill(true);
+  }
+  Some(table)
+}
+
+/// The rows as terms, a variable being positive where its cell is `positive`.
+fn implicants_of_rows(rows: &[Vec<bool>], positive: bool) -> Vec<Implicant> {
+  rows
     .iter()
-    .map(|row| {
-      let literals: Vec<Expr> = row
+    .map(|row| Implicant {
+      mask: (1u64 << row.len()) - 1,
+      value: row
         .iter()
         .enumerate()
-        .map(|(i, &b)| {
-          if b {
-            vars[i].clone()
-          } else {
-            Expr::UnaryOp {
-              op: UnaryOperator::Not,
-              operand: Box::new(vars[i].clone()),
-            }
-          }
-        })
-        .collect();
-      if literals.len() == 1 {
-        literals.into_iter().next().unwrap()
-      } else {
-        call("And", literals)
-      }
+        .map(|(i, b)| u64::from(*b == positive) << i)
+        .sum(),
     })
-    .collect();
-  let result = match terms.len() {
-    0 => bool_expr(false),
-    1 => terms.into_iter().next().unwrap(),
-    _ => call("Or", terms),
-  };
-  evaluate_expr_to_expr(&result)
+    .collect()
 }
 
 /// UnateQ[bf] / UnateQ[bf, {vars}] — True when the Boolean function is
@@ -6026,36 +6157,15 @@ pub fn boolean_maxterms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(bool_expr(false));
   }
 
-  let terms: Vec<Expr> = rows
-    .iter()
-    .map(|row| {
-      let literals: Vec<Expr> = row
-        .iter()
-        .enumerate()
-        .map(|(i, &b)| {
-          if b {
-            vars[i].clone()
-          } else {
-            Expr::UnaryOp {
-              op: UnaryOperator::Not,
-              operand: Box::new(vars[i].clone()),
-            }
-          }
-        })
-        .collect();
-      if literals.len() == 1 {
-        literals.into_iter().next().unwrap()
-      } else {
-        call("Or", literals)
-      }
-    })
-    .collect();
-  let result = match terms.len() {
-    0 => bool_expr(true),
-    1 => terms.into_iter().next().unwrap(),
-    _ => call("And", terms),
+  // The clause with the given literals fails where all of them do.
+  let Some(mut table) = table_of_rows(&rows, nvars) else {
+    return Ok(cover_to_expr(&implicants_of_rows(&rows, false), vars, true));
   };
-  evaluate_expr_to_expr(&result)
+  table.reverse();
+  Ok(truth_table_to_cnf(
+    &table.iter().map(|v| !v).collect::<Vec<bool>>(),
+    vars,
+  ))
 }
 
 /// Conjunction[expr, vars] / Disjunction[expr, vars] — And/Or of the

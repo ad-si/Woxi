@@ -1372,13 +1372,30 @@ pub fn fourier_coefficient_ast(
   };
   let n_arg = args[2].clone();
 
-  // Polynomial in t with rational coefficients, degree <= 3
-  let Some(coeffs) = poly_coeffs(&args[0], &t_var) else {
-    return Ok(unevaluated(args));
+  // The mean over a period, whatever the function.
+  let mean = || -> Result<Expr, InterpreterError> {
+    let pi = || const_expr("Pi");
+    let range = Expr::List(vec![args[1].clone(), neg(pi()), pi()].into());
+    let integral = crate::quietly(|| {
+      crate::evaluator::evaluate_expr_to_expr(&call(
+        "Integrate",
+        vec![args[0].clone(), range],
+      ))
+    })?;
+    if crate::functions::dsolve_tools::mentions_head(&integral, "Integrate") {
+      return Ok(unevaluated(args));
+    }
+    crate::evaluator::evaluate_expr_to_expr(&div2(
+      integral,
+      times2(Expr::Integer(2), pi()),
+    ))
   };
-  if coeffs.len() > 4 {
-    return Ok(unevaluated(args));
-  }
+  // Polynomial in t with rational coefficients, degree <= 3
+  let coeffs = match poly_coeffs(&args[0], &t_var) {
+    Some(coeffs) if coeffs.len() <= 4 => coeffs,
+    _ if matches!(n_arg, Expr::Integer(0)) => return mean(),
+    _ => return Ok(unevaluated(args)),
+  };
   let coeff = |k: usize| *coeffs.get(k).unwrap_or(&(0, 1));
   let frac_expr = |f: Frac| -> Expr {
     let f = frac(f.0, f.1);

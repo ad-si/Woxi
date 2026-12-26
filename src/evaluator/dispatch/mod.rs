@@ -24,7 +24,7 @@ pub(crate) mod precedence_table;
 pub mod predicate_functions;
 mod quantity_functions;
 mod string_functions;
-mod structural;
+pub(crate) mod structural;
 mod timeseries_functions;
 mod unknown_options;
 mod wavelet_functions;

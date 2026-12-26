@@ -1231,29 +1231,7 @@ pub fn dispatch_evaluation_control(
       )));
     }
     "ValueQ" if args.len() == 1 => {
-      // ValueQ[head[args...]] is True iff `head` has any OwnValues or
-      // DownValues (matching wolframscript). For a bare symbol the same
-      // rule applies. Note: this does NOT require the specific
-      // call-site to match an existing rule — any definition on the head
-      // is enough.
-      let head_name: Option<&str> = match &args[0] {
-        Expr::Identifier(sym) | Expr::Constant(sym) => Some(sym.as_str()),
-        Expr::FunctionCall { name, .. } => Some(name.as_str()),
-        _ => None,
-      };
-      if let Some(sym) = head_name {
-        if sym == "I" || super::predicate_functions::has_system_own_value(sym) {
-          return Some(Ok(bool_expr(true)));
-        }
-        let has_value = ENV.with(|e| e.borrow().contains_key(sym));
-        let has_func = crate::FUNC_DEFS.with(|m| m.borrow().contains_key(sym));
-        // Memoized literal definitions (e.g. `Foo[5] = "five"`) live in
-        // MEMO_VALUES, not FUNC_DEFS, but still count as a DownValue.
-        let has_memo =
-          crate::MEMO_VALUES.with(|m| m.borrow().contains_key(sym));
-        return Some(Ok(bool_expr(has_value || has_func || has_memo)));
-      }
-      return Some(Ok(bool_expr(false)));
+      return Some(Ok(bool_expr(has_definition(&args[0]))));
     }
     "Piecewise" if !args.is_empty() && args.len() <= 2 => {
       return Some(crate::functions::control_flow_ast::piecewise_ast(args));
@@ -1581,3 +1559,61 @@ pub(crate) const NUMERIC_ARRAY_TYPES: &[&str] = &[
   "ComplexReal64",
   "Real16",
 ];
+
+/// Heads of `System`` that no code of the kernel acts on, options and
+/// typesetting symbols among them.
+static INERT_HEADS: std::sync::LazyLock<
+  std::collections::HashSet<&'static str>,
+> = std::sync::LazyLock::new(|| {
+  include_str!("inert_heads.txt").split_whitespace().collect()
+});
+
+/// What `ValueQ` tells: whether a symbol has a value, or the head of a call
+/// has definitions, whether or not one of them fits the call. A built-in
+/// function counts as having some, an inert head (`List`, `Hold`) does not.
+fn has_definition(expr: &Expr) -> bool {
+  let defined = |sym: &str| {
+    ENV.with(|e| e.borrow().contains_key(sym))
+      || crate::FUNC_DEFS.with(|m| m.borrow().contains_key(sym))
+      // Literal definitions (`Foo[5] = "five"`) are kept apart.
+      || crate::MEMO_VALUES.with(|m| m.borrow().contains_key(sym))
+  };
+  match expr {
+    Expr::Identifier(sym) | Expr::Constant(sym) => {
+      sym == "I"
+        || super::predicate_functions::has_system_own_value(sym)
+        || crate::evaluator::listable::is_system_variable_name(sym)
+        || defined(sym)
+        // `Red`, `Thick`, …
+        || crate::evaluator::functions::is_builtin_symbol(sym)
+          && evaluate_expr_to_expr(expr).is_ok_and(|value| {
+            !crate::evaluator::pattern_matching::expr_equal(expr, &value)
+          })
+    }
+    Expr::CurriedCall { func, .. } => {
+      let mut head = func.as_ref();
+      while let Expr::CurriedCall { func, .. } = head {
+        head = func;
+      }
+      match head {
+        Expr::Identifier(sym) | Expr::FunctionCall { name: sym, .. } => {
+          defined(sym)
+            || crate::evaluator::assignment::SUB_VALUES
+              .with(|m| m.borrow().contains_key(sym))
+        }
+        _ => false,
+      }
+    }
+    _ => {
+      let head = match expr {
+        Expr::FunctionCall { name, .. } => name.clone(),
+        _ => crate::evaluator::pattern_matching::get_expr_head(expr),
+      };
+      defined(&head)
+        || crate::evaluator::assignment::SUB_VALUES
+          .with(|m| m.borrow().contains_key(&head))
+        || crate::evaluator::functions::is_builtin_symbol(&head)
+          && !INERT_HEADS.contains(head.as_str())
+    }
+  }
+}

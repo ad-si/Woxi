@@ -45,11 +45,13 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
     let ok = matches!(a, Expr::Identifier(_))
       || matches!(a, Expr::Integer(n) if i64::try_from(*n).is_ok_and(|n| n >= 1));
     if !ok {
-      return Some(format!(
-        "{name}::intpm: Positive machine-sized integer expected at position \
-         {} in {}.",
-        i + 1,
-        call_str()
+      return Some(crate::syntax::format_message_slots(
+        &format!(
+          "{name}::intpm: Positive machine-sized integer expected at position \
+           {} in {{}}.",
+          i + 1
+        ),
+        &[&unevaluated(name, args)],
       ));
     }
   }

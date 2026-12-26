@@ -8543,10 +8543,9 @@ mod disk_segment {
       interpret("Perimeter[DiskSegment[{0, 0}, 1, {0, 2*Pi}]]").unwrap(),
       "2*Pi"
     );
-    // Elliptical perimeters need elliptic integrals — unevaluated.
     assert_eq!(
       interpret("Perimeter[DiskSegment[{0, 0}, {3, 2}, {0, Pi}]]").unwrap(),
-      "Perimeter[DiskSegment[{0, 0}, {3, 2}, {0, Pi}]]"
+      "6 + 4*EllipticE[-5/4]"
     );
   }
 

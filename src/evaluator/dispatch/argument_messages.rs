@@ -670,6 +670,72 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[&spec[2]],
       ))
     }
+    ("VectorAngle", [u, v]) => {
+      let vector = |e: &Expr| {
+        matches!(e, Expr::List(items) if !items.is_empty()
+          && !items.iter().any(|i| matches!(i, Expr::List(_))))
+      };
+      let constant = |e: &Expr| {
+        matches!(e, Expr::List(_) | Expr::String(_))
+          || crate::functions::predicate_ast::is_numeric_q(e)
+      };
+      match [u, v].into_iter().find(|e| !vector(e) && constant(e)) {
+        Some(bad) => Some(format_message_slots(
+          "VectorAngle::vec: Input {} is not a vector.",
+          &[bad],
+        )),
+        None => match (u, v) {
+          (Expr::List(a), Expr::List(b)) if a.len() != b.len() => {
+            Some(format_message_slots(
+              "VectorAngle::length: The vectors {} and {} have different \
+               lengths.",
+              &[u, v],
+            ))
+          }
+          _ => None,
+        },
+      }
+    }
+    ("Subresultants", [_, _, var, ..])
+      if !matches!(var, Expr::Identifier(_))
+        && crate::functions::calculus_ast::is_invalid_variable(var) =>
+    {
+      Some(format_message_slots(
+        "Subresultants::ivar: {} is not a valid variable.",
+        &[var],
+      ))
+    }
+    ("Discriminant", [poly, Expr::Identifier(var)])
+      if crate::functions::polynomial_ast::contains_var(poly, var)
+        && !crate::functions::polynomial_ast::is_polynomial(poly, var) =>
+    {
+      Some(format_message_slots(
+        "Discriminant::poly2: {} is not a well-formed polynomial in {}.",
+        &[poly, &args[1]],
+      ))
+    }
+    ("Discriminant" | "Resultant", [.., option])
+      if let Some((Expr::Identifier(o), modulus, _)) =
+        crate::functions::expr_form::rule_parts(option)
+        && o == "Modulus"
+        && !matches!(modulus, Expr::Integer(p)
+          if *p == 0 || crate::functions::math_ast::is_prime_i128(*p)) =>
+    {
+      if matches!(modulus, Expr::Integer(_)) {
+        Some(format_message_slots(
+          &format!(
+            "{name}::modp: The value of the option {{}} should be a prime \
+             number or zero."
+          ),
+          &[option],
+        ))
+      } else {
+        Some(format_message_slots(
+          &format!("{name}::modint: Modulus {{}} must be an integer."),
+          &[modulus],
+        ))
+      }
+    }
     ("RealExponent", [_, base])
       if crate::functions::predicate_ast::is_numeric_q(base)
         && !try_eval_to_f64(base).is_some_and(|b| b > 1.0) =>

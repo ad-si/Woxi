@@ -16630,6 +16630,16 @@ mod resultant {
 mod discriminant {
   use super::*;
 
+  #[test]
+  fn zero_modulus_is_none() {
+    for (input, expected) in [
+      ("Discriminant[x^2 + b x + c, x, Modulus -> 0]", "b^2 - 4*c"),
+      ("Resultant[x^2 + 1, x + 1, x, Modulus -> 0]", "2"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
   // The Modulus option reduces the discriminant's coefficients modulo p.
   #[test]
   fn modulus_option() {

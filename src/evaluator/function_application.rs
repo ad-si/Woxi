@@ -4329,6 +4329,16 @@ body,
         let mut new_args = args.to_vec();
         new_args.extend(func_args.iter().cloned());
         evaluate_function_call_ast(name, &new_args)
+      } else if name == "Function"
+        && func_args.len() == 2
+        && crate::evaluator::dispatch::structural::report_invalid_parameters(
+          func_args,
+        )
+      {
+        Ok(Expr::CurriedCall {
+          func: Box::new(func.clone()),
+          args: args.to_vec(),
+        })
       } else if name == "Function" && func_args.len() >= 2 {
         // Function[{params...}, body, attrs?][args...] — substitute params
         // with args in body and evaluate. Hold attributes on the 3rd arg
