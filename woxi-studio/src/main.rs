@@ -712,6 +712,9 @@ impl WoxiStudio {
     // dump and re-instantiates from the input, so the earlier cells must
     // run first for the widget's body to evaluate.
     let mut pending_init: Vec<String> = Vec::new();
+    // Symbols those cells gave a computed own value (`table = f[…]`): a
+    // widget's saved initialization restores the author's result for them.
+    let mut recomputed: Vec<String> = Vec::new();
     let mut state_cleared = false;
 
     for entry in &notebook.cells {
@@ -750,9 +753,9 @@ impl WoxiStudio {
               woxi::clear_state();
               state_cleared = true;
             }
-            evaluate_pending_initialization(&mut pending_init);
+            evaluate_pending_initialization(&mut pending_init, &mut recomputed);
             if let Some(state) =
-              instantiate_manipulate_from_box_dump(&cell.content)
+              instantiate_manipulate_from_box_dump(&cell.content, &recomputed)
             {
               editors.push(widget_dump_editor(cell, state));
               continue;
@@ -841,10 +844,14 @@ impl WoxiStudio {
                 // the widget's body first evaluates; the dump's saved
                 // Initialization (SaveDefinitions -> True) then runs on
                 // top of them inside instantiate_stored_manipulate.
-                evaluate_pending_initialization(&mut pending_init);
-                instantiate_stored_manipulate(
+                evaluate_pending_initialization(
+                  &mut pending_init,
+                  &mut recomputed,
+                );
+                instantiate_stored_manipulate_after(
                   &cell.content,
                   output.as_deref().unwrap_or(""),
+                  &recomputed,
                 )
               } else {
                 pending_init.push(cell.content.clone());
@@ -904,8 +911,11 @@ impl WoxiStudio {
                   woxi::clear_state();
                   state_cleared = true;
                 }
-                evaluate_pending_initialization(&mut pending_init);
-                instantiate_manipulate_from_box_dump(&cell.content)
+                evaluate_pending_initialization(
+                  &mut pending_init,
+                  &mut recomputed,
+                );
+                instantiate_manipulate_from_box_dump(&cell.content, &recomputed)
               }
             {
               editors.push(widget_dump_editor(cell, state));
@@ -7785,10 +7795,19 @@ fn is_dynamic_box_dump(output: &str) -> bool {
 /// initialization cells (e.g. the Wolfram Demonstrations "Initialization
 /// Code" section) are in scope when the widget's body evaluates. Results
 /// and errors are discarded — the cells keep their stored outputs until
-/// the user explicitly evaluates them.
-fn evaluate_pending_initialization(pending: &mut Vec<String>) {
+/// the user explicitly evaluates them. The symbols the cells give a
+/// computed own value are added to `recomputed`.
+fn evaluate_pending_initialization(
+  pending: &mut Vec<String>,
+  recomputed: &mut Vec<String>,
+) {
   let cells: Vec<String> = std::mem::take(pending);
   for code in woxi::notebook::join_continuation_cells(&cells) {
+    for sym in woxi::functions::graphics::computed_own_value_symbols(&code) {
+      if !recomputed.contains(&sym) {
+        recomputed.push(sym);
+      }
+    }
     for stmt in woxi::split_into_statements(&code) {
       manipulate::trace_evaluation(&stmt);
       let _ = woxi::interpret_with_stdout(&stmt);
@@ -7801,9 +7820,21 @@ fn evaluate_pending_initialization(pending: &mut Vec<String>) {
 /// interactive expression (`Manipulate[…]`, `Animate[…]`, …) is
 /// instantiated on load; anything else (definitions, side effects) waits
 /// for an explicit evaluation.
+#[cfg(test)]
 fn instantiate_stored_manipulate(
   code: &str,
   stored_output: &str,
+) -> Option<manipulate::ManipulateState> {
+  instantiate_stored_manipulate_after(code, stored_output, &[])
+}
+
+/// [`instantiate_stored_manipulate`] after the notebook's earlier cells ran,
+/// `recomputed` naming the symbols they gave a computed own value (see
+/// [`woxi::functions::graphics::computed_own_value_symbols`]).
+fn instantiate_stored_manipulate_after(
+  code: &str,
+  stored_output: &str,
+  recomputed: &[String],
 ) -> Option<manipulate::ManipulateState> {
   let code = woxi::notebook::strip_cell_context_prefix(code);
   let statements = woxi::split_into_statements(&code);
@@ -7869,7 +7900,9 @@ fn instantiate_stored_manipulate(
   {
     if !has_own_initialization {
       manipulate::trace_evaluation(&init);
-      woxi::functions::graphics::run_saved_initialization_keeping_session_definitions(&init);
+      woxi::functions::graphics::run_saved_initialization_keeping_session_definitions(
+        &init, recomputed,
+      );
     } else if let Some(parsed) = parsed_source.as_ref()
       && woxi::functions::graphics::manipulate_saves_definitions(parsed)
       && let Ok(stored) = woxi::parse_to_expr(&init)
@@ -7880,8 +7913,9 @@ fn instantiate_stored_manipulate(
         woxi::functions::graphics::saved_definitions_beyond_initialization(
           parsed, &stored,
         );
-      let already =
-        woxi::functions::graphics::saved_definitions_already_made(&saved);
+      let already = woxi::functions::graphics::saved_definitions_already_made(
+        &saved, recomputed,
+      );
       for (_, def) in saved {
         if woxi::functions::graphics::is_among(&def, &already) {
           continue;
@@ -8121,10 +8155,11 @@ fn widget_dump_editor(
 /// instantiates exactly as it would a notebook's own Input-cell source.
 fn instantiate_manipulate_from_box_dump(
   stored_output: &str,
+  recomputed: &[String],
 ) -> Option<manipulate::ManipulateState> {
   let code =
     woxi::notebook::reconstruct_manipulate_from_box_dump(stored_output)?;
-  instantiate_stored_manipulate(&code, stored_output)
+  instantiate_stored_manipulate_after(&code, stored_output, recomputed)
 }
 
 fn evaluate_cell_statements(
@@ -10370,6 +10405,32 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k$$ = 1}, \"…\"]"], "Output"]
       .expect("the stored Manipulate must instantiate on load");
     assert!(widget.error.is_none(), "{:?}", widget.error);
     assert!(widget.graphics_handle.is_some(), "the solid must render");
+  }
+  /// A `SaveDefinitions -> True` widget's saved initialization restores the
+  /// own value an initialization cell *computes* (`table = Table[…]`): the
+  /// saved copy holds the author's result, which a newer version can
+  /// compute differently (a quartic's `Solve` roots, once radicals, are now
+  /// `Root` objects). A value the cell writes out (`scale = 3`) still wins.
+  #[test]
+  fn saved_initialization_restores_computed_own_values() {
+    let nb_src = r#"Notebook[{
+Cell[BoxData["table = Table[i -> i, {i, 2}]; scale = 3;"], "Input", InitializationCell->True],
+Cell[CellGroupData[{
+Cell[BoxData["Manipulate[{n, table, scale}, {n, 1, 2, 1}, SaveDefinitions -> True]"], "Input"],
+Cell[BoxData["DynamicModuleBox[{$CellContext`n$$ = 1}, "…", Initialization:>({$CellContext`table = {1 -> 10, 2 -> 20}, $CellContext`scale = 9})]"], "Output"]
+}, Open]]
+}]"#;
+    let nb = woxi::notebook::parse_notebook(nb_src).unwrap();
+    let editors = WoxiStudio::editors_from_notebook(&nb);
+    let widget = editors
+      .into_iter()
+      .find_map(|e| e.manipulate_state)
+      .expect("the stored Manipulate must instantiate on load");
+    assert!(widget.error.is_none(), "{:?}", widget.error);
+    assert_eq!(
+      widget.text_output.as_deref(),
+      Some("{1, {1 -> 10, 2 -> 20}, 3}")
+    );
   }
   /// A solid picker over `Join` of the Platonic and Archimedean classes lists
   /// the choices in Wolfram's order: the Platonic block by face count
@@ -16192,7 +16253,7 @@ Manipulate[
       .expect("reconstructed source");
     assert!(code.contains("FrameLabel -> Column"), "{code}");
     assert!(!code.contains("ImageSize"), "{code}");
-    let state = instantiate_manipulate_from_box_dump(dump)
+    let state = instantiate_manipulate_from_box_dump(dump, &[])
       .expect("the dump must rebuild a live widget");
     assert!(state.error.is_none(), "{:?}", state.error);
     assert_eq!(state.controls.len(), 1);
@@ -16215,7 +16276,7 @@ Manipulate[
       \"Options\" :> {FrameLabel -> {{None, None}, {None, Grid[{{Dynamic[\
       Style[\"size is \" <> ToString[$CellContext`k$$], 12]]}}]}}}],\n\
       DynamicModuleValues:>{}]]";
-    let state = instantiate_manipulate_from_box_dump(dump)
+    let state = instantiate_manipulate_from_box_dump(dump, &[])
       .expect("the dump must rebuild a live widget");
     assert!(state.error.is_none(), "{:?}", state.error);
     assert_eq!(state.displays.len(), 1, "{:?}", state.displays);
@@ -32928,7 +32989,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`nmax$$ = 10}, DynamicBox[\[Ellipsis
         {{$CellContext`m$$, 1, \"mode\"}, {1 -> \" one \", 2 -> \" two \"}}}, \n\
       \"Options\" :> {}],\n\
       DynamicModuleValues:>{}]]";
-    let state = instantiate_manipulate_from_box_dump(dump)
+    let state = instantiate_manipulate_from_box_dump(dump, &[])
       .expect("the reconstructed Manipulate must build a widget");
     match &state.controls[0] {
       manipulate::ControlState::Continuous { current, .. } => {
@@ -32956,7 +33017,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`nmax$$ = 10}, DynamicBox[\[Ellipsis
       \"Specifications\" :> {{{$CellContext`c$$, -2, \"c\"}, -2, 2}}, \n\
       \"Options\" :> {}],\n\
       DynamicModuleValues:>{}]]";
-    let state = instantiate_manipulate_from_box_dump(dump)
+    let state = instantiate_manipulate_from_box_dump(dump, &[])
       .expect("the reconstructed Manipulate must build a widget");
     match &state.controls[0] {
       manipulate::ControlState::Continuous {
@@ -32997,7 +33058,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`nmax$$ = 10}, DynamicBox[\[Ellipsis
         {{$CellContext`n$$, 3}, 1, 10}}, \n\
       \"Options\" :> {}],\n\
       DynamicModuleValues:>{}]]";
-    let state = instantiate_manipulate_from_box_dump(dump)
+    let state = instantiate_manipulate_from_box_dump(dump, &[])
       .expect("the reconstructed Manipulate must build a widget");
     assert!(
       state.error.is_none(),
@@ -33048,7 +33109,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`nmax$$ = 10}, DynamicBox[\[Ellipsis
            Dynamic[$CellContext`step$$ > 1]]}]}, \n\
       \"Options\" :> {}],\n\
       DynamicModuleValues:>{}]]";
-    let mut state = instantiate_manipulate_from_box_dump(dump)
+    let mut state = instantiate_manipulate_from_box_dump(dump, &[])
       .expect("the reconstructed Manipulate must build a widget");
     assert!(state.error.is_none(), "unexpected error: {:?}", state.error);
     assert_eq!(
@@ -40686,7 +40747,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`rate$$ = 4}, DynamicBox[\[Ellipsis]
         -5, 5, Rational[1, 6]}}, \n\
       \"Options\" :> {}],\n\
       DynamicModuleValues:>{}]]";
-    let state = instantiate_manipulate_from_box_dump(dump)
+    let state = instantiate_manipulate_from_box_dump(dump, &[])
       .expect("the reconstructed Manipulate must build a widget");
     assert!(state.error.is_none(), "unexpected error: {:?}", state.error);
     assert_eq!(state.text_output.as_deref(), Some("{Rational, 11/6}"));

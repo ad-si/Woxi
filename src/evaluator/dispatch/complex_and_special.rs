@@ -648,6 +648,23 @@ pub fn dispatch_complex_and_special(
       );
       return Some(Ok(id_expr("$Failed")));
     }
+    // `MouseAnnotation[]` / `MouseAnnotation[default]` is the annotation of
+    // the `Annotation[…, data, "Mouse"]` under the pointer, `Null` (or
+    // `default`) when there is none — as in a rendered widget, which has no
+    // pointer over it.
+    "MouseAnnotation" if args.len() <= 1 => {
+      if crate::is_visual_mode() {
+        return Some(match args.first() {
+          Some(default) => crate::evaluator::evaluate_expr_to_expr(default),
+          None => Ok(id_expr("Null")),
+        });
+      }
+      crate::emit_message(
+        "FrontEndObject::notavail: A front end is not available; certain \
+         operations require a front end.",
+      );
+      return Some(Ok(id_expr("$Failed")));
+    }
     // TimeConstrained[body, t] / TimeConstrained[body, t, fallback]
     // evaluates `body`, aborting it once `t` seconds have passed; the
     // result is then $Aborted, or the evaluated fallback. Only `body` and
@@ -5352,6 +5369,39 @@ fn tooltip_box(content: Expr, label: &Expr) -> Expr {
   call("TagBox", vec![tooltip, annotation])
 }
 
+/// The `ButtonBox` that `Button[label, action, opts…]` boxes as.
+fn button_box(label: Expr, action: &Expr, opts: &[Expr]) -> Expr {
+  let option_name = |o: &Expr| match o {
+    Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+      match pattern.as_ref() {
+        Expr::Identifier(n) | Expr::String(n) => n.clone(),
+        _ => String::new(),
+      }
+    }
+    _ => String::new(),
+  };
+  let mut options: Vec<Expr> = opts.to_vec();
+  let defaults = [
+    rule_expr(id_expr("Appearance"), id_expr("Automatic")),
+    Expr::RuleDelayed {
+      pattern: Box::new(id_expr("ButtonFunction")),
+      replacement: Box::new(action.clone()),
+    },
+    rule_expr(id_expr("Evaluator"), id_expr("Automatic")),
+    rule_expr(id_expr("Method"), str_expr("Preemptive")),
+  ];
+  for default in defaults {
+    let key = option_name(&default);
+    if !options.iter().any(|o| option_name(o) == key) {
+      options.push(default);
+    }
+  }
+  options.sort_by_key(|o| option_name(o));
+  let mut box_args = vec![label];
+  box_args.extend(options);
+  call("ButtonBox", box_args)
+}
+
 /// The StandardForm boxes of `expr` itself without a user's definitions.
 fn default_box_form(expr: &Expr) -> Expr {
   // A number format around a `Style` typesets as the style around the
@@ -6321,6 +6371,59 @@ fn default_box_form(expr: &Expr) -> Expr {
       if name == "Tooltip" && args.len() == 2 =>
     {
       tooltip_box(expr_to_box_form(&args[0]), &args[1])
+    }
+    // `Annotation[expr, data]` / `Annotation[expr, data, type]` draws only
+    // `expr`, tagged with the annotation: `TagBox["x", Annotation[#1, data,
+    // "Mouse"] & ]`.
+    Expr::FunctionCall { name, args }
+      if name == "Annotation" && (args.len() == 2 || args.len() == 3) =>
+    {
+      let mut annotation = vec![Expr::Slot(1)];
+      annotation.extend(args[1..].iter().cloned());
+      call(
+        "TagBox",
+        vec![
+          expr_to_box_form(&args[0]),
+          Expr::Function {
+            body: Box::new(call("Annotation", annotation)),
+          },
+        ],
+      )
+    }
+    // `Mouseover[expr, over]` shows `expr`, and `over` while the pointer is
+    // over it: a `PaneSelectorBox` keyed by the front end's mouse-over state.
+    Expr::FunctionCall { name, args }
+      if name == "Mouseover" && args.len() == 2 =>
+    {
+      call(
+        "PaneSelectorBox",
+        vec![
+          Expr::List(
+            vec![
+              rule_expr(id_expr("False"), expr_to_box_form(&args[0])),
+              rule_expr(id_expr("True"), expr_to_box_form(&args[1])),
+            ]
+            .into(),
+          ),
+          call(
+            "Dynamic",
+            vec![call("CurrentValue", vec![str_expr("MouseOver")])],
+          ),
+          rule_expr(id_expr("ImageSize"), id_expr("All")),
+        ],
+      )
+    }
+    // `Button[label, action, opts…]` → `ButtonBox[label-box, opts…]`, the
+    // action held in `ButtonFunction :> action`, with the options sorted
+    // by name as wolframscript writes them: `ToBoxes[Button[x, r = 1]]` is
+    // `ButtonBox["x", Appearance -> Automatic, ButtonFunction :> (r = 1),
+    // Evaluator -> Automatic, Method -> "Preemptive"]`.
+    Expr::FunctionCall { name, args }
+      if name == "Button"
+        && args.len() >= 2
+        && args[2..].iter().all(crate::syntax::is_rule_expr) =>
+    {
+      button_box(expr_to_box_form(&args[0]), &args[1], &args[2..])
     }
     // `Invisible[expr]` keeps the room `expr` takes but draws nothing: its
     // box is the content's, with `ShowContents -> False`.

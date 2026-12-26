@@ -104250,6 +104250,64 @@ fn graphics_text_row_spaces_operator_separators() {
   assert!(svg.contains(">ab|1<"), "{svg}");
 }
 
+mod interactive_wrapper_boxes {
+  use super::*;
+
+  #[test]
+  fn annotation_boxes_as_a_tagged_content() {
+    assert_eq!(
+      interpret("ToBoxes[Annotation[x, 4, \"Mouse\"] + 1]").unwrap(),
+      "RowBox[{1, +, TagBox[x, Annotation[#1, 4, Mouse] & ]}]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[Annotation[x, y]]").unwrap(),
+      "TagBox[x, Annotation[#1, y] & ]"
+    );
+  }
+
+  #[test]
+  fn button_boxes_with_its_action_held() {
+    assert_eq!(
+      interpret("ToBoxes[Button[x, r = 1]]").unwrap(),
+      "ButtonBox[x, Appearance -> Automatic, ButtonFunction :> (r = 1), \
+       Evaluator -> Automatic, Method -> Preemptive]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[Button[x, f[1], ImageSize -> Medium]]").unwrap(),
+      "ButtonBox[x, Appearance -> Automatic, ButtonFunction :> f[1], \
+       Evaluator -> Automatic, ImageSize -> Medium, Method -> Preemptive]"
+    );
+  }
+
+  #[test]
+  fn mouseover_boxes_as_a_pane_selector() {
+    assert_eq!(
+      interpret("ToBoxes[Mouseover[x, y]]").unwrap(),
+      "PaneSelectorBox[{False -> x, True -> y}, \
+       Dynamic[CurrentValue[MouseOver]], ImageSize -> All]"
+    );
+  }
+
+  /// Inside typeset math, an `Annotation` and a `Mouseover` draw only their
+  /// content, and a `Button` draws as a pressable plate around its label.
+  #[test]
+  fn draw_inside_typeset_math() {
+    let svg = export_svg("Annotation[q, 4, \"Mouse\"] + Mouseover[w, 5] + 1");
+    assert!(!svg.contains(">Annotation<"), "{svg}");
+    assert!(!svg.contains(">Mouseover<"), "{svg}");
+    assert!(!svg.contains(">5<"), "{svg}");
+    assert!(svg.contains(">q<") && svg.contains(">w<"), "{svg}");
+    let svg = export_svg("Sqrt[Button[c, r = 1] + 2]");
+    assert!(!svg.contains(">Button<"), "{svg}");
+    assert!(svg.contains(">c<"), "{svg}");
+    assert!(svg.contains("stroke=\"#BFBFBF\""), "{svg}");
+    assert!(
+      svg.contains(woxi::functions::graphics::BUTTON_HIT_ID_PREFIX),
+      "the plate must be pressable: {svg}"
+    );
+  }
+}
+
 mod saved_initialization_session_definitions {
   use super::*;
 
@@ -104266,6 +104324,7 @@ mod saved_initialization_session_definitions {
       "{faceList[Pattern[s, Blank[]], Pattern[o, Blank[]]] := \
         {Opacity[o], faceList[s]}, faceList[Pattern[s, Blank[]]] := \
         \"stale\", offset = 3}",
+      &[],
     );
     assert_eq!(
       interpret("{faceList[{a}], faceList[{a}, 0.5], offset}").unwrap(),
@@ -104280,8 +104339,44 @@ mod saved_initialization_session_definitions {
     interpret("scale = 2").unwrap();
     woxi::functions::graphics::run_saved_initialization_keeping_session_definitions(
       "{scale = 5, shift = 1}",
+      &[],
     );
     assert_eq!(interpret("{scale, shift}").unwrap(), "{2, 1}");
+  }
+
+  /// An own value a notebook cell computed by a call gives way to the saved
+  /// one: the saved copy holds the result the author's Wolfram session got,
+  /// which a later version can compute differently. A literal the cell
+  /// writes out still wins.
+  #[test]
+  fn restores_saved_computed_own_values() {
+    clear_state();
+    let cells = "rules = Table[i -> i^2, {i, 2}]; scale = 2; \
+                 width = -3/2; f[x_] := x + 1;";
+    interpret(cells).unwrap();
+    let recomputed =
+      woxi::functions::graphics::computed_own_value_symbols(cells);
+    assert_eq!(recomputed, vec!["rules".to_string()]);
+    woxi::functions::graphics::run_saved_initialization_keeping_session_definitions(
+      "{rules = {1 -> 1, 2 -> 8}, scale = 5, width = 7, f[x_] := x + 2}",
+      &recomputed,
+    );
+    assert_eq!(
+      interpret("{rules, scale, width, f[1]}").unwrap(),
+      "{{1 -> 1, 2 -> 8}, 2, -3/2, 2}"
+    );
+  }
+
+  /// Only immediate assignments of a bare symbol whose right-hand side is
+  /// computed count; values written out as numbers, strings, symbols,
+  /// lists, rules or arithmetic of those do not.
+  #[test]
+  fn computed_own_value_symbols_skip_literals() {
+    let syms = woxi::functions::graphics::computed_own_value_symbols(
+      "a = {1, \"x\", b -> 2.5}; c = Red; d := Now; e = f @@ {1}; \
+       g[1] = Sin[2]; h = 2^(1/3) + I; k = Range[3]",
+    );
+    assert_eq!(syms, vec!["e".to_string(), "k".to_string()]);
   }
 }
 

@@ -7575,6 +7575,24 @@ mod boolean_table_of_a_boolean_function {
   }
 }
 
+mod mouse_annotation {
+  use super::*;
+
+  #[test]
+  fn without_a_front_end() {
+    assert_eq!(interpret("MouseAnnotation[]").unwrap(), "$Failed");
+  }
+
+  /// A rendered widget has no pointer over any `Annotation`.
+  #[test]
+  fn in_a_notebook_the_pointer_is_over_nothing() {
+    let r = interpret_with_stdout("MouseAnnotation[] === Null").unwrap();
+    assert_eq!(r.result, "True");
+    let r = interpret_with_stdout("MouseAnnotation[1 + 2]").unwrap();
+    assert_eq!(r.result, "3");
+  }
+}
+
 mod mouse_position {
   use super::*;
 

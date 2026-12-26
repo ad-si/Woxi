@@ -27556,6 +27556,88 @@ fn auto_multiplication_symbol(font_size: f64) -> BoxLayout {
   layout_box(&symbol, font_size)
 }
 
+/// The pane a `PaneSelectorBox[{v1 -> box1, …}, selector, …]` shows: the
+/// one keyed by the selector's value. A `Dynamic[CurrentValue[…]]` of the
+/// pointer's state (`"MouseOver"`, `"MouseButtonTest"`) is `False` in a
+/// rendering, which has no pointer over it; `None` when no pane matches.
+fn pane_selector_choice(args: &[Expr]) -> Option<&Expr> {
+  let Expr::List(panes) = &args[0] else {
+    return None;
+  };
+  let selector = match &args[1] {
+    Expr::FunctionCall { name, args: d }
+      if name == "Dynamic" && !d.is_empty() =>
+    {
+      &d[0]
+    }
+    other => other,
+  };
+  let value = match selector {
+    Expr::FunctionCall { name, args: c }
+      if name == "CurrentValue"
+        && c.len() == 1
+        && matches!(&c[0], Expr::String(s)
+          if s == "MouseOver" || s == "MouseButtonTest") =>
+    {
+      Expr::Identifier("False".to_string())
+    }
+    other => evaluate_expr_to_expr(other).ok()?,
+  };
+  let shown = crate::syntax::expr_to_input_form(&value);
+  panes.iter().find_map(|p| match p {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if crate::syntax::expr_to_input_form(pattern) == shown => {
+      Some(replacement.as_ref())
+    }
+    _ => None,
+  })
+}
+
+/// A `ButtonBox[label, opts…]` laid out as its label on a button plate
+/// (the plate `Button` cells draw: light fill, gray rounded border), with
+/// the invisible hit rectangle that lets a live widget press it when it has
+/// a `ButtonFunction`.
+fn button_box_layout(args: &[Expr], font_size: f64) -> BoxLayout {
+  let content = layout_box(&args[0], font_size);
+  let pad_y = ((26.0 - content.height) / 2.0).max(4.0);
+  let w = (content.width + 2.0 * BUTTON_PLATE_PAD_X).max(28.0);
+  let h = content.height + 2.0 * pad_y;
+  let action = args[1..].iter().find_map(|o| match o {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ButtonFunction") => {
+      Some(crate::syntax::expr_to_input_form(replacement))
+    }
+    _ => None,
+  });
+  let mut elements = format!(
+    "<rect x=\"0.5\" y=\"0.5\" width=\"{:.1}\" height=\"{:.1}\" rx=\"4\" ry=\"4\" fill=\"#FDFDFD\" stroke=\"#BFBFBF\" stroke-width=\"1\"/>{}",
+    w - 1.0,
+    h - 1.0,
+    content.translate((w - content.width) / 2.0, pad_y),
+  );
+  if let Some(action) = action {
+    elements.push_str(&button_hit_rect(&action, 0.0, 0.0, w, h));
+  }
+  BoxLayout {
+    width: w,
+    height: h,
+    baseline: pad_y + content.baseline,
+    elements,
+  }
+}
+
 pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
   if let Some(plain_box) = script_template_box(expr) {
     return layout_box(&plain_box, font_size);
@@ -28420,6 +28502,19 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
           height: h,
           baseline: content.baseline,
           elements: content.elements,
+        }
+      }
+
+      // ButtonBox[label, ButtonFunction :> action, …] — the label on a
+      // button plate, which a live widget can press (its hit rectangle
+      // carries the action, see `button_hit_rect`).
+      "ButtonBox" if !args.is_empty() => button_box_layout(args, font_size),
+      // PaneSelectorBox[{v1 -> box1, …}, selector, …] — the pane the
+      // selector picks.
+      "PaneSelectorBox" if args.len() >= 2 => {
+        match pane_selector_choice(args) {
+          Some(pane) => layout_box(pane, font_size),
+          None => BoxLayout::text("", font_size),
         }
       }
 
@@ -33214,6 +33309,10 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
 
       // TagBox[boxes, tag, opts...] → render boxes, ignore tag and options
       "TagBox" if args.len() >= 2 => boxes_to_svg(&args[0]),
+      "ButtonBox" if !args.is_empty() => boxes_to_svg(&args[0]),
+      "PaneSelectorBox" if args.len() >= 2 => {
+        pane_selector_choice(args).map_or_else(String::new, boxes_to_svg)
+      }
 
       // TooltipBox[boxes, label, opts...] → render boxes; the label is only
       // shown on hover
@@ -37206,6 +37305,12 @@ pub fn estimate_box_display_width(expr: &Expr) -> f64 {
         estimate_box_display_width(&args[0]) + 2.0
       }
       "TagBox" if args.len() >= 2 => estimate_box_display_width(&args[0]),
+      "ButtonBox" if !args.is_empty() => {
+        estimate_box_display_width(&args[0]) + 3.0
+      }
+      "PaneSelectorBox" if args.len() >= 2 => {
+        pane_selector_choice(args).map_or(0.0, estimate_box_display_width)
+      }
       "TooltipBox" if !args.is_empty() => estimate_box_display_width(&args[0]),
       "FormBox" if !args.is_empty() => estimate_box_display_width(&args[0]),
       "PaneBox" if !args.is_empty() => estimate_box_display_width(&args[0]),
@@ -65296,6 +65401,83 @@ fn definitions_in(code: &Expr, out: &mut Vec<(String, Expr)>) {
   }
 }
 
+/// Whether `def` is an immediate assignment (`Set`) of a bare symbol.
+fn is_own_value_set(def: &Expr) -> bool {
+  matches!(def, Expr::FunctionCall { name, args }
+    if name == "Set" && args.len() == 2
+      && matches!(args[0], Expr::Identifier(_)))
+}
+
+/// Whether `expr` is written out as a value (numbers, strings, symbols and
+/// lists, rules, associations or arithmetic of those) rather than computed
+/// by a call.
+fn is_literal_value(expr: &Expr) -> bool {
+  match expr {
+    Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_)
+    | Expr::BigFloat(..)
+    | Expr::String(_)
+    | Expr::Identifier(_)
+    | Expr::Constant(_) => true,
+    Expr::List(items) => items.iter().all(is_literal_value),
+    Expr::Association(pairs) => pairs
+      .iter()
+      .all(|(k, v)| is_literal_value(k) && is_literal_value(v)),
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => is_literal_value(pattern) && is_literal_value(replacement),
+    Expr::BinaryOp { op, left, right } => {
+      use crate::syntax::BinaryOperator as B;
+      matches!(op, B::Plus | B::Minus | B::Times | B::Divide | B::Power)
+        && is_literal_value(left)
+        && is_literal_value(right)
+    }
+    Expr::UnaryOp {
+      op: crate::syntax::UnaryOperator::Minus,
+      operand,
+    } => is_literal_value(operand),
+    Expr::FunctionCall { name, args } => {
+      matches!(
+        name.as_str(),
+        "Rational" | "Complex" | "Plus" | "Times" | "Power" | "List"
+      ) && args.iter().all(is_literal_value)
+    }
+    _ => false,
+  }
+}
+
+/// The symbols that `code` (notebook cell source) gives an own value
+/// computed by a call (`table = f[…]`), as opposed to one written out as a
+/// literal (`scale = 2`). A widget's saved initialization restores the
+/// result the author's session computed for such a symbol; a literal the
+/// cell writes out is the newer source, edited after the copy was saved.
+pub fn computed_own_value_symbols(code: &str) -> Vec<String> {
+  let mut out = Vec::new();
+  for stmt in crate::split_into_statements(code) {
+    let Ok(parsed) = crate::parse_to_expr(&stmt) else {
+      continue;
+    };
+    let mut defs = Vec::new();
+    definitions_in(&parsed, &mut defs);
+    for (sym, def) in defs {
+      if is_own_value_set(&def)
+        && let Expr::FunctionCall { args, .. } = &def
+        && !is_literal_value(&args[1])
+        && !out.contains(&sym)
+      {
+        out.push(sym);
+      }
+    }
+  }
+  out
+}
+
 /// Whether the session already holds definitions (own, down, sub or up
 /// values) for `sym`.
 pub fn symbol_has_definitions(sym: &str) -> bool {
@@ -65344,8 +65526,14 @@ fn session_has_down_value_for(sym: &str, lhs: &Expr) -> bool {
 /// session had beside the ones the notebook's cells define, and those
 /// would otherwise be missing. Any other definition (an own value, an
 /// up value, options, …) counts as made once the symbol has definitions.
+///
+/// An own value of a symbol in `recomputed` never counts as made: the
+/// notebook's cell computed it afresh (`table = f[…]`), and the saved copy
+/// holds the result the author's Wolfram session got, which is what the
+/// widget showed (see [`computed_own_value_symbols`]).
 pub fn saved_definitions_already_made(
   definitions: &[(String, Expr)],
+  recomputed: &[String],
 ) -> Vec<Expr> {
   let mut defined: Vec<(String, bool)> = Vec::new();
   let mut made: Vec<Expr> = Vec::new();
@@ -65364,6 +65552,9 @@ pub fn saved_definitions_already_made(
     let already = match definition_lhs(def) {
       Some(lhs @ Expr::FunctionCall { name, .. }) if name == sym => {
         session_has_down_value_for(sym, lhs)
+      }
+      Some(Expr::Identifier(_)) if is_own_value_set(def) => {
+        !recomputed.iter().any(|r| r == sym)
       }
       _ => true,
     };
@@ -65419,14 +65610,24 @@ fn without_definitions(code: &Expr, skip: &[Expr]) -> Expr {
 /// can hold a stale or damaged version of it (e.g. a pure-function slot
 /// saved as a string) that would replace the working one. Saved rules for
 /// left-hand sides the cells never define are still added.
-pub fn run_saved_initialization_keeping_session_definitions(init: &str) {
+///
+/// An own value one of the cells computed (`recomputed`, see
+/// [`computed_own_value_symbols`]) is the exception: the saved copy holds
+/// the value the author's session computed, which Wolfram restores when the
+/// widget is displayed, and recomputing it can give a different result
+/// under another version (a quartic's `Solve` roots, once radicals, are now
+/// `Root` objects).
+pub fn run_saved_initialization_keeping_session_definitions(
+  init: &str,
+  recomputed: &[String],
+) {
   let Ok(stored) = crate::parse_to_expr(init) else {
     let _ = crate::interpret(init);
     return;
   };
   let mut saved = Vec::new();
   definitions_in(&stored, &mut saved);
-  let already = saved_definitions_already_made(&saved);
+  let already = saved_definitions_already_made(&saved, recomputed);
   if already.is_empty() {
     let _ = crate::interpret(init);
   } else {

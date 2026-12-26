@@ -15084,6 +15084,25 @@ pictures of a framed grid 9 pixels apart and 4.5 pixels inside the frame
 end's smaller gap comes from the Manipulate pane's base style (grid
 spacings counted in ems of a smaller font) is not yet verified.
 
+### Studio: buttons and tooltips inside a typeset widget body
+
+A Manipulate body that is typeset math, not a picture, draws a `Button`
+inside it as a button plate, and an `Annotation`, `Tooltip` or `Mouseover`
+as its content. Woxi Studio only presses buttons and shows tooltips drawn
+inside a picture, so these stay inert in a typeset body. When pressed in
+Wolfram, a button whose action is a pure function (`Button[s, (r = First[#1]) &]`)
+gets arguments from the front end (its `ButtonSource`, which seems to be
+the label's boxes). Which arguments those are is not yet verified, so
+Woxi does not emulate the call.
+
+The box forms Woxi now gives `Button` (`ButtonBox[…, ButtonFunction :> …]`)
+and `Mouseover` (`PaneSelectorBox[{False -> …, True -> …},
+Dynamic[CurrentValue["MouseOver"]], ImageSize -> All]`) follow the front
+end's documented structure. Their exact option lists have not been checked
+against `wolframscript`. In a kernel without a front end, `MouseAnnotation[]`
+answers like `MousePosition` (`FrontEndObject::notavail`, `$Failed`), which
+is not yet verified either.
+
 ### Grazing intersections of coarsely sampled 3D surfaces
 
 Two sheets of one `SphericalPlot3D` that meet at a grazing angle (the
