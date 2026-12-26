@@ -433,6 +433,18 @@ pub(crate) fn text_width(markup: &str, size: f64) -> f64 {
     .fold(0.0, f64::max)
 }
 
+/// The width of a line of label markup in the face the exported SVG draws
+/// it with, its text outside any sized part set at `base` points and each
+/// sized part at its own size.
+pub(crate) fn drawn_text_width(line: &str, base: f64) -> f64 {
+  let glyphs: f64 = sized_visible_chars_at(line, Some(base))
+    .into_iter()
+    .map(|(c, scale)| atkinson_width_em(c) * scale)
+    .sum();
+  (glyphs + tspan_shift_em(line)) * base * weight_scale(line)
+    + spacer_gaps_points(line)
+}
+
 /// The width, in points, of one line of label markup whose parts set their
 /// own sizes (`Row[{Style["—", 17], " kernel"}]`): each run of text is
 /// measured at the size its innermost `<tspan font-size>` gives it (an

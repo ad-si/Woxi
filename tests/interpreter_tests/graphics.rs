@@ -53725,6 +53725,103 @@ mod list_plot_3d {
     );
   }
 
+  fn list_plot3d_svg(data: &str, opts: &str) -> String {
+    clear_state();
+    interpret(&format!(
+      "ExportString[ListPlot3D[{data}, {opts}], \"SVG\"]"
+    ))
+    .unwrap()
+  }
+
+  // Regression: the x and y intervals of a per-axis `PlotRange` were
+  // ignored, so the box always spanned the data.
+  #[test]
+  fn list_plot3d_box_spans_the_xy_plot_range() {
+    let data = "Flatten[Table[{x, y, 5}, {y, 0, 1, 1/4}, {x, 0, 1, 1/4}], 1]";
+    let wide = list_plot3d_svg(data, "PlotRange -> {{0, 1}, {0, 40}, All}");
+    assert!(wide.contains(">40</text>"));
+    // The range may name variables: the plot holds its arguments.
+    let named =
+      list_plot3d_svg(data, "PlotRange -> {{0, 1}, {0, Last[{10, 40}]}, All}");
+    assert_eq!(wide, named);
+  }
+
+  // Data reaching past the range is cut off at it, on a grid as well as
+  // for scattered points.
+  #[test]
+  fn list_plot3d_cuts_data_at_the_xy_plot_range() {
+    for data in [
+      "Table[x + y, {y, 0, 40}, {x, 0, 40}]",
+      "Append[Flatten[Table[{x, y, x + y}, {y, 0, 40, 5}, \
+       {x, 0, 40, 5}], 1], {41, 42, 80}]",
+    ] {
+      let full = list_plot3d_svg(data, "PlotRange -> All");
+      assert!(full.contains(">40</text>"), "{data}");
+      let cut = list_plot3d_svg(data, "PlotRange -> {{1, 9}, {1, 9}, All}");
+      assert!(cut.contains("<polygon") || cut.contains("<path"), "{data}");
+      assert!(!cut.contains(">40</text>"), "{data}");
+      assert!(!cut.contains(">80</text>"), "{data}");
+    }
+  }
+
+  // A range beside the data leaves an empty box.
+  #[test]
+  fn list_plot3d_range_beside_the_data_draws_an_empty_box() {
+    let svg = list_plot3d_svg(
+      "Table[x + y, {y, 5}, {x, 5}]",
+      "PlotRange -> {{100, 140}, {0, 5}, All}",
+    );
+    assert!(svg.contains(">140</text>"));
+  }
+
+  // Regression: a surface collapsed onto a line (every sample at the same
+  // y) vanished; within an explicit y range its edge is drawn as a curve.
+  #[test]
+  fn list_plot3d_collapsed_surface_leaves_its_edge() {
+    let row = "Table[{x, 0, x^2}, {x, 0, 1, 1/10}]";
+    let data = format!("Join[{row}, {row}]");
+    let range = "PlotRange -> {{0, 1}, {0, 2}, All}";
+    let lines = |svg: &str| {
+      svg.matches("<line").count() + svg.matches("<polyline").count()
+    };
+    let drawn = list_plot3d_svg(&data, range);
+    let bare = list_plot3d_svg(&data, &format!("Mesh -> None, {range}"));
+    assert!(lines(&drawn) > lines(&bare));
+    assert!(drawn.contains(">2.0</text>"));
+  }
+
+  // Regression: a `Grid` inside a `PlotLabel` grid ran each of its rows
+  // together into one centered line, which overflowed the frame; it is set
+  // as a table with its columns lined up.
+  #[test]
+  fn plot_label_grid_lines_up_a_nested_grid() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Graphics[Point[{0, 0}], PlotLabel -> Grid[{{\"heading\"}, \
+       {Grid[{{\"elapsed\", \"00000000\"}, {\"dt\", \"1\"}}, \
+       Alignment -> Left]}}, Frame -> True]], \"SVG\"]",
+    )
+    .unwrap();
+    for cell in ["elapsed", "00000000", "dt", "1"] {
+      assert!(svg.contains(&format!(">{cell}</text>")), "{cell}");
+    }
+    let x_of = |cell: &str| {
+      let line = svg
+        .lines()
+        .find(|l| l.contains(&format!(">{cell}</text>")))
+        .unwrap();
+      line
+        .split(" x=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_string()
+    };
+    assert_eq!(x_of("elapsed"), x_of("dt"));
+  }
+
   // Regression: a flattened tensor grid of {x, y, z} triples (non-uniform
   // spacing) must plot over its real x/y extents, not over row indices.
   #[test]

@@ -34728,7 +34728,7 @@ fn plot_label_layout_svg(expr: &Expr) -> Option<(String, f64, f64)> {
 /// widest). `Spacings -> w` (or `{w, h}`) sets the column gap to `w` ems.
 pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
   use crate::functions::plot_padding::{
-    ascent, line_pitch, markup_font_size, text_width,
+    ascent, drawn_text_width, line_pitch, markup_font_size, text_width,
   };
   // `Text[…]` and `Style[…, directives]` wrappers around the grid: the
   // directives of every `Style` apply to each cell, so they are pushed
@@ -34945,12 +34945,20 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
   // block: its lines are aligned among themselves by the `Column`'s own
   // `Alignment` (`Left` by default), and the block as a whole is placed
   // in its column like any other cell.
+  // A cell that is a table of its own is set as one, its columns lined up,
+  // instead of running each of its rows together into a line of text.
+  let nested: Vec<Vec<Option<(String, f64, f64)>>> = rows
+    .iter()
+    .map(|r| r.iter().map(plot_label_grid_svg).collect())
+    .collect();
   let cell_lines: Vec<Vec<Vec<String>>> = rows
     .iter()
-    .map(|r| {
+    .zip(&nested)
+    .map(|(r, tables)| {
       r.iter()
-        .map(|c| {
-          if is_placeholder(c) {
+        .zip(tables)
+        .map(|(c, table)| {
+          if is_placeholder(c) || table.is_some() {
             return Vec::new();
           }
           let lines = expr_to_svg_markup_lines(c);
@@ -34988,12 +34996,13 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
   // A cell set in its own size (`Style[title, 18]`) is measured, and its
   // row spaced, at that size instead of the title's.
   let font_of = |markup: &str| markup_font_size(markup).unwrap_or(size);
-  let block_width = |lines: &[String]| {
-    lines
-      .iter()
-      .map(|l| text_width(l, font_of(l)))
-      .fold(0.0, f64::max)
+  // A cell is at least as wide as the face the picture is drawn in sets it
+  // (its zeros are wider than Arial's), so its text stays inside the grid.
+  let cell_width = |line: &str| {
+    text_width(line, font_of(line)).max(drawn_text_width(line, size))
   };
+  let block_width =
+    |lines: &[String]| lines.iter().map(|l| cell_width(l)).fold(0.0, f64::max);
   // The single-line text of a cell, or `""` for a stacked block, which
   // is measured line by line instead.
   let markup: Vec<Vec<String>> = cell_lines
@@ -35045,10 +35054,12 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
     }
     None => vec![0.0; num_cols],
   };
+  let table_width =
+    |i: usize, j: usize| nested[i][j].as_ref().map_or(0.0, |(_, w, _)| *w);
   for (i, row) in cell_lines.iter().enumerate() {
     for (j, lines) in row.iter().enumerate() {
       if span_of(i, j) == 1 {
-        col_w[j] = col_w[j].max(block_width(lines));
+        col_w[j] = col_w[j].max(block_width(lines)).max(table_width(i, j));
       }
     }
   }
@@ -35056,10 +35067,10 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
   for (i, row) in markup.iter().enumerate() {
     for (j, cell) in row.iter().enumerate() {
       let span = span_of(i, j);
-      if span > 1 && !cell.is_empty() {
+      if span > 1 && (!cell.is_empty() || nested[i][j].is_some()) {
         let have =
           col_w[j..j + span].iter().sum::<f64>() + gap * (span - 1) as f64;
-        let need = text_width(cell, font_of(cell));
+        let need = cell_width(cell).max(table_width(i, j));
         if need > have {
           col_w[j + span - 1] += need - have;
         }
@@ -35085,9 +35096,21 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
     .map(|r| r.iter().flatten().map(|l| font_of(l)).fold(size, f64::max))
     .collect();
   let row_pitch: Vec<f64> = row_font.iter().map(|&f| line_pitch(f)).collect();
+  let row_height: Vec<f64> = row_lines
+    .iter()
+    .zip(&row_pitch)
+    .zip(&nested)
+    .map(|((&n, &p), tables)| {
+      tables
+        .iter()
+        .flatten()
+        .map(|(_, _, h)| *h)
+        .fold(n as f64 * p, f64::max)
+    })
+    .collect();
   let row_tops: Vec<f64> = std::iter::once(0.0)
-    .chain(row_lines.iter().zip(&row_pitch).scan(0.0, |y, (&n, &p)| {
-      *y += n as f64 * p;
+    .chain(row_height.iter().scan(0.0, |y, h| {
+      *y += h;
       Some(*y)
     }))
     .collect();
@@ -35151,7 +35174,7 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
         _ => (left, "start"),
       };
       let pitch = row_pitch[i];
-      let spare = (row_lines[i] - lines.len()) as f64 * pitch;
+      let spare = row_height[i] - lines.len() as f64 * pitch;
       let top = row_tops[i]
         + match v_align {
           "Top" => 0.0,
@@ -35172,8 +35195,33 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
       }
     }
   }
+  for (i, tables) in nested.iter().enumerate() {
+    for (j, table) in tables.iter().enumerate() {
+      let Some((svg, table_w, table_h)) = table else {
+        continue;
+      };
+      let span = span_of(i, j);
+      let w = col_w[j..j + span].iter().sum::<f64>() + gap * (span - 1) as f64;
+      let x = col_x[j]
+        + match aligns[j % aligns.len()] {
+          "Left" => 0.0,
+          "Right" => w - table_w,
+          _ => (w - table_w) / 2.0,
+        };
+      let spare = row_height[i] - table_h;
+      let y = row_tops[i]
+        + match v_align {
+          "Top" => 0.0,
+          "Bottom" => spare,
+          _ => spare / 2.0,
+        };
+      body.push_str(&format!(
+        "<g transform=\"translate({x:.2},{y:.2})\">{svg}</g>\n"
+      ));
+    }
+  }
   for (i, row) in markup.iter().enumerate() {
-    let spare = (row_lines[i] - 1) as f64 * row_pitch[i];
+    let spare = row_height[i] - row_pitch[i];
     let y = row_tops[i]
       + match v_align {
         "Top" => 0.0,
@@ -66813,7 +66861,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
       // Wolfram shows with the output, so it is an extra display element.
       if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "FrameLabel") {
         for label in manipulate_frame_labels(replacement) {
-          displays.push(crate::syntax::expr_to_source_form(label));
+          displays.push(display_source_form(label));
         }
       }
       // The list forms label the edges of the content area.
@@ -66972,7 +67020,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
             || annotation_stacks_scripts(spec)) =>
       {
         push_panel_display(
-          crate::syntax::expr_to_source_form(spec),
+          display_source_form(spec),
           controls.len(),
           &mut displays,
           &mut panel_displays,
@@ -67013,7 +67061,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
             || annotation_contains_action_menu(spec)) =>
       {
         push_panel_display(
-          crate::syntax::expr_to_source_form(spec),
+          display_source_form(spec),
           controls.len(),
           &mut displays,
           &mut panel_displays,
@@ -67036,7 +67084,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           && annotation_contains_dynamic(&args[0]) =>
       {
         panel_displays.push((displays.len(), controls.len()));
-        displays.push(crate::syntax::expr_to_source_form(&args[0]));
+        displays.push(display_source_form(&args[0]));
         continue;
       }
       // `Button[label, action, opts…]`: a pressable control row whose
@@ -67224,7 +67272,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     // Left` panel, not above the output).
     if !matches!(spec, Expr::List(_)) {
       push_panel_display(
-        crate::syntax::expr_to_source_form(spec),
+        display_source_form(spec),
         controls.len(),
         &mut displays,
         &mut panel_displays,
@@ -67457,10 +67505,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         {
           control_pictures.push(displays.len());
           panel_displays.push((displays.len(), controls.len()));
-          displays.push(crate::syntax::expr_to_source_form(&call(
-            "LocatorPane",
-            pane,
-          )));
+          displays.push(display_source_form(&call("LocatorPane", pane)));
         }
         controls.push(c);
       }
@@ -70702,7 +70747,7 @@ fn extract_body_togglerbars_in(
               && matches!(dargs.first(), Some(Expr::Identifier(_)))
         ) =>
     {
-      displays.push(crate::syntax::expr_to_source_form(expr));
+      displays.push(display_source_form(expr));
       id_expr("Nothing")
     }
     // `Inset[Button[…], pos]` inside a graphic is drawn by the picture
@@ -70745,7 +70790,7 @@ fn extract_body_togglerbars_in(
               && matches!(dargs.first(), Some(Expr::Identifier(_)))
         ) =>
     {
-      displays.push(crate::syntax::expr_to_source_form(expr));
+      displays.push(display_source_form(expr));
       id_expr("Nothing")
     }
     // A bare `Button[label, action, opts…]` drawn directly by the body (a
@@ -70757,7 +70802,7 @@ fn extract_body_togglerbars_in(
     Expr::FunctionCall { name, args }
       if name == "Button" && args.len() >= 2 && !in_grid =>
     {
-      displays.push(crate::syntax::expr_to_source_form(expr));
+      displays.push(display_source_form(expr));
       id_expr("Nothing")
     }
     Expr::FunctionCall { name, args }
@@ -82582,6 +82627,14 @@ pub fn apply_manipulate_mutations(
   // change a state variable.
   let statements: Vec<String> =
     mutations.iter().flat_map(|m| split_statements(m)).collect();
+  // A `Dynamic[lval, f]` write-back calls `f`, which may assign any of the
+  // variables: it runs like a button action, reporting what it changed.
+  if statements.iter().any(|m| m.starts_with('(')) {
+    return changed_values(
+      bindings,
+      &apply_manipulate_button_action(bindings, &statements.join("; ")),
+    );
+  }
   let mut vars: Vec<String> = Vec::new();
   for m in &statements {
     for v in mutation_target_symbols_of(m) {
@@ -83774,6 +83827,13 @@ pub fn build_manipulate_display(
       text: String::new(),
     };
   };
+  let expr = if code.contains(STORED_PICTURE) {
+    restore_drawn_pictures(&expr, &|key| {
+      DISPLAY_PICTURES.with(|m| m.borrow().get(key).cloned())
+    })
+  } else {
+    expr
+  };
   OPENER_SCOPE.with(|scope| {
     scope.set((stable_text_hash(display_code), 0));
   });
@@ -83810,7 +83870,105 @@ fn eval_display_in_scope(
   expr: &Expr,
   bindings: &[(String, String)],
 ) -> Option<Expr> {
-  eval_display_in_scope_str(&crate::syntax::expr_to_source_form(expr), bindings)
+  if !holds_drawn_picture(expr) {
+    return eval_display_in_scope_str(
+      &crate::syntax::expr_to_source_form(expr),
+      bindings,
+    );
+  }
+  let pictures = std::cell::RefCell::new(Vec::<Expr>::new());
+  let marked = replace_drawn_pictures(expr, &|picture| {
+    let mut pictures = pictures.borrow_mut();
+    pictures.push(picture.clone());
+    format!("#{}", pictures.len() - 1)
+  });
+  let value = eval_display_in_scope_str(
+    &crate::syntax::expr_to_source_form(&marked),
+    bindings,
+  )?;
+  let pictures = pictures.into_inner();
+  Some(restore_drawn_pictures(&value, &|key| {
+    pictures
+      .get(key.strip_prefix('#')?.parse::<usize>().ok()?)
+      .cloned()
+  }))
+}
+
+/// Inert head standing for a drawn picture in the source of a display
+/// element: `woxiStoredPicture$[key]`.
+const STORED_PICTURE: &str = "woxiStoredPicture$";
+
+thread_local! {
+  /// The drawn pictures of the display elements of built Manipulates, by the
+  /// key their source names them with. A picture that is already drawn
+  /// (`Evaluate@With[…]` around the controls draws the `Plot[…]` labels of a
+  /// `RadioButtonBar`) has no source to keep in the element's code.
+  static DISPLAY_PICTURES: std::cell::RefCell<
+    std::collections::HashMap<String, Expr>,
+  > = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Forget the pictures [`display_source_form`] stored.
+pub(crate) fn clear_display_pictures() {
+  DISPLAY_PICTURES.with(|m| m.borrow_mut().clear());
+}
+
+/// Whether `expr` is or contains a drawn picture.
+fn holds_drawn_picture(expr: &Expr) -> bool {
+  matches!(expr, Expr::Graphics { .. } | Expr::Image { .. })
+    || crate::syntax::expr_children(expr)
+      .into_iter()
+      .any(holds_drawn_picture)
+}
+
+/// `expr` with every drawn picture replaced by the stand-in naming the key
+/// `store` files it under.
+fn replace_drawn_pictures(
+  expr: &Expr,
+  store: &dyn Fn(&Expr) -> String,
+) -> Expr {
+  match expr {
+    Expr::Graphics { .. } | Expr::Image { .. } => {
+      call1(STORED_PICTURE, Expr::String(store(expr)))
+    }
+    _ => crate::syntax::map_children(expr, &|child| {
+      replace_drawn_pictures(child, store)
+    }),
+  }
+}
+
+/// `expr` with every stand-in of [`replace_drawn_pictures`] that `find`
+/// knows the key of turned back into its picture.
+fn restore_drawn_pictures(
+  expr: &Expr,
+  find: &dyn Fn(&str) -> Option<Expr>,
+) -> Expr {
+  if let Expr::FunctionCall { name, args } = expr
+    && name == STORED_PICTURE
+    && let [Expr::String(key)] = args.as_slice()
+  {
+    return find(key).unwrap_or_else(|| expr.clone());
+  }
+  crate::syntax::map_children(expr, &|child| {
+    restore_drawn_pictures(child, find)
+  })
+}
+
+/// The source a display element is stored as until it is drawn. The
+/// pictures in it are kept aside for [`build_manipulate_display`].
+fn display_source_form(expr: &Expr) -> String {
+  if !holds_drawn_picture(expr) {
+    return crate::syntax::expr_to_source_form(expr);
+  }
+  crate::syntax::expr_to_source_form(&replace_drawn_pictures(
+    expr,
+    &|picture| {
+      let key = format!("{:x}", stable_text_hash(&format!("{picture:?}")));
+      DISPLAY_PICTURES
+        .with(|m| m.borrow_mut().insert(key.clone(), picture.clone()));
+      key
+    },
+  ))
 }
 
 /// Like `eval_display_in_scope` but takes the InputForm code directly (used
@@ -85368,6 +85526,7 @@ fn setterbar_node(
     .ok()
     .map(|e| crate::syntax::expr_to_source_form(&e));
   let enabled = display_option_enabled(&args[2..]);
+  let setter = dynamic_setter_code(args.first());
   let mut buttons = Vec::with_capacity(choices.len());
   for choice in choices {
     let (value, label) = match choice {
@@ -85383,7 +85542,8 @@ fn setterbar_node(
     };
     let value_code = crate::syntax::expr_to_source_form(value);
     let selected = current.as_deref() == Some(value_code.as_str());
-    let mutation = format!("{var} = {value_code}");
+    let mutation =
+      dynamic_write_back_code(&var, setter.as_deref(), &value_code);
     buttons.push(DisplayNode::Toggler {
       label: Box::new(display_expr_to_node(label, bindings, probes, ons)),
       mutation,
@@ -86053,13 +86213,31 @@ fn toggler_node(
       probes,
       ons,
     )),
-    action: format!(
-      "{} = {}",
-      crate::syntax::expr_to_source_form(lval),
-      crate::syntax::expr_to_source_form(next)
+    action: dynamic_write_back_code(
+      &crate::syntax::expr_to_source_form(lval),
+      dynamic_setter_code(args.first()).as_deref(),
+      &crate::syntax::expr_to_source_form(next),
     ),
     background: None,
   })
+}
+
+/// The line of text a formula label (`TraditionalForm[HoldForm[a Sin[b t]]]`,
+/// possibly inside `Style` or `Text`) reads as; `None` for any other label.
+fn traditional_form_label_text(label: &Expr) -> Option<String> {
+  let mut formula = label;
+  while let Expr::FunctionCall { name, args } = formula
+    && matches!(name.as_str(), "Style" | "Text")
+    && !args.is_empty()
+  {
+    formula = &args[0];
+  }
+  if !matches!(formula, Expr::FunctionCall { name, .. } if name == "TraditionalForm")
+  {
+    return None;
+  }
+  let text = flatten_label_runs(&manipulate_label_runs(formula, false));
+  (!text.trim().is_empty()).then_some(text)
 }
 
 fn popup_node(args: &[Expr]) -> Option<DisplayNode> {
@@ -86083,7 +86261,19 @@ fn popup_node(args: &[Expr]) -> Option<DisplayNode> {
   if items.is_empty() {
     return None;
   }
-  let (values, labels, ..) = discrete_choice_columns(items);
+  let (values, mut labels, ..) = discrete_choice_columns(items);
+  // The menu lists text only, so a formula typeset as a picture reads as
+  // its line of text (`a sin(b t)`) here, not as the value it stands for.
+  let entries = items
+    .iter()
+    .filter(|i| !matches!(i, Expr::Identifier(s) if s == "Delimiter"));
+  for (item, text) in entries.zip(&mut labels) {
+    if let Some(formula) = discrete_choice_rule(item)
+      .and_then(|(_, label)| traditional_form_label_text(label))
+    {
+      *text = formula;
+    }
+  }
   // The value currently held at `lval`, to preselect its choice.
   let current = crate::evaluator::evaluate_expr_to_expr(lval).map_or_else(
     |_| target.clone(),
@@ -86411,6 +86601,13 @@ fn add_table_headings(
 /// typeset context (a control panel caption, not a terminal), so it gets
 /// the same treatment before falling back to the plain OutputForm text.
 fn static_leaf_node(expr: &Expr, bindings: &[(String, String)]) -> DisplayNode {
+  // An already drawn picture has no source to evaluate.
+  if matches!(expr, Expr::Graphics { .. } | Expr::Image { .. }) {
+    return DisplayNode::Static {
+      svg: discrete_choice_label_svg(expr),
+      text: String::new(),
+    };
+  }
   // `Text[TraditionalForm[…]]` / `TraditionalForm[…]` is a typeset
   // expression (an equation caption), not a value to print: draw it through
   // the same cell renderer a `Grid` cell uses.

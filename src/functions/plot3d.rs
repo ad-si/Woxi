@@ -26701,6 +26701,85 @@ pub fn list_plot3d_report_invalid_data_range(args: &[Expr]) {
   }
 }
 
+/// The smallest and largest finite value, `None` when there is none.
+fn finite_extent(values: impl Iterator<Item = f64>) -> Option<(f64, f64)> {
+  values.filter(|v| v.is_finite()).fold(None, |extent, v| {
+    Some(extent.map_or((v, v), |(lo, hi): (f64, f64)| (lo.min(v), hi.max(v))))
+  })
+}
+
+/// The part of a height grid (`grid[i][j]`, `i` along x) inside `clip`
+/// along `axis` (0 for x, 1 for y), where the grid spans `extent`: as many
+/// samples as before, spread over the overlap and interpolated linearly.
+/// All of them are undefined when the two intervals do not overlap.
+fn crop_grid_axis(
+  grid: &[Vec<f64>],
+  axis: usize,
+  extent: (f64, f64),
+  clip: (f64, f64),
+) -> Vec<Vec<f64>> {
+  let (rows, cols) = (grid.len(), grid.first().map_or(0, Vec::len));
+  let n = if axis == 0 { rows } else { cols };
+  let (lo, hi) = (extent.0.max(clip.0), extent.1.min(clip.1));
+  let width = extent.1 - extent.0;
+  // The two samples around the new sample `k`, and the way between them.
+  let locate = |k: usize| {
+    if lo > hi {
+      return None;
+    }
+    if width <= 0.0 || n < 2 {
+      return Some((k, k, 0.0));
+    }
+    let v = lo + (hi - lo) * k as f64 / (n - 1) as f64;
+    let at =
+      ((v - extent.0) / width * (n - 1) as f64).clamp(0.0, (n - 1) as f64);
+    let a = (at.floor() as usize).min(n - 2);
+    Some((a, a + 1, at - a as f64))
+  };
+  let mix = |a: f64, b: f64, t: f64| {
+    // A sample on a grid line does not depend on the one beyond it.
+    if t <= 1e-12 {
+      a
+    } else if t >= 1.0 - 1e-12 {
+      b
+    } else {
+      a * (1.0 - t) + b * t
+    }
+  };
+  (0..rows)
+    .map(|i| {
+      (0..cols)
+        .map(|j| match locate(if axis == 0 { i } else { j }) {
+          None => f64::NAN,
+          Some((a, b, t)) if axis == 0 => mix(grid[a][j], grid[b][j], t),
+          Some((a, b, t)) => mix(grid[i][a], grid[i][b], t),
+        })
+        .collect()
+    })
+    .collect()
+}
+
+/// The edge of a surface collapsed onto a line along `axis` (0 for x, 1 for
+/// y): its distinct points in order, without those outside the `clip`
+/// intervals of the two axes.
+fn collapsed_surface_edge(
+  points: &[(f64, f64, f64)],
+  axis: usize,
+  clip: [Option<(f64, f64)>; 2],
+) -> Vec<(f64, f64, f64)> {
+  let inside =
+    |v: f64, c: Option<(f64, f64)>| c.is_none_or(|(lo, hi)| v >= lo && v <= hi);
+  let along = |p: &(f64, f64, f64)| if axis == 0 { p.0 } else { p.1 };
+  let mut edge: Vec<(f64, f64, f64)> = points
+    .iter()
+    .filter(|p| inside(p.0, clip[0]) && inside(p.1, clip[1]))
+    .copied()
+    .collect();
+  edge.sort_by(|a, b| along(a).total_cmp(&along(b)));
+  edge.dedup();
+  edge
+}
+
 /// Implementation of ListPlot3D[data, opts...].
 /// Accepts two formats:
 /// - `{{x1,y1,z1}, {x2,y2,z2}, ...}` — explicit 3D coordinates
@@ -26722,6 +26801,9 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // of) the surface to that vertical range instead of the raw data extent,
   // same as `Plot3D`.
   let mut z_clip: Option<(f64, f64)> = None;
+  // The x and y intervals of a per-axis `PlotRange`: the box spans them
+  // rather than the extent of the data.
+  let mut xy_clip: [Option<(f64, f64)>; 2] = [None; 2];
   let mut axes_labels: [Option<String>; 3] = [None, None, None];
   // `PlotStyle`: the surface's color (and opacity, specularity, …); empty
   // keeps the height gradient.
@@ -26786,9 +26868,14 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // `{{xmin, xmax}, {ymin, ymax}, {zmin, zmax}}` (with `All` or
         // `Automatic` for an axis that keeps the data extent).
         Expr::Identifier(name) if name == "PlotRange" => {
-          z_clip = parse_z_only_range(replacement).or_else(|| {
-            parse_partial_axis_ranges(replacement).and_then(|r| r[2])
-          });
+          // The plot holds its arguments, so the range may still name
+          // variables (`{{g[[1]], g[[-1]]}, {0, t}, All}`).
+          let value = evaluate_expr_to_expr(replacement)
+            .unwrap_or_else(|_| (**replacement).clone());
+          let per_axis = parse_partial_axis_ranges(&value);
+          z_clip =
+            parse_z_only_range(&value).or_else(|| per_axis.and_then(|r| r[2]));
+          xy_clip = per_axis.map_or([None; 2], |r| [r[0], r[1]]);
         }
         Expr::Identifier(name) if name == "AxesLabel" => {
           axes_labels = parse_axes_labels(replacement, None);
@@ -26834,7 +26921,9 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // triangles, which are drawn as they are (the grid only samples them for
   // the symbolic result).
   let mut scattered: Option<(Vec<(f64, f64, f64)>, Vec<[usize; 3]>)> = None;
-  let (grid, rows, cols, x_min, x_max, y_min, y_max) = match &evaled_data {
+  // Points on one line across the plot, which span no surface.
+  let mut curve: Vec<(f64, f64, f64)> = Vec::new();
+  let (mut grid, rows, cols, x_min, x_max, y_min, y_max) = match &evaled_data {
     Expr::List(outer) if !outer.is_empty() => {
       // Check first element to determine format
       match &outer[0] {
@@ -26950,6 +27039,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             }
             (grid, 50)
           } else {
+            curve.clone_from(&points);
             // Bin points onto a grid
             let grid_n = 50usize.min(points.len());
             let x_range = if (xmax - xmin).abs() < 1e-15 {
@@ -27003,6 +27093,30 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ));
     }
   };
+
+  // Data reaching past an explicit x or y range is cut off at it. Cut
+  // scattered points are drawn from their sampling grid.
+  let (mut x_min, mut x_max, mut y_min, mut y_max) =
+    (x_min, x_max, y_min, y_max);
+  let full_z = finite_extent(grid.iter().flatten().copied());
+  for (axis, (lo, hi)) in [(&mut x_min, &mut x_max), (&mut y_min, &mut y_max)]
+    .into_iter()
+    .enumerate()
+  {
+    let Some((clip_lo, clip_hi)) = xy_clip[axis] else {
+      continue;
+    };
+    if *lo >= clip_lo && *hi <= clip_hi {
+      continue;
+    }
+    scattered = None;
+    grid = crop_grid_axis(&grid, axis, (*lo, *hi), (clip_lo, clip_hi));
+    *lo = lo.clamp(clip_lo, clip_hi);
+    *hi = hi.clamp(clip_lo, clip_hi);
+  }
+  // What the box spans along x and y, before its padding.
+  let frame_x = xy_clip[0].unwrap_or((x_min, x_max));
+  let frame_y = xy_clip[1].unwrap_or((y_min, y_max));
 
   if args[1..].iter().any(|o| {
     matches!(o, Expr::Rule { pattern, replacement }
@@ -27103,6 +27217,13 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // Nothing is left inside the range: an empty box over the full heights.
+  if z_min > z_max
+    && let Some((lo, hi)) = full_z
+  {
+    (z_min, z_max) = (lo, hi);
+  }
+
   if !z_min.is_finite() || !z_max.is_finite() {
     return Err(InterpreterError::EvaluationError(
       "ListPlot3D: data produced no finite values".into(),
@@ -27129,6 +27250,18 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let pad = [pad_of(false), pad_of(false), pad_of(z_clip.is_some())];
   let fill = pad.map(|s| 1.0 - 2.0 * s);
+  // The box coordinate at the fraction `t` of the data's own extent along
+  // an axis whose box spans `frame`.
+  let across = |t: f64, (lo, hi): (f64, f64), frame: (f64, f64), fill: f64| {
+    let t = if frame.1 > frame.0 && (lo, hi) != frame {
+      (lo + t * (hi - lo) - frame.0) / (frame.1 - frame.0)
+    } else {
+      t
+    };
+    (t * 2.0 - 1.0) * fill
+  };
+  let box_x = |t: f64| across(t, (x_min, x_max), frame_x, fill[0]);
+  let box_y = |t: f64| across(t, (y_min, y_max), frame_y, fill[1]);
 
   // The surface's triangles in data coordinates: the two halves of each
   // grid cell, or the triangulation of scattered points.
@@ -27225,8 +27358,8 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let (x, y, z) = points[k];
         let (fx, fy) = frac(x, y);
         Point3D {
-          x: (fx / (rows - 1).max(1) as f64 * 2.0 - 1.0) * fill[0],
-          y: (fy / (cols - 1).max(1) as f64 * 2.0 - 1.0) * fill[1],
+          x: box_x(fx / (rows - 1).max(1) as f64),
+          y: box_y(fy / (cols - 1).max(1) as f64),
           z: (((z.clamp(z_lo, z_hi) - z_lo) / z_range) * 2.0 * Z_SCALE
             - Z_SCALE)
             * fill[2],
@@ -27347,12 +27480,8 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         f64::NAN
       };
 
-      let nx = |ii: usize| -> f64 {
-        ((ii as f64 / (rows - 1).max(1) as f64) * 2.0 - 1.0) * fill[0]
-      };
-      let ny = |jj: usize| -> f64 {
-        ((jj as f64 / (cols - 1).max(1) as f64) * 2.0 - 1.0) * fill[1]
-      };
+      let nx = |ii: usize| box_x(ii as f64 / (rows - 1).max(1) as f64);
+      let ny = |jj: usize| box_y(jj as f64 / (cols - 1).max(1) as f64);
       let nz = |z: f64| -> f64 {
         (((z.clamp(z_lo, z_hi) - z_lo) / z_range) * 2.0 * Z_SCALE - Z_SCALE)
           * fill[2]
@@ -27478,7 +27607,18 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   );
 
   // Data spanning no area (every point on one line, as in two copies of
-  // the same collinear row) draws the empty box, as in wolframscript.
+  // the same collinear row) draws the empty box, as in wolframscript —
+  // unless a `PlotRange` gives the flat axis an extent, which leaves the
+  // edge of the collapsed surface as a curve across the box.
+  let curve = match (x_max > x_min, y_max > y_min) {
+    (true, false) if frame_y.1 > frame_y.0 => {
+      collapsed_surface_edge(&curve, 0, xy_clip)
+    }
+    (false, true) if frame_x.1 > frame_x.0 => {
+      collapsed_surface_edge(&curve, 1, xy_clip)
+    }
+    _ => Vec::new(),
+  };
 
   let (z_axis_min, z_axis_max) = if (z_lo - z_hi).abs() < 1e-15 {
     (z_lo - 0.5, z_hi + 0.5)
@@ -27515,8 +27655,8 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `Mesh -> Automatic`: as in WL, 15 lines across each direction of the
   // data plus its outline, whatever the size of the data.
   let to_box = |fi: f64, fj: f64, z: f64| Point3D {
-    x: (fi / (rows - 1).max(1) as f64 * 2.0 - 1.0) * fill[0],
-    y: (fj / (cols - 1).max(1) as f64 * 2.0 - 1.0) * fill[1],
+    x: box_x(fi / (rows - 1).max(1) as f64),
+    y: box_y(fj / (cols - 1).max(1) as f64),
     z: (((z.clamp(z_lo, z_hi) - z_lo) / z_range) * 2.0 * Z_SCALE - Z_SCALE)
       * fill[2],
   };
@@ -27605,6 +27745,20 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  if mesh_mode != MeshMode::None {
+    mesh_lines.extend(curve.windows(2).map(|ends| {
+      let at = |(x, y, z): (f64, f64, f64)| {
+        let (fi, fj) = frac(x, y);
+        to_box(fi, fj, z)
+      };
+      let line = mesh_segment(at(ends[0]), at(ends[1]), &camera);
+      match &mesh_style {
+        Some(style) => styled_line_like(&line, style),
+        None => line,
+      }
+    }));
+  }
+
   let svg = generate_svg(
     &all_triangles,
     &mesh_lines,
@@ -27612,12 +27766,12 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     false,
     &camera,
     padded_axis_range(
-      (x_min, x_max),
+      frame_x,
       RangePad::Scaled(pad[0]),
       RangePad::Scaled(pad[0]),
     ),
     padded_axis_range(
-      (y_min, y_max),
+      frame_y,
       RangePad::Scaled(pad[1]),
       RangePad::Scaled(pad[1]),
     ),
@@ -27634,10 +27788,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     [1.0, 1.0, Z_SCALE],
     &axes_labels,
     !image_height_is_explicit(args),
-    &with_tick_functions(
-      args,
-      [(x_min, x_max), (y_min, y_max), (z_axis_min, z_axis_max)],
-    ),
+    &with_tick_functions(args, [frame_x, frame_y, (z_axis_min, z_axis_max)]),
   )?;
   // A `PlotLabel` sets a title above the finished picture.
   let svg = with_plot_label(svg, args, svg_width, svg_height);
