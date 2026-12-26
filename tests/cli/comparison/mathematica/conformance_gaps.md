@@ -24,6 +24,14 @@ recorded so they are not investigated twice.
 form depends on which count is too large. Woxi leaves the call unevaluated
 without a message.
 
+### Long message arguments are not abbreviated
+
+Wolfram prints the expressions inside a message in `Short` form, so a long
+list reads `{1, 2, 3, 4, 5, …, <<990>>}`. Woxi does not implement `Short`, so
+it prints every element. On a large array, such as a 512×512 matrix passed to
+`Fourier` with a string inside, that makes messages megabytes long, and laying
+them out in Woxi Studio takes minutes.
+
 ### `ListPlot3D` of a height array with a three-range `DataRange`
 
 `ListPlot3D[matrix, DataRange -> {{x0, x1}, {y0, y1}, {z0, z1}}]` reports
@@ -12484,6 +12492,9 @@ The linear gauges' `GaugeMarkers -> "BarMarker"` (parallel bars from the
 start of the scale, one strip per value) and `GaugeLabels` placement (a
 text beside the scale, `Placed[label, side]` picking the side) approximate
 WL's look rather than reproduce its geometry.
+`AngularGauge` takes only one marker other than its needle, `GaugeMarkers ->
+Placed[ChartElementData["Sector"], "DivisionInterval"]`, always as a ring of
+20 sectors.
 `AngularGauge` draws its `GaugeLabels` across the dial below the hub, but
 ignores `ScaleOrigin`: WL turns the scale for it (`ScaleOrigin -> Left`
 starts the scale at the right and runs it clockwise around the whole
