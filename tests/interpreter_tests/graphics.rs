@@ -60427,6 +60427,34 @@ mod show_function {
     }
   }
 
+  /// Regression: a plot curve combined with other graphics was drawn 1.5 pt
+  /// wide instead of the 2 pt it has on its own. A thickness given in
+  /// `PlotStyle` still wins.
+  #[test]
+  fn show_keeps_the_default_curve_thickness() {
+    for (plot, width) in [
+      ("Plot[Sin[x], {x, 0, 5}, Axes -> False]", "2.00"),
+      (
+        "ParametricPlot[{Cos[t], 2 Sin[t]}, {t, 0, 2 Pi}, Axes -> False, \
+         PlotStyle -> Red]",
+        "2.00",
+      ),
+      (
+        "Plot[Sin[x], {x, 0, 5}, Axes -> False, \
+         PlotStyle -> AbsoluteThickness[3]]",
+        "3.00",
+      ),
+    ] {
+      let svg =
+        export_svg(&format!("Show[Graphics[{{Point[{{0, 0}}]}}], {plot}]"));
+      assert!(
+        svg.contains(&format!("stroke-width=\"{width}\"")),
+        "{plot}: {svg}"
+      );
+      assert!(!svg.contains("stroke-width=\"1.50\""), "{plot}: {svg}");
+    }
+  }
+
   /// Regression: among the options a shown graphic carries itself the first
   /// setting of a name is the one in force, but `Show` let the last one
   /// win — so a framed region `ParametricPlot[…, Axes -> False]` (whose

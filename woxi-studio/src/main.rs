@@ -4870,6 +4870,62 @@ fn setter_bar_fits(
     && (0..count).all(is_compact_icon)
 }
 
+/// The width shared by the buttons of a setter bar whose labels stand in a
+/// column: that of the widest label, at the control's `choice_size` or the
+/// size its own `Style[…, n]` gives it, plus the button's padding.
+fn setter_cell_width(
+  value_labels: &[String],
+  value_label_svgs: &[Option<svg::Handle>],
+  value_label_runs: &[Vec<woxi::functions::graphics::LabelRun>],
+  choice_size: f32,
+) -> f32 {
+  // The advance of the monospaced label font is 0.602 em in DejaVu Sans
+  // Mono and Menlo; a hair more keeps the widest label on one line.
+  const ADVANCE: f32 = 0.61;
+  let widest = value_labels
+    .iter()
+    .enumerate()
+    .map(|(i, label)| {
+      if value_label_svgs.get(i).is_some_and(Option::is_some) {
+        return SETTER_ICON_SLOT.0;
+      }
+      let size = value_label_runs
+        .get(i)
+        .into_iter()
+        .flatten()
+        .filter_map(|run| run.size)
+        .map(|size| size as f32)
+        .fold(choice_size, f32::max);
+      let chars = label.lines().map(|l| l.chars().count()).max();
+      chars.unwrap_or(0) as f32 * size * ADVANCE
+    })
+    .fold(0.0, f32::max);
+  widest.ceil() + 20.0
+}
+
+/// Whether the control at `ctrl_idx` is a checkbox, setter bar or popup menu
+/// with a text written right after it in the same `Row` (`Row[{Control[{{on,
+/// False, ""}, {True, False}}], "show grid"}]`). It then takes only the room
+/// it needs, so the text stands beside it instead of at the far end of the
+/// line. A radio bar wraps to the width it is given and a slider fills it, so
+/// those two keep their share of the line.
+fn compact_choice_before_caption(
+  state: &manipulate::ManipulateState,
+  ctrl_idx: usize,
+) -> bool {
+  matches!(
+    state.controls.get(ctrl_idx),
+    Some(manipulate::ControlState::Discrete {
+      radio: false,
+      slider: false,
+      ..
+    })
+  ) && matches!(
+    state.controls.get(ctrl_idx + 1),
+    Some(manipulate::ControlState::Heading { .. })
+  ) && state.joins_previous_control(ctrl_idx + 1)
+}
+
 /// The size a setter-bar button draws its choice icon at.
 const SETTER_ICON_SLOT: (f32, f32) = (24.0, 14.0);
 
@@ -5382,7 +5438,10 @@ fn render_manipulate_widget<'a>(
       }
       // A slider given a width of its own (`ImageSize -> Tiny`) takes only
       // the room it needs on its line instead of an equal share of it.
-      let item_width = if fixed_slider_width(state, ctrl_idx).is_some() {
+      // So does a compact choice control its `Row` puts a caption after.
+      let item_width = if fixed_slider_width(state, ctrl_idx).is_some()
+        || compact_choice_before_caption(state, ctrl_idx)
+      {
         iced::Length::Shrink
       } else {
         Fill
@@ -5747,15 +5806,15 @@ fn render_manipulate_widget<'a>(
               segment_of[i] = (pos, line.len());
             }
           }
-          // In a grid the cells of a column line up, so every button takes
-          // the width of the widest text label.
-          let cell_width = bar_grid.is_some().then(|| {
-            let chars = value_labels
-              .iter()
-              .map(|l| l.chars().count())
-              .max()
-              .unwrap_or(1);
-            chars as f32 * 7.0 + 20.0
+          // The cells of a column line up, in a grid as in a vertical bar,
+          // so every button takes the width of the widest label.
+          let cell_width = (bar_grid.is_some() || is_vertical).then(|| {
+            setter_cell_width(
+              value_labels,
+              value_label_svgs,
+              value_label_runs,
+              choice_size,
+            )
           });
           // A `Background -> color` option paints the faces the way it
           // paints a `Button`'s (a selected segment keeps the accent so the
@@ -28682,6 +28741,51 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k$$ = 1, $CellContext`kind$$ = \"li
       }
       other => panic!("unexpected controls: {other:?}"),
     }
+  }
+
+  /// The buttons of a vertical bar share the width of the widest label, at
+  /// the size the labels are drawn at; an icon counts with its slot.
+  #[test]
+  fn setter_cells_take_the_width_of_the_widest_label() {
+    let labels = |l: &[&str]| -> Vec<String> {
+      l.iter().map(|s| (*s).to_string()).collect()
+    };
+    let words = labels(&["low", "a rather long level"]);
+    let width = setter_cell_width(&words, &[None, None], &[], 12.0);
+    // 19 characters of 0.602 em, plus 10 px of padding on either side.
+    assert!((19.0 * 7.224 + 20.0..19.0 * 7.6 + 20.0).contains(&width));
+    assert!(setter_cell_width(&words, &[None, None], &[], 18.0) > width);
+
+    let icon = svg::Handle::from_memory(b"<svg/>".to_vec());
+    let short = labels(&["a", "b"]);
+    assert_eq!(
+      setter_cell_width(&short, &[Some(icon), None], &[], 12.0),
+      SETTER_ICON_SLOT.0 + 20.0
+    );
+  }
+
+  /// A caption written after a checkbox, setter bar or popup in one `Row`
+  /// stands beside it; a control without one, or a radio bar, keeps its
+  /// full share of the line.
+  #[test]
+  fn choice_before_a_caption_takes_only_its_own_width() {
+    let compact = |panel: &str| {
+      let expr =
+        woxi::interpret_to_expr(&format!("Manipulate[on, {panel}]")).unwrap();
+      let state = manipulate::ManipulateState::from_expr(&expr).unwrap();
+      compact_choice_before_caption(&state, 0)
+    };
+    let row = |choices: &str| {
+      format!("Row[{{Control[{{{{on, 1, \"\"}}, {choices}}}], \"grid\"}}]")
+    };
+    assert!(compact(&row("{True, False}")));
+    assert!(compact(&row("{1, 2, 3}")));
+    assert!(compact(&row("{1, 2, 3}, ControlType -> PopupMenu")));
+    assert!(!compact(&row("{1, 2, 3}, ControlType -> RadioButtonBar")));
+    assert!(!compact(&row("0, 1")));
+    // A text of its own line is no caption of the control above it.
+    assert!(!compact("{{on, True, \"\"}, {True, False}}, \"grid\""));
+    assert!(!compact("{{on, True, \"\"}, {True, False}}"));
   }
 
   /// Without `Appearance -> "Vertical"` the bar stays the default horizontal

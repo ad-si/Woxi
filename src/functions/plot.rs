@@ -4650,8 +4650,8 @@ pub(crate) struct SeriesStyle {
   /// `color` as written (evaluated), kept for the plot expression; see
   /// `PlotSeriesData::color_expr`.
   pub color_expr: Option<Expr>,
-  /// Line thickness in display pixels (e.g. 1.5 = default, 2.0 = Thick).
-  /// None means use the default (1.5px).
+  /// Line thickness in display pixels (2.0 = Thick).
+  /// None means use the default ([`DEFAULT_CURVE_THICKNESS`]).
   pub thickness: Option<f64>,
   /// A relative `Thickness[t]`: the fraction `t` of the picture's width,
   /// resolved once the picture's size is known (see
@@ -10943,8 +10943,12 @@ fn series_opacity(plot_style: &[SeriesStyle], idx: usize) -> f64 {
   }
 }
 
-/// Get the line thickness (in render-space units) for a series.
-/// Default is 20 (2px at display size with RESOLUTION_SCALE=10).
+/// Width of a plot curve without an explicit thickness, in points: WL 15
+/// draws plot curves with `AbsoluteThickness[2]`, on their own or in `Show`.
+pub(crate) const DEFAULT_CURVE_THICKNESS: f64 = 2.0;
+
+/// Get the line thickness (in render-space units) for a series, by default
+/// [`DEFAULT_CURVE_THICKNESS`].
 /// A relative `Thickness[t]` is the fraction `t` of `area_width`, the
 /// width of the drawn picture in render-space units.
 fn series_thickness(
@@ -10952,8 +10956,8 @@ fn series_thickness(
   idx: usize,
   area_width: f64,
 ) -> u32 {
-  // WL 15 draws plot curves with `AbsoluteThickness[2]`.
-  let default_thickness = 20; // 2px * RESOLUTION_SCALE
+  let default_thickness =
+    (DEFAULT_CURVE_THICKNESS * RESOLUTION_SCALE as f64).round() as u32;
   if plot_style.is_empty() {
     return default_thickness;
   }
