@@ -7453,10 +7453,15 @@ fn wrap_text_to_measures(
           continue;
         }
         // A word too wide for a line of its own is broken between its
-        // characters, as the front end does; the rest starts a new line.
+        // characters, as the front end does, after its last hyphen that
+        // fits (`10-19` as `10-` and `19`) where it has one; the rest
+        // starts a new line. A number that fits by `digit_measure` stays
+        // whole.
+        let whole_number = is_digit_run(word);
         let mut word: Vec<char> = word.chars().collect();
         while break_words
           && !started
+          && !whole_number
           && word.len() > 1
           && measure(&word.iter().collect::<String>()) > width
         {
@@ -7465,6 +7470,11 @@ fn wrap_text_to_measures(
             && measure(&word[..=n].iter().collect::<String>()) <= width
           {
             n += 1;
+          }
+          if let Some(p) = word[..n].iter().rposition(|c| *c == '-')
+            && p > 0
+          {
+            n = p + 1;
           }
           lines.push(word.drain(..n).collect());
         }
@@ -7478,6 +7488,15 @@ fn wrap_text_to_measures(
     .join("\n")
 }
 
+/// Whether `word` is a run of digits, or a decimal number (`0.500`), which
+/// breaks the same way.
+fn is_digit_run(word: &str) -> bool {
+  word.chars().count() > 1
+    && word.chars().all(|c| c.is_ascii_digit() || c == '.')
+    && word.chars().filter(|c| *c == '.').count() <= 1
+    && word.chars().any(|c| c.is_ascii_digit())
+}
+
 /// `word` as the pieces it is set in: a run of digits wider than `width`
 /// (`measure` giving a string's length in its unit) is cut into pieces as
 /// long as fit, each but the last ending in a hyphen; any other word, or a
@@ -7487,12 +7506,7 @@ fn break_digit_run(
   width: f64,
   measure: &impl Fn(&str) -> f64,
 ) -> Vec<String> {
-  // A decimal number (`0.500`) breaks the same way as a run of digits.
-  let is_digit_run = word.chars().count() > 1
-    && word.chars().all(|c| c.is_ascii_digit() || c == '.')
-    && word.chars().filter(|c| *c == '.').count() <= 1
-    && word.chars().any(|c| c.is_ascii_digit());
-  if !is_digit_run || measure(word) <= width {
+  if !is_digit_run(word) || measure(word) <= width {
     return vec![word.to_string()];
   }
   let digits: Vec<char> = word.chars().collect();

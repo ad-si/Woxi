@@ -2545,6 +2545,25 @@ mod typeset_row_items_in_text_face {
     }
   }
 
+  /// In a fixed-width `Text@Grid` column, a word too wide for the column
+  /// breaks after its hyphen (`10-` and `19`) rather than between other
+  /// letters; a number that fits the front end's metrics stays whole
+  /// (`0.4593` in four ems), while a longer one breaks with a hyphen
+  /// (`45.9-` and `3` in three ems).
+  #[test]
+  fn text_grid_fixed_columns_break_words_after_hyphens() {
+    clear_state();
+    let svg = interpret(
+      r#"ExportString[Text@Grid[{{"10-19", 0.4593, 45.93}}, ItemSize -> {{3, 4, 3}}], "SVG"]"#,
+    )
+    .unwrap();
+    assert!(svg.contains(">10-</tspan>"), "{svg}");
+    assert!(svg.contains(">19</tspan>"), "{svg}");
+    assert!(svg.contains(">0.4593<"), "{svg}");
+    assert!(svg.contains(">45.9-</tspan>"), "{svg}");
+    assert!(svg.contains(">3</tspan>"), "{svg}");
+  }
+
   /// A `Row` cell holding a matrix that is wider than its fixed `ItemSize`
   /// column breaks between its items, so the matrix goes under its label
   /// instead of running into the next column; one that fits stays on one

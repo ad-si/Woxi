@@ -39927,6 +39927,52 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// The top of every `<text>` element (its baseline less a cap height
+    /// of 0.72 em), paired with its content.
+    fn text_tops(svg: &str) -> Vec<(String, f64)> {
+      svg
+        .split("<text ")
+        .skip(1)
+        .filter_map(|t| {
+          let attr = |name: &str| -> Option<f64> {
+            t.split_once(&format!(" {name}=\""))
+              .or_else(|| t.split_once(&format!("{name}=\"")))?
+              .1
+              .split_once('"')?
+              .0
+              .parse()
+              .ok()
+          };
+          let content = t.split_once('>')?.1.split_once("</text>")?.0;
+          Some((content.to_string(), attr("y")? - 0.72 * attr("font-size")?))
+        })
+        .collect()
+    }
+
+    /// The top tick label of an explicit `PlotRange` ending on a tick,
+    /// and labels `Placed` above bars reaching close to it, stay inside
+    /// the image instead of being cut off at its top edge.
+    #[test]
+    fn bar_chart_labels_near_top_of_plot_range_fit() {
+      for code in [
+        "BarChart[{1, 2, 3}, PlotRange -> {0, 3}]",
+        "BarChart[{10, 20, 34}, PlotRange -> {0, 35}, \
+         ChartLabels -> Placed[{\"a\", \"b\", \"c\"}, Above]]",
+        "BarChart[{{2, 4, 4}, {7, 12, 13}, {10, 0, 7}}, PlotRange -> {0, 35}, \
+         ChartLayout -> \"Stacked\", ImageSize -> {200, 120}, \
+         AspectRatio -> 0.7, ChartLabels -> {Placed[{\"a\", \"b\", \"c\"}, \
+         Above], None}]",
+      ] {
+        let svg = export_svg(code);
+        let tops = text_tops(&svg);
+        assert!(!tops.is_empty(), "{code}: no labels");
+        // Up to rounding to whole render units.
+        for (text, top) in tops {
+          assert!(top >= -1.0, "{code}: label {text:?} cut off at top ({top})");
+        }
+      }
+    }
+
     #[test]
     fn bar_chart_grouped_basic() {
       // 4 groups, 2 bars each → 8 bars with 2 colors
