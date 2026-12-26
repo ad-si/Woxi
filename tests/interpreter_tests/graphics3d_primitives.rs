@@ -1206,6 +1206,55 @@ mod solids {
     );
   }
 
+  /// `Arrow[BSplineCurve[…]]` and `Arrow[BezierCurve[…]]` draw a line
+  /// arrow along the sampled curve. Regression: the curve was not
+  /// recognized as an arrow path, so nothing was drawn at all.
+  #[test]
+  fn arrow_along_a_spline_curve_is_drawn() {
+    let range = "PlotRange -> {{-2, 2}, {-2, 2}, {-2, 2}}";
+    let pts = "{{1, 0, 0}, {0, 1, 0}, {-1, 0, 0}, {0, -1, 1}}";
+    let empty = svg(&format!("Graphics3D[{{}}, {range}]"));
+    for curve in ["BSplineCurve", "BezierCurve"] {
+      let arrow = svg(&format!("Graphics3D[Arrow[{curve}[{pts}]], {range}]"));
+      let line = svg(&format!("Graphics3D[{curve}[{pts}], {range}]"));
+      assert_ne!(arrow, empty, "{curve}");
+      // The arrow adds a head to the plain curve.
+      assert!(arrow.contains("<polyline"), "{curve}: {arrow}");
+      assert!(
+        polygon_count(&arrow) > polygon_count(&line),
+        "{curve}: {arrow}"
+      );
+    }
+  }
+
+  /// `Arrow[Line[pts]]` is the same arrow as `Arrow[pts]`.
+  #[test]
+  fn arrow_of_a_line_matches_arrow_of_its_points() {
+    let range = "PlotRange -> {{-2, 2}, {-2, 2}, {-2, 2}}";
+    let pts = "{{0, 0, 0}, {1, 0, 0}, {1, 1, 1}}";
+    assert_eq!(
+      svg(&format!("Graphics3D[Arrow[Line[{pts}]], {range}]")),
+      svg(&format!("Graphics3D[Arrow[{pts}], {range}]"))
+    );
+  }
+
+  /// Several `{size, position}` heads in `Arrowheads` each draw a head
+  /// along an arrow that follows a spline.
+  #[test]
+  fn arrowheads_at_positions_along_a_spline_arrow() {
+    let range = "PlotRange -> {{-2, 2}, {-2, 2}, {-2, 2}}";
+    let pts = "{{1, 0, 0}, {0, 1, 0}, {-1, 0, 0}, {0, -1, 1}}";
+    let one = svg(&format!(
+      "Graphics3D[{{Arrowheads[{{{{0.05, 0.5}}}}], \
+       Arrow[BSplineCurve[{pts}]]}}, {range}]"
+    ));
+    let two = svg(&format!(
+      "Graphics3D[{{Arrowheads[{{{{0.05, 0.3}}, {{0.05, 0.7}}}}], \
+       Arrow[BSplineCurve[{pts}]]}}, {range}]"
+    ));
+    assert_eq!(polygon_count(&two), 2 * polygon_count(&one), "{two}");
+  }
+
   /// `Text[expr, {p1, p2, …}]` with a list of points as its position
   /// labels the first point. Regression: the label was dropped.
   #[test]
