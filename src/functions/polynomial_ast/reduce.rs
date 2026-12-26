@@ -235,6 +235,16 @@ fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return result;
   }
+  // A list holding one condition is that condition: `Reduce[{p && q}, …]`
+  // is `Reduce[p && q, …]`.
+  if let Some(Expr::List(items)) = args.first()
+    && let [only] = items.as_slice()
+    && !matches!(only, Expr::List(_))
+  {
+    let mut rewritten = args.to_vec();
+    rewritten[0] = only.clone();
+    return reduce_ast(&rewritten);
+  }
   // A list of inequalities is their conjunction: `Reduce[{p, q}, x]` is
   // `Reduce[p && q, x]`. Lists holding equations keep their dedicated
   // elimination path.
@@ -347,13 +357,106 @@ fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(result) = try_linear_integer_reduce(args) {
     return Ok(result);
   }
+  if let Some(result) = try_linear_rational_reduce(&over_reals_if_ordered(args))
+  {
+    return Ok(result);
+  }
+  if let Some(result) = try_linear_real_reduce(args) {
+    return Ok(result);
+  }
+  // Machine numbers keep a linear system (`!(0.5 > x > 0) && x >= 0`) from
+  // the exact linear engine: it is solved exactly instead and numericized,
+  // with `Reduce::ratnz`, as Wolfram does.
+  if let Some(numeric) = reduce_rationalized_linear(args) {
+    return Ok(numeric);
+  }
   if let Some(result) = try_polynomial_inequalities(args) {
     return Ok(result);
   }
-  if let Some(result) = try_linear_rational_reduce(args) {
-    return Ok(result);
-  }
   reduce_internal_ast(args)
+}
+
+/// The linear system of `args` decomposed over the reals, when it is one:
+/// either `Reals` is named or, without a domain, every variable occurs in an
+/// inequality, which makes it real (`Reduce[x >= 0 && y >= 0 && x + y <= 1,
+/// {x, y}]` is decomposed as it is with `Reals`). Machine coefficients are
+/// rationalized, solved exactly and numericized, with `Reduce::ratnz`, as
+/// Wolfram does.
+fn try_linear_real_reduce(args: &[Expr]) -> Option<Expr> {
+  let reals = Expr::Identifier("Reals".into());
+  let (system, spec) = match args {
+    [system, spec] if implicitly_real_system(system, spec) => (system, spec),
+    [system, spec, Expr::Identifier(d)] if d == "Reals" => (system, spec),
+    _ => return None,
+  };
+  if !crate::functions::math_ast::contains_inexact_real(system) {
+    // An explicit `Reals` request has already been tried as it is.
+    return (args.len() == 2)
+      .then(|| {
+        try_linear_rational_reduce(&[system.clone(), spec.clone(), reals])
+      })
+      .flatten();
+  }
+  reduce_rationalized_linear(&[system.clone(), spec.clone(), reals])
+}
+
+/// Whether `system` is a combination of comparisons in which no `!=`
+/// appears and every one of at least two variables of `spec` occurs in an
+/// order relation (`<`, `<=`, `>`, `>=`), which makes all of them real.
+fn implicitly_real_system(system: &Expr, spec: &Expr) -> bool {
+  fn walk(expr: &Expr, ordered: &mut Vec<String>) -> bool {
+    match expr {
+      Expr::Identifier(b) if b == "True" || b == "False" => true,
+      Expr::BinaryOp {
+        op: BinaryOperator::And | BinaryOperator::Or,
+        left,
+        right,
+      } => walk(left, ordered) && walk(right, ordered),
+      Expr::FunctionCall { name, args } if name == "And" || name == "Or" => {
+        args.iter().all(|a| walk(a, ordered))
+      }
+      Expr::List(items) => items.iter().all(|a| walk(a, ordered)),
+      Expr::Comparison {
+        operands,
+        operators,
+      } => {
+        if operators.iter().any(|op| {
+          !matches!(
+            op,
+            ComparisonOp::Equal
+              | ComparisonOp::Less
+              | ComparisonOp::LessEqual
+              | ComparisonOp::Greater
+              | ComparisonOp::GreaterEqual
+          )
+        }) {
+          return false;
+        }
+        if operators.iter().any(|op| *op != ComparisonOp::Equal) {
+          for operand in operands {
+            constraint_variables(operand, ordered);
+          }
+        }
+        true
+      }
+      Expr::FunctionCall { name, args } if name == "Inequality" => {
+        let ops_ok = args.iter().skip(1).step_by(2).all(|op| {
+          matches!(op, Expr::Identifier(o)
+            if matches!(o.as_str(), "Less" | "LessEqual" | "Greater" | "GreaterEqual" | "Equal"))
+        });
+        if ops_ok {
+          constraint_variables(expr, ordered);
+        }
+        ops_ok
+      }
+      _ => false,
+    }
+  }
+  let vars = extract_reduce_vars(spec);
+  let mut ordered = Vec::new();
+  vars.len() >= 2
+    && walk(system, &mut ordered)
+    && vars.iter().all(|v| ordered.contains(v))
 }
 
 /// Inequalities between polynomials in several real variables, as cylindrical
@@ -1534,6 +1637,45 @@ fn numericized(exact: Expr) -> Option<Expr> {
       matches!(e, Expr::Real(r) if *r == 0.0).then(|| Expr::Integer(0))
     },
   ))
+}
+
+/// The arguments of `Reduce` with the domain `Reals` made explicit when none
+/// is given and the system holds order comparisons alone: every variable is
+/// ordered somewhere, so real.
+fn over_reals_if_ordered(args: &[Expr]) -> Vec<Expr> {
+  let mut args = args.to_vec();
+  if args.len() == 2
+    && has_order_atom(&args[0])
+    && !has_atom(&args[0], CompOp::Equal)
+    && !has_atom(&args[0], CompOp::NotEqual)
+  {
+    args.push(id_expr("Reals"));
+  }
+  args
+}
+
+/// `Reduce` of a linear system with machine numbers, by the exact linear
+/// engine on its rationalization; the answer numericized after a
+/// `Reduce::ratnz`. `None` when the system has no machine numbers, or is
+/// still out of the engine's reach once exact.
+fn reduce_rationalized_linear(args: &[Expr]) -> Option<Expr> {
+  let system = args.first()?;
+  if !crate::functions::math_ast::contains_inexact_real(system) {
+    return None;
+  }
+  let exact = crate::evaluator::evaluate_function_call_ast(
+    "Rationalize",
+    &[system.clone(), Expr::Integer(0)],
+  )
+  .ok()?;
+  if crate::functions::math_ast::contains_inexact_real(&exact) {
+    return None;
+  }
+  let mut rewritten = args.to_vec();
+  rewritten[0] = exact;
+  let result = try_linear_rational_reduce(&over_reals_if_ordered(&rewritten))?;
+  crate::emit_message(RATNZ);
+  numericized(result)
 }
 
 /// Core reduction logic.

@@ -3720,7 +3720,8 @@ fn needs_paren_in_product(expr: &Expr) -> bool {
       needs_paren_in_product(&args[0])
     }
     Expr::FunctionCall { name, args } => {
-      (name == "Plus" && args.len() >= 2)
+      (matches!(name.as_str(), "Plus" | "Element" | "NotElement")
+        && args.len() >= 2)
         // Negative term Times[-n, ...] renders with a leading minus sign
         // and also needs parens when used as a multiplicand/Power base.
         || (name == "Times"
@@ -4023,6 +4024,8 @@ fn infix_operator_symbol(head: &str) -> Option<&'static str> {
     "StringJoin" => "<>",
     "Alternatives" => "|",
     "Dot" => ".",
+    "Element" => "\u{2208}",
+    "NotElement" => "\u{2209}",
     _ => return None,
   })
 }
@@ -4033,12 +4036,26 @@ fn box_operator_precedence(head: &str) -> Option<u16> {
     "Alternatives" => 160,
     "And" | "Or" => 215,
     "Not" => 230,
+    "Element" | "NotElement" => 250,
     "Plus" => 310,
     "Times" => 400,
     "Dot" => 490,
     "StringJoin" => 600,
     _ => return None,
   })
+}
+
+/// The FrontEnd's template of a number domain, `TemplateBox[{}, "Reals"]`,
+/// which is drawn as its double-struck letter ℝ.
+fn number_domain_box(domain: &Expr) -> Option<Expr> {
+  let Expr::Identifier(name) = domain else {
+    return None;
+  };
+  crate::functions::graphics::number_domain_glyph(name)?;
+  Some(call(
+    "TemplateBox",
+    vec![Expr::List(Vec::new().into()), str_expr(name)],
+  ))
 }
 
 /// Box of an operand of the `parent` infix/prefix operator, parenthesized
@@ -4048,6 +4065,12 @@ fn box_operator_precedence(head: &str) -> Option<u16> {
 /// y}]}]`).
 fn box_infix_operand(operand: &Expr, parent: &str) -> Expr {
   let operand = canonical_operator_call(operand);
+  // The domain of a membership is set as its letter: `x ∈ ℝ`.
+  if matches!(parent, "Element" | "NotElement")
+    && let Some(domain) = number_domain_box(&operand)
+  {
+    return domain;
+  }
   let boxed = expr_to_box_form(&operand);
   let needs_paren = match (&operand, box_operator_precedence(parent)) {
     (Expr::FunctionCall { name, args }, Some(parent_prec))
@@ -6146,6 +6169,12 @@ fn default_box_form(expr: &Expr) -> Expr {
         unreachable!("guarded by the match arm")
       };
       grid_tag_box(rows, expr_to_box_form)
+    }
+    // `Column[{a, b}, …]` is a one-column grid box tagged "Column".
+    Expr::FunctionCall { name, args }
+      if name == "Column" && column_tag_box(args).is_some() =>
+    {
+      column_tag_box(args).unwrap()
     }
     Expr::FunctionCall { name, args }
       if name == "Subscript" && args.len() == 2 =>
@@ -9810,6 +9839,7 @@ fn tf_prec(expr: &Expr) -> f64 {
       "Plus" if args.len() >= 2 => of("Plus"),
       "Times" if args.len() >= 2 => of("Times"),
       "Power" if args.len() == 2 => of("Power"),
+      "Alternatives" if args.len() >= 2 => of("Alternatives"),
       "And" | "Or" | "Xor" | "Not" | "Equal" | "Unequal" | "Less"
       | "LessEqual" | "Greater" | "GreaterEqual" | "Inequality" | "ForAll"
       | "Exists" | "NotExists" | "Sum" | "Product" | "Integrate" | "Limit"
@@ -9891,6 +9921,13 @@ fn tf_infix(head: &str, args: &[Expr]) -> Expr {
     }
     let same_head =
       matches!(arg, Expr::FunctionCall { name, .. } if name == head);
+    if i > 0
+      && matches!(head, "Element" | "NotElement")
+      && let Some(domain) = number_domain_box(arg)
+    {
+      parts.push(domain);
+      continue;
+    }
     let p = tf_prec(arg);
     let bracket =
       p < prec || (p == prec && !(same_head && tf_infix_is_associative(head)));
@@ -11382,6 +11419,126 @@ fn grid_tag_box(rows: &[Expr], cell: impl Fn(&Expr) -> Expr) -> Expr {
       str_expr("Grid"),
     ],
   )
+}
+
+/// The FrontEnd's box for `Column[{a, b, …}, alignment, spacing, opts]`: a
+/// one-column grid box in the "Column" base style, tagged so it reads back
+/// as a `Column`:
+/// `TagBox[GridBox[{{a}, {b}, …}, GridBoxAlignment -> {"Columns" ->
+/// {{Left}}}, DefaultBaseStyle -> "Column", GridBoxItemSize -> {…}],
+/// "Column"]`. A spacing becomes the rows' `GridBoxSpacings` and an
+/// `ItemStyle` the `GridBoxItemStyle`. `None` for arguments `Column` leaves
+/// as they are (no list, an option it does not box).
+fn column_tag_box(args: &[Expr]) -> Option<Expr> {
+  let Some(Expr::List(items)) = args.first() else {
+    return None;
+  };
+  let is_option =
+    |e: &Expr| matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. });
+  let positional: Vec<&Expr> =
+    args[1..].iter().take_while(|a| !is_option(a)).collect();
+  let options = &args[1 + positional.len()..];
+  if positional.len() > 2 || !options.iter().all(is_option) {
+    return None;
+  }
+  let rule = |k: Expr, v: Expr| Expr::Rule {
+    pattern: Box::new(k),
+    replacement: Box::new(v),
+  };
+  // `{"Columns" -> {{v}}}`-style specs, the value repeated for every one.
+  let cyclic = |v: Expr| Expr::List(vec![Expr::List(vec![v].into())].into());
+  let mut alignment = positional
+    .first()
+    .map_or_else(|| Expr::Identifier("Left".into()), |a| (*a).clone());
+  let mut spacing = positional.get(1).map(|s| (*s).clone());
+  let mut item_style = None;
+  for option in options {
+    let (Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    }) = option
+    else {
+      return None;
+    };
+    match pattern.as_ref() {
+      Expr::Identifier(k) if k == "Alignment" => {
+        alignment = replacement.as_ref().clone();
+      }
+      Expr::Identifier(k) if k == "Spacings" => {
+        spacing = Some(replacement.as_ref().clone());
+      }
+      Expr::Identifier(k) if k == "ItemStyle" => {
+        item_style = Some(replacement.as_ref().clone());
+      }
+      _ => return None,
+    }
+  }
+  let rows: Vec<Expr> = items
+    .iter()
+    .map(|item| Expr::List(vec![expr_to_box_form(item)].into()))
+    .collect();
+  let mut grid_args = vec![
+    Expr::List(rows.into()),
+    rule(
+      Expr::Identifier("GridBoxAlignment".into()),
+      Expr::List(vec![rule(str_expr("Columns"), cyclic(alignment))].into()),
+    ),
+    rule(
+      Expr::Identifier("DefaultBaseStyle".into()),
+      str_expr("Column"),
+    ),
+    rule(
+      Expr::Identifier("GridBoxItemSize".into()),
+      Expr::List(
+        vec![
+          rule(
+            str_expr("Columns"),
+            cyclic(Expr::Identifier("Automatic".into())),
+          ),
+          rule(
+            str_expr("Rows"),
+            cyclic(Expr::Identifier("Automatic".into())),
+          ),
+        ]
+        .into(),
+      ),
+    ),
+  ];
+  if let Some(style) = item_style {
+    grid_args.push(rule(
+      Expr::Identifier("GridBoxItemStyle".into()),
+      Expr::List(
+        vec![
+          rule(str_expr("Columns"), cyclic(style.clone())),
+          rule(str_expr("Rows"), cyclic(style)),
+        ]
+        .into(),
+      ),
+    ));
+  }
+  if let Some(spacing) = spacing {
+    grid_args.push(rule(
+      Expr::Identifier("GridBoxSpacings".into()),
+      Expr::List(
+        vec![
+          rule(
+            str_expr("Columns"),
+            cyclic(Expr::Identifier("Automatic".into())),
+          ),
+          rule(str_expr("Rows"), cyclic(spacing)),
+        ]
+        .into(),
+      ),
+    ));
+  }
+  Some(call(
+    "TagBox",
+    vec![call("GridBox", grid_args), str_expr("Column")],
+  ))
 }
 
 /// Convert an expression to its TraditionalForm box tree for typeset SVG

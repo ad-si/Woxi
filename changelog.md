@@ -2,6 +2,77 @@
 
 # Unreleased
 
+- `DistributionParameterAssumptions` covers over 90 distributions, including
+    those with list parameters (`DirichletDistribution`), bounds
+    (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
+    and `DistributionParameterQ` rejects values that violate them.
+- `Element` and `NotElement` are typeset infix with double-struck number
+    domains (`x ∈ ℝ`) in StandardForm, and the boxes read back as input.
+- `PDF` evaluates a `FisherHypergeometricDistribution` with explicit counts.
+- Woxi Studio shows the choices of a `PopupMenu` over images as thumbnails
+    and selects the one that was picked; every entry used to read `-Image-`
+    and pick the first image.
+- A two-parameter `ParametricPlot` evaluates its `ColorFunction` once per
+    vertex instead of up to four times, which makes slow ones up to about
+    2.5 times faster.
+- `Graphics3D` shows only the last drawn of several translucent faces lying
+    exactly on one another (a wall shared by two translucent cells), as
+    Wolfram does, instead of blending all of their colors.
+- `Clock[…]` runs in the widgets of Woxi Studio, redrawing the picture as
+    it goes, where it used to stand at its starting value.
+- `AngularGauge` takes `GaugeFaceStyle`, `GaugeFrameStyle` and a ring of
+    sectors (`GaugeMarkers -> Placed[ChartElementData["Sector"],
+    "DivisionInterval"]`), and `ThermometerGauge` takes `GaugeLabels`.
+- `StandardForm[a/b]` stacks its fraction in a `Row` or `Column`, and a
+    `Text[…]` in a fraction shows its words.
+- The outline of a `Polygon` in `Graphics3D` stops where a solid in front
+    starts to hide it. The far edge of a floor passing behind a cylinder
+    used to be drawn up to 23 pixels across it.
+- The Jacobi elliptic functions (`JacobiSN`, `JacobiCN`, `JacobiDN` and their
+    quotients) evaluate at complex machine arguments and parameters, where
+    they used to stay unevaluated and could stall plots of their real part.
+    Their circular and hyperbolic limits are evaluated too:
+    `JacobiSN[Pi/6, 0]` is `1/2`, not `Sin[Pi/6]`.
+- Plots draw a function whose values are real only up to rounding: outside
+    the real domain of `Log`, `Plot[Exp[Log[x]], {x, -2, 2}]` samples
+    `-1.5 + 1.8*^-16 I`, which used to be left out, so half of the line was
+    missing.
+- A graphics `Text` offset is measured by the sizes nested `Style`s give the
+    label's parts, and a label with a subscript by the height of its glyphs.
+    A digit script beside a base with its own size
+    (`Subscript[Style["w", 20], 1]`) is drawn at the script size of the text
+    around it instead of as a much smaller Unicode glyph.
+- In dark mode, `Graphics` primitives and labels without a color directive
+    are drawn in the theme's light foreground instead of black, which was
+    almost unreadable on a dark page. A picture with its own `Background`
+    gets the ink that contrasts with it. Woxi Studio redraws `Manipulate`
+    widgets when the theme changes, and keeps PDF exports dark on white.
+- Inline box notation ignores the bare spaces typed around an infix operator
+    (`"\!\(a + b\)"`, the `\(n = 1\)` limit of a typeset sum), which used to
+    be drawn on top of the operator's own spacing. A script written as a
+    group (`x\^\(k + 1\)`) sets its one-letter symbols in italics.
+- `NIntegrate` over a region bounded by quadratic comparisons
+    (`Boole[x^2 + 2 y^2 + 3 z^2 < 1]`) is about three times as fast.
+- `Plot3D` continues a surface over points where the function has no value
+    but a finite limit (`Plot3D[x + y^2 + 0./x, …]` along `x == 0`) instead
+    of slitting it open there, and always cuts a pole off at the automatic
+    vertical range, also when the plot is combined with others by `Show`.
+- `Plot` draws a curve up to the point where it stops being real, so the two
+    halves of a circle (`Plot[{Sqrt[1 - x^2], -Sqrt[1 - x^2]}, {x, -2, 2}]`)
+    meet instead of leaving a gap.
+- `NIntegrate` over a region bounded by quadratic comparisons
+    (`Boole[x^2 + 2 y^2 + 3 z^2 < 1]`) is about three times as fast.
+- `Plot3D`, `ListPlot3D` and `RevolutionPlot3D` honor a height range with
+    one end left open (`PlotRange -> {0, Automatic}`), `Contours -> n`
+    spaces its levels over the outlier-clipped automatic range, contour lines
+    under `ContourShading -> False` are translucent, `GraphicsGrid` sizes a
+    `Tooltip[picture, tip]` cell like its picture, and a 3D cell of a
+    graphics layout inside a `Manipulate` is fitted to its box.
+- `NIntegrate` over a region bounded by quadratic comparisons
+    (`Boole[x^2 + 2 y^2 + 3 z^2 < 1]`) is about three times as fast.
+- A `Manipulate` control without a caption shows a one-letter Latin variable
+    name (`k`) upright, as the front end does. Only lone lowercase Greek
+    letters (`θ`) are slanted.
 - The curves of `ParametricPlot3D` honor `Mesh`, `MeshFunctions`,
     `MeshStyle` and `MeshShading`: mesh points mark the curve at values of
     its parameter (or of the given `f[x, y, z, t]`), and the stretches
@@ -77,6 +148,10 @@
     form integral (e.g. `1/12 + y^2` for `x^2`), and `Convolve` accepts
     options such as `Assumptions -> t > 0`, which used to leave it
     unevaluated.
+- The range of a `ListPlot` or `ListLinePlot` starts at an explicit
+    `AxesOrigin` below the data instead of reaching out to 0
+    (`ListPlot[{5, 6, 7}, AxesOrigin -> {0.9, 0}]`), so a framed plot has no
+    stray axis line inside its frame.
 - A `ContourPlot` with a list of `ContourStyle`s keeps each contour's own
     style when merged by `Show`; every contour used to take the last style.
 - `ContourLabels -> f` labels each contour with the primitive
@@ -316,6 +391,9 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Woxi Studio: a slider whose variable the `Manipulate` body sets to
+    something that is no number (an equation, a string) shows that value in
+    full, instead of the last number it stood at.
 
 # 2026-12-07 - 0.5.0
 

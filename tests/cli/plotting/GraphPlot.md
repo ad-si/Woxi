@@ -7,6 +7,13 @@ $ wo 'Head[GraphPlot[{1 -> 2, 2 -> 3, 3 -> 1}]]'
 Graphics
 ```
 
+An empty edge list still gives a (blank) picture:
+
+```scrut
+$ wo 'Head[GraphPlot[{}]]'
+Graphics
+```
+
 A square matrix is taken directly as an adjacency matrix — symmetric
 matrices give undirected edges, anything else gives directed edges:
 

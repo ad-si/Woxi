@@ -7089,6 +7089,18 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       // print as the `-Graphics-` placeholder rather than the
       // `Graph[<n>, <m>]` data-structure summary.
       let evaluated = crate::evaluator::evaluate_expr_to_expr(&graph_expr)?;
+      // A graph without vertices (`GraphPlot[{}]`, as an edge list built
+      // by `Table`/`DeleteCases` can come out empty) is still drawn: an
+      // empty picture, not the `Graph` data structure.
+      if matches!(&evaluated, Expr::FunctionCall { name: en, args: eargs }
+        if en == "Graph"
+          && matches!(eargs.first(), Some(Expr::List(vs)) if vs.is_empty()))
+      {
+        return crate::evaluator::evaluate_expr_to_expr(&call(
+          "Graphics",
+          vec![Expr::List(Vec::new().into())],
+        ));
+      }
       // A second argument that is neither a position nor a vertex of the
       // graph is rejected. Numbers still pass: wolframscript hands them to
       // its legacy layout, which ignores them.

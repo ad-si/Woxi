@@ -620,6 +620,40 @@ mod table_with_step {
 mod union_sorting {
   use super::*;
 
+  #[test]
+  fn union_merges_machine_reals_one_ulp_apart() {
+    // Like SameQ, Union counts machine reals one ulp apart as one element;
+    // each is compared with the last one kept, so three neighboring floats
+    // leave the first and the third.
+    assert_eq!(
+      interpret("Union[{1.0000000000000002, 1., 2.}]").unwrap(),
+      "{1., 2.}"
+    );
+    assert_eq!(
+      interpret("Union[{1.0000000000000004, 1.0000000000000002, 1.}]").unwrap(),
+      "{1., 1.0000000000000004}"
+    );
+    assert_eq!(
+      interpret("Union[{{1., x}}, {{1.0000000000000002, x}}]").unwrap(),
+      "{{1., x}}"
+    );
+  }
+
+  #[test]
+  fn union_of_norms_keys_every_norm() {
+    // Norms of vectors with one squared length differ in the last bits;
+    // definitions made over their Union still answer for each of them.
+    assert_eq!(
+      interpret(
+        "m = Flatten[Table[Norm[{u, v}], {u, -100., 100.}, {v, -100., 100.}]]; \
+         Scan[(g[#] = 1) &, Union[m]]; \
+         Count[g /@ m, 1] == Length[m]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
   /// Sums of nested radicals that the canonical order does not yet rank
   /// transitively used to abort Union and Sort with a "comparison function
   /// does not correctly implement a total order" panic.
@@ -20961,6 +20995,43 @@ mod delete_positions_and_messages {
 
 mod replace_part_rules_and_patterns {
   use super::*;
+
+  #[test]
+  fn many_literal_positions_stay_fast() {
+    // Every element used to be compared with every rule: replacing
+    // 40000 entries of a 400 x 400 matrix took minutes.
+    assert_eq!(
+      interpret(
+        "pos = Tuples[Range[200], 2]; \
+         m = ReplacePart[ConstantArray[0, {400, 400}], Thread[pos -> 1]]; \
+         {Total[m, 2], m[[200, 200]], m[[201, 200]], m[[200, 201]]}"
+      )
+      .unwrap(),
+      "{40000, 1, 0, 0}"
+    );
+  }
+
+  #[test]
+  fn index_and_pattern_rules_keep_rule_order() {
+    // Rules found through an index and through a pattern still apply in
+    // the order they were given.
+    assert_eq!(
+      interpret("ReplacePart[{a, b, c}, {_?EvenQ -> x, 2 -> y, 3 -> z}]")
+        .unwrap(),
+      "{a, x, z}"
+    );
+    assert_eq!(
+      interpret("ReplacePart[{a, b, c}, {2 -> y, _?EvenQ -> x}]").unwrap(),
+      "{a, y, c}"
+    );
+    assert_eq!(
+      interpret(
+        "ReplacePart[{{a, b}, {c, d}}, {{-1, _} -> x, {2, 1} -> y, {1, -1} -> z}]"
+      )
+      .unwrap(),
+      "{{a, z}, {x, x}}"
+    );
+  }
 
   #[test]
   fn first_matching_rule_wins() {

@@ -2789,6 +2789,22 @@ mod differentiate_piecewise {
     assert!(result.warnings.is_empty(), "{:?}", result.warnings);
   }
 
+  /// Pieces between machine bounds written as reversed chains split the
+  /// line without messages, as their exact counterparts do.
+  #[test]
+  fn reversed_chain_with_machine_bounds() {
+    clear_state();
+    let result = interpret_with_stdout(
+      "D[Piecewise[{{q, x < 0}, {0, 0.5 > x > 0}, {2 q, x > 0.5}}], q]",
+    )
+    .unwrap();
+    assert_eq!(
+      result.result,
+      "Piecewise[{{1, x < 0}, {0, 0.5 > x > 0}, {2, x > 0.5}}, 0]"
+    );
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+  }
+
   #[test]
   fn explicit_default_ignored() {
     assert_eq!(
@@ -7102,9 +7118,11 @@ mod nintegrate {
   }
 
   // Helper to extract (re, im) from a "k.kkk", "k.kkk*I" or
-  // "k.kkk + k.kkk*I" NIntegrate result string.
+  // "k.kkk + k.kkk*I" NIntegrate result string (parts may carry a
+  // "*^e" exponent).
   fn parse_complex(s: &str) -> (f64, f64) {
-    let s = s.trim();
+    let s = s.trim().replace("*^", "e");
+    let s = s.as_str();
     if let Some(stripped) = s.strip_suffix("*I") {
       if let Some(idx) = stripped.rfind(" + ") {
         return (
@@ -7163,6 +7181,30 @@ mod nintegrate {
   #[test]
   fn nintegrate_contour_starts_real() {
     assert_approx_complex("NIntegrate[z, {z, 2, 2 I}]", -4.0, 0.0, 1e-8);
+  }
+
+  // The quadrature samples only interior points of each segment, so an
+  // integrand that is 0/0 at a waypoint but finite next to it still
+  // integrates: (1/w - w)/(2 w (1/w^2 + w^2 + 1)) = (1 - w^2)/(2 (w^4 + w^2 + 1)),
+  // whose antiderivative is Log[(w^2 + w + 1)/(w^2 - w + 1)]/4.
+  #[test]
+  fn nintegrate_contour_removable_singularity_at_waypoint() {
+    let result = woxi::interpret_with_stdout(
+      "NIntegrate[(1/w - w)/(2 w (1/w^2 + w^2 + 1)), {w, 0, 1/2 + I/2}]",
+    )
+    .unwrap();
+    assert!(
+      result.warnings.is_empty(),
+      "unexpected messages: {:?}",
+      result.warnings
+    );
+    // Log[(z^2 + z + 1)/(z^2 - z + 1)]/4 at z = (1 + I)/2.
+    let (re, im) = parse_complex(&result.result);
+    assert!(
+      (re - 0.3206186696826921).abs() < 1e-9
+        && (im - 0.14700065088689188).abs() < 1e-9,
+      "got {re} + {im}*I"
+    );
   }
 
   // The argument principle: (1/(2 Pi I)) times the contour integral of
@@ -29575,6 +29617,27 @@ mod nd_eigensystem {
       "{0.812, 2.632, 4.777}"
     );
   }
+
+  // A step potential whose steps sit at machine numbers, between pieces
+  // written as reversed chains (`0.5 > x > 0`), is solved as its exact
+  // counterpart is, with no messages. It used to report Reduce::nsmet while
+  // splitting the coefficients of the operator.
+  #[test]
+  fn step_potential_with_machine_bounds() {
+    let eigenvalues = |half: &str| {
+      clear_state();
+      let result = interpret_with_stdout(&format!(
+        "pot[x_] := Piecewise[{{{{1, x < 0}}, {{0, {half} > x > 0}}, \
+         {{2, x > {half}}}}}]; \
+         Round[NDEigenvalues[-Laplacian[u[x], {{x}}] + pot[x] u[x], u[x], \
+         {{x, -3, 5}}, 2], 10.^-4]"
+      ))
+      .unwrap();
+      assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+      result.result
+    };
+    assert_eq!(eigenvalues("0.5"), eigenvalues("1/2"));
+  }
 }
 
 mod derivative_definitions {
@@ -33422,22 +33485,130 @@ mod nintegrate_box_cubature {
     );
   }
 
+  // The condition is compiled once for all slices of a region, whose
+  // crossings then depend on where the slice is taken: in a coefficient, a
+  // negation, a sliding limit, or a comparison that has to be scanned.
+  #[test]
+  fn region_slices_follow_the_outer_variable_at_sliding_limits() {
+    for (integral, value) in [
+      (
+        "Boole[u v < 1/3], {u, 0, 1}, {v, 0, 1}",
+        (1.0 + 3f64.ln()) / 3.0,
+      ),
+      (
+        "Boole[!(u^2 + v^2 > 1)], {u, -1, 1}, {v, -2, u}",
+        std::f64::consts::FRAC_PI_2,
+      ),
+      ("Boole[v^3 + u < 1], {u, 0, 1}, {v, 0, 1}", 0.75),
+      ("Boole[1/u > v], {u, 0, 2}, {v, 0, 2}", 1.0 + 4f64.ln()),
+    ] {
+      assert_rel(&format!("NIntegrate[{integral}]"), value, 1e-7);
+    }
+  }
+
+  // The inner slices of an area are cut by a condition that is compiled
+  // once in both variables; the outer one may enter it through any
+  // function, next to a quadratic comparison and to one that is not.
+  #[test]
+  fn region_slices_follow_the_outer_variable_through_any_function() {
+    assert_rel(
+      "NIntegrate[Boole[y < Sin[x]], {x, 0, Pi}, {y, 0, 1}]",
+      2.0,
+      1e-9,
+    );
+    assert_rel(
+      "NIntegrate[Boole[x y^2 < 1/2 && y > Cos[x]/2], {x, 0, 2}, {y, -1, 1}]",
+      1.045_351_286_587_1,
+      1e-9,
+    );
+  }
+
+  // However a quadratic side is written, its roots bound the region; a
+  // cubic one still goes through the scan.
+  #[test]
+  fn region_crossings_of_differently_written_comparisons() {
+    for (condition, expected) in [
+      ("(x - 1)^2 <= 1/4", 1.0),
+      ("x (2 - x)/2 >= 3/8", 1.0),
+      ("-(x - 1) (x - 1) + 1/4 > 0 || x > 5/2", 1.5),
+      ("!(2 x + 1 < 3)", 2.0),
+      ("1/4 < x^2 < 4", 1.5),
+      ("x^3 < 8", 2.0),
+    ] {
+      assert_rel(
+        &format!("NIntegrate[Boole[{condition}], {{x, 0, 3}}]"),
+        expected,
+        1e-9,
+      );
+    }
+  }
+
+  // The inner slices of an iterated integral depend on the outer variable
+  // through the coefficients, a divisor or a transcendental function.
+  #[test]
+  fn region_slices_follow_the_outer_variable() {
+    for (condition, expected) in [
+      ("x y < 1/2", f64::midpoint(1.0, std::f64::consts::LN_2)),
+      ("y/(1 + x) < 1/2 && y^2 > x^2", 0.25),
+      ("y < Sin[Pi x]", std::f64::consts::FRAC_2_PI),
+    ] {
+      assert_rel(
+        &format!("NIntegrate[Boole[{condition}], {{x, 0, 1}}, {{y, 0, 1}}]"),
+        expected,
+        1e-6,
+      );
+    }
+  }
+
   // A region bounded by quadratic comparisons has its crossings solved
-  // for, not scanned: the ball's volume took 7 s of 400-point scans.
-  // (Solving takes 2 s on a laptop and 5 s on a CI runner.)
+  // for, not scanned: the ball's volume took 7 s of 400-point scans. The
+  // same region written with `Abs` is no polynomial and still scanned, so
+  // it tells the two apart however fast the machine is (about 10 to 1).
   #[test]
   fn quadric_region_crossings_are_solved() {
-    let start = std::time::Instant::now();
     assert_rel(
       "NIntegrate[Boole[x^2 + 2 y^2 + 3 z^2 < 1 && x > 0.2], \
        {x, -1, 1}, {y, -1, 1}, {z, -1, 1}]",
       0.601_943_386_955_968_2,
       1e-8,
     );
+    let fastest = |region: &str| {
+      let code =
+        format!("NIntegrate[Boole[{region}], {{x, -1, 1}}, {{y, -1, 1}}]");
+      (0..3)
+        .map(|_| {
+          let start = std::time::Instant::now();
+          assert_rel(&code, 0.829_775_118_697_608_4, 1e-8);
+          start.elapsed()
+        })
+        .min()
+        .unwrap()
+    };
+    let solved = fastest("x^2 + 2 y^2 < 1 && x > 0.2");
+    let scanned = fastest("Abs[x^2 + 2 y^2] < 1 && x > 0.2");
     assert!(
-      start.elapsed() < std::time::Duration::from_secs(10),
-      "took {:?}",
-      start.elapsed()
+      solved * 2 < scanned,
+      "solved in {solved:?}, scanned in {scanned:?}"
+    );
+  }
+
+  // Only comparisons that are visibly polynomials of degree at most 2 in
+  // the inner variable have their crossings solved; a function of it
+  // (`Exp[y] > 1`) or a product of degree 3 is left to the scan and still
+  // gives the exact region.
+  #[test]
+  fn non_quadric_region_crossings_are_scanned() {
+    // Half the ellipse x^2 + y^2/2 < 1: Pi/Sqrt[2].
+    assert_rel(
+      "NIntegrate[Boole[x^2 + y^2/2 < 1 && Exp[y] > 1], {x, -2, 2}, {y, -2, 2}]",
+      std::f64::consts::PI / std::f64::consts::SQRT_2,
+      1e-6,
+    );
+    // A cubic in the inner variable y: the area under x^(1/3) is 3/4.
+    assert_rel(
+      "NIntegrate[Boole[y y y < x], {x, 0, 1}, {y, 0, 1}]",
+      0.75,
+      1e-6,
     );
   }
 
