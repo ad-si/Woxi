@@ -65,9 +65,10 @@ pub fn survival_model_fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// The pieces of a `SurvivalModel[<|…|>]`.
 struct Model {
+  /// The distinct times as they were given, in increasing order.
+  shown_times: Vec<(f64, Expr)>,
   times: Vec<f64>,
   censored: Vec<bool>,
-  exact: bool,
   level: f64,
 }
 
@@ -83,18 +84,23 @@ fn model(func_args: &[Expr]) -> Option<Model> {
   };
   let data = get("Data")?;
   let (times, censored) = event_observations(data)?;
-  let exact = match data {
-    Expr::FunctionCall { args, .. } => {
-      matches!(args.first(), Some(Expr::List(ts))
-        if ts.iter().all(|t| matches!(t, Expr::Integer(_))))
-    }
-    _ => false,
+  let mut shown_times: Vec<(f64, Expr)> = match data {
+    Expr::FunctionCall { args, .. } => match args.first() {
+      Some(Expr::List(ts)) => ts
+        .iter()
+        .filter_map(|t| Some((try_eval_to_f64(t)?, t.clone())))
+        .collect(),
+      _ => Vec::new(),
+    },
+    _ => Vec::new(),
   };
+  shown_times.sort_by(|a, b| a.0.total_cmp(&b.0));
+  shown_times.dedup_by(|a, b| a.0 == b.0);
   let level = try_eval_to_f64(get("ConfidenceLevel")?)?;
   Some(Model {
+    shown_times,
     times,
     censored,
-    exact,
     level,
   })
 }
@@ -127,10 +133,9 @@ fn event_table(m: &Model) -> Vec<(f64, usize, usize)> {
 }
 
 /// The Kaplan–Meier estimate and Greenwood's sum Σ d/(n (n - d)) at `x`.
-fn estimate(m: &Model, x: f64) -> (f64, f64, Vec<(i64, i64)>) {
+fn estimate(m: &Model, x: f64) -> (f64, f64) {
   let mut survival = 1.0;
   let mut greenwood = 0.0;
-  let mut factors = Vec::new();
   for (t, d, n) in event_table(m) {
     if t > x {
       break;
@@ -140,16 +145,72 @@ fn estimate(m: &Model, x: f64) -> (f64, f64, Vec<(i64, i64)>) {
     if n > d {
       greenwood += d / (n * (n - d));
     }
-    factors.push(((n - d) as i64, n as i64));
   }
-  (survival, greenwood, factors)
+  (survival, greenwood)
+}
+
+/// What the survival function is past the last observation: 0 once
+/// everything observed last has failed, and undetermined when some of it
+/// was censored.
+fn beyond_last(m: &Model) -> Expr {
+  let last = m.times.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+  if estimate(m, last).0 > 0.0 {
+    Expr::Identifier("Indeterminate".into())
+  } else {
+    Expr::Integer(0)
+  }
+}
+
+/// The survival function at a time without a value: the steps
+/// `w Boole[t < tᵢ]` on top of what survives the last observation, up to
+/// that observation.
+fn symbolic_survival(m: &Model, t: &Expr) -> Option<Expr> {
+  let (last, last_shown) = m.shown_times.last()?;
+  let compare = |op: &str, bound: &Expr| {
+    crate::evaluator::evaluate_expr_to_expr(&call(
+      op,
+      vec![t.clone(), bound.clone()],
+    ))
+    .ok()
+  };
+  let mut terms = vec![Expr::Real(estimate(m, *last).0)];
+  let mut before = 1.0;
+  for (time, _, _) in event_table(m) {
+    let after = estimate(m, time).0;
+    let shown = m.shown_times.iter().find(|(s, _)| *s == time)?;
+    terms.push(call(
+      "Times",
+      vec![
+        Expr::Real(before - after),
+        call("Boole", vec![compare("Less", &shown.1)?]),
+      ],
+    ));
+    before = after;
+  }
+  let steps = if terms.len() == 1 {
+    terms.pop()?
+  } else {
+    call("Plus", terms)
+  };
+  Some(call(
+    "Piecewise",
+    vec![
+      Expr::List(
+        vec![Expr::List(
+          vec![steps, compare("LessEqual", last_shown)?].into(),
+        )]
+        .into(),
+      ),
+      beyond_last(m),
+    ],
+  ))
 }
 
 /// The pointwise confidence interval at `x`, from Greenwood's variance on
 /// the log-log scale (the default `ConfidenceTransform`), which keeps the
 /// interval inside [0, 1].
 fn pointwise_band(m: &Model, x: f64) -> (f64, f64) {
-  let (s, greenwood, _) = estimate(m, x);
+  let (s, greenwood) = estimate(m, x);
   if s <= 0.0 || s >= 1.0 {
     return (s, s);
   }
@@ -179,24 +240,19 @@ pub fn apply_survival_model(func_args: &[Expr], args: &[Expr]) -> Option<Expr> {
       _ => None,
     }
   } else {
-    let x = try_eval_to_f64(arg)?;
-    let (survival, _, factors) = estimate(&m, x);
-    if m.exact && !matches!(arg, Expr::Real(_) | Expr::BigFloat(..)) {
-      let product = call(
-        "Times",
-        factors
-          .into_iter()
-          .map(|(p, q)| {
-            call(
-              "Rational",
-              vec![Expr::Integer(p as i128), Expr::Integer(q as i128)],
-            )
-          })
-          .collect(),
-      );
-      return crate::evaluator::evaluate_expr_to_expr(&product).ok();
-    }
-    Some(Expr::Real(survival))
+    let Some(x) = try_eval_to_f64(arg) else {
+      return symbolic_survival(&m, arg);
+    };
+    // Exact outside the observed times, a machine number inside.
+    let first = m.shown_times.first()?.0;
+    let last = m.shown_times.last()?.0;
+    Some(if x < first {
+      Expr::Integer(1)
+    } else if x > last {
+      beyond_last(&m)
+    } else {
+      Expr::Real(estimate(&m, x).0)
+    })
   }
 }
 
