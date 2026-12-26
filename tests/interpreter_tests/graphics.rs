@@ -104745,6 +104745,30 @@ mod named_size_styles_and_linear_syntax_tokens {
     assert!(!text_tag(&svg, "4").contains("italic"), "{svg}");
     assert!(!text_tag(&svg, "+").contains("italic"), "{svg}");
   }
+
+  #[test]
+  fn form_wrapped_linear_syntax_hides_its_form_prefix() {
+    // Regression: a linear-syntax string that names the form it is typeset
+    // in (`\!\(TraditionalForm\`…\)`) showed that `TraditionalForm\``
+    // prefix as text when the string itself sat under a form wrapper.
+    for (wrapper, form) in [
+      ("TraditionalForm", "TraditionalForm"),
+      ("TraditionalForm", "StandardForm"),
+      ("StandardForm", "TraditionalForm"),
+    ] {
+      for body in [
+        "x + y",
+        "\\*FractionBox[\\(3 \\*SuperscriptBox[\\(s\\), \\(2\\)]\\), \\(4 R\\)]",
+      ] {
+        let code = format!("{wrapper}[\"\\!\\({form}\\`{body}\\)\"]");
+        let svg = export_svg(&code);
+        assert!(!svg.contains(">TraditionalForm<"), "{code}: {svg}");
+        assert!(!svg.contains(">StandardForm<"), "{code}: {svg}");
+        assert!(!svg.contains(">`<"), "{code}: {svg}");
+        assert!(!svg.contains(">\\<"), "{code}: {svg}");
+      }
+    }
+  }
 }
 
 #[test]

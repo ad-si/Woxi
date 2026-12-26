@@ -33771,15 +33771,15 @@ fn parse_box_units_tagged(cs: &[char]) -> Vec<(Expr, bool)> {
   // A linear-syntax group may open with the form it is typeset in —
   // `\!\(TraditionalForm\`16 …\)`. The name says how to read the rest and
   // shows nothing itself. (`\`` inside a string parses to its own marker,
-  // U+F7CD, so it cannot be confused with a literal backtick.)
-  let mut i = match cs.iter().position(|c| *c == '\u{f7cd}') {
-    Some(tick)
-      if tick > 0
-        && cs[..tick].iter().collect::<String>().ends_with("Form")
-        && cs[..tick].iter().all(char::is_ascii_alphanumeric) =>
-    {
-      tick + 1
-    }
+  // U+F7CD, so it cannot be confused with a literal backtick; a string
+  // round-tripped through box text, as a `FormBox[…, TraditionalForm]`
+  // around it is, spells the marker as the two characters `\``.)
+  let name_len = cs.iter().take_while(|c| c.is_ascii_alphanumeric()).count();
+  let names_form =
+    name_len > 0 && cs[..name_len].iter().collect::<String>().ends_with("Form");
+  let mut i = match &cs[name_len..] {
+    ['\u{f7cd}', ..] if names_form => name_len + 1,
+    ['\\', '`', ..] if names_form => name_len + 2,
     _ => 0,
   };
   while i < cs.len() {
