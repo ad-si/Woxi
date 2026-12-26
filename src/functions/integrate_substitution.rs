@@ -9,6 +9,7 @@
 use std::cell::Cell;
 
 use crate::functions::calculus_ast::is_constant_wrt;
+use crate::functions::integrate_refusals::{Search, unless_refused};
 use crate::functions::math_ast::expr_to_rational;
 use crate::functions::polynomial_ast::{
   collect_additive_terms, collect_multiplicative_factors, is_polynomial,
@@ -28,6 +29,11 @@ const MAX_DEGREE: i128 = 24;
 
 thread_local! {
   static DEPTH: Cell<u32> = const { Cell::new(0) };
+}
+
+/// The number of changes of variable the running search is nested in.
+pub fn depth() -> u32 {
+  DEPTH.with(Cell::get)
 }
 
 fn eval(e: &Expr) -> Option<Expr> {
@@ -89,10 +95,12 @@ fn rewrite(e: &Expr, replace: &dyn Fn(&Expr) -> Option<Expr>) -> Expr {
 /// The primitive of `f` in `u`, if `Integrate` finds one, with a numeric
 /// factor multiplied into a sum: `2 (u - ArcTan[u])` is `2 u - 2 ArcTan[u]`.
 fn primitive(f: &Expr, u: &str) -> Option<Expr> {
-  let found = eval(&call("Integrate", vec![f.clone(), id_expr(u)]))?;
-  if mentions(&found, "Integrate") || mentions(&found, "RootSum") {
-    return None;
-  }
+  let depths = crate::functions::calculus_ast::integration_depths();
+  let found = unless_refused(Search::Reentry, f, u, depths, || {
+    eval(&call("Integrate", vec![f.clone(), id_expr(u)])).filter(|found| {
+      !mentions(found, "Integrate") && !mentions(found, "RootSum")
+    })
+  })?;
   without_constants(&distributed(found), u)
 }
 
@@ -307,7 +315,7 @@ pub fn integrate_by_substitution(
   var: &str,
   stage: Stage,
 ) -> Option<Expr> {
-  let depth = DEPTH.with(Cell::get);
+  let depth = depth();
   if depth >= MAX_DEPTH || is_constant_wrt(f, var) {
     return None;
   }
@@ -1620,12 +1628,10 @@ fn by_multiple_angles(f: &Expr, var: &str) -> Option<Expr> {
   };
   let plain = dependent.is_empty();
   if plain {
-    // `Sin[x]^m Cos[x]` is a power of the sine; the squares of a single
+    // `Sin[x]^m Cos[x]` is a power of the sine; the powers of a single
     // function have rules of their own.
     let two_powers = waves.len() == 2 && waves.iter().all(|w| w.2 >= 2);
-    let odd_hyperbolic =
-      waves.len() == 1 && hyperbolic(&waves[0]) && degree % 2 == 1;
-    if !two_powers && !odd_hyperbolic {
+    if !two_powers {
       return None;
     }
   } else if !dependent

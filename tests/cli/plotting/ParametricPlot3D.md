@@ -23,3 +23,11 @@ as a line; any color given alongside it still applies:
 $ wo 'Head[ParametricPlot3D[{Cos[t], Sin[t], t/5}, {t, 0, 6.2}, PlotStyle -> {Red, Tube[0.2]}]]'
 Graphics3D
 ```
+
+`Mesh -> n` marks `n` points equally spaced in the curve's parameter, and
+`MeshShading` cycles its styles over the stretches between them:
+
+```scrut
+$ wo 'Head[ParametricPlot3D[{Cos[t], Sin[t], t/5}, {t, 0, 12}, Mesh -> 8, MeshShading -> {Red, Blue}]]'
+Graphics3D
+```
