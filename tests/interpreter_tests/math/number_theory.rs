@@ -2213,10 +2213,10 @@ mod multinomial {
 
   #[test]
   fn two_args_one_numeric() {
-    // Multinomial[3, x] = Binomial[3 + x, x]
+    // Multinomial[3, x] = Binomial[3 + x, 3]
     assert_eq!(
       interpret("Multinomial[3, x]").unwrap(),
-      "Binomial[3 + x, x]"
+      "((1 + x)*(2 + x)*(3 + x))/6"
     );
   }
 

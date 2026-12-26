@@ -942,17 +942,15 @@ mod wavelets {
         "{WaveletPsi[HaarWavelet[], 0.25], WaveletPsi[HaarWavelet[], 0.75]}"
       )
       .unwrap(),
-      "{1, -1}"
+      "{1., -1.}"
     );
   }
 
   #[test]
   fn mexican_hat_psi_formula() {
     assert_eq!(
-      // wolframscript writes the numerator as -2*(-1 + t^2); see
-      // conformance_gaps.md.
       interpret("WaveletPsi[MexicanHatWavelet[1], t]").unwrap(),
-      "(2*(1 - t^2))/(Sqrt[3]*E^(t^2/2)*Pi^(1/4))"
+      "(-2*(-1 + t^2))/(Sqrt[3]*E^(t^2/2)*Pi^(1/4))"
     );
   }
 
@@ -973,7 +971,7 @@ mod wavelets {
   fn morlet_psi_at_zero() {
     assert_eq!(
       interpret(
-        "Abs[WaveletPsi[MorletWavelet[], 0.] - 0.7511250525754707] < 1*^-10"
+        "Abs[WaveletPsi[MorletWavelet[], 0.] - 0.7511255444649425] < 1*^-10"
       )
       .unwrap(),
       "True"

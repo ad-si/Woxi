@@ -88,7 +88,10 @@ pub fn n_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         } else {
           crate::emit_message(&crate::syntax::format_message_with_expr(
             "N::precbd: Requested precision ",
-            other,
+            match other {
+              Expr::List(items) if items.len() == 2 => &items[0],
+              _ => other,
+            },
             " is not a machine-sized real number between $MinPrecision and $MaxPrecision.",
           ));
           return Ok(unevaluated("N", args));
@@ -346,12 +349,82 @@ fn n_sparse_array(
 /// `expr` with every numeric subexpression free of slots and symbols
 /// numericized and everything else left unevaluated.
 fn n_held_numbers(expr: &Expr) -> Expr {
-  let numeric = matches!(expr, Expr::Integer(_) | Expr::BigInteger(_))
+  n_held_numbers_with(expr, &n_eval)
+}
+
+/// [`n_held_numbers`] with `convert` as the conversion of one number.
+/// Arguments that `N` leaves alone (`NHoldAll` and the like, exact
+/// exponents) stay exact here as well.
+fn n_held_numbers_with(
+  expr: &Expr,
+  convert: &dyn Fn(&Expr) -> Result<Expr, InterpreterError>,
+) -> Expr {
+  let numeric = matches!(
+    expr,
+    Expr::Integer(_) | Expr::BigInteger(_) | Expr::Constant(_)
+  ) && !matches!(expr, Expr::Constant(c) if c == "I")
     || matches!(expr, Expr::FunctionCall { name, .. } if name == "Rational");
-  if numeric && let Ok(v) = n_eval(expr) {
+  if numeric && let Ok(v) = convert(expr) {
     return v;
   }
-  crate::syntax::map_children(expr, &n_held_numbers)
+  let walk = |e: &Expr| n_held_numbers_with(e, convert);
+  let number = |e: &Expr| is_exact_rational(e);
+  match expr {
+    // The imaginary unit is no number to convert.
+    Expr::FunctionCall { name, args }
+      if name == "Complex"
+        && matches!(args.as_slice(), [Expr::Integer(0), Expr::Integer(1)]) =>
+    {
+      expr.clone()
+    }
+    // A power is evaluated when its exponent is a number and its base has a
+    // value; a quotient is a product with the reciprocal.
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } if number(right)
+      && crate::functions::predicate_ast::is_numeric_q(left) =>
+    {
+      convert(expr).unwrap_or_else(|_| expr.clone())
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Divide,
+      left,
+      right,
+    } if number(right) => {
+      let reciprocal = pow2(right.as_ref().clone(), Expr::Integer(-1));
+      match crate::evaluator::evaluate_expr_to_expr(&reciprocal)
+        .and_then(|r| convert(&r))
+      {
+        Ok(r) => times2(walk(left), r),
+        Err(_) => expr.clone(),
+      }
+    }
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: args
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+          if n_holds_arg(name, args, i) || keeps_exact_power_arg(name, i, a) {
+            a.clone()
+          } else {
+            walk(a)
+          }
+        })
+        .collect(),
+    },
+    Expr::BinaryOp { op, left, right } if keeps_exact_exponent(*op, right) => {
+      binop(*op, walk(left), right.as_ref().clone())
+    }
+    _ => crate::syntax::map_children(expr, &walk),
+  }
+}
+
+/// Is this a head whose held arguments `N` enters without evaluating them?
+fn is_n_held_head(name: &str) -> bool {
+  matches!(name, "Hold" | "HoldForm" | "HoldComplete" | "HoldPattern")
 }
 
 /// Can `N` take the machine value `v` of a whole expression as is? Only a
@@ -419,6 +492,10 @@ fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
       }
       if let Some(value) = user_n_value(expr, None)? {
         return n_eval(&value);
+      }
+      // Held arguments stay as written but for their numbers.
+      if is_n_held_head(name) {
+        return Ok(crate::syntax::map_children(expr, &n_held_numbers));
       }
       // First try to evaluate the whole expression to a number
       if let Some(v) = try_eval_to_f64(expr).filter(|v| is_normal_machine(*v)) {
@@ -977,12 +1054,17 @@ pub fn machine_power_out_of_range(
   // An exact integer power of a machine real keeps all but one bit of the
   // mantissa (`Precision[10.^400]` is `15.653559774527023`, 52 bits); an
   // inexact exponent loses the digits `b ln a` amplifies its error by.
-  let result_prec = if integer_exponent {
+  // A reciprocal is good to the whole mantissa.
+  let result_prec = if integer_exponent && b == -1.0 {
+    MACHINE_OVERFLOW_PRECISION
+  } else if integer_exponent {
     52.0 / std::f64::consts::LOG2_10
   } else {
     MACHINE_PRECISION_DIGITS - (b * a.ln()).abs().max(1.0).log10()
   };
-  let bits = nominal_bits(MACHINE_PRECISION_DIGITS.ceil() as usize);
+  // (An integer power shows more digits than those bits resolve.)
+  let bits = nominal_bits(MACHINE_PRECISION_DIGITS.ceil() as usize)
+    + if integer_exponent { 128 } else { 0 };
   let computed = with_astro_consts(|cc| {
     let base =
       crate::functions::math_ast::numerical::bigfloat_from_f64(a, bits);
@@ -2762,35 +2844,46 @@ pub(crate) fn n_eval_beyond_machine_range(expr: &Expr) -> Option<Expr> {
   }
 }
 
-/// A digit string cut to the digits a machine-precision computation past the
-/// machine range carries (128 bits): `10^400 + 1.5` is computed exactly but
-/// has only those.
+/// A digit string rounded to the limb grid of a machine-precision number past
+/// the machine range (see [`wl_fraction_digits`]): `10^400 + 1.5` is computed
+/// exactly but has only those digits.
 pub(crate) fn round_long_digits(digits: &str) -> String {
-  const SIGNIFICANT: usize = 40;
   let rm = astro_float::RoundingMode::ToEven;
-  let (mantissa, _) = split_compact_digits(digits).unwrap_or((digits, 0));
-  let significant = mantissa
-    .trim_start_matches(['-', '0', '.'])
-    .trim_end_matches(['0', '.']);
-  if significant.len() <= SIGNIFICANT + 1 {
-    return digits.to_string();
-  }
   with_astro_consts(|cc| {
     let value = astro_float::BigFloat::parse(
       digits,
       astro_float::Radix::Dec,
-      128,
+      256,
       rm,
       cc,
     );
-    // As many fraction digits as keep `SIGNIFICANT` in total.
-    let leading = bigfloat_log10_abs(&value)?.floor() as i64;
-    bigfloat_to_string(&value, Some(SIGNIFICANT as i64 - 1 - leading), rm, cc)
-      .ok()
+    let shown = wl_fraction_digits(&value, MACHINE_OVERFLOW_PRECISION);
+    bigfloat_to_string(&value, Some(shown), rm, cc).ok()
   })
   .ok()
   .flatten()
   .unwrap_or_else(|| digits.to_string())
+}
+
+/// The quotient of two machine numbers that is past the machine range.
+pub(crate) fn machine_quotient_overflow(a: f64, b: f64) -> Option<Expr> {
+  if !a.is_finite() || !b.is_finite() || !(a / b).is_infinite() || b == 0.0 {
+    return None;
+  }
+  let rm = astro_float::RoundingMode::ToEven;
+  let digits = with_astro_consts(|cc| {
+    // (A subnormal divisor is scaled up first: `from_f64` misreads it.)
+    let scale = 2f64.powi(100);
+    let big = |v: f64| astro_float::BigFloat::from_f64(v, 256);
+    let value = big(a)
+      .mul(&big(scale), 256, rm)
+      .div(&big(b * scale), 256, rm);
+    let shown = wl_fraction_digits(&value, MACHINE_OVERFLOW_PRECISION);
+    bigfloat_to_string(&value, Some(shown), rm, cc).ok()
+  })
+  .ok()
+  .flatten()?;
+  Some(Expr::BigFloat(digits, MACHINE_OVERFLOW_PRECISION))
 }
 
 /// Whether `expr` is a number, real or complex, all of whose parts are
@@ -3495,6 +3588,11 @@ fn n_eval_arbitrary_partial(
       }
       n_eval_arbitrary(&value, precision)
     }
+    Expr::FunctionCall { name, .. } if is_n_held_head(name) => {
+      Ok(crate::syntax::map_children(expr, &|e| {
+        n_held_numbers_with(e, &|x| n_eval_arbitrary(x, precision))
+      }))
+    }
     Expr::FunctionCall { name, args } => {
       // Honor NHoldAll / NHoldFirst / NHoldRest so e.g. `N[Out[0], 50]`
       // doesn't recurse into Out's slot and rewrite the index as a
@@ -3877,6 +3975,24 @@ pub fn expr_to_bigfloat(
             )
           })
         }
+        // Conjugate roots leave no imaginary part but noise.
+        "RootSum" => {
+          let (re, im) = root_sum_bigfloat(args, bits, rm, cc)?;
+          let real = im.is_zero()
+            || match (re.exponent(), im.exponent()) {
+              (Some(r), Some(i)) => {
+                i64::from(i) < i64::from(r) - bits as i64 / 2
+              }
+              _ => false,
+            };
+          if real {
+            Ok(re)
+          } else {
+            Err(InterpreterError::EvaluationError(
+              "N: the RootSum is not real".into(),
+            ))
+          }
+        }
         "Sqrt" if args.len() == 1 => {
           let v = expr_to_bigfloat(&args[0], bits, rm, cc)?;
           Ok(v.sqrt(bits, rm))
@@ -4107,11 +4223,11 @@ pub fn expr_to_bigfloat(
         }
         // Elliptic integrals of the first kind and the inverse Jacobi
         // functions at real arguments (elliptic_bigfloat.rs).
-        "EllipticK" | "EllipticF" | "InverseJacobiSN" | "InverseJacobiCN"
-        | "InverseJacobiDN" | "InverseJacobiCD" | "InverseJacobiSC"
-        | "InverseJacobiCS" | "InverseJacobiSD" | "InverseJacobiDS"
-        | "InverseJacobiNS" | "InverseJacobiNC" | "InverseJacobiND"
-        | "InverseJacobiDC" => {
+        "EllipticK" | "EllipticF" | "EllipticPi" | "InverseJacobiSN"
+        | "InverseJacobiCN" | "InverseJacobiDN" | "InverseJacobiCD"
+        | "InverseJacobiSC" | "InverseJacobiCS" | "InverseJacobiSD"
+        | "InverseJacobiDS" | "InverseJacobiNS" | "InverseJacobiNC"
+        | "InverseJacobiND" | "InverseJacobiDC" => {
           let (re, im) =
             elliptic_first_kind_bigfloat(name, args, bits, rm, cc)?;
           if !im.is_zero() {
@@ -4301,237 +4417,6 @@ pub fn expr_to_bigfloat(
 /// `z^w` for complex arbitrary-precision `z` and `w`. An integer exponent
 /// multiplies out exactly (a negative one through the reciprocal); any other
 /// is `exp(w log z)` on the principal branch, `log z = ln|z| + i arg z`.
-/// `BesselJ[ν, z]` (`is_j`) or `BesselI[ν, z]` for a real order and a
-/// complex (or negative real) argument, as `(re, im)`, from the ascending
-/// series `(z/2)^ν Σ (∓z²/4)^m / (m! Γ(m + ν + 1))` on the principal branch
-/// of `(z/2)^ν`. The terms grow to about `e^|z|` before they shrink, so the
-/// sum carries that many guard bits on top of the requested precision.
-fn complex_bessel_ji_bigfloat(
-  is_j: bool,
-  nu: &astro_float::BigFloat,
-  (zr, zi): (astro_float::BigFloat, astro_float::BigFloat),
-  bits: usize,
-  rm: astro_float::RoundingMode,
-  cc: &mut astro_float::Consts,
-) -> Result<(astro_float::BigFloat, astro_float::BigFloat), InterpreterError> {
-  use astro_float::BigFloat;
-  let fail = || {
-    InterpreterError::EvaluationError(
-      "N: cannot evaluate a Bessel function to complex arbitrary precision"
-        .into(),
-    )
-  };
-  let nu_f = bigfloat_to_f64_approx(nu).ok_or_else(fail)?;
-  // Integer orders reduce to non-negative ones: J_{−n} = (−1)^n J_n and
-  // I_{−n} = I_n (Γ(m + ν + 1) has poles there otherwise).
-  // Integrality is read off the BigFloat itself: an order a tiny ε away
-  // from an integer rounds to it as an f64.
-  if nu.is_int() && nu.is_negative() {
-    let (re, im) =
-      complex_bessel_ji_bigfloat(is_j, &nu.neg(), (zr, zi), bits, rm, cc)?;
-    let odd = (nu_f as i64) % 2 != 0;
-    return Ok(if is_j && odd {
-      (re.neg(), im.neg())
-    } else {
-      (re, im)
-    });
-  }
-  let abs_z = bigfloat_to_f64_approx(&zr.mul(&zr, bits, rm).add(
-    &zi.mul(&zi, bits, rm),
-    bits,
-    rm,
-  ))
-  .ok_or_else(fail)?
-  .sqrt();
-  // The series needs about |z| terms, each to |z| guard bits.
-  if abs_z > 1e5 {
-    return Err(fail());
-  }
-  let wp = bits + 64 + (abs_z * std::f64::consts::LOG2_E).ceil() as usize;
-  let (zr, zi) = (zr.add(&BigFloat::from_i32(0, wp), wp, rm), zi);
-  let nu_w = nu.add(&BigFloat::from_i32(0, wp), wp, rm);
-  let one = BigFloat::from_i32(1, wp);
-  let four = BigFloat::from_i32(4, wp);
-  // w = ∓z²/4
-  let mut wr = zr
-    .mul(&zr, wp, rm)
-    .sub(&zi.mul(&zi, wp, rm), wp, rm)
-    .div(&four, wp, rm);
-  let mut wi = zr
-    .mul(&zi, wp, rm)
-    .mul(&BigFloat::from_i32(2, wp), wp, rm)
-    .div(&four, wp, rm);
-  if is_j {
-    wr = wr.neg();
-    wi = wi.neg();
-  }
-  let gamma = gamma_bigfloat(&nu_w.add(&one, wp, rm), wp, rm, cc);
-  let mut tr = one.div(&gamma, wp, rm);
-  let mut ti = BigFloat::from_i32(0, wp);
-  let (mut sr, mut si) = (tr.clone(), ti.clone());
-  // A zero part still reports an exponent, so it is tested for first.
-  let exp_of = |b: &BigFloat| {
-    if b.is_zero() {
-      i64::MIN / 4
-    } else {
-      b.exponent().map_or(i64::MIN / 4, i64::from)
-    }
-  };
-  let mut m: i64 = 0;
-  loop {
-    let k = BigFloat::from_i64(m + 1, wp);
-    let denom = k.mul(&k.add(&nu_w, wp, rm), wp, rm);
-    let nr = tr.mul(&wr, wp, rm).sub(&ti.mul(&wi, wp, rm), wp, rm);
-    let ni = tr.mul(&wi, wp, rm).add(&ti.mul(&wr, wp, rm), wp, rm);
-    tr = nr.div(&denom, wp, rm);
-    ti = ni.div(&denom, wp, rm);
-    sr = sr.add(&tr, wp, rm);
-    si = si.add(&ti, wp, rm);
-    m += 1;
-    let term_exp = exp_of(&tr).max(exp_of(&ti));
-    let sum_exp = exp_of(&sr).max(exp_of(&si));
-    if (m as f64) > abs_z && term_exp < sum_exp - wp as i64 {
-      break;
-    }
-    if m > 100_000 {
-      return Err(fail());
-    }
-  }
-  let two = BigFloat::from_i32(2, wp);
-  let half_z = (zr.div(&two, wp, rm), zi.div(&two, wp, rm));
-  let integer_order = nu.is_int().then_some(nu_f as i128);
-  let (pr, pi) = complex_bigfloat_pow(
-    (&half_z.0, &half_z.1),
-    (&nu_w, &BigFloat::from_i32(0, wp)),
-    integer_order,
-    wp,
-    rm,
-    cc,
-  )?;
-  let mut re = sr.mul(&pr, wp, rm).sub(&si.mul(&pi, wp, rm), wp, rm);
-  let mut im = sr.mul(&pi, wp, rm).add(&si.mul(&pr, wp, rm), wp, rm);
-  let _ = re.set_precision(bits, rm);
-  let _ = im.set_precision(bits, rm);
-  Ok((re, im))
-}
-
-/// Machine `BesselJ` (`'J'`), `BesselI` (`'I'`), `BesselY` (`'Y'`) or
-/// `BesselK` (`'K'`) of a real order `nu` at a complex argument `z`,
-/// rounded from an extended-precision value: J and I from
-/// [`complex_bessel_ji_bigfloat`] (whose series carries its own guard bits),
-/// Y and K from the reflection formulas
-///   Y_ν = (J_ν cos νπ − J_−ν)/sin νπ,  K_ν = π/2 (I_−ν − I_ν)/sin νπ,
-/// with guard bits grown past their cancellation (`K` decays like `e^−z`
-/// while the `I`s grow like `e^z`). At an integer order, where those
-/// formulas are 0/0, Y and K are the mean of the formula at `ν ± ε`, whose
-/// error is `O(ε²)`, with `ε` far below the working precision. `None` when
-/// |z| is too large for the series to be affordable.
-pub(crate) fn bessel_complex_f64(
-  kind: char,
-  nu: f64,
-  z: (f64, f64),
-) -> Option<(f64, f64)> {
-  use astro_float::{BigFloat, RoundingMode};
-  let rm = RoundingMode::ToEven;
-  let abs_z = z.0.hypot(z.1);
-  // A negative real argument stays with the branch-cut handling of the
-  // caller, which keeps the exact zero parts (J_1.5(-3.) is 0. - 0.48 I).
-  if !abs_z.is_finite()
-    || abs_z == 0.0
-    || abs_z > 2000.0
-    || !nu.is_finite()
-    || z.1 == 0.0
-  {
-    return None;
-  }
-  let to_f64 = |(re, im): (BigFloat, BigFloat)| {
-    Some((bigfloat_to_f64_approx(&re)?, bigfloat_to_f64_approx(&im)?))
-  };
-  let zb = |w: usize| (bigfloat_from_f64(z.0, w), bigfloat_from_f64(z.1, w));
-  with_thread_consts(|cc| {
-    if matches!(kind, 'J' | 'I') {
-      let v = complex_bessel_ji_bigfloat(
-        kind == 'J',
-        &bigfloat_from_f64(nu, 64),
-        zb(64),
-        64,
-        rm,
-        cc,
-      )
-      .ok()?;
-      return to_f64(v);
-    }
-    let is_j = kind == 'Y';
-    let exp_of = |b: &BigFloat| {
-      if b.is_zero() {
-        i64::MIN / 4
-      } else {
-        b.exponent().map_or(i64::MIN / 4, i64::from)
-      }
-    };
-    let cexp = |c: &(BigFloat, BigFloat)| exp_of(&c.0).max(exp_of(&c.1));
-    // The reflection formula at order `v`, with the bits it cancels.
-    let reflect = |v: &BigFloat,
-                   w: usize,
-                   cc: &mut astro_float::Consts|
-     -> Option<((BigFloat, BigFloat), i64)> {
-      let plus = complex_bessel_ji_bigfloat(is_j, v, zb(w), w, rm, cc).ok()?;
-      let minus =
-        complex_bessel_ji_bigfloat(is_j, &v.neg(), zb(w), w, rm, cc).ok()?;
-      let pi = cc.pi(w, rm);
-      let angle = v.mul(&pi, w, rm);
-      let s = angle.sin(w, rm, cc);
-      let (num, factor) = if is_j {
-        let c = angle.cos(w, rm, cc);
-        let t = (plus.0.mul(&c, w, rm), plus.1.mul(&c, w, rm));
-        let num = (t.0.sub(&minus.0, w, rm), t.1.sub(&minus.1, w, rm));
-        (num, BigFloat::from_i32(1, w))
-      } else {
-        let num = (minus.0.sub(&plus.0, w, rm), minus.1.sub(&plus.1, w, rm));
-        (num, pi.div(&BigFloat::from_i32(2, w), w, rm))
-      };
-      let lost = (cexp(&plus).max(cexp(&minus)) - cexp(&num)).max(0);
-      let f = factor.div(&s, w, rm);
-      Some(((num.0.mul(&f, w, rm), num.1.mul(&f, w, rm)), lost))
-    };
-    let is_int = nu.fract() == 0.0;
-    let mut guard = 64usize
-      + if is_j {
-        0
-      } else {
-        (2.0 * z.0.abs() * std::f64::consts::LOG2_E) as usize
-      };
-    loop {
-      let w = 64 + guard;
-      let nu_b = bigfloat_from_f64(nu, w);
-      let (value, lost) = if is_int {
-        let eps = BigFloat::from_i32(1, w).div(
-          &BigFloat::from_i32(2, w).powi(w / 2, w, rm),
-          w,
-          rm,
-        );
-        let (a, la) = reflect(&nu_b.add(&eps, w, rm), w, cc)?;
-        let (b, lb) = reflect(&nu_b.sub(&eps, w, rm), w, cc)?;
-        let two = BigFloat::from_i32(2, w);
-        (
-          (
-            a.0.add(&b.0, w, rm).div(&two, w, rm),
-            a.1.add(&b.1, w, rm).div(&two, w, rm),
-          ),
-          la.max(lb),
-        )
-      } else {
-        reflect(&nu_b, w, cc)?
-      };
-      let lost = lost.max(0) as usize;
-      if lost + 16 <= guard || guard > 16_384 {
-        return to_f64(value);
-      }
-      guard = lost + 64;
-    }
-  })
-}
-
 fn complex_bigfloat_pow(
   (zr, zi): (&astro_float::BigFloat, &astro_float::BigFloat),
   (wr, wi): (&astro_float::BigFloat, &astro_float::BigFloat),
@@ -4696,6 +4581,7 @@ fn expr_to_complex_bigfloat(
           },
         )
       }
+      "RootSum" => root_sum_bigfloat(args, bits, rm, cc),
       "Times" => {
         let mut result =
           (BigFloat::from_i32(1, bits), BigFloat::from_i32(0, bits));
@@ -5021,10 +4907,29 @@ fn expr_to_complex_bigfloat(
       "ExpIntegralE" | "LogIntegral" | "Gamma" | "PolyLog" => {
         exp_integral_family_bigfloat(name, args, bits, rm, cc)
       }
-      "BesselJ" | "BesselI" if args.len() == 2 => {
-        let nu = expr_to_bigfloat(&args[0], bits, rm, cc)?;
-        let z = expr_to_complex_bigfloat(&args[1], bits, rm, cc)?;
-        complex_bessel_ji_bigfloat(name == "BesselJ", &nu, z, bits, rm, cc)
+      name
+        if matches!(
+          name,
+          "Hypergeometric2F1"
+            | "Hypergeometric2F1Regularized"
+            | "LegendreP"
+            | "LegendreQ"
+        ) || super::complex_special::is_bessel_name(name) =>
+      {
+        let values = args
+          .iter()
+          .map(|a| {
+            expr_to_complex_bigfloat(a, bits, rm, cc)
+              .map(|(re, im)| super::complex_bigfloat::Cbf::new(re, im))
+          })
+          .collect::<Result<Vec<_>, _>>()?;
+        super::complex_special::special_function_cbf(name, &values, bits, cc)
+          .map(|v| (v.re, v.im))
+          .ok_or_else(|| {
+            InterpreterError::EvaluationError(format!(
+              "N: {name} has no finite value here"
+            ))
+          })
       }
       _ => Err(InterpreterError::EvaluationError(format!(
         "N: cannot evaluate {name}[...] to complex arbitrary precision"
@@ -5105,7 +5010,7 @@ fn complex_erf_bigfloat(
   Ok((sr.mul(&scale, bits, rm), si.mul(&scale, bits, rm)))
 }
 
-/// `EllipticK[m]`, `EllipticF[phi, m]` or `InverseJacobi<pq>[x, m]` with real
+/// `EllipticK[m]`, `EllipticF[phi, m]`, `EllipticPi[n, (phi,) m]` or `InverseJacobi<pq>[x, m]` with real
 /// arguments as `(re, im)`, from the arbitrary-precision elliptic core.
 fn elliptic_first_kind_bigfloat(
   name: &str,
@@ -5115,7 +5020,8 @@ fn elliptic_first_kind_bigfloat(
   cc: &mut astro_float::Consts,
 ) -> Result<(astro_float::BigFloat, astro_float::BigFloat), InterpreterError> {
   use crate::functions::math_ast::{
-    elliptic_f_bigfloat, elliptic_k_bigfloat, inverse_jacobi_bigfloat,
+    elliptic_f_bigfloat, elliptic_k_bigfloat, elliptic_pi_bigfloat,
+    inverse_jacobi_bigfloat,
   };
   let fail = || {
     InterpreterError::EvaluationError(format!(
@@ -5134,6 +5040,10 @@ fn elliptic_first_kind_bigfloat(
     }
     ("EllipticF", [phi, m]) => (
       elliptic_f_bigfloat(phi, m, wp, rm, cc).ok_or_else(fail)?,
+      zero,
+    ),
+    ("EllipticPi", [n, rest @ .., m]) if rest.len() < 2 => (
+      elliptic_pi_bigfloat(n, rest.first(), m, wp, rm, cc).ok_or_else(fail)?,
       zero,
     ),
     (_, [x, m]) => {
@@ -5546,6 +5456,18 @@ pub fn rescale_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       );
     }
     return Ok(unevaluated("Rescale", args));
+  }
+
+  // Both ranges are a lower and an upper bound.
+  for (i, range) in args.iter().enumerate().skip(1) {
+    if !matches!(range, Expr::List(r) if r.len() == 2) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Rescale::rtwo: The argument {} at position {} is expected to be a \
+         list of a lower bound and an upper bound.",
+        &[range, &Expr::Integer(i as i128 + 1)],
+      ));
+      return Ok(unevaluated("Rescale", args));
+    }
   }
 
   // Handle list first argument: Rescale[{x1, x2, ...}, range] maps over elements
@@ -6707,21 +6629,170 @@ fn try_complex_accuracy(expr: &Expr) -> Option<Expr> {
   Some(Expr::Real(combined))
 }
 
+/// How far `PowerExpand` goes.
+struct PowerExpansion {
+  /// `PowerExpand[expr, {x, …}]` expands only what contains one of these.
+  variables: Option<Vec<Expr>>,
+  /// `Assumptions -> a` keeps the phases, which `a` may then settle.
+  phases: bool,
+  /// That `a`, when it says something.
+  assumption: Option<Expr>,
+}
+
+/// The angle each factor of a product contributes.
+fn factor_angles(
+  factors: &[Expr],
+  power_parts: &dyn Fn(&Expr) -> Option<(Expr, Expr)>,
+) -> Vec<Expr> {
+  factors
+    .iter()
+    .filter(|f| !matches!(try_eval_to_f64(f), Some(v) if v > 0.0))
+    .map(|f| match power_parts(f) {
+      Some((base, exponent)) => power_angle(&base, &exponent),
+      None => call1("Arg", f.clone()),
+    })
+    .collect()
+}
+
+impl PowerExpansion {
+  /// The factors with those left alone taken together as one.
+  fn grouped(&self, factors: Vec<Expr>) -> Vec<Expr> {
+    if self.variables.is_none() {
+      return factors;
+    }
+    let (mut covered, rest): (Vec<Expr>, Vec<Expr>) =
+      factors.into_iter().partition(|f| self.covers(f));
+    if !covered.is_empty() && !rest.is_empty() {
+      covered.push(times(rest));
+    }
+    covered
+  }
+
+  fn covers(&self, base: &Expr) -> bool {
+    // The variable itself, or a power of it.
+    fn contains(e: &Expr, part: &Expr) -> bool {
+      let same = crate::evaluator::pattern_matching::expr_equal;
+      same(e, part)
+        || match e {
+          Expr::BinaryOp {
+            op: BinaryOperator::Power,
+            left,
+            ..
+          } => same(left, part),
+          Expr::FunctionCall { name, args } if name == "Power" => {
+            same(&args[0], part)
+          }
+          _ => false,
+        }
+    }
+    self
+      .variables
+      .as_ref()
+      .is_none_or(|variables| variables.iter().any(|v| contains(base, v)))
+  }
+}
+
+/// `Floor[1/2 - Σ angle/(2 Pi)]`: how often the angles, added up, pass the
+/// branch cut.
+fn branch_turns(angles: Vec<Expr>, scope: &PowerExpansion) -> Expr {
+  let refined = |e: Expr| match &scope.assumption {
+    Some(a) => crate::evaluator::evaluate_function_call_ast(
+      "Refine",
+      &[e.clone(), a.clone()],
+    )
+    .unwrap_or(e),
+    None => e,
+  };
+  let angles: Vec<Expr> = angles
+    .into_iter()
+    .map(&refined)
+    .filter(|angle| !matches!(angle, Expr::Integer(0)))
+    .collect();
+  // One angle by itself is on the principal branch.
+  if angles.is_empty()
+    || matches!(angles.as_slice(), [Expr::FunctionCall { name, .. }]
+      if name == "Arg")
+  {
+    return Expr::Integer(0);
+  }
+
+  let over_circle =
+    |angle: Expr| neg(div2(angle, times2(Expr::Integer(2), const_expr("Pi"))));
+  let mut terms =
+    vec![call("Rational", vec![Expr::Integer(1), Expr::Integer(2)])];
+  terms.extend(angles.into_iter().map(over_circle));
+  refined(call1("Floor", plus(terms)))
+}
+
+/// The angle of `base^exponent`, as `Log[base]` gives it.
+fn power_angle(base: &Expr, exponent: &Expr) -> Expr {
+  if matches!(exponent, Expr::Integer(_))
+    || expr_to_rational(exponent).is_some()
+  {
+    times2(exponent.clone(), call1("Arg", base.clone()))
+  } else {
+    call1("Im", times2(exponent.clone(), call1("Log", base.clone())))
+  }
+}
+
+/// `2 Pi I turns`.
+fn full_turns(turns: Expr) -> Expr {
+  times(vec![
+    Expr::Integer(2),
+    const_expr("Pi"),
+    id_expr("I"),
+    turns,
+  ])
+}
+
 /// PowerExpand[expr] - expand powers of products and powers
 /// Rules: (a^b)^c -> a^(b*c), (a*b)^c -> a^c * b^c
 pub fn power_expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.is_empty() || args.len() > 2 {
-    return Err(InterpreterError::EvaluationError(
-      "PowerExpand expects 1 or 2 arguments".into(),
-    ));
+  if args.is_empty() || args.len() > 3 {
+    return Ok(unevaluated("PowerExpand", args));
   }
-  // Second argument (Assumptions) is accepted but not used.
+  let mut scope = PowerExpansion {
+    variables: None,
+    phases: false,
+    assumption: None,
+  };
+  for arg in &args[1..] {
+    match arg {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(o) if o == "Assumptions") => {
+        if !matches!(replacement.as_ref(), Expr::Identifier(a) if a == "Automatic")
+        {
+          scope.phases = true;
+          if !matches!(replacement.as_ref(), Expr::Identifier(t) if t == "True")
+          {
+            scope.assumption = Some(*replacement.clone());
+          }
+        }
+      }
+      Expr::Identifier(all) if all == "All" => {}
+      Expr::List(items) => scope.variables = Some(items.to_vec()),
+      single => scope.variables = Some(vec![single.clone()]),
+    }
+  }
   // The expanded factors are evaluated again so powers of a common base
   // that the expansion exposed combine (`(n^2)^(1/n)/n` is n^(-1 + 2/n)).
-  crate::evaluator::evaluate_expr_to_expr(&power_expand_recursive(&args[0]))
+  crate::evaluator::evaluate_expr_to_expr(&power_expand_recursive(
+    &args[0], &scope,
+  ))
 }
 
-fn power_expand_recursive(expr: &Expr) -> Expr {
+/// `f[g[x]]` with `g` the function whose inverse `f` is.
+fn undone_function(name: &str, arg: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name: inner, args } = arg else {
+    return None;
+  };
+  (args.len() == 1 && name.strip_prefix("Arc") == Some(inner.as_str()))
+    .then(|| args[0].clone())
+}
+
+fn power_expand_recursive(expr: &Expr, scope: &PowerExpansion) -> Expr {
   // Helper to extract (base, exponent) from any Power representation
   let extract_power = |e: &Expr| -> Option<(Expr, Expr)> {
     match e {
@@ -6790,18 +6861,28 @@ fn power_expand_recursive(expr: &Expr) -> Expr {
   match expr {
     _ if extract_power(expr).is_some() => {
       let (raw_base, raw_exp) = extract_power(expr).unwrap();
-      let base = power_expand_recursive(&raw_base);
-      let exp = power_expand_recursive(&raw_exp);
+      let base = power_expand_recursive(&raw_base, scope);
+      let exp = power_expand_recursive(&raw_exp, scope);
 
       // (a^b)^c -> a^(b*c)
-      if let Some((inner_base, inner_exp)) = extract_power(&base) {
+      if let Some((inner_base, inner_exp)) = extract_power(&base)
+        && scope.covers(&inner_base)
+      {
+        let phase = scope.phases.then(|| {
+          let turns =
+            branch_turns(vec![power_angle(&inner_base, &inner_exp)], scope);
+          pow2(const_expr("E"), times2(exp.clone(), full_turns(turns)))
+        });
         let new_exp = match times_ast(&[inner_exp.clone(), exp.clone()]) {
           Ok(r) => r,
           Err(_) => times2(inner_exp, exp),
         };
-        return match crate::evaluator::evaluate_expr_to_expr(&pow2(
-          inner_base, new_exp,
-        )) {
+        let power = pow2(inner_base, new_exp);
+        let power = match phase {
+          Some(phase) => times2(phase, power),
+          None => power,
+        };
+        return match crate::evaluator::evaluate_expr_to_expr(&power) {
           Ok(r) => r,
           Err(_) => expr.clone(),
         };
@@ -6809,12 +6890,22 @@ fn power_expand_recursive(expr: &Expr) -> Expr {
 
       // (a*b*...)^c -> a^c * b^c * ...
       // Also applies (a^r)^c -> a^(r*c) for each factor
-      if let Some(factors) = extract_times(&base) {
-        let expanded: Vec<Expr> = factors
+      if let Some(factors) = extract_times(&base)
+        && let factors = scope.grouped(factors)
+        && factors.len() >= 2
+      {
+        let phase = scope.phases.then(|| {
+          let turns =
+            branch_turns(factor_angles(&factors, &extract_power), scope);
+          pow2(const_expr("E"), times2(exp.clone(), full_turns(turns)))
+        });
+        let mut expanded: Vec<Expr> = factors
           .iter()
           .map(|factor| {
             // If factor is itself a power, apply (a^r)^c -> a^(r*c)
-            if let Some((inner_base, inner_exp)) = extract_power(factor) {
+            if let Some((inner_base, inner_exp)) = extract_power(factor)
+              && scope.covers(&inner_base)
+            {
               let new_exp = match times_ast(&[inner_exp.clone(), exp.clone()]) {
                 Ok(r) => r,
                 Err(_) => times2(inner_exp, exp.clone()),
@@ -6831,6 +6922,7 @@ fn power_expand_recursive(expr: &Expr) -> Expr {
             }
           })
           .collect();
+        expanded.extend(phase);
         return match times_ast(&expanded) {
           Ok(r) => r,
           Err(_) => times(expanded),
@@ -6885,7 +6977,7 @@ fn power_expand_recursive(expr: &Expr) -> Expr {
     // Log[a^b] -> b*Log[a]
     Expr::FunctionCall { name, args } if name == "Log" && args.len() == 1 => {
       // First, recursively expand the argument
-      let expanded_arg = power_expand_recursive(&args[0]);
+      let expanded_arg = power_expand_recursive(&args[0], scope);
 
       // Log of a quotient: Log[a/b] -> Log[a] - Log[b]
       // Convert a/b to Times[a, Power[b, -1]] and fall through to product rule
@@ -6901,11 +6993,26 @@ fn power_expand_recursive(expr: &Expr) -> Expr {
       };
 
       // Log of a product: Log[a*b*...] -> Log[a] + Log[b] + ...
-      if let Some(factors) = extract_times(&expanded_arg) {
-        let log_terms: Vec<Expr> = factors
+      if let Some(factors) = extract_times(&expanded_arg)
+        && let factors = scope.grouped(factors)
+        && factors.len() >= 2
+      {
+        let plain = PowerExpansion {
+          variables: scope.variables.clone(),
+          phases: false,
+          assumption: None,
+        };
+        let turns = scope.phases.then(|| {
+          full_turns(branch_turns(
+            factor_angles(&factors, &extract_power),
+            scope,
+          ))
+        });
+        let mut log_terms: Vec<Expr> = factors
           .iter()
-          .map(|f| power_expand_recursive(&call1("Log", f.clone())))
+          .map(|f| power_expand_recursive(&call1("Log", f.clone()), &plain))
           .collect();
+        log_terms.extend(turns);
         return match plus_ast(&log_terms) {
           Ok(r) => r,
           Err(_) => plus(log_terms),
@@ -6913,14 +7020,22 @@ fn power_expand_recursive(expr: &Expr) -> Expr {
       }
 
       // Log of a power: Log[a^b] -> b*Log[a]
-      if let Some((base, exp)) = extract_power(&expanded_arg) {
+      if let Some((base, exp)) = extract_power(&expanded_arg)
+        && scope.covers(&base)
+      {
+        let turns = scope.phases.then(|| {
+          full_turns(branch_turns(vec![power_angle(&base, &exp)], scope))
+        });
         let log_expr = call1("Log", base);
         // Evaluate Log[base] to simplify cases like Log[E] -> 1
         let log_base = crate::evaluator::evaluate_expr_to_expr(&log_expr)
           .unwrap_or(log_expr);
-        let log_base = power_expand_recursive(&log_base);
+        let log_base = power_expand_recursive(&log_base, scope);
         return match times_ast(&[exp, log_base]) {
-          Ok(r) => r,
+          Ok(r) => match turns {
+            Some(turns) => plus2(turns, r),
+            None => r,
+          },
           Err(_) => call1("Log", expanded_arg),
         };
       }
@@ -6929,9 +7044,52 @@ fn power_expand_recursive(expr: &Expr) -> Expr {
       let log_expr = call1("Log", expanded_arg.clone());
       crate::evaluator::evaluate_expr_to_expr(&log_expr).unwrap_or(log_expr)
     }
+    // `f^(-1)[f[x]]` is `x`, wherever the branch cuts lie.
+    Expr::FunctionCall { name, args }
+      if !scope.phases
+        && args.len() == 1
+        && let Some(inner) = undone_function(name, &args[0]) =>
+    {
+      power_expand_recursive(&inner, scope)
+    }
+    // ProductLog[x E^x] is x.
+    Expr::FunctionCall { name, args }
+      if !scope.phases
+        && name == "ProductLog"
+        && args.len() == 1
+        && let factors = collect_times_factors(&args[0])
+        && let Some(at) = factors.iter().position(|f| {
+          extract_power(f).is_some_and(|(base, _)| {
+            matches!(&base, Expr::Constant(e) | Expr::Identifier(e) if e == "E")
+          })
+        })
+        && let Some((_, exponent)) = extract_power(&factors[at])
+        && let rest = factors
+          .iter()
+          .enumerate()
+          .filter(|(i, _)| *i != at)
+          .map(|(_, f)| f.clone())
+          .collect::<Vec<Expr>>()
+        && let Ok(rest) = times_ast(&rest)
+        && crate::evaluator::pattern_matching::expr_equal(&rest, &exponent) =>
+    {
+      power_expand_recursive(&exponent, scope)
+    }
+    Expr::Comparison {
+      operands,
+      operators,
+    } => Expr::Comparison {
+      operands: operands
+        .iter()
+        .map(|e| power_expand_recursive(e, scope))
+        .collect(),
+      operators: operators.clone(),
+    },
     Expr::FunctionCall { name, args } => {
-      let new_args: Vec<Expr> =
-        args.iter().map(power_expand_recursive).collect();
+      let new_args: Vec<Expr> = args
+        .iter()
+        .map(|e| power_expand_recursive(e, scope))
+        .collect();
       Expr::FunctionCall {
         name: name.clone(),
         args: new_args.into(),
@@ -6939,16 +7097,19 @@ fn power_expand_recursive(expr: &Expr) -> Expr {
     }
     Expr::BinaryOp { op, left, right } => binop(
       *op,
-      power_expand_recursive(left),
-      power_expand_recursive(right),
+      power_expand_recursive(left, scope),
+      power_expand_recursive(right, scope),
     ),
     Expr::UnaryOp { op, operand } => Expr::UnaryOp {
       op: *op,
-      operand: Box::new(power_expand_recursive(operand)),
+      operand: Box::new(power_expand_recursive(operand, scope)),
     },
-    Expr::List(items) => {
-      Expr::List(items.iter().map(power_expand_recursive).collect())
-    }
+    Expr::List(items) => Expr::List(
+      items
+        .iter()
+        .map(|e| power_expand_recursive(e, scope))
+        .collect(),
+    ),
     _ => expr.clone(),
   }
 }
@@ -6962,39 +7123,19 @@ pub fn variables_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Variables expects exactly 1 argument".into(),
     ));
   }
-  // Variables only applies to polynomials. A relational or logical expression
-  // (equation, inequality, And/Or/...) is not a polynomial, so wolframscript
-  // returns {} rather than treating the whole expression as one variable.
-  let head = crate::evaluator::evaluate_function_call_ast(
-    "Head",
-    std::slice::from_ref(&args[0]),
-  )?;
-  if let Expr::Identifier(h) = &head
-    && matches!(
-      h.as_str(),
-      "Equal"
-        | "Unequal"
-        | "Less"
-        | "Greater"
-        | "LessEqual"
-        | "GreaterEqual"
-        | "Inequality"
-        | "And"
-        | "Or"
-        | "Not"
-        | "Nand"
-        | "Nor"
-        | "Xor"
-        | "Implies"
-        | "Equivalent"
-        | "SameQ"
-        | "UnsameQ"
-    )
-  {
-    return Ok(Expr::List(vec![].into()));
-  }
   let mut vars = Vec::new();
   collect_variables(&args[0], &mut vars);
+  // A string on its own, or in a list, counts as one.
+  fn strings(e: &Expr, vars: &mut Vec<Expr>) {
+    match e {
+      Expr::String(_) => vars.push(e.clone()),
+      Expr::List(items) => items.iter().for_each(|i| strings(i, vars)),
+      _ => {}
+    }
+  }
+  strings(&args[0], &mut vars);
+  // A quantity such as `Log[3]` or `EulerGamma` is a coefficient.
+  vars.retain(|v| !crate::functions::predicate_ast::is_numeric_q(v));
   // Deduplicate while preserving order
   let mut seen = std::collections::HashSet::new();
   vars.retain(|v| seen.insert(expr_to_string(v)));
@@ -7006,26 +7147,58 @@ pub fn variables_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(Expr::List(vars.into()))
 }
 
+/// The variables of a list of polynomials together with the constants, such
+/// as `Log[3]`, that they are polynomials in as well.
+pub(crate) fn polynomial_kernels(polynomials: &[Expr]) -> Vec<Expr> {
+  let mut kernels = Vec::new();
+  for polynomial in polynomials {
+    collect_variables(polynomial, &mut kernels);
+  }
+  let mut seen = std::collections::HashSet::new();
+  kernels.retain(|v| seen.insert(expr_to_string(v)));
+  kernels.sort_by_key(expr_to_string);
+  kernels
+}
+
 fn collect_variables(expr: &Expr, vars: &mut Vec<Expr>) {
+  // A rule, a relation or a logical expression is no part of a polynomial,
+  // and names no variable.
+  let head = crate::evaluator::pattern_matching::get_expr_head(expr);
+  if matches!(
+    head.as_str(),
+    "Rule"
+      | "RuleDelayed"
+      | "Equal"
+      | "Unequal"
+      | "Less"
+      | "Greater"
+      | "LessEqual"
+      | "GreaterEqual"
+      | "Inequality"
+      | "And"
+      | "Or"
+      | "Not"
+      | "Nand"
+      | "Nor"
+      | "Xor"
+      | "Implies"
+      | "Equivalent"
+      | "SameQ"
+      | "UnsameQ"
+  ) {
+    return;
+  }
   match expr {
     Expr::Integer(_)
     | Expr::Real(_)
-    | Expr::String(_)
     | Expr::BigInteger(_)
     | Expr::BigFloat(_, _) => {}
+    Expr::String(_) => {}
     Expr::Identifier(s) => {
       // Skip built-in constants
       if !matches!(
         s.as_str(),
-        "True"
-          | "False"
-          | "Null"
-          | "Pi"
-          | "E"
-          | "I"
-          | "Infinity"
-          | "ComplexInfinity"
-          | "Indeterminate"
+        "Pi" | "E" | "I" | "Infinity" | "ComplexInfinity" | "Indeterminate"
       ) {
         vars.push(expr.clone());
       }
@@ -7531,6 +7704,11 @@ pub(crate) fn norm_distance_fallback(
   if let Some(refused) = distance_shape_check(head, args) {
     return Some(Ok(refused));
   }
+  // An association has a distance to another one only.
+  let association = |e: &Expr| matches!(e, Expr::Association(_));
+  if association(&args[0]) != association(&args[1]) {
+    return Some(Ok(crate::helpers::unevaluated(head, args)));
+  }
   match (&args[0], &args[1]) {
     (Expr::List(u), Expr::List(v)) => {
       if u.len() != v.len() {
@@ -7888,6 +8066,82 @@ fn fourier_impl(
     let mut dense_args = args.to_vec();
     dense_args[0] = dense;
     return fourier_impl(func_name, &dense_args, inverse);
+  }
+
+  // Fourier[list, positions] picks elements of the transform.
+  if let [data, positions, options @ ..] = args
+    && matches!(
+      positions,
+      Expr::Integer(_) | Expr::BigInteger(_) | Expr::List(_)
+    )
+  {
+    let mut whole_args = vec![data.clone()];
+    whole_args.extend_from_slice(options);
+    let whole = fourier_impl(func_name, &whole_args, inverse)?;
+    if !matches!(whole, Expr::List(_)) {
+      return Ok(unevaluated(func_name, args));
+    }
+    let paths: Vec<Vec<Expr>> = match positions {
+      Expr::List(ps) if ps.iter().all(|p| matches!(p, Expr::List(_))) => ps
+        .iter()
+        .map(|p| match p {
+          Expr::List(path) => path.to_vec(),
+          other => vec![other.clone()],
+        })
+        .collect(),
+      Expr::List(path) => vec![path.to_vec()],
+      other => vec![vec![other.clone()]],
+    };
+    // A list of positions of a vector goes a level too deep.
+    if matches!(positions, Expr::List(ps)
+        if matches!(ps.first(), Some(Expr::List(_))))
+      && matches!(&whole, Expr::List(items)
+        if !matches!(items.first(), Some(Expr::List(_))))
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{func_name}::partd1: Depth of object "),
+        data,
+        " is not sufficient for the given part specification.",
+      ));
+      return Ok(unevaluated(func_name, args));
+    }
+    let mut values = Vec::with_capacity(paths.len());
+    for path in &paths {
+      let mut current = whole.clone();
+      for step in path {
+        let next = match (&current, expr_to_i128(step)) {
+          (Expr::List(items), Some(n)) if n != 0 => {
+            let i = if n > 0 {
+              n - 1
+            } else {
+              items.len() as i128 + n
+            };
+            usize::try_from(i).ok().and_then(|i| items.get(i)).cloned()
+          }
+          _ => None,
+        };
+        let Some(next) = next else {
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(format!(
+              "{func_name}::psl1: Position specification "
+            )),
+            crate::syntax::MessagePiece::Expr(positions),
+            crate::syntax::MessagePiece::Text(" in ".to_string()),
+            crate::syntax::MessagePiece::Expr(&unevaluated(func_name, args)),
+            crate::syntax::MessagePiece::Text(
+              " is not applicable.".to_string(),
+            ),
+          ]));
+          return Ok(unevaluated(func_name, args));
+        };
+        current = next;
+      }
+      values.push(match try_extract_complex_float(&current) {
+        Some((re, im)) if fourier_round(im) == 0.0 => Expr::Real(re),
+        _ => current,
+      });
+    }
+    return Ok(Expr::List(values.into()));
   }
 
   let items = match &args[0] {
@@ -9826,8 +10080,8 @@ fn bigfloat_erfi(
   if is_negative { result.neg() } else { result }
 }
 
-/// `ExpIntegralE[ν, z]`, `LogIntegral[x]` and `Gamma[a, z]` for real
-/// arguments, as (re, im). Gamma with one argument is the Gamma function,
+/// `ExpIntegralE[ν, z]` and `Gamma[a, z]` for real or complex arguments and
+/// `LogIntegral[x]` for real ones, as (re, im). Gamma with one argument is the Gamma function,
 /// which `expr_to_bigfloat` handles before reaching here.
 fn exp_integral_family_bigfloat(
   name: &str,
@@ -9843,10 +10097,20 @@ fn exp_integral_family_bigfloat(
     ))
   };
   match (name, args) {
-    ("ExpIntegralE", [nu, z]) => {
-      let nu = expr_to_bigfloat(nu, bits, rm, cc)?;
-      let z = expr_to_bigfloat(z, bits, rm, cc)?;
-      m::exp_integral_e_bigfloat(&nu, &z, bits, rm, cc).ok_or_else(fail)
+    ("ExpIntegralE" | "Gamma", [a, z]) => {
+      let (a_re, a_im) = expr_to_complex_bigfloat(a, bits, rm, cc)?;
+      let (z_re, z_im) = expr_to_complex_bigfloat(z, bits, rm, cc)?;
+      let a = super::complex_bigfloat::Cbf::new(a_re, a_im);
+      let z = super::complex_bigfloat::Cbf::new(z_re, z_im);
+      let value = if name == "Gamma" {
+        m::upper_incomplete_gamma_complex(&a, &z, bits, cc)
+      } else {
+        m::exp_integral_e_complex(&a, &z, bits, cc)
+      };
+      value
+        .filter(super::complex_bigfloat::Cbf::is_finite)
+        .map(|v| (v.re, v.im))
+        .ok_or_else(fail)
     }
     ("PolyLog", [Expr::Integer(n), x]) if (2..=200).contains(n) => {
       let x = expr_to_bigfloat(x, bits, rm, cc)?;
@@ -9872,11 +10136,6 @@ fn exp_integral_family_bigfloat(
       let t = x.abs().ln_fast(bits + 128, rm, cc);
       let pi = cc.pi(bits + 128, rm);
       Ok(complex_exp_integral_ei(&t, &pi, bits, rm, cc))
-    }
-    ("Gamma", [a, z]) => {
-      let a = expr_to_bigfloat(a, bits, rm, cc)?;
-      let z = expr_to_bigfloat(z, bits, rm, cc)?;
-      m::upper_incomplete_gamma_bigfloat(&a, &z, bits, rm, cc).ok_or_else(fail)
     }
     _ => Err(fail()),
   }
@@ -11603,11 +11862,27 @@ fn bandstop_kernel(n: usize, omega1: f64, omega2: f64) -> Vec<f64> {
 
 // ─── Numeric RootSum ────────────────────────────────────────────────
 
+/// The complex value of `RootSum[f, form]`, from the roots at that precision.
+fn root_sum_bigfloat(
+  args: &[Expr],
+  bits: usize,
+  rm: astro_float::RoundingMode,
+  cc: &mut astro_float::Consts,
+) -> Result<(astro_float::BigFloat, astro_float::BigFloat), InterpreterError> {
+  let terms = crate::functions::polynomial_ast::root_sum_over_roots(args)?
+    .ok_or_else(|| {
+      InterpreterError::EvaluationError(
+        "N: cannot evaluate RootSum[…] to arbitrary precision".into(),
+      )
+    })?;
+  expr_to_complex_bigfloat(&terms, bits, rm, cc)
+}
+
 /// `N[RootSum[poly &, fn &]]`: find every (complex) root of `poly`, apply
 /// `fn` to each, and sum. Returns `Some(Real)` (or a Plus[Real, Times[Real,
 /// I]] for residual imaginary parts) on success and `None` for shapes that
 /// don't fit — letting the caller fall back to the generic recursive `N`.
-fn root_sum_n_eval(poly_arg: &Expr, fn_arg: &Expr) -> Option<Expr> {
+pub(crate) fn root_sum_n_eval(poly_arg: &Expr, fn_arg: &Expr) -> Option<Expr> {
   use crate::functions::polynomial_ast::extract_poly_coeffs_big as extract_poly_coeffs;
   // poly_arg should be a Function whose body is a polynomial in #1.
   let poly_body = match poly_arg {

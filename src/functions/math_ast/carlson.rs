@@ -99,7 +99,7 @@ fn cabs(a: C) -> f64 {
   a.0.hypot(a.1)
 }
 /// Principal complex square root (branch cut on the negative real axis).
-fn csqrt(a: C) -> C {
+pub(crate) fn csqrt(a: C) -> C {
   if a.1 == 0.0 {
     return if a.0 >= 0.0 {
       (a.0.sqrt(), 0.0)
@@ -108,9 +108,14 @@ fn csqrt(a: C) -> C {
     };
   }
   let r = cabs(a);
-  let re = f64::midpoint(r, a.0).sqrt();
-  let im = ((r - a.0) / 2.0).sqrt() * if a.1 < 0.0 { -1.0 } else { 1.0 };
-  (re, im)
+  // The larger part first; the other one would lose digits as a difference.
+  let large = f64::midpoint(r, a.0.abs()).sqrt();
+  let small = a.1.abs() / (2.0 * large);
+  if a.0 >= 0.0 {
+    (large, small.copysign(a.1))
+  } else {
+    (small, large.copysign(a.1))
+  }
 }
 
 /// Complex R_F(x, y, z) via Carlson's duplication algorithm (same recurrence
@@ -268,59 +273,110 @@ pub(crate) fn carlson_rd(x: f64, y: f64, z: f64) -> f64 {
       / (ave * ave.sqrt())
 }
 
-/// R_J(x, y, z, p) — symmetric elliptic integral of the third kind. Only the
-/// principal branch p > 0 is implemented here; for p <= 0 the caller leaves the
-/// expression unevaluated.
-fn carlson_rj(x: f64, y: f64, z: f64, p: f64) -> f64 {
-  const ERRTOL: f64 = 0.0015;
-  const C1: f64 = 3.0 / 14.0;
-  const C2: f64 = 1.0 / 3.0;
-  const C3: f64 = 3.0 / 22.0;
-  const C4: f64 = 3.0 / 26.0;
-  const C5: f64 = 0.75 * C3;
-  const C6: f64 = 1.5 * C4;
-  const C7: f64 = 0.5 * C2;
-  const C8: f64 = C3 + C3;
-  let (mut xt, mut yt, mut zt, mut pt) = (x, y, z, p);
-  let mut sum = 0.0;
-  let mut fac = 1.0;
-  let (mut delx, mut dely, mut delz, mut delp, mut ave);
-  loop {
-    let sqrtx = xt.sqrt();
-    let sqrty = yt.sqrt();
-    let sqrtz = zt.sqrt();
-    let alamb = sqrtx * (sqrty + sqrtz) + sqrty * sqrtz;
-    let alpha = (pt * (sqrtx + sqrty + sqrtz) + sqrtx * sqrty * sqrtz).powi(2);
-    let beta = pt * (pt + alamb).powi(2);
-    sum += fac * carlson_rc(alpha, beta);
-    fac *= 0.25;
-    xt = 0.25 * (xt + alamb);
-    yt = 0.25 * (yt + alamb);
-    zt = 0.25 * (zt + alamb);
-    pt = 0.25 * (pt + alamb);
-    ave = 0.2 * (xt + yt + zt + pt + pt);
-    delx = (ave - xt) / ave;
-    dely = (ave - yt) / ave;
-    delz = (ave - zt) / ave;
-    delp = (ave - pt) / ave;
-    let err = delx.abs().max(dely.abs()).max(delz.abs()).max(delp.abs());
-    if err <= ERRTOL || !err.is_finite() || !ave.is_finite() {
+/// Complex R_C(x, y) by Carlson's duplication (principal square roots); `y`
+/// off the negative real axis.
+fn carlson_rc_complex(x: C, y: C) -> C {
+  let start = cscale(cadd(x, cscale(y, 2.0)), 1.0 / 3.0);
+  let spread = cabs(csub(start, x)) * 130.0;
+  let (mut xt, mut yt, mut ave) = (x, y, start);
+  let mut quarter = 1.0;
+  for _ in 0..100 {
+    if quarter * spread <= cabs(ave) {
       break;
     }
+    let lambda = cadd(cscale(cmul(csqrt(xt), csqrt(yt)), 2.0), yt);
+    xt = cscale(cadd(xt, lambda), 0.25);
+    yt = cscale(cadd(yt, lambda), 0.25);
+    ave = cscale(cadd(ave, lambda), 0.25);
+    quarter *= 0.25;
   }
-  let ea = delx * (dely + delz) + dely * delz;
-  let eb = delx * dely * delz;
-  let ec = delp * delp;
-  let ed = ea - 3.0 * ec;
-  let ee = eb + 2.0 * delp * (ea - ec);
-  3.0 * sum
-    + fac
-      * (1.0
-        + ed * (-C1 + C5 * ed - C6 * ee)
-        + eb * (C7 + delp * (-C8 + delp * C4))
-        + delp * ea * (C2 - delp * C3)
-        - C2 * delp * ec)
-      / (ave * ave.sqrt())
+  let d = cdiv(cscale(csub(y, start), quarter), ave);
+  // 1 + 3/10 d² + 1/7 d³ + 3/8 d⁴ + 9/22 d⁵ + 159/208 d⁶ + 9/8 d⁷
+  let mut series = (9.0 / 8.0, 0.0);
+  for c in [
+    159.0 / 208.0,
+    9.0 / 22.0,
+    3.0 / 8.0,
+    1.0 / 7.0,
+    0.3,
+    0.0,
+    1.0,
+  ] {
+    series = cadd(cmul(series, d), (c, 0.0));
+  }
+  cdiv(series, csqrt(ave))
+}
+
+/// Complex R_J(x, y, z, p) by Carlson's duplication (principal square
+/// roots). For a negative real `p`, where the integrand has a pole on the
+/// path, this passes the pole on one side; with non-negative `x`, `y`, `z`
+/// the real part is Cauchy's principal value.
+pub(crate) fn carlson_rj_complex(x: C, y: C, z: C, p: C) -> C {
+  let start = cscale(cadd(cadd(cadd(x, y), z), cscale(p, 2.0)), 0.2);
+  let spread = [x, y, z, p]
+    .iter()
+    .map(|v| cabs(csub(start, *v)))
+    .fold(0.0, f64::max)
+    * 520.0;
+  let delta = cmul(cmul(csub(p, x), csub(p, y)), csub(p, z));
+  let (mut xt, mut yt, mut zt, mut pt, mut ave) = (x, y, z, p, start);
+  let mut quarter = 1.0;
+  let mut sum = (0.0, 0.0);
+  for _ in 0..100 {
+    if quarter * spread <= cabs(ave) {
+      break;
+    }
+    let (sx, sy, sz, sp) = (csqrt(xt), csqrt(yt), csqrt(zt), csqrt(pt));
+    let lambda = cadd(cmul(sx, cadd(sy, sz)), cmul(sy, sz));
+    let d = cmul(cmul(cadd(sp, sx), cadd(sp, sy)), cadd(sp, sz));
+    let e = cdiv(cscale(delta, quarter * quarter * quarter), cmul(d, d));
+    let rc = carlson_rc_complex((1.0, 0.0), cadd((1.0, 0.0), e));
+    sum = cadd(sum, cscale(cdiv(rc, d), quarter));
+    xt = cscale(cadd(xt, lambda), 0.25);
+    yt = cscale(cadd(yt, lambda), 0.25);
+    zt = cscale(cadd(zt, lambda), 0.25);
+    pt = cscale(cadd(pt, lambda), 0.25);
+    ave = cscale(cadd(ave, lambda), 0.25);
+    quarter *= 0.25;
+  }
+  let deviation = |v: C| cdiv(cscale(csub(start, v), quarter), ave);
+  let (dx, dy, dz) = (deviation(x), deviation(y), deviation(z));
+  let dp = cscale(cadd(cadd(dx, dy), dz), -0.5);
+  let dp2 = cmul(dp, dp);
+  let dxyz = cmul(cmul(dx, dy), dz);
+  let pairs = cadd(cmul(dx, cadd(dy, dz)), cmul(dy, dz));
+  let e2 = csub(pairs, cscale(dp2, 3.0));
+  let e2p = cmul(e2, dp);
+  let p3 = cmul(dp2, dp);
+  let e3 = cadd(cadd(dxyz, cscale(e2p, 2.0)), cscale(p3, 4.0));
+  let e4 = cmul(cadd(cadd(cscale(dxyz, 2.0), e2p), cscale(p3, 3.0)), dp);
+  let e5 = cmul(dxyz, dp2);
+  let series = [
+    cscale(e2, -3.0 / 14.0),
+    cscale(e3, 1.0 / 6.0),
+    cscale(cmul(e2, e2), 9.0 / 88.0),
+    cscale(e4, -3.0 / 22.0),
+    cscale(cmul(e2, e3), -9.0 / 52.0),
+    cscale(e5, 3.0 / 26.0),
+  ]
+  .into_iter()
+  .fold((1.0, 0.0), cadd);
+  cadd(
+    cdiv(cscale(series, quarter), cmul(ave, csqrt(ave))),
+    cscale(sum, 6.0),
+  )
+}
+
+/// Complex R_G by the formula of the real kernel, the argument of the
+/// largest modulus in the place of `z`.
+fn carlson_rg_complex(x: C, y: C, z: C) -> C {
+  let mut v = [x, y, z];
+  v.sort_by(|a, b| cabs(*a).total_cmp(&cabs(*b)));
+  let [a, b, c] = v;
+  let rf = cmul(c, carlson_rf_complex(a, b, c));
+  let rd = cmul(cmul(csub(a, c), csub(b, c)), carlson_rd_complex(a, b, c));
+  let root = cdiv(cmul(csqrt(a), csqrt(b)), csqrt(c));
+  cscale(cadd(csub(rf, cscale(rd, 1.0 / 3.0)), root), 0.5)
 }
 
 /// R_G(x, y, z) — symmetric elliptic integral of the second kind, evaluated via
@@ -560,7 +616,8 @@ fn carlson_ast(
   name: &str,
   args: &[Expr],
   arity: usize,
-  f: impl Fn(&[f64]) -> Option<f64>,
+  f: impl Fn(&[f64]) -> f64,
+  complex: impl Fn(&[C]) -> C,
 ) -> Result<Expr, InterpreterError> {
   // R_F and R_G are symmetric in all arguments, R_J in the first three and
   // R_D in the first two: those come in canonical order.
@@ -583,17 +640,35 @@ fn carlson_ast(
   if !args.iter().any(contains_inexact_real) {
     return symbolic();
   }
-  let mut vals = Vec::with_capacity(arity);
-  for a in args {
-    match expr_to_f64(a) {
-      Some(v) => vals.push(v),
-      None => return symbolic(),
-    }
+  let Some(vals) = args
+    .iter()
+    .map(try_extract_complex_float)
+    .collect::<Option<Vec<C>>>()
+  else {
+    return symbolic();
+  };
+  // The last argument of R_C and R_J may be negative (principal value); any
+  // other one makes the integral complex.
+  let principal = matches!(name, "CarlsonRC" | "CarlsonRJ");
+  let real = vals
+    .iter()
+    .enumerate()
+    .all(|(i, v)| v.1 == 0.0 && (v.0 >= 0.0 || (principal && i + 1 == arity)));
+  if real {
+    let reals: Vec<f64> = vals.iter().map(|v| v.0).collect();
+    let value = f(&reals);
+    return Ok(if value.is_nan() {
+      id_expr("Indeterminate")
+    } else {
+      Expr::Real(value)
+    });
   }
-  match f(&vals) {
-    Some(r) => Ok(Expr::Real(r)),
-    None => symbolic(),
+  // A pole on the path of a complex integral is left alone.
+  if principal && vals[arity - 1].1 == 0.0 && vals[arity - 1].0 <= 0.0 {
+    return symbolic();
   }
+  let (re, im) = complex(&vals);
+  Ok(build_complex_float_expr_keep_real(re, im))
 }
 
 /// True when no argument is inexact, so exact reductions may apply.
@@ -612,7 +687,13 @@ pub fn carlson_rc_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return r;
   }
-  carlson_ast("CarlsonRC", args, 2, |v| Some(carlson_rc(v[0], v[1])))
+  carlson_ast(
+    "CarlsonRC",
+    args,
+    2,
+    |v| carlson_rc(v[0], v[1]),
+    |v| carlson_rc_complex(v[0], v[1]),
+  )
 }
 
 pub fn carlson_rf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -637,7 +718,13 @@ pub fn carlson_rf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let (rr, ri) = carlson_rf_complex(x, y, z);
     return Ok(build_complex_float_expr(rr, ri));
   }
-  carlson_ast("CarlsonRF", args, 3, |v| Some(carlson_rf(v[0], v[1], v[2])))
+  carlson_ast(
+    "CarlsonRF",
+    args,
+    3,
+    |v| carlson_rf(v[0], v[1], v[2]),
+    |v| carlson_rf_complex(v[0], v[1], v[2]),
+  )
 }
 
 pub fn carlson_rd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -647,7 +734,13 @@ pub fn carlson_rd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return r;
   }
-  carlson_ast("CarlsonRD", args, 3, |v| Some(carlson_rd(v[0], v[1], v[2])))
+  carlson_ast(
+    "CarlsonRD",
+    args,
+    3,
+    |v| carlson_rd(v[0], v[1], v[2]),
+    |v| carlson_rd_complex(v[0], v[1], v[2]),
+  )
 }
 
 pub fn carlson_rj_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -657,14 +750,26 @@ pub fn carlson_rj_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return r;
   }
-  // Only the principal branch p > 0 is supported numerically.
-  carlson_ast("CarlsonRJ", args, 4, |v| {
-    if v[3] > 0.0 {
-      Some(carlson_rj(v[0], v[1], v[2], v[3]))
-    } else {
-      None
-    }
-  })
+  carlson_ast(
+    "CarlsonRJ",
+    args,
+    4,
+    |v| {
+      if v[3] == 0.0 {
+        return f64::NAN;
+      }
+      let mut cc = astro_float::Consts::new().ok();
+      let rm = astro_float::RoundingMode::ToEven;
+      let [x, y, z, p] = [0, 1, 2, 3].map(|i| {
+        crate::functions::math_ast::numerical::bigfloat_from_f64(v[i], 192)
+      });
+      cc.as_mut()
+        .and_then(|cc| carlson_rj_bigfloat(&x, &y, &z, &p, 192, rm, cc))
+        .and_then(|r| crate::functions::math_ast::bigfloat_to_f64_approx(&r))
+        .unwrap_or(f64::NAN)
+    },
+    |v| carlson_rj_complex(v[0], v[1], v[2], v[3]),
+  )
 }
 
 pub fn carlson_rg_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -674,7 +779,13 @@ pub fn carlson_rg_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return r;
   }
-  carlson_ast("CarlsonRG", args, 3, |v| Some(carlson_rg(v[0], v[1], v[2])))
+  carlson_ast(
+    "CarlsonRG",
+    args,
+    3,
+    |v| carlson_rg(v[0], v[1], v[2]),
+    |v| carlson_rg_complex(v[0], v[1], v[2]),
+  )
 }
 
 /// The complete integrals `R_E(x, y) = 4/Pi R_G(0, x, y)` and
