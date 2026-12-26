@@ -9368,7 +9368,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     return crate::functions::graph::neighborhood_graph_ast(args);
   }
 
-  if name == "Subgraph" && args.len() == 2 {
+  if name == "Subgraph"
+    && args.len() >= 2
+    && args[2..]
+      .iter()
+      .all(|a| matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+  {
     return crate::functions::graph::subgraph_ast(args);
   }
 

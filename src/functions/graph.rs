@@ -11524,7 +11524,8 @@ pub fn highlight_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 // earlier-position endpoint first — matching wolframscript for generator
 // graphs (CycleGraph, PetersenGraph, ...). Note: wolframscript's edge
 // display order for explicitly-constructed graphs is an igraph artifact
-// that is not replicated.
+// that is not replicated. Subgraph[g, vertices, opts] passes the trailing
+// Graph options on to the resulting graph.
 pub fn subgraph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("Subgraph", args);
   // Subgraph[{e1, e2, …}, vs]: the edge list (rules or edges) stands for
@@ -11543,7 +11544,9 @@ pub fn subgraph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       args[0].clone(),
     ))?;
     if matches!(&g, Expr::FunctionCall { name, .. } if name == "Graph") {
-      return subgraph_ast(&[g, args[1].clone()]);
+      let mut new_args = vec![g];
+      new_args.extend(args[1..].iter().cloned());
+      return subgraph_ast(&new_args);
     }
     return Ok(unevaluated());
   }
@@ -11613,13 +11616,12 @@ pub fn subgraph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if !has_directed {
     edges.sort_by_key(|(k, _)| *k);
   }
-  Ok(call(
-    "Graph",
-    vec![
-      Expr::List(sub_vertices.into()),
-      Expr::List(edges.into_iter().map(|(_, e)| e).collect::<Vec<_>>().into()),
-    ],
-  ))
+  let mut graph_args = vec![
+    Expr::List(sub_vertices.into()),
+    Expr::List(edges.into_iter().map(|(_, e)| e).collect::<Vec<_>>().into()),
+  ];
+  graph_args.extend(args[2..].iter().cloned());
+  Ok(call("Graph", graph_args))
 }
 
 /// KirchhoffGraph[m] / KirchhoffGraph[vertices, m] — build the graph whose
