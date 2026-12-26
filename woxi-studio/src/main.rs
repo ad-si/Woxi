@@ -6737,6 +6737,7 @@ fn render_display_grid<'a>(
           };
           container(content)
             .width(iced::Length::Fixed(width))
+            .align_x(grid_column_horizontal(layout.column_alignment(j)))
             .clip(true)
         }
         None => container(render_display_node(cell_idx, cell)),
@@ -6756,15 +6757,146 @@ fn render_display_grid<'a>(
   col.into()
 }
 
+/// Where a display grid places a cell in its column: a column aligned on a
+/// character, drawn without per-cell padding, keeps its cells' right edges
+/// in line.
+fn grid_column_horizontal(
+  align: woxi::functions::graphics::GridColumnAlign,
+) -> iced::alignment::Horizontal {
+  use woxi::functions::graphics::GridColumnAlign;
+  match align {
+    GridColumnAlign::Left => iced::alignment::Horizontal::Left,
+    GridColumnAlign::Center => iced::alignment::Horizontal::Center,
+    GridColumnAlign::Right | GridColumnAlign::Char(_) => {
+      iced::alignment::Horizontal::Right
+    }
+  }
+}
+
+/// The text and font size of a text cell of a display grid, as
+/// `render_display_node` draws it (12 points unless a run sets a size).
+fn text_cell_metrics(
+  cell: &woxi::functions::graphics::DisplayNode,
+) -> Option<(String, f32)> {
+  use woxi::functions::graphics::DisplayNode;
+  match cell {
+    DisplayNode::Text { runs } => Some((
+      runs.iter().map(|r| r.text.as_str()).collect(),
+      runs
+        .iter()
+        .filter_map(|r| r.size)
+        .fold(12.0_f32, |a, b| a.max(b as f32)),
+    )),
+    DisplayNode::Static { svg: None, text } => Some((text.clone(), 12.0)),
+    _ => None,
+  }
+}
+
+/// The height in pixels of each row of a text grid: its tallest text cell
+/// (lines × font size × iced's default 1.3 line height), or one empty
+/// 12-point line for a row holding only spacers.
+fn text_grid_row_heights(
+  rows: &[Vec<woxi::functions::graphics::DisplayNode>],
+) -> Vec<f32> {
+  rows
+    .iter()
+    .map(|row| {
+      row
+        .iter()
+        .filter_map(text_cell_metrics)
+        .map(|(t, size)| t.split('\n').count().max(1) as f32 * size * 1.3)
+        .fold(None, |acc: Option<f32>, h| {
+          Some(acc.map_or(h, |a| a.max(h)))
+        })
+        .unwrap_or(12.0 * 1.3)
+    })
+    .collect()
+}
+
+/// The gap in pixels to leave right of each cell of a column aligned on
+/// `ch`, so the character lines up from cell to cell: the cells are drawn in
+/// a monospaced font, so the text from `ch` on is as wide as its characters.
+/// A cell without `ch` lines the character up at its right edge.
+fn char_alignment_pads(
+  column: &[Option<&woxi::functions::graphics::DisplayNode>],
+  ch: char,
+) -> Vec<f32> {
+  let tails: Vec<f32> = column
+    .iter()
+    .map(|cell| match cell.and_then(|c| text_cell_metrics(c)) {
+      Some((t, size)) => {
+        let line = t.lines().next().unwrap_or("");
+        let after = line.find(ch).map_or(0, |i| line[i..].chars().count());
+        after as f32 * size * MONOSPACE_ADVANCE_EM
+      }
+      None => 0.0,
+    })
+    .collect();
+  let widest = tails.iter().copied().fold(0.0, f32::max);
+  tails.iter().map(|t| widest - t).collect()
+}
+
+/// The advance width of a monospaced glyph, in ems.
+const MONOSPACE_ADVANCE_EM: f32 = 0.6;
+
+/// Lay a grid of text cells out column by column, so every column lines up
+/// (under its heading in a `TableForm` readout): each row gets one height
+/// across the columns, each column the width `ItemSize` fixes (or its widest
+/// cell), and the cells of a column the column's `Alignment`.
+fn render_text_grid<'a>(
+  cell_idx: usize,
+  rows: &[Vec<woxi::functions::graphics::DisplayNode>],
+  layout: &woxi::functions::graphics::DisplayGridLayout,
+) -> Element<'a, Message> {
+  use woxi::functions::graphics::GridColumnAlign;
+  let heights = text_grid_row_heights(rows);
+  let mut r = Row::new().spacing(12);
+  for (j, column) in grid_columns(rows).into_iter().enumerate() {
+    let align = layout.column_alignment(j);
+    let pads = match align {
+      GridColumnAlign::Char(ch) => char_alignment_pads(&column, ch),
+      _ => vec![0.0; column.len()],
+    };
+    let mut col = Column::new()
+      .spacing(2)
+      .align_x(grid_column_horizontal(align));
+    if let Some(ems) = layout.column_widths.get(j).copied().flatten() {
+      col = col
+        .width(iced::Length::Fixed(ems as f32 * GRID_ITEM_EM_PX))
+        .clip(true);
+    }
+    for ((cell, height), pad) in column.into_iter().zip(&heights).zip(pads) {
+      let content: Element<'a, Message> = match cell {
+        Some(cell) if pad > 0.0 => Row::new()
+          .push(render_display_node(cell_idx, cell))
+          .push(space::Space::new().width(pad))
+          .into(),
+        Some(cell) => render_display_node(cell_idx, cell),
+        None => text("").size(12).into(),
+      };
+      col = col.push(
+        container(content)
+          .height(iced::Length::Fixed(*height))
+          .align_y(Center),
+      );
+    }
+    r = r.push(col);
+  }
+  r.into()
+}
+
 /// Whether a display grid holds only text cells (styled text or a plain text
-/// leaf, never a picture), so it can be laid out column by column.
+/// leaf, never a picture, and spacers), so it can be laid out column by
+/// column.
 fn is_text_table(rows: &[Vec<woxi::functions::graphics::DisplayNode>]) -> bool {
   use woxi::functions::graphics::DisplayNode;
   rows.len() > 1
     && rows.iter().flatten().all(|cell| {
       matches!(
         cell,
-        DisplayNode::Text { .. } | DisplayNode::Static { svg: None, .. }
+        DisplayNode::Text { .. }
+          | DisplayNode::Static { svg: None, .. }
+          | DisplayNode::Spacer { .. }
       )
     })
 }
@@ -6811,29 +6943,21 @@ fn render_display_node<'a>(
     // differ from row to row. Grids holding widgets or pictures keep the
     // row-by-row layout, where a spanning cell cannot widen a whole column.
     DisplayNode::Grid(rows, layout)
-      if *layout == Default::default() && is_text_table(rows) =>
+      if !layout.has_dividers() && is_text_table(rows) =>
     {
-      let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
-      let mut r = Row::new().spacing(12);
-      for c in 0..columns {
-        let mut col = Column::new().spacing(2).align_x(Center);
-        for row_cells in rows {
-          col = col.push(match row_cells.get(c) {
-            Some(cell) => render_display_node(cell_idx, cell),
-            None => text("").into(),
-          });
-        }
-        r = r.push(col);
-      }
-      r.into()
+      render_text_grid(cell_idx, rows, layout)
     }
-    DisplayNode::Grid(rows, layout) if *layout == Default::default() => {
-      // Wolfram lines a grid's cells up in columns, each cell centered in
-      // its column (the default `Alignment -> Center`), so the grid is laid
-      // out column by column rather than as independent rows.
+    DisplayNode::Grid(rows, layout)
+      if layout.column_widths.is_empty() && !layout.has_dividers() =>
+    {
+      // Wolfram lines a grid's cells up in columns, each cell placed in
+      // its column by the column's `Alignment` (centered by default), so the
+      // grid is laid out column by column rather than as independent rows.
       let mut grid = Row::new().spacing(6);
-      for column_cells in grid_columns(rows) {
-        let mut col = Column::new().spacing(2).align_x(Center);
+      for (j, column_cells) in grid_columns(rows).into_iter().enumerate() {
+        let mut col = Column::new()
+          .spacing(2)
+          .align_x(grid_column_horizontal(layout.column_alignment(j)));
         for cell in column_cells {
           col = col.push(match cell {
             Some(cell) => render_display_node(cell_idx, cell),
@@ -10826,6 +10950,53 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
       panic!("expected a grid, got {mixed:?}");
     };
     assert!(!is_text_table(rows), "{rows:?}");
+  }
+
+  /// A readout grid of labels and decimal numbers with a spacer row, fixed
+  /// column widths and `Alignment -> {{Center, "."}}` is still a text table:
+  /// its rows share one height across the columns (the spacer row one empty
+  /// line), and the number column pads each cell so the decimal points line
+  /// up. Regression: fixed widths sent the grid down the row-by-row layout,
+  /// where the content-sized label column shifted every row's number by a
+  /// different amount, and the alignment was dropped.
+  #[test]
+  fn aligned_readout_grid_lines_up_rows_and_decimal_points() {
+    use woxi::functions::graphics::{
+      DisplayNode, GridColumnAlign, build_manipulate_display,
+    };
+    let node = build_manipulate_display(
+      r#"Grid[{{Style["short", 16], Style["1.5", 16]},
+        {Spacer[40]},
+        {"a longer label", Style["123.25", 16]},
+        {"", "7"}},
+        ItemSize -> {{Full, 10}}, Alignment -> {{Center, "."}}]"#,
+      &[],
+    );
+    let DisplayNode::Grid(rows, layout) = &node else {
+      panic!("expected a grid, got {node:?}");
+    };
+    assert!(is_text_table(rows), "{rows:?}");
+    assert!(!layout.has_dividers());
+    assert_eq!(layout.column_widths, vec![None, Some(10.0)]);
+    assert_eq!(layout.column_alignment(1), GridColumnAlign::Char('.'));
+
+    let heights = text_grid_row_heights(rows);
+    let line = |size: f32| size * 1.3;
+    assert_eq!(
+      heights,
+      vec![line(16.0), line(12.0), line(16.0), line(12.0)]
+    );
+
+    let numbers: Vec<Option<&DisplayNode>> = grid_columns(rows)
+      .into_iter()
+      .nth(1)
+      .expect("second column");
+    let advance = 16.0 * MONOSPACE_ADVANCE_EM;
+    let pads = char_alignment_pads(&numbers, '.');
+    // ".25" is the widest tail, so ".5" is padded by one digit; the spacer
+    // row has no cell, and "7" (no point) aligns its right edge with the
+    // points.
+    assert_eq!(pads, vec![advance, 3.0 * advance, 0.0, 3.0 * advance]);
   }
 
   /// A SetterBar with `Appearance -> "Horizontal" -> {2, Automatic}` over
