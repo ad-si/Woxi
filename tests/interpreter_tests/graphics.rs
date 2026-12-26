@@ -14362,15 +14362,17 @@ mod plot3d {
     /// colored lights.
     #[test]
     fn spot_light_with_exact_angle_and_attenuation() {
-      let white = vec![(253, 253, 253)];
+      // From far away the light meets the whole square head-on; closer up
+      // it would fade toward the corners.
+      let white = vec![(255, 255, 255)];
       assert_eq!(
-        square_under(r#"{"Spot", White, {{0, 0, 5}, {0, 0, 0}}, Pi/4}"#),
+        square_under(r#"{"Spot", White, {{0, 0, 500}, {0, 0, 0}}, Pi/4}"#),
         white
       );
       // Wolfram draws a spot with a non-list fifth element unattenuated.
       assert_eq!(
         square_under(
-          r#"{"Spot", White, {{0, 0, 5}, {0, 0, 0}}, {Pi/4, 1}, 2}"#
+          r#"{"Spot", White, {{0, 0, 500}, {0, 0, 0}}, {Pi/4, 1}, 2}"#
         ),
         white
       );
