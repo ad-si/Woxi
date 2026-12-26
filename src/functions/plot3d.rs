@@ -22608,7 +22608,15 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `axis_scale` divides them back out where they are drawn.
   let mut axis_scale = [1.0_f64; 3];
   if let Some(ratios) = box_ratios {
-    let bounds = plot_range.unwrap_or_else(|| primitives_bounds(&prims));
+    // The ratios are those of the displayed box, padding included: with
+    // `PlotRange -> {{0, 100}, {0, 10}, {0, 180}}`, `PlotRangePadding ->
+    // {10, 1, 0}` and `BoxRatios -> {1, 1, 1}` Wolfram draws the
+    // 120 × 12 × 180 box as a cube.
+    let bounds = displayed_box_3d(
+      plot_range.unwrap_or_else(|| primitives_bounds(&prims)),
+      explicit_axes,
+      range_padding,
+    );
     let extents = [
       bounds[0].1 - bounds[0].0,
       bounds[1].1 - bounds[1].0,
@@ -22647,6 +22655,21 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           range[i] = (range[i].0 * axis_scale[i], range[i].1 * axis_scale[i]);
         }
         anchored_bounds.set(Some(range));
+      }
+      // An absolute padding is a length in plot coordinates, so it is
+      // scaled along with them; a `Scaled` one is a fraction of the box
+      // and stays as it is.
+      if let Some(pads) = range_padding.as_mut() {
+        let scale = |pad: RangePad, k: f64| match pad {
+          RangePad::Absolute(p) => RangePad::Absolute(p * k),
+          other => other,
+        };
+        for i in 0..3 {
+          pads[i] = (
+            scale(pads[i].0, axis_scale[i]),
+            scale(pads[i].1, axis_scale[i]),
+          );
+        }
       }
     }
   }
