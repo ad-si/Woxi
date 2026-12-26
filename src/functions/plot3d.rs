@@ -25800,18 +25800,17 @@ fn tooltip_hit_areas_3d(
     areas.extend(found.into_iter().flatten().map(|(d, b)| (d, b, label)));
   }
   areas.sort_by(|a, b| b.0.total_cmp(&a.0));
-  areas
-    .iter()
-    .map(|(_, [x0, y0, x1, y1], label)| {
-      format!(
+  let mut svg = String::new();
+  for (_, [x0, y0, x1, y1], label) in &areas {
+    svg.push_str(&format!(
         "<g id=\"{}{}\"><rect x=\"{x0:.1}\" y=\"{y0:.1}\" width=\"{:.1}\" height=\"{:.1}\" fill=\"#000\" fill-opacity=\"0.001\"/></g>\n",
         crate::functions::graphics::TOOLTIP_HIT_ID_PREFIX,
         crate::functions::graphics::hex_encode(label),
         x1 - x0,
         y1 - y0,
-      )
-    })
-    .collect()
+      ));
+  }
+  svg
 }
 
 /// How many automatically sphere-framed scenes are remembered; the oldest
