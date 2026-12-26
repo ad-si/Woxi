@@ -692,8 +692,11 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       [equations, functions, variables, ..],
     ) => {
       let variables: Vec<Expr> = match variables {
+        // The range of these two is held, so the symbols after its variable
+        // are endpoints yet to be evaluated (`{t, tmax}`), not variables.
         Expr::List(items)
-          if items.iter().all(|v| matches!(v, Expr::Identifier(_))) =>
+          if !matches!(name, "NDSolve" | "RecurrenceTable")
+            && items.iter().all(|v| matches!(v, Expr::Identifier(_))) =>
         {
           items.to_vec()
         }

@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- Woxi Studio draws the text of widgets and their pictures in the bundled
+    fonts even where those are not installed. Text used to come out in a
+    wider system font and could be cut off, such as the last digit of a
+    live `Sqrt["117"]`.
+- `NDSolve` and `RecurrenceTable` take a range with a symbolic endpoint
+    (`{t, tmax}`) again instead of reading `tmax` as a second variable.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,

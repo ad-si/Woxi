@@ -8,6 +8,10 @@
 //! that free control variables are substituted.
 
 use iced::widget::svg;
+use resvg::usvg;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 pub use woxi::functions::graphics::{
   ControlOrientation, ControlPlacement, SliderUnit,
 };
@@ -26,19 +30,79 @@ pub struct LabelIcon {
   pub handle: svg::Handle,
   pub width: f32,
   pub height: f32,
+  /// The SVG `handle` was made from, its text still text.
+  #[cfg(test)]
+  pub source: String,
 }
 
-/// An iced `svg` handle for an SVG Woxi rendered. iced draws it with its own
-/// usvg options, whose default family is a serif face, so text that names no
-/// family first gets the sans-serif face Wolfram sets graphics text in. Text
-/// that names only the generic `sans-serif` family gets that same face (as
-/// in an exported SVG) rather than whichever system face iced picks for it.
+/// The fonts Studio draws Woxi's SVGs with: the installed ones plus the
+/// embedded faces every text width in those SVGs is measured for. Loaded
+/// once and shared.
+pub fn svg_fontdb() -> &'static Arc<usvg::fontdb::Database> {
+  static FONTDB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
+  FONTDB.get_or_init(|| {
+    let mut db = usvg::fontdb::Database::new();
+    // System fonts come first: loading them resets the generic family
+    // mappings the embedded set installs.
+    db.load_system_fonts();
+    woxi::functions::image_ast::load_embedded_fonts(&mut db);
+    Arc::new(db)
+  })
+}
+
+/// An iced `svg` handle for an SVG Woxi rendered, with its text turned into
+/// outlines.
+///
+/// iced lays out SVG text with a font database of its own that holds only
+/// the installed fonts. Without the Atkinson Hyperlegible faces among them
+/// it draws text in some other face, whose glyphs overrun (and are cut off
+/// at) the width the SVG was laid out for. Outlining the text here with
+/// [`svg_fontdb`] draws it in the faces it was measured for.
 pub fn text_svg_handle(svg: &str) -> svg::Handle {
-  let svg = svg.replace(
-    "font-family=\"sans-serif\"",
-    "font-family=\"Atkinson Hyperlegible Next, sans-serif\"",
-  );
-  svg::Handle::from_memory(woxi::with_default_text_family(&svg).into_bytes())
+  svg::Handle::from_memory(outline_svg_text(svg).into_bytes())
+}
+
+/// `svg` with every `<text>` replaced by the outlines of its glyphs. An SVG
+/// without text, or one usvg cannot parse, is returned unchanged.
+fn outline_svg_text(svg: &str) -> String {
+  if !svg.contains("<text") {
+    return svg.to_string();
+  }
+  let svg = woxi::with_default_text_family(svg);
+  let fontdb = svg_fontdb();
+  let opts = woxi::functions::image_ast::svg_render_options(fontdb.clone());
+  let prepared = woxi::functions::image_ast::prepare_svg_text(&svg, fontdb);
+  match usvg::Tree::from_str(&prepared, &opts) {
+    Ok(tree) => tree.to_string(&usvg::WriteOptions {
+      indent: usvg::Indent::None,
+      ..Default::default()
+    }),
+    Err(_) => svg,
+  }
+}
+
+/// [`text_svg_handle`] for an SVG handed over on every redraw (a display
+/// element of the panel): the handles of recently drawn SVGs are kept, so
+/// redrawing an unchanged panel does not lay out its text again.
+pub fn cached_text_svg_handle(svg: &str) -> svg::Handle {
+  const CAPACITY: usize = 64;
+  thread_local! {
+    static HANDLES: RefCell<HashMap<String, svg::Handle>> =
+      RefCell::new(HashMap::new());
+  }
+  HANDLES.with_borrow_mut(|handles| {
+    if let Some(handle) = handles.get(svg) {
+      return handle.clone();
+    }
+    // A dragged slider redraws a display with many values; keep the cache
+    // bounded.
+    if handles.len() >= CAPACITY {
+      handles.clear();
+    }
+    let handle = text_svg_handle(svg);
+    handles.insert(svg.to_string(), handle.clone());
+    handle
+  })
 }
 
 /// The box a scrolling `Pane` body is shown in, scrollbars included.
@@ -59,6 +123,8 @@ impl LabelIcon {
       handle: text_svg_handle(&svg),
       width,
       height,
+      #[cfg(test)]
+      source: svg,
     }
   }
 }
@@ -1318,20 +1384,13 @@ pub struct TooltipRegion {
 /// its glyphs. A tooltip nested in another one comes after it, so the
 /// innermost label is the one on top.
 pub fn tooltip_regions_of(svg: &str) -> Vec<TooltipRegion> {
-  use resvg::usvg;
-  use std::sync::{Arc, OnceLock};
   use woxi::functions::graphics::{
     TOOLTIP_HIT_ID_PREFIX, tooltip_text_from_hit_id,
   };
   if !svg.contains(TOOLTIP_HIT_ID_PREFIX) {
     return Vec::new();
   }
-  static FONTDB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
-  let fontdb = FONTDB.get_or_init(|| {
-    let mut db = usvg::fontdb::Database::new();
-    woxi::functions::image_ast::load_embedded_fonts(&mut db);
-    Arc::new(db)
-  });
+  let fontdb = svg_fontdb();
   let opts = woxi::functions::image_ast::svg_render_options(fontdb.clone());
   let svg = woxi::functions::image_ast::prepare_svg_text(svg, fontdb);
   let Ok(tree) = usvg::Tree::from_str(&svg, &opts) else {
@@ -5346,10 +5405,8 @@ impl ManipulateState {
           self.mouse_region = None;
           self.typeset_output =
             result.output_svg.filter(|_| !cleaned.is_empty());
-          self.typeset_handle = self
-            .typeset_output
-            .as_ref()
-            .map(|svg| svg::Handle::from_memory(svg.as_bytes().to_vec()));
+          self.typeset_handle =
+            self.typeset_output.as_ref().map(|svg| text_svg_handle(svg));
           self.text_output = if cleaned.is_empty() {
             None
           } else {
@@ -6422,7 +6479,7 @@ mod tests {
 
   /// A Manipulate graphic's labels (`Text[Style["A", 20, "Label"], …]`)
   /// name no font family; iced's svg widget would set them in its serif
-  /// default, so the handle the widget draws carries the sans-serif face.
+  /// default, so the handle the widget draws has them in the sans-serif face.
   #[test]
   fn manipulate_graphic_labels_are_set_in_sans_face() {
     let code = r#"Manipulate[Graphics[{Text[Style["A", 20, "Label"], {0, a}]}], {a, 0, 1}]"#;
@@ -6430,16 +6487,79 @@ mod tests {
     let state =
       ManipulateState::from_expr(&expr).expect("build Manipulate widget");
     let handle = state.graphics_handle.as_ref().expect("graphics output");
+    let drawn = handle_svg(handle);
+    assert!(!drawn.contains("<text"), "{drawn}");
+    let source = state.current_svg().expect("graphics output");
+    let text = &source[source.find("<text").expect("a label")..];
+    let tag = &text[..text.find('>').unwrap()];
+    assert!(
+      tag.contains("sans-serif") || !tag.contains("font-family"),
+      "{tag}"
+    );
+    // Text that names no family, or only the generic one, is outlined in
+    // that same face.
+    let outlined = |family: &str| {
+      handle_svg(&text_svg_handle(&format!(
+        "<svg width=\"90\" height=\"30\" xmlns=\"http://www.w3.org/2000/svg\">\
+         <text x=\"4\" y=\"20\" font-size=\"16\"{family}>Hamburg</text></svg>"
+      )))
+    };
+    let sans = outlined(" font-family=\"Atkinson Hyperlegible Next\"");
+    assert_eq!(outlined(""), sans);
+    assert_eq!(outlined(" font-family=\"sans-serif\""), sans);
+    assert_ne!(outlined(" font-family=\"monospace\""), sans);
+  }
+
+  /// The SVG document an in-memory handle holds.
+  fn handle_svg(handle: &svg::Handle) -> String {
     let iced::advanced::svg::Data::Bytes(bytes) = handle.data() else {
       panic!("in-memory svg expected");
     };
-    let svg = String::from_utf8_lossy(bytes);
-    let text = &svg[svg.find("<text").expect("a label")..];
-    let tag = &text[..text.find('>').unwrap()];
+    String::from_utf8(bytes.to_vec()).expect("utf-8 svg")
+  }
+
+  /// iced draws SVG text with the installed fonts only, so text measured
+  /// for the embedded faces overran its picture in whatever face stood in
+  /// for them (the last digit of a live `Sqrt["…"]` readout was cut off).
+  /// The handles carry outlines instead, which stay inside the picture even
+  /// for a renderer that has no fonts at all.
+  #[test]
+  fn typeset_display_text_is_outlined_within_its_picture() {
+    let code = r#"Manipulate[k,
+      {{k, 1111}, 1, 9999, 1},
+      Dynamic[Sqrt[ToString[k]]]]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let Some(DisplayNode::Static { svg: Some(svg), .. }) =
+      state.display_trees.first()
+    else {
+      panic!("a picture display: {:?}", state.display_trees);
+    };
+    assert!(svg.contains("1111"), "{svg}");
+    let handle = cached_text_svg_handle(svg);
+    let drawn = handle_svg(&handle);
+    assert!(!drawn.contains("<text"), "{drawn}");
+    assert_eq!(svg_root_size(&drawn), svg_root_size(svg));
+    let tree = usvg::Tree::from_str(&drawn, &usvg::Options::default())
+      .expect("a valid svg");
+    let glyphs = tree.root().abs_bounding_box();
     assert!(
-      tag.contains("font-family=\"Atkinson Hyperlegible Next, sans-serif\""),
-      "{tag}"
+      glyphs.left() >= 0.0 && glyphs.right() <= tree.size().width(),
+      "{glyphs:?} in {:?}",
+      tree.size()
     );
+    // The radical sign, its bar and the digits all survive the outlining.
+    assert!(drawn.matches("<path").count() >= 2, "{drawn}");
+    // Redrawing the same display reuses its handle.
+    assert_eq!(cached_text_svg_handle(svg).id(), handle.id());
+  }
+
+  /// A picture without text is handed to iced as it is.
+  #[test]
+  fn textless_svg_is_not_rewritten() {
+    let svg = "<svg width=\"4\" height=\"4\" xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"4\" height=\"4\"/></svg>";
+    assert_eq!(handle_svg(&text_svg_handle(svg)), svg);
   }
 
   /// Dragging a step-less slider with whole-number bounds binds a machine
@@ -8332,14 +8452,10 @@ mod tests {
     let state =
       ManipulateState::from_expr(&expr).expect("build Manipulate widget");
     assert_eq!(state.error, None);
-    let handle = state
-      .graphics_handle
-      .as_ref()
+    assert!(state.graphics_handle.is_some());
+    let svg = state
+      .current_svg()
       .expect("the table is drawn as a picture");
-    let iced::advanced::svg::Data::Bytes(bytes) = handle.data() else {
-      panic!("graphic should be in-memory SVG data");
-    };
-    let svg = String::from_utf8_lossy(bytes);
     for label in ["head", "inner", "foot"] {
       assert!(svg.contains(label), "{label} row missing: {svg}");
     }
@@ -10717,10 +10833,7 @@ mod tests {
       let state =
         ManipulateState::from_expr(&expr).expect("build Manipulate widget");
       let icon = state.label_svg("t").expect("an icon for the caption");
-      let iced::advanced::svg::Data::Bytes(bytes) = icon.handle.data() else {
-        panic!("the caption icon holds its SVG bytes");
-      };
-      let svg = String::from_utf8_lossy(bytes);
+      let svg = &icon.source;
       assert!(!svg.contains("monospace"), "{label}: {svg}");
       assert!(svg.matches("<text").count() >= 2, "{label}: {svg}");
       // Stacked lines, so the icon is taller than its picture and not as
@@ -17126,10 +17239,19 @@ mod repeated_option_tests {
          {{n, 40}, 1, 50, 1}, ContentSize -> {300, 200}]",
     );
     assert!(svg.contains(">Positions<"), "{svg}");
-    assert!(svg.contains("{{1, 2}, {2, 3},"), "{svg}");
-    assert!(svg.contains("{40, 41}}"), "{svg}");
-    let lines = svg.matches("<text").count();
-    assert!(lines > 3, "the list spans too few lines: {svg}");
+    // The list is typeset piece by piece, so read its characters in order.
+    let list: String = svg
+      .split("<text")
+      .skip(1)
+      .filter_map(|t| t.split_once('>')?.1.split("</text>").next())
+      .flat_map(str::chars)
+      .filter(|c| !c.is_whitespace())
+      .collect();
+    assert!(list.contains("{{1,2},{2,3},"), "{list}");
+    assert!(list.contains("{40,41}}"), "{list}");
+    // Unbroken, the picture is one heading and one line of list tall.
+    let (_, height) = woxi::functions::graphics::parse_svg_wh(&svg);
+    assert!(height > 80.0, "the list spans too few lines: {svg}");
   }
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a

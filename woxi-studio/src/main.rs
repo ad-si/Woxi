@@ -616,17 +616,9 @@ impl WoxiStudio {
         slideshow: None,
         fullscreen: false,
         scale_factor: 1.0,
-        fontdb: {
-          let mut db = resvg::usvg::fontdb::Database::new();
-          // Load the same embedded fallbacks used by the command-line
-          // rasterizer/PDF exporter so that in-UI graphics render with a
-          // consistent typeface even on systems with no system fonts.
-          // System fonts come first: loading them resets the generic
-          // family mappings the embedded set installs.
-          db.load_system_fonts();
-          woxi::functions::image_ast::load_embedded_fonts(&mut db);
-          Arc::new(db)
-        },
+        // The embedded faces are part of the set, so in-UI graphics render
+        // with a consistent typeface even on systems with no system fonts.
+        fontdb: manipulate::svg_fontdb().clone(),
         graphics_modal_cell: None,
         graphics_context_menu_cell: None,
         graphics_context_menu_pos: iced::Point::ORIGIN,
@@ -7238,7 +7230,7 @@ fn render_display_node<'a>(
     // Clicks on the pane run its handler at the clicked coordinates; the
     // pointer position is tracked on hover since a press carries none.
     DisplayNode::ClickPane { svg: svg_str, .. } => {
-      let handle = svg::Handle::from_memory(svg_str.clone().into_bytes());
+      let handle = manipulate::cached_text_svg_handle(svg_str);
       let pane = node.clone();
       mouse_area(svg::Svg::new(handle).width(iced::Length::Shrink))
         .on_move(move |p| {
@@ -7257,7 +7249,7 @@ fn render_display_node<'a>(
       text: txt,
     } => {
       if let Some(svg_str) = svg_src {
-        let handle = svg::Handle::from_memory(svg_str.clone().into_bytes());
+        let handle = manipulate::cached_text_svg_handle(svg_str);
         svg::Svg::new(handle).width(iced::Length::Shrink).into()
       } else {
         text(txt.clone()).size(12).font(Font::MONOSPACE).into()
@@ -23703,7 +23695,9 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
     // faces, and an opaque face covered by an identical later one is left
     // out, so the opaque sheet draws each shared edge once while the
     // transparent one may draw it twice: compare the distinct edges, with
-    // each segment's ends taken in either order.
+    // each segment's ends taken in either order. An opaque cube also hides
+    // (parts of) the edges behind it, so the hollow sheet may show more, and
+    // may cut an edge into other pieces, but every line stays covered.
     let outlines = |svg: &str| {
       let attr = |l: &str, name: &str| -> String {
         l.split(&format!(" {name}=\""))
@@ -23733,10 +23727,32 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
       "no blue face may show through: {hidden:?}"
     );
     assert!(!outlines(&sheet).is_empty(), "the cells are outlined");
-    assert_eq!(
-      outlines(&hollow),
-      outlines(&sheet),
-      "the transparent cells keep every edge they had"
+    let point = |(x, y): &(String, String)| -> (f64, f64) {
+      (x.parse().expect("an x"), y.parse().expect("a y"))
+    };
+    let (hollow_edges, sheet_edges) = (outlines(&hollow), outlines(&sheet));
+    let on_hollow_edge = |(x, y): (f64, f64)| {
+      hollow_edges.iter().any(|(a, b)| {
+        let (a, b) = (point(a), point(b));
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let t = ((x - a.0) * dx + (y - a.1) * dy)
+          / (dx * dx + dy * dy).max(f64::MIN_POSITIVE);
+        let t = t.clamp(0.0, 1.0);
+        (x - a.0 - t * dx).hypot(y - a.1 - t * dy) < 0.3
+      })
+    };
+    let lost: Vec<_> = sheet_edges
+      .iter()
+      .filter(|(a, b)| {
+        let (a, b) = (point(a), point(b));
+        !(0..=20).map(|k| f64::from(k) / 20.0).all(|t| {
+          on_hollow_edge((a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1)))
+        })
+      })
+      .collect();
+    assert!(
+      lost.is_empty(),
+      "the transparent cells keep every edge they had: {lost:?}"
     );
   }
 
