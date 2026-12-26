@@ -1256,6 +1256,10 @@ fn adaptive_sample(
     });
   }
 
+  if max_depth > 0 {
+    points = resolve_domain_edges(points, (x_max - x_min) * 1e-8, &sample);
+  }
+
   if let Some((lo, hi)) = visible_y
     && lo.is_finite()
     && hi.is_finite()
@@ -1264,6 +1268,64 @@ fn adaptive_sample(
     points = resolve_steep_crossings(points, lo, hi, &sample);
   }
 
+  points
+}
+
+/// Extend a sampled curve to the points where it stops having real values.
+///
+/// The adaptive passes halve the stretch around such an edge only
+/// `MaxRecursion` times. That leaves an invisible distance in x, but a curve
+/// meeting its edge vertically (`Sqrt[1 - x^2]` at `x = 1`) still has a
+/// visible way to go in y, so the two halves of a circle would not touch.
+/// Each edge is bisected down to `tolerance` and the last sample with a value
+/// is added. A curve that diverges at the edge (`Log[x]`, `1/x`) has no end
+/// point to reach and is left as sampled.
+fn resolve_domain_edges(
+  mut points: Vec<(f64, f64)>,
+  tolerance: f64,
+  sample: &dyn Fn(f64) -> f64,
+) -> Vec<(f64, f64)> {
+  let mut added: Vec<(f64, f64)> = Vec::new();
+  for pair in points.windows(2) {
+    let (start, mut outside) =
+      match (pair[0].1.is_finite(), pair[1].1.is_finite()) {
+        (true, false) => (pair[0], pair[1].0),
+        (false, true) => (pair[1], pair[0].0),
+        _ => continue,
+      };
+    let gap = (outside - start.0).abs();
+    if gap <= tolerance {
+      continue;
+    }
+    // The value halfway through the bisection (on a logarithmic scale)
+    // tells a curve settling on an end value from one that diverges.
+    let halfway_gap = (gap * tolerance).sqrt();
+    let mut halfway = None;
+    let mut edge = start;
+    while (outside - edge.0).abs() > tolerance {
+      if halfway.is_none() && (outside - edge.0).abs() <= halfway_gap {
+        halfway = Some(edge.1);
+      }
+      let m = f64::midpoint(edge.0, outside);
+      let ym = sample(m);
+      if ym.is_finite() {
+        edge = (m, ym);
+      } else {
+        outside = m;
+      }
+    }
+    let halfway = halfway.unwrap_or(edge.1);
+    let settles = (edge.1 - halfway).abs() <= 0.5 * (halfway - start.1).abs();
+    if edge.0 != start.0 && settles {
+      added.push(edge);
+    }
+  }
+  if !added.is_empty() {
+    points.extend(added);
+    points.sort_by(|a, b| {
+      a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)
+    });
+  }
   points
 }
 
@@ -7607,10 +7669,13 @@ fn generate_svg_with_options(
   let title_room = {
     let stacked =
       lone_title + stacked_title_room(opts.plot_label.as_ref(), sf) as f64 / sf;
-    // A lone `PlotLabel` sits above the padding: a top padding too small
-    // to hold it gives up plotting area instead of letting the title run
-    // into the frame (or, with no room at all, off the image).
-    if stacked_below == 0 {
+    // A `PlotLabel` sits above the padding: a top padding too small to
+    // hold it gives up plotting area instead of letting the title run into
+    // the frame (or, with no room at all, off the image). A top
+    // `FrameLabel` stays inside the padding, below the title, so in a
+    // fixed `ImageSize -> {w, h}` the title's band narrows the plot along
+    // with shortening it, keeping its `AspectRatio`.
+    if stacked_below == 0 || opts.image_size_explicit.1 {
       stacked.max(decorations.title)
     } else {
       stacked
@@ -19118,19 +19183,16 @@ pub(crate) fn parse_axes_option(value: &Expr) -> Option<(bool, bool)> {
 /// its built-in look. Shared by `GridLinesStyle`, `ContourStyle` and the
 /// other single-style options.
 /// `GridLinesStyle -> style` styles the x and the y grid lines alike;
-/// `GridLinesStyle -> {xstyle, ystyle}` — two entries that are each a style
-/// of their own (a list or `Directive` of directives, or `None`/`Automatic`)
-/// — styles them apart, as `{{Black, Dashed}, {Red, Dashed}}` draws black
-/// vertical and red horizontal lines.
+/// any list of two entries is `{xstyle, ystyle}` and styles them apart, as
+/// `{{Black, Dashed}, {Red, Dashed}}` draws black vertical and red
+/// horizontal lines. Bare directives are no exception: `{Thin, LightGray}`
+/// draws thin gray vertical and light gray horizontal lines.
 pub(crate) fn parse_grid_lines_style(
   value: &Expr,
 ) -> (Option<SeriesStyle>, Option<SeriesStyle>) {
   let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
   if let Expr::List(items) = &val
     && items.len() == 2
-    && items
-      .iter()
-      .all(crate::functions::graphics::is_axis_style_entry)
   {
     return (
       parse_style_directives(&items[0]),

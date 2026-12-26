@@ -421,9 +421,12 @@ fn apart_in_var(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
   // Other variables that merely mention `var`, such as `y[x]` or `y'[x]`
   // when decomposing in `x`, are constants like any other: they stand in
   // as fresh symbols so that no root of the denominator is substituted
-  // into them.
+  // into them. So do the exponentials (`(-1)^n`, `E^(2 x)`).
   let dependents = eval_template(
-    "Select[Variables[e$Apart], Head[#] =!= Symbol && !FreeQ[#, v$Apart] &]",
+    "Union[Select[Variables[e$Apart], \
+     Head[#] =!= Symbol && !FreeQ[#, v$Apart] &], \
+     Cases[e$Apart, b$Apart_^k$Apart_ /; \
+     FreeQ[b$Apart, v$Apart] && !FreeQ[k$Apart, v$Apart], {0, Infinity}]]",
     &[("e$Apart", expr), ("v$Apart", &var_expr)],
   )?;
   if let Expr::List(ref deps) = dependents
@@ -490,6 +493,9 @@ fn apart_in_var(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
     }
   }
   if lcm == 1 {
+    if let Some(split) = apart_linear_factors(expr, var)? {
+      return Ok(split);
+    }
     return apart_expr(expr, var);
   }
   const ROOT: &str = "apart$Root";
@@ -509,6 +515,75 @@ fn apart_in_var(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
       ("l$Apart", &l),
     ],
   )
+}
+
+/// Partial fractions over the distinct linear factors a denominator is
+/// written with, when some of their coefficients are complex or symbolic:
+/// `Apart[1/((x - a) (x + a))]` is `1/(2 a (x - a)) - 1/(2 a (x + a))`.
+/// `None` for any other denominator, and when the numerator is not of lower
+/// degree.
+fn apart_linear_factors(
+  expr: &Expr,
+  var: &str,
+) -> Result<Option<Expr>, InterpreterError> {
+  let eval = crate::evaluator::evaluate_expr_to_expr;
+  let (num, den) = super::together::extract_num_den(expr);
+  let mut constants = Vec::new();
+  let mut factors = Vec::new();
+  let mut composite = false;
+  for factor in super::collect_multiplicative_factors(&den) {
+    if !super::contains_var(&factor, var) {
+      constants.push(factor);
+      continue;
+    }
+    let Some((slope, offset)) =
+      crate::functions::symbolic_sums::linear(&factor, var)
+    else {
+      return Ok(None);
+    };
+    composite |= [&slope, &offset].iter().any(|c| {
+      crate::functions::math_ast::expr_to_rational(c).is_none()
+        && !(crate::functions::predicate_ast::is_numeric_q(c)
+          && !super::contains_imaginary(c))
+    });
+    // The factor over its slope, `x - root`.
+    let root = eval(&call1(
+      "Together",
+      div2(times2(Expr::Integer(-1), offset), slope.clone()),
+    ))?;
+    constants.push(slope);
+    factors.push(root);
+  }
+  let polynomial = super::is_polynomial(&num, var);
+  let degree = super::exponent_ast(&[
+    crate::functions::polynomial_ast::expand_and_combine(&num),
+    id_expr(var),
+  ])?;
+  if !composite
+    || !polynomial
+    || factors.len() < 2
+    || !matches!(degree, Expr::Integer(d) if (d as usize) < factors.len())
+  {
+    return Ok(None);
+  }
+  let mut terms = Vec::new();
+  for (i, root) in factors.iter().enumerate() {
+    let gaps: Vec<Expr> = factors
+      .iter()
+      .enumerate()
+      .filter(|(j, _)| *j != i)
+      .map(|(_, other)| minus2(root.clone(), other.clone()))
+      .chain(constants.iter().cloned())
+      .collect();
+    let at_root = crate::syntax::substitute_variable(&num, var, root);
+    let residue = eval(&call1("Factor", div2(at_root, times(gaps))))?;
+    if matches!(residue, Expr::Identifier(ref s) if s == "ComplexInfinity" || s == "Indeterminate")
+    {
+      return Ok(None);
+    }
+    terms.push(eval(&div2(residue, minus2(id_expr(var), root.clone())))?);
+  }
+  eval(&plus(terms)).map(Some)
 }
 
 fn apart_expr(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {

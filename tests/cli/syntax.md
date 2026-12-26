@@ -127,7 +127,7 @@ It evaluates away, but stays visible in held code:
 
 ```scrut
 $ wo 'Hold[+a, b + +c] /. Plus -> f'
-Hold[f[a], f[b, f[c]]]
+Hold[f[a], f[b, c]]
 ```
 
 That makes `HoldForm[+##] &` a way to keep a sum in a chosen order:

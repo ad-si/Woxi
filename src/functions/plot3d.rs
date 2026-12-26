@@ -4,6 +4,9 @@ use crate::functions::math_ast::{try_eval_to_f64, try_eval_to_f64_lenient};
 use crate::functions::plot::{
   PLOT_COLORS, format_tick, parse_image_size, substitute_var,
 };
+use crate::functions::plot_mesh::{
+  Mesh, MeshDot, MeshPoint, MeshShade, SpaceMesh, SpacePoint,
+};
 
 const DEFAULT_SIZE: u32 = 360;
 const GRID_N: usize = 50;
@@ -4912,6 +4915,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut mesh_mode = MeshMode::Default;
   let mut show_box = true;
   let mut z_clip: Option<(f64, f64)> = None;
+  let mut open_z_range: Option<OpenZRange> = None;
   // `ClippingStyle`: how the parts cut off by the vertical range are drawn.
   let mut clipping_cap = ClippingCap::Gray;
   // The `ClippingStyle` value itself, which the symbolic form styles the
@@ -5103,6 +5107,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             xy_range_explicit = true;
           } else {
             z_clip = parse_z_only_range(replacement);
+            open_z_range = parse_open_z_range(replacement);
           }
         }
         Expr::Identifier(name) if name == "ClippingStyle" => {
@@ -5355,6 +5360,12 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(level) = filling_level.filter(|l| l.is_finite()) {
     global_z_min = global_z_min.min(level);
     global_z_max = global_z_max.max(level);
+  }
+
+  // `PlotRange -> {0, Automatic}` pins one end and leaves the other to the
+  // automatic range just found.
+  if let Some(open) = open_z_range {
+    z_clip = close_z_range(open, (global_z_min, global_z_max));
   }
 
   // Use PlotRange if specified, otherwise the global data range
@@ -5777,8 +5788,17 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       } = opt
         && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PlotRange")
         && parse_axis_ranges(replacement).is_none()
-        && parse_z_only_range(replacement).is_some()
+        && (parse_z_only_range(replacement).is_some()
+          || (open_z_range.is_some() && z_clip.is_some()))
       {
+        // The heights as written, or the interval an open-ended range
+        // (`{0, Automatic}`) came to.
+        let heights = match (open_z_range, z_clip) {
+          (Some(_), Some((lo, hi))) => {
+            Expr::List(vec![Expr::Real(lo), Expr::Real(hi)].into())
+          }
+          _ => (**replacement).clone(),
+        };
         // The iterator's own (possibly exact) ends, lower end first; the
         // sampled interval when they are not plain numbers.
         let pair = |iter: &Expr, lo: f64, hi: f64| {
@@ -5803,7 +5823,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           vec![
             pair(&args[1], x_min, x_max),
             pair(&args[2], y_min, y_max),
-            (**replacement).clone(),
+            heights,
           ]
           .into(),
         );
@@ -6669,8 +6689,12 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             vec![Expr::Real(0.0), Expr::Real(0.0), Expr::Real(0.0)],
           ));
         }
-        group.extend(mesh_style_expr);
-        group.extend(level_style.map(|k| level_styles[k].clone()));
+        // A list of directives is spliced in: nested in the group it would
+        // be a scope of its own that leaves the lines unstyled.
+        let level_expr = level_style.map(|k| level_styles[k].clone());
+        for style in mesh_style_expr.iter().chain(&level_expr) {
+          push_plot_style(&mut group, style);
+        }
         group.push(call1("Line", Expr::List(segments.into())));
         Expr::List(group.into())
       })
@@ -14496,7 +14520,7 @@ fn plot_spherical_region(options: &[Expr]) -> bool {
     Some(Expr::Identifier(v)) if v == "True" => true,
     Some(Expr::Identifier(v)) if v == "False" => false,
     _ => {
-      crate::in_manipulate_frame()
+      in_standalone_manipulate_frame()
         && matches!(
           plot_option_value(options, "ImageSize").as_ref(),
           Some(Expr::List(items)) if items.len() == 2
@@ -21885,7 +21909,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `Manipulate` frame defaults to it when the scene is aimed or pinned
   // explicitly (see `manipulate_frame` below).
   let mut spherical_region = false;
-  let manipulate_frame = crate::in_manipulate_frame();
+  let manipulate_frame = in_standalone_manipulate_frame();
   // `SphericalRegion -> False` given outright (rather than the default
   // `Automatic`), which rules out the automatic sphere framing below.
   let mut spherical_region_off = false;
@@ -22879,7 +22903,9 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let base_color = (0xFF_u8, 0xFF_u8, 0xFF_u8);
   let scene = {
     let mut frame = camera.view_frame();
-    let bounds = primitives_bounds(&prims);
+    // Lights are placed about the middle of the box the picture shows,
+    // which an explicit `PlotRange` pins.
+    let bounds = plot_range.unwrap_or_else(|| primitives_bounds(&prims));
     if bounds
       .iter()
       .all(|(lo, hi)| lo.is_finite() && hi.is_finite())
@@ -25668,6 +25694,36 @@ thread_local! {
     const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
 }
 
+thread_local! {
+  /// Set while a `GraphicsGrid`, `GraphicsRow` or `GraphicsColumn` draws its
+  /// cells (see [`with_graphics_inset_cells`]).
+  static GRAPHICS_INSET_CELL: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+/// Run `f`, which draws the cells of a `GraphicsGrid`, `GraphicsRow` or
+/// `GraphicsColumn`. Those are insets of one 2-D picture, so a 3-D cell is
+/// not framed by its sphere as a scene the `Manipulate` frame shows itself
+/// is: Wolfram's four snapshots of a Demonstration's `GraphicsGrid` with a
+/// boxed `Show` of a `Plot3D` and a `Polygon` fit the outline of the box
+/// into the cell, with the axes on the edges of a picture on its own.
+pub(crate) fn with_graphics_inset_cells<R>(f: impl FnOnce() -> R) -> R {
+  struct Restore(bool);
+  impl Drop for Restore {
+    fn drop(&mut self) {
+      GRAPHICS_INSET_CELL.set(self.0);
+    }
+  }
+  let _restore = Restore(GRAPHICS_INSET_CELL.replace(true));
+  f()
+}
+
+/// Whether the picture being drawn belongs to a `Manipulate` frame without
+/// being an inset cell of a 2-D graphics layout there.
+fn in_standalone_manipulate_frame() -> bool {
+  crate::in_manipulate_frame() && !GRAPHICS_INSET_CELL.get()
+}
+
 fn svg_hash(svg: &str) -> u64 {
   use std::hash::{Hash, Hasher};
   let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -25834,6 +25890,49 @@ fn parse_z_only_range(expr: &Expr) -> Option<(f64, f64)> {
   let lo = try_eval_to_f64(&evaluate_expr_to_expr(&items[0]).ok()?)?;
   let hi = try_eval_to_f64(&evaluate_expr_to_expr(&items[1]).ok()?)?;
   Some((lo, hi))
+}
+
+/// The ends of a height range pinned at one end only: `None` for the end
+/// left to the automatic range.
+type OpenZRange = (Option<f64>, Option<f64>);
+
+/// `PlotRange -> {0, Automatic}`: the vertical range of a height-field plot
+/// with one end pinned and the other left `Automatic` (or `All`, `Full`),
+/// on its own or in the vertical slot of a three-axis spec. `None` for any
+/// other form, a fully pinned or fully automatic range included.
+fn parse_open_z_range(expr: &Expr) -> Option<OpenZRange> {
+  let value = evaluate_expr_to_expr(expr).unwrap_or_else(|_| expr.clone());
+  let Expr::List(items) = &value else {
+    return None;
+  };
+  let ends = match items.len() {
+    2 => items,
+    3 => match &items[2] {
+      Expr::List(ends) if ends.len() == 2 => ends,
+      _ => return None,
+    },
+    _ => return None,
+  };
+  let automatic = |e: &Expr| {
+    matches!(e, Expr::Identifier(s)
+      if matches!(s.as_str(), "Automatic" | "All" | "Full"))
+  };
+  let number = |e: &Expr| try_eval_to_f64(e).filter(|v| v.is_finite());
+  match (number(&ends[0]), number(&ends[1])) {
+    (Some(lo), None) if automatic(&ends[1]) => Some((Some(lo), None)),
+    (None, Some(hi)) if automatic(&ends[0]) => Some((None, Some(hi))),
+    _ => None,
+  }
+}
+
+/// The interval an [`OpenZRange`] comes to once the automatic range of the
+/// heights is known; `None` when the pinned end leaves nothing of it.
+fn close_z_range(
+  (lo, hi): OpenZRange,
+  (auto_lo, auto_hi): (f64, f64),
+) -> Option<(f64, f64)> {
+  let (lo, hi) = (lo.unwrap_or(auto_lo), hi.unwrap_or(auto_hi));
+  (lo < hi).then_some((lo, hi))
 }
 
 /// The interval a `PlotRange` pair `{a, b}` spans, lower end first. A pair
@@ -26910,6 +27009,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // of) the surface to that vertical range instead of the raw data extent,
   // same as `Plot3D`.
   let mut z_clip: Option<(f64, f64)> = None;
+  let mut open_z_range: Option<OpenZRange> = None;
   let mut axes_labels: [Option<String>; 3] = [None, None, None];
   // `PlotStyle`: the surface's color (and opacity, specularity, …); empty
   // keeps the height gradient.
@@ -26977,6 +27077,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           z_clip = parse_z_only_range(replacement).or_else(|| {
             parse_partial_axis_ranges(replacement).and_then(|r| r[2])
           });
+          open_z_range = parse_open_z_range(replacement);
         }
         Expr::Identifier(name) if name == "AxesLabel" => {
           axes_labels = parse_axes_labels(replacement, None);
@@ -27299,6 +27400,9 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // An explicit `PlotRange` overrides the data extent; values outside it
   // are clamped (matching `Plot3D`) rather than stretching the axis.
+  if let Some(open) = open_z_range {
+    z_clip = close_z_range(open, (z_min, z_max));
+  }
   let (z_lo, z_hi) = z_clip.unwrap_or((z_min, z_max));
   let z_range = if (z_hi - z_lo).abs() < 1e-15 {
     1.0
@@ -28252,6 +28356,7 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut mesh_style_none = false;
   let mut show_axes = true;
   let mut z_clip: Option<(f64, f64)> = None;
+  let mut open_z_range: Option<OpenZRange> = None;
   // The horizontal extents a full `PlotRange -> {{x…}, {y…}, {z…}}` pins.
   let mut x_clip: Option<(f64, f64)> = None;
   let mut y_clip: Option<(f64, f64)> = None;
@@ -28340,6 +28445,7 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           if let Some(items) = z_items {
             z_clip = pair(&items);
           }
+          open_z_range = parse_open_z_range(replacement);
           if let Expr::List(items) = replacement.as_ref()
             && items.len() == 3
           {
@@ -28528,6 +28634,9 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       (global_z_min, global_z_max) = range;
     }
+  }
+  if let Some(open) = open_z_range {
+    z_clip = close_z_range(open, (global_z_min, global_z_max));
   }
 
   let (z_lo, z_hi) = z_clip.unwrap_or((global_z_min, global_z_max));
@@ -32134,7 +32243,7 @@ fn contour3d_render(
         group.push(call1("Opacity", Expr::Real(0.63)));
         group.push(call1("GrayLevel", Expr::Integer(0)));
       } else {
-        group.push(mesh_styles[axis % mesh_styles.len()].clone());
+        push_plot_style(&mut group, &mesh_styles[axis % mesh_styles.len()]);
       }
       group.push(call1("Line", Expr::List(lines.into())));
       content.push(Expr::List(group.into()));
@@ -34923,11 +35032,17 @@ fn contains_tube(expr: &Expr) -> bool {
     .any(|i| matches!(i, Expr::FunctionCall { name, .. } if name == "Tube"))
 }
 
+/// The `{x, y, z}` of a sampled curve point.
+fn space_point_expr(p: &SpacePoint) -> Expr {
+  Expr::List(p[..3].iter().map(|&v| Expr::Real(v)).collect())
+}
+
 /// 1-iterator (curve) form of ParametricPlot3D.
 /// Returns an unevaluated `Graphics3D[{<directives>, Line[points]}, opts]`
 /// so that downstream consumers like `Show[]` can merge it with other
-/// 3D primitives. Only `PlotStyle` is interpreted from `opts`; remaining
-/// options are forwarded to `Graphics3D` verbatim.
+/// 3D primitives. The plot's own options (`PlotStyle`, `ColorFunction`,
+/// `Mesh`, …) are interpreted here; the remaining options are forwarded to
+/// `Graphics3D` verbatim.
 fn parametric_plot3d_curve_ast(
   body: &Expr,
   tvar: &str,
@@ -34965,8 +35080,24 @@ fn parametric_plot3d_curve_ast(
   // `Exclusions -> Automatic` (the default) breaks the curve where it
   // jumps at a condition of an `If`, `Which`, `Piecewise`, … in its body.
   let mut exclusions_automatic = true;
+  // `Mesh`, `MeshFunctions`, `MeshStyle` and `MeshShading`: drawn below
+  // along the sampled curves, not forwarded.
+  let mut space_mesh = SpaceMesh::default();
   let mut forwarded_opts: Vec<Expr> = Vec::new();
   for opt in opts {
+    if let Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } = opt
+      && let Expr::Identifier(name) = pattern.as_ref()
+      && space_mesh.read_option(name, replacement)
+    {
+      continue;
+    }
     if let Expr::Rule {
       pattern,
       replacement,
@@ -35163,9 +35294,57 @@ fn parametric_plot3d_curve_ast(
   // drawn after it.
   let mut prim_items: Vec<Expr> = Vec::new();
 
-  let mut produced_any = false;
-  let mut produced_line = false;
-  for curve in &curves {
+  // The sampled points `{x, y, z, t}` of every curve, in unbroken runs. They
+  // are all needed before the first curve is drawn: `Mesh -> n` spaces its
+  // values over the range the mesh function takes on all of them.
+  let curve_segments: Vec<Vec<Vec<SpacePoint>>> = curves
+    .iter()
+    .map(|curve| {
+      let samples = sample_parametric_curve_adaptive(
+        &curve.fx, &curve.fy, &curve.fz, tvar, t_min, t_max, sample_n,
+      );
+      let samples = match &region_fn {
+        Some(region) => clip_curve_samples_to_region(
+          samples,
+          &|t, p| {
+            crate::functions::field_plot::region_function_accepts(
+              region,
+              &[p.0, p.1, p.2, t],
+            )
+          },
+          &|t| {
+            evaluate_parametric_at_t(&curve.fx, &curve.fy, &curve.fz, tvar, t)
+          },
+        ),
+        None => samples,
+      };
+      let samples = if exclusions_automatic {
+        break_curve_at_jumps(
+          samples,
+          &[&curve.fx, &curve.fy, &curve.fz],
+          tvar,
+          &|t| {
+            evaluate_parametric_at_t(&curve.fx, &curve.fy, &curve.fz, tvar, t)
+          },
+        )
+      } else {
+        samples
+      };
+      samples
+        .split(|(_, point)| point.is_none())
+        .map(|run| {
+          run
+            .iter()
+            .filter_map(|&(t, point)| point.map(|(x, y, z)| [x, y, z, t]))
+            .collect::<Vec<_>>()
+        })
+        .filter(|run| !run.is_empty())
+        .collect()
+    })
+    .collect();
+  let meshes = space_mesh.curve_meshes(&curve_segments);
+
+  for (curve_idx, curve) in curves.iter().enumerate() {
     let mut curve_items: Vec<Expr> = Vec::new();
     let group_idx = curve.group;
     let (tube_args, group_style) = match per_group_styles.len() {
@@ -35209,103 +35388,106 @@ fn parametric_plot3d_curve_ast(
       // collect_3d_primitives picks up nested colors/Thickness/etc.
       curve_items.push(call1("Directive", style.clone()));
     }
-    let mut current_segment: Vec<Expr> = Vec::new();
-    let flush = |seg: &mut Vec<Expr>, sink: &mut Vec<Expr>| {
-      if seg.len() >= 2 {
-        let points = Expr::List(std::mem::take(seg).into());
-        sink.push(match &tube_args {
-          Some(extra) => call(
-            "Tube",
-            std::iter::once(points)
-              .chain(extra.iter().cloned())
-              .collect::<Vec<_>>(),
-          ),
-          None => call1("Line", points),
-        });
-      } else {
-        seg.clear();
+    // `Mesh` points are black and 3 pt across, measured on a FrontEnd-saved
+    // raster, unless `MeshStyle` or the mesh value's own style says otherwise.
+    let segments = &curve_segments[curve_idx];
+    let mesh = meshes.as_ref().map(|m| &m[curve_idx]);
+    let mesh_dot = |p: SpacePoint| MeshDot {
+      pos: p,
+      func: 0,
+      style: None,
+    };
+    let dots: Vec<MeshDot<SpacePoint, Expr>> = match &space_mesh.mesh {
+      Mesh::None => Vec::new(),
+      Mesh::All => segments.iter().flatten().copied().map(mesh_dot).collect(),
+      Mesh::Full => {
+        let dt = dt_for(sample_n);
+        segments
+          .iter()
+          .flatten()
+          .copied()
+          .filter(|p| {
+            let step = (p[3] - t_min) / dt;
+            (step - step.round()).abs() < 1e-6
+          })
+          .map(mesh_dot)
+          .collect()
       }
+      Mesh::Levels(_) => mesh.map_or_default(|m| m.dots.clone()),
     };
-    let mut prev: Option<(f64, f64, f64, f64)> = None;
-    let samples = sample_parametric_curve_adaptive(
-      &curve.fx, &curve.fy, &curve.fz, tvar, t_min, t_max, sample_n,
-    );
-    let samples = match &region_fn {
-      Some(region) => clip_curve_samples_to_region(
-        samples,
-        &|t, p| {
-          crate::functions::field_plot::region_function_accepts(
-            region,
-            &[p.0, p.1, p.2, t],
-          )
-        },
-        &|t| evaluate_parametric_at_t(&curve.fx, &curve.fy, &curve.fz, tvar, t),
-      ),
-      None => samples,
+    for dot in dots {
+      let mut dot_items = vec![
+        call1("GrayLevel", Expr::Integer(0)),
+        call1("AbsolutePointSize", Expr::Integer(3)),
+      ];
+      dot_items.extend(
+        [space_mesh.style(dot.func), dot.style.as_ref()]
+          .into_iter()
+          .flatten()
+          .map(|style| call1("Directive", style.clone())),
+      );
+      dot_items.push(call1("Point", space_point_expr(&dot.pos)));
+      curve_items.push(Expr::List(dot_items.into()));
+    }
+
+    let draw = |points: &[SpacePoint], sink: &mut Vec<Expr>| {
+      if points.len() < 2 {
+        return;
+      }
+      let line = Expr::List(points.iter().map(space_point_expr).collect());
+      sink.push(match &tube_args {
+        Some(extra) => call(
+          "Tube",
+          std::iter::once(line)
+            .chain(extra.iter().cloned())
+            .collect::<Vec<_>>(),
+        ),
+        None => call1("Line", line),
+      });
     };
-    let samples = if exclusions_automatic {
-      break_curve_at_jumps(
-        samples,
-        &[&curve.fx, &curve.fy, &curve.fz],
-        tvar,
-        &|t| evaluate_parametric_at_t(&curve.fx, &curve.fy, &curve.fz, tvar, t),
-      )
-    } else {
-      samples
-    };
-    for (t, point) in samples {
-      if let Some((x, y, z)) = point {
-        if color_function.is_some() {
-          // One colored segment per step, joined to the previous vertex.
-          if let Some((px, py, pz, pt)) = prev {
-            let col = segment_color(
-              [
-                f64::midpoint(px, x),
-                f64::midpoint(py, y),
-                f64::midpoint(pz, z),
-              ],
-              f64::midpoint(pt, t),
-            )
-            .unwrap_or_else(|| palette_color.clone());
-            curve_items.push(call1("Directive", col));
-            curve_items.push(call1(
-              "Line",
-              Expr::List(
-                vec![
-                  Expr::List(
-                    vec![Expr::Real(px), Expr::Real(py), Expr::Real(pz)].into(),
-                  ),
-                  Expr::List(
-                    vec![Expr::Real(x), Expr::Real(y), Expr::Real(z)].into(),
-                  ),
-                ]
-                .into(),
-              ),
-            ));
-            produced_any = true;
-          }
-          prev = Some((x, y, z, t));
-          continue;
-        }
-        current_segment.push(Expr::List(
-          vec![Expr::Real(x), Expr::Real(y), Expr::Real(z)].into(),
+    // A stretch in the curve's own style: under a `ColorFunction`, one
+    // colored line per step.
+    let draw_plain = |points: &[SpacePoint], sink: &mut Vec<Expr>| {
+      if color_function.is_none() {
+        draw(points, sink);
+        return;
+      }
+      for step in points.windows(2) {
+        let mid = step[0].lerp(step[1], 0.5);
+        let col = segment_color([mid[0], mid[1], mid[2]], mid[3])
+          .unwrap_or_else(|| palette_color.clone());
+        sink.push(call1("Directive", col));
+        sink.push(call1(
+          "Line",
+          Expr::List(step.iter().map(space_point_expr).collect()),
         ));
-      } else {
-        prev = None;
-        flush(&mut current_segment, &mut curve_items);
+      }
+    };
+    match mesh.and_then(|m| m.pieces.as_ref()) {
+      // `MeshShading` styles the stretches between the mesh values in turn,
+      // each in a group of its own.
+      Some(pieces) => {
+        for (shade, points) in pieces {
+          let mut piece_items: Vec<Expr> = Vec::new();
+          if let MeshShade::Style(style) = shade {
+            piece_items.push(call1("Directive", style.as_ref().clone()));
+            draw(points, &mut piece_items);
+          } else {
+            draw_plain(points, &mut piece_items);
+          }
+          curve_items.push(Expr::List(piece_items.into()));
+        }
+      }
+      None => {
+        for points in segments {
+          draw_plain(points, &mut curve_items);
+        }
       }
     }
-    if current_segment.len() >= 2 {
-      produced_any = true;
-    }
-    flush(&mut current_segment, &mut curve_items);
-    produced_line |= curve_items.iter().any(
-      |e| matches!(e, Expr::FunctionCall { name, .. } if name == "Line" || name == "Tube"),
-    );
     prim_items.push(Expr::List(curve_items.into()));
   }
 
-  if !produced_any && !produced_line {
+  if !curve_segments.iter().flatten().any(|seg| seg.len() >= 2) {
     return Err(InterpreterError::EvaluationError(
       "ParametricPlot3D: parametric function produced no finite values".into(),
     ));
@@ -38003,16 +38185,19 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           let colored = surface_color_fn.is_some() || surface_color_scheme.is_some();
           let mut directives =
             surface_style_directives(surface_idx, style, colored, &scene);
-          // A `PlotStyle` color with no lights of its own, in a plot with no
-          // `Lighting` option, is lit by whatever lights the enclosing
-          // graphics has: `Show[ParametricPlot3D[…, PlotStyle -> c],
-          // Lighting -> "Neutral"]` shades the surface in neutral light (a
-          // Demonstration snapshot shows `Lighter[Brown, .5]` in exactly
-          // those proportions). Standalone, that is the default lights
-          // anyway.
+          // A `PlotStyle -> FaceForm[c]` with no lights of its own, in a plot
+          // with no `Lighting` option, is lit by whatever lights the
+          // enclosing graphics has: under `Show[…, Lighting -> "Neutral"]` a
+          // Demonstration snapshot shows `FaceForm[{Lighter[Brown, .5]}]` in
+          // exactly those proportions. Standalone, that is the default lights
+          // anyway. A plain color keeps the default lights: a gray tube
+          // extracted into a `Graphics3D` with white lights is still tinted
+          // brown and blue in another snapshot.
           let relightable = !colored
             && scene.lighting.is_none()
-            && style.is_some_and(|s| s.color.is_some() && s.lighting.is_none());
+            && style.is_some_and(|s| {
+              s.color.is_some() && s.lighting.is_none() && s.face_form.is_some()
+            });
           if relightable {
             directives.retain(|d| {
               !matches!(d, Expr::Rule { pattern, .. }
@@ -38297,13 +38482,12 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             // A `MeshStyle` replaces the default translucent black, on top
             // of the default hairline width.
             for (axis, lines) in [(1, constant_v), (0, constant_u)] {
-              push_lines(
-                vec![
-                  call1("AbsoluteThickness", Expr::Real(0.5)),
-                  mesh_styles[axis % mesh_styles.len()].0.clone(),
-                ],
-                lines,
+              let mut style = vec![call1("AbsoluteThickness", Expr::Real(0.5))];
+              push_plot_style(
+                &mut style,
+                &mesh_styles[axis % mesh_styles.len()].0,
               );
+              push_lines(style, lines);
             }
           }
         }
