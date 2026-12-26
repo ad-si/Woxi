@@ -168,6 +168,16 @@ impl EpilogStyle {
     w.max(MIN_STROKE_PX * area.scale)
   }
 
+  /// The caps of a line: round, but flat on the dashes of a dashed one,
+  /// whose short gaps round caps would fill in.
+  fn line_cap(&self) -> &'static str {
+    if self.dashing.is_some() {
+      "butt"
+    } else {
+      "round"
+    }
+  }
+
   fn stroke_attrs(&self, area: &PlotArea) -> String {
     let mut s = format!(
       "stroke=\"{}\" stroke-width=\"{:.1}\"",
@@ -1005,9 +1015,10 @@ fn render_item(
         };
         for pts in runs {
           out.push_str(&format!(
-            "<polyline fill=\"none\" {} stroke-linecap=\"round\" \
+            "<polyline fill=\"none\" {} stroke-linecap=\"{}\" \
              stroke-linejoin=\"round\" points=\"{}\"/>\n",
             style.stroke_attrs(area),
+            style.line_cap(),
             polyline_points(&pts, area),
           ));
         }
@@ -1040,9 +1051,10 @@ fn render_item(
           let pts =
             [(px + t0 * dx, py + t0 * dy), (px + t1 * dx, py + t1 * dy)];
           out.push_str(&format!(
-            "<polyline fill=\"none\" {} stroke-linecap=\"round\" \
+            "<polyline fill=\"none\" {} stroke-linecap=\"{}\" \
              stroke-linejoin=\"round\" points=\"{}\"/>\n",
             style.stroke_attrs(area),
+            style.line_cap(),
             polyline_points(&pts, area),
           ));
         }

@@ -4688,6 +4688,23 @@ mod graphics {
       assert!(plain.contains("stroke-dasharray=\"20.0\""), "{plain}");
     }
 
+    /// Dashed lines of a plot's `Epilog` have flat dashes, as in `Graphics`:
+    /// round caps would fill in the short gaps of a dotted line.
+    #[test]
+    fn epilog_dashed_line_has_butt_caps() {
+      let cap = |line: &str| {
+        let svg =
+          export_svg(&format!("Plot[x, {{x, 0, 1}}, Epilog -> {{{line}}}]"));
+        let clip = svg.find("url(#epilogClip").expect(&svg);
+        let (_, rest) = svg[clip..].split_once("stroke-linecap=\"").unwrap();
+        rest.split('"').next().unwrap().to_string()
+      };
+      assert_eq!(cap("Dotted, Line[{{0, 0}, {1, 1}}]"), "butt");
+      assert_eq!(cap("Dashed, InfiniteLine[{{0, 0}, {1, 1}}]"), "butt");
+      assert_eq!(cap("Dotted, Dashing[{}], Line[{{0, 0}, {1, 1}}]"), "round");
+      assert_eq!(cap("Line[{{0, 0}, {1, 1}}]"), "round");
+    }
+
     /// `Graphics3D` lines follow the same zero-dash/zero-gap rule.
     #[test]
     fn graphics3d_dashing_zero_gap_stays_zero() {
