@@ -357,9 +357,6 @@ fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(result) = try_linear_integer_reduce(args) {
     return Ok(result);
   }
-  if let Some(result) = try_polynomial_inequalities(args) {
-    return Ok(result);
-  }
   if let Some(result) = try_linear_rational_reduce(&over_reals_if_ordered(args))
   {
     return Ok(result);
@@ -372,6 +369,9 @@ fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // with `Reduce::ratnz`, as Wolfram does.
   if let Some(numeric) = reduce_rationalized_linear(args) {
     return Ok(numeric);
+  }
+  if let Some(result) = try_polynomial_inequalities(args) {
+    return Ok(result);
   }
   reduce_internal_ast(args)
 }
