@@ -240,6 +240,60 @@ const BLACK: Color = Color {
   a: 1.0,
 };
 
+thread_local! {
+  /// The ink chosen for the picture being drawn from its own `Background`;
+  /// `None` while the theme's ink applies.
+  static PICTURE_INK: std::cell::Cell<Option<Color>> =
+    const { std::cell::Cell::new(None) };
+}
+
+/// The color a primitive without a color directive is drawn in: black, or
+/// the dark theme's foreground on a dark page. A picture that paints its own
+/// `Background` is read against that instead of the page (see
+/// [`PictureInkGuard`]).
+fn default_ink() -> Color {
+  if !crate::is_dark_mode() {
+    return BLACK;
+  }
+  PICTURE_INK.get().unwrap_or_else(dark_theme_ink)
+}
+
+fn dark_theme_ink() -> Color {
+  parse_hex_color(DARK_THEME.stroke_default).unwrap_or(BLACK)
+}
+
+/// Keeps the default ink readable on a picture's explicit `Background`,
+/// restoring the surrounding picture's ink when dropped. A picture without
+/// one (or with a mostly transparent one) shares its surroundings' ink.
+struct PictureInkGuard(Option<Color>);
+
+impl PictureInkGuard {
+  fn new(background: Option<&Color>) -> Self {
+    let previous = PICTURE_INK.get();
+    if let Some(bg) = background.filter(|c| c.a >= 0.5) {
+      let luminance = 0.299 * bg.r + 0.587 * bg.g + 0.114 * bg.b;
+      PICTURE_INK.set(Some(if luminance > 0.5 {
+        BLACK
+      } else {
+        dark_theme_ink()
+      }));
+    }
+    Self(previous)
+  }
+}
+
+impl Drop for PictureInkGuard {
+  fn drop(&mut self) {
+    PICTURE_INK.set(self.0);
+  }
+}
+
+/// `svg`, a picture drawn for the dark theme, with its default ink turned
+/// black for a light page (a PDF export, or Studio's light theme).
+pub fn dark_ink_to_light(svg: &str) -> String {
+  svg.replace(&dark_theme_ink().to_svg_rgb(), &BLACK.to_svg_rgb())
+}
+
 /// The RGB color (each channel `0.0..=1.0`) of `Hue[h]` at full saturation
 /// and brightness — the same HSB→RGB conversion `Hue[…]` itself evaluates
 /// with. Exposed so a frontend can *paint* a hue value (e.g. Woxi Studio's
@@ -810,7 +864,7 @@ impl Default for StyleState {
   fn default() -> Self {
     Self {
       texture: None,
-      color: BLACK,
+      color: default_ink(),
       color_set: false,
       face_color: None,
       face_opacity: None,
@@ -16843,7 +16897,7 @@ fn edge_stroke(
     return None;
   }
   Some((
-    ef.color.unwrap_or(Color::new(0.0, 0.0, 0.0)),
+    ef.color.unwrap_or_else(default_ink),
     ef.thickness
       .map_or(1.0, |t| style.thickness_px_of(t, bb, svg_w)),
   ))
@@ -23553,6 +23607,8 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     svg_width = ((svg_height as f64 / r).round() as u32).max(1);
     auto_width = false;
   }
+
+  let _ink = PictureInkGuard::new(background.as_ref());
 
   // Collect primitives. `DefaultBaseStyle` and then `BaseStyle` directives
   // are in force before any of the drawing's own. They act like a `Style`

@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- In dark mode, `Graphics` primitives and labels without a color directive
+    are drawn in the theme's light foreground instead of black, which was
+    almost unreadable on a dark page. A picture with its own `Background`
+    gets the ink that contrasts with it. Woxi Studio redraws `Manipulate`
+    widgets when the theme changes, and keeps PDF exports dark on white.
 - Inline box notation ignores the bare spaces typed around an infix operator
     (`"\!\(a + b\)"`, the `\(n = 1\)` limit of a typeset sum), which used to
     be drawn on top of the operator's own spacing. A script written as a
