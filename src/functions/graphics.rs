@@ -30861,10 +30861,13 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
     // A mathematical constant is set as its glyph wherever an expression is
     // typeset — `π`, not the word — the same way a `Text` label sets it.
     // Arithmetic leaves a constant as either spelling, so both are matched.
+    // The glyph goes through `svg_escape` like any other text, so `ⅈ` and
+    // `ⅇ` (which the embedded fonts lack) are drawn double-struck instead
+    // of switching the whole run to a fallback face.
     Expr::Identifier(name) | Expr::Constant(name)
       if typeset_constant_glyph(name).is_some() =>
     {
-      typeset_constant_glyph(name).unwrap().to_string()
+      svg_escape(typeset_constant_glyph(name).unwrap())
     }
     Expr::Identifier(s) => svg_escape(s),
     Expr::BigFloat(digits, prec) => {
