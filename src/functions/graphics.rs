@@ -49736,7 +49736,8 @@ fn fill_bare_picture(svg: &str) -> String {
     // only one point up to that rounding.
     let is_bare =
       |full: f64, area: f64| area > 0.0 && (0.5..=1.5).contains(&(full - area));
-    (is_bare(w, area_w) && is_bare(h, area_h)).then(|| (w / area_w, h / area_h))
+    (is_bare(w, area_w) && is_bare(h, area_h))
+      .then_some((w / area_w, h / area_h))
   };
   let Some((sx, sy)) = scale() else {
     return svg.to_string();
