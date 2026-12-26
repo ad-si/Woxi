@@ -74,10 +74,23 @@ pub(crate) struct DatumDecor {
   pub label_expr: Option<Expr>,
   /// A named `Labeled[v, label, position]` position (`"RadialOutside"`).
   pub label_position: Option<String>,
+  /// A symbolic `Labeled[v, label, side]` position (`Above`, `Center`, …).
+  pub label_side: Option<String>,
   pub error: Option<(f64, f64)>,
 }
 
 impl DatumDecor {
+  /// Where a bar chart draws this datum's label inside the plot, if its
+  /// `Labeled` position puts it on the bar rather than on the axis.
+  fn bar_spot(&self) -> Option<crate::functions::plot::BarDatumSpot> {
+    use crate::functions::plot::BarDatumSpot;
+    match self.label_side.as_deref()? {
+      "Above" | "Top" => Some(BarDatumSpot::Above),
+      "Center" => Some(BarDatumSpot::Center),
+      _ => None,
+    }
+  }
+
   /// Whether any element of `decor` carries a decoration.
   fn any(decor: &[Vec<DatumDecor>]) -> bool {
     decor
@@ -112,6 +125,10 @@ fn chart_datum_decor(e: &Expr) -> DatumDecor {
           decor.label_expr = args.get(1).cloned();
           decor.label_position = match args.get(2) {
             Some(Expr::String(p)) => Some(p.clone()),
+            _ => None,
+          };
+          decor.label_side = match args.get(2) {
+            Some(Expr::Identifier(p)) => Some(p.clone()),
             _ => None,
           };
         }
@@ -1886,8 +1903,10 @@ pub(crate) fn expr_to_label(e: &Expr) -> Option<String> {
     ),
     Expr::Integer(_) | Expr::BigInteger(_) => Some(expr_to_string(e)),
     // A real reads as `ToString` prints it (six significant digits), so a
-    // computed `Round[x, 0.1]` labels as `-0.6`, not `-0.6000000000000001`.
-    Expr::Real(_) => {
+    // computed `Round[x, 0.1]` labels as `-0.6`, not `-0.6000000000000001`;
+    // an arbitrary-precision one shows its significant digits
+    // (`SetPrecision[x, 4]` labels as `94.94`).
+    Expr::Real(_) | Expr::BigFloat(..) => {
       match crate::functions::string_ast::to_string_ast(std::slice::from_ref(e))
       {
         Ok(Expr::String(ref rendered)) => Some(rendered.clone()),
@@ -4943,12 +4962,22 @@ pub fn bar_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     look.bar_colors =
       flat.iter().map(|d| d.color.as_ref().map(to_u8)).collect();
     look.error_bars = flat.iter().map(|d| d.error).collect();
+    // `Labeled[v, label, Above]` / `Center` sets the label on its bar.
+    look.datum_labels = flat
+      .iter()
+      .map(|d| Some((d.label.clone()?, d.bar_spot()?)))
+      .collect();
     // `Labeled[v, label]` names its bar on the category axis, as a chart
     // label would.
     if opts.chart_labels.is_empty() && decor.iter().all(|g| g.len() == 1) {
       opts.chart_labels = decor
         .iter()
-        .map(|g| ChartLabel::plain(g[0].label.clone().unwrap_or_default()))
+        .map(|g| {
+          let on_axis = g[0].bar_spot().is_none();
+          ChartLabel::plain(
+            g[0].label.clone().filter(|_| on_axis).unwrap_or_default(),
+          )
+        })
         .collect();
       if opts.chart_labels.iter().all(|l| l.text.is_empty()) {
         opts.chart_labels.clear();
@@ -5172,6 +5201,16 @@ fn bar_chart_look(args: &[Expr]) -> crate::functions::plot::BarChartLook {
         if let Some((x, y)) = crate::functions::plot::parse_axes_option(&value)
         {
           look.axes = x || y;
+          look.axes_shown = (x, y);
+        }
+      }
+      // `Ticks -> {xspec, None}` leaves the value axis unticked.
+      "Ticks" => {
+        if let Expr::List(items) = &value
+          && let Some((_, y)) = crate::functions::plot::ticks_list_sides(items)
+        {
+          look.value_ticks =
+            !matches!(y, Expr::Identifier(v) if v == "None" || v == "False");
         }
       }
       "AxesStyle" => {

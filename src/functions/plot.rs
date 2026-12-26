@@ -11874,6 +11874,15 @@ pub(crate) enum BarLabelPlacement {
   Above,
 }
 
+/// Where a `Labeled[v, label, pos]` datum label sits on its bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BarDatumSpot {
+  /// Just over the bar's end (`Above`, `Top`).
+  Above,
+  /// In the middle of the bar (`Center`).
+  Center,
+}
+
 /// Generate SVG for a bar chart using plotters.
 /// The appearance options of a vertical `BarChart`.
 // These flags mirror independent Wolfram options, not mutually exclusive states.
@@ -11885,6 +11894,14 @@ pub(crate) struct BarChartLook {
   pub bar_label_rotations: Vec<f64>,
   /// `Axes -> False` hides the axis lines.
   pub axes: bool,
+  /// `Axes -> {x, y}`: which of the category (x) and value (y) axes are
+  /// drawn; a hidden value axis takes its tick labels with it.
+  pub axes_shown: (bool, bool),
+  /// `Ticks -> {xspec, None}` keeps the value axis but drops its ticks.
+  pub value_ticks: bool,
+  /// Labels `Labeled[v, label, Above | Center]` sets on the bars, in
+  /// drawing order.
+  pub datum_labels: Vec<Option<(String, BarDatumSpot)>>,
   /// `AxesStyle`: the color and stroke width (render units) of the axes
   /// and their tick labels.
   pub axes_color: Option<RGBColor>,
@@ -11997,6 +12014,9 @@ impl Default for BarChartLook {
       bar_label_rotations: Vec::new(),
       labels_per_bar: false,
       axes: true,
+      axes_shown: (true, true),
+      value_ticks: true,
+      datum_labels: Vec::new(),
       axes_color: None,
       axes_width: None,
       frame: false,
@@ -12538,6 +12558,12 @@ pub(crate) fn generate_bar_svg(
   let has_plot_label = plot_label.is_some_and(|sl| !sl.text.is_empty());
 
   let has_value_labels = bar_labels.iter().any(|s| !s.is_empty());
+  // `Labeled[v, label, Above]` labels rise over the bars as well.
+  let has_datum_above = look
+    .datum_labels
+    .iter()
+    .flatten()
+    .any(|(_, spot)| *spot == BarDatumSpot::Above);
   // The label fonts, in points: a `Style[label, size]` wrapper beats
   // `TicksStyle` (tick labels only), which beats `LabelStyle` (every
   // label), which beats WL's defaults.
@@ -12603,7 +12629,7 @@ pub(crate) fn generate_bar_svg(
   } else {
     (if has_plot_label {
       (14.0 * title_k + title_frame_room) * sf
-    } else if has_value_labels {
+    } else if has_value_labels || has_datum_above {
       // A tilted label over the tallest bar rises by its vertical extent.
       let tilted_rise = if bar_label_placement == BarLabelPlacement::Above {
         bar_labels
@@ -12749,10 +12775,14 @@ pub(crate) fn generate_bar_svg(
   } else {
     crate::functions::plot_axes::AxisTicks::new(y_scale, false, None)
   };
+  // The value axis is ticked unless it is hidden (`Axes -> {_, False}`)
+  // or its ticks are (`Ticks -> {_, None}`); a frame carries them anyway.
+  let value_ticked =
+    look.frame || (look.value_ticks && look.axes_shown.1 && look.axes);
   // The y tick labels need their own width plus the gap to the axis.
   let y_label_area = if let Some(l) = explicit_pad(0) {
     l.round() as u32
-  } else if show_ticks {
+  } else if show_ticks && value_ticked {
     let widest = y_ticks
       .majors
       .iter()
@@ -13265,8 +13295,14 @@ pub(crate) fn generate_bar_svg(
         y: y_scale,
         origin,
         // The baseline of an explicit x range is drawn below.
-        show: (explicit_x_axes.is_none(), true),
-        ticks: show_ticks.then_some((&no_x_ticks, &y_ticks)),
+        show: (
+          explicit_x_axes.is_none() && (look.frame || look.axes_shown.0),
+          look.frame || look.axes_shown.1,
+        ),
+        ticks: show_ticks.then_some((
+          &no_x_ticks,
+          if value_ticked { &y_ticks } else { &no_x_ticks },
+        )),
         sf,
         axis_color: &axis_hex,
         label_fill: if look.axes_color.is_some() {
@@ -13659,6 +13695,28 @@ pub(crate) fn generate_bar_svg(
           crate::functions::graphics::box_string_to_svg(&text)
         ));
       }
+    }
+
+    // `Labeled[v, label, Above | Center]`: the label over the bar's end
+    // or in its middle.
+    for (rect, spot) in rects.iter().zip(&look.datum_labels) {
+      let Some((text, spot)) = spot else { continue };
+      let map_y = |v: f64| plot_y0 + (y_max - v) / (y_max - y_min) * plot_h;
+      let cx = map_x_val(f64::midpoint(rect.x0, rect.x1));
+      let (cy, baseline) = match spot {
+        BarDatumSpot::Above => {
+          (map_y(rect.y0.max(rect.y1)) - font_size * 0.4, "auto")
+        }
+        BarDatumSpot::Center => {
+          (map_y(f64::midpoint(rect.y0, rect.y1)), "central")
+        }
+      };
+      labels_svg.push_str(&format!(
+        "<text x=\"{cx:.1}\" y=\"{cy:.1}\" text-anchor=\"middle\" \
+         dominant-baseline=\"{baseline}\" font-family=\"sans-serif\" \
+         font-size=\"{font_size:.0}\" fill=\"{label_fill}\">{}</text>\n",
+        crate::functions::graphics::box_string_to_svg(text)
+      ));
     }
 
     // FrameLabel: centered outside the bottom/left edge.
