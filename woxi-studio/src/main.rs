@@ -19413,6 +19413,35 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
   }
 
   #[test]
+  fn popup_menu_held_product_of_numbers_label_keeps_times_sign() {
+    // Regression: a choice labeled with a held arithmetic expression read
+    // `4 8 + 3`, the digits of the product running together, where the
+    // notebook draws `4×8 + 3`.
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[e, \
+       {{e, 1, \"expression\"}, \
+        {1 -> HoldForm[4 + 3], 2 -> HoldForm[4*8 + 3], \
+         3 -> HoldForm[2 x y]}, ControlType -> PopupMenu}]",
+    )
+    .unwrap();
+    let state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("the popup Manipulate must build a widget");
+    match &state.controls[0] {
+      manipulate::ControlState::Discrete { value_labels, .. } => {
+        assert_eq!(
+          value_labels,
+          &[
+            "4 + 3".to_string(),
+            "4\u{00d7}8 + 3".to_string(),
+            "2 x y".to_string(),
+          ]
+        );
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
+    }
+  }
+
+  #[test]
   fn setter_choice_label_typesets_a_bare_subscript_glyph() {
     // Regression: a Setter whose per-choice label is a `Column` mixing plain
     // lines with a `Row` that ends in an inline `\!\(\*SubscriptBox[…]\)`

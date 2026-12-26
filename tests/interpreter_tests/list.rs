@@ -12196,6 +12196,98 @@ mod join_non_list {
   }
 
   #[test]
+  fn combinatorica_complete_binary_tree() {
+    // Heap order: the left-child edges {i, 2i} first, then the right-child
+    // edges {i, 2i + 1}.
+    assert_eq!(
+      interpret(
+        "g = Combinatorica`CompleteBinaryTree[6]; \
+         {Combinatorica`V[g], Combinatorica`Edges[g]}"
+      )
+      .unwrap(),
+      "{6, {{1, 2}, {2, 4}, {3, 6}, {1, 3}, {2, 5}}}"
+    );
+    assert_eq!(
+      interpret("Combinatorica`Edges[Combinatorica`CompleteBinaryTree[1]]")
+        .unwrap(),
+      "{}"
+    );
+  }
+
+  #[test]
+  fn combinatorica_rooted_embedding_layers() {
+    // The root on top at the origin, each layer one unit lower, leaves one
+    // unit apart and parents centered over their outer children.
+    assert_eq!(
+      interpret("Combinatorica`Vertices[Combinatorica`CompleteBinaryTree[7]]")
+        .unwrap(),
+      "{{0, 0}, {-1, -1}, {1, -1}, {-1.5, -2}, {-0.5, -2}, {0.5, -2}, {1.5, -2}}"
+    );
+    assert_eq!(
+      interpret(
+        "Needs[\"Combinatorica`\"]; \
+         Vertices[RootedEmbedding[FromUnorderedPairs[{{1, 2}, {2, 3}, {2, 4}}], 2]]"
+      )
+      .unwrap(),
+      "{{-1, -1}, {0, 0}, {0, -1}, {1, -1}}"
+    );
+  }
+
+  #[test]
+  fn combinatorica_delete_vertices_renumbers() {
+    assert_eq!(
+      interpret(
+        "Needs[\"Combinatorica`\"]; \
+         g = DeleteVertices[CompleteBinaryTree[7], {4, 5}]; \
+         {V[g], Edges[g]}"
+      )
+      .unwrap(),
+      "{5, {{1, 2}, {3, 4}, {1, 3}, {3, 5}}}"
+    );
+  }
+
+  #[test]
+  fn combinatorica_depth_first_traversal() {
+    // Neighbors in increasing order: the search goes deep into 2's subtree
+    // before it returns to 3.
+    assert_eq!(
+      interpret(
+        "Needs[\"Combinatorica`\"]; \
+         g = FromUnorderedPairs[{{1, 2}, {1, 3}, {2, 4}, {4, 5}, {3, 5}, {3, 6}}]; \
+         {DepthFirstTraversal[g, 1], BreadthFirstTraversal[g, 1], \
+          DepthFirstTraversal[g, 3, Edge]}"
+      )
+      .unwrap(),
+      "{{1, 2, 4, 5, 3, 6}, {1, 2, 3, 4, 5, 6}, \
+       {{3, 1}, {1, 2}, {2, 4}, {4, 5}, {3, 6}}}"
+    );
+  }
+
+  #[test]
+  fn combinatorica_tree_plot_hangs_from_edge_source() {
+    // The center of this tree is vertex 2 (it has the smallest total
+    // distance), but its stored edges all lead away from vertex 1, so
+    // TreePlot draws vertex 1 on top.
+    let svg = interpret(
+      "Needs[\"Combinatorica`\"]; \
+       ExportString[TreePlot[CompleteBinaryTree[5], \
+         VertexRenderingFunction -> (Text[#2, #1] &)], \"SVG\"]",
+    )
+    .unwrap();
+    let top = |label: &str| {
+      let at = svg
+        .find(&format!(">{label}</text>"))
+        .unwrap_or_else(|| panic!("label {label} missing: {svg}"));
+      let tag_start = svg[..at].rfind("<text").unwrap();
+      let tag = &svg[tag_start..at];
+      let y_at = tag.find(" y=\"").unwrap() + 4;
+      let y_end = tag[y_at..].find('"').unwrap() + y_at;
+      tag[y_at..y_end].parse::<f64>().unwrap()
+    };
+    assert!(top("1") < top("2"), "vertex 1 must be drawn above 2: {svg}");
+  }
+
+  #[test]
   fn combinatorica_graph_matches_graph_head_pattern() {
     // With the package loaded a graph answers to the bare `Graph` head, in
     // `MatchQ` and in the typed argument of a definition.

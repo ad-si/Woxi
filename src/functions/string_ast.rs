@@ -10835,6 +10835,17 @@ pub fn expr_to_box_form(expr: &Expr) -> String {
 
 /// Convert an expression to its box form representation.
 /// All atoms are string-quoted to match Wolfram's box format.
+/// The box string between two adjacent factors of a product.
+fn times_box_separator(left: &Expr, right: &Expr) -> &'static str {
+  if crate::evaluator::dispatch::complex_and_special::factors_need_times_sign(
+    left, right,
+  ) {
+    "\"\\[Times]\""
+  } else {
+    "\" \""
+  }
+}
+
 pub fn expr_to_boxes(expr: &Expr) -> String {
   match expr {
     // Simple atoms — all quoted in box form
@@ -10872,8 +10883,9 @@ pub fn expr_to_boxes(expr: &Expr) -> String {
       }
       BinaryOperator::Times => {
         format!(
-          "RowBox[{{{}, \" \", {}}}]",
+          "RowBox[{{{}, {}, {}}}]",
           expr_to_boxes(left),
+          times_box_separator(left, right),
           expr_to_boxes(right)
         )
       }
@@ -11120,8 +11132,12 @@ fn box_function_call(name: &str, args: &[Expr]) -> String {
           expr_to_boxes(&den)
         );
       }
-      let parts: Vec<String> = args.iter().map(expr_to_boxes).collect();
-      format!("RowBox[{{{}}}]", parts.join(", \" \", "))
+      let mut parts = vec![expr_to_boxes(&args[0])];
+      for pair in args.windows(2) {
+        parts.push(times_box_separator(&pair[0], &pair[1]).to_string());
+        parts.push(expr_to_boxes(&pair[1]));
+      }
+      format!("RowBox[{{{}}}]", parts.join(", "))
     }
 
     // `HoldForm[expr]` draws exactly as `expr` does — real Wolfram's

@@ -9368,6 +9368,22 @@ mod cases {
     );
   }
 
+  /// Two literal numbers side by side in a held product are kept apart by a
+  /// times sign, since their digits would run together; other neighbors
+  /// keep the space.
+  #[test]
+  fn held_product_of_numbers_boxes_with_times_sign() {
+    assert_case(
+      r#"ToBoxes[HoldForm[4*8 + 3]]"#,
+      r#"TagBox[RowBox[{RowBox[{4, ×, 8}], +, 3}], HoldForm]"#,
+    );
+    assert_case(
+      r#"ToBoxes[Defer[2 3 x 4]]"#,
+      r#"RowBox[{2, ×, 3,  , x,  , 4}]"#,
+    );
+    assert_case(r#"ToBoxes[2 x]"#, r#"RowBox[{2,  , x}]"#);
+  }
+
   /// A held product keeps the literal coefficient `1` it was written with
   /// in TraditionalForm, as in StandardForm (e.g. a `With` substituting
   /// `1` into a held formula), while `-1` still sets as a bare minus and a

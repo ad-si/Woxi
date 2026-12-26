@@ -11081,6 +11081,17 @@ symbol exists, a bare `RandomTree` read with the package on `$ContextPath`
 names it, as for any package symbol shadowing a built-in; Woxi prints no
 `RandomTree::shdw` when it is created.
 
+`Combinatorica`CompleteBinaryTree`, `DeleteVertices`, `DepthFirstTraversal`
+and `RootedEmbedding` (needed by the `Prefix, Infix, and Postfix Notation`
+Demonstration) are unverified too. The edges of `CompleteBinaryTree` and the
+vertex orders of the traversal match the Demonstration's snapshots, but the
+coordinates `RootedEmbedding` assigns (root at `{0, 0}`, layers one unit
+apart, leaves of the breadth-first tree one unit apart, parents centered over
+their outer children) are Woxi's own. `TreePlot` of a Combinatorica graph
+hangs it from the one vertex that no stored edge `{u, v}` leads to, as the
+snapshots show for these trees; the snapshots draw its edges dark red where
+Woxi draws them in the default graph blue.
+
 The coordinates of `PolyhedronData[{"Dodecahedron", "C3"}, …]` are
 wolframscript's own exact forms (verified). Its `"Name"`, `"StandardName"` and other non-geometric properties are
 those of the plain `"Dodecahedron"`, and orientations of other solids are not
@@ -16371,3 +16382,13 @@ The pictures agree, their expressions do not:
   `BellY` of a 2×4 matrix differs.
 - `FactorialPower[5, 2^63]` exhausts the memory of the reference kernel.
 - `Speak` returns `Null` only where speech can be played.
+
+## OutputForm of a held product moves its last number to the front (unverified)
+
+`ToString[HoldForm[x 3]]`, `ToString[HoldForm[Times[x, 3]]]` and
+`ToString[HoldForm[2 x 3]]` give `3 x`, `3 x` and `3 2 x` in Woxi: the
+OutputForm formatter sets a numeric factor of a held product first. A held
+product keeps its factors as written in Wolfram (`x 3`, `2 x 3`); Woxi does
+so only for some spellings (`ToString[HoldForm[Times[2, x, 3]]]` is
+`2 x 3`). Found while adding the times sign between adjacent literal numbers
+in Woxi Studio's choice labels; not yet fixed.

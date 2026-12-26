@@ -4438,6 +4438,20 @@ fn user_boxes(expr: &Expr, form: &str) -> Option<Expr> {
 /// The StandardForm boxes of `expr`, with any user-defined `Format[…]` or
 /// `MakeBoxes[…]` for it and its parts. `Format` takes precedence, as in
 /// wolframscript.
+/// Whether two adjacent factors of a product are set with a times sign
+/// between them rather than a space: both are literal non-negative numbers,
+/// whose digits would otherwise run together (`HoldForm[4*8]` is drawn
+/// `4×8`, `HoldForm[4*x]` `4 x`).
+pub(crate) fn factors_need_times_sign(left: &Expr, right: &Expr) -> bool {
+  let literal_number = |e: &Expr| match e {
+    Expr::Integer(i) => *i >= 0,
+    Expr::BigInteger(i) => i.sign() != num_bigint::Sign::Minus,
+    Expr::Real(r) => *r >= 0.0,
+    _ => false,
+  };
+  literal_number(left) && literal_number(right)
+}
+
 pub fn expr_to_box_form(expr: &Expr) -> Expr {
   if let Some(formatted) = user_format(expr, "StandardForm") {
     return expr_to_box_form(&formatted);
@@ -5942,10 +5956,16 @@ fn default_box_form(expr: &Expr) -> Expr {
       // " ", "x"}]). Additive sub-expressions (e.g. Plus[1, x]) are wrapped
       // in parens so that `2*(1+x)` renders as `2 (1+x)` rather than
       // `2 1+x`.
+      // Two literal numbers side by side are kept apart by a times sign
+      // (`HoldForm[4*8]` is `4×8`), as their digits would run together.
       let mut parts = Vec::new();
       for (i, arg) in args.iter().enumerate() {
         if i > 0 {
-          parts.push(str_expr(" "));
+          parts.push(str_expr(if factors_need_times_sign(&args[i - 1], arg) {
+            "\u{00d7}"
+          } else {
+            " "
+          }));
         }
         parts.push(box_product_factor(arg));
       }
