@@ -356,6 +356,23 @@ pub fn mouse_position() -> Option<(f64, f64)> {
 }
 
 thread_local! {
+    static MOUSE_POSITION_SCALED: std::cell::Cell<Option<(f64, f64)>> =
+      const { std::cell::Cell::new(None) };
+}
+
+/// Set (or clear) the pointer position, in scaled coordinates (0 to 1
+/// across the graphic under the pointer, the y axis pointing up), that
+/// `MousePosition["GraphicsScaled"]` reports in visual mode.
+pub fn set_mouse_position_scaled(pos: Option<(f64, f64)>) {
+  MOUSE_POSITION_SCALED.with(|m| m.set(pos));
+}
+
+/// The pointer position set by [`set_mouse_position_scaled`].
+pub fn mouse_position_scaled() -> Option<(f64, f64)> {
+  MOUSE_POSITION_SCALED.with(std::cell::Cell::get)
+}
+
+thread_local! {
     static TIMED_REFRESH: std::cell::Cell<Option<f64>> =
       const { std::cell::Cell::new(None) };
 }
@@ -6414,8 +6431,31 @@ pub(crate) fn render_event_handler_if_needed(
       if events.is_empty() {
         return render_visual_display_pipeline(&args[0]);
       }
+      // `Deploy` changes nothing in the picture, and a `Dynamic` shows its
+      // current value; an image among them is drawn here, with the
+      // coordinates of its pixels.
+      // (Graphics the value evaluates to record their drawing areas too.)
+      let content = functions::graphics::with_plot_frame_markers(|| {
+        let mut content = args[0].clone();
+        loop {
+          content = match &content {
+            syntax::Expr::FunctionCall { name, args }
+              if name == "Deploy" && args.len() == 1 =>
+            {
+              args[0].clone()
+            }
+            syntax::Expr::FunctionCall { name, .. } if name == "Dynamic" => {
+              functions::graphics::dynamic_current_value(&content)
+            }
+            _ => break content,
+          };
+        }
+      });
+      if let Some(svg) = image_with_mouse_events(&content, &events) {
+        return graphics_result(svg);
+      }
       let rendered = functions::graphics::with_plot_frame_markers(|| {
-        let shown = render_visual_display_pipeline(&args[0]);
+        let shown = render_visual_display_pipeline(&content);
         // Releasing a `Dynamic` content runs the passes on what it held,
         // but a layout it holds (`Dynamic[Grid[{{graphic}}]]`) is only
         // composed by the passes after this one — compose it here, while
@@ -6435,6 +6475,33 @@ pub(crate) fn render_event_handler_if_needed(
     }
     _ => expr,
   }
+}
+
+/// The picture of an `Image` shown by an `EventHandler` with mouse
+/// `events`, marked with those events and with the image's graphics
+/// coordinates: its pixel positions, `{0, 0}` at the bottom left to
+/// `{width, height}` at the top right, across the whole picture. `None` for
+/// anything but an image.
+fn image_with_mouse_events(
+  image: &syntax::Expr,
+  events: &[(String, String)],
+) -> Option<String> {
+  let syntax::Expr::Image { width, height, .. } = image else {
+    return None;
+  };
+  let svg = image_display_svg(image)?;
+  let dims = functions::graphics::parse_svg_dimensions(&svg)?;
+  let marker = functions::graphics::with_plot_frame_markers(|| {
+    functions::graphics::plot_frame_marker_for_range(
+      (0.0, 0.0, f64::from(*width), f64::from(*height)),
+      (0.0, 0.0, dims.nat_w, dims.nat_h),
+    )
+  });
+  let close = svg.rfind("</svg>")?;
+  let framed = format!("{}{marker}{}", &svg[..close], &svg[close..]);
+  Some(functions::graphics::with_mouse_events_marker(
+    framed, events,
+  ))
 }
 
 /// In visual (notebook) display mode, `FlipView[{e1, e2, …}, i]` displays

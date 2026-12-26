@@ -14,6 +14,13 @@ slow-timeout = { period = "20s", terminate-after = 1 }
 filter = 'test(high_order_derivative_of_x_x_does_not_panic)'
 slow-timeout = { period = "60s", terminate-after = 1 }
 
+# `demonstration_open_band_ring_manipulate_closes_both_ends` renders a 3D
+# band through the whole Studio widget pipeline: ~15s standalone in debug
+# builds, and it times out at the default 20s under full parallel load.
+[[profile.default.overrides]]
+filter = 'test(demonstration_open_band_ring_manipulate_closes_both_ends)'
+slow-timeout = { period = "60s", terminate-after = 1 }
+
 # `simplify_double_angle_sines_cancel_quotient_factors` simplifies
 # `Tan[x+y]^3*Tan[x*y]^3 - Tan[x]*Sin[2*x]`, whose trig-expanded candidates
 # go through multivariate GCDs in Cancel/Together: ~10s standalone in debug

@@ -131,6 +131,9 @@ fn compile_arg_spec(spec: &Expr, body: &Expr) -> Option<(String, bool)> {
       let Expr::Identifier(name) = &items[0] else {
         return None;
       };
+      if compile_spec_is_boolean(spec) {
+        return Some((name.clone(), false));
+      }
       let real = match items.get(1) {
         Some(Expr::Pattern { head, .. }) => head.as_deref() != Some("Integer"),
         // The explicit `Blank[Integer]` form a saved notebook stores for
@@ -147,6 +150,31 @@ fn compile_arg_spec(spec: &Expr, body: &Expr) -> Option<(String, bool)> {
       Some((name.clone(), real))
     }
     _ => None,
+  }
+}
+
+/// Whether a `Compile` argument spec declares a Boolean argument:
+/// `{w, True | False}` (in either order, optionally with a rank).
+fn compile_spec_is_boolean(spec: &Expr) -> bool {
+  let Expr::List(items) = spec else {
+    return false;
+  };
+  let is = |e: &Expr, name: &str| matches!(e, Expr::Identifier(t) if t == name);
+  let pair = |a: &Expr, b: &Expr| {
+    (is(a, "True") && is(b, "False")) || (is(a, "False") && is(b, "True"))
+  };
+  match items.get(1) {
+    Some(Expr::BinaryOp {
+      op: BinaryOperator::Alternatives,
+      left,
+      right,
+    }) => pair(left, right),
+    Some(Expr::FunctionCall { name, args })
+      if name == "Alternatives" && args.len() == 2 =>
+    {
+      pair(&args[0], &args[1])
+    }
+    _ => false,
   }
 }
 
@@ -181,6 +209,7 @@ pub(crate) fn compile_vm_params(
     .map(|spec| {
       let (name, real) = compile_arg_spec(spec, body)?;
       let declared = match spec {
+        _ if compile_spec_is_boolean(spec) => Some("True".to_string()),
         Expr::List(items) => match items.get(1) {
           Some(Expr::Pattern { head, .. }) => head.clone(),
           Some(Expr::FunctionCall { name, args }) if name == "Blank" => {
@@ -462,6 +491,108 @@ fn listable_thread_args(
       })
       .collect(),
   )
+}
+
+/// A `Listable` compiled function threaded over its arguments by the
+/// machine evaluator alone: the body is translated once, each argument that
+/// does not thread is bound once, and the program runs at every element.
+/// `None` (so the caller threads element by element, falling back to the
+/// symbolic evaluation where needed) when the body is outside the machine
+/// evaluator, an argument holds a free symbol, the shapes do not thread, or
+/// any element fails at run time.
+fn listable_compiled_vm(
+  specs: &[&Expr],
+  body: &Expr,
+  args: &[Expr],
+  ranks: &[usize],
+) -> Option<Expr> {
+  use crate::functions::compile_vm::{Program, V, bind_value, to_expr};
+  if SYMBOLIC_PLOT_PROBE.with(|p| p.get() > 0)
+    && args.iter().any(holds_free_symbol)
+  {
+    return None;
+  }
+  let params = compile_vm_params(specs, body)?;
+  let program = Program::compile(&params, body)?;
+  let real_arg = specs.iter().any(|spec| {
+    matches!(compile_arg_spec(spec, body), Some((_, true)))
+      && !compile_spec_declares(spec, "Complex")
+  });
+
+  // An argument no deeper than its declared rank is passed whole to every
+  // element, at every level of the threading.
+  let fixed: Vec<Option<V>> = args
+    .iter()
+    .zip(&params)
+    .zip(ranks)
+    .map(|((a, (_, ty, _)), &r)| {
+      if expr_array_depth(a) > r {
+        Ok(None)
+      } else {
+        bind_value(a, *ty, r).map(Some).ok_or(())
+      }
+    })
+    .collect::<Result<_, ()>>()
+    .ok()?;
+
+  fn go(
+    program: &Program,
+    params: &[(String, crate::functions::compile_vm::Ty, usize)],
+    fixed: &[Option<V>],
+    args: &[&Expr],
+    ranks: &[usize],
+    real_arg: bool,
+  ) -> Option<Expr> {
+    let threads: Vec<bool> = args
+      .iter()
+      .zip(fixed)
+      .zip(ranks)
+      .map(|((a, f), &r)| f.is_none() && expr_array_depth(a) > r)
+      .collect();
+    if !threads.iter().any(|&t| t) {
+      let values: Vec<V> = args
+        .iter()
+        .zip(fixed)
+        .zip(params)
+        .map(|((a, f), (_, ty, rank))| match f {
+          Some(v) => Some(v.clone()),
+          None => bind_value(a, *ty, *rank),
+        })
+        .collect::<Option<_>>()?;
+      let result = to_expr(&program.call(values)?);
+      return Some(if real_arg {
+        coerce_to_real(&result)
+      } else {
+        result
+      });
+    }
+    let len = args.iter().zip(&threads).find_map(|(a, &t)| match a {
+      Expr::List(items) if t => Some(items.len()),
+      _ => None,
+    })?;
+    if !args.iter().zip(&threads).all(|(a, &t)| match a {
+      Expr::List(items) if t => items.len() == len,
+      _ => true,
+    }) {
+      return None;
+    }
+    let mut results = Vec::with_capacity(len);
+    for i in 0..len {
+      let row: Vec<&Expr> = args
+        .iter()
+        .zip(&threads)
+        .map(|(a, &t)| match a {
+          Expr::List(items) if t => &items[i],
+          _ => *a,
+        })
+        .collect();
+      results.push(go(program, params, fixed, &row, ranks, real_arg)?);
+    }
+    Some(Expr::List(results.into()))
+  }
+
+  let arg_refs: Vec<&Expr> = args.iter().collect();
+  go(&program, &params, &fixed, &arg_refs, ranks, real_arg)
 }
 
 /// The nesting depth of a rectangular list expression: 0 for a non-list
@@ -3493,6 +3624,16 @@ body,
         .zip(ranks.iter())
         .map(|(a, &r)| expr_array_depth(a) > r)
         .collect();
+      // Translate the body once and run the machine program on every
+      // element, binding the broadcast arguments a single time; threading
+      // through `apply_curried_call` below would translate the body and
+      // rebind every argument again at each element.
+      if threads.iter().any(|&t| t)
+        && let Some(result) =
+          listable_compiled_vm(&specs, &func_args[1], args, &ranks)
+      {
+        return Ok(result);
+      }
       match listable_thread_args(args, &threads) {
         Some(rows) => {
           let mut results = Vec::with_capacity(rows.len());

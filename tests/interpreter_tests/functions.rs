@@ -7609,6 +7609,24 @@ mod mouse_position {
     assert_eq!(with_default.unwrap(), "{1.5, -2.25}");
     assert_eq!(interpret("MousePosition[\"Graphics\"]").unwrap(), "$Failed");
   }
+
+  /// `MousePosition["GraphicsScaled"]` reports the scaled position a live
+  /// widget set, independently of the graphics coordinates.
+  #[test]
+  fn reports_the_scaled_position_a_live_widget_set() {
+    woxi::set_mouse_position(Some((40.0, 10.0)));
+    woxi::set_mouse_position_scaled(Some((0.25, 0.75)));
+    let scaled = interpret("MousePosition[\"GraphicsScaled\"]");
+    let graphics = interpret("MousePosition[\"Graphics\"]");
+    woxi::set_mouse_position(None);
+    woxi::set_mouse_position_scaled(None);
+    assert_eq!(scaled.unwrap(), "{0.25, 0.75}");
+    assert_eq!(graphics.unwrap(), "{40., 10.}");
+    let unset =
+      interpret_with_stdout("MousePosition[\"GraphicsScaled\", {0, 0}]")
+        .unwrap();
+    assert_eq!(unset.result, "{0, 0}");
+  }
 }
 
 mod refresh_update_interval {
@@ -7751,6 +7769,38 @@ mod event_handler_mouse_markers {
       .graphics
       .unwrap();
     assert!(!svg.contains(PLOT_FRAME_ID_PREFIX));
+  }
+
+  /// An `Image` inside an `EventHandler` records the mouse events too, with
+  /// a drawing area in the image's pixel coordinates (`{0, 0}` to
+  /// `{width, height}`), so a press reports where in the image it landed.
+  #[test]
+  fn image_records_mouse_events_and_its_pixel_frame() {
+    let svg = interpret_with_stdout(
+      "EventHandler[Deploy@Image[Table[{x, y, 0.5}, {y, 0., 1., 0.5}, \
+       {x, 0., 1., 1/3}], ImageSize -> {120, 90}], \
+       {\"MouseDown\" :> (p = MousePosition[\"GraphicsScaled\"])}]",
+    )
+    .unwrap()
+    .graphics
+    .expect("a picture");
+    let events: Vec<_> = marker_ids(&svg, MOUSE_EVENTS_ID_PREFIX)
+      .into_iter()
+      .filter_map(mouse_events_from_id)
+      .collect();
+    assert_eq!(
+      events,
+      vec![vec![(
+        "MouseDown".to_string(),
+        "p = MousePosition[\"GraphicsScaled\"]".to_string()
+      )]]
+    );
+    let frames: Vec<_> = marker_ids(&svg, PLOT_FRAME_ID_PREFIX)
+      .into_iter()
+      .filter_map(plot_frame_from_id)
+      .collect();
+    assert_eq!(frames, vec![(0.0, 0.0, 4.0, 3.0)]);
+    assert!(svg.contains("<image"));
   }
 
   /// Without mouse events, or outside an `EventHandler`, a picture carries

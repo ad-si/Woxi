@@ -1521,12 +1521,19 @@ impl PlotFrame {
   /// points up in graphics coordinates). A pointer outside the frame maps
   /// past its edges, as the front end reports it.
   pub fn graphics_position(&self, px: f32, py: f32) -> (f64, f64) {
+    let (sx, sy) = self.scaled_position(px, py);
+    (
+      self.x_min + sx * (self.x_max - self.x_min),
+      self.y_min + sy * (self.y_max - self.y_min),
+    )
+  }
+
+  /// Scaled coordinates (`MousePosition["GraphicsScaled"]`) of the picture
+  /// pixel `(px, py)`: 0 to 1 across the frame, the y axis pointing up.
+  pub fn scaled_position(&self, px: f32, py: f32) -> (f64, f64) {
     let fx = f64::from((px - self.x) / self.width.max(f32::EPSILON));
     let fy = f64::from((py - self.y) / self.height.max(f32::EPSILON));
-    (
-      self.x_min + fx * (self.x_max - self.x_min),
-      self.y_max - fy * (self.y_max - self.y_min),
-    )
+    (fx, 1.0 - fy)
   }
 }
 
@@ -1562,13 +1569,36 @@ impl MouseRegion {
   /// Graphics coordinates of the pointer at picture pixel `(px, py)`: in
   /// the graphic under it, or else the first graphic of the region.
   pub fn graphics_position(&self, px: f32, py: f32) -> Option<(f64, f64)> {
+    self.frame_at(px, py).map(|f| f.graphics_position(px, py))
+  }
+
+  /// Scaled coordinates of the pointer at picture pixel `(px, py)` in the
+  /// graphic [`Self::graphics_position`] measures it in.
+  pub fn scaled_position(&self, px: f32, py: f32) -> Option<(f64, f64)> {
+    self.frame_at(px, py).map(|f| f.scaled_position(px, py))
+  }
+
+  /// The graphic under picture pixel `(px, py)`, or else the first one.
+  fn frame_at(&self, px: f32, py: f32) -> Option<&PlotFrame> {
     self
       .frames
       .iter()
       .find(|f| f.contains(px, py))
       .or_else(|| self.frames.first())
-      .map(|f| f.graphics_position(px, py))
   }
+
+  /// Report the pointer at picture pixel `(px, py)` to `MousePosition`, in
+  /// graphics and in scaled coordinates.
+  fn set_pointer(&self, px: f32, py: f32) {
+    woxi::set_mouse_position(self.graphics_position(px, py));
+    woxi::set_mouse_position_scaled(self.scaled_position(px, py));
+  }
+}
+
+/// Clear the pointer position `MousePosition` reports.
+fn clear_pointer() {
+  woxi::set_mouse_position(None);
+  woxi::set_mouse_position_scaled(None);
 }
 
 /// Find the outermost `EventHandler` with mouse events the renderer marked
@@ -3391,15 +3421,15 @@ impl ManipulateState {
     self.pointer_over = false;
   }
 
-  /// `MousePosition["Graphics"]` for the cursor: its graphics coordinates
-  /// while it is over the picture's `EventHandler`, else none.
-  fn pointer_graphics_position(&self) -> Option<(f64, f64)> {
+  /// The picture's `EventHandler` while the cursor is over it, for
+  /// `MousePosition` to report where the cursor is in it.
+  fn pointer_region(&self) -> Option<&MouseRegion> {
     let (px, py) = self.pointer;
     let region = self.mouse_region.as_ref()?;
     if !self.pointer_over || !region.contains(px, py) {
       return None;
     }
-    region.graphics_position(px, py)
+    Some(region)
   }
 
   /// The pointer was released: end a press begun over the `EventHandler`
@@ -3426,7 +3456,7 @@ impl ManipulateState {
       return;
     }
     let (px, py) = self.pointer;
-    woxi::set_mouse_position(region.graphics_position(px, py));
+    region.set_pointer(px, py);
     let mut changed = false;
     for action in actions {
       let updated = woxi::functions::graphics::apply_manipulate_button_action(
@@ -3449,7 +3479,7 @@ impl ManipulateState {
         }
       }
     }
-    woxi::set_mouse_position(None);
+    clear_pointer();
     if changed {
       self.reevaluate_event_handler();
     }
@@ -4178,7 +4208,10 @@ impl ManipulateState {
     {
       // A timed `Refresh` body polling `MousePosition["Graphics"]` (a
       // mouse-trail recorder) sees where the cursor is now.
-      woxi::set_mouse_position(self.pointer_graphics_position());
+      match self.pointer_region() {
+        Some(region) => region.set_pointer(self.pointer.0, self.pointer.1),
+        None => clear_pointer(),
+      }
       // A `Dynamic` stepping state the body around it never reads is
       // refreshed on its own; anything else re-runs the body.
       let inner_only = self.self_refreshing
@@ -4187,7 +4220,7 @@ impl ManipulateState {
       if !(inner_only && self.refresh_inner_dynamics()) {
         self.reevaluate();
       }
-      woxi::set_mouse_position(None);
+      clear_pointer();
     }
   }
 
@@ -13588,6 +13621,55 @@ mod tests {
     let fx = (gx - f.x_min) / (f.x_max - f.x_min);
     let fy = (f.y_max - gy) / (f.y_max - f.y_min);
     (f.x + f.width * fx as f32, f.y + f.height * fy as f32)
+  }
+
+  /// An `Image` shown in an `EventHandler` takes presses too: the action
+  /// sees `MousePosition["Graphics"]` in the image's pixel coordinates and
+  /// `MousePosition["GraphicsScaled"]` from 0 to 1 across it, so a click
+  /// can move a view to the point under the pointer.
+  #[test]
+  fn image_in_event_handler_reports_pixel_and_scaled_positions() {
+    let code = r#"Manipulate[
+      EventHandler[Deploy@Image[Table[{x, y, k}, {y, 0., 1., 1/2},
+          {x, 0., 1., 1/3}], ImageSize -> {200, 150}],
+        {"MouseDown" :> (at = MousePosition["Graphics"];
+          scaled = MousePosition["GraphicsScaled"])}],
+      {{k, 0.5}, 0, 1},
+      {{at, None}, ControlType -> None},
+      {{scaled, None}, ControlType -> None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    let region = state
+      .mouse_region
+      .clone()
+      .expect("the image needs a mouse region");
+    assert_eq!(region.frames.len(), 1);
+    let f = &region.frames[0];
+    assert_eq!((f.x_min, f.y_min, f.x_max, f.y_max), (0.0, 0.0, 4.0, 3.0));
+    state.pointer = pixel_of(&region, 1.0, 2.25);
+    state.mouse_down();
+    state.mouse_up();
+    assert!(state.error.is_none(), "click failed: {:?}", state.error);
+    let var = |name: &str| -> Vec<f64> {
+      let v = state
+        .state
+        .iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default();
+      v.trim_matches(|c| c == '{' || c == '}')
+        .split(',')
+        .map(|x| x.trim().parse().unwrap_or(f64::NAN))
+        .collect()
+    };
+    let close = |a: &[f64], b: &[f64]| {
+      a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.02)
+    };
+    assert!(close(&var("at"), &[1.0, 2.25]), "{:?}", var("at"));
+    assert!(close(&var("scaled"), &[0.25, 0.75]), "{:?}", var("scaled"));
   }
 
   /// A body wrapped in `Refresh[…, UpdateInterval -> If[running, 0,
