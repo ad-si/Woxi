@@ -1499,6 +1499,25 @@ mod graphics {
       );
     }
 
+    /// `Tooltip[f /. sol, label]` and `Tooltip[Evaluate[f /. sol], label]`
+    /// inside the curve list draw the solution: the replacement yields a
+    /// one-element list, which the tooltip wraps.
+    #[test]
+    fn plot_draws_tooltip_wrapped_replaced_solutions() {
+      let solve = "sol = NDSolve[{y'[t] == -y[t], y[0] == 1}, y, {t, 0, 2}]; ";
+      for curves in [
+        "{Tooltip[Evaluate[y[t] /. sol], \"a\"], \
+          Tooltip[Evaluate[2 y[t] /. sol], \"b\"]}",
+        "{Tooltip[y[t] /. sol, \"a\"], Tooltip[2 y[t] /. sol, \"b\"]}",
+        "{Tooltip[y[t] /. sol], Tooltip[Exp[t], \"b\"]}",
+      ] {
+        let svg = export_svg(&format!(
+          "{solve}Plot[{curves}, {{t, 0, 2}}, Axes -> False]"
+        ));
+        assert_eq!(svg.matches("<polyline").count(), 2, "{curves}: {svg}");
+      }
+    }
+
     #[test]
     fn parametric_plot_draws_tooltip_wrapped_curves() {
       // Hover-only wrappers around curves draw the curves themselves.

@@ -22402,6 +22402,37 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           .map(|it| resolve_generated_bodies_deep(it, var, probe_x))
           .collect(),
       ),
+      // `Evaluate[f]` inside the curve list is `f` itself: only a top-level
+      // `Evaluate` matters to a held argument.
+      Expr::FunctionCall { name, args }
+        if name == "Evaluate" && args.len() == 1 =>
+      {
+        resolve_generated_bodies_deep(&args[0], var, probe_x)
+      }
+      // `Tooltip[y[t] /. sol, label]`: the curve inside the tooltip is
+      // resolved like a bare one; when it yields several curves (a list),
+      // each of them carries the tooltip.
+      Expr::FunctionCall { name, args }
+        if name == "Tooltip" && !args.is_empty() =>
+      {
+        let inner = resolve_generated_bodies_deep(&args[0], var, probe_x);
+        let wrap = |f: &Expr| {
+          let mut new_args = args.to_vec();
+          // `Tooltip[f]` shows `f` itself, as written.
+          if new_args.len() == 1 {
+            new_args.push(args[0].clone());
+          }
+          new_args[0] = f.clone();
+          Expr::FunctionCall {
+            name: name.clone(),
+            args: new_args.into(),
+          }
+        };
+        match &inner {
+          Expr::List(items) => Expr::List(items.iter().map(wrap).collect()),
+          other => wrap(other),
+        }
+      }
       _ => expand_generated_bodies(body, var, probe_x)
         .or_else(|| resolve_list_valued_symbol(body, var))
         .or_else(|| resolve_replaced_body(body, var, probe_x))
