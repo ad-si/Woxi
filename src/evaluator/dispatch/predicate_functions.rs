@@ -1152,8 +1152,11 @@ pub fn dispatch_predicate_functions(
       // Between[x, {min, max}] or Between[x, {{min1, max1}, {min2, max2}, ...}]
       if let Expr::List(range) = range_expr {
         // Check if it's a list of ranges (all elements are lists)
+        if range.is_empty() {
+          return Some(Ok(bool_expr(false)));
+        }
         let is_list_of_ranges =
-          !range.is_empty() && range.iter().all(|r| matches!(r, Expr::List(_)));
+          range.iter().all(|r| matches!(r, Expr::List(_)));
         if range.len() == 2 && !is_list_of_ranges {
           // Single range: Between[x, {min, max}]
           if let (Some(xv), Some(lo), Some(hi)) = (

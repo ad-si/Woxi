@@ -453,9 +453,57 @@ pub(crate) fn expr_to_gaussian_int(expr: &Expr) -> Option<(i128, i128)> {
   }
 }
 
+/// `GCD` or `LCM` of numbers in Q(I) that are not all Gaussian integers:
+/// the value of the integer multiples by a common denominator, divided by
+/// it again.
+fn gaussian_rational_gcd_lcm(
+  name: &str,
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let Some(parts) = args
+    .iter()
+    .map(try_extract_complex_exact)
+    .collect::<Option<Vec<_>>>()
+  else {
+    return Ok(None);
+  };
+  let integral =
+    |((_, rd), (_, id)): &((i128, i128), (i128, i128))| *rd == 1 && *id == 1;
+  if parts.iter().all(|((_, _), (im, _))| *im == 0)
+    || parts.iter().all(integral)
+  {
+    return Ok(None);
+  }
+  let mut common = 1i128;
+  for ((_, rd), (_, id)) in &parts {
+    for d in [*rd, *id] {
+      let g = crate::functions::math_ast::gcd_i128(common, d);
+      let Some(next) = (common / g).checked_mul(d) else {
+        return Ok(None);
+      };
+      common = next;
+    }
+  }
+  let scaled = args
+    .iter()
+    .map(|a| {
+      crate::evaluator::evaluate_expr_to_expr(&times2(
+        Expr::Integer(common),
+        a.clone(),
+      ))
+    })
+    .collect::<Result<Vec<_>, _>>()?;
+  let value = crate::evaluator::evaluate_function_call_ast(name, &scaled)?;
+  crate::evaluator::evaluate_expr_to_expr(&div2(value, Expr::Integer(common)))
+    .map(Some)
+}
+
 pub fn gcd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() {
     return Ok(Expr::Integer(0));
+  }
+  if let Some(value) = gaussian_rational_gcd_lcm("GCD", args)? {
+    return Ok(value);
   }
 
   // Gaussian-integer GCD: when at least one argument is a complex (Gaussian)
@@ -533,62 +581,131 @@ fn extended_gcd_bigint(a: &BigInt, b: &BigInt) -> (BigInt, BigInt, BigInt) {
 
 /// ExtendedGCD[a, b, ...] - Extended greatest common divisor
 pub fn extended_gcd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.len() < 2 {
-    return Err(InterpreterError::EvaluationError(
-      "ExtendedGCD expects at least 2 arguments".into(),
+  let held = unevaluated("ExtendedGCD", args);
+  if args.is_empty() {
+    return Ok(held);
+  }
+  if let Some(bad) = args.iter().find(|a| contains_inexact_real(a)) {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text("ExtendedGCD::exact: Argument ".into()),
+      crate::syntax::MessagePiece::Expr(bad),
+      crate::syntax::MessagePiece::Text(" in ".into()),
+      crate::syntax::MessagePiece::Expr(&held),
+      crate::syntax::MessagePiece::Text(" is not an exact number.".into()),
+    ]));
+    return Ok(held);
+  }
+  if args
+    .iter()
+    .any(|a| matches!(a, Expr::FunctionCall { name, .. } if name == "Rational"))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ExtendedGCD::egcd: Arguments in ",
+      &held,
+      " should be integers.",
     ));
+    return Ok(held);
   }
 
-  // Convert all args to BigInt
-  let mut vals = Vec::new();
-  for arg in args {
-    let val = match arg {
-      Expr::Integer(n) => BigInt::from(*n),
-      Expr::BigInteger(n) => n.clone(),
-      _ => {
-        return Ok(unevaluated("ExtendedGCD", args));
-      }
+  let integers: Option<Vec<BigInt>> = args
+    .iter()
+    .map(|arg| match arg {
+      Expr::Integer(n) => Some(BigInt::from(*n)),
+      Expr::BigInteger(n) => Some(n.clone()),
+      _ => None,
+    })
+    .collect();
+  let Some(integers) = integers else {
+    let gaussian: Option<Vec<(i128, i128)>> =
+      args.iter().map(expr_to_gaussian_int).collect();
+    let Some((gcd, coefficients)) =
+      gaussian.and_then(|z| gaussian_extended_gcd(&z))
+    else {
+      return Ok(held);
     };
-    vals.push(val);
-  }
-
-  if vals.len() == 2 {
-    let (g, s, t) = extended_gcd_bigint(&vals[0], &vals[1]);
+    let coefficients: Result<Vec<Expr>, InterpreterError> = coefficients
+      .into_iter()
+      .map(|(re, im)| gaussian_to_expr(re, im))
+      .collect();
     return Ok(Expr::List(
       vec![
-        bigint_to_expr(g),
-        Expr::List(vec![bigint_to_expr(s), bigint_to_expr(t)].into()),
+        gaussian_to_expr(gcd.0, gcd.1)?,
+        Expr::List(coefficients?.into()),
       ]
       .into(),
     ));
+  };
+
+  // One argument at a time: with g = sum(a_i c_i), the next gcd is
+  // g s + a t = sum(a_i c_i s) + a t. (A second argument of 0 gives the
+  // absolute value and the sign.)
+  let (mut gcd, sign, _) = extended_gcd_bigint(&integers[0], &BigInt::from(0));
+  let mut coefficients = vec![sign];
+  if let Some(second) = integers.get(1) {
+    let (g, s, t) = extended_gcd_bigint(&integers[0], second);
+    gcd = g;
+    coefficients = vec![s, t];
   }
-
-  // Multi-argument: iteratively compute
-  // ExtendedGCD[a1, a2, ..., an]
-  // gcd = gcd(a1, ..., an), coefficients c_i such that sum(a_i * c_i) = gcd
-  // We compute iteratively: g = gcd(a1, a2), then gcd(g, a3), etc.
-  // At each step, track the Bézout coefficients.
-  let (mut g, s0, t0) = extended_gcd_bigint(&vals[0], &vals[1]);
-  let mut coeffs = vec![s0, t0];
-
-  for val in &vals[2..] {
-    let (new_g, s, t) = extended_gcd_bigint(&g, val);
-    // g_old = sum(a_i * coeffs[i]), so new relationship:
-    // new_g = g_old * s + val * t = sum(a_i * coeffs[i] * s) + val * t
-    for c in &mut coeffs {
+  for value in integers.iter().skip(2) {
+    let (g, s, t) = extended_gcd_bigint(&gcd, value);
+    for c in &mut coefficients {
       *c = &*c * &s;
     }
-    coeffs.push(t);
-    g = new_g;
+    coefficients.push(t);
+    gcd = g;
   }
-
   Ok(Expr::List(
     vec![
-      bigint_to_expr(g),
-      Expr::List(coeffs.into_iter().map(bigint_to_expr).collect()),
+      bigint_to_expr(gcd),
+      Expr::List(coefficients.into_iter().map(bigint_to_expr).collect()),
     ]
     .into(),
   ))
+}
+
+/// The gcd of Gaussian integers, in the first quadrant, and factors that
+/// combine them to it. `None` when a value overflows.
+fn gaussian_extended_gcd(
+  values: &[(i128, i128)],
+) -> Option<((i128, i128), Vec<(i128, i128)>)> {
+  let sub = |x: (i128, i128), y: (i128, i128)| -> Option<(i128, i128)> {
+    Some((x.0.checked_sub(y.0)?, x.1.checked_sub(y.1)?))
+  };
+  let mut gcd = *values.first()?;
+  let mut coefficients = vec![(1i128, 0i128)];
+  for &value in &values[1..] {
+    let norm =
+      |z: (i128, i128)| z.0.checked_pow(2)?.checked_add(z.1.checked_pow(2)?);
+    let (mut r0, mut r1) = (gcd, value);
+    let (mut s0, mut s1) = ((1i128, 0i128), (0i128, 0i128));
+    let (mut t0, mut t1) = ((0i128, 0i128), (1i128, 0i128));
+    // The larger one is divided by the smaller.
+    if r1 != (0, 0) && norm(r0)? < norm(r1)? {
+      std::mem::swap(&mut r0, &mut r1);
+      std::mem::swap(&mut s0, &mut s1);
+      std::mem::swap(&mut t0, &mut t1);
+    }
+    while r1 != (0, 0) {
+      let rem = gaussian_rem(r0, r1);
+      let q = gaussian_exact_div(sub(r0, rem)?, r1);
+      (s0, s1) = (s1, sub(s0, gaussian_mul_checked(q, s1)?)?);
+      (t0, t1) = (t1, sub(t0, gaussian_mul_checked(q, t1)?)?);
+      (r0, r1) = (r1, rem);
+    }
+    for c in &mut coefficients {
+      *c = gaussian_mul_checked(*c, s0)?;
+    }
+    coefficients.push(t0);
+    gcd = r0;
+  }
+  let normal = gaussian_normalize(gcd);
+  if gcd != (0, 0) {
+    let unit = gaussian_exact_div(normal, gcd);
+    for c in &mut coefficients {
+      *c = gaussian_mul_checked(*c, unit)?;
+    }
+  }
+  Some((normal, coefficients))
 }
 
 /// LCM[a, b, ...] - Least common multiple.
@@ -603,6 +720,10 @@ pub fn lcm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "LCM::argm: LCM called with 0 arguments; 1 or more arguments are expected.",
     );
     return Ok(call0("LCM"));
+  }
+
+  if let Some(value) = gaussian_rational_gcd_lcm("LCM", args)? {
+    return Ok(value);
   }
 
   // Gaussian-integer LCM: when at least one argument is a complex (Gaussian)
@@ -737,6 +858,9 @@ pub fn factorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "Factorial expects exactly 1 argument".into(),
     ));
+  }
+  if matches!(&args[0], Expr::Identifier(s) if s == "Infinity") {
+    return Ok(args[0].clone());
   }
   if let Some(n) = expr_to_i128(&args[0]) {
     if n < 0 {
@@ -1907,6 +2031,13 @@ fn catalan_number_stirling(m: f64) -> Result<Expr, InterpreterError> {
 /// non-negative machine integer emits `::intnm` with the offending
 /// position, matching wolframscript (symbolic arguments stay silent).
 fn stirling_intnm_unevaluated(fname: &str, args: &[Expr], pos: usize) -> Expr {
+  // (Waiting for a symbolic second argument.)
+  if !matches!(
+    &args[1],
+    Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_)
+  ) {
+    return unevaluated(fname, args);
+  }
   let call = unevaluated(fname, args);
   if is_concrete_number(&args[pos - 1]) {
     crate::emit_message(&format!(
@@ -2414,8 +2545,8 @@ pub fn harmonic_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 ///   Sum over  n ≥ i1 > i2 > … > ik ≥ 1  of  Product_j 1/ij^sj
 /// (strictly decreasing indices). The one-argument form
 /// MultipleHarmonicNumber[n] uses the weight {1}, i.e. the ordinary harmonic
-/// number H_n. Only a non-negative integer `n` and a list of positive-integer
-/// weights are evaluated; anything else stays unevaluated.
+/// number H_n. Only a non-negative integer `n` and a list of integer weights are
+/// evaluated; anything else stays unevaluated.
 pub fn multiple_harmonic_number_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -2447,8 +2578,8 @@ pub fn multiple_harmonic_number_ast(
     }
   };
   // Weight list: {1} for the one-argument form, otherwise a list of
-  // positive integers.
-  let exps: Vec<u32> = if args.len() == 1 {
+  // integers.
+  let exps: Vec<i32> = if args.len() == 1 {
     vec![1]
   } else if let Expr::List(items) = &args[1] {
     if items.is_empty() {
@@ -2457,8 +2588,11 @@ pub fn multiple_harmonic_number_ast(
     let mut v = Vec::with_capacity(items.len());
     for it in items {
       match expr_to_i128(it) {
-        Some(s) if s >= 1 && s <= i128::from(u32::MAX) => v.push(s as u32),
-        _ => return Ok(unevaluated()),
+        Some(s) => match i32::try_from(s) {
+          Ok(s) => v.push(s),
+          Err(_) => return Ok(unevaluated()),
+        },
+        None => return Ok(unevaluated()),
       }
     }
     v
@@ -2504,17 +2638,20 @@ pub fn multiple_harmonic_number_ast(
   )?;
 
   // Recursively enumerate each strictly-decreasing index tuple, accumulating
-  // its denominator ∏ ij^sj as a `1/denom` term (times ∏ xj^ij).
+  // its value ∏ ij^-sj (times ∏ xj^ij).
   fn gen_terms(
-    exps: &[u32],
+    exps: &[i32],
     xs: &[Expr],
     max_i: i128,
-    denom: &BigInt,
+    value: &(BigInt, BigInt),
     powers: &mut Vec<Expr>,
     terms: &mut Vec<Expr>,
   ) {
     let Some((&s, rest)) = exps.split_first() else {
-      let unit = div2(Expr::Integer(1), bigint_to_expr(denom.clone()));
+      let unit = div2(
+        bigint_to_expr(value.0.clone()),
+        bigint_to_expr(value.1.clone()),
+      );
       terms.push(if powers.is_empty() {
         unit
       } else {
@@ -2527,12 +2664,17 @@ pub fn multiple_harmonic_number_ast(
     // Leave room for the `rest.len()` smaller indices still to be chosen.
     let mut i = rest.len() as i128 + 1;
     while i <= max_i {
-      let factor = BigInt::from(i).pow(s);
+      let power = BigInt::from(i).pow(s.unsigned_abs());
+      let next = if s < 0 {
+        (&value.0 * power, value.1.clone())
+      } else {
+        (value.0.clone(), &value.1 * power)
+      };
       if let Some(x) = xs.first() {
         powers.push(pow2(x.clone(), Expr::Integer(i)));
       }
       let rest_xs = if xs.is_empty() { xs } else { &xs[1..] };
-      gen_terms(rest, rest_xs, i - 1, &(denom * &factor), powers, terms);
+      gen_terms(rest, rest_xs, i - 1, &next, powers, terms);
       if !xs.is_empty() {
         powers.pop();
       }
@@ -2540,7 +2682,14 @@ pub fn multiple_harmonic_number_ast(
     }
   }
   let mut terms: Vec<Expr> = Vec::new();
-  gen_terms(&exps, &xs, n, &BigInt::from(1), &mut Vec::new(), &mut terms);
+  gen_terms(
+    &exps,
+    &xs,
+    n,
+    &(BigInt::from(1), BigInt::from(1)),
+    &mut Vec::new(),
+    &mut terms,
+  );
   if terms.is_empty() {
     return Ok(Expr::Integer(0));
   }
@@ -2820,6 +2969,14 @@ pub fn hyper_harmonic_number_ast(
   };
   if args.iter().any(contains_real) {
     return Ok(unevaluated);
+  }
+
+  // The first order is the harmonic number, of any index.
+  if (2..=3).contains(&args.len()) && matches!(&args[0], Expr::Integer(1)) {
+    return crate::evaluator::evaluate_function_call_ast(
+      "HarmonicNumber",
+      &args[1..],
+    );
   }
 
   // The order r and the index n must be concrete non-negative integers.
@@ -4063,8 +4220,57 @@ pub fn integer_partitions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   // Parse n
-  let Some(n) = expr_to_i128(&args[0]) else {
-    return Ok(unevaluated("IntegerPartitions", args));
+  let fraction = |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "Rational");
+  let whole = expr_to_i128(&args[0]).filter(|_| {
+    !matches!(args.get(2), Some(Expr::List(parts)) if parts.iter().any(fraction))
+  });
+  let Some(n) = whole else {
+    let Some((_, mut scale)) = expr_to_rational(&args[0]) else {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "IntegerPartitions::rat: Position 1 of ",
+        &unevaluated("IntegerPartitions", args),
+        " must be a rational number.",
+      ));
+      return Ok(unevaluated("IntegerPartitions", args));
+    };
+    // A fraction is no sum of integers, but one of the parts given. Scaled
+    // by the common denominator all of them are integers.
+    let parts = match args.get(2) {
+      None => return Ok(Expr::List(vec![].into())),
+      Some(Expr::Identifier(s)) if s == "All" => {
+        return Ok(Expr::List(vec![].into()));
+      }
+      Some(Expr::List(parts)) => parts,
+      Some(_) => return Ok(unevaluated("IntegerPartitions", args)),
+    };
+    for part in parts {
+      let Some((_, den)) = expr_to_rational(part) else {
+        return Ok(unevaluated("IntegerPartitions", args));
+      };
+      let common = scale / gcd_i128(scale, den);
+      let Some(lcm) = common.checked_mul(den) else {
+        return Ok(unevaluated("IntegerPartitions", args));
+      };
+      scale = lcm;
+    }
+    let scaled = |e: &Expr| {
+      crate::evaluator::evaluate_expr_to_expr(&times2(
+        Expr::Integer(scale),
+        e.clone(),
+      ))
+    };
+    let mut integral = args.to_vec();
+    integral[0] = scaled(&args[0])?;
+    integral[2] =
+      Expr::List(parts.iter().map(scaled).collect::<Result<_, _>>()?);
+    let result = integer_partitions_ast(&integral)?;
+    if !matches!(result, Expr::List(_)) {
+      return Ok(unevaluated("IntegerPartitions", args));
+    }
+    return crate::evaluator::evaluate_expr_to_expr(&div2(
+      result,
+      Expr::Integer(scale),
+    ));
   };
 
   if n < 0 {
@@ -4177,9 +4383,8 @@ pub fn integer_partitions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             }
           }
         }
-        vals.sort_unstable();
-        vals.dedup();
-        vals.reverse(); // descending for generation
+        // The parts are taken from the last one listed to the first.
+        vals.reverse();
         Some(vals)
       }
       _ => {
@@ -4188,20 +4393,6 @@ pub fn integer_partitions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   } else {
     None
-  };
-
-  // Check if allowed set has any non-positive values
-  let has_non_positive = allowed_signed
-    .as_ref()
-    .is_some_and(|v| v.iter().any(|&x| x <= 0));
-
-  // Convert to unsigned if all positive (optimization for common case)
-  let allowed: Option<Vec<u64>> = if has_non_positive {
-    None // we'll use the signed path
-  } else {
-    allowed_signed
-      .as_ref()
-      .map(|v| v.iter().map(|&x| x as u64).collect())
   };
 
   // Parse max results from fourth arg
@@ -4246,30 +4437,21 @@ pub fn integer_partitions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(vec![].into()));
   }
 
-  if has_non_positive {
-    // Use signed partition generator for sets containing non-positive values
-    let elems = allowed_signed.as_ref().unwrap();
-    let mut result_signed: Vec<Vec<i128>> = Vec::new();
-    let mut current_signed: Vec<i128> = Vec::new();
-    generate_partitions_restricted_signed(
-      n as i128,
-      max_len,
-      min_len,
+  if let Some(elems) = &allowed_signed {
+    let mut result = Vec::new();
+    PartitionSearch {
       elems,
-      0,
-      &mut current_signed,
-      &mut result_signed,
-      gen_max,
-    );
+      min_len,
+      max_len,
+      max_results: gen_max,
+    }
+    .run(n as i128, 0, &mut Vec::new(), &mut result);
     if len_step != 1 {
-      result_signed
-        .retain(|p| (p.len() as u64 - min_len).is_multiple_of(len_step));
-      if let Some(m) = max_results {
-        result_signed.truncate(m);
-      }
+      result.retain(|p| (p.len() as u64 - min_len).is_multiple_of(len_step));
+      result.truncate(max_results.unwrap_or(usize::MAX));
     }
     return Ok(Expr::List(
-      result_signed
+      result
         .into_iter()
         .map(|p| Expr::List(p.into_iter().map(Expr::Integer).collect()))
         .collect(),
@@ -4277,33 +4459,15 @@ pub fn integer_partitions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let mut result = Vec::new();
-  let mut current = Vec::new();
-
-  match &allowed {
-    Some(elems) => {
-      generate_partitions_restricted(
-        n,
-        max_len,
-        min_len,
-        elems,
-        0,
-        &mut current,
-        &mut result,
-        gen_max,
-      );
-    }
-    None => {
-      generate_partitions(
-        n,
-        n,
-        max_len,
-        min_len,
-        &mut current,
-        &mut result,
-        gen_max,
-      );
-    }
-  }
+  generate_partitions(
+    n,
+    n,
+    max_len,
+    min_len,
+    &mut Vec::new(),
+    &mut result,
+    gen_max,
+  );
 
   let result = apply_step(result);
   Ok(Expr::List(
@@ -4358,135 +4522,54 @@ fn generate_partitions(
   }
 }
 
-/// Generate partitions using only elements from `elems` (sorted descending, positive).
-fn generate_partitions_restricted(
-  remaining: u64,
-  max_len: u64,
+/// The partitions into given parts, which are used in the order of `elems`
+/// (any integers, repeated ones counting as different).
+struct PartitionSearch<'a> {
+  elems: &'a [i128],
   min_len: u64,
-  elems: &[u64],
-  start_idx: usize,
-  current: &mut Vec<u64>,
-  result: &mut Vec<Vec<u64>>,
+  max_len: u64,
   max_results: Option<usize>,
-) {
-  if max_results.is_some_and(|m| result.len() >= m) {
-    return;
-  }
-  if remaining == 0 {
-    if current.len() as u64 >= min_len {
-      result.push(current.clone());
-    }
-    return;
-  }
-  if current.len() as u64 >= max_len {
-    return;
-  }
-  // Skip elements that are too large via binary search on the
-  // descending-sorted slice (O(log n) vs the previous linear skip).
-  let skip = elems[start_idx..].partition_point(|&p| p > remaining);
-  let lo = start_idx + skip;
-  // Number of additional parts still allowed after we pick one here.
-  let parts_left_after = max_len - current.len() as u64 - 1;
-  // Fast path: when this is the final part, no need to recurse.
-  // A single value equal to `remaining` must exist in `elems[lo..]`
-  // (which is sorted descending). Binary-search for it.
-  if parts_left_after == 0 {
-    if (current.len() as u64 + 1) >= min_len
-      && let Ok(_) = elems[lo..].binary_search_by(|p| remaining.cmp(p))
-    {
-      current.push(remaining);
-      result.push(current.clone());
-      current.pop();
-    }
-    return;
-  }
-  for i in lo..elems.len() {
-    let part = elems[i];
-    // Lower-bound prune: with `parts_left_after` more parts available
-    // (each <= part, since elems is descending and start_idx grows),
-    // the maximum reachable sum is `(parts_left_after + 1) * part`.
-    // If that's still below `remaining`, no smaller part can reach it
-    // either — break out of the loop entirely.
-    if part * (parts_left_after + 1) < remaining {
-      break;
-    }
-    current.push(part);
-    generate_partitions_restricted(
-      remaining - part,
-      max_len,
-      min_len,
-      elems,
-      i,
-      current,
-      result,
-      max_results,
-    );
-    current.pop();
-    if max_results.is_some_and(|m| result.len() >= m) {
-      return;
-    }
-  }
 }
 
-/// Generate partitions using signed elements (supports negative and zero values).
-/// `elems` should be sorted descending.
-fn generate_partitions_restricted_signed(
-  remaining: i128,
-  max_len: u64,
-  min_len: u64,
-  elems: &[i128],
-  start_idx: usize,
-  current: &mut Vec<i128>,
-  result: &mut Vec<Vec<i128>>,
-  max_results: Option<usize>,
-) {
-  if max_results.is_some_and(|m| result.len() >= m) {
-    return;
+impl PartitionSearch<'_> {
+  fn full(&self, result: &[Vec<i128>]) -> bool {
+    self.max_results.is_some_and(|m| result.len() >= m)
   }
-  if remaining == 0 && current.len() as u64 >= min_len {
-    result.push(current.clone());
-    return;
-  }
-  if current.len() as u64 >= max_len {
-    return;
-  }
-  for i in start_idx..elems.len() {
-    let part = elems[i];
-    // Skip if adding this part makes the remaining impossible
-    // (for positive parts, remaining must stay >= 0 eventually;
-    //  for non-positive parts, remaining must stay <= n eventually)
-    if part > remaining && !elems[i..].iter().any(|&e| e < 0) {
-      continue;
-    }
-    // For non-positive parts, we need remaining to still be achievable
-    let new_remaining = remaining - part;
-    // Bound: with (max_len - current.len() - 1) parts left,
-    // using the largest element can give at most that * max_elem,
-    // and using smallest can give that * min_elem
-    let parts_left = max_len as i128 - current.len() as i128 - 1;
-    if parts_left >= 0 {
-      let max_elem = elems[0]; // largest
-      let min_elem = *elems.last().unwrap(); // smallest
-      let max_achievable = parts_left * max_elem;
-      let min_achievable = parts_left * min_elem;
-      if new_remaining > max_achievable || new_remaining < min_achievable {
-        continue;
+
+  /// Extends `current` by parts from `start` on that sum to `remaining`.
+  fn run(
+    &self,
+    remaining: i128,
+    start: usize,
+    current: &mut Vec<i128>,
+    result: &mut Vec<Vec<i128>>,
+  ) {
+    let parts = &self.elems[start..];
+    let left = self.max_len.saturating_sub(current.len() as u64) as i128;
+    let (Some(largest), Some(smallest)) =
+      (parts.iter().max(), parts.iter().min())
+    else {
+      return;
+    };
+    // What the parts left can reach; with none left only 0.
+    let reachable = remaining <= left.saturating_mul((*largest).max(0))
+      && remaining >= left.saturating_mul((*smallest).min(0));
+    if left > 0 && reachable && (remaining != 0 || *smallest <= 0) {
+      for (i, part) in parts.iter().enumerate() {
+        if *part > remaining && *smallest >= 0 {
+          continue;
+        }
+        current.push(*part);
+        self.run(remaining - part, start + i, current, result);
+        current.pop();
+        if self.full(result) {
+          return;
+        }
       }
     }
-    current.push(part);
-    generate_partitions_restricted_signed(
-      new_remaining,
-      max_len,
-      min_len,
-      elems,
-      i,
-      current,
-      result,
-      max_results,
-    );
-    current.pop();
-    if max_results.is_some_and(|m| result.len() >= m) {
-      return;
+    // (Longer ones, with zeros or cancelling parts added, come first.)
+    if remaining == 0 && current.len() as u64 >= self.min_len {
+      result.push(current.clone());
     }
   }
 }
@@ -5282,6 +5365,16 @@ pub fn binomial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Binomial[n, 0.] is 1. for every n, symbolic or not.
   if matches!(&args[1], Expr::Real(k) if *k == 0.0) {
     return Ok(Expr::Real(1.0));
+  }
+  // Binomial[k + m, k] with a symbolic k is Binomial[k + m, m] for a small m.
+  if !crate::functions::predicate_ast::is_numeric_expr(&args[0])
+    && !crate::functions::predicate_ast::is_numeric_expr(&args[1])
+    && !matches!(&args[1], Expr::List(_))
+    && let Expr::Integer(m @ 1..=5) = crate::evaluator::evaluate_expr_to_expr(
+      &minus2(args[0].clone(), args[1].clone()),
+    )?
+  {
+    return binomial_ast(&[args[0].clone(), Expr::Integer(m)]);
   }
   match (expr_to_i128(&args[0]), expr_to_i128(&args[1])) {
     // One factor per step again: a value that takes more steps than a
@@ -6798,8 +6891,9 @@ pub fn frobenius_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("FrobeniusNumber", args));
   }
 
-  let Expr::List(items) = &args[0] else {
-    return Ok(unevaluated("FrobeniusNumber", args));
+  let items = match &args[0] {
+    Expr::List(items) => items.as_slice(),
+    _ => &[],
   };
 
   if items.is_empty() {
@@ -7347,6 +7441,13 @@ pub fn prime_omega_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .collect();
     return Ok(Expr::List(results?.into()));
   }
+  // A complex number counts its prime factors over the Gaussian integers.
+  if let Some((re, im)) = expr_to_gaussian_int(&args[0])
+    && im != 0
+    && let Some((_, factors)) = gaussian_factorization(re, im)
+  {
+    return Ok(Expr::Integer(factors.iter().map(|(_, e)| *e).sum()));
+  }
   // wolframscript leaves PrimeOmega[0] unevaluated (0 has no prime
   // factorization); without this guard FactorInteger[0] = {{0, 1}} would
   // be miscounted as one prime factor.
@@ -7403,6 +7504,13 @@ pub fn prime_nu_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .map(|x| prime_nu_ast(std::slice::from_ref(x)))
       .collect();
     return Ok(Expr::List(results?.into()));
+  }
+  // A complex number counts its prime factors over the Gaussian integers.
+  if let Some((re, im)) = expr_to_gaussian_int(&args[0])
+    && im != 0
+    && let Some((_, factors)) = gaussian_factorization(re, im)
+  {
+    return Ok(Expr::Integer(factors.len() as i128));
   }
   // wolframscript leaves PrimeNu[0] unevaluated (0 has no prime
   // factorization); without this guard FactorInteger[0] = {{0, 1}} would
@@ -7816,6 +7924,10 @@ pub fn bell_y_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let compositions = bell_y_compositions(n, &cols[1..])?;
   let mut terms = Vec::new();
   for (k, inner) in compositions.into_iter().enumerate().skip(1) {
+    // Each partial polynomial is factored: `3*a2*a3*b1*(a3^2*b2 + a2*b3)`.
+    let inner = crate::evaluator::evaluate_expr_to_expr(
+      &crate::helpers::call1("Factor", inner),
+    )?;
     terms.push(crate::helpers::times2(cols[0][k - 1].clone(), inner));
   }
   crate::evaluator::evaluate_expr_to_expr(&crate::helpers::call("Plus", terms))
@@ -7927,12 +8039,14 @@ fn bell_y_enumerate(
           coeff_den *= &i_fact;
         }
         // x_i^j_i (x is 0-indexed, x[0] = x_1 which corresponds to i=1)
-        if i - 1 < xs.len() {
-          if j_i == 1 {
-            factors.push(xs[i - 1].clone());
-          } else {
-            factors.push(pow(xs[i - 1].clone(), Expr::Integer(j_i as i128)));
-          }
+        // A variable that is not given is zero, and so is the term.
+        let Some(x) = xs.get(i - 1) else {
+          return Ok(());
+        };
+        if j_i == 1 {
+          factors.push(x.clone());
+        } else {
+          factors.push(pow(x.clone(), Expr::Integer(j_i as i128)));
         }
       }
       let coeff = coeff_num / coeff_den;
@@ -8213,6 +8327,39 @@ fn two_half_int(expr: &Expr) -> Option<i128> {
 /// - |j1 - j2| > j3 or j3 > j1 + j2 (triangle inequality)
 ///
 /// For all other (valid) cases the call is returned unchanged.
+/// Does a 3j symbol vanish by the triangle condition or for impossible
+/// projections? That is reported. (Twice the angular momenta are given.)
+fn three_j_vanishes(two_j: [i128; 3], two_m: [i128; 3]) -> bool {
+  let [j1, j2, j3] = two_j;
+  let (tag, fault) = if j3 < (j1 - j2).abs()
+    || j3 > j1 + j2
+    || (j1 + j2 + j3).rem_euclid(2) != 0
+  {
+    ("tri", "triangular")
+  } else if two_m.iter().sum::<i128>() != 0
+    || two_j
+      .iter()
+      .zip(&two_m)
+      .any(|(j, m)| m.abs() > *j || (j - m).rem_euclid(2) != 0)
+  {
+    ("phy", "physical")
+  } else {
+    return false;
+  };
+  let pairs = two_j
+    .iter()
+    .zip(&two_m)
+    .map(|(j, m)| {
+      Expr::List(vec![make_rational(*j, 2), make_rational(*m, 2)].into())
+    })
+    .collect();
+  crate::emit_message(&crate::syntax::format_message_slots(
+    &format!("ClebschGordan::{tag}: {{}} is not {fault}."),
+    &[&call("ThreeJSymbol", pairs)],
+  ));
+  true
+}
+
 pub fn three_j_symbol_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return Err(InterpreterError::EvaluationError(
@@ -8234,11 +8381,11 @@ pub fn three_j_symbol_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     else {
       return Ok(unchanged());
     };
-    if j2 < 0 {
-      return Ok(unchanged());
-    }
     two_j[i] = j2;
     two_m[i] = m2;
+  }
+  if three_j_vanishes(two_j, two_m) {
+    return Ok(Expr::Integer(0));
   }
   // m1 + m2 + m3 must be 0
   if two_m[0] + two_m[1] + two_m[2] != 0 {
@@ -8751,9 +8898,6 @@ pub fn clebsch_gordan_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let Some(tj) = two_half_int(&items[0]) else {
       return Ok(unchanged());
     };
-    if tj < 0 {
-      return Ok(unchanged());
-    }
     two_j[i] = tj;
     if let Some(tm) = two_half_int_signed(&items[1]) {
       two_m[i] = tm;
@@ -8817,6 +8961,9 @@ pub fn clebsch_gordan_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (j1, j2, j3) = (two_j[0], two_j[1], two_j[2]);
   let (m1, m2, m3) = (two_m[0], two_m[1], two_m[2]);
 
+  if three_j_vanishes(two_j, [m1, m2, -m3]) {
+    return Ok(Expr::Integer(0));
+  }
   // m1 + m2 must equal m.
   if m1 + m2 != m3 {
     return Ok(Expr::Integer(0));

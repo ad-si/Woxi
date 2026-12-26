@@ -28,6 +28,9 @@ pub fn sum_convergence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => return Ok(unevaluated(args)),
   };
   let f = &args[0];
+  if crate::functions::math_ast::try_eval_to_f64(f) == Some(0.0) {
+    return Ok(bool_expr(true));
+  }
 
   // Bare symbolic-base power x^n -> Abs[x] < 1
   if let Some((base, exp)) = as_power(f)

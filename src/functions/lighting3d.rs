@@ -377,7 +377,7 @@ const NO_ATTENUATION: [f64; 3] = [1.0, 0.0, 0.0];
 fn attenuate(attenuation: &[f64; 3], dist: f64) -> Option<f64> {
   let falloff =
     attenuation[0] + attenuation[1] * dist + attenuation[2] * dist * dist;
-  (falloff > 0.0).then(|| 1.0 / falloff)
+  (falloff > 0.0).then_some(1.0 / falloff)
 }
 
 fn parse_light(expr: &Expr) -> Option<Light> {

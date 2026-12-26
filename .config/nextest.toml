@@ -51,6 +51,13 @@ slow-timeout = { period = "60s", terminate-after = 1 }
 filter = 'test(interface_exchange_manipulate_solves_a_coupled_pde_with_a_shared_flux_condition)'
 slow-timeout = { period = "120s", terminate-after = 1 }
 
+# `bose_population_notebook_opens_with_its_widget` solves an equation whose
+# integral has no closed form for a Woxi Studio widget: ~19s standalone, and
+# it has timed out at the default 20s under parallel load.
+[[profile.default.overrides]]
+filter = 'test(bose_population_notebook_opens_with_its_widget)'
+slow-timeout = { period = "60s", terminate-after = 1 }
+
 # `inner_integrate_without_closed_form` nests an `NIntegrate` whose inner
 # integral has no closed form, so the outer integration re-runs the numeric
 # inner one at every sample: ~14s standalone in debug builds, close enough to

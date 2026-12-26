@@ -94,11 +94,7 @@ fn pattern(
   let mut added = if mirrored { 0 } else { set.len() };
   // Make the band reach its recorded width once on each side.
   let place = |set: &mut HashSet<(usize, usize)>, i: usize, j: usize| -> bool {
-    if i < rows && j < cols && (!mirrored || i > j) {
-      set.insert((i, j))
-    } else {
-      false
-    }
+    i < rows && j < cols && (!mirrored || i > j) && set.insert((i, j))
   };
   if band_lo > 0 && rows > band_lo && place(&mut set, band_lo, 0) {
     added += 1;

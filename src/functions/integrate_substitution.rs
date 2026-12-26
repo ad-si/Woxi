@@ -1628,12 +1628,10 @@ fn by_multiple_angles(f: &Expr, var: &str) -> Option<Expr> {
   };
   let plain = dependent.is_empty();
   if plain {
-    // `Sin[x]^m Cos[x]` is a power of the sine; the squares of a single
+    // `Sin[x]^m Cos[x]` is a power of the sine; the powers of a single
     // function have rules of their own.
     let two_powers = waves.len() == 2 && waves.iter().all(|w| w.2 >= 2);
-    let odd_hyperbolic =
-      waves.len() == 1 && hyperbolic(&waves[0]) && degree % 2 == 1;
-    if !two_powers && !odd_hyperbolic {
+    if !two_powers {
       return None;
     }
   } else if !dependent

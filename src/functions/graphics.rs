@@ -24568,7 +24568,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && !aspect_ratio_full
     && requested_aspect.is_finite()
     && requested_aspect > 0.0)
-    .then(|| svg_h / requested_aspect)
+    .then_some(svg_h / requested_aspect)
     .filter(|&w| w < svg_w);
   // A bare drawing flatter than the box is centered in the room below the
   // `PlotLabel`, which stays right above the drawing instead of at the top
@@ -26124,7 +26124,7 @@ fn is_italic_greek_letter(c: char) -> bool {
 /// without depending on the codepoint's glyph coverage.
 pub(crate) fn letter_for_double_struck_glyph(c: char) -> Option<char> {
   match c {
-    '\u{2146}' => Some('d'),              // \[DifferentialD]
+    '\u{2146}' | '\u{F74C}' => Some('d'), // \[DifferentialD]
     '\u{2147}' | '\u{F74D}' => Some('e'), // \[ExponentialE]
     '\u{2148}' | '\u{F74E}' => Some('i'), // \[ImaginaryI]
     '\u{2149}' => Some('j'),              // \[ImaginaryJ]
@@ -27260,7 +27260,7 @@ fn legacy_grid_box_lines(
     for gap in 0..count.saturating_sub(1) {
       let on = match replacement.as_ref() {
         Expr::List(items) => {
-          items.get(gap).or_else(|| items.last()).is_some_and(&is_on)
+          items.get(gap).or_else(|| items.last()).is_some_and(is_on)
         }
         other => is_on(other),
       };
@@ -33086,6 +33086,11 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
           // Single non-list arg: just render it
           boxes_to_svg(&args[0])
         }
+      }
+
+      // A derivative's primes stay inline (see `is_prime_mark_box`).
+      "SuperscriptBox" if args.len() == 2 && is_prime_mark_box(&args[1]) => {
+        format!("{}{}", boxes_to_svg(&args[0]), boxes_to_svg(&args[1]))
       }
 
       // SuperscriptBox[base, exp]
@@ -52260,7 +52265,7 @@ impl LocatorHandle {
   /// The graphics point at the SVG coordinates `(x, y)` of the group.
   pub fn graphics_point(&self, x: f64, y: f64) -> Option<(f64, f64)> {
     let (a, b, c, d) = self.map;
-    (b != 0.0 && d != 0.0).then(|| ((x - a) / b, (y - c) / d))
+    (b != 0.0 && d != 0.0).then_some(((x - a) / b, (y - c) / d))
   }
 }
 
@@ -74743,7 +74748,7 @@ pub fn degree_multiple(expr: &Expr) -> Option<f64> {
     }
     _ => return None,
   };
-  (d != 0).then(|| n as f64 / d as f64)
+  (d != 0).then_some(n as f64 / d as f64)
 }
 
 /// [`eval_manipulate_bound`] extended to bounds on the imaginary axis: a
@@ -79193,6 +79198,16 @@ fn is_italic_directive(dir: &Expr) -> bool {
 /// plain string is needed (JSON export, Unicode-script folding).
 fn flatten_label_runs(runs: &[LabelRun]) -> String {
   runs.iter().map(|r| r.text.as_str()).collect()
+}
+
+/// Whether a superscript box holds only prime marks (`′`, `″`, `‴`), the
+/// script `Derivative[n][f]` typesets as. In the text of a label those marks
+/// follow the base inline at full size, the way [`derivative_prime_marks`]
+/// spells them: the prime glyph already sits at the top of the line, so a
+/// raised, shrunken prime would float above the letter.
+pub(crate) fn is_prime_mark_box(script: &Expr) -> bool {
+  matches!(script, Expr::String(s) if !s.is_empty()
+    && s.chars().all(|c| matches!(c, '\u{2032}' | '\u{2033}' | '\u{2034}')))
 }
 
 /// The mark the Wolfram Language typesets `Derivative[n][f]` with: a prime

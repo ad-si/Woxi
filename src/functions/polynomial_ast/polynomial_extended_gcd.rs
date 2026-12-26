@@ -1,5 +1,26 @@
 use super::*;
 
+/// The one variable two polynomials are written in (any symbol for two
+/// numbers), or `None` when they hold several.
+pub fn common_variable(p: &Expr, q: &Expr) -> Option<Expr> {
+  let vars = crate::functions::math_ast::variables_ast(&[Expr::List(
+    vec![p.clone(), q.clone()].into(),
+  )]);
+  match vars {
+    Ok(Expr::List(ref vars)) => match vars.as_slice() {
+      // `Variables` leaves strings out.
+      _ if [p, q].iter().any(|e| matches!(e, Expr::String(_))) => None,
+      [] => Some(id_expr("variable$0")),
+      [Expr::FunctionCall { name, args }] if name == "Power" => {
+        args.first().cloned()
+      }
+      [var] => Some(var.clone()),
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
 /// PolynomialExtendedGCD[p, q, x] - extended GCD of two polynomials.
 ///
 /// Returns `{g, {s, t}}` where `g` is the (monic) GCD of `p` and `q` in the
@@ -8,6 +29,26 @@ use super::*;
 pub fn polynomial_extended_gcd_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
+  // Without a variable, the polynomials' own.
+  if let [p, q, options @ ..] = args
+    && options.iter().all(|o| matches!(o, Expr::Rule { .. }))
+  {
+    let Some(var) = common_variable(p, q) else {
+      return Ok(unevaluated("PolynomialExtendedGCD", args));
+    };
+    let mut with_variable = vec![p.clone(), q.clone(), var];
+    with_variable.extend(options.iter().cloned());
+    let result = crate::evaluator::evaluate_function_call_ast(
+      "PolynomialExtendedGCD",
+      &with_variable,
+    )?;
+    return Ok(match &result {
+      Expr::FunctionCall { name, .. } if name == "PolynomialExtendedGCD" => {
+        unevaluated("PolynomialExtendedGCD", args)
+      }
+      _ => result,
+    });
+  }
   // `Method` names one of the algorithms (all give the same result);
   // anything else is `method`.
   let mut rest: Vec<Expr> = Vec::with_capacity(args.len());
@@ -72,19 +113,6 @@ pub fn polynomial_extended_gcd_ast(
   };
   let var = match &pos[2] {
     Expr::Identifier(name) => name.clone(),
-    v if super::polynomial_division::is_polynomial_variable(v) => {
-      // A variable that is no symbol (`f[y]`) becomes one for the division.
-      let symbol = id_expr("variable$0");
-      let mut plain: Vec<Expr> = args
-        .iter()
-        .map(|a| super::solve::substitute_expr(a, v, &symbol))
-        .collect();
-      plain[2] = symbol.clone();
-      let result = polynomial_extended_gcd_ast(&plain)?;
-      return crate::evaluator::evaluate_expr_to_expr(
-        &super::solve::substitute_expr(&result, &symbol, v),
-      );
-    }
     v => return refuse("ivar", v, " is not a valid variable."),
   };
 
@@ -142,6 +170,27 @@ pub fn polynomial_extended_gcd_ast(
     };
     return Ok(Expr::List(
       vec![Expr::Integer(1), Expr::List(vec![s, t].into())].into(),
+    ));
+  }
+
+  // A number other than zero is a unit; the other polynomial does not count.
+  let nonzero_number = |e: &Expr| {
+    crate::functions::math_ast::try_eval_to_f64(e).is_some_and(|v| v != 0.0)
+  };
+  if nonzero_number(&p) || nonzero_number(&q) {
+    let first = nonzero_number(&p);
+    let inverse = poly_divide_by_const(
+      &Expr::Integer(1),
+      if first { &p } else { &q },
+      &var,
+    )?;
+    let cofactors = if first {
+      vec![inverse, Expr::Integer(0)]
+    } else {
+      vec![Expr::Integer(0), inverse]
+    };
+    return Ok(Expr::List(
+      vec![Expr::Integer(1), Expr::List(cofactors.into())].into(),
     ));
   }
 
