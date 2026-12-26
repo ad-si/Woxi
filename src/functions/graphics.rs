@@ -4013,7 +4013,9 @@ impl TextDecoration {
 /// explicit directives sit on top of it, whichever side of it they were
 /// written. `Style["A", 20, "Label"]` is 20-point text, not the 9-point the
 /// "Label" stylesheet entry gives on its own.
-fn style_directives_in_application_order(directives: &[Expr]) -> Vec<&Expr> {
+pub(crate) fn style_directives_in_application_order(
+  directives: &[Expr],
+) -> Vec<&Expr> {
   let flat = splice_directives(directives);
   let (named, explicit): (Vec<&Expr>, Vec<&Expr>) = flat.into_iter().partition(
     |d| matches!(d, Expr::String(s) if named_style_appearance(s).is_some()),
@@ -29725,6 +29727,13 @@ fn style_directives_to_svg_attrs(directives: &[Expr]) -> String {
         pattern,
         replacement,
       } => match option_name(pattern) {
+        // `FontSize -> Inherited` takes the size of the enclosing text,
+        // undoing the one a named style before it set.
+        Some("FontSize") if matches!(replacement.as_ref(), Expr::Identifier(s) if s == "Inherited") =>
+        {
+          // An empty value marks the attribute unset; see below.
+          set("font-size", String::new());
+        }
         Some("FontSize") => {
           if let Some(size) = expr_to_f64(replacement) {
             set("font-size", format!("{size:.0}"));
@@ -29778,10 +29787,13 @@ fn style_directives_to_svg_attrs(directives: &[Expr]) -> String {
     }
   }
   use std::fmt::Write;
-  attrs.iter().fold(String::new(), |mut out, (name, value)| {
-    let _ = write!(out, " {name}=\"{value}\"");
-    out
-  })
+  attrs.iter().filter(|(_, value)| !value.is_empty()).fold(
+    String::new(),
+    |mut out, (name, value)| {
+      let _ = write!(out, " {name}=\"{value}\"");
+      out
+    },
+  )
 }
 
 /// The root index `n` when `exp` is the unit fraction `1/n` — the shape a

@@ -45511,6 +45511,52 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn array_plot_plot_label_explicit_size_beats_named_style() {
+      // Regression: `Style[t, 14, "Label"]` drew the title at the 9-point
+      // size of the "Label" stylesheet entry, as a nested `tspan` that
+      // overrode the 14 points the label was laid out for. An explicit
+      // size wins wherever it is written; the named style keeps its color.
+      let title = |code: &str| -> String {
+        let svg = export_svg(code);
+        let end = svg.find("</text>").unwrap();
+        let start = svg[..end].rfind("<text").unwrap();
+        svg[start..end].to_string()
+      };
+      for label in [
+        "Style[\"Cap\", 14, \"Label\"]",
+        "Style[\"Cap\", \"Label\", 14]",
+      ] {
+        let t =
+          title(&format!("ArrayPlot[{{{{0, 1}}}}, PlotLabel -> {label}]"));
+        assert!(t.contains("font-size=\"14\""), "{t}");
+        assert!(!t.contains("font-size=\"9\""), "{t}");
+        assert!(t.ends_with(">Cap"), "{t}");
+      }
+      // On its own the named style sizes the whole title.
+      let t =
+        title("ArrayPlot[{{0, 1}}, PlotLabel -> Style[\"Cap\", \"Label\"]]");
+      assert!(t.contains("font-size=\"9\""), "{t}");
+      assert!(!t.contains("<tspan"), "{t}");
+    }
+
+    #[test]
+    fn style_font_size_inherited_undoes_named_style_size() {
+      // `FontSize -> Inherited` after a named style keeps the size of the
+      // text around it, and the named style still colors it.
+      let svg = export_svg(
+        "Graphics[{Disk[]}, PlotLabel -> Style[\"Cap\", \"Label\", FontSize -> Inherited]]",
+      );
+      let end = svg.find("Cap</text>").unwrap();
+      let start = svg[..end].rfind("<text").unwrap();
+      let t = &svg[start..end];
+      assert!(!t.contains("<tspan font-size"), "{t}");
+      let svg = export_svg(
+        "Graphics[{Disk[]}, PlotLabel -> Style[\"Cap\", \"Label\"]]",
+      );
+      assert!(svg.contains("<tspan font-size=\"9\""), "{svg}");
+    }
+
+    #[test]
     fn array_plot_wide_plot_label_shrinks_to_fit() {
       // Regression: a title wider than a small picture kept its 14-point
       // font and was clipped at both edges; like a `Graphics` title it
