@@ -29473,6 +29473,31 @@ mod differentiate_wrt_derivative {
     );
   }
 
+  /// A symbol in the range of `NDSolve` or `RecurrenceTable` is an endpoint,
+  /// not a second independent variable: `{t, tmax}` used to be rejected with
+  /// a `dvlen` message.
+  #[test]
+  fn ndsolve_range_with_symbolic_endpoints() {
+    for range in ["{t, tmax}", "{t, tmin, tmax}", "{t, 0, tmax}"] {
+      let result = interpret_with_stdout(&format!(
+        "tmin = 0; tmax = 2; \
+         s = NDSolve[{{x'[t] == y[t], y'[t] == -x[t], x[0] == 1, \
+         y[0] == 0}}, {{x, y}}, {range}]; \
+         Round[10^4 ({{x[1], y[1]}} /. First[s])]"
+      ))
+      .unwrap();
+      assert_eq!(result.result, "{5403, -8415}", "{range}");
+      assert!(result.warnings.is_empty(), "{range}: {:?}", result.warnings);
+    }
+    assert_eq!(
+      interpret(
+        "m = 4; RecurrenceTable[{a[n + 1] == 2 a[n], a[1] == 1}, a, {n, m}]"
+      )
+      .unwrap(),
+      "{1, 2, 4, 8}"
+    );
+  }
+
   // Requested derivatives: the highest one, and the derivatives of
   // indexed-family unknowns (`Derivative[0, 1][u][i, t]`).
   #[test]
