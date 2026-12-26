@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- The Jacobi elliptic functions (`JacobiSN`, `JacobiCN`, `JacobiDN` and their
+    quotients) evaluate at complex machine arguments and parameters, where
+    they used to stay unevaluated and could stall plots of their real part.
+    Their circular and hyperbolic limits are evaluated too:
+    `JacobiSN[Pi/6, 0]` is `1/2`, not `Sin[Pi/6]`.
 - Plots draw a function whose values are real only up to rounding: outside
     the real domain of `Log`, `Plot[Exp[Log[x]], {x, -2, 2}]` samples
     `-1.5 + 1.8*^-16 I`, which used to be left out, so half of the line was
