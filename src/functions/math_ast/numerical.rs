@@ -7896,12 +7896,40 @@ pub(crate) fn dft_core(
   let two_pi_over_n = 2.0 * std::f64::consts::PI / nf;
   let mut result = Vec::with_capacity(n);
 
+  // With an integer `b` the twiddle factors are the n-th roots of unity:
+  // reduce `b r s` modulo n and take each root from the first quadrant's
+  // angles, so equal roots get bit-identical values and the large angles
+  // of long lists lose no precision.
+  let roots: Option<Vec<(f64, f64)>> =
+    (exp_sign.fract() == 0.0 && exp_sign.abs() < 1e15).then(|| {
+      (0..n)
+        .map(|k| {
+          // cos and sin of 2 pi k / n through the angle nearest to 0.
+          let (m, neg_sin) = if 2 * k > n { (n - k, true) } else { (k, false) };
+          let (mut sin_a, mut cos_a) = if 4 * m > n {
+            // pi - x keeps sin and negates cos.
+            let (s, c) = (two_pi_over_n * (n - 2 * m) as f64 / 2.0).sin_cos();
+            (s, -c)
+          } else {
+            (two_pi_over_n * m as f64).sin_cos()
+          };
+          if 4 * m == n {
+            (sin_a, cos_a) = (1.0, 0.0);
+          }
+          (if neg_sin { -sin_a } else { sin_a }, cos_a)
+        })
+        .collect()
+    });
+  let b_mod = (exp_sign as i128).rem_euclid(n as i128) as usize;
+
   for s in 0..n {
     let mut sum_re = 0.0;
     let mut sum_im = 0.0;
     for r in 0..n {
-      let angle = two_pi_over_n * exp_sign * (r as f64) * (s as f64);
-      let (sin_a, cos_a) = angle.sin_cos();
+      let (sin_a, cos_a) = match &roots {
+        Some(roots) => roots[(b_mod * ((r * s) % n)) % n],
+        None => (two_pi_over_n * exp_sign * (r as f64) * (s as f64)).sin_cos(),
+      };
       let (ur, ui) = data[r];
       // (ur + ui*i) * (cos_a + sin_a*i) = (ur*cos_a - ui*sin_a) + (ur*sin_a + ui*cos_a)*i
       sum_re += ur * cos_a - ui * sin_a;

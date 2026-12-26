@@ -194,13 +194,64 @@ fn bridge_hole(
     }
   }
 
-  // outer[..=p] + hole[m..] + hole[..=m] + outer[p..]
+  splice(outer, p_at, hole, m)
+}
+
+/// The ring running along `outer` to position `p`, across to position `m`
+/// of `hole`, round the hole, and back: `outer[..=p]`, `hole[m..]`,
+/// `hole[..=m]`, `outer[p..]`.
+fn splice(outer: &[usize], p: usize, hole: &[usize], m: usize) -> Vec<usize> {
   let mut out = Vec::with_capacity(outer.len() + hole.len() + 2);
-  out.extend_from_slice(&outer[..=p_at]);
-  out.extend(hole[m..].iter().copied());
-  out.extend(hole[..=m].iter().copied());
-  out.extend_from_slice(&outer[p_at..]);
+  out.extend_from_slice(&outer[..=p]);
+  out.extend_from_slice(&hole[m..]);
+  out.extend_from_slice(&hole[..=m]);
+  out.extend_from_slice(&outer[p..]);
   out
+}
+
+/// Splice `hole` into `outer` along the given slit, an edge from a corner
+/// of `outer` to a corner of `hole` (in either order). `None` when the slit
+/// does not join the two, or leaves the face on its way: starting outside
+/// the corner it leaves from, or crossing `outer` or one of `holes`.
+fn bridge_along_slit(
+  pts: &[(f64, f64)],
+  outer: &[usize],
+  hole: &[usize],
+  holes: &[Vec<usize>],
+  slit: (usize, usize),
+) -> Option<Vec<usize>> {
+  let find = |v: usize| hole.iter().position(|&h| h == v);
+  let (from, m) = match (find(slit.0), find(slit.1)) {
+    (None, Some(m)) => (slit.0, m),
+    (Some(m), None) => (slit.1, m),
+    _ => return None,
+  };
+  let (a, b) = (pts[from], pts[hole[m]]);
+  let n = outer.len();
+  // A corner earlier slits start from occurs several times in `outer`;
+  // the right occurrence is the one whose inner angle the slit runs into.
+  let p = (0..n).filter(|&i| outer[i] == from).find(|&i| {
+    let prev = pts[outer[(i + n - 1) % n]];
+    let next = pts[outer[(i + 1) % n]];
+    let (left_of_in, left_of_out) =
+      (cross(prev, a, b) > 0.0, cross(a, next, b) > 0.0);
+    if cross(prev, a, next) > 0.0 {
+      left_of_in && left_of_out
+    } else {
+      left_of_in || left_of_out
+    }
+  })?;
+  let crosses = |ring: &[usize]| {
+    (0..ring.len()).any(|i| {
+      let (c, d) = (pts[ring[i]], pts[ring[(i + 1) % ring.len()]]);
+      cross(a, b, c) * cross(a, b, d) < 0.0
+        && cross(c, d, a) * cross(c, d, b) < 0.0
+    })
+  };
+  if crosses(outer) || holes.iter().any(|h| crosses(h)) {
+    return None;
+  }
+  Some(splice(outer, p, hole, m))
 }
 
 /// Drop repeated vertices from a ring, including a final vertex that
@@ -298,6 +349,19 @@ pub fn triangulate_with_holes(
   outer: &[usize],
   holes: &[Vec<usize>],
 ) -> HoledTriangulation {
+  triangulate_with_slits(pts, outer, holes, &[])
+}
+
+/// [`triangulate_with_holes`] for a face whose outline reaches its holes
+/// along `slits`, edges between a corner of one ring and a corner of
+/// another. The triangulation is cut along them and they count as boundary
+/// edges. A slit that leaves the face is ignored.
+pub fn triangulate_with_slits(
+  pts: &[(f64, f64)],
+  outer: &[usize],
+  holes: &[Vec<usize>],
+  slits: &[(usize, usize)],
+) -> HoledTriangulation {
   let mut boundary_edges = std::collections::HashSet::new();
   let mut record = |ring: &[usize]| {
     for i in 0..ring.len() {
@@ -342,6 +406,22 @@ pub fn triangulate_with_holes(
   });
   for hole in &ordered {
     record(hole);
+  }
+  // Holes on a slit go first, each once its slit's other end is part of
+  // the ring; the rest are bridged wherever they can be.
+  while let Some((k, slit, spliced)) =
+    ordered.iter().enumerate().find_map(|(k, hole)| {
+      slits.iter().find_map(|&slit| {
+        bridge_along_slit(pts, &ring, hole, &ordered, slit)
+          .map(|spliced| (k, slit, spliced))
+      })
+    })
+  {
+    ring = spliced;
+    ordered.remove(k);
+    boundary_edges.insert((slit.0.min(slit.1), slit.0.max(slit.1)));
+  }
+  for hole in &ordered {
     ring = bridge_hole(pts, &ring, hole);
   }
   HoledTriangulation {
@@ -951,6 +1031,39 @@ mod tests {
     assert!(tris.is_boundary(0, 1));
     // The fan cut from corner 0 to corner 2 is internal.
     assert!(!tris.is_boundary(0, 2));
+  }
+
+  /// A slit becomes a stroked cut of the triangulation, also from a corner
+  /// two slits share and through a hole to the next one; a slit across
+  /// another hole is ignored.
+  #[test]
+  fn triangulates_along_slits() {
+    let mut pts = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+    for (x, y) in [(1.0, 5.0), (5.0, 1.0), (7.0, 7.0)] {
+      pts.extend([(x, y), (x + 2.0, y), (x + 2.0, y + 2.0), (x, y + 2.0)]);
+    }
+    let holes = [vec![4, 5, 6, 7], vec![8, 9, 10, 11], vec![12, 13, 14, 15]];
+    for slits in [
+      &[(0, 4), (0, 8), (6, 12)][..],
+      &[(8, 0), (4, 0), (12, 6)],
+      &[(7, 3), (9, 1), (14, 2)],
+    ] {
+      let tris = triangulate_with_slits(&pts, &[0, 1, 2, 3], &holes, slits);
+      assert!((area(&pts, &tris) - 88.0).abs() < 1e-9, "{slits:?}");
+      for &(a, b) in slits {
+        assert!(tris.is_boundary(a, b), "{a}-{b} of {slits:?}");
+        let sides = tris
+          .triangles
+          .iter()
+          .filter(|t| t.contains(&a) && t.contains(&b))
+          .count();
+        assert_eq!(sides, 2, "{a}-{b} of {slits:?}");
+      }
+    }
+    // From the far corner to the first hole, through the third.
+    let tris = triangulate_with_slits(&pts, &[0, 1, 2, 3], &holes, &[(2, 4)]);
+    assert!((area(&pts, &tris) - 88.0).abs() < 1e-9);
+    assert!(!tris.is_boundary(2, 4));
   }
 
   #[test]
