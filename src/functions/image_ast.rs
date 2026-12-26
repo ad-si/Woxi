@@ -3101,13 +3101,12 @@ pub fn image_effect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 /// `ImageEffect[img, {"Comics", {t1, t2}}]`: a black-and-white "comic"
-/// rendering. Pixels whose luminance lies below `t1` turn black, those
-/// above `t2` turn white, and the band in between is dithered with an
-/// ordered 4×4 Bayer pattern so the density of black dots follows the
-/// darkness of the original. The result is a single-channel `"Bit"` image.
-/// A bare `"Comics"` uses the thresholds `{1/3, 2/3}`; a single number
-/// `t` uses `{t, 1 - t}` ordered. Invalid thresholds leave the call
-/// unevaluated. Wolfram's exact dither pattern is undecoded (see
+/// rendering. Pixels whose luminance lies above `t2` turn white, those not
+/// above `t1` black, and the band in between is white with one black dot in
+/// every five pixels, two columns further left on each next row. The result
+/// is a single-channel `"Byte"` image. A bare `"Comics"` uses the thresholds
+/// `{0.3, 0.6}`; anything but a pair of numbers leaves the call unevaluated.
+/// Wolfram also draws edges in black, by a filter that is not decoded (see
 /// `conformance_gaps.md`).
 fn comics_effect(
   args: &[Expr],
@@ -3119,23 +3118,16 @@ fn comics_effect(
 ) -> Expr {
   let num = crate::functions::math_ast::try_eval_to_f64;
   let thresholds = match params {
-    [] => Some((1.0 / 3.0, 2.0 / 3.0)),
+    [] => Some((0.3, 0.6)),
     [Expr::List(pair)] if pair.len() == 2 => num(&pair[0]).zip(num(&pair[1])),
-    [single] => num(single).map(|t| (t.min(1.0 - t), t.max(1.0 - t))),
     _ => None,
   };
   let Some((t1, t2)) =
-    thresholds.filter(|(a, b)| a.is_finite() && b.is_finite() && a <= b)
+    thresholds.filter(|(a, b)| a.is_finite() && b.is_finite())
   else {
     return unevaluated("ImageEffect", args);
   };
 
-  const BAYER: [[f64; 4]; 4] = [
-    [0.0, 8.0, 2.0, 10.0],
-    [12.0, 4.0, 14.0, 6.0],
-    [3.0, 11.0, 1.0, 9.0],
-    [15.0, 7.0, 13.0, 5.0],
-  ];
   let (w, h) = (width as usize, height as usize);
   let mut out = Vec::with_capacity(w * h);
   for y in 0..h {
@@ -3146,16 +3138,9 @@ fn comics_effect(
       } else {
         data[base]
       };
-      let white = if lum < t1 {
-        false
-      } else if lum > t2 {
-        true
-      } else if t2 > t1 {
-        let level = (lum - t1) / (t2 - t1);
-        level > (BAYER[y % 4][x % 4] + 0.5) / 16.0
-      } else {
-        true
-      };
+      // Pixels are single precision.
+      let lum = f64::from(lum as f32);
+      let white = lum > t2 || (lum > t1 && (x + 2 * y) % 5 != 2);
       out.push(if white { 1.0 } else { 0.0 });
     }
   }
@@ -3166,7 +3151,7 @@ fn comics_effect(
     height,
     channels: 1,
     data: Arc::new(out),
-    image_type: ImageType::Bit,
+    image_type: ImageType::Byte,
   }
 }
 
@@ -9571,15 +9556,9 @@ fn gaussian_filter_image(
 /// this matches wolframscript's `GaussianMatrix[{radius, sigma}]`
 /// values byte-for-byte (e.g. `{0.0994, 0.8012, 0.0994}` for r=1).
 fn gaussian_filter_kernel(radius: usize, sigma: f64) -> Vec<f64> {
-  let t = sigma * sigma;
-  let len = 2 * radius + 1;
-  let mut kernel: Vec<f64> = Vec::with_capacity(len);
-  let exp_neg_t = (-t).exp();
-  for k_signed in -(radius as i64)..=(radius as i64) {
-    let k_abs = k_signed.unsigned_abs() as f64;
-    let i_k = crate::functions::math_ast::bessel_i(k_abs, t);
-    kernel.push(exp_neg_t * i_k);
-  }
+  let half = discrete_gaussian(sigma * sigma, radius);
+  let mut kernel: Vec<f64> =
+    half[1..].iter().rev().chain(half.iter()).copied().collect();
   let sum: f64 = kernel.iter().sum();
   if sum > 0.0 {
     for v in &mut kernel {
@@ -9587,6 +9566,42 @@ fn gaussian_filter_kernel(radius: usize, sigma: f64) -> Vec<f64> {
     }
   }
   kernel
+}
+
+/// The discrete Gaussian `T(k) = e^-t I_k(t)` for `k = 0..=kmax`.
+///
+/// Where `I_k(t)` fits in a machine number it is evaluated directly. Beyond
+/// that (`t` past about 700, i.e. a standard deviation past about 26) the
+/// factors `e^-t` and `I_k(t)` underflow and overflow, so the values come from
+/// Miller's backward recurrence `I_(k-1) = I_(k+1) + 2 k / t I_k`, normalized
+/// by `I_0 + 2 sum I_k = e^t`, which yields `T(k)` without forming either.
+fn discrete_gaussian(t: f64, kmax: usize) -> Vec<f64> {
+  if t <= 700.0 {
+    let exp_neg_t = (-t).exp();
+    return (0..=kmax)
+      .map(|k| exp_neg_t * crate::functions::math_ast::bessel_i(k as f64, t))
+      .collect();
+  }
+  // T(k) falls off like e^(-k^2 / (2 t)): start far enough beyond both the
+  // requested orders and the bulk of the distribution.
+  let start = kmax.max(t.sqrt() as usize * 40) + 60;
+  let mut values = vec![0.0; start + 2];
+  values[start] = 1e-300;
+  for k in (1..=start).rev() {
+    values[k - 1] = values[k + 1] + 2.0 * k as f64 / t * values[k];
+    if values[k - 1] > 1e250 {
+      // Rescale to keep the recurrence finite; the ratios are what matter.
+      for v in &mut values[k - 1..] {
+        *v *= 1e-250;
+      }
+    }
+  }
+  let total = values[0] + 2.0 * values[1..].iter().sum::<f64>();
+  values.truncate(kmax + 1);
+  for v in &mut values {
+    *v /= total;
+  }
+  values
 }
 
 /// GaussianMatrix[r] / GaussianMatrix[{r, sigma}] — produce the
@@ -9751,12 +9766,9 @@ fn gaussian_derivative_factor(radius: usize, sigma: f64, n: u32) -> Vec<f64> {
   if n == 0 {
     return gaussian_filter_kernel(radius, sigma);
   }
-  let t = sigma * sigma;
-  let discrete = |k: i64| {
-    (-t).exp()
-      * crate::functions::math_ast::bessel_i(k.unsigned_abs() as f64, t)
-  };
   let n = n as i64;
+  let values = discrete_gaussian(sigma * sigma, radius + n as usize);
+  let discrete = |k: i64| values[k.unsigned_abs() as usize];
   let scale = 2f64.powi(n as i32);
   // The factor is even or odd with `n`: computed for `k >= 0` and mirrored,
   // so that symmetric entries agree to the last bit.
