@@ -32,7 +32,7 @@ fn stacked_title_room(label: Option<&StyledLabel>, sf: f64) -> i32 {
 }
 
 /// Extra top room, in render pixels, a `PlotLabel` needs when a top
-/// `FrameLabel` or a y `AxesLabel` shares the top margin with it. The title
+/// `FrameLabel` shares the top margin with it. The title
 /// is drawn above whatever it stacks on, so with a tight explicit
 /// `ImagePadding` its baseline would land above the canvas; this is the
 /// shortfall between the padding and the room title and label need.
@@ -7574,7 +7574,6 @@ fn generate_svg_with_options(
   let lone_title = if opts.image_padding.is_some()
     && !opts.image_size_explicit.1
     && !has_top_label
-    && axes_label_y.is_none()
     && plot_label_extra_lines(opts.plot_label.as_ref()) == 0
   {
     decorations.title
@@ -7586,8 +7585,9 @@ fn generate_svg_with_options(
   // costs the area its `AspectRatio`: a two-line `PlotLabel` over a square
   // plot in a fixed `ImageSize -> {w, h}` narrows the plot along with
   // shortening it instead of squashing it.
-  let stacked_below =
-    usize::from(has_top_label) + usize::from(axes_label_y.is_some());
+  // A y `AxesLabel` stands at the end of its axis, beside the title rather
+  // than below it, so it takes no room of its own here.
+  let stacked_below = usize::from(has_top_label);
   let title_room = {
     let stacked =
       lone_title + stacked_title_room(opts.plot_label.as_ref(), sf) as f64 / sf;

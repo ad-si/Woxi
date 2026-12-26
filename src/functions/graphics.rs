@@ -18457,7 +18457,10 @@ pub(crate) fn is_range_function(e: &Expr) -> bool {
       "None" | "Automatic" | "All" | "Full" | "True" | "False" | "Null"
     ),
     Expr::Function { .. } | Expr::NamedFunction { .. } => true,
-    Expr::FunctionCall { name, .. } => name == "Function",
+    // `ticks[len]` of a definition `ticks[len_][min_, max_] := …`. A call
+    // that is no such function gives no list, so `apply_range_function`
+    // keeps it as it is.
+    Expr::FunctionCall { .. } | Expr::CurriedCall { .. } => true,
     _ => false,
   }
 }
@@ -66161,6 +66164,12 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   }
   if let Expr::FunctionCall { name, args } = expr
     && name == "Manipulate"
+    && let Some(new_args) = lay_out_labeled_controls(args)
+  {
+    return extract_manipulate_spec(&call("Manipulate", new_args));
+  }
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "Manipulate"
     && let Some(new_args) =
       hoist_nested_animate(args).or_else(|| place_numbered_controls(args))
   {
@@ -72527,6 +72536,116 @@ fn resolve_layout_button_symbols(spec: &Expr) -> Expr {
     }
     _ => spec.clone(),
   }
+}
+
+/// The arguments of a `Manipulate` with every `Labeled[controls, label,
+/// position]` of its control layouts written as the `Column`/`Row` it draws:
+/// the label above, below or beside the controls. A lone control without a
+/// label of its own takes the label instead. The layout code below then
+/// only has to know `Row` and `Column`. `None` when no control is labeled
+/// this way.
+fn lay_out_labeled_controls(args: &[Expr]) -> Option<Vec<Expr>> {
+  fn holds_labeled_control(e: &Expr) -> bool {
+    if !contains_control_call(e) {
+      return false;
+    }
+    match e {
+      Expr::FunctionCall { name, .. } if name == "Control" => false,
+      Expr::FunctionCall { name, args } => {
+        (name == "Labeled"
+          && args.len() >= 2
+          && contains_control_call(&args[0]))
+          || args.iter().any(holds_labeled_control)
+      }
+      Expr::List(items) => items.iter().any(holds_labeled_control),
+      Expr::Rule { replacement, .. }
+      | Expr::RuleDelayed { replacement, .. } => {
+        holds_labeled_control(replacement)
+      }
+      _ => false,
+    }
+  }
+  fn lay_out(e: &Expr) -> Expr {
+    if !holds_labeled_control(e) {
+      return e.clone();
+    }
+    match e {
+      Expr::FunctionCall { name, args }
+        if name == "Labeled"
+          && args.len() >= 2
+          && contains_control_call(&args[0]) =>
+      {
+        labeled_controls_layout(lay_out(&args[0]), args)
+      }
+      _ => crate::syntax::map_children(e, &lay_out),
+    }
+  }
+  if !args.iter().skip(1).any(holds_labeled_control) {
+    return None;
+  }
+  let mut out = args.to_vec();
+  for spec in &mut out[1..] {
+    *spec = lay_out(spec);
+  }
+  Some(out)
+}
+
+/// `Labeled[content, …]` (`args` are its arguments) around controls as a
+/// `Column`/`Row` of its labels and the already laid out `content`.
+fn labeled_controls_layout(content: Expr, args: &[Expr]) -> Expr {
+  let styled = labeled_label_style_pushed(args);
+  let args = match &styled {
+    Some(Expr::FunctionCall { args, .. }) => args.as_slice(),
+    _ => args,
+  };
+  let position = args.get(2).filter(|p| option_kv(p).is_none());
+  // Several labels come paired with as many positions.
+  let labels: Vec<(&Expr, usize)> = match (&args[1], position) {
+    (Expr::List(labels), Some(Expr::List(positions)))
+      if labels.len() == positions.len() =>
+    {
+      labels
+        .iter()
+        .zip(positions.iter())
+        .map(|(l, p)| (l, labeled_position(p).0))
+        .collect()
+    }
+    (label, Some(p)) => {
+      vec![(label, labeled_position(p).0)]
+    }
+    (label, None) => vec![(label, 3)],
+  };
+  let labels: Vec<(&Expr, usize)> = labels
+    .into_iter()
+    .filter(|(l, _)| {
+      !matches!(l, Expr::String(s) if s.trim().is_empty())
+        && !matches!(l, Expr::Identifier(s) if s == "None" || s == "Null")
+    })
+    .collect();
+  if let [(label, _)] = labels.as_slice()
+    && let Some(labeled) = relabel_unlabeled_controls(&content, label)
+  {
+    return labeled;
+  }
+  let on = |side: usize| {
+    labels
+      .iter()
+      .filter(move |(_, s)| *s == side)
+      .map(|(l, _)| (*l).clone())
+  };
+  let stack = |head: &str, before: usize, content: Expr, after: usize| {
+    let mut items: Vec<Expr> = on(before).collect();
+    items.push(content);
+    items.extend(on(after));
+    if items.len() == 1 {
+      items.remove(0)
+    } else {
+      call1(head, Expr::List(items.into()))
+    }
+  };
+  // `labeled_position`'s sides: top, left, right, bottom.
+  let line = stack("Row", 1, content, 2);
+  stack("Column", 0, line, 3)
 }
 
 /// The flattened control items of a `Row[…]`/`Column[…]`/`Grid[…]`
@@ -88727,6 +88846,53 @@ mod manipulate_dynamic_control_list_tests {
       vec![
         ("origin".to_string(), "{cx = 0, cy = 0}".to_string()),
         ("big".to_string(), "{r = 5}".to_string()),
+      ]
+    );
+  }
+
+  /// `Labeled[controls, label, position]` in a control layout, bare or
+  /// inside `Panel`s: every control is found, the label stands above or
+  /// below a group as a heading and names a lone unlabeled control.
+  #[test]
+  fn labeled_control_layouts_keep_their_controls_and_labels() {
+    let s = spec(
+      r#"Manipulate[{u, v, w, m, c}, \
+         Panel[Labeled[Grid[{{Control[{{u, 1, "u"}, 0, 2}]}, \
+                             {Control[{{v, 1, "v"}, 0, 2}]}}], \
+           Style["above", 9], {{Top, Center}}], FrameMargins -> 1], \
+         Panel[Labeled[Control[{{w, 1, "w"}, 0, 2}], "below"]], \
+         Panel[Labeled[Grid[{ \
+           {Panel[Labeled[Control[{{m, 2, ""}, {1 -> "a", 2 -> "b"}, \
+                    ControlType -> RadioButtonBar}], "mode", Top]], \
+            Labeled[Control[{{c, 2, ""}, {1, 2}, \
+                      ControlType -> Checkbox}], "check", Left]}}], \
+           {"first", "last"}, {Top, Bottom}]], \
+         ControlPlacement -> Left]"#,
+    );
+    let summary: Vec<String> = s
+      .controls
+      .iter()
+      .map(|c| match c {
+        ManipulateControl::Continuous { name, label, .. }
+        | ManipulateControl::Discrete { name, label, .. } => {
+          format!("{name}:{label}")
+        }
+        ManipulateControl::Heading { label, .. } => format!("heading:{label}"),
+        other => format!("other:{}", other.name()),
+      })
+      .collect();
+    assert_eq!(
+      summary,
+      vec![
+        "heading:above",
+        "u:u",
+        "v:v",
+        "w:w",
+        "heading:below",
+        "heading:first",
+        "m:mode",
+        "c:check",
+        "heading:last",
       ]
     );
   }
