@@ -9650,7 +9650,9 @@ internal hash order. Woxi keeps input order.
   coordinates, orientation and choice between symmetry-equivalent vertex
   placements are not reproduced. Small graphs with several cycles now use
   this layout too, including `HypercubeGraph[3]` and the reviewed six-vertex
-  `GraphPlot`; they no longer fall back to a circle. `GraphPlot3D` also uses
+  `GraphPlot`; they no longer fall back to a circle. `HypercubeGraph[2]` is
+  drawn as a diamond (a square standing on a corner), where WL draws an
+  axis-aligned square. `GraphPlot3D` also uses
   its own deterministic force layout, scaled like the 2D spring layouts so
   its edges are 1 long on average (the 3D scale itself is not verified
   against wolframscript), and turned onto its principal axes (widest
