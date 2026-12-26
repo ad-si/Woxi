@@ -302,6 +302,10 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Woxi Studio: a `Row[{Control[…], Button[…]}]` inside a `Column` of a
+    `Manipulate` control row keeps its button beside its slider, and a
+    `Button` written after such a column sits beside the whole block. They
+    used to be scattered over other lines of the panel.
 
 # 2026-12-07 - 0.5.0
 

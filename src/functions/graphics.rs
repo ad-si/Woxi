@@ -64521,8 +64521,9 @@ pub fn column_button_key(label: &str, action: &str) -> String {
 /// second control of `Column[{Control[…], Row[{Control[…], Control[…]}]}]`.
 /// It is keyed by both variables, as the two controls of such a row may
 /// drive the same variable (a setter bar of preset phases beside a phase
-/// slider). The leading control character keeps it from ever colliding
-/// with a variable.
+/// slider). A button on such a row (`Row[{Control[…], Button[…]}]`) stands
+/// in for a variable with its `column_button_key`. The leading control
+/// character keeps the entry from ever colliding with a variable.
 pub fn column_row_joined_key(var: &str, previous: &str) -> String {
   format!("\u{2}row:{var}\u{2}{previous}")
 }
@@ -64860,7 +64861,9 @@ pub struct ManipulateSpec {
   /// Control[…]}]` argument places both side by side (see
   /// `collect_row_joined_controls`). The first control of each such row
   /// does not appear here. A live caption display after a control on such
-  /// a line is listed under its `row_joined_display_key`.
+  /// a line is listed under its `row_joined_display_key`, and a button
+  /// beside a stacked block of the line (see `column_stacked_controls`)
+  /// under its `column_button_key`.
   pub row_joined_controls: Vec<String>,
   /// Names of the controls that sit directly below the control before them
   /// inside one item of such a line, because the `Row` holds a
@@ -71876,7 +71879,8 @@ fn collect_row_joined_buttons(spec: &Expr, out: &mut Vec<RowJoinedButton>) {
 /// way.
 /// A `Column[{Control[…], Control[…]}]` among a row's items is one block
 /// of that line: its controls after the first are recorded in `stacked`
-/// (see `ManipulateSpec::column_stacked_controls`).
+/// (see `ManipulateSpec::column_stacked_controls`), and a `Button[…]` after
+/// it joins the line beside the whole block.
 fn collect_row_joined_controls(
   spec: &Expr,
   place_map: &[Vec<String>],
@@ -72119,6 +72123,9 @@ fn joined_line_controls(
   stacked: &mut Vec<String>,
 ) {
   let mut after_control = false;
+  // Whether the last item was a column of controls: a button after it sits
+  // beside that whole block instead of on the block's last row.
+  let mut after_block = false;
   // The non-control pieces since the last control: they form the
   // caption `control_group_items` puts in front of the next control.
   let mut caption: Vec<&Expr> = Vec::new();
@@ -72141,6 +72148,9 @@ fn joined_line_controls(
     {
       continue;
     }
+    let beside_block = after_block;
+    after_block = beside_block
+      && matches!(item, Expr::FunctionCall { name, .. } if name == "Spacer");
     match item {
       Expr::FunctionCall { name, args: c }
         if name == "Control" && !c.is_empty() =>
@@ -72197,12 +72207,16 @@ fn joined_line_controls(
           }
         }
         after_control = true;
+        after_block = true;
         caption.clear();
       }
       // A button is a panel row of its own that the control after it joins.
       Expr::FunctionCall { name, args: b }
         if name == "Button" && b.len() >= 2 =>
       {
+        if beside_block {
+          out.push(stacked_button_key(b));
+        }
         after_control = true;
         record_joined_caption(&caption, caption_joins, out);
         caption.clear();
@@ -72403,16 +72417,18 @@ fn stacked_button_key(args: &[Expr]) -> String {
 
 /// The `column_stack_keys` of a `Row[{…}]` written as one row of a
 /// `Column` of controls: the key of its first control or button, followed
-/// by a `column_row_joined_key` for each later control. Spacers are
-/// skipped; any other item (a caption, a picture) makes the row something
-/// other than a plain row of controls, so `None` is returned.
+/// by a `column_row_joined_key` for each later item. A button right after
+/// another one has no key, as it is drawn in that button's run (see
+/// `collect_row_joined_buttons`). Spacers are skipped; any other item (a
+/// caption, a picture) makes the row something other than a plain row of
+/// controls, so `None` is returned.
 fn column_row_keys(args: &[Expr]) -> Option<Vec<String>> {
   let Some(Expr::List(items)) = args.first() else {
     return None;
   };
   let mut keys = Vec::new();
-  // The variable of the last control on the row, if the last item was one.
-  let mut previous: Option<String> = None;
+  // The key of the last item on the row, and whether it was a button.
+  let mut previous: Option<(String, bool)> = None;
   for item in items {
     match item {
       Expr::FunctionCall { name, .. } if name == "Spacer" => {}
@@ -72420,20 +72436,24 @@ fn column_row_keys(args: &[Expr]) -> Option<Vec<String>> {
         if name == "Control" && !c.is_empty() =>
       {
         let var = control_spec_variable(&c[0])?;
-        if keys.is_empty() {
-          keys.push(var.clone());
-        } else {
-          keys.push(column_row_joined_key(&var, previous.as_deref()?));
-        }
-        previous = Some(var);
+        keys.push(match &previous {
+          None => var.clone(),
+          Some((before, _)) => column_row_joined_key(&var, before),
+        });
+        previous = Some((var, false));
       }
       Expr::FunctionCall { name, args: b }
         if name == "Button" && b.len() >= 2 =>
       {
-        if keys.is_empty() {
-          keys.push(stacked_button_key(b));
+        let button = stacked_button_key(b);
+        match &previous {
+          None => keys.push(button.clone()),
+          Some((_, true)) => {}
+          Some((before, false)) => {
+            keys.push(column_row_joined_key(&button, before));
+          }
         }
-        previous = None;
+        previous = Some((button, true));
       }
       _ => return None,
     }

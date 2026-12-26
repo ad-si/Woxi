@@ -5272,7 +5272,9 @@ fn render_manipulate_widget<'a>(
       // The controls stacked below this one share its line item, so a
       // group starting here is boxed inside that item; otherwise the group
       // spans whole panel lines.
-      let stacked_group = state.stacks_under_previous_control(ctrl_idx + 1);
+      let next = state.button_run_end(ctrl_idx) + 1;
+      let stacked_group = state.stacks_under_previous_control(next)
+        || state.joins_previous_in_stack(next);
       if frame.is_none()
         && !joins_line
         && !stacked_group
@@ -5290,8 +5292,11 @@ fn render_manipulate_widget<'a>(
         });
       }
       // A slider given a width of its own (`ImageSize -> Tiny`) takes only
-      // the room it needs on its line instead of an equal share of it.
-      let item_width = if fixed_slider_width(state, ctrl_idx).is_some() {
+      // the room it needs on its line instead of an equal share of it, and
+      // so does a button beside a stacked block of controls.
+      let item_width = if fixed_slider_width(state, ctrl_idx).is_some()
+        || state.button_beside_block(ctrl_idx)
+      {
         iced::Length::Shrink
       } else {
         Fill
@@ -5315,7 +5320,7 @@ fn render_manipulate_widget<'a>(
     // drawn beside it, each into a column of its own.
     if !joins_in_stack
       && line_outer.is_some()
-      && state.joins_previous_in_stack(ctrl_idx + 1)
+      && state.joins_previous_in_stack(state.button_run_end(ctrl_idx) + 1)
     {
       stack_row_outer = Some(std::mem::replace(
         &mut controls_col,
@@ -6161,8 +6166,8 @@ fn render_manipulate_widget<'a>(
         // after it that share its `Row[{…}]` (or `ButtonBar`) go on the
         // same line.
         let mut btn_row = Row::new().spacing(6).align_y(Center);
-        let mut idx = ctrl_idx;
-        loop {
+        let run_end = state.button_run_end(ctrl_idx);
+        for idx in ctrl_idx..=run_end {
           if let manipulate::ControlState::Button {
             label,
             label_runs,
@@ -6184,22 +6189,8 @@ fn render_manipulate_widget<'a>(
               },
             ));
           }
-          match visible_controls.get(idx + 1) {
-            Some(manipulate::ControlState::Button {
-              joins_previous: true,
-              ..
-            }) if state
-              .control_is_visible
-              .get(idx + 1)
-              .copied()
-              .unwrap_or(true) =>
-            {
-              idx += 1;
-            }
-            _ => break,
-          }
         }
-        joined_through = Some(idx);
+        joined_through = Some(run_end);
         controls_col = controls_col.push(btn_row);
       }
       manipulate::ControlState::Heading {
