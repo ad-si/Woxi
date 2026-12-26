@@ -1962,6 +1962,41 @@ mod stretched_button_items {
     assert!(!raised.contains("#EDEDED"), "{raised}");
   }
 
+  // `Appearance -> "FramedPalette"` draws a palette key: a compact,
+  // square-cornered gray box that hugs its label, not the raised rounded
+  // plate, and a `Background` still paints it.
+  #[test]
+  fn framed_palette_button_draws_a_square_gray_key() {
+    clear_state();
+    let svg = interpret(
+      r#"ExportString[Button[Style["A", 12], x = 1, ImageSize -> 24, Appearance -> "FramedPalette"], "SVG"]"#,
+    )
+    .unwrap();
+    assert!(svg.starts_with("<svg width=\"24\" height=\"21\""), "{svg}");
+    assert!(svg.contains("rx=\"0\""), "{svg}");
+    assert!(svg.contains("fill=\"#EEEEEE\""), "{svg}");
+    assert!(svg.contains("stroke=\"#AFAFAF\""), "{svg}");
+    assert!(!svg.contains("#FDFDFD"), "{svg}");
+    // Without an `ImageSize` the key is as wide as its label needs.
+    let natural = interpret(
+      r#"ExportString[Button["go", x = 1, Appearance -> "FramedPalette"], "SVG"]"#,
+    )
+    .unwrap();
+    assert!(
+      natural.starts_with("<svg width=\"29\" height=\"23\""),
+      "{natural}"
+    );
+    let painted = interpret(
+      r#"ExportString[Button["go", x = 1, Appearance -> "FramedPalette", Background -> Red], "SVG"]"#,
+    )
+    .unwrap();
+    assert!(!painted.contains("#EEEEEE"), "{painted}");
+    // The default appearance keeps its rounded plate.
+    let raised =
+      interpret(r#"ExportString[Button["go", x = 1], "SVG"]"#).unwrap();
+    assert!(raised.contains("rx=\"4\""), "{raised}");
+  }
+
   // A `Column` label sets one line of the plate per item instead of
   // running the items together on one line.
   #[test]

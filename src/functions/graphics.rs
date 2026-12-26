@@ -9230,9 +9230,15 @@ fn button_text_plate_svg(args: &[Expr]) -> String {
   // A `Column` label stacks its items as lines of the plate, which is as
   // wide as the longest of them.
   let (lines, column) = button_label_lines(&args[0]);
+  let face = button_face(args);
   let mut natural = (0.0_f64, 0.0_f64);
   for line in &lines {
-    let (w, h) = button_plate_size_styled(&graphics_text_content(line), font);
+    let text = graphics_text_content(line);
+    let (w, h) = if face == ButtonFace::FramedPalette {
+      framed_palette_plate_size(&text, font)
+    } else {
+      button_plate_size_styled(&text, font)
+    };
     natural = (natural.0.max(w), h);
   }
   natural.1 += (lines.len() - 1) as f64 * BUTTON_PLATE_LINE_HEIGHT;
@@ -9257,7 +9263,7 @@ fn button_text_plate_svg(args: &[Expr]) -> String {
     w,
     h,
     font,
-    button_is_pressed(args),
+    face,
     column,
     button_is_enabled(args),
   );
@@ -9274,9 +9280,13 @@ fn button_text_plate_svg(args: &[Expr]) -> String {
       _ => None,
     })
     .and_then(|b| parse_color(&b));
+  let plate_fill = match face {
+    ButtonFace::FramedPalette => FRAMED_PALETTE_FILL,
+    _ => "#FDFDFD",
+  };
   match background {
     Some(bg) => plate.replacen(
-      "fill=\"#FDFDFD\"",
+      &format!("fill=\"{plate_fill}\""),
       &format!("fill=\"{}\"", bg.to_svg_rgb()),
       1,
     ),
@@ -9322,7 +9332,15 @@ fn button_plate_svg_styled(
   h: f64,
   font: Option<&StyleState>,
 ) -> String {
-  button_plate_svg_lines(&[svg_escape(label)], w, h, font, false, false, true)
+  button_plate_svg_lines(
+    &[svg_escape(label)],
+    w,
+    h,
+    font,
+    ButtonFace::Raised,
+    false,
+    true,
+  )
 }
 
 /// The height one more line of a multi-line button label adds to its plate.
@@ -9331,15 +9349,16 @@ const BUTTON_PLATE_LINE_HEIGHT: f64 = 18.0;
 /// A `Button` plate of an explicit pixel size holding one text line per
 /// entry of `lines` (inline SVG markup, already escaped). A single line is
 /// centered; the lines of a `Column` label are set flush left when
-/// `left_aligned`. `pressed` draws the flat gray plate of `Appearance ->
-/// "Pressed"` instead of the raised white one; a button that is not
+/// `left_aligned`. `look` picks the plate: the raised white one, the flat
+/// gray plate of `Appearance -> "Pressed"`, or the square-cornered gray
+/// plate of `Appearance -> "FramedPalette"`; a button that is not
 /// `enabled` is grayed out: a pale outline around a gray label.
 fn button_plate_svg_lines(
   lines: &[String],
   w: f64,
   h: f64,
   font: Option<&StyleState>,
-  pressed: bool,
+  look: ButtonFace,
   left_aligned: bool,
   enabled: bool,
 ) -> String {
@@ -9361,12 +9380,20 @@ fn button_plate_svg_lines(
   } else {
     BUTTON_DISABLED_LABEL.to_string()
   };
-  let (plate_fill, plate_stroke) = if pressed {
-    (BUTTON_PRESSED_FILL, BUTTON_PRESSED_FILL)
-  } else if enabled {
-    ("#FDFDFD", "#BFBFBF")
+  let (plate_fill, plate_stroke) = match look {
+    ButtonFace::Pressed => (BUTTON_PRESSED_FILL, BUTTON_PRESSED_FILL),
+    ButtonFace::FramedPalette if enabled => {
+      (FRAMED_PALETTE_FILL, FRAMED_PALETTE_STROKE)
+    }
+    ButtonFace::FramedPalette => (FRAMED_PALETTE_FILL, BUTTON_DISABLED_STROKE),
+    ButtonFace::Raised if enabled => ("#FDFDFD", "#BFBFBF"),
+    ButtonFace::Raised => ("#FDFDFD", BUTTON_DISABLED_STROKE),
+  };
+  // A palette button is a plain framed box, its corners square.
+  let corner = if look == ButtonFace::FramedPalette {
+    0
   } else {
-    ("#FDFDFD", BUTTON_DISABLED_STROKE)
+    4
   };
   let (anchor, x) = if left_aligned {
     ("start", BUTTON_PLATE_PAD_X)
@@ -9377,7 +9404,7 @@ fn button_plate_svg_lines(
     - (lines.len().saturating_sub(1)) as f64 * BUTTON_PLATE_LINE_HEIGHT / 2.0;
   let mut out = format!(
     "<svg width=\"{w:.0}\" height=\"{h:.0}\" viewBox=\"0 0 {w:.0} {h:.0}\" xmlns=\"http://www.w3.org/2000/svg\">\n\
-     <rect x=\"0.5\" y=\"0.5\" width=\"{:.1}\" height=\"{:.1}\" rx=\"4\" ry=\"4\" fill=\"{plate_fill}\" stroke=\"{plate_stroke}\" stroke-width=\"1\"/>\n",
+     <rect x=\"0.5\" y=\"0.5\" width=\"{:.1}\" height=\"{:.1}\" rx=\"{corner}\" ry=\"{corner}\" fill=\"{plate_fill}\" stroke=\"{plate_stroke}\" stroke-width=\"1\"/>\n",
     w - 1.0,
     h - 1.0,
   );
@@ -9414,18 +9441,56 @@ const BUTTON_DISABLED_LABEL: &str = "#9F9F9F";
 /// The plate outline of a `Button` that cannot be pressed.
 const BUTTON_DISABLED_STROKE: &str = "#DFDFDF";
 
-/// Whether a `Button[label, action, opts…]` asks for `Appearance ->
-/// "Pressed"`. The option value is held with the rest of the button, so a
-/// condition (`If[MemberQ[picked, k], "Pressed", Automatic]`) is evaluated
-/// here.
-fn button_is_pressed(button_args: &[Expr]) -> bool {
-  button_args.iter().skip(2).any(|o| {
-    matches!(option_kv(o), Some(("Appearance", value))
-    if matches!(
-      evaluate_expr_to_expr(value),
-      Ok(Expr::String(ref v)) if v == "Pressed"
-    ))
-  })
+/// The plate a text-labeled `Button` draws as.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ButtonFace {
+  /// The default raised, rounded white plate.
+  Raised,
+  /// `Appearance -> "Pressed"`: the flat gray plate.
+  Pressed,
+  /// `Appearance -> "FramedPalette"`: a compact, square-cornered gray box,
+  /// the look of the keys of a palette.
+  FramedPalette,
+}
+
+/// The plate a `Button[label, action, opts…]` asks for with its
+/// `Appearance` option. The option value is held with the rest of the
+/// button, so a condition (`If[MemberQ[picked, k], "Pressed", Automatic]`)
+/// is evaluated here.
+fn button_face(button_args: &[Expr]) -> ButtonFace {
+  button_args
+    .iter()
+    .skip(2)
+    .find_map(|o| match option_kv(o) {
+      Some(("Appearance", value)) => match evaluate_expr_to_expr(value) {
+        Ok(Expr::String(ref v)) if v == "Pressed" => Some(ButtonFace::Pressed),
+        Ok(Expr::String(ref v)) if v == "FramedPalette" => {
+          Some(ButtonFace::FramedPalette)
+        }
+        _ => None,
+      },
+      _ => None,
+    })
+    .unwrap_or(ButtonFace::Raised)
+}
+
+/// The fill of a `Appearance -> "FramedPalette"` button plate.
+const FRAMED_PALETTE_FILL: &str = "#EEEEEE";
+
+/// The outline of a `Appearance -> "FramedPalette"` button plate.
+const FRAMED_PALETTE_STROKE: &str = "#AFAFAF";
+
+/// The pixel size of an `Appearance -> "FramedPalette"` button plate around
+/// `label` set in `font` (the plain 14-point label when `None`): a palette
+/// key hugs its label, with 6 pixels of room at each side and a line height
+/// of the label's size plus 9 (21 pixels for a 12-point letter).
+fn framed_palette_plate_size(
+  label: &str,
+  font: Option<&StyleState>,
+) -> (f64, f64) {
+  let size = font.map_or(14.0, |f| f.font_size);
+  let w = label.chars().count() as f64 * 0.6 * size + 12.0;
+  (w.max(size + 9.0), size + 9.0)
 }
 
 /// The text lines of a button label: the items of a `Column[{…}]` label
