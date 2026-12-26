@@ -19,3 +19,10 @@ An applied anonymous function may carry a replacement, which applies to the
 $ wo '(# + 1) &[2] /. 3 -> 9'
 9
 ```
+
+A condition picks among the ways a sum can be split.
+
+```scrut
+$ wo 'p + q + r /. u_ + v_ :> {u, v} /; u === q'
+{q, p + r}
+```

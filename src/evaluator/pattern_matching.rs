@@ -27,16 +27,60 @@ thread_local! {
   /// guarded pattern. Matching reached through a nested evaluation — the
   /// condition's own `MatchQ[h[a], h[__g]]`, a `PatternTest`, a sequence
   /// test — is an unrelated match and must not see the guard.
-  /// The third field lists the guarded pattern's variable names the
-  /// condition mentions: the condition is only tested once all of them are
-  /// bound.
-  static OUTER_LHS_CONDITION: RefCell<Vec<(Expr, usize, Vec<String>)>> = const { RefCell::new(Vec::new()) };
+  static OUTER_LHS_CONDITION: RefCell<Vec<OuterCondition>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A condition guarding the match in progress.
+struct OuterCondition {
+  cond: Expr,
+  /// The evaluation depth the condition was pushed at.
+  depth: usize,
+  /// The guarded pattern's variables the condition mentions: it is only
+  /// tested once all of them are bound.
+  names: Vec<String>,
+  /// The bindings of `names` the condition already turned down. The search
+  /// can reach the same reading along several paths, but the condition is
+  /// evaluated once for each.
+  rejected: Vec<Vec<(String, Expr)>>,
+}
+
+/// Keeps a condition on `OUTER_LHS_CONDITION` for as long as it lives.
+struct OuterConditionGuard;
+
+impl OuterConditionGuard {
+  fn push(cond: &Expr, pattern: &Expr) -> Self {
+    push_outer_lhs_condition(cond.clone(), pattern);
+    Self
+  }
+}
+
+impl Drop for OuterConditionGuard {
+  fn drop(&mut self) {
+    OUTER_LHS_CONDITION.with(|s| {
+      s.borrow_mut().pop();
+    });
+  }
+}
+
+/// Whether two lists of bindings hold the same values for the same names.
+fn same_bindings(a: &[(String, Expr)], b: &[(String, Expr)]) -> bool {
+  a.len() == b.len()
+    && a.iter().all(|(name, value)| {
+      b.iter().any(|(n, v)| n == name && expr_equal(v, value))
+    })
 }
 
 fn push_outer_lhs_condition(cond: Expr, pattern: &Expr) {
   let depth = crate::RECURSION_DEPTH.with(std::cell::Cell::get);
   let names = condition_variables(&cond, pattern);
-  OUTER_LHS_CONDITION.with(|s| s.borrow_mut().push((cond, depth, names)));
+  OUTER_LHS_CONDITION.with(|s| {
+    s.borrow_mut().push(OuterCondition {
+      cond,
+      depth,
+      names,
+      rejected: Vec::new(),
+    });
+  });
 }
 
 /// The pattern variables of `pattern` that the condition `cond` mentions.
@@ -44,6 +88,8 @@ fn condition_variables(cond: &Expr, pattern: &Expr) -> Vec<String> {
   fn mentions(e: &Expr, name: &str) -> bool {
     match e {
       Expr::Identifier(n) => n == name,
+      // `h[1] > 0` needs the head `h_` of `h_[x_]` bound.
+      Expr::FunctionCall { name: head, .. } if head == name => true,
       _ => crate::syntax::expr_children(e)
         .into_iter()
         .any(|c| mentions(c, name)),
@@ -68,15 +114,14 @@ fn bindings_of(
 }
 
 /// Returns `true` when an LHS Condition is active for the current match and
-/// the current partial bindings make it definitively evaluate to `False`.
-/// In that case the caller should skip this branch and continue
-/// backtracking.
+/// the bindings, holding every variable it needs, do not make it `True`. In
+/// that case the caller should skip this branch and continue backtracking.
 fn lhs_condition_definitely_fails(bindings: &[(String, Expr)]) -> bool {
   let cond = OUTER_LHS_CONDITION.with(|stack| {
     let depth = crate::RECURSION_DEPTH.with(std::cell::Cell::get);
     match stack.borrow().last() {
-      Some((cond, pushed_at, names)) if *pushed_at == depth => {
-        Some((cond.clone(), names.clone()))
+      Some(outer) if outer.depth == depth => {
+        Some((outer.cond.clone(), outer.names.clone()))
       }
       _ => None,
     }
@@ -96,6 +141,14 @@ fn lhs_condition_definitely_fails(bindings: &[(String, Expr)]) -> bool {
   if condition_known_true(&cond, &relevant) {
     return false;
   }
+  let known_rejected = OUTER_LHS_CONDITION.with(|stack| {
+    stack.borrow().last().is_some_and(|outer| {
+      outer.rejected.iter().any(|r| same_bindings(r, &relevant))
+    })
+  });
+  if known_rejected {
+    return true;
+  }
   let Ok(evaluated) = apply_bindings(&cond, bindings) else {
     return false;
   };
@@ -103,7 +156,12 @@ fn lhs_condition_definitely_fails(bindings: &[(String, Expr)]) -> bool {
     CONDITION_TRUE_CACHE.with(|c| *c.borrow_mut() = Some((cond, relevant)));
     return false;
   }
-  matches!(evaluated, Expr::Identifier(ref s) if s == "False")
+  OUTER_LHS_CONDITION.with(|stack| {
+    if let Some(outer) = stack.borrow_mut().last_mut() {
+      outer.rejected.push(relevant);
+    }
+  });
+  true
 }
 
 thread_local! {
@@ -120,12 +178,7 @@ fn condition_known_true(cond: &Expr, relevant: &[(String, Expr)]) -> bool {
     c.borrow()
       .as_ref()
       .is_some_and(|(cached, cached_bindings)| {
-        expr_equal(cached, cond)
-          && cached_bindings.len() == relevant.len()
-          && cached_bindings
-            .iter()
-            .zip(relevant)
-            .all(|(a, b)| a.0 == b.0 && expr_equal(&a.1, &b.1))
+        expr_equal(cached, cond) && same_bindings(cached_bindings, relevant)
       })
   })
 }
@@ -1204,64 +1257,92 @@ fn try_ast_pattern_replace_single(
     },
   };
 
-  struct CondGuard {
-    pushed: bool,
+  let (body, rhs_test) = split_replacement_condition(replacement);
+  let combined_cond = conjoin_conditions(combined_cond, rhs_test);
+  match match_guarded(value, pattern, combined_cond.as_ref(), true)? {
+    Some(bindings) => instantiate_replacement(body, &bindings),
+    None => Ok(None),
   }
-  impl Drop for CondGuard {
-    fn drop(&mut self) {
-      if self.pushed {
-        OUTER_LHS_CONDITION.with(|s| {
-          s.borrow_mut().pop();
-        });
-      }
-    }
-  }
+}
 
-  // First try normal structural match. `combined_cond` is only pushed onto
-  // OUTER_LHS_CONDITION for the duration of this match (dropped right
-  // after) — it must not still be on the stack once we evaluate the
-  // condition below: if the condition calls a curried function (`f[a][b]`),
-  // evaluating it triggers its own, unrelated pattern matching, which must
-  // not see this condition still active — otherwise it reapplies our guard
-  // to its own (differently bound) candidate and recurses into evaluating
-  // the condition forever.
-  let bindings_opt = {
-    let _guard = CondGuard {
-      pushed: combined_cond.is_some(),
-    };
-    if let Some(ref c) = combined_cond {
-      push_outer_lhs_condition(c.clone(), pattern);
+/// Apply the rule `pattern :> replacement` to `value` as a whole: the
+/// instantiated right-hand side, or `None` when no reading of the pattern
+/// satisfies the conditions on either side of the rule.
+pub fn match_rule(
+  value: &Expr,
+  pattern: &Expr,
+  replacement: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let pattern = canonical_pattern(pattern);
+  try_ast_pattern_replace_single(value, &pattern, replacement, None)
+}
+
+/// Split a rule's right-hand side `body /; test` into its body and test. The
+/// test takes part in the matching: `a_ + b_ :> r /; c` looks for a reading
+/// of the sum that satisfies `c`, just like `a_ + b_ /; c :> r`.
+fn split_replacement_condition(replacement: &Expr) -> (&Expr, Option<&Expr>) {
+  match replacement {
+    Expr::FunctionCall { name, args }
+      if name == "Condition" && args.len() == 2 =>
+    {
+      (&args[0], Some(&args[1]))
     }
-    match match_pattern(value, pattern) {
-      Some(bindings) => Some(bindings),
-      None => {
-        // Try OneIdentity matching as fallback
-        if let Expr::FunctionCall {
-          name: pat_name,
-          args: pat_args,
-        } = pattern
-        {
-          try_one_identity_match(value, pat_name, pat_args)
-        } else {
-          None
-        }
+    _ => (replacement, None),
+  }
+}
+
+/// The condition that both the left-hand and the right-hand test hold.
+fn conjoin_conditions(lhs: Option<Expr>, rhs: Option<&Expr>) -> Option<Expr> {
+  match (lhs, rhs) {
+    (Some(l), Some(r)) => Some(call("And", vec![l, r.clone()])),
+    (l, r) => l.or_else(|| r.cloned()),
+  }
+}
+
+/// Match `value` against `pattern` such that `cond` holds for the bindings,
+/// backtracking through the readings of the pattern that fail it. With
+/// `one_identity`, a value without the pattern's head may still match one of
+/// its slots, the others taking their defaults.
+fn match_guarded(
+  value: &Expr,
+  pattern: &Expr,
+  cond: Option<&Expr>,
+  one_identity: bool,
+) -> Result<Option<Vec<(String, Expr)>>, InterpreterError> {
+  // A pre-check verdict only stands for this match.
+  let forget_verdict = || CONDITION_TRUE_CACHE.with(|c| *c.borrow_mut() = None);
+  if cond.is_some() {
+    forget_verdict();
+  }
+  // `cond` is only pushed for the duration of the match — it must not still
+  // be on the stack once it is evaluated below: if the condition calls a
+  // curried function (`f[a][b]`), evaluating it triggers its own, unrelated
+  // pattern matching, which must not see this condition still active —
+  // otherwise it reapplies our guard to its own (differently bound)
+  // candidate and recurses into evaluating the condition forever.
+  let bindings = {
+    let _guard = cond.map(|c| OuterConditionGuard::push(c, pattern));
+    match_pattern(value, pattern).or_else(|| match pattern {
+      Expr::FunctionCall { name, args } if one_identity => {
+        try_one_identity_match(value, name, args)
       }
-    }
+      _ => None,
+    })
   };
-
-  if let Some(bindings) = bindings_opt {
-    // Final outer check: paths that don't go through
-    // `match_args_with_sequences` (e.g. single-Blank patterns) still
-    // need the condition validated once all bindings are known.
-    if let Some(ref c) = combined_cond {
-      let evaluated = apply_bindings(c, &bindings)?;
-      if !matches!(evaluated, Expr::Identifier(ref s) if s == "True") {
-        return Ok(None);
-      }
-    }
-    return instantiate_replacement(replacement, &bindings);
-  }
-  Ok(None)
+  let (Some(bindings), Some(cond)) = (&bindings, cond) else {
+    return Ok(bindings);
+  };
+  // Final check: matches that involve no backtracking (e.g. single-Blank
+  // patterns) still need the condition validated once all bindings are known.
+  let names = condition_variables(cond, pattern);
+  let known = condition_known_true(cond, &bindings_of(bindings, &names));
+  forget_verdict();
+  let holds = known
+    || matches!(
+      apply_bindings(cond, bindings)?,
+      Expr::Identifier(ref s) if s == "True"
+    );
+  Ok(holds.then(|| bindings.clone()))
 }
 
 /// Instantiate a rule's right-hand side once its pattern has matched:
@@ -1805,6 +1886,9 @@ fn try_flat_partition_match(
         if let Some(b) =
           try_align_groups(pat_name, pat_args, expr_args, &ordered)
         {
+          if lhs_condition_definitely_fails(&b) {
+            continue;
+          }
           if bindings_compatible_with_context(&b) {
             return Some(b);
           }
@@ -1824,6 +1908,9 @@ fn try_flat_partition_match(
       let ordered: Vec<&Vec<usize>> = groups.iter().collect();
       if let Some(b) = try_align_groups(pat_name, pat_args, expr_args, &ordered)
       {
+        if lhs_condition_definitely_fails(&b) {
+          continue;
+        }
         if bindings_compatible_with_context(&b) {
           return Some(b);
         }
@@ -2316,7 +2403,8 @@ fn wolfram_slot_order(pat_args: &[Expr]) -> Vec<usize> {
 
 /// Fill the slots of an Orderless pattern in the given order, each with
 /// the first unused argument it matches, backtracking when a later slot
-/// cannot be filled. With `prefer_context` only bindings agreeing with the
+/// cannot be filled or the condition guarding the match rejects the
+/// reading. With `prefer_context` only bindings agreeing with the
 /// enclosing match are accepted.
 #[allow(clippy::too_many_arguments)]
 fn orderless_slot_search(
@@ -2329,7 +2417,8 @@ fn orderless_slot_search(
   prefer_context: bool,
 ) -> Option<Vec<(String, Expr)>> {
   if depth == order.len() {
-    return Some(bindings.to_vec());
+    return (!lhs_condition_definitely_fails(bindings))
+      .then(|| bindings.to_vec());
   }
   let pattern = &pat_args[order[depth]];
   for j in 0..expr_args.len() {
@@ -6587,20 +6676,8 @@ fn match_pattern_impl(
       // A pre-check verdict only stands for this match.
       CONDITION_TRUE_CACHE.with(|c| *c.borrow_mut() = None);
       let bindings = {
-        if !defers_to_final_check {
-          push_outer_lhs_condition(pat_args[1].clone(), &pat_args[0]);
-        }
-        struct G(bool);
-        impl Drop for G {
-          fn drop(&mut self) {
-            if self.0 {
-              OUTER_LHS_CONDITION.with(|s| {
-                s.borrow_mut().pop();
-              });
-            }
-          }
-        }
-        let _g = G(!defers_to_final_check);
+        let _guard = (!defers_to_final_check)
+          .then(|| OuterConditionGuard::push(&pat_args[1], &pat_args[0]));
         // First match the pattern part
         match_pattern(expr, &pat_args[0])
       };
@@ -7555,24 +7632,19 @@ fn apply_replace_all_multi_ast_impl(
       }
       _ => (*pattern, None),
     };
-    if let Some(bindings) = match_pattern(expr, eff_pattern) {
+    let (body, rhs_test) = split_replacement_condition(replacement);
+    let cond = conjoin_conditions(lhs_extra_cond.cloned(), rhs_test);
+    if let Some(bindings) =
+      match_guarded(expr, eff_pattern, cond.as_ref(), false)?
+    {
       // Use simultaneous substitution to prevent variable name leakage
       let binding_refs: Vec<(&str, &Expr)> = bindings
         .iter()
         .filter(|(name, _)| !name.is_empty())
         .map(|(name, val)| (name.as_str(), val))
         .collect();
-      // LHS Condition test: substitute, evaluate, skip the rule if False.
-      if let Some(test) = lhs_extra_cond {
-        let substituted =
-          crate::syntax::substitute_pattern_bindings(test, &binding_refs);
-        match evaluate_expr_to_expr(&substituted) {
-          Ok(t) if matches!(&t, Expr::Identifier(s) if s == "True") => {}
-          _ => continue,
-        }
-      }
       let result =
-        crate::syntax::substitute_pattern_bindings(replacement, &binding_refs);
+        crate::syntax::substitute_pattern_bindings(body, &binding_refs);
       // Inside a Hold-like context the substituted RHS stays unevaluated.
       let evaluated = if held {
         result

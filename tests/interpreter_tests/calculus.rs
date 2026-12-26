@@ -37886,3 +37886,14 @@ mod exponentials_and_error_functions {
     }
   }
 }
+
+/// `{t, span}` with a symbol holding the end is a range, not two variables:
+/// it used to be turned down with `NDSolve::dvlen`.
+#[test]
+fn ndsolve_range_end_held_by_a_symbol() {
+  assert_eq!(
+    interpret("span = 3; NDSolve[{p'[t] == -p[t], p[0] == 1}, p, {t, span}]")
+      .unwrap(),
+    "{{p -> InterpolatingFunction[{{0., 3.}}, <>]}}"
+  );
+}

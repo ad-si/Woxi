@@ -365,12 +365,8 @@ pub fn first_case_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for item in items {
     if let Some(repl) = replacement {
       // Rule/RuleDelayed form: match against LHS, return RHS with bindings
-      if let Some(bindings) =
-        crate::evaluator::pattern_matching::match_pattern(item, match_pat)
-        && let Some(result) =
-          crate::evaluator::pattern_matching::instantiate_replacement(
-            repl, &bindings,
-          )?
+      if let Some(result) =
+        crate::evaluator::pattern_matching::match_rule(item, match_pat, repl)?
       {
         return Ok(result);
       }
@@ -663,22 +659,16 @@ fn cases_visit(
   } else {
     0
   };
-  if position_level_match(level, depth, min, max)
-    && let Some(bindings) =
-      crate::evaluator::pattern_matching::match_pattern(expr, match_pat)
-  {
-    match replacement {
-      Some(repl) => {
-        if let Some(result) =
-          crate::evaluator::pattern_matching::instantiate_replacement(
-            repl, &bindings,
-          )?
-        {
-          out.push(result);
-        }
-      }
-      None => out.push(expr.clone()),
-    }
+  if position_level_match(level, depth, min, max) {
+    use crate::evaluator::pattern_matching::{match_pattern, match_rule};
+    let found = match replacement {
+      Some(repl) => match_rule(expr, match_pat, repl)?,
+      None => match_pattern(expr, match_pat).map(|_| expr.clone()),
+    };
+    let Some(found) = found else {
+      return Ok(true);
+    };
+    out.push(found);
     if limit.is_some_and(|n| out.len() >= n) {
       return Ok(false);
     }

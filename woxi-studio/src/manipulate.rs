@@ -17126,10 +17126,18 @@ mod repeated_option_tests {
          {{n, 40}, 1, 50, 1}, ContentSize -> {300, 200}]",
     );
     assert!(svg.contains(">Positions<"), "{svg}");
-    assert!(svg.contains("{{1, 2}, {2, 3},"), "{svg}");
-    assert!(svg.contains("{40, 41}}"), "{svg}");
-    let lines = svg.matches("<text").count();
-    assert!(lines > 3, "the list spans too few lines: {svg}");
+    // The list is typeset token by token: read the tokens back in order.
+    let tokens: String = svg
+      .split("</text>")
+      .filter_map(|run| run.rsplit('>').next())
+      .flat_map(str::chars)
+      .filter(|c| !c.is_whitespace())
+      .collect();
+    assert!(tokens.contains("{{1,2},{2,3},"), "{tokens}");
+    assert!(tokens.contains("{40,41}}"), "{tokens}");
+    // The heading and a one-line list are less than 50 high.
+    let (_, h) = woxi::functions::graphics::parse_svg_wh(&svg);
+    assert!(h > 80.0, "the list spans too few lines: {svg}");
   }
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a
@@ -19664,6 +19672,42 @@ mod module_button_variable_tests {
       woxi::interpret("moduleButtonC[1]").unwrap(),
       "5",
       "re-rendering after the press must not re-run the module setup"
+    );
+  }
+}
+
+#[cfg(test)]
+mod guarded_rule_table_tests {
+  use super::*;
+
+  /// A table of a polynomial's terms, split off one by one with a rule that
+  /// only accepts the leading term (`… /; k > Exponent[rest, t]`).
+  ///
+  /// Regression: the guard was tested on a single reading of the sum, so the
+  /// polynomial was split at the wrong places and cells held partial sums.
+  #[test]
+  fn polynomial_terms_get_a_cell_each() {
+    let code = r"Manipulate[
+      Text@Grid[{Map[TraditionalForm, Flatten[{c + 5 t - 4 t^2 + t^3} //.
+        a_. t^k_. + rest_ :> {a t^k, rest} /; k > Exponent[rest, t]]]},
+        Dividers -> {{False, True}, {False}}],
+      {{c, 7}, 1, 9, 1}
+    ]";
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state = ManipulateState::from_expr(&expr).expect("should build");
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    let terms = woxi::interpret(
+      "c = 7; Flatten[{c + 5 t - 4 t^2 + t^3} //. \
+         a_. t^k_. + rest_ :> {a t^k, rest} /; k > Exponent[rest, t]]",
+    )
+    .unwrap();
+    assert_eq!(terms, "{t^3, -4*t^2, 5*t, 7}");
+    let svg = state.current_svg().expect("the grid is drawn");
+    assert_eq!(
+      svg.matches("<svg x=").count(),
+      4,
+      "one cell per term, got: {svg}"
     );
   }
 }
