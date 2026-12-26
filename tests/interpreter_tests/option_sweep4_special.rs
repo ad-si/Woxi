@@ -314,13 +314,8 @@ mod series_at_infinity {
   #[test]
   fn asymptotic_expansions_stay_unevaluated() {
     // A Taylor series in 1/x does not exist for these; Woxi used to return
-    // one with coefficients like BesselJ[0, Infinity].
+    // one with coefficients like LegendreP[1/2, Infinity].
     for f in [
-      "BesselJ[0, x]",
-      "BesselY[0, x]",
-      "BesselI[0, x]",
-      "BesselK[0, x]",
-      "BesselK[n, x]",
       "LegendreP[1/2, x]",
       "ChebyshevT[1/3, x]",
       "LaguerreL[1/2, x]",

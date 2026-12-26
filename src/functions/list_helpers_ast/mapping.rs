@@ -143,6 +143,19 @@ pub fn map_ast(func: &Expr, list: &Expr) -> Result<Expr, InterpreterError> {
       // Rank >= 2 (or an unrecognized structure): densify and map as a list.
       let dense =
         crate::functions::list_helpers_ast::sparse_array_ast(sa_args)?;
+      // What is no array (`SparseArray[3]`) is an expression like any other.
+      if matches!(&dense, Expr::FunctionCall { name, .. }
+        if name == "SparseArray")
+      {
+        let mapped = sa_args
+          .iter()
+          .map(|a| apply_func_ast(func, a))
+          .collect::<Result<Vec<_>, _>>()?;
+        return crate::evaluator::evaluate_function_call_ast(
+          "SparseArray",
+          &mapped,
+        );
+      }
       map_ast(func, &dense)
     }
     // Rational / Complex are atoms: Map at level 1 returns them unchanged.
@@ -743,10 +756,56 @@ pub fn map_at_ast_named(
   // operator form (Equal, Plus, …) prints the way wolframscript reports it:
   // MapAt[f, a == b, 1] is `f[a] == b`, not `Equal[f[a], b]`. An unevaluated
   // MapAt result would re-enter this function, so it is passed through.
-  if matches!(&result, Expr::FunctionCall { name, .. } if name == caller) {
+  if matches!(&result, Expr::FunctionCall { name, .. }
+    if name == caller || name == "MapAt")
+  {
     return Ok(result);
   }
   crate::evaluator::evaluate_expr_to_expr(&result)
+}
+
+/// The two ends of the range `m ;; n (;; s)` among `len` parts as 1-based
+/// positions with the step, or as the `Err` positions it cannot take. A
+/// range that ends right before it starts is empty but valid.
+fn span_positions(
+  span: &[Expr],
+  len: i128,
+) -> Option<Result<(i128, i128, i128), (i128, i128)>> {
+  let step = match span.get(2) {
+    Some(s) => expr_to_i128(s)?,
+    None => 1,
+  };
+  if step == 0 {
+    return None;
+  }
+  let end = |e: &Expr, last: i128| match e {
+    Expr::Identifier(s) if s == "All" => Some(last),
+    other => expr_to_i128(other),
+  };
+  let (first, last) = if step > 0 { (1, len) } else { (len, 1) };
+  let (from, to) = (end(&span[0], first)?, end(&span[1], last)?);
+  let at = |i: i128| if i < 0 { len + i + 1 } else { i };
+  let (m, n) = (at(from), at(to));
+  let inside = |i: i128| (1..=len).contains(&i);
+  let valid = if n == m - step.signum() {
+    inside(m) || inside(n) || len == 0
+  } else {
+    inside(m) && inside(n) && (n - m).signum() * step.signum() >= 0
+  };
+  Some(if valid {
+    Ok((m, n, step))
+  } else {
+    Err((from, to))
+  })
+}
+
+/// Reports a range of positions that a specification cannot take.
+fn emit_cannot_take(from: i128, to: i128, expr: &Expr) {
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("MapAt::take: Cannot take positions {from} through {to} in "),
+    expr,
+    ".",
+  ));
 }
 
 fn map_at_rebuilt(
@@ -787,6 +846,35 @@ fn map_at_rebuilt(
           .to_string(),
       ),
     ]));
+  };
+
+  // A path with a step that is no part specification, or that names a key
+  // where there is no association.
+  let unusable = |path: &[Expr]| {
+    let odd = path.iter().find(|e| {
+      expr_to_i128(e).is_none()
+        && !matches!(e, Expr::String(_))
+        && !matches!(e, Expr::Identifier(s) if s == "All")
+        && !matches!(e, Expr::FunctionCall { name, .. }
+          if name == "Key" || name == "Span")
+    });
+    match odd {
+      Some(step) => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{caller}::pkspec1: The expression "),
+          step,
+          " cannot be used as a part specification.",
+        ));
+      }
+      None => partw_parts(
+        &path
+          .iter()
+          .map(|e| {
+            crate::syntax::format_expr(e, crate::syntax::ExprForm::Output)
+          })
+          .collect::<Vec<_>>(),
+      ),
+    }
   };
 
   // An integer beyond machine size is no part specification (within a
@@ -947,6 +1035,9 @@ fn map_at_rebuilt(
     }
   }
 
+  // The index standing for a range already reported as impossible.
+  const CANNOT_TAKE: i128 = i128::MIN;
+
   // The 1-based indices one level of a position specification selects.
   // `None` means the entry is not a usable position (→ ::psl).
   fn level_indices(expr: &Expr, entry: &Expr) -> Option<Vec<i128>> {
@@ -956,23 +1047,17 @@ fn map_at_rebuilt(
       Expr::FunctionCall { name, args }
         if name == "Span" && (args.len() == 2 || args.len() == 3) =>
       {
-        let len = len()?;
-        let resolve = |e: &Expr, dflt: i128| match e {
-          Expr::Identifier(s) if s == "All" => Some(dflt),
-          other => expr_to_i128(other),
-        };
-        let start = resolve(&args[0], 1)?;
-        let end = resolve(&args[1], len)?;
-        let step = match args.get(2) {
-          Some(s) => expr_to_i128(s)?,
-          None => 1,
-        };
-        if step <= 0 {
-          return None;
+        match span_positions(args, len()?)? {
+          Ok((from, to, step)) => Some(
+            std::iter::successors(Some(from), |i| Some(i + step))
+              .take_while(|i| (to - i) * step.signum() >= 0)
+              .collect(),
+          ),
+          Err((from, to)) => {
+            emit_cannot_take(from, to, expr);
+            Some(vec![CANNOT_TAKE])
+          }
         }
-        let norm = |i: i128| if i < 0 { len + i + 1 } else { i };
-        let (start, end) = (norm(start), norm(end));
-        Some((start..=end).step_by(step as usize).collect())
       }
       // On an association a level may also name a key.
       _ if matches!(expr, Expr::Association(_)) => {
@@ -1051,184 +1136,112 @@ fn map_at_rebuilt(
     Some(())
   }
 
-  // Apply f along one validated path (positions refer to the current
-  // result; 0 as the final index wraps the head). Err(()) = invalid.
-  fn apply_path(
-    func: &Expr,
-    expr: &Expr,
-    path: &[i128],
-  ) -> Result<Result<Expr, ()>, InterpreterError> {
-    if path.is_empty() {
-      // The empty path is the expression itself.
-      return Ok(Ok(apply_func_ast(func, expr)?));
-    }
-    let Some(items) = path_parts(expr) else {
-      return Ok(Err(()));
-    };
-    let len = items.len() as i128;
-    // One before the first part from the end is the head too
-    // (`MapAt[f, {a}, -2]` is `f[List][a]`).
-    let n = if path[0] == -len - 1 { 0 } else { path[0] };
-    if n == 0 {
-      // Position 0 is the head: transform it (or descend into it) and put
-      // the arguments back, so {0} wraps the head and {0, 1} reaches inside
-      // a compound one.
-      let head = head_expr(expr);
-      let new_head = if path.len() == 1 {
-        apply_func_ast(func, &head)?
-      } else {
-        match apply_path(func, &head, &path[1..])? {
-          Ok(v) => v,
-          Err(()) => return Ok(Err(())),
-        }
-      };
-      return Ok(Ok(Expr::CurriedCall {
-        func: Box::new(new_head),
-        args: items,
-      }));
-    }
-    let idx = if n > 0 { n - 1 } else { len + n };
-    if idx < 0 || idx >= len {
-      return Ok(Err(()));
-    }
-    let idx = idx as usize;
-    let mut new_items = items.clone();
-    if path.len() == 1 {
-      new_items[idx] = apply_func_ast(func, &items[idx])?;
-    } else {
-      match apply_path(func, &items[idx], &path[1..])? {
-        Ok(v) => new_items[idx] = v,
-        Err(()) => return Ok(Err(())),
-      }
-    }
-    Ok(Ok(rebuild(expr, new_items)))
+  // The slot a level index addresses among `len` parts: 0 is the head, `i`
+  // the i-th part. One before the first part from the end is the head too
+  // (`MapAt[f, {a}, -2]` is `f[List][a]`). `None` runs past an end.
+  fn part_slot(n: i128, len: usize) -> Option<usize> {
+    let len = len as i128;
+    let slot = if n < 0 { len + n + 1 } else { n };
+    (0..=len).contains(&slot).then_some(slot as usize)
   }
 
-  // Apply f at every expanded path. Deeper paths run first so that a nested
-  // pair like {{1}, {1, 1}} composes the way wolframscript's simultaneous
-  // application does, independently of the order they are listed in. Each
-  // path carries the specification it came from, for the ::partw message.
+  type SlotGroups<'a> =
+    std::collections::BTreeMap<usize, Vec<(usize, &'a [i128])>>;
+
+  // Sort paths (each with the index it was listed under) by the slot of
+  // `len` parts their first level addresses. The first listed path that
+  // addresses none is returned as an error.
+  fn group_by_slot<'a>(
+    paths: &[(usize, &'a [i128])],
+    len: Option<usize>,
+  ) -> Result<SlotGroups<'a>, usize> {
+    let mut groups = SlotGroups::new();
+    for &(listed, path) in paths {
+      let Some((&first, rest)) = path.split_first() else {
+        continue;
+      };
+      match len.and_then(|len| part_slot(first, len)) {
+        Some(slot) => groups.entry(slot).or_default().push((listed, rest)),
+        None => return Err(listed),
+      }
+    }
+    Ok(groups)
+  }
+
+  // The first listed path that addresses no part of `expr`. Nothing is
+  // applied when there is one.
+  fn first_missing(expr: &Expr, paths: &[(usize, &[i128])]) -> Option<usize> {
+    if paths.iter().all(|(_, path)| path.is_empty()) {
+      return None;
+    }
+    let parts = path_parts(expr);
+    let groups = match group_by_slot(paths, parts.as_ref().map(Vec::len)) {
+      Ok(groups) => groups,
+      Err(listed) => return Some(listed),
+    };
+    let parts = parts.unwrap_or_default();
+    groups
+      .iter()
+      .filter_map(|(&slot, sub)| match slot {
+        0 => first_missing(&head_expr(expr), sub),
+        _ => first_missing(&parts[slot - 1], sub),
+      })
+      .min()
+  }
+
+  // Apply f at every path in a single walk, in the order wolframscript
+  // does whatever order the paths are listed in: the head, the parts from
+  // left to right, and the expression itself last. A position listed n
+  // times is transformed n times. The paths have to address parts.
+  fn apply_at(
+    func: &Expr,
+    expr: &Expr,
+    paths: &[(usize, &[i128])],
+  ) -> Result<Expr, InterpreterError> {
+    let own = paths.iter().filter(|(_, path)| path.is_empty()).count();
+    let mut result = expr.clone();
+    if own < paths.len()
+      && let Some(mut parts) = path_parts(expr)
+      && let Ok(groups) = group_by_slot(paths, Some(parts.len()))
+    {
+      let mut head = None;
+      for (slot, sub) in &groups {
+        if *slot == 0 {
+          head = Some(apply_at(func, &head_expr(expr), sub)?);
+        } else {
+          parts[slot - 1] = apply_at(func, &parts[slot - 1], sub)?;
+        }
+      }
+      result = match head {
+        Some(head) => Expr::CurriedCall {
+          func: Box::new(head),
+          args: parts,
+        },
+        None => rebuild(expr, parts),
+      };
+    }
+    for _ in 0..own {
+      result = apply_func_ast(func, &result)?;
+    }
+    Ok(result)
+  }
+
+  // Apply f at every expanded path. Each path carries the specification it
+  // came from, which is handed back when it addresses no part.
   fn apply_paths(
     func: &Expr,
     expr: &Expr,
     paths: &[(Vec<i128>, Vec<String>)],
   ) -> Result<Result<Expr, Vec<String>>, InterpreterError> {
-    let mut order: Vec<&(Vec<i128>, Vec<String>)> = paths.iter().collect();
-    order.sort_by_key(|(p, _)| std::cmp::Reverse(p.len()));
-    if let Some(result) = apply_list_paths_batched(func, expr, &order)? {
-      return Ok(Ok(result));
+    let listed: Vec<(usize, &[i128])> = paths
+      .iter()
+      .enumerate()
+      .map(|(i, (path, _))| (i, path.as_slice()))
+      .collect();
+    if let Some(missing) = first_missing(expr, &listed) {
+      return Ok(Err(paths[missing].1.clone()));
     }
-    let mut result = expr.clone();
-    for (path, spec) in order {
-      match apply_path(func, &result, path)? {
-        Ok(v) => result = v,
-        Err(()) => return Ok(Err(spec.clone())),
-      }
-    }
-    Ok(Ok(result))
-  }
-
-  // The 0-based child indices of a path that only descends through lists,
-  // or `None` when it leaves them, addresses a head or runs past an end.
-  fn list_path_indices(expr: &Expr, path: &[i128]) -> Option<Vec<usize>> {
-    let mut node = expr;
-    let mut indices = Vec::with_capacity(path.len());
-    for &n in path {
-      let Expr::List(items) = node else {
-        return None;
-      };
-      let len = items.len() as i128;
-      let idx = if n > 0 { n - 1 } else { len + n };
-      if n == 0 || idx < 0 || idx >= len {
-        return None;
-      }
-      indices.push(idx as usize);
-      node = &items[idx as usize];
-    }
-    Some(indices)
-  }
-
-  fn list_target<'a>(expr: &'a Expr, indices: &[usize]) -> &'a Expr {
-    indices.iter().fold(expr, |node, &i| match node {
-      Expr::List(items) => &items[i],
-      _ => unreachable!("paths are validated before they are followed"),
-    })
-  }
-
-  // Put the transformed parts back into nested lists in one pass, copying
-  // each list on the way to a replaced part only once.
-  fn put_list_parts(expr: &Expr, mut entries: Vec<(&[usize], Expr)>) -> Expr {
-    if let Some(pos) = entries.iter().position(|(p, _)| p.is_empty()) {
-      return entries.swap_remove(pos).1;
-    }
-    let Expr::List(items) = expr else {
-      unreachable!("paths are validated before they are followed")
-    };
-    let mut items = items.to_vec();
-    let mut groups: std::collections::BTreeMap<usize, Vec<(&[usize], Expr)>> =
-      std::collections::BTreeMap::new();
-    for (path, value) in entries {
-      groups.entry(path[0]).or_default().push((&path[1..], value));
-    }
-    for (i, sub) in groups {
-      items[i] = put_list_parts(&items[i], sub);
-    }
-    Expr::List(items.into())
-  }
-
-  // Apply f at many paths without rebuilding the whole expression once per
-  // path (which made `MapAt[f, expr, Position[expr, pattern]]` quadratic).
-  // Handles the common case of paths that only run through lists; anything
-  // else returns `None` for the general one-path-at-a-time code. The paths
-  // arrive deepest first, and f is called in exactly that order: paths of
-  // equal depth address disjoint parts (or the same part, which is then
-  // transformed again), and a shallower path only ever reaches parts that a
-  // deeper one has already transformed, so each depth is put back at once.
-  fn apply_list_paths_batched(
-    func: &Expr,
-    expr: &Expr,
-    order: &[&(Vec<i128>, Vec<String>)],
-  ) -> Result<Option<Expr>, InterpreterError> {
-    if order.len() < 2 {
-      return Ok(None);
-    }
-    let mut indexed: Vec<Vec<usize>> = Vec::with_capacity(order.len());
-    for (path, _) in order {
-      if path.is_empty() {
-        return Ok(None);
-      }
-      match list_path_indices(expr, path) {
-        Some(indices) => indexed.push(indices),
-        None => return Ok(None),
-      }
-    }
-    let mut result = expr.clone();
-    let mut start = 0;
-    while start < indexed.len() {
-      let depth = indexed[start].len();
-      let end = start
-        + indexed[start..]
-          .iter()
-          .take_while(|p| p.len() == depth)
-          .count();
-      let mut replaced: Vec<(&[usize], Expr)> = Vec::new();
-      let mut slot: std::collections::HashMap<&[usize], usize> =
-        std::collections::HashMap::new();
-      for path in &indexed[start..end] {
-        let path = path.as_slice();
-        if let Some(&k) = slot.get(path) {
-          let value = apply_func_ast(func, &replaced[k].1)?;
-          replaced[k].1 = value;
-        } else {
-          let value = apply_func_ast(func, list_target(&result, path))?;
-          slot.insert(path, replaced.len());
-          replaced.push((path, value));
-        }
-      }
-      result = put_list_parts(&result, replaced);
-      start = end;
-    }
-    Ok(Some(result))
+    apply_at(func, expr, &listed).map(Ok)
   }
 
   // How a position specification is written, for diagnostics.
@@ -1277,12 +1290,13 @@ fn map_at_rebuilt(
     }
     Expr::Integer(_) | Expr::BigInteger(_) => {
       let n = expr_to_i128(pos_spec).unwrap();
-      if let Ok(v) = apply_path(func, list, &[n])? {
-        Ok(v)
-      } else {
-        partw(&[n]);
-        Ok(unevaluated())
+      let path = [n];
+      let listed = [(0, path.as_slice())];
+      if first_missing(list, &listed).is_some() {
+        partw(&path);
+        return Ok(unevaluated());
       }
+      apply_at(func, list, &listed)
     }
     // An empty position list selects nothing, so the expression is unchanged.
     Expr::List(pos_list) if pos_list.is_empty() => Ok(list.clone()),
@@ -1296,7 +1310,10 @@ fn map_at_rebuilt(
           let mut expanded = Vec::new();
           if expand_spec(list, inner, &mut Vec::new(), &mut expanded).is_none()
           {
-            psl();
+            unusable(inner);
+            return Ok(unevaluated());
+          }
+          if expanded.iter().any(|p| p.contains(&CANNOT_TAKE)) {
             return Ok(unevaluated());
           }
           let shown = spec_display(inner);
@@ -1319,6 +1336,9 @@ fn map_at_rebuilt(
             .collect::<Vec<_>>()
         })
       } {
+        if paths.iter().any(|(p, _)| p.contains(&CANNOT_TAKE)) {
+          return Ok(unevaluated());
+        }
         match apply_paths(func, list, &paths)? {
           Ok(v) => Ok(v),
           Err(spec) => {
@@ -1327,7 +1347,7 @@ fn map_at_rebuilt(
           }
         }
       } else {
-        psl();
+        unusable(pos_list);
         Ok(unevaluated())
       }
     }
@@ -1336,34 +1356,22 @@ fn map_at_rebuilt(
       name,
       args: span_args,
     } if name == "Span" && (span_args.len() == 2 || span_args.len() == 3) => {
-      let start_raw = expr_to_i128(&span_args[0]).unwrap_or(1);
-      let step = if span_args.len() == 3 {
-        expr_to_i128(&span_args[2]).unwrap_or(1)
-      } else {
-        1
+      let (from, to, step) = match span_positions(span_args, len) {
+        Some(Ok(range)) => range,
+        Some(Err((from, to))) => {
+          emit_cannot_take(from, to, list);
+          return Ok(unevaluated());
+        }
+        None => {
+          psl();
+          return Ok(unevaluated());
+        }
       };
-      let end_raw = match &span_args[1] {
-        Expr::Identifier(s) if s == "All" => len,
-        other => expr_to_i128(other).unwrap_or(len),
-      };
-      let start_idx = if start_raw < 0 {
-        (len + start_raw) as usize
-      } else {
-        (start_raw - 1) as usize
-      };
-      let end_idx = if end_raw < 0 {
-        (len + end_raw) as usize
-      } else {
-        (end_raw - 1) as usize
-      };
-      if step <= 0 {
-        return Ok(unevaluated());
-      }
-      let step = step as usize;
       let mut new_items = items.to_vec();
-      let mut i = start_idx;
-      while i <= end_idx && i < new_items.len() {
-        new_items[i] = apply_func_ast(func, &items[i])?;
+      let mut i = from;
+      while (to - i) * step.signum() >= 0 {
+        let at = (i - 1) as usize;
+        new_items[at] = apply_func_ast(func, &items[at])?;
         i += step;
       }
       Ok(wrap(new_items))

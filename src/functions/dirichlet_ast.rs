@@ -988,6 +988,43 @@ pub fn dirichlet_convolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut parts: Vec<Expr> = Vec::new();
   for at in &a_terms {
     for bt in &b_terms {
+      // (A constant other than 1 stays in a convolution with an unknown
+      // function.)
+      let constant = |t: &ConvTerm| {
+        matches!(t.atom, ConvAtom::Power(0))
+          && t.coeff.iter().any(|c| !matches!(c, Expr::Integer(1)))
+      };
+      let unknown = |t: &ConvTerm| matches!(t.atom, ConvAtom::Unknown);
+      if constant(at) && unknown(bt) || unknown(at) && constant(bt) {
+        let whole = |t: &ConvTerm| {
+          let mut factors = t.coeff.clone();
+          if !matches!(t.atom_expr, Expr::Integer(1)) {
+            factors.push(t.atom_expr.clone());
+          }
+          if factors.len() == 1 {
+            factors.remove(0)
+          } else {
+            times(factors)
+          }
+        };
+        let (first, second) = if constant(at) {
+          (whole(at), bt.atom_expr.clone())
+        } else {
+          (at.atom_expr.clone(), whole(bt))
+        };
+        let other = if constant(at) { bt } else { at };
+        let mut product = other.coeff.clone();
+        product.push(call(
+          "DirichletConvolve",
+          vec![first, second, Expr::Identifier(var.clone()), m.clone()],
+        ));
+        parts.push(if product.len() == 1 {
+          product.remove(0)
+        } else {
+          times(product)
+        });
+        continue;
+      }
       let core = match convolve_pair(at, bt, &var, m, true) {
         Some(c) => c,
         None => call(

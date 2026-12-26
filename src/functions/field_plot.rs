@@ -237,73 +237,63 @@ fn field_plot_label_is_blank(lines: &[String]) -> bool {
 }
 
 /// Split `Style[expr, …, n, …]` into its content and the font size `n`.
-/// The size may be a number, `FontSize -> n`, a named size (`Small`,
-/// `Large`, …) or come from a named style (`"Label"`, `"Section"`, …),
-/// whose size yields to an explicit one wherever that is written. The
-/// other directives (a color, `Bold`, …) stay on the content, and a named
-/// style's color stays as an explicit color unless one is given.
+/// The size may be a number, `FontSize -> n` or a named size (`Small`,
+/// `Large`, …). The other directives (a color, `Bold`, …) stay on the
+/// content.
+///
+/// A named style (`"Label"`) sizes the label too, but an explicit size
+/// wins wherever it is written: `Style[t, 14, "Label"]` is 14-point text in
+/// the "Label" color. Since the size is applied to the label as a whole,
+/// the named style left on the content is told to inherit it rather than
+/// set its own stylesheet size again.
 fn peel_label_font_size(value: &Expr) -> (Expr, Option<f64>) {
+  use crate::functions::graphics::{
+    named_font_size, named_style_appearance,
+    style_directives_in_application_order,
+  };
   let Expr::FunctionCall { name, args } = value else {
     return (value.clone(), None);
   };
   if !crate::functions::graphics::is_style_wrapper(name) || args.is_empty() {
     return (value.clone(), None);
   }
-  let explicit_size = |d: &Expr| match d {
+  let number = |d: &Expr| match d {
     Expr::Integer(n) => Some(*n as f64),
     Expr::Real(f) => Some(*f),
-    Expr::Identifier(n) => crate::functions::graphics::named_font_size(n, 12.0),
+    Expr::Identifier(n) => named_font_size(n, 12.0),
+    _ => None,
+  };
+  let explicit_size = |d: &Expr| match d {
     Expr::Rule {
       pattern,
       replacement,
     } if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "FontSize") => {
-      match replacement.as_ref() {
-        Expr::Integer(n) => Some(*n as f64),
-        Expr::Real(f) => Some(*f),
-        Expr::Identifier(n) => {
-          crate::functions::graphics::named_font_size(n, 12.0)
-        }
-        _ => None,
-      }
+      number(replacement)
     }
-    _ => None,
+    d => number(d),
   };
-  let named = |d: &Expr| match d {
-    Expr::String(s) => crate::functions::graphics::named_style_appearance(s),
-    _ => None,
-  };
-  let directives = &args[1..];
-  let size = directives.iter().find_map(explicit_size);
-  let style = directives.iter().find_map(named);
-  let Some(size) = size.or(style.map(|(size, _)| size)) else {
+  let is_named = |d: &Expr| matches!(d, Expr::String(s) if named_style_appearance(s).is_some());
+  let ordered = style_directives_in_application_order(&args[1..]);
+  let size = ordered.iter().rev().find_map(|d| match d {
+    Expr::String(s) => named_style_appearance(s).map(|(size, _)| size),
+    d => explicit_size(d),
+  });
+  if size.is_none() {
     return (value.clone(), None);
-  };
-  let has_color = directives
+  }
+  let mut rest: Vec<Expr> = ordered
     .iter()
-    .any(|d| crate::functions::graphics::parse_color(d).is_some());
-  let mut rest: Vec<Expr> = Vec::new();
-  for d in directives {
-    if explicit_size(d).is_some() {
-      continue;
-    }
-    if let Some((_, rgb)) = named(d) {
-      if let (Some((r, g, b)), false) = (rgb, has_color) {
-        rest.push(Expr::FunctionCall {
-          name: "RGBColor".to_string(),
-          args: vec![
-            Expr::Real(f64::from(r) / 255.0),
-            Expr::Real(f64::from(g) / 255.0),
-            Expr::Real(f64::from(b) / 255.0),
-          ]
-          .into(),
-        });
-      }
-      continue;
-    }
-    rest.push(d.clone());
+    .filter(|d| explicit_size(d).is_none())
+    .map(|d| (*d).clone())
+    .collect();
+  if rest.iter().any(is_named) {
+    rest.push(Expr::Rule {
+      pattern: Box::new(Expr::Identifier("FontSize".to_string())),
+      replacement: Box::new(Expr::Identifier("Inherited".to_string())),
+    });
   }
   if rest.is_empty() {
-    return (args[0].clone(), Some(size));
+    return (args[0].clone(), size);
   }
   let mut restyled = vec![args[0].clone()];
   restyled.extend(rest);
@@ -312,7 +302,7 @@ fn peel_label_font_size(value: &Expr) -> (Expr, Option<f64>) {
       name: name.clone(),
       args: restyled.into(),
     },
-    Some(size),
+    size,
   )
 }
 
@@ -523,6 +513,9 @@ struct DensityContourOptions {
   color_function_scaling: bool,
   contours: ContourSpec,
   contour_shading: bool,
+  /// The opacity of contour lines whose style names neither a color nor an
+  /// opacity: translucent, but solid under `ContourShading -> None`.
+  contour_line_opacity: f64,
   /// `ContourShading -> {c1, c2, …}`: the colors of the bands from the
   /// bottom up (cycled); empty for the color function's.
   contour_shading_colors: Vec<(u8, u8, u8)>,
@@ -760,7 +753,7 @@ impl DensityContourOptions {
   /// The parts of the default contour line look that a contour `style`
   /// leaves unset, spelled out ahead of it in the plot's primitives so the
   /// lines keep that look once `plot[[1]]` is drawn in another `Graphics`:
-  /// black, translucent over shading, unless the style gives a color.
+  /// black at `contour_line_opacity`, unless the style gives a color.
   fn contour_default_directives(
     &self,
     style: Option<&crate::functions::plot::SeriesStyle>,
@@ -769,8 +762,10 @@ impl DensityContourOptions {
       return Vec::new();
     }
     let mut defaults = vec![call1("GrayLevel", Expr::Integer(0))];
-    if self.contour_shading && style.is_none_or(|s| s.opacity.is_none()) {
-      defaults.push(call1("Opacity", Expr::Real(CONTOUR_LINE_OPACITY)));
+    if self.contour_line_opacity < 1.0
+      && style.is_none_or(|s| s.opacity.is_none())
+    {
+      defaults.push(call1("Opacity", Expr::Real(self.contour_line_opacity)));
     }
     defaults
   }
@@ -870,6 +865,7 @@ fn parse_density_contour_options(
   let mut color_function = None;
   let mut contours = ContourSpec::Automatic;
   let mut contour_shading = true;
+  let mut contour_line_opacity = CONTOUR_LINE_OPACITY;
   let mut contour_shading_colors = Vec::new();
   let mut mesh: Option<usize> = None;
   let mut mesh_per_function: Vec<MeshLines> = Vec::new();
@@ -983,11 +979,18 @@ fn parse_density_contour_options(
         },
         // `ContourShading -> None` is the documented way to ask for
         // contour lines with nothing filled in between; `False` is the
-        // older spelling.
+        // older spelling, whose lines stay translucent as over shading
+        // (Wolfram's snapshots of a Demonstration's isoquants).
         "ContourShading" => {
           if matches!(replacement, Expr::Identifier(v) if v == "False" || v == "None")
           {
             contour_shading = false;
+            contour_line_opacity = if matches!(replacement, Expr::Identifier(v) if v == "None")
+            {
+              1.0
+            } else {
+              CONTOUR_LINE_OPACITY
+            };
           } else if let Expr::List(items) = replacement {
             contour_shading_colors = items
               .iter()
@@ -1185,6 +1188,7 @@ fn parse_density_contour_options(
     color_function_scaling,
     contours,
     contour_shading,
+    contour_line_opacity,
     contour_shading_colors,
     mesh,
     mesh_per_function,
@@ -1399,7 +1403,7 @@ impl DensityContourOptions {
   /// The stroke color, weight and extra SVG attributes (its opacity) of
   /// the contour lines: whatever `ContourStyle` asked for, otherwise WL's
   /// default `Directive[GrayLevel[0], Opacity[0.5]]` at 1 point (opaque
-  /// without shading).
+  /// under `ContourShading -> None`).
   ///
   /// `render_contour_lines_styled` scales its weight by
   /// `render_width / 1000`, so a thickness given in display pixels
@@ -1494,18 +1498,11 @@ impl DensityContourOptions {
         String::new()
       }
     };
-    // Over shading the default line is translucent; on a blank plot
-    // (`ContourShading -> False`) it is solid black.
-    let default_opacity = if self.contour_shading {
-      CONTOUR_LINE_OPACITY
-    } else {
-      1.0
-    };
     let Some(style) = style else {
       return (
         CONTOUR_LINE_COLOR.to_string(),
         points(CONTOUR_LINE_WEIGHT),
-        opacity_attr(default_opacity),
+        opacity_attr(self.contour_line_opacity),
       );
     };
     let color = style.color.map_or_else(
@@ -1517,7 +1514,7 @@ impl DensityContourOptions {
     let opacity = style.opacity.unwrap_or(if style.color.is_some() {
       1.0
     } else {
-      default_opacity
+      self.contour_line_opacity
     });
     // `Dashed`/`Dashing[…]` in the style dashes the lines.
     let dashes = contour_dash_attr(
@@ -3887,10 +3884,8 @@ fn marching_squares_segments_excluding(
             p.x_edges[i][j + 1]
           } else if fx == 0.0 && fy > 0.0 && fy < 1.0 {
             p.y_edges[i][j]
-          } else if fx == 1.0 && fy > 0.0 && fy < 1.0 {
-            p.y_edges[i + 1][j]
           } else {
-            false
+            fx == 1.0 && fy > 0.0 && fy < 1.0 && p.y_edges[i + 1][j]
           }
         })
       };
@@ -5769,16 +5764,20 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
   // `Contours -> n` spaces its levels, and the band colors between them,
-  // over every sampled value: the outlier fence of the automatic range
-  // would drop a genuine minority of values (the inlet ramp of a field
-  // saturated over most of the domain), leaving it without levels or
-  // shading.
+  // over the automatic range Wolfram gives the sampled values (see
+  // `outlier_clipped_extent`): a far outlying tail is cut off, while the
+  // values of a field saturated over most of the domain (whose quantiles
+  // coincide) all count.
   // An explicit `PlotRange -> {zmin, zmax}` fixes the range instead: the
   // levels and band colors span it, and the values beyond it are left
   // blank (the default `ClippingStyle -> None`).
   let range_of = |values: &[f64]| match (opts.value_range, &opts.contours) {
     (Some(range), _) => range,
-    (None, ContourSpec::Count(_)) => full_value_range(values),
+    (None, ContourSpec::Count(_)) => crate::functions::plot::list_value_extent(
+      values.iter().copied(),
+      opts.full_value_range,
+    )
+    .unwrap_or((f64::INFINITY, f64::NEG_INFINITY)),
     (None, _) => opts.sampled_range(values),
   };
   let (v_min, v_max) = range_of(&samples);
@@ -10448,7 +10447,7 @@ fn parse_triples_to_grid(
         z_sum += w * pz;
       }
 
-      grid[i][j] = exact.unwrap_or_else(|| z_sum / w_sum);
+      grid[i][j] = exact.unwrap_or(z_sum / w_sum);
     }
   }
 
