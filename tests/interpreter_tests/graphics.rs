@@ -57715,6 +57715,51 @@ mod grid_frame_and_background {
     assert!(!svg.contains("rgb(0,0,0)"), "{svg}");
   }
 
+  /// `Dividers` rules restyle only the positions they name; every other line
+  /// `Frame -> All` (or a leading `All`) asks for stays. An explicit `False`
+  /// leaves its inner line out. Regression: naming a single position dropped
+  /// all the other inner lines.
+  #[test]
+  fn divider_rules_keep_the_other_frame_all_lines() {
+    // (vertical, horizontal) line counts: every line, then the red ones.
+    let count = |options: &str| {
+      let svg = export_svg(&format!(
+        r#"Grid[{{{{"a", "b", "c"}}, {{"d", "e", "f"}}, {{"g", "h", "i"}}}}, {options}]"#
+      ));
+      let tally = |needle: &str| {
+        let matching: Vec<&str> =
+          svg.lines().filter(|l| l.contains(needle)).collect();
+        let lines = grid_lines(&matching.join("\n"));
+        let vertical = lines.iter().filter(|l| l.0 == l.2).count();
+        (vertical, lines.len() - vertical)
+      };
+      (tally(""), tally("rgb(255,0,0)"))
+    };
+    assert_eq!(
+      count("Frame -> All, Dividers -> {2 -> {Thick, Red}, 3 -> Red}"),
+      ((4, 4), (1, 1))
+    );
+    // An axis without rules keeps its lines as well.
+    assert_eq!(
+      count("Frame -> All, Dividers -> {{-2 -> Red}, {}}"),
+      ((4, 4), (1, 0))
+    );
+    assert_eq!(
+      count("Frame -> All, Dividers -> {{2 -> False}, {3 -> Red}}"),
+      ((3, 4), (0, 1))
+    );
+    assert_eq!(
+      count("Dividers -> {{All, 2 -> Red}, None}"),
+      ((4, 0), (1, 0))
+    );
+    // Without `All` only the named line and the outer frame are drawn.
+    assert_eq!(
+      count("Frame -> True, Dividers -> {2 -> Red, 2 -> Red}"),
+      ((3, 3), (1, 1))
+    );
+    assert_eq!(count("Dividers -> {2 -> Red, 2 -> Red}"), ((1, 1), (1, 1)));
+  }
+
   /// The thickness and dashing in `FrameStyle` draw the frame and every
   /// divider that does not set its own; a divider's own color still wins
   /// and its own thickness overrides the frame's. Regression: `FrameStyle`

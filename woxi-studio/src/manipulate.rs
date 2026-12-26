@@ -799,17 +799,7 @@ impl ControlState {
         // Source form, like the choices: a `TraditionalForm[…]` value has
         // to stay that, not turn into its box rendering.
         let form = woxi::syntax::expr_to_source_form(&expr);
-        // A value saved by another Wolfram build can differ from the
-        // choice recomputed here in the last bits of its machine reals
-        // (`0.23904572186687875` vs `0.23904572186687872`); it is still
-        // that choice, so the popup shows it selected.
-        let index = values.iter().position(|v| *v == form).or_else(|| {
-          let saved = woxi::syntax::string_to_expr(&form).ok()?;
-          values.iter().position(|v| {
-            woxi::syntax::string_to_expr(v)
-              .is_ok_and(|choice| equal_up_to_machine_rounding(&choice, &saved))
-          })
-        });
+        let index = choice_index(values, &form);
         if let Some(i) = index {
           *current_index = i;
           *overflow = None;
@@ -5448,6 +5438,7 @@ impl ManipulateState {
         value_label_runs,
         value_tooltips,
         current_index,
+        overflow,
         ..
       }) = self.controls.iter_mut().find(
         |c| matches!(c, ControlState::Discrete { name: n, .. } if n == name),
@@ -5481,12 +5472,35 @@ impl ManipulateState {
       *value_label_svgs = new_handles;
       value_label_runs.clone_from(new_runs);
       value_tooltips.clone_from(new_tooltips);
-      let kept = selected.and_then(|v| values.iter().position(|nv| *nv == v));
+      // A value the old list lacked (a saved `i = 14` restored while the list
+      // was still `Range[12]`) is selected once the new list offers it.
+      let regained = overflow.as_ref().and_then(|v| choice_index(values, v));
+      if regained.is_some() {
+        *overflow = None;
+      }
+      let kept = regained.or_else(|| {
+        selected.and_then(|v| values.iter().position(|nv| *nv == v))
+      });
       *current_index = kept.unwrap_or_else(|| values.len().saturating_sub(1));
       selection_moved |= kept.is_none();
     }
     selection_moved
   }
+}
+
+/// The position of the choice whose source form is `form`. A value saved by
+/// another Wolfram build can differ from the choice recomputed here in the
+/// last bits of its machine reals (`0.23904572186687875` vs
+/// `0.23904572186687872`); it is still that choice, so the popup shows it
+/// selected.
+fn choice_index(values: &[String], form: &str) -> Option<usize> {
+  values.iter().position(|v| v == form).or_else(|| {
+    let saved = woxi::syntax::string_to_expr(form).ok()?;
+    values.iter().position(|v| {
+      woxi::syntax::string_to_expr(v)
+        .is_ok_and(|choice| equal_up_to_machine_rounding(&choice, &saved))
+    })
+  })
 }
 
 /// A 2D control's dynamic corners re-resolved to points:
@@ -9017,6 +9031,41 @@ mod tests {
       selection("{2, 1/2}"),
       Some((0, Some("{2, 1/2}".to_string())))
     );
+  }
+
+  /// A saved value that only the choice list of the *saved* state offers (the
+  /// list follows another control) selects its choice once the list has been
+  /// re-resolved. Regression: the slider's thumb stayed at the default's
+  /// position while the body and the readout used the saved value.
+  #[test]
+  fn saved_value_selects_choice_of_a_list_grown_by_another_saved_value() {
+    let code = r#"Manipulate[{size, k},
+      {{size, 4}, Range[3, 10]},
+      {{k, 2}, Range[size], Appearance -> "Labeled"}
+    ]"#;
+    let selection = |size: &str, k: &str| {
+      let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+      let mut state =
+        ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+      state.apply_saved_variables(&[
+        ("size".to_string(), size.to_string()),
+        ("k".to_string(), k.to_string()),
+      ]);
+      state.controls.iter().find_map(|c| match c {
+        ControlState::Discrete {
+          name,
+          values,
+          current_index,
+          overflow,
+          ..
+        } if name == "k" => {
+          Some((values.len(), *current_index, overflow.clone()))
+        }
+        _ => None,
+      })
+    };
+    assert_eq!(selection("9", "7"), Some((9, 6, None)));
+    assert_eq!(selection("9", "3"), Some((9, 2, None)));
   }
 
   /// A hidden `ControlType -> None` variable whose default needs helper code

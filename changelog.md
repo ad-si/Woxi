@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- A `Grid` with `Frame -> All` keeps all its lines when `Dividers` rules
+    (`Dividers -> {2 -> Red, 2 -> Red}`) restyle only some of them.
+- Woxi Studio restores a saved `Manipulate` value that is only among the
+    choices of a list following another control (`{k, Range[n]}`).
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)
