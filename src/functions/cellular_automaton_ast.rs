@@ -174,6 +174,36 @@ pub fn cellular_automaton_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // its own: a bare list for a cyclic init, or the `{cells, {background}}`
   // pair that can be fed straight back in for a background init.
   if args.len() == 2 {
+    // A `{cells, bg}` init answers with every cell the step can reach (the
+    // cells grown by the range, whatever their values) and the background
+    // the step leaves behind.
+    if let Expr::List(init) = &args[1]
+      && let [Expr::List(cells), background] = init.as_slice()
+      && !matches!(background, Expr::List(_))
+    {
+      let two_d = matches!(cells.first(), Some(Expr::List(_)));
+      let list = |e: Expr| Expr::List(vec![e].into());
+      let once = list(list(Expr::Integer(1)));
+      let mut spec = vec![once.clone(), id_expr("All")];
+      let mut block = list(background.clone());
+      if two_d {
+        spec.push(id_expr("All"));
+        block = list(block);
+      }
+      let stepped = cellular_automaton_ast(&[
+        args[0].clone(),
+        args[1].clone(),
+        Expr::List(spec.into()),
+      ])?;
+      if !matches!(stepped, Expr::List(_)) {
+        return unevaluated();
+      }
+      let left = cellular_automaton_ast(&[args[0].clone(), block, list(once)])?;
+      if !matches!(left, Expr::List(_)) {
+        return unevaluated();
+      }
+      return Ok(Expr::List(vec![stepped, left].into()));
+    }
     let stepped = cellular_automaton_ast(&[
       args[0].clone(),
       args[1].clone(),
@@ -185,20 +215,6 @@ pub fn cellular_automaton_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let Some(Expr::List(cells)) = states.iter().next() else {
       return unevaluated();
     };
-    // A `{cells, bg}` init keeps its background in the answer.
-    if let Expr::List(init) = &args[1]
-      && init.len() == 2
-      && matches!(&init[0], Expr::List(_))
-      && !matches!(&init[1], Expr::List(_))
-    {
-      return Ok(Expr::List(
-        vec![
-          Expr::List(cells.clone()),
-          Expr::List(vec![init[1].clone()].into()),
-        ]
-        .into(),
-      ));
-    }
     return Ok(Expr::List(cells.clone()));
   }
 
@@ -228,6 +244,12 @@ pub fn cellular_automaton_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
+  if let Some(message) = init_message(&args[1], rule.colors, rule.two_d)
+    .or_else(|| steps_message(&args[2], if rule.two_d { 2 } else { 1 }))
+  {
+    crate::emit_message(&message);
+    return unevaluated();
+  }
   let Some(steps) = parse_step_spec(&args[2]) else {
     return unevaluated();
   };
@@ -395,8 +417,12 @@ fn function_rule_automaton(
   let Expr::List(spec) = &args[0] else {
     return None;
   };
-  let [func, Expr::List(order), nbhd_spec] = spec.as_ref() else {
-    return None;
+  // The range defaults to 1.
+  let default_range = Expr::Integer(1);
+  let (func, order, nbhd_spec) = match spec.as_ref() {
+    [func, Expr::List(order), nbhd_spec] => (func, order, nbhd_spec),
+    [func, Expr::List(order)] => (func, order, &default_range),
+    _ => return None,
   };
   if !order.is_empty() || matches!(func, Expr::Integer(_) | Expr::List(_)) {
     return None;
@@ -734,6 +760,119 @@ struct RuleSpec {
   /// adds `weight * value` to the weighted sum. 1D rules use `drow = 0`.
   neighbors: Vec<(i64, i64, u128)>,
   two_d: bool,
+  /// The number of colors `k`.
+  colors: u128,
+}
+
+/// The message about an initial condition whose cells are not colors
+/// `0, …, k - 1`, or whose background is not made of them.
+fn init_message(init: &Expr, k: u128, two_d: bool) -> Option<String> {
+  let rank = if two_d { 2 } else { 1 };
+  let largest = k.saturating_sub(1);
+  let color = |e: &Expr| as_nonneg_int(e).is_some_and(|c| c <= largest);
+  let cells = |e: &Expr| {
+    let row = |e: &Expr| matches!(e, Expr::List(r) if !r.is_empty() && r.iter().all(color));
+    if two_d {
+      matches!(e, Expr::List(rows) if !rows.is_empty() && rows.iter().all(row))
+    } else {
+      row(e)
+    }
+  };
+  if cells(init) {
+    return None;
+  }
+  let array = format!(
+    "nonempty rank {rank} array whose elements at level {rank} are integers \
+     i in the range 0 <= i <= {largest}."
+  );
+  if let Expr::List(parts) = init
+    && let [aspec, background] = parts.as_ref()
+    && cells(aspec)
+  {
+    if color(background) || cells(background) {
+      return None;
+    }
+    return Some(crate::syntax::format_message_slots(
+      &format!(
+        "CellularAutomaton::bkgdn: The background {{}} should be an integer \
+         i, 0 <= i <= {largest} or a {array}"
+      ),
+      &[background],
+    ));
+  }
+  Some(crate::syntax::format_message_pieces(&[
+    crate::syntax::MessagePiece::Text(
+      "CellularAutomaton::initn: The initial condition specification "
+        .to_string(),
+    ),
+    crate::syntax::MessagePiece::Expr(init),
+    crate::syntax::MessagePiece::Text(format!(
+      " should be of the form aspec, {{aspec, bspec}} or {{{{{{aspec1, \
+       off1}}, {{aspec2, off2}},... {{aspecn, offn}}}}, bspec}} (n > 0). Each \
+       aspec must be a {array}"
+    )),
+  ]))
+}
+
+/// The message about a step specification that cannot be used in
+/// `dimension` space dimensions.
+fn steps_message(spec: &Expr, dimension: usize) -> Option<String> {
+  let say = |template: &str, e: &Expr| {
+    Some(crate::syntax::format_message_slots(template, &[e]))
+  };
+  let (time, space): (&Expr, &[Expr]) = match spec {
+    Expr::List(items) if !items.is_empty() => (&items[0], &items.as_ref()[1..]),
+    other => (other, &[]),
+  };
+  if space.len() > dimension
+    || !matches!(time, Expr::Integer(_) | Expr::List(_))
+  {
+    return say(
+      &format!(
+        "CellularAutomaton::offg: The offset specification {{}} should be an \
+         integer or {{offt, offx1, offx2, ... offxk}}, where offt is present \
+         and k does not exceed {dimension}, the number of spatial dimensions."
+      ),
+      spec,
+    );
+  }
+  if let Expr::Integer(t) = time
+    && *t < 0
+  {
+    return say(
+      &format!(
+        "CellularAutomaton::offts: The number of steps {} requested by \
+         temporal offset specification {{}} must be a positive machine \
+         integer.",
+        t + 1
+      ),
+      time,
+    );
+  }
+  if parse_tspec(time).is_none()
+    && matches!(time, Expr::List(items)
+      if items.iter().any(|i| matches!(i, Expr::Identifier(_) | Expr::Real(_))))
+  {
+    return say(
+      "CellularAutomaton::offtg: Temporal offset specification {} should be \
+       t, {t}, {{t}}, {t1, t2} or {t1, t2, dt}, where t, t1, t2 and dt are \
+       machine integers and dt is positive.",
+      time,
+    );
+  }
+  let (at, bad) = space
+    .iter()
+    .enumerate()
+    .find(|(_, x)| parse_cell_spec(x).is_none())?;
+  say(
+    &format!(
+      "CellularAutomaton::offxg: The spatial offset specification {{}} for \
+       dimension {} should be x, {{x}}, {{{{x}}}}, {{x1, x2}} or {{x1, x2, \
+       dx}}, where x, x1, x2 and dx are machine integers and dx is positive.",
+      at + 1
+    ),
+    bad,
+  )
 }
 
 /// How one space axis of the result is chosen.
@@ -928,11 +1067,50 @@ fn parse_neighborhood(
 /// Parse a rule spec. `Err` carries the message to emit.
 fn parse_rule(expr: &Expr) -> Result<RuleSpec, String> {
   let nspecnl = || {
-    format!(
-      "CellularAutomaton::nspecnl: Rule specification {} should be an Integer, a List, a pure Boolean function, a String or an Association.",
-      expr_to_string(expr)
+    crate::syntax::format_message_slots(
+      "CellularAutomaton::nspecnl: Rule specification {} should be an \
+       Integer, a List, a pure Boolean function, a String or an Association.",
+      &[expr],
     )
   };
+  let number = match expr {
+    Expr::List(items) if items.len() == 2 || items.len() == 3 => &items[0],
+    other => other,
+  };
+  let negative = matches!(number, Expr::Integer(n) if *n < 0)
+    || matches!(number, Expr::BigInteger(n)
+      if n.sign() == num_bigint::Sign::Minus);
+  if negative {
+    return Err(crate::syntax::format_message_slots(
+      "CellularAutomaton::rneg: The specified rule number {} should be \
+       non-negative.",
+      &[number],
+    ));
+  }
+  if let Expr::List(items) = expr
+    && let [Expr::Integer(_) | Expr::BigInteger(_), colors, ..] = items.as_ref()
+    && items.len() <= 3
+    && !matches!(colors, Expr::List(_))
+    && !matches!(colors, Expr::Integer(k) if *k > 1)
+  {
+    return Err(crate::syntax::format_message_slots(
+      "CellularAutomaton::kspec: Since position 1 of rule specification {} \
+       is not a function or rule list, position 2 (if present) must be of the \
+       form k, {k, 1} or {k, wts}, where k is a machine integer > 1 and wts \
+       is a nonempty array of non-negative machine integers.",
+      &[expr],
+    ));
+  }
+  if let Expr::List(items) = expr
+    && let [Expr::Identifier(_), _, ..] = items.as_ref()
+    && items.len() <= 3
+  {
+    return Err(crate::syntax::format_message_slots(
+      "CellularAutomaton::nocol: Since position 2 of rule specification {} \
+       is not {}, position 1 must be an integer or a pure Boolean function.",
+      &[expr, &Expr::List(vec![].into())],
+    ));
+  }
   let (n, k, neighbors, two_d) = match expr {
     Expr::Integer(n) if *n >= 0 => (
       BigInt::from(*n),
@@ -1021,6 +1199,7 @@ fn parse_rule(expr: &Expr) -> Result<RuleSpec, String> {
     digits,
     neighbors,
     two_d,
+    colors: k,
   })
 }
 
@@ -1108,6 +1287,7 @@ fn growth_rule(pairs: &[(Expr, Expr)]) -> Option<RuleSpec> {
     digits,
     neighbors,
     two_d: dimension == 2,
+    colors: 2,
   })
 }
 

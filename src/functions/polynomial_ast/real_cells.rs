@@ -10,7 +10,7 @@ use super::*;
 use crate::functions::math_ast::try_eval_to_f64;
 
 /// A boolean formula over the comparison atoms.
-enum Formula {
+pub(super) enum Formula {
   Const(bool),
   Atom(usize),
   And(Vec<Formula>),
@@ -27,7 +27,7 @@ impl Formula {
   /// The truth of the formula; `None` is a comparison without a value (a
   /// pole, the logarithm of a negative number). Such a comparison does not
   /// hold and neither does its negation.
-  fn holds(&self, atoms: &[Option<bool>]) -> Option<bool> {
+  pub(super) fn holds(&self, atoms: &[Option<bool>]) -> Option<bool> {
     let all = |fs: &[Formula]| {
       let mut undefined = false;
       for f in fs {
@@ -358,8 +358,8 @@ fn comp_op_named(name: &str) -> Option<CompOp> {
   })
 }
 
-struct Parser {
-  atoms: Vec<(Expr, CompOp)>,
+pub(super) struct Parser {
+  pub(super) atoms: Vec<(Expr, CompOp)>,
 }
 
 impl Parser {
@@ -389,7 +389,7 @@ impl Parser {
     args.iter().map(|a| self.parse(a)).collect()
   }
 
-  fn parse(&mut self, e: &Expr) -> Option<Formula> {
+  pub(super) fn parse(&mut self, e: &Expr) -> Option<Formula> {
     match e {
       Expr::Identifier(b) if b == "True" => Some(Formula::Const(true)),
       Expr::Identifier(b) if b == "False" => Some(Formula::Const(false)),
@@ -480,7 +480,10 @@ fn abs_terms(e: &Expr, var: &str, out: &mut Vec<Expr>) {
 }
 
 /// The real roots and poles of the rational function `e` of `var`.
-fn rational_roots(e: &Expr, var: &str) -> Option<Vec<(f64, Expr, bool)>> {
+pub(super) fn rational_roots(
+  e: &Expr,
+  var: &str,
+) -> Option<Vec<(f64, Expr, bool)>> {
   let together = crate::evaluator::evaluate_function_call_ast(
     "Together",
     std::slice::from_ref(e),
