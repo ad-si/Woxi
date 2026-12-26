@@ -5,6 +5,11 @@
 - `Graphics3D` shows the labels of `Tooltip[g, label]` on hover in Woxi
     Studio, and takes options given as `Dynamic[x]` or with `:>`
     (`PlotRange -> Dynamic[r]`) at their current values.
+- A `Manipulate` choice labeled with arithmetic around a `TraditionalForm`
+    formula (`TraditionalForm[Log[x]]^2`) is typeset with italic letters like
+    a bare `TraditionalForm` choice, instead of as upright text.
+- `Integrate` gives up on integrals without a closed form about twice as
+    fast: an integrand reached along several paths is searched only once.
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)
