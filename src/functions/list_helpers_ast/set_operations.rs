@@ -1480,7 +1480,7 @@ pub fn symmetric_difference_ast(
     .collect();
 
   // Sort canonically (matching Complement/Union behavior)
-  result.sort_by_key(expr_to_string);
+  sort_canonical(&mut result);
 
   Ok(Expr::List(result.into()))
 }

@@ -1533,6 +1533,38 @@ pub fn fourier_sin_cos_coefficient_ast(
     return Ok(unevaluated(args));
   }
 
+  // Nothing has no waves, and a constant only the zeroth cosine.
+  if matches!(&args[0], Expr::Integer(0))
+    || !sine
+      && matches!(&n_arg, Expr::Identifier(_))
+      && !matches!(&args[0], Expr::Integer(1))
+      && crate::functions::calculus_ast::is_constant_wrt(&args[0], &t_var)
+  {
+    return Ok(Expr::Integer(0));
+  }
+  // Higher powers at a given cosine: the integral itself.
+  if !sine
+    && matches!(&n_arg, Expr::Integer(_))
+    && poly_coeffs(&args[0], &t_var).is_some_and(|c| c.len() > 4)
+  {
+    let wave = call1("Cos", times2(n_arg.clone(), args[1].clone()));
+    return crate::evaluator::evaluate_expr_to_expr(&call1(
+      "Together",
+      times(vec![
+        div2(Expr::Integer(2), const_expr("Pi")),
+        call(
+          "Integrate",
+          vec![
+            times2(args[0].clone(), wave),
+            Expr::List(
+              vec![args[1].clone(), Expr::Integer(0), const_expr("Pi")].into(),
+            ),
+          ],
+        ),
+      ]),
+    ));
+  }
+
   // Single monomial c*t^k with rational c, k <= 3
   let Some(coeffs) = poly_coeffs(&args[0], &t_var) else {
     return Ok(unevaluated(args));

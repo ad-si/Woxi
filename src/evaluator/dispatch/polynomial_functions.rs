@@ -1677,6 +1677,20 @@ pub fn dispatch_polynomial_functions(
     {
       return Some(Ok(unevaluated("Solve", args)));
     }
+    // Without variables, a truth value over a domain has one or no solution.
+    "Solve"
+      if args.len() == 2
+        && matches!(&args[0], Expr::Identifier(t) if t == "True" || t == "False")
+        && matches!(&args[1], Expr::Identifier(d) if solve_domain_name(d)) =>
+    {
+      let solutions = if matches!(&args[0], Expr::Identifier(t) if t == "True")
+      {
+        vec![Expr::List(vec![].into())]
+      } else {
+        vec![]
+      };
+      return Some(Ok(Expr::List(solutions.into())));
+    }
     // Solve[eqns, vars, (dom,) opts…]: `WorkingPrecision -> p` solves
     // exactly and numericizes to p digits; a third argument that is no
     // domain is a variable to eliminate (Solve::bdomv), dropped when the
@@ -4292,16 +4306,7 @@ fn contains_subexpression(expr: &Expr, part: &Expr) -> bool {
 /// The number standing in an assumption argument, alone or as an element of
 /// a list of assumptions: no condition, so not a well-formed assumption.
 fn non_assumption(assumption: &Expr) -> Option<&Expr> {
-  let number = |e: &Expr| {
-    matches!(
-      e,
-      Expr::Integer(_)
-        | Expr::BigInteger(_)
-        | Expr::Real(_)
-        | Expr::BigFloat(..)
-    ) || matches!(e, Expr::FunctionCall { name, args }
-      if name == "Rational" && args.len() == 2)
-  };
+  let number = crate::functions::predicate_ast::is_numeric_q;
   match assumption {
     Expr::List(items) => items.iter().find(|i| number(i)),
     other => number(other).then_some(other),

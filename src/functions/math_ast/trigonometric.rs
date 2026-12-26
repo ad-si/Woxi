@@ -3619,6 +3619,27 @@ fn log_base_exact(base: i128, p: i128, q: i128) -> Option<Expr> {
   Some(make_rational(a - c, s))
 }
 
+/// `Log[pb/qb, p/q]` for a fractional base when it is a rational number.
+fn rational_log(pb: i128, qb: i128, p: i128, q: i128) -> Option<Expr> {
+  use num_bigint::BigInt;
+  if pb <= 0 || qb <= 0 || p <= 0 || q <= 0 || p == q {
+    return None;
+  }
+  let ln = |n: i128, d: i128| (n as f64).ln() - (d as f64).ln();
+  let ratio = ln(p, q) / ln(pb, qb);
+  // A fraction of machine integers is no higher power than the 126th.
+  let (num, den) = (1..=126u32).find_map(|den| {
+    let num = (ratio * f64::from(den)).round();
+    ((ratio * f64::from(den) - num).abs() < 1e-9 && num.abs() <= 126.0)
+      .then_some((num as i128, den))
+  })?;
+  let (up, down) = if num < 0 { (qb, pb) } else { (pb, qb) };
+  let e = num.unsigned_abs() as u32;
+  let equal = BigInt::from(up).pow(e) * BigInt::from(q).pow(den)
+    == BigInt::from(p).pow(den) * BigInt::from(down).pow(e);
+  equal.then(|| make_rational(num, i128::from(den)))
+}
+
 pub fn log_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if !args.is_empty()
     && matches!(&args[0], Expr::Identifier(s) if s == "Indeterminate")
@@ -3991,6 +4012,13 @@ pub fn log_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && p > 0
         && q > 0
         && let Some(result) = log_base_exact(base, p, q)
+      {
+        return Ok(result);
+      }
+      if let (Some((pb, qb)), Some((p, q))) =
+        (expr_to_rational(&args[0]), expr_to_rational(&args[1]))
+        && qb > 1
+        && let Some(result) = rational_log(pb, qb, p, q)
       {
         return Ok(result);
       }

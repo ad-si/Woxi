@@ -415,7 +415,7 @@ fn is_delayed_entry(key: &Expr, value: &Expr) -> bool {
 /// Whether `expr` holds anything that makes it a pattern rather than a
 /// literal: a pattern object `contains_pattern` recognizes, or one of the
 /// pattern heads that can stand among literal arguments.
-fn has_pattern_construct(expr: &Expr) -> bool {
+pub(crate) fn has_pattern_construct(expr: &Expr) -> bool {
   if contains_pattern(expr) {
     return true;
   }
@@ -4656,49 +4656,9 @@ fn get_sequence_info(pattern: &Expr) -> Option<SeqInfo> {
         && !args.is_empty()
         && args.len() <= 2 =>
     {
-      let is_null = name == "RepeatedNull";
-      let (mut min, mut max): (usize, Option<usize>) =
-        if is_null { (0, None) } else { (1, None) };
-
-      // Parse optional count spec: {n}, {min, max}, or bare n
-      //   `Repeated[pat, {n}]`        — exactly n matches
-      //   `Repeated[pat, {min, max}]` — between min and max matches
-      //   `Repeated[pat, n]`          — between 1 and n (or 0 and n for
-      //                                 RepeatedNull); the bare integer
-      //                                 caps the max but keeps the
-      //                                 default minimum.
-      if args.len() == 2 {
-        let spec_items: Option<&[Expr]> = match &args[1] {
-          Expr::List(items) => Some(items),
-          Expr::FunctionCall {
-            name: list_name,
-            args: spec,
-          } if list_name == "List" => Some(spec),
-          _ => None,
-        };
-        if let Some(items) = spec_items {
-          match items.len() {
-            1 => {
-              if let Expr::Integer(n) = &items[0] {
-                let n = *n as usize;
-                min = n;
-                max = Some(n);
-              }
-            }
-            2 => {
-              if let Expr::Integer(lo) = &items[0] {
-                min = *lo as usize;
-              }
-              if let Expr::Integer(hi) = &items[1] {
-                max = Some(*hi as usize);
-              }
-            }
-            _ => {}
-          }
-        } else if let Expr::Integer(n) = &args[1] {
-          max = Some(*n as usize);
-        }
-      }
+      // An invalid count never matches.
+      let (min, max) =
+        repeated_bounds(name, args.get(1)).unwrap_or((usize::MAX, None));
 
       Some(SeqInfo {
         name: String::new(),
@@ -4713,6 +4673,59 @@ fn get_sequence_info(pattern: &Expr) -> Option<SeqInfo> {
     }
     _ => None,
   }
+}
+
+/// The least and the greatest number of repetitions of `Repeated[p, spec]`
+/// and `RepeatedNull[p, spec]`: `n` stands for at most n, `{n}` for exactly
+/// n and `{m, n}` for m up to n. The error is the message for an invalid
+/// specification, up to the call it names.
+pub(crate) fn repeated_bounds(
+  name: &str,
+  spec: Option<&Expr>,
+) -> Result<(usize, Option<usize>), &'static str> {
+  const RANGE: &str = "::range: Range specification in integers (max or \
+                       {min, max}) expected at position 2 in ";
+  let least = usize::from(name == "Repeated");
+  let count = |e: &Expr| match e {
+    Expr::Integer(n) if *n >= 0 => usize::try_from(*n).map_err(|_| RANGE),
+    _ => Err(RANGE),
+  };
+  let upper = |e: &Expr| match e {
+    Expr::Identifier(s) if s == "Infinity" => Ok(None),
+    other => count(other).map(Some),
+  };
+  let (min, max) = match spec {
+    None => return Ok((least, None)),
+    Some(Expr::List(items)) => match &items[..] {
+      [n] => (count(n)?, Some(count(n)?)),
+      [m, n] => (count(m)?, upper(n)?),
+      _ => return Err(RANGE),
+    },
+    Some(n) => (least, upper(n)?),
+  };
+  if max.is_some_and(|max| max < min) {
+    return Err("::order: Range out of order in ");
+  }
+  Ok((min, max))
+}
+
+/// Reports the first `Repeated` in `pattern` with an invalid count.
+pub(crate) fn report_invalid_repetition(pattern: &Expr) -> bool {
+  if let Expr::FunctionCall { name, args } = pattern
+    && (name == "Repeated" || name == "RepeatedNull")
+    && args.len() == 2
+    && let Err(text) = repeated_bounds(name, args.get(1))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}{text}"),
+      pattern,
+      ".",
+    ));
+    return true;
+  }
+  crate::syntax::expr_children(pattern)
+    .into_iter()
+    .any(report_invalid_repetition)
 }
 
 /// Apply a PatternTest function to an expression, returning true if it passes.
@@ -5149,25 +5162,8 @@ fn match_args_with_prior(
     && !group.is_empty()
   {
     let k = group.len();
-    let mut min_reps = usize::from(name == "Repeated");
-    let mut max_reps = usize::MAX;
-    if let Some(spec) = args.get(1) {
-      match spec {
-        Expr::Integer(n) if *n >= 0 => max_reps = *n as usize,
-        Expr::List(bounds) => match &bounds[..] {
-          [Expr::Integer(n)] if *n >= 0 => {
-            min_reps = *n as usize;
-            max_reps = *n as usize;
-          }
-          [Expr::Integer(lo), Expr::Integer(hi)] if *lo >= 0 && *hi >= *lo => {
-            min_reps = *lo as usize;
-            max_reps = *hi as usize;
-          }
-          _ => {}
-        },
-        _ => {}
-      }
-    }
+    let (min_reps, max_reps) = repeated_bounds(name, args.get(1)).ok()?;
+    let mut max_reps = max_reps.unwrap_or(usize::MAX);
     let rest_min = min_args_for_patterns(rest_pats);
     let available = expr_args.len().checked_sub(rest_min)?;
     max_reps = max_reps.min(available / k);

@@ -38694,4 +38694,1041 @@ mod mutated_test_snippets {
       ],
     );
   }
+
+  #[test]
+  fn seed_1107_1() {
+    for (input, expected) in [
+      (
+        "Integrate[t/(t^2 + 2 t + 1), t]",
+        "(1 + t)^(-1) + Log[1 + t]",
+      ),
+      (
+        "InverseSeries[Series[Sin[x^2], {x, 0, 5}]]",
+        "SeriesData[x, 0, {1}, 1, 5, 2]",
+      ),
+      (
+        "InverseSeries[Series[x^2 + x^3, {x, 0, 5}]]",
+        "SeriesData[x, 0, {1, -1/2, 5/8, -1}, 1, 5, 2]",
+      ),
+      (
+        "InverseSeries[Series[4 x^2 + x^3, {x, 0, 5}]]",
+        "SeriesData[x, 0, {1/2, -1/32, 5/1024, -1/1024}, 1, 5, 2]",
+      ),
+      (
+        "InverseSeries[Series[x^3, {x, 0, 5}]]",
+        "SeriesData[x, 0, {1}, 1, 4, 3]",
+      ),
+      (
+        "FindInstance[x^2 - 5 x + 2 == 0, x]",
+        "{{x -> (5 - Sqrt[17])/2}}",
+      ),
+      ("FindInstance[x^2 - 3 == 0, x]", "{{x -> -Sqrt[3]}}"),
+      ("FindInstance[x^3 - 2 x == 0, x]", "{{x -> 0}}"),
+      ("FindInstance[x^2 + 1 == 0, x]", "{{x -> -I}}"),
+      (
+        "FindInstance[x^2 - 5 x + 2 == 0, x, Reals]",
+        "{{x -> (5 - Sqrt[17])/2}}",
+      ),
+      ("Solve[5 >= 9, Integers]", "{}"),
+      ("FindInstance[x^4 - 5 x^2 + 6 == 0, x]", "{{x -> -Sqrt[3]}}"),
+      ("FindInstance[x^3 - x == 0, x]", "{{x -> 0}}"),
+      ("FindInstance[x^3 == 1, x]", "{{x -> 1}}"),
+      (
+        "FindInstance[x^3 == 2, x]",
+        "{{x -> Root[-2 + #1^3 & , 1, 0]}}",
+      ),
+      (
+        "FindInstance[x^2 - 4 x + 1 == 0, x]",
+        "{{x -> 2 - Sqrt[3]}}",
+      ),
+      (
+        "FindInstance[x^2 + x + 1 == 0, x]",
+        "{{x -> (-1 - I*Sqrt[3])/2}}",
+      ),
+      ("FindInstance[(x - 1) (x^2 - 2) == 0, x]", "{{x -> 1}}"),
+      ("FindInstance[(x - 3) (x^2 - 2) == 0, x]", "{{x -> 3}}"),
+      ("FindInstance[(x - 1) (x^2 + 2) == 0, x]", "{{x -> 1}}"),
+      ("FindInstance[x^6 == 1, x]", "{{x -> 1}}"),
+      ("FindInstance[x^3 - x == 0, x, Integers]", "{{x -> 0}}"),
+      (
+        "FindInstance[x (x - 1) (x + 1) (x - 2) == 0, x]",
+        "{{x -> 0}}",
+      ),
+      (
+        "FindInstance[x (x - 1) (x - 3) (x - 2) == 0, x]",
+        "{{x -> 0}}",
+      ),
+      ("FindInstance[Sin[x] == 0, x]", "{{x -> 0}}"),
+      (
+        "FindInstance[x^2 == 2 && y == x, {x, y}]",
+        "{{x -> -Sqrt[2], y -> -Sqrt[2]}}",
+      ),
+      ("FindInstance[x == 1 || x == 2, x]", "{{x -> 1}}"),
+      (
+        "FindInstance[x^5 - x - 1 == 0, x]",
+        "{{x -> Root[-1 - #1 + #1^5 & , 1, 0]}}",
+      ),
+      ("FindInstance[x^3 == 8, x]", "{{x -> 2}}"),
+      (
+        "FindInstance[x^3 == 2, x, Reals]",
+        "{{x -> Root[-2 + #1^3 & , 1, 0]}}",
+      ),
+      (
+        "FindInstance[(x^2 - 10 x + 1) (x^2 - 2) == 0, x]",
+        "{{x -> -Sqrt[2]}}",
+      ),
+      (
+        "FindInstance[(x^2 - 2) (x^3 - 3) == 0, x]",
+        "{{x -> -Sqrt[2]}}",
+      ),
+      (
+        "FindInstance[(x^2 + 1) (x^2 - 2) == 0, x]",
+        "{{x -> -Sqrt[2]}}",
+      ),
+      (
+        "FindInstance[x^4 == 2, x]",
+        "{{x -> Root[-2 + #1^4 & , 1, 0]}}",
+      ),
+      (
+        "FindInstance[x^4 + 1 == 0, x]",
+        "{{x -> Root[1 + #1^4 & , 1, 0]}}",
+      ),
+      (
+        "FindInstance[2 x^2 + x - 2 == 0, x]",
+        "{{x -> (-1 - Sqrt[17])/4}}",
+      ),
+      ("FindInstance[x^2 == 1/2, x]", "{{x -> -(1/Sqrt[2])}}"),
+      (
+        "FindInstance[x^3 - 3 x + 1 == 0, x]",
+        "{{x -> Root[1 - 3*#1 + #1^3 & , 1, 0]}}",
+      ),
+      ("FindInstance[-x^2 + 5 == 0, x]", "{{x -> -Sqrt[5]}}"),
+      ("FindInstance[x^2 + 2 x + 5 == 0, x]", "{{x -> -1 - 2*I}}"),
+      ("FindInstance[x^2 == 2 x, x]", "{{x -> 0}}"),
+      ("PartialCorrelationFunction[{1, 7, 2}, {1}]", "{-121/186}"),
+      ("Exponent[Limit[f[x], x -> 0], x]", "0"),
+      ("Exponent[Sin[x], x]", "0"),
+      ("Exponent[f[x], x]", "0"),
+      ("Exponent[x Sin[x], x]", "1"),
+      ("Exponent[x^2 Sin[x] + x^3, x]", "3"),
+      ("Exponent[Sin[x]^2, x]", "0"),
+      ("Exponent[x f[x] + f[x]^2, x]", "1"),
+      ("Exponent[Sin[x], x, Min]", "0"),
+      ("Exponent[Sin[x], x, List]", "{0}"),
+      ("Exponent[x Sin[x] + 1, x, List]", "{0, 1}"),
+      ("Exponent[{x, Sin[x]}, x]", "{1, 0}"),
+      ("Exponent[x == 2, x]", "0"),
+      ("Exponent[f[x][y], x]", "0"),
+      ("Exponent[(1 + Sin[x])^2, x]", "0"),
+      ("Exponent[Abs[x], x]", "0"),
+      ("CovarianceFunction[{1, 7, 2}, {1}]", "{62/9, -121/27}"),
+      ("CorrelationFunction[{1, 7, 2}, {1}]", "{1, -121/186}"),
+      ("CorrelationFunction[{1, 7, 2}, {0, 1}]", "{1, -121/186}"),
+      ("PartialCorrelationFunction[{1, 7, 2, 5}, -1]", "-269/364"),
+      (
+        "PartialCorrelationFunction[{1, 7, 2, 5}, {2}]",
+        "{-269/364, -6891/20045}",
+      ),
+      (
+        "PartialCorrelationFunction[{1, 7, 2, 5}, {1, 2}]",
+        "{-269/364, -6891/20045}",
+      ),
+      (
+        "PartialCorrelationFunction[{1, 7, 2, 5}, {1, 3, 2}]",
+        "{-269/364, -64751/1460094}",
+      ),
+      ("Solve[False, Reals]", "{}"),
+      ("Solve[True, Integers]", "{{}}"),
+      (
+        "Integrate[t^2/(t + 1)^2, t]",
+        "t - (1 + t)^(-1) - 2*Log[1 + t]",
+      ),
+      ("Integrate[t/(t + 1)^2, t]", "(1 + t)^(-1) + Log[1 + t]"),
+      (
+        "Integrate[(t^2 + 1)/(t + 1)^2, t]",
+        "t - 2/(1 + t) - 2*Log[1 + t]",
+      ),
+      (
+        "Integrate[(2 t + 3)/(t^2 + 2 t + 1), t]",
+        "-(1 + t)^(-1) + 2*Log[1 + t]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1107_2() {
+    for (input, expected) in [
+      (
+        "Integrate[(2 t + 3)/(4 t^2 + 4 t + 1), t]",
+        "-(1 + 2*t)^(-1) + Log[1 + 2*t]/2",
+      ),
+      (
+        "CorrelationFunction[{1, 7, 2, 5}, {2, 1}]",
+        "{71/182, -269/364}",
+      ),
+      (
+        "CorrelationFunction[{1, 7, 2, 5}, {0, 3, 2}]",
+        "{1, 71/182}",
+      ),
+      (
+        "CorrelationFunction[{1, 7, 2, 5}, {-1, 1}]",
+        "{-269/364, 1, -269/364}",
+      ),
+      (
+        "CorrelationFunction[{1, 7, 2, 5}, {-2}]",
+        "{71/182, -269/364, 1}",
+      ),
+      (
+        "CovarianceFunction[{1, 7, 2, 5}, {1, 2}]",
+        "{-269/64, 71/32}",
+      ),
+      (
+        "CovarianceFunction[{1, 7, 2, 5}, {2, 1}]",
+        "{71/32, -269/64}",
+      ),
+      (
+        "AbsoluteCorrelationFunction[{1, 7, 2, 5}, {2, 1}]",
+        "{37/4, 31/4}",
+      ),
+      (
+        "AbsoluteCorrelationFunction[{1, 7, 2, 5}, {0, 3, 2}]",
+        "{79/4, 37/4}",
+      ),
+      (
+        "PartialCorrelationFunction[{1, 7, 2, 5}, {2, 1}]",
+        "{-6891/20045, -269/364}",
+      ),
+      (
+        "InverseSeries[Series[-x^2 + x^3, {x, 0, 5}]]",
+        "SeriesData[x, 0, {-I, -1/2, (5*I)/8, 1}, 1, 5, 2]",
+      ),
+      (
+        "InverseSeries[Series[2 x^2 + x^3, {x, 0, 4}]]",
+        "SeriesData[x, 0, {1/Sqrt[2], -1/8, 5/(64*Sqrt[2])}, 1, 4, 2]",
+      ),
+      (
+        "InverseSeries[Series[1 - Cos[x], {x, 0, 6}]]",
+        "SeriesData[x, 0, {Sqrt[2], 0, 1/(6*Sqrt[2]), 0, 3/(80*Sqrt[2])}, 1, 6, 2]",
+      ),
+      (
+        "InverseSeries[Series[x^2 + x^3, {x, 0, 5}], y]",
+        "SeriesData[y, 0, {1, -1/2, 5/8, -1}, 1, 5, 2]",
+      ),
+      (
+        "InverseSeries[Series[2 x^3 + x^4, {x, 0, 5}]]",
+        "SeriesData[x, 0, {2^(-1/3), -1/6*1/2^(2/3), 1/24}, 1, 4, 3]",
+      ),
+      (
+        "InverseSeries[Series[a x^2 + x^3, {x, 0, 4}]]",
+        "SeriesData[x, 0, {1/Sqrt[a], -1/2*1/a^2, 5/(8*a^(7/2))}, 1, 4, 2]",
+      ),
+      (
+        "InverseSeries[Series[1 + x^2, {x, 0, 4}]]",
+        "SeriesData[x, 1, {1}, 1, 4, 2]",
+      ),
+      (
+        "InverseSeries[Series[a x + x^2, {x, 0, 4}]]",
+        "SeriesData[x, 0, {a^(-1), -a^(-3), 2/a^5, -5/a^7}, 1, 5, 1]",
+      ),
+      ("FindInstance[Cos[x] == 1, x]", "{{x -> 0}}"),
+      ("FindInstance[x == 2 || x == 1, x]", "{{x -> 2}}"),
+      ("FindInstance[x == 3 || x == -1 || x == 0, x]", "{{x -> 3}}"),
+      ("FindInstance[(2 x - 1) (x + 3) == 0, x]", "{{x -> -3}}"),
+      (
+        "FindInstance[{x^2 == 2, y^2 == 3}, {x, y}]",
+        "{{x -> -Sqrt[2], y -> -Sqrt[3]}}",
+      ),
+      ("FindInstance[x^4 - 3 x^2 + 2 == 0, x]", "{{x -> 1}}"),
+      (
+        r#"StringCases["aab", Repeated["a", {1, Infinity}]]"#,
+        "{aa}",
+      ),
+      ("SymmetricDifference[{1, 2, 3}, {1, 12, 3}]", "{2, 12}"),
+      (
+        "SymmetricDifference[{5, 2, 3}, {1, 12, 3}, {4, 12}]",
+        "{1, 2, 4, 5}",
+      ),
+      ("SymmetricDifference[{c, a}, {b, a}]", "{b, c}"),
+      ("Log[1/8, 2]", "-1/3"),
+      ("Log[1/8, 1/2]", "1/3"),
+      ("Log[4/9, 2/3]", "1/2"),
+      ("Log[4/9, 3/2]", "-1/2"),
+      ("Log[8, 1/4]", "-2/3"),
+      ("Log[1/2, 3]", "-(Log[3]/Log[2])"),
+      ("Log[27, 9]", "2/3"),
+      ("Log[1/4, 8]", "-3/2"),
+      ("Dimensions[7/2]", "{}"),
+      ("Dimensions[2 + 3 I]", "{}"),
+      ("Dimensions[1/x]", "{2}"),
+      ("Length[7/2]", "0"),
+      ("TrimmedMean[5, 0.1]", "TrimmedMean[5, 0.1]"),
+      ("Together[E^(-y) + 1]", "(1 + E^y)/E^y"),
+      ("Together[2^(-y) + 1]", "(1 + 2^y)/2^y"),
+      ("Together[x^(-y) + 1]", "(1 + x^y)/x^y"),
+      ("Together[E^(1 - y) + 1]", "(E + E^y)/E^y"),
+      ("MinimalPolynomial[Cos[Pi/8], x]", "1 - 8*x^2 + 8*x^4"),
+      (
+        "MinimalPolynomial[Cos[Pi/16], x]",
+        "1 - 32*x^2 + 160*x^4 - 256*x^6 + 128*x^8",
+      ),
+      ("MinimalPolynomial[Sin[Pi/8], x]", "1 - 8*x^2 + 8*x^4"),
+      (
+        "MinimalPolynomial[Cos[2 Pi/7], x]",
+        "-1 - 4*x + 4*x^2 + 8*x^3",
+      ),
+      ("MinimalPolynomial[Tan[Pi/8], x]", "-1 + 2*x + x^2"),
+      ("MinimalPolynomial[Sin[Pi/5], x]", "5 - 20*x^2 + 16*x^4"),
+      ("BlockMap[{a, b, c}, UpTo[3], 6]", "{}"),
+      (
+        "BlockMap[f, Range[5], UpTo[2]]",
+        "{f[{1, 2}], f[{3, 4}], f[{5}]}",
+      ),
+      (
+        "TranslationTransform[{1, 2}][5]",
+        "TransformationFunction[{{1, 0, 1}, {0, 1, 2}, {0, 0, 1}}][5]",
+      ),
+      ("FourierCosCoefficient[t^4, t, 4]", "(-3 + 8*Pi^2)/16"),
+      ("FourierCosCoefficient[t^3, t, 2]", "(3*Pi)/2"),
+      ("FourierCosCoefficient[t^2, t, 0]", "(2*Pi^2)/3"),
+      ("FourierSinCoefficient[0, t, n]", "0"),
+      ("FourierCosCoefficient[0, t, n]", "0"),
+      ("FourierCosCoefficient[5, t, n]", "0"),
+      (
+        "FourierSinCoefficient[5, t, n]",
+        "(-10*(-1 + (-1)^n))/(n*Pi)",
+      ),
+      ("Exponent[7, 7]", "0"),
+      ("Exponent[x, 2]", "0"),
+      ("Exponent[5 x, 5]", "0"),
+      ("Exponent[Series[Exp[x], {x, 0, 5}], x]", "5"),
+      ("Exponent[Series[Sin[x], {x, 0, 3}], x]", "3"),
+      ("Arg[Sqrt[a] + I]", "Arg[I + Sqrt[a]]"),
+      (
+        "CumulantGeneratingFunction[LogisticDistribution[m, 100], t]",
+        "m*t - Log[Sinc[100*Pi*t]]",
+      ),
+      (
+        "CumulantGeneratingFunction[LogisticDistribution[m, b], t]",
+        "m*t - Log[Sinc[b*Pi*t]]",
+      ),
+      (
+        "MomentGeneratingFunction[LogisticDistribution[m, 100], t]",
+        "E^(m*t)/Sinc[100*Pi*t]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1107_3() {
+    for (input, expected) in [
+      (
+        "CumulantGeneratingFunction[GumbelDistribution[a, b], t]",
+        "a*t + LogGamma[1 + b*t]",
+      ),
+      ("Round[1.3 + 0.7 I, 1.3 + 0.7 I]", "1.3 + 0.7*I"),
+      ("Floor[1.3 + 0.7 I, 1.3 + 0.7 I]", "1.3 + 0.7*I"),
+      ("Floor[3. + 2. I, 1.3 + 0.7 I]", "2.6 + 1.4*I"),
+      ("Sum[0^n, {n, 1, Infinity}]", "0"),
+      ("BSplineBasis[3, 7, x]", "BSplineBasis[3, 7, x]"),
+      ("Simplify[a + b, a + b]", "True"),
+      ("Simplify[x, x + 1]", "x"),
+      ("Refine[x, x + 1]", "x"),
+      ("FullSimplify[x, x^2]", "x"),
+      (
+        "FunctionExpand[FactorialPower[x, 3]]",
+        "(-2 + x)*(-1 + x)*x",
+      ),
+      ("FactorialPower[x, 3, x]", "FactorialPower[x, 3, x]"),
+      ("FactorialPower[x, 2, x/2]", "FactorialPower[x, 2, x/2]"),
+      ("Sin[Pi/5]", "Sqrt[5/8 - Sqrt[5]/8]"),
+      ("DifferenceDelta[2, n]", "0"),
+      ("DifferenceDelta[1/(1/2), n]", "0"),
+      ("DiscreteShift[2, n]", "2"),
+      ("DifferenceDelta[n, 1/(2 n + 1)]", "0"),
+      ("DiscreteShift[n, 1/(2 n + 1)]", "n"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1107_messages_1() {
+    reports(
+      "ReplacePart[{a, b, c}, 1.5 -> t]",
+      "{a, b, c}",
+      &[
+        "ReplacePart::pkspec1: The expression 1.5 cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      "ReplacePart[{a, b, c}, x -> t]",
+      "{a, b, c}",
+      &[
+        "ReplacePart::pkspec1: The expression x cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      "ReplacePart[{a, b, c}, Pi -> t]",
+      "{a, b, c}",
+      &[
+        "ReplacePart::pkspec1: The expression Pi cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      r#"ReplacePart[{a, b, c}, "s" -> t]"#,
+      "{a, b, c}",
+      &["ReplacePart::int: Integer expected at position 1 in {s}."],
+    );
+    reports(
+      "ReplacePart[{a, b, c}, f[1] -> t]",
+      "{a, b, c}",
+      &[
+        "ReplacePart::pkspec1: The expression f[1] cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      "ReplacePart[{a, b, c}, {x} -> t]",
+      "{a, b, c}",
+      &[
+        "ReplacePart::pkspec1: The expression x cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      "ReplacePart[{a, b, c}, {{x}, {2}} -> t]",
+      "{a, t, c}",
+      &[
+        "ReplacePart::pkspec1: The expression x cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      "ReplacePart[{a, b, c}, {1, x} -> t]",
+      "{a, b, c}",
+      &[
+        "ReplacePart::pkspec1: The expression x cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      "ReplacePart[{a, b, c}, {1.5 -> t, 2 -> s}]",
+      "{a, s, c}",
+      &[
+        "ReplacePart::pkspec1: The expression 1.5 cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      "ReplacePart[{a, b, c}, x :> t]",
+      "{a, b, c}",
+      &[
+        "ReplacePart::pkspec1: The expression x cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      "ReplacePart[f[a, b], x -> t]",
+      "f[a, b]",
+      &[
+        "ReplacePart::pkspec1: The expression x cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      "ReplacePart[{a, b, c}, 2 I -> t]",
+      "{a, b, c}",
+      &[
+        "ReplacePart::pkspec1: The expression 2 I cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      "ReplacePart[{a, b, c}, 1. -> t]",
+      "{a, b, c}",
+      &[
+        "ReplacePart::pkspec1: The expression 1. cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      "ReplacePart[<|a -> 1|>, x -> t]",
+      "<|a -> 1|>",
+      &[
+        "ReplacePart::pkspec1: The expression x cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      "ReplacePart[{a, b, c}, Infinity -> t]",
+      "{a, b, c}",
+      &[
+        "ReplacePart::pkspec1: The expression Infinity cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      r#"StringMatchQ["aa", Repeated[3, "a"]]"#,
+      "StringMatchQ[aa, Repeated[3, a]]",
+      &[
+        "Repeated::range: Range specification in integers (max or {min, max}) expected at position 2 in Repeated[3, a].",
+      ],
+    );
+    reports(
+      r#"StringMatchQ["aa", Repeated["a", x]]"#,
+      "StringMatchQ[aa, Repeated[a, x]]",
+      &[
+        "Repeated::range: Range specification in integers (max or {min, max}) expected at position 2 in Repeated[a, x].",
+      ],
+    );
+    reports(
+      r#"StringMatchQ["aa", Repeated["a", {1, 2, 3}]]"#,
+      "StringMatchQ[aa, Repeated[a, {1, 2, 3}]]",
+      &[
+        "Repeated::range: Range specification in integers (max or {min, max}) expected at position 2 in Repeated[a, {1, 2, 3}].",
+      ],
+    );
+    reports(
+      r#"StringMatchQ["aa", Repeated["a", {2, 1}]]"#,
+      "StringMatchQ[aa, Repeated[a, {2, 1}]]",
+      &["Repeated::order: Range out of order in Repeated[a, {2, 1}]."],
+    );
+    reports(
+      r#"StringMatchQ["aa", Repeated["a", -1]]"#,
+      "StringMatchQ[aa, Repeated[a, -1]]",
+      &[
+        "Repeated::range: Range specification in integers (max or {min, max}) expected at position 2 in Repeated[a, -1].",
+      ],
+    );
+    reports(
+      "MatchQ[{1, 1}, {Repeated[1, x]}]",
+      "False",
+      &[
+        "Repeated::range: Range specification in integers (max or {min, max}) expected at position 2 in Repeated[1, x].",
+      ],
+    );
+    reports(
+      "MatchQ[{1, 1}, {Repeated[1, -1]}]",
+      "False",
+      &[
+        "Repeated::range: Range specification in integers (max or {min, max}) expected at position 2 in Repeated[1, -1].",
+      ],
+    );
+    reports(
+      "PartialCorrelationFunction[{1, 7, 2}, h]",
+      "PartialCorrelationFunction[{1, 7, 2}, h]",
+      &[
+        "PartialCorrelationFunction::bdlag: The lag specification h should be a symbol, a nonzero integer with magnitude less than the length of the data or a range specification indicating such integers.",
+      ],
+    );
+    reports(
+      "PartialCorrelationFunction[{1, 7, 2}, 5]",
+      "PartialCorrelationFunction[{1, 7, 2}, 5]",
+      &[
+        "PartialCorrelationFunction::bdlag: The lag specification 5 should be a symbol, a nonzero integer with magnitude less than the length of the data or a range specification indicating such integers.",
+      ],
+    );
+    reports(
+      "PartialCorrelationFunction[{1, 7, 2}, 1.5]",
+      "PartialCorrelationFunction[{1, 7, 2}, 1.5]",
+      &[
+        "PartialCorrelationFunction::bdlag: The lag specification 1.5 should be a symbol, a nonzero integer with magnitude less than the length of the data or a range specification indicating such integers.",
+      ],
+    );
+    reports(
+      "CorrelationFunction[{1, 7, 2}, h]",
+      "CorrelationFunction[{1, 7, 2}, h]",
+      &[
+        "CorrelationFunction::bdlag: The lag specification h should be a symbol, an integer with magnitude less than the length of the data or a range specification indicating such integers.",
+      ],
+    );
+    reports(
+      "CovarianceFunction[{1, 7, 2}, h]",
+      "CovarianceFunction[{1, 7, 2}, h]",
+      &[
+        "CovarianceFunction::bdlag: The lag specification h should be a symbol, an integer with magnitude less than the length of the data or a range specification indicating such integers.",
+      ],
+    );
+    reports(
+      "EdgeList[ReverseGraph[Graph[{1 -> 2}], 5]]",
+      "EdgeList[ReverseGraph[Graph[<2>, <1>], 5]]",
+      &[
+        "ReverseGraph::argx: ReverseGraph called with 2 arguments; 1 argument is expected.",
+        "EdgeList::graph: A graph object is expected at position 1 in EdgeList[ReverseGraph[Graph[<2>, <1>], 5]].",
+      ],
+    );
+    reports(
+      "Exponent[Limit[Exp[x], {x, 0, 5}], x]",
+      "0",
+      &["Limit::lim: Limit specification x is not of the form x -> x0."],
+    );
+    reports(
+      "HankelMatrix[{}]",
+      "HankelMatrix[{}]",
+      &[
+        "HankelMatrix::vector: Argument {} at position 1 is not a nonempty vector.",
+      ],
+    );
+    reports(
+      "CovarianceFunction[{1, 7, 2}, 1.5]",
+      "CovarianceFunction[{1, 7, 2}, 1.5]",
+      &[
+        "CovarianceFunction::bdlag: The lag specification 1.5 should be a symbol, an integer with magnitude less than the length of the data or a range specification indicating such integers.",
+      ],
+    );
+    reports(
+      r#"CovarianceFunction[{1, 7, 2}, "s"]"#,
+      "CovarianceFunction[{1, 7, 2}, s]",
+      &[
+        "CovarianceFunction::bdlag: The lag specification s should be a symbol, an integer with magnitude less than the length of the data or a range specification indicating such integers.",
+      ],
+    );
+    reports(
+      "CorrelationFunction[{1, 7, 2}, 1.5]",
+      "CorrelationFunction[{1, 7, 2}, 1.5]",
+      &[
+        "CorrelationFunction::bdlag: The lag specification 1.5 should be a symbol, an integer with magnitude less than the length of the data or a range specification indicating such integers.",
+      ],
+    );
+    reports(
+      "AbsoluteCorrelationFunction[{1, 7, 2}, h]",
+      "AbsoluteCorrelationFunction[{1, 7, 2}, h]",
+      &[
+        "AbsoluteCorrelationFunction::bdlag: The lag specification h should be a symbol, an integer with magnitude less than the length of the data or a range specification indicating such integers.",
+      ],
+    );
+    reports(
+      "AbsoluteCorrelationFunction[{1, 7, 2}, 1.5]",
+      "AbsoluteCorrelationFunction[{1, 7, 2}, 1.5]",
+      &[
+        "AbsoluteCorrelationFunction::bdlag: The lag specification 1.5 should be a symbol, an integer with magnitude less than the length of the data or a range specification indicating such integers.",
+      ],
+    );
+    reports(
+      "PartialCorrelationFunction[{1, 7, 2, 5}, 0]",
+      "PartialCorrelationFunction[{1, 7, 2, 5}, 0]",
+      &[
+        "PartialCorrelationFunction::bdlag: The lag specification 0 should be a symbol, a nonzero integer with magnitude less than the length of the data or a range specification indicating such integers.",
+      ],
+    );
+    reports(
+      "ReverseGraph[Graph[{1 -> 2}], 5]",
+      "ReverseGraph[Graph[<2>, <1>], 5]",
+      &[
+        "ReverseGraph::argx: ReverseGraph called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "CorrelationFunction[{1, 7, 2, 5}, {}]",
+      "CorrelationFunction[{1, 7, 2, 5}, {}]",
+      &[
+        "CorrelationFunction::bdlag: The lag specification {} should be a symbol, an integer with magnitude less than the length of the data or a range specification indicating such integers.",
+      ],
+    );
+    reports(
+      "CorrelationFunction[{1, 7, 2, 5}, {5}]",
+      "CorrelationFunction[{1, 7, 2, 5}, {5}]",
+      &[
+        "CorrelationFunction::bdlag: The lag specification {5} should be a symbol, an integer with magnitude less than the length of the data or a range specification indicating such integers.",
+      ],
+    );
+    reports(
+      "CorrelationFunction[{1, 7, 2, 5}, {x}]",
+      "CorrelationFunction[{1, 7, 2, 5}, {x}]",
+      &[
+        "CorrelationFunction::bdlag: The lag specification {x} should be a symbol, an integer with magnitude less than the length of the data or a range specification indicating such integers.",
+      ],
+    );
+    reports(
+      "CorrelationFunction[{1, 7, 2, 5}, {{1}, {2}}]",
+      "CorrelationFunction[{1, 7, 2, 5}, {{1}, {2}}]",
+      &[
+        "CorrelationFunction::bdlag: The lag specification {{1}, {2}} should be a symbol, an integer with magnitude less than the length of the data or a range specification indicating such integers.",
+      ],
+    );
+    reports(
+      "PartialCorrelationFunction[{1, 7, 2, 5}, {0, 2}]",
+      "PartialCorrelationFunction[{1, 7, 2, 5}, {0, 2}]",
+      &[
+        "PartialCorrelationFunction::bdlag: The lag specification {0, 2} should be a symbol, a nonzero integer with magnitude less than the length of the data or a range specification indicating such integers.",
+      ],
+    );
+    reports(
+      "PartialCorrelationFunction[{1, 7, 2, 5}, {}]",
+      "PartialCorrelationFunction[{1, 7, 2, 5}, {}]",
+      &[
+        "PartialCorrelationFunction::bdlag: The lag specification {} should be a symbol, a nonzero integer with magnitude less than the length of the data or a range specification indicating such integers.",
+      ],
+    );
+    reports(
+      r#"ReplacePart[{a, b, c}, {"s"} -> t]"#,
+      "{a, b, c}",
+      &["ReplacePart::int: Integer expected at position 1 in {s}."],
+    );
+    reports(
+      "ReplacePart[{{1, 2}, b}, {1, x} -> t]",
+      "{{1, 2}, b}",
+      &[
+        "ReplacePart::pkspec1: The expression x cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      "ReplacePart[{{1, 2}, b}, {5, x} -> t]",
+      "{{1, 2}, b}",
+      &[
+        "ReplacePart::pkspec1: The expression x cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      "ReplacePart[{a, b, c}, All -> t]",
+      "{a, b, c}",
+      &[
+        "ReplacePart::pkspec1: The expression All cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      "ReplacePart[{a, b, c}, 1 ;; 2 -> t]",
+      "{a, b, c}",
+      &[
+        "ReplacePart::pkspec1: The expression 1 ;; 2 cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      "ReplacePart[<|a -> 1|>, 1.5 -> t]",
+      "<|a -> 1|>",
+      &[
+        "ReplacePart::pkspec1: The expression 1.5 cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      "ReplacePart[<|a -> 1|>, {a} -> t]",
+      "<|a -> 1|>",
+      &[
+        "ReplacePart::pkspec1: The expression a cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      "ReplacePart[<|a -> 1|>, a -> t]",
+      "<|a -> 1|>",
+      &[
+        "ReplacePart::pkspec1: The expression a cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      "ReplacePart[{a, b, c}, {{1, x}, {y}} -> t]",
+      "{a, b, c}",
+      &[
+        "ReplacePart::pkspec1: The expression x cannot be used as a part specification.",
+        "ReplacePart::pkspec1: The expression y cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      "ReplacePart[{a, b, c}, {x -> 1, y -> 2}]",
+      "{a, b, c}",
+      &[
+        "ReplacePart::pkspec1: The expression x cannot be used as a part specification.",
+        "ReplacePart::pkspec1: The expression y cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      "Cases[{1, 1, 2}, Repeated[1, x]]",
+      "{}",
+      &[
+        "Repeated::range: Range specification in integers (max or {min, max}) expected at position 2 in Repeated[1, x].",
+      ],
+    );
+    reports(
+      "MatchQ[{1, 1}, {Repeated[1, {2, 1}]}]",
+      "False",
+      &["Repeated::order: Range out of order in Repeated[1, {2, 1}]."],
+    );
+    reports(
+      "MatchQ[{1, 1}, {Repeated[1, 1.5]}]",
+      "False",
+      &[
+        "Repeated::range: Range specification in integers (max or {min, max}) expected at position 2 in Repeated[1, 1.5].",
+      ],
+    );
+    reports(
+      "MatchQ[{1, 1}, {RepeatedNull[1, x]}]",
+      "False",
+      &[
+        "RepeatedNull::range: Range specification in integers (max or {min, max}) expected at position 2 in RepeatedNull[1, x].",
+      ],
+    );
+    reports(
+      "Replace[{1, 1}, {Repeated[1, x]} -> 3]",
+      "{1, 1}",
+      &[
+        "Repeated::range: Range specification in integers (max or {min, max}) expected at position 2 in Repeated[1, x].",
+      ],
+    );
+    reports(
+      "Cases[{{1, 1}, {1}}, {Repeated[1, x]}]",
+      "{}",
+      &[
+        "Repeated::range: Range specification in integers (max or {min, max}) expected at position 2 in Repeated[1, x].",
+      ],
+    );
+    reports(
+      r#"StringCases["aab", RepeatedNull["a", x]]"#,
+      "StringCases[aab, RepeatedNull[a, x]]",
+      &[
+        "RepeatedNull::range: Range specification in integers (max or {min, max}) expected at position 2 in RepeatedNull[a, x].",
+      ],
+    );
+    reports(
+      r#"StringReplace["aab", Repeated["a", x] -> "c"]"#,
+      "StringReplace[aab, Repeated[a, x] -> c]",
+      &[
+        "Repeated::range: Range specification in integers (max or {min, max}) expected at position 2 in Repeated[a, x].",
+      ],
+    );
+    reports(
+      r#"StringFreeQ["aab", Repeated["a", 0]]"#,
+      "StringFreeQ[aab, Repeated[a, 0]]",
+      &["Repeated::order: Range out of order in Repeated[a, 0]."],
+    );
+    reports(
+      "Curl[{{0, z, -y}, 7, {y, -x, 0}}, {x, y, z}]",
+      "Curl[{{0, z, -y}, 7, {y, -x, 0}}, {x, y, z}]",
+      &["Curl::rect: Nonrectangular array encountered."],
+    );
+    reports(
+      "Curl[{{x, y}, {y, z}, {z, x}}, {x, y, z}]",
+      "Curl[{{x, y}, {y, z}, {z, x}}, {x, y, z}]",
+      &[
+        "Curl::ndimt: {{x, y}, {y, z}, {z, x}} has dimensions {3, 2} and is therefore not a tensor in 3-dimensional space.",
+      ],
+    );
+    reports(
+      "Curl[{{x, y, z}, {y, z, x}}, {x, y, z}]",
+      "Curl[{{x, y, z}, {y, z, x}}, {x, y, z}]",
+      &[
+        "Curl::ndimt: {{x, y, z}, {y, z, x}} has dimensions {2, 3} and is therefore not a tensor in 3-dimensional space.",
+      ],
+    );
+    reports(
+      "Curl[{{1, 2}, {3}}, {x, y}]",
+      "Curl[{{1, 2}, {3}}, {x, y}]",
+      &["Curl::rect: Nonrectangular array encountered."],
+    );
+    reports(
+      "TrimmedMean[0.05, {0, 1, 2, 3}]",
+      "TrimmedMean[0.05, {0, 1, 2, 3}]",
+      &[
+        "TrimmedMean::arg2: The second argument {0, 1, 2, 3} is expected to be a non-negative number less than 0.5 or a list of two non-negative numbers that sum to less than 1.",
+      ],
+    );
+    reports(
+      "TrimmedMean[{1, 2, 3}, {0, 1, 2}]",
+      "TrimmedMean[{1, 2, 3}, {0, 1, 2}]",
+      &[
+        "TrimmedMean::arg2: The second argument {0, 1, 2} is expected to be a non-negative number less than 0.5 or a list of two non-negative numbers that sum to less than 1.",
+      ],
+    );
+    reports(
+      "PrimeOmega[2.5, GaussianIntegers -> True]",
+      "PrimeOmega[2.5, GaussianIntegers -> True]",
+      &[
+        "PrimeOmega::exact: Argument 2.5 in PrimeOmega[2.5, GaussianIntegers -> True] is not an exact number.",
+      ],
+    );
+    reports(
+      "PrimeOmega[2.5]",
+      "PrimeOmega[2.5]",
+      &[
+        "PrimeOmega::exact: Argument 2.5 in PrimeOmega[2.5] is not an exact number.",
+      ],
+    );
+  }
+
+  #[test]
+  fn seed_1107_messages_2() {
+    reports(
+      "PrimeNu[2.5, GaussianIntegers -> True]",
+      "PrimeNu[2.5, GaussianIntegers -> True]",
+      &[
+        "PrimeNu::exact: Argument 2.5 in PrimeNu[2.5, GaussianIntegers -> True] is not an exact number.",
+      ],
+    );
+    reports(
+      "Exp[1.*^20]",
+      "Overflow[]",
+      &["General::ovfl: Overflow occurred in computation."],
+    );
+    reports(
+      "Partition[{a, b, c, d}, -3]",
+      "Partition[{a, b, c, d}, -3]",
+      &[
+        "Partition::ilsmp: Single or list of positive machine-sized integers expected at position 2 of Partition[{a, b, c, d}, -3].",
+      ],
+    );
+    reports(
+      "Partition[{a, b, c, d}, -3, 1]",
+      "Partition[{a, b, c, d}, -3, 1]",
+      &[
+        "Partition::ilsmn: Single or list of non-negative machine-sized integers expected at position 2 of Partition[{a, b, c, d}, -3, 1].",
+      ],
+    );
+    reports(
+      "Partition[{a, b, c, d}, -3, 1, {1, -1}]",
+      "Partition[{a, b, c, d}, -3, 1, {1, -1}]",
+      &[
+        "Partition::ilsmn: Single or list of non-negative machine-sized integers expected at position 2 of Partition[{a, b, c, d}, -3, 1, {1, -1}].",
+      ],
+    );
+    reports(
+      "BlockMap[f, Range[5], 2, UpTo[2]]",
+      "BlockMap[f, {1, 2, 3, 4, 5}, 2, UpTo[2]]",
+      &[
+        "BlockMap::ilsmp: The specified argument UpTo[2] should be a single or a list of positive machine-sized integers.",
+      ],
+    );
+    reports(
+      "BlockMap[f, x, 2]",
+      "BlockMap[f, x, 2]",
+      &["BlockMap::ldep: The expression has insufficient depth 1."],
+    );
+    reports(
+      "TranslationTransform[{1, 2}][{0, 0}, {0, 0}]",
+      "TransformationFunction[{{1, 0, 1}, {0, 1, 2}, {0, 0, 1}}][{0, 0}, {0, 0}]",
+      &[
+        "TransformationFunction::argx: TransformationFunction[{{1, 0, 1}, {0, 1, 2}, {0, 0, 1}}] called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "TranslationTransform[{1, 2}][]",
+      "TransformationFunction[{{1, 0, 1}, {0, 1, 2}, {0, 0, 1}}][]",
+      &[
+        "TransformationFunction::argx: TransformationFunction[{{1, 0, 1}, {0, 1, 2}, {0, 0, 1}}] called with 0 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "Nearest[{0.1 -> 0.5, 0.3 -> 0.2, True}]",
+      "Nearest[{0.1 -> 0.5, 0.3 -> 0.2, True}]",
+      &[
+        "Nearest::near1: {0.1 -> 0.5, 0.3 -> 0.2, True} is neither a list of real points nor a valid list of rules.",
+      ],
+    );
+    reports(
+      "Nearest[{0.1 -> 0.5, 0.3 -> 0.2, 7}, 0.2]",
+      "Nearest[{0.1 -> 0.5, 0.3 -> 0.2, 7}, 0.2]",
+      &[
+        "Nearest::near1: {0.1 -> 0.5, 0.3 -> 0.2, 7} is neither a list of real points nor a valid list of rules.",
+      ],
+    );
+    reports(
+      "Nearest[{{0, 0}, {1, 0, 6}}]",
+      "Nearest[{{0, 0}, {1, 0, 6}}]",
+      &[
+        "Nearest::near1: {{0, 0}, {1, 0, 6}} is neither a list of real points nor a valid list of rules.",
+      ],
+    );
+    reports(
+      "Nearest[{{0, 0}, {1, 0, 6}}, {0, 1}]",
+      "Nearest[{{0, 0}, {1, 0, 6}}, {0, 1}]",
+      &[
+        "Nearest::near1: {{0, 0}, {1, 0, 6}} is neither a list of real points nor a valid list of rules.",
+      ],
+    );
+    reports(
+      "Delete[{1, 2}, x]",
+      "Delete[{1, 2}, x]",
+      &[
+        "Delete::pkspec: The expression x cannot be used as a part specification. Use Key[x] instead.",
+      ],
+    );
+    reports(
+      "Delete[{1, 2}, {x}]",
+      "Delete[{1, 2}, {x}]",
+      &[
+        "Delete::psl: Position specification x in {1, 2} is not a machine-sized integer or a list of machine-sized integers.",
+      ],
+    );
+    reports(
+      "Delete[{1, 2}, 1.5]",
+      "Delete[{1, 2}, 1.5]",
+      &[
+        "Delete::pkspec: The expression 1.5 cannot be used as a part specification. Use Key[1.5] instead.",
+      ],
+    );
+    reports(
+      r#"Div[{r, 1/2}, {r, t}, "Bogus"]"#,
+      "Div[{r, 1/2}, {r, t}, Bogus]",
+      &["Div::bdmtrc: Bogus does not define a metric in 2 dimensions."],
+    );
+    reports(
+      r#"Grad[r t, {r, t}, "Bogus"]"#,
+      "Grad[r*t, {r, t}, Bogus]",
+      &["Grad::bdmtrc: Bogus does not define a metric in 2 dimensions."],
+    );
+    reports(
+      r#"Curl[{r, 1/2}, {r, t}, "Bogus"]"#,
+      "Curl[{r, 1/2}, {r, t}, Bogus]",
+      &["Curl::bdmtrc: Bogus does not define a metric in 2 dimensions."],
+    );
+    reports(
+      r#"Laplacian[r t, {r, t}, "Bogus"]"#,
+      "Laplacian[r*t, {r, t}, Bogus]",
+      &["Laplacian::bdmtrc: Bogus does not define a metric in 2 dimensions."],
+    );
+    reports(
+      "BSplineBasis[a, -3, 0.5]",
+      "BSplineBasis[a, -3, 0.5]",
+      &[
+        "BSplineBasis::invidx: Index -3 should be a non-negative machine-sized integer.",
+      ],
+    );
+    reports(
+      "BSplineBasis[3, -3, 0.5]",
+      "BSplineBasis[3, -3, 0.5]",
+      &[
+        "BSplineBasis::invidx: Index -3 should be a non-negative machine-sized integer.",
+      ],
+    );
+    reports(
+      "BSplineBasis[3, 1.5, x]",
+      "BSplineBasis[3, 1.5, x]",
+      &[
+        "BSplineBasis::invidx: Index 1.5 should be a non-negative machine-sized integer.",
+      ],
+    );
+    reports(
+      "BSplineBasis[-3, 1, x]",
+      "BSplineBasis[-3, 1, x]",
+      &[
+        "BSplineBasis::invdeg: Degree -3 should be a non-negative machine-sized integer.",
+      ],
+    );
+    reports(
+      "Simplify[a + b, 5]",
+      "a + b",
+      &["Simplify::bass: 5 is not a well-formed assumption."],
+    );
+    reports(
+      "Simplify[Log[2], Log[2]]",
+      "Log[2]",
+      &["Simplify::bass: Log[2] is not a well-formed assumption."],
+    );
+  }
+
+  #[test]
+  fn seed_1107b_1() {
+    for (input, expected) in [
+      ("FourierCosCoefficient[1, t, n]", "2*DiscreteDelta[n]"),
+      ("FourierCosCoefficient[3, t, 0]", "6"),
+      ("FourierCosCoefficient[a, t, n]", "0"),
+      ("FourierCosCoefficient[2, t, 3]", "0"),
+      ("Sum[i, {i, 1, 1, 0}]", "1"),
+      ("Product[i, {i, 3, 3, 0}]", "3"),
+      ("Sum[i, {i, a, a, 0}]", "a"),
+      ("FindInstance[x^2 == 2 || x == 7, x]", "{{x -> 7}}"),
+      (
+        "FindInstance[x^2 == 4 || x == 7 || x == 3, x]",
+        "{{x -> 7}}",
+      ),
+      ("FindInstance[x^2 == 4 || x^2 == 9, x]", "{{x -> 2}}"),
+      ("FindInstance[x^2 == 9 || x^2 == 4, x]", "{{x -> 3}}"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
 }

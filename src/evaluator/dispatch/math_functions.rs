@@ -1234,6 +1234,19 @@ pub fn dispatch_math_functions(
     "Covariance" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::math_ast::covariance_ast(args));
     }
+    "CorrelationFunction"
+    | "CovarianceFunction"
+    | "AbsoluteCorrelationFunction"
+    | "PartialCorrelationFunction"
+      if let Some(result) =
+        crate::functions::math_ast::lag_range_ast(name, args) =>
+    {
+      return Some(if matches!(result, Expr::List(_)) {
+        evaluate_expr_to_expr(&result)
+      } else {
+        Ok(result)
+      });
+    }
     // CovarianceFunction[proc, h] of a weakly stationary process is its
     // covariance between times 0 and h.
     "CovarianceFunction"
@@ -9740,7 +9753,7 @@ fn pairwise_column_statistic(
   for (i, ci) in columns.iter().enumerate() {
     let mut row: Vec<Expr> = Vec::with_capacity(width);
     for (j, cj) in columns.iter().enumerate() {
-      if i == j {
+      if i == j && matches!(name, "SpearmanRho" | "KendallTau") {
         row.push(Expr::Integer(1));
         continue;
       }

@@ -1379,6 +1379,20 @@ fn evaluate_expr_to_expr_early_dispatch(
         &prepared,
       )?));
     }
+    "NSum" | "NProduct"
+      if let Some(Expr::List(spec)) = args.get(1)
+        && let Some(var) = spec.first()
+        && crate::functions::calculus_ast::is_invalid_calculus_variable(
+          var,
+        ) =>
+    {
+      crate::emit_message(
+        &crate::functions::list_helpers_ast::iterator_variable_message(
+          name, var,
+        ),
+      );
+      return Ok(Some(crate::helpers::unevaluated(name, args)));
+    }
     "NSum" if args.len() >= 2 => {
       let prepared = prepare_iterating_function_args(args)?;
       return Ok(Some(crate::functions::math_ast::nsum_ast(&prepared)?));
@@ -1510,6 +1524,20 @@ fn malformed_sum_iterators(name: &str, args: &[Expr]) -> Option<Expr> {
   let Some(i) = bad else {
     if let Some(result) = unusable_sum_variable(name, args, end) {
       return Some(result);
+    }
+    // The number of steps of size zero is infinite.
+    if args[1..end].iter().any(|a| {
+      matches!(a, Expr::List(items)
+        if items.len() == 4
+          && matches!(items[3], Expr::Integer(0))
+          && crate::syntax::expr_to_string(&items[1])
+            != crate::syntax::expr_to_string(&items[2]))
+    }) {
+      let _ = crate::evaluator::evaluate_function_call_ast(
+        "Power",
+        &[Expr::Integer(0), Expr::Integer(-1)],
+      );
+      return Some(crate::helpers::unevaluated(name, args));
     }
     if end == iterator_end {
       return None;
@@ -5179,6 +5207,14 @@ fn evaluate_expr_to_expr_uncached(
               "Times",
               &[Expr::Integer(-1), val],
             );
+          }
+          // `-Sequence[a, b]` is `Times[-1, a, b]`.
+          if let Expr::FunctionCall { name, args } = &val
+            && name == "Sequence"
+          {
+            let mut factors = vec![Expr::Integer(-1)];
+            factors.extend(args.iter().cloned());
+            return evaluate_function_call_ast("Times", &factors);
           }
           // Use times_ast for proper distribution: -(a+b) → -a - b
           crate::functions::math_ast::times_ast(&[Expr::Integer(-1), val])

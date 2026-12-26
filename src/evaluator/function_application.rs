@@ -5193,8 +5193,17 @@ fn apply_transformation_function(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
+    let function = call1("TransformationFunction", matrix.clone());
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "TransformationFunction::argx: ",
+      &function,
+      &format!(
+        " called with {} arguments; 1 argument is expected.",
+        args.len()
+      ),
+    ));
     return Ok(Expr::CurriedCall {
-      func: Box::new(call1("TransformationFunction", matrix.clone())),
+      func: Box::new(function),
       args: args.to_vec(),
     });
   }

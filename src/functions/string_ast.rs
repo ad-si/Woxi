@@ -566,6 +566,9 @@ pub fn guard_string_pattern(
       _ if replaces => continue,
       other => other,
     };
+    if crate::evaluator::pattern_matching::report_invalid_repetition(lhs) {
+      return Some(Ok(unevaluated(name, args)));
+    }
     if let Some(bad) = invalid_string_pattern_element(lhs) {
       let show = string_pattern_message_form;
       crate::emit_message(&format!(
@@ -4219,9 +4222,10 @@ fn string_pattern_to_regex_inner(
       parts?.join("")
     }
 
-    // Repeated[pat] = pat.. (one or more)
+    // Repeated[pat] = pat.. (one or more), and either with a count
     Expr::FunctionCall { name, args }
-      if name == "Repeated" && (args.len() == 1 || args.len() == 2) =>
+      if name == "Repeated" && (args.len() == 1 || args.len() == 2)
+        || name == "RepeatedNull" && args.len() == 2 =>
     {
       // Wolfram parses `x : pat..` as `Pattern[x, Repeated[pat]]` — `..`
       // binds tighter than `:`. Our parser produces `Repeated[Pattern[x,
@@ -4247,19 +4251,15 @@ fn string_pattern_to_regex_inner(
       let body = if args.len() == 1 {
         format!("(?:{base})+")
       } else {
-        // Repeated[pat, n] means 1..n, Repeated[pat, {n}] means exactly n
-        let quantifier = match &args[1] {
-          Expr::Integer(n) => format!("{{1,{n}}}"),
-          Expr::List(items) if items.len() == 1 => {
-            let n = crate::functions::math_ast::expr_to_i128(&items[0])?;
-            format!("{{{n}}}")
-          }
-          Expr::List(items) if items.len() == 2 => {
-            let min = crate::functions::math_ast::expr_to_i128(&items[0])?;
-            let max = crate::functions::math_ast::expr_to_i128(&items[1])?;
-            format!("{{{min},{max}}}")
-          }
-          _ => return None,
+        let (min, max) = crate::evaluator::pattern_matching::repeated_bounds(
+          name,
+          args.get(1),
+        )
+        .ok()?;
+        let quantifier = match max {
+          Some(max) if max == min => format!("{{{min}}}"),
+          Some(max) => format!("{{{min},{max}}}"),
+          None => format!("{{{min},}}"),
         };
         format!("(?:{base}){quantifier}")
       };

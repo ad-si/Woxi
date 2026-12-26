@@ -31466,6 +31466,21 @@ pub fn find_instance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // One root of an equation in one variable.
+  if n == 1
+    && var_names.len() == 1
+    && var_exprs.len() == 1
+    && matches!(domain.as_deref(), None | Some("Reals" | "Integers"))
+    && let Some(root) = preferred_root(cond, &var_exprs[0], domain.as_deref())?
+  {
+    return Ok(Expr::List(
+      vec![Expr::List(
+        vec![rule_expr(var_exprs[0].clone(), root)].into(),
+      )]
+      .into(),
+    ));
+  }
+
   // Linear inequalities (and equations) over the reals.
   if matches!(domain.as_deref(), None | Some("Reals"))
     && var_names.len() == var_exprs.len()
@@ -31671,12 +31686,230 @@ pub fn find_instance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Take at most n solutions from the end (Wolfram picks the largest solutions first)
   let len = filtered.len();
+  let irrational = |instance: &Expr| {
+    matches!(instance, Expr::List(rules) if rules.iter().any(|r| {
+      matches!(r, Expr::Rule { replacement, .. }
+        if crate::functions::math_ast::expr_to_rational(replacement).is_none()
+          && !crate::syntax::contains_inexact(replacement))
+    }))
+  };
   let result: Vec<Expr> = if len <= n {
     filtered
+  } else if n == 1 && var_names.len() > 1 && irrational(&filtered[len - 1]) {
+    // Among the irrational solutions of a system, the first is taken.
+    filtered.into_iter().take(1).collect()
   } else {
     filtered.into_iter().skip(len - n).collect()
   };
   Ok(Expr::List(result.into()))
+}
+
+/// The root of an equation in `var` that `FindInstance` picks: 0, else the
+/// largest integer or rational root, else the first real or complex root of
+/// the factors, as a radical up to degree 2 and as a `Root` object above. The
+/// first alternative of a disjunction with an instance is taken, and a
+/// condition that is no exact polynomial has the instance 0 if any here.
+fn preferred_root(
+  cond: &Expr,
+  var: &Expr,
+  domain: Option<&str>,
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::syntax::BinaryOperator;
+  let eval =
+    |e: Expr| crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&e));
+  let alternatives: Vec<&Expr> = match cond {
+    Expr::FunctionCall { name, args } if name == "Or" => args.iter().collect(),
+    Expr::BinaryOp {
+      op: BinaryOperator::Or,
+      left,
+      right,
+    } => vec![left, right],
+    Expr::List(items) if items.len() == 1 => vec![&items[0]],
+    _ => vec![],
+  };
+  // An alternative that gives the variable itself comes before the others.
+  let (given, open): (Vec<&Expr>, Vec<&Expr>) =
+    alternatives.iter().partition(|a| {
+      matches!(a, Expr::Comparison { operands, .. }
+        if operands.len() == 2
+          && crate::syntax::expr_to_string(&operands[0])
+            == crate::syntax::expr_to_string(var))
+    });
+  for alternative in given.into_iter().chain(open) {
+    let root = preferred_root(alternative, var, domain)?;
+    if root.is_some() {
+      return Ok(root);
+    }
+  }
+  if !alternatives.is_empty() {
+    return Ok(None);
+  }
+  let Expr::Comparison {
+    operands,
+    operators,
+  } = cond
+  else {
+    return Ok(None);
+  };
+  if operands.len() != 2
+    || !matches!(operators[..], [crate::syntax::ComparisonOp::Equal])
+    || crate::syntax::contains_inexact(cond)
+  {
+    return Ok(None);
+  }
+  let difference = minus2(operands[0].clone(), operands[1].clone());
+  let is_polynomial =
+    eval(call("PolynomialQ", vec![difference.clone(), var.clone()]))?;
+  if !matches!(&is_polynomial, Expr::Identifier(t) if t == "True") {
+    // A periodic equation such as `Sin[x] == 0` holds at 0.
+    let at_zero = eval(call(
+      "ReplaceAll",
+      vec![cond.clone(), rule_expr(var.clone(), Expr::Integer(0))],
+    ))?;
+    return Ok(
+      matches!(&at_zero, Expr::Identifier(t) if t == "True")
+        .then_some(Expr::Integer(0)),
+    );
+  }
+  let Expr::List(factors) =
+    &eval(call1("FactorList", call1("Expand", difference)))?
+  else {
+    return Ok(None);
+  };
+  let mut rational: Vec<(i128, i128)> = Vec::new();
+  let mut others: Vec<(Expr, Vec<Expr>, (f64, f64))> = Vec::new();
+  for factor in factors {
+    let Expr::List(pair) = factor else {
+      return Ok(None);
+    };
+    let coefficients =
+      eval(call("CoefficientList", vec![pair[0].clone(), var.clone()]))?;
+    let Expr::List(coefficients) = &coefficients else {
+      return Ok(None);
+    };
+    let integers: Option<Vec<i128>> = coefficients
+      .iter()
+      .map(|c| match c {
+        Expr::Integer(n) => Some(*n),
+        _ => None,
+      })
+      .collect();
+    match (integers.as_deref(), coefficients.len()) {
+      // A constant factor, or an equation without solutions.
+      (_, 0) => return Ok(None),
+      (_, 1) => {}
+      (Some([b, a]), _) => {
+        let g = gcd_i128(*a, *b).max(1);
+        let s = if *a < 0 { -1 } else { 1 };
+        rational.push((-s * b / g, s * a / g));
+      }
+      (Some(_), degree) => {
+        let slot = crate::syntax::substitute_variable(
+          &pair[0],
+          match var {
+            Expr::Identifier(name) => name,
+            _ => return Ok(None),
+          },
+          &Expr::Slot(1),
+        );
+        let root = call(
+          "Root",
+          vec![
+            Expr::Function {
+              body: Box::new(slot),
+            },
+            Expr::Integer(1),
+          ],
+        );
+        let value = eval(call1("N", root.clone()))?;
+        let Some((re, im)) =
+          crate::functions::math_ast::try_extract_complex_float(&value)
+        else {
+          return Ok(None);
+        };
+        let root = if degree == 3 {
+          root
+        } else {
+          call(
+            "Root",
+            match root {
+              Expr::FunctionCall { ref args, .. } => {
+                let mut args = args.to_vec();
+                args.push(Expr::Integer(0));
+                args
+              }
+              _ => unreachable!(),
+            },
+          )
+        };
+        others.push((root, coefficients.to_vec(), (re, im)));
+      }
+      (None, _) => return Ok(None),
+    }
+  }
+  let largest = |values: Vec<(i128, i128)>| {
+    values.into_iter().max_by(|a, b| {
+      (a.0 as f64 / a.1 as f64).total_cmp(&(b.0 as f64 / b.1 as f64))
+    })
+  };
+  if rational.iter().any(|r| r.0 == 0) {
+    return Ok(Some(Expr::Integer(0)));
+  }
+  let integers = rational.iter().filter(|r| r.1 == 1).copied().collect();
+  if let Some((n, _)) = largest(integers) {
+    return Ok(Some(Expr::Integer(n)));
+  }
+  if domain == Some("Integers") {
+    return Ok(None);
+  }
+  if let Some((p, q)) = largest(rational) {
+    return Ok(Some(crate::functions::math_ast::make_rational(p, q)));
+  }
+  let is_real = |v: &(f64, f64)| v.1.abs() < 1e-12;
+  if domain == Some("Reals") {
+    others.retain(|(_, _, v)| is_real(v));
+  }
+  let Some((root, coefficients, _)) =
+    others.into_iter().min_by(|(_, _, a), (_, _, b)| {
+      is_real(b)
+        .cmp(&is_real(a))
+        .then(a.0.total_cmp(&b.0))
+        .then(a.1.total_cmp(&b.1))
+    })
+  else {
+    return Ok(None);
+  };
+  let [c, b, a] = &coefficients[..] else {
+    return Ok(Some(root));
+  };
+  // The leading coefficient is positive, so this is the smaller root.
+  let discriminant = minus2(
+    pow(b.clone(), Expr::Integer(2)),
+    times(vec![Expr::Integer(4), a.clone(), c.clone()]),
+  );
+  // The common factor of the numerator and denominator is canceled, so
+  // that `(4 - 2 Sqrt[3])/2` comes out as `2 - Sqrt[3]`.
+  let Expr::Integer(discriminant) = eval(discriminant)? else {
+    return Ok(None);
+  };
+  let (Expr::Integer(a), Expr::Integer(b)) = (a, b) else {
+    return Ok(None);
+  };
+  let mut common = gcd_i128(2 * a, *b).max(1);
+  while discriminant % (common * common) != 0 {
+    // Only divisors of the first two parts are left to try.
+    common = (1..common)
+      .rev()
+      .find(|d| 2 * a % d == 0 && b % d == 0)
+      .unwrap_or(1);
+  }
+  Ok(Some(eval(div2(
+    minus2(
+      Expr::Integer(-b / common),
+      call1("Sqrt", Expr::Integer(discriminant / (common * common))),
+    ),
+    Expr::Integer(2 * a / common),
+  ))?))
 }
 
 /// A symbol in a condition that is neither one of its variables nor a

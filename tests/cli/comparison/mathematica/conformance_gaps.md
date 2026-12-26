@@ -16742,12 +16742,11 @@ Found with seed 1106:
 
 - `Trace` leaves out the steps inside of `Table`, `Module` and other scoping
   constructs, and those of numbers like `1/2` and `2 + 3 I`.
-- `FindInstance` picks other solutions: WL prefers 0, then a rational root,
-  then the first root, as a `Root` object from degree 3 on. A periodic
-  equation gives a parametric solution instead of a number.
-- `InverseSeries` of a series that starts with a power above 1.
+- `FindInstance` picks other solutions of systems and of equations with
+  `Abs`; an equation like `Tan[x] == 1` or `E^x == 3` gives a parametric
+  solution instead of a number.
 - `Integrate` of a rational function over the square of a linear polynomial
-  gives `Log[1 + 2 t + t^2]/2` instead of `Log[1 + t]` and other constants;
+  is written with other constants and denominators;
   `ArcCos[x]/x^2`, `Cos[x^2.5]/x` and `Log[Cos[x]]` over an interval.
 - `Sum[(1/2)^k/k, {k, 2, Infinity}]` and similar logarithmic series are not
   brought over a common denominator, and `2 Log[2]` is `Log[4]` in WL.
@@ -16756,25 +16755,31 @@ Found with seed 1106:
 - `FunctionContinuous` with steps of parameters (`Floor[y]`, conditional in
   WL), products like `Sin[Pi x] Floor[x]`, `UnitStep[x^2]`, `Boole`,
   `BesselJ` and conditions other than `x > 0`.
-- `Exponent` with functions of the variable (`Exponent[x Sin[x], x]` is 1 in
-  WL), and of `1/(1 + x)`.
+- `Exponent` of `x^x`, `1/(1 + x)` and `(1 + x)^a`.
 - `PolyGamma` of fractional order, `GroebnerBasis` with complex coefficients,
   `SmithWatermanSimilarity` and `NeedlemanWunschSimilarity` with a negative
   `GapPenalty`.
-- `PolygonAngle` of self-intersecting polygons or repeated points.
+- `PolygonAngle` of self-intersecting polygons.
 - `SurvivalFunction[StudentTDistribution[3], x]` in closed form, and
   `PDF[NoncentralChiSquareDistribution[3, 2], 4]`.
 - `NSolve` drops the multiplicity of the solutions of a system.
 - `-Sequence[1, 2]` is `Times[-1, 1, 2]` in WL.
-- `Solve[False, Reals]`, `Solve[True, Integers]`.
 - `Normal` of an invalid `SparseArray` still expands it, and
   `(a*b*c)[[{2}]]` keeps the head `Times`.
 - `BesselJZero[-2, x]` with a symbolic index stays as it is in WL.
-- Lags of `CorrelationFunction`, `CovarianceFunction` and
-  `PartialCorrelationFunction` that are lists, and `::bdlag` for lags that are
-  no integers.
-- Messages: `ReplacePart::pkspec1` and `::int`, `Repeated::range` and
-  `::order`, `NSum::itraw` and `::write`, `TakeList::seqs`, `Volume::reg`,
+- Messages: `TakeList::seqs`, `Volume::reg`,
   `EdgeList::graph` of an invalid graph, `MovingMap::wsizen`,
-  `ReverseGraph::argx`, `CrossingDetect::arg1`, and `Reduce::bdomv` before
+  `CrossingDetect::arg1`, and `Reduce::bdomv` before
   `Reduce::disj`.
+
+Found with seed 1107:
+
+- `Together[E^(-2 - y) + 1]` takes out `E^(-2 - y)` in WL.
+- `Exp[1.*^11]` is a big number in WL, and `Infinity` in Woxi.
+- `Partition[{a, b, c, d}, 0, 1, {1, -1}]` gives empty blocks.
+- `Arg[ZetaZero[1]]` stays unevaluated in WL.
+- `Ceiling` with a complex step is off by one unit in the last place.
+- `Sum[0^n/n, {n, 1, Infinity}]` stays unevaluated with `Power::indet`.
+- `FunctionExpand[FactorialPower[x, 3, h]]` is written over powers of `h`.
+- `RotationMatrix[Pi/5]` and `EulerMatrix` with other nested radicals.
+- `Delete::pkspec` and `Delete::psl` for positions that are no integers.

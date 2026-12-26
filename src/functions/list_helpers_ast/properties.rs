@@ -984,8 +984,19 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   };
 
   // A tree is an atom, so it has no dimensions.
-  if crate::functions::predicate_ast::is_fully_atomic_object(&args[0]) {
+  if crate::functions::predicate_ast::is_fully_atomic_object(&args[0])
+    || crate::functions::list_helpers_ast::sorting::is_atomic_arg(&args[0])
+      && crate::functions::predicate_ast::is_numeric_q(&args[0])
+  {
     return Ok(Expr::List(Vec::new().into()));
+  }
+  // Operators are calls of their heads: `1/x` is `Power[x, -1]`.
+  if let Expr::BinaryOp { .. } | Expr::UnaryOp { .. } = &args[0]
+    && let Some((parts, Some(head))) = super::parts_and_head(&args[0])
+  {
+    let mut call_args = args.to_vec();
+    call_args[0] = call(&head, parts);
+    return dimensions_ast(&call_args);
   }
 
   // A Dataset reports the dimensions of the data it wraps, and there an
@@ -1054,6 +1065,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           dims.extend(common_dimensions_prefix(&sub_dims));
         }
         dims
+      }
+      // Exact fractions and complex numbers are atoms.
+      Expr::FunctionCall { name, .. }
+        if name == "Rational" || name == "Complex" =>
+      {
+        vec![]
       }
       Expr::FunctionCall { name, args } => {
         let mut dims = vec![args.len() as i128];

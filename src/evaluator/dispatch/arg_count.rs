@@ -1307,7 +1307,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Rest" => Some((1, 1)),
     "Resultant" => Some((3, 3)),
     "Reverse" => Some((1, 2)),
-    "ReverseGraph" => Some((1, 2)),
+    "ReverseGraph" => Some((1, 1)),
     "DirectedGraph" => Some((1, usize::MAX)),
     "UndirectedGraph" => Some((1, usize::MAX)),
     "FindHamiltonianPath" => Some((1, 3)),
@@ -2582,6 +2582,7 @@ fn reads_options(name: &str) -> bool {
 /// one argument too many in wolframscript).
 const COUNT_BEFORE_OPTIONS: &[&str] = &[
   "VertexContract",
+  "ReverseGraph",
   "Cells",
   "DelaunayMesh",
   "SunPosition",

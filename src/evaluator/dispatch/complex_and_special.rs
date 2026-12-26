@@ -19499,7 +19499,7 @@ fn polygon_point_2d(v: &Expr) -> Option<(f64, f64)> {
 fn compute_polygon_angle(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("PolygonAngle", args));
   // Accept Polygon[pts] or Triangle[pts].
-  let verts: Vec<Expr> = match &args[0] {
+  let mut verts: Vec<Expr> = match &args[0] {
     Expr::FunctionCall { name, args: ra }
       if (name == "Polygon" || name == "Triangle") && !ra.is_empty() =>
     {
@@ -19510,7 +19510,17 @@ fn compute_polygon_angle(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => return unevaluated(),
   };
+  // A vertex that repeats its predecessor makes no edge.
+  verts.dedup_by(|b, a| expr_to_string(a) == expr_to_string(b));
+  while verts.len() > 1
+    && expr_to_string(&verts[0]) == expr_to_string(&verts[verts.len() - 1])
+  {
+    verts.pop();
+  }
   let n = verts.len();
+  if n < 3 {
+    return unevaluated();
+  }
 
   // Polygon orientation via the shoelace sum (numeric when possible): the
   // sign tells which turn direction corresponds to a convex vertex.

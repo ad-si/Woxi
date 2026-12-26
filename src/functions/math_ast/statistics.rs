@@ -7905,9 +7905,6 @@ pub fn covariance_function_data(
   let n = items.len();
   // The lag magnitude must be strictly less than the series length.
   if h.unsigned_abs() >= n as u128 {
-    crate::emit_message(&format!(
-      "CovarianceFunction::bdlag: The lag specification {h} should be a symbol, an integer with magnitude less than the length of the data or a range specification indicating such integers."
-    ));
     return Some(Ok(call(
       "CovarianceFunction",
       vec![data.clone(), lag.clone()],
@@ -7926,6 +7923,76 @@ pub fn covariance_function_data(
   let sum = plus(terms);
   let result = div2(sum, Expr::Integer(n as i128));
   Some(crate::evaluator::evaluate_expr_to_expr(&result))
+}
+
+/// `name[data, spec]` for the correlation functions of a time series at a lag
+/// specification that is no single admissible integer: `{h}` runs from 0 (a
+/// partial correlation from 1) to `h`, `{h1, h2}` and `{h1, h2, dh}` between
+/// their ends. `None` for a single lag in range, and for anything but data.
+pub fn lag_range_ast(name: &str, args: &[Expr]) -> Option<Expr> {
+  let [data, spec] = args else {
+    return None;
+  };
+  let n = series_values(data)?.len() as i128;
+  if n == 0 {
+    return None;
+  }
+  let partial = name == "PartialCorrelationFunction";
+  let valid = |h: i128| h.abs() < n && !(partial && h == 0);
+  let range = |from: i128, to: i128, step: i128| -> Option<Vec<i128>> {
+    if step == 0 || !valid(to) || !valid(from) {
+      return None;
+    }
+    let step = if (to - from) * step < 0 { -step } else { step };
+    let mut lags = Vec::new();
+    let mut h = from;
+    while (step > 0 && h <= to) || (step < 0 && h >= to) {
+      if !(partial && h == 0) {
+        lags.push(h);
+      }
+      h += step;
+    }
+    Some(lags)
+  };
+  let lags = match spec {
+    Expr::Integer(h) if valid(*h) => return None,
+    Expr::List(bounds) => match &bounds[..] {
+      [Expr::Integer(to)] => {
+        let from = i128::from(partial);
+        if *to < 0 {
+          range(*to, -from, 1)
+        } else {
+          range(from, *to, 1)
+        }
+      }
+      [Expr::Integer(from), Expr::Integer(to)] => range(*from, *to, 1),
+      [Expr::Integer(from), Expr::Integer(to), Expr::Integer(step)] => {
+        range(*from, *to, *step)
+      }
+      _ => None,
+    },
+    _ => None,
+  };
+  let Some(lags) = lags else {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::bdlag: The lag specification "),
+      spec,
+      if partial {
+        " should be a symbol, a nonzero integer with magnitude less than the \
+         length of the data or a range specification indicating such integers."
+      } else {
+        " should be a symbol, an integer with magnitude less than the length \
+         of the data or a range specification indicating such integers."
+      },
+    ));
+    return Some(unevaluated(name, args));
+  };
+  Some(Expr::List(
+    lags
+      .into_iter()
+      .map(|h| call(name, vec![data.clone(), Expr::Integer(h)]))
+      .collect(),
+  ))
 }
 
 /// AbsoluteCorrelationFunction[data, hspec] — the non-centered second
@@ -7947,54 +8014,20 @@ pub fn absolute_correlation_function_ast(
     return unevaluated();
   }
   let n = items.len();
-  let bdlag = || {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      "AbsoluteCorrelationFunction::bdlag: The lag specification ",
-      &args[1],
-      " should be a symbol, an integer with magnitude less than the length of the data or a range specification indicating such integers.",
-    ));
+  let Expr::Integer(h) = &args[1] else {
+    return unevaluated();
   };
-  let single = |h: i128| -> Result<Expr, InterpreterError> {
-    let h_us = h.unsigned_abs() as usize;
-    let terms: Vec<Expr> = (0..(n - h_us))
-      .map(|t| times2(items[t].clone(), items[t + h_us].clone()))
-      .collect();
-    crate::evaluator::evaluate_expr_to_expr(&div2(
-      plus(terms),
-      Expr::Integer(n as i128),
-    ))
-  };
-  let lags: Vec<i128> = match &args[1] {
-    Expr::Integer(h) => vec![*h],
-    Expr::List(spec) => {
-      let ints: Option<Vec<i128>> = spec
-        .iter()
-        .map(|e| match e {
-          Expr::Integer(v) => Some(*v),
-          _ => None,
-        })
-        .collect();
-      match ints.as_deref() {
-        Some([hmax]) => (0..=*hmax).collect(),
-        Some([h1, h2]) if h1 <= h2 => (*h1..=*h2).collect(),
-        _ => return unevaluated(),
-      }
-    }
-    _ => return unevaluated(),
-  };
-  if lags.iter().any(|h| h.unsigned_abs() >= n as u128) {
-    bdlag();
+  let h = h.unsigned_abs() as usize;
+  if h >= n {
     return unevaluated();
   }
-  let mut values = Vec::with_capacity(lags.len());
-  for h in &lags {
-    values.push(single(*h)?);
-  }
-  if matches!(&args[1], Expr::Integer(_)) {
-    Ok(values.into_iter().next().unwrap())
-  } else {
-    Ok(Expr::List(values.into()))
-  }
+  let terms: Vec<Expr> = (0..(n - h))
+    .map(|t| times2(items[t].clone(), items[t + h].clone()))
+    .collect();
+  crate::evaluator::evaluate_expr_to_expr(&div2(
+    plus(terms),
+    Expr::Integer(n as i128),
+  ))
 }
 
 /// CovarianceFunction[proc, s, t] gives the autocovariance Cov[X_s, X_t]
@@ -9418,6 +9451,20 @@ pub fn cumulant_generating_function_ast(
       ]))),
     ])),
     // a*t + Log[(-1 + E^((-a + b)*t))/((-a + b)*t)]
+    ("LogisticDistribution", [m, b]) => Some(minus2(
+      times2(m.clone(), t.clone()),
+      log(call1(
+        "Sinc",
+        times(vec![b.clone(), const_expr("Pi"), t.clone()]),
+      )),
+    )),
+    ("GumbelDistribution", [a, b]) => Some(plus2(
+      times2(a.clone(), t.clone()),
+      call1(
+        "LogGamma",
+        plus2(Expr::Integer(1), times2(b.clone(), t.clone())),
+      ),
+    )),
     ("UniformDistribution", [Expr::List(bounds)]) if bounds.len() == 2 => {
       let (a, b) = (bounds[0].clone(), bounds[1].clone());
       let span = || plus(vec![neg1(a.clone()), b.clone()]);
@@ -9721,10 +9768,12 @@ pub fn partial_correlation_function_ast(
   let [series, Expr::Integer(h)] = args else {
     return Ok(uneval());
   };
-  if *h < 1 {
+  let is_process = extract_arma_params(series).is_some();
+  if *h == 0 || *h < 0 && is_process {
     return Ok(uneval());
   }
-  let is_process = extract_arma_params(series).is_some();
+  // The correlation at a lag and its negative agree.
+  let h = &h.abs();
   let values = if is_process {
     None
   } else {
@@ -9733,16 +9782,6 @@ pub fn partial_correlation_function_ast(
       None => return Ok(uneval()),
     }
   };
-  if let Some(Expr::List(values)) = &values
-    && *h >= values.len() as i128
-  {
-    crate::emit_message(&format!(
-      "PartialCorrelationFunction::bdlag: The lag specification {h} should \
-       be a symbol, an integer with magnitude less than the length of the \
-       data or a range specification indicating such integers.",
-    ));
-    return Ok(uneval());
-  }
   let mut rho: Vec<Expr> = Vec::with_capacity(*h as usize);
   for k in 1..=*h {
     let r = match &values {
@@ -9842,11 +9881,6 @@ pub fn correlation_function_ast(
   let data = &values;
   let n = data.len() as i128;
   if k.abs() >= n {
-    crate::emit_message(&format!(
-      "CorrelationFunction::bdlag: The lag specification {k} should be a \
-       symbol, an integer with magnitude less than the length of the data \
-       or a range specification indicating such integers.",
-    ));
     return Ok(uneval());
   }
   let lag = k.unsigned_abs() as usize;

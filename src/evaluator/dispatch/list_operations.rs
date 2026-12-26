@@ -1979,9 +1979,15 @@ fn with_held_default(
 fn block_map_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let echo = || Ok(unevaluated("BlockMap", args));
   let positive = |e: &Expr| matches!(e, Expr::Integer(n) if (1..=i64::MAX as i128).contains(n));
-  for spec in &args[2..] {
+  for (i, spec) in args[2..].iter().enumerate() {
     let valid = match spec {
       Expr::List(sizes) => !sizes.is_empty() && sizes.iter().all(positive),
+      // The last blocks may be shorter.
+      Expr::FunctionCall { name, args: size }
+        if i == 0 && name == "UpTo" && size.len() == 1 =>
+      {
+        positive(&size[0])
+      }
       other => positive(other),
     };
     if !valid {
@@ -2029,8 +2035,10 @@ fn block_map_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
     return echo();
   }
-  let blocks =
-    crate::evaluator::evaluate_function_call_ast("Partition", &args[1..])?;
+  // Blocks under a head that takes no such arguments are no calls of it.
+  let blocks = crate::quietly(|| {
+    crate::evaluator::evaluate_function_call_ast("Partition", &args[1..])
+  })?;
   // `Partition` keeps the head of its subject; the blocks are collected in
   // lists down to the last block level.
   fn apply(
@@ -3781,9 +3789,15 @@ pub fn dispatch_list_operations(
       };
       let uneval = || Some(Ok(unevaluated("Partition", args)));
       let ilsmp = |position: usize| {
+        // With an offset, the size may be zero.
+        let (tag, sign) = if position == 2 && args.len() > 2 {
+          ("ilsmn", "non-negative")
+        } else {
+          ("ilsmp", "positive")
+        };
         crate::emit_message(&crate::syntax::format_message_with_expr(
           &format!(
-            "Partition::ilsmp: Single or list of positive machine-sized integers expected at position {position} of "
+            "Partition::{tag}: Single or list of {sign} machine-sized integers expected at position {position} of "
           ),
           &unevaluated("Partition", args),
           ".",
@@ -3960,8 +3974,15 @@ pub fn dispatch_list_operations(
       {
         display_args[1] = ut_args[0].clone();
       }
+      let (tag, sign) = if args.len() > 2 {
+        ("ilsmn", "non-negative")
+      } else {
+        ("ilsmp", "positive")
+      };
       crate::emit_message(&crate::syntax::format_message_with_expr(
-        "Partition::ilsmp: Single or list of positive machine-sized integers expected at position 2 of ",
+        &format!(
+          "Partition::{tag}: Single or list of {sign} machine-sized integers expected at position 2 of "
+        ),
         &call("Partition", display_args),
         ".",
       ));

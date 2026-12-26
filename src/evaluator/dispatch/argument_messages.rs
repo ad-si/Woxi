@@ -812,6 +812,33 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[language],
       ))
     }
+    ("BSplineBasis", [_, index, _])
+      if crate::functions::predicate_ast::is_numeric_q(index)
+        && !matches!(index, Expr::Integer(i) if *i >= 0) =>
+    {
+      Some(format_message_slots(
+        "BSplineBasis::invidx: Index {} should be a non-negative \
+         machine-sized integer.",
+        &[index],
+      ))
+    }
+    ("PrimeOmega" | "PrimeNu", [number, _])
+      if matches!(number, Expr::Real(_) | Expr::BigFloat(..)) =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "{name}::exact: Argument {{}} in {{}} is not an exact number."
+        ),
+        &[number, &call()],
+      ))
+    }
+    ("HankelMatrix", [vector @ Expr::List(items)]) if items.is_empty() => {
+      Some(format_message_slots(
+        "HankelMatrix::vector: Argument {} at position 1 is not a nonempty \
+         vector.",
+        &[vector],
+      ))
+    }
     ("DiagonalMatrix", [_, _, _, structure])
       if !matches!(structure, Expr::Rule { .. } | Expr::RuleDelayed { .. }) =>
     {
@@ -857,17 +884,6 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       }) =>
     {
       Some("DiscreteLimit::lim: Limit specification is not valid.".to_string())
-    }
-    ("NSum" | "NProduct", [_, Expr::List(spec), ..])
-      if spec.first().is_some_and(|v| {
-        crate::functions::calculus_ast::is_invalid_calculus_variable(v)
-      }) =>
-    {
-      Some(
-        crate::functions::list_helpers_ast::iterator_variable_message(
-          name, &spec[0],
-        ),
-      )
     }
     ("InsertLinebreaks", [Expr::String(_), width])
       if !matches!(width, Expr::Integer(n) if *n > 0)
@@ -1061,7 +1077,12 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[count],
       ))
     }
-    ("Nearest", [points @ Expr::List(items), ..]) if uneven_points(items) => {
+    ("Nearest", [points @ Expr::List(items), ..])
+      if uneven_points(items)
+        // Rules do not mix with points.
+        || items.iter().any(|i| matches!(i, Expr::Rule { .. }))
+          && !items.iter().all(|i| matches!(i, Expr::Rule { .. })) =>
+    {
       Some(format_message_slots(
         "Nearest::near1: {} is neither a list of real points nor a valid \
          list of rules.",
@@ -2108,6 +2129,30 @@ fn rows_and_vector(name: &str, matrix: &Expr, vector: &Expr) -> Option<String> {
 fn no_metric(metric: &Expr, dimension: usize) -> bool {
   match metric {
     Expr::Integer(_) | Expr::Real(_) | Expr::BinaryOp { .. } => true,
+    Expr::String(chart) => !matches!(
+      chart.as_str(),
+      "Cartesian"
+        | "Polar"
+        | "Cylindrical"
+        | "Spherical"
+        | "Bipolar"
+        | "Bispherical"
+        | "BipolarCylindrical"
+        | "CircularParaboloidal"
+        | "Confocal"
+        | "ConfocalEllipsoidal"
+        | "ConfocalParaboloidal"
+        | "Conical"
+        | "Elliptic"
+        | "EllipticCylindrical"
+        | "Hyperspherical"
+        | "OblateSpheroidal"
+        | "PlanarParabolic"
+        | "ParabolicCylindrical"
+        | "ProlateSpheroidal"
+        | "SixSphere"
+        | "Toroidal"
+    ),
     Expr::FunctionCall { name, .. } => {
       matches!(name.as_str(), "Plus" | "Times" | "Power" | "Rational")
     }

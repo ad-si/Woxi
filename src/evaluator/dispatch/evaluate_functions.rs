@@ -3013,6 +3013,23 @@ fn evaluate_function_call_ast_inner(
     crate::emit_message(&message);
     return Ok(unevaluated(name, args));
   }
+  // A repetition with an invalid count is reported and matches nothing.
+  if matches!(
+    name,
+    "MatchQ"
+      | "FreeQ"
+      | "MemberQ"
+      | "Count"
+      | "Cases"
+      | "DeleteCases"
+      | "Position"
+      | "FirstCase"
+      | "FirstPosition"
+      | "Replace"
+  ) && let Some(pattern) = args.get(1)
+  {
+    crate::evaluator::pattern_matching::report_invalid_repetition(pattern);
+  }
   if let Some(region) = non_region_argument(name, args) {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       &format!("{name}::reg: "),
@@ -13618,13 +13635,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     let x_arg = args.last().unwrap();
     let i = if args.len() == 3 {
       match crate::functions::math_ast::expr_to_i128(&args[1]) {
-        Some(i) if i >= 0 => i,
-        Some(i) => {
-          crate::emit_message(&format!(
-            "BSplineBasis::invidx: Index {i} should be a non-negative machine-sized integer."
-          ));
-          return Ok(unevaluated("BSplineBasis", args));
-        }
+        Some(i) => i,
         None => return Ok(unevaluated("BSplineBasis", args)),
       }
     } else {
@@ -19882,7 +19893,7 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
         shown(v)
       ))
     }
-    ("TrimmedMean", [data, ..])
+    ("TrimmedMean", [data])
       if (is_atomic_arg(data) && !symbol(data))
         || matches!(data, Expr::FunctionCall { name, .. }
           if name == "DirectedInfinity") =>
