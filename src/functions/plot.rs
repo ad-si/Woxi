@@ -12770,6 +12770,103 @@ pub(crate) fn generate_bar_svg(
       }
     }
   }
+  // The automatic top padding encloses every label that rises above the
+  // plotting area: the top tick label, centered on a tick at (or just
+  // below) the top of an explicit `PlotRange`, and upright labels
+  // `Placed` above bars that reach close to it. The room they need
+  // depends on the plotting area's height, which shrinks as the margin
+  // grows in a box of fixed height, so the margin is settled by a few
+  // rounds of refinement.
+  if explicit_pad(3).is_none() && !has_plot_label {
+    let area_w = (render_width as f64
+      - margin_left
+      - legend_margin_right as f64
+      - y_label_area as f64)
+      .max(1.0);
+    let plot_h_for = |top: f64| {
+      let free =
+        render_height as f64 - top - margin_bottom - x_label_area as f64;
+      match look.aspect_ratio {
+        Some(r) if look.fixed_height => (area_w * r).min(free),
+        Some(r) => area_w * r,
+        None => free,
+      }
+      .max(1.0)
+    };
+    // Each riser: the fraction of the plotting area's height between the
+    // top and the riser's anchor, and how far above the anchor it reaches.
+    let mut risers: Vec<(f64, f64)> = Vec::new();
+    if show_ticks && (look.axes || look.frame) {
+      // A tick label's baseline stands 0.35 em below its tick and its
+      // digits rise 0.72 em above the baseline.
+      let half_h = 0.375 * tick_font_pt * sf;
+      risers.extend(
+        y_ticks
+          .majors
+          .iter()
+          .map(|(v, _)| y_scale.frac(*v))
+          .filter(|f| f.is_finite() && (-1e-9..=1.0 + 1e-9).contains(f))
+          .map(|f| ((1.0 - f).max(0.0), half_h)),
+      );
+    }
+    if has_value_labels && bar_label_placement == BarLabelPlacement::Above {
+      // A label's baseline stands 0.4 em above its bar's end and its
+      // capitals rise 0.75 em further.
+      let rise = 1.15 * label_font_pt * sf;
+      for (flat, rect) in rects.iter().enumerate() {
+        let labeled = bar_labels.get(flat).is_some_and(|s| !s.is_empty());
+        let upright = look
+          .bar_label_rotations
+          .get(flat)
+          .is_none_or(|t| t.abs() < 1e-9);
+        if labeled && upright {
+          let f = y_scale.frac(rect.y0.max(rect.y1));
+          if f.is_finite() {
+            risers.push(((1.0 - f).max(0.0), rise));
+          }
+        }
+      }
+    }
+    // `ChartLabels` placed above the bars: a text label's baseline stands
+    // half an em above its group's top and its capitals rise 0.75 em
+    // further; a picture stands a small gap above it.
+    if has_chart_labels && matches!(chart_label_position, LabelPosition::Above)
+    {
+      let anchors = bar_label_anchors(
+        &rects,
+        n,
+        chart_labels.len(),
+        look.labels_per_bar,
+        layout,
+      );
+      for (li, gi, _) in anchors {
+        let label = &chart_labels[li];
+        let rise = match &label.picture {
+          Some((_, _, h)) => (CHART_PICTURE_LABEL_GAP + h) * sf,
+          None => 1.25 * label.font_size.unwrap_or(label_font_pt) * sf,
+        };
+        let f = y_scale.frac(group_top(gi));
+        if f.is_finite() {
+          risers.push(((1.0 - f).max(0.0), rise));
+        }
+      }
+    }
+    if !risers.is_empty() {
+      let mut top = top_margin as f64;
+      for _ in 0..4 {
+        let plot_h = plot_h_for(top);
+        let need = risers
+          .iter()
+          .map(|(gap, rise)| sf / 2.0 + rise - gap * plot_h)
+          .fold(f64::NEG_INFINITY, f64::max);
+        if need <= top + 0.5 {
+          break;
+        }
+        top = need;
+      }
+      top_margin = top_margin.max(top.ceil() as i32);
+    }
+  }
   // Upright labels below a baseline that stands above an explicit bottom
   // padding hang 1.75 em below it (baseline and descenders); like rotated
   // ones, they take plotting area rather than being cut off at the image's
