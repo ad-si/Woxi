@@ -378,6 +378,11 @@ pub fn re_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // A number with an uncertainty is real.
+  if super::arithmetic::is_around(&args[0]) {
+    return Ok(args[0].clone());
+  }
+
   if let Some(part) = infinity_part(&args[0], false) {
     return Ok(part);
   }
@@ -489,6 +494,11 @@ pub fn im_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "Im expects exactly 1 argument".into(),
     ));
+  }
+
+  // A number with an uncertainty is real.
+  if super::arithmetic::is_around(&args[0]) {
+    return Ok(Expr::Integer(0));
   }
 
   if let Some(part) = infinity_part(&args[0], true) {
@@ -976,7 +986,16 @@ fn conjugate_one(expr: &Expr) -> Result<Expr, InterpreterError> {
       } else if matches!(arg, Expr::Identifier(n) if n == "I") {
         i_count += 1;
       } else {
-        symbolic_factors.push(arg.clone());
+        // A factor that conjugates by itself moves out as well.
+        let conjugated = conjugate_one(arg)?;
+        if matches!(&conjugated, Expr::FunctionCall { name, args }
+          if name == "Conjugate"
+            && expr_to_string(&args[0]) == expr_to_string(arg))
+        {
+          symbolic_factors.push(arg.clone());
+        } else {
+          real_factors.push(conjugated);
+        }
       }
     }
 
@@ -1051,6 +1070,32 @@ fn conjugate_one(expr: &Expr) -> Result<Expr, InterpreterError> {
     }
   }
 
+  if let Expr::BinaryOp {
+    op: BinaryOperator::Divide,
+    left,
+    right,
+  } = expr
+    && !crate::functions::predicate_ast::is_numeric_q(expr)
+  {
+    let mut factors =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(left);
+    for f in
+      crate::functions::polynomial_ast::collect_multiplicative_factors(right)
+    {
+      factors.push(crate::evaluator::evaluate_expr_to_expr(&pow2(
+        f,
+        Expr::Integer(-1),
+      ))?);
+    }
+    factors.retain(|f| !matches!(f, Expr::Integer(1)));
+    let conjugated = conjugate_one(&call("Times", factors.clone()))?;
+    if factors.len() > 1
+      && !matches!(&conjugated, Expr::FunctionCall { name, .. } if name == "Conjugate")
+    {
+      return Ok(conjugated);
+    }
+  }
+
   // Distribute over List (both Expr::List and FunctionCall "List")
   if let Expr::List(items) = expr {
     let conj_items: Vec<Expr> =
@@ -1110,6 +1155,11 @@ pub fn conjugate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "Conjugate expects exactly 1 argument".into(),
     ));
+  }
+
+  // A number with an uncertainty is real.
+  if super::arithmetic::is_around(&args[0]) {
+    return Ok(args[0].clone());
   }
 
   conjugate_one(&args[0])

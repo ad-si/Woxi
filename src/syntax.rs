@@ -3323,7 +3323,15 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
       named_char_to_expr(s)
     }
     // An omitted element or argument (`{a,,b}`, `f[a,]`) is `Null`.
-    Rule::OmittedArg | Rule::OmittedTrailingArg => null_expr(),
+    Rule::OmittedArg
+    | Rule::OmittedTrailingArg
+    | Rule::AssociationOmittedLast => {
+      crate::emit_message(
+        "Syntax::com: Warning: comma encountered with no adjacent \
+         expression. The expression will be treated as Null. .",
+      );
+      null_expr()
+    }
     Rule::Identifier
       if pair.as_str().starts_with(HOISTED_PREFIX)
         && let Some(literal) =
@@ -5445,6 +5453,9 @@ fn parse_expression_inner(
   // A prefix `+` on the next term: `+x` is `Plus[x]`, a one-argument sum
   // that only shows inside held code (`HoldForm[+##] & @@ terms`).
   let mut leading_plus = false;
+  // Whether that `+` stands behind a prefix minus (`-+x` is `-(+x)`, while
+  // `+-x` is `+(-x)`).
+  let mut plus_after_minus = false;
   // How many prefix `!`s the next term carries (`!!a` is `Not[Not[a]]`).
   let mut leading_not: usize = 0;
   // True iff the *first* term was prefixed by `!`. Survives operator
@@ -5486,6 +5497,21 @@ fn parse_expression_inner(
   // Bare `name : body` terms directly followed by an operator that binds
   // tighter than `:` (see `apply_named_patterns`).
   let colon_prec = operator_precedence(":");
+  // A prefix `+` on a term of a sum is no `Plus` of its own: `a + +b` and
+  // `+a + b` are both `Plus[a, b]`. The operand reaches up to the next
+  // operator that binds no tighter than `+`.
+  let plus_prec = operator_precedence("+");
+  let sum_operators: Vec<bool> = (0..inner.len())
+    .map(|k| {
+      inner[k..]
+        .iter()
+        .find(|next| {
+          matches!(next.as_rule(), Rule::Operator | Rule::ConditionOp)
+            && operator_precedence(next.as_str().trim()) <= plus_prec
+        })
+        .is_some_and(|next| is_sum_operator(next.as_str().trim()))
+    })
+    .collect();
   let open_named_patterns: Vec<usize> = (0..inner.len())
     .filter(|&k| {
       inner[k].as_rule() == Rule::PatternNamed
@@ -5500,7 +5526,9 @@ fn parse_expression_inner(
       Rule::LeadingPlus => {
         // `+x` parses as `Plus[x]` (PrePlus binds like PreMinus), which
         // evaluates to `x` but keeps the sum head in held expressions.
+        // Several of them are one (`+ +x`).
         leading_plus = true;
+        plus_after_minus = leading_minus;
       }
       Rule::LeadingMinus => {
         // Insert synthetic 0 and "NEGATE" operator so that -x^2 becomes 0 - x^2
@@ -5699,6 +5727,50 @@ fn parse_expression_inner(
         leading_not = 0;
       }
       _ => {
+        // An operator tighter than the prefix takes the signed operand.
+        let after_tighter = operators.last().is_some_and(|o| {
+          operator_precedence(o) > operator_precedence("POSITE")
+        });
+        if leading_plus && leading_minus && plus_after_minus {
+          // `-+x`: the minus takes the one-argument sum.
+          if after_tighter {
+            let op = operators.pop().unwrap();
+            operators.push(format!("{op}_NEG_POS"));
+          } else {
+            terms.push(Expr::Integer(0));
+            term_was_implicit_times.push(false);
+            operators.push("NEGATE_POS".to_string());
+          }
+          leading_plus = false;
+          leading_minus = false;
+        }
+        // The first term leads the sum it belongs to; a later one does when
+        // the operator in front of it is the `+` of that sum.
+        if leading_plus
+          && match operators.last() {
+            None => sum_operators[item_index],
+            Some(op) => {
+              op == "+"
+                || (operator_precedence(op) < plus_prec
+                  && sum_operators[item_index])
+            }
+          }
+        {
+          leading_plus = false;
+        }
+        if leading_plus && leading_minus {
+          // `+-x`: the one-argument sum takes the negated operand.
+          if after_tighter {
+            let op = operators.pop().unwrap();
+            operators.push(format!("{op}_POS_NEG"));
+          } else {
+            terms.push(Expr::Integer(0));
+            term_was_implicit_times.push(false);
+            operators.push("POSITE_NEG".to_string());
+          }
+          leading_plus = false;
+          leading_minus = false;
+        }
         if leading_plus {
           // Same placement as the synthetic unary minus below.
           if operators.last().is_some_and(|o| {
@@ -6415,8 +6487,10 @@ fn parse_association(pair: Pair<Rule>) -> Expr {
     let args: Vec<Expr> = inner_pairs
       .into_iter()
       .map(|p| match p.as_rule() {
-        Rule::AssociationItem => parse_association_item(p),
-        _ => pair_to_expr(p.into_inner().next().unwrap()),
+        Rule::AssociationNonRuleItem => {
+          pair_to_expr(p.into_inner().next().unwrap())
+        }
+        _ => pair_to_expr(p),
       })
       .collect();
     call("Association", args)
@@ -6624,9 +6698,7 @@ fn operator_precedence(op: &str) -> u16 {
   }
   // The scale is ten times `base_operator_precedence`, so the generated
   // operators can sit between two of the hand-placed levels.
-  if let Some(op) =
-    generic_infix_operator(op.strip_suffix("_NEG").unwrap_or(op))
-  {
+  if let Some(op) = generic_infix_operator(unsigned_operator(op)) {
     return op.3;
   }
   u16::from(base_operator_precedence(op)) * 10
@@ -6639,10 +6711,12 @@ fn base_operator_precedence(op: &str) -> u8 {
   // rule and keeps its own explicit entry below, so it is excluded here to
   // avoid a redundant recursive step; every other operator's `_NEG` variant
   // is generated (and needs a precedence) only through this generic path.
-  if op != "^_NEG"
-    && let Some(base) = op.strip_suffix("_NEG")
-  {
-    return base_operator_precedence(base);
+  // `op_POS` and the operands with both signs are the same case.
+  if op != "^_NEG" {
+    let base = unsigned_operator(op);
+    if base != op {
+      return base_operator_precedence(base);
+    }
   }
   match op {
     ">>" | ">>>" => 0,      // Put/PutAppend (lowest precedence)
@@ -6975,7 +7049,7 @@ fn build_expr_with_precedence(
     // but its associativity is still its base operator's, so the check
     // below is against `assoc_op_str` (the `_NEG` suffix stripped) rather
     // than `op_str` directly.
-    let assoc_op_str = op_str.strip_suffix("_NEG").unwrap_or(op_str);
+    let assoc_op_str = unsigned_operator(op_str);
     let next_min_prec = if assoc_op_str == "^"
       || assoc_op_str == "@"
       || assoc_op_str == "="
@@ -7016,10 +7090,11 @@ fn build_expr_with_precedence(
     // `op_NEG`: the negation owns everything that binds tighter than unary
     // minus, whatever `op` itself is — `a ** -b ** c` is
     // `a ** -(b ** c)` and `a ^ -b ** c` is `a ^ -(b ** c)`.
-    let next_min_prec = if op_str.ends_with("_NEG") {
-      operator_precedence("NEGATE") + 1
-    } else {
+    // The same goes for the prefix plus of `op_POS`.
+    let next_min_prec = if assoc_op_str == op_str {
       next_min_prec
+    } else {
+      operator_precedence("NEGATE") + 1
     };
 
     // Build the right side with higher precedence
@@ -7037,11 +7112,7 @@ fn build_expr_with_precedence(
       && flat_chain_op == flat_head
       && let Expr::FunctionCall { args, .. } = &mut result
     {
-      args.push(if op_str.ends_with("_NEG") {
-        neg1(right)
-      } else {
-        right
-      });
+      args.push(signed_operand(op_str, right));
       result
     } else {
       make_binary_op_owned(
@@ -7231,6 +7302,71 @@ fn parsed_subtraction(left: Expr, right: Expr) -> Expr {
   } else {
     minus2(left, right)
   }
+}
+
+/// The flat `Times[-1, x, Infinity]` for a product of a negative infinity
+/// with something else.
+fn negative_infinity_term(term: &Expr) -> Option<Expr> {
+  let (operand, mut negative) = match term {
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => (operand.as_ref(), true),
+    _ => (term, false),
+  };
+  let mut factors: Vec<&Expr> = Vec::new();
+  flatten_binary_times(operand, &mut factors);
+  let factors: Vec<Expr> = match factors.as_slice() {
+    [Expr::FunctionCall { name, args }] if name == "Times" => args.to_vec(),
+    _ => factors.into_iter().cloned().collect(),
+  };
+  let rest: Vec<Expr> = factors
+    .iter()
+    .filter(|f| {
+      let sign = matches!(f, Expr::Integer(-1));
+      negative ^= sign;
+      !sign
+    })
+    .cloned()
+    .collect();
+  let infinite = rest.len() > 1
+    && rest
+      .iter()
+      .any(|f| matches!(f, Expr::Identifier(s) if s == "Infinity"));
+  (negative && infinite).then(|| {
+    let mut args = vec![Expr::Integer(-1)];
+    args.extend(rest);
+    times(args)
+  })
+}
+
+/// An operator without the prefix signs of its right operand: `@` for both
+/// `@_NEG` (`f @ -x`) and `@_POS` (`f @ +x`).
+fn unsigned_operator(op: &str) -> &str {
+  let mut op = op;
+  while let Some(base) =
+    op.strip_suffix("_NEG").or_else(|| op.strip_suffix("_POS"))
+  {
+    op = base;
+  }
+  op
+}
+
+/// The right operand of `op` with the prefix signs that `op` carries for it
+/// applied, the one written last first.
+fn signed_operand(op: &str, operand: Expr) -> Expr {
+  if let Some(base) = op.strip_suffix("_NEG") {
+    signed_operand(base, neg1(operand))
+  } else if let Some(base) = op.strip_suffix("_POS") {
+    signed_operand(base, call1("Plus", operand))
+  } else {
+    operand
+  }
+}
+
+/// The operators that make their operands the terms of one sum.
+fn is_sum_operator(op: &str) -> bool {
+  matches!(op, "+" | "-" | "\u{2212}" | "\\[Minus]")
 }
 
 fn make_binary_op(left: &Expr, op_str: &str, right: &Expr) -> Expr {
@@ -10114,6 +10250,14 @@ fn format_times_with_denominator(
         numer_factors_owned.insert(0, Expr::Integer(rn));
       }
       denom_exprs.insert(0, Expr::Integer(rd));
+    } else if let Expr::FunctionCall { name, args: rargs } = a
+      && name == "Rational"
+      && let [n, d @ Expr::BigInteger(_)] = &rargs[..]
+    {
+      if !matches!(n, Expr::Integer(1)) {
+        numer_factors_owned.insert(0, n.clone());
+      }
+      denom_exprs.insert(0, d.clone());
     } else if is_denominator_factor(a) {
       denom_exprs.push(denominator_form(a));
     } else {
@@ -10217,7 +10361,7 @@ fn expr_to_part_index_string(expr: &Expr, form: ExprForm) -> String {
       .iter()
       .map(|a| {
         let s = format_expr(a, form);
-        if matches!(a, Expr::FunctionCall { name: n, .. } if n == "Span") {
+        if span_operand_bracketed(a) {
           format!("({s})")
         } else {
           s
@@ -10681,6 +10825,24 @@ fn is_loose_assignment(e: &Expr) -> bool {
     }
     _ => false,
   }
+}
+
+/// A power that prints as the quotient `1/Sqrt[x]`.
+fn is_reciprocal_square_root(e: &Expr) -> bool {
+  let exponent = match e {
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      &args[1]
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      right,
+      ..
+    } => right,
+    _ => return false,
+  };
+  matches!(exponent, Expr::FunctionCall { name, args }
+    if name == "Rational"
+      && matches!(&args[..], [Expr::Integer(-1), Expr::Integer(2)]))
 }
 
 /// Whether `e` prints with a leading `-`, in either spelling. A held
@@ -11752,6 +11914,9 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
         && args.len() == 2
         && is_output
         && let Expr::List(_) = &args[0]
+        && matches!(&args[1], Expr::String(t)
+          if crate::evaluator::dispatch::argument_messages::
+            numeric_array_holds(t, &args[0]))
         && !matches!(&args[1], Expr::String(t)
           if !crate::evaluator::dispatch::evaluation_control::NUMERIC_ARRAY_TYPES
             .contains(&t.as_str()))
@@ -12082,17 +12247,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       if (name == "Factorial" || name == "Factorial2") && args.len() == 1 {
         let suffix = if name == "Factorial2" { "!!" } else { "!" };
         let arg_str = fmt(&args[0]);
-        // `!` (610) binds tighter than every operator but the application
-        // shorthands and compositions: `(a^b)!`, `(a . b)!`, `(-2)!`,
-        // `(2/3)!`, `(a!)!`, `(x_)!`, but `a /@ b!`.
-        let needs_parens = printed_infix_precedence(&args[0])
-          .is_some_and(|p| p < 49)
-          || prints_as_not(&args[0])
-          || is_negative_or_fraction_literal(&args[0])
-          || matches!(&args[0], Expr::FunctionCall { name: n, args: a }
-            if (n == "Factorial" || n == "Factorial2") && a.len() == 1);
-        let needs_parens = needs_parens && !prints_as_call(&arg_str);
-        if needs_parens {
+        if factorial_operand_needs_parens(&args[0], &arg_str) {
           return format!("({arg_str}){suffix}");
         }
         return format!("{arg_str}{suffix}");
@@ -12844,7 +12999,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           } else {
             text
           };
-          let op = op.map(&fmt);
+          let op = op.map(fmt);
           return match (prefix, op) {
             (true, Some(op)) => format!("{op}{operand_text}"),
             (true, None) => format!("{head}@ {operand_text}"),
@@ -13722,7 +13877,11 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           fmt_plus_term(&args[0])
         };
         for arg in args.iter().skip(1) {
-          if let Some(positive) = negated_complex_coefficient_term(arg) {
+          if let Some(directed) = negative_infinity_term(arg) {
+            // The sign belongs to the infinity: `b + x*-Infinity`.
+            result.push_str(" + ");
+            result.push_str(&fmt(&directed));
+          } else if let Some(positive) = negated_complex_coefficient_term(arg) {
             // `x + (-1 - 2 I) y` is written `x - (1 + 2 I) y`.
             result.push_str(" - ");
             result.push_str(&fmt_plus_term(&positive));
@@ -14056,6 +14215,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
             }
           )
           || is_bare_pattern(&args[1])
+          || is_reciprocal_square_root(&args[1])
           // Any exponent printed with an operator looser than `^`:
           // `{}^(a . a)`.
           || (printed_infix_precedence(&args[1]).is_some_and(|p| p < 48)
@@ -14879,6 +15039,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
               ..
             }
           ) || is_right_multiplicative(right)
+            || is_reciprocal_square_root(right)
             || is_negative_expr(right)))
         || (matches!(
           op,
@@ -16206,6 +16367,31 @@ fn flatten_times_recursive(expr: &Expr, out: &mut Vec<Expr>) {
 }
 
 /// Check if an expression tree contains any Expr::String nodes.
+/// Whether `expr` has a part that OutputForm displays differently from
+/// InputForm by dropping or replacing its head (`Style[x, …]` shows as `x`,
+/// `BaseForm[n, b]` as the digits in base `b`).
+fn contains_output_unwrapped_head(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if !args.is_empty()
+        && matches!(
+          name.as_str(),
+          "Style"
+            | "BaseForm"
+            | "FullForm"
+            | "CForm"
+            | "TeXForm"
+            | "FortranForm"
+        ) =>
+    {
+      true
+    }
+    _ => expr_children(expr)
+      .into_iter()
+      .any(contains_output_unwrapped_head),
+  }
+}
+
 fn contains_string(expr: &Expr) -> bool {
   match expr {
     Expr::String(_) => true,
@@ -17108,9 +17294,7 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
         .iter()
         .map(|a| {
           let s = expr_to_input_form(a);
-          if matches!(a, Expr::FunctionCall { name: n, .. } if n == "Span")
-            || prints_as_not(a)
-          {
+          if span_operand_bracketed(a) || prints_as_not(a) {
             format!("({s})")
           } else {
             s
@@ -17803,7 +17987,10 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
       };
       for arg in args.iter().skip(1) {
         // Check for negation patterns
-        if let Some(positive) = negated_complex_coefficient_term(arg) {
+        if let Some(directed) = negative_infinity_term(arg) {
+          result.push_str(" + ");
+          result.push_str(&expr_to_input_form(&directed));
+        } else if let Some(positive) = negated_complex_coefficient_term(arg) {
           result.push_str(" - ");
           result.push_str(&expr_to_input_form(&positive));
         } else if let Expr::UnaryOp {
@@ -17984,7 +18171,11 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
       // When the product contains a string literal, render factor-by-factor
       // with input_form so the string is quoted (expr_to_output / format_expr
       // would mis-quote embedded strings).
-      let needs_input_form = args.iter().any(contains_string);
+      // So does a factor that OutputForm displays as something else
+      // (`Style[a, Red]` shows as `a`): InputForm keeps it as written.
+      let needs_input_form = args
+        .iter()
+        .any(|a| contains_string(a) || contains_output_unwrapped_head(a));
       if needs_input_form {
         // A negative-exponent factor still moves to a denominator — a string
         // among the factors only changes how each factor is written, not the
@@ -18022,7 +18213,12 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
               }
             })
             .collect();
-          format!("-{}", rest.join("*"))
+          // `-(a*b)`, as for a product without strings.
+          if rest.len() > 1 {
+            format!("-({})", rest.join("*"))
+          } else {
+            format!("-{}", rest.join("*"))
+          }
         } else {
           let parts: Vec<String> = args.iter().map(|a| {
             let s = expr_to_input_form(a);
@@ -20796,6 +20992,19 @@ fn scientific_textbox(text: &str) -> TextBox {
 }
 
 fn expr_to_textbox(expr: &Expr) -> TextBox {
+  if let Expr::FunctionCall { name, args } = expr
+    && is_factorial_call(expr)
+  {
+    let operand = expr_to_textbox(&args[0]);
+    let operand =
+      if factorial_operand_needs_parens(&args[0], &expr_to_output(&args[0])) {
+        parenthesize(&operand)
+      } else {
+        operand
+      };
+    let suffix = if name == "Factorial2" { "!!" } else { "!" };
+    return TextBox::hconcat(&[operand, TextBox::atom(suffix)]);
+  }
   // Derivative[n][f][args] → f'[args], f''[args], ... in OutputForm.
   if let Some(short) = derivative_shorthand(expr) {
     return TextBox::atom(&short);
@@ -22085,6 +22294,18 @@ fn is_infix_display_call(e: &Expr) -> bool {
     || (args.len() == 1 && matches!(name.as_str(), "PlusMinus" | "MinusPlus")))
 }
 
+/// Whether the operand of `!`, printed as `text`, is bracketed: `!` (610)
+/// binds tighter than every operator but the application shorthands and
+/// compositions: `(a^b)!`, `(a . b)!`, `(-2)!`, `(2/3)!`, `(a!)!`, `(x_)!`,
+/// but `a /@ b!`.
+fn factorial_operand_needs_parens(operand: &Expr, text: &str) -> bool {
+  (printed_infix_precedence(operand).is_some_and(|p| p < 49)
+    || prints_as_not(operand)
+    || is_negative_or_fraction_literal(operand)
+    || is_factorial_call(operand))
+    && !prints_as_call(text)
+}
+
 /// Wrap a box in parentheses on the baseline row.
 fn parenthesize(inner: &TextBox) -> TextBox {
   TextBox::hconcat(&[TextBox::atom("("), inner.clone(), TextBox::atom(")")])
@@ -22532,6 +22753,11 @@ pub(crate) fn lay_out_pieces(pieces: &[MessagePiece]) -> String {
 }
 
 fn format_message_pieces_plain(pieces: &[MessagePiece]) -> String {
+  // (`!x` has no space before it, as in the text ToString makes.)
+  rendering_to_string_output(|| lay_out_message_pieces(pieces))
+}
+
+fn lay_out_message_pieces(pieces: &[MessagePiece]) -> String {
   // A text run with line breaks is a block on its first line, like a
   // multi-line string: `f::x = "x `1` y\nz"` indents the `z` to the
   // column where ` y` starts.

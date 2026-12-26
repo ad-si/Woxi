@@ -305,8 +305,44 @@ fn mittag_leffler_two_arg(
   if let Some(v) = mittag_leffler_inexact(&[alpha.clone(), z.clone()]) {
     return Ok(v);
   }
+  // Machine arguments out of reach of the series stay.
+  if matches!(z, Expr::Real(x) if *x < 0.0) {
+    return Ok(mittag_leffler_unevaluated(vec![alpha.clone(), z.clone()]));
+  }
 
-  Ok(mittag_leffler_unevaluated(vec![alpha.clone(), z.clone()]))
+  // Integer orders are averages of exponentials of the roots of `z`, or a
+  // hypergeometric series from 7 on; order 1/2 is an error function.
+  let template = match alpha {
+    Expr::Integer(3) => {
+      "E^(z$^(1/3))/3 + 2 Cos[Sqrt[3] z$^(1/3)/2]/(3 E^(z$^(1/3)/2))"
+    }
+    Expr::Integer(4) => "(Cos[z$^(1/4)] + Cosh[z$^(1/4)])/2",
+    Expr::Integer(5) => {
+      "(E^(z$^(1/5))
+        + 2 E^((-1 - Sqrt[5]) z$^(1/5)/4) Cos[Sqrt[5/8 - Sqrt[5]/8] z$^(1/5)]
+        + 2 E^((-1 + Sqrt[5]) z$^(1/5)/4) Cos[Sqrt[5/8 + Sqrt[5]/8] z$^(1/5)]
+       )/5"
+    }
+    Expr::Integer(6) => {
+      "(E^(-z$^(1/6)) + E^(z$^(1/6))
+        + 2 Cos[Sqrt[3] z$^(1/6)/2]/E^(z$^(1/6)/2)
+        + 2 E^(z$^(1/6)/2) Cos[Sqrt[3] z$^(1/6)/2])/6"
+    }
+    Expr::Integer(7..=1000) => {
+      "HypergeometricPFQ[{}, Range[n$ - 1]/n$, z$/n$^n$]"
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Rational"
+        && matches!(args[..], [Expr::Integer(1), Expr::Integer(2)]) =>
+    {
+      "E^(z$^2) Erfc[-z$]"
+    }
+    _ => return Ok(mittag_leffler_unevaluated(vec![alpha.clone(), z.clone()])),
+  };
+  Ok(crate::functions::primitive_rules::form(
+    template,
+    &[("z$", z), ("n$", alpha)],
+  ))
 }
 
 fn mittag_leffler_three_arg(
@@ -328,11 +364,61 @@ fn mittag_leffler_three_arg(
     return Ok(v);
   }
 
+  if let Some(closed) = mittag_leffler_closed_form(alpha, beta, z) {
+    return crate::evaluator::evaluate_expr_to_expr(&closed);
+  }
   Ok(mittag_leffler_unevaluated(vec![
     alpha.clone(),
     beta.clone(),
     z.clone(),
   ]))
+}
+
+/// `E_{alpha,beta}(z)` for the orders 0, 1 and 2 in elementary functions and
+/// incomplete Gamma functions.
+fn mittag_leffler_closed_form(
+  alpha: &Expr,
+  beta: &Expr,
+  z: &Expr,
+) -> Option<Expr> {
+  let exp = |e: Expr| pow(const_expr("E"), e);
+  let root = || call1("Sqrt", z.clone());
+  let minus = |e: Expr| times(vec![Expr::Integer(-1), e]);
+  Some(match (alpha, beta) {
+    (Expr::Integer(0), _) => pow(
+      times(vec![
+        plus(vec![Expr::Integer(1), minus(z.clone())]),
+        call1("Gamma", beta.clone()),
+      ]),
+      Expr::Integer(-1),
+    ),
+    (Expr::Integer(1), Expr::Integer(b)) if *b < 1 => {
+      times(vec![exp(z.clone()), pow(z.clone(), Expr::Integer(1 - b))])
+    }
+    (Expr::Integer(1), Expr::Integer(2)) => times(vec![
+      exp(z.clone()),
+      plus(vec![Expr::Integer(1), minus(exp(minus(z.clone())))]),
+      pow(z.clone(), Expr::Integer(-1)),
+    ]),
+    (Expr::Integer(1), _)
+      if !crate::functions::predicate_ast::is_numeric_q(beta)
+        || matches!(beta, Expr::Integer(_)) =>
+    {
+      let order = plus(vec![Expr::Integer(-1), beta.clone()]);
+      times(vec![
+        exp(z.clone()),
+        pow(z.clone(), plus(vec![Expr::Integer(1), minus(beta.clone())])),
+        call("GammaRegularized", vec![order, Expr::Integer(0), z.clone()]),
+      ])
+    }
+    (Expr::Integer(2), Expr::Integer(0)) => {
+      times(vec![root(), call1("Sinh", root())])
+    }
+    (Expr::Integer(2), Expr::Integer(2)) => {
+      times(vec![call1("Sinh", root()), pow(root(), Expr::Integer(-1))])
+    }
+    _ => return None,
+  })
 }
 
 /// `MittagLefflerE[α, (β,) z]` once an argument is inexact: real arguments
@@ -419,8 +505,10 @@ fn mittag_leffler_small_order(a: f64, z: f64) -> Option<Expr> {
   if t < 700.0 {
     return None;
   }
-  // log10 of $MaxNumber, as in Power's overflow check.
-  if t * std::f64::consts::LOG10_E > 1.3557185762996092e15 {
+  // Past the arbitrary-precision range, as in Power's overflow check.
+  if t * std::f64::consts::LOG10_E
+    > super::numerical::MAX_BIGFLOAT_DECIMAL_EXPONENT
+  {
     crate::emit_message("General::ovfl: Overflow occurred in computation.");
     return Some(call0("Overflow"));
   }
@@ -1558,10 +1646,10 @@ pub fn struve_h_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let n_val = expr_to_f64(n_expr);
   let z_val = expr_to_f64(z_expr);
 
-  // Special case: StruveH[n, 0] for non-negative integer n => 0
+  // At 0 the function vanishes for every order above -1.
   if matches!(z_expr, Expr::Integer(0))
-    && let Expr::Integer(n) = n_expr
-    && *n >= 0
+    && crate::functions::math_ast::expr_to_rational(n_expr)
+      .is_some_and(|(n, d)| n > -d)
   {
     return Ok(Expr::Integer(0));
   }
@@ -1690,10 +1778,10 @@ pub fn struve_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let n_val = expr_to_f64(n_expr);
   let z_val = expr_to_f64(z_expr);
 
-  // Special case: StruveL[n, 0] for non-negative integer n => 0
+  // At 0 the function vanishes for every order above -1.
   if matches!(z_expr, Expr::Integer(0))
-    && let Expr::Integer(n) = n_expr
-    && *n >= 0
+    && crate::functions::math_ast::expr_to_rational(n_expr)
+      .is_some_and(|(n, d)| n > -d)
   {
     return Ok(Expr::Integer(0));
   }
@@ -2817,6 +2905,20 @@ fn legendre_p_and_deriv(n: usize, x: f64) -> (f64, f64) {
 /// Computed via power series: (t/(e^t-1))^a = sum h_k t^k, B_n^(a) = n! * h_n.
 /// Each h_k is a polynomial in a with rational coefficients.
 pub fn norlund_b_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // The order is a non-negative integer (or a symbol for one).
+  if matches!(args.len(), 2 | 3)
+    && !matches!(&args[0], Expr::Integer(n) if *n >= 0)
+    && crate::functions::predicate_ast::is_numeric_q(&args[0])
+  {
+    let held = unevaluated("NorlundB", args);
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "NorlundB::intnm: Non-negative machine-sized integer expected at \
+       position 1 in ",
+      &held,
+      ".",
+    ));
+    return Ok(held);
+  }
   if args.len() == 3 {
     return norlund_b_poly_ast(args);
   }

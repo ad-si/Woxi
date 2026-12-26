@@ -12,6 +12,7 @@ fn is_zero_const(e: &Expr) -> bool {
 /// Discriminant[poly, var] - polynomial discriminant
 /// Disc(p, x) = (-1)^(n(n-1)/2) / a_n * Resultant(p, p', x)
 pub fn discriminant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let args = &without_zero_modulus(args)[..];
   // A `Modulus -> p` option reduces the computed discriminant's coefficients
   // modulo p (the discriminant is a polynomial in the input coefficients).
   if args.iter().any(|a| extract_modulus_option(a).is_some()) {
@@ -25,6 +26,9 @@ pub fn discriminant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
     if let Some(p) = modulus {
+      if !crate::functions::math_ast::is_prime_i128(p) {
+        return Ok(unevaluated("Discriminant", args));
+      }
       let base = discriminant_ast(&pos)?;
       return super::resultant::reduce_coeffs_modulus(&base, p);
     }
@@ -47,6 +51,10 @@ pub fn discriminant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(unevaluated("Discriminant", args));
     }
   };
+
+  if contains_var(poly, var_name) && !is_polynomial(poly, var_name) {
+    return Ok(unevaluated("Discriminant", args));
+  }
 
   // Get degree and leading coefficient
   let expanded = expand_and_combine(poly);

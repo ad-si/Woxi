@@ -1641,6 +1641,21 @@ mod batch_unevaluated_wrappers_2 {
       "-Graphics-"
     );
   }
+  /// Regression: an edge list that comes out empty (e.g. after
+  /// `DeleteCases[…, Null]`) still gives a picture, not a `Graph`.
+  #[test]
+  fn graph_plot_of_an_empty_edge_list_is_graphics() {
+    for code in [
+      "GraphPlot[{}]",
+      "GraphPlot[{}, VertexLabeling -> True]",
+      "GraphPlot[DeleteCases[{Null, Null}, Null]]",
+      "GraphPlot[Graph[{}]]",
+      "LayeredGraphPlot[{}]",
+      "TreePlot[{}]",
+    ] {
+      assert_eq!(interpret(code).unwrap(), "-Graphics-", "{code}");
+    }
+  }
   #[test]
   fn layered_graph_plot_forwards() {
     assert_eq!(
@@ -2055,7 +2070,7 @@ mod batch_unevaluated_wrappers_2 {
   }
   #[test]
   fn min_value() {
-    assert_eq!(interpret("MinValue[x, y]").unwrap(), "MinValue[x, y]");
+    assert_eq!(interpret("MinValue[x, y]").unwrap(), "x");
   }
   #[test]
   fn sub_plus() {
@@ -2217,7 +2232,7 @@ mod batch_unevaluated_wrappers_2 {
   }
   #[test]
   fn arg_max() {
-    assert_eq!(interpret("ArgMax[x, y]").unwrap(), "ArgMax[x, y]");
+    assert_eq!(interpret("ArgMax[x, y]").unwrap(), "-12/5");
   }
   #[test]
   fn vertex_normals() {
@@ -3204,6 +3219,63 @@ mod batch_unevaluated_wrappers_2 {
       "-Graphics-"
     );
   }
+  /// Regression: `AngularGauge` ignored `GaugeFaceStyle`, `GaugeFrameStyle`
+  /// and a sector marker placed at the division intervals: WL draws a ring
+  /// of 20 sectors, those the value has filled lit, instead of the needle.
+  #[test]
+  fn angular_gauge_face_style_and_interval_sectors() {
+    clear_state();
+    let svg = |code: &str| {
+      interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+    };
+    let styled = svg(
+      "AngularGauge[3, {0, 10}, GaugeFaceStyle -> RGBColor[1, 1, 0], \
+       GaugeFrameStyle -> RGBColor[0, 1, 0]]",
+    );
+    assert!(styled.contains("rgb(255,255,0)"), "{styled}");
+    assert!(styled.contains("rgb(0,255,0)"), "{styled}");
+
+    let ring = |value: &str, marker: &str| {
+      svg(&format!(
+        "AngularGauge[{value}, {{0, 10}}, GaugeStyle -> RGBColor[0, 0, 1], \
+         GaugeMarkers -> Placed[{marker}, \"DivisionInterval\"]]"
+      ))
+    };
+    let lit = |s: &str| s.matches("fill=\"rgb(0,0,255)\"").count();
+    for marker in [
+      "ChartElementData[\"Sector\"]",
+      "ChartElementDataFunction[\"Sector\"]",
+    ] {
+      assert_eq!(lit(&ring("0", marker)), 0);
+      // 3.4 of 10 fills six intervals of a half and part of the seventh.
+      assert_eq!(lit(&ring("3.4", marker)), 6);
+      assert_eq!(lit(&ring("3.5", marker)), 7);
+      assert_eq!(lit(&ring("10", marker)), 20);
+      assert_eq!(lit(&ring("12", marker)), 20);
+    }
+  }
+
+  /// Regression: `ThermometerGauge` dropped its `GaugeLabels`, which WL
+  /// writes above the tube.
+  #[test]
+  fn thermometer_gauge_labels() {
+    clear_state();
+    let y_of = |code: &str, text: &str| -> f64 {
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      let line = svg
+        .lines()
+        .find(|l| l.contains(&format!(">{text}<")))
+        .unwrap_or_else(|| panic!("no {text} in {svg}"));
+      let y = line.split(" y=\"").nth(1).unwrap();
+      y.split('"').next().unwrap().parse().unwrap()
+    };
+    let top = "ThermometerGauge[40, {0, 100}, GaugeLabels -> \"warmth\"]";
+    assert!(y_of(top, "warmth") < y_of(top, "100"));
+    let bottom = "ThermometerGauge[40, {0, 100}, \
+                  GaugeLabels -> Placed[\"warmth\", Bottom]]";
+    assert!(y_of(bottom, "warmth") > y_of(bottom, "0"));
+  }
+
   /// Regression: `AngularGauge` ignored `GaugeLabels`. WL writes the
   /// label across the dial below the hub, and `"Value"` shows the value.
   #[test]
