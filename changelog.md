@@ -2,6 +2,8 @@
 
 # Unreleased
 
+- `NDSolve` and `RecurrenceTable` accept a range with a symbolic end
+    (`{t, tmax}`) again, instead of reporting `::dvlen`.
 - `Graphics3D` lights a flat face under a `"Point"` or `"Spot"` light spot by
     spot, instead of filling each of its triangles in one color, and shows no
     diagonal seams across such a face when it is translucent.
