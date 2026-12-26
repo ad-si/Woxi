@@ -16698,3 +16698,17 @@ Found with seed 1103:
 - `Quantile[ExponentialPowerDistribution[…], q]` with a symbolic `q` and
   `InverseCDF[BetaDistribution[2, 3], 1/2]` stay unevaluated.
 - `Groupings` with functions of one argument in WL's order.
+- `a =. b` and `a /. x =.` do not parse, `Hold[2 I y/3]` and
+  `Hold[(2 I) y]` in text, and `E^(x^2/3)` in text raises the exponent of the
+  exponent.
+- `Set::altno`, and `<>` and associations in the text of `Set::write`.
+- `Reduce[Abs[x + I] < 1, x]` is wrongly `False`, `Reduce[Re[x + I] < 1, x]`
+  stays unevaluated, and `x^I > 1` reports `Power::indet`.
+- `NSum` with few `NSumTerms` (`::emcon`), `NSum::itfn` for a number as the
+  iterator, and the last digits of `NIntegrate` with `MaxRecursion`.
+- `PolyhedronData` lacks the canonical pyramids, dipyramids and wedges, and
+  the data of many listed properties.
+- `DSolve::dsmsm`, `NDSolve::ndnco`, `FindMaximum::srect`,
+  `DayRange::date` and `DayCount::date` for a fractional month, and
+  `VertexList::graph` for a graph with `Labeled` edges between two labels.
+- `FiniteGroupData[]`, its classes and the groups of an order.

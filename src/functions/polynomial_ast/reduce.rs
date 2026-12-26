@@ -4836,11 +4836,108 @@ pub(crate) fn split_irrational_equations(
   split.then(|| and_chain(&parts))
 }
 
+/// The comparisons `condition` combines, each with whether it is an
+/// inequality.
+pub(crate) fn comparisons_of(condition: &Expr) -> Vec<(Expr, bool)> {
+  fn visit(e: &Expr, out: &mut Vec<(Expr, bool)>) {
+    match e {
+      Expr::Comparison { operators, .. } => {
+        let inequality = operators.iter().any(|op| {
+          !matches!(op, ComparisonOp::Equal | ComparisonOp::NotEqual)
+        });
+        out.push((e.clone(), inequality));
+      }
+      Expr::FunctionCall { name, args } => match name.as_str() {
+        "And" | "Or" | "Not" | "Implies" | "Xor" => {
+          args.iter().for_each(|a| visit(a, out));
+        }
+        "Equal" | "Unequal" => out.push((e.clone(), false)),
+        "Less" | "LessEqual" | "Greater" | "GreaterEqual" => {
+          out.push((e.clone(), true));
+        }
+        _ => {}
+      },
+      Expr::BinaryOp {
+        op: BinaryOperator::And | BinaryOperator::Or,
+        left,
+        right,
+      } => {
+        visit(left, out);
+        visit(right, out);
+      }
+      Expr::List(items) => items.iter().for_each(|a| visit(a, out)),
+      _ => {}
+    }
+  }
+  let mut out = Vec::new();
+  visit(condition, &mut out);
+  out
+}
+
+/// The first complex number among the terms of an inequality in `condition`
+/// or their factors.
+pub(crate) fn nonreal_coefficient(condition: &Expr) -> Option<Expr> {
+  if !super::contains_var(condition, "I") {
+    return None;
+  }
+  let is_complex = crate::functions::predicate_ast::is_complex_number;
+  comparisons_of(condition)
+    .iter()
+    .filter(|(_, inequality)| *inequality)
+    .flat_map(|(comparison, _)| match comparison {
+      Expr::Comparison { operands, .. } => operands.clone(),
+      Expr::FunctionCall { args, .. } => args.to_vec(),
+      _ => vec![],
+    })
+    .find_map(|side| {
+      let terms = super::coefficient::collect_additive_terms(&side);
+      let is_number = |e: &Expr| {
+        is_complex(e)
+          || crate::functions::math_ast::expr_to_rational(e).is_some()
+      };
+      // The numbers of a side are one constant, `1 + I`.
+      let constant: Vec<Expr> =
+        terms.iter().filter(|t| is_number(t)).cloned().collect();
+      terms.iter().find_map(|term| {
+        let number = if is_number(term) {
+          plus(constant.clone())
+        } else {
+          times(
+            super::collect_multiplicative_factors(term)
+              .into_iter()
+              .filter(is_number)
+              .collect(),
+          )
+        };
+        crate::evaluator::evaluate_expr_to_expr(&number)
+          .ok()
+          .filter(is_complex)
+      })
+    })
+}
+
+/// The first complex number anywhere in an inequality of `condition`.
+fn nonreal_number_in_inequality(condition: &Expr) -> Option<Expr> {
+  fn find(e: &Expr) -> Option<Expr> {
+    if crate::functions::predicate_ast::is_complex_number(e) {
+      return Some(e.clone());
+    }
+    crate::syntax::expr_children(e).into_iter().find_map(find)
+  }
+  comparisons_of(condition)
+    .iter()
+    .filter(|(_, inequality)| *inequality)
+    .find_map(|(comparison, _)| find(comparison))
+}
+
 /// A complex coefficient in a polynomial equation or inequality of
 /// `condition`: `I` in `I x == y`.
 pub(crate) fn nonreal_constant(condition: &Expr) -> Option<Expr> {
   if !super::contains_var(condition, "I") {
     return None;
+  }
+  if let Some(number) = nonreal_number_in_inequality(condition) {
+    return Some(number);
   }
   let mut constraints = Vec::new();
   collect_and_constraints(condition, &mut constraints);

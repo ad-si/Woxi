@@ -28534,6 +28534,19 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
       },
       _ => continue,
     };
+    if matches!(opt_name, "MaxRecursion" | "MinRecursion" | "MaxPoints")
+      && !matches!(opt_value, Expr::Identifier(s)
+        if s == "Automatic" || s == "Infinity")
+      && !crate::functions::math_ast::try_eval_to_f64(opt_value)
+        .is_some_and(|v| v >= 0.0)
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "NIntegrate::par: Inappropriate parameter: ",
+        opt,
+        ".",
+      ));
+      return Ok(unevaluated("NIntegrate", args));
+    }
     match opt_name {
       "Tolerance" => {
         if let Some(t) = crate::functions::math_ast::try_eval_to_f64(opt_value)

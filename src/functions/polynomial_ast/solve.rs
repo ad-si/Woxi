@@ -4254,10 +4254,12 @@ pub(crate) fn stable_quadratic_roots(
   let [lhs, rhs] = sides else {
     return None;
   };
-  let coefficients = crate::evaluator::evaluate_expr_to_expr(&call(
-    "CoefficientList",
-    vec![minus2(lhs.clone(), rhs.clone()), id_expr(var)],
-  ))
+  let coefficients = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call(
+      "CoefficientList",
+      vec![minus2(lhs.clone(), rhs.clone()), id_expr(var)],
+    ))
+  })
   .ok()?;
   let Expr::List(coefficients) = &coefficients else {
     return None;
@@ -17026,11 +17028,8 @@ pub fn simplify_sqrt_parts(n: i128) -> (i128, i128) {
 /// (`Root[10 + 99 #1 - 4 #1^7 &, 1]` is `Root[-10 - 99 #1 + 4 #1^7 &, 1]`).
 /// `None` for coefficients that are not all rational.
 fn primitive_root_polynomial(poly: &Expr, var: &str) -> Option<Expr> {
-  let coefficients = crate::evaluator::evaluate_function_call_ast(
-    "CoefficientList",
-    &[poly.clone(), id_expr(var)],
-  )
-  .ok()?;
+  let coefficients =
+    super::coefficient_list_quiet(&[poly.clone(), id_expr(var)]).ok()?;
   let Expr::List(ref coefficients) = coefficients else {
     return None;
   };
@@ -17964,6 +17963,15 @@ fn brent_root(
 /// value emits the `ioppfa` message and returns `Err(())`, on which the
 /// caller must return the whole call unevaluated, matching wolframscript.
 fn find_root_parse_max_iterations(opts: &[Expr]) -> Result<Option<usize>, ()> {
+  parse_max_iterations("FindRoot", opts)
+}
+
+/// The value of the `MaxIterations` option of `head`; an invalid one is
+/// reported (by the local searches again and again) and an error.
+pub(crate) fn parse_max_iterations(
+  head: &str,
+  opts: &[Expr],
+) -> Result<Option<usize>, ()> {
   for opt in opts {
     let Expr::Rule {
       pattern,
@@ -17983,16 +17991,17 @@ fn find_root_parse_max_iterations(opts: &[Expr]) -> Result<Option<usize>, ()> {
       Expr::Identifier(id) if id == "Automatic" => Ok(None),
       Expr::Identifier(id) if id == "Infinity" => Ok(Some(usize::MAX)),
       other => {
-        crate::emit_message(&crate::syntax::format_message_pieces(&[
-          crate::syntax::MessagePiece::Text(
-            "FindRoot::ioppfa: The value of the option MaxIterations -> "
-              .to_string(),
+        let message = crate::syntax::format_message_slots(
+          &format!(
+            "{head}::ioppfa: The value of the option MaxIterations -> {{}} \
+             should be a positive integer, Infinity or Automatic."
           ),
-          crate::syntax::MessagePiece::Expr(other),
-          crate::syntax::MessagePiece::Text(
-            " should be a positive integer, Infinity or Automatic.".to_string(),
-          ),
-        ]));
+          &[other],
+        );
+        let reports = if head.starts_with("Find") { 4 } else { 1 };
+        for _ in 0..reports {
+          crate::emit_message(&message);
+        }
         Err(())
       }
     };
@@ -22109,7 +22118,8 @@ fn minimize_single_var(
     let head = if maximize { "Maximize" } else { "Minimize" };
     let kind = if maximize { "maximum" } else { "minimum" };
     crate::emit_message(&format!(
-      "{head}::natt: The {kind} is not attained at any point satisfying the given constraints."
+      "{head}::natt: The {kind} is not attained at any point satisfying the given constraints.{}",
+      if maximize { " " } else { "" }
     ));
     let rule = rule_expr(id_expr(var), pole);
     return Ok(Expr::List(
@@ -22133,7 +22143,8 @@ fn minimize_single_var(
     let head = if maximize { "Maximize" } else { "Minimize" };
     let kind = if maximize { "maximum" } else { "minimum" };
     crate::emit_message(&format!(
-      "{head}::natt: The {kind} is not attained at any point satisfying the given constraints."
+      "{head}::natt: The {kind} is not attained at any point satisfying the given constraints.{}",
+      if maximize { " " } else { "" }
     ));
     return Ok(minimize_neg_infinity_result(
       &[var.to_string()],
@@ -22194,7 +22205,8 @@ fn minimize_single_var(
         let head = if maximize { "Maximize" } else { "Minimize" };
         let kind = if maximize { "maximum" } else { "minimum" };
         crate::emit_message(&format!(
-          "{head}::natt: The {kind} is not attained at any point satisfying the given constraints."
+          "{head}::natt: The {kind} is not attained at any point satisfying the given constraints.{}",
+      if maximize { " " } else { "" }
         ));
         let value = if maximize {
           let negated = simplify(negate_expr(limit));
@@ -23061,9 +23073,10 @@ fn optimum_at(
 fn emit_not_attained(maximize: bool) {
   crate::emit_message(&format!(
     "{}::natt: The {} is not attained at any point satisfying the given \
-     constraints.",
+     constraints.{}",
     if maximize { "Maximize" } else { "Minimize" },
-    if maximize { "maximum" } else { "minimum" }
+    if maximize { "maximum" } else { "minimum" },
+    if maximize { " " } else { "" }
   ));
 }
 

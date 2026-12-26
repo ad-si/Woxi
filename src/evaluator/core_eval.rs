@@ -1462,6 +1462,39 @@ fn malformed_sum_iterators(name: &str, args: &[Expr]) -> Option<Expr> {
     ));
     return Some(crate::helpers::unevaluated(name, args));
   }
+  if matches!(name, "Sum" | "Product")
+    && args.len() > 2
+    && let Some(Ok(result)) =
+      crate::evaluator::dispatch::unknown_options::check_unknown_options(
+        name, args,
+      )
+  {
+    return Some(result);
+  }
+  // A number is no iterator: the summand of a call without one is evaluated.
+  if matches!(name, "Sum" | "Product")
+    && args[1..].iter().any(|a| {
+      matches!(a, Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_))
+    })
+  {
+    let mut shown = args.to_vec();
+    shown[0] = evaluate_expr_to_expr(&args[0]).unwrap_or(args[0].clone());
+    // A list is summed element by element.
+    fn each(name: &str, summand: &Expr, rest: &[Expr]) -> Expr {
+      if let Expr::List(items) = summand {
+        return Expr::List(items.iter().map(|e| each(name, e, rest)).collect());
+      }
+      // The empty sum of zeros and product of ones.
+      let neutral = i128::from(name == "Product");
+      if matches!(summand, Expr::Integer(n) if *n == neutral) {
+        return summand.clone();
+      }
+      let mut args = vec![summand.clone()];
+      args.extend_from_slice(rest);
+      crate::helpers::unevaluated(name, &args)
+    }
+    return Some(each(name, &shown[0], &shown[1..]));
+  }
   let is_empty = |e: &Expr| matches!(e, Expr::List(items) if items.is_empty());
   let iterator_end = args.iter().rposition(|a| {
     !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })
@@ -1522,6 +1555,10 @@ fn unusable_sum_variable(
   if !matches!(name, "Sum" | "Product") {
     return None;
   }
+  let neutral = i128::from(name == "Product");
+  if matches!(&args[0], Expr::Integer(n) if *n == neutral) {
+    return None;
+  }
   let arithmetic = |e: &Expr| match e {
     Expr::BinaryOp { op, .. } => {
       use crate::syntax::BinaryOperator as B;
@@ -1532,53 +1569,35 @@ fn unusable_sum_variable(
     }
     _ => false,
   };
-  let number = |e: &Expr| {
-    matches!(e, Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_))
-  };
-  let mut found = None;
-  for spec in &args[1..end] {
-    match spec {
-      Expr::List(items) if items.len() >= 2 => {
-        if number(&items[0]) {
-          found = Some((
-            &items[0],
-            Some((
-              "itraw: Raw object ".to_string(),
-              " cannot be used as an iterator.",
-            )),
-          ));
-        } else if arithmetic(&items[0]) {
-          let head =
-            crate::functions::predicate_ast::head_ast(&[items[0].clone()])
-              .map_or_default(|h| crate::syntax::expr_to_string(&h));
-          found = Some((
-            &items[0],
-            Some((format!("write: Tag {head} in "), " is Protected.")),
-          ));
+  use crate::functions::list_helpers_ast as lh;
+  let (position, var, message) =
+    args[1..end]
+      .iter()
+      .enumerate()
+      .find_map(|(i, spec)| match spec {
+        Expr::List(items)
+          if items.len() >= 2 && !lh::is_iterator_variable(&items[0]) =>
+        {
+          let message = lh::iterator_variable_message(name, &items[0]);
+          Some((i, &items[0], Some(message)))
         }
-      }
-      other if arithmetic(other) => found = Some((other, None)),
-      _ => {}
+        Expr::List(_) => None,
+        Expr::String(_) | Expr::Rule { .. } | Expr::RuleDelayed { .. } => {
+          Some((i, spec, None))
+        }
+        other => arithmetic(other).then_some((i, other, None)),
+      })?;
+  // (An inner iterator fails on each attempt.)
+  for _ in 0..if position == 0 { 1 } else { 4 } {
+    if let Some(message) = &message {
+      crate::emit_message(message);
     }
-    if found.is_some() {
-      break;
-    }
-  }
-  let (var, raw) = found?;
-  let report = |before: &str, after: &str| {
     crate::emit_message(&crate::syntax::format_message_with_expr(
-      &format!("{name}::{before}"),
+      &format!("{name}::vloc: The variable "),
       var,
-      after,
+      " cannot be localized so that it can be assigned to numerical values.",
     ));
-  };
-  if let Some((before, after)) = raw {
-    report(&before, after);
   }
-  report(
-    "vloc: The variable ",
-    " cannot be localized so that it can be assigned to numerical values.",
-  );
   Some(crate::helpers::unevaluated(name, args))
 }
 
@@ -1593,7 +1612,11 @@ pub fn rename_compound_iterators(
 ) -> Option<(Vec<Expr>, Vec<(Expr, Expr)>)> {
   let compound_var = |it: &Expr| match it {
     Expr::List(items)
-      if items.len() >= 2 && matches!(items[0], Expr::FunctionCall { .. }) =>
+      if items.len() >= 2
+        && matches!(items[0], Expr::FunctionCall { .. })
+        && crate::functions::list_helpers_ast::is_iterator_variable(
+          &items[0],
+        ) =>
     {
       Some(items[0].clone())
     }
@@ -3038,14 +3061,9 @@ fn evaluate_expr_to_expr_uncached(
             }
             return Ok(Expr::List(results.into()));
           }
-          // A constant (`Pi`) is a protected symbol too.
-          if let Expr::Constant(var_name) = &args[0] {
-            crate::emit_message(&format!(
-              "Unset::wrsym: Symbol {var_name} is Protected."
-            ));
-            return Ok(Expr::Identifier("$Failed".to_string()));
-          }
-          if let Expr::Identifier(var_name) = &args[0] {
+          if let Expr::Identifier(var_name) | Expr::Constant(var_name) =
+            &args[0]
+          {
             if crate::evaluator::pattern_matching::is_symbol_protected(var_name)
             {
               crate::emit_message(&format!(
@@ -3174,7 +3192,7 @@ fn evaluate_expr_to_expr_uncached(
           {
             crate::emit_message(&crate::syntax::format_message_with_expr(
               &format!("Unset::write: Tag {head} in "),
-              &args[0],
+              &crate::evaluator::assignment::evaluated_arithmetic_lhs(&args[0]),
               " is Protected.",
             ));
             return Ok(fail_expr());

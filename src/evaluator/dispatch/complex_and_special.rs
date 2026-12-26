@@ -20407,6 +20407,50 @@ fn compute_circumsphere(expr: &Expr) -> Result<Expr, InterpreterError> {
   let uneval = || Ok(call1("Circumsphere", expr.clone()));
   if let Expr::FunctionCall { name, args } = expr {
     match (name.as_str(), args.as_slice()) {
+      ("Point", _) => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Circumsphere::indep: Circumsphere does not exist for ",
+          expr,
+          ".",
+        ));
+        return uneval();
+      }
+      // A box: the sphere about its center through its corners.
+      ("Cuboid" | "Rectangle", [Expr::List(low), rest @ ..])
+        if match rest {
+          [] => true,
+          [Expr::List(high)] => high.len() == low.len(),
+          _ => false,
+        } =>
+      {
+        let low = Expr::List(low.clone());
+        let high = match rest {
+          [high] => high.clone(),
+          _ => plus2(low.clone(), Expr::Integer(1)),
+        };
+        let half = crate::functions::math_ast::make_rational(1, 2);
+        let center =
+          evaluate_expr_to_expr(&times2(half, plus2(low, high.clone())))?;
+        let radius = evaluate_expr_to_expr(&call1(
+          "Sqrt",
+          call1("Total", pow(minus2(high, center.clone()), Expr::Integer(2))),
+        ))?;
+        return Ok(call("Sphere", vec![center, radius]));
+      }
+      // The regular solids of edge length 1 about the origin.
+      ("Tetrahedron" | "Cube" | "Octahedron", []) => {
+        let squared = match name.as_str() {
+          "Tetrahedron" => (3, 8),
+          "Cube" => (3, 4),
+          _ => (1, 2),
+        };
+        let radius = evaluate_expr_to_expr(&call1(
+          "Sqrt",
+          crate::functions::math_ast::make_rational(squared.0, squared.1),
+        ))?;
+        let origin = Expr::List(vec![Expr::Integer(0); 3].into());
+        return Ok(call("Sphere", vec![origin, radius]));
+      }
       // The simplex on a triangle's or tetrahedron's vertices.
       ("Triangle" | "Tetrahedron" | "Simplex", [points @ Expr::List(_)]) => {
         let sphere = compute_circumsphere(points)?;
@@ -20472,12 +20516,18 @@ fn compute_circumsphere(expr: &Expr) -> Result<Expr, InterpreterError> {
         };
         return Ok(call("Sphere", vec![center, r]));
       }
-      _ => return uneval(),
+      _ => {}
     }
   }
   let Expr::List(points) = expr else {
-    // An atom specifies nothing to circumscribe.
-    if crate::functions::list_helpers_ast::sorting::is_atomic_arg(expr) {
+    // An atom or a curved region specifies nothing to circumscribe.
+    if !matches!(expr, Expr::FunctionCall { name, .. } if matches!(
+      name.as_str(),
+      "Triangle" | "Tetrahedron" | "Simplex" | "Polygon" | "Cuboid"
+        | "Rectangle" | "RegularPolygon" | "Cube" | "Octahedron"
+        | "Dodecahedron" | "Icosahedron" | "Polyhedron" | "Hexahedron"
+        | "Prism" | "Pyramid" | "Parallelepiped" | "Parallelogram"
+    )) {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "Circumsphere::spec: ",
         expr,
@@ -20703,7 +20753,41 @@ fn solve_float_system(
 /// Compute the insphere (incircle) of a geometric region.
 /// For a 2D Triangle: returns Sphere[{cx, cy}, r]
 /// For a 3D Tetrahedron: returns Sphere[{cx, cy, cz}, r]
+/// The center and half the side of the square `Rectangle[low, high]`.
+fn square_center(args: &[Expr]) -> Option<(Expr, Expr)> {
+  let origin = Expr::List(vec![Expr::Integer(0); 2].into());
+  let low = args.first().unwrap_or(&origin);
+  let high = match args.get(1) {
+    Some(high) => high.clone(),
+    None => plus2(low.clone(), Expr::Integer(1)),
+  };
+  let half = |e: Expr| {
+    evaluate_expr_to_expr(&times2(
+      crate::functions::math_ast::make_rational(1, 2),
+      e,
+    ))
+    .ok()
+  };
+  let Expr::List(ref sides) = half(minus2(high.clone(), low.clone()))? else {
+    return None;
+  };
+  let [side, other] = sides.as_slice() else {
+    return None;
+  };
+  crate::evaluator::expr_equal(side, other)
+    .then(|| Some((half(plus2(low.clone(), high))?, side.clone())))
+    .flatten()
+}
+
 fn compute_insphere(expr: &Expr) -> Result<Expr, InterpreterError> {
+  let invalid = || {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Insphere::spec: ",
+      expr,
+      " is not a valid Insphere specification.",
+    ));
+    Ok(call1("Insphere", expr.clone()))
+  };
   match expr {
     // Raw point-list form: Insphere[{p1, …, p_{n+1}}] — the sphere inscribed
     // in the simplex spanned by the points. Handles a triangle (3 points in
@@ -20852,6 +20936,24 @@ fn compute_insphere(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         Ok(call1("Insphere", expr.clone()))
       }
+      "Cube" if args.is_empty() => Ok(call(
+        "Sphere",
+        vec![
+          Expr::List(vec![Expr::Integer(0); 3].into()),
+          crate::functions::math_ast::make_rational(1, 2),
+        ],
+      )),
+      // The box with equal sides.
+      "Rectangle" if let Some((center, radius)) = square_center(args) => {
+        Ok(call("Sphere", vec![center, radius]))
+      }
+      // Neither a region nor one that is well formed.
+      _ if !crate::evaluator::functions::is_builtin_symbol(name)
+        || (matches!(name.as_str(), "Disk" | "Ball")
+          && !matches!(args.first(), None | Some(Expr::List(_)))) =>
+      {
+        invalid()
+      }
       _ => {
         // Normalize no-arg primitives like Disk[] → Disk[{0,0}]
         let normalized = if args.is_empty()
@@ -20881,7 +20983,7 @@ fn compute_insphere(expr: &Expr) -> Result<Expr, InterpreterError> {
         Ok(call1("Insphere", normalized))
       }
     },
-    _ => Ok(call1("Insphere", expr.clone())),
+    _ => invalid(),
   }
 }
 

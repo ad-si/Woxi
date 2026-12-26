@@ -42,7 +42,7 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
   // Anything but a symbol (left for later) or a positive machine integer.
   for &i in positive_at {
     let a = &args[i];
-    let ok = matches!(a, Expr::Identifier(_))
+    let ok = matches!(a, Expr::Identifier(s) if s != "Infinity")
       || matches!(a, Expr::Integer(n) if i64::try_from(*n).is_ok_and(|n| n >= 1));
     if !ok {
       return Some(crate::syntax::format_message_slots(
@@ -93,7 +93,7 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
       Expr::List(items) => items.iter().all(machine),
       e => machine(e),
     };
-    if !jumps_ok {
+    if !jumps_ok && !matches!(&args[1], Expr::Identifier(_)) {
       return Some(format!(
         "CirculantGraph::inv: The argument {} in {} is not a valid parameter.",
         expr_to_string(&args[1]),
@@ -142,6 +142,7 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
     Expr::Integer(n) => i64::try_from(*n).ok(),
     _ => None,
   };
+  let not_symbol = |s: &str| matches!(s, "I" | "Infinity" | "ComplexInfinity");
   let numeric = |e: &Expr| {
     matches!(
       e,
@@ -149,7 +150,8 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
         | Expr::BigInteger(_)
         | Expr::Real(_)
         | Expr::BigFloat(..)
-    ) || matches!(e, Expr::Identifier(s) if s == "I")
+        | Expr::String(_)
+    ) || matches!(e, Expr::Identifier(s) if not_symbol(s))
   };
   match rule {
     Rule::Positive | Rule::NonNegative => {
@@ -157,7 +159,7 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
       // Anything but a bare symbol (that may yet be a number) is checked:
       // `CycleGraph[1/2]`, `CycleGraph[{1}]`, `CycleGraph[f[x]]`.
       let symbolic = matches!(size, Expr::Pattern { .. })
-        || matches!(size, Expr::Identifier(s) if s != "I");
+        || matches!(size, Expr::Identifier(s) if !not_symbol(s));
       if symbolic || machine(size).is_some_and(|n| n >= min) {
         return None;
       }

@@ -2852,21 +2852,143 @@ fn is_downvalue_head_protected(name: &str) -> bool {
     || crate::func_attrs_contains(name, Attributes::Protected)
 }
 
-/// Flatten a left-associative chain of `BinaryOp { op: Times, .. }` into
-/// its factors, in left-to-right source order. A non-`Times` expression
-/// flattens to the single-element list `[expr]`.
-fn flatten_times_chain(expr: &Expr) -> Vec<Expr> {
-  match expr {
-    Expr::BinaryOp {
-      op: BinaryOperator::Times,
-      left,
-      right,
-    } => {
-      let mut factors = flatten_times_chain(left);
-      factors.push((**right).clone());
-      factors
+/// The head of `e`, where a fraction is a `Rational`, `2 I` is `Complex` and
+/// an expression kept as an operator has the head of its call.
+fn written_head(e: &Expr) -> String {
+  if crate::functions::predicate_ast::is_numeric_q(e)
+    && let Ok(value) = evaluate_expr_to_expr(e)
+  {
+    if crate::functions::predicate_ast::is_complex_number(&value) {
+      return "Complex".to_string();
     }
-    other => vec![other.clone()],
+    if !matches!(value, Expr::Integer(_) | Expr::BigInteger(_))
+      && crate::functions::math_ast::expr_to_rational(&value).is_some()
+    {
+      return "Rational".to_string();
+    }
+  }
+  match crate::functions::predicate_ast::head_ast(std::slice::from_ref(e)) {
+    Ok(Expr::Identifier(ref head)) => head.clone(),
+    _ => crate::evaluator::pattern_matching::get_expr_head(e),
+  }
+}
+
+/// The head of the number, string, list or arithmetic expression that `lhs`
+/// applies to something, as in `(a + b)[x]`.
+fn protected_operator_tag(lhs: &Expr) -> Option<String> {
+  let mut inner = lhs;
+  while let Expr::CurriedCall { func, .. } = inner {
+    inner = func;
+  }
+  match inner {
+    Expr::Identifier(_) | Expr::CurriedCall { .. } => return None,
+    Expr::FunctionCall { name, .. }
+      if !matches!(
+        name.as_str(),
+        "Plus" | "Times" | "Power" | "Rational" | "Complex" | "List"
+      ) =>
+    {
+      return None;
+    }
+    _ => {}
+  }
+  let head = written_head(inner);
+  get_builtin_attributes(&head)
+    .contains(Attributes::Protected)
+    .then_some(head)
+}
+
+/// The left-hand side `a - b/c` of an assignment as a sum, product or power
+/// whose arguments are evaluated and in order, the way the messages about it
+/// show it.
+pub(crate) fn evaluated_arithmetic_lhs(lhs: &Expr) -> Expr {
+  fn collect(e: &Expr, head: &str, out: &mut Vec<Expr>) {
+    use BinaryOperator as B;
+    match (head, e) {
+      (
+        "Plus",
+        Expr::BinaryOp {
+          op: op @ (B::Plus | B::Minus),
+          left,
+          right,
+        },
+      ) => {
+        collect(left, head, out);
+        if matches!(op, B::Minus) {
+          out.push(neg((**right).clone()));
+        } else {
+          collect(right, head, out);
+        }
+      }
+      (
+        "Times",
+        Expr::BinaryOp {
+          op: op @ (B::Times | B::Divide),
+          left,
+          right,
+        },
+      ) => {
+        // (A product is flattened on the left alone: `y c` with `y = a b`
+        // is `(a b) c`.)
+        collect(left, head, out);
+        if matches!(op, B::Divide) {
+          out.push(pow((**right).clone(), Expr::Integer(-1)));
+        } else {
+          out.push((**right).clone());
+        }
+      }
+      _ => out.push(e.clone()),
+    }
+  }
+  let Expr::BinaryOp { op, left, right } = lhs else {
+    return lhs_with_evaluated_args(lhs);
+  };
+  let (head, mut args) = match op {
+    BinaryOperator::Plus | BinaryOperator::Minus => ("Plus", Vec::new()),
+    BinaryOperator::Times | BinaryOperator::Divide => ("Times", Vec::new()),
+    BinaryOperator::Power => {
+      ("Power", vec![(**left).clone(), (**right).clone()])
+    }
+    _ => return lhs.clone(),
+  };
+  if head != "Power" {
+    collect(lhs, head, &mut args);
+  }
+  let mut args: Vec<Expr> = args
+    .iter()
+    .map(|a| {
+      if crate::evaluator::pattern_matching::contains_pattern(a) {
+        a.clone()
+      } else {
+        evaluate_expr_to_expr(a).unwrap_or_else(|_| a.clone())
+      }
+    })
+    .collect();
+  if head != "Power" {
+    // Fractions come apart above: `5/2 b` is `Rational[5, 2] b`.
+    let (numbers, mut others): (Vec<Expr>, Vec<Expr>) = args
+      .iter()
+      .cloned()
+      .partition(|a| crate::functions::math_ast::expr_to_rational(a).is_some());
+    if head == "Times"
+      && numbers.len() > 1
+      && numbers.iter().any(|n| !matches!(n, Expr::Integer(_)))
+      && let Ok(number) = evaluate_expr_to_expr(&call("Times", numbers))
+    {
+      others.insert(0, number);
+      args = others;
+    }
+    if head == "Times" && args.len() > 1 {
+      args.retain(|a| !matches!(a, Expr::Integer(1)));
+    }
+    crate::functions::list_helpers_ast::sort_by_tolerant(
+      &mut args,
+      crate::functions::list_helpers_ast::sorting::canonical_cmp,
+    );
+  }
+  match <[Expr; 1]>::try_from(args) {
+    Ok([single]) => single,
+    Err(args) => call(head, args),
   }
 }
 
@@ -4892,6 +5014,15 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     } else {
       None
     };
+    if let Some(tag) = protected_operator_tag(&evaluated_lhs) {
+      let rhs_value = evaluate_expr_to_expr(rhs)?;
+      emit_part_message(&crate::syntax::format_message_with_expr(
+        &format!("Set::write: Tag {tag} in "),
+        &evaluated_lhs,
+        " is Protected.",
+      ));
+      return Ok(rhs_value);
+    }
     if let Some(head) = outer_head {
       let rhs_value = evaluate_expr_to_expr(rhs)?;
       SUB_VALUES.with(|m| {
@@ -4930,25 +5061,13 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     // when a factor has side effects: in `q = 0; While[q < 3, q++] z = q`
     // the `q` on the right is still 0.
     let rhs_value = evaluate_expr_to_expr(rhs)?;
-    let factors = flatten_times_chain(lhs);
     // The factors are sorted (Times is Orderless) but neither multiplied
     // out nor flattened: `8 50. Sin[x] = 3` names `8 50. Sin[x]`, and with
     // `y = a b`, `y c = 1` names `(a b) c`.
-    let mut evaluated = Vec::with_capacity(factors.len());
-    for factor in &factors {
-      evaluated.push(evaluate_expr_to_expr(factor)?);
-    }
-    crate::functions::list_helpers_ast::sort_by_tolerant(
-      &mut evaluated,
-      crate::functions::list_helpers_ast::sorting::canonical_cmp,
-    );
-    let shown = Expr::FunctionCall {
-      name: "Times".to_string(),
-      args: evaluated.into(),
-    };
-    emit_part_message(&format!(
-      "Set::write: Tag Times in {} is Protected.",
-      expr_to_string(&shown)
+    emit_part_message(&crate::syntax::format_message_with_expr(
+      "Set::write: Tag Times in ",
+      &evaluated_arithmetic_lhs(lhs),
+      " is Protected.",
     ));
     return Ok(rhs_value);
   }
@@ -4975,10 +5094,10 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
       && get_builtin_attributes(t).contains(Attributes::Protected)
     {
       let rhs_value = evaluate_expr_to_expr(rhs)?;
-      emit_part_message(&format!(
-        "Set::write: Tag {} in {} is Protected.",
-        t,
-        expr_to_string(lhs)
+      emit_part_message(&crate::syntax::format_message_with_expr(
+        &format!("Set::write: Tag {t} in "),
+        &evaluated_arithmetic_lhs(lhs),
+        " is Protected.",
       ));
       return Ok(rhs_value);
     }
@@ -5005,10 +5124,10 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
         expr_to_string(lhs)
       )
     } else {
-      format!(
-        "Set::write: Tag {} in {} is Protected.",
-        head,
-        expr_to_string(&lhs_with_evaluated_args(lhs))
+      crate::syntax::format_message_with_expr(
+        &format!("Set::write: Tag {head} in "),
+        &lhs_with_evaluated_args(lhs),
+        " is Protected.",
       )
     });
     return Ok(rhs_value);
@@ -5215,7 +5334,7 @@ fn store_definition(
     {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         &format!("SetDelayed::write: Tag {t} in "),
-        lhs,
+        &evaluated_arithmetic_lhs(lhs),
         " is Protected.",
       ));
       return Ok(fail_expr());
@@ -5480,9 +5599,10 @@ fn store_definition(
     // Messages, Format rules, …) are exempt — see
     // `is_value_redirect_head`.
     if is_downvalue_head_protected(func_name) {
-      let lhs_str = expr_to_string(&lhs_with_evaluated_args(lhs));
-      crate::emit_message(&format!(
-        "SetDelayed::write: Tag {func_name} in {lhs_str} is Protected."
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("SetDelayed::write: Tag {func_name} in "),
+        &lhs_with_evaluated_args(lhs),
+        " is Protected.",
       ));
       return Ok(fail_expr());
     }
@@ -5668,6 +5788,14 @@ fn store_definition(
     } else {
       None
     };
+    if let Some(tag) = protected_operator_tag(&evaluated_lhs) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("SetDelayed::write: Tag {tag} in "),
+        &evaluated_lhs,
+        " is Protected.",
+      ));
+      return Ok(fail_expr());
+    }
     if let Some(head) = outer_head {
       // The `/;` guard (from either side) wraps the stored body, which the
       // lookup checks with the bindings in place.
@@ -5683,6 +5811,17 @@ fn store_definition(
       });
       return Ok(null_expr());
     }
+  }
+
+  // Any other operator node names a protected head.
+  let head = written_head(lhs);
+  if get_builtin_attributes(&head).contains(Attributes::Protected) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("SetDelayed::write: Tag {head} in "),
+      lhs,
+      " is Protected.",
+    ));
+    return Ok(fail_expr());
   }
 
   // Fallback: return symbolic form
@@ -6954,19 +7093,32 @@ pub fn tag_unset_ast(tag: &Expr, lhs: &Expr) -> Result<Expr, InterpreterError> {
 /// so the UpSet/UpSetDelayed handlers can extract head + args uniformly.
 fn normalize_lhs_for_upset(lhs: &Expr) -> Expr {
   match lhs {
-    Expr::BinaryOp { op, left, right } => {
-      let head = match op {
-        BinaryOperator::Plus | BinaryOperator::Minus => "Plus",
-        BinaryOperator::Times | BinaryOperator::Divide => "Times",
-        BinaryOperator::Power => "Power",
-        _ => return lhs.clone(),
-      };
-      let right_expr = match op {
-        BinaryOperator::Minus => neg((**right).clone()),
-        BinaryOperator::Divide => pow((**right).clone(), Expr::Integer(-1)),
-        _ => (**right).clone(),
-      };
-      call(head, vec![(**left).clone(), right_expr])
+    Expr::BinaryOp {
+      op:
+        BinaryOperator::Plus
+        | BinaryOperator::Minus
+        | BinaryOperator::Times
+        | BinaryOperator::Divide
+        | BinaryOperator::Power,
+      ..
+    } => evaluated_arithmetic_lhs(lhs),
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => call("Times", vec![Expr::Integer(-1), (**operand).clone()]),
+    Expr::BinaryOp { .. }
+    | Expr::UnaryOp { .. }
+    | Expr::Rule { .. }
+    | Expr::RuleDelayed { .. } => call(
+      &written_head(lhs),
+      crate::functions::list_helpers_ast::expr_children(lhs)
+        .unwrap_or_else(|| vec![lhs.clone()]),
+    ),
+    Expr::Comparison {
+      operands,
+      operators,
+    } if operators.windows(2).all(|w| w[0] == w[1]) => {
+      call(&written_head(lhs), operands.clone())
     }
     // A list is a `List[…]` call, whose elements give the tags.
     Expr::List(items) => call("List", items.to_vec()),
@@ -6997,6 +7149,7 @@ fn upvalue_tags(lhs_args: &[Expr]) -> Vec<String> {
   for arg in lhs_args {
     let tag =
       pattern_head_tag(arg).or_else(|| match strip_pattern_wrappers(arg) {
+        Expr::Identifier(s) if s == "I" => Some("Complex".to_string()),
         Expr::Identifier(s) => Some(s.clone()),
         Expr::FunctionCall { name, .. }
           if !matches!(
@@ -7012,9 +7165,13 @@ fn upvalue_tags(lhs_args: &[Expr]) -> Vec<String> {
               | "Pattern"
           ) =>
         {
-          Some(name.clone())
+          Some(written_head(arg))
         }
         Expr::FunctionCall { .. } => None,
+        // (A complex number, a fraction or a product kept as an operator.)
+        number @ (Expr::BinaryOp { .. }
+        | Expr::UnaryOp { .. }
+        | Expr::Constant(_)) => Some(written_head(number)),
         // An atom or a list names its (protected) head: `k[1] ^= v`
         // tries the tag Integer.
         atom @ (Expr::Integer(_)
@@ -7151,12 +7308,11 @@ pub fn upset_delayed_ast(
       return Ok(call("UpSetDelayed", vec![lhs.clone(), rhs.clone()]));
     };
     let lhs = call("Condition", vec![inner.clone(), args[1].clone()]);
-    let all_tags = upvalue_tags(inner_args).len();
     let tags = writable_upvalue_tags("UpSetDelayed", &lhs, inner_args);
     for tag in &tags {
       tag_set_delayed_ast(&Expr::Identifier(tag.clone()), &lhs, rhs, false)?;
     }
-    if tags.is_empty() || tags.len() < all_tags {
+    if tags.is_empty() {
       return Ok(Expr::Identifier("$Failed".to_string()));
     }
     return Ok(null_expr());
@@ -7185,15 +7341,14 @@ pub fn upset_delayed_ast(
   };
   let lhs = &normalized_lhs;
 
-  let all_tags = upvalue_tags(&lhs_args).len();
   let tags = writable_upvalue_tags("UpSetDelayed", lhs, &lhs_args);
   // Store delayed upvalue for each tag (evaluate_rhs=false for delayed)
   for tag in &tags {
     tag_set_delayed_ast(&Expr::Identifier(tag.clone()), lhs, rhs, false)?;
   }
 
-  // UpSetDelayed returns Null, or $Failed when a tag could not be written.
-  if tags.is_empty() || tags.len() < all_tags {
+  // UpSetDelayed returns Null, or $Failed when no tag could be written.
+  if tags.is_empty() {
     return Ok(Expr::Identifier("$Failed".to_string()));
   }
   Ok(null_expr())

@@ -10261,9 +10261,14 @@ fn store_function_definition(
     } else {
       ("SetDelayed::wrsym", None)
     };
-    emit_message(&format!(
-      "{tag}: Tag {func_name} in {raw_lhs} is Protected."
-    ));
+    emit_message(&match syntax::string_to_expr(&raw_lhs) {
+      Ok(lhs) => syntax::format_message_with_expr(
+        &format!("{tag}: Tag {func_name} in "),
+        &lhs,
+        " is Protected.",
+      ),
+      Err(_) => format!("{tag}: Tag {func_name} in {raw_lhs} is Protected."),
+    });
     return Ok(ret);
   }
 

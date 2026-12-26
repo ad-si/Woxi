@@ -451,19 +451,120 @@ const PROPERTIES: [&str; 82] = [
   "Transitivity",
 ];
 
-/// Whether `spec` names the point-group family without naming one of its
-/// 32 groups: the bare family name, or an index out of range. Wolfram has
-/// no such entity (the family is not a class either).
-fn is_unknown_point_group(spec: &Expr) -> bool {
+/// The families whose groups are named with a number or a list of numbers.
+const GROUP_FAMILIES: &[&str] = &[
+  "AbelianGroup",
+  "AlternatingGroup",
+  "ChevalleyGroupB",
+  "ChevalleyGroupD",
+  "ChevalleyGroupE",
+  "ChevalleyGroupF",
+  "ChevalleyGroupG",
+  "Conway",
+  "CrystallographicPointGroup",
+  "CyclicGroup",
+  "CyclicGroupUnits",
+  "DicyclicGroup",
+  "DihedralGroup",
+  "DirectProduct",
+  "Fischer",
+  "Janko",
+  "Mathieu",
+  "PointGroup",
+  "ProjectiveSpecialLinearGroup",
+  "ProjectiveSymplecticGroup",
+  "ReeGroupF",
+  "ReeGroupG",
+  "SemidihedralGroup",
+  "SemidirectProduct",
+  "SteinbergGroupA",
+  "SteinbergGroupD",
+  "SteinbergGroupE",
+  "SuzukiGroup",
+  "SymmetricGroup",
+];
+
+/// The groups with a name of their own.
+const NAMED_GROUPS: &[&str] = &[
+  "Trivial",
+  "Inversion",
+  "Reflection",
+  "Vierergruppe",
+  "Quaternion",
+  "Pyritohedral",
+  "Tetrahedral",
+  "Octahedral",
+  "Icosahedral",
+  "Tits",
+  "HigmanSims",
+  "McLaughlin",
+  "Held",
+  "Rudvalis",
+  "Suzuki",
+  "ONan",
+  "HaradaNorton",
+  "Lyons",
+  "Thompson",
+  "BabyMonster",
+  "Monster",
+];
+
+/// The classes of groups, and the queries that list names.
+const GROUP_CLASSES: &[&str] = &[
+  "Abelian",
+  "Alternating",
+  "Cyclic",
+  "Dihedral",
+  "Nonabelian",
+  "Nonalternating",
+  "Noncyclic",
+  "Nondihedral",
+  "Nonperfect",
+  "Nonsimple",
+  "Nonsolvable",
+  "Nonsporadic",
+  "Nonsymmetric",
+  "Nontransitive",
+  "Perfect",
+  "Simple",
+  "Solvable",
+  "Sporadic",
+  "Symmetric",
+  "Transitive",
+  "All",
+  "Classes",
+  "Properties",
+];
+
+/// Whether `spec` names no finite group and no class of them. (The numbers
+/// of a family other than the point groups are not checked.)
+fn is_unknown_group(spec: &Expr) -> bool {
   match spec {
-    Expr::String(family) => family == FAMILY,
-    Expr::List(items) => matches!(
-      &items[..],
-      [Expr::String(family), Expr::Integer(n)]
-        if family == FAMILY && !(1..=32).contains(n)
-    ),
-    _ => false,
+    Expr::String(name) => {
+      !NAMED_GROUPS.contains(&name.as_str())
+        && !GROUP_CLASSES.contains(&name.as_str())
+    }
+    // The groups of a given order.
+    Expr::Integer(n) => *n < 0,
+    Expr::Identifier(name) => name != "All",
+    Expr::List(items) => match &items[..] {
+      [Expr::String(family), Expr::Integer(n)] if family == FAMILY => {
+        !(1..=32).contains(n)
+      }
+      [Expr::String(family), _] => !GROUP_FAMILIES.contains(&family.as_str()),
+      _ => true,
+    },
+    _ => true,
   }
+}
+
+fn report_unknown_property(property: &Expr) {
+  crate::emit_message(&crate::syntax::format_message_slots(
+    "FiniteGroupData::notprop: {} is not a known property for \
+     FiniteGroupData. Use FiniteGroupData[\"Properties\"] for a list of \
+     properties.",
+    &[property],
+  ));
 }
 
 pub fn finite_group_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -481,13 +582,18 @@ pub fn finite_group_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let Some(n) = args.first().and_then(point_group_index) else {
     if let Some(spec) = args.first()
-      && is_unknown_point_group(spec)
+      && is_unknown_group(spec)
     {
-      crate::emit_message(&crate::syntax::format_message_pieces(&[
-crate::syntax::MessagePiece::Text("FiniteGroupData::notent: ".to_string()),
-crate::syntax::MessagePiece::Expr(spec),
-crate::syntax::MessagePiece::Text(" is not a known entity, class or tag for FiniteGroupData. Use FiniteGroupData[] for a list of entities.".to_string()),
-]));
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "FiniteGroupData::notent: {} is not a known entity, class or tag for \
+         FiniteGroupData. Use FiniteGroupData[] for a list of entities.",
+        &[spec],
+      ));
+    } else if let Some(property) = args.get(1)
+      && !matches!(property, Expr::List(_))
+      && !matches!(property, Expr::String(p) if PROPERTIES.contains(&p.as_str()))
+    {
+      report_unknown_property(property);
     }
     return unevaluated();
   };
@@ -496,17 +602,17 @@ crate::syntax::MessagePiece::Text(" is not a known entity, class or tag for Fini
   // property at all is reported.
   let unknown = |prop: &str| {
     if !PROPERTIES.contains(&prop) {
-      crate::emit_message(&format!(
-        "FiniteGroupData::notprop: {prop} is not a known property for \
-         FiniteGroupData. Use FiniteGroupData[\"Properties\"] for a list of \
-         properties."
-      ));
+      report_unknown_property(&Expr::String(prop.to_string()));
     }
   };
   match &args[1..] {
     [] => Ok(standard_name(n)),
     [Expr::String(prop)] if prop == "Properties" => {
       finite_group_data_ast(&args[1..])
+    }
+    [property @ (Expr::Identifier(_) | Expr::Integer(_) | Expr::Real(_))] => {
+      report_unknown_property(property);
+      unevaluated()
     }
     [Expr::String(prop)] => {
       if let Some(value) = property(n, group, prop)? {

@@ -2985,7 +2985,7 @@ fn is_complex_number(expr: &Expr) -> bool {
 /// Mod[m, n] - Modulus, or Mod[m, n, d] with offset
 /// Is `expr` an infinite quantity (`Infinity`, `-Infinity`, `ComplexInfinity`
 /// or any `DirectedInfinity`)?
-fn is_infinite_expr(expr: &Expr) -> bool {
+pub(crate) fn is_infinite_expr(expr: &Expr) -> bool {
   matches!(expr, Expr::Identifier(n) | Expr::Constant(n)
     if n == "Infinity" || n == "ComplexInfinity")
     || is_neg_infinity(expr)
@@ -3011,11 +3011,14 @@ fn infinite_mod_quotient(
   if m_inf {
     // An infinite divisor as well leaves nothing determined either way.
     if n_inf || !quotient {
-      crate::emit_message(if quotient {
+      crate::emit_message(&if quotient {
         "Infinity::indet: Indeterminate expression 0 Infinity encountered."
+          .to_string()
       } else {
-        "Infinity::indet: Indeterminate expression Infinity - Infinity \
-         encountered."
+        crate::syntax::format_message_slots(
+          "Infinity::indet: Indeterminate expression {} - {} encountered.",
+          &[m, m],
+        )
       });
       return Some(indet());
     }
@@ -3030,6 +3033,13 @@ fn infinite_mod_quotient(
       Expr::Integer(if flip { -1 } else { 1 }),
     ]));
     return Some(divided);
+  }
+  if !quotient && matches!(n, Expr::Identifier(s) if s == "ComplexInfinity") {
+    crate::emit_message(
+      "Infinity::indet: Indeterminate expression 0 ComplexInfinity \
+       encountered.",
+    );
+    return Some(indet());
   }
   // Finite dividend, infinite divisor: nothing is taken away.
   Some(Ok(if quotient {
@@ -3086,6 +3096,10 @@ pub fn mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // 3-argument form: Mod[m, n, d] = m - n * Floor[(m - d) / n]
   if args.len() == 3 {
+    if is_infinite_expr(&args[0]) && !is_infinite_expr(&args[2]) {
+      return infinite_mod_quotient(false, &args[0], &args[1])
+        .unwrap_or_else(|| Ok(unevaluated("Mod", args)));
+    }
     return mod3_ast(&args[0], &args[1], &args[2]);
   }
 

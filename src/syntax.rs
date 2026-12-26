@@ -4353,12 +4353,6 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
       let var = pair_to_expr(inner);
       call1("PreDecrement", var)
     }
-    Rule::Unset => {
-      // x =. -> Unset[x]
-      let inner = pair.into_inner().next().unwrap();
-      let var = pair_to_expr(inner);
-      call1("Unset", var)
-    }
     Rule::PrefixApplySimple => {
       // f@x within implicit multiplication context → f[x]
       let mut inner = pair.into_inner();
@@ -4695,6 +4689,27 @@ fn apply_prefix_nots(terms: &mut Vec<Expr>, operators: &mut Vec<String>) {
 /// `:` follows, until `apply_named_patterns` folds that operator into the
 /// body.
 const NAMED_PATTERN_MARK: &str = "\u{1}NamedPattern";
+
+/// `x =.` ends its operand, so what follows applies to the `Unset`:
+/// `x =. && y` is `And[Unset[x], y]`. It reaches back to an assignment or
+/// `;`, and is handled before the operators are arranged by precedence.
+fn apply_unsets(terms: &mut Vec<Expr>, operators: &mut Vec<String>) {
+  while let Some(at) = operators.iter().position(|op| op == "=.") {
+    let start = operators[..at]
+      .iter()
+      .rposition(|op| operator_precedence(op) <= operator_precedence("=."))
+      .map_or(0, |i| i + 1);
+    let operand_operators: Vec<String> = operators.drain(start..at).collect();
+    // (The dummy operand after `=.` goes too.)
+    let mut operand: Vec<Expr> = terms.drain(start..at + 2).collect();
+    operand.pop();
+    operators.remove(start);
+    terms.insert(
+      start,
+      call1("Unset", build_operator_chain(operand, &operand_operators)),
+    );
+  }
+}
 
 /// `name : body` takes only the name on its left but extends to the right
 /// over every operator that binds tighter than `:` — `p : _^2 + 1 -> x` is
@@ -5917,6 +5932,7 @@ fn parse_expression_inner(
   split_implicit_products(&mut terms, &mut operators, &term_was_implicit_times);
   apply_prefix_nots(&mut terms, &mut operators);
   apply_named_patterns(&mut terms, &mut operators);
+  apply_unsets(&mut terms, &mut operators);
   // How many assignments this chain itself writes (see `in_assignment_rhs`).
   let assign_depth = operators
     .iter()
@@ -10841,6 +10857,7 @@ fn is_loose_assignment(e: &Expr) -> bool {
       ) && args.len() == 2)
         || (matches!(name.as_str(), "TagSet" | "TagSetDelayed")
           && args.len() == 3)
+        || (name == "Unset" && args.len() == 1)
         || (name == "CompoundExpression" && args.len() >= 2)
     }
     _ => false,
@@ -11006,6 +11023,7 @@ fn printed_infix_precedence(e: &Expr) -> Option<u8> {
         Some(6)
       }
       "TagSet" | "TagSetDelayed" if args.len() == 3 => Some(6),
+      "Unset" if args.len() == 1 => Some(6),
       // Heads that also print infix once evaluated (`a && b` keeps the head
       // `And` but still renders with the operator).
       "Or" if args.len() >= 2 => Some(16),
@@ -11201,6 +11219,7 @@ fn function_body_needs_parens(body: &Expr) -> bool {
           name.as_str(),
           "Set" | "SetDelayed" | "UpSet" | "UpSetDelayed"
         )
+        || args.len() == 1 && name == "Unset"
     }
     _ => false,
   }
@@ -11498,6 +11517,7 @@ pub(crate) fn assignment_rhs_needs_parens(rhs: &Expr) -> bool {
     // `CompoundExpression[a, b]` written out prints as `a; b` too.
     Expr::FunctionCall { name, args } => {
       name == "CompoundExpression" && args.len() >= 2
+        || name == "Unset" && args.len() == 1
     }
     _ => false,
   }
@@ -11520,6 +11540,7 @@ pub(crate) fn assignment_lhs(lhs: &Expr, formatted: String) -> String {
           | "TagSet"
           | "TagSetDelayed"
       ) || (name == "CompoundExpression" && args.len() >= 2)
+        || (name == "Unset" && args.len() == 1)
     }
     _ => false,
   };
@@ -12488,6 +12509,9 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
               || n == "PreIncrement" || n == "PreDecrement")
         )
       };
+      if name == "Unset" && args.len() == 1 {
+        return format!("{} =. ", unset_operand(&args[0], fmt(&args[0])));
+      }
       if name == "Increment" && args.len() == 1 {
         return format!("{}++", inc_dec_operand(&args[0], fmt(&args[0])));
       }
@@ -12637,6 +12661,9 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
               || n == "PreIncrement" || n == "PreDecrement")
         )
       };
+      if name == "Unset" && args.len() == 1 {
+        return format!("{} =. ", unset_operand(&args[0], fmt(&args[0])));
+      }
       if name == "Increment" && args.len() == 1 {
         return format!("{}++", inc_dec_operand(&args[0], fmt(&args[0])));
       }
@@ -16572,6 +16599,7 @@ fn binds_looser_than_rule(e: &Expr) -> bool {
           | "DivideBy"
           | "CompoundExpression"
       ) && args.len() >= 2
+        || name == "Unset" && args.len() == 1
     }
     // `a -> (b /. c)`: a replacement operator on the right of `->`.
     other => is_replace_operator(other),
@@ -17573,6 +17601,12 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
         op_assign_rhs(&args[1], expr_to_input_form(&args[1]))
       )
     }
+    Expr::FunctionCall { name, args } if name == "Unset" && args.len() == 1 => {
+      format!(
+        "{} =. ",
+        unset_operand(&args[0], expr_to_input_form(&args[0]))
+      )
+    }
     Expr::FunctionCall { name, args }
       if name == "Increment" && args.len() == 1 =>
     {
@@ -17922,6 +17956,7 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
             | "Factorial2"
             | "Increment"
             | "Decrement"
+            | "Unset"
             | "PreIncrement"
             | "PreDecrement"
             | "Condition"
@@ -18886,7 +18921,7 @@ fn curried_head_needs_parens(func: &Expr) -> bool {
           // keeps its function spelling but still takes parens, matching
           // wolframscript.
           "Optional" | "Factorial" | "Factorial2" | "Increment" | "Decrement"
-          | "PreIncrement" | "PreDecrement" | "Repeated" | "RepeatedNull" =>
+          | "Unset" | "PreIncrement" | "PreDecrement" | "Repeated" | "RepeatedNull" =>
             args.len() == 1,
           _ => false,
         }
@@ -21292,7 +21327,10 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     Expr::FunctionCall { name, args } if name == "Plus" && args.len() >= 2 => {
       let render_term = |e: &Expr| -> TextBox {
         let tb = expr_to_textbox(e);
-        if is_plus_expr(e) || output_only_infix_operand(e, 310.0) {
+        if is_plus_expr(e)
+          || output_only_infix_operand(e, 310.0)
+          || matches!(e, Expr::Pattern { name, .. } if !name.is_empty())
+        {
           parenthesize(&tb)
         } else {
           tb
@@ -21315,9 +21353,17 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
       left,
       right,
     } => {
-      let l = expr_to_textbox(left);
+      let render_term = |e: &Expr| {
+        let tb = expr_to_textbox(e);
+        if matches!(e, Expr::Pattern { name, .. } if !name.is_empty()) {
+          parenthesize(&tb)
+        } else {
+          tb
+        }
+      };
+      let l = render_term(left);
       let (sign, term) = extract_sign_for_plus(right);
-      let r = expr_to_textbox(&term);
+      let r = render_term(&term);
       TextBox::hconcat(&[l, TextBox::atom(sign), r])
     }
 
@@ -21534,6 +21580,19 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     // For everything else, fall back to 1D rendering
     _ => aligned_textbox(expr, &expr_to_output(expr)),
   }
+}
+
+/// The operand of `=.`: only `;` and another `=.` bind looser.
+fn unset_operand(operand: &Expr, text: String) -> String {
+  let bracketed = match operand {
+    Expr::CompoundExpr(_) => true,
+    Expr::FunctionCall { name, args } => {
+      name == "CompoundExpression" && args.len() >= 2
+        || name == "Unset" && args.len() == 1
+    }
+    _ => false,
+  };
+  if bracketed { format!("({text})") } else { text }
 }
 
 /// The 1D text `flat` of an expression with its operands laid out in 2D,
@@ -22126,7 +22185,43 @@ fn exponent_linear_form(exp: &Expr) -> String {
   {
     return format!("-({}/{})", -n, expr_to_output(&args[1]));
   }
-  expr_to_output(exp)
+  let text = expr_to_output(exp);
+  fn has_string(e: &Expr) -> bool {
+    matches!(e, Expr::String(_) | Expr::Raw(_))
+      || expr_children(e).into_iter().any(has_string)
+  }
+  if has_string(exp) || !text.contains('*') {
+    return text;
+  }
+  // Products are written with a space, and a negative fraction in front of
+  // one in parentheses: `(2 I)/3 x`, `-(1/3) (a b)`.
+  let chars: Vec<char> = text.chars().collect();
+  let mut out = String::with_capacity(text.len());
+  let mut i = 0;
+  while i < chars.len() {
+    if chars[i] == '-' {
+      let digits =
+        |from: usize| chars[from..].iter().take_while(|c| c.is_ascii_digit());
+      let numerator = digits(i + 1).count();
+      let slash = i + 1 + numerator;
+      if numerator > 0 && chars.get(slash) == Some(&'/') {
+        let end = slash + 1 + digits(slash + 1).count();
+        if chars.get(end) == Some(&'*') {
+          let fraction: String = chars[i + 1..end].iter().collect();
+          out.push_str(&format!("-({fraction}) "));
+          i = end + 1;
+          continue;
+        }
+      }
+    }
+    let operator = |c: Option<&char>| matches!(c, Some('*' | '@' | '/' | '^'));
+    let product = chars[i] == '*'
+      && !operator(chars.get(i + 1))
+      && !(i > 0 && operator(chars.get(i - 1)));
+    out.push(if product { ' ' } else { chars[i] });
+    i += 1;
+  }
+  out
 }
 
 /// If `e` is `Power[base, exp]` (either node shape) with a NEGATIVE
@@ -22420,6 +22515,49 @@ fn parenthesize(inner: &TextBox) -> TextBox {
 ///   -2/x      →  numerator `-2` over `x`
 ///   1/(2 x)   →  `1` over `2 x`
 ///   x^-2      →  `1` over `x^2` (negative powers move to the denominator)
+/// The text of a product's coefficient `num/den I`, when `I` leads its other
+/// factors and is not alone with a sign (`-I x`). A negative fraction is
+/// bracketed here: `(-(1/2) I)`.
+fn imaginary_coefficient_textbox(
+  num: Option<&Expr>,
+  den: Option<&Expr>,
+  factors: &[Expr],
+) -> Option<TextBox> {
+  if !matches!(factors.first(), Some(Expr::Identifier(i)) if i == "I") {
+    return None;
+  }
+  let num = num?;
+  let unit = TextBox::atom("I");
+  let Some(den) = den else {
+    return (!matches!(num, Expr::Integer(1 | -1)))
+      .then(|| product_row(&[expr_to_textbox(num), unit]));
+  };
+  // Alone, the general layout does.
+  if factors.len() < 2 && !matches!(num, Expr::Integer(-1)) {
+    return Some(TextBox::fraction(
+      &if matches!(num, Expr::Integer(1)) {
+        unit
+      } else {
+        product_row(&[expr_to_textbox(num), unit])
+      },
+      &expr_to_textbox(den),
+    ));
+  }
+  Some(match num {
+    Expr::Integer(1) => TextBox::fraction(&unit, &expr_to_textbox(den)),
+    Expr::Integer(-1) if factors.len() < 2 => return None,
+    Expr::Integer(-1) => {
+      let part = TextBox::fraction(&TextBox::atom("1"), &expr_to_textbox(den));
+      let signed = TextBox::hconcat(&[TextBox::atom("-"), parenthesize(&part)]);
+      parenthesize(&product_row(&[signed, unit]))
+    }
+    _ => TextBox::fraction(
+      &product_row(&[expr_to_textbox(num), unit]),
+      &expr_to_textbox(den),
+    ),
+  })
+}
+
 fn render_times_textbox(args: &[Expr]) -> TextBox {
   // Split into: exact numeric coefficient p/q, numerator factors, and
   // denominator factors (bases of negative powers, with |exp|).
@@ -22451,6 +22589,29 @@ fn render_times_textbox(args: &[Expr]) -> TextBox {
         }
       }
     }
+  }
+
+  // `2 I` and `I/3` are numbers, set as one factor: `(2 I) x`.
+  if !in_held_format()
+    && let Some(imaginary) = imaginary_coefficient_textbox(
+      coeff_num.as_ref(),
+      coeff_den.as_ref(),
+      &num_factors,
+    )
+  {
+    let rest: Vec<&Expr> = num_factors[1..].iter().collect();
+    let mut boxes = vec![if rest.is_empty() || imaginary.height() > 1 {
+      imaginary
+    } else {
+      parenthesize(&imaginary)
+    }];
+    boxes.extend(factor_boxes(&rest, 1));
+    let row = product_row(&boxes);
+    if denom_factors.is_empty() {
+      return row;
+    }
+    let den_refs: Vec<&Expr> = denom_factors.iter().collect();
+    return TextBox::fraction(&row, &product_row(&factor_boxes(&den_refs, 0)));
   }
 
   let p_is_minus_one = matches!(coeff_num, Some(Expr::Integer(-1)));

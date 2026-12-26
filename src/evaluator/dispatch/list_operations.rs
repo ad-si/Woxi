@@ -4490,6 +4490,36 @@ pub fn dispatch_list_operations(
           args: args.to_vec().into(),
         }));
       }
+      // Without dimensions, the first position sets the depth of all.
+      if args.len() == 1
+        && let Expr::List(rules) = &args[0]
+        && let depth = sparse_rules_rank(&rules.iter().collect::<Vec<_>>())
+        && let Some(bad) = rules.iter().find(|rule| {
+          let (Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }) =
+            rule
+          else {
+            return false;
+          };
+          match pattern.as_ref() {
+            Expr::Integer(_) => depth != 1,
+            Expr::List(p) => {
+              p.iter().all(|i| matches!(i, Expr::Integer(_)))
+                && p.len() != depth
+            }
+            _ => false,
+          }
+        })
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          &format!(
+            "SparseArray::posr: The left-hand side of {{}} in {{}} is not a \
+             position or a pattern that will match the position of an element \
+             in an array with depth {depth}."
+          ),
+          &[bad, &args[0]],
+        ));
+        return Some(Ok(unevaluated("SparseArray", args)));
+      }
       // A rule whose position cannot lie inside the given dimensions is
       // reported with SparseArray::posd and the call stays unevaluated.
       if args.len() >= 2
@@ -12965,9 +12995,13 @@ fn sparse_array_misplaced_rule<'a>(
     Expr::Integer(i) => dims.len() != 1 || !index_ok(*i, dims[0]) || rank > 1,
     // No other number is a position.
     e if crate::functions::predicate_ast::is_numeric_q(e) => true,
-    Expr::List(position) if let Some(d) = scalar_dim => position
-      .iter()
-      .any(|p| matches!(p, Expr::Integer(i) if !index_ok(*i, d))),
+    Expr::List(position) if let Some(d) = scalar_dim => {
+      position.len() != rank
+        || position
+          .iter()
+          .any(|p| matches!(p, Expr::Integer(i) if !index_ok(*i, d)))
+    }
+    Expr::Identifier(_) => true,
     Expr::List(position) => {
       position.len() != dims.len()
         || position
@@ -13004,9 +13038,11 @@ fn sparse_rules_rank(rules: &[&Expr]) -> usize {
     .find_map(|rule| match rule {
       Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
         match pattern.as_ref() {
-          Expr::List(p) if !matches!(p.first(), Some(Expr::List(_))) => {
-            Some(p.len())
-          }
+          Expr::List(p) => match p.first() {
+            // (A list of positions shares its values.)
+            Some(Expr::List(first)) => Some(first.len()),
+            _ => Some(p.len()),
+          },
           Expr::Integer(_) => Some(1),
           _ => None,
         }

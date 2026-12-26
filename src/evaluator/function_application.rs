@@ -2992,8 +2992,9 @@ body,
         crate::functions::boolean_ast::bdd_from_object(func).unwrap();
       if args.len() < n {
         crate::emit_message(&format!(
-          "BooleanFunction::argr: BooleanFunction[<{}>] called with {} \
+          "BooleanFunction::{}: BooleanFunction[<{}>] called with {} \
            argument{}; {n} arguments are expected.",
+          if args.len() == 1 { "argr" } else { "argrx" },
           n,
           args.len(),
           if args.len() == 1 { "" } else { "s" },

@@ -9240,6 +9240,30 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       inner_options.push(a.clone());
     }
   }
+  // Twice the number of terms is what the summation starts from.
+  if let Some(terms) = inner_options.iter().find_map(|o| match o {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "NSumTerms") => {
+      Some(replacement.as_ref())
+    }
+    _ => None,
+  }) && let Some(shown) = match (terms, try_eval_to_f64(terms)) {
+    (_, Some(v)) if v < 0.0 => Some(Expr::Integer(2 * v.floor() as i128)),
+    (_, Some(_)) => None,
+    (Expr::Identifier(s), _) if s == "Automatic" || s == "Infinity" => None,
+    _ => Some(terms.clone()),
+  } {
+    for _ in 0..4 {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "NSum::par: Inappropriate parameter: NSumTerms -> ",
+        &shown,
+        ".",
+      ));
+    }
+    return Ok(unevaluated("NSum", args));
+  }
   let Some(method) = nsum_method(&inner_options) else {
     return Ok(unevaluated("NSum", args));
   };

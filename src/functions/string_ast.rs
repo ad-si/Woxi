@@ -5903,28 +5903,104 @@ fn strip_hold_form(e: &Expr) -> Expr {
   }
 }
 
+/// Reports the forms in `e` that have more or fewer arguments than one:
+/// `CForm[1, 2]`.
+fn report_form_arguments(e: &Expr) {
+  if let Expr::FunctionCall { name, args } = e {
+    match name.as_str() {
+      "InputForm" | "FullForm" => {
+        let is_options = |a: &Expr| match a {
+          Expr::List(items) => items.iter().all(crate::syntax::is_rule_expr),
+          one => crate::syntax::is_rule_expr(one),
+        };
+        if args.is_empty() {
+          crate::emit_message(&format!(
+            "{name}::argx: {name} called with 0 arguments; 1 argument is \
+             expected."
+          ));
+        } else if let Some(bad) = args[1..].iter().rfind(|a| !is_options(a)) {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            &format!(
+              "{name}::nonopt: Options expected (instead of {{}}) beyond \
+               position 1 in {{}}. An option must be a rule or a list of \
+               rules."
+            ),
+            &[bad, e],
+          ));
+        } else {
+          crate::evaluator::dispatch::unknown_options::check_unknown_options(
+            name, args,
+          );
+        }
+      }
+      "CForm" | "FortranForm" | "TeXForm" | "MathMLForm" | "OutputForm"
+      | "StandardForm" | "TraditionalForm"
+        if args.len() != 1 =>
+      {
+        crate::emit_message(&format!(
+          "{name}::argx: {name} called with {} arguments; 1 argument is \
+           expected.",
+          args.len()
+        ));
+      }
+      _ => args.iter().for_each(report_form_arguments),
+    }
+  } else if let Expr::List(items) = e {
+    items.iter().for_each(report_form_arguments);
+  }
+}
+
+/// `InputForm[e, NumberMarks -> …]` without its option: the numbers in `e`
+/// carry their marks where it says so.
+fn with_number_marks(e: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = e else {
+    return None;
+  };
+  let [shown, option] = args.as_slice() else {
+    return None;
+  };
+  let Expr::Rule {
+    pattern,
+    replacement,
+  } = option
+  else {
+    return None;
+  };
+  if name != "InputForm"
+    || !matches!(pattern.as_ref(), Expr::Identifier(n) if n == "NumberMarks")
+  {
+    return None;
+  }
+  if matches!(replacement.as_ref(), Expr::Identifier(b) if b == "True") {
+    // Every machine number is written the way `FullForm` writes it.
+    if crate::syntax::contains_inexact(shown) {
+      let Expr::Real(_) = shown else {
+        return None;
+      };
+      return Some(call1("FullForm", shown.clone()));
+    }
+  }
+  Some(call1("InputForm", shown.clone()))
+}
+
 pub fn to_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let _text = crate::syntax::AsText::new();
-  // `FullForm` takes one argument, which only shows once it is written out.
-  if args.len() == 1
-    && let Expr::FunctionCall { name, args: shown } = &args[0]
-    && name == "FullForm"
-    && shown.len() > 1
-    && !crate::syntax::is_rule_expr(&shown[1])
-  {
-    use crate::syntax::MessagePiece;
-    crate::emit_message(&crate::syntax::format_message_pieces(&[
-      MessagePiece::Text(
-        "FullForm::nonopt: Options expected (instead of ".to_string(),
-      ),
-      MessagePiece::Expr(&shown[1]),
-      MessagePiece::Text(") beyond position 1 in ".to_string()),
-      MessagePiece::Expr(&args[0]),
-      MessagePiece::Text(
-        ". An option must be a rule or a list of rules.".to_string(),
-      ),
-    ]));
-  }
+  // The forms take one argument, which only shows once they are written out.
+  let marked;
+  let args = if let Some((first, rest)) = args.split_first() {
+    report_form_arguments(first);
+    // `NumberMarks` says how machine numbers are written.
+    if let Some(plain) = with_number_marks(first) {
+      marked = std::iter::once(plain)
+        .chain(rest.iter().cloned())
+        .collect::<Vec<_>>();
+      &marked[..]
+    } else {
+      args
+    }
+  } else {
+    args
+  };
   // Trailing options other than FormatType (CharacterEncoding, PageWidth,
   // …) are taken off; only CharacterEncoding changes the text.
   let option_name = |a: &Expr| match a {
@@ -21269,15 +21345,18 @@ fn exponent_form_to_string(head: &str, inner: &[Expr]) -> Option<String> {
   if !matches!(spec, None | Some(Expr::Integer(_) | Expr::List(_))) {
     return None;
   }
-  let n = match spec {
-    Some(Expr::Integer(n)) => *n as i64,
-    _ => 6,
-  };
   // An engineering mantissa has one to three integer digits (123.456 ×
   // 10^6); asking for fewer pads them with zeros, which wolframscript
   // reports.
   if head == "EngineeringForm"
-    && matches!(spec, Some(Expr::Integer(_)))
+    && let Some(n) = match spec {
+      Some(Expr::Integer(n)) => Some(*n as i64),
+      Some(Expr::List(parts)) => match &parts[..] {
+        [Expr::Integer(n), Expr::Integer(_)] => Some(*n as i64),
+        _ => None,
+      },
+      _ => None,
+    }
     && let Expr::Real(f) = positional[0]
     && *f != 0.0
     && f.is_finite()

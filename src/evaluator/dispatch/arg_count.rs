@@ -3192,6 +3192,7 @@ pub(crate) fn check_arg_count_with_message(
   // `Total::argt`. A few functions check their count first instead.
   if n > max
     && reads_options(name)
+    && name != "PrimePowerQ"
     && (!COUNT_BEFORE_OPTIONS.contains(&name) || (name == "Replace" && n == 4))
     && let Some(culprit) = args.iter().rev().find(|a| !is_option_arg(a))
   {
@@ -4054,6 +4055,13 @@ pub fn check_argument_kind(
       ))
   };
   let call = || unevaluated(name, args);
+  if name == "PrimePowerQ" && args.len() == 3 {
+    crate::emit_message(
+      "PrimePowerQ::argt: PrimePowerQ called with 3 arguments; 1 or 2 \
+       arguments are expected.",
+    );
+    return Some(Ok(call()));
+  }
   // The offending argument, if any.
   let bad: Option<Expr> = match name {
     "PrimeNu" | "PrimeOmega" | "LiouvilleLambda" | "PrimePowerQ"

@@ -72,6 +72,16 @@ fn is_zero_vector(e: &Expr) -> bool {
       || matches!(i, Expr::Real(x) if *x == 0.0)))
 }
 
+/// Whether the first entry of the (nested) list `e` that is infinite or
+/// indeterminate is infinite.
+fn infinite_or_indeterminate_entry(e: &Expr) -> Option<bool> {
+  match e {
+    Expr::List(items) => items.iter().find_map(infinite_or_indeterminate_entry),
+    Expr::Identifier(s) if s == "Indeterminate" => Some(false),
+    one => crate::functions::math_ast::is_infinite_expr(one).then_some(true),
+  }
+}
+
 /// Whether the (nested) list `e` has a symbol for an entry.
 fn holds_symbolic_entries(e: &Expr) -> bool {
   match e {
@@ -142,6 +152,130 @@ fn numeric_array_type(kind: &str) -> Option<Box<dyn Fn(&Expr) -> bool>> {
 
 /// The message about the arguments of `name[args…]`, if they are none the
 /// function takes.
+/// `RiccatiSolve[{a, b}, {q, r}]` takes numeric matrices, with `a`, `q` and
+/// `r` square.
+fn riccati_message(
+  name: &str,
+  first: &[Expr],
+  second: &[Expr],
+  args: &[Expr],
+) -> Option<String> {
+  let rows = |m: &Expr| -> Option<Vec<Vec<Expr>>> {
+    let Expr::List(rows) = m else {
+      return None;
+    };
+    let rows = rows
+      .iter()
+      .map(|row| match row {
+        Expr::List(row) => Some(row.to_vec()),
+        _ => None,
+      })
+      .collect::<Option<Vec<_>>>()?;
+    let width = rows.first()?.len();
+    rows.iter().all(|row| row.len() == width).then_some(rows)
+  };
+  let pairs = [first, second];
+  for (pair, arg) in pairs.iter().zip(args) {
+    if pair.iter().take(2).any(|m| rows(m).is_none()) {
+      return Some(format_message_slots(
+        &format!(
+          "{name}::nargmp: The argument {{}} should be a matrix pair in the \
+           form {{m, a}}."
+        ),
+        &[arg],
+      ));
+    }
+  }
+  for (matrix, position) in [
+    (&first[0], "{1, 1}"),
+    (&second[0], "{2, 1}"),
+    (&second[1], "{2, 2}"),
+  ] {
+    let entries = rows(matrix)?;
+    let infinite = entries
+      .iter()
+      .flatten()
+      .any(crate::functions::math_ast::is_infinite_expr);
+    if entries.len() != entries[0].len() || infinite {
+      return Some(format!(
+        "{}{position} is not a nonempty square matrix.",
+        crate::syntax::format_message_with_expr(
+          &format!("{name}::matsq: Argument "),
+          matrix,
+          " at position ",
+        )
+      ));
+    }
+  }
+  first
+    .iter()
+    .chain(&second[..2])
+    .filter_map(rows)
+    .flatten()
+    .flatten()
+    .any(|e| !crate::functions::predicate_ast::is_numeric_q(&e))
+    .then(|| {
+      format!(
+        "{name}::nonnum: {name} has received a matrix with non-numerical \
+         elements."
+      )
+    })
+}
+
+/// `DSolve` and `RSolve` need every equation to say something about the
+/// function they solve for, named as `f` or `f[var]`.
+fn foreign_equations_message(
+  name: &str,
+  equations: &Expr,
+  target: &Expr,
+  var: &str,
+) -> Option<String> {
+  use crate::functions::polynomial_ast::contains_var;
+  let kind = if name == "DSolve" {
+    "differential or integral"
+  } else {
+    "difference"
+  };
+  let foreign = || {
+    Some(format!(
+      "{name}::deqx: Supplied equations are not {kind} equations of the \
+       given functions."
+    ))
+  };
+  let head = match target {
+    Expr::Identifier(f) => f.as_str(),
+    Expr::FunctionCall { name: f, args } if name == "DSolve" => {
+      match args.as_slice() {
+        [Expr::Identifier(x)] if x == var => {}
+        [one] if contains_var(one, var) => {
+          return Some(format_message_slots(
+            "DSolve::litarg: To avoid possible ambiguity, the arguments of \
+             the dependent variable in {} should literally match the \
+             independent variables.",
+            &[target],
+          ));
+        }
+        _ => return foreign(),
+      }
+      f.as_str()
+    }
+    Expr::FunctionCall { name: f, .. } => f.as_str(),
+    _ => return None,
+  };
+  let listed = crate::functions::polynomial_ast::comparisons_of(equations);
+  if listed.is_empty() {
+    return None;
+  }
+  listed
+    .iter()
+    .any(|(equation, _)| {
+      !crate::functions::dsolve_tools::mentions_head(equation, head)
+        && !contains_var(equation, head)
+    })
+    .then(foreign)
+    .flatten()
+}
+
 pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
   let call = || unevaluated(name, args);
   let symbol = |e: &Expr| matches!(e, Expr::Identifier(_) | Expr::Constant(_));
@@ -163,6 +297,102 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       Some(format_message_slots(
         "IntegerName::inputs: {} is not a valid type.",
         &[bad],
+      ))
+    }
+    // With options, such as a modulus, the matrix is checked as well.
+    (
+      "NullSpace" | "MatrixRank" | "Inverse",
+      [matrix @ Expr::List(_), options @ ..],
+    ) if !options.is_empty()
+      && options.iter().all(crate::syntax::is_rule_expr)
+      && matrix_rows(matrix).is_none() =>
+    {
+      let (tag, shape) = if name == "Inverse" {
+        ("matsq", "square")
+      } else {
+        ("matrix", "rectangular")
+      };
+      Some(format_message_slots(
+        &format!(
+          "{name}::{tag}: Argument {{}} at position 1 is not a nonempty \
+           {shape} matrix."
+        ),
+        &[matrix],
+      ))
+    }
+    ("LinearSolve", [matrix @ Expr::List(_), _, options @ ..])
+      if !options.is_empty()
+        && options.iter().all(crate::syntax::is_rule_expr)
+        && matrix_rows(matrix).is_none() =>
+    {
+      Some(format_message_slots(
+        "LinearSolve::matrix: Argument {} at position 1 is not a nonempty \
+         rectangular matrix.",
+        &[matrix],
+      ))
+    }
+    (
+      "LyapunovSolve" | "DiscreteLyapunovSolve" | "LinearSolve",
+      [Expr::List(_), ..],
+    ) if let Some(infinite) =
+      args.iter().find_map(infinite_or_indeterminate_entry) =>
+    {
+      Some(if infinite {
+        format!("{name}::inf: Input matrix contains an infinite entry.")
+      } else {
+        format!("{name}::mindet: Input matrix contains an indeterminate entry.")
+      })
+    }
+    ("LinearProgramming", [_, _, bounds @ Expr::List(rows), ..])
+      if rows.iter().any(|row| {
+        matches!(row, Expr::List(pair) if pair.len() == 2
+          && !matches!(try_eval_to_f64(&pair[1]), Some(-1.0 | 0.0 | 1.0)))
+      }) =>
+    {
+      Some(format_message_slots(
+        "LinearProgramming::lpsg: The second column of {} must be a vector \
+         consisting of -1, 1 or 0, indicating, respectively, inequalities \
+         with <=, => or equality.",
+        &[bounds],
+      ))
+    }
+    (
+      "NumberFieldClassNumber"
+      | "NumberFieldIntegralBasis"
+      | "NumberFieldRootsOfUnity",
+      [number],
+    ) if !matches!(number, Expr::List(_))
+      && !crate::evaluator::evaluate_function_call_ast(
+        "Element",
+        &[number.clone(), Expr::Identifier("Algebraics".to_string())],
+      )
+      .is_ok_and(|b| matches!(b, Expr::Identifier(ref b) if b == "True")) =>
+    {
+      let head = if name == "NumberFieldClassNumber" {
+        "NumberFieldDiscriminant"
+      } else {
+        name
+      };
+      Some(format_message_slots(
+        &format!("{head}::nalg: {{}} is not an explicit algebraic number."),
+        &[number],
+      ))
+    }
+    (
+      "SubresultantPolynomials" | "SubresultantPolynomialRemainders",
+      [_, _, var, ..],
+    ) if crate::functions::calculus_ast::is_invalid_variable(var) => {
+      Some(format_message_slots(
+        &format!("{name}::ivar: {{}} is not a valid variable."),
+        &[var],
+      ))
+    }
+    ("MusicPitch", [_, properties])
+      if !matches!(properties, Expr::List(_) | Expr::Association(_)) =>
+    {
+      Some(format_message_slots(
+        "MusicPitch::passc: {} is not a valid property association.",
+        &[properties],
       ))
     }
     ("PadeApproximant", [_, Expr::List(spec)]) if spec.len() == 3 => {
@@ -487,6 +717,39 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         ),
         &[index, &call()],
       ))
+    }
+    // A number in the place of one of several variables.
+    (
+      "FindMinimum" | "FindMaximum" | "FindArgMin" | "FindArgMax"
+      | "FindMinValue" | "FindMaxValue" | "FindRoot",
+      [objective, Expr::List(specs), ..],
+    ) if !matches!(objective, Expr::Function { .. } | Expr::Identifier(_))
+      && specs.iter().all(|s| matches!(s, Expr::List(_)))
+      && (name != "FindRoot" || specs.len() > 1) =>
+    {
+      let bad = specs.iter().find_map(|spec| match spec {
+        Expr::List(items) if items.len() >= 2 => items.first().filter(|v| {
+          matches!(v, Expr::String(_))
+            || crate::functions::predicate_ast::is_numeric_q(v)
+        }),
+        _ => None,
+      })?;
+      Some(format_message_slots(
+        &format!("{name}::ivar: {{}} is not a valid variable."),
+        &[bad],
+      ))
+    }
+    (
+      "RiccatiSolve" | "DiscreteRiccatiSolve",
+      [Expr::List(first), Expr::List(second)],
+    ) if first.len() == 2 && second.len() >= 2 => {
+      riccati_message(name, first, second, args)
+    }
+    ("DSolve" | "RSolve", [equations, target, Expr::Identifier(var)])
+      if let Some(message) =
+        foreign_equations_message(name, equations, target, var) =>
+    {
+      Some(message)
     }
     ("Reduce", [_, vars, elims, ..])
       if !super::arg_count::is_option_arg(elims)

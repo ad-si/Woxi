@@ -1293,6 +1293,27 @@ pub fn dispatch_polynomial_functions(
           .then(crate::UnsettledMessages::new);
       return Some(crate::functions::polynomial_ast::expand_ast(args));
     }
+    "Reduce" | "Solve"
+      if args.len() == 3
+        && let Some(message) = modulus_message(name, &args[0], &args[2]) =>
+    {
+      crate::emit_message(&message);
+      return Some(Ok(unevaluated(name, args)));
+    }
+    // A complex number in an inequality of no given domain.
+    "Reduce"
+      if args.len() == 2
+        && let Some(constant) =
+          crate::functions::polynomial_ast::nonreal_coefficient(&args[0]) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Reduce::nric: The system {} contains a nonreal constant {} inside an \
+         inequality. With no domain argument given, all constants appearing \
+         in inequalities should be real.",
+        &[&args[0], &constant],
+      ));
+      return Some(Ok(unevaluated(name, args)));
+    }
     // Over the reals and integers, no constant may be complex.
     "Reduce"
       if args.len() == 3
@@ -2082,6 +2103,18 @@ pub fn dispatch_polynomial_functions(
     {
       return Some(Ok(rejected));
     }
+    "FindMinimum" | "FindMaximum" | "FindMinValue" | "FindMaxValue"
+    | "FindArgMin" | "FindArgMax" | "NMinimize" | "NMaximize"
+    | "NMinValue" | "NMaxValue" | "NArgMin" | "NArgMax"
+      if args.len() >= 3
+        && crate::functions::polynomial_ast::parse_max_iterations(
+          name,
+          &args[2..],
+        )
+        .is_err() =>
+    {
+      return Some(Ok(unevaluated(name, args)));
+    }
     // (Only reports a gradient that vanishes at the start; never matches.)
     "FindMinimum" | "FindMaximum" | "FindMinValue" | "FindMaxValue"
     | "FindArgMin" | "FindArgMax"
@@ -2628,6 +2661,197 @@ pub fn dispatch_polynomial_functions(
 /// pairs that all have to hold: a single `lhs == rhs`, a `{eq, …}` list, or an
 /// `eq && …` conjunction (nested in any combination). `None` for anything the
 /// residue enumeration cannot decide (an Or, an inequality, a bare symbol).
+/// Why `condition` cannot be solved modulo a number: it has an inequality,
+/// a function other than arithmetic, or an irrational constant.
+fn modulus_message(
+  name: &str,
+  condition: &Expr,
+  option: &Expr,
+) -> Option<String> {
+  use crate::functions::polynomial_ast::comparisons_of;
+  let Expr::Rule {
+    pattern,
+    replacement,
+  } = option
+  else {
+    return None;
+  };
+  if !matches!(pattern.as_ref(), Expr::Identifier(s) if s == "Modulus")
+    || !matches!(replacement.as_ref(), Expr::Integer(n) if *n >= 2)
+  {
+    return None;
+  }
+  let comparisons = comparisons_of(condition);
+  if comparisons.iter().any(|(_, inequality)| *inequality) {
+    return Some(crate::syntax::format_message_slots(
+      &format!(
+        "{name}::mineq: Cannot use inequalities with option setting {{}}."
+      ),
+      &[option],
+    ));
+  }
+  // The first constant that is not rational, or that something is no
+  // rational function of the unknowns (`Err`).
+  fn check(e: &Expr) -> Result<Option<Expr>, ()> {
+    if crate::functions::math_ast::expr_to_rational(e).is_some()
+      && !crate::syntax::contains_inexact(e)
+    {
+      return Ok(None);
+    }
+    if crate::functions::predicate_ast::is_numeric_q(e) {
+      return Ok(Some(e.clone()));
+    }
+    let first = |parts: Vec<&Expr>| {
+      let mut found = None;
+      for part in parts {
+        let constant = check(part)?;
+        found = found.or(constant);
+      }
+      Ok(found)
+    };
+    let integer = |e: &Expr| matches!(e, Expr::Integer(_));
+    match e {
+      Expr::Identifier(_) => Ok(None),
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } => {
+        if integer(right) {
+          check(left)
+        } else {
+          Err(())
+        }
+      }
+      Expr::BinaryOp {
+        op:
+          BinaryOperator::Plus
+          | BinaryOperator::Minus
+          | BinaryOperator::Times
+          | BinaryOperator::Divide,
+        left,
+        right,
+      } => first(vec![left.as_ref(), right.as_ref()]),
+      Expr::UnaryOp {
+        op: UnaryOperator::Minus,
+        operand,
+      } => check(operand),
+      Expr::FunctionCall { name, args } => match name.as_str() {
+        "Plus" | "Times" => first(args.iter().collect()),
+        "Power" if args.len() == 2 && integer(&args[1]) => check(&args[0]),
+        _ => Err(()),
+      },
+      _ => Err(()),
+    }
+  }
+  let mut constant = None;
+  for (comparison, _) in &comparisons {
+    let sides = match comparison {
+      Expr::Comparison { operands, .. } => operands.clone(),
+      Expr::FunctionCall { args, .. } => args.to_vec(),
+      _ => continue,
+    };
+    for side in &sides {
+      match check(side) {
+        Ok(found) => constant = constant.or(found),
+        Err(()) => {
+          return Some(format!(
+            "{name}::nsmet: This system cannot be solved with the methods \
+             available to {name}.{}",
+            if name == "Solve" {
+              " Try Reduce or FindInstance instead."
+            } else {
+              ""
+            }
+          ));
+        }
+      }
+    }
+  }
+  Some(crate::syntax::format_message_slots(
+    &format!(
+      "{name}::mcoef: The system {{}} contains a nonrational constant {{}}. \
+       With {{}}, all constants should be integers or rational numbers with \
+       denominators invertible modulo {{}}."
+    ),
+    &[condition, &constant?, option, replacement],
+  ))
+}
+
+/// The one equation in one unknown `expr` states with that unknown in a
+/// denominator, as the equation of its numerator and the denominator.
+fn rational_equation(expr: &Expr, vars: &Expr) -> Option<(Expr, Expr)> {
+  let var = match vars {
+    Expr::Identifier(v) => v,
+    Expr::List(items) => match items.as_slice() {
+      [Expr::Identifier(v)] => v,
+      _ => return None,
+    },
+    _ => return None,
+  };
+  let system = modulus_equation_system(expr)?;
+  let [(lhs, rhs)] = system.as_slice() else {
+    return None;
+  };
+  let mut names = std::collections::HashSet::new();
+  crate::functions::polynomial_ast::collect_variables(lhs, &mut names);
+  crate::functions::polynomial_ast::collect_variables(rhs, &mut names);
+  if names.len() != 1 || !names.contains(var) {
+    return None;
+  }
+  let eval = |name: &str, e: &Expr| {
+    crate::evaluator::evaluate_function_call_ast(name, std::slice::from_ref(e))
+      .ok()
+  };
+  let quotient = eval("Together", &minus2(lhs.clone(), rhs.clone()))?;
+  let denominator = eval("Denominator", &quotient)?;
+  if !crate::functions::polynomial_ast::contains_var(&denominator, var) {
+    return None;
+  }
+  let numerator = eval("Numerator", &quotient)?;
+  Some((
+    call("Equal", vec![numerator, Expr::Integer(0)]),
+    denominator,
+  ))
+}
+
+/// The solutions of `reduced` (`x == a || x == b`, modulo `modulus`) where
+/// `denominator` can be inverted.
+fn without_poles(
+  reduced: Expr,
+  denominator: &Expr,
+  modulus: &Expr,
+) -> Option<Expr> {
+  let clauses = match &reduced {
+    Expr::Identifier(_) => return Some(reduced),
+    Expr::FunctionCall { name, args } if name == "Or" => args.to_vec(),
+    _ => vec![reduced.clone()],
+  };
+  let mut kept = Vec::new();
+  for clause in clauses {
+    let (lhs, value) = modulus_equation_system(&clause)?.pop()?;
+    let Expr::Identifier(var) = &lhs else {
+      return None;
+    };
+    let at = crate::evaluator::evaluate_expr_to_expr(&call(
+      "GCD",
+      vec![
+        crate::syntax::substitute_variable(denominator, var, &value),
+        modulus.clone(),
+      ],
+    ))
+    .ok()?;
+    if matches!(at, Expr::Integer(1)) {
+      kept.push(clause);
+    }
+  }
+  Some(match kept.len() {
+    0 => bool_expr(false),
+    1 => kept.pop()?,
+    _ => call("Or", kept),
+  })
+}
+
 fn modulus_equation_system(expr: &Expr) -> Option<Vec<(Expr, Expr)>> {
   match expr {
     Expr::FunctionCall { name, args } if name == "Equal" && args.len() == 2 => {
@@ -2996,6 +3220,11 @@ fn try_reduce_modulus(expr: &Expr, vars: &Expr, opt: &Expr) -> Option<Expr> {
     }
     _ => return None,
   };
+
+  if let Some((equation, denominator)) = rational_equation(expr, vars) {
+    let reduced = try_reduce_modulus(&equation, vars, opt)?;
+    return without_poles(reduced, &denominator, &Expr::Integer(modulus));
+  }
 
   // Collect variable names: either a single Identifier or a list of them.
   let var_names: Vec<String> = match vars {
@@ -3825,6 +4054,7 @@ fn is_no_condition(e: &Expr) -> bool {
       "And" | "Or" | "Not" | "Xor" | "Nand" | "Nor" | "Implies"
       | "Equivalent" => args.iter().any(is_no_condition),
       "Plus" | "Times" | "Power" | "Rational" => true,
+      _ if name.ends_with("Distribution") => true,
       _ => {
         !crate::evaluator::is_builtin_symbol(name)
           || crate::func_attrs_contains(

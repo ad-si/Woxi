@@ -189,7 +189,65 @@ pub fn iterator_failure_reports(
   {
     return None;
   }
-  Some(if message.contains("::iterb:") { 4 } else { 1 })
+  let repeated = message.contains("::iterb:") || message.contains("::write:");
+  Some(if repeated { 4 } else { 1 })
+}
+
+/// Whether `var` can take the values of an iterator: a symbol, or a call
+/// whose head is not protected.
+pub(crate) fn is_iterator_variable(var: &Expr) -> bool {
+  match var {
+    Expr::Identifier(_) | Expr::CurriedCall { .. } => true,
+    Expr::FunctionCall { name, .. } => {
+      !crate::evaluator::pattern_matching::is_symbol_protected(name)
+    }
+    _ => false,
+  }
+}
+
+/// What `name` reports about `var` in the place of an iterator's variable:
+/// a number or a string is a raw object, and the head of anything else is
+/// protected.
+pub(crate) fn iterator_variable_message(name: &str, var: &Expr) -> String {
+  if matches!(
+    var,
+    Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::BigFloat(..)
+      | Expr::String(_)
+  ) {
+    return crate::syntax::format_message_with_expr(
+      &format!("{name}::itraw: Raw object "),
+      var,
+      " cannot be used as an iterator.",
+    );
+  }
+  let head = match var {
+    Expr::BinaryOp { op, .. } => {
+      use crate::syntax::BinaryOperator as B;
+      match op {
+        B::Plus | B::Minus => "Plus",
+        B::Times | B::Divide => "Times",
+        B::Power => "Power",
+        B::And => "And",
+        B::Or => "Or",
+        B::StringJoin => "StringJoin",
+        B::Alternatives => "Alternatives",
+      }
+      .to_string()
+    }
+    Expr::UnaryOp {
+      op: crate::syntax::UnaryOperator::Minus,
+      ..
+    } => "Times".to_string(),
+    _ => crate::evaluator::pattern_matching::get_expr_head(var),
+  };
+  crate::syntax::format_message_with_expr(
+    &format!("{name}::write: Tag {head} in "),
+    var,
+    " is Protected.",
+  )
 }
 
 /// Like [`table_iterators_invalid`], with the position of the offending
@@ -334,20 +392,8 @@ fn table_iterator_failure_message(
           continue;
         }
         // A number or string in the variable's place.
-        if matches!(
-          &items[0],
-          Expr::Integer(_)
-            | Expr::BigInteger(_)
-            | Expr::Real(_)
-            | Expr::BigFloat(..)
-            | Expr::String(_)
-        ) && matches!(name, "Table" | "Do")
-        {
-          return Some(crate::syntax::format_message_with_expr(
-            &format!("{name}::itraw: Raw object "),
-            &items[0],
-            " cannot be used as an iterator.",
-          ));
+        if matches!(name, "Table" | "Do") && !is_iterator_variable(&items[0]) {
+          return Some(iterator_variable_message(name, &items[0]));
         }
         // `{i, ...}`: items[0] is the iterator variable (introduced for later
         // iterators). The remaining entries must be a single list, or all
@@ -603,11 +649,7 @@ pub fn table_ast(
           // A non-symbol iterator (Table[i, {3, 1, 5}]) is a raw object that
           // cannot be used as an iterator: wolframscript emits Table::itraw
           // and returns the call unevaluated rather than raising an error.
-          crate::emit_message(&crate::syntax::format_message_with_expr(
-            "Table::itraw: Raw object ",
-            other,
-            " cannot be used as an iterator.",
-          ));
+          crate::emit_message(&iterator_variable_message("Table", other));
           return Ok(call("Table", vec![body.clone(), iter_spec.clone()]));
         }
       };
@@ -1729,11 +1771,7 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
           // A non-symbol iterator (Do[body, {3, 1, 5}]) is a raw object that
           // cannot be used as an iterator: wolframscript emits Do::itraw and
           // returns the call unevaluated rather than raising an error.
-          crate::emit_message(&crate::syntax::format_message_with_expr(
-            "Do::itraw: Raw object ",
-            other,
-            " cannot be used as an iterator.",
-          ));
+          crate::emit_message(&iterator_variable_message("Do", other));
           return Ok(call("Do", vec![body.clone(), iter_spec.clone()]));
         }
       };
