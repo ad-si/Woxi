@@ -52364,11 +52364,27 @@ impl CellPlaceholder {
   }
 }
 
+/// What a `Tooltip[content, tip]` cell draws; the tip only shows on hover.
+fn tooltip_content(item: &Expr) -> Option<&Expr> {
+  match item {
+    Expr::FunctionCall { name, args }
+      if name == "Tooltip" && !args.is_empty() =>
+    {
+      Some(tooltip_content(&args[0]).unwrap_or(&args[0]))
+    }
+    _ => None,
+  }
+}
+
 /// The value a layout cell shows: a bare variable resolves to the picture
 /// it holds, and a user function returning a `Dynamic[…]` (a
 /// `DynamicModule` holding a clickable square) to the picture or `Button`
 /// inside it now.
 fn resolve_layout_cell(item: &Expr) -> Expr {
+  // `Tooltip[picture, tip]` takes up its cell like the picture itself.
+  if let Some(content) = tooltip_content(item) {
+    return resolve_layout_cell(content);
+  }
   // An inline call (`GraphicsGrid[{{Plot[…], Plot[…]}}]`) gets its
   // `ImageSize` injected before it ever evaluates. A bare variable
   // holding an already-rendered picture (`g1 = Graphics[…];
@@ -52600,7 +52616,11 @@ fn render_items_at_widths(
           with_cell_image_size_shaped(&target, widths[item_idx], golden_cells)
         }
       };
-      let evaluated = evaluate_expr_to_expr(&rewritten).ok()?;
+      let evaluated =
+        crate::functions::plot3d::with_graphics_inset_cells(|| {
+          evaluate_expr_to_expr(&rewritten)
+        })
+        .ok()?;
       let mut svg = layout_cell_svg(&evaluated);
       if svg.is_empty() {
         return None;
@@ -53308,6 +53328,7 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let auto_size = opts.target_width.is_none() && !opts.aspect_full;
   if auto_size {
     let natural_width = |item: &Expr| -> Option<f64> {
+      let item = tooltip_content(item).unwrap_or(item);
       // A pressable picture (`Button[Graphics[…], …]`, possibly behind a
       // `Dynamic`) is as wide as the button draws it.
       if let Some(w) = button_picture_cell_width(item) {

@@ -28785,6 +28785,7 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if !matches!(&integrand0, Expr::List(_))
       && !expr_contains_head(&integrand0, "Re")
       && !expr_contains_head(&integrand0, "Im")
+      && !matches!(&integrand0, Expr::FunctionCall { name, .. } if name == "Boole")
       && integrand_samples_complex(&integrand0, &args[1], &inner_ranges)
     {
       let part = |head: &str| -> Result<Expr, InterpreterError> {

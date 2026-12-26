@@ -33448,6 +33448,43 @@ mod nintegrate_box_cubature {
     );
   }
 
+  // However a quadratic side is written, its roots bound the region; a
+  // cubic one still goes through the scan.
+  #[test]
+  fn region_crossings_of_differently_written_comparisons() {
+    for (condition, expected) in [
+      ("(x - 1)^2 <= 1/4", 1.0),
+      ("x (2 - x)/2 >= 3/8", 1.0),
+      ("-(x - 1) (x - 1) + 1/4 > 0 || x > 5/2", 1.5),
+      ("!(2 x + 1 < 3)", 2.0),
+      ("1/4 < x^2 < 4", 1.5),
+      ("x^3 < 8", 2.0),
+    ] {
+      assert_rel(
+        &format!("NIntegrate[Boole[{condition}], {{x, 0, 3}}]"),
+        expected,
+        1e-9,
+      );
+    }
+  }
+
+  // The inner slices of an iterated integral depend on the outer variable
+  // through the coefficients, a divisor or a transcendental function.
+  #[test]
+  fn region_slices_follow_the_outer_variable() {
+    for (condition, expected) in [
+      ("x y < 1/2", f64::midpoint(1.0, std::f64::consts::LN_2)),
+      ("y/(1 + x) < 1/2 && y^2 > x^2", 0.25),
+      ("y < Sin[Pi x]", std::f64::consts::FRAC_2_PI),
+    ] {
+      assert_rel(
+        &format!("NIntegrate[Boole[{condition}], {{x, 0, 1}}, {{y, 0, 1}}]"),
+        expected,
+        1e-6,
+      );
+    }
+  }
+
   // A region bounded by quadratic comparisons has its crossings solved
   // for, not scanned: the ball's volume took 7 s of 400-point scans.
   // (Solving takes 2 s on a laptop and 5 s on a CI runner.)

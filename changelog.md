@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- `Plot3D`, `ListPlot3D` and `RevolutionPlot3D` honor a height range with
+    one end left open (`PlotRange -> {0, Automatic}`), `Contours -> n`
+    spaces its levels over the outlier-clipped automatic range, contour lines
+    under `ContourShading -> False` are translucent, `GraphicsGrid` sizes a
+    `Tooltip[picture, tip]` cell like its picture, and a 3D cell of a
+    graphics layout inside a `Manipulate` is fitted to its box.
 - `NIntegrate` over a region bounded by quadratic comparisons
     (`Boole[x^2 + 2 y^2 + 3 z^2 < 1]`) is about three times as fast.
 - A `Manipulate` control without a caption shows a one-letter Latin variable
