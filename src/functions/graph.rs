@@ -1350,21 +1350,31 @@ fn graph_render(
   // A directed edge's head is `Arrowheads[Medium]`, a fixed 12 points,
   // in a small graph. A graph of more than 20 vertices, or one whose
   // vertices are small against its width, gets a head 2.5 vertex radii
-  // long instead (measured from wolframscript's `Show[graph]`).
-  let width = {
-    let (lo, hi) = positions
-      .iter()
-      .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &(x, _)| {
-        (lo.min(x), hi.max(x))
+  // long instead (measured from wolframscript's `Show[graph]`). Whether
+  // the vertices are small is judged against the widest connected
+  // component: packing the components of a disconnected graph side by
+  // side widens the drawing, yet its small cycles keep the medium heads.
+  let x_span = |idx: &mut dyn Iterator<Item = usize>| {
+    let (lo, hi) = idx
+      .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), i| {
+        (lo.min(positions[i].0), hi.max(positions[i].0))
       });
     hi - lo
   };
+  let width = x_span(&mut (0..positions.len()));
+  let component_width = weakly_connected_components(&graph)
+    .iter()
+    .map(|comp| x_span(&mut comp.iter().copied()))
+    .filter(|w| w.is_finite())
+    .fold(0.0_f64, f64::max);
   let relative_head = 2.5 * vertex_radius / width;
+  let small_vertices =
+    component_width > 0.0 && 2.5 * vertex_radius / component_width < 0.0225;
   primitives.push(call1(
     "Arrowheads",
     if width > 0.0
       && relative_head.is_finite()
-      && (vertices.len() > 20 || relative_head < 0.0225)
+      && (vertices.len() > 20 || small_vertices)
     {
       Expr::Real(relative_head)
     } else {
