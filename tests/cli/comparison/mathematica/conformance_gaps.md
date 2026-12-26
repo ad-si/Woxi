@@ -13110,8 +13110,6 @@ rule. Still open:
   sine). With an explicit `GridLinesStyle`, WL draws those outermost lines
   in it but the interior ones in a darker default, so the automatic grid
   lines carry two styles; not decoded.
-- `Show[Histogram[…, PlotRange -> All], Plot[…]]`: the combined x range is
-  the union (0..80); WL ends at the histogram's 75.
 - Label-driven range widening is still missing: `LabelingFunction` /
   `Callout` labels of `ListPlot` do not widen the range (WL makes room so
   the top label is inside), `LabelingFunction -> Above` does not pad the
