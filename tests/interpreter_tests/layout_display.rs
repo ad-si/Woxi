@@ -4391,6 +4391,39 @@ mod frameless_tile_button_grid {
     assert_eq!(ys, vec![0.0, 40.0], "{svg}");
   }
 
+  /// Regression: a bare picture's empty last point showed as a white seam
+  /// between pictures set without any gap.
+  #[test]
+  fn zero_spacings_close_the_empty_point_between_bare_pictures() {
+    let picture = "Graphics[Raster[{{0}}], ImageSize -> {40, 40}, \
+      PlotRange -> {{0, 1}, {0, 1}}]";
+    let stretched = "<g transform=\"scale(1.02564 1.02564)\">";
+    let grid = |cell: &str, options: &str| {
+      svg_of(&format!("Grid[{{{{{cell}}}, {{{cell}}}}}{options}]"))
+    };
+    let tight = grid(picture, ", Spacings -> {0, 0}");
+    assert_eq!(tight.matches(stretched).count(), 2, "{tight}");
+    // Neither the cells nor the grid change their size.
+    assert!(
+      tight.starts_with("<svg width=\"40\" height=\"80\""),
+      "{tight}"
+    );
+    // A magnified picture is closed up the same way.
+    let magnified = grid(
+      &format!("Style[{picture}, Magnification -> 2]"),
+      ", Spacings -> {0, 0}",
+    );
+    assert_eq!(magnified.matches(stretched).count(), 2, "{magnified}");
+    // Pictures set apart, or with room for axes, are left alone.
+    let apart = grid(picture, ", Spacings -> {0, 1}");
+    assert!(!apart.contains("scale("), "{apart}");
+    let axes = grid(
+      "Graphics[Disk[], Axes -> True, ImageSize -> 100]",
+      ", Spacings -> {0, 0}",
+    );
+    assert!(!axes.contains("scale("), "{axes}");
+  }
+
   /// Without `Spacings` a picture row keeps its usual padding.
   #[test]
   fn picture_rows_keep_their_padding_without_spacings() {

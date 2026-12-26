@@ -49690,7 +49690,69 @@ pub fn combine_layout_svgs(
       opts.spacings_explicit = true;
     }
   }
+  // Without a gap the pictures touch: none keeps the empty point on its
+  // right and bottom, which would show as a seam between them.
+  let butted = |spec: SpacingSpec| spec.to_px(1.0) <= 0.0;
+  if (rows.len() > 1 && butted(opts.v_spacing))
+    || (rows.iter().any(|row| row.len() > 1) && butted(opts.h_spacing))
+  {
+    let filled: Vec<Vec<String>> = rows
+      .iter()
+      .map(|row| row.iter().map(|svg| fill_bare_picture(svg)).collect())
+      .collect();
+    return combine_svgs_grid(&filled, &opts);
+  }
   combine_svgs_grid(rows, &opts)
+}
+
+/// A bare picture (no axes, frame or label) keeps one empty point on its
+/// right and bottom. Stretch its drawing over that point, so it fills the
+/// whole size the picture is shown at; anything else is returned as it is.
+fn fill_bare_picture(svg: &str) -> String {
+  let scale = || -> Option<(f64, f64)> {
+    let clip = svg.find("<clipPath id=\"plotClip_")?;
+    // The clip of the picture itself comes before anything it draws: only
+    // the `<svg>` tags it is nested in and its `<defs>` precede it.
+    let head = &svg[..clip];
+    let wrappers_only = head
+      .split('<')
+      .skip(1)
+      .all(|tag| tag.starts_with("svg ") || tag.starts_with("defs>"));
+    if !wrappers_only {
+      return None;
+    }
+    let root = &head[head.rfind("<svg ")?..];
+    let area = &svg[clip..];
+    let area = &area[area.find("<rect x=\"0\" y=\"0\" ")?..];
+    let number = |attr: Option<&str>| attr?.parse::<f64>().ok();
+    // The clip is in the picture's own units, which a magnified one is not
+    // shown at.
+    let mut view_box = find_svg_attr(root, "viewBox")?.split_whitespace();
+    let (w, h) = (number(view_box.nth(2))?, number(view_box.next())?);
+    let area = &area[..area.find('>')?];
+    let area_w = number(find_svg_attr(area, " width"))?;
+    let area_h = number(find_svg_attr(area, " height"))?;
+    // The height of a picture is rounded to whole points, so its margin is
+    // only one point up to that rounding.
+    let is_bare =
+      |full: f64, area: f64| area > 0.0 && (0.5..=1.5).contains(&(full - area));
+    (is_bare(w, area_w) && is_bare(h, area_h))
+      .then_some((w / area_w, h / area_h))
+  };
+  let Some((sx, sy)) = scale() else {
+    return svg.to_string();
+  };
+  let (Some(start), Some(end)) =
+    (svg.find('>').map(|i| i + 1), svg.rfind("</svg>"))
+  else {
+    return svg.to_string();
+  };
+  format!(
+    "{}\n<g transform=\"scale({sx:.5} {sy:.5})\">{}</g>\n{}",
+    &svg[..start],
+    &svg[start..end],
+    &svg[end..]
+  )
 }
 
 // ── GraphicsRow / GraphicsColumn / GraphicsGrid ────────────────────────

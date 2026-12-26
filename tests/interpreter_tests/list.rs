@@ -25715,6 +25715,50 @@ mod part_assignment_failures {
     assert_eq!(interpret("a = f[1,2]; a[[0]] = 5; a").unwrap(), "5[1, 2]");
   }
 
+  /// Regression: a compound head assigned to part 0 was stored as a symbol
+  /// named after its printed form, so reading it back gave a `Symbol`.
+  #[test]
+  fn a_compound_head_assigned_to_part_zero_stays_an_expression() {
+    for (code, expected) in [
+      (
+        "a = {1, 2}; a[[0]] = p[q]; {a, a[[0]], Head[a[[0]]], a[[0]] === p[q]}",
+        "{p[q][1, 2], p[q], p, True}",
+      ),
+      ("a = {1, 2}; a[[0]] = \"s\"; Head[a[[0]]]", "String"),
+      ("a = {1, 2}; a[[0]] = 3; Head[a[[0]]]", "Integer"),
+      ("a = {1, 2}; a[[0]] = #1 + #2 &; a", "3"),
+      (
+        "a = {{1, 2}, {3}}; a[[All, 0]] = p[q]; {a, Head[a[[2, 0]]]}",
+        "{{p[q][1, 2], p[q][3]}, p}",
+      ),
+      // The other parts can still be assigned, and the head replaced again.
+      ("a = {1, 2}; a[[0]] = p[q]; a[[1]] = 7; a", "p[q][7, 2]"),
+      ("a = {1, 2}; a[[0]] = p[q]; a[[0]] = List; a", "{1, 2}"),
+      // A graphic kept there is still a graphic.
+      (
+        "a = {1, 2}; a[[0]] = Graphics[Disk[]]; a[[1]] = 7; \
+         {Head[a[[0]]], a[[0]] === Graphics[Disk[]], a[[1]]}",
+        "{Graphics, True, 7}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  /// `a[[0, i]]` assigns into a compound head.
+  #[test]
+  fn assigning_into_a_compound_head() {
+    for (code, expected) in [
+      ("a = p[q][1, 2]; a[[0, 1]] = z; a", "p[z][1, 2]"),
+      ("a = p[q][1, 2]; a[[0, 0]] = z; a", "z[q][1, 2]"),
+      ("a = p[q][r][1, 2]; a[[0, 0, 1]] = z; a", "p[z][r][1, 2]"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
   /// A negative position counts from the end of a call, just as it does for
   /// a list.
   #[test]

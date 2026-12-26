@@ -1460,9 +1460,20 @@ pub fn set_part_deep(
     *expr = symbolic;
   }
 
+  // Part 0 of a call with a compound head is that head: `p[q][1][[0, 1]] = z`
+  // assigns into `p[q]`.
+  if let Expr::CurriedCall { func, args } = expr
+    && matches!(&indices[0], Expr::Integer(0))
+  {
+    let mut head = func.as_ref().clone();
+    set_part_deep(&mut head, &indices[1..], value)?;
+    *expr =
+      crate::evaluator::pattern_matching::call_with_head(head, args.clone());
+    return Ok(());
+  }
+
   // A call with a compound head (`s[a][3, 1, 2]`) is assigned into under a
-  // placeholder symbol head, which gets the real head back afterwards
-  // unless the assignment replaced the head itself (`v[[0]] = g`).
+  // placeholder symbol head, which gets the real head back afterwards.
   if let Expr::CurriedCall { func, args } = expr {
     const PLACEHOLDER: &str = "Woxi`Private`$CompoundHead";
     let func = func.as_ref().clone();
@@ -1738,22 +1749,16 @@ pub fn set_part_deep(
 /// `expr[[0]] = h` — replace the head, keeping the arguments. A list becomes
 /// an `h[…]` call and `h = List` turns a call back into a list, matching
 /// wolframscript, where `{1, 2}` is just `List[1, 2]`. Any expression may be
-/// a head there, so `f[1, 2][[0]] = 5` really does yield `5[1, 2]`.
+/// a head there, so `f[1, 2][[0]] = 5` really does yield `5[1, 2]`, and a
+/// compound one (`p[q]`) stays the expression it is.
 fn set_part_head(expr: &mut Expr, value: &Expr) {
   let args = match expr {
-    Expr::List(items) => items.clone(),
-    Expr::FunctionCall { args, .. } => args.clone(),
+    Expr::List(items) => items.to_vec(),
+    Expr::FunctionCall { args, .. } => args.to_vec(),
     _ => unreachable!("only a list or a call reaches the head assignment"),
   };
-  let head = match value {
-    Expr::Identifier(name) | Expr::Constant(name) => name.clone(),
-    other => expr_to_string(other),
-  };
-  *expr = if head == "List" {
-    Expr::List(args)
-  } else {
-    Expr::FunctionCall { name: head, args }
-  };
+  *expr =
+    crate::evaluator::pattern_matching::call_with_head(value.clone(), args);
 }
 
 /// Resolve a Span[start, end] (or Span[start, end, step]) over a sequence of
