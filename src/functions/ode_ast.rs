@@ -16,6 +16,7 @@ mod cse;
 mod curve;
 mod dde;
 mod fem_stationary;
+mod linear_system;
 mod param_family;
 mod pde_mol;
 mod pde_mol2d;
@@ -520,9 +521,28 @@ fn dsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       solved
     } else {
-      match dsolve_linear_system(eqns_arg, &items, &x_name) {
-        Ok(solved) => solved,
-        Err(_) => return Ok(unevaluated("DSolve", args)),
+      // An answer in machine numbers the equations do not have only stands
+      // when there is no exact one.
+      let numeric = dsolve_linear_system(eqns_arg, &items, &x_name)
+        .ok()
+        .filter(|solved| {
+          linear_system::is_solution(eqns_arg, &items, &x_name, solved)
+        });
+      let solved = match numeric {
+        Some(solved)
+          if linear_system::contains_real(eqns_arg)
+            || !linear_system::contains_real(&solved) =>
+        {
+          Some(solved)
+        }
+        numeric => {
+          linear_system::dsolve_exact_linear_system(eqns_arg, &items, &x_name)?
+            .or(numeric)
+        }
+      };
+      match solved {
+        Some(solved) => solved,
+        None => return Ok(unevaluated("DSolve", args)),
       }
     };
     if function_names.is_empty() {

@@ -10823,6 +10823,111 @@ Round[N[closed] - N[numeric], 10^-6]"
         "{{x[t] -> E^t*C[1], y[t] -> E^t*C[2]}}"
       );
     }
+
+    // Exact boundary-value solutions: polynomial forcing, all
+    // characteristic roots zero, no machine numbers.
+    #[test]
+    fn forced_boundary_value_problem_is_exact() {
+      assert_eq!(
+        interpret(
+          "DSolve[{u'[x] - v''[x] == 1, 10 u''[x] - u[x] + v'[x] == 0, \
+u[0] == 0, u[1] == 0, v[0] == 0, v[1] == 0}, {u[x], v[x]}, x]"
+        )
+        .unwrap(),
+        "{{u[x] -> (x - 3*x^2 + 2*x^3)/120, \
+v[x] -> (120*x - 119*x^2 - 2*x^3 + x^4)/240}}"
+      );
+    }
+
+    // A condition relating two unknowns (`u[1] == v'[1]`) is a condition,
+    // not a value: `v'[1]` used to survive in the solution. Every forcing
+    // is checked by substituting the solution back.
+    #[test]
+    fn conditions_may_relate_several_unknowns() {
+      for (f, m) in [
+        ("1", "x^2"),
+        ("x", "0"),
+        ("Sin[x]", "x"),
+        ("x^2", "Sin[x]"),
+        ("E^x", "k"),
+      ] {
+        assert_eq!(
+          interpret(&format!(
+            "eqns = {{u'[x] - v''[x] == {f}, 7 u''[x] - u[x] + v'[x] == {m}, \
+u[0] == 0, u[1] == v'[1], v[0] == 2, u'[1] == 0}}; \
+sol = DSolve[eqns, {{u, v}}, x]; {{Length[sol], FreeQ[sol, _C | _Real], \
+Simplify[(Subtract @@@ eqns) /. First[sol]]}}"
+          ))
+          .unwrap(),
+          "{1, True, {0, 0, 0, 0, 0, 0}}",
+          "forcing {f}, {m}"
+        );
+      }
+    }
+
+    // A forcing that depends on the variable used to leave the system
+    // unevaluated.
+    #[test]
+    fn variable_forcing_in_a_first_order_system() {
+      assert_eq!(
+        interpret(
+          "DSolve[{x'[t] == y[t] + t, y'[t] == -x[t], x[0] == 1, y[0] == 0}, \
+{x, y}, t]"
+        )
+        .unwrap(),
+        "{{x -> Function[{t}, 1], y -> Function[{t}, -t]}}"
+      );
+      // The general solution has one constant per order.
+      assert_eq!(
+        interpret(
+          "eqns = {x'[t] == y[t] + Cos[2 t], y''[t] == x[t] + t}; \
+sol = First[DSolve[eqns, {x, y}, t]]; \
+{Union[Cases[sol, _C, Infinity]], Simplify[(Subtract @@@ eqns) /. sol]}"
+        )
+        .unwrap(),
+        "{{C[1], C[2], C[3]}, {0, 0}}"
+      );
+    }
+
+    // Machine numbers in the equations give a machine-number solution.
+    #[test]
+    fn machine_coefficients_with_variable_forcing() {
+      assert_eq!(
+        interpret(
+          "sol = First[DSolve[{x'[t] == 0.5 y[t] + t, y'[t] == -x[t], \
+x[0] == 1, y[0] == 0}, {x[t], y[t]}, t]]; \
+Abs[({x[t], y[t]} /. sol /. t -> 1.) - \
+{2 - Cos[Sqrt[0.5]], -2 + 2 Sqrt[0.5] Sin[Sqrt[0.5]]}] < 10^-9 // Thread"
+        )
+        .unwrap(),
+        "{True, True}"
+      );
+    }
+
+    // Too few conditions leave constants, which used to ignore the
+    // conditions given; contradictory ones used to leak placeholders.
+    #[test]
+    fn incomplete_and_contradictory_conditions() {
+      assert_eq!(
+        interpret(
+          "DSolve[{x'[t] == y[t], y'[t] == -x[t], x[0] == 1}, \
+{x[t], y[t]}, t]"
+        )
+        .unwrap(),
+        "{{x[t] -> Cos[t] + C[1]*Sin[t], y[t] -> C[1]*Cos[t] - Sin[t]}}"
+      );
+      let result = interpret_with_stdout(
+        "DSolve[{x'[t] == y[t], y'[t] == -x[t], x[0] == 0, x[Pi] == 1}, \
+{x[t], y[t]}, t]",
+      )
+      .unwrap();
+      assert_eq!(result.result, "{}");
+      assert!(
+        result.warnings.iter().any(|w| w.contains("DSolve::bvnul")),
+        "{:?}",
+        result.warnings
+      );
+    }
   }
 
   #[test]
