@@ -1010,8 +1010,8 @@ fn line_draw_slots(
 /// lie beside it within that reach.
 ///
 /// `lift` is the depth offset toward the viewer the edges of opaque
-/// polygons (see `Triangle::polygon`) are drawn with, as `line_draw_slots`
-/// lifts a line: the Wolfram front end draws the outline of a `Polygon`
+/// polygons (see `Triangle::polygon`) are drawn with, much as
+/// `line_draw_slots` lifts a line: the Wolfram front end draws the outline of a `Polygon`
 /// like a `Line`, so an edge lying just behind a thin solid in front of it
 /// (the rim of a panel sunk a little into the rod laid along it) is still
 /// drawn over it. The outlines of solids (the rim of a roller tucked just
@@ -1235,6 +1235,10 @@ const OUTLINE_HALO_PX: f64 = 0.75;
 /// disks, and hidden where it lies deeper: an axis running 1.4 hundredths
 /// of the diagonal behind the front of a ring does not show over it.
 const LINE_DEPTH_OFFSET: f64 = 1e-2;
+
+/// The depth offset, as a fraction of the diagonal of the plot box, that
+/// the edges of opaque polygons are drawn with (see `outline_draw_slots`).
+const OUTLINE_DEPTH_OFFSET: f64 = 1.5e-2;
 
 /// The most a line is lifted (see `line_draw_slots`) over a translucent
 /// face, or a translucent line over any face, as a fraction of the face's
@@ -24878,7 +24882,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       &outline_owners,
       &camera,
       OUTLINE_HALO_PX / scale.abs().max(1e-300),
-      depth_quantum * 1e3 * LINE_DEPTH_OFFSET,
+      depth_quantum * 1e3 * OUTLINE_DEPTH_OFFSET,
     );
     let outline_slot = |pos: usize, e: usize| {
       outline_index
@@ -24984,10 +24988,11 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       for e in 0..3 {
         if !t.boundary[e] {
           let key = cut_key(t.projected[e], t.projected[(e + 1) % 3]);
-          cut_faces
-            .entry(key)
-            .or_default()
-            .push((t.projected[(e + 2) % 3], pos, flat_color(t)));
+          cut_faces.entry(key).or_default().push((
+            t.projected[(e + 2) % 3],
+            pos,
+            flat_color(t),
+          ));
         }
       }
     }
