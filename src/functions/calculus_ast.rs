@@ -5145,8 +5145,8 @@ fn derivative_at_boundary(
   };
   let value = value_of(here)?;
   let slope = at(right_derivative)?;
-  let smooth = same(&value, &value_of(&left)?)
-    && same(&value, &value_of(&right)?)
+  let smooth = same(&value, &value_of(left)?)
+    && same(&value, &value_of(right)?)
     && same(&at(left_derivative)?, &slope);
   Ok(smooth.then_some(slope))
 }
