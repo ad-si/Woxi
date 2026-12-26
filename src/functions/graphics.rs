@@ -61968,13 +61968,12 @@ fn wrap_list_text_in(
       Some(rebuilt(name, args, content))
     }
     // `StandardForm` typesets its content in the standard form, whatever
-    // the form around it.
+    // the form around it. The lines are typeset in it already, so the
+    // wrapper goes: it would set their column as boxes, token by token.
     Expr::FunctionCall { name, args }
       if name == "StandardForm" && args.len() == 1 =>
     {
-      let content =
-        wrap_list_text_in(&args[0], width, styles, false, cell_width, prose)?;
-      Some(rebuilt(name, args, content))
+      wrap_list_text_in(&args[0], width, styles, false, cell_width, prose)
     }
     Expr::FunctionCall { name, args }
       if is_style_wrapper(name) && !args.is_empty() =>
