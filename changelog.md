@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- Inline box notation ignores the bare spaces typed around an infix operator
+    (`"\!\(a + b\)"`, the `\(n = 1\)` limit of a typeset sum), which used to
+    be drawn on top of the operator's own spacing. A script written as a
+    group (`x\^\(k + 1\)`) sets its one-letter symbols in italics.
+- `NIntegrate` over a region bounded by quadratic comparisons
+    (`Boole[x^2 + 2 y^2 + 3 z^2 < 1]`) is about three times as fast.
 - `Plot3D` continues a surface over points where the function has no value
     but a finite limit (`Plot3D[x + y^2 + 0./x, …]` along `x == 0`) instead
     of slitting it open there, and always cuts a pole off at the automatic
