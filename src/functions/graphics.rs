@@ -140,7 +140,7 @@ impl Color {
     format!("rgb({r},{g},{b})")
   }
 
-  fn opacity_attr(&self) -> String {
+  pub(crate) fn opacity_attr(&self) -> String {
     if self.a < 1.0 {
       format!(" opacity=\"{}\"", self.a)
     } else {
@@ -150,7 +150,7 @@ impl Color {
 
   /// Same as [`Self::opacity_attr`] but only for the fill, so a stroked
   /// shape filled with a translucent `Background` keeps an opaque border.
-  fn fill_opacity_attr(&self) -> String {
+  pub(crate) fn fill_opacity_attr(&self) -> String {
     if self.a < 1.0 {
       format!(" fill-opacity=\"{}\"", self.a)
     } else {
@@ -10667,6 +10667,73 @@ pub(crate) fn inset_display_in_graphics_font(obj: &Expr) -> Expr {
   ))
 }
 
+/// The picture an `Inset` shows for the display `obj` (see
+/// [`inset_display_in_graphics_font`]). A picture of automatic size boxed by
+/// a `Framed` or `Panel` is laid out at the reduced size it has in a table,
+/// half its standalone width, so an inset plot in a frame leaves the plot
+/// around it visible. One with an explicit `ImageSize` keeps it.
+pub(crate) fn inset_display_svg(obj: &Expr) -> String {
+  use crate::functions::container_layout::{
+    LIST_MULTIPLIER, nested_image_size_multiplier, with_image_size_multiplier,
+  };
+  // Tables are sized by the widths of the text face they are set in.
+  let render = |display: &Expr| {
+    with_text_display_grids(|| {
+      crate::evaluator::expr_to_svg(&inset_display_in_graphics_font(display))
+    })
+  };
+  let boxed = matches!(
+    strip_style_wrappers(obj),
+    Expr::FunctionCall { name, .. } if name == "Framed" || name == "Panel"
+  );
+  if !boxed {
+    return render(obj);
+  }
+  with_image_size_multiplier(
+    nested_image_size_multiplier(LIST_MULTIPLIER),
+    || render(&with_boxed_plot_drawn(obj)),
+  )
+}
+
+/// A `Framed`/`Panel` display (possibly under `Style`s) with the plot it
+/// boxes drawn at the size of the current container and, unless it sets a
+/// `Background`, without the opaque plate behind it: what an inset display
+/// sits on shows through it, as in the front end.
+fn with_boxed_plot_drawn(display: &Expr) -> Expr {
+  match display {
+    Expr::Graphics { is_3d: false, .. } => {
+      let resized =
+        crate::functions::container_layout::cell_graphic_svg(display);
+      let mut plot = display.clone();
+      if let (Expr::Graphics { svg, .. }, Some(resized)) = (&mut plot, resized)
+      {
+        *svg = resized;
+      }
+      let Some(transparent) = transparent_plot_svg(&plot) else {
+        return display.clone();
+      };
+      // No longer the picture its data draws, so not to be drawn from it
+      // again.
+      Expr::Graphics {
+        svg: transparent,
+        is_3d: false,
+        source: None,
+        head: None,
+        structure: None,
+      }
+    }
+    Expr::FunctionCall { name, args }
+      if !args.is_empty()
+        && (is_style_wrapper(name) || name == "Framed" || name == "Panel") =>
+    {
+      let mut args = args.to_vec();
+      args[0] = with_boxed_plot_drawn(&args[0]);
+      call(name, args)
+    }
+    other => other.clone(),
+  }
+}
+
 /// The label drawn for `Inset[obj, pos, …, BaseStyle -> s]` when `obj` is a
 /// `Row` of text runs (strings, numbers and `Style`d strings), possibly
 /// inside `Style`s. A row `ImageSize -> w` breaks its runs into lines at
@@ -11221,13 +11288,19 @@ fn turn_inset_picture(
 
 /// The color an `Inset[obj, pos, …, Background -> color]` paints behind
 /// its object; `None` for no `Background` option or `Background -> None`.
-fn inset_background_color(args: &[Expr]) -> Option<Color> {
+pub(crate) fn inset_background_color(args: &[Expr]) -> Option<Color> {
   args
     .iter()
     .skip(1)
     .filter_map(option_kv)
     .find(|(name, _)| *name == "Background")
-    .and_then(|(_, value)| parse_color(value))
+    .and_then(|(_, value)| background_color(value))
+}
+
+/// The color a `Background -> value` paints: a color, or a directive with
+/// an opacity (`Directive[Opacity[0.7], White]`), kept in the color's alpha.
+pub(crate) fn background_color(value: &Expr) -> Option<Color> {
+  parse_color(value).or_else(|| parse_color_function_result(value))
 }
 
 fn inset_primitives(
@@ -11554,10 +11627,7 @@ fn inset_primitives(
     {
       // The `Style`s around the display (`Style[Grid[…], 17]`) size and
       // color its text.
-      rendered =
-        crate::evaluator::expr_to_svg(&inset_display_in_graphics_font(
-          &with_style_wrappers_of(&args[0], call),
-        ));
+      rendered = inset_display_svg(&with_style_wrappers_of(&args[0], call));
       (rendered.starts_with("<svg")).then_some(&rendered)
     }
     // A `Panel` — e.g. a readout table of computed values a diagram carries
@@ -11567,8 +11637,7 @@ fn inset_primitives(
       name,
       args: call_args,
     } if name == "Panel" && !call_args.is_empty() => {
-      rendered =
-        crate::evaluator::expr_to_svg(&inset_display_in_graphics_font(call));
+      rendered = inset_display_svg(call);
       (rendered.starts_with("<svg")).then_some(&rendered)
     }
     // A color directive shows as the swatch a notebook typesets for it
@@ -12061,6 +12130,26 @@ fn in_label_face(body: &Expr, style: &StyleState) -> Expr {
       },
     ],
   )
+}
+
+/// `body` set at `size` points where it names no size of its own.
+fn in_font_size(body: &Expr, size: f64) -> Expr {
+  // A `Style` around the body takes the size ahead of its own directives,
+  // which win over it.
+  let (content, own): (&Expr, &[Expr]) = match body {
+    Expr::FunctionCall { name, args }
+      if name == "Style" && !args.is_empty() =>
+    {
+      (&args[0], &args[1..])
+    }
+    _ => (body, &[]),
+  };
+  let mut args = vec![
+    content.clone(),
+    rule_expr(id_expr("FontSize"), Expr::Real(size)),
+  ];
+  args.extend(own.iter().cloned());
+  call("Style", args)
 }
 
 /// The picture of a `Row`/`Column` label holding a `Grid`, with its natural
@@ -13261,8 +13350,12 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
   if frame_opts.is_empty()
     && let Some(offset) = picture_offset
     && layout_holds_grid(&colored_body)
-    && let Some((svg, w, h)) =
-      layout_grid_picture(&in_label_face(&colored_body, &local_style))
+    && let Some((svg, w, h)) = with_text_display_grids(|| {
+      layout_grid_picture(&in_label_face(
+        &in_font_size(&colored_body, local_style.font_size),
+        &local_style,
+      ))
+    })
     && let Some((x, y, scaled)) = match args.get(1) {
       Some(pos) => expr_to_anchor(pos),
       None => Some((0.0, 0.0, false)),
@@ -45294,6 +45387,101 @@ fn pane_cell_in_grid_style(pane_args: &[Expr], style: &GridStyle) -> Expr {
   call("Pane", new_args)
 }
 
+/// A cell `Row[{…}, BaseStyle -> directives]` of plain text as the equal
+/// `Style[Row[{…}], directives]`, whose size the column widths account for.
+/// Any other cell is returned unchanged.
+fn text_row_with_base_style_outside(cell: &Expr) -> Expr {
+  let Expr::FunctionCall { name, args } = cell else {
+    return cell.clone();
+  };
+  let (Some(items), "Row") = (args.first(), name.as_str()) else {
+    return cell.clone();
+  };
+  let mut directives: Vec<Expr> = Vec::new();
+  let mut row = vec![items.clone()];
+  for arg in &args[1..] {
+    match option_name_value(arg) {
+      Some((option, value)) if option == "BaseStyle" => match value.as_ref() {
+        Expr::List(list) => directives.extend(list.iter().cloned()),
+        single => directives.push(single.clone()),
+      },
+      _ => row.push(arg.clone()),
+    }
+  }
+  let row = call("Row", row);
+  if directives.is_empty()
+    || text_cell_runs(&row, false, &mut Vec::new()).is_none()
+  {
+    return cell.clone();
+  }
+  directives.insert(0, row);
+  call("Style", directives)
+}
+
+/// Resolve what a `Grid`/`TableForm` cell displays and set it in the grid's
+/// own style: the face, size, weight, slant and color the plain text cells
+/// take also reach the cells that are drawn as pictures of their own (a
+/// `Column`, a nested `Grid`, a built-up fraction, …).
+fn set_cell_in_grid_style(cell: &mut Expr, style: &GridStyle) {
+  *cell = resolve_display_item(cell);
+  *cell = text_row_with_base_style_outside(cell);
+  *cell = framed_cell_in_grid_style(cell, style);
+  *cell = column_cell_in_grid_style(cell, style);
+  *cell = nested_grid_cell_in_grid_style(cell, style);
+  // A string with inline box notation, or an arithmetic cell that
+  // typesets as a built-up fraction (`"ab"/"cd"`), is typeset at the
+  // grid's size, like the plain text cells around it.
+  if let Some(size) = style.font_size
+    && (matches!(&*cell, Expr::String(text) if has_stacked_inline_box(text))
+      || typesets_fraction_box(cell))
+  {
+    *cell = call("Style", vec![cell.clone(), Expr::Real(size)]);
+  }
+  // So is a quotient typeset as a stacked fraction (`7/11 + 6 x/11`):
+  // the grid's size, weight, slant and color reach its numerator and
+  // denominator, like the text cells beside it.
+  *cell = fraction_cell_in_grid_style(cell, style);
+  // A typeset cell (a `Row` holding a quotient, a `TraditionalForm`
+  // formula) is set in the grid's `BaseStyle` face and size, like the
+  // grid's plain text cells, rather than the monospace default. Without
+  // a `FontFamily`, that is the sans face the text cells default to; an
+  // enclosing `Style[Grid[…], 30]` sizes them the same way.
+  if traditional_inline_box_cell_svg(cell).is_some() {
+    let family = style.font_family.as_deref().unwrap_or("sans-serif");
+    let mut directives = vec![
+      cell.clone(),
+      Expr::Rule {
+        pattern: Box::new(id_expr("FontFamily")),
+        replacement: Box::new(str_expr(family)),
+      },
+    ];
+    if let Some(size) = style.font_size {
+      directives.push(Expr::Real(size));
+    }
+    *cell = call("Style", directives);
+  } else if let Some(family) = style
+    .font_family
+    .as_deref()
+    .filter(|ff| !is_monospace_font_family(ff))
+    && matches!(&*cell, Expr::FunctionCall { name, .. } if name == "Row")
+    && crate::evaluator::lays_out_a_graphic(cell)
+  {
+    // A `Row` cell drawn as a picture because an item of it is
+    // two-dimensional (`Row[{"C = ", MatrixForm[m]}]`) sets its labels
+    // in the grid's proportional face, like the text cells beside it.
+    *cell = call(
+      "Style",
+      vec![
+        cell.clone(),
+        Expr::Rule {
+          pattern: Box::new(id_expr("FontFamily")),
+          replacement: Box::new(str_expr(family)),
+        },
+      ],
+    );
+  }
+}
+
 /// A `Column[…]` that is a cell of a `Grid` is set like the rest of the
 /// grid's text: in the grid's face and size, not as a free-standing column
 /// (which defaults to monospace at the base size). A column of plain text
@@ -46517,63 +46705,7 @@ fn grid_svg_styled_internal_reporting(
           continue;
         }
       }
-      *cell = resolve_display_item(cell);
-      *cell = framed_cell_in_grid_style(cell, default_style);
-      *cell = column_cell_in_grid_style(cell, default_style);
-      *cell = nested_grid_cell_in_grid_style(cell, default_style);
-      // A string with inline box notation, or an arithmetic cell that
-      // typesets as a built-up fraction (`"ab"/"cd"`), is typeset at the
-      // grid's size, like the plain text cells around it.
-      if let Some(size) = default_style.font_size
-        && (matches!(&*cell, Expr::String(text) if has_stacked_inline_box(text))
-          || typesets_fraction_box(cell))
-      {
-        *cell = call("Style", vec![cell.clone(), Expr::Real(size)]);
-      }
-      // So is a quotient typeset as a stacked fraction (`7/11 + 6 x/11`):
-      // the grid's size, weight, slant and color reach its numerator and
-      // denominator, like the text cells beside it.
-      *cell = fraction_cell_in_grid_style(cell, default_style);
-      // A typeset cell (a `Row` holding a quotient, a `TraditionalForm`
-      // formula) is set in the grid's `BaseStyle` face and size, like the
-      // grid's plain text cells, rather than the monospace default. Without
-      // a `FontFamily`, that is the sans face the text cells default to; an
-      // enclosing `Style[Grid[…], 30]` sizes them the same way.
-      if traditional_inline_box_cell_svg(cell).is_some() {
-        let family =
-          default_style.font_family.as_deref().unwrap_or("sans-serif");
-        let mut directives = vec![
-          cell.clone(),
-          Expr::Rule {
-            pattern: Box::new(id_expr("FontFamily")),
-            replacement: Box::new(str_expr(family)),
-          },
-        ];
-        if let Some(size) = default_style.font_size {
-          directives.push(Expr::Real(size));
-        }
-        *cell = call("Style", directives);
-      } else if let Some(family) = default_style
-        .font_family
-        .as_deref()
-        .filter(|ff| !is_monospace_font_family(ff))
-        && matches!(&*cell, Expr::FunctionCall { name, .. } if name == "Row")
-        && crate::evaluator::lays_out_a_graphic(cell)
-      {
-        // A `Row` cell drawn as a picture because an item of it is
-        // two-dimensional (`Row[{"C = ", MatrixForm[m]}]`) sets its labels
-        // in the grid's proportional face, like the text cells beside it.
-        *cell = call(
-          "Style",
-          vec![
-            cell.clone(),
-            Expr::Rule {
-              pattern: Box::new(id_expr("FontFamily")),
-              replacement: Box::new(str_expr(family)),
-            },
-          ],
-        );
-      }
+      set_cell_in_grid_style(cell, default_style);
     }
   }
 
@@ -47271,6 +47403,9 @@ fn grid_svg_styled_internal_reporting(
   // the same (plain) style as the body cells, separated from it by a thin
   // rule — not bold. Track whether a heading row/column was added so those
   // separator lines can be drawn later.
+  for heading in row_headings.iter_mut().chain(&mut col_headings) {
+    set_cell_in_grid_style(heading, default_style);
+  }
   let mut has_col_heading_row = false;
   let mut has_row_heading_col = false;
   if !col_headings.is_empty() {

@@ -23154,6 +23154,171 @@ mod plot3d {
       assert_eq!(frame(&styled), frame(&plain), "same legend size");
     }
 
+    /// The font size and family of the `<text>` showing `label`.
+    fn label_font(svg: &str, label: &str) -> (String, String) {
+      let text = svg
+        .split("<text ")
+        .find(|t| t.contains(&format!(">{label}<")))
+        .unwrap_or_else(|| panic!("the label {label}: {svg}"));
+      let attr = |name: &str| {
+        text
+          .split_once(&format!("{name}=\""))
+          .and_then(|(_, r)| r.split_once('"'))
+          .unwrap_or_else(|| panic!("{name} of {label}"))
+          .0
+          .to_string()
+      };
+      (attr("font-size"), attr("font-family"))
+    }
+
+    /// `TableHeadings` that are laid out as a `Column` are set like the
+    /// table's other cells. They fell back to the notebook's 14pt monospace
+    /// face, so a table inset into a plot ran past the plot's edges.
+    #[test]
+    fn table_headings_take_the_style_of_the_table() {
+      let table = "TableForm[{{\"aa\", \"bb\"}}, TableHeadings -> \
+                   {{Column[{\"r1\", \"r2\"}]}, {Column[{\"h1\", \"h2\"}], \
+                   \"k\"}}]";
+      let labels = ["r1", "r2", "h1", "h2", "k", "aa", "bb"];
+      let styled = export_svg(&format!("Style[{table}, 20]"));
+      for label in labels {
+        assert_eq!(
+          label_font(&styled, label),
+          ("20".to_string(), label_font(&styled, "aa").1),
+          "{label}"
+        );
+      }
+      for inset in [
+        format!("Inset[Framed[{table}], {{0.5, 0.5}}]"),
+        format!("Inset[{table}, {{0.5, 0.5}}]"),
+      ] {
+        for svg in [
+          export_svg(&format!("Plot[x, {{x, 0, 1}}, Epilog -> {inset}]")),
+          export_svg(&format!("Graphics[{{Circle[], {inset}}}]")),
+        ] {
+          for label in labels {
+            let (size, family) = label_font(&svg, label);
+            assert_eq!(size, "10", "{label} in {inset}");
+            assert!(!family.contains("Mono"), "{label} in {inset}: {family}");
+          }
+        }
+      }
+    }
+
+    /// `Inset[obj, pos, Background -> color]` in a plot's `Epilog` paints the
+    /// box of the object, be it a table, a plot or a framed label, over the
+    /// curve, with the opacity a `Directive` gives. An inset plot paints no
+    /// plate of its own, which would hide the curve all the same.
+    #[test]
+    fn a_plot_epilog_inset_paints_its_background() {
+      for object in [
+        "TableForm[{{1, 2}, {3, 4}}]",
+        "Framed[TableForm[{{1, 2}, {3, 4}}]]",
+        "Framed[Plot[x, {x, 0, 1}]]",
+        "Plot[x, {x, 0, 1}, ImageSize -> 100]",
+        "Framed[\"label\"]",
+      ] {
+        let epilog = |options: &str| {
+          let svg = export_svg(&format!(
+            "Plot[x, {{x, 0, 1}}, Epilog -> \
+             {{Inset[{object}, {{0.5, 0.5}}{options}]}}]"
+          ));
+          svg
+            .split_once("epilogClip")
+            .unwrap_or_else(|| panic!("an epilog: {svg}"))
+            .1
+            .to_string()
+        };
+        let solid = epilog(", Background -> RGBColor[1, 1, 0]");
+        assert!(
+          solid.contains("fill=\"rgb(255,255,0)\""),
+          "{object}: {solid}"
+        );
+        let faded =
+          epilog(", Background -> Directive[Opacity[0.7], RGBColor[1, 1, 0]]");
+        assert!(
+          faded.split("<rect ").any(|r| {
+            let tag = r.split('>').next().unwrap();
+            tag.contains("rgb(255,255,0)") && tag.contains("opacity=\"0.7\"")
+          }),
+          "{object}: {faded}"
+        );
+        let plain = epilog("");
+        for plate in ["rgb(255,255,0)", "#FFFFFF", "rgb(255,255,255)"] {
+          assert!(!plain.contains(plate), "{object}: {plain}");
+        }
+      }
+    }
+
+    /// A table inset into a graphic sizes its columns by the widths of the
+    /// proportional text face it is set in, and by the size a `Row` cell's
+    /// `BaseStyle` gives; at the wider monospace advance the frame around
+    /// the table ran past the edge of the plot.
+    #[test]
+    fn an_inset_table_measures_its_columns_in_the_text_face() {
+      let rule = |cell: &str| -> f64 {
+        let svg = export_svg(&format!(
+          "Graphics[{{Circle[], Inset[Framed[TableForm[{{{{1}}}}, \
+           TableHeadings -> {{{{{cell}}}, None}}]], {{0, 0}}]}}]"
+        ));
+        svg
+          .split("<line ")
+          .find_map(|l| {
+            let x = |n: &str| -> Option<f64> {
+              l.split_once(&format!("{n}=\""))?
+                .1
+                .split_once('"')?
+                .0
+                .parse()
+                .ok()
+            };
+            (x("x1")? == x("x2")?).then(|| x("x1"))?
+          })
+          .unwrap_or_else(|| panic!("the heading rule: {svg}"))
+      };
+      let text = "little filling (it is 8.00)";
+      let row = "Row[{\"little filling (it is \", Style[NumberForm[8., \
+                 {3, 2}]], \")\"}";
+      // 27 characters of 10pt text at the monospace advance take 162.
+      let plain = rule(&format!("\"{text}\""));
+      assert!((105.0..150.0).contains(&plain), "{plain}");
+      assert!((rule(&format!("{row}]")) - plain).abs() < 3.0);
+      let large = rule(&format!("{row}, BaseStyle -> {{20}}]"));
+      let styled = rule(&format!("Style[\"{text}\", 20]"));
+      assert!(large > 1.7 * plain, "{large} vs {plain}");
+      assert!((large - styled).abs() < 6.0, "{large} vs {styled}");
+    }
+
+    /// A plot of automatic size framed inside an `Inset` is laid out at half
+    /// its standalone width, as in a table; at its full width it covered the
+    /// plot around it. An explicit `ImageSize` is kept.
+    #[test]
+    fn a_framed_plot_in_an_inset_is_drawn_at_the_reduced_size() {
+      let frame_width = |options: &str, outer: &str| -> f64 {
+        let inset = format!(
+          "Inset[Framed[Plot[x, {{x, 0, 1}}{options}], \
+           FrameStyle -> RGBColor[1, 0, 0]], {{0.5, 0.5}}]"
+        );
+        let svg = export_svg(&outer.replace("INSET", &inset));
+        svg
+          .split("<rect ")
+          .find(|r| r.contains("stroke=\"rgb(255,0,0)\""))
+          .and_then(|r| r.split_once(" width=\""))
+          .and_then(|(_, r)| r.split_once('"'))
+          .and_then(|(w, _)| w.parse().ok())
+          .unwrap_or_else(|| panic!("the frame: {svg}"))
+      };
+      for outer in [
+        "Plot[x, {x, 0, 1}, Epilog -> INSET, ImageSize -> 600]",
+        "Graphics[{Circle[], INSET}, ImageSize -> 600]",
+      ] {
+        let automatic = frame_width("", outer);
+        assert!((180.0..200.0).contains(&automatic), "{outer}: {automatic}");
+        let explicit = frame_width(", ImageSize -> 300", outer);
+        assert!((300.0..320.0).contains(&explicit), "{outer}: {explicit}");
+      }
+    }
+
     /// A table inset into a plot or a graphic is set in the graphic's 10pt
     /// font, not the notebook's 14pt one, so its `ItemSize` columns (in
     /// ems) take the room they do in the front end.

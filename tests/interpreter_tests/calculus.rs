@@ -9146,6 +9146,27 @@ mod find_minimum {
     assert_eq!(result, "{0., {x -> 1., y -> 2.}}");
   }
 
+  // The objective of a fit: opaque to differentiation and handed the whole
+  // dataset. A symbolic Hessian with terms for each of its elements used to
+  // be built before the derivative-free search it falls back to.
+  #[test]
+  fn find_maximum_of_an_opaque_function_of_a_long_list() {
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "data = Table[1. k, {k, 3000}]; \
+         fit[d_, a_?NumberQ, b_?NumberQ] := First[d] - (a - 2)^2 - (b - 3)^2; \
+         {m, r} = FindMaximum[{fit[data, 10^u, 10^v]}, \
+         {{u, 0.1, -1, 1}, {v, 0.2, -1, 1}}]; \
+         {Abs[m - 1] < 10^-6, Abs[10^(u /. r) - 2] < 10^-2, \
+         Abs[10^(v /. r) - 3] < 10^-2}"
+      )
+      .unwrap(),
+      "{True, True, True}"
+    );
+    assert!(start.elapsed().as_secs() < 10, "took {:?}", start.elapsed());
+  }
+
   #[test]
   fn numeric_only_objective_falls_back_to_derivative_free_search() {
     // `f[k_?NumericQ, a_?NumericQ] := …` is the standard idiom for an

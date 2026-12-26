@@ -1526,8 +1526,9 @@ fn render_item(
           // panel behind the label, so a curve running under it is hidden.
           // A `Style[…, Background -> color]` around the label asks for the
           // same panel, as it does in `Graphics`.
-          let text_background = option_value(args, "Background")
-            .and_then(parse_color)
+          let own_background = option_value(args, "Background")
+            .and_then(crate::functions::graphics::background_color);
+          let text_background = own_background
             .or_else(|| style_wrapper_background(body))
             .filter(|_| !is_framed && direction.is_none());
           if let Some(color) = text_background {
@@ -1546,10 +1547,11 @@ fn render_item(
               _ => px - text_w / 2.0,
             };
             out.push_str(&format!(
-              "<rect x=\"{left:.1}\" y=\"{:.1}\" width=\"{text_w:.1}\" height=\"{:.1}\" fill=\"{}\" stroke=\"none\"/>\n",
+              "<rect x=\"{left:.1}\" y=\"{:.1}\" width=\"{text_w:.1}\" height=\"{:.1}\" fill=\"{}\"{} stroke=\"none\"/>\n",
               py - first_size / 2.0,
               block_h,
               color.to_svg_rgb(),
+              color.opacity_attr(),
             ));
           }
           if is_framed {
@@ -1576,11 +1578,20 @@ fn render_item(
             // stacks below `py`.
             let box_h = block_h + m_bottom + m_top;
             let box_y = py - first_size / 2.0 - m_top;
+            // The frame's own background, or else the one the `Inset` or
+            // `Text` holding the framed label paints behind it.
             let background = option_value(frame_opts, "Background")
-              .and_then(parse_color)
+              .and_then(crate::functions::graphics::background_color)
+              .or(own_background)
               .map_or_else(
-                || "none".to_string(),
-                super::graphics::Color::to_svg_rgb,
+                || "fill=\"none\"".to_string(),
+                |c| {
+                  format!(
+                    "fill=\"{}\"{}",
+                    c.to_svg_rgb(),
+                    c.fill_opacity_attr()
+                  )
+                },
               );
             // Wolfram draws the box with a thin (one point) border unless
             // the label asks for none; `FrameStyle -> color` recolors it.
@@ -1597,7 +1608,7 @@ fn render_item(
               format!(" stroke=\"{c}\" stroke-width=\"{:.1}\"", area.scale)
             });
             out.push_str(&format!(
-              "<rect x=\"{:.1}\" y=\"{box_y:.1}\" width=\"{:.1}\" height=\"{box_h:.1}\" fill=\"{background}\"{stroke}/>\n",
+              "<rect x=\"{:.1}\" y=\"{box_y:.1}\" width=\"{:.1}\" height=\"{box_h:.1}\" {background}{stroke}/>\n",
               px - text_w / 2.0 - m_left,
               text_w + m_left + m_right,
             ));
@@ -1719,16 +1730,14 @@ fn render_item(
           return;
         }
         // A table or boxed display is set in the plot's own font size.
-        let shown =
-          crate::functions::graphics::inset_display_in_graphics_font(&object);
+        let shown = || crate::functions::graphics::inset_display_svg(&object);
         let width = args.get(3).and_then(|s| match point2(s) {
           // A `{w, h}` box keeps the object's own aspect ratio: it is
           // scaled to the largest size that fits inside the box.
           Some((w, h)) => {
             let (bw, bh) = (area.rx(w) / area.scale, area.ry(h) / area.scale);
-            let natural = crate::functions::graphics::svg_natural_size(
-              &crate::evaluator::expr_to_svg(&shown),
-            );
+            let natural =
+              crate::functions::graphics::svg_natural_size(&shown());
             Some(crate::functions::graphics::fit_inset_box(bw, bh, natural).0)
           }
           None => try_eval_to_f64(s).map(|w| area.rx(w) / area.scale),
@@ -1740,7 +1749,7 @@ fn render_item(
         let svg = if let Some((svg, _, _)) = relaid {
           svg
         } else {
-          let svg = crate::evaluator::expr_to_svg(&shown);
+          let svg = shown();
           match &object {
             Expr::Graphics { is_3d: false, .. } => {
               crate::functions::graphics::strip_plot_background_plate(&svg)
@@ -1794,6 +1803,19 @@ fn render_item(
               (ay - area.py(anchor.1 + dy)).atan2(area.px(anchor.0 + dx) - ax)
             })
             .filter(|a| a.is_finite() && *a != 0.0);
+          // `Background -> color` paints the box the object occupies.
+          let embedded =
+            match crate::functions::graphics::inset_background_color(args) {
+              Some(color) => format!(
+                "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{w:.1}\" \
+               height=\"{h:.1}\" fill=\"{}\"{} stroke=\"none\"/>\n{embedded}",
+                area.px(anchor.0) - fx * w,
+                area.py(anchor.1) - fy * h,
+                color.to_svg_rgb(),
+                color.opacity_attr(),
+              ),
+              None => embedded,
+            };
           match angle {
             Some(angle) => out.push_str(&format!(
               "<g transform=\"rotate({:.3} {ax:.1} {ay:.1})\">\n{embedded}</g>\n",

@@ -9426,6 +9426,38 @@ mod log_likelihood {
     );
   }
 
+  // The likelihood of a long series is taken by the Durbin-Levinson
+  // recursion; it agrees with the density of the multivariate normal
+  // distribution the observations have. Factoring the full covariance
+  // matrix took well over a second for 2048 observations.
+  #[test]
+  fn log_likelihood_of_an_arma_process_over_a_long_series() {
+    // An AR(1) covariance: gamma(k) = v/(1 - a^2) a^k.
+    assert_eq!(
+      interpret(
+        "x = {0.4, -1.1, 0.7, 2.3, 1.9, -0.2}; n = 6; \
+         s = Table[1.5/(1 - 0.36) 0.6^Abs[i - j], {i, n}, {j, n}]; \
+         Abs[LogLikelihood[ARMAProcess[{0.6}, {}, 1.5], x] + \
+         (n Log[2 Pi] + Log[Det[s]] + x . Inverse[s] . x)/2] < 10^-10"
+      )
+      .unwrap(),
+      "True"
+    );
+    // For AR(1) the joint density factors into one-step predictions.
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "SeedRandom[3]; n = 5000; x = RandomReal[{-1, 1}, n]; a = 0.9; \
+         e = Rest[x] - a Most[x]; \
+         Abs[LogLikelihood[ARMAProcess[{a}, {}, 1.], x] + (n Log[2. Pi] - \
+         Log[1 - a^2] + (1 - a^2) First[x]^2 + e . e)/2] < 10^-6"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert!(start.elapsed().as_secs() < 10, "took {:?}", start.elapsed());
+  }
+
   // `LogLikelihood[ARMAProcess[...], data]` treats `data` as one joint
   // realization of the correlated process, not i.i.d. draws — found while
   // checking whether Woxi Studio can open a randomly sampled Wolfram

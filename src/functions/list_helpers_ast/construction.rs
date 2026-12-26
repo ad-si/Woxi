@@ -3946,10 +3946,10 @@ pub fn sparse_array_normalize_ast(
   } else {
     let mut ptr = vec![0i128; dims[0] + 1];
     for (pos, _) in &sorted {
-      let row = pos[0] as usize; // 1-based row index
-      for slot in &mut ptr[row..] {
-        *slot += 1;
-      }
+      ptr[pos[0] as usize] += 1; // 1-based row index
+    }
+    for row in 1..ptr.len() {
+      ptr[row] += ptr[row - 1];
     }
     ptr
   };
@@ -4116,21 +4116,22 @@ fn build_dense_from_rules(
   }
   let d0 = dims[0];
   let rest_dims = &dims[1..];
-  let mut result = Vec::with_capacity(d0);
-  for i in 1..=d0 {
-    let sub_rules: Vec<(Vec<i128>, Expr)> = rules
-      .iter()
-      .filter_map(|(pos, val)| {
-        if !pos.is_empty() && pos[0] == i as i128 {
-          Some((pos[1..].to_vec(), val.clone()))
-        } else {
-          None
-        }
-      })
-      .collect();
-    result.push(build_dense_from_rules(rest_dims, default, &sub_rules));
+  // The rules of each row, in their order, sorted out in one pass.
+  let mut rows: Vec<Vec<(Vec<i128>, Expr)>> = vec![Vec::new(); d0];
+  for (pos, val) in rules {
+    if let Some(&i) = pos.first()
+      && let Ok(i) = usize::try_from(i)
+      && (1..=d0).contains(&i)
+    {
+      rows[i - 1].push((pos[1..].to_vec(), val.clone()));
+    }
   }
-  Expr::List(result.into())
+  Expr::List(
+    rows
+      .iter()
+      .map(|row| build_dense_from_rules(rest_dims, default, row))
+      .collect(),
+  )
 }
 
 /// If `expr` is a `SparseArray[...]`, return its dense nested-list form so
@@ -4208,49 +4209,37 @@ pub(crate) fn sparse_array_background(expr: &Expr) -> Option<Expr> {
     .then(|| args[2].clone())
 }
 
-/// Shape of a rectangular nested list, as a `List` of integers.
-fn nested_list_dims(expr: &Expr) -> Option<Expr> {
+/// Shape of a rectangular nested list.
+fn nested_list_dims(expr: &Expr) -> Option<Vec<usize>> {
   let mut dims = Vec::new();
   let mut cur = expr;
   while let Expr::List(items) = cur {
-    dims.push(Expr::Integer(items.len() as i128));
+    dims.push(items.len());
     match items.first() {
       Some(first) => cur = first,
       None => break,
     }
   }
-  (!dims.is_empty()).then(|| Expr::List(dims.into()))
+  (!dims.is_empty()).then_some(dims)
 }
 
-/// Row-major index paths (1-based) of the entries of a dense nested list that
-/// differ from `background` — i.e. the positions the SparseArray stores.
-fn sparse_stored_paths(dense: &Expr, background: &Expr) -> Vec<Vec<usize>> {
-  fn walk(
-    e: &Expr,
-    bg: &SparseBackground,
-    path: &mut Vec<usize>,
-    out: &mut Vec<Vec<usize>>,
-  ) {
-    if let Expr::List(items) = e {
-      for (i, item) in items.iter().enumerate() {
-        path.push(i + 1);
-        walk(item, bg, path, out);
-        path.pop();
-      }
-      return;
+/// Collect the elements of a dense nested list that differ from `background`
+/// by their 1-based index path — i.e. what the SparseArray stores.
+fn collect_stored_entries(
+  e: &Expr,
+  background: &SparseBackground,
+  path: &mut Vec<usize>,
+  out: &mut std::collections::BTreeMap<Vec<usize>, Expr>,
+) {
+  if let Expr::List(items) = e {
+    for (i, item) in items.iter().enumerate() {
+      path.push(i + 1);
+      collect_stored_entries(item, background, path, out);
+      path.pop();
     }
-    if !is_sparse_background(e, bg) {
-      out.push(path.clone());
-    }
+  } else if !is_sparse_background(e, background) {
+    out.insert(path.clone(), e.clone());
   }
-  let mut out = Vec::new();
-  walk(
-    dense,
-    &SparseBackground::new(background),
-    &mut Vec::new(),
-    &mut out,
-  );
-  out
 }
 
 /// A SparseArray background, for testing elements against it. An element
@@ -4291,14 +4280,39 @@ pub(crate) fn is_sparse_background(
   }
 }
 
-/// Element of a dense nested list at a 1-based index path.
-fn nested_list_at(dense: &Expr, path: &[usize]) -> Option<Expr> {
-  let mut cur = dense;
-  for &i in path {
-    let Expr::List(items) = cur else { return None };
-    cur = items.get(i - 1)?;
+/// The dimensions of a canonical SparseArray and its elements off the
+/// background, by 1-based index path. Read from the stored entries, so a
+/// large sparse array is never written out in full.
+fn sparse_stored_entries(
+  array: &Expr,
+) -> Option<(Vec<usize>, std::collections::BTreeMap<Vec<usize>, Expr>)> {
+  let background = sparse_array_background(array)?;
+  let Expr::FunctionCall { args, .. } = array else {
+    return None;
+  };
+  let mut dims = parse_sparse_dims(&args[1])?;
+  let background = SparseBackground::new(&background);
+  let stored = sparse_array_extract_rules(&dims, &args[3]);
+  // Elements that are lists themselves add levels to the array.
+  if stored.iter().any(|(_, v)| matches!(v, Expr::List(_))) {
+    let dense = densify_sparse_array(array)?;
+    dims = nested_list_dims(&dense)?;
+    let mut entries = std::collections::BTreeMap::new();
+    collect_stored_entries(&dense, &background, &mut Vec::new(), &mut entries);
+    return Some((dims, entries));
   }
-  Some(cur.clone())
+  let mut entries = std::collections::BTreeMap::new();
+  for (pos, value) in stored {
+    let path: Vec<usize> = pos
+      .iter()
+      .zip(&dims)
+      .map(|(&p, &d)| usize::try_from(p).ok().filter(|p| (1..=d).contains(p)))
+      .collect::<Option<_>>()?;
+    if path.len() == dims.len() && !is_sparse_background(&value, &background) {
+      entries.insert(path, value);
+    }
+  }
+  Some((dims, entries))
 }
 
 /// `head` over one canonical SparseArray and otherwise scalar operands,
@@ -4384,19 +4398,25 @@ pub fn try_sparse_array_arithmetic(head: &str, args: &[Expr]) -> Option<Expr> {
     return Some(mapped);
   }
 
-  // Each operand contributes its dense form (SparseArray) or itself (scalar);
-  // the background column uses the SparseArray backgrounds instead.
-  let mut dense_args = Vec::with_capacity(args.len());
+  // Each operand contributes its stored entries (SparseArray) or itself
+  // (scalar); the background column uses the SparseArray backgrounds instead.
+  let mut stored_args = Vec::with_capacity(args.len());
   let mut background_args = Vec::with_capacity(args.len());
+  let mut dims: Option<Vec<usize>> = None;
   for a in args {
     if is_sparse(a) {
-      dense_args.push(Some(densify_sparse_array(a)?));
+      let (own_dims, entries) = sparse_stored_entries(a)?;
+      if dims.get_or_insert_with(|| own_dims.clone()) != &own_dims {
+        return None;
+      }
+      stored_args.push(Some(entries));
       background_args.push(sparse_array_background(a)?);
     } else {
-      dense_args.push(None);
+      stored_args.push(None);
       background_args.push(a.clone());
     }
   }
+  let dims = dims?;
 
   // The operands are evaluated already: apply the head to them as they are
   // (evaluating the call would evaluate every stored value once more).
@@ -4408,7 +4428,6 @@ pub fn try_sparse_array_arithmetic(head: &str, args: &[Expr]) -> Option<Expr> {
   // stored position — never on the whole dense array. `1/SparseArray[…]`
   // therefore reports its `Power::infy` exactly once, from the background.
   let background = apply(background_args.clone())?;
-  let dims = nested_list_dims(dense_args.iter().flatten().next()?)?;
 
   // The union of the operands' stored positions: anywhere every operand sits
   // at its background, the result sits at the result background too.
@@ -4416,23 +4435,21 @@ pub fn try_sparse_array_arithmetic(head: &str, args: &[Expr]) -> Option<Expr> {
   // number of stored entries.)
   let mut paths: std::collections::BTreeSet<Vec<usize>> =
     std::collections::BTreeSet::new();
-  for (dense, bg) in dense_args.iter().zip(background_args.iter()) {
-    let Some(dense) = dense else { continue };
-    paths.extend(sparse_stored_paths(dense, bg));
+  for entries in stored_args.iter().flatten() {
+    paths.extend(entries.keys().cloned());
   }
 
   // One evaluation over the lists of stored values (the head threads over
   // them, a scalar operand broadcasting), not one per position.
   let paths: Vec<Vec<usize>> = paths.into_iter().collect();
   let mut operands = Vec::with_capacity(args.len());
-  for (dense, bg) in dense_args.iter().zip(background_args.iter()) {
-    operands.push(match dense {
-      Some(d) => Expr::List(
+  for (stored, bg) in stored_args.iter().zip(background_args.iter()) {
+    operands.push(match stored {
+      Some(entries) => Expr::List(
         paths
           .iter()
-          .map(|path| nested_list_at(d, path))
-          .collect::<Option<Vec<_>>>()?
-          .into(),
+          .map(|path| entries.get(path).unwrap_or(bg).clone())
+          .collect(),
       ),
       None => bg.clone(),
     });
@@ -4461,16 +4478,6 @@ pub fn try_sparse_array_arithmetic(head: &str, args: &[Expr]) -> Option<Expr> {
     .zip(values)
     .filter(|(_, value)| !is_sparse_background(value, &result_background))
     .collect();
-  let Expr::List(dim_items) = &dims else {
-    return None;
-  };
-  let dims: Vec<usize> = dim_items
-    .iter()
-    .map(|d| match d {
-      Expr::Integer(n) => usize::try_from(*n).ok(),
-      _ => None,
-    })
-    .collect::<Option<_>>()?;
   if dims.contains(&0) {
     return None;
   }

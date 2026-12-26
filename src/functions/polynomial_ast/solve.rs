@@ -26782,6 +26782,8 @@ fn find_minimum_inner(
       hess_exprs = h;
     })
   } else {
+    // Whether the derivatives were given up for this starting point only.
+    let fails_at_start = std::cell::Cell::new(false);
     let computed = (|| {
       if compiled_objective.is_some() {
         return None;
@@ -26795,6 +26797,31 @@ fn find_minimum_inner(
           &deriv, "D",
         ) {
           return None;
+        }
+        // Neither is the `Derivative[…][g][…]` of a function `g` with no
+        // formula to differentiate (one restricted to numeric arguments, say)
+        // when it has no value at the starting point. The search is then
+        // derivative-free, and the Hessian, which takes one term per element
+        // of a list passed to `g`, need not be built to find that out.
+        if crate::functions::math_ast::numeric_utils::expr_contains_head(
+          &deriv,
+          "Derivative",
+        ) {
+          let mut at_start = deriv.clone();
+          for (v, value) in vars.iter().zip(&x) {
+            at_start = crate::syntax::substitute_variable(
+              &at_start,
+              v,
+              &Expr::Real(*value),
+            );
+          }
+          if crate::evaluator::evaluate_expr_to_expr(&at_start)
+            .and_then(|value| expr_to_f64(&value))
+            .is_err()
+          {
+            fails_at_start.set(true);
+            return None;
+          }
         }
         grad_exprs.push(simplify(deriv));
       }
@@ -26819,7 +26846,7 @@ fn find_minimum_inner(
       }
       Some(())
     })();
-    if compiled_objective.is_none() {
+    if compiled_objective.is_none() && !fails_at_start.get() {
       let entry = computed.map(|()| (grad_exprs.clone(), hess_exprs.clone()));
       RECENT_DERIVATIVES.with(|c| {
         let mut recent = c.borrow_mut();
