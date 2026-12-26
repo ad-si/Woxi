@@ -3848,7 +3848,7 @@ BlockchainGet,"",🚫,,11.3,3916
 CellFrameLabelMargins,"",🚫,,4.0,3916
 CloudExpression,"",🚫,,10.4,3916
 DynamicImage,"",🚫,,10.4,3916
-FisherHypergeometricDistribution,"",,,8.0,3916
+FisherHypergeometricDistribution,"Noncentral hypergeometric distribution of Fisher; PDF at a number for explicit counts",🚧,pure,8.0,3916
 FoldPair,"Folds a pair-returning function over a list and returns the last emitted value; the two-argument form seeds the state with the first list element",✅,pure,10.2,3916
 GenerateSymmetricKey,"",🚫,,10.1,3916
 GuidedFilter,"",,,10.2,3916

@@ -7,6 +7,13 @@
     both used to be drawn in the default monospace face.
 - `NDSolve[…, {t, end}]` with a symbol for the end of the range is solved
     again instead of taking `end` for a second independent variable.
+- `DistributionParameterAssumptions` covers over 90 distributions, including
+    those with list parameters (`DirichletDistribution`), bounds
+    (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
+    and `DistributionParameterQ` rejects values that violate them.
+- `Element` and `NotElement` are typeset infix with double-struck number
+    domains (`x ∈ ℝ`) in StandardForm, and the boxes read back as input.
+- `PDF` evaluates a `FisherHypergeometricDistribution` with explicit counts.
 - Woxi Studio shows the choices of a `PopupMenu` over images as thumbnails
     and selects the one that was picked; every entry used to read `-Image-`
     and pick the first image.
