@@ -237,7 +237,9 @@ fn field_plot_label_is_blank(lines: &[String]) -> bool {
 }
 
 /// Split `Style[expr, …, n, …]` into its content and the font size `n`.
-/// The other directives (a color, `Bold`, …) stay on the content.
+/// The size may be a number, `FontSize -> n` or a named size (`Small`,
+/// `Large`, …). The other directives (a color, `Bold`, …) stay on the
+/// content.
 ///
 /// A named style (`"Label"`) sizes the label too, but an explicit size
 /// wins wherever it is written: `Style[t, 14, "Label"]` is 14-point text in
@@ -246,7 +248,8 @@ fn field_plot_label_is_blank(lines: &[String]) -> bool {
 /// set its own stylesheet size again.
 fn peel_label_font_size(value: &Expr) -> (Expr, Option<f64>) {
   use crate::functions::graphics::{
-    named_style_appearance, style_directives_in_application_order,
+    named_font_size, named_style_appearance,
+    style_directives_in_application_order,
   };
   let Expr::FunctionCall { name, args } = value else {
     return (value.clone(), None);
@@ -254,21 +257,33 @@ fn peel_label_font_size(value: &Expr) -> (Expr, Option<f64>) {
   if !crate::functions::graphics::is_style_wrapper(name) || args.is_empty() {
     return (value.clone(), None);
   }
-  let is_size = |d: &Expr| matches!(d, Expr::Integer(_) | Expr::Real(_));
+  let number = |d: &Expr| match d {
+    Expr::Integer(n) => Some(*n as f64),
+    Expr::Real(f) => Some(*f),
+    Expr::Identifier(n) => named_font_size(n, 12.0),
+    _ => None,
+  };
+  let explicit_size = |d: &Expr| match d {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "FontSize") => {
+      number(replacement)
+    }
+    d => number(d),
+  };
   let is_named = |d: &Expr| matches!(d, Expr::String(s) if named_style_appearance(s).is_some());
   let ordered = style_directives_in_application_order(&args[1..]);
   let size = ordered.iter().rev().find_map(|d| match d {
-    Expr::Integer(n) => Some(*n as f64),
-    Expr::Real(f) => Some(*f),
     Expr::String(s) => named_style_appearance(s).map(|(size, _)| size),
-    _ => None,
+    d => explicit_size(d),
   });
   if size.is_none() {
     return (value.clone(), None);
   }
   let mut rest: Vec<Expr> = ordered
     .iter()
-    .filter(|d| !is_size(d))
+    .filter(|d| explicit_size(d).is_none())
     .map(|d| (*d).clone())
     .collect();
   if rest.iter().any(is_named) {

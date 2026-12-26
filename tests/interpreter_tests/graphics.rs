@@ -42637,6 +42637,49 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(svg.contains("font-size=\"160\""), "font size lost:\n{svg}");
     }
 
+    /// Regression: a field plot's `PlotLabel` sized by a named style
+    /// (`"Label"`, `"Section"`), by `FontSize -> n` or by a named size
+    /// (`Large`) left that size inside the label markup in unscaled units,
+    /// drawing the title ten times too small.
+    #[test]
+    fn field_plot_label_scales_named_and_rule_font_sizes() {
+      for (style, font, inner) in [
+        ("\"Label\"", "90", ">title</text>"),
+        ("FontSize -> 20", "200", ">title</text>"),
+        (
+          "Large, Bold",
+          "240",
+          "<tspan font-weight=\"bold\">title</tspan>",
+        ),
+        (
+          "\"Section\"",
+          "280",
+          "<tspan fill=\"rgb(202,81,25)\">title</tspan>",
+        ),
+        (
+          "\"Section\", Blue",
+          "280",
+          "<tspan fill=\"rgb(0,0,255)\">title</tspan>",
+        ),
+      ] {
+        for plot in ["ContourPlot[x y", "VectorPlot[{x, y}"] {
+          let svg = export_svg(&format!(
+            "{plot}, {{x, -1, 1}}, {{y, -1, 1}}, \
+             PlotLabel -> Style[\"title\", {style}]]"
+          ));
+          assert!(
+            svg.contains(&format!("font-size=\"{font}\""))
+              && svg.contains(inner),
+            "{plot} label with {style} mis-sized:\n{svg}"
+          );
+          assert!(
+            !svg.contains("<tspan font-size="),
+            "{plot} label with {style} kept an unscaled size:\n{svg}"
+          );
+        }
+      }
+    }
+
     /// Regression: a `Framed[…]` `PlotLabel` of a `ContourPlot` /
     /// `DensityPlot` lost its box (only `Plot`-style charts drew it), also
     /// when wrapped in a `Style`.
