@@ -294,7 +294,7 @@ impl Lattice {
 }
 
 /// Which Weierstrass function to evaluate.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WeierstrassKind {
   P,
   PPrime,
