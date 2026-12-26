@@ -67,7 +67,9 @@ pub fn report_conflicting_assumptions(name: &str, args: &[Expr]) -> bool {
 
 fn report(name: &str, assumptions: &[Expr]) -> bool {
   let mut facts = Vec::new();
-  assumptions.iter().for_each(|a| collect(a, &mut facts));
+  for a in assumptions {
+    collect(a, &mut facts);
+  }
   let all = match facts.as_slice() {
     [one] => one.clone(),
     _ => call("And", facts),
@@ -237,14 +239,14 @@ impl Kernels {
         }
         _ => None,
       },
-      Expr::BinaryOp { op, left, right }
-        if matches!(op, crate::syntax::BinaryOperator::Or) =>
-      {
-        Some(call(
-          "Or",
-          vec![self.condition(left)?, self.condition(right)?],
-        ))
-      }
+      Expr::BinaryOp {
+        op: crate::syntax::BinaryOperator::Or,
+        left,
+        right,
+      } => Some(call(
+        "Or",
+        vec![self.condition(left)?, self.condition(right)?],
+      )),
       _ => None,
     }
   }

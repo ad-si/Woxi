@@ -19712,7 +19712,7 @@ mod mutated_test_snippets {
   // Mutations of seed 7.
   #[test]
   fn seed_7_mutations() {
-    for (input, expected) in [
+    const CASES: &[(&str, &str)] = &[
       ("Reverse[<|a->1,b->2|>,1]/.a->b", "<|b -> 2, a -> 1|>"),
       ("Reverse[<|a->1,b->2|>]/.a->b", "<|b -> 2, a -> 1|>"),
       ("<|a->1,b->2|>/.a->b", "<|a -> 1, b -> 2|>"),
@@ -21066,7 +21066,8 @@ mod mutated_test_snippets {
         "(a &&  !c) || (a &&  !d) || ( !a && d)",
       ),
       ("FindIntegerNullVector[{2,4,6}]", "{1, 1, -1}"),
-    ] {
+    ];
+    for &(input, expected) in CASES {
       clear_state();
       assert_eq!(interpret(input).unwrap(), expected, "{input}");
     }
@@ -25272,8 +25273,9 @@ mod mutated_test_snippets {
       ("Fourier[{{1.,2.},{3.,4.}},{{1,2},{2,2}}]", "{-1., 0.}"),
       ("Fourier[{1.,2.,3.,4.},{3}]", "{-1.}"),
       (
-        "Fourier[{1,2,3,4,5},{2}]",
-        "{-1.118033988749895 - 1.5388417685876266*I}",
+        // (Rounded: the last digit depends on the platform's `sin` and `cos`.)
+        "Round[Fourier[{1,2,3,4,5},{2}],0.001]",
+        "{-1.118 - 1.539*I}",
       ),
       ("Graph[{1->2,2->3,3->1},{1->2}]", "Graph[<5>, <1>]"),
       ("EdgeList[Graph[{1->2,2->3},{1->2,2->3}]]", "{1  2, 2  3}"),

@@ -5009,8 +5009,8 @@ fn differentiate_piecewise_on_intervals(
         default,
         var,
         boundary,
-        &spans[k].0,
-        &spans[k + 1].0,
+        spans[k].0,
+        spans[k + 1].0,
         &values[k],
         &values[k + 1],
       )?
@@ -5083,8 +5083,8 @@ fn derivative_at_boundary(
   default: &Expr,
   var: &str,
   boundary: &Expr,
-  left: &Option<usize>,
-  right: &Option<usize>,
+  left: Option<usize>,
+  right: Option<usize>,
   left_derivative: &Expr,
   right_derivative: &Expr,
 ) -> Result<Option<Expr>, InterpreterError> {
@@ -5105,7 +5105,7 @@ fn derivative_at_boundary(
     }
   }
   let value_of =
-    |piece: &Option<usize>| at(piece.map_or(default, |i| &pairs[i].0));
+    |piece: Option<usize>| at(piece.map_or(default, |i| &pairs[i].0));
   let same = |a: &Expr, b: &Expr| {
     expr_str_eq(a, b)
       || matches!(
@@ -5116,7 +5116,7 @@ fn derivative_at_boundary(
         Ok(Expr::Integer(0))
       )
   };
-  let value = value_of(&here)?;
+  let value = value_of(here)?;
   let slope = at(right_derivative)?;
   let smooth = same(&value, &value_of(left)?)
     && same(&value, &value_of(right)?)
@@ -21509,7 +21509,9 @@ fn limit_of_condition(args: &[Expr]) -> Option<Expr> {
   };
   let far = |sign: f64| -> Vec<f64> {
     (0..24)
-      .map(|k| sign * 1.0e6 * (1.0 + f64::from(k) * 1.618_033_988_7))
+      .map(|k| {
+        sign * 1.0e6 * (1.0 + f64::from(k) * std::f64::consts::GOLDEN_RATIO)
+      })
       .collect()
   };
   let truth = |b: bool| crate::helpers::bool_expr(b);
@@ -21522,7 +21524,11 @@ fn limit_of_condition(args: &[Expr]) -> Option<Expr> {
   let point = crate::functions::math_ast::try_eval_to_f64(replacement)?;
   let near = |sign: f64| -> Vec<f64> {
     (0..24)
-      .map(|k| point + sign * 1.0e-6 / (1.0 + f64::from(k) * 1.618_033_988_7))
+      .map(|k| {
+        point
+          + sign * 1.0e-6
+            / (1.0 + f64::from(k) * std::f64::consts::GOLDEN_RATIO)
+      })
       .collect()
   };
   let (below, above) = (settled(&near(-1.0))?, settled(&near(1.0))?);
