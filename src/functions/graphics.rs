@@ -19307,18 +19307,6 @@ fn frame_tick_label(
 
 /// Wolfram's grid lines: mid gray, 0.2 points wide, under whatever
 /// `GridLinesStyle` and per-line styles add.
-/// Whether one entry of a `{xstyle, ystyle}` option value is a style of its
-/// own — a list or `Directive` of directives, or `None`/`Automatic` — as
-/// opposed to a bare directive of a single style (`{Red, Dashed}`).
-pub(crate) fn is_axis_style_entry(entry: &Expr) -> bool {
-  match entry {
-    Expr::List(_) => true,
-    Expr::FunctionCall { name, .. } => name == "Directive",
-    Expr::Identifier(s) => s == "None" || s == "Automatic",
-    _ => false,
-  }
-}
-
 fn default_grid_line_style() -> StyleState {
   StyleState {
     color: Color::gray(0.5),
@@ -23504,9 +23492,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           };
           // `{xstyle, ystyle}` styles the two sets of lines apart.
           grid_style = match replacement {
-            Expr::List(items)
-              if items.len() == 2 && items.iter().all(is_axis_style_entry) =>
-            {
+            Expr::List(items) if items.len() == 2 => {
               (styled(&items[0]), styled(&items[1]))
             }
             other => (styled(other), styled(other)),
@@ -33086,6 +33072,11 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
           // Single non-list arg: just render it
           boxes_to_svg(&args[0])
         }
+      }
+
+      // A derivative's primes stay inline (see `is_prime_mark_box`).
+      "SuperscriptBox" if args.len() == 2 && is_prime_mark_box(&args[1]) => {
+        format!("{}{}", boxes_to_svg(&args[0]), boxes_to_svg(&args[1]))
       }
 
       // SuperscriptBox[base, exp]
@@ -79229,6 +79220,16 @@ fn flatten_label_runs(runs: &[LabelRun]) -> String {
   runs.iter().map(|r| r.text.as_str()).collect()
 }
 
+/// Whether a superscript box holds only prime marks (`′`, `″`, `‴`), the
+/// script `Derivative[n][f]` typesets as. In the text of a label those marks
+/// follow the base inline at full size, the way [`derivative_prime_marks`]
+/// spells them: the prime glyph already sits at the top of the line, so a
+/// raised, shrunken prime would float above the letter.
+pub(crate) fn is_prime_mark_box(script: &Expr) -> bool {
+  matches!(script, Expr::String(s) if !s.is_empty()
+    && s.chars().all(|c| matches!(c, '\u{2032}' | '\u{2033}' | '\u{2034}')))
+}
+
 /// The mark the Wolfram Language typesets `Derivative[n][f]` with: a prime
 /// per order up to three (`y′`, `y″`, `y‴`) and a parenthesized superscript
 /// order beyond that (`y⁽⁴⁾`).
@@ -79540,14 +79541,13 @@ fn parse_manipulate_control(
   }
 
   // Head can be either a plain symbol `u` or `{u, uinit}` / `{u, uinit, ulbl}`.
-  // A control without a caption is labeled with its variable, typeset the
-  // way the FrontEnd sets a symbol in a Manipulate panel: a one-letter
-  // name (`t`, `θ`, `μ`) in italics, a longer one (`m1`, `speed`) upright.
+  // A control without a caption is labeled with its variable, upright like
+  // any plain caption (`k`, `m1`, `speed`). The FrontEnd slants only a lone
+  // lowercase Greek letter (`θ`, `μ`), which `italicize_label_greek` does
+  // for every control label.
   let default_run = |n: &str| {
-    let s = default_control_label(n);
     vec![LabelRun {
-      italic: is_single_letter_symbol(&s),
-      text: s,
+      text: default_control_label(n),
       ..Default::default()
     }]
   };
@@ -81677,6 +81677,52 @@ fn is_styled_arithmetic_label(label: &Expr) -> bool {
   arithmetic && styled(label)
 }
 
+/// Whether a choice label is a sum, product, quotient or power with a
+/// `TraditionalForm[…]` operand, possibly styled (`TraditionalForm[Sin[x]]^2`,
+/// `2 TraditionalForm[f[x]]`). The FrontEnd typesets the formula within the
+/// arithmetic, italic letters included, which text would set upright.
+fn is_traditional_form_arithmetic_label(label: &Expr) -> bool {
+  use crate::syntax::{BinaryOperator, UnaryOperator};
+  fn operand(e: &Expr) -> bool {
+    match e {
+      Expr::FunctionCall { name, args }
+        if name == "TraditionalForm" && args.len() == 1 =>
+      {
+        true
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Style" && !args.is_empty() =>
+      {
+        operand(&args[0])
+      }
+      _ => is_traditional_form_arithmetic_label(e),
+    }
+  }
+  match label {
+    Expr::BinaryOp {
+      op:
+        BinaryOperator::Plus
+        | BinaryOperator::Minus
+        | BinaryOperator::Times
+        | BinaryOperator::Divide
+        | BinaryOperator::Power,
+      left,
+      right,
+    } => operand(left) || operand(right),
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand: e,
+    } => operand(e),
+    Expr::FunctionCall { name, args } => {
+      matches!(
+        name.as_str(),
+        "Times" | "Plus" | "Power" | "Sqrt" | "Divide" | "Subtract" | "Minus"
+      ) && args.iter().any(operand)
+    }
+    _ => false,
+  }
+}
+
 /// Whether a choice label is written as arithmetic (`-Pi/4`, `x + 1`,
 /// `Sqrt[2]`), the only labels worth evaluating just to typeset the result.
 fn is_arithmetic_label(label: &Expr) -> bool {
@@ -81947,6 +81993,13 @@ fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
       if name == "HoldForm" && args.len() == 1 =>
     {
       stacked_standard_form_svg(label)
+    }
+    // Arithmetic around a formula in `TraditionalForm`
+    // (`TraditionalForm[Log[x]]^2`) is typeset like the bare formula, so
+    // its letters stay italic next to `TraditionalForm[…]` choices.
+    _ if is_traditional_form_arithmetic_label(label) => {
+      let evaluated = crate::evaluator::evaluate_expr_to_expr(label).ok()?;
+      standard_form_box_svg(&evaluated)
     }
     // A product, quotient or power of styled text (`Style["k", Italic]^-1`,
     // `1/Row[{Style["k", Italic], "!"}]`) is typeset in StandardForm as

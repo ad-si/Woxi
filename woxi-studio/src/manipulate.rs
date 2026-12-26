@@ -8440,6 +8440,54 @@ mod tests {
     }
   }
 
+  /// A choice labeled with arithmetic around a `TraditionalForm` formula
+  /// (`TraditionalForm[Cos[u]]^2`, or a power with an `Invisible` exponent
+  /// used to line up a row of buttons) is typeset with italic letters like a
+  /// bare `TraditionalForm` choice. It used to fall back to upright text.
+  #[test]
+  fn arithmetic_around_traditional_form_choice_labels_is_typeset() {
+    let code = r#"Manipulate[q,
+      {{q, 1, "term"}, {
+        1 -> TraditionalForm[Cos[u]],
+        2 -> TraditionalForm[Cos[u]]^2,
+        3 -> TraditionalForm[Cos[u - 2]]^Invisible[7],
+        4 -> 3 TraditionalForm[g[u]],
+        5 -> -TraditionalForm[g[u]],
+        6 -> TraditionalForm[g[u]] + 1,
+        7 -> Style[TraditionalForm[g[u]], Red]/5,
+        8 -> "plain"
+      }}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let spec = extract_manipulate_spec(&expr).expect("extract the spec");
+    let svgs = spec
+      .controls
+      .iter()
+      .find_map(|c| match c {
+        ManipulateControl::Discrete {
+          value_label_svgs, ..
+        } => Some(value_label_svgs.clone()),
+        _ => None,
+      })
+      .expect("discrete control");
+    assert_eq!(svgs.len(), 8);
+    for (i, svg) in svgs[..7].iter().enumerate() {
+      let svg = svg
+        .as_deref()
+        .unwrap_or_else(|| panic!("choice {} is not typeset", i + 1));
+      let letter = svg
+        .split("<text")
+        .find(|t| t.contains(">u</text>"))
+        .unwrap_or_else(|| panic!("choice {} has no u: {svg}", i + 1));
+      assert!(letter.contains("italic"), "choice {}: {svg}", i + 1);
+      assert!(!svg.contains("TraditionalForm"), "choice {}: {svg}", i + 1);
+    }
+    // The invisible exponent takes up room without showing its digit.
+    let hidden = svgs[2].as_deref().unwrap();
+    assert!(!hidden.contains(">7</text>"), "{hidden}");
+    assert!(svgs[7].is_none(), "words stay text");
+  }
+
   /// A popup choice labeled with a matrix the body assigns (`Row[{"by ",
   /// Dynamic@MatrixForm[m]}]`) is drawn as a picture that follows the
   /// matrix: the picture was only ever swapped when the label's text

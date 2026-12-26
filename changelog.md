@@ -2,6 +2,25 @@
 
 # Unreleased
 
+- `NIntegrate` over a region bounded by quadratic comparisons
+    (`Boole[x^2 + 2 y^2 + 3 z^2 < 1]`) is about three times as fast.
+- A `Manipulate` control without a caption shows a one-letter Latin variable
+    name (`k`) upright, as the front end does. Only lone lowercase Greek
+    letters (`θ`) are slanted.
+- The curves of `ParametricPlot3D` honor `Mesh`, `MeshFunctions`,
+    `MeshStyle` and `MeshShading`: mesh points mark the curve at values of
+    its parameter (or of the given `f[x, y, z, t]`), and the stretches
+    between them cycle through the shading styles. All four were ignored.
+- A `"Directional"` light placed at a scene point shines toward the middle of
+    the `Graphics3D` box, a surface extracted from a 3D plot keeps its
+    `MeshStyle` lists and the default lights of its `PlotStyle` color, and
+    `GridLinesStyle -> {xstyle, ystyle}` also splits bare directives
+    (`{Thin, LightGray}`).
+- A `Manipulate` choice labeled with arithmetic around a `TraditionalForm`
+    formula (`TraditionalForm[Log[x]]^2`) is typeset with italic letters like
+    a bare `TraditionalForm` choice, instead of as upright text.
+- `Integrate` gives up on integrals without a closed form about twice as
+    fast: an integrand reached along several paths is searched only once.
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)
