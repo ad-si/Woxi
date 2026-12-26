@@ -151,9 +151,19 @@ pub fn table_evaluate_iterators(iters: &[Expr]) -> Vec<Expr> {
       }
       Expr::List(_) => iter.clone(),
       other if expr_references_any(other, &bound_vars) => other.clone(),
-      other => eval(other),
+      // An iterator is a list as it is written: one that only evaluates to
+      // a list (`Range[2]`) is reported as `::nliter`.
+      other => match eval(other) {
+        Expr::List(_) if !written_as_evaluated(other) => other.clone(),
+        value => value,
+      },
     })
     .collect()
+}
+
+/// Whether `e` asks to be evaluated where it stands (`Evaluate[…]`).
+fn written_as_evaluated(e: &Expr) -> bool {
+  matches!(e, Expr::FunctionCall { name, .. } if name == "Evaluate")
 }
 
 pub fn table_iterators_invalid(name: &str, iters: &[Expr]) -> Option<String> {

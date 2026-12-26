@@ -17004,6 +17004,15 @@ fn compute_area(expr: &Expr) -> Result<Expr, InterpreterError> {
             return Ok(call1("Area", expr.clone()));
           }
         };
+        // Fewer than three corners make no polygon.
+        match &n_expr {
+          Expr::Integer(1 | 2) => return Ok(id_expr("Undefined")),
+          Expr::Integer(3..) => {}
+          n if crate::functions::predicate_ast::is_numeric_q(n) => {
+            return Ok(call1("Area", expr.clone()));
+          }
+          _ => {}
+        }
         // area = n/2 * r^2 * Sin[2 Pi / n]
         let half_n = times(vec![
           call("Rational", vec![Expr::Integer(1), Expr::Integer(2)]),

@@ -2025,17 +2025,94 @@ pub fn array_dot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return unevaluated();
   }
-  // The contraction depth must be a non-negative integer.
+  let (a, b) = (&args[0], &args[1]);
+  // The contraction depth must be a non-negative integer, or a list of the
+  // pairs of levels to contract.
   let k = match &args[2] {
     Expr::Integer(n) if *n >= 0 => *n as usize,
-    _ => return unevaluated(),
+    Expr::Identifier(s)
+      if !crate::functions::predicate_ast::is_numeric_q(&args[2])
+        && !crate::evaluator::functions::is_builtin_symbol(s) =>
+    {
+      return unevaluated();
+    }
+    spec => {
+      let pairs = match spec {
+        Expr::List(pairs) => pairs
+          .iter()
+          .map(|pair| match pair {
+            Expr::List(levels) => match &levels[..] {
+              [Expr::Integer(i), Expr::Integer(j)] => Some((*i, *j)),
+              _ => None,
+            },
+            _ => None,
+          })
+          .collect::<Option<Vec<_>>>(),
+        _ => None,
+      };
+      let distinct = |levels: Vec<i128>| {
+        levels
+          .iter()
+          .enumerate()
+          .all(|(i, l)| !levels[..i].contains(l))
+      };
+      let Some(pairs) = pairs.filter(|p| {
+        distinct(p.iter().map(|(i, _)| *i).collect())
+          && distinct(p.iter().map(|(_, j)| *j).collect())
+      }) else {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "ArrayDot::bspec: ",
+          spec,
+          " is not a valid ArrayDot specification.",
+        ));
+        return unevaluated();
+      };
+      let (Some(da), Some(db)) = (tensor_dims(a), tensor_dims(b)) else {
+        return unevaluated();
+      };
+      let outside = |level: i128, rank: usize| {
+        (!(1..=rank as i128).contains(&level)).then_some((level, rank))
+      };
+      if let Some((level, rank)) = pairs
+        .iter()
+        .find_map(|(i, j)| outside(*i, da.len()).or(outside(*j, db.len())))
+      {
+        crate::emit_message(&format!(
+          "ArrayDot::lspec: The level specification {level} should be an \
+           integer between 1 and {rank}."
+        ));
+        return unevaluated();
+      }
+      let product = call("TensorProduct", vec![a.clone(), b.clone()]);
+      if pairs.is_empty() {
+        return crate::evaluator::evaluate_expr_to_expr(&product);
+      }
+      let levels = pairs
+        .iter()
+        .map(|(i, j)| {
+          Expr::List(
+            vec![Expr::Integer(*i), Expr::Integer(*j + da.len() as i128)]
+              .into(),
+          )
+        })
+        .collect::<Vec<_>>();
+      return crate::evaluator::evaluate_expr_to_expr(&call(
+        "TensorContract",
+        vec![product, Expr::List(levels.into())],
+      ));
+    }
   };
-  let (a, b) = (&args[0], &args[1]);
   let (Some(da), Some(db)) = (tensor_dims(a), tensor_dims(b)) else {
     return unevaluated();
   };
 
   // k may not exceed the depth (rank) of either array.
+  let symbolic = |e: &Expr, d: &[usize]| {
+    d.is_empty() && !crate::functions::predicate_ast::is_numeric_q(e)
+  };
+  if symbolic(a, &da) || symbolic(b, &db) {
+    return unevaluated();
+  }
   if k > da.len() || k > db.len() {
     let bad = if k > da.len() { a } else { b };
     crate::emit_message(&crate::syntax::format_message_with_expr(

@@ -3610,7 +3610,18 @@ pub fn boolean_convert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
     // Express with Implies and Not only, starting from the DNF.
-    "IMPLIES" => normalize_not(&bc_to_implies(&dnf())),
+    // (A disjunction of literals keeps its order.)
+    "IMPLIES" => {
+      let written = match &normalized {
+        Expr::FunctionCall { name, args }
+          if name == "Or" && args.iter().all(is_literal) =>
+        {
+          normalized.clone()
+        }
+        _ => dnf(),
+      };
+      normalize_not(&bc_to_implies(&written))
+    }
     // Express with Or and Not only: take the DNF and rewrite every
     // conjunctive clause And[l…] as Not[Or[!l…]] (De Morgan). normalize_not
     // renders the introduced Not[…] wrappers with the `!` operator.

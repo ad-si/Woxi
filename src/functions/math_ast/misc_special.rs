@@ -364,11 +364,61 @@ fn mittag_leffler_three_arg(
     return Ok(v);
   }
 
+  if let Some(closed) = mittag_leffler_closed_form(alpha, beta, z) {
+    return crate::evaluator::evaluate_expr_to_expr(&closed);
+  }
   Ok(mittag_leffler_unevaluated(vec![
     alpha.clone(),
     beta.clone(),
     z.clone(),
   ]))
+}
+
+/// `E_{alpha,beta}(z)` for the orders 0, 1 and 2 in elementary functions and
+/// incomplete Gamma functions.
+fn mittag_leffler_closed_form(
+  alpha: &Expr,
+  beta: &Expr,
+  z: &Expr,
+) -> Option<Expr> {
+  let exp = |e: Expr| pow(const_expr("E"), e);
+  let root = || call1("Sqrt", z.clone());
+  let minus = |e: Expr| times(vec![Expr::Integer(-1), e]);
+  Some(match (alpha, beta) {
+    (Expr::Integer(0), _) => pow(
+      times(vec![
+        plus(vec![Expr::Integer(1), minus(z.clone())]),
+        call1("Gamma", beta.clone()),
+      ]),
+      Expr::Integer(-1),
+    ),
+    (Expr::Integer(1), Expr::Integer(b)) if *b < 1 => {
+      times(vec![exp(z.clone()), pow(z.clone(), Expr::Integer(1 - b))])
+    }
+    (Expr::Integer(1), Expr::Integer(2)) => times(vec![
+      exp(z.clone()),
+      plus(vec![Expr::Integer(1), minus(exp(minus(z.clone())))]),
+      pow(z.clone(), Expr::Integer(-1)),
+    ]),
+    (Expr::Integer(1), _)
+      if !crate::functions::predicate_ast::is_numeric_q(beta)
+        || matches!(beta, Expr::Integer(_)) =>
+    {
+      let order = plus(vec![Expr::Integer(-1), beta.clone()]);
+      times(vec![
+        exp(z.clone()),
+        pow(z.clone(), plus(vec![Expr::Integer(1), minus(beta.clone())])),
+        call("GammaRegularized", vec![order, Expr::Integer(0), z.clone()]),
+      ])
+    }
+    (Expr::Integer(2), Expr::Integer(0)) => {
+      times(vec![root(), call1("Sinh", root())])
+    }
+    (Expr::Integer(2), Expr::Integer(2)) => {
+      times(vec![call1("Sinh", root()), pow(root(), Expr::Integer(-1))])
+    }
+    _ => return None,
+  })
 }
 
 /// `MittagLefflerE[α, (β,) z]` once an argument is inexact: real arguments

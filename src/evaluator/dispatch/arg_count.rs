@@ -2580,6 +2580,7 @@ fn reads_options(name: &str) -> bool {
 /// (found by calling every option-taking function in the table above with
 /// one argument too many in wolframscript).
 const COUNT_BEFORE_OPTIONS: &[&str] = &[
+  "VertexContract",
   "Cells",
   "DelaunayMesh",
   "SunPosition",
@@ -4101,8 +4102,11 @@ pub fn check_argument_kind(
       if args.len() == 2 =>
     {
       let a = &args[1];
-      (matches!(a, Expr::Identifier(s) if s != "Automatic") || real_number(a))
-        .then(|| a.clone())
+      (matches!(a, Expr::Identifier(s) if s != "Automatic")
+        || real_number(a)
+        || matches!(a, Expr::List(items) if items.len() != 2
+          && !items.iter().all(is_option_arg)))
+      .then(|| a.clone())
     }
     // The neighbor count is a number, or a pair with a radius.
     "NearestNeighborGraph"
@@ -4178,7 +4182,8 @@ pub fn check_argument_kind(
     // An equation, an inequality, or a list of them (each checked).
     "AddSides" | "SubtractSides" | "MultiplySides" | "DivideSides"
     | "ApplySides"
-      if args.len() == 2 =>
+      if args.len() == 2
+        || args.len() == 3 && name != "ApplySides" && is_option_arg(&args[2]) =>
     {
       let pos = if name == "ApplySides" { 2 } else { 1 };
       let a = &args[pos - 1];

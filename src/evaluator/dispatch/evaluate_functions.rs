@@ -4226,6 +4226,40 @@ fn evaluate_function_call_ast_inner(
   }
 
   // Blend[{c1, c2, ...}] and Blend[{c1, c2, ...}, t]
+  // A color space as third argument is the one to blend in.
+  if name == "Blend"
+    && let [Expr::List(colors), at, Expr::Identifier(space)] = args
+    && matches!(
+      space.as_str(),
+      "RGBColor" | "Hue" | "CMYKColor" | "GrayLevel"
+    )
+  {
+    let target = match space.as_str() {
+      "RGBColor" => "RGB",
+      "Hue" => "HSB",
+      "CMYKColor" => "CMYK",
+      _ => "Grayscale",
+    };
+    let convert = |e: &Expr| {
+      crate::evaluator::evaluate_expr_to_expr(&call(
+        "ColorConvert",
+        vec![e.clone(), str_expr(target)],
+      ))
+    };
+    let converted = colors
+      .iter()
+      .map(|c| match c {
+        Expr::List(pair) if pair.len() == 2 => {
+          Ok(Expr::List(vec![pair[0].clone(), convert(&pair[1])?].into()))
+        }
+        color => convert(color),
+      })
+      .collect::<Result<Vec<_>, InterpreterError>>()?;
+    return crate::evaluator::evaluate_expr_to_expr(&call(
+      "Blend",
+      vec![Expr::List(converted.into()), at.clone()],
+    ));
+  }
   if name == "Blend"
     && !args.is_empty()
     && args.len() <= 2
@@ -7748,8 +7782,8 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       .cloned()
       .collect();
 
-    if !args.is_empty()
-      && let Expr::List(edges) = &args[0]
+    if options_start == 1
+      && let Some(Expr::List(edges)) = args.first()
     {
       // Graph[{item1, item2, ...}, opts...] where each item is either
       // a Rule (a -> b, becomes DirectedEdge), a DirectedEdge, or an
@@ -16146,6 +16180,10 @@ fn find_maximum_flow_impl(
   let (Some(s), Some(t)) = (vertex_idx(source), vertex_idx(sink)) else {
     return unevaluated("FindMaximumFlow", args);
   };
+  // Nothing has to flow from a vertex to itself.
+  if s == t && args.len() == 3 {
+    return Expr::Integer(0);
+  }
   let (positional, call_opts) = split_trailing_options(&args[3..]);
   if !positional.is_empty()
     || call_opts

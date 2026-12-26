@@ -2413,6 +2413,18 @@ fn roots_of_equation(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() > 2 {
     return roots_with_options(args);
   }
+  if let Expr::FunctionCall {
+    name,
+    args: equations,
+  } = &args[0]
+    && name == "Or"
+  {
+    let roots = equations
+      .iter()
+      .map(|e| roots_ast(&[e.clone(), args[1].clone()]))
+      .collect::<Result<Vec<_>, _>>()?;
+    return crate::evaluator::evaluate_expr_to_expr(&call("Or", roots));
+  }
 
   let var = match &args[1] {
     Expr::Identifier(name) => name.clone(),
@@ -2434,6 +2446,35 @@ fn roots_of_equation(args: &[Expr]) -> Result<Expr, InterpreterError> {
         lhs.clone(),
         rhs.clone(),
       ))?
+    };
+    // Only a rational function of the variable is one: its roots are those
+    // of the numerator.
+    let is_polynomial = |e: &Expr| {
+      crate::evaluator::evaluate_expr_to_expr(&call(
+        "PolynomialQ",
+        vec![e.clone(), args[1].clone()],
+      ))
+      .is_ok_and(|q| matches!(&q, Expr::Identifier(s) if s == "True"))
+    };
+    let difference = if is_polynomial(&difference) {
+      difference
+    } else {
+      let fraction = crate::evaluator::evaluate_expr_to_expr(&call1(
+        "Together",
+        difference.clone(),
+      ))?;
+      let part = |name: &str| {
+        crate::evaluator::evaluate_expr_to_expr(&call1(name, fraction.clone()))
+      };
+      let numerator = part("Numerator")?;
+      if !is_polynomial(&numerator) || !is_polynomial(&part("Denominator")?) {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "Roots::neq: {} is expected to be a polynomial in the variable {}.",
+          &[&difference, &args[1]],
+        ));
+        return Ok(unevaluated("Roots", args));
+      }
+      numerator
     };
     if let Some(roots) = roots_in_own_order(&difference, &var) {
       return Ok(build_or_of_roots(&var, roots));
