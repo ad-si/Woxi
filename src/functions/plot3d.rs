@@ -9124,8 +9124,9 @@ fn draw_axes_on_box_with_ticks(
             out
           };
           svg.push_str(&format!(
-          "<text x=\"{lx:.1}\" y=\"{ly:.1}\" font-size=\"{font_size}\" fill=\"{axis_color}\" text-anchor=\"middle\" dominant-baseline=\"middle\"{}>{content}</text>\n",
+          "<text x=\"{lx:.1}\" y=\"{ly:.1}\" font-size=\"{font_size}\" fill=\"{axis_color}\" text-anchor=\"middle\" dominant-baseline=\"middle\"{}{}>{content}</text>\n",
           font_face_attrs(look.label_faces[ai]),
+          crate::functions::plot::preserve_blanks_attr(&content),
         ));
           for (i, line) in lines.iter().enumerate() {
             let line_y = ly - block_shift + i as f64 * pitch;

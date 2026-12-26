@@ -267,6 +267,8 @@ pub enum ControlState {
     /// The `{dx, dy}` grid a dragged point snaps to, counted from
     /// `{x_min, y_min}` (see `woxi::functions::graphics::ManipulateControl`).
     step: Option<(f64, f64)>,
+    /// The range each point's sliders offer.
+    reach: LocatorReach,
   },
   /// A `ControlType -> Trigger` control: play, pause and reset buttons
   /// (or those its `AppearanceElements` name) sweeping its
@@ -495,18 +497,84 @@ fn equal_up_to_machine_rounding(
   }
 }
 
+/// The part of the plane each point of a multi-point `Locator` is offered.
+///
+/// A point is dragged over the picture, so its sliders span the picture's
+/// own range. Points placed far outside it (`{±100, 0}` anchoring the ends of
+/// a curve drawn over `-10 < x < 10`) stay reachable through a wider range of
+/// their own, which must not coarsen the sliders of all the others.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LocatorReach {
+  /// The picture's `[x, y]` ranges, before any widening.
+  picture: [(f64, f64); 2],
+  /// Which coordinates of each point were placed outside `picture`. A point
+  /// dragged into the picture keeps its wide range until it is placed anew,
+  /// so that the slider does not rescale under the pointer.
+  outside: Vec<[bool; 2]>,
+}
+
+impl LocatorReach {
+  fn new(picture: [(f64, f64); 2], points: &[(f64, f64)]) -> Self {
+    let mut reach = Self {
+      picture,
+      outside: Vec::new(),
+    };
+    reach.place(points);
+    reach
+  }
+
+  /// Notes where the points are placed by code rather than by dragging.
+  fn place(&mut self, points: &[(f64, f64)]) {
+    let [(x0, x1), (y0, y1)] = self.picture;
+    self.outside = points
+      .iter()
+      .map(|&(x, y)| [x < x0 || x > x1, y < y0 || y > y1])
+      .collect();
+  }
+}
+
 impl ControlState {
-  /// Adds a point to a `LocatorAutoCreate` locator at the center of its
-  /// range, ready to drag. Returns whether a point was added: a list
-  /// already holding the most points its limits allow stays as it is.
-  pub fn add_locator_point(&mut self) -> bool {
+  /// The `[x, y]` ranges the sliders of a Locator's point span: the
+  /// picture's own range, or the one widened to every point along an axis
+  /// where this point was placed outside the picture.
+  pub fn locator_point_range(
+    &self,
+    point_idx: usize,
+  ) -> Option<[(f64, f64); 2]> {
     let ControlState::Locator {
       points,
       x_min,
       x_max,
       y_min,
       y_max,
+      reach,
+      ..
+    } = self
+    else {
+      return None;
+    };
+    let &(x, y) = points.get(point_idx)?;
+    let outside = reach.outside.get(point_idx).copied().unwrap_or_default();
+    let mut ranges = reach.picture;
+    for (axis, (wide, at)) in [((*x_min, *x_max), x), ((*y_min, *y_max), y)]
+      .into_iter()
+      .enumerate()
+    {
+      if outside[axis] {
+        ranges[axis] = (wide.0.min(at), wide.1.max(at));
+      }
+    }
+    Some(ranges)
+  }
+
+  /// Adds a point to a `LocatorAutoCreate` locator at the center of its
+  /// picture, ready to drag. Returns whether a point was added: a list
+  /// already holding the most points its limits allow stays as it is.
+  pub fn add_locator_point(&mut self) -> bool {
+    let ControlState::Locator {
+      points,
       point_limits,
+      reach,
       ..
     } = self
     else {
@@ -515,7 +583,9 @@ impl ControlState {
     if points.len() >= point_limits.1 {
       return false;
     }
-    points.push(((*x_min + *x_max) / 2.0, (*y_min + *y_max) / 2.0));
+    let [(x_min, x_max), (y_min, y_max)] = reach.picture;
+    points.push(((x_min + x_max) / 2.0, (y_min + y_max) / 2.0));
+    reach.outside.resize(points.len(), [false; 2]);
     true
   }
 
@@ -575,6 +645,7 @@ impl ControlState {
       points,
       point_limits,
       exact,
+      reach,
       ..
     } = self
     else {
@@ -586,6 +657,9 @@ impl ControlState {
     points.remove(point_idx);
     if point_idx < exact.len() {
       exact.remove(point_idx);
+    }
+    if point_idx < reach.outside.len() {
+      reach.outside.remove(point_idx);
     }
     true
   }
@@ -890,8 +964,10 @@ impl ControlState {
         x_max,
         y_min,
         y_max,
+        reach,
         ..
       } => {
+        let before = points.clone();
         if let Some(p) = as_pair(&expr) {
           // A lone point `{x, y}` written to a single-point Locator.
           if *single {
@@ -923,6 +999,9 @@ impl ControlState {
         // As for a 2D slider: a locator can sit anywhere in the picture, so
         // points written from code (a button, a restored value) outside the
         // range derived from the initial value must stay reachable.
+        if *points != before {
+          reach.place(points);
+        }
         for &(a, b) in points.iter() {
           *x_min = x_min.min(a);
           *x_max = x_max.max(a);
@@ -5541,11 +5620,20 @@ impl ManipulateState {
       *x_max = lo_x.max(hi_x);
       *y_min = lo_y.min(hi_y);
       *y_max = lo_y.max(hi_y);
-      for (x, y) in points {
+      let picture = [(*x_min, *x_max), (*y_min, *y_max)];
+      for &(x, y) in &points {
         *x_min = x_min.min(x);
         *x_max = x_max.max(x);
         *y_min = y_min.min(y);
         *y_max = y_max.max(y);
+      }
+      // Corners that did not move leave the reach alone: a point may be in
+      // the middle of a drag.
+      if let Some(ControlState::Locator { reach, .. }) =
+        self.controls.iter_mut().find(|c| c.name() == name)
+        && reach.picture != picture
+      {
+        *reach = LocatorReach::new(picture, &points);
       }
     }
   }
@@ -5922,6 +6010,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         single: *single,
         exact: exact.clone(),
         step: *step,
+        reach: LocatorReach::new([(*x_min, *x_max), (*y_min, *y_max)], points),
       },
       ManipulateControl::Trigger {
         name,
@@ -9491,6 +9580,51 @@ mod tests {
     assert_eq!((*x, *y), (-30.0, 50.0));
     assert!(*x_min <= -30.0 && *x_max >= 1.0);
     assert!(*y_min <= 0.0 && *y_max >= 50.0);
+  }
+
+  /// Anchor points far outside the picture keep a wide range of their own;
+  /// the points in the picture are offered the picture's range, so the few
+  /// distant ones do not coarsen every slider.
+  #[test]
+  fn distant_locator_points_do_not_widen_the_others_sliders() {
+    let code = r#"Manipulate[
+      Show[
+        Plot[Sin[x], {x, -4, 4}, PlotRange -> {-2, 2}],
+        Graphics[Line[knots]]],
+      {{knots, {{-60, 0}, {-3, 1}, {2, -1}, {60, 0}}}, Locator}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert!(state.error.is_none(), "{:?}", state.error);
+    let range = |state: &ManipulateState, i: usize| {
+      state.controls[0].locator_point_range(i).expect("a point")
+    };
+    let picture = range(&state, 1);
+    assert!(
+      picture[0].0 >= -5.0 && picture[0].1 <= 5.0,
+      "the picture's x range: {picture:?}"
+    );
+    assert_eq!(range(&state, 2), picture);
+    let far = range(&state, 0);
+    assert!(far[0].0 <= -60.0, "{far:?}");
+    assert_eq!(far[1], picture[1], "only x lies outside the picture");
+    assert!(range(&state, 3)[0].1 >= 60.0);
+
+    // Dragging a distant point inside does not rescale its slider…
+    assert!(state.controls[0].move_locator_point(0, 0, -2.0));
+    state.reevaluate();
+    assert!(range(&state, 0)[0].1 - range(&state, 0)[0].0 > 50.0);
+    assert_eq!(range(&state, 1), picture);
+
+    // …but placing the points anew does.
+    state.apply_saved_variables(&[(
+      "knots".to_string(),
+      "{{-3, 0}, {-1, 1}, {90, 0}}".to_string(),
+    )]);
+    assert_eq!(range(&state, 0), picture);
+    assert!(range(&state, 2)[0].1 >= 90.0);
+    assert!(state.controls[0].locator_point_range(3).is_none());
   }
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a

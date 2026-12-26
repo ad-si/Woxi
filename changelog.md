@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- An `AxesLabel` keeps runs of blanks (`Row[{"V", "  units"}]`).
+- Woxi Studio gives each point of a multi-point `Locator` sliders over the
+    picture's own range; a few points placed far outside it used to stretch
+    and coarsen the sliders of all the others.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,

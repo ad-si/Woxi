@@ -6093,30 +6093,17 @@ fn render_manipulate_widget<'a>(
         controls_col = controls_col.push(control_row);
       }
       manipulate::ControlState::Locator {
-        name: _,
         label,
-        x_min,
-        x_max,
-        y_min,
-        y_max,
         points,
         auto_create,
         point_limits,
-        derived: _,
-        single: _,
-        exact: _,
         step,
+        ..
       } => {
         // A list of draggable 2D points (e.g. polygon vertices): one X/Y
         // slider pair per point, plus add/remove buttons when the spec
         // allows `LocatorAutoCreate`. A pane grid (`step`) is the sliders'
         // step too.
-        let x_span = (*x_max - *x_min).abs();
-        let y_span = (*y_max - *y_min).abs();
-        let (x_step, y_step) = step.unwrap_or((
-          if x_span > 0.0 { x_span / 100.0 } else { 1.0 },
-          if y_span > 0.0 { y_span / 100.0 } else { 1.0 },
-        ));
         let label_widget =
           manipulate_label_widget(&[], label, label_col_width, enabled);
         let mut points_col = Column::new().spacing(4);
@@ -6127,7 +6114,18 @@ fn render_manipulate_widget<'a>(
           .enumerate()
           .filter(|(i, _)| shown.is_none_or(|s| s.contains(i)))
         {
-          let mut x_slider = slider(*x_min..=*x_max, *x, move |v| {
+          let Some([(x_min, x_max), (y_min, y_max)]) =
+            ctrl.locator_point_range(point_idx)
+          else {
+            continue;
+          };
+          let x_span = (x_max - x_min).abs();
+          let y_span = (y_max - y_min).abs();
+          let (x_step, y_step) = step.unwrap_or((
+            if x_span > 0.0 { x_span / 100.0 } else { 1.0 },
+            if y_span > 0.0 { y_span / 100.0 } else { 1.0 },
+          ));
+          let mut x_slider = slider(x_min..=x_max, *x, move |v| {
             if enabled {
               Message::ManipulateLocatorChanged(
                 cell_idx, ctrl_idx, point_idx, 0, v,
@@ -6139,7 +6137,7 @@ fn render_manipulate_widget<'a>(
           .on_release(Message::ManipulateControlReleased(cell_idx))
           .step(x_step)
           .width(Fill);
-          let mut y_slider = slider(*y_min..=*y_max, *y, move |v| {
+          let mut y_slider = slider(y_min..=y_max, *y, move |v| {
             if enabled {
               Message::ManipulateLocatorChanged(
                 cell_idx, ctrl_idx, point_idx, 1, v,
@@ -6168,7 +6166,7 @@ fn render_manipulate_widget<'a>(
               .size(11)
               .font(Font::MONOSPACE),
             axis_sliders(
-              manipulate::movable_axes(*x_min, *x_max, *y_min, *y_max),
+              manipulate::movable_axes(x_min, x_max, y_min, y_max),
               x_slider,
               y_slider
             )

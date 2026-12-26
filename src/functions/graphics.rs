@@ -18525,11 +18525,12 @@ fn render_axes(
         let x = svg_w + AXES_LABEL_GAP_X;
         let lines = text_label_lines(x_label);
         let pitch = line_pitch(label_font);
+        let markup = crate::functions::plot::join_label_lines(&lines, x, pitch);
+        let blanks = crate::functions::plot::preserve_blanks_attr(&markup);
         svg.push_str(&format!(
-          "<text x=\"{x:.2}\" y=\"{:.2}\" fill=\"{x_label_fill}\" font-size=\"{label_font}\"{face} text-anchor=\"start\">{}</text>\n",
+          "<text x=\"{x:.2}\" y=\"{:.2}\" fill=\"{x_label_fill}\" font-size=\"{label_font}\"{face} text-anchor=\"start\"{blanks}>{markup}</text>\n",
           axis_y_px + center_to_baseline(label_font)
             - (lines.len() - 1) as f64 * pitch / 2.0,
-          crate::functions::plot::join_label_lines(&lines, x, pitch),
         ));
       }
     }
@@ -18544,12 +18545,14 @@ fn render_axes(
         // The last line sits above the axis; earlier lines stack upward.
         let lines = text_label_lines(y_label);
         let pitch = line_pitch(label_font);
+        let markup =
+          crate::functions::plot::join_label_lines(&lines, axis_x_px, pitch);
+        let blanks = crate::functions::plot::preserve_blanks_attr(&markup);
         svg.push_str(&format!(
-          "<text x=\"{axis_x_px:.2}\" y=\"{:.2}\" fill=\"{y_label_fill}\" font-size=\"{label_font}\"{face} text-anchor=\"middle\">{}</text>\n",
+          "<text x=\"{axis_x_px:.2}\" y=\"{:.2}\" fill=\"{y_label_fill}\" font-size=\"{label_font}\"{face} text-anchor=\"middle\"{blanks}>{markup}</text>\n",
           -AXES_LABEL_GAP_Y
             - descent(label_font)
             - (lines.len() - 1) as f64 * pitch,
-          crate::functions::plot::join_label_lines(&lines, axis_x_px, pitch),
         ));
       }
     }
