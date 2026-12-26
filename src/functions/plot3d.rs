@@ -12654,6 +12654,8 @@ struct StyleState3D {
   /// color and opacity that lines, points, arrows and labels still use:
   /// `FaceForm` styles faces only.
   face_form: Option<FaceFormOverride>,
+  /// The text of the innermost `Tooltip[g, label]` around the primitive.
+  tooltip: Option<std::sync::Arc<str>>,
 }
 
 /// What a `FaceForm[spec]` overrides for faces, and the plain color and
@@ -12748,6 +12750,7 @@ impl Default for StyleState3D {
       font_family: None,
       text_background: None,
       face_form: None,
+      tooltip: None,
     }
   }
 }
@@ -17366,6 +17369,26 @@ fn collect_3d_primitives_styled(
           }
           collect_3d_primitives(&args[0], style, prims);
           *style = saved;
+        }
+        // `Tooltip[g, label]` draws `g` only. The label's text goes with its
+        // primitives, so a live widget can show it while the pointer is
+        // over them (see `tooltip_hit_areas_3d`).
+        "Tooltip" if !args.is_empty() => {
+          let label = args
+            .get(1)
+            .map(crate::functions::graphics::tooltip_label_text)
+            .filter(|text| !text.trim().is_empty());
+          let saved = style.tooltip.clone();
+          if let Some(text) = label {
+            style.tooltip = Some(text.into());
+          }
+          collect_3d_primitives(&args[0], style, prims);
+          style.tooltip = saved;
+        }
+        // `Mouseover[g, hover]` and `StatusArea[g, text]` draw `g`; what
+        // they show on hover is not part of the scene.
+        "Mouseover" | "StatusArea" if !args.is_empty() => {
+          collect_3d_primitives(&args[0], style, prims);
         }
         // `Dynamic[content]` holds its content; the scene shows what it
         // evaluates to now. Walking the held `Table[…]` instead would read
@@ -22280,13 +22303,11 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut base_style: Option<Expr> = None;
   for opt in &args[1..] {
     let opt_eval = evaluate_expr_to_expr(opt).unwrap_or(opt.clone());
-    if let Expr::Rule {
-      pattern,
-      replacement,
-    } = &opt_eval
-      && let Expr::Identifier(name) = pattern.as_ref()
+    if let Some((name, replacement)) =
+      crate::functions::graphics::option_name_value(&opt_eval)
     {
-      match name.as_str() {
+      let replacement = &replacement;
+      match name {
         "ImageSize" => {
           if let Some((w, h, fw)) =
             parse_image_size(replacement, DEFAULT_SIZE, DEFAULT_SIZE)
@@ -23442,6 +23463,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             font_family: None,
             text_background: None,
             face_form: None,
+            tooltip: None,
           },
         ),
       };
@@ -25987,6 +26009,8 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ));
   }
 
+  svg.push_str(&tooltip_hit_areas_3d(&prims, &camera, &to_svg));
+
   // Axes (with their ticks and labels) go on top of the scene. The lines
   // of axes crossing at an `AxesOrigin` were drawn within it.
   if show_axes && (show_box || axes_in_scene) {
@@ -26042,6 +26066,117 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     });
   }
   Ok(result)
+}
+
+/// The invisible rectangles over the primitives of a `Tooltip[g, label]`,
+/// each in a group marked with the label (see
+/// [`crate::functions::graphics::TOOLTIP_HIT_ID_PREFIX`]). The depth order
+/// takes a primitive apart into pieces drawn between those of others, so
+/// unlike in a 2D picture the drawn shapes themselves cannot be grouped.
+/// The areas run far to near: where two overlap, the nearer one is on top.
+fn tooltip_hit_areas_3d(
+  prims: &[Primitive3D],
+  camera: &Camera,
+  to_svg: &dyn Fn(f64, f64) -> (f64, f64),
+) -> String {
+  // The depth and the box `[x0, y0, x1, y1]` on screen of a set of points,
+  // widened by `margin` pixels.
+  let area = |points: &[Point3D], margin: f64| -> Option<(f64, [f64; 4])> {
+    let mut b = [
+      f64::INFINITY,
+      f64::INFINITY,
+      f64::NEG_INFINITY,
+      f64::NEG_INFINITY,
+    ];
+    let mut total_depth = 0.0;
+    for &p in points {
+      let (px, py) = project(p, camera);
+      let (x, y) = to_svg(px, py);
+      b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+      total_depth += depth(p, camera);
+    }
+    let b = [b[0] - margin, b[1] - margin, b[2] + margin, b[3] + margin];
+    b.iter()
+      .all(|v| v.is_finite())
+      .then_some((total_depth / points.len() as f64, b))
+  };
+  let corners = |tris: &[(Point3D, Point3D, Point3D)]| -> Vec<Point3D> {
+    tris.iter().flat_map(|&(a, b, c)| [a, b, c]).collect()
+  };
+  let mut areas: Vec<(f64, [f64; 4], &str)> = Vec::new();
+  for prim in prims {
+    let style = primitive_style(prim);
+    let Some(label) = style.tooltip.as_deref() else {
+      continue;
+    };
+    let line_margin = style.thickness.unwrap_or(DEFAULT_LINE_3D_WIDTH) / 2.0;
+    let found: Vec<_> = match prim {
+      // Each dot, and each piece of a line, is an area of its own rather
+      // than the box around all of them.
+      Primitive3D::Point3DPrim { points, .. } => {
+        let radius = point_dot_radius(style);
+        points.iter().map(|&p| area(&[p], radius)).collect()
+      }
+      Primitive3D::Line3D { segments, .. } => segments
+        .iter()
+        .flat_map(|s| s.windows(2))
+        .map(|piece| area(piece, line_margin))
+        .collect(),
+      Primitive3D::Arrow3D { points, .. } => points
+        .windows(2)
+        .map(|piece| area(piece, line_margin))
+        .collect(),
+      Primitive3D::Polygon3D { points, .. } => vec![area(points, 0.0)],
+      Primitive3D::Surface3D { tris, .. } => vec![area(&corners(tris), 0.0)],
+      Primitive3D::Text3D {
+        label,
+        pos,
+        offset,
+        font_size,
+        width_chars,
+        picture,
+        ..
+      } => {
+        let (w, h) = picture.as_ref().map_or_else(
+          || {
+            let lines = crate::functions::graphics::split_markup_lines(label);
+            (
+              *width_chars as f64 * font_size * 0.6,
+              font_size
+                * (1.0 + TEXT3D_LINE_PITCH_EM * (lines.len() as f64 - 1.0)),
+            )
+          },
+          |(_, w, h)| (*w, *h),
+        );
+        // Labels are drawn over everything else in the scene.
+        vec![area(&[*pos], 0.0).map(|(_, [x, y, ..])| {
+          let (x, y) = (x - offset.0 * w / 2.0, y + offset.1 * h / 2.0);
+          let b = [x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0];
+          (f64::NEG_INFINITY, b)
+        })]
+      }
+      Primitive3D::Sphere { .. }
+      | Primitive3D::Cuboid { .. }
+      | Primitive3D::Cylinder { .. }
+      | Primitive3D::Cone { .. } => vec![
+        tessellate_for_transform(prim)
+          .and_then(|tris| area(&corners(&tris), 0.0)),
+      ],
+    };
+    areas.extend(found.into_iter().flatten().map(|(d, b)| (d, b, label)));
+  }
+  areas.sort_by(|a, b| b.0.total_cmp(&a.0));
+  let mut svg = String::new();
+  for (_, [x0, y0, x1, y1], label) in &areas {
+    svg.push_str(&format!(
+        "<g id=\"{}{}\"><rect x=\"{x0:.1}\" y=\"{y0:.1}\" width=\"{:.1}\" height=\"{:.1}\" fill=\"#000\" fill-opacity=\"0.001\"/></g>\n",
+        crate::functions::graphics::TOOLTIP_HIT_ID_PREFIX,
+        crate::functions::graphics::hex_encode(label),
+        x1 - x0,
+        y1 - y0,
+      ));
+  }
+  svg
 }
 
 /// How many automatically sphere-framed scenes are remembered; the oldest

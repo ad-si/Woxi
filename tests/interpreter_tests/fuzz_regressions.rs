@@ -26243,3 +26243,20 @@ mod mutated_test_snippets {
     );
   }
 }
+
+/// `{t, tmax}` in `NDSolve` is a range of the one variable `t`, also when
+/// its end is a symbol with a value. Regression: it was taken for two
+/// independent variables, so `NDSolve::dvlen` refused the equations.
+#[test]
+fn ndsolve_range_with_a_symbolic_end_is_one_variable() {
+  clear_state();
+  assert_eq!(
+    interpret(
+      "tmax = 2; sol = NDSolve[{p'[t] == q[t], q'[t] == -p[t], \
+       p[0] == 1, q[0] == 0}, {p, q}, {t, tmax}]; \
+       Abs[(p[1] /. First[sol]) - Cos[1]] < 10^-4"
+    )
+    .unwrap(),
+    "True"
+  );
+}
