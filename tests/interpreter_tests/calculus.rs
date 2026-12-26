@@ -33448,6 +33448,23 @@ mod nintegrate_box_cubature {
     );
   }
 
+  // The inner slices of an area are cut by a condition that is compiled
+  // once in both variables; the outer one may enter it through any
+  // function, next to a quadratic comparison and to one that is not.
+  #[test]
+  fn region_slices_follow_the_outer_variable_through_any_function() {
+    assert_rel(
+      "NIntegrate[Boole[y < Sin[x]], {x, 0, Pi}, {y, 0, 1}]",
+      2.0,
+      1e-9,
+    );
+    assert_rel(
+      "NIntegrate[Boole[x y^2 < 1/2 && y > Cos[x]/2], {x, 0, 2}, {y, -1, 1}]",
+      1.045_351_286_587_1,
+      1e-9,
+    );
+  }
+
   // However a quadratic side is written, its roots bound the region; a
   // cubic one still goes through the scan.
   #[test]

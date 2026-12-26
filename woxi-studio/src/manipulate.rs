@@ -10933,6 +10933,60 @@ mod tests {
     assert!(state.control_is_enabled[go]);
   }
 
+  /// `ButtonBar[{label :> action, …}, Enabled -> Dynamic[cond]]` gates
+  /// every button of the bar by the bar's own condition: a computed list of
+  /// choices that may only be picked before a run starts disables itself
+  /// once a "go" button moves the counter on, and comes back on "reset".
+  #[test]
+  fn button_bar_enabled_option_gates_each_of_its_buttons() {
+    let code = r#"Manipulate[
+      {pick, count},
+      {{pick, 1}, ControlType -> None},
+      {{count, 0}, ControlType -> None},
+      ButtonBar[
+        Table[With[{k = k}, ToString[k] :> (pick = k)], {k, 3}],
+        Enabled -> Dynamic[count == 0]],
+      Button["go", count++],
+      Button["reset", count = 0]
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let button = |state: &ManipulateState, label: &str| {
+      state
+        .controls
+        .iter()
+        .position(
+          |c| matches!(c, ControlState::Button { label: l, .. } if l == label),
+        )
+        .unwrap_or_else(|| panic!("no {label} button: {:?}", state.controls))
+    };
+    let press = |state: &mut ManipulateState, idx: usize| {
+      let ControlState::Button { action, .. } = &state.controls[idx] else {
+        panic!("expected a Button control");
+      };
+      let action = action.clone();
+      state.apply_button_action(&action);
+    };
+    let bar: Vec<usize> =
+      ["1", "2", "3"].iter().map(|l| button(&state, l)).collect();
+    let (go, reset) = (button(&state, "go"), button(&state, "reset"));
+    state.reevaluate();
+    assert!(bar.iter().all(|&i| state.control_is_enabled[i]));
+
+    press(&mut state, bar[1]);
+    press(&mut state, go);
+    assert!(
+      bar.iter().all(|&i| !state.control_is_enabled[i]),
+      "the bar's Enabled condition must disable all of its buttons, got {:?}",
+      state.control_is_enabled
+    );
+    assert!(state.control_is_enabled[go] && state.control_is_enabled[reset]);
+
+    press(&mut state, reset);
+    assert!(bar.iter().all(|&i| state.control_is_enabled[i]));
+  }
+
   #[test]
   fn button_with_own_enabled_condition_disables_independently_of_sibling() {
     let code = r#"Manipulate[
