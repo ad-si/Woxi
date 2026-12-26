@@ -1912,10 +1912,13 @@ fn graph_render(
     let i = node_idx.index();
     let (x, y) = positions[i];
 
-    // `VertexRenderingFunction` replaces the shape, the fill color and
-    // the label alike: whatever it returns is the whole vertex.
+    // `VertexRenderingFunction` replaces the shape and the fill color:
+    // whatever it returns is the whole marker. A label asked for with
+    // `VertexLabeling -> True` (or `VertexLabels`) is still set beside it,
+    // also when `VertexRenderingFunction -> None` leaves the marker out.
+    let mut rendered_marker = false;
     match &vertex_render {
-      Some(VertexRender::Hidden) => continue,
+      Some(VertexRender::Hidden) => {}
       Some(VertexRender::Func(f)) => {
         let point = Expr::List(
           vec![
@@ -1939,102 +1942,109 @@ fn graph_render(
             render_scale,
             render_center,
           ));
-          continue;
+          rendered_marker = true;
         }
       }
       None => {}
     }
-
-    // `VertexShapeFunction -> f` hands the drawing of the vertex to `f`.
-    if let Some(f) = &vertex_shape_func {
-      let (cx, cy) = to_caller((x, y));
-      let point = pair(cx, cy);
-      let name = unwrap_vertex_style(&vertices[i]).0.clone();
-      let diameter = vertex_radius * 2.0 / coord_scale;
-      let size = pair(diameter, diameter);
-      if let Ok(drawn) =
-        crate::functions::list_helpers_ast::apply_func_to_n_args(
-          f,
-          &[point, name, size],
-        )
-      {
-        primitives.push(Expr::List(vec![to_internal(drawn)].into()));
-        if vertex_labels {
-          push_vertex_label(
-            &mut primitives,
-            &vertices[i],
-            x,
-            y,
-            vertex_radius,
-            base_style.is_some(),
-            vertex_label_style.as_deref().unwrap_or_default(),
-          );
-        }
-        continue;
-      }
-    }
-
-    // `VertexShape` replaces the default disk with a rendered picture
-    // (typically a nested `Graph[…]`) inset at the vertex's position.
-    let shape = vertex_shape_rules
-      .iter()
-      .find(|(target, _)| vertex_matches_rule(&vertices[i], target))
-      .map(|(_, s)| s.clone())
-      .or_else(|| vertex_shape_default.clone());
     // How far from its center the vertex's drawing reaches, which is where
     // its label goes.
     let mut radius = vertex_radii[i];
-    if let Some(shape) = shape
-      && let Some((inset, half_size)) =
-        vertex_shape_inset(&shape, x, y, vertex_radii[i], explicit_vertex_size)
-    {
-      radius = half_size;
-      // A sized picture takes up its vertex's whole square in the drawing,
-      // however much of that square the picture itself leaves blank.
-      if explicit_vertex_size {
-        let r = vertex_radii[i];
-        primitives.push(Expr::List(
-          vec![
-            call1("Opacity", Expr::Integer(0)),
-            call1("EdgeForm", id_expr("None")),
-            call(
-              "Rectangle",
-              vec![
-                Expr::List(vec![Expr::Real(x - r), Expr::Real(y - r)].into()),
-                Expr::List(vec![Expr::Real(x + r), Expr::Real(y + r)].into()),
-              ],
-            ),
-          ]
-          .into(),
-        ));
-      }
-      // The picture stands in for the marker only: the vertex keeps its
-      // label.
-      primitives.push(inset);
-    } else {
-      // Emit this vertex's fill color: per-vertex Style[] override wins over
-      // the VertexStyle option, which itself wins over the Wolfram default.
-      let fill_for_v: &Color = v_fill.as_ref().unwrap_or(&default_fill);
-      let vertex_start = primitives.len();
-      primitives.push(fill_for_v.to_expr());
-      // The vertex's own `Style[…]` directives apply to its marker only.
-      let own_style = style_directives(&vertices[i]);
-      if !own_style.is_empty() {
-        primitives.extend(own_style.iter().cloned());
+    let marker_hidden = matches!(vertex_render, Some(VertexRender::Hidden));
+    if !rendered_marker && !marker_hidden {
+      // `VertexShapeFunction -> f` hands the drawing of the vertex to `f`.
+      if let Some(f) = &vertex_shape_func {
+        let (cx, cy) = to_caller((x, y));
+        let point = pair(cx, cy);
+        let name = unwrap_vertex_style(&vertices[i]).0.clone();
+        let diameter = vertex_radius * 2.0 / coord_scale;
+        let size = pair(diameter, diameter);
+        if let Ok(drawn) =
+          crate::functions::list_helpers_ast::apply_func_to_n_args(
+            f,
+            &[point, name, size],
+          )
+        {
+          primitives.push(Expr::List(vec![to_internal(drawn)].into()));
+          if vertex_labels {
+            push_vertex_label(
+              &mut primitives,
+              &vertices[i],
+              x,
+              y,
+              vertex_radius,
+              base_style.is_some(),
+              vertex_label_style.as_deref().unwrap_or_default(),
+            );
+          }
+          continue;
+        }
       }
 
-      let shape_name = vertex_shape_name_rules
+      // `VertexShape` replaces the default disk with a rendered picture
+      // (typically a nested `Graph[…]`) inset at the vertex's position.
+      let shape = vertex_shape_rules
         .iter()
         .find(|(target, _)| vertex_matches_rule(&vertices[i], target))
-        .map(|(_, s)| s.as_str())
-        .or(vertex_shape.as_deref());
-      primitives.push(match vertex_points {
-        Some(half) => fixed_vertex_primitive(shape_name, x, y, half),
-        None => vertex_shape_primitive(shape_name, x, y, vertex_radii[i]),
-      });
-      if !own_style.is_empty() {
-        let scoped: Vec<Expr> = primitives.drain(vertex_start..).collect();
-        primitives.push(Expr::List(scoped.into()));
+        .map(|(_, s)| s.clone())
+        .or_else(|| vertex_shape_default.clone());
+      if let Some(shape) = shape
+        && let Some((inset, half_size)) = vertex_shape_inset(
+          &shape,
+          x,
+          y,
+          vertex_radii[i],
+          explicit_vertex_size,
+        )
+      {
+        radius = half_size;
+        // A sized picture takes up its vertex's whole square in the drawing,
+        // however much of that square the picture itself leaves blank.
+        if explicit_vertex_size {
+          let r = vertex_radii[i];
+          primitives.push(Expr::List(
+            vec![
+              call1("Opacity", Expr::Integer(0)),
+              call1("EdgeForm", id_expr("None")),
+              call(
+                "Rectangle",
+                vec![
+                  Expr::List(vec![Expr::Real(x - r), Expr::Real(y - r)].into()),
+                  Expr::List(vec![Expr::Real(x + r), Expr::Real(y + r)].into()),
+                ],
+              ),
+            ]
+            .into(),
+          ));
+        }
+        // The picture stands in for the marker only: the vertex keeps its
+        // label.
+        primitives.push(inset);
+      } else {
+        // Emit this vertex's fill color: per-vertex Style[] override wins over
+        // the VertexStyle option, which itself wins over the Wolfram default.
+        let fill_for_v: &Color = v_fill.as_ref().unwrap_or(&default_fill);
+        let vertex_start = primitives.len();
+        primitives.push(fill_for_v.to_expr());
+        // The vertex's own `Style[…]` directives apply to its marker only.
+        let own_style = style_directives(&vertices[i]);
+        if !own_style.is_empty() {
+          primitives.extend(own_style.iter().cloned());
+        }
+
+        let shape_name = vertex_shape_name_rules
+          .iter()
+          .find(|(target, _)| vertex_matches_rule(&vertices[i], target))
+          .map(|(_, s)| s.as_str())
+          .or(vertex_shape.as_deref());
+        primitives.push(match vertex_points {
+          Some(half) => fixed_vertex_primitive(shape_name, x, y, half),
+          None => vertex_shape_primitive(shape_name, x, y, vertex_radii[i]),
+        });
+        if !own_style.is_empty() {
+          let scoped: Vec<Expr> = primitives.drain(vertex_start..).collect();
+          primitives.push(Expr::List(scoped.into()));
+        }
       }
     }
 
@@ -2054,7 +2064,7 @@ fn graph_render(
       // `Placed[label, Tooltip]` draws no label: hovering the vertex's
       // marker (the primitive just drawn) shows it instead.
       if placement == "Tooltip" {
-        if let Some(marker) = primitives.pop() {
+        if !marker_hidden && let Some(marker) = primitives.pop() {
           primitives.push(call("Tooltip", vec![marker, label]));
         }
         continue;
@@ -3082,11 +3092,27 @@ fn tree_children(
   root: usize,
 ) -> Option<Vec<Vec<usize>>> {
   let n = graph.node_count();
-  let adj = edge_order_adjacency(graph);
-  let edges = adj.iter().map(Vec::len).sum::<usize>() / 2;
+  let edges = edge_order_adjacency(graph)
+    .iter()
+    .map(Vec::len)
+    .sum::<usize>()
+    / 2;
   if edges + 1 != n {
     return None;
   }
+  spanning_tree_children(graph, root)
+}
+
+/// The children of every vertex in the breadth-first spanning tree of the
+/// graph, read without edge directions, from `root`: each vertex hangs
+/// from the first neighbor (in edge order) of the layer above that reaches
+/// it. `None` when some vertex cannot be reached from `root`.
+fn spanning_tree_children(
+  graph: &DiGraph<usize, RenderEdgeData>,
+  root: usize,
+) -> Option<Vec<Vec<usize>>> {
+  let n = graph.node_count();
+  let adj = edge_order_adjacency(graph);
   let mut children = vec![Vec::new(); n];
   let mut seen = vec![false; n];
   seen[root] = true;
@@ -3207,7 +3233,9 @@ fn spread_in_order(wanted: &[f64]) -> Vec<f64> {
 ///
 /// A tree (edge directions aside) is drawn tidily from its root — the
 /// given one, else the one vertex nothing points at, else the center —
-/// see [`tidy_tree`]. Any other graph gets a layered-digraph drawing:
+/// see [`tidy_tree`]; so is the breadth-first spanning tree of any graph
+/// whose plain-line drawing names its root (a `TreePlot`). Any other graph
+/// gets a layered-digraph drawing:
 /// every vertex one layer below the longest chain of edges leading to it
 /// (breadth-first from `root` when one is given), vertices ordered within
 /// a layer by the mean position of their neighbors to keep crossings
@@ -3284,9 +3312,17 @@ fn layered_layout(
     && !plain_lines
     && sources.len() > 1
     && graph.edge_references().all(|e| e.weight().directed);
-  if !several_directed_sources
-    && let Some(children) = tree_children(graph, tree_root)
-  {
+  // `TreePlot` from a root draws a graph that is not a tree by the
+  // breadth-first spanning tree from that root: the tree edges hang
+  // tidily, the others are drawn across between the vertices they join.
+  let children = if several_directed_sources {
+    None
+  } else if root.is_some() && plain_lines {
+    spanning_tree_children(graph, tree_root)
+  } else {
+    tree_children(graph, tree_root)
+  };
+  if let Some(children) = children {
     let tidy = tidy_tree(&children, tree_root);
     let deepest = tidy.iter().map(|p| p.1 as usize).max().unwrap_or(0);
     let offsets = layer_offsets(layer_size, deepest);
@@ -6162,13 +6198,14 @@ pub fn betweenness(
   use std::collections::{HashMap, VecDeque};
   let m = edge_pairs.len();
   let mut adj: Vec<Vec<usize>> = vec![vec![]; n];
-  let mut edge_idx: HashMap<(usize, usize), usize> = HashMap::new();
+  // Parallel edges share the paths between their ends evenly.
+  let mut edge_idx: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
   for (k, &(i, j, directed)) in edge_pairs.iter().enumerate() {
     adj[i].push(j);
-    edge_idx.entry((i, j)).or_insert(k);
+    edge_idx.entry((i, j)).or_default().push(k);
     if !directed && i != j {
       adj[j].push(i);
-      edge_idx.entry((j, i)).or_insert(k);
+      edge_idx.entry((j, i)).or_default().push(k);
     }
   }
   let mut vb = vec![0.0_f64; n];
@@ -6199,8 +6236,10 @@ pub fn betweenness(
     while let Some(w) = stack.pop() {
       for &v in &pred[w] {
         let c = (sigma[v] / sigma[w]) * (1.0 + delta[w]);
-        if let Some(&k) = edge_idx.get(&(v, w)) {
-          eb[k] += c;
+        if let Some(parallel) = edge_idx.get(&(v, w)) {
+          for &k in parallel {
+            eb[k] += c / parallel.len() as f64;
+          }
         }
         delta[v] += c;
       }
@@ -7888,7 +7927,7 @@ pub fn find_eulerian_cycle_ast(
   let limit = match args.len() {
     1 => 1,
     2 => match &args[1] {
-      Expr::Integer(k) if *k >= 0 => *k as usize,
+      Expr::Integer(k) if *k >= 1 => *k as usize,
       Expr::Identifier(s) if s == "All" || s == "Infinity" => usize::MAX,
       _ => return unevaluated(),
     },
@@ -8011,6 +8050,33 @@ pub fn find_postman_tour_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut rank: HashMap<String, usize> = HashMap::new();
   for (i, v) in vertices.iter().enumerate() {
     rank.entry(expr_to_string(v)).or_insert(i);
+  }
+
+  // No tour takes every arc of a digraph that is not strongly connected;
+  // one with as many arcs in as out everywhere has an Eulerian cycle.
+  if let Some((n, arcs)) = directed_arcs(&args[0]) {
+    let reaches_all = |forward: bool| {
+      let mut seen = vec![false; n];
+      seen[0] = true;
+      let mut stack = vec![0];
+      while let Some(v) = stack.pop() {
+        for &(a, b) in &arcs {
+          let (from, to) = if forward { (a, b) } else { (b, a) };
+          if from == v && !std::mem::replace(&mut seen[to], true) {
+            stack.push(to);
+          }
+        }
+      }
+      seen.into_iter().all(|s| s)
+    };
+    if !reaches_all(true) || !reaches_all(false) {
+      return Ok(empty);
+    }
+    let cycle = find_eulerian_cycle_ast(args)?;
+    return match &cycle {
+      Expr::List(tours) if !tours.is_empty() => Ok(cycle),
+      _ => unevaluated(),
+    };
   }
 
   // Undirected edges only; a directed edge defers to the symbolic form.
@@ -9489,10 +9555,10 @@ pub fn acyclic_graph_q(graph: &Expr) -> bool {
       *index.entry(expr_to_string(x)).or_insert(len)
     };
     let (u, v) = (id(&u), id(&v));
-    if u == v {
-      return false;
+    // A self-loop is no cycle: `AcyclicGraphQ[Graph[{1 -> 1}]]` is True.
+    if u != v {
+      ends.push((u, v, directed));
     }
-    ends.push((u, v, directed));
   }
   let n = index.len();
 
@@ -9632,7 +9698,17 @@ pub fn find_independent_edge_set_ast(
     if mate[u] == Some(v) && !used[u] && !used[v] {
       used[u] = true;
       used[v] = true;
-      chosen.push(edges[k].clone());
+      // An undirected edge names its ends in the order of the vertex list.
+      chosen.push(match &edges[k] {
+        Expr::FunctionCall { name, args }
+          if name == "UndirectedEdge" && u > v =>
+        {
+          let mut ends = args.to_vec();
+          ends.swap(0, 1);
+          call(name, ends)
+        }
+        edge => edge.clone(),
+      });
     }
   }
   Ok(Expr::List(chosen.into()))
@@ -10090,6 +10166,14 @@ fn weighted_adjacency_graph_core(
     unevaluated(args)
   };
   let (vertices, matrix) = match args {
+    [Expr::List(m)]
+      if m.is_empty()
+        || !m.iter().all(
+          |r| matches!(r, Expr::List(cells) if cells.len() == m.len()),
+        ) =>
+    {
+      return matsq(1);
+    }
     [Expr::List(m)] => (None, m),
     [Expr::List(v), Expr::List(m)] => (Some(v.clone()), m),
     // A matrix followed by anything else is not this function's form.
@@ -10174,13 +10258,47 @@ pub fn adjacency_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated(args));
   }
   let (vertices, matrix) = match data {
-    [Expr::List(m)] => (None, m),
-    [Expr::List(v), Expr::List(m)] => (Some(v.clone()), m),
+    [Expr::List(m)] => (None, m.clone()),
+    [Expr::List(v), Expr::List(m)] => (Some(v.clone()), m.clone()),
+    [Expr::Identifier(a), Expr::List(m)] if a == "Automatic" => {
+      (None, m.clone())
+    }
+    [sparse] | [_, sparse]
+      if crate::functions::list_helpers_ast::is_sparse_array_object(sparse) =>
+    {
+      let dense = crate::evaluator::evaluate_function_call_ast(
+        "Normal",
+        std::slice::from_ref(sparse),
+      )?;
+      if !matches!(dense, Expr::List(_)) {
+        return Ok(unevaluated(args));
+      }
+      let mut again = args.to_vec();
+      again[n_data - 1] = dense;
+      return adjacency_graph_ast(&again);
+    }
+    // (A single symbol is reported like any other matrix that is none.)
+    [_] => {
+      let mut shown = vec![id_expr("Automatic")];
+      shown.extend_from_slice(args);
+      return Ok(invalid_adjacency_matrix(&shown));
+    }
     _ => return Ok(unevaluated(args)),
   };
-  let Some(graph) = adjacency_matrix_to_graph(vertices.as_deref(), matrix)
+  let directed = options.iter().any(|o| {
+    matches!(o, Expr::Rule { pattern, replacement }
+      if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "DirectedEdges")
+        && matches!(replacement.as_ref(), Expr::Identifier(v) if v == "True"))
+  });
+  let Some(graph) =
+    adjacency_matrix_to_graph(vertices.as_deref(), &matrix, directed)
   else {
-    return Ok(unevaluated(args));
+    // The vertices left to the function are shown as `Automatic`.
+    let mut shown = args.to_vec();
+    if n_data == 1 {
+      shown.insert(0, id_expr("Automatic"));
+    }
+    return Ok(invalid_adjacency_matrix(&shown));
   };
   if options.is_empty() {
     return Ok(graph);
@@ -10200,14 +10318,49 @@ pub fn adjacency_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   })
 }
 
+/// The unevaluated `AdjacencyGraph[vertices, matrix, …]` with the message
+/// about its matrix: not square, of another size than the vertices, or with
+/// entries that count no edges.
+fn invalid_adjacency_matrix(args: &[Expr]) -> Expr {
+  let call = unevaluated("AdjacencyGraph", args);
+  let matrix = &args[1];
+  let square = matches!(matrix, Expr::List(rows)
+  if !rows.is_empty() && rows.iter().all(|r| {
+    matches!(r, Expr::List(cells) if cells.len() == rows.len())
+  }));
+  let message = match (&args[0], matrix) {
+    _ if !square => crate::syntax::format_message_slots(
+      "AdjacencyGraph::matsq: Argument {} at position 2 is not a nonempty \
+       square matrix.",
+      &[matrix],
+    ),
+    (vertices @ Expr::List(v), Expr::List(rows)) if v.len() != rows.len() => {
+      crate::syntax::format_message_slots(
+        "AdjacencyGraph::ndims: The arguments {} and {} have incorrect \
+         dimensions.",
+        &[vertices, matrix],
+      )
+    }
+    _ => crate::syntax::format_message_slots(
+      "AdjacencyGraph::inv: The argument {} in {} is not a valid adjacency \
+       matrix.",
+      &[matrix, &call],
+    ),
+  };
+  crate::emit_message(&message);
+  call
+}
+
 /// Shared conversion from a square adjacency matrix (list of rows) into a
 /// `Graph[{vertices}, {edges}]` expression. Returns `None` when `matrix`
 /// isn't a square list of lists, or `vertices` (when given) doesn't match
-/// its dimension. Used by `AdjacencyGraph` and by `GraphPlot[m]`, which
+/// its dimension, or an entry is no count of edges. `directed` asks for
+/// directed edges even when the matrix is symmetric. Used by `AdjacencyGraph` and by `GraphPlot[m]`, which
 /// accepts a bare adjacency matrix directly.
 pub fn adjacency_matrix_to_graph(
   vertices: Option<&[Expr]>,
   matrix: &[Expr],
+  directed: bool,
 ) -> Option<Expr> {
   let n = matrix.len();
   let rows: Option<Vec<&[Expr]>> = matrix
@@ -10223,31 +10376,29 @@ pub fn adjacency_matrix_to_graph(
     Some(_) => return None,
     None => (1..=n as i128).map(Expr::Integer).collect(),
   };
-  let is_edge = |e: &Expr| {
-    crate::functions::math_ast::try_eval_to_f64(e).is_some_and(|v| v != 0.0)
+  // Every entry counts the parallel edges between its two vertices.
+  let count = |e: &Expr| {
+    let value = crate::functions::math_ast::try_eval_to_f64(e)?;
+    (value >= 0.0 && value.fract() == 0.0 && value <= u32::MAX.into())
+      .then_some(value as usize)
   };
-  let symmetric = (0..n)
-    .all(|i| (0..n).all(|j| is_edge(&rows[i][j]) == is_edge(&rows[j][i])));
+  let counts = rows
+    .iter()
+    .map(|row| row.iter().map(count).collect::<Option<Vec<usize>>>())
+    .collect::<Option<Vec<_>>>()?;
+  let symmetric =
+    !directed && (0..n).all(|i| (0..n).all(|j| counts[i][j] == counts[j][i]));
 
   let mut edges: Vec<Expr> = Vec::new();
   for i in 0..n {
     let j_start = if symmetric { i } else { 0 };
     for j in j_start..n {
-      if symmetric && i == j {
-        continue;
-      }
-      if is_edge(&rows[i][j]) {
-        // A positive integer entry `k` joins the two vertices by `k`
-        // parallel edges, making the graph a multigraph.
-        let multiplicity = match &rows[i][j] {
-          Expr::Integer(k) if *k > 1 => usize::try_from(*k).unwrap_or(1),
-          _ => 1,
-        };
+      if counts[i][j] > 0 {
         let edge = call(
           edge_head(!symmetric),
           vec![verts[i].clone(), verts[j].clone()],
         );
-        edges.extend(std::iter::repeat_n(edge, multiplicity));
+        edges.extend(std::iter::repeat_n(edge, counts[i][j]));
       }
     }
   }
@@ -10328,6 +10479,13 @@ pub fn find_minimum_cost_flow_ast(
     Expr::List(rows) if !rows.is_empty() => rows,
     _ => return Ok(unevaluated(args)),
   };
+  // Nothing has to flow from a vertex to itself.
+  if let (Expr::Integer(s), Expr::Integer(t)) = (&args[1], &args[2])
+    && s == t
+    && (1..=matrix.len() as i128).contains(s)
+  {
+    return Ok(Expr::Integer(0));
+  }
   let n = matrix.len();
   let mut all_integer = true;
   let mut cost = vec![vec![0.0f64; n]; n];
@@ -10916,12 +11074,12 @@ pub fn k_core_components_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let call_str = || {
     crate::syntax::format_expr(&unevaluated(), crate::syntax::ExprForm::Output)
   };
-  let (vertices, edge_exprs) = match &args[0] {
+  let vertices = match &args[0] {
     Expr::FunctionCall {
       name: gname,
       args: gargs,
     } if gname == "Graph" && gargs.len() >= 2 => match (&gargs[0], &gargs[1]) {
-      (Expr::List(v), Expr::List(e)) => (v, e),
+      (Expr::List(v), Expr::List(_)) => v,
       _ => return Ok(unevaluated()),
     },
     _ => return Ok(unevaluated()),
@@ -10949,29 +11107,26 @@ pub fn k_core_components_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let vkeys: Vec<String> = vertices.iter().map(expr_to_string).collect();
   let n = vkeys.len();
-  // Underlying simple graph: dedup edges, drop self-loops
+  let Some((_, pairs)) = parse_graph_pairs(&args[0]) else {
+    return Ok(unevaluated());
+  };
+  // Underlying simple graph: dedup edges, drop self-loops. The degree that
+  // counts is the one in it, or the number of arcs in or out.
   let mut adj: Vec<std::collections::BTreeSet<usize>> =
     vec![std::collections::BTreeSet::default(); n];
-  for e in edge_exprs {
-    if let Expr::FunctionCall {
-      name: ename,
-      args: eargs,
-    } = e
-      && ename == "UndirectedEdge"
-      && eargs.len() == 2
-    {
-      let a = vkeys.iter().position(|v| *v == expr_to_string(&eargs[0]));
-      let b = vkeys.iter().position(|v| *v == expr_to_string(&eargs[1]));
-      if let (Some(a), Some(b)) = (a, b) {
-        if a != b {
-          adj[a].insert(b);
-          adj[b].insert(a);
-        }
-      } else {
-        return Ok(unevaluated());
-      }
-    } else {
-      return Ok(unevaluated());
+  let mut counted = adj.clone();
+  let direction = args.get(2).map(expr_to_string);
+  for (a, b, directed) in pairs {
+    if a == b {
+      continue;
+    }
+    adj[a].insert(b);
+    adj[b].insert(a);
+    if !directed || direction.as_deref() != Some("\"In\"") {
+      counted[a].insert(b);
+    }
+    if !directed || direction.as_deref() != Some("\"Out\"") {
+      counted[b].insert(a);
     }
   }
 
@@ -10982,7 +11137,7 @@ pub fn k_core_components_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let mut changed = false;
       for v in 0..n {
         if alive[v]
-          && (adj[v].iter().filter(|&&u| alive[u]).count() as i128) < k
+          && (counted[v].iter().filter(|&&u| alive[u]).count() as i128) < k
         {
           alive[v] = false;
           changed = true;
@@ -11080,6 +11235,31 @@ fn bron_kerbosch(
 
 pub fn find_clique_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("FindClique", args);
+  // In a digraph, arcs both ways make two vertices adjacent.
+  if let Some((_, arcs)) = args.first().and_then(directed_arcs)
+    && let Some((vertices, _, _)) = graph_parts(&args[0])
+  {
+    let mutual: Vec<Expr> = arcs
+      .iter()
+      .filter(|&&(a, b)| a < b && arcs.contains(&(b, a)))
+      .map(|&(a, b)| {
+        call(
+          "UndirectedEdge",
+          vec![vertices[a].clone(), vertices[b].clone()],
+        )
+      })
+      .collect();
+    let mut undirected = args.to_vec();
+    undirected[0] = call(
+      "Graph",
+      vec![Expr::List(vertices.into()), Expr::List(mutual.into())],
+    );
+    let result = find_clique_ast(&undirected)?;
+    return Ok(match result {
+      Expr::List(_) => result,
+      _ => unevaluated(),
+    });
+  }
   let call_str = || {
     crate::syntax::format_expr(&unevaluated(), crate::syntax::ExprForm::Output)
   };
@@ -11835,6 +12015,27 @@ pub fn line_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     },
     _ => return Ok(unevaluated()),
   };
+  // The arcs of a digraph follow one another where one ends in the start of
+  // the next.
+  if let Some((_, pairs)) = parse_graph_pairs(&args[0])
+    && !pairs.is_empty()
+    && pairs.iter().all(|&(_, _, directed)| directed)
+  {
+    let number = |i: usize| Expr::Integer(i as i128 + 1);
+    let mut edges = Vec::new();
+    for (i, first) in pairs.iter().enumerate() {
+      for (j, second) in pairs.iter().enumerate() {
+        if i != j && first.1 == second.0 {
+          edges.push(call("DirectedEdge", vec![number(i), number(j)]));
+        }
+      }
+    }
+    let vertices: Vec<Expr> = (0..pairs.len()).map(number).collect();
+    return Ok(call(
+      "Graph",
+      vec![Expr::List(vertices.into()), Expr::List(edges.into())],
+    ));
+  }
   let mut endpoints: Vec<(String, String)> = Vec::new();
   for e in edge_exprs {
     if let Expr::FunctionCall {
@@ -12096,7 +12297,7 @@ pub(crate) fn parse_graph_pairs(
     if let Expr::FunctionCall {
       name: ename,
       args: eargs,
-    } = e
+    } = fc_unwrap_edge(e)
       && (ename == "UndirectedEdge" || ename == "DirectedEdge")
       && eargs.len() == 2
     {
@@ -12804,51 +13005,124 @@ fn make_rational(num: i128, den: i128) -> Expr {
 /// self-loops). Returns `None` unless every edge is directed and the graph has
 /// at least two vertices.
 fn directed_graph_density(expr: &Expr) -> Option<Expr> {
-  let (vertices, edge_exprs) = match expr {
-    Expr::FunctionCall { name, args } if name == "Graph" && args.len() >= 2 => {
-      match (&args[0], &args[1]) {
-        (Expr::List(v), Expr::List(e)) => (v, e),
-        _ => return None,
-      }
-    }
-    _ => return None,
-  };
-  let n = vertices.len();
+  let (n, arcs) = directed_arcs(expr)?;
   if n <= 1 {
     return None;
   }
-  let index: std::collections::HashMap<String, usize> = vertices
-    .iter()
-    .enumerate()
-    .map(|(i, v)| (expr_to_string(v), i))
+  let possible = (n as i128) * (n as i128 - 1);
+  crate::evaluator::evaluate_expr_to_expr(&make_rational(
+    arcs.len() as i128,
+    possible,
+  ))
+  .ok()
+}
+
+/// The vertex count of a graph whose every edge is directed and its arcs as
+/// sorted, distinct index pairs without self-loops. `None` for other graphs
+/// and for one without edges.
+fn directed_arcs(
+  expr: &Expr,
+) -> Option<(usize, std::collections::BTreeSet<(usize, usize)>)> {
+  let (n, pairs) = parse_graph_pairs(expr)?;
+  if pairs.is_empty() || !pairs.iter().all(|&(_, _, directed)| directed) {
+    return None;
+  }
+  let arcs = pairs.iter().filter(|p| p.0 != p.1).map(|p| (p.0, p.1));
+  Some((n, arcs.collect()))
+}
+
+/// The digraph on the vertices of `graph` with the given arcs.
+fn digraph_on(
+  graph: &Expr,
+  arcs: impl IntoIterator<Item = (usize, usize)>,
+) -> Option<Expr> {
+  let (vertices, _, _) = graph_parts(graph)?;
+  let edges: Vec<Expr> = arcs
+    .into_iter()
+    .map(|(a, b)| {
+      call(
+        "DirectedEdge",
+        vec![vertices[a].clone(), vertices[b].clone()],
+      )
+    })
     .collect();
-  let mut edges: std::collections::HashSet<(usize, usize)> =
-    std::collections::HashSet::new();
-  for e in edge_exprs {
-    let Expr::FunctionCall { name, args } = e else {
-      return None;
-    };
-    if name != "DirectedEdge" || args.len() != 2 {
-      return None; // undirected/mixed handled by the caller
-    }
-    let (Some(&a), Some(&b)) = (
-      index.get(&expr_to_string(&args[0])),
-      index.get(&expr_to_string(&args[1])),
-    ) else {
-      return None;
-    };
-    if a != b {
-      edges.insert((a, b));
+  Some(call(
+    "Graph",
+    vec![Expr::List(vertices.into()), Expr::List(edges.into())],
+  ))
+}
+
+/// GraphComplement of a digraph: the arcs it lacks, each direction on its
+/// own.
+pub fn directed_graph_complement(graph: &Expr) -> Option<Expr> {
+  let (n, arcs) = directed_arcs(graph)?;
+  let missing = (0..n)
+    .flat_map(|a| (0..n).map(move |b| (a, b)))
+    .filter(|arc| arc.0 != arc.1 && !arcs.contains(arc));
+  digraph_on(graph, missing)
+}
+
+/// GraphPower of a digraph: an arc to every other vertex that at most `k`
+/// arcs lead to.
+pub fn directed_graph_power(graph: &Expr, k: i128) -> Option<Expr> {
+  let (n, arcs) = directed_arcs(graph)?;
+  let mut successors = vec![Vec::new(); n];
+  for &(a, b) in &arcs {
+    successors[a].push(b);
+  }
+  let mut power = std::collections::BTreeSet::new();
+  for start in 0..n {
+    let mut seen = vec![false; n];
+    seen[start] = true;
+    let mut layer = vec![start];
+    let mut steps = 0;
+    while !layer.is_empty() && steps < k {
+      steps += 1;
+      let mut next = Vec::new();
+      for &v in &layer {
+        for &w in &successors[v] {
+          if !std::mem::replace(&mut seen[w], true) {
+            power.insert((start, w));
+            next.push(w);
+          }
+        }
+      }
+      layer = next;
     }
   }
-  let m = edges.len() as i128;
-  Some(
-    crate::evaluator::evaluate_expr_to_expr(&make_rational(
-      m,
-      (n as i128) * (n as i128 - 1),
-    ))
-    .unwrap_or_else(|_| Expr::Integer(0)),
-  )
+  digraph_on(graph, power)
+}
+
+/// An edge as the graph set operations compare it: its two directions
+/// differ, and so do a directed and an undirected edge, while the ends of an
+/// undirected one have no order.
+pub fn edge_identity(edge: &Expr) -> Option<(bool, String, String)> {
+  let Expr::FunctionCall { name, args } = edge else {
+    return None;
+  };
+  let [a, b] = &args[..] else {
+    return None;
+  };
+  let (a, b) = (expr_to_string(a), expr_to_string(b));
+  Some(if name == "DirectedEdge" {
+    (true, a, b)
+  } else if a <= b {
+    (false, a, b)
+  } else {
+    (false, b, a)
+  })
+}
+
+/// The graph set operations list the edges in canonical order as soon as
+/// one of them is directed.
+pub fn order_mixed_edges(edges: &mut [Expr]) {
+  let directed = |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "DirectedEdge");
+  if edges.iter().any(directed) {
+    crate::functions::list_helpers_ast::stable_sort_by(
+      edges,
+      crate::functions::list_helpers_ast::canonical_cmp,
+    );
+  }
 }
 
 /// GlobalClusteringCoefficient for a graph containing directed edges: the
@@ -13408,6 +13682,33 @@ pub fn graph_accessor_ast(
   }
 }
 
+/// GraphAssortativity of a digraph: the correlation between the out-degrees
+/// of the tail and the head over all arcs.
+fn directed_assortativity(
+  graph: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  let (n, arcs) = directed_arcs(graph)?;
+  let mut degree = vec![0i128; n];
+  for &(a, _) in &arcs {
+    degree[a] += 1;
+  }
+  let m = arcs.len() as i128;
+  let sum = |f: &dyn Fn(i128, i128) -> i128| -> i128 {
+    arcs.iter().map(|&(a, b)| f(degree[a], degree[b])).sum()
+  };
+  let (sx, sy) = (sum(&|x, _| x), sum(&|_, y| y));
+  let covariance = m * sum(&|x, y| x * y) - sx * sy;
+  let variances =
+    (m * sum(&|x, _| x * x) - sx * sx) * (m * sum(&|_, y| y * y) - sy * sy);
+  if variances == 0 {
+    return Some(Ok(Expr::Integer(0)));
+  }
+  Some(crate::evaluator::evaluate_expr_to_expr(&div(
+    Expr::Integer(covariance),
+    call("Sqrt", vec![Expr::Integer(variances)]),
+  )))
+}
+
 /// GraphAssortativity[g] — Newman's degree assortativity coefficient as an
 /// exact rational: the Pearson correlation of the endpoint degrees over
 /// all edges (both orientations). Regular and edgeless graphs give 0;
@@ -13417,7 +13718,8 @@ pub fn graph_assortativity_ast(
 ) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("GraphAssortativity", args);
   let Some((n, pairs)) = parse_undirected_graph_pairs(&args[0]) else {
-    return Ok(unevaluated());
+    return directed_assortativity(&args[0])
+      .unwrap_or_else(|| Ok(unevaluated()));
   };
   let mut simple: Vec<(usize, usize)> = pairs
     .iter()
@@ -15038,7 +15340,7 @@ pub(crate) fn graph_coordinates(
       if !rows.is_empty()
         && rows.iter().all(|r| matches!(r, Expr::List(_))) =>
     {
-      adjacency_matrix_to_graph(None, rows)
+      adjacency_matrix_to_graph(None, rows, false)
     }
     _ => None,
   };

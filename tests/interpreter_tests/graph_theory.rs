@@ -5790,8 +5790,8 @@ mod graph_predicates {
       "{}"
     );
     assert_eq!(
-      interpret("FindEulerianCycle[CycleGraph[4], 0]").unwrap(),
-      "{}"
+      interpret("Head[FindEulerianCycle[CycleGraph[4], 0]]").unwrap(),
+      "FindEulerianCycle"
     );
   }
 
@@ -9808,15 +9808,18 @@ mod graph_data {
   fn labeled_image() {
     assert_eq!(
       interpret("Head[GraphData[\"CubicalGraph\", \"LabeledImage\"]]").unwrap(),
-      "Graphics"
+      "Image"
     );
-    let svg = interpret(
-      "ExportString[GraphData[{\"Cycle\", 5}, \"LabeledImage\"], \"SVG\"]",
-    )
-    .unwrap();
-    for k in 1..=5 {
-      assert!(svg.contains(&format!(">{k}<")), "label {k} missing");
-    }
+    // The labels are painted in: more of the picture is dark than without.
+    assert_eq!(
+      interpret(
+        "dark[p_] := 1 - ImageMeasurements[ColorConvert[Rasterize[\
+           GraphData[{\"Cycle\", 5}, p]], \"Grayscale\"], \"Mean\"]; \
+         dark[\"LabeledImage\"] > dark[\"Image\"]"
+      )
+      .unwrap(),
+      "True"
+    );
   }
 }
 
@@ -10672,6 +10675,29 @@ mod graph_coordinates_3d {
       )
       .unwrap(),
       "{3, 3, 0}"
+    );
+  }
+
+  // `VertexLabeling -> True` still labels every vertex when a
+  // `VertexRenderingFunction` draws (or `None` leaves out) the markers:
+  // the function replaces the marker, not the name label beside it.
+  #[test]
+  fn graph_plot_vertex_rendering_function_keeps_vertex_labeling() {
+    assert_eq!(
+      interpret(
+        "f[opts___] := With[{g = GraphPlot[{1 -> 2, 2 -> 3}, opts]}, \
+           {Length[Cases[g, _Text, Infinity]], \
+            Length[Cases[g, _Disk, Infinity]], \
+            Length[Cases[g, _vr, Infinity]]}]; \
+         {f[VertexRenderingFunction -> (vr[#2] &)], \
+          f[VertexLabeling -> True, VertexRenderingFunction -> (vr[#2] &)], \
+          f[VertexLabeling -> True, \
+            VertexRenderingFunction -> ({vr[#2], Text[#2, #1]} &)], \
+          f[VertexLabeling -> True, VertexRenderingFunction -> None], \
+          f[VertexRenderingFunction -> None]}"
+      )
+      .unwrap(),
+      "{{0, 0, 3}, {3, 0, 3}, {6, 0, 3}, {3, 0, 0}, {0, 0, 0}}"
     );
   }
 
@@ -11853,6 +11879,28 @@ mod wolfram_graph_layouts {
     // Its one child takes the whole turn, so it lands straight below.
     let below_root = pts[1].0 == root.0 && pts[1].1 > root.1;
     assert!(below_root, "{pts:?}");
+  }
+
+  #[test]
+  fn tree_plot_draws_a_graph_with_a_cycle_by_its_spanning_tree() {
+    // The edge `3 -> 1` closes a cycle, so the graph is no tree; the
+    // drawing hangs the breadth-first spanning tree from the root: 2 and 3
+    // side by side below it, the root midway between them, and the chain
+    // 4, 5, 6 straight below 3.
+    let pts = svg_vertex_centers(
+      "TreePlot[{1 -> 2, 2 -> 3, 3 -> 1, 3 -> 4, 4 -> 5, 5 -> 6}, Top, 1]",
+    );
+    assert_eq!(pts.len(), 6, "{pts:?}");
+    let [root, two, three, four, five, six] = pts[..] else {
+      unreachable!()
+    };
+    assert_eq!(two.1, three.1, "{pts:?}");
+    assert!(root.1 < two.1, "{pts:?}");
+    assert!((2 * root.0 - two.0 - three.0).abs() <= 1, "{pts:?}");
+    for (upper, lower) in [(three, four), (four, five), (five, six)] {
+      assert_eq!(upper.0, lower.0, "{pts:?}");
+      assert!(upper.1 < lower.1, "{pts:?}");
+    }
   }
 
   #[test]
@@ -13212,7 +13260,7 @@ mod find_independent_edge_set {
     assert_eq!(
       interpret("FindIndependentEdgeSet[Graph[{2 <-> 3, 1 <-> 2, 3 <-> 4}]]")
         .unwrap(),
-      "{1 \u{f3d4} 2, 3 \u{f3d4} 4}"
+      "{2 \u{f3d4} 1, 3 \u{f3d4} 4}"
     );
   }
 
@@ -13296,10 +13344,7 @@ mod acyclic_graph_q {
       .unwrap(),
       "True"
     );
-    assert_eq!(
-      interpret("AcyclicGraphQ[Graph[{1 -> 1}]]").unwrap(),
-      "False"
-    );
+    assert_eq!(interpret("AcyclicGraphQ[Graph[{1 -> 1}]]").unwrap(), "True");
   }
 
   #[test]

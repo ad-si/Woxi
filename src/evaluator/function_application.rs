@@ -564,6 +564,141 @@ fn compile_param_used_as_integer_count(name: &str, expr: &Expr) -> bool {
   }
 }
 
+/// The names of a compiled function's integer-typed arguments: declared
+/// `_Integer`, or undeclared and used as a repetition count.
+fn compile_integer_params(specs: &[&Expr], body: &Expr) -> Vec<String> {
+  specs
+    .iter()
+    .filter_map(|spec| {
+      let (name, real) = compile_arg_spec(spec, body)?;
+      (!real
+        && !compile_spec_declares(spec, "Complex")
+        && !compile_spec_declares(spec, "True")
+        && !compile_spec_declares(spec, "False"))
+      .then_some(name)
+    })
+    .collect()
+}
+
+/// Whether Compile's type inference gives `expr` an integer type (a
+/// machine integer, or a tensor of them) whatever the types of the real
+/// arguments, with `ints` the names known to be integer-typed. A compiled
+/// result of integer type stays exact even when some arguments are real:
+/// `Compile[{x}, If[x < 2, 1, 0]][1.]` is `1`, not `1.`. Conservative: an
+/// expression it cannot type is not integer.
+fn compiled_expr_is_integer(expr: &Expr, ints: &[String]) -> bool {
+  let int = |e: &Expr| compiled_expr_is_integer(e, ints);
+  // The variables a Table/Do/Sum iterator spec binds to integers, with the
+  // iterator's own bounds integer-typed.
+  let iterator_var = |it: &Expr| -> Option<String> {
+    let Expr::List(items) = it else { return None };
+    match items.as_slice() {
+      [Expr::Identifier(v), bounds @ ..]
+        if !bounds.is_empty()
+          && bounds.len() <= 3
+          && bounds.iter().all(int) =>
+      {
+        Some(v.clone())
+      }
+      _ => None,
+    }
+  };
+  match expr {
+    Expr::Integer(_) | Expr::BigInteger(_) => true,
+    Expr::Identifier(n) => ints.iter().any(|i| i == n),
+    Expr::List(items) => items.iter().all(int),
+    Expr::BinaryOp { op, left, right } => match op {
+      BinaryOperator::Plus | BinaryOperator::Minus | BinaryOperator::Times => {
+        int(left) && int(right)
+      }
+      BinaryOperator::Power => {
+        int(left) && matches!(**right, Expr::Integer(k) if k >= 0)
+      }
+      _ => false,
+    },
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => int(operand),
+    Expr::CompoundExpr(items) => items.last().is_some_and(int),
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Plus" | "Times" | "Subtract" | "Minus" | "Max" | "Min" | "Abs"
+      | "Mod" | "Quotient" => !args.is_empty() && args.iter().all(int),
+      "Power" => {
+        args.len() == 2
+          && int(&args[0])
+          && matches!(args[1], Expr::Integer(k) if k >= 0)
+      }
+      // `NestWhileList` is not compiled: it is evaluated outside the
+      // compiled code, whose results come back typed real (as in the
+      // machine evaluator).
+      "Length" => {
+        args.len() == 1
+          && !matches!(&args[0], Expr::FunctionCall { name, .. }
+            if name == "NestWhileList")
+      }
+      "Floor" | "Ceiling" | "Round" | "IntegerPart" | "Boole" => {
+        args.len() == 1
+      }
+      "If" => args.len() == 3 && int(&args[1]) && int(&args[2]),
+      "Which" => args.len() % 2 == 0 && args.iter().skip(1).step_by(2).all(int),
+      "Total" | "Reverse" | "First" | "Last" | "Rest" | "Most" => {
+        args.len() == 1 && int(&args[0])
+      }
+      "Table" | "Sum" | "Product" if args.len() >= 2 => {
+        let mut scope = ints.to_vec();
+        for it in &args[1..] {
+          match it {
+            Expr::List(items) if items.len() == 1 && int(&items[0]) => {}
+            _ => match iterator_var(it) {
+              Some(v) => scope.push(v),
+              None => {
+                // A variable over non-integer bounds is real; the body
+                // may still not depend on it.
+                if let Expr::List(items) = it
+                  && let Some(Expr::Identifier(v)) = items.first()
+                {
+                  scope.retain(|n| n != v);
+                } else {
+                  return false;
+                }
+              }
+            },
+          }
+        }
+        compiled_expr_is_integer(&args[0], &scope)
+      }
+      "Module" | "Block" | "With" if args.len() == 2 => {
+        let Expr::List(locals) = &args[0] else {
+          return false;
+        };
+        let mut scope = ints.to_vec();
+        for local in locals {
+          match local {
+            Expr::Identifier(v) => scope.retain(|n| n != v),
+            Expr::FunctionCall { name, args: set }
+              if name == "Set" && set.len() == 2 =>
+            {
+              let Expr::Identifier(v) = &set[0] else {
+                return false;
+              };
+              let init_int = compiled_expr_is_integer(&set[1], &scope);
+              scope.retain(|n| n != v);
+              if init_int {
+                scope.push(v.clone());
+              }
+            }
+            _ => return false,
+          }
+        }
+        compiled_expr_is_integer(&args[1], &scope)
+      }
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
 /// Convert exact numbers to machine reals, descending into lists so a
 /// rank-n `_Real` argument arrives numeric throughout — the sample grid a
 /// compiled Mandelbrot iteration is handed is full of exact rationals.
@@ -1045,10 +1180,33 @@ fn splice_sequence_args(args: &[Expr]) -> Vec<Expr> {
   out
 }
 
+/// [`apply_function_to_arg`] for an argument that is not needed anymore: a
+/// symbol without rules wraps it instead of copying it, which made
+/// `Nest[f, x, n]` quadratic in `n`.
+pub(crate) fn apply_function_to_owned_arg(
+  func: &Expr,
+  arg: Expr,
+) -> Result<Expr, InterpreterError> {
+  if let Expr::Identifier(name) = func
+    && ENV.with(|e| !e.borrow().contains_key(name))
+  {
+    let resolved = resolve_identifier_to_func_name(name);
+    let name = resolved.as_deref().unwrap_or(name);
+    return crate::evaluator::dispatch::evaluate_function_call_owned(
+      name,
+      vec![arg],
+    );
+  }
+  apply_function_to_arg(func, &arg)
+}
+
 pub fn apply_function_to_arg(
   func: &Expr,
   arg: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  // `FixedPoint[1, x]` builds the curried calls `1[1[x]]` without evaluating
+  // any of them, so an enclosing TimeConstrained limit is checked here.
+  crate::evaluator::resource_limits::check_limits()?;
   // A `Sequence` argument may fill several slots, and an `Unevaluated`
   // one loses its wrapper: both are handled by the general application.
   if matches!(func, Expr::Function { .. } | Expr::NamedFunction { .. })
@@ -1525,6 +1683,23 @@ fn linear_solve_operator_args(
 /// subject *first* once applied: `f[spec][expr]` is `f[expr, spec]`
 /// (`Select[EvenQ][list]` → `Select[list, EvenQ]`). Both application paths
 /// consult this one list so they cannot drift apart.
+/// Did the call `name[args]` stay as it is?
+fn is_same_call(result: &Expr, name: &str, args: &[Expr]) -> bool {
+  matches!(result, Expr::FunctionCall { name: head, args: kept }
+  if head == name
+    && kept.len() == args.len()
+    && kept.iter().zip(args).all(|(a, b)| {
+      crate::evaluator::pattern_matching::expr_equal(a, b)
+    }))
+}
+
+fn curried_call(func: &Expr, args: &[Expr]) -> Expr {
+  Expr::CurriedCall {
+    func: Box::new(func.clone()),
+    args: args.to_vec(),
+  }
+}
+
 fn is_subject_first_operator(name: &str) -> bool {
   matches!(
     name,
@@ -1624,7 +1799,11 @@ fn is_one_subject_operator(name: &str) -> bool {
     ))
     || matches!(
       name,
-      "Map"
+      "GreaterThan"
+        | "LessThan"
+        | "GreaterEqualThan"
+        | "LessEqualThan"
+        | "Map"
         | "Apply"
         | "MapIndexed"
         | "MapApply"
@@ -2200,7 +2379,7 @@ pub fn apply_curried_call(
     args: func_args,
   } = func
     && func_args.len() == 1
-    && args.len() == 1
+    && (args.len() == 1 || matches!(name.as_str(), "EqualTo" | "UnequalTo"))
   {
     use crate::syntax::ComparisonOp;
     let op = match name.as_str() {
@@ -2212,6 +2391,18 @@ pub fn apply_curried_call(
       "LessEqualThan" => Some(ComparisonOp::LessEqual),
       _ => None,
     };
+    if args.len() != 1 {
+      let mut operands = args.to_vec();
+      operands.push(func_args[0].clone());
+      return crate::evaluator::evaluate_function_call_ast(
+        if name == "EqualTo" {
+          "Equal"
+        } else {
+          "Unequal"
+        },
+        &operands,
+      );
+    }
     if let Some(op) = op {
       return crate::evaluator::evaluate_expr_to_expr(&Expr::Comparison {
         operands: vec![args[0].clone(), func_args[0].clone()],
@@ -2819,6 +3010,8 @@ body,
       let Expr::Integer(n) = &func_args[1] else {
         unreachable!()
       };
+      // (Arguments past the variables are dropped.)
+      let args = &args[..args.len().min(*n as usize)];
       let mut true_count = 0usize;
       let mut literal = true;
       for a in args {
@@ -3533,7 +3726,10 @@ body,
         let real_arg = specs.iter().any(|spec| {
           matches!(compile_arg_spec(spec, body), Some((_, true)))
             && !compile_spec_declares(spec, "Complex")
-        });
+        }) && !compiled_expr_is_integer(
+          body,
+          &compile_integer_params(&specs, body),
+        );
         return Ok(if real_arg {
           coerce_to_real(&result)
         } else {
@@ -3564,11 +3760,18 @@ body,
       // back inexact: `Compile[{{x, _Real, 0}}, Clip[x, {-4, 4}]][-5.]` is
       // `-4.`, not the exact bound. An all-integer signature keeps its exact
       // result.
-      Ok(if any_real {
-        coerce_to_real(&result)
-      } else {
-        result
-      })
+      Ok(
+        if any_real
+          && !compiled_expr_is_integer(
+            body,
+            &compile_integer_params(&specs, body),
+          )
+        {
+          coerce_to_real(&result)
+        } else {
+          result
+        },
+      )
     }
     Expr::FunctionCall {
       name,
@@ -3735,7 +3938,10 @@ body,
       }
       // NearestTo[x][data] -> Nearest[data, x];
       // NearestTo[x, n][data] -> Nearest[data, x, n].
-      if name == "NearestTo" && (func_args.len() == 1 || func_args.len() == 2) {
+      if name == "NearestTo"
+        && args.len() == 1
+        && (func_args.len() == 1 || func_args.len() == 2)
+      {
         let mut new_args = args.to_vec();
         new_args.extend(func_args.iter().cloned());
         return evaluate_function_call_ast("Nearest", &new_args);
@@ -3766,7 +3972,12 @@ body,
       if name == "AlphabeticOrder" && func_args.len() <= 1 && args.len() == 2 {
         let mut new_args = args.to_vec();
         new_args.extend(func_args.iter().cloned());
-        return evaluate_function_call_ast(name, &new_args);
+        let result = evaluate_function_call_ast(name, &new_args)?;
+        return Ok(if is_same_call(&result, name, &new_args) {
+          curried_call(func, args)
+        } else {
+          result
+        });
       }
       if is_subject_first_operator(name)
         && func_args.len() == 1
@@ -3775,7 +3986,14 @@ body,
       {
         // Operator form: prepend the argument instead of appending
         let new_args = vec![args[0].clone(), func_args[0].clone()];
-        evaluate_function_call_ast(name, &new_args)
+        let result = evaluate_function_call_ast(name, &new_args)?;
+        Ok(
+          if name == "Delete" && is_same_call(&result, name, &new_args) {
+            curried_call(func, args)
+          } else {
+            result
+          },
+        )
       } else if name == "StringReplacePart"
         && func_args.len() == 2
         && args.len() == 1
@@ -4214,6 +4432,13 @@ body,
           new_args[6] = Expr::List(summed.into());
           return Ok(call("BSplineFunction", new_args));
         }
+        // The zeroth derivative is the function itself.
+        if name == "Derivative"
+          && args.len() == 1
+          && matches!(func_args.as_slice(), [Expr::Integer(0)])
+        {
+          return Ok(args[0].clone());
+        }
         if name == "Derivative" && func_args.len() == 1 && args.len() == 1 {
           let arg0 = &args[0];
           let is_constant_arg = matches!(
@@ -4267,6 +4492,16 @@ body,
         let mut new_args = args.to_vec();
         new_args.extend(func_args.iter().cloned());
         evaluate_function_call_ast(name, &new_args)
+      } else if name == "Function"
+        && func_args.len() == 2
+        && crate::evaluator::dispatch::structural::report_invalid_parameters(
+          func_args,
+        )
+      {
+        Ok(Expr::CurriedCall {
+          func: Box::new(func.clone()),
+          args: args.to_vec(),
+        })
       } else if name == "Function" && func_args.len() >= 2 {
         // Function[{params...}, body, attrs?][args...] — substitute params
         // with args in body and evaluate. Hold attributes on the 3rd arg
@@ -4684,6 +4919,25 @@ fn evaluate_bspline_function(func_args: &[Expr], args: &[Expr]) -> Expr {
   let Some(params) = params else {
     return unevaluated();
   };
+  // A curve that is not closed has no points outside its domain.
+  if let (Expr::List(domain), Expr::List(closed)) =
+    (&func_args[1], &func_args[3])
+    && domain.len() == dim
+    && params
+      .iter()
+      .zip(domain)
+      .zip(closed)
+      .any(|((u, range), closed)| {
+        matches!(closed, Expr::Identifier(c) if c == "False")
+          && matches!(range, Expr::List(ends) if ends.len() == 2
+          && [(0, -1.0), (1, 1.0)].iter().any(|(k, side)| {
+            crate::functions::math_ast::try_eval_to_f64(&ends[*k])
+              .is_some_and(|end| (u - end) * side > 0.0)
+          }))
+      })
+  {
+    return unevaluated();
+  }
 
   // Degrees, control net and knot vectors from the structured form.
   let degrees: Vec<usize> = match &func_args[2] {
@@ -5072,6 +5326,10 @@ fn transform_geometric_region(
     evaluate_expr_to_expr(&times(vec![norm, r.clone()]))
   };
   match name {
+    // One line becomes a list of them.
+    "Line" if prim.len() == 1 && is_point_list(&prim[0]) => {
+      rebuild(vec![Expr::List(vec![map(&prim[0])?].into())])
+    }
     "Point" | "Line" | "Polygon" | "Triangle" | "Simplex" | "Tetrahedron"
       if prim.len() == 1 && (is_point(&prim[0]) || is_point_list(&prim[0])) =>
     {
