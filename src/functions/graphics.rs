@@ -79848,7 +79848,7 @@ pub(crate) fn to_unicode_script_digits(s: &str, superscript: bool) -> String {
 }
 
 /// Unicode sub-/superscript for a single character, if one exists.
-fn unicode_script_char(c: char, superscript: bool) -> Option<char> {
+pub(crate) fn unicode_script_char(c: char, superscript: bool) -> Option<char> {
   let mapped = if superscript {
     match c {
       '0' => '\u{2070}',

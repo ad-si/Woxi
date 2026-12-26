@@ -691,9 +691,13 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       | "RecurrenceTable",
       [equations, functions, variables, ..],
     ) => {
+      // `{t, T}` is a range up to `T` for the heads that iterate over one, not
+      // a pair of independent variables.
+      let takes_ranges = matches!(name, "NDSolve" | "RecurrenceTable");
       let variables: Vec<Expr> = match variables {
         Expr::List(items)
-          if items.iter().all(|v| matches!(v, Expr::Identifier(_))) =>
+          if !takes_ranges
+            && items.iter().all(|v| matches!(v, Expr::Identifier(_))) =>
         {
           items.to_vec()
         }
@@ -712,7 +716,7 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       }) && (name == "DSolve"
         || matches!(&args[2], Expr::List(range)
             if range.len() == if name == "NDSolve" { 3 } else { 2 }
-              && matches!(name, "NDSolve" | "RecurrenceTable")))
+              && takes_ranges))
       {
         return Some(format_message_slots(
           &format!("{name}::dsvar: {{}} cannot be used as a variable."),
