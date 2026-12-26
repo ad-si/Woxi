@@ -5083,6 +5083,38 @@ mod interpreter_tests {
   }
 
   #[test]
+  fn test_doubly_styled_row_with_a_form_wrapped_formula_stacks_it() {
+    // Regression: a radical or quotient held in `TraditionalForm[…]` (or
+    // `StandardForm[…]`) inside a doubly styled `Row` was flattened into
+    // one line of text, its overline broken into misaligned pieces under
+    // the superscripts, while the same formula without the form wrapper
+    // was typeset.
+    clear_state();
+    for code in [
+      "ExportString[Text[Row[{Style[Row[{x, TraditionalForm[Sqrt[u^2 - v^2]]}], Blue]}]], \"SVG\"]",
+      "ExportString[Text[Row[{Style[Row[{x, StandardForm[Sqrt[u^2 - v^2]]}], Blue]}]], \"SVG\"]",
+      "ExportString[Text[Row[{Style[Row[{\"b = \", TraditionalForm[u/v]}], Red]}]], \"SVG\"]",
+      "ExportString[Style[Style[Row[{\"b = \", TraditionalForm[Sqrt[Style[\"c\", Italic, 16]^2 - Style[\"a\", Italic, 16]^2]], \" = \", 0.75}], {Blue, Bold}], Gray, 14], \"SVG\"]",
+    ] {
+      let svg = interpret(code).unwrap();
+      assert!(
+        !svg.contains("text-decoration=\"overline\"") && !svg.contains(">u/v<"),
+        "formula was flattened into text: {code}\n{svg}"
+      );
+      assert!(
+        svg.contains("<path") || svg.contains("<line"),
+        "expected a radical or fraction rule: {code}\n{svg}"
+      );
+    }
+    // A form-wrapped formula without stacked material stays inline text.
+    let svg = interpret(
+      "ExportString[Text[Row[{Style[Row[{x, TraditionalForm[u + v]}], Blue]}]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(!svg.contains("<path") && !svg.contains("<line"), "{svg}");
+  }
+
+  #[test]
   fn test_styled_formula_rules_take_the_font_color() {
     // Regression: a colored `Style` around a fraction or radical colored
     // its glyphs but left the fraction bar and the radical sign black.

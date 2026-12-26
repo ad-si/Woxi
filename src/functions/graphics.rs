@@ -43719,6 +43719,15 @@ fn row_holds_stacked_formula(row: &Expr) -> bool {
     {
       row_holds_stacked_formula(&args[0])
     }
+    // A form wrapper (`TraditionalForm[Sqrt[c^2 - a^2]]`) typesets its
+    // content, so a radical or a quotient inside it stacks just as it does
+    // on its own.
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "TraditionalForm" | "StandardForm")
+        && args.len() == 1 =>
+    {
+      label_typesets_fraction(row)
+    }
     Expr::FunctionCall { name, args } if name == "Row" => {
       matches!(args.first(), Some(Expr::List(items)) if items.iter().any(|item| {
         standard_fraction_cell_svg(item, 14.0).is_some()
