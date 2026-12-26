@@ -413,6 +413,8 @@ enum Message {
   /// (cell_idx, ctrl_idx, choice index): a discrete choice picked by its
   /// position, for widgets whose choices may share a label.
   ManipulateDiscreteIndexChanged(usize, usize, usize),
+  /// (cell_idx, ctrl_idx): unfold or fold a dropdown of picture choices.
+  ManipulatePictureMenuToggled(usize, usize),
   /// (cell_idx, ctrl_idx, axis 0=x/1=y, value)
   ManipulateSlider2DChanged(usize, usize, u8, f64),
   /// A 2D control's slider was released, ending its drag. (cell_idx)
@@ -2059,6 +2061,15 @@ impl WoxiStudio {
           if state.request_reeval(ctrl_idx) {
             return manipulate_reeval_task(cell_idx);
           }
+        }
+        Task::none()
+      }
+
+      Message::ManipulatePictureMenuToggled(cell_idx, ctrl_idx) => {
+        if let Some(editor) = self.cell_editors.get_mut(cell_idx)
+          && let Some(state) = editor.manipulate_state.as_mut()
+        {
+          state.toggle_picture_menu(ctrl_idx);
         }
         Task::none()
       }
@@ -4501,6 +4512,77 @@ fn with_choice_tooltip<'a>(
   }
 }
 
+/// A dropdown whose choices are pictures (`{{p, photos[[1]]}, photos,
+/// PopupMenu}`), which a `pick_list` could only list as identical text
+/// placeholders. The button shows the current choice; unfolded, all choices
+/// are stacked below it, each at its thumbnail size. Choices without a
+/// picture show their text label.
+#[allow(clippy::too_many_arguments)]
+fn picture_menu<'a>(
+  labels: &[String],
+  icons: &[Option<svg::Handle>],
+  tooltips: &[Option<String>],
+  selected: Option<usize>,
+  text_size: f32,
+  enabled: bool,
+  open: bool,
+  on_toggle: Message,
+  on_select: impl Fn(usize) -> Message,
+) -> Element<'a, Message> {
+  let face = |i: usize| -> Element<'a, Message> {
+    if let Some(icon) = icons.get(i).and_then(Option::as_ref) {
+      let (width, height) = radio_choice_icon_size(icon);
+      svg::Svg::new(icon.clone())
+        .width(iced::Length::Fixed(width))
+        .height(iced::Length::Fixed(height))
+        .into()
+    } else {
+      text(labels.get(i).cloned().unwrap_or_default())
+        .size(text_size)
+        .into()
+    }
+  };
+  let current = selected.map_or_else(|| text("").size(text_size).into(), face);
+  let chevron =
+    svg::Svg::new(svg::Handle::from_memory(ICON_CHEVRON_DOWN.as_bytes()))
+      .width(12)
+      .height(12)
+      .style(|theme: &Theme, _status| svg::Style {
+        color: Some(theme.palette().text),
+      });
+  let mut trigger = button(row![current, chevron].align_y(Center).spacing(8))
+    .padding([4, 8])
+    .style(move |theme: &Theme, status| {
+      setter_button_style(theme, status, false, 0, 1, enabled, false)
+    });
+  if enabled {
+    trigger = trigger.on_press(on_toggle);
+  }
+  let mut menu = Column::new().push(trigger).spacing(4);
+  if open && enabled {
+    let count = labels.len();
+    let entries = (0..count).map(|i| {
+      let entry = button(face(i))
+        .padding([4, 8])
+        .style(move |theme: &Theme, status| {
+          setter_button_style(
+            theme,
+            status,
+            selected == Some(i),
+            i,
+            count,
+            true,
+            true,
+          )
+        })
+        .on_press(on_select(i));
+      with_choice_tooltip(entry.into(), tooltips.get(i))
+    });
+    menu = menu.push(Column::with_children(entries));
+  }
+  menu.into()
+}
+
 /// A picture caption, drawn at its own size in the shared label column.
 fn manipulate_label_icon<'a>(
   icon: &manipulate::LabelIcon,
@@ -5761,21 +5843,38 @@ fn render_manipulate_widget<'a>(
               .align_y(Center)
               .into()
           }
+        } else if value_label_svgs.iter().any(Option::is_some) {
+          picture_menu(
+            value_labels,
+            value_label_svgs,
+            value_tooltips,
+            (!has_overflow).then_some(*current_index),
+            choice_size,
+            enabled,
+            state.open_picture_menu == Some(ctrl_idx),
+            Message::ManipulatePictureMenuToggled(cell_idx, ctrl_idx),
+            move |i| {
+              Message::ManipulateDiscreteIndexChanged(cell_idx, ctrl_idx, i)
+            },
+          )
         } else {
-          let selected = if has_overflow {
-            None
-          } else {
-            value_labels.get(*current_index).cloned()
-          };
-          let on_select = move |choice: String| {
+          let items = popup_choices(value_labels.iter());
+          let selected = (!has_overflow)
+            .then(|| items.get(*current_index).cloned())
+            .flatten();
+          let on_select = move |choice: PopupChoice| {
             if enabled {
-              Message::ManipulateDiscreteChanged(cell_idx, ctrl_idx, choice)
+              Message::ManipulateDiscreteIndexChanged(
+                cell_idx,
+                ctrl_idx,
+                choice.index,
+              )
             } else {
               Message::Noop
             }
           };
-          let mut menu = pick_list(value_labels.clone(), selected, on_select)
-            .width(iced::Length::Shrink);
+          let mut menu =
+            pick_list(items, selected, on_select).width(iced::Length::Shrink);
           if let Some(size) = font_size {
             menu = menu.text_size(*size as f32);
           }
@@ -6553,6 +6652,19 @@ impl std::fmt::Display for PopupChoice {
   }
 }
 
+/// The `pick_list` entries for `labels`, each knowing its position.
+fn popup_choices<'a>(
+  labels: impl Iterator<Item = &'a String>,
+) -> Vec<PopupChoice> {
+  labels
+    .enumerate()
+    .map(|(index, label)| PopupChoice {
+      index,
+      label: label.clone(),
+    })
+    .collect()
+}
+
 /// Build a `DisplayNode::Popup`'s `pick_list` options and current selection
 /// from its `(value, label)` choices and the live value at `current`. Kept
 /// separate from `render_display_node` so the selection logic (in
@@ -6563,14 +6675,7 @@ fn popup_menu_state(
   choices: &[(String, String)],
   current: &str,
 ) -> (Vec<PopupChoice>, Option<PopupChoice>) {
-  let items: Vec<PopupChoice> = choices
-    .iter()
-    .enumerate()
-    .map(|(index, (_, label))| PopupChoice {
-      index,
-      label: label.clone(),
-    })
-    .collect();
+  let items = popup_choices(choices.iter().map(|(_, label)| label));
   // No selection (rather than fabricating one) when the live value at
   // `target` doesn't match any choice.
   let selected = choices
@@ -12334,6 +12439,54 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     let icon = icons[0].as_ref().expect("the arrow caption is a picture");
     assert_eq!(radio_choice_icon_size(icon), (20.0, 20.0));
     assert!(icons[1].is_none(), "a text caption stays text");
+  }
+
+  /// A `PopupMenu` over images must keep its choices apart: each carries a
+  /// thumbnail, and picking one selects that very image. Regression: every
+  /// entry read `-Image-` and picking any of them resolved that label to
+  /// the first image.
+  #[test]
+  fn manipulate_popup_of_images_selects_the_picked_image() {
+    let code = "Manipulate[ImageDimensions[p], \
+      {{p, Image[ConstantArray[0.2, {2, 3}]], \"picture\"}, \
+       {Image[ConstantArray[0.2, {2, 3}]], Image[ConstantArray[0.5, {4, 5}]], \
+        Image[ConstantArray[0.8, {6, 7}]]}, PopupMenu}]";
+    let mut state = instantiate_stored_manipulate(code, "")
+      .expect("the image popup Manipulate must build a widget");
+    let manipulate::ControlState::Discrete {
+      value_labels,
+      value_label_svgs,
+      popup,
+      ..
+    } = &state.controls[0]
+    else {
+      panic!("expected a discrete control");
+    };
+    assert!(*popup);
+    assert_eq!(value_label_svgs.len(), 3);
+    // A raster image states its size too, so its thumbnail keeps the
+    // image's proportions instead of the fallback icon slot.
+    let sizes: Vec<(f32, f32)> = value_label_svgs
+      .iter()
+      .map(|icon| radio_choice_icon_size(icon.as_ref().expect("a thumbnail")))
+      .collect();
+    assert_eq!(sizes, [(3.0, 2.0), (5.0, 4.0), (7.0, 6.0)]);
+
+    // The entries are told apart by position although they share a label.
+    let items = popup_choices(value_labels.iter());
+    assert_eq!(items[0].label, items[2].label);
+    assert_ne!(items[0], items[2]);
+
+    state.toggle_picture_menu(0);
+    assert_eq!(state.open_picture_menu, Some(0));
+    assert!(state.select_discrete_index(0, items[2].index));
+    assert_eq!(state.open_picture_menu, None, "picking folds the menu");
+    state.reevaluate();
+    assert_eq!(state.text_output.as_deref(), Some("{7, 6}"));
+
+    state.toggle_picture_menu(0);
+    state.toggle_picture_menu(0);
+    assert_eq!(state.open_picture_menu, None);
   }
 
   #[test]

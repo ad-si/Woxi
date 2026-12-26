@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- Woxi Studio shows the choices of a `PopupMenu` over images as thumbnails
+    and selects the one that was picked; every entry used to read `-Image-`
+    and pick the first image.
+- A two-parameter `ParametricPlot` evaluates its `ColorFunction` once per
+    vertex instead of up to four times, which makes slow ones up to about
+    2.5 times faster.
 - `Graphics3D` shows only the last drawn of several translucent faces lying
     exactly on one another (a wall shared by two translucent cells), as
     Wolfram does, instead of blending all of their colors.

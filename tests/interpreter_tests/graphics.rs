@@ -15350,6 +15350,38 @@ mod plot3d {
       assert!(scaled.contains("stroke=\"#0000FF\""));
     }
 
+    /// Neighboring cells share their corners, so a region's `ColorFunction`
+    /// runs once per vertex. Regression: a cell's far corners were computed
+    /// as origin plus size, whose rounding differs from the neighbor's
+    /// origin, and most vertices were colored two to four times.
+    #[test]
+    fn parametric_plot_region_colors_each_vertex_once() {
+      assert_eq!(
+        interpret(
+          "n = 0; ParametricPlot[{u, v}, {u, -1/2, 1/2}, {v, -1/2, 1/2}, \
+           PlotPoints -> {20, 20}, Mesh -> None, \
+           ColorFunctionScaling -> False, \
+           ColorFunction -> Function[{x, y}, n++; \
+             RGBColor[Abs[x], Abs[y], 0]]]; n"
+        )
+        .unwrap(),
+        "400"
+      );
+      // The cells of a curved region are subdivided where it bends.
+      assert_eq!(
+        interpret(
+          "p = {}; ParametricPlot[{r Cos[t], r Sin[t]}, {r, 1, 2}, \
+           {t, 0, 3}, PlotPoints -> 10, ColorFunctionScaling -> False, \
+           ColorFunction -> Function[{x, y, u, v}, AppendTo[p, {u, v}]; \
+             Hue[u]]]; \
+           {Length[p] > 100, \
+            Length[p] == Length[DeleteDuplicates[Round[p, 10^-6]]]}"
+        )
+        .unwrap(),
+        "{True, True}"
+      );
+    }
+
     /// Regression: a `ColorFunction` returning `Directive[color,
     /// Opacity[a]]` was not read as a color, so the curve was drawn black
     /// and opaque. The color applies and the opacity makes it translucent,
