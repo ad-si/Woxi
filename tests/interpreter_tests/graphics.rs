@@ -9313,8 +9313,9 @@ mod graphics {
     use super::*;
 
     /// `TraditionalForm` around a `Framed` row typesets the framed items in
-    /// conventional notation (`cos(t)`), and the frame is wide enough for
-    /// the last item (`t/2`) instead of clipping it.
+    /// conventional notation (`cos(t)`, `t/2` as a stacked fraction, as it
+    /// is everywhere else in `TraditionalForm`), and the frame is wide
+    /// enough for the last item instead of clipping it.
     #[test]
     fn traditional_form_framed_row_is_typeset_and_not_clipped() {
       let svg = export_svg(
@@ -9323,7 +9324,7 @@ mod graphics {
       );
       let svg = without_italics(&svg);
       assert!(svg.contains("cos(t)"), "{svg}");
-      assert!(svg.contains("t/2"), "{svg}");
+      assert!(!svg.contains("t/2") && svg.contains("<line"), "{svg}");
       let rect_w = |s: &str| -> f64 {
         let i = s.find("<rect").unwrap();
         let r = &s[i..];
