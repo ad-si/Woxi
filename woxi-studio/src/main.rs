@@ -12653,7 +12653,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     // with their own held action, not a frozen text dump of the source.
     assert_eq!(state.display_trees.len(), 1);
     let (label, items) = match &state.display_trees[0] {
-      DisplayNode::ActionMenu { label, items } => (label, items),
+      DisplayNode::ActionMenu { label, items, .. } => (label, items),
       other => panic!("expected an ActionMenu display node, got {other:?}"),
     };
     assert_eq!(
@@ -12711,7 +12711,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     );
     fn menus(node: &DisplayNode, out: &mut Vec<(String, Vec<String>)>) {
       match node {
-        DisplayNode::ActionMenu { label, items } => out.push((
+        DisplayNode::ActionMenu { label, items, .. } => out.push((
           display_node_plain_text(label),
           items.iter().map(|(_, action)| action.clone()).collect(),
         )),
