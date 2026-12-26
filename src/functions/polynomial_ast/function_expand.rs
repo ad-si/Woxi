@@ -1,6 +1,68 @@
 use super::*;
 
 /// FunctionExpand[expr] — expand special mathematical functions into simpler forms.
+/// `PolyGamma[m, r]` at a rational place where it is elementary or a zeta
+/// value.
+fn polygamma_at_rational(args: &[Expr]) -> Option<Expr> {
+  let [Expr::Integer(order), at] = args else {
+    return None;
+  };
+  let order = *order;
+  let (p, q) = crate::functions::math_ast::expr_to_rational(at)?;
+  let factorial = || call1("Factorial", Expr::Integer(order));
+  let value = match (order, p, q) {
+    (0, _, 2..) => {
+      let (whole, r) = (p.div_euclid(q), p.rem_euclid(q));
+      if whole.abs() > 100 {
+        return None;
+      }
+      // `PolyGamma[0, x + 1]` is `PolyGamma[0, x] + 1/x`.
+      let steps = if whole >= 0 {
+        (0..whole).map(|j| (q, r + j * q)).collect::<Vec<_>>()
+      } else {
+        (whole..0).map(|j| (-q, r + j * q)).collect()
+      };
+      let shift = plus(
+        steps
+          .into_iter()
+          .map(|(n, d)| crate::functions::math_ast::make_rational(n, d))
+          .collect(),
+      );
+      plus2(shift, crate::functions::symbolic_sums::digamma_at(r, q)?)
+    }
+    (2.., 1..=100, 1) if order % 2 == 0 => {
+      let zeta = call1("Zeta", Expr::Integer(order + 1));
+      if p == 1 {
+        neg1(times2(factorial(), zeta))
+      } else {
+        let head = call(
+          "HarmonicNumber",
+          vec![Expr::Integer(p - 1), Expr::Integer(order + 1)],
+        );
+        times2(factorial(), plus2(head, neg1(zeta)))
+      }
+    }
+    (2.., 1, 2) if order % 2 == 0 => neg1(times(vec![
+      factorial(),
+      plus2(
+        pow2(Expr::Integer(2), Expr::Integer(order + 1)),
+        Expr::Integer(-1),
+      ),
+      call1("Zeta", Expr::Integer(order + 1)),
+    ])),
+    (1, 1 | 3, 4) => plus2(
+      pow2(const_expr("Pi"), Expr::Integer(2)),
+      times2(
+        Expr::Integer(if p == 1 { 8 } else { -8 }),
+        id_expr("Catalan"),
+      ),
+    ),
+    _ => return None,
+  };
+  let value = crate::evaluator::evaluate_expr_to_expr(&value).ok()?;
+  Some(super::simplify::merge_integer_logarithms(&value))
+}
+
 pub fn function_expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() {
     return Err(InterpreterError::EvaluationError(
@@ -576,9 +638,18 @@ fn try_expand_function(name: &str, args: &[Expr]) -> Option<Expr> {
   {
     let trig = call1("TrigExpand", call1(name, args[0].clone()));
     let expanded = call1("Expand", trig);
-    if let Ok(result) = crate::evaluator::evaluate_expr_to_expr(&expanded) {
+    if let Ok(mut result) = crate::evaluator::evaluate_expr_to_expr(&expanded) {
       if is_clean_polynomial(&result) {
         return Some(result);
+      }
+      // Higher powers of the radical are a polynomial times the radical,
+      // and the numeric content comes to the front.
+      if matches!(name, "Sin" | "Cos") {
+        result = crate::functions::primitive_rules::form(
+          "FactorTerms[Expand[e$ /. Power[b_, r_Rational] :>
+            root$[b] Expand[b^(r - 1/2)]]] /. root$ -> Sqrt",
+          &[("e$", &result)],
+        );
       }
       if let Ok(split) = function_expand_inner(&result)
         && expr_to_string(&split) != expr_to_string(&result)
@@ -648,6 +719,25 @@ fn try_expand_function(name: &str, args: &[Expr]) -> Option<Expr> {
       "E^(-fX/2) fX^(1/2 + fM) HypergeometricU[1/2 - fK + fM, 1 + 2 fM, fX]",
       &["fK", "fM", "fX"],
     ),
+    "PolyGamma" if args.len() == 2 => polygamma_at_rational(args),
+    // `Zeta[m, p/q]` by the same polygamma function.
+    "Zeta" if args.len() == 2 => {
+      let order = match &args[0] {
+        Expr::Integer(m) if *m >= 2 => *m,
+        _ => return None,
+      };
+      crate::functions::math_ast::expr_to_rational(&args[1])
+        .filter(|(_, q)| *q > 1)?;
+      let polygamma = vec![mk_int(order - 1), args[1].clone()];
+      Some(mk_times(
+        mk_div(
+          mk_int(if order % 2 == 0 { 1 } else { -1 }),
+          call1("Factorial", mk_int(order - 1)),
+        ),
+        polygamma_at_rational(&polygamma)
+          .unwrap_or_else(|| call("PolyGamma", polygamma)),
+      ))
+    }
     // HurwitzZeta[m, a] with an integer m >= 2 → (-1)^m/(m-1)! PolyGamma[m-1, a].
     "HurwitzZeta" if args.len() == 2 => {
       if let Expr::Integer(m) = &args[0]
@@ -706,6 +796,15 @@ fn try_expand_function(name: &str, args: &[Expr]) -> Option<Expr> {
     // the mathematically equal factored one. Rubi's exponential rules lean
     // on this: `Int[x E^x, x]` comes back as `Simplify[FunctionExpand[
     // Gamma[2, -x]]]`, which is `E^x (x - 1)` only once the Gamma is gone.
+    // (At half-integers wolframscript writes error functions instead.)
+    "GammaRegularized"
+      if args.len() == 2 && half_integer_numerator(&args[0]).is_none() =>
+    {
+      Some(div2(
+        call("Gamma", args.to_vec()),
+        call1("Gamma", args[0].clone()),
+      ))
+    }
     "Gamma" if args.len() == 2 => {
       let Expr::Integer(n) = &args[0] else {
         // A half-integer order is the complementary error function rather
@@ -743,7 +842,38 @@ fn try_expand_function(name: &str, args: &[Expr]) -> Option<Expr> {
           );
           a -= 2;
         }
-        return Some(acc);
+        return if p < 0 {
+          // One term each: the elementary part, and the error function.
+          // (The elementary part as `-(polynomial) E^-z z^(p/2 - 1)`.)
+          let polynomial = (0..(1 - p) / 2).fold(mk_int(0), |acc, k| {
+            let a = -1 - 2 * k;
+            let power = pow(z.clone(), mk_int((a - p) / 2 + 1));
+            mk_div(mk_plus(acc, power), mk_ratio(a, 2))
+          });
+          let share = (0..(1 - p) / 2)
+            .fold(mk_int(1), |acc, k| mk_div(acc, mk_ratio(-1 - 2 * k, 2)));
+          let complement = mk_times(
+            call1("Sqrt", id_expr("Pi")),
+            mk_plus(
+              mk_int(1),
+              mk_times(mk_int(-1), call1("Erf", call1("Sqrt", z.clone()))),
+            ),
+          );
+          let expanded = crate::evaluator::evaluate_function_call_ast(
+            "Expand",
+            &[polynomial],
+          )
+          .ok()?;
+          let elementary_part = times(vec![
+            mk_int(-1),
+            expanded,
+            exp_neg_z,
+            pow(z.clone(), mk_ratio(p - 2, 2)),
+          ]);
+          Some(mk_plus(elementary_part, mk_times(share, complement)))
+        } else {
+          Some(acc)
+        };
       };
       // Order zero is the exponential integral rather than a polynomial:
       // `Gamma[0, z]` is `E1[z] = -Ei[-z] - Log[z] + (Log[-z] - Log[-1/z])/2`,
@@ -759,6 +889,43 @@ fn try_expand_function(name: &str, args: &[Expr]) -> Option<Expr> {
           return None;
         }
         let z = &args[1];
+        // From order -2 on all at once:
+        // `(-1)^n/n! (Gamma[0, z] - E^-z Sum[(-1)^j j!/z^(j + 1)])`.
+        if *n <= -2 {
+          let n = -*n;
+          let head = try_expand_function("Gamma", &[mk_int(0), z.clone()])?;
+          let sign = if n % 2 == 0 { 1 } else { -1 };
+          let factorial = call1("Factorial", mk_int(n));
+          let share =
+            |k: i128| mk_div(call1("Factorial", mk_int(k)), factorial.clone());
+          let decay = pow(id_expr("E"), mk_times(mk_int(-1), z.clone()));
+          let terms = plus(
+            (0..n)
+              .map(|j| {
+                times(vec![
+                  mk_int(if (n + j) % 2 == 0 { 1 } else { -1 }),
+                  share(j),
+                  pow(z.clone(), mk_int(n - j)),
+                ])
+              })
+              .collect(),
+          );
+          let polynomial = times(vec![
+            mk_int(-1),
+            crate::evaluator::evaluate_expr_to_expr(&terms).ok()?,
+            decay,
+            pow(z.clone(), mk_int(-n - 1)),
+          ]);
+          let head = crate::evaluator::evaluate_expr_to_expr(&head).ok()?;
+          let head = match as_plus_terms(&head) {
+            Some(terms) if sign < 0 => {
+              plus(terms.into_iter().map(|t| mk_times(mk_int(-1), t)).collect())
+            }
+            _ => mk_times(mk_int(sign), head),
+          };
+          let rest = mk_div(head, factorial);
+          return Some(mk_plus(polynomial, rest));
+        }
         let mut acc = incomplete_gamma_zero(z);
         for a in (*n..0).rev() {
           acc = mk_div(
@@ -866,6 +1033,27 @@ fn try_expand_function(name: &str, args: &[Expr]) -> Option<Expr> {
           Some(factors.into_iter().reduce(mk_times).unwrap_or(mk_int(1)))
         }
         // Symbolic n (2-argument form only): the Gamma-function ratio.
+        // With a step h: h^n Gamma[1 + x/h]/Gamma[1 - n + x/h], the power
+        // being x^n/(x/h)^n unless h is a positive number.
+        _ if let Some(h) = h
+          && !matches!(n, Expr::Integer(_)) =>
+        {
+          let ratio = || div2(x.clone(), h.clone());
+          let positive = crate::functions::math_ast::try_eval_to_f64(h)
+            .is_some_and(|v| v > 0.0);
+          let power = if positive {
+            pow(h.clone(), n.clone())
+          } else {
+            mk_div(pow(x.clone(), n.clone()), pow(ratio(), n.clone()))
+          };
+          Some(mk_div(
+            mk_times(power, call1("Gamma", mk_plus(mk_int(1), ratio()))),
+            call1(
+              "Gamma",
+              plus(vec![mk_int(1), mk_times(mk_int(-1), n.clone()), ratio()]),
+            ),
+          ))
+        }
         _ if h.is_none() => Some(mk_div(
           call1("Gamma", mk_plus(mk_int(1), x.clone())),
           call1(

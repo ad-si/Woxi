@@ -488,28 +488,99 @@ pub fn irreducible_polynomial_q_modulus(
   Ok(Some(bool_expr(irreducible)))
 }
 
-/// PrimitivePolynomialQ[poly, p]: true when `poly` is primitive over GF(p),
-/// i.e. the multiplicative order of x in GF(p)[x]/(poly) equals p^d - 1 (with
-/// d = deg poly). That order test also implies irreducibility, so constants,
-/// reducible polynomials, and polynomials with a zero constant term are not
-/// primitive. Requires a prime modulus 2 <= p <= MAX_MODULUS; anything else
-/// (composite p, multivariate, non-integer coefficients) stays unevaluated.
-pub fn primitive_polynomial_q_modulus(
-  expr: &Expr,
-  p: i128,
-) -> Result<Option<Expr>, InterpreterError> {
-  if !(2..=MAX_MODULUS).contains(&p)
-    || !crate::functions::math_ast::is_prime_i128(p)
-  {
-    return Ok(None);
-  }
-  let Some((_, coeffs)) = univariate_int_coeffs(expr)? else {
-    return Ok(None);
+/// `PrimitivePolynomialQ[poly, p]`: whether the polynomial is primitive over
+/// GF(p), its roots generating the multiplicative group of the extension.
+pub fn primitive_polynomial_q_ast(
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  use crate::functions::math_ast::expr_to_i128;
+  let refuse = |tag: &str, before: &str, e: &Expr, after: &str| {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("PrimitivePolynomialQ::{tag}: {before}"),
+      e,
+      after,
+    ));
+    Ok(unevaluated("PrimitivePolynomialQ", args))
   };
-  match is_primitive_over_gf(&coeffs, p) {
-    Some(primitive) => Ok(Some(bool_expr(primitive))),
-    None => Ok(None),
+  let (poly, modulus) = (&args[0], &args[1]);
+  let prime = match modulus {
+    Expr::Integer(p) if crate::functions::math_ast::is_prime_i128(*p) => *p,
+    _ => return refuse("nprimemod", "Modulus ", modulus, " is not prime."),
+  };
+  if prime > MAX_MODULUS {
+    return Ok(unevaluated("PrimitivePolynomialQ", args));
   }
+  if matches!(poly, Expr::String(_)) {
+    return Ok(bool_expr(false));
+  }
+  let no_polynomial =
+    || refuse("nup", "", poly, " is not a univariate polynomial.");
+  let expanded =
+    crate::evaluator::evaluate_expr_to_expr(&call1("Expand", poly.clone()))?;
+  let vars =
+    crate::functions::math_ast::variables_ast(std::slice::from_ref(&expanded))?;
+  let var = match &vars {
+    Expr::List(vars) if !matches!(poly, Expr::List(_)) => {
+      match vars.as_slice() {
+        [var] => var.clone(),
+        _ => return no_polynomial(),
+      }
+    }
+    _ => return no_polynomial(),
+  };
+  if matches!(&var, Expr::FunctionCall { name, args } if args.len() == 1
+    && crate::evaluator::functions::is_builtin_symbol(name))
+  {
+    return refuse("var", "", &var, " is not a valid variable.");
+  }
+  if crate::functions::math_ast::contains_inexact_real(&expanded) {
+    return refuse(
+      "polyx",
+      "",
+      poly,
+      " is not a polynomial with exact coefficients.",
+    );
+  }
+  let list = crate::evaluator::evaluate_function_call_ast(
+    "CoefficientList",
+    &[expanded.clone(), var.clone()],
+  )?;
+  let is_polynomial = crate::evaluator::evaluate_function_call_ast(
+    "PolynomialQ",
+    &[expanded, var],
+  )?;
+  let (Expr::List(coefficients), true) = (
+    &list,
+    matches!(&is_polynomial, Expr::Identifier(t) if t == "True"),
+  ) else {
+    return no_polynomial();
+  };
+  // A fraction is its value in GF(p).
+  let mut residues = Vec::with_capacity(coefficients.len());
+  for c in coefficients {
+    let residue = match c {
+      Expr::FunctionCall { name, args }
+        if name == "Rational" && args.len() == 2 =>
+      {
+        match (expr_to_i128(&args[0]), expr_to_i128(&args[1])) {
+          (Some(_), Some(d)) if d % prime == 0 => return Ok(bool_expr(false)),
+          (Some(n), Some(d)) => {
+            Some(n.rem_euclid(prime) * mod_inv(d.rem_euclid(prime), prime))
+          }
+          _ => None,
+        }
+      }
+      c => expr_to_i128(c),
+    };
+    let Some(residue) = residue else {
+      return Ok(unevaluated("PrimitivePolynomialQ", args));
+    };
+    residues.push(residue);
+  }
+  Ok(match is_primitive_over_gf(&residues, prime) {
+    Some(primitive) => bool_expr(primitive),
+    None => unevaluated("PrimitivePolynomialQ", args),
+  })
 }
 
 /// Distinct prime factors of `n` by trial division.
@@ -674,8 +745,73 @@ pub fn together_modulus(
     Expr::FunctionCall { name, args } if name == "Plus" && args.len() >= 2 => {
       together_modulus_sum(args, p)
     }
-    _ => together_modulus_fraction(expr, p),
+    _ => match reduced_factors(expr, p)? {
+      Some(reduced) => Ok(Some(reduced)),
+      None => together_modulus_fraction(expr, p),
+    },
   }
+}
+
+/// A product of powers with each sum in it reduced mod `p` on its own
+/// (`(4 + a)^2` is `(1 + a)^2` mod 3), where nothing cancels: `None` for a
+/// fraction whose parts may share a factor.
+fn reduced_factors(
+  expr: &Expr,
+  p: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  let eval = crate::evaluator::evaluate_expr_to_expr;
+  let factors = super::collect_multiplicative_factors(expr);
+  let powers: Vec<(Expr, Expr)> = factors
+    .iter()
+    .map(|f| match crate::functions::integrate_kernels::as_power(f) {
+      Some((b, e)) => (b.clone(), e.clone()),
+      None => (f.clone(), Expr::Integer(1)),
+    })
+    .collect();
+  let is_sum = |e: &Expr| super::collect_additive_terms(e).len() > 1;
+  if !powers.iter().any(|(b, _)| is_sum(b))
+    || powers.iter().any(|(b, e)| {
+      !matches!(e, Expr::Integer(_))
+        || !is_sum(b) && !matches!(b, Expr::Identifier(_))
+    })
+  {
+    return Ok(None);
+  }
+  let modulus = || rule_expr(id_expr("Modulus"), Expr::Integer(p));
+  let mut parts = [Vec::new(), Vec::new()];
+  for (base, exponent) in &powers {
+    let base =
+      eval(&call("PolynomialMod", vec![base.clone(), Expr::Integer(p)]))?;
+    // (A number in the sum is shown in front of it.)
+    let content = eval(&call1("FactorTermsList", base.clone()))?;
+    if matches!(base, Expr::Integer(_))
+      || !matches!(content, Expr::List(ref parts)
+        if matches!(parts.first(), Some(Expr::Integer(1))))
+    {
+      return Ok(None);
+    }
+    let below = matches!(exponent, Expr::Integer(n) if *n < 0);
+    parts[usize::from(below)].push((base, exponent.clone()));
+  }
+  for (above, _) in &parts[0] {
+    for (below, _) in &parts[1] {
+      let shared = eval(&call(
+        "PolynomialGCD",
+        vec![above.clone(), below.clone(), modulus()],
+      ))?;
+      if !matches!(shared, Expr::Integer(1)) {
+        return Ok(None);
+      }
+    }
+  }
+  eval(&times(
+    parts
+      .into_iter()
+      .flatten()
+      .map(|(b, e)| pow2(b, e))
+      .collect(),
+  ))
+  .map(Some)
 }
 
 /// A term's numerator and denominator after Together over Q, as
