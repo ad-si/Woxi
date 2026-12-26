@@ -29029,6 +29029,33 @@ mod ndsolve_stiff_system {
     );
   }
 
+  // A residue curve: the liquid fractions move toward the vapor ones,
+  // `x' == x - y`, at the bubble-point temperature `T` (solved by Newton
+  // iteration, since it has no closed form). With the vapor fractions summing
+  // to 1, the liquid fractions' sum obeys `s' == s - 1`, whose fixed point
+  // at 1 is unstable: any error the stiff method leaks into the sum grows
+  // like `e^t`. A forward-difference Jacobian and a time derivative
+  // differenced through the Newton solve leaked enough of it that the sum
+  // had drifted to 1.0018 by `t == 20` (a fraction above 1).
+  #[test]
+  fn dae_residue_curve_keeps_mole_fraction_sum() {
+    assert_eq!(
+      interpret(
+        "k1 = Exp[2 T[t] + x2[t]^2]; k2 = Exp[T[t] - 0.2 + x1[t] x3[t]]; \
+         k3 = Exp[1.5 T[t] + 0.3 - x1[t]^2]; \
+         s = NDSolve[{x1'[t] == x1[t] - x1[t] k1, \
+         x2'[t] == x2[t] - x2[t] k2, x3'[t] == x3[t] - x3[t] k3, \
+         x1[t] k1 + x2[t] k2 + x3[t] k3 == 1, x1[0] == 0.3, \
+         x2[0] == 0.3, x3[0] == 0.4, T[0] == 0}, {x1, x2, x3, T}, \
+         {t, 0, 20}]; \
+         Max[Table[Abs[x1[u] + x2[u] + x3[u] - 1] /. First[s], \
+         {u, 0, 20, 2}]] < 10^-4"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
   // An algebraic unknown that multiplies a derivative (`y[t] q'[t]`) makes
   // the residuals non-affine in the unknowns solved for at each step, and
   // at `q' == 0` the linear system for them is singular. Exact solution:
