@@ -10116,6 +10116,32 @@ mod tests {
     }
   }
 
+  /// A `Dynamic[v]` nested inside an `Enabled` condition stands for the
+  /// live value of `v`: `Enabled -> Dynamic[kind] === "a"` enables its
+  /// slider exactly while `kind` is `"a"`, rather than comparing an inert
+  /// `Dynamic[…]` head that never equals the string (which disabled the
+  /// control for every choice). Self-authored, construct-equivalent example.
+  #[test]
+  fn nested_dynamic_in_enabled_condition_reads_the_live_value() {
+    let code = r#"Manipulate[
+      {kind, s, t, k},
+      {{kind, "a", "kind"}, {"a", "b"}},
+      {{s, 1, "for a"}, 0, 2, Enabled -> Dynamic[kind] === "a"},
+      {{t, 1, "for b"}, 0, 2, Enabled -> Dynamic[kind] === "b"},
+      {{k, 1, "for b too"}, {1, 2, 3}, Enabled -> Dynamic[Dynamic[kind] == "b"]}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert!(state.error.is_none(), "{:?}", state.error);
+    assert_eq!(state.control_is_enabled, vec![true, true, false, false]);
+
+    assert!(state.select_discrete_index(0, 1));
+    state.reevaluate();
+    assert!(state.error.is_none(), "{:?}", state.error);
+    assert_eq!(state.control_is_enabled, vec![true, false, true, true]);
+  }
+
   /// A row of `Control[{{var, default, "label"}, Checkbox}]` cells inside a
   /// `Grid` (with `Spacer` separators and a trailing empty cell left by a
   /// dangling comma) must produce one real checkbox control per variable,
