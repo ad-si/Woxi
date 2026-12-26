@@ -44229,6 +44229,79 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    // Demonstrations from before `CountryData` load the legacy `WorldPlot``
+    // package: each country is `Tooltip[{shading[name], {landmass…}}, name]`,
+    // positions reach the projection as `{lat, lon}` minutes of arc, and the
+    // globe is turned (`WorldRotation`) and cut (`WorldRange`, the date line)
+    // before it is projected.
+    #[test]
+    fn legacy_world_plot_package_draws_countries() {
+      let run = |code: &str| {
+        interpret(&format!("Quiet[Get[\"WorldPlot`\"]]\n{code}")).unwrap()
+      };
+      assert_eq!(
+        run(
+          "{Context[WorldPlot], Length[World] > 150, MemberQ[World, \"Iceland\"]}"
+        ),
+        "{WorldPlot`, True, True}"
+      );
+      // Unknown names are skipped; without grid and frame those parts are
+      // empty, and the plot keeps the aspect ratio of the projection.
+      assert_eq!(
+        run(
+          "g = WorldPlot[{{\"Iceland\", \"Atlantis\"}, Hue[0.5] &}, \
+             WorldGrid -> None, WorldFrame -> None]; \
+           {g[[1, 1]], g[[1, 3]], g[[1, 2, All, 2]], g[[1, 2, 1, 1, 1]], \
+            Rest[List @@ g], Head[g[[1, 2, 1, 1, 2, 1]]]}"
+        ),
+        "{{}, {}, {Iceland}, Hue[0.5], {AspectRatio -> Automatic}, Polygon}"
+      );
+      // The default projection gives {lon, lat} in minutes of arc.
+      assert_eq!(
+        run(
+          "p = Cases[WorldPlot[{{\"Iceland\"}, Red &}], Polygon[q_] :> q, \
+             Infinity][[1]]; \
+           {-25 < Min[p[[All, 1]]]/60 < -22, 63 < Min[p[[All, 2]]]/60 < 64, \
+            Equirectangular[1, 2]}"
+        ),
+        "{True, True, {2, 1}}"
+      );
+      // `WorldRange` cuts the landmass; a custom projection gets {lat, lon}.
+      assert_eq!(
+        run(
+          "Min[Cases[WorldPlot[{{\"Iceland\"}, Red &}, \
+             WorldRange -> {{65, 90}, {-180, 180}}, WorldGrid -> None, \
+             WorldFrame -> None, WorldProjection -> ({#2, #1}/60 &)], \
+             Polygon[q_] :> q[[All, 2]], Infinity]]"
+        ),
+        "65."
+      );
+      // Turned onto the date line, the landmass splits into two pieces.
+      assert_eq!(
+        run(
+          "s = WorldPlot[{{\"Iceland\"}, Red &}, WorldRotation -> {0, 160, 0}, \
+             WorldGrid -> None, WorldFrame -> None]; \
+           Sort[Round[MinMax[#[[All, 1]]]/60] & /@ \
+             Cases[s, Polygon[q_] :> q, Infinity]]"
+        ),
+        "{{-180, -174}, {176, 180}}"
+      );
+      // Grid lines every `WorldGrid` degrees, a background behind the map,
+      // and countries without shading drawn as outlines.
+      assert_eq!(
+        run(
+          "w = WorldPlot[{\"Iceland\"}, WorldRange -> {{60, 70}, {-30, -10}}, \
+             WorldGrid -> 10, WorldBackground -> GrayLevel[0.9]]; \
+           {w[[1, 1, 1, 1]], w[[1, 1, 2 ;;, 1, {1, -1}]], \
+            Head[w[[1, 2, 1, 1, 1, 1]]], Length[w[[1, 3]]]}"
+        ),
+        "{GrayLevel[0.9], {{{-1800., 3600.}, {-1800., 4200.}}, \
+         {{-1200., 3600.}, {-1200., 4200.}}, {{-600., 3600.}, {-600., 4200.}}, \
+         {{-1800., 3600.}, {-600., 3600.}}, {{-1800., 4200.}, {-600., 4200.}}}, \
+         Line, 1}"
+      );
+    }
+
     // Older Demonstrations load the legacy `Splines`` package and draw
     // `Spline[pts, type]` primitives. The primitive evaluates to the spline
     // with its fitted `SplineFunction` and prints with that data elided.

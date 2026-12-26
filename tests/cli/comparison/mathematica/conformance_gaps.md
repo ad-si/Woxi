@@ -7561,6 +7561,20 @@ the caller's options and appends only `AspectRatio -> Automatic` and
 notebooks take apart with `[[1, 3]]` — are identical; only
 `InputForm[plot]`'s option tail differs.
 
+### Legacy `WorldPlot`` maps use other outlines (unverified)
+
+Woxi draws ``WorldPlot`WorldPlot`` from the Natural Earth 1:110m country
+outlines it also uses for `GeoGraphics`, so the list in `World`, the country
+names and every coordinate differ from the package's own `WorldData`
+database, and holes (Lesotho inside South Africa) are not cut out. The
+structure follows the package: `Graphics[{grid, {Tooltip[{shading[name],
+{landmass…}}, name]…}, frame}, AspectRatio -> Automatic]`. Not checked against
+wolframscript: how `WorldRotation -> {lat, lon, rot}` turns the globe (Woxi
+brings `{lat, lon}` to the center, then turns `rot` degrees about it), the
+default `WorldGrid` (Woxi: every 30 degrees, plain lines), the default
+`WorldFrame` (Woxi: the outline of `WorldRange`), how unshaded countries look
+(Woxi: outlines), and which projections besides `Equirectangular` exist.
+
 ### `Graphics` with `Axes` clips its edge tick labels
 
 `Graphics[…, Axes -> True, ImageSize -> {400, 400}]` lays its plotting area out

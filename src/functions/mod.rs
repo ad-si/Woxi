@@ -223,6 +223,7 @@ pub mod window_expand;
 #[cfg(target_os = "windows")]
 pub mod windows;
 pub mod wl_serialize;
+pub mod world_plot_package;
 pub mod wxf_ast;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod xlsx_ast;

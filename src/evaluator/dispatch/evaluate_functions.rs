@@ -1374,6 +1374,15 @@ pub(crate) fn register_standard_context_symbols(ctx: &str) {
     }
     crate::prepend_to_context_path(ctx);
   }
+  if ctx == "WorldPlot`" {
+    // A bare `WorldPlot` read after the package is loaded is the package's,
+    // and `World` holds the names of every country.
+    for name in crate::functions::world_plot_package::EXPORTS {
+      crate::evaluator::contexts::create_symbol(&format!("{ctx}{name}"));
+    }
+    crate::functions::world_plot_package::on_load();
+    crate::prepend_to_context_path(ctx);
+  }
   if ctx == "HypothesisTesting`" {
     // A bare `MeanCI` read after the package is loaded is the package's.
     for name in [
@@ -7852,6 +7861,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
 
   if let Some(result) =
     crate::functions::vector_field_plots::vector_field_plots_ast(name, args)
+  {
+    return result;
+  }
+
+  if let Some(result) =
+    crate::functions::world_plot_package::world_plot_ast(name, args)
   {
     return result;
   }
