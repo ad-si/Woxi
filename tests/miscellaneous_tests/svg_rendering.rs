@@ -6962,7 +6962,7 @@ mod grid_item_style_tests {
     for row in [
       r#"Row[{Sqrt[x], " = r"}]"#,
       r#"Row[{"r = ", Sqrt[Style["x y", Italic]]}]"#,
-      r#"Row[{"r = ", x^(1/3)}]"#,
+      r#"Row[{"r = ", Sqrt[x^2 + y^2]}]"#,
       r#"Style[Row[{Sqrt[u + v], " = r"}], Red, 18]"#,
     ] {
       for code in [
