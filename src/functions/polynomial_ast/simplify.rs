@@ -72,11 +72,115 @@ pub fn refine_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let info = extract_assumption_info(assumption);
 
   // Recursively simplify the expression under the assumption
-  let result = refine_expr(expr, &info, assumption);
+  let split = split_signed_powers(expr, &info);
+  let result = refine_expr(&split, &info, assumption);
 
   Ok(evaluate_refined(normalize_refined_arith(
     &fold_refine_zeros(&result),
   )))
+}
+
+/// Factors of known sign taken out of a power, as `Refine` does:
+/// `Sqrt[a x]` is `Sqrt[a] Sqrt[x]` for a nonnegative `x` and
+/// `Sqrt[-a] Sqrt[-x]` for a negative one, `Sqrt[1/x]` is `1/Sqrt[x]`.
+fn split_signed_powers(expr: &Expr, info: &AssumptionInfo) -> Expr {
+  let expr =
+    &crate::syntax::map_children(expr, &|c| split_signed_powers(c, info));
+  let Some((base, exponent)) =
+    crate::functions::integrate_kernels::as_power(expr)
+  else {
+    return expr.clone();
+  };
+  if matches!(exponent, Expr::Integer(_)) {
+    return expr.clone();
+  }
+  let factors = super::collect_multiplicative_factors(base);
+  let mut flips = false;
+  // The factors taken out with the powers they had.
+  let mut taken: Vec<(Expr, Option<Expr>)> = Vec::new();
+  let mut rest: Vec<Expr> = Vec::new();
+  let mut changed = false;
+  for factor in &factors {
+    if crate::functions::predicate_ast::is_numeric_q(factor) {
+      rest.push(factor.clone());
+      continue;
+    }
+    let (inner, k) = match crate::functions::integrate_kernels::as_power(factor)
+    {
+      Some((b, k)) => (b.clone(), Some(k)),
+      None => (factor.clone(), None),
+    };
+    let sign = get_sign_under_assumptions(&inner, info).or_else(|| {
+      (is_provably_nonneg_under_assumptions(&inner, info)
+        || matches!(&inner, Expr::FunctionCall { name, .. } if name == "Abs"))
+      .then_some(0)
+    });
+    match (sign, &k) {
+      (Some(0 | 1), Some(k)) if is_real_under_assumptions(k, info) => {
+        taken.push((inner, Some(k.clone())));
+        changed = true;
+      }
+      (Some(0 | 1), None) => {
+        taken.push((inner, None));
+        changed |= factors.len() > 1;
+      }
+      (Some(-1), None) if factors.len() > 1 => {
+        taken.push((neg(inner), None));
+        flips = !flips;
+        changed = true;
+      }
+      (Some(-1), Some(Expr::Integer(n))) if n % 2 != 0 => {
+        taken.push((neg(inner), Some(Expr::Integer(*n))));
+        flips = !flips;
+        changed = true;
+      }
+      _ => rest.push(factor.clone()),
+    }
+  }
+  if !changed {
+    return expr.clone();
+  }
+  if flips {
+    rest.push(Expr::Integer(-1));
+  }
+  // Factors with powers alike up to the sign stay together:
+  // `Sqrt[a x y]` is `Sqrt[a] Sqrt[x y]` and `Sqrt[x/y]` stays.
+  let mut together: std::collections::BTreeMap<i128, Vec<(Expr, bool)>> =
+    std::collections::BTreeMap::new();
+  let mut product = Vec::new();
+  for (inner, k) in taken {
+    match k {
+      None => together.entry(1).or_default().push((inner, false)),
+      Some(Expr::Integer(n)) => {
+        together.entry(n.abs()).or_default().push((inner, n < 0));
+      }
+      Some(k) => product.push(pow2(inner, times2(k, exponent.clone()))),
+    }
+  }
+  for (k, group) in together {
+    let power = times2(Expr::Integer(k), exponent.clone());
+    if let [(inner, inverted)] = group.as_slice() {
+      let sign = Expr::Integer(if *inverted { -1 } else { 1 });
+      product.push(pow2(inner.clone(), times2(sign, power)));
+    } else {
+      let whole = group
+        .into_iter()
+        .map(|(inner, inverted)| {
+          if inverted {
+            pow2(inner, Expr::Integer(-1))
+          } else {
+            inner
+          }
+        })
+        .collect();
+      product.push(pow2(times(whole), power));
+    }
+  }
+  if !rest.is_empty() {
+    product.push(pow2(times(rest), exponent));
+  }
+  let product = times(product);
+  crate::evaluator::evaluate_expr_to_expr(&product).unwrap_or(product)
 }
 
 /// Fold the trivial arithmetic identities that assumption substitutions can

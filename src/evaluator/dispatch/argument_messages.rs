@@ -224,7 +224,16 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         _ => None,
       })?;
       let (option, Expr::List(values)) = weights else {
-        return None;
+        return matches!(weights.1, Expr::Identifier(s) if s != "Automatic")
+          .then(|| {
+            format_message_slots(
+              &format!(
+                "{name}::wts: The value of the option {{}} should be a list \
+                 of real numbers or a pure function."
+              ),
+              &[weights.0],
+            )
+          });
       };
       let Expr::List(points) = data else {
         return None;
@@ -701,6 +710,19 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
           })
           .collect::<Option<Vec<Expr>>>()?,
       };
+      if let Some(bad) = variables.iter().find(|v| {
+        matches!(v, Expr::String(_))
+          || crate::functions::predicate_ast::is_numeric_q(v)
+      }) && (name == "DSolve"
+        || matches!(&args[2], Expr::List(range)
+            if range.len() == if name == "NDSolve" { 3 } else { 2 }
+              && matches!(name, "NDSolve" | "RecurrenceTable")))
+      {
+        return Some(format_message_slots(
+          &format!("{name}::dsvar: {{}} cannot be used as a variable."),
+          &[bad],
+        ));
+      }
       if !variables.iter().all(|v| matches!(v, Expr::Identifier(_))) {
         return None;
       }
@@ -754,7 +776,9 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
     }
     ("DiscreteAsymptotic" | "Asymptotic", [_, Expr::List(spec), ..])
       if spec.len() == 3
-        && crate::functions::predicate_ast::is_numeric_q(&spec[2])
+        && (name == "Asymptotic"
+          || crate::functions::predicate_ast::is_numeric_q(&spec[2]))
+        && !matches!(&spec[2], Expr::Identifier(s) if s == "Infinity")
         && !matches!(&spec[2], Expr::Integer(n) if *n > 0) =>
     {
       let or_infinity = if name == "Asymptotic" {
@@ -788,6 +812,68 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
            positive integer{or_infinity}."
         ),
         &[order],
+      ))
+    }
+    ("ListFourierSequenceTransform", [Expr::List(_), variable, ..])
+      if matches!(variable, Expr::List(_)) =>
+    {
+      Some(format_message_slots(
+        "ListFourierSequenceTransform::ivar: {} is not a valid variable.",
+        &[variable],
+      ))
+    }
+    ("Blend", [Expr::List(_), _, space])
+      if !matches!(space, Expr::Identifier(s) if matches!(
+        s.as_str(),
+        "RGBColor" | "Hue" | "CMYKColor" | "GrayLevel"
+      )) =>
+    {
+      Some(format_message_slots(
+        "Blend::argm: {} should be one of RGBColor, Hue, CMYKColor or \
+         GrayLevel.",
+        &[space],
+      ))
+    }
+    ("JoinAcross", [_, _, _, method @ Expr::Rule { pattern, .. }])
+      if !matches!(pattern.as_ref(), Expr::Identifier(o)
+        if o == "KeyCollisionFunction") =>
+    {
+      Some(format_message_slots(
+        "JoinAcross::jbspc: The join method {} is not \"Inner\", \"Outer\", \
+         \"Left\" or \"Right\".",
+        &[method],
+      ))
+    }
+    ("N", [_, precision @ Expr::List(parts)]) if parts.len() != 2 => {
+      Some(format_message_slots(
+        "N::arg: Argument {} is not of the form {precision, accuracy}.",
+        &[precision],
+      ))
+    }
+    ("CForm", [_, _]) => Some(
+      "CForm::argx: CForm called with 2 arguments; 1 argument is expected."
+        .to_string(),
+    ),
+    ("GradientFilter", [_]) => Some(
+      "GradientFilter::argr: GradientFilter called with 1 argument; 2 \
+       arguments are expected."
+        .to_string(),
+    ),
+    ("OrderedQ", [atom, ..])
+      if args.len() <= 2
+        && crate::functions::list_helpers_ast::sorting::is_atomic_arg(atom) =>
+    {
+      Some(format_message_slots(
+        "OrderedQ::normal: Nonatomic expression expected at position 1 in {}.",
+        &[&crate::helpers::unevaluated(name, args)],
+      ))
+    }
+    ("BooleanMinterms" | "BooleanMaxterms", [_, _, form])
+      if !matches!(form, Expr::String(_) | Expr::Rule { .. }) =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::bspec: {{}} is not a valid {name} specification."),
+        &[&crate::helpers::unevaluated(name, args)],
       ))
     }
     ("DivideSides" | "MultiplySides", [_, Expr::Integer(0), ..]) => {
@@ -924,6 +1010,137 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
            \"ClipAndRound\"."
         ),
         &[data],
+      ))
+    }
+    ("NumericArray", [data @ Expr::List(items)])
+      if items.iter().any(|i| matches!(i, Expr::List(_)))
+        && items.iter().any(|i| !matches!(i, Expr::List(_))) =>
+    {
+      Some(format_message_slots(
+        "NumericArray::nata: Elements in {} are inconsistent with all \
+         supported types.",
+        &[data],
+      ))
+    }
+    ("RealDigits", [_, _, _, start])
+      if crate::functions::predicate_ast::is_numeric_q(start)
+        && !matches!(start, Expr::Integer(_)) =>
+    {
+      Some(format_message_slots(
+        "RealDigits::intm: Machine-sized integer expected at position 4 in \
+         {}.",
+        &[&call()],
+      ))
+    }
+    ("ChineseRemainder", [Expr::List(_), Expr::List(_), offset])
+      if !matches!(offset, Expr::Integer(_) | Expr::BigInteger(_)) =>
+    {
+      Some(format_message_slots(
+        "ChineseRemainder::int: Integer expected at position 3 in {}.",
+        &[&call()],
+      ))
+    }
+    ("IntegerExponent", [n, ..])
+      if args.len() <= 2
+        && crate::functions::predicate_ast::is_numeric_q(n)
+        && !matches!(n, Expr::Integer(_) | Expr::BigInteger(_)) =>
+    {
+      Some(format_message_slots(
+        "IntegerExponent::int: Integer expected at position 1 in {}.",
+        &[&call()],
+      ))
+    }
+    ("LowpassFilter" | "HighpassFilter", [Expr::List(_), cutoff, ..])
+      if match cutoff {
+        Expr::List(cs) => cs.len() != 1 || !is_nonnegative(&cs[0]),
+        Expr::String(_) => true,
+        c => {
+          crate::functions::predicate_ast::is_numeric_q(c) && !is_nonnegative(c)
+        }
+      } =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "{name}::freq: {{}} should be a non-negative real number or a \
+           vector of such numbers."
+        ),
+        &[cutoff],
+      ))
+    }
+    ("BandpassFilter" | "BandstopFilter", [Expr::List(_), band, ..])
+      if !matches!(band, Expr::List(b)
+        if b.len() == 2 && b.iter().all(is_nonnegative)) =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "{name}::freq: {{}} should be a vector of two non-negative, \
+           ordered real numbers or a list of such vectors."
+        ),
+        &[band],
+      ))
+    }
+    ("PermutationProduct", [_, _, ..])
+      if let Some(bad) = args.iter().find(|a| {
+        matches!(a, Expr::FunctionCall { name, args }
+        if name == "Cycles"
+          && matches!(&args[..], [Expr::List(cycles)]
+            if cycles.iter().any(|c| match c {
+              Expr::List(points) => points
+                .iter()
+                .any(|p| !matches!(p, Expr::Integer(1..))),
+              _ => true,
+            })))
+      }) =>
+    {
+      Some(format_message_slots(
+        "PermutationProduct::perm: {} is not a valid permutation.",
+        &[bad],
+      ))
+    }
+    ("Nearest", [Expr::List(points), target, ..])
+      if let Some(first) = points.first()
+        && args.len() <= 3
+        && no_numeric_distance(first, target) =>
+    {
+      Some(format_message_slots(
+        "Nearest::neard: The default distance function does not give a real \
+         numeric distance when applied to the point pair {} and {}.",
+        &[target, first],
+      ))
+    }
+    ("UnateQ", [_, spec])
+      if let Some(bad) = match spec {
+        Expr::List(items) => items.iter().find(|i| !is_boolean_variable(i)),
+        one => (!is_boolean_variable(one)).then_some(one),
+      } =>
+    {
+      Some(format_message_slots(
+        "UnateQ::bvar: {} is not a valid Boolean variable.",
+        &[bad],
+      ))
+    }
+    ("BooleanCountingFunction", [_, count, ..])
+      if matches!(count, Expr::Integer(n)
+        if *n < 0 || i64::try_from(*n).is_err())
+        || matches!(count, Expr::BigInteger(_)) =>
+    {
+      Some(
+        "BooleanCountingFunction::intnm: Non-negative machine-sized integer \
+         expected at position 2 in BooleanCountingFunction."
+          .to_string(),
+      )
+    }
+    ("Apart", [_, var]) if matches!(var, Expr::Identifier(s) if s == "I") => {
+      Some("General::ivar: I is not a valid variable.".to_string())
+    }
+    ("Sort", [graph])
+      if matches!(graph, Expr::FunctionCall { name, args }
+        if name == "Graph"
+          && matches!(&args[..], [Expr::List(_), Expr::List(_), ..])) =>
+    {
+      Some(format_message_slots(
+        "Sort::normal: Nonatomic expression expected at position 1 in {}.",
+        &[&call()],
       ))
     }
     ("Subsequences", [_, _, part])
@@ -1458,5 +1675,39 @@ fn string_part_expected(spec: &Expr) -> bool {
         && items.iter().any(wrong)
     }
     one => wrong(one),
+  }
+}
+
+/// A nonnegative real number.
+fn is_nonnegative(e: &Expr) -> bool {
+  crate::functions::predicate_ast::is_numeric_q(e)
+    && try_eval_to_f64(e).is_some_and(|v| v >= 0.0)
+}
+
+/// Something `BooleanFunction` and its relatives take as a variable.
+fn is_boolean_variable(e: &Expr) -> bool {
+  match e {
+    Expr::Identifier(s) => s != "True" && s != "False",
+    Expr::FunctionCall { name, .. } => {
+      !matches!(name.as_str(), "And" | "Or" | "Not" | "Xor" | "Implies")
+    }
+    Expr::Integer(_) => true,
+    _ => false,
+  }
+}
+
+/// A number, or a vector of numbers, next to a point of the same kind with
+/// symbols in it: there is no numeric distance between the two.
+fn no_numeric_distance(point: &Expr, target: &Expr) -> bool {
+  let numeric = crate::functions::predicate_ast::is_numeric_q;
+  let symbolic = |e: &Expr| matches!(e, Expr::Identifier(_)) && !numeric(e);
+  match (point, target) {
+    (Expr::List(p), Expr::List(t)) => {
+      p.len() == t.len()
+        && p.iter().all(numeric)
+        && t.iter().any(symbolic)
+        && t.iter().all(|e| symbolic(e) || numeric(e))
+    }
+    (p, t) => numeric(p) && symbolic(t),
   }
 }

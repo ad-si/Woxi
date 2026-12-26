@@ -2514,7 +2514,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           digits.push(0);
         }
         if digits.len() + leading_pad > num_digits {
-          digits.truncate(num_digits - leading_pad);
+          digits.truncate(num_digits.saturating_sub(leading_pad));
         }
         let mut digit_exprs: Vec<Expr> =
           std::iter::repeat_n(0i128, leading_pad)

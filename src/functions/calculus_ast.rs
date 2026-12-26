@@ -1244,7 +1244,7 @@ fn invalid_integration_spec(spec: &Expr) -> bool {
       Expr::FunctionCall { name, .. }
         if matches!(
           name.as_str(),
-          "Plus" | "Times" | "Power" | "Rational" | "Complex"
+          "Plus" | "Times" | "Power" | "Rational" | "Complex" | "SeriesData"
         ) =>
       {
         true
@@ -4580,6 +4580,46 @@ fn differentiate_piecewise(
   {
     return Ok(result);
   }
+  // Bounds on the variable itself keep their pieces.
+  let bounds_variable = pairs.iter().any(|(_, c)| {
+    piecewise_condition_sides(c).is_none_or(|sides| {
+      matches!(
+        crate::evaluator::evaluate_function_call_ast(
+          "Variables",
+          &[Expr::List(sides.into())],
+        ),
+        Ok(Expr::List(ref vs))
+          if vs.iter().any(|v| matches!(v, Expr::Identifier(s) if s == var))
+      )
+    })
+  });
+  // The canonical form is differentiated piece by piece:
+  // `D[Piecewise[{{x, a > 0}}, 100], x]` is `Piecewise[{{0, a <= 0}}, 1]`.
+  if !bounds_variable
+    && let Some(canonical) = canonical_piecewise(&pairs, &default)?
+    && let Expr::FunctionCall { name, args } = &canonical
+    && name == "Piecewise"
+    && let Some(Expr::List(pieces)) = args.first()
+  {
+    let mut parts = Vec::with_capacity(pieces.len());
+    for piece in pieces {
+      let Expr::List(pair) = piece else {
+        continue;
+      };
+      parts.push(Expr::List(
+        vec![
+          differentiate(&pair[0], var)?,
+          normalize_piecewise_condition(&pair[1]),
+        ]
+        .into(),
+      ));
+    }
+    let rest = differentiate(args.get(1).unwrap_or(&Expr::Integer(0)), var)?;
+    return crate::evaluator::evaluate_expr_to_expr(&call(
+      "Piecewise",
+      vec![Expr::List(parts.into()), rest],
+    ));
+  }
   let mut diffed: Vec<Expr> = Vec::with_capacity(pairs.len());
   for (value, cond) in &pairs {
     diffed.push(Expr::List(
@@ -4591,26 +4631,6 @@ fn differentiate_piecewise(
     ));
   }
   let d_default = differentiate(&default, var)?;
-  let d_pairs: Option<Vec<(Expr, Expr)>> = diffed
-    .iter()
-    .map(|p| match p {
-      Expr::List(pv) if pv.len() == 2 => Some((
-        crate::evaluator::evaluate_expr_to_expr(&pv[0]).ok()?,
-        pv[1].clone(),
-      )),
-      _ => None,
-    })
-    .collect();
-  // Conditions in the variable keep their pieces (`D[Max[a, x], x]` is
-  // `Piecewise[{{0, a - x >= 0}}, 1]`); otherwise the derivative takes the
-  // canonical form.
-  if let Some(d_pairs) = d_pairs
-    && pairs.iter().all(|(_, c)| is_constant_wrt(c, var))
-    && let Ok(d_default) = crate::evaluator::evaluate_expr_to_expr(&d_default)
-    && let Some(canonical) = canonical_piecewise(&d_pairs, &d_default)?
-  {
-    return Ok(canonical);
-  }
   crate::evaluator::evaluate_expr_to_expr(&call(
     "Piecewise",
     vec![Expr::List(diffed.into()), d_default],
@@ -4644,6 +4664,7 @@ pub(crate) fn canonical_piecewise(
   }
   // The single variable all conditions are inequalities in, if any.
   let mut vars: Vec<String> = Vec::new();
+  let mut kernels = false;
   for (_, c) in pairs {
     let Some(sides) = piecewise_condition_sides(c) else {
       return Ok(None);
@@ -4656,7 +4677,8 @@ pub(crate) fn canonical_piecewise(
     };
     for v in vs {
       let Expr::Identifier(name) = v else {
-        return Ok(None);
+        kernels = true;
+        continue;
       };
       if !vars.contains(name) {
         vars.push(name.clone());
@@ -4669,7 +4691,9 @@ pub(crate) fn canonical_piecewise(
     } else {
       call("And", parts)
     };
-    if let [v] = vars.as_slice() {
+    if let [v] = vars.as_slice()
+      && !kernels
+    {
       // Splitting the line at an inexact bound (`t < 0.2`) is internal
       // bookkeeping here: wolframscript's `D`/`PiecewiseExpand` of such a
       // `Piecewise` raises no `Reduce::ratnz`.
@@ -4683,11 +4707,18 @@ pub(crate) fn canonical_piecewise(
       eval(&conj)
     }
   };
+  // The negation of a conjunction is the disjunction of the negated parts,
+  // the last part first.
+  fn negated(c: &Expr) -> Expr {
+    match c {
+      Expr::FunctionCall { name, args } if name == "And" => {
+        call("Or", args.iter().rev().map(negated).collect())
+      }
+      _ => call1("Not", c.clone()),
+    }
+  }
   let negations = |upto: usize| -> Vec<Expr> {
-    pairs[..upto]
-      .iter()
-      .map(|(_, c)| call1("Not", c.clone()))
-      .collect()
+    pairs[..upto].iter().map(|(_, c)| negated(c)).collect()
   };
   let mut pieces: Vec<(Expr, Expr)> = Vec::new();
   for (i, (value, cond)) in pairs.iter().enumerate() {
@@ -19056,15 +19087,13 @@ fn parse_direction(option: &Expr) -> Option<LimitDirection> {
       Expr::String(s) if s == "FromBelow" => {
         return Some(LimitDirection::FromBelow);
       }
-      // Direction -> -1 means from above (from the right, x -> x0+)
-      Expr::Integer(n) if *n == -1 => {
-        return Some(LimitDirection::FromAbove);
-      }
-      // Direction -> 1 means from below (from the left, x -> x0-)
-      Expr::Integer(n) if *n == 1 => {
-        return Some(LimitDirection::FromBelow);
-      }
-      _ => {}
+      // A real number is the direction of the motion: -1 means from above
+      // (from the right, x -> x0+) and 1 from below (x -> x0-).
+      other => match crate::functions::math_ast::try_eval_to_f64(other) {
+        Some(d) if d < 0.0 => return Some(LimitDirection::FromAbove),
+        Some(d) if d > 0.0 => return Some(LimitDirection::FromBelow),
+        _ => {}
+      },
     }
   }
   None
@@ -21733,13 +21762,77 @@ fn without_conditions(limit: Expr) -> Expr {
 }
 
 /// The limit at a finite point of an expression in which a step function of
-/// the limit variable occurs next to parameters (`a Sign[x]`, `a + Floor[x]`).
-/// On one side of the point the step function is a constant, which replaces
-/// it. Without parameters the strategies compare numerical values instead.
+/// the limit variable occurs (`a Sign[x]`, `1 + Floor[-x^2]`). On one side of
+/// the point the step function is a constant, which replaces it.
 fn limit_through_steps(
   args: &[Expr],
 ) -> Result<Option<Expr>, InterpreterError> {
-  use crate::functions::assumed_sign::parameters;
+  /// The constant a step function is close to the point, from its exact
+  /// values at rational distances.
+  fn constant_value(
+    step: &Expr,
+    var: &str,
+    point: &Expr,
+    side: LimitDirection,
+  ) -> Option<Expr> {
+    let at_infinity = is_infinity(point) || is_negative_infinity(point);
+    let mut value: Option<i128> = None;
+    for k in [10_000i128, 100_000, 1_000_000] {
+      let near = if is_infinity(point) {
+        Expr::Integer(k)
+      } else if is_negative_infinity(point) {
+        Expr::Integer(-k)
+      } else {
+        let sign = if side == LimitDirection::FromBelow {
+          -1
+        } else {
+          1
+        };
+        plus2(point.clone(), make_rational(sign, k))
+      };
+      let Expr::Integer(n) = crate::evaluator::evaluate_expr_to_expr(
+        &crate::syntax::substitute_variable(step, var, &near),
+      )
+      .ok()?
+      else {
+        return None;
+      };
+      if value.is_some_and(|v| v != n) {
+        return None;
+      }
+      value = Some(n);
+    }
+    // Far out the arguments have to settle too.
+    if at_infinity
+      && !crate::syntax::expr_children(step).into_iter().all(|a| {
+        limit_ast(&[a.clone(), rule_expr(id_expr(var), point.clone())])
+          .is_ok_and(|l| is_finite_limit_value(&l))
+      })
+    {
+      return None;
+    }
+    value.map(Expr::Integer)
+  }
+  /// `Mod[a, m]` in terms of a step function.
+  fn without_mod(e: &Expr, var: &str) -> Expr {
+    let e = crate::syntax::map_children(e, &|c| without_mod(c, var));
+    match &e {
+      Expr::FunctionCall { name, args }
+        if name == "Mod"
+          && args.len() == 2
+          && crate::functions::polynomial_ast::contains_var(&args[0], var) =>
+      {
+        minus2(
+          args[0].clone(),
+          times2(
+            args[1].clone(),
+            call1("Floor", div2(args[0].clone(), args[1].clone())),
+          ),
+        )
+      }
+      _ => e,
+    }
+  }
   fn is_step(e: &Expr, var: &str) -> bool {
     matches!(e, Expr::FunctionCall { name, args } if matches!(
       name.as_str(),
@@ -21788,52 +21881,48 @@ fn limit_through_steps(
   let Expr::Identifier(var) = pattern.as_ref() else {
     return Ok(None);
   };
-  if !contains_jump_discontinuous_head(f)
-    || is_infinity(point)
-    || is_negative_infinity(point)
-  {
+  if !contains_jump_discontinuous_head(f) {
     return Ok(None);
   }
-  let mut names = std::collections::BTreeSet::new();
-  parameters(f, &mut names);
-  names.remove(var);
+  let rewritten = without_mod(f, var);
+  let f = &rewritten;
+  let at_infinity = is_infinity(point) || is_negative_infinity(point);
   let mut found = Vec::new();
   steps(f, var, &mut found);
-  if names.is_empty()
-    || found.is_empty()
-    || contains_unknown_function_of_var(f, var)
-  {
+  if found.is_empty() || contains_unknown_function_of_var(f, var) {
     return Ok(None);
   }
   let sides: &[LimitDirection] =
     match direction.first().and_then(parse_direction) {
       Some(LimitDirection::FromAbove) => &[LimitDirection::FromAbove],
       Some(LimitDirection::FromBelow) => &[LimitDirection::FromBelow],
+      _ if at_infinity => &[LimitDirection::FromAbove],
       _ => &[LimitDirection::FromAbove, LimitDirection::FromBelow],
     };
   let mut result: Option<Expr> = None;
   for side in sides {
     let mut values = Vec::with_capacity(found.len());
     for step in &found {
-      let Some(value @ Expr::Integer(_)) =
-        crate::quietly(|| numerical_one_sided_limit(step, var, point, *side))
+      let Some(value) =
+        crate::quietly(|| constant_value(step, var, point, *side))
       else {
         return Ok(None);
       };
       values.push((expr_to_string(step), value));
     }
-    let rest =
-      crate::evaluator::evaluate_expr_to_expr(&replaced(f, var, &values))?;
+    let rest = crate::with_messages_dropped(&LIMIT_PROBE_MESSAGES, || {
+      crate::evaluator::evaluate_expr_to_expr(&replaced(f, var, &values))
+    })?;
     let name = if *side == LimitDirection::FromAbove {
       "FromAbove"
     } else {
       "FromBelow"
     };
-    let limit = limit_ast(&[
-      rest,
-      rule.clone(),
-      rule_expr(id_expr("Direction"), str_expr(name)),
-    ])?;
+    let mut call_args = vec![rest, rule.clone()];
+    if !at_infinity {
+      call_args.push(rule_expr(id_expr("Direction"), str_expr(name)));
+    }
+    let limit = limit_ast(&call_args)?;
     if !is_finite_limit_value(&limit) {
       return Ok(None);
     }
@@ -21857,7 +21946,119 @@ const LIMIT_PROBE_MESSAGES: [&str; 5] = [
   "General::ovfl",
 ];
 
+/// `Direction -> d` for the directions other than the two sides of the real
+/// line: a complex number the variable moves along, `Complexes` (and `0`)
+/// for all of them, and anything that is no direction.
+fn limit_along_direction(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let [f, rule, option] = args else {
+    return Ok(None);
+  };
+  let Some((Expr::Identifier(option_name), direction, _)) =
+    crate::functions::expr_form::rule_parts(option)
+  else {
+    return Ok(None);
+  };
+  if option_name != "Direction" || parse_direction(option).is_some() {
+    return Ok(None);
+  }
+  let all_directions = match direction {
+    Expr::Identifier(s) if s == "Complexes" => true,
+    Expr::Identifier(s) if s == "Reals" || s == "Automatic" => {
+      return Ok(None);
+    }
+    Expr::String(s) if s == "TwoSided" => return Ok(None),
+    Expr::List(_) => return Ok(None),
+    other => {
+      if let Some((re, im)) =
+        crate::functions::math_ast::try_extract_complex_float(other)
+      {
+        re == 0.0 && im == 0.0
+      } else {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Limit::ldir: The value of ",
+          option,
+          " should be a number, Reals, Complexes, \"FromAbove\", \
+         \"FromBelow\", \"TwoSided\" or a list of these.",
+        ));
+        return Ok(Some(unevaluated("Limit", args)));
+      }
+    }
+  };
+  let Expr::Rule {
+    pattern,
+    replacement: point,
+  } = rule
+  else {
+    return Ok(None);
+  };
+  let Expr::Identifier(var) = pattern.as_ref() else {
+    return Ok(None);
+  };
+  if is_infinity(point) || is_negative_infinity(point) {
+    return Ok(None);
+  }
+  // Along `d` the variable is `point - d t` for `t` going down to 0.
+  let along = |d: &Expr| -> Result<Expr, InterpreterError> {
+    let moved = crate::evaluator::evaluate_expr_to_expr(&minus2(
+      point.as_ref().clone(),
+      times2(d.clone(), id_expr(var)),
+    ))?;
+    let path = crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::substitute_variable(f, var, &moved),
+    )?;
+    limit_ast(&[
+      path,
+      rule_expr(id_expr(var), Expr::Integer(0)),
+      rule_expr(id_expr("Direction"), str_expr("FromAbove")),
+    ])
+  };
+  if !all_directions {
+    let value = along(direction)?;
+    return Ok(Some(
+      if matches!(&value, Expr::FunctionCall { name, .. } if name == "Limit") {
+        unevaluated("Limit", args)
+      } else {
+        value
+      },
+    ));
+  }
+  let mut values: Vec<Expr> = Vec::new();
+  for d in [
+    Expr::Integer(1),
+    Expr::Integer(-1),
+    id_expr("I"),
+    crate::evaluator::evaluate_expr_to_expr(&neg1(id_expr("I")))?,
+  ] {
+    let value = along(&d)?;
+    if matches!(&value, Expr::FunctionCall { name, .. } if name == "Limit") {
+      return Ok(Some(unevaluated("Limit", args)));
+    }
+    values.push(value);
+  }
+  let infinite = |e: &Expr| {
+    is_infinity(e)
+      || is_negative_infinity(e)
+      || matches!(e, Expr::Identifier(s) if s == "ComplexInfinity")
+      || matches!(e, Expr::FunctionCall { name, .. } if name == "DirectedInfinity")
+  };
+  Ok(Some(if values.iter().all(infinite) {
+    id_expr("ComplexInfinity")
+  } else if values
+    .iter()
+    .all(|v| crate::evaluator::pattern_matching::expr_equal(v, &values[0]))
+  {
+    values.swap_remove(0)
+  } else {
+    id_expr("Indeterminate")
+  }))
+}
+
 pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(limit) = limit_along_direction(args)? {
+    return Ok(limit);
+  }
   let conditional = CONDITIONAL_LIMIT.with(|c| c.replace(false));
   // Limit[f, {x1 -> a1, …, xn -> an}] is the nested limit
   // lim_{x1 -> a1} ⋯ lim_{xn -> an} f: the last rule is taken first.
@@ -22102,6 +22303,29 @@ pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if matches!(&result, Expr::FunctionCall { name, .. } if name == "Limit")
     && args.len() >= 2
   {
+    // `E^(I x)` runs around the unit circle for ever.
+    if let Expr::Rule { pattern, .. } = &args[1]
+      && let Expr::Identifier(var) = pattern.as_ref()
+      && let Some((base, exponent)) =
+        crate::functions::integrate_kernels::as_power(&args[0])
+      && matches!(base, Expr::Constant(e) | Expr::Identifier(e) if e == "E")
+      && let phase =
+        crate::evaluator::evaluate_expr_to_expr(&div2(exponent, id_expr("I")))?
+      && !expr_to_string(&phase).contains('I')
+      && {
+        let mut names = std::collections::BTreeSet::new();
+        crate::functions::assumed_sign::parameters(&phase, &mut names);
+        names.remove(var);
+        names.is_empty()
+      }
+    {
+      let mut phase_args = args.to_vec();
+      phase_args[0] = phase;
+      let limit = limit_ast(&phase_args)?;
+      if is_nonfinite_result(&limit) {
+        return Ok(id_expr("Indeterminate"));
+      }
+    }
     return Ok(unevaluated("Limit", args));
   }
   Ok(result)
@@ -26048,6 +26272,25 @@ fn series_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // Every order is a machine integer.
+  if let Some(order) = args[1..].iter().find_map(|spec| match spec {
+    Expr::List(items)
+      if items.len() == 3
+        && matches!(&items[0], Expr::Identifier(_))
+        && !matches!(&items[2], Expr::Integer(n) if i64::try_from(*n).is_ok()) =>
+    {
+      Some(&items[2])
+    }
+    _ => None,
+  }) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Series::serlim: Series order specification ",
+      order,
+      " is not a machine-sized integer.",
+    ));
+    return Ok(unevaluated("Series", args));
+  }
+
   // A list is expanded element by element: `Series[{Sin[x], Cos[x]}, …]`
   // is a list of two series.
   if let Expr::List(items) = &args[0] {
@@ -26096,16 +26339,7 @@ fn series_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
       };
       let order = match &items[2] {
         Expr::Integer(n) if i64::try_from(*n).is_ok() => *n,
-        other => {
-          crate::emit_message(&format!(
-            "Series::serlim: Series order specification {} is not a \
-             machine-sized integer.",
-            crate::syntax::rendering_to_string_output(|| {
-              crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
-            })
-          ));
-          return Ok(unevaluated("Series", args));
-        }
+        _ => return Ok(unevaluated("Series", args)),
       };
       (name, items[1].clone(), order)
     }
@@ -35043,6 +35277,18 @@ pub fn difference_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let expr = &args[0];
+  // What does not depend on the variable has no differences.
+  if let Some(Expr::List(items)) = args.get(1)
+    && let [var, order, ..] = &items[..]
+    && items.len() <= 3
+    && !crate::functions::predicate_ast::is_numeric_q(var)
+    && !matches!(var, Expr::String(_) | Expr::List(_))
+    && !matches!(order, Expr::Integer(0))
+    && !crate::syntax::expr_to_string(expr)
+      .contains(&crate::syntax::expr_to_string(var))
+  {
+    return Ok(Expr::Integer(0));
+  }
 
   // Parse second argument: x, {x, n}, or {x, n, h}
   let (var_name, order, step) = if args.len() == 1 {

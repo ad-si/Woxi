@@ -2310,7 +2310,23 @@ pub fn divisible_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Exact::Rational(n, d) => bool_expr((n % d).is_zero()),
       _ => match crate::functions::math_ast::try_eval_to_f64(&quotient) {
         Some(q) if (q - q.round()).abs() > 1e-8 => bool_expr(false),
-        _ => unevaluated(),
+        Some(_) => unevaluated(),
+        None => match crate::evaluator::evaluate_function_call_ast(
+          "N",
+          std::slice::from_ref(&quotient),
+        )
+        .ok()
+        .as_ref()
+        .and_then(crate::functions::math_ast::try_extract_complex_float)
+        {
+          Some((re, im))
+            if (re - re.round()).abs() > 1e-8
+              || (im - im.round()).abs() > 1e-8 =>
+          {
+            bool_expr(false)
+          }
+          _ => unevaluated(),
+        },
       },
     });
   }
@@ -2733,6 +2749,7 @@ pub fn depth_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Depth[expr, Heads -> True] also counts the depth of compound heads.
   let heads = match args.get(1) {
     None => false,
+    Some(Expr::List(options)) if options.is_empty() => false,
     Some(opt) => match crate::functions::expr_form::rule_parts(opt) {
       Some((Expr::Identifier(lhs), rhs, _)) if lhs == "Heads" => match rhs {
         Expr::Identifier(s) if s == "True" => true,
@@ -2981,6 +2998,8 @@ pub fn byte_count_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::BigFloat(s, _) => 16 + s.len() as i128,
       // Strings: 32-byte header + 8 bytes per 8 characters of content
       Expr::String(s) => 32 + ((s.len() / 8) * 8) as i128,
+      // Infinity is DirectedInfinity[1].
+      Expr::Identifier(s) if s == "Infinity" => 64,
       // Symbols and constants are shared, so 0 bytes
       Expr::Identifier(_) => 0,
       Expr::Constant(_) => 0,

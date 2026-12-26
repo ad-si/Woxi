@@ -21607,6 +21607,10 @@ pub fn string_extract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             // Resolve each endpoint (negatives count from the end) and
             // clamp both into [1, len]; an empty/reversed range yields {}.
             let len = fields.len() as i64;
+            // Nothing is left right behind the last field.
+            if end.is_none() && *start == len + 1 {
+              return Expr::List(vec![].into());
+            }
             let resolve = |n: i64| -> i64 {
               let r = if n > 0 {
                 n
