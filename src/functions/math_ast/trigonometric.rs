@@ -4704,24 +4704,25 @@ fn arccos_special_value(v: f64) -> Option<Expr> {
     }
   };
 
-  // ArcCos special values (value -> result as n*Pi/d)
-  let table: &[(f64, i128, i128)] = &[
-    (0.5, 1, 3),                              // ArcCos[1/2] = Pi/3
-    (-0.5, 2, 3),                             // ArcCos[-1/2] = 2*Pi/3
-    (std::f64::consts::FRAC_1_SQRT_2, 1, 4),  // ArcCos[Sqrt[2]/2] = Pi/4
-    (-std::f64::consts::FRAC_1_SQRT_2, 3, 4), // ArcCos[-Sqrt[2]/2] = 3*Pi/4
-    (0.8660254037844386, 1, 6),               // ArcCos[Sqrt[3]/2] = Pi/6
-    (-0.8660254037844386, 5, 6),              // ArcCos[-Sqrt[3]/2] = 5*Pi/6
-    (0.9659258262890682, 1, 12), // ArcCos[(1+Sqrt[3])/(2*Sqrt[2])] = Pi/12
-    (-0.9659258262890682, 11, 12), // ArcCos[-(1+Sqrt[3])/(2*Sqrt[2])] = 11*Pi/12
-  ];
-
-  for &(val, num, den) in table {
-    if (v - val).abs() < eps {
-      return Some(pi_frac(num, den));
+  // ArcCos special values: the angles n*Pi/d (in lowest terms) whose
+  // cosines Cos evaluates to radicals. The caller confirms the match
+  // symbolically, so only the candidates are chosen numerically here.
+  for den in [3i128, 4, 5, 6, 10, 12] {
+    for num in 1..den {
+      if gcd_i128(num, den) != 1 {
+        continue;
+      }
+      let angle = std::f64::consts::PI * num as f64 / den as f64;
+      if (v - angle.cos()).abs() < eps {
+        return Some(pi_frac(num, den));
+      }
     }
   }
   None
+}
+
+fn gcd_i128(a: i128, b: i128) -> i128 {
+  if b == 0 { a.abs() } else { gcd_i128(b, a % b) }
 }
 
 /// Check if a float value matches a known ArcSin special angle

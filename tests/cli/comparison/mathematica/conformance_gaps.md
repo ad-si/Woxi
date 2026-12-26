@@ -10851,6 +10851,27 @@ form). This was implemented without access to `wolframscript`: Wolfram may
 instead return a single multi-face `Polygon[{{…}, …}]`/`Line[{{…}, …}]`,
 which draws the same, but `Length` or `Part` on the result would differ.
 
+### `PolyhedronData[p, "DihedralAngles"]` forms are derived, not curated
+
+Woxi computes the distinct dihedral angles from the solid's own vertex and
+face data and writes each in closed form when its cosine is rational, of the
+form `(x + y Sqrt[d])/z`, or the square root of either; a cosine that is the
+reciprocal of an integer reads as `ArcSec[n]`, matching the one value checked
+against Wolfram (`{ArcSec[3]}` for the tetrahedron, as a Demonstration
+notebook stores it). Implemented without access to `wolframscript`: Wolfram's
+curated forms for the other solids (e.g. `ArcSec[-Sqrt[5]]` rather than
+`ArcCos[-(1/Sqrt[5])]`), and the order of the angles for solids with several,
+are unverified. The snub solids and their duals (cubic cosines) come back as
+machine numbers instead of `Root` objects.
+
+### `ShortestPathFunction` prints as its construction
+
+`FindShortestPath[g, s, All]`, `FindShortestPath[g, All, t]`,
+`FindShortestPath[g, All, All]` and `FindShortestPath[g]` evaluate to
+`ShortestPathFunction[g, s, t]` (the open endpoints as `All`), which applying
+it to the open endpoints turns into the path. Wolfram's object has the same
+head and use, but an opaque internal form and summary-box display.
+
 ### `PolyhedronData` nets of Archimedean solids are laid out differently
 
 Wolfram ships a curated, compact `"NetFaces"` layout for each Archimedean

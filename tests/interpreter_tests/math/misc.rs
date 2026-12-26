@@ -803,6 +803,26 @@ mod inverse_trig_identities {
     );
   }
 
+  // Cosines of multiples of Pi/5 and Pi/10 are radicals; ArcCos maps
+  // them back to the angle.
+  #[test]
+  fn arccos_of_pentagonal_radicals() {
+    assert_eq!(interpret("ArcCos[(1 + Sqrt[5])/4]").unwrap(), "Pi/5");
+    assert_eq!(interpret("ArcCos[(Sqrt[5] - 1)/4]").unwrap(), "(2*Pi)/5");
+    assert_eq!(interpret("ArcCos[(1 - Sqrt[5])/4]").unwrap(), "(3*Pi)/5");
+    assert_eq!(interpret("ArcCos[(-1 - Sqrt[5])/4]").unwrap(), "(4*Pi)/5");
+    assert_eq!(interpret("ArcCos[Sqrt[5/8 + Sqrt[5]/8]]").unwrap(), "Pi/10");
+    assert_eq!(
+      interpret("ArcCos[-Sqrt[5/8 - Sqrt[5]/8]]").unwrap(),
+      "(7*Pi)/10"
+    );
+    // A nearby value that is not such a cosine stays unevaluated.
+    assert_eq!(
+      interpret("ArcCos[(1 + Sqrt[5])/5]").unwrap(),
+      "ArcCos[(1 + Sqrt[5])/5]"
+    );
+  }
+
   #[test]
   fn arccos_cos_reduces_into_principal_range() {
     // ArcCos lands in [0, Pi], so a negative argument comes back positive.

@@ -3358,6 +3358,15 @@ body,
     Expr::FunctionCall {
       name,
       args: func_args,
+    } if name == "ShortestPathFunction"
+      && let Some(result) =
+        crate::functions::graph::apply_shortest_path_function(func_args, args) =>
+    {
+      result
+    }
+    Expr::FunctionCall {
+      name,
+      args: func_args,
     } if name == "ClassifierFunction"
       || name == "ClassifierMeasurementsObject" =>
     {

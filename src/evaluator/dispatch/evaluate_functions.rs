@@ -8345,8 +8345,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   }
 
   // FindShortestPath[graph, src, dst, opts...] → list of vertices on a
-  // shortest weighted path (Dijkstra).
-  if name == "FindShortestPath" && args.len() >= 3 {
+  // shortest weighted path (Dijkstra); with an endpoint left as `All` (or
+  // both omitted) a ShortestPathFunction to apply to it.
+  if name == "FindShortestPath" && !args.is_empty() {
     return crate::functions::graph::find_shortest_path_ast(args);
   }
 
@@ -14911,6 +14912,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         // wolframscript's stored NearestFunction object: applying it runs
         // the `Nearest[…]` it records.
         | "NearestFunction"
+        // FindShortestPath[g, s, All] and its kin: applying it finds the
+        // path to the endpoints it leaves open.
+        | "ShortestPathFunction"
         // Trained classifiers and their test-set measurements: applying
         // them classifies an example or reads a measure (see
         // `functions::classify`).

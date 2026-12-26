@@ -296,7 +296,7 @@ mod polyhedron_data_tests {
   fn polyhedron_data_properties_include_data_properties() {
     assert_eq!(
       interpret(r#"PolyhedronData["Properties"]"#).unwrap(),
-      "{Circumradius, Classes, Dual, EdgeCount, EdgeIndices, Edges, FaceCount, \
+      "{Circumradius, Classes, DihedralAngles, Dual, EdgeCount, EdgeIndices, Edges, FaceCount, \
        FaceCountRules, FaceIndices, Faces, Image, Inradius, Insphere, Midradius, Name, NetCoordinates, NetFaceIndices, NetFaces, \
        NetGraph, NetImage, Skeleton, SkeletonGraph, SkeletonImage, SkeletonRules, SurfaceArea, VertexCoordinates, VertexCount, Volume}"
     );
@@ -2317,6 +2317,69 @@ mod polyhedron_data_tests {
     assert_eq!(
       interpret(r#"PolyhedronData["Cube", "Faces", "Bogus"]"#).unwrap(),
       "PolyhedronData[Cube, Faces, Bogus]"
+    );
+  }
+
+  // "DihedralAngles": the distinct angles between adjacent faces, smallest
+  // first, read off the face geometry.
+  #[test]
+  fn polyhedron_data_dihedral_angles() {
+    assert_eq!(
+      interpret(r#"PolyhedronData["Tetrahedron", "DihedralAngles"]"#).unwrap(),
+      "{ArcSec[3]}"
+    );
+    assert_eq!(
+      interpret(r#"PolyhedronData["Cube", "DihedralAngles"]"#).unwrap(),
+      "{Pi/2}"
+    );
+    assert_eq!(
+      interpret(r#"PolyhedronData["Dodecahedron", "DihedralAngles"]"#).unwrap(),
+      "{ArcCos[-(1/Sqrt[5])]}"
+    );
+    assert_eq!(
+      interpret(r#"PolyhedronData["RhombicDodecahedron", "DihedralAngles"]"#)
+        .unwrap(),
+      "{(2*Pi)/3}"
+    );
+    assert_eq!(
+      interpret(
+        r#"PolyhedronData["RhombicTriacontahedron", "DihedralAngles"]"#
+      )
+      .unwrap(),
+      "{(4*Pi)/5}"
+    );
+    assert_eq!(
+      interpret(r#"PolyhedronData["TriakisTetrahedron", "DihedralAngles"]"#)
+        .unwrap(),
+      "{ArcCos[-7/11]}"
+    );
+    assert_eq!(
+      interpret(r#"PolyhedronData["PentakisDodecahedron", "DihedralAngles"]"#)
+        .unwrap(),
+      "{ArcCos[(-80 - 9*Sqrt[5])/109]}"
+    );
+    // Solids with several kinds of edges have several angles.
+    assert_eq!(
+      interpret(r#"PolyhedronData["TruncatedOctahedron", "DihedralAngles"]"#)
+        .unwrap(),
+      "{ArcSec[-3], ArcCos[-(1/Sqrt[3])]}"
+    );
+    assert_eq!(
+      interpret(
+        r#"Length[PolyhedronData["GreatRhombicosidodecahedron", "DihedralAngles"]]"#
+      )
+      .unwrap(),
+      "3"
+    );
+    // The numeric values agree with the geometry for every solid with
+    // equivalent faces: the octahedron's angle is Pi minus the tetrahedron's.
+    assert_eq!(
+      interpret(
+        r#"Chop[N[PolyhedronData["Octahedron", "DihedralAngles"][[1]] +
+             PolyhedronData["Tetrahedron", "DihedralAngles"][[1]] - Pi]]"#
+      )
+      .unwrap(),
+      "0"
     );
   }
 }

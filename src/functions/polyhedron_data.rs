@@ -1020,6 +1020,110 @@ fn edge_indices(info: &PolyhedronInfo) -> Result<Expr, InterpreterError> {
   ))
 }
 
+/// `"DihedralAngles"`: the distinct interior angles between faces that
+/// share an edge, smallest first, in exact form where the cosine is
+/// recognizable (see `exact_cosine`), as a machine number otherwise.
+/// Wolfram reads these from its curated data; the angles are derived here
+/// from the vertex and face data instead, so they always agree with it.
+fn dihedral_angles(info: &PolyhedronInfo) -> Result<Expr, InterpreterError> {
+  let vertices = numeric_vertices(info)?;
+  let faces = numeric_faces(info)?;
+  // Newell's method: the unit normal of each (planar) face, pointing the
+  // way its winding does — outward for every built-in solid.
+  let normals: Vec<[f64; 3]> = faces
+    .iter()
+    .map(|face| {
+      let mut n = [0.0; 3];
+      for (k, &a) in face.iter().enumerate() {
+        let p = vertices[a];
+        let q = vertices[face[(k + 1) % face.len()]];
+        n[0] += (p[1] - q[1]) * (p[2] + q[2]);
+        n[1] += (p[2] - q[2]) * (p[0] + q[0]);
+        n[2] += (p[0] - q[0]) * (p[1] + q[1]);
+      }
+      let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+      [n[0] / len, n[1] / len, n[2] / len]
+    })
+    .collect();
+  // Each edge, as an unordered vertex pair, with the faces on either side.
+  let mut edges: Vec<((usize, usize), Vec<usize>)> = Vec::new();
+  for (f, face) in faces.iter().enumerate() {
+    for (k, &a) in face.iter().enumerate() {
+      let b = face[(k + 1) % face.len()];
+      let key = (a.min(b), a.max(b));
+      match edges.iter_mut().find(|(e, _)| *e == key) {
+        Some((_, sides)) => sides.push(f),
+        None => edges.push((key, vec![f])),
+      }
+    }
+  }
+  // The interior angle is the supplement of the angle between the outward
+  // normals, so its cosine is minus their dot product.
+  let mut cosines: Vec<f64> = Vec::new();
+  for (_, sides) in &edges {
+    let [f, g] = sides.as_slice() else { continue };
+    let (m, n) = (normals[*f], normals[*g]);
+    let c = (-(m[0] * n[0] + m[1] * n[1] + m[2] * n[2])).clamp(-1.0, 1.0);
+    if !cosines.iter().any(|d| (d - c).abs() < 1e-9) {
+      cosines.push(c);
+    }
+  }
+  // A smaller angle has a larger cosine.
+  cosines.sort_by(|a, b| b.total_cmp(a));
+  let angles = cosines
+    .into_iter()
+    .map(|c| {
+      // A cosine that is the reciprocal of an integer reads as an ArcSec,
+      // as Wolfram's data has it (the tetrahedron's angle is `ArcSec[3]`).
+      let secant = (1.0 / c).round();
+      if secant.abs() > 1.0 && (1.0 / c - secant).abs() < 1e-9 {
+        return eval_wl(&format!("ArcSec[{}]", secant as i64));
+      }
+      match exact_cosine(c) {
+        Some(src) => eval_wl(&format!("ArcCos[{src}]")),
+        None => Ok(Expr::Real(c.acos())),
+      }
+    })
+    .collect::<Result<Vec<_>, _>>()?;
+  Ok(Expr::List(angles.into()))
+}
+
+/// The exact value (as WL source) of a cosine known to machine precision,
+/// when it is a rational number with a small denominator, `(x + y √d)/z`
+/// for a small squarefree `d`, or the square root of either.
+fn exact_cosine(c: f64) -> Option<String> {
+  const TOL: f64 = 1e-12;
+  fn rational(v: f64, max_den: i64) -> Option<(i64, i64)> {
+    (1..=max_den).find_map(|q| {
+      let p = (v * q as f64).round();
+      ((v * q as f64 - p).abs() < TOL * q as f64).then_some((p as i64, q))
+    })
+  }
+  fn quadratic(v: f64) -> Option<String> {
+    if let Some((p, q)) = rational(v, 200) {
+      return Some(format!("({p})/{q}"));
+    }
+    for d in [2i64, 3, 5, 6, 10, 15] {
+      let root = (d as f64).sqrt();
+      for z in 1..=300i64 {
+        for y in (-100..=100i64).filter(|&y| y != 0) {
+          let x = (v * z as f64 - y as f64 * root).round();
+          let value = (x + y as f64 * root) / z as f64;
+          if (value - v).abs() < TOL {
+            return Some(format!("({x} + ({y})*Sqrt[{d}])/{z}", x = x as i64));
+          }
+        }
+      }
+    }
+    None
+  }
+  if let Some(src) = quadratic(c) {
+    return Some(src);
+  }
+  let sign = if c < 0.0 { "-" } else { "" };
+  quadratic(c * c).map(|src| format!("{sign}Sqrt[{src}]"))
+}
+
 /// `"Skeleton"` / `"SkeletonGraph"`: the vertex-edge graph of the solid,
 /// with the vertices numbered like `"VertexCoordinates"`.
 fn skeleton_graph(info: &PolyhedronInfo) -> Result<Expr, InterpreterError> {
@@ -1792,6 +1896,7 @@ fn eval_wl(src: &str) -> Result<Expr, InterpreterError> {
 static PROPERTIES: &[&str] = &[
   "Circumradius",
   "Classes",
+  "DihedralAngles",
   "Dual",
   "EdgeCount",
   "EdgeIndices",
@@ -2013,6 +2118,7 @@ pub fn polyhedron_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // "Edges" is the same list of vertex-index pairs.
         "EdgeIndices" | "Edges" => edge_indices(info),
         "FaceCountRules" => face_count_rules(info),
+        "DihedralAngles" => dihedral_angles(info),
         "FaceIndices" => face_indices(info),
         "Faces" => faces_complex(info),
         "NetFaces" => net_faces(info),
