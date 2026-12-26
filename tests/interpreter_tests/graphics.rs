@@ -42577,6 +42577,52 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// A region bounded by a large `Compile`d expression (piecewise, with
+    /// many error functions) is sampled in machine arithmetic. Regression:
+    /// every one of the ~20000 samples evaluated the body symbolically,
+    /// which took minutes and left a Manipulate over it unusable.
+    #[test]
+    fn region_plot_of_a_large_compiled_condition() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "s = Compile[{{x, _Real}, {y, _Real}}, Evaluate[Piecewise[\
+             {{0, x <= 0}}, Sum[Erf[k x]/k^2 + 1 - Erfc[y/k], {k, 40}]]]]; \
+           pts = Cases[Normal[RegionPlot[s[x, y] < 5 && x > 0.1, \
+             {x, 0, 1}, {y, 0, 3}]], Polygon[p_] :> p, Infinity]; \
+           edge = Select[pts[[1]], #[[1]] > 0.11 && 0.01 < #[[1]] < 0.99 && \
+             #[[2]] > 0.01 &]; \
+           {Length[pts], Length[edge] > 20, \
+            Max[Abs[s @@@ edge - 5]] < 10^-6}"
+        )
+        .unwrap(),
+        "{1, True, True}"
+      );
+    }
+
+    /// Where a compared expression leaves the reals (`Sqrt` of a negative
+    /// number, a pole) the condition is not `True`, so such points stay
+    /// outside; logical combinations and negations keep their meaning.
+    #[test]
+    fn region_plot_conditions_with_undefined_points() {
+      clear_state();
+      let extent = |cond: &str| {
+        interpret(&format!(
+          "Round[MinMax /@ Transpose[Join @@ Cases[Normal[\
+             RegionPlot[{cond}, {{x, -1, 1}}, {{y, 0, 1}}]], \
+             Polygon[p_] :> p, Infinity]], 0.1]"
+        ))
+        .unwrap()
+      };
+      assert_eq!(extent("Sqrt[x] < y"), "{{0., 1.}, {0., 1.}}");
+      assert_eq!(
+        extent("Log[x] < y || x < -1/2 && y > 1/2"),
+        "{{-1., 1.}, {0., 1.}}"
+      );
+      assert_eq!(extent("!(x < 1/5) && 1/x > y"), "{{0.2, 1.}, {0., 1.}}");
+      assert_eq!(extent("0 < x <= 1/2"), "{{0., 0.5}, {0., 1.}}");
+    }
+
     #[test]
     fn region_plot_linear_region_is_exact() {
       clear_state();

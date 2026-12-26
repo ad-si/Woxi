@@ -11,6 +11,7 @@ use crate::functions::plot::{
   DEFAULT_WIDTH, RESOLUTION_SCALE, evaluate_at_xy, parse_image_size,
   parse_iterator, plot_theme, rewrite_svg_header, substitute_var,
 };
+use crate::functions::polynomial_ast::solve::{NumNode, compile_numeric};
 
 const FIELD_GRID: usize = 100;
 
@@ -22,20 +23,161 @@ const CONTOUR_LINE_WEIGHT: f64 = 1.0;
 /// Width of the curve of a `ContourPlot[lhs == rhs, …]` equation, in points.
 const EQUATION_CURVE_WEIGHT: f64 = 2.0;
 
-/// Evaluate a boolean condition at (x, y) - returns true/false
-fn evaluate_condition(
-  body: &Expr,
-  xvar: &str,
-  yvar: &str,
-  xval: f64,
-  yval: f64,
-) -> bool {
-  let sub1 = substitute_var(body, xvar, &Expr::Real(xval));
-  let sub2 = substitute_var(&sub1, yvar, &Expr::Real(yval));
-  if let Ok(result) = evaluate_expr_to_expr(&sub2) {
-    matches!(result, Expr::Identifier(ref s) if s == "True")
-  } else {
-    false
+/// The predicate of a `RegionPlot` with its plot variables, tested at sample
+/// points.
+///
+/// A predicate built from comparisons of numeric expressions is compiled
+/// once and sampled in machine arithmetic; anything else — and any point
+/// where the arithmetic leaves the finite reals — goes through the
+/// evaluator with the point substituted in.
+struct RegionPredicate<'a> {
+  body: &'a Expr,
+  xvar: &'a str,
+  yvar: &'a str,
+  compiled: Option<CompiledCondition>,
+}
+
+impl<'a> RegionPredicate<'a> {
+  fn new(body: &'a Expr, xvar: &'a str, yvar: &'a str) -> Self {
+    let vars = [xvar.to_string(), yvar.to_string()];
+    Self {
+      body,
+      xvar,
+      yvar,
+      compiled: CompiledCondition::compile(body, &vars),
+    }
+  }
+
+  /// Whether the predicate is `True` at `(x, y)`.
+  fn holds(&self, x: f64, y: f64) -> bool {
+    if let Some(value) =
+      self.compiled.as_ref().and_then(|c| c.value_at(&[x, y]))
+    {
+      return value;
+    }
+    let sub1 = substitute_var(self.body, self.xvar, &Expr::Real(x));
+    let sub2 = substitute_var(&sub1, self.yvar, &Expr::Real(y));
+    matches!(
+      evaluate_expr_to_expr(&sub2),
+      Ok(Expr::Identifier(ref s)) if s == "True"
+    )
+  }
+}
+
+/// A logical combination of comparisons between compiled numeric
+/// expressions.
+enum CompiledCondition {
+  Compare(Vec<NumNode>, Vec<ComparisonOp>),
+  And(Vec<Self>),
+  Or(Vec<Self>),
+  Not(Box<Self>),
+}
+
+impl CompiledCondition {
+  /// `None` when a part of the condition is not a comparison or needs the
+  /// evaluator.
+  fn compile(cond: &Expr, vars: &[String]) -> Option<Self> {
+    let all = |parts: &[Expr]| -> Option<Vec<Self>> {
+      parts.iter().map(|p| Self::compile(p, vars)).collect()
+    };
+    let compare = |operands: &[Expr], ops: Vec<ComparisonOp>| -> Option<Self> {
+      let ordered = ops.iter().all(|op| {
+        matches!(
+          op,
+          ComparisonOp::Less
+            | ComparisonOp::LessEqual
+            | ComparisonOp::Greater
+            | ComparisonOp::GreaterEqual
+        )
+      });
+      if !ordered {
+        return None;
+      }
+      let nodes = operands
+        .iter()
+        .map(|o| compile_numeric(o, vars).filter(|n| !n.has_fallback()))
+        .collect::<Option<Vec<_>>>()?;
+      Some(Self::Compare(nodes, ops))
+    };
+    match cond {
+      Expr::Comparison {
+        operands,
+        operators,
+      } => compare(operands, operators.clone()),
+      Expr::BinaryOp { op, left, right } => {
+        let parts =
+          vec![Self::compile(left, vars)?, Self::compile(right, vars)?];
+        match op {
+          BinaryOperator::And => Some(Self::And(parts)),
+          BinaryOperator::Or => Some(Self::Or(parts)),
+          _ => None,
+        }
+      }
+      Expr::UnaryOp {
+        op: UnaryOperator::Not,
+        operand,
+      } => Some(Self::Not(Box::new(Self::compile(operand, vars)?))),
+      Expr::FunctionCall { name, args } => match name.as_str() {
+        "And" => all(args).map(Self::And),
+        "Or" => all(args).map(Self::Or),
+        "Not" if args.len() == 1 => {
+          Some(Self::Not(Box::new(Self::compile(&args[0], vars)?)))
+        }
+        "Less" | "LessEqual" | "Greater" | "GreaterEqual"
+          if args.len() >= 2 =>
+        {
+          let op = match name.as_str() {
+            "Less" => ComparisonOp::Less,
+            "LessEqual" => ComparisonOp::LessEqual,
+            "Greater" => ComparisonOp::Greater,
+            _ => ComparisonOp::GreaterEqual,
+          };
+          compare(args, vec![op; args.len() - 1])
+        }
+        _ => None,
+      },
+      _ => None,
+    }
+  }
+
+  /// The truth value at `point`; `None` where an operand is not a finite
+  /// machine real, for the evaluator to decide.
+  fn value_at(&self, point: &[f64]) -> Option<bool> {
+    match self {
+      Self::Compare(nodes, ops) => {
+        let values = nodes
+          .iter()
+          .map(|n| {
+            let v = n.eval(point);
+            v.is_finite().then_some(Expr::Real(v))
+          })
+          .collect::<Option<Vec<_>>>()?;
+        // The evaluator's own comparison, which treats machine numbers a
+        // few ulps apart as equal.
+        match crate::evaluator::core_eval::compare_values(values, ops).ok()? {
+          Expr::Identifier(ref s) if s == "True" => Some(true),
+          Expr::Identifier(ref s) if s == "False" => Some(false),
+          _ => None,
+        }
+      }
+      Self::And(parts) => {
+        for part in parts {
+          if !part.value_at(point)? {
+            return Some(false);
+          }
+        }
+        Some(true)
+      }
+      Self::Or(parts) => {
+        for part in parts {
+          if part.value_at(point)? {
+            return Some(true);
+          }
+        }
+        Some(false)
+      }
+      Self::Not(part) => part.value_at(point).map(|b| !b),
+    }
   }
 }
 
@@ -6734,12 +6876,12 @@ pub fn region_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut meshes: Vec<Expr> = Vec::new();
   let mut outlines: Vec<Expr> = Vec::new();
   for (k, pred) in predicates.iter().enumerate() {
+    let pred = &RegionPredicate::new(pred, &xvar, &yvar);
     if let Some(cf) = &color_function {
       let cells = region_plot_color_cells(
         pred,
         cf,
         scaling,
-        (&xvar, &yvar),
         (x_min, x_max),
         (y_min, y_max),
         n.min(REGION_PLOT_COLOR_CELLS),
@@ -6751,8 +6893,7 @@ pub fn region_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       continue;
     }
-    let loops =
-      region_plot_loops(pred, &xvar, &yvar, (x_min, x_max), (y_min, y_max), n);
+    let loops = region_plot_loops(pred, (x_min, x_max), (y_min, y_max), n);
     let polygons = region_plot_polygons(&loops);
     if polygons.is_empty() {
       continue;
@@ -6829,13 +6970,8 @@ pub fn region_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       mesh_spec.as_ref().map_or((Vec::new(), Vec::new()), |spec| {
         region_mesh_levels(spec, extent(|p| p.0), extent(|p| p.1))
       });
-    let mesh = region_mesh_lines(
-      pred,
-      (&xvar, &yvar),
-      (x_min, x_max),
-      (y_min, y_max),
-      &mesh_levels,
-    );
+    let mesh =
+      region_mesh_lines(pred, (x_min, x_max), (y_min, y_max), &mesh_levels);
     if !mesh.is_empty()
       && !matches!(&mesh_style, Expr::Identifier(s) if s == "None")
     {
@@ -6984,8 +7120,7 @@ fn region_mesh_levels(
 /// constant x (and of constant y) at `levels` where `pred` holds, each end
 /// bisected onto the region's boundary.
 fn region_mesh_lines(
-  pred: &Expr,
-  (xvar, yvar): (&str, &str),
+  pred: &RegionPredicate,
   (x_min, x_max): (f64, f64),
   (y_min, y_max): (f64, f64),
   (x_levels, y_levels): &(Vec<f64>, Vec<f64>),
@@ -7033,7 +7168,7 @@ fn region_mesh_lines(
   };
   let mut lines = Vec::new();
   for &x in x_levels {
-    let holds = |y: f64| evaluate_condition(pred, xvar, yvar, x, y);
+    let holds = |y: f64| pred.holds(x, y);
     for (a, b) in runs(&holds, y_min, y_max) {
       lines.push(call1(
         "Line",
@@ -7042,7 +7177,7 @@ fn region_mesh_lines(
     }
   }
   for &y in y_levels {
-    let holds = |x: f64| evaluate_condition(pred, xvar, yvar, x, y);
+    let holds = |x: f64| pred.holds(x, y);
     for (a, b) in runs(&holds, x_min, x_max) {
       lines.push(call1(
         "Line",
@@ -7061,10 +7196,9 @@ const REGION_PLOT_COLOR_CELLS: usize = 60;
 /// `cf[x, y]`, the coordinates scaled to 0..1 over the plot range when
 /// `scaling` is set.
 fn region_plot_color_cells(
-  pred: &Expr,
+  pred: &RegionPredicate,
   cf: &Expr,
   scaling: bool,
-  (xvar, yvar): (&str, &str),
   (x_min, x_max): (f64, f64),
   (y_min, y_max): (f64, f64),
   n: usize,
@@ -7080,7 +7214,7 @@ fn region_plot_color_cells(
       let fy = f64::midpoint(fy0, fy1);
       let (cx, cy) =
         (x_min + fx * (x_max - x_min), y_min + fy * (y_max - y_min));
-      if !evaluate_condition(pred, xvar, yvar, cx, cy) {
+      if !pred.holds(cx, cy) {
         continue;
       }
       let (ax, ay) = if scaling { (fx, fy) } else { (cx, cy) };
@@ -7148,9 +7282,7 @@ fn style_color(style: &Expr) -> Option<Expr> {
 /// itself, so straight boundaries (linear inequalities) come out straight
 /// rather than as a staircase of grid steps.
 fn region_plot_loops(
-  pred: &Expr,
-  xvar: &str,
-  yvar: &str,
+  pred: &RegionPredicate,
   (x_min, x_max): (f64, f64),
   (y_min, y_max): (f64, f64),
   n: usize,
@@ -7178,11 +7310,7 @@ fn region_plot_loops(
   let ys = axis(y_min, y_max, 0.0291);
   let inside: Vec<Vec<bool>> = xs
     .iter()
-    .map(|&x| {
-      ys.iter()
-        .map(|&y| evaluate_condition(pred, xvar, yvar, x, y))
-        .collect()
-    })
+    .map(|&x| ys.iter().map(|&y| pred.holds(x, y)).collect())
     .collect();
   if !inside.iter().flatten().any(|&b| b) {
     return Vec::new();
@@ -7225,7 +7353,7 @@ fn region_plot_loops(
           break;
         }
         let mid = (f64::midpoint(lo.0, hi.0), f64::midpoint(lo.1, hi.1));
-        if evaluate_condition(pred, xvar, yvar, mid.0, mid.1) {
+        if pred.holds(mid.0, mid.1) {
           lo = mid;
         } else {
           hi = mid;
@@ -7297,9 +7425,8 @@ fn region_plot_loops(
       }
       let simplified = drop_collinear_points(&chain, span * 1e-9);
       let cell = span / n as f64;
-      let sharpened = sharpen_corners(&simplified, cell, &|x, y| {
-        evaluate_condition(pred, xvar, yvar, x, y)
-      });
+      let sharpened =
+        sharpen_corners(&simplified, cell, &|x, y| pred.holds(x, y));
       (sharpened.len() >= 3).then_some(sharpened)
     })
     .collect()

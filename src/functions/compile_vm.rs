@@ -13,6 +13,7 @@
 //! back to the symbolic evaluation — the way Wolfram's compiled code falls
 //! back to uncompiled evaluation.
 
+use crate::functions::math_ast;
 use crate::functions::polynomial_ast::complex_numeric::C;
 use crate::syntax::{BinaryOperator, ComparisonOp, Expr, UnaryOperator};
 use std::collections::HashMap;
@@ -67,6 +68,8 @@ enum F1 {
   Exp,
   Log,
   Sqrt,
+  Erf,
+  Erfc,
   Abs,
   ArcTan,
   ArcSin,
@@ -630,6 +633,8 @@ impl Comp {
       "Sinh" => one(self, F1::Sinh)?,
       "Cosh" => one(self, F1::Cosh)?,
       "Tanh" => one(self, F1::Tanh)?,
+      "Erf" if args.len() == 1 => one(self, F1::Erf)?,
+      "Erfc" => one(self, F1::Erfc)?,
       "Floor" => one(self, F1::Floor)?,
       "Ceiling" => one(self, F1::Ceiling)?,
       "Round" if args.len() == 1 => one(self, F1::Round)?,
@@ -702,6 +707,25 @@ impl Comp {
         for pair in args.chunks(2) {
           cases.push((self.c(&pair[0])?, self.c(&pair[1])?));
         }
+        N::Which(cases)
+      }
+      "Piecewise" if args.len() == 1 || args.len() == 2 => {
+        let Expr::List(pairs) = &args[0] else {
+          return None;
+        };
+        let mut cases = Vec::with_capacity(pairs.len() + 1);
+        for pair in pairs {
+          let Expr::List(pair) = pair else { return None };
+          let [value, cond] = &pair[..] else {
+            return None;
+          };
+          cases.push((self.c(cond)?, self.c(value)?));
+        }
+        let default = match args.get(1) {
+          Some(e) => self.c(e)?,
+          None => N::Const(V::I(0)),
+        };
+        cases.push((N::Const(V::B(true)), default));
         N::Which(cases)
       }
       "Switch" if args.len() >= 3 && args.len() % 2 == 1 => {
@@ -1097,6 +1121,10 @@ impl Program {
 
   /// Run on bound argument values.
   pub(crate) fn call(&self, values: Vec<V>) -> Option<V> {
+    self.execute(values, false)
+  }
+
+  fn execute(&self, values: Vec<V>, sampling: bool) -> Option<V> {
     if values.len() != self.args.len() {
       return None;
     }
@@ -1109,6 +1137,7 @@ impl Program {
       steps: 0,
       program: self,
       depth: 0,
+      sampling,
     };
     match m.eval(&self.node) {
       Ok(v) | Err(Flow::Return(v)) => Some(v),
@@ -1136,7 +1165,7 @@ impl Program {
       .zip(&self.args)
       .map(|(v, (_, ty, _))| coerce(v, *ty))
       .collect();
-    match self.call(bound) {
+    match self.execute(bound, true) {
       Some(V::R(x)) => x,
       Some(V::I(n)) => n as f64,
       _ => f64::NAN,
@@ -1170,6 +1199,10 @@ struct Machine<'p> {
   program: &'p Program,
   /// How many of those calls are in progress.
   depth: usize,
+  /// Whether the result is one of many samples of a numeric method rather
+  /// than a value to show: `Erfc` is then taken to within an ulp instead of
+  /// rounded from its (much slower) arbitrary-precision value.
+  sampling: bool,
 }
 
 /// The value an evaluator call of a compiled function would bind to an
@@ -1420,9 +1453,9 @@ fn truth(v: &V) -> Result<bool, Flow> {
 fn f1(f: F1, a: &V) -> R {
   use F1::{
     Abs, ArcCos, ArcSin, ArcTan, Arg, Boole, Ceiling, Conjugate, Cos, Cosh,
-    Cot, Csc, EvenQ, Exp, First, Floor, FractionalPart, Im, IntegerPart, Last,
-    Length, Log, Most, N, Norm, OddQ, Range, Re, Rest, Reverse, Round, Sec,
-    Sign, Sin, Sinh, Sqrt, Tan, Tanh, Total,
+    Cot, Csc, Erf, Erfc, EvenQ, Exp, First, Floor, FractionalPart, Im,
+    IntegerPart, Last, Length, Log, Most, N, Norm, OddQ, Range, Re, Rest,
+    Reverse, Round, Sec, Sign, Sin, Sinh, Sqrt, Tan, Tanh, Total,
   };
   let realf = |g: fn(f64) -> f64, cg: fn(C) -> C| {
     move |a: &V| -> R {
@@ -1525,6 +1558,23 @@ fn f1(f: F1, a: &V) -> R {
           }
         }
       }
+      Erf => realf(math_ast::numeric_utils::erf_f64, |z| {
+        let (re, im) = math_ast::erf_complex((z.re, z.im));
+        C::new(re, im)
+      })(a),
+      Erfc => realf(
+        |x| {
+          if x >= 0.0 {
+            math_ast::numeric_utils::erfc_f64(x)
+          } else {
+            2.0 - math_ast::numeric_utils::erfc_f64(-x)
+          }
+        },
+        |z| {
+          let (re, im) = math_ast::erfc_complex((z.re, z.im));
+          C::new(re, im)
+        },
+      )(a),
       ArcTan => realf(f64::atan, |_| C::new(f64::NAN, f64::NAN))(a),
       ArcSin => realf(f64::asin, |_| C::new(f64::NAN, f64::NAN))(a),
       ArcCos => realf(f64::acos, |_| C::new(f64::NAN, f64::NAN))(a),
@@ -1857,6 +1907,7 @@ impl Machine<'_> {
       steps: self.steps,
       program,
       depth: self.depth + 1,
+      sampling: self.sampling,
     };
     let r = stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, || {
       m.eval(&program.node)
@@ -2040,7 +2091,10 @@ impl Machine<'_> {
       }
       N::F1(f, a) => {
         let x = self.eval(a)?;
-        f1(*f, &x)
+        match (f, &x) {
+          (F1::Erfc, V::R(x)) if self.sampling => rval(libm::erfc(*x)),
+          _ => f1(*f, &x),
+        }
       }
       N::F2(f, a, b) => {
         let (x, y) = (self.eval(a)?, self.eval(b)?);

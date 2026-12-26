@@ -1064,6 +1064,51 @@ mod compile {
     );
   }
 
+  // `Piecewise`, `Erf` and `Erfc` run in the machine evaluator and give what
+  // the uncompiled expression does.
+  #[test]
+  fn piecewise_and_error_functions_run_compiled() {
+    clear_state();
+    interpret(
+      "body[x_] := Piecewise[{{Erf[x], x < 0}, {2, x < 1}}, Erfc[x]]; \
+       pw = Compile[{{x, _Real}}, Evaluate[body[x]]]",
+    )
+    .unwrap();
+    assert_eq!(
+      interpret("(pw[#] == body[#]) & /@ {-1.5, -0.5, 0.5, 1.5, 4.}").unwrap(),
+      "{True, True, True, True, True}"
+    );
+    // An integer branch of a real signature comes back real, as does the
+    // default value 0 when no condition holds.
+    assert_eq!(interpret("pw[0.5]").unwrap(), "2.");
+    assert_eq!(
+      interpret("Compile[{{x, _Real}}, Piecewise[{{x, x > 0}}]][-1.]").unwrap(),
+      "0."
+    );
+    assert_eq!(
+      interpret("Compile[{{n, _Integer}}, Piecewise[{{1, n < 0}}, n]][3]")
+        .unwrap(),
+      "3"
+    );
+    // The error functions thread over arrays and take complex arguments.
+    assert_eq!(
+      interpret(
+        "Compile[{{v, _Real, 1}}, Erfc[v]][{-1., 1.3}] == \
+         {Erfc[-1.], Erfc[1.3]}"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "Compile[{{z, _Complex}}, Erf[z] + Erfc[z]/2][1. + 2. I] == \
+         Erf[1. + 2. I] + Erfc[1. + 2. I]/2"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
   // A compiled function that calls itself (through the global symbol that
   // holds it) recurses with its arguments bound at their declared types:
   // integer arrays stay integer arrays and a real signature gives reals.
