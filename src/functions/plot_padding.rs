@@ -1377,6 +1377,10 @@ pub(crate) fn plot_title_band(
         + stacked_script_room(&sl.text, size)
         + subscript
     }
+    // An empty title (`PlotLabel -> ""`) draws nothing but still claims
+    // its line above the plot, as Wolfram sets an empty label like any
+    // other one-line label.
+    Some(_) => block_height(1, plot_title_glyph_font(opts)),
     _ => 0.0,
   }
 }
