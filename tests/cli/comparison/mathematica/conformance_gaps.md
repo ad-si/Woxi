@@ -9708,6 +9708,12 @@ internal hash order. Woxi keeps input order.
   notebook pictures show; only `VertexRenderingFunction -> f` is applied.
   Whether the other legacy rendering options behave the same when delayed
   is not verified.
+- **`GraphPlot[…, VertexLabeling -> True, VertexRenderingFunction -> f]`**:
+  the name labels are set up and to the right of each vertex next to what
+  `f` draws, as stored notebook pictures show. That the labels stay with
+  `VertexRenderingFunction -> None` is taken over from `GraphPlot3D`
+  (verified there), not verified for `GraphPlot`. The exact color WL gives
+  a `Text` that `f` draws without a color of its own is not verified.
 - **`GraphPlot` `PlotStyle`**: Woxi applies `PlotStyle -> s` to the edges
   only (unless `EdgeStyle` is given); how WL combines it with the default
   vertex style is not verified.

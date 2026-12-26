@@ -76,6 +76,14 @@ $ wo 'Head[GraphPlot[{1 -> 2, 2 -> 3}, VertexRenderingFunction -> (Text[#2, #] &
 Graphics
 ```
 
+With `VertexLabeling -> True` each vertex keeps its name label beside
+whatever the rendering function draws:
+
+```scrut
+$ wo 'Length[Cases[GraphPlot[{1 -> 2, 2 -> 3}, VertexLabeling -> True, VertexRenderingFunction -> (Point[#] &)], _Text, Infinity]]'
+3
+```
+
 Given as a delayed rule the setting is not read, and the default
 vertices are drawn:
 
