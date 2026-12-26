@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A graphics `Text` offset is measured by the sizes nested `Style`s give the
+    label's parts, and a label with a subscript by the height of its glyphs.
+    A digit script beside a base with its own size
+    (`Subscript[Style["w", 20], 1]`) is drawn at the script size of the text
+    around it instead of as a much smaller Unicode glyph.
 - In dark mode, `Graphics` primitives and labels without a color directive
     are drawn in the theme's light foreground instead of black, which was
     almost unreadable on a dark page. A picture with its own `Background`
