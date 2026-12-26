@@ -71712,6 +71712,47 @@ mod manipulate {
   }
 
   #[test]
+  fn spec_enabled_nested_dynamic_reads_live_value() {
+    // `Enabled -> Dynamic[kind] === "a"` (stored by Manipulate as
+    // `Dynamic[Dynamic[kind] === "a"]`) compares the live value of `kind`:
+    // every `Dynamic` wrapper inside the condition is unwrapped, not only
+    // the outermost one.
+    let expr = interpret_to_expr(
+      "Manipulate[{kind, s, t}, {{kind, \"a\"}, {\"a\", \"b\"}}, \
+       {{s, 1}, 0, 2, Enabled -> Dynamic[kind] === \"a\"}, \
+       {{t, 1}, 0, 2, Enabled -> Dynamic[Dynamic[kind] === \"b\"]}]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("well-formed manipulate");
+    assert_eq!(
+      spec.control_enabled,
+      vec![
+        ("s".to_string(), "kind === \"a\"".to_string()),
+        ("t".to_string(), "kind === \"b\"".to_string()),
+      ]
+    );
+    let conditions: Vec<Option<String>> = vec![
+      None,
+      Some(spec.control_enabled[0].1.clone()),
+      Some(spec.control_enabled[1].1.clone()),
+    ];
+    assert_eq!(
+      manipulate_enabled_states(
+        &conditions,
+        &[("kind".to_string(), "\"a\"".to_string())]
+      ),
+      vec![true, true, false]
+    );
+    assert_eq!(
+      manipulate_enabled_states(
+        &conditions,
+        &[("kind".to_string(), "\"b\"".to_string())]
+      ),
+      vec![true, false, true]
+    );
+  }
+
+  #[test]
   fn spec_enabled_dynamic_gates_controls() {
     // The Yin-Yang demonstration disables the curve sliders while `YinYang` is
     // True and disables the radius slider otherwise. `Enabled -> Dynamic[cond]`
