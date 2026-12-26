@@ -6624,7 +6624,8 @@ mod range_padding {
 
   /// `VectorPlot3D` sizes its heads as Wolfram does: `Arrowheads` of `0.3`
   /// times the longest arrow (as a fraction of the box side) and tubes a
-  /// twentieth of that arrow thick, drawn by the `Arrow[Tube[…]]` renderer.
+  /// twentieth of that arrow thick, drawn by the `Arrow[Tube[…]]` renderer
+  /// (0.0491 and 0.0164 for `VectorPoints -> 4`).
   #[test]
   fn vector_plot3d_arrowheads_follow_the_longest_arrow() {
     clear_state();
@@ -6633,8 +6634,8 @@ mod range_padding {
         "g = VectorPlot3D[{-y, x, z}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
          VectorPoints -> 4]; \
          {Max[Abs[Cases[g, Arrowheads[{{s_, _}}, ___] :> s, Infinity] - \
-         0.0525]] < 10^-9, Max[Abs[Cases[g, Tube[_, r_] :> r, Infinity] - \
-         0.0175]] < 10^-9, Count[g, CapForm[\"Butt\"], Infinity]}"
+         0.27/5.5]] < 10^-9, Max[Abs[Cases[g, Tube[_, r_] :> r, Infinity] - \
+         0.09/5.5]] < 10^-9, Count[g, CapForm[\"Butt\"], Infinity]}"
       )
       .unwrap(),
       "{True, True, 1}"

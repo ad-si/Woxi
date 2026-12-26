@@ -7532,6 +7532,13 @@ pub(crate) fn region_plot_polygons(loops: &[Vec<(f64, f64)>]) -> Vec<Expr> {
   polygons
 }
 
+/// `VectorScaling -> Automatic` maps the magnitude rescaled to `[0, 1]`, `s`,
+/// to `1/3 + 2/3 (√(1 + 80 s) - 1) / 8` of the full arrow length, as Wolfram
+/// does.
+pub(crate) fn automatic_vector_scaling(s: f64) -> f64 {
+  1.0 / 3.0 + 2.0 / 3.0 * ((1.0 + 80.0 * s).sqrt() - 1.0) / 8.0
+}
+
 /// How `VectorPlot` colors and shapes its vectors, from
 /// `VectorColorFunction`, `VectorColorFunctionScaling`, `VectorStyle` and
 /// `VectorScaling`.
@@ -7999,12 +8006,8 @@ fn vector_arrow_primitives(
     {
       continue;
     }
-    // `VectorScaling -> Automatic` maps the rescaled magnitude `s` to
-    // `1/3 + 2/3 (√(1 + 80 s) - 1) / 8` of the full length, as Wolfram does.
     let len = if style.scaled_lengths {
-      let s = rescale(mag, ranges[4]);
-      arrow_len
-        * (1.0 / 3.0 + 2.0 / 3.0 * ((1.0 + 80.0 * s).sqrt() - 1.0) / 8.0)
+      arrow_len * automatic_vector_scaling(rescale(mag, ranges[4]))
     } else {
       arrow_len
     };

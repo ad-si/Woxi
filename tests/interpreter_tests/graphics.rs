@@ -43636,9 +43636,65 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       };
       assert_eq!(
         lengths(", VectorScale -> {Automatic, Automatic, None}"),
-        "{7/20}"
+        "{9/40}"
       );
-      assert_eq!(lengths(""), "{117/1000, 7/20}");
+      assert_eq!(
+        lengths(", VectorScale -> {Automatic, Automatic, Automatic}"),
+        "{3/40, 9/40}"
+      );
+    }
+
+    /// Regression: the arrows were as long as their vectors were large, so
+    /// a field growing quickly showed only specks near the origin. Wolfram
+    /// draws them all equally long (only the color shows the magnitude)
+    /// unless `VectorScaling -> Automatic` asks for more.
+    #[test]
+    fn vector_plot3d_uniform_arrow_lengths() {
+      let lengths = |opts: &str| {
+        interpret(&format!(
+          "Union[Round[Cases[VectorPlot3D[{{x^3, 0, 0}}, {{x, 0, 1}}, \
+           {{y, 0, 1}}, {{z, 0, 1}}{opts}], \
+           Arrow[Tube[{{p_, q_}}, _]] :> Norm[q - p], Infinity], 1/1000]]"
+        ))
+        .unwrap()
+      };
+      assert_eq!(lengths(""), "{3/20}");
+      assert_eq!(lengths(", VectorScaling -> None"), "{3/20}");
+      assert_eq!(lengths(", VectorPoints -> 3"), "{9/50}");
+      assert_eq!(lengths(", VectorPoints -> 9"), "{1/10}");
+      // The smallest magnitude gives a third of the full length.
+      assert_eq!(
+        lengths(", VectorPoints -> 2, VectorScaling -> Automatic"),
+        "{3/40, 9/40}"
+      );
+    }
+
+    /// The range leaves room for the arrows at its border: half the
+    /// distance between two arrows at each end. Given sample points or a
+    /// given `PlotRange` leave it alone.
+    #[test]
+    fn vector_plot3d_widens_plot_range() {
+      let range = |opts: &str| {
+        interpret(&format!(
+          "Round[PlotRange /. Options[VectorPlot3D[{{1, y, 0}}, {{x, -1, 1}}, \
+           {{y, 0, 10}}, {{z, -1, 1}}{opts}], PlotRange], 1/1000]"
+        ))
+        .unwrap()
+      };
+      assert_eq!(range(""), "{{-6/5, 6/5}, {-1, 11}, {-6/5, 6/5}}");
+      assert_eq!(
+        range(", VectorPoints -> 4"),
+        "{{-611/500, 611/500}, {-1111/1000, 11111/1000}, \
+         {-611/500, 611/500}}"
+      );
+      assert_eq!(
+        range(", VectorPoints -> {{0, 1, 0}}"),
+        "{{-1, 1}, {0, 10}, {-1, 1}}"
+      );
+      assert_eq!(
+        range(", PlotRange -> {{-3, 3}, {0, 9}, {-2, 2}}"),
+        "{{-3, 3}, {0, 9}, {-2, 2}}"
+      );
     }
 
     /// Regression: `PlotStyle -> Opacity[Dynamic[o]]` drew an opaque

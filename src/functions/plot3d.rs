@@ -9462,10 +9462,22 @@ fn evaluate_vector3d(
   None
 }
 
+/// How the length of a `VectorPlot3D` arrow follows its vector's magnitude.
+#[derive(Clone, Copy, PartialEq)]
+enum ArrowLengths {
+  /// Every arrow is as long as the longest one; only the color shows the
+  /// magnitude (the default, `VectorScaling -> None`).
+  Uniform,
+  /// `VectorScaling -> Automatic`: longer for larger magnitudes.
+  Scaled,
+  /// The legacy `VectorScale`: proportional to the magnitude.
+  Proportional,
+}
+
 /// `VectorPlot3D`'s default picture: one `Arrow[Tube[{a, b}], r]` per sample
 /// point (the cell centers of an `n`³ grid, or the given points), its
-/// length proportional to the magnitude (the longest 0.7 of a cell, or
-/// `scale` box sides under `VectorScale -> scale`), drawn through
+/// length set by `lengths` (the longest as Wolfram's for `n` points per
+/// side, or `scale` box sides under `VectorScale -> scale`), drawn through
 /// `Graphics3D` with Wolfram's axes and 1 x 1 x 1 box.
 #[allow(clippy::too_many_arguments)]
 fn vector_plot3d_solid(
@@ -9476,7 +9488,7 @@ fn vector_plot3d_solid(
   scale: Option<f64>,
   color_function: Option<&ColorFn>,
   color_scaling: bool,
-  uniform_lengths: bool,
+  lengths: ArrowLengths,
   styles: &[Vec<Expr>],
   opts: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -9533,11 +9545,19 @@ fn vector_plot3d_solid(
   );
   // In box units each axis spans 1 (BoxRatios {1, 1, 1}), so lengths are
   // measured on the box, then mapped back to data per axis.
-  let cell = 1.0 / n as f64;
+  // Wolfram fits `across` arrows along a side for `VectorPoints -> n`: its
+  // longest arrow is 0.225, 0.18, 0.164, 0.155, 0.15 of the side for
+  // `n = 2 … 6` and `0.9 / n` from there on.
+  let across = if n < 2 {
+    2.0
+  } else if n < 6 {
+    7.0 - 6.0 / n as f64
+  } else {
+    n as f64
+  };
   // `VectorScale -> s` keeps the solid arrows and only resizes them: the
   // longest becomes `s` of the box side.
-  let longest = scale.filter(|s| *s > 0.0).unwrap_or(0.7 * cell);
-  let length_per = longest / m_hi;
+  let longest = scale.filter(|s| *s > 0.0).unwrap_or(0.9 / across);
   // Wolfram sizes every arrow by the longest one, `L` (in box units): an
   // `Arrowheads` size of `0.3 L` -- a fraction of the box's diagonal, so
   // the head of the longest arrow covers about two thirds of it -- and a
@@ -9562,21 +9582,21 @@ fn vector_plot3d_solid(
     ),
   ];
   for ((f, p, v, m), cargs) in samples.iter().zip(&color_args) {
-    // A `None` scaling function (`VectorScale -> {s, aspect, None}`) draws
-    // every arrow as long as the longest one.
-    let per = if uniform_lengths {
-      longest / m
-    } else {
-      length_per
-    };
-    let half = [0, 1, 2].map(|d| 0.5 * v[d] * per * sides[d]);
-    let a = [p[0] - half[0], p[1] - half[1], p[2] - half[2]];
-    let b = [p[0] + half[0], p[1] + half[1], p[2] + half[2]];
     let t = if m_hi > m_lo {
       (m - m_lo) / (m_hi - m_lo)
     } else {
       1.0
     };
+    let per = match lengths {
+      ArrowLengths::Uniform => longest / m,
+      ArrowLengths::Scaled => {
+        longest * crate::functions::field_plot::automatic_vector_scaling(t) / m
+      }
+      ArrowLengths::Proportional => longest / m_hi,
+    };
+    let half = [0, 1, 2].map(|d| 0.5 * v[d] * per * sides[d]);
+    let a = [p[0] - half[0], p[1] - half[1], p[2] - half[2]];
+    let b = [p[0] + half[0], p[1] + half[1], p[2] + half[2]];
     let function_color = color_function
       .filter(|_| bodies.len() == 1)
       .and_then(|cf| cf.directive(cargs, t));
@@ -9638,6 +9658,7 @@ fn vector_plot3d_solid(
   const PLOT_ONLY: &[&str] = &[
     "VectorPoints",
     "VectorScale",
+    "VectorScaling",
     "VectorStyle",
     "VectorMarkers",
     "ColorFunction",
@@ -9660,13 +9681,22 @@ fn vector_plot3d_solid(
     ));
   }
   if !named("PlotRange") {
+    // Automatic sample points widen the range by half the distance between
+    // two of the `across` arrows on each end, so arrows at the border fit
+    // (`{x, -1, 1}` spans ±1.222 for `VectorPoints -> 4`, ±1.2 by default).
+    let margin = if points.is_some() {
+      0.0
+    } else {
+      0.5 / (across - 1.0)
+    };
     g_args.push(rule_expr(
       id_expr("PlotRange"),
       Expr::List(
         [(x0, x1), (y0, y1), (z0, z1)]
           .iter()
           .map(|(lo, hi)| {
-            Expr::List(vec![Expr::Real(*lo), Expr::Real(*hi)].into())
+            let pad = margin * (hi - lo);
+            Expr::List(vec![Expr::Real(lo - pad), Expr::Real(hi + pad)].into())
           })
           .collect::<Vec<_>>()
           .into(),
@@ -9722,7 +9752,8 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut vector_markers = "Arrow"; // "Arrow" or "Tube"
   let mut vector_points: Option<Vec<(f64, f64, f64)>> = None;
   let mut vector_scale: Option<f64> = None;
-  let mut uniform_lengths = false;
+  let mut legacy_lengths: Option<ArrowLengths> = None;
+  let mut lengths = ArrowLengths::Uniform;
   let mut vector_grid: Option<usize> = None;
   let mut color_function: Option<ColorFn> = None;
   let mut vector_color_function_given = false;
@@ -9811,9 +9842,18 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // of the plot's overall width, overriding the automatic
         // one-grid-cell-relative sizing below.
         "VectorScale" => {
-          uniform_lengths = matches!(replacement.as_ref(),
-            Expr::List(items) if matches!(items.get(2),
-              Some(Expr::Identifier(n)) if n == "None"));
+          // A `None` scaling function (`{s, aspect, None}`) draws every
+          // arrow as long as the longest one.
+          legacy_lengths = match replacement.as_ref() {
+            Expr::Identifier(n) if n == "Automatic" => None,
+            Expr::List(items)
+              if matches!(items.get(2),
+              Some(Expr::Identifier(n)) if n == "None") =>
+            {
+              Some(ArrowLengths::Uniform)
+            }
+            _ => Some(ArrowLengths::Proportional),
+          };
           let first = match replacement.as_ref() {
             Expr::List(items) => items.first().cloned(),
             other => Some(other.clone()),
@@ -9825,6 +9865,17 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }) {
             vector_scale = Some(v);
           }
+        }
+        // `VectorScaling -> Automatic` lets the lengths grow with the
+        // magnitude; by default all arrows are equally long.
+        "VectorScaling" => {
+          lengths = if matches!(replacement.as_ref(),
+            Expr::Identifier(v) if v == "Automatic")
+          {
+            ArrowLengths::Scaled
+          } else {
+            ArrowLengths::Uniform
+          };
         }
         // `VectorStyle -> {color, Thickness[t], Arrowheads[a]}` (one style
         // for every field) or `{style1, style2, …}` (one per field, for a
@@ -9861,7 +9912,7 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       vector_scale,
       color_function.as_ref(),
       color_scaling,
-      uniform_lengths,
+      legacy_lengths.unwrap_or(lengths),
       &style_directives,
       &args[4..],
     );
