@@ -24,6 +24,14 @@ recorded so they are not investigated twice.
 form depends on which count is too large. Woxi leaves the call unevaluated
 without a message.
 
+### Long message arguments are not abbreviated
+
+Wolfram prints the expressions inside a message in `Short` form, so a long
+list reads `{1, 2, 3, 4, 5, …, <<990>>}`. Woxi does not implement `Short`, so
+it prints every element. On a large array, such as a 512×512 matrix passed to
+`Fourier` with a string inside, that makes messages megabytes long, and laying
+them out in Woxi Studio takes minutes.
+
 ### `ListPlot3D` of a height array with a three-range `DataRange`
 
 `ListPlot3D[matrix, DataRange -> {{x0, x1}, {y0, y1}, {z0, z1}}]` reports

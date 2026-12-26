@@ -9556,15 +9556,9 @@ fn gaussian_filter_image(
 /// this matches wolframscript's `GaussianMatrix[{radius, sigma}]`
 /// values byte-for-byte (e.g. `{0.0994, 0.8012, 0.0994}` for r=1).
 fn gaussian_filter_kernel(radius: usize, sigma: f64) -> Vec<f64> {
-  let t = sigma * sigma;
-  let len = 2 * radius + 1;
-  let mut kernel: Vec<f64> = Vec::with_capacity(len);
-  let exp_neg_t = (-t).exp();
-  for k_signed in -(radius as i64)..=(radius as i64) {
-    let k_abs = k_signed.unsigned_abs() as f64;
-    let i_k = crate::functions::math_ast::bessel_i(k_abs, t);
-    kernel.push(exp_neg_t * i_k);
-  }
+  let half = discrete_gaussian(sigma * sigma, radius);
+  let mut kernel: Vec<f64> =
+    half[1..].iter().rev().chain(half.iter()).copied().collect();
   let sum: f64 = kernel.iter().sum();
   if sum > 0.0 {
     for v in &mut kernel {
@@ -9572,6 +9566,42 @@ fn gaussian_filter_kernel(radius: usize, sigma: f64) -> Vec<f64> {
     }
   }
   kernel
+}
+
+/// The discrete Gaussian `T(k) = e^-t I_k(t)` for `k = 0..=kmax`.
+///
+/// Where `I_k(t)` fits in a machine number it is evaluated directly. Beyond
+/// that (`t` past about 700, i.e. a standard deviation past about 26) the
+/// factors `e^-t` and `I_k(t)` underflow and overflow, so the values come from
+/// Miller's backward recurrence `I_(k-1) = I_(k+1) + 2 k / t I_k`, normalized
+/// by `I_0 + 2 sum I_k = e^t`, which yields `T(k)` without forming either.
+fn discrete_gaussian(t: f64, kmax: usize) -> Vec<f64> {
+  if t <= 700.0 {
+    let exp_neg_t = (-t).exp();
+    return (0..=kmax)
+      .map(|k| exp_neg_t * crate::functions::math_ast::bessel_i(k as f64, t))
+      .collect();
+  }
+  // T(k) falls off like e^(-k^2 / (2 t)): start far enough beyond both the
+  // requested orders and the bulk of the distribution.
+  let start = kmax.max(t.sqrt() as usize * 40) + 60;
+  let mut values = vec![0.0; start + 2];
+  values[start] = 1e-300;
+  for k in (1..=start).rev() {
+    values[k - 1] = values[k + 1] + 2.0 * k as f64 / t * values[k];
+    if values[k - 1] > 1e250 {
+      // Rescale to keep the recurrence finite; the ratios are what matter.
+      for v in &mut values[k - 1..] {
+        *v *= 1e-250;
+      }
+    }
+  }
+  let total = values[0] + 2.0 * values[1..].iter().sum::<f64>();
+  values.truncate(kmax + 1);
+  for v in &mut values {
+    *v /= total;
+  }
+  values
 }
 
 /// GaussianMatrix[r] / GaussianMatrix[{r, sigma}] — produce the
@@ -9736,12 +9766,9 @@ fn gaussian_derivative_factor(radius: usize, sigma: f64, n: u32) -> Vec<f64> {
   if n == 0 {
     return gaussian_filter_kernel(radius, sigma);
   }
-  let t = sigma * sigma;
-  let discrete = |k: i64| {
-    (-t).exp()
-      * crate::functions::math_ast::bessel_i(k.unsigned_abs() as f64, t)
-  };
   let n = n as i64;
+  let values = discrete_gaussian(sigma * sigma, radius + n as usize);
+  let discrete = |k: i64| values[k.unsigned_abs() as usize];
   let scale = 2f64.powi(n as i32);
   // The factor is even or odd with `n`: computed for `k >= 0` and mirrored,
   // so that symmetric entries agree to the last bit.
