@@ -12,6 +12,14 @@ pub fn pochhammer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if matches!(&args[1], Expr::Integer(0)) {
     return Ok(Expr::Integer(1));
   }
+  // A falling factorial through 0 divides by it.
+  if let (Expr::Real(a), Some(n)) = (&args[0], expr_to_i128(&args[1]))
+    && n < 0
+    && a.fract() == 0.0
+    && (1.0..=-(n as f64)).contains(a)
+  {
+    return Ok(id_expr("ComplexInfinity"));
+  }
   // Both arguments are numeric integers → compute directly
   if let (Some(a), Some(n)) = (expr_to_i128(&args[0]), expr_to_i128(&args[1])) {
     // |n| factors of about log2(|a| + |n|) bits each.
@@ -25,6 +33,9 @@ pub fn pochhammer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let mut denom = BigInt::from(1);
       for i in 1..=abs_n as i128 {
         denom *= BigInt::from(a - i);
+      }
+      if denom == BigInt::from(0) {
+        return Ok(id_expr("ComplexInfinity"));
       }
       let denom_expr = bigint_to_expr(denom);
       let result = div2(Expr::Integer(1), denom_expr);
@@ -203,10 +214,26 @@ pub fn factorial_power_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  let h_expr = args.get(2).cloned().unwrap_or(Expr::Integer(1));
   let Some(k) = expr_to_i128(&args[1]) else {
+    // An order between the integers of exact numbers goes over the Gamma
+    // function: h^k Gamma[x/h + 1]/Gamma[x/h - k + 1].
+    let exact = |e: &Expr| {
+      crate::functions::predicate_ast::is_numeric_q(e)
+        && !crate::syntax::contains_inexact(e)
+    };
+    if args.iter().all(exact)
+      && !matches!(h_expr, Expr::Integer(0))
+      && matches!(&args[1], Expr::FunctionCall { name, .. } if name == "Rational")
+    {
+      let form = crate::functions::primitive_rules::form(
+        "h$^k$ Gamma[x$/h$ + 1]/Gamma[x$/h$ - k$ + 1]",
+        &[("x$", &args[0]), ("k$", &args[1]), ("h$", &h_expr)],
+      );
+      return crate::evaluator::evaluate_expr_to_expr(&form);
+    }
     return Ok(unevaluated(args));
   };
-  let h_expr = args.get(2).cloned().unwrap_or(Expr::Integer(1));
 
   // All-integer fast path with BigInt products (no i128 overflow)
   if let (Some(n), Some(h)) = (expr_to_i128(&args[0]), expr_to_i128(&h_expr)) {
@@ -424,6 +451,13 @@ pub fn gamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let g1 = gamma_incomplete_upper(a, z1)?;
       return crate::evaluator::evaluate_expr_to_expr(&minus2(g0, g1));
     }
+    // The difference is infinite at a pole of the lower limit 0.
+    if matches!(a, Expr::Integer(n) if *n <= 0)
+      && (matches!(z0, Expr::Integer(0)) || matches!(z1, Expr::Integer(0)))
+      && [z0, z1].into_iter().all(|z| try_eval_to_f64(z).is_some())
+    {
+      return Ok(id_expr("ComplexInfinity"));
+    }
     // Numeric when any argument is an inexact (machine) real. Otherwise
     // Wolfram keeps the symbolic Gamma[a, z0, z1] form (it does NOT expand
     // to the difference of one-argument incomplete gammas).
@@ -441,6 +475,16 @@ pub fn gamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Two-argument form: Gamma[a, z] = upper incomplete gamma function
   if args.len() == 2 {
+    let infinite = |e: &Expr| {
+      matches!(e, Expr::Identifier(s) if s == "Infinity")
+        || crate::functions::math_ast::is_neg_infinity(e)
+    };
+    if infinite(&args[0]) && infinite(&args[1]) {
+      return Ok(id_expr("Indeterminate"));
+    }
+    if matches!(&args[1], Expr::Identifier(s) if s == "Infinity") {
+      return Ok(Expr::Integer(0));
+    }
     return gamma_incomplete_upper(&args[0], &args[1]);
   }
 
@@ -607,6 +651,22 @@ fn gamma_incomplete_upper(
       return Ok(id_expr("Infinity"));
     }
     return Ok(id_expr("ComplexInfinity"));
+  }
+  // A complex order has the value of its half-plane: `Gamma[a]` on the
+  // right, a pole on the left and none in between.
+  if is_expr_zero(z)
+    && try_eval_to_f64(a).is_none()
+    && let Some((re, _)) = try_extract_complex_float(a)
+  {
+    return if re > 0.0 {
+      gamma_ast(std::slice::from_ref(a))
+    } else {
+      Ok(id_expr(if re == 0.0 {
+        "Indeterminate"
+      } else {
+        "ComplexInfinity"
+      }))
+    };
   }
   // Same divergences for an inexact zero z: Gamma[0, 0.] = Infinity and
   // Gamma[a, 0.] = ComplexInfinity for a < 0. (a > 0 falls through to the
@@ -1036,6 +1096,25 @@ fn incomplete_beta_ast(
   a: &Expr,
   b: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  // The integrand t^(a - 1) (1 - t)^(b - 1) diverges at 0.
+  if matches!(a, Expr::Integer(0)) && !matches!(z, Expr::Integer(0 | 1))
+    || matches!(a, Expr::Integer(n) if *n < 0)
+      && !matches!(z, Expr::Integer(1))
+      && !matches!(z, Expr::Real(f) if *f == 1.0)
+  {
+    // z^a (1 - z)^-a/a has the derivative t^(a - 1) (1 - t)^(-a - 1).
+    if let (Expr::Integer(a), Expr::Integer(b)) = (a, b)
+      && *a < 0
+      && *b == -*a
+    {
+      let ratio = div2(minus2(Expr::Integer(1), z.clone()), z.clone());
+      return crate::evaluator::evaluate_expr_to_expr(&div2(
+        pow2(ratio, Expr::Integer(*b)),
+        Expr::Integer(*a),
+      ));
+    }
+    return Ok(id_expr("ComplexInfinity"));
+  }
   // Special case: Beta[1, a, b] = Beta[a, b] (complete). wolframscript only
   // performs this reduction when both parameters are numeric; for a symbolic a
   // or b it keeps the three-argument form (e.g. Beta[1, 2, b] stays held).
@@ -1063,7 +1142,6 @@ fn incomplete_beta_ast(
   // i.e. for a numeric positive a.
   if (matches!(z, Expr::Integer(0)) || matches!(z, Expr::Real(f) if *f == 0.0))
     && try_eval_to_f64(a).is_some_and(|af| af > 0.0)
-    && try_eval_to_f64(b).is_some()
   {
     let inexact = matches!(z, Expr::Real(_))
       || contains_inexact_real(a)
@@ -1122,7 +1200,10 @@ fn incomplete_beta_ast(
   //   Beta[z, 1, b] = (1 - (1 - z)^b)/b
   //   Beta[z, a, 1] = (z^a - 0^a)/a   (the lower-limit boundary term 0^a is
   //                                    kept symbolic, matching wolframscript).
-  if !z_is_numeric {
+  // So has a numeric z when the other parameter is a symbol.
+  let is_symbolic =
+    |e: &Expr| !crate::functions::predicate_ast::is_numeric_q(e);
+  if !z_is_numeric || is_symbolic(a) || is_symbolic(b) {
     if matches!(a, Expr::Integer(1)) {
       let num = minus2(
         Expr::Integer(1),
@@ -1196,7 +1277,10 @@ fn incomplete_beta_ast(
     || contains_inexact_real(b);
   if let Some(b_i) = b_whole
     && z_is_numeric
-    && !(inexact_args && b_i > 20)
+    && !(inexact_args
+      && b_i > 20
+      // (Below 0 all terms have the same sign.)
+      && try_eval_to_f64(z).is_none_or(|z| z >= 0.0))
   {
     // B(z; a, b) = Σ_{k=0..b-1} C(b-1, k) (-1)^k z^(a+k) / (a+k)
     // (binomial expansion of (1 - t)^(b-1), integrated term by term).
@@ -1451,6 +1535,15 @@ pub fn beta_regularized_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // BetaRegularized[1, a, b] = 1 (when b > 0)
   if matches!(z_expr, Expr::Integer(1)) && is_positive_numeric(b_expr) {
     return Ok(Expr::Integer(1));
+  }
+
+  // The complete function has a pole at a nonpositive integer: all of the
+  // weight then lies at that end.
+  if matches!(a_expr, Expr::Integer(..=0)) {
+    return Ok(Expr::Integer(1));
+  }
+  if matches!(b_expr, Expr::Integer(0)) {
+    return Ok(Expr::Integer(0));
   }
 
   // Elementary closed forms when one shape parameter is 1 (matching
@@ -1765,11 +1858,16 @@ pub fn inverse_beta_regularized_ast(
 
   // Boundary values for numeric a, b: s == 0 -> 0, s == 1 -> 1.
   if a_num.is_some() && b_num.is_some() {
-    if matches!(s, Expr::Integer(0)) {
-      return Ok(Expr::Integer(0));
+    let inexact = [a, b].iter().any(|e| matches!(e, Expr::Real(_)));
+    if let Expr::Integer(end @ (0 | 1)) = s {
+      return Ok(if inexact {
+        Expr::Real(*end as f64)
+      } else {
+        Expr::Integer(*end)
+      });
     }
-    if matches!(s, Expr::Integer(1)) {
-      return Ok(Expr::Integer(1));
+    if s_num.is_some_and(|s| !(0.0..=1.0).contains(&s)) {
+      return symbolic();
     }
   }
   if let Some(root) = inverse_beta_regularized_exact(s, a, b) {
@@ -2029,6 +2127,9 @@ pub fn marcum_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // a = 0: GammaRegularized[m, b^2/2]
   if is_expr_zero(a) {
+    if matches!(m, Expr::Integer(v) if *v <= 0) {
+      return Ok(Expr::Integer(0));
+    }
     return crate::evaluator::evaluate_expr_to_expr(&call(
       "GammaRegularized",
       vec![
@@ -2050,12 +2151,50 @@ pub fn marcum_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 /// Q_m(a, b) = sum_n Poisson(n; a^2/2) Q(m + n, b^2/2)
+/// `1 - MarcumQ[s, Sqrt[2 p], Sqrt[2 y]]`: the Poisson mixture of lower
+/// regularized gamma functions, each from its own power series. The order
+/// `s` is a positive integer.
+fn marcum_p_numeric(s: f64, p: f64, y: f64) -> f64 {
+  if y <= 0.0 {
+    return 0.0;
+  }
+  let lower_gamma = |s: f64| {
+    let mut term = if s <= 150.0 && y < 500.0 {
+      (1..=s as i32).fold((-y).exp(), |t, i| t * y / f64::from(i))
+    } else {
+      (s * y.ln() - y - lgamma(s + 1.0)).exp()
+    };
+    let mut sum = 0.0;
+    let mut k = s;
+    while term > sum * 1e-18 {
+      sum += term;
+      k += 1.0;
+      term *= y / k;
+    }
+    sum
+  };
+  let mut sum = 0.0;
+  let mut pois = (-p).exp();
+  for n in 0..4000 {
+    sum += pois * lower_gamma(s + n as f64);
+    pois *= p / (n + 1) as f64;
+    if pois < 1e-18 && n as f64 > p {
+      break;
+    }
+  }
+  sum
+}
+
 fn marcum_q_numeric(m: f64, a: f64, b: f64) -> f64 {
   if b <= 0.0 {
     return 1.0;
   }
   let p = a * a / 2.0;
   let y = b * b / 2.0;
+  // Q_m(a, b) = 1 - Q_(1-m)(b, a) for the orders 0, -1, -2, …
+  if m <= 0.0 && m.fract() == 0.0 {
+    return marcum_p_numeric(1.0 - m, y, p);
+  }
   if p == 0.0 {
     return gamma_regularized_numeric(m, y);
   }
@@ -2241,36 +2380,20 @@ pub fn owen_t_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let (re, im) = owen_t_complex(hz, av);
     return Ok(build_complex_float_expr(re, im));
   }
-  // T is even in h.
-  if let Some(inner) = negated_operand(h) {
-    return Ok(call("OwenT", vec![inner, a.clone()]));
+  // T is even in h and odd in a.
+  let flipped =
+    |e: &Expr| strip_negation(e).or_else(|| negated_leading_negative_sum(e));
+  if let Some(inner) = flipped(h) {
+    return owen_t_ast(&[inner, a.clone()]);
+  }
+  if let Some(inner) = flipped(a) {
+    let value = owen_t_ast(&[h.clone(), inner])?;
+    return crate::evaluator::evaluate_expr_to_expr(&times2(
+      Expr::Integer(-1),
+      value,
+    ));
   }
   unevaluated()
-}
-
-/// `x` for an expression of the form `-x` (`Times[-1, x]`).
-fn negated_operand(e: &Expr) -> Option<Expr> {
-  match e {
-    Expr::FunctionCall { name, args }
-      if name == "Times"
-        && args.len() == 2
-        && matches!(args[0], Expr::Integer(-1)) =>
-    {
-      Some(args[1].clone())
-    }
-    Expr::BinaryOp {
-      op: BinaryOperator::Times,
-      left,
-      right,
-    } if matches!(left.as_ref(), Expr::Integer(-1)) => {
-      Some(right.as_ref().clone())
-    }
-    Expr::UnaryOp {
-      op: UnaryOperator::Minus,
-      operand,
-    } => Some(operand.as_ref().clone()),
-    _ => None,
-  }
 }
 
 /// Compute Q(a, z) = 1 - P(a, z) numerically
@@ -2509,6 +2632,9 @@ pub fn inverse_gamma_regularized_ast(
         }));
       }
       let target = gamma_regularized_numeric(av, z0v) - qv;
+      if !(0.0..=1.0).contains(&target) {
+        return symbolic();
+      }
       return Ok(Expr::Real(inverse_gamma_regularized_numeric(av, target)));
     }
     return symbolic();
