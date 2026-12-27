@@ -7981,9 +7981,12 @@ of three linked rings at the default size, pinned to a 32 × 32 × 16
 `PlotRange` and seen from `ViewPoint -> {0, 0, 1}`, draws them across about
 71 % of the picture (outline fit: 69 %, sphere framing: 38 %).
 
-A `Manipulate` frame's *default* sphere framing of a surface with an
-automatic range (`PlotRange -> All` included) uses the sphere that just
-encloses the surface instead, as `Graphics3D` does: three snapshots of an
+A `Manipulate` frame's *default* sphere framing of a surface plotted without
+a `PlotRange` uses the sphere through the corners of its (5 %-padded) box and
+no further margin, since the plot records the range it resolved to: four
+snapshots of an unboxed closed surface at `ImageSize -> {450, 450}` match it
+to within 4 px. With `PlotRange -> All` it uses the sphere that just encloses
+the surface instead, as `Graphics3D` does: three snapshots of an
 unboxed spiral shell at `ImageSize -> {450, 350}` draw it 327, 339 and
 290 px wide (Woxi: 315, 315 and 290 px; the box sphere gave 197 px for the
 first). The 4–8 % shortfall of the first two is not decoded. Whether an
@@ -13260,6 +13263,12 @@ a unit sphere's by 0.5, as in wolframscript. What still differs:
   their edges look blurred. A vector SVG can approximate it with a
   `feGaussianBlur` over the voxel faces, but the 3D painter has no way yet
   to mark which of its triangles form a volume.
+- `PlotTheme -> "Minimal"` is only honored by `ParametricPlot3D` surfaces,
+  where it drops the mesh and the outline; what else the theme sets (axes,
+  box) and its effect on `Plot3D` and the other surface plots is unverified.
+- A `ColorFunction` in `Plot3D`, `ListPlot3D` and `RevolutionPlot3D` colors
+  each facet in one step; WL blends the colors at the samples across it, as
+  Woxi does for `ParametricPlot3D`.
 - `PlotTheme -> "Marketing"` and `Exclusions`/`ExclusionsStyle` in Plot3D
   are ignored. ParametricPlot3D honors `Exclusions -> Automatic` (cutting
   surfaces and curves open where a condition of an `If`, `Which`,

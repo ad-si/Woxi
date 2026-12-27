@@ -12932,15 +12932,17 @@ mod plot3d {
          {{t, 0, 2 Pi}}, Mesh -> None, ColorFunction -> {cf}]"
       )
     };
+    // The flat fills and the end colors of the gradients across a facet.
     let fills = |svg: &str| -> Vec<(u8, u8, u8)> {
-      svg
-        .split("fill=\"rgb(")
-        .skip(1)
-        .filter_map(|s| {
-          let mut it = s.split(')').next()?.split(',').map(|v| v.parse().ok());
-          Some((it.next()??, it.next()??, it.next()??))
-        })
-        .collect()
+      let flat = svg.split("fill=\"rgb(").skip(1).filter_map(|s| {
+        let mut it = s.split(')').next()?.split(',').map(|v| v.parse().ok());
+        Some((it.next()??, it.next()??, it.next()??))
+      });
+      let stops = svg.split("stop-color=\"#").skip(1).filter_map(|s| {
+        let channel = |k: usize| u8::from_str_radix(s.get(k..k + 2)?, 16).ok();
+        Some((channel(0)?, channel(2)?, channel(4)?))
+      });
+      flat.chain(stops).collect()
     };
     let named = export_svg(&plot("\"BlueGreenYellow\""));
     assert_eq!(named, export_svg(&plot("ColorData[\"BlueGreenYellow\"]")));
@@ -97994,15 +97996,15 @@ fn polygon_extent(svg: &str) -> (f64, f64) {
   (x1 - x0, y1 - y0)
 }
 
-/// Inside a `Manipulate` frame, a surface left to its automatic range
-/// (`PlotRange -> All` included) is framed by the sphere that just encloses
+/// Inside a `Manipulate` frame, a surface plotted with `PlotRange -> All`
+/// is framed by the sphere that just encloses
 /// the surface — as `Graphics3D` frames such a scene — not by the sphere
 /// through the corners of its box. Regression: a Demonstration's flat
 /// spiral shell at `ImageSize -> {450, 350}` was drawn 197 px wide where
 /// Wolfram's snapshot has it 327 px wide (now 315 px), and once the box
 /// outline reached past the sphere the picture was squashed vertically.
 #[test]
-fn manipulate_frame_fits_an_automatic_range_surface_by_its_contents() {
+fn manipulate_frame_fits_a_plot_range_all_surface_by_its_contents() {
   // A flat ring: a 6 × 6 × 2 box whose corners lie far outside the ring.
   let plot = |opts: &str| {
     format!(
@@ -98014,13 +98016,13 @@ fn manipulate_frame_fits_an_automatic_range_surface_by_its_contents() {
   };
   let framed =
     |opts: &str| woxi::with_manipulate_frame(|| export_svg(&plot(opts)));
-  let automatic = framed("");
-  assert_eq!(framed(", PlotRange -> All"), automatic);
-  assert_eq!(framed(", PlotRange -> Automatic"), automatic);
-  // A pinned range and an explicit `SphericalRegion -> True` keep the
+  let (width, height) = polygon_extent(&framed(", PlotRange -> All"));
+  // An automatic range (which the plot records as the numbers it resolved
+  // to), a pinned one and an explicit `SphericalRegion -> True` keep the
   // sphere around the box, which draws the ring distinctly smaller.
-  let (width, height) = polygon_extent(&automatic);
+  assert_eq!(framed(", PlotRange -> Automatic"), framed(""));
   for opts in [
+    "",
     ", PlotRange -> {{-3, 3}, {-3, 3}, {-1, 1}}",
     ", SphericalRegion -> True",
   ] {
@@ -98038,6 +98040,92 @@ fn manipulate_frame_fits_an_automatic_range_surface_by_its_contents() {
   );
   // `SphericalRegion -> False` still turns the sphere framing off.
   assert_eq!(framed(", SphericalRegion -> False"), export_svg(&plot("")));
+}
+
+/// Inside a `Manipulate` frame, a surface plotted without a `PlotRange` is
+/// framed by the sphere through the corners of its padded box, with no
+/// further margin. Regression: a Demonstration's closed surface was framed
+/// by its contents and drawn about 1.6 times as large as in Wolfram's
+/// snapshots, whose size this sphere reproduces.
+#[test]
+fn manipulate_frame_fits_an_automatic_range_surface_by_its_box() {
+  let svg = woxi::with_manipulate_frame(|| {
+    export_svg(
+      "ParametricPlot3D[{Cos[u] Sin[v], Sin[u] Sin[v], Cos[v]}, \
+       {u, 0, 2 Pi}, {v, 0, Pi}, PlotPoints -> 41, MaxRecursion -> 0, \
+       Mesh -> None, Boxed -> False, Axes -> False, \
+       ViewPoint -> {0, 0, Infinity}, \
+       ImageSize -> {400, 400}]",
+    )
+  });
+  // A unit sphere fills 90 % of each side of its box, `Scaled[0.05]` being
+  // left free at either end, and the sphere around that box spans √3 sides
+  // (seen without perspective from infinity).
+  let expected = 400.0 * 0.9 / 3.0_f64.sqrt();
+  let (width, height) = polygon_extent(&svg);
+  assert!((width - expected).abs() < 1.0, "{width} vs {expected}");
+  assert!((height - expected).abs() < 1.0, "{height} vs {expected}");
+}
+
+/// `PlotTheme -> "Minimal"` draws a `ParametricPlot3D` surface without mesh
+/// lines or an outline; an explicit `Mesh` overrides it.
+#[test]
+fn parametric_plot3d_minimal_theme_draws_no_mesh() {
+  let plot = |opts: &str| {
+    export_svg(&format!(
+      "ParametricPlot3D[{{u, v, u v}}, {{u, -1, 1}}, {{v, -1, 1}}, \
+       PlotPoints -> 6{opts}]"
+    ))
+  };
+  let minimal = plot(", PlotTheme -> \"Minimal\"");
+  assert_eq!(minimal, plot(", Mesh -> None"));
+  assert_ne!(minimal, plot(""));
+  assert_eq!(
+    plot(", PlotTheme -> \"Minimal\", Mesh -> 3"),
+    plot(", Mesh -> 3")
+  );
+  assert_eq!(
+    interpret(
+      "g = ParametricPlot3D[{u, v, u v}, {u, -1, 1}, {v, -1, 1}, \
+       PlotTheme -> \"Minimal\"]; Count[g, _Line, Infinity]"
+    )
+    .unwrap(),
+    "0"
+  );
+}
+
+/// The colors of a `ColorFunction` are blended across the facets of a
+/// `ParametricPlot3D` surface instead of changing in one step per facet.
+#[test]
+fn parametric_plot3d_color_function_blends_across_facets() {
+  // A flat strip under a white ambient light shows the function's colors
+  // themselves: every facet runs between those of its corners.
+  let plot = |cf: &str, opts: &str| {
+    export_svg(&format!(
+      "ParametricPlot3D[{{u, v, 0}}, {{u, 0, 1}}, {{v, 0, 1}}, \
+       PlotPoints -> 3, MaxRecursion -> 0, Mesh -> None, Boxed -> False, \
+       Axes -> False, Lighting -> {{{{\"Ambient\", White}}}}, \
+       ColorFunction -> {cf}{opts}]"
+    ))
+  };
+  let blended = plot("(GrayLevel[#4] &)", "");
+  assert!(blended.contains("fill=\"url(#"), "{blended}");
+  // The gradients reach the function's values at the ends of the strip,
+  // which no facet's center does.
+  for color in ["stop-color=\"#000000\"", "stop-color=\"#ffffff\""] {
+    assert!(blended.contains(color), "{color}: {blended}");
+  }
+  // The pieces of a clipped surface are blended as well.
+  for opts in [
+    ", PlotRange -> {{0, 0.7}, {0, 1}, {-1, 1}}",
+    ", RegionFunction -> (#1 < 0.7 &)",
+  ] {
+    let clipped = plot("(GrayLevel[#4] &)", opts);
+    assert!(clipped.contains("fill=\"url(#"), "{opts}: {clipped}");
+    assert!(!clipped.contains("#ffffff"), "{opts}: {clipped}");
+  }
+  // One color throughout needs no gradient.
+  assert!(!plot("(Red &)", "").contains("fill=\"url(#"));
 }
 
 /// `ImagePadding` keeps a surface plot's scene out of a band around the

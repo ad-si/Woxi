@@ -37886,3 +37886,32 @@ mod exponentials_and_error_functions {
     }
   }
 }
+
+/// A range whose ends are variables (`{t, span}`) is one independent
+/// variable with its bounds. Regression: it was taken for a list of several
+/// variables, so a first-order equation in one of them was refused with
+/// `NDSolve::dvlen` and nothing was solved.
+#[test]
+fn a_range_with_variable_ends_is_one_independent_variable() {
+  for domain in ["{t, end}", "{t, start, end}", "{t, 0, 2}"] {
+    assert_eq!(
+      interpret(&format!(
+        "start = 0; end = 2; s = NDSolve[{{p'[t] == q[t], q'[t] == -p[t], \
+         p[0] == 1, q[0] == 0}}, {{p, q}}, {domain}]; \
+         Round[{{p[1], q[1]}} /. First[s], 0.001]"
+      ))
+      .unwrap(),
+      "{0.54, -0.841}",
+      "{domain}"
+    );
+  }
+  assert_eq!(
+    interpret(
+      "last = 4; RecurrenceTable[{y[n + 1] == 2 y[n], y[1] == 1}, y, \
+       {n, last}]"
+    )
+    .unwrap(),
+    interpret("RecurrenceTable[{y[n + 1] == 2 y[n], y[1] == 1}, y, {n, 4}]")
+      .unwrap()
+  );
+}
