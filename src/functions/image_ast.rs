@@ -1261,7 +1261,8 @@ fn image3d_canvas(opts: &[Expr], aspect: f64) -> (u32, u32) {
 /// How an `Image3D` volume is seen: the camera of its `ViewPoint` and
 /// `ViewVertical` and the canvas its box is fitted into. World coordinates
 /// center the box at the origin with its longest side 1; columns run along
-/// x, rows along y and slices along z.
+/// x, rows along y and slices along z. The voxels are cubes unless
+/// `BoxRatios` gives the box other proportions.
 #[derive(Clone, Copy)]
 struct Image3DView {
   eye: [f64; 3],
@@ -1270,8 +1271,8 @@ struct Image3DView {
   up: [f64; 3],
   /// Half extents of the box in world units.
   half: [f64; 3],
-  /// The side of one voxel in world units.
-  voxel: f64,
+  /// The sides of one voxel in world units.
+  voxel: [f64; 3],
   /// Canvas points per unit of the projection plane.
   scale: f64,
   /// The projection-plane point at the canvas center.
@@ -1298,11 +1299,15 @@ impl Image3DView {
       let l = dot(a, a).sqrt();
       [a[0] / l, a[1] / l, a[2] / l]
     };
-    let n = dims.iter().copied().max()? as f64;
-    if n == 0.0 {
+    if dims.contains(&0) {
       return None;
     }
-    let half = dims.map(|k| 0.5 * k as f64 / n);
+    let sides = image3d_option(opts, "BoxRatios")
+      .and_then(crate::functions::plot3d::parse_box_ratios)
+      .unwrap_or_else(|| dims.map(|k| k as f64));
+    let longest = sides.iter().copied().fold(0.0, f64::max);
+    let half = sides.map(|s| 0.5 * s / longest);
+    let voxel = [0, 1, 2].map(|a| 2.0 * half[a] / dims[a] as f64);
 
     // The eye sits at the ViewPoint; one at infinity is moved far away.
     let eye = match image3d_option(opts, "ViewPoint").map(parse_view_point) {
@@ -1368,7 +1373,7 @@ impl Image3DView {
       right,
       up,
       half,
-      voxel: 1.0 / n,
+      voxel,
       scale,
       center: (f64::midpoint(u0, u1), f64::midpoint(v0, v1)),
       canvas: (cw, ch),
@@ -1378,7 +1383,7 @@ impl Image3DView {
   /// The canvas point (x right, y down) where image coordinates `p` (in
   /// voxels, from the left-bottom-lowest corner of the box) are seen.
   fn canvas_point(&self, p: [f64; 3]) -> (f64, f64) {
-    let world = [0, 1, 2].map(|a| p[a] * self.voxel - self.half[a]);
+    let world = [0, 1, 2].map(|a| p[a] * self.voxel[a] - self.half[a]);
     let q = [0, 1, 2].map(|a| world[a] - self.eye[a]);
     let dot =
       |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -1500,8 +1505,12 @@ pub fn image3d_rendering(e: &Expr) -> Option<(u32, u32, u8, Vec<f64>)> {
   // solid for bright ones.
   let haze = 0.11;
   let glow = 2.5;
-  let step = 0.5 * voxel;
-  let step_in_voxels = step / voxel;
+  // Half the shortest voxel side, but no more than 4000 steps across the box.
+  let step = voxel
+    .iter()
+    .map(|v| 0.5 * v)
+    .fold(1.0, f64::min)
+    .max(2.5e-4);
 
   let mut out = Vec::with_capacity(cw as usize * ch as usize * 3);
   for py in 0..ch {
@@ -1527,6 +1536,8 @@ pub fn image3d_rendering(e: &Expr) -> Option<(u32, u32, u8, Vec<f64>)> {
         t_in = t_in.max(t1.min(t2));
         t_out = t_out.min(t1.max(t2));
       }
+      let in_voxels = [0, 1, 2].map(|a| step * dir[a] / voxel[a]);
+      let step_in_voxels = dot(in_voxels, in_voxels).sqrt();
       let mut color = [0.0_f64; 3];
       let mut alpha = 0.0_f64;
       if t_out > t_in {
@@ -1540,9 +1551,9 @@ pub fn image3d_rendering(e: &Expr) -> Option<(u32, u32, u8, Vec<f64>)> {
           t += step;
           // Columns run along +x; rows and slices from the top down.
           let Some([r, g, b, a]) = sample_at(
-            (p[0] + half[0]) / voxel,
-            (half[1] - p[1]) / voxel,
-            (half[2] - p[2]) / voxel,
+            (p[0] + half[0]) / voxel[0],
+            (half[1] - p[1]) / voxel[1],
+            (half[2] - p[2]) / voxel[2],
           ) else {
             continue;
           };

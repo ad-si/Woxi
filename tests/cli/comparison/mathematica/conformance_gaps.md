@@ -6783,6 +6783,21 @@ cities have coordinates: a landmark entity such as `Entity["Building", …]`,
 `GeoDisk` around one draws nothing and the map falls back to the whole
 world.
 
+### `EntityValue` images
+
+`EntityValue[entity, EntityProperty[type, "Image"]]` returns a picture
+hosted by the Wolfram Knowledgebase. Woxi ships no such pictures (and knows
+no `"Species"`, `"Person"`, `"Building"`, `"Lake"`, … entities), so it
+answers `Missing[…]`, and whatever is computed from the image fails.
+
+### `VoronoiMesh` with a pair of numbers as its region
+
+`VoronoiMesh[pts, {a, b}]` with plain numbers clips the cells to the
+bounding box of `pts`. The rule was derived from stored Mathematica 14.1
+output for four point sets with positive `a` and `b` outside the points'
+ranges; other magnitudes and signs have not been checked against
+`wolframscript`.
+
 ### `EntityValue` with an unknown association form
 
 With a store registered by `EntityRegister[EntityStore[…]]`,
@@ -9117,7 +9132,8 @@ Wolfram draws an `Image3D` as a translucent volume in a 3-D box. Woxi's
 visual hosts ray-cast the voxels in perspective from the `ViewPoint`
 (with the `ViewVertical` up) onto a canvas of the `ImageSize`, in
 Wolfram's image coordinates (the first slice is the top layer, the first
-row lies at the largest y). `ClipRange` cuts its box out of the volume,
+row lies at the largest y). `BoxRatios` sets the proportions of the box,
+`ClipRange` cuts its box out of the volume,
 `SphericalRegion`, `Method -> {"InterpolateValues" -> True}`, `Axes`,
 `AxesEdge` and `AxesLabel` are honored. The transfer function (black
 voxels as a dark haze, bright ones nearly opaque), the padding, the tick

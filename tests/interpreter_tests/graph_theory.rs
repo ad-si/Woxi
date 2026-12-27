@@ -1627,6 +1627,48 @@ mod voronoi_mesh {
     );
   }
 
+  /// A pair of plain numbers is no coordinate range: the cells are clipped to
+  /// the bounding box of the points, whatever the numbers are.
+  #[test]
+  fn number_pair_clips_to_the_points_bounding_box() {
+    for pts in [
+      "{{0, 0}, {4, 1}, {1, 3}, {3, 2}}",
+      "{{1, 2}, {5, 3}}",
+      "{{0, 0}, {1, 2}, {2, 4}}",
+    ] {
+      assert_eq!(
+        interpret(&format!(
+          "pts = {pts}; VoronoiMesh[pts, {{150, 138}}] === \
+           VoronoiMesh[pts, MinMax /@ Transpose[pts]]"
+        ))
+        .unwrap(),
+        "True",
+        "{pts}"
+      );
+    }
+    assert_eq!(
+      interpret(
+        "MinMax /@ Transpose[MeshCoordinates[VoronoiMesh[\
+         {{10, 12}, {40, 30}, {25, 60}, {31, 20}}, {150, 138}]]]"
+      )
+      .unwrap(),
+      "{{10., 40.}, {12., 60.}}"
+    );
+  }
+
+  /// Points on one axis-parallel line span no box to clip to.
+  #[test]
+  fn number_pair_with_points_on_a_horizontal_line() {
+    assert_eq!(
+      interpret(
+        "pts = {{0, 0}, {1, 0}, {2, 0}}; \
+         VoronoiMesh[pts, {5, 5}] === VoronoiMesh[pts]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
   #[test]
   fn malformed_region_bounds_stay_unevaluated() {
     assert_eq!(

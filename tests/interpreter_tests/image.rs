@@ -280,6 +280,64 @@ mod image_core {
     assert!(svg.contains("width='40' height='60'"), "{svg}");
   }
 
+  /// `Framed` boxes what live and magnifying wrappers show, not the source
+  /// text of their calls.
+  #[test]
+  fn framed_draws_what_live_wrappers_show() {
+    clear_state();
+    let size = |content: &str| {
+      let svg = interpret(&format!(
+        "g = Graphics[{{Disk[]}}, ImageSize -> {{40, 30}}]; \
+         img = Image[ConstantArray[0.5, {{30, 40}}]]; \
+         ExportString[Framed[{content}], \"SVG\"]"
+      ))
+      .unwrap();
+      let end = svg.find('>').unwrap();
+      let root = svg[..end].to_string();
+      let attr = |name: &str| -> f64 {
+        let at = root.find(name).unwrap() + name.len();
+        root[at..].split('"').next().unwrap().parse().unwrap()
+      };
+      (attr("width=\""), attr("height=\""))
+    };
+    for once in [
+      "Dynamic[g]",
+      "Dynamic[img]",
+      "Dynamic[g, TrackedSymbols :> {x}]",
+      "Dynamic[EventHandler[g, \"MouseMoved\" :> {1}]]",
+    ] {
+      assert_eq!(size(once), (50.0, 40.0), "{once}");
+    }
+    for twice in [
+      "Magnify[Dynamic[g], 2]",
+      "Magnify[Dynamic[img], 2]",
+      "Magnify[Dynamic[EventHandler[g, \"MouseMoved\" :> {1}]], 2]",
+      "Magnify[Magnify[g, 2], 1]",
+    ] {
+      assert_eq!(size(twice), (90.0, 70.0), "{twice}");
+    }
+    assert_eq!(
+      size("Magnify[Dynamic[\"ab\"], 2]"),
+      size("Magnify[\"ab\", 2]")
+    );
+    assert_eq!(size("Dynamic[1 + 1]"), size("2"));
+  }
+
+  /// A framed volume is drawn, not printed as `Image3D[…]`.
+  #[test]
+  fn framed_image3d_is_drawn() {
+    clear_state();
+    for content in ["vol", "Dynamic[vol, TrackedSymbols :> {vol}]"] {
+      let svg = interpret(&format!(
+        "vol = Image3D[{{Image[{{{{0.2, 0.9}}, {{0.7, 0.4}}}}]}}, \
+         ImageSize -> 60]; ExportString[Framed[{content}], \"SVG\"]"
+      ))
+      .unwrap();
+      assert!(svg.contains("<image "), "{content}: {svg}");
+      assert!(svg.starts_with("<svg width=\"70\""), "{content}: {svg}");
+    }
+  }
+
   // The CLI keeps the symbolic echo of a magnified image, like wolframscript.
   #[test]
   fn magnified_image_echo_in_cli() {
@@ -637,6 +695,29 @@ mod image_core {
         .unwrap(),
       "False"
     );
+  }
+
+  /// `BoxRatios` sets the proportions of the box a volume is drawn in: a
+  /// single flat slice stretched to a cube fills a taller picture, and
+  /// ratios matching the voxel counts change nothing.
+  #[test]
+  fn image3d_box_ratios_shape_the_volume() {
+    let svg = |opts: &str| {
+      interpret(&format!(
+        "ExportString[Image3D[{{Image[ConstantArray[0.8, {{8, 8}}]]}}{opts}], \
+         \"SVG\"]"
+      ))
+      .unwrap()
+    };
+    let height = |svg: &str| -> f64 {
+      let at = svg.find("height='").unwrap() + 8;
+      svg[at..].split('\'').next().unwrap().parse().unwrap()
+    };
+    let flat = svg("");
+    let cube = svg(", BoxRatios -> {1, 1, 1}");
+    assert!(height(&cube) > 1.4 * height(&flat));
+    assert_eq!(svg(", BoxRatios -> {16, 16, 2}"), flat);
+    assert_eq!(svg(", BoxRatios -> Automatic"), flat);
   }
 
   // ImageDimensions on a valid Image3D returns {width, height, depth}.

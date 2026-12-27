@@ -22506,17 +22506,13 @@ fn render_primitive_smoothing_as_given(
         // It is measured like the box the offset positions, with scripts
         // at their reduced size and their markers drawing nothing, so a
         // panel never reaches past that box over what the label points at.
-        let glyphs_w = styled_text_width(
-          text,
-          styled_ranges,
-          fs,
-          box_line_em,
-          |_| 1.0,
-        ) * if style.font_weight == "bold" {
-          crate::functions::plot_padding::BOLD_WIDTH_SCALE
-        } else {
-          1.0
-        };
+        let glyphs_w =
+          styled_text_width(text, styled_ranges, fs, box_line_em, |_| 1.0)
+            * if style.font_weight == "bold" {
+              crate::functions::plot_padding::BOLD_WIDTH_SCALE
+            } else {
+              1.0
+            };
         let (m_left, m_right, m_bottom, m_top) =
           frame.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |f| f.margins);
         let panel_w = glyphs_w + m_left + m_right;
@@ -56598,6 +56594,18 @@ fn merged_style_layers(expr: &Expr) -> Expr {
   }
 }
 
+/// The content of `Magnify[content]` / `Magnify[content, s]`.
+fn magnify_content(expr: &Expr) -> Option<&Expr> {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if name == "Magnify" && (args.len() == 1 || args.len() == 2) =>
+    {
+      args.first()
+    }
+    _ => None,
+  }
+}
+
 fn resolve_display_item_content(expr: &Expr) -> (Expr, bool) {
   let mut shows_text = false;
   let mut current = expr.clone();
@@ -56648,6 +56656,20 @@ fn resolve_display_item_content(expr: &Expr) -> (Expr, bool) {
           break;
         }
         current = content.clone();
+      }
+      // `Magnify[Dynamic[picture], s]` magnifies what its content shows. (A
+      // picture directly under the `Magnify` was drawn above.)
+      Some(("Magnify", content)) if magnify_content(&current).is_some() => {
+        let mut magnified = match &current {
+          Expr::FunctionCall { args, .. } => args.to_vec(),
+          _ => break,
+        };
+        magnified[0] = resolve_display_item(content);
+        let magnified = call("Magnify", magnified);
+        current = magnified_picture(&magnified)
+          .or_else(|| crate::functions::image_ast::magnified_image(&magnified))
+          .unwrap_or(magnified);
+        break;
       }
       // `ClickPane[content, handler]` shows `content`; the handler needs
       // live clicks. `content` is held, so a state variable holding a
@@ -62147,13 +62169,22 @@ fn framed_box_to_svg(
   }
   // `Framed[EventHandler[content, rules…]]` boxes what the handler shows:
   // its picture, with the mouse events a live widget can deliver recorded
-  // on it. Resolved here, so that the handler's call is not typeset.
-  if matches!(&args[0], Expr::FunctionCall { name, args: handler }
-    if name == "EventHandler" && !handler.is_empty())
-  {
+  // on it. `Framed[Dynamic[expr, opts…]]` boxes the current value of `expr`,
+  // and `Framed[Magnify[…]]` the magnified content, whatever live wrappers
+  // it is under. Resolved here, so that the calls are not typeset.
+  let is_live = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, args: held }
+      if matches!(name.as_str(), "EventHandler" | "Dynamic")
+        && !held.is_empty())
+  };
+  let magnified = magnify_content(&args[0]);
+  if is_live(magnified.unwrap_or(&args[0])) {
     let mut shown = args.to_vec();
     shown[0] = resolve_display_item(&args[0]);
-    return framed_box_to_svg(&shown, default_background);
+    // A `Dynamic` whose content fails to evaluate stays as it is.
+    if !is_live(magnify_content(&shown[0]).unwrap_or(&shown[0])) {
+      return framed_box_to_svg(&shown, default_background);
+    }
   }
 
   let content = &args[0];
@@ -62361,7 +62392,12 @@ fn framed_box_to_svg(
   // `Graphics` is still a call because it only renders at the output stage —
   // is drawn and framed, rather than printed as its own source text.
   let (inner_svg, inner_w, inner_h) = match inner_svg {
-    None if crate::evaluator::lays_out_a_graphic(content) => {
+    None
+      if crate::evaluator::lays_out_a_graphic(content)
+        || magnify_content(content).is_some()
+        || matches!(content, Expr::FunctionCall { name, .. }
+          if name == "Image3D") =>
+    {
       // The plots of a layout (`Framed[Column[{ListPlot[…], …}],
       // Background -> c]`) are as transparent as a lone framed plot, so
       // the frame's `Background` shows through behind each of them.
@@ -62370,9 +62406,11 @@ fn framed_box_to_svg(
       } else {
         crate::evaluator::expr_to_svg(content)
       };
+      // An `Image3D`'s document opens with an XML declaration.
+      let svg = svg.find("<svg").map_or(svg.as_str(), |i| &svg[i..]);
       if svg.starts_with("<svg") {
-        let (w, h) = parse_svg_wh(&svg);
-        (Some(svg), w, h)
+        let (w, h) = parse_svg_wh(svg);
+        (Some(svg.to_string()), w, h)
       } else {
         (None, 0.0, 0.0)
       }
@@ -68533,8 +68571,13 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     if !dynamic_module_state.is_empty()
       && !dynamic_module_body_is_dynamic(&args[0])
     {
-      let control_names = visible_control_variables(&args[1..]);
+      let visible_names = visible_control_variables(&args[1..]);
       unwrapped = guard_module_setup(
+        unwrapped,
+        &visible_names,
+        &mut dynamic_module_state,
+      );
+      unwrapped = guard_nested_module_setup(
         unwrapped,
         &control_names,
         &mut dynamic_module_state,
@@ -73485,6 +73528,164 @@ fn guard_module_setup(
   guarded.extend(button_builds.into_iter().cloned());
   guarded.push(last.clone());
   Expr::CompoundExpr(guarded)
+}
+
+/// Hidden state variables of [`guard_nested_module_setup`]: the values the
+/// module body last ran for, and whether the current pass runs it anew.
+const MODULE_BODY_KEY: &str = "woxiModuleBodyKey$$";
+const MODULE_RERUN: &str = "woxiModuleRerun$$";
+
+/// `body` with the setup statements written right before a `Dynamic` deeper
+/// inside it (see [`guard_nested_module_setup`]) moved to `setups`. Each is
+/// left in place under `If[woxiModuleRerun$$, …]`, or dropped when `keep` is
+/// `false`.
+fn split_nested_setups(
+  body: &Expr,
+  keep: bool,
+  setups: &std::cell::RefCell<Vec<Expr>>,
+) -> Expr {
+  let descend = |e: &Expr| split_nested_setups(e, keep, setups);
+  match body {
+    // Only calls that show or select what they hold are entered: a button's
+    // action or a definition is no part of the module's own evaluation.
+    Expr::FunctionCall { name, .. }
+      if matches!(
+        name.as_str(),
+        "If"
+          | "Which"
+          | "Switch"
+          | "Set"
+          | "Framed"
+          | "Magnify"
+          | "Panel"
+          | "Pane"
+          | "Style"
+          | "Text"
+          | "Item"
+          | "Deploy"
+          | "Labeled"
+          | "Row"
+          | "Column"
+          | "Grid"
+      ) =>
+    {
+      crate::syntax::map_children(body, &descend)
+    }
+    Expr::List(_) => crate::syntax::map_children(body, &descend),
+    Expr::CompoundExpr(items) => {
+      let Some((last, pre)) = items.split_last() else {
+        return body.clone();
+      };
+      if pre.is_empty()
+        || !expr_contains_call(last, &["Dynamic"])
+        || pre.iter().any(|stmt| {
+          expr_contains_call(stmt, &["Dynamic"]) || is_button_assignment(stmt)
+        })
+      {
+        return crate::syntax::map_children(body, &descend);
+      }
+      let setup = Expr::CompoundExpr(pre.to_vec());
+      setups.borrow_mut().push(setup.clone());
+      let shown = descend(last);
+      if keep {
+        Expr::CompoundExpr(vec![
+          call(
+            "If",
+            vec![Expr::Identifier(MODULE_RERUN.to_string()), setup],
+          ),
+          shown,
+        ])
+      } else {
+        shown
+      }
+    }
+    _ => body.clone(),
+  }
+}
+
+/// Guard setup statements nested in what a hoisted `DynamicModule` body
+/// shows: `If[mode == 1, Framed[(pts = start; Dynamic[picture[pts]])]]`.
+///
+/// Like the top-level setup [`guard_module_setup`] handles, they run when
+/// the front end evaluates the module's body, and not when a `Dynamic`
+/// inside refreshes: a mouse action writing `pts` is not undone. The body is
+/// evaluated anew when a variable it reads outside those `Dynamic`s changes,
+/// so the pass notes whether one did and the nested setups run only then.
+/// A variable the body itself assigns is no such input.
+fn guard_nested_module_setup(
+  body: Expr,
+  control_names: &[String],
+  state: &mut Vec<(String, String)>,
+) -> Expr {
+  // The top-level statement sequence is `guard_module_setup`'s concern.
+  let statements = match &body {
+    Expr::CompoundExpr(items) => items.clone(),
+    other => vec![other.clone()],
+  };
+  let setups = std::cell::RefCell::new(Vec::new());
+  let guarded: Vec<Expr> = statements
+    .iter()
+    .map(|stmt| split_nested_setups(stmt, true, &setups))
+    .collect();
+  let mut setups = setups.into_inner();
+  if setups.is_empty() || state.iter().any(|(n, _)| n == MODULE_BODY_KEY) {
+    return body;
+  }
+  // What the body reads outside its `Dynamic`s and held actions.
+  fn outside_dynamics(e: &Expr) -> Expr {
+    match e {
+      Expr::FunctionCall { name, .. }
+        if matches!(name.as_str(), "Dynamic" | "Button") =>
+      {
+        Expr::Identifier("Null".to_string())
+      }
+      Expr::RuleDelayed { .. } => Expr::Identifier("Null".to_string()),
+      _ => crate::syntax::map_children(e, &outside_dynamics),
+    }
+  }
+  let dropped = std::cell::RefCell::new(Vec::new());
+  let mut shown = Vec::new();
+  for stmt in &statements {
+    if crate::syntax::mentions_symbol(stmt, MODULE_SETUP_KEY) {
+      setups.push(stmt.clone());
+    } else {
+      shown.push(outside_dynamics(&split_nested_setups(
+        stmt, false, &dropped,
+      )));
+    }
+  }
+  let mentions = |exprs: &[Expr], name: &str| {
+    exprs
+      .iter()
+      .any(|e| crate::syntax::mentions_symbol(e, name))
+  };
+  let assigns =
+    |exprs: &[Expr], name: &str| exprs.iter().any(|e| assigns_symbol(e, name));
+  let key_vars: Vec<&str> = control_names
+    .iter()
+    .map(String::as_str)
+    .chain(state.iter().map(|(n, _)| n.as_str()))
+    .filter(|n| *n != MODULE_SETUP_KEY)
+    .filter(|n| {
+      !assigns(&shown, n)
+        && (mentions(&shown, n)
+          || (mentions(&setups, n) && !assigns(&setups, n)))
+    })
+    .collect();
+  let key = format!("{{{}}}", key_vars.join(", "));
+  let note = |code: String| crate::syntax::string_to_expr(&code).ok();
+  let (Some(rerun), Some(remember)) = (
+    note(format!("{MODULE_RERUN} = {MODULE_BODY_KEY} =!= {key}")),
+    note(format!("{MODULE_BODY_KEY} = {key}")),
+  ) else {
+    return body;
+  };
+  for name in [MODULE_BODY_KEY, MODULE_RERUN] {
+    state.push((name.to_string(), "Null".to_string()));
+  }
+  let mut out = vec![rerun, remember];
+  out.extend(guarded);
+  Expr::CompoundExpr(out)
 }
 
 /// Whether `stmt` is `var = Button[label, action, …]`.
