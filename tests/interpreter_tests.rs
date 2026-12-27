@@ -3317,6 +3317,40 @@ mod interpreter_tests {
   }
 
   #[test]
+  fn test_grid_cell_constants_draw_letterlike_glyphs_double_struck() {
+    // Regression: a `Grid` text cell typesets its expression through
+    // `expr_to_svg_markup`, which returned the glyph of a constant (`ⅈ` of
+    // `1 + I`, `ⅇ` of `E^x`) raw. The embedded fonts lack those glyphs, so
+    // the renderer drew the whole cell in a fallback face, larger than the
+    // cells beside it. They must be drawn as the double-struck stand-in
+    // letters, as in every other piece of typeset text.
+    for (code, letter) in [
+      ("Grid[{{Style[\"z\", Italic], \" = \", 1 + I}}]", 'i'),
+      ("Grid[{{x + 2 I}}]", 'i'),
+      ("Grid[{{E^x}}]", 'e'),
+    ] {
+      clear_state();
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      assert!(
+        !svg.contains('\u{2147}') && !svg.contains('\u{2148}'),
+        "{code}: the raw U+2147/U+2148 glyph must not be drawn:\n{svg}"
+      );
+      assert!(
+        svg.contains(&format!(
+          "<tspan font-style=\"normal\" font-weight=\"800\" fill=\"none\" \
+           stroke=\"currentColor\" stroke-width=\"0.035em\">{letter}</tspan>"
+        )),
+        "{code}: the constant must be drawn as a double-struck \
+         \"{letter}\":\n{svg}"
+      );
+    }
+    // `π` is in the embedded fonts and stays as it is.
+    clear_state();
+    let svg = interpret("ExportString[Grid[{{Pi}}], \"SVG\"]").unwrap();
+    assert!(svg.contains(">π</text>"), "{svg}");
+  }
+
+  #[test]
   fn test_manipulate_row_style_symbolic_divide_svg_renders_as_fraction() {
     // Regression (Wolfram Demonstrations Project "Diagrammatic
     // Representations of Scientific Formulas"): a `Manipulate`'s

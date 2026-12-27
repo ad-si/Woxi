@@ -812,17 +812,7 @@ impl ControlState {
         // Source form, like the choices: a `TraditionalForm[…]` value has
         // to stay that, not turn into its box rendering.
         let form = woxi::syntax::expr_to_source_form(&expr);
-        // A value saved by another Wolfram build can differ from the
-        // choice recomputed here in the last bits of its machine reals
-        // (`0.23904572186687875` vs `0.23904572186687872`); it is still
-        // that choice, so the popup shows it selected.
-        let index = values.iter().position(|v| *v == form).or_else(|| {
-          let saved = woxi::syntax::string_to_expr(&form).ok()?;
-          values.iter().position(|v| {
-            woxi::syntax::string_to_expr(v)
-              .is_ok_and(|choice| equal_up_to_machine_rounding(&choice, &saved))
-          })
-        });
+        let index = choice_index(values, &form);
         if let Some(i) = index {
           *current_index = i;
           *overflow = None;
@@ -4014,9 +4004,12 @@ impl ManipulateState {
     let updated =
       apply_manipulate_mutations(&self.bindings(), &[mutation.to_string()]);
     for (name, value) in updated {
-      match self.state.iter_mut().find(|(n, _)| *n == name) {
-        Some(slot) => slot.1 = value,
-        None => self.state.push((name, value)),
+      if let Some(slot) = self.state.iter_mut().find(|(n, _)| *n == name) {
+        slot.1 = value;
+      } else if self.controls.iter().any(|c| c.name() == name) {
+        self.apply_variable_updates(vec![(name, value)]);
+      } else {
+        self.state.push((name, value));
       }
     }
     self.reevaluate();
@@ -5793,6 +5786,7 @@ impl ManipulateState {
         value_label_runs,
         value_tooltips,
         current_index,
+        overflow,
         ..
       }) = self.controls.iter_mut().find(
         |c| matches!(c, ControlState::Discrete { name: n, .. } if n == name),
@@ -5826,12 +5820,35 @@ impl ManipulateState {
       *value_label_svgs = new_handles;
       value_label_runs.clone_from(new_runs);
       value_tooltips.clone_from(new_tooltips);
-      let kept = selected.and_then(|v| values.iter().position(|nv| *nv == v));
+      // A value the old list lacked (a saved `i = 14` restored while the list
+      // was still `Range[12]`) is selected once the new list offers it.
+      let regained = overflow.as_ref().and_then(|v| choice_index(values, v));
+      if regained.is_some() {
+        *overflow = None;
+      }
+      let kept = regained.or_else(|| {
+        selected.and_then(|v| values.iter().position(|nv| *nv == v))
+      });
       *current_index = kept.unwrap_or_else(|| values.len().saturating_sub(1));
       selection_moved |= kept.is_none();
     }
     selection_moved
   }
+}
+
+/// The position of the choice whose source form is `form`. A value saved by
+/// another Wolfram build can differ from the choice recomputed here in the
+/// last bits of its machine reals (`0.23904572186687875` vs
+/// `0.23904572186687872`); it is still that choice, so the popup shows it
+/// selected.
+fn choice_index(values: &[String], form: &str) -> Option<usize> {
+  values.iter().position(|v| v == form).or_else(|| {
+    let saved = woxi::syntax::string_to_expr(form).ok()?;
+    values.iter().position(|v| {
+      woxi::syntax::string_to_expr(v)
+        .is_ok_and(|choice| equal_up_to_machine_rounding(&choice, &saved))
+    })
+  })
 }
 
 /// A 2D control's dynamic corners re-resolved to points:
@@ -9582,6 +9599,41 @@ mod tests {
     );
   }
 
+  /// A saved value that only the choice list of the *saved* state offers (the
+  /// list follows another control) selects its choice once the list has been
+  /// re-resolved. Regression: the slider's thumb stayed at the default's
+  /// position while the body and the readout used the saved value.
+  #[test]
+  fn saved_value_selects_choice_of_a_list_grown_by_another_saved_value() {
+    let code = r#"Manipulate[{size, k},
+      {{size, 4}, Range[3, 10]},
+      {{k, 2}, Range[size], Appearance -> "Labeled"}
+    ]"#;
+    let selection = |size: &str, k: &str| {
+      let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+      let mut state =
+        ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+      state.apply_saved_variables(&[
+        ("size".to_string(), size.to_string()),
+        ("k".to_string(), k.to_string()),
+      ]);
+      state.controls.iter().find_map(|c| match c {
+        ControlState::Discrete {
+          name,
+          values,
+          current_index,
+          overflow,
+          ..
+        } if name == "k" => {
+          Some((values.len(), *current_index, overflow.clone()))
+        }
+        _ => None,
+      })
+    };
+    assert_eq!(selection("9", "7"), Some((9, 6, None)));
+    assert_eq!(selection("9", "3"), Some((9, 2, None)));
+  }
+
   /// A hidden `ControlType -> None` variable whose default needs helper code
   /// the Studio cannot run reopens on the value saved in the notebook's
   /// widget dump, not on the failed recomputation.
@@ -10220,6 +10272,92 @@ mod tests {
         "V\u{00B2}"
       ]
     );
+  }
+
+  /// A radio bar in the panel whose choices are plots, under
+  /// `Evaluate@With[…]`, which draws the plots before the panel is built:
+  /// the pictures used to be lost with the whole bar. Its `Dynamic[var, f]`
+  /// setter used to be skipped for a plain assignment.
+  #[test]
+  fn radio_bar_of_drawn_plots_shows_them_and_runs_its_setter() {
+    use woxi::functions::graphics::DisplayNode;
+    fn togglers<'a>(node: &'a DisplayNode, out: &mut Vec<&'a DisplayNode>) {
+      match node {
+        DisplayNode::Toggler { .. } => out.push(node),
+        DisplayNode::Grid(rows, ..) => {
+          rows.iter().flatten().for_each(|c| togglers(c, out));
+        }
+        DisplayNode::Row(items) | DisplayNode::Column(items) => {
+          items.iter().for_each(|c| togglers(c, out));
+        }
+        DisplayNode::Panel(child) | DisplayNode::Backdrop { child, .. } => {
+          togglers(child, out);
+        }
+        _ => {}
+      }
+    }
+    woxi::clear_state();
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[{kind, offset, presses}, \
+         Evaluate@With[{small = ImageSize -> 40}, \
+           Item[Grid[{{RadioButtonBar[Dynamic[kind, \
+             {kind = #; offset = kind + 10; presses++} &], \
+             {1 -> Plot[x, {x, 0, 1}, small], \
+              2 -> Plot[x^2, {x, 0, 1}, small]}]}}]]], \
+         {{kind, 1}, None}, {{offset, 0}, None}, {{presses, 0}, None}]",
+    )
+    .unwrap();
+    let mut state = ManipulateState::from_expr(&expr).expect("a widget");
+    let mut found = Vec::new();
+    for tree in &state.display_trees {
+      togglers(tree, &mut found);
+    }
+    assert_eq!(found.len(), 2);
+    let mut second = String::new();
+    for node in found {
+      let DisplayNode::Toggler {
+        label, mutation, ..
+      } = node
+      else {
+        unreachable!()
+      };
+      assert!(
+        matches!(&**label, DisplayNode::Static { svg: Some(svg), .. }
+          if svg.starts_with("<svg")),
+        "{label:?}"
+      );
+      second.clone_from(mutation);
+    }
+    state.apply_display_mutation(&second);
+    let value = |name: &str| {
+      let slot = state.state.iter().find(|(n, _)| n == name);
+      slot.map(|(_, v)| v.clone()).unwrap_or_default()
+    };
+    assert_eq!(value("kind"), "2");
+    assert_eq!(value("offset"), "12");
+    assert_eq!(value("presses"), "1");
+  }
+
+  /// The formula choices of a menu in the panel read as formulas rather
+  /// than as the values they stand for.
+  #[test]
+  fn panel_menu_lists_its_formula_choices() {
+    woxi::clear_state();
+    let node = woxi::functions::graphics::build_manipulate_display(
+      "PopupMenu[Dynamic[w], {1 -> Style[\"plain\", 12], \
+       2 -> Style[TraditionalForm[HoldForm[a Sin[b t]]], 12], \
+       3 -> Text[TraditionalForm[HoldForm[a + r^2]]]}]",
+      &[("w".to_string(), "2".to_string())],
+    );
+    let woxi::functions::graphics::DisplayNode::Popup { choices, .. } = &node
+    else {
+      panic!("expected a menu, got {node:?}");
+    };
+    let labels: Vec<String> = choices
+      .iter()
+      .map(|(_, label)| label.replace('\u{2009}', " "))
+      .collect();
+    assert_eq!(labels, ["plain", "a sin(b t)", "a + r²"]);
   }
 
   /// A popup choice labeled with a power whose exponent negates a styled
