@@ -100470,9 +100470,10 @@ mod graphics_multi_line_axes_label {
     let two_lines = graphics_with_labels("wwwwwwww\\nof xx", "y");
     let first_line = graphics_with_labels("wwwwwwww", "y");
     let joined = graphics_with_labels("wwwwwwww of xx", "y");
-    let x2 = label_text_x(&two_lines, "wwwwwwww");
-    let x1 = label_text_x(&first_line, "wwwwwwww");
-    let xj = label_text_x(&joined, "wwwwwwww");
+    // The last tick of the x axis moves left as the label takes more room.
+    let x2 = label_text_x(&two_lines, ">30<");
+    let x1 = label_text_x(&first_line, ">30<");
+    let xj = label_text_x(&joined, ">30<");
     assert!((x2 - x1).abs() < 0.01, "{x2} vs {x1}");
     assert!(x2 > xj + 1.0, "{x2} vs {xj}");
   }
