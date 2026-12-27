@@ -17902,6 +17902,25 @@ mod plot3d {
       assert!(raised < plain + 6.0, "{plain} vs {raised}: {svg}");
     }
 
+    // Regression: only one level of scripts was counted, so the exponent of
+    // an exponent's exponent was cut off at the top of the first grid row.
+    #[test]
+    fn grid_text_row_leaves_room_for_scripts_of_scripts() {
+      let picture_y = |text: &str| {
+        first_cell_picture_y(&displayed_svg(&format!(
+          "Grid[{{{{Style[Row[{{\"v = \", TraditionalForm[{text}]}}], 20]}}, \
+           {{Graphics[Circle[], ImageSize -> 50]}}}}]"
+        )))
+      };
+      let one = picture_y("u^(-g)");
+      let two = picture_y("u^(-g u^(-h))");
+      let three = picture_y("u^(-g u^(-h^3))");
+      assert!(two > one + 1.0, "{one} {two}");
+      assert!(three > two + 0.5, "{two} {three}");
+      // A script stays close to the line: no level adds a whole script line.
+      assert!(three < one + 8.0, "{one} {three}");
+    }
+
     /// The markup of a `gap`-point `Spacer` in a `Row` label.
     fn spacer_gap(gap: &str) -> String {
       format!(
