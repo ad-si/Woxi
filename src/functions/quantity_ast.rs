@@ -19,6 +19,34 @@ enum Dimension {
   Money,
 }
 
+/// The radians of an angle `Quantity`: `Pi/6` for 30 degrees. `None` for
+/// anything else, a turn (`"Revolutions"`) included, as in Wolfram.
+pub(crate) fn angle_in_radians(
+  e: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  let (magnitude, unit) = is_quantity(e)?;
+  let Expr::String(unit) = unit else {
+    return None;
+  };
+  // Units per half turn.
+  let half_turn = match unit.as_str() {
+    "Radians" => return Some(Ok(magnitude.clone())),
+    "AngularDegrees" | "Degrees" => 180,
+    "ArcMinutes" | "Arcminutes" => 180 * 60,
+    "ArcSeconds" | "Arcseconds" => 180 * 3600,
+    "Gradians" => 200,
+    "HoursOfRightAscension" => 12,
+    "MinutesOfRightAscension" => 12 * 60,
+    "SecondsOfRightAscension" => 12 * 3600,
+    _ => return None,
+  };
+  Some(crate::evaluator::evaluate_expr_to_expr(&times(vec![
+    magnitude.clone(),
+    const_expr("Pi"),
+    make_rational(1, half_turn),
+  ])))
+}
+
 /// Conversion factor to SI base unit as a rational (numerator, denominator).
 /// E.g. Kilometers → Meters is (1000, 1).
 struct UnitInfo {
@@ -491,6 +519,15 @@ fn get_unit_info(name: &str) -> Option<UnitInfo> {
       dimensions: dims(&[(Mass, 1), (ElectricCurrent, -1), (Time, -2)]),
       to_si: (1, 1),
     },
+    "Webers" => UnitInfo {
+      dimensions: dims(&[
+        (Mass, 1),
+        (Length, 2),
+        (ElectricCurrent, -1),
+        (Time, -2),
+      ]),
+      to_si: (1, 1),
+    },
     "Milliteslas" => UnitInfo {
       dimensions: dims(&[(Mass, 1), (ElectricCurrent, -1), (Time, -2)]),
       to_si: (1, 1000),
@@ -680,6 +717,7 @@ const SI_PREFIXABLE_UNITS: &[&str] = &[
   "Henries",
   "Hertz",
   "Teslas",
+  "Webers",
   "Liters",
 ];
 
@@ -2002,7 +2040,8 @@ pub fn quantity_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let product = times(vec![magnitude, unit]);
         return crate::evaluator::evaluate_expr_to_expr(&product);
       }
-      Ok(make_quantity(magnitude, unit))
+      let quantity = make_quantity(magnitude, unit);
+      Ok(carried(&quantity).unwrap_or(quantity))
     }
     _ => Err(InterpreterError::EvaluationError(
       "Quantity expects 1 or 2 arguments".into(),
@@ -2029,7 +2068,7 @@ pub fn quantity_magnitude_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       // A number (a numeric constant or a complex one included) is a
       // dimensionless quantity: its magnitude is itself.
-      if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+      if is_dimensionless_number(&args[0]) {
         return Ok(args[0].clone());
       }
       Ok(unevaluated("QuantityMagnitude", args))
@@ -2080,6 +2119,16 @@ fn unit_idents_to_strings(unit: &Expr) -> Expr {
   }
 }
 
+/// A number or an infinity.
+fn is_dimensionless_number(e: &Expr) -> bool {
+  crate::functions::predicate_ast::is_numeric_q(e)
+    || crate::functions::math_ast::contains_infinity(e)
+      && matches!(
+        crate::syntax::expr_to_string(e).as_str(),
+        "Infinity" | "-Infinity" | "ComplexInfinity"
+      )
+}
+
 pub fn quantity_unit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(
@@ -2096,7 +2145,7 @@ pub fn quantity_unit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some((_mag, unit)) = is_quantity(&args[0]) {
     Ok(unit_idents_to_strings(unit))
-  } else if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+  } else if is_dimensionless_number(&args[0]) {
     // A number is a dimensionless quantity.
     Ok(Expr::String("DimensionlessUnit".to_string()))
   } else {
@@ -2148,10 +2197,11 @@ fn known_unit_q_recursive(unit: &Expr) -> bool {
     Expr::FunctionCall { name, args } => {
       if (name == "Times" || name == "Divide") && !args.is_empty() {
         args.iter().all(known_unit_q_recursive)
-      } else if name == "Power" && args.len() == 2 {
-        known_unit_q_recursive(&args[0]) && matches!(&args[1], Expr::Integer(_))
       } else {
-        false
+        name == "Power"
+          && args.len() == 2
+          && known_unit_q_recursive(&args[0])
+          && matches!(&args[1], Expr::Integer(_))
       }
     }
     _ => false,
@@ -2187,7 +2237,17 @@ pub fn compatible_unit_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for a in args {
     collect(a, &mut units);
   }
+  // A symbol or a call that is no unit is compatible with nothing, not
+  // even itself.
+  let is_unit = |u: &Expr| {
+    crate::functions::predicate_ast::is_numeric_q(u)
+      || matches!(u, Expr::String(_))
+      || matches!(u, Expr::FunctionCall { name, .. } if name == "IndependentUnit")
+      || temperature_scale(u).is_some()
+      || decompose_unit_expr(u).is_some()
+  };
   let result = match units.split_first() {
+    _ if !units.iter().all(|u| is_unit(u)) => false,
     Some((first, [])) => {
       // A lone unit string must be a known unit.
       !matches!(first, Expr::String(_)) || units_compatible(first, first)
@@ -2377,6 +2437,9 @@ pub fn unit_convert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(result);
   }
+  if let Some(result) = convert_mixed(args) {
+    return result;
+  }
   // 1-arg form: UnitConvert[quantity] → convert to base SI units
   if args.len() == 1 {
     if let Some((_mag, unit)) = is_quantity(&args[0])
@@ -2451,11 +2514,7 @@ pub fn unit_convert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let (Some(from), Some(to)) = (from_info, to_info) {
       // Check dimension compatibility
       if from.dimensions != to.dimensions {
-        return Err(InterpreterError::EvaluationError(format!(
-          "{} and {} are incompatible units.",
-          expr_to_string(unit),
-          expr_to_string(target)
-        )));
+        return Ok(incompatible_units(unit, target));
       }
       // Convert: new_mag = mag * (from_si / to_si)
       let conv = from.si.div(&to.si);
@@ -2472,6 +2531,278 @@ pub fn unit_convert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     Ok(unevaluated("UnitConvert", args))
   }
+}
+
+fn incompatible_units(from: &Expr, to: &Expr) -> Expr {
+  crate::emit_message(&format!(
+    "UnitConvert::compat: {} and {} are incompatible units.",
+    crate::syntax::expr_to_output(from),
+    crate::syntax::expr_to_output(to)
+  ));
+  id_expr("$Failed")
+}
+
+/// The units of `MixedUnit[{u1, …}]`.
+fn mixed_units(unit: &Expr) -> Option<&[Expr]> {
+  match unit {
+    Expr::FunctionCall { name, args } if name == "MixedUnit" => match &args[..]
+    {
+      [Expr::List(units)] if !units.is_empty() => Some(units),
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// The magnitudes and units of `Quantity[MixedMagnitude[{…}],
+/// MixedUnit[{…}]]`.
+fn mixed_parts(q: &Expr) -> Option<(&[Expr], &[Expr])> {
+  let (magnitude, unit) = is_quantity(q)?;
+  let units = mixed_units(unit)?;
+  match magnitude {
+    Expr::FunctionCall { name, args } if name == "MixedMagnitude" => {
+      match &args[..] {
+        [Expr::List(parts)] if parts.len() == units.len() => {
+          Some((parts, units))
+        }
+        _ => None,
+      }
+    }
+    _ => None,
+  }
+}
+
+/// `from` as a multiple of `to`.
+fn unit_ratio(from: &Expr, to: &Expr) -> Option<Si> {
+  let (from, to) = (decompose_unit_expr(from)?, decompose_unit_expr(to)?);
+  (from.dimensions == to.dimensions).then(|| from.si.div(&to.si))
+}
+
+/// A mixed quantity in the last of its units.
+fn mixed_to_plain(q: &Expr) -> Option<Expr> {
+  let (parts, units) = mixed_parts(q)?;
+  let last = units.last()?;
+  let terms = parts
+    .iter()
+    .zip(units)
+    .map(|(m, u)| multiply_magnitude_by_si(m, &unit_ratio(u, last)?).ok())
+    .collect::<Option<Vec<_>>>()?;
+  let total = crate::evaluator::evaluate_expr_to_expr(&plus(terms)).ok()?;
+  Some(make_quantity(total, last.clone()))
+}
+
+/// A plain quantity in the units of a mixed one: whole numbers, and what
+/// remains in the last. `None` for a magnitude that is no real number.
+fn plain_to_mixed(q: &Expr, units: &[Expr]) -> Option<Expr> {
+  let (magnitude, unit) = is_quantity(q)?;
+  crate::functions::math_ast::try_eval_to_f64(magnitude)?;
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let mut parts = Vec::with_capacity(units.len());
+  let mut rest =
+    multiply_magnitude_by_si(magnitude, &unit_ratio(unit, &units[0])?).ok()?;
+  for pair in units.windows(2) {
+    let whole = eval(&call1("IntegerPart", rest.clone()))?;
+    let left = eval(&minus2(rest, whole.clone()))?;
+    parts.push(whole);
+    rest =
+      multiply_magnitude_by_si(&left, &unit_ratio(&pair[0], &pair[1])?).ok()?;
+  }
+  parts.push(rest);
+  if units.len() == 1 {
+    return Some(make_quantity(parts.remove(0), units[0].clone()));
+  }
+  let units = units.iter().map(|u| normalize_unit(u.clone())).collect();
+  Some(call(
+    "Quantity",
+    vec![
+      call1("MixedMagnitude", Expr::List(parts.into())),
+      call1("MixedUnit", Expr::List(units)),
+    ],
+  ))
+}
+
+/// A mixed quantity with parts beyond the next larger unit carried over;
+/// `None` when it is in order. Units without a fixed length (months, years)
+/// are left alone.
+fn carried(q: &Expr) -> Option<Expr> {
+  let (parts, units) = mixed_parts(q)?;
+  if units.iter().any(|u| {
+    matches!(u, Expr::String(s) if matches!(
+      normalize_singular_to_plural(s).as_str(),
+      "Months" | "Years"
+    ))
+  }) {
+    return None;
+  }
+  let values = parts
+    .iter()
+    .map(crate::functions::math_ast::try_eval_to_f64)
+    .collect::<Option<Vec<_>>>()?;
+  let whole = parts[..parts.len() - 1]
+    .iter()
+    .all(|p| matches!(p, Expr::Integer(_)));
+  let one_sign =
+    values.iter().all(|v| *v >= 0.0) || values.iter().all(|v| *v <= 0.0);
+  let mut within = true;
+  for (pair, value) in units.windows(2).zip(&values[1..]) {
+    within &= value.abs() < unit_ratio(&pair[0], &pair[1])?.to_f64();
+  }
+  if whole && one_sign && within {
+    return None;
+  }
+  plain_to_mixed(&mixed_to_plain(q)?, units)
+}
+
+/// An operation on quantities some of which are mixed: done in plain units,
+/// and mixed again when every quantity is mixed in the same units.
+fn with_plain_quantities(
+  head: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let units = args.iter().find_map(mixed_parts)?.1.to_vec();
+  let plain = args
+    .iter()
+    .map(|a| {
+      if mixed_parts(a).is_some() {
+        mixed_to_plain(a)
+      } else {
+        Some(a.clone())
+      }
+    })
+    .collect::<Option<Vec<_>>>()?;
+  let all_mixed = args
+    .iter()
+    .all(|a| is_quantity(a).is_none() || mixed_parts(a).is_some());
+  let result = match crate::evaluator::evaluate_function_call_ast(head, &plain)
+  {
+    Ok(r) => r,
+    Err(e) => return Some(Err(e)),
+  };
+  Some(Ok(
+    all_mixed
+      .then(|| plain_to_mixed(&result, &units))
+      .flatten()
+      .unwrap_or(result),
+  ))
+}
+
+/// `UnitConvert` from or to mixed units.
+fn convert_mixed(args: &[Expr]) -> Option<Result<Expr, InterpreterError>> {
+  let source = args.first()?;
+  if mixed_parts(source).is_some() {
+    let mut plain = args.to_vec();
+    plain[0] = mixed_to_plain(source)?;
+    return Some(unit_convert_ast(&plain));
+  }
+  let units = mixed_units(args.get(1)?)?;
+  let (_, unit) = is_quantity(source)?;
+  if unit_ratio(unit, &units[0]).is_none() {
+    decompose_unit_expr(unit)?;
+    for u in units {
+      decompose_unit_expr(u)?;
+    }
+    return Some(Ok(incompatible_units(unit, &args[1])));
+  }
+  plain_to_mixed(source, units).map(Ok)
+}
+
+/// `UnitSimplify[q]`: the quantity in a single named unit where one exists.
+pub fn unit_simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // The derived units, and the unit each is a power of ten of.
+  const NAMED: &[&str] = &[
+    "Newtons", "Joules", "Watts", "Pascals", "Volts", "Ohms", "Coulombs",
+    "Farads", "Henries", "Webers", "Teslas", "Hertz",
+  ];
+  let q = &args[0];
+  if let Expr::List(items) = q {
+    return Ok(Expr::List(
+      items
+        .iter()
+        .map(|i| unit_simplify_ast(std::slice::from_ref(i)))
+        .collect::<Result<Vec<_>, _>>()?
+        .into(),
+    ));
+  }
+  let Some((magnitude, unit)) = is_quantity(q) else {
+    return Ok(q.clone());
+  };
+  let unit = &normalize_unit_for_output(unit.clone());
+  let Some(info) = decompose_unit_expr(unit) else {
+    return Ok(q.clone());
+  };
+  if info.dimensions.is_empty() {
+    return multiply_magnitude_by_si(magnitude, &info.si);
+  }
+  let has = |names: &[&str]| {
+    info
+      .components
+      .iter()
+      .any(|(n, _)| names.contains(&n.as_str()))
+  };
+  let single = info.components.len() == 1;
+  // Watt-hours are units of their own.
+  if single && info.components[0].1 >= 0
+    || has(&["Hours"]) && has(&["Watts", "Kilowatts", "Megawatts"])
+  {
+    return Ok(q.clone());
+  }
+  // `ratio` target units each, with a prefix for a power of a thousand.
+  let converted = |ratio: &Si, name: &str| {
+    let decimal = SI_PREFIXES.iter().find(|(prefix, k)| {
+      k % 3 == 0
+        && Si::rat((10, 1)).pow(i64::from(*k)).div(ratio).is_one()
+        && get_unit_info(&format!("{prefix}{}", name.to_lowercase())).is_some()
+    });
+    match decimal {
+      Some((prefix, _)) => Ok(make_quantity(
+        magnitude.clone(),
+        str_expr(&format!("{prefix}{}", name.to_lowercase())),
+      )),
+      None => Ok(make_quantity(
+        multiply_magnitude_by_si(magnitude, ratio)?,
+        str_expr(name),
+      )),
+    }
+  };
+  for name in NAMED {
+    if let Some(ratio) = unit_ratio(unit, &str_expr(name)) {
+      return converted(&ratio, name);
+    }
+    let reciprocal = pow2(str_expr(name), Expr::Integer(-1));
+    if name != &"Hertz"
+      && let Some(ratio) = unit_ratio(unit, &reciprocal)
+      && ratio.is_one()
+    {
+      return Ok(make_quantity(magnitude.clone(), reciprocal));
+    }
+  }
+  if info.dimensions.len() == 1 && !single {
+    let (&dimension, &power) =
+      info.dimensions.iter().next().expect("one dimension");
+    let target = si_base_unit_expr(&BTreeMap::from([(dimension, power)]));
+    let ratio = unit_ratio(unit, &target).unwrap_or(info.si);
+    if power == 1
+      && let Expr::String(name) = &target
+      && name != "Kilograms"
+    {
+      return converted(&ratio, name);
+    }
+    // A length among the factors stays when it is the smaller metric unit.
+    if has(&["Centimeters"]) && dimension == Dimension::Length {
+      let target = pow2(str_expr("Centimeters"), Expr::Integer(power.into()));
+      if let Some(ratio) = unit_ratio(unit, &target) {
+        return Ok(make_quantity(
+          multiply_magnitude_by_si(magnitude, &ratio)?,
+          target,
+        ));
+      }
+    }
+    return Ok(make_quantity(
+      multiply_magnitude_by_si(magnitude, &ratio)?,
+      target,
+    ));
+  }
+  Ok(q.clone())
 }
 
 /// UnitDimensions[unit] / UnitDimensions[Quantity[m, unit]] — the physical
@@ -2772,6 +3103,9 @@ fn try_affine_temperature_plus(
 pub fn try_quantity_plus(
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
+  if let Some(result) = with_plain_quantities("Plus", args) {
+    return Some(result);
+  }
   if let Some(result) = try_affine_temperature_plus(args) {
     return Some(result);
   }
@@ -2937,6 +3271,9 @@ pub fn try_quantity_times(
   let has_quantity = args.iter().any(|a| is_quantity(a).is_some());
   if !has_quantity {
     return None;
+  }
+  if let Some(result) = with_plain_quantities("Times", args) {
+    return Some(result);
   }
 
   let mut quantity_args: Vec<(Expr, Expr)> = Vec::new(); // (magnitude, unit)
@@ -3124,6 +3461,13 @@ pub fn try_quantity_divide(
 ) -> Option<Result<Expr, InterpreterError>> {
   let q_a = is_quantity(a);
   let q_b = is_quantity(b);
+  if q_a.is_none() && q_b.is_none() {
+    return None;
+  }
+  if let Some(result) = with_plain_quantities("Divide", &[a.clone(), b.clone()])
+  {
+    return Some(result);
+  }
 
   match (q_a, q_b) {
     (Some((mag_a, unit_a)), Some((mag_b, unit_b))) => {
@@ -3289,6 +3633,14 @@ pub fn try_quantity_compare(
   left: &Expr,
   right: &Expr,
 ) -> Option<std::cmp::Ordering> {
+  if mixed_parts(left).is_some() || mixed_parts(right).is_some() {
+    let plain = |q: &Expr| mixed_to_plain(q).unwrap_or_else(|| q.clone());
+    let (left, right) = (plain(left), plain(right));
+    if mixed_parts(&left).is_some() || mixed_parts(&right).is_some() {
+      return None;
+    }
+    return try_quantity_compare(&left, &right);
+  }
   // A dimensionless quantity (`Quantity[1, "Percent"]`) is the pure number
   // it stands for, so it compares with a plain number.
   match (is_quantity(left), is_quantity(right)) {

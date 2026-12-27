@@ -749,6 +749,20 @@ mod precision {
     assert_eq!(interpret("Precision[10.00`20]").unwrap(), "20.");
   }
 
+  // Two parts of the same precision give exactly that precision, whatever
+  // their values: rounding used to turn some into `19.999999999999996`.
+  #[test]
+  fn precision_of_complex_with_equally_precise_parts_is_exact() {
+    assert_eq!(
+      interpret(
+        "Union[Flatten[Table[Precision[Complex[N[a/97, 20], N[b/89, 20]]], \
+         {a, 1, 40}, {b, 1, 40}]]]"
+      )
+      .unwrap(),
+      "{20.}"
+    );
+  }
+
   #[test]
   fn gaussian_integer() {
     // 2 + 3 I — exact Gaussian integer has infinite precision.

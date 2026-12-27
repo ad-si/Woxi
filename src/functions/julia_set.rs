@@ -285,34 +285,62 @@ pub fn julia_set_plot_ast(
   // function such as `Hue`) receives the escape count scaled to 0..1; the
   // colors of all possible counts are worked out once, up front. A function
   // that gives no color for some count falls back to the default palette.
-  let custom: Option<Vec<Option<(f64, f64, f64)>>> =
-    color_function.as_ref().map(|cf| {
-      (1..=MAX_ITERATIONS)
-        .map(|n| {
-          let t = (n - 1) as f64 / (MAX_ITERATIONS - 1) as f64;
-          crate::functions::plot::color_function_color(
-            cf,
-            (false, false),
-            (t, 0.0),
-            (0.0, 1.0, 0.0, 0.0),
-          )
-          .map(|c| {
-            (
-              c.r.clamp(0.0, 1.0),
-              c.g.clamp(0.0, 1.0),
-              c.b.clamp(0.0, 1.0),
-            )
-          })
-        })
-        .collect()
-    });
-  let color_of = |n: Option<usize>| -> (f64, f64, f64) {
+  let cell = |(r, g, b): (f64, f64, f64)| {
+    Expr::List(vec![Expr::Real(r), Expr::Real(g), Expr::Real(b)].into())
+  };
+  let color_at = |cf: &Expr, t: f64| -> Option<Expr> {
+    // The components of an `RGBColor` are taken over as they are: the
+    // integers of `RGBColor[1, 0, 0]` stay integers.
+    if matches!(cf, Expr::Function { .. } | Expr::NamedFunction { .. })
+      && let Ok(color) = evaluate_expr_to_expr(&Expr::CurriedCall {
+        func: Box::new(cf.clone()),
+        args: vec![Expr::Real(t)],
+      })
+      && let Expr::FunctionCall { name, args } = &color
+      && name == "RGBColor"
+      && args.len() == 3
+      && args.iter().all(|a| {
+        crate::functions::math_ast::try_eval_to_f64(a)
+          .is_some_and(|v| (0.0..=1.0).contains(&v))
+      })
+    {
+      return Some(Expr::List(args.clone()));
+    }
+    crate::functions::plot::color_function_color(
+      cf,
+      (false, false),
+      (t, 0.0),
+      (0.0, 1.0, 0.0, 0.0),
+    )
+    .map(|c| {
+      cell((
+        c.r.clamp(0.0, 1.0),
+        c.g.clamp(0.0, 1.0),
+        c.b.clamp(0.0, 1.0),
+      ))
+    })
+  };
+  let custom: Option<Vec<Option<Expr>>> = color_function.as_ref().map(|cf| {
+    (1..=MAX_ITERATIONS)
+      .map(|n| color_at(cf, (n - 1) as f64 / (MAX_ITERATIONS - 1) as f64))
+      .collect()
+  });
+  // The set itself is black, except under a pure function, which colors it
+  // by 1/2.
+  let interior = color_function
+    .as_ref()
+    .filter(|cf| {
+      matches!(cf, Expr::Function { .. } | Expr::NamedFunction { .. })
+    })
+    .and_then(|cf| color_at(cf, 0.5))
+    .unwrap_or_else(|| cell((0.0, 0.0, 0.0)));
+  let color_of = |n: Option<usize>| -> Expr {
     match n {
-      None => (0.0, 0.0, 0.0),
+      None => interior.clone(),
       Some(n) => custom
         .as_ref()
-        .and_then(|table| table[n.clamp(1, MAX_ITERATIONS) - 1])
-        .unwrap_or_else(|| PALETTE[n.clamp(1, PALETTE.len()) - 1]),
+        .and_then(|table| table[n.clamp(1, MAX_ITERATIONS) - 1].clone())
+        .unwrap_or_else(|| cell(PALETTE[n.clamp(1, PALETTE.len()) - 1])),
     }
   };
   // Rows from the bottom up, each pixel sampled at its center.
@@ -323,8 +351,7 @@ pub fn julia_set_plot_ast(
         (0..cols)
           .map(|j| {
             let x = x0 + (x1 - x0) * (j as f64 + 0.5) / cols as f64;
-            let (r, g, b) = color_of(escape_time(&coeffs, (x, y), radius));
-            Expr::List(vec![Expr::Real(r), Expr::Real(g), Expr::Real(b)].into())
+            color_of(escape_time(&coeffs, (x, y), radius))
           })
           .collect(),
       )
