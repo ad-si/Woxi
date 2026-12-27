@@ -27911,6 +27911,22 @@ fn is_number_token(item: &Expr) -> bool {
       && s.chars().all(|c| c.is_ascii_digit() || c == '.'))
 }
 
+/// Whether a box is a built-up fraction, possibly styled or tagged
+/// (`StyleBox[FractionBox[…], …]`).
+fn is_fraction_box_item(item: &Expr) -> bool {
+  match item {
+    Expr::FunctionCall { name, args } if name == "FractionBox" => {
+      is_fraction_box_args(args)
+    }
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "StyleBox" | "TagBox" | "FormBox") =>
+    {
+      args.first().is_some_and(is_fraction_box_item)
+    }
+    _ => false,
+  }
+}
+
 /// The small gray `×` the front end shows between two numbers multiplied
 /// side by side (its `AutoMultiplicationSymbol`).
 fn auto_multiplication_symbol(font_size: f64) -> BoxLayout {
@@ -28239,6 +28255,14 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
           // preceding token (e.g. the trailing digit of a list element).
           if i > 0 && matches!(&items[i], Expr::String(s) if s == ",") {
             x += ch * 0.2;
+          }
+          // Fractions set side by side (`Row[{a/b, 1/c}]`) are parted by a
+          // medium space, so their rules do not run together into one.
+          if i > 0
+            && is_fraction_box_item(&items[i - 1])
+            && is_fraction_box_item(&items[i])
+          {
+            x += font_size * 4.0 / 18.0;
           }
           x += op_space;
           let dy = max_baseline - child.baseline;

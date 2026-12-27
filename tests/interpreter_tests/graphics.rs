@@ -106343,3 +106343,59 @@ mod derivative_prime_marks {
     );
   }
 }
+
+mod chart_title_fractions {
+  use super::*;
+
+  /// The x offset of each fraction of a typeset title together with the
+  /// length of its rule. A fraction of one-glyph parts is a group holding
+  /// its numerator's group, then the rule.
+  fn rule_ends(svg: &str) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    let mut xs: Vec<f64> = Vec::new();
+    for part in svg.split('<') {
+      if let Some(rest) = part.strip_prefix("g transform=\"translate(") {
+        xs.push(rest.split(',').next().unwrap().parse().unwrap());
+      } else if part.starts_with("line x1=\"0\"") {
+        let x2: f64 = part
+          .split("x2=\"")
+          .nth(1)
+          .unwrap()
+          .split('"')
+          .next()
+          .unwrap()
+          .parse()
+          .unwrap();
+        out.push((xs[xs.len() - 2], x2));
+      }
+    }
+    out
+  }
+
+  /// A chart's `PlotLabel` sets its fractions at the title size, as
+  /// `Graphics` and `Plot` do, not shrunk to three quarters of it.
+  #[test]
+  fn bar_chart_title_fraction_keeps_title_size() {
+    let svg = export_svg(
+      "BarChart[{1, 2}, PlotLabel -> Style[Row[{\"K = \", x/y}], 18]]",
+    );
+    assert!(svg.contains("<line x1=\"0\""), "{svg}");
+    assert!(!svg.contains("font-size=\"13.5\""), "{svg}");
+  }
+
+  /// Fractions side by side are parted by a medium space, so their rules
+  /// do not run together into a single bar.
+  #[test]
+  fn juxtaposed_fraction_rules_are_parted() {
+    for head in ["Graphics[{}", "BarChart[{1, 2}"] {
+      let svg = export_svg(&format!(
+        "{head}, PlotLabel -> Style[Row[{{a/b, 1/c}}], 18]]"
+      ));
+      let rules = rule_ends(&svg);
+      assert_eq!(rules.len(), 2, "{svg}");
+      let first_end = rules[0].0 + rules[0].1;
+      let gap = rules[1].0 - first_end;
+      assert!((gap - 4.0).abs() < 0.15, "gap {gap}: {svg}");
+    }
+  }
+}
