@@ -51530,15 +51530,23 @@ fn fill_bare_picture(svg: &str) -> String {
     }
     let root = &head[head.rfind("<svg ")?..];
     let area = &svg[clip..];
-    let area = &area[area.find("<rect x=\"0\" y=\"0\" ")?..];
+    let area = &area[area.find("<rect ")?..];
     let number = |attr: Option<&str>| attr?.parse::<f64>().ok();
     // The clip is in the picture's own units, which a magnified one is not
     // shown at.
     let mut view_box = find_svg_attr(root, "viewBox")?.split_whitespace();
     let (w, h) = (number(view_box.nth(2))?, number(view_box.next())?);
     let area = &area[..area.find('>')?];
-    let area_w = number(find_svg_attr(area, " width"))?;
-    let area_h = number(find_svg_attr(area, " height"))?;
+    // The clip starts at the drawing area's corner, or half a stroke before
+    // it when it leaves room for lines along the edges of an explicit
+    // range; either way it reaches as far past the far edges.
+    let x = number(find_svg_attr(area, " x"))?;
+    let y = number(find_svg_attr(area, " y"))?;
+    if !(-1.0..=0.0).contains(&x) || !(-1.0..=0.0).contains(&y) {
+      return None;
+    }
+    let area_w = number(find_svg_attr(area, " width"))? + 2.0 * x;
+    let area_h = number(find_svg_attr(area, " height"))? + 2.0 * y;
     // The height of a picture is rounded to whole points, so its margin is
     // only one point up to that rounding.
     let is_bare =
