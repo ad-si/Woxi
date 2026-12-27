@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `PlotMarkers -> "*"` draws a star centered on its data point instead of a
+    text asterisk hanging above it, and `Style[Text[…], Background -> color]`
+    in a plot's `Epilog` paints the panel behind the label.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,

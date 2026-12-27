@@ -18009,6 +18009,26 @@ pub(crate) fn shaped_marker_outline(
   None
 }
 
+/// The outline of a five-armed asterisk with one arm pointing up (y down):
+/// arms of length `r` and half-width `hw` that meet at `(0, cy)`.
+fn asterisk_outline(r: f64, hw: f64, cy: f64) -> Vec<(f64, f64)> {
+  use std::f64::consts::PI;
+  // Neighboring arms' edges cross this far from the center.
+  let notch = hw / (PI / 5.0).sin();
+  (0..5)
+    .flat_map(|arm| {
+      let (sin, cos) = (2.0 * PI * f64::from(arm) / 5.0).sin_cos();
+      let (notch_sin, notch_cos) =
+        (2.0 * PI * (f64::from(arm) + 0.5) / 5.0).sin_cos();
+      [
+        (r * sin - hw * cos, cy - r * cos - hw * sin),
+        (r * sin + hw * cos, cy - r * cos + hw * sin),
+        (notch * notch_sin, cy - notch * notch_cos),
+      ]
+    })
+    .collect()
+}
+
 /// The outline of a geometric text glyph marker (`PlotMarkers -> "●"`) as
 /// WL's font draws it: points around the data point (y down), measured at
 /// font size 10 from wolframscript's SVG glyphs and scaled to `size`, and
@@ -18032,6 +18052,10 @@ pub(crate) fn glyph_marker_outline(
     poly(&[(0.0, cy - hh), (hw, cy), (0.0, cy + hh), (-hw, cy)])
   };
   Some(match glyph {
+    // WL's asterisk hangs at the height of an operator, its arms meeting
+    // just below the point, rather than up at the capitals' height where
+    // text fonts put it (measured from the front end's rendering).
+    "*" => (poly(&asterisk_outline(1.9, 0.33, 0.65)), None),
     "●" => (circle(3.17, 0.63), None),
     "\u{F750}" => (circle(1.98, 0.635), None),
     "○" => (circle(2.96, 0.53), Some(0.42 * k)),
