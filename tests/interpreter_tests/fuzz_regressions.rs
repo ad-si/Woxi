@@ -50482,8 +50482,9 @@ mod mutated_test_snippets {
     for (input, expected) in [
       ("Chop[0. + 0. I]", "0"),
       (
-        "N[ArcTanh[Sin[1]] - Log[Sec[1] + Tan[1]]]",
-        "2.220446049250313*^-16",
+        // The last digit depends on the platform's math library.
+        "Abs[N[ArcTanh[Sin[1]] - Log[Sec[1] + Tan[1]]]] < 10^-15",
+        "True",
       ),
       (
         r#"MakeExpression["f[x, y]", StandardForm]"#,
@@ -51075,9 +51076,12 @@ mod mutated_test_snippets {
         "Around[UniformDistribution[{a, b}]]",
         "Around[(a + b)/2, (-a + b)/(2*Sqrt[3])]",
       ),
+      ("Around[CauchyDistribution[0, 1]][\"Value\"]", "0."),
       (
-        "Around[CauchyDistribution[0, 1]]",
-        "Around[0., 1.8373372014715832]",
+        // The last digit depends on the platform's math library.
+        "Abs[Around[CauchyDistribution[0, 1]][\"Uncertainty\"] \
+         - 1.8373372014715832] < 10^-14",
+        "True",
       ),
       (
         "Around[BetaDistribution[2, 2]]",

@@ -51454,10 +51454,11 @@ pub fn combine_layout_svgs(
 }
 
 /// A bare picture (no axes, frame or label) keeps one empty point on its
-/// right and bottom. Stretch its drawing over that point, so it fills the
+/// right and bottom, or half a point on every side under an explicit
+/// `PlotRange`. Stretch its drawing over that room, so it fills the
 /// whole size the picture is shown at; anything else is returned as it is.
 fn fill_bare_picture(svg: &str) -> String {
-  let scale = || -> Option<(f64, f64)> {
+  let scale = || -> Option<(f64, f64, f64)> {
     let clip = svg.find("<clipPath id=\"plotClip_")?;
     // The clip of the picture itself comes before anything it draws: only
     // the `<svg>` tags it is nested in and its `<defs>` precede it.
@@ -51471,23 +51472,36 @@ fn fill_bare_picture(svg: &str) -> String {
     }
     let root = &head[head.rfind("<svg ")?..];
     let area = &svg[clip..];
-    let area = &area[area.find("<rect x=\"0\" y=\"0\" ")?..];
+    let edge = area.starts_with("<clipPath id=\"plotClip_edge_");
+    let area = &area[area.find("<rect ")?..];
     let number = |attr: Option<&str>| attr?.parse::<f64>().ok();
     // The clip is in the picture's own units, which a magnified one is not
     // shown at.
     let mut view_box = find_svg_attr(root, "viewBox")?.split_whitespace();
     let (w, h) = (number(view_box.nth(2))?, number(view_box.next())?);
     let area = &area[..area.find('>')?];
-    let area_w = number(find_svg_attr(area, " width"))?;
-    let area_h = number(find_svg_attr(area, " height"))?;
+    // The clip of an explicit range reaches past the drawing by the outer
+    // half of a line along its edge. One that starts anywhere else belongs
+    // to a letterboxed or labeled picture.
+    let side = |start: &str, length: &str| -> Option<f64> {
+      let bleed = -number(find_svg_attr(area, start))?;
+      let at_edge = bleed == 0.0 || (edge && bleed == EDGE_BLEED);
+      at_edge
+        .then(|| number(find_svg_attr(area, length)))?
+        .map(|l| l - 2.0 * bleed)
+    };
+    let (area_w, area_h) = (side(" x", " width")?, side(" y", " height")?);
     // The height of a picture is rounded to whole points, so its margin is
     // only one point up to that rounding.
     let is_bare =
       |full: f64, area: f64| area > 0.0 && (0.5..=1.5).contains(&(full - area));
-    (is_bare(w, area_w) && is_bare(h, area_h))
-      .then_some((w / area_w, h / area_h))
+    (is_bare(w, area_w) && is_bare(h, area_h)).then_some((
+      w / area_w,
+      h / area_h,
+      if edge { EDGE_BLEED } else { 0.0 },
+    ))
   };
-  let Some((sx, sy)) = scale() else {
+  let Some((sx, sy, inset)) = scale() else {
     return svg.to_string();
   };
   let (Some(start), Some(end)) =
@@ -51495,10 +51509,15 @@ fn fill_bare_picture(svg: &str) -> String {
   else {
     return svg.to_string();
   };
+  let drawing = &svg[start..end];
+  let drawing = if inset > 0.0 {
+    format!("<g transform=\"translate(-{inset} -{inset})\">{drawing}</g>")
+  } else {
+    drawing.to_string()
+  };
   format!(
-    "{}\n<g transform=\"scale({sx:.5} {sy:.5})\">{}</g>\n{}",
+    "{}\n<g transform=\"scale({sx:.5} {sy:.5})\">{drawing}</g>\n{}",
     &svg[..start],
-    &svg[start..end],
     &svg[end..]
   )
 }

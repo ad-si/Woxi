@@ -5,6 +5,15 @@
 - `Graphics` with a `PlotLabel` shows what lies just past the top of an
     explicit `PlotRange` in the label's band, behind the label, unless
     `PlotRangeClipping -> True` is given.
+- Pictures with an explicit `PlotRange` stacked in a `Grid` with zero
+    `Spacings` touch again instead of showing a seam between them.
+- `ParametricPlot` and `PolarPlot` honor an explicit `PlotRangePadding`:
+    it widens an explicit `PlotRange` and replaces the default margin
+    around the curve, so primitives drawn just outside the range stay
+    visible.
+- `Fourier` of lists whose length is no power of two takes its roots of
+    unity from reduced angles, so the transform of real data is exactly
+    conjugate-symmetric and matches Wolfram to the last digit.
 - `NDSolve` and `RecurrenceTable` accept a range with a symbolic end
     (`{t, tmax}`) again, instead of reporting `::dvlen`.
 - `Graphics3D` lights a flat face under a `"Point"` or `"Spot"` light spot by
