@@ -150,6 +150,26 @@ pub fn rsolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     );
   }
 
+  let equation = minus2(rec_lhs.clone(), rec_rhs.clone());
+  let mut offsets = Vec::new();
+  if all_func_offsets(&equation, &func_name, &var_name, &mut offsets) {
+    offsets.sort_unstable();
+    offsets.dedup();
+    if let Some(solution) = crate::functions::rsolve_linear::recurrence(
+      &equation, &offsets, &func_name, &var_name,
+    )
+    .and_then(|r| {
+      crate::functions::rsolve_linear::solve(&r, &var_name, &conditions)
+    }) {
+      return Ok(wrap_rsolve_result(
+        solution,
+        &func_name,
+        &var_name,
+        return_as_func_call,
+      ));
+    }
+  }
+
   // Try to solve as constant-coefficient linear recurrence
   // Extract: a[n+k] = c_{k-1}*a[n+k-1] + ... + c_0*a[n]
   if let Some(solution) = solve_const_coeff_linear(
@@ -1714,6 +1734,39 @@ fn build_first_order_with_ic(
     plus2(Expr::Integer(off), n_var)
   };
   let power = pow2(Expr::Integer(rn), exponent);
+  // `2 4^n` is `2^(1 + 2 n)`.
+  let square_root = (2..=rn).find(|b| {
+    let mut p = *b;
+    while p < rn {
+      p *= b;
+    }
+    p == rn
+  });
+  if let Some(b) = square_root.filter(|b| *b < rn)
+    && v % b == 0
+  {
+    let (mut j, mut e, mut p) = (0, 0, 1);
+    while p < rn {
+      p *= b;
+      e += 1;
+    }
+    while v % b == 0 {
+      v /= b;
+      j += 1;
+    }
+    let power = pow2(
+      Expr::Integer(b),
+      plus2(
+        Expr::Integer(j + e * off),
+        times2(Expr::Integer(e), id_expr(var_name)),
+      ),
+    );
+    return Some(if v == 1 {
+      power
+    } else {
+      times2(Expr::Integer(v), power)
+    });
+  }
   let result = if v == 1 {
     power
   } else if v == -1 {
@@ -2320,6 +2373,83 @@ fn build_solution(
 /// and the coupled form `RecurrenceTable[{…}, {x, y, …}, {n, …}]` where each
 /// function has its own recurrence and the table lists one tuple per step.
 /// Iteratively evaluates the relations.
+/// What is wrong with the unknown functions of a `RecurrenceTable`: one
+/// that stands without an argument, or an argument other than an integer
+/// and `n + integer`.
+fn recurrence_argument_message(
+  equations: &[Expr],
+  functions: &[String],
+  var: &str,
+) -> Option<String> {
+  fn bare(e: &Expr, functions: &[String]) -> Option<String> {
+    if let Expr::Identifier(s) = e
+      && functions.contains(s)
+    {
+      return Some(s.clone());
+    }
+    let mut found = None;
+    crate::syntax::any_child(e, &mut |child: &Expr| {
+      found = bare(child, functions);
+      found.is_some()
+    });
+    found
+  }
+  if let Some(name) = equations.iter().find_map(|e| bare(e, functions)) {
+    return Some(format!(
+      "RecurrenceTable::dvnoarg: The function {name} appears with no \
+       arguments."
+    ));
+  }
+  let shifted = |argument: &Expr| {
+    matches!(argument, Expr::Integer(_))
+      || matches!(
+        crate::evaluator::evaluate_expr_to_expr(&minus2(
+          argument.clone(),
+          Expr::Identifier(var.to_string()),
+        )),
+        Ok(Expr::Integer(_))
+      )
+  };
+  // (A multiple of the index is another kind of equation.)
+  let multiple = |argument: &Expr| {
+    crate::functions::integrate_kernels::linear(argument, var).is_some_and(
+      |(slope, _)| {
+        !matches!(slope, Expr::Integer(0 | 1))
+          && crate::functions::predicate_ast::is_numeric_q(&slope)
+      },
+    )
+  };
+  for equation in equations {
+    let mut stack = vec![equation.clone()];
+    while let Some(e) = stack.pop() {
+      if let Expr::FunctionCall { name, args } = &e
+        && functions.contains(name)
+        && let [argument] = &args[..]
+        && !shifted(argument)
+      {
+        return Some(if multiple(argument) {
+          crate::syntax::format_message_slots(
+            "RecurrenceTable::rtde: Equations {} are not recognized as \
+             simple difference equations.",
+            &[equation],
+          )
+        } else {
+          crate::syntax::format_message_slots(
+            "RecurrenceTable::piarg: All arguments in position 1 of {} \
+             should be in the form {} + integer.",
+            &[equation, &Expr::Identifier(var.to_string())],
+          )
+        });
+      }
+      crate::syntax::any_child(&e, &mut |child: &Expr| {
+        stack.push(child.clone());
+        false
+      });
+    }
+  }
+  None
+}
+
 pub fn recurrence_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("RecurrenceTable", args);
   if args.len() != 3 {
@@ -2374,6 +2504,7 @@ pub fn recurrence_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let equations = match &args[0] {
     Expr::List(eqs) => eqs.clone(),
     Expr::FunctionCall { name, args: eqs } if name == "And" => eqs.clone(),
+    one @ Expr::Comparison { .. } => vec![one.clone()].into(),
     _ => return Ok(unevaluated()),
   };
 
@@ -2383,6 +2514,13 @@ pub fn recurrence_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     std::collections::HashMap::new();
   let mut values: std::collections::HashMap<(String, i128), Expr> =
     std::collections::HashMap::new();
+
+  if let Some(message) =
+    recurrence_argument_message(&equations, &func_names, &var_name)
+  {
+    crate::emit_message(&message);
+    return Ok(unevaluated());
+  }
 
   // A machine real anywhere in the equations makes the whole table machine
   // precision: wolframscript numericizes the initial values too, so
@@ -2492,6 +2630,53 @@ pub fn recurrence_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     values.insert(key.clone(), val);
   }
 
+  // The furthest-back term of a single recurrence, for the values before the
+  // given ones, and the number of steps it reaches over: as many initial
+  // values are due.
+  let mut backward = None;
+  if let [name] = func_names.as_slice()
+    && !is_system
+    && let Some((lhs, rhs)) = equations.iter().find_map(|eq| {
+      extract_equation(eq).filter(|(lhs, rhs)| {
+        extract_func_at_integer(lhs).is_none()
+          && extract_func_at_integer(rhs).is_none()
+      })
+    })
+    && let Some((last, _)) = solve_for_leading_term(&lhs, &rhs, name, &var_name)
+    && let Some((first, expr)) =
+      solve_for_outer_term(&lhs, &rhs, name, &var_name, false)
+  {
+    let order = (last - first) as usize;
+    let given = values.len();
+    if given != order {
+      crate::emit_message(&format!(
+        "RecurrenceTable::rtnc: The number of constraints or initial \
+         conditions given, {given}, should be the same as the total order of \
+         the system, {order}."
+      ));
+      if given == 0 {
+        return Ok(unevaluated());
+      }
+    }
+    backward = Some((first, expr));
+  }
+  if let (Some((first, expr)), [name]) = (&backward, func_names.as_slice()) {
+    let earliest = values.keys().map(|(_, idx)| *idx).min().unwrap_or(nmin);
+    for n in (nmin..earliest).rev() {
+      let substituted = crate::syntax::substitute_variable(
+        expr,
+        &var_name,
+        &Expr::Integer(n - first),
+      );
+      let resolved = substitute_func_values(&substituted, &func_names, &values);
+      let value = crate::evaluator::evaluate_expr_to_expr(&resolved)?;
+      if crate::functions::dsolve_tools::mentions_head(&value, name) {
+        break;
+      }
+      values.insert((name.clone(), n), value);
+    }
+  }
+
   // Step through the range, computing every function at each index. A
   // system's equations refer to the previous step, so one pass in the
   // declared order resolves them. The walk starts at the earliest initial
@@ -2520,6 +2705,13 @@ pub fn recurrence_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       );
       let resolved = substitute_func_values(&substituted, &func_names, &values);
       let val = crate::evaluator::evaluate_expr_to_expr(&resolved)?;
+      // A value that is not determined ends the table.
+      if backward.is_some()
+        && n >= nmin
+        && crate::functions::dsolve_tools::mentions_head(&val, name)
+      {
+        return Ok(Expr::List(results.into()));
+      }
       values.insert((name.clone(), n), val.clone());
       row.push(val);
     }
@@ -2686,6 +2878,18 @@ fn solve_for_leading_term(
   name: &str,
   var: &str,
 ) -> Option<(i128, Expr)> {
+  solve_for_outer_term(lhs, rhs, name, var, true)
+}
+
+/// The furthest-forward (or, unless `leading`, furthest-back) term
+/// `name[var + k]` of a recurrence as `(k, expression)`.
+fn solve_for_outer_term(
+  lhs: &Expr,
+  rhs: &Expr,
+  name: &str,
+  var: &str,
+  leading: bool,
+) -> Option<(i128, Expr)> {
   fn offsets(e: &Expr, name: &str, var: &str, out: &mut Vec<i128>) {
     if let Some(k) = extract_single_func_offset(e, name, var) {
       out.push(k);
@@ -2697,7 +2901,11 @@ fn solve_for_leading_term(
   let mut found = Vec::new();
   offsets(lhs, name, var, &mut found);
   offsets(rhs, name, var, &mut found);
-  let k = *found.iter().max()?;
+  let k = if leading {
+    *found.iter().max()?
+  } else {
+    *found.iter().min()?
+  };
   let shift = Expr::FunctionCall {
     name: "Plus".to_string(),
     args: vec![Expr::Identifier(var.to_string()), Expr::Integer(k)].into(),
