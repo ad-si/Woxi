@@ -142,7 +142,10 @@ mod graphics_primitives {
     let pts = polyline_points(&svg);
     assert!(close(pts[1].0 - pts[0].0, 10.0, 0.05), "{pts:?}");
     assert!(close(pts[1].1, pts[0].1, 0.01), "{pts:?}");
-    assert!(close((pts[0].0 + pts[1].0) / 2.0, 50.0, 0.6), "{pts:?}");
+    assert!(
+      close(f64::midpoint(pts[0].0, pts[1].0), 50.0, 0.6),
+      "{pts:?}"
+    );
   }
 
   #[test]
