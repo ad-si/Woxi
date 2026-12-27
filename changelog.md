@@ -2,6 +2,8 @@
 
 # Unreleased
 
+- Formulas in the text of a notebook keep the grouping of products written
+    without a sign: `1/(2k)` and `x^(2n)` instead of `1/2k` and `x^2n`.
 - A line along the edge of a `Graphics`' explicit `PlotRange` is drawn at its
     whole width instead of being cut in half.
 - Woxi Studio wraps long code without spaces inside its cell, where the end
