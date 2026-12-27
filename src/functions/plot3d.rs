@@ -7430,12 +7430,26 @@ fn generate_svg(
   // box sphere 197 px for the first. An explicit `SphericalRegion -> True`
   // keeps the box sphere its own snapshots were measured against (see
   // `AUTO_PADDED_SPHERE_SPAN`).
+  //
+  // Only a range asked for as `All` (or `Full`) is framed by its contents:
+  // a surface left to the default `PlotRange` keeps the sphere around its
+  // box, which then fills the whole picture without the automatic margin.
+  // Wolfram's four snapshots of a Demonstration's unboxed twisted bands
+  // (`ImageSize -> {400, 400}` inside a `Manipulate`, boxes from about
+  // 3.9 × 3.2 × 2 to 5.7 × 5.7 × 2) draw them 225, 227, 239 and 236 px
+  // wide: 1.10× the margined box sphere (205, 207, 219 and 214 px) each,
+  // where the contents sphere drew them 320–373 px wide.
   let explicit_sphere = matches!(
     plot_option_value(options, "SphericalRegion").as_ref(),
     Some(Expr::Identifier(v)) if v == "True"
   );
+  let range_asked_all = matches!(
+    plot_option_value(options, "PlotRange").as_ref(),
+    Some(Expr::Identifier(v)) if v == "All" || v == "Full"
+  );
+  let pinned = plot_range_is_pinned(options);
   let contents_radius = worlds
-    .filter(|_| !explicit_sphere && !plot_range_is_pinned(options))
+    .filter(|_| !explicit_sphere && range_asked_all && !pinned)
     .map(|worlds| {
       let center = Point3D {
         x: 0.0,
@@ -7454,7 +7468,9 @@ fn generate_svg(
       Some(r) if r < box_radius => spherical_region_span(r, distance),
       _ => {
         let span = spherical_region_span(box_radius, distance);
-        if image_padding.is_some() {
+        if image_padding.is_some()
+          || (!explicit_sphere && !range_asked_all && !pinned)
+        {
           span
         } else {
           span * AUTO_PADDED_SPHERE_SPAN

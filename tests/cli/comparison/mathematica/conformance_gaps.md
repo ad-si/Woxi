@@ -7981,9 +7981,9 @@ of three linked rings at the default size, pinned to a 32 × 32 × 16
 `PlotRange` and seen from `ViewPoint -> {0, 0, 1}`, draws them across about
 71 % of the picture (outline fit: 69 %, sphere framing: 38 %).
 
-A `Manipulate` frame's *default* sphere framing of a surface with an
-automatic range (`PlotRange -> All` included) uses the sphere that just
-encloses the surface instead, as `Graphics3D` does: three snapshots of an
+A `Manipulate` frame's *default* sphere framing of a surface asked for
+`PlotRange -> All` uses the sphere that just encloses the surface instead,
+as `Graphics3D` does: three snapshots of an
 unboxed spiral shell at `ImageSize -> {450, 350}` draw it 327, 339 and
 290 px wide (Woxi: 315, 315 and 290 px; the box sphere gave 197 px for the
 first). The 4–8 % shortfall of the first two is not decoded. Whether an
@@ -7995,6 +7995,18 @@ unboxed 11 × 11 × 11 heap of unit cubes under `SphericalRegion -> True`,
 `PlotRangePadding -> 1` at `ImageSize -> {400, 300}` is drawn about
 243 × 267 pt in Wolfram's snapshot, as the contents sphere gives (Woxi now
 245 × 266; the sphere around the padded box gave 209 × 226).
+
+A surface left to the default `PlotRange` keeps the sphere through the
+corners of its box, which then fills the whole picture *without* the
+margin of `AUTO_PADDED_SPHERE_SPAN`: four snapshots of a Demonstration's
+unboxed twisted bands (`ImageSize -> {400, 400}`, boxes from about
+3.9 × 3.2 × 2 to 5.7 × 5.7 × 2) draw them 225 × 217, 227 × 185, 239 × 181
+and 236 × 176 px, which Woxi now matches; the margined box sphere drew them
+1.10× smaller each and the contents sphere 320–373 px wide. Why an explicit
+`All` should switch to the contents sphere (and an explicit
+`SphericalRegion -> True` add the margin) is not decoded; it rests on the
+spiral shell's and the morphing surface's snapshots alone and is
+unverified with wolframscript.
 
 ### A `ParametricPlot3D` surface is not clipped to a smaller `PlotRange`
 
