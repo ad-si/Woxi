@@ -104401,6 +104401,73 @@ fn unboxed_pinned_scene_from_a_moderately_distant_view_point_fits_its_outline()
   }
 }
 
+/// Regression: an unboxed `Show` of a sphere surface and a point, pinned to
+/// a 3.1 × 2.9 × 2.9 `PlotRange` at `ImageSize -> {450, 400}` and seen from
+/// `ViewPoint -> {1.3, -2.4, 0.8}` (2.84 box sides away, closer than the
+/// default camera), fits the outline of its box to the picture, also inside
+/// a `Manipulate` frame: Wolfram's snapshots of a Demonstration's orbiting
+/// satellite drawn this way show the unit sphere about 180 px wide. Woxi
+/// framed it by the sphere around the box, drawing it about 130 px wide.
+/// The default `ViewPoint` given outright keeps the sphere framing, as
+/// Wolfram cannot tell it from no `ViewPoint` at all.
+#[test]
+fn unboxed_pinned_scene_from_a_close_view_point_fits_its_outline() {
+  let svg = |view_point: &str, extra: &str| {
+    woxi::interpret(&format!(
+      "ExportString[Show[{{ParametricPlot3D[{{Sin[a] Cos[b], \
+       Cos[a] Cos[b], Sin[b]}}, {{a, 0, 2 Pi}}, {{b, -Pi/2, Pi/2}}, \
+       ViewPoint -> {view_point}, Axes -> None, Boxed -> False], \
+       Graphics3D[{{PointSize[0.02], Point[{{1.6, 0, 0}}]}}]}}, \
+       PlotRange -> {{{{-1.5, 1.6}}, {{-1.4, 1.5}}, {{-1.4, 1.5}}}}, \
+       ImageSize -> {{450, 400}}{extra}], \"SVG\"]"
+    ))
+    .unwrap()
+  };
+  // The horizontal extent of the drawn surface patches.
+  let width = |svg: &str| {
+    let xs: Vec<f64> = svg
+      .split("<polygon points=\"")
+      .skip(1)
+      .flat_map(|rest| {
+        rest[..rest.find('"').unwrap()]
+          .split_whitespace()
+          .filter_map(|pt| pt.split(',').next()?.parse::<f64>().ok())
+          .collect::<Vec<_>>()
+      })
+      .collect();
+    xs.iter().copied().fold(f64::MIN, f64::max)
+      - xs.iter().copied().fold(f64::MAX, f64::min)
+  };
+  for framed in [false, true] {
+    let draw = |view_point: &str, extra: &str| {
+      if framed {
+        woxi::with_manipulate_frame(|| svg(view_point, extra))
+      } else {
+        svg(view_point, extra)
+      }
+    };
+    let close = "{1.3, -2.4, 0.8}";
+    let automatic = draw(close, "");
+    assert_eq!(
+      automatic,
+      draw(close, ", SphericalRegion -> False"),
+      "framed: {framed}"
+    );
+    let w = width(&automatic);
+    assert!(
+      (165.0..195.0).contains(&w),
+      "framed: {framed}: expected the sphere about 180 px wide, got {w}"
+    );
+    // The default camera given outright keeps the sphere framing.
+    let default = "{1.3, -2.4, 2}";
+    assert_eq!(
+      draw(default, ""),
+      draw(default, ", SphericalRegion -> True"),
+      "framed: {framed}"
+    );
+  }
+}
+
 /// Regression: an unboxed `Graphics3D` pinned to a `PlotRange` and seen
 /// from a distant `ViewPoint` straight down a coordinate axis is framed by
 /// the sphere around its box, also inside a `Manipulate` frame: Wolfram's
