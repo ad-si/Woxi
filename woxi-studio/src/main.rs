@@ -11679,7 +11679,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     // Every coefficient shows four significant digits, the one left small
     // by cancellation included, and the exponent stays an exact `2`.
     assert!(
-      readout.contains("rate: 1.200 s 2 - 0.2000 s + 2.000"),
+      readout.contains("rate: 1.200 s 2 \u{2212} 0.2000 s + 2.000"),
       "{readout}"
     );
   }

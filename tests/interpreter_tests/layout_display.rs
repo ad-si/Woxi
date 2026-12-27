@@ -2937,7 +2937,7 @@ mod layout_display {
     let on_line = op_offset("TraditionalForm[n + 1]", "+");
     for (expr, op) in [
       ("TraditionalForm[Subscript[x, n + 1]]", "+"),
-      ("TraditionalForm[Subscript[x, n - 1]]", "-"),
+      ("TraditionalForm[Subscript[x, n - 1]]", "\u{2212}"),
       ("TraditionalForm[Subscript[x, n == 1]]", "="),
       ("TraditionalForm[Superscript[x, n + 1]]", "+"),
       ("TraditionalForm[Subsuperscript[x, n + 1, k + 2]]", "+"),
@@ -2970,13 +2970,13 @@ mod layout_display {
         _ => panic!("{expr}: {atoms:?}"),
       }
     };
-    for op in ["-", "+"] {
-      let displayed = gap(&format!("TraditionalForm[(x {op} y)/b]"), op);
+    for (op, sign) in [("-", "\u{2212}"), ("+", "+")] {
+      let displayed = gap(&format!("TraditionalForm[(x {op} y)/b]"), sign);
       for expr in [
         format!("Grid[{{{{TraditionalForm[(x {op} y)/b]}}}}]"),
         format!("TraditionalForm[1/((x {op} y)/b + c)]"),
       ] {
-        let inline = gap(&expr, op);
+        let inline = gap(&expr, sign);
         assert!(
           inline < displayed - 0.2,
           "{expr}: {inline} vs {displayed} displayed"

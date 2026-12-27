@@ -5862,30 +5862,85 @@ mod graphics {
       );
     }
 
-    /// A `TraditionalForm` string of fraction box code is a formula of its
-    /// own: inside `Text` (whose running-text math is set a script level
-    /// down) it still stacks at full size, while a bare string there is
-    /// running text and keeps the reduced size.
+    /// A `TraditionalForm` string of fraction box code in a `Text[Grid[…]]`
+    /// cell is set a script level down, like the formula it spells
+    /// (`TraditionalForm[a/(2 s)]`) and like a bare string of the same code.
     #[test]
-    fn traditional_form_fraction_string_in_text_is_full_size() {
+    fn traditional_form_fraction_string_in_text_grid_is_script_size() {
       let s = "\"\\!\\(\\*FractionBox[\\(a\\), \\(2\\ s\\)]\\)\"";
-      let svg = export_svg(&format!(
-        "Text[Grid[{{{{Row[{{TraditionalForm[{s}], \" + \", r}}]}}}}]]"
-      ));
+      for item in [
+        format!("TraditionalForm[{s}]"),
+        "TraditionalForm[a/(2 s)]".to_string(),
+        s.to_string(),
+      ] {
+        let code = format!("Text[Grid[{{{{Row[{{{item}, \" + \", r}}]}}}}]]");
+        let svg = export_svg(&code);
+        assert!(
+          svg.contains(
+            "font-size=\"10.5\" stroke=\"none\" xml:space=\"preserve\">a<"
+          ),
+          "{code}: {svg}"
+        );
+      }
+      // On its own it is a displayed formula at full size.
+      let svg = export_svg(&format!("TraditionalForm[{s}]"));
       assert!(
         svg.contains(
           "font-size=\"14.0\" stroke=\"none\" xml:space=\"preserve\">a<"
         ),
         "{svg}"
       );
-      let svg =
-        export_svg(&format!("Text[Grid[{{{{Row[{{{s}, \" + \", r}}]}}}}]]"));
-      assert!(
-        svg.contains(
-          "font-size=\"10.5\" stroke=\"none\" xml:space=\"preserve\">a<"
-        ),
-        "{svg}"
-      );
+    }
+
+    /// Regression: an operator typed with spaces around it in linear box
+    /// code (`\(\*SubscriptBox[\(P\), \(k\)] - Q\)`) kept those spaces in a
+    /// `TraditionalForm` string and was drawn as a hyphen. It is an operator
+    /// like any other: tight in an inline fraction, and a minus sign.
+    #[test]
+    fn traditional_form_string_operators_are_spaced_by_the_row() {
+      let fraction = |minus: &str| {
+        let s = format!(
+          "\"\\!\\(\\*FractionBox[\\(u\\), \
+           \\(\\*SubscriptBox[\\(P\\), \\(k\\)]{minus}Q\\)]\\)\""
+        );
+        export_svg(&format!("Text[Grid[{{{{TraditionalForm[{s}], 1}}}}]]"))
+      };
+      let spaced = fraction(" - ");
+      assert_eq!(spaced, fraction("-"));
+      assert!(spaced.contains(">\u{2212}</text>"), "{spaced}");
+      assert!(!spaced.contains(">-</text>"), "{spaced}");
+      // The sign of a negative number stays a hyphen.
+      let svg = export_svg("Row[{TraditionalForm[a/b], \" = \", -2.5}]");
+      assert!(!svg.contains('\u{2212}'), "{svg}");
+    }
+
+    /// The hook of a radical keeps clear of an operator set tight before it
+    /// in an inline fraction, and parentheses around one line of text with a
+    /// radical and a subscript stay plain glyphs, while those around a
+    /// stacked fraction still grow.
+    #[test]
+    fn inline_fraction_radical_spacing_and_parentheses() {
+      let cell = |f: &str| {
+        export_svg(&format!("Text[Grid[{{{{TraditionalForm[{f}], 1}}}}]]"))
+      };
+      let svg = cell("k (P - Sqrt[7] Subscript[Q, \"A\"])/w");
+      assert!(svg.contains(">(</text>"), "{svg}");
+      assert_eq!(svg.matches("<path").count(), 1, "{svg}");
+      // The minus sign ends (0.56 em of 10.5 pt) before the radical starts.
+      let x_of_group = |needle: &str, nth_back: usize| -> f64 {
+        let before = &svg[..svg.find(needle).unwrap()];
+        let (at, open) =
+          before.rmatch_indices("translate(").nth(nth_back).unwrap();
+        let x = &before[at + open.len()..];
+        x[..x.find(',').unwrap()].parse().unwrap()
+      };
+      // The radical is drawn in a group of its own inside its item's.
+      let radical_x = x_of_group("<path", 0).max(x_of_group("<path", 1));
+      let gap = radical_x - x_of_group(">\u{2212}</text>", 0);
+      assert!(gap > 0.7 * 10.5, "gap {gap}: {svg}");
+
+      let svg = export_svg("TraditionalForm[HoldForm[k (P + u/w)]]");
+      assert!(svg.contains("<path"), "{svg}");
     }
 
     /// Regression: a `Row` cell of a `Grid` holding a bare string of
@@ -53181,11 +53236,20 @@ mod pane_wrapper_display {
       .split("</text>")
       .filter_map(|chunk| chunk.rsplit_once('>').map(|(_, t)| t.to_string()))
       .collect();
-    assert!(!text.contains("+-"), "no `+ -` term should survive: {text}");
+    assert!(
+      !text.contains("+-") && !text.contains("+\u{2212}"),
+      "no `+ -` term should survive: {text}"
+    );
     assert!(text.contains("-130"), "negated coefficient: {text}");
     // `Times[-1, x]` drops the implicit coefficient: `a - x`.
-    assert!(!text.contains("-1x"), "`-1 x` must print as `- x`: {text}");
-    assert!(text.contains("-2.5"), "negated real coefficient: {text}");
+    assert!(
+      !text.contains("-1x") && !text.contains("\u{2212}1x"),
+      "`-1 x` must print as `- x`: {text}"
+    );
+    assert!(
+      text.contains("\u{2212}2.5"),
+      "negated real coefficient: {text}"
+    );
   }
 
   // The relational operators all take their traditional glyphs.
@@ -68983,7 +69047,7 @@ mod manipulate {
       .expect("exact rational is typeset");
     assert!(svg.contains("<line "), "fraction bar: {svg}");
     assert!(svg.contains(">7<") && svg.contains(">6<"), "{svg}");
-    assert!(svg.contains(">-<"), "minus sign: {svg}");
+    assert!(svg.contains(">\u{2212}<"), "minus sign: {svg}");
 
     let svg = continuous_value_label_svg(
       3.0 * std::f64::consts::PI / 4.0,
@@ -83443,7 +83507,7 @@ fn test_plot_label_fraction_of_difference_keeps_numerator_grouped() {
     .collect();
   assert_eq!(
     atoms,
-    ["q", "=", "1", "2", "(", "p", "2", "-", "r", "2", ")"],
+    ["q", "=", "1", "2", "(", "p", "2", "\u{2212}", "r", "2", ")"],
     "{svg}"
   );
   assert!(svg.contains("<line x1=\"0\""), "a fraction bar: {svg}");

@@ -27907,6 +27907,32 @@ fn layout_script_box(expr: &Expr, font_size: f64) -> BoxLayout {
   layout_box_nested(expr, font_size)
 }
 
+/// Whether the first thing `boxes` draws is a number: a number token, or a
+/// row (a product `3 x`) beginning with one.
+fn box_starts_with_number(boxes: &Expr) -> bool {
+  match boxes {
+    Expr::FunctionCall { name, args } if name == "RowBox" => {
+      matches!(args.first(), Some(Expr::List(items))
+        if items.first().is_some_and(box_starts_with_number))
+    }
+    other => is_number_token(other),
+  }
+}
+
+/// Whether the first thing `boxes` draws is a radical sign: a radical, or a
+/// row (a product `√3 x`) beginning with one.
+fn box_starts_with_radical(boxes: &Expr) -> bool {
+  match boxes {
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "SqrtBox" | "RadicalBox" => true,
+      "RowBox" => matches!(args.first(), Some(Expr::List(items))
+        if items.first().is_some_and(box_starts_with_radical)),
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
 /// Recursively lay out a box expression into a `BoxLayout`.
 /// This is the main bottom-up tree renderer for the box language.
 /// The elements of a `TemplateBox`: a list, or a `List[…]` call.
@@ -28705,8 +28731,24 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
           });
           return stack_box_lines_centered(&laid);
         }
-        let mut children: Vec<BoxLayout> =
-          items.iter().map(|e| layout_box(e, font_size)).collect();
+        // The hyphen a formula's box row writes for a minus is drawn as the
+        // minus sign, as wide as a plus. The sign of a negative number
+        // (`RowBox[{"-", "3.5"}]`), also of a coefficient (`-3.5 x`), stays
+        // a hyphen.
+        let mut children: Vec<BoxLayout> = items
+          .iter()
+          .enumerate()
+          .map(|(i, e)| match e {
+            Expr::String(s)
+              if s == "-"
+                && items.len() > 1
+                && (i > 0 || !box_starts_with_number(&items[1])) =>
+            {
+              BoxLayout::text("\u{2212}", font_size)
+            }
+            _ => layout_box(e, font_size),
+          })
+          .collect();
         // The front end's automatic multiplication symbol: a product of two
         // numbers written side by side (`RowBox[{"12", " ", "4"}]`, as
         // `HoldForm[12*4]` boxes) shows a small gray `×` between them, so it
@@ -28789,7 +28831,14 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
           // Only stretch for genuinely tall content (fractions, grids,
           // nested radicals) — a lone superscript (~1.3×) stays with plain
           // glyphs so ordinary parenthesized expressions are unaffected.
-          if inner_ascent + inner_descent > natural * 1.5 {
+          // So does one line of text with a radical and a subscript in it
+          // (`(S - √3 S_A)`): the bar and the script reach just past the
+          // line, and a parenthesis around both is hardly taller than it.
+          let stacked = items[o_idx + 1..c_idx]
+            .iter()
+            .any(|it| box_needs_typesetting(it) || box_has_grid(it));
+          let limit = if stacked { 1.5 } else { 1.7 };
+          if inner_ascent + inner_descent > natural * limit {
             // A grid may come tagged (`TagBox[GridBox[…], #1 &]`).
             let around_grid = items[o_idx + 1..c_idx].iter().any(|it| {
               matches!(it, Expr::FunctionCall { name, args }
@@ -28850,6 +28899,17 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             x += ch * 0.2;
           }
           x += op_space;
+          // A radical sign keeps clear of an operator set tight before it:
+          // `S− √3`, where the hook would otherwise touch the sign.
+          if in_script
+            && i > 1
+            && op_space == 0.0
+            && box_starts_with_radical(&items[i])
+            && matches!(&items[i - 1], Expr::String(s)
+              if operator_space(s) > 0.0)
+          {
+            x += font_size * 0.2;
+          }
           let dy = max_baseline - child.baseline;
           elements.push_str(&child.translate(x, dy));
           x += child.width;
@@ -57813,10 +57873,10 @@ fn string_in_form(expr: &Expr) -> Option<(&str, bool)> {
 /// The layout of the `boxes` a string's inline `\!\(\*…\)` notation spells,
 /// at `size`. Bare, the string is running text with math in it, set at the
 /// script level of its surroundings with its letters upright (see
-/// [`layout_string_boxes`]). Under `TraditionalForm` it is a formula
-/// of its own: its outermost fraction is set at full size whatever text or
-/// grid it sits in, and the symbols its box code spells with one letter are
-/// math variables, set in italics.
+/// [`layout_string_boxes`]). Under `TraditionalForm` it is set at that
+/// level too, just like the formula itself (`TraditionalForm[a/b]`) would
+/// be, and the symbols its box code spells with one letter are math
+/// variables, set in italics.
 fn layout_inline_box_string(
   boxes: &Expr,
   size: f64,
@@ -57826,19 +57886,17 @@ fn layout_inline_box_string(
     return layout_string_boxes(boxes, size);
   }
   let boxes = box_text_runs_tokenized(boxes);
-  with_inline_text_math_set(false, || {
-    with_box_script_level(0, size, || {
-      with_single_letter_italics(|| layout_box(&boxes, size))
-    })
-  })
+  with_single_letter_italics(|| layout_box(&boxes, size))
 }
 
 /// `boxes` with each plain text run of linear box code (`\(a\ |MA| + b\)`
 /// reads as the one run `a |MA| + b`) split into its symbols (a letter
-/// followed by letters and digits) and numbers, with the text between them
-/// kept as it is spaced. Only then is a symbol spelt with one letter a box
-/// of its own, which `TraditionalForm` sets in italics. Quoted strings are
-/// literal text and stay whole.
+/// followed by letters and digits), numbers and infix operators, with any
+/// other text between them kept as it is spaced. Only then is a symbol spelt
+/// with one letter a box of its own, which `TraditionalForm` sets in italics,
+/// and an operator one the row spaces by the script level it is set at,
+/// whatever spaces it was typed with. Quoted strings are literal text and
+/// stay whole.
 fn box_text_runs_tokenized(boxes: &Expr) -> Expr {
   match boxes {
     Expr::String(s) if !s.starts_with('"') => {
@@ -57866,6 +57924,12 @@ fn box_text_runs_tokenized(boxes: &Expr) -> Expr {
           {
             i += 1;
           }
+          tokens.extend(
+            operator_tokens(&chars[start..i])
+              .into_iter()
+              .map(Expr::String),
+          );
+          continue;
         }
         tokens.push(Expr::String(chars[start..i].iter().collect()));
       }
@@ -57874,6 +57938,29 @@ fn box_text_runs_tokenized(boxes: &Expr) -> Expr {
       } else {
         call1("RowBox", Expr::List(tokens.into()))
       }
+    }
+    // The tokens of a run in a row join that row, so an operator between
+    // the run and a box beside it (`\(\*SubscriptBox[…] - S\)`) has both its
+    // operands next to it.
+    Expr::FunctionCall { name, args }
+      if name == "RowBox" && matches!(args.as_slice(), [Expr::List(_)]) =>
+    {
+      let [Expr::List(items)] = args.as_slice() else {
+        return boxes.clone();
+      };
+      let mut row: Vec<Expr> = Vec::new();
+      for item in items {
+        let tokenized = box_text_runs_tokenized(item);
+        if matches!(item, Expr::String(_))
+          && let Expr::FunctionCall { args: run, .. } = &tokenized
+          && let Some(Expr::List(tokens)) = run.first()
+        {
+          row.extend(tokens.iter().cloned());
+        } else {
+          row.push(tokenized);
+        }
+      }
+      call1("RowBox", Expr::List(row.into()))
     }
     Expr::FunctionCall { name, args } => Expr::FunctionCall {
       name: name.clone(),
@@ -57884,6 +57971,45 @@ fn box_text_runs_tokenized(boxes: &Expr) -> Expr {
     }
     other => other.clone(),
   }
+}
+
+/// The text between two symbols or numbers of a linear box code run
+/// (`" - "`, `"| + "`) split at its one-character infix operators, which lose
+/// the spaces typed around them. Bars, which may be delimiters, and signs
+/// spelt with several characters (`->`, `==`) are kept as text.
+fn operator_tokens(text: &[char]) -> Vec<String> {
+  let is_operator = |i: usize| {
+    let c = text[i];
+    let part_of_longer = |j: Option<usize>| {
+      j.and_then(|j| text.get(j))
+        .is_some_and(|n| "-+<>=!:/*".contains(*n))
+    };
+    c != '|'
+      && operator_space(c.encode_utf8(&mut [0; 4])) > 0.0
+      && !part_of_longer(i.checked_sub(1))
+      && !part_of_longer(Some(i + 1))
+  };
+  let mut tokens = Vec::new();
+  let mut rest = String::new();
+  let mut after_operator = false;
+  for (i, &c) in text.iter().enumerate() {
+    if is_operator(i) {
+      let before = rest.trim_end();
+      if !before.is_empty() {
+        tokens.push(before.to_string());
+      }
+      rest.clear();
+      tokens.push(c.to_string());
+      after_operator = true;
+    } else if !(after_operator && c == ' ') {
+      rest.push(c);
+      after_operator = false;
+    }
+  }
+  if !rest.is_empty() {
+    tokens.push(rest);
+  }
+  tokens
 }
 
 /// Whether a box tree holds a fraction, a frame or a grid, each of which
@@ -94476,7 +94602,7 @@ mod manipulate_traditional_form_choice_svg_tests {
     let svg = value_label_svgs[1]
       .as_deref()
       .unwrap_or_else(|| panic!("label must typeset: {value_labels:?}"));
-    assert_eq!(texts(svg), ["7", "-", "m", "k", "y", "m"], "{svg}");
+    assert_eq!(texts(svg), ["7", "\u{2212}", "m", "k", "y", "m"], "{svg}");
   }
 
   /// A `TraditionalForm[…]` choice wrapped in `Style[…, size]` (a typeset
@@ -96955,8 +97081,9 @@ mod traditional_form_inline_box_string_tests {
   use super::*;
 
   /// The plain text runs of linear box code split into symbols and
-  /// numbers, the text between them kept whole as it is spaced; quoted
-  /// literal text stays one string.
+  /// numbers and infix operators (without the spaces typed around them),
+  /// other text between them kept whole as it is spaced; quoted literal text
+  /// stays one string.
   #[test]
   fn text_runs_split_into_symbols_and_numbers() {
     let show = |e: &Expr| crate::syntax::expr_to_string(e);
@@ -96968,11 +97095,28 @@ mod traditional_form_inline_box_string_tests {
     };
     assert_eq!(
       show(&box_text_runs_tokenized(&str_expr("a |MA| + b2 x"))),
-      show(&row(&["a", " |", "MA", "| + ", "b2", " ", "x"]))
+      show(&row(&["a", " |", "MA", "|", "+", "b2", " ", "x"]))
     );
     assert_eq!(
       show(&box_text_runs_tokenized(&str_expr("2.5 s"))),
       show(&row(&["2.5", " ", "s"]))
+    );
+    // A sign of several characters is no pair of operators.
+    assert_eq!(
+      show(&box_text_runs_tokenized(&str_expr("a -> b"))),
+      show(&row(&["a", " -> ", "b"]))
+    );
+    // A run in a row joins that row, its operator between its operands.
+    let sub = call("SubscriptBox", vec![str_expr("P"), str_expr("k")]);
+    assert_eq!(
+      show(&box_text_runs_tokenized(&call1(
+        "RowBox",
+        Expr::List(vec![sub.clone(), str_expr(" - S")].into())
+      ))),
+      show(&call1(
+        "RowBox",
+        Expr::List(vec![sub, str_expr("-"), str_expr("S")].into())
+      ))
     );
     // One token stays as it is, and so does a quoted literal.
     assert_eq!(

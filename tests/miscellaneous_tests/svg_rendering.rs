@@ -7028,7 +7028,7 @@ mod grid_item_style_tests {
       })
       .collect::<Vec<_>>()
       .join("");
-    assert_eq!(visible.matches('-').count(), 2, "{visible}");
+    assert_eq!(visible.matches('\u{2212}').count(), 2, "{visible}");
     assert!(!visible.contains("+ -"), "{visible}");
     assert!(visible.contains('x') && visible.contains('y'), "{visible}");
     assert!(

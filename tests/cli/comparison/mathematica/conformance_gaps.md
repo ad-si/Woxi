@@ -13105,6 +13105,9 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
   only one inline `\!\(\*FractionBox[…]\)` is set at full size, as a
   Demonstration's snapshot shows; the 0.75 reduction of an inline fraction in
   a string with running text around it is not verified.
+- `TraditionalForm["\!\(\*FractionBox[…]\)"]` in a `Text[Grid[…]]` cell is
+  set at the reduced inline size with tight operators, as two
+  Demonstrations' snapshots show; not verified with wolframscript.
 - A held `Sum`/`Product`/`Integrate` in StandardForm (`ToBoxes[HoldForm[
   Product[f[n], {n, 1, 4}]]]`, a notebook output, a bare `Column` item) is
   typeset as the call `Product[…]`; wolframscript makes the `∏` boxes
