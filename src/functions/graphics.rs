@@ -69726,6 +69726,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
       {
         // `ButtonBar[…, Enabled -> cond]` gates every button of the bar.
         let enabled = extract_enabled_condition(&args[1..])
+          .as_ref()
           .map(crate::syntax::expr_to_source_form);
         // `Dynamic[ButtonBar[Which[n == 2, {…}, n == 3, {…}]]]`: the set of
         // buttons follows another control. Every branch's buttons join the
