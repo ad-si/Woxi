@@ -2,10 +2,24 @@
 
 # Unreleased
 
-- A stacked fraction in a `FrameLabel` or `AxesLabel` follows the size and
-    color of `LabelStyle` like the text around it, and one in a `Style`
-    (`Style[a/b, Red]`) stays stacked. It used to keep 10 points in a frame,
-    and a styled one was written `a/b`.
+- A styled `PaneSelector` in a `Grid`, `Column` or `Row` draws its selected
+    pane instead of its source, and reserves the size of its largest pane.
+    `LineSpacing` sets the line pitch of multi-line strings, whose width is
+    now measured correctly when they hold symbols. `ElementData` knows the
+    `"Valence"` of the elements.
+- `Reduce[f[z] == 0 && Abs[z] < r, z]` solves transcendental equations of
+    entire functions (built from polynomials, `Exp`, `Sin`, `Cos`, `Sinh`,
+    `Cosh`) in a disk. It used to answer `False`. Zeros are exact where
+    simple and otherwise `Root[{f, z0}]` objects, and `N` evaluates those for
+    complex `z0` and multiple zeros. `Abs[z] < r` now bounds periodic `Solve`
+    families on both sides, and bounded trigonometric `Reduce` results are
+    in increasing order. (#4449)
+- `LocatorPane` draws its locators on a picture inside a display wrapper
+    (`LocatorPane[pts, Labeled[Plot[…], "time", Bottom]]`), and
+    `ParametricPlot[…, PlotRange -> {min, max}]` keeps the default padding
+    of the horizontal axis.
+- Formulas in the text of a notebook keep the grouping of products written
+    without a sign: `1/(2k)` and `x^(2n)` instead of `1/2k` and `x^2n`.
 - A line along the edge of a `Graphics`' explicit `PlotRange` is drawn at its
     whole width instead of being cut in half.
 - Woxi Studio wraps long code without spaces inside its cell, where the end
@@ -62,6 +76,10 @@
 - Graphics stored in a notebook show their text labels (`PlotLabel`,
     `AxesLabel`, `FrameLabel`, tick labels) without quote marks or the
     `FormBox` they are saved in.
+- A stacked fraction in a `FrameLabel` or `AxesLabel` follows the size and
+    color of `LabelStyle` like the text around it, and one in a `Style`
+    (`Style[a/b, Red]`) stays stacked. It used to keep 10 points in a frame,
+    and a styled one was written `a/b`.
 - A `FrameLabel` moves closer to the tick labels when `ImagePadding` is
     slightly too tight for it, instead of being cut off.
 - Characters such as `\[LeftBracketingBar]` that are drawn as another glyph

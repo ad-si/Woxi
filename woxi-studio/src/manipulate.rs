@@ -13295,6 +13295,22 @@ mod tests {
     assert!(dump.contains("label: \"σ₁₂= \""), "{dump}");
   }
 
+  /// A setter choice whose superscript sits on a lone closing parenthesis
+  /// (`"f(x\!\(\*SuperscriptBox[\()\), \(k\)]\)"`, how the FrontEnd stores
+  /// `f(x)ᵏ` typed with the script on its last character) reads `f(x)ᵏ`,
+  /// not `f(x` and a caret spelling `)^k`.
+  #[test]
+  fn setter_label_raises_script_on_closing_parenthesis() {
+    let code = r#"Manipulate[h, {h, {1 -> "f(x\!\(\*SuperscriptBox[\()\), \(k\)]\)", 2 -> "\!\(\*SuperscriptBox[\(]\), \(2\)]\)"}, ControlType -> Setter}]"#;
+    let expr =
+      woxi::interpret_to_expr(code).expect("Manipulate should parse and hold");
+    let state = ManipulateState::from_expr(&expr).expect("widget should build");
+    let ControlState::Discrete { value_labels, .. } = &state.controls[0] else {
+      panic!("expected a discrete control: {:?}", state.controls[0]);
+    };
+    assert_eq!(value_labels, &["f(x)ᵏ", "]²"], "{:?}", state.controls[0]);
+  }
+
   /// A toggle captioned with a typeset derivative operator
   /// (`\!\(\*FractionBox[\(\[DifferentialD]\), \(\[DifferentialD]x\)]\)`)
   /// reads `ⅆ/ⅆx`, not the evaluated `ⅆ/DifferentialD[x]` source.
@@ -15418,6 +15434,35 @@ mod tests {
       12.0 / 5.0 * (ticks as u64 * ANIM_INTERVAL_MS) as f64 / 1000.0;
     assert!(
       (current(&state) - expected).abs() < 1e-9,
+      "t = {} after {ticks} ticks, expected {expected}",
+      current(&state)
+    );
+  }
+
+  /// A stepless Trigger toward `Infinity` runs in real time, one unit per
+  /// second, and never wraps. Regression: it stepped a whole unit per tick
+  /// (about 17 per second), so a traveling wave `Cos[ω t - x]` driven by
+  /// it flickered instead of moving smoothly.
+  #[test]
+  fn stepless_infinite_trigger_runs_in_real_time() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[t, {{t, 0, \"time\"}, 0, Infinity, ControlType -> Trigger}]",
+    )
+    .expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let current = |s: &ManipulateState| match &s.controls[0] {
+      ControlState::Trigger { current, .. } => *current,
+      other => panic!("expected a Trigger, got {other:?}"),
+    };
+    state.toggle_play();
+    let ticks = 500;
+    for _ in 0..ticks {
+      state.advance_animation();
+    }
+    let expected = (ticks as u64 * ANIM_INTERVAL_MS) as f64 / 1000.0;
+    assert!(
+      (current(&state) - expected).abs() < 1e-6,
       "t = {} after {ticks} ticks, expected {expected}",
       current(&state)
     );
