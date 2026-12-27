@@ -2,6 +2,8 @@
 
 # Unreleased
 
+- Woxi Studio wraps long code without spaces inside its cell, where the end
+    of the line used to be cut off at the right edge.
 - Curves of a `Plot` keep their `Tooltip` labels when `Show` resizes the plot
     or combines it with other graphics. In Woxi Studio, the tooltip of a
     slanted or curved line shows only near the line, not anywhere in its
