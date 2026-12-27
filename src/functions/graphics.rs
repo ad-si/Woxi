@@ -35124,6 +35124,14 @@ fn parse_box_group(cs: &[char]) -> Expr {
       Expr::String(format!("\"{text}\""))
     }
     _ => {
+      // A list of charges (`2 + \(/\(4\)\) + `) is one tight run.
+      let text: String = cs.iter().collect();
+      let text = text.replace("\\(", "").replace("\\)", "");
+      if let Some(tight) =
+        crate::functions::string_ast::charge_script_text(&text)
+      {
+        return split_group_text_tokens(Expr::String(tight));
+      }
       split_group_text_tokens(parse_box_to_expr(&collapse_box_group_spaces(cs)))
     }
   }
@@ -35207,6 +35215,11 @@ fn linear_text_tokens(s: &str) -> Vec<String> {
       continue;
     } else {
       i += 1;
+      // The sign of a charge ahead of the next one (`2+/4+`) has no operand
+      // on its right: one token with the slash, it is not set off as infix.
+      if matches!(c, '+' | '-') && start > 0 && cs.get(i) == Some(&'/') {
+        i += 1;
+      }
     }
     out.push(cs[start..i].iter().collect());
   }
@@ -81841,7 +81854,9 @@ fn quote_box_constant_names(code: &str) -> String {
 
 fn inline_box_label_runs(s: &str, italic: bool) -> Option<Vec<LabelRun>> {
   let segments =
-    crate::functions::string_ast::split_inline_boxes_keeping_punctuation(s);
+    crate::functions::string_ast::split_inline_boxes_keeping_punctuation(
+      &crate::functions::string_ast::tighten_charge_scripts(s),
+    );
   if !segments.iter().any(|seg| seg.is_box) {
     return None;
   }
@@ -91376,6 +91391,31 @@ baseline-shift=\"sub\" font-size=\"90%\">m</tspan>)"
     );
   }
 
+  /// A script listing two charges (`2+/3+`) has signs with no operand on
+  /// their right: they are drawn tight, however the script was spelled.
+  #[test]
+  fn charge_list_script_sets_no_space_around_its_signs() {
+    for script in [r"2 + \(/\(3\)\) + ", r"2+/3+", r"2 + /3 +"] {
+      let svg = crate::interpret(&format!(
+        r#"ExportString[Graphics[Text["\!\(\*SuperscriptBox[\(Eu\), \({script}\)]\)"]], "SVG"]"#,
+      ))
+      .unwrap();
+      assert!(svg.contains(">2+/3+</tspan>"), "{script}: {svg}");
+    }
+    // One-letter amounts stay italic symbols.
+    let svg = crate::interpret(
+      r#"ExportString[Graphics[Text["\!\(\*SuperscriptBox[\(Eu\), \(n + /m - \)]\)"]], "SVG"]"#,
+    )
+    .unwrap();
+    assert!(svg.contains(">+/</tspan>"), "{svg}");
+    // A sum keeps its spacing.
+    let svg = crate::interpret(
+      r#"ExportString[Graphics[Text["\!\(\*SuperscriptBox[\(Eu\), \(2 + 3/4\)]\)"]], "SVG"]"#,
+    )
+    .unwrap();
+    assert!(svg.contains(">2 + 3/4</tspan>"), "{svg}");
+  }
+
   /// A styled string holding a subscript in box notation
   /// (`Style["\!\(\*SubscriptBox[\(f\), \(s\)]\)", Italic]`) keeps its
   /// script one `tspan` deep, the style merged into it. resvg (Woxi
@@ -95322,6 +95362,23 @@ mod manipulate_traditional_form_choice_svg_tests {
         assert_eq!(label, "u=p t³+q t");
       }
       other => panic!("expected a heading, got {other:?}"),
+    }
+  }
+
+  /// A script listing two charges (`2+/3+`) has no gaps around its signs in
+  /// the label of a control choice either.
+  #[test]
+  fn charge_list_choice_labels_have_no_gaps() {
+    let control = discrete_control(
+      "Manipulate[v, {{v, 1, \"\"}, \
+       {1 -> \"\\!\\(\\*SuperscriptBox[\\(Eu\\), \\(2 + \\(/\\(3\\)\\) + \\)]\\)\", \
+        2 -> \"\\!\\(\\*SuperscriptBox[\\(Eu\\), \\(2\\(+\\)\\)]\\)\"}}]",
+    );
+    match &control {
+      ManipulateControl::Discrete { value_labels, .. } => {
+        assert_eq!(value_labels, &["Eu²⁺/³⁺", "Eu²⁺"]);
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
     }
   }
 

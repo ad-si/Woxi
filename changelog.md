@@ -2,6 +2,8 @@
 
 # Unreleased
 
+- A script listing charges (the `2+/4+` of a tin ion) is drawn without gaps
+    around its signs, in pictures and in the labels of `Manipulate` controls.
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)
