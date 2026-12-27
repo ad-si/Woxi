@@ -5051,6 +5051,117 @@ fn fixed_slider_line_item_width(
   Some(label_width + 8.0 + slider + 8.0 + readout)
 }
 
+/// The least width (px) a slider without an `ImageSize` keeps for its track
+/// when a side panel is sized: the FrontEnd's `Small` slider length.
+const MIN_SLIDER_TRACK_WIDTH: f32 = 100.0;
+
+/// The widest a side panel grows to hold its lines (see
+/// [`side_panel_width`]), so it leaves room for the picture beside it.
+const SIDE_PANEL_MAX_WIDTH: f32 = 480.0;
+
+/// Where a caption written beside the controls of a side panel's line wraps:
+/// the widest the label column itself gets.
+const LINE_CAPTION_MAX_WIDTH: f32 = 220.0;
+
+/// Whether the control at `ctrl_idx` stands on one panel line with the
+/// control before or after it.
+fn shares_panel_line(
+  state: &manipulate::ManipulateState,
+  ctrl_idx: usize,
+) -> bool {
+  state.joins_previous_control(ctrl_idx)
+    || state.joins_previous_control(ctrl_idx + 1)
+}
+
+/// Width (px) of the control panel on the left or right side (`slot`) of the
+/// output. The label column plus [`SIDE_PANEL_CONTROL_WIDTH`] holds any
+/// control on a line of its own; a line whose `Row` puts text or further
+/// controls beside a slider (`Row[{"scale ", Control[…]}]`) needs room for
+/// all of its items, or the last ones — the slider's track and its value —
+/// are squeezed off the panel.
+fn side_panel_width(
+  state: &manipulate::ManipulateState,
+  slot: usize,
+  label_col_width: f32,
+) -> f32 {
+  let line_label_chars =
+    state.shared_line_label_chars(manipulate_label_char_count);
+  let label_width =
+    |idx: usize, name: &str| match line_label_chars.get(idx).copied().flatten()
+    {
+      Some(chars) if state.label_svg(name).is_none() => {
+        (chars as f32 * 7.3 + 6.0).clamp(20.0, 220.0)
+      }
+      _ => label_col_width,
+    };
+  let item_width = |idx: usize| match state.controls.get(idx)? {
+    manipulate::ControlState::Heading { label, .. } => {
+      let chars = label.lines().map(|l| l.chars().count()).max().unwrap_or(0);
+      Some((chars as f32 * 7.3).min(LINE_CAPTION_MAX_WIDTH))
+    }
+    ctrl @ manipulate::ControlState::Continuous { .. } => {
+      let label = label_width(idx, ctrl.name());
+      fixed_slider_line_item_width(state, idx, label).or_else(|| {
+        let readout = state.continuous_readout_width(ctrl);
+        Some(label + 8.0 + MIN_SLIDER_TRACK_WIDTH + 8.0 + readout)
+      })
+    }
+    // A bar of buttons, each as wide as its label and its padding.
+    manipulate::ControlState::Discrete {
+      name,
+      value_labels,
+      value_label_svgs,
+      bar_grid: None,
+      vertical: false,
+      popup: false,
+      radio: false,
+      slider: false,
+      ..
+    } if setter_bar_fits(value_labels, value_label_svgs, true) => {
+      let bar: f32 = value_labels
+        .iter()
+        .enumerate()
+        .map(|(i, choice)| {
+          let face = match value_label_svgs.get(i) {
+            Some(Some(_)) => SETTER_ICON_SLOT.0,
+            _ => choice.chars().count() as f32 * 7.0,
+          };
+          face + 20.0
+        })
+        .sum();
+      Some(label_width(idx, name) + 8.0 + bar)
+    }
+    // The other controls shrink or wrap to the room they get.
+    _ => None,
+  };
+  let shown = |idx: &usize| {
+    state.control_is_visible.get(*idx).copied().unwrap_or(true)
+      && placement_slot(state.placement_of(*idx)) == slot
+  };
+  state
+    .panel_lines()
+    .iter()
+    .filter(|line| line.len() > 1)
+    .map(|line| {
+      let items: Vec<f32> = line
+        .iter()
+        .filter_map(|item| {
+          item
+            .iter()
+            .copied()
+            .filter(shown)
+            .filter_map(item_width)
+            .reduce(f32::max)
+        })
+        .collect();
+      // The items of a line stand 20px apart (see `flush_control_line`).
+      items.iter().sum::<f32>() + 20.0 * items.len().saturating_sub(1) as f32
+    })
+    .fold(0.0_f32, f32::max)
+    .min(SIDE_PANEL_MAX_WIDTH)
+    .max(label_col_width + SIDE_PANEL_CONTROL_WIDTH)
+}
+
 /// Track length (px) of a `ControlType -> VerticalSlider` control without
 /// an `ImageSize`: the FrontEnd's default (`Medium`) slider length, the
 /// same span its horizontal Manipulate sliders get.
@@ -6358,6 +6469,16 @@ fn render_manipulate_widget<'a>(
         } else {
           rich_text(spans).size(12).into()
         };
+        // In a side panel a caption beside controls wraps before it
+        // crowds them off the line (see `side_panel_width`).
+        let heading: Element<Message> =
+          if matches!(slot, SLOT_LEFT | SLOT_RIGHT)
+            && shares_panel_line(state, ctrl_idx)
+          {
+            container(heading).max_width(LINE_CAPTION_MAX_WIDTH).into()
+          } else {
+            heading
+          };
         // Sharing a line with controls, the text takes only the room it
         // needs instead of an equal share of the line.
         controls_col = controls_col.push(heading).width(iced::Length::Shrink);
@@ -6606,17 +6727,17 @@ fn render_manipulate_widget<'a>(
   // with nothing to play) is left out, so it cannot reserve an empty gutter
   // next to the graphic.
   let side_width =
-    iced::Length::Fixed(label_col_width + SIDE_PANEL_CONTROL_WIDTH);
+    |slot| iced::Length::Fixed(side_panel_width(state, slot, label_col_width));
   let [top_col, bottom_col, left_col, right_col] = side_cols;
   let middle: Element<Message> =
     if side_used[SLOT_LEFT] || side_used[SLOT_RIGHT] {
       let mut middle = Row::new().spacing(12);
       if side_used[SLOT_LEFT] {
-        middle = middle.push(left_col.width(side_width));
+        middle = middle.push(left_col.width(side_width(SLOT_LEFT)));
       }
       middle = middle.push(body_col);
       if side_used[SLOT_RIGHT] {
-        middle = middle.push(right_col.width(side_width));
+        middle = middle.push(right_col.width(side_width(SLOT_RIGHT)));
       }
       middle.into()
     } else {
@@ -7670,7 +7791,10 @@ fn stored_output_editor(cell: &Cell) -> Option<CellEditor> {
 /// themes.
 fn plain_text_svg(text: &str) -> String {
   let lines: Vec<&str> = text.lines().collect();
-  let char_w = 8.4_f64;
+  // `monospace` resolves to the embedded Atkinson Hyperlegible Mono (see
+  // `woxi::functions::image_ast::load_embedded_fonts`), whose glyphs are
+  // 0.632 em wide — wider than the usual 0.6 em.
+  let char_w = 14.0 * 0.632_f64;
   let line_h = 20.0_f64;
   let width = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f64
     * char_w
@@ -23701,27 +23825,41 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
     // erasing them: no blue face shows (a fully transparent face paints
     // nothing at all), but every outline survives. Neighboring cells share
     // faces, and an opaque face covered by an identical later one is left
-    // out, so the opaque sheet draws each shared edge once while the
-    // transparent one may draw it twice: compare the distinct edges, with
-    // each segment's ends taken in either order.
-    let outlines = |svg: &str| {
-      let attr = |l: &str, name: &str| -> String {
+    // out, so the two pictures may cut one edge into different segments:
+    // compare where the edges run, not how they are cut.
+    let outlines = |svg: &str| -> Vec<[f64; 4]> {
+      let attr = |l: &str, name: &str| -> f64 {
         l.split(&format!(" {name}=\""))
           .nth(1)
           .and_then(|r| r.split('"').next())
-          .unwrap_or("")
-          .to_string()
+          .and_then(|v| v.parse().ok())
+          .expect("a line has numeric ends")
       };
       svg
         .lines()
         .filter(|l| l.starts_with("<line"))
         .filter(|l| l.contains("stroke=\"rgb(64,64,64)\""))
-        .map(|l| {
-          let a = (attr(l, "x1"), attr(l, "y1"));
-          let b = (attr(l, "x2"), attr(l, "y2"));
-          if a <= b { (a, b) } else { (b, a) }
+        .map(|l| ["x1", "y1", "x2", "y2"].map(|name| attr(l, name)))
+        .collect()
+    };
+    // The points along `edges` that no segment of `others` passes through.
+    let uncovered = |edges: &[[f64; 4]], others: &[[f64; 4]]| {
+      let distance = |x: f64, y: f64, [x1, y1, x2, y2]: [f64; 4]| {
+        let (dx, dy) = (x2 - x1, y2 - y1);
+        let len2 = (dx * dx + dy * dy).max(1e-12);
+        let t = (((x - x1) * dx + (y - y1) * dy) / len2).clamp(0.0, 1.0);
+        (x - x1 - t * dx).hypot(y - y1 - t * dy)
+      };
+      edges
+        .iter()
+        .flat_map(|[x1, y1, x2, y2]| {
+          (0..=10).map(move |k| {
+            let t = f64::from(k) / 10.0;
+            (x1 + t * (x2 - x1), y1 + t * (y2 - y1))
+          })
         })
-        .collect::<std::collections::BTreeSet<_>>()
+        .filter(|(x, y)| others.iter().all(|s| distance(*x, *y, *s) > 0.3))
+        .collect::<Vec<_>>()
     };
     set(&mut widget, 4, 0.0);
     widget.reevaluate();
@@ -23732,11 +23870,12 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
       hidden.iter().all(|l| l.contains("opacity=\"0\"")),
       "no blue face may show through: {hidden:?}"
     );
-    assert!(!outlines(&sheet).is_empty(), "the cells are outlined");
-    assert_eq!(
-      outlines(&hollow),
-      outlines(&sheet),
-      "the transparent cells keep every edge they had"
+    let (before, after) = (outlines(&sheet), outlines(&hollow));
+    assert!(!before.is_empty(), "the cells are outlined");
+    let lost = uncovered(&before, &after);
+    assert!(
+      lost.is_empty(),
+      "the transparent cells keep every edge they had, lost {lost:?}"
     );
   }
 
@@ -41676,5 +41815,124 @@ mod rotated_text_body_tests {
     let svg = result.graphics.expect("rotated text should be drawn");
     assert!(svg.contains("rotate(-45.000"), "got:\n{svg}");
     assert!(svg.contains(">too many</text>"), "got:\n{svg}");
+  }
+}
+
+#[cfg(test)]
+mod side_panel_width_tests {
+  use super::*;
+
+  fn widget(code: &str) -> manipulate::ManipulateState {
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    manipulate::ManipulateState::from_expr(&expr).expect("build widget")
+  }
+
+  /// A slider captioned by the text of its `Row` needs room for the text,
+  /// the track and the value; a panel sized for the (empty) label column
+  /// alone pushed the value off its edge.
+  #[test]
+  fn row_captions_widen_the_side_panel() {
+    let state = widget(
+      r#"Manipulate[Plot[a Sin[b x], {x, 0, 6}],
+        Row[{"height ", Control[{{a, 1, ""}, 0, 2, ImageSize -> Small}]}],
+        Row[{"oscillations per unit ",
+          Control[{{b, 1, ""}, 0, 9, ImageSize -> Small}]}],
+        ControlPlacement -> Left]"#,
+    );
+    let slider = (0..state.controls.len())
+      .filter_map(|i| fixed_slider_line_item_width(&state, i, 20.0))
+      .fold(0.0_f32, f32::max);
+    assert!(slider > 0.0, "the sliders must have a width of their own");
+    let caption = "oscillations per unit".len() as f32 * 7.3;
+    let width = side_panel_width(&state, SLOT_LEFT, 20.0);
+    assert!(
+      width >= caption + 20.0 + slider,
+      "{width} leaves no room for {caption} + {slider}"
+    );
+    assert!(width <= SIDE_PANEL_MAX_WIDTH);
+    // Nothing sits on the other side.
+    assert_eq!(
+      side_panel_width(&state, SLOT_RIGHT, 20.0),
+      20.0 + SIDE_PANEL_CONTROL_WIDTH
+    );
+  }
+
+  /// A setter bar written after a caption is counted with its buttons.
+  #[test]
+  fn row_captions_leave_room_for_a_setter_bar() {
+    let state = widget(
+      r#"Manipulate[Plot[x^n, {x, 0, 1}],
+        Row[{"raise the plotted variable to ", Control[{{n, 1, ""},
+          {1 -> "first", 2 -> "second", 3 -> "third"}}]}],
+        ControlPlacement -> Left]"#,
+    );
+    let caption = "raise the plotted variable to".len() as f32 * 7.3;
+    let bar = "firstsecondthird".len() as f32 * 7.0 + 3.0 * 20.0;
+    let width = side_panel_width(&state, SLOT_LEFT, 20.0);
+    assert!(
+      width >= caption + 20.0 + 28.0 + bar,
+      "{width} leaves no room for {caption} + {bar}"
+    );
+    let caption_at = state
+      .controls
+      .iter()
+      .position(|c| matches!(c, manipulate::ControlState::Heading { .. }))
+      .unwrap();
+    assert!(shares_panel_line(&state, caption_at));
+  }
+
+  /// Controls on lines of their own keep the usual panel width, and a very
+  /// long caption cannot take the picture's room.
+  #[test]
+  fn side_panel_width_stays_bounded() {
+    let plain = widget(
+      "Manipulate[Plot[a Sin[b x], {x, 0, 6}], {a, 0, 2}, {b, 0, 9}, \
+       ControlPlacement -> Left]",
+    );
+    assert_eq!(
+      side_panel_width(&plain, SLOT_LEFT, 50.0),
+      50.0 + SIDE_PANEL_CONTROL_WIDTH
+    );
+    let long = widget(&format!(
+      r#"Manipulate[Plot[a x, {{x, 0, 6}}],
+        Row[{{"{}", Control[{{{{a, 1, ""}}, 0, 2}}]}}],
+        ControlPlacement -> Left]"#,
+      "long caption ".repeat(20)
+    ));
+    let width = side_panel_width(&long, SLOT_LEFT, 20.0);
+    assert!(width > 20.0 + SIDE_PANEL_CONTROL_WIDTH, "{width}");
+    assert!(width <= SIDE_PANEL_MAX_WIDTH, "{width}");
+  }
+}
+
+#[cfg(test)]
+mod plain_text_svg_tests {
+  use super::*;
+
+  /// The card behind a stored checkbox list must be as wide as its longest
+  /// line is drawn, or the end of the line is cut off.
+  #[test]
+  fn longest_line_fits_the_card() {
+    let mut fontdb = resvg::usvg::fontdb::Database::new();
+    woxi::functions::image_ast::load_embedded_fonts(&mut fontdb);
+    let opts = woxi::functions::image_ast::svg_render_options(Arc::new(fontdb));
+    for line in ["[x] W", &format!("[ ] {}", "Wide & Long ".repeat(9))] {
+      let line = format!("{line}M");
+      let svg = plain_text_svg(&format!("[ ] a\n{line}"));
+      let tree = resvg::usvg::Tree::from_str(&svg, &opts).unwrap();
+      let right = tree
+        .root()
+        .children()
+        .iter()
+        .filter(|n| !matches!(n, resvg::usvg::Node::Path(_)))
+        .map(|n| n.abs_bounding_box().right())
+        .fold(0.0_f32, f32::max);
+      assert!(right > 0.0, "the text must be drawn");
+      assert!(
+        right <= tree.size().width(),
+        "{right} exceeds the {} card for {line:?}",
+        tree.size().width()
+      );
+    }
   }
 }

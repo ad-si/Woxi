@@ -2655,7 +2655,7 @@ impl ManipulateState {
   /// indices of the controls stacked in it (see
   /// [`Self::joins_previous_control`] and
   /// [`Self::stacks_under_previous_control`]).
-  fn panel_lines(&self) -> Vec<Vec<Vec<usize>>> {
+  pub fn panel_lines(&self) -> Vec<Vec<Vec<usize>>> {
     let mut lines: Vec<Vec<Vec<usize>>> = Vec::new();
     for idx in 0..self.controls.len() {
       match lines.last_mut() {
@@ -17126,10 +17126,17 @@ mod repeated_option_tests {
          {{n, 40}, 1, 50, 1}, ContentSize -> {300, 200}]",
     );
     assert!(svg.contains(">Positions<"), "{svg}");
-    assert!(svg.contains("{{1, 2}, {2, 3},"), "{svg}");
-    assert!(svg.contains("{40, 41}}"), "{svg}");
-    let lines = svg.matches("<text").count();
-    assert!(lines > 3, "the list spans too few lines: {svg}");
+    // The list is typeset token by token; read its text in drawing order.
+    let drawn: String = svg
+      .split("</text>")
+      .filter_map(|part| part.rsplit_once('>'))
+      .map(|(_, text)| text.trim())
+      .collect();
+    assert!(drawn.contains("{{1,2},{2,3},"), "{svg}");
+    assert!(drawn.contains("{40,41}}"), "{svg}");
+    // The caption and one line of the list alone are less than 50 tall.
+    let (_, height) = woxi::functions::graphics::parse_svg_wh(&svg);
+    assert!(height > 80.0, "the list spans too few lines: {svg}");
   }
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a

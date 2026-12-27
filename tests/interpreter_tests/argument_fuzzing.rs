@@ -12404,6 +12404,12 @@ fn integrals_and_quotients_4() {
       "45/8 - (7*Pi^4)/120",
     ),
     ("Integrate[(1-x)Log[x]/(1+x),{x,0,1}]", "1 - Pi^2/6"),
+  ]);
+}
+
+#[test]
+fn integrals_and_quotients_8() {
+  check(&[
     (
       "Integrate[Log[x]^2/(1+x+x^2),{x,0,Infinity}]",
       "(16*Pi^3)/(81*Sqrt[3])",
