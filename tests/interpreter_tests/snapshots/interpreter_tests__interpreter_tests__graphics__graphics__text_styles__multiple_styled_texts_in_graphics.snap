@@ -1,6 +1,5 @@
 ---
 source: tests/interpreter_tests/graphics.rs
-assertion_line: 5544
 expression: "export_svg(concat!(\"Graphics[{\",\n\"Text[Style[\\\"Platten\\\", 12, Bold], {11.5, 3.5}], \",\n\"Text[Style[\\\"Schirm\\\", 11, Italic], {17, -5.0}], \",\n\"Text[Style[\\\"Strahl\\\", 11, Italic, Blue], {10, 0.7}]\", \"}]\"))"
 ---
 <svg width="360" height="412" viewBox="0 0 360 412" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">

@@ -156,7 +156,7 @@ pub fn fresnel_s_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // form (including negative rational coefficients, e.g. FresnelS[-x/2]) via the
   // shared helper; recursion evaluates special values such as
   // FresnelS[-Infinity] = -1/2.
-  if let Some(pos) = strip_negation(&args[0]) {
+  if let Some(pos) = strip_negation_to_upper_half(&args[0]) {
     let inner = fresnel_s_ast(&[pos])?;
     return crate::evaluator::evaluate_function_call_ast(
       "Times",
@@ -263,7 +263,7 @@ pub fn fresnel_c_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // FresnelC is odd: FresnelC[-x] = -FresnelC[x] (see fresnel_s_ast).
-  if let Some(pos) = strip_negation(&args[0]) {
+  if let Some(pos) = strip_negation_to_upper_half(&args[0]) {
     let inner = fresnel_c_ast(&[pos])?;
     return crate::evaluator::evaluate_function_call_ast(
       "Times",
@@ -547,7 +547,7 @@ pub fn sin_integral_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // integrals do; recursion then evaluates special values such as
   // SinIntegral[-Infinity] = -Pi/2. `strip_negation` deliberately leaves
   // machine reals alone — the numeric kernel below is already sign-correct.
-  if let Some(pos) = strip_negation(&args[0]) {
+  if let Some(pos) = strip_negation_to_upper_half(&args[0]) {
     let inner = sin_integral_ast(&[pos])?;
     return crate::evaluator::evaluate_function_call_ast(
       "Times",
@@ -767,6 +767,13 @@ pub fn riemann_r_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::Integer(1) => Ok(Expr::Integer(1)),
     // Numeric evaluation for real values
     Expr::Real(x) if *x > 0.0 => Ok(Expr::Real(riemann_r_numeric(*x))),
+    z if crate::functions::math_ast::contains_inexact_real(z)
+      && let Some((re, im)) = try_extract_complex_f64(z)
+      && (re, im) != (0.0, 0.0) =>
+    {
+      let (re, im) = riemann_r_complex(re, im);
+      Ok(build_complex_float_expr(re, im))
+    }
     // Unevaluated for symbolic and other args
     _ => Ok(unevaluated("RiemannR", args)),
   }
@@ -797,6 +804,27 @@ fn riemann_r_numeric(x: f64) -> f64 {
   sum
 }
 
+/// The Gram series of RiemannR off the positive axis.
+fn riemann_r_complex(re: f64, im: f64) -> (f64, f64) {
+  let log = (re.hypot(im).ln(), im.atan2(re));
+  let mut sum = (1.0_f64, 0.0_f64);
+  let mut ratio = (1.0_f64, 0.0_f64);
+  for n in 1..=400 {
+    let k = f64::from(n);
+    ratio = (
+      (ratio.0 * log.0 - ratio.1 * log.1) / k,
+      (ratio.0 * log.1 + ratio.1 * log.0) / k,
+    );
+    let scale = k * zeta_numeric(k + 1.0);
+    let term = (ratio.0 / scale, ratio.1 / scale);
+    sum = (sum.0 + term.0, sum.1 + term.1);
+    if term.0.hypot(term.1) < 1e-17 * sum.0.hypot(sum.1) {
+      break;
+    }
+  }
+  sum
+}
+
 /// SinhIntegral[z] - Hyperbolic sine integral Shi(z)
 /// Shi(z) = ∫₀ᶻ sinh(t)/t dt
 pub fn sinh_integral_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -807,7 +835,7 @@ pub fn sinh_integral_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // Shi is odd, exactly as Si is above.
-  if let Some(pos) = strip_negation(&args[0]) {
+  if let Some(pos) = strip_negation_to_upper_half(&args[0]) {
     let inner = sinh_integral_ast(&[pos])?;
     return crate::evaluator::evaluate_function_call_ast(
       "Times",

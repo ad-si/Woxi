@@ -13,18 +13,7 @@ pub fn polynomial_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   if args.len() == 1 {
-    // 1-arg form: check if expr is a polynomial in all its variables
-    // First check for negative powers or non-polynomial structure
-    if has_negative_powers(&args[0]) {
-      return Ok(bool_expr(false));
-    }
-    let mut vars = std::collections::HashSet::new();
-    collect_poly_vars(&args[0], &mut vars);
-    if vars.is_empty() {
-      // A constant is a polynomial
-      return Ok(bool_expr(true));
-    }
-    return Ok(bool_expr(vars.iter().all(|v| is_polynomial(&args[0], v))));
+    return Ok(bool_expr(is_polynomial_in_its_variables(&args[0])));
   }
 
   match &args[1] {
@@ -43,6 +32,72 @@ pub fn polynomial_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // Non-symbol expression like f[a] — treat as atomic variable.
       Ok(bool_expr(is_polynomial_in_var(&args[0], other)))
     }
+  }
+}
+
+/// RationalExpressionQ[expr, x] - whether expr is built from x and
+/// expressions free of x by sums, products and integer powers, so that it
+/// is a ratio of polynomials in x: `(x^2 + 1)/(x - Sin[y])` and
+/// `1/(1 + 1/x)` are, `Sqrt[x]/(1 + x)` and `Sin[x]` are not. The variable
+/// may be a symbol, an expression such as `f[a]` taken as a variable, or a
+/// list of them.
+pub fn rational_expression_q_ast(
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let vars: Vec<Expr> = match &args[1] {
+    Expr::List(items) => items.to_vec(),
+    other => vec![other.clone()],
+  };
+  // Every variable becomes a fresh symbol, so a compound one (`f[a]`) is
+  // recognized wherever it occurs.
+  let mut expr = args[0].clone();
+  let mut names = Vec::new();
+  for (i, v) in vars.iter().enumerate() {
+    if let Expr::Identifier(name) = v {
+      names.push(name.clone());
+    } else {
+      let fresh = format!("$__RationalVar{i}__");
+      expr = replace_subexpr(&expr, v, &id_expr(&fresh));
+      names.push(fresh);
+    }
+  }
+  Ok(bool_expr(is_rational_in(&expr, &names)))
+}
+
+fn is_rational_in(expr: &Expr, vars: &[String]) -> bool {
+  if vars.iter().all(|v| is_constant_wrt(expr, v)) {
+    return true;
+  }
+  let power = |base: &Expr, exponent: &Expr| {
+    matches!(exponent, Expr::Integer(_) | Expr::BigInteger(_))
+      && is_rational_in(base, vars)
+  };
+  match expr {
+    Expr::Identifier(_) => true,
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } => power(left, right),
+    Expr::BinaryOp {
+      op:
+        BinaryOperator::Plus
+        | BinaryOperator::Minus
+        | BinaryOperator::Times
+        | BinaryOperator::Divide,
+      left,
+      right,
+    } => is_rational_in(left, vars) && is_rational_in(right, vars),
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => is_rational_in(operand, vars),
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Plus" | "Times" => args.iter().all(|a| is_rational_in(a, vars)),
+      "Power" if args.len() == 2 => power(&args[0], &args[1]),
+      _ => false,
+    },
+    _ => false,
   }
 }
 
@@ -138,37 +193,98 @@ fn has_negative_powers(expr: &Expr) -> bool {
   }
 }
 
-/// Collect variables that appear in polynomial context only (not inside functions like Sin)
-fn collect_poly_vars(
-  expr: &Expr,
-  vars: &mut std::collections::HashSet<String>,
-) {
-  match expr {
-    Expr::Identifier(name)
-      if name != "True"
-        && name != "False"
-        && name != "Null"
-        && name != "I"
-        && name != "Pi"
-        && name != "E"
-        && name != "Infinity" =>
-    {
-      vars.insert(name.clone());
-    }
+/// Whether `e` is written with numbers, sums, products and rational powers.
+fn is_algebraic(e: &Expr) -> bool {
+  if crate::evaluator::pattern_matching::is_number(e)
+    || crate::functions::predicate_ast::is_complex_number(e)
+  {
+    return true;
+  }
+  if let Some((base, exponent)) =
+    crate::functions::integrate_kernels::as_power(e)
+  {
+    return is_algebraic(base)
+      && crate::functions::math_ast::expr_to_rational(&exponent).is_some();
+  }
+  match e {
     Expr::BinaryOp { left, right, .. } => {
-      collect_poly_vars(left, vars);
-      collect_poly_vars(right, vars);
+      is_algebraic(left) && is_algebraic(right)
     }
-    Expr::UnaryOp { operand, .. } => collect_poly_vars(operand, vars),
-    Expr::FunctionCall { name, args }
-      if (name == "Plus" || name == "Times" || name == "Power") =>
-    {
-      for a in args {
-        collect_poly_vars(a, vars);
-      }
+    Expr::UnaryOp { operand, .. } => is_algebraic(operand),
+    Expr::FunctionCall { name, args } if name == "Plus" || name == "Times" => {
+      args.iter().all(is_algebraic)
     }
-    // For other functions like Sin[x], don't collect x as a polynomial variable
-    _ => {}
+    _ => false,
+  }
+}
+
+/// Whether a product has a negative number among its factors (`-1`, `-2 x`).
+fn has_negative_factor(e: &Expr) -> bool {
+  match e {
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      ..
+    } => true,
+    Expr::BinaryOp {
+      op: BinaryOperator::Times,
+      left,
+      right,
+    } => has_negative_factor(left) || has_negative_factor(right),
+    Expr::FunctionCall { name, args } if name == "Times" => {
+      args.iter().any(has_negative_factor)
+    }
+    _ => {
+      crate::functions::math_ast::try_eval_to_f64(e).is_some_and(|v| v < 0.0)
+    }
+  }
+}
+
+/// `PolynomialQ[expr]`: anything that is no sum, product or power is a
+/// variable (`Sin[x]`, `Sqrt[x]`, `x^a`), so only a negative power of one
+/// rules a polynomial out, or a list or an indeterminate term.
+fn is_polynomial_in_its_variables(expr: &Expr) -> bool {
+  if matches!(expr, Expr::List(_))
+    || matches!(expr, Expr::Identifier(s) if s == "Indeterminate")
+  {
+    return false;
+  }
+  if is_algebraic(expr) {
+    return true;
+  }
+  if let Some((base, exponent)) =
+    crate::functions::integrate_kernels::as_power(expr)
+  {
+    return !has_negative_factor(&exponent)
+      && is_polynomial_in_its_variables(base);
+  }
+  match expr {
+    Expr::BinaryOp {
+      op: BinaryOperator::Plus | BinaryOperator::Minus | BinaryOperator::Times,
+      left,
+      right,
+    } => {
+      is_polynomial_in_its_variables(left)
+        && is_polynomial_in_its_variables(right)
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Divide,
+      left,
+      right,
+    } => is_polynomial_in_its_variables(left) && is_algebraic(right),
+    Expr::UnaryOp { operand, .. } => is_polynomial_in_its_variables(operand),
+    Expr::FunctionCall { name, args } if name == "Plus" || name == "Times" => {
+      args.iter().all(is_polynomial_in_its_variables)
+    }
+    _ => true,
+  }
+}
+
+/// Whether `base^exponent` is a polynomial in `var`. Any exponent other than a
+/// non-negative integer (`y^-1`, `x^y`) needs a base without the variable.
+fn is_polynomial_power(base: &Expr, exponent: &Expr, var: &str) -> bool {
+  match exponent {
+    Expr::Integer(n) if *n >= 0 => is_polynomial(base, var),
+    _ => is_constant_wrt(exponent, var) && is_constant_wrt(base, var),
   }
 }
 
@@ -181,26 +297,7 @@ pub(crate) fn is_polynomial(expr: &Expr, var: &str) -> bool {
       BinaryOperator::Plus | BinaryOperator::Minus | BinaryOperator::Times => {
         is_polynomial(left, var) && is_polynomial(right, var)
       }
-      BinaryOperator::Power => {
-        // base must contain the variable and exponent must be a non-negative integer
-        if is_constant_wrt(right, var) {
-          if let Expr::Integer(n) = right.as_ref() {
-            if *n < 0 {
-              // Negative exponent only ok if base is constant w.r.t. var
-              // (e.g. y^-1 is a valid coefficient when checking polynomial in x).
-              is_constant_wrt(left, var)
-            } else {
-              is_polynomial(left, var)
-            }
-          } else {
-            // non-integer exponent like x^y where y is a symbol ≠ var
-            // Only polynomial if base is constant w.r.t. var
-            is_constant_wrt(left, var)
-          }
-        } else {
-          false
-        }
-      }
+      BinaryOperator::Power => is_polynomial_power(left, right, var),
       BinaryOperator::Divide => {
         // polynomial / constant-in-var is still polynomial
         is_polynomial(left, var) && is_constant_wrt(right, var)
@@ -214,19 +311,7 @@ pub(crate) fn is_polynomial(expr: &Expr, var: &str) -> bool {
     Expr::FunctionCall { name, args } => match name.as_str() {
       "Plus" | "Times" => args.iter().all(|a| is_polynomial(a, var)),
       "Power" if args.len() == 2 => {
-        if is_constant_wrt(&args[1], var) {
-          if let Expr::Integer(n) = &args[1] {
-            if *n < 0 {
-              is_constant_wrt(&args[0], var)
-            } else {
-              is_polynomial(&args[0], var)
-            }
-          } else {
-            is_constant_wrt(&args[0], var)
-          }
-        } else {
-          false
-        }
+        is_polynomial_power(&args[0], &args[1], var)
       }
       _ => is_constant_wrt(expr, var),
     },

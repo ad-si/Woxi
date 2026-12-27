@@ -9442,12 +9442,10 @@ mod log_likelihood {
   }
 
   #[test]
-  fn symbolic_data_stays_unevaluated() {
-    // wolframscript wraps symbolic observations in domain Piecewise
-    // conditions; Woxi leaves them unevaluated
+  fn symbolic_data_has_to_lie_in_the_support() {
     assert_eq!(
       interpret("LogLikelihood[ExponentialDistribution[a], {x1, x2}]").unwrap(),
-      "LogLikelihood[ExponentialDistribution[a], {x1, x2}]"
+      "Piecewise[{{-(a*(x1 + x2)) + 2*Log[a], x1 >= 0 && x2 >= 0}}, -Infinity]"
     );
   }
 
@@ -11194,11 +11192,10 @@ mod standby_distribution {
       interpret("CDF[HypoexponentialDistribution[{2, 3}], x]").unwrap(),
       "Piecewise[{{1 + 2/E^(3*x) - 3/E^(2*x), x > 0}}, 0]"
     );
-    // Repeated rates need Erlang-style terms (wolframscript gives
-    // 4 x E^(-2 x) for {2, 2}) — unevaluated here.
+    // Repeated rates give Erlang-style terms.
     assert_eq!(
       interpret("PDF[HypoexponentialDistribution[{2, 2}], x]").unwrap(),
-      "PDF[HypoexponentialDistribution[{2, 2}], x]"
+      "Piecewise[{{(4*x)/E^(2*x), x > 0}}, 0]"
     );
   }
 }
