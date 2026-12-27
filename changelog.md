@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A styled `PaneSelector` in a `Grid`, `Column` or `Row` draws its selected
+    pane instead of its source, and reserves the size of its largest pane.
+    `LineSpacing` sets the line pitch of multi-line strings, whose width is
+    now measured correctly when they hold symbols. `ElementData` knows the
+    `"Valence"` of the elements.
 - `Reduce[f[z] == 0 && Abs[z] < r, z]` solves transcendental equations of
     entire functions (built from polynomials, `Exp`, `Sin`, `Cos`, `Sinh`,
     `Cosh`) in a disk. It used to answer `False`. Zeros are exact where

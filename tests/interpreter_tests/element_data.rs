@@ -618,7 +618,6 @@ mod element_data_tests {
       "CriticalTemperature",
       "CriticalPressure",
       "ElectricalConductivity",
-      "Valence",
       "HalfLife",
       "NeutronCrossSection",
       "NeutronMassAbsorption",
@@ -631,6 +630,30 @@ mod element_data_tests {
         );
       }
     }
+  }
+}
+
+mod valence {
+  use super::*;
+
+  #[test]
+  fn element_data_valence() {
+    assert_eq!(
+      interpret(
+        r#"ElementData[#, "Valence"] & /@ {1, 2, 6, 26, 45, "Gold", 107}"#
+      )
+      .unwrap(),
+      "{1, 0, 4, 3, 6, 5, 7}"
+    );
+  }
+
+  // The heaviest elements have no valence on record.
+  #[test]
+  fn element_data_valence_unknown() {
+    assert_eq!(
+      interpret(r#"ElementData[#, "Valence"] & /@ {108, 118}"#).unwrap(),
+      "{Missing[NotAvailable], Missing[NotAvailable]}"
+    );
   }
 }
 
