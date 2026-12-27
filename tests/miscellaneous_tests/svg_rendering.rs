@@ -6423,6 +6423,46 @@ baseline-shift=\"sub\" font-size=\"70%\">max</tspan>"
       );
     }
 
+    /// A call wider than its `Pane` (a held head with `Tooltip` arguments,
+    /// or a plain call of an undefined head) breaks between its arguments
+    /// rather than inside a list argument, and its lines stay flush left
+    /// instead of running past the pane's right edge.
+    #[test]
+    fn a_call_wider_than_its_pane_breaks_between_arguments() {
+      let svg = woxi::interpret(
+        r#"ExportString[Pane[Style[HoldForm[ff][Tooltip["t", "a"], Tooltip[{"vx", "vy", "vz"}, "b"], {"nx", "ny", "nz"}, {"px", "py", "pz"}, {"qx", "qy", "qz"}], 15, Bold], ImageSize -> 400], "SVG"]"#,
+      )
+      .unwrap();
+      for line in [
+        "ff[t, {vx, vy, vz}, {nx, ny, nz},",
+        "{px, py, pz}, {qx, qy, qz}]",
+      ] {
+        assert!(svg.contains(&format!(">{line}</text>")), "{line}: {svg}");
+      }
+      let svg = woxi::interpret(
+        r#"ExportString[Pane[gg[aaaa, {b, c}, "dd", {e, f, g}, hhhhhhh, iiiiiiii], ImageSize -> 150], "SVG"]"#,
+      )
+      .unwrap();
+      for line in [
+        "gg[aaaa, {b, c},",
+        "dd, {e, f, g},",
+        "hhhhhhh,",
+        "iiiiiiii]",
+      ] {
+        assert!(svg.contains(&format!(">{line}</text>")), "{line}: {svg}");
+      }
+    }
+
+    /// A call that fits its `Pane` is left on one line.
+    #[test]
+    fn a_call_narrower_than_its_pane_is_not_broken() {
+      let svg = woxi::interpret(
+        r#"ExportString[Pane[Style[HoldForm[ff][Tooltip["t", "a"], {"vx", "vy"}], 15, Bold], ImageSize -> 400], "SVG"]"#,
+      )
+      .unwrap();
+      assert!(svg.contains(">ff[t, {vx, vy}]</text>"), "{svg}");
+    }
+
     /// The prose lines of a `Column` (here under `TraditionalForm`, as a
     /// Demonstration typesets its explanation) break at a fixed `Pane`'s
     /// width, at their own `Style` size, instead of being cut off at its

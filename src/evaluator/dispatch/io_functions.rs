@@ -8022,6 +8022,9 @@ fn wrap_pane_text_at(
       proportional,
     );
   }
+  if let Expr::CurriedCall { .. } = content {
+    return wrapped_call_lines(content, width, font_size);
+  }
   let Expr::FunctionCall { name, args } = content else {
     return None;
   };
@@ -8569,8 +8572,94 @@ fn wrap_pane_text_at(
         .collect();
       Some(call1("Column", Expr::List(rows.into())))
     }
+    _ => wrapped_call_lines(content, width, font_size),
+  }
+}
+
+/// The text a call `f[a, {b, c}, …]` of a head without a display of its
+/// own is shown as: `HoldForm` and `Tooltip` show their content, strings
+/// are unquoted. `None` when any part is drawn as more than plain text
+/// (a built-in head, a number with a display form of its own, …).
+fn shown_call_text(expr: &Expr) -> Option<String> {
+  let args_text = |args: &[Expr]| -> Option<String> {
+    Some(
+      args
+        .iter()
+        .map(shown_call_text)
+        .collect::<Option<Vec<_>>>()?
+        .join(", "),
+    )
+  };
+  match expr {
+    Expr::List(items) => Some(format!("{{{}}}", args_text(items)?)),
+    Expr::FunctionCall { name, args }
+      if name == "HoldForm" && args.len() == 1 =>
+    {
+      shown_call_text(&args[0])
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Tooltip" && !args.is_empty() =>
+    {
+      shown_call_text(&args[0])
+    }
+    Expr::FunctionCall { name, args }
+      if !crate::evaluator::functions::is_builtin_symbol(name) =>
+    {
+      Some(format!("{name}[{}]", args_text(args)?))
+    }
+    Expr::CurriedCall { func, args } => {
+      Some(format!("{}[{}]", shown_call_text(func)?, args_text(args)?))
+    }
+    Expr::String(_)
+    | Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Identifier(_) => shown_plain_text(expr),
     _ => None,
   }
+}
+
+/// A call too wide for a `Pane` of `width` points breaks into lines the way
+/// the front end breaks an expression: each line ends at the space after a
+/// separator that fits, preferring the shallowest bracket nesting (between
+/// the call's arguments before inside a list argument), and the lines are
+/// stacked flush left in a `Column`.
+fn wrapped_call_lines(
+  content: &Expr,
+  width: f64,
+  font_size: f64,
+) -> Option<Expr> {
+  let text = shown_call_text(content)?;
+  let mono = font_size * crate::functions::graphics::MONO_ADVANCE;
+  let per_line = ((width / mono).floor() as usize).max(1);
+  let chars: Vec<char> = text.chars().collect();
+  if chars.len() <= per_line {
+    return None;
+  }
+  // The bracket depth at each space.
+  let mut depth = 0_usize;
+  let mut space_depth: Vec<Option<usize>> = Vec::with_capacity(chars.len());
+  for &c in &chars {
+    match c {
+      '[' | '{' | '(' => depth += 1,
+      ']' | '}' | ')' => depth = depth.saturating_sub(1),
+      _ => {}
+    }
+    space_depth.push((c == ' ').then_some(depth));
+  }
+  let mut lines: Vec<Expr> = Vec::new();
+  let mut start = 0;
+  while chars.len() - start > per_line {
+    // Among the spaces that end a line which fits, the last one at the
+    // shallowest depth.
+    let end = start + per_line;
+    let (_, p) = (start + 1..=end)
+      .filter_map(|p| space_depth[p].map(|d| (d, p)))
+      .min_by_key(|&(d, p)| (d, std::cmp::Reverse(p)))?;
+    lines.push(Expr::String(chars[start..p].iter().collect()));
+    start = p + 1;
+  }
+  lines.push(Expr::String(chars[start..].iter().collect()));
+  Some(call1("Column", Expr::List(lines.into())))
 }
 
 /// The `Column[{line, …}]` of lines `wrap_pane_text` broke a `Row` into,
