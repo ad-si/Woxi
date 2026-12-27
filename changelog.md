@@ -45,6 +45,11 @@
     `FormBox` they are saved in.
 - A `FrameLabel` moves closer to the tick labels when `ImagePadding` is
     slightly too tight for it, instead of being cut off.
+- `NDSolve` traces implicit curves (algebraic equations closed by an
+    arclength condition) about three times faster for systems with dozens of
+    unknowns.
+- Log axes over ranges such as 0.01 to 50 draw all the minor ticks between
+    their decades; most of them used to be missing or misplaced.
 - Characters such as `\[LeftBracketingBar]` that are drawn as another glyph
     take the room of that glyph in typeset text, so a caption reading
     `|KE|` no longer leaves a gap before what follows.

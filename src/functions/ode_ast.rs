@@ -16,6 +16,7 @@ mod cse;
 mod curve;
 mod dde;
 mod fem_stationary;
+mod gradient;
 mod param_family;
 mod pde_mol;
 mod pde_mol2d;
@@ -9369,17 +9370,24 @@ fn solve_dense_linear(
     }
     a.swap(col, pivot);
     b.swap(col, pivot);
-    for row in col + 1..n {
-      let f = a[row][col] / a[col][col];
-      for c in col..n {
-        a[row][c] -= f * a[col][c];
+    let (done, below) = a.split_at_mut(col + 1);
+    let pivot_row = &done[col][col..n];
+    for (k, row) in below.iter_mut().enumerate() {
+      let row = &mut row[col..n];
+      let f = row[0] / pivot_row[0];
+      for (v, p) in row.iter_mut().zip(pivot_row) {
+        *v -= f * p;
       }
-      b[row] -= f * b[col];
+      b[col + 1 + k] -= f * b[col];
     }
   }
   let mut x = vec![0.0; n];
   for row in (0..n).rev() {
-    let tail: f64 = (row + 1..n).map(|c| a[row][c] * x[c]).sum();
+    let tail: f64 = a[row][row + 1..n]
+      .iter()
+      .zip(&x[row + 1..])
+      .map(|(v, w)| v * w)
+      .sum();
     x[row] = (b[row] - tail) / a[row][row];
   }
   Some(x)
@@ -12403,6 +12411,20 @@ impl NumFn {
         expr,
         names: var_names.to_vec(),
       },
+    }
+  }
+
+  /// Whether [`NumFn::gradient`] answers.
+  fn has_gradient(&self) -> bool {
+    matches!(self, Self::Compiled(e, _, _) if gradient::is_differentiable(e))
+  }
+
+  /// The partial derivatives in every variable at `vars`, for a residual
+  /// that [has them](NumFn::has_gradient).
+  fn gradient(&self, vars: &[f64]) -> Option<Vec<f64>> {
+    match self {
+      Self::Compiled(e, _, _) => Some(gradient::gradient(e, vars)),
+      Self::Symbolic { .. } => None,
     }
   }
 

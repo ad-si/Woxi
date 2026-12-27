@@ -969,7 +969,14 @@ fn down_sample(
   } else {
     0.0
   };
-  nl.into_iter().filter_map(|v| s.finv(v - shift)).collect()
+  // A kept tick is one of the list's own values: the round trip through the
+  // scaling functions must not leave rounding noise on it (`0.1` coming back
+  // as `0.10000000000000002`), since the choice of the minor ticks between
+  // two majors hinges on their exact magnitudes.
+  nl.into_iter()
+    .filter_map(|v| s.finv(v - shift))
+    .map(|v| list.iter().copied().find(|&t| close(t, v)).unwrap_or(v))
+    .collect()
 }
 
 /// `trimMajorTicks`: thin out too many majors, and add one past each end.
@@ -1568,6 +1575,27 @@ mod tests {
     assert_eq!(t.majors[0].1, "1");
     assert!(t.majors[3].1.contains(">18<"));
     assert_eq!(t.minors.len(), 27);
+  }
+
+  #[test]
+  fn thinned_decades_keep_all_their_minor_ticks() {
+    // The majors of these ranges are thinned out from 1, 5, 10, 50, …; the
+    // decades left all get the minors 2..9, wherever the range ends.
+    for (min, max) in [(0.01, 50.0), (0.01, 60.0), (0.1, 700.0)] {
+      let t = log_axis_ticks(min, max);
+      let decades: Vec<i32> = log_decades(min, max);
+      assert_eq!(decades.len(), 4, "{min}..{max}");
+      for pair in decades.windows(2) {
+        assert_eq!(pair[1], pair[0] + 1);
+        for m in 2..10 {
+          let v = f64::from(m) * 10f64.powi(pair[0]);
+          assert!(
+            t.minors.iter().any(|x| (x / v - 1.0).abs() < 1e-9),
+            "no tick at {v} in {min}..{max}"
+          );
+        }
+      }
+    }
   }
 
   #[test]
