@@ -105665,3 +105665,85 @@ mod derivative_prime_marks {
     );
   }
 }
+
+mod inset_layout_colors {
+  use super::*;
+
+  /// A `Column` holding a picture, inset under a color directive, sets its
+  /// text in that color like any label, while the picture inside keeps its
+  /// own colors.
+  #[test]
+  fn inset_column_with_picture_takes_the_color_in_effect() {
+    let svg = export_svg(
+      "Graphics[{RGBColor[1, 0, 0], Inset[Column[{7, \
+       Graphics[Disk[], ImageSize -> 20]}], {0, 0}]}]",
+    );
+    assert!(
+      svg.contains(
+        "font-size=\"10\" fill=\"rgb(255,0,0)\" text-anchor=\"middle\" \
+         dominant-baseline=\"central\">7</text>"
+      ),
+      "{svg}"
+    );
+    assert!(svg.contains("<ellipse"), "{svg}");
+    assert!(svg.contains("fill=\"rgb(0,0,0)\""), "{svg}");
+    // The column keeps the graphic's proportional text face.
+    assert!(svg.contains("Atkinson Hyperlegible Next"), "{svg}");
+  }
+
+  /// A `Framed` picture inset under a color directive draws its frame in
+  /// that color.
+  #[test]
+  fn inset_framed_picture_frame_takes_the_color_in_effect() {
+    let svg = export_svg(
+      "Graphics[{RGBColor[0, 0, 1], Inset[Framed[Graphics[Disk[], \
+       ImageSize -> 20]], {0, 0}]}]",
+    );
+    assert!(
+      svg.contains("fill=\"none\" stroke=\"rgb(0,0,255)\""),
+      "{svg}"
+    );
+    // Without a color directive the frame stays black.
+    let plain = export_svg(
+      "Graphics[{Inset[Framed[Graphics[Disk[], ImageSize -> 20]], {0, 0}]}]",
+    );
+    assert!(plain.contains("fill=\"none\" stroke=\"black\""), "{plain}");
+  }
+
+  /// A `Framed` picture that is an item of an inset `Column` (a vertex
+  /// label stacked over a highlighted picture) also draws its frame in the
+  /// color in effect, keeping its own `Background`.
+  #[test]
+  fn framed_picture_in_inset_column_takes_the_color_in_effect() {
+    let svg = export_svg(
+      "Graphics[{RGBColor[0, 0, 1], Inset[Column[{3, \
+       Framed[Graphics[Disk[], ImageSize -> 20], Background -> Red]}], \
+       {0, 0}]}]",
+    );
+    assert!(
+      svg.contains("fill=\"rgb(255,0,0)\" stroke=\"rgb(0,0,255)\""),
+      "{svg}"
+    );
+    assert!(svg.contains("fill=\"rgb(0,0,255)\""), "{svg}");
+  }
+
+  /// `Style[Framed[x], color]` draws the frame in the font color, unless the
+  /// frame has a `FrameStyle` of its own.
+  #[test]
+  fn styled_framed_frame_takes_the_font_color() {
+    let red = export_svg("Style[Framed[\"ab\"], Red]");
+    assert!(
+      red.contains("fill=\"none\" stroke=\"rgb(255,0,0)\""),
+      "{red}"
+    );
+    let font_color = export_svg("Style[Framed[\"ab\"], FontColor -> Blue]");
+    assert!(
+      font_color.contains("fill=\"none\" stroke=\"rgb(0,0,255)\""),
+      "{font_color}"
+    );
+    let own = export_svg("Style[Framed[\"ab\", FrameStyle -> Green], Red]");
+    assert!(own.contains("stroke=\"rgb(0,255,0)\""), "{own}");
+    let sized = export_svg("Style[Framed[\"ab\"], 12, Bold]");
+    assert!(sized.contains("fill=\"none\" stroke=\"black\""), "{sized}");
+  }
+}

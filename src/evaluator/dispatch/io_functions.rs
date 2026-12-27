@@ -9807,7 +9807,8 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     // `Style[Style[MatrixForm[m], Red], 17]` (or `Style[Style[Grid[…],
     // White], FontFamily -> …]`, how a graphic insets a colored grid in its
     // text face) — a grid (a typeset `TraditionalForm` formula, or a
-    // `Pane`, whose arm above then styles its content inside the box)
+    // `Pane`, whose arm above then styles its content inside the box, or a
+    // layout holding a picture, e.g. a colored `Column` a graphic insets)
     // styled at two levels (an outer label size
     // around an inner color) takes both: merge them into one `Style`, the
     // inner directives after (so overriding) the outer ones.
@@ -9821,7 +9822,8 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
               || styled_grid_core(&inner_args[0])
               || matches!(&inner_args[0], Expr::FunctionCall { name: tf, args: tf_args }
                 if tf == "TraditionalForm" && tf_args.len() == 1)
-              || is_styled_pane(&inner_args[0]))) =>
+              || is_styled_pane(&inner_args[0])
+              || lays_out_a_graphic(&inner_args[0]))) =>
     {
       let Expr::FunctionCall {
         args: inner_args, ..
@@ -9874,15 +9876,13 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
         && matches!(box_name.as_str(), "Framed" | "Panel")
         && !box_args.is_empty()
         && args.len() >= 2
+        && let Some(framed) =
+          crate::functions::graphics::style_pushed_into_layout(
+            &args[0],
+            &args[1..],
+          )
       {
-        let mut new_box_args = box_args.to_vec();
-        new_box_args[0] = call(
-          "Style",
-          std::iter::once(box_args[0].clone())
-            .chain(args[1..].iter().cloned())
-            .collect(),
-        );
-        return expr_to_svg(&call(box_name.as_str(), new_box_args));
+        return expr_to_svg(&framed);
       }
       let pushed = crate::functions::graphics::style_pushed_into_layout(
         &args[0],
