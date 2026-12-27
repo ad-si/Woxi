@@ -7635,6 +7635,10 @@ one-parameter curve plot keeps a small padding around the same explicit
 range, and Wolfram frames both alike, so the region version comes out a
 little tighter than WL.
 
+Without a frame and axes there is nothing to fix: stored Wolfram snapshots
+with `PlotRange -> 1.5, Axes -> False, Frame -> False` show the range flush
+against the image edges, and an automatic range padded by `Scaled[0.05]`.
+
 ### 2D field plots ignore `PlotPoints` and `MaxRecursion`
 
 `DensityPlot`, `ContourPlot`, `RegionPlot` and the other field plots sample a

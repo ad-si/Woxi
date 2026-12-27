@@ -33528,6 +33528,139 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(svg.matches("<polyline").count() >= 4, "{svg}");
     }
 
+    /// Regression: the `MeshShading` array was read with its rows along `u`.
+    /// Each row is one strip along `v` and its entries follow `u`.
+    #[test]
+    fn parametric_plot_two_parameters_mesh_shading_orientation() {
+      // The center of the first cell filled in `color`.
+      let center = |svg: &str, color: &str| -> (f64, f64) {
+        let line = svg
+          .lines()
+          .find(|l| {
+            l.starts_with("<polygon")
+              && l.contains(&format!("fill=\"{color}\""))
+          })
+          .unwrap_or_else(|| panic!("no {color} cell: {svg}"));
+        let points = line.split("points=\"").nth(1).unwrap();
+        let points: Vec<(f64, f64)> = points[..points.find('"').unwrap()]
+          .split(' ')
+          .map(|p| {
+            let (x, y) = p.split_once(',').unwrap();
+            (x.parse().unwrap(), y.parse().unwrap())
+          })
+          .collect();
+        let n = points.len() as f64;
+        (
+          points.iter().map(|p| p.0).sum::<f64>() / n,
+          points.iter().map(|p| p.1).sum::<f64>() / n,
+        )
+      };
+      // Three columns along u and two rows along v; without a `Mesh` the
+      // array itself sets the number of cells.
+      for mesh in ["Mesh -> {2, 1}, ", ""] {
+        let svg = export_svg(&format!(
+          "ParametricPlot[{{u, v}}, {{u, 0, 3}}, {{v, 0, 2}}, {mesh}\
+           PlotPoints -> 2, MaxRecursion -> 0, MeshShading -> \
+           {{{{RGBColor[1, 0, 0], RGBColor[0, 1, 0], RGBColor[0, 0, 1]}}, \
+           {{RGBColor[1, 1, 0], RGBColor[0, 1, 1], RGBColor[1, 0, 1]}}}}]"
+        ));
+        let red = center(&svg, "rgb(255,0,0)");
+        let green = center(&svg, "rgb(0,255,0)");
+        let blue = center(&svg, "rgb(0,0,255)");
+        let yellow = center(&svg, "rgb(255,255,0)");
+        assert!(red.0 + 1.0 < green.0 && green.0 + 1.0 < blue.0, "{svg}");
+        // Pixels run downwards: the second row lies above the first.
+        assert!(yellow.1 + 1.0 < red.1, "{svg}");
+      }
+    }
+
+    /// Regression: `MeshStyle -> Black` drew opaque mesh lines. The style is
+    /// added to the default one, whose 30% opacity stays unless it is named.
+    #[test]
+    fn parametric_plot_two_parameters_mesh_style_keeps_default_opacity() {
+      let mesh_line = |style: &str| -> String {
+        export_svg(&format!(
+          "ParametricPlot[{{u, v}}, {{u, 0, 1}}, {{v, 0, 1}}, Mesh -> {{1, 0}}, \
+           BoundaryStyle -> None, Axes -> False, Frame -> False, \
+           PlotPoints -> 2, MaxRecursion -> 0{style}]"
+        ))
+        .lines()
+        .find(|l| l.starts_with("<polyline"))
+        .expect("a mesh line")
+        .to_string()
+      };
+      let default = mesh_line("");
+      assert!(default.contains("opacity=\"0.3\""), "{default}");
+      assert_eq!(mesh_line(", MeshStyle -> Black"), default);
+      let red = mesh_line(", MeshStyle -> Red");
+      assert!(red.contains("rgb(255,0,0)"), "{red}");
+      assert!(red.contains("opacity=\"0.3\""), "{red}");
+      let own = mesh_line(", MeshStyle -> Directive[Red, Opacity[0.8]]");
+      assert!(own.contains("opacity=\"0.8\""), "{own}");
+    }
+
+    /// Regression: the regions of a held `Table` cycled through the palette.
+    /// They are the values of one function and share its style; `Evaluate`
+    /// or a written list gives each region its own.
+    #[test]
+    fn parametric_plot_two_parameters_held_generator_shares_one_style() {
+      let outlines = |body: &str| -> std::collections::HashSet<String> {
+        export_svg(&format!(
+          "ParametricPlot[{body}, {{u, 0, 1}}, {{v, 0, 1}}, \
+           PlotPoints -> 2, MaxRecursion -> 0]"
+        ))
+        .lines()
+        .filter(|l| l.starts_with("<polyline"))
+        .map(|l| {
+          let stroke = l.split("stroke=\"").nth(1).unwrap();
+          stroke[..stroke.find('"').unwrap()].to_string()
+        })
+        .collect()
+      };
+      assert_eq!(outlines("Table[{u + 2 j, v}, {j, 3}]").len(), 1);
+      assert_eq!(outlines("Evaluate[Table[{u + 2 j, v}, {j, 3}]]").len(), 3);
+      assert_eq!(outlines("{{u, v}, {u + 2, v}, {u + 4, v}}").len(), 3);
+    }
+
+    /// Regression: an automatic range was padded by 2% only. Wolfram leaves
+    /// 5% of the padded range on either side, and none around an axis that
+    /// `PlotRange` fixes.
+    #[test]
+    fn parametric_plot_two_parameters_range_padding() {
+      let extent = |opts: &str| -> (f64, f64) {
+        let svg = export_svg(&format!(
+          "ParametricPlot[{{u, v}}, {{u, -1, 1}}, {{v, -1, 1}}, \
+           Axes -> False, Frame -> False, ImageSize -> {{400, 400}}, \
+           PlotPoints -> 2, MaxRecursion -> 0{opts}]"
+        ));
+        let line = svg.lines().find(|l| l.starts_with("<polyline")).unwrap();
+        let points = line.split("points=\"").nth(1).unwrap();
+        let points: Vec<(f64, f64)> = points[..points.find('"').unwrap()]
+          .split(' ')
+          .map(|p| {
+            let (x, y) = p.split_once(',').unwrap();
+            (x.parse().unwrap(), y.parse().unwrap())
+          })
+          .collect();
+        let span = |c: fn(&(f64, f64)) -> f64| {
+          points.iter().map(c).fold(f64::MIN, f64::max)
+            - points.iter().map(c).fold(f64::MAX, f64::min)
+        };
+        (span(|p| p.0), span(|p| p.1))
+      };
+      let close = |(w, h): (f64, f64), expected: f64| {
+        // The picture's edge keeps room for half of the outline's width.
+        (w - expected).abs() < 2.5 && (h - expected).abs() < 2.5
+      };
+      let automatic = extent("");
+      assert!(close(automatic, 360.0), "{automatic:?}");
+      assert_eq!(extent(", PlotRangePadding -> Automatic"), automatic);
+      let fixed = extent(", PlotRange -> 2");
+      assert!(close(fixed, 200.0), "{fixed:?}");
+      let unpadded = extent(", PlotRangePadding -> None");
+      assert!(close(unpadded, 400.0), "{unpadded:?}");
+    }
+
     /// Regression: a `Mesh` setting (even `{0, 0}`, as a mesh switched off
     /// by a `Manipulate` checkbox gives) dropped the `ColorFunction` and
     /// painted the region in the plain plot color.
