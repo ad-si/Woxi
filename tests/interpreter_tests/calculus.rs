@@ -12496,6 +12496,22 @@ mod ndsolve {
     assert!(start.elapsed() < std::time::Duration::from_secs(60));
   }
 
+  /// Regression: the range `{t, tmax}` ending in a symbol was read as a
+  /// list of two independent variables, so `NDSolve` refused `p'[t]` for
+  /// having too few arguments.
+  #[test]
+  fn ndsolve_range_may_end_in_a_symbol() {
+    clear_state();
+    let result = interpret_with_stdout(
+      "tmax = 1; Round[p[1] /. NDSolve[{p'[t] == q[t], q'[t] == -p[t], \
+       p[0] == 1, q[0] == 0}, {p, q}, {t, tmax}][[1]], 0.001]",
+    )
+    .unwrap();
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    let value: f64 = result.result.parse().expect("a number");
+    assert!((value - 0.54).abs() < 1e-6, "{value}");
+  }
+
   /// A time range shorter than 10^-9 keeps its end instead of collapsing
   /// onto its start, and the solution over a femtosecond span follows the
   /// exact solution between its steps, not only at them.

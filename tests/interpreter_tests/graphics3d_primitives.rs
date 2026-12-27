@@ -1499,9 +1499,9 @@ mod solids {
 mod line_depth_offset {
   use super::*;
 
-  /// How many of the red line pieces of `s` a face painted after them
-  /// covers at its midpoint, and how many pieces there are.
-  fn red_pieces_covered(s: &str) -> (usize, usize) {
+  /// The midpoint of each red line piece of `s`, and whether a face painted
+  /// after the piece covers it there.
+  fn red_pieces(s: &str) -> Vec<((f64, f64), bool)> {
     let number = |text: &str| text.parse::<f64>().expect("number");
     let attr = |line: &str, name: &str| {
       line
@@ -1551,7 +1551,66 @@ mod line_depth_offset {
         }
       }
     }
+    pieces
+  }
+
+  /// How many of the red line pieces of `s` a face painted after them
+  /// covers at its midpoint, and how many pieces there are.
+  fn red_pieces_covered(s: &str) -> (usize, usize) {
+    let pieces = red_pieces(s);
     (pieces.iter().filter(|(_, c)| *c).count(), pieces.len())
+  }
+
+  /// Draws an octahedron with red edges, its corners 1.3 from the center
+  /// at the sides and `height` above and below it, passing through a cube
+  /// of half side 1 seen from above. Returns how far from the axis (in
+  /// units of the scene) the edges show over the top of the cube.
+  fn red_edges_over_cube(height: f64) -> Vec<f64> {
+    let s = svg(&format!(
+      "Graphics3D[{{{{EdgeForm[Red], GraphicsComplex[{{{{1.3, 0, 0}}, \
+       {{0, 1.3, 0}}, {{-1.3, 0, 0}}, {{0, -1.3, 0}}, {{0, 0, {height}}}, \
+       {{0, 0, -{height}}}}}, \
+       Polygon[{{{{1, 2, 5}}, {{2, 3, 5}}, {{3, 4, 5}}, {{4, 1, 5}}, \
+       {{2, 1, 6}}, {{3, 2, 6}}, {{4, 3, 6}}, {{1, 4, 6}}}}]]}}, \
+       Scale[PolyhedronData[\"Cube\", \"Faces\"], 2]}}, Boxed -> False, \
+       ViewPoint -> {{0, 0, 10}}, ImageSize -> 800]"
+    ));
+    let pieces = red_pieces(&s);
+    assert!(!pieces.is_empty(), "{s}");
+    let xs = || pieces.iter().map(|((x, _), _)| *x);
+    let (lo, hi) = (
+      xs().fold(f64::INFINITY, f64::min),
+      xs().fold(f64::NEG_INFINITY, f64::max),
+    );
+    let (center, unit) = (f64::midpoint(lo, hi), (hi - lo) / 2.6);
+    pieces
+      .iter()
+      .filter(|(_, covered)| !covered)
+      .map(|((x, y), _)| (x - center).hypot(y - center) / unit)
+      // The corners at the sides show beyond the cube.
+      .filter(|r| *r < 0.6)
+      .collect()
+  }
+
+  /// Regression: the edges of a polyhedron given by its faces were lifted
+  /// toward the viewer like the outline of a lone `Polygon`, so the ones
+  /// meeting in a corner just under the face of another solid showed on
+  /// that face as a small star.
+  #[test]
+  fn polyhedron_corner_just_under_a_face_stays_hidden() {
+    let shown = red_edges_over_cube(0.98);
+    assert!(shown.is_empty(), "{shown:?}");
+  }
+
+  /// Regression: the edges of a polyhedron passing through the face of
+  /// another one ran on across that face past the line where they meet,
+  /// here 0.3 from the axis.
+  #[test]
+  fn polyhedron_edges_stop_where_they_enter_another_solid() {
+    let shown = red_edges_over_cube(1.3);
+    let farthest = shown.iter().copied().fold(0.0, f64::max);
+    assert!(!shown.is_empty(), "the tip shows its edges");
+    assert!(farthest < 0.345, "edges run on to {farthest}");
   }
 
   fn line_in_cylinder(radius: &str) -> String {

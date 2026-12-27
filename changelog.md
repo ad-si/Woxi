@@ -2,6 +2,13 @@
 
 # Unreleased
 
+- In `Graphics3D`, the edges of a polyhedron made of `Polygon` faces (such
+    as `PolyhedronData[…, "Faces"]`) stop where they enter another solid,
+    and a corner just under the face of another solid stays hidden, as in
+    Wolfram. Those edges used to run on visibly across the other solid.
+- `NDSolve` and `RecurrenceTable` accept a range that ends in a symbol
+    holding a number (`{t, tmax}`) again, instead of taking the symbol for a
+    second independent variable.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
