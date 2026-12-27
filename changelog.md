@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `GraphicsGrid` takes `ItemAspectRatio`, which gives every item a region of
+    that height-to-width ratio with its picture fitted inside. `Alignment`
+    places the pictures of `GraphicsGrid`, `GraphicsRow` and `GraphicsColumn`
+    in their regions. Both options used to be ignored.
 - `Rasterize`, and exports of graphics to bitmap formats, draw uncolored
     primitives for the white page of the bitmap also in dark mode, where they
     used to take the dark theme's light foreground and vanish.
