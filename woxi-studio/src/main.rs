@@ -5528,6 +5528,7 @@ fn render_manipulate_widget<'a>(
         bar_grid,
         checkbox: forced_checkbox,
         font_size,
+        delimiters,
       } => {
         // The choice labels' size: the control's `BaseStyle` font size, or
         // the panel's 12 px.
@@ -5858,12 +5859,17 @@ fn render_manipulate_widget<'a>(
             },
           )
         } else {
-          let items = popup_choices(value_labels.iter());
+          let items = popup_choices_with_separators(value_labels, delimiters);
           let selected = (!has_overflow)
-            .then(|| items.get(*current_index).cloned())
+            .then(|| {
+              items
+                .iter()
+                .find(|c| !c.separator && c.index == *current_index)
+                .cloned()
+            })
             .flatten();
           let on_select = move |choice: PopupChoice| {
-            if enabled {
+            if enabled && !choice.separator {
               Message::ManipulateDiscreteIndexChanged(
                 cell_idx,
                 ctrl_idx,
@@ -6422,10 +6428,7 @@ fn render_manipulate_widget<'a>(
       .bookmarks
       .iter()
       .enumerate()
-      .map(|(index, (label, _))| PopupChoice {
-        index,
-        label: label.clone(),
-      })
+      .map(|(index, (label, _))| PopupChoice::new(index, label.clone()))
       .collect();
     let on_select = move |chosen: PopupChoice| {
       Message::ManipulateBookmarkSelected(cell_idx, chosen.index)
@@ -6644,6 +6647,23 @@ fn render_manipulate_widget<'a>(
 struct PopupChoice {
   index: usize,
   label: String,
+  /// A `Delimiter`'s separator line between two groups of choices: listed
+  /// in the menu but selecting nothing. `index` is that of the choice
+  /// right after it.
+  separator: bool,
+}
+
+/// The text a dropdown shows for a `Delimiter` between groups of choices.
+const POPUP_SEPARATOR_LABEL: &str = "────────────";
+
+impl PopupChoice {
+  fn new(index: usize, label: String) -> Self {
+    Self {
+      index,
+      label,
+      separator: false,
+    }
+  }
 }
 
 impl std::fmt::Display for PopupChoice {
@@ -6658,11 +6678,29 @@ fn popup_choices<'a>(
 ) -> Vec<PopupChoice> {
   labels
     .enumerate()
-    .map(|(index, label)| PopupChoice {
-      index,
-      label: label.clone(),
-    })
+    .map(|(index, label)| PopupChoice::new(index, label.clone()))
     .collect()
+}
+
+/// The `pick_list` entries of a discrete control's dropdown: its choices,
+/// with a separator line before each choice a `Delimiter` precedes (see
+/// `ManipulateControl::Discrete::delimiters`).
+fn popup_choices_with_separators(
+  labels: &[String],
+  delimiters: &[usize],
+) -> Vec<PopupChoice> {
+  let mut items = Vec::with_capacity(labels.len() + delimiters.len());
+  for (index, label) in labels.iter().enumerate() {
+    if delimiters.contains(&index) {
+      items.push(PopupChoice {
+        index,
+        label: POPUP_SEPARATOR_LABEL.to_string(),
+        separator: true,
+      });
+    }
+    items.push(PopupChoice::new(index, label.clone()));
+  }
+  items
 }
 
 /// Build a `DisplayNode::Popup`'s `pick_list` options and current selection
@@ -7081,9 +7119,8 @@ fn render_display_node<'a>(
       let entries: Vec<PopupChoice> = items
         .iter()
         .enumerate()
-        .map(|(index, (item_label, _))| PopupChoice {
-          index,
-          label: item_label.clone(),
+        .map(|(index, (item_label, _))| {
+          PopupChoice::new(index, item_label.clone())
         })
         .collect();
       let actions = items.clone();
@@ -11823,6 +11860,43 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
       }
       other => panic!("expected a discrete control, got {other:?}"),
     }
+  }
+
+  /// A dropdown over groups of choices separated by `Delimiter` lists a
+  /// separator line between the groups, which selects nothing, and finds
+  /// the selected choice by its index past the separators.
+  #[test]
+  fn discrete_popup_lists_delimiters_as_separators() {
+    let code = "Manipulate[k, {{k, \"e\"}, Flatten[Riffle[\
+      {{\"a\", \"b\"}, {\"c\", \"d\", \"e\"}, {\"f\"}}, Delimiter]], \
+      ControlType -> PopupMenu}]";
+    let state = instantiate_stored_manipulate(code, "")
+      .expect("instantiate_stored_manipulate should build a widget");
+    let manipulate::ControlState::Discrete {
+      value_labels,
+      delimiters,
+      current_index,
+      ..
+    } = &state.controls[0]
+    else {
+      panic!("expected a discrete control");
+    };
+    assert_eq!(value_labels, &["a", "b", "c", "d", "e", "f"]);
+    assert_eq!(delimiters, &[2, 5]);
+    let items = popup_choices_with_separators(value_labels, delimiters);
+    let shown: Vec<String> = items.iter().map(ToString::to_string).collect();
+    let line = POPUP_SEPARATOR_LABEL.to_string();
+    assert_eq!(
+      shown,
+      ["a", "b", line.as_str(), "c", "d", "e", line.as_str(), "f"]
+    );
+    assert!(items[2].separator && items[6].separator);
+    assert_eq!(*current_index, 4);
+    let selected = items
+      .iter()
+      .find(|c| !c.separator && c.index == *current_index)
+      .expect("the selected choice");
+    assert_eq!(selected.label, "e");
   }
 
   /// A control bounded by symbols the notebook never defines (the "Apple in
