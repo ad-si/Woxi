@@ -37,6 +37,7 @@ pub fn switch_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // proper (`_Integer`, `x_ /; x > 1`, …) evaluate to themselves.
     let pattern = evaluate_expr_to_expr(&rest[i])?;
     let value = &rest[i + 1];
+    crate::evaluator::pattern_matching::report_invalid_repetition(&pattern);
 
     // Check if pattern matches
     if pattern_matches(&test, &pattern, &test_str) {
@@ -94,6 +95,13 @@ pub fn piecewise_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::List(items) => items.clone(),
     _ => return Ok(piecewise_not_pairs(args, &evaluated_first)),
   };
+  // A list of any other length is no piece, whichever is selected.
+  if pairs
+    .iter()
+    .any(|p| matches!(p, Expr::List(items) if items.len() != 2))
+  {
+    return Ok(piecewise_not_pairs(args, &evaluated_first));
+  }
   let pairs = &pairs;
 
   let default = if args.len() == 2 {
@@ -386,14 +394,9 @@ pub fn quiet_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // - If suppress_all and enable is Some(specific): suppress all except those in enable
   // - If suppress specific: suppress those, minus any in enable
 
-  let effective_suppress_all = if suppress_all {
-    match &enable_spec {
-      None => false, // Quiet[expr, All, All] = everything re-enabled
-      Some(enables) => enables.is_empty(), // No re-enables: suppress all
-    }
-  } else {
-    false
-  };
+  // (An `enable_spec` of None is Quiet[expr, All, All]: everything re-enabled.)
+  let effective_suppress_all =
+    suppress_all && enable_spec.as_ref().is_some_and(Vec::is_empty);
 
   // If None suppression (suppress nothing), just evaluate normally
   if suppress_msgs.is_empty() && !suppress_all {

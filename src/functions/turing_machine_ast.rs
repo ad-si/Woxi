@@ -66,6 +66,20 @@ pub fn turing_machine_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("TuringMachine", args));
   }
 
+  if let Expr::List(init) = &args[1]
+    && !is_tape(&init[1])
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "TuringMachine::inittape: The initial tape ",
+      &init[1],
+      " must take the form aspec, {cspec, e} or {cspec, bspec}, where aspec, \
+       bspec and cspec are rank 1 arrays whose elements at level 1 are not \
+       lists, and e is a non-list expression. Both aspec and bspec must \
+       contain at least one element at level 1.",
+    ));
+    return Ok(unevaluated("TuringMachine", args));
+  }
+
   // An infinite background tape runs on a pad wide enough that the head
   // never wraps, then reports only the cells it actually visited.
   if infinite_tape_background(&args[1]).is_some() {
@@ -123,6 +137,28 @@ pub fn turing_machine_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     out.push(row(&state, pos, shift, &tape));
   }
   Ok(Expr::List(out.into()))
+}
+
+/// Whether an expression describes a tape: its cells, or its cells and the
+/// background (one value, or a nonempty block that repeats).
+fn is_tape(tape: &Expr) -> bool {
+  let Expr::List(items) = tape else {
+    return false;
+  };
+  let flat = |e: &Expr| {
+    matches!(e, Expr::List(cells)
+      if !cells.iter().any(|c| matches!(c, Expr::List(_))))
+  };
+  if flat(tape) {
+    return !items.is_empty();
+  }
+  match items.as_slice() {
+    [cells, background] if flat(cells) => match background {
+      Expr::List(block) => !block.is_empty() && flat(background),
+      _ => true,
+    },
+    _ => false,
+  }
 }
 
 /// A machine's rule: a Wolfram rule number decoded into a transition table,

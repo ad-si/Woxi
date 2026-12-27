@@ -10305,21 +10305,21 @@ mod demonstration_image_filters {
   #[test]
   fn image_effect_comics_thresholds_and_dithers() {
     clear_state();
-    // Below t1 is black, above t2 white, and the result is a bit image.
+    // Below t1 is black, above t2 white, and the result is a byte image.
     assert_eq!(
       interpret(
         "ImageData[ImageEffect[Image[{{0.1, 0.9}, {0.2, 0.95}}], \
          {\"Comics\", {0.3, 0.7}}]]"
       )
       .unwrap(),
-      "{{0, 1}, {0, 1}}"
+      "{{0., 1.}, {0., 1.}}"
     );
     assert_eq!(
       interpret(
         "ImageType[ImageEffect[Image[{{0.1, 0.9}}], {\"Comics\", {0.3, 0.7}}]]"
       )
       .unwrap(),
-      "Bit"
+      "Byte"
     );
     // Color images are reduced to one channel by luminance.
     assert_eq!(
@@ -10331,8 +10331,7 @@ mod demonstration_image_filters {
       .unwrap(),
       "{5, 3} -> 1"
     );
-    // In the middle band the share of white pixels grows with the
-    // brightness, so ImageValuePositions finds fewer black dots.
+    // The middle band has one black dot in five pixels at every brightness.
     assert_eq!(
       interpret(
         "Table[Length[ImageValuePositions[ImageEffect[\
@@ -10340,19 +10339,34 @@ mod demonstration_image_filters {
          {v, {0.1, 0.35, 0.5, 0.65, 0.9}}]"
       )
       .unwrap(),
-      "{64, 48, 32, 16, 0}"
+      "{64, 13, 13, 13, 0}"
     );
-    // A bare "Comics" uses default thresholds.
     assert_eq!(
-      interpret("ImageData[ImageEffect[Image[{{0., 1.}}], \"Comics\"]]")
-        .unwrap(),
-      "{{0, 1}}"
+      interpret(
+        "Round[ImageData[ImageEffect[Image[ConstantArray[0.5, {5, 5}]], \
+         {\"Comics\", {0.2, 0.8}}]]]"
+      )
+      .unwrap(),
+      "{{1, 1, 0, 1, 1}, {0, 1, 1, 1, 1}, {1, 1, 1, 0, 1}, {1, 0, 1, 1, 1}, \
+       {1, 1, 1, 1, 0}}"
     );
-    // Reversed thresholds leave the call unevaluated.
+    // A bare "Comics" uses the thresholds 0.3 and 0.6.
     assert_eq!(
-      interpret("Head[ImageEffect[Image[{{0.5}}], {\"Comics\", {0.8, 0.2}}]]")
-        .unwrap(),
-      "ImageEffect"
+      interpret(
+        "Table[ImageData[ImageEffect[Image[{{v}}], \"Comics\"]], \
+         {v, {0.29, 0.31, 0.7}}]"
+      )
+      .unwrap(),
+      "{{{0.}}, {{1.}}, {{1.}}}"
+    );
+    // With reversed thresholds the second one alone decides.
+    assert_eq!(
+      interpret(
+        "Table[ImageData[ImageEffect[Image[{{v}}], \
+         {\"Comics\", {0.8, 0.2}}]], {v, {0.1, 0.5}}]"
+      )
+      .unwrap(),
+      "{{{0.}}, {{1.}}}"
     );
   }
 
@@ -11384,6 +11398,47 @@ mod gaussian_matrix_derivatives {
       interpret("Abs[Total[GaussianMatrix[{4, 2}, {2, 0}], 2]] < 10^-14")
         .unwrap(),
       "True"
+    );
+  }
+
+  // Past a standard deviation of about 26, e^-t and I_k(t) (t = sigma^2)
+  // underflow and overflow separately; the kernel must stay finite, sum to
+  // one and peak at the continuous Gaussian's height 1/(2 Pi sigma^2).
+  #[test]
+  fn large_standard_deviation_stays_finite() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g = GaussianMatrix[{255, 32}]; \
+         {Dimensions[g], Abs[Total[g, 2] - 1] < 10^-12, \
+          Abs[g[[256, 256]] (2 Pi 32^2) - 1] < 10^-3, \
+          g == Reverse[g] == Transpose[g], Max[g] == g[[256, 256]], \
+          0 < Min[g] < 10^-30}"
+      )
+      .unwrap(),
+      "{{511, 511}, True, True, True, True, True}"
+    );
+  }
+
+  // Either side of the switch to the backward recurrence the values agree.
+  #[test]
+  fn large_standard_deviation_is_continuous() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "a = GaussianMatrix[{3, Sqrt[700.]}]; \
+         b = GaussianMatrix[{3, Sqrt[700.0001]}]; Max[Abs[a - b]] < 10^-9"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "d = GaussianMatrix[{2, 40}, {1, 2}]; \
+         {FreeQ[d, Indeterminate | DirectedInfinity], Abs[d[[1, 1]]] > 0}"
+      )
+      .unwrap(),
+      "{True, True}"
     );
   }
 
