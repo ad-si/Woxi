@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- A two-parameter `ParametricPlot` reads each row of its `MeshShading` array
+    along the first parameter instead of transposing it, draws the regions of
+    a held `Table` in one style, keeps the mesh lines' 30% opacity under a
+    `MeshStyle` color, and pads an automatic range by 5%.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,

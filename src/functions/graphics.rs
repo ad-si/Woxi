@@ -22743,7 +22743,7 @@ fn is_bare_vertical_range_pair(expr: &Expr) -> bool {
         && parse_range_spec(expr).is_some()))
 }
 
-fn parse_plot_range(
+pub(crate) fn parse_plot_range(
   expr: &Expr,
 ) -> (
   std::option::Option<(f64, f64)>,
