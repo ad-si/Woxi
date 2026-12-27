@@ -32,7 +32,7 @@ fn stacked_title_room(label: Option<&StyledLabel>, sf: f64) -> i32 {
 }
 
 /// Extra top room, in render pixels, a `PlotLabel` needs when a top
-/// `FrameLabel` or a y `AxesLabel` shares the top margin with it. The title
+/// `FrameLabel` shares the top margin with it. The title
 /// is drawn above whatever it stacks on, so with a tight explicit
 /// `ImagePadding` its baseline would land above the canvas; this is the
 /// shortfall between the padding and the room title and label need.
@@ -1256,6 +1256,13 @@ fn adaptive_sample(
     });
   }
 
+  if monitor.is_none() {
+    settle_isolated_samples(&mut points, &sample);
+  }
+  if max_depth > 0 {
+    points = resolve_domain_edges(points, (x_max - x_min) * 1e-8, &sample);
+  }
+
   if let Some((lo, hi)) = visible_y
     && lo.is_finite()
     && hi.is_finite()
@@ -1264,6 +1271,106 @@ fn adaptive_sample(
     points = resolve_steep_crossings(points, lo, hi, &sample);
   }
 
+  points
+}
+
+/// Give a sample that hits a removable singularity the value the curve has
+/// around it. A rounding error away from `x0`, `Sin[x - x0]/(x - x0)`-like
+/// differences of diverging terms cancel to noise of any size, which would
+/// draw a spike where the curve is smooth. Such a sample towers over both
+/// of its neighbors while the curve just left and right of it agrees with
+/// itself and not with the sample; at a pole or a narrow peak the values
+/// next to the sample follow it instead.
+fn settle_isolated_samples(
+  points: &mut [(f64, f64)],
+  sample: &dyn Fn(f64) -> f64,
+) {
+  let mut ys: Vec<f64> = points
+    .iter()
+    .map(|p| p.1)
+    .filter(|y| y.is_finite())
+    .collect();
+  if ys.len() < 3 {
+    return;
+  }
+  ys.sort_by(f64::total_cmp);
+  let height = sorted_quantile(&ys, 0.95) - sorted_quantile(&ys, 0.05);
+  for i in 1..points.len() - 1 {
+    let ((x0, y0), (x, y), (x1, y1)) =
+      (points[i - 1], points[i], points[i + 1]);
+    let (rise, fall) = (y - y0, y - y1);
+    let prominence = rise.abs().min(fall.abs());
+    // Written so that a non-finite neighbor fails the test.
+    if !(rise * fall > 0.0 && prominence.is_finite())
+      || prominence <= 0.05 * height
+    {
+      continue;
+    }
+    let reach = (x - x0).min(x1 - x) * 1e-3;
+    let (before, after) = (sample(x - reach), sample(x + reach));
+    let around = f64::midpoint(before, after);
+    let off = (y - around).abs();
+    if off > 0.5 * prominence && (before - after).abs() < 0.1 * off {
+      points[i].1 = around;
+    }
+  }
+}
+
+/// Extend a sampled curve to the points where it stops having real values.
+///
+/// The adaptive passes halve the stretch around such an edge only
+/// `MaxRecursion` times. That leaves an invisible distance in x, but a curve
+/// meeting its edge vertically (`Sqrt[1 - x^2]` at `x = 1`) still has a
+/// visible way to go in y, so the two halves of a circle would not touch.
+/// Each edge is bisected down to `tolerance` and the last sample with a value
+/// is added. A curve that diverges at the edge (`Log[x]`, `1/x`) has no end
+/// point to reach and is left as sampled.
+fn resolve_domain_edges(
+  mut points: Vec<(f64, f64)>,
+  tolerance: f64,
+  sample: &dyn Fn(f64) -> f64,
+) -> Vec<(f64, f64)> {
+  let mut added: Vec<(f64, f64)> = Vec::new();
+  for pair in points.windows(2) {
+    let (start, mut outside) =
+      match (pair[0].1.is_finite(), pair[1].1.is_finite()) {
+        (true, false) => (pair[0], pair[1].0),
+        (false, true) => (pair[1], pair[0].0),
+        _ => continue,
+      };
+    let gap = (outside - start.0).abs();
+    if gap <= tolerance {
+      continue;
+    }
+    // The value halfway through the bisection (on a logarithmic scale)
+    // tells a curve settling on an end value from one that diverges.
+    let halfway_gap = (gap * tolerance).sqrt();
+    let mut halfway = None;
+    let mut edge = start;
+    while (outside - edge.0).abs() > tolerance {
+      if halfway.is_none() && (outside - edge.0).abs() <= halfway_gap {
+        halfway = Some(edge.1);
+      }
+      let m = f64::midpoint(edge.0, outside);
+      let ym = sample(m);
+      if ym.is_finite() {
+        edge = (m, ym);
+      } else {
+        outside = m;
+      }
+    }
+    let halfway = halfway.unwrap_or(edge.1);
+    let settles = (edge.1 - halfway).abs() <= 0.5 * (halfway - start.1).abs();
+    if edge.0 != start.0 && settles {
+      added.push(edge);
+    }
+  }
+  if !added.is_empty() {
+    points.extend(added);
+    points.sort_by(|a, b| {
+      a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)
+    });
+  }
   points
 }
 
@@ -1472,13 +1579,29 @@ pub(crate) fn list_value_extent(
   values: impl IntoIterator<Item = f64>,
   keep_outliers: bool,
 ) -> Option<(f64, f64)> {
+  list_value_extent_reaching(values, &[], keep_outliers)
+}
+
+/// [`list_value_extent`] of `values` that are known to reach the heights
+/// `reached` between them: those count as extremes, but not toward the
+/// quantiles that decide which extremes are outliers.
+pub(crate) fn list_value_extent_reaching(
+  values: impl IntoIterator<Item = f64>,
+  reached: &[f64],
+  keep_outliers: bool,
+) -> Option<(f64, f64)> {
   let mut sorted: Vec<f64> =
     values.into_iter().filter(|v| v.is_finite()).collect();
   if sorted.is_empty() {
     return None;
   }
   sorted.sort_by(f64::total_cmp);
-  let extent = (sorted[0], sorted[sorted.len() - 1]);
+  let extent = reached
+    .iter()
+    .filter(|v| v.is_finite())
+    .fold((sorted[0], sorted[sorted.len() - 1]), |(lo, hi), &v| {
+      (lo.min(v), hi.max(v))
+    });
   if keep_outliers {
     return Some(extent);
   }
@@ -1499,7 +1622,7 @@ pub(crate) fn list_value_extent(
 /// refinement that piles samples up at a pole does not skew them, and a
 /// sparsely sampled flank of a peak counts for the values it sweeps
 /// through rather than for the one value of its nearest sample.
-fn drawn_y_range(
+pub(crate) fn drawn_y_range(
   curves: &[Vec<(f64, f64)>],
   keep_outliers: bool,
 ) -> (f64, f64) {
@@ -2840,7 +2963,7 @@ pub(crate) fn axes_label_svg(
     axes,
     font_size,
     label_fill,
-    "",
+    ("sans-serif", ""),
     None,
   )
 }
@@ -2854,8 +2977,9 @@ pub(crate) fn axes_label_svg_at(
   (show_x_axis, show_y_axis): (bool, bool),
   font_size: f64,
   label_fill: &str,
-  // The ` font-weight` / ` font-style` attributes `LabelStyle` sets.
-  weight: &str,
+  // The `font-family` value and the ` font-weight` / ` font-style`
+  // attributes `LabelStyle` sets.
+  (family, weight): (&str, &str),
   canvas: Option<(f64, f64)>,
 ) -> String {
   let Some((x_label, y_label)) = axes_label else {
@@ -2910,7 +3034,7 @@ pub(crate) fn axes_label_svg_at(
       - (lines.len() - 1) as f64 * pitch / 2.0;
     svg.push_str(&format!(
       "<text x=\"{label_x:.1}\" y=\"{first_baseline:.1}\" \
-       text-anchor=\"start\" font-family=\"sans-serif\" \
+       text-anchor=\"start\" font-family=\"{family}\" \
        font-size=\"{label_font:.0}\"{weight} fill=\"{label_fill}\">{}</text>\n",
       join_label_lines(&lines, label_x, pitch)
     ));
@@ -2943,7 +3067,7 @@ pub(crate) fn axes_label_svg_at(
       - (lines.len() - 1) as f64 * pitch;
     svg.push_str(&format!(
       "<text x=\"{lx:.1}\" y=\"{first_baseline:.1}\" \
-       text-anchor=\"middle\" font-family=\"sans-serif\" \
+       text-anchor=\"middle\" font-family=\"{family}\" \
        font-size=\"{font_size:.0}\"{weight} fill=\"{label_fill}\">{}</text>\n",
       join_label_lines(&lines, lx, pitch)
     ));
@@ -3597,6 +3721,8 @@ pub(crate) struct FrameTicksLayout<'a> {
   pub marked: FrameEdges,
   pub paints: &'a [FrameEdgePaint; 4],
   pub sf: f64,
+  /// The `font-family` of the tick labels.
+  pub family: &'a str,
   /// Tick label font size, in points, and whether it is bold.
   pub font: f64,
   pub bold: bool,
@@ -3623,6 +3749,7 @@ pub(crate) fn frame_ticks_svg(l: &FrameTicksLayout) -> String {
   let rgb = |c: RGBColor| format!("rgb({},{},{})", c.0, c.1, c.2);
   let font = l.font * sf;
   let weight = if l.bold { " font-weight=\"bold\"" } else { "" };
+  let family = super::graphics::svg_escape(l.family);
   // The positions along one axis, as (fraction of the span, is major).
   let auto_ticks = |(min, max, major): (f64, f64, f64)| -> Vec<(f64, bool)> {
     if !(major > 0.0 && max > min) {
@@ -3784,23 +3911,23 @@ pub(crate) fn frame_ticks_svg(l: &FrameTicksLayout) -> String {
       let pitch = line_pitch(own_pt) * sf;
       let text = match edge {
         0 => format!(
-          "<text x=\"{px:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"{font:.0}\"{weight} fill=\"{fill}\">{}</text>\n",
+          "<text x=\"{px:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-family=\"{family}\" font-size=\"{font:.0}\"{weight} fill=\"{fill}\">{}</text>\n",
           py + gap + ascent(own_pt) * sf,
           stacked_lines_svg(label, px, pitch),
         ),
         2 => format!(
-          "<text x=\"{px:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"{font:.0}\"{weight} fill=\"{fill}\">{}</text>\n",
+          "<text x=\"{px:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-family=\"{family}\" font-size=\"{font:.0}\"{weight} fill=\"{fill}\">{}</text>\n",
           py - gap
             - (line_height(own_pt) - ascent(own_pt)) * sf
             - (lines - 1) as f64 * pitch,
           stacked_lines_svg(label, px, pitch),
         ),
         1 => format!(
-          "<text x=\"{:.1}\" y=\"{py:.1}\" text-anchor=\"end\" dominant-baseline=\"central\" font-family=\"sans-serif\" font-size=\"{font:.0}\"{weight} fill=\"{fill}\">{label}</text>\n",
+          "<text x=\"{:.1}\" y=\"{py:.1}\" text-anchor=\"end\" dominant-baseline=\"central\" font-family=\"{family}\" font-size=\"{font:.0}\"{weight} fill=\"{fill}\">{label}</text>\n",
           px - gap,
         ),
         _ => format!(
-          "<text x=\"{:.1}\" y=\"{py:.1}\" text-anchor=\"start\" dominant-baseline=\"central\" font-family=\"sans-serif\" font-size=\"{font:.0}\"{weight} fill=\"{fill}\">{label}</text>\n",
+          "<text x=\"{:.1}\" y=\"{py:.1}\" text-anchor=\"start\" dominant-baseline=\"central\" font-family=\"{family}\" font-size=\"{font:.0}\"{weight} fill=\"{fill}\">{label}</text>\n",
           px + gap,
         ),
       };
@@ -4604,6 +4731,30 @@ pub(crate) struct SeriesStyle {
   pub continues_previous: bool,
 }
 
+impl SeriesStyle {
+  /// The line style that results from applying this style's directives after
+  /// those of `base`: whatever this style leaves unset comes from `base`.
+  fn layered_over(&self, base: &Self) -> Self {
+    let mut style = base.clone();
+    if self.color.is_some() {
+      style.color = self.color;
+      style.color_expr.clone_from(&self.color_expr);
+    }
+    // The relative and the absolute thickness describe the same setting.
+    if self.thickness.is_some() {
+      style.thickness = self.thickness;
+      style.thickness_fraction = self.thickness_fraction;
+    }
+    if self.dashing.is_some() {
+      style.dashing.clone_from(&self.dashing);
+    }
+    if self.opacity.is_some() {
+      style.opacity = self.opacity;
+    }
+    style
+  }
+}
+
 /// A single explicit grid line: a position on its axis plus an optional
 /// per-line style override (color, thickness, dashing).
 #[derive(Clone, Debug)]
@@ -4771,6 +4922,9 @@ pub(crate) struct PlotOptions {
   /// The plain text of each series' `Tooltip` label (`None` = no tooltip),
   /// shown by a live widget while the pointer rests on the curve.
   pub curve_tooltips: Vec<Option<String>>,
+  /// Points of a list plot that show a `Tooltip` label of their own: per
+  /// series, each such point's coordinates and the plain text of its label.
+  pub point_tooltips: Vec<Vec<PointTooltip>>,
   /// The series each `plot_legends` entry stands for, when that is not
   /// simply the entry's own index (`ListPlot[{a, Legended[b, "l"], c}]`
   /// has one entry, for the second series).
@@ -4855,6 +5009,10 @@ pub(crate) struct PlotOptions {
   pub frame_label_top: Option<String>,
   /// Label on the right frame edge (FrameLabel 4-element form: right of {left,right})
   pub frame_label_right: Option<String>,
+  /// The angle (radians, counterclockwise) a `Rotate[label, θ]` turns the
+  /// bottom, left, top and right `FrameLabel` by, beyond the edge's own
+  /// orientation.
+  pub frame_label_rotations: [f64; 4],
   /// `RotateLabel`: whether the left and right frame labels are turned to
   /// read upward along their edge (the default) or stay upright.
   pub rotate_label: bool,
@@ -4973,13 +5131,18 @@ pub(crate) struct PlotOptions {
   /// The raw `ImageSize` value, which sizes a `PlotLayout` grid.
   pub image_size_value: Option<Expr>,
   /// The plot range before its automatic padding (`Plot`); the axes of a
-  /// framed plot are drawn only where the origin lies inside it. List
-  /// plots keep theirs in `grid_interior`.
+  /// framed plot are drawn only where the origin lies inside it. A list
+  /// plot whose range is automatic on both axes keeps it in
+  /// `grid_interior`.
   pub unpadded_range: Option<((f64, f64), (f64, f64))>,
   /// The y range proper of the plot, inside its padding: a joined curve is
   /// cut off where it leaves it, and `Filling -> Bottom | Top` fills to its
   /// edges. `None` uses the displayed range.
   pub curve_clip_y: Option<(f64, f64)>,
+  /// The y range each curve is cut at, for the curves `Show` merged from
+  /// several plots: every one ends at the range of its own plot. A missing
+  /// entry falls back to `curve_clip_y` (see [`PlotOptions::series_clip`]).
+  pub series_clip_y: Vec<Option<(f64, f64)>>,
   /// `ClippingStyle`: how the stretches where a curve is cut off at the
   /// bottom / top of the plot range are drawn along that edge (`None`:
   /// left out).
@@ -5155,11 +5318,62 @@ pub(crate) struct LabelStyleSpec {
   pub font_size: Option<f64>,
   pub bold: bool,
   pub italic: bool,
+  /// The `FontFamily -> "…"` the labels are set in (interned, so the
+  /// spec stays `Copy`).
+  pub font_family: Option<&'static str>,
+}
+
+/// One `&'static str` per distinct font family name: the few families a
+/// session names are kept for its lifetime.
+fn intern_font_family(family: &str) -> &'static str {
+  use std::collections::HashSet;
+  use std::sync::{Mutex, OnceLock};
+  static FAMILIES: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+  let mut set = FAMILIES
+    .get_or_init(|| Mutex::new(HashSet::new()))
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  if let Some(&known) = set.get(family) {
+    return known;
+  }
+  let leaked: &'static str = Box::leak(family.to_string().into_boxed_str());
+  set.insert(leaked);
+  leaked
+}
+
+/// The `FontFamily -> "name"` among style directives (at any depth of
+/// lists and `Directive`s); the last one wins.
+fn style_font_family(items: &[Expr]) -> Option<&'static str> {
+  let mut found = None;
+  for item in items {
+    match item {
+      Expr::List(inner) => {
+        found = style_font_family(inner).or(found);
+      }
+      Expr::FunctionCall { name, args } if name == "Directive" => {
+        found = style_font_family(args).or(found);
+      }
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "FontFamily") => {
+        if let Expr::String(family) = replacement.as_ref() {
+          found = Some(intern_font_family(family));
+        }
+      }
+      _ => {}
+    }
+  }
+  found
 }
 
 impl LabelStyleSpec {
   /// Read a `LabelStyle` / `FrameTicksStyle` value; `None` when it sets
-  /// none of the color, size and weight.
+  /// none of the color, size, weight and family.
   pub(crate) fn parse(value: &Expr) -> Option<Self> {
     let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
     let items: Vec<Expr> = match &val {
@@ -5169,11 +5383,18 @@ impl LabelStyleSpec {
     };
     let (bold, italic, color, font_size) =
       crate::functions::chart::parse_style_directive_args(&items);
-    (color.is_some() || font_size.is_some() || bold || italic).then_some(Self {
+    let font_family = style_font_family(&items);
+    (color.is_some()
+      || font_size.is_some()
+      || bold
+      || italic
+      || font_family.is_some())
+    .then_some(Self {
       color,
       font_size,
       bold,
       italic,
+      font_family,
     })
   }
 
@@ -5186,6 +5407,7 @@ impl LabelStyleSpec {
         font_size: t.font_size.or(b.font_size),
         bold: t.bold || b.bold,
         italic: t.italic || b.italic,
+        font_family: t.font_family.or(b.font_family),
       }),
       (b, t) => t.or(b),
     }
@@ -5211,6 +5433,7 @@ impl PlotOptions {
     self.frame_label_left = None;
     self.frame_label_top = None;
     self.frame_label_right = None;
+    self.frame_label_rotations = [0.0; 4];
     self.frame_label_bottom_graphic = None;
     self.frame_label_top_graphic = None;
   }
@@ -5256,6 +5479,20 @@ impl PlotOptions {
   }
 }
 
+impl PlotOptions {
+  /// The y range the curve of series `idx` is cut at, `shown` being the
+  /// displayed range.
+  fn series_clip(&self, idx: usize, shown: (f64, f64)) -> (f64, f64) {
+    self
+      .series_clip_y
+      .get(idx)
+      .copied()
+      .flatten()
+      .or(self.curve_clip_y)
+      .unwrap_or(shown)
+  }
+}
+
 impl Default for PlotOptions {
   fn default() -> Self {
     Self {
@@ -5282,6 +5519,7 @@ impl Default for PlotOptions {
       max_recursion: 6,
       plot_legends: Vec::new(),
       curve_tooltips: Vec::new(),
+      point_tooltips: Vec::new(),
       legend_series: Vec::new(),
       legend_position: LegendPosition::default(),
       legend_positions: Vec::new(),
@@ -5320,6 +5558,7 @@ impl Default for PlotOptions {
       frame_label_left: None,
       frame_label_top: None,
       frame_label_right: None,
+      frame_label_rotations: [0.0; 4],
       rotate_label: true,
       frame_label_bottom_graphic: None,
       frame_label_top_graphic: None,
@@ -5357,6 +5596,7 @@ impl Default for PlotOptions {
       image_size_value: None,
       unpadded_range: None,
       curve_clip_y: None,
+      series_clip_y: Vec::new(),
       clipping_style: [None, None],
       join_across_jumps: false,
       exclusions_style: [None, None],
@@ -5624,6 +5864,81 @@ pub(crate) fn dash_len(d: f64, reference: f64, px_per_unit: f64) -> f64 {
   len.max(0.5)
 }
 
+/// A plotted point's coordinates and the text its `Tooltip` shows.
+pub(crate) type PointTooltip = ((f64, f64), String);
+
+/// Where the plotting area (`x`, `y`, `width`, `height` on screen) shows a
+/// data point, given the displayed ranges and which axes are logarithmic:
+/// `None` for a point outside the area, and no mapping at all for a range
+/// that cannot be drawn.
+fn data_to_screen(
+  (plot_x0, plot_y0, plot_w, plot_h): (f64, f64, f64, f64),
+  (x_min, x_max): (f64, f64),
+  (y_min, y_max): (f64, f64),
+  (log_x, log_y): (bool, bool),
+) -> Option<impl Fn((f64, f64)) -> Option<(f64, f64)>> {
+  let to_axis = |v: f64, log: bool| if log { v.ln() } else { v };
+  let (x_min, x_max) = (to_axis(x_min, log_x), to_axis(x_max, log_x));
+  let (y_min, y_max) = (to_axis(y_min, log_y), to_axis(y_max, log_y));
+  let (xr, yr) = (x_max - x_min, y_max - y_min);
+  if !crate::functions::plot_epilog::span_is_drawable(x_min, x_max)
+    || !crate::functions::plot_epilog::span_is_drawable(y_min, y_max)
+  {
+    return None;
+  }
+  Some(move |(x, y): (f64, f64)| {
+    let px = plot_x0 + (to_axis(x, log_x) - x_min) / xr * plot_w;
+    let py = plot_y0 + (y_max - to_axis(y, log_y)) / yr * plot_h;
+    (px.is_finite()
+      && py.is_finite()
+      && (plot_x0..=plot_x0 + plot_w).contains(&px)
+      && (plot_y0..=plot_y0 + plot_h).contains(&py))
+    .then_some((px, py))
+  })
+}
+
+/// Invisible hover areas over the points that have a `Tooltip` label of
+/// their own, in the form [`render_curve_tooltip_areas`] gives a curve's. A
+/// point on top of the previous one (less than a pixel away) gets none, so
+/// densely sampled data doesn't pile up areas the pointer can't tell apart.
+fn render_point_tooltip_areas(
+  tooltips: &[Vec<PointTooltip>],
+  to_screen: &impl Fn((f64, f64)) -> Option<(f64, f64)>,
+) -> String {
+  use crate::functions::graphics::{TOOLTIP_HIT_ID_PREFIX, hex_encode};
+  let scale = RESOLUTION_SCALE as f64;
+  // The area reaches this far from the point on every side.
+  let pad = 5.0 * scale;
+  let mut out = String::new();
+  for points in tooltips {
+    let mut last: Option<(f64, f64)> = None;
+    for (point, tip) in points {
+      let Some((px, py)) = to_screen(*point) else {
+        continue;
+      };
+      if tip.is_empty()
+        || last.is_some_and(|(lx, ly)| {
+          (px - lx).abs() < scale && (py - ly).abs() < scale
+        })
+      {
+        continue;
+      }
+      last = Some((px, py));
+      out.push_str(&format!(
+        "<g id=\"{TOOLTIP_HIT_ID_PREFIX}{}\"><rect x=\"{:.1}\" y=\"{:.1}\" \
+         width=\"{:.1}\" height=\"{:.1}\" fill=\"#000\" \
+         fill-opacity=\"0.001\"/></g>\n",
+        hex_encode(tip),
+        px - pad,
+        py - pad,
+        2.0 * pad,
+        2.0 * pad
+      ));
+    }
+  }
+  out
+}
+
 /// Invisible hover areas along each curve that has a `Tooltip` label: the
 /// curve's on-screen line cut into short pieces, each a nearly transparent
 /// rectangle (padded around the line) in a group whose id carries the label
@@ -5634,21 +5949,9 @@ pub(crate) fn dash_len(d: f64, reference: f64, px_per_unit: f64) -> f64 {
 fn render_curve_tooltip_areas(
   all_points: &[Vec<(f64, f64)>],
   tooltips: &[Option<String>],
-  (plot_x0, plot_y0, plot_w, plot_h): (f64, f64, f64, f64),
-  (x_min, x_max): (f64, f64),
-  (y_min, y_max): (f64, f64),
-  (log_x, log_y): (bool, bool),
+  to_screen: &impl Fn((f64, f64)) -> Option<(f64, f64)>,
 ) -> String {
   use crate::functions::graphics::{TOOLTIP_HIT_ID_PREFIX, hex_encode};
-  let to_axis = |v: f64, log: bool| if log { v.ln() } else { v };
-  let (x_min, x_max) = (to_axis(x_min, log_x), to_axis(x_max, log_x));
-  let (y_min, y_max) = (to_axis(y_min, log_y), to_axis(y_max, log_y));
-  let (xr, yr) = (x_max - x_min, y_max - y_min);
-  if !crate::functions::plot_epilog::span_is_drawable(x_min, x_max)
-    || !crate::functions::plot_epilog::span_is_drawable(y_min, y_max)
-  {
-    return String::new();
-  }
   let scale = RESOLUTION_SCALE as f64;
   // A piece spans at most this many pixels either way; the area reaches
   // this far past the line on every side.
@@ -5680,20 +5983,14 @@ fn render_curve_tooltip_areas(
       ));
     };
     let mut piece: Vec<(f64, f64)> = Vec::new();
-    for &(x, y) in points {
-      let px = plot_x0 + (to_axis(x, log_x) - x_min) / xr * plot_w;
-      let py = plot_y0 + (y_max - to_axis(y, log_y)) / yr * plot_h;
-      let inside = px.is_finite()
-        && py.is_finite()
-        && (plot_x0..=plot_x0 + plot_w).contains(&px)
-        && (plot_y0..=plot_y0 + plot_h).contains(&py);
-      if !inside {
+    for &point in points {
+      let Some((px, py)) = to_screen(point) else {
         if !piece.is_empty() {
           emit(&piece);
           piece.clear();
         }
         continue;
-      }
+      };
       // A long segment (a straight stretch sampled sparsely) is walked in
       // steps, so no piece has to span more than one short stretch of it.
       let steps = piece.last().map_or(1, |&(lx, ly)| {
@@ -5860,8 +6157,9 @@ const DEFAULT_GRID_THICKNESS: f64 = 0.2;
 ///
 /// Explicit positions (with their optional per-line directives) take
 /// precedence over the evenly spaced automatic lines that `GridLines ->
-/// Automatic` draws at `step` intervals. Lines that carry no style of their
-/// own inherit `default_style` (the plot's `GridLinesStyle`).
+/// Automatic` draws at `step` intervals. A line's own directives apply on
+/// top of `default_style` (the plot's `GridLinesStyle`): `{x, Dashed}` under
+/// `GridLinesStyle -> Black` is black and dashed.
 pub(crate) fn resolve_grid_lines(
   explicit: &[GridLine],
   automatic: bool,
@@ -5870,17 +6168,9 @@ pub(crate) fn resolve_grid_lines(
   step: f64,
   default_style: Option<&SeriesStyle>,
 ) -> Vec<(f64, SeriesStyle)> {
-  let inherit = |style: &SeriesStyle| -> SeriesStyle {
-    match default_style {
-      Some(d)
-        if style.color.is_none()
-          && style.thickness.is_none()
-          && style.dashing.is_none() =>
-      {
-        d.clone()
-      }
-      _ => style.clone(),
-    }
+  let inherit = |style: &SeriesStyle| match default_style {
+    Some(base) => style.layered_over(base),
+    None => style.clone(),
   };
   if !explicit.is_empty() {
     return explicit
@@ -6149,9 +6439,7 @@ pub(crate) fn plot_labels_svg(
   label_fill: &str,
   canvas_width: f64,
 ) -> String {
-  use plot_padding::{
-    FRAME_LABEL_GAP, ascent, block_height, line_height, line_pitch,
-  };
+  use plot_padding::{FRAME_LABEL_GAP, ascent, block_height, line_pitch};
   let axis_y = margin_top + plot_h;
   // `LabelStyle` overrides the frame/axes/title text's default size and
   // color; either half may be absent, in which case that property keeps
@@ -6164,6 +6452,13 @@ pub(crate) fn plot_labels_svg(
   let label_fill_owned =
     label_style_color.map(super::graphics::Color::to_svg_rgb);
   let label_fill = label_fill_owned.as_deref().unwrap_or(label_fill);
+  // `LabelStyle` font family of the labels and title.
+  let label_family = super::graphics::svg_escape(
+    opts
+      .label_style
+      .and_then(|s| s.font_family)
+      .unwrap_or("sans-serif"),
+  );
   // `LabelStyle` / `BaseStyle` weight and slant of the labels and title.
   let label_weight = {
     let mut attrs = String::new();
@@ -6248,10 +6543,70 @@ pub(crate) fn plot_labels_svg(
     let (keep, markup) = text_svg(label, cx);
     format!(
       "<text x=\"{cx:.1}\" y=\"{base_y:.1}\" text-anchor=\"middle\" \
-         font-family=\"sans-serif\" font-size=\"{font_size:.0}\"{label_weight} \
+         font-family=\"{label_family}\" font-size=\"{font_size:.0}\"{label_weight} \
          fill=\"{fill}\"{keep}>{markup}</text>\n",
     )
   };
+  // The width and height a label takes drawn upright: a stacked-fraction
+  // picture's own size, else its text's.
+  let upright_size = |label: &str| {
+    crate::functions::graphics::axes_label_picture_size(label).map_or_else(
+      || {
+        (
+          upright_width(label),
+          block_height(lines_of(label), pt_of(label)) * sf,
+        )
+      },
+      |(w, h)| (w * sf, h * sf),
+    )
+  };
+  // How far `edge`'s label reaches away from the frame and along it before
+  // a `Rotate` turns it.
+  let natural_extent = |edge: usize, label: &str| {
+    let (w, h) = upright_size(label);
+    if edge % 2 == 1 && !opts.rotate_label {
+      (w, h)
+    } else {
+      (h, w)
+    }
+  };
+  // A `Rotate[label, θ]` FrameLabel: the edge's markup (appended to
+  // `labels_svg` from `start` on) turned by θ about its center, the turned
+  // box keeping the edge's gap from the frame.
+  let turn_edge_label = |labels_svg: &mut String,
+                         start: usize,
+                         edge: usize,
+                         label: Option<&String>| {
+    let angle = opts.frame_label_rotations[edge];
+    let Some(label) = label.filter(|l| !l.is_empty()) else {
+      return;
+    };
+    if angle == 0.0 || labels_svg.len() == start {
+      return;
+    }
+    let extent = natural_extent(edge, label);
+    let across = extent.0;
+    let center = match edge {
+      0 => (plot_x0 + plot_w / 2.0, bottom_label_top + across / 2.0),
+      1 => (
+        plot_x0 - room_left - gap - across / 2.0,
+        margin_top + plot_h / 2.0,
+      ),
+      2 => (
+        plot_x0 + plot_w / 2.0,
+        margin_top - room_top - gap - across / 2.0,
+      ),
+      _ => (
+        plot_x0 + plot_w + room_right + gap + across / 2.0,
+        margin_top + plot_h / 2.0,
+      ),
+    };
+    let markup = labels_svg.split_off(start);
+    labels_svg.push_str(&turned_frame_label_svg(
+      &markup, edge, angle, extent, center,
+    ));
+  };
+  let bottom_start = labels_svg.len();
   if let Some(x_label) = &opts.frame_label_bottom
     && let Some(h) = picture_h(x_label)
   {
@@ -6271,10 +6626,24 @@ pub(crate) fn plot_labels_svg(
     let (keep, markup) = text_svg(x_label, cx);
     labels_svg.push_str(&format!(
       "<text x=\"{cx:.1}\" y=\"{base_y:.1}\" text-anchor=\"middle\" \
-         font-family=\"sans-serif\" font-size=\"{font_size:.0}\"{label_weight} \
+         font-family=\"{label_family}\" font-size=\"{font_size:.0}\"{label_weight} \
          fill=\"{fill}\"{keep}>{markup}</text>\n",
       fill = edge_fill(0),
     ));
+  }
+  turn_edge_label(
+    &mut labels_svg,
+    bottom_start,
+    0,
+    opts.frame_label_bottom.as_ref(),
+  );
+  if let Some(x_label) = &opts.frame_label_bottom
+    && opts.frame_label_rotations[0] != 0.0
+    && bottom_text_h > 0.0
+  {
+    let (across, along) = natural_extent(0, x_label);
+    bottom_text_h =
+      frame_label_turned_extent(across, along, opts.frame_label_rotations[0]);
   }
   // A `FrameLabel` that is a `Grid[…]`/`TableForm[…]` is embedded as a
   // picture, scaled to the frame's width, instead of drawn as text.
@@ -6297,6 +6666,7 @@ pub(crate) fn plot_labels_svg(
       gh,
     ));
   }
+  let left_start = labels_svg.len();
   if let Some(y_label) = &opts.frame_label_left
     && let Some(h) = picture_h(y_label)
   {
@@ -6327,11 +6697,17 @@ pub(crate) fn plot_labels_svg(
     let (keep, markup) = text_svg(y_label, lx);
     labels_svg.push_str(&format!(
       "<text x=\"{lx:.1}\" y=\"{cy:.1}\" text-anchor=\"middle\" \
-         font-family=\"sans-serif\" font-size=\"{font_size:.0}\"{label_weight} \
+         font-family=\"{label_family}\" font-size=\"{font_size:.0}\"{label_weight} \
          fill=\"{fill}\" transform=\"rotate(-90,{lx:.1},{cy:.1})\"{keep}>{markup}</text>\n",
       fill = edge_fill(1),
     ));
   }
+  turn_edge_label(
+    &mut labels_svg,
+    left_start,
+    1,
+    opts.frame_label_left.as_ref(),
+  );
 
   // AxesLabel: at the far end of each axis, the way Wolfram writes it.
   let x_scale = AxisScale {
@@ -6380,7 +6756,7 @@ pub(crate) fn plot_labels_svg(
         opts.axes,
         font_size,
         fill.as_deref().unwrap_or(label_fill),
-        &label_weight,
+        (&label_family, &label_weight),
         Some((canvas_width, sf)),
       ));
     }
@@ -6392,12 +6768,13 @@ pub(crate) fn plot_labels_svg(
       opts.axes,
       font_size,
       label_fill,
-      &label_weight,
+      (&label_family, &label_weight),
       Some((canvas_width, sf)),
     ));
   }
 
   // Top FrameLabel: 6 pt above the frame (and its tick labels).
+  let top_start = labels_svg.len();
   if let Some(top_label) = &opts.frame_label_top
     && let Some(h) = picture_h(top_label)
   {
@@ -6423,12 +6800,13 @@ pub(crate) fn plot_labels_svg(
       let keep = preserve_blanks_attr(markup);
       labels_svg.push_str(&format!(
         "<text x=\"{cx:.1}\" y=\"{ty:.1}\" text-anchor=\"middle\" \
-           font-family=\"sans-serif\" font-size=\"{font_size:.0}\"{label_weight} \
+           font-family=\"{label_family}\" font-size=\"{font_size:.0}\"{label_weight} \
            fill=\"{fill}\"{keep}>{markup}</text>\n",
       fill = edge_fill(2),
       ));
     }
   }
+  turn_edge_label(&mut labels_svg, top_start, 2, opts.frame_label_top.as_ref());
 
   // A top `FrameLabel` drawn as a picture sits just above the frame.
   if let Some(graphic) = &opts.frame_label_top_graphic {
@@ -6446,6 +6824,7 @@ pub(crate) fn plot_labels_svg(
 
   // Right FrameLabel: 6 pt right of the frame, reading upwards like the
   // left one (the glyphs rise to the left of the baseline).
+  let right_start = labels_svg.len();
   if let Some(right_label) = &opts.frame_label_right
     && let Some(h) = picture_h(right_label)
   {
@@ -6472,11 +6851,17 @@ pub(crate) fn plot_labels_svg(
     let (keep, markup) = text_svg(right_label, rx);
     labels_svg.push_str(&format!(
       "<text x=\"{rx:.1}\" y=\"{cy:.1}\" text-anchor=\"middle\" \
-         font-family=\"sans-serif\" font-size=\"{font_size:.0}\"{label_weight} \
+         font-family=\"{label_family}\" font-size=\"{font_size:.0}\"{label_weight} \
          fill=\"{fill}\" transform=\"rotate(-90,{rx:.1},{cy:.1})\"{keep}>{markup}</text>\n",
       fill = edge_fill(3),
     ));
   }
+  turn_edge_label(
+    &mut labels_svg,
+    right_start,
+    3,
+    opts.frame_label_right.as_ref(),
+  );
 
   // PlotLabel: centered over the plotting area in its own band at the top.
   if let Some(sl) = &opts.plot_label
@@ -6524,86 +6909,12 @@ pub(crate) fn plot_labels_svg(
       style_attrs.push_str(" font-style=\"italic\"");
     }
     let title_pitch = line_pitch(fs / sf) * sf;
-    if let Some(frame) = &sl.frame {
-      // Box the title: the widest line plus Framed's 6pt margin per side,
-      // square-cornered like `Framed`'s default `RoundingRadius -> 0`.
-      let margin = 6.0 * sf;
-      let w = sl.max_line_chars() as f64 * fs * 0.47 + 2.0 * margin;
-      let lines = 1.0 + sl.extra_line_count() as f64;
-      let h =
-        line_height(fs / sf) * sf + (lines - 1.0) * title_pitch + 2.0 * margin;
-      let top = ty - ascent(fs / sf) * sf - margin;
-      // A title with inline pictures (a typeset integral, a fraction) is
-      // boxed around the pictures and text it lays out, centered on the
-      // line those segments are centered on.
-      let (w, h, top) = if sl.segments.is_empty() {
-        (w, h, top)
-      } else {
-        let widths = inline_segment_widths(&sl.segments, fs, sf);
-        let content_h = sl
-          .segments
-          .iter()
-          .filter_map(|seg| match seg {
-            crate::functions::chart::LabelSegment::Graphic { h, .. } => {
-              Some(h * sf)
-            }
-            crate::functions::chart::LabelSegment::Text(_) => None,
-          })
-          .fold(line_height(fs / sf) * sf, f64::max);
-        let mid =
-          ty + sl.extra_line_count() as f64 * title_pitch / 2.0 - fs * 0.3;
-        (
-          widths.iter().sum::<f64>() + 2.0 * margin,
-          content_h + 2.0 * margin,
-          mid - content_h / 2.0 - margin,
-        )
-      };
-      labels_svg.push_str(&format!(
-        "<rect x=\"{:.1}\" y=\"{top:.1}\" width=\"{w:.1}\" \
-           height=\"{h:.1}\" fill=\"{}\" \
-           stroke=\"{}\" stroke-width=\"{:.1}\"/>\n",
-        cx - w / 2.0,
-        frame
-          .background
-          .as_ref()
-          .map_or_else(|| "none".to_string(), |c| c.to_svg_rgb()),
-        frame.stroke.as_ref().map_or_else(
-          || crate::functions::graphics::theme()
-            .framed_border
-            .to_string(),
-          |c| c.to_svg_rgb()
-        ),
-        sf,
-      ));
-    }
-    // A `Column` title lines its rows up at one edge (the left one unless
-    // it asks otherwise), the block as a whole centered over the plot;
-    // every other title centers each line on its own.
-    let alignment = if sl.extra_lines.is_empty() || !sl.segments.is_empty() {
-      crate::functions::graphics::ColumnAlignment::Center
-    } else {
-      sl.line_alignment
-    };
-    let anchor = alignment.text_anchor();
-    let bold = if sl.bold {
-      plot_padding::BOLD_WIDTH_SCALE
-    } else {
-      1.0
-    };
-    let tx = if alignment == crate::functions::graphics::ColumnAlignment::Center
-    {
-      cx
-    } else {
-      let w = sl.widest_line_width(fs / sf, fit) * sf * bold;
-      alignment.anchor_x(cx, w)
-    };
-    // The lines of one item of a `Column` center on that item.
-    let line_xs: Vec<f64> = sl
-      .line_group_shifts(alignment, fs / sf, fit, sf * bold)
-      .iter()
-      .map(|shift| tx + shift)
-      .collect();
-    let tx = line_xs.first().copied().unwrap_or(tx);
+    labels_svg.push_str(&title_frame_svg(sl, cx, ty, fs, sf, title_pitch));
+    let crate::functions::chart::AlignedTitle {
+      anchor,
+      x: tx,
+      body,
+    } = sl.aligned_title(cx, fs, sf, fit, sl.bold, title_pitch);
     // A plain string with line breaks stacks its lines too.
     let body = if sl.markup.is_none()
       && sl.extra_line_count() == 0
@@ -6617,10 +6928,8 @@ pub(crate) fn plot_labels_svg(
         cx,
         title_pitch,
       )
-    } else if sl.line_groups.is_empty() {
-      sl.svg_scaled_stacked(sf * fit, tx, title_pitch)
     } else {
-      sl.svg_scaled_stacked_at(sf * fit, &line_xs, title_pitch)
+      body
     };
     if !sl.segments.is_empty() {
       // Center the line on the band the tallest picture claims.
@@ -6640,7 +6949,7 @@ pub(crate) fn plot_labels_svg(
     let preserve_attr = preserve_blanks_attr(&body);
     labels_svg.push_str(&format!(
       "<text x=\"{tx:.1}\" y=\"{ty:.1}\" text-anchor=\"{anchor}\" \
-         font-family=\"sans-serif\" font-size=\"{fs:.0}\" \
+         font-family=\"{label_family}\" font-size=\"{fs:.0}\" \
          fill=\"{fill}\"{style_attrs}{preserve_attr}>{body}</text>\n",
     ));
   }
@@ -6670,6 +6979,74 @@ fn inline_segment_widths(
     .collect()
 }
 
+/// The box a `Framed` `PlotLabel` draws around its text, empty for an
+/// unframed one: the widest line plus `Framed`'s 6pt margin per side,
+/// square-cornered like its default `RoundingRadius -> 0`. `cx` centers it,
+/// `ty` is the baseline of the first line, `fs` the font size and
+/// `title_pitch` the distance between lines, all in render units.
+fn title_frame_svg(
+  sl: &StyledLabel,
+  cx: f64,
+  ty: f64,
+  fs: f64,
+  sf: f64,
+  title_pitch: f64,
+) -> String {
+  let Some(frame) = &sl.frame else {
+    return String::new();
+  };
+  // Box the title: the widest line plus Framed's 6pt margin per side,
+  // square-cornered like `Framed`'s default `RoundingRadius -> 0`.
+  let margin = 6.0 * sf;
+  let w = sl.max_line_chars() as f64 * fs * 0.47 + 2.0 * margin;
+  let lines = 1.0 + sl.extra_line_count() as f64;
+  let h = plot_padding::line_height(fs / sf) * sf
+    + (lines - 1.0) * title_pitch
+    + 2.0 * margin;
+  let top = ty - plot_padding::ascent(fs / sf) * sf - margin;
+  // A title with inline pictures (a typeset integral, a fraction) is
+  // boxed around the pictures and text it lays out, centered on the
+  // line those segments are centered on.
+  let (w, h, top) = if sl.segments.is_empty() {
+    (w, h, top)
+  } else {
+    let widths = inline_segment_widths(&sl.segments, fs, sf);
+    let content_h = sl
+      .segments
+      .iter()
+      .filter_map(|seg| match seg {
+        crate::functions::chart::LabelSegment::Graphic { h, .. } => {
+          Some(h * sf)
+        }
+        crate::functions::chart::LabelSegment::Text(_) => None,
+      })
+      .fold(plot_padding::line_height(fs / sf) * sf, f64::max);
+    let mid = ty + sl.extra_line_count() as f64 * title_pitch / 2.0 - fs * 0.3;
+    (
+      widths.iter().sum::<f64>() + 2.0 * margin,
+      content_h + 2.0 * margin,
+      mid - content_h / 2.0 - margin,
+    )
+  };
+  format!(
+    "<rect x=\"{:.1}\" y=\"{top:.1}\" width=\"{w:.1}\" \
+         height=\"{h:.1}\" fill=\"{}\" \
+         stroke=\"{}\" stroke-width=\"{:.1}\"/>\n",
+    cx - w / 2.0,
+    frame
+      .background
+      .as_ref()
+      .map_or_else(|| "none".to_string(), |c| c.to_svg_rgb()),
+    frame.stroke.as_ref().map_or_else(
+      || crate::functions::graphics::theme()
+        .framed_border
+        .to_string(),
+      |c| c.to_svg_rgb()
+    ),
+    sf,
+  )
+}
+
 /// A chart's `PlotLabel` with its first line's baseline at `ty`, set at
 /// font size `fs` (render units) with `decimals` digits in its position: a
 /// title mixing text with typeset pictures (a stacked fraction) is laid
@@ -6686,25 +7063,32 @@ fn chart_title_svg(
   decimals: usize,
 ) -> String {
   let pitch = fs * 1.2;
+  // A `Framed` title is boxed the way a `Plot` boxes it, and like there
+  // the box stays inside the image when the room above the chart is tight.
+  let ty = if sl.frame.is_some() {
+    let top = ty - plot_padding::ascent(fs / sf) * sf - 6.0 * sf;
+    ty + (sf - top).max(0.0)
+  } else {
+    ty
+  };
+  let frame = title_frame_svg(sl, cx, ty, fs, sf, pitch);
   if !sl.segments.is_empty() {
     // Center the line on the band the tallest picture claims.
     let ty = ty + sl.extra_line_count() as f64 * pitch / 2.0;
-    return inline_segments_svg(
-      &sl.segments,
-      cx,
-      ty,
-      fs,
-      fill,
-      style_attrs,
-      sf,
-    );
+    return frame
+      + &inline_segments_svg(&sl.segments, cx, ty, fs, fill, style_attrs, sf);
   }
-  format!(
-    "<text x=\"{cx:.decimals$}\" y=\"{ty:.decimals$}\" text-anchor=\"middle\" \
+  // The boldness of a chart's `LabelStyle` reaches the title through its
+  // style attributes.
+  let bold = style_attrs.contains("font-weight=\"bold\"");
+  let crate::functions::chart::AlignedTitle { anchor, x, body } =
+    sl.aligned_title(cx, fs, sf, 1.0, bold, pitch);
+  frame
+    + &format!(
+      "<text x=\"{x:.decimals$}\" y=\"{ty:.decimals$}\" text-anchor=\"{anchor}\" \
        font-family=\"sans-serif\" font-size=\"{fs:.0}\" \
-       fill=\"{fill}\"{style_attrs}>{}</text>\n",
-    sl.svg_scaled_stacked(sf, cx, pitch)
-  )
+       fill=\"{fill}\"{style_attrs}>{body}</text>\n",
+    )
 }
 
 /// A title made of text runs and small inline pictures, laid out left to
@@ -7342,6 +7726,67 @@ fn without_axis_only_ticks(
   std::borrow::Cow::Owned(out)
 }
 
+/// How far a label reaching `across` away from its edge and `along` it
+/// reaches away from the edge once turned by `angle` radians.
+pub(crate) fn frame_label_turned_extent(
+  across: f64,
+  along: f64,
+  angle: f64,
+) -> f64 {
+  (across * angle.cos()).abs() + (along * angle.sin()).abs()
+}
+
+/// The markup of `edge`'s (bottom, left, top, right) `FrameLabel`, drawn
+/// centered on `center` reaching `across` away from the frame and `along`
+/// it, turned by a `Rotate`'s `angle` (radians, counterclockwise) about its
+/// center and moved outward so the turned box keeps the edge's gap from the
+/// frame.
+pub(crate) fn turned_frame_label_svg(
+  markup: &str,
+  edge: usize,
+  angle: f64,
+  (across, along): (f64, f64),
+  (cx, cy): (f64, f64),
+) -> String {
+  let outward =
+    (frame_label_turned_extent(across, along, angle) - across) / 2.0;
+  let (sx, sy) = match edge {
+    0 => (0.0, outward),
+    1 => (-outward, 0.0),
+    2 => (0.0, -outward),
+    _ => (outward, 0.0),
+  };
+  // SVG turns clockwise for a positive angle; Wolfram counterclockwise.
+  format!(
+    "<g transform=\"translate({:.1},{:.1}) rotate({:.4}) translate({:.1},{:.1})\">\n{markup}</g>\n",
+    cx + sx,
+    cy + sy,
+    -angle.to_degrees(),
+    -cx,
+    -cy,
+  )
+}
+
+/// The room `Rotate`d `FrameLabel`s take: each turned label reaches as far
+/// from its edge (`across`) and along it (`lengths`) as its turned box.
+pub(crate) fn turn_frame_label_extents(
+  across: &mut [Option<f64>; 4],
+  lengths: &mut [f64; 4],
+  rotations: [f64; 4],
+) {
+  for edge in 0..4 {
+    let angle = rotations[edge];
+    if angle == 0.0 {
+      continue;
+    }
+    if let Some(a) = across[edge] {
+      let l = lengths[edge];
+      across[edge] = Some(frame_label_turned_extent(a, l, angle));
+      lengths[edge] = frame_label_turned_extent(l, a, angle);
+    }
+  }
+}
+
 /// `FrameLabel` captions the frame's edges, so a plot without a frame
 /// (`Frame -> False`, the default for `Plot`/`ListPlot`) shows none of
 /// them, just as Wolfram ignores the option there.
@@ -7574,7 +8019,6 @@ fn generate_svg_with_options(
   let lone_title = if opts.image_padding.is_some()
     && !opts.image_size_explicit.1
     && !has_top_label
-    && axes_label_y.is_none()
     && plot_label_extra_lines(opts.plot_label.as_ref()) == 0
   {
     decorations.title
@@ -7586,15 +8030,19 @@ fn generate_svg_with_options(
   // costs the area its `AspectRatio`: a two-line `PlotLabel` over a square
   // plot in a fixed `ImageSize -> {w, h}` narrows the plot along with
   // shortening it instead of squashing it.
-  let stacked_below =
-    usize::from(has_top_label) + usize::from(axes_label_y.is_some());
+  // A y `AxesLabel` stands at the end of its axis, beside the title rather
+  // than below it, so it takes no room of its own here.
+  let stacked_below = usize::from(has_top_label);
   let title_room = {
     let stacked =
       lone_title + stacked_title_room(opts.plot_label.as_ref(), sf) as f64 / sf;
-    // A lone `PlotLabel` sits above the padding: a top padding too small
-    // to hold it gives up plotting area instead of letting the title run
-    // into the frame (or, with no room at all, off the image).
-    if stacked_below == 0 {
+    // A `PlotLabel` sits above the padding: a top padding too small to
+    // hold it gives up plotting area instead of letting the title run into
+    // the frame (or, with no room at all, off the image). A top
+    // `FrameLabel` stays inside the padding, below the title, so in a
+    // fixed `ImageSize -> {w, h}` the title's band narrows the plot along
+    // with shortening it, keeping its `AspectRatio`.
+    if stacked_below == 0 || opts.image_size_explicit.1 {
       stacked.max(decorations.title)
     } else {
       stacked
@@ -7789,6 +8237,11 @@ fn generate_svg_with_options(
   // marks and its tick labels.
   let frame_paints = frame_edge_paints(opts, theme_gray, theme_label_rgb());
   let dark_gray = theme_gray;
+  // The `LabelStyle` font family of the tick labels.
+  let tick_family: &'static str = opts
+    .label_style
+    .and_then(|s| s.font_family)
+    .unwrap_or("sans-serif");
   let label_weight = if opts.label_style.is_some_and(|s| s.bold) {
     FontStyle::Bold
   } else {
@@ -7955,7 +8408,7 @@ fn generate_svg_with_options(
             .axis_style(axis_style)
             .x_label_style(
               (
-                "sans-serif",
+                tick_family,
                 // Plotters' SVG backend writes 1/1.24 of the size it is given.
                 frame_tick_font * sf * 1.24,
                 label_weight,
@@ -7964,7 +8417,7 @@ fn generate_svg_with_options(
                 .color(&frame_paints[0].label),
             )
             .y_label_style(
-              ("sans-serif", frame_tick_font * sf * 1.24, label_weight)
+              (tick_family, frame_tick_font * sf * 1.24, label_weight)
                 .into_font()
                 .color(&frame_paints[1].label),
             )
@@ -8112,53 +8565,6 @@ fn generate_svg_with_options(
           }
         }
 
-        // WL 15 keeps the axes of a framed plot: a hairline (0.2 pt) through
-        // the origin, drawn where the origin lies strictly inside the
-        // unpadded plot range.
-        if opts.frame && !log_x && !log_y {
-          let (ux, uy) = opts
-            .unpadded_range
-            .or(opts.grid_interior)
-            .unwrap_or(((x_min, x_max), (y_min, y_max)));
-          let inside = |v: f64, (a, b): (f64, f64)| {
-            let eps = (b - a).abs() * 1e-9;
-            v > a.min(b) + eps && v < a.max(b) - eps
-          };
-          let ox = opts.axes_origin.0.unwrap_or(0.0);
-          let oy = opts.axes_origin.1.unwrap_or(0.0);
-          let mut lines = Vec::new();
-          if show_x_axis && inside(oy, uy) {
-            lines.push((0, vec![(x_min, oy), (x_max, oy)]));
-          }
-          if show_y_axis && inside(ox, ux) {
-            lines.push((1, vec![(ox, y_min), (ox, y_max)]));
-          }
-          // `AxesStyle` colors and dashes the hairline of its axis.
-          for (axis, line) in lines {
-            let style = opts.axes_style[axis].as_ref();
-            let (r, g, b) = style
-              .and_then(|s| s.color)
-              .map_or((dark_gray.0, dark_gray.1, dark_gray.2), color_to_rgb8);
-            if let Some(dashes) = style.and_then(|s| s.dashing.clone()) {
-              defer_dashed!(chart, DashedOverlay {
-                color: (r, g, b),
-                opacity: 1.0,
-                stroke_w: 2,
-                dashes,
-                points: line,
-                continues: false,
-              });
-            } else {
-              chart
-                .draw_series(std::iter::once(PathElement::new(
-                  line,
-                  RGBColor(r, g, b).stroke_width(2),
-                )))
-                .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
-            }
-          }
-        }
-
         // Draw the frame's borders (all four unless `Frame` names edges),
         // each in its own `FrameStyle`.
         if opts.frame {
@@ -8219,9 +8625,10 @@ fn generate_svg_with_options(
         let mesh_levels = crate::functions::plot_mesh::mesh_levels(
           &all_points
             .iter()
-            .map(|points| {
+            .enumerate()
+            .map(|(series_idx, points)| {
               let (clip_min, clip_max) =
-                opts.curve_clip_y.unwrap_or((y_min, y_max));
+                opts.series_clip(series_idx, (y_min, y_max));
               clip_segments_to_x_range(
                 clip_segments_to_y_range(
                   split_into_segments(points),
@@ -8277,7 +8684,7 @@ fn generate_svg_with_options(
                 FillTarget::Level(level) => {
                   // Fills stop at the plot range, not in its padding.
                   let (fill_min, fill_max) =
-                    opts.curve_clip_y.unwrap_or((y_min, y_max));
+                    opts.series_clip(series_idx, (y_min, y_max));
                   if let Some(ref_y) = level.reference_y(fill_min, fill_max) {
                     let fill_segments = clip_segments_to_x_range(
                       clamp_segments_to_y_range(points, fill_min, fill_max),
@@ -8434,7 +8841,8 @@ fn generate_svg_with_options(
             let stroke_w =
               series_thickness(&opts.plot_style, series_idx, curve_area_width);
             let dashing = series_dashing(&opts.plot_style, series_idx);
-            let (clip_min, clip_max) = opts.curve_clip_y.unwrap_or((y_min, y_max));
+            let (clip_min, clip_max) =
+              opts.series_clip(series_idx, (y_min, y_max));
             let segments = clip_segments_to_x_range(
               clip_segments_to_y_range(
                 split_into_segments(points),
@@ -8916,6 +9324,55 @@ fn generate_svg_with_options(
           }))
           .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
 
+        // WL 15 keeps the axes of a framed plot: a hairline (0.2 pt) through
+        // the origin, drawn where the origin lies strictly inside the
+        // unpadded plot range. Like WL's (whose `"AxesInFront"` method
+        // defaults to `True`) they lie over everything the plot draws, so
+        // a white `FillingStyle` does not hide them.
+        if opts.frame && !log_x && !log_y {
+          let (ux, uy) = opts
+            .unpadded_range
+            .or(opts.grid_interior)
+            .unwrap_or(((x_min, x_max), (y_min, y_max)));
+          let inside = |v: f64, (a, b): (f64, f64)| {
+            let eps = (b - a).abs() * 1e-9;
+            v > a.min(b) + eps && v < a.max(b) - eps
+          };
+          let ox = opts.axes_origin.0.unwrap_or(0.0);
+          let oy = opts.axes_origin.1.unwrap_or(0.0);
+          let mut lines = Vec::new();
+          if show_x_axis && inside(oy, uy) {
+            lines.push((0, vec![(x_min, oy), (x_max, oy)]));
+          }
+          if show_y_axis && inside(ox, ux) {
+            lines.push((1, vec![(ox, y_min), (ox, y_max)]));
+          }
+          // `AxesStyle` colors and dashes the hairline of its axis.
+          for (axis, line) in lines {
+            let style = opts.axes_style[axis].as_ref();
+            let (r, g, b) = style
+              .and_then(|s| s.color)
+              .map_or((dark_gray.0, dark_gray.1, dark_gray.2), color_to_rgb8);
+            if let Some(dashes) = style.and_then(|s| s.dashing.clone()) {
+              defer_dashed!(chart, DashedOverlay {
+                color: (r, g, b),
+                opacity: 1.0,
+                stroke_w: 2,
+                dashes,
+                points: line,
+                continues: false,
+              });
+            } else {
+              chart
+                .draw_series(std::iter::once(PathElement::new(
+                  line,
+                  RGBColor(r, g, b).stroke_width(2),
+                )))
+                .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
+            }
+          }
+        }
+
         root
           .present()
           .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
@@ -9042,8 +9499,11 @@ fn generate_svg_with_options(
   }
 
   // A `Tooltip`-wrapped curve gets invisible hover areas along its line,
-  // which a live widget (Woxi Studio) shows the label over.
-  if opts.curve_tooltips.iter().any(Option::is_some) {
+  // which a live widget (Woxi Studio) shows the label over; points with a
+  // label of their own get theirs on top.
+  if opts.curve_tooltips.iter().any(Option::is_some)
+    || opts.point_tooltips.iter().any(|points| !points.is_empty())
+  {
     let plot_x0 = margin_left as f64 + y_label_area as f64;
     let plot_y0 = top_margin as f64;
     let plot_w = render_width as f64
@@ -9054,14 +9514,16 @@ fn generate_svg_with_options(
       - top_margin as f64
       - margin_bottom as f64
       - x_label_area as f64;
-    let areas = render_curve_tooltip_areas(
-      all_points,
-      &opts.curve_tooltips,
+    let areas = data_to_screen(
       (plot_x0, plot_y0, plot_w, plot_h),
       (x_min, x_max),
       (y_min, y_max),
       (opts.log_x, opts.log_y),
-    );
+    )
+    .map_or_default(|to_screen| {
+      render_curve_tooltip_areas(all_points, &opts.curve_tooltips, &to_screen)
+        + &render_point_tooltip_areas(&opts.point_tooltips, &to_screen)
+    });
     if let Some(pos) = buf.rfind("</svg>") {
       buf.insert_str(pos, &areas);
     }
@@ -9192,6 +9654,10 @@ fn generate_svg_with_options(
       sf,
       font: plot_padding::plot_tick_font(opts),
       bold: opts.label_style.is_some_and(|s| s.bold),
+      family: opts
+        .label_style
+        .and_then(|s| s.font_family)
+        .unwrap_or("sans-serif"),
     });
     if let Some(pos) = buf.rfind("</svg>") {
       buf.insert_str(pos, &ticks_svg);
@@ -9238,6 +9704,10 @@ fn generate_svg_with_options(
         sf,
         font: plot_padding::plot_tick_font(opts),
         bold: opts.label_style.is_some_and(|s| s.bold),
+        family: opts
+          .label_style
+          .and_then(|s| s.font_family)
+          .unwrap_or("sans-serif"),
       }));
       let spine_x = if side == 0 {
         x0 + shift
@@ -9298,6 +9768,10 @@ fn generate_svg_with_options(
       tick_font: plot_padding::plot_tick_font(opts),
       mark_lens: [&opts.tick_mark_lens[0], &opts.tick_mark_lens[1]],
       bold: opts.label_style.is_some_and(|s| s.bold),
+      family: opts
+        .label_style
+        .and_then(|s| s.font_family)
+        .unwrap_or("sans-serif"),
     });
     if let Some(pos) = buf.rfind("</svg>") {
       buf.insert_str(pos, &axes_svg);
@@ -10242,6 +10716,7 @@ pub(crate) fn build_plot_source(
         dashing,
         opacity,
         labels: Vec::new(),
+        tooltip: opts.curve_tooltips.get(i).cloned().flatten(),
         mesh_full_points: Vec::new(),
         extra_fills: Vec::new(),
         own_y_range: None,
@@ -10257,7 +10732,7 @@ pub(crate) fn build_plot_source(
     })
     .collect();
 
-  crate::syntax::PlotSource {
+  let mut source = crate::syntax::PlotSource {
     series,
     x_range,
     y_range,
@@ -10275,7 +10750,10 @@ pub(crate) fn build_plot_source(
     mesh_marks: Vec::new(),
     mesh_baked: false,
     axes_origin_low: (None, None),
-  }
+  };
+  // Every plot built from these options carries its per-series fills.
+  apply_filling_rules_to_source(&mut source, opts);
+  source
 }
 
 /// The height/width ratio of the plotting area a plot with these options is
@@ -11180,6 +11658,7 @@ pub(crate) fn line_legend_plot_source(
         dashing: parsed.dashing,
         opacity: parsed.opacity,
         labels: Vec::new(),
+        tooltip: None,
         mesh_full_points: Vec::new(),
         extra_fills: Vec::new(),
         own_y_range: None,
@@ -11367,6 +11846,18 @@ pub(crate) fn render_merged_plot_source(
     let clip = (own.0.max(y_range.0), own.1.min(y_range.1));
     opts.curve_clip_y = Some(if clip.0 < clip.1 { clip } else { pinned });
   }
+  // Each curve ends at the range of the plot that sampled it: the poles of
+  // `Plot[Tan[x], …]` stay cut at its automatic range however far a curve
+  // shown with it, or the range `Show` pins, reaches.
+  let shown_clip = opts.curve_clip_y.unwrap_or(y_range);
+  opts.series_clip_y = drawn
+    .iter()
+    .map(|s| {
+      s.own_y_range
+        .filter(|(lo, hi)| lo.is_finite() && hi.is_finite() && lo < hi)
+        .map(|(lo, hi)| (lo.max(shown_clip.0), hi.min(shown_clip.1)))
+    })
+    .collect();
   // The merged plot keeps the unpadded range of the plots shown (an axis
   // `Show` pins with a `PlotRange` is unpadded as given), so its frame
   // leaves out an axis lying on the end of that range, as each plot does
@@ -11400,6 +11891,9 @@ pub(crate) fn render_merged_plot_source(
 
   if drawn.iter().any(|s| !s.labels.is_empty()) {
     opts.point_labels = drawn.iter().map(|s| s.labels.clone()).collect();
+  }
+  if drawn.iter().any(|s| s.tooltip.is_some()) {
+    opts.curve_tooltips = drawn.iter().map(|s| s.tooltip.clone()).collect();
   }
   if source.mesh_baked {
     opts.mesh_baked = true;
@@ -11471,8 +11965,18 @@ pub(crate) fn render_merged_plot_source(
     opts.epilog.insert(0, Expr::List(overlay.into()));
   }
 
-  let points: Vec<Vec<(f64, f64)>> =
-    drawn.iter().map(|s| s.points.clone()).collect();
+  // A curve whose own range lies outside the one shown has nothing to draw.
+  let points: Vec<Vec<(f64, f64)>> = drawn
+    .iter()
+    .zip(&mut opts.series_clip_y)
+    .map(|(s, clip)| {
+      if !all_scatter && clip.is_some_and(|(lo, hi)| lo >= hi) {
+        *clip = None;
+        return Vec::new();
+      }
+      s.points.clone()
+    })
+    .collect();
   reindex_merged_labels(&mut opts, &source.series, all_scatter);
   if all_scatter {
     generate_scatter_svg_with_options(&points, x_range, y_range, &opts)
@@ -12482,6 +12986,10 @@ pub(crate) fn generate_bar_svg(
   // plotting area, a strip for a `PlotLabel`.
   // Half a point above the plotting area (whose own `Scaled[0.05]`
   // headroom tops the tallest bar), more for value labels above the bars.
+  // A `Framed` title's box claims its margins on top of the title.
+  let title_frame_room = plot_label
+    .filter(|_| has_plot_label)
+    .map_or(0.0, plot_padding::title_frame_room);
   let top_margin = if let Some(t) = explicit_pad(3) {
     // A `PlotLabel` sits above an explicit padding (taking its room from
     // the plotting area) rather than being drawn off the top of the image.
@@ -12491,13 +12999,14 @@ pub(crate) fn generate_bar_svg(
         * title_font_pt
         * sf
         + axes_label_y.map_or(0.0, |_| 1.2 * axes_font_pt[1] * sf)
+        + title_frame_room * sf
     } else {
       0.0
     };
     (t + title_room).round() as i32
   } else {
     (if has_plot_label {
-      14.0 * title_k * sf
+      (14.0 * title_k + title_frame_room) * sf
     } else if has_value_labels {
       // A tilted label over the tallest bar rises by its vertical extent.
       let tilted_rise = if bar_label_placement == BarLabelPlacement::Above {
@@ -13176,6 +13685,10 @@ pub(crate) fn generate_bar_svg(
         tick_font: tick_font_pt,
         mark_lens: [&[], &[]],
         bold: look.label_style.is_some_and(|st| st.bold),
+        family: look
+          .label_style
+          .and_then(|st| st.font_family)
+          .unwrap_or("sans-serif"),
       },
     );
     let axis_y = plot_y0 + plot_h - y_scale.frac(origin.1) * plot_h;
@@ -13620,7 +14133,8 @@ pub(crate) fn generate_bar_svg(
           y_axes_font * 1.2
         } else {
           0.0
-        };
+        }
+        - plot_padding::title_frame_room(sl) / 2.0 * sf;
       let fs = title_font_size;
       // A stacked title grows upwards: its last line stays where a one-line
       // title would sit, so whatever shares the top margin below it (the y
@@ -13750,6 +14264,97 @@ pub(crate) fn chart_legend_column_svg(
       )
     })
     .collect()
+}
+
+/// The space between a framed legend's border and its contents, in points.
+const CHART_LEGEND_FRAME_PAD: f64 = 4.0;
+
+/// The width a [`chart_legend_column_decorated_svg`] column takes beside a
+/// chart, in points times `sf`: the plain column's, widened to fit its
+/// `title` and the padding of its frame.
+pub(crate) fn chart_legend_decorated_column_width(
+  labels: &[String],
+  title: Option<&str>,
+  framed: bool,
+  sf: f64,
+) -> f64 {
+  let widest = labels
+    .iter()
+    .map(|l| chart_legend_entry_width(l))
+    .chain(title.map(|t| plot_padding::text_width(t, CHART_LEGEND_FONT)))
+    .fold(0.0, f64::max);
+  let pad = if framed {
+    2.0 * CHART_LEGEND_FRAME_PAD
+  } else {
+    0.0
+  };
+  (CHART_LEGEND_LEFT + widest + pad + CHART_LEGEND_RIGHT) * sf
+}
+
+/// [`chart_legend_column_svg`] with the `LegendLabel` `title` of its
+/// `XLegend[…]` on a row of its own above the entries, and, for
+/// `LegendFunction -> Frame`, a border around title and entries.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn chart_legend_column_decorated_svg(
+  labels: &[String],
+  color: impl Fn(usize) -> (u8, u8, u8),
+  x: f64,
+  center_y: f64,
+  sf: f64,
+  bold: bool,
+  title: Option<&str>,
+  framed: bool,
+) -> String {
+  if title.is_none() && !framed {
+    return chart_legend_column_svg(labels, color, x, center_y, sf, bold);
+  }
+  let pad = if framed { CHART_LEGEND_FRAME_PAD } else { 0.0 };
+  let title_rows = if title.is_some() {
+    CHART_LEGEND_ROW
+  } else {
+    0.0
+  };
+  let block = title_rows
+    + (labels.len().saturating_sub(1) as f64 * CHART_LEGEND_ROW)
+    + CHART_LEGEND_SWATCH;
+  let top = center_y - 1.25 * sf - block * sf / 2.0;
+  let left = x + (CHART_LEGEND_LEFT + pad) * sf;
+  let (_, _, _, _, text_fill) = plot_theme();
+  let mut out = String::new();
+  if framed {
+    let inner = chart_legend_decorated_column_width(labels, title, false, 1.0)
+      - CHART_LEGEND_LEFT
+      - CHART_LEGEND_RIGHT;
+    out.push_str(&format!(
+      "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" \
+       fill=\"none\" stroke=\"rgb(153,153,153)\" stroke-width=\"{:.2}\"/>\n",
+      x + CHART_LEGEND_LEFT * sf,
+      top - pad * sf,
+      (inner + 2.0 * pad) * sf,
+      (block + 2.0 * pad) * sf,
+      0.5 * sf,
+    ));
+  }
+  if let Some(title) = title {
+    out.push_str(&format!(
+      "<text x=\"{left:.1}\" y=\"{:.1}\" font-family=\"sans-serif\" \
+       font-size=\"{:.0}\" fill=\"{text_fill}\">{}</text>\n",
+      top + (CHART_LEGEND_SWATCH + 0.25) * sf,
+      sf * CHART_LEGEND_FONT,
+      crate::functions::graphics::box_string_to_svg(title)
+    ));
+  }
+  for (i, label) in labels.iter().enumerate() {
+    out.push_str(&chart_legend_entry_svg(
+      label,
+      color(i),
+      (left, top + (title_rows + i as f64 * CHART_LEGEND_ROW) * sf),
+      sf,
+      text_fill,
+      bold,
+    ));
+  }
+  out
 }
 
 /// The space between two entries of a legend laid out as a row, in points.
@@ -14098,7 +14703,9 @@ pub(crate) fn generate_horizontal_bar_svg(
       let dash_attr = dash.map_or_default(|d| {
         let parts: Vec<String> = d
           .iter()
-          .map(|f| format!("{:.2}", f * plot_w.max(1.0)))
+          .map(|f| {
+            format!("{:.2}", dash_len(*f, plot_w, RESOLUTION_SCALE as f64))
+          })
           .collect();
         format!(" stroke-dasharray=\"{}\"", parts.join(","))
       });
@@ -14174,13 +14781,17 @@ pub(crate) fn generate_horizontal_bar_svg(
     let fill = if bar_layout.element == BarElement::Rectangle {
       format!("rgb({r},{g},{b})")
     } else {
-      let id = format!("wxhbar{}", gradients.len());
-      gradients.push(bar_element_gradient(
-        &id,
-        bar_layout.element,
-        (r, g, b),
-        true,
-      ));
+      let id = bar_element_gradient_id(bar_layout.element, (r, g, b), true);
+      if !gradients
+        .iter()
+        .any(|d| d.contains(&format!("id=\"{id}\"")))
+      {
+        gradients.push(bar_element_gradient(
+          bar_layout.element,
+          (r, g, b),
+          true,
+        ));
+      }
       format!("url(#{id})")
     };
     svg.push_str(&format!(
@@ -14622,8 +15233,13 @@ pub(crate) fn generate_bubble_chart_svg(
     axes_label.as_ref().is_some_and(|(x, _)| !x.is_empty());
   let has_plot_label = plot_label.is_some_and(|sl| !sl.text.is_empty());
 
+  // A `Framed` title's box claims its margins on top of the title.
+  let title_frame_room = plot_label
+    .filter(|_| has_plot_label)
+    .map_or(0.0, plot_padding::title_frame_room);
   let top_margin = if has_plot_label { 35 * s } else { 10 * s }
-    + plot_label_extra_lines(plot_label) as i32 * 20 * s;
+    + plot_label_extra_lines(plot_label) as i32 * 20 * s
+    + (title_frame_room * sf).round() as i32;
   let bottom_extra = if has_x_axis_label { 24.0 * sf } else { 0.0 };
   let x_label_area = 40 * RESOLUTION_SCALE + bottom_extra as u32;
   let y_label_area = 65 * RESOLUTION_SCALE;
@@ -15004,7 +15620,9 @@ pub(crate) fn generate_bubble_chart_svg(
       && !sl.text.is_empty()
     {
       let cx = plot_x0 + plot_w / 2.0;
-      let ty = margin_top - title_font_size * 0.5;
+      let ty = margin_top
+        - title_font_size * 0.5
+        - plot_padding::title_frame_room(sl) / 2.0 * sf;
       let fs = sl.font_size.map_or(title_font_size, |f| f * sf);
       // A stacked title grows upwards: its last line stays where a one-line
       // title would sit, so whatever shares the top margin below it (the y
@@ -16041,6 +16659,7 @@ pub(crate) fn histogram_plot_source(
       dashing: None,
       opacity: Some(0.66),
       labels: Vec::new(),
+      tooltip: None,
       mesh_full_points: Vec::new(),
       extra_fills: Vec::new(),
       own_y_range: None,
@@ -16081,11 +16700,11 @@ pub(crate) fn histogram_plot_source(
 /// Scaled[0.02]}, {Scaled[0.02], Scaled[0.05]}}`: the fractions of the
 /// padded span added below and above the x and the y range.
 const HISTOGRAM_X_PADDING: (f64, f64) = (0.02, 0.02);
-const HISTOGRAM_Y_PADDING: (f64, f64) = (0.02, 0.05);
+pub(crate) const HISTOGRAM_Y_PADDING: (f64, f64) = (0.02, 0.05);
 
 /// `(lo, hi)` widened by the `Scaled` fractions `(below, above)` of the
 /// padded span.
-fn histogram_padded_range(
+pub(crate) fn histogram_padded_range(
   (lo, hi): (f64, f64),
   (below, above): (f64, f64),
 ) -> (f64, f64) {
@@ -16293,7 +16912,10 @@ pub(crate) fn generate_histogram_svg(
     plot_padding::block_height(
       1 + plot_label_extra_lines(opts.plot_label.as_ref()),
       title_font,
-    )
+    ) + opts
+      .plot_label
+      .as_ref()
+      .map_or(0.0, plot_padding::title_frame_room)
   } else {
     0.0
   };
@@ -16690,6 +17312,7 @@ pub(crate) fn generate_histogram_svg(
         tick_font: crate::functions::plot_axes::AXIS_TICK_FONT,
         mark_lens: [&[], &[]],
         bold: false,
+        family: "sans-serif",
       },
     );
     if opts.frame {
@@ -16780,10 +17403,12 @@ pub(crate) fn generate_histogram_svg(
     {
       let cx = plot_x0 + plot_w / 2.0;
       let fs = sl.font_size.map_or(title_font_size, |f| f * sf);
-      // The title's (last) line sits at the bottom of its band.
+      // The title's (last) line sits at the bottom of its band, above the
+      // bottom margin and stroke of a `Framed` title's box.
       let ty = top_margin as f64
         - below_title * sf
-        - plot_padding::descent(fs / sf) * sf;
+        - plot_padding::descent(fs / sf) * sf
+        - plot_padding::title_frame_room(sl) / 2.0 * sf;
       // A stacked title grows upwards: its last line stays where a one-line
       // title would sit, so whatever shares the top margin below it (the y
       // `AxesLabel`) is not written over.
@@ -17035,7 +17660,6 @@ pub(crate) fn restyle_bar_rects(
   let mut out = String::with_capacity(buf.len());
   let mut defs = String::new();
   let mut rest = buf.as_str();
-  let mut idx = 0usize;
   while let Some(start) = rest.find("<rect ") {
     let Some(len) = rest[start..].find("/>") else {
       break;
@@ -17065,14 +17689,12 @@ pub(crate) fn restyle_bar_rects(
         ((rgb >> 8) & 0xFF) as f64,
         (rgb & 0xFF) as f64,
       );
-      defs.push_str(&bar_element_gradient(
-        &format!("wxbar{idx}"),
-        element,
-        (c.0 as u8, c.1 as u8, c.2 as u8),
-        false,
-      ));
-      tag.replace_range(fs..fs + 14, &format!("fill=\"url(#wxbar{idx})\""));
-      idx += 1;
+      let rgb = (c.0 as u8, c.1 as u8, c.2 as u8);
+      let id = bar_element_gradient_id(element, rgb, false);
+      if !defs.contains(&format!("id=\"{id}\"")) {
+        defs.push_str(&bar_element_gradient(element, rgb, false));
+      }
+      tag.replace_range(fs..fs + 14, &format!("fill=\"url(#{id})\""));
     }
     out.push_str(&tag);
   }
@@ -17086,16 +17708,35 @@ pub(crate) fn restyle_bar_rects(
   *buf = out;
 }
 
-/// The `<linearGradient>` that shades a bar drawn by a named
-/// `ChartElementFunction` (`element`) in the bar's color `rgb`, with the id
-/// `id`. The shading runs across the bar's thickness: left to right on a
-/// vertical bar, top to bottom on a horizontal (`across_height`) one.
-pub(crate) fn bar_element_gradient(
-  id: &str,
+/// The id of the `<linearGradient>` [`bar_element_gradient`] defines. It is
+/// derived from everything the gradient depends on, so charts combined into
+/// one picture (a `Grid` of histograms) never resolve a bar to another
+/// chart's gradient of the same position but a different color.
+pub(crate) fn bar_element_gradient_id(
   element: BarElement,
   (r, g, b): (u8, u8, u8),
   across_height: bool,
 ) -> String {
+  let kind = match element {
+    BarElement::Rectangle => "r",
+    BarElement::FadingRectangle => "f",
+    BarElement::GlassRectangle => "g",
+  };
+  let dir = if across_height { "h" } else { "v" };
+  format!("wxbar{kind}{dir}{r:02X}{g:02X}{b:02X}")
+}
+
+/// The `<linearGradient>` that shades a bar drawn by a named
+/// `ChartElementFunction` (`element`) in the bar's color `rgb`, with the id
+/// [`bar_element_gradient_id`] gives. The shading runs across the bar's
+/// thickness: left to right on a vertical bar, top to bottom on a horizontal
+/// (`across_height`) one.
+pub(crate) fn bar_element_gradient(
+  element: BarElement,
+  (r, g, b): (u8, u8, u8),
+  across_height: bool,
+) -> String {
+  let id = bar_element_gradient_id(element, (r, g, b), across_height);
   // Blend the color toward white (t > 0) or black (t < 0).
   let tint = |t: f64| {
     let ch = |v: u8| {
@@ -18806,6 +19447,27 @@ fn plot_theme_options(
       ],
       false,
     ),
+    // `"Classic"`: the look of version 6 to 9 plots, with curves in hues
+    // spaced by the golden angle from `Hue[0.67, 0.6, 0.6]`, solid gray
+    // grid lines and black serif labels on a black frame.
+    "Classic" => {
+      let styles: Vec<String> = (0..15)
+        .map(|k| {
+          let hue = (0.67 + k as f64 * 0.2360679774997897).fract();
+          format!("Directive[Hue[{hue}, 0.6, 0.6]]")
+        })
+        .collect();
+      (
+        vec![
+          "AxesStyle -> GrayLevel[0]".into(),
+          "FrameStyle -> GrayLevel[0]".into(),
+          "GridLinesStyle -> GrayLevel[0.5]".into(),
+          "LabelStyle -> {FontFamily -> \"Times\", GrayLevel[0]}".into(),
+          format!("PlotStyle -> {{{}}}", styles.join(", ")),
+        ],
+        false,
+      )
+    }
     "Grid" => (vec!["GridLines -> Automatic".into(), dotted.into()], false),
     "Frame" => (
       vec![
@@ -18869,11 +19531,14 @@ pub(crate) fn expand_plot_theme(
     .iter()
     .filter_map(|o| crate::syntax::string_to_expr(o).ok())
     .collect();
-  // An explicit `PlotStyle` replaces the theme's colors but keeps the
-  // rest of its curve style (the thick butt-capped lines of "Business"):
-  // each given style is drawn over the theme's non-color directives.
+  // An explicit `PlotStyle` is drawn over the theme's curve styles: each
+  // given style follows the theme's style for its curve (the color and
+  // the thick butt-capped lines of "Business"), so a style without a
+  // color of its own (`Thick`) keeps the theme's color, and one with a
+  // color overrides it. A single style applies to every curve, each over
+  // its own theme style.
   if given.contains("PlotStyle")
-    && let Some(base) = table.iter().find_map(theme_curve_base)
+    && let Some(theme_styles) = table.iter().find_map(theme_curve_styles)
   {
     for opt in &mut explicit {
       if rule_option_name(opt) == Some("PlotStyle")
@@ -18882,17 +19547,36 @@ pub(crate) fn expand_plot_theme(
           replacement,
         } = opt
       {
-        let over = |style: &Expr| {
-          let mut parts = base.clone();
-          parts.push(style.clone());
-          Expr::FunctionCall {
-            name: "Directive".into(),
-            args: parts.into(),
+        let over = |style: &Expr, i: usize| match style {
+          Expr::Identifier(n) if n == "None" => style.clone(),
+          Expr::Identifier(n) if n == "Automatic" => {
+            theme_styles[i % theme_styles.len()].clone()
+          }
+          _ => {
+            let mut parts = theme_styles[i % theme_styles.len()].clone();
+            match &mut parts {
+              Expr::FunctionCall { name, args } if name == "Directive" => {
+                let mut v = args.to_vec();
+                v.push(style.clone());
+                *args = v.into();
+              }
+              other => {
+                *other = Expr::FunctionCall {
+                  name: "Directive".into(),
+                  args: vec![other.clone(), style.clone()].into(),
+                };
+              }
+            }
+            parts
           }
         };
         let styled = match replacement.as_ref() {
-          Expr::List(items) => Expr::List(items.iter().map(over).collect()),
-          other => over(other),
+          Expr::List(items) => Expr::List(
+            items.iter().enumerate().map(|(i, s)| over(s, i)).collect(),
+          ),
+          other => Expr::List(
+            (0..theme_styles.len()).map(|i| over(other, i)).collect(),
+          ),
         };
         *opt = Expr::Rule {
           pattern: pattern.clone(),
@@ -18909,9 +19593,9 @@ pub(crate) fn expand_plot_theme(
   (explicit, simple_ticks)
 }
 
-/// The non-color directives of a theme's `PlotStyle` (from its first
-/// entry): what an explicit `PlotStyle` keeps of the theme.
-fn theme_curve_base(opt: &Expr) -> Option<Vec<Expr>> {
+/// The per-curve styles of a theme's `PlotStyle` list: what an explicit
+/// `PlotStyle` is drawn over.
+fn theme_curve_styles(opt: &Expr) -> Option<Vec<Expr>> {
   let Expr::Rule {
     pattern,
     replacement,
@@ -18922,24 +19606,10 @@ fn theme_curve_base(opt: &Expr) -> Option<Vec<Expr>> {
   if !matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PlotStyle") {
     return None;
   }
-  let Expr::List(styles) = replacement.as_ref() else {
-    return None;
-  };
-  let Some(Expr::FunctionCall { name, args }) = styles.first() else {
-    return None;
-  };
-  if name != "Directive" {
-    return None;
+  match replacement.as_ref() {
+    Expr::List(styles) if !styles.is_empty() => Some(styles.to_vec()),
+    _ => None,
   }
-  let base: Vec<Expr> = args
-    .iter()
-    .filter(|a| {
-      !matches!(a, Expr::FunctionCall { name, .. }
-        if matches!(name.as_str(), "RGBColor" | "Hue" | "GrayLevel"))
-    })
-    .cloned()
-    .collect();
-  (!base.is_empty()).then_some(base)
 }
 
 /// Parse a `GridLines` option value into per-axis (x, y) specifications.
@@ -19102,19 +19772,16 @@ pub(crate) fn parse_axes_option(value: &Expr) -> Option<(bool, bool)> {
 /// its built-in look. Shared by `GridLinesStyle`, `ContourStyle` and the
 /// other single-style options.
 /// `GridLinesStyle -> style` styles the x and the y grid lines alike;
-/// `GridLinesStyle -> {xstyle, ystyle}` — two entries that are each a style
-/// of their own (a list or `Directive` of directives, or `None`/`Automatic`)
-/// — styles them apart, as `{{Black, Dashed}, {Red, Dashed}}` draws black
-/// vertical and red horizontal lines.
+/// any list of two entries is `{xstyle, ystyle}` and styles them apart, as
+/// `{{Black, Dashed}, {Red, Dashed}}` draws black vertical and red
+/// horizontal lines. Bare directives are no exception: `{Thin, LightGray}`
+/// draws thin gray vertical and light gray horizontal lines.
 pub(crate) fn parse_grid_lines_style(
   value: &Expr,
 ) -> (Option<SeriesStyle>, Option<SeriesStyle>) {
   let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
   if let Expr::List(items) = &val
     && items.len() == 2
-    && items
-      .iter()
-      .all(crate::functions::graphics::is_axis_style_entry)
   {
     return (
       parse_style_directives(&items[0]),
@@ -19443,6 +20110,10 @@ pub(crate) struct FrameLabels {
   /// The bottom, left, top and right labels given as an empty string —
   /// blank labels, which a plot still makes room for, unlike `None`.
   pub blank: [bool; 4],
+  /// The angle (radians, counterclockwise) a `Rotate[label, θ]` turns the
+  /// bottom, left, top and right labels by, beyond their edge's own
+  /// orientation.
+  pub rotations: [f64; 4],
 }
 
 impl FrameLabels {
@@ -19749,12 +20420,35 @@ pub(crate) fn parse_explicit_tick_entries(
         let label_expr =
           crate::functions::graphics::style_forms_as_style(&label_expr)
             .unwrap_or(label_expr);
+        // `Rotate[label, θ]` turns the label by θ counterclockwise: it is
+        // set as a picture of the turned label.
+        if let Some(picture) = crate::functions::graphics::rotated_label_svg(
+          &label_expr,
+          plot_padding::TICK_FONT,
+        ) {
+          return Some(ExplicitTick {
+            pos,
+            label: picture,
+            len: pair.get(2).and_then(tick_len),
+            style: pair.get(3).and_then(parse_style_directives),
+          });
+        }
         // An expression the plain-text label reader has no reading for
         // (`-Infinity`, i.e. `DirectedInfinity[-1]`) is still typeset the
         // way a graphic's `Text` sets it — `{-0.05, -Infinity}` labels its
         // tick "-∞", not with the position.
         // A quotient (`{Pi/4, Pi/4}`) is set stacked, as TraditionalForm
         // typesets it.
+        // A picture (`Graphics[…]`, a `Graph`, an `Image`) is drawn at its
+        // own size at the tick, not printed as its source text.
+        if let Some(picture) = graphic_tick_label_svg(&label_expr) {
+          return Some(ExplicitTick {
+            pos,
+            label: picture,
+            len: pair.get(2).and_then(tick_len),
+            style: pair.get(3).and_then(parse_style_directives),
+          });
+        }
         let fraction = crate::functions::graphics::fraction_label_svg(
           &label_expr,
           plot_padding::TICK_FONT,
@@ -19805,6 +20499,32 @@ pub(crate) fn parse_explicit_tick_entries(
   // An empty list (`Ticks -> {{}, {}}`) is an explicit request for no ticks
   // on that axis, not a fall-back to the automatic ones.
   (!ticks.is_empty() || entries.is_empty()).then_some(ticks)
+}
+
+/// The picture a tick label that is a graphic draws: `Graphics[…]`,
+/// `Graphics3D[…]`, an `Image` or a `Graph`, rendered at its own size as a
+/// nested `<svg>` (which [`tick_label_picture_svg`] places and the padding
+/// measures). `None` for any other label.
+fn graphic_tick_label_svg(e: &Expr) -> Option<String> {
+  let is_picture = match e {
+    Expr::Graphics { .. } | Expr::Image { .. } => true,
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Graphics" | "Graphics3D" => !args.is_empty(),
+      "Graph" => {
+        args.len() >= 2
+          && matches!(args[0], Expr::List(_))
+          && matches!(args[1], Expr::List(_))
+      }
+      _ => false,
+    },
+    _ => false,
+  };
+  if !is_picture {
+    return None;
+  }
+  let svg = crate::evaluator::expr_to_svg(e);
+  let (w, h) = crate::functions::graphics::axes_label_picture_size(&svg)?;
+  (w > 0.0 && h > 0.0).then_some(svg)
 }
 
 /// A bare tick position that evaluates to a plain number (`rate - vac` with
@@ -20253,6 +20973,7 @@ pub(crate) fn apply_frame_label_option(value: &Expr, opts: &mut PlotOptions) {
   if !right.is_empty() {
     opts.frame_label_right = Some(right);
   }
+  opts.frame_label_rotations = fl.rotations;
 }
 
 /// Parse a `FrameLabel` option value, supporting both forms:
@@ -20283,62 +21004,60 @@ fn parse_frame_label_edges(value: &Expr) -> FrameLabels {
     if items.len() == 2
       && let (Expr::List(lr), Expr::List(bt)) = (&items[0], &items[1])
     {
-      if let Some(e) = lr.first() {
-        out.left = frame_label_entry(e);
-        out.pictures[1] = frame_label_picture(e);
-        out.blank[1] = is_blank_label(e);
-      }
-      if let Some(e) = lr.get(1) {
-        out.right = frame_label_entry(e);
-        out.pictures[3] = frame_label_picture(e);
-        out.blank[3] = is_blank_label(e);
-      }
-      if let Some(e) = bt.first() {
-        out.bottom = frame_label_entry(e);
-        out.bottom_graphic = frame_label_graphic(e);
-        out.pictures[0] = frame_label_picture(e);
-        out.blank[0] = is_blank_label(e);
-      }
-      if let Some(e) = bt.get(1) {
-        out.top = frame_label_entry(e);
-        out.top_graphic = frame_label_graphic(e);
-        out.pictures[2] = frame_label_picture(e);
-        out.blank[2] = is_blank_label(e);
+      for (edge, e) in [
+        (1, lr.first()),
+        (3, lr.get(1)),
+        (0, bt.first()),
+        (2, bt.get(1)),
+      ] {
+        if let Some(e) = e {
+          set_frame_label_edge(&mut out, edge, e);
+        }
       }
       return out;
     }
-    // 2-element form `{bottom, left}`.
-    if let Some(e) = items.first() {
-      out.bottom = frame_label_entry(e);
-      out.bottom_graphic = frame_label_graphic(e);
-      out.pictures[0] = frame_label_picture(e);
-      out.blank[0] = is_blank_label(e);
-    }
-    if let Some(e) = items.get(1) {
-      out.left = frame_label_entry(e);
-      out.pictures[1] = frame_label_picture(e);
-      out.blank[1] = is_blank_label(e);
-    }
-    // Flat 4-element form `{bottom, left, top, right}`.
-    if let Some(e) = items.get(2) {
-      out.top = frame_label_entry(e);
-      out.top_graphic = frame_label_graphic(e);
-      out.pictures[2] = frame_label_picture(e);
-      out.blank[2] = is_blank_label(e);
-    }
-    if let Some(e) = items.get(3) {
-      out.right = frame_label_entry(e);
-      out.pictures[3] = frame_label_picture(e);
-      out.blank[3] = is_blank_label(e);
+    // 2-element form `{bottom, left}`, or the flat 4-element form
+    // `{bottom, left, top, right}`.
+    for (edge, e) in items.iter().take(4).enumerate() {
+      set_frame_label_edge(&mut out, edge, e);
     }
   } else {
     // A bare label labels the bottom edge.
-    out.bottom = frame_label_entry(&val);
-    out.bottom_graphic = frame_label_graphic(&val);
-    out.pictures[0] = frame_label_picture(&val);
-    out.blank[0] = is_blank_label(&val);
+    set_frame_label_edge(&mut out, 0, &val);
   }
   out
+}
+
+/// Record the `FrameLabel` entry `e` of `edge` (bottom, left, top, right).
+/// A `Rotate[label, θ]` turns the label by θ beyond its edge's own
+/// orientation: the angle is kept in [`FrameLabels::rotations`] and the
+/// label itself parsed like any other.
+fn set_frame_label_edge(out: &mut FrameLabels, edge: usize, e: &Expr) {
+  let mut e = e;
+  let mut angle = 0.0;
+  while let Expr::FunctionCall { name, args } = e
+    && name == "Rotate"
+    && args.len() == 2
+    && let Some(a) = crate::functions::graphics::rotation_angle(&args[1])
+  {
+    angle += a;
+    e = &args[0];
+  }
+  out.rotations[edge] = angle;
+  let text = frame_label_entry(e);
+  match edge {
+    0 => out.bottom = text,
+    1 => out.left = text,
+    2 => out.top = text,
+    _ => out.right = text,
+  }
+  match edge {
+    0 => out.bottom_graphic = frame_label_graphic(e),
+    2 => out.top_graphic = frame_label_graphic(e),
+    _ => {}
+  }
+  out.pictures[edge] = frame_label_picture(e);
+  out.blank[edge] = is_blank_label(e);
 }
 
 /// Parse PlotLegends option value into a list of legend strings.
@@ -20530,7 +21249,7 @@ fn multiline_label_as_column(label: &Expr) -> Option<Expr> {
 /// What a `PlotLegends` value asks of the plot beyond its labels:
 /// `"Placeholder"` entries, `Automatic` ones, and `LegendFunction -> Frame`
 /// around an `XLegend[…]`.
-fn legend_flags(value: &Expr) -> (bool, bool, bool) {
+pub(crate) fn legend_flags(value: &Expr) -> (bool, bool, bool) {
   let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
   match &val {
     Expr::FunctionCall { name, args }
@@ -20547,7 +21266,8 @@ fn legend_flags(value: &Expr) -> (bool, bool, bool) {
       let framed = args.iter().any(|a| {
         matches!(a, Expr::Rule { pattern, replacement }
           if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "LegendFunction")
-            && matches!(replacement.as_ref(), Expr::Identifier(f) if f == "Frame" || f == "Framed"))
+            && matches!(replacement.as_ref(),
+              Expr::Identifier(f) | Expr::String(f) if f == "Frame" || f == "Framed"))
       });
       let (placeholders, automatic, _) =
         args.first().map_or((false, false, false), legend_flags);
@@ -20579,7 +21299,7 @@ fn legend_is_all_expressions(value: &Expr) -> bool {
 
 /// The `LegendLabel -> title` of a `LineLegend` / `SwatchLegend` /
 /// `PointLegend` (possibly `Placed`), as box text.
-fn legend_label(value: &Expr) -> Option<String> {
+pub(crate) fn legend_label(value: &Expr) -> Option<String> {
   let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
   match &val {
     Expr::FunctionCall { name, args }
@@ -20984,9 +21704,13 @@ pub(crate) struct PlotRangeOverrides {
   /// domain, reaching to 0 when close if `Some(true)` (see
   /// [`plot_range_x_from_points`]).
   pub x_from_points: Option<bool>,
+  /// The given `x` range is drawn with the automatic padding around it.
+  pub x_padded: bool,
   pub aspect_ratio: Option<f64>,
   /// `AspectRatio -> Automatic`.
   pub aspect_automatic: bool,
+  /// An explicit `PlotRangePadding`, for the plots that apply it here.
+  pub range_padding: Option<crate::functions::graphics::PlotRangePaddingSpec>,
 }
 
 /// The color function a `ColorFunction -> value` option selects, or
@@ -22324,6 +23048,37 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           .map(|it| resolve_generated_bodies_deep(it, var, probe_x))
           .collect(),
       ),
+      // `Evaluate[f]` inside the curve list is `f` itself: only a top-level
+      // `Evaluate` matters to a held argument.
+      Expr::FunctionCall { name, args }
+        if name == "Evaluate" && args.len() == 1 =>
+      {
+        resolve_generated_bodies_deep(&args[0], var, probe_x)
+      }
+      // `Tooltip[y[t] /. sol, label]`: the curve inside the tooltip is
+      // resolved like a bare one; when it yields several curves (a list),
+      // each of them carries the tooltip.
+      Expr::FunctionCall { name, args }
+        if name == "Tooltip" && !args.is_empty() =>
+      {
+        let inner = resolve_generated_bodies_deep(&args[0], var, probe_x);
+        let wrap = |f: &Expr| {
+          let mut new_args = args.to_vec();
+          // `Tooltip[f]` shows `f` itself, as written.
+          if new_args.len() == 1 {
+            new_args.push(args[0].clone());
+          }
+          new_args[0] = f.clone();
+          Expr::FunctionCall {
+            name: name.clone(),
+            args: new_args.into(),
+          }
+        };
+        match &inner {
+          Expr::List(items) => Expr::List(items.iter().map(wrap).collect()),
+          other => wrap(other),
+        }
+      }
       _ => expand_generated_bodies(body, var, probe_x)
         .or_else(|| resolve_list_valued_symbol(body, var))
         .or_else(|| resolve_replaced_body(body, var, probe_x))
@@ -22922,15 +23677,13 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for (s, grid) in source.series.iter_mut().zip(&plot_opts.mesh_full_points) {
     s.mesh_full_points.clone_from(grid);
   }
-  apply_filling_rules_to_source(&mut source, &plot_opts);
 
   // Return -Graphics- as the text representation
   Ok(crate::graphics_result_with_source(svg, source))
 }
 
-/// `build_plot_source` only knows the single global `Filling` mode; a
-/// per-series `Filling -> {i -> spec, …}` rule list is resolved here
-/// instead, so `source.series[i].filling` (which `Part`/`First` reads to
+/// Resolves a per-series `Filling -> {i -> spec, …}` rule list (beyond
+/// the single global `Filling` mode) for `build_plot_source`, so `source.series[i].filling` (which `Part`/`First` reads to
 /// reconstitute the plot's primitives, and which `Show` reads to re-render
 /// it) reflects each series' own target rather than staying unfilled.
 /// A curve-to-curve target (`{i -> {j}}`) is kept as `SeriesFilling::Series`.

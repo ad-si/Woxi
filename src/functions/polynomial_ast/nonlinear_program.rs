@@ -94,7 +94,7 @@ impl Optimum {
 }
 
 /// Whether an expression has kinks or jumps.
-fn has_kinks(e: &Expr) -> bool {
+pub(super) fn has_kinks(e: &Expr) -> bool {
   let here = match e {
     Expr::FunctionCall { name, .. } => matches!(
       name.as_str(),

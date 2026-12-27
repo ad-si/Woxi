@@ -183,8 +183,21 @@ pub fn shift_register_sequence_ast(
         replacement,
       } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Modulus") => {
         match replacement.as_ref() {
-          Expr::Integer(m) if *m >= 2 => modulus = *m,
-          _ => return unevaluated(),
+          Expr::Integer(m)
+            if *m >= 2
+              && prime_factors(*m as u64)
+                == [u64::try_from(*m).unwrap_or(0)] =>
+          {
+            modulus = *m;
+          }
+          _ => {
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "ShiftRegisterSequence::modfp: The value of the option ",
+              a,
+              " should be a prime number.",
+            ));
+            return unevaluated();
+          }
         }
       }
       other => positional.push(other),
@@ -204,8 +217,16 @@ pub fn shift_register_sequence_ast(
     }
     Expr::Integer(_) | Expr::List(_) => return unevaluated(),
     poly => match polynomial_coefficients(poly) {
-      Some(c) => c,
-      None => return unevaluated(),
+      Some(c) if c.len() > 2 => c,
+      _ => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "ShiftRegisterSequence::nupi: ",
+          poly,
+          " is not a univariate polynomial function with integer coefficients \
+           of degree greater than 1.",
+        ));
+        return unevaluated();
+      }
     },
   };
   let degree = (coeffs.len() - 1) as u32;

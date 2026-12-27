@@ -679,6 +679,92 @@ fn with_evaluated_options(args: &[Expr]) -> Option<Vec<Expr>> {
   changed.then_some(out)
 }
 
+/// A plot drawn once shows an option set to `Dynamic[v]` (as a
+/// `Manipulate` writes `Axes -> Dynamic[show]`) with the current value of
+/// `v`, so the plot is drawn from the plain values; its symbolic form keeps
+/// the `Dynamic` options as written, as in Wolfram.
+fn with_dynamic_options_unwrapped(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let is_dynamic_option = |arg: &Expr| {
+    matches!(arg, Expr::Rule { replacement, .. } | Expr::RuleDelayed { replacement, .. }
+      if matches!(replacement.as_ref(), Expr::FunctionCall { name, args }
+        if name == "Dynamic" && !args.is_empty()))
+  };
+  if !args.iter().skip(1).any(is_dynamic_option) {
+    return None;
+  }
+  let originals: Vec<Expr> = args
+    .iter()
+    .skip(1)
+    .filter(|a| is_dynamic_option(a))
+    .cloned()
+    .collect();
+  let plain: Vec<Expr> = args
+    .iter()
+    .enumerate()
+    .map(|(i, a)| {
+      if i == 0 {
+        a.clone()
+      } else {
+        crate::functions::graphics::unwrap_dynamic_option(a.clone())
+      }
+    })
+    .collect();
+  let result = dispatch_plotting(name, &plain)?;
+  Some(result.map(|mut drawn| {
+    if let Expr::Graphics {
+      structure, source, ..
+    } = &mut drawn
+    {
+      let option_name = |e: &Expr| match e {
+        Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+          match pattern.as_ref() {
+            Expr::Identifier(n) => Some(n.clone()),
+            _ => None,
+          }
+        }
+        _ => None,
+      };
+      fn restore(
+        opt: &mut Expr,
+        originals: &[Expr],
+        option_name: &dyn Fn(&Expr) -> Option<String>,
+      ) {
+        if let Expr::List(items) = opt {
+          let mut items: Vec<Expr> = items.to_vec();
+          for item in &mut items {
+            restore(item, originals, option_name);
+          }
+          *opt = Expr::List(items.into());
+        } else if let Some(n) = option_name(opt)
+          && let Some(orig) = originals
+            .iter()
+            .find(|o| option_name(o).as_deref() == Some(n.as_str()))
+        {
+          *opt = orig.clone();
+        }
+      }
+      if let Some(structure) = structure
+        && let Expr::FunctionCall { args: opts, .. } = structure.as_mut()
+      {
+        let mut kept: Vec<Expr> = opts.to_vec();
+        for opt in kept.iter_mut().skip(1) {
+          restore(opt, &originals, &option_name);
+        }
+        *opts = kept.into();
+      }
+      if let Some(source) = source {
+        for opt in &mut source.options {
+          restore(opt, &originals, &option_name);
+        }
+      }
+    }
+    drawn
+  }))
+}
+
 /// `PlotLegends -> BarLegend[…]` on a plot gives `Legended[plot,
 /// Placed[BarLegend[…], After]]`, as in Wolfram: the plot is drawn without
 /// the option and the color bar set beside it by `Legended`, so every plot
@@ -1030,6 +1116,12 @@ pub fn dispatch_plotting(
       }
       other => other,
     });
+  }
+  if (name.ends_with("Plot") || name.ends_with("Plot3D"))
+    && args.len() >= 2
+    && let Some(result) = with_dynamic_options_unwrapped(name, args)
+  {
+    return Some(result);
   }
   if PLLD_HEADS.contains(&name)
     && args.len() >= 2

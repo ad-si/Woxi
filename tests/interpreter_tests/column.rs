@@ -1059,6 +1059,62 @@ mod column_visual_mode {
     }
   }
 
+  /// Regression: a row of long numbers under `Text` was broken into lines by
+  /// metrics narrower than the numbers are drawn at (without the gaps
+  /// between their digit groups), so the lines ran past the pane's edge.
+  #[test]
+  fn sized_pane_breaks_rows_of_long_numbers_within_its_width() {
+    clear_state();
+    for (digits, width) in [(6, 200), (9, 320), (12, 450)] {
+      let svg = interpret(&format!(
+        "ExportString[Pane[Text[Row[Table[7*10^{digits} + 13 k, {{k, 30}}], \
+         \"; \"]], {{{width}, 400}}], \"SVG\"]"
+      ))
+      .unwrap();
+      let lines: Vec<f64> = svg
+        .match_indices("<svg x=\"")
+        .map(|(i, _)| {
+          let tag = &svg[i..];
+          let tag = &tag[..tag.find('>').unwrap()];
+          let width = tag.split("width=\"").nth(1).unwrap();
+          width[..width.find('"').unwrap()].parse().unwrap()
+        })
+        .collect();
+      assert!(lines.len() > 1, "{svg}");
+      assert!(
+        lines.iter().all(|w| *w <= f64::from(width) + 1.0),
+        "{lines:?} in {width}"
+      );
+      // The lines are filled, not broken early.
+      assert!(lines[0] > 0.6 * f64::from(width), "{lines:?} in {width}");
+    }
+  }
+
+  /// Regression: the lines a `Pane` broke its text into were inset from its
+  /// left edge, while text fitting on one line starts at the edge.
+  #[test]
+  fn sized_pane_sets_wrapped_lines_flush_with_its_edge() {
+    clear_state();
+    for size in ["{120, 90}", "120"] {
+      let pane =
+        format!("Pane[\"some words that need several lines\", {size}]");
+      let exported =
+        interpret(&format!("ExportString[{pane}, \"SVG\"]")).unwrap();
+      let shown = interpret_with_stdout(&pane).unwrap().graphics.unwrap();
+      for svg in [exported, shown] {
+        assert!(svg.contains("<g transform=\"translate(-6 0)\">"), "{svg}");
+        assert!(svg.contains("<text x=\"6.0\""), "{svg}");
+      }
+    }
+    // A `Column` of its own keeps its layout.
+    let svg = interpret(
+      "ExportString[Pane[Column[{\"some words that need several lines\", \
+       \"b\"}], {120, 90}], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(!svg.contains("translate(-6 0)"), "{svg}");
+  }
+
   /// A fixed-size `Pane` re-flows prose built from a `Row` that mixes strings,
   /// numbers and `Style`d words — even through a nested size-less `Pane` and
   /// `Text` — breaking at spaces and at explicit newlines instead of running
@@ -2202,6 +2258,35 @@ mod text_display_face {
     assert!(!out.contains("Hyperlegible Mono"), "{out}");
   }
 
+  /// An arbitrary-precision real in a `Text` row is measured by the digits
+  /// of its precision, not by the longer mantissa and backtick marker of
+  /// its OutputForm: a label that runs past a sized `Pane` moves the number
+  /// onto a line of its own instead of leaving the row uncut at the edge.
+  #[test]
+  fn sized_pane_wraps_text_row_before_arbitrary_precision_real() {
+    clear_state();
+    let out = interpret(
+      "ExportString[Pane[Column[{Text[Style[Row[{\"x = \", N[Pi, 52]}], \
+       20]]}], ImageSize -> {600, 450}], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(out.contains(">x =</text>"), "{out}");
+    assert!(
+      out.contains(
+        ">3.141592653589793238462643383279502884197169399375106</text>"
+      ),
+      "{out}"
+    );
+    // The two pieces are set on separate lines.
+    let y = |needle: &str| {
+      let at = out.find(needle).unwrap();
+      let tag = &out[out[..at].rfind("<text").unwrap()..at];
+      let y = &tag[tag.find(" y=\"").unwrap() + 4..];
+      y[..y.find('"').unwrap()].parse::<f64>().unwrap()
+    };
+    assert!(y(">x =</text>") < y(">3.14159265358979"), "{out}");
+  }
+
   /// A `Column` sizes a plain `Text` string glyph by glyph: narrow letters
   /// take less room than wide ones.
   #[test]
@@ -2242,6 +2327,40 @@ mod text_display_face {
     assert_eq!(svg_width(&in_row), text_w + 20.0, "{in_row}");
     // The value column starts right after the widest label (its drawn extent).
     assert!(text.contains("<text x=\"80.7\""), "{text}");
+  }
+
+  /// A number format around a styled value (`NumberForm[Style[x, 10], 4]`)
+  /// shows the value at the style's size, so its column is sized by that
+  /// too, exactly as with the style on the outside.
+  #[test]
+  fn number_form_of_styled_cell_is_measured_at_its_size() {
+    clear_state();
+    let svg_of = |code: &str| {
+      interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+    };
+    for (inner, outer) in [
+      (
+        "NumberForm[Style[\"Dirichlet\", FontSize -> 10], 4]",
+        "Style[\"Dirichlet\", FontSize -> 10]",
+      ),
+      (
+        "NumberForm[Style[0.123456, FontSize -> 24], 4]",
+        "Style[NumberForm[0.123456, 4], FontSize -> 24]",
+      ),
+      (
+        "PaddedForm[Style[1.5, Red, 9], {5, 2}]",
+        "Style[PaddedForm[1.5, {5, 2}], Red, 9]",
+      ),
+    ] {
+      for wrap in ["Grid[{{@, 1}}]", "TableForm[{{@, 1}}]", "Text[Grid[{{@}}]]"]
+      {
+        assert_eq!(
+          svg_of(&wrap.replace('@', inner)),
+          svg_of(&wrap.replace('@', outer)),
+          "{wrap}: {inner}"
+        );
+      }
+    }
   }
 
   /// A `Text@Grid` cell that is a `Row` of plain items (a bold number
@@ -3105,6 +3224,139 @@ mod text_face_under_form_wrapper {
         // The other item keeps the monospace output face.
         assert!(text_family(&svg, "1").contains("monospace"), "{layout}");
       }
+    }
+  }
+
+  /// Regression: a `Row` cell whose items set their own font size
+  /// (`Row[{Style["x ", 36], Style[6, 36]}]`), in a `Grid` or in a `Column`
+  /// with `Dividers` (laid out as one), was measured as one line of text at
+  /// the grid's 14 pt: its row was too short and its column too narrow for
+  /// the large glyphs, which spilled over the neighboring cells.
+  #[test]
+  fn row_cell_with_sized_items_is_measured_at_their_size() {
+    clear_state();
+    let export_svg = |code: &str| {
+      interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+    };
+    fn dims(svg: &str) -> (f64, f64) {
+      let attr = |name: &str| -> f64 {
+        let at = svg.find(&format!("{name}=\"")).unwrap() + name.len() + 2;
+        svg[at..at + svg[at..].find('"').unwrap()].parse().unwrap()
+      };
+      (attr("width"), attr("height"))
+    }
+    let row = "Row[{Style[\"x \", 36], Style[6, 36]}]";
+    let (alone_w, alone_h) = dims(&export_svg(row));
+    for size in ["36", "48"] {
+      let sized = row.replace("36", size);
+      for layout in [
+        format!("Grid[{{{{{sized}}}}}]"),
+        format!("Column[{{1, {sized}}}, Dividers -> {{None, -1 -> True}}]"),
+      ] {
+        let svg = export_svg(&layout);
+        let (w, h) = dims(&svg);
+        let scale = size.parse::<f64>().unwrap() / 36.0;
+        assert!(w >= alone_w * scale * 0.9, "{layout}: {w} wide: {svg}");
+        assert!(h >= alone_h * scale * 0.9, "{layout}: {h} tall: {svg}");
+        // The pieces keep their own size, not the grid's line of text.
+        assert!(svg.contains(&format!("font-size=\"{size}\"")), "{svg}");
+      }
+    }
+  }
+}
+
+mod column_boxes {
+  use super::*;
+
+  #[test]
+  fn column_boxes_are_a_tagged_one_column_grid_box() {
+    clear_state();
+    assert_eq!(
+      interpret("ToBoxes[Column[{1, x}]]").unwrap(),
+      "TagBox[GridBox[{{1}, {x}}, GridBoxAlignment -> {Columns -> {{Left}}}, \
+       DefaultBaseStyle -> Column, GridBoxItemSize -> {Columns -> \
+       {{Automatic}}, Rows -> {{Automatic}}}], Column]"
+    );
+  }
+
+  #[test]
+  fn column_boxes_take_alignment_spacing_and_item_style() {
+    clear_state();
+    assert_eq!(
+      interpret("ToBoxes[Column[{1, x}, Center, 0, ItemStyle -> Red]]")
+        .unwrap(),
+      "TagBox[GridBox[{{1}, {x}}, GridBoxAlignment -> {Columns -> \
+       {{Center}}}, DefaultBaseStyle -> Column, GridBoxItemSize -> \
+       {Columns -> {{Automatic}}, Rows -> {{Automatic}}}, GridBoxItemStyle \
+       -> {Columns -> {{RGBColor[1, 0, 0]}}, Rows -> {{RGBColor[1, 0, 0]}}}, \
+       GridBoxSpacings -> {Columns -> {{Automatic}}, Rows -> {{0}}}], Column]"
+    );
+  }
+
+  fn svg_texts(svg: &str) -> Vec<String> {
+    svg
+      .split("</text>")
+      .filter_map(|chunk| chunk.rfind('>').map(|i| chunk[i + 1..].to_string()))
+      .filter(|t| !t.trim().is_empty())
+      .collect()
+  }
+
+  /// Regression: a `Column` inside another expression had no box form and
+  /// was spelled out as `Column[{…}]` instead of stacking its items.
+  #[test]
+  fn nested_column_is_typeset_not_spelled_out() {
+    clear_state();
+    let svg =
+      interpret("ExportString[Column[{7, \"x\"}] + a, \"SVG\"]").unwrap();
+    let texts = svg_texts(&svg);
+    assert!(!texts.iter().any(|t| t.contains("Column")), "{texts:?}");
+    assert!(texts.contains(&"7".to_string()), "{texts:?}");
+    assert!(texts.contains(&"x".to_string()), "{texts:?}");
+  }
+
+  /// The items of a nested `Column` take its `ItemStyle`, and a named style
+  /// in it (`"Label"`) does not override the explicit size, whatever the
+  /// order of the directives.
+  #[test]
+  fn nested_column_item_style_sets_its_items() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Framed[Column[{7, \"x\"}, Center, 0, ItemStyle -> \
+       Directive[24, \"Label\", Bold]]] + a, \"SVG\"]",
+    )
+    .unwrap();
+    let seven = svg
+      .split("</text>")
+      .find(|chunk| chunk.ends_with(">7"))
+      .unwrap();
+    assert!(seven.contains("font-size=\"24.0\""), "{seven}");
+    assert!(seven.contains("font-weight=\"bold\""), "{seven}");
+  }
+
+  /// Regression: a value a user's `Format` draws as a framed column was
+  /// spelled as its source (`cd[2] + cd[3]`) in a styled `Grid` cell.
+  #[test]
+  fn user_formatted_cells_of_a_grid_are_typeset() {
+    clear_state();
+    interpret(
+      "Format[cd[v_], StandardForm] := Framed[Column[{v, \"s\"}, Center, 0, \
+       ItemStyle -> Directive[20, \"Label\", Bold]]]",
+    )
+    .unwrap();
+    for cell in ["cd[2] + cd[3]", "cd[2]", "cd[2] (cd[3] + cd[4]/cd[5])"] {
+      let svg = interpret_with_stdout(&format!(
+        "Grid[{{{{Text@Style[{cell}, Bold, 24], 1}}}}, Alignment -> {{Right}}]"
+      ))
+      .unwrap()
+      .graphics
+      .unwrap();
+      let texts = svg_texts(&svg);
+      assert!(
+        !texts.iter().any(|t| t.contains("cd[")),
+        "{cell}: {texts:?}"
+      );
+      assert!(texts.contains(&"2".to_string()), "{cell}: {texts:?}");
+      assert!(svg.contains("font-size=\"20.0\""), "{cell}: {svg}");
     }
   }
 }
