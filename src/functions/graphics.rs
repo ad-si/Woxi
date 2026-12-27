@@ -26952,6 +26952,7 @@ impl BoxLayout {
     // slanted), so surrounding layout is unaffected.
     let style_attr = if is_math_italic_atom(s)
       && !BOX_UPRIGHT_TEXT.with(std::cell::Cell::get)
+      && !single_letter_italics_off()
       && !export_upright_letters()
     {
       " font-style=\"italic\""
