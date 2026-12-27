@@ -66306,9 +66306,10 @@ pub enum TriggerRepetitions {
   Variable(String),
 }
 
-/// A button of a `Trigger` control's `AppearanceElements`.
+/// A part of a `Trigger` or `Animator` control, as named by its
+/// `AppearanceElements`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TriggerElement {
+pub enum AnimatorElement {
   /// `"StepLeftButton"`: one step against the sweep.
   StepLeft,
   /// `"StepRightButton"`: one step along the sweep.
@@ -66323,30 +66324,51 @@ pub enum TriggerElement {
   Direction,
   /// `"ResetButton"`: back to the start of the sweep.
   Reset,
+  /// `"FasterSlowerButtons"`: a pair of buttons changing the speed.
+  FasterSlower,
+  /// `"ProgressSlider"`: the slider showing (and setting) the position.
+  /// Only an `Animator` has one.
+  ProgressSlider,
 }
 
 /// The buttons a `Trigger` control shows when its spec sets no
 /// `AppearanceElements`: Wolfram's trigger, pause and reset buttons.
-pub const DEFAULT_TRIGGER_ELEMENTS: [TriggerElement; 3] = [
-  TriggerElement::Play,
-  TriggerElement::Pause,
-  TriggerElement::Reset,
+pub const DEFAULT_TRIGGER_ELEMENTS: [AnimatorElement; 3] = [
+  AnimatorElement::Play,
+  AnimatorElement::Pause,
+  AnimatorElement::Reset,
 ];
 
-/// The buttons a `Trigger` control spec asks for with `AppearanceElements`
-/// (one name or a list of names), in the order given. Without the option
-/// they are the default trigger, pause and reset buttons; an option that
-/// names none of them (`AppearanceElements -> None`) leaves no buttons.
-fn trigger_appearance_elements(items: &[Expr]) -> Vec<TriggerElement> {
+/// What an `Animator` control shows when its spec sets no
+/// `AppearanceElements`: the elements `Animate` spells out in each of its
+/// control specs.
+pub const DEFAULT_ANIMATOR_ELEMENTS: [AnimatorElement; 4] = [
+  AnimatorElement::ProgressSlider,
+  AnimatorElement::PlayPause,
+  AnimatorElement::FasterSlower,
+  AnimatorElement::Direction,
+];
+
+/// The elements a `Trigger` or `Animator` control spec asks for with
+/// `AppearanceElements` (one name or a list of names), in the order given.
+/// Without the option (or with `Automatic`) they are the `default` ones; an
+/// option that names none of them (`AppearanceElements -> None`) leaves the
+/// control bare.
+fn animator_appearance_elements(
+  items: &[Expr],
+  default: &[AnimatorElement],
+) -> Vec<AnimatorElement> {
   let element = |e: &Expr| match e {
     Expr::String(s) => match s.as_str() {
-      "StepLeftButton" => Some(TriggerElement::StepLeft),
-      "StepRightButton" => Some(TriggerElement::StepRight),
-      "PlayPauseButton" => Some(TriggerElement::PlayPause),
-      "TriggerButton" | "PlayButton" => Some(TriggerElement::Play),
-      "PauseButton" => Some(TriggerElement::Pause),
-      "DirectionButton" => Some(TriggerElement::Direction),
-      "ResetButton" | "ResetPlayButton" => Some(TriggerElement::Reset),
+      "StepLeftButton" => Some(AnimatorElement::StepLeft),
+      "StepRightButton" => Some(AnimatorElement::StepRight),
+      "PlayPauseButton" => Some(AnimatorElement::PlayPause),
+      "TriggerButton" | "PlayButton" => Some(AnimatorElement::Play),
+      "PauseButton" => Some(AnimatorElement::Pause),
+      "DirectionButton" => Some(AnimatorElement::Direction),
+      "ResetButton" | "ResetPlayButton" => Some(AnimatorElement::Reset),
+      "FasterSlowerButtons" => Some(AnimatorElement::FasterSlower),
+      "ProgressSlider" => Some(AnimatorElement::ProgressSlider),
       _ => None,
     },
     _ => None,
@@ -66369,8 +66391,11 @@ fn trigger_appearance_elements(items: &[Expr]) -> Vec<TriggerElement> {
     {
       continue;
     }
+    if matches!(replacement.as_ref(), Expr::Identifier(s) if s == "Automatic") {
+      continue;
+    }
     given = true;
-    let found: Vec<TriggerElement> = match replacement.as_ref() {
+    let found: Vec<AnimatorElement> = match replacement.as_ref() {
       Expr::List(elems) => elems.iter().filter_map(element).collect(),
       other => element(other).into_iter().collect(),
     };
@@ -66381,7 +66406,7 @@ fn trigger_appearance_elements(items: &[Expr]) -> Vec<TriggerElement> {
     }
   }
   if !given {
-    out = DEFAULT_TRIGGER_ELEMENTS.to_vec();
+    out = default.to_vec();
   }
   out
 }
@@ -66649,6 +66674,9 @@ pub enum ManipulateControl {
     /// its first bound on the left to its second on the right, so the
     /// widget must mirror the track (dragging right *decreases* the value).
     reversed: bool,
+    /// The slider and buttons an `Animator` control is made of, in order
+    /// (see [`DEFAULT_ANIMATOR_ELEMENTS`]). `None` for a plain slider.
+    animator_elements: Option<Vec<AnimatorElement>>,
   },
   Discrete {
     name: String,
@@ -66856,7 +66884,7 @@ pub enum ManipulateControl {
     repetitions: Option<TriggerRepetitions>,
     /// The buttons `AppearanceElements` asks for, in order (the default
     /// trigger, pause and reset buttons when the option is absent).
-    elements: Vec<TriggerElement>,
+    elements: Vec<AnimatorElement>,
     /// The units per second the sweep moves at when the spec sets no
     /// `AnimationRate`: Wolfram runs a Trigger from `min` to `max` over its
     /// `DefaultDuration` (5 seconds unless set). `None` steps once per
@@ -72032,6 +72060,7 @@ fn locator_coordinate_slider(
     orientation: ControlOrientation::Horizontal,
     unit: SliderUnit::Plain,
     reversed: false,
+    animator_elements: None,
   })
 }
 
@@ -78570,6 +78599,7 @@ pub fn extract_list_animate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     orientation: ControlOrientation::Horizontal,
     unit: SliderUnit::Plain,
     reversed: false,
+    animator_elements: None,
   };
   Some(ManipulateSpec {
     module_locals: Vec::new(),
@@ -78787,6 +78817,7 @@ pub fn extract_animator_spec(expr: &Expr) -> Option<ManipulateSpec> {
     orientation: ControlOrientation::Horizontal,
     unit: SliderUnit::Plain,
     reversed: false,
+    animator_elements: None,
   };
   Some(ManipulateSpec {
     module_locals: Vec::new(),
@@ -83264,7 +83295,10 @@ fn parse_manipulate_control(
         exact_initial,
         running,
         repetitions,
-        elements: trigger_appearance_elements(items),
+        elements: animator_appearance_elements(
+          items,
+          &DEFAULT_TRIGGER_ELEMENTS,
+        ),
         default_rate,
         label,
         label_runs,
@@ -84263,6 +84297,8 @@ fn parse_manipulate_control(
     }
     _ => None,
   };
+  let animator_elements = (control_type.as_deref() == Some("Animator"))
+    .then(|| animator_appearance_elements(items, &DEFAULT_ANIMATOR_ELEMENTS));
   let orientation = if control_type.as_deref() == Some("VerticalSlider") {
     ControlOrientation::Vertical
   } else {
@@ -84327,6 +84363,7 @@ fn parse_manipulate_control(
       orientation,
       unit,
       reversed,
+      animator_elements,
     },
     enabled,
     min_code,
@@ -84447,6 +84484,7 @@ fn parse_list_element_manipulator(
       orientation: ControlOrientation::Horizontal,
       unit: SliderUnit::Plain,
       reversed,
+      animator_elements: None,
     },
   })
 }

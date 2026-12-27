@@ -137,6 +137,10 @@ pub enum ControlState {
     /// `ManipulateControl::Continuous::reversed`): `min`/`max` stay sorted,
     /// and the widget mirrors its track so the first bound sits on the left.
     reversed: bool,
+    /// The slider and buttons of an `Animator` control, in order (see
+    /// `ManipulateControl::Continuous::animator_elements`); `None` for a
+    /// plain slider.
+    animator_elements: Option<Vec<woxi::functions::graphics::AnimatorElement>>,
   },
   Discrete {
     name: String,
@@ -305,7 +309,7 @@ pub enum ControlState {
     descending: bool,
     /// The buttons `AppearanceElements` asks for, in order (the default
     /// trigger, pause and reset buttons when the option is absent).
-    elements: Vec<woxi::functions::graphics::TriggerElement>,
+    elements: Vec<woxi::functions::graphics::AnimatorElement>,
     /// The direction button turned the animation around: it runs against
     /// the sweep until the button is pressed again.
     backward: bool,
@@ -2295,10 +2299,16 @@ pub struct ManipulateState {
   animation_rate_code: Option<String>,
   /// `AnimationDirection` of the animated control.
   animation_direction: woxi::functions::graphics::AnimationDirection,
-  /// A bouncing (`ForwardBackward`) animation of a plain continuous control
-  /// is currently running from its end back to its start. (A Trigger row
-  /// tracks this in its own `backward` flag.)
-  animation_backward: bool,
+  /// The animation of a continuous control is currently running from its
+  /// end back to its start: a bouncing (`ForwardBackward`) sweep on its way
+  /// back, a `Backward` one, or one turned around by the direction button.
+  /// (A Trigger row tracks this in its own `backward` flag.)
+  pub animation_backward: bool,
+  /// The factor the faster/slower buttons multiplied the speed by.
+  animation_speed: f64,
+  /// The fraction of a step an exactly stepped Trigger still has to go
+  /// before its next move, while `animation_speed` is not a whole number.
+  animation_step_progress: f64,
   /// The unrounded position of an exactly stepped continuous control that
   /// an `AnimationRate` moves by less than one step a tick (see
   /// [`ManipulateState::advance_animation`]). The variable itself only ever
@@ -3075,6 +3085,8 @@ impl ManipulateState {
       animation_rate_code: spec.animation_rate_code,
       animation_direction: spec.animation_direction,
       animation_backward: spec.animation_direction.starts_backward(),
+      animation_speed: 1.0,
+      animation_step_progress: 0.0,
       animation_position: None,
       module_locals: spec.module_locals,
       module_local_inits: Vec::new(),
@@ -4463,6 +4475,32 @@ impl ManipulateState {
     }
   }
 
+  /// Whether the row of the animated control is on screen with a button of
+  /// its own that starts and stops the animation, so the widget needs no
+  /// separate one.
+  pub fn animator_row_plays(&self) -> bool {
+    use woxi::functions::graphics::AnimatorElement;
+    self.controls.iter().enumerate().any(|(i, c)| {
+      matches!(
+        c,
+        ControlState::Continuous { name, animator_elements: Some(elements), .. }
+          if self.animation_var.as_ref() == Some(name)
+            && (elements.contains(&AnimatorElement::PlayPause)
+              || (elements.contains(&AnimatorElement::Play)
+                && elements.contains(&AnimatorElement::Pause)))
+      ) && self.control_is_visible.get(i).copied().unwrap_or(true)
+    })
+  }
+
+  /// Press the faster (or slower) button of an Animator or Trigger: each
+  /// press doubles (or halves) the speed of the animation.
+  pub fn change_animation_speed(&mut self, faster: bool) {
+    const FASTEST: f64 = 64.0;
+    let factor = if faster { 2.0 } else { 0.5 };
+    self.animation_speed =
+      (self.animation_speed * factor).clamp(1.0 / FASTEST, FASTEST);
+  }
+
   /// Press the play/pause button. Playing a Trigger that already ran its
   /// repetitions starts over from the beginning.
   pub fn toggle_play(&mut self) {
@@ -4573,9 +4611,34 @@ impl ManipulateState {
     let Some(idx) = idx else { return };
     // An `AnimationRate` moves the variable that many units per second, so
     // one tick covers `rate × tick length`; otherwise a tick is one step.
-    let rate_increment = self
+    // The faster/slower buttons scale either one.
+    let speed = self.animation_speed;
+    let mut rate_increment = self
       .current_animation_rate()
-      .map(|rate| rate * ANIM_INTERVAL_MS as f64 / 1000.0);
+      .map(|rate| speed * rate * ANIM_INTERVAL_MS as f64 / 1000.0);
+    if rate_increment.is_none() && speed != 1.0 {
+      match &self.controls[idx] {
+        // An exactly stepped Trigger only binds whole steps: it makes
+        // several at once, or one every few ticks.
+        ControlState::Trigger {
+          step,
+          is_real: false,
+          ..
+        } => {
+          let progress = self.animation_step_progress + speed;
+          self.animation_step_progress = progress.fract();
+          if progress < 1.0 {
+            return;
+          }
+          rate_increment = Some(progress.floor() * *step);
+        }
+        ControlState::Continuous { step, .. }
+        | ControlState::Trigger { step, .. } => {
+          rate_increment = Some(speed * *step);
+        }
+        _ => {}
+      }
+    }
     let direction = self.animation_direction;
     // A Trigger's `AnimationRepetitions` may name another control.
     let limit = self.trigger_repetition_limit(idx);
@@ -4611,11 +4674,7 @@ impl ManipulateState {
           }
           _ => v,
         };
-        let back_now = if direction.bounces() {
-          self.animation_backward
-        } else {
-          direction.starts_backward()
-        };
+        let back_now = self.animation_backward;
         let mut position = self
           .animation_position
           .filter(|p| grid.is_some() && on_grid(*p, !back_now) == *current)
@@ -4636,7 +4695,7 @@ impl ManipulateState {
             *back = false;
           }
           position = v;
-        } else if direction.starts_backward() {
+        } else if back_now {
           let mut v = position - increment;
           // On a step grid the first value is held for a whole step, like
           // every other one, before the sweep starts over.
@@ -4727,75 +4786,96 @@ impl ManipulateState {
     self.reevaluate();
   }
 
-  /// Move the Trigger at `ctrl_idx` one step along its sweep (`forward`) or
-  /// against it, wrapping around at either end — its step buttons. Returns
-  /// `true` if the control is a Trigger.
+  /// Move the Trigger or Animator at `ctrl_idx` one step along its sweep
+  /// (`forward`) or against it, wrapping around at either end — its step
+  /// buttons. Returns `true` if the control is one of the two.
   pub fn step_trigger(&mut self, ctrl_idx: usize, forward: bool) -> bool {
-    let Some(ControlState::Trigger {
-      min,
-      max,
-      step,
-      current,
-      descending,
-      exact_value,
-      ..
-    }) = self.controls.get_mut(ctrl_idx)
-    else {
-      return false;
-    };
+    let (min, max, step, current, exact_value, descending) =
+      match self.controls.get_mut(ctrl_idx) {
+        Some(ControlState::Trigger {
+          min,
+          max,
+          step,
+          current,
+          descending,
+          exact_value,
+          ..
+        }) => (*min, *max, *step, current, exact_value, *descending),
+        Some(ControlState::Continuous {
+          min,
+          max,
+          step,
+          current,
+          exact_value,
+          animator_elements: Some(_),
+          ..
+        }) => (*min, *max, *step, current, exact_value, false),
+        _ => return false,
+      };
     *exact_value = None;
-    let up = *descending != forward;
-    let mut v = if up {
-      *current + *step
-    } else {
-      *current - *step
-    };
-    let eps = *step * 1e-6;
-    if up && max.is_finite() && v > *max + eps {
-      v = *min;
-    } else if !up && min.is_finite() && v < *min - eps {
-      v = if max.is_finite() { *max } else { *min };
+    let up = descending != forward;
+    let mut v = if up { *current + step } else { *current - step };
+    let eps = step * 1e-6;
+    if up && max.is_finite() && v > max + eps {
+      v = min;
+    } else if !up && min.is_finite() && v < min - eps {
+      v = if max.is_finite() { max } else { min };
     }
     *current = v;
     self.sync_named_siblings(ctrl_idx);
     true
   }
 
-  /// Put the Trigger at `ctrl_idx` back on the start of its sweep and stop
-  /// the animation — its reset button. Returns `true` if the control is a
-  /// Trigger.
+  /// Put the Trigger or Animator at `ctrl_idx` back on the start of its
+  /// sweep and stop the animation — its reset button. Returns `true` if the
+  /// control is one of the two.
   pub fn reset_trigger(&mut self, ctrl_idx: usize) -> bool {
-    let Some(ControlState::Trigger {
-      min,
-      max,
-      current,
-      completed,
-      descending,
-      exact_value,
-      ..
-    }) = self.controls.get_mut(ctrl_idx)
-    else {
-      return false;
-    };
     // Wolfram's reset puts a real sweep on its start as a machine real
     // (`0.`), not the exactly written initial value.
-    *exact_value = None;
-    *current = if *descending { *max } else { *min };
-    *completed = 0;
+    match self.controls.get_mut(ctrl_idx) {
+      Some(ControlState::Trigger {
+        min,
+        max,
+        current,
+        completed,
+        descending,
+        exact_value,
+        ..
+      }) => {
+        *exact_value = None;
+        *current = if *descending { *max } else { *min };
+        *completed = 0;
+      }
+      Some(ControlState::Continuous {
+        min,
+        current,
+        exact_value,
+        animator_elements: Some(_),
+        ..
+      }) => {
+        *exact_value = None;
+        *current = *min;
+        self.animation_position = None;
+      }
+      _ => return false,
+    }
     self.playing = false;
     self.sync_named_siblings(ctrl_idx);
     true
   }
 
-  /// Turn around the direction the Trigger at `ctrl_idx` animates in — its
-  /// direction button. Returns `true` if the control is a Trigger.
+  /// Turn around the direction the Trigger or Animator at `ctrl_idx`
+  /// animates in — its direction button. Returns `true` if the control is
+  /// one of the two.
   pub fn flip_trigger_direction(&mut self, ctrl_idx: usize) -> bool {
-    let Some(ControlState::Trigger { backward, .. }) =
-      self.controls.get_mut(ctrl_idx)
-    else {
-      return false;
-    };
-    *backward = !*backward;
+    match self.controls.get_mut(ctrl_idx) {
+      Some(ControlState::Trigger { backward, .. }) => *backward = !*backward,
+      Some(ControlState::Continuous {
+        animator_elements: Some(_),
+        ..
+      }) => self.animation_backward = !self.animation_backward,
+      _ => return false,
+    }
     true
   }
 
@@ -5954,6 +6034,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         orientation,
         unit,
         reversed,
+        animator_elements,
       } => {
         // Wolfram treats a negative step like its magnitude, and a zero
         // step like an omitted one.
@@ -5973,6 +6054,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
           orientation: *orientation,
           unit: *unit,
           reversed: *reversed,
+          animator_elements: animator_elements.clone(),
         }
       }
       ManipulateControl::Discrete {
@@ -15746,7 +15828,7 @@ mod tests {
   /// reset returns to the start and stops playing.
   #[test]
   fn trigger_appearance_elements_step_reset_and_turn_around() {
-    use woxi::functions::graphics::TriggerElement;
+    use woxi::functions::graphics::AnimatorElement;
     let expr = woxi::interpret_to_expr(
       "Manipulate[u, {{u, 0}, 0, 4, 1, Trigger, AppearanceElements -> \
         {\"StepLeftButton\", \"StepRightButton\", \"PlayPauseButton\", \
@@ -15762,11 +15844,11 @@ mod tests {
     assert_eq!(
       elements,
       &[
-        TriggerElement::StepLeft,
-        TriggerElement::StepRight,
-        TriggerElement::PlayPause,
-        TriggerElement::Direction,
-        TriggerElement::Reset,
+        AnimatorElement::StepLeft,
+        AnimatorElement::StepRight,
+        AnimatorElement::PlayPause,
+        AnimatorElement::Direction,
+        AnimatorElement::Reset,
       ]
     );
     let current = |s: &ManipulateState| match &s.controls[0] {
@@ -15800,13 +15882,151 @@ mod tests {
     assert!(!state.playing, "reset stops the animation");
   }
 
+  /// The elements and position of the first row, which must be an Animator.
+  fn animator_row(
+    state: &ManipulateState,
+  ) -> (Vec<woxi::functions::graphics::AnimatorElement>, f64) {
+    match state.controls.first() {
+      Some(ControlState::Continuous {
+        animator_elements: Some(elements),
+        current,
+        ..
+      }) => (elements.clone(), *current),
+      other => panic!("expected an Animator row, got {other:?}"),
+    }
+  }
+
+  fn animator_state(code: &str) -> ManipulateState {
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    ManipulateState::from_expr(&expr).expect("build Manipulate widget")
+  }
+
+  /// An Animator is made of the elements its `AppearanceElements` name: a
+  /// list without `"ProgressSlider"` leaves the slider out. Without the
+  /// option it is the slider and the buttons `Animate` gives its controls,
+  /// and a plain slider is no Animator at all.
+  #[test]
+  fn animator_appearance_elements_choose_slider_and_buttons() {
+    use woxi::functions::graphics::{
+      AnimatorElement, DEFAULT_ANIMATOR_ELEMENTS,
+    };
+    let state = animator_state(
+      "Manipulate[u, {{u, 0, \"run\"}, 0, 8, ControlType -> Animator, \
+        AnimationRunning -> False, AppearanceElements -> \
+        {\"PlayPauseButton\", \"FasterSlowerButtons\"}}]",
+    );
+    assert_eq!(
+      animator_row(&state).0,
+      [AnimatorElement::PlayPause, AnimatorElement::FasterSlower]
+    );
+    assert!(state.animator_row_plays());
+    assert!(!state.playing);
+
+    for code in [
+      "Manipulate[u, {u, 0, 8, Animator}]",
+      "Manipulate[u, {u, 0, 8, Animator, AppearanceElements -> Automatic}]",
+      "Animate[u, {u, 0, 8}]",
+    ] {
+      let state = animator_state(code);
+      assert_eq!(animator_row(&state).0, DEFAULT_ANIMATOR_ELEMENTS, "{code}");
+      assert!(state.animator_row_plays(), "{code}");
+    }
+
+    // Without a play button of its own the widget keeps its separate one.
+    let state = animator_state(
+      "Manipulate[u, {u, 0, 8, Animator, \
+        AppearanceElements -> \"ProgressSlider\"}]",
+    );
+    assert_eq!(animator_row(&state).0, [AnimatorElement::ProgressSlider]);
+    assert!(!state.animator_row_plays());
+
+    let state = animator_state("Manipulate[u, {u, 0, 8}]");
+    assert!(matches!(
+      state.controls.first(),
+      Some(ControlState::Continuous {
+        animator_elements: None,
+        ..
+      })
+    ));
+    assert!(!state.animator_row_plays());
+  }
+
+  /// The faster/slower buttons scale the speed of the sweep, with and
+  /// without an `AnimationRate`; an exactly stepped variable still only
+  /// takes the values on its step grid.
+  #[test]
+  fn faster_and_slower_buttons_scale_the_sweep() {
+    let mut state = animator_state("Manipulate[u, {u, 0., 8., 0.5, Animator}]");
+    state.change_animation_speed(true);
+    state.advance_animation();
+    assert_eq!(animator_row(&state).1, 1.0);
+    state.change_animation_speed(false);
+    state.change_animation_speed(false);
+    state.advance_animation();
+    assert_eq!(animator_row(&state).1, 1.25);
+
+    let mut state = animator_state(
+      "Manipulate[u, {u, 0., 8., 0.5, Animator, AnimationRate -> 2}]",
+    );
+    state.change_animation_speed(true);
+    state.advance_animation();
+    let expected = 4.0 * ANIM_INTERVAL_MS as f64 / 1000.0;
+    assert!((animator_row(&state).1 - expected).abs() < 1e-9);
+
+    let mut state = animator_state("Manipulate[u, {u, 0, 8, 1, Animator}]");
+    state.change_animation_speed(false);
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+      state.advance_animation();
+      seen.push(animator_row(&state).1);
+    }
+    assert_eq!(seen, [0.0, 1.0, 1.0, 2.0]);
+
+    let mut state = animator_state("Manipulate[u, {{u, 0}, 0, 8, 1, Trigger}]");
+    let mut advance = |faster: bool| {
+      state.change_animation_speed(faster);
+      state.advance_animation();
+      match &state.controls[0] {
+        ControlState::Trigger { current, .. } => *current,
+        other => panic!("expected a Trigger row, got {other:?}"),
+      }
+    };
+    assert_eq!(advance(false), 0.0);
+    assert_eq!(advance(true), 1.0);
+    assert_eq!(advance(true), 3.0);
+  }
+
+  /// The step, reset and direction buttons work on an Animator as they do
+  /// on a Trigger, and leave a plain slider alone.
+  #[test]
+  fn animator_steps_resets_and_turns_around() {
+    let mut state = animator_state("Manipulate[u, {u, 0, 4, 1, Animator}]");
+    assert!(state.step_trigger(0, true));
+    assert_eq!(animator_row(&state).1, 1.0);
+    state.step_trigger(0, false);
+    state.step_trigger(0, false);
+    assert_eq!(animator_row(&state).1, 4.0);
+    assert!(state.flip_trigger_direction(0));
+    state.advance_animation();
+    assert_eq!(animator_row(&state).1, 3.0);
+    assert!(state.playing);
+    assert!(state.reset_trigger(0));
+    assert_eq!(animator_row(&state).1, 0.0);
+    assert!(!state.playing);
+
+    let mut slider = animator_state("Manipulate[u, {u, 0, 4, 1}]");
+    assert!(!slider.step_trigger(0, true));
+    assert!(!slider.reset_trigger(0));
+    assert!(!slider.flip_trigger_direction(0));
+  }
+
   /// A Trigger without `AppearanceElements` shows Wolfram's default
   /// trigger, pause and reset buttons; the separate play and pause names
   /// stay separate buttons, and `AppearanceElements -> None` shows none.
   /// Regression: the default was a lone play/pause toggle without reset.
   #[test]
   fn trigger_default_appearance_is_play_pause_and_reset() {
-    use woxi::functions::graphics::TriggerElement;
+    use woxi::functions::graphics::AnimatorElement;
     let elements_of = |code: &str| {
       let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
       let state =
@@ -15819,9 +16039,9 @@ mod tests {
     assert_eq!(
       elements_of("Manipulate[u, {u, 0, 4, 1, Trigger}]"),
       [
-        TriggerElement::Play,
-        TriggerElement::Pause,
-        TriggerElement::Reset
+        AnimatorElement::Play,
+        AnimatorElement::Pause,
+        AnimatorElement::Reset
       ]
     );
     assert_eq!(
@@ -15830,9 +16050,9 @@ mod tests {
           ControlType -> Trigger}]"
       ),
       [
-        TriggerElement::Play,
-        TriggerElement::Pause,
-        TriggerElement::Reset
+        AnimatorElement::Play,
+        AnimatorElement::Pause,
+        AnimatorElement::Reset
       ]
     );
     assert_eq!(
@@ -15840,7 +16060,7 @@ mod tests {
         "Manipulate[u, {u, 0, 4, 1, Trigger, AppearanceElements -> \
           {\"PauseButton\", \"TriggerButton\"}}]"
       ),
-      [TriggerElement::Pause, TriggerElement::Play]
+      [AnimatorElement::Pause, AnimatorElement::Play]
     );
     assert!(
       elements_of(
