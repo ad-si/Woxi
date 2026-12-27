@@ -13231,8 +13231,6 @@ rule. Still open:
   and serif labels; the hues after the first (stepped by the golden angle),
   the default curve thickness and the grid line thickness were not checked
   against `Charting`ResolvePlotTheme["Classic", Plot]`.
-- `Show[Histogram[…, PlotRange -> All], Plot[…]]`: the combined x range is
-  the union (0..80); WL ends at the histogram's 75.
 - Label-driven range widening is still missing: `LabelingFunction` /
   `Callout` labels of `ListPlot` do not widen the range (WL makes room so
   the top label is inside), `LabelingFunction -> Above` does not pad the

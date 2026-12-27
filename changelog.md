@@ -511,6 +511,13 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- `GraphicsColumn` without an `ImageSize` keeps the widths its pictures set
+    themselves, also when a picture comes from an `If` or a variable, and
+    sizes cells of every plot function (`QuantilePlot`, `SmoothHistogram`,
+    `PairedHistogram`, `ReImPlot`, …) like those of `Plot`.
+- `Show[Histogram[…], …]` spans everything shown vertically, so a density
+    curve rising above the tallest bar is no longer cut off, and keeps the
+    histogram's bins as the horizontal range.
 - A compiled function called in a loop runs about ten times faster: its body
     is translated once instead of on every call, and complex results are
     built directly.
