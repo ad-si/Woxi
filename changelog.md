@@ -15,6 +15,9 @@
 - A two-parameter `ParametricPlot` evaluates its `ColorFunction` once per
     vertex instead of up to four times, which makes slow ones up to about
     2.5 times faster.
+- Arithmetic of integer lists (`list - 2`, `3 list + list`, `Subtract`) runs in
+    one pass like that of machine numbers, over 10 times faster, which speeds
+    up cellular automata with a function as their rule.
 - `Graphics3D` shows only the last drawn of several translucent faces lying
     exactly on one another (a wall shared by two translucent cells), as
     Wolfram does, instead of blending all of their colors.

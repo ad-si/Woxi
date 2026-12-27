@@ -701,7 +701,7 @@ pub(crate) fn has_user_rules(name: &str) -> bool {
 /// some `mytag` carries upvalues on Times). A plain DownValue on the head
 /// itself (`Unprotect[Times]; Times[x_, y_] := …`) has no such restriction and
 /// always counts.
-fn arith_rules_may_apply(head: &str, args: &[Expr]) -> bool {
+pub(crate) fn arith_rules_may_apply(head: &str, args: &[Expr]) -> bool {
   let rule_count =
     crate::FUNC_DEFS.with(|m| m.borrow().get(head).map_or(0, Vec::len));
   if rule_count == 0 {

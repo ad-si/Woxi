@@ -1246,21 +1246,52 @@ fn machine_real_sum(args: &[Expr]) -> Option<f64> {
   sum.is_finite().then_some(sum)
 }
 
-/// Elementwise machine-real arithmetic on two (possibly nested) lists, or a
-/// list and a scalar, evaluated directly in `f64`. Large numeric arrays (e.g.
-/// simulation grids) otherwise go through the general threading machinery per
-/// element. Returns `None` — leaving everything to the general path — unless
-/// the shapes agree, every leaf is a number, no leaf pair is all-exact
-/// (`2 + 2` must stay an integer) and every result is finite.
-pub fn machine_tensor_binary(
-  a: &Expr,
-  b: &Expr,
-  op: fn(f64, f64) -> f64,
-) -> Option<Expr> {
-  fn leaf(e: &Expr) -> Option<(f64, bool)> {
+/// An arithmetic operation the elementwise array paths apply directly to the
+/// leaves: `real` where a machine real takes part, `exact` to two integers.
+/// `exact` is `None` for a result the general path has to build (one outside
+/// of `i128`, or a quotient).
+#[derive(Clone, Copy)]
+pub struct TensorOp {
+  real: fn(f64, f64) -> f64,
+  exact: fn(i128, i128) -> Option<i128>,
+}
+
+impl TensorOp {
+  pub const PLUS: Self = Self {
+    real: |a, b| a + b,
+    exact: i128::checked_add,
+  };
+  pub const MINUS: Self = Self {
+    real: |a, b| a - b,
+    exact: i128::checked_sub,
+  };
+  pub const TIMES: Self = Self {
+    real: |a, b| a * b,
+    exact: i128::checked_mul,
+  };
+  pub const DIVIDE: Self = Self {
+    real: |a, b| a / b,
+    exact: |_, _| None,
+  };
+
+  fn apply_exact(self, a: i128, b: i128) -> Option<i128> {
+    // `i128::MIN` is kept as a BigInteger (see `bigint_to_expr`).
+    (self.exact)(a, b).filter(|v| *v != i128::MIN)
+  }
+}
+
+/// Elementwise arithmetic on two (possibly nested) lists, or a list and a
+/// scalar, evaluated directly in `f64` or, for a pair of integers, in `i128`.
+/// Numeric arrays (e.g. simulation grids and cell neighborhoods) otherwise go
+/// through the general threading machinery per element. Returns `None` —
+/// leaving everything to the general path — unless the shapes agree, every
+/// leaf is a number, every machine result is finite and every exact result
+/// fits.
+pub fn machine_tensor_binary(a: &Expr, b: &Expr, op: TensorOp) -> Option<Expr> {
+  fn leaf(e: &Expr) -> Option<f64> {
     match e {
-      Expr::Real(r) => Some((*r, true)),
-      Expr::Integer(i) => Some((*i as f64, false)),
+      Expr::Real(r) => Some(*r),
+      Expr::Integer(i) => Some(*i as f64),
       _ => None,
     }
   }
@@ -1285,14 +1316,12 @@ pub fn machine_tensor_binary(
       .map(|y| machine_tensor_binary(x, y, op))
       .collect::<Option<Vec<_>>>()
       .map(|v| Expr::List(v.into())),
-    (x, y) => {
-      let ((xv, xr), (yv, yr)) = (leaf(x)?, leaf(y)?);
-      let v = op(xv, yv);
-      (xr || yr)
-        .then_some(v)
-        .filter(|v| v.is_finite())
-        .map(Expr::Real)
+    (Expr::Integer(x), Expr::Integer(y)) => {
+      op.apply_exact(*x, *y).map(Expr::Integer)
     }
+    (x, y) => Some((op.real)(leaf(x)?, leaf(y)?))
+      .filter(|v| v.is_finite())
+      .map(Expr::Real),
   }
 }
 
@@ -1312,8 +1341,9 @@ pub fn machine_tensor_map(e: &Expr, op: fn(f64) -> f64) -> Option<Expr> {
 }
 
 /// A sum of three or more arrays/scalars whose leaves are all machine reals,
-/// folded per element in the balanced machine order of `machine_real_sum`.
-fn machine_tensor_sum(args: &[&Expr], op: fn(f64, f64) -> f64) -> Option<Expr> {
+/// folded per element in the balanced machine order of `machine_real_sum`, or
+/// all integers.
+fn machine_tensor_sum(args: &[&Expr], op: TensorOp) -> Option<Expr> {
   if args.iter().any(|a| matches!(a, Expr::List(_))) {
     let len = args.iter().find_map(|a| match a {
       Expr::List(items) => Some(items.len()),
@@ -1333,6 +1363,15 @@ fn machine_tensor_sum(args: &[&Expr], op: fn(f64, f64) -> f64) -> Option<Expr> {
     }
     return Some(Expr::List(rows.into()));
   }
+  if let [Expr::Integer(first), rest @ ..] = args {
+    return rest
+      .iter()
+      .try_fold(*first, |acc, a| match a {
+        Expr::Integer(n) => op.apply_exact(acc, *n),
+        _ => None,
+      })
+      .map(Expr::Integer);
+  }
   let reals = args
     .iter()
     .map(|a| match a {
@@ -1340,16 +1379,13 @@ fn machine_tensor_sum(args: &[&Expr], op: fn(f64, f64) -> f64) -> Option<Expr> {
       _ => None,
     })
     .collect::<Option<Vec<_>>>()?;
-  Some(machine_tree_fold(&reals, op))
+  Some(machine_tree_fold(&reals, op.real))
     .filter(|v| v.is_finite())
     .map(Expr::Real)
 }
 
 /// `machine_tensor_binary` for a two-argument call with at least one list.
-pub fn machine_tensor_call(
-  args: &[Expr],
-  op: fn(f64, f64) -> f64,
-) -> Option<Expr> {
+pub fn machine_tensor_call(args: &[Expr], op: TensorOp) -> Option<Expr> {
   match args {
     [_, _, _, ..] if args.iter().any(|a| matches!(a, Expr::List(_))) => {
       machine_tensor_sum(&args.iter().collect::<Vec<_>>(), op)

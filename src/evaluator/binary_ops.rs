@@ -1,5 +1,6 @@
 #[allow(unused_imports)]
 use super::*;
+use crate::functions::math_ast::TensorOp;
 
 /// Thread a binary operation over lists (e.g., {1,2,3} + 2 -> {3,4,5})
 pub fn thread_binary_op(
@@ -12,12 +13,12 @@ pub fn thread_binary_op(
   // would be split apart before the broadcast could see its shape). Handle the
   // additive and multiplicative operators by routing to the Threaded-aware
   // Plus/Times in math_ast; Divide/Power fall through.
-  // Machine-real arrays combine elementwise in one pass. A real divisor is a
+  // Numeric arrays combine elementwise in one pass. A real divisor is a
   // single IEEE division (see `divide_two`).
   let machine_op = match op {
-    BinaryOperator::Minus => Some((|a, b| a - b) as fn(f64, f64) -> f64),
+    BinaryOperator::Minus => Some(TensorOp::MINUS),
     BinaryOperator::Divide if matches!(right, Expr::Real(y) if *y != 0.0) => {
-      Some((|a, b| a / b) as fn(f64, f64) -> f64)
+      Some(TensorOp::DIVIDE)
     }
     _ => None,
   };
