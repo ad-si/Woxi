@@ -2,6 +2,8 @@
 
 # Unreleased
 
+- A line along the edge of a `Graphics`' explicit `PlotRange` is drawn at its
+    whole width instead of being cut in half.
 - Woxi Studio wraps long code without spaces inside its cell, where the end
     of the line used to be cut off at the right edge.
 - Curves of a `Plot` keep their `Tooltip` labels when `Show` resizes the plot
