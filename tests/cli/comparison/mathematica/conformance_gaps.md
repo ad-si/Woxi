@@ -11627,6 +11627,13 @@ fallback. Woxi does not record whether a symbol's value came from `=` or
   (`2/2^t + 2/3^t == 1` gives `-2 - 2*E^(Log[2]*#1 - Log[3]*#1) +
   E^(-(Log[3]*#1) + (Log[2] + Log[3])*#1) &`); Woxi uses `lhs - rhs`
   (`-1 + 2^(1 - #1) + 2/3^#1 &`). The roots agree.
+- `Reduce[f[z] == 0 && Abs[z] < r, z]` for a transcendental entire `f`
+  lists the zeros in the disk (found by the argument principle) as
+  `Root[{f, z0}]` with a complex machine `z0`, ordered by real, then
+  imaginary part. The function `f` is `lhs - rhs` as evaluated, and the
+  order of the disjuncts has not been checked against wolframscript.
+- A lower bound (`Exp[z] == 1 && 7 < Abs[z]`) leaves infinitely many zeros;
+  Woxi answers `False` instead of the periodic family outside the disk.
 - `Root::invrt` is reported when the refined root is more than 10^-6
   (relative) away from `x0`; wolframscript's exact threshold is somewhere
   between 1.6*10^-7 and 4.8*10^-6 for the cases probed.
@@ -14099,6 +14106,15 @@ of a graphics `Text` stays upright. Not verified against `wolframscript`:
 it is open whether the front end does the same for strings outside
 `Text`, for other graphics `Text` labels, and whether
 `SingleLetterItalics -> False` turns it off.
+
+### A lone hyphen as a graphics label is a minus sign
+
+Saved snapshots of a labeled diagram holding `Text[Style["-", 24], pt]` and
+`Text[Style["+", 24], pt]` draw the first as a minus sign exactly as wide as
+the plus, and Woxi now does so for a graphics `Text` whose whole string is
+`"-"`. Not verified against `wolframscript`: it is open whether hyphens
+inside a longer string (`"2024-09"`) and a lone `"-"` outside a graphics
+`Text` are widened too; Woxi keeps the hyphen there.
 
 ### A one-letter string subscripted in a graphics label is drawn upright
 

@@ -6320,6 +6320,34 @@ fn default_box_form(expr: &Expr) -> Expr {
     Expr::FunctionCall { name, args } if name == "Not" && args.len() == 1 => {
       row_box(vec![str_expr("!"), box_infix_operand(&args[0], name)])
     }
+    // An operator-only head sets its operands around its character, as its
+    // printed form does: `Tilde[a, b]` → RowBox[{a, "∼", b}], an operand
+    // binding no tighter in parentheses, `(a + b) ⊕ c`.
+    Expr::FunctionCall { name, args }
+      if args.len() >= 2 && crate::syntax::inert_infix_char(name).is_some() =>
+    {
+      let sep = crate::syntax::inert_infix_char(name).unwrap();
+      let mut parts = Vec::new();
+      for (i, arg) in args.iter().enumerate() {
+        if i > 0 {
+          parts.push(str_expr(sep));
+        }
+        let boxed = expr_to_box_form(arg);
+        parts.push(
+          if crate::syntax::inert_infix_operand_bracketed(
+            name,
+            arg,
+            i,
+            args.len(),
+          ) {
+            paren_box(boxed)
+          } else {
+            boxed
+          },
+        );
+      }
+      row_box(parts)
+    }
     // List → RowBox[{"{", RowBox[{elem, ",", elem, ...}], "}"}]
     Expr::List(items) => {
       let mut parts = Vec::new();
@@ -10370,10 +10398,31 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
     // In box text the body is boxed as an expression, so a string keeps its
     // quotes and reads back as a string.
     "Style" | "StyleForm" if !args.is_empty() => {
-      let body = if TF_BOX_TEXT.get() {
-        tf(&args[0])
-      } else {
-        tf_display(&args[0])
+      let boxed = || {
+        if TF_BOX_TEXT.get() {
+          tf(&args[0])
+        } else {
+          tf_display(&args[0])
+        }
+      };
+      // A `TextAlignment` sets the lines a `"\n"` breaks a `Row` into.
+      let alignment = args[1..].iter().rev().find_map(|o| match o {
+        Expr::Rule {
+          pattern,
+          replacement,
+        } if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "TextAlignment") => {
+          match replacement.as_ref() {
+            Expr::Identifier(a) if matches!(a.as_str(), "Left" | "Right" | "Center") => {
+              Some(a.clone())
+            }
+            _ => None,
+          }
+        }
+        _ => None,
+      });
+      let body = match alignment {
+        Some(a) => with_tf_text_alignment(a, boxed),
+        None => boxed(),
       };
       let mut style_args = vec![body];
       style_args.extend(args[1..].iter().cloned());
@@ -10643,7 +10692,18 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
             Expr::List(vec![cell].into())
           })
           .collect();
-        return tf_box("GridBox", vec![Expr::List(rows.into())]);
+        // A `TextAlignment` around the row (`Text[Row[…]]` sets its lines
+        // flush left, as a paragraph) aligns the lines in their block.
+        let mut grid_args = vec![Expr::List(rows.into())];
+        if let Some(side) = TF_TEXT_ALIGNMENT.with(|a| a.borrow().clone())
+          && side != "Center"
+        {
+          grid_args.push(rule_expr(
+            id_expr("ColumnAlignments"),
+            Expr::List(vec![id_expr(&side)].into()),
+          ));
+        }
+        return tf_box("GridBox", grid_args);
       }
       // A rule in separator position is an option, not a separator.
       let sep = args
@@ -11654,6 +11714,28 @@ fn format_reals_with(expr: &Expr, head: &str, spec: &[Expr]) -> Expr {
     },
     other => other.clone(),
   }
+}
+
+thread_local! {
+  /// The `TextAlignment` (`Left`, `Right` or `Center`) of the `Style` whose
+  /// content is being typeset, if any: the lines a `"\n"` breaks a `Row`
+  /// into follow it.
+  static TF_TEXT_ALIGNMENT: std::cell::RefCell<Option<String>> =
+    const { std::cell::RefCell::new(None) };
+}
+
+/// Run `f` (which typesets some content) with the lines of its broken rows
+/// aligned to `side` (see `TF_TEXT_ALIGNMENT`).
+fn with_tf_text_alignment<T>(side: String, f: impl FnOnce() -> T) -> T {
+  struct Reset(Option<String>);
+  impl Drop for Reset {
+    fn drop(&mut self) {
+      let previous = self.0.take();
+      TF_TEXT_ALIGNMENT.with(|a| *a.borrow_mut() = previous);
+    }
+  }
+  let _reset = Reset(TF_TEXT_ALIGNMENT.with(|a| a.replace(Some(side))));
+  f()
 }
 
 thread_local! {
@@ -17855,6 +17937,23 @@ fn compute_region_centroid(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         _ => unevaluated(),
       },
+      // RegularPolygon[n] / [r, n] / [{r, θ}, n] / [{x, y}, rspec, n] — a
+      // regular polygon is symmetric about its center, so that is its
+      // centroid whatever the radius or rotation.
+      "RegularPolygon" => {
+        let valid_n = |n: &Expr| matches!(n, Expr::Integer(k) if *k >= 3);
+        match args.len() {
+          1 | 2 if valid_n(&args[args.len() - 1]) => {
+            Ok(Expr::List(vec![Expr::Integer(0), Expr::Integer(0)].into()))
+          }
+          3 if valid_n(&args[2])
+            && matches!(&args[0], Expr::List(c) if c.len() == 2) =>
+          {
+            Ok(args[0].clone())
+          }
+          _ => unevaluated(),
+        }
+      }
       // Ellipsoid[center, {r1, ...}] — centroid is the center (works for any
       // dimension since an ellipsoid is symmetric about its center).
       "Ellipsoid" if args.len() == 2 && matches!(&args[0], Expr::List(_)) => {
