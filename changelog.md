@@ -2,8 +2,18 @@
 
 # Unreleased
 
-- A `\[LightBulb]` label in `Graphics` is drawn in the color of its text. It
-    used to become an emoji that is yellow whatever the color.
+- A `Column` used as the `PlotLabel` of a 3D picture (`Graphics3D`, `Plot3D`,
+    …) or a chart (`BarChart`, `Histogram`, `PieChart`, …) lines its rows up
+    at the left edge, or as its alignment asks, as it already did for `Plot`
+    and `Graphics`; every row used to be centered on its own.
+- Graphics stored in a notebook show their text labels (`PlotLabel`,
+    `AxesLabel`, `FrameLabel`, tick labels) without quote marks or the
+    `FormBox` they are saved in.
+- A `FrameLabel` moves closer to the tick labels when `ImagePadding` is
+    slightly too tight for it, instead of being cut off.
+- Characters such as `\[LeftBracketingBar]` that are drawn as another glyph
+    take the room of that glyph in typeset text, so a caption reading
+    `|KE|` no longer leaves a gap before what follows.
 - `Framed` and `Panel` around an `EventHandler` box the picture it shows
     instead of the typeset `EventHandler[…]` call, and in Woxi Studio the
     boxed picture takes presses and drags. Dragging over a picture no longer
@@ -16,6 +26,8 @@
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
     and `DistributionParameterQ` rejects values that violate them.
+- A `\[LightBulb]` label in `Graphics` is drawn in the color of its text. It
+    used to become an emoji that is yellow whatever the color.
 - `Element` and `NotElement` are typeset infix with double-struck number
     domains (`x ∈ ℝ`) in StandardForm, and the boxes read back as input.
 - `PDF` evaluates a `FisherHypergeometricDistribution` with explicit counts.
