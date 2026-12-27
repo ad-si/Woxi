@@ -23702,8 +23702,9 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
     // nothing at all), but every outline survives. Neighboring cells share
     // faces, and an opaque face covered by an identical later one is left
     // out, so the opaque sheet draws each shared edge once while the
-    // transparent one may draw it twice: compare the distinct edges, with
-    // each segment's ends taken in either order.
+    // transparent one may draw it twice. The edges are also split where
+    // faces cross them, at other points in either picture: compare what the
+    // segments cover rather than the segments.
     let outlines = |svg: &str| {
       let attr = |l: &str, name: &str| -> String {
         l.split(&format!(" {name}=\""))
@@ -23717,11 +23718,26 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
         .filter(|l| l.starts_with("<line"))
         .filter(|l| l.contains("stroke=\"rgb(64,64,64)\""))
         .map(|l| {
-          let a = (attr(l, "x1"), attr(l, "y1"));
-          let b = (attr(l, "x2"), attr(l, "y2"));
-          if a <= b { (a, b) } else { (b, a) }
+          ["x1", "y1", "x2", "y2"]
+            .map(|name| attr(l, name).parse::<f64>().expect("a coordinate"))
         })
-        .collect::<std::collections::BTreeSet<_>>()
+        .collect::<Vec<_>>()
+    };
+    // Whether every point of `segments` lies on one of `others`, up to the
+    // rounding of the written coordinates.
+    let covered = |segments: &[[f64; 4]], others: &[[f64; 4]]| {
+      segments.iter().all(|[x1, y1, x2, y2]| {
+        (0..=20).all(|k| {
+          let t = f64::from(k) / 20.0;
+          let (px, py) = (x1 + (x2 - x1) * t, y1 + (y2 - y1) * t);
+          others.iter().any(|[u1, v1, u2, v2]| {
+            let (dx, dy) = (u2 - u1, v2 - v1);
+            let len = (dx * dx + dy * dy).max(1e-12);
+            let s = (((px - u1) * dx + (py - v1) * dy) / len).clamp(0.0, 1.0);
+            (px - u1 - s * dx).hypot(py - v1 - s * dy) < 0.25
+          })
+        })
+      })
     };
     set(&mut widget, 4, 0.0);
     widget.reevaluate();
@@ -23733,10 +23749,14 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
       "no blue face may show through: {hidden:?}"
     );
     assert!(!outlines(&sheet).is_empty(), "the cells are outlined");
-    assert_eq!(
-      outlines(&hollow),
-      outlines(&sheet),
+    let (hollow, sheet) = (outlines(&hollow), outlines(&sheet));
+    assert!(
+      covered(&sheet, &hollow),
       "the transparent cells keep every edge they had"
+    );
+    assert!(
+      covered(&hollow, &sheet),
+      "the transparent cells gain no edge"
     );
   }
 

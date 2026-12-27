@@ -38695,3 +38695,20 @@ mod mutated_test_snippets {
     );
   }
 }
+
+/// Regression: the two-element range `{t, tmax}` with a symbolic bound was
+/// read as a list of two independent variables, so `y'[t]` was refused with
+/// `NDSolve::dvlen`.
+#[test]
+fn ndsolve_range_with_symbolic_bound_is_one_variable() {
+  clear_state();
+  let result = woxi::interpret_with_stdout(
+    "NDSolve[{y'[t] == -y[t], y[0] == 1}, y, {t, tmax}]",
+  )
+  .unwrap();
+  assert!(
+    !result.warnings.iter().any(|w| w.contains("dvlen")),
+    "{:?}",
+    result.warnings
+  );
+}
