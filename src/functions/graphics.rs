@@ -4829,6 +4829,20 @@ fn collect_primitives(
             text_args[0] = label;
             parse_text(&inset_as_text_args(&text_args), style, prims);
           } else {
+            // A layout holding a picture (`Column[{label, picture}]`,
+            // `Framed[picture]`) is composed to a picture of its own, so
+            // the color in effect goes in with it: its text and frame wear
+            // that color like any label, while the picture inside keeps its
+            // own colors.
+            let colored;
+            let args = if inset_layout_holds_graphic(&args[0]) {
+              let mut owned = args.to_vec();
+              owned[0] = in_graphics_color(&args[0], style);
+              colored = owned;
+              colored.as_slice()
+            } else {
+              args
+            };
             match inset_primitives(args, errors) {
               Some(inner) => prims.extend(inner),
               None => parse_text(&inset_as_text_args(args), style, prims),
@@ -10632,6 +10646,45 @@ fn in_graphics_text_style(label: &Expr, style: &StyleState) -> Expr {
   let mut args = vec![label.clone()];
   args.extend(directives);
   call("Style", args)
+}
+
+/// Whether `obj` (under any `Style`s) is a `Framed`, `Column`, `Grid`,
+/// `Row` or `Panel` layout that holds a picture.
+fn inset_layout_holds_graphic(obj: &Expr) -> bool {
+  match peel_style_wrapper(obj) {
+    call @ Expr::FunctionCall { name, args } => {
+      !args.is_empty()
+        && matches!(
+          name.as_str(),
+          "Framed" | "Column" | "Grid" | "Row" | "Panel"
+        )
+        && crate::evaluator::lays_out_a_graphic(call)
+    }
+    _ => false,
+  }
+}
+
+/// `obj` under the color a graphic has in effect, where it is not the
+/// default black.
+fn in_graphics_color(obj: &Expr, style: &StyleState) -> Expr {
+  let color = style.effective_color();
+  if (color.r, color.g, color.b) == (0.0, 0.0, 0.0) {
+    return obj.clone();
+  }
+  call(
+    "Style",
+    vec![
+      obj.clone(),
+      call(
+        "RGBColor",
+        vec![
+          Expr::Real(color.r),
+          Expr::Real(color.g),
+          Expr::Real(color.b),
+        ],
+      ),
+    ],
+  )
 }
 
 /// A laid-out display (`Grid`, `Column`, `Row`, `TableForm`, a `Framed` or
@@ -55446,6 +55499,23 @@ fn strip_form_wrappers(mut e: &Expr) -> &Expr {
   e
 }
 
+/// The font color the `Style` directives `dirs` set (a bare color or a
+/// `FontColor -> color` rule; the last one wins), if any.
+fn style_directives_color(dirs: &[Expr]) -> Option<Expr> {
+  dirs.iter().rev().find_map(|d| match d {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "FontColor")
+      && parse_color(replacement).is_some() =>
+    {
+      Some(replacement.as_ref().clone())
+    }
+    _ if parse_color(d).is_some() => Some(d.clone()),
+    _ => None,
+  })
+}
+
 pub(crate) fn style_pushed_into_layout(
   inner: &Expr,
   directives: &[Expr],
@@ -55491,6 +55561,16 @@ pub(crate) fn style_pushed_into_layout(
         .chain(directives.iter().cloned())
         .collect(),
     );
+    // A frame without a `FrameStyle` of its own is drawn in the font color
+    // in effect, like the text it surrounds.
+    if name == "Framed"
+      && !args[1..].iter().any(
+        |o| matches!(option_name_value(o), Some((n, _)) if n == "FrameStyle"),
+      )
+      && let Some(color) = style_directives_color(directives)
+    {
+      new_args.push(rule_expr(id_expr("FrameStyle"), color));
+    }
     return Some(call(name.as_str(), new_args));
   }
   // `Style[Tooltip[content, tip…], directives…]`: the tip only shows on
@@ -55611,7 +55691,9 @@ pub(crate) fn style_pushed_into_layout(
     if let Expr::FunctionCall { name, .. } = e
       && crate::evaluator::lays_out_a_graphic(e)
     {
-      if name == "Row"
+      // A frame around a picture keeps its box too, and its frame takes
+      // the font color the directives set.
+      if matches!(name.as_str(), "Row" | "Framed")
         && let Some(pushed) = style_pushed_into_layout(e, directives)
       {
         return pushed;
