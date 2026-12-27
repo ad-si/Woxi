@@ -70,5 +70,11 @@ jobs:
     - uses: taiki-e/install-action@v2
       with:
         tool: nextest
+    # The library and its unit tests take about 8 GB each to compile. Cargo
+    # would build them at the same time, which is more than the runner has.
+    - name: Build the library
+      run: cargo build --lib
+    - name: Build the unit tests
+      run: cargo test --lib --no-run
     - name: Run tests
       run: make test

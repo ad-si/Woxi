@@ -773,6 +773,55 @@ fn detect_symmetry(flat: &[Expr], dims: &[usize]) -> Symmetry {
   Symmetry::generated(&generators, rank)
 }
 
+/// `TensorSymmetry[t, slots]`, the symmetry under permutations of the given
+/// slots alone.
+pub fn tensor_symmetry_of_slots_ast(
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let stays = || unevaluated("TensorSymmetry", args);
+  let dims = match &args[0] {
+    Expr::List(_) => tensor_dims(&args[0]),
+    _ => None,
+  };
+  let Some(dims) = dims else {
+    return Ok(stays());
+  };
+  let rank = dims.len();
+  let slots: Option<Vec<usize>> = match &args[1] {
+    Expr::List(items) => items
+      .iter()
+      .map(|i| match i {
+        Expr::Integer(n) if (1..=rank as i128).contains(n) => Some(*n as usize),
+        _ => None,
+      })
+      .collect(),
+    _ => None,
+  };
+  let slots = slots
+    .filter(|s| s.iter().enumerate().all(|(i, slot)| !s[..i].contains(slot)));
+  let Some(slots) = slots else {
+    use crate::syntax::MessagePiece;
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text(
+        "TensorSymmetry::slrank: The second argument, ".to_string(),
+      ),
+      MessagePiece::Expr(&args[1]),
+      MessagePiece::Text(format!(
+        ", should be a list of different integers not greater than the \
+         tensor rank {rank}."
+      )),
+    ]));
+    return Ok(stays());
+  };
+  if slots.len() < 2 {
+    return Ok(Expr::List(Vec::new().into()));
+  }
+  if slots.len() == rank {
+    return tensor_symmetry_ast(&args[0]);
+  }
+  Ok(stays())
+}
+
 /// `TensorSymmetry[t]`.
 pub fn tensor_symmetry_ast(expr: &Expr) -> Result<Expr, InterpreterError> {
   if let Some(array) = Symmetrized::parse(expr) {
@@ -823,6 +872,33 @@ pub fn symmetrize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     None => args[0].clone(),
   };
   let Some(dims) = tensor_dims(&dense) else {
+    if let Expr::List(rows) = &dense {
+      crate::emit_message(
+        "Symmetrize::rect: Nonrectangular array encountered.",
+      );
+      // Only the levels at which it is an array have slots.
+      let widths: Vec<Option<usize>> = rows
+        .iter()
+        .map(|r| match r {
+          Expr::List(row) => Some(row.len()),
+          _ => None,
+        })
+        .collect();
+      let rank = if widths.windows(2).all(|w| w[0] == w[1]) {
+        2
+      } else {
+        1
+      };
+      if let Some(spec) = args.get(1)
+        && let Err(SymmetryError::BeyondRank(slot)) =
+          Symmetry::parse(spec, rank)
+      {
+        crate::emit_message(&format!(
+          "Symmetrize::symmrank: Symmetry specification moves index {slot} \
+           beyond tensor rank {rank}."
+        ));
+      }
+    }
     return Ok(unevaluated());
   };
   // A scalar has no slots to permute, and no symmetry asks for nothing.
