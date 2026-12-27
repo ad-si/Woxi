@@ -2230,7 +2230,24 @@ pub fn dispatch_complex_and_special(
     // `Format[pat, fmt] := body`). 1-arg rules (form-name = "") apply
     // to every form. With no matching rule the call is transparent and
     // returns the inner expression unchanged.
-    // (With more than a form, `Format[…]` stays as it is.)
+    // (A third argument is the width.)
+    "Format" if args.len() == 3 => {
+      if matches!(&args[2], Expr::Integer(n) if *n > 0) {
+        return Some(crate::evaluator::evaluate_function_call_ast(
+          "Format",
+          &args[..2],
+        ));
+      }
+      if !matches!(&args[1], Expr::Identifier(f) if f.ends_with("Form")) {
+        return Some(Ok(unevaluated("Format", args)));
+      }
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Format::intpm: Positive machine-sized integer expected at position 3 \
+         in {}.",
+        &[&unevaluated("Format", args)],
+      ));
+      return Some(Ok(unevaluated("Format", args)));
+    }
     "Format" if !args.is_empty() && args.len() <= 2 => {
       let target_form = if args.len() >= 2 {
         if let Expr::Identifier(form) = &args[1] {
@@ -21360,8 +21377,20 @@ fn compute_insphere(expr: &Expr) -> Result<Expr, InterpreterError> {
         if pts.len() == 4 && pts.iter().all(|p| p.len() == 3) {
           return insphere_tetrahedron(pts[0], pts[1], pts[2], pts[3]);
         }
+        // Points that span no simplex of their space.
+        if pts.len() >= 2
+          && pts[0].len() >= 2
+          && pts.iter().all(|p| p.len() == pts[0].len())
+        {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Insphere::indep: Insphere does not exist for ",
+            expr,
+            ".",
+          ));
+          return Ok(call1("Insphere", expr.clone()));
+        }
       }
-      Ok(call1("Insphere", expr.clone()))
+      invalid()
     }
     Expr::FunctionCall { name, args } => match name.as_str() {
       // A three-vertex polygon is the triangle on its points.
@@ -21435,9 +21464,11 @@ fn compute_insphere(expr: &Expr) -> Result<Expr, InterpreterError> {
           {
             return insphere_triangle_2d(pts[0], pts[1], pts[2]);
           }
-          if pts.len() == 3 && pts.iter().any(|p| p.len() != pts[0].len()) {
+          if pts.len() != 3 || pts.iter().any(|p| p.len() != pts[0].len()) {
             return invalid();
           }
+        } else if matches!(&args[0], Expr::List(_)) {
+          return invalid();
         }
         Ok(call1("Insphere", expr.clone()))
       }

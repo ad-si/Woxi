@@ -10833,10 +10833,7 @@ fn continued_fraction_iterator_message(args: &[Expr]) -> Option<String> {
         " cannot be used as an iterator.",
       )
     }),
-    Expr::List(items) if items.len() > 3 => itform(),
-    Expr::List(_) => None,
-    _ if position == 3 => itform(),
-    _ => None,
+    _ => itform(),
   }
 }
 

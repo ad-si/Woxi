@@ -1883,6 +1883,13 @@ fn evaluate_function_call_ast_inner(
     return Ok(series);
   }
 
+  // The complex coefficient of a product is one of its parts.
+  if let Some(result) =
+    crate::functions::expr_form::complex_factor_call(name, args)
+  {
+    return result;
+  }
+
   // Matrix and list functions see the matrix a structured array stands for.
   if let Some(result) =
     crate::functions::list_helpers_ast::array_object_call(name, args)
@@ -3073,6 +3080,25 @@ fn evaluate_function_call_ast_inner(
   }
   if let Some(message) = argument_shape_message(name, args)
     .or_else(|| argument_messages::argument_message(name, args))
+    .map(|message| {
+      // (`SolveValues` asks `Solve`, and reports under its own name.)
+      let head = crate::functions::polynomial_ast::solve::solver_head();
+      // (The message may start with a line of exponents.)
+      if name == "Solve" && head != "Solve" {
+        let shift = " ".repeat(head.len() - "Solve".len());
+        let lines: Vec<String> = message
+          .lines()
+          .map(|line| match line.strip_prefix("Solve::") {
+            Some(rest) => format!("{head}::{rest}"),
+            None if line.starts_with(' ') => format!("{shift}{line}"),
+            None => line.to_string(),
+          })
+          .collect();
+        lines.join("\n")
+      } else {
+        message
+      }
+    })
   {
     crate::emit_message(&message);
     return Ok(unevaluated(name, args));
@@ -8481,6 +8507,11 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   // VertexComponent[graph, v] → vertices that can reach v
   if name == "VertexComponent" && args.len() == 2 {
     return crate::functions::graph::vertex_component_ast(args);
+  }
+  if name == "VertexComponent" && args.len() == 3 {
+    return crate::functions::graph::vertex_reach_component_ast(
+      name, args, false,
+    );
   }
 
   // WeightedAdjacencyGraph[wmat] → weighted graph (Infinity = no edge)

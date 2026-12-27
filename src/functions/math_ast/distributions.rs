@@ -1130,7 +1130,11 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Expr::FunctionCall { name, args: dargs } = &args[0]
     && name == "StudentTDistribution"
     && matches!(dargs.len(), 1 | 3)
-    && matches!(&args[1], Expr::Identifier(_))
+    && (matches!(&args[1], Expr::Identifier(_))
+      || dargs.len() == 1
+        && crate::functions::predicate_ast::is_numeric_q(&args[1])
+        && !contains_inexact_real(&args[1])
+        && !contains_inexact_real(&args[0]))
   {
     let mut mirrored = dargs.to_vec();
     if mirrored.len() == 3 {
@@ -7346,7 +7350,11 @@ pub fn distribution_mean_variance(
         k,
         div2(times2(int(2), pow2(g_kp1, int(2))), pow2(g_k, int(2))),
       );
-      let var = eval(&call1("Simplify", var_raw))?;
+      let var = if crate::functions::predicate_ast::is_numeric_q(&dargs[0]) {
+        eval(&var_raw)?
+      } else {
+        eval(&call1("Simplify", var_raw))?
+      };
       Ok((mean, var))
     }
     "BinomialDistribution" => {
@@ -20034,6 +20042,15 @@ fn cdf_skew_normal(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
       ),
       int(2),
     );
+    // `T(z, 1)` is a product of normal distribution functions, which makes a
+    // square of the whole; mirrored for -1.
+    match &a {
+      Expr::Integer(1) => return eval(&pow2(phi, int(2))),
+      Expr::Integer(-1) => {
+        return eval(&minus2(int(1), pow2(minus2(int(1), phi), int(2))));
+      }
+      _ => {}
+    }
     let owen = call(
       "OwenT",
       vec![div2(minus2(at.clone(), m.clone()), s.clone()), a.clone()],

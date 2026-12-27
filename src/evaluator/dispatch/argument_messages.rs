@@ -276,6 +276,20 @@ fn foreign_equations_message(
     .flatten()
 }
 
+/// Whether a band can end at `end` in an array of the dimensions `sizes`.
+pub(super) fn is_band_end(end: &Expr, sizes: &[i128]) -> bool {
+  match end {
+    Expr::Identifier(name) => name == "Automatic",
+    Expr::List(position) => {
+      position.len() == sizes.len()
+        && position.iter().zip(sizes).all(
+          |(p, d)| matches!(p, Expr::Integer(i) if (1..=*d).contains(&i.abs())),
+        )
+    }
+    _ => false,
+  }
+}
+
 pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
   let call = || unevaluated(name, args);
   let symbol = |e: &Expr| matches!(e, Expr::Identifier(_) | Expr::Constant(_));
@@ -797,6 +811,39 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
        argument is expected."
         .to_string(),
     ),
+    ("DiscreteLyapunovSolve", [matrix @ Expr::List(rows), _, ..])
+      if rows.is_empty()
+        || !rows.iter().all(
+          |r| matches!(r, Expr::List(cells) if cells.len() == rows.len()),
+        ) =>
+    {
+      Some(format_message_slots(
+        "DiscreteLyapunovSolve::matsq: Argument {} at position 1 is not a \
+         nonempty square matrix.",
+        &[matrix],
+      ))
+    }
+    ("DifferenceDelta", [_, spec @ Expr::List(items), ..])
+      if matches!(items.len(), 2 | 3)
+        && crate::functions::predicate_ast::is_numeric_q(&items[1])
+        && !matches!(items[1], Expr::Integer(n) if n >= 0) =>
+    {
+      Some(format_message_slots(
+        "DifferenceDelta::dvar: Difference specifier {} does not have the \
+         form {variable, n} or {variable, n, h}, where n is a non-negative \
+         machine integer.",
+        &[spec],
+      ))
+    }
+    ("HermiteDecomposition", [Expr::List(_), ..])
+      if let Some(infinite) = infinite_or_indeterminate_entry(&args[0]) =>
+    {
+      Some(if infinite {
+        format!("{name}::inf: Input matrix contains an infinite entry.")
+      } else {
+        format!("{name}::mindet: Input matrix contains an indeterminate entry.")
+      })
+    }
     (
       "LyapunovSolve" | "DiscreteLyapunovSolve" | "LinearSolve",
       [Expr::List(_), ..],
@@ -1198,12 +1245,21 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
             matches!(p, Expr::Integer(i) if (1..=*d).contains(&i.abs()))
           });
         let symbolic = position.iter().any(symbol);
-        (!inside && !symbolic).then(|| {
-          format_message_slots(
+        if !inside && !symbolic {
+          return Some(format_message_slots(
             "SparseArray::bndstd: The starting position {} for the band {} \
              is not an explicit element position in an array with dimensions \
              {}.",
             &[start, pattern, &args[1]],
+          ));
+        }
+        let end = band.get(1)?;
+        (!is_band_end(end, &sizes)).then(|| {
+          format_message_slots(
+            "SparseArray::bndendd: The ending position {} for the band {} \
+             is not Automatic or an explicit element position in an array \
+             with dimensions {}.",
+            &[end, pattern, &args[1]],
           )
         })
       })

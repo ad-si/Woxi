@@ -601,12 +601,26 @@ pub fn guard_string_pattern(
       } else {
         (bad, top)
       };
-      crate::emit_message(&format!(
-        "StringExpression::invld: Element {} is not a valid string or \
-         pattern element in {}.",
-        show(bad),
-        show(top)
-      ));
+      // (Whatever has no `~~` in it is laid out as in any other message.)
+      let plain = |e: &Expr| {
+        matches!(e, Expr::BinaryOp { .. } | Expr::UnaryOp { .. })
+          || matches!(e, Expr::FunctionCall { name, .. }
+            if matches!(name.as_str(), "Plus" | "Times" | "Power"))
+      };
+      crate::emit_message(&if plain(bad) && plain(top) {
+        crate::syntax::format_message_slots(
+          "StringExpression::invld: Element {} is not a valid string or \
+           pattern element in {}.",
+          &[bad, top],
+        )
+      } else {
+        format!(
+          "StringExpression::invld: Element {} is not a valid string or \
+           pattern element in {}.",
+          show(bad),
+          show(top)
+        )
+      });
       return Some(Ok(unevaluated(name, args)));
     }
   }
@@ -709,7 +723,16 @@ fn is_valid_string_pattern(e: &Expr) -> bool {
     | Expr::BigInteger(_)
     | Expr::Real(_)
     | Expr::BigFloat(..)
-    | Expr::Constant(_) => false,
+    | Expr::Constant(_)
+    | Expr::BinaryOp {
+      op:
+        BinaryOperator::Plus
+        | BinaryOperator::Times
+        | BinaryOperator::Power
+        | BinaryOperator::Divide
+        | BinaryOperator::Minus,
+      ..
+    } => false,
     Expr::Pattern { head, .. } | Expr::PatternTest { head, .. } => {
       head.is_none()
     }

@@ -631,8 +631,10 @@ woxi eval 'ToString[FullForm[-2 I x]]'
 Wolfram multiplies all numeric factors of a product into one coefficient,
 complex ones included; Woxi keeps the real coefficient and the imaginary
 unit apart whenever a symbolic factor is present (`-I` alone is
-`Complex[0, -1]` in both). The printed form agrees, but `Length`, `Part` and
-patterns see three factors instead of two. Held printing compensates: a held
+`Complex[0, -1]` in both). The printed form agrees, and `Length`, `Part`,
+`Map`, `Apply` and patterns read the two numbers as one; `FullForm` shows
+them apart, and deeper levels (`Map[f, 2 I x + y, {2}]`) and
+`ReplacePart[2 I x, 1 -> z]` see them so. Held printing compensates: a held
 `Times[-1, I, x]` prints `-I*x` (Wolfram brackets the literal call as
 `-(I*x)`) because in Woxi it is also the evaluated form of `-I x`.
 
@@ -17324,3 +17326,33 @@ Found with seed 1121:
   arguments `::passc` and `::pvinv2`.
 - `ConnectedComponents` starts a component at another vertex.
 - `Solve[Cos[t] == Sin[t + 2 Pi/5], t]` writes the solutions with `ArcTan`.
+
+Found with seed 1122:
+
+- `NumberFieldSignature` with a second argument, `FactorList` and
+  `FactorSquareFreeList` with `Trig -> True`, `Select` with `BitVectorMask`
+  or `All`, and `DifferenceDelta[Cos[x], {x, n}]` are not evaluated.
+- `Reduce[Conjugate[x] < 1, a, Reals]` keeps the condition on another
+  variable.
+- `DSolve` of `D[u[x, y], x, x] + D[u[x, y], y, y] == x` adds `x^3/6`.
+- `NMinimize[I x, x]` reports `::nrnum`, `Minimize[x, 2 > 3, x]` `::infeas`,
+  `Format[Expand[(a + b)^3], OutputForm, 10]` `::toobig`.
+- `Insphere` of a square, of `Triangle[]` and of a triangle of symbols.
+- `GeneratingFunction[1/(n - 1/2), n, x]` is written with `ArcTanh`,
+  `GeneratingFunction[1/(n (n + 1)), n, x]` is taken apart, and
+  `ContinuedFractionK[1, {k, a}]` has a closed form.
+- `SurvivalFunction[StudentTDistribution[3], 3/2]` is written with `ArcTan`.
+- `Integrate[Sec[x] - Cos[x], x]` is written with `ArcTanh`.
+- `PseudoInverse` of matrices with irrational numbers and `FunctionExpand` of
+  `ExpIntegralE[2, z]` are arranged differently.
+- `Solve[Sqrt[-1.5] == x, x]` prints a product with -1.
+- `HypergeometricU[1, 2, Infinity]` is `Indeterminate`.
+- `Simplify[Sign[x a], x < 0]` stays, while `Refine` takes the sign out.
+- `VertexComponent[{1 -> 2, 2 -> 3}, 3, {-1}]` names the list in its message.
+- A function with an invalid number of arguments in `Limit` is reported three
+  times, and the limit stays.
+- Products of incompatible sparse arrays multiply the entries by the array;
+  `DistanceMatrix` of points and numbers compares them as they are.
+- `AsymptoticIntegrate[Exp[Pi x], {t, 0, 1}, x -> 3]` has one order more.
+- `FindRoot::srect` for symbolic start values and
+  `ContinuousWaveletTransform::nvec`.

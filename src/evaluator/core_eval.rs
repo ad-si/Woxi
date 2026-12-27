@@ -21,6 +21,16 @@ fn emit_rvalue(fname: &str, target: &Expr) {
   ]));
 }
 
+/// `I` and `Infinity` are symbols with values of their own
+/// (`Complex[0, 1]`, `DirectedInfinity[1]`) that no assignment changes.
+fn is_protected_value(name: &str) -> bool {
+  matches!(name, "I" | "Infinity")
+}
+
+fn emit_protected_symbol(name: &str) {
+  crate::emit_message(&format!("Set::wrsym: Symbol {name} is Protected."));
+}
+
 /// A compound-assignment call target with its arguments evaluated:
 /// `f[1 + 1] += 2` reads and writes `f[2]`. Building it once keeps the
 /// "does the target have a value?" comparison honest — the target only
@@ -3100,12 +3110,25 @@ fn evaluate_expr_to_expr_uncached(
           || name == "PreDecrement")
           && args.len() == 1
         {
-          if let Expr::Identifier(var_name) = &args[0] {
+          if let Expr::Identifier(var_name) | Expr::Constant(var_name) =
+            &args[0]
+          {
             let current = ENV.with(|e| e.borrow().get(var_name).cloned());
             let current_val = match current {
               Some(StoredValue::ExprVal(e)) => e,
               Some(StoredValue::Raw(s)) => {
                 crate::syntax::string_to_expr(&s).unwrap_or(Expr::Integer(0))
+              }
+              _ if is_protected_value(var_name) => {
+                emit_protected_symbol(var_name);
+                let up = matches!(name.as_str(), "Increment" | "PreIncrement");
+                let old = evaluate_expr_to_expr(&args[0])?;
+                return if name.starts_with("Pre") {
+                  let step = Expr::Integer(if up { 1 } else { -1 });
+                  evaluate_expr_to_expr(&plus2(old, step))
+                } else {
+                  Ok(old)
+                };
               }
               _ => {
                 // Match Mathematica: unset variable → emit rvalue warning
@@ -3603,6 +3626,7 @@ fn evaluate_expr_to_expr_uncached(
           if !matches!(
             &args[0],
             Expr::Identifier(_)
+              | Expr::Constant(_)
               | Expr::Part { .. }
               | Expr::FunctionCall { .. }
               | Expr::CurriedCall { .. }
@@ -3631,12 +3655,21 @@ fn evaluate_expr_to_expr_uncached(
             crate::evaluator::assignment::set_ast(&args[0], &new_val)?;
             return Ok(new_val);
           }
-          if let Expr::Identifier(var_name) = &args[0] {
+          if let Expr::Identifier(var_name) | Expr::Constant(var_name) =
+            &args[0]
+          {
             let current = ENV.with(|e| e.borrow().get(var_name).cloned());
             let current_val = match current {
               Some(StoredValue::ExprVal(e)) => e,
               Some(StoredValue::Raw(s)) => {
                 crate::syntax::string_to_expr(&s).unwrap_or(Expr::Integer(0))
+              }
+              _ if is_protected_value(var_name) => {
+                let rhs = evaluate_expr_to_expr(&args[1])?;
+                let new_val =
+                  evaluate_expr_to_expr(&binop(op, args[0].clone(), rhs))?;
+                emit_protected_symbol(var_name);
+                return Ok(new_val);
               }
               _ => {
                 crate::emit_message(&format!(
@@ -5508,7 +5541,13 @@ fn evaluate_expr_to_expr_uncached(
           rules: Box::new(evaluated_rules),
         });
       }
-      let result = apply_replace_all_ast(&evaluated_expr, unwrapped)?;
+      let result = match crate::functions::expr_form::complex_factor_call(
+        "ReplaceAll",
+        &[evaluated_expr.clone(), unwrapped.clone()],
+      ) {
+        Some(result) => result?,
+        None => apply_replace_all_ast(&evaluated_expr, unwrapped)?,
+      };
       Err(InterpreterError::TailCall(Box::new(result)))
     }
     Expr::ReplaceRepeated { expr: e, rules } => {
@@ -5540,7 +5579,13 @@ fn evaluate_expr_to_expr_uncached(
           rules: Box::new(evaluated_rules),
         });
       }
-      apply_replace_repeated_ast(&evaluated_expr, unwrapped)
+      match crate::functions::expr_form::complex_factor_call(
+        "ReplaceRepeated",
+        &[evaluated_expr.clone(), unwrapped.clone()],
+      ) {
+        Some(result) => result,
+        None => apply_replace_repeated_ast(&evaluated_expr, unwrapped),
+      }
     }
     // `f /@ x` is `Map[f, x]`: one implementation, so the operator form
     // cannot drift from the bracket form (it evaluates its head too, so
@@ -5556,7 +5601,13 @@ fn evaluate_expr_to_expr_uncached(
       // rather than mis-associating as `f + g[1, 2]`.
       let evaluated_func = evaluate_expr_to_expr(func)?;
       let evaluated_list = evaluate_expr_to_expr(list)?;
-      apply_apply_ast(&evaluated_func, &evaluated_list)
+      match crate::functions::expr_form::complex_factor_call(
+        "Apply",
+        &[evaluated_func.clone(), evaluated_list.clone()],
+      ) {
+        Some(result) => result,
+        None => apply_apply_ast(&evaluated_func, &evaluated_list),
+      }
     }
     Expr::MapApply { func, list } => {
       let evaluated_list = evaluate_expr_to_expr(list)?;

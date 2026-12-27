@@ -962,6 +962,31 @@ fn is_nonnegative_abs_form(expr: &Expr) -> bool {
   has_abs
 }
 
+/// The undecided sign test `name[product]`: the numbers of a product leave
+/// nothing but their sign, so `Positive[-3 x]` is `Positive[-x]`.
+fn sign_test_of_symbols(name: &str, product: &Expr) -> Expr {
+  let (numbers, symbols): (Vec<Expr>, Vec<Expr>) =
+    super::polynomial_ast::collect_multiplicative_factors(product)
+      .into_iter()
+      .partition(is_numeric_q);
+  let kept = || call1(name, product.clone());
+  if numbers.is_empty() || symbols.is_empty() {
+    return kept();
+  }
+  let value = numbers
+    .iter()
+    .map(super::math_ast::try_eval_to_f64)
+    .try_fold(1.0, |product, factor| Some(product * factor?));
+  let mut rest = match value {
+    Some(v) if v > 0.0 => vec![],
+    Some(v) if v < 0.0 => vec![Expr::Integer(-1)],
+    _ => return kept(),
+  };
+  rest.extend(symbols);
+  crate::evaluator::evaluate_expr_to_expr(&times(rest))
+    .map_or_else(|_| kept(), |e| call1(name, e))
+}
+
 /// Positive[x] - Tests if x is a positive number
 pub fn positive_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
@@ -983,7 +1008,7 @@ pub fn positive_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(b) = sign_via_numeric(&args[0], |f| f > 0.0) {
     return Ok(bool_expr(b));
   }
-  Ok(unevaluated("Positive", args))
+  Ok(sign_test_of_symbols("Positive", &args[0]))
 }
 
 /// Negative[x] - Tests if x is a negative number
@@ -1010,7 +1035,7 @@ pub fn negative_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(b) = sign_via_numeric(&args[0], |f| f < 0.0) {
     return Ok(bool_expr(b));
   }
-  Ok(unevaluated("Negative", args))
+  Ok(sign_test_of_symbols("Negative", &args[0]))
 }
 
 /// NonPositive[x] - Tests if x is <= 0
@@ -1039,7 +1064,7 @@ pub fn non_positive_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(b) = sign_via_numeric(&args[0], |f| f <= 0.0) {
     return Ok(bool_expr(b));
   }
-  Ok(unevaluated("NonPositive", args))
+  Ok(sign_test_of_symbols("NonPositive", &args[0]))
 }
 
 /// NonNegative[x] - Tests if x is >= 0
@@ -1072,7 +1097,7 @@ pub fn non_negative_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(b) = sign_via_numeric(&args[0], |f| f >= 0.0) {
     return Ok(bool_expr(b));
   }
-  Ok(unevaluated("NonNegative", args))
+  Ok(sign_test_of_symbols("NonNegative", &args[0]))
 }
 
 fn is_zero(expr: &Expr) -> bool {

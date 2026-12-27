@@ -2164,6 +2164,14 @@ pub fn dispatch_predicate_functions(
           .unwrap_or_else(|| builtin_default_options(name)),
         None => Vec::new(),
       };
+      // Of several lists of rules the last one that has the option counts.
+      let mut by_priority: Vec<Expr> = Vec::new();
+      for (i, e) in evaluated.iter().enumerate().rev() {
+        match e {
+          Expr::Identifier(_) if i == 0 => {}
+          other => collect(other, &mut by_priority),
+        }
+      }
       let value_of = |rules: &[Expr], key: &str| -> Option<Expr> {
         rules.iter().find_map(|rule| match rule {
           Expr::Rule {
@@ -2209,8 +2217,13 @@ pub fn dispatch_predicate_functions(
             }
           }
           Expr::List(_) | Expr::Identifier(_) if !given => {}
+          // (In a list of defaults a symbol names the head it belongs to.)
+          Expr::Identifier(_)
+            if matches!(evaluated.first(), Some(Expr::List(own))
+            if own.iter().any(|o| {
+              crate::evaluator::pattern_matching::expr_equal(o, rule)
+            })) => {}
           Expr::List(_) => {}
-          other if head.is_none() && matches!(other, Expr::Identifier(_)) => {}
           other => crate::emit_message(&crate::syntax::format_message_slots(
             "OptionValue::rep: {} is not a valid replacement rule.",
             &[other],
@@ -2222,10 +2235,19 @@ pub fn dispatch_predicate_functions(
           Expr::Identifier(n) => n.clone(),
           Expr::String(s) => s.clone(),
           // A name that is neither a symbol nor a string resolves to itself.
-          other => return Ok(other.clone()),
+          other => {
+            if given && !quiet {
+              crate::emit_message(&crate::syntax::format_message_slots(
+                "OptionValue::optnf: Option name {} not found in defaults for \
+                 {}.",
+                &[other, evaluated.first().unwrap_or(&name_arg)],
+              ));
+            }
+            return Ok(other.clone());
+          }
         };
         if let Some(v) =
-          value_of(&explicit, &key).or_else(|| value_of(&defaults, &key))
+          value_of(&by_priority, &key).or_else(|| value_of(&defaults, &key))
         {
           let v = evaluate_expr_to_expr(&v)?;
           Ok(match &wrapper {

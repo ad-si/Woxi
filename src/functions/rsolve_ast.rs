@@ -40,6 +40,25 @@ pub fn rsolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       (name.clone(), true)
     }
+    // The unknown is a function of something else.
+    Expr::FunctionCall { name, args: fargs }
+      if matches!(&fargs[..], [Expr::Identifier(_)]) =>
+    {
+      let mentioned =
+        crate::functions::polynomial_ast::contains_var(&args[0], &var_name)
+          && crate::functions::dsolve_tools::mentions_head(&args[0], name);
+      crate::emit_message(&if mentioned {
+        "RSolve::deqx: Supplied equations are not difference equations of the \
+         given functions."
+          .to_string()
+      } else {
+        crate::syntax::format_message_slots(
+          "RSolve::dvnoarg: The function {} appears with no arguments.",
+          &[&args[1]],
+        )
+      });
+      return Ok(unevaluated());
+    }
     _ => return Ok(unevaluated()),
   };
 
@@ -127,6 +146,29 @@ pub fn rsolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Some((rec_lhs, rec_rhs)) = recurrence else {
     return Ok(unevaluated());
   };
+  // `a[n] == f[n]` is its own solution.
+  if equations.len() == 1
+    && let Some(solution) = [(&rec_lhs, &rec_rhs), (&rec_rhs, &rec_lhs)]
+      .into_iter()
+      .find_map(|(term, value)| {
+        let bare = matches!(term, Expr::FunctionCall { name, args }
+          if *name == func_name
+            && matches!(&args[..], [Expr::Identifier(v)] if *v == var_name));
+        let free =
+          !crate::functions::dsolve_tools::mentions_head(value, &func_name)
+            && !crate::functions::polynomial_ast::contains_var(
+              value, &func_name,
+            );
+        (bare && free).then(|| value.clone())
+      })
+  {
+    return Ok(wrap_rsolve_result(
+      solution,
+      &func_name,
+      &var_name,
+      return_as_func_call,
+    ));
+  }
   // A condition at a symbolic index only the symbolic solver can use.
   let symbolic_conditions = conditions.len() > initial_conditions.len();
 

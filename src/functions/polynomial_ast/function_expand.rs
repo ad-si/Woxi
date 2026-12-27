@@ -796,6 +796,27 @@ fn try_expand_function(name: &str, args: &[Expr]) -> Option<Expr> {
     // negative-order recurrence. A symbolic order stops at the Gamma.
     "ExpIntegralE" if args.len() == 2 => {
       let (n, z) = (&args[0], &args[1]);
+      // `E_n = (E^-z - z E_(n-1))/(n - 1)` from the second order on.
+      if let Expr::Integer(k) = n
+        && (2..=64).contains(k)
+        && !crate::functions::predicate_ast::is_numeric_q(z)
+      {
+        let first =
+          try_expand_function("ExpIntegralE", &[mk_int(1), z.clone()])?;
+        // The elementary terms, and the factor of `E_1`.
+        let mut terms: Vec<Expr> = Vec::new();
+        let mut factor = mk_int(1);
+        for order in (1..*k).rev() {
+          let share = mk_times(factor, mk_ratio(1, order));
+          terms.push(mk_times(
+            share.clone(),
+            pow(id_expr("E"), mk_times(mk_int(-1), z.clone())),
+          ));
+          factor = mk_times(mk_int(-1), mk_times(z.clone(), share));
+        }
+        terms.push(mk_times(factor, first));
+        return Some(plus(terms));
+      }
       let (gamma_order, power_exp) = match n {
         Expr::Integer(k) => (mk_int(1 - *k), mk_int(*k - 1)),
         _ => match half_integer_numerator(n) {

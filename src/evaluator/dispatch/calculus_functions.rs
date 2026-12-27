@@ -360,6 +360,36 @@ fn maps_over_first_list(name: &str, count: usize) -> bool {
   }
 }
 
+/// A transform of a sequence that is left as it is because one of its terms
+/// is infinite reports that (`name::infy`).
+fn report_infinite_term(name: &str, args: &[Expr], result: &Expr) {
+  let [sequence, Expr::Identifier(index), _] = args else {
+    return;
+  };
+  if !matches!(result, Expr::FunctionCall { name: head, .. } if head == name)
+    || !depends_on(sequence, index)
+    || crate::functions::calculus_ast::is_nonfinite_result(result)
+  {
+    return;
+  }
+  let infinite = (0..=100).any(|n| {
+    let term =
+      crate::syntax::substitute_variable(sequence, index, &Expr::Integer(n));
+    crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&term)).is_ok_and(
+      |value| {
+        crate::functions::calculus_ast::is_nonfinite_result(&value)
+          && !matches!(&value, Expr::Identifier(s) if s == "Indeterminate")
+      },
+    )
+  });
+  if infinite {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!("{name}::infy: Infinite expression {{}} encountered."),
+      &[&div2(Expr::Integer(1), Expr::Integer(0))],
+    ));
+  }
+}
+
 pub fn dispatch_calculus_functions(
   name: &str,
   args: &[Expr],
@@ -626,6 +656,15 @@ pub fn dispatch_calculus_functions(
     }
     "Dt" if args.len() >= 2 => {
       return Some(crate::functions::calculus_ast::dt_ast(args));
+    }
+    // Coordinates are different from each other.
+    "Curl" | "Div" | "Grad" | "Laplacian"
+      if matches!(args.get(1), Some(Expr::List(vars))
+        if vars.iter().enumerate().any(|(i, v)| {
+          vars[..i].iter().any(|w| crate::evaluator::expr_equal(v, w))
+        })) =>
+    {
+      return Some(Ok(unevaluated(name, args)));
     }
     "Curl" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::calculus_ast::curl_ast(args));
@@ -996,7 +1035,10 @@ pub fn dispatch_calculus_functions(
     "ZTransform"
       if args.len() == 3 && !matches!(args[1], Expr::List(_)) =>
     {
-      return Some(crate::functions::ztransform_ast::z_transform_ast(args));
+      return Some(
+        crate::functions::ztransform_ast::z_transform_ast(args)
+          .inspect(|result| report_infinite_term(name, args, result)),
+      );
     }
     "InverseZTransform"
       if args.len() == 3 && !matches!(args[1], Expr::List(_)) =>
@@ -1474,12 +1516,16 @@ pub fn dispatch_calculus_functions(
       {
         return Some(Ok(sum));
       }
-      return Some(generating_function(&args[0], &args[1], &args[2]));
+      return Some(
+        generating_function(&args[0], &args[1], &args[2])
+          .inspect(|result| report_infinite_term(name, args, result)),
+      );
     }
     "ExponentialGeneratingFunction" if args.len() == 3 => {
-      return Some(exponential_generating_function(
-        &args[0], &args[1], &args[2],
-      ));
+      return Some(
+        exponential_generating_function(&args[0], &args[1], &args[2])
+          .inspect(|result| report_infinite_term(name, args, result)),
+      );
     }
     // InverseFunction[f] — returns the inverse of known functions
     "InverseFunction" if args.len() == 1 => {
@@ -2943,6 +2989,31 @@ fn inverse_laplace_transform(
       crate::syntax::substitute_variable(&transformed, &dummy, t_expr);
     return crate::evaluator::evaluate_expr_to_expr(&substituted);
   };
+
+  // `s^p` with a complex `p` of a nonnegative real part has no inverse.
+  let (outside, inside): (Vec<Expr>, Vec<Expr>) =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(expr)
+      .into_iter()
+      .partition(|f| !depends_on(f, s));
+  if let [single] = &inside[..]
+    && let Some((Expr::Identifier(ref base), power)) =
+      crate::functions::symbolic_sums::as_power(single)
+    && *base == *s
+    && let Some((re, im)) =
+      crate::functions::math_ast::try_extract_complex_float(&power)
+    && im != 0.0
+    && re >= 0.0
+  {
+    let kept = call(
+      "InverseLaplaceTransform",
+      vec![single.clone(), s_expr.clone(), t_expr.clone()],
+    );
+    return Ok(if outside.is_empty() {
+      kept
+    } else {
+      times(outside.into_iter().chain([kept]).collect())
+    });
+  }
 
   // Normalize the expression by converting BinaryOps to FunctionCall form
   let normalized = normalize_to_func_calls(expr);

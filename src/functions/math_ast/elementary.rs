@@ -1364,6 +1364,12 @@ pub fn sqrt_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         crate::functions::polynomial_ast::collect_multiplicative_factors(
           &args[0],
         );
+      if let Some(root) = super::arithmetic::root_of_scaled_numeric_sum(
+        &args[0],
+        &make_rational(1, 2),
+      )? {
+        return Ok(root);
+      }
       if let Some(split) = split_numeric_radicand(&factors) {
         return split;
       }

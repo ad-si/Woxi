@@ -60,7 +60,10 @@ pub fn zeta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     let k_is_pos_int =
       matches!(zz_args.first(), Some(Expr::Integer(n)) if *n > 0);
-    if zz_args.len() >= 2 || k_is_pos_int {
+    let k_is_number = zz_args
+      .first()
+      .is_some_and(crate::functions::predicate_ast::is_numeric_q);
+    if (zz_args.len() >= 2 && !k_is_number) || k_is_pos_int {
       return Ok(Expr::Integer(0));
     }
   }
@@ -3112,7 +3115,7 @@ pub fn zeta_zero_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::BigInteger(_) => true,
     _ => false,
   };
-  if args.len() == 1
+  if args.len() <= 2
     && !nonzero_integer
     && crate::functions::predicate_ast::is_numeric_q(k)
   {

@@ -3039,6 +3039,14 @@ pub fn dispatch_list_operations(
       }
     }
     // ParallelSelect is the serial Select in Woxi (evaluated sequentially).
+    "Select" | "Discard"
+      if (2..=3).contains(&args.len())
+        && matches!(&args[1], Expr::Rule { .. } | Expr::RuleDelayed { .. })
+        && !matches!(&args[0], Expr::FunctionCall { name, .. }
+          if name == "Dataset") =>
+    {
+      return Some(list_helpers_ast::select_properties_ast(name, args));
+    }
     "Select" | "ParallelSelect" if args.len() == 2 => {
       return Some(list_helpers_ast::select_ast(&args[0], &args[1], None));
     }
@@ -5560,7 +5568,7 @@ pub fn dispatch_list_operations(
     "AnglePath" => {
       return Some(list_helpers_ast::angle_path_ast(args));
     }
-    "AnglePath3D" if args.len() == 1 => {
+    "AnglePath3D" if args.len() == 1 || args.len() == 2 => {
       return Some(list_helpers_ast::angle_path_3d_ast(args));
     }
     "FindPeaks" if (1..=5).contains(&args.len()) => {
@@ -13643,7 +13651,21 @@ fn sparse_array_misplaced_rule<'a>(
     _ => false,
   };
   let rank = sparse_rules_rank(&rules);
+  // A band starts and ends inside.
+  let band_bad = |band: &[Expr]| {
+    matches!(band.first(), Some(Expr::List(start))
+      if start.iter().all(|p| matches!(p, Expr::Integer(_)))
+        && !super::argument_messages::is_band_end(&band[0], &dims))
+      || band
+        .get(1)
+        .is_some_and(|end| !super::argument_messages::is_band_end(end, &dims))
+  };
   let position_bad = |position: &Expr| match position {
+    Expr::FunctionCall { name, args }
+      if name == "Band" && scalar_dim.is_none() =>
+    {
+      band_bad(args)
+    }
     Expr::Integer(i) => dims.len() != 1 || !index_ok(*i, dims[0]) || rank > 1,
     // No other number is a position.
     e if crate::functions::predicate_ast::is_numeric_q(e) => true,

@@ -200,6 +200,9 @@ pub fn hypergeometric_pfq_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
   let z = &args[2];
+  if stays_at_infinity(&a_list, &b_list, z) {
+    return Ok(unevaluated("HypergeometricPFQ", args));
+  }
 
   // Without a series left, only its precision matters.
   if a_list.iter().any(|a| matches!(a, Expr::Integer(0)))
@@ -1565,6 +1568,23 @@ fn hypergeometric1f1_rational_z(
   }
 }
 
+/// Whether a hypergeometric function of numeric parameters, none of which
+/// cancels and none of which makes it a polynomial, is asked for at infinity:
+/// it has no value there.
+fn stays_at_infinity(upper: &[Expr], lower: &[Expr], z: &Expr) -> bool {
+  crate::functions::calculus_ast::is_nonfinite_result(z)
+    && !matches!(z, Expr::Identifier(name) if name == "Indeterminate")
+    && upper
+      .iter()
+      .chain(lower)
+      .all(crate::functions::predicate_ast::is_numeric_q)
+    && !(upper.is_empty() && lower.is_empty())
+    && !upper.iter().any(|a| {
+      lower.iter().any(|b| crate::evaluator::expr_equal(a, b))
+        || matches!(a, Expr::Integer(n) if *n <= 0)
+    })
+}
+
 pub fn hypergeometric1f1_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   hypergeometric1f1_impl(args, false)
 }
@@ -1576,6 +1596,24 @@ fn hypergeometric1f1_impl(
   if args.len() != 3 {
     return Err(InterpreterError::EvaluationError(
       "Hypergeometric1F1 expects exactly 3 arguments".into(),
+    ));
+  }
+
+  if stays_at_infinity(&args[..1], &args[1..2], &args[2]) {
+    return Ok(unevaluated("Hypergeometric1F1", args));
+  }
+  // A polynomial goes there with its leading term, `(-1)^n x^n` over
+  // positive numbers.
+  if let (Expr::Integer(a), Expr::Integer(b)) = (&args[0], &args[1])
+    && *a <= 0
+    && *b > 0
+    && crate::functions::calculus_ast::is_nonfinite_result(&args[2])
+    && !matches!(&args[2], Expr::Identifier(s) if s == "Indeterminate")
+  {
+    let leading = pow2(args[2].clone(), Expr::Integer(-a));
+    return crate::evaluator::evaluate_expr_to_expr(&times2(
+      Expr::Integer(if a % 2 == 0 { 1 } else { -1 }),
+      leading,
     ));
   }
 
@@ -2571,6 +2609,9 @@ pub fn hypergeometric2f1_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let z = &args[3];
+  if stays_at_infinity(&args[..2], &args[2..3], z) {
+    return Ok(unevaluated("Hypergeometric2F1", args));
+  }
 
   // Extract integer values for a, b, c if available. Treat Real arguments
   // that are exactly integer-valued as integers too, so closed-form

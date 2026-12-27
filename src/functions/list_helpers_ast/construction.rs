@@ -2678,7 +2678,10 @@ fn expand_band_rules(data: &Expr, dims: &[usize]) -> Option<Expr> {
       && !args.is_empty()
     {
       let start = list_of_positive_ints(&args[0], dims)?;
-      let end: Vec<usize> = if args.len() >= 2 {
+      let named_end = args.get(1).is_some_and(
+        |e| !matches!(e, Expr::Identifier(name) if name == "Automatic"),
+      );
+      let end: Vec<usize> = if named_end {
         list_of_positive_ints(&args[1], dims)?
           .into_iter()
           .enumerate()
@@ -2711,7 +2714,7 @@ fn expand_band_rules(data: &Expr, dims: &[usize]) -> Option<Expr> {
             v,
           ));
         };
-        let explicit_end = args.len() >= 2;
+        let explicit_end = named_end;
         let single = matches!(blocks.as_slice(), [(_, b)] if std::ptr::eq(*b, replacement.as_ref()));
         if single {
           let (shape, block) = &blocks[0];

@@ -52,6 +52,119 @@ fn filter_count_limit(
   Err(call(name, args))
 }
 
+/// `Select[list, crit -> prop]` and `Discard`: what `prop` asks for of the
+/// chosen elements — the elements themselves, their positions, or an
+/// association of several such properties.
+pub fn select_properties_ast(
+  name: &str,
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let (Expr::Rule {
+    pattern,
+    replacement,
+  }
+  | Expr::RuleDelayed {
+    pattern,
+    replacement,
+  }) = &args[1]
+  else {
+    return Ok(unevaluated(name, args));
+  };
+  const PROPERTIES: [&str; 3] = ["Element", "Index", "BitVectorMask"];
+  let property =
+    |e: &Expr| matches!(e, Expr::String(p) if PROPERTIES.contains(&p.as_str()));
+  let valid = match replacement.as_ref() {
+    Expr::Identifier(all) => all == "All",
+    Expr::List(items) => items.iter().all(property),
+    single => property(single),
+  };
+  if !valid {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "{name}::oprop: The output property given in the right-hand side of \
+         {{}} should be All; one of \"Element\", \"Index\" or \
+         \"BitVectorMask\"; or a list of these properties."
+      ),
+      &[&args[1]],
+    ));
+    return Ok(unevaluated(name, args));
+  }
+  let choose = |subject: Expr, criterion: &Expr| {
+    if name == "Select" {
+      select_ast(&subject, criterion, args.get(2))
+    } else {
+      discard_ast(&subject, criterion, args.get(2))
+    }
+  };
+  let value = |wanted: &str| -> Result<Option<Expr>, InterpreterError> {
+    match wanted {
+      "Element" => choose(args[0].clone(), pattern).map(Some),
+      "Index" => {
+        let items: Vec<Expr> = match &args[0] {
+          Expr::Association(pairs) => {
+            pairs.iter().map(|(_, v)| v.clone()).collect()
+          }
+          Expr::List(items) | Expr::FunctionCall { args: items, .. } => {
+            items.to_vec()
+          }
+          _ => return Ok(None),
+        };
+        let flags = items
+          .iter()
+          .map(|item| {
+            apply_func_ast(pattern, item)
+              .map(|r| expr_to_bool(&r) == Some(true))
+          })
+          .collect::<Result<Vec<_>, _>>()?;
+        let limit = match args.get(2) {
+          Some(Expr::Integer(n)) => usize::try_from(*n).unwrap_or(0),
+          _ => usize::MAX,
+        };
+        let mut found = 0usize;
+        let mut positions = Vec::new();
+        for (i, chosen) in flags.into_iter().enumerate() {
+          if chosen {
+            found += 1;
+          }
+          // `Discard` keeps what comes after the last one it may drop.
+          let kept = if name == "Select" {
+            chosen && found <= limit
+          } else {
+            !chosen || found > limit
+          };
+          if kept {
+            positions.push(Expr::Integer(i as i128 + 1));
+          }
+        }
+        Ok(Some(Expr::List(positions.into())))
+      }
+      _ => Ok(None),
+    }
+  };
+  let wanted: Vec<&str> = match replacement.as_ref() {
+    Expr::Identifier(_) => PROPERTIES.to_vec(),
+    Expr::List(items) => PROPERTIES
+      .into_iter()
+      .filter(|p| items.iter().any(|i| matches!(i, Expr::String(s) if s == p)))
+      .collect(),
+    Expr::String(single) => {
+      return Ok(value(single)?.unwrap_or_else(|| unevaluated(name, args)));
+    }
+    _ => unreachable!(),
+  };
+  let mut pairs = Vec::with_capacity(wanted.len());
+  for property in wanted {
+    let Some(v) = value(property)? else {
+      return Ok(unevaluated(name, args));
+    };
+    pairs.push((Expr::String(property.to_string()), v));
+  }
+  Ok(match <[(Expr, Expr); 1]>::try_from(pairs) {
+    Ok([(_, single)]) => single,
+    Err(pairs) => Expr::Association(pairs),
+  })
+}
+
 /// AST-based Select: filter elements where predicate returns True.
 /// Select[{a, b, c}, pred] -> elements where pred[elem] is True
 /// Select[{a, b, c}, pred, n] -> first n elements where pred[elem] is True

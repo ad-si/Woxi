@@ -752,6 +752,14 @@ pub fn extract_part_ast(
   if let Some(flat) = flatten_alternatives_binop(expr) {
     return extract_part_ast(&flat, index);
   }
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "Times"
+    && let Some(factors) =
+      crate::functions::expr_form::with_complex_coefficient(args)
+  {
+    return extract_part_ast(&crate::helpers::call(name, factors), index)
+      .map(|part| crate::functions::expr_form::split_complex_factors(&part));
+  }
 
   // A slot outside a function is the compound `Slot[n]`: `#[[1]]` is `1`
   // (so `#[[1]] > 0` is `True` once evaluated), and `#[[2]]` is an

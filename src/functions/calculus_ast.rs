@@ -2382,6 +2382,86 @@ fn is_rule_or_rules(e: &Expr) -> bool {
   }
 }
 
+/// The integral of a sum with terms that are zero but at single points
+/// (`KroneckerDelta[x, 2]`), which count for nothing.
+fn integrate_discrete_delta(
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let [f, spec] = args else {
+    return None;
+  };
+  let var = match spec {
+    Expr::Identifier(name) => name,
+    Expr::List(items) => match &items[..] {
+      [Expr::Identifier(name), _, _] => name,
+      _ => return None,
+    },
+    _ => return None,
+  };
+  let is_delta = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, .. }
+      if name == "KroneckerDelta" || name == "DiscreteDelta")
+      && !is_constant_wrt(e, var)
+  };
+  // Zero but at finitely many points: nothing but numbers in its arguments.
+  let vanishes = |e: &Expr| {
+    is_delta(e)
+      && crate::functions::predicate_ast::is_numeric_q(
+        &crate::syntax::substitute_variable(e, var, &Expr::Real(0.5)),
+      )
+  };
+  if let Expr::FunctionCall { name, args: sides } = f
+    && name == "KroneckerDelta"
+    && let [left, right] = &sides[..]
+    && matches!(spec, Expr::Identifier(_))
+    && let Some(other) = match (left, right) {
+      (Expr::Identifier(x), other) | (other, Expr::Identifier(x))
+        if x == var && is_constant_wrt(other, var) =>
+      {
+        Some(other)
+      }
+      _ => None,
+    }
+    && !crate::functions::predicate_ast::is_numeric_q(other)
+  {
+    let difference = crate::evaluator::evaluate_expr_to_expr(&minus2(
+      other.clone(),
+      id_expr(var),
+    ))
+    .ok()?;
+    let condition = Expr::Comparison {
+      operands: vec![difference, Expr::Integer(0)],
+      operators: vec![ComparisonOp::Equal],
+    };
+    return Some(Ok(call(
+      "Piecewise",
+      vec![
+        Expr::List(
+          vec![Expr::List(vec![id_expr(var), condition].into())].into(),
+        ),
+        Expr::Integer(0),
+      ],
+    )));
+  }
+  let terms = crate::functions::polynomial_ast::collect_additive_terms(f);
+  let (zero, rest): (Vec<Expr>, Vec<Expr>) =
+    terms.into_iter().partition(|term| {
+      crate::functions::polynomial_ast::collect_multiplicative_factors(term)
+        .iter()
+        .any(vanishes)
+    });
+  if zero.is_empty() {
+    return None;
+  }
+  if rest.is_empty() {
+    return Some(Ok(Expr::Integer(0)));
+  }
+  Some(
+    crate::evaluator::evaluate_expr_to_expr(&plus(rest))
+      .and_then(|rest| integrate_ast(&[rest, spec.clone()])),
+  )
+}
+
 /// `If[c, a, b]`, times other factors, with a condition free of the variable:
 /// the integrals of both formulas as a `Piecewise`.
 fn integrate_parameter_switch(args: &[Expr]) -> Option<Expr> {
@@ -2510,6 +2590,9 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   if let Some(result) = integrate_parameter_switch(args) {
     return Ok(result);
+  }
+  if let Some(result) = integrate_discrete_delta(args) {
+    return result;
   }
 
   // Functions of degrees are integrated in radians.

@@ -530,7 +530,7 @@ fn inverse_jacobi_elementary(kind: &str, v: &Expr, m: &Expr) -> Option<Expr> {
       "SN" => "ArcTanh",
       "CN" | "DN" => "ArcSech",
       "SC" | "SD" => "ArcSinh",
-      "DS" => "ArcCsch",
+      "CS" | "DS" => "ArcCsch",
       "NS" => "ArcCoth",
       "NC" | "ND" => "ArcCosh",
       _ => return None,

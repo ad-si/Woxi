@@ -11383,10 +11383,10 @@ mod coordinate_transform {
     assert_eq!(
       interpret(
         "Rest /@ CoordinateTransform[\"Spherical\" -> \"Cartesian\", \
-         {{1, Pi/2, 0}, {2, 0, 0}}]"
+         {{1, Pi/2, 0}, {2, Pi/2, Pi/2}}]"
       )
       .unwrap(),
-      "{{0, 0}, {0, 2}}"
+      "{{0, 0}, {2, 0}}"
     );
   }
 

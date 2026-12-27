@@ -10221,11 +10221,31 @@ pub fn vertex_reach_component_ast(
   if args.len() < 2 || args.len() > 3 {
     return Ok(unevaluated());
   }
-  // Path-length bound (integer k). The exact-length `{k}` form is not handled.
-  let max_depth: usize = match args.get(2) {
-    None => usize::MAX,
-    Some(Expr::Integer(k)) if *k >= 0 => *k as usize,
-    Some(_) => return Ok(unevaluated()),
+  // Path-length bound `k`, or the exact length `{k}`.
+  let (max_depth, exact): (usize, bool) = match args.get(2) {
+    None => (usize::MAX, false),
+    Some(Expr::Integer(k)) if *k >= 0 => (*k as usize, false),
+    Some(e) if crate::functions::calculus_ast::is_infinity(e) => {
+      (usize::MAX, false)
+    }
+    Some(Expr::List(items)) if matches!(&items[..], [Expr::Integer(k)] if *k >= 0) => {
+      match &items[0] {
+        Expr::Integer(k) => (*k as usize, true),
+        _ => unreachable!(),
+      }
+    }
+    Some(rule) if crate::syntax::is_rule_expr(rule) => {
+      return Ok(unevaluated());
+    }
+    Some(bad) => {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!(
+          "{name}::inv: The argument {{}} in {{}} is not a valid parameter."
+        ),
+        &[bad, &unevaluated()],
+      ));
+      return Ok(unevaluated());
+    }
   };
 
   let graph = match &args[0] {
@@ -10302,6 +10322,30 @@ pub fn vertex_reach_component_ast(
 
   let mut visited = vec![false; n];
   let mut order: Vec<usize> = Vec::new();
+  // The vertices at the exact distance from one of the seeds.
+  let mut reached = vec![!exact; n];
+  if exact {
+    for &start in &seed_indices {
+      let mut seen = vec![false; n];
+      seen[start] = true;
+      let mut layer = vec![start];
+      for _ in 0..max_depth.min(n) {
+        let mut next = Vec::new();
+        for &v in &layer {
+          for &u in &nbrs[v] {
+            if !seen[u] {
+              seen[u] = true;
+              next.push(u);
+            }
+          }
+        }
+        layer = next;
+      }
+      for v in layer {
+        reached[v] = true;
+      }
+    }
+  }
   for &start in &seed_indices {
     if visited[start] {
       continue;
@@ -10321,7 +10365,11 @@ pub fn vertex_reach_component_ast(
     }
   }
   Ok(Expr::List(
-    order.into_iter().map(|i| vertices[i].clone()).collect(),
+    order
+      .into_iter()
+      .filter(|&i| reached[i])
+      .map(|i| vertices[i].clone())
+      .collect(),
   ))
 }
 

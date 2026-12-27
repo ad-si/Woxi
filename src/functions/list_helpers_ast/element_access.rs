@@ -762,6 +762,10 @@ pub fn seq_spec_shape_ok(spec: &Expr) -> bool {
 fn spec_range(n: &Expr) -> Option<(i128, i128)> {
   match n {
     Expr::Integer(v) if *v >= 0 => Some((1, *v)),
+    Expr::FunctionCall { name, args } if name == "UpTo" => match &args[..] {
+      [Expr::Integer(v)] if *v >= 0 => Some((1, *v)),
+      _ => None,
+    },
     Expr::Identifier(s) if s == "None" => Some((1, 0)),
     Expr::Identifier(s) if s == "All" => Some((1, -1)),
     Expr::Integer(v) => Some((*v, -1)),
@@ -2834,8 +2838,8 @@ pub fn delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
       let is_bad = |i: &Expr| match i {
         Expr::Identifier(s) => s != "All",
-        Expr::Real(_) => true,
-        _ => false,
+        Expr::Integer(_) | Expr::BigInteger(_) => false,
+        other => crate::functions::predicate_ast::is_numeric_q(other),
       };
       let bad = if is_multiple_positions {
         pos_list.iter().find_map(|p| match p {
@@ -2975,6 +2979,13 @@ pub fn delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }
         }
       }
+    }
+    Expr::String(_) => {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Delete::psl: Position specification {} in {} is not a \
+         machine-sized integer or a list of machine-sized integers.",
+        &[&args[1], &args[0]],
+      ));
     }
     _ => {
       crate::emit_message(&crate::syntax::format_message_pieces(&[

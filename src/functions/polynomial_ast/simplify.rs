@@ -1467,6 +1467,11 @@ fn refine_expr(expr: &Expr, info: &AssumptionInfo, assumption: &Expr) -> Expr {
       if let Some(result) = simplify_abs_with_signs(&refined_arg, info) {
         return result;
       }
+      if let Some(result) =
+        pull_factors_of_known_sign("Abs", &refined_arg, info)
+      {
+        return result;
+      }
       call1("Abs", refined_arg)
     }
 
@@ -1485,6 +1490,11 @@ fn refine_expr(expr: &Expr, info: &AssumptionInfo, assumption: &Expr) -> Expr {
         return Expr::Integer(1);
       }
       let refined_arg = refine_expr(&args[0], info, assumption);
+      if let Some(result) =
+        pull_factors_of_known_sign("Sign", &refined_arg, info)
+      {
+        return result;
+      }
       call1("Sign", refined_arg)
     }
 
@@ -1498,6 +1508,11 @@ fn refine_expr(expr: &Expr, info: &AssumptionInfo, assumption: &Expr) -> Expr {
         if info.negative_vars.contains(var_name) {
           return const_expr("Pi");
         }
+      }
+      if let Some(result) =
+        pull_factors_of_known_sign("Arg", &refined_arg, info)
+      {
+        return result;
       }
       call1("Arg", refined_arg)
     }
@@ -1518,6 +1533,10 @@ fn refine_expr(expr: &Expr, info: &AssumptionInfo, assumption: &Expr) -> Expr {
       if let Some(real_part) = extract_real_part(&refined_arg, info) {
         return real_part;
       }
+      if let Some(result) = pull_factors_of_known_sign("Re", &refined_arg, info)
+      {
+        return result;
+      }
       call1("Re", refined_arg)
     }
 
@@ -1535,6 +1554,10 @@ fn refine_expr(expr: &Expr, info: &AssumptionInfo, assumption: &Expr) -> Expr {
       let refined_arg = refine_expr(&args[0], info, assumption);
       if let Some(imag_part) = extract_imag_part(&refined_arg, info) {
         return imag_part;
+      }
+      if let Some(result) = pull_factors_of_known_sign("Im", &refined_arg, info)
+      {
+        return result;
       }
       call1("Im", refined_arg)
     }
@@ -1675,6 +1698,11 @@ fn refine_expr(expr: &Expr, info: &AssumptionInfo, assumption: &Expr) -> Expr {
       let refined_arg = refine_expr(&args[0], info, assumption);
       if is_known_real(&refined_arg, info) {
         return refined_arg;
+      }
+      if let Some(result) =
+        pull_factors_of_known_sign("Conjugate", &refined_arg, info)
+      {
+        return result;
       }
       call1("Conjugate", refined_arg)
     }
@@ -2290,6 +2318,66 @@ fn make_power_or_identity(base: &Expr, exp: i128) -> Expr {
   }
 }
 
+/// `head[product]` with the factors the assumptions know enough about taken
+/// out: `Abs[a x]` is `x Abs[a]` for a positive `x`, `Sign[a x]` is
+/// `Sign[a]`, and `Re[a x]` is `x Re[a]` for a real one. `None` when no factor
+/// (or every one) is known.
+fn pull_factors_of_known_sign(
+  head: &str,
+  product: &Expr,
+  info: &AssumptionInfo,
+) -> Option<Expr> {
+  let factors = collect_multiplicative_factors(product);
+  if factors.len() < 2 {
+    return None;
+  }
+  let mut outside: Vec<Expr> = Vec::new();
+  let mut inside: Vec<Expr> = Vec::new();
+  let mut pulled = false;
+  for factor in factors {
+    let taken = match head {
+      "Abs" => abs_of_known_sign(&factor, info),
+      "Sign" | "Arg" => {
+        if is_known_positive(&factor, info) {
+          Some(Expr::Integer(1))
+        } else if is_known_negative_expr(&factor, info) {
+          // The argument keeps the sign, `Arg[-a]`.
+          if head == "Arg" {
+            inside.push(Expr::Integer(-1));
+            Some(Expr::Integer(1))
+          } else {
+            Some(Expr::Integer(-1))
+          }
+        } else {
+          None
+        }
+      }
+      _ => is_known_real(&factor, info).then(|| factor.clone()),
+    };
+    match taken {
+      Some(value) => {
+        pulled = true;
+        outside.push(value);
+      }
+      None => inside.push(factor),
+    }
+  }
+  let known = |e: &Expr| matches!(e, Expr::Integer(_));
+  if !pulled || inside.iter().all(known) {
+    return None;
+  }
+  let inner =
+    crate::evaluator::evaluate_function_call_ast(head, &[eval_times(inside)?])
+      .ok()?;
+  outside.push(inner);
+  eval_times(outside)
+}
+
+/// The evaluated product of `factors`.
+fn eval_times(factors: Vec<Expr>) -> Option<Expr> {
+  crate::evaluator::evaluate_expr_to_expr(&times(factors)).ok()
+}
+
 /// Try to simplify Abs[expr] when we know the signs of variables.
 /// Returns Some(simplified) if possible, None otherwise.
 fn simplify_abs_with_signs(expr: &Expr, info: &AssumptionInfo) -> Option<Expr> {
@@ -2514,6 +2602,14 @@ fn get_sign(expr: &Expr, info: &AssumptionInfo) -> Option<i8> {
       let bs = get_sign(left, info)?;
       Some(if n % 2 == 0 { bs * bs } else { bs })
     }
+    // A positive base stays positive under a real exponent.
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } if get_sign(left, info) == Some(1) && is_known_real(right, info) => {
+      Some(1)
+    }
     Expr::FunctionCall { name, args } if name == "Times" => {
       let mut result: i8 = 1;
       for a in args {
@@ -2521,11 +2617,7 @@ fn get_sign(expr: &Expr, info: &AssumptionInfo) -> Option<i8> {
       }
       Some(result)
     }
-    Expr::FunctionCall { name, args }
-      if name == "Power"
-        && args.len() == 2
-        && matches!(&args[1], Expr::Integer(_)) =>
-    {
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
       get_sign(&pow2(args[0].clone(), args[1].clone()), info)
     }
     Expr::BinaryOp {

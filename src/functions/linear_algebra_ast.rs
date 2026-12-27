@@ -249,6 +249,43 @@ pub fn pseudo_inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // Irrational numbers: the inverse of a Gram matrix times the conjugate
+  // transpose.
+  if matrix
+    .iter()
+    .flatten()
+    .all(crate::functions::predicate_ast::is_numeric_q)
+    && !matrix.iter().flatten().all(|e| {
+      crate::functions::math_ast::expr_to_rational(e).is_some()
+        || crate::functions::predicate_ast::is_complex_number(e)
+    })
+    && !matrix
+      .iter()
+      .flatten()
+      .any(crate::functions::math_ast::contains_inexact_real)
+  {
+    let adjoint = adjoint_matrix(&matrix);
+    let tall = ncols <= nrows;
+    let gram = if tall {
+      mat_mul(&adjoint, &matrix)
+    } else {
+      mat_mul(&matrix, &adjoint)
+    };
+    let regular =
+      crate::functions::math_ast::try_eval_to_f64(&determinant(&gram))
+        .is_some_and(|d| d.abs() > 1e-9);
+    if regular
+      && let Some(inverse) =
+        expr_to_matrix(&inverse_ast(&[matrix_to_expr(gram)])?)
+    {
+      return Ok(matrix_to_expr(if tall {
+        mat_mul(&inverse, &adjoint)
+      } else {
+        mat_mul(&adjoint, &inverse)
+      }));
+    }
+  }
+
   // Complex matrices need the conjugate transpose throughout — with the
   // plain transpose the Gram products degenerate (C.Transpose[C] of the
   // row (1, I) is 1 + I² = 0) and rank-deficient complex matrices stayed
@@ -20418,6 +20455,14 @@ pub fn coordinate_transform_ast(
   if args.len() != 2 {
     return Ok(unevaluated(args));
   }
+  if !matches!(args[1], Expr::List(_)) {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "CoordinateTransform::rectt: Rectangular array expected at position 2 \
+       in {}.",
+      &[&unevaluated(args)],
+    ));
+    return Ok(unevaluated(args));
+  }
   // CoordinateTransform[t, {pt1, pt2, …}] transforms each point (and an
   // array of points at any depth, element by element). The whole call
   // stays unevaluated when any point cannot be transformed.
@@ -20499,6 +20544,30 @@ pub fn coordinate_transform_ast(
   let Expr::List(pt) = &args[1] else {
     return Ok(unevaluated(args));
   };
+  // A radius is positive, an azimuth in (-Pi, Pi] and a polar angle in
+  // (0, Pi).
+  let outside = |e: &Expr, low: f64, high: f64, closed: bool| {
+    crate::functions::math_ast::try_eval_to_f64(e)
+      .is_some_and(|v| v <= low || v > high || !closed && v >= high)
+  };
+  let pi = std::f64::consts::PI;
+  let radius = |e: &Expr| outside(e, 0.0, f64::INFINITY, true);
+  let azimuth = |e: &Expr| outside(e, -pi, pi, true);
+  let incompatible = match (src.as_str(), &pt[..]) {
+    ("Polar", [r, t]) | ("Cylindrical", [r, t, _]) => radius(r) || azimuth(t),
+    ("Spherical", [r, t, p]) => {
+      radius(r) || outside(t, 0.0, pi, false) || azimuth(p)
+    }
+    _ => false,
+  };
+  if incompatible {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "CoordinateTransform::bdpt: Evaluation point {} is incompatible with \
+       the coordinate assumptions of the specified coordinate chart.",
+      &[&args[1]],
+    ));
+    return Ok(unevaluated(args));
+  }
 
   let sq = |e: &Expr| pow2(e.clone(), Expr::Integer(2));
   let norm = |coords: &[&Expr]| {
@@ -21189,12 +21258,156 @@ fn la_unevaluated(name: &str, args: &[Expr]) -> Expr {
   unevaluated(name, args)
 }
 
+/// The rows of a matrix of integers, or of fractions whose denominators have
+/// an inverse modulo `m`, as residues.
+fn la_residue_matrix(expr: &Expr, m: i128) -> Option<Vec<Vec<i128>>> {
+  if let Some(rows) = la_int_matrix(expr) {
+    return Some(rows);
+  }
+  let rows = expr_to_matrix(expr)?;
+  rows
+    .iter()
+    .map(|row| {
+      row
+        .iter()
+        .map(|e| {
+          let (num, den) = crate::functions::math_ast::expr_to_rational(e)?;
+          (gcd_i128(den.rem_euclid(m), m) == 1).then(|| {
+            la_mul_mod(num.rem_euclid(m), la_mod_inv(den.rem_euclid(m), m), m)
+          })
+        })
+        .collect()
+    })
+    .collect()
+}
+
+/// The rows of a square matrix of polynomials in one variable, and that
+/// variable; only a prime modulus has inverses for all their coefficients.
+fn la_polynomial_matrix(
+  expr: &Expr,
+  m: i128,
+) -> Option<(Vec<Vec<Expr>>, String)> {
+  if !la_is_prime(m) {
+    return None;
+  }
+  let rows = expr_to_matrix(expr)?;
+  if rows.is_empty() || rows.iter().any(|r| r.len() != rows.len()) {
+    return None;
+  }
+  let mut names = std::collections::HashSet::new();
+  crate::syntax::collect_identifier_names(expr, &mut names);
+  let [var] = &names.into_iter().collect::<Vec<_>>()[..] else {
+    return None;
+  };
+  let polynomial = |e: &Expr| {
+    crate::evaluator::evaluate_function_call_ast(
+      "CoefficientList",
+      &[e.clone(), id_expr(var)],
+    )
+    .is_ok_and(|list| {
+      matches!(list, Expr::List(ref items) if items.iter().all(|c| {
+        matches!(c, Expr::Integer(_))
+      }))
+    })
+  };
+  let all = rows.iter().flatten().all(polynomial);
+  let var = var.clone();
+  all.then_some((rows, var))
+}
+
+/// The determinant of a matrix of polynomials modulo `m`.
+fn la_polynomial_det(
+  rows: &[Vec<Expr>],
+  m: i128,
+) -> Result<Expr, InterpreterError> {
+  crate::evaluator::evaluate_function_call_ast(
+    "PolynomialMod",
+    &[call1("Expand", determinant(rows)), Expr::Integer(m)],
+  )
+}
+
+/// The inverse of a matrix of polynomials modulo a prime `m`: cofactors over
+/// a determinant with the leading coefficient 1.
+fn la_polynomial_inverse(
+  rows: &[Vec<Expr>],
+  var: &str,
+  m: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::evaluator::evaluate_function_call_ast as eval_call;
+  let n = rows.len();
+  let modulus = || rule_expr(id_expr("Modulus"), Expr::Integer(m));
+  let det = la_polynomial_det(rows, m)?;
+  let Expr::List(ref coefficients) =
+    eval_call("CoefficientList", &[det.clone(), id_expr(var)])?
+  else {
+    return Ok(None);
+  };
+  let Some(Expr::Integer(lead)) = coefficients.last() else {
+    return Ok(None);
+  };
+  let scale = Expr::Integer(la_mod_inv(lead.rem_euclid(m), m));
+  let scaled = |e: Expr| {
+    eval_call(
+      "PolynomialMod",
+      &[call1("Expand", times2(scale.clone(), e)), Expr::Integer(m)],
+    )
+  };
+  let det = scaled(det)?;
+  let mut out = vec![vec![Expr::Integer(0); n]; n];
+  for i in 0..n {
+    for j in 0..n {
+      let minor: Vec<Vec<Expr>> = rows
+        .iter()
+        .enumerate()
+        .filter(|(r, _)| *r != i)
+        .map(|(_, row)| {
+          row
+            .iter()
+            .enumerate()
+            .filter(|(c, _)| *c != j)
+            .map(|(_, e)| e.clone())
+            .collect()
+        })
+        .collect();
+      let mut cofactor = if n == 1 {
+        Expr::Integer(1)
+      } else {
+        determinant(&minor)
+      };
+      if (i + j) % 2 == 1 {
+        cofactor = times2(Expr::Integer(-1), cofactor);
+      }
+      let cofactor = scaled(cofactor)?;
+      let common = eval_call(
+        "PolynomialGCD",
+        &[cofactor.clone(), det.clone(), modulus()],
+      )?;
+      let reduced = |e: &Expr| {
+        if matches!(common, Expr::Integer(_)) {
+          Ok(e.clone())
+        } else {
+          eval_call(
+            "PolynomialQuotient",
+            &[e.clone(), common.clone(), id_expr(var), modulus()],
+          )
+        }
+      };
+      out[j][i] =
+        evaluate_expr_to_expr(&div2(reduced(&cofactor)?, reduced(&det)?))?;
+    }
+  }
+  Ok(Some(matrix_to_expr(out)))
+}
+
 /// Det[m, Modulus -> p]
 pub fn det_modulus_ast(
   args: &[Expr],
   m: i128,
 ) -> Result<Expr, InterpreterError> {
-  let Some(mat) = la_int_matrix(&args[0]) else {
+  let Some(mat) = la_residue_matrix(&args[0], m) else {
+    if let Some((rows, _)) = la_polynomial_matrix(&args[0], m) {
+      return la_polynomial_det(&rows, m);
+    }
     return Ok(la_unevaluated("Det", args));
   };
   if mat.len() != mat[0].len() {
@@ -21214,7 +21427,18 @@ pub fn inverse_modulus_ast(
   args: &[Expr],
   m: i128,
 ) -> Result<Expr, InterpreterError> {
-  let Some(mat) = la_int_matrix(&args[0]) else {
+  let Some(mat) = la_residue_matrix(&args[0], m) else {
+    if let Some((rows, var)) = la_polynomial_matrix(&args[0], m)
+      && let Some(inverse) = la_polynomial_inverse(&rows, &var, m)?
+    {
+      return Ok(inverse);
+    }
+    crate::emit_message(
+      "Inverse::lanmod: Nonzero modulus may be specified only for integer or \
+       rational matrices, or for matrices of univariate rational functions \
+       with rational number coefficients. In the latter case, the modulus \
+       needs to be a machine-sized prime number.",
+    );
     return Ok(la_unevaluated("Inverse", args));
   };
   let n = mat.len();

@@ -20119,7 +20119,7 @@ mod function_expand {
     );
     assert_eq!(
       interpret("FunctionExpand[ExpIntegralE[2, z]]").unwrap(),
-      "z*(1/(E^z*z) + ExpIntegralEi[-z] + (Log[-z^(-1)] - Log[-z])/2 + Log[z])"
+      "E^(-z) - z*(-ExpIntegralEi[-z] + (-Log[-z^(-1)] + Log[-z])/2 - Log[z])"
     );
     assert_eq!(
       interpret("FunctionExpand[ExpIntegralE[1/2, z]]").unwrap(),

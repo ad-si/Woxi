@@ -1880,10 +1880,23 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
             )
           };
           if machine(&items[1]) || items.get(3).is_some_and(machine) {
-            let terms = crate::evaluator::evaluate_function_call_ast(
-              "Table",
-              &[body.clone(), iter_spec.clone()],
-            )?;
+            // (Table's own complaint about a symbolic end is none of ours.)
+            let table = || {
+              crate::evaluator::evaluate_function_call_ast(
+                "Table",
+                &[body.clone(), iter_spec.clone()],
+              )
+            };
+            let numeric = items[1..].iter().all(|e| {
+              crate::evaluator::evaluate_expr_to_expr(e).is_ok_and(|v| {
+                crate::functions::predicate_ast::is_numeric_q(&v)
+              })
+            });
+            let terms = if numeric {
+              table()?
+            } else {
+              crate::quietly(table)?
+            };
             if let Expr::List(terms) = &terms {
               return crate::functions::math_ast::times_ast(terms);
             }
@@ -7724,21 +7737,43 @@ fn zeta_even(s: i64) -> Result<Expr, InterpreterError> {
 /// first row. Steps are {α, β, γ} angle triples or {dist, {α, β, γ}} pairs.
 /// All arithmetic goes through the evaluator, so exact angles give exact
 /// radical coordinates like wolframscript's. Invalid specifications emit
-/// ::steps.
+/// ::steps. AnglePath3D[init, steps] starts at the point `init`, or at
+/// `{point, angles}` with the frame turned by the angles.
 pub fn angle_path_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("AnglePath3D", args));
-  if args.len() != 1 {
+  let [initial @ .., steps] = args else {
     return unevaluated();
-  }
+  };
   let steps_err = || {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "AnglePath3D::steps: Invalid steps specification ",
-      &args[0],
+      steps,
       ".",
     ));
     unevaluated()
   };
-  let Expr::List(steps) = &args[0] else {
+  // The given start, and the angles its frame is turned by.
+  let triple = |e: &Expr| {
+    matches!(e, Expr::List(items)
+      if items.len() == 3 && !items.iter().any(|i| matches!(i, Expr::List(_))))
+  };
+  let (start, turn): (Option<&Expr>, Option<&Expr>) = match initial {
+    [] => (None, None),
+    [point] if triple(point) => (Some(point), None),
+    [Expr::List(items)]
+      if matches!(items.len(), 1 | 2) && items.iter().all(triple) =>
+    {
+      (Some(&items[0]), items.get(1))
+    }
+    [bad, ..] => {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "AnglePath3D::initp: Invalid point initialization {}.",
+        &[bad],
+      ));
+      return unevaluated();
+    }
+  };
+  let Expr::List(steps) = steps else {
     return steps_err();
   };
 
@@ -7769,6 +7804,16 @@ pub fn angle_path_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ]
     .into(),
   );
+  if let Some(start) = start {
+    point = start.clone();
+  }
+  if let Some(Expr::List(angles)) = turn {
+    let negated = Expr::List(angles.iter().map(|a| neg(a.clone())).collect());
+    frame = eval(&call1("RollPitchYawMatrix", negated))?;
+    if !matches!(&frame, Expr::List(_)) {
+      return unevaluated();
+    }
+  }
   let mut points: Vec<Expr> = vec![point.clone()];
 
   // Pad a 2-angle {α, β} step to the full Euler triple {α, β, 0}.

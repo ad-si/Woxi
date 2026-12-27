@@ -152,6 +152,42 @@ fn reject_invalid_constraints(
     ));
     return Some(Ok(unevaluated(name, args)));
   }
+  // Nonreal numbers have no order.
+  if exact {
+    let (objective, constraint) = match args {
+      [Expr::List(items), ..] if items.len() == 2 => {
+        (&items[0], Some(&items[1]))
+      }
+      [f, c, vars, ..]
+        if !is_domain(vars)
+          && crate::functions::expr_form::rule_parts(vars).is_none() =>
+      {
+        (f, Some(c))
+      }
+      [f, ..] => (f, None),
+      [] => return None,
+    };
+    // (A constant objective is its own extremum, whatever it is.)
+    let constant = crate::functions::predicate_ast::is_numeric_q(objective);
+    let parts = [
+      (
+        (!constant).then_some(objective),
+        "objc: The objective function",
+      ),
+      (constraint, "consc: The constraint"),
+    ];
+    for (part, text) in parts {
+      if let Some(part) = part
+        && let Some(number) = nonreal_subexpression(part)
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          &format!("{name}::{text} {{}} contains a nonreal constant {{}}."),
+          &[part, &number],
+        ));
+        return Some(Ok(unevaluated(name, args)));
+      }
+    }
+  }
   if exact
     && let [_, constraint, vars] = args
     && !is_domain(vars)
@@ -4732,4 +4768,40 @@ fn reports_invalid_elimination(head: &str, eliminated: &Expr) -> bool {
     ));
   }
   invalid.is_some()
+}
+
+/// The first nonreal number in `expr`, with all the numbers next to it in a
+/// product: `2 I` in `2 I x`.
+fn nonreal_subexpression(expr: &Expr) -> Option<Expr> {
+  use crate::functions::predicate_ast::is_numeric_q;
+  if !crate::functions::polynomial_ast::contains_var(expr, "I") {
+    return None;
+  }
+  let nonreal = |e: &Expr| {
+    crate::functions::math_ast::try_extract_complex_float(e)
+      .is_some_and(|(_, im)| im != 0.0)
+  };
+  if is_numeric_q(expr) {
+    return nonreal(expr).then(|| expr.clone());
+  }
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(expr);
+  if factors.len() > 1 {
+    let numbers: Vec<Expr> = factors
+      .iter()
+      .filter(|f| is_numeric_q(f))
+      .cloned()
+      .collect();
+    if !numbers.is_empty() {
+      let product =
+        crate::evaluator::evaluate_expr_to_expr(&times(numbers)).ok()?;
+      if nonreal(&product) {
+        return Some(product);
+      }
+    }
+    return factors.iter().find_map(nonreal_subexpression);
+  }
+  crate::syntax::expr_children(expr)
+    .into_iter()
+    .find_map(nonreal_subexpression)
 }

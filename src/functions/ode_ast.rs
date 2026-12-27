@@ -464,7 +464,7 @@ fn dsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(wrap_pde_solution(body, &fname, xn, yn, return_call_form));
       }
       if let Some(body) =
-        try_second_order_constant_pde_body(eqns_arg, &fname, xn, yn)
+        second_order_pde_body_with_constant(eqns_arg, &fname, xn, yn)
       {
         return Ok(wrap_pde_solution(body, &fname, xn, yn, return_call_form));
       }
@@ -21678,6 +21678,42 @@ fn derivative_order_of(
     return Some((*di, *dj));
   }
   None
+}
+
+/// The solution of a second-order PDE with constant coefficients whose
+/// right-hand side is a number `d`: a particular solution `d x^2/(2 a)` and
+/// the general solution of the homogeneous equation.
+fn second_order_pde_body_with_constant(
+  eqn: &Expr,
+  fname: &str,
+  xn: &str,
+  yn: &str,
+) -> Option<Expr> {
+  let (lhs, rhs) = pde_split_equation(eqn)?;
+  if matches!(rhs, Expr::Integer(0))
+    || !crate::functions::predicate_ast::is_numeric_q(&rhs)
+  {
+    return try_second_order_constant_pde_body(eqn, fname, xn, yn);
+  }
+  let homogeneous = Expr::Comparison {
+    operands: vec![lhs.clone(), Expr::Integer(0)],
+    operators: vec![ComparisonOp::Equal],
+  };
+  let general =
+    try_second_order_constant_pde_body(&homogeneous, fname, xn, yn)?;
+  let mut coeffs: [Expr; 3] =
+    [Expr::Integer(0), Expr::Integer(0), Expr::Integer(0)];
+  collect_second_order_pde_terms(&lhs, fname, xn, yn, false, &mut coeffs)?;
+  let particular = crate::evaluator::evaluate_expr_to_expr(&div2(
+    times2(rhs, pow2(id_expr(xn), Expr::Integer(2))),
+    times2(Expr::Integer(2), coeffs[0].clone()),
+  ))
+  .ok()?;
+  let mut terms = vec![particular];
+  terms.extend(crate::functions::polynomial_ast::collect_additive_terms(
+    &general,
+  ));
+  Some(plus(terms))
 }
 
 /// Recognize the homogeneous second-order PDE with constant coefficients

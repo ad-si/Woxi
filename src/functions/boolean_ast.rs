@@ -1928,59 +1928,64 @@ pub fn boolean_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(values.into()));
   }
 
-  let groups: Vec<Vec<String>> = if args.len() == 1 {
-    // BooleanTable[bf] varies every variable of bf, in BooleanVariables order.
+  if args.len() == 1 {
+    // BooleanTable[bf] varies every variable of bf, in BooleanVariables
+    // order. Whatever is no Boolean expression is a variable of its own.
     let mut vars = Vec::new();
     collect_boolean_variable_exprs(body, &mut vars);
     crate::functions::list_helpers_ast::stable_sort_by(&mut vars, |a, b| {
       (-crate::functions::list_helpers_ast::compare_exprs(a, b)).cmp(&0)
     });
-    vec![
-      vars
-        .iter()
-        .filter_map(|v| match v {
-          Expr::Identifier(name) => Some(name.clone()),
-          _ => None,
-        })
-        .collect(),
-    ]
-  } else {
-    // Indexed variables (`x[1]`) are renamed to fresh symbols in the body,
-    // so the substitution below works on names alone.
-    let mut renamed_body = body.clone();
-    let mut fresh_count = 0usize;
-    let mut groups = Vec::with_capacity(args.len() - 1);
-    for spec in &args[1..] {
-      let mut names = Vec::new();
-      for var in boolean_table_group(spec)? {
-        if is_connective(&var) {
-          crate::emit_message(&crate::syntax::format_message_with_expr(
-            "BooleanTable::bvar: ",
-            &var,
-            " is not a valid Boolean variable.",
-          ));
-          return Ok(unevaluated("BooleanTable", args));
-        }
-        match &var {
-          Expr::Identifier(name) => names.push(name.clone()),
-          other => {
-            let fresh = format!("$BooleanTableVar{fresh_count}$");
-            fresh_count += 1;
-            renamed_body = crate::functions::polynomial_ast::substitute_expr(
-              &renamed_body,
-              other,
-              &Expr::Identifier(fresh.clone()),
-            );
-            names.push(fresh);
-          }
+    let mut renamed = body.clone();
+    let mut names = Vec::with_capacity(vars.len());
+    for (i, var) in vars.iter().enumerate() {
+      if let Expr::Identifier(name) = var {
+        names.push(name.clone());
+      } else {
+        let fresh = format!("$BooleanTableVar{i}$");
+        renamed = crate::functions::polynomial_ast::substitute_expr(
+          &renamed,
+          var,
+          &Expr::Identifier(fresh.clone()),
+        );
+        names.push(fresh);
+      }
+    }
+    return boolean_table_levels(&renamed, &[names]);
+  }
+  // Indexed variables (`x[1]`) are renamed to fresh symbols in the body,
+  // so the substitution below works on names alone.
+  let mut renamed_body = body.clone();
+  let mut fresh_count = 0usize;
+  let mut groups = Vec::with_capacity(args.len() - 1);
+  for spec in &args[1..] {
+    let mut names = Vec::new();
+    for var in boolean_table_group(spec)? {
+      if is_connective(&var) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "BooleanTable::bvar: ",
+          &var,
+          " is not a valid Boolean variable.",
+        ));
+        return Ok(unevaluated("BooleanTable", args));
+      }
+      match &var {
+        Expr::Identifier(name) => names.push(name.clone()),
+        other => {
+          let fresh = format!("$BooleanTableVar{fresh_count}$");
+          fresh_count += 1;
+          renamed_body = crate::functions::polynomial_ast::substitute_expr(
+            &renamed_body,
+            other,
+            &Expr::Identifier(fresh.clone()),
+          );
+          names.push(fresh);
         }
       }
-      groups.push(names);
     }
-    return boolean_table_levels(&renamed_body, &groups);
-  };
-
-  boolean_table_levels(body, &groups)
+    groups.push(names);
+  }
+  boolean_table_levels(&renamed_body, &groups)
 }
 
 /// LogicalExpand[expr] - expand logical expression to disjunctive normal form

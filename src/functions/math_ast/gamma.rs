@@ -879,6 +879,13 @@ pub fn beta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // Gamma has a pole at 0.
+  if args.iter().any(|a| {
+    matches!(a, Expr::Integer(0)) || matches!(a, Expr::Real(r) if *r == 0.0)
+  }) {
+    return Ok(id_expr("ComplexInfinity"));
+  }
+
   // Try to evaluate for positive integer arguments
   // Beta[m, n] = (m-1)! * (n-1)! / (m+n-1)!
   if let (Expr::Integer(a), Expr::Integer(b)) = (&args[0], &args[1])
@@ -2619,6 +2626,7 @@ pub fn inverse_gamma_regularized_ast(
       expr_to_f64(&args[1]),
       expr_to_f64(&args[2]),
     ) && av > 0.0
+      && z0v >= 0.0
     {
       // For a == 1, Q(1, z) = E^-z inverts in closed form, which is exact
       // where the bisection on a computed Q loses digits:

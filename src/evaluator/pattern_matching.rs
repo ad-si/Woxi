@@ -3935,6 +3935,10 @@ fn replace_literal_subexpr(
         hit.set(true);
         return Some(replacement.clone());
       }
+      // The parts of `1/2` and `2 I` are out of reach.
+      if crate::functions::predicate_ast::is_atomic_number(node) {
+        return Some(node.clone());
+      }
       if matches!(node, Expr::Graphics { .. }) {
         let replaced = replace_in_nested_graphic(node).ok().flatten();
         hit.set(hit.get() || replaced.is_some());
@@ -6165,6 +6169,27 @@ fn match_pattern_impl(
   }
   if let Some(canonical) = canonical_arithmetic_form(pattern) {
     return match_pattern_impl(expr, &canonical);
+  }
+  // The coefficient of `2 I x` is one complex factor.
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "Times"
+    && let Expr::FunctionCall {
+      name: pattern_name,
+      args: pattern_args,
+    } = pattern
+    && pattern_name == "Times"
+  {
+    let factors = crate::functions::expr_form::with_complex_coefficient;
+    let (joined, joined_pattern) = (factors(args), factors(pattern_args));
+    if joined.is_some() || joined_pattern.is_some() {
+      return match_pattern_impl(
+        &call(name, joined.unwrap_or_else(|| args.to_vec())),
+        &call(
+          name,
+          joined_pattern.unwrap_or_else(|| pattern_args.to_vec()),
+        ),
+      );
+    }
   }
   // A pattern spelled as a call (`Power[b_, e_]`, held by Condition or
   // Hold so it never became an operator node) matches an operator node

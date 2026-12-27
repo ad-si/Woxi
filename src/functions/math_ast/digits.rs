@@ -226,7 +226,13 @@ pub fn digit_sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let count: Option<i128> = match args.get(2) {
     None => None,
     Some(Expr::Integer(k)) => Some(*k),
-    Some(_) => return Ok(unevaluated("DigitSum", args)),
+    Some(bad) => {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "DigitSum::invpos: {} is not a valid position specification.",
+        &[bad],
+      ));
+      return Ok(unevaluated("DigitSum", args));
+    }
   };
   let add_digit = |sum: &mut BigInt, d: BigInt| {
     *sum += d;
@@ -237,6 +243,18 @@ pub fn digit_sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(unevaluated("DigitSum", args));
     }
   };
+  if let Some(spec @ Expr::FunctionCall { name, args: margs }) = args.get(1)
+    && name == "MixedRadix"
+    && !matches!(&margs[..], [Expr::List(bases)]
+      if bases.iter().all(|b| matches!(b, Expr::Integer(n) if *n > 0)))
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "DigitSum::imxrds: The mixed radix specification {} must contain a \
+       list of positive machine integers.",
+      &[spec],
+    ));
+    return Ok(unevaluated("DigitSum", args));
+  }
   // DigitSum[n, MixedRadix[{b1, b2, ..., bk}]]
   if args.len() == 2
     && let Expr::FunctionCall {
