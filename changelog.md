@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `Show[plot, …, PlotRange -> range, Frame -> True]` no longer draws an axis
+    line on the end of the plot's own data (y = 0 under data of zeros and
+    ones) when the range given to `Show` is wider than the data.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,

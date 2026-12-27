@@ -8804,6 +8804,12 @@ point positions, counts, colors and radii, except for:
   Wolfram (about 340 pt of a 360 pt image, depending on the tick labels).
   Woxi uses the image width, so dots, and list-plot mesh points with them,
   are about 5% larger.
+- With an explicit `ImagePadding -> {{25, 10}, {25, 10}}` at 250 points wide,
+  a Demonstration's snapshots draw a list plot's dots about 3.2 pt or slightly
+  more across (the image width's share, not the plot area's 2.8 pt), alike for a
+  lone `ListPlot` and one merged with a `Plot` by `Show`. Woxi's merged picture
+  measures `PointSize` in the plot area there, so its dots are 14% smaller than
+  the lone plot's.
 - `Mesh -> True` (Wolfram: 50 x values) and `Mesh -> {1.5, 3}`, which
   Wolfram rejects with `Mesh::ilevels`, give no mesh. Woxi does not print
   the message.
