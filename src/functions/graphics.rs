@@ -67938,9 +67938,9 @@ pub fn rendered_definitions(
 
 /// Whether `def` is one of the definitions `rendered` (see
 /// [`rendered_definitions`]), compared by their rendered form.
-pub fn is_among(
+pub fn is_among<S: std::hash::BuildHasher>(
   def: &Expr,
-  rendered: &std::collections::HashSet<String>,
+  rendered: &std::collections::HashSet<String, S>,
 ) -> bool {
   !rendered.is_empty() && rendered.contains(&crate::syntax::expr_to_string(def))
 }

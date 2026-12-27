@@ -6400,7 +6400,7 @@ pub(crate) fn install_sub_value(
       })
     });
     if let Some(idx) = existing {
-      rules.rules[idx] = (lhs, body, written)
+      rules.rules[idx] = (lhs, body, written);
     } else {
       let idx = rules.rules.len();
       rules.rules.push((lhs, body, written));
