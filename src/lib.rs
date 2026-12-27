@@ -7536,14 +7536,12 @@ pub(crate) fn row_svg_with_rendered_items(
   }
   let mut new_args: Vec<syntax::Expr> = args.to_vec();
   if let syntax::Expr::List(items) = &args[0] {
-    // A product with a line-breaking string factor flows into the row
-    // factor by factor, so expand it before its factors are pre-rendered.
+    // A product with a line-breaking string factor, or a nested row
+    // holding a line break, flows into the row item by item, so expand it
+    // before its parts are pre-rendered.
     let new_items: Vec<syntax::Expr> = items
       .iter()
-      .flat_map(|i| {
-        functions::graphics::times_flow_factors(i)
-          .unwrap_or_else(|| vec![i.clone()])
-      })
+      .flat_map(functions::graphics::row_flow_items)
       .map(|i| {
         let rendered = render_inline_display_wrapper(&i);
         // A picture the pass leaves as it was is drawn at the reduced
