@@ -51437,10 +51437,12 @@ pub fn combine_layout_svgs(
 }
 
 /// A bare picture (no axes, frame or label) keeps one empty point on its
-/// right and bottom. Stretch its drawing over that point, so it fills the
-/// whole size the picture is shown at; anything else is returned as it is.
+/// right and bottom, or half a point on every side when its `PlotRange` is
+/// explicit. Stretch its drawing over that point, so it fills the whole size
+/// the picture is shown at; anything else is returned as it is.
 fn fill_bare_picture(svg: &str) -> String {
-  let scale = || -> Option<(f64, f64)> {
+  // The scale factors, and how far to move the stretched drawing back.
+  let stretch = || -> Option<((f64, f64), (f64, f64))> {
     let clip = svg.find("<clipPath id=\"plotClip_")?;
     // The clip of the picture itself comes before anything it draws: only
     // the `<svg>` tags it is nested in and its `<defs>` precede it.
@@ -51454,23 +51456,53 @@ fn fill_bare_picture(svg: &str) -> String {
     }
     let root = &head[head.rfind("<svg ")?..];
     let area = &svg[clip..];
-    let area = &area[area.find("<rect x=\"0\" y=\"0\" ")?..];
+    let area = &area[area.find("<rect x=\"")?..];
     let number = |attr: Option<&str>| attr?.parse::<f64>().ok();
     // The clip is in the picture's own units, which a magnified one is not
     // shown at.
     let mut view_box = find_svg_attr(root, "viewBox")?.split_whitespace();
     let (w, h) = (number(view_box.nth(2))?, number(view_box.next())?);
     let area = &area[..area.find('>')?];
-    let area_w = number(find_svg_attr(area, " width"))?;
-    let area_h = number(find_svg_attr(area, " height"))?;
+    // The clip of an explicit range reaches a little past the drawing area
+    // on both sides (see `EDGE_BLEED`); one that starts inside the area cuts
+    // the drawing short, so there is nothing to stretch to the edge.
+    let (x, y) = (
+      number(find_svg_attr(area, " x"))?,
+      number(find_svg_attr(area, " y"))?,
+    );
+    if x > 0.0 || y > 0.0 {
+      return None;
+    }
+    let area_w = number(find_svg_attr(area, " width"))? + 2.0 * x;
+    let area_h = number(find_svg_attr(area, " height"))? + 2.0 * y;
     // The height of a picture is rounded to whole points, so its margin is
     // only one point up to that rounding.
     let is_bare =
       |full: f64, area: f64| area > 0.0 && (0.5..=1.5).contains(&(full - area));
-    (is_bare(w, area_w) && is_bare(h, area_h))
-      .then_some((w / area_w, h / area_h))
+    if !is_bare(w, area_w) || !is_bare(h, area_h) {
+      return None;
+    }
+    let (sx, sy) = (w / area_w, h / area_h);
+    // The margin before the drawing, in the picture's own units.
+    let (left, top) = svg[clip..]
+      .split_once("</defs>\n<g transform=\"translate(")
+      .and_then(|(defs, rest)| {
+        // Only the group right after the picture's own definitions.
+        if defs.contains("</defs>") {
+          return None;
+        }
+        let (x, y) = rest.split_once(')')?.0.split_once(',')?;
+        Some((number(Some(x))?, number(Some(y))?))
+      })
+      .unwrap_or((0.0, 0.0));
+    // The stretched group stands in the units of the outermost `<svg>`.
+    let outer = &svg[..svg.find('>')?];
+    let mut outer_box = find_svg_attr(outer, "viewBox")?.split_whitespace();
+    let (outer_w, outer_h) =
+      (number(outer_box.nth(2))?, number(outer_box.next())?);
+    Some(((sx, sy), (left * sx * outer_w / w, top * sy * outer_h / h)))
   };
-  let Some((sx, sy)) = scale() else {
+  let Some(((sx, sy), (dx, dy))) = stretch() else {
     return svg.to_string();
   };
   let (Some(start), Some(end)) =
@@ -51478,8 +51510,16 @@ fn fill_bare_picture(svg: &str) -> String {
   else {
     return svg.to_string();
   };
+  let (back, end_back) = if dx > 0.0 || dy > 0.0 {
+    (
+      format!("<g transform=\"translate({:.3},{:.3})\">\n", -dx, -dy),
+      "</g>\n",
+    )
+  } else {
+    (String::new(), "")
+  };
   format!(
-    "{}\n<g transform=\"scale({sx:.5} {sy:.5})\">{}</g>\n{}",
+    "{}\n{back}<g transform=\"scale({sx:.5} {sy:.5})\">{}</g>\n{end_back}{}",
     &svg[..start],
     &svg[start..end],
     &svg[end..]
@@ -69717,7 +69757,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
       {
         // `ButtonBar[…, Enabled -> cond]` gates every button of the bar.
         let enabled = extract_enabled_condition(&args[1..])
-          .map(crate::syntax::expr_to_source_form);
+          .map(|cond| crate::syntax::expr_to_source_form(&cond));
         // `Dynamic[ButtonBar[Which[n == 2, {…}, n == 3, {…}]]]`: the set of
         // buttons follows another control. Every branch's buttons join the
         // panel, each shown only while a branch that offers it is selected.
