@@ -460,7 +460,15 @@ fn parse_single_cell(s: &str) -> crate::notebook::Cell {
 
   // Parts before the style are the content.
   let content_parts = &parts[..style_idx];
-  let raw_content = content_parts.join(",");
+  let mut raw_content = content_parts.join(",");
+  // Only prose shows its glyphs; in a code or output cell the letters are
+  // part of the expression.
+  if !matches!(
+    style,
+    CellStyle::Input | CellStyle::Code | CellStyle::Output | CellStyle::Print
+  ) {
+    raw_content = with_wingdings_glyphs(&raw_content);
+  }
   let content = stored_raster_image_box(style, &raw_content)
     .unwrap_or_else(|| extract_cell_content(&raw_content));
 
@@ -2931,6 +2939,111 @@ fn box_part_source(part: &str) -> String {
   } else {
     // For non-string tokens, include as-is
     part.to_string()
+  }
+}
+
+/// The Unicode character for the glyph that the Wingdings font draws in
+/// place of the ASCII character `c`, or `None` when it draws none.
+fn wingdings_glyph(c: char) -> Option<char> {
+  // The glyphs of `!` (0x21) to `~` (0x7E), in order.
+  const GLYPHS: &str = "🖉✂✁👓🕭🕮🕯🕿✆🖂🖃📪📫📬📭📁📂📄🗏🗐🗄⌛🖮🖰🖲🖳🖴🖫🖬✇✍\
+    🖎✌👌👍👎☜☞☝☟🖐☺😐☹💣☠🏳🏱✈☼💧❄🕆✞🕈✠✡☪☯ॐ☸♈♉\
+    ♊♋♌♍♎♏♐♑♒♓🙰🙵●🔾■□🞐❑❒⬧⧫◆❖⬥⌧⮹⌘🏵🏶🙶🙷";
+  let index = (c as usize).checked_sub('!' as usize)?;
+  c.is_ascii().then(|| GLYPHS.chars().nth(index)).flatten()
+}
+
+/// Rewrite the text that `boxes` styles with `FontFamily->"Wingdings"` to
+/// the Unicode characters of the glyphs drawn for it: the font shows
+/// `StyleBox["J", FontFamily->"Wingdings"]` as ☺. The styling is dropped
+/// when a prose cell becomes plain text, which would leave the bare letter.
+fn with_wingdings_glyphs(boxes: &str) -> String {
+  if !boxes.contains("\"Wingdings\"") {
+    return boxes.to_string();
+  }
+  let mut out = String::with_capacity(boxes.len());
+  push_wingdings_glyphs(boxes, false, &mut out);
+  out
+}
+
+/// Append `s` to `out`, replacing the displayed characters of its string
+/// literals when `wingdings` is the font in force.
+fn push_wingdings_glyphs(s: &str, wingdings: bool, out: &mut String) {
+  let mut rest = s;
+  while let Some(c) = rest.chars().next() {
+    // Only the first argument of these is displayed; the others are options
+    // and style names, whose strings stay as they are.
+    let head = ["StyleBox[", "Cell["]
+      .into_iter()
+      .find(|h| rest.starts_with(h));
+    if let Some(head) = head
+      && let Ok((inner, after)) = find_matching_bracket(&rest[head.len()..])
+    {
+      let args = split_top_level_commas(inner);
+      let family = args.iter().skip(1).find_map(|arg| {
+        let (name, value) = arg.split_once("->")?;
+        (name.trim() == "FontFamily").then(|| value.trim())
+      });
+      let content = args.first().copied().unwrap_or_default();
+      out.push_str(head);
+      push_wingdings_glyphs(
+        content,
+        family.map_or(wingdings, |f| f == "\"Wingdings\""),
+        out,
+      );
+      out.push_str(&inner[content.len()..]);
+      out.push(']');
+      rest = after;
+    } else if c == '"' {
+      let literal = string_literal_prefix(rest);
+      if wingdings {
+        push_wingdings_literal(literal, out);
+      } else {
+        out.push_str(literal);
+      }
+      rest = &rest[literal.len()..];
+    } else {
+      out.push(c);
+      rest = &rest[c.len_utf8()..];
+    }
+  }
+}
+
+/// The string literal `s` starts with, including its quotes.
+fn string_literal_prefix(s: &str) -> &str {
+  let mut escaped = false;
+  for (i, c) in s.char_indices().skip(1) {
+    if c == '"' && !escaped {
+      return &s[..=i];
+    }
+    escaped = c == '\\' && !escaped;
+  }
+  s
+}
+
+/// Append a string literal with its characters replaced by their Wingdings
+/// glyphs, leaving its quotes and escapes (`\n`, `\[Alpha]`) alone.
+fn push_wingdings_literal(literal: &str, out: &mut String) {
+  let mut chars = literal.chars();
+  while let Some(c) = chars.next() {
+    if c == '\\' {
+      out.push(c);
+      if let Some(escaped) = chars.next() {
+        out.push(escaped);
+        if escaped == '[' {
+          for named in chars.by_ref() {
+            out.push(named);
+            if named == ']' {
+              break;
+            }
+          }
+        }
+      }
+    } else if c == '"' {
+      out.push(c);
+    } else {
+      out.push(wingdings_glyph(c).unwrap_or(c));
+    }
   }
 }
 
@@ -8636,6 +8749,57 @@ Cell["Chapter 2", "Chapter"]
     "MoreInfoOpenerButtonTemplate"]}, Dynamic[x]]]]
 }]"#;
     assert_eq!(extract_cell_content(s), "Manipulate");
+  }
+
+  /// The Wingdings font draws pictures in place of letters. A prose cell
+  /// loses its fonts when it becomes plain text, so it must spell the
+  /// pictures out; the letters of a code cell are left alone.
+  #[test]
+  fn wingdings_text_shows_its_glyphs() {
+    let content = |source: &str| {
+      let nb = parse_notebook(&format!("Notebook[{{{source}}}]")).unwrap();
+      match &nb.cells[0] {
+        CellEntry::Single(cell) => cell.content.clone(),
+        CellEntry::Group(_) => panic!("expected a single cell"),
+      }
+    };
+    // In a run of text, across lines, with an escape that stays as it is.
+    assert_eq!(
+      content(
+        r#"Cell[TextData[{"Joy ", StyleBox["J\[Alpha]L",
+          FontSize->16, FontFamily->"Wingdings"], " Lot"}], "Text"]"#
+      ),
+      "Joy ☺α☹ Lot"
+    );
+    // In inline math, under a style that a nested box inherits or overrides.
+    assert_eq!(
+      content(
+        r#"Cell[TextData[{"so ", Cell[BoxData[FormBox[StyleBox[
+          RowBox[{StyleBox["J", FontSlant->"Plain"], "+",
+          StyleBox["L", FontFamily->"Times"]}],
+          FontFamily->"Wingdings"], TraditionalForm]], "InlineMath"]}],
+          "Text"]"#
+      ),
+      "so ☺🖃L"
+    );
+    // The first and the last glyph of the table.
+    assert_eq!(
+      content(
+        r#"Cell[TextData[StyleBox["!~", FontFamily->"Wingdings"]], "Item"]"#
+      ),
+      "🖉🙷"
+    );
+    // Other fonts and code keep their letters.
+    assert_eq!(
+      content(r#"Cell[TextData[StyleBox["J", FontFamily->"Arial"]], "Text"]"#),
+      "J"
+    );
+    assert_eq!(
+      content(
+        r#"Cell[BoxData[StyleBox["J", FontFamily->"Wingdings"]], "Input"]"#
+      ),
+      "J"
+    );
   }
 
   #[test]

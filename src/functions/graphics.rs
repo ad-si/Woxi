@@ -736,9 +736,14 @@ fn trim_screen_path(
   rev
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct EdgeForm {
+  /// `EdgeForm[]` / `EdgeForm[None]`: no edge is drawn. The rest of the
+  /// style stays in force for a later `EdgeForm` that draws one again.
+  off: bool,
   color: Option<Color>,
+  /// The `Opacity` given for the edge, which a later edge color keeps.
+  opacity: Option<f64>,
   thickness: Option<f64>,
   /// `EdgeForm[{Dashed, …}]`: the edge's dash pattern, as `Dashing` keeps it.
   dashing: Option<Vec<f64>>,
@@ -3074,7 +3079,11 @@ fn marker_legend_svg(args: &[Expr], round: bool) -> Option<String> {
     } else {
       let mut style = StyleState::default();
       apply_directive(color_expr, &mut style);
-      let edge = style.edge_form.as_ref().and_then(|e| e.color);
+      let edge = style
+        .edge_form
+        .as_ref()
+        .filter(|e| !e.off)
+        .and_then(|e| e.color);
       (
         style.color,
         style.face_opacity.unwrap_or(style.opacity),
@@ -3403,87 +3412,92 @@ fn apply_directive(expr: &Expr, style: &mut StyleState) -> bool {
         true
       }
       "EdgeForm" => {
-        if args.is_empty() {
-          style.edge_form = Some(EdgeForm {
-            color: None,
-            thickness: None,
-            dashing: None,
-          });
-        } else {
-          let mut ef = EdgeForm {
-            color: None,
-            thickness: None,
-            dashing: None,
-          };
-          // Unwrap Lists and `Directive[…]` wrappers (at any depth):
-          // `EdgeForm[{GrayLevel[0, 0.5]}]`, `EdgeForm[Directive[Thick, Red]]`.
-          fn flatten_edge_directives<'a>(a: &'a Expr, out: &mut Vec<&'a Expr>) {
-            match a {
-              Expr::List(items) => {
-                items.iter().for_each(|i| flatten_edge_directives(i, out));
-              }
-              Expr::FunctionCall { name, args } if name == "Directive" => {
-                args.iter().for_each(|i| flatten_edge_directives(i, out));
-              }
-              other => out.push(other),
+        // Edge directives add to the edge style in force, as in 3D:
+        // `EdgeForm[Thick], …, EdgeForm[Red]` draws thick red edges.
+        // `EdgeForm[]` and `EdgeForm[None]` only switch the edge off.
+        let mut ef = style.edge_form.take().unwrap_or_default();
+        ef.off = true;
+        // Unwrap Lists and `Directive[…]` wrappers (at any depth):
+        // `EdgeForm[{GrayLevel[0, 0.5]}]`, `EdgeForm[Directive[Thick, Red]]`.
+        fn flatten_edge_directives<'a>(a: &'a Expr, out: &mut Vec<&'a Expr>) {
+          match a {
+            Expr::List(items) => {
+              items.iter().for_each(|i| flatten_edge_directives(i, out));
             }
-          }
-          let mut directives: Vec<&Expr> = Vec::new();
-          args
-            .iter()
-            .for_each(|a| flatten_edge_directives(a, &mut directives));
-          // `EdgeForm[{GrayLevel[0], Opacity[0.7]}]`: the opacity applies
-          // to the edge color, whichever order the two come in.
-          let mut edge_opacity: Option<f64> = None;
-          for a in directives {
-            if let Expr::FunctionCall { name: n2, args: a2 } = a
-              && n2 == "Opacity"
-              && let Some(o) = a2.first().and_then(expr_to_f64)
-            {
-              edge_opacity = Some(o.clamp(0.0, 1.0));
-              if let Some(c) = a2.get(1).and_then(parse_color) {
-                ef.color = Some(c);
-              }
-            } else if let Some(c) = parse_color(a) {
-              ef.color = Some(c);
-            } else if let Expr::FunctionCall { name: n2, args: a2 } = a {
-              // `EdgeForm[Thin]` arrives as `EdgeForm[Thickness[Tiny]]`.
-              if n2 == "Thickness" && a2.len() == 1 {
-                ef.thickness = symbolic_thickness_arg(&a2[0])
-                  .or_else(|| expr_to_f64(&a2[0]));
-              } else if n2 == "AbsoluteThickness" && a2.len() == 1 {
-                ef.thickness = symbolic_thickness_arg(&a2[0])
-                  .or_else(|| expr_to_f64(&a2[0]).map(|t| -t));
-              } else {
-                // `Dashing[…]` (`Dashed` evaluates to it): whatever the one
-                // directive parser makes of it.
-                let mut scratch = StyleState::default();
-                if apply_directive(a, &mut scratch) && scratch.dashing.is_some()
-                {
-                  ef.dashing = scratch.dashing;
-                }
-              }
-            } else if let Expr::Identifier(sym) = a
-              && let Some(t) = symbolic_thickness(sym)
-            {
-              // `EdgeForm[None]` names neither color nor width, so it
-              // draws no edge at all.
-              ef.thickness = Some(t);
-            } else {
-              // `Dashed`, `Dashing[…]`, …: whatever the one directive
-              // parser makes of it.
-              let mut scratch = StyleState::default();
-              if apply_directive(a, &mut scratch) && scratch.dashing.is_some() {
-                ef.dashing = scratch.dashing;
-              }
+            Expr::FunctionCall { name, args } if name == "Directive" => {
+              args.iter().for_each(|i| flatten_edge_directives(i, out));
             }
+            other => out.push(other),
           }
-          if let Some(o) = edge_opacity {
-            ef.color =
-              Some(ef.color.unwrap_or(Color::new(0.0, 0.0, 0.0)).with_alpha(o));
-          }
-          style.edge_form = Some(ef);
         }
+        let mut directives: Vec<&Expr> = Vec::new();
+        args
+          .iter()
+          .for_each(|a| flatten_edge_directives(a, &mut directives));
+        // `EdgeForm[{GrayLevel[0], Opacity[0.7]}]`: the opacity applies
+        // to the edge color, whichever order the two come in.
+        for a in directives {
+          // `EdgeForm[None]` names neither color nor width, so it draws
+          // no edge at all; any directive recognized below does.
+          let mut named = true;
+          if let Expr::FunctionCall { name: n2, args: a2 } = a
+            && n2 == "Opacity"
+            && let Some(o) = a2.first().and_then(expr_to_f64)
+          {
+            ef.opacity = Some(o.clamp(0.0, 1.0));
+            if let Some(c) = a2.get(1).and_then(parse_color) {
+              ef.color = Some(c);
+            }
+          } else if let Some(c) = parse_color(a) {
+            ef.color = Some(c);
+            // A color with an alpha channel sets the opacity as well.
+            if c.a < 1.0 {
+              ef.opacity = Some(c.a);
+            }
+          } else if let Expr::FunctionCall { name: n2, args: a2 } = a {
+            // `EdgeForm[Thin]` arrives as `EdgeForm[Thickness[Tiny]]`.
+            if n2 == "Thickness" && a2.len() == 1 {
+              ef.thickness =
+                symbolic_thickness_arg(&a2[0]).or_else(|| expr_to_f64(&a2[0]));
+            } else if n2 == "AbsoluteThickness" && a2.len() == 1 {
+              ef.thickness = symbolic_thickness_arg(&a2[0])
+                .or_else(|| expr_to_f64(&a2[0]).map(|t| -t));
+            } else {
+              // `Dashing[…]` (`Dashed` evaluates to it): whatever the one
+              // directive parser makes of it.
+              let mut scratch = StyleState::default();
+              if apply_directive(a, &mut scratch)
+                && matches!(n2.as_str(), "Dashing" | "AbsoluteDashing")
+              {
+                // `Dashing[{}]` turns an inherited dash pattern off.
+                ef.dashing = scratch.dashing;
+              } else {
+                named = false;
+              }
+            }
+          } else if let Expr::Identifier(sym) = a
+            && let Some(t) = symbolic_thickness(sym)
+          {
+            ef.thickness = Some(t);
+          } else {
+            // `Dashed`, `Dashing[…]`, …: whatever the one directive
+            // parser makes of it.
+            let mut scratch = StyleState::default();
+            if apply_directive(a, &mut scratch) && scratch.dashing.is_some() {
+              ef.dashing = scratch.dashing;
+            } else {
+              named = false;
+            }
+          }
+          if named {
+            ef.off = false;
+          }
+        }
+        if let Some(o) = ef.opacity {
+          ef.color =
+            Some(ef.color.unwrap_or(Color::new(0.0, 0.0, 0.0)).with_alpha(o));
+        }
+        style.edge_form = Some(ef);
         true
       }
       // `StrokeForm[color]`, `StrokeForm[{color, Opacity[a], Thickness[t],
@@ -17169,7 +17183,7 @@ fn edge_stroke(
   svg_w: f64,
 ) -> Option<(Color, f64)> {
   let ef = style.edge_form.as_ref()?;
-  if ef.color.is_none() && ef.thickness.is_none() && ef.dashing.is_none() {
+  if ef.off {
     return None;
   }
   Some((

@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `EdgeForm` in `Graphics` adds to the edge style in force, as in
+    `Graphics3D`: `EdgeForm[Thick]` followed by `EdgeForm[Red]` draws thick
+    red edges, and `EdgeForm[None]` only switches the edges off.
+- Notebook text set in the Wingdings font shows the font's pictures (☺)
+    instead of the letters they are typed with (J).
 - `ParametricPlot` and `PolarPlot` honor an explicit `PlotRangePadding`:
     it widens an explicit `PlotRange` and replaces the default margin
     around the curve, so primitives drawn just outside the range stay
