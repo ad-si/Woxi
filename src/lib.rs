@@ -4818,6 +4818,16 @@ fn is_text_layout(expr: &syntax::Expr) -> bool {
 }
 
 fn render_grid_if_needed(expr: syntax::Expr) -> syntax::Expr {
+  if let Some(rendered) =
+    render_with_upright_letters(&expr, |e| render_grid_if_needed(e.clone()))
+  {
+    // A result that is not drawn here keeps its own spelling.
+    return if contains_graphics_placeholder(&rendered) {
+      rendered
+    } else {
+      expr
+    };
+  }
   // A `Pane` with a `BaseStyle` around text (`Pane[Text[table], …]`, or
   // `Text[Pane[table, …]]`) sets that text in the style's directives, as
   // `render_visual_display_pipeline` does for a pane of any content.
@@ -6683,12 +6693,11 @@ fn render_flip_view_if_needed(expr: syntax::Expr) -> syntax::Expr {
 /// fraction in it is drawn at the reduced size of a nested one — the
 /// `Text` itself is gone by the time the layout renderers see the content.
 fn render_visual_display_pipeline(expr: &syntax::Expr) -> syntax::Expr {
-  // `TraditionalForm[Text[…]]` sets its content as upright text; spell it
-  // the way the passes below draw that (see the function).
-  if let Some(upright) =
-    functions::graphics::text_in_traditional_form_upright(expr)
+  // `TraditionalForm[Text[…]]` sets its content as upright text.
+  if let Some(rendered) =
+    render_with_upright_letters(expr, render_visual_display_pipeline)
   {
-    return render_visual_display_pipeline(&upright);
+    return rendered;
   }
   // A `Pane` with a `BaseStyle` sets what it shows in the style's
   // directives, and a `Background` among them fills the whole pane box.
@@ -6777,6 +6786,32 @@ fn render_magnified_layout(expr: &syntax::Expr) -> Option<syntax::Expr> {
     w * factor,
     h * factor,
   )))
+}
+
+/// Draw `expr` with `render` when it holds text whose one-letter symbols
+/// stay upright, `None` when there is none.
+///
+/// A `TraditionalForm[Text[…]]` is spelled with the `SingleLetterItalics ->
+/// False` it implies. The layout passes (`Grid`, `Column`, …) typeset their
+/// items one by one without seeing that option on a style around the layout,
+/// so it is switched on around them.
+fn render_with_upright_letters(
+  expr: &syntax::Expr,
+  render: fn(&syntax::Expr) -> syntax::Expr,
+) -> Option<syntax::Expr> {
+  if let Some(upright) =
+    functions::graphics::text_in_traditional_form_upright(expr)
+  {
+    return Some(render(&upright));
+  }
+  if !functions::graphics::single_letter_italics_off()
+    && functions::graphics::is_shown_with_upright_letters(expr)
+  {
+    return Some(functions::graphics::without_single_letter_italics(|| {
+      render(expr)
+    }));
+  }
+  None
 }
 
 /// Whether `expr` is `Text[content]`, possibly inside display wrappers
