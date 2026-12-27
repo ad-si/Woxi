@@ -51449,19 +51449,6 @@ fn fill_bare_picture(svg: &str) -> String {
     }
     let root = &head[head.rfind("<svg ")?..];
     let area = &svg[clip..];
-    // Only a clip over the whole drawing area (`plotClip_WxH`, or
-    // `plotClip_edge_<sides>_WxH` when it bleeds past an explicit range
-    // for edge strokes) marks a picture filling its size; a narrowed one
-    // carries its bounds after the size.
-    let id = find_svg_attr(&area[..area.find('>')?], "id")?;
-    let id = id.strip_prefix("plotClip_")?;
-    let id = id
-      .strip_prefix("edge_")
-      .and_then(|rest| Some(&rest[rest.find('_')? + 1..]))
-      .unwrap_or(id);
-    if id.contains('_') {
-      return None;
-    }
     let area = &area[area.find("<rect ")?..];
     let number = |attr: Option<&str>| attr?.parse::<f64>().ok();
     // The clip is in the picture's own units, which a magnified one is not
@@ -51469,12 +51456,18 @@ fn fill_bare_picture(svg: &str) -> String {
     let mut view_box = find_svg_attr(root, "viewBox")?.split_whitespace();
     let (w, h) = (number(view_box.nth(2))?, number(view_box.next())?);
     let area = &area[..area.find('>')?];
-    // A bleeding clip starts that far before the drawing area and reaches
-    // as far past it.
-    let bleed_x = number(find_svg_attr(area, " x"))?.min(0.0);
-    let bleed_y = number(find_svg_attr(area, " y"))?.min(0.0);
-    let area_w = number(find_svg_attr(area, " width"))? + 2.0 * bleed_x;
-    let area_h = number(find_svg_attr(area, " height"))? + 2.0 * bleed_y;
+    // A clip may reach past the drawing area by the same amount on both
+    // sides (room for the outer half of a line along an explicit range's
+    // edge); the drawing area is what lies between.
+    let (x, y) = (
+      number(find_svg_attr(area, " x"))?,
+      number(find_svg_attr(area, " y"))?,
+    );
+    if x > 0.0 || y > 0.0 {
+      return None;
+    }
+    let area_w = number(find_svg_attr(area, " width"))? + 2.0 * x;
+    let area_h = number(find_svg_attr(area, " height"))? + 2.0 * y;
     // The height of a picture is rounded to whole points, so its margin is
     // only one point up to that rounding.
     let is_bare =
