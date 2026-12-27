@@ -647,6 +647,10 @@ fn quadratic_spline_peaks(vals: &[f64]) -> Vec<(f64, f64)> {
 }
 
 pub fn accumulate_ast(list: &Expr) -> Result<Expr, InterpreterError> {
+  // (`Infinity` is `DirectedInfinity[1]`, an expression with one part.)
+  if matches!(list, Expr::Identifier(s) if s == "Infinity") {
+    return Ok(list.clone());
+  }
   // Determine the head to wrap the result in and the items to accumulate over.
   let (items, head): (&[Expr], Option<String>) = match list {
     Expr::List(items) => (items.as_slice(), None),
@@ -814,13 +818,27 @@ pub fn successive_ast(
   }
 }
 
+/// Applies the function of a `Scan`: the value of a `Return` that ends it.
+fn scan_step(
+  func: &Expr,
+  item: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let value = apply_func_ast(func, item)?;
+  Ok(
+    crate::evaluator::is_literal_return(&value)
+      .then(|| crate::evaluator::take_return(value)),
+  )
+}
+
 /// AST-based Scan: apply function to each element for side effects.
 /// Returns Null but evaluates function on each element.
 pub fn scan_ast(func: &Expr, list: &Expr) -> Result<Expr, InterpreterError> {
   match list {
     Expr::List(items) => {
       for item in items {
-        apply_func_ast(func, item)?;
+        if let Some(value) = scan_step(func, item)? {
+          return Ok(value);
+        }
       }
     }
     // Rational / Complex are atoms — no parts to scan over.
@@ -833,7 +851,9 @@ pub fn scan_ast(func: &Expr, list: &Expr) -> Result<Expr, InterpreterError> {
       match decompose_expr(list) {
         ExprForm::Composite { children, .. } => {
           for child in &children {
-            apply_func_ast(func, child)?;
+            if let Some(value) = scan_step(func, child)? {
+              return Ok(value);
+            }
           }
         }
         ExprForm::Atom(_) => {
@@ -860,7 +880,9 @@ pub fn scan_levelspec_ast(
   match parts {
     Expr::List(ref items) => {
       for item in items {
-        apply_func_ast(func, item)?;
+        if let Some(value) = scan_step(func, item)? {
+          return Ok(value);
+        }
       }
       Ok(null_expr())
     }

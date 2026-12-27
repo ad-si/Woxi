@@ -83,7 +83,7 @@ pub(crate) fn as_power(e: &Expr) -> Option<(Expr, Expr)> {
 }
 
 /// `(a, b)` for `e == a var + b`.
-pub(super) fn linear(e: &Expr, var: &str) -> Option<(Expr, Expr)> {
+pub(crate) fn linear(e: &Expr, var: &str) -> Option<(Expr, Expr)> {
   let coefficients = polynomial(e, var)?;
   match coefficients.as_slice() {
     [b, a] => Some((a.clone(), b.clone())),

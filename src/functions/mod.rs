@@ -106,6 +106,7 @@ pub(crate) mod integrate_constant_base;
 pub mod integrate_exponential_integrals;
 pub mod integrate_kernels;
 pub mod integrate_poles;
+pub mod integrate_refusals;
 pub mod integrate_singular;
 pub mod integrate_substitution;
 pub mod integrate_switches;
@@ -224,6 +225,7 @@ pub mod window_expand;
 #[cfg(target_os = "windows")]
 pub mod windows;
 pub mod wl_serialize;
+pub mod world_plot_package;
 pub mod wxf_ast;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod xlsx_ast;

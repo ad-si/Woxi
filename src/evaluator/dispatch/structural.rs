@@ -19,7 +19,23 @@ pub(crate) fn report_invalid_parameters(args: &[Expr]) -> bool {
       &[&args[0], &unevaluated("Function", args)],
     ));
   }
-  !valid
+  let repeated = match &args[0] {
+    Expr::List(items) => items.iter().enumerate().find_map(|(i, item)| {
+      matches!(item, Expr::Identifier(name)
+      if items[..i].iter().any(|e| {
+        matches!(e, Expr::Identifier(n) if n == name)
+      }))
+      .then_some(item)
+    }),
+    _ => None,
+  };
+  if valid && let Some(repeated) = repeated {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "Function::fdup: Duplicate parameter {} found in {}.",
+      &[repeated, &args[0]],
+    ));
+  }
+  !valid || repeated.is_some()
 }
 
 pub fn dispatch_structural(

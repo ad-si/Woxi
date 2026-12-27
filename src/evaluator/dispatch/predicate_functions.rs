@@ -687,6 +687,23 @@ pub fn dispatch_predicate_functions(
       ]));
       return Some(Ok(held));
     }
+    "SquareFreeQ"
+      if args.len() > 2
+        && args[2..]
+          .iter()
+          .any(|a| !super::arg_count::is_option_arg(a)) =>
+    {
+      let bad = args[2..]
+        .iter()
+        .find(|a| !super::arg_count::is_option_arg(a))?;
+      let held = unevaluated("SquareFreeQ", args);
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "SquareFreeQ::nonopt: Options expected (instead of {}) beyond \
+         position 1 in {}. An option must be a rule or a list of rules.",
+        &[bad, &held],
+      ));
+      return Some(Ok(held));
+    }
     "SquareFreeQ" if args.len() == 2 => {
       let vars: Vec<Expr> = match &args[1] {
         Expr::List(vs) if vs.is_empty() => {
@@ -1120,6 +1137,20 @@ pub fn dispatch_predicate_functions(
       // Between[x, Interval[…]] (or a CenteredInterval) is membership of the
       // number, or the whole sub-interval, x in the interval.
       if crate::functions::interval_ast::is_interval_like(range_expr) {
+        let within = crate::functions::interval_ast::is_interval(x)
+          .and(crate::functions::interval_ast::is_interval(range_expr));
+        if let Some(spans) = within {
+          let clauses = spans
+            .iter()
+            .map(|(lo, hi)| Expr::Comparison {
+              operands: vec![(*lo).clone(), x.clone(), (*hi).clone()],
+              operators: vec![ComparisonOp::LessEqual, ComparisonOp::LessEqual],
+            })
+            .collect();
+          return Some(crate::evaluator::evaluate_expr_to_expr(&call(
+            "Or", clauses,
+          )));
+        }
         if crate::functions::interval_ast::member_q_decidable(range_expr, x) {
           return Some(crate::functions::interval_ast::interval_member_q_ast(
             &[range_expr.clone(), x.clone()],
@@ -1235,7 +1266,7 @@ pub fn dispatch_predicate_functions(
     "MemberQ" if (2..=4).contains(&args.len()) => {
       return Some(crate::functions::predicate_ast::member_q_ast(args));
     }
-    "FreeQ" if args.len() == 2 || args.len() == 3 => {
+    "FreeQ" if (2..=4).contains(&args.len()) => {
       return Some(crate::functions::predicate_ast::free_q_ast(args));
     }
     "MatchQ" if args.len() == 2 => {

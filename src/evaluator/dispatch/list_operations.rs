@@ -44,7 +44,10 @@ fn listrp_invalid_atom(e: &Expr) -> bool {
     Expr::List(_) => false,
     Expr::String(_) | Expr::Association(_) => true,
     Expr::Identifier(s)
-      if matches!(s.as_str(), "True" | "False" | "ComplexInfinity") =>
+      if matches!(
+        s.as_str(),
+        "True" | "False" | "ComplexInfinity" | "Infinity"
+      ) =>
     {
       true
     }
@@ -304,7 +307,11 @@ fn validate_take_extreme(name: &str, args: &[Expr]) -> Option<TakeExtreme> {
   let Expr::List(items) = &args[0] else {
     return None;
   };
-  let len = items.len() as i128;
+  // Entries like `Missing[…]` are not counted.
+  let len = items
+    .iter()
+    .filter(|item| !list_helpers_ast::is_excluded_by_default(item))
+    .count() as i128;
   let spec = &args[1];
 
   // UpTo[k] with a non-negative k clamps to the available length.
@@ -1164,7 +1171,8 @@ fn tree_node(e: &Expr) -> Option<(&Expr, Vec<&Expr>)> {
   {
     let children = match &args[1] {
       Expr::List(cs) => cs.iter().collect(),
-      _ => Vec::new(), // None or any other spec → leaf
+      Expr::Identifier(s) if s == "None" => Vec::new(),
+      _ => return None,
     };
     return Some((&args[0], children));
   }
@@ -1972,9 +1980,24 @@ fn with_held_default(
 fn block_map_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let echo = || Ok(unevaluated("BlockMap", args));
   let positive = |e: &Expr| matches!(e, Expr::Integer(n) if (1..=i64::MAX as i128).contains(n));
-  for spec in &args[2..] {
+  // An atom has no blocks, whatever their size.
+  if args.len() > 3
+    && matches!(&args[1], Expr::Integer(_) | Expr::Real(_) | Expr::String(_))
+  {
+    crate::emit_message(
+      "BlockMap::ldep: The expression has insufficient depth 1.",
+    );
+    return echo();
+  }
+  for (i, spec) in args[2..].iter().enumerate() {
     let valid = match spec {
       Expr::List(sizes) => !sizes.is_empty() && sizes.iter().all(positive),
+      // The last blocks may be shorter.
+      Expr::FunctionCall { name, args: size }
+        if i == 0 && name == "UpTo" && size.len() == 1 =>
+      {
+        positive(&size[0])
+      }
       other => positive(other),
     };
     if !valid {
@@ -2022,8 +2045,10 @@ fn block_map_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
     return echo();
   }
-  let blocks =
-    crate::evaluator::evaluate_function_call_ast("Partition", &args[1..])?;
+  // Blocks under a head that takes no such arguments are no calls of it.
+  let blocks = crate::quietly(|| {
+    crate::evaluator::evaluate_function_call_ast("Partition", &args[1..])
+  })?;
   // `Partition` keeps the head of its subject; the blocks are collected in
   // lists down to the last block level.
   fn apply(
@@ -3110,6 +3135,9 @@ pub fn dispatch_list_operations(
       // A trailing `SameTest -> f` option replaces the default SameQ
       // convergence test.
       let (pos, same_test) = split_same_test_option(args);
+      if pos.len() > 3 {
+        return Some(Ok(argument_count_refused(name, args)));
+      }
       // The optional third argument accepts Infinity (the default) or a
       // non-negative machine integer; anything else emits ::intnm.
       let max_iter = if pos.len() == 3 {
@@ -3173,6 +3201,18 @@ pub fn dispatch_list_operations(
     }
     "MapIndexed" if args.len() == 2 => {
       return Some(list_helpers_ast::map_indexed_ast(&args[0], &args[1]));
+    }
+    "MapIndexed"
+      if args.len() == 3
+        && matches!(crate::functions::expr_form::rule_parts(&args[2]),
+          Some((Expr::Identifier(o), _, _)) if o == "Heads") =>
+    {
+      return Some(list_helpers_ast::map_indexed_with_level_heads_ast(
+        &args[0],
+        &args[1],
+        &Expr::List(vec![Expr::Integer(1)].into()),
+        &args[2],
+      ));
     }
     "MapIndexed" if args.len() == 3 => {
       return Some(list_helpers_ast::map_indexed_with_level_ast(
@@ -3771,9 +3811,15 @@ pub fn dispatch_list_operations(
       };
       let uneval = || Some(Ok(unevaluated("Partition", args)));
       let ilsmp = |position: usize| {
+        // With an offset, the size may be zero.
+        let (tag, sign) = if position == 2 && args.len() > 2 {
+          ("ilsmn", "non-negative")
+        } else {
+          ("ilsmp", "positive")
+        };
         crate::emit_message(&crate::syntax::format_message_with_expr(
           &format!(
-            "Partition::ilsmp: Single or list of positive machine-sized integers expected at position {position} of "
+            "Partition::{tag}: Single or list of {sign} machine-sized integers expected at position {position} of "
           ),
           &unevaluated("Partition", args),
           ".",
@@ -3950,8 +3996,15 @@ pub fn dispatch_list_operations(
       {
         display_args[1] = ut_args[0].clone();
       }
+      let (tag, sign) = if args.len() > 2 {
+        ("ilsmn", "non-negative")
+      } else {
+        ("ilsmp", "positive")
+      };
       crate::emit_message(&crate::syntax::format_message_with_expr(
-        "Partition::ilsmp: Single or list of positive machine-sized integers expected at position 2 of ",
+        &format!(
+          "Partition::{tag}: Single or list of {sign} machine-sized integers expected at position 2 of "
+        ),
         &call("Partition", display_args),
         ".",
       ));
@@ -4193,6 +4246,48 @@ pub fn dispatch_list_operations(
       }
       return Some(Ok(unevaluated("Signature", args)));
     }
+    // Signature[list, p] counts the pairs that p does not decide with True
+    // or False as inversions.
+    "Signature" if args.len() == 2 => {
+      let children = match &args[0] {
+        Expr::Association(_) | Expr::String(_) => None,
+        other => crate::functions::list_helpers_ast::expr_children(other),
+      };
+      let Some(items) = children else {
+        if !matches!(&args[0], Expr::Pattern { .. }) {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Signature::normal: Nonatomic expression expected at position 1 in ",
+            &unevaluated("Signature", args),
+            ".",
+          ));
+        }
+        return Some(Ok(unevaluated("Signature", args)));
+      };
+      let mut inversions: u64 = 0;
+      for (i, a) in items.iter().enumerate() {
+        for b in &items[i + 1..] {
+          let decided =
+            match crate::functions::list_helpers_ast::apply_func_to_args(
+              &args[1],
+              &[a.clone(), b.clone()],
+            ) {
+              Ok(v) => {
+                matches!(&v, Expr::Identifier(s) if s == "True" || s == "False")
+              }
+              Err(e) => return Some(Err(e)),
+            };
+          if decided {
+            continue;
+          }
+          if crate::evaluator::pattern_matching::expr_equal(a, b) {
+            return Some(Ok(Expr::Integer(0)));
+          }
+          inversions += 1;
+        }
+      }
+      let sign = if inversions.is_multiple_of(2) { 1 } else { -1 };
+      return Some(Ok(Expr::Integer(sign)));
+    }
     "Subsets" if !args.is_empty() && args.len() <= 3 => {
       return Some(list_helpers_ast::subsets_ast(args));
     }
@@ -4372,6 +4467,17 @@ pub fn dispatch_list_operations(
     "Groupings" if args.len() == 2 => {
       return Some(list_helpers_ast::groupings_ast(args));
     }
+    // Groupings[n, ops, h] puts h around each grouping.
+    "Groupings" if args.len() == 3 => {
+      return Some(match list_helpers_ast::groupings_ast(args) {
+        Ok(Expr::List(ref groupings)) => groupings
+          .iter()
+          .map(|g| crate::evaluator::apply_function_to_arg(&args[2], g))
+          .collect::<Result<Vec<_>, _>>()
+          .map(|v| Expr::List(v.into())),
+        other => other,
+      });
+    }
     "PeakDetect" if !args.is_empty() && args.len() <= 5 => {
       return Some(list_helpers_ast::peak_detect_ast(args));
     }
@@ -4431,6 +4537,39 @@ pub fn dispatch_list_operations(
           args: args.to_vec().into(),
         }));
       }
+      // Without dimensions, the first position sets the depth of all.
+      if args.len() == 1
+        && let Expr::List(rules) = &args[0]
+        && let depth = sparse_rules_rank(&rules.iter().collect::<Vec<_>>())
+        && let Some(bad) = rules.iter().find(|rule| {
+          let (Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }) =
+            rule
+          else {
+            return false;
+          };
+          match pattern.as_ref() {
+            Expr::Integer(_) => depth != 1,
+            Expr::List(p) => {
+              // (A sequence pattern may stand for any number of indices.)
+              p.iter().all(|i| {
+                matches!(i, Expr::Integer(_) | Expr::Real(_))
+                  || matches!(i, Expr::Pattern { blank_type: 1, .. })
+              }) && p.len() != depth
+            }
+            _ => false,
+          }
+        })
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          &format!(
+            "SparseArray::posr: The left-hand side of {{}} in {{}} is not a \
+             position or a pattern that will match the position of an element \
+             in an array with depth {depth}."
+          ),
+          &[bad, &args[0]],
+        ));
+        return Some(Ok(unevaluated("SparseArray", args)));
+      }
       // A rule whose position cannot lie inside the given dimensions is
       // reported with SparseArray::posd and the call stays unevaluated.
       if args.len() >= 2
@@ -4479,6 +4618,22 @@ pub fn dispatch_list_operations(
           }
         }
         return Some(evaluate_expr_to_expr(&call1("Normal", strip(&args[0]))));
+      }
+      // A series that could not be expanded is its function.
+      if let Expr::FunctionCall { name, args: series } = &args[0]
+        && name == "Series"
+        && series.len() >= 2
+      {
+        return Some(Ok(series[0].clone()));
+      }
+      // An array that could not be made stays as written.
+      if let Expr::FunctionCall { name, args: array } = &args[0]
+        && name == "SparseArray"
+        && let [rules, dims] = &array[..]
+        && !matches!(rules, Expr::Identifier(_))
+        && sparse_array_misplaced_rule(rules, dims).is_some()
+      {
+        return Some(Ok(args[0].clone()));
       }
       // Normal[RootSum[f, form]] writes the sum out over the roots.
       if let Expr::FunctionCall {
@@ -4536,6 +4691,13 @@ pub fn dispatch_list_operations(
         && (na_args.len() == 1 || na_args.len() == 2)
         && matches!(&na_args[0], Expr::List(_))
       {
+        // (A machine number among them makes all of them machine numbers.)
+        if na_args.len() == 1 && crate::syntax::contains_inexact(&na_args[0]) {
+          return Some(crate::evaluator::evaluate_function_call_ast(
+            "N",
+            &na_args[..1],
+          ));
+        }
         return Some(Ok(na_args[0].clone()));
       }
       // Normal[ByteArray["base64"]] extracts the byte list
@@ -4842,6 +5004,15 @@ pub fn dispatch_list_operations(
       let heads = normal_head_spec_names(&args[1]);
       // No head to convert leaves the expression as it is.
       if heads.is_empty() {
+        // (A sparse array is made dense whatever the second argument.)
+        if matches!(&args[0], Expr::FunctionCall { name, .. }
+          if name == "SparseArray")
+        {
+          return Some(crate::evaluator::evaluate_function_call_ast(
+            "Normal",
+            &args[..1],
+          ));
+        }
         return Some(Ok(args[0].clone()));
       }
       return Some(Ok(normal_with_heads(&args[0], &heads)));
@@ -4881,6 +5052,17 @@ pub fn dispatch_list_operations(
     // they are not operator forms — `Drop[1][list]` is `1[list]`.)
     "Take" | "Drop" if args.len() == 1 => {
       return Some(Ok(args[0].clone()));
+    }
+    // A graph is an atom without elements to take.
+    "Take" | "Drop"
+      if let [graph, Expr::Integer(n)] = args
+        && *n != 0
+        && matches!(graph, Expr::FunctionCall { name, .. } if name == "Graph")
+        && crate::functions::predicate_ast::is_fully_atomic_object(graph) =>
+    {
+      let (from, to) = if *n > 0 { (1, *n) } else { (*n, -1) };
+      list_helpers_ast::take_drop_message(name, from, to, graph);
+      return Some(Ok(unevaluated(name, args)));
     }
     // A machine real with an integer value counts as that integer in a
     // sequence specification: `Take[list, 2.]` is `Take[list, 2]`.
@@ -5116,6 +5298,14 @@ pub fn dispatch_list_operations(
       // ReverseSort[list, p] sorts by p then reverses
       // (The arguments are evaluated already; evaluating them again would
       // repeat their messages.)
+      // (Equal values of an association keep their order.)
+      let turned = match args {
+        [Expr::Association(pairs)] => {
+          Some([Expr::Association(pairs.iter().rev().cloned().collect())])
+        }
+        _ => None,
+      };
+      let args = turned.as_ref().map_or(args, |t| &t[..]);
       let mut sorted =
         match crate::evaluator::evaluate_function_call_ast("Sort", args) {
           Ok(v) => v,
@@ -5291,6 +5481,9 @@ pub fn dispatch_list_operations(
     }
     "FixedPointList" if args.len() >= 2 => {
       let (pos, same_test) = split_same_test_option(args);
+      if pos.len() > 3 {
+        return Some(Ok(argument_count_refused(name, args)));
+      }
       let max_iter = if pos.len() == 3 {
         // The iteration bound must be a non-negative integer; anything else
         // (e.g. All) is rejected with intnm rather than silently ignored,
@@ -5436,7 +5629,6 @@ pub fn dispatch_list_operations(
       // permutation specification, whatever the first argument.
       if !matches!(&args[1], Expr::List(_) | Expr::Integer(_))
         && !matches!(&args[1], Expr::FunctionCall { name: h, .. } if h == "TwoWayRule")
-        && !matches!(&args[1], Expr::Rule { .. })
       {
         crate::emit_message(&crate::syntax::format_message_pieces(&[
           crate::syntax::MessagePiece::Text(format!(
@@ -5550,6 +5742,11 @@ pub fn dispatch_list_operations(
       };
       let result =
         list_helpers_ast::tensor_transpose_ast(&args[0], perm.as_deref());
+      if crate::functions::calculus_ast::is_ragged(&args[0]) {
+        crate::emit_message(
+          "TensorTranspose::rect: Nonrectangular array encountered.",
+        );
+      }
       return Some(Ok(match result {
         TensorTransposeResult::Ok(e) => e,
         TensorTransposeResult::RankError { rank } => {
@@ -5757,6 +5954,35 @@ pub fn dispatch_list_operations(
           )
       {
         return Some(Ok(result));
+      }
+      if let Expr::FunctionCall {
+        name,
+        args: parameters,
+      } = &args[0]
+        && match name.as_str() {
+          "StudentTDistribution" | "WeibullDistribution" => {
+            parameters.len() == 3
+          }
+          "FRatioDistribution"
+          | "TriangularDistribution"
+          | "MaxwellDistribution"
+          | "LevyDistribution"
+          | "KumaraswamyDistribution" => parameters.iter().any(|p| match p {
+            Expr::List(range) => !range
+              .iter()
+              .all(crate::functions::predicate_ast::is_numeric_q),
+            _ => !crate::functions::predicate_ast::is_numeric_q(p),
+          }),
+          _ => false,
+        }
+      {
+        return Some(crate::evaluator::evaluate_function_call_ast(
+          "Quantile",
+          &[
+            args[0].clone(),
+            crate::functions::math_ast::make_rational(1, 2),
+          ],
+        ));
       }
       return Some(list_helpers_ast::median_ast(&args[0]));
     }
@@ -6053,6 +6279,7 @@ pub fn dispatch_list_operations(
       if let Expr::FunctionCall { name: tn, args: ta } = &args[0]
         && tn == "Tree"
         && ta.len() == 2
+        && tree_node(&args[0]).is_some()
       {
         return Some(Ok(if name == "TreeData" {
           ta[0].clone()
@@ -6699,6 +6926,32 @@ pub fn dispatch_list_operations(
         }
       }
     }
+    // TakeLargest[list, n, p] ranks the elements with the ordering function p.
+    "TakeLargest" | "TakeSmallest"
+      if args.len() == 3
+        && matches!(&args[0], Expr::List(_))
+        && !crate::syntax::is_rule_expr(&args[2]) =>
+    {
+      if let (Expr::List(items), Expr::Integer(n)) = (&args[0], &args[1])
+        && *n > items.len() as i128
+      {
+        crate::emit_message(&format!(
+          "{name}::insuff: Cannot take {n} element(s) from a list of length \
+           {}.",
+          items.len()
+        ));
+        return Some(Ok(unevaluated(name, args)));
+      }
+      return dispatch_list_operations(
+        &format!("{name}By"),
+        &[
+          args[0].clone(),
+          Expr::Identifier("Identity".to_string()),
+          args[1].clone(),
+          args[2].clone(),
+        ],
+      );
+    }
     "TakeLargest" if args.len() == 3 => {
       if let Some(n) = expr_to_i128(&args[1])
         && let Some(forms) = parse_excluded_forms(&args[2])
@@ -6837,6 +7090,13 @@ pub fn dispatch_list_operations(
     }
     "TensorRank" if args.len() == 1 => {
       return Some(list_helpers_ast::tensor_rank_ast(&args[0]));
+    }
+    "TensorSymmetry" if args.len() == 2 => {
+      return Some(
+        crate::functions::linear_algebra_ast::tensor_symmetry_of_slots_ast(
+          args,
+        ),
+      );
     }
     "TensorSymmetry" if args.len() == 1 => {
       return Some(crate::functions::linear_algebra_ast::tensor_symmetry_ast(
@@ -7218,6 +7478,14 @@ pub fn dispatch_list_operations(
             crate::emit_message(
               "Indexed::ind: The index 0 is not a nonzero integer.",
             );
+            return Some(Ok(unevaluated("Indexed", args)));
+          }
+          other if crate::functions::predicate_ast::is_numeric_q(other) => {
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "Indexed::ind: The index ",
+              other,
+              " is not a nonzero integer.",
+            ));
             return Some(Ok(unevaluated("Indexed", args)));
           }
           _ => {
@@ -8400,24 +8668,58 @@ pub fn dispatch_list_operations(
           continue;
         }
         let has_pat = rule.sub.iter().any(has_pattern_element);
+        // Literal elements are found one by one, wherever they stand.
+        if !has_pat {
+          let elements: Vec<String> = list.iter().map(expr_to_string).collect();
+          let wanted: Vec<String> =
+            rule.sub.iter().map(expr_to_string).collect();
+          while replacements_done < max_replacements {
+            let mut found: Vec<usize> = Vec::with_capacity(k);
+            for element in &wanted {
+              let Some(at) = (0..n).find(|i| {
+                !consumed[*i] && !found.contains(i) && elements[*i] == *element
+              }) else {
+                break;
+              };
+              found.push(at);
+            }
+            if found.len() < k {
+              break;
+            }
+            let values =
+              Expr::List(found.iter().map(|&i| list[i].clone()).collect());
+            let replaced = match rule.replacement {
+              Some(replacement) => {
+                match crate::evaluator::pattern_matching::instantiate_replacement(
+                  replacement,
+                  &[],
+                ) {
+                  Ok(None) => break,
+                  Ok(Some(r)) => evaluate_expr_to_expr(&r).unwrap_or(values),
+                  Err(_) => values,
+                }
+              }
+              None => values,
+            };
+            // (It stands where the first of them was.)
+            replacement_at[found[0]] = Some(replaced);
+            for i in found {
+              consumed[i] = true;
+            }
+            replacements_done += 1;
+          }
+          continue;
+        }
         // Enumerate k-combinations of 0..n in lexicographic order.
         let mut combo: Vec<usize> = (0..k).collect();
         loop {
           if !combo.iter().any(|&idx| consumed[idx]) {
             let values =
               Expr::List(combo.iter().map(|&idx| list[idx].clone()).collect());
-            let bindings = if has_pat {
-              crate::evaluator::pattern_matching::match_pattern(
-                &values,
-                rule.match_pat,
-              )
-            } else if combo.iter().enumerate().all(|(j, &idx)| {
-              expr_to_string(&list[idx]) == expr_to_string(&rule.sub[j])
-            }) {
-              Some(Vec::new())
-            } else {
-              None
-            };
+            let bindings = crate::evaluator::pattern_matching::match_pattern(
+              &values,
+              rule.match_pat,
+            );
             if let Some(bindings) = bindings {
               let replaced = match rule.replacement {
                 Some(repl) => {
@@ -8478,6 +8780,32 @@ pub fn dispatch_list_operations(
       return Some(Ok(Expr::List(result.into())));
     }
     // KeySortBy[assoc, f] — sort association by applying f to keys
+    "KeySortBy"
+      if args.len() == 2 && !matches!(&args[0], Expr::Association(_)) =>
+    {
+      let association = matches!(&args[0], Expr::List(items)
+        if items.iter().all(crate::syntax::is_rule_expr))
+      .then(|| {
+        crate::evaluator::evaluate_function_call_ast("Association", &args[..1])
+      });
+      return Some(match association {
+        Some(Ok(a @ Expr::Association(_))) => {
+          crate::evaluator::evaluate_function_call_ast(
+            name,
+            &[a, args[1].clone()],
+          )
+        }
+        Some(Err(e)) => Err(e),
+        _ => {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "KeySortBy::invrl: The argument ",
+            &args[0],
+            " is not a valid Association or a list of rules.",
+          ));
+          Ok(unevaluated(name, args))
+        }
+      });
+    }
     "KeySortBy" if args.len() == 2 => {
       if let Expr::Association(pairs) = &args[0] {
         let func = &args[1];
@@ -8948,7 +9276,10 @@ pub fn dispatch_list_operations(
         && items.iter().all(|item| {
           use crate::evaluator::pattern_matching::is_number;
           match item {
-            Expr::List(points) => points.iter().all(is_number),
+            Expr::List(points) => points.iter().all(|p| {
+              is_number(p)
+                || crate::functions::math_ast::expr_to_rational(p).is_some()
+            }),
             point => is_number(point),
           }
         })
@@ -9172,6 +9503,15 @@ pub fn dispatch_list_operations(
         && permutation_list_indices(name, &args[0], false).is_none() =>
     {
       emit_permlist(name, &args[0]);
+      return Some(Ok(unevaluated(name, args)));
+    }
+    // Neither have cycles with repeated points.
+    "PermutationLength" | "PermutationSupport" | "PermutationMax"
+    | "PermutationMin"
+      if args.len() == 1
+        && cycles_arg(&args[0]).is_some()
+        && valid_cycles(&args[0]).is_none() =>
+    {
       return Some(Ok(unevaluated(name, args)));
     }
     // PermutationLength[perm] — number of non-fixed points
@@ -9436,9 +9776,13 @@ pub fn dispatch_list_operations(
         }
         let paths = subsetmap_positions(subject, &args[2])?;
         // Extract the elements at those positions, in spec order.
+        // (Position 0 is the head.)
         let subset: Vec<Expr> = paths
           .iter()
-          .filter_map(|p| get_at_path(subject, p))
+          .filter_map(|p| match p[..] {
+            [0] => Some(Expr::Identifier("List".to_string())),
+            _ => get_at_path(subject, p),
+          })
           .collect();
         // Apply f to the extracted sublist (as a single list argument).
         let mapped =
@@ -9453,12 +9797,22 @@ pub fn dispatch_list_operations(
               && subset.len() == paths.len() =>
           {
             let mut result = subject.clone();
+            let mut head = None;
             for (path, val) in paths.iter().zip(mapped_items.iter()) {
-              if let Some(updated) = set_at_path(&result, path, val) {
+              if path[..] == [0] {
+                head = Some(val);
+              } else if let Some(updated) = set_at_path(&result, path, val) {
                 result = updated;
               }
             }
-            return Some(Ok(result));
+            return Some(match (head, &result) {
+              (Some(head), Expr::List(items)) => {
+                crate::evaluator::function_application::apply_curried_call(
+                  head, items,
+                )
+              }
+              _ => Ok(result),
+            });
           }
           _ => {
             crate::emit_message(&crate::syntax::format_message_with_expr(
@@ -10543,7 +10897,14 @@ fn nearest_distance(a: &Expr, b: &Expr) -> Option<f64> {
     (Expr::List(va), Expr::List(vb)) if va.len() == vb.len() => {
       let mut sum = 0.0;
       for (x, y) in va.iter().zip(vb.iter()) {
-        let dx = expr_to_f64(x)? - expr_to_f64(y)?;
+        // Exact coordinates such as `1/Sqrt[2]` (from `CirclePoints`) are
+        // measured by their numeric value, as scalars are.
+        let real = |e: &Expr| {
+          expr_to_f64(e).or_else(|| {
+            crate::functions::math_ast::numeric_utils::try_eval_to_f64(e)
+          })
+        };
+        let dx = real(x)? - real(y)?;
         sum += dx * dx;
       }
       Some(sum.sqrt())
@@ -12065,11 +12426,17 @@ fn array_rules_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         _ => Vec::new(),
       };
       let depth = dims.len().max(1);
-      let sa_default = if args.len() == 2 {
-        default_val.clone()
-      } else {
-        na[2].clone()
-      };
+      // Against another background every element that differs is listed.
+      if args.len() == 2 && !crate::evaluator::expr_equal(&args[1], &na[2]) {
+        let dense = crate::evaluator::evaluate_function_call_ast(
+          "Normal",
+          std::slice::from_ref(&normalized),
+        )?;
+        if matches!(dense, Expr::List(_)) {
+          return array_rules_ast(&[dense, args[1].clone()]);
+        }
+      }
+      let sa_default = na[2].clone();
       // Extract (position, value) pairs from the CSR-form fourth argument.
       let extracted =
         crate::functions::list_helpers_ast::sparse_array_extract_rules(
@@ -12260,7 +12627,10 @@ pub(crate) fn build_sparse_array_csr(
     return make_outer(inner);
   }
   let mut sorted: Vec<(Vec<usize>, Expr)> = entries.to_vec();
-  sorted.sort_by(|a, b| a.0.cmp(&b.0));
+  // (Within a row the elements keep the order they are given in.)
+  if k > 1 {
+    sorted.sort_by_key(|(at, _)| at[0]);
+  }
   if k == 1 {
     let row_ptr = Expr::List(
       vec![Expr::Integer(0), Expr::Integer(sorted.len() as i128)].into(),
@@ -12870,9 +13240,13 @@ fn sparse_array_misplaced_rule<'a>(
     Expr::Integer(i) => dims.len() != 1 || !index_ok(*i, dims[0]) || rank > 1,
     // No other number is a position.
     e if crate::functions::predicate_ast::is_numeric_q(e) => true,
-    Expr::List(position) if let Some(d) = scalar_dim => position
-      .iter()
-      .any(|p| matches!(p, Expr::Integer(i) if !index_ok(*i, d))),
+    Expr::List(position) if let Some(d) = scalar_dim => {
+      position.len() != rank
+        || position
+          .iter()
+          .any(|p| matches!(p, Expr::Integer(i) if !index_ok(*i, d)))
+    }
+    Expr::Identifier(_) => true,
     Expr::List(position) => {
       position.len() != dims.len()
         || position
@@ -12896,6 +13270,8 @@ fn sparse_array_misplaced_rule<'a>(
       {
         positions.iter().any(position_bad)
       }
+      // No positions at all.
+      Expr::List(positions) if positions.is_empty() => false,
       other => position_bad(other),
     }
   })
@@ -12909,9 +13285,11 @@ fn sparse_rules_rank(rules: &[&Expr]) -> usize {
     .find_map(|rule| match rule {
       Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
         match pattern.as_ref() {
-          Expr::List(p) if !matches!(p.first(), Some(Expr::List(_))) => {
-            Some(p.len())
-          }
+          Expr::List(p) => match p.first() {
+            // (A list of positions shares its values.)
+            Some(Expr::List(first)) => Some(first.len()),
+            _ => Some(p.len()),
+          },
           Expr::Integer(_) => Some(1),
           _ => None,
         }
@@ -12954,4 +13332,14 @@ fn sort_atom_normal(name: &str, args: &[Expr]) -> Option<Expr> {
     ".",
   ));
   Some(call)
+}
+
+/// A call with more arguments than the function takes, reported with
+/// `::argct`.
+fn argument_count_refused(name: &str, args: &[Expr]) -> Expr {
+  crate::emit_message(&format!(
+    "{name}::argct: {name} called with {} arguments.",
+    args.len()
+  ));
+  unevaluated(name, args)
 }

@@ -57,7 +57,10 @@ pub fn n_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // can be a numeric expression (e.g. N[Pi, Pi] uses ≈3.14159… as
     // the precision marker); we preserve the full f64 value so the
     // emitted BigFloat carries the exact precision tag wolframscript
-    // shows.
+    // shows. Infinite precision leaves the expression as it is.
+    if matches!(&args[1], Expr::Identifier(s) if s == "Infinity") {
+      return Ok(args[0].clone());
+    }
     let precision_f64 = match &args[1] {
       Expr::Integer(n) if *n > 0 => *n as f64,
       other => {
@@ -482,6 +485,15 @@ fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
     // `N[FoldList[Plus, 0, #] &]` is `FoldList[Plus, 0., #] &`.
     Expr::Function { body } => Ok(Expr::Function {
       body: Box::new(n_held_numbers(body)),
+    }),
+    Expr::NamedFunction {
+      params,
+      body,
+      bracketed,
+    } => Ok(Expr::NamedFunction {
+      params: params.clone(),
+      body: Box::new(n_held_numbers(body)),
+      bracketed: *bracketed,
     }),
     Expr::BigInteger(n) => Ok(Expr::Real(
       n.to_string().parse::<f64>().unwrap_or(f64::INFINITY),
@@ -2164,7 +2176,6 @@ pub fn set_precision_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // A precision is a real number.
   if !matches!(target, Expr::Identifier(s) | Expr::Constant(s) if s == "Infinity")
-    && !matches!(target, Expr::List(_))
     && !crate::functions::predicate_ast::is_numeric_q(target)
   {
     crate::emit_message(&crate::syntax::format_message_with_expr(
@@ -2964,7 +2975,22 @@ pub(crate) fn continue_past_machine_range(
     }
   }
   let _done = Done;
-  let exact = call(head, args.iter().map(set_precision_exact).collect());
+  // Only the machine numbers are made exact. An operand that already left
+  // machine range (`Exp[6.*^6]` is about 10^2605766) is an
+  // arbitrary-precision number the arbitrary-precision evaluation takes
+  // as it is: its exact value would be a numerator or denominator of
+  // millions of digits, whose arithmetic took a quarter of a second per
+  // operation (seconds for one FindRoot whose trial point overflows).
+  let exact = call(
+    head,
+    args
+      .iter()
+      .map(|a| match a {
+        Expr::BigFloat(..) => a.clone(),
+        _ => set_precision_exact(a),
+      })
+      .collect(),
+  );
   let machine_part = |part: &Expr| match part {
     Expr::BigFloat(digits, _) => match digits.parse::<f64>() {
       Ok(f) if f.is_finite() && (f != 0.0 || part_is_zero(digits)) => {
@@ -2991,23 +3017,31 @@ pub(crate) fn continue_past_machine_range(
     ))
   };
   crate::push_quiet();
-  let continued = n_eval_arbitrary(&exact, 38.0)
-    .ok()
-    .and_then(|value| machine_number(&value))
-    .or_else(|| {
-      // A function without an arbitrary-precision kernel (`Beta`,
-      // `LucasL`): by its exact value, where that is not itself too large.
-      const LARGEST_EXACT_ARGUMENT: f64 = 1.0e5;
-      let small = |e: &Expr| {
-        crate::functions::math_ast::try_eval_to_f64(e)
-          .is_some_and(|v| v.abs() <= LARGEST_EXACT_ARGUMENT)
-      };
-      if !args.iter().all(small) {
-        return None;
-      }
-      let value = crate::evaluator::evaluate_expr_to_expr(&exact).ok()?;
-      machine_number(&n_eval_arbitrary(&value, 38.0).ok()?)
-    });
+  // A call with an arbitrary-precision operand is evaluated first
+  // (`n_eval_arbitrary` leaves `Power[-7.8*^2605766, 1/2]` as it is).
+  let has_big = args.iter().any(|a| matches!(a, Expr::BigFloat(..)));
+  let continued = if has_big {
+    crate::evaluator::evaluate_expr_to_expr(&exact)
+  } else {
+    Ok(exact.clone())
+  }
+  .and_then(|e| n_eval_arbitrary(&e, 38.0))
+  .ok()
+  .and_then(|value| machine_number(&value))
+  .or_else(|| {
+    // A function without an arbitrary-precision kernel (`Beta`,
+    // `LucasL`): by its exact value, where that is not itself too large.
+    const LARGEST_EXACT_ARGUMENT: f64 = 1.0e5;
+    let small = |e: &Expr| {
+      crate::functions::math_ast::try_eval_to_f64(e)
+        .is_some_and(|v| v.abs() <= LARGEST_EXACT_ARGUMENT)
+    };
+    if !args.iter().all(small) {
+      return None;
+    }
+    let value = crate::evaluator::evaluate_expr_to_expr(&exact).ok()?;
+    machine_number(&n_eval_arbitrary(&value, 38.0).ok()?)
+  });
   crate::pop_quiet();
   continued
 }
@@ -3541,6 +3575,22 @@ fn n_eval_arbitrary_partial(
     || matches!(expr, Expr::BigInteger(n) if n.sign() == Sign::NoSign)
   {
     return Ok(Expr::Integer(0));
+  }
+  // The numbers in the body of a pure function are converted where they are.
+  if let Expr::Function { body } | Expr::NamedFunction { body, .. } = expr {
+    let body = Box::new(n_held_numbers_with(body, &|number| {
+      n_eval_arbitrary(number, precision)
+    }));
+    return Ok(match expr {
+      Expr::NamedFunction {
+        params, bracketed, ..
+      } => Expr::NamedFunction {
+        params: params.clone(),
+        body,
+        bracketed: *bracketed,
+      },
+      _ => Expr::Function { body },
+    });
   }
   // Lists are handled element-wise so nested lists (e.g. inside an
   // equation) pick up the precision tag too.
@@ -4328,6 +4378,12 @@ pub fn expr_to_bigfloat(
           let z = expr_to_bigfloat(&args[0], bits, rm, cc)?;
           Ok(gamma_bigfloat(&z, bits, rm, cc))
         }
+        // z! = Gamma[z + 1]
+        "Factorial" if args.len() == 1 => {
+          let z = expr_to_bigfloat(&args[0], bits, rm, cc)?;
+          let z = z.add(&BigFloat::from_i32(1, bits), bits, rm);
+          Ok(gamma_bigfloat(&z, bits, rm, cc))
+        }
         // Non-integer degrees of the orthogonal-polynomial family (integer
         // degrees expand to exact polynomials before N sees them).
         "LegendreP"
@@ -4893,8 +4949,12 @@ fn expr_to_complex_bigfloat(
         let (a, b) = expr_to_complex_bigfloat(&args[0], bits, rm, cc)?;
         Ok(complex_exp_integral_ei(&a, &b, bits, rm, cc))
       }
-      "Gamma" if args.len() == 1 => {
-        let (a, b) = expr_to_complex_bigfloat(&args[0], bits, rm, cc)?;
+      "Gamma" | "Factorial" if args.len() == 1 => {
+        let (mut a, b) = expr_to_complex_bigfloat(&args[0], bits, rm, cc)?;
+        // z! = Gamma[z + 1]
+        if name == "Factorial" {
+          a = a.add(&astro_float::BigFloat::from_i32(1, bits), bits, rm);
+        }
         let g = super::complex_bigfloat::Cbf::new(a, b).gamma(bits, cc);
         if g.is_finite() {
           Ok((g.re, g.im))
@@ -7185,6 +7245,8 @@ fn collect_variables(expr: &Expr, vars: &mut Vec<Expr>) {
       | "Equivalent"
       | "SameQ"
       | "UnsameQ"
+      | "Exists"
+      | "ForAll"
   ) {
     return;
   }
@@ -8923,14 +8985,53 @@ fn nsum_slowly_decaying(f: &Expr, var: &str, min: i64) -> Option<f64> {
 /// `{f, {i, a, b, s}, …}` with a step `s` other than 1 rewritten to iterate
 /// a fresh variable `j` from 0 in unit steps, `i` being `a + s j` (an upper
 /// bound of Infinity stays infinite); `None` without such a step.
+/// What `NSum` and `NProduct` make of a range that takes no whole number of
+/// steps (`istep`), or no step at all.
+fn degenerate_iteration(head: &str, args: &[Expr]) -> Option<Expr> {
+  let Expr::List(items) = &args[1] else {
+    return None;
+  };
+  let one = Expr::Integer(1);
+  let (lo, hi, step) = match items.as_slice() {
+    [Expr::Identifier(_), lo, hi, step] => (lo, hi, step),
+    [Expr::Identifier(_), lo, hi] => (lo, hi, &one),
+    _ => return None,
+  };
+  let number = |e: &Expr| try_eval_to_f64(e).filter(|v| v.is_finite());
+  let (from, to, by) = (number(lo)?, number(hi)?, number(step)?);
+  let steps = (to - from) / by;
+  if by == 0.0 {
+    return None;
+  }
+  if (steps - steps.round()).abs() > 1e-9 * steps.abs().max(1.0) {
+    for _ in 0..4 {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!(
+          "{head}::istep: Cannot get from {{}} to {{}} in steps of {{}}."
+        ),
+        &[lo, hi, step],
+      ));
+    }
+    return Some(call(head, args.to_vec()));
+  }
+  (steps < -0.5).then(|| Expr::Integer(i128::from(head != "NSum")))
+}
+
 fn unit_step_iteration(args: &[Expr]) -> Option<Vec<Expr>> {
   let Expr::List(items) = &args[1] else {
     return None;
   };
-  let [Expr::Identifier(var), lo, hi, step] = items.as_slice() else {
+  let one = Expr::Integer(1);
+  let (Expr::Identifier(var), lo, hi, step) = (match items.as_slice() {
+    [var, lo, hi, step] => (var, lo, hi, step),
+    [var, lo, hi] => (var, lo, hi, &one),
+    _ => return None,
+  }) else {
     return None;
   };
-  if matches!(step, Expr::Integer(1)) {
+  if matches!(step, Expr::Integer(1))
+    && try_eval_to_f64(lo).is_none_or(|v| v.fract() == 0.0)
+  {
     return None;
   }
   let j = "NumericIterationStep$".to_string();
@@ -9173,6 +9274,9 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 2 {
     return Ok(unevaluated("NSum", args));
   }
+  if let Some(result) = degenerate_iteration("NSum", args) {
+    return Ok(result);
+  }
   if let Some(unit_step) = unit_step_iteration(args) {
     return nsum_ast(&unit_step);
   }
@@ -9236,6 +9340,30 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       inner_options.push(a.clone());
     }
+  }
+  // Twice the number of terms is what the summation starts from.
+  if let Some(terms) = inner_options.iter().find_map(|o| match o {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "NSumTerms") => {
+      Some(replacement.as_ref())
+    }
+    _ => None,
+  }) && let Some(shown) = match (terms, try_eval_to_f64(terms)) {
+    (_, Some(v)) if v < 0.0 => Some(Expr::Integer(2 * v.floor() as i128)),
+    (_, Some(_)) => None,
+    (Expr::Identifier(s), _) if s == "Automatic" || s == "Infinity" => None,
+    _ => Some(terms.clone()),
+  } {
+    for _ in 0..4 {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "NSum::par: Inappropriate parameter: NSumTerms -> ",
+        &shown,
+        ".",
+      ));
+    }
+    return Ok(unevaluated("NSum", args));
   }
   let Some(method) = nsum_method(&inner_options) else {
     return Ok(unevaluated("NSum", args));
@@ -9456,6 +9584,9 @@ pub fn nproduct_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let _silent_underflow = crate::SilentMachineUnderflow::new();
   if args.len() < 2 {
     return Ok(unevaluated("NProduct", args));
+  }
+  if let Some(result) = degenerate_iteration("NProduct", args) {
+    return Ok(result);
   }
   if let Some(unit_step) = unit_step_iteration(args) {
     return nproduct_ast(&unit_step);
@@ -11195,23 +11326,9 @@ pub fn bohman_window_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::Integer(0)
     });
   }
-  if inexact {
-    let arg = 2.0 * std::f64::consts::PI * ax;
-    let v = (1.0 - 2.0 * ax) * arg.cos() + arg.sin() / std::f64::consts::PI;
-    return Ok(Expr::Real(v));
-  }
-  // Exact: (1 - 2 Abs[x]) Cos[2 Pi Abs[x]] + Sin[2 Pi Abs[x]] / Pi.
-  let abs_x = call1("Abs", x.clone());
-  let two_pi_absx = times(vec![Expr::Integer(2), id_expr("Pi"), abs_x.clone()]);
-  let one_minus_2ax = plus(vec![
-    Expr::Integer(1),
-    times(vec![Expr::Integer(-2), abs_x]),
-  ]);
-  let cos = call1("Cos", two_pi_absx.clone());
-  let sin = call1("Sin", two_pi_absx);
-  let term1 = times(vec![one_minus_2ax, cos]);
-  let term2 = div2(sin, id_expr("Pi"));
-  crate::evaluator::evaluate_expr_to_expr(&plus(vec![term1, term2]))
+  let exact =
+    crate::functions::window_expand::window_piecewise("BohmanWindow", args);
+  crate::evaluator::evaluate_expr_to_expr(&exact.unwrap_or_else(unevaluated))
 }
 
 /// BandpassFilter[data, {omega1, omega2}] or BandpassFilter[data, {omega1, omega2}, n]
@@ -13690,6 +13807,16 @@ fn bigfloat_complex_precision(z: &Expr) -> Option<f64> {
   let magnitude = x.hypot(y);
   if magnitude == 0.0 || !magnitude.is_finite() {
     return None;
+  }
+  // Two nonzero parts of one precision `p` have the errors `|x| 10^-p` and
+  // `|y| 10^-p`, so the ratio is exactly `10^p`. Going through the
+  // logarithms would round some values to `19.999999999999996`.
+  if let (Expr::BigFloat(_, p), Expr::BigFloat(_, q)) = (&re, &im)
+    && p == q
+    && x != 0.0
+    && y != 0.0
+  {
+    return Some(*p);
   }
   let accuracies: Vec<f64> = [part_accuracy(&re), part_accuracy(&im)]
     .into_iter()

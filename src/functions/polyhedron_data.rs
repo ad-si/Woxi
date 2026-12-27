@@ -1787,43 +1787,144 @@ fn eval_wl(src: &str) -> Result<Expr, InterpreterError> {
   Ok(value)
 }
 
-/// Metric/count properties exposed by `PolyhedronData[name, property]`,
-/// returned (sorted) by `PolyhedronData["Properties"]`.
+/// The properties `PolyhedronData["Properties"]` lists. A property without
+/// data here stays unevaluated.
 static PROPERTIES: &[&str] = &[
+  "AlternateNames",
+  "AlternateStandardNames",
+  "Amphichiral",
+  "Antiprism",
+  "Archimedean",
+  "ArchimedeanDual",
+  "BoundaryMeshRegion",
+  "Canonical",
+  "Centroid",
+  "Chiral",
+  "Circumcenter",
+  "Circumdiameter",
   "Circumradius",
+  "Circumsphere",
   "Classes",
+  "Compound",
+  "CompoundInterior",
+  "Concave",
+  "Convex",
+  "ConvexHull",
+  "CoordinateBounds",
+  "DefaultOrientation",
+  "DehnInvariant",
+  "Deltahedron",
+  "DihedralAngles",
+  "Dipyramid",
   "Dual",
   "EdgeCount",
   "EdgeIndices",
-  "Edges",
+  "EdgeLengths",
+  "Entity",
+  "Equilateral",
   "FaceCount",
-  "FaceCountRules",
   "FaceIndices",
-  "Faces",
+  "GeneralizedDiameter",
+  "Goldberg",
+  "Graphics3D",
+  "GraphicsComplex",
+  "Hull",
   "Image",
+  "ImplicitRegion",
+  "Incenter",
+  "InertiaTensor",
+  "Information",
   "Inradius",
   "Insphere",
+  "Isohedron",
+  "Johnson",
+  "KeplerPoinsot",
+  "Lines",
+  "MeanCylindricalRadius",
+  "MeanInteriorLineSegmentLength",
+  "MeanSphericalRadius",
+  "MeanSquareCylindricalRadius",
+  "MeanSquareSphericalRadius",
+  "MeshRegion",
+  "Midcenter",
   "Midradius",
+  "Midsphere",
+  "MultipieceNetCoordinates",
+  "MultipieceNetFaceIndices",
+  "MultipieceNetImage",
   "Name",
+  "Names",
+  "Net",
+  "NetCount",
+  "NotationRules",
+  "Orientations",
+  "Parallelohedron",
+  "Platonic",
+  "PlatonicDual",
+  "Plesiohedron",
+  "Points",
+  "Polygons",
+  "Polyhedra",
+  "Polyhedron",
+  "Prism",
+  "Pyramid",
+  "Quasiregular",
+  "Region",
+  "RegionFunction",
+  "Rhombohedron",
+  "Rigid",
+  "Rupert",
+  "SchlaefliSymbol",
+  "SelfDual",
+  "Shaky",
+  "Simple",
+  "Skeleton",
+  "SpaceFilling",
+  "StableFaces",
+  "StandardName",
+  "StandardNames",
+  "Stellation",
+  "StellationCount",
+  "Stereohedron",
+  "SurfaceArea",
+  "SymmetryGroup",
+  "Toroidal",
+  "Trapezohedron",
+  "Uniform",
+  "UniformDual",
+  "Unistable",
+  "UnstableFaces",
+  "VertexCoordinates",
+  "VertexCount",
+  "VertexSubsetHulls",
+  "Volume",
+  "WythoffSymbol",
+  "Zalgaller",
+  "Zonohedron",
+];
+
+/// Properties that are answered but not listed.
+static UNLISTED_PROPERTIES: &[&str] = &[
+  "Edges",
+  "FaceCountRules",
+  "Faces",
   "NetCoordinates",
   "NetFaceIndices",
   "NetFaces",
   "NetGraph",
   "NetImage",
-  "Skeleton",
   "SkeletonGraph",
   "SkeletonImage",
   "SkeletonRules",
-  "SurfaceArea",
-  "VertexCoordinates",
-  "VertexCount",
-  "Volume",
 ];
+
+fn is_property(name: &str) -> bool {
+  PROPERTIES.contains(&name) || UNLISTED_PROPERTIES.contains(&name)
+}
 
 /// Classes the built-in solids belong to, returned (sorted, without
 /// duplicates) by `PolyhedronData["Classes"]`. Derived from the entities
 /// rather than listed separately, so the two can never drift apart.
-/// Disjoint from `PROPERTIES`.
 fn classes() -> Result<Expr, InterpreterError> {
   let mut names: Vec<String> = Vec::new();
   for info in all_polyhedra() {
@@ -1883,6 +1984,25 @@ fn class_members(class: &str) -> Result<Option<Expr>, InterpreterError> {
   Ok(Some(string_list(&names)))
 }
 
+/// The least and greatest number of faces a query asks for.
+fn face_count_range(count: &Expr) -> Option<(i128, i128)> {
+  match count {
+    Expr::Integer(n) => Some((*n, *n)),
+    Expr::FunctionCall { name, args } if name == "Span" && args.len() == 2 => {
+      let from = match &args[0] {
+        Expr::Integer(n) => *n,
+        _ => return None,
+      };
+      match &args[1] {
+        Expr::Integer(n) => Some((from, *n)),
+        Expr::Identifier(all) if all == "All" => Some((from, i128::MAX)),
+        _ => None,
+      }
+    }
+    _ => None,
+  }
+}
+
 /// The "Name" property: the CamelCase entity name as lowercase words
 /// ("GreatRhombicuboctahedron" -> "great rhombicuboctahedron").
 fn display_name(name: &str) -> String {
@@ -1917,13 +2037,36 @@ pub fn polyhedron_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(string_list(&names));
   }
 
-  // `PolyhedronData[n]` / `PolyhedronData[i;;j]` name no class or entity:
-  // wolframscript answers an empty list.
-  if let [spec] = args
-    && (matches!(spec, Expr::Integer(_))
-      || matches!(spec, Expr::FunctionCall { name, .. } if name == "Span"))
-  {
-    return Ok(Expr::List(vec![].into()));
+  // `PolyhedronData[n]` / `PolyhedronData[i;;j]`, optionally after a class:
+  // the (known) solids with that many faces.
+  let counted = match args {
+    [count] => face_count_range(count).map(|range| (None, range)),
+    [Expr::Identifier(all), count] if all == "All" => {
+      face_count_range(count).map(|range| (None, range))
+    }
+    [Expr::String(class), count] if find_polyhedron(class).is_none() => {
+      face_count_range(count).map(|range| (Some(class), range))
+    }
+    _ => None,
+  };
+  if let Some((class, (from, to))) = counted {
+    let members = match class {
+      None => Some(polyhedron_data_ast(&[])?),
+      Some(class) => class_members(class)?,
+    };
+    if let Some(Expr::List(ref members)) = members {
+      let mut kept = Vec::new();
+      for member in members {
+        if let Expr::Integer(n) =
+          polyhedron_data_ast(&[member.clone(), entity_expr("FaceCount")])?
+          && n >= from
+          && n <= to
+        {
+          kept.push(member.clone());
+        }
+      }
+      return Ok(Expr::List(kept.into()));
+    }
   }
 
   // `PolyhedronData["Properties"]` / `PolyhedronData["Classes"]` — the
@@ -1946,7 +2089,8 @@ pub fn polyhedron_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // `PolyhedronData[class, property]` maps the property over the class's
   // members, in the order `PolyhedronData[class]` lists them.
-  if let [Expr::String(class), prop @ Expr::String(_)] = args
+  if let [Expr::String(class), prop @ Expr::String(property)] = args
+    && is_property(property)
     && find_polyhedron(class).is_none()
     && let Some(list) = class_members(class)?
     && let Expr::List(members) = &list
@@ -1976,16 +2120,42 @@ pub fn polyhedron_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => return unevaluated(),
     },
     Some(Expr::String(name)) => find_polyhedron(name),
-    _ => return unevaluated(),
+    _ => None,
   };
   let Some(info) = info else {
-    let name = crate::syntax::expr_to_output(&args[0]);
-    crate::emit_message(&format!(
-      "PolyhedronData::notent: {name} is not a known entity, class or tag for PolyhedronData. Use PolyhedronData[] for a list of entities."
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "PolyhedronData::notent: {} is not a known entity, class or tag for \
+       PolyhedronData. Use PolyhedronData[] for a list of entities.",
+      &[&args[0]],
     ));
     // Wolfram emits the message but leaves the call unevaluated.
     return unevaluated();
   };
+  let known = |e: &Expr| matches!(e, Expr::String(p) if is_property(p));
+  match &args[1..] {
+    [Expr::String(all)] if all == "Properties" => {
+      return Ok(string_list(PROPERTIES));
+    }
+    [property] if !known(property) => {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "PolyhedronData::notprop: {} is not a known property or size \
+         specification for PolyhedronData. Use \
+         PolyhedronData[\"Properties\"] for a list of properties.",
+        &[property],
+      ));
+      return unevaluated();
+    }
+    [property, annotation, ..]
+      if !known(property) || !matches!(annotation, Expr::String(_)) =>
+    {
+      crate::emit_message(
+        "PolyhedronData::notdef: Arguments provided do not correspond to a \
+         valid PolyhedronData syntax.",
+      );
+      return unevaluated();
+    }
+    _ => {}
+  }
   match args.len() {
     1 => polyhedron_graphics(info),
     2 => {
@@ -1994,6 +2164,12 @@ pub fn polyhedron_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       };
       match property.as_str() {
         "Classes" => eval_wl(info.classes_src),
+        // A class asks whether the solid is in it.
+        class if class_members(class)?.is_some() => {
+          let classes = eval_wl(info.classes_src)?;
+          Ok(bool_expr(matches!(&classes, Expr::List(items)
+            if items.iter().any(|c| matches!(c, Expr::String(c) if c == class)))))
+        }
         "Name" => Ok(Expr::String(
           GENERATED_NAMES
             .iter()
