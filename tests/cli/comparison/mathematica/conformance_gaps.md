@@ -1583,6 +1583,13 @@ OS. glibc rounds `Cos[2.0943951023931953]` (`N[2 Pi/3]`) correctly to
 (`CompleteGraph[3]`, …) show it on Linux. Matching Wolfram everywhere would
 need its own trigonometric kernel.
 
+`N[ArcTanh[Sin[1]] - Log[Sec[1] + Tan[1]]]` is `2.220446049250313*^-16` in
+wolframscript and `0.` on Linux, where glibc gives both machine values as
+`1.2261911708835171`.
+
+The uncertainty of `Around[CauchyDistribution[0, 1]]` is
+`1.8373372014715832` in wolframscript and `1.837337201471583` on Linux.
+
 `Sin[4.]` is another case: glibc gives the correctly rounded
 `-0.7568024953079282`, wolframscript `-0.7568024953079283`. It carries into
 `N[Integrate[t Sin[t] E^(-I t), {t, 0, 2}]]`, which is
