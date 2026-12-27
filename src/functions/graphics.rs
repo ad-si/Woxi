@@ -51537,10 +51537,9 @@ fn fill_bare_picture(svg: &str) -> String {
     let mut view_box = find_svg_attr(root, "viewBox")?.split_whitespace();
     let (w, h) = (number(view_box.nth(2))?, number(view_box.next())?);
     let area = &area[..area.find('>')?];
-    // The clip starts at the drawing area's corner, or as far before it
-    // as it bleeds past each edge (for lines along an explicit range's
-    // edge); one starting inside the area cuts the picture to a narrower
-    // range, so the picture is no bare one.
+    // A clip may reach past the drawing area by the same amount on both
+    // sides (room for the outer half of a line along an explicit range's
+    // edge); the drawing area is what lies between.
     let (x, y) = (
       number(find_svg_attr(area, " x"))?,
       number(find_svg_attr(area, " y"))?,
