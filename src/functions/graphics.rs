@@ -5344,7 +5344,8 @@ pub(crate) fn complex_point_slots(name: &str) -> Option<&'static [usize]> {
 /// `Point` always becomes a list of single points, index arguments of
 /// `Disk`/`Circle`/`Rectangle`/`Inset`/… are resolved too, and a polygon
 /// picks up its vertices' share of the complex's `VertexColors`/
-/// `VertexNormals`. This keeps
+/// `VertexNormals` (looked up by vertex index, so surplus trailing values
+/// are ignored, while too few values are dropped). This keeps
 /// coordinates as exact `Expr`s (e.g. `Sqrt[5]`) instead of lowering to
 /// `f64`, and works for points of any dimension, not just 2D.
 pub(crate) fn graphics_complex_to_normal_form(
@@ -5361,7 +5362,7 @@ pub(crate) fn graphics_complex_to_normal_form(
       } => match (pattern.as_ref(), replacement.as_ref()) {
         (Expr::Identifier(n), Expr::List(values))
           if (n == "VertexColors" || n == "VertexNormals")
-            && values.len() == pts.len() =>
+            && values.len() >= pts.len() =>
         {
           Some((n.as_str(), values.as_ref()))
         }
