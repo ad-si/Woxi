@@ -27982,6 +27982,27 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             (Expr::String(a), Some(Expr::String(b))) if a == b)
         {
           pairs.push((0, items.len() - 1));
+        } else {
+          // Bars inside a longer row (`A = ½ |grid| = v`) pair up from
+          // left to right, each kind on its own; an odd count leaves them
+          // all as plain glyphs, since which ones belong together is
+          // unclear.
+          for bar in ["|", "\u{2016}"] {
+            let idxs: Vec<usize> = items
+              .iter()
+              .enumerate()
+              .filter(|(_, it)| matches!(it, Expr::String(t) if t == bar))
+              .map(|(i, _)| i)
+              .collect();
+            if idxs.len().is_multiple_of(2) {
+              pairs.extend(
+                idxs
+                  .chunks(2)
+                  .filter(|p| p[1] > p[0] + 1)
+                  .map(|p| (p[0], p[1])),
+              );
+            }
+          }
         }
         for (o_idx, c_idx) in pairs {
           let (Some(o), Some(c)) = (
@@ -54804,6 +54825,35 @@ fn number_form_layout_items(head: &str, spec: &[Expr], expr: &Expr) -> Expr {
   }
 }
 
+/// Whether `expr` is a `Row[{…}]` that spells out its own delimiters as raw
+/// boxes (`Row[{a, RawBoxes["|"], Grid[…], RawBoxes["|"]}]`, a determinant
+/// written out): TraditionalForm typesets such a row as one formula, in
+/// which the bars stretch to the height of the grid between them, rather
+/// than as separate items each set at the height of a single line.
+fn is_row_with_raw_delimiters(expr: &Expr) -> bool {
+  let Expr::FunctionCall { name, args } = expr else {
+    return false;
+  };
+  if name != "Row" || args.len() != 1 {
+    return false;
+  }
+  let Expr::List(items) = &args[0] else {
+    return false;
+  };
+  let is_raw_delim = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, args }
+      if name == "RawBoxes"
+        && args.len() == 1
+        && matches!(&args[0], Expr::String(s) if stretchy_delim_kind(s).is_some()))
+  };
+  items.iter().filter(|e| is_raw_delim(e)).count() >= 2
+    && !items.iter().any(|e| {
+      matches!(e, Expr::Graphics { .. } | Expr::Image { .. })
+        || matches!(e, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Graphics" | "Graphics3D" | "Image"))
+    })
+}
+
 /// `TraditionalForm[Column[{…}]]` typesets every item of the layout in
 /// conventional notation (`p(x)`, `=` for `Equal`), so the form is pushed
 /// down through `Row`/`Column`/`Style` onto the leaf expressions. Strings
@@ -54814,6 +54864,7 @@ fn number_form_layout_items(head: &str, spec: &[Expr], expr: &Expr) -> Expr {
 /// one, instead of the whole layout being boxed as a single expression.
 pub(crate) fn is_traditional_layout(expr: &Expr) -> bool {
   match expr {
+    Expr::FunctionCall { .. } if is_row_with_raw_delimiters(expr) => false,
     Expr::FunctionCall { name, args }
       if matches!(name.as_str(), "Row" | "Column") =>
     {
@@ -54859,6 +54910,11 @@ pub(crate) fn is_wrapped_traditional_layout(expr: &Expr) -> bool {
 
 pub(crate) fn traditionalize_layout_items(expr: &Expr) -> Expr {
   match expr {
+    // A row of raw delimiters around its other items is typeset whole, so
+    // its delimiters can stretch around what they enclose.
+    Expr::FunctionCall { .. } if is_row_with_raw_delimiters(expr) => {
+      call1("TraditionalForm", expr.clone())
+    }
     Expr::FunctionCall { name, args }
       if matches!(name.as_str(), "Row" | "Column")
         && matches!(args.first(), Some(Expr::List(_))) =>
