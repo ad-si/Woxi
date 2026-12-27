@@ -7116,6 +7116,47 @@ mod graphics {
       assert!(titled.contains("energy = 8"), "{titled}");
     }
 
+    /// A string with line breaks inside a `Column` title of a `Graphics`
+    /// centers its lines on its widest one, while the column still lines
+    /// its items up at the left edge.
+    #[test]
+    fn plot_label_column_string_lines_center_on_item() {
+      let x_of = |svg: &str, text: &str| -> f64 {
+        let at = svg.find(&format!(">{text}<")).unwrap();
+        let head = &svg[..at];
+        let x = head.rfind(" x=\"").unwrap() + 4;
+        head[x..x + head[x..].find('"').unwrap()].parse().unwrap()
+      };
+      let lone = export_svg(
+        "Graphics[Line[{{0, 0}, {1, 1}}], PlotLabel -> \
+         Column[{\"short line\\nmuch much longer line here\"}]]",
+      );
+      let short = x_of(&lone, "short line");
+      let long = x_of(&lone, "much much longer line here");
+      assert!(short > long + 20.0, "{lone}");
+
+      let mixed = export_svg(
+        "Graphics[Line[{{0, 0}, {1, 1}}], PlotLabel -> \
+         Column[{\"x\", \"short line\\nmuch much longer line here\"}]]",
+      );
+      let x = x_of(&mixed, "x");
+      let long = x_of(&mixed, "much much longer line here");
+      assert!((x - long).abs() < 0.05, "{mixed}");
+      assert!(x_of(&mixed, "short line") > long + 20.0, "{mixed}");
+
+      // Items that are single lines all stay at the left edge.
+      let rows = export_svg(
+        "Graphics[Line[{{0, 0}, {1, 1}}], PlotLabel -> \
+         Column[{\"short line\", \"much much longer line here\"}]]",
+      );
+      assert!(
+        (x_of(&rows, "short line") - x_of(&rows, "much much longer line here"))
+          .abs()
+          < 0.05,
+        "{rows}"
+      );
+    }
+
     /// A `Labeled` plot title stacks its label above (`Top`) or below (the
     /// default) the content instead of printing the raw `Labeled[…]` call.
     #[test]

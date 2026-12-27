@@ -23324,6 +23324,10 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut plot_label: Option<Vec<String>> = None;
   // Whether the title's lines line up at the left (a `Column` title).
   let mut plot_label_alignment = ColumnAlignment::Center;
+  // How many of the title's lines each item of a `Column` title spans,
+  // when one of them (a string with line breaks) sets its own lines
+  // centered on itself (see `StyledLabel::line_groups`).
+  let mut plot_label_groups: Vec<usize> = Vec::new();
   // A `PlotLabel` holding a two-dimensional layout (a matrix), typeset as
   // a picture with its natural width and height.
   let mut plot_label_picture: Option<(String, f64, f64)> = None;
@@ -23501,10 +23505,14 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                 })
               });
               if lines.iter().any(|l| !l.is_empty()) {
-                if lines.len() > 1 {
-                  plot_label_alignment =
+                if lines.len() > 1
+                  && let Some(sl) =
                     crate::functions::chart::parse_styled_label(other)
-                      .map_or_default(|sl| sl.line_alignment);
+                {
+                  plot_label_alignment = sl.line_alignment;
+                  if sl.line_groups.iter().sum::<usize>() == lines.len() {
+                    plot_label_groups = sl.line_groups;
+                  }
                 }
                 plot_label = Some(lines);
               } else {
@@ -24976,6 +24984,42 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       plot_label_alignment.anchor_x(cx, title_width)
     };
+    // The lines of one item of such a `Column` center on that item.
+    let line_xs: Vec<f64> = {
+      let sign = match plot_label_alignment {
+        ColumnAlignment::Left => 1.0,
+        ColumnAlignment::Right => -1.0,
+        ColumnAlignment::Center => 0.0,
+      };
+      let widths: Vec<f64> = lines
+        .iter()
+        .map(|l| {
+          let w = crate::functions::plot_padding::text_width(
+            l,
+            markup_max_font_size(l).unwrap_or(title_size),
+          );
+          if bold_title {
+            w * crate::functions::plot_padding::BOLD_WIDTH_SCALE
+          } else {
+            w
+          }
+        })
+        .collect();
+      let mut xs = vec![tx; lines.len()];
+      if sign != 0.0 && plot_label_groups.iter().sum::<usize>() == lines.len() {
+        let mut start = 0;
+        for &g in &plot_label_groups {
+          let group = &widths[start..start + g];
+          let widest = group.iter().copied().fold(0.0, f64::max);
+          for (k, w) in group.iter().enumerate() {
+            xs[start + k] = tx + sign * (widest - w) / 2.0;
+          }
+          start += g;
+        }
+      }
+      xs
+    };
+    let tx = line_xs.first().copied().unwrap_or(tx);
     svg.push_str(&format!(
       "<text x=\"{tx:.1}\" y=\"{:.2}\" text-anchor=\"{anchor}\" \
        font-family=\"{title_family}\" font-size=\"{title_size}\"{title_attrs} \
@@ -24989,7 +25033,8 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         svg.push_str(line);
       } else {
         svg.push_str(&format!(
-          "<tspan x=\"{tx:.1}\" dy=\"{:.2}\">{}</tspan>",
+          "<tspan x=\"{:.1}\" dy=\"{:.2}\">{}</tspan>",
+          line_xs[i],
           line_pitch(plot_label_line_size(line, title_size)),
           tspan_line(line)
         ));
