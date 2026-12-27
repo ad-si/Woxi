@@ -12520,38 +12520,6 @@ fn row_frame_as_framed(label: &Expr) -> Option<Expr> {
   })
 }
 
-/// The `FrameMargins` of a `Framed` label as `(left, right, bottom, top)`
-/// points: one number for all sides, or `{{l, r}, {b, t}}`. Sides left
-/// unsaid take `default_margin`.
-fn frame_margins(
-  frame_opts: &[Expr],
-  default_margin: f64,
-) -> (f64, f64, f64, f64) {
-  let margins = frame_opts.iter().find_map(|o| match option_kv(o) {
-    Some(("FrameMargins", v)) => Some(v),
-    _ => None,
-  });
-  let pair = |v: &Expr| -> Option<(f64, f64)> {
-    match v {
-      Expr::List(p) if p.len() == 2 => {
-        Some((expr_to_f64(&p[0])?, expr_to_f64(&p[1])?))
-      }
-      other => expr_to_f64(other).map(|m| (m, m)),
-    }
-  };
-  match margins {
-    Some(Expr::List(p)) if p.len() == 2 => {
-      let (l, r) = pair(&p[0]).unwrap_or((default_margin, default_margin));
-      let (b, t) = pair(&p[1]).unwrap_or((default_margin, default_margin));
-      (l, r, b, t)
-    }
-    other => {
-      let m = other.and_then(expr_to_f64).unwrap_or(default_margin);
-      (m, m, m, m)
-    }
-  }
-}
-
 /// Box a label already typeset as a picture — a string whose box notation
 /// stacks a fraction — the way `Framed` does: the `FrameMargins` around it,
 /// the optional `background` behind and, unless `FrameStyle -> None` left
@@ -12563,7 +12531,8 @@ fn frame_typeset_picture(
   background: Option<Color>,
   frame_opts: &[Expr],
 ) -> (String, f64, f64) {
-  let (left, right, bottom, top) = frame_margins(frame_opts, 5.0);
+  let (left, right, bottom, top) =
+    framed_margins(frame_opts, FRAMED_DEFAULT_MARGIN);
   let w = (picture_w + left + right).ceil().max(1.0);
   let h = (picture_h + top + bottom).ceil().max(1.0);
   let (fill, fill_opacity) = match background {
@@ -12681,8 +12650,9 @@ pub(crate) fn framed_tick_label_picture(
 /// the `FrameMargins` around them (5 points by default) and the optional
 /// `background` behind. Returns the SVG and its width and height.
 ///
-/// With no `frame_color` (an unframed multi-column `Grid` label) no border is
-/// drawn and the margins default to zero.
+/// With no `frame_color` no border is drawn. The margins stay when the label
+/// is a `Framed` one under `FrameStyle -> None`; an unframed multi-column
+/// `Grid` label has none by default.
 ///
 /// `pane_size` is the width and height of a sized `Pane` the frame holds
 /// (`Framed[Pane[content, {w, h}]]`): the frame is drawn around that box
@@ -12697,7 +12667,9 @@ fn framed_label_picture(
   frame_opts: &[Expr],
   pane_size: (Option<f64>, Option<f64>),
 ) -> (String, f64, f64) {
-  use crate::functions::plot_padding::{line_pitch, text_width};
+  use crate::functions::plot_padding::{
+    block_height, line_height, line_pitch, text_width,
+  };
   let fs = style.font_size;
   let color = style.effective_color();
   let measure = |markup: &str| text_width(markup, fs);
@@ -12844,7 +12816,7 @@ fn framed_label_picture(
   let content_w =
     col_w.iter().sum::<f64>() + gap * (ncols.saturating_sub(1)) as f64;
   let pitch = line_pitch(fs);
-  let content_h = rows.len().max(1) as f64 * pitch;
+  let content_h = block_height(rows.len().max(1), fs);
   // A sized `Pane` inside the frame gives the box its room; the content
   // sits at its left edge unless the label aligns it otherwise.
   if pane_size.0.is_some_and(|w| w > content_w) && anchor.is_none() {
@@ -12853,8 +12825,12 @@ fn framed_label_picture(
   let content_w = pane_size.0.map_or(content_w, |w| w.max(content_w));
   let content_h = pane_size.1.map_or(content_h, |h| h.max(content_h));
 
-  let (left, right, bottom, top) =
-    frame_margins(frame_opts, if frame_color.is_some() { 5.0 } else { 0.0 });
+  let is_box =
+    frame_color.is_some() || option_value(frame_opts, "FrameStyle").is_some();
+  let (left, right, bottom, top) = framed_margins(
+    frame_opts,
+    if is_box { FRAMED_DEFAULT_MARGIN } else { 0.0 },
+  );
   let w = (content_w + left + right).ceil().max(1.0);
   let h = (content_h + top + bottom).ceil().max(1.0);
   let (fill, fill_opacity) = match background {
@@ -12880,7 +12856,7 @@ fn framed_label_picture(
     format!(" font-family=\"{}\"", svg_escape(&style.font_family))
   };
   for (i, row) in rows.iter().enumerate() {
-    let y = top + pitch * (i as f64 + 0.5);
+    let y = top + line_height(fs) / 2.0 + pitch * i as f64;
     let mut x0 = left;
     let mut c = 0;
     for (cell, span) in row {
@@ -13609,8 +13585,11 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
   // An unframed `Grid` of two or more columns is laid out the same way, just
   // without the border, so its columns line up across the rows instead of
   // each row running together as one line.
+  //
+  // `FrameStyle -> None` leaves out a framed label's border but keeps its
+  // margins, which its `Background` fills.
   let frame_color = frame.as_ref().map(|f| f.color);
-  if (frame_color.is_some() || is_multi_column_grid(content))
+  if (is_framed || is_multi_column_grid(content))
     && direction.is_none()
     && fraction_label_parts(&text).is_none()
     && stacked_label_rows(&text).is_none()
@@ -13735,16 +13714,12 @@ fn split_framed_column_label(
     if lines == 1 && frame_opts.is_none() {
       return fs;
     }
-    let pitch = crate::functions::plot_padding::line_pitch(fs);
+    let block = crate::functions::plot_padding::block_height(lines, fs);
     let margins = frame_opts.map_or(0.0, |opts| {
-      let (_, _, bottom, top) = frame_margins(opts, 5.0);
+      let (_, _, bottom, top) = framed_margins(opts, FRAMED_DEFAULT_MARGIN);
       bottom + top
     });
-    if lines == 1 {
-      fs.max(pitch + margins)
-    } else {
-      lines as f64 * pitch + margins
-    }
+    block + margins
   };
   let heights: Vec<f64> = items.iter().map(item_height).collect();
   let total: f64 = heights.iter().sum();
@@ -60426,9 +60401,26 @@ fn pane_content_alignment(expr: &Expr) -> (f64, f64) {
 /// when no `FrameMargins` option is given.
 pub(crate) const FRAMED_DEFAULT_MARGIN: f64 = 5.0;
 
+/// One side of a `FrameMargins` setting in points: a number, `None` for no
+/// room at all, or a named size. `None` for `Automatic` and anything else.
+fn frame_margin_size(value: &Expr) -> Option<f64> {
+  match value {
+    Expr::Identifier(name) => match name.as_str() {
+      "None" => Some(0.0),
+      "Tiny" => Some(2.0),
+      "Small" => Some(4.0),
+      "Medium" => Some(8.0),
+      "Large" => Some(12.0),
+      _ => None,
+    },
+    other => expr_to_f64(other),
+  }
+}
+
 /// The `{left, right, bottom, top}` margins, in points, a `FrameMargins`
 /// option among `opts` asks for: one number for every side, or
-/// `{{left, right}, {bottom, top}}`. Sides it leaves unset get `default`.
+/// `{{left, right}, {bottom, top}}`, each a number, `None` or a named size
+/// (`Tiny` … `Large`). Sides it leaves unset get `default`.
 pub(crate) fn framed_margins(
   opts: &[Expr],
   default: f64,
@@ -60441,9 +60433,9 @@ pub(crate) fn framed_margins(
   let pair = |v: &Expr| -> Option<(f64, f64)> {
     match v {
       Expr::List(p) if p.len() == 2 => {
-        Some((expr_to_f64(&p[0])?, expr_to_f64(&p[1])?))
+        Some((frame_margin_size(&p[0])?, frame_margin_size(&p[1])?))
       }
-      other => expr_to_f64(other).map(|m| (m, m)),
+      other => frame_margin_size(other).map(|m| (m, m)),
     }
   };
   match margins {
@@ -60453,7 +60445,7 @@ pub(crate) fn framed_margins(
       (l, r, b, t)
     }
     other => {
-      let m = other.and_then(expr_to_f64).unwrap_or(default);
+      let m = other.and_then(frame_margin_size).unwrap_or(default);
       (m, m, m, m)
     }
   }

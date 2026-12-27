@@ -17685,6 +17685,24 @@ Cell[TextData[{
     assert!(svg.contains("data:image/png;base64,"), "{svg}");
   }
 
+  /// A drawing that makes up a whole Text cell (the figure under a "Figure 1"
+  /// caption) opens as a picture. Regression: the cell opened empty.
+  #[test]
+  fn text_cell_inline_drawing_opens_as_a_stored_graphic() {
+    let nb = woxi::notebook::parse_notebook(
+      "Notebook[{Cell[CellGroupData[{Cell[\"Details\", \"Subsection\"], \
+       Cell[\"A figure\", \"Text\"], Cell[TextData[Cell[BoxData[GraphicsBox[{\
+       RGBColor[1, 0, 0], PointBox[{{0, 0}, {1, 1}}]}]]]], \"Text\"]}, \
+       Open]]}]",
+    )
+    .unwrap();
+    let editors = WoxiStudio::editors_from_notebook(&nb);
+    let shown: Vec<bool> = editors.iter().map(|e| e.stored_graphic).collect();
+    assert_eq!(shown, [false, false, true]);
+    let svg = editors[2].graphics_svg.as_deref().expect("the picture");
+    assert!(svg.contains("<circle"), "{svg}");
+  }
+
   #[test]
   fn demonstration_compatibility_checkboxes_render_as_a_card() {
     // The metadata cells at the end of every Demonstration submission

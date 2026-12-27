@@ -253,30 +253,57 @@ fn parse_cell_list(input: &str) -> Result<Vec<CellEntry>, String> {
   Ok(entries)
 }
 
-/// The box form of a raster picture set inline in a prose run: an unstyled
-/// (or formula-styled) `Cell[BoxData[GraphicsBox[TagBox[RasterBox[…],
-/// BoxForm`ImageTag[…]], …]]]`, optionally under a `FormBox`. This is what
-/// the FrontEnd writes when a bitmap is pasted into a sentence.
-fn inline_raster_image_box(element: &str) -> Option<String> {
+/// The box form of a picture set inline in a prose run: a
+/// `Cell[BoxData[GraphicsBox[…]]]`, optionally under a `FormBox`. This is
+/// what the FrontEnd writes when a bitmap or a drawing is pasted into a
+/// text cell.
+///
+/// A raster picture counts whatever the inline cell's style. A drawing made
+/// of vector primitives inside a formula-styled cell is a glyph of the
+/// sentence around it (it reads as `-Graphics-`), so it only counts when it
+/// stands `alone` in its cell.
+fn inline_picture_box(element: &str, alone: bool) -> Option<String> {
   let rest = element.trim().strip_prefix("Cell[")?;
   let (inner, after) = find_matching_bracket(rest).ok()?;
   if !after.trim().is_empty() {
     return None;
   }
-  let content = split_top_level_commas(inner).first()?.trim();
-  let boxes = content.strip_prefix("BoxData[")?;
+  let parts = split_top_level_commas(inner);
+  let boxes = parts.first()?.trim().strip_prefix("BoxData[")?;
   let (boxes, _) = find_matching_bracket(boxes).ok()?;
   let boxes = match positional_box_args("FormBox", boxes) {
     Some(args) => args.first()?.clone(),
     None => boxes.trim().to_string(),
   };
-  stored_raster_image_box(CellStyle::Output, &boxes)
+  if let Some(raster) = stored_raster_image_box(CellStyle::Output, &boxes) {
+    return Some(raster);
+  }
+  let styled = parts[1..].iter().any(|p| !is_cell_option(p));
+  ((alone || !styled) && is_vector_graphics_box(&boxes)).then_some(boxes)
+}
+
+/// Whether `boxes` is a `GraphicsBox[…]` drawn with vector primitives alone,
+/// which `stored_output_vector_graphics_svg` can render: no pixels and no
+/// live content.
+fn is_vector_graphics_box(boxes: &str) -> bool {
+  boxes
+    .strip_prefix("GraphicsBox[")
+    .and_then(|rest| find_matching_bracket(rest).ok())
+    .is_some_and(|(_, after)| after.trim().is_empty())
+    && ![
+      "RasterBox[",
+      "NamespaceBox[",
+      "DynamicBox[",
+      "DynamicModuleBox[",
+    ]
+    .iter()
+    .any(|head| boxes.contains(head))
 }
 
 /// Split a prose cell (`Text`, `Item`, `Subitem`) whose `TextData` run holds
-/// inline raster pictures into the prose before each picture, the picture
+/// inline pictures into the prose before each picture, the picture
 /// as a stored `Output` cell (so it displays, like a snapshot), and the
-/// prose after it. A plain-text cell cannot show a bitmap in the middle of
+/// prose after it. A plain-text cell cannot show a picture in the middle of
 /// a sentence, and dropping it would leave a hole in the text ("Here is the
 /// logo: ."). Punctuation that only closes the sentence after a picture is
 /// left out rather than becoming a cell of its own.
@@ -291,12 +318,20 @@ fn split_prose_cell_at_inline_images(item: &str) -> Option<Vec<Cell>> {
   if !after.trim().is_empty() {
     return None;
   }
-  let elements =
-    split_top_level_commas(run.trim().strip_prefix('{')?.strip_suffix('}')?);
-  if !elements
+  // A run of a single element comes without the list braces.
+  let run = run.trim();
+  let elements = split_top_level_commas(
+    run
+      .strip_prefix('{')
+      .and_then(|r| r.strip_suffix('}'))
+      .unwrap_or(run),
+  );
+  let alone = elements.len() == 1;
+  let pictures: Vec<Option<String>> = elements
     .iter()
-    .any(|e| inline_raster_image_box(e).is_some())
-  {
+    .map(|e| inline_picture_box(e, alone))
+    .collect();
+  if pictures.iter().all(Option::is_none) {
     return None;
   }
   // Style and options, shared by every prose piece.
@@ -326,8 +361,8 @@ fn split_prose_cell_at_inline_images(item: &str) -> Option<Vec<Cell>> {
       });
     }
   };
-  for element in elements {
-    match inline_raster_image_box(element) {
+  for (element, picture) in elements.into_iter().zip(pictures) {
+    match picture {
       Some(content) => {
         flush(&mut pending, &mut cells);
         cells.push(Cell {
@@ -6502,6 +6537,36 @@ fn inset_box_content_to_expr(s: &str) -> String {
     );
     return format!("Style[{}]", parts.join(", "));
   }
+  // A turned label (a dimension line's end mark, an axis title).
+  if let Some(args) = args_of("RotationBox")
+    && let Some(first) = args.first()
+  {
+    let angle = args[1..]
+      .iter()
+      .find_map(|a| {
+        let (key, value) = a.split_once("->")?;
+        (key.trim() == "BoxRotation").then(|| value.trim())
+      })
+      .unwrap_or("0");
+    return format!("Rotate[{}, {angle}]", inset_box_content_to_expr(first));
+  }
+  // A scripted letter keeps the styles of its parts (`h` in italics with an
+  // upright index), and a superscript stays a script instead of being read
+  // as a power to compute.
+  for (box_head, head) in [
+    ("SubscriptBox", "Subscript"),
+    ("SuperscriptBox", "Superscript"),
+  ] {
+    if let Some(args) = args_of(box_head)
+      && let [base, script] = &args[..]
+    {
+      return format!(
+        "{head}[{}, {}]",
+        inset_box_content_to_expr(base),
+        inset_box_content_to_expr(script)
+      );
+    }
+  }
   // A framed label (e.g. a tree-plot vertex drawn as
   // `InsetBox[FrameBox[StyleBox[…], Background -> …], pos]`) keeps its
   // frame and the frame's options.
@@ -6509,7 +6574,12 @@ fn inset_box_content_to_expr(s: &str) -> String {
     && let Some(first) = args.first()
   {
     let mut parts = vec![inset_box_content_to_expr(first)];
-    parts.extend(args[1..].iter().cloned());
+    parts.extend(
+      args[1..]
+        .iter()
+        .filter(|a| !a.starts_with("StripOnInput"))
+        .cloned(),
+    );
     return format!("Framed[{}]", parts.join(", "));
   }
   extract_cell_content(s)
@@ -8827,6 +8897,31 @@ Cell["Chapter 2", "Chapter"]
   }
 
   #[test]
+  fn test_box_source_to_graphics_expr_inset_turned_and_scripted_labels() {
+    // Regression: a `RotationBox` was kept as it is, which printed its
+    // source in the picture, and a scripted label lost its parts' styles.
+    assert_eq!(
+      box_source_to_graphics_expr(
+        r#"InsetBox[RotationBox[StyleBox["\"end\"", StripOnInput -> False, FontSize -> 9], BoxRotation -> 0.5], {1, 2}]"#
+      ),
+      "Inset[Rotate[Style[\"end\", FontSize -> 9], 0.5], {1, 2}]"
+    );
+    assert_eq!(
+      box_source_to_graphics_expr(
+        r#"InsetBox[FrameBox[SubscriptBox[StyleBox["\"q\"", FontSlant -> Italic], "3"], FrameStyle -> None, StripOnInput -> False], {1, 2}]"#
+      ),
+      "Inset[Framed[Subscript[Style[\"q\", FontSlant -> Italic], 3], \
+       FrameStyle -> None], {1, 2}]"
+    );
+    assert_eq!(
+      box_source_to_graphics_expr(
+        r#"InsetBox[SuperscriptBox["10", "2"], {1, 2}]"#
+      ),
+      "Inset[Superscript[10, 2], {1, 2}]"
+    );
+  }
+
+  #[test]
   fn test_box_source_to_graphics_expr_unwraps_tag_box() {
     assert_eq!(
       box_source_to_graphics_expr("TagBox[PointBox[{0, 0}], Whatever]"),
@@ -9148,6 +9243,62 @@ Cell["Chapter 2", "Chapter"]
         }
       }
     }
+  }
+
+  /// A drawing pasted into a text cell — `Cell[TextData[Cell[BoxData[
+  /// GraphicsBox[…]]]], "Text"]`, the way a Demonstration's Details show a
+  /// figure — must stay visible. Regression: the inline cell was dropped as
+  /// chrome, leaving an empty cell under the "Figure 1" caption.
+  #[test]
+  fn test_prose_cell_shows_an_inline_drawing() {
+    let drawing = "GraphicsBox[{RGBColor[1, 0, 0], \
+      PolygonBox[{{0, 0}, {2, 0}, {1, 1}}], \
+      InsetBox[RotationBox[\"\\\"up\\\"\", BoxRotation->1.5], {1, 0.5}]}, \
+      ImageSize->{200., Automatic}]";
+    let plain = format!("Cell[BoxData[{drawing}], ExpressionUUID->\"0-1\"]");
+    let math = format!(
+      "Cell[BoxData[FormBox[{drawing}, TraditionalForm]], \"InlineMath\"]"
+    );
+    for (run, expected) in [
+      // Alone in its cell, with or without a list around it.
+      (plain.clone(), vec![(CellStyle::Output, "")]),
+      (format!("{{{plain}}}"), vec![(CellStyle::Output, "")]),
+      (math.clone(), vec![(CellStyle::Output, "")]),
+      // After a sentence.
+      (
+        format!("{{\"The setup: \", {plain}, \".\"}}"),
+        vec![(CellStyle::Text, "The setup:"), (CellStyle::Output, "")],
+      ),
+      // A formula-styled drawing is a glyph of the sentence it stands in.
+      (
+        format!("{{\"The \", {math}, \" sign.\"}}"),
+        vec![(CellStyle::Text, "The -Graphics- sign.")],
+      ),
+    ] {
+      let source = format!("Notebook[{{Cell[TextData[{run}], \"Text\"]}}]");
+      let nb = parse_notebook(&source).unwrap();
+      let cells = nb.flat_cells();
+      assert_eq!(cells.len(), expected.len(), "{source}");
+      for ((_, cell), (style, text)) in cells.iter().zip(&expected) {
+        assert_eq!(cell.style, *style, "{source}");
+        if *style == CellStyle::Output {
+          let svg = stored_output_vector_graphics_svg(&cell.content)
+            .expect("the drawing renders");
+          assert!(svg.contains("<polygon"), "{svg}");
+          assert!(svg.contains(">up<"), "{svg}");
+          assert!(svg.contains("rotate("), "{svg}");
+        } else {
+          assert_eq!(cell.content, *text);
+        }
+      }
+    }
+    // The "more info" button beside a heading is still left out.
+    let nb = parse_notebook(
+      "Notebook[{Cell[TextData[{\"See \", Cell[BoxData[PaneSelectorBox[\
+       {True->GraphicsBox[DiskBox[{0, 0}]]}, True]]]}], \"Text\"]}]",
+    )
+    .unwrap();
+    assert_eq!(nb.flat_cells().len(), 1);
   }
 
   /// Only prose cells holding a raster are split: a heading keeps its one

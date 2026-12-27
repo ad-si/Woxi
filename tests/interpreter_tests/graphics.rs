@@ -9136,6 +9136,59 @@ mod graphics {
       );
     }
 
+    /// The width and height of the box a `Framed["Hi", opts]` label draws.
+    fn framed_label_box(opts: &str) -> (f64, f64) {
+      let svg = export_svg(&format!(
+        "Graphics[{{Text[Framed[Style[\"Hi\", 20], Background -> Yellow{opts}], \
+         {{0, 0}}]}}]"
+      ));
+      let rect = svg
+        .split("<rect ")
+        .find(|r| r.contains("fill=\"rgb(255,255,0)\""))
+        .expect("the label's panel");
+      let attr = |key: &str| -> f64 {
+        rect
+          .split(&format!(" {key}=\""))
+          .nth(1)
+          .and_then(|r| r.split('"').next())
+          .and_then(|v| v.parse().ok())
+          .expect("a numeric attribute")
+      };
+      (attr("width"), attr("height"))
+    }
+
+    /// Regression: a named `FrameMargins` size was ignored, so a `Tiny` box
+    /// was as roomy as one with the default margins.
+    #[test]
+    fn framed_label_takes_named_frame_margins() {
+      let with = |m: &str| framed_label_box(&format!(", FrameMargins -> {m}"));
+      let boxes = ["None", "Tiny", "Small", "Medium", "Large"].map(with);
+      for pair in boxes.windows(2) {
+        assert!(
+          pair[0].0 < pair[1].0 && pair[0].1 < pair[1].1,
+          "each named size is roomier than the one before: {boxes:?}"
+        );
+      }
+      assert_eq!(with("None"), with("0"));
+      assert_eq!(with("Automatic"), framed_label_box(""));
+      // One line of text and nothing else.
+      assert!((with("None").1 - 22.0).abs() <= 1.0, "{:?}", with("None"));
+      // Named sizes also work side by side.
+      let sides = with("{{Large, Large}, {None, None}}");
+      assert_eq!(sides, (with("Large").0, with("None").1));
+    }
+
+    /// Regression: `FrameStyle -> None` dropped a label's margins together
+    /// with its border, so its panel fit tightly around the letters.
+    #[test]
+    fn borderless_framed_label_keeps_its_margins() {
+      let bare = framed_label_box(", FrameStyle -> None, FrameMargins -> 0");
+      let roomy = framed_label_box(", FrameStyle -> None, FrameMargins -> 6");
+      assert_eq!(roomy, (bare.0 + 12.0, bare.1 + 12.0));
+      let default = framed_label_box(", FrameStyle -> None");
+      assert_eq!(default, (bare.0 + 10.0, bare.1 + 10.0));
+    }
+
     /// Regression: `Framed[x, {opts…}]` — the options given as one list —
     /// ignored them, so a white-on-white label frame was drawn black.
     #[test]

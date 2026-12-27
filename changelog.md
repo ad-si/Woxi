@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- Woxi Studio shows drawings stored in text cells, like the figures in a
+    Demonstration's details, which used to open as empty cells.
+- `FrameMargins` takes the named sizes `None`, `Tiny`, `Small`, `Medium` and
+    `Large`, and a `Framed` label in a graphic keeps its margins under
+    `FrameStyle -> None`.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
