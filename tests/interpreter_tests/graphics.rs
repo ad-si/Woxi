@@ -43510,7 +43510,10 @@ ParametricPlot[f[t], {t, 0, 1}]]",
           );
           assert_eq!(
             tspan_sizes(text),
-            inner.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            inner
+              .iter()
+              .map(std::string::ToString::to_string)
+              .collect::<Vec<_>>(),
             "{head} {label}"
           );
         }
@@ -107745,8 +107748,10 @@ mod framed_axes_labels_and_bold_3d_titles {
         .split("rotate(")
         .nth(1)
         .and_then(|r| r.split(',').nth(1))
-        .map(|v| v.trim().parse::<f64>().unwrap())
-        .unwrap_or_else(|| text_coord(svg, "right", "x"))
+        .map_or_else(
+          || text_coord(svg, "right", "x"),
+          |v| v.trim().parse::<f64>().unwrap(),
+        )
     };
     // The ten letters of the axes label run at least 40 pt (400 render
     // units) past its start.
