@@ -5886,6 +5886,25 @@ mod graphics {
       );
     }
 
+    /// A primitive running past the plot range (no clipping by default)
+    /// reaches into the `PlotLabel`'s strip; the label is drawn over it,
+    /// after every primitive, instead of disappearing underneath.
+    #[test]
+    fn plot_label_is_drawn_over_primitives_past_the_plot_range() {
+      for label in ["\"zoom\"", "\"\\!\\(\\*FractionBox[\\(a\\), \\(2\\)]\\)\""]
+      {
+        let svg = export_svg(&format!(
+          "Graphics[{{Red, Rectangle[{{-5, -5}}, {{5, 5}}]}}, \
+           PlotRange -> {{{{-1, 1}}, {{-1, 1}}}}, PlotLabel -> {label}]"
+        ));
+        let polygon = svg.find("fill=\"rgb(255,0,0)\"").expect(&svg);
+        let title = svg
+          .find("fill=\"#404040\"")
+          .unwrap_or_else(|| panic!("label missing:\n{svg}"));
+        assert!(polygon < title, "label drawn under the primitive:\n{svg}");
+      }
+    }
+
     /// A `PlotLabel` that is a plain string whose inline box code stacks
     /// (a fraction, a radical) is typeset as a picture for `Graphics` and
     /// for plots alike, the way `Text` sets the same string, instead of
@@ -84804,12 +84823,14 @@ mod static_dynamic_controls {
       assert!(!svg.contains(">Grid<"), "{label}: {svg}");
       assert!(!svg.contains(">ItemSize<"), "{label}: {svg}");
       assert!(svg.contains(">abc<") && svg.contains(">1<"), "{svg}");
-      svg
+      // The cells of the label picture, past its frame's own offset.
+      let label = &svg[svg.find("<g fill=\"#404040\"").expect(&svg)..];
+      label
         .match_indices("translate(")
         .skip(1)
         .take(2)
         .map(|(i, _)| {
-          let rest = &svg[i + 10..];
+          let rest = &label[i + 10..];
           rest[..rest.find(',').unwrap()].parse().unwrap()
         })
         .collect()

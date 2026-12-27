@@ -7505,6 +7505,48 @@ mod tests {
     assert_eq!(layout, expected);
   }
 
+  /// A one-column `Grid[{{Control[…]}, {Control[…]}}]` among a `Row`'s
+  /// items is laid out like a `Column`: one block of the row's line, its
+  /// second control stacked under the first, beside the row's other
+  /// controls. Regression: the grid broke the line, so its sliders took
+  /// lines of their own below the setter bars.
+  #[test]
+  fn single_column_grid_in_a_row_stacks_within_its_block() {
+    let code = r#"Manipulate[
+      {p, q, m, z},
+      Row[{
+        Control@{p, {1, 2, 3}}, Spacer[10],
+        Control@{q, {4, 5}}, Spacer[10],
+        Grid[{
+          {Control@{{m, 1, "m"}, 1, 9, 1}},
+          {Control@{{z, 1, "z"}, 1, 9, 1}}
+        }]}]
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None, "build must not report an error");
+    let layout: Vec<(String, bool, bool)> = state
+      .controls
+      .iter()
+      .enumerate()
+      .map(|(i, c)| {
+        (
+          c.name().to_string(),
+          state.joins_previous_control(i),
+          state.stacks_under_previous_control(i),
+        )
+      })
+      .collect();
+    let expected: Vec<(String, bool, bool)> = vec![
+      ("p".into(), false, false),
+      ("q".into(), true, false),
+      ("m".into(), true, false),
+      ("z".into(), false, true),
+    ];
+    assert_eq!(layout, expected);
+  }
+
   /// Two `Column`s of a `Row` whose last entries are rows — a preset
   /// setter bar beside a slider of the same variable, and a run of buttons —
   /// stay two blocks side by side: each row stacks below the control above
