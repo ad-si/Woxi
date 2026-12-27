@@ -1298,6 +1298,32 @@ mod column_visual_mode {
     assert!(svg.contains("text-anchor=\"start\""));
   }
 
+  /// A list given as the alignment (`Alignment -> {Center}`) is not an
+  /// alignment the front end reads for a column's items, so they stay at
+  /// the default, flush left — for the option and the positional spelling
+  /// alike. (A `{horizontal, vertical}` pair is read by its first part.)
+  #[test]
+  fn column_list_alignment_keeps_items_left() {
+    for code in [
+      r#"Column[{"a", "bbbbbbbbbb"}, Alignment -> {Center}]"#,
+      r#"Column[{"a", "bbbbbbbbbb"}, Alignment -> {Right}]"#,
+      r#"Column[{"a", "bbbbbbbbbb"}, {Center}]"#,
+    ] {
+      clear_state();
+      let svg = interpret_with_stdout(code).unwrap().graphics.unwrap();
+      assert!(svg.contains("text-anchor=\"start\""), "{code}: {svg}");
+      assert!(!svg.contains("text-anchor=\"middle\""), "{code}: {svg}");
+      assert!(!svg.contains("text-anchor=\"end\""), "{code}: {svg}");
+    }
+    // The bare symbol still centers them.
+    clear_state();
+    let svg = interpret_with_stdout(r#"Column[{"a", "bbbbbbbbbb"}, Center]"#)
+      .unwrap()
+      .graphics
+      .unwrap();
+    assert!(svg.contains("text-anchor=\"middle\""), "{svg}");
+  }
+
   #[test]
   fn column_empty_list_passthrough() {
     clear_state();

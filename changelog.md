@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- A `Column` whose alignment is a list other than a `{horizontal, vertical}`
+    pair (`Alignment -> {Center}`) keeps its items flush left, as Wolfram
+    draws it, instead of centering them.
 - `ParametricPlot` and `PolarPlot` honor an explicit `PlotRangePadding`:
     it widens an explicit `PlotRange` and replaces the default margin
     around the curve, so primitives drawn just outside the range stay

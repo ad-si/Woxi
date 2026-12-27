@@ -13926,7 +13926,8 @@ impl ColumnAlignment {
 /// single reader of both spellings, the positional `Column[{…}, Center]`
 /// and the option `Column[{…}, Alignment -> Center]` (which wins when both
 /// are given). Either may be a `{horizontal, vertical}` pair, and the front
-/// end also reads the string spellings (`"Center"`). `None` when the column
+/// end also reads the string spellings (`"Center"`), but not another list
+/// such as `{Center}`. `None` when the column
 /// names no alignment, which leaves it at its default, `Left`.
 ///
 /// An empty second argument — `Column[{…}, ]`, i.e. `Null`, as a stray
@@ -13941,7 +13942,19 @@ pub(crate) fn column_alignment(args: &[Expr]) -> Option<ColumnAlignment> {
         ColumnAlignment::Right
       }
       Expr::Identifier(s) if s == "Null" => ColumnAlignment::Right,
-      Expr::List(parts) if !parts.is_empty() => of(&parts[0]),
+      // A `{horizontal, vertical}` pair sets the items by its first part.
+      Expr::List(parts)
+        if parts.len() == 2
+          && matches!(&parts[1], Expr::Identifier(v)
+            if matches!(v.as_str(),
+              "Top" | "Bottom" | "Center" | "Baseline" | "Axis")) =>
+      {
+        of(&parts[0])
+      }
+      // Any other list (`Alignment -> {Center}`) becomes a cell of the
+      // column's `GridBoxAlignment -> {"Columns" -> {{{Center}}}}`, which
+      // the front end does not read as an alignment: the items stay flush
+      // left.
       // A compound spec the front end has no reading for (the
       // `Alignment[Center, Top]` some notebooks write) leaves the column's
       // grid at the grid's own default: its items centered.
