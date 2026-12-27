@@ -6044,6 +6044,11 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `ToString[Subscript[x, 2], StandardForm]` reaches the box path and is
   // `\!\(\*SubscriptBox[x, 2]\)` rather than the two-line text "x\n 2".
   let typesets = is_tex_form || is_standard_form;
+  // The forms whose `ToString` is a string of inline boxes (`\!\(\*…\)`)
+  // rather than of TeX source.
+  let typesets_to_boxes = is_standard_form
+    || (args.len() == 2
+      && matches!(&args[1], Expr::Identifier(f) if f == "TraditionalForm"));
 
   // TableForm[matrix] — render as an aligned text grid (left-aligned columns
   // padded to the widest cell, three-space separators, blank line between rows).
@@ -6324,13 +6329,15 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // ScientificForm[x] / ScientificForm[x, n] — scientific (mantissa × 10^exp)
   // rendering. Default 6 significant figures; the exponent is shown as a
   // superscript on the line above. Exponent 0 collapses to just the mantissa.
+  // A typesetting form (`StandardForm`, `TraditionalForm`) keeps the boxes
+  // instead, so the exponent stays a `SuperscriptBox` inline with the text.
   if let Expr::FunctionCall {
     name,
     args: inner_args,
   } = &args[0]
     && name == "ScientificForm"
     && !is_input_form
-    && !is_standard_form
+    && !typesets_to_boxes
     && let Some(rendered) = exponent_form_to_string(name, inner_args)
   {
     return Ok(Expr::String(rendered));
@@ -6344,7 +6351,7 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } = &args[0]
     && name == "EngineeringForm"
     && !is_input_form
-    && !is_standard_form
+    && !typesets_to_boxes
     && let Some(rendered) = exponent_form_to_string(name, inner_args)
   {
     return Ok(Expr::String(rendered));
