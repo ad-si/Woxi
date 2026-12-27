@@ -16880,48 +16880,113 @@ fn huge_ellipse_outline(
   sry: f64,
   bx: &BBox,
 ) -> (Vec<(f64, f64)>, bool) {
+  let span = huge_ellipse_visible_span(scx, scy, srx, sry, bx);
+  let (t_start, t_end) = span.unwrap_or((0.0, std::f64::consts::TAU));
+  (
+    sample_ellipse(scx, scy, srx, sry, t_start, t_end),
+    span.is_none(),
+  )
+}
+
+/// The parametric angles (y down) between which the ellipse centered at the
+/// pixel point (`scx`, `scy`) with pixel radii `srx`, `sry` can pass
+/// through `bx`, or `None` when the center lies inside `bx`, so that every
+/// angle can.
+fn huge_ellipse_visible_span(
+  scx: f64,
+  scy: f64,
+  srx: f64,
+  sry: f64,
+  bx: &BBox,
+) -> Option<(f64, f64)> {
   use std::f64::consts::{PI, TAU};
+  if (bx.x_min..=bx.x_max).contains(&scx)
+    && (bx.y_min..=bx.y_max).contains(&scy)
+  {
+    return None;
+  }
+  // The parametric angles of the box's corners as seen from the center
+  // in the ellipse's unit-circle coordinates; the box, seen from outside,
+  // spans less than a half turn around the box center's angle.
+  let angle = |x: f64, y: f64| ((y - scy) / sry).atan2((x - scx) / srx);
+  let mid = angle(
+    f64::midpoint(bx.x_min, bx.x_max),
+    f64::midpoint(bx.y_min, bx.y_max),
+  );
+  let mut lo = 0.0_f64;
+  let mut hi = 0.0_f64;
+  for (x, y) in [
+    (bx.x_min, bx.y_min),
+    (bx.x_max, bx.y_min),
+    (bx.x_max, bx.y_max),
+    (bx.x_min, bx.y_max),
+  ] {
+    let mut d = angle(x, y) - mid;
+    d -= TAU * ((d + PI) / TAU).floor();
+    lo = lo.min(d);
+    hi = hi.max(d);
+  }
+  Some((mid + lo, mid + hi))
+}
+
+/// Points along the ellipse centered at the pixel point (`scx`, `scy`) with
+/// pixel radii `srx`, `sry`, from parametric angle `t_start` to `t_end`
+/// (y down), spaced so a chord strays at most a twentieth of a pixel.
+fn sample_ellipse(
+  scx: f64,
+  scy: f64,
+  srx: f64,
+  sry: f64,
+  t_start: f64,
+  t_end: f64,
+) -> Vec<(f64, f64)> {
   const TOLERANCE_PX: f64 = 0.05;
   const MAX_POINTS: usize = 20_000;
   let r_max = srx.max(sry);
   let step = 2.0 * (1.0 - TOLERANCE_PX / r_max).clamp(-1.0, 1.0).acos();
-  let center_inside = (bx.x_min..=bx.x_max).contains(&scx)
-    && (bx.y_min..=bx.y_max).contains(&scy);
-  let (t_start, t_end) = if center_inside {
-    (0.0, TAU)
-  } else {
-    // The parametric angles of the box's corners as seen from the center
-    // in the ellipse's unit-circle coordinates; the box, seen from outside,
-    // spans less than a half turn around the box center's angle.
-    let angle = |x: f64, y: f64| ((y - scy) / sry).atan2((x - scx) / srx);
-    let mid = angle(
-      f64::midpoint(bx.x_min, bx.x_max),
-      f64::midpoint(bx.y_min, bx.y_max),
-    );
-    let mut lo = 0.0_f64;
-    let mut hi = 0.0_f64;
-    for (x, y) in [
-      (bx.x_min, bx.y_min),
-      (bx.x_max, bx.y_min),
-      (bx.x_max, bx.y_max),
-      (bx.x_min, bx.y_max),
-    ] {
-      let mut d = angle(x, y) - mid;
-      d -= TAU * ((d + PI) / TAU).floor();
-      lo = lo.min(d);
-      hi = hi.max(d);
-    }
-    (mid + lo, mid + hi)
-  };
   let span = t_end - t_start;
   let n = ((span / step).ceil() as usize).clamp(2, MAX_POINTS);
-  let pts = (0..=n)
+  (0..=n)
     .map(|i| {
       let t = t_start + span * i as f64 / n as f64;
       (scx + srx * t.cos(), scy + sry * t.sin())
     })
-    .collect();
-  (pts, center_inside)
+    .collect()
+}
+
+/// The visible stretches of the open arc from angle `a1` to `a2`
+/// (counter-clockwise, `a1 <= a2`, less than a full turn) of a huge
+/// ellipse (see [`is_huge_ellipse`]) centered at the unclamped pixel point
+/// (`scx`, `scy`): one polyline per stretch of the arc that can pass
+/// through `bx`. Sampling the arc keeps its ends where they belong even
+/// when its center lies past [`FAR_PX`].
+fn huge_arc_outline(
+  scx: f64,
+  scy: f64,
+  srx: f64,
+  sry: f64,
+  (a1, a2): (f64, f64),
+  bx: &BBox,
+) -> Vec<Vec<(f64, f64)>> {
+  use std::f64::consts::TAU;
+  // SVG y points down, so the arc's angles run backwards as parameters.
+  let (lo, hi) = (-a2, -a1);
+  let Some((v0, v1)) = huge_ellipse_visible_span(scx, scy, srx, sry, bx) else {
+    return vec![sample_ellipse(scx, scy, srx, sry, lo, hi)];
+  };
+  // The arc and the visible span can overlap after shifting either by a
+  // whole turn; each overlap is a stretch to draw.
+  let shift = TAU * ((v0 - lo) / TAU).floor();
+  let mut pieces = Vec::new();
+  for k in -1..=2 {
+    let off = shift + TAU * f64::from(k);
+    let start = (lo + off).max(v0);
+    let end = (hi + off).min(v1);
+    if end > start {
+      pieces.push(sample_ellipse(scx, scy, srx, sry, start, end));
+    }
+  }
+  pieces
 }
 
 /// The SVG polygon points of a huge filled ellipse (see
@@ -21224,7 +21289,41 @@ fn render_primitive_smoothing_as_given(
       // A partial angular range draws only that open arc (stroked on one
       // side); a full turn (or no range) draws the whole circle as an ellipse.
       let partial = angles.and_then(|(a1, a2)| partial_arc_range(a1, a2));
-      if let Some((a1, a2)) = partial {
+      let huge = is_huge_ellipse(srx, sry, svg_w, svg_h);
+      if let Some(range) = partial.filter(|_| huge) {
+        // Only the visible stretch of an arc of a huge circle, sampled from
+        // its unclamped center so its ends stay on the true curve.
+        let margin = svg_w.max(svg_h) + sw;
+        let bx = BBox {
+          x_min: -margin,
+          x_max: svg_w + margin,
+          y_min: -margin,
+          y_max: svg_h + margin,
+        };
+        let cap = line_linecap_attr(style.cap_form, style.dashing.as_ref());
+        for outline in huge_arc_outline(
+          coord_x_unclamped(*cx, bb, svg_w),
+          coord_y_unclamped(*cy, bb, svg_h),
+          srx,
+          sry,
+          range,
+          &bx,
+        ) {
+          for piece in clip_screen_polyline(outline, svg_w, svg_h) {
+            let pts: Vec<String> = piece
+              .iter()
+              .map(|(x, y)| format!("{x:.2},{y:.2}"))
+              .collect();
+            out.push_str(&format!(
+              "<polyline points=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{sw:.2}\"{}{} stroke-linecap=\"{cap}\"/>\n",
+              pts.join(" "),
+              color.to_svg_rgb(),
+              color.opacity_attr(),
+              dash,
+            ));
+          }
+        }
+      } else if let Some((a1, a2)) = partial {
         // SVG y is flipped, so negate the sine component; sweep-flag 0 then
         // traces the arc in the mathematical (counter-clockwise) direction.
         let x1 = scx + srx * a1.cos();
@@ -21471,6 +21570,40 @@ fn render_primitive_smoothing_as_given(
           style: style.clone(),
         };
         render_primitive(&disk, prim_index, bb, svg_w, svg_h, out);
+        return;
+      }
+      if is_huge_ellipse(srx, sry, svg_w, svg_h) {
+        // A sector of a huge disk: the sub-sectors over the visible stretches
+        // of its arc, cut to the picture plus a margin, from the unclamped
+        // center so the arc keeps its true place.
+        let margin = svg_w.max(svg_h)
+          + edge_stroke(style, bb, svg_w).map_or(0.0, |(_, sw)| sw);
+        let bx = BBox {
+          x_min: -margin,
+          x_max: svg_w + margin,
+          y_min: -margin,
+          y_max: svg_h + margin,
+        };
+        let ucx = coord_x_unclamped(*cx, bb, svg_w);
+        let ucy = coord_y_unclamped(*cy, bb, svg_h);
+        for mut poly in
+          huge_arc_outline(ucx, ucy, srx, sry, (angle1, angle2), &bx)
+        {
+          poly.push((ucx, ucy));
+          let points = clip_polygon_to_box(&poly, &bx)
+            .iter()
+            .map(|(x, y)| format!("{x:.2},{y:.2}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+          if !points.is_empty() {
+            out.push_str(&format!(
+              "<polygon points=\"{points}\" fill=\"{}\"{}{}/>\n",
+              color.to_svg_rgb(),
+              fill_opacity,
+              stroke_attr,
+            ));
+          }
+        }
         return;
       }
       // Path: move to center, line to arc start, arc to arc end, close
