@@ -135,7 +135,12 @@ fn apply_ranges_and_aspect(
       let pad = curve_margin(hi - lo);
       (lo - pad, hi + pad)
     }
-    _ => pad(spec.map(|s| s.x), overrides.x, data_x, unpadded.map(|u| u.0)),
+    _ => pad(
+      spec.map(|s| s.x),
+      overrides.x,
+      data_x,
+      unpadded.map(|u| u.0),
+    ),
   };
   let y_range = pad(
     spec.map(|s| s.y),
@@ -1528,7 +1533,8 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .collect();
 
   // Compute ranges (explicit PlotRange components override the data extents)
-  let (data_x, data_y) = compute_data_ranges(&all_points);
+  let extents = automatic_extents(&all_points, &all_params, &overrides);
+  let (data_x, data_y) = compute_data_ranges(extents);
   // A `PlotStyle` list applied to a single curve is one combined directive
   // set, not a per-curve cycle: `ParametricPlot[c, …, PlotStyle -> {Thick,
   // Red}]` draws one thick red curve. A group with a single slot counts as
@@ -1549,7 +1555,7 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       );
   }
   let data_y = adjust_y_range_for_filling_opts(&plot_opts, data_y);
-  let unpadded = unpadded_data_extents(&all_points, &plot_opts);
+  let unpadded = unpadded_data_extents(extents, &plot_opts);
   let (x_range, y_range) = apply_ranges_and_aspect(
     &mut plot_opts,
     &overrides,
@@ -1557,7 +1563,7 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     data_y,
     unpadded,
   );
-  let plot_range = unpadded_plot_range(&all_points, &plot_opts, &overrides);
+  let plot_range = unpadded_plot_range(extents, &plot_opts, &overrides);
 
   render_curves(
     &all_points,
@@ -1578,21 +1584,21 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// range by the same fractions, as Wolfram keeps the plot's
 /// `PlotRangePadding`.
 fn unpadded_plot_range(
-  all_points: &[Vec<(f64, f64)>],
+  extents: Option<(f64, f64, f64, f64)>,
   plot_opts: &PlotOptions,
   overrides: &PlotRangeOverrides,
 ) -> Option<((f64, f64), (f64, f64))> {
-  let (x, y) = unpadded_data_extents(all_points, plot_opts)?;
+  let (x, y) = unpadded_data_extents(extents, plot_opts)?;
   Some((overrides.x.unwrap_or(x), overrides.y.unwrap_or(y)))
 }
 
-/// The extent of the curves (stretched to the levels they are filled to),
-/// before any padding.
+/// The extent `extents` of the curves (stretched to the levels they are
+/// filled to), before any padding.
 fn unpadded_data_extents(
-  all_points: &[Vec<(f64, f64)>],
+  extents: Option<(f64, f64, f64, f64)>,
   plot_opts: &PlotOptions,
 ) -> Option<((f64, f64), (f64, f64))> {
-  let (x0, x1, y0, y1) = crate::functions::plot::data_extents(all_points)?;
+  let (x0, x1, y0, y1) = extents?;
   let y = crate::functions::plot::include_filling_levels(plot_opts, (y0, y1));
   Some(((x0, x1), y))
 }
@@ -3356,7 +3362,8 @@ pub fn polar_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     })
     .collect();
 
-  let (mut data_x, mut data_y) = compute_data_ranges(&all_points);
+  let polar_extents = crate::functions::plot::data_extents(&all_points);
+  let (mut data_x, mut data_y) = compute_data_ranges(polar_extents);
   let polar_axes_spec = PolarAxesSpec::from_options(&args[2..]);
   let polar_axes = polar_axes_spec.is_some();
   if let Some(axes) = polar_axes_spec {
@@ -3393,7 +3400,7 @@ pub fn polar_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unpadded = if polar_axes {
     None
   } else {
-    unpadded_data_extents(&all_points, &plot_opts)
+    unpadded_data_extents(polar_extents, &plot_opts)
   };
   let (x_range, y_range) = apply_ranges_and_aspect(
     &mut plot_opts,
@@ -3406,7 +3413,7 @@ pub fn polar_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let plot_range = if polar_axes {
     Some((x_range, y_range))
   } else {
-    unpadded_plot_range(&all_points, &plot_opts, &overrides)
+    unpadded_plot_range(polar_extents, &plot_opts, &overrides)
   };
 
   render_curves(
@@ -3449,39 +3456,54 @@ fn curve_margin(span: f64) -> f64 {
   }
 }
 
+/// The automatic extent `(x_min, x_max, y_min, y_max)` of parametric
+/// curves. Each axis drops the outlying stretches of the curves as `Plot`
+/// does with its y range, weighting every coordinate by the parameter
+/// interval it spans: a curve that shoots far out along part of its
+/// parameter range is framed where it spends most of it, the excursion
+/// cut off at the edge. An axis under `PlotRange -> All` keeps every point.
+/// `None` when no point is finite.
+fn automatic_extents(
+  all_points: &[Vec<(f64, f64)>],
+  all_params: &[Vec<f64>],
+  overrides: &PlotRangeOverrides,
+) -> Option<(f64, f64, f64, f64)> {
+  let (x0, x1, y0, y1) = crate::functions::plot::data_extents(all_points)?;
+  let axis = |coord: fn(&(f64, f64)) -> f64, keep: bool, full: (f64, f64)| {
+    if keep {
+      return full;
+    }
+    let series: Vec<Vec<(f64, f64)>> = all_points
+      .iter()
+      .zip(all_params)
+      .map(|(points, params)| {
+        params
+          .iter()
+          .zip(points)
+          .map(|(&t, p)| (t, coord(p)))
+          .collect()
+      })
+      .collect();
+    let (lo, hi) = crate::functions::plot::drawn_y_range(&series, false);
+    let (lo, hi) = (lo.max(full.0), hi.min(full.1));
+    if lo.is_finite() && hi.is_finite() && lo < hi {
+      (lo, hi)
+    } else {
+      full
+    }
+  };
+  let (x0, x1) = axis(|p| p.0, overrides.x_all, (x0, x1));
+  let (y0, y1) = axis(|p| p.1, overrides.y_all, (y0, y1));
+  Some((x0, x1, y0, y1))
+}
+
 /// Compute x/y ranges from point data, padded by `Scaled[0.05]` on every
 /// side as Wolfram pads a parametric curve: each margin is 5% of the
 /// displayed span, so the data fills the middle 90% of it.
 fn compute_data_ranges(
-  all_points: &[Vec<(f64, f64)>],
+  extents: Option<(f64, f64, f64, f64)>,
 ) -> ((f64, f64), (f64, f64)) {
-  let mut x_min = f64::INFINITY;
-  let mut x_max = f64::NEG_INFINITY;
-  let mut y_min = f64::INFINITY;
-  let mut y_max = f64::NEG_INFINITY;
-
-  for series in all_points {
-    for &(x, y) in series {
-      if x.is_finite() {
-        x_min = x_min.min(x);
-        x_max = x_max.max(x);
-      }
-      if y.is_finite() {
-        y_min = y_min.min(y);
-        y_max = y_max.max(y);
-      }
-    }
-  }
-
-  if !x_min.is_finite() {
-    x_min = -1.0;
-    x_max = 1.0;
-  }
-  if !y_min.is_finite() {
-    y_min = -1.0;
-    y_max = 1.0;
-  }
-
+  let (x_min, x_max, y_min, y_max) = extents.unwrap_or((-1.0, 1.0, -1.0, 1.0));
   let xp = curve_margin(x_max - x_min);
   let yp = curve_margin(y_max - y_min);
 

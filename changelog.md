@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- The automatic range of a 2D `ParametricPlot` curve drops outlying
+    stretches axis by axis, weighted along the parameter, as for
+    `ParametricPlot3D`. `PlotRange -> All` still keeps every point.
 - `ParametricPlot` and `PolarPlot` honor an explicit `PlotRangePadding`:
     it widens an explicit `PlotRange` and replaces the default margin
     around the curve, so primitives drawn just outside the range stay
