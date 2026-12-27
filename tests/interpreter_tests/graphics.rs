@@ -105665,3 +105665,68 @@ mod derivative_prime_marks {
     );
   }
 }
+
+mod stretchy_bars_inside_rows {
+  use super::*;
+
+  /// The lengths of the vertical `<line>` strokes in `svg`: the drawn,
+  /// stretched form of a bar delimiter.
+  fn vertical_line_lengths(svg: &str) -> Vec<f64> {
+    svg
+      .split("<line ")
+      .skip(1)
+      .filter_map(|l| {
+        let attr = |name: &str| -> Option<f64> {
+          let start = l.find(&format!("{name}=\""))? + name.len() + 2;
+          let end = start + l[start..].find('"')?;
+          l[start..end].parse().ok()
+        };
+        let (x1, y1, x2, y2) =
+          (attr("x1")?, attr("y1")?, attr("x2")?, attr("y2")?);
+        (x1 == x2).then(|| (y2 - y1).abs())
+      })
+      .collect()
+  }
+
+  /// A determinant written out as `Row[{…, RawBoxes["|"], Grid[…],
+  /// RawBoxes["|"], …}]` in TraditionalForm has both bars stretched to the
+  /// height of its three-row grid, also inside a `Column` of `Text`.
+  #[test]
+  fn raw_bars_around_grid_in_traditional_row_stretch() {
+    let row = "TraditionalForm@Row[{A, \" = \", 1/2, RawBoxes[\"|\"], \
+               Grid[{{a, b, 1}, {c, d, 1}, {e, f, 1}}], RawBoxes[\"|\"], \
+               \" = \", 3}]";
+    for expr in [row.to_string(), format!("Column[{{Text@{row}}}]")] {
+      let svg = export_svg(&expr);
+      let bars = vertical_line_lengths(&svg);
+      assert_eq!(bars.len(), 2, "{expr}: {bars:?}");
+      assert!(bars.iter().all(|&h| h > 40.0), "{expr}: {bars:?}");
+    }
+  }
+
+  /// Bars inside a longer `RowBox` pair up from left to right and stretch
+  /// around a grid between them.
+  #[test]
+  fn bar_pair_inside_longer_row_box_stretches() {
+    let svg = export_svg(
+      "RawBoxes[RowBox[{\"A\", \"=\", \"|\", \
+       GridBox[{{\"1\", \"2\"}, {\"3\", \"4\"}}], \"|\", \"=\", \"3\"}]]",
+    );
+    let bars = vertical_line_lengths(&svg);
+    assert_eq!(bars.len(), 2, "{bars:?}");
+    assert!(bars.iter().all(|&h| h > 25.0), "{bars:?}");
+  }
+
+  /// An odd number of bars, or bars around one-line content, keep their
+  /// plain glyphs.
+  #[test]
+  fn unpaired_or_short_bars_stay_plain() {
+    for boxes in [
+      "RowBox[{\"a\", \"|\", GridBox[{{\"1\"}, {\"2\"}}], \"|\", \"b\", \"|\", \"c\"}]",
+      "RowBox[{\"a\", \"|\", \"b\", \"|\", \"c\"}]",
+    ] {
+      let svg = export_svg(&format!("RawBoxes[{boxes}]"));
+      assert!(vertical_line_lengths(&svg).is_empty(), "{boxes}: {svg}");
+    }
+  }
+}
