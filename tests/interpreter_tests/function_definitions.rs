@@ -1456,6 +1456,40 @@ mod compile {
     );
   }
 
+  // A body that Compile types as integer stays exact even when some
+  // arguments are real: only the result type decides, not the signature.
+  #[test]
+  fn compile_integer_typed_body_with_real_arguments() {
+    clear_state();
+    assert_eq!(interpret("Compile[{x}, If[x < 2, 1, 0]][1.]").unwrap(), "1");
+    assert_eq!(
+      interpret("Compile[{x}, If[x < 2, 1, x]][1.]").unwrap(),
+      "1."
+    );
+    assert_eq!(
+      interpret(
+        "Compile[{a, b}, Table[If[a i + b j < 2, 1, 0], {i, -1, 1}, {j, -1, 1}]][0.5, 1]"
+      )
+      .unwrap(),
+      "{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}}"
+    );
+    assert_eq!(
+      interpret("Compile[{x}, Module[{s = 0}, Do[s += 1, {3}]; s]][2.]")
+        .unwrap(),
+      "3"
+    );
+    assert_eq!(interpret("Compile[{x}, Floor[x] + 1][2.5]").unwrap(), "3");
+    assert_eq!(interpret("Compile[{x}, Boole[x > 1]][2.5]").unwrap(), "1");
+    // Integer entries feed integer-only consumers such as CellularAutomaton.
+    assert_eq!(
+      interpret(
+        "f = Compile[{a, r}, Table[If[Abs[a i - j] < 1 && i^2 + j^2 < r^2, 1, 0], {i, -2, 2}, {j, -2, 2}]]; Total[Last[CellularAutomaton[{746, {2, {{2, 2, 2}, {2, 1, 2}, {2, 2, 2}}}, {1, 1}}, f[0.5, 2], {{1}}]], 2]"
+      )
+      .unwrap(),
+      "5"
+    );
+  }
+
   // A rank-n `_Real` argument arrives numeric throughout, so an exact
   // sample grid is converted before the body sees it.
   #[test]
@@ -1766,7 +1800,8 @@ mod compile {
          f[{{{1., 1.}, {2., 2.}}, {{3., 3.}, {4., 4.}}, {{5., 5.}, {6., 6.}}}]"#,
     )
     .unwrap();
-    assert_eq!(r.result, "{2., 2., 2.}");
+    // `Length` is integer-typed in compiled code, whatever the argument.
+    assert_eq!(r.result, "{2, 2, 2}");
     assert!(
       r.warnings.is_empty(),
       "unexpected messages: {:?}",

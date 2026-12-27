@@ -601,6 +601,29 @@ pub fn groebner_basis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::List(items) => items.to_vec(),
     single => vec![single.clone()],
   };
+  // A constant leaves no common roots.
+  if modulus.is_none()
+    && polys_in.iter().any(|p| {
+      crate::functions::predicate_ast::is_numeric_q(p)
+        && crate::functions::math_ast::try_eval_to_f64(p)
+          .is_some_and(|v| v != 0.0)
+    })
+  {
+    return Ok(Expr::List(vec![Expr::Integer(1)].into()));
+  }
+  // Symbols that are not named come after the variables.
+  let mut vars = vars;
+  let found = crate::evaluator::evaluate_function_call_ast(
+    "Variables",
+    &[Expr::List(polys_in.clone().into())],
+  )?;
+  if let Expr::List(found) = &found {
+    for v in found {
+      if !vars.iter().any(|w| crate::evaluator::expr_equal(v, w)) {
+        vars.push(v.clone());
+      }
+    }
+  }
   Ok(
     groebner_basis_of(&polys_in, &vars, modulus, false)?.unwrap_or_else(uneval),
   )
