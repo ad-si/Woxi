@@ -4218,6 +4218,42 @@ fn apply_text_style_rule(
 }
 
 /// `Point[{}]`, `Line[{}]`, … are empty primitive sets, not bad coordinates.
+/// Whether `e`, given where a primitive expects a single position (the
+/// center of a `Circle` or `Disk`, a corner of a `Rectangle`, the anchor of
+/// a `Text`), is no position at all: not a pair of numbers, not a list of
+/// such pairs, not a `Scaled`, `ImageScaled` or `Offset` form and not a
+/// named position such as `{Center, Top}`. Options
+/// written in that place are not positions and are left alone.
+fn non_numeric_coordinate(e: &Expr) -> bool {
+  if option_kv(e).is_some() {
+    return false;
+  }
+  if let Expr::FunctionCall { name, .. } = e
+    && matches!(name.as_str(), "Scaled" | "ImageScaled" | "Offset")
+  {
+    return false;
+  }
+  // Named positions (`{Center, Top}`) that an `Inset` hands on.
+  if let Expr::List(items) = e
+    && items.iter().any(|i| {
+      matches!(i, Expr::Identifier(n)
+        if matches!(n.as_str(), "Left" | "Right" | "Center" | "Top" | "Bottom"))
+    })
+  {
+    return false;
+  }
+  expr_to_point(e).is_none() && expr_to_point_list(e).is_none()
+}
+
+/// The message of a primitive whose position is no point (see
+/// [`non_numeric_coordinate`]).
+fn scaled_coordinate_message(e: &Expr) -> String {
+  format!(
+    "Coordinate {} should be a pair of numbers, or a Scaled or Offset form.",
+    expr_to_string(e)
+  )
+}
+
 fn is_empty_list(e: &Expr) -> bool {
   matches!(e, Expr::List(items) if items.is_empty())
 }
@@ -4501,6 +4537,12 @@ fn collect_primitives(
             errors.push(format!("Coordinate {} should be a pair of numbers, or a list of pairs of numbers.", expr_to_string(&args[0])));
           }
         }
+        "Circle" | "Disk"
+          if let Some(bad) =
+            args.first().filter(|c| non_numeric_coordinate(c)) =>
+        {
+          errors.push(scaled_coordinate_message(bad));
+        }
         "Circle" => {
           parse_circle(args, &style.stroked(), prims);
         }
@@ -4564,6 +4606,12 @@ fn collect_primitives(
             collect_primitives(&inset, style, prims, errors);
           }
         }
+        "Rectangle"
+          if let Some(bad) =
+            args.iter().take(2).find(|c| non_numeric_coordinate(c)) =>
+        {
+          errors.push(scaled_coordinate_message(bad));
+        }
         "Rectangle" => {
           parse_rectangle(args, style, prims);
         }
@@ -4592,6 +4640,13 @@ fn collect_primitives(
           // `Button[Text[l, pos], act]` (likewise a `Tooltip` label).
           if let Some(hoisted) = hoist_text_label_wrapper(args) {
             collect_primitives(&hoisted, style, prims, errors);
+            return;
+          }
+          // A position that is no point (`Text["B", {x, 0.3 + x}]` with `x`
+          // unset) makes the picture invalid, as a bad `Point` does; the
+          // label is not drawn at the origin.
+          if let Some(bad) = args.get(1).filter(|c| non_numeric_coordinate(c)) {
+            errors.push(scaled_coordinate_message(bad));
             return;
           }
           // A `Dynamic[x]` inside the label (`Row[{"n = ", Dynamic[n]}]`)
