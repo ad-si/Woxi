@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `VectorPlot3D` draws all arrows equally long, so only their color shows the
+    magnitude, unless `VectorScaling -> Automatic` is given. The arrows have
+    Wolfram's sizes and the range is widened to make room for them.
 - A `Grid` with `Frame -> All` keeps all its lines when `Dividers` rules
     (`Dividers -> {2 -> Red, 2 -> Red}`) restyle only some of them.
 - Woxi Studio restores a saved `Manipulate` value that is only among the
