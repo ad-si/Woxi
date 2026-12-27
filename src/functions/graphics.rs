@@ -72764,8 +72764,9 @@ fn joined_line_controls(
         caption.push(item);
       }
       Expr::FunctionCall { name, .. }
-        if (name == "Style" || name == "Text")
-          && !row_item_holds_control(item) =>
+        if ((name == "Style" || name == "Text")
+          && !row_item_holds_control(item))
+          || is_text_column(item) =>
       {
         if caption.is_empty() {
           caption_joins = after_control;
@@ -72811,6 +72812,30 @@ fn joined_line_controls(
     }
   }
   record_joined_caption(&caption, caption_joins, out);
+}
+
+/// Whether `e` is a `Column[{…}, opts…]` of text only (strings and
+/// control-free `Style[…]`/`Text[…]`), e.g. a two-line label written as
+/// `Column[{"first\nsecond"}]` beside a checkbox. It reads as a caption on
+/// its `Row`'s line, like a lone string would.
+fn is_text_column(e: &Expr) -> bool {
+  let Expr::FunctionCall { name, args } = e else {
+    return false;
+  };
+  if name != "Column" {
+    return false;
+  }
+  let Some(Expr::List(items)) = args.first() else {
+    return false;
+  };
+  !items.is_empty()
+    && items.iter().all(|item| match item {
+      Expr::String(_) => true,
+      Expr::FunctionCall { name, .. } => {
+        (name == "Style" || name == "Text") && !row_item_holds_control(item)
+      }
+      _ => false,
+    })
 }
 
 /// File the heading row a `Row`'s caption pieces become (see
