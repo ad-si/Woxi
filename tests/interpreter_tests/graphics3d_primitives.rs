@@ -650,15 +650,15 @@ mod solids {
     (lines, last_rod)
   }
 
-  /// The outline of a polygon is drawn with the same depth offset toward
-  /// the viewer as a `Line`, so the edge of a panel sunk a little into a
-  /// thin rod laid along it shows over the rod, as in Wolfram (the edges of
-  /// an umbrella's panels run down the middle of its ribs). Regression: the
-  /// edge lay a hair behind the rod's front and was painted over by it.
+  /// The outline of a polygon is drawn with a small depth offset toward the
+  /// viewer, so the edge of a panel sunk a little into a very thin rod laid
+  /// along it (its front 0.3 % of the box diagonal before the edge) shows
+  /// over the rod, as in Wolfram (the edges of an umbrella's panels run down
+  /// the middle of its ribs). Regression: the edge lay a hair behind the rod's front and was painted over by it.
   #[test]
   fn polygon_outline_is_drawn_over_a_thin_rod_along_it() {
     let s = svg(
-      "Graphics3D[{{Yellow, Cylinder[{{0, 0, 0.03}, {4, 0, 0.03}}, 0.05]}, \
+      "Graphics3D[{{Yellow, Cylinder[{{0, 0, 0}, {4, 0, 0}}, 0.02]}, \
        Polygon[{{0, 0, 0}, {4, 0, 0}, {4, 4, 0}, {2, 5, 0}, {0, 4, 0}}]}, \
        Boxed -> False, ViewPoint -> {0.3, -1, 3}, ImageSize -> 300]",
     );
@@ -678,7 +678,7 @@ mod solids {
   #[test]
   fn crease_of_an_open_surface_seen_from_inside_is_drawn_over_a_rod() {
     let s = svg(
-      "Graphics3D[{{Yellow, Cylinder[{{0, 0, -0.03}, {0, 4, -0.03}}, 0.05]}, \
+      "Graphics3D[{{Yellow, Cylinder[{{0, 0, 0}, {0, 4, 0}}, 0.02]}, \
        Polygon[{{0, 0, 0}, {0, 4, 0}, {3, 4, 1}, {3, 0, 1}}], \
        Polygon[{{0, 0, 0}, {0, 4, 0}, {-3, 4, 1}, {-3, 0, 1}}]}, \
        Boxed -> False, ViewPoint -> {0.5, -1, 3}, ImageSize -> 300]",
@@ -689,6 +689,45 @@ mod solids {
       lines.iter().all(|&i| i > last_rod),
       "crease at {lines:?} drawn before the rod's last facet at {last_rod}"
     );
+  }
+
+  /// Where a hidden polygon edge starts at a corner of the face in front of
+  /// it and sinks slowly behind that face, as the edges inside a solid put
+  /// together from polyhedra do, only its first few pixels show. Regression:
+  /// the edge was lifted toward the viewer as far as a `Line` is, so long
+  /// stubs of hidden edges crossed the front faces.
+  #[test]
+  fn hidden_polygon_edges_show_only_a_short_stub_at_a_shared_corner() {
+    // Seen from straight above. The red-edged face starts on the left edge
+    // of the white one and sinks by a tenth of the way it runs behind it,
+    // so an edge 1.5 % of the diagonal deep would show for a fifth of it.
+    let s = svg(
+      "Graphics3D[{EdgeForm[Red], \
+       Polygon[{{0, 1, 0}, {4, 1, -0.4}, {4, 3, -0.4}, {0, 3, 0}}], \
+       EdgeForm[None], Polygon[{{0, 0, 0}, {4, 0, 0}, {4, 4, 0}, {0, 4, 0}}]}, \
+       Boxed -> False, ViewPoint -> {0, 0, Infinity}, ImageSize -> 300]",
+    );
+    let elements: Vec<&str> = s.lines().collect();
+    let last_face = elements
+      .iter()
+      .rposition(|el| el.starts_with("<polygon"))
+      .expect("faces");
+    let attr = |el: &str, name: &str| -> f64 {
+      el.split(&format!("{name}=\""))
+        .nth(1)
+        .and_then(|v| v.split('"').next())
+        .and_then(|v| v.parse().ok())
+        .expect("coordinate")
+    };
+    let red = |el: &&&str| {
+      el.starts_with("<line") && el.contains("stroke=\"rgb(255,0,0)\"")
+    };
+    let width = |el: &&str| (attr(el, "x2") - attr(el, "x1")).abs();
+    let longest =
+      |els: &[&str]| els.iter().filter(red).map(width).fold(0.0, f64::max);
+    assert!(longest(&elements) > 100.0, "the hidden edges are drawn");
+    let shown = longest(&elements[last_face..]);
+    assert!(shown < 25.0, "a stub of {shown} pixels shows");
   }
 
   /// `Axes -> Automatic` draws the three labeled axes of a 3D scene, the

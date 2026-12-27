@@ -315,9 +315,13 @@
     part of its domain alone (`Sqrt[1 - x^2]` over `{x, -2, 2}`). Such a
     curve used to be drawn much too small, because the margins were
     measured from the sampled points instead of the domain.
+- In `Graphics3D`, hidden edges of a `Polygon` no longer show as stubs
+    across the faces in front of them, most visibly at the corners of a
+    solid put together from polyhedra. Polygon outlines are drawn over a
+    face only up to about 0.4 % of the box diagonal in front of them, as in
+    the Wolfram front end, instead of the 1.5 % that holds for a `Line`.
 - In `Graphics3D`, the outline edges of an opaque `Polygon` are drawn with
-    the same depth offset toward the viewer as a `Line`, as in the Wolfram
-    front end, so the edge of a panel sunk a little into a thin rod laid
+    a small depth offset toward the viewer, as in the Wolfram front end, so the edge of a panel sunk a little into a thin rod laid
     along it shows over the rod. The creases between the polygons of an
     open surface seen from its hollow side (an umbrella seen from below)
     are no longer taken for hidden edges on the far side of a solid.
