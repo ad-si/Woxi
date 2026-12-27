@@ -1224,6 +1224,25 @@ fn parse_plot_title_label_inline(expr: &Expr) -> Option<StyledLabel> {
   parse_styled_label(expr)
 }
 
+/// Parse the `PlotLabel` of a chart: a formula whose boxes stack (a
+/// fraction, a radical) is typeset at the title size, as a plot's title
+/// sets it; any other title as `parse_styled_label` reads it.
+fn parse_chart_title_label(expr: &Expr) -> Option<StyledLabel> {
+  if let Some((svg, w, h)) =
+    crate::functions::graphics::with_box_inline_limits(|| {
+      crate::functions::graphics::plot_title_formula_svg(expr)
+    })
+  {
+    let text = crate::functions::graphics::expr_to_svg_markup_lines(expr)
+      .iter()
+      .map(|l| svg_markup_visible_text(l))
+      .collect::<Vec<_>>()
+      .join(" ");
+    return Some(picture_label(svg, w, h, &text));
+  }
+  parse_styled_label(expr)
+}
+
 /// Parse a plain string or `Style["text", Bold, Italic, color, size]` into a `StyledLabel`.
 pub(crate) fn parse_styled_label(expr: &Expr) -> Option<StyledLabel> {
   // A graphic's label is set in `TraditionalForm`, where a lowercase Greek
@@ -4249,7 +4268,7 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
         "PlotLabel" => {
           let val = evaluate_expr_to_expr(replacement)
             .unwrap_or_else(|_| replacement.clone());
-          if let Some(sl) = parse_styled_label(&val) {
+          if let Some(sl) = parse_chart_title_label(&val) {
             opts.plot_label = Some(sl);
           }
         }
@@ -6873,6 +6892,26 @@ fn pie_plot_label_svg(opts: &ChartOptions, cx: f64, top_margin: f64) -> String {
   }
   if sl.italic {
     style_attrs.push_str(" font-style=\"italic\"");
+  }
+  // A title holding a typeset picture (a stacked fraction) is drawn as
+  // its runs of text and pictures.
+  if sl
+    .segments
+    .iter()
+    .any(|seg| matches!(seg, LabelSegment::Graphic { .. }))
+  {
+    return format!(
+      "{}\n",
+      crate::functions::plot::inline_segments_svg(
+        &sl.segments,
+        cx,
+        ty,
+        fs,
+        &fill,
+        &style_attrs,
+        1.0,
+      )
+    );
   }
   let AlignedTitle { anchor, x, body } =
     sl.aligned_title(cx, fs, 1.0, 1.0, sl.bold, fs * 1.2);
