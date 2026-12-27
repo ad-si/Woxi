@@ -170,7 +170,16 @@ fn eval_to_value_err(expr: &Expr) -> Option<(f64, (f64, f64))> {
     let half = (hi - lo).abs() / 2.0;
     return Some((f64::midpoint(lo, hi), (half, half)));
   }
-  try_eval_to_f64(&e).map(|v| (v, (0.0, 0.0)))
+  // A machine complex number with a zero imaginary part (`1. + 0.*I`, what
+  // real arithmetic through complex intermediates such as `Sqrt[-2.]`
+  // leaves) plots at its real part, as in Wolfram.
+  try_eval_to_f64(&e)
+    .or_else(|| {
+      crate::functions::math_ast::machine_complex_parts(&e)
+        .filter(|&(_, im)| im == 0.0)
+        .map(|(re, _)| re)
+    })
+    .map(|v| (v, (0.0, 0.0)))
 }
 
 /// Whether the plot data holds `Interval` values but no `Around`: WL draws
