@@ -1,5 +1,5 @@
-//! Decode the stored Output cells of a notebook (RasterBox snapshots and
-//! CheckboxBox grids) so their display support can be checked headlessly.
+//! Decode the stored Output cells of a notebook (RasterBox snapshots,
+//! vector drawings and CheckboxBox grids) so their display support can be checked headlessly.
 //!
 //! Usage: cargo run --example dump_stored_outputs -- notebook.nb [out-dir]
 
@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use woxi::notebook::{
   CellEntry, CellStyle, parse_notebook, stored_output_checkbox_text,
-  stored_output_image_svg,
+  stored_output_image_svg, stored_output_vector_graphics_svg,
 };
 
 fn main() {
@@ -30,9 +30,15 @@ fn main() {
       if cell.style != CellStyle::Output {
         continue;
       }
-      if let Some(svg) = stored_output_image_svg(&cell.content) {
+      let picture = stored_output_image_svg(&cell.content)
+        .map(|svg| ("raster snapshot", svg))
+        .or_else(|| {
+          stored_output_vector_graphics_svg(&cell.content)
+            .map(|svg| ("vector drawing", svg))
+        });
+      if let Some((kind, svg)) = picture {
         let head: String = svg.chars().take(100).collect();
-        println!("#{idx}: raster snapshot -> {head}");
+        println!("#{idx}: {kind} -> {head}");
         if let Some(dir) = &out_dir {
           std::fs::create_dir_all(dir).unwrap();
           let f = dir.join(format!("snapshot-{idx}.svg"));
