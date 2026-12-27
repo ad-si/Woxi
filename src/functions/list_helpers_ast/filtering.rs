@@ -72,7 +72,7 @@ pub fn select_ast(
       if limit.is_some_and(|lim| kept.len() >= lim) {
         break;
       }
-      let result = apply_func_value(pred, val)?;
+      let result = apply_func_ast(pred, val)?;
       if expr_to_bool(&result) == Some(true) {
         kept.push((key.clone(), val.clone()));
       }
@@ -133,7 +133,7 @@ pub fn select_ast(
     if limit.is_some_and(|lim| kept.len() >= lim) {
       break;
     }
-    let result = apply_func_value(pred, item)?;
+    let result = apply_func_ast(pred, item)?;
     if expr_to_bool(&result) == Some(true) {
       kept.push(item.clone());
     }
@@ -789,9 +789,10 @@ pub fn cases_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some(b) = parsed {
         b
       } else {
-        crate::emit_message(&format!(
-          "Cases::level: Level specification {} is not of the form n, {{n}} or {{m, n}}.",
-          show(spec)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Cases::level: Level specification ",
+          spec,
+          " is not of the form n, {n} or {m, n}.",
         ));
         return Ok(original());
       }
