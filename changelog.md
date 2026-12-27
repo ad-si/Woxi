@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- An `Arrow` along a finely sampled curve points its end heads along the
+    chord to where the head's base meets the path, as Wolfram does, so a
+    tiny loop at a cusp no longer turns a head around.
 - `Tooltip` around the data of `ListPlot`, `ListLinePlot` and their relatives
     shows on hover in Woxi Studio: each point's value for `Tooltip[data]`,
     the label for `Tooltip[data, label]`. It used to be dropped.
