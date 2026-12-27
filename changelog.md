@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `Row[…, Frame -> True]` honors `FrameMargins`, as a label in a picture and
+    on its own. The `Background` of a picture label covers its digits as
+    drawn, so a line under a distance label no longer runs through them.
 - A styled `PaneSelector` in a `Grid`, `Column` or `Row` draws its selected
     pane instead of its source, and reserves the size of its largest pane.
     `LineSpacing` sets the line pitch of multi-line strings, whose width is
