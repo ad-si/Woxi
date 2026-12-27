@@ -9006,7 +9006,9 @@ fn disabled_pick_list_style(
 /// full bar as the handle moves.
 fn color_gradient_container_style(_theme: &Theme) -> container::Style {
   use iced::gradient::Linear;
-  let mut gradient = Linear::new(iced::Radians(0.0));
+  // Angle 0 runs bottom to top; a quarter turn makes the hues follow the
+  // handle's left-to-right travel.
+  let mut gradient = Linear::new(iced::Radians(std::f32::consts::FRAC_PI_2));
   const STOPS: usize = 7;
   for i in 0..STOPS {
     let t = i as f32 / (STOPS - 1) as f32;
@@ -14299,6 +14301,32 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
         (position - want_position).abs() < 1e-9,
         "{current}: handle at {position}, expected {want_position}"
       );
+    }
+  }
+
+  /// The rainbow bar runs left to right, so the hue under the handle is the
+  /// one it sets. It used to run bottom to top across the bar's height.
+  #[test]
+  fn color_slider_gradient_runs_left_to_right() {
+    let style = color_gradient_container_style(&Theme::Dark);
+    let Some(Background::Gradient(iced::Gradient::Linear(linear))) =
+      style.background
+    else {
+      panic!("the bar should have a linear gradient background");
+    };
+    let bounds = iced::Rectangle {
+      x: 10.0,
+      y: 20.0,
+      width: 200.0,
+      height: 14.0,
+    };
+    let (start, end) = linear.angle.to_distance(&bounds);
+    assert!((start.x - 10.0).abs() < 1e-3, "start: {start:?}");
+    assert!((end.x - 210.0).abs() < 1e-3, "end: {end:?}");
+    assert!((start.y - end.y).abs() < 1e-3, "{start:?} -> {end:?}");
+    // Each stop carries the hue the handle sets at that position.
+    for stop in linear.stops.iter().flatten() {
+      assert_eq!(stop.color, hue_to_rgb(f64::from(stop.offset)));
     }
   }
 
