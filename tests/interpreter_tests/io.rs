@@ -6755,6 +6755,27 @@ mod import_string {
   use super::*;
 
   #[test]
+  fn import_string_bare_element_reads_default_format() {
+    // A bare element name reads that element of the format chosen for the
+    // string, as {"CSV", element} does.
+    assert_eq!(
+      interpret(r#"ImportString["a,b\n1,2\n3,4", "Data"]"#).unwrap(),
+      "{{a, b}, {1, 2}, {3, 4}}"
+    );
+    assert_eq!(
+      interpret(r#"ImportString["x,1\n,2.5", "Data"][[2 ;; -1, 2]]"#).unwrap(),
+      "{2.5}"
+    );
+    assert_eq!(
+      interpret(
+        r#"ImportString["1,2\n3,4", "RawData"] === ImportString["1,2\n3,4", {"CSV", "RawData"}]"#
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  #[test]
   fn import_string_graph6_edge_rules() {
     assert_eq!(
       interpret(r#"ImportString["Bw", {"Graph6", "EdgeRules"}]"#).unwrap(),

@@ -2607,13 +2607,21 @@ pub fn dispatch_image_functions(
         return Some(Ok(unevaluated("ImportString", args)));
       };
 
-      // ImportString[str] — default to CSV
+      // ImportString[str] — default to CSV (also for a bare element name)
       // ImportString[str, "CSV"] — explicit CSV
       // The format argument is either a name or a `{name, element}` list
       // naming the part of the document to read.
       let (format, requested_element): (&str, Option<String>) =
         if args.len() == 2 {
           match &args[1] {
+            // A bare element name, such as "Data", reads that element of the
+            // format ImportString[str] would choose on its own.
+            Expr::String(s)
+              if s != "Elements"
+                && crate::functions::csv_ast::is_csv_element(s) =>
+            {
+              ("CSV", Some(s.clone()))
+            }
             Expr::String(s) => (s.as_str(), None),
             Expr::List(spec) if !spec.is_empty() && spec.len() <= 2 => {
               let Expr::String(name) = &spec[0] else {
