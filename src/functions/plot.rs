@@ -21648,6 +21648,7 @@ pub(crate) fn parse_background_option(expr: &Expr) -> Option<RGBColor> {
 /// Range/aspect overrides parsed from options and applied after all options
 /// (and the data) are known.
 #[derive(Default)]
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct PlotRangeOverrides {
   pub x: Option<(f64, f64)>,
   pub y: Option<(f64, f64)>,
