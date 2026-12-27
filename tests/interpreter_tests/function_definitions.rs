@@ -1016,6 +1016,47 @@ mod default_values {
 mod compile {
   use super::*;
 
+  // The machine program of a compiled function is kept between calls, but
+  // the body still sees the current value of every global symbol it reads,
+  // and the current definition of every function it calls.
+  #[test]
+  fn repeated_calls_follow_global_changes() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "f = Compile[{{x, _Real}}, k x]; k = 2.; r = {f[3.], f[3.]}; \
+         k = 5.; AppendTo[r, f[3.]]; k = {1., 2.}; AppendTo[r, f[3.]]; \
+         Table[k = j; AppendTo[r, f[1.]], {j, 2}]; Clear[k]; \
+         AppendTo[r, f[3.]]; r"
+      )
+      .unwrap(),
+      "{6., 6., 15., {3., 6.}, 1., 2., 3.*k}"
+    );
+    assert_eq!(
+      interpret(
+        "h[x_] := x + 1.; g = Compile[{{x, _Real}}, h[x]]; r = {g[1.]}; \
+         h[x_] := x + 2.; AppendTo[r, g[1.]]"
+      )
+      .unwrap(),
+      "{2., 3.}"
+    );
+  }
+
+  // A complex result keeps both machine parts, whichever is zero.
+  #[test]
+  fn complex_results_keep_both_parts() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "f = Compile[{{x, _Real}}, {{Exp[I x], I x}, {-I x, x}}]; \
+         {f[0.], f[1.][[1, 2]], f[2.][[2]]}"
+      )
+      .unwrap(),
+      "{{{1. + 0.*I, 0. + 0.*I}, {0. + 0.*I, 0. + 0.*I}}, 0. + 1.*I, \
+       {0. - 2.*I, 2. + 0.*I}}"
+    );
+  }
+
   // Compiled code that meets a singularity or overflows stops with a
   // numerical error and reruns uncompiled, so the result is the exact
   // symbolic value rather than a machine infinity that passes as `_Real`.

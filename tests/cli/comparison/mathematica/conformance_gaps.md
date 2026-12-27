@@ -7593,6 +7593,20 @@ the caller's options and appends only `AspectRatio -> Automatic` and
 notebooks take apart with `[[1, 3]]` — are identical; only
 `InputForm[plot]`'s option tail differs.
 
+### Legacy `WorldPlot`` maps use other outlines (unverified)
+
+Woxi draws ``WorldPlot`WorldPlot`` from the Natural Earth 1:110m country
+outlines it also uses for `GeoGraphics`, so the list in `World`, the country
+names and every coordinate differ from the package's own `WorldData`
+database, and holes (Lesotho inside South Africa) are not cut out. The
+structure follows the package: `Graphics[{grid, {Tooltip[{shading[name],
+{landmass…}}, name]…}, frame}, AspectRatio -> Automatic]`. Not checked against
+wolframscript: how `WorldRotation -> {lat, lon, rot}` turns the globe (Woxi
+brings `{lat, lon}` to the center, then turns `rot` degrees about it), the
+default `WorldGrid` (Woxi: every 30 degrees, plain lines), the default
+`WorldFrame` (Woxi: the outline of `WorldRange`), how unshaded countries look
+(Woxi: outlines), and which projections besides `Equirectangular` exist.
+
 ### `Graphics` with `Axes` clips its edge tick labels
 
 `Graphics[…, Axes -> True, ImageSize -> {400, 400}]` lays its plotting area out
@@ -8646,14 +8660,16 @@ the two, and `StreamPoints` settings keep Wolfram's proportions to it.
 ### `VectorPlot3D` lays its arrows out differently
 
 Woxi centers one arrow in each cell of an `n`×`n`×`n` grid
-(`VectorPoints -> n`), the longest `0.7 / n` of the box side. wolframscript
+(`VectorPoints -> n`). wolframscript
 samples a staggered lattice with spacing `1 / (2 (n - 1))` of the side and
 drops some of its points (4, 18, 49, 100, 221 arrows for `n = 2 … 6` of a
-uniform field), its longest arrow `0.225, 0.18, 0.164, 0.155, 0.15` of the
-side for `n = 2 … 6` and `0.9 / n` from there on, and widens the range (to
-`±1.222` for `{x, -1, 1}` at `n = 4`). Both size the heads
-(`Arrowheads[{{0.3 L, 1.}}]`) and tubes (`L / 20`) by the longest arrow `L`,
-so only the layout and `L` differ.
+uniform field). Both make the longest arrow `L` `0.225, 0.18, 0.164, 0.155,
+0.15` of the side for `n = 2 … 6` and `0.9 / n` from there on, draw all
+arrows equally long by default, size the heads (`Arrowheads[{{0.3 L, 1.}}]`)
+and tubes (`L / 20`) by `L` and widen the range (to `±1.222` for `{x, -1, 1}`
+at `n = 4`, `±1.2` at `n = 6`), so only the layout differs. The widening for
+other `n` (`1 / (0.9 / L - 1)` half sides) is fitted to those two values, the
+second read off a Mathematica 14.1 rendering.
 
 ### `VectorPlot3D` `VectorScale` arrow lengths (unverified)
 
@@ -13226,8 +13242,6 @@ rule. Still open:
   and serif labels; the hues after the first (stepped by the golden angle),
   the default curve thickness and the grid line thickness were not checked
   against `Charting`ResolvePlotTheme["Classic", Plot]`.
-- `Show[Histogram[…, PlotRange -> All], Plot[…]]`: the combined x range is
-  the union (0..80); WL ends at the histogram's 75.
 - Label-driven range widening is still missing: `LabelingFunction` /
   `Callout` labels of `ListPlot` do not widen the range (WL makes room so
   the top label is inside), `LabelingFunction -> Above` does not pad the
@@ -15236,6 +15250,25 @@ pictures of a framed grid 9 pixels apart and 4.5 pixels inside the frame
 (the spacing its top-level framed picture grids use). Whether the front
 end's smaller gap comes from the Manipulate pane's base style (grid
 spacings counted in ems of a smaller font) is not yet verified.
+
+### Studio: buttons and tooltips inside a typeset widget body
+
+A Manipulate body that is typeset math, not a picture, draws a `Button`
+inside it as a button plate, and an `Annotation`, `Tooltip` or `Mouseover`
+as its content. Woxi Studio only presses buttons and shows tooltips drawn
+inside a picture, so these stay inert in a typeset body. When pressed in
+Wolfram, a button whose action is a pure function (`Button[s, (r = First[#1]) &]`)
+gets arguments from the front end (its `ButtonSource`, which seems to be
+the label's boxes). Which arguments those are is not yet verified, so
+Woxi does not emulate the call.
+
+The box forms Woxi now gives `Button` (`ButtonBox[…, ButtonFunction :> …]`)
+and `Mouseover` (`PaneSelectorBox[{False -> …, True -> …},
+Dynamic[CurrentValue["MouseOver"]], ImageSize -> All]`) follow the front
+end's documented structure. Their exact option lists have not been checked
+against `wolframscript`. In a kernel without a front end, `MouseAnnotation[]`
+answers like `MousePosition` (`FrontEndObject::notavail`, `$Failed`), which
+is not yet verified either.
 
 ### Grazing intersections of coarsely sampled 3D surfaces
 

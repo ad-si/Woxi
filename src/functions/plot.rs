@@ -1577,7 +1577,7 @@ pub(crate) fn list_value_extent_reaching(
 /// refinement that piles samples up at a pole does not skew them, and a
 /// sparsely sampled flank of a peak counts for the values it sweeps
 /// through rather than for the one value of its nearest sample.
-fn drawn_y_range(
+pub(crate) fn drawn_y_range(
   curves: &[Vec<(f64, f64)>],
   keep_outliers: bool,
 ) -> (f64, f64) {
@@ -16640,11 +16640,11 @@ pub(crate) fn histogram_plot_source(
 /// Scaled[0.02]}, {Scaled[0.02], Scaled[0.05]}}`: the fractions of the
 /// padded span added below and above the x and the y range.
 const HISTOGRAM_X_PADDING: (f64, f64) = (0.02, 0.02);
-const HISTOGRAM_Y_PADDING: (f64, f64) = (0.02, 0.05);
+pub(crate) const HISTOGRAM_Y_PADDING: (f64, f64) = (0.02, 0.05);
 
 /// `(lo, hi)` widened by the `Scaled` fractions `(below, above)` of the
 /// padded span.
-fn histogram_padded_range(
+pub(crate) fn histogram_padded_range(
   (lo, hi): (f64, f64),
   (below, above): (f64, f64),
 ) -> (f64, f64) {
@@ -20378,6 +20378,16 @@ pub(crate) fn parse_explicit_tick_entries(
         // tick "-∞", not with the position.
         // A quotient (`{Pi/4, Pi/4}`) is set stacked, as TraditionalForm
         // typesets it.
+        // A picture (`Graphics[…]`, a `Graph`, an `Image`) is drawn at its
+        // own size at the tick, not printed as its source text.
+        if let Some(picture) = graphic_tick_label_svg(&label_expr) {
+          return Some(ExplicitTick {
+            pos,
+            label: picture,
+            len: pair.get(2).and_then(tick_len),
+            style: pair.get(3).and_then(parse_style_directives),
+          });
+        }
         let fraction = crate::functions::graphics::fraction_label_svg(
           &label_expr,
           plot_padding::TICK_FONT,
@@ -20428,6 +20438,32 @@ pub(crate) fn parse_explicit_tick_entries(
   // An empty list (`Ticks -> {{}, {}}`) is an explicit request for no ticks
   // on that axis, not a fall-back to the automatic ones.
   (!ticks.is_empty() || entries.is_empty()).then_some(ticks)
+}
+
+/// The picture a tick label that is a graphic draws: `Graphics[…]`,
+/// `Graphics3D[…]`, an `Image` or a `Graph`, rendered at its own size as a
+/// nested `<svg>` (which [`tick_label_picture_svg`] places and the padding
+/// measures). `None` for any other label.
+fn graphic_tick_label_svg(e: &Expr) -> Option<String> {
+  let is_picture = match e {
+    Expr::Graphics { .. } | Expr::Image { .. } => true,
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Graphics" | "Graphics3D" => !args.is_empty(),
+      "Graph" => {
+        args.len() >= 2
+          && matches!(args[0], Expr::List(_))
+          && matches!(args[1], Expr::List(_))
+      }
+      _ => false,
+    },
+    _ => false,
+  };
+  if !is_picture {
+    return None;
+  }
+  let svg = crate::evaluator::expr_to_svg(e);
+  let (w, h) = crate::functions::graphics::axes_label_picture_size(&svg)?;
+  (w > 0.0 && h > 0.0).then_some(svg)
 }
 
 /// A bare tick position that evaluates to a plain number (`rate - vac` with

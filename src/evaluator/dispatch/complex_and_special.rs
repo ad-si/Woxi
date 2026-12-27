@@ -564,6 +564,23 @@ pub fn dispatch_complex_and_special(
       );
       return Some(Ok(id_expr("$Failed")));
     }
+    // `MouseAnnotation[]` / `MouseAnnotation[default]` is the annotation of
+    // the `Annotation[…, data, "Mouse"]` under the pointer, `Null` (or
+    // `default`) when there is none — as in a rendered widget, which has no
+    // pointer over it.
+    "MouseAnnotation" if args.len() <= 1 => {
+      if crate::is_visual_mode() {
+        return Some(match args.first() {
+          Some(default) => crate::evaluator::evaluate_expr_to_expr(default),
+          None => Ok(id_expr("Null")),
+        });
+      }
+      crate::emit_message(
+        "FrontEndObject::notavail: A front end is not available; certain \
+         operations require a front end.",
+      );
+      return Some(Ok(id_expr("$Failed")));
+    }
     // TimeConstrained[body, t] / TimeConstrained[body, t, fallback]
     // evaluates `body`, aborting it once `t` seconds have passed; the
     // result is then $Aborted, or the evaluated fallback. Only `body` and
@@ -5453,6 +5470,39 @@ fn tooltip_box(content: Expr, label: &Expr) -> Expr {
   call("TagBox", vec![tooltip, annotation])
 }
 
+/// The `ButtonBox` that `Button[label, action, opts…]` boxes as.
+fn button_box(label: Expr, action: &Expr, opts: &[Expr]) -> Expr {
+  let option_name = |o: &Expr| match o {
+    Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+      match pattern.as_ref() {
+        Expr::Identifier(n) | Expr::String(n) => n.clone(),
+        _ => String::new(),
+      }
+    }
+    _ => String::new(),
+  };
+  let mut options: Vec<Expr> = opts.to_vec();
+  let defaults = [
+    rule_expr(id_expr("Appearance"), id_expr("Automatic")),
+    Expr::RuleDelayed {
+      pattern: Box::new(id_expr("ButtonFunction")),
+      replacement: Box::new(action.clone()),
+    },
+    rule_expr(id_expr("Evaluator"), id_expr("Automatic")),
+    rule_expr(id_expr("Method"), str_expr("Preemptive")),
+  ];
+  for default in defaults {
+    let key = option_name(&default);
+    if !options.iter().any(|o| option_name(o) == key) {
+      options.push(default);
+    }
+  }
+  options.sort_by_key(|o| option_name(o));
+  let mut box_args = vec![label];
+  box_args.extend(options);
+  call("ButtonBox", box_args)
+}
+
 /// The StandardForm boxes of `expr` itself without a user's definitions.
 fn default_box_form(expr: &Expr) -> Expr {
   // A number format around a `Style` typesets as the style around the
@@ -6456,6 +6506,59 @@ fn default_box_form(expr: &Expr) -> Expr {
       if name == "Tooltip" && args.len() == 2 =>
     {
       tooltip_box(expr_to_box_form(&args[0]), &args[1])
+    }
+    // `Annotation[expr, data]` / `Annotation[expr, data, type]` draws only
+    // `expr`, tagged with the annotation: `TagBox["x", Annotation[#1, data,
+    // "Mouse"] & ]`.
+    Expr::FunctionCall { name, args }
+      if name == "Annotation" && (args.len() == 2 || args.len() == 3) =>
+    {
+      let mut annotation = vec![Expr::Slot(1)];
+      annotation.extend(args[1..].iter().cloned());
+      call(
+        "TagBox",
+        vec![
+          expr_to_box_form(&args[0]),
+          Expr::Function {
+            body: Box::new(call("Annotation", annotation)),
+          },
+        ],
+      )
+    }
+    // `Mouseover[expr, over]` shows `expr`, and `over` while the pointer is
+    // over it: a `PaneSelectorBox` keyed by the front end's mouse-over state.
+    Expr::FunctionCall { name, args }
+      if name == "Mouseover" && args.len() == 2 =>
+    {
+      call(
+        "PaneSelectorBox",
+        vec![
+          Expr::List(
+            vec![
+              rule_expr(id_expr("False"), expr_to_box_form(&args[0])),
+              rule_expr(id_expr("True"), expr_to_box_form(&args[1])),
+            ]
+            .into(),
+          ),
+          call(
+            "Dynamic",
+            vec![call("CurrentValue", vec![str_expr("MouseOver")])],
+          ),
+          rule_expr(id_expr("ImageSize"), id_expr("All")),
+        ],
+      )
+    }
+    // `Button[label, action, opts…]` → `ButtonBox[label-box, opts…]`, the
+    // action held in `ButtonFunction :> action`, with the options sorted
+    // by name as wolframscript writes them: `ToBoxes[Button[x, r = 1]]` is
+    // `ButtonBox["x", Appearance -> Automatic, ButtonFunction :> (r = 1),
+    // Evaluator -> Automatic, Method -> "Preemptive"]`.
+    Expr::FunctionCall { name, args }
+      if name == "Button"
+        && args.len() >= 2
+        && args[2..].iter().all(crate::syntax::is_rule_expr) =>
+    {
+      button_box(expr_to_box_form(&args[0]), &args[1], &args[2..])
     }
     // `Invisible[expr]` keeps the room `expr` takes but draws nothing: its
     // box is the content's, with `ShowContents -> False`.
@@ -10398,10 +10501,31 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
     // In box text the body is boxed as an expression, so a string keeps its
     // quotes and reads back as a string.
     "Style" | "StyleForm" if !args.is_empty() => {
-      let body = if TF_BOX_TEXT.get() {
-        tf(&args[0])
-      } else {
-        tf_display(&args[0])
+      let boxed = || {
+        if TF_BOX_TEXT.get() {
+          tf(&args[0])
+        } else {
+          tf_display(&args[0])
+        }
+      };
+      // A `TextAlignment` sets the lines a `"\n"` breaks a `Row` into.
+      let alignment = args[1..].iter().rev().find_map(|o| match o {
+        Expr::Rule {
+          pattern,
+          replacement,
+        } if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "TextAlignment") => {
+          match replacement.as_ref() {
+            Expr::Identifier(a) if matches!(a.as_str(), "Left" | "Right" | "Center") => {
+              Some(a.clone())
+            }
+            _ => None,
+          }
+        }
+        _ => None,
+      });
+      let body = match alignment {
+        Some(a) => with_tf_text_alignment(a, boxed),
+        None => boxed(),
       };
       let mut style_args = vec![body];
       style_args.extend(args[1..].iter().cloned());
@@ -10671,7 +10795,18 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
             Expr::List(vec![cell].into())
           })
           .collect();
-        return tf_box("GridBox", vec![Expr::List(rows.into())]);
+        // A `TextAlignment` around the row (`Text[Row[…]]` sets its lines
+        // flush left, as a paragraph) aligns the lines in their block.
+        let mut grid_args = vec![Expr::List(rows.into())];
+        if let Some(side) = TF_TEXT_ALIGNMENT.with(|a| a.borrow().clone())
+          && side != "Center"
+        {
+          grid_args.push(rule_expr(
+            id_expr("ColumnAlignments"),
+            Expr::List(vec![id_expr(&side)].into()),
+          ));
+        }
+        return tf_box("GridBox", grid_args);
       }
       // A rule in separator position is an option, not a separator.
       let sep = args
@@ -11682,6 +11817,28 @@ fn format_reals_with(expr: &Expr, head: &str, spec: &[Expr]) -> Expr {
     },
     other => other.clone(),
   }
+}
+
+thread_local! {
+  /// The `TextAlignment` (`Left`, `Right` or `Center`) of the `Style` whose
+  /// content is being typeset, if any: the lines a `"\n"` breaks a `Row`
+  /// into follow it.
+  static TF_TEXT_ALIGNMENT: std::cell::RefCell<Option<String>> =
+    const { std::cell::RefCell::new(None) };
+}
+
+/// Run `f` (which typesets some content) with the lines of its broken rows
+/// aligned to `side` (see `TF_TEXT_ALIGNMENT`).
+fn with_tf_text_alignment<T>(side: String, f: impl FnOnce() -> T) -> T {
+  struct Reset(Option<String>);
+  impl Drop for Reset {
+    fn drop(&mut self) {
+      let previous = self.0.take();
+      TF_TEXT_ALIGNMENT.with(|a| *a.borrow_mut() = previous);
+    }
+  }
+  let _reset = Reset(TF_TEXT_ALIGNMENT.with(|a| a.replace(Some(side))));
+  f()
 }
 
 thread_local! {
