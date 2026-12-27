@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `ImportString` reads a string given with only an element name
+    (`ImportString[str, "Data"]`) in the format the string looks like,
+    tab- or comma-separated, where it used to stay unevaluated. Without a
+    format, a tab-separated string is no longer read as CSV.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
