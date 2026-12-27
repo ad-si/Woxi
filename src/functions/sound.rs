@@ -486,10 +486,24 @@ fn sample_play(play: &Expr) -> Option<(Channels, u32)> {
     any_finite |= finite;
     channels.push(samples);
   }
-  // An amplitude that leaves [-1, 1] anywhere scales the whole sound down
-  // so its peak just fits, keeping its shape (a sum of sines of total
-  // amplitude 3 sounds and draws as that sum, not as a clipped square-ish
-  // wave). A sound already within range is played as is.
+  // An explicit `PlayRange -> {amin, amax}` (or `All`) maps that amplitude
+  // range linearly onto [-1, 1], clipping what lies outside it, so several
+  // sounds sharing one range keep their relative loudness.
+  if let Some((min, max)) = explicit_play_range(&args[2..], &channels) {
+    let (min, max) = if min == max {
+      (min - 1.0, max + 1.0)
+    } else {
+      (min, max)
+    };
+    for s in channels.iter_mut().flatten() {
+      *s = (2.0 * (*s - min) / (max - min) - 1.0).clamp(-1.0, 1.0);
+    }
+    return any_finite.then_some((channels, rate));
+  }
+  // Otherwise an amplitude that leaves [-1, 1] anywhere scales the whole
+  // sound down so its peak just fits, keeping its shape (a sum of sines of
+  // total amplitude 3 sounds and draws as that sum, not as a clipped
+  // square-ish wave). A sound already within range is played as is.
   let peak = channels
     .iter()
     .flatten()
@@ -1432,6 +1446,26 @@ fn play_range(opts: &[Expr], data: &[f64]) -> Option<(f64, f64)> {
     }
     _ => crate::functions::plot::list_value_extent(data.iter().copied(), false),
   }
+}
+
+/// The amplitude range of a `Play` given explicitly by its `PlayRange`
+/// option — `{amin, amax}`, or `All` for the whole extent of the sampled
+/// channels — or `None` for the automatic default.
+fn explicit_play_range(
+  opts: &[Expr],
+  channels: &[Vec<f64>],
+) -> Option<(f64, f64)> {
+  let explicit = opts.iter().any(|opt| {
+    rule_parts(opt).is_some_and(|(key, value)| {
+      matches!(key, Expr::Identifier(n) if n == "PlayRange")
+        && !matches!(value, Expr::Identifier(a) if a == "Automatic")
+    })
+  });
+  if !explicit {
+    return None;
+  }
+  let data: Vec<f64> = channels.iter().flatten().copied().collect();
+  play_range(opts, &data)
 }
 
 /// Build the `Sound[SampledSoundList[{samples…}, rate]]` object that

@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `Play` honors `PlayRange -> {amin, amax}` (and `All`), mapping that
+    amplitude range onto the full level and clipping what lies outside it,
+    so tones that share a range keep their relative loudness; it used to
+    scale every sound's peak to fit.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
