@@ -799,6 +799,10 @@ pub fn dispatch_math_functions(
         && let (Expr::List(mu), Expr::List(rows)) = (&da[0], &da[1])
       {
         match name {
+          _ if crate::functions::math_ast::distribution_parameters::reject_bad_distribution_params(&args[0]) =>
+          {
+            return Some(Ok(unevaluated(name, args)));
+          }
           "Mean" => return Some(Ok(Expr::List(mu.clone()))),
           "Covariance" => return Some(Ok(da[1].clone())),
           _ => {
@@ -1495,6 +1499,36 @@ pub fn dispatch_math_functions(
     }
     "BesselJ" if args.len() == 2 => {
       return Some(crate::functions::math_ast::bessel_j_ast(args));
+    }
+    // S and C' are odd in the last argument, C and S' even.
+    "MathieuS" | "MathieuC" | "MathieuSPrime" | "MathieuCPrime"
+      if args.len() == 3
+        && let Some(positive) = match &args[2] {
+          Expr::Real(x) if *x < 0.0 => Some(Expr::Real(-x)),
+          sum @ Expr::FunctionCall {
+            name: head,
+            args: terms,
+          } if head == "Plus"
+            && terms.iter().all(|t| {
+              crate::functions::math_ast::strip_negation(t).is_some()
+            }) =>
+          {
+            crate::evaluator::evaluate_expr_to_expr(&crate::helpers::neg(
+              sum.clone(),
+            ))
+            .ok()
+          }
+          other => crate::functions::math_ast::strip_negation(other),
+        } =>
+    {
+      let value =
+        unevaluated(name, &[args[0].clone(), args[1].clone(), positive]);
+      let value = if matches!(name, "MathieuS" | "MathieuCPrime") {
+        crate::helpers::neg(value)
+      } else {
+        value
+      };
+      return Some(crate::evaluator::evaluate_expr_to_expr(&value));
     }
     // An exact parameter q past the machine integers is not evaluated.
     "MathieuS" | "MathieuC" | "MathieuSPrime" | "MathieuCPrime"
@@ -4192,6 +4226,16 @@ crate::syntax::MessagePiece::Text("].".to_string()),
         name,
         &args[..1],
       ));
+    }
+    // (Anything else but an option is passed over.)
+    "TrigExpand"
+      if args.len() == 2
+        && !matches!(
+          args[1],
+          Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::List(_)
+        ) =>
+    {
+      return Some(crate::functions::math_ast::trig_expand_ast(&args[..1]));
     }
     "TrigExpand" if args.len() == 1 => {
       return Some(crate::functions::math_ast::trig_expand_ast(args));

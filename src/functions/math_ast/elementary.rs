@@ -1892,6 +1892,50 @@ fn reject_non_real_base(head: &str, args: &[Expr]) -> Option<Expr> {
 }
 
 /// Surd[x, n] - Real-valued nth root
+/// `Surd[c x, n]` for a number `c`: the root of its absolute value comes out,
+/// and so does its sign for an odd `n` (`-2^(1/3) Surd[x, 3]`).
+fn surd_of_scaled(
+  base: &Expr,
+  n: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  if n < 2 {
+    return Ok(None);
+  }
+  let (numbers, rest): (Vec<Expr>, Vec<Expr>) =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(base)
+      .into_iter()
+      .partition(|f| try_eval_to_f64(f).is_some());
+  if numbers.is_empty() || rest.is_empty() {
+    return Ok(None);
+  }
+  let evaluate = crate::evaluator::evaluate_expr_to_expr;
+  let number = evaluate(&times(numbers))?;
+  let negative = try_eval_to_f64(&number).is_some_and(|v| v < 0.0);
+  let size = if negative {
+    evaluate(&neg(number.clone()))?
+  } else {
+    number
+  };
+  let unit = matches!(size, Expr::Integer(1));
+  let odd = n % 2 != 0;
+  if unit && !(negative && odd) {
+    return Ok(None);
+  }
+  let mut inner = evaluate(&times(rest))?;
+  if negative && !odd {
+    inner = evaluate(&neg(inner))?;
+  }
+  let mut factors = vec![];
+  if negative && odd {
+    factors.push(Expr::Integer(-1));
+  }
+  if !unit {
+    factors.push(pow(size, make_rational(1, n)));
+  }
+  factors.push(call("Surd", vec![inner, Expr::Integer(n)]));
+  evaluate(&times(factors)).map(Some)
+}
+
 pub fn surd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return Err(InterpreterError::EvaluationError(
@@ -1945,6 +1989,9 @@ pub fn surd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // needed, and `E`, `Pi`, `1/8` and `Sqrt[2]` have one even though they are
   // not plain numbers.
   let Some(x) = try_eval_to_f64(base) else {
+    if let Some(result) = surd_of_scaled(base, n)? {
+      return Ok(result);
+    }
     return Ok(unevaluated("Surd", args));
   };
   let power = |b: Expr| -> Result<Expr, InterpreterError> {

@@ -2805,6 +2805,9 @@ fn inverse_laplace_transform(
   if let Some(result) = inverse_laplace_shifted_sum(&normalized, s, t)? {
     return Ok(result);
   }
+  if let Some(result) = inverse_laplace_linear_power(&normalized, s, t)? {
+    return Ok(result);
+  }
   if let Some(result) = inverse_laplace_inner(&normalized, s, t) {
     let result = crate::evaluator::evaluate_expr_to_expr(&result)?;
     Ok(pull_common_symbolic_factor(&result, t).unwrap_or(result))
@@ -2816,6 +2819,52 @@ fn inverse_laplace_transform(
   } else {
     Ok(unevaluated())
   }
+}
+
+/// A negative fractional power of a linear polynomial: `(a + b s)^(-q)`
+/// transforms to `t^(q - 1)/(b^q E^(a t/b) Gamma[q])`.
+fn inverse_laplace_linear_power(
+  expr: &Expr,
+  s: &str,
+  t: &str,
+) -> Result<Option<Expr>, InterpreterError> {
+  let evaluate = crate::evaluator::evaluate_expr_to_expr;
+  let Some(("Power", parts)) = as_func_args(expr) else {
+    return Ok(None);
+  };
+  let [base, exponent] = parts[..] else {
+    return Ok(None);
+  };
+  if !matches!(exponent, Expr::FunctionCall { name, .. } if name == "Rational")
+    || crate::functions::math_ast::try_eval_to_f64(exponent)
+      .is_none_or(|v| v >= 0.0)
+    || !depends_on(base, s)
+  {
+    return Ok(None);
+  }
+  let coefficients =
+    evaluate(&call("CoefficientList", vec![base.clone(), id_expr(s)]))?;
+  let Expr::List(coefficients) = &coefficients else {
+    return Ok(None);
+  };
+  let [a, b] = &coefficients[..] else {
+    return Ok(None);
+  };
+  // (A pure power has its own rule.)
+  if matches!(a, Expr::Integer(0)) {
+    return Ok(None);
+  }
+  let q = evaluate(&crate::helpers::neg(exponent.clone()))?;
+  evaluate(&times(vec![
+    pow(b.clone(), exponent.clone()),
+    pow(id_expr(t), minus2(q.clone(), Expr::Integer(1))),
+    pow(
+      const_expr("E"),
+      crate::helpers::neg(div2(times2(a.clone(), id_expr(t)), b.clone())),
+    ),
+    pow(call1("Gamma", q), Expr::Integer(-1)),
+  ]))
+  .map(Some)
 }
 
 /// The terms of a sum one by one, and factors free of `s` in front, when the

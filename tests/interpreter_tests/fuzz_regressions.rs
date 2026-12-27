@@ -39731,4 +39731,1024 @@ mod mutated_test_snippets {
       assert_eq!(interpret(input).unwrap(), expected, "{input}");
     }
   }
+
+  #[test]
+  fn seed_1108_1() {
+    for (input, expected) in [
+      (
+        "s = 0; For[i = 0, Continue[], i++, s++; If[s > 3, Break[]]]; {i, s}",
+        "{0, 0}",
+      ),
+      ("i = 0; While[If[i == 2, Continue[], True], i++]; i", "2"),
+      ("i = 0; While[If[i == 2, Break[], True], i++]; i", "2"),
+      ("HypergeometricPFQ[{0, 1}, {0.5}, z]", "1."),
+      ("HypergeometricPFQ[{0, a}, {b}, z]", "1"),
+      ("Hypergeometric2F1[0, 1.5, 2, z]", "1"),
+      ("Hypergeometric1F1[0, 0.5, z]", "1.`15.954589770191005"),
+      ("Hypergeometric1F1[0., 1, z]", "1.`15.954589770191005"),
+      ("MatchQ[3, _Integer]", "True"),
+      (r#"MatchQ[3, Blank["Integer"]]"#, "False"),
+      ("Convergents[Sqrt[2], -1]", "Convergents[Sqrt[2], -1]"),
+      ("Convergents[Sqrt[2], 0]", "Convergents[Sqrt[2], 0]"),
+      ("Convergents[Pi, 1/2]", "Convergents[Pi, 1/2]"),
+      (
+        "DesignMatrix[{{1, 1}, {2, 4}, {3, 9}}, x^2, x]",
+        "{{1, 1}, {1, 4}, {1, 9}}",
+      ),
+      (
+        "DesignMatrix[{{1, 1}, {2, 4}, {3, 9}}, {1, x}, x]",
+        "{{1, 1}, {1, 2}, {1, 3}}",
+      ),
+      ("{1, 2} Threaded[{10, 20}]", "{10, 40}"),
+      (
+        "{{1, 2}, {3, 4}} Threaded[{10, 20}] + 100",
+        "{{110, 140}, {130, 180}}",
+      ),
+      ("AdjacencyGraph[{}]", "Graph[<0>, <0>]"),
+      (
+        "Kurtosis[SuzukiDistribution[0, 1]]",
+        "(32*E^6 + 24*E*Pi - 24*E^3*Pi - 3*Pi^2)/(4*E - Pi)^2",
+      ),
+      (
+        "Skewness[SuzukiDistribution[m, n]]",
+        "(2*Sqrt[Pi]*(-6*E^n^2 + 3*E^(3*n^2) + Pi))/(4*E^n^2 - Pi)^(3/2)",
+      ),
+      ("Mean[SuzukiDistribution[m, n]]", "E^(m + n^2/2)*Sqrt[Pi/2]"),
+      (
+        "Kurtosis[SuzukiDistribution[m, n]]",
+        "(32*E^(6*n^2) + 24*E^n^2*Pi - 24*E^(3*n^2)*Pi - 3*Pi^2)/(4*E^n^2 - Pi)^2",
+      ),
+      (
+        "IntervalUnion[Interval[{1, 2}], CenteredInterval[5, 1]]",
+        "Interval[{1, 2}, {4, 6}]",
+      ),
+      ("Collect[Series[Sin[x], {x, 0, 3}], x]", "x - x^3/6"),
+      (
+        "Expand[Series[Sin[x], {x, 0, 3}]]",
+        "SeriesData[x, 0, {1, 0, -1/6}, 1, 4, 1]",
+      ),
+      (
+        "Factor[Series[Sin[x], {x, 0, 3}]]",
+        "SeriesData[x, 0, {1, 0, -1/6}, 1, 4, 1]",
+      ),
+      (
+        "Normal[SparseArray[{{2, 2} -> 5}, {3, 3}], 4]",
+        "{{0, 0, 0}, {0, 5, 0}, {0, 0, 0}}",
+      ),
+      (
+        r#"StringSplit["a1b22c", x__?DigitQ :> {x}]"#,
+        "{a, {1}, b, {22}, c}",
+      ),
+      (
+        "Integrate[x^2, {x, 0, -1.5}, Assumptions -> x > 0]",
+        "-1.125",
+      ),
+      (
+        "Volume[Sphere[{0, 0, 0}, -3]]",
+        "Volume[Sphere[{0, 0, 0}, -3]]",
+      ),
+      ("Volume[Ball[{0, 0, 0}, -3]]", "Volume[Ball[{0, 0, 0}, -3]]"),
+      ("Area[Disk[{0, 0}, -3]]", "Area[Disk[{0, 0}, -3]]"),
+      ("Area[Circle[{0, 0}, -3]]", "Area[Circle[{0, 0}, -3]]"),
+      ("SymletWavelet[x]", "SymletWavelet[x]"),
+      ("SymletWavelet[0]", "SymletWavelet[0]"),
+      ("DaubechiesWavelet[x]", "DaubechiesWavelet[x]"),
+      ("ContinuedFraction[x, 3]", "ContinuedFraction[x, 3]"),
+      (r#"ContinuedFraction["a"]"#, "ContinuedFraction[a]"),
+      (
+        "Limit[Assumptions -> a > 0, x -> 0]",
+        "Assumptions -> a > 0",
+      ),
+      ("BlockMap[{a, b, c, d}, UpTo[3], 6]", "{}"),
+      ("NestList[5, x, 2]", "{x, 5[x], 5[5[x]]}"),
+      (
+        "k = g; k[x_] := 2 x; {g[3], DownValues[g]}",
+        "{6, {HoldPattern[g[x_]] :> 2*x}}",
+      ),
+      ("CubeRoot[-a]", "-Surd[a, 3]"),
+      ("CubeRoot[-2 a]", "-(2^(1/3)*Surd[a, 3])"),
+      ("CubeRoot[-a - b]", "Surd[-a - b, 3]"),
+      ("Surd[-a, 5]", "-Surd[a, 5]"),
+      ("Surd[-a, 4]", "Surd[-a, 4]"),
+      ("Surd[-8 a, 3]", "-2*Surd[a, 3]"),
+      ("Surd[-2 a, 3]", "-(2^(1/3)*Surd[a, 3])"),
+      ("Gamma[-1, -1, 0]", "ComplexInfinity"),
+      ("Gamma[2, 0, 1]", "Gamma[2, 0, 1]"),
+      ("Gamma[-2, 0, 3]", "ComplexInfinity"),
+      ("Gamma[-1, 0, -1]", "ComplexInfinity"),
+      ("PowerMod[3, 1/2, 11]", "5"),
+      ("PowerMod[3, 2/3, 11]", "4"),
+      ("PowerMod[5, 1/3, 12]", "5"),
+      (
+        "HarmonicNumber[5, 7, r]",
+        "r + r^2/128 + r^3/2187 + r^4/16384 + r^5/78125",
+      ),
+      ("HarmonicNumber[3, 2, 1/2]", "83/144"),
+      ("HarmonicNumber[n, 2, x]", "HarmonicNumber[n, 2, x]"),
+      ("Dimensions[a == b]", "{2}"),
+      ("Dimensions[a < b < c]", "{3}"),
+      ("Dimensions[a -> b]", "{2}"),
+      ("Dimensions[!a]", "{1}"),
+      ("Dimensions[a && b && c]", "{3}"),
+      ("Dimensions[-a]", "{2}"),
+      ("Dimensions[Hold[a, b]]", "{2}"),
+      ("IrreduciblePolynomialQ[Sin[x]]", "True"),
+      ("MathieuSPrime[a, q, -1.5]", "MathieuSPrime[a, q, 1.5]"),
+      ("MathieuSPrime[a, q, -x]", "MathieuSPrime[a, q, x]"),
+      ("MathieuCPrime[a, q, -x]", "-MathieuCPrime[a, q, x]"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1108_2() {
+    for (input, expected) in [
+      ("MathieuS[a, q, -x]", "-MathieuS[a, q, x]"),
+      ("MathieuC[a, q, -x]", "MathieuC[a, q, x]"),
+      ("SurvivalFunction[UniformSumDistribution[3], 1.5]", "0.5"),
+      ("CDF[UniformSumDistribution[3], 1.5]", "0.5"),
+      ("TrigExpand[Sin[a], Sin[a]]", "Sin[a]"),
+      ("TrigExpand[Sin[a + b], a]", "Cos[b]*Sin[a] + Cos[a]*Sin[b]"),
+      (
+        "TrigExpand[Sin[a + b] + Cos[2 c], a]",
+        "Cos[c]^2 + Cos[b]*Sin[a] + Cos[a]*Sin[b] - Sin[c]^2",
+      ),
+      (
+        "CellularAutomaton[30, {{1}, 0}, 8, {2, 3}]",
+        "{{1, 0, 0, 0}, {1, 1, 0, 0}, {0, 0, 1, 0}}",
+      ),
+      ("Series[1/x, x -> 0]", "SeriesData[x, 0, {1}, -1, 0, 1]"),
+      ("Series[Sin[x], x -> 0]", "SeriesData[x, 0, {1}, 1, 2, 1]"),
+      ("Series[Cos[x], x -> 0]", "SeriesData[x, 0, {1}, 0, 2, 1]"),
+      (
+        "Series[1/x + x^2, x -> 0]",
+        "SeriesData[x, 0, {1}, -1, 0, 1]",
+      ),
+      ("Series[Exp[x], x -> a]", "SeriesData[x, a, {E^a}, 0, 1, 1]"),
+      ("SumConvergence[Sin[n], n]", "False"),
+      ("SumConvergence[Cos[n], n]", "False"),
+      ("SumConvergence[Sin[n]/n, n]", "True"),
+      ("Exp[DirectedEdge[1, 2]]", "E^(1  2)"),
+      ("Normal[EventSeries[{{6, a}, {2, b}}]]", "{{2, b}, {6, a}}"),
+      ("Normal[TimeSeries[{{6, 1}, {2, 3}}]]", "{{2, 3}, {6, 1}}"),
+      (
+        "InverseLaplaceTransform[1/Sqrt[1 + p*k], p, x]",
+        "1/(E^(x/k)*Sqrt[k]*Sqrt[Pi]*Sqrt[x])",
+      ),
+      (
+        "InverseLaplaceTransform[1/Sqrt[1 + 2 p], p, x]",
+        "1/(E^(x/2)*Sqrt[2*Pi]*Sqrt[x])",
+      ),
+      (
+        "InverseLaplaceTransform[1/Sqrt[a + b p], p, x]",
+        "1/(Sqrt[b]*E^((a*x)/b)*Sqrt[Pi]*Sqrt[x])",
+      ),
+      (
+        "InverseLaplaceTransform[(1 + 2 p)^(-3/2), p, x]",
+        "Sqrt[x]/(E^(x/2)*Sqrt[2*Pi])",
+      ),
+      ("Sum[1/n^5, {n, 0.5, Infinity}]", "32.14476040944447"),
+      ("Sum[1/n^2, {n, 1.5, Infinity}]", "0.934802200544679"),
+      ("Sum[1/n^2, {n, 1., Infinity}]", "1.6449340668482264"),
+      ("Sum[2^-n, {n, 0.5, Infinity}]", "1.4142135623730951"),
+      ("Sum[n, {n, 0.5, 4}]", "8."),
+      (
+        "Skewness[FrechetDistribution[a, b, c]]",
+        "Piecewise[{{(Gamma[1 - 3/a] - 3*Gamma[1 - 2/a]*Gamma[1 - a^(-1)] + 2*Gamma[1 - a^(-1)]^3)/(Gamma[1 - 2/a] - Gamma[1 - a^(-1)]^2)^(3/2), a > 3}}, Infinity]",
+      ),
+      (
+        "Skewness[FrechetDistribution[a, b]]",
+        "Piecewise[{{(Gamma[1 - 3/a] - 3*Gamma[1 - 2/a]*Gamma[1 - a^(-1)] + 2*Gamma[1 - a^(-1)]^3)/(Gamma[1 - 2/a] - Gamma[1 - a^(-1)]^2)^(3/2), a > 3}}, Infinity]",
+      ),
+      (
+        "Kurtosis[FrechetDistribution[a, b]]",
+        "Piecewise[{{-3 + (Gamma[1 - 4/a] + 3*Gamma[1 - 2/a]^2 - 4*Gamma[1 - 3/a]*Gamma[1 - a^(-1)])/(Gamma[1 - 2/a] - Gamma[1 - a^(-1)]^2)^2, a > 4}}, Infinity]",
+      ),
+      (
+        "Kurtosis[FrechetDistribution[a, b, c]]",
+        "Piecewise[{{-3 + (Gamma[1 - 4/a] + 3*Gamma[1 - 2/a]^2 - 4*Gamma[1 - 3/a]*Gamma[1 - a^(-1)])/(Gamma[1 - 2/a] - Gamma[1 - a^(-1)]^2)^2, a > 4}}, Infinity]",
+      ),
+      (
+        "Skewness[FrechetDistribution[4, 1]]",
+        "(Gamma[1/4] - 3*Sqrt[Pi]*Gamma[3/4] + 2*Gamma[3/4]^3)/(Sqrt[Pi] - Gamma[3/4]^2)^(3/2)",
+      ),
+      ("ProductLog[-1, -1.0/E]", "-1."),
+      ("ProductLog[0, -1./E]", "-1."),
+      ("ProductLog[-1./E]", "-1."),
+      ("Correlation[{5, 6}]", "1"),
+      (
+        "PDF[TriangularDistribution[{0, 4}, 1], x]",
+        "Piecewise[{{x/2, 0 <= x <= 1}, {(4 - x)/6, Inequality[1, Less, x, LessEqual, 4]}}, 0]",
+      ),
+      (
+        "FunctionDomain[Sqrt[4 - x^2 - y^2], {x, y}]",
+        "x^2 + y^2 <= 4",
+      ),
+      ("Volume[Ball[{0, 0, 0}, r]]", "(4*Pi*r^3)/3"),
+      ("Volume[Ball[{0, 0, 0}, 0]]", "Undefined"),
+      ("Area[Disk[{0, 0}, {2, -3}]]", "Area[Disk[{0, 0}, {2, -3}]]"),
+      ("Volume[Ellipsoid[{0, 0, 0}, {1, -2, 3}]]", "Undefined"),
+      (
+        "Volume[Cylinder[{{0, 0, 0}, {0, 0, 1}}, -1]]",
+        "Volume[Cylinder[{{0, 0, 0}, {0, 0, 1}}, -1]]",
+      ),
+      (
+        "Volume[Cone[{{0, 0, 0}, {0, 0, 1}}, -1]]",
+        "Volume[Cone[{{0, 0, 0}, {0, 0, 1}}, -1]]",
+      ),
+      ("Volume[Cuboid[{1, 1, 1}, {0, 0, 0}]]", "1"),
+      (
+        "ArcLength[Circle[{0, 0}, -2]]",
+        "ArcLength[Circle[{0, 0}, -2]]",
+      ),
+      (
+        "RegionMeasure[Ball[{0, 0, 0}, -3]]",
+        "RegionMeasure[Ball[{0, 0, 0}, -3]]",
+      ),
+      ("Perimeter[Disk[{0, 0}, -3]]", "Perimeter[Disk[{0, 0}, -3]]"),
+      (
+        "SurfaceArea[Ball[{0, 0, 0}, -3]]",
+        "SurfaceArea[Ball[{0, 0, 0}, -3]]",
+      ),
+      (
+        "RegionCentroid[Disk[{0, 0}, -3]]",
+        "RegionCentroid[Disk[{0, 0}, -3]]",
+      ),
+      ("Surd[2 a, 3]", "2^(1/3)*Surd[a, 3]"),
+      ("Surd[8 a, 3]", "2*Surd[a, 3]"),
+      ("Surd[a, 3]", "Surd[a, 3]"),
+      ("CubeRoot[a]", "Surd[a, 3]"),
+      ("CubeRoot[8 a]", "2*Surd[a, 3]"),
+      ("CubeRoot[2 a]", "2^(1/3)*Surd[a, 3]"),
+      ("Surd[-2 a, 4]", "2^(1/4)*Surd[-a, 4]"),
+      ("Surd[16 a, 4]", "2*Surd[a, 4]"),
+      ("Surd[-a b, 3]", "-Surd[a*b, 3]"),
+      ("Surd[a^3, 3]", "Surd[a^3, 3]"),
+      ("Surd[-a/2, 3]", "-(Surd[a, 3]/2^(1/3))"),
+      ("Surd[2 a, 5]", "2^(1/5)*Surd[a, 5]"),
+      ("CubeRoot[x + 1]", "Surd[1 + x, 3]"),
+      ("CubeRoot[Pi a]", "Pi^(1/3)*Surd[a, 3]"),
+      (
+        "SumConvergence[Sin[n]/Sqrt[n], n]",
+        "SumConvergence[Sin[n]/Sqrt[n], n]",
+      ),
+      ("SumConvergence[n Sin[n], n]", "False"),
+      ("SumConvergence[Sin[2 n]/n, n]", "True"),
+      ("SumConvergence[Cos[n]/n^2, n]", "True"),
+      ("SumConvergence[Sin[n] 2^-n, n]", "True"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1108_3() {
+    for (input, expected) in [
+      ("SumConvergence[Tan[n], n]", "False"),
+      (
+        "SumConvergence[Sin[1/n], n]",
+        "SumConvergence[Sin[n^(-1)], n]",
+      ),
+      (
+        "SumConvergence[Sin[1/n^2], n]",
+        "SumConvergence[Sin[n^(-2)], n]",
+      ),
+      (
+        "SumConvergence[Sin[n]^2/n, n]",
+        "SumConvergence[Sin[n]^2/n, n]",
+      ),
+      ("PolynomialGCD[x^3 + x, x^2 + 1, Modulus -> -3]", "1 + x^2"),
+      ("PowerMod[3, 3/2, 11]", "4"),
+      ("PowerMod[5, 3/2, 11]", "2"),
+      ("PowerMod[3, 2/3, 10]", "9"),
+      ("PowerMod[3, -1/2, 11]", "2"),
+      ("PowerMod[3, -1/3, 11]", "5"),
+      ("k = f[a]; k[x_] := 2 x; {f[a][3], k[3]}", "{6, 6}"),
+      ("k = <|a -> 1|>; k[b] = 2; k", "<|a -> 1, b -> 2|>"),
+      ("k = 5; k = 6; k", "6"),
+      ("Hypergeometric2F1[0, 1.5, 2, 3.]", "1."),
+      ("HypergeometricPFQ[{0, 1.5}, {2}, z]", "1."),
+      ("HypergeometricPFQ[{0}, {2}, 3.]", "1."),
+      ("Sum[1/n^3, {n, 1/2, Infinity}]", "7*Zeta[3]"),
+      ("Sum[1/n!, {n, 0., Infinity}]", "2.718281828459045"),
+      ("Sum[(1/2)^n, {n, 1., Infinity}]", "1."),
+      ("Sum[1/2.^n, {n, 1, Infinity}]", "1."),
+      (
+        r#"{a \[DirectedEdge] b == c, a \[DirectedEdge] b -> c, (a \[DirectedEdge] b)[x], -DirectedEdge[a, b], a.DirectedEdge[b, c], !DirectedEdge[a, b], DirectedEdge[a, b] && c, x^DirectedEdge[a, b], DirectedEdge[a, b]!, DirectedEdge[a + 1, b c]}"#,
+        "{a  b == c, a  b -> c, (a  b)[x], -(a  b), a . (b  c),  !a  b, a  b && c, x^(a  b), (a  b)!, 1 + a  b*c}",
+      ),
+      (
+        "{x^(a <-> b), 2 (a <-> b), (a <-> b) + 1}",
+        "{x^(a <-> b), 2*(a <-> b), 1 + (a <-> b)}",
+      ),
+      ("Volume[Ball[{0, 0, 0}, 0.]]", "Undefined"),
+      ("Area[Disk[{0, 0}, 0]]", "Undefined"),
+      ("ArcLength[Circle[{0, 0}, 0]]", "Undefined"),
+      ("Area[Disk[{0, 0}, {0, 1}]]", "Undefined"),
+      ("RegionMeasure[Ball[{0, 0, 0}, 0]]", "1"),
+      ("Volume[Ellipsoid[{0, 0, 0}, {1, 2, -3}]]", "Undefined"),
+      ("Volume[Ball[{0, 0, 0}, -r]]", "(-4*Pi*r^3)/3"),
+      ("Volume[Sphere[{0, 0, 0}, 3]]", "Undefined"),
+      ("Area[Sphere[{0, 0, 0}, -3]]", "Area[Sphere[{0, 0, 0}, -3]]"),
+      ("Area[Sphere[{0, 0, 0}, 3]]", "36*Pi"),
+      ("Volume[Cylinder[{{0, 0, 0}, {0, 0, 1}}, 0]]", "Undefined"),
+      (
+        "Volume[SphericalShell[{0, 0, 0}, {-1, 2}]]",
+        "Volume[SphericalShell[{0, 0, 0}, {-1, 2}]]",
+      ),
+      (
+        "Area[Annulus[{0, 0}, {-1, 2}]]",
+        "Area[Annulus[{0, 0}, {-1, 2}]]",
+      ),
+      ("Area[Annulus[{0, 0}, {2, 1}]]", "3*Pi"),
+      (
+        "Area[Disk[{0, 0}, -3, {0, Pi}]]",
+        "Area[Disk[{0, 0}, -3, {0, Pi}]]",
+      ),
+      ("Volume[Torus[{0, 0, 0}, {-1, 2}]]", "Undefined"),
+      (
+        "InverseLaplaceTransform[(a + b p)^(-1/3), p, x]",
+        "1/(b^(1/3)*E^((a*x)/b)*x^(2/3)*Gamma[1/3])",
+      ),
+      (
+        "InverseLaplaceTransform[1/Sqrt[p - 2], p, x]",
+        "E^(2*x)/(Sqrt[Pi]*Sqrt[x])",
+      ),
+      (
+        "InverseLaplaceTransform[1/Sqrt[p + a], p, x]",
+        "1/(E^(a*x)*Sqrt[Pi]*Sqrt[x])",
+      ),
+      (
+        "InverseLaplaceTransform[3/(p + 1)^(5/2), p, x]",
+        "(4*x^(3/2))/(E^x*Sqrt[Pi])",
+      ),
+      (
+        "InverseLaplaceTransform[1/Sqrt[2 p], p, x]",
+        "1/(Sqrt[2*Pi]*Sqrt[x])",
+      ),
+      (
+        "InverseLaplaceTransform[(p + 1)^(-c), p, x]",
+        "x^(-1 + c)/(E^x*Gamma[c])",
+      ),
+      ("MathieuC[1, 2, -a - b]", "MathieuC[1, 2, a + b]"),
+      ("MathieuS[1, 2, a - b]", "MathieuS[1, 2, a - b]"),
+      ("MathieuS[1, 2, -2 x]", "-MathieuS[1, 2, 2*x]"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1108_messages_1() {
+    reports(
+      "MatchQ[3, Blank[Integer, 1/2]]",
+      "False",
+      &[
+        "Blank::argt: Blank called with 2 arguments; 0 or 1 arguments are expected.",
+      ],
+    );
+    reports(
+      "MatchQ[f[1], Blank[f, 2]]",
+      "False",
+      &[
+        "Blank::argt: Blank called with 2 arguments; 0 or 1 arguments are expected.",
+      ],
+    );
+    reports(
+      "f0[Pattern[8, _]] = 3; f0[2]",
+      "f0[2]",
+      &[
+        "Pattern::patvar: First element in pattern Pattern[8, _] is not a valid pattern name.",
+      ],
+    );
+    reports(
+      "MatchQ[2, Pattern[8, _]]",
+      "False",
+      &[
+        "Pattern::patvar: First element in pattern Pattern[8, _] is not a valid pattern name.",
+      ],
+    );
+    reports(
+      "Cases[{1, 2}, Pattern[8, _]]",
+      "{}",
+      &[
+        "Pattern::patvar: First element in pattern Pattern[8, _] is not a valid pattern name.",
+      ],
+    );
+    reports(
+      "Replace[2, Pattern[8, _] -> 1]",
+      "2",
+      &[
+        "Pattern::patvar: First element in pattern Pattern[8, _] is not a valid pattern name.",
+      ],
+    );
+    reports(
+      "2 /. Pattern[8, _] -> 1",
+      "2",
+      &[
+        "Pattern::patvar: First element in pattern Pattern[8, _] is not a valid pattern name.",
+      ],
+    );
+    reports(
+      "{{1, 2}, {3, 4}, Pi} + Threaded[{10, 20}]",
+      "{{1, 2}, {3, 4}, Pi} + Threaded[{10, 20}]",
+      &[
+        "Threaded::thrra: Threaded combined with nonrectangular list arguments encountered in {{1, 2}, {3, 4}, Pi} + Threaded[{10, 20}].",
+      ],
+    );
+    reports(
+      "{{1, 2}, {3}} + Threaded[{10, 20}]",
+      "{{1, 2}, {3}} + Threaded[{10, 20}]",
+      &[
+        "Threaded::thrra: Threaded combined with nonrectangular list arguments encountered in {{1, 2}, {3}} + Threaded[{10, 20}].",
+      ],
+    );
+    reports(
+      "{{1, 2}, {3, 4}} + Threaded[{10, 20, 30}]",
+      "{{1, 2}, {3, 4}} + Threaded[{10, 20, 30}]",
+      &[
+        "Threaded::thrdims: Instances of Threaded with different argument dimensions encountered in {{1, 2}, {3, 4}} + Threaded[{10, 20, 30}].",
+      ],
+    );
+    reports(
+      "AdjacencyGraph[{{0, 1}, {1}}]",
+      "AdjacencyGraph[Automatic, {{0, 1}, {1}}]",
+      &[
+        "AdjacencyGraph::matsq: Argument {{0, 1}, {1}} at position 2 is not a nonempty square matrix.",
+      ],
+    );
+    reports(
+      "AdjacencyGraph[{{0, 1, 2}, {1, 0, 0}}]",
+      "AdjacencyGraph[Automatic, {{0, 1, 2}, {1, 0, 0}}]",
+      &[
+        "AdjacencyGraph::matsq: Argument {{0, 1, 2}, {1, 0, 0}} at position 2 is not a nonempty square matrix.",
+      ],
+    );
+    reports(
+      "AdjacencyGraph[5]",
+      "AdjacencyGraph[Automatic, 5]",
+      &[
+        "AdjacencyGraph::matsq: Argument 5 at position 2 is not a nonempty square matrix.",
+      ],
+    );
+    reports(
+      "AdjacencyGraph[{1, 2}, {{0, 1}, {1}}]",
+      "AdjacencyGraph[{1, 2}, {{0, 1}, {1}}]",
+      &[
+        "AdjacencyGraph::matsq: Argument {{0, 1}, {1}} at position 2 is not a nonempty square matrix.",
+      ],
+    );
+    reports(
+      "ArcCurvature[{2 Cos[t], 2 Sin[t]}, Infinity]",
+      "ArcCurvature[{2*Cos[t], 2*Sin[t]}, Infinity]",
+      &["ArcCurvature::ivar: Infinity is not a valid variable."],
+    );
+    reports(
+      "ArcCurvature[{2 Cos[t], 2 Sin[t]}, 5]",
+      "ArcCurvature[{2*Cos[t], 2*Sin[t]}, 5]",
+      &["ArcCurvature::ivar: 5 is not a valid variable."],
+    );
+    reports(
+      "FrenetSerretSystem[{2 Cos[t], 2 Sin[t]}, Infinity]",
+      "FrenetSerretSystem[{2*Cos[t], 2*Sin[t]}, Infinity]",
+      &["FrenetSerretSystem::ivar: Infinity is not a valid variable."],
+    );
+    reports(
+      "TreePosition[5, _Integer]",
+      "TreePosition[5, _Integer]",
+      &[
+        "TreePosition::tree: Tree expected at position 1 in TreePosition[5, _Integer].",
+      ],
+    );
+    reports(
+      "Minimize[x + y, {x, y}]",
+      "{-Infinity, {x -> Indeterminate, y -> Indeterminate}}",
+      &[
+        "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+      ],
+    );
+    reports(
+      "Minimize[x - y, {x, y}]",
+      "{-Infinity, {x -> Indeterminate, y -> Indeterminate}}",
+      &[
+        "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+      ],
+    );
+    reports(
+      "Minimize[x^3, x]",
+      "{-Infinity, {x -> -Infinity}}",
+      &[
+        "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+      ],
+    );
+    reports(
+      r#"Div[{r, 1/2}, {r, t}, "Bogus"]"#,
+      "Div[{r, 1/2}, {r, t}, Bogus]",
+      &["Div::bdmtrc: Bogus does not define a metric in 2 dimensions."],
+    );
+    reports(
+      "ToString[1, 5]",
+      "ToString[1, 5]",
+      &["ToString::fmtval: 5 is not a valid format type."],
+    );
+    reports(
+      "ToString[1, x]",
+      "ToString[1, x]",
+      &["ToString::fmtval: x is not a valid format type."],
+    );
+    reports(
+      "ToString[x + 1, f[x]]",
+      "ToString[1 + x, f[x]]",
+      &["ToString::fmtval: f[x] is not a valid format type."],
+    );
+    reports(
+      "LinearProgramming[{{1, 2}, {3, 4}}, {{1, -1}}, {{0, 1}}]",
+      "LinearProgramming[{{1, 2}, {3, 4}}, {{1, -1}}, {{0, 1}}]",
+      &["LinearProgramming::lprank1: {{1, 2}, {3, 4}} is not a vector."],
+    );
+    reports(
+      "DeBruijnGraph[2, -1]",
+      "DeBruijnGraph[2, -1]",
+      &[
+        "DeBruijnGraph::intpm: Positive machine-sized integer expected at position 2 in DeBruijnGraph[2, -1].",
+      ],
+    );
+    reports(
+      r#"Threshold[{1, 2, 3}, {"Hard", x}]"#,
+      "Threshold[{1, 2, 3}, {Hard, x}]",
+      &["Threshold::bdelta: x is not a valid threshold value or method."],
+    );
+    reports(
+      "Subsets[{1, 2, 3}, {1, 2, 3, 4}]",
+      "Subsets[{1, 2, 3}, {1, 2, 3, 4}]",
+      &[
+        "Subsets::nninfseq: Position 2 of Subsets[{1, 2, 3}, {1, 2, 3, 4}] must be All, Infinity, nmax, {nmin}, {nmin, nmax} or {nmin, nmax, dn}, where nmin is a non-negative integer, nmax is a non-negative integer or Infinity, and dn is a nonzero integer.",
+      ],
+    );
+    reports(
+      "Subsets[{1, 2, 3}, x]",
+      "Subsets[{1, 2, 3}, x]",
+      &[
+        "Subsets::nninfseq: Position 2 of Subsets[{1, 2, 3}, x] must be All, Infinity, nmax, {nmin}, {nmin, nmax} or {nmin, nmax, dn}, where nmin is a non-negative integer, nmax is a non-negative integer or Infinity, and dn is a nonzero integer.",
+      ],
+    );
+    reports(
+      "Tally[5]",
+      "Tally[5]",
+      &[
+        "Tally::listrp: List, SparseArray object or structured array expected at position 1 in Tally[5].",
+      ],
+    );
+    reports(
+      "Ratios[5]",
+      "Ratios[5]",
+      &[
+        "Ratios::listrp: List, SparseArray object or structured array expected at position 1 in Ratios[5].",
+      ],
+    );
+    reports(
+      "CellularAutomaton[30, {1, x}, 2]",
+      "CellularAutomaton[30, {1, x}, 2]",
+      &[
+        "CellularAutomaton::initn: The initial condition specification {1, x} should be of the form aspec, {aspec, bspec} or {{{aspec1, off1}, {aspec2, off2},... {aspecn, offn}}, bspec} (n > 0). Each aspec must be a nonempty rank 1 array whose elements at level 1 are integers i in the range 0 <= i <= 1.",
+      ],
+    );
+    reports(
+      "k = 2.5; k[x_] := 2 x",
+      "$Failed",
+      &["SetDelayed::write: Tag Real in 2.5[x_] is Protected."],
+    );
+    reports(
+      "k = 3; k[x_] = 2 x",
+      "2*x",
+      &["Set::write: Tag Integer in 3[x_] is Protected."],
+    );
+    reports(
+      r#"k = "s"; k[x_] := 2 x"#,
+      "$Failed",
+      &["SetDelayed::write: Tag String in s[x_] is Protected."],
+    );
+    reports(
+      "k = {1, 2}; k[1] = 5; k",
+      "{1, 2}",
+      &["Set::write: Tag List in {1, 2}[1] is Protected."],
+    );
+    reports(
+      "k = a + b; k[x_] := 2 x",
+      "$Failed",
+      &["SetDelayed::write: Tag Plus in (a + b)[x_] is Protected."],
+    );
+    reports(
+      "PowerMod[2, 1/3, 7]",
+      "PowerMod[2, 1/3, 7]",
+      &[
+        "PowerMod::root: The equation x^3 = 2 (mod 7) has no integer solutions.",
+      ],
+    );
+    reports(
+      "Dimensions[a /. b]",
+      "{2}",
+      &[
+        "ReplaceAll::reps: {b} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+    reports(
+      "IrreduciblePolynomialQ[Sqrt[x] + 1]",
+      "IrreduciblePolynomialQ[1 + Sqrt[x]]",
+      &["IrreduciblePolynomialQ::poly: 1 + Sqrt[x] is not a polynomial."],
+    );
+    reports(
+      "PolynomialExtendedGCD[x^3 + x, x^2 + 1, x, Modulus -> 4]",
+      "PolynomialExtendedGCD[x + x^3, 1 + x^2, x, Modulus -> 4]",
+      &[
+        "PolynomialExtendedGCD::modp: The value of the option Modulus -> 4 should be a prime number or zero.",
+      ],
+    );
+    reports(
+      "PolynomialGCD[x^3 + x, x^2 + 1, Modulus -> 4]",
+      "PolynomialGCD[x + x^3, 1 + x^2, Modulus -> 4]",
+      &[
+        "PolynomialGCD::modp: The value of the option Modulus -> 4 should be a prime number or zero.",
+      ],
+    );
+    reports(
+      "Covariance[MultinormalDistribution[{0, 0}, {{2, 7}, {Pi, 3}}]]",
+      "Covariance[MultinormalDistribution[{0, 0}, {{2, 7}, {Pi, 3}}]]",
+      &[
+        "MultinormalDistribution::posdefprm: The value {{2, 7}, {Pi, 3}} at position 2 in MultinormalDistribution[{0, 0}, {{2, 7}, {Pi, 3}}] is expected to be a symmetric positive definite matrix.",
+      ],
+    );
+    reports(
+      "Mean[MultinormalDistribution[{0, 0}, {{2, 7}, {Pi, 3}}]]",
+      "Mean[MultinormalDistribution[{0, 0}, {{2, 7}, {Pi, 3}}]]",
+      &[
+        "MultinormalDistribution::posdefprm: The value {{2, 7}, {Pi, 3}} at position 2 in MultinormalDistribution[{0, 0}, {{2, 7}, {Pi, 3}}] is expected to be a symmetric positive definite matrix.",
+      ],
+    );
+    reports(
+      "Mean[MultinormalDistribution[{0, 0}, {{1, 2}, {2, 1}}]]",
+      "Mean[MultinormalDistribution[{0, 0}, {{1, 2}, {2, 1}}]]",
+      &[
+        "MultinormalDistribution::posdefprm: The value {{1, 2}, {2, 1}} at position 2 in MultinormalDistribution[{0, 0}, {{1, 2}, {2, 1}}] is expected to be a symmetric positive definite matrix.",
+      ],
+    );
+    reports(
+      "PDF[MultinormalDistribution[{0, 0}, {{1, 2}, {2, 1}}], {x, y}]",
+      "PDF[MultinormalDistribution[{0, 0}, {{1, 2}, {2, 1}}], {x, y}]",
+      &[
+        "MultinormalDistribution::posdefprm: The value {{1, 2}, {2, 1}} at position 2 in MultinormalDistribution[{0, 0}, {{1, 2}, {2, 1}}] is expected to be a symmetric positive definite matrix.",
+      ],
+    );
+    reports(
+      "CellularAutomaton[30, {{1}, {1}, 0}, 8]",
+      "CellularAutomaton[30, {{1}, {1}, 0}, 8]",
+      &[
+        "CellularAutomaton::initn: The initial condition specification {{1}, {1}, 0} should be of the form aspec, {aspec, bspec} or {{{aspec1, off1}, {aspec2, off2},... {aspecn, offn}}, bspec} (n > 0). Each aspec must be a nonempty rank 1 array whose elements at level 1 are integers i in the range 0 <= i <= 1.",
+      ],
+    );
+    reports(
+      "MapAt[f, {a, b, c, d, e}, x ;; 3]",
+      "MapAt[f, {a, b, c, d, e}, Span[x, 3]]",
+      &[
+        "MapAt::span: x ;; 3 is not a valid Span specification. A Span specification should be 1, 2 or 3 machine-sized integers separated by ;;. (Any of the integers can be omitted or replaced with All.)",
+      ],
+    );
+    reports(
+      "Solve[2 x == 4, 2 x == 4, x]",
+      "Solve[2*x == 4, 2*x == 4, x]",
+      &[
+        "Solve::bdomv: Warning: x is not a valid domain specification. Assuming it is a variable to eliminate.",
+        "Solve::ivar: 2 x == 4 is not a valid variable.",
+      ],
+    );
+    reports(
+      "NSolve[x, 2*x - n == 0, m]",
+      "NSolve[x, -n + 2*x == 0, m]",
+      &[
+        "NSolve::bdomv: Warning: m is not a valid domain specification. Assuming it is a variable to eliminate.",
+        "NSolve::ivar: -n + 2 x == 0 is not a valid variable.",
+      ],
+    );
+    reports(
+      "Reduce[x == 1, x == 2, x]",
+      "Reduce[x == 1, x == 2, x]",
+      &[
+        "Reduce::bdomv: Warning: x is not a valid domain specification. Assuming it is a variable to eliminate.",
+        "Reduce::ivar: x == 2 is not a valid variable.",
+      ],
+    );
+    reports(
+      "PowerMod[3, 1/3, 9]",
+      "PowerMod[3, 1/3, 9]",
+      &[
+        "PowerMod::root: The equation x^3 = 3 (mod 9) has no integer solutions.",
+      ],
+    );
+    reports(
+      "Correlation[{5}]",
+      "Correlation[{5}]",
+      &[
+        "Correlation::shlen: The argument {5} should have at least two elements.",
+      ],
+    );
+    reports(
+      r#"Check[1/0, Power::infy, "err"]"#,
+      "Check[1/0, MessageName[Power, infy], err]",
+      &[
+        "Check::mgre: Message group err was not resolved to a list of messages of the form symbol::name or symbol::name::language.",
+      ],
+    );
+    reports(
+      r#"Check[1/0, "err", Power]"#,
+      "Check[1/0, err, Power]",
+      &[
+        "Message::name: Message name Power is not of the form symbol::name or symbol::name::language.",
+      ],
+    );
+    reports(
+      r#"Check[1/0, "err", 5]"#,
+      "Check[1/0, err, 5]",
+      &[
+        "Message::name: Message name 5 is not of the form symbol::name or symbol::name::language.",
+      ],
+    );
+    reports(
+      "Mean[TriangularDistribution[{0, 2}, 5]]",
+      "Mean[TriangularDistribution[{0, 2}, 5]]",
+      &[
+        "TriangularDistribution::grteq: Parameter 2 at position {1, 2} in TriangularDistribution[{0, 2}, 5] is expected to be greater than or equal to 5.",
+      ],
+    );
+    reports(
+      "Mean[TriangularDistribution[{2, 0}]]",
+      "Mean[TriangularDistribution[{2, 0}]]",
+      &[
+        "TriangularDistribution::grt: Parameter 0 at position {1, 2} in TriangularDistribution[{2, 0}] is expected to be greater than 2.",
+      ],
+    );
+    reports(
+      r#"CholeskyDecomposition[{{2, 3}, {4, 2}}, TargetStructure -> "Banana"]"#,
+      "CholeskyDecomposition[{{2, 3}, {4, 2}}, TargetStructure -> Banana]",
+      &[
+        "CholeskyDecomposition::herm: The matrix {{2, 3}, {4, 2}} is not Hermitian or real and symmetric.",
+      ],
+    );
+    reports(
+      "RSolve[a[n] == a[n-1] + 1, b[n], n]",
+      "RSolve[a[n] == 1 + a[-1 + n], b[n], n]",
+      &[
+        "RSolve::deqx: Supplied equations are not difference equations of the given functions.",
+      ],
+    );
+    reports(
+      "Replace[{1, 2}, {1 -> a}, {1}, {1}]",
+      "Replace[{1, 2}, {1 -> a}, {1}, {1}]",
+      &[
+        "Replace::nonopt: Options expected (instead of {1}) beyond position 3 in Replace[{1, 2}, {1 -> a}, {1}, {1}]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "Entropy[]",
+      "Entropy[]",
+      &[
+        "Entropy::argt: Entropy called with 0 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    reports(
+      r#"StringReplacePart["Hello world", "XXXX", {2.5, 5}]"#,
+      "StringReplacePart[Hello world, XXXX, {2.5, 5}]",
+      &[
+        "StringReplacePart::psl: Position specification {2.5, 5} in {{2.5, 5}} is not a machine-sized integer or a list of machine-sized integers.",
+      ],
+    );
+    reports(
+      "PolynomialLCM[x, x^2 + 1, Modulus -> 4]",
+      "PolynomialLCM[x, 1 + x^2, Modulus -> 4]",
+      &[
+        "PolynomialLCM::modp: The value of the option Modulus -> 4 should be a prime number or zero.",
+      ],
+    );
+    reports(
+      "Factor[x^2 + 1, Modulus -> 4]",
+      "Factor[1 + x^2, Modulus -> 4]",
+      &[
+        "Factor::modp: The value of the option Modulus -> 4 should be a prime number or zero.",
+      ],
+    );
+    reports(
+      "PolynomialQuotient[x^3, x, x, Modulus -> 4]",
+      "PolynomialQuotient[x^3, x, x, Modulus -> 4]",
+      &[
+        "PolynomialQuotient::modp: The value of the option Modulus -> 4 should be a prime number or zero.",
+      ],
+    );
+    reports(
+      "PolynomialRemainder[x^3, x + 1, x, Modulus -> 4]",
+      "PolynomialRemainder[x^3, 1 + x, x, Modulus -> 4]",
+      &[
+        "PolynomialRemainder::modp: The value of the option Modulus -> 4 should be a prime number or zero.",
+      ],
+    );
+    reports(
+      "Resultant[x^3, x + 1, x, Modulus -> 4]",
+      "Resultant[x^3, 1 + x, x, Modulus -> 4]",
+      &[
+        "Resultant::modp: The value of the option Modulus -> 4 should be a prime number or zero.",
+      ],
+    );
+    reports(
+      "Cancel[(x^2 - 1)/(x - 1), Modulus -> 4]",
+      "Cancel[(-1 + x^2)/(-1 + x), Modulus -> 4]",
+      &[
+        "Cancel::modp: The value of the option Modulus -> 4 should be a prime number or zero.",
+      ],
+    );
+  }
+
+  #[test]
+  fn seed_1108_messages_2() {
+    reports(
+      "Together[1/x + 1/(x + 1), Modulus -> 4]",
+      "Together[x^(-1) + (1 + x)^(-1), Modulus -> 4]",
+      &[
+        "Together::modp: The value of the option Modulus -> 4 should be a prime number or zero.",
+      ],
+    );
+    reports(
+      "Discriminant[x^2 + 1, x, Modulus -> 4]",
+      "Discriminant[1 + x^2, x, Modulus -> 4]",
+      &[
+        "Discriminant::modp: The value of the option Modulus -> 4 should be a prime number or zero.",
+      ],
+    );
+    reports(
+      "PolynomialGCD[x^3 + x, x^2 + 1, Modulus -> 1]",
+      "PolynomialGCD[x + x^3, 1 + x^2, Modulus -> 1]",
+      &[
+        "PolynomialGCD::modp: The value of the option Modulus -> 1 should be a prime number or zero.",
+      ],
+    );
+    reports(
+      r#"Check[1/0, "err", "General"]"#,
+      "Check[1/0, err, General]",
+      &[
+        "Check::mgre: Message group General was not resolved to a list of messages of the form symbol::name or symbol::name::language.",
+      ],
+    );
+    reports(
+      "k = Sin; k[x_] := 2 x",
+      "$Failed",
+      &["SetDelayed::write: Tag Sin in Sin[x_] is Protected."],
+    );
+    reports(
+      "k = (# &); k[x_] := 2 x",
+      "$Failed",
+      &["SetDelayed::write: Tag Function in (#1 & )[x_] is Protected."],
+    );
+    reports(
+      "k = a -> b; k[x_] := 2 x",
+      "$Failed",
+      &["SetDelayed::write: Tag Rule in (a -> b)[x_] is Protected."],
+    );
+    reports(
+      "k = 2 I; k[x_] = 5",
+      "5",
+      &["Set::write: Tag Complex in (2 I)[x_] is Protected."],
+    );
+    reports(
+      "k = True; k[1] = 5",
+      "5",
+      &["Set::write: Tag True in True[1] is Protected."],
+    );
+    reports(
+      "k = Pi; k[1] = 5",
+      "5",
+      &["Set::write: Tag Pi in Pi[1] is Protected."],
+    );
+    reports(
+      "k = 5; k[1, 2] = 7",
+      "7",
+      &["Set::write: Tag Integer in 5[1, 2] is Protected."],
+    );
+    reports(
+      "k = 5; k[1] =.",
+      "$Failed",
+      &["Unset::write: Tag Integer in 5[1] is Protected."],
+    );
+    reports(
+      "k = 5; k[1] ^= 3",
+      "3",
+      &["UpSet::write: Tag Integer in 5[1] is Protected."],
+    );
+    reports(
+      "Variance[MultinormalDistribution[{0, 0}, {{1, 2}, {3, 1}}]]",
+      "Variance[MultinormalDistribution[{0, 0}, {{1, 2}, {3, 1}}]]",
+      &[
+        "MultinormalDistribution::posdefprm: The value {{1, 2}, {3, 1}} at position 2 in MultinormalDistribution[{0, 0}, {{1, 2}, {3, 1}}] is expected to be a symmetric positive definite matrix.",
+      ],
+    );
+    reports(
+      "Position[{1, 2}, Pattern[8, _]]",
+      "{}",
+      &[
+        "Pattern::patvar: First element in pattern Pattern[8, _] is not a valid pattern name.",
+      ],
+    );
+    reports(
+      "MatchQ[{1, 2}, {Pattern[8, _], _}]",
+      "False",
+      &[
+        "Pattern::patvar: First element in pattern Pattern[8, _] is not a valid pattern name.",
+      ],
+    );
+    reports(
+      "Count[{1, 2}, Blank[f, 2]]",
+      "0",
+      &[
+        "Blank::argt: Blank called with 2 arguments; 0 or 1 arguments are expected.",
+      ],
+    );
+    reports(
+      "Switch[2, Pattern[8, _], 1, _, 3]",
+      "3",
+      &[
+        "Pattern::patvar: First element in pattern Pattern[8, _] is not a valid pattern name.",
+      ],
+    );
+    reports(
+      "f0[Blank[Integer, 2]] := 1; 7",
+      "7",
+      &[
+        "Blank::argt: Blank called with 2 arguments; 0 or 1 arguments are expected.",
+      ],
+    );
+    reports(
+      "f0[x_, Pattern[8, _]] := 1; f0[1, 2]",
+      "f0[1, 2]",
+      &[
+        "Pattern::patvar: First element in pattern Pattern[8, _] is not a valid pattern name.",
+      ],
+    );
+    reports(
+      "{1, 2} /. {Pattern[8, _] -> 1}",
+      "{1, 2}",
+      &[
+        "Pattern::patvar: First element in pattern Pattern[8, _] is not a valid pattern name.",
+      ],
+    );
+    reports(
+      r#"StringMatchQ["a", Pattern[8, _]]"#,
+      "StringMatchQ[a, Pattern[8, _]]",
+      &[
+        "Pattern::patvar: First element in pattern Pattern[8, _] is not a valid pattern name.",
+      ],
+    );
+    reports(
+      "DeleteCases[{1, 2}, Pattern[8, _]]",
+      "{1, 2}",
+      &[
+        "Pattern::patvar: First element in pattern Pattern[8, _] is not a valid pattern name.",
+      ],
+    );
+    reports(
+      "MapAt[f, {a, b, c}, 1 ;; 5]",
+      "MapAt[f, {a, b, c}, Span[1, 5]]",
+      &["MapAt::take: Cannot take positions 1 through 5 in {a, b, c}."],
+    );
+    reports(
+      "MapAt[f, {a, b, c}, 1 ;; 3 ;; x]",
+      "MapAt[f, {a, b, c}, Span[1, 3, x]]",
+      &[
+        "MapAt::span: 1 ;; 3 ;; x is not a valid Span specification. A Span specification should be 1, 2 or 3 machine-sized integers separated by ;;. (Any of the integers can be omitted or replaced with All.)",
+      ],
+    );
+    reports(
+      "Solve[x == 1, 5, y]",
+      "Solve[x == 1, 5, y]",
+      &[
+        "Solve::bdomv: Warning: y is not a valid domain specification. Assuming it is a variable to eliminate.",
+        "Solve::ivar: 5 is not a valid variable.",
+      ],
+    );
+    reports(
+      "Solve[x == 1, x + 1, y]",
+      "Solve[x == 1, 1 + x, y]",
+      &[
+        "Solve::bdomv: Warning: y is not a valid domain specification. Assuming it is a variable to eliminate.",
+        "Solve::ivar: 1 + x is not a valid variable.",
+      ],
+    );
+    reports(
+      "Solve[x == 1, {5}, y]",
+      "Solve[x == 1, {5}, y]",
+      &[
+        "Solve::bdomv: Warning: y is not a valid domain specification. Assuming it is a variable to eliminate.",
+        "Solve::ivar: 5 is not a valid variable.",
+      ],
+    );
+  }
 }

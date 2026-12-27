@@ -4549,6 +4549,27 @@ fn known_shape_moment(which: &str, dist: &Expr) -> Option<Expr> {
       Some(Expr::List(vec![each; mean.len()].into()))
     }
     ("VonMisesDistribution", [_, _]) if skewness => Some(Expr::Integer(0)),
+    // The location changes neither.
+    ("FrechetDistribution", [a, b, _]) => {
+      crate::evaluator::evaluate_function_call_ast(
+        which,
+        &[call("FrechetDistribution", vec![a.clone(), b.clone()])],
+      )
+      .ok()
+    }
+    ("SuzukiDistribution", [_, n]) => {
+      let form = crate::syntax::string_to_expr(if skewness {
+        "(2 Sqrt[Pi] (-6 E^n^2 + 3 E^(3 n^2) + Pi))/(4 E^n^2 - Pi)^(3/2)"
+      } else {
+        "(32 E^(6 n^2) + 24 E^n^2 Pi - 24 E^(3 n^2) Pi - 3 Pi^2)/\
+         (4 E^n^2 - Pi)^2"
+      })
+      .ok()?;
+      crate::evaluator::evaluate_expr_to_expr(
+        &crate::syntax::substitute_variable(&form, "n", n),
+      )
+      .ok()
+    }
     ("NoncentralFRatioDistribution", [_, m, _]) => {
       let least = if skewness { 6.0 } else { 8.0 };
       try_eval_to_f64(m)

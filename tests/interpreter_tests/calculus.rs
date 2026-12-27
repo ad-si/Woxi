@@ -24612,11 +24612,9 @@ mod sum_convergence {
   }
 
   #[test]
-  fn unsupported_stays_unevaluated() {
-    assert_eq!(
-      interpret("SumConvergence[Sin[n], n]").unwrap(),
-      "SumConvergence[Sin[n], n]"
-    );
+  fn oscillating_terms() {
+    assert_eq!(interpret("SumConvergence[Sin[n], n]").unwrap(), "False");
+    assert_eq!(interpret("SumConvergence[Sin[n]/n, n]").unwrap(), "True");
   }
 }
 

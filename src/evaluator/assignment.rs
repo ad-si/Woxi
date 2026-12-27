@@ -2087,6 +2087,58 @@ fn is_call_pattern(p: &Expr) -> bool {
 /// refuses the definition: its arguments evaluated, except those the head
 /// holds and those holding patterns (`Sin[Range[2]] := 1` names
 /// `Sin[{1, 2}]`).
+/// The protected head of a symbol's value, and the value, if that is no symbol
+/// but a number, a string or a call of a protected function.
+pub(crate) fn protected_value(symbol: &str) -> Option<(String, Expr)> {
+  let has_value = crate::ENV.with(|env| env.borrow().contains_key(symbol));
+  if !has_value {
+    return None;
+  }
+  let value = evaluate_expr_to_expr(&id_expr(symbol)).ok()?;
+  let head = match &value {
+    Expr::Integer(_) | Expr::BigInteger(_) => "Integer".to_string(),
+    Expr::Real(_) | Expr::BigFloat(..) => "Real".to_string(),
+    Expr::String(_) => "String".to_string(),
+    Expr::Function { .. } => "Function".to_string(),
+    Expr::List(_)
+    | Expr::Rule { .. }
+    | Expr::BinaryOp { .. }
+    | Expr::UnaryOp { .. }
+    | Expr::Comparison { .. } => {
+      crate::evaluator::pattern_matching::get_expr_head(&value)
+    }
+    Expr::FunctionCall { name, .. }
+      if matches!(
+        name.as_str(),
+        "Plus" | "Times" | "Power" | "Rational" | "Complex"
+      ) =>
+    {
+      name.clone()
+    }
+    _ => return None,
+  };
+  Some((head, value))
+}
+
+/// [`protected_value`] of the head of a call, and the call with it in place.
+pub(crate) fn protected_value_call(
+  symbol: &str,
+  lhs: &Expr,
+) -> Option<(String, Expr)> {
+  let (head, value) = protected_value(symbol)?;
+  let evaluated = lhs_with_evaluated_args(lhs);
+  let Expr::FunctionCall { args, .. } = &evaluated else {
+    return None;
+  };
+  Some((
+    head,
+    Expr::CurriedCall {
+      func: Box::new(value),
+      args: args.to_vec(),
+    },
+  ))
+}
+
 fn lhs_with_evaluated_args(lhs: &Expr) -> Expr {
   let Expr::FunctionCall { name, args } = lhs else {
     return lhs.clone();
@@ -4831,6 +4883,19 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     // Resolve Module-scoped unique symbols (e.g. f → f$1)
     let func_name = &resolve_func_name(func_name);
 
+    // An argument that is no valid pattern is reported and matches nothing.
+    crate::evaluator::pattern_matching::report_invalid_repetition(lhs);
+    // A symbol that stands for `2.5` or `a + b` names no function.
+    if let Some((head, shown)) = protected_value_call(func_name, lhs) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("Set::write: Tag {head} in "),
+        &shown,
+        " is Protected.",
+      ));
+      let value = evaluate_expr_to_expr(rhs)?;
+      return Ok(value);
+    }
+
     // A DownValue may not be attached to a Protected head — wolframscript
     // emits `Set::write` (naming the tag and the whole left-hand side) and
     // returns the right-hand side without storing anything.
@@ -5646,6 +5711,19 @@ fn store_definition(
   {
     // Resolve Module-scoped unique symbols (e.g. f → f$1)
     let func_name = &resolve_func_name(func_name);
+
+    // An argument that is no valid pattern is reported and matches nothing.
+    crate::evaluator::pattern_matching::report_invalid_repetition(lhs);
+    // A symbol that stands for `2.5` or `a + b` names no function.
+    if let Some((head, shown)) = protected_value_call(func_name, lhs) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("SetDelayed::write: Tag {head} in "),
+        &shown,
+        " is Protected.",
+      ));
+      return Ok(fail_expr());
+    }
+
     // A DownValue may not be attached to a Protected head, whether the
     // attribute is built in (`Sin`, `C`, …) or was set by `Protect`.
     // wolframscript emits `SetDelayed::write` (not `::wrsym`) naming the
@@ -7258,6 +7336,14 @@ fn writable_upvalue_tags(
   lhs: &Expr,
   lhs_args: &[Expr],
 ) -> Vec<String> {
+  // (A symbol that stands for a number is shown as that number.)
+  let shown = match lhs {
+    Expr::FunctionCall { name, .. } => {
+      protected_value_call(name, lhs).map(|(_, shown)| shown)
+    }
+    _ => None,
+  };
+  let lhs = shown.as_ref().unwrap_or(lhs);
   let tags = upvalue_tags(lhs_args);
   if tags.is_empty() {
     crate::emit_message(&crate::syntax::format_message_with_expr(

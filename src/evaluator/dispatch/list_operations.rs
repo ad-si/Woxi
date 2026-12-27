@@ -4959,6 +4959,15 @@ pub fn dispatch_list_operations(
       let heads = normal_head_spec_names(&args[1]);
       // No head to convert leaves the expression as it is.
       if heads.is_empty() {
+        // (A sparse array is made dense whatever the second argument.)
+        if matches!(&args[0], Expr::FunctionCall { name, .. }
+          if name == "SparseArray")
+        {
+          return Some(crate::evaluator::evaluate_function_call_ast(
+            "Normal",
+            &args[..1],
+          ));
+        }
         return Some(Ok(args[0].clone()));
       }
       return Some(Ok(normal_with_heads(&args[0], &heads)));

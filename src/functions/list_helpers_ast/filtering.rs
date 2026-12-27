@@ -789,9 +789,10 @@ pub fn cases_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some(b) = parsed {
         b
       } else {
-        crate::emit_message(&format!(
-          "Cases::level: Level specification {} is not of the form n, {{n}} or {{m, n}}.",
-          show(spec)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Cases::level: Level specification ",
+          spec,
+          " is not of the form n, {n} or {m, n}.",
         ));
         return Ok(original());
       }

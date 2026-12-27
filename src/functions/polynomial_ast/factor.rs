@@ -2470,6 +2470,34 @@ fn factor_exponent_is_negative(pair: &Expr) -> bool {
 /// it factors into exactly one non-constant factor that appears to the
 /// first power. Pure constants (numbers, Pi, E, ...) are not irreducible
 /// polynomials and return False.
+/// Whether a sum or product has a variable raised to a number that is no
+/// positive integer, such as `1/x` or `Sqrt[x]`.
+fn has_non_polynomial_power(expr: &Expr) -> bool {
+  if let Some((base, exponent)) =
+    crate::functions::symbolic_sums::as_power(expr)
+  {
+    return match exponent {
+      Expr::Integer(n) if n >= 0 => has_non_polynomial_power(&base),
+      ref e => {
+        crate::functions::predicate_ast::is_numeric_q(e)
+          && !crate::functions::predicate_ast::is_numeric_q(&base)
+      }
+    };
+  }
+  match expr {
+    Expr::BinaryOp {
+      op: BinaryOperator::Plus | BinaryOperator::Minus | BinaryOperator::Times,
+      left,
+      right,
+    } => has_non_polynomial_power(left) || has_non_polynomial_power(right),
+    Expr::UnaryOp { operand, .. } => has_non_polynomial_power(operand),
+    Expr::FunctionCall { name, args } if name == "Plus" || name == "Times" => {
+      args.iter().any(has_non_polynomial_power)
+    }
+    _ => false,
+  }
+}
+
 pub fn irreducible_polynomial_q_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -2486,6 +2514,15 @@ pub fn irreducible_polynomial_q_ast(
     return Err(InterpreterError::EvaluationError(
       "IrreduciblePolynomialQ expects exactly 1 argument".into(),
     ));
+  }
+
+  if has_non_polynomial_power(&args[0]) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "IrreduciblePolynomialQ::poly: ",
+      &args[0],
+      " is not a polynomial.",
+    ));
+    return Ok(unevaluated("IrreduciblePolynomialQ", args));
   }
 
   // A factor is "constant" if it contains no free variables. Numbers and

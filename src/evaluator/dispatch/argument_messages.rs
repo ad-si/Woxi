@@ -343,6 +343,48 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         format!("{name}::mindet: Input matrix contains an indeterminate entry.")
       })
     }
+    ("LinearProgramming", [cost @ Expr::List(items), ..])
+      if items.iter().any(|e| matches!(e, Expr::List(_))) =>
+    {
+      Some(format_message_slots(
+        "LinearProgramming::lprank1: {} is not a vector.",
+        &[cost],
+      ))
+    }
+    ("CholeskyDecomposition", [matrix @ Expr::List(rows), _, ..])
+      if rows.iter().all(
+        |r| matches!(r, Expr::List(cells) if cells.len() == rows.len()),
+      ) && matches!(
+        crate::evaluator::evaluate_function_call_ast(
+          "HermitianMatrixQ",
+          std::slice::from_ref(matrix),
+        ),
+        Ok(Expr::Identifier(ref s)) if s == "False"
+      ) =>
+    {
+      Some(format_message_slots(
+        "CholeskyDecomposition::herm: The matrix {} is not Hermitian or real \
+         and symmetric.",
+        &[matrix],
+      ))
+    }
+    ("Threshold", [_, Expr::List(spec)])
+      if let [Expr::String(method), delta @ Expr::Identifier(_)] =
+        &spec[..]
+        && matches!(method.as_str(), "Hard" | "Soft") =>
+    {
+      Some(format_message_slots(
+        "Threshold::bdelta: {} is not a valid threshold value or method.",
+        &[delta],
+      ))
+    }
+    (
+      "ArcCurvature" | "FrenetSerretSystem",
+      [_, var @ Expr::Identifier(infinity)],
+    ) if infinity == "Infinity" => Some(format_message_slots(
+      &format!("{name}::ivar: {{}} is not a valid variable."),
+      &[var],
+    )),
     ("LinearProgramming", [_, _, bounds @ Expr::List(rows), ..])
       if rows.iter().any(|row| {
         matches!(row, Expr::List(pair) if pair.len() == 2
@@ -1881,6 +1923,95 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[poly, &args[1]],
       ))
     }
+    (
+      "PolynomialGCD"
+      | "PolynomialLCM"
+      | "PolynomialExtendedGCD"
+      | "PolynomialQuotient"
+      | "PolynomialRemainder"
+      | "PolynomialQuotientRemainder"
+      | "Factor"
+      | "Cancel"
+      | "Together",
+      [_, .., option],
+    ) if let Some((Expr::Identifier(o), modulus, _)) =
+      crate::functions::expr_form::rule_parts(option)
+      && o == "Modulus"
+      && match modulus {
+        Expr::Integer(p) => {
+          *p != 0 && !crate::functions::math_ast::is_prime_i128(p.abs())
+        }
+        Expr::FunctionCall { name: head, .. } => {
+          head == "Rational" && name == "PolynomialExtendedGCD"
+        }
+        _ => false,
+      } =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "{name}::modp: The value of the option {{}} should be a prime \
+           number or zero."
+        ),
+        &[option],
+      ))
+    }
+    ("StringTake", [Expr::String(_), span])
+      if let Expr::FunctionCall {
+        name: head,
+        args: ends,
+      } = span
+        && head == "Span"
+        && ends.iter().any(|e| {
+          crate::functions::predicate_ast::is_numeric_q(e)
+            && !matches!(e, Expr::Integer(_))
+        }) =>
+    {
+      Some(format_message_slots(
+        "StringTake::mseqs: Sequence specification (+n, -n, {+n}, {-n}, {m, \
+         n} or {m, n, s}) or a list of sequence specifications expected at \
+         position 2 in {}.",
+        &[&call()],
+      ))
+    }
+    ("StringDrop", [Expr::String(_), span])
+      if let Expr::FunctionCall {
+        name: head,
+        args: ends,
+      } = span
+        && head == "Span"
+        && ends.iter().any(|e| {
+          crate::functions::predicate_ast::is_numeric_q(e)
+            && !matches!(e, Expr::Integer(_))
+        }) =>
+    {
+      Some(format_message_slots(
+        "StringDrop::seqs: Sequence specification (+n, -n, {+n}, {-n}, {m, \
+         n} or {m, n, s}) expected at position 2 in {}.",
+        &[&call()],
+      ))
+    }
+    ("StringReplacePart", [_, _, spec @ Expr::List(items)])
+      if items.len() == 2
+        && items.iter().any(|e| {
+          crate::functions::predicate_ast::is_numeric_q(e)
+            && !matches!(e, Expr::Integer(_))
+        }) =>
+    {
+      Some(format_message_slots(
+        "StringReplacePart::psl: Position specification {} in {} is not a \
+         machine-sized integer or a list of machine-sized integers.",
+        &[spec, &Expr::List(vec![spec.clone()].into())],
+      ))
+    }
+    ("Correlation", [data @ Expr::List(items)])
+      if items.len() == 1 && !matches!(items[0], Expr::List(_)) =>
+    {
+      Some(format_message_slots(
+        "Correlation::shlen: The argument {} should have at least two \
+         elements.",
+        &[data],
+      ))
+    }
     ("Discriminant" | "Resultant", [.., option])
       if let Some((Expr::Identifier(o), modulus, _)) =
         crate::functions::expr_form::rule_parts(option)
@@ -2011,10 +2142,23 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         Expr::List(items) => items.iter().find(relation),
         one => Some(one).filter(relation),
       }?;
-      Some(format_message_slots(
+      let ivar = format_message_slots(
         &format!("{name}::ivar: {{}} is not a valid variable."),
         &[bad],
-      ))
+      );
+      // What is no domain is reported first.
+      if let [_, _, eliminated @ Expr::Identifier(domain)] = args
+        && !super::polynomial_functions::solve_domain_name(domain)
+      {
+        crate::emit_message(&format_message_slots(
+          &format!(
+            "{name}::bdomv: Warning: {{}} is not a valid domain \
+             specification. Assuming it is a variable to eliminate."
+          ),
+          &[eliminated],
+        ));
+      }
+      Some(ivar)
     }
     _ => None,
   }

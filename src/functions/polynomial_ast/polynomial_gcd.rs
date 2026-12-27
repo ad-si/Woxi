@@ -209,7 +209,9 @@ pub(super) fn extract_modulus_option(opt: &Expr) -> Option<i128> {
     && let Expr::Identifier(s) = pattern.as_ref()
     && s == "Modulus"
   {
+    // (The sign of a modulus does not matter.)
     return crate::functions::math_ast::expr_to_i128(replacement)
+      .map(i128::abs)
       .filter(|&m| m > 1);
   }
   if let Expr::FunctionCall { name, args } = opt
@@ -219,6 +221,7 @@ pub(super) fn extract_modulus_option(opt: &Expr) -> Option<i128> {
     && s == "Modulus"
   {
     return crate::functions::math_ast::expr_to_i128(&args[1])
+      .map(i128::abs)
       .filter(|&m| m > 1);
   }
   None

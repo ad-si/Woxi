@@ -2370,6 +2370,7 @@ fn harmonic_number_decorated(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     if !(inexact && is_numeric(r) && is_numeric(s) && count <= 100_000)
       && count > 4
+      && !matches!(r, Expr::Integer(_) if count <= 1000)
     {
       return symbolic();
     }
@@ -5986,6 +5987,22 @@ pub fn power_mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // unevaluated result with a PowerMod::root message when no such x exists.
   if let Some(n) = rational_reciprocal_exponent(&args[1]) {
     return power_mod_root_ast(args, n);
+  }
+  // PowerMod[a, p/q, m] is the q-th root of the power p.
+  if let Expr::FunctionCall { name, args: parts } = &args[1]
+    && name == "Rational"
+    && let [p @ Expr::Integer(_), Expr::Integer(q)] = &parts[..]
+    && *q > 1
+  {
+    let power = power_mod_ast(&[args[0].clone(), p.clone(), args[2].clone()])?;
+    if matches!(power, Expr::Integer(_)) {
+      let root =
+        power_mod_ast(&[power, make_rational(1, *q), args[2].clone()])?;
+      if matches!(root, Expr::Integer(_)) {
+        return Ok(root);
+      }
+    }
+    return Ok(unevaluated("PowerMod", args));
   }
   if let Some(result) = gaussian_power_mod(args)? {
     return Ok(result);

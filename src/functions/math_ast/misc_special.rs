@@ -739,6 +739,10 @@ pub(crate) fn lambert_w0(x: f64) -> f64 {
   if x < -1.0 / std::f64::consts::E {
     return f64::NAN;
   }
+  // The branch point.
+  if x <= -1.0 / std::f64::consts::E + 1e-16 {
+    return -1.0;
+  }
   let mut w = if x < 1.0 { x } else { x.ln() };
   for _ in 0..50 {
     let ew = w.exp();

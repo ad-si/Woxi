@@ -1351,8 +1351,14 @@ pub fn for_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let mut iterations = 0;
   loop {
-    // Evaluate the test condition
-    let test_result = evaluate_expr_to_expr(test)?;
+    // Evaluate the test condition (`Break[]` and `Continue[]` in it are no
+    // `True`: they end the loop).
+    let test_result = match evaluate_expr_to_expr(test) {
+      Err(InterpreterError::BreakSignal | InterpreterError::ContinueSignal) => {
+        break;
+      }
+      other => other?,
+    };
     match test_result {
       Expr::Identifier(ref s) if s == "True" => {}
       Expr::Identifier(ref s) if s == "False" => break,
@@ -1381,7 +1387,13 @@ pub fn for_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
 
     // Evaluate the increment
-    evaluate_expr_to_expr(incr)?;
+    match evaluate_expr_to_expr(incr) {
+      Err(InterpreterError::BreakSignal) => break,
+      Err(InterpreterError::ContinueSignal) => {}
+      other => {
+        other?;
+      }
+    }
 
     iterations += 1;
     if iterations >= MAX_ITERATIONS {

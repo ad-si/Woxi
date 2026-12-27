@@ -16783,3 +16783,25 @@ Found with seed 1107:
 - `FunctionExpand[FactorialPower[x, 3, h]]` is written over powers of `h`.
 - `RotationMatrix[Pi/5]` and `EulerMatrix` with other nested radicals.
 - `Delete::pkspec` and `Delete::psl` for positions that are no integers.
+
+Found with seed 1108:
+
+- `Minimize` and `Maximize` of unbounded functions with quadratic variables
+  give a witness (`{x -> -12/5, y -> -Infinity}`), and not `Indeterminate`.
+- `CubeRoot[a b]` stays `CubeRoot[a*b]` in WL and becomes `Surd[a*b, 3]`.
+- `PowerMod[3, 1/4, 11]` is 7 in WL, and `PowerMod[3, 1/4, 11]` in Woxi.
+- `FrobeniusReduce` of matrices with symbolic or irrational entries.
+- `SubresultantPolynomials` with fractional coefficients modulo a prime.
+- `CenteredInterval` prints its internal mantissas and exponents.
+- `HazardFunction[UniformSumDistribution[3], x]` stays unevaluated.
+- `ConfirmBy` with one argument gives a `Failure`.
+- `FindDistributionParameters` with functions of parameters (`Log[z]`, `s^2`)
+  does not solve for the parameter.
+- `FunctionDomain[Sqrt[a - x^2], x]` includes the condition `a >= 0`.
+- `AsymptoticLess[x^a, x^9, x -> Infinity]` with a symbolic exponent.
+- `NSolve` and `Reduce` report `bdomv` before `ivar`.
+- `RSolve::dvnoarg`, `DSolve::deqx`, `FactorList::bmod`, `Tabular::ndata`,
+  `AdjacencyGraph::matsq` and `TriangularDistribution::arg2`.
+- `k = 2.5; k[1][2] := 2` is refused with `SetDelayed::write`.
+- `Collect[series, x]` keeps a series in another variable.
+- `ProductLog[-1., 2]` stays unevaluated.

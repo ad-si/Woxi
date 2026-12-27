@@ -3093,6 +3093,33 @@ fn sum_ast_nested(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if is_sum_of_zero_powers(args) {
     return Ok(Expr::Integer(0));
   }
+  // An inexact bound makes no closed form with a symbolic one.
+  if let [_, Expr::List(spec)] = args
+    && let [_, Expr::Real(_), end] = &spec[..]
+    && !matches!(end, Expr::Identifier(s) if s == "Infinity")
+    && !crate::functions::predicate_ast::is_numeric_q(end)
+    && matches!(end, Expr::Identifier(_))
+  {
+    return Ok(unevaluated("Sum", args));
+  }
+  // A series from an inexact bound is the number of the exact one.
+  if let [body, Expr::List(spec)] = args
+    && let [var, Expr::Real(from), end] = &spec[..]
+    && matches!(end, Expr::Identifier(s) if s == "Infinity")
+  {
+    let exact = crate::evaluator::evaluate_function_call_ast(
+      "Rationalize",
+      &[Expr::Real(*from), Expr::Integer(0)],
+    )?;
+    let series = sum_ast(&[
+      body.clone(),
+      Expr::List(vec![var.clone(), exact, end.clone()].into()),
+    ])?;
+    if !crate::functions::predicate_ast::is_numeric_q(&series) {
+      return Ok(unevaluated("Sum", args));
+    }
+    return crate::evaluator::evaluate_function_call_ast("N", &[series]);
+  }
   if let Some(expanded) = expand_index_dependent_symbols(args) {
     return sum_ast(&expanded);
   }

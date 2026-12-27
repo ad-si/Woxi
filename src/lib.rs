@@ -10224,7 +10224,8 @@ fn store_function_definition(
   // Likewise a head bound to another symbol or call: with `g = f`,
   // `g[x_] := …` defines `f[x_]`, which `set_delayed_ast` works out.
   if (holds_association
-    || evaluator::assignment::lhs_head_is_rebound(&func_name))
+    || evaluator::assignment::lhs_head_is_rebound(&func_name)
+    || evaluator::assignment::protected_value(&func_name).is_some())
     && let Ok(lhs_expr) = syntax::string_to_expr(&raw_lhs)
     && let Ok(rhs_expr) = syntax::string_to_expr(&raw_rhs)
   {

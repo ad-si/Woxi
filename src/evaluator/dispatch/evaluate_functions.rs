@@ -3030,6 +3030,9 @@ fn evaluate_function_call_ast_inner(
   {
     crate::evaluator::pattern_matching::report_invalid_repetition(pattern);
   }
+  if let Some(value) = degenerate_region_measure(name, args) {
+    return Ok(value);
+  }
   if let Some(region) = non_region_argument(name, args) {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       &format!("{name}::reg: "),
@@ -19611,6 +19614,100 @@ fn is_graph_option(e: &Expr) -> bool {
 /// The region of a region-measure call when it is plainly no region: a
 /// number, string or constant, arithmetic, a relation, or an array of
 /// numbers.
+/// The measure of a region with a negative radius, which stays as it is, or
+/// with a zero one, which is undefined.
+fn degenerate_region_measure(name: &str, args: &[Expr]) -> Option<Expr> {
+  if !matches!(
+    name,
+    "Area"
+      | "Volume"
+      | "ArcLength"
+      | "Perimeter"
+      | "SurfaceArea"
+      | "RegionMeasure"
+      | "RegionCentroid"
+  ) {
+    return None;
+  }
+  let [
+    Expr::FunctionCall {
+      name: shape,
+      args: parts,
+    },
+  ] = args
+  else {
+    return None;
+  };
+  if !matches!(
+    shape.as_str(),
+    "Ball"
+      | "Sphere"
+      | "Disk"
+      | "Circle"
+      | "Cylinder"
+      | "Cone"
+      | "Annulus"
+      | "SphericalShell"
+      | "Ellipsoid"
+      | "Torus"
+  ) {
+    return None;
+  }
+  let radii: Vec<&Expr> = match parts.get(1)? {
+    Expr::List(items) => items.iter().collect(),
+    r => vec![r],
+  };
+  let sign = |wanted: std::cmp::Ordering| {
+    radii.iter().any(|r| {
+      crate::functions::math_ast::try_eval_to_f64(r)
+        .is_some_and(|v| v.total_cmp(&0.0) == wanted)
+    })
+  };
+  // A single point counts as one.
+  if name == "RegionMeasure"
+    && shape == "Ball"
+    && sign(std::cmp::Ordering::Equal)
+  {
+    return Some(Expr::Integer(1));
+  }
+  // An annulus is the same with its radii the other way around.
+  if shape == "Annulus"
+    && let [inner, outer] = radii[..]
+    && let (Some(r), Some(s)) = (
+      crate::functions::math_ast::try_eval_to_f64(inner),
+      crate::functions::math_ast::try_eval_to_f64(outer),
+    )
+    && r > s
+    && s >= 0.0
+  {
+    let mut swapped = parts.to_vec();
+    swapped[1] = Expr::List(vec![outer.clone(), inner.clone()].into());
+    return crate::evaluator::evaluate_function_call_ast(
+      name,
+      &[call(shape, swapped)],
+    )
+    .ok();
+  }
+  let undefined = Some(id_expr("Undefined"));
+  if sign(std::cmp::Ordering::Less) {
+    return if matches!(shape.as_str(), "Ellipsoid" | "Torus") {
+      undefined
+    } else {
+      Some(unevaluated(name, args))
+    };
+  }
+  let measures = matches!(
+    (name, shape.as_str()),
+    ("Volume", "Ball" | "Cylinder")
+      | ("Area", "Disk")
+      | ("ArcLength", "Circle")
+  );
+  if measures && sign(std::cmp::Ordering::Equal) {
+    return undefined;
+  }
+  None
+}
+
 pub(crate) fn non_region_argument<'a>(
   name: &str,
   args: &'a [Expr],

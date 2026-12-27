@@ -751,8 +751,18 @@ impl Parameters {
     let ragged = matches!(matrix, Expr::List(rows)
       if rows.iter().any(|r| matches!(r, Expr::List(row)
         if row.len() != rows.len())));
+    let lopsided = || {
+      matches!(
+        crate::evaluator::evaluate_function_call_ast(
+          "SymmetricMatrixQ",
+          std::slice::from_ref(matrix),
+        ),
+        Ok(Expr::Identifier(ref s)) if s == "False"
+      )
+    };
     numeric
       && (ragged
+        || lopsided()
         || matches!(
           crate::evaluator::evaluate_function_call_ast(
             "PositiveDefiniteMatrixQ",

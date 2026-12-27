@@ -4712,6 +4712,39 @@ pub(crate) fn repeated_bounds(
 /// Reports the first `Repeated` in `pattern` with an invalid count.
 pub(crate) fn report_invalid_repetition(pattern: &Expr) -> bool {
   if let Expr::FunctionCall { name, args } = pattern
+    && matches!(
+      name.as_str(),
+      "Blank" | "BlankSequence" | "BlankNullSequence"
+    )
+    && args.len() > 1
+  {
+    crate::emit_message(&format!(
+      "{name}::argt: {name} called with {} arguments; 0 or 1 arguments are \
+       expected.",
+      args.len()
+    ));
+    return true;
+  }
+  if let Expr::FunctionCall { name, args } = pattern
+    && name == "Pattern"
+    && args.len() == 2
+    && matches!(
+      args[0],
+      Expr::Integer(_)
+        | Expr::Real(_)
+        | Expr::String(_)
+        | Expr::BinaryOp { .. }
+        | Expr::FunctionCall { .. }
+    )
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Pattern::patvar: First element in pattern ",
+      pattern,
+      " is not a valid pattern name.",
+    ));
+    return true;
+  }
+  if let Expr::FunctionCall { name, args } = pattern
     && (name == "Repeated" || name == "RepeatedNull")
     && args.len() == 2
     && let Err(text) = repeated_bounds(name, args.get(1))

@@ -1749,6 +1749,7 @@ pub fn dispatch_polynomial_functions(
           _ => positional.push(a.clone()),
         }
       }
+      let mut left_out = false;
       if let Some(d) = positional.get(2).and_then(|e| match e {
         Expr::Identifier(d) => Some(d.clone()),
         _ => None,
@@ -1764,6 +1765,17 @@ pub fn dispatch_polynomial_functions(
         {
           positional[2] = Expr::List(vec![Expr::Identifier(d)].into());
         } else {
+          // (The call is left with it when a variable is none.)
+          let numbers = match &args[1] {
+            Expr::List(items) => items
+              .iter()
+              .any(crate::functions::predicate_ast::is_numeric_q),
+            v => crate::functions::predicate_ast::is_numeric_q(v),
+          };
+          left_out = matches!(args[1], Expr::BinaryOp { .. })
+            || numbers
+            || matches!(&args[1], Expr::FunctionCall { name, .. }
+              if name == "Plus");
           positional.remove(2);
         }
       }
@@ -1778,7 +1790,7 @@ pub fn dispatch_polynomial_functions(
       };
       // A Solve that stays unevaluated is returned as it was called,
       // `WorkingPrecision` option included.
-      if precision.is_some()
+      if (precision.is_some() || left_out)
         && matches!(&solved, Expr::FunctionCall { name, .. } if name == "Solve")
       {
         return Some(Ok(unevaluated("Solve", args)));
@@ -3659,7 +3671,7 @@ fn rational_parts_with_options(
 }
 
 /// Whether `name` is a domain `Solve` takes as its third argument.
-fn solve_domain_name(name: &str) -> bool {
+pub(super) fn solve_domain_name(name: &str) -> bool {
   matches!(
     name,
     "Reals"

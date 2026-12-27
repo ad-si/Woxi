@@ -848,6 +848,34 @@ fn map_at_rebuilt(
     ]));
   };
 
+  // A range between ends that are no integers is reported before anything
+  // is looked up.
+  let as_span = |e: &Expr| match e {
+    Expr::FunctionCall { name, args } if name == "Span" => Some(args.clone()),
+    _ => None,
+  };
+  let spans: Vec<&Expr> = match pos_spec {
+    Expr::List(items) => items.iter().collect(),
+    other => vec![other],
+  };
+  if let Some(bad) = spans.into_iter().find(|s| {
+    as_span(s).is_some_and(|ends| {
+      ends.iter().any(|e| {
+        !matches!(e, Expr::Integer(_))
+          && !matches!(e, Expr::Identifier(s) if s == "All")
+      })
+    })
+  }) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "MapAt::span: ",
+      bad,
+      " is not a valid Span specification. A Span specification should be 1, \
+       2 or 3 machine-sized integers separated by ;;. (Any of the integers \
+       can be omitted or replaced with All.)",
+    ));
+    return Ok(unevaluated());
+  }
+
   // A path with a step that is no part specification, or that names a key
   // where there is no association.
   let unusable = |path: &[Expr]| {

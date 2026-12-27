@@ -33246,7 +33246,7 @@ fn tensor_shape(expr: &Expr) -> (usize, Vec<usize>) {
 }
 
 /// Whether a nested list has parts of different dimensions.
-fn is_ragged(expr: &Expr) -> bool {
+pub(crate) fn is_ragged(expr: &Expr) -> bool {
   let Expr::List(items) = expr else {
     return false;
   };

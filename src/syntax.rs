@@ -10950,6 +10950,12 @@ fn wl_infix_precedence(e: &Expr) -> Option<u16> {
 
 fn printed_infix_precedence(e: &Expr) -> Option<u8> {
   match e {
+    Expr::FunctionCall { name, args }
+      if args.len() >= 2
+        && (name == "DirectedEdge" || name == "UndirectedEdge") =>
+    {
+      Some(30)
+    }
     Expr::BinaryOp { op, .. } => Some(match op {
       // `|` (160) binds looser than `||` and `&&` (215) and the
       // comparisons (290): `a && b | c` is `(a && b) | c`.
@@ -22310,7 +22316,8 @@ fn is_looser_than_times_infix(e: &Expr) -> bool {
     && matches!(
       name.as_str(),
       "Star" | "CirclePlus" | "CircleMinus" | "Tilde" | "Subset" | "LeftArrow"
-        | "DotEqual" | "PlusMinus" | "MinusPlus"
+        | "DotEqual" | "PlusMinus" | "MinusPlus" | "DirectedEdge"
+        | "UndirectedEdge"
     ))
     // Everything that binds looser than `+` (`->`, `==`, `&&`, `|`, `/.`,
     // `!`, `&`, …) and a bare pattern: `2*(a -> 1)`, `2*(a_)`.
@@ -22484,6 +22491,7 @@ fn is_infix_display_call(e: &Expr) -> bool {
         | "Backslash" | "SmallCircle" | "Vee" | "Tilde" | "CirclePlus"
         | "CircleMinus" | "Subset" | "LeftArrow" | "DotEqual" | "Dot"
         | "PlusMinus" | "MinusPlus" | "PermutationProduct"
+        | "DirectedEdge" | "UndirectedEdge"
     ))
     // The prefix `±a` binds looser than `^` as well: `(±a)^2`.
     || (args.len() == 1 && matches!(name.as_str(), "PlusMinus" | "MinusPlus")))

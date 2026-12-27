@@ -37,6 +37,7 @@ pub fn switch_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // proper (`_Integer`, `x_ /; x > 1`, …) evaluate to themselves.
     let pattern = evaluate_expr_to_expr(&rest[i])?;
     let value = &rest[i + 1];
+    crate::evaluator::pattern_matching::report_invalid_repetition(&pattern);
 
     // Check if pattern matches
     if pattern_matches(&test, &pattern, &test_str) {

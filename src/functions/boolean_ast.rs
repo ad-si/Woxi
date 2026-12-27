@@ -644,7 +644,12 @@ pub fn while_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut iterations: usize = 0;
 
   loop {
-    let test = evaluate_expr_to_expr(&args[0])?;
+    let test = match evaluate_expr_to_expr(&args[0]) {
+      Err(InterpreterError::BreakSignal | InterpreterError::ContinueSignal) => {
+        break;
+      }
+      other => other?,
+    };
     match as_bool(&test) {
       Some(true) => {
         if args.len() == 2 {

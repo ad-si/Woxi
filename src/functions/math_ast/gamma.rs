@@ -451,6 +451,13 @@ pub fn gamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let g1 = gamma_incomplete_upper(a, z1)?;
       return crate::evaluator::evaluate_expr_to_expr(&minus2(g0, g1));
     }
+    // The difference is infinite at a pole of the lower limit 0.
+    if matches!(a, Expr::Integer(n) if *n <= 0)
+      && (matches!(z0, Expr::Integer(0)) || matches!(z1, Expr::Integer(0)))
+      && [z0, z1].into_iter().all(|z| try_eval_to_f64(z).is_some())
+    {
+      return Ok(id_expr("ComplexInfinity"));
+    }
     // Numeric when any argument is an inexact (machine) real. Otherwise
     // Wolfram keeps the symbolic Gamma[a, z0, z1] form (it does NOT expand
     // to the difference of one-argument incomplete gammas).

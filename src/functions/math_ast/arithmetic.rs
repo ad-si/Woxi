@@ -925,6 +925,25 @@ pub fn try_threaded_op(
       }
     }));
   }
+  // A list with parts of different depths or lengths takes no threading.
+  if args.iter().any(|a| {
+    as_threaded(a).is_none()
+      && matches!(a, Expr::List(_))
+      && crate::functions::calculus_ast::is_ragged(a)
+  }) {
+    let name = match op {
+      ThreadedOp::Plus => "Plus",
+      ThreadedOp::Times => "Times",
+    };
+    let shown = unevaluated(name, args);
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Threaded::thrra: Threaded combined with nonrectangular list arguments \
+       encountered in ",
+      &shown,
+      ".",
+    ));
+    return Some(Ok(shown));
+  }
   // The threaded array must match the lowest-level dimensions of every
   // array it is combined with.
   let plain_dims: Vec<Vec<usize>> = args

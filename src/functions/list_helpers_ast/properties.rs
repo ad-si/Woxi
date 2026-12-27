@@ -991,7 +991,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     return Ok(Expr::List(Vec::new().into()));
   }
   // Operators are calls of their heads: `1/x` is `Power[x, -1]`.
-  if let Expr::BinaryOp { .. } | Expr::UnaryOp { .. } = &args[0]
+  if let Expr::BinaryOp { .. }
+  | Expr::UnaryOp { .. }
+  | Expr::Comparison { .. }
+  | Expr::Rule { .. }
+  | Expr::RuleDelayed { .. }
+  | Expr::ReplaceAll { .. } = &args[0]
     && let Some((parts, Some(head))) = super::parts_and_head(&args[0])
   {
     let mut call_args = args.to_vec();

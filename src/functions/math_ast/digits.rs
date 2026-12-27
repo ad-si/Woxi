@@ -3980,6 +3980,13 @@ pub fn convergents_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => return Ok(unevaluated("Convergents", args)),
     },
     Expr::List(_) => args[0].clone(),
+    _ if args.get(1).is_some_and(|n| {
+      crate::functions::predicate_ast::is_numeric_q(n)
+        && !matches!(n, Expr::Integer(k) if *k > 0)
+    }) =>
+    {
+      return Ok(unevaluated("Convergents", args));
+    }
     _ => continued_fraction_ast(args)?,
   };
 

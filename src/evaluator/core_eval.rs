@@ -1758,6 +1758,20 @@ pub(crate) fn is_literal_return(expr: &Expr) -> bool {
 
 pub(crate) fn reject_invalid_replace_rules(head: &str, rules: &Expr) -> bool {
   if is_valid_replace_rules(rules) {
+    // (A left-hand side that is no valid pattern matches nothing.)
+    let each: Vec<&Expr> = match rules {
+      Expr::List(items) => items.iter().collect(),
+      one => vec![one],
+    };
+    // (Replace checks its own.)
+    for rule in each.into_iter().filter(|_| head == "ReplaceAll") {
+      if let Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } =
+        rule
+        && matches!(pattern.as_ref(), Expr::FunctionCall { .. } | Expr::List(_))
+      {
+        crate::evaluator::pattern_matching::report_invalid_repetition(pattern);
+      }
+    }
     return false;
   }
   let shown = match rules {
@@ -3225,6 +3239,19 @@ fn evaluate_expr_to_expr_uncached(
             ));
             return Ok(fail_expr());
           }
+          if let Expr::FunctionCall { name: symbol, .. } = &args[0]
+            && let Some((head, shown)) =
+              crate::evaluator::assignment::protected_value_call(
+                symbol, &args[0],
+              )
+          {
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              &format!("Unset::write: Tag {head} in "),
+              &shown,
+              " is Protected.",
+            ));
+            return Ok(fail_expr());
+          }
           // Pattern-based unset: f[args] =.
           // Requires a matching DownValue in FUNC_DEFS; otherwise Mathematica
           // emits an 'Unset::norep' warning and returns $Failed.
@@ -4496,10 +4523,30 @@ fn evaluate_expr_to_expr_uncached(
             match e {
               Expr::FunctionCall { name, .. } if name == "MessageName" => None,
               // (Groups of messages go by the name of one.)
-              Expr::String(_) | Expr::Identifier(_) => None,
+              Expr::String(_) => None,
               Expr::List(items) => items.iter().find_map(misnamed),
               other => Some(other),
             }
+          }
+          if let Some(group) = args[2..].iter().find(|e| {
+            matches!(e, Expr::String(s) if !matches!(
+              s.as_str(),
+              "Compiler"
+                | "CompilerWarnings"
+                | "Graphics"
+                | "Obsolete"
+                | "Packing"
+                | "Spelling"
+                | "Symbolics"
+            ))
+          }) {
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "Check::mgre: Message group ",
+              group,
+              " was not resolved to a list of messages of the form \
+               symbol::name or symbol::name::language.",
+            ));
+            return Ok(unevaluated("Check", args));
           }
           if let Some(bad) = args[2..].iter().find_map(misnamed) {
             crate::emit_message(&crate::syntax::format_message_with_expr(

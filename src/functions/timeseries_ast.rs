@@ -681,6 +681,11 @@ pub fn series_pairs_of(expr: &Expr) -> Option<Vec<(Expr, Expr)>> {
       _ => return None,
     }
   }
+  // Events run in time order however they were given.
+  if out.iter().all(|(t, _)| try_eval_to_f64(t).is_some()) {
+    let time = |t: &Expr| try_eval_to_f64(t).unwrap_or(0.0);
+    out.sort_by(|a, b| time(&a.0).total_cmp(&time(&b.0)));
+  }
   Some(uniform_stamps(out))
 }
 
