@@ -8455,11 +8455,10 @@ fn wrap_pane_text_at(
           // not the full mantissa and backtick marker of its OutputForm.
           // (The markup holds the gaps between the digit groups of a long
           // number.)
-          u.width = drawn_text_width(
-            &crate::functions::graphics::expr_to_svg_markup(
+          u.width =
+            drawn_text_width(&crate::functions::graphics::expr_to_svg_markup(
               &crate::to_display_precision(atom),
-            ),
-          );
+            ));
           continue;
         }
         // An item that is no plain text is as wide as it is drawn: a

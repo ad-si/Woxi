@@ -1916,7 +1916,10 @@ fn try_align_groups(
       }
       // A sequence binds to Sequence[…] even when it matched a single
       // element, so that splicing it back keeps the flattening semantics.
-      let value = call("Sequence", elements);
+      let value = match &seq_info.default {
+        Some(default) if elements.is_empty() => (**default).clone(),
+        _ => call("Sequence", elements),
+      };
       if !seq_info.name.is_empty()
         && !merge_bindings(&mut bindings, vec![(seq_info.name, value)])
       {
@@ -4450,6 +4453,9 @@ struct SeqInfo {
   /// `Longest[…]` tries the longest split first; the default (and
   /// `Shortest[…]`) tries the shortest.
   greedy: bool,
+  /// The default of an optional sequence slot (`x__ : d`), bound to the
+  /// name when the slot takes no argument.
+  default: Option<Box<Expr>>,
 }
 
 /// Recognize `OptionsPattern[]` / `OptionsPattern[{a -> v1, …}]` and return
@@ -4549,6 +4555,22 @@ fn sequence_pattern_elements(pattern: &Expr) -> Vec<Expr> {
   }
 }
 
+/// The numbers of arguments a sequence pattern tries to take, in order: the
+/// shortest first (the longest for `Longest[…]`). An optional slot
+/// (`x__ : d`) falls back on its default only when taking arguments fails,
+/// as an optional `x_ : d` does.
+fn sequence_counts(seq: &SeqInfo, max_count: usize) -> Vec<usize> {
+  let mut counts: Vec<usize> = if seq.greedy {
+    (seq.min_count..=max_count).rev().collect()
+  } else {
+    (seq.min_count..=max_count).collect()
+  };
+  if seq.default.is_some() && counts.first() == Some(&0) {
+    counts.rotate_left(1);
+  }
+  counts
+}
+
 /// Check if a pattern is a sequence pattern (BlankSequence or BlankNullSequence).
 fn get_sequence_info(pattern: &Expr) -> Option<SeqInfo> {
   match pattern {
@@ -4575,7 +4597,17 @@ fn get_sequence_info(pattern: &Expr) -> Option<SeqInfo> {
         element_pattern: None,
         condition: None,
         greedy: false,
+        default: None,
       })
+    }
+    // `x__ : d` may also take no argument, standing for `d` then.
+    Expr::FunctionCall { name, args }
+      if name == "Optional" && args.len() == 2 =>
+    {
+      let mut inner = get_sequence_info(&args[0])?;
+      inner.min_count = 0;
+      inner.default = Some(Box::new(args[1].clone()));
+      Some(inner)
     }
     // Condition wrapping a sequence pattern: x__Integer /; test
     Expr::FunctionCall {
@@ -4604,6 +4636,7 @@ fn get_sequence_info(pattern: &Expr) -> Option<SeqInfo> {
         element_pattern: None,
         condition: None,
         greedy: false,
+        default: None,
       })
     }
     // BlankSequence[] or BlankSequence[h] as FunctionCall
@@ -4629,6 +4662,7 @@ fn get_sequence_info(pattern: &Expr) -> Option<SeqInfo> {
         element_pattern: None,
         condition: None,
         greedy: false,
+        default: None,
       })
     }
     // Pattern[name, Repeated[...]] / Pattern[name, RepeatedNull[...]]:
@@ -4669,6 +4703,7 @@ fn get_sequence_info(pattern: &Expr) -> Option<SeqInfo> {
         element_pattern: Some(Box::new(args[0].clone())),
         condition: None,
         greedy: false,
+        default: None,
       })
     }
     _ => None,
@@ -4964,6 +4999,11 @@ fn match_sequence_window(
   }
   if !seq.name.is_empty() {
     let bound = match window.len() {
+      0 if seq.default.is_some() => seq
+        .default
+        .as_deref()
+        .cloned()
+        .unwrap_or_else(|| call0("Sequence")),
       0 => call0("Sequence"),
       1 => window[0].clone(),
       _ => unevaluated("Sequence", window),
@@ -5016,12 +5056,7 @@ fn match_args_driven_by_sequence(
     return None;
   }
 
-  let counts: Box<dyn Iterator<Item = usize>> = if seq.greedy {
-    Box::new((seq.min_count..=max_count).rev())
-  } else {
-    Box::new(seq.min_count..=max_count)
-  };
-  for count in counts {
+  for count in sequence_counts(&seq, max_count) {
     for start in pre_min..=(expr_args.len() - count - post_min) {
       let Some(mut bindings) =
         match_sequence_window(&seq, &expr_args[start..start + count])
@@ -5388,12 +5423,7 @@ fn match_args_with_prior(
       return None;
     }
 
-    let counts: Vec<usize> = if seq.greedy {
-      (seq.min_count..=max_count).rev().collect()
-    } else {
-      (seq.min_count..=max_count).collect()
-    };
-    for count in counts {
+    for count in sequence_counts(&seq, max_count) {
       let Some(mut bindings) = match_sequence_window(&seq, &expr_args[..count])
       else {
         continue;

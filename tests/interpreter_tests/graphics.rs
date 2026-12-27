@@ -43665,7 +43665,10 @@ ParametricPlot[f[t], {t, 0, 1}]]",
           );
           assert_eq!(
             tspan_sizes(text),
-            inner.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            inner
+              .iter()
+              .map(std::string::ToString::to_string)
+              .collect::<Vec<_>>(),
             "{head} {label}"
           );
         }
