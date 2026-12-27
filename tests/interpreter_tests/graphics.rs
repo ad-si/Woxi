@@ -2258,6 +2258,45 @@ mod graphics {
       assert!(svg.contains("should be a pair of numbers"), "{svg}");
     }
 
+    /// The points of the first `<polygon>` (an arrowhead) of an SVG.
+    fn first_polygon_points(svg: &str) -> Vec<(f64, f64)> {
+      let start = svg.find("<polygon points=\"").expect(svg) + 17;
+      let end = start + svg[start..].find('"').unwrap();
+      svg[start..end]
+        .split(' ')
+        .map(|p| {
+          let (x, y) = p.split_once(',').unwrap();
+          (x.parse().unwrap(), y.parse().unwrap())
+        })
+        .collect()
+    }
+
+    // A head at either end sits along the chord to where its base meets
+    // the path, so a last segment that doubles back a little (a tiny loop
+    // at a cusp of a sampled curve) does not turn the head around.
+    #[test]
+    fn arrowhead_follows_chord_not_last_tiny_segment() {
+      for (path, forward) in [
+        ("{{0, 0}, {1, 0}, {0.99, 0}}", true),
+        ("{{0, 0}, {1, 0}, {1.01, 0.01}, {0.995, 0}}", true),
+      ] {
+        let svg = export_svg(&format!("Graphics[{{Arrow[{path}]}}]"));
+        let pts = first_polygon_points(&svg);
+        let tip = pts[0];
+        // The rest of the head lies behind its tip, to the left.
+        assert!(
+          pts[1..].iter().all(|p| (p.0 < tip.0) == forward),
+          "{path}: {svg}"
+        );
+      }
+      // The same holds for a head at the start of the arrow.
+      let svg = export_svg(
+        "Graphics[{Arrowheads[{-0.1, 0}], Arrow[{{0.01, 0}, {0, 0}, {1, 0}}]}]",
+      );
+      let pts = first_polygon_points(&svg);
+      assert!(pts[1..].iter().all(|p| p.0 > pts[0].0), "{svg}");
+    }
+
     #[test]
     fn arrow_along_bspline_curve() {
       let svg =
@@ -35312,6 +35351,94 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       }
     }
 
+    /// The rows of a `Column` title share the column's edge above 3-D
+    /// pictures and charts too, the block as a whole centered: a wider
+    /// block starts further left, and the right edge mirrors the left one.
+    #[test]
+    fn column_plot_label_alignment_reaches_3d_pictures_and_charts() {
+      // (anchor, x) of the title line, whose rows must all share that x.
+      let title = |picture: &str, label: &str| -> (String, f64) {
+        let svg = export_svg(&format!(
+          "{picture}, ImageSize -> 400, PlotLabel -> {label}]"
+        ));
+        let line = svg
+          .lines()
+          .find(|l| l.contains("bbbbbbbbbbbb</tspan>"))
+          .unwrap_or_else(|| panic!("no stacked title: {svg}"));
+        let text = &line[line.find("<text ").unwrap()..];
+        let attr = |key: &str| {
+          let (_, rest) = text.split_once(&format!(" {key}=\"")).unwrap();
+          rest.split_once('"').unwrap().0.to_string()
+        };
+        let x: f64 = attr("x").parse().unwrap();
+        // (A renderer may write the first line's x with more decimals.)
+        let (_, row) = text.split_once("<tspan x=\"").unwrap();
+        let row_x: f64 = row.split_once('"').unwrap().0.parse().unwrap();
+        assert!((row_x - x).abs() < 0.06, "{text}");
+        (attr("text-anchor"), x)
+      };
+      for picture in [
+        "Graphics3D[Sphere[]",
+        "Plot3D[x y, {x, 0, 1}, {y, 0, 1}",
+        "ParametricPlot3D[{Cos[t], Sin[t], t}, {t, 0, 6}",
+        "BarChart[{1, 2}",
+        "BarChart[{1, 2}, BarOrigin -> Left",
+        "Histogram[{1, 2, 2, 3}",
+        "PieChart[{1, 2}",
+      ] {
+        let col = |rest: &str| {
+          title(
+            picture,
+            &format!("Column[{{\"a\", \"bbbbbbbbbbbb\"}}{rest}]"),
+          )
+        };
+        let (left_anchor, left_x) = col("");
+        let (center_anchor, center_x) = col(", Center");
+        let (right_anchor, right_x) = col(", Right");
+        assert_eq!(left_anchor, "start", "{picture}");
+        assert_eq!(center_anchor, "middle", "{picture}");
+        assert_eq!(right_anchor, "end", "{picture}");
+        assert!(left_x < center_x, "{picture}");
+        assert!(
+          ((right_x - center_x) - (center_x - left_x)).abs() < 0.11,
+          "{picture}: {left_x} {center_x} {right_x}"
+        );
+        // A `Style` around the column keeps the alignment; a larger font
+        // widens the block.
+        let (anchor, x) = title(
+          picture,
+          "Style[Column[{\"a\", \"bbbbbbbbbbbb\"}, Left], 24]",
+        );
+        assert_eq!(anchor, "start", "{picture}");
+        assert!(x < left_x, "{picture}: {x} {left_x}");
+      }
+    }
+
+    /// The framed rows of a `Column` title above a 3-D picture line up with
+    /// their boxes at the column's edge.
+    #[test]
+    fn graphics3d_framed_column_plot_label_rows_share_the_edge() {
+      let svg = export_svg(
+        "Graphics3D[Sphere[], PlotLabel -> \
+         Column[{Framed[\"a\"], Framed[\"bbbbbbbbbbbb\"]}]]",
+      );
+      let xs = |tag: &str, anchored: &str| -> Vec<f64> {
+        svg
+          .split(tag)
+          .skip(1)
+          .filter(|t| t.split('>').next().unwrap().contains(anchored))
+          .map(|t| t.split_once("x=\"").unwrap().1)
+          .map(|t| t.split_once('"').unwrap().0.parse().unwrap())
+          .collect()
+      };
+      let boxes = xs("<rect ", "stroke-width=\"1\"");
+      let texts = xs("<text ", "text-anchor=\"start\"");
+      assert_eq!((boxes.len(), texts.len()), (2, 2), "{svg}");
+      assert_eq!(boxes[0], boxes[1], "{svg}");
+      assert_eq!(texts[0], texts[1], "{svg}");
+      assert!((texts[0] - boxes[0] - 3.0).abs() < 0.11, "{svg}");
+    }
+
     /// The lines one item of a `Column` title breaks into (a `Row` holding
     /// a `"\n"`) center on that item, while the items themselves line up
     /// at the column's left edge.
@@ -39711,19 +39838,45 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     fn date_list_plot_tooltip_wrapped_datasets() {
       let a = "{{{2000, 1, 1}, 1}, {{2010, 1, 1}, 3}}";
       let b = "{{{2000, 1, 1}, 2}, {{2010, 1, 1}, 1}}";
-      let plain = export_svg(&format!("DateListPlot[{{{a}, {b}}}]"));
-      assert_eq!(
-        export_svg(&format!(r#"DateListPlot[{{Tooltip[{a}, "a"], {b}}}]"#)),
-        plain
-      );
-      assert_eq!(
-        export_svg(&format!(r#"DateListPlot[Tooltip[{{{a}, {b}}}, "ab"]]"#)),
-        plain
-      );
-      assert_eq!(
-        export_svg(&format!(r#"DateListPlot[Tooltip[{a}, "a"]]"#)),
-        export_svg(&format!("DateListPlot[{a}]"))
-      );
+      // The drawing without its invisible hover areas, and their labels.
+      let split = |code: &str| -> (String, Vec<String>) {
+        let mut tips = Vec::new();
+        let mut drawing = String::new();
+        for line in export_svg(code).lines() {
+          match line.strip_prefix("<g id=\"") {
+            Some(rest) if rest.starts_with("woxi-tip-") => {
+              let id = rest.split('"').next().unwrap();
+              tips.push(
+                woxi::functions::graphics::tooltip_text_from_hit_id(id)
+                  .unwrap(),
+              );
+            }
+            _ => {
+              drawing.push_str(line);
+              drawing.push('\n');
+            }
+          }
+        }
+        (drawing, tips)
+      };
+      let (plain, none) = split(&format!("DateListPlot[{{{a}, {b}}}]"));
+      assert_eq!(none, Vec::<String>::new());
+      let (drawing, tips) =
+        split(&format!(r#"DateListPlot[{{Tooltip[{a}, "a"], {b}}}]"#));
+      assert_eq!(drawing, plain);
+      assert!(!tips.is_empty() && tips.iter().all(|t| t == "a"));
+      let (drawing, tips) =
+        split(&format!(r#"DateListPlot[Tooltip[{{{a}, {b}}}, "ab"]]"#));
+      assert_eq!(drawing, plain);
+      assert!(!tips.is_empty() && tips.iter().all(|t| t == "ab"));
+      let (single, _) = split(&format!("DateListPlot[{a}]"));
+      let (drawing, _) = split(&format!(r#"DateListPlot[Tooltip[{a}, "a"]]"#));
+      assert_eq!(drawing, single);
+      // Without a label each point shows its date, not the seconds the axis
+      // counts in.
+      let (drawing, tips) = split(&format!("DateListPlot[Tooltip[{a}]]"));
+      assert_eq!(drawing, single);
+      assert_eq!(tips, ["{Sat 1 Jan 2000, 1}", "{Fri 1 Jan 2010, 3}"]);
       assert_eq!(
         interpret(&format!(r#"DateListPlot[{{Tooltip[{a}, "a"], {b}}}]"#))
           .unwrap(),
@@ -42899,6 +43052,48 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         !framed_svg.contains("Framed["),
         "Framed PlotLabel must not leak its literal head:\n{framed_svg}"
       );
+    }
+
+    /// Regression: a field plot draws at 10x render scale, but the sizes a
+    /// `PlotLabel` sets inside its markup (a named style such as `"Label"`
+    /// or `"Section"`, a `Style` nested in a `Row`) stayed in points, so
+    /// the title came out ten times too small.
+    #[test]
+    fn field_plot_label_sizes_from_markup_are_scaled() {
+      let tspan_sizes = |svg: &str| -> Vec<String> {
+        svg
+          .split("<tspan font-size=\"")
+          .skip(1)
+          .filter_map(|rest| rest.split('"').next().map(str::to_string))
+          .collect()
+      };
+      for (label, outer, inner) in [
+        // A named style's size sizes the whole label; its markup inherits.
+        (r#"Style["hi", "Label"]"#, "90", None),
+        (r#"Style["hi", "Section"]"#, "280", None),
+        // The explicit size wins over the named style's.
+        (r#"Style["hi", 20, "Label"]"#, "200", None),
+        (r#"Row[{Style["hi", 20], "b"}]"#, "140", Some("200")),
+      ] {
+        for head in ["ContourPlot", "DensityPlot"] {
+          let svg = export_svg(&format!(
+            "{head}[x y, {{x, -1, 1}}, {{y, -1, 1}}, PlotLabel -> {label}]"
+          ));
+          let text = svg
+            .split("<text ")
+            .find(|t| t.contains(">hi<"))
+            .unwrap_or_else(|| panic!("{head} {label}: no title in\n{svg}"));
+          assert!(
+            text.contains(&format!("font-size=\"{outer}\"")),
+            "{head} {label}: {text}"
+          );
+          assert_eq!(
+            tspan_sizes(text),
+            inner.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            "{head} {label}"
+          );
+        }
+      }
     }
 
     /// Regression: a font size in a field plot's `PlotLabel` style dropped
@@ -50005,6 +50200,81 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         assert!(svg.contains("<ellipse"), "{svg}");
         assert!(!svg.contains(TOOLTIP_HIT_ID_PREFIX), "{svg}");
       }
+    }
+
+    // `Tooltip` around the data of a list plot marks hover areas: without a
+    // label each point shows its own value, a label belongs to the curve of
+    // a joined dataset or to each unjoined point, and the wrapper nearest a
+    // point wins. Regression: list plots dropped every tooltip.
+    #[test]
+    fn list_plot_tooltips_record_point_values_and_labels() {
+      use woxi::functions::graphics::tooltip_text_from_hit_id;
+      let labels = |code: &str| -> Vec<String> {
+        let svg = export_svg(code);
+        assert_eq!(svg.matches("<g").count(), svg.matches("</g>").count());
+        svg
+          .split("id=\"")
+          .skip(1)
+          .filter_map(|rest| {
+            tooltip_text_from_hit_id(rest.split('"').next().unwrap())
+          })
+          .collect()
+      };
+      let pairs = ["{1, 2}", "{2, 5}", "{4, 3}"];
+      for code in [
+        "ListPlot[Tooltip[{{1, 2}, {2, 5}, {4, 3}}]]",
+        "ListPlot[Tooltip[{{1, 2}, {2, 5}, {4, 3}}], Joined -> True]",
+        "ListLinePlot[Tooltip[{{1, 2}, {2, 5}, {4, 3}}]]",
+        // Only the wrapped dataset of several.
+        "ListPlot[{Tooltip[{{1, 2}, {2, 5}, {4, 3}}], {{1, 1}, {4, 4}}}]",
+        "ListPlot[{Style[Tooltip[{{1, 2}, {2, 5}, {4, 3}}], Red]}]",
+        // The axis scaling moves the areas, not the values shown.
+        "ListLogLogPlot[Tooltip[{{1, 2}, {2, 5}, {4, 3}}]]",
+      ] {
+        assert_eq!(labels(code), pairs, "{code}");
+      }
+      // Plain values show themselves, not their position.
+      assert_eq!(labels("ListPlot[Tooltip[{7, 9, 8}]]"), ["7", "9", "8"]);
+      assert_eq!(labels("ListStepPlot[Tooltip[{7, 9, 8}]]"), ["7", "9", "8"]);
+      // A label is repeated for each unjoined point …
+      assert_eq!(labels("ListPlot[Tooltip[{7, 9, 8}, \"t\"]]"), ["t"; 3]);
+      // … and hugs the curve of a joined dataset.
+      let curve = labels("ListLinePlot[{Tooltip[{7, 9, 8}, \"t\"], {1, 2}}]");
+      assert!(curve.len() > 5, "{curve:?}");
+      assert!(curve.iter().all(|l| l == "t"), "{curve:?}");
+      // A point's own tooltip, alone and inside a labeled dataset.
+      assert_eq!(labels("ListPlot[{7, Tooltip[9, \"peak\"], 8}]"), ["peak"]);
+      assert_eq!(
+        labels("ListPlot[Tooltip[{7, Tooltip[9, \"peak\"], 8}, \"t\"]]"),
+        ["t", "peak", "t"]
+      );
+      assert_eq!(labels("ListPlot[{7, 9, 8}]"), Vec::<String>::new());
+    }
+
+    // The hover areas of a list plot lie on the points, on linear and on
+    // logarithmic axes: the values 1, 10, 100 are evenly spaced on the
+    // latter only. A point outside the plot range has none.
+    #[test]
+    fn list_plot_tooltip_areas_follow_the_axis_scaling() {
+      let tops = |code: &str| -> Vec<f64> {
+        export_svg(code)
+          .split("<g id=\"woxi-tip-")
+          .skip(1)
+          .map(|rest| {
+            let y = rest.split(" y=\"").nth(1).unwrap();
+            y.split('"').next().unwrap().parse().unwrap()
+          })
+          .collect()
+      };
+      let log = tops("ListLogPlot[Tooltip[{1, 10, 100}]]");
+      assert_eq!(log.len(), 3, "{log:?}");
+      let (low, high) = (log[0] - log[1], log[1] - log[2]);
+      assert!(low > 100.0 && (low - high).abs() < 1.0, "{log:?}");
+      let linear = tops("ListPlot[Tooltip[{1, 10, 100}], PlotRange -> All]");
+      let (low, high) = (linear[0] - linear[1], linear[1] - linear[2]);
+      assert!((high - 10.0 * low).abs() < 2.0, "{linear:?}");
+      let cut = tops("ListPlot[Tooltip[{1, 10, 100}], PlotRange -> {0, 20}]");
+      assert_eq!(cut.len(), 2, "{cut:?}");
     }
 
     // `Plot[{Tooltip[f, label], g}, …]` marks hover areas along the
@@ -105767,6 +106037,49 @@ mod tables_inside_brackets_and_stirling_numbers {
     );
     let texts = drawn_texts(&svg);
     assert!(!texts.iter().any(|t| t.contains("StirlingS2")), "{texts:?}");
+  }
+}
+
+mod text_column_beside_pictures {
+  use super::*;
+
+  /// The `x` of the nested `<svg …>` that holds the text `needle`.
+  fn x_of_cell_holding(svg: &str, needle: &str) -> f64 {
+    let at = svg.find(needle).expect("text drawn");
+    let open = svg[..at].rfind("<svg x=\"").expect("a placed cell");
+    let rest = &svg[open + "<svg x=\"".len()..];
+    rest[..rest.find('"').unwrap()].parse().unwrap()
+  }
+
+  #[test]
+  fn nested_text_column_is_set_flush_in_a_grid_of_pictures() {
+    // The front end spaces the column from the picture and the spacer by
+    // the grid's own gaps only: 100 + 6 + 10 + 6.
+    let svg = export_svg(
+      "Grid[{{Graphics[Disk[], ImageSize -> 100], Spacer[10], \
+       Text@Column[{\"abc def\", \"x\"}]}}]",
+    );
+    assert_eq!(x_of_cell_holding(&svg, ">abc def<"), 122.0, "{svg}");
+    assert!(svg.starts_with("<svg width=\"168\""), "{svg}");
+  }
+
+  #[test]
+  fn nested_text_column_follows_a_picture_directly_in_a_row() {
+    let svg = export_svg(
+      "Row[{Graphics[Disk[], ImageSize -> 100], Column[{\"abc def\"}]}]",
+    );
+    assert_eq!(x_of_cell_holding(&svg, ">abc def<"), 100.0, "{svg}");
+    // The text itself is not cut off: the cell is as wide as its line.
+    assert!(svg.starts_with("<svg width=\"162\""), "{svg}");
+  }
+
+  #[test]
+  fn a_column_with_a_background_keeps_its_margins() {
+    let svg = export_svg(
+      "Row[{Graphics[Disk[], ImageSize -> 100], \
+       Column[{\"abc def\"}, Background -> Yellow]}]",
+    );
+    assert!(svg.starts_with("<svg width=\"174\""), "{svg}");
   }
 }
 
