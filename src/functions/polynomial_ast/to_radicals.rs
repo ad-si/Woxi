@@ -595,6 +595,43 @@ fn solve_pure_nth(
     pow(leading.clone(), mk_int(-1)),
   );
 
+  // Over a rational number the roots are its real root times powers of -1:
+  // `-(-2)^(1/3)`, `(-1)^(2/3) 2^(1/3)`.
+  if let Ok(value) = crate::evaluator::evaluate_expr_to_expr(&base)
+    && let Some((numerator, denominator)) =
+      crate::functions::math_ast::expr_to_rational(&value)
+    && numerator != 0
+    && (n != 3 || numerator.abs() != denominator)
+  {
+    let negative = numerator < 0;
+    let unit = numerator.abs() == denominator;
+    // An even root of a negative number is kept as it is written.
+    let keeps_sign = negative && n % 2 == 0 && !unit;
+    let magnitude = if keeps_sign {
+      mk_ratio(numerator, denominator)
+    } else {
+      mk_ratio(numerator.abs(), denominator)
+    };
+    let root = pow(magnitude, mk_ratio(1, n));
+    return (0..n)
+      .map(|k| {
+        // The angle in units of `Pi/n`, from `1 - n` to `n`.
+        let angle = 2 * k + i128::from(negative && !keeps_sign);
+        let angle = if angle > n { angle - 2 * n } else { angle };
+        let (sign, angle) = if angle < 0 {
+          (-1, angle + n)
+        } else {
+          (1, angle)
+        };
+        times(vec![
+          mk_int(sign),
+          pow(mk_int(-1), mk_ratio(angle, n)),
+          root.clone(),
+        ])
+      })
+      .collect();
+  }
+
   let root_base = pow(base, mk_ratio(1, n));
 
   // Build explicit roots of unity omega_k = exp(2*pi*i*k/n)
@@ -672,6 +709,20 @@ fn solve_quartic(coeffs: &[Expr]) -> Option<Vec<Expr>> {
   // Pure quartic: a4*x^4 + a0 = 0
   if a3_str == "0" && a2_str == "0" && a1_str == "0" {
     return Some(solve_pure_nth(a4, a0, 4));
+  }
+
+  // Biquadratic: the square roots of both solutions for x^2.
+  if a3_str == "0" && a1_str == "0" {
+    return Some(
+      solve_quadratic(&[a0.clone(), a2.clone(), a4.clone()])
+        .into_iter()
+        .flat_map(|square| {
+          let square = call1("Together", call1("Expand", square));
+          let root = pow(square, mk_ratio(1, 2));
+          [times(vec![mk_int(-1), root.clone()]), root]
+        })
+        .collect(),
+    );
   }
 
   // General quartic is very complex; return None for now
