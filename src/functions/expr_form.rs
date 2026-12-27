@@ -33,7 +33,7 @@ fn collect_children(expr: &Expr, target_op: BinaryOperator) -> Vec<Expr> {
 /// Collect the terms of a `+`/`-` chain into one flat Plus argument list.
 /// The right operand of each `-` becomes `Times[-1, operand]` (itself a flat
 /// product), so `a - x y + b` gives `{a, Times[-1, x, y], b}`.
-fn collect_additive_children(expr: &Expr) -> Vec<Expr> {
+pub(crate) fn collect_additive_children(expr: &Expr) -> Vec<Expr> {
   match expr {
     Expr::BinaryOp {
       op: BinaryOperator::Plus,
@@ -106,11 +106,23 @@ pub fn contains_subtraction(expr: &Expr) -> bool {
 /// stands for — `a - b` into `Plus[a, Times[-1, b]]`, `-b` into
 /// `Times[-1, b]` — so structural operations see Wolfram's tree.
 pub fn canonicalize_subtractions(expr: &Expr) -> Expr {
+  // `a - b + c` is one sum, a subtraction somewhere in its chain.
+  fn subtracts(expr: &Expr) -> bool {
+    match expr {
+      Expr::BinaryOp {
+        op: BinaryOperator::Minus,
+        ..
+      } => true,
+      Expr::BinaryOp {
+        op: BinaryOperator::Plus,
+        left,
+        right,
+      } => subtracts(left) || subtracts(right),
+      _ => false,
+    }
+  }
   match expr {
-    Expr::BinaryOp {
-      op: BinaryOperator::Minus,
-      ..
-    } => crate::helpers::call(
+    Expr::BinaryOp { .. } if subtracts(expr) => crate::helpers::call(
       "Plus",
       collect_additive_children(expr)
         .iter()

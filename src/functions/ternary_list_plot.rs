@@ -252,7 +252,7 @@ fn parse_triple(item: &Expr) -> Option<Triple> {
   let b = eval_num(&triple[1])?;
   let c = eval_num(&triple[2])?;
   let s = a + b + c;
-  (s.is_finite() && s.abs() > f64::EPSILON).then(|| (a / s, b / s, c / s))
+  (s.is_finite() && s.abs() > f64::EPSILON).then_some((a / s, b / s, c / s))
 }
 
 /// Evaluate an expression to an `f64` if possible.
