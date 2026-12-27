@@ -314,6 +314,11 @@ pub(crate) struct Triangle {
   /// a solid (a `Cylinder`, a `Sphere`, …): its outline edges are drawn
   /// with the depth offset of a `Line` (see `outline_draw_slots`).
   pub polygon: bool,
+  /// Whether the face is part of a `Polygon` surface that closes on itself
+  /// (the faces of a polyhedron), as found before any face is cut (see
+  /// `open_surfaces`). Its outline edges are then those of a solid, drawn
+  /// with only a sliver of that depth offset (`SOLID_OUTLINE_OFFSET`).
+  pub closed_solid: bool,
 }
 
 /// A `Texture` image placed on one triangle by the texture coordinate of
@@ -1000,7 +1005,8 @@ fn line_draw_slots(
 /// like a `Line`, so an edge lying just behind a thin solid in front of it
 /// (the rim of a panel sunk a little into the rod laid along it) is still
 /// drawn over it. The outlines of solids (the rim of a roller tucked just
-/// under a table top) and of translucent faces are not lifted.
+/// under a table top) and of translucent faces are not lifted, and those of
+/// a polyhedron made of polygons only by a sliver (`SOLID_OUTLINE_OFFSET`).
 ///
 /// Each edge gets its slot and the latest slot it could be drawn at
 /// instead without showing over a face that hides it: the index of that
@@ -1020,8 +1026,12 @@ fn outline_draw_slots(
     .iter()
     .map(|&k| {
       let opaque = tris.get(k).is_some_and(|t| t.opacity >= 1.0);
-      let polygon = tris.get(k).is_some_and(|t| t.polygon);
-      (if opaque && polygon { lift } else { 0.0 }, opaque)
+      let lift = match tris.get(k) {
+        Some(t) if opaque && t.closed_solid => lift * SOLID_OUTLINE_OFFSET,
+        Some(t) if opaque && t.polygon => lift,
+        _ => 0.0,
+      };
+      (lift, opaque)
     })
     .collect();
   line_draw_bounds(
@@ -1060,6 +1070,68 @@ fn outline_draw_slots(
   .collect()
 }
 
+/// A corner rounded so that the corners shared by neighboring faces compare
+/// equal.
+type CornerKey = (i64, i64, i64);
+
+fn corner_key(p: Point3D) -> CornerKey {
+  let q = |v: f64| (v * 1e7).round() as i64;
+  (q(p.x), q(p.y), q(p.z))
+}
+
+/// Edge `e` (from corner `e` to the next one) of the face `v`, the same for
+/// every face sharing it.
+fn edge_key(v: &[Point3D; 3], e: usize) -> (CornerKey, CornerKey) {
+  let (a, b) = (corner_key(v[e]), corner_key(v[(e + 1) % 3]));
+  if a <= b { (a, b) } else { (b, a) }
+}
+
+/// Whether each of the faces `verts` belongs to an open surface: one with
+/// an edge no other face shares. The faces joined by any shared edge form
+/// one surface (the triangles of one polygon meet along edges that are not
+/// outline edges). A face given twice counts once, so a sheet drawn over
+/// itself is still open. (The rim of a `Cylinder`'s cap is an outline edge
+/// of the cap only, but the facets of its side share it.)
+fn open_surfaces(verts: &[[Point3D; 3]]) -> Vec<bool> {
+  fn root(parent: &mut [usize], mut k: usize) -> usize {
+    while parent[k] != k {
+      parent[k] = parent[parent[k]];
+      k = parent[k];
+    }
+    k
+  }
+  let mut parent: Vec<usize> = (0..verts.len()).collect();
+  let mut seen = std::collections::HashMap::with_capacity(verts.len());
+  // The first face found on each edge and how many share it.
+  let mut edges: std::collections::HashMap<_, (usize, usize)> =
+    std::collections::HashMap::new();
+  for (k, v) in verts.iter().enumerate() {
+    let mut corners = v.map(corner_key);
+    corners.sort_unstable();
+    let first = *seen.entry(corners).or_insert(k);
+    if first != k {
+      parent[k] = first;
+      continue;
+    }
+    for e in 0..3 {
+      let (first, count) = edges.entry(edge_key(v, e)).or_insert((k, 0));
+      *count += 1;
+      let (a, b) = (root(&mut parent, *first), root(&mut parent, k));
+      parent[a] = b;
+    }
+  }
+  let mut open = vec![false; verts.len()];
+  for &(k, count) in edges.values() {
+    if count == 1 {
+      let r = root(&mut parent, k);
+      open[r] = true;
+    }
+  }
+  (0..verts.len())
+    .map(|k| open[root(&mut parent, k)])
+    .collect()
+}
+
 /// Which outline edges of the faces `verts` (edge `e` of face `k` at
 /// `3 * k + e`) may show over the faces drawn after their own. On a closed
 /// solid an edge is visible only where one of the two faces meeting at it
@@ -1079,63 +1151,21 @@ fn front_outline_edges(
   tris: &[Triangle],
   camera: &Camera,
 ) -> Vec<bool> {
-  let key = |p: Point3D| {
-    let q = |v: f64| (v * 1e7).round() as i64;
-    (q(p.x), q(p.y), q(p.z))
-  };
-  let edge_key = |v: &[Point3D; 3], e: usize| {
-    let (a, b) = (key(v[e]), key(v[(e + 1) % 3]));
-    if a <= b { (a, b) } else { (b, a) }
-  };
   let mut by_edge: std::collections::HashMap<_, Vec<(usize, usize)>> =
     std::collections::HashMap::new();
-  // The faces joined by any shared edge (the triangles of one polygon
-  // meet along edges that are not outline edges) form one surface, with
-  // the first face found on each edge and how many share it.
-  let mut all_edges: std::collections::HashMap<_, (usize, usize)> =
-    std::collections::HashMap::new();
-  let mut parent: Vec<usize> = (0..verts.len()).collect();
-  fn root(parent: &mut [usize], mut k: usize) -> usize {
-    while parent[k] != k {
-      parent[k] = parent[parent[k]];
-      k = parent[k];
-    }
-    k
-  }
   for (k, (v, t)) in verts.iter().zip(tris).enumerate() {
     for e in 0..3 {
-      let edge = edge_key(v, e);
       if t.boundary[e] {
-        by_edge.entry(edge).or_default().push((k, e));
-      }
-      match all_edges.entry(edge) {
-        std::collections::hash_map::Entry::Occupied(mut o) => {
-          let (first, count) = o.get_mut();
-          *count += 1;
-          let (a, b) = (root(&mut parent, *first), root(&mut parent, k));
-          parent[a] = b;
-        }
-        std::collections::hash_map::Entry::Vacant(slot) => {
-          slot.insert((k, 1));
-        }
+        by_edge.entry(edge_key(v, e)).or_default().push((k, e));
       }
     }
   }
-  // A surface with an edge no other face shares has a rim. (The rim of a
-  // `Cylinder`'s cap is an outline edge of the cap only, but the facets of
-  // its side share it.)
-  let mut open = vec![false; verts.len()];
-  for &(k, count) in all_edges.values() {
-    if count == 1 {
-      let r = root(&mut parent, k);
-      open[r] = true;
-    }
-  }
+  let open = open_surfaces(verts);
   let toward_viewer = camera.toward_viewer_fn();
   let mut front = vec![true; verts.len() * 3];
   for faces in by_edge.values() {
     for &(k, e) in faces {
-      if tris[k].polygon && open[root(&mut parent, k)] {
+      if tris[k].polygon && open[k] {
         continue;
       }
       let Some(&(other, oe)) = faces.iter().find(|&&(j, _)| j != k) else {
@@ -1277,6 +1307,13 @@ const OUTLINE_HALO_PX: f64 = 0.75;
 /// Wolfram front end wherever it lies less than about this far inside the
 /// disks, and hidden where it lies deeper.
 const LINE_DEPTH_OFFSET: f64 = 1.5e-2;
+
+/// The part of `LINE_DEPTH_OFFSET` the outline edges of a closed `Polygon`
+/// surface (a polyhedron given by its faces) are lifted by. Where such
+/// solids pass through one another, the Wolfram front end draws their edges
+/// no more than about a pixel past the line they meet along, and a corner
+/// lying just under the face of another solid stays hidden.
+const SOLID_OUTLINE_OFFSET: f64 = 0.1;
 
 /// The most a line is lifted (see `line_draw_slots`) over a translucent
 /// face, or a translucent line over any face, as a fraction of the face's
@@ -2711,6 +2748,11 @@ fn painter_sorted(
   mut worlds: Vec<[Point3D; 3]>,
   camera: &Camera,
 ) -> (Vec<Triangle>, Vec<[Point3D; 3]>) {
+  if triangles.iter().any(|t| t.polygon) {
+    for (t, open) in triangles.iter_mut().zip(open_surfaces(&worlds)) {
+      t.closed_solid = t.polygon && !open;
+    }
+  }
   let limit = split_result_limit(worlds.len());
   hide_covered_coincident_faces(&mut worlds, &mut triangles, camera, limit);
   split_interpenetrating(&mut worlds, &mut triangles, camera, limit);
@@ -6344,6 +6386,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         });
         all_triangles.push(Triangle {
           polygon: false,
+          closed_solid: false,
           explicit_opacity: false,
           boundary: [true; 3],
           edge_color: None,
@@ -6509,6 +6552,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                   };
                   all_triangles.push(Triangle {
                     polygon: false,
+                    closed_solid: false,
                     explicit_opacity: false,
                     boundary: [true; 3],
                     edge_color: None,
@@ -6671,6 +6715,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           };
           all_triangles.push(Triangle {
             polygon: false,
+            closed_solid: false,
             explicit_opacity: false,
             boundary: [false; 3],
             edge_color: None,
@@ -23712,6 +23757,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         triangle_vertices.push([v0, v1, v2]);
         all_triangles.push(Triangle {
           polygon: matches!(prim, Primitive3D::Polygon3D { .. }),
+          closed_solid: false,
           explicit_opacity: prim_style.opacity_given,
           boundary,
           edge_color: prim_style.edge_color,
@@ -23983,6 +24029,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       triangle_vertices.push([v0, v1, v2]);
       all_triangles.push(Triangle {
         polygon: matches!(prim, Primitive3D::Polygon3D { .. }),
+        closed_solid: false,
         explicit_opacity: prim_style.opacity_given,
         boundary,
         edge_color: prim_style.edge_color,
@@ -27912,6 +27959,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       });
       base.push(Triangle {
         polygon: false,
+        closed_solid: false,
         explicit_opacity: false,
         boundary: [true; 3],
         edge_color: None,
@@ -28068,6 +28116,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         mesh_world.push([v0, v1, v2]);
         all_triangles.push(Triangle {
           polygon: false,
+          closed_solid: false,
           explicit_opacity: false,
           boundary: [true; 3],
           edge_color: None,
@@ -29167,6 +29216,7 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
           all_triangles.push(Triangle {
             polygon: false,
+            closed_solid: false,
             explicit_opacity: false,
             boundary: [true; 3],
             edge_color: None,
@@ -29214,6 +29264,7 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
           all_triangles.push(Triangle {
             polygon: false,
+            closed_solid: false,
             explicit_opacity: false,
             boundary: [true; 3],
             edge_color: None,
@@ -30113,6 +30164,7 @@ pub fn region_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             };
             all_triangles.push(Triangle {
               polygon: false,
+              closed_solid: false,
               explicit_opacity: false,
               boundary: [true; 3],
               edge_color: None,
@@ -30141,6 +30193,7 @@ pub fn region_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             };
             all_triangles.push(Triangle {
               polygon: false,
+              closed_solid: false,
               explicit_opacity: false,
               boundary: [true; 3],
               edge_color: None,
@@ -32166,6 +32219,7 @@ fn contour3d_render(
     };
     all_triangles.push(Triangle {
       polygon: false,
+      closed_solid: false,
       explicit_opacity: false,
       boundary: [mesh_all; 3],
       edge_color: style.and_then(|s| s.edge_color),
@@ -39284,6 +39338,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         };
         all_triangles.push(Triangle {
           polygon: false,
+          closed_solid: false,
           explicit_opacity: false,
           boundary: [true; 3],
           edge_color: None,
@@ -40203,6 +40258,7 @@ mod painter_order_tests {
   fn flat_triangle(verts: [Point3D; 3], camera: &Camera) -> Triangle {
     Triangle {
       polygon: false,
+      closed_solid: false,
       explicit_opacity: false,
       projected: std::array::from_fn(|i| project(verts[i], camera)),
       depth: 0.0,
@@ -40613,6 +40669,36 @@ mod painter_order_tests {
         "lift {lift}"
       );
     }
+  }
+
+  /// A tetrahedron is closed; without one face, or as a lone face given
+  /// twice, a surface has a rim. Surfaces are told apart from each other.
+  #[test]
+  fn only_surfaces_without_a_rim_are_closed() {
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let tetrahedron = |dx: f64| {
+      let c = [
+        p(dx, 0.0, 0.0),
+        p(dx + 1.0, 0.0, 0.0),
+        p(dx, 1.0, 0.0),
+        p(dx, 0.0, 1.0),
+      ];
+      [
+        [c[0], c[1], c[2]],
+        [c[0], c[3], c[1]],
+        [c[0], c[2], c[3]],
+        [c[1], c[3], c[2]],
+      ]
+    };
+    let closed = tetrahedron(0.0);
+    let cut_open = tetrahedron(5.0);
+    let sheet = tetrahedron(10.0)[0];
+    let mut faces = closed.to_vec();
+    faces.extend_from_slice(&cut_open[..3]);
+    faces.extend([sheet, sheet]);
+    let mut expected = vec![false; 4];
+    expected.extend([true; 5]);
+    assert_eq!(open_surfaces(&faces), expected);
   }
 
   /// An edge hidden along only part of its length is flagged as such, and
