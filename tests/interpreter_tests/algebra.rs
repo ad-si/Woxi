@@ -1068,6 +1068,43 @@ mod expand {
 mod simplify {
   use super::*;
 
+  // A polynomial over a number stays expanded over its common denominator
+  // when Factor's form only pulls out a minus or ties on cost with more
+  // negative numbers; a strictly cheaper monomial extraction still wins.
+  #[test]
+  fn polynomial_over_number_stays_expanded() {
+    assert_eq!(
+      interpret(
+        "Simplify[(-429 x^7 + 2772 x^5 y - 5040 x^3 y^2 + 2240 x y^3)/2048]"
+      )
+      .unwrap(),
+      "(-429*x^7 + 2772*x^5*y - 5040*x^3*y^2 + 2240*x*y^3)/2048"
+    );
+    assert_eq!(
+      interpret("Simplify[(-429 x^7 + 5544 x^5 - 20160 x^3 + 17920 x)/2048]")
+        .unwrap(),
+      "(17920*x - 20160*x^3 + 5544*x^5 - 429*x^7)/2048"
+    );
+    // Built from Gamma values at half-integers, as a Rodrigues-type sum is.
+    assert_eq!(
+      interpret(
+        "Simplify[-(Sum[(-1)^r x^(7 - 2 r) y^r Gamma[7 - r + 1/2]/((7 - 2 r)! r!), {r, 0, 3}])/Sqrt[Pi]]"
+      )
+      .unwrap(),
+      "(-429*x^7 + 2772*x^5*y - 5040*x^3*y^2 + 2240*x*y^3)/2048"
+    );
+    assert_eq!(
+      interpret("Simplify[(x^3 + x y)/2]").unwrap(),
+      "(x*(x^2 + y))/2"
+    );
+    assert_eq!(interpret("Simplify[3 + 3 a]").unwrap(), "3*(1 + a)");
+    assert_eq!(interpret("Simplify[3 - 3 x]").unwrap(), "3 - 3*x");
+    assert_eq!(
+      interpret("Simplify[(x - 1) (x - 2)]").unwrap(),
+      "(-2 + x)*(-1 + x)"
+    );
+  }
+
   // Arbitrary-precision input is simplified at its working precision (the
   // lowest precision among its numbers): expanding a Bernstein-form
   // polynomial does not lose the digits that per-coefficient error tracking
