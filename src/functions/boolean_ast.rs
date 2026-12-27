@@ -3659,7 +3659,12 @@ pub fn boolean_convert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     match &args[1] {
       // The names of the forms are case-insensitive.
       Expr::String(s) => {
-        let form = s.to_uppercase();
+        // Long names and synonyms map to the short form they stand for.
+        let form = match s.to_uppercase().as_str() {
+          "BOOLEANFUNCTION" => "BFF".to_string(),
+          "ITE" => "IF".to_string(),
+          other => other.to_string(),
+        };
         if !matches!(
           form.as_str(),
           "DNF"
