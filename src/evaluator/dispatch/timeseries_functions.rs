@@ -72,6 +72,9 @@ pub(super) fn dispatch_timeseries_functions(
     "EventSeriesQ" if args.len() == 1 => {
       Some(timeseries_ast::event_series_q_ast(args))
     }
+    "TimeSeriesQ" if args.len() == 1 => {
+      Some(timeseries_ast::time_series_q_ast(args))
+    }
     "EventSeriesLookup" if args.len() == 2 => {
       Some(timeseries_ast::event_series_lookup_ast(args))
     }

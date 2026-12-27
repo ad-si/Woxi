@@ -248,8 +248,11 @@ fn midi_number_pitch(midi: i128) -> Expr {
 /// the canonical object and is left untouched (`None`), which keeps the result
 /// idempotent under re-evaluation.
 pub fn music_pitch(args: &[Expr]) -> Option<Expr> {
-  let [spec] = args else {
-    return None;
+  let spec = match args {
+    [spec] => spec,
+    [spec, Expr::List(properties)] if properties.is_empty() => spec,
+    [spec, Expr::Association(properties)] if properties.is_empty() => spec,
+    _ => return None,
   };
   match spec {
     // A spelled pitch name: `<|Accidental, [Octave,] Key[, Name]|>`.
