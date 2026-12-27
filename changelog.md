@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `Tooltip` around the data of `ListPlot`, `ListLinePlot` and their relatives
+    shows on hover in Woxi Studio: each point's value for `Tooltip[data]`,
+    the label for `Tooltip[data, label]`. It used to be dropped.
+- The choice labels of a `Manipulate` control raise the exponents inside a
+    formula (`Defer[f[n^2]]` reads `f[n²]`, not `f[n^2]`).
 - A `Column` used as the `PlotLabel` of a 3D picture (`Graphics3D`, `Plot3D`,
     …) or a chart (`BarChart`, `Histogram`, `PieChart`, …) lines its rows up
     at the left edge, or as its alignment asks, as it already did for `Plot`
