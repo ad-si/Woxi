@@ -813,9 +813,11 @@ pub(crate) fn membership_formula(region: &Expr, point: &Expr) -> Option<Expr> {
     };
     symbols = crate::syntax::substitute_variable(&symbols, v, &int(0));
   }
-  if ev(&call1("Variables", call("List", vec![symbols])))
-    .is_none_or(|v| !matches!(&v, Expr::List(l) if l.is_empty()))
-  {
+  if ev(&call1("Variables", call("List", vec![symbols]))).is_none_or(|v| {
+    !matches!(&v, Expr::List(l) if l.iter().all(|s| {
+      matches!(s, Expr::Identifier(b) if b == "True" || b == "False")
+    }))
+  }) {
     return None;
   }
   let condition = at_point(condition, &Expr::List(vars.clone()), &point)

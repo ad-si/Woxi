@@ -2365,12 +2365,18 @@ mod hypergeometric_pfq_complex {
     );
   }
 
-  // Exact complex input stays symbolic.
+  // Exact complex input stays exact.
   #[test]
-  fn exact_stays_unevaluated() {
+  fn exact_closed_form() {
     assert_eq!(
       interpret("HypergeometricPFQ[{1}, {3/2, 2}, -I/2]").unwrap(),
-      "HypergeometricPFQ[{1}, {3/2, 2}, -1/2*I]"
+      "I*(-1 + Cos[(-1)^(1/4)*Sqrt[2]])"
+    );
+    assert_eq!(
+      interpret("HypergeometricPFQ[{1}, {3/2, 2}, #] & /@ {z, -x, x^2, -2}")
+        .unwrap(),
+      "{(-1 + Cosh[2*Sqrt[z]])/(2*z), (1 - Cos[2*Sqrt[x]])/(2*x), \
+       (-1 + Cosh[2*x])/(2*x^2), (1 - Cos[2*Sqrt[2]])/4}"
     );
   }
 

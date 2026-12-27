@@ -1,6 +1,5 @@
 ---
 source: tests/interpreter_tests/graphics.rs
-assertion_line: 42418
 expression: "export_svg(\"ListDensityPlot[{{0, 0, 1}, {1, 0, 0}, {0, 1, 0}, {1, 1, 1}, {0.5, 0.5, 0.5}}]\")"
 ---
 <svg width="360" height="357" viewBox="0 0 3600 3570" preserveAspectRatio="xMidYMid meet" data-plot-frame="0 1 0 1 237.320 73.320 3279.360 3279.360" xmlns="http://www.w3.org/2000/svg">

@@ -6837,6 +6837,35 @@ mod import_string {
   }
 
   #[test]
+  fn import_string_bare_element_reads_comma_separated_data() {
+    assert_eq!(
+      interpret(r#"ImportString["T,R\n-40,195.6\n25,10.", "Data"]"#).unwrap(),
+      "{{T, R}, {-40, 195.6}, {25, 10.}}"
+    );
+    assert_eq!(
+      interpret(r#"ImportString["x,1\ny,2", "Data"][[All, 2]]"#).unwrap(),
+      "{1, 2}"
+    );
+    assert_eq!(
+      interpret(r#"ToString[ImportString["x,1\ny,2", "RawData"], InputForm]"#)
+        .unwrap(),
+      r#"{{"x", "1"}, {"y", "2"}}"#
+    );
+  }
+
+  #[test]
+  fn import_string_bare_element_reads_tab_separated_data() {
+    assert_eq!(
+      interpret(r#"ImportString["a\tb\n1\t2.5", "Data"]"#).unwrap(),
+      "{{a, b}, {1, 2.5}}"
+    );
+    assert_eq!(
+      interpret(r#"ImportString["a\tb\n1\t2.5"]"#).unwrap(),
+      "{{a, b}, {1, 2.5}}"
+    );
+  }
+
+  #[test]
   fn import_string_quoted_fields_with_commas() {
     let result = interpret(
       r#"ImportString["name,desc\n\"Smith, John\",\"a, b\"", "CSV"]"#,
@@ -13205,5 +13234,46 @@ mod open_stream_failures {
         result.stdout
       );
     }
+  }
+}
+
+mod input_form_styled_products {
+  use super::*;
+
+  /// InputForm keeps the `Style` factors of a product, which OutputForm
+  /// shows as their content only: a notebook's held code written back out
+  /// (`AxesLabel -> {Style[a, c1] Style[b, c2]}`) must keep its colors.
+  #[test]
+  fn style_factors_of_a_product_are_kept() {
+    clear_state();
+    assert_eq!(
+      interpret("ToString[Hold[{Style[a, Red] Style[b, Green]}], InputForm]")
+        .unwrap(),
+      "Hold[{Style[a, Red]*Style[b, Green]}]"
+    );
+    assert_eq!(
+      interpret("ToString[Hold[2 Style[a, Red]], InputForm]").unwrap(),
+      "Hold[2*Style[a, Red]]"
+    );
+    assert_eq!(
+      interpret("ToString[Style[a, Red] x^2, InputForm]").unwrap(),
+      "x^2*Style[a, RGBColor[1, 0, 0]]"
+    );
+    assert_eq!(
+      interpret("ToString[-Style[a, Red] x, InputForm]").unwrap(),
+      "-(x*Style[a, RGBColor[1, 0, 0]])"
+    );
+  }
+
+  /// A negated product with a string factor is parenthesized like any
+  /// other negated product.
+  #[test]
+  fn negated_product_with_a_string_is_parenthesized() {
+    clear_state();
+    assert_eq!(
+      interpret("ToString[-a \"s\", InputForm]").unwrap(),
+      "-(\"s\"*a)"
+    );
+    assert_eq!(interpret("ToString[-\"s\", InputForm]").unwrap(), "-\"s\"");
   }
 }
