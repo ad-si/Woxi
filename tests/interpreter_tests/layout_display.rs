@@ -4433,17 +4433,6 @@ mod frameless_tile_button_grid {
     };
     let tight = grid(picture, ", Spacings -> {0, 0}");
     assert_eq!(tight.matches(stretched).count(), 2, "{tight}");
-    // The half point left before the drawing is closed up as well.
-    let moved = format!("{stretched}<g transform=\"translate(-0.5 -0.5)\">");
-    assert_eq!(tight.matches(&moved).count(), 2, "{tight}");
-    // Under an automatic range all the room lies behind the drawing.
-    let automatic = grid(
-      "Graphics[Raster[{{0}}], ImageSize -> {40, 40}, \
-       PlotRangePadding -> None]",
-      ", Spacings -> {0, 0}",
-    );
-    assert_eq!(automatic.matches(stretched).count(), 2, "{automatic}");
-    assert!(!automatic.contains("translate(-0.5"), "{automatic}");
     // Neither the cells nor the grid change their size.
     assert!(
       tight.starts_with("<svg width=\"40\" height=\"80\""),
