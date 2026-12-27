@@ -8146,6 +8146,29 @@ mod erf {
     );
   }
 
+  // The end of an `NDSolve` range may be a symbol with a value. Regression:
+  // `{t, tmax}` was read as a list of two independent variables, so the
+  // call was refused with an `NDSolve::dvlen` message.
+  #[test]
+  fn ndsolve_range_with_a_symbolic_end() {
+    for call in [
+      "tmax = 2; NDSolve[{y'[t] == -y[t], y[0] == 1}, y, {t, tmax}]",
+      "Module[{end = 2}, \
+         NDSolve[{y'[t] == -y[t], y[0] == 1}, y, {t, end}]]",
+      "a = 0; b = 2; NDSolve[{y'[t] == -y[t], y[0] == 1}, y, {t, a, b}]",
+    ] {
+      clear_state();
+      assert_eq!(
+        interpret(&format!(
+          "s = ({call}); Abs[(y[1] /. First[s]) - Exp[-1]] < 10^-5"
+        ))
+        .unwrap(),
+        "True",
+        "{call}"
+      );
+    }
+  }
+
   // The same chain rule for an unknown function applied to N arguments must
   // also work when the function's head is itself a compound expression
   // (`Subscript[c, A]`, an `InterpolatingFunction[…]`) rather than a plain
