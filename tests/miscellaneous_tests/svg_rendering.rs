@@ -2100,7 +2100,8 @@ mod tests {
           "grid line not styled red/dashed: {code}"
         );
       }
-      // A per-line directive still wins over the plot-wide default.
+      // A per-line directive wins over the plot-wide default, which still
+      // supplies what the line does not set: blue, and dashed.
       let svg = woxi::interpret(
         r#"ExportString[ListPlot[{{0., 0.}, {1., 1.}},
           GridLines -> {{{0.5, Blue}}, None},
@@ -2108,7 +2109,8 @@ mod tests {
       )
       .expect("interpret should succeed");
       assert!(
-        svg.contains("stroke=\"#0000FF\"")
+        svg.lines().any(|l| l.contains("stroke=\"rgb(0,0,255)\"")
+          && l.contains("stroke-dasharray="))
           && !svg.contains("stroke=\"rgb(255,0,0)\""),
         "per-line style should override GridLinesStyle: {svg}"
       );
