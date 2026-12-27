@@ -253,6 +253,9 @@ pub fn transfer_function_model_ast(
   let Expr::Identifier(var) = &args[1] else {
     return Ok(unevaluated("TransferFunctionModel", args));
   };
+  if let Some(model) = crate::functions::state_space::transfer_function(args) {
+    return Ok(model);
+  }
   // Already in normal form.
   if normal_form(&args[0]).is_some() {
     return Ok(unevaluated("TransferFunctionModel", args));
@@ -1235,6 +1238,9 @@ pub fn output_response_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if !(2..=3).contains(&args.len()) {
     return unevaluated_call();
   }
+  if let Some(y) = crate::functions::state_space::response(args, true) {
+    return Ok(y);
+  }
   let Some(tf) = TfModel::from_expr(&args[0]) else {
     return unevaluated_call();
   };
@@ -1355,7 +1361,14 @@ fn symbolic_response(
     } else {
       y
     };
-    outputs.push(ev(&call("Together", vec![y]))?);
+    let y = ev(&call("Together", vec![y]))?;
+    // A step at the origin stays a factor of its response.
+    let step = call("UnitStep", vec![time.clone()]);
+    outputs.push(if inputs.iter().all(|u| contains_head(u, "UnitStep")) {
+      ev(&call("Times", vec![y, step]))?
+    } else {
+      y
+    });
   }
   Ok(Expr::List(outputs.into()))
 }
@@ -1979,15 +1992,16 @@ pub fn butterworth_filter_model_ast(
   if args.is_empty() || args.len() > 2 {
     return unevaluated_call();
   }
-  let order = |e: &Expr| match e {
-    Expr::Integer(n) if *n >= 1 && *n <= 64 => Some(*n),
-    _ => None,
+  // An order between two integers is the next larger one.
+  let order = |e: &Expr| {
+    crate::functions::math_ast::try_eval_to_f64(e)
+      .filter(|n| *n > 0.0 && *n <= 64.0)
+      .map(|n| n.ceil() as i128)
   };
   let (kind, n, cutoff, numeric) = match &args[0] {
-    spec @ Expr::Integer(_) => match order(spec) {
-      Some(n) => ("Lowpass", n, Expr::Integer(1), true),
-      None => return unevaluated_call(),
-    },
+    spec if order(spec).is_some() => {
+      ("Lowpass", order(spec).unwrap(), Expr::Integer(1), true)
+    }
     Expr::List(items) => match items.as_slice() {
       [n, wc] if order(n).is_some() => {
         ("Lowpass", order(n).unwrap(), wc.clone(), false)

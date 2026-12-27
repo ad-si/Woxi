@@ -25,6 +25,23 @@ fn div(a: Expr, b: i128) -> Expr {
 /// Half-angle term `e/2`, printed as `e/2` (Wolfram's distributed form,
 /// not the collapsed `(...)/2`).
 fn half(e: &Expr) -> Expr {
+  // An even coefficient is halved: `2*a` for `4*a`.
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(e);
+  if let [Expr::Integer(k), rest @ ..] = &factors[..]
+    && k % 2 == 0
+    && !rest.is_empty()
+  {
+    let mut all = rest.to_vec();
+    if *k != 2 {
+      all.insert(0, Expr::Integer(k / 2));
+    }
+    return if all.len() == 1 {
+      all.remove(0)
+    } else {
+      times(all)
+    };
+  }
   div(e.clone(), 2)
 }
 
@@ -219,7 +236,69 @@ fn same(a: &Expr, b: &Expr) -> bool {
   expr_to_string(a) == expr_to_string(b)
 }
 
+/// `c T1 ± c T2` as `c` times the factored `T1 ± T2`, each `T` a trig call
+/// or 1, and a product as the product of its factored sums.
+fn factor_with_content(expr: &Expr) -> Option<Expr> {
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "Times"
+  {
+    let mut changed = false;
+    let parts = args
+      .iter()
+      .map(|a| match a {
+        Expr::FunctionCall { name, .. } if name == "Plus" => factor(a)
+          .inspect(|_f| {
+            changed = true;
+          })
+          .unwrap_or_else(|| a.clone()),
+        _ => a.clone(),
+      })
+      .collect();
+    return changed.then(|| eval(&times(parts))).flatten();
+  }
+  let Expr::FunctionCall { name, args } = expr else {
+    return None;
+  };
+  let ("Plus", [a, b]) = (name.as_str(), &args[..]) else {
+    return None;
+  };
+  let split = |e: &Expr| -> (Expr, Expr) {
+    let factors = collect_multiplicative_factors(e);
+    match factors
+      .iter()
+      .position(|f| trig_of(f).is_some() || hyp_of(f).is_some())
+    {
+      Some(i) => {
+        let mut rest = factors.clone();
+        let call = rest.remove(i);
+        (times(rest), call)
+      }
+      None => (e.clone(), Expr::Integer(1)),
+    }
+  };
+  let (ca, ta) = split(a);
+  let (cb, tb) = split(b);
+  if matches!((&ta, &tb), (Expr::Integer(1), Expr::Integer(1))) {
+    return None;
+  }
+  let content = eval(&ca)?;
+  if matches!(content, Expr::Integer(1)) {
+    return None;
+  }
+  let ratio = eval(&div2(cb, content.clone()))?;
+  if !matches!(ratio, Expr::Integer(1 | -1)) {
+    return None;
+  }
+  let normal = eval(&plus(vec![ta, times2(ratio, tb)]))?;
+  eval(&times2(content, factor(&normal)?))
+}
+
 fn factor(expr: &Expr) -> Option<Expr> {
+  factor_plain(expr).or_else(|| factor_with_content(expr))
+}
+
+fn factor_plain(expr: &Expr) -> Option<Expr> {
   // Double angles: Sin[2 u] and Cos[2 u]
   if let Some((is_sin, arg)) = trig_of(expr)
     && let Some(u) = halved(&arg)
@@ -266,7 +345,14 @@ fn factor(expr: &Expr) -> Option<Expr> {
 
   // 1 +- Cos[u] / 1 +- Sin[u]
   if matches!(a, Expr::Integer(1)) {
-    let half = |u: &Expr| halved(u).unwrap_or_else(|| div(u.clone(), 2));
+    let half = |u: &Expr| {
+      halved(u).unwrap_or_else(|| match u {
+        Expr::FunctionCall { name, args } if name == "Plus" => {
+          plus(args.iter().map(half).collect())
+        }
+        _ => half(u),
+      })
+    };
     if let Some((is_sin, u)) = trig_of(b) {
       let h = half(&u);
       return Some(if is_sin {
@@ -328,11 +414,34 @@ fn factor(expr: &Expr) -> Option<Expr> {
   // (Cos and Sin), so Woxi's Times ordering already matches Wolfram.
   //   Sin[p] + Sin[q] = 2 Cos[p/2 - q/2] Sin[p/2 + q/2]
   //   Sin[p] - Sin[q] = 2 Cos[p/2 + q/2] Sin[p/2 - q/2]
+  let atom = |e: &Expr| {
+    matches!(e, Expr::Identifier(_) | Expr::Integer(_))
+      || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+  };
+  // (At least one of the arguments is a symbol.)
+  let atoms = |p: &Expr, q: &Expr| {
+    atom(p)
+      && atom(q)
+      && (matches!(p, Expr::Identifier(_)) || matches!(q, Expr::Identifier(_)))
+      && !same(p, q)
+  };
+  let evaluated = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  //   Cos[p] + Cos[q] =  2 Cos[p/2 - q/2] Cos[p/2 + q/2]
+  //   Cos[p] - Cos[q] = -2 Sin[p/2 - q/2] Sin[p/2 + q/2]
+  if let (Some((false, na, ua)), Some((false, nb, ub))) =
+    (classify(a), classify(b))
+    && atoms(&ua, &ub)
+  {
+    let (head, sign) = if na == nb { ("Cos", 1) } else { ("Sin", -1) };
+    return evaluated(times(vec![
+      Expr::Integer(if na { -2 * sign } else { 2 * sign }),
+      call1(head, half_diff(&ua, &ub)),
+      call1(head, half_sum(&ua, &ub)),
+    ]));
+  }
   if let (Some((true, na, ua)), Some((true, nb, ub))) =
     (classify(a), classify(b))
-    && matches!(ua, Expr::Identifier(_))
-    && matches!(ub, Expr::Identifier(_))
-    && !same(&ua, &ub)
+    && atoms(&ua, &ub)
   {
     let hd = half_diff(&ua, &ub);
     let hs = half_sum(&ua, &ub);
@@ -341,7 +450,7 @@ fn factor(expr: &Expr) -> Option<Expr> {
     let cos_sin = |k: i128, c: Expr, s: Expr| {
       times(vec![Expr::Integer(k), call1("Cos", c), call1("Sin", s)])
     };
-    return Some(match (na, nb) {
+    return evaluated(match (na, nb) {
       (false, false) => cos_sin(2, hd, hs), // +Sin[p] +Sin[q]
       (false, true) => cos_sin(2, hs, hd),  // +Sin[p] -Sin[q]
       (true, false) => cos_sin(-2, hs, hd), // -Sin[p] +Sin[q]
