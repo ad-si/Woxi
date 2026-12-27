@@ -3266,8 +3266,7 @@ mod column_boxes {
       r#"Plot[x, {x, 0, 1}, PlotLabel -> "a\tb"]"#,
     ] {
       clear_state();
-      let svg =
-        interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
       assert!(!svg.contains('\t'), "{code}: {svg}");
       assert!(svg.contains("\u{a0}\u{a0}"), "{code}: {svg}");
     }

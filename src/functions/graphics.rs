@@ -8382,7 +8382,7 @@ pub(crate) fn graphics_text_content(expr: &Expr) -> String {
       MARK_UNMAPPED_SUBSCRIPTS.with(|flag| flag.set(false));
       runs.map_or_else(|| s.clone(), |runs| flatten_label_runs(&runs))
     }
-    Expr::String(s) => s.clone(),
+    Expr::String(s) => expand_tabs(s, true),
     // An entity whose name is known reads as that name.
     Expr::FunctionCall { name, .. }
       if name == "Entity"
@@ -58642,7 +58642,7 @@ fn is_text_flow_wrapper(name: &str, args: &[Expr]) -> bool {
 
 /// The distance between two tab stops in ems of the text, the front end's
 /// default `TabSpacings`.
-const TAB_SPACING_EM: f64 = 4.0;
+pub(crate) const TAB_SPACING_EM: f64 = 4.0;
 
 /// The blank a tab is drawn with: SVG shows a tab as a single space and
 /// collapses runs of plain spaces, but keeps every no-break space.

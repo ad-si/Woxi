@@ -7982,6 +7982,19 @@ pub(crate) fn wrap_pane_text(
   wrap_pane_text_at(content, width, font_size, None, false, false)
 }
 
+/// The room in ems to allow for `c` on a line of re-flowed proportional
+/// text.
+fn flow_char_width_em(c: char) -> f64 {
+  match c {
+    // The space around the arrow of a rule (see `shown_plain_text`), kept
+    // wider than a word space so that a line of rules stays inside its box.
+    '\u{00A0}' => 0.556,
+    // A tab reaches at most one whole tab stop further.
+    '\t' => crate::functions::graphics::TAB_SPACING_EM,
+    c => crate::functions::plot_padding::char_width_em(c),
+  }
+}
+
 /// `wrap_pane_text`, which with `whole_words` gives up (`None`) rather than
 /// break a word too long for a line in two. `family` is the `FontFamily`
 /// an enclosing `Style` sets (`None`: the monospace default). With
@@ -8417,12 +8430,8 @@ fn wrap_pane_text_at(
           && atoms[u.idx].is_none()
           && u.text.chars().count() == u.cols
         {
-          u.width = u
-            .text
-            .chars()
-            .map(crate::functions::plot_padding::char_width_em)
-            .sum::<f64>()
-            * line_size;
+          u.width =
+            u.text.chars().map(flow_char_width_em).sum::<f64>() * line_size;
           continue;
         }
         let piece_family = styles[u.idx]
