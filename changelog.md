@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- A `Grid` with `Frame -> All` keeps all its lines when `Dividers` rules
+    (`Dividers -> {2 -> Red, 2 -> Red}`) restyle only some of them.
+- Woxi Studio restores a saved `Manipulate` value that is only among the
+    choices of a list following another control (`{k, Range[n]}`).
 - The automatic range of a `ParametricPlot3D` curve drops outlying
     stretches axis by axis, as `Plot` does, so a trajectory whose transient
     shoots far out is framed where it settles.
