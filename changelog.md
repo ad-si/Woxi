@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `Rasterize[text, RasterSize -> {w, h}]` scales the text uniformly until
+    its line fits the raster, instead of leaving it at its natural size in
+    the middle. With an `ImageSize` or `ImageResolution` it keeps its size.
 - `ParametricPlot` and `PolarPlot` honor an explicit `PlotRangePadding`:
     it widens an explicit `PlotRange` and replaces the default margin
     around the curve, so primitives drawn just outside the range stay
