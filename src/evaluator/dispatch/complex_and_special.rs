@@ -8351,8 +8351,9 @@ pub(crate) fn tf_comparison_op_glyph(op: ComparisonOp) -> &'static str {
 }
 
 /// Is this factor an exact numeric constant TraditionalForm writes ahead of
-/// the other factors of a product — a number, `I`, `E`, `Pi`, `Degree`, or a
-/// power of one with a number exponent (`Sqrt[3]`, `Pi^2`)? The named
+/// the other factors of a product — a number, `I`, `E`, `Pi`, `Degree`, a
+/// power of one with a number exponent (`Sqrt[3]`, `Pi^2`), or one of those
+/// shown through a number display wrapper (`NumberForm[0.06, {3, 2}]`)? The named
 /// constants TraditionalForm tags instead (`GoldenRatio`, `EulerGamma`,
 /// `Catalan`) keep their place.
 fn tf_is_numeric_constant(factor: &Expr) -> bool {
@@ -8371,6 +8372,21 @@ fn tf_is_numeric_constant(factor: &Expr) -> bool {
       matches!(s.as_str(), "Pi" | "E" | "I" | "Degree")
     }
     Expr::FunctionCall { name, args } if name == "Sqrt" && args.len() == 1 => {
+      tf_is_numeric_constant(&args[0])
+    }
+    // A number shown through a display wrapper is set as the number it
+    // shows: `"π" NumberForm[0.0612, {3, 2}]` is set as `0.06 π` (a
+    // Demonstration's snapshot of such a label inside an `Inset`).
+    Expr::FunctionCall { name, args }
+      if matches!(
+        name.as_str(),
+        "NumberForm"
+          | "ScientificForm"
+          | "EngineeringForm"
+          | "AccountingForm"
+          | "PaddedForm"
+      ) && !args.is_empty() =>
+    {
       tf_is_numeric_constant(&args[0])
     }
     Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
