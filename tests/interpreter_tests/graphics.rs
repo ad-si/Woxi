@@ -6438,6 +6438,57 @@ mod graphics {
       assert_eq!(stroke("EdgeForm[]"), "");
     }
 
+    /// The directives of an `EdgeForm` add to the edge style in force
+    /// instead of starting over from the defaults, and `EdgeForm[]` only
+    /// switches the edge off — the same rules as in `Graphics3D`.
+    #[test]
+    fn edge_form_adds_to_the_style_in_force() {
+      let last_edge = |directives: &str| {
+        let svg = export_svg(&format!(
+          "Graphics[{{{directives}, Orange, Polygon[{{{{0,0}},{{2,0}},{{1,1}}}}]}}]"
+        ));
+        let poly = svg
+          .lines()
+          .find(|l| l.starts_with("<polygon"))
+          .expect("a polygon")
+          .to_string();
+        poly.find(" stroke=").map_or_else(String::new, |i| {
+          poly[i..].trim_end_matches("/>").trim().to_string()
+        })
+      };
+      for (split, joined) in [
+        ("EdgeForm[{Thick, Black}], EdgeForm[Red]", "{Thick, Red}"),
+        ("EdgeForm[Red], EdgeForm[Thick]", "{Thick, Red}"),
+        (
+          "EdgeForm[{Thick, Red}], EdgeForm[Dashed]",
+          "{Thick, Red, Dashed}",
+        ),
+        (
+          "EdgeForm[Opacity[0.5]], EdgeForm[Red]",
+          "{Opacity[0.5], Red}",
+        ),
+        ("EdgeForm[{Red, Dashed}], EdgeForm[Dashing[{}]]", "Red"),
+        ("EdgeForm[Thick], EdgeForm[], EdgeForm[Red]", "{Thick, Red}"),
+        (
+          "EdgeForm[Red], EdgeForm[None], EdgeForm[Thin]",
+          "{Thin, Red}",
+        ),
+        ("EdgeForm[Red], EdgeForm[]", "None"),
+        ("EdgeForm[{Thick, Red}], EdgeForm[None]", "None"),
+      ] {
+        assert_eq!(
+          last_edge(split),
+          last_edge(&format!("EdgeForm[{joined}]")),
+          "{split}"
+        );
+      }
+      // An `EdgeForm` inside a group ends with the group.
+      assert_eq!(
+        last_edge("{EdgeForm[Thick]}, EdgeForm[Red]"),
+        last_edge("EdgeForm[Red]")
+      );
+    }
+
     /// The same widths apply to a line: `Thin` is 0.2, `Thick` is 2.
     #[test]
     fn symbolic_line_thickness() {
