@@ -47806,6 +47806,8 @@ fn grid_svg_styled_internal_reporting(
   // the row grown for it; every line of the row moves alike, keeping their
   // baselines level.
   let mut row_script_offsets: Vec<f64> = vec![0.0; num_rows];
+  // The height each row's scripted lines need to stay inside it.
+  let mut row_script_heights: Vec<f64> = vec![0.0; num_rows];
   for (i, row) in rows.iter().enumerate() {
     let mut max_h = base_row_height;
     for (j, cell) in row.iter().enumerate() {
@@ -47842,8 +47844,10 @@ fn grid_svg_styled_internal_reporting(
           let has_super = markup.contains("baseline-shift=\"super\"");
           let has_sub = markup.contains("baseline-shift=\"sub\"");
           if (has_super || has_sub) && !is_table_form {
-            cell_h = cell_h
-              .max(pad_y + base * scripted_line_height_em(has_super, has_sub));
+            let needed =
+              pad_y + base * scripted_line_height_em(has_super, has_sub);
+            cell_h = cell_h.max(needed);
+            row_script_heights[i] = row_script_heights[i].max(needed);
             let offset =
               base * scripted_line_center_offset_em(has_super, has_sub);
             if offset.abs() > row_script_offsets[i].abs() {
@@ -47951,6 +47955,14 @@ fn grid_svg_styled_internal_reporting(
     if let Some(h) = item_size_at(&item_size_h, i, num_rows) {
       *height = height.max(h * font_size + pad_y);
     }
+  }
+  // A row taller than its scripts need (an `ItemSize` height, a picture in
+  // the row) has room for them around its center, so its lines move off it
+  // only as far as the spare height does not cover. Otherwise they would
+  // sit against the row's edge and a divider drawn there.
+  for (i, offset) in row_script_offsets.iter_mut().enumerate() {
+    let spare = (row_heights[i] - row_script_heights[i]).max(0.0) / 2.0;
+    *offset = offset.signum() * (offset.abs() - spare).max(0.0);
   }
 
   let grid_width: f64 = col_widths.iter().sum();
