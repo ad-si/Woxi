@@ -1,5 +1,6 @@
 ---
 source: tests/interpreter_tests/graphics.rs
+assertion_line: 17032
 expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 0, 2 Pi}]\")"
 ---
 <svg width="360" height="354" viewBox="0 0 360 354" xmlns="http://www.w3.org/2000/svg">
@@ -175,7 +176,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <line x1="38.3" y1="212.9" x2="37.0" y2="204.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="274.3" y1="308.5" x2="279.2" y2="300.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="141.5" y1="304.7" x2="151.7" y2="309.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="355.0" y1="55.1" x2="359.0" y2="50.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="81.8" y1="55.2" x2="88.7" y2="50.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="37.0" y1="204.9" x2="35.8" y2="196.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="151.7" y1="309.0" x2="161.9" y2="313.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
@@ -183,62 +183,34 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <line x1="161.9" y1="313.2" x2="172.3" y2="317.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="35.8" y1="196.9" x2="34.5" y2="188.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="74.7" y1="60.3" x2="81.8" y2="55.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="350.9" y1="60.1" x2="355.0" y2="55.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="172.3" y1="317.6" x2="182.8" y2="321.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="264.3" y1="324.3" x2="269.4" y2="316.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="34.5" y1="188.7" x2="33.2" y2="180.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="346.8" y1="65.3" x2="350.9" y2="60.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="182.8" y1="321.9" x2="193.4" y2="326.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="67.5" y1="65.5" x2="74.7" y2="60.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="33.2" y1="180.4" x2="31.8" y2="172.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="259.2" y1="332.5" x2="264.3" y2="324.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="193.4" y1="326.4" x2="204.1" y2="330.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="342.5" y1="70.7" x2="346.8" y2="65.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="60.1" y1="70.8" x2="67.5" y2="65.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="31.8" y1="172.0" x2="30.5" y2="163.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="204.1" y1="330.9" x2="215.0" y2="335.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="253.9" y1="340.8" x2="259.2" y2="332.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="215.0" y1="335.4" x2="226.0" y2="340.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="30.5" y1="163.4" x2="29.1" y2="154.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="338.1" y1="76.1" x2="342.5" y2="70.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="52.5" y1="76.3" x2="60.1" y2="70.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="226.0" y1="340.0" x2="237.2" y2="344.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="248.5" y1="349.4" x2="253.9" y2="340.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="29.1" y1="154.7" x2="27.7" y2="145.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="237.2" y1="344.7" x2="248.5" y2="349.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="333.7" y1="81.6" x2="338.1" y2="76.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="44.7" y1="81.8" x2="52.5" y2="76.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="27.7" y1="145.9" x2="26.3" y2="136.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="248.5" y1="349.4" x2="248.9" y2="342.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="36.8" y1="87.5" x2="44.7" y2="81.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="329.1" y1="87.3" x2="333.7" y2="81.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="26.3" y1="136.9" x2="24.9" y2="127.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="248.9" y1="342.1" x2="249.3" y2="334.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="24.9" y1="127.7" x2="23.4" y2="118.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="249.3" y1="334.6" x2="249.8" y2="327.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="324.4" y1="93.2" x2="329.1" y2="87.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="28.7" y1="93.3" x2="36.8" y2="87.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="23.4" y1="118.4" x2="21.9" y2="108.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="249.8" y1="327.1" x2="250.2" y2="319.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="319.7" y1="99.1" x2="324.4" y2="93.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="20.4" y1="99.3" x2="28.7" y2="93.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="21.9" y1="108.9" x2="20.4" y2="99.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="250.2" y1="319.4" x2="250.6" y2="311.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="20.4" y1="99.3" x2="30.8" y2="102.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="314.8" y1="105.2" x2="319.7" y2="99.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="250.6" y1="311.5" x2="251.1" y2="303.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="30.8" y1="102.6" x2="41.4" y2="106.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="251.1" y1="303.6" x2="251.6" y2="295.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="41.4" y1="106.0" x2="52.1" y2="109.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="309.7" y1="111.5" x2="314.8" y2="105.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="52.1" y1="109.4" x2="62.9" y2="112.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="251.6" y1="295.5" x2="252.0" y2="287.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="62.9" y1="112.9" x2="73.9" y2="116.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="252.0" y1="287.2" x2="252.5" y2="278.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="73.9" y1="116.4" x2="85.0" y2="120.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="252.5" y1="278.8" x2="253.0" y2="270.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="253.0" y1="270.3" x2="253.5" y2="261.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="253.5" y1="261.6" x2="254.0" y2="252.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="198.3,235.5 199.0,228.3 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <polygon points="198.3,235.5 197.7,228.3 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <polygon points="198.3,235.5 200.2,228.4 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
@@ -3051,7 +3023,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <line x1="196.4" y1="88.0" x2="196.2" y2="88.1" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="se0cc8bcb38" gradientUnits="userSpaceOnUse" x1="304.3" y1="119.5" x2="307.1" y2="118.8"><stop stop-color="#ff9512"/><stop offset="1" stop-color="#ff890f"/></linearGradient>
 <polygon points="307.1,119.0 306.4,116.8 302.9,111.1 303.0,112.2 302.8,113.6 305.3,125.1 306.1,126.5 306.5,127.3 307.4,120.7" fill="url(#se0cc8bcb38)" stroke="url(#se0cc8bcb38)" stroke-width="0.5"/>
-<line x1="304.6" y1="117.9" x2="309.7" y2="111.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s68e4ad64ec" gradientUnits="userSpaceOnUse" x1="196.3" y1="89.4" x2="196.2" y2="89.4"><stop stop-color="#e8790c"/><stop offset="1" stop-color="#c96709"/></linearGradient>
 <polygon points="196.0,89.0 197.0,90.5 197.0,90.5 197.0,90.4 196.9,90.3 196.9,90.3 195.9,88.8 195.0,87.8 195.0,87.8" fill="url(#s68e4ad64ec)" stroke="url(#s68e4ad64ec)" stroke-width="0.5"/>
 <linearGradient id="s4fc52ae046" gradientUnits="userSpaceOnUse" x1="201.3" y1="88.0" x2="201.0" y2="87.7"><stop stop-color="#6e3906"/><stop offset="1" stop-color="#7b4107"/></linearGradient>
@@ -4289,7 +4260,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <polygon points="274.5,86.4 273.6,85.4 267.9,82.5 267.9,83.0 267.7,83.7 272.5,90.7 273.4,91.2 273.9,91.6 274.9,87.0" fill="url(#sc35db9f9c2)" stroke="url(#sc35db9f9c2)" stroke-width="0.5"/>
 <linearGradient id="sd24e14bf29" gradientUnits="userSpaceOnUse" x1="299.3" y1="126.9" x2="303.0" y2="126.3"><stop stop-color="#ffae17"/><stop offset="1" stop-color="#ffa014"/></linearGradient>
 <polygon points="299.2,126.4 299.1,127.4 302.9,134.4 303.3,133.9 303.7,132.9 302.6,120.3 302.0,119.3 301.6,118.8 299.0,125.4" fill="url(#sd24e14bf29)" stroke="url(#sd24e14bf29)" stroke-width="0.5"/>
-<line x1="299.3" y1="124.5" x2="304.6" y2="117.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s6d9d3929ba" gradientUnits="userSpaceOnUse" x1="87.1" y1="148.4" x2="94.1" y2="146.4"><stop stop-color="#5f3105"/><stop offset="1" stop-color="#6b3906"/></linearGradient>
 <polygon points="90.2,142.0 89.7,142.0 87.3,149.4 87.6,150.1 87.9,150.6 94.9,150.2 95.0,149.7 95.2,149.1 90.8,142.0" fill="url(#s6d9d3929ba)" stroke="url(#s6d9d3929ba)" stroke-width="0.5"/>
 <linearGradient id="sf655459386" gradientUnits="userSpaceOnUse" x1="179.1" y1="79.8" x2="180.5" y2="83.1"><stop stop-color="#ff9712"/><stop offset="1" stop-color="#ff8a0f"/></linearGradient>
@@ -4320,7 +4290,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <polygon points="241.8,76.1 240.5,75.6 235.8,75.3 235.8,75.8 235.7,76.3 239.8,78.7 241.0,78.9 241.5,79.0 242.2,76.5" fill="url(#s9d42360a16)" stroke="url(#s9d42360a16)" stroke-width="0.5"/>
 <linearGradient id="s74995fe6bc" gradientUnits="userSpaceOnUse" x1="259.0" y1="242.9" x2="257.3" y2="236.5"><stop stop-color="#7e4307"/><stop offset="1" stop-color="#944f09"/></linearGradient>
 <polygon points="261.7,240.7 262.5,240.0 264.8,234.3 264.1,234.6 262.3,235.3 249.4,244.8 249.1,245.6 248.8,246.2 259.7,242.0" fill="url(#s74995fe6bc)" stroke="url(#s74995fe6bc)" stroke-width="0.5"/>
-<line x1="254.0" y1="252.7" x2="254.5" y2="243.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s4eacdb6958" gradientUnits="userSpaceOnUse" x1="170.9" y1="78.0" x2="170.9" y2="80.1"><stop stop-color="#ffa115"/><stop offset="1" stop-color="#ff9b13"/></linearGradient>
 <polygon points="172.3,78.4 170.8,77.8 167.0,77.6 167.1,78.1 167.5,78.7 171.6,80.0 173.2,80.0 173.8,80.0 173.0,78.6" fill="url(#s4eacdb6958)" stroke="url(#s4eacdb6958)" stroke-width="0.5"/>
 <line x1="176.9" y1="79.0" x2="172.3" y2="78.4" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
@@ -4418,7 +4387,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <linearGradient id="s33b4de0c31" gradientUnits="userSpaceOnUse" x1="94.9" y1="122.0" x2="102.4" y2="121.7"><stop stop-color="#773f07"/><stop offset="1" stop-color="#8f4d09"/></linearGradient>
 <polygon points="97.6,126.6 98.2,126.6 102.6,119.9 102.3,119.5 102.1,119.0 95.1,119.0 94.8,119.5 94.4,120.1 97.1,126.6" fill="url(#s33b4de0c31)" stroke="url(#s33b4de0c31)" stroke-width="0.5"/>
 <polyline points="97.1,116.2 94.8,119.5 92.7,123.1" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<line x1="85.0" y1="120.0" x2="96.3" y2="123.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s90908b117d" gradientUnits="userSpaceOnUse" x1="88.6" y1="153.5" x2="95.6" y2="151.5"><stop stop-color="#5f3105"/><stop offset="1" stop-color="#6b3906"/></linearGradient>
 <polygon points="92.5,158.1 93.1,158.0 95.4,150.1 95.0,149.7 94.7,149.2 87.8,149.6 87.6,150.1 87.5,150.9 92.0,158.1" fill="url(#s90908b117d)" stroke="url(#s90908b117d)" stroke-width="0.5"/>
 <linearGradient id="s8dbfdb8164" gradientUnits="userSpaceOnUse" x1="168.5" y1="77.4" x2="170.6" y2="81.4"><stop stop-color="#ffa115"/><stop offset="1" stop-color="#ff9b13"/></linearGradient>
@@ -4992,7 +4960,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <polygon points="229.5,84.8 228.9,84.1 225.2,83.2 224.7,83.6 224.3,83.9 225.8,86.4 226.5,86.7 227.1,86.9 229.7,85.2" fill="url(#sc65d56019a)" stroke="url(#sc65d56019a)" stroke-width="0.5"/>
 <linearGradient id="s8c9cdc18e1" gradientUnits="userSpaceOnUse" x1="290.2" y1="126.4" x2="295.1" y2="125.9"><stop stop-color="#ffc41b"/><stop offset="1" stop-color="#ffb719"/></linearGradient>
 <polygon points="290.1,125.8 290.0,126.6 294.3,133.7 294.6,133.3 295.1,132.6 295.0,120.0 294.5,119.3 294.2,118.8 290.0,124.9" fill="url(#s8c9cdc18e1)" stroke="url(#s8c9cdc18e1)" stroke-width="0.5"/>
-<line x1="293.9" y1="131.2" x2="299.3" y2="124.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sd24ec98066" gradientUnits="userSpaceOnUse" x1="296.6" y1="148.6" x2="301.7" y2="150.0"><stop stop-color="#ffaf18"/><stop offset="1" stop-color="#ffa215"/></linearGradient>
 <polygon points="301.8,149.5 301.9,148.3 298.9,140.7 298.6,141.2 297.9,142.0 294.9,155.9 295.2,156.8 295.3,157.4 301.6,150.5" fill="url(#sd24ec98066)" stroke="url(#sd24ec98066)" stroke-width="0.5"/>
 <linearGradient id="s5a33418041" gradientUnits="userSpaceOnUse" x1="138.6" y1="87.2" x2="147.7" y2="87.9"><stop stop-color="#fd8c12"/><stop offset="1" stop-color="#ff9814"/></linearGradient>
@@ -5020,7 +4987,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <line x1="191.4" y1="87.0" x2="194.2" y2="87.4" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s5ecc4a18a3" gradientUnits="userSpaceOnUse" x1="257.7" y1="238.0" x2="255.8" y2="230.3"><stop stop-color="#8f4c09"/><stop offset="1" stop-color="#a65a0b"/></linearGradient>
 <polygon points="252.6,232.8 252.0,233.2 250.5,239.8 251.1,239.6 252.6,239.0 265.8,228.6 266.0,227.8 266.1,227.2 253.7,231.9" fill="url(#s5ecc4a18a3)" stroke="url(#s5ecc4a18a3)" stroke-width="0.5"/>
-<line x1="254.5" y1="243.7" x2="255.0" y2="234.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="162.2,86.6 163.6,86.6 167.8,85.2 167.3,84.8 166.6,84.3 160.8,83.8 159.4,84.2 158.8,84.4 161.4,86.6" fill="rgb(255,157,21)" stroke="rgb(255,157,21)" stroke-width="0.5"/>
 <linearGradient id="s601b462fb2" gradientUnits="userSpaceOnUse" x1="100.5" y1="187.3" x2="106.9" y2="182.1"><stop stop-color="#552c04"/><stop offset="1" stop-color="#613305"/></linearGradient>
 <polygon points="105.9,190.6 106.4,190.5 107.1,182.1 106.6,181.8 106.1,181.3 97.1,182.5 97.0,183.1 97.0,183.7 105.3,190.6" fill="url(#s601b462fb2)" stroke="url(#s601b462fb2)" stroke-width="0.5"/>
@@ -5339,7 +5305,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <polygon points="268.0,211.9 267.4,212.5 266.8,220.3 267.3,220.2 268.5,219.5 280.2,206.7 280.3,205.8 280.3,205.3 268.8,211.0" fill="url(#s343c7f7750)" stroke="url(#s343c7f7750)" stroke-width="0.5"/>
 <linearGradient id="s5a26cad8f1" gradientUnits="userSpaceOnUse" x1="259.3" y1="230.8" x2="257.0" y2="223.2"><stop stop-color="#a1570a"/><stop offset="1" stop-color="#c26b0d"/></linearGradient>
 <polygon points="253.6,225.3 253.1,225.7 252.1,233.0 252.6,232.8 254.0,232.3 267.2,220.9 267.3,220.2 267.3,219.6 254.6,224.4" fill="url(#s5a26cad8f1)" stroke="url(#s5a26cad8f1)" stroke-width="0.5"/>
-<line x1="255.0" y1="234.5" x2="255.6" y2="225.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s0a60f2b188" gradientUnits="userSpaceOnUse" x1="129.0" y1="100.1" x2="139.4" y2="98.3"><stop stop-color="#eb8211"/><stop offset="1" stop-color="#ff9314"/></linearGradient>
 <polygon points="135.3,96.2 134.5,96.2 128.9,100.5 129.2,100.9 129.7,101.4 139.1,100.8 139.7,100.2 140.1,99.9 136.1,96.2" fill="url(#s0a60f2b188)" stroke="url(#s0a60f2b188)" stroke-width="0.5"/>
 <linearGradient id="sb0cc6d6c90" gradientUnits="userSpaceOnUse" x1="188.4" y1="92.6" x2="189.2" y2="89.5"><stop stop-color="#ff9613"/><stop offset="1" stop-color="#fd8810"/></linearGradient>
@@ -5392,7 +5357,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <polygon points="284.1,132.0 283.9,132.7 288.0,140.2 288.4,139.9 288.9,139.3 290.5,126.5 290.1,125.8 289.8,125.3 284.1,131.2" fill="url(#sc5b01096d4)" stroke="url(#sc5b01096d4)" stroke-width="0.5"/>
 <polyline points="287.6,122.2 290.1,125.8 292.4,129.5" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <polyline points="287.6,122.2 290.1,125.8 292.4,129.5" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<line x1="288.4" y1="138.1" x2="293.9" y2="131.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s3758877eb9" gradientUnits="userSpaceOnUse" x1="117.3" y1="109.9" x2="128.3" y2="109.9"><stop stop-color="#c56d0e"/><stop offset="1" stop-color="#ea8312"/></linearGradient>
 <polygon points="123.1,106.3 122.4,106.3 117.0,111.8 117.3,112.3 117.8,112.7 127.8,111.7 128.3,111.2 128.6,110.8 123.8,106.2" fill="url(#s3758877eb9)" stroke="url(#s3758877eb9)" stroke-width="0.5"/>
 <linearGradient id="sfdbf6987f3" gradientUnits="userSpaceOnUse" x1="202.0" y1="93.0" x2="202.0" y2="90.3"><stop stop-color="#ff9413"/><stop offset="1" stop-color="#f68410"/></linearGradient>
@@ -5441,7 +5405,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <line x1="255.2" y1="92.1" x2="261.4" y2="96.1" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s80bd933560" gradientUnits="userSpaceOnUse" x1="106.9" y1="127.9" x2="117.8" y2="127.2"><stop stop-color="#99530a"/><stop offset="1" stop-color="#c46d0e"/></linearGradient>
 <polygon points="112.8,132.1 113.5,132.0 118.0,124.9 117.6,124.6 117.2,124.2 107.1,125.4 106.7,125.9 106.5,126.4 112.2,132.2" fill="url(#s80bd933560)" stroke="url(#s80bd933560)" stroke-width="0.5"/>
-<line x1="96.3" y1="123.6" x2="107.7" y2="127.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sb83636e7d0" gradientUnits="userSpaceOnUse" x1="147.5" y1="92.4" x2="154.8" y2="96.5"><stop stop-color="#ff9a15"/><stop offset="1" stop-color="#ffa216"/></linearGradient>
 <polygon points="151.3,92.0 150.3,92.1 145.2,95.4 145.5,95.8 146.2,96.2 155.0,95.5 155.7,95.0 156.1,94.7 152.1,92.0" fill="url(#sb83636e7d0)" stroke="url(#sb83636e7d0)" stroke-width="0.5"/>
 <line x1="147.7" y1="88.9" x2="151.3" y2="92.0" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
@@ -5662,7 +5625,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <polyline points="196.0,93.0 200.9,93.0 205.7,92.7" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <linearGradient id="s3f549aefcc" gradientUnits="userSpaceOnUse" x1="280.6" y1="145.6" x2="286.5" y2="147.8"><stop stop-color="#ffd01f"/><stop offset="1" stop-color="#ffc41c"/></linearGradient>
 <polygon points="280.4,146.1 280.1,146.7 283.4,155.0 283.8,154.8 284.5,154.2 288.7,140.6 288.4,139.9 288.1,139.5 280.6,145.3" fill="url(#s3f549aefcc)" stroke="url(#s3f549aefcc)" stroke-width="0.5"/>
-<line x1="282.7" y1="145.2" x2="288.4" y2="138.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sec01b9299a" gradientUnits="userSpaceOnUse" x1="161.3" y1="237.9" x2="166.1" y2="228.1"><stop stop-color="#5b3005"/><stop offset="1" stop-color="#784108"/></linearGradient>
 <polygon points="158.3,229.3 157.9,229.5 158.6,236.7 159.1,236.9 160.2,237.0 174.1,232.5 174.1,232.0 174.1,231.5 159.3,229.0" fill="url(#sec01b9299a)" stroke="url(#sec01b9299a)" stroke-width="0.5"/>
 <linearGradient id="s0151415736" gradientUnits="userSpaceOnUse" x1="112.4" y1="130.0" x2="124.5" y2="127.8"><stop stop-color="#af610d"/><stop offset="1" stop-color="#d97a11"/></linearGradient>
@@ -5754,7 +5716,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <linearGradient id="s2abc250c66" gradientUnits="userSpaceOnUse" x1="113.4" y1="134.7" x2="125.3" y2="132.0"><stop stop-color="#af610d"/><stop offset="1" stop-color="#d97a11"/></linearGradient>
 <polygon points="120.5,137.9 121.1,137.8 125.3,130.2 124.9,130.0 124.3,129.6 113.2,131.6 112.8,132.1 112.6,132.6 119.8,138.1" fill="url(#s2abc250c66)" stroke="url(#s2abc250c66)" stroke-width="0.5"/>
 <polyline points="115.2,128.4 112.8,132.1 110.7,136.1" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<line x1="107.7" y1="127.3" x2="119.3" y2="131.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sd323b609ff" gradientUnits="userSpaceOnUse" x1="263.9" y1="117.9" x2="270.2" y2="113.2"><stop stop-color="#ffe122"/><stop offset="1" stop-color="#ffda20"/></linearGradient>
 <polygon points="262.2,115.6 262.0,116.2 266.8,122.7 267.3,122.4 267.8,122.0 269.0,111.5 268.6,111.0 268.2,110.7 262.3,114.9" fill="url(#sd323b609ff)" stroke="url(#sd323b609ff)" stroke-width="0.5"/>
 <linearGradient id="se6ee6539e1" gradientUnits="userSpaceOnUse" x1="144.4" y1="226.1" x2="151.7" y2="216.4"><stop stop-color="#603306"/><stop offset="1" stop-color="#7b4308"/></linearGradient>
@@ -5839,7 +5800,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <line x1="196.0" y1="93.0" x2="195.6" y2="96.1" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s62b5a61944" gradientUnits="userSpaceOnUse" x1="260.5" y1="215.1" x2="257.8" y2="206.4"><stop stop-color="#da7a10"/><stop offset="1" stop-color="#fb8d14"/></linearGradient>
 <polygon points="254.2,208.3 253.7,208.7 253.7,217.2 254.2,217.0 255.3,216.6 268.0,203.9 268.0,203.2 268.0,202.7 255.0,207.5" fill="url(#s62b5a61944)" stroke="url(#s62b5a61944)" stroke-width="0.5"/>
-<line x1="255.6" y1="225.1" x2="256.1" y2="215.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s2c2e336eae" gradientUnits="userSpaceOnUse" x1="177.2" y1="101.8" x2="177.2" y2="97.5"><stop stop-color="#ffb119"/><stop offset="1" stop-color="#ffaa17"/></linearGradient>
 <polygon points="176.2,97.5 175.4,97.7 172.6,101.6 173.1,101.8 174.1,102.0 181.9,99.4 182.2,98.8 182.5,98.3 177.2,97.2" fill="url(#s2c2e336eae)" stroke="url(#s2c2e336eae)" stroke-width="0.5"/>
 <line x1="179.1" y1="93.9" x2="176.2" y2="97.5" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
@@ -5936,7 +5896,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <polygon points="129.6,122.6 129.0,122.7 124.5,129.7 124.9,130.0 125.5,130.4 137.5,127.6 137.8,127.1 138.1,126.6 130.4,122.4" fill="url(#s448244a936)" stroke="url(#s448244a936)" stroke-width="0.5"/>
 <linearGradient id="s2337dfcf1b" gradientUnits="userSpaceOnUse" x1="120.0" y1="136.1" x2="132.8" y2="132.4"><stop stop-color="#c46e0f"/><stop offset="1" stop-color="#ef8813"/></linearGradient>
 <polygon points="124.9,130.0 124.3,130.1 120.1,137.6 120.5,137.9 121.1,138.3 133.3,135.4 133.6,134.9 133.8,134.4 125.6,129.8" fill="url(#s2337dfcf1b)" stroke="url(#s2337dfcf1b)" stroke-width="0.5"/>
-<line x1="119.3" y1="131.0" x2="131.1" y2="134.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s749d40662e" gradientUnits="userSpaceOnUse" x1="128.3" y1="202.1" x2="141.0" y2="195.1"><stop stop-color="#6f3c07"/><stop offset="1" stop-color="#98550b"/></linearGradient>
 <polygon points="129.6,194.3 129.1,194.4 128.6,203.2 129.0,203.4 129.8,203.7 143.3,199.7 143.3,199.2 143.4,198.7 130.4,194.1" fill="url(#s749d40662e)" stroke="url(#s749d40662e)" stroke-width="0.5"/>
 <linearGradient id="se777632c85" gradientUnits="userSpaceOnUse" x1="204.6" y1="104.3" x2="203.8" y2="99.7"><stop stop-color="#ffbf1b"/><stop offset="1" stop-color="#ffb119"/></linearGradient>
@@ -5954,7 +5913,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <polygon points="195.1,100.0 194.6,100.3 194.2,104.7 194.7,104.7 195.6,104.7 201.8,100.6 201.7,100.0 201.7,99.5 195.9,99.5" fill="url(#s6ae499b8e9)" stroke="url(#s6ae499b8e9)" stroke-width="0.5"/>
 <linearGradient id="sdd7aab4fde" gradientUnits="userSpaceOnUse" x1="271.8" y1="150.5" x2="278.0" y2="155.0"><stop stop-color="#ffd720"/><stop offset="1" stop-color="#ffcb1e"/></linearGradient>
 <polygon points="270.9,151.7 270.5,152.3 273.5,160.9 273.9,160.7 274.7,160.3 280.7,146.8 280.4,146.1 280.2,145.7 271.2,151.0" fill="url(#sdd7aab4fde)" stroke="url(#sdd7aab4fde)" stroke-width="0.5"/>
-<line x1="276.9" y1="152.5" x2="282.7" y2="145.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s18abb50b89" gradientUnits="userSpaceOnUse" x1="134.7" y1="115.5" x2="146.5" y2="116.8"><stop stop-color="#fc8f14"/><stop offset="1" stop-color="#ffa117"/></linearGradient>
 <polygon points="142.3,119.8 143.0,119.6 147.4,113.4 146.9,113.2 146.2,112.8 135.2,115.1 134.7,115.7 134.4,116.1 141.5,120.0" fill="url(#s18abb50b89)" stroke="url(#s18abb50b89)" stroke-width="0.5"/>
 <linearGradient id="s4c09390599" gradientUnits="userSpaceOnUse" x1="150.5" y1="221.3" x2="156.0" y2="211.2"><stop stop-color="#6e3b07"/><stop offset="1" stop-color="#96540b"/></linearGradient>
@@ -6005,7 +5963,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <polygon points="216.9,103.2 216.5,103.6 218.6,108.5 219.2,108.4 219.9,108.3 224.0,102.2 223.7,101.7 223.4,101.3 217.2,102.6" fill="url(#s6382c4bfc0)" stroke="url(#s6382c4bfc0)" stroke-width="0.5"/>
 <linearGradient id="s17ec367bb5" gradientUnits="userSpaceOnUse" x1="260.4" y1="206.3" x2="257.5" y2="197.4"><stop stop-color="#f88c14"/><stop offset="1" stop-color="#ff9f17"/></linearGradient>
 <polygon points="253.8,199.1 253.3,199.5 253.7,208.4 254.2,208.3 255.3,207.9 267.5,194.8 267.5,194.1 267.4,193.6 254.5,198.3" fill="url(#s17ec367bb5)" stroke="url(#s17ec367bb5)" stroke-width="0.5"/>
-<line x1="256.1" y1="215.6" x2="256.7" y2="205.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s6cc7a483e4" gradientUnits="userSpaceOnUse" x1="162.0" y1="105.8" x2="167.7" y2="110.0"><stop stop-color="#ffaf19"/><stop offset="1" stop-color="#ffb51a"/></linearGradient>
 <polygon points="162.8,104.7 162.1,104.9 158.3,110.0 158.8,110.2 159.7,110.5 169.7,107.4 170.0,106.8 170.3,106.4 163.7,104.4" fill="url(#s6cc7a483e4)" stroke="url(#s6cc7a483e4)" stroke-width="0.5"/>
 <linearGradient id="s71896c2265" gradientUnits="userSpaceOnUse" x1="259.5" y1="128.7" x2="268.1" y2="127.2"><stop stop-color="#ffe723"/><stop offset="1" stop-color="#ffe122"/></linearGradient>
@@ -6036,7 +5993,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <linearGradient id="s0cd52688c2" gradientUnits="userSpaceOnUse" x1="263.6" y1="195.9" x2="260.6" y2="186.6"><stop stop-color="#ff9e17"/><stop offset="1" stop-color="#ffb01a"/></linearGradient>
 <polygon points="267.5,194.1 267.9,193.6 266.8,184.6 266.4,184.8 265.4,185.1 253.7,198.4 253.8,199.1 253.8,199.6 266.7,194.9" fill="url(#s0cd52688c2)" stroke="url(#s0cd52688c2)" stroke-width="0.5"/>
 <polyline points="260.7,196.6 267.5,194.1 273.6,191.2" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<line x1="256.7" y1="205.8" x2="257.2" y2="195.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s168d541b7f" gradientUnits="userSpaceOnUse" x1="193.6" y1="234.5" x2="197.8" y2="222.0"><stop stop-color="#8c4d0a"/><stop offset="1" stop-color="#b7670e"/></linearGradient>
 <polygon points="190.3,225.1 189.8,225.3 189.9,233.3 190.4,233.4 191.5,233.4 206.9,225.6 206.9,225.1 206.9,224.6 191.2,224.6" fill="url(#s168d541b7f)" stroke="url(#s168d541b7f)" stroke-width="0.5"/>
 <polyline points="190.3,229.2 190.4,233.4 190.5,240.9" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -6083,7 +6039,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <line x1="216.9" y1="103.2" x2="223.7" y2="101.7" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s3601934a7f" gradientUnits="userSpaceOnUse" x1="266.0" y1="155.6" x2="271.6" y2="162.6"><stop stop-color="#ffd720"/><stop offset="1" stop-color="#ffcb1e"/></linearGradient>
 <polygon points="273.9,160.7 274.2,160.0 271.3,151.5 270.9,151.7 270.1,152.1 262.3,165.3 262.5,165.9 262.6,166.4 273.5,161.5" fill="url(#s3601934a7f)" stroke="url(#s3601934a7f)" stroke-width="0.5"/>
-<line x1="270.9" y1="159.9" x2="276.9" y2="152.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sb886258b41" gradientUnits="userSpaceOnUse" x1="205.5" y1="109.6" x2="204.4" y2="104.2"><stop stop-color="#ffcb1e"/><stop offset="1" stop-color="#ffbf1b"/></linearGradient>
 <polygon points="202.2,104.7 201.7,105.0 202.2,110.1 202.7,110.1 203.5,110.1 209.8,104.7 209.6,104.2 209.5,103.7 202.9,104.1" fill="url(#sb886258b41)" stroke="url(#sb886258b41)" stroke-width="0.5"/>
 <linearGradient id="s6f09d84602" gradientUnits="userSpaceOnUse" x1="245.5" y1="123.2" x2="246.5" y2="112.8"><stop stop-color="#ffe924"/><stop offset="1" stop-color="#ffe122"/></linearGradient>
@@ -6119,7 +6074,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <polygon points="262.5,165.9 262.1,166.4 264.2,175.5 264.7,175.4 265.5,175.0 274.1,161.4 273.9,160.7 273.8,160.2 263.0,165.2" fill="url(#s3a0bf8d7df)" stroke="url(#s3a0bf8d7df)" stroke-width="0.5"/>
 <polyline points="268.3,163.3 273.9,160.7 278.9,157.7" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <polyline points="272.4,156.2 273.9,160.7 275.2,165.3" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<line x1="264.7" y1="167.6" x2="270.9" y2="159.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="scd056b1d4f" gradientUnits="userSpaceOnUse" x1="143.8" y1="209.1" x2="152.2" y2="198.3"><stop stop-color="#7d4408"/><stop offset="1" stop-color="#af620d"/></linearGradient>
 <polygon points="143.3,199.2 142.8,199.3 142.4,208.2 142.9,208.4 143.8,208.6 158.2,203.5 158.2,203.0 158.3,202.5 144.1,198.9" fill="url(#scd056b1d4f)" stroke="url(#scd056b1d4f)" stroke-width="0.5"/>
 <linearGradient id="sc15f615aa5" gradientUnits="userSpaceOnUse" x1="216.8" y1="226.9" x2="219.1" y2="214.1"><stop stop-color="#b7670e"/><stop offset="1" stop-color="#e48112"/></linearGradient>
@@ -6161,7 +6115,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <polyline points="194.7,104.7 202.2,104.7 209.6,104.2" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <linearGradient id="s94963b3564" gradientUnits="userSpaceOnUse" x1="262.4" y1="186.2" x2="259.2" y2="177.3"><stop stop-color="#ffb01a"/><stop offset="1" stop-color="#ffc01d"/></linearGradient>
 <polygon points="266.4,184.8 266.8,184.2 265.2,175.1 264.7,175.4 263.8,175.7 252.8,188.9 252.9,189.6 252.9,190.1 265.7,185.6" fill="url(#s94963b3564)" stroke="url(#s94963b3564)" stroke-width="0.5"/>
-<line x1="257.2" y1="195.9" x2="257.8" y2="185.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s693441ae0b" gradientUnits="userSpaceOnUse" x1="259.6" y1="139.3" x2="266.0" y2="144.7"><stop stop-color="#ffe523"/><stop offset="1" stop-color="#ffe022"/></linearGradient>
 <polygon points="267.3,143.0 267.6,142.4 263.8,134.5 263.4,134.7 262.7,135.0 256.6,147.0 256.9,147.6 257.0,148.1 266.9,143.7" fill="url(#s693441ae0b)" stroke="url(#s693441ae0b)" stroke-width="0.5"/>
 <linearGradient id="s2f7e62e418" gradientUnits="userSpaceOnUse" x1="129.3" y1="142.4" x2="141.7" y2="135.8"><stop stop-color="#db7c11"/><stop offset="1" stop-color="#ff9516"/></linearGradient>
@@ -6209,7 +6162,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <linearGradient id="s410e4ce12b" gradientUnits="userSpaceOnUse" x1="133.6" y1="135.2" x2="147.2" y2="134.8"><stop stop-color="#f08713"/><stop offset="1" stop-color="#ff9f18"/></linearGradient>
 <polygon points="143.5,139.1 144.1,138.9 147.6,131.1 147.1,131.0 146.4,130.7 133.9,134.2 133.6,134.9 133.4,135.3 142.7,139.3" fill="url(#s410e4ce12b)" stroke="url(#s410e4ce12b)" stroke-width="0.5"/>
 <polyline points="129.2,132.4 133.6,134.9 138.5,137.0" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<line x1="131.1" y1="134.7" x2="143.0" y2="138.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sdeb3043074" gradientUnits="userSpaceOnUse" x1="258.8" y1="146.0" x2="264.5" y2="152.9"><stop stop-color="#ffe323"/><stop offset="1" stop-color="#ffda22"/></linearGradient>
 <polygon points="256.9,147.6 256.5,148.1 259.4,156.8 259.9,156.6 260.6,156.3 267.6,143.6 267.3,143.0 267.1,142.6 257.2,146.9" fill="url(#sdeb3043074)" stroke="url(#sdeb3043074)" stroke-width="0.5"/>
 <polyline points="265.4,138.9 267.3,143.0 269.1,147.4" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -6246,12 +6198,10 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <polygon points="184.5,115.7 185.1,115.4 186.4,109.6 185.9,109.6 185.0,109.5 175.7,113.8 175.4,114.5 175.3,114.9 183.7,116.1" fill="url(#s59ecbf0efd)" stroke="url(#s59ecbf0efd)" stroke-width="0.5"/>
 <linearGradient id="s78c6111122" gradientUnits="userSpaceOnUse" x1="260.6" y1="176.8" x2="257.5" y2="167.7"><stop stop-color="#ffc01d"/><stop offset="1" stop-color="#ffcf1f"/></linearGradient>
 <polygon points="264.7,175.4 265.1,174.8 263.0,165.7 262.5,165.9 261.6,166.2 251.4,179.3 251.5,179.9 251.6,180.4 264.1,176.1" fill="url(#s78c6111122)" stroke="url(#s78c6111122)" stroke-width="0.5"/>
-<line x1="258.4" y1="175.5" x2="264.7" y2="167.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s7179940c7e" gradientUnits="userSpaceOnUse" x1="195.7" y1="109.5" x2="197.9" y2="114.5"><stop stop-color="#ffc61d"/><stop offset="1" stop-color="#ffce1f"/></linearGradient>
 <polygon points="194.2,110.1 193.7,110.4 193.3,116.3 193.8,116.3 194.7,116.3 202.7,110.7 202.7,110.1 202.6,109.6 195.0,109.6" fill="url(#s7179940c7e)" stroke="url(#s7179940c7e)" stroke-width="0.5"/>
 <linearGradient id="s6f05ce878d" gradientUnits="userSpaceOnUse" x1="258.5" y1="187.6" x2="255.3" y2="178.6"><stop stop-color="#ffb01a"/><stop offset="1" stop-color="#ffc01d"/></linearGradient>
 <polygon points="251.5,179.9 251.1,180.4 252.4,189.7 252.9,189.6 253.8,189.2 264.8,176.0 264.7,175.4 264.6,174.9 252.1,179.2" fill="url(#s6f05ce878d)" stroke="url(#s6f05ce878d)" stroke-width="0.5"/>
-<line x1="257.8" y1="185.8" x2="258.4" y2="175.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s5296432a1a" gradientUnits="userSpaceOnUse" x1="226.5" y1="120.3" x2="224.4" y2="113.5"><stop stop-color="#ffe323"/><stop offset="1" stop-color="#ffdb21"/></linearGradient>
 <polygon points="221.5,114.4 221.1,114.8 223.4,121.2 223.9,121.1 224.6,121.0 230.3,113.1 230.1,112.5 229.8,112.1 221.9,113.8" fill="url(#s5296432a1a)" stroke="url(#s5296432a1a)" stroke-width="0.5"/>
 <linearGradient id="sa143173d91" gradientUnits="userSpaceOnUse" x1="164.9" y1="216.7" x2="172.6" y2="204.6"><stop stop-color="#96540b"/><stop offset="1" stop-color="#c77010"/></linearGradient>
@@ -6452,7 +6402,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <linearGradient id="s422f9743d3" gradientUnits="userSpaceOnUse" x1="241.3" y1="183.3" x2="240.8" y2="170.7"><stop stop-color="#ffbd1d"/><stop offset="1" stop-color="#ffcf20"/></linearGradient>
 <polygon points="236.0,173.6 235.5,174.0 236.8,183.5 237.2,183.5 238.1,183.2 249.9,170.9 249.8,170.3 249.7,169.8 236.6,173.0" fill="url(#s422f9743d3)" stroke="url(#s422f9743d3)" stroke-width="0.5"/>
 <polyline points="242.9,171.9 249.8,170.3 256.2,168.1" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<line x1="244.8" y1="171.1" x2="258.4" y2="175.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s880b13a941" gradientUnits="userSpaceOnUse" x1="148.5" y1="171.3" x2="157.1" y2="159.8"><stop stop-color="#e27f12"/><stop offset="1" stop-color="#ff9c18"/></linearGradient>
 <polygon points="149.4,160.8 148.9,161.0 146.8,170.2 147.3,170.4 148.1,170.6 162.6,164.6 162.7,164.0 162.8,163.5 150.2,160.5" fill="url(#s880b13a941)" stroke="url(#s880b13a941)" stroke-width="0.5"/>
 <linearGradient id="sb2bc3ec260" gradientUnits="userSpaceOnUse" x1="151.0" y1="149.8" x2="165.2" y2="142.8"><stop stop-color="#ff9b17"/><stop offset="1" stop-color="#ffb41c"/></linearGradient>
@@ -6485,7 +6434,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <polygon points="166.4,145.4 167.0,145.1 169.1,136.8 168.6,136.7 167.7,136.5 154.7,142.0 154.5,142.6 154.4,143.1 165.7,145.7" fill="url(#s5bf3a98ecc)" stroke="url(#s5bf3a98ecc)" stroke-width="0.5"/>
 <polyline points="149.0,140.9 154.5,142.6 160.5,144.0" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <polyline points="156.0,138.4 154.5,142.6 153.2,147.1" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<line x1="143.0" y1="138.5" x2="155.1" y2="142.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="se8b496e014" gradientUnits="userSpaceOnUse" x1="193.9" y1="207.8" x2="197.3" y2="194.6"><stop stop-color="#de7c12"/><stop offset="1" stop-color="#ff9917"/></linearGradient>
 <polygon points="190.5,197.1 190.0,197.4 189.8,206.8 190.3,206.8 191.3,206.8 206.7,197.7 206.7,197.1 206.7,196.6 191.3,196.6" fill="url(#se8b496e014)" stroke="url(#se8b496e014)" stroke-width="0.5"/>
 <polyline points="190.4,202.0 190.3,206.8 190.3,211.5" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -6562,7 +6510,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <polyline points="235.2,168.8 236.0,173.6 236.6,178.6" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <linearGradient id="sc6ea776106" gradientUnits="userSpaceOnUse" x1="163.7" y1="153.3" x2="177.0" y2="144.3"><stop stop-color="#ffaa1a"/><stop offset="1" stop-color="#ffc21e"/></linearGradient>
 <polygon points="166.4,145.4 165.9,145.6 164.0,154.4 164.5,154.5 165.3,154.6 178.9,147.8 179.0,147.2 179.1,146.7 167.2,145.0" fill="url(#sc6ea776106)" stroke="url(#sc6ea776106)" stroke-width="0.5"/>
-<line x1="155.1" y1="142.4" x2="167.4" y2="146.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s91d56ce325" gradientUnits="userSpaceOnUse" x1="167.2" y1="147.1" x2="181.4" y2="141.0"><stop stop-color="#ffb41c"/><stop offset="1" stop-color="#ffc81f"/></linearGradient>
 <polygon points="179.0,147.2 179.6,146.9 180.8,138.5 180.3,138.4 179.4,138.3 166.6,144.7 166.4,145.4 166.3,145.9 178.2,147.6" fill="url(#s91d56ce325)" stroke="url(#s91d56ce325)" stroke-width="0.5"/>
 <polyline points="160.5,144.0 166.4,145.4 172.7,146.3" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -6593,7 +6540,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <linearGradient id="sb274367303" gradientUnits="userSpaceOnUse" x1="223.5" y1="176.5" x2="227.0" y2="162.1"><stop stop-color="#ffc51f"/><stop offset="1" stop-color="#ffd822"/></linearGradient>
 <polygon points="220.4,166.1 219.9,166.4 220.8,176.0 221.3,175.9 222.2,175.8 234.5,164.5 234.4,163.9 234.3,163.4 221.0,165.5" fill="url(#sb274367303)" stroke="url(#sb274367303)" stroke-width="0.5"/>
 <polyline points="233.5,159.2 234.4,163.9 235.2,168.8" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<line x1="231.4" y1="166.8" x2="244.8" y2="171.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sa1532d16f7" gradientUnits="userSpaceOnUse" x1="203.3" y1="145.2" x2="216.2" y2="137.5"><stop stop-color="#ffda22"/><stop offset="1" stop-color="#ffe524"/></linearGradient>
 <polygon points="204.6,139.3 204.2,139.6 204.6,148.1 205.1,148.1 205.9,148.1 216.8,139.0 216.7,138.4 216.7,137.9 205.3,138.7" fill="url(#sa1532d16f7)" stroke="url(#sa1532d16f7)" stroke-width="0.5"/>
 <linearGradient id="s52e0a19191" gradientUnits="userSpaceOnUse" x1="166.4" y1="157.5" x2="180.0" y2="148.8"><stop stop-color="#ffaa1a"/><stop offset="1" stop-color="#ffc21e"/></linearGradient>
@@ -6623,7 +6569,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <linearGradient id="sc133ba2d66" gradientUnits="userSpaceOnUse" x1="176.9" y1="155.3" x2="189.8" y2="145.3"><stop stop-color="#ffb91d"/><stop offset="1" stop-color="#ffcf20"/></linearGradient>
 <polygon points="179.0,147.2 178.5,147.5 177.3,156.4 177.8,156.5 178.7,156.6 192.0,148.8 192.0,148.2 192.0,147.7 179.8,146.8" fill="url(#sc133ba2d66)" stroke="url(#sc133ba2d66)" stroke-width="0.5"/>
 <polyline points="172.7,146.3 179.0,147.2 185.5,147.7" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<line x1="167.4" y1="146.3" x2="179.8" y2="150.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sdb31afee14" gradientUnits="userSpaceOnUse" x1="212.8" y1="180.1" x2="219.3" y2="165.6"><stop stop-color="#ffbb1d"/><stop offset="1" stop-color="#ffd121"/></linearGradient>
 <polygon points="221.3,175.9 221.8,175.5 220.9,166.0 220.4,166.1 219.5,166.1 206.2,176.5 206.2,177.1 206.2,177.6 220.6,176.5" fill="url(#sdb31afee14)" stroke="url(#sdb31afee14)" stroke-width="0.5"/>
 <polyline points="213.8,176.5 221.3,175.9 228.7,174.8" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -6642,7 +6587,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <polyline points="168.5,174.8 175.8,176.0 183.3,176.6" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <linearGradient id="sbbb94d78e1" gradientUnits="userSpaceOnUse" x1="211.8" y1="170.1" x2="218.7" y2="156.1"><stop stop-color="#ffc81f"/><stop offset="1" stop-color="#ffdb23"/></linearGradient>
 <polygon points="220.4,166.1 220.8,165.6 219.8,156.4 219.3,156.5 218.4,156.5 205.9,166.6 205.9,167.2 205.9,167.7 219.7,166.6" fill="url(#sbbb94d78e1)" stroke="url(#sbbb94d78e1)" stroke-width="0.5"/>
-<line x1="218.2" y1="162.6" x2="231.4" y2="166.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s8976872241" gradientUnits="userSpaceOnUse" x1="176.2" y1="165.6" x2="188.4" y2="154.1"><stop stop-color="#ffae1b"/><stop offset="1" stop-color="#ffc71f"/></linearGradient>
 <polygon points="177.8,156.5 177.3,156.8 176.2,166.1 176.7,166.1 177.6,166.2 191.6,158.1 191.6,157.5 191.6,157.0 178.6,156.1" fill="url(#s8976872241)" stroke="url(#s8976872241)" stroke-width="0.5"/>
 <linearGradient id="s92bae9b603" gradientUnits="userSpaceOnUse" x1="180.0" y1="159.4" x2="193.1" y2="149.6"><stop stop-color="#ffb91d"/><stop offset="1" stop-color="#ffcf20"/></linearGradient>
@@ -6651,7 +6595,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <polygon points="192.0,148.2 191.5,148.5 191.1,157.5 191.6,157.5 192.5,157.5 205.1,148.7 205.1,148.1 205.1,147.6 192.7,147.7" fill="url(#s2f6cab0426)" stroke="url(#s2f6cab0426)" stroke-width="0.5"/>
 <polyline points="192.2,143.7 192.0,148.2 191.8,152.8" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <polyline points="185.5,147.7 192.0,148.2 198.5,148.1" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<line x1="179.8" y1="150.3" x2="192.4" y2="154.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s289d499788" gradientUnits="userSpaceOnUse" x1="207.8" y1="177.7" x2="213.5" y2="163.4"><stop stop-color="#ffbb1d"/><stop offset="1" stop-color="#ffd121"/></linearGradient>
 <polygon points="205.9,167.2 205.4,167.5 205.7,177.1 206.2,177.1 207.1,177.0 220.4,166.7 220.4,166.1 220.3,165.6 206.6,166.6" fill="url(#s289d499788)" stroke="url(#s289d499788)" stroke-width="0.5"/>
 <linearGradient id="s295afd8574" gradientUnits="userSpaceOnUse" x1="206.3" y1="167.4" x2="214.0" y2="153.5"><stop stop-color="#ffc81f"/><stop offset="1" stop-color="#ffdb23"/></linearGradient>
@@ -6674,8 +6617,66 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <linearGradient id="s0e82aa253f" gradientUnits="userSpaceOnUse" x1="195.7" y1="170.7" x2="205.7" y2="157.6"><stop stop-color="#ffbc1d"/><stop offset="1" stop-color="#ffd221"/></linearGradient>
 <polygon points="205.9,167.2 206.4,166.8 206.0,157.5 205.5,157.5 204.6,157.5 191.3,166.6 191.2,167.2 191.2,167.7 205.1,167.7" fill="url(#s0e82aa253f)" stroke="url(#s0e82aa253f)" stroke-width="0.5"/>
 <polyline points="191.4,162.4 191.2,167.2 191.1,172.2" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="355.0" y1="55.1" x2="359.0" y2="50.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="350.9" y1="60.1" x2="355.0" y2="55.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="346.8" y1="65.3" x2="350.9" y2="60.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="342.5" y1="70.7" x2="346.8" y2="65.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="338.1" y1="76.1" x2="342.5" y2="70.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="333.7" y1="81.6" x2="338.1" y2="76.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="248.5" y1="349.4" x2="248.9" y2="342.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="329.1" y1="87.3" x2="333.7" y2="81.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="248.9" y1="342.1" x2="249.3" y2="334.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="249.3" y1="334.6" x2="249.8" y2="327.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="324.4" y1="93.2" x2="329.1" y2="87.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="249.8" y1="327.1" x2="250.2" y2="319.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="319.7" y1="99.1" x2="324.4" y2="93.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="250.2" y1="319.4" x2="250.6" y2="311.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="20.4" y1="99.3" x2="30.8" y2="102.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="314.8" y1="105.2" x2="319.7" y2="99.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="250.6" y1="311.5" x2="251.1" y2="303.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="30.8" y1="102.6" x2="41.4" y2="106.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="251.1" y1="303.6" x2="251.6" y2="295.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="41.4" y1="106.0" x2="52.1" y2="109.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="309.7" y1="111.5" x2="314.8" y2="105.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="52.1" y1="109.4" x2="62.9" y2="112.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="251.6" y1="295.5" x2="252.0" y2="287.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="62.9" y1="112.9" x2="73.9" y2="116.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="304.6" y1="117.9" x2="309.7" y2="111.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="252.0" y1="287.2" x2="252.5" y2="278.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="73.9" y1="116.4" x2="85.0" y2="120.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="252.5" y1="278.8" x2="253.0" y2="270.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="299.3" y1="124.5" x2="304.6" y2="117.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="85.0" y1="120.0" x2="96.3" y2="123.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="96.3" y1="123.6" x2="107.7" y2="127.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="253.0" y1="270.3" x2="253.5" y2="261.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="293.9" y1="131.2" x2="299.3" y2="124.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="107.7" y1="127.3" x2="119.3" y2="131.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="253.5" y1="261.6" x2="254.0" y2="252.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="119.3" y1="131.0" x2="131.1" y2="134.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="288.4" y1="138.1" x2="293.9" y2="131.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="254.0" y1="252.7" x2="254.5" y2="243.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="131.1" y1="134.7" x2="143.0" y2="138.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="143.0" y1="138.5" x2="155.1" y2="142.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="254.5" y1="243.7" x2="255.0" y2="234.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="282.7" y1="145.2" x2="288.4" y2="138.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="155.1" y1="142.4" x2="167.4" y2="146.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="255.0" y1="234.5" x2="255.6" y2="225.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="167.4" y1="146.3" x2="179.8" y2="150.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="276.9" y1="152.5" x2="282.7" y2="145.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="255.6" y1="225.1" x2="256.1" y2="215.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="179.8" y1="150.3" x2="192.4" y2="154.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="270.9" y1="159.9" x2="276.9" y2="152.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="256.1" y1="215.6" x2="256.7" y2="205.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="192.4" y1="154.4" x2="205.2" y2="158.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="205.2" y1="158.5" x2="218.2" y2="162.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="256.7" y1="205.8" x2="257.2" y2="195.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="264.7" y1="167.6" x2="270.9" y2="159.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="218.2" y1="162.6" x2="231.4" y2="166.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="257.2" y1="195.9" x2="257.8" y2="185.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="231.4" y1="166.8" x2="244.8" y2="171.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="258.4" y1="175.5" x2="264.7" y2="167.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="257.8" y1="185.8" x2="258.4" y2="175.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="244.8" y1="171.1" x2="258.4" y2="175.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="248.5" y1="349.4" x2="46.5" y2="265.0" stroke="rgb(102,102,102)" stroke-width="1"/>
 <line x1="53.3" y1="267.9" x2="55.0" y2="265.9" stroke="rgb(102,102,102)" stroke-width="0.5"/>
 <line x1="81.7" y1="279.7" x2="83.3" y2="277.7" stroke="rgb(102,102,102)" stroke-width="0.5"/>

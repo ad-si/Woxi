@@ -7712,6 +7712,35 @@ mod plot3d_cuts {
       }
     }
   }
+
+  /// The box edges between two faces turned toward the viewer lie in
+  /// front of everything inside the box, so they are drawn over a solid
+  /// in it as a whole. Regression: their pieces were placed one by one
+  /// among the faces of a rotated cuboid (with tubes and spheres around
+  /// it), and some went under the cuboid, cutting the edge into dashes.
+  #[test]
+  fn front_box_edges_stay_over_a_solid_inside() {
+    let out = svg(
+      "With[{r = RollPitchYawMatrix[{1.1, 0.5, 0.7}, {1, 2, 3}]}, \
+        Graphics3D[{Red, Arrow[Tube[{{0, 0, 0}, {0, 0, .75}}, 0.015]], \
+          Green, Arrow[Tube[{{0, 0, 0}, {.75, 0, 0}}, 0.015]], \
+          Red, Sphere[r . # & /@ \
+            (0.5 Tuples[{{-.8, .8}, {-.8, .8}, {-.5, .5}}]), .02], \
+          LightBlue, GeometricTransformation[\
+            Cuboid[-{.4, .4, .25}, {.4, .4, .25}], r]}, \
+          PlotRange -> 0.7 {{-1, 1}, {-1, 1}, {-1.43, 1}}, \
+          BoxStyle -> Blue]]",
+    );
+    let blue: Vec<usize> = out
+      .match_indices("stroke=\"rgb(0,0,255)\"")
+      .map(|(i, _)| i)
+      .collect();
+    let first_face = out.find("<polygon").expect("faces");
+    let last_face = out.rfind("<polygon").expect("faces");
+    // Three front edges and three back edges, 20 pieces each.
+    assert_eq!(blue.iter().filter(|&&i| i > last_face).count(), 60);
+    assert!(blue.iter().filter(|&&i| i < first_face).count() >= 60);
+  }
 }
 
 /// The face and box a 3D `Text` label is set in.

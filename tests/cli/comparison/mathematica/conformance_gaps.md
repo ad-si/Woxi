@@ -14121,15 +14121,17 @@ The same holds for `LabelStyle -> {FontFamily -> "Times", …}`: a
 `ParametricPlot` or `Plot` frame's tick numbers stay sans-serif while
 Wolfram sets them in Times (seen in a Demonstration's color-bar insets).
 
-### `"M10DefaultDensityGradient"` is not a known color scheme
+### `"M10DefaultDensityGradient"` is known only at seven points
 
 Contour plots saved by Mathematica 14.1 and earlier color their bands and
 their `BarLegend` with `Blend["M10DefaultDensityGradient", #] &` (dark
 blue `RGBColor[0.148, 0.33, 0.54]` through gray and orange to
-`RGBColor[1., 0.95, 0.75]`). Woxi does not know that gradient's stops, so
-`Blend` of it stays unevaluated and a stored legend that uses it is drawn
-with the gray fallback ramp, while the stored plot's bands (explicit
-`RGBColor`s) are right. The exact stops have not been measured.
+`RGBColor[1., 0.95, 0.75]`). Woxi knows the gradient's colors at
+`t = k/6`, measured from the explicit band colors of a saved seven-band
+contour plot (band `k` is filled with the gradient at `k/6`), and blends
+linearly between them. Wolfram's own stops have not been measured, so a
+color between those points (a smooth legend ramp, a band of a plot with a
+different number of contours) can differ slightly.
 
 ### Named `Pane` widths other than `Medium`
 
