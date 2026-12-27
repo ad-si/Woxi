@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `Graphics` with a `PlotLabel` shows what lies just past the top of an
+    explicit `PlotRange` in the label's band, behind the label, unless
+    `PlotRangeClipping -> True` is given.
 - `ParametricPlot` and `PolarPlot` honor an explicit `PlotRangePadding`:
     it widens an explicit `PlotRange` and replaces the default margin
     around the curve, so primitives drawn just outside the range stay
