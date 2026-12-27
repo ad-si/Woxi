@@ -4873,6 +4873,9 @@ pub(crate) struct PlotOptions {
   /// The plain text of each series' `Tooltip` label (`None` = no tooltip),
   /// shown by a live widget while the pointer rests on the curve.
   pub curve_tooltips: Vec<Option<String>>,
+  /// Points of a list plot that show a `Tooltip` label of their own: per
+  /// series, each such point's coordinates and the plain text of its label.
+  pub point_tooltips: Vec<Vec<PointTooltip>>,
   /// The series each `plot_legends` entry stands for, when that is not
   /// simply the entry's own index (`ListPlot[{a, Legended[b, "l"], c}]`
   /// has one entry, for the second series).
@@ -4957,6 +4960,10 @@ pub(crate) struct PlotOptions {
   pub frame_label_top: Option<String>,
   /// Label on the right frame edge (FrameLabel 4-element form: right of {left,right})
   pub frame_label_right: Option<String>,
+  /// The angle (radians, counterclockwise) a `Rotate[label, θ]` turns the
+  /// bottom, left, top and right `FrameLabel` by, beyond the edge's own
+  /// orientation.
+  pub frame_label_rotations: [f64; 4],
   /// `RotateLabel`: whether the left and right frame labels are turned to
   /// read upward along their edge (the default) or stay upright.
   pub rotate_label: bool,
@@ -5314,6 +5321,7 @@ impl PlotOptions {
     self.frame_label_left = None;
     self.frame_label_top = None;
     self.frame_label_right = None;
+    self.frame_label_rotations = [0.0; 4];
     self.frame_label_bottom_graphic = None;
     self.frame_label_top_graphic = None;
   }
@@ -5385,6 +5393,7 @@ impl Default for PlotOptions {
       max_recursion: 6,
       plot_legends: Vec::new(),
       curve_tooltips: Vec::new(),
+      point_tooltips: Vec::new(),
       legend_series: Vec::new(),
       legend_position: LegendPosition::default(),
       legend_positions: Vec::new(),
@@ -5423,6 +5432,7 @@ impl Default for PlotOptions {
       frame_label_left: None,
       frame_label_top: None,
       frame_label_right: None,
+      frame_label_rotations: [0.0; 4],
       rotate_label: true,
       frame_label_bottom_graphic: None,
       frame_label_top_graphic: None,
@@ -5727,6 +5737,81 @@ pub(crate) fn dash_len(d: f64, reference: f64, px_per_unit: f64) -> f64 {
   len.max(0.5)
 }
 
+/// A plotted point's coordinates and the text its `Tooltip` shows.
+pub(crate) type PointTooltip = ((f64, f64), String);
+
+/// Where the plotting area (`x`, `y`, `width`, `height` on screen) shows a
+/// data point, given the displayed ranges and which axes are logarithmic:
+/// `None` for a point outside the area, and no mapping at all for a range
+/// that cannot be drawn.
+fn data_to_screen(
+  (plot_x0, plot_y0, plot_w, plot_h): (f64, f64, f64, f64),
+  (x_min, x_max): (f64, f64),
+  (y_min, y_max): (f64, f64),
+  (log_x, log_y): (bool, bool),
+) -> Option<impl Fn((f64, f64)) -> Option<(f64, f64)>> {
+  let to_axis = |v: f64, log: bool| if log { v.ln() } else { v };
+  let (x_min, x_max) = (to_axis(x_min, log_x), to_axis(x_max, log_x));
+  let (y_min, y_max) = (to_axis(y_min, log_y), to_axis(y_max, log_y));
+  let (xr, yr) = (x_max - x_min, y_max - y_min);
+  if !crate::functions::plot_epilog::span_is_drawable(x_min, x_max)
+    || !crate::functions::plot_epilog::span_is_drawable(y_min, y_max)
+  {
+    return None;
+  }
+  Some(move |(x, y): (f64, f64)| {
+    let px = plot_x0 + (to_axis(x, log_x) - x_min) / xr * plot_w;
+    let py = plot_y0 + (y_max - to_axis(y, log_y)) / yr * plot_h;
+    (px.is_finite()
+      && py.is_finite()
+      && (plot_x0..=plot_x0 + plot_w).contains(&px)
+      && (plot_y0..=plot_y0 + plot_h).contains(&py))
+    .then_some((px, py))
+  })
+}
+
+/// Invisible hover areas over the points that have a `Tooltip` label of
+/// their own, in the form [`render_curve_tooltip_areas`] gives a curve's. A
+/// point on top of the previous one (less than a pixel away) gets none, so
+/// densely sampled data doesn't pile up areas the pointer can't tell apart.
+fn render_point_tooltip_areas(
+  tooltips: &[Vec<PointTooltip>],
+  to_screen: &impl Fn((f64, f64)) -> Option<(f64, f64)>,
+) -> String {
+  use crate::functions::graphics::{TOOLTIP_HIT_ID_PREFIX, hex_encode};
+  let scale = RESOLUTION_SCALE as f64;
+  // The area reaches this far from the point on every side.
+  let pad = 5.0 * scale;
+  let mut out = String::new();
+  for points in tooltips {
+    let mut last: Option<(f64, f64)> = None;
+    for (point, tip) in points {
+      let Some((px, py)) = to_screen(*point) else {
+        continue;
+      };
+      if tip.is_empty()
+        || last.is_some_and(|(lx, ly)| {
+          (px - lx).abs() < scale && (py - ly).abs() < scale
+        })
+      {
+        continue;
+      }
+      last = Some((px, py));
+      out.push_str(&format!(
+        "<g id=\"{TOOLTIP_HIT_ID_PREFIX}{}\"><rect x=\"{:.1}\" y=\"{:.1}\" \
+         width=\"{:.1}\" height=\"{:.1}\" fill=\"#000\" \
+         fill-opacity=\"0.001\"/></g>\n",
+        hex_encode(tip),
+        px - pad,
+        py - pad,
+        2.0 * pad,
+        2.0 * pad
+      ));
+    }
+  }
+  out
+}
+
 /// Invisible hover areas along each curve that has a `Tooltip` label: the
 /// curve's on-screen line cut into short pieces, each a nearly transparent
 /// rectangle (padded around the line) in a group whose id carries the label
@@ -5737,21 +5822,9 @@ pub(crate) fn dash_len(d: f64, reference: f64, px_per_unit: f64) -> f64 {
 fn render_curve_tooltip_areas(
   all_points: &[Vec<(f64, f64)>],
   tooltips: &[Option<String>],
-  (plot_x0, plot_y0, plot_w, plot_h): (f64, f64, f64, f64),
-  (x_min, x_max): (f64, f64),
-  (y_min, y_max): (f64, f64),
-  (log_x, log_y): (bool, bool),
+  to_screen: &impl Fn((f64, f64)) -> Option<(f64, f64)>,
 ) -> String {
   use crate::functions::graphics::{TOOLTIP_HIT_ID_PREFIX, hex_encode};
-  let to_axis = |v: f64, log: bool| if log { v.ln() } else { v };
-  let (x_min, x_max) = (to_axis(x_min, log_x), to_axis(x_max, log_x));
-  let (y_min, y_max) = (to_axis(y_min, log_y), to_axis(y_max, log_y));
-  let (xr, yr) = (x_max - x_min, y_max - y_min);
-  if !crate::functions::plot_epilog::span_is_drawable(x_min, x_max)
-    || !crate::functions::plot_epilog::span_is_drawable(y_min, y_max)
-  {
-    return String::new();
-  }
   let scale = RESOLUTION_SCALE as f64;
   // A piece spans at most this many pixels either way; the area reaches
   // this far past the line on every side.
@@ -5783,20 +5856,14 @@ fn render_curve_tooltip_areas(
       ));
     };
     let mut piece: Vec<(f64, f64)> = Vec::new();
-    for &(x, y) in points {
-      let px = plot_x0 + (to_axis(x, log_x) - x_min) / xr * plot_w;
-      let py = plot_y0 + (y_max - to_axis(y, log_y)) / yr * plot_h;
-      let inside = px.is_finite()
-        && py.is_finite()
-        && (plot_x0..=plot_x0 + plot_w).contains(&px)
-        && (plot_y0..=plot_y0 + plot_h).contains(&py);
-      if !inside {
+    for &point in points {
+      let Some((px, py)) = to_screen(point) else {
         if !piece.is_empty() {
           emit(&piece);
           piece.clear();
         }
         continue;
-      }
+      };
       // A long segment (a straight stretch sampled sparsely) is walked in
       // steps, so no piece has to span more than one short stretch of it.
       let steps = piece.last().map_or(1, |&(lx, ly)| {
@@ -6346,6 +6413,66 @@ pub(crate) fn plot_labels_svg(
          fill=\"{fill}\"{keep}>{markup}</text>\n",
     )
   };
+  // The width and height a label takes drawn upright: a stacked-fraction
+  // picture's own size, else its text's.
+  let upright_size = |label: &str| {
+    crate::functions::graphics::axes_label_picture_size(label).map_or_else(
+      || {
+        (
+          upright_width(label),
+          block_height(lines_of(label), pt_of(label)) * sf,
+        )
+      },
+      |(w, h)| (w * sf, h * sf),
+    )
+  };
+  // How far `edge`'s label reaches away from the frame and along it before
+  // a `Rotate` turns it.
+  let natural_extent = |edge: usize, label: &str| {
+    let (w, h) = upright_size(label);
+    if edge % 2 == 1 && !opts.rotate_label {
+      (w, h)
+    } else {
+      (h, w)
+    }
+  };
+  // A `Rotate[label, θ]` FrameLabel: the edge's markup (appended to
+  // `labels_svg` from `start` on) turned by θ about its center, the turned
+  // box keeping the edge's gap from the frame.
+  let turn_edge_label = |labels_svg: &mut String,
+                         start: usize,
+                         edge: usize,
+                         label: Option<&String>| {
+    let angle = opts.frame_label_rotations[edge];
+    let Some(label) = label.filter(|l| !l.is_empty()) else {
+      return;
+    };
+    if angle == 0.0 || labels_svg.len() == start {
+      return;
+    }
+    let extent = natural_extent(edge, label);
+    let across = extent.0;
+    let center = match edge {
+      0 => (plot_x0 + plot_w / 2.0, bottom_label_top + across / 2.0),
+      1 => (
+        plot_x0 - room_left - gap - across / 2.0,
+        margin_top + plot_h / 2.0,
+      ),
+      2 => (
+        plot_x0 + plot_w / 2.0,
+        margin_top - room_top - gap - across / 2.0,
+      ),
+      _ => (
+        plot_x0 + plot_w + room_right + gap + across / 2.0,
+        margin_top + plot_h / 2.0,
+      ),
+    };
+    let markup = labels_svg.split_off(start);
+    labels_svg.push_str(&turned_frame_label_svg(
+      &markup, edge, angle, extent, center,
+    ));
+  };
+  let bottom_start = labels_svg.len();
   if let Some(x_label) = &opts.frame_label_bottom
     && let Some(h) = picture_h(x_label)
   {
@@ -6370,6 +6497,20 @@ pub(crate) fn plot_labels_svg(
       fill = edge_fill(0),
     ));
   }
+  turn_edge_label(
+    &mut labels_svg,
+    bottom_start,
+    0,
+    opts.frame_label_bottom.as_ref(),
+  );
+  if let Some(x_label) = &opts.frame_label_bottom
+    && opts.frame_label_rotations[0] != 0.0
+    && bottom_text_h > 0.0
+  {
+    let (across, along) = natural_extent(0, x_label);
+    bottom_text_h =
+      frame_label_turned_extent(across, along, opts.frame_label_rotations[0]);
+  }
   // A `FrameLabel` that is a `Grid[…]`/`TableForm[…]` is embedded as a
   // picture, scaled to the frame's width, instead of drawn as text.
   if let Some(graphic) = &opts.frame_label_bottom_graphic {
@@ -6391,6 +6532,7 @@ pub(crate) fn plot_labels_svg(
       gh,
     ));
   }
+  let left_start = labels_svg.len();
   if let Some(y_label) = &opts.frame_label_left
     && let Some(h) = picture_h(y_label)
   {
@@ -6426,6 +6568,12 @@ pub(crate) fn plot_labels_svg(
       fill = edge_fill(1),
     ));
   }
+  turn_edge_label(
+    &mut labels_svg,
+    left_start,
+    1,
+    opts.frame_label_left.as_ref(),
+  );
 
   // AxesLabel: at the far end of each axis, the way Wolfram writes it.
   let x_scale = AxisScale {
@@ -6492,6 +6640,7 @@ pub(crate) fn plot_labels_svg(
   }
 
   // Top FrameLabel: 6 pt above the frame (and its tick labels).
+  let top_start = labels_svg.len();
   if let Some(top_label) = &opts.frame_label_top
     && let Some(h) = picture_h(top_label)
   {
@@ -6523,6 +6672,7 @@ pub(crate) fn plot_labels_svg(
       ));
     }
   }
+  turn_edge_label(&mut labels_svg, top_start, 2, opts.frame_label_top.as_ref());
 
   // A top `FrameLabel` drawn as a picture sits just above the frame.
   if let Some(graphic) = &opts.frame_label_top_graphic {
@@ -6540,6 +6690,7 @@ pub(crate) fn plot_labels_svg(
 
   // Right FrameLabel: 6 pt right of the frame, reading upwards like the
   // left one (the glyphs rise to the left of the baseline).
+  let right_start = labels_svg.len();
   if let Some(right_label) = &opts.frame_label_right
     && let Some(h) = picture_h(right_label)
   {
@@ -6571,6 +6722,12 @@ pub(crate) fn plot_labels_svg(
       fill = edge_fill(3),
     ));
   }
+  turn_edge_label(
+    &mut labels_svg,
+    right_start,
+    3,
+    opts.frame_label_right.as_ref(),
+  );
 
   // PlotLabel: centered over the plotting area in its own band at the top.
   if let Some(sl) = &opts.plot_label
@@ -6619,34 +6776,11 @@ pub(crate) fn plot_labels_svg(
     }
     let title_pitch = line_pitch(fs / sf) * sf;
     labels_svg.push_str(&title_frame_svg(sl, cx, ty, fs, sf, title_pitch));
-    // A `Column` title lines its rows up at one edge (the left one unless
-    // it asks otherwise), the block as a whole centered over the plot;
-    // every other title centers each line on its own.
-    let alignment = if sl.extra_lines.is_empty() || !sl.segments.is_empty() {
-      crate::functions::graphics::ColumnAlignment::Center
-    } else {
-      sl.line_alignment
-    };
-    let anchor = alignment.text_anchor();
-    let bold = if sl.bold {
-      plot_padding::BOLD_WIDTH_SCALE
-    } else {
-      1.0
-    };
-    let tx = if alignment == crate::functions::graphics::ColumnAlignment::Center
-    {
-      cx
-    } else {
-      let w = sl.widest_line_width(fs / sf, fit) * sf * bold;
-      alignment.anchor_x(cx, w)
-    };
-    // The lines of one item of a `Column` center on that item.
-    let line_xs: Vec<f64> = sl
-      .line_group_shifts(alignment, fs / sf, fit, sf * bold)
-      .iter()
-      .map(|shift| tx + shift)
-      .collect();
-    let tx = line_xs.first().copied().unwrap_or(tx);
+    let crate::functions::chart::AlignedTitle {
+      anchor,
+      x: tx,
+      body,
+    } = sl.aligned_title(cx, fs, sf, fit, sl.bold, title_pitch);
     // A plain string with line breaks stacks its lines too.
     let body = if sl.markup.is_none()
       && sl.extra_line_count() == 0
@@ -6660,10 +6794,8 @@ pub(crate) fn plot_labels_svg(
         cx,
         title_pitch,
       )
-    } else if sl.line_groups.is_empty() {
-      sl.svg_scaled_stacked(sf * fit, tx, title_pitch)
     } else {
-      sl.svg_scaled_stacked_at(sf * fit, &line_xs, title_pitch)
+      body
     };
     if !sl.segments.is_empty() {
       // Center the line on the band the tallest picture claims.
@@ -6812,12 +6944,16 @@ fn chart_title_svg(
     return frame
       + &inline_segments_svg(&sl.segments, cx, ty, fs, fill, style_attrs, sf);
   }
+  // The boldness of a chart's `LabelStyle` reaches the title through its
+  // style attributes.
+  let bold = style_attrs.contains("font-weight=\"bold\"");
+  let crate::functions::chart::AlignedTitle { anchor, x, body } =
+    sl.aligned_title(cx, fs, sf, 1.0, bold, pitch);
   frame
     + &format!(
-      "<text x=\"{cx:.decimals$}\" y=\"{ty:.decimals$}\" text-anchor=\"middle\" \
+      "<text x=\"{x:.decimals$}\" y=\"{ty:.decimals$}\" text-anchor=\"{anchor}\" \
        font-family=\"sans-serif\" font-size=\"{fs:.0}\" \
-       fill=\"{fill}\"{style_attrs}>{}</text>\n",
-      sl.svg_scaled_stacked(sf, cx, pitch)
+       fill=\"{fill}\"{style_attrs}>{body}</text>\n",
     )
 }
 
@@ -7454,6 +7590,67 @@ fn without_axis_only_ticks(
   }
   out.ticks_from_axes_option = (false, false);
   std::borrow::Cow::Owned(out)
+}
+
+/// How far a label reaching `across` away from its edge and `along` it
+/// reaches away from the edge once turned by `angle` radians.
+pub(crate) fn frame_label_turned_extent(
+  across: f64,
+  along: f64,
+  angle: f64,
+) -> f64 {
+  (across * angle.cos()).abs() + (along * angle.sin()).abs()
+}
+
+/// The markup of `edge`'s (bottom, left, top, right) `FrameLabel`, drawn
+/// centered on `center` reaching `across` away from the frame and `along`
+/// it, turned by a `Rotate`'s `angle` (radians, counterclockwise) about its
+/// center and moved outward so the turned box keeps the edge's gap from the
+/// frame.
+pub(crate) fn turned_frame_label_svg(
+  markup: &str,
+  edge: usize,
+  angle: f64,
+  (across, along): (f64, f64),
+  (cx, cy): (f64, f64),
+) -> String {
+  let outward =
+    (frame_label_turned_extent(across, along, angle) - across) / 2.0;
+  let (sx, sy) = match edge {
+    0 => (0.0, outward),
+    1 => (-outward, 0.0),
+    2 => (0.0, -outward),
+    _ => (outward, 0.0),
+  };
+  // SVG turns clockwise for a positive angle; Wolfram counterclockwise.
+  format!(
+    "<g transform=\"translate({:.1},{:.1}) rotate({:.4}) translate({:.1},{:.1})\">\n{markup}</g>\n",
+    cx + sx,
+    cy + sy,
+    -angle.to_degrees(),
+    -cx,
+    -cy,
+  )
+}
+
+/// The room `Rotate`d `FrameLabel`s take: each turned label reaches as far
+/// from its edge (`across`) and along it (`lengths`) as its turned box.
+pub(crate) fn turn_frame_label_extents(
+  across: &mut [Option<f64>; 4],
+  lengths: &mut [f64; 4],
+  rotations: [f64; 4],
+) {
+  for edge in 0..4 {
+    let angle = rotations[edge];
+    if angle == 0.0 {
+      continue;
+    }
+    if let Some(a) = across[edge] {
+      let l = lengths[edge];
+      across[edge] = Some(frame_label_turned_extent(a, l, angle));
+      lengths[edge] = frame_label_turned_extent(l, a, angle);
+    }
+  }
 }
 
 /// `FrameLabel` captions the frame's edges, so a plot without a frame
@@ -9159,8 +9356,11 @@ fn generate_svg_with_options(
   }
 
   // A `Tooltip`-wrapped curve gets invisible hover areas along its line,
-  // which a live widget (Woxi Studio) shows the label over.
-  if opts.curve_tooltips.iter().any(Option::is_some) {
+  // which a live widget (Woxi Studio) shows the label over; points with a
+  // label of their own get theirs on top.
+  if opts.curve_tooltips.iter().any(Option::is_some)
+    || opts.point_tooltips.iter().any(|points| !points.is_empty())
+  {
     let plot_x0 = margin_left as f64 + y_label_area as f64;
     let plot_y0 = top_margin as f64;
     let plot_w = render_width as f64
@@ -9171,14 +9371,16 @@ fn generate_svg_with_options(
       - top_margin as f64
       - margin_bottom as f64
       - x_label_area as f64;
-    let areas = render_curve_tooltip_areas(
-      all_points,
-      &opts.curve_tooltips,
+    let areas = data_to_screen(
       (plot_x0, plot_y0, plot_w, plot_h),
       (x_min, x_max),
       (y_min, y_max),
       (opts.log_x, opts.log_y),
-    );
+    )
+    .map_or_default(|to_screen| {
+      render_curve_tooltip_areas(all_points, &opts.curve_tooltips, &to_screen)
+        + &render_point_tooltip_areas(&opts.point_tooltips, &to_screen)
+    });
     if let Some(pos) = buf.rfind("</svg>") {
       buf.insert_str(pos, &areas);
     }
@@ -19694,6 +19896,10 @@ pub(crate) struct FrameLabels {
   /// The bottom, left, top and right labels given as an empty string —
   /// blank labels, which a plot still makes room for, unlike `None`.
   pub blank: [bool; 4],
+  /// The angle (radians, counterclockwise) a `Rotate[label, θ]` turns the
+  /// bottom, left, top and right labels by, beyond their edge's own
+  /// orientation.
+  pub rotations: [f64; 4],
 }
 
 impl FrameLabels {
@@ -20000,6 +20206,19 @@ pub(crate) fn parse_explicit_tick_entries(
         let label_expr =
           crate::functions::graphics::style_forms_as_style(&label_expr)
             .unwrap_or(label_expr);
+        // `Rotate[label, θ]` turns the label by θ counterclockwise: it is
+        // set as a picture of the turned label.
+        if let Some(picture) = crate::functions::graphics::rotated_label_svg(
+          &label_expr,
+          plot_padding::TICK_FONT,
+        ) {
+          return Some(ExplicitTick {
+            pos,
+            label: picture,
+            len: pair.get(2).and_then(tick_len),
+            style: pair.get(3).and_then(parse_style_directives),
+          });
+        }
         // An expression the plain-text label reader has no reading for
         // (`-Infinity`, i.e. `DirectedInfinity[-1]`) is still typeset the
         // way a graphic's `Text` sets it — `{-0.05, -Infinity}` labels its
@@ -20504,6 +20723,7 @@ pub(crate) fn apply_frame_label_option(value: &Expr, opts: &mut PlotOptions) {
   if !right.is_empty() {
     opts.frame_label_right = Some(right);
   }
+  opts.frame_label_rotations = fl.rotations;
 }
 
 /// Parse a `FrameLabel` option value, supporting both forms:
@@ -20534,62 +20754,60 @@ fn parse_frame_label_edges(value: &Expr) -> FrameLabels {
     if items.len() == 2
       && let (Expr::List(lr), Expr::List(bt)) = (&items[0], &items[1])
     {
-      if let Some(e) = lr.first() {
-        out.left = frame_label_entry(e);
-        out.pictures[1] = frame_label_picture(e);
-        out.blank[1] = is_blank_label(e);
-      }
-      if let Some(e) = lr.get(1) {
-        out.right = frame_label_entry(e);
-        out.pictures[3] = frame_label_picture(e);
-        out.blank[3] = is_blank_label(e);
-      }
-      if let Some(e) = bt.first() {
-        out.bottom = frame_label_entry(e);
-        out.bottom_graphic = frame_label_graphic(e);
-        out.pictures[0] = frame_label_picture(e);
-        out.blank[0] = is_blank_label(e);
-      }
-      if let Some(e) = bt.get(1) {
-        out.top = frame_label_entry(e);
-        out.top_graphic = frame_label_graphic(e);
-        out.pictures[2] = frame_label_picture(e);
-        out.blank[2] = is_blank_label(e);
+      for (edge, e) in [
+        (1, lr.first()),
+        (3, lr.get(1)),
+        (0, bt.first()),
+        (2, bt.get(1)),
+      ] {
+        if let Some(e) = e {
+          set_frame_label_edge(&mut out, edge, e);
+        }
       }
       return out;
     }
-    // 2-element form `{bottom, left}`.
-    if let Some(e) = items.first() {
-      out.bottom = frame_label_entry(e);
-      out.bottom_graphic = frame_label_graphic(e);
-      out.pictures[0] = frame_label_picture(e);
-      out.blank[0] = is_blank_label(e);
-    }
-    if let Some(e) = items.get(1) {
-      out.left = frame_label_entry(e);
-      out.pictures[1] = frame_label_picture(e);
-      out.blank[1] = is_blank_label(e);
-    }
-    // Flat 4-element form `{bottom, left, top, right}`.
-    if let Some(e) = items.get(2) {
-      out.top = frame_label_entry(e);
-      out.top_graphic = frame_label_graphic(e);
-      out.pictures[2] = frame_label_picture(e);
-      out.blank[2] = is_blank_label(e);
-    }
-    if let Some(e) = items.get(3) {
-      out.right = frame_label_entry(e);
-      out.pictures[3] = frame_label_picture(e);
-      out.blank[3] = is_blank_label(e);
+    // 2-element form `{bottom, left}`, or the flat 4-element form
+    // `{bottom, left, top, right}`.
+    for (edge, e) in items.iter().take(4).enumerate() {
+      set_frame_label_edge(&mut out, edge, e);
     }
   } else {
     // A bare label labels the bottom edge.
-    out.bottom = frame_label_entry(&val);
-    out.bottom_graphic = frame_label_graphic(&val);
-    out.pictures[0] = frame_label_picture(&val);
-    out.blank[0] = is_blank_label(&val);
+    set_frame_label_edge(&mut out, 0, &val);
   }
   out
+}
+
+/// Record the `FrameLabel` entry `e` of `edge` (bottom, left, top, right).
+/// A `Rotate[label, θ]` turns the label by θ beyond its edge's own
+/// orientation: the angle is kept in [`FrameLabels::rotations`] and the
+/// label itself parsed like any other.
+fn set_frame_label_edge(out: &mut FrameLabels, edge: usize, e: &Expr) {
+  let mut e = e;
+  let mut angle = 0.0;
+  while let Expr::FunctionCall { name, args } = e
+    && name == "Rotate"
+    && args.len() == 2
+    && let Some(a) = crate::functions::graphics::rotation_angle(&args[1])
+  {
+    angle += a;
+    e = &args[0];
+  }
+  out.rotations[edge] = angle;
+  let text = frame_label_entry(e);
+  match edge {
+    0 => out.bottom = text,
+    1 => out.left = text,
+    2 => out.top = text,
+    _ => out.right = text,
+  }
+  match edge {
+    0 => out.bottom_graphic = frame_label_graphic(e),
+    2 => out.top_graphic = frame_label_graphic(e),
+    _ => {}
+  }
+  out.pictures[edge] = frame_label_picture(e);
+  out.blank[edge] = is_blank_label(e);
 }
 
 /// Parse PlotLegends option value into a list of legend strings.

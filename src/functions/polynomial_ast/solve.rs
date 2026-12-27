@@ -6033,8 +6033,15 @@ fn solve_ast_exact_parts(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // rationals that rounded coefficients (`0.33333333333333337`) turn
     // into, and it can lose roots the elimination cannot express.
     let numeric = numeric_square_system_solutions(&args[0], &args[1]);
+    // Paths that ended at one root (a line all but tangent to a circle)
+    // leave the count of roots open; the exact route settles it.
+    let (numeric, merged) = match numeric {
+      Some((roots, merged)) => (Some(roots), merged),
+      None => (None, false),
+    };
     if let Some(numeric) = &numeric
       && system.has_huge_rationals()
+      && !merged
     {
       return Ok(system.announce(numeric.clone()));
     }
@@ -6048,9 +6055,10 @@ fn solve_ast_exact_parts(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       return Ok(system.announce(Expr::List(Vec::new().into())));
     }
-    let complete = numeric
-      .as_ref()
-      .is_none_or(|n| solution_count(n) == solution_count(&solved));
+    let complete = merged
+      || numeric
+        .as_ref()
+        .is_none_or(|n| solution_count(n) == solution_count(&solved));
     if solution_count(&solved) > 0 && complete {
       return system.numericize(solved);
     }
@@ -6342,13 +6350,14 @@ impl InexactSystem {
 
 /// The isolated solutions of a square polynomial system with numeric
 /// coefficients — as many equations as unknowns, all tied together —
-/// found numerically by homotopy continuation, as machine numbers.
+/// found numerically by homotopy continuation, as machine numbers, beside
+/// whether several paths ended at one of them (see `SquareSystemRoots`).
 /// `None` when the system is not of that shape or the continuation could
 /// not vouch for having found every solution.
 fn numeric_square_system_solutions(
   system: &Expr,
   unknowns: &Expr,
-) -> Option<Expr> {
+) -> Option<(Expr, bool)> {
   use super::homotopy::{Cx, Poly, solve_square_system};
   fn differences(e: &Expr, out: &mut Vec<Expr>) -> Option<()> {
     match e {
@@ -6442,8 +6451,9 @@ fn numeric_square_system_solutions(
       Some(Poly { terms })
     })
     .collect::<Option<_>>()?;
-  let roots = solve_square_system(&target)?;
-  Some(Expr::List(
+  let super::homotopy::SquareSystemRoots { roots, merged } =
+    solve_square_system(&target)?;
+  let solutions = Expr::List(
     roots
       .into_iter()
       .map(|root| {
@@ -6461,7 +6471,8 @@ fn numeric_square_system_solutions(
         )
       })
       .collect(),
-  ))
+  );
+  Some((solutions, merged))
 }
 
 /// Whether some second derivative of `eq` (an equation or expression) in
@@ -20420,21 +20431,25 @@ fn find_root_multivariate(
   // then cost a pass over each equation, where the symbolic Jacobian of a
   // large stage-by-stage model took most of a minute to differentiate and
   // simplify, and every entry was re-evaluated as an expression.
-  // Only for larger systems: a small one keeps the expression evaluation,
-  // whose last digits agree with Wolfram's.
-  let compiled: Option<Vec<NumNode>> = if n >= 8 {
-    eqns
-      .iter()
-      .map(|f| compile_numeric(f, &vars).filter(|node| !node.has_fallback()))
-      .collect()
-  } else {
-    None
-  };
+  // The Jacobian comes from the compiled gradient for systems of every
+  // size: differentiating and simplifying even a three-equation
+  // phase-equilibrium model symbolically took most of a second per
+  // FindRoot call, so a loop of a hundred solves (one per mole fraction)
+  // took over a minute. The residuals of a small system are still
+  // evaluated as expressions (see `compiled_residuals`), whose last digits
+  // agree with Wolfram's; the Jacobian only steers the Newton steps and
+  // does not change the root they converge to.
+  let compiled: Option<Vec<NumNode>> = eqns
+    .iter()
+    .map(|f| compile_numeric(f, &vars).filter(|node| !node.has_fallback()))
+    .collect();
+  let compiled_residuals = n >= 8;
   let mut jac: Vec<Vec<Option<Expr>>> = Vec::with_capacity(n);
   for f in &eqns {
     if compiled.is_some() {
-      // Not used: the compiled gradient stands for every entry.
-      jac.push(vec![Some(Expr::Integer(0)); n]);
+      // The compiled gradient stands for every entry; where it comes out
+      // non-finite, a central difference does.
+      jac.push(vec![None; n]);
       continue;
     }
     let mut row = Vec::with_capacity(n);
@@ -20465,9 +20480,10 @@ fn find_root_multivariate(
   // then cheaply rank-1 updated from the step already taken, so each
   // further iteration costs exactly the `n` evaluations needed for the
   // residual itself.
-  let needs_finite_diff = jac
-    .iter()
-    .any(|row| row.iter().any(std::option::Option::is_none));
+  let needs_finite_diff = compiled.is_none()
+    && jac
+      .iter()
+      .any(|row| row.iter().any(std::option::Option::is_none));
   let tol = 1e-13;
 
   // The point with the smallest residual seen so far, and that residual.
@@ -20670,7 +20686,7 @@ fn find_root_multivariate(
     // above already avoids by updating `best_x` right after each step.
     let eval_residual =
       |x: &[f64]| -> Result<(Vec<f64>, f64), InterpreterError> {
-        if let Some(nodes) = &compiled {
+        if let Some(nodes) = compiled.as_ref().filter(|_| compiled_residuals) {
           let fv: Vec<f64> = nodes.iter().map(|node| node.eval(x)).collect();
           if fv.iter().all(|v| v.is_finite()) {
             let resid = fv.iter().fold(0.0f64, |a, &b| a.max(b.abs()));

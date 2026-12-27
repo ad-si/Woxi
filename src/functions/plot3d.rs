@@ -959,6 +959,38 @@ fn face_grids_style(opts: &[Expr]) -> (String, f64) {
   )
 }
 
+/// A straight line in 3D, rounded: its unit direction and its point
+/// nearest the origin (see `straight_line_of`).
+type StraightLineKey = ([i64; 3], [i64; 3]);
+
+/// Key of the straight line through `a` and `b` (its direction, pointing
+/// the same way whichever end comes first, and its point nearest the
+/// origin, both rounded so collinear segments share a key; `tol` is the
+/// rounding scale of the point) and where `a` and `b` lie along it. `None`
+/// for a segment no longer than `tol`.
+fn straight_line_of(
+  a: Point3D,
+  b: Point3D,
+  tol: f64,
+) -> Option<(StraightLineKey, [f64; 2])> {
+  let v = [b.x - a.x, b.y - a.y, b.z - a.z];
+  let len = v_len(v);
+  if len.is_nan() || len <= tol {
+    return None;
+  }
+  let mut d = v_scale(v, 1.0 / len);
+  if let Some(&lead) = d.iter().find(|c| c.abs() > 1e-9)
+    && lead < 0.0
+  {
+    d = v_scale(d, -1.0);
+  }
+  let pa = [a.x, a.y, a.z];
+  let base = v_sub(pa, v_scale(d, v_dot(pa, d)));
+  let q = |x: f64, unit: f64| (x / unit).round() as i64;
+  let key = (d.map(|c| q(c, 1e-6)), base.map(|c| q(c, tol * 10.0)));
+  Some((key, [v_dot(pa, d), v_dot([b.x, b.y, b.z], d)]))
+}
+
 /// Lifts each line piece `pieces[n]` (`None` for a dot) that runs along an
 /// outline edge piece `outlines[j]` (on the same straight line, overlapping
 /// it over some length) to at least that edge's slot `outline_slots[j]`.
@@ -978,31 +1010,11 @@ fn lift_onto_outline_runs(
     .fold(0.0, f64::max)
     .max(1e-300);
   let tol = 1e-7 * extent;
-  // The straight line through `a` and `b`: its direction (pointing the
-  // same way whichever end comes first) and its point nearest the origin,
-  // both rounded so the pieces of one line share a key.
-  let line_of = |[a, b]: [Point3D; 2]| {
-    let v = [b.x - a.x, b.y - a.y, b.z - a.z];
-    let len = v_len(v);
-    if len.is_nan() || len <= tol {
-      return None;
-    }
-    let mut d = v_scale(v, 1.0 / len);
-    if let Some(&lead) = d.iter().find(|c| c.abs() > 1e-9)
-      && lead < 0.0
-    {
-      d = v_scale(d, -1.0);
-    }
-    let pa = [a.x, a.y, a.z];
-    let base = v_sub(pa, v_scale(d, v_dot(pa, d)));
-    let q = |x: f64, unit: f64| (x / unit).round() as i64;
-    let key = (d.map(|c| q(c, 1e-6)), base.map(|c| q(c, tol * 10.0)));
-    Some((key, d, [v_dot(pa, d), v_dot([b.x, b.y, b.z], d)]))
-  };
+  let line_of = |[a, b]: [Point3D; 2]| straight_line_of(a, b, tol);
   let mut by_line: std::collections::HashMap<_, Vec<(usize, [f64; 2])>> =
     std::collections::HashMap::new();
   for (j, seg) in outlines.iter().enumerate() {
-    if let Some((key, _, [s0, s1])) = line_of(*seg) {
+    if let Some((key, [s0, s1])) = line_of(*seg) {
       by_line
         .entry(key)
         .or_default()
@@ -1010,7 +1022,7 @@ fn lift_onto_outline_runs(
     }
   }
   for (n, piece) in pieces.iter().enumerate() {
-    let Some((key, _, [t0, t1])) = piece.and_then(line_of) else {
+    let Some((key, [t0, t1])) = piece.and_then(line_of) else {
       continue;
     };
     let (t0, t1) = (t0.min(t1), t0.max(t1));
@@ -1159,22 +1171,38 @@ fn front_outline_edges(
   tris: &[Triangle],
   camera: &Camera,
 ) -> Vec<bool> {
-  let key = |p: Point3D| {
-    let q = |v: f64| (v * 1e7).round() as i64;
-    (q(p.x), q(p.y), q(p.z))
-  };
-  let edge_key = |v: &[Point3D; 3], e: usize| {
-    let (a, b) = (key(v[e]), key(v[(e + 1) % 3]));
-    if a <= b { (a, b) } else { (b, a) }
-  };
-  let mut by_edge: std::collections::HashMap<_, Vec<(usize, usize)>> =
+  let n = verts.len();
+  let extent = verts
+    .iter()
+    .flatten()
+    .map(|p| p.x.abs().max(p.y.abs()).max(p.z.abs()))
+    .fold(0.0, f64::max)
+    .max(1e-300);
+  let tol = 1e-7 * extent;
+  // Two faces meet along an edge where an edge of each runs along the same
+  // straight line over some length. Their corners need not coincide: a
+  // face cut where another passes through it (see `split_interpenetrating`)
+  // meets its uncut neighbor along only a piece of the neighbor's edge.
+  let mut by_line: std::collections::HashMap<_, Vec<(usize, [f64; 2])>> =
     std::collections::HashMap::new();
+  for (k, v) in verts.iter().enumerate() {
+    for e in 0..3 {
+      if let Some((key, [s0, s1])) = straight_line_of(v[e], v[(e + 1) % 3], tol)
+      {
+        by_line
+          .entry(key)
+          .or_default()
+          .push((k * 3 + e, [s0.min(s1), s0.max(s1)]));
+      }
+    }
+  }
+  // Whether each edge meets an edge of another face, and the outline edge
+  // of another face it meets with the lowest index (the face across it).
+  let mut shared = vec![false; n * 3];
+  let mut across: Vec<Option<usize>> = vec![None; n * 3];
   // The faces joined by any shared edge (the triangles of one polygon
-  // meet along edges that are not outline edges) form one surface, with
-  // the first face found on each edge and how many share it.
-  let mut all_edges: std::collections::HashMap<_, (usize, usize)> =
-    std::collections::HashMap::new();
-  let mut parent: Vec<usize> = (0..verts.len()).collect();
+  // meet along edges that are not outline edges) form one surface.
+  let mut parent: Vec<usize> = (0..n).collect();
   fn root(parent: &mut [usize], mut k: usize) -> usize {
     while parent[k] != k {
       parent[k] = parent[parent[k]];
@@ -1182,61 +1210,74 @@ fn front_outline_edges(
     }
     k
   }
-  for (k, (v, t)) in verts.iter().zip(tris).enumerate() {
-    for e in 0..3 {
-      let edge = edge_key(v, e);
-      if t.boundary[e] {
-        by_edge.entry(edge).or_default().push((k, e));
-      }
-      match all_edges.entry(edge) {
-        std::collections::hash_map::Entry::Occupied(mut o) => {
-          let (first, count) = o.get_mut();
-          *count += 1;
-          let (a, b) = (root(&mut parent, *first), root(&mut parent, k));
-          parent[a] = b;
+  for edges in by_line.values_mut() {
+    edges.sort_by(|x, y| x.1[0].total_cmp(&y.1[0]));
+    for (i, &(ei, [s0, s1])) in edges.iter().enumerate() {
+      for &(ej, [t0, t1]) in &edges[i + 1..] {
+        if t0 >= s1 - tol {
+          break;
         }
-        std::collections::hash_map::Entry::Vacant(slot) => {
-          slot.insert((k, 1));
+        let (ki, kj) = (ei / 3, ej / 3);
+        if ki == kj || t1.min(s1) - t0.max(s0) <= tol {
+          continue;
+        }
+        shared[ei] = true;
+        shared[ej] = true;
+        let (a, b) = (root(&mut parent, ki), root(&mut parent, kj));
+        parent[a] = b;
+        if tris[ki].boundary[ei % 3] && tris[kj].boundary[ej % 3] {
+          for (from, to) in [(ei, ej), (ej, ei)] {
+            if across[from].is_none_or(|c| to < c) {
+              across[from] = Some(to);
+            }
+          }
         }
       }
     }
   }
   // A surface with an edge no other face shares has a rim. (The rim of a
   // `Cylinder`'s cap is an outline edge of the cap only, but the facets of
-  // its side share it.)
-  let mut open = vec![false; verts.len()];
-  for &(k, count) in all_edges.values() {
-    if count == 1 {
+  // its side share it.) The rim of a polygon runs along its outline: a cut
+  // inside it that no piece across shares (where a sliver of a face cut
+  // by another was dropped) is no rim.
+  let mut open = vec![false; n];
+  for (index, &is_shared) in shared.iter().enumerate() {
+    let (k, e) = (index / 3, index % 3);
+    let v = &verts[k];
+    if !is_shared
+      && (tris[k].boundary[e] || !tris[k].polygon)
+      && straight_line_of(v[e], v[(e + 1) % 3], tol).is_some()
+    {
       let r = root(&mut parent, k);
       open[r] = true;
     }
   }
   let toward_viewer = camera.toward_viewer_fn();
   let mut front = vec![true; verts.len() * 3];
-  for faces in by_edge.values() {
-    for &(k, e) in faces {
-      if tris[k].polygon && open[root(&mut parent, k)] {
-        continue;
-      }
-      let Some(&(other, oe)) = faces.iter().find(|&&(j, _)| j != k) else {
-        continue;
-      };
-      let v = &verts[k];
-      let n = triangle_normal(v[0], v[1], v[2]);
-      let far = verts[other][(oe + 2) % 3];
-      let reach = [far.x - v[0].x, far.y - v[0].y, far.z - v[0].z];
-      let inward = v_dot(n, reach);
-      // A neighbor lying in the face's own plane (a flat sheet split into
-      // faces, or faces folded flat onto one another) makes no solid
-      // whose front could hide the edge: the edge shows, as the depth
-      // offset of the Wolfram front end lifts it over every face in that
-      // plane.
-      if inward.abs() <= 1e-9 * v_len(reach) {
-        continue;
-      }
-      let toward = v_dot(n, toward_viewer(v[0]));
-      front[k * 3 + e] = inward * toward < 0.0;
+  for (index, &other_edge) in across.iter().enumerate() {
+    let Some(other_edge) = other_edge else {
+      continue;
+    };
+    let k = index / 3;
+    if tris[k].polygon && open[root(&mut parent, k)] {
+      continue;
     }
+    let (other, oe) = (other_edge / 3, other_edge % 3);
+    let v = &verts[k];
+    let normal = triangle_normal(v[0], v[1], v[2]);
+    let far = verts[other][(oe + 2) % 3];
+    let reach = [far.x - v[0].x, far.y - v[0].y, far.z - v[0].z];
+    let inward = v_dot(normal, reach);
+    // A neighbor lying in the face's own plane (a flat sheet split into
+    // faces, or faces folded flat onto one another) makes no solid
+    // whose front could hide the edge: the edge shows, as the depth
+    // offset of the Wolfram front end lifts it over every face in that
+    // plane.
+    if inward.abs() <= 1e-9 * v_len(reach) {
+      continue;
+    }
+    let toward = v_dot(normal, toward_viewer(v[0]));
+    front[index] = inward * toward < 0.0;
   }
   front
 }
@@ -22886,10 +22927,10 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     );
     prims.extend(cut_rims);
 
-    // Points outside the box are not drawn. Text is not clipped by the
-    // box: a label anchored just past an explicit range (e.g. an axis name
-    // at `{3, 0, 0}` with `PlotRange -> {{0, 2.5}, …}`) is still drawn, as
-    // in Wolfram; one anchored far outside simply lands off the canvas.
+    // Points, and labels whose anchor lies outside the box, are not drawn:
+    // `Show` of a torus `ParametricPlot3D` with `Text` set 0.3 above
+    // points on its surface drops the labels that rise past the plot's
+    // padded height and keeps the ones that stay below it.
     let slack = |(lo, hi): (f64, f64)| 1e-9 * (hi - lo).abs().max(1.0);
     let inside_range = |p: &Point3D| {
       [p.x, p.y, p.z]
@@ -22907,6 +22948,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     prims.retain(|p| match p {
       Primitive3D::Point3DPrim { points, .. } => !points.is_empty(),
+      Primitive3D::Text3D { pos, .. } => inside_range(pos),
       _ => true,
     });
   }
@@ -26816,19 +26858,23 @@ fn with_plot_label_framed(
       let keep = crate::functions::plot::preserve_blanks_attr(&line.markup);
       let _ = writeln!(
         out,
-        "{}<text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" \
+        "{}<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"{}\" \
            font-family=\"sans-serif\" font-size=\"{font_size:.0}\" \
            fill=\"{fill}\"{style_attrs}{keep}>{}</text>",
-        line.frame_rect, line.baseline, line.markup
+        line.frame_rect, line.x, line.baseline, line.anchor, line.markup
       );
     }
     out
   } else {
-    let label = styled.svg_scaled_stacked(1.0, cx, line_height);
+    let crate::functions::chart::AlignedTitle {
+      anchor,
+      x,
+      body: label,
+    } = styled.aligned_title(cx, font_size, 1.0, 1.0, styled.bold, line_height);
     // A run of blanks the label asks for (`Row[{a, "   ", b}]`) is kept.
     let keep = crate::functions::plot::preserve_blanks_attr(&label);
     format!(
-      "<text x=\"{cx:.1}\" y=\"17\" text-anchor=\"middle\" \
+      "<text x=\"{x:.1}\" y=\"17\" text-anchor=\"{anchor}\" \
          font-family=\"sans-serif\" font-size=\"{font_size:.0}\" \
          fill=\"{fill}\"{style_attrs}{keep}>{label}</text>\n"
     )
@@ -26843,10 +26889,12 @@ fn with_plot_label_framed(
   )
 }
 
-/// One line of a framed 3-D title: its box (possibly empty), its baseline
-/// and its typeset markup.
+/// One line of a framed 3-D title: its box (possibly empty), the `x` and
+/// `text-anchor` it is set at, its baseline and its typeset markup.
 struct FramedTitleLine {
   frame_rect: String,
+  x: f64,
+  anchor: &'static str,
   baseline: f64,
   markup: String,
 }
@@ -26864,7 +26912,10 @@ fn framed_label_svg(
   font_size: f64,
 ) -> Option<(Vec<FramedTitleLine>, f64)> {
   use crate::functions::chart::markup_font_size;
-  use crate::functions::plot_padding::{ascent, line_height, text_width};
+  use crate::functions::graphics::ColumnAlignment;
+  use crate::functions::plot_padding::{
+    BOLD_WIDTH_SCALE, ascent, line_height, text_width,
+  };
   if styled.frame.is_none() && styled.line_frames.iter().all(Option::is_none) {
     return None;
   }
@@ -26876,45 +26927,68 @@ fn framed_label_svg(
     .iter()
     .map(|m| markup_font_size(m).unwrap_or(font_size))
     .collect();
-  let rect =
-    |frame: &crate::functions::chart::LabelFrame, w: f64, top: f64, h: f64| {
-      let fill = frame
-        .background
-        .as_ref()
-        .map_or_else(|| "none".to_string(), |c| c.to_svg_rgb());
-      let stroke = frame.stroke.as_ref().map_or_else(
-        || {
-          crate::functions::graphics::theme()
-            .framed_border
-            .to_string()
-        },
-        |c| c.to_svg_rgb(),
-      );
-      format!(
-        "<rect x=\"{:.1}\" y=\"{top:.1}\" width=\"{w:.1}\" \
+  let bold = if styled.bold { BOLD_WIDTH_SCALE } else { 1.0 };
+  let margin_of = |i: usize| {
+    let framed = styled.line_frames.get(i).is_some_and(Option::is_some);
+    if framed { MARGIN } else { 0.0 }
+  };
+  // Each line's width with its own box, and that of the whole block.
+  let widths: Vec<f64> = markups
+    .iter()
+    .zip(&sizes)
+    .enumerate()
+    .map(|(i, (m, s))| text_width(m, *s) * bold + 2.0 * margin_of(i))
+    .collect();
+  let block_w = widths.iter().copied().fold(0.0, f64::max);
+  // A `Column` title lines its rows (boxes included) up at one edge, the
+  // block as a whole centered over the picture.
+  let alignment = styled.line_alignment;
+  let edge_x = alignment.anchor_x(cx, block_w);
+  let rect = |frame: &crate::functions::chart::LabelFrame,
+              mid: f64,
+              w: f64,
+              top: f64,
+              h: f64| {
+    let fill = frame
+      .background
+      .as_ref()
+      .map_or_else(|| "none".to_string(), |c| c.to_svg_rgb());
+    let stroke = frame.stroke.as_ref().map_or_else(
+      || {
+        crate::functions::graphics::theme()
+          .framed_border
+          .to_string()
+      },
+      |c| c.to_svg_rgb(),
+    );
+    format!(
+      "<rect x=\"{:.1}\" y=\"{top:.1}\" width=\"{w:.1}\" \
        height=\"{h:.1}\" fill=\"{fill}\" stroke=\"{stroke}\" \
        stroke-width=\"1\"/>\n",
-        cx - w / 2.0
-      )
-    };
+      mid - w / 2.0
+    )
+  };
   let mut lines = Vec::with_capacity(markups.len());
   // A whole framed title has a margin above its first line.
   let outer = if styled.frame.is_some() { MARGIN } else { 0.0 };
   let mut y = 1.0 + outer;
   for (i, (markup, size)) in markups.iter().zip(&sizes).enumerate() {
     let frame = styled.line_frames.get(i).and_then(Option::as_ref);
-    let margin = if frame.is_some() { MARGIN } else { 0.0 };
+    let margin = margin_of(i);
     let line_h = line_height(*size);
+    // The middle of this line's box and the point its text is anchored at.
+    let (mid, x) = match alignment {
+      ColumnAlignment::Left => (edge_x + widths[i] / 2.0, edge_x + margin),
+      ColumnAlignment::Center => (cx, cx),
+      ColumnAlignment::Right => (edge_x - widths[i] / 2.0, edge_x - margin),
+    };
     let frame_rect = frame.map_or_else(String::new, |f| {
-      rect(
-        f,
-        text_width(markup, *size) + 2.0 * margin,
-        y,
-        line_h + 2.0 * margin,
-      )
+      rect(f, mid, widths[i], y, line_h + 2.0 * margin)
     });
     lines.push(FramedTitleLine {
       frame_rect,
+      x,
+      anchor: alignment.text_anchor(),
       baseline: y + margin + ascent(*size),
       markup: markup.clone(),
     });
@@ -26922,14 +26996,9 @@ fn framed_label_svg(
   }
   let height = y + outer + 2.0;
   if let Some(frame) = &styled.frame {
-    let w = markups
-      .iter()
-      .zip(&sizes)
-      .map(|(m, s)| text_width(m, *s))
-      .fold(0.0, f64::max)
-      + 2.0 * MARGIN;
+    let w = block_w + 2.0 * MARGIN;
     if let Some(first) = lines.first_mut() {
-      first.frame_rect = rect(frame, w, 1.0, y + MARGIN - 1.0);
+      first.frame_rect = rect(frame, cx, w, 1.0, y + MARGIN - 1.0);
     }
   }
   Some((lines, height))
