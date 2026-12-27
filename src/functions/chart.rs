@@ -526,6 +526,14 @@ fn inline_graphic_segments(expr: &Expr) -> Option<Vec<LabelSegment>> {
   walk(expr, None, &mut out).then_some(out)
 }
 
+/// The lines of a title laid out by [`StyledLabel::aligned_title`]: the
+/// `text-anchor` and `x` of the `<text>` element and the markup it holds.
+pub(crate) struct AlignedTitle {
+  pub anchor: &'static str,
+  pub x: f64,
+  pub body: String,
+}
+
 impl StyledLabel {
   /// The label as SVG `<text>` content.
   pub(crate) fn svg(&self) -> String {
@@ -615,6 +623,51 @@ impl StyledLabel {
       ));
     }
     out
+  }
+
+  /// The lines of a title whose block is centered on `cx`, each lined up the
+  /// way [`Self::line_alignment`] asks: a `Column` title sets its rows at
+  /// one edge (the left one unless it asks otherwise), every other title
+  /// centers each line on its own. `fs` is the font size and `line_height`
+  /// the line pitch in render units, of which `unit` make one point; sizes
+  /// the markup sets itself are further multiplied by `fit`.
+  pub(crate) fn aligned_title(
+    &self,
+    cx: f64,
+    fs: f64,
+    unit: f64,
+    fit: f64,
+    bold: bool,
+    line_height: f64,
+  ) -> AlignedTitle {
+    let alignment = if self.extra_lines.is_empty() || !self.segments.is_empty()
+    {
+      ColumnAlignment::Center
+    } else {
+      self.line_alignment
+    };
+    let bold = if bold {
+      crate::functions::plot_padding::BOLD_WIDTH_SCALE
+    } else {
+      1.0
+    };
+    let x = if alignment == ColumnAlignment::Center {
+      cx
+    } else {
+      let w = self.widest_line_width(fs / unit, fit) * unit * bold;
+      alignment.anchor_x(cx, w)
+    };
+    // The lines of one item of a `Column` center on that item.
+    let line_xs: Vec<f64> = self
+      .line_group_shifts(alignment, fs / unit, fit, unit * bold)
+      .iter()
+      .map(|shift| x + shift)
+      .collect();
+    AlignedTitle {
+      anchor: alignment.text_anchor(),
+      x: line_xs.first().copied().unwrap_or(x),
+      body: self.svg_scaled_stacked_at(unit * fit, &line_xs, line_height),
+    }
   }
 
   /// The horizontal shift of each line that centers it on the widest line
@@ -6813,11 +6866,12 @@ fn pie_plot_label_svg(opts: &ChartOptions, cx: f64, top_margin: f64) -> String {
   if sl.italic {
     style_attrs.push_str(" font-style=\"italic\"");
   }
+  let AlignedTitle { anchor, x, body } =
+    sl.aligned_title(cx, fs, 1.0, 1.0, sl.bold, fs * 1.2);
   format!(
-    "<text x=\"{cx:.1}\" y=\"{ty:.1}\" text-anchor=\"middle\" \
+    "<text x=\"{x:.1}\" y=\"{ty:.1}\" text-anchor=\"{anchor}\" \
      font-family=\"sans-serif\" font-size=\"{fs:.0}\" \
-     fill=\"{fill}\"{style_attrs}>{}</text>\n",
-    sl.svg_scaled_stacked(1.0, cx, fs * 1.2)
+     fill=\"{fill}\"{style_attrs}>{body}</text>\n",
   )
 }
 
@@ -10404,7 +10458,8 @@ fn date_list_plot_ast_impl(
         if let (Some(x), Some(y)) = (x, y)
           && (!log_y || y > 0.0)
         {
-          points.push((x, y));
+          // The value as given, which a `Tooltip` on the point shows.
+          points.push((x, value.clone()));
         }
       }
     }
@@ -10427,9 +10482,7 @@ fn date_list_plot_ast_impl(
         let points = Expr::List(
           series
             .iter()
-            .map(|&(x, y)| {
-              Expr::List(vec![Expr::Real(x), Expr::Real(y)].into())
-            })
+            .map(|(x, y)| Expr::List(vec![Expr::Real(*x), y.clone()].into()))
             .collect(),
         );
         // Put the dataset back into its display wrappers, innermost first.

@@ -2487,15 +2487,25 @@ impl ManipulateState {
   /// as a slider, and the list starts over when it runs out, so `{Left,
   /// Right}` deals them out alternately. A `Delimiter` takes no turn: it
   /// closes the group of the item before it and so stays on that side, as
-  /// does a control sharing the line of the one before it.
+  /// does a control sharing the line of the one before it or stacked below
+  /// it in one item of that line.
   fn dealt_placement(&self, ctrl_idx: usize) -> Option<ControlPlacement> {
     if self.successive_placements.is_empty() || ctrl_idx >= self.controls.len()
     {
       return None;
     }
+    // A button drawn in the run of the button before it is part of that
+    // item as well.
     let takes_turn = |idx: usize| {
-      !matches!(self.controls[idx], ControlState::Divider)
-        && !self.joins_previous_control(idx)
+      !matches!(
+        self.controls[idx],
+        ControlState::Divider
+          | ControlState::Button {
+            joins_previous: true,
+            ..
+          }
+      ) && !self.joins_previous_control(idx)
+        && !self.stacks_under_previous_control(idx)
     };
     // The item whose turn decides the side: this one, or the closest one
     // before it that takes a turn.
@@ -7470,6 +7480,68 @@ mod tests {
         .any(|c| matches!(c, ControlState::Heading { .. })),
       "the button must not be frozen into a heading"
     );
+  }
+
+  /// A `Row[{ButtonBar[…], Control[…], Spacer[…], ButtonBar[…]}]`
+  /// argument is one line of the panel: the control sits beside the first
+  /// bar and the second bar beside the control. A bar with `Appearance ->
+  /// "Vertical"` stacks its buttons in one item of that line, and the line
+  /// as a whole takes a single turn of a `ControlPlacement` list.
+  /// Regression: the control and the second bar each started a line of
+  /// their own, and the control was dealt the wrong side.
+  #[test]
+  fn button_bars_in_a_row_share_its_line_with_the_control_between_them() {
+    let code = r#"Manipulate[
+      {k, c, s},
+      {k, 1, 3, 1},
+      Row[{
+        ButtonBar[{"up" :> (s = s + 1), "down" :> (s = s - 1)},
+          Appearance -> "Vertical"],
+        Control[{{c, Red, ""}, ColorSlider}],
+        Spacer[5],
+        ButtonBar[{"zero" :> (s = 0), "ten" :> (s = 10)}]}],
+      {{s, 0}, ControlType -> None},
+      ControlPlacement -> {Top, Bottom}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None, "build must not report an error");
+    let layout: Vec<(String, bool, bool, ControlPlacement)> = state
+      .controls
+      .iter()
+      .enumerate()
+      .map(|(i, c)| {
+        let key = match c {
+          ControlState::Button { label, .. } => format!("button {label}"),
+          other => other.name().to_string(),
+        };
+        (
+          key,
+          state.joins_previous_control(i),
+          state.stacks_under_previous_control(i),
+          state.placement_of(i),
+        )
+      })
+      .collect();
+    use ControlPlacement::{Bottom, Top};
+    let expected: Vec<(String, bool, bool, ControlPlacement)> = vec![
+      ("k".into(), false, false, Top),
+      ("button up".into(), false, false, Bottom),
+      ("button down".into(), false, true, Bottom),
+      ("c".into(), true, false, Bottom),
+      ("button zero".into(), true, false, Bottom),
+      ("button ten".into(), false, false, Bottom),
+    ];
+    assert_eq!(layout, expected);
+    // The horizontal bar keeps its buttons on one line.
+    assert!(matches!(
+      state.controls[5],
+      ControlState::Button {
+        joins_previous: true,
+        ..
+      }
+    ));
   }
 
   /// A `Row[{Column[{Control[…], …}], Control[…], Button[…]}]` argument
@@ -18790,6 +18862,38 @@ mod tooltip_region_tests {
     let last = &regions[regions.len() - 1];
     assert!(first.y > last.y + 100.0, "{first:?} {last:?}");
     assert!(first.x + 100.0 < last.x, "{first:?} {last:?}");
+  }
+
+  /// `ListPlot[{Tooltip[data], curve}, Joined -> True]` in a Manipulate with
+  /// a switch for the tooltips: every data point gets a hover region showing
+  /// its `{x, y}`, the other curve none, and switching off removes them.
+  /// Regression: list plots dropped the tooltip, so the switch did nothing.
+  #[test]
+  fn tooltip_data_of_a_list_plot_become_hover_regions_on_the_points() {
+    let build = |tips: &str| {
+      let code = format!(
+        "Manipulate[Module[{{d = Table[{{k, k^2}}, {{k, 4}}]}}, \
+         If[tips, d = Tooltip[d]]; \
+         ListPlot[{{d, {{{{1, 0}}, {{4, 9}}}}}}, Joined -> True, \
+           PlotRange -> {{{{0, 5}}, {{0, 20}}}}, ImageSize -> 300]], \
+         {{{{tips, {tips}, \"values\"}}, {{True, False}}}}]"
+      );
+      let expr = woxi::interpret_to_expr(&code).expect("should parse");
+      let mut state = ManipulateState::from_expr(&expr).expect("should build");
+      state.reevaluate();
+      assert_eq!(state.error, None);
+      state.tooltip_regions
+    };
+    let regions = build("True");
+    let texts: Vec<&str> = regions.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(texts, ["{1, 1}", "{2, 4}", "{3, 9}", "{4, 16}"]);
+    assert!(
+      regions
+        .windows(2)
+        .all(|w| w[0].x < w[1].x && w[0].y > w[1].y),
+      "{regions:?}"
+    );
+    assert!(build("False").is_empty());
   }
 
   /// `Tooltip[shape, label]` inside a Manipulate's picture: each wrapped

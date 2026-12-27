@@ -25306,8 +25306,20 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       crate::functions::plot_padding::markup_font_size(label).unwrap_or(flf)
     };
     let pitch_of = |label: &str| line_pitch(size_of(label));
-    let room =
-      |edge: usize| decorations.frame_tick_room(edge, 0.0) + FRAME_LABEL_GAP;
+    // An `ImagePadding` slightly too tight for that gap closes it as far as
+    // the caption needs to stay whole inside the padding.
+    let room = |edge: usize| {
+      let room = decorations.frame_tick_room(edge, 0.0) + FRAME_LABEL_GAP;
+      let excess = image_padding.map_or(0.0, |[left, right, bottom, top]| {
+        room + decorations.frame_labels[edge].unwrap_or(0.0)
+          - [bottom, left, top, right][edge]
+      });
+      if (0.0..=FRAME_LABEL_GAP).contains(&excess) {
+        room - excess
+      } else {
+        room
+      }
+    };
     // A stacked-fraction caption is a picture, centered on its edge at
     // its own height (padded for by `frame_labels` above).
     let picture_h = |s: &str| axes_label_picture_size(s).map(|(_, h)| h);
@@ -51782,7 +51794,17 @@ fn with_cell_image_size_shaped(
     };
     let scaled = args.iter().find_map(|a| match a {
       Expr::Rule { replacement, .. } if is_size_rule(a) => {
-        match replacement.as_ref() {
+        // A plot holds its options, so a size computed in place
+        // (`ImageSize -> 2 {100, 50}`, or a variable holding the size)
+        // arrives unevaluated; evaluate it so it is recognized like the
+        // literal `{200, 100}` it stands for.
+        let evaluated = match replacement.as_ref() {
+          Expr::BinaryOp { .. }
+          | Expr::FunctionCall { .. }
+          | Expr::Identifier(_) => evaluate_expr_to_expr(replacement).ok(),
+          _ => None,
+        };
+        match evaluated.as_ref().unwrap_or(replacement.as_ref()) {
           // A 3D picture with an automatic `AspectRatio` draws its
           // projected content inside the fixed `{w, h}` box; a layout cell
           // takes the shape of that content, not of the box (a tall
@@ -53075,6 +53097,27 @@ fn render_items_at_size(
   render_items_at_widths(items, &widths, per_cell_h, golden_cells)
 }
 
+/// A finished plot's data set to be drawn again at `size`. The plot's own
+/// `ImageSize` option goes with it, since it would otherwise win over the
+/// cell size (`p = Plot[…, ImageSize -> {200, 100}]` in a grid is drawn as
+/// large as its neighbors, not at its standalone 200 points).
+fn plot_source_resized(
+  source: &crate::syntax::PlotSource,
+  size: (u32, u32),
+) -> crate::syntax::PlotSource {
+  let options = source
+    .options
+    .iter()
+    .filter(|o| !matches!(option_name_value(o), Some(("ImageSize", _))))
+    .cloned()
+    .collect();
+  crate::syntax::PlotSource {
+    image_size: size,
+    options,
+    ..source.clone()
+  }
+}
+
 /// Like `render_items_at_size`, with the width each item is drawn at
 /// (`widths[i]` for `items[i]`, a span marker's being the width it
 /// stands for).
@@ -53118,10 +53161,10 @@ fn render_items_at_widths(
         },
       ) = (per_cell_h, &target)
       {
-        let resized = crate::syntax::PlotSource {
-          image_size: (widths[item_idx].max(1) as u32, h.max(1) as u32),
-          ..source.as_ref().clone()
-        };
+        let resized = plot_source_resized(
+          source,
+          (widths[item_idx].max(1) as u32, h.max(1) as u32),
+        );
         return crate::functions::plot::render_merged_plot_source(&resized)
           .ok()
           .map(|svg| transparent_layout_cell(&target, svg));
@@ -53144,10 +53187,7 @@ fn render_items_at_widths(
         let (w0, h0) = source.image_size;
         let w = widths[item_idx].max(1) as u32;
         let h = ((w as f64 * h0 as f64 / w0 as f64).round() as u32).max(1);
-        let resized = crate::syntax::PlotSource {
-          image_size: (w, h),
-          ..source.as_ref().clone()
-        };
+        let resized = plot_source_resized(source, (w, h));
         if let Ok(svg) =
           crate::functions::plot::render_merged_plot_source(&resized)
         {
@@ -57955,6 +57995,55 @@ pub(crate) fn is_inset_text_column(item: &Expr) -> bool {
     && !crate::evaluator::lays_out_a_graphic(core)
 }
 
+/// The blank margin a `Column` of text leaves at each side of its lines
+/// when it is drawn on its own (half of `column_layout_svg`'s `pad_x`).
+const COLUMN_TEXT_SIDE_MARGIN: f64 = 6.0;
+
+/// `svg`, the picture of `item` drawn on its own, as a cell placed among
+/// pictures in a `Grid`, `Row` or `Column`. A nested `Column` of text is
+/// set flush there, like a plain text cell: the front end spaces it from
+/// its neighbors by the layout's own gap only, so the blank side margins
+/// it keeps on its own are cut off. A `Row[{plot, Spacer[10],
+/// Text@Column[…]}]` used to start its lines 12 points further right than
+/// in the front end, pushing their ends out of a fixed-size `Pane`.
+pub fn flush_layout_cell_svg(item: &Expr, svg: String) -> String {
+  let mut core = item;
+  while let Expr::FunctionCall { name, args } = core
+    && name == "Item"
+    && let Some(first) = args.first()
+  {
+    core = first;
+  }
+  if !is_inset_text_column(core) || layout_has_option(core, "Background") {
+    return svg;
+  }
+  let (w, h) = parse_svg_wh(&svg);
+  let m = COLUMN_TEXT_SIDE_MARGIN;
+  if !svg.starts_with("<svg") || w <= 2.0 * m || h <= 0.0 {
+    return svg;
+  }
+  let inner_w = w - 2.0 * m;
+  format!(
+    "<svg width=\"{inner_w}\" height=\"{h}\" viewBox=\"0 0 {inner_w} {h}\" \
+     xmlns=\"http://www.w3.org/2000/svg\" overflow=\"visible\">\
+     <g transform=\"translate(-{m},0)\">{svg}</g></svg>"
+  )
+}
+
+/// Whether the layout call under the style wrappers of `item` carries the
+/// option `key`.
+fn layout_has_option(item: &Expr, key: &str) -> bool {
+  let mut core = item;
+  while let Expr::FunctionCall { name, args } = core
+    && (is_style_wrapper(name) || (name == "Text" && args.len() == 1))
+    && let Some(first) = args.first()
+  {
+    core = first;
+  }
+  matches!(core, Expr::FunctionCall { args, .. }
+    if args.iter().skip(1).filter_map(option_kv).any(|(k, _)| k == key))
+}
+
 /// Whether a column item is a `TableForm` (or `MatrixForm`) of typeset
 /// text, possibly under `Item` and `Style` wrappers.
 fn is_typeset_table_item(item: &Expr) -> bool {
@@ -58050,7 +58139,7 @@ fn column_layout_svg(
 
   let char_width: f64 = 14.0 * MONO_ADVANCE;
   let font_size: f64 = 14.0;
-  let pad_x: f64 = 12.0;
+  let pad_x: f64 = 2.0 * COLUMN_TEXT_SIDE_MARGIN;
   let pad_y: f64 = 8.0;
 
   let frame_all = args[1..].iter().filter_map(option_kv).any(|(k, v)| {
@@ -67705,19 +67794,12 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         {
           continue;
         }
-        let joins_previous = controls.last().is_some_and(|prev| {
-          row_joined_buttons.iter().any(|(l, a, after)| {
-            *l == label
-              && *a == action
-              && match after {
-                None => matches!(prev, ManipulateControl::Button { .. }),
-                Some(var) => {
-                  !matches!(prev, ManipulateControl::Button { .. })
-                    && prev.name() == var
-                }
-              }
-          })
-        });
+        let joins_previous = button_joins_previous_item(
+          &controls,
+          &row_joined_buttons,
+          &label,
+          &action,
+        );
         controls.push(ManipulateControl::Button {
           label,
           label_runs,
@@ -67814,6 +67896,12 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         .unwrap_or_else(|_| args[0].clone());
         if let Expr::List(items) = &entries {
           let mut any = false;
+          // `Appearance -> "Vertical"` stacks the buttons one below the
+          // other inside one item of the panel line.
+          let vertical = args[1..].iter().filter_map(option_kv).any(|(k, v)| {
+            k == "Appearance"
+              && matches!(v, Expr::String(s) | Expr::Identifier(s) if s == "Vertical")
+          });
           for item in items {
             let (Expr::Rule {
               pattern,
@@ -67827,14 +67915,30 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
               continue;
             };
             let label_runs = manipulate_label_runs(pattern, false);
+            let label = flatten_label_runs(&label_runs);
+            let action = crate::syntax::expr_to_source_form(replacement);
+            // A `ButtonBar` is one line of buttons (or one stack of them);
+            // its first button joins whatever its `Row` places it after.
+            let joins_previous = if !any {
+              button_joins_previous_item(
+                &controls,
+                &row_joined_buttons,
+                &label,
+                &action,
+              )
+            } else if vertical {
+              column_stacked_controls.push(column_button_key(&label, &action));
+              false
+            } else {
+              true
+            };
             controls.push(ManipulateControl::Button {
-              label: flatten_label_runs(&label_runs),
+              label,
               label_runs,
-              action: crate::syntax::expr_to_source_form(replacement),
+              action,
               enabled: enabled.clone(),
               label_code: dynamic_button_label_code(pattern),
-              // A `ButtonBar` is one line of buttons.
-              joins_previous: any,
+              joins_previous,
               background: extract_button_background(&args[1..]),
               label_svg: button_label_svg(pattern),
             });
@@ -72440,6 +72544,52 @@ fn split_implicit_product(e: &Expr) -> Vec<Expr> {
 /// the named variable.
 type RowJoinedButton = (String, String, Option<String>);
 
+/// Whether the button `(label, action)` about to be added after `controls`
+/// shares a panel line with the item before it, because its `Row` places
+/// it right after that button or control (see `collect_row_joined_buttons`).
+fn button_joins_previous_item(
+  controls: &[ManipulateControl],
+  row_joined_buttons: &[RowJoinedButton],
+  label: &str,
+  action: &str,
+) -> bool {
+  controls.last().is_some_and(|prev| {
+    row_joined_buttons.iter().any(|(l, a, after)| {
+      l == label
+        && a == action
+        && match after {
+          None => matches!(prev, ManipulateControl::Button { .. }),
+          Some(var) => {
+            !matches!(prev, ManipulateControl::Button { .. })
+              && prev.name() == var
+          }
+        }
+    })
+  })
+}
+
+/// The `(label, action)` of the first button of a `ButtonBar[{label :>
+/// action, …}, …]` whose buttons are written out as rules.
+fn first_button_bar_entry(args: &[Expr]) -> Option<(String, String)> {
+  let Some(Expr::List(entries)) = args.first() else {
+    return None;
+  };
+  match entries.first()? {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => Some((
+      flatten_label_runs(&manipulate_label_runs(pattern, false)),
+      crate::syntax::expr_to_source_form(replacement),
+    )),
+    _ => None,
+  }
+}
+
 /// Record the `(label, action)` of each `Button[label, action, …]` that a
 /// `Row[{…}]` places directly after another button or after a
 /// `Control[…]` (a slider with its "new sample" button beside it), so the
@@ -72473,6 +72623,18 @@ fn collect_row_joined_buttons(spec: &Expr, out: &mut Vec<RowJoinedButton>) {
               let label =
                 flatten_label_runs(&manipulate_label_runs(&b[0], false));
               let action = crate::syntax::expr_to_source_form(&b[1]);
+              out.push((label, action, beside));
+            }
+            after = Some(None);
+          }
+          // A `ButtonBar` is a run of buttons: its first one sits beside
+          // the item before it, and the next item beside its last one.
+          Expr::FunctionCall { name, args: b }
+            if name == "ButtonBar" && !b.is_empty() =>
+          {
+            if let Some(beside) = after.take()
+              && let Some((label, action)) = first_button_bar_entry(b)
+            {
               out.push((label, action, beside));
             }
             after = Some(None);
@@ -72845,9 +73007,11 @@ fn joined_line_controls(
         after_control = true;
         caption.clear();
       }
-      // A button is a panel row of its own that the control after it joins.
+      // A button (or a `ButtonBar` of them) is a panel row of its own that
+      // the control after it joins.
       Expr::FunctionCall { name, args: b }
-        if name == "Button" && b.len() >= 2 =>
+        if (name == "Button" && b.len() >= 2)
+          || (name == "ButtonBar" && !b.is_empty()) =>
       {
         after_control = true;
         record_joined_caption(&caption, caption_joins, out);
@@ -78415,7 +78579,9 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
       "Cross" if args.len() >= 2 => {
         joined_label_runs(args, "\u{00D7}", true, italic)
       }
-      _ => output_run(italic),
+      _ => {
+        raised_power_runs(expr, italic).unwrap_or_else(|| output_run(italic))
+      }
     },
     Expr::BinaryOp {
       op: BinaryOperator::Power,
@@ -78583,6 +78749,29 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
   }
 }
 
+/// The StandardForm typesetting on one line of an expression with a power
+/// somewhere inside (`f[n^2]`, `x^2 + 1`), whose OutputForm would spell the
+/// exponent with a caret: it reads `f[n²]`, as the notebook shows it. `None`
+/// for an expression without a power, and for one a line of text cannot
+/// show, such as an exponent Unicode has no superscript characters for.
+fn raised_power_runs(expr: &Expr, italic: bool) -> Option<Vec<LabelRun>> {
+  let source = crate::syntax::expr_to_source_form(expr);
+  if !source.contains('^') || source.contains('"') {
+    return None;
+  }
+  let mut runs = traditional_box_runs(
+    &crate::evaluator::dispatch::complex_and_special::expr_to_box_form(expr),
+  )?;
+  let on_one_line = !runs
+    .iter()
+    .any(|run| run.text.contains(['^', SUPERSCRIPT_START, SUBSCRIPT_START]));
+  for run in &mut runs {
+    // StandardForm sets its symbols upright.
+    run.italic = italic;
+  }
+  on_one_line.then_some(runs)
+}
+
 /// A label typeset in StandardForm, which draws the named constants of a
 /// number as their glyphs: an angle choice `15 Degree` reads `15 °` and
 /// `Pi/2` reads `π/2`, not their OutputForm names. Only a label free of
@@ -78595,6 +78784,9 @@ fn standard_form_text_runs(
 ) -> Vec<LabelRun> {
   if crate::syntax::expr_to_source_form(expr).contains('"') {
     return output_run(italic);
+  }
+  if let Some(runs) = raised_power_runs(expr, italic) {
+    return runs;
   }
   // `ToString` spaces a product the way the notebook does (`15 Degree`);
   // a quotient it stacks over several lines keeps the one-line OutputForm
@@ -82614,7 +82806,7 @@ fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
     // be written on one line of text without losing that structure, so it
     // is typeset as a picture, the way the FrontEnd draws it.
     Expr::FunctionCall { name, args }
-      if name == "HoldForm" && args.len() == 1 =>
+      if matches!(name.as_str(), "HoldForm" | "Defer") && args.len() == 1 =>
     {
       stacked_standard_form_svg(label)
     }
@@ -91550,6 +91742,37 @@ mod manipulate_traditional_form_choice_svg_tests {
     assert!(value_label_svgs[1].is_none(), "{value_label_svgs:?}");
     assert_eq!(value_labels[1], "u + v");
     assert!(value_label_svgs[2].is_none());
+  }
+
+  /// A power inside a choice label's formula shows a raised exponent
+  /// wherever it stands — in the argument of a call, a held sum, an
+  /// equation — and a `Defer`red quotient stacks like a `HoldForm` one.
+  /// Regression: only a power at the top level was raised, so `Defer[f[n^2]]`
+  /// read `f[n^2]` next to a properly set `Defer[f[n]^2]`.
+  #[test]
+  fn nested_powers_in_choice_labels_are_raised() {
+    let ManipulateControl::Discrete {
+      value_labels,
+      value_label_svgs,
+      value_label_runs,
+      ..
+    } = discrete_control(
+      "Manipulate[s, {{s, 1, \"term\"}, \
+       {1 -> Defer[f[n^2]], 2 -> Defer[f[n]^2], 3 -> h[u^2, g[v^3]], \
+        4 -> HoldForm[n^2 + 1], 5 -> Defer[2 n^2], 6 -> Defer[f[n]], \
+        7 -> Defer[f[1/n]]}}]",
+    )
+    else {
+      panic!("expected a discrete control");
+    };
+    assert_eq!(
+      value_labels[..6],
+      ["f[n²]", "f[n]²", "h[u², g[v³]]", "n² + 1", "2 n²", "f[n]"]
+    );
+    // StandardForm sets the symbols upright.
+    assert!(value_label_runs[0].iter().all(|r| !r.italic));
+    assert!(value_label_svgs[..6].iter().all(Option::is_none));
+    assert!(value_label_svgs[6].is_some(), "{value_label_svgs:?}");
   }
 
   /// A choice label written as arithmetic over a quoted parameter name
