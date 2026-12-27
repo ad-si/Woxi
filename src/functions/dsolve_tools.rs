@@ -12,6 +12,10 @@ pub fn eval(e: &Expr) -> Expr {
 
 /// `head[args]` evaluated.
 pub fn ev(head: &str, args: Vec<Expr>) -> Expr {
+  if let ("Factor", [e]) = (head, &args[..]) {
+    return crate::functions::polynomial_ast::factored(e)
+      .unwrap_or_else(|_| e.clone());
+  }
   eval(&call(head, args))
 }
 

@@ -982,6 +982,13 @@ pub fn discrete_asymptotic_ast(
       replacement,
     } => match (pattern.as_ref(), replacement.as_ref()) {
       (Expr::Identifier(s), inf) if is_infinity(inf) => (s.clone(), 1),
+      // A limit of a number changes nothing.
+      (n, inf)
+        if is_infinity(inf)
+          && crate::functions::predicate_ast::is_numeric_q(n) =>
+      {
+        return Ok(args[0].clone());
+      }
       _ => return unevaluated(),
     },
     Expr::List(items) if items.len() == 3 => match items.as_slice() {
