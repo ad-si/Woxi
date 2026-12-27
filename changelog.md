@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A `Grid` of controls in Woxi Studio whose cells stack a caption of several
+    lines above a slider keeps its columns, and its column headings stand
+    over them. The controls used to fall into one long list.
+- A space at the start of a styled part of a label (`Row[{2, Style[" V",
+    Italic]}]`) no longer gets lost in rasterized pictures and Woxi Studio.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
