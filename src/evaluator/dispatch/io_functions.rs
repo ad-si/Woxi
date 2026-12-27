@@ -9753,7 +9753,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     Expr::FunctionCall { name, args } if name == "Text" && args.len() == 1 => {
       crate::functions::graphics::with_inline_text_math(|| {
         crate::functions::graphics::with_text_display_grids(|| {
-          expr_to_svg(&crate::functions::graphics::in_text_face(
+          expr_to_svg(&crate::functions::graphics::text_display_face(
             &unquoted_display_string(&args[0]),
           ))
         })
@@ -11327,6 +11327,7 @@ fn embed_used_fonts(svg: &str) -> String {
   if !svg.contains("<svg") || !svg.contains("<text") {
     return svg.to_string();
   }
+  let svg = &*crate::functions::graphics::pin_outlined_letter_colors(svg);
 
   // Sans-serif (Atkinson Hyperlegible Next) is the default for every text
   // element, so it is always embedded once there is any text.

@@ -5382,7 +5382,11 @@ fn render_manipulate_widget<'a>(
       }
       // A slider given a width of its own (`ImageSize -> Tiny`) takes only
       // the room it needs on its line instead of an equal share of it.
-      let item_width = if fixed_slider_width(state, ctrl_idx).is_some() {
+      // So does a checkbox, setter bar or dropdown with text written right
+      // after it, which has to stay beside it.
+      let item_width = if fixed_slider_width(state, ctrl_idx).is_some()
+        || hugs_following_text(state, ctrl_idx)
+      {
         iced::Length::Shrink
       } else {
         Fill
@@ -5747,15 +5751,10 @@ fn render_manipulate_widget<'a>(
               segment_of[i] = (pos, line.len());
             }
           }
-          // In a grid the cells of a column line up, so every button takes
-          // the width of the widest text label.
-          let cell_width = bar_grid.is_some().then(|| {
-            let chars = value_labels
-              .iter()
-              .map(|l| l.chars().count())
-              .max()
-              .unwrap_or(1);
-            chars as f32 * 7.0 + 20.0
+          // In a grid or a vertical bar the cells of a column line up, so
+          // every button takes the width of the widest choice.
+          let cell_width = (bar_grid.is_some() || is_vertical).then(|| {
+            setter_cell_width(value_labels, value_label_svgs, choice_size)
           });
           // A `Background -> color` option paints the faces the way it
           // paints a `Button`'s (a selected segment keeps the accent so the
@@ -6565,7 +6564,8 @@ fn render_manipulate_widget<'a>(
         .on_release(Message::ManipulateMouseReleased(cell_idx))
         .into()
     };
-    // A `Pane[…, Scrollbars -> …]` body scrolls inside its box.
+    // A `Pane[…, Scrollbars -> …]` body scrolls inside its box, and a
+    // picture larger than the `ContentSize` inside that area.
     let picture = match state.scroll_viewport {
       Some(viewport) => scroll_pane_element(picture, viewport),
       None => picture,
@@ -6852,6 +6852,7 @@ fn render_display_grid<'a>(
           };
           container(content)
             .width(iced::Length::Fixed(width))
+            .align_x(grid_column_horizontal(layout.column_alignment(j)))
             .clip(true)
         }
         None => container(render_display_node(cell_idx, cell)),
@@ -6871,15 +6872,146 @@ fn render_display_grid<'a>(
   col.into()
 }
 
+/// Where a display grid places a cell in its column: a column aligned on a
+/// character, drawn without per-cell padding, keeps its cells' right edges
+/// in line.
+fn grid_column_horizontal(
+  align: woxi::functions::graphics::GridColumnAlign,
+) -> iced::alignment::Horizontal {
+  use woxi::functions::graphics::GridColumnAlign;
+  match align {
+    GridColumnAlign::Left => iced::alignment::Horizontal::Left,
+    GridColumnAlign::Center => iced::alignment::Horizontal::Center,
+    GridColumnAlign::Right | GridColumnAlign::Char(_) => {
+      iced::alignment::Horizontal::Right
+    }
+  }
+}
+
+/// The text and font size of a text cell of a display grid, as
+/// `render_display_node` draws it (12 points unless a run sets a size).
+fn text_cell_metrics(
+  cell: &woxi::functions::graphics::DisplayNode,
+) -> Option<(String, f32)> {
+  use woxi::functions::graphics::DisplayNode;
+  match cell {
+    DisplayNode::Text { runs } => Some((
+      runs.iter().map(|r| r.text.as_str()).collect(),
+      runs
+        .iter()
+        .filter_map(|r| r.size)
+        .fold(12.0_f32, |a, b| a.max(b as f32)),
+    )),
+    DisplayNode::Static { svg: None, text } => Some((text.clone(), 12.0)),
+    _ => None,
+  }
+}
+
+/// The height in pixels of each row of a text grid: its tallest text cell
+/// (lines × font size × iced's default 1.3 line height), or one empty
+/// 12-point line for a row holding only spacers.
+fn text_grid_row_heights(
+  rows: &[Vec<woxi::functions::graphics::DisplayNode>],
+) -> Vec<f32> {
+  rows
+    .iter()
+    .map(|row| {
+      row
+        .iter()
+        .filter_map(text_cell_metrics)
+        .map(|(t, size)| t.split('\n').count().max(1) as f32 * size * 1.3)
+        .fold(None, |acc: Option<f32>, h| {
+          Some(acc.map_or(h, |a| a.max(h)))
+        })
+        .unwrap_or(12.0 * 1.3)
+    })
+    .collect()
+}
+
+/// The gap in pixels to leave right of each cell of a column aligned on
+/// `ch`, so the character lines up from cell to cell: the cells are drawn in
+/// a monospaced font, so the text from `ch` on is as wide as its characters.
+/// A cell without `ch` lines the character up at its right edge.
+fn char_alignment_pads(
+  column: &[Option<&woxi::functions::graphics::DisplayNode>],
+  ch: char,
+) -> Vec<f32> {
+  let tails: Vec<f32> = column
+    .iter()
+    .map(|cell| match cell.and_then(|c| text_cell_metrics(c)) {
+      Some((t, size)) => {
+        let line = t.lines().next().unwrap_or("");
+        let after = line.find(ch).map_or(0, |i| line[i..].chars().count());
+        after as f32 * size * MONOSPACE_ADVANCE_EM
+      }
+      None => 0.0,
+    })
+    .collect();
+  let widest = tails.iter().copied().fold(0.0, f32::max);
+  tails.iter().map(|t| widest - t).collect()
+}
+
+/// The advance width of a monospaced glyph, in ems.
+const MONOSPACE_ADVANCE_EM: f32 = 0.6;
+
+/// Lay a grid of text cells out column by column, so every column lines up
+/// (under its heading in a `TableForm` readout): each row gets one height
+/// across the columns, each column the width `ItemSize` fixes (or its widest
+/// cell), and the cells of a column the column's `Alignment`.
+fn render_text_grid<'a>(
+  cell_idx: usize,
+  rows: &[Vec<woxi::functions::graphics::DisplayNode>],
+  layout: &woxi::functions::graphics::DisplayGridLayout,
+) -> Element<'a, Message> {
+  use woxi::functions::graphics::GridColumnAlign;
+  let heights = text_grid_row_heights(rows);
+  let mut r = Row::new().spacing(12);
+  for (j, column) in grid_columns(rows).into_iter().enumerate() {
+    let align = layout.column_alignment(j);
+    let pads = match align {
+      GridColumnAlign::Char(ch) => char_alignment_pads(&column, ch),
+      _ => vec![0.0; column.len()],
+    };
+    let mut col = Column::new()
+      .spacing(2)
+      .align_x(grid_column_horizontal(align));
+    if let Some(ems) = layout.column_widths.get(j).copied().flatten() {
+      col = col
+        .width(iced::Length::Fixed(ems as f32 * GRID_ITEM_EM_PX))
+        .clip(true);
+    }
+    for ((cell, height), pad) in column.into_iter().zip(&heights).zip(pads) {
+      let content: Element<'a, Message> = match cell {
+        Some(cell) if pad > 0.0 => Row::new()
+          .push(render_display_node(cell_idx, cell))
+          .push(space::Space::new().width(pad))
+          .into(),
+        Some(cell) => render_display_node(cell_idx, cell),
+        None => text("").size(12).into(),
+      };
+      col = col.push(
+        container(content)
+          .height(iced::Length::Fixed(*height))
+          .align_y(Center),
+      );
+    }
+    r = r.push(col);
+  }
+  r.into()
+}
+
 /// Whether a display grid holds only text cells (styled text or a plain text
-/// leaf, never a picture), so it can be laid out column by column.
+/// leaf, never a picture, and spacers), so it can be laid out column by
+/// column.
 fn is_text_table(rows: &[Vec<woxi::functions::graphics::DisplayNode>]) -> bool {
   use woxi::functions::graphics::DisplayNode;
   rows.len() > 1
     && rows.iter().flatten().all(|cell| {
       matches!(
         cell,
-        DisplayNode::Text { .. } | DisplayNode::Static { svg: None, .. }
+        DisplayNode::Text { .. }
+          | DisplayNode::Static { svg: None, .. }
+          | DisplayNode::Spacer { .. }
       )
     })
 }
@@ -6926,29 +7058,21 @@ fn render_display_node<'a>(
     // differ from row to row. Grids holding widgets or pictures keep the
     // row-by-row layout, where a spanning cell cannot widen a whole column.
     DisplayNode::Grid(rows, layout)
-      if *layout == Default::default() && is_text_table(rows) =>
+      if !layout.has_dividers() && is_text_table(rows) =>
     {
-      let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
-      let mut r = Row::new().spacing(12);
-      for c in 0..columns {
-        let mut col = Column::new().spacing(2).align_x(Center);
-        for row_cells in rows {
-          col = col.push(match row_cells.get(c) {
-            Some(cell) => render_display_node(cell_idx, cell),
-            None => text("").into(),
-          });
-        }
-        r = r.push(col);
-      }
-      r.into()
+      render_text_grid(cell_idx, rows, layout)
     }
-    DisplayNode::Grid(rows, layout) if *layout == Default::default() => {
-      // Wolfram lines a grid's cells up in columns, each cell centered in
-      // its column (the default `Alignment -> Center`), so the grid is laid
-      // out column by column rather than as independent rows.
+    DisplayNode::Grid(rows, layout)
+      if layout.column_widths.is_empty() && !layout.has_dividers() =>
+    {
+      // Wolfram lines a grid's cells up in columns, each cell placed in
+      // its column by the column's `Alignment` (centered by default), so the
+      // grid is laid out column by column rather than as independent rows.
       let mut grid = Row::new().spacing(6);
-      for column_cells in grid_columns(rows) {
-        let mut col = Column::new().spacing(2).align_x(Center);
+      for (j, column_cells) in grid_columns(rows).into_iter().enumerate() {
+        let mut col = Column::new()
+          .spacing(2)
+          .align_x(grid_column_horizontal(layout.column_alignment(j)));
         for cell in column_cells {
           col = col.push(match cell {
             Some(cell) => render_display_node(cell_idx, cell),
@@ -7266,20 +7390,15 @@ fn render_display_node<'a>(
   }
 }
 
-/// Thickness of a scrolling `Pane`'s scrollbar, which the FrontEnd takes
-/// out of the pane's box.
-const PANE_SCROLLBAR_WIDTH: f32 = 11.0;
-const PANE_SCROLLBAR_MARGIN: f32 = 2.0;
-
 /// The scrollbars a scrolling `Pane` shows: one per direction it scrolls
 /// in, embedded in the pane's box rather than floating over its content.
 fn scroll_pane_direction(
   viewport: manipulate::ScrollViewport,
 ) -> scrollable::Direction {
   let bar = scrollable::Scrollbar::new()
-    .width(PANE_SCROLLBAR_WIDTH)
-    .scroller_width(PANE_SCROLLBAR_WIDTH)
-    .margin(PANE_SCROLLBAR_MARGIN)
+    .width(manipulate::SCROLLBAR_WIDTH)
+    .scroller_width(manipulate::SCROLLBAR_WIDTH)
+    .margin(manipulate::SCROLLBAR_MARGIN)
     .spacing(0);
   match (viewport.horizontal, viewport.vertical) {
     (true, false) => scrollable::Direction::Horizontal(bar),
@@ -8656,6 +8775,55 @@ fn bar_grid_lines(
     .chunks(per_line)
     .map(<[usize]>::to_vec)
     .collect()
+}
+
+/// The width shared by the buttons of a setter bar whose choices line up in
+/// a column: that of the widest choice, a text label at `font_size` or a
+/// picture in its [`SETTER_ICON_SLOT`], plus the button's side padding.
+fn setter_cell_width(
+  value_labels: &[String],
+  value_label_svgs: &[Option<svg::Handle>],
+  font_size: f32,
+) -> f32 {
+  // ~7.3px per character at 12px, as for the label column.
+  let char_width = 7.3 * font_size / 12.0;
+  let widest = value_labels
+    .iter()
+    .enumerate()
+    .map(|(i, label)| {
+      if value_label_svgs.get(i).is_some_and(Option::is_some) {
+        SETTER_ICON_SLOT.0
+      } else {
+        label.chars().count() as f32 * char_width
+      }
+    })
+    .fold(char_width, f32::max);
+  widest + 20.0
+}
+
+/// Whether the control at `ctrl_idx` takes only the room it needs on its
+/// line because text follows it there (`Row[{Control[…], "caption"}]`): the
+/// FrontEnd sets the text right after the control. Sliders keep their
+/// stretching track, and a horizontal radio bar the width it wraps at.
+fn hugs_following_text(
+  state: &manipulate::ManipulateState,
+  ctrl_idx: usize,
+) -> bool {
+  let sized_by_content = matches!(
+    state.controls.get(ctrl_idx),
+    Some(manipulate::ControlState::Discrete {
+      slider: false,
+      radio,
+      vertical,
+      ..
+    }) if !*radio || *vertical
+  );
+  sized_by_content
+    && matches!(
+      state.controls.get(ctrl_idx + 1),
+      Some(manipulate::ControlState::Heading { .. })
+    )
+    && state.joins_previous_control(ctrl_idx + 1)
 }
 
 fn setter_button_style(
@@ -10739,6 +10907,36 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`p$$ = 0.5, $CellContext`n$$ = 50}, 
   }
 
   use super::*;
+  /// A `Button` a Manipulate body sets inside a `Row` beside other items
+  /// (a "start" button next to the clock it starts) stays in its place in
+  /// the picture, drawn as a pressable plate. Regression: it was lifted out
+  /// into a separate widget, tearing it from the caption beside it.
+  #[test]
+  fn row_button_in_body_stays_beside_its_caption() {
+    let code = r#"Manipulate[Column[{n,
+      Row[{Button["start clock", t0 = n, ImageSize -> {100, 30}],
+        Spacer[20], Style["clock: ", 16], t0}]}],
+      {n, 1, 5, 1}, {{t0, 0, ""}, 0, 10, ControlType -> None}]"#;
+    let expr =
+      woxi::interpret_to_expr(code).expect("Manipulate should parse and hold");
+    let state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("the controls should build a ManipulateState");
+    assert_eq!(state.error, None, "{:?}", state.error);
+    assert!(
+      state.displays.is_empty(),
+      "the button stays in the body: {:?}",
+      state.displays
+    );
+    let svg = state
+      .check_render()
+      .expect("the body renders")
+      .graphics
+      .expect("the body draws a picture");
+    assert!(svg.contains("start clock"), "{svg}");
+    assert!(svg.contains("woxi-btn-"), "the button must be pressable");
+    assert!(svg.contains("clock: "), "{svg}");
+  }
+
   /// A board Manipulate in the style of a Demonstrations puzzle: a
   /// `Button` control whose label is a `Dynamic` string reading another
   /// control (`{{board, init, ""}, Button[Dynamic["reset " <> ToString[n]],
@@ -11012,6 +11210,53 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     assert!(!is_text_table(rows), "{rows:?}");
   }
 
+  /// A readout grid of labels and decimal numbers with a spacer row, fixed
+  /// column widths and `Alignment -> {{Center, "."}}` is still a text table:
+  /// its rows share one height across the columns (the spacer row one empty
+  /// line), and the number column pads each cell so the decimal points line
+  /// up. Regression: fixed widths sent the grid down the row-by-row layout,
+  /// where the content-sized label column shifted every row's number by a
+  /// different amount, and the alignment was dropped.
+  #[test]
+  fn aligned_readout_grid_lines_up_rows_and_decimal_points() {
+    use woxi::functions::graphics::{
+      DisplayNode, GridColumnAlign, build_manipulate_display,
+    };
+    let node = build_manipulate_display(
+      r#"Grid[{{Style["short", 16], Style["1.5", 16]},
+        {Spacer[40]},
+        {"a longer label", Style["123.25", 16]},
+        {"", "7"}},
+        ItemSize -> {{Full, 10}}, Alignment -> {{Center, "."}}]"#,
+      &[],
+    );
+    let DisplayNode::Grid(rows, layout) = &node else {
+      panic!("expected a grid, got {node:?}");
+    };
+    assert!(is_text_table(rows), "{rows:?}");
+    assert!(!layout.has_dividers());
+    assert_eq!(layout.column_widths, vec![None, Some(10.0)]);
+    assert_eq!(layout.column_alignment(1), GridColumnAlign::Char('.'));
+
+    let heights = text_grid_row_heights(rows);
+    let line = |size: f32| size * 1.3;
+    assert_eq!(
+      heights,
+      vec![line(16.0), line(12.0), line(16.0), line(12.0)]
+    );
+
+    let numbers: Vec<Option<&DisplayNode>> = grid_columns(rows)
+      .into_iter()
+      .nth(1)
+      .expect("second column");
+    let advance = 16.0 * MONOSPACE_ADVANCE_EM;
+    let pads = char_alignment_pads(&numbers, '.');
+    // ".25" is the widest tail, so ".5" is padded by one digit; the spacer
+    // row has no cell, and "7" (no point) aligns its right edge with the
+    // points.
+    assert_eq!(pads, vec![advance, 3.0 * advance, 0.0, 3.0 * advance]);
+  }
+
   /// A SetterBar with `Appearance -> "Horizontal" -> {2, Automatic}` over
   /// sixteen choices reaches the Studio widget as a 2 × 8 grid and draws
   /// two rows of eight buttons, filled left to right. Regression: the grid
@@ -11041,6 +11286,57 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
 
   /// A `"Vertical" -> {rows, columns}` grid fills its columns top to
   /// bottom, and a short last line keeps only the remaining choices.
+  /// Text written after a control in one `Row` sits right beside it, so the
+  /// control takes only the room it needs; one without such text, a slider
+  /// and a horizontal radio bar keep stretching along the line.
+  #[test]
+  fn controls_hug_the_text_written_after_them() {
+    let expr = woxi::interpret_to_expr(
+      r#"Manipulate[{grid, side, mode, speed, dots, plain},
+        Row[{Control[{{grid, True, ""}, {True, False}}], "  draw grid"}],
+        Row[{Control[{{side, 1, ""}, {1 -> "left", 2 -> "right"}}], " side"}],
+        Row[{Control[{{mode, 2, ""}, {2, 4, 6}, ControlType -> PopupMenu}],
+          " teeth"}],
+        Row[{Control[{{speed, 1, ""}, 0, 5}], " rpm"}],
+        Row[{Control[{{dots, 1, ""}, {1, 2, 3}, ControlType -> RadioButtonBar}],
+          " dots"}],
+        {{plain, True}, {True, False}},
+        "separate line"]"#,
+    )
+    .expect("parse Manipulate expr");
+    let state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("build Manipulate widget");
+    let hugs = |name: &str| {
+      let idx = state
+        .controls
+        .iter()
+        .position(|c| c.name() == name)
+        .unwrap_or_else(|| panic!("no control {name}"));
+      hugs_following_text(&state, idx)
+    };
+    assert!(hugs("grid"));
+    assert!(hugs("side"));
+    assert!(hugs("mode"));
+    assert!(!hugs("speed"));
+    assert!(!hugs("dots"));
+    assert!(!hugs("plain"));
+  }
+
+  /// The buttons lined up in a column share the width of the widest choice,
+  /// scaled with the label size; a picture counts at its drawn width however
+  /// long its source text is.
+  #[test]
+  fn setter_buttons_in_a_column_share_the_widest_width() {
+    let labels = ["on".to_string(), "a longer choice".to_string()];
+    let width = setter_cell_width(&labels, &[None, None], 12.0);
+    assert!((width - (15.0 * 7.3 + 20.0)).abs() < 1e-3);
+    let large = setter_cell_width(&labels, &[None, None], 24.0);
+    assert!((large - (15.0 * 14.6 + 20.0)).abs() < 1e-3);
+    let icon = || Some(svg::Handle::from_memory(b"<svg/>".to_vec()));
+    let icons = setter_cell_width(&labels, &[icon(), icon()], 12.0);
+    assert!((icons - (SETTER_ICON_SLOT.0 + 20.0)).abs() < 1e-3);
+  }
+
   #[test]
   fn vertical_setter_bar_grid_fills_columns() {
     assert_eq!(

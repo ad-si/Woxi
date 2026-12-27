@@ -4421,6 +4421,39 @@ mod frameless_tile_button_grid {
     assert_eq!(ys, vec![0.0, 40.0], "{svg}");
   }
 
+  /// Regression: a bare picture's empty last point showed as a white seam
+  /// between pictures set without any gap.
+  #[test]
+  fn zero_spacings_close_the_empty_point_between_bare_pictures() {
+    let picture = "Graphics[Raster[{{0}}], ImageSize -> {40, 40}, \
+      PlotRange -> {{0, 1}, {0, 1}}]";
+    let stretched = "<g transform=\"scale(1.02564 1.02564)\">";
+    let grid = |cell: &str, options: &str| {
+      svg_of(&format!("Grid[{{{{{cell}}}, {{{cell}}}}}{options}]"))
+    };
+    let tight = grid(picture, ", Spacings -> {0, 0}");
+    assert_eq!(tight.matches(stretched).count(), 2, "{tight}");
+    // Neither the cells nor the grid change their size.
+    assert!(
+      tight.starts_with("<svg width=\"40\" height=\"80\""),
+      "{tight}"
+    );
+    // A magnified picture is closed up the same way.
+    let magnified = grid(
+      &format!("Style[{picture}, Magnification -> 2]"),
+      ", Spacings -> {0, 0}",
+    );
+    assert_eq!(magnified.matches(stretched).count(), 2, "{magnified}");
+    // Pictures set apart, or with room for axes, are left alone.
+    let apart = grid(picture, ", Spacings -> {0, 1}");
+    assert!(!apart.contains("scale("), "{apart}");
+    let axes = grid(
+      "Graphics[Disk[], Axes -> True, ImageSize -> 100]",
+      ", Spacings -> {0, 0}",
+    );
+    assert!(!axes.contains("scale("), "{axes}");
+  }
+
   /// Without `Spacings` a picture row keeps its usual padding.
   #[test]
   fn picture_rows_keep_their_padding_without_spacings() {
@@ -4518,5 +4551,142 @@ mod serif_rows_in_fixed_width_columns {
       text_lines(&grid(r#"Row[{"a much longer caption", " = ", 8.51179}]"#))
         > 1
     );
+  }
+}
+
+/// The lines a `"\n"` breaks a `Text[Row[…]]` into are a paragraph,
+/// set flush left in their block.
+mod text_row_paragraph_lines {
+  use super::*;
+
+  fn svg_of(expr: &str) -> String {
+    clear_state();
+    interpret(&format!("ExportString[{expr}, \"SVG\"]")).unwrap()
+  }
+
+  /// The `x` of the last nested `<svg x="…">` of an SVG.
+  fn last_nested_svg_x(svg: &str) -> f64 {
+    let i = svg.rfind("<svg x=\"").expect("a nested svg") + 8;
+    svg[i..i + svg[i..].find('"').unwrap()].parse().unwrap()
+  }
+
+  /// The `x` offset of the last `translate(x,y)` of an SVG.
+  fn last_translate_x(svg: &str) -> f64 {
+    let i = svg.rfind("translate(").expect("a translate") + 10;
+    svg[i..i + svg[i..].find(',').unwrap()].parse().unwrap()
+  }
+
+  /// Regression: the lines a `"\n"` breaks a `Text[Row[…]]` into were
+  /// each centered. A `Text` is an inline cell of its own, whose lines are
+  /// a paragraph set flush left; a bare `Row` keeps them centered.
+  #[test]
+  fn text_row_lines_are_set_flush_left() {
+    let row = r#"Row[{"a long first line", "\nshort"}]"#;
+    assert_eq!(last_nested_svg_x(&svg_of(&format!("Text[{row}]"))), 0.0);
+    assert!(last_nested_svg_x(&svg_of(row)) > 10.0);
+    // An explicit `TextAlignment`, inside or around the `Text`, still
+    // places the lines; other directives around it do not.
+    assert!(
+      last_nested_svg_x(&svg_of(&format!(
+        "Text[Style[{row}, TextAlignment -> Center]]"
+      )))
+        > 10.0
+    );
+    assert!(
+      last_nested_svg_x(&svg_of(&format!(
+        "Style[Text[{row}], TextAlignment -> Center]"
+      )))
+        > 10.0
+    );
+    assert_eq!(
+      last_nested_svg_x(&svg_of(&format!("Style[Text[{row}], 12]"))),
+      0.0
+    );
+  }
+
+  /// Regression: in a `Grid` cell the block of a broken `Text[Row[…]]` is
+  /// centered, but its lines start at the block's left edge.
+  #[test]
+  fn grid_text_row_lines_are_set_flush_left() {
+    let row = r#"Row[{"at point: ", 0.5, "\n", "x = 1"}]"#;
+    let tspan_xs = |svg: &str| -> Vec<String> {
+      svg
+        .match_indices("<tspan x=\"")
+        .map(|(i, _)| {
+          let rest = &svg[i + 10..];
+          rest[..rest.find('"').unwrap()].to_string()
+        })
+        .collect()
+    };
+    let text = svg_of(&format!("Grid[{{{{Text[{row}]}}}}]"));
+    assert!(text.contains("text-anchor=\"start\""), "{text}");
+    let xs = tspan_xs(&text);
+    assert_eq!(xs.len(), 2);
+    assert_eq!(xs[0], xs[1]);
+    let plain = svg_of(&format!("Grid[{{{{{row}}}}}]"));
+    assert!(plain.contains("text-anchor=\"middle\""), "{plain}");
+  }
+
+  /// Regression: a typeset `Text[Row[…]]` (a fraction among its items) in
+  /// a `Grid` cell centered its lines too; they start flush left.
+  #[test]
+  fn grid_typeset_text_row_lines_are_set_flush_left() {
+    let row = r#"Row[{"p = ", a/b, " and more text", "\n", "q = 1"}]"#;
+    assert_eq!(
+      last_translate_x(&svg_of(&format!("Grid[{{{{Text[{row}]}}}}]"))),
+      0.0
+    );
+    assert!(last_translate_x(&svg_of(&format!("Grid[{{{{{row}}}}}]"))) > 10.0);
+    assert!(
+      last_translate_x(&svg_of(&format!(
+        "Grid[{{{{Text[Style[{row}, TextAlignment -> Center]]}}}}]"
+      )))
+        > 10.0
+    );
+  }
+}
+
+mod inert_infix_formulas {
+  use super::*;
+
+  fn svg(code: &str) -> String {
+    interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+  }
+
+  /// The x offset of the item whose text is `glyph` in a typeset row.
+  fn glyph_offset(svg: &str, glyph: &str) -> f64 {
+    let at = svg
+      .find(&format!(">{glyph}</text>"))
+      .unwrap_or_else(|| panic!("no {glyph} item in {svg}"));
+    let start = svg[..at].rfind("translate(").unwrap() + "translate(".len();
+    let end = start + svg[start..].find(',').unwrap();
+    svg[start..end].parse().unwrap()
+  }
+
+  // A quotient beside an operator-only head's character (`a ∼ 1/(1 + x)`,
+  // a formula set as a `Text` caption) is stacked, not flattened into one
+  // line of text.
+  #[test]
+  fn text_of_an_inert_infix_formula_stacks_its_fractions() {
+    for code in [
+      "Text[Tilde[a, HoldForm[1/(1 + x)]]]",
+      "Style[Tilde[a, HoldForm[1/(1 + x)]], 14]",
+      "Pane[Text[Tilde[a, 16/9 HoldForm[1/(1 + HoldForm[Rational[1, 4]/(1 + x)])]]], 250]",
+    ] {
+      let out = svg(code);
+      assert!(out.contains("<line"), "{code}: no fraction bar in {out}");
+      assert!(!out.contains("1/(1 + x)"), "{code}: flattened in {out}");
+      assert!(!out.contains(">Tilde<"), "{code}: bracketed call in {out}");
+    }
+  }
+
+  // The character is set off from its operands like a sum's sign.
+  #[test]
+  fn inert_infix_character_is_spaced() {
+    let tilde = svg("Tilde[a, b]");
+    let plus = svg("HoldForm[a + b]");
+    let gap = |s: &str, op: &str| glyph_offset(s, "b") - glyph_offset(s, op);
+    assert!(glyph_offset(&tilde, "\u{223C}") > glyph_offset(&plus, "a") + 9.0);
+    assert!((gap(&tilde, "\u{223C}") - gap(&plus, "+")).abs() < 0.5);
   }
 }
