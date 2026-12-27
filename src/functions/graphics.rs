@@ -22512,17 +22512,13 @@ fn render_primitive_smoothing_as_given(
         // It is measured like the box the offset positions, with scripts
         // at their reduced size and their markers drawing nothing, so a
         // panel never reaches past that box over what the label points at.
-        let glyphs_w = styled_text_width(
-          text,
-          styled_ranges,
-          fs,
-          box_line_em,
-          |_| 1.0,
-        ) * if style.font_weight == "bold" {
-          crate::functions::plot_padding::BOLD_WIDTH_SCALE
-        } else {
-          1.0
-        };
+        let glyphs_w =
+          styled_text_width(text, styled_ranges, fs, box_line_em, |_| 1.0)
+            * if style.font_weight == "bold" {
+              crate::functions::plot_padding::BOLD_WIDTH_SCALE
+            } else {
+              1.0
+            };
         let (m_left, m_right, m_bottom, m_top) =
           frame.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |f| f.margins);
         let panel_w = glyphs_w + m_left + m_right;
@@ -47110,6 +47106,45 @@ fn wrap_row_cell_to_width(
   ))
 }
 
+/// The text a grid cell that is a flat list of numbers, symbols and
+/// strings `{e1, e2, …}` is shown as (`{1, 2, 3}`), so a fixed-width
+/// column can break it after its commas like any other text. Under
+/// `TraditionalForm` (as a cell of a `TraditionalForm` grid) its numbers
+/// and strings read the same, but a symbol is typeset in italics, so such
+/// a list is no plain text. `None` for any other cell.
+fn flat_list_cell_text(cell: &Expr) -> Option<String> {
+  let (items, traditional) = match cell {
+    Expr::List(items) => (items, false),
+    Expr::FunctionCall { name, args }
+      if name == "TraditionalForm"
+        && let [Expr::List(items)] = args.as_slice() =>
+    {
+      (items, true)
+    }
+    _ => return None,
+  };
+  if items.len() < 2 {
+    return None;
+  }
+  let texts: Vec<String> = items
+    .iter()
+    .map(|item| match item {
+      Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_) => {
+        Some(crate::syntax::expr_to_output(item))
+      }
+      Expr::Identifier(name) if !traditional => Some(name.clone()),
+      Expr::String(text)
+        if !text.contains(crate::functions::string_ast::BOX_START)
+          && !text.contains('\n') =>
+      {
+        Some(text.clone())
+      }
+      _ => None,
+    })
+    .collect::<Option<_>>()?;
+  Some(format!("{{{}}}", texts.join(", ")))
+}
+
 /// The pieces `items` of `row` (under the wrappers `layers`) broken into
 /// lines of at most `max_w` pixels, each line a `Row` taking as many pieces
 /// as fit (at least one), measured as it is drawn. With `split_words` the
@@ -48779,6 +48814,34 @@ fn grid_svg_styled_internal_reporting(
           .map(|k| item_size_at(&item_size_w, k, num_cols))
           .sum();
         let cell = &mut row[j];
+        let text_face = text_face_grid || text_face_cells.contains(&(i, j));
+        // A long flat list breaks after its commas, as text does; the
+        // lines after the first are indented by a space so their elements
+        // line up under the first one, past the opening brace (a no-break
+        // space, which no renderer collapses).
+        let (list, layers) = column_item_layers(cell);
+        if let Some(w) = span_w
+          && let Some(text) = flat_list_cell_text(list)
+        {
+          let wrapped = if text_face {
+            let indent = text_face_px(" ");
+            wrap_text_to_measure(
+              &text,
+              (w * item_em * font_size - indent).max(1.0),
+              text_face_px,
+            )
+          } else {
+            // An average character is about half an em wide.
+            let max_chars = (w * 2.0).round().max(2.0) as usize;
+            wrap_text_to_width(&text, max_chars - 1)
+          };
+          if wrapped.contains('\n') {
+            *cell = rewrap_column_item(
+              Expr::String(wrapped.replace('\n', "\n\u{a0}")),
+              &layers,
+            );
+          }
+        }
         if let Some(w) = span_w
           && let Expr::String(text) = &*cell
           && !text.contains(crate::functions::string_ast::BOX_START)
@@ -49600,12 +49663,26 @@ fn grid_svg_styled_internal_reporting(
         let first_line_top = row_first_line_centers[i]
           .filter(|c| on_baseline && nat_h <= 2.0 * c)
           .map(|c| content_top + pad_y / 2.0 + c - nat_h / 2.0);
-        let gy = aligned_top(nat_h).or(first_line_top).unwrap_or_else(|| {
-          cell_top
-            + row_anchors[i].map_or((vis_h - nat_h) / 2.0, |a| {
-              a - graphic_content_anchor(cell, nat_h)
-            })
-        });
+        // A line of typeset text (an italic symbol, a short formula) in a
+        // row whose text breaks over several lines sits level with their
+        // first line, as the row's baseline, rather than on its middle.
+        let text_line_top = (on_baseline
+          && row_multiline[i]
+          && row_first_line_centers[i].is_none()
+          && !is_first_line_baseline_column(cell)
+          && !crate::evaluator::lays_out_a_graphic(cell))
+        .then(|| markup_line_height("M", font_size))
+        .filter(|lh| nat_h <= 1.5 * lh)
+        .map(|lh| content_top + pad_y / 2.0 + lh / 2.0 - 1.0 - nat_h / 2.0);
+        let gy = aligned_top(nat_h)
+          .or(first_line_top)
+          .or(text_line_top)
+          .unwrap_or_else(|| {
+            cell_top
+              + row_anchors[i].map_or((vis_h - nat_h) / 2.0, |a| {
+                a - graphic_content_anchor(cell, nat_h)
+              })
+          });
         // As in a `Column`, a line of typeset text whose glyphs run wider
         // than measured spills into the gap instead of losing its edge.
         // Pictures stay clipped to their own frame.
@@ -51453,15 +51530,26 @@ fn fill_bare_picture(svg: &str) -> String {
     }
     let root = &head[head.rfind("<svg ")?..];
     let area = &svg[clip..];
-    let area = &area[area.find("<rect x=\"0\" y=\"0\" ")?..];
+    let area = &area[area.find("<rect ")?..];
     let number = |attr: Option<&str>| attr?.parse::<f64>().ok();
     // The clip is in the picture's own units, which a magnified one is not
     // shown at.
     let mut view_box = find_svg_attr(root, "viewBox")?.split_whitespace();
     let (w, h) = (number(view_box.nth(2))?, number(view_box.next())?);
     let area = &area[..area.find('>')?];
-    let area_w = number(find_svg_attr(area, " width"))?;
-    let area_h = number(find_svg_attr(area, " height"))?;
+    // The clip starts at the drawing area's corner, or as far before it
+    // as it bleeds past each edge (for lines along an explicit range's
+    // edge); one starting inside the area cuts the picture to a narrower
+    // range, so the picture is no bare one.
+    let (x, y) = (
+      number(find_svg_attr(area, " x"))?,
+      number(find_svg_attr(area, " y"))?,
+    );
+    if x > 0.0 || y > 0.0 {
+      return None;
+    }
+    let area_w = number(find_svg_attr(area, " width"))? + 2.0 * x;
+    let area_h = number(find_svg_attr(area, " height"))? + 2.0 * y;
     // The height of a picture is rounded to whole points, so its margin is
     // only one point up to that rounding.
     let is_bare =

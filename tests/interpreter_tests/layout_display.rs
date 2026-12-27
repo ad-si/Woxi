@@ -984,6 +984,78 @@ mod layout_display {
     assert!(width(&wide) > 4.0 * width(&plain), "{wide}");
   }
 
+  /// The lines of the `<tspan>`s of an SVG's first multi-line `<text>`.
+  fn tspan_lines(svg: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut rest = svg;
+    while let Some(i) = rest.find("<tspan") {
+      let body = &rest[i..];
+      let start = body.find('>').unwrap() + 1;
+      let end = body.find("</tspan>").unwrap();
+      lines.push(body[start..end].replace("&#160;", "\u{a0}"));
+      rest = &body[end..];
+    }
+    lines
+  }
+
+  /// A list wider than its fixed-width column breaks after its commas,
+  /// each further line indented past the opening brace, instead of
+  /// running across the next column.
+  #[test]
+  fn grid_item_size_wraps_long_list() {
+    let svg = svg_of("Grid[{{x, Range[20]}}, ItemSize -> {{3, 8}}]");
+    let lines = tspan_lines(&svg);
+    assert!(lines.len() > 2, "{svg}");
+    assert!(lines[0].starts_with("{1, 2, "), "{svg}");
+    assert!(lines.last().unwrap().ends_with("20}"), "{svg}");
+    for line in &lines[..lines.len() - 1] {
+      assert!(line.ends_with(','), "{svg}");
+    }
+    for line in &lines[1..] {
+      assert!(line.starts_with('\u{a0}'), "{svg}");
+    }
+    // Every element is kept, in order.
+    let joined: String = lines.concat().replace('\u{a0}', " ");
+    let expected = format!(
+      "{{{}}}",
+      (1..=20)
+        .map(|k| k.to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+    );
+    assert_eq!(joined.replace(' ', ""), expected.replace(' ', ""));
+    // A list that fits stays on one line.
+    let short = svg_of("Grid[{{x, {1, 2, 3}}}, ItemSize -> {{3, 8}}]");
+    assert!(!short.contains("<tspan"), "{short}");
+  }
+
+  /// In a `TraditionalForm` grid, a long list spanning fixed-width columns
+  /// breaks to their joint width, and a typeset item sharing its row (the
+  /// italic `x`) sits level with the list's first line.
+  #[test]
+  fn traditional_grid_wraps_spanning_list_on_first_line() {
+    let svg = svg_of(
+      "Text@TraditionalForm@Grid[{{x, Range[20], SpanFromLeft}, \
+       {y, 2, 3}}, ItemSize -> {{3, 4, 4}}, Alignment -> Left]",
+    );
+    let lines = tspan_lines(&svg);
+    assert!(lines.len() > 2, "{svg}");
+    assert!(lines[0].starts_with("{1, 2, "), "{svg}");
+    assert!(lines.last().unwrap().ends_with("20}"), "{svg}");
+    let attr = |tag: &str, name: &str| -> f64 {
+      let key = format!(" {name}=\"");
+      let i = tag.find(&key).unwrap() + key.len();
+      tag[i..i + tag[i..].find('"').unwrap()].parse().unwrap()
+    };
+    // The `x` is drawn as a nested picture; its middle is the first line's.
+    let x_tag = &svg[svg.find("<svg x=").unwrap()..];
+    let x_mid = attr(x_tag, "y") + attr(x_tag, "height") / 2.0;
+    let before_lines = &svg[..svg.find("<tspan").unwrap()];
+    let list_tag = &before_lines[before_lines.rfind("<text ").unwrap()..];
+    let first_line_y = attr(list_tag, "y");
+    assert!((x_mid - first_line_y).abs() < 1.0, "{svg}");
+  }
+
   /// `ItemSize -> {w}` gives every column the width `w`, like
   /// `ItemSize -> w`, rather than only the first one.
   #[test]

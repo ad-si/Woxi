@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- A list wider than its fixed-width `Grid` column (`ItemSize`) breaks after
+    its commas onto further lines, indented past its opening brace, instead
+    of running across the neighboring columns; a typeset item sharing its
+    row sits level with the list's first line.
 - `NDSolve` and `RecurrenceTable` accept a range with a symbolic end
     (`{t, tmax}`) again, instead of reporting `::dvlen`.
 - `Graphics3D` lights a flat face under a `"Point"` or `"Spot"` light spot by
