@@ -51464,23 +51464,26 @@ fn fill_bare_picture(svg: &str) -> String {
       return None;
     }
     let root = &head[head.rfind("<svg ")?..];
+    let area = &svg[clip..];
+    let area = &area[area.find("<rect ")?..];
     let number = |attr: Option<&str>| attr?.parse::<f64>().ok();
-    // The clip's id names the drawing area: `plotClip_{w}x{h}`, or
-    // `plotClip_edge_{sides}_{w}x{h}` when the clip leaves room for lines
-    // along the edge of an explicit range. An id with more parts is a
-    // range narrower than the area, which is not filled.
-    let id = &svg[clip + "<clipPath id=\"plotClip_".len()..];
-    let id = &id[..id.find('"')?];
-    let size = match id.strip_prefix("edge_") {
-      Some(rest) => rest.split_once('_')?.1,
-      None => id,
-    };
-    let (area_w, area_h) = size.split_once('x')?;
-    let (area_w, area_h) = (number(Some(area_w))?, number(Some(area_h))?);
     // The clip is in the picture's own units, which a magnified one is not
     // shown at.
     let mut view_box = find_svg_attr(root, "viewBox")?.split_whitespace();
     let (w, h) = (number(view_box.nth(2))?, number(view_box.next())?);
+    let area = &area[..area.find('>')?];
+    // A clip may reach past the drawing area by the same amount on both
+    // sides (room for the outer half of a line along an explicit range's
+    // edge); the drawing area is what lies between.
+    let (x, y) = (
+      number(find_svg_attr(area, " x"))?,
+      number(find_svg_attr(area, " y"))?,
+    );
+    if x > 0.0 || y > 0.0 {
+      return None;
+    }
+    let area_w = number(find_svg_attr(area, " width"))? + 2.0 * x;
+    let area_h = number(find_svg_attr(area, " height"))? + 2.0 * y;
     // The height of a picture is rounded to whole points, so its margin is
     // only one point up to that rounding.
     let is_bare =
