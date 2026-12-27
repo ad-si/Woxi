@@ -21573,6 +21573,9 @@ pub(crate) struct PlotRangeOverrides {
   /// `PlotRange -> All` on the y axis: show every sampled value instead of
   /// the automatic range, which drops extreme outliers.
   pub y_all: bool,
+  /// `PlotRange -> All` (or `All` in its x slot) on the x axis, for plots
+  /// whose automatic x range also drops outliers (parametric curves).
+  pub x_all: bool,
   /// A half-open vertical `PlotRange -> {min, All}` (or `{All, max}`): the
   /// given end is pinned, the open one (`None`) follows the data.
   pub y_half_open: Option<(Option<f64>, Option<f64>)>,
@@ -21722,6 +21725,7 @@ pub(crate) fn apply_common_plot_option(
       overrides.x = rx;
       overrides.y = ry;
       overrides.y_all = plot_range_requests_all_y(replacement);
+      overrides.x_all = plot_range_all_axes(replacement).0;
       let val = evaluate_expr_to_expr(replacement)
         .unwrap_or_else(|_| replacement.clone());
       overrides.y_half_open =

@@ -1628,13 +1628,15 @@ mod graphics {
         lines("ParametricPlot[{1/t, t}, {t, -1, 1}, PlotRange -> 5]"),
         "{True, True}"
       );
-      // `Exclusions -> None` joins the branches again.
+      // `Exclusions -> None` joins the branches again: the joining
+      // segments run out of the automatic range, which drops the far
+      // excursions, so they remain as short clipped pieces between them.
       assert_eq!(
         lines(
           "ParametricPlot[{3 Sec[t], 2 Tan[t]}, {t, 0, 2 Pi}, \
              Exclusions -> None]"
         ),
-        "{True}"
+        "{True, False, True, False, True}"
       );
       // Continuous zero crossings of both coordinates are no poles.
       assert_eq!(
@@ -22271,6 +22273,73 @@ mod plot3d {
     }
   }
 
+  mod parametric_plot_automatic_range {
+    use super::*;
+
+    fn ranges(code: &str) -> Vec<f64> {
+      interpret(&format!("N[Flatten[PlotRange[{code}]]]"))
+        .unwrap()
+        .trim_matches(|c| c == '{' || c == '}')
+        .split(',')
+        .map(|v| v.trim().parse().unwrap())
+        .collect()
+    }
+
+    /// A stretch of the curve that runs far out over a small part of the
+    /// parameter range is dropped from the automatic range, axis by axis,
+    /// as `Plot` drops the outliers of its y range.
+    #[test]
+    fn clips_a_far_excursion_off_the_automatic_range() {
+      clear_state();
+      let r = ranges("ParametricPlot[{t, 1/t}, {t, 1/100, 1}]");
+      assert!((r[0] - 0.01).abs() < 1e-9 && (r[1] - 1.0).abs() < 1e-9);
+      assert!(
+        (r[2] - 1.0).abs() < 1e-9 && r[3] > 2.0 && r[3] < 50.0,
+        "{r:?}"
+      );
+      // Along x too: the excursion of `1/t` is the horizontal coordinate.
+      let r = ranges("ParametricPlot[{1/t, t}, {t, 1/100, 1}]");
+      assert!(r[1] > 2.0 && r[1] < 50.0, "{r:?}");
+    }
+
+    /// A saturating curve whose start lies far from where it spends most
+    /// of its parameter range: the far end is cut off at the edge.
+    #[test]
+    fn clips_the_far_end_of_a_saturating_curve() {
+      clear_state();
+      let r =
+        ranges("ParametricPlot[{1 - Exp[-10 t]/2, 1 - (1 - t)/20}, {t, 0, 1}]");
+      assert!(r[0] > 0.6 && r[0] < 0.9, "{r:?}");
+      assert!((r[1] - 1.0).abs() < 1e-3, "{r:?}");
+      assert!((r[2] - 0.95).abs() < 1e-9 && (r[3] - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn plot_range_all_keeps_every_point() {
+      clear_state();
+      let r =
+        ranges("ParametricPlot[{t, 1/t}, {t, 1/100, 1}, PlotRange -> All]");
+      assert!((r[3] - 100.0).abs() < 1e-6, "{r:?}");
+      let r = ranges(
+        "ParametricPlot[{1/t, t}, {t, 1/100, 1}, PlotRange -> {All, Automatic}]",
+      );
+      assert!((r[1] - 100.0).abs() < 1e-6, "{r:?}");
+    }
+
+    #[test]
+    fn a_curve_without_outliers_keeps_its_extent() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "Round[PlotRange[ParametricPlot[{2 Cos[t], Sin[t]}, {t, 0, 2 Pi}]], \
+           1/100]"
+        )
+        .unwrap(),
+        "{{-2, 2}, {-1, 1}}"
+      );
+    }
+  }
+
   mod parametric_plot_point_valued_slots {
     use super::*;
 
@@ -35489,10 +35558,13 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     #[test]
     fn parametric_plot_refines_a_narrow_feature() {
       // ArcTan saturates away from the origin: on {t, -1000, 1000} the
-      // whole shape lives in |t| < 10, a half-percent of the range.
+      // whole shape lives in |t| < 10, a half-percent of the range. That
+      // narrow stretch is an outlier of the automatic range, so the whole
+      // curve is shown with `PlotRange -> All`.
       let svg = export_svg(
         "ParametricPlot[{ArcTan[t + 1] - ArcTan[t - 1], \
-         ArcTan[t + 1] + ArcTan[t - 1]}, {t, -1000, 1000}]",
+         ArcTan[t + 1] + ArcTan[t - 1]}, {t, -1000, 1000}, \
+         PlotRange -> All]",
       );
       let points: Vec<(f64, f64)> = svg
         .split("points=\"")

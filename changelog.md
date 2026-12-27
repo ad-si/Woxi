@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- The automatic range of a 2D `ParametricPlot` curve drops outlying
+    stretches axis by axis, weighted along the parameter, as for
+    `ParametricPlot3D`. `PlotRange -> All` still keeps every point.
 - The automatic range of a `ParametricPlot3D` curve drops outlying
     stretches axis by axis, as `Plot` does, so a trajectory whose transient
     shoots far out is framed where it settles.
