@@ -972,6 +972,24 @@ pub fn continued_fraction_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // Only a number of terms cuts the expansion off.
+  if let Some(count) = args.get(1)
+    && !matches!(count, Expr::Integer(n) if *n > 0)
+    && !matches!(count, Expr::Identifier(s) if s == "Infinity")
+  {
+    if matches!(count, Expr::Integer(_) | Expr::Real(_))
+      || matches!(count, Expr::FunctionCall { name, .. } if name == "Rational")
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ContinuedFraction::intpm: Positive machine-sized integer expected at \
+         position 2 in ",
+        &unevaluated("ContinuedFraction", args),
+        ".",
+      ));
+    }
+    return Ok(unevaluated("ContinuedFraction", args));
+  }
+
   // Handle Rational[p, q] or Integer
   match &args[0] {
     Expr::Integer(n) => {
@@ -2496,7 +2514,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           digits.push(0);
         }
         if digits.len() + leading_pad > num_digits {
-          digits.truncate(num_digits - leading_pad);
+          digits.truncate(num_digits.saturating_sub(leading_pad));
         }
         let mut digit_exprs: Vec<Expr> =
           std::iter::repeat_n(0i128, leading_pad)
@@ -2679,6 +2697,14 @@ pub fn from_digits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Some(10)
   };
 
+  // No digits in each of no bases are no numbers.
+  if let [Expr::List(digits), Expr::List(bases)] = args
+    && digits.is_empty()
+    && bases.is_empty()
+  {
+    return Ok(args[0].clone());
+  }
+
   // FromDigits["XVII", "Roman"] reads a Roman numeral.
   if args.len() == 2
     && matches!(&args[0], Expr::String(_))
@@ -2739,6 +2765,40 @@ pub fn from_digits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     let sum = plus(terms);
     return crate::evaluator::evaluate_expr_to_expr(&sum);
+  }
+
+  if args.len() == 2
+    && let Expr::FunctionCall {
+      name: mr,
+      args: mr_args,
+    } = &args[1]
+    && mr == "MixedRadix"
+  {
+    if let [Expr::List(radices)] = &mr_args[..]
+      && let Expr::List(digits) = &args[0]
+    {
+      // Symbolic radices: each digit weighs the product of the radices
+      // behind it, and one with no radix left has no weight.
+      let terms = digits
+        .iter()
+        .rev()
+        .enumerate()
+        .take(radices.len() + 1)
+        .map(|(k, digit)| {
+          let mut factors = vec![digit.clone()];
+          factors.extend(radices.iter().rev().take(k).cloned());
+          times(factors)
+        })
+        .collect();
+      return crate::evaluator::evaluate_expr_to_expr(&plus(terms));
+    }
+    if !matches!(&mr_args[..], [Expr::List(_)]) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "FromDigits::mxrds: The mixed radix specification {} must contain a \
+         list of radices.",
+        &[&args[1]],
+      ));
+    }
   }
 
   // Any other base: a number b with 1 <= |b| and |b|^n < 2^64 (n digits)
@@ -2992,6 +3052,12 @@ pub fn integer_length_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(unevaluated("IntegerLength", args));
       }
       None => {
+        if crate::functions::predicate_ast::is_numeric_q(&args[1]) {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "IntegerLength::ibase: Base {} is not an integer greater than 1.",
+            &[&args[1]],
+          ));
+        }
         return Ok(unevaluated("IntegerLength", args));
       }
     }
@@ -3023,6 +3089,15 @@ pub fn integer_length_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Integer(count));
   }
 
+  if matches!(&args[0], Expr::Real(_) | Expr::BigFloat(..))
+    || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational")
+    || crate::functions::predicate_ast::is_complex_number(&args[0])
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "IntegerLength::int: Integer expected at position 1 in {}.",
+      &[&unevaluated("IntegerLength", args)],
+    ));
+  }
   Ok(unevaluated("IntegerLength", args))
 }
 
@@ -3060,7 +3135,10 @@ pub fn integer_reverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let base = if args.len() >= 2 {
     match expr_to_i128(&args[1]) {
       Some(b) if b >= 2 => b,
-      Some(_) => {
+      bad
+        if bad.is_some()
+          || crate::functions::predicate_ast::is_numeric_q(&args[1]) =>
+      {
         // wolframscript says "at position 2 of", not "in".
         crate::emit_message(&crate::syntax::format_message_pieces(&[
 crate::syntax::MessagePiece::Text("IntegerReverse::ibmr: Positive integer greater than 1 or mixed radix specification expected at position 2 of ".to_string()),
@@ -3069,7 +3147,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
 ]));
         return uneval();
       }
-      None => return uneval(),
+      _ => return uneval(),
     }
   } else {
     10
@@ -3962,6 +4040,13 @@ pub fn convergents_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => return Ok(unevaluated("Convergents", args)),
     },
     Expr::List(_) => args[0].clone(),
+    _ if args.get(1).is_some_and(|n| {
+      crate::functions::predicate_ast::is_numeric_q(n)
+        && !matches!(n, Expr::Integer(k) if *k > 0)
+    }) =>
+    {
+      return Ok(unevaluated("Convergents", args));
+    }
     _ => continued_fraction_ast(args)?,
   };
 
@@ -4326,8 +4411,8 @@ pub fn number_digit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// an exact integer (zeros kept, each term carrying the sign of n);
 /// rationals come back as a one-element list, matching wolframscript.
 /// An integer base below 2 emits NumberExpand::rbase; symbolic input
-/// and machine reals stay unevaluated (the real-number expansion with
-/// its trailing machine-precision residual term is not implemented).
+/// stays unevaluated. A machine real gives its 15 decimal digits and what
+/// lies beyond them.
 pub fn number_expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = |args: &[Expr]| unevaluated("NumberExpand", args);
   if args.is_empty() || args.len() > 3 {
@@ -4395,6 +4480,44 @@ pub fn number_expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     Expr::FunctionCall { name, .. } if name == "Rational" => {
       Ok(Expr::List(vec![args[0].clone()].into()))
+    }
+    Expr::Real(x) if base == 10 && x.is_finite() && *x != 0.0 => {
+      let written = format!("{:.14e}", x.abs());
+      let (mantissa, exponent) =
+        written.split_once('e').expect("written with an exponent");
+      let mut place: i32 = exponent.parse().expect("a decimal exponent");
+      if !(-20..=36).contains(&place) {
+        return Ok(unevaluated(args));
+      }
+      // Below one the expansion still starts at the units.
+      let mut digits = vec![0; usize::try_from(-place).unwrap_or(0)];
+      digits.extend(
+        mantissa
+          .bytes()
+          .filter(u8::is_ascii_digit)
+          .map(|d| d - b'0'),
+      );
+      place = place.max(0);
+      let total = digits.len() + 1;
+      let kept = len.unwrap_or(total).min(total);
+      let mut terms = Vec::with_capacity(total);
+      let mut rest = 0.0;
+      for (i, digit) in digits.into_iter().enumerate() {
+        let power = place - i as i32;
+        let digit = i128::from(digit) * x.signum() as i128;
+        if i + 1 >= kept {
+          rest += digit as f64 * 10f64.powi(power);
+          continue;
+        }
+        let scale = 10i128.pow(power.unsigned_abs());
+        terms.push(if power >= 0 {
+          Expr::Integer(digit * scale)
+        } else {
+          make_rational(digit, scale)
+        });
+      }
+      terms.push(Expr::Real(rest));
+      Ok(Expr::List(terms.into()))
     }
     _ => Ok(unevaluated(args)),
   }

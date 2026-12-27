@@ -560,6 +560,20 @@ fn solve_interpolating_function(head: &str, args: &[Expr]) -> Option<Expr> {
 }
 
 pub fn nsolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(vars) = args.get(1) {
+    let listed: Vec<&Expr> = match vars {
+      Expr::List(items) => items.iter().collect(),
+      one => vec![one],
+    };
+    if let Some(bad) = listed
+      .into_iter()
+      .find(|v| crate::functions::calculus_ast::is_invalid_variable(v))
+    {
+      let _head = IfunHead::new("NSolve");
+      crate::functions::calculus_ast::emit_invalid_variable(solver_head(), bad);
+      return Ok(unevaluated("NSolve", args));
+    }
+  }
   let solved = nsolve_ast_unpolished(args)?;
   let solved = match (&solved, args.first()) {
     (Expr::List(_), Some(eqns @ Expr::List(eqs)))
@@ -915,6 +929,11 @@ fn nsolve_ast_unpolished(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let mut exact_args = args.to_vec();
     exact_args[0] = exact;
     let solved = solve_ast(&exact_args)?;
+    let solved = if wants_root_objects(&exact_args) {
+      real_solutions_with_roots(solved)
+    } else {
+      solved
+    };
     if let Expr::List(sols) = &solved
       && !sols.is_empty()
     {
@@ -2374,10 +2393,27 @@ fn nsolve_numerize(expr: &Expr) -> Result<Expr, InterpreterError> {
 ///
 /// Returns solutions as `x == val1 || x == val2 || ...`
 pub fn roots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  roots_of_equation(args)
+    .map(|roots| disjunction_without_cancellation(args, roots))
+}
+
+fn roots_of_equation(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 2 {
     return Err(InterpreterError::EvaluationError(
       "Roots expects at least 2 arguments".into(),
     ));
+  }
+  // Nothing solves for what is no variable.
+  if args.len() == 2
+    && crate::functions::calculus_ast::is_invalid_variable(&args[1])
+  {
+    crate::functions::calculus_ast::emit_invalid_variable("General", &args[1]);
+    let equation = matches!(&args[0], Expr::Comparison { .. });
+    return Ok(if equation {
+      bool_expr(false)
+    } else {
+      unevaluated("Roots", args)
+    });
   }
   // Only an equation (or a disjunction of them) has roots.
   let is_equation = matches!(&args[0], Expr::Comparison { operators, .. }
@@ -2393,6 +2429,18 @@ pub fn roots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if args.len() > 2 {
     return roots_with_options(args);
+  }
+  if let Expr::FunctionCall {
+    name,
+    args: equations,
+  } = &args[0]
+    && name == "Or"
+  {
+    let roots = equations
+      .iter()
+      .map(|e| roots_ast(&[e.clone(), args[1].clone()]))
+      .collect::<Result<Vec<_>, _>>()?;
+    return crate::evaluator::evaluate_expr_to_expr(&call("Or", roots));
   }
 
   let var = match &args[1] {
@@ -2415,6 +2463,35 @@ pub fn roots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         lhs.clone(),
         rhs.clone(),
       ))?
+    };
+    // Only a rational function of the variable is one: its roots are those
+    // of the numerator.
+    let is_polynomial = |e: &Expr| {
+      crate::evaluator::evaluate_expr_to_expr(&call(
+        "PolynomialQ",
+        vec![e.clone(), args[1].clone()],
+      ))
+      .is_ok_and(|q| matches!(&q, Expr::Identifier(s) if s == "True"))
+    };
+    let difference = if is_polynomial(&difference) {
+      difference
+    } else {
+      let fraction = crate::evaluator::evaluate_expr_to_expr(&call1(
+        "Together",
+        difference.clone(),
+      ))?;
+      let part = |name: &str| {
+        crate::evaluator::evaluate_expr_to_expr(&call1(name, fraction.clone()))
+      };
+      let numerator = part("Numerator")?;
+      if !is_polynomial(&numerator) || !is_polynomial(&part("Denominator")?) {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "Roots::neq: {} is expected to be a polynomial in the variable {}.",
+          &[&difference, &args[1]],
+        ));
+        return Ok(unevaluated("Roots", args));
+      }
+      numerator
     };
     if let Some(roots) = roots_in_own_order(&difference, &var) {
       return Ok(build_or_of_roots(&var, roots));
@@ -3644,6 +3721,27 @@ pub(super) fn with_single_ifun<T>(f: impl FnOnce() -> T) -> T {
   result
 }
 
+thread_local! {
+  /// Whether the solutions sought are those over the reals.
+  static OVER_REALS: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+/// Marks the solutions sought as real ones for as long as it is alive.
+struct OverReals(bool);
+
+impl OverReals {
+  fn new(active: bool) -> Self {
+    Self(OVER_REALS.with(|r| r.replace(active)))
+  }
+}
+
+impl Drop for OverReals {
+  fn drop(&mut self) {
+    OVER_REALS.with(|r| r.set(self.0));
+  }
+}
+
 /// Suppresses the `ifun` report for as long as it is alive.
 struct SuppressIfun(bool);
 
@@ -3665,12 +3763,12 @@ impl Drop for SuppressIfun {
 }
 
 /// Reports the message against `head` for as long as it is alive.
-struct IfunHead(&'static str);
+pub(super) struct IfunHead(&'static str);
 
 impl IfunHead {
   /// The outermost wrapper names the message, so an inner solver that also
   /// sets a head (`NSolveValues` delegating to `NSolve`) leaves it alone.
-  fn new(head: &'static str) -> Self {
+  pub(super) fn new(head: &'static str) -> Self {
     Self(IFUN_HEAD.with(|h| {
       let mut current = h.borrow_mut();
       if *current == "Solve" {
@@ -4034,12 +4132,89 @@ fn contains_inequality_call(e: &Expr) -> bool {
 }
 
 pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let [system, vars, domain @ Expr::Identifier(d)] = args
+    && d == "Reals"
+    && let Some(bounded) = without_infinite_bounds(system)
+  {
+    return solve_ast(&[bounded, vars.clone(), domain.clone()]);
+  }
   if let Some(solutions) = super::solve_periodic::solve_bounded_product(args)
     .or_else(|| super::solve_periodic::solve_mixed_product(args))
   {
-    return Ok(with_logarithms_of_primes(solutions));
+    return Ok(with_logarithms_of_primes(solutions, false));
+  }
+  // Several equations without any of the variables have no solutions.
+  if let [system, vars] = args {
+    let equations: Vec<Expr> = match system {
+      Expr::List(items) => items.to_vec(),
+      Expr::FunctionCall { name, args } if name == "And" => args.to_vec(),
+      _ => Vec::new(),
+    };
+    let vars: Vec<&Expr> = match vars {
+      Expr::List(items) => items.iter().collect(),
+      one => vec![one],
+    };
+    if equations.len() > 1
+      && !vars.is_empty()
+      && vars.iter().all(|v| matches!(v, Expr::Identifier(_)))
+      && equations.iter().all(|e| {
+        (matches!(e, Expr::Comparison { operators, .. }
+          if matches!(operators[..], [ComparisonOp::Equal]))
+          || matches!(e, Expr::Identifier(s) if s == "True"))
+          && !vars.iter().any(|v| {
+            matches!(v, Expr::Identifier(name)
+              if crate::functions::polynomial_ast::contains_var(e, name))
+          })
+      })
+      && equations.iter().any(|e| {
+        matches!(e, Expr::Comparison { operands, .. }
+          if !crate::evaluator::expr_equal(&operands[0], &operands[1]))
+      })
+    {
+      return Ok(Expr::List(Vec::new().into()));
+    }
   }
   let solved = solve_ast_unchecked(args)?;
+  // With parameters, roots of an irreducible polynomial of degree 5 or more.
+  if let [
+    Expr::Comparison {
+      operands,
+      operators,
+    },
+    Expr::Identifier(var),
+  ] = args
+    && matches!(operators[..], [ComparisonOp::Equal])
+    && matches!(&solved, Expr::FunctionCall { name, .. } if name == "Solve")
+    && crate::functions::polynomial_ast::is_polynomial(&operands[0], var)
+    && crate::functions::polynomial_ast::is_polynomial(&operands[1], var)
+    && crate::functions::polynomial_ast::exponent::max_power_int(
+      &operands[0],
+      var,
+    )
+    .max(crate::functions::polynomial_ast::exponent::max_power_int(
+      &operands[1],
+      var,
+    ))
+    .is_some_and(|degree| (5..=1000).contains(&degree))
+    && let Some(cases) = super::reduce::parametric_roots(
+      &minus2(operands[0].clone(), operands[1].clone()),
+      var,
+    )?
+  {
+    let mut solutions = Vec::new();
+    for case in super::reduce::collect_or_terms(&cases) {
+      let Expr::Comparison {
+        operands: sides, ..
+      } = &case
+      else {
+        return Ok(solved);
+      };
+      solutions.push(Expr::List(
+        vec![rule_expr(sides[0].clone(), sides[1].clone())].into(),
+      ));
+    }
+    return Ok(Expr::List(solutions.into()));
+  }
   // Squaring the radicals of an inexact system away lets candidates through
   // that solve the squared equations only (the sign of a `Sqrt` flipped, or
   // complex roots the machine rounding of the elimination kept): those that
@@ -4066,15 +4241,291 @@ pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(solutions);
   }
   if matches!(args.get(2), Some(Expr::Identifier(d)) if d == "Reals") {
-    return Ok(with_logarithms_of_primes(solved));
+    return Ok(with_logarithms_of_primes(
+      solved,
+      has_natural_exponential(&args[0]),
+    ));
   }
   Ok(solved)
 }
 
+/// Write the smaller of two irrational real roots without the cancellation
+/// of the quadratic formula: when `-b` and the root of the discriminant
+/// nearly agree, `(-b - Sqrt[d])/(2 a)` reads `2 c/(-b + Sqrt[d])`.
+/// `product` is the product `c/a` of the roots. Wolfram does so once the
+/// ratio of the roots falls below `10^(-5/2)`.
+pub(crate) fn rewrite_canceling_root(
+  roots: &mut [Expr],
+  product: &Expr,
+) -> Option<()> {
+  let numeric = crate::functions::math_ast::try_eval_to_f64;
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let [first, second] = roots else {
+    return None;
+  };
+  let p = numeric(product)?;
+  let (small, large) = if numeric(first)?.abs() < numeric(second)?.abs() {
+    (first, second)
+  } else {
+    (second, first)
+  };
+  let size = numeric(large)?;
+  let exact = |e: &Expr| {
+    !crate::functions::math_ast::contains_inexact_real(e)
+      && matches!(e, Expr::FunctionCall { .. } | Expr::BinaryOp { .. })
+      && has_radical(e)
+  };
+  if p == 0.0
+    || (p / (size * size)).abs() >= 10f64.powf(-2.5)
+    || !exact(small)
+    || !exact(large)
+  {
+    return None;
+  }
+  // The numerator is positive, the denominator carries the sign.
+  let sign = Expr::Integer(if p < 0.0 { -1 } else { 1 });
+  let (num, den) = super::together::extract_num_den(&eval(
+    super::together_ast(std::slice::from_ref(large)).ok()?,
+  )?);
+  let num = eval(call1("Expand", times2(sign.clone(), num)))?;
+  *small = eval(times(vec![
+    sign,
+    product.clone(),
+    den,
+    pow2(num, Expr::Integer(-1)),
+  ]))?;
+  Some(())
+}
+
+/// The roots of `equation`, a single quadratic equation in `var` with
+/// numeric coefficients, without cancellation
+/// (see [`rewrite_canceling_root`]). Of two negative roots the rewritten one
+/// comes first.
+pub(crate) fn stable_quadratic_roots(
+  equation: &Expr,
+  var: &str,
+  first: &Expr,
+  second: &Expr,
+) -> Option<[Expr; 2]> {
+  if !has_radical(first) || !has_radical(second) {
+    return None;
+  }
+  let sides: &[Expr] = match equation {
+    Expr::Comparison {
+      operands,
+      operators,
+    } if operators.len() == 1 && operators[0] == ComparisonOp::Equal => {
+      operands
+    }
+    Expr::FunctionCall { name, args } if name == "Equal" => args,
+    _ => return None,
+  };
+  let [lhs, rhs] = sides else {
+    return None;
+  };
+  let coefficients = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call(
+      "CoefficientList",
+      vec![minus2(lhs.clone(), rhs.clone()), id_expr(var)],
+    ))
+  })
+  .ok()?;
+  let Expr::List(coefficients) = &coefficients else {
+    return None;
+  };
+  let [c, _, a] = &coefficients[..] else {
+    return None;
+  };
+  let product =
+    crate::evaluator::evaluate_expr_to_expr(&div2(c.clone(), a.clone()))
+      .ok()?;
+  let mut roots = [first.clone(), second.clone()];
+  rewrite_canceling_root(&mut roots, &product)?;
+  let negative = |e: &Expr| {
+    crate::functions::math_ast::try_eval_to_f64(e).is_some_and(|v| v < 0.0)
+  };
+  // (Both negative: `first` was the larger in magnitude.)
+  if negative(first)
+    && negative(second)
+    && expr_to_string(&roots[0]) == expr_to_string(first)
+  {
+    roots.swap(0, 1);
+  }
+  Some(roots)
+}
+
+/// `Solve[quadratic, x]` as the user reads it: see
+/// [`stable_quadratic_roots`].
+pub(crate) fn without_cancellation(args: &[Expr], solved: Expr) -> Expr {
+  let [equation, vars] = args else {
+    return solved;
+  };
+  let var = match vars {
+    Expr::Identifier(v) => v,
+    Expr::List(items) => match &items[..] {
+      [Expr::Identifier(v)] => v,
+      _ => return solved,
+    },
+    _ => return solved,
+  };
+  let replacement = |solution: &Expr| match solution {
+    Expr::List(rules) => match &rules[..] {
+      [Expr::Rule { replacement, .. }] => Some((**replacement).clone()),
+      _ => None,
+    },
+    _ => None,
+  };
+  let Expr::List(solutions) = &solved else {
+    return solved;
+  };
+  let [first, second] = &solutions[..] else {
+    return solved;
+  };
+  let (Some(first), Some(second)) = (replacement(first), replacement(second))
+  else {
+    return solved;
+  };
+  match stable_quadratic_roots(equation, var, &first, &second) {
+    Some(roots) => Expr::List(
+      roots
+        .into_iter()
+        .map(|root| {
+          Expr::List(vec![crate::helpers::rule_expr(id_expr(var), root)].into())
+        })
+        .collect::<Vec<_>>()
+        .into(),
+    ),
+    None => solved,
+  }
+}
+
+/// The same for the disjunction `x == r1 || x == r2` that `Roots` and
+/// `Reduce` answer with.
+pub(crate) fn disjunction_without_cancellation(
+  args: &[Expr],
+  disjunction: Expr,
+) -> Expr {
+  let [equation, Expr::Identifier(var)] = args else {
+    return disjunction;
+  };
+  let root = |e: &Expr| match e {
+    Expr::Comparison {
+      operands,
+      operators,
+    } if operators[..] == [ComparisonOp::Equal]
+      && matches!(&operands[0], Expr::Identifier(v) if v == var) =>
+    {
+      Some(operands[1].clone())
+    }
+    _ => None,
+  };
+  let parts = match &disjunction {
+    Expr::FunctionCall { name, args } if name == "Or" => args.to_vec(),
+    Expr::BinaryOp {
+      op: BinaryOperator::Or,
+      left,
+      right,
+    } => vec![(**left).clone(), (**right).clone()],
+    _ => return disjunction,
+  };
+  let [first, second] = &parts[..] else {
+    return disjunction;
+  };
+  let (Some(first), Some(second)) = (root(first), root(second)) else {
+    return disjunction;
+  };
+  match stable_quadratic_roots(equation, var, &first, &second) {
+    Some(roots) => build_or_of_roots(var, roots.to_vec()),
+    None => disjunction,
+  }
+}
+
+/// A conjunction without the bounds that every real number keeps
+/// (`-Infinity <= x`, `x < Infinity`); `None` if there are none, or nothing
+/// else.
+fn without_infinite_bounds(system: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = system else {
+    return None;
+  };
+  if name != "And" {
+    return None;
+  }
+  let endless = |e: &Expr| -> Option<bool> {
+    if matches!(e, Expr::Identifier(s) if s == "Infinity") {
+      Some(true)
+    } else {
+      crate::functions::math_ast::is_neg_infinity(e).then_some(false)
+    }
+  };
+  let mut changed = false;
+  let mut kept = Vec::with_capacity(args.len());
+  for part in args {
+    let Expr::Comparison {
+      operands,
+      operators,
+    } = part
+    else {
+      kept.push(part.clone());
+      continue;
+    };
+    let (mut first, mut last) = (0, operators.len());
+    while first < last {
+      let rising = match operators[first] {
+        ComparisonOp::Less | ComparisonOp::LessEqual => true,
+        ComparisonOp::Greater | ComparisonOp::GreaterEqual => false,
+        _ => break,
+      };
+      if endless(&operands[first]) != Some(!rising) {
+        break;
+      }
+      first += 1;
+    }
+    while first < last {
+      let rising = match operators[last - 1] {
+        ComparisonOp::Less | ComparisonOp::LessEqual => true,
+        ComparisonOp::Greater | ComparisonOp::GreaterEqual => false,
+        _ => break,
+      };
+      if endless(&operands[last]) != Some(rising) {
+        break;
+      }
+      last -= 1;
+    }
+    if first == 0 && last == operators.len() {
+      kept.push(part.clone());
+      continue;
+    }
+    changed = true;
+    if first < last {
+      kept.push(Expr::Comparison {
+        operands: operands[first..=last].to_vec(),
+        operators: operators[first..last].to_vec(),
+      });
+    }
+  }
+  if !changed || kept.is_empty() {
+    return None;
+  }
+  if kept.len() == 1 {
+    return kept.pop();
+  }
+  Some(call("And", kept))
+}
+
+/// Whether `e` has a power of `E` with a symbol in the exponent.
+pub(super) fn has_natural_exponential(e: &Expr) -> bool {
+  crate::functions::integrate_kernels::as_power(e).is_some_and(
+    |(base, exponent)| {
+      matches!(base, Expr::Constant(c) | Expr::Identifier(c) if c == "E")
+        && !crate::functions::predicate_ast::is_numeric_q(&exponent)
+    },
+  ) || crate::syntax::any_child(e, has_natural_exponential)
+}
+
 /// Solutions over the reals have their quotients of logarithms of rational
 /// numbers written with the logarithms of primes, so that `Log[8]/Log[2]`
-/// is 3.
-fn with_logarithms_of_primes(solved: Expr) -> Expr {
+/// is 3; with `natural`, for an equation in `E^x`, all of them.
+pub(super) fn with_logarithms_of_primes(solved: Expr, natural: bool) -> Expr {
   fn in_primes(e: &Expr) -> Option<Expr> {
     let Expr::FunctionCall { name, args } = e else {
       return None;
@@ -4144,12 +4595,14 @@ fn with_logarithms_of_primes(solved: Expr) -> Expr {
       } => {
         matches!(right.as_ref(), Expr::Integer(n) if *n < 0)
           && holds_logarithm(left)
+          || divides_by_logarithm(left)
       }
       Expr::FunctionCall { name, args }
         if name == "Power" && args.len() == 2 =>
       {
         matches!(&args[1], Expr::Integer(n) if *n < 0)
           && holds_logarithm(&args[0])
+          || divides_by_logarithm(&args[0])
       }
       Expr::FunctionCall { args, .. } => args.iter().any(divides_by_logarithm),
       Expr::List(items) => items.iter().any(divides_by_logarithm),
@@ -4164,12 +4617,178 @@ fn with_logarithms_of_primes(solved: Expr) -> Expr {
   let Expr::List(solutions) = &solved else {
     return solved;
   };
-  if !solutions.iter().any(divides_by_logarithm) {
+  if !natural && !solutions.iter().any(divides_by_logarithm) {
     return solved;
   }
   let rewritten =
     crate::functions::string_ast::map_expr_tree(&solved, &in_primes);
   crate::evaluator::evaluate_expr_to_expr(&rewritten).unwrap_or(solved)
+}
+
+/// `Solve` of inequalities alone, without parameters, read off the answer of
+/// `Reduce`: isolated points are solutions, an open part of the space makes
+/// the empty substitution with `Solve::fulldim`. Over the integers, an
+/// unbounded set is beyond `Solve` (`Solve::nsmet`).
+fn solve_inequalities(args: &[Expr]) -> Result<Option<Expr>, InterpreterError> {
+  let (system, vars, domain) = match args {
+    [system, vars] => (system, vars, "Reals"),
+    [system, vars, Expr::Identifier(d)] => (system, vars, d.as_str()),
+    _ => return Ok(None),
+  };
+  let names: Vec<Expr> = match vars {
+    Expr::List(items) => items.to_vec(),
+    one => vec![one.clone()],
+  };
+  let is_name = |e: &Expr| matches!(e, Expr::Identifier(_));
+  if names.is_empty() || !names.iter().all(is_name) {
+    return Ok(None);
+  }
+  let mut parts = match system {
+    Expr::List(items) => flatten_and_constraints(items),
+    one => flatten_and_constraints(std::slice::from_ref(one)),
+  };
+  let is_inequality = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, .. } if name == "Inequality")
+      || matches!(e, Expr::Comparison { operators, .. }
+      if operators.iter().all(|o| matches!(
+        o,
+        ComparisonOp::Less
+          | ComparisonOp::LessEqual
+          | ComparisonOp::Greater
+          | ComparisonOp::GreaterEqual
+          | ComparisonOp::NotEqual
+      )))
+  };
+  if parts.is_empty()
+    || !parts.iter().all(is_inequality)
+    || parts.iter().any(crate::syntax::contains_inexact)
+  {
+    return Ok(None);
+  }
+  let mut free = std::collections::HashSet::new();
+  for part in &parts {
+    if let Expr::Comparison { operands, .. } = part {
+      for operand in operands {
+        super::simplify::collect_variables(operand, &mut free);
+      }
+    }
+  }
+  let known = |v: &String| names.iter().any(|n| expr_to_string(n) == *v);
+  if free.is_empty() || !free.iter().all(known) {
+    return Ok(None);
+  }
+  let (integral, least) = match domain {
+    "Reals" | "Complexes" | "Rationals" => (false, None),
+    "Integers" => (true, None),
+    "PositiveIntegers" => (true, Some(1)),
+    "NonNegativeIntegers" => (true, Some(0)),
+    _ => return Ok(None),
+  };
+  if let Some(least) = least {
+    parts.extend(names.iter().map(|n| Expr::Comparison {
+      operands: vec![n.clone(), Expr::Integer(least)],
+      operators: vec![ComparisonOp::GreaterEqual],
+    }));
+  }
+  let reduced = crate::quietly(|| {
+    crate::evaluator::evaluate_function_call_ast(
+      "Reduce",
+      &[
+        call("And", parts),
+        Expr::List(names.clone().into()),
+        id_expr(if integral { "Integers" } else { "Reals" }),
+      ],
+    )
+  })?;
+  let answer = |solutions: Vec<Expr>| Ok(Some(Expr::List(solutions.into())));
+  let empty = || Expr::List(vec![].into());
+  let too_large = |tag: &str, text: &str| {
+    crate::emit_message(&format!("{}::{tag}: {text}", solver_head()));
+  };
+  let branches = match &reduced {
+    Expr::Identifier(s) if s == "False" => return answer(vec![]),
+    Expr::Identifier(s) if s == "True" => Vec::new(),
+    Expr::FunctionCall { name, .. } if name == "Reduce" => return Ok(None),
+    Expr::FunctionCall { name, args } if name == "Or" => args.to_vec(),
+    Expr::BinaryOp {
+      op: BinaryOperator::Or,
+      ..
+    } => {
+      let mut found = Vec::new();
+      let mut open = vec![reduced.clone()];
+      while let Some(next) = open.pop() {
+        match &next {
+          Expr::BinaryOp {
+            op: BinaryOperator::Or,
+            left,
+            right,
+          } => {
+            open.push(right.as_ref().clone());
+            open.push(left.as_ref().clone());
+          }
+          _ => found.push(next.clone()),
+        }
+      }
+      found
+    }
+    one => vec![one.clone()],
+  };
+  // The value a branch gives every variable, if it is a point.
+  let point = |branch: &Expr| -> Option<Vec<Expr>> {
+    let equations = flatten_and_constraints(std::slice::from_ref(branch));
+    let mut rules = Vec::with_capacity(names.len());
+    for name in &names {
+      let value = equations.iter().find_map(|e| match e {
+        Expr::Comparison {
+          operands,
+          operators,
+        } if matches!(operators.as_slice(), [ComparisonOp::Equal])
+          && expr_to_string(&operands[0]) == expr_to_string(name) =>
+        {
+          Some(operands[1].clone())
+        }
+        _ => None,
+      })?;
+      rules.push(rule_expr(name.clone(), value));
+    }
+    (equations.len() == names.len()).then_some(rules)
+  };
+  let points = branches.iter().map(&point).collect::<Vec<_>>();
+  if !branches.is_empty() && points.iter().all(Option::is_some) {
+    return answer(
+      points
+        .into_iter()
+        .flatten()
+        .map(|rules| Expr::List(rules.into()))
+        .collect(),
+    );
+  }
+  if integral {
+    too_large(
+      "nsmet",
+      "This system cannot be solved with the methods available to Solve. Try \
+       Reduce or FindInstance instead.",
+    );
+    return Ok(Some(unevaluated("Solve", args)));
+  }
+  // An open part names no equation (but may name a period).
+  let is_open = |branch: &Expr| {
+    flatten_and_constraints(std::slice::from_ref(branch))
+      .iter()
+      .all(|e| {
+        is_inequality(e)
+          || matches!(e, Expr::FunctionCall { name, .. } if name == "Element")
+      })
+  };
+  if !branches.is_empty() && !branches.iter().any(is_open) {
+    return Ok(None);
+  }
+  too_large(
+    "fulldim",
+    "The solution set contains a full-dimensional component; use Reduce for \
+     complete solution information.",
+  );
+  answer(vec![empty()])
 }
 
 fn solve_ast_unchecked(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -4180,10 +4799,10 @@ fn solve_ast_unchecked(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::List(items) => items.iter().collect(),
       v => vec![v],
     };
-    if let Some(bad) = candidates.into_iter().find(|v| {
-      matches!(v, Expr::String(_))
-        || crate::functions::predicate_ast::is_numeric_q(v)
-    }) {
+    if let Some(bad) = candidates
+      .into_iter()
+      .find(|v| crate::functions::calculus_ast::is_invalid_variable(v))
+    {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         &format!("{}::ivar: ", solver_head()),
         bad,
@@ -4215,6 +4834,9 @@ fn solve_ast_unchecked(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let mut truth = args.to_vec();
     truth[0] = Expr::Identifier("True".into());
     return solve_ast(&truth);
+  }
+  if let Some(solved) = solve_inequalities(args)? {
+    return Ok(solved);
   }
   let previous = crate::functions::polynomial_ast::reduce::REDUCE_PRESENTATION
     .with(|f| f.replace(false));
@@ -8345,14 +8967,32 @@ fn solve_modular(
   if vars.is_empty() {
     return Ok(unevaluated("Solve", original));
   }
+  if let Some(solution) = solve_linear_modular(&positional[0], &vars, n)? {
+    return Ok(solution);
+  }
+  // (Variables that occur nowhere get no value.)
+  let mut mentioned = std::collections::HashSet::new();
+  crate::syntax::collect_identifier_names(&positional[0], &mut mentioned);
+  let occurring: Vec<Expr> = vars
+    .iter()
+    .filter(|v| mentioned.contains(*v))
+    .map(|v| Expr::Identifier(v.clone()))
+    .collect();
   let reduced = crate::evaluator::evaluate_expr_to_expr(&call(
     "Reduce",
     vec![
       positional[0].clone(),
-      positional[1].clone(),
+      if occurring.is_empty() {
+        positional[1].clone()
+      } else {
+        Expr::List(occurring.into())
+      },
       rule_expr(id_expr("Modulus"), Expr::Integer(n)),
     ],
   ))?;
+  if matches!(&reduced, Expr::Identifier(s) if s == "True") {
+    return Ok(Expr::List(vec![Expr::List(vec![].into())].into()));
+  }
   // `False` means no solutions; `True` means every value works, which Reduce
   // does not report for a modular system, so anything else unrecognized leaves
   // the call alone rather than guessing.
@@ -8368,13 +9008,70 @@ fn solve_modular(
   // Every value of a modular solution has to be a residue. `Reduce` still
   // ignores `Modulus` for a multivariate *nonlinear* system and answers over the
   // rationals, so refuse rather than dress that up as a modular solution.
+  let parametrized =
+    |value: &Expr| crate::functions::dsolve_tools::mentions_head(value, "C");
   if branches.iter().any(|assignment| {
-    assignment.iter().any(
-      |(_, value)| !matches!(value, Expr::Integer(k) if (0..n).contains(k)),
-    )
+    assignment.iter().any(|(_, value)| {
+      !parametrized(value)
+        && !matches!(value, Expr::Integer(k) if (0..n).contains(k))
+    })
   }) {
     return Ok(unevaluated("Solve", original));
   }
+  // One variable takes all the values of its residue class.
+  if let [assignment] = &branches[..]
+    && let [(name, value)] = &assignment[..]
+    && parametrized(value)
+  {
+    let at = |k: i128| -> Option<i128> {
+      let value = substitute_expr(
+        value,
+        &call("C", vec![Expr::Integer(1)]),
+        &Expr::Integer(k),
+      );
+      match crate::evaluator::evaluate_expr_to_expr(&value).ok()? {
+        Expr::Integer(v) => Some(v),
+        _ => None,
+      }
+    };
+    if let (Some(first), Some(second)) = (at(0), at(1))
+      && second > first
+      && n / (second - first) <= 100_000
+    {
+      return Ok(Expr::List(
+        (first..n)
+          .step_by((second - first) as usize)
+          .map(|v| {
+            Expr::List(
+              vec![rule_expr(Expr::Identifier(name.clone()), Expr::Integer(v))]
+                .into(),
+            )
+          })
+          .collect(),
+      ));
+    }
+  }
+  // One equation in one variable modulo a prime repeats its multiple roots.
+  let branches = match (&vars[..], extract_comparison(&positional[0])) {
+    ([var], Some((left, right, CompOp::Equal)))
+      if crate::functions::math_ast::is_prime_i128(n) =>
+    {
+      let polynomial = minus2(left, right);
+      branches
+        .into_iter()
+        .flat_map(|assignment| {
+          let times = match &assignment[..] {
+            [(_, Expr::Integer(root))] => {
+              multiplicity_modulo(&polynomial, var, *root, n)
+            }
+            _ => 1,
+          };
+          std::iter::repeat_n(assignment, times)
+        })
+        .collect()
+    }
+    _ => branches,
+  };
   Ok(Expr::List(
     branches
       .into_iter()
@@ -8394,6 +9091,103 @@ fn solve_modular(
       })
       .collect(),
   ))
+}
+
+/// How often `root` is a root of `polynomial` modulo the prime `p`, at least
+/// once.
+fn multiplicity_modulo(
+  polynomial: &Expr,
+  var: &str,
+  root: i128,
+  p: i128,
+) -> usize {
+  let coefficients = crate::evaluator::evaluate_function_call_ast(
+    "CoefficientList",
+    &[polynomial.clone(), Expr::Identifier(var.to_string())],
+  );
+  let Ok(Expr::List(ref coefficients)) = coefficients else {
+    return 1;
+  };
+  let residues: Option<Vec<i128>> = coefficients
+    .iter()
+    .rev()
+    .map(|c| match c {
+      Expr::Integer(c) => Some(c.rem_euclid(p)),
+      _ => None,
+    })
+    .collect();
+  let (Some(mut rest), true) = (residues, p < 1 << 60) else {
+    return 1;
+  };
+  let mut count = 0;
+  while rest.iter().any(|c| *c != 0) {
+    // (Division by `var - root`.)
+    let mut carry = 0;
+    for c in &mut rest {
+      carry = (carry * root + *c).rem_euclid(p);
+      *c = carry;
+    }
+    if rest.pop() != Some(0) {
+      break;
+    }
+    count += 1;
+  }
+  count.max(1)
+}
+
+/// One linear equation modulo `n`, solved for the last of the variables
+/// whose coefficient is a unit: `{{y -> 1 + 2 x}}` for `x + y == 1` modulo 3.
+fn solve_linear_modular(
+  equation: &Expr,
+  vars: &[String],
+  n: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  let Some((left, right, CompOp::Equal)) = extract_comparison(equation) else {
+    return Ok(None);
+  };
+  let poly = expand_and_combine(&minus2(left, right));
+  let mut mentioned = std::collections::HashSet::new();
+  super::simplify::collect_variables(&poly, &mut mentioned);
+  // (An equation in one variable alone has its residues listed.)
+  if mentioned.len() < 2 {
+    return Ok(None);
+  }
+  for var in vars.iter().rev().filter(|v| mentioned.contains(*v)) {
+    if max_power_int(&poly, var) != Some(1) {
+      return Ok(None);
+    }
+    let at_zero =
+      crate::syntax::substitute_variable(&poly, var, &Expr::Integer(0));
+    let coefficient =
+      crate::evaluator::evaluate_expr_to_expr(&expand_and_combine(&minus2(
+        crate::syntax::substitute_variable(&poly, var, &Expr::Integer(1)),
+        at_zero.clone(),
+      )))?;
+    let Expr::Integer(coefficient) = coefficient else {
+      return Ok(None);
+    };
+    let Some(inverse) = (1..n.min(1_000_000))
+      .find(|k| (k * coefficient.rem_euclid(n)).rem_euclid(n) == 1)
+    else {
+      continue;
+    };
+    let value = call(
+      "PolynomialMod",
+      vec![
+        times(vec![Expr::Integer(-inverse), at_zero]),
+        Expr::Integer(n),
+      ],
+    );
+    let value =
+      crate::evaluator::evaluate_expr_to_expr(&call1("FactorTerms", value))?;
+    return Ok(Some(Expr::List(
+      vec![Expr::List(
+        vec![rule_expr(Expr::Identifier(var.clone()), value)].into(),
+      )]
+      .into(),
+    )));
+  }
+  Ok(None)
 }
 
 /// Split a modular `Reduce` result into one `(variable, value)` assignment list
@@ -8806,6 +9600,34 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       None => args,
     }
+  };
+
+  // One equation under orderings of its unknown is their conjunction.
+  let conjoined: Vec<Expr>;
+  let args = match args {
+    [Expr::List(items), unknown]
+      if items.len() >= 2
+        && let var = (match unknown {
+          Expr::List(v) if v.len() == 1 => &v[0],
+          one => one,
+        })
+        && let Expr::Identifier(name) = var
+        && let (equations, orderings) = items
+          .iter()
+          .partition::<Vec<&Expr>, _>(|e| is_single_equation(e))
+        && equations.len() == 1
+        && contains_var(equations[0], name)
+        && orderings.iter().all(|o| {
+          matches!(o, Expr::Comparison { operators, .. }
+            if operators.iter().all(|o| !matches!(o,
+              ComparisonOp::Equal | ComparisonOp::SameQ
+                | ComparisonOp::NotEqual | ComparisonOp::UnsameQ)))
+        }) =>
+    {
+      conjoined = vec![call("And", items.to_vec()), var.clone()];
+      conjoined.as_slice()
+    }
+    _ => args,
   };
 
   // A one-element equation list stands for the bare equation. Unwrapping it
@@ -9257,6 +10079,7 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // reports no use of inverse functions.
     let base_solutions = {
       let _quiet = SuppressIfun::new(dom == "Reals");
+      let _reals = OverReals::new(dom == "Reals");
       let outer = IFUN_SWALLOWED.with(std::cell::Cell::get);
       let solved = solve_ast(&args[..2]);
       IFUN_SWALLOWED.with(|w| w.set(outer));
@@ -9688,6 +10511,9 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let mut seen: std::collections::HashSet<String> =
           std::collections::HashSet::new();
         let mut specialized = false;
+        // (Under `Reals` the solutions are found first without a domain.)
+        let over_complexes =
+          args.len() == 2 && !OVER_REALS.with(std::cell::Cell::get);
         for sol in solutions {
           // A single-rule solution `{var -> ConditionalExpression[...]}` may be
           // specialized into several concrete rules.
@@ -9750,13 +10576,7 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
             }
             // Nothing orders a complex number, so an ordering bound rules
             // one out: `Solve[x^4 == 16 && x > 0, x]` keeps only the 2.
-            let is_ordering = matches!(ineq, Expr::Comparison { operators, .. }
-              if operators.iter().any(|o| matches!(o,
-                ComparisonOp::Less
-                  | ComparisonOp::LessEqual
-                  | ComparisonOp::Greater
-                  | ComparisonOp::GreaterEqual)));
-            is_ordering
+            is_ordering(ineq)
               && try_extract_complex_float(&numeric)
                 .is_some_and(|(_re, im)| im.abs() > 1e-10)
           };
@@ -9764,12 +10584,69 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
             matches!(rule, Expr::Rule { replacement, .. }
               if ineqs.iter().any(|ineq| ineq_false(ineq, replacement)))
           }));
-          if !violated {
+          // Over the complex numbers no ordering holds of a value with
+          // parameters in general.
+          let undecided = over_complexes
+            && matches!(sol, Expr::List(rules) if rules.iter().any(|rule| {
+              matches!(rule, Expr::Rule { replacement, .. }
+                if !crate::functions::predicate_ast::is_numeric_q(replacement)
+                  && !crate::functions::dsolve_tools::mentions_head(
+                    replacement, "C")
+                  && !crate::functions::dsolve_tools::mentions_head(
+                    replacement, "ConditionalExpression"))
+            }))
+            && ineqs
+              .iter()
+              .any(|i| is_ordering(i) && contains_var(i, &var_name));
+          if !violated && !undecided {
             let key = expr_to_string(sol);
             if seen.insert(key) {
               out.push(sol.clone());
             }
           }
+        }
+        // An ordering of the parameters is a condition of every solution.
+        let conditions: Vec<Expr> = ineqs
+          .iter()
+          .filter(|i| {
+            is_ordering(i)
+              && !contains_var(i, &var_name)
+              && !crate::functions::predicate_ast::is_numeric_q(i)
+          })
+          .cloned()
+          .collect();
+        if over_complexes && !conditions.is_empty() && !specialized {
+          let condition = if conditions.len() == 1 {
+            conditions[0].clone()
+          } else {
+            call("And", conditions)
+          };
+          return Ok(Expr::List(
+            out
+              .iter()
+              .map(|sol| match sol {
+                Expr::List(rules) => Expr::List(
+                  rules
+                    .iter()
+                    .map(|rule| match rule {
+                      Expr::Rule {
+                        pattern,
+                        replacement,
+                      } => rule_expr(
+                        pattern.as_ref().clone(),
+                        call(
+                          "ConditionalExpression",
+                          vec![replacement.as_ref().clone(), condition.clone()],
+                        ),
+                      ),
+                      other => other.clone(),
+                    })
+                    .collect(),
+                ),
+                other => other.clone(),
+              })
+              .collect(),
+          ));
         }
         // Specialized periodic solutions are returned in canonical order,
         // matching wolframscript: `0` before `-Pi`.
@@ -9887,6 +10764,9 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Absolute-value equations: Abs[f(x)] == c → f == c ∪ f == -c.
   if let Some(result) = try_solve_abs_eq(&args[0], var) {
+    return result;
+  }
+  if let Some(result) = try_solve_abs_polynomial(&poly, var) {
     return result;
   }
 
@@ -12591,6 +13471,142 @@ fn try_solve_abs_eq(
   Some(Ok(Expr::List(solutions.into())))
 }
 
+/// Solve an equation in `Abs[x]` alone, `p(Abs[x]) == 0`, over the values of
+/// `Abs[x]`: of those only the nonnegative ones count, each for `x` and
+/// `-x`. A lone power has to be one that Wolfram inverts (odd or
+/// reciprocal); the even ones hold on whole circles.
+fn try_solve_abs_polynomial(
+  equation: &Expr,
+  var: &str,
+) -> Option<Result<Expr, InterpreterError>> {
+  fn walk(
+    e: &Expr,
+    var: &str,
+    powers: &mut Vec<Expr>,
+    found: &mut bool,
+  ) -> Option<Expr> {
+    if is_constant_wrt(e, var) {
+      return Some(e.clone());
+    }
+    let abs = |e: &Expr| {
+      matches!(e, Expr::FunctionCall { name, args }
+        if name == "Abs"
+          && matches!(args.as_slice(), [Expr::Identifier(v)] if v == var))
+    };
+    let size = || Expr::Identifier("abs$value".into());
+    if abs(e) {
+      powers.push(Expr::Integer(1));
+      *found = true;
+      return Some(size());
+    }
+    if let Some((base, exponent)) =
+      crate::functions::integrate_kernels::as_power(e)
+      && is_constant_wrt(&exponent, var)
+      && (abs(base)
+        // `Abs[x]^2` is `x^2` for the real x looked for here.
+        || matches!((&base, &exponent), (Expr::Identifier(v), Expr::Integer(2))
+          if v == var))
+    {
+      *found |= abs(base);
+      powers.push(exponent.clone());
+      return Some(pow2(size(), exponent));
+    }
+    match e {
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "Plus" | "Times") =>
+      {
+        let args = args
+          .iter()
+          .map(|a| walk(a, var, powers, found))
+          .collect::<Option<Vec<_>>>()?;
+        Some(call(name, args))
+      }
+      Expr::BinaryOp { op, left, right }
+        if matches!(
+          op,
+          BinaryOperator::Plus
+            | BinaryOperator::Minus
+            | BinaryOperator::Times
+            | BinaryOperator::Divide
+        ) =>
+      {
+        Some(binop(
+          *op,
+          walk(left, var, powers, found)?,
+          walk(right, var, powers, found)?,
+        ))
+      }
+      _ => None,
+    }
+  }
+  let (mut powers, mut found) = (Vec::new(), false);
+  let reduced = walk(equation, var, &mut powers, &mut found)?;
+  let single = powers.len() == 1;
+  if !found
+    || single && matches!(&powers[0], Expr::Integer(p) if *p > 0 && p % 2 == 0)
+  {
+    return None;
+  }
+  let solved = crate::quietly(|| {
+    solve_ast(&[
+      Expr::Comparison {
+        operands: vec![reduced, Expr::Integer(0)],
+        operators: vec![ComparisonOp::Equal],
+      },
+      Expr::Identifier("abs$value".into()),
+    ])
+  })
+  .ok()?;
+  let Expr::List(values) = &solved else {
+    return None;
+  };
+  let mut solutions = Vec::new();
+  let mut symbolic = Vec::new();
+  for value in values {
+    let Expr::List(rules) = value else {
+      return None;
+    };
+    let [Expr::Rule { replacement, .. }] = rules.as_slice() else {
+      return None;
+    };
+    match try_eval_to_f64(replacement) {
+      Some(size) if size < 0.0 => continue,
+      Some(_) => {}
+      None if crate::functions::predicate_ast::is_numeric_q(replacement) => {
+        continue;
+      }
+      None => symbolic.push(replacement.as_ref().clone()),
+    }
+    for x in [
+      neg1(replacement.as_ref().clone()),
+      replacement.as_ref().clone(),
+    ] {
+      let x = crate::evaluator::evaluate_expr_to_expr(&x).ok()?;
+      solutions.push(Expr::List(vec![rule_expr(id_expr(var), x)].into()));
+    }
+  }
+  // The roots of a power of a symbol are one value: the principal one.
+  if let Some(principal) = symbolic.first().filter(|_| single) {
+    let plain = symbolic
+      .iter()
+      .min_by_key(|s| expr_to_string(s).len())
+      .unwrap_or(principal)
+      .clone();
+    let opposite =
+      crate::evaluator::evaluate_expr_to_expr(&neg1(plain.clone())).ok()?;
+    solutions = [opposite, plain]
+      .into_iter()
+      .map(|x| Expr::List(vec![rule_expr(id_expr(var), x)].into()))
+      .collect();
+  }
+  if single && !solutions.is_empty() {
+    report_inverse_function_use();
+  }
+  sort_solutions(&mut solutions);
+  solutions.dedup_by_key(|s| expr_to_string(s));
+  Some(Ok(Expr::List(solutions.into())))
+}
+
 /// Whether `expr` is `b^g` with a positive constant base `b` and an exponent
 /// depending on `var` (`E^x`, `2^(1 - x/3)`): a factor that is never zero.
 fn is_nonvanishing_exponential(expr: &Expr, var: &str) -> bool {
@@ -14084,21 +15100,11 @@ fn try_solve_inverse_function(
         call1("Log", val.clone())
       }
       // ArcXxxDegrees[inner] == val → inner == Xxx[val Degree]. The
-      // degree-flavored arc functions invert to ordinary trig functions
-      // applied to `val * Degree`.
+      // degree-flavored arc functions invert to the trig functions of
+      // degrees.
       "ArcSinDegrees" | "ArcCosDegrees" | "ArcTanDegrees" | "ArcCotDegrees"
       | "ArcSecDegrees" | "ArcCscDegrees" => {
-        let inverse_name = match name.as_str() {
-          "ArcSinDegrees" => "Sin",
-          "ArcCosDegrees" => "Cos",
-          "ArcTanDegrees" => "Tan",
-          "ArcCotDegrees" => "Cot",
-          "ArcSecDegrees" => "Sec",
-          "ArcCscDegrees" => "Csc",
-          _ => unreachable!(),
-        };
-        let val_deg = times2(val.clone(), const_expr("Degree"));
-        call1(inverse_name, val_deg)
+        call1(name.strip_prefix("Arc")?, val.clone())
       }
       "Log10" => {
         // Log10[inner] == val → inner == 10^val
@@ -16223,18 +17229,7 @@ pub fn simplify_sqrt_parts(n: i128) -> (i128, i128) {
   if n < 0 {
     return (1, n);
   }
-  let mut outside = 1i128;
-  let mut inside = n;
-  // Extract perfect square factors
-  let mut factor = 2i128;
-  while factor * factor <= inside {
-    while inside % (factor * factor) == 0 {
-      inside /= factor * factor;
-      outside *= factor;
-    }
-    factor += 1;
-  }
-  (outside, inside)
+  crate::functions::math_ast::numeric_utils::extract_square_factor_i128(n)
 }
 
 // ─── Root ─────────────────────────────────────────────────────────────
@@ -16248,11 +17243,8 @@ pub fn simplify_sqrt_parts(n: i128) -> (i128, i128) {
 /// (`Root[10 + 99 #1 - 4 #1^7 &, 1]` is `Root[-10 - 99 #1 + 4 #1^7 &, 1]`).
 /// `None` for coefficients that are not all rational.
 fn primitive_root_polynomial(poly: &Expr, var: &str) -> Option<Expr> {
-  let coefficients = crate::evaluator::evaluate_function_call_ast(
-    "CoefficientList",
-    &[poly.clone(), id_expr(var)],
-  )
-  .ok()?;
+  let coefficients =
+    super::coefficient_list_quiet(&[poly.clone(), id_expr(var)]).ok()?;
   let Expr::List(ref coefficients) = coefficients else {
     return None;
   };
@@ -16441,7 +17433,7 @@ pub fn root_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(hit);
   }
   let side_effects = crate::epoch::side_effect_count();
-  let result = root_ast_uncached(args)?;
+  let result = cube_root_of_unity(&root_ast_uncached(args)?);
   if crate::epoch::side_effect_count() == side_effects {
     ROOT_FORMS.with(|c| {
       let mut c = c.borrow_mut();
@@ -16454,6 +17446,71 @@ pub fn root_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(result)
 }
 
+/// `±(-1)^(1/3)` and `±(-1)^(2/3)` with their real and imaginary parts, as
+/// `Root` gives the roots of a quadratic polynomial.
+fn cube_root_of_unity(value: &Expr) -> Expr {
+  let form = match expr_to_string(value).as_str() {
+    "(-1)^(1/3)" => (1, 1),
+    "-(-1)^(1/3)" => (-1, -1),
+    "(-1)^(2/3)" => (-1, 1),
+    "-(-1)^(2/3)" => (1, -1),
+    _ => return value.clone(),
+  };
+  let sum = plus(vec![
+    Expr::Integer(form.0),
+    times(vec![
+      Expr::Integer(form.1),
+      id_expr("I"),
+      call1("Sqrt", Expr::Integer(3)),
+    ]),
+  ]);
+  crate::evaluator::evaluate_expr_to_expr(&div2(sum, Expr::Integer(2)))
+    .unwrap_or_else(|_| value.clone())
+}
+
+/// The k-th root of a product, as a root of the factor it belongs to.
+fn root_of_factor(
+  factors: &[Expr],
+  var: &str,
+  k: usize,
+) -> Result<Option<Expr>, InterpreterError> {
+  let mut roots = Vec::new();
+  for factor in factors {
+    let (base, multiplicity) = match factor {
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } => (left.as_ref(), right.as_ref()),
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        (&args[0], &args[1])
+      }
+      other => (other, &Expr::Integer(1)),
+    };
+    let Expr::Integer(multiplicity @ 1..) = multiplicity else {
+      return Ok(None);
+    };
+    let Some(degree) = max_power_int(base, var) else {
+      return Ok(None);
+    };
+    let function = Expr::Function {
+      body: Box::new(crate::syntax::substitute_variable(
+        base,
+        var,
+        &Expr::Slot(1),
+      )),
+    };
+    for j in 1..=degree {
+      let root = root_ast(&[function.clone(), Expr::Integer(j)])?;
+      roots.extend(std::iter::repeat_n(root, *multiplicity as usize));
+    }
+  }
+  roots.sort_by(root_order);
+  Ok(roots.into_iter().nth(k - 1))
+}
+
 fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 && args.len() != 3 {
     return Ok(unevaluated("Root", args));
@@ -16461,7 +17518,29 @@ fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // `Root[poly, x, k]` names the k-th root of the polynomial `poly` in the
   // variable `x`; it is the same number as `Root[poly /. x -> #1 &, k]`.
-  if let [poly, Expr::Identifier(var), k @ Expr::Integer(_)] = args {
+  if let [poly, Expr::Identifier(var), k] = args {
+    let valid = matches!(k, Expr::Integer(k) if *k > 0);
+    if !valid {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Root::rnum: {} is not a valid root number.",
+        &[k],
+      ));
+      return Ok(unevaluated("Root", args));
+    }
+    let degree = crate::evaluator::evaluate_function_call_ast(
+      "Exponent",
+      &[poly.clone(), args[1].clone()],
+    )?;
+    if let (Expr::Integer(degree), Expr::Integer(index)) = (&degree, k)
+      && *degree > 0
+      && index > degree
+    {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Root::deg: {} has fewer than {} root(s) as a polynomial in {}.",
+        &[poly, k, &args[1]],
+      ));
+      return Ok(unevaluated("Root", args));
+    }
     let body = crate::syntax::substitute_variable(poly, var, &Expr::Slot(1));
     return root_ast(&[
       Expr::Function {
@@ -16564,6 +17643,23 @@ fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let var_name = "\u{2620}root\u{2620}"; // unique internal variable
   let poly = crate::syntax::substitute_slots(body, &[id_expr(var_name)]);
 
+  // A function that is no polynomial (nor the reciprocal of one) has no
+  // numbered roots.
+  let numerator = crate::evaluator::evaluate_expr_to_expr(&call1(
+    "Numerator",
+    call1("Together", poly.clone()),
+  ))?;
+  if !crate::functions::polynomial_ast::is_polynomial(&numerator, var_name) {
+    let shown =
+      crate::evaluator::evaluate_expr_to_expr(body).unwrap_or(*body.clone());
+    crate::emit_message(&crate::syntax::message_with_expr_2d(
+      "Root::npoly: ",
+      &shown,
+      " is not a polynomial in #1.",
+    ));
+    return Ok(unevaluated("Root", args));
+  }
+
   // wolframscript reports an explicit value only when the polynomial factors
   // over the rationals into pieces of degree at most 2, and then in the
   // quadratic-formula form: Root[x^3 - 8, 2] is -1 - I Sqrt[3], while the
@@ -16660,8 +17756,10 @@ fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   if matches!(max_power_int(&expanded_poly, var_name), Some(d) if d >= 3) {
+    let primitive = primitive_root_polynomial(&expanded_poly, var_name)
+      .unwrap_or_else(|| expanded_poly.clone());
     let factors = crate::functions::polynomial_ast::factor_ast(
-      std::slice::from_ref(&expanded_poly),
+      std::slice::from_ref(&primitive),
     )
     .map_or_default(|factored| extract_times_factors(&factored));
     let irreducible = factors.is_empty()
@@ -16721,6 +17819,17 @@ fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if !collected.is_empty() {
         factored_roots = Some(collected);
       }
+    }
+    if irreducible
+      && factors
+        .iter()
+        .filter(|f| matches!(factor_degree(f), Some(1..)))
+        .count()
+        > 1
+      && matches!(max_power_int(&expanded_poly, var_name), Some(d) if d <= 24)
+      && let Some(root) = root_of_factor(&factors, var_name, k as usize)?
+    {
+      return Ok(root);
     }
     if irreducible {
       let canonical_body = match &args[0] {
@@ -17091,6 +18200,15 @@ fn brent_root(
 /// value emits the `ioppfa` message and returns `Err(())`, on which the
 /// caller must return the whole call unevaluated, matching wolframscript.
 fn find_root_parse_max_iterations(opts: &[Expr]) -> Result<Option<usize>, ()> {
+  parse_max_iterations("FindRoot", opts)
+}
+
+/// The value of the `MaxIterations` option of `head`; an invalid one is
+/// reported (by the local searches again and again) and an error.
+pub(crate) fn parse_max_iterations(
+  head: &str,
+  opts: &[Expr],
+) -> Result<Option<usize>, ()> {
   for opt in opts {
     let Expr::Rule {
       pattern,
@@ -17110,16 +18228,17 @@ fn find_root_parse_max_iterations(opts: &[Expr]) -> Result<Option<usize>, ()> {
       Expr::Identifier(id) if id == "Automatic" => Ok(None),
       Expr::Identifier(id) if id == "Infinity" => Ok(Some(usize::MAX)),
       other => {
-        crate::emit_message(&crate::syntax::format_message_pieces(&[
-          crate::syntax::MessagePiece::Text(
-            "FindRoot::ioppfa: The value of the option MaxIterations -> "
-              .to_string(),
+        let message = crate::syntax::format_message_slots(
+          &format!(
+            "{head}::ioppfa: The value of the option MaxIterations -> {{}} \
+             should be a positive integer, Infinity or Automatic."
           ),
-          crate::syntax::MessagePiece::Expr(other),
-          crate::syntax::MessagePiece::Text(
-            " should be a positive integer, Infinity or Automatic.".to_string(),
-          ),
-        ]));
+          &[other],
+        );
+        let reports = if head.starts_with("Find") { 4 } else { 1 };
+        for _ in 0..reports {
+          crate::emit_message(&message);
+        }
         Err(())
       }
     };
@@ -17368,6 +18487,33 @@ pub fn find_root_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
       }
     }
+  }
+
+  // `{x, x0, xmin, xmax}` must start inside its range.
+  if let Expr::List(items) = arg1
+    && let [Expr::Identifier(_), rest @ ..] = items.as_slice()
+    && let [start, least, most] = rest
+      .iter()
+      .filter_map(crate::functions::math_ast::try_eval_to_f64)
+      .collect::<Vec<_>>()
+      .as_slice()
+    && !(least.min(*most)..=least.max(*most)).contains(start)
+  {
+    let shown = |v: f64| {
+      crate::syntax::expr_to_message_form(&Expr::List(
+        vec![Expr::Real(v)].into(),
+      ))
+    };
+    for _ in 0..4 {
+      crate::emit_message(&format!(
+        "FindRoot::streg: The starting point {} is not in the search region \
+         {{{}, {}}}.",
+        shown(*start),
+        shown(*least),
+        shown(*most)
+      ));
+    }
+    return Ok(unevaluated("FindRoot", args));
   }
 
   // Multivariate form: FindRoot[{eqns}, {{x, x0}, {y, y0}, ...}] — every
@@ -20002,6 +21148,7 @@ fn minimize_ast_inner(
 
   if vars.len() == 1
     && let Some(result) = optimize_parametric_quadratic(
+      args,
       &objective,
       &constraints,
       &vars[0],
@@ -20009,6 +21156,24 @@ fn minimize_ast_inner(
     )?
   {
     return Ok(result);
+  }
+
+  // A constant is attained everywhere; wolframscript names these points.
+  if constraints.is_empty()
+    && !integer.contains(&true)
+    && !vars.iter().any(|v| contains_var(&objective, v))
+    && !matches!(&objective, Expr::Identifier(n) if n == "Infinity")
+  {
+    const POINTS: [(i128, i128); 4] = [(-12, 5), (-1, 2), (-9, 5), (3, 5)];
+    let rules = var_exprs
+      .iter()
+      .enumerate()
+      .map(|(i, v)| {
+        let (p, q) = POINTS.get(i).copied().unwrap_or((0, 1));
+        rule_expr(v.clone(), crate::functions::math_ast::make_rational(p, q))
+      })
+      .collect();
+    return Ok(Expr::List(vec![objective, Expr::List(rules)].into()));
   }
 
   let result = if integer.contains(&true) {
@@ -20061,15 +21226,14 @@ fn minimize_ast_inner(
 /// under them: `{Piecewise[{{max, cond}}, -Infinity], {var ->
 /// Piecewise[{{x*, cond}}, Indeterminate]}}`. `None` for anything else.
 fn optimize_parametric_quadratic(
+  args: &[Expr],
   objective: &Expr,
   constraints: &[Expr],
   var: &str,
   maximize: bool,
 ) -> Result<Option<Expr>, InterpreterError> {
   use crate::functions::polynomial_ast::eliminate::contains_var;
-  if !contains_var(objective, var)
-    || constraints.iter().any(|c| contains_var(c, var))
-  {
+  if !contains_var(objective, var) {
     return Ok(None);
   }
   let x = Expr::Identifier(var.to_string());
@@ -20094,8 +21258,41 @@ fn optimize_parametric_quadratic(
   let Expr::List(coeffs) = &coefficient_list else {
     return Ok(None);
   };
+  let mut undecided = false;
+  let stays = || {
+    let name = if maximize { "Maximize" } else { "Minimize" };
+    Ok(Some(unevaluated(name, args)))
+  };
+  // Without constraints, an odd degree or a leading coefficient of the
+  // wrong sign leaves the objective unbounded.
+  let degree = coeffs.len() - 1;
+  if constraints.is_empty()
+    && let Some(leading) = try_eval_to_f64(&coeffs[degree])
+    && leading != 0.0
+    && (degree % 2 == 1 || (leading > 0.0) == maximize)
+  {
+    let value = if maximize {
+      id_expr("Infinity")
+    } else {
+      crate::helpers::neg(id_expr("Infinity"))
+    };
+    return Ok(Some(eval(&Expr::List(
+      vec![
+        value,
+        Expr::List(vec![rule_expr(x, id_expr("Indeterminate"))].into()),
+      ]
+      .into(),
+    ))?));
+  }
+  // The optimum depends on the sign of an unknown leading coefficient.
+  if try_eval_to_f64(&coeffs[degree]).is_none() {
+    undecided = true;
+  }
+  if constraints.iter().any(|c| contains_var(c, var)) {
+    return if undecided { stays() } else { Ok(None) };
+  }
   if coeffs.len() != 3 {
-    return Ok(None);
+    return if undecided { stays() } else { Ok(None) };
   }
   let (c, b, a) = (&coeffs[0], &coeffs[1], &coeffs[2]);
   let bounding_sign = call(
@@ -20112,7 +21309,7 @@ fn optimize_parametric_quadratic(
     Some(cond) => eval(&call("Simplify", vec![bounding_sign, cond.clone()]))?,
   };
   if !matches!(sign_holds, Expr::Identifier(ref t) if t == "True") {
-    return Ok(None);
+    return if undecided { stays() } else { Ok(None) };
   }
   let int = Expr::Integer;
   let pow = |e: &Expr, k: i128| call("Power", vec![e.clone(), int(k)]);
@@ -21151,6 +22348,33 @@ fn minimize_single_var(
     f.clone()
   };
 
+  if let Some((value, at)) = minimize_switched(&f_inner, var) {
+    let value = if maximize {
+      crate::evaluator::evaluate_expr_to_expr(&neg1(value))?
+    } else {
+      value
+    };
+    let rule = rule_expr(id_expr(var), at);
+    return Ok(Expr::List(
+      vec![value, Expr::List(vec![rule].into())].into(),
+    ));
+  }
+  // An even root is real on a part of the line only.
+  let radicands = even_radicands(f, var);
+  if !radicands.is_empty() {
+    let domain: Vec<Expr> = radicands
+      .into_iter()
+      .map(|r| Expr::Comparison {
+        operands: vec![r, Expr::Integer(0)],
+        operators: vec![ComparisonOp::GreaterEqual],
+      })
+      .collect();
+    let found = minimize_constrained_1d(f, &domain, var, maximize, func_name)?;
+    if matches!(found, Expr::List(_)) {
+      return Ok(found);
+    }
+  }
+
   // Compute symbolic derivative
   let df = simplify(crate::functions::calculus_ast::differentiate_expr(
     &f_inner, var,
@@ -21164,7 +22388,8 @@ fn minimize_single_var(
     let head = if maximize { "Maximize" } else { "Minimize" };
     let kind = if maximize { "maximum" } else { "minimum" };
     crate::emit_message(&format!(
-      "{head}::natt: The {kind} is not attained at any point satisfying the given constraints."
+      "{head}::natt: The {kind} is not attained at any point satisfying the given constraints.{}",
+      if maximize { " " } else { "" }
     ));
     let rule = rule_expr(id_expr(var), pole);
     return Ok(Expr::List(
@@ -21188,7 +22413,8 @@ fn minimize_single_var(
     let head = if maximize { "Maximize" } else { "Minimize" };
     let kind = if maximize { "maximum" } else { "minimum" };
     crate::emit_message(&format!(
-      "{head}::natt: The {kind} is not attained at any point satisfying the given constraints."
+      "{head}::natt: The {kind} is not attained at any point satisfying the given constraints.{}",
+      if maximize { " " } else { "" }
     ));
     return Ok(minimize_neg_infinity_result(
       &[var.to_string()],
@@ -21249,7 +22475,8 @@ fn minimize_single_var(
         let head = if maximize { "Maximize" } else { "Minimize" };
         let kind = if maximize { "maximum" } else { "minimum" };
         crate::emit_message(&format!(
-          "{head}::natt: The {kind} is not attained at any point satisfying the given constraints."
+          "{head}::natt: The {kind} is not attained at any point satisfying the given constraints.{}",
+      if maximize { " " } else { "" }
         ));
         let value = if maximize {
           let negated = simplify(negate_expr(limit));
@@ -21325,6 +22552,267 @@ fn minimize_single_var(
   Ok(Expr::List(
     vec![result_val, Expr::List(vec![rule].into())].into(),
   ))
+}
+
+/// The polynomials in `var` under an even root in `f` that are negative
+/// somewhere.
+fn even_radicands(f: &Expr, var: &str) -> Vec<Expr> {
+  let mut out = Vec::new();
+  if let Some((base, exponent)) = crate::functions::symbolic_sums::as_power(f)
+    && let Some((_, q)) =
+      crate::functions::math_ast::expr_to_rational(&exponent)
+    && q % 2 == 0
+    && contains_var(&base, var)
+    && is_polynomial(&base, var)
+  {
+    let least = crate::quietly(|| {
+      crate::evaluator::evaluate_expr_to_expr(&call(
+        "MinValue",
+        vec![base.clone(), id_expr(var)],
+      ))
+    });
+    if least
+      .ok()
+      .and_then(|v| try_eval_to_f64(&v))
+      .is_none_or(|v| v < 0.0)
+    {
+      out.push(base);
+    }
+  }
+  for child in crate::syntax::expr_children(f) {
+    out.extend(even_radicands(child, var));
+  }
+  out
+}
+
+/// `e` with its `Abs`, `Max` and `Min` resolved as at `var == at`.
+fn switches_resolved(e: &Expr, var: &str, at: f64) -> Expr {
+  let e = crate::syntax::map_children(e, &|c| switches_resolved(c, var, at));
+  let Expr::FunctionCall { name, args } = &e else {
+    return e;
+  };
+  if !contains_var(&e, var) {
+    return e;
+  }
+  let value = |a: &Expr| {
+    let point = crate::syntax::substitute_variable(a, var, &Expr::Real(at));
+    crate::evaluator::evaluate_expr_to_expr(&point)
+      .ok()
+      .and_then(|v| minimize_try_f64(&v))
+      .unwrap_or(f64::NAN)
+  };
+  match name.as_str() {
+    "Abs" | "RealAbs" if args.len() == 1 => {
+      if value(&args[0]) < 0.0 {
+        neg1(args[0].clone())
+      } else {
+        args[0].clone()
+      }
+    }
+    "Max" | "Min" if !args.is_empty() => {
+      let sign = if name == "Max" { 1.0 } else { -1.0 };
+      args
+        .iter()
+        .max_by(|a, b| (sign * value(a)).total_cmp(&(sign * value(b))))
+        .cloned()
+        .unwrap_or_else(|| e.clone())
+    }
+    _ => e.clone(),
+  }
+}
+
+/// The expressions at whose zeros a switch in `e` turns: the arguments of
+/// `Abs` and the differences of those of `Max` and `Min`.
+fn switch_conditions(e: &Expr, var: &str, out: &mut Vec<Expr>) {
+  if let Expr::FunctionCall { name, args } = e
+    && contains_var(e, var)
+  {
+    match name.as_str() {
+      "Abs" | "RealAbs" if args.len() == 1 => out.push(args[0].clone()),
+      "Max" | "Min" => {
+        for (i, a) in args.iter().enumerate() {
+          for b in &args[i + 1..] {
+            out.push(minus2(a.clone(), b.clone()));
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+  for child in crate::syntax::expr_children(e) {
+    switch_conditions(child, var, out);
+  }
+}
+
+/// The least value of `f`, made of polynomials, `Abs`, `Max` and `Min`, and
+/// a point where it is taken: `None` without a switch or a lower bound.
+/// On a stretch of least values it is the middle of the first cell between
+/// two breakpoints, 0 being one, or one beyond the end of an unbounded cell.
+fn minimize_switched(f: &Expr, var: &str) -> Option<(Expr, Expr)> {
+  let ev = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let mut conditions = Vec::new();
+  switch_conditions(f, var, &mut conditions);
+  if conditions.is_empty() {
+    return None;
+  }
+  // The conditions may hold switches themselves: `Max[Abs[x], 1]`.
+  let mut breaks: Vec<(f64, Expr)> = vec![(0.0, Expr::Integer(0))];
+  let mut add = |x: &Expr| {
+    if let Some(v) = minimize_try_f64(x)
+      && !minimize_cp_is_complex(x)
+      && !breaks.iter().any(|(b, _)| (b - v).abs() < 1e-12)
+    {
+      breaks.push((v, x.clone()));
+    }
+  };
+  let polynomial_roots = |p: &Expr| -> Option<Vec<Expr>> {
+    let p = ev(&call1("Expand", p.clone()))?;
+    if !is_polynomial(&p, var) {
+      return None;
+    }
+    if !contains_var(&p, var) {
+      return Some(vec![]);
+    }
+    let equation = Expr::Comparison {
+      operands: vec![p, Expr::Integer(0)],
+      operators: vec![ComparisonOp::Equal],
+    };
+    let Expr::List(ref sets) =
+      crate::quietly(|| solve_ast(&[equation, id_expr(var)])).ok()?
+    else {
+      return None;
+    };
+    sets
+      .iter()
+      .map(|set| match set {
+        Expr::List(rules) => match rules.first() {
+          Some(Expr::Rule { replacement, .. }) => {
+            Some(replacement.as_ref().clone())
+          }
+          _ => None,
+        },
+        _ => None,
+      })
+      .collect()
+  };
+  let mut inner = Vec::new();
+  let mut nested = Vec::new();
+  for c in &conditions {
+    let mut below = Vec::new();
+    switch_conditions(c, var, &mut below);
+    if below.is_empty() {
+      inner.extend(polynomial_roots(c)?);
+    } else {
+      nested.push(c.clone());
+    }
+  }
+  for root in &inner {
+    add(root);
+  }
+  if !nested.is_empty() {
+    // Every reading of the inner switches.
+    let mut places: Vec<f64> =
+      inner.iter().filter_map(minimize_try_f64).collect();
+    places.push(0.0);
+    places.sort_by(f64::total_cmp);
+    let mut samples = vec![places[0] - 1.0, places[places.len() - 1] + 1.0];
+    samples.extend(places.windows(2).map(|w| f64::midpoint(w[0], w[1])));
+    for c in &nested {
+      for at in &samples {
+        for root in polynomial_roots(&switches_resolved(c, var, *at))? {
+          add(&root);
+        }
+      }
+    }
+  }
+  breaks.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+  let mut best: Option<(f64, Expr, Expr)> = None;
+  let mut offer = |piece: &Expr, at: &Expr, flat: bool| -> Option<()> {
+    let value = ev(&crate::syntax::substitute_variable(piece, var, at))?;
+    let number = minimize_try_f64(&value)?;
+    // A flat stretch comes before its ends, the first one before others.
+    if best.as_ref().is_none_or(|(b, _, x)| {
+      number < b - 1e-12
+        || (flat
+          && number <= b + 1e-12
+          && breaks
+            .iter()
+            .any(|(_, e)| crate::evaluator::pattern_matching::expr_equal(e, x)))
+    }) {
+      best = Some((number, value, at.clone()));
+    }
+    Some(())
+  };
+  for i in 0..=breaks.len() {
+    let lower = i.checked_sub(1).map(|j| &breaks[j]);
+    let upper = breaks.get(i);
+    let sample = match (lower, upper) {
+      (Some(l), Some(u)) => f64::midpoint(l.0, u.0),
+      (None, Some(u)) => u.0 - 1.0,
+      (Some(l), None) => l.0 + 1.0,
+      (None, None) => return None,
+    };
+    let piece = ev(&switches_resolved(f, var, sample))?;
+    let expanded = ev(&call1("Expand", piece.clone()))?;
+    if !is_polynomial(&expanded, var) {
+      return None;
+    }
+    if !contains_var(&expanded, var) {
+      let middle = match (lower, upper) {
+        (Some(l), Some(u)) => {
+          div2(plus2(l.1.clone(), u.1.clone()), Expr::Integer(2))
+        }
+        (None, Some(u)) => minus2(u.1.clone(), Expr::Integer(1)),
+        (Some(l), None) => plus2(l.1.clone(), Expr::Integer(1)),
+        (None, None) => return None,
+      };
+      offer(&expanded, &ev(&middle)?, true)?;
+      continue;
+    }
+    // No lower bound towards an open end: the general search reports it.
+    for (open, far) in [(lower.is_none(), -1.0), (upper.is_none(), 1.0)] {
+      if !open {
+        continue;
+      }
+      let list = ev(&call(
+        "CoefficientList",
+        vec![expanded.clone(), id_expr(var)],
+      ))?;
+      let Expr::List(ref coefficients) = list else {
+        return None;
+      };
+      let leading = minimize_try_f64(coefficients.last()?)?;
+      let degree = coefficients.len() - 1;
+      let falls = if far < 0.0 && degree % 2 == 1 {
+        leading > 0.0
+      } else {
+        leading < 0.0
+      };
+      if falls {
+        return None;
+      }
+    }
+    if let Some(l) = lower {
+      offer(&piece, &l.1, false)?;
+    }
+    let slope = ev(&call("D", vec![expanded, id_expr(var)]))?;
+    for root in polynomial_roots(&slope)? {
+      let Some(at) = minimize_try_f64(&root) else {
+        continue;
+      };
+      if !minimize_cp_is_complex(&root)
+        && lower.is_none_or(|l| at > l.0)
+        && upper.is_none_or(|u| at < u.0)
+      {
+        offer(&piece, &root, false)?;
+      }
+    }
+    if let Some(u) = upper {
+      offer(&piece, &u.1, false)?;
+    }
+  }
+  best.map(|(_, value, at)| (value, at))
 }
 
 /// Find critical points of f' = 0 in one variable.
@@ -21855,9 +23343,10 @@ fn optimum_at(
 fn emit_not_attained(maximize: bool) {
   crate::emit_message(&format!(
     "{}::natt: The {} is not attained at any point satisfying the given \
-     constraints.",
+     constraints.{}",
     if maximize { "Maximize" } else { "Minimize" },
-    if maximize { "maximum" } else { "minimum" }
+    if maximize { "maximum" } else { "minimum" },
+    if maximize { " " } else { "" }
   ));
 }
 
@@ -22712,7 +24201,83 @@ fn minimize_multi_var(
   ))
 }
 
-/// Flatten And[a, b, c, ...] recursively into a flat list of constraints.
+/// A solution `{x -> value}` over the reals with a radical of degree three or
+/// more given as the `Root` object it is: `2^(1/3)` is
+/// `Root[-2 + #1^3 &, 1, 0]`.
+fn with_root_objects(solution: Expr) -> Expr {
+  let Expr::List(rules) = &solution else {
+    return solution;
+  };
+  let [
+    Expr::Rule {
+      pattern,
+      replacement,
+    },
+  ] = &rules[..]
+  else {
+    return solution;
+  };
+  let exact_radical = has_radical(replacement)
+    && !crate::functions::math_ast::contains_inexact_real(replacement)
+    && crate::functions::predicate_ast::is_numeric_q(replacement)
+    && !crate::functions::dsolve_tools::mentions_head(replacement, "Root");
+  if !exact_radical {
+    return solution;
+  }
+  let reduced = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call1(
+      "RootReduce",
+      replacement.as_ref().clone(),
+    ))
+  });
+  match reduced {
+    Ok(root @ Expr::FunctionCall { .. }) if matches!(&root, Expr::FunctionCall { name, .. } if name == "Root") => {
+      Expr::List(vec![rule_expr(pattern.as_ref().clone(), root)].into())
+    }
+    _ => solution,
+  }
+}
+
+/// Whether `Solve` gives the radicals of its solutions as `Root` objects:
+/// over the reals and under an ordering, but not on behalf of `Reduce`.
+pub(crate) fn wants_root_objects(args: &[Expr]) -> bool {
+  if solver_head() == "Reduce" {
+    return false;
+  }
+  match args {
+    [_, _, Expr::Identifier(domain)] => domain == "Reals",
+    [Expr::List(conditions), _] => conditions.iter().any(is_ordering),
+    [system, _] => extract_eq_and_ineq_parts(system).1.iter().any(is_ordering),
+    _ => false,
+  }
+}
+
+/// The solutions with their radicals as `Root` objects.
+pub(crate) fn real_solutions_with_roots(solved: Expr) -> Expr {
+  match &solved {
+    Expr::List(solutions) => {
+      Expr::List(solutions.iter().cloned().map(with_root_objects).collect())
+    }
+    _ => solved,
+  }
+}
+
+/// `lhs == rhs`.
+fn is_single_equation(e: &Expr) -> bool {
+  matches!(e, Expr::Comparison { operators, .. }
+    if matches!(operators[..], [ComparisonOp::Equal]))
+}
+
+/// Whether `constraint` is a comparison by order (`x > 0`, `0 < x <= 1`).
+fn is_ordering(constraint: &Expr) -> bool {
+  matches!(constraint, Expr::Comparison { operators, .. }
+    if operators.iter().any(|o| matches!(o,
+      ComparisonOp::Less
+        | ComparisonOp::LessEqual
+        | ComparisonOp::Greater
+        | ComparisonOp::GreaterEqual)))
+}
+
 /// The truth value of a constraint (`r > 0`, `x != 1`) at a solution, or
 /// `None` when it does not evaluate to `True` or `False` there.
 fn constraint_truth_at(constraint: &Expr, rules: &[Expr]) -> Option<bool> {
@@ -22729,11 +24294,28 @@ fn constraint_truth_at(constraint: &Expr, rules: &[Expr]) -> Option<bool> {
     };
     crate::syntax::substitute_variable(&acc, name, replacement)
   });
-  match crate::evaluator::evaluate_expr_to_expr(&substituted) {
+  let truth = |e: &Expr| match crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(e)
+  }) {
     Ok(Expr::Identifier(ref s)) if s == "True" => Some(true),
     Ok(Expr::Identifier(ref s)) if s == "False" => Some(false),
     _ => None,
-  }
+  };
+  // Nothing orders a complex number: an ordering rules one out.
+  truth(&substituted).or_else(|| {
+    let Expr::Comparison { operands, .. } = &substituted else {
+      return None;
+    };
+    let complex = |e: &Expr| {
+      crate::quietly(|| {
+        crate::evaluator::evaluate_expr_to_expr(&call1("N", e.clone()))
+      })
+      .ok()
+      .and_then(|v| try_extract_complex_float(&v))
+      .is_some_and(|(_, im)| im.abs() > 1e-10)
+    };
+    (is_ordering(&substituted) && operands.iter().any(complex)).then_some(false)
+  })
 }
 
 /// A system of two or more equations narrowed by inequalities
@@ -22800,6 +24382,7 @@ fn solve_equalities_then_filter_constraints(
   Ok(Some(Expr::List(kept.into())))
 }
 
+/// Flatten And[a, b, c, ...] recursively into a flat list of constraints.
 fn flatten_and_constraints(constraints: &[Expr]) -> Vec<Expr> {
   let mut result = Vec::new();
   for c in constraints {
@@ -23008,6 +24591,17 @@ fn minimize_eliminating_equations(
     let [value, Expr::List(free_rules)] = pair.as_slice() else {
       return Ok(None);
     };
+    if crate::functions::calculus_ast::is_infinity(value)
+      || crate::functions::calculus_ast::is_negative_infinity(value)
+    {
+      let rules = vars
+        .iter()
+        .map(|v| rule_expr(id_expr(v), id_expr("Indeterminate")))
+        .collect();
+      return Ok(Some(Expr::List(
+        vec![value.clone(), Expr::List(rules)].into(),
+      )));
+    }
     if free_rules.iter().any(|r| {
       matches!(r, Expr::Rule { replacement, .. }
         if free.iter().any(|v| contains_var(replacement, v)))
@@ -26319,8 +27913,12 @@ fn specialize_periodic_solution(
     }
     return Some(vec![member(k.round() as i64)?]);
   }
-  if b.abs() < 1e-12 || a_im.abs() > 1e-12 {
+  if b.abs() < 1e-12 {
     return None;
+  }
+  // No member of the family is real.
+  if a_im.abs() > 1e-12 {
+    return Some(vec![]);
   }
 
   let x_lo = x_bounds.iter().copied().fold(f64::INFINITY, f64::min);
@@ -27396,6 +28994,14 @@ pub fn nminimize_ast(
         Some(o) => o.clone(),
         None => Expr::Integer(0),
       };
+      if matches!(objective, Expr::List(_)) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{func_name}::objfs: The objective function "),
+          &objective,
+          " should be scalar valued.",
+        ));
+        return Ok(unevaluated(func_name, args));
+      }
       let probe: Vec<Expr> = vars.iter().map(|_| Expr::Real(0.5)).collect();
       let mut value = objective;
       for (v, p) in vars.iter().zip(&probe) {
@@ -30103,7 +31709,12 @@ pub fn find_instance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::Identifier(name)
         if matches!(
           name.as_str(),
-          "Integers" | "Reals" | "Complexes" | "Rationals" | "Booleans"
+          "Integers"
+            | "Reals"
+            | "Complexes"
+            | "Rationals"
+            | "Booleans"
+            | "Primes"
         ) =>
       {
         domain = Some(name.clone());
@@ -30186,6 +31797,21 @@ pub fn find_instance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // One root of an equation in one variable.
+  if n == 1
+    && var_names.len() == 1
+    && var_exprs.len() == 1
+    && matches!(domain.as_deref(), None | Some("Reals" | "Integers"))
+    && let Some(root) = preferred_root(cond, &var_exprs[0], domain.as_deref())?
+  {
+    return Ok(Expr::List(
+      vec![Expr::List(
+        vec![rule_expr(var_exprs[0].clone(), root)].into(),
+      )]
+      .into(),
+    ));
+  }
+
   // Linear inequalities (and equations) over the reals.
   if matches!(domain.as_deref(), None | Some("Reals"))
     && var_names.len() == var_exprs.len()
@@ -30199,6 +31825,86 @@ pub fn find_instance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(Expr::List(instances.into()));
     }
   }
+
+  if var_names.len() == var_exprs.len()
+    && let Some(parameter) = free_parameter(cond, &var_names)
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "FindInstance::exvar: The system contains a nonconstant expression {} \
+       independent of variables {}.",
+      &[&parameter, &Expr::List(var_exprs.into())],
+    ));
+    return Ok(call("FindInstance", args.to_vec()));
+  }
+
+  // A real instance that happens to be rational is one over the rationals.
+  if domain.as_deref() == Some("Rationals") {
+    let mut over_reals = vec![cond.clone(), vars.clone(), id_expr("Reals")];
+    if n != 1 {
+      over_reals.push(Expr::Integer(n as i128));
+    }
+    let instances = find_instance_ast(&over_reals)?;
+    let rational = |instance: &Expr| {
+      matches!(instance, Expr::List(rules) if rules.iter().all(|r| {
+        matches!(r, Expr::Rule { replacement, .. }
+          if crate::functions::math_ast::expr_to_rational(replacement)
+            .is_some())
+      }))
+    };
+    if let Expr::List(found) = &instances
+      && found.iter().all(rational)
+    {
+      return Ok(instances);
+    }
+    let all = crate::quietly(|| solve_ast(&[cond.clone(), vars.clone()]));
+    if let Ok(Expr::List(solutions)) = &all {
+      let concrete = solutions.iter().all(|s| {
+        matches!(s, Expr::List(rules) if rules.len() == var_names.len()
+          && rules.iter().all(|r| matches!(r, Expr::Rule { replacement, .. }
+            if crate::functions::predicate_ast::is_numeric_q(replacement))))
+      });
+      if concrete {
+        return Ok(Expr::List(
+          solutions
+            .iter()
+            .filter(|s| rational(s))
+            .take(n)
+            .cloned()
+            .collect(),
+        ));
+      }
+    }
+    return Ok(call("FindInstance", args.to_vec()));
+  }
+
+  // Prime numbers are picked from the integers in a bounded range.
+  if domain.as_deref() == Some("Primes") {
+    return Ok(match primes_satisfying(cond, vars)? {
+      Some(primes) => Expr::List(
+        primes
+          .into_iter()
+          .rev()
+          .take(n)
+          .rev()
+          .map(|p| Expr::List(vec![rule_expr(var_exprs[0].clone(), p)].into()))
+          .collect(),
+      ),
+      None => call("FindInstance", args.to_vec()),
+    });
+  }
+  // `Reduce` may prove that nothing in the domain satisfies the condition.
+  let none_exists = || {
+    domain.as_deref() == Some("Integers")
+      && matches!(
+        crate::quietly(|| {
+          crate::evaluator::evaluate_function_call_ast(
+            "Reduce",
+            &[cond.clone(), vars.clone(), id_expr("Integers")],
+          )
+        }),
+        Ok(Expr::Identifier(ref b)) if b == "False"
+      )
+  };
 
   // Whether the solution set below is provably complete: Solve returned the
   // full (finite) solution set and the concreteness filter dropped nothing.
@@ -30276,7 +31982,7 @@ pub fn find_instance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   if solutions.is_empty() {
-    if complete {
+    if complete || none_exists() {
       return Ok(Expr::List(vec![].into()));
     }
     // Search exhausted without proving emptiness: leave unevaluated.
@@ -30301,7 +32007,7 @@ pub fn find_instance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   if filtered.is_empty() {
-    if complete {
+    if complete || none_exists() {
       return Ok(Expr::List(vec![].into()));
     }
     // A partial (e.g. numerically found) solution set that the domain
@@ -30311,12 +32017,312 @@ pub fn find_instance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Take at most n solutions from the end (Wolfram picks the largest solutions first)
   let len = filtered.len();
+  let irrational = |instance: &Expr| {
+    matches!(instance, Expr::List(rules) if rules.iter().any(|r| {
+      matches!(r, Expr::Rule { replacement, .. }
+        if crate::functions::math_ast::expr_to_rational(replacement).is_none()
+          && !crate::syntax::contains_inexact(replacement))
+    }))
+  };
   let result: Vec<Expr> = if len <= n {
     filtered
+  } else if n == 1 && var_names.len() > 1 && irrational(&filtered[len - 1]) {
+    // Among the irrational solutions of a system, the first is taken.
+    filtered.into_iter().take(1).collect()
   } else {
     filtered.into_iter().skip(len - n).collect()
   };
   Ok(Expr::List(result.into()))
+}
+
+/// The root of an equation in `var` that `FindInstance` picks: 0, else the
+/// largest integer or rational root, else the first real or complex root of
+/// the factors, as a radical up to degree 2 and as a `Root` object above. The
+/// first alternative of a disjunction with an instance is taken, and a
+/// condition that is no exact polynomial has the instance 0 if any here.
+fn preferred_root(
+  cond: &Expr,
+  var: &Expr,
+  domain: Option<&str>,
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::syntax::BinaryOperator;
+  let eval =
+    |e: Expr| crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&e));
+  let alternatives: Vec<&Expr> = match cond {
+    Expr::FunctionCall { name, args } if name == "Or" => args.iter().collect(),
+    Expr::BinaryOp {
+      op: BinaryOperator::Or,
+      left,
+      right,
+    } => vec![left, right],
+    Expr::List(items) if items.len() == 1 => vec![&items[0]],
+    _ => vec![],
+  };
+  // An alternative that gives the variable itself comes before the others.
+  let (given, open): (Vec<&Expr>, Vec<&Expr>) =
+    alternatives.iter().partition(|a| {
+      matches!(a, Expr::Comparison { operands, .. }
+        if operands.len() == 2
+          && crate::syntax::expr_to_string(&operands[0])
+            == crate::syntax::expr_to_string(var))
+    });
+  for alternative in given.into_iter().chain(open) {
+    let root = preferred_root(alternative, var, domain)?;
+    if root.is_some() {
+      return Ok(root);
+    }
+  }
+  if !alternatives.is_empty() {
+    return Ok(None);
+  }
+  let Expr::Comparison {
+    operands,
+    operators,
+  } = cond
+  else {
+    return Ok(None);
+  };
+  if operands.len() != 2
+    || !matches!(operators[..], [crate::syntax::ComparisonOp::Equal])
+    || crate::syntax::contains_inexact(cond)
+  {
+    return Ok(None);
+  }
+  let difference = minus2(operands[0].clone(), operands[1].clone());
+  let is_polynomial =
+    eval(call("PolynomialQ", vec![difference.clone(), var.clone()]))?;
+  if !matches!(&is_polynomial, Expr::Identifier(t) if t == "True") {
+    // A periodic equation such as `Sin[x] == 0` holds at 0.
+    let at_zero = eval(call(
+      "ReplaceAll",
+      vec![cond.clone(), rule_expr(var.clone(), Expr::Integer(0))],
+    ))?;
+    return Ok(
+      matches!(&at_zero, Expr::Identifier(t) if t == "True")
+        .then_some(Expr::Integer(0)),
+    );
+  }
+  let Expr::List(factors) =
+    &eval(call1("FactorList", call1("Expand", difference)))?
+  else {
+    return Ok(None);
+  };
+  let mut rational: Vec<(i128, i128)> = Vec::new();
+  let mut others: Vec<(Expr, Vec<Expr>, (f64, f64))> = Vec::new();
+  for factor in factors {
+    let Expr::List(pair) = factor else {
+      return Ok(None);
+    };
+    let coefficients =
+      eval(call("CoefficientList", vec![pair[0].clone(), var.clone()]))?;
+    let Expr::List(coefficients) = &coefficients else {
+      return Ok(None);
+    };
+    let integers: Option<Vec<i128>> = coefficients
+      .iter()
+      .map(|c| match c {
+        Expr::Integer(n) => Some(*n),
+        _ => None,
+      })
+      .collect();
+    match (integers.as_deref(), coefficients.len()) {
+      // A constant factor, or an equation without solutions.
+      (_, 0) => return Ok(None),
+      (_, 1) => {}
+      (Some([b, a]), _) => {
+        let g = gcd_i128(*a, *b).max(1);
+        let s = if *a < 0 { -1 } else { 1 };
+        rational.push((-s * b / g, s * a / g));
+      }
+      (Some(_), degree) => {
+        let slot = crate::syntax::substitute_variable(
+          &pair[0],
+          match var {
+            Expr::Identifier(name) => name,
+            _ => return Ok(None),
+          },
+          &Expr::Slot(1),
+        );
+        let root = call(
+          "Root",
+          vec![
+            Expr::Function {
+              body: Box::new(slot),
+            },
+            Expr::Integer(1),
+          ],
+        );
+        let value = eval(call1("N", root.clone()))?;
+        let Some((re, im)) =
+          crate::functions::math_ast::try_extract_complex_float(&value)
+        else {
+          return Ok(None);
+        };
+        let root = if degree == 3 {
+          root
+        } else {
+          call(
+            "Root",
+            match root {
+              Expr::FunctionCall { ref args, .. } => {
+                let mut args = args.to_vec();
+                args.push(Expr::Integer(0));
+                args
+              }
+              _ => unreachable!(),
+            },
+          )
+        };
+        others.push((root, coefficients.to_vec(), (re, im)));
+      }
+      (None, _) => return Ok(None),
+    }
+  }
+  let largest = |values: Vec<(i128, i128)>| {
+    values.into_iter().max_by(|a, b| {
+      (a.0 as f64 / a.1 as f64).total_cmp(&(b.0 as f64 / b.1 as f64))
+    })
+  };
+  if rational.iter().any(|r| r.0 == 0) {
+    return Ok(Some(Expr::Integer(0)));
+  }
+  let integers = rational.iter().filter(|r| r.1 == 1).copied().collect();
+  if let Some((n, _)) = largest(integers) {
+    return Ok(Some(Expr::Integer(n)));
+  }
+  if domain == Some("Integers") {
+    return Ok(None);
+  }
+  if let Some((p, q)) = largest(rational) {
+    return Ok(Some(crate::functions::math_ast::make_rational(p, q)));
+  }
+  let is_real = |v: &(f64, f64)| v.1.abs() < 1e-12;
+  if domain == Some("Reals") {
+    others.retain(|(_, _, v)| is_real(v));
+  }
+  let Some((root, coefficients, _)) =
+    others.into_iter().min_by(|(_, _, a), (_, _, b)| {
+      is_real(b)
+        .cmp(&is_real(a))
+        .then(a.0.total_cmp(&b.0))
+        .then(a.1.total_cmp(&b.1))
+    })
+  else {
+    return Ok(None);
+  };
+  let [c, b, a] = &coefficients[..] else {
+    return Ok(Some(root));
+  };
+  // The leading coefficient is positive, so this is the smaller root.
+  let discriminant = minus2(
+    pow(b.clone(), Expr::Integer(2)),
+    times(vec![Expr::Integer(4), a.clone(), c.clone()]),
+  );
+  // The common factor of the numerator and denominator is canceled, so
+  // that `(4 - 2 Sqrt[3])/2` comes out as `2 - Sqrt[3]`.
+  let Expr::Integer(discriminant) = eval(discriminant)? else {
+    return Ok(None);
+  };
+  let (Expr::Integer(a), Expr::Integer(b)) = (a, b) else {
+    return Ok(None);
+  };
+  let mut common = gcd_i128(2 * a, *b).max(1);
+  while discriminant % (common * common) != 0 {
+    // Only divisors of the first two parts are left to try.
+    common = (1..common)
+      .rev()
+      .find(|d| 2 * a % d == 0 && b % d == 0)
+      .unwrap_or(1);
+  }
+  Ok(Some(eval(div2(
+    minus2(
+      Expr::Integer(-b / common),
+      call1("Sqrt", Expr::Integer(discriminant / (common * common))),
+    ),
+    Expr::Integer(2 * a / common),
+  ))?))
+}
+
+/// A symbol in a condition that is neither one of its variables nor a
+/// constant. `None` for a condition that binds variables of its own.
+fn free_parameter(cond: &Expr, variables: &[String]) -> Option<Expr> {
+  fn walk(e: &Expr, variables: &[String], found: &mut Option<Expr>) -> bool {
+    match e {
+      Expr::Identifier(name) => {
+        let known = variables.contains(name)
+          || crate::functions::predicate_ast::is_numeric_q(e)
+          || crate::evaluator::functions::is_builtin_symbol(name);
+        if !known && found.is_none() {
+          *found = Some(e.clone());
+        }
+        true
+      }
+      Expr::FunctionCall { name, .. }
+        if matches!(name.as_str(), "ForAll" | "Exists" | "Function") =>
+      {
+        false
+      }
+      Expr::Function { .. } | Expr::NamedFunction { .. } => false,
+      _ => crate::syntax::expr_children(e)
+        .into_iter()
+        .all(|child| walk(child, variables, found)),
+    }
+  }
+  let mut found = None;
+  walk(cond, variables, &mut found).then_some(found).flatten()
+}
+
+/// The primes satisfying a condition on one variable, when `Reduce` can
+/// list the integers above 1 that do.
+pub(crate) fn primes_satisfying(
+  cond: &Expr,
+  var: &Expr,
+) -> Result<Option<Vec<Expr>>, InterpreterError> {
+  let var = match var {
+    Expr::List(items) if items.len() == 1 => &items[0],
+    other => other,
+  };
+  if !matches!(var, Expr::Identifier(_)) {
+    return Ok(None);
+  }
+  let above_one = call("GreaterEqual", vec![var.clone(), Expr::Integer(2)]);
+  let condition = match cond {
+    Expr::List(items) => {
+      let mut all = items.to_vec();
+      all.push(above_one);
+      call("And", all)
+    }
+    single => call("And", vec![single.clone(), above_one]),
+  };
+  let reduced = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call(
+      "Reduce",
+      vec![condition, var.clone(), id_expr("Integers")],
+    ))
+  })?;
+  let Some(alternatives) = condition_dnf(&reduced, 10_000) else {
+    return Ok(None);
+  };
+  let mut primes = Vec::new();
+  for alternative in alternatives {
+    let [Expr::Comparison { operands, .. }] = alternative.as_slice() else {
+      return Ok(None);
+    };
+    let [left, value @ Expr::Integer(_)] = operands.as_slice() else {
+      return Ok(None);
+    };
+    if !crate::evaluator::pattern_matching::expr_equal(left, var) {
+      return Ok(None);
+    }
+    let prime = crate::evaluator::evaluate_function_call_ast(
+      "PrimeQ",
+      std::slice::from_ref(value),
+    )?;
+    if matches!(&prime, Expr::Identifier(t) if t == "True") {
+      primes.push(value.clone());
+    }
+  }
+  Ok(Some(primes))
 }
 
 /// The disjuncts of a condition built from `And`, `Or` and lists over

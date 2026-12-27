@@ -1952,9 +1952,17 @@ fn flatten_equation_system(equations: &Expr) -> Expr {
 /// The first entry of a system of differential equations (lists of them
 /// nest freely) that
 /// is not an equation, an event or a boundary condition.
-fn first_non_equation(e: &Expr) -> Option<&Expr> {
+pub fn first_non_equation(e: &Expr) -> Option<&Expr> {
   match e {
     Expr::List(items) => items.iter().find_map(first_non_equation),
+    Expr::FunctionCall { name, args } if name == "And" => {
+      args.iter().find_map(first_non_equation)
+    }
+    Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::And,
+      left,
+      right,
+    } => first_non_equation(left).or_else(|| first_non_equation(right)),
     other => (!is_ndsolve_equation(other)).then_some(other),
   }
 }
@@ -15023,10 +15031,17 @@ fn solve_constant_coefficient_ode(
 ) -> Result<Expr, InterpreterError> {
   // Symbolic coefficients (`y'' + k^2 y == 0`) have symbolic roots.
   if max_order == 2
-    && terms
+    && (terms
       .iter()
       .filter(|t| t.order >= 0)
       .any(|t| eval_to_f64(&t.coefficient).is_err())
+      || has_irrational_roots(terms)
+        && terms.iter().filter(|t| t.order < 0).all(|t| {
+          crate::functions::calculus_ast::is_constant_wrt(
+            &t.coefficient,
+            x_name,
+          )
+        }))
     && let Some(solution) = solve_symbolic_second_order(terms, x_name)?
   {
     return Ok(solution);
@@ -15571,7 +15586,8 @@ fn exact_constant_coefficient_solution(
   }
   let symbolic = coefficients
     .iter()
-    .any(|c| crate::functions::math_ast::try_eval_to_f64(c).is_none());
+    .any(|c| crate::functions::math_ast::try_eval_to_f64(c).is_none())
+    || has_irrational_roots(terms);
   if order != 2 || forcing_is_constant || !symbolic {
     return None;
   }
@@ -15586,6 +15602,53 @@ fn exact_constant_coefficient_solution(
   let general = solve_symbolic_second_order(&homogeneous, x_name).ok()??;
   let part = constant::particular_solution(&coefficients, &forcing, x_name)?;
   Some(plus2(general, part))
+}
+
+/// The sum of the coefficients of the `order`th derivative.
+fn total_coefficient(terms: &[OdeTerm], order: i32) -> Option<Expr> {
+  crate::evaluator::evaluate_expr_to_expr(&plus(
+    terms
+      .iter()
+      .filter(|t| t.order == order)
+      .map(|t| t.coefficient.clone())
+      .chain(std::iter::once(Expr::Integer(0)))
+      .collect(),
+  ))
+  .ok()
+}
+
+/// Whether `a2 y'' + a1 y' + a0 y` has exact numeric coefficients, a nonzero
+/// `a0`, and characteristic roots whose real or imaginary parts are not
+/// rational.
+fn has_irrational_roots(terms: &[OdeTerm]) -> bool {
+  let coefficients: Option<Vec<Expr>> =
+    (0..=2).map(|k| total_coefficient(terms, k)).collect();
+  let Some([a0, a1, a2]) = coefficients.as_deref() else {
+    return false;
+  };
+  let exact = |c: &Expr| {
+    crate::functions::predicate_ast::is_numeric_q(c)
+      && crate::functions::math_ast::try_eval_to_f64(c).is_some()
+      && !crate::functions::math_ast::numeric_utils::contains_inexact_real(c)
+  };
+  if matches!(a0, Expr::Integer(0)) || ![a0, a1, a2].into_iter().all(exact) {
+    return false;
+  }
+  let root = crate::evaluator::evaluate_expr_to_expr(&call1(
+    "Sqrt",
+    call1(
+      "Abs",
+      plus2(
+        pow2(a1.clone(), Expr::Integer(2)),
+        times(vec![Expr::Integer(-4), a2.clone(), a0.clone()]),
+      ),
+    ),
+  ));
+  !root.is_ok_and(|r| {
+    [&r, a0, a1, a2]
+      .into_iter()
+      .all(|c| crate::functions::math_ast::expr_to_rational(c).is_some())
+  })
 }
 
 /// Build homogeneous solution from characteristic roots
@@ -15631,7 +15694,52 @@ fn solve_symbolic_second_order(
     pow2(a1.clone(), Expr::Integer(2)),
     times(vec![Expr::Integer(-4), a2.clone(), a0.clone()]),
   ))?;
-  let homogeneous = if matches!(disc, Expr::Integer(0)) {
+  let value = crate::functions::math_ast::try_eval_to_f64;
+  let homogeneous = if let (Some(d), Some(_), Some(_), true) = (
+    value(&disc),
+    value(&a1),
+    value(&a2),
+    !matches!(disc, Expr::Integer(0)),
+  ) {
+    // Numbers: the sign of the discriminant is known.
+    let half = |e: Expr| eval(&div2(e, times2(Expr::Integer(2), a2.clone())));
+    let center = half(neg(a1.clone()))?;
+    if d < 0.0 {
+      let frequency = if matches!(a1, Expr::Integer(0)) {
+        eval(&call1("Sqrt", div2(a0.clone(), a2.clone())))?
+      } else {
+        half(call1("Sqrt", neg(disc)))?
+      };
+      let wave = |head: &str| call1(head, times2(frequency.clone(), x.clone()));
+      if matches!(a1, Expr::Integer(0)) {
+        plus2(times2(c(1), wave("Cos")), times2(c(2), wave("Sin")))
+      } else {
+        let ratio =
+          |e: &Expr| value(&div2(e.clone(), a2.clone())).unwrap_or_default();
+        let (cos, sin) = if damped_pair_swaps_constants(ratio(&a1), ratio(&a0))
+        {
+          (2, 1)
+        } else {
+          (1, 2)
+        };
+        plus2(
+          times(vec![exp_of(&center), c(cos), wave("Cos")]),
+          times(vec![exp_of(&center), c(sin), wave("Sin")]),
+        )
+      }
+    } else if matches!(a1, Expr::Integer(0)) {
+      let rate = eval(&call1("Sqrt", neg(div2(a0.clone(), a2.clone()))))?;
+      plus2(
+        times2(exp_of(&rate), c(1)),
+        times2(exp_of(&neg(rate)), c(2)),
+      )
+    } else {
+      let spread = half(call1("Sqrt", disc))?;
+      let low = eval(&minus2(center.clone(), spread.clone()))?;
+      let high = eval(&plus2(center, spread))?;
+      plus2(times2(exp_of(&low), c(1)), times2(exp_of(&high), c(2)))
+    }
+  } else if matches!(disc, Expr::Integer(0)) {
     let root = simplify(div2(
       times2(Expr::Integer(-1), a1),
       times2(Expr::Integer(2), a2),
@@ -16789,7 +16897,7 @@ fn calls_user_function(expr: &Expr) -> bool {
   expr_children(expr).iter().any(|c| calls_user_function(c))
 }
 
-fn mentions_list(expr: &Expr) -> bool {
+pub(crate) fn mentions_list(expr: &Expr) -> bool {
   matches!(expr, Expr::List(_))
     || expr_children(expr).iter().any(|c| mentions_list(c))
 }
@@ -17478,6 +17586,42 @@ pub fn interpolation_ast(
         && matches!(replacement.as_ref(), Expr::Identifier(v) if v == "True"))
   });
   let data_arg = &args[0];
+  if head == "Interpolation"
+    && let Some((option, order)) = args[1..].iter().find_map(|o| match o {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "InterpolationOrder") => {
+        Some((o, replacement.as_ref()))
+      }
+      _ => None,
+    })
+  {
+    let dimensions = match data_arg {
+      Expr::List(points) => match points.first() {
+        Some(Expr::List(point)) => match point.first() {
+          Some(Expr::List(at)) => at.len(),
+          _ => point.len().saturating_sub(1).max(1),
+        },
+        _ => 1,
+      },
+      _ => 1,
+    };
+    let is_order = |e: &Expr| matches!(e, Expr::Integer(k) if *k >= 0);
+    let valid = is_order(order)
+      || matches!(order, Expr::Identifier(a) if a == "Automatic")
+      || matches!(order, Expr::List(items)
+        if items.len() == dimensions && items.iter().all(is_order));
+    if !valid {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Interpolation::inord: The value of the option {} should be a \
+         non-negative machine-sized integer or a list of integers with length \
+         equal to the number of dimensions, {}.",
+        &[option, &Expr::Integer(dimensions as i128)],
+      ));
+      return Ok(crate::helpers::unevaluated("Interpolation", args));
+    }
+  }
 
   let mut apply_interpolation_order = |replacement: &Expr| {
     if let Some(n) = crate::functions::math_ast::expr_to_i128(replacement) {
@@ -17667,6 +17811,39 @@ pub fn interpolation_ast(
     return Ok(unevaluated(head, args));
   }
 
+  // Abscissas are real numbers, or points of one space.
+  if head != "ListInterpolation"
+    && data_list
+      .iter()
+      .all(|row| matches!(row, Expr::List(p) if p.len() >= 2))
+  {
+    let abscissa = |row: &Expr| match row {
+      Expr::List(p) => p[0].clone(),
+      other => other.clone(),
+    };
+    let is_real =
+      |e: &Expr| crate::functions::math_ast::try_eval_to_f64(e).is_some();
+    let dimension = data_list.iter().find_map(|row| match abscissa(row) {
+      Expr::List(ref p) if !p.is_empty() => Some(p.len()),
+      _ => None,
+    });
+    let invalid = data_list.iter().find(|row| match &abscissa(row) {
+      Expr::List(p) => Some(p.len()) != dimension || !p.iter().all(is_real),
+      x => dimension.is_some() || !is_real(x),
+    });
+    if let Some(row) = invalid {
+      use crate::syntax::MessagePiece;
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        MessagePiece::Text("Interpolation::indat: Data point ".to_string()),
+        MessagePiece::Expr(row),
+        MessagePiece::Text(" contains abscissa ".to_string()),
+        MessagePiece::Expr(&abscissa(row)),
+        MessagePiece::Text(", which is not a real number.".to_string()),
+      ]));
+      return Ok(unevaluated(head, args));
+    }
+  }
+
   // `{{x}, f, f', …}` rows: with any derivative given, Hermite interpolation;
   // with values only, the same as `{x, f}` pairs.
   let normalized_rows: Vec<Expr>;
@@ -17694,6 +17871,30 @@ pub fn interpolation_ast(
       })
       .collect();
     data_list = &normalized_rows;
+  }
+
+  // Each abscissa may be given once.
+  if head != "ListInterpolation" {
+    let points: Option<Vec<(f64, &Expr)>> = data_list
+      .iter()
+      .map(|row| match row {
+        Expr::List(pair) if pair.len() == 2 => {
+          let x = crate::functions::math_ast::try_eval_to_f64(&pair[0])?;
+          Some((x, &pair[0]))
+        }
+        _ => None,
+      })
+      .collect();
+    if let Some(mut points) = points {
+      points.sort_by(|a, b| a.0.total_cmp(&b.0));
+      if let Some(pair) = points.windows(2).find(|p| p[0].0 == p[1].0) {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "Interpolation::inddp: The point {} in dimension 1 is duplicated.",
+          &[pair[0].1],
+        ));
+        return Ok(unevaluated(head, args));
+      }
+    }
   }
 
   // ListInterpolation of a numeric array of depth two or more is a grid
@@ -19751,10 +19952,10 @@ pub fn evaluate_interpolating_function(
   }
 
   if !(2..=4).contains(&func_args.len()) || call_args.len() != 1 {
-    return Err(InterpreterError::EvaluationError(
-      "InterpolatingFunction expects domain and data, called with one argument"
-        .into(),
-    ));
+    return Ok(Expr::CurriedCall {
+      func: Box::new(call("InterpolatingFunction", func_args.to_vec())),
+      args: call_args.to_vec(),
+    });
   }
 
   // Tensor-valued data: `{{x, {…}}, …}` interpolates component-wise.
@@ -21123,8 +21324,27 @@ fn try_second_order_constant_pde_body(
   };
   // `λ*x + y`, with the coefficient folded in by the evaluator so that
   // λ = 1 leaves a bare `x`.
-  let arg_of =
-    |lambda: Expr| eval(plus2(times2(lambda, id_expr(xn)), id_expr(yn)));
+  // An imaginary λ stays one coefficient in the unevaluated body of the
+  // solution's `Function`: `(-I)*x + y`.
+  let arg_of = |lambda: Expr| {
+    let factors =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(&lambda);
+    match &factors[..] {
+      [
+        Expr::Integer(n),
+        Expr::Identifier(unit) | Expr::Constant(unit),
+      ] if unit == "I" => {
+        let coefficient = match n {
+          1 => "I".to_string(),
+          -1 => "(-I)".to_string(),
+          n => format!("({n}*I)"),
+        };
+        crate::syntax::string_to_expr(&format!("{coefficient}*{xn} + {yn}"))
+          .expect("a multiple of one variable plus another parses")
+      }
+      _ => eval(plus2(times2(lambda, id_expr(xn)), id_expr(yn))),
+    }
+  };
   let c_of = |k: i128, arg: Expr| Expr::CurriedCall {
     func: Box::new(call1("C", Expr::Integer(k))),
     args: vec![arg],
