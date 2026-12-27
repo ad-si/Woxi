@@ -156,7 +156,7 @@ pub fn fresnel_s_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // form (including negative rational coefficients, e.g. FresnelS[-x/2]) via the
   // shared helper; recursion evaluates special values such as
   // FresnelS[-Infinity] = -1/2.
-  if let Some(pos) = strip_negation(&args[0]) {
+  if let Some(pos) = strip_negation_to_upper_half(&args[0]) {
     let inner = fresnel_s_ast(&[pos])?;
     return crate::evaluator::evaluate_function_call_ast(
       "Times",
@@ -263,7 +263,7 @@ pub fn fresnel_c_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // FresnelC is odd: FresnelC[-x] = -FresnelC[x] (see fresnel_s_ast).
-  if let Some(pos) = strip_negation(&args[0]) {
+  if let Some(pos) = strip_negation_to_upper_half(&args[0]) {
     let inner = fresnel_c_ast(&[pos])?;
     return crate::evaluator::evaluate_function_call_ast(
       "Times",
@@ -547,7 +547,7 @@ pub fn sin_integral_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // integrals do; recursion then evaluates special values such as
   // SinIntegral[-Infinity] = -Pi/2. `strip_negation` deliberately leaves
   // machine reals alone — the numeric kernel below is already sign-correct.
-  if let Some(pos) = strip_negation(&args[0]) {
+  if let Some(pos) = strip_negation_to_upper_half(&args[0]) {
     let inner = sin_integral_ast(&[pos])?;
     return crate::evaluator::evaluate_function_call_ast(
       "Times",
@@ -697,8 +697,11 @@ pub fn exp_integral_e_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Some((re, im)) = exp_integral_e_f64(n_val.unwrap(), z_val.unwrap())
   {
     if !(re.is_finite() && im.is_finite())
-      && let Some(value) =
-        exp_integral_family_beyond_machine("ExpIntegralE", n_expr, z_expr)
+      && let Some(value) = super::complex_special::value_from_exact(
+        "ExpIntegralE",
+        &[n_expr.clone(), z_expr.clone()],
+        crate::functions::math_ast::numerical::MACHINE_OVERFLOW_PRECISION,
+      )
     {
       return Ok(value);
     }
@@ -764,6 +767,13 @@ pub fn riemann_r_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::Integer(1) => Ok(Expr::Integer(1)),
     // Numeric evaluation for real values
     Expr::Real(x) if *x > 0.0 => Ok(Expr::Real(riemann_r_numeric(*x))),
+    z if crate::functions::math_ast::contains_inexact_real(z)
+      && let Some((re, im)) = try_extract_complex_f64(z)
+      && (re, im) != (0.0, 0.0) =>
+    {
+      let (re, im) = riemann_r_complex(re, im);
+      Ok(build_complex_float_expr(re, im))
+    }
     // Unevaluated for symbolic and other args
     _ => Ok(unevaluated("RiemannR", args)),
   }
@@ -794,6 +804,27 @@ fn riemann_r_numeric(x: f64) -> f64 {
   sum
 }
 
+/// The Gram series of RiemannR off the positive axis.
+fn riemann_r_complex(re: f64, im: f64) -> (f64, f64) {
+  let log = (re.hypot(im).ln(), im.atan2(re));
+  let mut sum = (1.0_f64, 0.0_f64);
+  let mut ratio = (1.0_f64, 0.0_f64);
+  for n in 1..=400 {
+    let k = f64::from(n);
+    ratio = (
+      (ratio.0 * log.0 - ratio.1 * log.1) / k,
+      (ratio.0 * log.1 + ratio.1 * log.0) / k,
+    );
+    let scale = k * zeta_numeric(k + 1.0);
+    let term = (ratio.0 / scale, ratio.1 / scale);
+    sum = (sum.0 + term.0, sum.1 + term.1);
+    if term.0.hypot(term.1) < 1e-17 * sum.0.hypot(sum.1) {
+      break;
+    }
+  }
+  sum
+}
+
 /// SinhIntegral[z] - Hyperbolic sine integral Shi(z)
 /// Shi(z) = ∫₀ᶻ sinh(t)/t dt
 pub fn sinh_integral_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -804,7 +835,7 @@ pub fn sinh_integral_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // Shi is odd, exactly as Si is above.
-  if let Some(pos) = strip_negation(&args[0]) {
+  if let Some(pos) = strip_negation_to_upper_half(&args[0]) {
     let inner = sinh_integral_ast(&[pos])?;
     return crate::evaluator::evaluate_function_call_ast(
       "Times",
@@ -1602,95 +1633,18 @@ pub(crate) fn complex_exp_integral_family(
   a: &Expr,
   z: &Expr,
 ) -> Option<Expr> {
-  if !contains_inexact_real(a) && !contains_inexact_real(z) {
-    return None;
-  }
-  // Arbitrary-precision arguments without a machine number among them give
-  // an arbitrary-precision value.
-  if let Some(precision) = arbitrary_precision_of(&[a, z]) {
-    let exact = call(
-      head,
-      vec![
-        crate::functions::math_ast::numerical::set_precision_exact(a),
-        crate::functions::math_ast::numerical::set_precision_exact(z),
-      ],
-    );
-    return crate::functions::math_ast::n_eval_arbitrary(&exact, precision)
-      .ok();
-  }
-  let (a_parts, z_parts) =
+  let (order, z_parts) =
     (try_extract_complex_float(a)?, try_extract_complex_float(z)?);
   // Orders beyond this would take the series forever.
-  if a_parts.0.hypot(a_parts.1) > 1.0e7 || z_parts == (0.0, 0.0) {
+  if order.0.hypot(order.1) > 1.0e7 || z_parts == (0.0, 0.0) {
     return None;
   }
-  let evaluate = if head == "Gamma" {
-    upper_incomplete_gamma_complex
-  } else {
-    exp_integral_e_complex
-  };
-  let value = crate::functions::math_ast::with_thread_consts(|cc| {
-    evaluate(
-      &Cbf::from_f64(a_parts, 64),
-      &Cbf::from_f64(z_parts, 64),
-      64,
-      cc,
-    )
-  })?;
-  if !value.is_finite() {
-    return None;
-  }
-  let part = |b: &astro_float::BigFloat| {
-    crate::functions::math_ast::bigfloat_to_f64_approx(b)
-      .filter(|v| v.is_finite())
-  };
-  let (Some(re), Some(im)) = (part(&value.re), part(&value.im)) else {
-    return exp_integral_family_beyond_machine(head, a, z);
-  };
-  Some(
-    if im == 0.0 && z_parts.1 == 0.0 && !has_inexact_imag_term(z) {
-      Expr::Real(re)
-    } else {
-      machine_complex_result(re, im)
-    },
-  )
-}
-
-/// The value of `head[a, z]` as a big number, for one past the machine range.
-/// An imaginary part too small to show at that precision (the `-I Pi` of
-/// `ExpIntegralE[1, -1000.]`) is dropped.
-fn exp_integral_family_beyond_machine(
-  head: &str,
-  a: &Expr,
-  z: &Expr,
-) -> Option<Expr> {
-  use crate::functions::math_ast::numerical::{
-    MACHINE_OVERFLOW_PRECISION, set_precision_exact,
-  };
-  let exact = call(head, vec![set_precision_exact(a), set_precision_exact(z)]);
-  let value = crate::functions::math_ast::n_eval_arbitrary(
-    &exact,
-    MACHINE_OVERFLOW_PRECISION,
-  )
-  .ok()?;
-  if let Expr::FunctionCall { name, args } = &value
-    && name == "Plus"
-    && args.len() == 2
-    && matches!(&args[0], Expr::BigFloat(..))
-    && let Expr::FunctionCall { name, args: im } = &args[1]
-    && name == "Times"
-    && im
-      .iter()
-      .any(|f| matches!(f, Expr::BigFloat(_, precision) if *precision < 1.0))
-  {
-    return Some(args[0].clone());
-  }
-  Some(value)
+  super::complex_special::inexact_special_value(head, &[a.clone(), z.clone()])
 }
 
 /// The lowest precision among the arbitrary-precision numbers in `exprs`;
 /// `None` when there are none, or a machine number is among them.
-fn arbitrary_precision_of(exprs: &[&Expr]) -> Option<f64> {
+pub(crate) fn arbitrary_precision_of(exprs: &[&Expr]) -> Option<f64> {
   fn walk(e: &Expr, lowest: &mut f64) -> bool {
     match e {
       Expr::Real(_) => false,
