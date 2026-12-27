@@ -10413,6 +10413,49 @@ mod hypergeometric_1f1_regularized {
 mod gamma_regularized {
   use super::*;
 
+  // N[GammaRegularized[a, z], p] and the three-argument difference evaluate
+  // to arbitrary precision for exact arguments. Regression: they stayed
+  // unevaluated, so a chi-square P value N[1 - CDF[ChiSquareDistribution[k],
+  // x], 10] with a rational x showed as a GammaRegularized expression.
+  #[test]
+  fn n_arbitrary_precision() {
+    assert_eq!(
+      interpret("Round[N[GammaRegularized[19/2, 233/25], 30], 10^-28]")
+        .unwrap(),
+      "2400694982482041226684049457/5000000000000000000000000000"
+    );
+    assert_eq!(
+      interpret("Round[N[GammaRegularized[19/2, 0, 233/25], 30], 10^-28]")
+        .unwrap(),
+      "2599305017517958773315950543/5000000000000000000000000000"
+    );
+    // A tiny lower tail and a tiny upper tail keep all their digits.
+    assert_eq!(
+      interpret("Round[N[GammaRegularized[2, 0, 1/1000], 30], 10^-35]")
+        .unwrap(),
+      "49966679163334027658747517637/100000000000000000000000000000000000"
+    );
+    assert_eq!(
+      interpret("Round[N[GammaRegularized[3, 50], 30], 10^-40]").unwrap(),
+      "1254651776100528517853/5000000000000000000000000000000000000000"
+    );
+    assert_eq!(
+      interpret("Round[N[GammaRegularized[5, 20, 1], 20], 10^-18]").unwrap(),
+      "-49816160421436311/50000000000000000"
+    );
+    assert_eq!(
+      interpret("Precision[N[GammaRegularized[5, 1, 20], 20]]").unwrap(),
+      "20."
+    );
+    assert_eq!(
+      interpret(
+        "ToString[NumberForm[N[1 - CDF[ChiSquareDistribution[19], 466/25], 10], 6]]"
+      )
+      .unwrap(),
+      "0.480139"
+    );
+  }
+
   #[test]
   fn at_zero() {
     assert_eq!(interpret("GammaRegularized[2, 0]").unwrap(), "1");
