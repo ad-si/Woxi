@@ -517,6 +517,11 @@ pub fn numerical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
         .unwrap_or(Ordering::Equal)
     });
   }
+  if let Some(order @ (Ordering::Less | Ordering::Greater)) =
+    crate::evaluator::core_eval::exact_real_ord(a, b)
+  {
+    return order;
+  }
   match (value(a), value(b)) {
     (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
     (Some(_), None) => Ordering::Less,

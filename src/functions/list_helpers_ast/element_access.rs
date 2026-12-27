@@ -833,6 +833,13 @@ pub fn take_multi_ast(
         args: parts.into(),
       })
     }
+    Expr::Association(pairs) => {
+      let (keys, values): (Vec<Expr>, Vec<Expr>) =
+        pairs.iter().cloned().unzip();
+      take_parts(&values)?.map_or_else(refused, |parts| {
+        Expr::Association(keys.into_iter().zip(parts).collect())
+      })
+    }
     _ => result,
   })
 }
@@ -896,7 +903,14 @@ fn take_ast(list: &Expr, n: &Expr) -> Result<Expr, InterpreterError> {
       .iter()
       .map(|(k, v)| rule_expr(k.clone(), v.clone()))
       .collect();
-    let result = take_ast(&Expr::List(rules.into()), n)?;
+    let entries = Expr::List(rules.into());
+    let result = crate::quietly(|| take_ast(&entries, n))?;
+    if matches!(&result, Expr::FunctionCall { name, .. } if name == "Take") {
+      if let Some((from, to)) = spec_range(n) {
+        take_drop_message("Take", from, to, list);
+      }
+      return Ok(call("Take", vec![list.clone(), n.clone()]));
+    }
     // Convert result back to association
     if let Expr::List(items) = &result {
       let mut new_pairs = Vec::new();

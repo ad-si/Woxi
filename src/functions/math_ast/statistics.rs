@@ -4293,6 +4293,21 @@ pub fn central_moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Some(dist) = as_distribution(&args[0])
     && let Some(result) = distribution_moment(dist, &args[1], true)?
   {
+    // The moments of the gamma family are written as products.
+    let factored = match &args[0] {
+      Expr::FunctionCall { name, .. } if name == "ChiSquareDistribution" => {
+        "FactorTerms"
+      }
+      Expr::FunctionCall { name, .. } if name == "GammaDistribution" => {
+        "Factor"
+      }
+      _ => return Ok(result),
+    };
+    if matches!(&args[1], Expr::Integer(_))
+      && !crate::syntax::contains_inexact(&result)
+    {
+      return crate::evaluator::evaluate_function_call_ast(factored, &[result]);
+    }
     return Ok(result);
   }
 

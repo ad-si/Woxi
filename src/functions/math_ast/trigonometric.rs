@@ -3817,7 +3817,32 @@ pub fn log_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             Expr::FunctionCall { name, args: ra }
               if name == "Rational" && ra.len() == 2
           );
-          if base_is_positive_real && exp_is_noninteger_rational {
+          // An exact complex exponent comes out as long as that stays on the
+          // principal branch.
+          let on_principal_branch = || {
+            let base = try_eval_to_f64(base).filter(|b| *b > 0.0);
+            let turn = numeric_complex_value(exp).map(|(_, im)| im);
+            !crate::syntax::contains_inexact(&args[0])
+              && base.zip(turn).is_some_and(|(b, im)| {
+                im != 0.0 && (im * b.ln()).abs() < std::f64::consts::PI
+              })
+          };
+          if base_is_positive_real && exp_is_noninteger_rational
+            || on_principal_branch()
+          {
+            // `Log[(1/2)^I]` counts in `Log[2]`.
+            let unit = match crate::functions::math_ast::expr_to_rational(base)
+            {
+              Some((1, q)) if q > 1 && !exp_is_noninteger_rational => Some(q),
+              _ => None,
+            };
+            if let Some(q) = unit {
+              return crate::evaluator::evaluate_expr_to_expr(&times(vec![
+                Expr::Integer(-1),
+                exp.clone(),
+                call1("Log", Expr::Integer(q)),
+              ]));
+            }
             let log_base = call1("Log", base.clone());
             return crate::evaluator::evaluate_function_call_ast(
               "Times",

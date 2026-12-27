@@ -25,6 +25,9 @@ pub(crate) fn expr_contains_identifier(expr: &Expr, name: &str) -> bool {
     Expr::List(items) => {
       items.iter().any(|a| expr_contains_identifier(a, name))
     }
+    Expr::Comparison { operands, .. } => {
+      operands.iter().any(|a| expr_contains_identifier(a, name))
+    }
     _ => false,
   }
 }
@@ -1534,6 +1537,40 @@ pub fn monomial_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     factors.push(coefficient);
     monomials.push(crate::evaluator::evaluate_expr_to_expr(&times(factors))?);
   }
+  // A machine number among the coefficients makes them all machine numbers.
+  let coefficients: Vec<(Expr, Expr)> = monomials
+    .iter()
+    .map(|m| {
+      let (numbers, powers) =
+        crate::functions::polynomial_ast::collect_multiplicative_factors(m)
+          .into_iter()
+          .partition(crate::functions::predicate_ast::is_numeric_q);
+      (times(numbers), times(powers))
+    })
+    .collect();
+  let is_monomial = |powers: &Expr| {
+    let mut found = std::collections::HashSet::new();
+    crate::functions::polynomial_ast::simplify::collect_variables(
+      powers, &mut found,
+    );
+    found.iter().all(|v| vars.contains(v))
+  };
+  if monomials.iter().any(|m| {
+    crate::functions::polynomial_ast::collect_multiplicative_factors(m)
+      .iter()
+      .any(|f| matches!(f, Expr::Real(_)))
+  }) && coefficients.iter().all(|(_, powers)| is_monomial(powers))
+  {
+    monomials = coefficients
+      .into_iter()
+      .map(|(number, powers)| {
+        crate::evaluator::evaluate_expr_to_expr(&times2(
+          call1("N", number),
+          powers,
+        ))
+      })
+      .collect::<Result<_, _>>()?;
+  }
   Ok(Expr::List(monomials.into()))
 }
 
@@ -1673,6 +1710,25 @@ pub fn coefficient_rules_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::List(items) => items.iter().collect(),
     v => vec![v],
   };
+  // A power as the only variable has nothing to do with the polynomial.
+  if let [power] = &named[..]
+    && crate::evaluator::pattern_matching::get_expr_head(power) == "Power"
+    && !crate::functions::predicate_ast::is_numeric_q(power)
+    && args.len() == 2
+    && !matches!(&args[0], Expr::List(_))
+  {
+    let expanded = crate::evaluator::evaluate_function_call_ast(
+      "Expand",
+      std::slice::from_ref(&args[0]),
+    )?;
+    return Ok(Expr::List(
+      vec![rule_expr(
+        Expr::List(vec![Expr::Integer(0)].into()),
+        expanded,
+      )]
+      .into(),
+    ));
+  }
   if let Some(bad) = named.iter().find(|v| is_no_variable(v)) {
     return Ok(invalid_variable("CoefficientRules", bad, args));
   }
@@ -1772,6 +1828,22 @@ pub fn coefficient_rules_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
 
     exponent_map.entry(exponents).or_default().push(remaining);
+  }
+
+  // A machine number among the coefficients makes them all machine numbers.
+  let machine = |e: &Expr| matches!(e, Expr::Real(_));
+  if exponent_map.values().flatten().any(machine)
+    && exponent_map
+      .values()
+      .flatten()
+      .all(crate::functions::predicate_ast::is_numeric_q)
+  {
+    for coefficient in exponent_map.values_mut().flatten() {
+      *coefficient = crate::evaluator::evaluate_function_call_ast(
+        "N",
+        std::slice::from_ref(coefficient),
+      )?;
+    }
   }
 
   // Build the result: sort by descending lexicographic order

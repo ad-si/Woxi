@@ -6966,6 +6966,17 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   // k-jump ring 1..n, the plain cycle n+1..2n, with spokes i—(n+i), and
   // lists the edges in ascending order. Defaults are (n=5, k=2).
   if name == "PetersenGraph"
+    && let [n @ Expr::Integer(size), Expr::Integer(_), ..] = args
+    && *size <= 2
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "PetersenGraph::inv: The argument {} in {} is not a valid greater than \
+       2 argument.",
+      &[n, &unevaluated(name, args)],
+    ));
+    return Ok(unevaluated(name, args));
+  }
+  if name == "PetersenGraph"
     && (args.is_empty()
       || matches!(&args[0], Expr::Integer(_))
         && (args.len() == 1
@@ -14693,6 +14704,29 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   if name == "PermutationProduct" {
     if args.len() == 1 {
       return Ok(args[0].clone());
+    }
+    if let Some(bad) = args.iter().find(|a| {
+      let points = |c: &Expr| match c {
+        Expr::List(points) => points.to_vec(),
+        _ => Vec::new(),
+      };
+      let repeats = |cycles: &[Expr]| {
+        let mut seen = std::collections::HashSet::new();
+        !cycles
+          .iter()
+          .flat_map(points)
+          .all(|p| seen.insert(expr_to_string(&p)))
+      };
+      matches!(a, Expr::FunctionCall { name, args }
+        if name == "Cycles"
+          && matches!(&args[..], [Expr::List(cycles)] if repeats(cycles)))
+    }) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "PermutationProduct::perm: ",
+        bad,
+        " is not a valid permutation.",
+      ));
+      return Ok(unevaluated(name, args));
     }
     // Permutation-list arguments compose to a permutation list; Cycles
     // arguments compose to a Cycles object.

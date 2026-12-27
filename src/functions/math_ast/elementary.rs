@@ -3641,7 +3641,15 @@ pub fn quotient_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           "Quotient: division by zero".into(),
         ))
       } else {
-        Ok(Expr::Integer((a / b).floor() as i128))
+        let quotient = (a / b).floor();
+        // An exact quotient that machine numbers cannot decide.
+        let exact = div2(args[0].clone(), args[1].clone());
+        if quotient.abs() >= 1e15 || is_ambiguous_near_integer(&exact, a / b) {
+          return floor_ast(&[crate::evaluator::evaluate_expr_to_expr(
+            &exact,
+          )?]);
+        }
+        Ok(Expr::Integer(quotient as i128))
       }
     } else if let (Some((_, a_im)), Some((c_re, c_im))) = (
       numeric_complex_value(&args[0]),
@@ -3997,7 +4005,9 @@ pub fn integer_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // An exact sum whose terms cancel has a machine value too inexact
         // for its sign or integer part: truncate through the exact Floor,
         // and through Ceiling when that shows the value is negative.
-        if cancellation_error(&args[0]) >= f.abs().min(f.fract().abs()) {
+        if is_ambiguous_near_integer(&args[0], f)
+          || cancellation_error(&args[0]) >= f.abs().min(f.fract().abs())
+        {
           let fl = floor_ast(std::slice::from_ref(&args[0]))?;
           let negative = match &fl {
             Expr::Integer(n) => Some(*n < 0),
@@ -5252,10 +5262,13 @@ pub fn unit_step_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     // Exact rationals and real-valued symbolic numerics (Sqrt[2] - 2, …):
     // UnitStep[x] = 1 for x >= 0, else 0.
-    other => match try_eval_to_f64(other) {
-      Some(v) if v >= 0.0 => Ok(Expr::Integer(1)),
-      Some(_) => Ok(Expr::Integer(0)),
-      None => Ok(unevaluated("UnitStep", args)),
+    other => match crate::quietly(|| numeric_real_sign(other)) {
+      Some(NumericSign::Known(..0)) => Ok(Expr::Integer(0)),
+      Some(_) => Ok(Expr::Integer(1)),
+      None => match try_eval_to_f64(other) {
+        Some(v) => Ok(Expr::Integer(i128::from(v >= 0.0))),
+        None => Ok(unevaluated("UnitStep", args)),
+      },
     },
   }
 }

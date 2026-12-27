@@ -914,6 +914,27 @@ fn split_exponent(factor: Expr, var: &str) -> Vec<Expr> {
   vec![pow2(base.clone(), plus(free)), pow2(base, plus(bound))]
 }
 
+/// `2 x^k`: a number other than 1 times powers of symbols with the index in
+/// the exponent, whose product has no value.
+fn has_numeric_power_product(body: &Expr, var: &str) -> bool {
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(body);
+  let (numbers, powers): (Vec<_>, Vec<_>) = factors
+    .iter()
+    .partition(|f| crate::functions::predicate_ast::is_numeric_q(f));
+  !powers.is_empty()
+    && numbers.iter().any(|n| {
+      crate::functions::math_ast::try_eval_to_f64(n)
+        .is_some_and(|v| v.abs() > 1.0)
+    })
+    && powers.iter().all(|p| {
+      crate::functions::symbolic_sums::as_power(p).is_some_and(|(b, e)| {
+        matches!(&b, Expr::Identifier(_))
+          && matches!(&e, Expr::Identifier(i) if i == var)
+      })
+    })
+}
+
 /// Whether the infinite product of `body` is zero, its factors tending to a
 /// number below one in size, or diverges, the factors tending to infinity.
 /// `None` where the limit does not settle it. (Factors with `Gamma` that
@@ -2387,6 +2408,10 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
             if vanishes {
               return Ok(Expr::Integer(0));
             }
+            crate::emit_message("Product::div: Product does not converge.");
+          } else if max_is_infinity
+            && has_numeric_power_product(body, &var_name)
+          {
             crate::emit_message("Product::div: Product does not converge.");
           }
 
@@ -6523,9 +6548,49 @@ fn try_infinite_sum(
   var_name: &str,
   min: i128,
 ) -> Result<Option<Expr>, InterpreterError> {
+  // Terms with a factorial start where its argument reaches zero:
+  // `2^n/(n + 1)!` from -2 is `2^(n - 1)/n!` from 0.
+  if min < 0
+    && let Ok(body) =
+      &crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(body))
+    && crate::functions::dsolve_tools::mentions_head(body, "Factorial")
+  {
+    let term = |k: &Expr| {
+      crate::quietly(|| {
+        crate::evaluator::evaluate_expr_to_expr(
+          &crate::syntax::substitute_index_variable(body, var_name, k),
+        )
+      })
+    };
+    let mut first = min;
+    while first < 0 && matches!(term(&Expr::Integer(first))?, Expr::Integer(0))
+    {
+      first += 1;
+    }
+    let shifted = term(&plus2(id_expr(var_name), Expr::Integer(first)))?;
+    let whole = Expr::List(
+      vec![id_expr(var_name), Expr::Integer(0), id_expr("Infinity")].into(),
+    );
+    let sum = crate::quietly(|| {
+      crate::evaluator::evaluate_expr_to_expr(&call(
+        "Sum",
+        vec![shifted, whole],
+      ))
+    })?;
+    if !crate::functions::dsolve_tools::mentions_head(&sum, "Sum") {
+      return Ok(Some(sum));
+    }
+  }
+
   // Geometric series Sum[c base^var, {var, m, Infinity}].
   if min >= 0
     && let Some(result) = geometric_series(body, var_name, min)
+  {
+    return Ok(Some(result));
+  }
+
+  if let Some(result) =
+    crate::functions::infinite_sums::zeta_series(body, var_name, min)
   {
     return Ok(Some(result));
   }

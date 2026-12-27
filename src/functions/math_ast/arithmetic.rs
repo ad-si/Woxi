@@ -20248,6 +20248,23 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     return power_two(&flipped_base, &make_rational(-*n, *d));
   }
 
+  // The same for a fraction whose parts do not both fit a machine integer.
+  if let Expr::FunctionCall { name, args: parts } = base
+    && name == "Rational"
+    && let [p, q] = &parts[..]
+    && parts.iter().any(|e| matches!(e, Expr::BigInteger(_)))
+    && let (Some(p), Some(q)) = (expr_to_bigint(p), expr_to_bigint(q))
+    && p > BigInt::from(0)
+    && q > BigInt::from(0)
+    && let Expr::FunctionCall { name, args: parts } = exp
+    && name == "Rational"
+    && let [Expr::Integer(n), Expr::Integer(d)] = &parts[..]
+    && *d > 2
+    && let Some(result) = rational_base_radical(&p, &q, *n, *d)
+  {
+    return result;
+  }
+
   // Special case: Rational^Rational — keep the result exact/symbolic
   // rather than falling through to numeric evaluation.
   if let Expr::FunctionCall {
@@ -20274,7 +20291,8 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     }
     if *p > 0
       && *d > 2
-      && let Some(result) = rational_base_radical(*p, *q, *n, *d)
+      && let Some(result) =
+        rational_base_radical(&BigInt::from(*p), &BigInt::from(*q), *n, *d)
     {
       return result;
     }
@@ -20370,6 +20388,26 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     return negative_base_rational_power(&magnitude, *numer, *denom);
   }
 
+  // A positive base beyond i128 splits like any other, `(10^41)^(1/3)` is
+  // `10^13 10^(2/3)`.
+  if let Expr::BigInteger(b) = base
+    && let Expr::FunctionCall { name, args: rargs } = exp
+    && name == "Rational"
+    && let [Expr::Integer(numer), Expr::Integer(denom)] = &rargs[..]
+    && *denom > 0
+    && let Some(split) = integer_radical(b, numer.abs(), *denom)
+  {
+    let split = split?;
+    return if *numer > 0 {
+      Ok(split)
+    } else {
+      crate::evaluator::evaluate_function_call_ast(
+        "Power",
+        &[split, Expr::Integer(-1)],
+      )
+    };
+  }
+
   // Special case: Integer^Rational — keep symbolic unless result is exact integer
   if let Expr::Integer(b) = base
     && let Expr::FunctionCall { name, args: rargs } = exp
@@ -20421,151 +20459,12 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
         return Ok(pow2(new_base.clone(), make_rational(-*en, *ed)));
       }
     }
-    // Simplify n^(p/q) by prime factorization
-    // n = p1^k1 * p2^k2 * ...
-    // n^(p/q) = product of p_i^(k_i*p/q)
-    // Each p_i^(k_i*p/q) = p_i^floor_i * p_i^(rem_i/q)
-    // The prime factorization of the base works in u64, so only run it when
-    // the base fits in u64 (perfect powers of larger bases are already handled
-    // exactly above). Casting a larger i128 to u64 truncates and corrupts the
-    // factorization (e.g. 2^90 as u64 == 0). The *exponent* stays i128 — a
-    // numerator past u64::MAX used to wrap, so `2^(29904177082838066039/10^18)`
-    // simplified as if the exponent were 11.457… instead of 29.904… — and the
-    // extracted integer part is a BigInt, because it outgrows i128 quickly
-    // (`2^(1000/7)` pulls out 2^142 and used to panic on overflow).
-    if *numer > 0 && *denom > 0 && *b > 0 && *b <= u64::MAX as i128 {
-      // Above this the extracted factor is too large to be worth
-      // materializing; the power stays symbolic instead.
-      const MAX_EXTRACTED_EXPONENT: i128 = 100_000;
-      let d = *denom;
-      let n = *numer;
-      let mut outside = BigInt::from(1);
-      // Collect (prime, remainder_exponent) pairs for the radical part
-      let mut radical_factors: Vec<(i128, i128)> = Vec::new();
-      let mut remaining = *b as u64;
-      let mut factor = 2u64;
-      let mut too_large = false;
-      let extract = |count: i128,
-                     prime: u64,
-                     outside: &mut BigInt,
-                     radical_factors: &mut Vec<(i128, i128)>|
-       -> bool {
-        let Some(total) = count.checked_mul(n) else {
-          return false;
-        };
-        let extracted = total / d;
-        let leftover = total % d;
-        if extracted > MAX_EXTRACTED_EXPONENT {
-          return false;
-        }
-        if extracted > 0 {
-          *outside *= BigInt::from(prime).pow(extracted as u32);
-        }
-        if leftover > 0 {
-          radical_factors.push((i128::from(prime), leftover));
-        }
-        true
-      };
-      // Trial division is bounded: a base whose remaining cofactor has no
-      // factor below this is left whole. `(10^19 - 1)^(1/19)` is
-      // 3^2 * 1111111111111111111, and grinding the second (prime) factor out
-      // by trial division takes ~3*10^9 steps for a result that is the same
-      // either way — a cofactor kept whole splits into the identical
-      // extracted and radical parts.
-      const TRIAL_DIVISION_BOUND: u64 = 1_000_000;
-      while factor <= TRIAL_DIVISION_BOUND && factor * factor <= remaining {
-        let mut count: i128 = 0;
-        while remaining.is_multiple_of(factor) {
-          remaining /= factor;
-          count += 1;
-        }
-        if count > 0
-          && !extract(count, factor, &mut outside, &mut radical_factors)
-        {
-          too_large = true;
-          break;
-        }
-        factor += 1;
-      }
-      if !too_large
-        && remaining > 1
-        && !extract(1, remaining, &mut outside, &mut radical_factors)
-      {
-        too_large = true;
-      }
-      if too_large {
-        return Ok(pow2(base.clone(), exp.clone()));
-      }
-
-      let has_radical = !radical_factors.is_empty();
-      let has_outside = outside > BigInt::from(1);
-
-      if !has_radical {
-        // Fully simplified
-        return Ok(bigint_to_expr(outside));
-      }
-
-      // Only simplify if we actually extracted something outside,
-      // OR the prime factors' reduced exponents differ.
-      // If all factors share the same reduced (leftover/d), splitting them
-      // and recombining would just reproduce the original (e.g. 6^(1/3)
-      // would loop as 2^(1/3)*3^(1/3) → 6^(1/3) → ...).
-      let mut reduced: Vec<(i128, i128)> = radical_factors
-        .iter()
-        .map(|(_, rem_exp)| rat_reduce(*rem_exp, d))
-        .collect();
-      reduced.sort_unstable();
-      reduced.dedup();
-      let all_same_reduced_exp = reduced.len() == 1;
-      if !has_outside && radical_factors.len() > 1 && all_same_reduced_exp {
-        // Every radical prime shares one reduced exponent rn/rd, so the radical
-        // part is ∏ p_i^(rn/rd) = (∏ p_i)^(rn/rd). When the combined base equals
-        // the original (e.g. squarefree `6^(1/3)` → `2^(1/3)*3^(1/3)` →
-        // `6^(1/3)`), keep the original to avoid an infinite simplification
-        // loop. When the original base was a perfect power its primes collapse
-        // to a smaller base (e.g. `100 = 2^2*5^2` → `10`), which IS a real
-        // simplification: `100^(1/3)` → `10^(2/3)`, `100^(1/4)` → `Sqrt[10]`.
-        let combined_base: i128 =
-          radical_factors.iter().map(|(p, _)| *p).product();
-        if combined_base == *b {
-          return Ok(pow2(base.clone(), exp.clone()));
-        }
-        let (rn, rd) = reduced[0];
-        if rn == 1 && rd == 2 {
-          return Ok(make_sqrt(Expr::Integer(combined_base)));
-        }
-        return Ok(pow2(Expr::Integer(combined_base), make_rational(rn, rd)));
-      }
-
-      // Build radical part: product of p_i^(rem_i/q)
-      let mut rad_parts: Vec<Expr> = Vec::new();
-      for (prime, rem_exp) in &radical_factors {
-        let (reduced_num, reduced_den) = rat_reduce(*rem_exp, d);
-        if reduced_den == 1 {
-          // Integer power
-          rad_parts
-            .push(bigint_to_expr(BigInt::from(*prime).pow(reduced_num as u32)));
-        } else if reduced_num == 1 && reduced_den == 2 {
-          rad_parts.push(make_sqrt(Expr::Integer(*prime)));
-        } else {
-          rad_parts.push(pow2(
-            Expr::Integer(*prime),
-            make_rational(reduced_num, reduced_den),
-          ));
-        }
-      }
-
-      // Combine: outside * rad_parts
-      let mut all_factors: Vec<Expr> = Vec::new();
-      if has_outside {
-        all_factors.push(bigint_to_expr(outside));
-      }
-      all_factors.extend(rad_parts);
-
-      if all_factors.len() == 1 {
-        return Ok(all_factors.remove(0));
-      }
-      return times_ast(&all_factors);
+    if *numer > 0
+      && *denom > 0
+      && *b > 0
+      && let Some(split) = integer_radical(&BigInt::from(*b), *numer, *denom)
+    {
+      return split;
     }
 
     // Not exact — keep symbolic
@@ -21621,6 +21520,58 @@ fn negative_number_magnitude(expr: &Expr) -> Option<Expr> {
   }
 }
 
+/// `b^(n/d)` with a positive exponent for an integer above 1, its powers
+/// taken out of the radical: `n = p1^k1 p2^k2 …` gives each prime the
+/// exponent `k n/d`, the whole part of which leaves the radical, and the
+/// factors with the same remaining exponent share one. `None` when that is
+/// the power as it stands (or its whole part is too large to write out).
+fn integer_radical(
+  b: &BigInt,
+  n: i128,
+  d: i128,
+) -> Option<Result<Expr, InterpreterError>> {
+  const MAX_EXTRACTED_EXPONENT: i128 = 100_000;
+  let mut outside = BigInt::from(1);
+  let mut radicals: Vec<((i128, i128), BigInt)> = Vec::new();
+  for (factor, count) in super::numeric_utils::radicand_factors(b) {
+    let total = i128::from(count).checked_mul(n)?;
+    let (whole, rest) = (total / d, total % d);
+    if whole > MAX_EXTRACTED_EXPONENT {
+      return None;
+    }
+    outside *= factor.pow(whole as u32);
+    if rest == 0 {
+      continue;
+    }
+    let exponent = rat_reduce(rest, d);
+    if let Some((_, base)) = radicals.iter_mut().find(|(e, _)| *e == exponent) {
+      *base *= factor;
+    } else {
+      radicals.push((exponent, factor));
+    }
+  }
+  if let [(_, radicand)] = &radicals[..]
+    && radicand == b
+    && outside == BigInt::from(1)
+  {
+    return None;
+  }
+  let mut factors = Vec::new();
+  if outside > BigInt::from(1) || radicals.is_empty() {
+    factors.push(bigint_to_expr(outside));
+  }
+  factors.extend(
+    radicals
+      .into_iter()
+      .map(|((n, d), base)| pow2(bigint_to_expr(base), make_rational(n, d))),
+  );
+  Some(if factors.len() == 1 {
+    Ok(factors.remove(0))
+  } else {
+    times_ast(&factors)
+  })
+}
+
 /// Canonical form of `(-m)^(p/q)` for a positive `magnitude`.
 ///
 /// wolframscript splits the sign off as `(-1)^(p/q)` and then lets the
@@ -21638,42 +21589,25 @@ fn negative_number_magnitude(expr: &Expr) -> Option<Expr> {
 /// `(3/4)^(2/3)` is `3^(2/3)/(2*2^(1/3))`. `None` for factors too large to
 /// split by trial division.
 fn rational_base_radical(
-  p: i128,
-  q: i128,
+  p: &BigInt,
+  q: &BigInt,
   n: i128,
   d: i128,
 ) -> Option<Result<Expr, InterpreterError>> {
-  const TRIAL_DIVISION_BOUND: i128 = 1_000_000;
-  fn factor(mut m: i128) -> Option<Vec<(i128, i128)>> {
-    let mut out = Vec::new();
-    let mut f = 2i128;
-    while f * f <= m {
-      if f > TRIAL_DIVISION_BOUND {
-        return None;
-      }
-      let mut k = 0;
-      while m % f == 0 {
-        m /= f;
-        k += 1;
-      }
-      if k > 0 {
-        out.push((f, k));
-      }
-      f += 1;
-    }
-    if m > 1 {
-      out.push((m, 1));
-    }
-    Some(out)
-  }
-  let mut primes: Vec<(i128, i128)> = factor(p)?;
-  primes.extend(factor(q)?.into_iter().map(|(f, k)| (f, -k)));
+  let primes = super::numeric_utils::radicand_factors(p)
+    .into_iter()
+    .map(|(f, k)| (f, i128::from(k)))
+    .chain(
+      super::numeric_utils::radicand_factors(q)
+        .into_iter()
+        .map(|(f, k)| (f, -i128::from(k))),
+    );
 
   // The integer parts form an exact rational; the fractional parts group by
   // magnitude into (numerator, denominator) radicands.
   let mut outside_num = BigInt::from(1);
   let mut outside_den = BigInt::from(1);
-  let mut groups: Vec<((i128, i128), i128, i128)> = Vec::new();
+  let mut groups: Vec<((i128, i128), BigInt, BigInt)> = Vec::new();
   for (prime, k) in primes {
     let total = k.checked_mul(n)?;
     let whole = total / d; // truncates toward zero
@@ -21681,7 +21615,7 @@ fn rational_base_radical(
     if whole.unsigned_abs() > 10_000 {
       return None;
     }
-    let factor = BigInt::from(prime).pow(whole.unsigned_abs() as u32);
+    let factor = prime.pow(whole.unsigned_abs() as u32);
     if whole > 0 {
       outside_num *= factor;
     } else {
@@ -21694,13 +21628,13 @@ fn rational_base_radical(
     let idx = if let Some(i) = groups.iter().position(|(k, _, _)| *k == key) {
       i
     } else {
-      groups.push((key, 1, 1));
+      groups.push((key, BigInt::from(1), BigInt::from(1)));
       groups.len() - 1
     };
     if fn_ > 0 {
-      groups[idx].1 = groups[idx].1.checked_mul(prime)?;
+      groups[idx].1 *= prime;
     } else {
-      groups[idx].2 = groups[idx].2.checked_mul(prime)?;
+      groups[idx].2 *= prime;
     }
   }
   // A single radical with nothing outside is the input itself.
@@ -21708,9 +21642,9 @@ fn rational_base_radical(
     && outside_num == BigInt::from(1)
     && outside_den == BigInt::from(1)
   {
-    let ((en, ed), num, den) = groups[0];
-    if num == p && den == q && en == n && ed == d {
-      return Some(Ok(pow2(make_rational(p, q), make_rational(n, d))));
+    let ((en, ed), num, den) = &groups[0];
+    if num == p && den == q && *en == n && *ed == d {
+      return Some(Ok(pow2(make_rational_expr(p, q), make_rational(n, d))));
     }
   }
   let mut factors: Vec<Expr> = Vec::new();
@@ -21722,12 +21656,12 @@ fn rational_base_radical(
   }
   for ((en, ed), num, den) in groups {
     let e = make_rational(en, ed);
-    factors.push(if den == 1 {
-      pow2(Expr::Integer(num), e)
-    } else if num == 1 {
-      pow2(Expr::Integer(den), make_rational(-en, ed))
+    factors.push(if den == BigInt::from(1) {
+      pow2(bigint_to_expr(num), e)
+    } else if num == BigInt::from(1) {
+      pow2(bigint_to_expr(den), make_rational(-en, ed))
     } else {
-      pow2(make_rational(num, den), e)
+      pow2(make_rational_expr(&num, &den), e)
     });
   }
   let factors: Vec<Expr> = factors
@@ -22546,8 +22480,16 @@ fn extremum_ast(args: &[Expr], is_max: bool) -> Result<Expr, InterpreterError> {
     if let Some(n) = try_eval_to_f64_with_infinity(item) {
       let better = match (best_val, best_expr) {
         (Some(m), Some(e)) => {
-          (if is_max { n > m } else { n < m })
-            || (orderless_ties && n == m && breaks_tie(item, e, is_max))
+          use std::cmp::Ordering::{Greater, Less};
+          let exact = crate::evaluator::core_eval::exact_real_ord(item, e);
+          match (exact, is_max) {
+            (Some(Greater), _) => is_max,
+            (Some(Less), _) => !is_max,
+            _ => {
+              (if is_max { n > m } else { n < m })
+                || (orderless_ties && n == m && breaks_tie(item, e, is_max))
+            }
+          }
         }
         _ => true,
       };

@@ -118,7 +118,9 @@ fn wavelet_phi_psi_ast(args: &[Expr], phi: bool) -> Expr {
 
   let Some(spec) = parse_discrete_wavelet(wave) else {
     // A symbol may still name a wavelet later.
-    if !matches!(wave, Expr::Identifier(_)) {
+    if !matches!(wave, Expr::Identifier(_))
+      && !super::data::report_wavelet_order(wave)
+    {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         &format!("{fname}::bbdwave: The specification "),
         wave,

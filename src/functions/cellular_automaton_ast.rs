@@ -855,7 +855,9 @@ fn steps_message(spec: &Expr, dimension: usize) -> Option<String> {
     );
   }
   if parse_tspec(time).is_none()
-    && matches!(time, Expr::List(items) if items.iter().any(no_step)
+    && matches!(time, Expr::List(items) if items.iter().any(|t| no_step(t)
+        || (!matches!(t, Expr::Integer(_))
+          && crate::functions::predicate_ast::is_numeric_q(t)))
       || matches!(&items[..], [_, _, Expr::Integer(..=0)]))
   {
     return say(

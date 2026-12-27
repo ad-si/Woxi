@@ -91,6 +91,36 @@ fn abort_deferred() -> bool {
   ABORT_HANDLERS.with(|h| h.borrow().last() == Some(&true))
 }
 
+/// The order of two real numbers where their machine values cannot tell it.
+pub(crate) fn exact_real_ord(a: &Expr, b: &Expr) -> Option<std::cmp::Ordering> {
+  exact_integer_ord(a, b).or_else(|| big_range_ord(a, b))
+}
+
+/// The order of two exact numbers with (almost) the same machine value,
+/// `(10^20 - 1)^(1/20)` and 10, by the sign of their difference. Numbers no
+/// precision tells apart are equal.
+fn near_exact_ord(
+  a: &Expr,
+  b: &Expr,
+  ma: f64,
+  mb: f64,
+) -> Option<std::cmp::Ordering> {
+  use crate::functions::math_ast::{NumericSign, numeric_real_sign};
+  if !ma.is_finite()
+    || !mb.is_finite()
+    || (ma - mb).abs() > 1e-10 * ma.abs().max(mb.abs())
+    || crate::syntax::contains_inexact(a)
+    || crate::syntax::contains_inexact(b)
+  {
+    return None;
+  }
+  let difference = plus2(a.clone(), times2(Expr::Integer(-1), b.clone()));
+  Some(match crate::quietly(|| numeric_real_sign(&difference))? {
+    NumericSign::Known(sign) => sign.cmp(&0),
+    NumericSign::Undecidable => std::cmp::Ordering::Equal,
+  })
+}
+
 /// The order of two real numbers at least one of which is an
 /// arbitrary-precision number outside the machine range, where the f64
 /// values both overflow (`1.*^400 > 10^399`) or underflow. Compared in
@@ -145,7 +175,7 @@ pub(crate) fn big_range_ord(a: &Expr, b: &Expr) -> Option<std::cmp::Ordering> {
     }
   }
   if !any_out_of_range && !has_bigfloat {
-    return None;
+    return near_exact_ord(a, b, ma?, mb?);
   }
   for (e, v) in [(a, ma), (b, mb)] {
     let comparable = is_literal(e)
@@ -7333,8 +7363,7 @@ pub fn compare_values(
       // short-circuit to False. Use the BigInt path when both
       // endpoints are exact integers; let the f64 fallback handle
       // any pair that mixes a non-integer.
-      let exact = exact_integer_ord(&values[w[0].0], &values[w[1].0])
-        .or_else(|| big_range_ord(&values[w[0].0], &values[w[1].0]));
+      let exact = exact_real_ord(&values[w[0].0], &values[w[1].0]);
       let ok = match (exact, op) {
         (Some(o), ComparisonOp::Less) => {
           matches!(o, std::cmp::Ordering::Less)
@@ -7996,9 +8025,7 @@ pub fn compare_values(
         }
       }
       ComparisonOp::Less => {
-        if let Some(ord) =
-          exact_integer_ord(left, right).or_else(|| big_range_ord(left, right))
-        {
+        if let Some(ord) = exact_real_ord(left, right) {
           matches!(ord, std::cmp::Ordering::Less)
         } else if let (Some(l), Some(r)) =
           (try_eval_to_f64(left), try_eval_to_f64(right))
@@ -8019,9 +8046,7 @@ pub fn compare_values(
         }
       }
       ComparisonOp::LessEqual => {
-        if let Some(ord) =
-          exact_integer_ord(left, right).or_else(|| big_range_ord(left, right))
-        {
+        if let Some(ord) = exact_real_ord(left, right) {
           !matches!(ord, std::cmp::Ordering::Greater)
         } else if let (Some(l), Some(r)) =
           (try_eval_to_f64(left), try_eval_to_f64(right))
@@ -8041,9 +8066,7 @@ pub fn compare_values(
         }
       }
       ComparisonOp::Greater => {
-        if let Some(ord) =
-          exact_integer_ord(left, right).or_else(|| big_range_ord(left, right))
-        {
+        if let Some(ord) = exact_real_ord(left, right) {
           matches!(ord, std::cmp::Ordering::Greater)
         } else if let (Some(l), Some(r)) =
           (try_eval_to_f64(left), try_eval_to_f64(right))
@@ -8063,9 +8086,7 @@ pub fn compare_values(
         }
       }
       ComparisonOp::GreaterEqual => {
-        if let Some(ord) =
-          exact_integer_ord(left, right).or_else(|| big_range_ord(left, right))
-        {
+        if let Some(ord) = exact_real_ord(left, right) {
           !matches!(ord, std::cmp::Ordering::Less)
         } else if let (Some(l), Some(r)) =
           (try_eval_to_f64(left), try_eval_to_f64(right))

@@ -17212,7 +17212,14 @@ fn has_complex_radii(region: &Expr) -> bool {
 }
 
 fn compute_area(expr: &Expr) -> Result<Expr, InterpreterError> {
-  if has_complex_radii(expr) {
+  let is_complex_point = |center: &Expr| {
+    matches!(center, Expr::List(c)
+      if c.iter().any(crate::functions::predicate_ast::is_complex_number))
+  };
+  if has_complex_radii(expr)
+    || matches!(expr, Expr::FunctionCall { name, args }
+      if name == "Ellipsoid" && args.first().is_some_and(is_complex_point))
+  {
     return Ok(call1("Area", expr.clone()));
   }
   match expr {
@@ -19471,6 +19478,16 @@ fn compute_arc_length(expr: &Expr) -> Result<Expr, InterpreterError> {
         {
           return compute_polyline_length(pts, "ArcLength");
         }
+        unevaluated()
+      }
+      // Points of different spaces make no polygon.
+      "Polygon"
+        if let [Expr::List(points)] = &args[..]
+          && points.iter().any(|p| {
+            matches!((p, &points[0]), (Expr::List(p), Expr::List(q))
+              if p.len() != q.len())
+          }) =>
+      {
         unevaluated()
       }
       // Other filled regions (Disk, Polygon, Triangle, Rectangle, Ball,

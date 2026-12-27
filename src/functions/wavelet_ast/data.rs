@@ -39,21 +39,50 @@ fn num(e: &Expr) -> Option<f64> {
   crate::functions::math_ast::expr_to_num(e)
 }
 
-/// `SymletWavelet::word` for a wavelet with an order that is none.
-fn report_wavelet_order(wavelet: &Expr) {
-  if let Expr::FunctionCall { name, args } = wavelet
-    && name == "SymletWavelet"
-    && let [order] = &args[..]
-    && !matches!(order, Expr::Integer(1..=20))
-  {
-    crate::emit_message(&crate::syntax::format_message_slots(
-      &format!(
-        "{name}::word: The specified order {{}} should be a positive machine \
-         integer less than or equal to 20."
-      ),
-      &[order],
-    ));
-  }
+/// The message of a wavelet with an order that is none: whether there was
+/// something to report.
+pub(super) fn report_wavelet_order(wavelet: &Expr) -> bool {
+  let Expr::FunctionCall { name, args } = wavelet else {
+    return false;
+  };
+  let Some(order) = args.first() else {
+    return false;
+  };
+  let text = match (name.as_str(), order) {
+    ("SymletWavelet", Expr::Integer(1..=20))
+    | ("CoifletWavelet", Expr::Integer(1..=5))
+    | ("BattleLemarieWavelet", Expr::Integer(1..=15))
+    | ("DaubechiesWavelet" | "MeyerWavelet", Expr::Integer(1..)) => {
+      return false;
+    }
+    ("SymletWavelet" | "CoifletWavelet" | "BattleLemarieWavelet", _) => {
+      let highest = match name.as_str() {
+        "SymletWavelet" => 20,
+        "CoifletWavelet" => 5,
+        _ => 15,
+      };
+      format!(
+        "word: The specified order {{}} should be a positive machine integer \
+         less than or equal to {highest}."
+      )
+    }
+    // (wolframscript has no text for these.)
+    // (That these take no argument is reported by their own.)
+    ("HaarWavelet", _) => return true,
+    ("ShannonWavelet", _) => {
+      "lim: The specified limit {} should be a positive machine integer."
+        .to_string()
+    }
+    ("DaubechiesWavelet" | "MeyerWavelet", _) => {
+      "ord: -- Message text not found -- ({})".to_string()
+    }
+    _ => return false,
+  };
+  crate::emit_message(&crate::syntax::format_message_slots(
+    &format!("{name}::{text}"),
+    &[order],
+  ));
+  true
 }
 
 pub fn wind_to_expr(wind: &[u8]) -> Expr {

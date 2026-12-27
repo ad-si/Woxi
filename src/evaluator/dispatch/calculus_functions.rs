@@ -4209,14 +4209,80 @@ fn inverse_laplace_exact_rational(
     return crate::evaluator::evaluate_expr_to_expr(&call1("Simplify", sum))
       .ok();
   }
+  let count = crate::functions::polynomial_ast::wl_simplify_count;
+  // A double pole gives exponentials with polynomials: one fraction with the
+  // numerator collected, `(1 + E^(3 t) (-1 + 3 t))/(9 E^(2 t))`.
+  if let Some(collected) = double_pole_sum(&terms, &sum, s)
+    && count(&collected) <= count(&sum)
+  {
+    return Some(collected);
+  }
   Some(
     crate::functions::polynomial_ast::factor_exponential_sum(&sum)
-      .filter(|regrouped| {
-        crate::functions::polynomial_ast::wl_simplify_count(regrouped)
-          <= crate::functions::polynomial_ast::wl_simplify_count(&sum)
-      })
+      .filter(|regrouped| count(regrouped) <= count(&sum))
       .unwrap_or(sum),
   )
+}
+
+/// The inverse `sum` of partial fractions with real poles, one of them of
+/// the second order and none higher, in the form wolframscript gives it.
+fn double_pole_sum(terms: &[Expr], sum: &Expr, s: &str) -> Option<Expr> {
+  use crate::functions::dsolve_tools::ev;
+  let s_id = id_expr(s);
+  let mut double = false;
+  let mut at_zero = false;
+  let mut double_at_zero = false;
+  for term in terms {
+    let denominator = ev("Denominator", vec![term.clone()]);
+    let mut second_order = false;
+    match ev("Exponent", vec![denominator.clone(), s_id.clone()]) {
+      Expr::Integer(1) => {}
+      Expr::Integer(2)
+        if crate::functions::polynomial_ast::collect_multiplicative_factors(
+          &denominator,
+        )
+        .iter()
+        .any(|f| {
+          crate::functions::symbolic_sums::as_power(f).is_some_and(
+            |(base, k)| matches!(k, Expr::Integer(2)) && depends_on(&base, s),
+          )
+        }) =>
+      {
+        double = true;
+        second_order = true;
+      }
+      _ => return None,
+    }
+    let value =
+      crate::syntax::substitute_variable(&denominator, s, &Expr::Integer(0));
+    let vanishes = matches!(
+      crate::evaluator::evaluate_expr_to_expr(&value),
+      Ok(Expr::Integer(0))
+    );
+    at_zero |= vanishes;
+    double_at_zero |= vanishes && second_order;
+  }
+  if !double || (at_zero && !double_at_zero) {
+    return None;
+  }
+  let whole = ev("Together", vec![sum.clone()]);
+  if at_zero {
+    // Without exponentials next to `t` the numbers alone come out.
+    return Some(ev("Simplify", vec![sum.clone()]));
+  }
+  let numerator = ev("Simplify", vec![ev("Numerator", vec![whole.clone()])]);
+  let collected = crate::evaluator::evaluate_expr_to_expr(&div2(
+    numerator,
+    ev("Denominator", vec![whole]),
+  ))
+  .ok()?;
+  let count = crate::functions::polynomial_ast::wl_simplify_count;
+  let simplified = ev("Simplify", vec![collected.clone()]);
+  Some(if count(&simplified) == count(&collected) {
+    simplified
+  } else {
+    collected
+  })
 }
 
 /// Whether a term has a power of a quadratic in its denominator.

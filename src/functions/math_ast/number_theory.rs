@@ -1346,7 +1346,17 @@ pub fn chinese_remainder_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         r_vals.push(rv);
         m_vals.push(mv);
       }
-      _ => return uneval(),
+      _ => {
+        if [r, m]
+          .iter()
+          .all(|e| crate::functions::predicate_ast::is_numeric_q(e))
+        {
+          crate::emit_message(
+            "ChineseRemainder::pilist: The arguments to ChineseRemainder must be two lists of integers of identical length, with the second list containing only positive integers.",
+          );
+        }
+        return uneval();
+      }
     }
   }
 
@@ -4030,6 +4040,7 @@ fn factor_integer_partial(
   // k == 1 never factors: report the number itself.
   if k == 1
     && (matches!(n_expr, Expr::Integer(_))
+      || extract_gaussian_integer_big(n_expr).is_some()
       || matches!(n_expr, Expr::FunctionCall { name, .. } if name == "Rational"))
   {
     return Ok(list_of(vec![(n_expr.clone(), 1)]));

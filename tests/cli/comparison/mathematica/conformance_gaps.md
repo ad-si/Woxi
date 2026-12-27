@@ -17463,3 +17463,28 @@ Found with seed 1126:
 - `WeberE[v, m, 0]` has a closed form, and `Series[LegendreP[n, x], {x, 0, 2}]`
   keeps `LegendreP[n, 0]`.
 - `FindMinimum[ProductLog[x]^2, {x, 1}]` stops at the start value.
+
+Found with seed 1127:
+
+- `Solve` with inequalities that leave a variable free
+  (`Solve[{x + y == 1, x > 0}, {x, y}]`) solves for the last variable and
+  drops the condition; `Modulus` with a parameter stays.
+- `FactorInteger[z, k]` of Gaussian integers for `k > 1` stays.
+- `SymmetricReduction` of terms with machine-number exponents,
+  `Product[1 + x^k, {k, 1, Infinity}]`, `Reduce[x^3 > a, x]`,
+  `Reduce[x^2 > a b, x]` and `Reduce[x^2 > Sqrt[a], x]`.
+- `InverseLaplaceTransform[s/(1 - a s), s, t]` stays, and that of
+  `s/(1 - 2 s)` is written as one fraction.
+- `ConvexPolygonQ` of a triangle with a symbolic corner is `False`;
+  `Area[Disk[{0, 0}, I]]` lacks `Greater::nord`.
+- `FunctionExpand[GammaRegularized[5/2, z]]` stays.
+- `TransitiveClosureGraph::optrs` and the second message of
+  `MinimalPolynomial[{2, 3}, x, {}]` are missing.
+- `FindFit` with a bound that is reached gives the bound itself.
+- `Skewness` of `DirichletDistribution`, `Eigenvectors` of matrices with
+  complex eigenvalues of irrational parts, and
+  `AsymptoticSolve` with parameters are written in other forms.
+- `GraphAssortativity::graph`, `ShiftRegisterSequence::intnm`,
+  `FunctionRange::isvar`, `NumberFieldDiscriminant::nalg`,
+  `BooleanFunction::argr`, `Solve::bdomv` and `Integrate::idiv` for
+  `E^(-2 x^(-Pi))` are not reported.

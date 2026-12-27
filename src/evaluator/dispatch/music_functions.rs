@@ -29,7 +29,7 @@ pub(super) fn dispatch_music_functions(
     "MusicNote" if args.len() == 1 || args.len() == 2 => {
       crate::functions::music_ast::music_note(args).map(Ok)
     }
-    "MusicDuration" if args.len() == 1 => {
+    "MusicDuration" if args.len() == 1 || args.len() == 2 => {
       crate::functions::music_ast::music_duration(args).map(Ok)
     }
     "MusicChord" if args.len() == 1 || args.len() == 2 => {

@@ -445,11 +445,9 @@ fn root_to_radical(func: &Expr, k_expr: &Expr) -> Expr {
 
       evaluated_roots.sort_by(super::solve::root_order);
 
-      let idx = (k as usize) - 1;
-      if idx >= evaluated_roots.len() {
-        call("Root", vec![func.clone(), k_expr.clone()])
-      } else {
-        evaluated_roots.remove(idx)
+      match usize::try_from(k - 1) {
+        Ok(idx) if idx < evaluated_roots.len() => evaluated_roots.remove(idx),
+        _ => call("Root", vec![func.clone(), k_expr.clone()]),
       }
     }
     None => call("Root", vec![func.clone(), k_expr.clone()]),

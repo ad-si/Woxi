@@ -1265,6 +1265,25 @@ fn resolve_duration_object(spec: &Expr) -> Option<Expr> {
 /// association form `MusicDuration[<|"Duration" -> value, …|>]`. The
 /// already-canonical association form is left untouched (`None`).
 pub fn music_duration(args: &[Expr]) -> Option<Expr> {
+  // A named duration may be multiplied.
+  if let [name @ Expr::String(_), multiplier] = args
+    && try_eval_to_f64(multiplier).is_some_and(|m| m > 0.0)
+  {
+    let Expr::FunctionCall { name: head, args } =
+      &resolve_duration_object(name)?
+    else {
+      return None;
+    };
+    let [Expr::Association(pairs)] = &args[..] else {
+      return None;
+    };
+    let mut pairs = pairs.clone();
+    pairs.insert(
+      pairs.len().min(1),
+      (Expr::String("Multiplier".to_string()), multiplier.clone()),
+    );
+    return Some(call1(head, Expr::Association(pairs)));
+  }
   let [spec] = args else {
     return None;
   };

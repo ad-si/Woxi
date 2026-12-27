@@ -729,7 +729,22 @@ fn reduce_internal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(nonzero);
   }
 
-  let result = reduce_expr(expr, &vars, domain)?;
+  let mut result = reduce_expr(expr, &vars, domain)?;
+  // An order holds for real numbers only.
+  if domain.is_none()
+    && holds_unreduced(&result)
+    && let [var] = vars.as_slice()
+    && has_order_atom(expr)
+    && !has_atom(expr, CompOp::Equal)
+    && !has_atom(expr, CompOp::NotEqual)
+    && let Ok(real) = crate::quietly(|| {
+      reduce_ast(&[expr.clone(), id_expr(var), id_expr("Reals")])
+    })
+    && !holds_unreduced(&real)
+    && let Some(real) = with_real_variables(expr, real)
+  {
+    result = real;
+  }
   // Roots with parameters are not refuted by not being integers as such.
   let undecided = domain == Some("Integers")
     && matches!(&result, Expr::Identifier(b) if b == "False")
@@ -779,6 +794,51 @@ fn reduce_internal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   Ok(result)
+}
+
+/// `reduced` with a statement that the variables of `expr` are real, for those
+/// that some case of it says nothing about.
+fn with_real_variables(expr: &Expr, reduced: Expr) -> Option<Expr> {
+  fn cases<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
+    match e {
+      Expr::FunctionCall { name, args } if name == "Or" => {
+        args.iter().for_each(|a| cases(a, out));
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Or,
+        left,
+        right,
+      } => {
+        cases(left, out);
+        cases(right, out);
+      }
+      other => out.push(other),
+    }
+  }
+  let mut alternatives = Vec::new();
+  cases(&reduced, &mut alternatives);
+  let mut names = Vec::new();
+  constraint_variables(expr, &mut names);
+  names.sort();
+  let open: Vec<Expr> = names
+    .iter()
+    .filter(|v| {
+      !alternatives.iter().all(|case| {
+        crate::functions::polynomial_ast::expr_mentions_symbol(case, v)
+      })
+    })
+    .map(|v| id_expr(v))
+    .collect();
+  let open = match &open[..] {
+    [] => return Some(reduced),
+    [one] => one.clone(),
+    _ => call("Alternatives", open),
+  };
+  crate::evaluator::evaluate_expr_to_expr(&call(
+    "And",
+    vec![call("Element", vec![open, id_expr("Reals")]), reduced],
+  ))
+  .ok()
 }
 
 /// Whether `expr` is a polynomial equation that is not linear and has other

@@ -23932,6 +23932,20 @@ fn limit_value(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(f.clone());
   }
+  // Nor does a call of some function that holds an infinity.
+  if let [f, Expr::Rule { pattern, .. }, ..] = args
+    && let Expr::Identifier(var) = pattern.as_ref()
+    && is_constant_wrt(f, var)
+    && ["Infinity", "ComplexInfinity"].iter().any(|infinity| {
+      crate::functions::polynomial_ast::expr_mentions_symbol(f, infinity)
+    })
+    && !matches!(f, Expr::Identifier(_) | Expr::List(_))
+    && !crate::functions::math_ast::is_neg_infinity(f)
+    && !matches!(f, Expr::FunctionCall { name, .. }
+      if name == "DirectedInfinity" || name == "Limit")
+  {
+    return Ok(f.clone());
+  }
   if let Some(limit) = limit_along_direction(args)? {
     return Ok(limit);
   }
@@ -36992,8 +37006,34 @@ pub fn asymptotic_integrate_ast(
       // Expand the antiderivative as a series
       let series_result = series_ast(&[antideriv.clone(), spec.clone()])?;
       // Convert SeriesData to Normal polynomial
-      let normal = call1("Normal", series_result);
-      return crate::evaluator::evaluate_expr_to_expr(&normal);
+      let normal = crate::evaluator::evaluate_expr_to_expr(&call1(
+        "Normal",
+        series_result,
+      ))?;
+      // A multiple of a logarithm is that of a power, `2 Log[2]` is `Log[4]`,
+      // and stands in its usual place.
+      let terms: Vec<Expr> =
+        crate::functions::polynomial_ast::collect_additive_terms(&normal)
+          .into_iter()
+          .map(|term| {
+            let factors =
+              crate::functions::polynomial_ast::collect_multiplicative_factors(
+                &term,
+              );
+            match &factors[..] {
+              [Expr::Integer(k @ 2..), Expr::FunctionCall { name, args }]
+                if name == "Log"
+                  && let [Expr::Integer(b @ 2..)] = &args[..]
+                  && let Some(power) =
+                    u32::try_from(*k).ok().and_then(|k| b.checked_pow(k)) =>
+              {
+                call1("Log", Expr::Integer(power))
+              }
+              _ => term,
+            }
+          })
+          .collect();
+      return crate::evaluator::evaluate_expr_to_expr(&plus(terms));
     }
   }
 

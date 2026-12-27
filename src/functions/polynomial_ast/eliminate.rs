@@ -1046,7 +1046,28 @@ fn vanishing_coefficients(
       vec![Expr::List(equations.into()), Expr::List(unknowns)],
     ))
   })?;
-  Ok(matches!(&solved, Expr::List(_)).then_some(solved))
+  let Expr::List(solutions) = &solved else {
+    return Ok(None);
+  };
+  // A solution that asks for more than another one says nothing new.
+  let rules = |s: &Expr| -> Vec<String> {
+    match s {
+      Expr::List(rules) => rules.iter().map(expr_to_string).collect(),
+      other => vec![expr_to_string(other)],
+    }
+  };
+  let all: Vec<Vec<String>> = solutions.iter().map(rules).collect();
+  let kept: Vec<Expr> = solutions
+    .iter()
+    .zip(&all)
+    .filter(|(_, own)| {
+      !all.iter().any(|other| {
+        other.len() < own.len() && other.iter().all(|r| own.contains(r))
+      })
+    })
+    .map(|(s, _)| s.clone())
+    .collect();
+  Ok(Some(Expr::List(kept.into())))
 }
 
 /// SolveAlways[eqn, vars] - find conditions on parameters for equation to hold for all values of vars

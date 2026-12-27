@@ -2832,7 +2832,11 @@ fn generalized_laguerre_l_ast(
     ]));
   }
   let scaled = times(vec![n_fact.clone(), plus(sum_terms)]);
-  let result = div2(call1("Expand", scaled), n_fact);
+  let mut result = div2(call1("Expand", scaled), n_fact);
+  // Fractions in the arguments join that one.
+  if !contains_float(a_expr) && !contains_float(x_expr) {
+    result = call1("Together", result);
+  }
   distribute_inexact(&result)
 }
 

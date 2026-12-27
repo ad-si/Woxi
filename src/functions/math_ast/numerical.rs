@@ -5394,9 +5394,25 @@ fn rescale_symbolic_numeric_list(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let mut leaves = Vec::new();
-  if collect_numeric_leaves(&args[0], &mut leaves).is_none()
-    || leaves.is_empty()
-  {
+  if collect_numeric_leaves(&args[0], &mut leaves).is_none() {
+    // Symbols are rescaled over the symbolic range.
+    fn symbolic(e: &Expr) -> bool {
+      match e {
+        Expr::List(items) => items.iter().all(symbolic),
+        Expr::String(_) | Expr::Association(_) | Expr::Rule { .. } => false,
+        _ => true,
+      }
+    }
+    if !symbolic(&args[0]) {
+      return Ok(unevaluated("Rescale", args));
+    }
+    let end = |head: &str| {
+      crate::evaluator::evaluate_function_call_ast(head, &args[..1])
+    };
+    let range = Expr::List(vec![end("Min")?, end("Max")?].into());
+    return rescale_ast(&[args[0].clone(), range]);
+  }
+  if leaves.is_empty() {
     return Ok(unevaluated("Rescale", args));
   }
   let (mut min_e, mut min_v) = leaves[0];

@@ -70719,4 +70719,1434 @@ mod mutated_test_snippets {
       ],
     );
   }
+
+  #[test]
+  fn seed_1127_1() {
+    for (input, expected) in [
+      (
+        "Dimensions[IdentityMatrix[10^4, SparseArray]]",
+        "{10000, 10000}",
+      ),
+      (
+        "IdentityMatrix[3, SparseArray] // Normal",
+        "{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}",
+      ),
+      ("Sum[2/n^s, {n, 1, Infinity}]", "2*Zeta[s]"),
+      ("Sum[a/n^s, {n, 1, Infinity}]", "a*Zeta[s]"),
+      ("Sum[-3 n^(-s), {n, 1, Infinity}]", "-3*Zeta[s]"),
+      ("Sum[2/n^s, {n, 2, Infinity}]", "2*(-1 + Zeta[s])"),
+      ("Sum[1/(2 n)^s, {n, 1, Infinity}]", "Zeta[s]/2^s"),
+      (
+        "Sum[(-1)^n/n^s, {n, 1, Infinity}]",
+        "-(((-2 + 2^s)*Zeta[s])/2^s)",
+      ),
+      (
+        "Sum[(-3)^n x^(2 n)/Factorial[2 n], {n, -2, Infinity}]",
+        "Cos[Sqrt[3]*x]",
+      ),
+      ("Sum[x^n/n!, {n, -3, Infinity}]", "E^x"),
+      ("Sum[x^n/n!, {n, 1, Infinity}]", "-1 + E^x"),
+      (
+        "Sum[(-3)^n x^(2 n)/(2 n)!, {n, 0, Infinity}]",
+        "Cos[Sqrt[3]*x]",
+      ),
+      ("IntegerPart[(10^20 - 1)^(1/20)]", "9"),
+      ("Floor[(10^30 - 1)^(1/30)]", "9"),
+      ("Floor[(10^20 + 1)^(1/20)]", "10"),
+      ("Ceiling[(10^20 + 1)^(1/20)]", "11"),
+      ("Round[(10^40 - 1)^(1/40) + 1/2]", "10"),
+      ("IntegerPart[-(10^20 - 1)^(1/20)]", "-9"),
+      (
+        "FractionalPart[(10^20 - 1)^(1/20)]",
+        "-9 + 3^(1/10)*11111111111111111111^(1/20)",
+      ),
+      ("Sign[(10^20 - 1)^(1/20) - 10]", "-1"),
+      ("(10^20 - 1)^(1/20) < 10", "True"),
+      ("Floor[Sqrt[10^40 - 1]]", "99999999999999999999"),
+      ("IntegerPart[E^(Pi Sqrt[163])]", "262537412640768743"),
+      ("Log[8^((2 I)/3)]", "(2*I)/3*Log[8]"),
+      ("Log[2^I]", "I*Log[2]"),
+      ("Log[2^(I x)]", "Log[2^(I*x)]"),
+      ("Log[3^(5 I)]", "Log[3^(5*I)]"),
+      ("Log[E^(3 I)]", "3*I"),
+      ("Log[2^(1 + I)]", "(1 + I)*Log[2]"),
+      ("Log[x^2]", "Log[x^2]"),
+      ("Log[2^(20 I)]", "Log[2^(20*I)]"),
+      ("Simplify[1/(k^12 x)^(1/4), k > 0]", "1/(k^3*x^(1/4))"),
+      ("Simplify[(k^12 x)^(-1/4), k > 0]", "1/(k^3*x^(1/4))"),
+      ("Simplify[(k^2 x)^(-1/2), k > 0]", "1/Sqrt[k^2*x]"),
+      ("Simplify[(k^3 x)^(1/2), k > 0]", "Sqrt[k^3*x]"),
+      (
+        "Simplify[1/(k^4 x)^(3/4), {x > 0, k > 0}]",
+        "(k^4*x)^(-3/4)",
+      ),
+      ("Simplify[Sqrt[k^2 (x + y)], k > 0]", "k*Sqrt[x + y]"),
+      ("PowerExpand[1/(k^12 x)^(1/4)]", "1/(k^3*x^(1/4))"),
+      (
+        "InverseLaplaceTransform[1/((s + 1)^2 (s + 9)), s, t]",
+        "(1 + E^(8*t)*(-1 + 8*t))/(64*E^(9*t))",
+      ),
+      (
+        "InverseLaplaceTransform[1/((s + 1)^2 (s + 2)), s, t]",
+        "(1 + E^t*(-1 + t))/E^(2*t)",
+      ),
+      (
+        "InverseLaplaceTransform[s/((s + 1)^2 (s + 2)), s, t]",
+        "(-2 - E^t*(-2 + t))/E^(2*t)",
+      ),
+      (
+        "InverseLaplaceTransform[1/(s^2 (s + 2)), s, t]",
+        "(-1 + E^(-2*t) + 2*t)/4",
+      ),
+      (
+        "InverseLaplaceTransform[1/(1 + 1/s), s, t]",
+        "-E^(-t) + DiracDelta[t]",
+      ),
+      ("InverseLaplaceTransform[1/(s + 1/s), s, t]", "Cos[t]"),
+      (
+        "AsymptoticIntegrate[2/(2 + x), x, {x, 0, 4}]",
+        "x - x^2/4 + x^3/12 - x^4/32 + Log[4]",
+      ),
+      (
+        "AsymptoticIntegrate[1/(2 + x), x, {x, 0, 2}]",
+        "x/2 - x^2/8 + Log[2]",
+      ),
+      (
+        "AsymptoticIntegrate[1/(3 + x)^2, x, {x, 0, 2}]",
+        "-1/3 + x/9 - x^2/27",
+      ),
+      ("Limit[RightTee[Infinity], x -> 0]", "RightTee[Infinity]"),
+      ("Limit[g[Infinity], x -> 0]", "g[Infinity]"),
+      ("Limit[g[3], x -> 0]", "g[3]"),
+      ("Limit[g[y], x -> 0]", "g[y]"),
+      ("MaxLimit[Arg[3], x -> Infinity]", "0"),
+      ("MaxLimit[Arg[y], x -> Infinity]", "Arg[y]"),
+      ("MaxLimit[3, x -> Infinity]", "3"),
+      ("MaxLimit[1/x, x -> Infinity]", "0"),
+      (
+        "Reduce[x^2 + 1 > a, x]",
+        "Element[x, Reals] && (a < 1 || (a >= 1 && (x < -Sqrt[-1 + a] || x > Sqrt[-1 + a])))",
+      ),
+      (
+        "Reduce[x^2 > a, x]",
+        "Element[x, Reals] && (a < 0 || (a >= 0 && (x < -Sqrt[a] || x > Sqrt[a])))",
+      ),
+      (
+        "Reduce[x^2 < a, x]",
+        "a > 0 && Inequality[-Sqrt[a], Less, x, Less, Sqrt[a]]",
+      ),
+      (
+        "Reduce[x^2 <= a, x]",
+        "(a == 0 && x == 0) || (a > 0 && Inequality[-Sqrt[a], LessEqual, x, LessEqual, Sqrt[a]])",
+      ),
+      (
+        "Reduce[a x > 1, x]",
+        "(a < 0 && x < a^(-1)) || (a > 0 && x > a^(-1))",
+      ),
+      (
+        "Reduce[x^2 + a x > 0, x]",
+        "(a <= 0 && (x < 0 || x > -a)) || (a > 0 && (x < -a || x > 0))",
+      ),
+      (
+        "Reduce[2 x^2 - a >= 0, x]",
+        "Element[x, Reals] && (a <= 0 || (a > 0 && (x <= -(Sqrt[a]/Sqrt[2]) || x >= Sqrt[a]/Sqrt[2])))",
+      ),
+      (
+        "SolveAlways[a x^2 + b x y + c y^2 == 0, {x}]",
+        "{{a -> 0, y -> 0}, {a -> 0, b -> 0, c -> 0}}",
+      ),
+      (
+        "SolveAlways[a x + b y == 0, {x}]",
+        "{{a -> 0, b -> 0}, {a -> 0, y -> 0}}",
+      ),
+      (
+        "SolveAlways[a x + b y == 0, x]",
+        "{{a -> 0, b -> 0}, {a -> 0, y -> 0}}",
+      ),
+      (
+        "SolveAlways[a x^2 + b x y == 0, {x}]",
+        "{{a -> 0, b -> 0}, {a -> 0, y -> 0}}",
+      ),
+      (
+        r#"ArrayPad[{1, 5, 7, 8}, {-2, 3}, "Extrapolated", InterpolationOrder -> 2]"#,
+        "{7, 8, 8, 7, 5}",
+      ),
+      (
+        r#"ArrayPad[{1, 5, 7, 8}, {-2, 3}, "Extrapolated"]"#,
+        "{7, 8, 9, 10, 11}",
+      ),
+      (
+        r#"ArrayPad[{1, 5, 7, 8}, {2, 3}, "Extrapolated", InterpolationOrder -> 1]"#,
+        "{-7, -3, 1, 5, 7, 8, 9, 10, 11}",
+      ),
+      ("ArrayPad[{1, 5, 7, 8}, {-1, 2}, 0]", "{5, 7, 8, 0, 0}"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1127_2() {
+    for (input, expected) in [
+      (
+        r#"ArrayPad[{1, 5, 7, 8}, {-1, 2}, "Fixed"]"#,
+        "{5, 7, 8, 8, 8}",
+      ),
+      (
+        r#"ArrayPad[{1, 5, 7, 8}, {-1, 5}, "Periodic"]"#,
+        "{5, 7, 8, 1, 5, 7, 8, 1}",
+      ),
+      (
+        r#"ArrayPad[{1, 5, 7, 8}, {-1, 5}, "Reflected"]"#,
+        "{5, 7, 8, 7, 5, 1, 5, 7}",
+      ),
+      (
+        "CoefficientRules[x^2 + 2 x - 1.5]",
+        "{{2} -> 1., {1} -> 2., {0} -> -1.5}",
+      ),
+      (
+        "CoefficientRules[x^2 + 2 x y - 1.5, {x, y}]",
+        "{{2, 0} -> 1., {1, 1} -> 2., {0, 0} -> -1.5}",
+      ),
+      ("CoefficientRules[a x^2 + 1.5, x]", "{{2} -> a, {0} -> 1.5}"),
+      (
+        "CoefficientRules[(x + y)^3, (x + y)^3]",
+        "{{0} -> x^3 + 3*x^2*y + 3*x*y^2 + y^3}",
+      ),
+      ("CoefficientRules[x^2 + 1, x^2]", "{{0} -> 1 + x^2}"),
+      ("MonomialList[x^2 + 2 x - 1.5]", "{1.*x^2, 2.*x, -1.5}"),
+      ("CoefficientList[x^2 + 2 x - 1.5, x]", "{-1.5, 2, 1}"),
+      (
+        "CoefficientArrays[x^2 + 2 x - 1.5, x] // Normal",
+        "{-1.5, {2}, {{1}}}",
+      ),
+      (
+        "SymmetricReduction[x^2 + y^3, {x, y}]",
+        "{-2*x*y + (x + y)^2, -y^2 + y^3}",
+      ),
+      ("SymmetricReduction[Sin[x] + y, {x, y}]", "{Sin[x], y}"),
+      ("LaguerreL[2, 3/n, 1/3]", "(81 + 63*n + 7*n^2)/(18*n^2)"),
+      (
+        "LaguerreL[2, a, x]",
+        "(2 + 3*a + a^2 - 4*x - 2*a*x + x^2)/2",
+      ),
+      (
+        "LaguerreL[2, a/2, x]",
+        "(8 + 6*a + a^2 - 16*x - 4*a*x + 4*x^2)/8",
+      ),
+      (
+        "LaguerreL[2, 1/n, x]",
+        "(1 + 3*n + 2*n^2 - 2*n*x - 4*n^2*x + n^2*x^2)/(2*n^2)",
+      ),
+      ("LaguerreL[3, 1/n, 2]", "(1 - 7*n^2 - 2*n^3)/(6*n^3)"),
+      ("LaguerreL[2, a, 1/3]", "(7 + 21*a + 9*a^2)/18"),
+      ("PetersenGraph[5, x]", "PetersenGraph[5, x]"),
+      ("PetersenGraph[x, 1]", "PetersenGraph[x, 1]"),
+      ("PetersenGraph[4, 2] // EdgeCount", "10"),
+      ("PetersenGraph[5, 5]", "Graph[<10>, <15>]"),
+      ("Solve[x > 0 && x == a, x]", "{}"),
+      (
+        "Solve[{x^2 == 2, y == x}, {x, y}, Modulus -> 7]",
+        "{{x -> 3, y -> 3}, {x -> 4, y -> 4}}",
+      ),
+      ("Solve[x == a, x, Modulus -> 7]", "{{x -> a}}"),
+      (
+        "FunctionExpand[Gamma[5/2, z]]",
+        "((3*z)/2 + z^2)/(E^z*Sqrt[z]) + (3*Sqrt[Pi]*(1 - Erf[Sqrt[z]]))/4",
+      ),
+      (
+        "FunctionExpand[Gamma[3/2, z]]",
+        "Sqrt[z]/E^z + (Sqrt[Pi]*(1 - Erf[Sqrt[z]]))/2",
+      ),
+      (
+        "FunctionExpand[Gamma[7/2, z]]",
+        "((15*z)/4 + (5*z^2)/2 + z^3)/(E^z*Sqrt[z]) + (15*Sqrt[Pi]*(1 - Erf[Sqrt[z]]))/8",
+      ),
+      ("FunctionExpand[Gamma[3, z]]", "(2*z + 2*z^2 + z^3)/(E^z*z)"),
+      (
+        "FunctionExpand[Gamma[-1/2, z]]",
+        "2/(E^z*Sqrt[z]) - 2*Sqrt[Pi]*(1 - Erf[Sqrt[z]])",
+      ),
+      (
+        "FunctionExpand[Gamma[-3/2, z]]",
+        "-(((-2*z)/3 + (4*z^2)/3)/(E^z*z^(5/2))) + (4*Sqrt[Pi]*(1 - Erf[Sqrt[z]]))/3",
+      ),
+      (
+        "FunctionExpand[Gamma[5/2, 2]]",
+        "7/(Sqrt[2]*E^2) + (3*Sqrt[Pi]*(1 - Erf[Sqrt[2]]))/4",
+      ),
+      ("FactorInteger[5 + 5 I, 1]", "{{5 + 5*I, 1}}"),
+      ("FactorInteger[360, 2]", "{{5, 1}, {72, 1}}"),
+      (
+        "Area[Ellipsoid[{I, 0}, {2, 3}]]",
+        "Area[Ellipsoid[{I, 0}, {2, 3}]]",
+      ),
+      ("Area[Disk[{I, 0}, 2]]", "4*Pi"),
+      ("Volume[Ball[{0, 0, I}, 1]]", "Volume[Ball[{0, 0, I}, 1]]"),
+      ("Area[Disk[{a, 0}, 2]]", "4*Pi"),
+      (
+        "ArcLength[Polygon[{{-1, 0}, {3}, {1, 1}, {0, 1}}]]",
+        "ArcLength[Polygon[{{-1, 0}, {3}, {1, 1}, {0, 1}}]]",
+      ),
+      (
+        "Area[Polygon[{{-1, 0}, {3}, {1, 1}}]]",
+        "Area[Polygon[{{-1, 0}, {3}, {1, 1}}]]",
+      ),
+      ("Area[Polygon[{{-1, 0}, {3, 2}, {1, 1}}]]", "Undefined"),
+      (
+        "ConvexPolygonQ[Polygon[{{0, 0}, {1, 0}, {9, 1, 1/2}}]]",
+        "False",
+      ),
+      ("ConvexPolygonQ[Polygon[{{0, 0}, {1, 0}}]]", "False"),
+      (
+        "SimplePolygonQ[Polygon[{{0, 0}, {1, 0}, {9, 1, 1/2}}]]",
+        "False",
+      ),
+      ("ConvexPolygonQ[x]", "False"),
+      (
+        "RotationTransform[t, {1, 2}]",
+        "TransformationFunction[{{Cos[t], -Sin[t], 1 - Cos[t] + 2*Sin[t]}, {Sin[t], Cos[t], 2 - 2*Cos[t] - Sin[t]}, {0, 0, 1}}]",
+      ),
+      ("MinimalPolynomial[{2, 3}, x]", "{-2 + x, -3 + x}"),
+      ("MinimalPolynomial[Sqrt[2], x, {}]", "{}"),
+      (
+        "CardinalBSplineBasis[x, 0.5]",
+        "CardinalBSplineBasis[x, 0.5]",
+      ),
+      ("CardinalBSplineBasis[2, x]", "CardinalBSplineBasis[2, x]"),
+      (
+        "ChineseRemainder[{a, 2}, {6, 7}]",
+        "ChineseRemainder[{a, 2}, {6, 7}]",
+      ),
+      (
+        "ChineseRemainder[{0, 1}, {6, 10}]",
+        "ChineseRemainder[{0, 1}, {6, 10}]",
+      ),
+      (
+        "Rescale[{{1, n}, {1, 1}}]",
+        "{{(Max[1, n] - Min[1, n])^(-1) - Min[1, n]/(Max[1, n] - Min[1, n]), n/(Max[1, n] - Min[1, n]) - Min[1, n]/(Max[1, n] - Min[1, n])}, {(Max[1, n] - Min[1, n])^(-1) - Min[1, n]/(Max[1, n] - Min[1, n]), (Max[1, n] - Min[1, n])^(-1) - Min[1, n]/(Max[1, n] - Min[1, n])}}",
+      ),
+      (
+        "Rescale[{1, n}]",
+        "{(Max[1, n] - Min[1, n])^(-1) - Min[1, n]/(Max[1, n] - Min[1, n]), n/(Max[1, n] - Min[1, n]) - Min[1, n]/(Max[1, n] - Min[1, n])}",
+      ),
+      (
+        "Rescale[{1, n, m}]",
+        "{(Max[1, m, n] - Min[1, m, n])^(-1) - Min[1, m, n]/(Max[1, m, n] - Min[1, m, n]), n/(Max[1, m, n] - Min[1, m, n]) - Min[1, m, n]/(Max[1, m, n] - Min[1, m, n]), m/(Max[1, m, n] - Min[1, m, n]) - Min[1, m, n]/(Max[1, m, n] - Min[1, m, n])}",
+      ),
+      ("Rescale[{{1, 2}, {3, 4}}]", "{{0, 1/3}, {2/3, 1}}"),
+      ("Rescale[{a, b}, {0, 1}]", "{a, b}"),
+      ("Subgraph[CycleGraph[5], 3]", "Graph[<1>, <0>]"),
+      ("Subgraph[CycleGraph[5], {1, 2, 4}]", "Graph[<3>, <1>]"),
+      ("Subgraph[CycleGraph[5], 9]", "Graph[<0>, <0>]"),
+      ("VertexList[Subgraph[Graph[{1 -> 2}], 2]]", "{2}"),
+      ("Product[1/k, {k, 1, Infinity}]", "0"),
+      (
+        "Product[a, {k, 1, Infinity}]",
+        "Product[a, {k, 1, Infinity}]",
+      ),
+      (
+        "Product[x^k, {k, 1, Infinity}]",
+        "Product[x^k, {k, 1, Infinity}]",
+      ),
+      (
+        "ExpandDenominator[(a + b)^2/((c + d)^2 (e + f)), a]",
+        "(a + b)^2/((c + d)^2*(e + f))",
+      ),
+      (
+        "ExpandNumerator[(a + b)^2/((c + d)^2 (e + f)), c]",
+        "(a + b)^2/((c + d)^2*(e + f))",
+      ),
+      (
+        "ExpandDenominator[(a + b)^2/((c + d)^2 (e + f)), c]",
+        "(a + b)^2/(c^2*(e + f) + 2*c*d*(e + f) + d^2*(e + f))",
+      ),
+      (
+        "CentralMoment[ChiSquareDistribution[k], 5]",
+        "32*(12*k + 5*k^2)",
+      ),
+      (
+        "CentralMoment[ChiSquareDistribution[k], 4]",
+        "12*(4*k + k^2)",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1127_3() {
+    for (input, expected) in [
+      (
+        "CentralMoment[ChiSquareDistribution[k], 6]",
+        "40*(96*k + 52*k^2 + 3*k^3)",
+      ),
+      ("CentralMoment[PoissonDistribution[m], 5]", "m + 10*m^2"),
+      (
+        "CentralMoment[GammaDistribution[a, b], 4]",
+        "3*a*(2 + a)*b^4",
+      ),
+      ("CentralMoment[ExponentialDistribution[a], 5]", "44/a^5"),
+      ("CentralMoment[NormalDistribution[m, s], 6]", "15*s^6"),
+      (
+        "CentralMoment[BinomialDistribution[n, p], 4]",
+        "-((1 - n)*(2 - n)*(3 - n)*n*p^4) + n^4*p^4 + (1 - n)*(2 - n)*n*p^3*(6 - 4*n*p) - (1 - n)*n*p^2*(7 - 12*n*p + 6*n^2*p^2) + n*p*(1 - 4*n*p + 6*n^2*p^2 - 4*n^3*p^3)",
+      ),
+      (
+        "CentralMoment[GeometricDistribution[p], 3]",
+        "((1 - p^(-1))^3 + ((8 - p^(-3) + 6/p^2 - 12/p)*(1 - p) + (-5 + 3/p^3 - 15/p^2 + 21/p)*(1 - p)^2 + (4 - 3/p^3 + 12/p^2 - 12/p)*(1 - p)^3 + (-1 + p^(-3) - 3/p^2 + 3/p)*(1 - p)^4)/p^4)*p",
+      ),
+      ("DiscreteAsymptotic[n -> Infinity, 3]", "n -> Infinity"),
+      ("DiscreteAsymptotic[7, n -> Infinity]", "7"),
+      ("DiscreteAsymptotic[z, n -> Infinity]", "z"),
+      ("DiscreteAsymptotic[f[z], n -> Infinity]", "f[z]"),
+      ("SymletWavelet[-2]", "SymletWavelet[-2]"),
+      ("(10^20 - 1)^(1/20) > 10", "False"),
+      ("(10^20 - 1)^(1/20) >= 10", "False"),
+      ("(10^20 - 1)^(1/20) <= 10", "True"),
+      ("10 < (10^20 - 1)^(1/20)", "False"),
+      ("(10^20 - 1)^(1/20) == 10", "False"),
+      ("(10^20 - 1)^(1/20) != 10", "True"),
+      ("Sqrt[10^40 + 1] > 10^20", "True"),
+      ("Sqrt[10^40 + 1] == 10^20", "False"),
+      ("Sqrt[2] + Sqrt[3] <= Sqrt[5 + 2 Sqrt[6]]", "True"),
+      ("Sqrt[2] + Sqrt[3] < Sqrt[5 + 2 Sqrt[6]]", "False"),
+      ("Sqrt[2] + Sqrt[3] == Sqrt[5 + 2 Sqrt[6]]", "True"),
+      ("Max[10, (10^20 - 1)^(1/20)]", "10"),
+      (
+        "Min[10, (10^20 - 1)^(1/20)]",
+        "3^(1/10)*11111111111111111111^(1/20)",
+      ),
+      (
+        "Max[Sqrt[2] + Sqrt[3], Sqrt[5 + 2 Sqrt[6]]]",
+        "Sqrt[2] + Sqrt[3]",
+      ),
+      ("Positive[10 - (10^20 - 1)^(1/20)]", "True"),
+      ("Negative[(10^20 - 1)^(1/20) - 10]", "True"),
+      (
+        "Abs[(10^20 - 1)^(1/20) - 10]",
+        "10 - 3^(1/10)*11111111111111111111^(1/20)",
+      ),
+      ("Log[10^30 + 1] > Log[10^30]", "True"),
+      ("E^(Pi Sqrt[163]) < 262537412640768744", "True"),
+      ("E^(Pi Sqrt[163]) == 262537412640768744", "False"),
+      ("Exp[10^-20] > 1", "True"),
+      ("Cos[10^-20] < 1", "True"),
+      ("Sin[Pi/10^20] > 0", "True"),
+      ("UnitStep[(10^20 - 1)^(1/20) - 10]", "0"),
+      ("Piecewise[{{1, (10^20 - 1)^(1/20) < 10}}, 2]", "1"),
+      ("1 < (10^20 - 1)^(1/20) < 10", "True"),
+      ("Round[(10^20 - 1)^(1/20)]", "10"),
+      (
+        "Mod[(10^20 - 1)^(1/20), 10]",
+        "3^(1/10)*11111111111111111111^(1/20)",
+      ),
+      ("Quotient[(10^20 - 1)^(1/20), 10]", "0"),
+      ("Quotient[Sqrt[10^40 - 1], 10^20]", "0"),
+      ("IntegerPart[Sqrt[10^40 - 1]/10^20]", "0"),
+      (
+        "FractionalPart[Sqrt[10^40 - 1]/10^20]",
+        "(3*Sqrt[1111111111111111111111111111111111111111])/100000000000000000000",
+      ),
+      ("Ordering[{10, (10^20 - 1)^(1/20)}]", "{1, 2}"),
+      (
+        "NumericalSort[{10, (10^20 - 1)^(1/20)}]",
+        "{3^(1/10)*11111111111111111111^(1/20), 10}",
+      ),
+      ("If[Sqrt[10^40 + 1] > 10^20, a, b]", "a"),
+      ("(10^20 - 1)^(1/20)", "3^(1/10)*11111111111111111111^(1/20)"),
+      ("(10^20 - 1)^(1/3)", "3^(2/3)*11111111111111111111^(1/3)"),
+      ("(4 10^25)^(1/4)", "1000000*2^(3/4)*5^(1/4)"),
+      (
+        "(9 10^30 + 9)^(1/4)",
+        "Sqrt[3]*1000000000000000000000000000001^(1/4)",
+      ),
+      ("(10^12 - 1)^(1/3)", "3*37037037037^(1/3)"),
+      ("(10^12 - 1)^(1/6)", "Sqrt[3]*37037037037^(1/6)"),
+      ("(10^18 - 1)^(1/3)", "3*37037037037037037^(1/3)"),
+      ("(2 (10^6+3)^3)^(1/3)", "1000003*2^(1/3)"),
+      ("(4 (10^6+3))^(1/4)", "Sqrt[2]*1000003^(1/4)"),
+      ("((10^6+3)^2 (10^6+33))^(1/2)", "Sqrt[1000039000207000297]"),
+      (
+        "((10^9+7)^2 (10^9+9))^(1/2)",
+        "Sqrt[1000000023000000175000000441]",
+      ),
+      ("((10^9+7)^2 3)^(1/3)", "3^(1/3)*1000000007^(2/3)"),
+      ("((10^9+7)^3 3)^(1/3)", "1000000007*3^(1/3)"),
+      ("((10^12+39)^2 3)^(1/2)", "1000000000039*Sqrt[3]"),
+      ("((10^12+39)^2 5)^(1/4)", "5^(1/4)*Sqrt[1000000000039]"),
+      (
+        "((10^5+3)^2 (10^9+7) (10^9+9))^(1/2)",
+        "Sqrt[10000600169009600774037800567]",
+      ),
+      (
+        "((10^5+3)^3 (10^9+7) (10^9+9))^(1/3)",
+        "1000090018701467106206102170101701^(1/3)",
+      ),
+      ("Sqrt[2^130 + 2^129]", "18446744073709551616*Sqrt[6]"),
+      ("(2^130 3^5)^(1/7)", "262144*2^(4/7)*3^(5/7)"),
+      ("(12 7^50)^(1/3)", "33232930569601*3^(1/3)*14^(2/3)"),
+      (
+        "Sqrt[10^40 - 1]",
+        "3*Sqrt[1111111111111111111111111111111111111111]",
+      ),
+      ("Sqrt[10^41]", "100000000000000000000*Sqrt[10]"),
+      ("(10^41)^(1/3)", "10000000000000*10^(2/3)"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1127_4() {
+    for (input, expected) in [
+      ("(10^41/7)^(1/3)", "(10000000000000*10^(2/3))/7^(1/3)"),
+      ("(7/10^41)^(1/2)", "Sqrt[7/10]/100000000000000000000"),
+      ("(2/(9 10^40))^(1/4)", "1/(5000000000*2^(3/4)*Sqrt[3])"),
+      ("50!^(1/2)", "651470821819901411328000000*Sqrt[71661341518]"),
+      (
+        "50!^(1/3)",
+        "313841848320000*104006^(2/3)*90954779619^(1/3)",
+      ),
+      ("Sqrt[30!]", "15692092416000*Sqrt[1077205]"),
+      ("(2^100 + 1)^(1/2)", "Sqrt[1267650600228229401496703205377]"),
+      ("(2^100 + 1)^(1/4)", "1267650600228229401496703205377^(1/4)"),
+      (
+        "(25 (2^89-1))^(1/4)",
+        "Sqrt[5]*618970019642690137449562111^(1/4)",
+      ),
+      (
+        "(49 (2^127-1))^(1/3)",
+        "7^(2/3)*170141183460469231731687303715884105727^(1/3)",
+      ),
+      (
+        "(49 (2^127-1))^(1/2)",
+        "7*Sqrt[170141183460469231731687303715884105727]",
+      ),
+      (
+        "(49 (2^127-1)^2)^(1/4)",
+        "Sqrt[1190988284223284622121811126011188740089]",
+      ),
+      ("(10007^2 (10^12+39))^(1/2)", "10007*Sqrt[1000000000039]"),
+      ("(20011^2 (10^12+39))^(1/2)", "20011*Sqrt[1000000000039]"),
+      ("(50021^2 (10^12+39))^(1/2)", "50021*Sqrt[1000000000039]"),
+      (
+        "(4099^2 (10^25+13))^(1/2)",
+        "4099*Sqrt[10000000000000000000000013]",
+      ),
+      (
+        "(10007^2 (10^25+13))^(1/2)",
+        "10007*Sqrt[10000000000000000000000013]",
+      ),
+      (
+        "(20011^2 (10^25+13))^(1/2)",
+        "20011*Sqrt[10000000000000000000000013]",
+      ),
+      (
+        "(4099^2 (10^25+13))^(1/3)",
+        "4099^(2/3)*10000000000000000000000013^(1/3)",
+      ),
+      (
+        "(10007^2 (10^25+13))^(1/3)",
+        "10007^(2/3)*10000000000000000000000013^(1/3)",
+      ),
+      (
+        "(20011^2 (10^25+13))^(1/3)",
+        "20011^(2/3)*10000000000000000000000013^(1/3)",
+      ),
+      (
+        "(1009^2 (10^25+13))^(1/3)",
+        "1009^(2/3)*10000000000000000000000013^(1/3)",
+      ),
+      (
+        "(1009^4 (10^25+13))^(1/3)",
+        "1009*10090000000000000000000013117^(1/3)",
+      ),
+      (
+        "(1009^5 (10^25+13))^(1/3)",
+        "1009*1009^(2/3)*10000000000000000000000013^(1/3)",
+      ),
+      (
+        "(2^50 3^2 (10^12+39)^3)^(1/6)",
+        "256*6^(1/3)*Sqrt[1000000000039]",
+      ),
+      (
+        "(2^50 3^2 (10^12+39)^3)^(5/6)",
+        "6597069767170571441809202143115083776*6^(2/3)*Sqrt[1000000000039]",
+      ),
+      (
+        "(2^50 3^2 (10^12+39)^3)^(-5/6)",
+        "1/(6597069767170571441809202143115083776*6^(2/3)*Sqrt[1000000000039])",
+      ),
+      ("(5^2 (10^12+39)^2)^(1/3)", "5000000000195^(2/3)"),
+      ("(5 (10^12+39)^2)^(1/3)", "5^(1/3)*1000000000039^(2/3)"),
+      (
+        "(5 (10^12+39)^4)^(1/3)",
+        "1000000000039*5000000000195^(1/3)",
+      ),
+      ("(5^2 (10^12+39)^2/7)^(1/3)", "5000000000195^(2/3)/7^(1/3)"),
+      ("(-10^41)^(1/3)", "10000000000000*(-1)^(1/3)*10^(2/3)"),
+      ("(10^41)^(-1/3)", "1/(10000000000000*10^(2/3))"),
+      (
+        "(10^41)^(4/3)",
+        "1000000000000000000000000000000000000000000000000000000*10^(2/3)",
+      ),
+      ("(7 (10^13+37)^2)^(1/5)", "7^(1/5)*10000000000037^(2/5)"),
+      ("(10^25+13)^(1/3)", "10000000000000000000000013^(1/3)"),
+      ("(10^25+13)^(2/3)", "10000000000000000000000013^(2/3)"),
+      (
+        "(10^25+13)^(4/3)",
+        "10000000000000000000000013*10000000000000000000000013^(1/3)",
+      ),
+      ("Sqrt[65521^2 (10^12+39)]", "65521*Sqrt[1000000000039]"),
+      ("Sqrt[65537^2 (10^12+39)]", "Sqrt[4295098369167508836391]"),
+      ("Sqrt[65539^2 (10^12+39)]", "Sqrt[4295360521167519060319]"),
+      ("Sqrt[70001^2 (10^12+39)]", "Sqrt[4900140001191105460039]"),
+      ("Sqrt[80021^2 (10^12+39)]", "Sqrt[6403360441249731057199]"),
+      ("Sqrt[99991^2 (10^12+39)]", "Sqrt[9998200081389929803159]"),
+      ("Sqrt[100003^2 (10^12+39)]", "Sqrt[10000600009390023400351]"),
+      (
+        "Sqrt[65521^2 (10^25+13)]",
+        "65521*Sqrt[10000000000000000000000013]",
+      ),
+      (
+        "Sqrt[65537^2 (10^25+13)]",
+        "Sqrt[42950983690000000000000055836278797]",
+      ),
+      (
+        "Sqrt[99991^2 (10^25+13)]",
+        "Sqrt[99982000810000000000000129976601053]",
+      ),
+      (
+        "Sqrt[100003^2 (10^25+13)]",
+        "Sqrt[100006000090000000000000130007800117]",
+      ),
+      ("Sqrt[100003^2 100019]", "Sqrt[1000250012300171]"),
+      ("Sqrt[65537^2 100019]", "Sqrt[429591443769011]"),
+      ("Sqrt[1000003^2 100019]", "Sqrt[100019600114900171]"),
+      ("Sqrt[1000003^2 1000033]", "Sqrt[1000039000207000297]"),
+      ("Sqrt[100003^2 (10^9+7)]", "Sqrt[10000600079004200063]"),
+      ("Sqrt[2 100003^2 (10^9+7)]", "Sqrt[20001200158008400126]"),
+      ("Sqrt[65537^2 (10^9+7)]", "Sqrt[4295098399065688583]"),
+      (
+        "(65537^4 (10^9+7))^(1/3)",
+        "18447870128521550156705221127^(1/3)",
+      ),
+      (
+        "(99991^4 (10^9+7))^(1/3)",
+        "99964005559456440578958845927^(1/3)",
+      ),
+      (
+        "(100003^4 (10^9+7))^(1/3)",
+        "100012001240094803861075600567^(1/3)",
+      ),
+      ("(100003^3 7)^(1/3)", "100003*7^(1/3)"),
+      ("(100003^3 100019)^(1/3)", "100028001980054000513^(1/3)"),
+      ("(100003^2 100019)^(1/3)", "1000250012300171^(1/3)"),
+      ("(1000003^2 100019)^(1/3)", "100019600114900171^(1/3)"),
+      ("(100003^2 100019^2)^(1/3)", "10002200057^(2/3)"),
+      ("(3 100003^2 100019^2)^(1/3)", "3^(1/3)*10002200057^(2/3)"),
+      ("Sqrt[100003^3]", "100003*Sqrt[100003]"),
+      ("Sqrt[100003^3 7]", "100003*Sqrt[700021]"),
+      ("Sqrt[1000003^3]", "1000003*Sqrt[1000003]"),
+      ("Sqrt[1000003^3 7]", "1000003*Sqrt[7000021]"),
+      ("Sqrt[(10^12+39)^3]", "1000000000039*Sqrt[1000000000039]"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1127_5() {
+    for (input, expected) in [
+      ("Sqrt[7 (10^12+39)^3]", "1000000000039*Sqrt[7000000000273]"),
+      ("((10^12+39)^3)^(1/6)", "Sqrt[1000000000039]"),
+      (
+        "((10^12+39)^6 100019)^(1/6)",
+        "100019000023404446002281933485118660541223470820830739144804959037941232231459^(1/6)",
+      ),
+      (
+        "2 Sqrt[100003^2 (10^12+39)]",
+        "2*Sqrt[10000600009390023400351]",
+      ),
+      (
+        "Sqrt[2] Sqrt[100003^2 (10^12+39)]",
+        "Sqrt[20001200018780046800702]",
+      ),
+      (
+        "Sqrt[7/(100003^2 (10^12+39))]",
+        "Sqrt[7/10000600009390023400351]",
+      ),
+      ("Sum[1/n^s, {n, 2, Infinity}]", "-1 + Zeta[s]"),
+      ("Sum[1/n^s, {n, 3, Infinity}]", "-1 - 2^(-s) + Zeta[s]"),
+      ("Sum[2/n^s, {n, 3, Infinity}]", "2*(-1 - 2^(-s) + Zeta[s])"),
+      ("Sum[a/n^s, {n, 3, Infinity}]", "a*(-1 - 2^(-s) + Zeta[s])"),
+      ("Sum[1/(n + 1)^s, {n, 1, Infinity}]", "-1 + Zeta[s]"),
+      ("Sum[1/(n + 1)^s, {n, 0, Infinity}]", "Zeta[s]"),
+      ("Sum[1/(n + 3)^s, {n, 0, Infinity}]", "Zeta[s, 3]"),
+      (
+        "Sum[1/(2 n + 1)^s, {n, 0, Infinity}]",
+        "(1 - 2^(-s))*Zeta[s]",
+      ),
+      (
+        "Sum[1/(2 n - 1)^s, {n, 1, Infinity}]",
+        "((-1 + 2^s)*Zeta[s])/2^s",
+      ),
+      (
+        "Sum[(-1)^(n + 1)/n^s, {n, 1, Infinity}]",
+        "((-2 + 2^s)*Zeta[s])/2^s",
+      ),
+      (
+        "Sum[(-1)^n/(n + 1)^s, {n, 0, Infinity}]",
+        "((-2 + 2^s)*Zeta[s])/2^s",
+      ),
+      (
+        "Sum[(-1)^n/(2 n + 1)^s, {n, 0, Infinity}]",
+        "(Zeta[s, 1/4] - Zeta[s, 3/4])/2^(2*s)",
+      ),
+      ("Sum[1/(n + a)^s, {n, 0, Infinity}]", "HurwitzZeta[s, a]"),
+      ("Sum[2/(n + a)^s, {n, 0, Infinity}]", "2*HurwitzZeta[s, a]"),
+      ("Sum[x/n^(2 s), {n, 1, Infinity}]", "x*Zeta[2*s]"),
+      ("Sum[n^s, {n, 1, Infinity}]", "Zeta[-s]"),
+      ("Sum[3 n^s, {n, 1, Infinity}]", "3*Zeta[-s]"),
+      ("Sum[n/n^s, {n, 1, Infinity}]", "Zeta[-1 + s]"),
+      ("Sum[2 n^2/n^s, {n, 1, Infinity}]", "2*Zeta[-2 + s]"),
+      (
+        "Sum[(1 + n)/n^s, {n, 1, Infinity}]",
+        "Zeta[-1 + s] + Zeta[s]",
+      ),
+      (
+        "Sum[(-1)^n 3/n^s, {n, 1, Infinity}]",
+        "(-3*(-2 + 2^s)*Zeta[s])/2^s",
+      ),
+      (
+        "Sum[(-1)^n/n^s, {n, 2, Infinity}]",
+        "1 - (1 - 2^(1 - s))*Zeta[s]",
+      ),
+      ("Sum[x^n/n!, {n, -1, Infinity}]", "E^x"),
+      ("Sum[x^(2 n)/(2 n)!, {n, -2, Infinity}]", "Cosh[x]"),
+      (
+        "Sum[(-3)^n x^(2 n)/(2 n)!, {n, -2, Infinity}]",
+        "Cos[Sqrt[3]*x]",
+      ),
+      ("Sum[x^(2 n + 1)/(2 n + 1)!, {n, -2, Infinity}]", "Sinh[x]"),
+      ("Sum[n x^n/n!, {n, -2, Infinity}]", "E^x*x"),
+      ("Sum[1/n!, {n, -2, Infinity}]", "E"),
+      ("Sum[2^n/(n + 1)!, {n, -2, Infinity}]", "E^2/2"),
+      ("Sum[2^n/(n + 1)!, {n, -1, Infinity}]", "E^2/2"),
+      ("Sum[2^n/n!, {n, -4, 5}]", "109/15"),
+      ("CentralMoment[ChiSquareDistribution[k], 3]", "8*k"),
+      (
+        "CentralMoment[ChiSquareDistribution[k], 7]",
+        "96*(480*k + 308*k^2 + 35*k^3)",
+      ),
+      ("CentralMoment[PoissonDistribution[m], 4]", "m + 3*m^2"),
+      (
+        "CentralMoment[PoissonDistribution[m], 6]",
+        "m + 25*m^2 + 15*m^3",
+      ),
+      (
+        "CentralMoment[GammaDistribution[a, b], 5]",
+        "4*a*(6 + 5*a)*b^5",
+      ),
+      (
+        "CentralMoment[GammaDistribution[a, b], 6]",
+        "5*a*(24 + 26*a + 3*a^2)*b^6",
+      ),
+      ("Expand[(a + b)^2, c]", "(a + b)^2"),
+      (
+        "Expand[(c + d)^2 (e + f), c]",
+        "c^2*(e + f) + 2*c*d*(e + f) + d^2*(e + f)",
+      ),
+      (
+        "ExpandNumerator[(a + b)^2/((c + d)^2 (e + f)), a]",
+        "(a^2 + 2*a*b + b^2)/((c + d)^2*(e + f))",
+      ),
+      (
+        "ExpandNumerator[(a + b)^2 (c + d)/x + (c + d)^2/y, c]",
+        "((a + b)^2*c + (a + b)^2*d)/x + (c^2 + 2*c*d + d^2)/y",
+      ),
+      (
+        "ExpandDenominator[a/(b (c + d)) + 1/(a (a + b)), a]",
+        "(a^2 + a*b)^(-1) + a/(b*(c + d))",
+      ),
+      ("Limit[f[Infinity] + 1, x -> 0]", "1 + f[Infinity]"),
+      ("Limit[{g[Infinity], x}, x -> 0]", "{g[Infinity], 0}"),
+      ("Limit[ComplexInfinity, x -> 0]", "ComplexInfinity"),
+      ("Limit[Infinity, x -> 0]", "Infinity"),
+      ("Limit[f[Indeterminate], x -> 0]", "f[Indeterminate]"),
+      ("Limit[f[ComplexInfinity], x -> 2]", "f[ComplexInfinity]"),
+      ("Limit[f[a], x -> Infinity]", "f[a]"),
+      (
+        "Product[x^k, {k, 4, Infinity}]",
+        "Product[x^k, {k, 4, Infinity}]",
+      ),
+      (
+        "Product[2 x^k/3, {k, 1, Infinity}]",
+        "Product[(2*x^k)/3, {k, 1, Infinity}]",
+      ),
+      (
+        "Product[a x^k, {k, 1, Infinity}]",
+        "Product[a*x^k, {k, 1, Infinity}]",
+      ),
+      ("Product[2/3 (1/2)^k, {k, 1, Infinity}]", "0"),
+      ("FactorInteger[12 + 6 I, 1]", "{{12 + 6*I, 1}}"),
+      (
+        "FactorInteger[12 + 6 I]",
+        "{{-I, 1}, {1 + I, 2}, {2 + I, 1}, {3, 1}}",
+      ),
+      ("FactorInteger[30 + 60 I, 1]", "{{30 + 60*I, 1}}"),
+      (
+        "FactorInteger[30 + 60 I]",
+        "{{-1, 1}, {1 + I, 2}, {1 + 2*I, 2}, {2 + I, 1}, {3, 1}}",
+      ),
+      ("FactorInteger[2 I, 1]", "{{2*I, 1}}"),
+      ("Log[2^(2 I)]", "(2*I)*Log[2]"),
+      ("Log[Pi^I]", "I*Log[Pi]"),
+      ("Log[2^(I Pi)]", "I*Pi*Log[2]"),
+      ("Log[2^(9 I)]", "Log[2^(9*I)]"),
+      ("Log[(1/2)^I]", "-I*Log[2]"),
+      ("Log[3^(-I/2)]", "(-1/2*I)*Log[3]"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1127_6() {
+    for (input, expected) in [
+      ("Log[2^(3 + 2 I)]", "(3 + 2*I)*Log[2]"),
+      ("Log[x^I]", "Log[x^I]"),
+      ("Log[Sqrt[2]^I]", "I/2*Log[2]"),
+      ("Log[2^(I/x)]", "Log[2^(I/x)]"),
+      ("Log[10^(10 I)]", "Log[10^(10*I)]"),
+      (
+        r#"MusicDuration["Half", 2]"#,
+        "MusicDuration[<|Duration -> 1/2, Multiplier -> 2, Name -> Half|>]",
+      ),
+      ("MinimalPolynomial[{2, 3}, {x, y}]", "{-2 + x, -3 + y}"),
+      ("MinimalPolynomial[Pi, x, {}]", "{}"),
+      (
+        "WaveletFilterCoefficients[3]",
+        "WaveletFilterCoefficients[3]",
+      ),
+      (
+        "FunctionExpand[Gamma[9/2, z]]",
+        "((105*z)/8 + (35*z^2)/4 + (7*z^3)/2 + z^4)/(E^z*Sqrt[z]) + (105*Sqrt[Pi]*(1 - Erf[Sqrt[z]]))/16",
+      ),
+      (
+        "FunctionExpand[Gamma[7/2, 3]]",
+        "(81*Sqrt[3])/(4*E^3) + (15*Sqrt[Pi]*(1 - Erf[Sqrt[3]]))/8",
+      ),
+      (
+        "FunctionExpand[Gamma[3/2, 1/4]]",
+        "1/(2*E^(1/4)) + (Sqrt[Pi]*(1 - Erf[1/2]))/2",
+      ),
+      (
+        "Reduce[x^2 >= a, x]",
+        "Element[x, Reals] && (a <= 0 || (a > 0 && (x <= -Sqrt[a] || x >= Sqrt[a])))",
+      ),
+      (
+        "Reduce[x^2 + 1 >= a, x]",
+        "Element[x, Reals] && (a <= 1 || (a > 1 && (x <= -Sqrt[-1 + a] || x >= Sqrt[-1 + a])))",
+      ),
+      (
+        "Reduce[2 x^2 > a, x]",
+        "Element[x, Reals] && (a < 0 || (a >= 0 && (x < -(Sqrt[a]/Sqrt[2]) || x > Sqrt[a]/Sqrt[2])))",
+      ),
+      (
+        "Reduce[x^2 > a + 1, x]",
+        "Element[x, Reals] && (a < -1 || (a >= -1 && (x < -Sqrt[1 + a] || x > Sqrt[1 + a])))",
+      ),
+      (
+        "Reduce[a < x^2, x]",
+        "Element[x, Reals] && (a < 0 || (a >= 0 && (x < -Sqrt[a] || x > Sqrt[a])))",
+      ),
+      (
+        "Reduce[-x^2 < a, x]",
+        "Element[x, Reals] && ((a <= 0 && (x < -Sqrt[-a] || x > Sqrt[-a])) || a > 0)",
+      ),
+      (
+        "Reduce[-x^2 > a, x]",
+        "a < 0 && Inequality[-Sqrt[-a], Less, x, Less, Sqrt[-a]]",
+      ),
+      (
+        "Reduce[x^2 + 2 x > a, x]",
+        "Element[x, Reals] && (a < -1 || (a >= -1 && (x < -1 - Sqrt[1 + a] || x > -1 + Sqrt[1 + a])))",
+      ),
+      (
+        "Reduce[x^2 + 2 x < a, x]",
+        "a > -1 && Inequality[-1 - Sqrt[1 + a], Less, x, Less, -1 + Sqrt[1 + a]]",
+      ),
+      (
+        "Reduce[x^2 + a > 0, x]",
+        "Element[x, Reals] && ((a <= 0 && (x < -Sqrt[-a] || x > Sqrt[-a])) || a > 0)",
+      ),
+      (
+        "Reduce[x^2 > a^2, x]",
+        "Element[a, Reals] && (x < -Sqrt[a^2] || x > Sqrt[a^2])",
+      ),
+      (
+        "Reduce[x^2 > a, x, Reals]",
+        "a < 0 || (a >= 0 && (x < -Sqrt[a] || x > Sqrt[a]))",
+      ),
+      (
+        "Reduce[x^2 > a, {x}, Reals]",
+        "a < 0 || (a >= 0 && (x < -Sqrt[a] || x > Sqrt[a]))",
+      ),
+      (
+        "Reduce[x^2 > a, {a, x}, Reals]",
+        "a < 0 || (a >= 0 && (x < -Sqrt[a] || x > Sqrt[a]))",
+      ),
+      (
+        "Reduce[x^2 > a && x > 0, x]",
+        "(a <= 0 && x > 0) || (a > 0 && x > Sqrt[a])",
+      ),
+      (
+        "Reduce[x^4 > a, x]",
+        "Element[x, Reals] && (a < 0 || (a >= 0 && (x < -a^(1/4) || x > a^(1/4))))",
+      ),
+      (
+        "Reduce[(x - 1)^2 > a, x]",
+        "Element[x, Reals] && (a < 0 || (a >= 0 && (x < 1 - Sqrt[a] || x > 1 + Sqrt[a])))",
+      ),
+      (
+        "Reduce[3 x^2 - 6 a > 0, x]",
+        "Element[x, Reals] && (a < 0 || (a >= 0 && (x < -(Sqrt[2]*Sqrt[a]) || x > Sqrt[2]*Sqrt[a])))",
+      ),
+      (
+        "Reduce[x^2 + x + a > 0, x]",
+        "Element[x, Reals] && ((a <= 1/4 && (x < -1/2 - Sqrt[1 - 4*a]/2 || x > -1/2 + Sqrt[1 - 4*a]/2)) || a > 1/4)",
+      ),
+      ("Simplify[(k^4 x)^(-1/4), k > 0]", "(k^4*x)^(-1/4)"),
+      ("Simplify[(k^4 x)^(-3/4), k > 0]", "(k^4*x)^(-3/4)"),
+      ("Simplify[(k^8 x)^(-1/4), k > 0]", "(k^8*x)^(-1/4)"),
+      ("Simplify[(k^6 x)^(-1/3), k > 0]", "(k^6*x)^(-1/3)"),
+      ("Simplify[(k^6 x)^(-1/2), k > 0]", "1/Sqrt[k^6*x]"),
+      ("Simplify[(k^2 x)^(1/2), k > 0]", "k*Sqrt[x]"),
+      ("Simplify[(k^4 x)^(1/4), k > 0]", "k*x^(1/4)"),
+      ("Simplify[a/(k^4 x)^(1/4), k > 0]", "a/(k*x^(1/4))"),
+      ("Simplify[a/(k^2 x)^(1/2), k > 0]", "a/(k*Sqrt[x])"),
+      ("Simplify[(k^12 x)^(-1/4)]", "(k^12*x)^(-1/4)"),
+      ("Simplify[(k^12 x)^(-5/4), k > 0]", "(k^12*x)^(-5/4)"),
+      (
+        "Simplify[(k^12 (x + y))^(-1/4), k > 0]",
+        "1/(k^3*(x + y)^(1/4))",
+      ),
+      (
+        "Simplify[(k^12 m^4 x)^(-1/4), {k > 0, m > 0}]",
+        "(k^12*m^4*x)^(-1/4)",
+      ),
+      (
+        "Simplify[(1 - E^(8*t) + 8*E^(8*t)*t)/(64*E^(9*t))]",
+        "(1 + E^(8*t)*(-1 + 8*t))/(64*E^(9*t))",
+      ),
+      (
+        "Simplify[-1/4 + 1/(4*E^(2*t)) + t/2]",
+        "(-1 + E^(-2*t) + 2*t)/4",
+      ),
+      (
+        "Simplify[(-2 + E^t*(2 - t))/E^(2*t)]",
+        "(-2 - E^t*(-2 + t))/E^(2*t)",
+      ),
+      (
+        "Simplify[(-E^(t/2) - 2*DiracDelta[t])/4]",
+        "(-E^(t/2) - 2*DiracDelta[t])/4",
+      ),
+      (
+        "Simplify[1 - E^(8*t) + 8*E^(8*t)*t]",
+        "1 + E^(8*t)*(-1 + 8*t)",
+      ),
+      (
+        "Simplify[-1/9 + 1/(9*E^(3*t)) + t/3]",
+        "(-1 + E^(-3*t) + 3*t)/9",
+      ),
+      ("Simplify[-1/4 + E^(2*t)/4 + t/2]", "(-1 + E^(2*t) + 2*t)/4"),
+      (
+        "InverseLaplaceTransform[1/(s^2 (s + 3)), s, t]",
+        "(-1 + E^(-3*t) + 3*t)/9",
+      ),
+      (
+        "InverseLaplaceTransform[1/(s^2 (s - 2)), s, t]",
+        "(-1 + E^(2*t) - 2*t)/4",
+      ),
+      (
+        "InverseLaplaceTransform[1/(s^2 (s + a)), s, t]",
+        "(-1 + E^(-(a*t)) + a*t)/a^2",
+      ),
+      (
+        "InverseLaplaceTransform[1/(s (s + 1)^2), s, t]",
+        "(-1 + E^t - t)/E^t",
+      ),
+      (
+        "InverseLaplaceTransform[1/((s + 1)^2 (s - 2)), s, t]",
+        "(-1 + E^(3*t) - 3*t)/(9*E^t)",
+      ),
+      (
+        "InverseLaplaceTransform[1/((s - 1)^2 (s + 2)), s, t]",
+        "(1 + E^(3*t)*(-1 + 3*t))/(9*E^(2*t))",
+      ),
+      (
+        "InverseLaplaceTransform[s/((s - 1)^2 (s + 2)), s, t]",
+        "(-2 + E^(3*t)*(2 + 3*t))/(9*E^(2*t))",
+      ),
+      (
+        "InverseLaplaceTransform[1/(s^3 (s + 1)), s, t]",
+        "1 - E^(-t) - t + t^2/2",
+      ),
+      (
+        "InverseLaplaceTransform[(s + 3)/(s^2 (s + 1)), s, t]",
+        "-2 + 2/E^t + 3*t",
+      ),
+      (
+        "InverseLaplaceTransform[s/(1/s - 2), s, t]",
+        "(-E^(t/2) - 2*DiracDelta[t] - 4*Derivative[1][DiracDelta][t])/8",
+      ),
+      (
+        "InverseLaplaceTransform[s/(s - 2), s, t]",
+        "2*E^(2*t) + DiracDelta[t]",
+      ),
+      (
+        "InverseLaplaceTransform[s^2/(s - 2), s, t]",
+        "4*E^(2*t) + 2*DiracDelta[t] + Derivative[1][DiracDelta][t]",
+      ),
+      (
+        "InverseLaplaceTransform[s^2/(2 s - 1), s, t]",
+        "(E^(t/2) + 2*DiracDelta[t] + 4*Derivative[1][DiracDelta][t])/8",
+      ),
+      (
+        "InverseLaplaceTransform[s^2/(1 - 2 s), s, t]",
+        "(-E^(t/2) - 2*DiracDelta[t] - 4*Derivative[1][DiracDelta][t])/8",
+      ),
+      (
+        "InverseLaplaceTransform[s^2/(s - a), s, t]",
+        "a^2*E^(a*t) + a*DiracDelta[t] + Derivative[1][DiracDelta][t]",
+      ),
+      (
+        "InverseLaplaceTransform[s/(s - a), s, t]",
+        "a*E^(a*t) + DiracDelta[t]",
+      ),
+      (
+        "InverseLaplaceTransform[s/(s - a^2), s, t]",
+        "a^2*E^(a^2*t) + DiracDelta[t]",
+      ),
+      (
+        "InverseLaplaceTransform[s^3/(s + 1), s, t]",
+        "-E^(-t) + DiracDelta[t] - Derivative[1][DiracDelta][t] + Derivative[2][DiracDelta][t]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1127_messages_1() {
+    reports(
+      "ToRadicals[Root[#^2 - 3 &, 0]]",
+      "Root[#1^2 - 3 & , 0]",
+      &["Root::rnum: 0 is not a valid root number."],
+    );
+    reports(
+      "ToRadicals[Root[#^2 - 3 &, -1]]",
+      "Root[#1^2 - 3 & , -1]",
+      &["Root::rnum: -1 is not a valid root number."],
+    );
+    reports(
+      "CoefficientRules[x^2 + 1, 2]",
+      "CoefficientRules[1 + x^2, 2]",
+      &["General::ivar: 2 is not a valid variable."],
+    );
+    reports(
+      "SymmetricReduction[x^(1/2) + y, {x, y}]",
+      "SymmetricReduction[Sqrt[x] + y, {x, y}]",
+      &["SymmetricReduction::ivar: x is not a valid variable."],
+    );
+    reports(
+      "PetersenGraph[2, 2]",
+      "PetersenGraph[2, 2]",
+      &[
+        "PetersenGraph::inv: The argument 2 in PetersenGraph[2, 2] is not a valid greater than 2 argument.",
+      ],
+    );
+    reports(
+      "PetersenGraph[2, 1]",
+      "PetersenGraph[2, 1]",
+      &[
+        "PetersenGraph::inv: The argument 2 in PetersenGraph[2, 1] is not a valid greater than 2 argument.",
+      ],
+    );
+    reports(
+      "PetersenGraph[1, 1]",
+      "PetersenGraph[1, 1]",
+      &[
+        "PetersenGraph::inv: The argument 1 in PetersenGraph[1, 1] is not a valid greater than 2 argument.",
+      ],
+    );
+    reports(
+      "PetersenGraph[5, 0]",
+      "PetersenGraph[5, 0]",
+      &[
+        "PetersenGraph::intpm: Positive machine-sized integer expected at position 2 in PetersenGraph[5, 0].",
+      ],
+    );
+    reports(
+      "Partition[{a, b, c, d}, 5, {1, 1}, x]",
+      "Partition[{a, b, c, d}, 5, {1, 1}, x]",
+      &["Partition::pdep: Depth 2 requested in object with dimensions {4}."],
+    );
+    reports(
+      "Partition[{a, b, c, d}, 2, {1, 1}, x]",
+      "Partition[{a, b, c, d}, 2, {1, 1}, x]",
+      &["Partition::pdep: Depth 2 requested in object with dimensions {4}."],
+    );
+    reports(
+      "Partition[{a, b, c, d}, {2, 2}]",
+      "Partition[{a, b, c, d}, {2, 2}]",
+      &["Partition::pdep: Depth 2 requested in object with dimensions {4}."],
+    );
+    reports(
+      "Partition[{a, b, c, d}, 2, {1, 1}, {1, 1}]",
+      "Partition[{a, b, c, d}, 2, {1, 1}, {1, 1}]",
+      &["Partition::pdep: Depth 2 requested in object with dimensions {4}."],
+    );
+    reports(
+      "Take[<|a -> 1, b -> 2, c -> 3|>, -1, -3]",
+      "Take[<|a -> 1, b -> 2, c -> 3|>, -1, -3]",
+      &["Take::take: Cannot take positions -3 through -1 in 3."],
+    );
+    reports(
+      "Take[<|a -> 1, b -> 2, c -> 3|>, {-1, -3}]",
+      "Take[<|a -> 1, b -> 2, c -> 3|>, {-1, -3}]",
+      &[
+        "Take::take: Cannot take positions -1 through -3 in <|a -> 1, b -> 2, c -> 3|>.",
+      ],
+    );
+    reports(
+      "Take[<|a -> 1, b -> 2, c -> 3|>, 1, 2]",
+      "Take[<|a -> 1, b -> 2, c -> 3|>, 1, 2]",
+      &["Take::take: Cannot take positions 1 through 2 in 1."],
+    );
+    reports(
+      "Take[<|a -> 1, b -> 2, c -> 3|>, 2, 1]",
+      "Take[<|a -> 1, b -> 2, c -> 3|>, 2, 1]",
+      &["Take::take: Cannot take positions 1 through 1 in 1."],
+    );
+    reports(
+      "Solve[x + y == 1, {x, y}]",
+      "{{y -> 1 - x}}",
+      &[
+        r#"Solve::svars: Equations may not give solutions for all "solve" variables."#,
+      ],
+    );
+    reports(
+      "RotationTransform[t, {{1, 0}, {0, 1, 1}}, {1, 2, 3}]",
+      "RotationTransform[t, {{1, 0}, {0, 1, 1}}, {1, 2, 3}]",
+      &[
+        "RotationTransform::idim: {1, 0} and {1, 2, 3} must have the same length.",
+      ],
+    );
+    reports(
+      "RotationTransform[t, {{1, 0}, {0, 1}}, {1, 2, 3}]",
+      "RotationTransform[t, {{1, 0}, {0, 1}}, {1, 2, 3}]",
+      &[
+        "RotationTransform::idim: {1, 0} and {1, 2, 3} must have the same length.",
+      ],
+    );
+    reports(
+      "RotationTransform[t, {{1, 0, 0}, {0, 1}}]",
+      "RotationTransform[t, {{1, 0, 0}, {0, 1}}]",
+      &[
+        "RotationTransform::idim: {1, 0, 0} and {0, 0} must have the same length.",
+      ],
+    );
+    reports(
+      "CardinalBSplineBasis[Pi, 0.5]",
+      "CardinalBSplineBasis[Pi, 0.5]",
+      &[
+        "CardinalBSplineBasis::intnm: Non-negative machine-sized integer expected at position 1 in CardinalBSplineBasis[Pi, 0.5].",
+      ],
+    );
+    reports(
+      "CardinalBSplineBasis[-1, 0.5]",
+      "CardinalBSplineBasis[-1, 0.5]",
+      &[
+        "CardinalBSplineBasis::intnm: Non-negative machine-sized integer expected at position 1 in CardinalBSplineBasis[-1, 0.5].",
+      ],
+    );
+    reports(
+      "ChineseRemainder[{0, 2.5}, {6, 10}]",
+      "ChineseRemainder[{0, 2.5}, {6, 10}]",
+      &[
+        "ChineseRemainder::pilist: The arguments to ChineseRemainder must be two lists of integers of identical length, with the second list containing only positive integers.",
+      ],
+    );
+    reports(
+      "ChineseRemainder[{0, 2}, {6, -10}]",
+      "ChineseRemainder[{0, 2}, {6, -10}]",
+      &[
+        "ChineseRemainder::pilist: The arguments to ChineseRemainder must be two lists of integers of identical length, with the second list containing only positive integers.",
+      ],
+    );
+    reports(
+      "ChineseRemainder[{0, 2}, {6}]",
+      "ChineseRemainder[{0, 2}, {6}]",
+      &[
+        "ChineseRemainder::pilist: The arguments to ChineseRemainder must be two lists of integers of identical length, with the second list containing only positive integers.",
+      ],
+    );
+    reports(
+      "TuringMachine[-1, {{1}, {0, 2, 1, 0, 0}}, 3]",
+      "TuringMachine[-1, {{1}, {0, 2, 1, 0, 0}}, 3]",
+      &[
+        "TuringMachine::rneg: The specified rule number -1 should be non-negative.",
+      ],
+    );
+    reports(
+      "TuringMachine[{-1, 2, 2}, {1, {{}, 0}}, 3]",
+      "TuringMachine[{-1, 2, 2}, {1, {{}, 0}}, 3]",
+      &[
+        "TuringMachine::rneg: The specified rule number -1 should be non-negative.",
+      ],
+    );
+    reports(
+      "Product[k, {k, 3, Infinity}]",
+      "Product[k, {k, 3, Infinity}]",
+      &["Product::div: Product does not converge."],
+    );
+    reports(
+      "Product[2 x^k, {k, 4, Infinity}]",
+      "Product[2*x^k, {k, 4, Infinity}]",
+      &["Product::div: Product does not converge."],
+    );
+    reports(
+      "Product[k, {k, 1, Infinity}]",
+      "Product[k, {k, 1, Infinity}]",
+      &["Product::div: Product does not converge."],
+    );
+    reports(
+      "Product[2, {k, 1, Infinity}]",
+      "Product[2, {k, 1, Infinity}]",
+      &["Product::div: Product does not converge."],
+    );
+    reports(
+      "PermutationProduct[Cycles[{{1, 1}}], Cycles[{{1, 2}}]]",
+      "Cycles[{{1, 1}}]  Cycles[{{1, 2}}]",
+      &[
+        "Cycles::reppoint: Cycles[{{1, 1}}] contains repeated integers.",
+        "PermutationProduct::perm: Cycles[{{1, 1}}] is not a valid permutation.",
+      ],
+    );
+    reports(
+      "PermutationProduct[{1, 1}, {2, 1}]",
+      "{1, 1}  {2, 1}",
+      &["PermutationProduct::perm: {1, 1} is not a valid permutation."],
+    );
+    reports(
+      r#"MusicDuration["Half", I]"#,
+      "MusicDuration[Half, I]",
+      &[
+        r#"MusicDuration::pvinv2: I is not a valid value for the "Beats" property."#,
+      ],
+    );
+    reports(
+      "CellularAutomaton[30, {{1}, 0}, {{1, Pi}}]",
+      "CellularAutomaton[30, {{1}, 0}, {{1, Pi}}]",
+      &[
+        "CellularAutomaton::offtg: Temporal offset specification {1, Pi} should be t, {t}, {{t}}, {t1, t2} or {t1, t2, dt}, where t, t1, t2 and dt are machine integers and dt is positive.",
+      ],
+    );
+    reports(
+      "CellularAutomaton[30, {{1}, 0}, {{x}}]",
+      "CellularAutomaton[30, {{1}, 0}, {{x}}]",
+      &[
+        "CellularAutomaton::offtg: Temporal offset specification {x} should be t, {t}, {{t}}, {t1, t2} or {t1, t2, dt}, where t, t1, t2 and dt are machine integers and dt is positive.",
+      ],
+    );
+    reports(
+      "AsymptoticLess[x + y, x^2 + y^2, {x, y} -> {Infinity}]",
+      "AsymptoticLess[x + y, x^2 + y^2, {x, y} -> {Infinity}]",
+      &[
+        "AsymptoticLess::lim: Limit specification {x, y} -> {Infinity} is not of the form x -> x0.",
+      ],
+    );
+    reports(
+      "DiscreteAsymptotic[BellB[n], n -> Infinity, n -> Infinity]",
+      "DiscreteAsymptotic[BellB[n], n -> Infinity, n -> Infinity]",
+      &[
+        "DiscreteAsymptotic::optx: Unknown option n in DiscreteAsymptotic[BellB[n], n -> Infinity, n -> Infinity].",
+      ],
+    );
+    reports(
+      r#"WaveletFilterCoefficients[SymletWavelet[-2], "PrimalHighpass"]"#,
+      "WaveletFilterCoefficients[SymletWavelet[-2], PrimalHighpass]",
+      &[
+        "SymletWavelet::word: The specified order -2 should be a positive machine integer less than or equal to 20.",
+      ],
+    );
+    reports(
+      r#"WaveletFilterCoefficients[CoifletWavelet[9], "PrimalHighpass"]"#,
+      "WaveletFilterCoefficients[CoifletWavelet[9], PrimalHighpass]",
+      &[
+        "CoifletWavelet::word: The specified order 9 should be a positive machine integer less than or equal to 5.",
+      ],
+    );
+    reports(
+      "RotationTransform[t, {1, 2, 3}, {1, 2}]",
+      "RotationTransform[t, {1, 2, 3}, {1, 2}]",
+      &[
+        "RotationTransform::idim: {1, 2, 3} and {1, 2} must have the same length.",
+      ],
+    );
+    reports(
+      "RotationTransform[t, {{1, 0, 0}, {0, 1, 0}}, {1, 2}]",
+      "RotationTransform[t, {{1, 0, 0}, {0, 1, 0}}, {1, 2}]",
+      &[
+        "RotationTransform::idim: {1, 0, 0} and {1, 2} must have the same length.",
+      ],
+    );
+    reports(
+      "RotationTransform[t, {{1, 0, 0}, {0, 1, 0, 0}}]",
+      "RotationTransform[t, {{1, 0, 0}, {0, 1, 0, 0}}]",
+      &[
+        "RotationTransform::idim: {1, 0, 0} and {0, 0, 0, 0} must have the same length.",
+      ],
+    );
+    reports(
+      "RotationTransform[t, {1, 2, 3, 4}]",
+      "RotationTransform[t, {1, 2, 3, 4}]",
+      &["RotationTransform::v3d: {1, 2, 3, 4} is not a vector of length 3."],
+    );
+    reports(
+      "RotationTransform[t, {1}]",
+      "RotationTransform[t, {1}]",
+      &["RotationTransform::v3d: {1} is not a vector of length 3."],
+    );
+    reports(
+      "Product[2 x^k, {k, 1, Infinity}]",
+      "Product[2*x^k, {k, 1, Infinity}]",
+      &["Product::div: Product does not converge."],
+    );
+    reports(
+      "MusicDuration[I]",
+      "MusicDuration[I]",
+      &[
+        r#"MusicDuration::pvinv2: I is not a valid value for the "Beats" property."#,
+      ],
+    );
+    reports(
+      r#"MusicDuration["Half", 0]"#,
+      "MusicDuration[Half, 0]",
+      &[
+        r#"MusicDuration::pvinv2: 0 is not a valid value for the "Beats" property."#,
+      ],
+    );
+    reports(
+      r#"MusicDuration["Half", -1]"#,
+      "MusicDuration[Half, -1]",
+      &[
+        r#"MusicDuration::pvinv2: -1 is not a valid value for the "Beats" property."#,
+      ],
+    );
+    reports(
+      r#"MusicDuration["Half", x]"#,
+      "MusicDuration[Half, x]",
+      &[
+        r#"MusicDuration::pvinv2: x is not a valid value for the "Beats" property."#,
+      ],
+    );
+    reports(
+      r#"MusicDuration["Half", "a"]"#,
+      "MusicDuration[Half, a]",
+      &[
+        r#"MusicDuration::pvinv2: a is not a valid value for the "Beats" property."#,
+      ],
+    );
+    reports(
+      "MinimalPolynomial[{2, 3}, x, y]",
+      "{MinimalPolynomial[2, x, y], MinimalPolynomial[3, x, y]}",
+      &[
+        "MinimalPolynomial::elem: 2 is not a valid FiniteFieldElement object.",
+        "MinimalPolynomial::elem: 3 is not a valid FiniteFieldElement object.",
+      ],
+    );
+    reports(
+      "MinimalPolynomial[Pi, x]",
+      "MinimalPolynomial[Pi, x]",
+      &["MinimalPolynomial::nalg: Pi is not an explicit algebraic number."],
+    );
+    reports(
+      "MinimalPolynomial[a, x]",
+      "MinimalPolynomial[a, x]",
+      &["MinimalPolynomial::nalg: a is not an explicit algebraic number."],
+    );
+    reports(
+      "WaveletPsi[SymletWavelet[-2], x]",
+      "WaveletPsi[SymletWavelet[-2], x]",
+      &[
+        "SymletWavelet::word: The specified order -2 should be a positive machine integer less than or equal to 20.",
+      ],
+    );
+    reports(
+      "WaveletPhi[CoifletWavelet[9], x]",
+      "WaveletPhi[CoifletWavelet[9], x]",
+      &[
+        "CoifletWavelet::word: The specified order 9 should be a positive machine integer less than or equal to 5.",
+      ],
+    );
+    reports(
+      "WaveletFilterCoefficients[SymletWavelet[21]]",
+      "WaveletFilterCoefficients[SymletWavelet[21]]",
+      &[
+        "SymletWavelet::word: The specified order 21 should be a positive machine integer less than or equal to 20.",
+      ],
+    );
+    reports(
+      "WaveletFilterCoefficients[SymletWavelet[x]]",
+      "WaveletFilterCoefficients[SymletWavelet[x]]",
+      &[
+        "SymletWavelet::word: The specified order x should be a positive machine integer less than or equal to 20.",
+      ],
+    );
+    reports(
+      "WaveletFilterCoefficients[CoifletWavelet[x]]",
+      "WaveletFilterCoefficients[CoifletWavelet[x]]",
+      &[
+        "CoifletWavelet::word: The specified order x should be a positive machine integer less than or equal to 5.",
+      ],
+    );
+    reports(
+      "WaveletFilterCoefficients[CoifletWavelet[0]]",
+      "WaveletFilterCoefficients[CoifletWavelet[0]]",
+      &[
+        "CoifletWavelet::word: The specified order 0 should be a positive machine integer less than or equal to 5.",
+      ],
+    );
+    reports(
+      "WaveletFilterCoefficients[BattleLemarieWavelet[-1]]",
+      "WaveletFilterCoefficients[BattleLemarieWavelet[-1, 10]]",
+      &[
+        "BattleLemarieWavelet::word: The specified order -1 should be a positive machine integer less than or equal to 15.",
+      ],
+    );
+    reports(
+      "WaveletFilterCoefficients[ShannonWavelet[-1]]",
+      "WaveletFilterCoefficients[ShannonWavelet[-1]]",
+      &[
+        "ShannonWavelet::lim: The specified limit -1 should be a positive machine integer.",
+      ],
+    );
+    reports(
+      "WaveletFilterCoefficients[HaarWavelet[3]]",
+      "WaveletFilterCoefficients[HaarWavelet[3]]",
+      &[
+        "HaarWavelet::argr: HaarWavelet called with 1 argument; 0 arguments are expected.",
+      ],
+    );
+  }
 }

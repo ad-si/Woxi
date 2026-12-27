@@ -10696,15 +10696,13 @@ fn array_pad_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => return Ok(unevaluated()),
     };
     let pair = |e: &Expr| match e {
-      Expr::Integer(n) if *n >= 0 => Some((*n, *n)),
+      Expr::Integer(n) => Some((*n, *n)),
       Expr::List(lr) if lr.len() == 2 => match (&lr[0], &lr[1]) {
-        (Expr::Integer(l), Expr::Integer(r)) if *l >= 0 && *r >= 0 => {
-          Some((*l, *r))
-        }
+        (Expr::Integer(l), Expr::Integer(r)) => Some((*l, *r)),
         _ => None,
       },
       Expr::List(one) if one.len() == 1 => match &one[0] {
-        Expr::Integer(n) if *n >= 0 => Some((*n, *n)),
+        Expr::Integer(n) => Some((*n, *n)),
         _ => None,
       },
       _ => None,
@@ -10736,7 +10734,7 @@ fn array_pad_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .map(|i| pad(i, &specs[1..], scheme))
         .collect::<Option<_>>()?;
       let len = inner.len() as i128;
-      if len == 0 {
+      if len == 0 || left.min(0) + len + right.min(0) < 0 {
         return None;
       }
       let index = |v: i128| -> i128 {
@@ -10847,13 +10845,13 @@ fn array_pad_extrapolated(
     return Ok(None);
   }
   let (left, right) = match &args[1] {
-    Expr::Integer(n) if *n >= 0 => (*n, *n),
+    Expr::Integer(n) => (*n, *n),
     Expr::List(lr) if lr.len() == 2 => match (&lr[0], &lr[1]) {
-      (Expr::Integer(l), Expr::Integer(r)) if *l >= 0 && *r >= 0 => (*l, *r),
+      (Expr::Integer(l), Expr::Integer(r)) => (*l, *r),
       _ => return Ok(None),
     },
     Expr::List(one) if one.len() == 1 => match &one[0] {
-      Expr::Integer(n) if *n >= 0 => (*n, *n),
+      Expr::Integer(n) => (*n, *n),
       _ => return Ok(None),
     },
     _ => return Ok(None),
@@ -10899,13 +10897,19 @@ fn array_pad_extrapolated(
     .enumerate()
     .map(|(j, y)| (len - 1 - k as i128 + j as i128, y.clone()))
     .collect();
-  let mut out = Vec::with_capacity((left + len + right) as usize);
-  for t in -left..0 {
-    out.push(extrapolate(&first, t)?);
+  // A negative amount takes elements away.
+  if left.min(0) + len + right.min(0) < 0 {
+    return Ok(None);
   }
-  out.extend(items.iter().cloned());
-  for t in len..len + right {
-    out.push(extrapolate(&last, t)?);
+  let mut out = Vec::new();
+  for t in -left..len + right {
+    out.push(if t < 0 {
+      extrapolate(&first, t)?
+    } else if t < len {
+      items[t as usize].clone()
+    } else {
+      extrapolate(&last, t)?
+    });
   }
   Ok(Some(Expr::List(out.into())))
 }

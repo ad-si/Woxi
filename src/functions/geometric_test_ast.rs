@@ -798,6 +798,10 @@ fn classify_polygon_points(expr: &Expr) -> PolyPoints {
   }
   let mut pts = Vec::with_capacity(items.len());
   let mut higher_dim = false;
+  let first_dimension = match &items[0] {
+    Expr::List(coords) => coords.len(),
+    _ => 0,
+  };
   for item in items {
     let Expr::List(coords) = item else {
       return PolyPoints::Invalid;
@@ -807,6 +811,7 @@ fn classify_polygon_points(expr: &Expr) -> PolyPoints {
       .map(super::math_ast::try_eval_to_f64)
       .collect();
     match nums {
+      _ if coords.len() != first_dimension => return PolyPoints::Invalid,
       Some(v) if v.len() == 2 => pts.push((v[0], v[1])),
       Some(v) if v.len() >= 3 => higher_dim = true,
       _ => return PolyPoints::Invalid,

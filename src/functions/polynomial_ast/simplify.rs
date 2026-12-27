@@ -2288,9 +2288,9 @@ fn refine_reciprocal_root(
   let reciprocal =
     crate::evaluator::evaluate_expr_to_expr(&pow2(refined, Expr::Integer(-1)))
       .ok()?;
-  // Only when it is simpler by wolframscript's measure: (k^4 x)^(-1/4)
+  // Only when it is no longer by wolframscript's measure: (k^4 x)^(-1/4)
   // (count 10) stays, as 1/(k x^(1/4)) counts 11.
-  (wl_simplify_count(&reciprocal) < wl_simplify_count(expr))
+  (wl_simplify_count(&reciprocal) <= wl_simplify_count(expr))
     .then_some(reciprocal)
 }
 
@@ -10040,6 +10040,29 @@ fn holds_power_of_power(e: &Expr) -> bool {
       .any(holds_power_of_power)
 }
 
+/// Is there a reciprocal root of a product in `e`, as in `(k^4 x)^(-1/4)`?
+fn holds_root_of_product(e: &Expr) -> bool {
+  let is_root = |f: &Expr| match f {
+    Expr::FunctionCall { name, args } if name == "Sqrt" => {
+      collect_multiplicative_factors(&args[0]).len() > 1
+    }
+    _ => crate::functions::integrate_kernels::as_power(f).is_some_and(
+      |(base, k)| {
+        rational_parts_of(&k).is_some()
+          && collect_multiplicative_factors(base).len() > 1
+      },
+    ),
+  };
+  crate::functions::integrate_kernels::as_power(e).is_some_and(|(base, k)| {
+    rational_parts_of(&k).is_some_and(|(p, _)| p < 0)
+      && collect_multiplicative_factors(base).len() > 1
+  }) || matches!(e, Expr::BinaryOp { op: BinaryOperator::Divide, right, .. }
+    if collect_multiplicative_factors(right).iter().any(is_root))
+    || crate::syntax::expr_children(e)
+      .into_iter()
+      .any(holds_root_of_product)
+}
+
 /// Apply Simplify or FullSimplify with an explicit assumption argument.
 ///
 /// Accepts either the direct form `Simplify[expr, assum]` (where `assum` is a
@@ -10121,7 +10144,8 @@ fn simplify_with_assumptions(expr: &Expr, opts: &Expr, full: bool) -> Expr {
     && (wl_simplify_count(&refined) < wl_simplify_count(&result)
       || wl_simplify_count(&refined) == wl_simplify_count(&result)
         && (crate::functions::dsolve_tools::mentions_head(&result, "Log")
-          || holds_power_of_power(&result)))
+          || holds_power_of_power(&result)
+          || holds_root_of_product(&result)))
   {
     result = refined;
   }

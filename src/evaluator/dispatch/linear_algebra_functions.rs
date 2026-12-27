@@ -977,6 +977,11 @@ pub fn dispatch_linear_algebra_functions(
         )));
       };
       let k = m.min(n);
+      if let Err(e) =
+        crate::evaluator::resource_limits::reserve_nested_array(&[m.max(k), 4])
+      {
+        return Some(Err(e));
+      }
       let row_ptr: Vec<Expr> =
         (0..=m).map(|i| Expr::Integer(i.min(n) as i128)).collect();
       let cols: Vec<Expr> = (1..=k)
@@ -3124,6 +3129,33 @@ pub fn dispatch_linear_algebra_functions(
     "RotationTransform"
       if args.len() == 1 || args.len() == 2 || args.len() == 3 =>
     {
+      // The vectors of the plane and the point all lie in one space.
+      if let [_, Expr::List(plane), rest @ ..] = args
+        && let [u @ Expr::List(first), v @ Expr::List(second)] = &plane[..]
+      {
+        let length = |e: &Expr| match e {
+          Expr::List(items) => Some(items.len()),
+          _ => None,
+        };
+        let other = if first.len() == second.len() {
+          rest
+            .first()
+            .filter(|p| length(p).is_some_and(|n| n != first.len()))
+            .cloned()
+        } else {
+          Some(match rest.first() {
+            Some(point) if length(point) != Some(first.len()) => point.clone(),
+            _ => Expr::List(vec![Expr::Integer(0); length(v)?].into()),
+          })
+        };
+        if let Some(other) = other {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "RotationTransform::idim: {} and {} must have the same length.",
+            &[u, &other],
+          ));
+          return Some(Ok(unevaluated("RotationTransform", args)));
+        }
+      }
       // RotationTransform[{u, v}] and RotationTransform[{u, v}, p] beyond 2D:
       // the rotation taking u's direction to v's (RotationMatrix[{u, v}]),
       // about the origin or p.

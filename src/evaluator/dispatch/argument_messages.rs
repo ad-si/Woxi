@@ -357,6 +357,14 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
     }
     ("CoefficientRules" | "MonomialList", [_, variable, ..])
       if matches!(variable, Expr::Rule { .. } | Expr::BinaryOp { .. })
+        && !(name == "CoefficientRules"
+          && matches!(
+            variable,
+            Expr::BinaryOp {
+              op: BinaryOperator::Power,
+              ..
+            }
+          ))
         && !matches!(variable, Expr::Rule { pattern, .. }
           if matches!(pattern.as_ref(), Expr::Identifier(_)))
         || matches!(variable, Expr::FunctionCall { name, .. }
@@ -541,6 +549,33 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       Some(format_message_slots(
         &format!("{name}::ivar: {{}} is not a valid variable."),
         &[bad],
+      ))
+    }
+    (
+      "AsymptoticLess"
+      | "AsymptoticLessEqual"
+      | "AsymptoticGreater"
+      | "AsymptoticGreaterEqual"
+      | "AsymptoticEqual"
+      | "AsymptoticEquivalent",
+      [
+        _,
+        _,
+        limit @ Expr::Rule {
+          pattern,
+          replacement,
+        },
+        ..,
+      ],
+    ) if let (Expr::List(variables), Expr::List(points)) =
+      (pattern.as_ref(), replacement.as_ref())
+      && variables.len() != points.len() =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "{name}::lim: Limit specification {{}} is not of the form x -> x0."
+        ),
+        &[limit],
       ))
     }
     // An array of variables.
@@ -1008,7 +1043,8 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       ))
     }
     ("Asymptotic" | "DiscreteAsymptotic", [_, middle, last])
-      if crate::functions::predicate_ast::is_numeric_q(middle)
+      if (crate::functions::predicate_ast::is_numeric_q(middle)
+        || matches!(middle, Expr::Rule { .. }))
         && let Some((option @ Expr::Identifier(o), _, _)) =
           crate::functions::expr_form::rule_parts(last)
         && !crate::evaluator::functions::is_builtin_symbol(o) =>
@@ -1182,6 +1218,36 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &format!("{name}::passc: {{}} is not a valid property association."),
         &[properties],
       ))
+    }
+    ("MusicNote", [Expr::String(_), beats])
+      if crate::functions::predicate_ast::is_numeric_q(beats)
+        && crate::functions::math_ast::try_eval_to_f64(beats)
+          .is_none_or(|b| b <= 0.0) =>
+    {
+      Some(format_message_slots(
+        "MusicNote::pvinv2: {} is not a valid value for the \"Duration\" \
+         property.",
+        &[beats],
+      ))
+    }
+    ("MusicDuration", [Expr::String(_), beats] | [beats])
+      if !matches!(beats, Expr::String(_) | Expr::Association(_))
+        || args.len() == 2 =>
+    {
+      let positive = crate::functions::math_ast::try_eval_to_f64(beats)
+        .is_some_and(|b| b > 0.0);
+      (!positive
+        && !matches!(beats, Expr::FunctionCall { name, .. }
+          if name.starts_with("Music"))
+        && (args.len() == 2
+          || crate::functions::predicate_ast::is_numeric_q(beats)))
+      .then(|| {
+        format_message_slots(
+          "MusicDuration::pvinv2: {} is not a valid value for the \
+           \"Beats\" property.",
+          &[beats],
+        )
+      })
     }
     ("MusicPitch", [midi @ Expr::Integer(n)]) if *n > 127 => {
       Some(format_message_slots(
@@ -2008,6 +2074,16 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       Some(format_message_slots(
         "General::ivar: {} is not a valid variable.",
         &[bad],
+      ))
+    }
+    // A fourth list of sizes, alignments or paddings asks for as many levels.
+    ("Partition", [Expr::List(items), _, Expr::List(_), overhang])
+      if matches!(overhang, Expr::Identifier(_))
+        && !items.iter().any(|i| matches!(i, Expr::List(_))) =>
+    {
+      Some(format_message_slots(
+        "Partition::pdep: Depth 2 requested in object with dimensions {}.",
+        &[&Expr::List(vec![Expr::Integer(items.len() as i128)].into())],
       ))
     }
     ("Partition", [Expr::List(_), _, _, overhang, ..])
@@ -3428,6 +3504,8 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
     )),
     ("CardinalBSplineBasis", [degree, _])
       if matches!(degree, Expr::Real(_) | Expr::String(_) | Expr::List(_))
+        || (crate::functions::predicate_ast::is_numeric_q(degree)
+          && !matches!(degree, Expr::Integer(_)))
         || matches!(degree, Expr::FunctionCall { name, .. }
           if name == "Rational" || name == "Complex") =>
     {

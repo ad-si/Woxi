@@ -1000,6 +1000,11 @@ pub fn discrete_asymptotic_ast(
   }
   let is_infinity =
     |e: &Expr| matches!(e, Expr::Identifier(s) if s == "Infinity");
+  // A number for the limit changes nothing.
+  if args.len() == 2 && crate::functions::predicate_ast::is_numeric_q(&args[1])
+  {
+    return Ok(args[0].clone());
+  }
   let positive_goal = |e: &Expr| match e {
     Expr::Integer(m) if *m >= 1 => Some(*m as usize),
     _ => None,

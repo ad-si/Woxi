@@ -2711,7 +2711,21 @@ pub fn dispatch_polynomial_functions(
         if matches!(&free, Expr::Identifier(b) if b == "True") {
           return Ok(t.clone());
         }
-        crate::evaluator::evaluate_function_call_ast(name, std::slice::from_ref(t))
+        // The part is expanded as Expand[part, patt] does.
+        let (above, below) =
+          crate::functions::polynomial_ast::together::extract_num_den(t);
+        let expand = |part: Expr| {
+          crate::evaluator::evaluate_function_call_ast(
+            "Expand",
+            &[part, args[1].clone()],
+          )
+        };
+        let (above, below) = if name == "ExpandNumerator" {
+          (expand(above)?, below)
+        } else {
+          (above, expand(below)?)
+        };
+        crate::evaluator::evaluate_expr_to_expr(&div2(above, below))
       };
       let result = match &args[0] {
         Expr::FunctionCall { name: plus, args: terms } if plus == "Plus" => {
@@ -2848,6 +2862,14 @@ pub fn dispatch_polynomial_functions(
       );
     }
     "MinimalPolynomial" if args.len() == 3 => {
+      if matches!(&args[0], Expr::List(_)) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "MinimalPolynomial::nalg: ",
+          &args[0],
+          " is not an explicit algebraic number.",
+        ));
+        return Some(Ok(unevaluated(name, args)));
+      }
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "MinimalPolynomial::elem: ",
         &args[0],

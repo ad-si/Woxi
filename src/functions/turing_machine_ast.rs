@@ -303,6 +303,18 @@ fn parse_rule_spec(expr: &Expr) -> Option<(u64, usize, usize)> {
     }
     other => int(other).map(|n| (n, 2, 2)),
   };
+  let number = match expr {
+    Expr::List(items) if (1..=4).contains(&items.len()) => &items[0],
+    other => other,
+  };
+  if parsed.is_none() && matches!(number, Expr::Integer(..0)) {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "TuringMachine::rneg: The specified rule number {} should be \
+       non-negative.",
+      &[number],
+    ));
+    return None;
+  }
   if parsed.is_none() {
     crate::emit_message(&crate::syntax::format_message_pieces(&[
 crate::syntax::MessagePiece::Text("TuringMachine::nspec: The rule specification ".to_string()),

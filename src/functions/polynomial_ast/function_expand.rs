@@ -926,8 +926,36 @@ fn try_expand_function(name: &str, args: &[Expr]) -> Option<Expr> {
             pow(z.clone(), mk_ratio(p - 2, 2)),
           ]);
           Some(mk_plus(elementary_part, mk_times(share, complement)))
-        } else {
+        } else if p <= 3 {
           Some(acc)
+        } else {
+          // One term each here too: the elementary part as `(polynomial)
+          // E^-z z^(-1/2)`.
+          let mut polynomial = vec![pow(z.clone(), mk_ratio(p - 1, 2))];
+          let mut share = mk_int(1);
+          for a in (1..p - 1).rev().step_by(2) {
+            share = mk_times(share, mk_ratio(a, 2));
+            if a > 1 {
+              polynomial.push(mk_times(
+                share.clone(),
+                pow(z.clone(), mk_ratio(a - 1, 2)),
+              ));
+            }
+          }
+          let share = crate::evaluator::evaluate_expr_to_expr(&share).ok()?;
+          let elementary_part = times(vec![
+            plus(polynomial),
+            exp_neg_z,
+            pow(z.clone(), mk_ratio(-1, 2)),
+          ]);
+          let complement = mk_times(
+            call1("Sqrt", id_expr("Pi")),
+            mk_plus(
+              mk_int(1),
+              mk_times(mk_int(-1), call1("Erf", call1("Sqrt", z.clone()))),
+            ),
+          );
+          Some(mk_plus(elementary_part, mk_times(share, complement)))
         };
       };
       // Order zero is the exponential integral rather than a polynomial:
