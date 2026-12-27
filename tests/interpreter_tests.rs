@@ -7626,6 +7626,43 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_curve_tooltips_survive_show() {
+    // `Show` redraws the plots it is given. Regression: the redrawn curves
+    // lost their `Tooltip` labels, whether merged with another plot or
+    // layered with plain graphics.
+    let count = |code: &str, tip: &str| {
+      clear_state();
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      let hex = tip.bytes().fold(String::new(), |mut acc, b| {
+        use std::fmt::Write;
+        let _ = write!(acc, "{b:02x}");
+        acc
+      });
+      svg.matches(&format!("woxi-tip-{hex}\"")).count()
+    };
+    let plot = "Plot[{Tooltip[x, \"line\"], x^2, Tooltip[x^3, \"cubic\"]}, \
+                {x, 0, 1}]";
+    for code in [
+      format!("Show[{plot}, ImageSize -> 300]"),
+      format!("Show[{plot}, Plot[1 - x, {{x, 0, 1}}]]"),
+      format!("Show[Plot[1 - x, {{x, 0, 1}}], {plot}]"),
+      format!("Show[{plot}, Graphics[Point[{{0, 0}}]]]"),
+      format!("Show[Graphics[Point[{{0, 0}}]], {plot}]"),
+    ] {
+      assert!(count(&code, "line") > 0, "{code}");
+      assert!(count(&code, "cubic") > 0, "{code}");
+    }
+    // Curves without a label get none.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Show[Plot[{x, x^2}, {x, 0, 1}], \
+       Graphics[Point[{0, 0}]]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(!svg.contains("woxi-tip-"));
+  }
+
+  #[test]
   fn test_tooltip_label_shows_private_use_characters_visibly() {
     // A tooltip label is shown in an ordinary UI font, which has no glyph
     // for Wolfram's private-use characters. Regression: `\[Wolf]` (U+F720)
@@ -8013,6 +8050,53 @@ font-size=\"90%\">i</tspan>"
       let scale = cell[2] * 10.0 / cell[4];
       assert!((scale - 1.0).abs() < 0.06, "{cell:?}\n{svg}");
     }
+  }
+
+  #[test]
+  fn test_graphics_grid_finished_plots_ignore_their_own_image_size() {
+    // Regression: a finished plot held in a variable kept the `ImageSize`
+    // it was made with when a `GraphicsGrid` drew it again at the cell
+    // width, so the sized plots stayed small beside a default-sized one.
+    // Every cell is as wide as the others and drawn at the size shown.
+    for size in ["{200, 100}", "2 {100, 50}", "150"] {
+      clear_state();
+      let svg = interpret(&format!(
+        "g1 = Plot[x, {{x, -6, 6}}]; \
+         g2 = Plot[1/x, {{x, 1/5, 5}}, ImageSize -> {size}]; \
+         ExportString[GraphicsGrid[{{{{g1, g2}}, {{g2, g2}}}}], \"SVG\"]"
+      ))
+      .unwrap();
+      let cells = graphics_grid_cells_with_view(&svg);
+      assert_eq!(cells.len(), 4, "{size}: {svg}");
+      for cell in &cells {
+        assert!((cell[2] - cells[0][2]).abs() <= 1.0, "{size}: {svg}");
+        let scale = cell[2] * 10.0 / cell[4];
+        assert!((scale - 1.0).abs() < 0.06, "{size}: {cell:?}\n{svg}");
+      }
+    }
+  }
+
+  #[test]
+  fn test_graphics_grid_inline_plot_computed_image_size() {
+    // A plot holds its options, so `ImageSize -> 2 {100, 50}` reaches the
+    // layout unevaluated; it sizes the cell exactly like `{200, 100}`.
+    let grid = |size: &str| {
+      clear_state();
+      let svg = interpret(&format!(
+        "ExportString[GraphicsGrid[{{{{Plot[x, {{x, 0, 1}}], \
+         Plot[x, {{x, 0, 1}}, ImageSize -> {size}]}}}}], \"SVG\"]"
+      ))
+      .unwrap();
+      graphics_grid_cells_with_view(&svg)
+    };
+    let literal = grid("{200, 100}");
+    let computed = grid("2 {100, 50}");
+    assert_eq!(literal.len(), 2);
+    assert_eq!(literal, computed);
+    assert!(
+      (computed[0][2] - computed[1][2]).abs() <= 1.0,
+      "{computed:?}"
+    );
   }
 
   /// The black lines of a layout's frame and dividers, as
@@ -8570,6 +8654,39 @@ font-size=\"90%\">i</tspan>"
       "a Power nested in a Row must render alongside the row's other text, \
        not leave a gap: {svg2}"
     );
+  }
+
+  #[test]
+  fn frame_labels_stay_whole_inside_a_tight_image_padding() {
+    // The gap between a frame's tick labels and its `FrameLabel` closes when
+    // `ImagePadding` leaves slightly too little room for it; an ample
+    // padding keeps the gap.
+    // Distance of the left and bottom label's baseline from the frame.
+    let baselines = |left: f64, bottom: f64| {
+      clear_state();
+      let svg = interpret(&format!(
+        "ExportString[Graphics[{{Line[{{{{0, 0}}, {{360, 100}}}}]}}, \
+         Frame -> True, FrameLabel -> {{\"bottom\", \"left\"}}, \
+         AspectRatio -> 1/2, ImageSize -> 300, \
+         ImagePadding -> {{{{{left}, 5}}, {{{bottom}, 5}}}}], \"SVG\"]"
+      ))
+      .unwrap();
+      let attr = |label: &str, name: &str| -> f64 {
+        let end = format!(">{label}</text>");
+        let line = svg.lines().find(|l| l.ends_with(&end)).unwrap();
+        let (_, value) = line.split_once(&format!(" {name}=\"")).unwrap();
+        value.split('"').next().unwrap().parse().unwrap()
+      };
+      let frame_height = (300.0 - left - 5.0) / 2.0;
+      (-attr("left", "x"), attr("bottom", "y") - frame_height)
+    };
+    let (ample_left, ample_bottom) = baselines(80.0, 80.0);
+    let (tight_left, tight_bottom) = baselines(34.0, 30.0);
+    // At 10 pt the glyphs rise about 9 pt above the baseline and reach about
+    // 2 pt below it.
+    assert!(ample_left + 9.0 > 34.0 && ample_bottom + 2.0 > 30.0);
+    assert!(tight_left + 9.0 <= 34.0, "{tight_left}");
+    assert!(tight_bottom + 2.0 <= 30.0, "{tight_bottom}");
   }
 
   #[test]

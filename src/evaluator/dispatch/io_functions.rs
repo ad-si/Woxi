@@ -2426,7 +2426,7 @@ pub fn dispatch_io_functions(
               items.len(),
             );
           for item in items {
-            let svg = expr_to_svg(item);
+            let svg = crate::with_light_mode(|| expr_to_svg(item));
             match crate::functions::image_ast::rasterize_svg(&svg, dpi) {
               Ok(Expr::Image {
                 width,
@@ -2456,7 +2456,7 @@ pub fn dispatch_io_functions(
           return Some(Ok(Expr::String(filename)));
         }
 
-        let svg = expr_to_svg(&args[1]);
+        let svg = crate::with_light_mode(|| expr_to_svg(&args[1]));
         match crate::functions::image_ast::rasterize_svg(&svg, dpi) {
           Ok(Expr::Image {
             width,
@@ -10195,14 +10195,20 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
               // A grid's `BaseStyle` font family reaches the captions of
               // its `Labeled` pictures.
               None if name == "Grid" => {
-                expr_to_svg(&unquoted_display_string(
-                  &crate::functions::graphics::labeled_cell_in_grid_options(
-                    c,
-                    &args[1..],
-                  ),
-                ))
+                crate::functions::graphics::flush_layout_cell_svg(
+                  c,
+                  expr_to_svg(&unquoted_display_string(
+                    &crate::functions::graphics::labeled_cell_in_grid_options(
+                      c,
+                      &args[1..],
+                    ),
+                  )),
+                )
               }
-              None => expr_to_svg(&unquoted_display_string(c)),
+              None => crate::functions::graphics::flush_layout_cell_svg(
+                c,
+                expr_to_svg(&unquoted_display_string(c)),
+              ),
             })
             .collect()
         })

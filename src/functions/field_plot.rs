@@ -158,6 +158,22 @@ struct FieldPlotLabel {
 }
 
 impl FieldPlotLabel {
+  /// The point size the label is set at: that of an outermost `Style`,
+  /// else the default 14 points.
+  fn font_pt(&self) -> f64 {
+    self.size.unwrap_or(14.0)
+  }
+
+  /// The point size the label's lines need room for: its own size, or
+  /// that of a larger part (`Row[{Style["a", 20], "b"}]`).
+  fn line_pt(&self) -> f64 {
+    self
+      .lines
+      .iter()
+      .filter_map(|l| crate::functions::plot_padding::markup_font_size(l))
+      .fold(self.font_pt(), f64::max)
+  }
+
   /// The `text-anchor` and `x` each line of the label is drawn at, for a
   /// label centered on `cx` whose lines are set at `font_pt` points, with
   /// `scale` drawing units per point.
@@ -317,9 +333,11 @@ fn inject_field_plot_label(
     return;
   }
   let sf = f64::from(crate::functions::plot::RESOLUTION_SCALE);
-  let pt = label.size.unwrap_or(14.0);
+  let pt = label.font_pt();
   let font = pt * sf;
   let line_h = font * 1.35;
+  // The first line's tallest glyphs must stay inside the image.
+  let tallest = label.line_pt() * sf;
   let cx = area.plot_x0 + area.plot_w / 2.0;
   // The last line sits just above the frame; earlier lines stack upward.
   // A boxed title keeps its border (one margin below the descenders)
@@ -332,7 +350,7 @@ fn inject_field_plot_label(
   };
   let descent = if label.framed { font * 0.3 } else { 0.0 };
   let y_last = (area.plot_y0 - sf * 8.0 - margin - descent)
-    .max(font + first * line_h + margin);
+    .max(tallest + first * line_h + margin);
   if label.framed {
     let widest = lines
       .iter()
@@ -353,6 +371,9 @@ fn inject_field_plot_label(
   let (anchor, x) = label.line_anchor(cx, pt, sf);
   for (i, label) in lines.iter().enumerate() {
     let y = y_last - (first - i as f64) * line_h;
+    // Sizes the markup sets itself (`Row[{Style["a", 20], …}]`, a named
+    // style) are in points, and the picture is drawn at render resolution.
+    let label = crate::functions::chart::scale_markup_lengths(label, sf);
     svg.push_str(&format!(
       "<text x=\"{x:.1}\" y=\"{y:.1}\" text-anchor=\"{anchor}\" \
        font-family=\"sans-serif\" font-size=\"{font:.0}\" fill=\"{fill}\">{label}</text>\n",
@@ -1820,8 +1841,7 @@ fn field_frame_layout(
   // A plot label sits in its own strip above the padding (drawn at 14
   // points by `inject_field_plot_label`).
   let title = opts.plot_label.as_ref().map_or(0.0, |label| {
-    let text =
-      label.size.unwrap_or(14.0) * 1.35 * label.lines.len().max(1) as f64;
+    let text = label.line_pt() * 1.35 * label.lines.len().max(1) as f64;
     // A boxed title adds Framed's margin above and below its lines.
     if label.framed {
       text + 2.0 * FRAMED_LABEL_MARGIN
@@ -6358,6 +6378,7 @@ fn contour_plot_equations(
           continues_previous: false,
           arrowheads: None,
           color_function: None,
+          tooltip: None,
         });
       }
     }
