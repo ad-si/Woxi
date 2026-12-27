@@ -2912,6 +2912,46 @@ mod grid_graphics {
     assert!(!svg.contains(&italic("α")), "{svg}");
   }
 
+  /// A `Row[{…}, "="]` inside a grid cell of a `Text[…]` display spaces its
+  /// relation separator (`θ = 1.5`) the way the same row drawn on its own
+  /// does, and its lone Greek letters are italic like those of any other
+  /// text display, also when that `Text` is itself an item of an outer
+  /// `Grid` (a picture beside a framed table of values). As part of a
+  /// scheduled QA routine, Woxi Studio was tested against a randomly sampled
+  /// Wolfram Demonstration notebook laid out that way; its snapshots show
+  /// `θ = 1.120` with spaces and an italic `θ`, Woxi drew `θ=1.120`
+  /// upright. This is a self-authored, construct-equivalent example.
+  #[test]
+  fn text_display_grid_rows_space_relations_and_italicize_greek() {
+    let italic = |s: &str| format!("<tspan font-style=\"italic\">{s}</tspan>");
+    let display = |code: &str| {
+      clear_state();
+      let result = interpret_with_stdout(code).unwrap();
+      result
+        .graphics
+        .or(result.output_svg)
+        .unwrap_or_else(|| panic!("{code}: no SVG"))
+    };
+    let table = "Text[Grid[{{Row[{\"θ\", 1.5}, \"=\"]}, \
+                 {Row[{Subscript[\"μ\", \"s\"], 2}, \"=\"]}}, Frame -> True]]";
+    for code in [
+      table.to_string(),
+      format!("Grid[{{{{Graphics[Disk[]], {table}}}}}]"),
+    ] {
+      let svg = display(&code);
+      assert!(
+        svg.contains(&format!("{} = 1.5", italic("θ"))),
+        "{code}: {svg}"
+      );
+      assert!(svg.contains(&italic("μ")), "{code}: {svg}");
+      assert!(svg.contains(" = 2"), "{code}: {svg}");
+    }
+    // Outside `Text` the letters stay upright, the relation still spaced.
+    let svg = display("Grid[{{Row[{\"θ\", 1.5}, \"=\"]}}]");
+    assert!(!svg.contains(&italic("θ")), "{svg}");
+    assert!(svg.contains("θ = 1.5"), "{svg}");
+  }
+
   #[test]
   fn grid_stacked_fraction() {
     clear_state();
