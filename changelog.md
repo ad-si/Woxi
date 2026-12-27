@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A `Locator[Dynamic[pos], …]` drawn in a picture can be dragged on the
+    picture in Woxi Studio without a setter function, and also when it is
+    invisible (`None` or `Appearance -> None`), by an area of its
+    `ImageSize`. Its options are no longer drawn as text when they directly
+    follow the position.
 - An `Arrow` along a finely sampled curve points its end heads along the
     chord to where the head's base meets the path, as Wolfram does, so a
     tiny loop at a cusp no longer turns a head around.
