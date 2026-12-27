@@ -78,12 +78,12 @@ pub(crate) fn is_zero(e: &Expr) -> bool {
   matches!(e, Expr::Integer(0))
 }
 
-fn is_e(e: &Expr) -> bool {
+pub(crate) fn is_e(e: &Expr) -> bool {
   matches!(e, Expr::Constant(c) | Expr::Identifier(c) if c == "E")
 }
 
 /// `(base, exponent)` of a power in any of its spellings.
-fn as_power(e: &Expr) -> Option<(&Expr, Expr)> {
+pub(crate) fn as_power(e: &Expr) -> Option<(&Expr, Expr)> {
   match e {
     Expr::BinaryOp {
       op: BinaryOperator::Power,
@@ -1234,16 +1234,36 @@ fn quarter_period(f: &Expr, var: &str) -> Option<KernelIntegral> {
     let Expr::FunctionCall { name, args } = base else {
       return None;
     };
-    let slot = ["Sin", "Cos"].iter().position(|n| n == name)?;
+    let slot = match name.as_str() {
+      "Sin" | "Tan" => 0,
+      "Cos" | "Cot" => 1,
+      _ => return None,
+    };
     if !matches!(&args[..], [Expr::Identifier(v)] if v == var)
       || !is_constant_wrt(&exponent, var)
     {
       return None;
     }
     exponents[slot] = add(&exponents[slot], &exponent);
+    if matches!(name.as_str(), "Tan" | "Cot") {
+      exponents[1 - slot] = add(&exponents[1 - slot], &negated(&exponent));
+    }
   }
   if !exponents.iter().any(has_parameters) {
-    return None;
+    let rational = |e: &Expr| crate::functions::math_ast::expr_to_rational(e);
+    let ((p, d), (q, e)) = (rational(&exponents[0])?, rational(&exponents[1])?);
+    if d.max(e) < 2 || p <= -d || q <= -e {
+      return None;
+    }
+    let lone = match (p, q) {
+      (_, 0) => Some((p, d)),
+      (0, _) => Some((q, e)),
+      _ => None,
+    };
+    if let Some((p, d)) = lone {
+      let value = evaluate(&times2(constant, lone_wave_power(p, d)));
+      return Some(KernelIntegral::Value(value, vec![]));
+    }
   }
   let mut conditions = Conditions::new();
   let half = |e: &Expr| {
@@ -1264,6 +1284,27 @@ fn quarter_period(f: &Expr, var: &str) -> Option<KernelIntegral> {
     ]),
   ));
   let gamma = |e: Expr| call1("Gamma", e);
+  if let Some((a, b)) = crate::functions::math_ast::expr_to_rational(&half(&p))
+    && let Expr::Integer(n) = sum
+  {
+    // `Gamma[r] Gamma[1 - r]` for the fractional part, and the steps.
+    let r = a.rem_euclid(b);
+    let steps = |from: i128, to: i128| -> Vec<Expr> {
+      (0..(to - from) / b)
+        .map(|j| make_rational(from + j * b, b))
+        .collect()
+    };
+    let mut factors = steps(r, a);
+    factors.extend(steps(b - r, n * b - a));
+    factors.push(constant);
+    factors.push(const_expr("Pi"));
+    factors.push(call1("Csc", times2(const_expr("Pi"), make_rational(r, b))));
+    let value = evaluate(&div2(
+      times(factors),
+      times2(Expr::Integer(2), factorial(n - 1)),
+    ));
+    return Some(KernelIntegral::Value(value, conditions.written()));
+  }
   let value = evaluate(&div2(
     times(vec![constant, gamma(half(&p)), gamma(half(&q))]),
     times2(Expr::Integer(2), gamma(sum)),
@@ -1295,6 +1336,54 @@ fn truncated_gamma(f: &Expr, var: &str, hi: &Expr) -> Option<KernelIntegral> {
   ))
 }
 
+/// The integral of `Sin[x]^(p/d)` over a quarter period, `p/d > -1` no
+/// integer. The half-integer powers step down to the lemniscate constants.
+fn lone_wave_power(p: i128, d: i128) -> Expr {
+  let half = |n: i128| pow2(Expr::Integer(n), make_rational(1, 2));
+  if d == 2 {
+    let start = if (p + 1).rem_euclid(4) == 0 { -1 } else { 1 };
+    let base = if start == -1 {
+      times2(half(2), call1("EllipticK", make_rational(1, 2)))
+    } else {
+      times2(
+        pow2(
+          div2(Expr::Integer(2), const_expr("Pi")),
+          make_rational(1, 2),
+        ),
+        pow2(call1("Gamma", make_rational(3, 4)), Expr::Integer(2)),
+      )
+    };
+    // `I[p] = (p - 1)/p I[p - 2]`
+    let mut factors: Vec<Expr> = (start + 4..=p)
+      .step_by(4)
+      .map(|p| make_rational(p - 2, p))
+      .collect();
+    factors.push(base);
+    return times(factors);
+  }
+  div2(
+    times(vec![
+      make_rational(d, p + d),
+      pow2(const_expr("Pi"), make_rational(1, 2)),
+      call1("Gamma", make_rational(p + 3 * d, 2 * d)),
+    ]),
+    call1("Gamma", make_rational(p + 2 * d, 2 * d)),
+  )
+}
+
+/// Whether `f` has a sine or cosine under a fractional power.
+pub fn has_fractional_wave(f: &Expr, var: &str) -> bool {
+  collect_multiplicative_factors(f).iter().any(|factor| {
+    as_power(factor).is_some_and(|(base, exponent)| {
+      matches!(base, Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "Sin" | "Cos")
+          && matches!(&args[..], [Expr::Identifier(v)] if v == var))
+        && crate::functions::math_ast::expr_to_rational(&exponent)
+          .is_some_and(|(_, d)| d > 1)
+    })
+  })
+}
+
 /// The integral of `f` over `(lo, hi)` by a gamma or beta function formula,
 /// `None` for an integrand or range of another kind.
 pub fn kernel_integral(
@@ -1321,12 +1410,27 @@ pub fn kernel_integral(
       if expr_to_string(hi) == "Pi/2" {
         return quarter_period(f, var);
       }
+      // The sine is even about the quarter period.
+      if expr_to_string(hi) == "Pi"
+        && has_fractional_wave(f, var)
+        && !crate::functions::dsolve_tools::mentions_head(f, "Cos")
+      {
+        return match quarter_period(f, var)? {
+          KernelIntegral::Value(value, conditions) => {
+            Some(KernelIntegral::Value(
+              evaluate(&times2(Expr::Integer(2), value)),
+              conditions,
+            ))
+          }
+          KernelIntegral::Divergent => Some(KernelIntegral::Divergent),
+        };
+      }
     }
     beta_integral(f, var, hi)
   })
 }
 
-/// `-x^(p + 1) (r x)^(-p - 1) Gamma[p + 1, r x]` for the antiderivative of
+/// `-x^p (r x)^(-p) Gamma[p + 1, r x]/r` for the antiderivative of
 /// `x^p E^(-r x)` with a symbolic `p`.
 pub fn incomplete_gamma_primitive(f: &Expr, var: &str) -> Option<Expr> {
   let terms = terms_of(f, var)?;
@@ -1342,6 +1446,27 @@ pub fn incomplete_gamma_primitive(f: &Expr, var: &str) -> Option<Expr> {
   let argument = evaluate(&times2(decay.clone(), x.clone()));
   let scale = if matches!(decay, Expr::Integer(1)) {
     Expr::Integer(1)
+  } else if crate::functions::polynomial_ast::collect_additive_terms(&p)
+    .iter()
+    .any(|t| crate::functions::math_ast::expr_to_rational(t).is_some())
+  {
+    // One power of `x` cancels: `x^m/(r (r x)^m)` for `x^(m + 1)/(r x)^(m +
+    // 1)`; the size of a negative number `r` leaves the power.
+    let m = &t.power;
+    match crate::functions::math_ast::try_eval_to_f64(&decay) {
+      Some(r) if r < 0.0 => neg(times(vec![
+        pow2(negated(&decay), negated(&p)),
+        pow2(x.clone(), m.clone()),
+        pow2(negated(&x), negated(m)),
+      ])),
+      Some(_) => {
+        times2(pow2(x, p.clone()), pow2(argument.clone(), negated(&p)))
+      }
+      None => div2(
+        times2(pow2(x, m.clone()), pow2(argument.clone(), negated(m))),
+        decay.clone(),
+      ),
+    }
   } else {
     times2(pow2(x, p.clone()), pow2(argument.clone(), negated(&p)))
   };

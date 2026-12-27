@@ -141,6 +141,54 @@ fn strip_hover_wrappers(expr: &Expr) -> Expr {
   }
 }
 
+/// The `Tooltip` label of each of the `n` curves of a held curve
+/// specification: `Tooltip[curves, label]` labels every curve, and a list
+/// of curve slots labels those slots that are `Tooltip`-wrapped (a slot's
+/// own label wins over one around the whole list). Labels are only matched
+/// to curves when the slots line up with them one to one.
+fn curve_tooltip_labels(spec: &Expr, n: usize) -> Vec<Option<String>> {
+  let label_of = |expr: &Expr| match expr {
+    Expr::FunctionCall { name, args }
+      if name == "Tooltip" && args.len() >= 2 =>
+    {
+      let text = crate::functions::graphics::tooltip_label_text(&args[1]);
+      (!text.trim().is_empty()).then_some(text)
+    }
+    _ => None,
+  };
+  let mut whole = None;
+  let mut spec = spec;
+  while let Expr::FunctionCall { name, args } = spec {
+    if args.is_empty() || !is_hover_wrapper(name) {
+      break;
+    }
+    if whole.is_none() {
+      whole = label_of(spec);
+    }
+    spec = &args[0];
+  }
+  let mut labels = vec![whole.clone(); n];
+  if let Expr::List(items) = spec
+    && items.len() == n
+    && items.iter().any(has_hover_wrapper)
+  {
+    for (slot, item) in labels.iter_mut().zip(items) {
+      let mut item = item;
+      while let Expr::FunctionCall { name, args } = item {
+        if args.is_empty() || !is_hover_wrapper(name) {
+          break;
+        }
+        if let Some(text) = label_of(item) {
+          *slot = Some(text);
+          break;
+        }
+        item = &args[0];
+      }
+    }
+  }
+  labels
+}
+
 /// Heads that only add hover or click behavior around what they display.
 fn is_hover_wrapper(head: &str) -> bool {
   matches!(
@@ -1308,6 +1356,10 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A long curve that winds many times (a chaotic orbit over a long time
   // span) needs bends resolved all along it, not just in its first part.
   let max_total = num_samples.saturating_mul(MAX_REFINED_SAMPLES_FACTOR);
+  // The `Tooltip` label of each curve, which a live widget shows while the
+  // pointer is near the drawn line.
+  let curve_labels = curve_tooltip_labels(&args[0], curves.len());
+  let mut tooltips: Vec<Option<String>> = Vec::new();
   let mut all_points: Vec<Vec<(f64, f64)>> = Vec::with_capacity(curves.len());
   let mut all_params: Vec<Vec<f64>> = Vec::with_capacity(curves.len());
   let excluded = exclusion_roots(&args[2..], &var_name, t_min, t_max);
@@ -1317,7 +1369,7 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `f[x, y, t]` is True are drawn. Evaluated once, like `Plot` does.
   let region_function = curve_region_function(&args[2..]);
 
-  for curve in &curves {
+  for (curve_index, curve) in curves.iter().enumerate() {
     // Each sample yields one coordinate pair, or one pair per curve when
     // the whole body is sampled (e.g. `ReIm[{c1, c2, c3}]`).
     let mut fx_storage = None;
@@ -1413,7 +1465,12 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     insert_exclusion_gaps(&mut samples, &excluded, (t_min, t_max), &sample_at);
     let (series, params) = samples_to_series(samples);
     all_params.extend(std::iter::repeat_n(params, series.len()));
+    let label = curve_labels.get(curve_index).cloned().flatten();
+    tooltips.extend(std::iter::repeat_n(label, series.len()));
     all_points.extend(series);
+  }
+  if tooltips.iter().any(Option::is_some) {
+    plot_opts.curve_tooltips = tooltips;
   }
 
   plot_opts.mesh_parameters = all_points
@@ -1922,34 +1979,37 @@ fn parametric_region_allows(
   crate::functions::field_plot::region_function_accepts(region, &[x, y, u, v])
 }
 
-/// Emit the quad with `corners` (images of the parameter cell starting at
-/// `origin` with size `step`, in the order `(0,0) (1,0) (1,1) (0,1)`), first
+/// Emit the quad with `corners` (images of the parameter cell
+/// `[u0, u1] x [v0, v1]`, in the order `(0,0) (1,0) (1,1) (0,1)`), first
 /// splitting it into four while the image of its center or an edge midpoint
 /// strays more than `tolerance` from the bilinear interpolation of the
 /// corners and `depth` allows.
+///
+/// A cell is given by its bounds rather than an origin and a size, so that
+/// neighbors name the corners they share by the very same floats: whatever
+/// is evaluated per vertex can then be looked up instead of repeated.
 fn refine_region_cell(
   corners: [(f64, f64); 4],
-  origin: (f64, f64),
-  step: (f64, f64),
+  (u0, u1): (f64, f64),
+  (v0, v1): (f64, f64),
   depth: usize,
   tolerance: f64,
   sample: &dyn Fn(f64, f64) -> Option<(f64, f64)>,
   emit: &mut dyn FnMut([(f64, f64); 4], (f64, f64), (f64, f64)),
 ) {
   if depth > 0 {
-    let (u0, v0) = origin;
-    let (hu, hv) = (step.0 / 2.0, step.1 / 2.0);
+    let (um, vm) = (f64::midpoint(u0, u1), f64::midpoint(v0, v1));
     let mid = |a: (f64, f64), b: (f64, f64)| {
       (f64::midpoint(a.0, b.0), f64::midpoint(a.1, b.1))
     };
     // (parameter point, bilinear estimate of its image)
     let probes = [
-      ((u0 + hu, v0), mid(corners[0], corners[1])),
-      ((u0 + step.0, v0 + hv), mid(corners[1], corners[2])),
-      ((u0 + hu, v0 + step.1), mid(corners[3], corners[2])),
-      ((u0, v0 + hv), mid(corners[0], corners[3])),
+      ((um, v0), mid(corners[0], corners[1])),
+      ((u1, vm), mid(corners[1], corners[2])),
+      ((um, v1), mid(corners[3], corners[2])),
+      ((u0, vm), mid(corners[0], corners[3])),
       (
-        (u0 + hu, v0 + hv),
+        (um, vm),
         mid(mid(corners[0], corners[2]), mid(corners[1], corners[3])),
       ),
     ];
@@ -1969,26 +2029,18 @@ fn refine_region_cell(
     if bent && !holed {
       let [bottom, right, top, left, center] = images;
       let sub = [
-        ([corners[0], bottom, center, left], (u0, v0)),
-        ([bottom, corners[1], right, center], (u0 + hu, v0)),
-        ([center, right, corners[2], top], (u0 + hu, v0 + hv)),
-        ([left, center, top, corners[3]], (u0, v0 + hv)),
+        ([corners[0], bottom, center, left], (u0, um), (v0, vm)),
+        ([bottom, corners[1], right, center], (um, u1), (v0, vm)),
+        ([center, right, corners[2], top], (um, u1), (vm, v1)),
+        ([left, center, top, corners[3]], (u0, um), (vm, v1)),
       ];
-      for (quad, o) in sub {
-        refine_region_cell(
-          quad,
-          o,
-          (hu, hv),
-          depth - 1,
-          tolerance,
-          sample,
-          emit,
-        );
+      for (quad, us, vs) in sub {
+        refine_region_cell(quad, us, vs, depth - 1, tolerance, sample, emit);
       }
       return;
     }
   }
-  emit(corners, origin, step);
+  emit(corners, (u0, u1), (v0, v1));
 }
 
 /// The segments of `levels` evenly spaced level curves of a function known
@@ -2309,18 +2361,20 @@ fn parametric_region_layer(
                     g: usize|
    -> Vec<RegionQuad> {
     let (dg_u, dg_v) = ((ub - ua) / (g - 1) as f64, (vb - va) / (g - 1) as f64);
+    let grid_u = |i: usize| ua + i as f64 * dg_u;
+    let grid_v = |j: usize| va + j as f64 * dg_v;
     let grid_points: Vec<Vec<Option<(f64, f64)>>> = (0..g)
       .map(|i| {
         (0..g)
-          .map(|j| finite(sample(ua + i as f64 * dg_u, va + j as f64 * dg_v)))
+          .map(|j| finite(sample(grid_u(i), grid_v(j))))
           .collect()
       })
       .collect();
     let mut quads = Vec::new();
     let mut emit =
-      |corners: [(f64, f64); 4], (u0, v0): (f64, f64), (du, dv): (f64, f64)| {
+      |corners: [(f64, f64); 4], (u0, u1): (f64, f64), (v0, v1): (f64, f64)| {
         let xy = corners;
-        let uv = [(u0, v0), (u0 + du, v0), (u0 + du, v0 + dv), (u0, v0 + dv)];
+        let uv = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)];
         quads.push(RegionQuad {
           polygon: call1(
             "Polygon",
@@ -2353,8 +2407,8 @@ fn parametric_region_layer(
         };
         refine_region_cell(
           [c[0], c[1], c[2], c[3]],
-          (ua + i as f64 * dg_u, va + j as f64 * dg_v),
-          (dg_u, dg_v),
+          (grid_u(i), grid_u(i + 1)),
+          (grid_v(j), grid_v(j + 1)),
           depth,
           tolerance,
           &sample,
