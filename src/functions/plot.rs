@@ -3032,11 +3032,12 @@ pub(crate) fn axes_label_svg_at(
     let first_baseline = axis_y + plot_padding::ascent(label_font)
       - plot_padding::line_height(label_font) / 2.0
       - (lines.len() - 1) as f64 * pitch / 2.0;
+    let (text_x, anchor) = x_label_anchor(x_label, &lines, label_x, label_font);
     svg.push_str(&format!(
-      "<text x=\"{label_x:.1}\" y=\"{first_baseline:.1}\" \
-       text-anchor=\"start\" font-family=\"{family}\" \
+      "<text x=\"{text_x:.1}\" y=\"{first_baseline:.1}\" \
+       text-anchor=\"{anchor}\" font-family=\"{family}\" \
        font-size=\"{label_font:.0}\"{weight} fill=\"{label_fill}\">{}</text>\n",
-      join_label_lines(&lines, label_x, pitch)
+      join_label_lines(&lines, text_x, pitch)
     ));
   }
   if show_y_axis && let Some((pw, ph)) = picture_size(y_label) {
@@ -3075,6 +3076,31 @@ pub(crate) fn axes_label_svg_at(
   svg
 }
 
+/// Where the text of an x-axis label starting at `left` is anchored, and
+/// the SVG `text-anchor` it takes there. The lines of a multi-line label are
+/// centered on its widest one, as Wolfram sets a string with line breaks,
+/// unless the label is a `Column`, which lines them up at an edge. `lines` is
+/// the label's markup, set at `font_size` where it names no size itself.
+pub(crate) fn x_label_anchor(
+  label: &str,
+  lines: &[String],
+  left: f64,
+  font_size: f64,
+) -> (f64, &'static str) {
+  if lines.len() < 2 {
+    return (left, "start");
+  }
+  let width = lines
+    .iter()
+    .map(|line| plot_padding::sized_text_width(line, font_size, 1.0))
+    .fold(0.0, f64::max);
+  let alignment = crate::functions::graphics::axes_label_alignment(label);
+  (
+    alignment.anchor_x(left + width / 2.0, width),
+    alignment.text_anchor(),
+  )
+}
+
 /// How far (at `size`) a subscript on the last line of an axis label
 /// reaches below that line's descenders; 0 without one.
 pub(crate) fn label_subscript_drop(label: &str, size: f64) -> f64 {
@@ -3086,6 +3112,7 @@ pub(crate) fn label_subscript_drop(label: &str, size: f64) -> f64 {
 /// The SVG markup of an axis label, one entry per line of the label (a
 /// `"a\nb"` string has two).
 fn label_markup_lines(label: &str) -> Vec<String> {
+  let label = &*crate::functions::graphics::without_alignment_mark(label);
   // Axis and frame labels are set in TraditionalForm: a one-letter symbol
   // in a plain string's box code is italic, its text upright. A styled
   // label arrives as finished markup, typeset that way already.
@@ -5339,7 +5366,7 @@ fn intern_font_family(family: &str) -> &'static str {
 
 /// The `FontFamily -> "name"` among style directives (at any depth of
 /// lists and `Directive`s); the last one wins.
-fn style_font_family(items: &[Expr]) -> Option<&'static str> {
+pub(crate) fn style_font_family(items: &[Expr]) -> Option<&'static str> {
   let mut found = None;
   for item in items {
     match item {
@@ -6889,6 +6916,10 @@ pub(crate) fn plot_labels_svg(
     if sl.italic || opts.label_style.is_some_and(|s| s.italic) {
       style_attrs.push_str(" font-style=\"italic\"");
     }
+    let title_family = sl.font_family.map_or_else(
+      || label_family.clone(),
+      crate::functions::graphics::svg_escape,
+    );
     let title_pitch = line_pitch(fs / sf) * sf;
     labels_svg.push_str(&title_frame_svg(sl, cx, ty, fs, sf, title_pitch));
     let crate::functions::chart::AlignedTitle {
@@ -6921,6 +6952,7 @@ pub(crate) fn plot_labels_svg(
         ty,
         fs,
         &fill,
+        &title_family,
         &style_attrs,
         sf,
       ));
@@ -6930,7 +6962,7 @@ pub(crate) fn plot_labels_svg(
     let preserve_attr = preserve_blanks_attr(&body);
     labels_svg.push_str(&format!(
       "<text x=\"{tx:.1}\" y=\"{ty:.1}\" text-anchor=\"{anchor}\" \
-         font-family=\"{label_family}\" font-size=\"{fs:.0}\" \
+         font-family=\"{title_family}\" font-size=\"{fs:.0}\" \
          fill=\"{fill}\"{style_attrs}{preserve_attr}>{body}</text>\n",
     ));
   }
@@ -7053,11 +7085,21 @@ fn chart_title_svg(
     ty
   };
   let frame = title_frame_svg(sl, cx, ty, fs, sf, pitch);
+  let family = sl.family_attr("sans-serif");
   if !sl.segments.is_empty() {
     // Center the line on the band the tallest picture claims.
     let ty = ty + sl.extra_line_count() as f64 * pitch / 2.0;
     return frame
-      + &inline_segments_svg(&sl.segments, cx, ty, fs, fill, style_attrs, sf);
+      + &inline_segments_svg(
+        &sl.segments,
+        cx,
+        ty,
+        fs,
+        fill,
+        &family,
+        style_attrs,
+        sf,
+      );
   }
   // The boldness of a chart's `LabelStyle` reaches the title through its
   // style attributes.
@@ -7067,7 +7109,7 @@ fn chart_title_svg(
   frame
     + &format!(
       "<text x=\"{x:.decimals$}\" y=\"{ty:.decimals$}\" text-anchor=\"{anchor}\" \
-       font-family=\"sans-serif\" font-size=\"{fs:.0}\" \
+       font-family=\"{family}\" font-size=\"{fs:.0}\" \
        fill=\"{fill}\"{style_attrs}>{body}</text>\n",
     )
 }
@@ -7076,12 +7118,14 @@ fn chart_title_svg(
 /// right and centered on `cx`. `ty` is the text baseline; each picture is
 /// centered on the text's x-height line. Lengths are in render units, with
 /// `sf` render units per nominal point.
+#[allow(clippy::too_many_arguments)]
 fn inline_segments_svg(
   segments: &[crate::functions::chart::LabelSegment],
   cx: f64,
   ty: f64,
   fs: f64,
   fill: &str,
+  family: &str,
   style_attrs: &str,
   sf: f64,
 ) -> String {
@@ -7093,7 +7137,7 @@ fn inline_segments_svg(
   for (seg, w) in segments.iter().zip(&widths) {
     match seg {
       LabelSegment::Text(m) => out.push_str(&format!(
-        "<text x=\"{x:.1}\" y=\"{ty:.1}\" font-family=\"sans-serif\" \
+        "<text x=\"{x:.1}\" y=\"{ty:.1}\" font-family=\"{family}\" \
          font-size=\"{fs:.0}\" fill=\"{fill}\"{style_attrs} \
          xml:space=\"preserve\">{m}</text>\n"
       )),

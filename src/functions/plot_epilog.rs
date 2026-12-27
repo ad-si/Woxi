@@ -89,6 +89,8 @@ struct EpilogStyle {
   bold: bool,
   italic: bool,
   font_size: Option<f64>,
+  /// The `FontFamily` such a `Style` sets (interned).
+  font_family: Option<&'static str>,
   /// Whether the overlay is clipped to the plotting rectangle, so a
   /// `Line` running far past the frame can be cut down to it beforehand.
   clipped: bool,
@@ -116,6 +118,7 @@ impl EpilogStyle {
       bold: false,
       italic: false,
       font_size: None,
+      font_family: None,
       clipped: false,
     }
   }
@@ -604,6 +607,11 @@ fn apply_font_directive(expr: &Expr, style: &mut EpilogStyle) {
         if let Some(c) = parse_color(replacement) {
           style.color = c;
         }
+      }
+      Some("FontFamily") => {
+        style.font_family =
+          crate::functions::plot::style_font_family(std::slice::from_ref(expr))
+            .or(style.font_family);
       }
       _ => {}
     },
@@ -1360,6 +1368,13 @@ fn render_item(
           let bold = style.bold || styled.as_ref().is_some_and(|s| s.bold);
           let italic =
             style.italic || styled.as_ref().is_some_and(|s| s.italic);
+          let family = crate::functions::graphics::svg_escape(
+            styled
+              .as_ref()
+              .and_then(|s| s.font_family)
+              .or(style.font_family)
+              .unwrap_or("sans-serif"),
+          );
           let mut font_attrs = String::new();
           if bold {
             font_attrs.push_str(" font-weight=\"bold\"");
@@ -1613,7 +1628,7 @@ fn render_item(
           );
           out.push_str(&format!(
             "<text x=\"{line_x:.1}\" y=\"{py:.1}\" text-anchor=\"{text_anchor}\" \
-             dominant-baseline=\"middle\" font-family=\"sans-serif\" \
+             dominant-baseline=\"middle\" font-family=\"{family}\" \
              font-size=\"{font_size:.0}\"{font_attrs} xml:space=\"preserve\" \
              {fill}{rotate_attr}>{label}</text>\n",
           ));
