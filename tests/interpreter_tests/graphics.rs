@@ -4268,10 +4268,11 @@ mod graphics {
       );
     }
 
-    /// A symbolic `Graphics[…]` inset with no `size` keeps the size it would
-    /// have on its own. It used to be folded into the enclosing picture's
-    /// coordinates, so a unit-radius scene inset into a picture measured in
-    /// hundreds of units collapsed to a sub-pixel dot.
+    /// A symbolic `Graphics[…]` inset with no `size` is drawn at the size of
+    /// its own picture (reduced to 180 points, as for any picture inside
+    /// another construct). It used to be folded into the enclosing
+    /// picture's coordinates, so a unit-radius scene inset into a picture
+    /// measured in hundreds of units collapsed to a sub-pixel dot.
     #[test]
     fn a_sizeless_graphics_inset_keeps_its_natural_size() {
       let svg = export_svg(
@@ -4286,9 +4287,9 @@ mod graphics {
         .0
         .to_string();
       assert!(
-        nested.contains("width=\"360.00\"")
-          && nested.contains("height=\"360.00\""),
-        "the inset keeps its own natural size: {nested}"
+        nested.contains("width=\"180.00\"")
+          && nested.contains("height=\"180.00\""),
+        "the inset is drawn at its reduced natural size: {nested}"
       );
     }
 
@@ -90481,6 +90482,58 @@ mod generalized_bar_chart {
     assert!(
       svg.contains("width='50'") && svg.contains("height='20'"),
       "small image must not be rescaled: {svg}"
+    );
+  }
+
+  /// An inset `Graphics` with neither a `size` nor an `ImageSize` of its own
+  /// is drawn at the reduced 180-point width a notebook gives a picture
+  /// inside another construct, not at its standalone 360 points.
+  #[test]
+  fn a_sizeless_inset_graphic_is_drawn_at_half_its_own_width() {
+    let svg = export_svg(
+      "Graphics[{Line[{{0, 0}, {5, 0}}], Inset[Graphics[{Line[{{0, 0}, \
+       {1, 1}}]}, PlotRange -> {{0, 2}, {-1, 1}}], {2, -1}]}, \
+       PlotRange -> {{-2, 6}, {-4, 1}}, ImageSize -> 500]",
+    );
+    assert!(
+      svg.contains("width=\"180.00\"") && !svg.contains("width=\"360.00\""),
+      "inset graphic must be 180 points wide: {svg}"
+    );
+  }
+
+  /// An inset picture that sets its own `ImageSize` keeps it.
+  #[test]
+  fn an_inset_graphic_with_its_own_image_size_keeps_it() {
+    let svg = export_svg(
+      "Graphics[{Line[{{0, 0}, {5, 0}}], Inset[Graphics[{Line[{{0, 0}, \
+       {1, 1}}]}, ImageSize -> 120], {2, -1}]}, \
+       PlotRange -> {{-2, 6}, {-4, 1}}, ImageSize -> 500]",
+    );
+    assert!(
+      svg.contains("width=\"120.00\""),
+      "inset graphic must keep its 120-point width: {svg}"
+    );
+  }
+
+  /// A sizeless inset image is drawn at half the size it shows alone; an
+  /// explicit inset size still decides it.
+  #[test]
+  fn a_sizeless_inset_image_is_drawn_at_half_its_own_size() {
+    let svg = export_svg(
+      "Graphics[{Inset[Image[ConstantArray[0.5, {40, 100}]], {0, 0}]}, \
+       PlotRange -> 1, ImageSize -> 300]",
+    );
+    assert!(
+      svg.contains("width=\"50.00\"") && svg.contains("height=\"20.00\""),
+      "inset image must be drawn at 50 x 20 points: {svg}"
+    );
+    let sized = export_svg(
+      "Graphics[{Inset[Image[ConstantArray[0.5, {40, 100}]], {0, 0}, \
+       Center, 1]}, PlotRange -> 1, ImageSize -> 300]",
+    );
+    assert!(
+      !sized.contains("width=\"50.00\""),
+      "an explicit inset size is not halved: {sized}"
     );
   }
 
