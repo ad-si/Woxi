@@ -737,9 +737,6 @@ impl ControlState {
         is_real,
         exact_value,
         exact_code,
-        step,
-        min,
-        max,
         unit,
         ..
       } => {
@@ -770,19 +767,11 @@ impl ControlState {
           *exact_value =
             (!matches!(expr, Expr::Real(_) | Expr::BigFloat(..))).then_some(v);
           // A machine real assigned to a slider whose spec was all exact
-          // integers (`{c, -2, 2}`) shows Wolfram's slider is continuous.
-          // Its step only gives way when the value lies off the step's
-          // grid: a whole-number real (`100.` on `{h, low + 1, 140, 1}`,
-          // as a saved dump records a slider with dynamic bounds) is
-          // still a position that step produces.
-          if matches!(expr, Expr::Real(_)) && !*is_real {
+          // integers (`{c, -2, 2}`) keeps the variable real. The step stays
+          // the spec's own, even when the value lies off its grid: `{a, 0,
+          // 360, 1}` showing `289.9` still moves in whole units.
+          if matches!(expr, Expr::Real(_)) {
             *is_real = true;
-            let span = (*max - *min).abs();
-            let k = (v - *min) / *step;
-            let on_grid = *step > 0.0 && (k - k.round()).abs() < 1e-9;
-            if span > 0.0 && !on_grid {
-              *step = span / 100.0;
-            }
           }
         } else if *unit == SliderUnit::Plain
           && !matches!(&expr, Expr::Identifier(s)
@@ -1315,8 +1304,10 @@ pub struct TooltipRegion {
 /// Find the shapes of every `Tooltip` the renderer marked in `svg` (see
 /// `woxi::functions::graphics::TOOLTIP_HIT_ID_PREFIX`). The picture is laid
 /// out with the embedded fonts, so a tooltip on a `Text` gets the area of
-/// its glyphs. A tooltip nested in another one comes after it, so the
-/// innermost label is the one on top.
+/// its glyphs, and one on a slanted or curved line gets a chain of small
+/// areas hugging the stroke instead of the whole box the line spans. A
+/// tooltip nested in another one comes after it, so the innermost label is
+/// the one on top.
 pub fn tooltip_regions_of(svg: &str) -> Vec<TooltipRegion> {
   use resvg::usvg;
   use std::sync::{Arc, OnceLock};
@@ -1342,7 +1333,22 @@ pub fn tooltip_regions_of(svg: &str) -> Vec<TooltipRegion> {
       if let usvg::Node::Group(g) = node {
         if let Some(text) = tooltip_text_from_hit_id(g.id()) {
           let r = g.abs_bounding_box();
-          if r.width() > 0.0 || r.height() > 0.0 {
+          let mut strokes = Vec::new();
+          if r.width().min(r.height()) > 2.0 * STROKE_HOVER_PAD
+            && collect_bare_strokes(g, &mut strokes)
+          {
+            out.extend(strokes.iter().flat_map(|line| {
+              stroke_hover_areas(line).into_iter().map(|[x, y, w, h]| {
+                TooltipRegion {
+                  x,
+                  y,
+                  width: w,
+                  height: h,
+                  text: text.clone(),
+                }
+              })
+            }));
+          } else if r.width() > 0.0 || r.height() > 0.0 {
             out.push(TooltipRegion {
               x: r.x(),
               y: r.y(),
@@ -1359,6 +1365,120 @@ pub fn tooltip_regions_of(svg: &str) -> Vec<TooltipRegion> {
   let mut regions = Vec::new();
   walk(tree.root(), &mut regions);
   regions
+}
+
+/// How far (in pixels) the hover area of a stroked line reaches past it.
+const STROKE_HOVER_PAD: f32 = 4.0;
+
+/// Collect the lines (in the picture's pixel coordinates) `group` strokes
+/// without filling anything. Returns `false` when it draws anything else (a
+/// filled shape, a text, an image), whose area is its bounding box.
+fn collect_bare_strokes(
+  group: &resvg::usvg::Group,
+  out: &mut Vec<Vec<(f32, f32)>>,
+) -> bool {
+  use resvg::usvg::{Node, tiny_skia_path::PathSegment};
+  // Straight steps a curved segment is walked in.
+  const CURVE_STEPS: usize = 16;
+  group.children().iter().all(|node| match node {
+    Node::Group(g) => collect_bare_strokes(g, out),
+    Node::Path(p) if p.fill().is_none() && p.stroke().is_some() => {
+      let Some(path) = p.data().clone().transform(p.abs_transform()) else {
+        return false;
+      };
+      let mut line: Vec<(f32, f32)> = Vec::new();
+      for segment in path.segments() {
+        let from = line.last().copied().unwrap_or_default();
+        let mut curve = |at: &dyn Fn(f32, f32) -> (f32, f32)| {
+          line.extend((1..=CURVE_STEPS).map(|i| {
+            let t = i as f32 / CURVE_STEPS as f32;
+            at(t, 1.0 - t)
+          }));
+        };
+        match segment {
+          PathSegment::MoveTo(p) => {
+            out.push(std::mem::replace(&mut line, vec![(p.x, p.y)]));
+          }
+          PathSegment::LineTo(p) => line.push((p.x, p.y)),
+          PathSegment::QuadTo(c, p) => curve(&|t, s| {
+            let mix =
+              |a: f32, b: f32, d: f32| s * s * a + 2.0 * s * t * b + t * t * d;
+            (mix(from.0, c.x, p.x), mix(from.1, c.y, p.y))
+          }),
+          PathSegment::CubicTo(c1, c2, p) => curve(&|t, s| {
+            let mix = |a: f32, b: f32, d: f32, e: f32| {
+              s * s * s * a
+                + 3.0 * s * s * t * b
+                + 3.0 * s * t * t * d
+                + t * t * t * e
+            };
+            (mix(from.0, c1.x, c2.x, p.x), mix(from.1, c1.y, c2.y, p.y))
+          }),
+          PathSegment::Close => line.extend(line.first().copied()),
+        }
+      }
+      out.push(line);
+      true
+    }
+    _ => false,
+  })
+}
+
+/// The hover areas (`[x, y, width, height]`) of a stroked line: short
+/// stretches of it, each padded by [`STROKE_HOVER_PAD`], so a label shows
+/// only while the pointer is near the line.
+fn stroke_hover_areas(line: &[(f32, f32)]) -> Vec<[f32; 4]> {
+  // The longest stretch, either way, one area covers.
+  const MAX_EXTENT: f32 = 8.0;
+  let mut areas = Vec::new();
+  // The bounds (x0, y0, x1, y1) of the stretch being gathered.
+  let mut open: Option<[f32; 4]> = None;
+  let mut close = |[x0, y0, x1, y1]: [f32; 4]| {
+    areas.push([
+      x0 - STROKE_HOVER_PAD,
+      y0 - STROKE_HOVER_PAD,
+      x1 - x0 + 2.0 * STROKE_HOVER_PAD,
+      y1 - y0 + 2.0 * STROKE_HOVER_PAD,
+    ]);
+  };
+  for pair in line.windows(2) {
+    let ((ax, ay), (bx, by)) = (pair[0], pair[1]);
+    let steps = ((bx - ax).abs().max((by - ay).abs()) / MAX_EXTENT)
+      .ceil()
+      .max(1.0) as usize;
+    for i in 0..steps {
+      let at = |k: usize| {
+        let t = k as f32 / steps as f32;
+        (ax + t * (bx - ax), ay + t * (by - ay))
+      };
+      let ((px, py), (qx, qy)) = (at(i), at(i + 1));
+      let step = [px.min(qx), py.min(qy), px.max(qx), py.max(qy)];
+      let joined = open.map(|o| {
+        [
+          o[0].min(step[0]),
+          o[1].min(step[1]),
+          o[2].max(step[2]),
+          o[3].max(step[3]),
+        ]
+      });
+      open = match (joined, open) {
+        (Some(j), _)
+          if j[2] - j[0] <= MAX_EXTENT && j[3] - j[1] <= MAX_EXTENT =>
+        {
+          Some(j)
+        }
+        (_, Some(done)) => {
+          close(done);
+          Some(step)
+        }
+        _ => Some(step),
+      };
+    }
+  }
+  if let Some(last) = open {
+    close(last);
+  }
+  areas
 }
 
 /// A `Slider`/`Manipulator`/`Animator` drawn in a rendered picture: the
@@ -9104,10 +9224,10 @@ mod tests {
 
   /// Regression: a saved whole-number machine real (`b = 100.`, as a dump
   /// records a slider whose bounds are dynamic) keeps the spec's explicit
-  /// integer step instead of falling back to a hundredth of the range,
-  /// while a real off that grid still makes the slider continuous.
+  /// integer step instead of falling back to a hundredth of the range, and
+  /// so does a real off that step's grid.
   #[test]
-  fn saved_whole_real_keeps_explicit_integer_step() {
+  fn saved_real_keeps_explicit_integer_step() {
     let expr = woxi::interpret_to_expr(
       "Manipulate[{a, b}, {{a, 20}, 0, b - 1, 1}, {{b, 50}, a + 1, 90, 1}]",
     )
@@ -9121,11 +9241,40 @@ mod tests {
     assert_eq!(step_of(&state.controls[1]), 1.0);
     assert_eq!(state.controls[1].current_code(), "50.");
     state.controls[0].set_current_from_code("20.5");
-    let ControlState::Continuous { min, max, step, .. } = &state.controls[0]
-    else {
-      panic!("expected a slider");
-    };
-    assert!((*step - (*max - *min) / 100.0).abs() < 1e-12, "got {step}");
+    assert_eq!(step_of(&state.controls[0]), 1.0);
+    assert_eq!(state.controls[0].current_code(), "20.5");
+  }
+
+  /// Regression: a body that loads a preset assigns a slider's variable a
+  /// real between two steps (`w = 47.25` on `{w, 0, 180, 1}`). The slider
+  /// shows that value but keeps moving in the spec's own steps, while a
+  /// slider without a step keeps its hundredth of the range.
+  #[test]
+  fn off_grid_real_set_by_the_body_keeps_explicit_slider_step() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[If[preset != loaded, w = 47.25; h = 3.21; loaded = preset]; \
+       {w, h}, {{preset, 1}, {1, 2}}, {{w, 10}, 0, 180, 1}, \
+       {{h, 5}, 0, 50}, {{loaded, 0}, ControlType -> None}]",
+    )
+    .expect("parse Manipulate expr");
+    let state = ManipulateState::from_expr(&expr).expect("build widget");
+    let sliders: Vec<(String, f64, String)> = state
+      .controls
+      .iter()
+      .filter_map(|c| match c {
+        ControlState::Continuous { name, step, .. } => {
+          Some((name.clone(), *step, c.current_code()))
+        }
+        _ => None,
+      })
+      .collect();
+    assert_eq!(
+      sliders,
+      vec![
+        ("w".to_string(), 1.0, "47.25".to_string()),
+        ("h".to_string(), 0.5, "3.21".to_string())
+      ]
+    );
   }
 
   /// Regression: a narrow exact-integer range such as `{r, 0, 2}` or
@@ -19106,6 +19255,77 @@ mod tooltip_region_tests {
     let center = note.x + note.width / 2.0;
     assert!((center - 200.0).abs() < 4.0, "{note:?}");
     assert!(note.y + note.height < 100.0, "{note:?}");
+  }
+
+  /// The labels whose hover area covers a point of the picture, in pixels.
+  fn tooltips_at(state: &ManipulateState, x: f32, y: f32) -> Vec<&str> {
+    let mut texts: Vec<&str> = state
+      .tooltip_regions
+      .iter()
+      .filter(|r| {
+        (r.x..=r.x + r.width).contains(&x)
+          && (r.y..=r.y + r.height).contains(&y)
+      })
+      .map(|r| r.text.as_str())
+      .collect();
+    texts.dedup();
+    texts
+  }
+
+  /// A `Tooltip` on a slanted line, or on a circle's outline, shows near the
+  /// stroke only. Regression: the whole bounding box of the line reacted.
+  #[test]
+  fn tooltip_on_a_stroke_hugs_the_line() {
+    let code = r#"Manipulate[
+      Graphics[{Tooltip[Line[{{0, 0}, {w, 4}}], "diagonal"],
+        Tooltip[Circle[{6, 2}, 1], "ring"]},
+        PlotRange -> {{0, 8}, {0, 4}}, ImageSize -> 400],
+      {{w, 4, "w"}, 1, 4}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state = ManipulateState::from_expr(&expr).expect("should build");
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    // 50 pixels per unit; y runs downwards.
+    assert_eq!(tooltips_at(&state, 100.0, 100.0), ["diagonal"]);
+    assert_eq!(tooltips_at(&state, 50.0, 150.0), ["diagonal"]);
+    assert!(tooltips_at(&state, 50.0, 50.0).is_empty());
+    assert!(tooltips_at(&state, 150.0, 150.0).is_empty());
+    assert_eq!(tooltips_at(&state, 350.0, 100.0), ["ring"]);
+    assert_eq!(tooltips_at(&state, 300.0, 50.0), ["ring"]);
+    assert!(tooltips_at(&state, 300.0, 100.0).is_empty());
+  }
+
+  /// Curves labeled with `Tooltip` inside a `Plot` that `Show` layers with
+  /// other graphics, all in a `Column`: each curve keeps its hover label,
+  /// near the curve only. Regression: `Show` dropped the labels.
+  #[test]
+  fn plot_tooltips_survive_show_with_graphics() {
+    let code = r#"Manipulate[
+      Column[{"title", Show[{
+        Plot[{Tooltip[x, Text@Row[{Style["y", Italic], " = x"}]],
+          Tooltip[a x^2, "parabola"]}, {x, 0, 1},
+          PlotRange -> {{0, 1}, {0, 1}}, ImageSize -> 400],
+        Graphics[{Green, Arrow[{{0.5, 0}, {0.5, 0.4}}]}]}]}],
+      {{a, 1, "a"}, 0.5, 1}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state = ManipulateState::from_expr(&expr).expect("should build");
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    for label in ["y = x", "parabola"] {
+      let areas: Vec<_> = state
+        .tooltip_regions
+        .iter()
+        .filter(|r| r.text == label)
+        .collect();
+      assert!(areas.len() > 10, "{label}: {} areas", areas.len());
+      assert!(
+        areas.iter().all(|r| r.width < 20.0 && r.height < 20.0),
+        "{label}: {areas:?}"
+      );
+      let left = areas.iter().map(|r| r.x).fold(f32::INFINITY, f32::min);
+      let right = areas.iter().map(|r| r.x + r.width).fold(0.0, f32::max);
+      assert!(right - left > 300.0, "{label} spans {left}..{right}");
+    }
   }
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a

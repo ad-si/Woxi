@@ -4263,7 +4263,7 @@ GaussianSymplecticMatrixDistribution,"",,,10.3,4356
 GeoGroup,"",🚫,,10.0,4356
 HeatTemperatureCondition,"",,,12.2,4356
 InputAssumptions,"",🚫,,8.0,4356
-ItemAspectRatio,"",,,6.0,4356
+ItemAspectRatio,"Option of GraphicsGrid specifying the ratio of height to width of each item's region",✅,none,6.0,4356
 KnownUnitQ,"Tests whether an expression is a recognized unit specification",✅,pure,9.0,4356
 LeftVector,"Operator without built-in meaning displayed infix",✅,pure,3.0,4356
 LinearSolveFunction,"",,,5.0,4356

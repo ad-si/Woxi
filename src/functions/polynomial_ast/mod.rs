@@ -7,6 +7,7 @@ use crate::functions::math_ast::{
   gcd_i128, is_sqrt, lcm_i128, make_sqrt, rat_reduce, rat_reduce_bigint,
 };
 
+mod analytic_zeros;
 mod apart;
 mod cancel;
 pub mod coefficient;
@@ -51,7 +52,7 @@ mod simplify;
 pub(crate) use simplify::collect_variables;
 pub mod solve;
 mod solve_logarithmic;
-mod solve_periodic;
+pub(crate) mod solve_periodic;
 mod sparse_roots;
 pub(crate) use sparse_roots::sparse_real_root_value;
 mod symmetric_reduction;

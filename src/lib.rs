@@ -446,6 +446,20 @@ pub fn set_dark_mode(enabled: bool) {
   DARK_MODE.with(|d| *d.borrow_mut() = enabled);
 }
 
+/// Run `f` in light mode, whatever the current theme. Bitmaps are painted on
+/// white paper, so what goes on them must not take a dark page's colors.
+pub(crate) fn with_light_mode<T>(f: impl FnOnce() -> T) -> T {
+  struct Restore(bool);
+  impl Drop for Restore {
+    fn drop(&mut self) {
+      set_dark_mode(self.0);
+    }
+  }
+  let _restore = Restore(is_dark_mode());
+  set_dark_mode(false);
+  f()
+}
+
 // Captured graphical output (SVG) from Plot and related functions
 thread_local! {
     static CAPTURED_GRAPHICS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -3219,6 +3233,48 @@ pub fn binding_source_parse_count() -> usize {
 thread_local! {
   static BINDING_SOURCE_PARSES: std::cell::Cell<usize> =
     const { std::cell::Cell::new(0) };
+}
+
+/// Record `value` as the parse of `source`, the text it was just written as.
+///
+/// The state a Manipulate body leaves behind is written to a source string
+/// and installed again for the next frame. A simulation changes it on every
+/// frame, so without this each frame parsed a text it had only just printed
+/// (all particles, and the picture drawn from them), which took longer than
+/// computing the frame. Only values whose text reads back as the same
+/// expression are recorded; anything else is still parsed from its source.
+pub(crate) fn remember_binding_value(source: &str, value: &syntax::Expr) {
+  fn reads_back(e: &syntax::Expr) -> bool {
+    use syntax::Expr;
+    match e {
+      Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::String(_)
+      | Expr::Identifier(_)
+      | Expr::Constant(_) => true,
+      Expr::Real(x) => x.is_finite(),
+      Expr::List(items) => items.iter().all(reads_back),
+      Expr::FunctionCall { args, .. } => args.iter().all(reads_back),
+      Expr::Rule {
+        pattern,
+        replacement,
+      } => reads_back(pattern) && reads_back(replacement),
+      Expr::BinaryOp { left, right, .. } => {
+        reads_back(left) && reads_back(right)
+      }
+      Expr::UnaryOp { operand, .. } => reads_back(operand),
+      _ => false,
+    }
+  }
+  if !reads_back(value) {
+    return;
+  }
+  BINDING_PARSE_CACHE.with(|c| {
+    let mut cache = c.borrow_mut();
+    if !cache.entries.contains_key(source) {
+      cache.insert(source, std::rc::Rc::new(vec![(1, value.clone())]));
+    }
+  });
 }
 
 /// The value a binding's source text evaluates to, reusing an earlier parse

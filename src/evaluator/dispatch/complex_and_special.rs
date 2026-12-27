@@ -6320,6 +6320,34 @@ fn default_box_form(expr: &Expr) -> Expr {
     Expr::FunctionCall { name, args } if name == "Not" && args.len() == 1 => {
       row_box(vec![str_expr("!"), box_infix_operand(&args[0], name)])
     }
+    // An operator-only head sets its operands around its character, as its
+    // printed form does: `Tilde[a, b]` → RowBox[{a, "∼", b}], an operand
+    // binding no tighter in parentheses, `(a + b) ⊕ c`.
+    Expr::FunctionCall { name, args }
+      if args.len() >= 2 && crate::syntax::inert_infix_char(name).is_some() =>
+    {
+      let sep = crate::syntax::inert_infix_char(name).unwrap();
+      let mut parts = Vec::new();
+      for (i, arg) in args.iter().enumerate() {
+        if i > 0 {
+          parts.push(str_expr(sep));
+        }
+        let boxed = expr_to_box_form(arg);
+        parts.push(
+          if crate::syntax::inert_infix_operand_bracketed(
+            name,
+            arg,
+            i,
+            args.len(),
+          ) {
+            paren_box(boxed)
+          } else {
+            boxed
+          },
+        );
+      }
+      row_box(parts)
+    }
     // List → RowBox[{"{", RowBox[{elem, ",", elem, ...}], "}"}]
     Expr::List(items) => {
       let mut parts = Vec::new();
@@ -17855,6 +17883,23 @@ fn compute_region_centroid(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         _ => unevaluated(),
       },
+      // RegularPolygon[n] / [r, n] / [{r, θ}, n] / [{x, y}, rspec, n] — a
+      // regular polygon is symmetric about its center, so that is its
+      // centroid whatever the radius or rotation.
+      "RegularPolygon" => {
+        let valid_n = |n: &Expr| matches!(n, Expr::Integer(k) if *k >= 3);
+        match args.len() {
+          1 | 2 if valid_n(&args[args.len() - 1]) => {
+            Ok(Expr::List(vec![Expr::Integer(0), Expr::Integer(0)].into()))
+          }
+          3 if valid_n(&args[2])
+            && matches!(&args[0], Expr::List(c) if c.len() == 2) =>
+          {
+            Ok(args[0].clone())
+          }
+          _ => unevaluated(),
+        }
+      }
       // Ellipsoid[center, {r1, ...}] — centroid is the center (works for any
       // dimension since an ellipsoid is symmetric about its center).
       "Ellipsoid" if args.len() == 2 && matches!(&args[0], Expr::List(_)) => {
