@@ -54,7 +54,7 @@ pub fn dispatch_datetime_functions(
       return Some(result);
     }
     "DateList" => {
-      return Some(crate::functions::datetime_ast::date_list_ast(args));
+      return Some(crate::functions::datetime_ast::date_list(args, false));
     }
     // Date[]: the current date as {y, m, d, h, min, s}, the same list
     // DateList[] gives.

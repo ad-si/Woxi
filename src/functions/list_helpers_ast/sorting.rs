@@ -474,6 +474,57 @@ fn atomic_object_order(a: &Expr, b: &Expr) -> Option<std::cmp::Ordering> {
   }
 }
 
+/// The order of `NumericalSort`: numbers and numeric expressions by their
+/// value (complex ones by their real part) before everything else, lists by
+/// their length and then entry by entry, and the rest in canonical order.
+pub fn numerical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
+  use std::cmp::Ordering;
+  // The real part, then the imaginary part by size and by sign.
+  type Value = (f64, f64, f64);
+  fn value(e: &Expr) -> Option<Value> {
+    let real = |v: f64| Some((v, 0.0, 0.0));
+    match e {
+      Expr::Identifier(i) | Expr::Constant(i) if i == "Infinity" => {
+        return real(f64::INFINITY);
+      }
+      _ if crate::functions::math_ast::is_neg_infinity(e) => {
+        return real(f64::NEG_INFINITY);
+      }
+      Expr::Identifier(i) if i != "I" => return None,
+      Expr::String(_) | Expr::List(_) => return None,
+      _ => {}
+    }
+    if let Some(v) = crate::functions::math_ast::expr_to_f64(e) {
+      return real(v);
+    }
+    let n = crate::evaluator::evaluate_expr_to_expr(&crate::helpers::call(
+      "N",
+      vec![e.clone()],
+    ))
+    .ok()?;
+    if let Some(v) = crate::functions::math_ast::expr_to_f64(&n) {
+      return real(v);
+    }
+    crate::functions::math_ast::try_extract_complex_f64(&n)
+      .map(|(re, im)| (re, im.abs(), im))
+  }
+  if let (Expr::List(la), Expr::List(lb)) = (a, b) {
+    return la.len().cmp(&lb.len()).then_with(|| {
+      la.iter()
+        .zip(lb.iter())
+        .map(|(x, y)| numerical_cmp(x, y))
+        .find(|order| *order != Ordering::Equal)
+        .unwrap_or(Ordering::Equal)
+    });
+  }
+  match (value(a), value(b)) {
+    (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
+    (Some(_), None) => Ordering::Less,
+    (None, Some(_)) => Ordering::Greater,
+    (None, None) => canonical_cmp(a, b),
+  }
+}
+
 pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   if let Some(order) = atomic_object_order(a, b) {
     return order;
@@ -1201,12 +1252,8 @@ pub fn sort_by_ast(list: &Expr, func: &Expr) -> Result<Expr, InterpreterError> {
         .collect::<Result<_, InterpreterError>>()?;
 
       crate::functions::list_helpers_ast::stable_sort_by(&mut keyed, |a, b| {
-        let key_ord = canonical_cmp(&a.1, &b.1);
-        if key_ord == std::cmp::Ordering::Equal {
-          canonical_cmp(&(a.0).1, &(b.0).1)
-        } else {
-          key_ord
-        }
+        // (Values with equal keys keep their order.)
+        canonical_cmp(&a.1, &b.1)
       });
 
       Ok(Expr::Association(
@@ -1355,7 +1402,17 @@ pub fn position_extreme_ast(
     let n = match &args[1] {
       Expr::Integer(n) if *n >= 0 => Some(*n as usize),
       Expr::Identifier(s) if s == "Automatic" => None,
-      _ => return unevaluated(),
+      _ => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!(
+            "{name}::intpma: Positive machine-sized integer or Automatic \
+             expected at position 2 in "
+          ),
+          &crate::helpers::unevaluated(name, args),
+          ".",
+        ));
+        return unevaluated();
+      }
     };
     return Ok(keep_extreme_groups(&groups, n, largest));
   }
@@ -1726,6 +1783,7 @@ pub fn ordering_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       fc_args.as_slice()
     }
     _ => {
+      emit_nonatomic_normal_message("OrderingBy", args);
       return Ok(unevaluated("OrderingBy", args));
     }
   };
@@ -2047,6 +2105,8 @@ pub fn is_atomic_arg(e: &Expr) -> bool {
   ) || matches!(e, Expr::FunctionCall { name, args }
       if (name == "Rational" || name == "Complex") && args.len() == 2)
     || crate::functions::predicate_ast::is_complex_number(e)
+    || matches!(e, Expr::FunctionCall { name, .. } if name == "Graph")
+      && crate::functions::predicate_ast::is_fully_atomic_object(e)
 }
 
 /// Emit `<F>::normal: Nonatomic expression expected at position 1 in <call>.`,

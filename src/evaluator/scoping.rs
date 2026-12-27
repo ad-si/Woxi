@@ -78,30 +78,38 @@ impl LocalSpecError {
   /// Emit the message under `head` (`Module`, `Block` or `With`), quoting the
   /// whole specification the way Wolfram does.
   fn emit(&self, head: &str, spec: &Expr) {
-    let spec = expr_to_string(spec);
-    let body = match self {
-      Self::NotSymbol(item) => format!(
-        "lvsym: Local variable specification {spec} contains {}, which is \
-         not a symbol or an assignment to a symbol.",
-        expr_to_string(item)
+    use crate::syntax::format_message_slots as slots;
+    let message = match self {
+      Self::NotSymbol(item) => slots(
+        &format!(
+          "{head}::lvsym: Local variable specification {{}} contains {{}}, which is not \
+         a symbol or an assignment to a symbol."
+        ),
+        &[spec, item],
       ),
-      Self::NeedsValue(item) => format!(
-        "lvws: Variable {} in local variable specification {spec} requires \
-         a value.",
-        expr_to_string(item)
+      Self::NeedsValue(item) => slots(
+        &format!(
+          "{head}::lvws: Variable {{}} in local variable specification {{}} requires a \
+         value."
+        ),
+        &[item, spec],
       ),
-      Self::BadAssignment { item, target } => format!(
-        "lvset: Local variable specification {spec} contains {}, which is \
-         an assignment to {}; only assignments to symbols are allowed.",
-        expr_to_string(item),
-        expr_to_string(target)
+      Self::BadAssignment { item, target } => slots(
+        &format!(
+          "{head}::lvset: Local variable specification {{}} contains {{}}, which is an \
+         assignment to {{}}; only assignments to symbols are allowed."
+        ),
+        &[spec, item, target],
       ),
-      Self::Duplicate(name) => format!(
-        "dup: Duplicate local variable {name} found in local variable \
-         specification {spec}."
+      Self::Duplicate(name) => slots(
+        &format!(
+          "{head}::dup: Duplicate local variable {{}} found in local variable \
+         specification {{}}."
+        ),
+        &[&crate::helpers::id_expr(name), spec],
       ),
     };
-    crate::emit_message(&format!("{head}::{body}"));
+    crate::emit_message(&message);
   }
 }
 
@@ -216,21 +224,23 @@ pub fn module_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // dynamically). Initializers evaluate first, in the enclosing scope
   // and before any renaming — Module[{a = 1, b = a}, ...] takes the
   // OUTER a for b.
-  let mut init_values: Vec<Option<Expr>> = Vec::new();
+  let mut init_values: Vec<(Option<Expr>, Vec<String>)> = Vec::new();
   for var in &local_vars {
-    init_values.push(match (&var.init, var.delayed) {
+    let shown = crate::shown_message_count();
+    let init = match (&var.init, var.delayed) {
       // `Module[{x := f[]}, …]` keeps the right-hand side unevaluated, the
       // way SetDelayed does; it is evaluated when the body reads `x`.
       (Some(expr), false) => Some(evaluate_expr_to_expr(expr)?),
       (Some(expr), true) => Some(expr.clone()),
       (None, _) => None,
-    });
+    };
+    init_values.push((init, crate::messages_shown_since(shown)));
   }
   let local_names: Vec<String> =
     local_vars.iter().map(|v| v.name.clone()).collect();
   let (mut body_owned, shadowed) =
     shield_nested_scopes(body_expr, &local_names);
-  for (var, init) in local_vars.iter().zip(init_values) {
+  for (var, (init, messages)) in local_vars.iter().zip(init_values) {
     let var_name = &var.name;
     let fresh = crate::functions::scoping::unique_symbol(var_name);
     body_owned = crate::syntax::rename_symbol(&body_owned, var_name, &fresh);
@@ -243,19 +253,15 @@ pub fn module_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         e.borrow_mut_own_value(&fresh)
           .insert(fresh.clone(), StoredValue::ExprVal(value))
       });
+      crate::evaluator::assignment::note_own_value_messages(&fresh, messages);
     }
   }
   let body_owned = restore_shadowed_names(body_owned, &shadowed);
   let body_expr = &body_owned;
 
-  // Evaluate body. Wolfram leaves Return[val] symbolic at Module's
-  // boundary — wrap any ReturnValue exception into a literal `Return[val]`
-  // so e.g. `Module[{}, Return[1]]` evaluates to `Return[1]`. The top-level
-  // display path in interpret() unwraps it back to `1` for the REPL.
-  let result = match evaluate_expr_to_expr(body_expr) {
-    Err(InterpreterError::ReturnValue(val)) => Ok(call1("Return", *val)),
-    other => other,
-  };
+  // Evaluate body. (A `Return[val]` stands: the definition around takes its
+  // value, and so does the top level.)
+  let result = evaluate_expr_to_expr(body_expr);
 
   // Handle Condition in body: evaluate test while locals are still in scope
 
@@ -308,6 +314,8 @@ pub fn block_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // neutralize a function (`Block[{Simp}, SetAttributes[Simp, HoldAll]; …]`
   // in Rubi) instead of running it.
   let mut prev: Vec<crate::evaluator::symbol_values::SymbolValues> = Vec::new();
+  let shown = crate::shown_message_count();
+  let mut initial_values: Vec<Expr> = Vec::new();
 
   for var in &local_vars {
     let var_name = &var.name;
@@ -324,6 +332,9 @@ pub fn block_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
     if let Some(evaluated) = init {
       let evaluated = crate::evaluator::assignment::own_value_expr(&evaluated);
+      if crate::shown_message_count() > shown {
+        initial_values.push(evaluated.clone());
+      }
       ENV.with(|e| {
         e.borrow_mut_own_value(var_name)
           .insert(var_name.clone(), StoredValue::ExprVal(evaluated))
@@ -331,14 +342,9 @@ pub fn block_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
-  // Evaluate body. Block, like Module, wraps any escaping Return[val]
-  // into a literal `Return[val]` Expr so the symbolic value matches
-  // wolframscript: `Block[{}, Return[42]]` ⇒ `Return[42]`. The top-level
-  // display path unwraps it for the REPL.
-  let result = match evaluate_expr_to_expr(body_expr) {
-    Err(InterpreterError::ReturnValue(val)) => Ok(call1("Return", *val)),
-    other => other,
-  };
+  // Evaluate body. (Like Module, Block leaves a `Return[val]` standing.)
+  let _settled = crate::SettledMessages::since(shown, &initial_values);
+  let result = evaluate_expr_to_expr(body_expr);
 
   // Handle Condition in body: evaluate test while locals are still in scope
   let result = match &result {
@@ -884,7 +890,10 @@ pub fn element_ast(x: &Expr, domain: &Expr) -> Result<Expr, InterpreterError> {
     }
   ) || matches!(x, Expr::FunctionCall { name, .. } if name == "Alternatives");
   if is_alternatives {
-    let alts = collect_alternatives(x);
+    let alts: Vec<Expr> = collect_alternatives(x)
+      .into_iter()
+      .map(|alt| without_unit_factors(&alt, domain_name).unwrap_or(alt))
+      .collect();
     let mut remaining = Vec::new();
     for alt in &alts {
       match is_member_of_domain(alt, domain_name) {
@@ -913,13 +922,17 @@ pub fn element_ast(x: &Expr, domain: &Expr) -> Result<Expr, InterpreterError> {
     return element_ast(&flat_alternatives(items.to_vec()), domain);
   }
 
+  if let Some(reduced) = without_unit_factors(x, domain_name) {
+    return element_ast(&reduced, domain);
+  }
+
   // Element[Plus[a, b, c, ...], Reals] / Integers / Rationals: drop any
   // summands already known to be in the domain — the remainder is in the
   // domain iff the original sum is. If everything drops out, the result is
   // True; if a single term remains, re-emit `Element[term, dom]`.
   if matches!(
     domain_name,
-    "Reals" | "Integers" | "Rationals" | "Algebraics" | "Complexes"
+    "Reals" | "Integers" | "Rationals" | "Algebraics"
   ) && let Expr::FunctionCall { name, args } = x
     && name == "Plus"
     && args.len() >= 2
@@ -979,6 +992,37 @@ pub fn element_ast(x: &Expr, domain: &Expr) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// `x` without the numeric factors that do not matter for whether it is in
+/// the domain: `2 x` is real when `x` is.
+fn without_unit_factors(x: &Expr, domain: &str) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = x else {
+    return None;
+  };
+  if name != "Times"
+    || !matches!(domain, "Reals" | "Integers" | "Rationals" | "Algebraics")
+  {
+    return None;
+  }
+  let unit = |f: &Expr| {
+    if domain == "Integers" {
+      matches!(f, Expr::Integer(-1))
+    } else {
+      crate::functions::predicate_ast::is_numeric_q(f)
+        && is_member_of_domain(f, domain) == Some(true)
+        && crate::functions::math_ast::try_eval_to_f64(f)
+          .is_some_and(|v| v != 0.0)
+    }
+  };
+  let rest: Vec<Expr> = args.iter().filter(|f| !unit(f)).cloned().collect();
+  if rest.is_empty() || rest.len() == args.len() {
+    return None;
+  }
+  Some(match <[Expr; 1]>::try_from(rest) {
+    Ok([single]) => single,
+    Err(rest) => call("Times", rest),
+  })
+}
+
 /// NotElement[x, domain] - Test non-membership of an expression in a mathematical domain
 pub fn not_element_ast(
   x: &Expr,
@@ -990,6 +1034,14 @@ pub fn not_element_ast(
     Expr::Identifier(name) if name == "False" => Ok(bool_expr(true)),
     _ => {
       // Element returned unevaluated, so NotElement stays unevaluated too
+      let x = match &result {
+        Expr::FunctionCall { name, args }
+          if name == "Element" && args.len() == 2 =>
+        {
+          &args[0]
+        }
+        _ => x,
+      };
       Ok(call("NotElement", vec![x.clone(), domain.clone()]))
     }
   }
@@ -1296,8 +1348,14 @@ pub fn for_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let mut iterations = 0;
   loop {
-    // Evaluate the test condition
-    let test_result = evaluate_expr_to_expr(test)?;
+    // Evaluate the test condition (`Break[]` and `Continue[]` in it are no
+    // `True`: they end the loop).
+    let test_result = match evaluate_expr_to_expr(test) {
+      Err(InterpreterError::BreakSignal | InterpreterError::ContinueSignal) => {
+        break;
+      }
+      other => other?,
+    };
     match test_result {
       Expr::Identifier(ref s) if s == "True" => {}
       Expr::Identifier(ref s) if s == "False" => break,
@@ -1310,23 +1368,24 @@ pub fn for_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // InputForm; interpret()'s top-level display unwraps it.
     if let Some(body) = body {
       match evaluate_expr_to_expr(body) {
-        // A nested Block/Module/While/For already turned a `Return` into the
-        // literal `Return[val]`; keep passing it up rather than iterating on.
         Ok(val) if crate::evaluator::is_literal_return(&val) => {
           return Ok(val);
         }
         Ok(_) => {}
         Err(InterpreterError::BreakSignal) => break,
         Err(InterpreterError::ContinueSignal) => {}
-        Err(InterpreterError::ReturnValue(val)) => {
-          return Ok(call1("Return", *val));
-        }
         Err(e) => return Err(e),
       }
     }
 
     // Evaluate the increment
-    evaluate_expr_to_expr(incr)?;
+    match evaluate_expr_to_expr(incr) {
+      Err(InterpreterError::BreakSignal) => break,
+      Err(InterpreterError::ContinueSignal) => {}
+      other => {
+        other?;
+      }
+    }
 
     iterations += 1;
     if iterations >= MAX_ITERATIONS {
@@ -1357,6 +1416,7 @@ pub fn with_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let resolved_vars = resolve_var_spec(vars_expr)?;
 
   // Parse variable declarations from the first argument (should be a List)
+  let shown = crate::shown_message_count();
   let bindings: Vec<(String, Expr)> = match &resolved_vars {
     Expr::List(items) => {
       let locals = match parse_local_vars(items, true) {
@@ -1402,9 +1462,13 @@ pub fn with_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // copy it (Table, Map) copy pointers.
   share_large_lists(&mut substituted, 0);
 
-  // Evaluate the substituted body. Like Module and Block, With leaves a
-  // Return that reaches its boundary standing as `Return[val]`.
-  crate::evaluator::evaluate_value(&substituted)
+  let _settled = (crate::shown_message_count() > shown).then(|| {
+    let values: Vec<Expr> = bindings.iter().map(|(_, v)| v.clone()).collect();
+    crate::SettledMessages::since(shown, &values)
+  });
+
+  // Evaluate the substituted body.
+  evaluate_expr_to_expr(&substituted)
 }
 
 /// Marker error from [`set_part_deep`] for a specification that reaches past
@@ -1420,7 +1484,7 @@ fn part_set_no_such_part(index: &Expr, target: &Expr) -> InterpreterError {
   InterpreterError::EvaluationError(format!(
     "Set::partw: Part {} of {} does not exist.",
     crate::syntax::format_expr(index, crate::syntax::ExprForm::Output),
-    expr_to_string(target)
+    crate::syntax::format_expr(target, crate::syntax::ExprForm::Output)
   ))
 }
 
@@ -1605,9 +1669,8 @@ pub fn set_part_deep(
       };
       let actual_idx = if n < 0 { len + n } else { n - 1 };
       if actual_idx < 0 || actual_idx >= len {
-        return Err(InterpreterError::EvaluationError(format!(
-          "Part::partw: Part {n} of list does not exist."
-        )));
+        let shown = if n < 0 { n + len + 1 } else { n };
+        return Err(part_set_no_such_part(&Expr::Integer(shown as i128), expr));
       }
       positions.push(actual_idx as usize);
     }
@@ -1655,9 +1718,12 @@ pub fn set_part_deep(
       let len = pairs.len() as i64;
       let actual_idx = if n < 0 { len + n } else { n - 1 };
       if actual_idx < 0 || actual_idx >= len {
-        return Err(InterpreterError::EvaluationError(format!(
-          "Part::partw: Part {n} of association does not exist."
-        )));
+        // (A position from the end is shown counted from the front.)
+        let shown = if n < 0 { n + len + 1 } else { n };
+        return Err(part_set_no_such_part(
+          &Expr::Integer(shown as i128),
+          &Expr::Association(pairs.clone()),
+        ));
       }
       return set_part_deep(
         &mut pairs[actual_idx as usize].1,
@@ -2172,12 +2238,12 @@ fn scope_bound_names(expr: &Expr) -> Option<Vec<String>> {
         };
         for v in vars {
           match v {
-            Expr::Identifier(n) => names.push(n.clone()),
+            Expr::Identifier(n) | Expr::Constant(n) => names.push(n.clone()),
             Expr::FunctionCall { name, args }
               if (name == "Set" || name == "SetDelayed")
                 && !args.is_empty() =>
             {
-              if let Expr::Identifier(n) = &args[0] {
+              if let Expr::Identifier(n) | Expr::Constant(n) = &args[0] {
                 names.push(n.clone());
               }
             }
@@ -2245,7 +2311,7 @@ fn collect_pattern_names(expr: &Expr, out: &mut Vec<String>) {
 fn mentions_any_symbol(expr: &Expr, names: &[String]) -> bool {
   match expr {
     Expr::List(items) if crate::evaluator::is_shared_inert_list(items) => false,
-    Expr::Identifier(n) => names.contains(n),
+    Expr::Identifier(n) | Expr::Constant(n) => names.contains(n),
     Expr::FunctionCall { name, .. } if names.contains(name) => true,
     _ => crate::syntax::expr_children(expr)
       .into_iter()
