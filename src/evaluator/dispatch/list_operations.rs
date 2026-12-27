@@ -693,8 +693,26 @@ fn flatten_at_unified(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   // Validate every path against the original subject; the first failure
-  // emits its message and leaves the whole call unevaluated.
-  for path in &positions {
+  // emits its message and leaves the whole call unevaluated. Parts that do
+  // not exist are reported before those that cannot be flattened.
+  let missing = |path: &[i128]| {
+    let mut current = subject.clone();
+    for comp in path.iter().take_while(|c| **c != 0) {
+      let Some(children) = flatten_at_children(&current) else {
+        return true;
+      };
+      let len = children.len() as i128;
+      let index = if *comp < 0 { len + comp } else { comp - 1 };
+      match usize::try_from(index).ok().and_then(|i| children.get(i)) {
+        Some(child) => current = child.clone(),
+        None => return true,
+      }
+    }
+    false
+  };
+  let (absent, present): (Vec<_>, Vec<_>) =
+    positions.iter().partition(|path| missing(path));
+  for path in absent.into_iter().chain(present) {
     let path_expr = Expr::List(
       path
         .iter()
@@ -5768,14 +5786,41 @@ pub fn dispatch_list_operations(
       if args.len() == 2
         && matches!(&args[1], Expr::FunctionCall { name, .. } if name == "Cycles") =>
     {
-      let Ok(Expr::Integer(rank)) =
+      let rank_of = || {
         crate::evaluator::evaluate_function_call_ast(
           "TensorRank",
           std::slice::from_ref(&args[0]),
         )
-      else {
-        return Some(Ok(unevaluated("TensorTranspose", args)));
       };
+      let rank = match crate::quietly(rank_of) {
+        Ok(Expr::Integer(rank)) => rank,
+        // (Rows of different lengths are elements.)
+        _ if matches!(&args[0], Expr::List(_)) => {
+          crate::emit_message(
+            "TensorTranspose::rect: Nonrectangular array encountered.",
+          );
+          1
+        }
+        _ => return Some(Ok(unevaluated("TensorTranspose", args))),
+      };
+      let Expr::FunctionCall { args: cycles, .. } = &args[1] else {
+        unreachable!()
+      };
+      if let Some(Expr::List(cycles)) = cycles.first()
+        && cycles.iter().any(|cycle| {
+          matches!(cycle, Expr::List(slots)
+            if slots.iter().any(|s| matches!(s, Expr::Integer(k) if *k > rank)))
+        })
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          &format!(
+            "TensorTranspose::ttrank: Permutation {{}} moves slots beyond \
+             tensor rank {rank}."
+          ),
+          &[&args[1]],
+        ));
+        return Some(Ok(unevaluated("TensorTranspose", args)));
+      }
       return Some(
         match crate::evaluator::evaluate_function_call_ast(
           "PermutationList",
@@ -5823,6 +5868,16 @@ pub fn dispatch_list_operations(
       let perm: Option<Vec<Expr>> = if args.len() == 2 {
         if let Expr::List(perm) = &args[1] {
           Some(perm.to_vec())
+        } else if matches!(&args[1], Expr::FunctionCall { name, .. }
+          if name == "Cycles")
+          && let Ok(Expr::List(perm)) = &crate::quietly(|| {
+            evaluate_function_call_ast(
+              "PermutationList",
+              std::slice::from_ref(&args[1]),
+            )
+          })
+        {
+          Some(perm.to_vec())
         } else {
           crate::emit_message(&crate::syntax::format_message_with_expr(
             "TensorTranspose::symmperm: Invalid permutation or symmetry generator ",
@@ -5845,7 +5900,7 @@ pub fn dispatch_list_operations(
         TensorTransposeResult::Ok(e) => e,
         TensorTransposeResult::RankError { rank } => {
           let perm_str = match perm {
-            Some(p) => expr_to_string(&Expr::List(p.into())),
+            Some(_) => expr_to_string(&args[1]),
             None => "{2, 1}".to_string(),
           };
           crate::emit_message(&format!(

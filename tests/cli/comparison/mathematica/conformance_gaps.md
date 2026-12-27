@@ -2496,17 +2496,6 @@ woxi eval 'Integrate[2 (1 + 3 x)^(-1/2), {x, 0, t}]'
 
 Woxi returns `F[t] - F[0]` unconditionally and does not collect it.
 
-### A definite integral across a branch-cut step keeps the stepping form
-
-```sh
-wolframscript -code 'Integrate[Sec[x], {x, -1, 1}]'   # 2*ArcTanh[Sin[1]]
-woxi eval 'Integrate[Sec[x], {x, -1, 1}]'             # I*Pi + 2*ArcCoth[Sin[1]]
-```
-
-The antiderivative `ArcCoth[Sin[x]]` steps by `-I Pi` at `x = 0`, and Woxi
-takes that step out, so the value is right; wolframscript then rewrites
-`ArcCoth[y] + I Pi/2` (for `0 < y < 1`) as `ArcTanh[y]`, which Woxi does not.
-
 ### A divergent integral of `Abs[u]` is sometimes `Infinity`
 
 ```sh
@@ -17271,3 +17260,42 @@ Found with seed 1119:
 - `Simplify[(a + b)^2 == a^2 + b^2]`, `Dt` with respect to a number, messages
   of `FindFit`, `EventSeries` and `KnotData`, `AsymptoticLess` in several
   variables, and `CDF[BetaBinomialDistribution[a, b, n]]` as a pure function.
+
+Found with seed 1120:
+
+- `Rationalize[x, dx]` with a `dx` about as large as `x`: `Rationalize[0.142857,
+  0.142857]` is `1/7`, `Rationalize[0.35, 0.35]` is `0`.
+- `PiecewiseExpand` combines the pieces of all parts of a list or a sum:
+  `PiecewiseExpand[{Ramp[x], 5}]` is `Piecewise[{{{0, 5}, x < 0}}, {x, 5}]`.
+- `Piecewise[{{Undefined, x > 1}}, 2]` is `ConditionalExpression[2, x <= 1]`.
+- `Series` at a point on a branch cut gives a `Piecewise` by the sign of
+  `Im[x]`: `Series[Log[x], {x, -1, 1}]`.
+- `Series[E^x, {x, 0, a}] + Series[Sin[x], {x, -1, 3}]` keeps both terms.
+- `Insphere` of triangles with irrational sides writes the radicals
+  differently.
+- `SurvivalFunction[HotellingTSquareDistribution[p, m], x]` is written as
+  `1 - BetaRegularized[…]`.
+- `Area` of a polygon with a hole that crosses its border.
+- `InverseJacobiCD[-1, m]`, `Hyperfactorial[1/4]` and `AppellF1` at `Infinity`.
+- `PolyGamma[nu, z]` of a fractional order for negative and complex `z`,
+  complex `nu`, and more than machine precision.
+- `ArcCos[Cos[-7 + 2*I]]` is `(7 - 2*I) - 2*Pi`, and `ArcCosh[Cosh[-1 +
+  5*I]]` likewise.
+- `InverseLaplaceTransform[E^(-2/s)/Sqrt[s], s, t]` is a `Cosh`.
+- `Together` with machine numbers takes the leading coefficient out.
+- `Integrate[Sec[x], {x, 0, Pi/4}]` is `-1/2*Log[3 - 2*Sqrt[2]]`, and
+  `Integrate[Sech[x], {x, 0, 1}]` is `(Pi - 2*ArcCot[Sinh[1]])/2`.
+- `Integrate[(x + 1) (x^2 + 2 x)^a, x]` stays unevaluated.
+- `Solve[{x + y == 10, x >= 0, y >= 0}, x, Integers]` lists the values under
+  conditions on `y`; `Solve[x, False, x, Integers]` shows its variables as
+  written.
+- `ComplexExpand[Re[Sqrt[x]]]` is `(x^2)^(1/4)*Cos[Arg[x]/2]`.
+- `NMaximize[-(x - 1)^(2/3), x]` reports `::nrnum` where the function is
+  complex.
+- `DSolveValue` with `y'[1/2]` among the equations reports `::bvnul`.
+- `DirichletConvolve` with a number that is no integer reports
+  `DivisorSum::exact`, and `BaseForm[0, -3]` inside of a message
+  `BaseForm::intpm`.
+- `Inverse[{{1, 2}, {3, 3}}, Modulus -> 12]` names `2/3` in `::nmod`.
+- `D[Limit[Sin[x], {x, 4, 10}], x]` stays unevaluated.
+- `x*Sqrt[2, 2]` keeps `x` in front.

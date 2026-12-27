@@ -1091,6 +1091,22 @@ pub fn meijer_g_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return Ok(unevaluated("MeijerG", args));
   }
+  // `z^b E^(-z)` at the origin is the power alone.
+  if let [Expr::List(a), Expr::List(b), Expr::Integer(0)] = args
+    && matches!(&a[..], [Expr::List(p), Expr::List(q)]
+      if p.is_empty() && q.is_empty())
+    && let [Expr::List(first), Expr::List(second)] = &b[..]
+    && let [exponent] = &first[..]
+    && second.is_empty()
+    && !matches!(exponent, Expr::Integer(0))
+  {
+    return crate::quietly(|| {
+      crate::evaluator::evaluate_expr_to_expr(&pow2(
+        Expr::Integer(0),
+        exponent.clone(),
+      ))
+    });
+  }
   if let Some(closed) =
     meijer_g_closed_form(&args[0], &args[1], &args[2], (1, 1))?
   {

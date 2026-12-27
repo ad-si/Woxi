@@ -7398,6 +7398,7 @@ fn collect_variables(expr: &Expr, vars: &mut Vec<Expr>) {
         }
         // An interval or a quantity counts as a number.
         "Interval" | "Quantity" => {}
+        "DirectedEdge" | "UndirectedEdge" => {}
         _ => {
           // Non-polynomial function (like Sin, Cos) — treat as variable
           vars.push(expr.clone());
@@ -9165,6 +9166,20 @@ fn degenerate_iteration(head: &str, args: &[Expr]) -> Option<Expr> {
   (steps < -0.5).then(|| Expr::Integer(i128::from(head != "NSum")))
 }
 
+/// `{i, n}` runs from 1 to `n`.
+fn iteration_from_one(args: &[Expr]) -> Option<Vec<Expr>> {
+  let Expr::List(items) = &args[1] else {
+    return None;
+  };
+  let [var @ Expr::Identifier(_), end] = &items[..] else {
+    return None;
+  };
+  let mut written = args.to_vec();
+  written[1] =
+    Expr::List(vec![var.clone(), Expr::Integer(1), end.clone()].into());
+  Some(written)
+}
+
 fn unit_step_iteration(args: &[Expr]) -> Option<Vec<Expr>> {
   let Expr::List(items) = &args[1] else {
     return None;
@@ -9421,6 +9436,9 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let _silent_underflow = crate::SilentMachineUnderflow::new();
   if args.len() < 2 {
     return Ok(unevaluated("NSum", args));
+  }
+  if let Some(from_one) = iteration_from_one(args) {
+    return nsum_ast(&from_one);
   }
   if let Some(result) = degenerate_iteration("NSum", args) {
     return Ok(result);
@@ -9732,6 +9750,9 @@ pub fn nproduct_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let _silent_underflow = crate::SilentMachineUnderflow::new();
   if args.len() < 2 {
     return Ok(unevaluated("NProduct", args));
+  }
+  if let Some(from_one) = iteration_from_one(args) {
+    return nproduct_ast(&from_one);
   }
   if let Some(result) = degenerate_iteration("NProduct", args) {
     return Ok(result);

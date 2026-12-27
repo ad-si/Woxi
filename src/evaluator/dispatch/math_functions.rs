@@ -8065,13 +8065,38 @@ fn is_negative_exact_rational(e: &Expr) -> bool {
 }
 
 fn complex_fractional_power(base: &Expr, exp: &Expr) -> Option<Expr> {
-  let Expr::FunctionCall { name, args } = exp else {
-    return None;
-  };
-  if name != "Rational" || args.len() != 2 {
+  // (A symbolic exponent only goes with a real base.)
+  let fractional = matches!(exp, Expr::FunctionCall { name, args }
+    if name == "Rational" && args.len() == 2)
+    || matches!(exp, Expr::Real(p) if p.fract() != 0.0);
+  let symbolic = matches!(exp, Expr::Identifier(p) if p != "I");
+  if !fractional
+    && (!symbolic || crate::functions::predicate_ast::is_numeric_q(base))
+  {
     return None;
   }
   let (re, im) = split_real_imag(base)?;
+  if matches!(im, Expr::Integer(0))
+    && !crate::functions::predicate_ast::is_numeric_q(base)
+  {
+    // `|w|` of a real `w` of unknown sign is `Sqrt[w^2]`; that of a square
+    // or a positive sum of squares is itself.
+    if as_even_sum(base) {
+      return None;
+    }
+    let modulus = pow2(
+      pow2(re, Expr::Integer(2)),
+      div2(exp.clone(), Expr::Integer(2)),
+    );
+    let angle = times2(exp.clone(), call1("Arg", base.clone()));
+    return Some(ce_simplify(plus2(
+      times2(modulus.clone(), call1("Cos", angle.clone())),
+      times2(id_expr("I"), times2(modulus, call1("Sin", angle))),
+    )));
+  }
+  if symbolic {
+    return None;
+  }
   // A real base only expands when it is an explicit negative rational,
   // whose argument is Pi: ComplexExpand[(-1)^(1/3)] = 1/2 + I Sqrt[3]/2.
   if matches!(im, Expr::Integer(0)) && !is_negative_exact_rational(base) {
@@ -8089,6 +8114,20 @@ fn complex_fractional_power(base: &Expr, exp: &Expr) -> Option<Expr> {
     times2(modulus.clone(), call1("Cos", angle.clone())),
     times2(id_expr("I"), times2(modulus, call1("Sin", angle))),
   )))
+}
+
+/// Whether a real `e` is a sum of even powers and nonnegative numbers.
+fn as_even_sum(e: &Expr) -> bool {
+  crate::functions::polynomial_ast::collect_additive_terms(e)
+    .iter()
+    .all(|term| {
+      crate::functions::math_ast::try_eval_to_f64(term)
+        .is_some_and(|v| v >= 0.0)
+        || matches!(
+          crate::functions::symbolic_sums::as_power(term),
+          Some((_, Expr::Integer(k))) if k % 2 == 0
+        )
+    })
 }
 
 fn complex_expand_recursive(expr: &Expr) -> Expr {
@@ -9878,6 +9917,12 @@ fn pairwise_column_statistic(
   };
   let uneval = || Ok(call1(name, m.clone()));
   let Expr::List(rows) = &dense else {
+    if name == "SpearmanRho" && !matches!(m, Expr::Identifier(_)) {
+      crate::emit_message(
+        "SpearmanRho::rctneqln: The arguments to SpearmanRho are not a pair \
+         of vectors or matrices of equal length.",
+      );
+    }
     return uneval();
   };
   // A vector goes with itself.

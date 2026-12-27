@@ -1617,6 +1617,9 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(id_expr("Indeterminate"));
     }
   }
+  if flat_args.iter().any(is_undefined) {
+    return Ok(id_expr("Undefined"));
+  }
 
   // An infinite term swallows every finite one. Two infinities in the same
   // direction collapse to that direction, exactly opposite ones (and any
@@ -4564,6 +4567,41 @@ fn has_slot_factor(e: &Expr) -> bool {
   }
 }
 
+/// The symbol `Undefined`, which every arithmetic operation passes on.
+pub(crate) fn is_undefined(e: &Expr) -> bool {
+  matches!(e, Expr::Identifier(s) if s == "Undefined")
+}
+
+/// The string of `"s"`, `-"s"` or `2 "s"`.
+fn scaled_string(e: &Expr) -> Option<&Expr> {
+  match e {
+    Expr::String(_) => Some(e),
+    Expr::FunctionCall { name, args } if name == "Times" => match &args[..] {
+      [number, string @ Expr::String(_)]
+        if crate::functions::predicate_ast::is_atomic_number(number)
+          || matches!(number, Expr::Integer(_) | Expr::Real(_)) =>
+      {
+        Some(string)
+      }
+      _ => None,
+    },
+    Expr::BinaryOp {
+      op: BinaryOperator::Times,
+      left,
+      right,
+    } if matches!(left.as_ref(), Expr::Integer(_) | Expr::Real(_))
+      && matches!(right.as_ref(), Expr::String(_)) =>
+    {
+      Some(right)
+    }
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => scaled_string(operand),
+    _ => None,
+  }
+}
+
 fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   // `#n` orders as the call `Slot[n]` it is: `-#1 + x*#1^3`.
   if has_slot_factor(a) || has_slot_factor(b) {
@@ -4645,14 +4683,14 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   // A string comes after the numbers but before every symbolic term, as in
   // `Sort`: `1 + "s"`, `"s" + x`, `"s" + 2*x`, `"s" + f[x]`.
   let numeric = |e: &Expr| crate::functions::predicate_ast::is_numeric_q(e);
-  match (a, b) {
-    (Expr::String(_), Expr::String(_)) => {
-      return crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
+  match (scaled_string(a), scaled_string(b)) {
+    (Some(x), Some(y)) => {
+      return crate::functions::list_helpers_ast::sorting::canonical_cmp(x, y);
     }
-    (Expr::String(_), other) if !numeric(other) => {
+    (Some(_), None) if !numeric(b) => {
       return std::cmp::Ordering::Less;
     }
-    (other, Expr::String(_)) if !numeric(other) => {
+    (None, Some(_)) if !numeric(a) => {
       return std::cmp::Ordering::Greater;
     }
     _ => {}
@@ -13515,6 +13553,9 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(id_expr("Indeterminate"));
     }
   }
+  if flat_args.iter().any(is_undefined) {
+    return Ok(id_expr("Undefined"));
+  }
 
   // ComplexInfinity * x = ComplexInfinity (a zero factor is handled first)
   let has_complex_inf = flat_args
@@ -17481,6 +17522,16 @@ fn inexact_or_constant_factor(base: &Expr, exp: &Expr) -> Option<(Expr, Expr)> {
 
 pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
   crate::evaluator::check_limits()?;
+  if is_undefined(base) || is_undefined(exp) {
+    // (`Indeterminate^Undefined` keeps its base.)
+    let indeterminate =
+      matches!(base, Expr::Identifier(s) if s == "Indeterminate");
+    return Ok(id_expr(if indeterminate {
+      "Indeterminate"
+    } else {
+      "Undefined"
+    }));
+  }
   // An inexact real base makes an exact numeric exponent inexact at its
   // precision: `2.^Pi` is `8.824977827076287`, `2.``30^Pi` keeps 30 digits'
   // worth of it.

@@ -2105,7 +2105,13 @@ pub fn dispatch_complex_and_special(
         }
         return Some(crate::evaluator::evaluate_expr_to_expr(&result));
       }
-      return Some(Ok(unevaluated("QBinomial", args)));
+      return Some(match &args[2] {
+        Expr::Integer(0) => Ok(Expr::Integer(1)),
+        Expr::Integer(1) => {
+          crate::evaluator::evaluate_function_call_ast("Binomial", &args[..2])
+        }
+        _ => Ok(unevaluated("QBinomial", args)),
+      });
     }
     // RegionEqual[r1, r2, ...] — test whether regions are equal
     "RegionEqual" => {
@@ -16728,6 +16734,21 @@ fn compute_surface_area(expr: &Expr) -> Result<Expr, InterpreterError> {
         return unevaluated();
       };
       let height = call1("Sqrt", height_sq.clone());
+      if name == "Cylinder" {
+        // The side and an end, with a common number taken out.
+        let part =
+          |factor: Expr| times(vec![const_expr("Pi"), radius.clone(), factor]);
+        let half = crate::evaluator::evaluate_expr_to_expr(&plus2(
+          part(height),
+          part(radius.clone()),
+        ))?;
+        let half =
+          crate::evaluator::evaluate_function_call_ast("FactorTerms", &[half])?;
+        return crate::evaluator::evaluate_expr_to_expr(&times2(
+          Expr::Integer(2),
+          half,
+        ));
+      }
       let r_plus = if name == "Cylinder" {
         plus(vec![radius.clone(), height])
       } else {

@@ -14162,7 +14162,12 @@ pub fn dihedral_angle_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   // All four entries must be length-3 vectors.
   let is_vec3 = |e: &Expr| matches!(e, Expr::List(items) if items.len() == 3);
-  if ![&p1, &p2, &v1, &v2].iter().all(|e| is_vec3(e)) {
+  if ![&p1, &p2, &v1, &v2].iter().all(|e| {
+    is_vec3(e)
+      && !crate::syntax::expr_children(e)
+        .into_iter()
+        .any(crate::functions::predicate_ast::is_complex_number)
+  }) {
     return unevaluated();
   }
   // Edge direction e = p2 - p1.

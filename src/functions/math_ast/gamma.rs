@@ -2670,6 +2670,14 @@ pub fn inverse_gamma_regularized_ast(
     if inexact && !(0.0..=1.0).contains(&qv) {
       return symbolic();
     }
+    // The logarithm of `a == 1` stays at the ends.
+    let elementary = matches!(&args[0], Expr::Integer(1));
+    if elementary && qv > 1.0 {
+      return Ok(Expr::Integer(0));
+    }
+    if elementary && qv < 0.0 {
+      return Ok(id_expr("Infinity"));
+    }
   }
 
   // Elementary closed form for a == 1: z = -Log[q]. wolframscript applies it

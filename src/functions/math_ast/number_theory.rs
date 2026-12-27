@@ -1349,6 +1349,36 @@ pub fn chinese_remainder_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// DivisorSum[n, form] — applies form to each divisor and sums
 /// DivisorSum[n, form, cond] — also filters by cond[div]
+/// The sums of `1`, `d^k` and `MoebiusMu[d]` over the divisors of a symbol.
+fn divisor_sum_of_symbol(n: &Expr, f: &Expr) -> Option<Expr> {
+  let d = "DivisorSum`d";
+  let summand = crate::quietly(|| {
+    crate::functions::list_helpers_ast::apply_func_ast(f, &id_expr(d))
+  })
+  .ok()?;
+  let is_divisor = |e: &Expr| matches!(e, Expr::Identifier(s) if s == d);
+  let order = match &summand {
+    Expr::Integer(1) => Expr::Integer(0),
+    e if is_divisor(e) => Expr::Integer(1),
+    Expr::FunctionCall { name, args }
+      if name == "MoebiusMu" && is_divisor(&args[0]) =>
+    {
+      return Some(call1(
+        "KroneckerDelta",
+        minus2(Expr::Integer(1), n.clone()),
+      ));
+    }
+    e => {
+      let (base, exponent) = crate::functions::symbolic_sums::as_power(e)?;
+      if !is_divisor(&base) || !matches!(exponent, Expr::Integer(_)) {
+        return None;
+      }
+      exponent
+    }
+  };
+  Some(call("DivisorSigma", vec![order, n.clone()]))
+}
+
 pub fn divisor_sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 2 || args.len() > 3 {
     return Err(InterpreterError::EvaluationError(
@@ -1358,6 +1388,20 @@ pub fn divisor_sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let n = match expr_to_i128(&args[0]) {
     Some(n) if n > 0 => n,
     _ => {
+      if crate::functions::predicate_ast::is_complex_number(&args[0])
+        || matches!(&args[0], Expr::Real(_) | Expr::BigFloat(..))
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "DivisorSum::exact: Argument {} in {} is not an exact number.",
+          &[&args[0], &unevaluated("DivisorSum", args)],
+        ));
+      }
+      if args.len() == 2
+        && matches!(&args[0], Expr::Identifier(_))
+        && let Some(value) = divisor_sum_of_symbol(&args[0], &args[1])
+      {
+        return crate::evaluator::evaluate_expr_to_expr(&value);
+      }
       return Ok(unevaluated("DivisorSum", args));
     }
   };
@@ -2693,6 +2737,14 @@ pub fn multiple_harmonic_number_ast(
   }
   if args.is_empty() || args.len() > 3 {
     return Ok(unevaluated());
+  }
+  // Factors of 1 change nothing.
+  if let [n, Expr::List(weights), Expr::List(factors)] = args
+    && weights.len() == factors.len()
+    && factors.iter().all(|x| matches!(x, Expr::Integer(1)))
+  {
+    let plain = [n.clone(), args[1].clone()];
+    return crate::quietly(|| multiple_harmonic_number_ast(&plain));
   }
   // `n` must be a non-negative integer; otherwise a single weight r makes
   // it HarmonicNumber[n, r] (HarmonicNumber[n] for r = 1).
@@ -8005,7 +8057,42 @@ pub fn hyperfactorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     return Ok(Expr::Real(h));
   }
+  if let Some(closed) = hyperfactorial_of_fraction(&args[0])? {
+    return Ok(closed);
+  }
   Ok(unevaluated("Hyperfactorial", args))
+}
+
+/// `Hyperfactorial[n/2]` in terms of `Glaisher`, stepped from the value at
+/// 1/2 by `H(z) = z^z H(z - 1)`.
+fn hyperfactorial_of_fraction(
+  z: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let Expr::FunctionCall { name, args } = z else {
+    return Ok(None);
+  };
+  let ("Rational", [Expr::Integer(p), Expr::Integer(q @ 2)]) =
+    (name.as_str(), &args[..])
+  else {
+    return Ok(None);
+  };
+  if p.abs() > 200 {
+    return Ok(None);
+  }
+  let form = crate::functions::primitive_rules::form;
+  let mut value = form("Glaisher^(3/2)/(2^(13/24)*E^(1/8))", &[]);
+  let mut at = 1;
+  while at < *p {
+    at += q;
+    let step = make_rational(at, *q);
+    value = times2(value, pow2(step.clone(), step));
+  }
+  while at > *p {
+    let step = make_rational(at, *q);
+    value = div2(value, pow2(step.clone(), step));
+    at -= q;
+  }
+  crate::evaluator::evaluate_expr_to_expr(&value).map(Some)
 }
 
 /// DeBruijnSequence[alphabet, n] - De Bruijn sequence

@@ -924,6 +924,12 @@ fn separable_range(expr: &Expr, vars: &[String]) -> Option<Interval> {
   let mut hi: Option<(Q, bool)> = Some((Q::int(0), true));
   let mut used: Vec<String> = Vec::new();
 
+  // (Several irrational numbers may cancel.)
+  let numbers = |t: &&&Expr| crate::functions::predicate_ast::is_numeric_q(t);
+  if terms.iter().filter(numbers).count() > 1 {
+    return None;
+  }
+
   for t in terms {
     let (coeff, vp) = monomial(t, vars)?;
     if coeff.is_zero() {
@@ -997,6 +1003,14 @@ fn walk_monomial(
 ) -> Option<()> {
   if let Some((n, d)) = expr_to_rational(e) {
     *coeff = coeff.mul(Q::new(n, d));
+    return Some(());
+  }
+  // Only the sign of a number such as Pi matters.
+  if crate::functions::predicate_ast::is_numeric_q(e)
+    && let Some(value) = crate::functions::math_ast::try_eval_to_f64(e)
+    && (1e-3..1e6).contains(&value.abs())
+  {
+    *coeff = coeff.mul(Q::new((value * 1e6).round() as i128, 1_000_000));
     return Some(());
   }
   match e {

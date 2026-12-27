@@ -33317,7 +33317,7 @@ mod gcd_with_monomials_and_strings {
          __, (9*b)/\"a\"^2, -\"x\"]]"
       )
       .unwrap(),
-      "2 + Pi + a + Hold[a] + ((#^(-2))^n)^E^__ - x + __ + (9*b)/a^2"
+      "2 + Pi + a - x + Hold[a] + ((#^(-2))^n)^E^__ + __ + (9*b)/a^2"
     );
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
   }

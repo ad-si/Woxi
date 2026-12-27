@@ -304,18 +304,7 @@ pub fn map_with_level_heads_ast(
 
   // If any level bound is negative, we need depth-aware traversal
   if min_level < 0 || max_level < 0 {
-    if heads {
-      return Ok(call(
-        "Map",
-        vec![
-          func.clone(),
-          expr.clone(),
-          level_spec.clone(),
-          rule_expr(id_expr("Heads"), id_expr("True")),
-        ],
-      ));
-    }
-    map_at_depth_negative(func, expr, 0, min_level, max_level)
+    map_at_depth_negative(func, expr, 0, min_level, max_level, heads)
   } else if heads {
     map_at_depth_heads(func, expr, 0, min_level, max_level)
   } else {
@@ -527,8 +516,13 @@ fn map_at_depth_negative(
   current_depth: i64,
   min_level: i64,
   max_level: i64,
+  heads: bool,
 ) -> Result<Expr, InterpreterError> {
   let neg_level = -(expr_depth(expr));
+  let selected = |depth: i64, neg_level: i64| {
+    let at = |bound: i64| if bound >= 0 { depth } else { neg_level };
+    at(min_level) >= min_level && at(max_level) <= max_level
+  };
 
   // Atoms (incl. Rational/Complex) and Associations are not descended into;
   // operator/special forms are decomposed to their canonical FullForm.
@@ -542,10 +536,19 @@ fn map_at_depth_negative(
           current_depth + 1,
           min_level,
           max_level,
+          heads,
         )
       })
       .collect();
-    rewrap(&head, mapped?)
+    // A head is a part of the next level.
+    if heads && selected(current_depth + 1, -expr_depth(&head)) {
+      Expr::CurriedCall {
+        func: Box::new(apply_func_ast(func, &head)?),
+        args: mapped?,
+      }
+    } else {
+      rewrap(&head, mapped?)
+    }
   } else {
     expr.clone()
   };
@@ -555,18 +558,7 @@ fn map_at_depth_negative(
   // a negative level (neg_level = -depth, counting from leaves).
   // A node matches if its level falls within [min_level, max_level]
   // using the appropriate sign convention for each bound.
-  let meets_min = if min_level >= 0 {
-    current_depth >= min_level
-  } else {
-    neg_level >= min_level
-  };
-  let meets_max = if max_level >= 0 {
-    current_depth <= max_level
-  } else {
-    neg_level <= max_level
-  };
-
-  if meets_min && meets_max {
+  if selected(current_depth, neg_level) {
     apply_func_ast(func, &result)
   } else {
     Ok(result)

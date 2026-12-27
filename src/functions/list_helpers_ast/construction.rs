@@ -4500,6 +4500,22 @@ pub fn try_sparse_array_arithmetic(head: &str, args: &[Expr]) -> Option<Expr> {
     }
   }
 
+  // Arrays of different dimensions do not combine.
+  if matches!(head, "Plus" | "Times") {
+    let mut shapes = dense_args.iter().flatten().filter_map(nested_list_dims);
+    if let Some(first) = shapes.next()
+      && shapes.any(|dims| !crate::evaluator::expr_equal(&dims, &first))
+    {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Thread::tdlen: Objects of unequal length in {} cannot be combined.",
+        &[&call(head, args.to_vec())],
+      ));
+      let mut sorted = args.to_vec();
+      sorted.sort_by(crate::functions::list_helpers_ast::canonical_cmp);
+      return Some(call(head, sorted));
+    }
+  }
+
   // The operands are evaluated already: apply the head to them as they are
   // (evaluating the call would evaluate every stored value once more).
   let apply = |operands: Vec<Expr>| -> Option<Expr> {

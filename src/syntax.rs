@@ -1723,6 +1723,18 @@ pub enum UnaryOperator {
   Not,
 }
 
+/// Whether a list of edge weights does not have one for each of the edges,
+/// which makes the graph an invalid one.
+pub(crate) fn graph_weights_mismatch(options: &[Expr], edges: usize) -> bool {
+  options.iter().any(|option| {
+    matches!(option, Expr::Rule { pattern, replacement }
+      if matches!(pattern.as_ref(), Expr::Identifier(o) if o == "EdgeWeight")
+        && matches!(replacement.as_ref(), Expr::List(weights)
+          if weights.len() != edges
+            && !weights.iter().any(|w| matches!(w, Expr::Rule { .. }))))
+  })
+}
+
 /// Immutable children of an expression node, for generic traversals.
 pub(crate) fn expr_children(expr: &Expr) -> Vec<&Expr> {
   match expr {
@@ -11940,6 +11952,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
         && args.len() >= 2
         && let (Expr::List(verts), Expr::List(edges)) = (&args[0], &args[1])
         && !edges.iter().any(|e| matches!(e, Expr::List(_)))
+        && !graph_weights_mismatch(&args[2..], edges.len())
         && !(verts.is_empty()
           && edges.is_empty()
           && crate::context_path_contains("Combinatorica`"))

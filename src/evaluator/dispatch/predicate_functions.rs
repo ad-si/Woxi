@@ -1291,6 +1291,32 @@ pub fn dispatch_predicate_functions(
     "Divisible" if args.len() == 2 => {
       return Some(crate::functions::predicate_ast::divisible_ast(args));
     }
+    // Divisible[n, m1, m2, …]: divisible by all of them.
+    "Divisible" if args.len() > 2 => {
+      if let Some(inexact) = args
+        .iter()
+        .find(|a| matches!(a, Expr::Real(_) | Expr::BigFloat(..)))
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "Divisible::exact: Argument {} in {} is not an exact number.",
+          &[inexact, &unevaluated("Divisible", args)],
+        ));
+        return Some(Ok(unevaluated("Divisible", args)));
+      }
+      let mut all = true;
+      for divisor in &args[1..] {
+        match crate::functions::predicate_ast::divisible_ast(&[
+          args[0].clone(),
+          divisor.clone(),
+        ]) {
+          Ok(Expr::Identifier(ref b)) if b == "True" => {}
+          Ok(Expr::Identifier(ref b)) if b == "False" => all = false,
+          Ok(_) => return Some(Ok(unevaluated("Divisible", args))),
+          Err(e) => return Some(Err(e)),
+        }
+      }
+      return Some(Ok(bool_expr(all)));
+    }
     "SubsetQ" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::predicate_ast::subset_q_ast(args));
     }

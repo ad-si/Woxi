@@ -1532,6 +1532,21 @@ fn agrees_with_quadrature(result: &Expr, args: &[Expr]) -> bool {
 }
 
 /// [`definite_integral`] by the known integrals and from an antiderivative.
+/// `ArcCoth[Sin[u]]`, which is complex on the line, as the real
+/// `ArcTanh[Sin[u]]`: they differ by a constant.
+fn real_inverse_tangents(e: &Expr) -> Expr {
+  match e {
+    Expr::FunctionCall { name, args }
+      if name == "ArcCoth"
+        && matches!(&args[..], [Expr::FunctionCall { name, .. }]
+          if name == "Sin") =>
+    {
+      call("ArcTanh", args.to_vec())
+    }
+    _ => crate::syntax::map_children(e, &real_inverse_tangents),
+  }
+}
+
 fn definite_by_antiderivative(
   args: &[Expr],
   var: &str,
@@ -1620,6 +1635,7 @@ fn definite_by_antiderivative(
     let antideriv = simplify(antideriv);
     let antideriv =
       crate::evaluator::evaluate_expr_to_expr(&antideriv).unwrap_or(antideriv);
+    let antideriv = real_inverse_tangents(&antideriv);
     let antideriv = if symbols.is_empty() {
       real_logarithms(&antideriv, var, lo, hi)
     } else {
@@ -11226,10 +11242,39 @@ fn try_integrate_linear_power(expr: &Expr, var: &str) -> Option<Expr> {
   } else {
     div2(
       pow2(base.clone(), exponent_plus_one.clone()),
-      times2(a, exponent_plus_one),
+      distributed_exponent(a, exponent, false),
     )
   };
   crate::evaluator::evaluate_expr_to_expr(&result).ok()
+}
+
+/// `k (p + 1)` in the denominator of an integrated power `u^p`. With a
+/// quadratic `u` the factor goes into the sum, `2 + 2 a`; else only when the
+/// exponent has a coefficient of its own: `3 - 3 a`, but `3 (1 + a)`.
+fn distributed_exponent(k: Expr, p: &Expr, quadratic: bool) -> Expr {
+  let evaluate = |e: &Expr| {
+    crate::evaluator::evaluate_expr_to_expr(e).unwrap_or_else(|_| e.clone())
+  };
+  let next = evaluate(&plus2(p.clone(), Expr::Integer(1)));
+  let is_sum =
+    crate::functions::polynomial_ast::collect_additive_terms(&next).len() > 1;
+  let terms = crate::functions::polynomial_ast::collect_additive_terms(p);
+  let coefficient = terms.iter().any(|term| {
+    let factors =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(term);
+    factors.len() > 1 && factors.iter().any(|f| matches!(f, Expr::Integer(_)))
+  });
+  if is_sum
+    && !crate::functions::predicate_ast::is_numeric_q(p)
+    && (quadratic || coefficient && matches!(k, Expr::Integer(_)))
+  {
+    return evaluate(&if coefficient && terms.len() > 1 {
+      call1("Expand", times2(k, next))
+    } else {
+      plus2(k.clone(), times2(k, p.clone()))
+    });
+  }
+  times2(k, next)
 }
 
 /// ∫ c · x^k · (a·x)^q dx for a negative constant `a`, an integer k >= 0 and
@@ -14277,9 +14322,22 @@ fn try_u_substitution_binary(
       continue;
     }
     // ratio * base^(p+1) / (p+1)
-    let Ok(result) = crate::evaluator::evaluate_expr_to_expr(&times2(
-      ratio,
-      div2(pow2(*base.clone(), p_plus_1.clone()), p_plus_1),
+    let part = |head: &str| {
+      crate::evaluator::evaluate_expr_to_expr(&call1(head, ratio.clone()))
+        .unwrap_or_else(|_| ratio.clone())
+    };
+    let (mut top, mut bottom) = (part("Numerator"), part("Denominator"));
+    let quadratic =
+      crate::functions::polynomial_ast::max_power_int(base, var) == Some(2);
+    if quadratic && matches!(top, Expr::Integer(-1)) {
+      top = Expr::Integer(1);
+      bottom = neg1(bottom);
+    }
+    let bottom = crate::evaluator::evaluate_expr_to_expr(&bottom)
+      .unwrap_or_else(|_| bottom.clone());
+    let Ok(result) = crate::evaluator::evaluate_expr_to_expr(&div2(
+      times2(top, pow2(*base.clone(), p_plus_1)),
+      distributed_exponent(bottom, exp, quadratic),
     )) else {
       continue;
     };

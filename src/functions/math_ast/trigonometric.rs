@@ -4412,7 +4412,13 @@ fn fold_inverse_of_forward(name: &str, arg: &Expr) -> Option<Expr> {
   //                                 `ArcCot[Cot[Pi/2]]` come back `Pi/2`
   // Computing it through `Floor`/`Ceiling` rather than in f64 keeps the
   // reduction exact however many turns out the argument is.
-  let ratio = div2(u.clone(), pi());
+  // (The real part of a complex number decides.)
+  let real_part = if crate::functions::predicate_ast::is_complex_number(u) {
+    crate::evaluator::evaluate_expr_to_expr(&call1("Re", u.clone())).ok()?
+  } else {
+    u.clone()
+  };
+  let ratio = div2(real_part, pi());
   let (rounder, shifted_ratio) = match range {
     'C' => ("Floor", ratio),
     'O' => ("Ceiling", minus2(ratio, half())),
@@ -4477,6 +4483,9 @@ fn fold_inverse_of_hyperbolic(name: &str, arg: &Expr) -> Option<Expr> {
     return None;
   };
   let [u] = &args[..] else { return None };
+  if !negated && crate::functions::predicate_ast::is_complex_number(u) {
+    return fold_inverse_of_complex_hyperbolic(name, forward, u);
+  }
   let template = match (name, forward.as_str(), negated) {
     ("ArcSinh", "Sinh", false)
     | ("ArcTanh", "Tanh", false)
@@ -4494,6 +4503,41 @@ fn fold_inverse_of_hyperbolic(name: &str, arg: &Expr) -> Option<Expr> {
     return None;
   }
   Some(form(template, &[("u$", u)]))
+}
+
+/// `ArcSinh[Sinh[u]]` and its like at an exact complex `u`, whose imaginary
+/// part is reduced by multiples of `Pi`.
+fn fold_inverse_of_complex_hyperbolic(
+  name: &str,
+  forward: &str,
+  u: &Expr,
+) -> Option<Expr> {
+  if contains_inexact_real(u) {
+    return None;
+  }
+  let (re, im) = (
+    try_eval_to_f64(&call1("Re", u.clone()))?,
+    try_eval_to_f64(&call1("Im", u.clone()))?,
+  );
+  let pi = std::f64::consts::PI;
+  let half_turns = (im / pi + 0.5).floor() as i128;
+  let (turns, reflected) = match (name, forward) {
+    ("ArcSinh", "Sinh") | ("ArcCsch", "Csch") => {
+      (half_turns, half_turns % 2 != 0)
+    }
+    ("ArcTanh", "Tanh") | ("ArcCoth", "Coth") => (half_turns, false),
+    ("ArcCosh", "Cosh") | ("ArcSech", "Sech") if re != 0.0 => {
+      (2 * (im / (2.0 * pi) + 0.5).floor() as i128, re < 0.0)
+    }
+    _ => return None,
+  };
+  let shift = times(vec![id_expr("I"), Expr::Integer(turns), const_expr("Pi")]);
+  crate::evaluator::evaluate_expr_to_expr(&if reflected {
+    minus2(shift, u.clone())
+  } else {
+    minus2(u.clone(), shift)
+  })
+  .ok()
 }
 
 pub fn arcsin_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {

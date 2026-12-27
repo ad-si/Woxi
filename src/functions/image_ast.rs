@@ -17621,6 +17621,20 @@ pub fn crossing_detect_ast(
   if args.is_empty() || args.len() > 2 {
     return unevaluated();
   }
+  fn holds_complex(e: &Expr) -> bool {
+    match e {
+      Expr::List(items) => items.iter().any(holds_complex),
+      _ => crate::functions::predicate_ast::is_complex_number(e),
+    }
+  }
+  if matches!(&args[0], Expr::List(_)) && holds_complex(&args[0]) {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "CrossingDetect::arg1: The specified argument {} should be either an \
+       image or an array of rank 1, 2 or 3 with machine-sized numbers.",
+      &[&args[0]],
+    ));
+    return unevaluated();
+  }
   let delta = match args.get(1) {
     None => 0.0,
     Some(d) => match crate::functions::math_ast::try_eval_to_f64(d) {

@@ -18215,6 +18215,27 @@ fn triangular_params(
   Ok(Some((a, b, c)))
 }
 
+/// Where the peak `c` of a triangle over `a` to `b` is: at its lower end
+/// (`Less`), at its upper end (`Greater`) or in between.
+fn triangular_peak(a: &Expr, b: &Expr, c: &Expr) -> std::cmp::Ordering {
+  use crate::evaluator::pattern_matching::expr_equal;
+  if expr_equal(a, c) {
+    std::cmp::Ordering::Less
+  } else if expr_equal(b, c) {
+    std::cmp::Ordering::Greater
+  } else {
+    std::cmp::Ordering::Equal
+  }
+}
+
+/// The scale `num/den` of a side of a triangle, 0 for a side without width.
+fn triangular_scale(num: Expr, den: &Expr) -> Result<Expr, InterpreterError> {
+  if matches!(eval(den)?, Expr::Integer(0)) {
+    return Ok(int(0));
+  }
+  eval(&div2(num, den.clone()))
+}
+
 /// PDF[TriangularDistribution[{a, b}, c], x]: rising piece
 /// 2(x-a)/((b-a)(c-a)) on a <= x <= c and falling piece
 /// 2(b-x)/((b-a)(b-c)) on c < x <= b, with the numeric coefficient
@@ -18234,20 +18255,20 @@ fn pdf_triangular(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
     && ms_numeric(&c).is_some();
   let (p1, p2) = if numeric {
     // Times[coef, factor] keeps the linear factor unexpanded
-    let coef1 = eval(&div2(
+    let coef1 = triangular_scale(
       int(2),
-      times2(
+      &times2(
         plus2(b.clone(), times2(int(-1), a.clone())),
         plus2(c.clone(), times2(int(-1), a.clone())),
       ),
-    ))?;
-    let coef2 = eval(&div2(
+    )?;
+    let coef2 = triangular_scale(
       int(2),
-      times2(
+      &times2(
         plus2(b.clone(), times2(int(-1), a.clone())),
         plus2(b.clone(), times2(int(-1), c.clone())),
       ),
-    ))?;
+    )?;
     (
       eval(&times(vec![coef1, diff_xa]))?,
       eval(&times(vec![coef2, diff_bx]))?,
@@ -18278,10 +18299,10 @@ fn pdf_triangular(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
     if !numeric {
       return Ok(unevaluated(dargs, x));
     }
-    if xv >= av && xv <= cv {
+    if xv >= av && xv <= cv && cv > av {
       return eval(&p1);
     }
-    if xv > cv && xv <= bv {
+    if xv >= cv && xv <= bv {
       return eval(&p2);
     }
     return Ok(int(0));
@@ -18289,15 +18310,28 @@ fn pdf_triangular(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   if !matches!(&x, Expr::Identifier(_)) {
     return Ok(unevaluated(dargs, x));
   }
-  let cond1 = comparison3(
-    a,
-    ComparisonOp::LessEqual,
-    x.clone(),
-    ComparisonOp::LessEqual,
-    c.clone(),
-  );
-  let cond2 = comparison3(c, ComparisonOp::Less, x, ComparisonOp::LessEqual, b);
-  Ok(piecewise(vec![(p1, cond1), (p2, cond2)], int(0)))
+  let within = |low: &Expr, from, high: &Expr| {
+    comparison3(
+      low.clone(),
+      from,
+      x.clone(),
+      ComparisonOp::LessEqual,
+      high.clone(),
+    )
+  };
+  let pieces = match triangular_peak(&a, &b, &c) {
+    std::cmp::Ordering::Less => {
+      vec![(p2, within(&a, ComparisonOp::LessEqual, &b))]
+    }
+    std::cmp::Ordering::Greater => {
+      vec![(p1, within(&a, ComparisonOp::LessEqual, &b))]
+    }
+    std::cmp::Ordering::Equal => vec![
+      (p1, within(&a, ComparisonOp::LessEqual, &c)),
+      (p2, within(&c, ComparisonOp::Less, &b)),
+    ],
+  };
+  Ok(piecewise(pieces, int(0)))
 }
 
 /// CDF[TriangularDistribution[{a, b}, c], x] with the quadratic pieces
@@ -18315,20 +18349,20 @@ fn cdf_triangular(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
     && ms_numeric(&b).is_some()
     && ms_numeric(&c).is_some();
   let (p1, p2) = if numeric {
-    let coef1 = eval(&div2(
+    let coef1 = triangular_scale(
       int(1),
-      times2(
+      &times2(
         plus2(b.clone(), times2(int(-1), a.clone())),
         plus2(c.clone(), times2(int(-1), a.clone())),
       ),
-    ))?;
-    let coef2 = eval(&div2(
+    )?;
+    let coef2 = triangular_scale(
       int(1),
-      times2(
+      &times2(
         plus2(b.clone(), times2(int(-1), a.clone())),
         plus2(b.clone(), times2(int(-1), c.clone())),
       ),
-    ))?;
+    )?;
     (
       eval(&times(vec![coef1, sq_xa]))?,
       plus(vec![
@@ -18367,7 +18401,7 @@ fn cdf_triangular(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
     if xv > bv {
       return Ok(int(1));
     }
-    if xv <= cv {
+    if xv <= cv && cv > av {
       return eval(&p1);
     }
     return eval(&p2);
@@ -18375,25 +18409,29 @@ fn cdf_triangular(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   if !matches!(&x, Expr::Identifier(_)) {
     return Ok(unevaluated(dargs, x));
   }
-  let cond1 = comparison3(
-    a,
-    ComparisonOp::LessEqual,
-    x.clone(),
-    ComparisonOp::LessEqual,
-    c.clone(),
-  );
-  let cond2 = comparison3(
-    c,
-    ComparisonOp::Less,
-    x.clone(),
-    ComparisonOp::LessEqual,
-    b.clone(),
-  );
-  let cond3 = comparison(x, ComparisonOp::Greater, b);
-  Ok(piecewise(
-    vec![(p1, cond1), (p2, cond2), (int(1), cond3)],
-    int(0),
-  ))
+  let within = |low: &Expr, from, high: &Expr| {
+    comparison3(
+      low.clone(),
+      from,
+      x.clone(),
+      ComparisonOp::LessEqual,
+      high.clone(),
+    )
+  };
+  let mut pieces = match triangular_peak(&a, &b, &c) {
+    std::cmp::Ordering::Less => {
+      vec![(p2, within(&a, ComparisonOp::LessEqual, &b))]
+    }
+    std::cmp::Ordering::Greater => {
+      vec![(p1, within(&a, ComparisonOp::LessEqual, &b))]
+    }
+    std::cmp::Ordering::Equal => vec![
+      (p1, within(&a, ComparisonOp::LessEqual, &c)),
+      (p2, within(&c, ComparisonOp::Less, &b)),
+    ],
+  };
+  pieces.push((int(1), comparison(x, ComparisonOp::Greater, b)));
+  Ok(piecewise(pieces, int(0)))
 }
 
 /// Mean (a + b + c)/3 and variance

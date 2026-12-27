@@ -7499,6 +7499,15 @@ pub fn compare_values(
     }
   }
 
+  // A comparison with something undefined is undefined itself.
+  if operators
+    .iter()
+    .all(|op| !matches!(op, ComparisonOp::SameQ | ComparisonOp::UnsameQ))
+    && values.iter().any(crate::functions::math_ast::is_undefined)
+  {
+    return Ok(crate::helpers::id_expr("Undefined"));
+  }
+
   // UnsameQ with 3+ operands is NOT transitive: it requires ALL pairs
   // to be distinct, not just adjacent ones. Delegate to unsame_q_ast,
   // which implements the correct all-pairs check.

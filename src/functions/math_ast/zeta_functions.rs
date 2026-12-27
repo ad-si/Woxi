@@ -1123,11 +1123,17 @@ pub fn polygamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(
           polygamma_order(&args[0])
             .and_then(|n| polygamma_inexact(n, &args[0], &args[1]))
+            .or_else(|| polygamma_fractional(&args[0], &args[1]))
             .unwrap_or_else(|| unevaluated("PolyGamma", args)),
         );
       }
-      _ => {
-        return Ok(unevaluated("PolyGamma", args));
+      order => {
+        return Ok(
+          matches!(&args[1], Expr::Real(_))
+            .then(|| polygamma_fractional(order, &args[1]))
+            .flatten()
+            .unwrap_or_else(|| unevaluated("PolyGamma", args)),
+        );
       }
     },
     _ => {
@@ -1248,6 +1254,72 @@ pub fn polygamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ))
     }
   }
+}
+
+/// `PolyGamma[nu, z]` at machine precision for an order that is no integer
+/// and a positive `z`: the Riemann-Liouville derivative of the digamma
+/// function.
+fn polygamma_fractional(order: &Expr, z: &Expr) -> Option<Expr> {
+  if matches!(order, Expr::BigFloat(..)) || matches!(z, Expr::BigFloat(..)) {
+    return None;
+  }
+  let nu = crate::functions::math_ast::try_eval_to_f64(order)?;
+  let z = crate::functions::math_ast::try_eval_to_f64(z)?;
+  if nu.fract() == 0.0 || !nu.is_finite() || !z.is_finite() {
+    return None;
+  }
+  if z == 0.0 && nu > -1.0 {
+    return Some(id_expr("ComplexInfinity"));
+  }
+  if z <= 0.0 || nu.abs() > 50.0 {
+    return None;
+  }
+  if z > 200.0 {
+    return None;
+  }
+  // The fractional derivative of the series of `PolyGamma[0, z]`, term by
+  // term: `z^(1 - nu)/Gamma(2 - nu) Sum 2F1(1, 2; 2 - nu; -z/k)/k^2`.
+  let gamma = |x: f64| {
+    crate::functions::math_ast::try_eval_to_f64(&call1("Gamma", Expr::Real(x)))
+  };
+  let direct = (4.0 * z).ceil().max(8.0);
+  let mut terms: Vec<f64> = Vec::new();
+  let mut k = 1.0;
+  while k <= direct {
+    // Pfaff's transformation of the hypergeometric function.
+    let ratio = z / (k + z);
+    let (mut term, mut sum) = (1.0, 0.0);
+    for n in 0..20_000 {
+      let n = f64::from(n);
+      sum += term;
+      term *= (n - nu) / (2.0 - nu + n) * ratio;
+      if term.abs() < 1e-18 * f64::abs(sum) {
+        break;
+      }
+    }
+    terms.push(sum * k / (k + z) / (k * k));
+    k += 1.0;
+  }
+  // The terms from `k` on, as a series in `z` over zeta functions.
+  let mut factor = 1.0;
+  for j in 0..80 {
+    let j = f64::from(j);
+    let tail =
+      factor * crate::functions::math_ast::hurwitz_zeta_f64(j + 2.0, k, true)?;
+    terms.push(tail);
+    if tail.abs() < 1e-20 {
+      break;
+    }
+    factor *= -z * (j + 2.0) / (2.0 - nu + j);
+  }
+  terms.reverse();
+  let series: f64 = terms.iter().sum();
+  let euler = std::f64::consts::EULER_GAMMA;
+  let psi = polygamma_f64(0, -nu)?;
+  let value = series * z.powf(1.0 - nu) / gamma(2.0 - nu)?
+    - euler * z.powf(-nu) / gamma(1.0 - nu)?
+    - z.powf(-nu - 1.0) * (z.ln() - psi - euler) / gamma(-nu)?;
+  value.is_finite().then_some(Expr::Real(value))
 }
 
 /// `(-1)ⁿ PolyGamma[n, 1 - z] - π dⁿ/dzⁿ cot(πz)` for `n ≥ 1`. The
@@ -1898,9 +1970,15 @@ pub fn hurwitz_lerch_phi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // which diverges for s > 0 and vanishes for s < 0 (leaving LerchPhi).
   if let Expr::Integer(a) = &args[2]
     && *a <= 0
-    && !try_eval_to_f64(&args[1]).is_some_and(|s| s < 0.0)
+    && let Some(s) = try_eval_to_f64(&args[1])
+    && s >= 0.0
   {
     return Ok(id_expr("ComplexInfinity"));
+  }
+  // For a symbolic order nothing is known about that term.
+  if matches!(&args[2], Expr::Integer(0)) && try_eval_to_f64(&args[1]).is_none()
+  {
+    return symbolic();
   }
   // z = -1 splits the alternating sum by parity of k:
   // 2^-s HurwitzZeta[s, a/2] - 2^-s HurwitzZeta[s, (1 + a)/2].

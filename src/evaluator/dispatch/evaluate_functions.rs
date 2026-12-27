@@ -2866,6 +2866,14 @@ fn evaluate_function_call_ast_inner(
   {
     return Ok(Expr::Identifier("Indeterminate".to_string()));
   }
+  // So is one of Undefined undefined.
+  if args.iter().any(crate::functions::math_ast::is_undefined)
+    && (matches!(name, "Boole" | "HeavisideTheta" | "GCD")
+      || crate::evaluator::attributes::get_builtin_attributes(name)
+        .contains(crate::evaluator::attributes::Attributes::NumericFunction))
+  {
+    return Ok(id_expr("Undefined"));
+  }
 
   if !args.is_empty()
     && let Some(result) = call_with_graphs(name, args)
@@ -19746,7 +19754,17 @@ fn is_graph_argument(e: &Expr) -> bool {
       let edges = lists > 1
         || matches!(&args[0], Expr::List(items)
           if !items.iter().any(|e| is_atom(e) || is_other_call(e)));
-      lists > 0 && edges && args[lists..].iter().all(is_graph_option)
+      // A list of weights has one for each edge.
+      let edge_count = match &args[lists.max(1) - 1] {
+        Expr::List(items) => items.len(),
+        _ => 0,
+      };
+      let weighted =
+        !crate::syntax::graph_weights_mismatch(&args[lists..], edge_count);
+      lists > 0
+        && edges
+        && weighted
+        && args[lists..].iter().all(is_graph_option)
     }
     Expr::FunctionCall { name, .. } => name == "Graph" || name == "Graph3D",
     Expr::List(items) => items.iter().all(|i| match i {
@@ -20192,6 +20210,25 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
       Some(format!(
         "ScalingMatrix::inpv: {} is not a vector.",
         shown(v)
+      ))
+    }
+    (
+      "MinLimit" | "MaxLimit",
+      [
+        _,
+        spec,
+        Expr::Rule {
+          pattern: option, ..
+        },
+      ],
+    ) if !matches!(spec, Expr::Rule { .. } | Expr::List(_))
+      && matches!(option.as_ref(), Expr::Identifier(o)
+          if !matches!(o.as_str(), "Assumptions" | "Direction"
+            | "GenerateConditions" | "Method" | "PerformanceGoal")) =>
+    {
+      Some(crate::syntax::format_message_slots(
+        &format!("{name}::optx: Unknown option {{}} in {{}}."),
+        &[option, &unevaluated(name, args)],
       ))
     }
     ("MinLimit" | "MaxLimit", [_, spec, ..])

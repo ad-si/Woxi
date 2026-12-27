@@ -13239,6 +13239,17 @@ pub fn alphabet_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
+  // The table holds no properties of an alphabet.
+  if let [_, property @ Expr::String(name)] = args {
+    if name != "Lowercase" && name != "Uppercase" {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Alphabet::noprop: The property {} is not known or not available.",
+        &[property],
+      ));
+    }
+    return Ok(unevaluated("Alphabet", args));
+  }
+
   let ascii: Vec<Expr> =
     ('a'..='z').map(|c| Expr::String(c.to_string())).collect();
 

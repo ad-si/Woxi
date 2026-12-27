@@ -2914,12 +2914,21 @@ fn inverse_laplace_transform(
   if let Some(result) = inverse_laplace_shifted_sum(&normalized, s, t)? {
     return Ok(result);
   }
-  if let Some(result) = inverse_laplace_linear_power(&normalized, s, t)? {
+  if let Some(result) = inverse_laplace_linear_power(&normalized, s, t, false)?
+  {
     return Ok(result);
+  }
+  if let Some(result) = inverse_laplace_bessel(&normalized, s, t) {
+    return crate::evaluator::evaluate_expr_to_expr(&result);
   }
   if let Some(result) = inverse_laplace_inner(&normalized, s, t) {
     let result = crate::evaluator::evaluate_expr_to_expr(&result)?;
     Ok(pull_common_symbolic_factor(&result, t).unwrap_or(result))
+  } else if let Some(result) =
+    inverse_laplace_linear_power(&normalized, s, t, true)?
+  {
+    // (A pole that is no number: `1/(a + b p q)`.)
+    Ok(result)
   } else if let Some(result) = inverse_laplace_inexact(&normalized, s, t)? {
     Ok(result)
   } else if let Some(result) = inverse_laplace_by_linearity(&normalized, s, t)?
@@ -2930,12 +2939,86 @@ fn inverse_laplace_transform(
   }
 }
 
+/// `c E^(-a/s)/s^n` for an integer `n` of at least 1 transforms to
+/// `c (t/a)^((n - 1)/2) BesselJ[n - 1, 2 Sqrt[a t]]`, and `c E^(a/s)/s^n` to
+/// the same with `BesselI`.
+fn inverse_laplace_bessel(expr: &Expr, s: &str, t: &str) -> Option<Expr> {
+  use crate::functions::symbolic_sums::as_power;
+  let mut rest = Vec::new();
+  let mut order = None;
+  let mut scale = None;
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(expr)
+  {
+    if !depends_on(&factor, s) {
+      rest.push(factor);
+      continue;
+    }
+    match as_power(&factor)? {
+      (Expr::Identifier(ref v), Expr::Integer(n)) if v == s && n < 0 => {
+        order = Some(-n);
+      }
+      (Expr::Constant(ref e) | Expr::Identifier(ref e), exponent)
+        if e == "E" && scale.is_none() =>
+      {
+        let a = crate::evaluator::evaluate_expr_to_expr(&times2(
+          exponent,
+          id_expr(s),
+        ))
+        .ok()?;
+        if depends_on(&a, s) {
+          return None;
+        }
+        scale = Some(a);
+      }
+      _ => return None,
+    }
+  }
+  let (scale, order) = (scale?, order.unwrap_or(0));
+  let (head, a) = if crate::functions::math_ast::term_is_negative(&scale) {
+    (
+      "BesselJ",
+      crate::evaluator::evaluate_expr_to_expr(&neg1(scale)).ok()?,
+    )
+  } else {
+    ("BesselI", scale)
+  };
+  let half = |n: i128| crate::functions::math_ast::make_rational(n, 2);
+  // Without a pole the exponential starts with 1, a pulse.
+  let (order, sign, pulse) = match (order, head) {
+    (0, "BesselJ") => (2, Expr::Integer(-1), true),
+    (0, _) => (2, Expr::Integer(1), true),
+    _ => (order, Expr::Integer(1), false),
+  };
+  let argument = times(vec![
+    Expr::Integer(2),
+    pow(a.clone(), half(1)),
+    pow(id_expr(t), half(1)),
+  ]);
+  if pulse {
+    let regular = times(vec![
+      sign,
+      pow(a, half(1)),
+      pow(id_expr(t), half(-1)),
+      call(head, vec![Expr::Integer(1), argument]),
+    ]);
+    return rest
+      .is_empty()
+      .then(|| plus2(regular, call1("DiracDelta", id_expr(t))));
+  }
+  rest.push(pow(id_expr(t), half(order - 1)));
+  rest.push(pow(a, half(1 - order)));
+  rest.push(call(head, vec![Expr::Integer(order - 1), argument]));
+  Some(times(rest))
+}
+
 /// A negative fractional power of a linear polynomial: `(a + b s)^(-q)`
 /// transforms to `t^(q - 1)/(b^q E^(a t/b) Gamma[q])`.
 fn inverse_laplace_linear_power(
   expr: &Expr,
   s: &str,
   t: &str,
+  integers: bool,
 ) -> Result<Option<Expr>, InterpreterError> {
   let evaluate = crate::evaluator::evaluate_expr_to_expr;
   let Some(("Power", parts)) = as_func_args(expr) else {
@@ -2944,7 +3027,8 @@ fn inverse_laplace_linear_power(
   let [base, exponent] = parts[..] else {
     return Ok(None);
   };
-  if !matches!(exponent, Expr::FunctionCall { name, .. } if name == "Rational")
+  if !(matches!(exponent, Expr::FunctionCall { name, .. } if name == "Rational")
+    || integers && matches!(exponent, Expr::Integer(_)))
     || crate::functions::math_ast::try_eval_to_f64(exponent)
       .is_none_or(|v| v >= 0.0)
     || !depends_on(base, s)
@@ -2960,7 +3044,7 @@ fn inverse_laplace_linear_power(
     return Ok(None);
   };
   // (A pure power has its own rule.)
-  if matches!(a, Expr::Integer(0)) {
+  if matches!(a, Expr::Integer(0)) && !integers {
     return Ok(None);
   }
   let q = evaluate(&crate::helpers::neg(exponent.clone()))?;
@@ -3316,6 +3400,51 @@ fn inverse_laplace_time_shift(
 ///   F = 1/(p + q)       → DiracDelta[-x + y]
 ///   F = 1/(1 + p*q)     → BesselJ[0, 2*Sqrt[x]*Sqrt[y]]
 ///   F = 1/Sqrt[1 + p*q] → Cosh[2*Sqrt[-(x*y)]]/(Pi*Sqrt[x]*Sqrt[y])
+/// `c/(a + b p q)` in two variables transforms to
+/// `c/b BesselJ[0, 2 Sqrt[a/b] Sqrt[x] Sqrt[y]]`.
+fn inverse_laplace_2d_bessel(
+  expr: &Expr,
+  p: &str,
+  q: &str,
+  x: &str,
+  y: &str,
+) -> Option<Expr> {
+  let evaluate = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let free = |e: &Expr| !depends_on(e, p) && !depends_on(e, q);
+  let (num, den) =
+    crate::functions::polynomial_ast::together::extract_num_den(expr);
+  let terms = crate::functions::polynomial_ast::collect_additive_terms(&den);
+  let [first, second] = &terms[..] else {
+    return None;
+  };
+  let (a, product) = if free(first) {
+    (first, second)
+  } else {
+    (second, first)
+  };
+  let b = evaluate(div2(product.clone(), times2(id_expr(p), id_expr(q))))?;
+  if !free(&num) || !free(a) || !free(&b) {
+    return None;
+  }
+  let ratio = evaluate(div2(a.clone(), b.clone()))?;
+  let (head, ratio) = if crate::functions::math_ast::term_is_negative(&ratio) {
+    ("BesselI", evaluate(neg1(ratio))?)
+  } else {
+    ("BesselJ", ratio)
+  };
+  let mut factors = vec![Expr::Integer(2)];
+  if crate::functions::predicate_ast::is_numeric_q(&ratio) {
+    factors.extend([make_sqrt(ratio), make_sqrt(id_expr(x))]);
+  } else {
+    factors.push(make_sqrt(evaluate(times2(ratio, id_expr(x)))?));
+  }
+  factors.push(make_sqrt(id_expr(y)));
+  Some(times2(
+    div2(num, b),
+    call(head, vec![Expr::Integer(0), times(factors)]),
+  ))
+}
+
 fn inverse_laplace_2d(
   expr: &Expr,
   p: &str,
@@ -3323,6 +3452,9 @@ fn inverse_laplace_2d(
   x: &str,
   y: &str,
 ) -> Option<Expr> {
+  if let Some(result) = inverse_laplace_2d_bessel(expr, p, q, x, y) {
+    return Some(result);
+  }
   // F = 1/(p*q): extract num/den and check denominator = p*q.
   let (num, den) =
     crate::functions::polynomial_ast::together::extract_num_den(expr);

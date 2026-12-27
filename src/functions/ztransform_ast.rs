@@ -166,6 +166,21 @@ fn general_z_transform(f: &Expr, n: &str, z: &str) -> Option<Expr> {
     };
     return scaled(evaluate(&value));
   }
+  // `n^p` sums to a polylogarithm, or for a symbolic `p` to a Lerch
+  // transcendent.
+  if let Some((Expr::Identifier(index), p)) = as_power(&rest).as_ref()
+    && index == n
+    && is_constant_wrt(p, n)
+    && !matches!(p, Expr::Integer(_))
+  {
+    let ratio = evaluate(&div2(base, z_expr));
+    let order = evaluate(&neg1(p.clone()));
+    return scaled(if is_number(p) {
+      call("PolyLog", vec![order, ratio])
+    } else {
+      call("HurwitzLerchPhi", vec![ratio, order, Expr::Integer(0)])
+    });
+  }
   if one(&base) {
     return if one(&constant) || one(&rest) {
       None

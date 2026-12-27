@@ -4231,6 +4231,26 @@ fn solve_enumerated_integers(args: &[Expr]) -> Option<Expr> {
 }
 
 pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(result) = solve_conjugated(args) {
+    return result;
+  }
+  if let [system, ..] = args
+    && equation_with_infinity(system)
+  {
+    // (A list of equations is their conjunction.)
+    let system = &match system {
+      Expr::List(parts) if parts.len() > 1 => call("And", parts.to_vec()),
+      _ => system.clone(),
+    };
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "{}::infc: The system {{}} contains an infinite object {{}}.",
+        solver_head()
+      ),
+      &[system, &id_expr("Infinity")],
+    ));
+    return Ok(unevaluated("Solve", args));
+  }
   if holds_undefined_function(args)
     && ignores_equations(args, &crate::quietly(|| solve_ast_any(args))?)
   {
@@ -4238,6 +4258,94 @@ pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("Solve", args));
   }
   solve_ast_any(args)
+}
+
+/// Whether an equation of the system holds `Infinity`.
+fn equation_with_infinity(system: &Expr) -> bool {
+  fn holds(e: &Expr) -> bool {
+    matches!(e, Expr::Identifier(s) if s == "Infinity")
+      || crate::syntax::expr_children(e).into_iter().any(holds)
+  }
+  match system {
+    Expr::List(parts) => parts.iter().any(equation_with_infinity),
+    Expr::FunctionCall { name, args } if name == "And" => {
+      args.iter().any(equation_with_infinity)
+    }
+    Expr::Comparison { operators, .. } => {
+      matches!(operators[..], [ComparisonOp::Equal]) && holds(system)
+    }
+    _ => false,
+  }
+}
+
+/// An equation in which the unknown only occurs as `Conjugate[x]` is solved
+/// for that.
+fn solve_conjugated(args: &[Expr]) -> Option<Result<Expr, InterpreterError>> {
+  let [
+    equation @ Expr::Comparison { .. },
+    Expr::Identifier(x),
+    rest @ ..,
+  ] = args
+  else {
+    return None;
+  };
+  let fresh = "Solve`conjugate";
+  fn replaced(e: &Expr, x: &str, fresh: &str) -> Expr {
+    match e {
+      Expr::FunctionCall { name, args }
+        if name == "Conjugate"
+          && matches!(&args[..], [Expr::Identifier(v)] if v == x) =>
+      {
+        id_expr(fresh)
+      }
+      _ => crate::syntax::map_children(e, &|c| replaced(c, x, fresh)),
+    }
+  }
+  let written = replaced(equation, x, fresh);
+  if !contains_var(&written, fresh) || contains_var(&written, x) {
+    return None;
+  }
+  let mut call_args = vec![written, id_expr(fresh)];
+  call_args.extend(rest.iter().cloned());
+  let solved = match solve_ast_any(&call_args) {
+    Ok(solved) => solved,
+    Err(e) => return Some(Err(e)),
+  };
+  let Expr::List(solutions) = &solved else {
+    return None;
+  };
+  let back = solutions
+    .iter()
+    .map(|solution| match solution {
+      Expr::List(rules) => match &rules[..] {
+        [Expr::Rule { replacement, .. }] => {
+          crate::evaluator::evaluate_function_call_ast(
+            "Conjugate",
+            std::slice::from_ref(replacement),
+          )
+          .map(|v| Some(Expr::List(vec![rule_expr(id_expr(x), v)].into())))
+        }
+        _ => Ok(None),
+      },
+      _ => Ok(None),
+    })
+    .collect::<Result<Option<Vec<_>>, _>>();
+  match back {
+    Ok(Some(mut rules)) => {
+      if rules.len() > 1 {
+        crate::emit_message(&format!(
+          "{}::ifun: Inverse functions are being used by {0}, so some \
+           solutions may not be found; use Reduce for complete solution \
+           information.",
+          solver_head()
+        ));
+        rules.sort_by(crate::functions::list_helpers_ast::canonical_cmp);
+      }
+      Some(Ok(Expr::List(rules.into())))
+    }
+    Ok(None) => None,
+    Err(e) => Some(Err(e)),
+  }
 }
 
 /// `::nsmet`: no method solves the system.
