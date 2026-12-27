@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `Framed` and `Panel` around an `EventHandler` box the picture it shows
+    instead of the typeset `EventHandler[…]` call, and in Woxi Studio the
+    boxed picture takes presses and drags. Dragging over a picture no longer
+    also runs its `"MouseClicked"` action.
 - `ImportString` reads a string given with only an element name
     (`ImportString[str, "Data"]`) in the format the string looks like,
     tab- or comma-separated, where it used to stay unevaluated. Without a
