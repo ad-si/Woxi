@@ -34567,6 +34567,88 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// An axis on the end of a leading list plot's own range stays left out
+    /// under a frame when `Show` pins a wider `PlotRange` around it, while
+    /// one running through the inside of the data is still drawn.
+    /// Regression: 0/1 data shown over -0.1..1.1 got a line at y = 0.
+    #[test]
+    fn show_with_a_wider_range_adds_no_axis_on_the_end_of_the_data() {
+      let lines = |plot: &str, range: &str| {
+        let svg = export_svg(&format!(
+          "Show[{plot}, Graphics[Point[{{2, 0.5}}]], \
+           PlotRange -> {range}, Frame -> True]"
+        ));
+        spanning_axis_lines(&svg)
+      };
+      let wide = "{{-5, 5}, {-2, 2}}";
+      for (plot, expected) in [
+        ("ListPlot[{{0, 0}, {2, 1}, {4, 0}}]", (0, 0)),
+        ("ListPlot[{{0, -1}, {2, 0}, {4, -1}}]", (0, 0)),
+        ("ListPlot[{{0, -1}, {2, 1}, {4, 0}}]", (1, 0)),
+        ("ListPlot[{{-1, 0}, {2, 1}, {4, 0}}]", (0, 1)),
+        ("Plot[x, {x, -3, 3}]", (1, 1)),
+        // A function plot's axes follow the range shown.
+        ("Plot[x, {x, 0, 3}]", (1, 1)),
+      ] {
+        assert_eq!(lines(plot, wide), expected, "{plot}");
+      }
+      // A narrower range still leaves out an axis on its own end.
+      assert_eq!(lines("Plot[x, {x, -3, 3}]", "{{0, 3}, {-1, 1}}"), (1, 0));
+      // An explicit `AxesOrigin` is honored outside the data as well.
+      let svg = export_svg(
+        "Show[ListPlot[{{0, 0}, {2, 1}, {4, 0}}], \
+         Graphics[Point[{2, 0.5}]], PlotRange -> {{-5, 5}, {-2, 2}}, \
+         Frame -> True, AxesOrigin -> {-1, -1}]",
+      );
+      assert_eq!(spanning_axis_lines(&svg), (1, 1), "{svg}");
+    }
+
+    /// `Options` lists only the options Wolfram knows, not the notes `Show`
+    /// leaves for the renderer.
+    #[test]
+    fn show_options_hide_the_renderer_notes() {
+      let options = interpret(
+        "Options[Show[ListPlot[{{0, 0}, {2, 1}}], Graphics[Point[{1, 1}]], \
+         PlotRange -> {{-1, 3}, {-1, 2}}, Frame -> True]]",
+      )
+      .unwrap();
+      assert!(options.contains("Frame -> True"), "{options}");
+      assert!(!options.contains("Woxi`"), "{options}");
+    }
+
+    /// The same for plots alone, which `Show` merges into one plot that
+    /// draws its axes as hairline `<polyline>`s.
+    #[test]
+    fn show_of_plots_in_a_wider_range_adds_no_axis_on_the_end_of_the_data() {
+      let hairlines = |list: &str, options: &str| {
+        let svg = export_svg(&format!(
+          "Show[ListPlot[{list}], Plot[x/3, {{x, 0, 4}}], \
+           PlotRange -> {{{{-5, 5}}, {{-2, 2}}}}, Frame -> True{options}]"
+        ));
+        svg.matches("stroke=\"#666666\" stroke-width=\"2\"").count()
+      };
+      let touching = "{{0, 0}, {2, 1}, {4, 0}}";
+      let crossing = "{{-1, -1}, {2, 1}, {4, 0}}";
+      assert_eq!(hairlines(touching, ""), 0);
+      assert_eq!(hairlines(touching, ", Axes -> {True, False}"), 0);
+      assert_eq!(hairlines(crossing, ""), 2);
+      assert_eq!(hairlines(crossing, ", Axes -> {True, False}"), 1);
+      assert_eq!(hairlines(touching, ", AxesOrigin -> {-1, -1}"), 2);
+    }
+
+    /// Automatic grid lines follow the range shown, not the leading plot's
+    /// own: a `PlotRange` around the data is ruled all over.
+    #[test]
+    fn show_with_a_wider_range_rules_all_of_it() {
+      let svg = export_svg(
+        "Show[ListPlot[{{0, 0}, {2, 1}, {4, 0}}], \
+         Graphics[Point[{2, 0.5}]], PlotRange -> {{-5, 5}, {-2, 2}}, \
+         Frame -> True, Axes -> False, GridLines -> Automatic]",
+      );
+      let (horizontal, vertical) = spanning_axis_lines(&svg);
+      assert!(horizontal >= 3 && vertical >= 3, "{svg}");
+    }
+
     /// A framed log plot draws no axes inside its frame, and layering a
     /// `Graphics` over it with `Show` must not add any. Regression: `Show`
     /// crossed the axes at `Log` 0 (the value 1), drawing a horizontal and

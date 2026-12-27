@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `Show[ListPlot[…], …, PlotRange -> range, Frame -> True]` no longer draws
+    an axis line on the end of the list plot's own data (y = 0 under data of
+    zeros and ones) when the range given to `Show` is wider than the data.
 - `Tooltip` around the data of `ListPlot`, `ListLinePlot` and their relatives
     shows on hover in Woxi Studio: each point's value for `Tooltip[data]`,
     the label for `Tooltip[data, label]`. It used to be dropped.

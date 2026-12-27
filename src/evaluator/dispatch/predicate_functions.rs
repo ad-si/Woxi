@@ -1862,9 +1862,10 @@ pub fn dispatch_predicate_functions(
         return Some(Ok(Expr::List(opts.into())));
       }
       // A rendered graphic carries the options it was drawn with.
-      if let Some(opts) =
+      if let Some(mut opts) =
         crate::functions::graphics::graphics_options(&func_arg)
       {
+        opts.retain(|o| !crate::functions::graphics::is_hidden_option(o));
         if args.len() == 1 {
           return Some(Ok(Expr::List(opts.into())));
         }

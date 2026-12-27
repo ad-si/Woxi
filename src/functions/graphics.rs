@@ -19583,6 +19583,22 @@ fn grid_positions(
 /// is left out, the padding between it and the frame staying empty.
 const PLOT_INTERIOR_OPTION: &str = "Woxi`PlotInterior";
 
+/// The hidden option by which `Show` hands the renderer the unpadded range
+/// its leading list plot drew itself over, whatever `PlotRange` it is shown
+/// in.
+/// Pinning a wider range does not bring back an axis on the end of that
+/// range: `Show[ListPlot[{{1, 0}, {2, 1}}], PlotRange -> {-0.1, 1.1}, Frame
+/// -> True]` draws no line at y = 0, though 0 is inside the range shown.
+const PLOT_OWN_RANGE_OPTION: &str = "Woxi`PlotOwnRange";
+
+/// Whether `option` is one of the notes `Show` leaves for the renderer,
+/// which `Options` does not report.
+pub(crate) fn is_hidden_option(option: &Expr) -> bool {
+  option_name_value(option).is_some_and(|(name, _)| {
+    name == PLOT_INTERIOR_OPTION || name == PLOT_OWN_RANGE_OPTION
+  })
+}
+
 /// Whether `v` lies inside `range`, off both of its ends.
 fn strictly_inside(v: f64, (a, b): (f64, f64)) -> bool {
   let eps = (b - a).abs() * 1e-9;
@@ -23378,6 +23394,8 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The unpadded (x, y) range of the plot a `Show` layers things over
   // (see [`PLOT_INTERIOR_OPTION`]).
   let mut plot_interior: Option<((f64, f64), (f64, f64))> = None;
+  // That plot's own unpadded range (see [`PLOT_OWN_RANGE_OPTION`]).
+  let mut plot_own_range: Option<((f64, f64), (f64, f64))> = None;
   // When true, skip uniform scaling so x and y axes scale independently
   // (needed for plots where data aspect ≠ image aspect).
   let mut aspect_ratio_full = false;
@@ -23462,6 +23480,11 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         PLOT_INTERIOR_OPTION => {
           if let (Some(x), Some(y)) = parse_plot_range(replacement) {
             plot_interior = Some((x, y));
+          }
+        }
+        PLOT_OWN_RANGE_OPTION => {
+          if let (Some(x), Some(y)) = parse_plot_range(replacement) {
+            plot_own_range = Some((x, y));
           }
         }
         "PlotRangeClipping" => {
@@ -24529,17 +24552,22 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     plot_label_block_height(lines, label_font.size.unwrap_or(TITLE_FONT))
   });
   // Under the frame of a plot an axis is drawn only where it runs strictly
-  // inside the plot's unpadded range.
+  // inside the plot's unpadded range, both the one shown and its own.
   let drawn_axes = match plot_interior.filter(|_| frame) {
     Some((ix, iy)) => {
       let crossing = |origin: Option<f64>, lo: f64, hi: f64| {
         origin.unwrap_or(if lo <= 0.0 && 0.0 <= hi { 0.0 } else { lo })
       };
+      let (own_x, own_y) = plot_own_range.unwrap_or((ix, iy));
+      let x_axis_at = crossing(axes_origin.1, bb.y_min, bb.y_max);
+      let y_axis_at = crossing(axes_origin.0, bb.x_min, bb.x_max);
       (
         axes.0
-          && strictly_inside(crossing(axes_origin.1, bb.y_min, bb.y_max), iy),
+          && strictly_inside(x_axis_at, iy)
+          && strictly_inside(x_axis_at, own_y),
         axes.1
-          && strictly_inside(crossing(axes_origin.0, bb.x_min, bb.x_max), ix),
+          && strictly_inside(y_axis_at, ix)
+          && strictly_inside(y_axis_at, own_x),
       )
     }
     None => axes,
@@ -41845,7 +41873,8 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Tell the renderer the leading plot's unpadded range (see
   // [`PLOT_INTERIOR_OPTION`]). An axis whose final range is no longer the
   // padded one the plot drew — a `PlotRange` given to `Show` — is unpadded
-  // as it stands.
+  // as it stands. A list plot's own range goes along for the axes, which a
+  // wider `PlotRange` does not bring back (see [`PLOT_OWN_RANGE_OPTION`]).
   if !is_3d
     && first_graphic_is_plot == Some(true)
     && !merged_options
@@ -41876,6 +41905,17 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .into(),
       ),
     ));
+    // An explicit `AxesOrigin` asks for its lines wherever they run.
+    if ps.settles_all_range
+      && !merged_options
+        .iter()
+        .any(|o| matches!(option_name_value(o), Some(("AxesOrigin", _))))
+    {
+      merged_options.push(rule_expr(
+        id_expr(PLOT_OWN_RANGE_OPTION),
+        Expr::List(vec![span(ix), span(iy)].into()),
+      ));
+    }
   }
   graphics_args.extend(merged_options);
   // The plots' legends are one legend, where the first of them is placed,
