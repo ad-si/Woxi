@@ -1,14 +1,17 @@
-//! Definite integrals of functions that switch between formulas.
+//! Integrals of functions that switch between formulas.
 //!
 //! `Abs`, `Sign`, `Max`, `Floor`, `Mod`, `Boole` and the like follow one
 //! smooth formula between the points where their argument passes a switching
-//! value. The range is cut there, and each piece integrated by itself.
+//! value. The range is cut there, and each piece integrated by itself: for a
+//! definite integral the values are added, for an indefinite one of `Max`,
+//! `Ramp`, `Clip`, … the pieces are joined to a continuous `Piecewise`.
 
 use crate::functions::calculus_ast::{
   is_constant_wrt, is_infinity, is_negative_infinity,
 };
 use crate::functions::math_ast::{
-  try_eval_to_f64, try_eval_to_f64_with_infinity,
+  expr_contains_head, make_rational, try_eval_to_f64,
+  try_eval_to_f64_with_infinity,
 };
 use crate::helpers::*;
 use crate::syntax::{ComparisonOp, Expr, expr_children, substitute_variable};
@@ -19,6 +22,33 @@ fn eval(e: &Expr) -> Option<Expr> {
   crate::evaluator::evaluate_expr_to_expr(e).ok()
 }
 
+/// Heads whose rule-based antiderivative would jump at a switching point:
+/// integration by parts takes their derivative as if they had no kink.
+const KINKED: &[&str] =
+  &["Max", "Min", "Ramp", "Clip", "UnitTriangle", "UnitBox"];
+const STEPPED: &[&str] = &[
+  "Floor",
+  "Ceiling",
+  "Round",
+  "IntegerPart",
+  "FractionalPart",
+  "Mod",
+];
+
+/// Whether a call of `var` in `e` has one of the `heads`.
+fn mentions(e: &Expr, heads: &[&str], var: &str) -> bool {
+  matches!(e, Expr::FunctionCall { name, .. } if heads.contains(&name.as_str()))
+    && !is_constant_wrt(e, var)
+    || expr_children(e)
+      .into_iter()
+      .any(|c| mentions(c, heads, var))
+}
+
+/// Whether `e` can only be integrated piece by piece.
+pub fn needs_pieces(e: &Expr, var: &str) -> bool {
+  mentions(e, KINKED, var) || mentions(e, STEPPED, var)
+}
+
 /// Whether `e` is a call that switches with `var`.
 fn is_switch(e: &Expr, var: &str) -> bool {
   let Expr::FunctionCall { name, args } = e else {
@@ -27,13 +57,26 @@ fn is_switch(e: &Expr, var: &str) -> bool {
   let known = match name.as_str() {
     "Abs" | "RealAbs" | "Sign" | "RealSign" | "Boole" | "Floor" | "Ceiling"
     | "Round" | "IntegerPart" | "FractionalPart" | "UnitStep"
-    | "HeavisideTheta" => args.len() == 1,
+    | "HeavisideTheta" | "Ramp" | "UnitTriangle" | "UnitBox" => args.len() == 1,
+    "Clip" => clip_bounds(args).is_some(),
     "Mod" => args.len() == 2 && is_constant_wrt(&args[1], var),
     "Max" | "Min" => args.len() >= 2,
     "Piecewise" => matches!(args.first(), Some(Expr::List(_))),
     _ => false,
   };
   known && !is_constant_wrt(e, var)
+}
+
+/// The bounds of `Clip[x]` or `Clip[x, {a, b}]` with numeric `a < b`.
+fn clip_bounds(args: &[Expr]) -> Option<[Expr; 2]> {
+  match args {
+    [_] => Some([Expr::Integer(-1), Expr::Integer(1)]),
+    [_, Expr::List(bounds)] if bounds.len() == 2 => {
+      let (a, b) = (try_eval_to_f64(&bounds[0])?, try_eval_to_f64(&bounds[1])?);
+      (a < b).then(|| [bounds[0].clone(), bounds[1].clone()])
+    }
+    _ => None,
+  }
 }
 
 fn innermost_switches(e: &Expr, var: &str, out: &mut Vec<Expr>) -> bool {
@@ -59,9 +102,21 @@ fn switching_functions(switch: &Expr, var: &str) -> Option<Vec<(Expr, f64)>> {
   };
   // The second part is the distance of the levels, 0 for a single one.
   Some(match name.as_str() {
-    "Abs" | "RealAbs" | "Sign" | "RealSign" | "UnitStep" | "HeavisideTheta" => {
+    "Abs" | "RealAbs" | "Sign" | "RealSign" | "UnitStep" | "HeavisideTheta"
+    | "Ramp" => {
       vec![(args[0].clone(), 0.0)]
     }
+    "Clip" => clip_bounds(args)?
+      .into_iter()
+      .map(|bound| (minus2(args[0].clone(), bound), 0.0))
+      .collect(),
+    "UnitTriangle" => (-1..=1)
+      .map(|k| (plus2(args[0].clone(), Expr::Integer(k)), 0.0))
+      .collect(),
+    "UnitBox" => [-1, 1]
+      .into_iter()
+      .map(|k| (plus2(args[0].clone(), make_rational(k, 2)), 0.0))
+      .collect(),
     "Floor" | "Ceiling" | "IntegerPart" | "FractionalPart" => {
       vec![(args[0].clone(), 1.0)]
     }
@@ -221,6 +276,30 @@ fn formula(switch: &Expr, var: &str, at: f64) -> Option<Expr> {
     }
     "Sign" | "RealSign" => whole(value(argument)?.signum()),
     "UnitStep" | "HeavisideTheta" => whole(f64::from(value(argument)? > 0.0)),
+    "Ramp" => {
+      if value(argument)? > 0.0 {
+        argument.clone()
+      } else {
+        Expr::Integer(0)
+      }
+    }
+    "Clip" => {
+      let [low, high] = clip_bounds(args)?;
+      let v = value(argument)?;
+      if v < try_eval_to_f64(&low)? {
+        low
+      } else if v > try_eval_to_f64(&high)? {
+        high
+      } else {
+        argument.clone()
+      }
+    }
+    "UnitTriangle" => match value(argument)? {
+      v if v.abs() > 1.0 => Expr::Integer(0),
+      v if v < 0.0 => plus2(Expr::Integer(1), argument.clone()),
+      _ => minus2(Expr::Integer(1), argument.clone()),
+    },
+    "UnitBox" => whole(f64::from(value(argument)?.abs() < 0.5)),
     "Floor" => whole(value(argument)?.floor()),
     "Ceiling" => whole(value(argument)?.ceil()),
     "Round" => whole(value(argument)?.round()),
@@ -279,21 +358,105 @@ pub fn integrate_between_switches(
   if from.partial_cmp(&to) != Some(std::cmp::Ordering::Less) {
     return None;
   }
+  silently(|| {
+    let mut terms = Vec::new();
+    for (start, end, on_piece) in
+      pieces(f, var, (lo, from), (hi, to), &switches)?
+    {
+      let range = Expr::List(vec![id_expr(var), start, end].into());
+      let value = eval(&call("Integrate", vec![on_piece, range]))?;
+      if expr_contains_head(&value, "Integrate") {
+        return None;
+      }
+      terms.push(value);
+    }
+    eval(&call1("Together", plus(terms)))
+  })
+}
+
+fn silently<T>(f: impl FnOnce() -> T) -> T {
   let snapshot = crate::snapshot_warnings();
   crate::push_quiet();
-  let result = pieces(f, var, (lo, from), (hi, to), &switches);
+  let result = f();
   crate::pop_quiet();
   crate::restore_warnings(snapshot);
   result
 }
 
+/// The continuous antiderivative of an integrand with `Max`, `Ramp`, `Clip`
+/// and the like, as a `Piecewise` of one formula per piece. `None` with
+/// `Floor` and other steps that switch without end.
+pub fn primitive_between_switches(f: &Expr, var: &str) -> Option<Expr> {
+  if mentions(f, STEPPED, var) {
+    return None;
+  }
+  let mut switches = Vec::new();
+  innermost_switches(f, var, &mut switches);
+  let infinity = id_expr("Infinity");
+  silently(|| {
+    // Neighbors with the same formula are one piece.
+    let mut parts: Vec<(Expr, Expr, Expr)> = Vec::new();
+    for (start, end, on_piece) in pieces(
+      f,
+      var,
+      (&neg(infinity.clone()), f64::NEG_INFINITY),
+      (&infinity, f64::INFINITY),
+      &switches,
+    )? {
+      match parts.last_mut() {
+        Some(last) if crate::evaluator::expr_equal(&last.2, &on_piece) => {
+          last.1 = end;
+        }
+        _ => parts.push((start, end, on_piece)),
+      }
+    }
+    let x = id_expr(var);
+    let at = |e: &Expr, point: &Expr| eval(&substitute_variable(e, var, point));
+    let mut cases = Vec::new();
+    let mut previous: Option<Expr> = None;
+    let count = parts.len();
+    for (i, (start, end, on_piece)) in parts.into_iter().enumerate() {
+      let mut value = eval(&call("Integrate", vec![on_piece, x.clone()]))?;
+      if expr_contains_head(&value, "Integrate") {
+        return None;
+      }
+      if let Some(previous) = &previous {
+        let step = minus2(at(previous, &start)?, at(&value, &start)?);
+        value = eval(&plus2(value, step))?;
+      }
+      previous = Some(value.clone());
+      if i + 1 == count {
+        if cases.is_empty() {
+          return Some(value);
+        }
+        return eval(&call("Piecewise", vec![Expr::List(cases.into()), value]));
+      }
+      let condition = if i == 0 {
+        Expr::Comparison {
+          operands: vec![x.clone(), end],
+          operators: vec![ComparisonOp::LessEqual],
+        }
+      } else {
+        Expr::Comparison {
+          operands: vec![start, x.clone(), end],
+          operators: vec![ComparisonOp::Less, ComparisonOp::LessEqual],
+        }
+      };
+      cases.push(Expr::List(vec![value, condition].into()));
+    }
+    None
+  })
+}
+
+/// `(start, end, formula)` of every piece of `f` between the switching points
+/// of `switches`.
 fn pieces(
   f: &Expr,
   var: &str,
   (lo, from): (&Expr, f64),
   (hi, to): (&Expr, f64),
   switches: &[Expr],
-) -> Option<Expr> {
+) -> Option<Vec<(Expr, Expr, Expr)>> {
   let mut points: Vec<(f64, Expr)> = Vec::new();
   for switch in switches {
     for (g, step) in switching_functions(switch, var)? {
@@ -360,17 +523,7 @@ fn pieces(
     if !left.is_empty() {
       return None;
     }
-    let value = eval(&call(
-      "Integrate",
-      vec![
-        on_piece,
-        Expr::List(vec![id_expr(var), start.clone(), end.clone()].into()),
-      ],
-    ))?;
-    if crate::functions::math_ast::expr_contains_head(&value, "Integrate") {
-      return None;
-    }
-    terms.push(value);
+    terms.push((start.clone(), end.clone(), on_piece));
   }
-  eval(&call1("Together", plus(terms)))
+  Some(terms)
 }

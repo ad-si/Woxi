@@ -143,3 +143,51 @@ pub fn getppid() -> isize {
     }
   }
 }
+
+#[repr(C)]
+#[allow(non_snake_case)]
+#[derive(Clone, Copy, Default)]
+struct FILETIME {
+  dwLowDateTime: u32,
+  dwHighDateTime: u32,
+}
+
+impl FILETIME {
+  /// A duration counted in units of 100 ns.
+  fn seconds(self) -> f64 {
+    let ticks =
+      (u64::from(self.dwHighDateTime) << 32) | u64::from(self.dwLowDateTime);
+    ticks as f64 * 1e-7
+  }
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+  fn GetProcessTimes(
+    hProcess: isize,
+    lpCreationTime: *mut FILETIME,
+    lpExitTime: *mut FILETIME,
+    lpKernelTime: *mut FILETIME,
+    lpUserTime: *mut FILETIME,
+  ) -> i32;
+}
+
+/// CPU seconds (user + kernel) spent by the current process, which Windows
+/// counts in clock ticks of about 16 ms.
+pub fn process_cpu_time() -> Option<f64> {
+  let mut creation = FILETIME::default();
+  let mut exit = FILETIME::default();
+  let mut kernel = FILETIME::default();
+  let mut user = FILETIME::default();
+  // -1 is the pseudo handle of the current process.
+  let ok = unsafe {
+    GetProcessTimes(
+      -1,
+      &raw mut creation,
+      &raw mut exit,
+      &raw mut kernel,
+      &raw mut user,
+    )
+  };
+  (ok != 0).then(|| kernel.seconds() + user.seconds())
+}
