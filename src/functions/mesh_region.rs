@@ -1295,9 +1295,25 @@ pub fn boundary_discretize_region_ast(
     return Ok(original());
   }
   let region = &args[0];
-  if matches!(region, Expr::FunctionCall { name, .. } if name == "BoundaryMeshRegion")
+  if let Expr::FunctionCall { name, args } = region
+    && name == "BoundaryMeshRegion"
   {
-    return Ok(region.clone());
+    // The same mesh with machine coordinates.
+    let Some((coordinates, rest)) = args.split_first() else {
+      return Ok(original());
+    };
+    let mut kept = vec![crate::evaluator::evaluate_function_call_ast(
+      "N",
+      std::slice::from_ref(coordinates),
+    )?];
+    kept.extend(
+      rest
+        .iter()
+        .filter(|a| !matches!(a, Expr::Rule { .. }))
+        .cloned(),
+    );
+    kept.push(joint_boundaries_option());
+    return Ok(call("BoundaryMeshRegion", kept));
   }
   let rings = match parse_mesh(region) {
     Some(mesh) if mesh.dimension() == 2 => mesh.planar_rings(),
@@ -1308,9 +1324,117 @@ pub fn boundary_discretize_region_ast(
     .map(|r| crate::functions::polygon_boolean::orient(&r))
     .filter(|r| !r.is_empty());
   Ok(match rings {
-    Some(rings) => mesh_from_rings_expr(&rings, true),
+    Some(rings) => {
+      let mesh = mesh_from_rings_expr(&rings, true);
+      let is_triangle =
+        matches!(region, Expr::FunctionCall { name, .. } if name == "Triangle");
+      if is_triangle {
+        with_joint_boundaries(mesh)
+      } else {
+        with_joint_boundaries(with_sorted_vertices(mesh))
+      }
+    }
     None => original(),
   })
+}
+
+fn joint_boundaries_option() -> Expr {
+  crate::helpers::rule_expr(
+    id_expr("Method"),
+    Expr::List(
+      vec![crate::helpers::rule_expr(
+        str_expr("SeparateBoundaries"),
+        bool_expr(false),
+      )]
+      .into(),
+    ),
+  )
+}
+
+fn with_joint_boundaries(mesh: Expr) -> Expr {
+  let Expr::FunctionCall { name, args } = &mesh else {
+    return mesh;
+  };
+  let mut args = args.to_vec();
+  args.push(joint_boundaries_option());
+  call(name, args)
+}
+
+/// The loop of segments `Line[{{i, j}, …}]` through vertex 1 starting there.
+fn starting_at_first_vertex(cell: Expr) -> Expr {
+  let first = |segment: &Expr| {
+    matches!(segment, Expr::List(ends)
+    if matches!(ends.first(), Some(Expr::Integer(1))))
+  };
+  match &cell {
+    Expr::List(items) => Expr::List(
+      items
+        .iter()
+        .map(|c| starting_at_first_vertex(c.clone()))
+        .collect(),
+    ),
+    Expr::FunctionCall { name, args } if name == "Line" => match &args[..] {
+      [Expr::List(segments)] => {
+        let mut segments = segments.to_vec();
+        if let Some(i) = segments.iter().position(first) {
+          segments.rotate_left(i);
+        }
+        call1("Line", Expr::List(segments.into()))
+      }
+      _ => cell,
+    },
+    _ => cell,
+  }
+}
+
+/// A mesh with its vertices in order of their coordinates.
+fn with_sorted_vertices(mesh: Expr) -> Expr {
+  let Expr::FunctionCall { name, args } = &mesh else {
+    return mesh;
+  };
+  let Some((Expr::List(vertices), cells)) = args.split_first() else {
+    return mesh;
+  };
+  let key = |v: &Expr| -> Vec<f64> {
+    match v {
+      Expr::List(c) => c
+        .iter()
+        .filter_map(crate::functions::math_ast::try_eval_to_f64)
+        .collect(),
+      _ => Vec::new(),
+    }
+  };
+  let mut order: Vec<usize> = (0..vertices.len()).collect();
+  order.sort_by(|&a, &b| {
+    key(&vertices[a])
+      .partial_cmp(&key(&vertices[b]))
+      .unwrap_or(std::cmp::Ordering::Equal)
+  });
+  let mut position = vec![0; order.len()];
+  for (new, &old) in order.iter().enumerate() {
+    position[old] = new;
+  }
+  fn renumbered(e: &Expr, position: &[usize]) -> Expr {
+    match e {
+      Expr::Integer(i) => usize::try_from(*i - 1)
+        .ok()
+        .and_then(|i| position.get(i))
+        .map_or_else(|| e.clone(), |&p| Expr::Integer(p as i128 + 1)),
+      Expr::List(_) | Expr::FunctionCall { .. } => {
+        crate::syntax::map_children(e, &|c| renumbered(c, position))
+      }
+      _ => e.clone(),
+    }
+  }
+  let mut sorted = vec![Expr::List(
+    order.iter().map(|&i| vertices[i].clone()).collect(),
+  )];
+  sorted.extend(
+    cells
+      .iter()
+      .map(|c| starting_at_first_vertex(renumbered(c, &position))),
+  );
+  call(name, sorted)
 }
 
 /// The value of a `MaxCellMeasure -> spec` option among `opts`.
