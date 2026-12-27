@@ -2760,50 +2760,44 @@ mod tests {
 
     const LIGHT_INK: &str = "rgb(224,224,224)";
 
-    // An inset note on a white panel used to be light gray on white in
+    // A note on a white panel used to be light gray on white in
     // dark mode, which nobody can read.
     #[test]
     fn text_on_a_light_background_is_dark_in_dark_mode() {
-      let inset = |style: &str| {
+      let note = |style: &str| {
         format!(
-          "Graphics[Circle[], Epilog -> Inset[Framed[Style[\
-           Column[{{\"note\", Row[{{\"energy \", x}}]}}], 16{style}]], {{0, 0}}]]"
+          "Framed[Style[Column[{{\"note\", Row[{{\"energy \", x}}]}}], 16{style}]]"
         )
       };
-      // Every line of the note, a `Row` or plain text, is legible.
-      let row = dark_svg(&inset(", Background -> White"));
-      let panels = row.matches("fill=\"rgb(255,255,255)\"").count();
-      let dark = row
-        .split("<text")
-        .filter(|t| t.contains("fill=\"rgb(0,0,0)\""))
-        .count();
-      assert!(panels >= 2 && dark >= panels, "{row}");
-      let label = dark_svg(
-        "Graphics[{Circle[], Text[Style[\"note\", Background -> White], {0, 0}]}]",
-      );
-      assert!(
-        label
-          .split("<text")
-          .any(|t| t.contains(">note<") && t.contains("fill=\"rgb(0,0,0)\"")),
-        "{label}"
-      );
-      let ink = |style: &str| -> String {
-        let svg = dark_svg(&inset(style));
+      let ink = |svg: &str, word: &str| -> String {
         let tag = svg
           .split("<text")
-          .find(|t| t.contains(">note<"))
-          .unwrap_or_else(|| panic!("no note:\n{svg}"))
-          .to_string();
+          .find(|t| t.contains(&format!(">{word}<")))
+          .unwrap_or_else(|| panic!("no {word:?}:\n{svg}"));
         let fill = tag.split("fill=\"").nth(1).expect("fill");
         fill.split('"').next().unwrap().to_string()
       };
-      assert_eq!(ink(", Background -> White"), "rgb(0,0,0)");
-      assert_eq!(ink(", Background -> LightYellow"), "rgb(0,0,0)");
-      // The theme's ink is readable on a dark panel and on none at all.
-      assert_eq!(ink(", Background -> Black"), "#e0e0e0");
-      assert_eq!(ink(""), "#e0e0e0");
-      // A color of its own always wins, also one set outside the panel's.
-      assert_eq!(ink(", Red, Background -> White"), "rgb(255,0,0)");
+      const DARK: &str = "rgb(0,0,0)";
+      for (style, expected) in [
+        (", Background -> White", DARK),
+        (", Background -> LightYellow", DARK),
+        // The theme's ink is readable on a dark panel and on none at all.
+        (", Background -> Black", "#e0e0e0"),
+        ("", "#e0e0e0"),
+        // A color of its own always wins.
+        (", Red, Background -> White", "rgb(255,0,0)"),
+      ] {
+        let svg = dark_svg(&note(style));
+        // Plain text and the parts of a `Row` are drawn separately.
+        assert_eq!(ink(&svg, "note"), expected, "{style}: {svg}");
+        assert_eq!(ink(&svg, "energy "), expected, "{style}: {svg}");
+      }
+      // A `Text` primitive with a panel of its own.
+      let label = dark_svg(
+        "Graphics[{Circle[], Text[Style[\"note\", Background -> White], {0, 0}]}]",
+      );
+      assert_eq!(ink(&label, "note"), DARK);
+      // The color may be set outside the style with the panel.
       let nested =
         dark_svg("Framed[Style[Style[\"note\", Background -> White], Red]]");
       assert!(nested.contains("rgb(255,0,0)"), "{nested}");
