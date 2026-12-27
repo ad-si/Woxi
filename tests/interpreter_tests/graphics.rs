@@ -82519,6 +82519,31 @@ mod grid_text_in_graphics {
     assert!(foot <= bottom, "foot {foot} below {bottom}: {svg}");
   }
 
+  /// Rows that `ItemSize` makes taller than their scripts need keep every
+  /// line on the row's center: scripted and plain rows are equally far
+  /// apart, and a script stays clear of the divider above it.
+  #[test]
+  fn scripted_grid_lines_stay_centered_in_rows_with_room_to_spare() {
+    let svg = interpret(
+      r#"ExportString[Grid[{{"a"}, {Row[{Subscript["b", "c"], Superscript["d", "2"]}]}, {Subscript["e", "f"]}, {Superscript["g", "2"]}, {"h"}}, ItemSize -> {8, 1.5}, Dividers -> {{False}, {False, True}}], "SVG"]"#,
+    )
+    .unwrap();
+    let ys: Vec<f64> = svg
+      .split("<text ")
+      .skip(1)
+      .map(|t| t.split(" y=\"").nth(1).unwrap().split('"').next().unwrap())
+      .map(|y| y.parse().unwrap())
+      .collect();
+    assert_eq!(ys.len(), 5, "{svg}");
+    let pitch = ys[1] - ys[0];
+    assert!(pitch > 14.0, "{svg}");
+    // The row with both kinds of script has a hair less room than it needs
+    // to stay exactly centered.
+    for pair in ys.windows(2) {
+      assert!((pair[1] - pair[0] - pitch).abs() < 0.7, "{ys:?}: {svg}");
+    }
+  }
+
   /// A `Text[…]` wrapper sets a `BaseForm` grid cell in the proportional
   /// text face, like the plain-number and `Subscript` cells next to it,
   /// rather than in the fixed-width face of a bare `BaseForm`.

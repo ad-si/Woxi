@@ -541,7 +541,7 @@ fn private_use_glyph(c: char) -> Option<&'static str> {
     '\u{F605}' | '\u{F606}' => "\u{2016}", // Left/RightDoubleBracketingBar: ‖
     '\u{F74B}' => "\u{2145}",              // CapitalDifferentialD: ⅅ
     '\u{F74C}' => "\u{2146}",              // DifferentialD: ⅆ
-    '\u{F74D}' => "\u{212F}",              // ExponentialE: ℯ
+    '\u{F74D}' => "\u{2147}",              // ExponentialE: ⅇ
     '\u{F74E}' => "\u{2148}",              // ImaginaryI: ⅈ
     '\u{F74F}' => "\u{2149}",              // ImaginaryJ: ⅉ
     '\u{F3A3}' => "\n",                    // IndentingNewLine

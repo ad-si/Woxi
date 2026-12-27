@@ -1408,6 +1408,21 @@ mod big_and_degenerate_arguments {
     check("DesignMatrix[{1, 2, 3}, {}, x]", "{}", &[]);
   }
 
+  /// `{t, tmax}` is the range of one variable also when its end is held by
+  /// a symbol: it does not name `tmax` as a second independent variable.
+  #[test]
+  fn ndsolve_range_ending_at_a_symbol() {
+    clear_state();
+    let result = interpret_with_stdout(
+      "tmax = 2; sol = NDSolve[{x'[t] == v[t], v'[t] == -x[t], x[0] == 1, \
+       v[0] == 0}, {x, v}, {t, tmax}]; \
+       Abs[First[x[1] /. sol] - Cos[1.]] < 10^-4",
+    )
+    .unwrap();
+    assert_eq!(result.result, "True");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+  }
+
   #[test]
   fn ndsolve_non_equations() {
     check(

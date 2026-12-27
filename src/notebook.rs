@@ -3809,6 +3809,15 @@ fn named_char_to_code_op(name: &str) -> Option<&'static str> {
     "Transpose" => "\\[Transpose]",
     "Conjugate" => "\\[Conjugate]",
     "ConjugateTranspose" => "\\[ConjugateTranspose]",
+    // The typeset constants `ⅇ` and `ⅈ` are stored at private-use code
+    // points (U+F74D, U+F74E) as well. Unicode has the same letters, which
+    // the grammar reads alike; `code_cell_line_source` spells them as named
+    // characters again when the cell is saved.
+    "ExponentialE" => "\u{2147}",
+    "ImaginaryI" => "\u{2148}",
+    // The Unicode `ⅉ` is an ordinary symbol to the grammar, so this
+    // constant keeps its readable escape.
+    "ImaginaryJ" => "\\[ImaginaryJ]",
     "NoBreak"
     | "InvisibleSpace"
     | "ImplicitPlus"
@@ -5240,6 +5249,16 @@ fn escape_string(s: &str) -> String {
   result
 }
 
+/// One line of a code cell as the body of its box string. The constants
+/// shown as `ⅇ` and `ⅈ` are written as Wolfram's named characters, which
+/// is what they were read from: the bare Unicode letters are ordinary
+/// symbols to other readers of the notebook.
+fn code_cell_line_source(line: &str) -> String {
+  escape_string(line)
+    .replace('\u{2147}', "\\[ExponentialE]")
+    .replace('\u{2148}', "\\[ImaginaryI]")
+}
+
 impl fmt::Display for Notebook {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     writeln!(f, "Notebook[{{")?;
@@ -5306,7 +5325,7 @@ impl fmt::Display for Cell {
           write!(
             f,
             "Cell[BoxData[\"{}\"], \"{}\"{}]",
-            escape_string(&self.content),
+            code_cell_line_source(&self.content),
             self.style,
             options
           )
@@ -5317,7 +5336,7 @@ impl fmt::Display for Cell {
             if i > 0 {
               write!(f, ", \"\\n\", ")?;
             }
-            write!(f, "\"{}\"", escape_string(line))?;
+            write!(f, "\"{}\"", code_cell_line_source(line))?;
           }
           write!(f, "}}]], \"{}\"{}]", self.style, options)
         }
@@ -7799,6 +7818,44 @@ Cell["Chapter 2", "Chapter"]
     // has no glyph in normal fonts and would appear blank.
     let s = r#"BoxData[RowBox[{"ImageSize", "\[Rule]", "350"}]]"#;
     assert_eq!(extract_cell_content(s), "ImageSize->350");
+  }
+
+  /// The typeset constants `ⅇ` and `ⅈ` are private-use characters without a
+  /// glyph in normal fonts, so a code cell shows their Unicode letters. They
+  /// still evaluate as the constants, and saving restores the named
+  /// characters.
+  #[test]
+  fn test_code_cell_typeset_constants_have_a_glyph_and_round_trip() {
+    for (boxes, shown, value) in [
+      (
+        r#"SuperscriptBox["\[ExponentialE]", RowBox[{"2", " ", "x"}]]"#,
+        "\u{2147}",
+        "E^(2*x)",
+      ),
+      (r#"RowBox[{"3", " ", "\[ImaginaryI]"}]"#, "\u{2148}", "3*I"),
+      (
+        r#"RowBox[{"3", " ", "\[ImaginaryJ]"}]"#,
+        "\\[ImaginaryJ]",
+        "3*I",
+      ),
+    ] {
+      let nb = format!("Notebook[{{\nCell[BoxData[{boxes}], \"Input\"]\n}}]");
+      let parsed = parse_notebook(&nb).unwrap();
+      let CellEntry::Single(cell) = &parsed.cells[0] else {
+        panic!("expected a single cell");
+      };
+      assert!(cell.content.contains(shown), "{:?}", cell.content);
+      assert!(!crate::syntax::has_private_use_char(&cell.content));
+      assert_eq!(crate::interpret(&cell.content).unwrap(), value);
+
+      let saved = parsed.to_string();
+      assert!(!saved.contains(['\u{2147}', '\u{2148}']), "{saved}");
+      let CellEntry::Single(again) = &parse_notebook(&saved).unwrap().cells[0]
+      else {
+        panic!("expected a single cell");
+      };
+      assert_eq!(again.content, cell.content);
+    }
   }
 
   #[test]
