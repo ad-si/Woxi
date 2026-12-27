@@ -2426,7 +2426,7 @@ pub fn dispatch_io_functions(
               items.len(),
             );
           for item in items {
-            let svg = expr_to_svg(item);
+            let svg = crate::with_light_mode(|| expr_to_svg(item));
             match crate::functions::image_ast::rasterize_svg(&svg, dpi) {
               Ok(Expr::Image {
                 width,
@@ -2456,7 +2456,7 @@ pub fn dispatch_io_functions(
           return Some(Ok(Expr::String(filename)));
         }
 
-        let svg = expr_to_svg(&args[1]);
+        let svg = crate::with_light_mode(|| expr_to_svg(&args[1]));
         match crate::functions::image_ast::rasterize_svg(&svg, dpi) {
           Ok(Expr::Image {
             width,
@@ -7052,6 +7052,56 @@ fn locator_marker_units(
   }
 }
 
+/// Whether `name` is a display wrapper whose first argument is the picture
+/// it shows, the rest only captioning, framing or styling it.
+fn wraps_displayed_picture(name: &str) -> bool {
+  matches!(
+    name,
+    "Labeled"
+      | "Legended"
+      | "Framed"
+      | "Panel"
+      | "Pane"
+      | "Deploy"
+      | "Style"
+      | "Tooltip"
+      | "Item"
+  )
+}
+
+/// The picture shown inside any display wrappers around it
+/// (`Labeled[Framed[plot], …]` → `plot`), or `expr` itself.
+fn displayed_picture(expr: &Expr) -> &Expr {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if !args.is_empty() && wraps_displayed_picture(name) =>
+    {
+      displayed_picture(&args[0])
+    }
+    other => other,
+  }
+}
+
+/// The display wrappers around `expr`'s picture put back around `f` of it.
+fn map_displayed_picture(
+  expr: &Expr,
+  f: &mut dyn FnMut(&Expr) -> Expr,
+) -> Expr {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if !args.is_empty() && wraps_displayed_picture(name) =>
+    {
+      let mut new_args = args.clone();
+      new_args[0] = map_displayed_picture(&args[0], f);
+      Expr::FunctionCall {
+        name: name.clone(),
+        args: new_args,
+      }
+    }
+    other => f(other),
+  }
+}
+
 /// The per-axis data extents (see [`locator_marker_units`]) a
 /// `LocatorPane` marker's default size is scaled against, for a body that
 /// only exists as a rendered picture (so there is no `PlotRange` option
@@ -7075,18 +7125,24 @@ fn rendered_graphic_units(body: &Expr) -> (f64, f64) {
     return locator_marker_units(x_extent, y_extent, aspect);
   }
   // A combination (`Show[plot, Graphics[…]]`) keeps no plot source, only
-  // its symbolic `Graphics[prims, opts]`: it is measured by that, as
+  // its symbolic `Graphics[prims, opts]` — the form a drawing inside a
+  // display wrapper has as well: it is measured by that, as
   // `PlotRange[g]` is, with an explicit numeric `AspectRatio` (its options
   // given one by one or as one list) or else `Automatic`.
-  if let Expr::Graphics {
-    structure: Some(structure),
-    is_3d: false,
-    ..
-  } = body
+  let structure = match body {
+    Expr::Graphics {
+      structure: Some(structure),
+      is_3d: false,
+      ..
+    } => Some(structure.as_ref()),
+    Expr::FunctionCall { name, .. } if name == "Graphics" => Some(body),
+    _ => None,
+  };
+  if let Some(structure) = structure
     && let Some(((x0, x1), (y0, y1))) =
       crate::functions::graphics::absolute_plot_range(structure)
   {
-    let aspect = match structure.as_ref() {
+    let aspect = match structure {
       Expr::FunctionCall { args, .. } => args
         .iter()
         .skip(1)
@@ -7206,8 +7262,10 @@ fn with_epilog(
 /// Recursively add `Epilog -> markers` to every graphics-producing call
 /// reachable through pure control-flow wrappers (`If`, `Which`, `Switch`,
 /// `With`, `Module`, `Block`, the trailing statement of a
-/// `CompoundExpr`) — without evaluating anything, so whichever branch such
-/// a body picks at evaluation time already draws the given markers. A
+/// `CompoundExpr`) and display wrappers (`Labeled[plot, …]`, see
+/// [`wraps_displayed_picture`]) — without evaluating anything, so whichever
+/// branch such a body picks at evaluation time already draws the given
+/// markers. A
 /// `LocatorPane` body written `Which[cond1, Show[…], cond2, Show[…], …]`
 /// (a Demonstration switching between plotted methods over the same
 /// locator) is the motivating case: only the branch a `Which`/`If`
@@ -7297,6 +7355,13 @@ fn inject_epilog_through_control_flow(
       );
       Expr::CompoundExpr(new_items)
     }
+    Expr::FunctionCall { name, args }
+      if !args.is_empty() && wraps_displayed_picture(name) =>
+    {
+      map_displayed_picture(expr, &mut |picture| {
+        inject_epilog_through_control_flow(picture, markers, inherited, reached)
+      })
+    }
     Expr::FunctionCall { name, args } if accepts_epilog_option(name) => {
       *reached = true;
       with_epilog(name, args, markers, inherited)
@@ -7326,7 +7391,10 @@ fn locator_pane_graphic_via_epilog(
   if !lays_out_a_graphic(body) {
     return None;
   }
-  let units = rendered_graphic_units(body);
+  // A captioned or framed picture (`Labeled[Plot[…], …]`) carries the
+  // locators on the picture itself.
+  let picture = displayed_picture(body);
+  let units = rendered_graphic_units(picture);
   let markers: Vec<Expr> = points
     .iter()
     .enumerate()
@@ -7336,7 +7404,7 @@ fn locator_pane_graphic_via_epilog(
   if markers.is_empty() {
     return Some(body.clone());
   }
-  let inherited = rendered_graphic_epilog(body);
+  let inherited = rendered_graphic_epilog(picture);
   let markers = Expr::List(markers.into());
   let mut reached = false;
   let augmented = inject_epilog_through_control_flow(
@@ -7352,12 +7420,14 @@ fn locator_pane_graphic_via_epilog(
   let augmented = if reached {
     augmented
   } else {
-    with_epilog(
-      "Show",
-      std::slice::from_ref(body),
-      &markers,
-      inherited.as_ref(),
-    )
+    map_displayed_picture(body, &mut |picture| {
+      with_epilog(
+        "Show",
+        std::slice::from_ref(picture),
+        &markers,
+        inherited.as_ref(),
+      )
+    })
   };
   Some(
     crate::evaluator::evaluate_expr_to_expr(&augmented)
@@ -7851,6 +7921,7 @@ fn is_written_out_atom(expr: &Expr) -> bool {
     Expr::Integer(_)
     | Expr::BigInteger(_)
     | Expr::Real(_)
+    | Expr::BigFloat(_, _)
     | Expr::Identifier(_) => true,
     Expr::List(items) => items.iter().all(is_written_out_atom),
     _ => false,
@@ -8372,11 +8443,14 @@ fn wrap_pane_text_at(
           && let Some(atom) = atoms[u.idx].as_ref()
           && is_written_out_atom(atom)
         {
-          u.width = crate::syntax::expr_to_output(atom)
-            .chars()
-            .map(crate::functions::plot_padding::char_width_em)
-            .sum::<f64>()
-            * line_size;
+          // An arbitrary-precision real shows the digits of its precision,
+          // not the full mantissa and backtick marker of its OutputForm.
+          u.width =
+            crate::syntax::expr_to_output(&crate::to_display_precision(atom))
+              .chars()
+              .map(crate::functions::plot_padding::char_width_em)
+              .sum::<f64>()
+              * line_size;
           continue;
         }
         // An item that is no plain text is as wide as it is drawn: a
@@ -9570,8 +9644,11 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     // static export. (Without this arm a
     // Demonstration's `GraphicsGrid` of tooltipped plots, or a column of
     // tooltipped buttons, was set as the source text of each `Tooltip`.)
+    // `EventHandler[content, rules…]` likewise displays its content; the
+    // rules only wait for input.
     Expr::FunctionCall { name, args }
-      if name == "Tooltip" && !args.is_empty() =>
+      if matches!(name.as_str(), "Tooltip" | "EventHandler")
+        && !args.is_empty() =>
     {
       expr_to_svg(&args[0])
     }
@@ -10188,14 +10265,20 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
               // A grid's `BaseStyle` font family reaches the captions of
               // its `Labeled` pictures.
               None if name == "Grid" => {
-                expr_to_svg(&unquoted_display_string(
-                  &crate::functions::graphics::labeled_cell_in_grid_options(
-                    c,
-                    &args[1..],
-                  ),
-                ))
+                crate::functions::graphics::flush_layout_cell_svg(
+                  c,
+                  expr_to_svg(&unquoted_display_string(
+                    &crate::functions::graphics::labeled_cell_in_grid_options(
+                      c,
+                      &args[1..],
+                    ),
+                  )),
+                )
               }
-              None => expr_to_svg(&unquoted_display_string(c)),
+              None => crate::functions::graphics::flush_layout_cell_svg(
+                c,
+                expr_to_svg(&unquoted_display_string(c)),
+              ),
             })
             .collect()
         })

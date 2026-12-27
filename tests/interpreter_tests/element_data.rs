@@ -128,16 +128,16 @@ mod element_data_tests {
     );
   }
 
-  // `"Symbol"` and `"AtomicSymbol"` are older names of `"Abbreviation"`.
+  // `"Symbol"` and `"AtomicSymbol"` are not properties.
   #[test]
-  fn element_data_symbol_is_the_abbreviation() {
+  fn element_data_unknown_property_stays_unevaluated() {
     clear_state();
     assert_eq!(
       interpret(
         r#"ElementData[#, "Symbol"] & /@ {"Osmium", 26, "Copernicium"}"#
       )
       .unwrap(),
-      "{Os, Fe, Cn}"
+      "{ElementData[Osmium, Symbol], ElementData[26, Symbol], ElementData[Copernicium, Symbol]}"
     );
     assert_eq!(
       interpret(r#"ElementData["Gold", "AtomicSymbol"]"#).unwrap(),

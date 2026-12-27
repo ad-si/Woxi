@@ -2037,8 +2037,8 @@ mod hazard_function {
   #[test]
   fn unsupported_stays_unevaluated() {
     assert_eq!(
-      interpret("HazardFunction[PoissonDistribution[2], x]").unwrap(),
-      "HazardFunction[PoissonDistribution[2], x]"
+      interpret("HazardFunction[BatesDistribution[n], x]").unwrap(),
+      "HazardFunction[BatesDistribution[n], x]"
     );
   }
 }
@@ -6604,14 +6604,18 @@ mod inverse_survival_function {
     assert!((n - 0.6744897501960817).abs() < 1e-8, "got {n}");
   }
 
-  // An unsupported distribution or non-distribution stays unevaluated.
+  #[test]
+  fn symbolic_beta_distribution() {
+    assert_eq!(
+      interpret("InverseSurvivalFunction[BetaDistribution[a, b], 1/2]")
+        .unwrap(),
+      "InverseBetaRegularized[1, -1/2, a, b]"
+    );
+  }
+
+  // A non-distribution stays unevaluated.
   #[test]
   fn unsupported_stays_unevaluated() {
-    assert_eq!(
-      interpret("Head[InverseSurvivalFunction[BetaDistribution[2, 3], 1/4]]")
-        .unwrap(),
-      "InverseSurvivalFunction"
-    );
     assert_eq!(
       interpret("InverseSurvivalFunction[x, 1/4]").unwrap(),
       "InverseSurvivalFunction[x, 1/4]"
@@ -7687,13 +7691,13 @@ Sqrt[x]), x >= 2}}, 0]"
     clear_state();
     assert_eq!(
       interpret("PDF[BeniniDistribution[a, b, s], x]").unwrap(),
-      "Piecewise[{{(a/x + (2*b*Log[x/s])/x)/(E^(b*Log[x/s]^2)*(x/s)^a), \
-        x >= s}}, 0]"
+      "Piecewise[{{E^(-(a*Log[x/s]) - b*Log[x/s]^2)*\
+(a/x + (2*b*Log[x/s])/x), x >= s}}, 0]"
     );
     clear_state();
     assert_eq!(
       interpret("CDF[BeniniDistribution[a, b, s], x]").unwrap(),
-      "Piecewise[{{1 - 1/(E^(b*Log[x/s]^2)*(x/s)^a), x >= s}}, 0]"
+      "Piecewise[{{1 - E^(-(a*Log[x/s]) - b*Log[x/s]^2), x >= s}}, 0]"
     );
     // Float parameters fold; below the support the density is 0.
     clear_state();
@@ -9412,6 +9416,106 @@ mod distribution_parameter_assumptions {
   }
 
   #[test]
+  fn list_bounded_and_dependent_parameters() {
+    for (dist, expected) in [
+      (
+        "NegativeMultinomialDistribution[n, {p, q}]",
+        "n > 0 && p >= 0 && q >= 0 && p + q < 1",
+      ),
+      (
+        "MultivariateHypergeometricDistribution[n, {a, b, c}]",
+        "Element[n, Integers] && n > 0 && Element[a | b | c, Integers] && a >= 0 && b >= 0 && c >= 0 && a + b + c >= n",
+      ),
+      ("BernoulliDistribution[p]", "0 <= p <= 1"),
+      (
+        "BinomialDistribution[n, p]",
+        "Element[n, Integers] && n >= 0 && 0 <= p <= 1",
+      ),
+      (
+        "ParetoDistribution[k, a, m]",
+        "k > 0 && a > 0 && Element[m, Reals]",
+      ),
+      (
+        "UniformDistribution[{a, b}]",
+        "Element[a, Reals] && Element[b, Reals] && a < b",
+      ),
+      (
+        "TriangularDistribution[{a, b}, c]",
+        "Element[a, Reals] && Element[b, Reals] && b >= c && a <= c && b > a",
+      ),
+      ("DirichletDistribution[{a, b}]", "a > 0 && b > 0"),
+      (
+        "BinormalDistribution[{a, b}, r]",
+        "a > 0 && b > 0 && -1 < r < 1",
+      ),
+      (
+        "HyperbolicDistribution[a, b, d, m]",
+        "a > 0 && Element[b, Reals] && -a < b < a && d > 0 && Element[m, Reals]",
+      ),
+      (
+        "HypergeometricDistribution[n, k, t]",
+        "Element[n, Integers] && n >= 0 && Element[k, Integers] && k >= 0 && Element[t, Integers] && t > 0 && t >= n && t >= k",
+      ),
+      ("NormalDistribution[]", "True"),
+      ("PERTDistribution[{0, 1}, 2]", "False"),
+      (
+        "MultinormalDistribution[{0, 0}, {{1, 1/2}, {1/2, 1}}]",
+        "True",
+      ),
+      ("MultinormalDistribution[{0, 0}, {{1, 2}, {2, 1}}]", "False"),
+    ] {
+      assert_eq!(
+        interpret(&format!("DistributionParameterAssumptions[{dist}]"))
+          .unwrap(),
+        expected,
+        "{dist}"
+      );
+    }
+  }
+
+  #[test]
+  fn parameter_q_rejects_a_violated_condition() {
+    for (dist, expected) in [
+      ("RayleighDistribution[-1]", "False"),
+      ("RayleighDistribution[2]", "True"),
+      ("TriangularDistribution[{0, 1}, 3]", "False"),
+      ("DirichletDistribution[{1, -2}]", "False"),
+    ] {
+      assert_eq!(
+        interpret(&format!("DistributionParameterQ[{dist}]")).unwrap(),
+        expected,
+        "{dist}"
+      );
+    }
+  }
+
+  #[test]
+  fn fisher_hypergeometric_pdf() {
+    for (code, expected) in [
+      // With even odds it is the hypergeometric distribution.
+      (
+        "PDF[FisherHypergeometricDistribution[3, 4, 10, 1], 2]",
+        "3/10",
+      ),
+      (
+        "PDF[FisherHypergeometricDistribution[3, 4, 10, 2], 2]",
+        "36/79",
+      ),
+      ("PDF[FisherHypergeometricDistribution[3, 4, 10, 2], 4]", "0"),
+      (
+        "Sum[PDF[FisherHypergeometricDistribution[5, 4, 7, 3], k], {k, 0, 5}]",
+        "1",
+      ),
+      (
+        "PDF[FisherHypergeometricDistribution[n, a, b, w], k]",
+        "PDF[FisherHypergeometricDistribution[n, a, b, w], k]",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
   fn unknown_distribution_stays_unevaluated() {
     assert_eq!(
       interpret("DistributionParameterAssumptions[FooDistribution[l]]")
@@ -10369,7 +10473,7 @@ mod event_data_survival {
          {0, 0, 1, 0, 1, 0, 0}]]; {s[1.], s[2.5], s[4.], s[9.], s[20.]}"
       )
       .unwrap(),
-      "{1., 0.8571428571428572, 0.7142857142857144, 0.5357142857142858, 0.}"
+      "{1, 0.8571428571428572, 0.7142857142857144, 0.5357142857142858, 0}"
     );
   }
 
@@ -10379,7 +10483,7 @@ mod event_data_survival {
     assert_eq!(
       interpret("s = SurvivalModelFit[{1, 2, 2, 4}]; {s[0], s[2], s[3.]}")
         .unwrap(),
-      "{1, 1/4, 0.25}"
+      "{1, 0.25, 0.25}"
     );
   }
 
@@ -10420,11 +10524,11 @@ mod event_data_survival {
   }
 
   #[test]
-  fn survival_model_symbolic_time_stays_unevaluated() {
+  fn survival_model_symbolic_time_is_piecewise() {
     assert_eq!(
       interpret("SurvivalModelFit[{1, 2}][t] /. SurvivalModel[_] -> m")
         .unwrap(),
-      "m[t]"
+      "Piecewise[{{0. + 0.5*Boole[t < 1] + 0.5*Boole[t < 2], t <= 2}}, 0]"
     );
   }
 }

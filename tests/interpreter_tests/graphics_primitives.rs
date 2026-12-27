@@ -1349,6 +1349,21 @@ mod graphics_box_primitives {
     assert!(a.contains("<polyline"), "{a}");
   }
 
+  /// Options right after a Locator's position (`Background -> Yellow`) are
+  /// not its appearance: the default marker is drawn, not the option's
+  /// value as text.
+  #[test]
+  fn locator_options_are_not_its_appearance() {
+    let with_options = svg_of(
+      "Graphics[Locator[{0.5, 0.5}, Background -> Yellow, \
+       LocatorRegion -> Automatic], PlotRange -> {{0, 1}, {0, 1}}]",
+    );
+    let plain =
+      svg_of("Graphics[Locator[{0.5, 0.5}], PlotRange -> {{0, 1}, {0, 1}}]");
+    assert!(!with_options.contains("RGBColor"), "{with_options}");
+    assert_eq!(with_options, plain);
+  }
+
   /// A Locator whose appearance is a (rotated) graphic drawn from box
   /// primitives shows that graphic instead of an empty marker.
   #[test]
