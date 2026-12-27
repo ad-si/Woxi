@@ -5,6 +5,12 @@
 - `DensityPlot[lhs == rhs, …]` shades the difference `lhs - rhs`, as
     `ContourPlot` does for the zero contour of an equation. The plot used
     to come out blank.
+- The automatic range of a `ParametricPlot3D` curve drops outlying
+    stretches axis by axis, as `Plot` does, so a trajectory whose transient
+    shoots far out is framed where it settles.
+- `Row[…, Frame -> True]` honors `FrameMargins`, as a label in a picture and
+    on its own. The `Background` of a picture label covers its digits as
+    drawn, so a line under a distance label no longer runs through them.
 - A styled `PaneSelector` in a `Grid`, `Column` or `Row` draws its selected
     pane instead of its source, and reserves the size of its largest pane.
     `LineSpacing` sets the line pitch of multi-line strings, whose width is
@@ -490,6 +496,9 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Woxi Studio: a `Manipulate` output larger than the `ContentSize` keeps its
+    size and scrolls inside that area, where it used to be scaled down to the
+    width of the cell.
 - Woxi Studio: a slider with an explicit step (`{w, 0, 180, 1}`) keeps it
     when the body assigns a value between two steps, instead of switching to
     a hundredth of its range.
