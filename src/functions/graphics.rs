@@ -25778,12 +25778,16 @@ const ITEM_SIZE_EM: f64 = 0.775;
 /// in a grid whose text is set in `family`. The front end's unit is the
 /// advance of an `M` in the grid's face: [`ITEM_SIZE_EM`] in the default
 /// face, but the wider `M` of Times (0.889 em) when the grid's `BaseStyle`
-/// names that face, so `ItemSize -> 21` fits about 15% more.
-fn item_size_em(family: Option<&str>) -> f64 {
+/// names that face, so `ItemSize -> 21` fits about 15% more. A grid set in
+/// the proportional text face (`Text[Grid[…]]`) measures its unit by the
+/// `M` of that face (0.833 em), so `" truncation error ="` still fits on
+/// one line of an `ItemSize -> 10` column there.
+fn item_size_em(family: Option<&str>, text_face: bool) -> f64 {
   match family {
     Some(f) if f.to_ascii_lowercase().contains("times") => {
       crate::functions::plot_padding::times_width_em('M')
     }
+    _ if text_face => crate::functions::plot_padding::char_width_em('M'),
     _ => ITEM_SIZE_EM,
   }
 }
@@ -47322,7 +47326,12 @@ fn grid_svg_styled_internal_reporting(
   let size_scale: f64 = default_style.font_size.map_or(1.0, |fs| fs / 14.0);
   let char_width: f64 = 8.4 * size_scale;
   let font_size: f64 = 14.0 * size_scale;
-  let item_em = item_size_em(default_style.font_family.as_deref());
+  // A grid set in the proportional text face (a `Text[…]` display or a
+  // grid styled in that face).
+  let text_face_grid =
+    default_style.text_face || TEXT_DISPLAY_GRID.with(std::cell::Cell::get);
+  let item_em =
+    item_size_em(default_style.font_family.as_deref(), text_face_grid);
   // Apply Spacings option: values are in ems (multiples of char_width / font_size)
   let pad_y: f64 = 2.0 * size_scale; // vertical padding per cell (each side = 1)
   // A parenthesized matrix (MatrixForm) is a TableForm with
@@ -47497,8 +47506,6 @@ fn grid_svg_styled_internal_reporting(
   // in that face) is measured glyph by glyph, as it is drawn, and broken
   // to the width the column gives its content, so no line runs past the
   // column's dividers.
-  let text_face_grid =
-    default_style.text_face || TEXT_DISPLAY_GRID.with(std::cell::Cell::get);
   let text_face_px = |s: &str| {
     let markup = svg_escape(s);
     crate::functions::plot_padding::text_width(&markup, font_size).max(
@@ -47575,10 +47582,13 @@ fn grid_svg_styled_internal_reporting(
           && !text.contains(crate::functions::string_ast::BOX_START)
           && (text_face_grid || text_face_cells.contains(&(i, j)))
         {
+          // The text is set inside the column's own margins, and blanks
+          // leading a line hang into them (as the front end lets the
+          // padding of `"      exact value ="` run past a line's start).
           *cell = Expr::String(wrap_text_to_measure(
             text,
-            w * item_em * font_size,
-            text_face_px,
+            (w * item_em * font_size - col_pad(j)).max(font_size),
+            |s: &str| text_face_px(s.trim_start_matches(' ')),
           ));
         } else if let Some(w) = span_w
           && let Expr::String(text) = &*cell
@@ -57443,6 +57453,8 @@ fn column_item_font_size_from(layers: &[(&str, &[Expr])], base: f64) -> f64 {
     for d in style_directives_in_application_order(directives) {
       let next = match d {
         Expr::Identifier(n) => named_font_size(n, size),
+        // A named style (`"Subsubsection"`) sets the size it carries.
+        Expr::String(n) => named_style_appearance(n).map(|(fs, _)| fs),
         d if is_literal_number(d) => expr_to_f64(d),
         d => option_kv(d)
           .filter(|(k, _)| *k == "FontSize")
