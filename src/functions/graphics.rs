@@ -64798,6 +64798,10 @@ pub enum ManipulateControl {
     /// frontend's default control font. A size a label's own `Style[…, n]`
     /// gives still wins for that label.
     font_size: Option<f64>,
+    /// Where the choice list's `Delimiter`s draw a separator line in a
+    /// PopupMenu, each the index of the choice right after it (see
+    /// `separator_positions`). Empty for a list without any.
+    delimiters: Vec<usize>,
   },
   /// A 2D control (`ControlType -> Slider2D`, or a 2D range spec
   /// `{u, {xmin, ymin}, {xmax, ymax}}`). Binds its variable to a 2-vector
@@ -75385,6 +75389,7 @@ type DiscreteChoiceColumns = (
   Vec<Option<String>>,
   Vec<Vec<LabelRun>>,
   Vec<Option<String>>,
+  Vec<usize>,
 );
 
 /// The hover text a choice label wrapped in `Tooltip[label, tip]` shows,
@@ -75444,13 +75449,16 @@ fn discrete_choice_columns(items: &[Expr]) -> DiscreteChoiceColumns {
   let mut svgs = Vec::with_capacity(items.len());
   let mut label_runs = Vec::with_capacity(items.len());
   let mut tooltips = Vec::with_capacity(items.len());
+  let mut delimiters: Vec<usize> = Vec::new();
   for item in items {
     // A bare `Delimiter` inside a choice list (e.g. a `PopupMenu`'s options
     // grouped into sections) draws a separator line between the choices
     // around it — it is never itself a selectable value, so it contributes
     // no value/label/svg row rather than becoming a literal "Delimiter"
-    // entry.
+    // entry. Its place is kept in `delimiters` as the index of the choice
+    // it precedes.
     if matches!(item, Expr::Identifier(s) if s == "Delimiter") {
+      delimiters.push(values.len());
       continue;
     }
     if let Some((value, label)) = discrete_choice_rule(item) {
@@ -75529,7 +75537,17 @@ fn discrete_choice_columns(items: &[Expr]) -> DiscreteChoiceColumns {
       tooltips.push(None);
     }
   }
-  (values, labels, svgs, label_runs, tooltips)
+  let separators = separator_positions(delimiters, values.len());
+  (values, labels, svgs, label_runs, tooltips, separators)
+}
+
+/// The positions a choice list's `Delimiter`s draw a separator at, each the
+/// index of the choice after it: only those with choices on both sides, and
+/// one line for a run of adjacent `Delimiter`s, as a menu shows them.
+fn separator_positions(mut delimiters: Vec<usize>, count: usize) -> Vec<usize> {
+  delimiters.retain(|&i| i > 0 && i < count);
+  delimiters.dedup();
+  delimiters
 }
 
 /// Re-resolve a discrete control's choice-list code against the
@@ -76235,6 +76253,7 @@ pub fn extract_slide_view_spec(expr: &Expr) -> Option<ManipulateSpec> {
     bar_grid: None,
     checkbox: false,
     font_size: None,
+    delimiters: Vec::new(),
   };
   Some(ManipulateSpec {
     module_locals: Vec::new(),
@@ -81070,6 +81089,7 @@ fn parse_manipulate_control(
         value_label_svgs,
         value_label_runs,
         value_tooltips,
+        delimiters,
       ) = discrete_choice_columns(&value_items);
       if values.is_empty() {
         return None;
@@ -81192,6 +81212,7 @@ fn parse_manipulate_control(
           bar_grid: appearance_bar_grid(items, n_choices),
           checkbox: forced_checkbox,
           font_size: control_base_font_size(items),
+          delimiters,
         },
         enabled,
         min_code: None,
@@ -83625,6 +83646,7 @@ pub fn manipulate_spec_to_json(spec: &ManipulateSpec) -> String {
         bar_grid: _,
         checkbox,
         font_size: _,
+        delimiters: _,
       } => {
         let value_parts: Vec<String> = values
           .iter()
@@ -91686,6 +91708,43 @@ mod manipulate_traditional_form_choice_svg_tests {
   /// A rule label wrapped in `Tooltip[label, tip]` shows the label on its
   /// choice and keeps the tip as that choice's hover text; choices without
   /// one (or with only a `Style`d label) carry none.
+  /// The `Delimiter`s of a choice list are no choices but keep their
+  /// places, as the choice each one precedes, so a dropdown can draw its
+  /// separator lines. Leading, trailing and doubled ones draw no line, and
+  /// a list built by `Riffle` (evaluated, not literal) keeps them too.
+  #[test]
+  fn choice_list_delimiters_mark_separator_positions() {
+    let ManipulateControl::Discrete {
+      values, delimiters, ..
+    } = discrete_control(
+      "Manipulate[k, {{k, 2}, {Delimiter, 1, 2, Delimiter, Delimiter, \
+       3 -> \"three\", Delimiter, 4, 5, Delimiter}}]",
+    )
+    else {
+      panic!("expected a discrete control");
+    };
+    assert_eq!(values, ["1", "2", "3", "4", "5"]);
+    assert_eq!(delimiters, [2, 3]);
+
+    let ManipulateControl::Discrete {
+      values, delimiters, ..
+    } = discrete_control(
+      "Manipulate[k, {k, Flatten[Riffle[{{a, b}, {c}, {d, e, f}},        Delimiter]]}]",
+    )
+    else {
+      panic!("expected a discrete control");
+    };
+    assert_eq!(values.len(), 6);
+    assert_eq!(delimiters, [2, 3]);
+
+    let ManipulateControl::Discrete { delimiters, .. } =
+      discrete_control("Manipulate[k, {k, {1, 2, 3}}]")
+    else {
+      panic!("expected a discrete control");
+    };
+    assert_eq!(delimiters, Vec::<usize>::new());
+  }
+
   #[test]
   fn tooltip_rule_labels_keep_their_hover_text() {
     let control = discrete_control(

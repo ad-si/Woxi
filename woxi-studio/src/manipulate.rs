@@ -192,6 +192,9 @@ pub enum ControlState {
     /// The font size of the choice labels from the control's `BaseStyle`
     /// (see `ManipulateControl::Discrete::font_size`).
     font_size: Option<f64>,
+    /// The choices a separator line precedes in the dropdown (see
+    /// `ManipulateControl::Discrete::delimiters`).
+    delimiters: Vec<usize>,
   },
   /// A 2D slider binding its variable to a `{x, y}` pair.
   Slider2D {
@@ -955,6 +958,7 @@ type ResolvedChoices = (
     Vec<Option<String>>,
     Vec<Vec<LabelRun>>,
     Vec<Option<String>>,
+    Vec<usize>,
   ),
 );
 
@@ -5600,8 +5604,10 @@ impl ManipulateState {
   /// what Wolfram shows when the current level falls off the end.
   fn apply_dynamic_values(&mut self, resolved: &[ResolvedChoices]) -> bool {
     let mut selection_moved = false;
-    for (name, (new_values, new_labels, new_svgs, new_runs, new_tooltips)) in
-      resolved
+    for (
+      name,
+      (new_values, new_labels, new_svgs, new_runs, new_tooltips, new_delims),
+    ) in resolved
     {
       let Some(ControlState::Discrete {
         values,
@@ -5609,6 +5615,7 @@ impl ManipulateState {
         value_label_svgs,
         value_label_runs,
         value_tooltips,
+        delimiters,
         current_index,
         ..
       }) = self.controls.iter_mut().find(
@@ -5630,6 +5637,7 @@ impl ManipulateState {
         && value_labels == new_labels
         && *value_label_runs == *new_runs
         && value_tooltips == new_tooltips
+        && delimiters == new_delims
         && value_label_svgs
           .iter()
           .map(|h| h.as_ref().map(svg::Handle::id))
@@ -5643,6 +5651,7 @@ impl ManipulateState {
       *value_label_svgs = new_handles;
       value_label_runs.clone_from(new_runs);
       value_tooltips.clone_from(new_tooltips);
+      delimiters.clone_from(new_delims);
       let kept = selected.and_then(|v| values.iter().position(|nv| *nv == v));
       *current_index = kept.unwrap_or_else(|| values.len().saturating_sub(1));
       selection_moved |= kept.is_none();
@@ -5794,6 +5803,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         bar_grid,
         checkbox,
         font_size,
+        delimiters,
       } => ControlState::Discrete {
         name: name.clone(),
         label: label.clone(),
@@ -5816,6 +5826,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         bar_grid: *bar_grid,
         checkbox: *checkbox,
         font_size: *font_size,
+        delimiters: delimiters.clone(),
       },
       ManipulateControl::Slider2D {
         name,
