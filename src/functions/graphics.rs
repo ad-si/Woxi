@@ -51402,8 +51402,8 @@ pub fn combine_layout_svgs(
     // A lone `Spacings -> h` (like `{h, Automatic}`) is the horizontal
     // spec only: the rows keep the gap they have without `Spacings`, as a
     // `Grid` of text cells keeps its row spacing.
-    opts.v_spacing = if opts.v_spacing_given {
-      ems(opts.v_spacing)
+    opts.v_spacing = if let Some(v) = opts.v_spacing_given {
+      ems(v)
     } else if opts.frame == FrameSetting::None {
       SpacingSpec::Points(gap)
     } else {
@@ -51696,10 +51696,10 @@ struct LayoutOptions {
   /// True if Spacings was explicitly given (so Frame -> All shouldn't
   /// override the user's choice).
   spacings_explicit: bool,
-  /// True if `Spacings` named the vertical gap itself (`{h, v}` with a
-  /// number or `Scaled` for `v`), not only the horizontal one or one
+  /// The vertical gap when `Spacings` names it itself (`{h, v}` with a
+  /// number or `Scaled` for `v`); `None` for only a horizontal one or one
   /// value for both.
-  v_spacing_given: bool,
+  v_spacing_given: Option<SpacingSpec>,
   /// `Background -> color`: painted behind the whole layout, the gaps
   /// between cells included.
   background: Option<Color>,
@@ -51899,7 +51899,7 @@ fn parse_layout_options(args: &[Expr]) -> LayoutOptions {
               }
               if let Some(v) = parse_spacing_expr(&pair[1]) {
                 opts.v_spacing = v;
-                opts.v_spacing_given = true;
+                opts.v_spacing_given = Some(v);
               }
             }
             // Single value → both directions
@@ -52781,7 +52781,7 @@ fn default_layout_options() -> LayoutOptions {
     target_height: None,
     frame: FrameSetting::None,
     spacings_explicit: false,
-    v_spacing_given: false,
+    v_spacing_given: None,
     background: None,
     aspect_full: false,
     outer_margin: false,
