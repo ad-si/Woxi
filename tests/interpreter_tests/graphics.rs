@@ -108117,7 +108117,7 @@ mod label_font_family_and_line_alignment {
       assert_eq!(center, middle, "{plot}");
       assert!(left < middle, "{plot}");
       assert!(
-        ((left + right) / 2.0 - middle).abs() < 0.2,
+        (f64::midpoint(left, right) - middle).abs() < 0.2,
         "{plot}: {left} {middle} {right}"
       );
       // One line needs no centering.
