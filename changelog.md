@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `Graphics3D` with an explicit `ViewMatrix` draws its axes and tick labels
+    through the matrices instead of dropping them, and a sphere seen in
+    perspective (`ViewMatrix` or `ViewVector`) is drawn as its projected
+    facets, so it covers what lies inside it (e.g. the flat end of a
+    cylinder at its equator) instead of letting it show beside its outline.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,

@@ -20972,6 +20972,52 @@ fn parse_view_matrix(expr: &Expr) -> Option<[[f64; 4]; 4]> {
   Some(m)
 }
 
+/// The direction from `p` toward the camera of the `ViewMatrix` `m`: to
+/// the point every sight line starts from, or along the sight lines when
+/// they are parallel (an orthographic projection), oriented toward a
+/// smaller depth. The camera is the point the screen position has no
+/// value at: the one rows 0, 1 and 3 of `m` all send to zero.
+fn view_matrix_toward_viewer(m: &[[f64; 4]; 4], p: &Point3D) -> [f64; 3] {
+  // The homogeneous point the three rows send to zero, by cofactors.
+  let rows = [m[0], m[1], m[3]];
+  let minor = |skip: usize| {
+    let cols: Vec<usize> = (0..4).filter(|&c| c != skip).collect();
+    let e = |r: usize, k: usize| rows[r][cols[k]];
+    e(0, 0) * (e(1, 1) * e(2, 2) - e(1, 2) * e(2, 1))
+      - e(0, 1) * (e(1, 0) * e(2, 2) - e(1, 2) * e(2, 0))
+      + e(0, 2) * (e(1, 0) * e(2, 1) - e(1, 1) * e(2, 0))
+  };
+  let c = [minor(0), -minor(1), minor(2), -minor(3)];
+  let scale = c.iter().map(|v| v.abs()).fold(0.0, f64::max);
+  let mut toward = if scale > 0.0 && c[3].abs() > 1e-12 * scale {
+    [c[0] / c[3] - p.x, c[1] / c[3] - p.y, c[2] / c[3] - p.z]
+  } else {
+    [c[0], c[1], c[2]]
+  };
+  let length = toward.iter().map(|v| v * v).sum::<f64>().sqrt();
+  if !(length > 0.0 && length.is_finite()) {
+    return [0.0, 0.0, 1.0];
+  }
+  // Toward the camera, the depth decreases.
+  let depth_at = |t: f64| {
+    view_matrix_point(
+      m,
+      &Point3D {
+        x: p.x + toward[0] / length * t,
+        y: p.y + toward[1] / length * t,
+        z: p.z + toward[2] / length * t,
+      },
+    )
+    .map(|q| q[2])
+  };
+  if let (Some(here), Some(ahead)) = (depth_at(0.0), depth_at(1e-6 * length))
+    && ahead > here
+  {
+    toward = toward.map(|v| -v);
+  }
+  toward
+}
+
 /// A point carried through a `ViewMatrix`: its screen position `(x, y)`
 /// after the perspective divide, with `x` and `y` running from -1 to 1
 /// across the view volume, and its depth `z`. `None` for a point on or
@@ -21059,32 +21105,14 @@ fn view_matrix_warp(
     .map(|c| -> [Point3D; 8] { std::array::from_fn(|i| to_scene(c[i])) });
 
   let warp = |p: &Point3D| view_matrix_point(m, p).map(to_scene);
-  // A sphere keeps the size the view gives lengths at its center.
-  let sphere_radius = |c: &Point3D, radius: f64| {
-    let Some(mid) = view_matrix_point(m, c) else {
-      return radius;
-    };
-    let mut scale = 0.0_f64;
-    for axis in 0..3 {
-      let mut q = *c;
-      match axis {
-        0 => q.x += radius,
-        1 => q.y += radius,
-        _ => q.z += radius,
-      }
-      if let Some(r) = view_matrix_point(m, &q) {
-        scale = scale.max((r[0] - mid[0]).hypot(r[1] - mid[1]));
-      }
-    }
-    if scale > 0.0 { scale } else { radius }
-  };
+  let toward_viewer = |c: &Point3D| view_matrix_toward_viewer(m, c);
   // The near plane of the view volume, `z = -w` after the projection.
   let front = |p: &Point3D| {
     let h =
       |row: &[f64; 4]| row[0] * p.x + row[1] * p.y + row[2] * p.z + row[3];
     h(&m[2]) + h(&m[3])
   };
-  warp_primitives(prims, &warp, &front, &sphere_radius);
+  warp_primitives(prims, &warp, &front, &toward_viewer);
   corners
 }
 
@@ -21293,12 +21321,9 @@ fn perspective_warp(
     })
   };
   let dist = |p: &Point3D| dot([p.x - eye[0], p.y - eye[1], p.z - eye[2]], fwd);
-  warp_primitives(
-    prims,
-    &warp,
-    &|p| dist(p) - 2.0 * NEAR,
-    &|center, radius| radius / dist(center),
-  );
+  warp_primitives(prims, &warp, &|p| dist(p) - 2.0 * NEAR, &|center| {
+    [eye[0] - center.x, eye[1] - center.y, eye[2] - center.z]
+  });
 }
 
 /// Moves every primitive through `warp`, a projective map of the scene
@@ -21306,13 +21331,17 @@ fn perspective_warp(
 /// orthographic pipeline can draw the result. Faces and lines are first cut
 /// off where the affine `front` turns negative (the camera's near plane),
 /// so one reaching behind the camera keeps the part in front of it. A
-/// sphere stays round, its radius scaled by `sphere_radius(center,
-/// radius)`; round solids are warped as the facets they are drawn with.
+/// sphere, like the other round solids, is warped as the facets it is
+/// drawn with, its poles along `toward_viewer(center)` so its outline is
+/// the finely divided equator: a round sphere of the size the view gives
+/// lengths at its center would not cover what lies inside it (its outline
+/// is wider and, off the axis of the view, stretched and moved), and its
+/// depths would not match those of the warped scene around it.
 fn warp_primitives(
   prims: &mut Vec<Primitive3D>,
   warp: &dyn Fn(&Point3D) -> Option<Point3D>,
   front: &dyn Fn(&Point3D) -> f64,
-  sphere_radius: &dyn Fn(&Point3D, f64) -> f64,
+  toward_viewer: &dyn Fn(&Point3D) -> [f64; 3],
 ) {
   let warp_all = |pts: &[Point3D]| -> Option<Vec<Point3D>> {
     pts.iter().map(warp).collect()
@@ -21391,20 +21420,47 @@ fn warp_primitives(
 
   let old = std::mem::take(prims);
   let cylinder_scene = CylinderScene::of(&old, None);
+  // How many spheres there are and how far they reach, for their detail
+  // (see `sphere_detail`).
+  let mut sphere_count = 0;
+  let mut sphere_reach = [(f64::INFINITY, f64::NEG_INFINITY); 3];
+  for prim in &old {
+    if let Primitive3D::Sphere { center, radius, .. } = prim {
+      sphere_count += 1;
+      for (side, c) in
+        sphere_reach.iter_mut().zip([center.x, center.y, center.z])
+      {
+        *side = (side.0.min(c - radius), side.1.max(c + radius));
+      }
+    }
+  }
+  let sphere_extent = sphere_reach
+    .iter()
+    .map(|(lo, hi)| hi - lo)
+    .fold(0.0, f64::max);
   for prim in old {
     match prim {
       Primitive3D::Sphere {
         center,
         radius,
-        scaled,
         style,
+        ..
       } => {
-        if let Some(c) = warp(&center) {
-          prims.push(Primitive3D::Sphere {
-            center: c,
-            radius: sphere_radius(&center, radius),
-            scaled,
+        let detail = sphere_detail(radius, sphere_extent, sphere_count);
+        let tris = tessellate_sphere_about(
+          &center,
+          radius,
+          viewer_facing_sphere_detail(detail),
+          toward_viewer(&center),
+        );
+        let tris = warp_tris(&tris);
+        if !tris.is_empty() {
+          prims.push(Primitive3D::Surface3D {
+            tris,
             style,
+            smooth: true,
+            outlined: false,
+            group: None,
           });
         }
       }
@@ -23041,6 +23097,18 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       range_padding,
     );
     partial_range = None;
+    // The axes become lines and labels of the scene, so the matrices carry
+    // them to the screen with everything else (as with a `ViewVector`).
+    if show_axes {
+      prims.extend(perspective_axes(
+        &bounds,
+        axes_origin.as_ref(),
+        axes_edge.as_ref(),
+        &axes_look,
+        &tick_spec,
+        &axes_labels,
+      ));
+    }
     if let Some(corners) = view_matrix_warp(&mut prims, &matrix, &bounds) {
       let mut extent = [(f64::INFINITY, f64::NEG_INFINITY); 3];
       for p in &corners {

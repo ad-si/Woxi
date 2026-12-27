@@ -8015,6 +8015,77 @@ mod view_matrix {
       }
     }
   }
+
+  /// `Axes -> True` draws the axes, tick labels included, through the
+  /// matrices like the rest of the scene. Regression: they were dropped.
+  #[test]
+  fn axes_are_drawn_through_the_matrices() {
+    let scene = "Graphics3D[Cuboid[{-1, -1, -3}, {1, 1, -2}], ViewMatrix -> \
+       {TransformationMatrix[RotationTransform[0.4, {1, 0, 0}]], {FRUSTUM}}";
+    let scene = scene.replace("{FRUSTUM}", FRUSTUM);
+    let with_axes = svg(&format!("{scene}, Axes -> True]"));
+    let without = svg(&format!("{scene}, Axes -> False]"));
+    assert!(!without.contains("<text"), "{without}");
+    assert!(with_axes.contains("<text"), "{with_axes}");
+    for label in ["-1.0", "-0.5", "0.5", "1.0"] {
+      assert!(with_axes.contains(&format!(">{label}<")), "{with_axes}");
+    }
+  }
+
+  /// Whether `p` lies in the polygon `poly`, or within `slack` pixels of
+  /// its outline.
+  fn in_polygon(p: (f64, f64), poly: &[(f64, f64)], slack: f64) -> bool {
+    let mut inside = false;
+    for (k, &a) in poly.iter().enumerate() {
+      let b = poly[(k + 1) % poly.len()];
+      if (a.1 > p.1) != (b.1 > p.1)
+        && p.0 < a.0 + (p.1 - a.1) / (b.1 - a.1) * (b.0 - a.0)
+      {
+        inside = !inside;
+      }
+      let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+      let length2 = dx * dx + dy * dy;
+      let t = if length2 > 0.0 {
+        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / length2).clamp(0.0, 1.0)
+      } else {
+        0.0
+      };
+      if (p.0 - a.0 - t * dx).hypot(p.1 - a.1 - t * dy) <= slack {
+        return true;
+      }
+    }
+    inside
+  }
+
+  /// A sphere far off the axis of a perspective view covers a disc at its
+  /// equator, as it covers the flat end of a cylinder of its radius there.
+  /// Regression: the sphere was drawn as a round disc of the size the view
+  /// gives a radius at its center, smaller than its stretched outline, so
+  /// the disc showed beside it.
+  #[test]
+  fn off_axis_sphere_covers_a_disc_at_its_equator() {
+    let options = format!(
+      "ViewMatrix -> {{IdentityMatrix[4], {FRUSTUM}}}, Boxed -> False, \
+       PlotRange -> {{{{0, 3}}, {{0, 3}}, {{-4, -2}}}}"
+    );
+    let sphere = svg(&format!(
+      "Graphics3D[Sphere[{{1.5, 1.5, -3}}, 1], {options}]"
+    ));
+    let disc = svg(&format!(
+      "Graphics3D[Polygon[Table[{{1.5 + 0.97 Cos[t], 1.5, \
+       -3 + 0.97 Sin[t]}}, {{t, 0, 2 Pi - Pi/32, Pi/32}}]], {options}]"
+    ));
+    let facets = polygons(&sphere);
+    assert!(facets.len() > 100, "{sphere}");
+    let rim = polygons(&disc).concat();
+    assert!(rim.len() >= 64, "{disc}");
+    for p in rim {
+      assert!(
+        facets.iter().any(|t| in_polygon(p, t, 0.05)),
+        "{p:?} lies outside the sphere: {sphere}"
+      );
+    }
+  }
 }
 
 mod list_volume_plots {
