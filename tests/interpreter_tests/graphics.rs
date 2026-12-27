@@ -34443,7 +34443,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
-    /// An axis on the end of the leading plot's own range stays left out
+    /// An axis on the end of a leading list plot's own range stays left out
     /// under a frame when `Show` pins a wider `PlotRange` around it, while
     /// one running through the inside of the data is still drawn.
     /// Regression: 0/1 data shown over -0.1..1.1 got a line at y = 0.
@@ -34463,6 +34463,8 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         ("ListPlot[{{0, -1}, {2, 1}, {4, 0}}]", (1, 0)),
         ("ListPlot[{{-1, 0}, {2, 1}, {4, 0}}]", (0, 1)),
         ("Plot[x, {x, -3, 3}]", (1, 1)),
+        // A function plot's axes follow the range shown.
+        ("Plot[x, {x, 0, 3}]", (1, 1)),
       ] {
         assert_eq!(lines(plot, wide), expected, "{plot}");
       }

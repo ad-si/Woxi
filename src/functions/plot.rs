@@ -5055,8 +5055,8 @@ pub(crate) struct PlotOptions {
   /// plot whose range is automatic on both axes keeps it in
   /// `grid_interior`.
   pub unpadded_range: Option<((f64, f64), (f64, f64))>,
-  /// The unpadded range the plots merged by `Show` drew themselves over,
-  /// whatever `PlotRange` they are shown in. A framed picture draws an
+  /// The unpadded range the list plot leading a `Show` drew itself over,
+  /// whatever `PlotRange` it is shown in. A framed picture draws an
   /// automatic axis only strictly inside this range as well: pinning a
   /// wider one does not bring back an axis on the end of the data.
   pub own_range: Option<((f64, f64), (f64, f64))>,
@@ -11482,8 +11482,8 @@ pub(crate) fn render_merged_plot_source(
   // `Show` pins with a `PlotRange` is unpadded as given), so its frame
   // leaves out an axis lying on the end of that range, as each plot does
   // on its own. A pinned range does not bring back an axis on the end of
-  // the plots' own range.
-  opts.own_range = source.plot_range;
+  // the own range of a leading list plot.
+  opts.own_range = source.plot_range.filter(|_| source.settles_all_range);
   if opts.unpadded_range.is_none()
     && let Some((ux, uy)) = source.plot_range
   {

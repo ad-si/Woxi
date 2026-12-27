@@ -19584,7 +19584,8 @@ fn grid_positions(
 const PLOT_INTERIOR_OPTION: &str = "Woxi`PlotInterior";
 
 /// The hidden option by which `Show` hands the renderer the unpadded range
-/// its leading plot drew itself over, whatever `PlotRange` it is shown in.
+/// its leading list plot drew itself over, whatever `PlotRange` it is shown
+/// in.
 /// Pinning a wider range does not bring back an axis on the end of that
 /// range: `Show[ListPlot[{{1, 0}, {2, 1}}], PlotRange -> {-0.1, 1.1}, Frame
 /// -> True]` draws no line at y = 0, though 0 is inside the range shown.
@@ -41860,7 +41861,7 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Tell the renderer the leading plot's unpadded range (see
   // [`PLOT_INTERIOR_OPTION`]). An axis whose final range is no longer the
   // padded one the plot drew — a `PlotRange` given to `Show` — is unpadded
-  // as it stands. The plot's own range goes along for the axes, which a
+  // as it stands. A list plot's own range goes along for the axes, which a
   // wider `PlotRange` does not bring back (see [`PLOT_OWN_RANGE_OPTION`]).
   if !is_3d
     && first_graphic_is_plot == Some(true)
@@ -41893,9 +41894,10 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ),
     ));
     // An explicit `AxesOrigin` asks for its lines wherever they run.
-    if !merged_options
-      .iter()
-      .any(|o| matches!(option_name_value(o), Some(("AxesOrigin", _))))
+    if ps.settles_all_range
+      && !merged_options
+        .iter()
+        .any(|o| matches!(option_name_value(o), Some(("AxesOrigin", _))))
     {
       merged_options.push(rule_expr(
         id_expr(PLOT_OWN_RANGE_OPTION),
