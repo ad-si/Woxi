@@ -20956,6 +20956,30 @@ mod cases {
     assert_case(r#"Length[NSolve[x^2 == 2, 10]]"#, r#"2"#);
   }
 
+  // Dependent equations have a whole line or curve of solutions; the
+  // numeric root search must not list arbitrary points of it.
+  #[test]
+  fn nsolve_dependent_system_has_no_sample_points() {
+    assert_case(r#"Length[NSolve[{y == x, 2 y == 2 x}, {x, y}]]"#, r#"1"#);
+    assert_case(
+      r#"Length[NSolve[{x Exp[y] == 1, x^2 Exp[2 y] == 1}, {x, y}]]"#,
+      r#"1"#,
+    );
+  }
+
+  // Isolated roots, even tangential or far from the origin, are still found.
+  #[test]
+  fn nsolve_numeric_system_isolated_roots() {
+    assert_case(
+      r#"NSolve[{x^2 + y^2 == 1, y == 1}, {x, y}]"#,
+      r#"{{x -> 0., y -> 1.}}"#,
+    );
+    assert_case(
+      r#"Sort[x /. NSolve[{x^2 == 10^16 y, y == 1}, {x, y}]]"#,
+      r#"{-1.*^8, 1.*^8}"#,
+    );
+  }
+
   // N gives the imaginary unit and negated expressions machine values.
   #[test]
   fn n_of_imaginary_unit_and_negation() {
