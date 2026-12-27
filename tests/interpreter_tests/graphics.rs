@@ -2258,6 +2258,45 @@ mod graphics {
       assert!(svg.contains("should be a pair of numbers"), "{svg}");
     }
 
+    // A `Circle`, `Disk`, `Rectangle` or `Text` placed at a position that
+    // is no point (a symbol left unset) makes the picture invalid, as a bad
+    // `Point` does, instead of being drawn at the origin.
+    #[test]
+    fn round_shapes_and_text_at_symbolic_positions_are_invalid() {
+      for prim in [
+        "Circle[{a, b}, 1]",
+        "Disk[{a, 1}]",
+        "Rectangle[{0, 0}, {a, 1}]",
+        "Text[\"B\", {x, 0.3 + x}]",
+        "Text[Style[\"B\", 20], p + {0, 0.3}]",
+      ] {
+        let svg = export_svg(&format!("Graphics[{{Circle[], {prim}}}]"));
+        assert!(
+          svg.contains("should be a pair of numbers, or a Scaled or Offset"),
+          "{prim}: {svg}"
+        );
+        assert!(!svg.contains(">B</text>"), "{prim}: {svg}");
+      }
+      for prim in [
+        "Circle[]",
+        "Disk[{0, 0}, Scaled[0.1]]",
+        "Disk[{{0, 0}, {1, 1}}, 0.5]",
+        "Rectangle[]",
+        "Circle[{Pi, Sqrt[2]}, 1]",
+        "Text[\"a\"]",
+        "Text[\"a\", Scaled[{0.5, 0.5}]]",
+        "Text[\"a\", Offset[{2, 2}, {0, 0}]]",
+        "Text[\"a\", {0, 0}, {-1, 0}]",
+        "Text[\"a\", Background -> White]",
+      ] {
+        let svg = export_svg(&format!("Graphics[{{{prim}}}]"));
+        assert!(
+          !svg.contains("should be a pair of numbers"),
+          "{prim}: {svg}"
+        );
+      }
+    }
+
     #[test]
     fn arrow_along_bspline_curve() {
       let svg =
