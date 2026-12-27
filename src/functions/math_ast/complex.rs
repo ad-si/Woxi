@@ -37,7 +37,14 @@ fn distribute_re_im(
     && args.len() >= 2
   {
     let (real_f, other_f): (Vec<Expr>, Vec<Expr>) =
-      args.iter().cloned().partition(is_real_valued);
+      args.iter().cloned().partition(|a| {
+        is_real_valued(a)
+          && !matches!(a, Expr::FunctionCall { name, args }
+            if name == "Abs"
+              && args
+                .iter()
+                .any(|e| !crate::functions::predicate_ast::is_numeric_q(e)))
+      });
     if !real_f.is_empty() && !other_f.is_empty() {
       let real_prod = match times_ast(&real_f) {
         Ok(p) => p,
@@ -378,6 +385,11 @@ pub fn re_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // A number with an uncertainty is real.
+  if super::arithmetic::is_around(&args[0]) {
+    return Ok(args[0].clone());
+  }
+
   if let Some(part) = infinity_part(&args[0], false) {
     return Ok(part);
   }
@@ -388,6 +400,10 @@ pub fn re_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && ca.len() == 1
   {
     return re_ast(&[ca[0].clone()]);
+  }
+
+  if is_real_by_form(&args[0]) {
+    return Ok(args[0].clone());
   }
 
   if let Some(r) = minus_one_rational_power(&args[0]) {
@@ -483,12 +499,65 @@ pub fn re_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(unevaluated("Re", args))
 }
 
+/// Whether `e` is made of real and imaginary parts, absolute values,
+/// arguments and rational numbers alone, by sums, products and integer powers.
+fn is_real_by_form(e: &Expr) -> bool {
+  if super::numeric_utils::expr_to_rational(e).is_some() {
+    return true;
+  }
+  match e {
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Re" | "Im" | "Abs" | "Arg" => args.len() == 1,
+      "Plus" => args.iter().all(is_real_by_form),
+      // (Products of several such parts are not seen through.)
+      "Times" => {
+        args.iter().all(is_real_by_form)
+          && args
+            .iter()
+            .filter(|a| super::numeric_utils::expr_to_rational(a).is_none())
+            .count()
+            <= 1
+      }
+      "Power" => {
+        args.len() == 2
+          && matches!(args[1], Expr::Integer(_))
+          && is_real_by_form(&args[0])
+      }
+      _ => false,
+    },
+    Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::Power,
+      left,
+      right,
+    } => matches!(right.as_ref(), Expr::Integer(_)) && is_real_by_form(left),
+    Expr::BinaryOp {
+      op:
+        crate::syntax::BinaryOperator::Plus
+        | crate::syntax::BinaryOperator::Minus
+        | crate::syntax::BinaryOperator::Times
+        | crate::syntax::BinaryOperator::Divide,
+      left,
+      right,
+    } => is_real_by_form(left) && is_real_by_form(right),
+    Expr::UnaryOp {
+      op: crate::syntax::UnaryOperator::Minus,
+      operand,
+    } => is_real_by_form(operand),
+    _ => false,
+  }
+}
+
 /// Im[z] - Imaginary part of a complex number (for real numbers, returns 0)
 pub fn im_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(
       "Im expects exactly 1 argument".into(),
     ));
+  }
+
+  // A number with an uncertainty is real.
+  if super::arithmetic::is_around(&args[0]) {
+    return Ok(Expr::Integer(0));
   }
 
   if let Some(part) = infinity_part(&args[0], true) {
@@ -502,6 +571,11 @@ pub fn im_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     let inner = im_ast(&[ca[0].clone()])?;
     return times_ast(&[Expr::Integer(-1), inner]);
+  }
+
+  // The parts of other numbers are real.
+  if is_real_by_form(&args[0]) {
+    return Ok(Expr::Integer(0));
   }
 
   if let Some(r) = minus_one_rational_power(&args[0]) {
@@ -976,7 +1050,16 @@ fn conjugate_one(expr: &Expr) -> Result<Expr, InterpreterError> {
       } else if matches!(arg, Expr::Identifier(n) if n == "I") {
         i_count += 1;
       } else {
-        symbolic_factors.push(arg.clone());
+        // A factor that conjugates by itself moves out as well.
+        let conjugated = conjugate_one(arg)?;
+        if matches!(&conjugated, Expr::FunctionCall { name, args }
+          if name == "Conjugate"
+            && expr_to_string(&args[0]) == expr_to_string(arg))
+        {
+          symbolic_factors.push(arg.clone());
+        } else {
+          real_factors.push(conjugated);
+        }
       }
     }
 
@@ -1051,6 +1134,32 @@ fn conjugate_one(expr: &Expr) -> Result<Expr, InterpreterError> {
     }
   }
 
+  if let Expr::BinaryOp {
+    op: BinaryOperator::Divide,
+    left,
+    right,
+  } = expr
+    && !crate::functions::predicate_ast::is_numeric_q(expr)
+  {
+    let mut factors =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(left);
+    for f in
+      crate::functions::polynomial_ast::collect_multiplicative_factors(right)
+    {
+      factors.push(crate::evaluator::evaluate_expr_to_expr(&pow2(
+        f,
+        Expr::Integer(-1),
+      ))?);
+    }
+    factors.retain(|f| !matches!(f, Expr::Integer(1)));
+    let conjugated = conjugate_one(&call("Times", factors.clone()))?;
+    if factors.len() > 1
+      && !matches!(&conjugated, Expr::FunctionCall { name, .. } if name == "Conjugate")
+    {
+      return Ok(conjugated);
+    }
+  }
+
   // Distribute over List (both Expr::List and FunctionCall "List")
   if let Expr::List(items) = expr {
     let conj_items: Vec<Expr> =
@@ -1110,6 +1219,11 @@ pub fn conjugate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "Conjugate expects exactly 1 argument".into(),
     ));
+  }
+
+  // A number with an uncertainty is real.
+  if super::arithmetic::is_around(&args[0]) {
+    return Ok(args[0].clone());
   }
 
   conjugate_one(&args[0])
@@ -2163,6 +2277,12 @@ fn find_rational_smallest_denom(x: f64, tolerance: f64) -> (i64, i64) {
 
   let sign: i64 = if x < 0.0 { -1 } else { 1 };
   let x = x.abs();
+
+  // Any whole number will do: the one on the side of 0.
+  let whole = x.floor();
+  if whole < i64::MAX as f64 && x - whole < tolerance {
+    return (sign * whole as i64, 1);
+  }
 
   // p0, q0 = p_{n-2}, q_{n-2}; p1, q1 = p_{n-1}, q_{n-1}
   let mut p0: i64 = 0;
