@@ -34048,10 +34048,18 @@ fn is_lowercase_greek_letter(c: char) -> bool {
 /// `PlotLabel` it is just a character set in `TraditionalForm` (Wolfram's
 /// snapshots show the `π` of a `"total: π"` label in italics), whereas a
 /// `Text[…]` display keeps it upright.
+///
+/// In a graphic's label a capital Greek letter does not join a lowercase
+/// one into a word: the `ψ` of `"Δψ"` is italic beside the upright `Δ`, as
+/// Wolfram's snapshots show, while `"αβ"` and `"αbc"` stay upright words.
 fn svg_escape_label_greek_italics(text: &str, include_pi: bool) -> String {
   let chars: Vec<char> = text.chars().collect();
-  let is_word_char =
-    |i: usize| chars.get(i).is_some_and(|c| c.is_alphanumeric());
+  let is_capital_greek = |c: char| ('\u{391}'..='\u{3A9}').contains(&c);
+  let is_word_char = |i: usize| {
+    chars.get(i).is_some_and(|&c| {
+      c.is_alphanumeric() && !(include_pi && is_capital_greek(c))
+    })
+  };
   let mut out = String::new();
   let mut plain = String::new();
   for (i, &c) in chars.iter().enumerate() {
@@ -35916,11 +35924,15 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
   // down onto the cells (`Style[Grid[…], Black]` sets every cell black).
   let mut expr = expr;
   let mut directives: Vec<Expr> = Vec::new();
+  // A label set as running text (`Text[Grid[…]]`) keeps its letters
+  // upright; otherwise the cells are set in the label's `TraditionalForm`.
+  let mut text_wrapped = BOX_UPRIGHT_TEXT.with(std::cell::Cell::get);
   loop {
     match expr {
       Expr::FunctionCall { name, args }
         if name == "Text" && args.len() == 1 =>
       {
+        text_wrapped = true;
         expr = &args[0];
       }
       Expr::FunctionCall { name, args }
@@ -36132,26 +36144,37 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
     .iter()
     .map(|r| r.iter().map(plot_label_grid_svg).collect())
     .collect();
-  let cell_lines: Vec<Vec<Vec<String>>> = rows
-    .iter()
-    .zip(&nested)
-    .map(|(r, tables)| {
-      r.iter()
-        .zip(tables)
-        .map(|(c, table)| {
-          if is_placeholder(c) || table.is_some() {
-            return Vec::new();
-          }
-          let lines = expr_to_svg_markup_lines(c);
-          if lines.len() > 1 {
-            lines
-          } else {
-            vec![expr_to_svg_markup(c)]
-          }
-        })
-        .collect()
-    })
-    .collect();
+  // A graphic's label is set in `TraditionalForm`: the lowercase Greek
+  // letters of its strings (`"Δψ"`) and the single letters of the box code
+  // they embed (`"\!\(\*SubscriptBox[\(r\), \(s\)]\)"`) are italic, in
+  // the cells of a table as in a plain label.
+  let set_cells = || -> Vec<Vec<Vec<String>>> {
+    rows
+      .iter()
+      .zip(&nested)
+      .map(|(r, tables)| {
+        r.iter()
+          .zip(tables)
+          .map(|(c, table)| {
+            if is_placeholder(c) || table.is_some() {
+              return Vec::new();
+            }
+            let lines = expr_to_svg_markup_lines(c);
+            if lines.len() > 1 {
+              lines
+            } else {
+              vec![expr_to_svg_markup(c)]
+            }
+          })
+          .collect()
+      })
+      .collect()
+  };
+  let cell_lines = if text_wrapped {
+    set_cells()
+  } else {
+    with_label_greek_italics(set_cells)
+  };
   let block_align = |c: &Expr| -> &str {
     let Expr::FunctionCall { name, args } = c else {
       return "Center";

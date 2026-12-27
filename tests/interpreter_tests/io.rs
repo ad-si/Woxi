@@ -2952,6 +2952,41 @@ mod grid_graphics {
     assert!(svg.contains("θ = 1.5"), "{svg}");
   }
 
+  /// A `PlotLabel -> Grid[…]` table of values is set in the label's
+  /// `TraditionalForm`, like a plain string label: a lowercase Greek letter
+  /// is italic even beside a capital one (`Δψ`), and the single letters of
+  /// the box code its strings embed (`r` with subscript `s`, `β` with
+  /// subscript `0`) are italic too. Found by the scheduled QA routine that
+  /// tests Woxi Studio against randomly sampled Wolfram Demonstration
+  /// notebooks: Woxi drew those cells upright. Self-authored example.
+  #[test]
+  fn plot_label_grid_cells_set_in_traditional_form() {
+    let italic = |s: &str| format!("<tspan font-style=\"italic\">{s}</tspan>");
+    let svg = |code: &str| {
+      clear_state();
+      interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+    };
+    let out = svg(
+      "Graphics[Circle[], PlotLabel -> Grid[{{\"angle\", \"Δψ\"}, \
+       {\"speed\", \"\\!\\(\\*SubscriptBox[\\(β\\), \\(0\\)]\\)\"}, \
+       {\"ratio\", Row[{\"a/\", \"\\!\\(\\*SubscriptBox[\\(r\\), \\(s\\)]\\)\"}]}}]]",
+    );
+    assert!(out.contains(&format!("Δ{}", italic("ψ"))), "{out}");
+    assert!(out.contains(&italic("β")), "{out}");
+    assert!(out.contains(&format!("a/{}", italic("r"))), "{out}");
+    // Plain words stay upright.
+    assert!(out.contains(">angle<"), "{out}");
+    // The same holds for a plain string label.
+    let out = svg("Graphics[Circle[], PlotLabel -> \"turn Δψ, αbc, αβ\"]");
+    assert!(out.contains(&format!("Δ{}, αbc, αβ", italic("ψ"))), "{out}");
+    // A `Text[Grid[…]]` label is running text: its letters stay upright.
+    let out = svg(
+      "Graphics[Circle[], PlotLabel -> Text[Grid[{{\"a\", \
+       \"\\!\\(\\*SubscriptBox[\\(r\\), \\(s\\)]\\)\"}}]]]",
+    );
+    assert!(!out.contains(&italic("r")), "{out}");
+  }
+
   #[test]
   fn grid_stacked_fraction() {
     clear_state();
