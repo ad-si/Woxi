@@ -1440,9 +1440,12 @@ pub fn dispatch_polynomial_functions(
         variables,
       ]));
     }
-    // (Nothing is said about another symbol after the variables.)
+    // (Nothing is said about more symbols after the variables.)
     "PolynomialReduce"
-      if args.len() == 4 && matches!(&args[3], Expr::Identifier(_)) =>
+      if args.len() == 4
+        && (matches!(&args[3], Expr::Identifier(_))
+          || matches!(&args[3], Expr::List(items)
+            if items.iter().all(|i| matches!(i, Expr::Identifier(_))))) =>
     {
       return Some(crate::functions::polynomial_ast::polynomial_reduce_ast(
         &args[..3],
@@ -2088,7 +2091,13 @@ pub fn dispatch_polynomial_functions(
       // 1-arg Solve[eqns] auto-detects the variables.
       let as_roots =
         crate::functions::polynomial_ast::solve::wants_root_objects(args);
-      return Some(crate::functions::polynomial_ast::solve_ast(args).map(|s| {
+      // (Not for the equations other solvers build up.)
+      let solved = match crate::functions::polynomial_ast::solve::solve_inexact_parametric_polynomial(args) {
+        Ok(Some(solved)) => Ok(solved),
+        Ok(None) => crate::functions::polynomial_ast::solve_ast(args),
+        Err(e) => Err(e),
+      };
+      return Some(solved.map(|s| {
         if as_roots {
           crate::functions::polynomial_ast::solve::real_solutions_with_roots(s)
         } else {

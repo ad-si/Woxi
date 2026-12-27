@@ -4216,6 +4216,7 @@ pub fn check_argument_kind(
     "AddSides" | "SubtractSides" | "MultiplySides" | "DivideSides"
     | "ApplySides"
       if args.len() == 2
+        || args.len() == 1 && matches!(name, "SubtractSides" | "DivideSides")
         || args.len() == 3 && name != "ApplySides" && is_option_arg(&args[2]) =>
     {
       let pos = if name == "ApplySides" { 2 } else { 1 };
@@ -5388,9 +5389,13 @@ pub fn check_argument_kind(
       .then(|| args[0].clone())
     }
     "ComposeSeries" if args.len() >= 2 => {
-      (!matches!(&args[0], Expr::FunctionCall { name, .. }
-        if name == "SeriesData"))
-      .then(|| args[0].clone())
+      args
+        .iter()
+        .find(|a| {
+          !matches!(a, Expr::FunctionCall { name, .. }
+            if name == "SeriesData")
+        })
+        .cloned()
     }
     // ScalingTransform[s, v, p] scales by s along the vector v.
     "ScalingTransform" if args.len() == 3 => {
@@ -5646,8 +5651,9 @@ pub fn check_argument_kind(
           && !is_option_arg(o)
       });
       orientation.cloned().or_else(|| {
-        crate::functions::list_helpers_ast::sorting::is_atomic_arg(&args[0])
-          .then(|| args[0].clone())
+        (crate::functions::list_helpers_ast::sorting::is_atomic_arg(&args[0])
+          || matches!(&args[0], Expr::List(items) if items.len() < 2))
+        .then(|| args[0].clone())
       })
     }
     "Inpaint" if args.len() == 2 => {

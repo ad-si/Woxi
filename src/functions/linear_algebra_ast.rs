@@ -4864,6 +4864,26 @@ fn emit_fit_data_failure(head: &str, data: &Expr) {
   ]));
 }
 
+/// Whether a fit's data points have different numbers of coordinates, or
+/// some of the coordinates are lists and others are not.
+fn is_ragged_data(data: &[Expr]) -> bool {
+  let size = |d: &Expr| match d {
+    Expr::List(items) => Some(items.len()),
+    _ => None,
+  };
+  if data.iter().any(|d| size(d) != size(&data[0])) {
+    return true;
+  }
+  let mut coordinates = data.iter().flat_map(|d| match d {
+    Expr::List(items) => items.to_vec(),
+    _ => vec![],
+  });
+  let is_list = |e: &Expr| matches!(e, Expr::List(_));
+  coordinates
+    .next()
+    .is_some_and(|first| coordinates.any(|c| is_list(&c) != is_list(&first)))
+}
+
 /// The first of a fit's variables (one, or a list of them) that is none.
 fn first_invalid_fit_variable(vars: &Expr) -> Option<&Expr> {
   let invalid = crate::functions::calculus_ast::is_invalid_variable;
@@ -4880,7 +4900,7 @@ pub fn fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
-  if !matches!(&args[0], Expr::List(_)) {
+  if !matches!(&args[0], Expr::List(data) if !is_ragged_data(data)) {
     emit_fit_data_failure("Fit", &args[0]);
     return Ok(unevaluated("Fit", args));
   }
@@ -14463,6 +14483,14 @@ pub fn linear_model_fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
        design matrix and response vector.",
     );
   }
+  // (A vector of numbers and one-element rows is one of responses.)
+  if is_ragged_data(rows) {
+    return unevaluated_with(
+      "notdata",
+      "The first argument is not a vector, a matrix or a list containing a \
+       design matrix and response vector.",
+    );
+  }
   // A vector of responses is the matrix `{{1, y1}, {2, y2}, …}`; then every
   // row holding a `Missing[…]` is left out, as wolframscript does
   // (`{Missing[], 1, 2}` fits `{{2, 1}, {3, 2}}`).
@@ -18176,11 +18204,7 @@ pub fn design_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // The data points have the same number of coordinates.
-  let size = |d: &Expr| match d {
-    Expr::List(items) => Some(items.len()),
-    _ => None,
-  };
-  if data.iter().any(|d| size(d) != size(&data[0])) {
+  if is_ragged_data(data) {
     emit_fit_data_failure("DesignMatrix", &args[0]);
     return Ok(unevaluated("DesignMatrix", args));
   }
@@ -20228,6 +20252,13 @@ pub fn ldl_decomposition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   };
   if matrix.iter().flatten().any(crate::syntax::contains_inexact) {
+    let hermitian = crate::evaluator::evaluate_function_call_ast(
+      "HermitianMatrixQ",
+      std::slice::from_ref(&args[0]),
+    )?;
+    if matches!(&hermitian, Expr::Identifier(t) if t == "False") {
+      not_hermitian();
+    }
     return Ok(unevaluated());
   }
   let rational: Option<Vec<Vec<GQNum>>> = matrix

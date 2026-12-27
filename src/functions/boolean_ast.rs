@@ -146,6 +146,9 @@ pub fn not_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   match as_bool(&evaluated) {
     Some(true) => Ok(bool_expr(false)),
     Some(false) => Ok(bool_expr(true)),
+    None if matches!(&evaluated, Expr::Identifier(s) if s == "Undefined") => {
+      Ok(evaluated)
+    }
     None => {
       // Double negation: Not[Not[x]] → x. The inner operand is already in
       // normal form (it was produced by evaluating the inner Not).

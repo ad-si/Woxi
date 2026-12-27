@@ -3629,6 +3629,35 @@ fn n_eval_arbitrary_partial(
   {
     return result;
   }
+  // The numbers of a product are one number: `-(x/Pi)` has as many digits
+  // as `x/Pi`.
+  if !crate::syntax::contains_inexact(expr)
+    && matches!(
+      expr,
+      Expr::FunctionCall { .. } | Expr::BinaryOp { .. } | Expr::UnaryOp { .. }
+    )
+  {
+    let (numbers, others): (Vec<Expr>, Vec<Expr>) =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(expr)
+        .into_iter()
+        .partition(crate::functions::predicate_ast::is_numeric_q);
+    let quotient = matches!(
+      expr,
+      Expr::BinaryOp {
+        op: BinaryOperator::Divide,
+        ..
+      }
+    );
+    if (numbers.len() > 1 || quotient && !numbers.is_empty())
+      && !others.is_empty()
+    {
+      let number = crate::functions::math_ast::times_ast(&numbers)?;
+      let number = n_eval_arbitrary(&number, precision)?;
+      let others = crate::functions::math_ast::times_ast(&others)?;
+      let others = n_eval_arbitrary_partial(&others, precision, bits, rm, cc)?;
+      return crate::functions::math_ast::times_ast(&[number, others]);
+    }
+  }
 
   match expr {
     Expr::FunctionCall { .. }
@@ -11627,12 +11656,16 @@ pub fn bandpass_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // Symbolic path: convolve symbolically
-  let result = convolve_edge_padded_symbolic(items, &kernel);
+  let result = convolve_edge_padded_symbolic(items, &kernel)?;
   Ok(Expr::List(result.into()))
 }
 
 /// Compute the bandpass FIR kernel of length n using windowed-sinc with exact Hamming window.
 fn bandpass_kernel(n: usize, omega1: f64, omega2: f64) -> Vec<f64> {
+  // No frequencies lie between the two.
+  if omega1 >= omega2 {
+    return vec![0.0; n];
+  }
   let mut kernel = Vec::with_capacity(n);
   for j in 0..n {
     let t = j as f64 - (n as f64 - 1.0) / 2.0;
@@ -11686,7 +11719,14 @@ pub fn convolve_edge_padded(data: &[f64], kernel: &[f64]) -> Vec<f64> {
 
 /// Symbolic convolution: for each output position, compute a symbolic sum of kernel[j] * data[idx].
 /// Uses edge-padding (repeat boundary values) like the numeric version.
-fn convolve_edge_padded_symbolic(data: &[Expr], kernel: &[f64]) -> Vec<Expr> {
+fn convolve_edge_padded_symbolic(
+  data: &[Expr],
+  kernel: &[f64],
+) -> Result<Vec<Expr>, InterpreterError> {
+  let data = data
+    .iter()
+    .map(|e| n_ast(std::slice::from_ref(e)))
+    .collect::<Result<Vec<_>, _>>()?;
   let n = kernel.len();
   let len = data.len();
   let left_pad = n / 2;
@@ -11727,7 +11767,7 @@ fn convolve_edge_padded_symbolic(data: &[Expr], kernel: &[f64]) -> Vec<Expr> {
       Err(_) => result.push(expr),
     }
   }
-  result
+  Ok(result)
 }
 
 /// LowpassFilter[data, omega_c] or LowpassFilter[data, omega_c, n]
@@ -11833,11 +11873,12 @@ pub fn lowpass_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let order = explicit_order.unwrap_or(items.len());
 
   let data: Vec<f64> = items.iter().filter_map(try_eval_to_f64).collect();
-  if data.len() != items.len() {
-    return Ok(unevaluated("LowpassFilter", args));
-  }
-
   let kernel = lowpass_kernel(order, wc);
+  if data.len() != items.len() {
+    return Ok(Expr::List(
+      convolve_edge_padded_symbolic(items, &kernel)?.into(),
+    ));
+  }
   let result = convolve_edge_padded(&data, &kernel);
 
   Ok(Expr::List(result.into_iter().map(Expr::Real).collect()))

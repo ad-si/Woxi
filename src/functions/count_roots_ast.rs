@@ -494,6 +494,17 @@ fn not_univariate_part(
     crate::functions::polynomial_ast::constraint_variables(e, &mut symbols);
     symbols.iter().any(|s| s != var)
   };
+  // An undefined function of the variable is not univariate either.
+  fn undefined_function(e: &Expr) -> bool {
+    matches!(e, Expr::FunctionCall { name, .. }
+      if !crate::evaluator::is_builtin_symbol(name))
+      || crate::syntax::expr_children(e)
+        .iter()
+        .any(|c| undefined_function(c))
+  }
+  if undefined_function(f) {
+    return Ok(Some(f.clone()));
+  }
   if !has_other(f) {
     return Ok(None);
   }

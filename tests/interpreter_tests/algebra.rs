@@ -7577,19 +7577,19 @@ Sign[Round[s[[All, 2]], 0.001]]}}"
     );
   }
 
-  /// With machine-number coefficients each root is distributed over `2 a`
-  /// and no stray input coefficient survives, so a later numeric rule (here
+  /// An equation with machine numbers and symbols is solved exactly and
+  /// numericized: no stray input coefficient survives, so a later numeric rule (here
   /// `0.25 -> 0.1`) leaves the roots alone.
   #[test]
   fn symbolic_quadratic_machine_coefficients_distributed() {
     assert_eq!(
       interpret("Solve[x (1 - x) (x - 0.25) == 0.5 e x, x]").unwrap(),
-      "{{x -> 0.}, {x -> 0.625 - 0.5*Sqrt[0.5625 - 2.*e]}, \
-{x -> 0.625 + 0.5*Sqrt[0.5625 - 2.*e]}}"
+      "{{x -> 0.}, {x -> 0.125*(5. - 1.*Sqrt[9. - 32.*e])}, \
+{x -> 0.125*(5. + Sqrt[9. - 32.*e])}}"
     );
     assert_eq!(
       interpret("Solve[-2. x^2 + x + a == 0, x]").unwrap(),
-      "{{x -> 0.25 - 0.25*Sqrt[1 + 8.*a]}, {x -> 0.25 + 0.25*Sqrt[1 + 8.*a]}}"
+      "{{x -> 0.25*(1. - 1.*Sqrt[1. + 8.*a])}, {x -> 0.25*(1. + Sqrt[1. + 8.*a])}}"
     );
     assert_eq!(
       interpret(

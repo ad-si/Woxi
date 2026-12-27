@@ -4583,7 +4583,8 @@ body,
         // (With two orders, `Derivative[1/2, 1][f]`, it is that call.)
         if name == "Derivative"
           && (func_args.len() >= 3
-            || matches!(func_args.as_slice(), [_, Expr::Integer(_)]))
+            || matches!(func_args.as_slice(), [_, second]
+              if crate::evaluator::dispatch::calculus_functions::is_derivative_order(second)))
         {
           return Ok(Expr::CurriedCall {
             func: Box::new(func.clone()),

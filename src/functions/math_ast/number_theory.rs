@@ -3012,6 +3012,19 @@ pub fn alternating_harmonic_number_ast(
     return Ok(unevaluated);
   }
 
+  // Order 1 is the harmonic number of one argument, and a negative order
+  // is not summed.
+  if let [n, order @ Expr::Integer(r)] = args
+    && !matches!(n, Expr::Identifier(s) if s == "Infinity")
+  {
+    if *r < -1 && !matches!(n, Expr::Integer(0..=4)) {
+      return Ok(unevaluated);
+    }
+    if matches!(order, Expr::Integer(1)) {
+      return alternating_harmonic_number_ast(std::slice::from_ref(n));
+    }
+  }
+
   // n = Infinity: closed forms via DirichletEta / PolyLog.
   let is_infinity = matches!(&args[0],
     Expr::Identifier(n) | Expr::Constant(n) if n == "Infinity");

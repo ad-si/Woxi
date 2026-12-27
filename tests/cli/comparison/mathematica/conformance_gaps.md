@@ -17356,3 +17356,28 @@ Found with seed 1122:
 - `AsymptoticIntegrate[Exp[Pi x], {t, 0, 1}, x -> 3]` has one order more.
 - `FindRoot::srect` for symbolic start values and
   `ContinuousWaveletTransform::nvec`.
+
+Found with seed 1123:
+
+- `BooleanMaxterms` and `BooleanMinterms` without variables give a
+  `BooleanFunction`.
+- `Integrate[Sqrt[a - x^2], {x, 0, 1}]` has a condition on `a`, and
+  `Integrate[Sqrt[a - x], {x, 0, 1}]` takes the common factor out.
+- `CDF` of `HoytDistribution` is written with `MarcumQ`; `PDF` and `Variance`
+  of `EmpiricalDistribution` with symbols are evaluated further.
+- `Interpolation` of scattered points in two dimensions, `ClusteringTree`,
+  `FindShortestCurve` of an annulus and `Exception` with two arguments.
+- `Series` of `EllipticK` at the branch point.
+- `RSolve` of recurrences of degree 5 with symbols gives `Root` objects;
+  `RSolve::bvnul` and `NDSolveValue::noout` are not reported.
+- `Refresh` with an invalid second argument keeps the first one held, and
+  `PaddedForm::npad` is not reported.
+- `Solve[1.5 x^3 + a x == 1, x]` lists the roots in another order.
+- `D[Ramp[x, 9], x]` stays, as other calls with a wrong number of arguments.
+- `Integrate[Log[Tan[x]], {x, 2/3, Pi/2}]` has a closed form.
+- `ToString[Overscript[x, 2]]` sets the script above, and
+  `ToString[Series[Log[x], {x, a, 1}]]` puts parentheses around `-a + x`.
+- `MapIndexed` passes the rows of a sparse matrix as sparse arrays.
+- `Reduce` and `Solve` with a domain in the place of the variables.
+- `InverseZTransform[z/(z - 1)^8, z, n]` is a binomial coefficient.
+- The last guard digits of `N[2 x Pi, 20]`.

@@ -2440,6 +2440,13 @@ pub fn regularized_beta_inc(x: f64, a: f64, b: f64) -> f64 {
 }
 
 /// Check if an expression contains Infinity (used for Abs)
+pub fn contains_complex_infinity(expr: &Expr) -> bool {
+  matches!(expr, Expr::Identifier(s) if s == "ComplexInfinity")
+    || crate::syntax::expr_children(expr)
+      .iter()
+      .any(|c| contains_complex_infinity(c))
+}
+
 pub fn contains_infinity(expr: &Expr) -> bool {
   match expr {
     Expr::Identifier(name)

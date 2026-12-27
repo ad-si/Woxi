@@ -969,6 +969,10 @@ pub(crate) fn reject_bad_distribution_params(dist: &Expr) -> bool {
   let Some((slot, tag, requirement)) = parameters.violation() else {
     return false;
   };
+  // (Nothing is said about the count of this one.)
+  if name == "UniformSumDistribution" && slot == Some(0) {
+    return true;
+  }
   let text = |s: String| MessagePiece::Text(s);
   let Some(slot) = slot else {
     crate::emit_message(&crate::syntax::format_message_with_expr(

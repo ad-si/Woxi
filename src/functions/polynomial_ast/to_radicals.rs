@@ -42,6 +42,23 @@ fn root_degree(func: &Expr) -> Option<usize> {
   extract_poly_coefficients(body)?.len().checked_sub(1)
 }
 
+/// `Root[f, k]` with fewer than `k` roots: no number.
+pub(crate) fn is_missing_root(e: &Expr) -> bool {
+  matches!(e, Expr::FunctionCall { name, args }
+    if name == "Root"
+      && matches!(args.get(1), Some(Expr::Integer(k))
+        if evaluated_root_degree(&args[0]).is_some_and(|d| *k > d as i128)))
+}
+
+/// The degree of the polynomial of a `Root`, as written.
+fn evaluated_root_degree(func: &Expr) -> Option<usize> {
+  let Expr::Function { body } = func else {
+    return None;
+  };
+  let body = crate::evaluator::evaluate_expr_to_expr(body).ok()?;
+  extract_poly_coefficients(&body)?.len().checked_sub(1)
+}
+
 fn to_radicals_inner(
   expr: &Expr,
   keep: RootDegrees,

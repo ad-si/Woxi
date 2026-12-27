@@ -297,6 +297,15 @@ fn numeric_derivative(func_name: &str, n: usize, x0: f64) -> Option<f64> {
   best.is_finite().then_some(best)
 }
 
+/// Whether `e` is a number: an order in `Derivative[n1, n2, …]`, not a
+/// function to differentiate.
+pub(crate) fn is_derivative_order(e: &Expr) -> bool {
+  matches!(
+    e,
+    Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_) | Expr::BigFloat(..)
+  ) || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+}
+
 /// An unevaluated derivative as the Wolfram Language holds it. The operator
 /// form `Derivative[n][f][x]` is flattened to `Derivative[n, f, x]` while it
 /// evaluates; what is left over is curried back, `Derivative[1][f][x]` (and
@@ -304,18 +313,9 @@ fn numeric_derivative(func_name: &str, n: usize, x0: f64) -> Option<f64> {
 /// A number in the second slot belongs to a multi-index `Derivative[1, 0]`,
 /// which stays as it is.
 fn curried_derivative(args: &[Expr]) -> Expr {
-  let is_number = |e: &Expr| {
-    matches!(
-      e,
-      Expr::Integer(_)
-        | Expr::BigInteger(_)
-        | Expr::Real(_)
-        | Expr::BigFloat(..)
-    )
-  };
   if !(2..=3).contains(&args.len())
-    || !is_number(&args[0])
-    || is_number(&args[1])
+    || !is_derivative_order(&args[0])
+    || is_derivative_order(&args[1])
   {
     return unevaluated("Derivative", args);
   }
@@ -491,7 +491,8 @@ pub fn dispatch_calculus_functions(
           | Expr::Function { .. }
           | Expr::Integer(_)
           | Expr::BigInteger(_)
-      ) {
+      ) && !is_derivative_order(&args[1])
+      {
         return Some(Ok(Expr::CurriedCall {
           func: Box::new(call1("Derivative", args[0].clone())),
           args: vec![args[1].clone()],

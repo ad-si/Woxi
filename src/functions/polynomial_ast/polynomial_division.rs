@@ -413,8 +413,42 @@ fn divide_polynomials(
     operands.push(plain);
   }
   let (p, q) = (&operands[0], &operands[1]);
+  // Coefficients with symbols are divided first and reduced after.
+  fn has_other_symbol(e: &Expr, var: &str) -> bool {
+    match e {
+      Expr::Identifier(s) => s != var,
+      // (Other calls and irrational numbers are no residues either.)
+      Expr::Constant(_) => true,
+      Expr::FunctionCall { name, .. }
+        if !matches!(
+          name.as_str(),
+          "Plus" | "Times" | "Power" | "Rational"
+        ) =>
+      {
+        true
+      }
+      _ if crate::functions::math_ast::is_sqrt(e).is_some() => true,
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        right: exponent,
+        ..
+      } if !matches!(exponent.as_ref(), Expr::Integer(0..)) => true,
+      Expr::FunctionCall { name, args }
+        if name == "Power"
+          && !matches!(args.get(1), Some(Expr::Integer(0..))) =>
+      {
+        true
+      }
+      _ => crate::syntax::expr_children(e)
+        .iter()
+        .any(|c| has_other_symbol(c, var)),
+    }
+  }
+  let symbolic = modulus.is_some()
+    && !rational
+    && (has_other_symbol(p, &var) || has_other_symbol(q, &var));
   let zero = match modulus {
-    Some(m) if m != 0 && !rational => {
+    Some(m) if m != 0 && !rational && !symbolic => {
       poly_to_coeffs_mod(q, &var, m)?.iter().all(|&c| c == 0)
     }
     _ => {
@@ -436,6 +470,17 @@ fn divide_polynomials(
   let (quotient, remainder) = match modulus {
     // No residue classes of rational functions: nothing is divided.
     Some(_) if rational => (Expr::Integer(0), p.clone()),
+    Some(m) if symbolic => {
+      let residue = |e: &Expr| {
+        crate::evaluator::evaluate_function_call_ast(
+          "PolynomialMod",
+          &[e.clone(), Expr::Integer(m)],
+        )
+      };
+      let (quotient, remainder) =
+        poly_divide_symbolic(&residue(p)?, &residue(q)?, &var)?;
+      (residue(&quotient)?, residue(&remainder)?)
+    }
     Some(m) if head == "PolynomialRemainder" => {
       (Expr::Integer(0), poly_remainder_mod_expr(p, q, &var, m)?)
     }

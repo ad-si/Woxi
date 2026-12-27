@@ -1846,8 +1846,16 @@ pub fn dispatch_linear_algebra_functions(
       ));
     }
     "Eigenvalues" if args.len() == 1 => {
+      // (Built up by hand, the values are brought into the evaluator's
+      // form, which `Sort` compares.)
       return Some(
-        crate::functions::linear_algebra_ast::eigenvalues_for_display(args),
+        crate::functions::linear_algebra_ast::eigenvalues_for_display(args)
+          .and_then(|values| match &values {
+            Expr::List(_) if !crate::syntax::contains_inexact(&values) => {
+              crate::evaluator::evaluate_expr_to_expr(&values)
+            }
+            _ => Ok(values),
+          }),
       );
     }
     "Eigenvalues" if args.len() == 2 => {
@@ -6116,7 +6124,6 @@ fn rotation_transform_3d_axis(
 ) -> Option<Result<Expr, InterpreterError>> {
   if axis
     .iter()
-    .chain(point.into_iter().flatten())
     .any(|e| crate::functions::math_ast::try_eval_to_f64(e).is_none())
   {
     return None;

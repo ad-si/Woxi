@@ -147,7 +147,7 @@ pub fn bessel_j_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some((n_num, n_den)) = expr_to_rational(n_expr)
     && n_den == 2
     && (n_num.unsigned_abs() <= 51)
-    && try_eval_to_f64(z_expr).is_none()
+    && !crate::functions::predicate_ast::is_numeric_q(z_expr)
     && let Some(result) = half_int_bessel_j(n_num, z_expr)?
   {
     return Ok(result);
@@ -770,7 +770,7 @@ pub fn bessel_i_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some((n_num, n_den)) = expr_to_rational(n_expr)
     && n_den == 2
     && (n_num.unsigned_abs() <= 51)
-    && try_eval_to_f64(z_expr).is_none()
+    && !crate::functions::predicate_ast::is_numeric_q(z_expr)
     && let Some(result) = half_int_bessel_i(n_num, z_expr)?
   {
     return Ok(result);
@@ -860,7 +860,7 @@ pub fn bessel_k_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some((n_num, n_den)) = expr_to_rational(n_expr)
     && n_den == 2
     && (n_num.unsigned_abs() <= 51)
-    && try_eval_to_f64(z_expr).is_none()
+    && !crate::functions::predicate_ast::is_numeric_q(z_expr)
     && let Some(result) = half_int_bessel_k(n_num, z_expr)?
   {
     return Ok(result);
@@ -1023,7 +1023,7 @@ pub fn bessel_y_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && n_den == 2
     && (n_num.unsigned_abs() <= 51)
     && (-n_num) % 2 != 0
-    && try_eval_to_f64(z_expr).is_none()
+    && !crate::functions::predicate_ast::is_numeric_q(z_expr)
   {
     let k = (n_num - 1).div_euclid(2);
     let sign: i128 = if k.rem_euclid(2) == 0 { -1 } else { 1 };

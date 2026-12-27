@@ -2028,7 +2028,11 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               }
               remaining_symbolic.push(times2(Expr::Real(im), id_expr("I")));
             }
-            _ => remaining_symbolic.push(n_val),
+            // A call that gives no number (`Sin[1, 2]`) stays exact.
+            _ => remaining_symbolic.push(match n_val {
+              Expr::BigFloat(..) => n_val,
+              _ => arg,
+            }),
           }
         } else {
           remaining_symbolic.push(arg);
@@ -4654,10 +4658,16 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   }
   // A relation orders as the call it is (`Equal[a, b]`): `(a == b) + f[x]`,
   // `f[x] + (a > b)`, `x + (a == b)`.
-  if matches!(a, Expr::Comparison { .. })
-    || matches!(b, Expr::Comparison { .. })
-  {
-    let as_call = |e: &Expr| match e {
+  // (Also with a coefficient: `-(x == 1) + (x == 2)`.)
+  let has_relation = |e: &Expr| match e {
+    Expr::Comparison { .. } => true,
+    Expr::FunctionCall { name, args } if name == "Times" => {
+      args.iter().any(|f| matches!(f, Expr::Comparison { .. }))
+    }
+    _ => false,
+  };
+  if has_relation(a) || has_relation(b) {
+    let relation_call = |e: &Expr| match e {
       Expr::Comparison {
         operands,
         operators,
@@ -4670,6 +4680,12 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
         }
       }
       other => other.clone(),
+    };
+    let as_call = |e: &Expr| match e {
+      Expr::FunctionCall { name, .. } if name == "Times" => {
+        crate::syntax::map_children(e, &relation_call)
+      }
+      other => relation_call(other),
     };
     return compare_plus_terms(&as_call(a), &as_call(b));
   }
@@ -10674,6 +10690,10 @@ fn combine_reciprocal_trig(
     } else {
       continue;
     };
+    // (Powers that are no whole numbers are `absorb_into_trig_powers`'.)
+    if !matches!(exp.as_ref(), Expr::Integer(_)) {
+      continue;
+    }
     let signed = if is_recip {
       negate_exp(&exp)
     } else {
@@ -10744,6 +10764,149 @@ fn combine_reciprocal_trig(
     }
   }
   out.extend(combined);
+  Ok(out)
+}
+
+/// Whole powers of circular (or hyperbolic) functions go into a power of the
+/// same argument that is none: `Sec[x]^(3/2) Tan[x]` is
+/// `Sec[x]^(5/2)*Sin[x]`, `Sqrt[Cos[x]] Sec[x]` is `1/Sqrt[Cos[x]]` and
+/// `Sqrt[Csc[x]] Tan[x]` `Sec[x]/Sqrt[Csc[x]]`. Such powers of different
+/// functions stay apart.
+fn absorb_into_trig_powers(
+  args: Vec<Expr>,
+) -> Result<Vec<Expr>, InterpreterError> {
+  const FAMILIES: [[&str; 6]; 2] = [
+    ["Sin", "Cos", "Tan", "Csc", "Sec", "Cot"],
+    ["Sinh", "Cosh", "Tanh", "Csch", "Sech", "Coth"],
+  ];
+  struct Group {
+    family: usize,
+    arg: Expr,
+    key: String,
+    members: Vec<usize>,
+    powers: Vec<(usize, Expr)>,
+    sine: i128,
+    cosine: i128,
+  }
+  let classify = |f: &Expr| -> Option<(usize, usize, Expr, Expr)> {
+    let (base, exp) = extract_base_exponent_ref(f);
+    let Expr::FunctionCall { name, args } = base.as_ref() else {
+      return None;
+    };
+    let [arg] = args.as_slice() else {
+      return None;
+    };
+    FAMILIES.iter().enumerate().find_map(|(family, heads)| {
+      let head = heads.iter().position(|h| h == name)?;
+      Some((family, head, arg.clone(), exp.as_ref().clone()))
+    })
+  };
+  let classified: Vec<_> = args.iter().map(classify).collect();
+  let fractional = classified
+    .iter()
+    .flatten()
+    .any(|(_, _, _, exp)| !matches!(exp, Expr::Integer(_)));
+  if !fractional || classified.iter().flatten().nth(1).is_none() {
+    return Ok(args);
+  }
+  let mut groups: Vec<Group> = Vec::new();
+  for (i, entry) in classified.into_iter().enumerate() {
+    let Some((family, head, arg, exp)) = entry else {
+      continue;
+    };
+    let key = expr_to_string(&arg);
+    let at = groups
+      .iter()
+      .position(|g| g.family == family && g.key == key)
+      .unwrap_or_else(|| {
+        groups.push(Group {
+          family,
+          arg,
+          key,
+          members: Vec::new(),
+          powers: Vec::new(),
+          sine: 0,
+          cosine: 0,
+        });
+        groups.len() - 1
+      });
+    let group = &mut groups[at];
+    group.members.push(i);
+    let Expr::Integer(n) = exp else {
+      if let Some((_, total)) =
+        group.powers.iter_mut().find(|(h, _)| *h == head)
+      {
+        *total = plus_ast(&[total.clone(), exp])?;
+      } else {
+        group.powers.push((head, exp));
+      }
+      continue;
+    };
+    let n = if head > 2 { -n } else { n };
+    match head % 3 {
+      0 => group.sine += n,
+      1 => group.cosine += n,
+      _ => {
+        group.sine += n;
+        group.cosine -= n;
+      }
+    }
+  }
+  let mut replaced = vec![false; args.len()];
+  let mut added: Vec<Expr> = Vec::new();
+  for mut group in groups {
+    let mut changed = false;
+    for kind in 0..3 {
+      let share = match kind {
+        0 => group.sine,
+        1 => group.cosine,
+        _ if group.sine == -group.cosine => group.sine,
+        _ => 0,
+      };
+      let Some((head, exp)) =
+        group.powers.iter_mut().find(|(h, _)| h % 3 == kind)
+      else {
+        continue;
+      };
+      if share == 0 {
+        continue;
+      }
+      let share = if *head > 2 { -share } else { share };
+      *exp = plus_ast(&[exp.clone(), Expr::Integer(share)])?;
+      changed = true;
+      match kind {
+        0 => group.sine = 0,
+        1 => group.cosine = 0,
+        _ => (group.sine, group.cosine) = (0, 0),
+      }
+    }
+    if !changed {
+      continue;
+    }
+    for i in group.members {
+      replaced[i] = true;
+    }
+    let heads = FAMILIES[group.family];
+    for (head, exp) in group.powers {
+      added.push(power_two(&call1(heads[head], group.arg.clone()), &exp)?);
+    }
+    for (kind, n) in [(0, group.sine), (1, group.cosine)] {
+      if n != 0 {
+        let head = heads[if n > 0 { kind } else { kind + 3 }];
+        added.push(power_two(
+          &call1(head, group.arg.clone()),
+          &Expr::Integer(n.abs()),
+        )?);
+      }
+    }
+  }
+  let mut out: Vec<Expr> = args
+    .into_iter()
+    .zip(replaced)
+    .filter(|(_, gone)| !gone)
+    .map(|(f, _)| f)
+    .collect();
+  out.extend(added.into_iter().filter(|f| !matches!(f, Expr::Integer(1))));
   Ok(out)
 }
 
@@ -12144,6 +12307,7 @@ fn combine_like_bases_depth(
     args
   };
   let args = absorb_powers_into_their_radicals(args)?;
+  let args = absorb_into_trig_powers(args)?;
   let args = combine_reciprocal_trig(args)?;
   let args = combine_trig_pairs(args);
   if args.len() <= 1 {
@@ -14395,7 +14559,17 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
           a.clone()
         });
       }
-      if numeric.iter().all(|a| !hidden_complex(a)) {
+      // (A call that gives no number, `Sin[1, 2]`, stays exact.)
+      let same_call = |a: &Expr, b: &Expr| {
+        matches!((a, b),
+          (Expr::FunctionCall { name: f, .. }, Expr::FunctionCall { name: g, .. })
+            if f == g && !matches!(f.as_str(), "Plus" | "Times" | "Power"))
+      };
+      let unknown = args
+        .iter()
+        .zip(&numeric)
+        .any(|(a, n)| hidden_complex(a) && same_call(a, n));
+      if !unknown && numeric.iter().all(|a| !hidden_complex(a)) {
         return crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
           name: "Times".to_string(),
           args: numeric.into(),
@@ -18408,7 +18582,7 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     return Ok(series);
   }
   if is_series(base)
-    && !matches!(exp, Expr::Integer(_))
+    && !matches!(exp, Expr::Integer(n) if *n >= 0)
     && let Some(series) =
       crate::functions::calculus_ast::power_of_series(base, exp)
   {

@@ -21200,6 +21200,35 @@ fn scientific_textbox(text: &str) -> TextBox {
   }
 }
 
+/// A term `c (x - x0)^n` of a power series with a fraction as coefficient
+/// as one product in canonical order: `x^2 f''[0]/2`.
+fn joined_series_term(term: &Expr) -> Expr {
+  let Expr::FunctionCall { name, args } = term else {
+    return term.clone();
+  };
+  let [
+    Expr::FunctionCall {
+      name: inner,
+      args: factors,
+    },
+    power,
+  ] = args.as_slice()
+  else {
+    return term.clone();
+  };
+  if name != "Times" || inner != "Times" {
+    return term.clone();
+  }
+  let mut all = factors.to_vec();
+  all.push(power.clone());
+  if matches!(&factors[0], Expr::FunctionCall { name, .. } if name == "Rational")
+  {
+    return crate::functions::math_ast::times_ast(&all)
+      .unwrap_or_else(|_| term.clone());
+  }
+  call("Times", all)
+}
+
 fn expr_to_textbox(expr: &Expr) -> TextBox {
   if let Expr::FunctionCall { name, args } = expr
     && is_factorial_call(expr)
@@ -21256,6 +21285,33 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
         name: "Times".to_string(),
         args: factors.into(),
       })
+    }
+    // A power series shows as the sum it is: `1 + x + O[x]^2`.
+    Expr::FunctionCall { name, args }
+      if name == "SeriesData"
+        && let Some((mut terms, base, order)) =
+          crate::evaluator::dispatch::complex_and_special::series_data_terms(args) =>
+    {
+      // (`x - x0` is written in the order of a sum: `-1 + x`.)
+      let shown_base = crate::evaluator::evaluate_expr_to_expr(&base)
+        .unwrap_or_else(|_| base.clone());
+      for term in &mut terms {
+        *term = joined_series_term(term);
+        *term = crate::functions::calculus_ast::replace_subexpr_simple(
+          term, &base, &shown_base,
+        );
+      }
+      let remainder = call("O", vec![shown_base]);
+      terms.push(if matches!(order, Expr::Integer(1)) {
+        remainder
+      } else {
+        call("Power", vec![remainder, order])
+      });
+      if let [only] = &terms[..] {
+        expr_to_textbox(only)
+      } else {
+        expr_to_textbox(&call("Plus", terms))
+      }
     }
     // `HoldForm` is invisible in 2D OutputForm at any depth:
     // `ToString[OutputForm[Hold[HoldForm[1/3]]]]` sets `Hold[1/3]` as a
@@ -21358,6 +21414,64 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     } => {
       let base = expr_to_textbox_base(left);
       TextBox::superscript(&base, &exponent_textbox(right))
+    }
+
+    // Scripts and patterns of strings are set as they are written:
+    // `Subscript[x, a, b]` with `a,b` below, `"a"~~x_`.
+    Expr::FunctionCall { name, args }
+      if name == "Subscript" && args.len() >= 2 =>
+    {
+      let mut script = Vec::new();
+      for (i, arg) in args[1..].iter().enumerate() {
+        if i > 0 {
+          script.push(TextBox::atom(","));
+        }
+        script.push(expr_to_textbox(arg));
+      }
+      TextBox::subscript(
+        &expr_to_textbox_base(&args[0]),
+        &TextBox::hconcat(&script),
+      )
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Superscript" && args.len() == 2 =>
+    {
+      TextBox::superscript(
+        &expr_to_textbox_base(&args[0]),
+        &expr_to_textbox(&args[1]),
+      )
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Subsuperscript" && args.len() == 3 =>
+    {
+      let base = expr_to_textbox_base(&args[0]);
+      let below = TextBox::subscript(&base, &expr_to_textbox(&args[1]));
+      let above = TextBox::superscript(&base, &expr_to_textbox(&args[2]));
+      // Both scripts start right of the base.
+      let width = below.width().max(above.width());
+      let mut lines: Vec<String> = above.lines
+        [..above.baseline.saturating_sub(base.baseline)]
+        .to_vec();
+      let baseline = above.baseline;
+      lines.extend(below.lines);
+      for line in &mut lines {
+        let pad = width.saturating_sub(line.chars().count());
+        line.push_str(&" ".repeat(pad));
+      }
+      TextBox { lines, baseline }
+    }
+    Expr::FunctionCall { name, args }
+      if name == "StringExpression" && args.len() >= 2 =>
+    {
+      let mut parts = Vec::new();
+      for (i, arg) in args.iter().enumerate() {
+        if i > 0 {
+          parts.push(TextBox::atom("~~"));
+        }
+        let part = expr_to_textbox(arg);
+        parts.push(if is_rule_expr(arg) { parenthesize(&part) } else { part });
+      }
+      TextBox::hconcat(&parts)
     }
 
     // `SuperPlus[x]`, `SubStar[x]`, …: the mark set as a script.

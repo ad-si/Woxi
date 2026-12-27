@@ -4690,17 +4690,18 @@ crate::syntax::MessagePiece::Text("].".to_string()),
         && !elems.is_empty()
       {
         let alpha = &args[1];
-        let one_minus_alpha = minus2(Expr::Integer(1), alpha.clone());
-        let one_minus_alpha_eval =
-          crate::evaluator::evaluate_expr_to_expr(&one_minus_alpha)
-            .unwrap_or(one_minus_alpha);
+        // (Written `-((-1 + a)*x)`, like wolframscript.)
+        let alpha_minus_one = plus2(Expr::Integer(-1), alpha.clone());
+        let alpha_minus_one =
+          crate::evaluator::evaluate_expr_to_expr(&alpha_minus_one)
+            .unwrap_or(alpha_minus_one);
         let mut ema = elems[0].clone();
         let mut result = vec![ema.clone()];
         for elem in &elems[1..] {
           // ema = alpha * x + (1 - alpha) * ema
           let new_ema = plus2(
             times2(alpha.clone(), elem.clone()),
-            times2(one_minus_alpha_eval.clone(), ema),
+            times(vec![Expr::Integer(-1), alpha_minus_one.clone(), ema]),
           );
           ema = crate::evaluator::evaluate_expr_to_expr(&new_ema)
             .unwrap_or(new_ema);

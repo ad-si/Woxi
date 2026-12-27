@@ -3810,6 +3810,27 @@ pub fn sparse_array_normalize_ast(
     );
   }
 
+  // `{} -> v` gives the value of the array of no dimensions.
+  {
+    let no_positions = |e: &Expr| match e {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::List(k) if k.is_empty()) => {
+        Some(replacement.as_ref().clone())
+      }
+      _ => None,
+    };
+    let value = match args {
+      [Expr::List(rules)] if rules.len() == 1 => no_positions(&rules[0]),
+      [rule] | [rule, Expr::Integer(_)] => no_positions(rule),
+      _ => None,
+    };
+    if let Some(value) = value {
+      return Ok(value);
+    }
+  }
+
   // `{} -> v` names no positions: no rules at all.
   if args.len() >= 2
     && matches!(&args[0], Expr::Rule { pattern, .. }

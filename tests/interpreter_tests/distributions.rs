@@ -3238,10 +3238,10 @@ mod empirical_distribution {
   }
 
   #[test]
-  fn symbolic_data_stays_unevaluated() {
+  fn symbolic_data() {
     assert_eq!(
       interpret("EmpiricalDistribution[{x, y}]").unwrap(),
-      "EmpiricalDistribution[{x, y}]"
+      "DataDistribution[Empirical, {{1/2, 1/2}, {x, y}, False}, 1, 2]"
     );
   }
 

@@ -6433,6 +6433,84 @@ fn solve_ast_exact_parts(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(result)
 }
 
+/// A polynomial equation of higher degree with machine numbers and symbols
+/// among its coefficients is solved with rationals, cleared of their
+/// denominators, and the solutions are numericized (`Solve::ratnz`).
+/// `None` for any other equation.
+pub(crate) fn solve_inexact_parametric_polynomial(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let [
+    eq @ Expr::Comparison {
+      operands,
+      operators,
+    },
+    var @ Expr::Identifier(x),
+  ] = args
+  else {
+    return Ok(None);
+  };
+  let [lhs, rhs] = &operands[..] else {
+    return Ok(None);
+  };
+  if in_nsolve()
+    || !matches!(operators[..], [ComparisonOp::Equal])
+    || !crate::functions::math_ast::contains_inexact_real(eq)
+    || has_inexact_exponent(eq)
+  {
+    return Ok(None);
+  }
+  let ev = crate::evaluator::evaluate_function_call_ast;
+  let is_true = |e: Expr| matches!(&e, Expr::Identifier(t) if t == "True");
+  let mut symbols = Vec::new();
+  constraint_variables(eq, &mut symbols);
+  if !symbols.iter().any(|s| s != x) {
+    return Ok(None);
+  }
+  let difference = plus(vec![lhs.clone(), neg(rhs.clone())]);
+  if !is_true(ev("PolynomialQ", &[difference.clone(), var.clone()])?) {
+    return Ok(None);
+  }
+  let exact = ev("Rationalize", &[difference, Expr::Integer(0)])?;
+  if crate::functions::math_ast::contains_inexact_real(&exact) {
+    return Ok(None);
+  }
+  let exact = ev("Numerator", &[ev("Together", &[exact])?])?;
+  if !matches!(
+    ev("Exponent", &[exact.clone(), var.clone()])?,
+    Expr::Integer(2..)
+  ) {
+    return Ok(None);
+  }
+  let equation = crate::evaluator::evaluate_expr_to_expr(&call(
+    "Equal",
+    vec![exact, Expr::Integer(0)],
+  ))?;
+  let solved = solve_ast_any(&[equation, var.clone()])?;
+  if solution_count(&solved) == 0 {
+    return Ok(None);
+  }
+  // (A product of linear factors is solved as it stands.)
+  let linear = matches!(rhs, Expr::Integer(0))
+    && collect_multiplicative_factors(lhs)
+      .iter()
+      .filter(|f| !crate::functions::calculus_ast::is_constant_wrt(f, x))
+      .all(|f| {
+        matches!(
+          ev("Exponent", &[f.clone(), var.clone()]),
+          Ok(Expr::Integer(1))
+        )
+      });
+  if !linear {
+    crate::emit_message(
+      "Solve::ratnz: Solve was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.",
+    );
+  }
+  // (Rounded once, from more digits.)
+  let precise = ev("N", &[solved, Expr::Integer(40)])?;
+  ev("N", &[precise]).map(Some)
+}
+
 fn solution_count(result: &Expr) -> usize {
   match result {
     Expr::List(sols) => sols.len(),

@@ -26301,6 +26301,7 @@ fn compose_series_pair(outer: &Expr, inner: &Expr) -> Option<Expr> {
   let as_int = crate::functions::math_ast::expr_to_i128;
   compose_into_series(
     inner,
+    outer,
     center,
     coeffs,
     (as_int(nmin)?, as_int(nmax)?, as_int(den)?),
@@ -26380,18 +26381,42 @@ pub fn function_of_series(name: &str, sd: &Expr) -> Option<Expr> {
   crate::evaluator::evaluate_expr_to_expr(&composed).ok()
 }
 
-/// `base^exponent` for a series and an exponent that is no whole number:
+/// `base^exponent` for a series and an exponent that is no natural number:
 /// with `c x^m` the leading term, `(c x^m)^e (1 + u)^e` expanded by the
 /// recurrence for the powers of a series. A leading `x` gives a series of
 /// fractional powers for a rational exponent; any other power of `x` stays a
 /// factor of the coefficients, as Wolfram has it.
 pub(crate) fn power_of_series(base: &Expr, exponent: &Expr) -> Option<Expr> {
   let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
-  let s = parse_integer_series(base)?;
+  // A whole power also takes a series in fractional powers of the variable.
+  let whole = match exponent {
+    Expr::Integer(n) => Some(*n),
+    _ => None,
+  };
+  let (s, spacing) = match (base, whole) {
+    (Expr::FunctionCall { args, .. }, Some(_))
+      if let [var, center, coefficients, nmin, nmax, Expr::Integer(den)] =
+        &args[..] =>
+    {
+      let unit = call(
+        "SeriesData",
+        vec![
+          var.clone(),
+          center.clone(),
+          coefficients.clone(),
+          nmin.clone(),
+          nmax.clone(),
+          Expr::Integer(1),
+        ],
+      );
+      (parse_integer_series(&unit)?, *den)
+    }
+    _ => (parse_integer_series(base)?, 1),
+  };
   let Expr::Identifier(var) = &s.var else {
     return None;
   };
-  if matches!(exponent, Expr::Integer(_)) || !is_constant_wrt(exponent, var) {
+  if !is_constant_wrt(exponent, var) {
     return None;
   }
   let lead = s.coeffs.first()?.clone();
@@ -26440,10 +26465,11 @@ pub(crate) fn power_of_series(base: &Expr, exponent: &Expr) -> Option<Expr> {
     pow(lead, exponent.clone())
   };
   let mut outside = None;
-  let mut spacing = (0, 1);
+  let mut start_and_den = (0, 1);
   match (s.nmin, rational) {
+    (m, _) if let Some(n) = whole => start_and_den = (m.checked_mul(n)?, 1),
     (0, _) => {}
-    (1, Some((p, q))) => spacing = (p, q),
+    (1, Some((p, q))) => start_and_den = (p, q),
     (m, Some(_)) => {
       factor =
         times2(factor, pow(pow(offset, Expr::Integer(m)), exponent.clone()));
@@ -26452,7 +26478,7 @@ pub(crate) fn power_of_series(base: &Expr, exponent: &Expr) -> Option<Expr> {
     _ => return None,
   }
   let factor = eval(&factor)?;
-  let (start, den) = spacing;
+  let (start, den) = start_and_den;
   let mut coefficients = Vec::new();
   for (k, power) in powers.into_iter().enumerate() {
     if k > 0 {
@@ -26471,7 +26497,7 @@ pub(crate) fn power_of_series(base: &Expr, exponent: &Expr) -> Option<Expr> {
       Expr::List(coefficients.into()),
       Expr::Integer(start),
       Expr::Integer(start + den * length as i128),
-      Expr::Integer(den),
+      Expr::Integer(den * spacing),
     ],
   );
   match outside {
@@ -26561,7 +26587,8 @@ pub fn series_data_of_non_variable(args: &[Expr]) -> Option<Expr> {
     return None;
   }
   if matches!(var, Expr::FunctionCall { name, .. } if name == "SeriesData") {
-    return compose_into_series(var, center, coeffs, (nmin, nmax, den));
+    let outer = unevaluated("SeriesData", args);
+    return compose_into_series(var, &outer, center, coeffs, (nmin, nmax, den));
   }
   let say = |before: &str, after: &str| {
     crate::emit_message(&crate::syntax::format_message_pieces(&[
@@ -26613,6 +26640,7 @@ pub fn series_data_of_non_variable(args: &[Expr]) -> Option<Expr> {
 /// `center`, with only positive powers after it.
 fn compose_into_series(
   inner: &Expr,
+  outer: &Expr,
   center: &Expr,
   coeffs: &[Expr],
   (nmin, nmax, den): (i128, i128, i128),
@@ -26663,10 +26691,28 @@ fn compose_into_series(
   if order > 0
     && !is_zero(&eval(call1("Simplify", minus2(constant, center.clone())))?)
   {
+    // (The series is shown without that term.)
+    let mut rest = inner_args.to_vec();
+    rest[2] = Expr::List(
+      inner_coeffs
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+          if m0 + i as i128 == 0 {
+            Expr::Integer(0)
+          } else {
+            c.clone()
+          }
+        })
+        .collect(),
+    );
+    let rest = unevaluated("SeriesData", &rest);
     say(&[
       text("SeriesData::scmp: The constant term of series "),
-      shown(),
-      text(" does not match the expansion point of the outer series."),
+      crate::syntax::MessagePiece::Expr(&rest),
+      text(" does not match the expansion point of "),
+      crate::syntax::MessagePiece::Expr(outer),
+      text("."),
     ]);
     return None;
   }
@@ -27926,6 +27972,32 @@ fn series_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(out.into()));
   }
 
+  // The sides of an equation are expanded; no other relation is.
+  if let Expr::Comparison {
+    operands,
+    operators,
+  } = &args[0]
+  {
+    if !operators
+      .iter()
+      .all(|o| matches!(o, crate::syntax::ComparisonOp::Equal))
+    {
+      return Ok(unevaluated("Series", args));
+    }
+    let sides = operands
+      .iter()
+      .map(|side| {
+        let mut call = args.to_vec();
+        call[0] = side.clone();
+        series_ast(&call)
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+    return Ok(Expr::Comparison {
+      operands: sides,
+      operators: operators.clone(),
+    });
+  }
+
   // Extract options (e.g., Assumptions -> x > 0) from remaining args
   let mut option_args = Vec::new();
   let mut spec_args = Vec::new();
@@ -28054,6 +28126,9 @@ fn series_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A negative order keeps only the principal part up to x^order: expand to
   // order 0 (every pole term is there) and cut the series back to the
   // next exponent past x^order.
+  if order < 0 && is_constant_wrt(&args[0], &var_name) {
+    return Ok(args[0].clone());
+  }
   if order < 0 {
     let mut at_zero = args.to_vec();
     at_zero[1] =

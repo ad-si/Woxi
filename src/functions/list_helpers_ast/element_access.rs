@@ -1985,10 +1985,9 @@ pub fn extract_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           Some(ExtractComp::Key(k)) => call1("Key", k.clone()),
           None => Expr::Integer(0),
         };
-        crate::emit_message(&format!(
+        crate::emit_message(&crate::syntax::format_message_slots(
           "Extract::partw: Part {} of {} does not exist.",
-          show(&first),
-          show(subject)
+          &[&first, subject],
         ));
         Ok(None)
       }

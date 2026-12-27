@@ -259,6 +259,20 @@ fn foreign_equations_message(
       }
       f.as_str()
     }
+    // (The solver names a function of another symbol.)
+    Expr::FunctionCall { args, .. } if matches!(args.as_slice(), [Expr::Identifier(v)] if v != var) =>
+    {
+      return None;
+    }
+    // A value of the sequence is no sequence to solve for.
+    Expr::FunctionCall { args, .. }
+      if !args.iter().any(|a| contains_var(a, var))
+        || args
+          .iter()
+          .any(crate::functions::predicate_ast::is_numeric_q) =>
+    {
+      return foreign();
+    }
     Expr::FunctionCall { name: f, .. } => f.as_str(),
     _ => return None,
   };
@@ -1074,7 +1088,11 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       [_, _, count, ..],
     ) if !matches!(count, Expr::Integer(n) if *n >= 0)
       && !matches!(count, Expr::Identifier(s) if s == "Infinity")
-      && !super::arg_count::is_option_arg(count)
+      && (!super::arg_count::is_option_arg(count)
+        || matches!(
+          crate::functions::expr_form::rule_parts(count),
+          Some((Expr::String(_), _, _))
+        ))
       && (name != "StringCount" || args.len() == 3) =>
     {
       Some(format_message_slots(
@@ -1368,6 +1386,51 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[bad, equations],
       ))
     }
+    ("Reduce", [system, ..])
+      if crate::functions::math_ast::contains_complex_infinity(system) =>
+    {
+      Some(format_message_slots(
+        "Reduce::infc: The system {} contains an infinite object {}.",
+        &[system, &Expr::Identifier("ComplexInfinity".to_string())],
+      ))
+    }
+    ("NearestTo", [_, count])
+      if !matches!(count, Expr::Integer(0..))
+        && !matches!(count, Expr::Identifier(s) if s == "All" || s == "Infinity")
+        && !matches!(count, Expr::List(pair) if pair.len() == 2)
+        && !super::arg_count::is_option_arg(count) =>
+    {
+      Some(format_message_slots(
+        "NearestTo::near3: {} is neither a non-negative integer nor a list \
+         of the form {n, r} with n a positive integer and r a non-negative \
+         search radius.",
+        &[count],
+      ))
+    }
+    ("SolveAlways", [_, variables])
+      if let Some(bad) = elements(variables).iter().find(|v| {
+        crate::functions::calculus_ast::is_invalid_variable(v)
+          || matches!(v, Expr::Comparison { .. } | Expr::List(_))
+      }) =>
+    {
+      Some(format_message_slots(
+        "General::ivar: {} is not a valid variable.",
+        &[bad],
+      ))
+    }
+    (
+      "NumberFieldSignature"
+      | "NumberFieldDiscriminant"
+      | "AlgebraicNumberNorm"
+      | "AlgebraicNumberTrace"
+      | "MinimalPolynomial",
+      [root, ..],
+    ) if crate::functions::polynomial_ast::is_missing_root(root) => {
+      Some(format_message_slots(
+        &format!("{name}::nalg: {{}} is not an explicit algebraic number."),
+        &[root],
+      ))
+    }
     ("DSolve" | "RSolve", [equations, target, Expr::Identifier(var)])
       if let Some(message) =
         foreign_equations_message(name, equations, target, var) =>
@@ -1404,9 +1467,10 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         Expr::List(items) => items.to_vec(),
         one => vec![one.clone()],
       };
-      let bad = listed
-        .iter()
-        .find(|v| crate::functions::calculus_ast::is_invalid_variable(v))?;
+      let bad = listed.iter().find(|v| {
+        matches!(v, Expr::List(_))
+          || crate::functions::calculus_ast::is_invalid_variable(v)
+      })?;
       Some(format_message_slots(
         "Reduce::ivar: {} is not a valid variable.",
         &[bad],
@@ -2539,6 +2603,43 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &format!("{name}::idir: Direction vector {{}} has zero magnitude."),
         &[zero],
       ))
+    }
+    ("RotationTransform", [angle @ Expr::List(items), ..])
+      if !items.iter().any(|v| matches!(v, Expr::List(_))) =>
+    {
+      Some(format_message_slots(
+        "RotationTransform::inpf: {} is not a scalar or a list of two \
+         vectors.",
+        &[angle],
+      ))
+    }
+    ("RotationMatrix", [angle @ Expr::List(items), _])
+      if !items.iter().any(|v| matches!(v, Expr::List(_))) =>
+    {
+      Some(format_message_slots(
+        "RotationMatrix::inps: {} is not a scalar.",
+        &[angle],
+      ))
+    }
+    ("SquaresR", [count, number]) => {
+      let invalid = |e: &Expr| {
+        crate::functions::predicate_ast::is_numeric_q(e)
+          && !matches!(e, Expr::Integer(_) | Expr::BigInteger(_))
+      };
+      if invalid(count) || matches!(count, Expr::Integer(k) if *k < 0) {
+        Some(format_message_slots(
+          "SquaresR::pint: The value {} for argument 1 must be a \
+           non-negative integer.",
+          &[count],
+        ))
+      } else if invalid(number) {
+        Some(format_message_slots(
+          "SquaresR::nint: The value {} for argument 2 must be an integer.",
+          &[number],
+        ))
+      } else {
+        None
+      }
     }
     ("RotationMatrix", [_, axis @ Expr::List(pair)])
       if pair.len() == 2

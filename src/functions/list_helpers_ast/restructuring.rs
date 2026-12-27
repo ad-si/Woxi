@@ -803,10 +803,12 @@ pub fn flatten_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .into_iter()
         .map(|g| g.into_iter().map(|l| l as usize).collect())
         .collect();
-      // Repeated levels are rejected.
+      // A level that is too deep is reported first, repeated ones after.
+      let depth = head.map_or(0, |h| flatten_together_depth(subject, h));
+      let too_deep = groups.iter().flatten().any(|l| *l > depth);
       let mut seen = std::collections::HashSet::new();
       for level in groups.iter().flatten() {
-        if !seen.insert(*level) {
+        if !too_deep && !seen.insert(*level) {
           crate::emit_message(&crate::syntax::format_message_slots(
             &format!(
               "Flatten::flrep: Level {level} specified in {{}} should not be repeated."
@@ -2160,6 +2162,36 @@ pub fn pad_ast(fname: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
   };
+
+  // Arrays among the elements are padded by their elements.
+  let is_array = |e: &Expr| {
+    crate::functions::list_helpers_ast::is_sparse_array_object(e)
+      || matches!(e, Expr::FunctionCall { name, .. }
+        if name == "SymmetrizedArray")
+  };
+  if spec.len() > 1
+    && let Expr::List(items) = subject
+    && items.iter().any(is_array)
+  {
+    let mut dense = args.to_vec();
+    dense[0] = Expr::List(
+      items
+        .iter()
+        .map(|e| {
+          if is_array(e) {
+            crate::evaluator::evaluate_function_call_ast(
+              "Normal",
+              std::slice::from_ref(e),
+            )
+          } else {
+            Ok(e.clone())
+          }
+        })
+        .collect::<Result<Vec<_>, _>>()?
+        .into(),
+    );
+    return pad_ast(fname, &dense);
+  }
 
   let pad = args.get(2).cloned().unwrap_or(Expr::Integer(0));
 

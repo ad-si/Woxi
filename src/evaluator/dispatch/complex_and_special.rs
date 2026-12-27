@@ -10222,8 +10222,20 @@ fn tf_integral_transform(letter: &str, inverse: bool, args: &[Expr]) -> Expr {
 
 /// The terms of `SeriesData[x, x0, {c…}, nmin, nmax, den]` as the sum
 /// `c₀ + c₁ (x - x0) + …` followed by its order term `O((x - x0)^(nmax/den))`.
-fn tf_series_data(args: &[Expr]) -> Option<Expr> {
-  let [x, x0, Expr::List(coeffs), Expr::Integer(nmin), nmax, den] = args else {
+/// The terms of a power series as they are written, the variable (`x - x0`)
+/// they are powers of, and the exponent of its order term.
+pub(crate) fn series_data_terms(
+  args: &[Expr],
+) -> Option<(Vec<Expr>, Expr, Expr)> {
+  let [
+    x,
+    x0,
+    Expr::List(coeffs),
+    Expr::Integer(nmin),
+    Expr::Integer(nmax),
+    den,
+  ] = args
+  else {
     return None;
   };
   let Expr::Integer(den) = den else {
@@ -10271,12 +10283,16 @@ fn tf_series_data(args: &[Expr]) -> Option<Expr> {
     };
     terms.push(term);
   }
-  let order = match nmax {
-    Expr::Integer(n) => match power(*n) {
-      Some(p) => tf(&p),
-      None => tf_string("1"),
-    },
-    _ => return None,
+  let order = exponent(*nmax);
+  Some((terms, base, order))
+}
+
+fn tf_series_data(args: &[Expr]) -> Option<Expr> {
+  let (terms, base, order) = series_data_terms(args)?;
+  let order = match order {
+    Expr::Integer(0) => tf_string("1"),
+    Expr::Integer(1) => tf(&base),
+    e => tf(&unevaluated("Power", &[base, e])),
   };
   let order_term =
     tf_row(vec![tf_string("O"), tf_string("("), order, tf_string(")")]);

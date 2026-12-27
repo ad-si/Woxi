@@ -101,6 +101,65 @@ pub fn dsolve_ast_with_head(
   if let Some(result) = dsolve_single_variable_pde(solved_args)? {
     return Ok(result);
   }
+  // Values of the unknown at numbers are constants of the equation.
+  if let Some(frozen) = freeze_unknown_values(solved_args) {
+    let (frozen_args, values) = match frozen {
+      Ok(parts) => parts,
+      Err(symbolic) => {
+        let shown = match symbolic {
+          // (Conditions at points are not listed.)
+          Expr::List(ref items) => Expr::List(
+            items
+              .iter()
+              .filter(|e| {
+                matches!(solved_args.get(2), Some(Expr::Identifier(x))
+                  if !crate::functions::calculus_ast::is_constant_wrt(e, x))
+              })
+              .cloned()
+              .collect::<Vec<_>>()
+              .into(),
+          ),
+          single => Expr::List(vec![single].into()),
+        };
+        crate::emit_message(&crate::syntax::format_message_slots(
+          &format!(
+            "{head}::litarg: To avoid possible ambiguity, the arguments of \
+             the dependent variable in {{}} should literally match the \
+             independent variables."
+          ),
+          &[&shown],
+        ));
+        return Ok(unevaluated(head, args));
+      }
+    };
+    let solved = dsolve_ast_with_head(&frozen_args, head)?;
+    if matches!(&solved, Expr::FunctionCall { name, .. } if name == head) {
+      return Ok(unevaluated(head, args));
+    }
+    let restored = values.iter().fold(solved, |e, (value, symbol)| {
+      crate::syntax::substitute_variable(&e, symbol, value)
+    });
+    // (The bodies of pure functions are put in order as well.)
+    fn ordered(e: &Expr) -> Expr {
+      if let Expr::NamedFunction {
+        params,
+        body,
+        bracketed,
+      } = e
+      {
+        return Expr::NamedFunction {
+          params: params.clone(),
+          body: Box::new(
+            crate::evaluator::evaluate_expr_to_expr(body)
+              .unwrap_or_else(|_| body.as_ref().clone()),
+          ),
+          bracketed: *bracketed,
+        };
+      }
+      map_children(e, &ordered)
+    }
+    return crate::evaluator::evaluate_expr_to_expr(&ordered(&restored));
+  }
   let result = match dsolve_ast_inner(solved_args) {
     Err(InterpreterError::EvaluationError(msg))
       if msg.starts_with("DSolve:") =>
@@ -114,6 +173,90 @@ pub fn dsolve_ast_with_head(
     other => other,
   };
   result.map(|expr| retag_unevaluated(expr, "DSolve", head))
+}
+
+/// The arguments of `DSolve` with the values `y[2]` of an unknown in a
+/// differential equation for it replaced by symbols, and those symbols;
+/// `Err` with the equations when a value is taken at a symbolic point
+/// (`y'[x] == y[a]`). `None` without such values.
+#[allow(clippy::type_complexity)]
+fn freeze_unknown_values(
+  args: &[Expr],
+) -> Option<Result<(Vec<Expr>, Vec<(Expr, String)>), Expr>> {
+  use crate::functions::calculus_ast::is_constant_wrt;
+  let [equations, unknowns, variable @ Expr::Identifier(x), ..] = args else {
+    return None;
+  };
+  let names: Vec<String> = match unknowns {
+    Expr::List(items) => items.to_vec(),
+    one => vec![one.clone()],
+  }
+  .iter()
+  .filter_map(|u| match u {
+    Expr::Identifier(name) | Expr::FunctionCall { name, .. } => {
+      Some(name.clone())
+    }
+    _ => None,
+  })
+  .collect();
+  fn collect(e: &Expr, names: &[String], x: &str, found: &mut Vec<Expr>) {
+    if let Expr::FunctionCall { name, args } = e
+      && names.contains(name)
+      && let [point] = args.as_slice()
+      && is_constant_wrt(point, x)
+      && !found.iter().any(|f| crate::evaluator::expr_equal(f, e))
+    {
+      found.push(e.clone());
+    }
+    for child in expr_children(e) {
+      collect(child, names, x, found);
+    }
+  }
+  let list = match equations {
+    Expr::List(items) => items.to_vec(),
+    one => vec![one.clone()],
+  };
+  let mut values = Vec::new();
+  let is_equation = |e: &Expr| {
+    !is_constant_wrt(e, x)
+      && names.iter().any(|f| max_derivative_order(e, f) > 0)
+  };
+  for equation in list.iter().filter(|e| is_equation(e)) {
+    collect(equation, &names, x, &mut values);
+  }
+  if values.is_empty() {
+    return None;
+  }
+  if values.iter().any(|v| {
+    matches!(v, Expr::FunctionCall { args, .. }
+      if !crate::functions::predicate_ast::is_numeric_q(&args[0]))
+  }) {
+    return Some(Err(equations.clone()));
+  }
+  let values: Vec<(Expr, String)> = values
+    .into_iter()
+    .enumerate()
+    .map(|(i, v)| (v, format!("$DSolveValue{i}")))
+    .collect();
+  let frozen = list
+    .iter()
+    .map(|e| {
+      if !is_equation(e) {
+        return e.clone();
+      }
+      values.iter().fold(e.clone(), |e, (value, symbol)| {
+        crate::functions::calculus_ast::replace_subexpr_simple(
+          &e,
+          value,
+          &Expr::Identifier(symbol.clone()),
+        )
+      })
+    })
+    .collect::<Vec<_>>();
+  let mut all = args.to_vec();
+  all[0] = Expr::List(frozen.into());
+  all[2] = variable.clone();
+  Some(Ok((all, values)))
 }
 
 /// A PDE in which the unknown is differentiated with respect to one variable

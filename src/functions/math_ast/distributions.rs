@@ -15639,6 +15639,55 @@ pub fn empirical_distribution_ast(
     },
     _ => return Ok(unevaluated(args)),
   };
+  // Outcomes that are no numbers stand in the canonical order.
+  if data.iter().any(|v| try_eval_to_f64(v).is_none())
+    && weights
+      .iter()
+      .all(|w| try_eval_to_f64(w).is_some_and(|w| w >= 0.0))
+  {
+    let mut entries: Vec<(Expr, Expr)> =
+      data.iter().cloned().zip(weights).collect();
+    crate::functions::list_helpers_ast::sort_by_tolerant(
+      &mut entries,
+      |a, b| {
+        crate::functions::list_helpers_ast::sorting::canonical_cmp(&a.0, &b.0)
+      },
+    );
+    let mut merged: Vec<(Expr, Expr)> = Vec::new();
+    for (value, weight) in entries {
+      match merged.last_mut() {
+        Some((v, w)) if crate::evaluator::expr_equal(v, &value) => {
+          *w = eval(&plus2(w.clone(), weight))?;
+        }
+        _ => merged.push((value, weight)),
+      }
+    }
+    let total = eval(&call(
+      "Plus",
+      merged.iter().map(|(_, w)| w.clone()).collect(),
+    ))?;
+    let (values, shares): (Vec<Expr>, Vec<Expr>) = merged.into_iter().unzip();
+    let shares = shares
+      .into_iter()
+      .map(|w| eval(&div2(w, total.clone())))
+      .collect::<Result<Vec<_>, _>>()?;
+    return Ok(call(
+      "DataDistribution",
+      vec![
+        Expr::String("Empirical".to_string()),
+        Expr::List(
+          vec![
+            Expr::List(shares.into()),
+            Expr::List(values.into()),
+            bool_expr(false),
+          ]
+          .into(),
+        ),
+        Expr::Integer(1),
+        Expr::Integer(data.len() as i128),
+      ],
+    ));
+  }
   // (numeric key for ordering, value as given, weight)
   let mut entries: Vec<(f64, Expr, Expr)> = Vec::with_capacity(data.len());
   for (value, weight) in data.iter().zip(weights) {
