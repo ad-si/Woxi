@@ -19906,9 +19906,6 @@ pub(crate) fn stacked_line_tspan(
 }
 
 pub(crate) fn svg_escape(s: &str) -> String {
-  // `\[ExponentialE]` (U+F74D) would become `ℯ`, which the embedded fonts
-  // lack; it is drawn as the double-struck `ⅇ` Wolfram shows.
-  let s = s.replace('\u{F74D}', "\u{2147}");
   // `\[Hyphen]` (U+2010) and the no-break hyphen (U+2011) are missing from
   // the embedded fonts too, and a renderer falling back to another face
   // for them switches the whole run's font; they look like an ASCII `-`.
