@@ -16598,7 +16598,31 @@ fn collect_3d_primitives_styled(
         }
         "Arrow" if !args.is_empty() => {
           let setback = arrow_setback_3d(args.get(1));
-          if let Some(pts) = parse_point3d_list(&args[0]) {
+          // `Arrow[BSplineCurve[pts, …]]` runs along the sampled spline, so
+          // its head points along the curve's end; `Arrow[Line[pts]]` along
+          // the line's points.
+          let curve = match &args[0] {
+            Expr::FunctionCall {
+              name: n,
+              args: inner,
+            } if n == "BSplineCurve" && !inner.is_empty() => {
+              bspline_curve_points(inner)
+            }
+            Expr::FunctionCall {
+              name: n,
+              args: inner,
+            } if n == "Line" && inner.len() == 1 => {
+              parse_point3d_list(&inner[0])
+            }
+            _ => None,
+          };
+          if let Some(pts) = curve.filter(|pts| pts.len() >= 2) {
+            prims.push(Primitive3D::Arrow3D {
+              points: pts,
+              setback,
+              style: style.clone(),
+            });
+          } else if let Some(pts) = parse_point3d_list(&args[0]) {
             prims.push(Primitive3D::Arrow3D {
               points: pts,
               setback,
@@ -38536,90 +38560,85 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // `ColorFunction`: the color of facet `(i, j)`, from `f` at the facet's
   // mean point and its center in parameter space.
-  let facet_colors: Vec<Vec<Vec<Option<(u8, u8, u8)>>>> = all_surface_points
-    .iter()
-    .map(|sg| {
-      (0..grid_u)
-        .map(|i| {
-          (0..grid_v)
-            .map(|j| {
-              if surface_color_fn.is_none() && surface_color_scheme.is_none() {
-                return None;
-              }
-              let pts: Vec<(f64, f64, f64)> =
-                [sg[i][j], sg[i + 1][j], sg[i + 1][j + 1], sg[i][j + 1]]
-                  .iter()
-                  .filter_map(|p| *p)
-                  .collect();
-              if pts.is_empty() {
-                return None;
-              }
-              let n = pts.len() as f64;
-              let x = pts.iter().map(|p| p.0).sum::<f64>() / n;
-              let y = pts.iter().map(|p| p.1).sum::<f64>() / n;
-              let z = pts.iter().map(|p| p.2).sum::<f64>() / n;
-              if let Some(scheme) = &surface_color_scheme {
-                let t = if (cz_max - cz_min).abs() < 1e-15 {
-                  0.5
-                } else {
-                  (z - cz_min) / (cz_max - cz_min)
-                };
-                return Some(
-                  crate::functions::field_plot::apply_named_color_function(
-                    scheme, t,
-                  ),
-                );
-              }
-              let cf = surface_color_fn.as_ref()?;
-              let u = u_min + (i as f64 + 0.5) * u_step;
-              let v = v_ranges[i].0 + (j as f64 + 0.5) * v_step_at(i);
-              let args = if color_scaling {
-                let unit = |t: f64, lo: f64, hi: f64| {
-                  if (hi - lo).abs() < 1e-15 {
-                    0.0
+  let facet_colors: Vec<Vec<Vec<Option<((u8, u8, u8), f64)>>>> =
+    all_surface_points
+      .iter()
+      .map(|sg| {
+        (0..grid_u)
+          .map(|i| {
+            (0..grid_v)
+              .map(|j| {
+                if surface_color_fn.is_none() && surface_color_scheme.is_none()
+                {
+                  return None;
+                }
+                let pts: Vec<(f64, f64, f64)> =
+                  [sg[i][j], sg[i + 1][j], sg[i + 1][j + 1], sg[i][j + 1]]
+                    .iter()
+                    .filter_map(|p| *p)
+                    .collect();
+                if pts.is_empty() {
+                  return None;
+                }
+                let n = pts.len() as f64;
+                let x = pts.iter().map(|p| p.0).sum::<f64>() / n;
+                let y = pts.iter().map(|p| p.1).sum::<f64>() / n;
+                let z = pts.iter().map(|p| p.2).sum::<f64>() / n;
+                if let Some(scheme) = &surface_color_scheme {
+                  let t = if (cz_max - cz_min).abs() < 1e-15 {
+                    0.5
                   } else {
-                    (t - lo) / (hi - lo)
-                  }
+                    (z - cz_min) / (cz_max - cz_min)
+                  };
+                  return Some((
+                    crate::functions::field_plot::apply_named_color_function(
+                      scheme, t,
+                    ),
+                    1.0,
+                  ));
+                }
+                let cf = surface_color_fn.as_ref()?;
+                let u = u_min + (i as f64 + 0.5) * u_step;
+                let v = v_ranges[i].0 + (j as f64 + 0.5) * v_step_at(i);
+                let args = if color_scaling {
+                  let unit = |t: f64, lo: f64, hi: f64| {
+                    if (hi - lo).abs() < 1e-15 {
+                      0.0
+                    } else {
+                      (t - lo) / (hi - lo)
+                    }
+                  };
+                  [
+                    unit(x, cx_min, cx_max),
+                    unit(y, cy_min, cy_max),
+                    unit(z, cz_min, cz_max),
+                    unit(u, u_min, u_max),
+                    unit(v, v_min, v_max),
+                  ]
+                } else {
+                  [x, y, z, u, v]
                 };
-                [
-                  unit(x, cx_min, cx_max),
-                  unit(y, cy_min, cy_max),
-                  unit(z, cz_min, cz_max),
-                  unit(u, u_min, u_max),
-                  unit(v, v_min, v_max),
-                ]
-              } else {
-                [x, y, z, u, v]
-              };
-              let call = Expr::CurriedCall {
-                func: Box::new(cf.clone()),
-                args: args.iter().map(|a| Expr::Real(*a)).collect(),
-              };
-              let mut value = evaluate_expr_to_expr(&call).ok()?;
-              // A bare `{r, g, b}` list (a sampled texture) stands for the
-              // color `RGBColor[r, g, b]`.
-              if let Expr::List(channels) = &value
-                && channels.len() == 3
-                && channels.iter().all(|c| try_eval_to_f64(c).is_some())
-              {
-                value = Expr::FunctionCall {
-                  name: "RGBColor".to_string(),
-                  args: channels.clone(),
+                let call = Expr::CurriedCall {
+                  func: Box::new(cf.clone()),
+                  args: args.iter().map(|a| Expr::Real(*a)).collect(),
                 };
-              }
-              crate::functions::graphics::parse_color(&value).map(|c| {
-                (
-                  (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
-                  (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
-                  (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
-                )
+                let value = evaluate_expr_to_expr(&call).ok()?;
+                // Any color result: a color directive, a bare `{r, g, b}` list
+                // (a sampled texture) or a list / `Directive` of directives
+                // whose `Opacity` makes the facet translucent
+                // (`{Hue[t], Opacity[0.7]}`).
+                let c =
+                  crate::functions::graphics::parse_color_function_result(
+                    &value,
+                  )?;
+                let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                Some(((byte(c.r), byte(c.g), byte(c.b)), c.a.clamp(0.0, 1.0)))
               })
-            })
-            .collect()
-        })
-        .collect()
-    })
-    .collect();
+              .collect()
+          })
+          .collect()
+      })
+      .collect();
 
   // The `Texture[…]` of the `PlotStyle` (its image evaluated), painted
   // over the surfaces whose style carries it.
@@ -38802,32 +38821,38 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             });
             let surface_style =
               plot_style_for_surface(&plot_styles, surface_idx);
-            let front =
-              facet_colors[surface_idx][i][j].or_else(
-                || match surface_style {
+            // A translucent `ColorFunction` color keeps its opacity as the
+            // alpha channel of its `RGBColor`.
+            let (front, alpha) = facet_colors[surface_idx][i][j]
+              .or_else(|| {
+                match surface_style {
                   Some(style) => style.color,
                   None => mesh_color.flatten(),
-                },
-              )?;
+                }
+                .map(|c| (c, 1.0))
+              })?;
             // A `PlotStyle -> FaceForm[front, back]` facet keeps both
             // sides' colors, so its back stays `back` once extracted.
             let back = facet_colors[surface_idx][i][j]
               .is_none()
               .then(|| surface_style.and_then(|s| s.back_color))
               .flatten();
-            let rgb = |(r, g, b): (u8, u8, u8)| {
-              call(
-                "RGBColor",
-                vec![
-                  Expr::Real(r as f64 / 255.0),
-                  Expr::Real(g as f64 / 255.0),
-                  Expr::Real(b as f64 / 255.0),
-                ],
-              )
+            let rgba = |(r, g, b): (u8, u8, u8), alpha: f64| {
+              let mut channels = vec![
+                Expr::Real(r as f64 / 255.0),
+                Expr::Real(g as f64 / 255.0),
+                Expr::Real(b as f64 / 255.0),
+              ];
+              if alpha < 1.0 {
+                channels.push(Expr::Real(alpha));
+              }
+              call("RGBColor", channels)
             };
             Some(match back {
-              Some(back) => call("FaceForm", vec![rgb(front), rgb(back)]),
-              None => rgb(front),
+              Some(back) => {
+                call("FaceForm", vec![rgba(front, alpha), rgba(back, 1.0)])
+              }
+              None => rgba(front, alpha),
             })
           };
         let indices = |ks: &[usize]| {
@@ -39252,10 +39277,12 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let v2 = normalize(c);
         // A `ColorFunction` color is lit like WL's, under neutral
         // lights; a `MeshShading` color like a `PlotStyle` one.
-        let cf_style = facet_colors[surface_idx][i][j].map(|c| StyleState3D {
-          color: Some(c),
-          ..StyleState3D::default()
-        });
+        let cf_style =
+          facet_colors[surface_idx][i][j].map(|(c, alpha)| StyleState3D {
+            color: Some(c),
+            opacity: alpha,
+            ..StyleState3D::default()
+          });
         let shaded_style = mesh_facet_color(a, b, c, band).map(|c| {
           let mut st = style.cloned().unwrap_or_default();
           st.color = Some(c);

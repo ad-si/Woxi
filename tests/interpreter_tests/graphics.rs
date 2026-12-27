@@ -40852,6 +40852,35 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       ));
     }
 
+    /// A `ColorFunction` whose result carries an `Opacity` (a list of
+    /// directives or a `Directive`) makes the density's cells translucent:
+    /// its `Raster` holds that alpha. Regression: the opacity was dropped
+    /// and every cell drawn opaque.
+    #[test]
+    fn density_plot_color_function_opacity() {
+      for cf in [
+        "{Hue[#], Opacity[0.6]} &",
+        "Directive[Hue[#], Opacity[0.6]] &",
+      ] {
+        clear_state();
+        let alphas = interpret(&format!(
+          "Union[Round[Flatten[First[DensityPlot[y, {{x, 0, 1}}, {{y, 0, 1}}, \
+           ColorFunction -> ({cf}), ColorFunctionScaling -> False, \
+           PlotPoints -> 3, MaxRecursion -> 0]][[1, 1]], 1][[All, 4]], 0.01]]"
+        ))
+        .unwrap();
+        assert_eq!(alphas, "{0.6}", "{cf}");
+      }
+      clear_state();
+      let opaque = interpret(
+        "Union[Flatten[First[DensityPlot[y, {x, 0, 1}, {y, 0, 1}, \
+         ColorFunction -> Hue, PlotPoints -> 3, MaxRecursion -> 0]][[1, 1]], \
+         1][[All, 4]]]",
+      )
+      .unwrap();
+      assert_eq!(opaque, "{1.}");
+    }
+
     /// `Show` lays other graphics over a `DensityPlot` on the same axes:
     /// the density merges as a `Raster` over its domain, so both layers
     /// share one plot area instead of being set side by side.

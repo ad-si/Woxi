@@ -3847,6 +3847,33 @@ mod plot3d_options {
 mod plot3d_family {
   use super::*;
 
+  /// A `ParametricPlot3D` surface's `ColorFunction` may return a list of
+  /// directives or a `Directive` with an `Opacity`: each facet keeps the
+  /// color and turns translucent, in the symbolic complex (as the alpha
+  /// of its `RGBColor`) and in the picture. Regression: the opacity was
+  /// dropped, and a `Directive` result left the surface uncolored.
+  #[test]
+  fn parametric_surface_color_function_opacity() {
+    for cf in ["{Hue[u], Opacity[0.5]}", "Directive[Hue[u], Opacity[0.5]]"] {
+      let plot = format!(
+        "ParametricPlot3D[{{0, y, z}}, {{y, 0, 1}}, {{z, 0, 1}}, \
+         ColorFunction -> Function[{{a, b, c, u, v}}, {cf}], \
+         ColorFunctionScaling -> False, PlotPoints -> 3, MaxRecursion -> 0, \
+         Mesh -> None]"
+      );
+      clear_state();
+      let faces = interpret(&format!(
+        "Union[Cases[{plot}[[1]], RGBColor[r_, g_, b_, a_] :> \
+         {{Round[r, 0.01], Round[a, 0.01]}}, Infinity]]"
+      ))
+      .unwrap();
+      assert_eq!(faces, "{{0.5, 0.5}}", "{cf}");
+      let out = svg(&plot);
+      assert!(out.contains("opacity=\"0.5\""), "{cf}: {out:.400}");
+      assert!(fills(&out).len() > 1, "{cf}: {:?}", fills(&out));
+    }
+  }
+
   // `PlotStyle -> Thick` thickens a space curve without dropping its
   // default color (the first plot color, not black).
   #[test]
@@ -4282,6 +4309,28 @@ mod fields_and_graphs {
 
 mod arrows_and_box {
   use super::*;
+
+  /// `Arrow[BSplineCurve[pts]]` draws its shaft along the sampled spline
+  /// with a head at the curve's end, like `Arrow` along a point list.
+  /// Regression: the spline arrow was dropped entirely.
+  #[test]
+  fn arrow_along_a_bspline_curve() {
+    let out = svg(
+      "Graphics3D[{Black, Arrow[BSplineCurve[{{0, 0, 0}, {0, 1, 1}, \
+       {0, 2, 0}}]]}, Boxed -> False]",
+    );
+    let shaft = out
+      .split("<polyline points=\"")
+      .nth(1)
+      .and_then(|s| s.split('"').next())
+      .expect("a polyline shaft");
+    // Sampled finely enough to read as a curve.
+    assert!(shaft.split_whitespace().count() > 10, "{shaft}");
+    assert!(out.contains("<polygon"), "{out}");
+    let line =
+      svg("Graphics3D[{Arrow[Line[{{0, 0, 0}, {1, 1, 1}}]]}, Boxed -> False]");
+    assert!(line.contains("<polygon"), "{line}");
+  }
 
   // `Opacity` fades a `Text` label in a 3-D scene; `Opacity[0]` hides it.
   #[test]
