@@ -9262,21 +9262,59 @@ fn draw_axes_on_box_with_ticks(
   // the box center. An axis drawn through the center (`AxesOrigin` at the
   // middle of the range) has no outward side, so its labels go where
   // Wolfram puts them then: left of a steep axis, below a flat one.
-  let outward_sign = |sx0: f64, sy0: f64, sx1: f64, sy1: f64| -> f64 {
-    let (dx, dy) = (sx1 - sx0, sy1 - sy0);
-    let len = dx.hypot(dy);
-    if len <= 1e-9 {
-      return 1.0;
-    }
-    let (nx, ny) = (-dy / len, dx / len);
-    let (mid_x, mid_y) = (f64::midpoint(sx0, sx1), f64::midpoint(sy0, sy1));
-    let toward_center = nx * (cx - mid_x) + ny * (cy - mid_y);
-    if toward_center.abs() > 0.5 {
-      return if toward_center > 0.0 { -1.0 } else { 1.0 };
-    }
-    let leftward_or_down = if nx.abs() >= ny.abs() { -nx } else { ny };
-    if leftward_or_down >= 0.0 { 1.0 } else { -1.0 }
-  };
+  //
+  // An axis on a box edge looks away from the two faces meeting there:
+  // its outward side is the sum of their unit outward normals, seen on
+  // screen. The vector to the box center would be ruled by the box's
+  // longest side instead, which turns the labels of a short axis of a tall
+  // box (`BoxRatios -> Automatic` over a wide z range) inward, onto the
+  // box, where Wolfram keeps them outside.
+  let box_lo = [box_x_lo, box_y_lo, box_z_lo];
+  let box_hi = [box_x_hi, box_y_hi, box_z_hi];
+  let box_span = (0..3)
+    .map(|d| box_hi[d] - box_lo[d])
+    .fold(0.0_f64, f64::max);
+  let on_edge = crossing.is_none();
+  let outward_sign =
+    |ai: usize, at: Point3D, sx0: f64, sy0: f64, sx1: f64, sy1: f64| -> f64 {
+      let (dx, dy) = (sx1 - sx0, sy1 - sy0);
+      let len = dx.hypot(dy);
+      if len <= 1e-9 {
+        return 1.0;
+      }
+      let (nx, ny) = (-dy / len, dx / len);
+      let (mid_x, mid_y) = (f64::midpoint(sx0, sx1), f64::midpoint(sy0, sy1));
+      if on_edge && box_span > 0.0 {
+        let p = [at.x, at.y, at.z];
+        let mut q = p;
+        for d in (0..3).filter(|&d| d != ai) {
+          let tol = (box_hi[d] - box_lo[d]) * 1e-6;
+          if (p[d] - box_lo[d]).abs() <= tol {
+            q[d] -= box_span * 0.1;
+          } else if (p[d] - box_hi[d]).abs() <= tol {
+            q[d] += box_span * 0.1;
+          }
+        }
+        let pt = |v: [f64; 3]| Point3D {
+          x: v[0],
+          y: v[1],
+          z: v[2],
+        };
+        let (pp, qq) = (project(pt(p), camera), project(pt(q), camera));
+        let (ax, ay) = to_svg(pp.0, pp.1);
+        let (bx, by) = to_svg(qq.0, qq.1);
+        let away = nx * (bx - ax) + ny * (by - ay);
+        if away.abs() > 1e-3 * len {
+          return if away > 0.0 { 1.0 } else { -1.0 };
+        }
+      }
+      let toward_center = nx * (cx - mid_x) + ny * (cy - mid_y);
+      if toward_center.abs() > 0.5 {
+        return if toward_center > 0.0 { -1.0 } else { 1.0 };
+      }
+      let leftward_or_down = if nx.abs() >= ny.abs() { -nx } else { ny };
+      if leftward_or_down >= 0.0 { 1.0 } else { -1.0 }
+    };
 
   // Each tick with its label. Automatic ticks share the decimals their
   // step needs (`-1.0, -0.5, 0.0`), as Wolfram writes them.
@@ -9333,7 +9371,7 @@ fn draw_axes_on_box_with_ticks(
       if len > 1.0 {
         let (mid_x, mid_y) = (f64::midpoint(sx0, sx1), f64::midpoint(sy0, sy1));
         let (perpx, perpy) = (-dy / len, dx / len);
-        let sign = outward_sign(sx0, sy0, sx1, sy1);
+        let sign = outward_sign(ai, axis_origin, sx0, sy0, sx1, sy1);
         // How far the tick labels already reach, in the direction the
         // axis label is being pushed. Sideways of a vertical axis that is
         // their offset plus the widest one's width (they are aligned on
@@ -9454,7 +9492,7 @@ fn draw_axes_on_box_with_ticks(
       if len <= 1e-9 {
         return (x, y);
       }
-      let sign = outward_sign(sx0, sy0, sx1, sy1);
+      let sign = outward_sign(ai, axis_origin, sx0, sy0, sx1, sy1);
       (x + dy / len * length * sign, y - dx / len * length * sign)
     };
     if ticks[ai].is_none() {
@@ -9517,7 +9555,7 @@ fn draw_axes_on_box_with_ticks(
         // The label goes on the outward side (away from the box center);
         // the tick mark points into the box, whichever way the axis line
         // runs.
-        let sign = outward_sign(sx0, sy0, sx1, sy1);
+        let sign = outward_sign(ai, axis_origin, sx0, sy0, sx1, sy1);
 
         let (ex, ey) = tick_end(tx, ty, MAJOR_TICK_PX);
         svg.push_str(&format!(
