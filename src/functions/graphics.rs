@@ -64515,6 +64515,21 @@ impl AnimationDirection {
   }
 }
 
+/// A running `Animator` control that sweeps its variable together with the
+/// one driving a widget's animation (see [`ManipulateSpec::co_animations`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CoAnimation {
+  /// The variable the `Animator` sweeps.
+  pub var: String,
+  /// Its numeric `AnimationRate` (units per second); `None` steps once
+  /// per tick.
+  pub rate: Option<f64>,
+  /// Source code of an `AnimationRate` that reads other controls.
+  pub rate_code: Option<String>,
+  /// Its `AnimationDirection`.
+  pub direction: AnimationDirection,
+}
+
 /// The value of the option `option` in a control spec's trailing rules.
 fn control_spec_option<'a>(spec: &'a Expr, option: &str) -> Option<&'a Expr> {
   let Expr::List(items) = spec else { return None };
@@ -65469,6 +65484,10 @@ pub struct ManipulateSpec {
   pub animation_rate_code: Option<String>,
   /// `AnimationDirection` of the control driving `animation_var`.
   pub animation_direction: AnimationDirection,
+  /// The further `Animator` controls that start out running alongside the
+  /// one driving `animation_var`: Wolfram sweeps every running `Animator`
+  /// of a panel at the same time, each over its own range.
+  pub co_animations: Vec<CoAnimation>,
   /// Whether an animated widget starts playing. Wolfram's default is
   /// `AnimationRunning -> True`; `AnimationRunning -> False` builds the
   /// widget paused until the user presses play.
@@ -66769,6 +66788,11 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   let mut animation_rate: Option<f64> = None;
   let mut animation_rate_code: Option<String> = None;
   let mut animation_direction = AnimationDirection::Forward;
+  let mut co_animations: Vec<CoAnimation> =
+    inner.as_ref().map_or_default(|i| i.co_animations.clone());
+  // Whether `animation_var` came from an `Animator` spec that starts out
+  // running (a paused one must not take the lead from it).
+  let mut running_animator_seen = false;
   // `(state variable, initial value)` of each `OpenerView` section heading.
   let mut opener_states: Vec<(String, String)> = Vec::new();
   let (
@@ -67863,18 +67887,36 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         );
         // A `Trigger`/`Animator` control spec animates its variable: the
         // widget auto-plays (paused for a Trigger, running for an Animator)
-        // and the animation targets this variable.
+        // and the animation targets this variable. Of several such specs
+        // the first one that starts out running leads; every further
+        // running `Animator` sweeps along with it (Wolfram plays them all
+        // at once), and a paused one stays a plain slider beside them.
         if let Some(running) = animate {
-          animated = true;
-          animation_running = running;
-          animation_var = Some(c.name().to_string());
-          animation_rate = control_spec_animation_rate(&spec).or(match &c {
+          let rate = control_spec_animation_rate(&spec).or(match &c {
             ManipulateControl::Trigger { default_rate, .. } => *default_rate,
             _ => None,
           });
-          animation_rate_code = control_spec_animation_rate_code(&spec);
-          animation_direction =
+          let rate_code = control_spec_animation_rate_code(&spec);
+          let direction =
             control_spec_animation_direction(&spec).unwrap_or_default();
+          if running_animator_seen {
+            if running && matches!(c, ManipulateControl::Continuous { .. }) {
+              co_animations.push(CoAnimation {
+                var: c.name().to_string(),
+                rate,
+                rate_code,
+                direction,
+              });
+            }
+          } else {
+            animated = true;
+            animation_running = running;
+            animation_var = Some(c.name().to_string());
+            animation_rate = rate;
+            animation_rate_code = rate_code;
+            animation_direction = direction;
+            running_animator_seen = running;
+          }
         }
         // A second spec for an already-bound variable merges into the
         // earlier row — contributing only the enabled semantics captured
@@ -68937,6 +68979,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     animation_rate,
     animation_rate_code,
     animation_direction,
+    co_animations,
     animation_running,
     appearance_none,
     tracked_symbols,
@@ -76166,6 +76209,7 @@ pub fn extract_list_animate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     animation_rate: None,
     animation_rate_code: None,
     animation_direction: AnimationDirection::Forward,
+    co_animations: Vec::new(),
     animated: true,
     animation_running: true,
     appearance_none: false,
@@ -76269,6 +76313,7 @@ pub fn extract_slide_view_spec(expr: &Expr) -> Option<ManipulateSpec> {
     animation_rate: None,
     animation_rate_code: None,
     animation_direction: AnimationDirection::Forward,
+    co_animations: Vec::new(),
     animated: false,
     animation_running: false,
     appearance_none: false,
@@ -76383,6 +76428,7 @@ pub fn extract_animator_spec(expr: &Expr) -> Option<ManipulateSpec> {
     animation_rate: None,
     animation_rate_code: None,
     animation_direction: AnimationDirection::Forward,
+    co_animations: Vec::new(),
     animated: true,
     animation_running: true,
     appearance_none: false,
@@ -76728,6 +76774,7 @@ pub fn extract_locator_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     animation_rate: None,
     animation_rate_code: None,
     animation_direction: AnimationDirection::Forward,
+    co_animations: Vec::new(),
     animated: false,
     animation_running: true,
     appearance_none: false,
@@ -76811,6 +76858,7 @@ pub fn extract_click_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     animation_rate: None,
     animation_rate_code: None,
     animation_direction: AnimationDirection::Forward,
+    co_animations: Vec::new(),
     animated: false,
     animation_running: true,
     appearance_none: false,
@@ -76908,6 +76956,7 @@ pub fn extract_control_spec(expr: &Expr) -> Option<ManipulateSpec> {
     } else {
       AnimationDirection::Forward
     },
+    co_animations: Vec::new(),
     animated: animate.is_some(),
     animation_running: animate.unwrap_or(true),
     appearance_none: false,

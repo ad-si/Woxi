@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- Woxi Studio plays every `Animator` of a `Manipulate` that starts out
+    running at the same time, each over its own range, also inside a `Grid`
+    of `Control`s. Only the last `Animator` used to drive the animation, so
+    a paused one written after running ones left the whole widget paused.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,

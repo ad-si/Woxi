@@ -67985,6 +67985,38 @@ mod manipulate {
     }
   }
 
+  // Of several `Animator` specs the first one that starts out running
+  // drives the widget's animation and every further running one sweeps
+  // along with it, while a paused one (before or after them) never takes
+  // the lead. Regression: the last spec won, so a paused `Animator` written
+  // after running ones left the whole widget paused.
+  #[test]
+  fn spec_running_animators_lead_and_play_together() {
+    let expr = interpret_to_expr(
+      "Manipulate[{a, b, c, d}, \
+       {{a, 0}, 0, 1, Animator, AnimationRunning -> False}, \
+       {{b, 0}, 0, 1, Animator, AnimationRunning -> True}, \
+       {{c, 0}, 0, 2, Animator, AnimationRate -> 3, \
+         AnimationDirection -> ForwardBackward}, \
+       {{d, 0}, 0, 1, Animator, AnimationRunning -> False}]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("well-formed Manipulate");
+    assert!(spec.animated);
+    assert!(spec.animation_running);
+    assert_eq!(spec.animation_var.as_deref(), Some("b"));
+    assert_eq!(
+      spec.co_animations,
+      vec![woxi::functions::graphics::CoAnimation {
+        var: "c".to_string(),
+        rate: Some(3.0),
+        rate_code: None,
+        direction:
+          woxi::functions::graphics::AnimationDirection::ForwardBackward,
+      }]
+    );
+  }
+
   // A literal `Animate[…]` laid out inside the body (beside other content,
   // under `Module`/`Column`) has its time hoisted into a running
   // `ControlType -> Animator` control of the outer widget, and the inner
