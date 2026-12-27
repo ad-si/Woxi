@@ -1678,6 +1678,61 @@ mod line_depth_offset {
 mod vertex_colors {
   use super::*;
 
+  /// The values of the `opacity` and `fill-opacity` attributes in `svg`.
+  fn opacities(svg: &str) -> Vec<f64> {
+    svg
+      .split("opacity=\"")
+      .skip(1)
+      .filter_map(|rest| rest.split('"').next()?.parse().ok())
+      .collect()
+  }
+
+  // `{r, g, b, a}` quadruples are RGBA colors: corners of differing alpha
+  // make the face translucent, each fan triangle with the mean opacity of
+  // its corners, rather than the colors being dropped.
+  #[test]
+  fn complex_vertex_colors_with_differing_alphas() {
+    let s = svg(
+      "Graphics3D[GraphicsComplex[{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, \
+       {0, 1, 0}}, Polygon[{1, 2, 3, 4}], VertexColors -> {{1, 0, 0, 1}, \
+       {1, 0, 0, 0.5}, {1, 0, 0, 0.2}, {1, 0, 0, 0}}]]",
+    );
+    let mut found = opacities(&s);
+    found.sort_by(f64::total_cmp);
+    let expected = [(1.0 + 0.2 + 0.0) / 3.0, (1.0 + 0.5 + 0.2) / 3.0];
+    assert_eq!(found.len(), 2, "{s}");
+    for (f, e) in found.iter().zip(expected) {
+      assert!((f - e).abs() < 1e-9, "{found:?} vs {expected:?}");
+    }
+  }
+
+  #[test]
+  fn polygon_vertex_colors_with_rgbcolor_alphas() {
+    let s = svg(
+      "Graphics3D[Polygon[{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}, \
+       VertexColors -> {RGBColor[1, 0, 0, 1], RGBColor[0, 1, 0, 0.4], \
+       RGBColor[0, 0, 1, 0.1]}]]",
+    );
+    let found = opacities(&s);
+    assert_eq!(found.len(), 1, "{s}");
+    assert!((found[0] - 0.5).abs() < 1e-9, "{found:?}");
+  }
+
+  // Opaque quadruples color the face like the triples do.
+  #[test]
+  fn opaque_rgba_quadruples_color_the_face() {
+    let quads = svg(
+      "Graphics3D[Polygon[{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}, \
+       VertexColors -> {{1, 0, 0, 1}, {1, 0, 0, 1}, {1, 0, 0, 1}}]]",
+    );
+    let triples = svg(
+      "Graphics3D[Polygon[{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}, \
+       VertexColors -> {{1, 0, 0}, {1, 0, 0}, {1, 0, 0}}]]",
+    );
+    assert_eq!(quads, triples);
+    assert!(opacities(&quads).is_empty(), "{quads}");
+  }
+
   // The corner colors are blended across the face instead of the face
   // being drawn in one flat color.
   #[test]
@@ -2305,6 +2360,51 @@ mod framing {
       "{}",
       span("{{2, 2}, 0, 0}")
     );
+  }
+
+  // An absolute `PlotRangePadding` is a length in plot coordinates even
+  // when `BoxRatios` reshapes the box, and the ratios are those of the
+  // padded box: the square still spans 7/12 of the picture, where padding
+  // the rescaled coordinates by 2 shrank it to 7/30.
+  #[test]
+  fn plot_range_padding_is_in_plot_coordinates_under_box_ratios() {
+    let span = |extra: &str| {
+      let s = svg(&format!(
+        "Graphics3D[{{EdgeForm[Black], FaceForm[None], \
+         Cuboid[{{-7, -7, 0}}, {{7, 7, 1}}]}}, \
+         PlotRange -> {{{{-10, 10}}, {{-10, 10}}, {{0, 2}}}}, \
+         Boxed -> False, ViewPoint -> {{0, 0, 100}}, ImageSize -> 400, \
+         PlotRangePadding -> 2{extra}]"
+      ));
+      let (lo, hi) = line_x_extent(&s);
+      (hi - lo) / 400.0
+    };
+    let close = |a: f64, b: f64| (a - b).abs() < 0.01;
+    for ratios in [", BoxRatios -> {1, 1, 1}", ", BoxRatios -> {1, 1, 0.4}"] {
+      assert!(
+        close(span(ratios), 7.0 / 12.0),
+        "{ratios}: {}",
+        span(ratios)
+      );
+    }
+  }
+
+  // `Show` of a `Plot3D` (which carries `BoxRatios -> {1, 1, 0.4}`) under
+  // an absolute `PlotRangePadding` widens each axis by that many units, not
+  // by that many units of the rescaled box: no ticks far outside the range.
+  #[test]
+  fn show_plot3d_with_absolute_padding_keeps_the_axis_ranges() {
+    let s = svg(
+      "Show[Plot3D[x, {x, 0, 100}, {y, 0, 10}], \
+       PlotRange -> {{0, 100}, {0, 10}, {0, 180}}, \
+       PlotRangePadding -> {10, 1, 0}, Boxed -> False]",
+    );
+    for bad in [">-100<", ">200<", ">-50<"] {
+      assert!(!s.contains(bad), "unexpected tick {bad}");
+    }
+    for good in [">50<", ">100<", ">150<", ">5<", ">10<"] {
+      assert!(s.contains(good), "missing tick {good}");
+    }
   }
 
   // wolframscript draws the unit cube 360 x 391: the height follows the
@@ -8329,6 +8429,97 @@ mod translucent_surface_seams {
       line < last_layer,
       "the line is painted over the front facets"
     );
+  }
+}
+
+/// A flat face under a light at a point is lit spot by spot, as in Wolfram:
+/// the light's direction and distance change across the face.
+mod flat_faces_under_positional_lights {
+  use super::*;
+
+  /// The least and greatest red level any fill of the picture `s` takes,
+  /// counting the end colors of its gradients.
+  fn red_levels(s: &str) -> (u8, u8) {
+    let stops = s
+      .split("stop-color=\"#")
+      .skip(1)
+      .map(|c| u8::from_str_radix(&c[..2], 16).unwrap());
+    let flat = s
+      .split("<polygon ")
+      .skip(1)
+      .filter_map(|p| p.split("fill=\"rgb(").nth(1))
+      .map(|c| c.split(',').next().unwrap().parse().unwrap());
+    let levels: Vec<u8> = stops.chain(flat).collect();
+    (*levels.iter().min().unwrap(), *levels.iter().max().unwrap())
+  }
+
+  fn lit_square(light: &str) -> String {
+    svg(&format!(
+      "Graphics3D[{{EdgeForm[], White, \
+       Polygon[{{{{-1, -1, 0}}, {{1, -1, 0}}, {{1, 1, 0}}, {{-1, 1, 0}}}}]}}, \
+       Lighting -> {{{light}}}, ViewPoint -> {{0, 0, 10}}, Boxed -> False]"
+    ))
+  }
+
+  /// A light one unit above the middle of a square meets it head on there
+  /// and at the angle with cosine 1/Sqrt[3] in the corners. Regression:
+  /// each of the square's two triangles was filled in one color.
+  #[test]
+  fn point_light_brightens_the_near_middle_of_a_face() {
+    let (least, greatest) =
+      red_levels(&lit_square("{\"Point\", White, {0, 0, 1}}"));
+    assert!((145..=149).contains(&least), "corners: {least}");
+    assert!(greatest >= 253, "middle: {greatest}");
+  }
+
+  /// The cone of a spot light falls on the middle of the square only.
+  #[test]
+  fn spot_light_lights_only_its_cone() {
+    let (least, greatest) = red_levels(&lit_square(
+      "{\"Spot\", White, {{0, 0, 1}, {0, 0, 0}}, Pi/6}",
+    ));
+    assert_eq!(least, 0);
+    assert!(greatest >= 250, "middle: {greatest}");
+  }
+
+  /// A light that is the same everywhere still fills a face in one color.
+  #[test]
+  fn directional_light_fills_a_face_evenly() {
+    let s = lit_square("{\"Directional\", White, {{0, 0, 10}, {0, 0, 0}}}");
+    let (least, greatest) = red_levels(&s);
+    assert_eq!(least, greatest);
+    assert!(!s.contains("<linearGradient"), "{s}");
+  }
+
+  /// Each face of a translucent box is one translucent layer of opaque
+  /// pieces. Regression: its two triangles differed in color and were
+  /// painted one by one, so the diagonal showed as a seam.
+  #[test]
+  fn translucent_faces_show_no_diagonal() {
+    let s = svg(
+      "Graphics3D[{Opacity[0.9], Cuboid[]}, \
+       Lighting -> {{\"Point\", White, {2, -2, 3}}}, Boxed -> False]",
+    );
+    assert_eq!(s.matches("<g opacity=\"0.9\">").count(), 6, "{s}");
+    assert!(
+      !s.split("<polygon ").skip(1).any(|p| p
+        .split("/>")
+        .next()
+        .unwrap()
+        .contains("opacity=")),
+      "a piece is painted translucently on its own: {s}"
+    );
+  }
+
+  /// `Opacity[0]` leaves the outlines of the faces and paints no fill.
+  #[test]
+  fn invisible_faces_paint_only_their_outline() {
+    let s = svg(
+      "Graphics3D[{Opacity[0], Cuboid[]}, \
+       Lighting -> {{\"Point\", White, {2, -2, 3}}}, Boxed -> False]",
+    );
+    assert!(!s.contains("<polygon"), "{s}");
+    assert!(s.contains("<line"), "{s}");
   }
 }
 

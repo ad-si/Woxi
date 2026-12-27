@@ -14860,15 +14860,17 @@ mod plot3d {
     /// colored lights.
     #[test]
     fn spot_light_with_exact_angle_and_attenuation() {
-      let white = vec![(253, 253, 253)];
+      // From far away the light meets the whole square head-on; closer up
+      // it would fade toward the corners.
+      let white = vec![(255, 255, 255)];
       assert_eq!(
-        square_under(r#"{"Spot", White, {{0, 0, 5}, {0, 0, 0}}, Pi/4}"#),
+        square_under(r#"{"Spot", White, {{0, 0, 500}, {0, 0, 0}}, Pi/4}"#),
         white
       );
       // Wolfram draws a spot with a non-list fifth element unattenuated.
       assert_eq!(
         square_under(
-          r#"{"Spot", White, {{0, 0, 5}, {0, 0, 0}}, {Pi/4, 1}, 2}"#
+          r#"{"Spot", White, {{0, 0, 500}, {0, 0, 0}}, {Pi/4, 1}, 2}"#
         ),
         white
       );
@@ -24321,6 +24323,95 @@ mod plot3d {
          ImagePadding -> 25]",
       );
       assert!(svg.starts_with("<svg width=\"500\" height=\"328\""));
+    }
+
+    /// A y `AxesLabel` stands beside the `PlotLabel`, so the image still
+    /// grows by the title's band and the plotting area keeps its shape. A
+    /// `Null` title (a one-armed `If`) draws nothing but keeps the band,
+    /// which leaves the axis label its room above a tight top padding.
+    #[test]
+    fn plot_label_band_over_image_padding_holds_the_y_axes_label() {
+      let height = |svg: &str| -> f64 {
+        let rest = svg.split_once(" height=\"").unwrap().1;
+        rest.split_once('"').unwrap().0.parse().unwrap()
+      };
+      let plot = |label: &str| {
+        export_svg(&format!(
+          "Plot[Sin[u], {{u, 0, 6}}, PlotRange -> {{{{0, 6}}, {{-2, 2}}}}, \
+           ImageSize -> 370, AspectRatio -> 1/3, \
+           ImagePadding -> {{{{30, 40}}, {{6, 6}}}}, \
+           AxesLabel -> {{\"u\", \"wave\"}}{label}]"
+        ))
+      };
+      let bare = plot("");
+      // 300 * 1/3 plus the padding.
+      assert_eq!(height(&bare), 112.0);
+      let titled = plot(", PlotLabel -> \"title\"");
+      let null = plot(", PlotLabel -> If[1 > 2, \"title\"]");
+      assert!(height(&titled) > 122.0, "{}", height(&titled));
+      assert_eq!(height(&null), height(&titled));
+      assert!(!null.contains("Null") && !null.contains("title"));
+      for svg in [&titled, &null] {
+        let tag = svg.split_once(">wave").unwrap().0;
+        let tag = &tag[tag.rfind("<text").unwrap()..];
+        let y = tag.split_once(" y=\"").unwrap().1;
+        let y: f64 = y.split_once('"').unwrap().0.parse().unwrap();
+        assert!(y > 0.0, "the axis label is off the image: {tag}");
+      }
+    }
+
+    /// A sample one rounding error away from a removable singularity
+    /// (`-0.7 + 35 * 1.4/49` is `0.3` but for the last bit) evaluates to
+    /// noise as large as `10^14`; the curve is drawn smooth through it.
+    #[test]
+    fn plot_draws_no_spike_at_a_removable_singularity() {
+      let top = |code: &str| -> f64 {
+        interpret(&format!(
+          "Max[Cases[{code}, Line[p_] :> Max[p[[All, 2]]], Infinity]]"
+        ))
+        .unwrap()
+        .replace("*^", "e")
+        .parse()
+        .unwrap()
+      };
+      let smooth = top(
+        "Plot[Abs[2 x/(x^2 - 0.3^2) - 1/(x - 0.3) - 1/(x + 0.3) + Cos[x]], \
+         {x, -0.7, 0.7}, PlotRange -> All]",
+      );
+      assert!((0.9..1.1).contains(&smooth), "spike of height {smooth}");
+      // A pole and a needle that is really there keep their height.
+      let pole = top("Plot[1/Abs[x - 0.3], {x, -0.7, 0.7}, PlotRange -> All]");
+      assert!(pole > 1e6, "{pole}");
+      let needle =
+        top("Plot[Exp[-(10^4 (x - 0.3))^2], {x, -0.7, 0.7}, PlotRange -> All]");
+      assert!(needle > 0.99, "{needle}");
+    }
+
+    /// `Ticks -> {f[len], …}`: a tick function may be a definition with
+    /// several argument lists (`f[len_][min_, max_] := …`), applied to the
+    /// displayed range like a plain function symbol.
+    #[test]
+    fn ticks_accept_a_function_with_leading_arguments() {
+      let define = "marks[len_][lo_, hi_] := \
+        Table[{k, 2 k \"q\", len}, {k, Ceiling[lo], Floor[hi]}]; ";
+      for plot in [
+        "Plot[Sin[x], {x, 0, 3}, Ticks -> {marks[0.04], None}]",
+        "Plot[Sin[x], {x, 0, 3}, Ticks -> {marks[0.04], Automatic}]",
+        "ListPlot[{1, 2, 3}, Ticks -> {marks[0.04], None}]",
+        "Graphics[Line[{{0, 0}, {3, 1}}], Axes -> True, \
+         Ticks -> {marks[0.04], None}]",
+      ] {
+        interpret(define).unwrap();
+        let svg = export_svg(plot);
+        assert!(svg.contains(">4 q<"), "{plot}: {svg}");
+        assert!(svg.contains(">6 q<"), "{plot}: {svg}");
+      }
+      // A call that is no tick function leaves the automatic ticks.
+      let plain = export_svg("Plot[Sin[x], {x, 0, 3}]");
+      let unknown = export_svg(
+        "Plot[Sin[x], {x, 0, 3}, Ticks -> {undefined[1], Automatic}]",
+      );
+      assert_eq!(plain, unknown);
     }
 
     /// `Graphics[…, ImageSize -> {w, h}, AspectRatio -> r]` centers a
@@ -55823,6 +55914,103 @@ mod list_plot_3d {
     );
   }
 
+  fn list_plot3d_svg(data: &str, opts: &str) -> String {
+    clear_state();
+    interpret(&format!(
+      "ExportString[ListPlot3D[{data}, {opts}], \"SVG\"]"
+    ))
+    .unwrap()
+  }
+
+  // Regression: the x and y intervals of a per-axis `PlotRange` were
+  // ignored, so the box always spanned the data.
+  #[test]
+  fn list_plot3d_box_spans_the_xy_plot_range() {
+    let data = "Flatten[Table[{x, y, 5}, {y, 0, 1, 1/4}, {x, 0, 1, 1/4}], 1]";
+    let wide = list_plot3d_svg(data, "PlotRange -> {{0, 1}, {0, 40}, All}");
+    assert!(wide.contains(">40</text>"));
+    // The range may name variables: the plot holds its arguments.
+    let named =
+      list_plot3d_svg(data, "PlotRange -> {{0, 1}, {0, Last[{10, 40}]}, All}");
+    assert_eq!(wide, named);
+  }
+
+  // Data reaching past the range is cut off at it, on a grid as well as
+  // for scattered points.
+  #[test]
+  fn list_plot3d_cuts_data_at_the_xy_plot_range() {
+    for data in [
+      "Table[x + y, {y, 0, 40}, {x, 0, 40}]",
+      "Append[Flatten[Table[{x, y, x + y}, {y, 0, 40, 5}, \
+       {x, 0, 40, 5}], 1], {41, 42, 80}]",
+    ] {
+      let full = list_plot3d_svg(data, "PlotRange -> All");
+      assert!(full.contains(">40</text>"), "{data}");
+      let cut = list_plot3d_svg(data, "PlotRange -> {{1, 9}, {1, 9}, All}");
+      assert!(cut.contains("<polygon") || cut.contains("<path"), "{data}");
+      assert!(!cut.contains(">40</text>"), "{data}");
+      assert!(!cut.contains(">80</text>"), "{data}");
+    }
+  }
+
+  // A range beside the data leaves an empty box.
+  #[test]
+  fn list_plot3d_range_beside_the_data_draws_an_empty_box() {
+    let svg = list_plot3d_svg(
+      "Table[x + y, {y, 5}, {x, 5}]",
+      "PlotRange -> {{100, 140}, {0, 5}, All}",
+    );
+    assert!(svg.contains(">140</text>"));
+  }
+
+  // Regression: a surface collapsed onto a line (every sample at the same
+  // y) vanished; within an explicit y range its edge is drawn as a curve.
+  #[test]
+  fn list_plot3d_collapsed_surface_leaves_its_edge() {
+    let row = "Table[{x, 0, x^2}, {x, 0, 1, 1/10}]";
+    let data = format!("Join[{row}, {row}]");
+    let range = "PlotRange -> {{0, 1}, {0, 2}, All}";
+    let lines = |svg: &str| {
+      svg.matches("<line").count() + svg.matches("<polyline").count()
+    };
+    let drawn = list_plot3d_svg(&data, range);
+    let bare = list_plot3d_svg(&data, &format!("Mesh -> None, {range}"));
+    assert!(lines(&drawn) > lines(&bare));
+    assert!(drawn.contains(">2.0</text>"));
+  }
+
+  // Regression: a `Grid` inside a `PlotLabel` grid ran each of its rows
+  // together into one centered line, which overflowed the frame; it is set
+  // as a table with its columns lined up.
+  #[test]
+  fn plot_label_grid_lines_up_a_nested_grid() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Graphics[Point[{0, 0}], PlotLabel -> Grid[{{\"heading\"}, \
+       {Grid[{{\"elapsed\", \"00000000\"}, {\"dt\", \"1\"}}, \
+       Alignment -> Left]}}, Frame -> True]], \"SVG\"]",
+    )
+    .unwrap();
+    for cell in ["elapsed", "00000000", "dt", "1"] {
+      assert!(svg.contains(&format!(">{cell}</text>")), "{cell}");
+    }
+    let x_of = |cell: &str| {
+      let line = svg
+        .lines()
+        .find(|l| l.contains(&format!(">{cell}</text>")))
+        .unwrap();
+      line
+        .split(" x=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_string()
+    };
+    assert_eq!(x_of("elapsed"), x_of("dt"));
+  }
+
   // Regression: a flattened tensor grid of {x, y, z} triples (non-uniform
   // spacing) must plot over its real x/y extents, not over row indices.
   #[test]
@@ -74073,6 +74261,47 @@ mod manipulate {
     // The initial binding must be the bare value so the body evaluates.
     let bindings = manipulate_initial_bindings(&spec);
     assert_eq!(bindings, vec![("b".to_string(), "True".to_string())]);
+  }
+
+  #[test]
+  fn spec_enabled_nested_dynamic_reads_live_value() {
+    // `Enabled -> Dynamic[kind] === "a"` (stored by Manipulate as
+    // `Dynamic[Dynamic[kind] === "a"]`) compares the live value of `kind`:
+    // every `Dynamic` wrapper inside the condition is unwrapped, not only
+    // the outermost one.
+    let expr = interpret_to_expr(
+      "Manipulate[{kind, s, t}, {{kind, \"a\"}, {\"a\", \"b\"}}, \
+       {{s, 1}, 0, 2, Enabled -> Dynamic[kind] === \"a\"}, \
+       {{t, 1}, 0, 2, Enabled -> Dynamic[Dynamic[kind] === \"b\"]}]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("well-formed manipulate");
+    assert_eq!(
+      spec.control_enabled,
+      vec![
+        ("s".to_string(), "kind === \"a\"".to_string()),
+        ("t".to_string(), "kind === \"b\"".to_string()),
+      ]
+    );
+    let conditions: Vec<Option<String>> = vec![
+      None,
+      Some(spec.control_enabled[0].1.clone()),
+      Some(spec.control_enabled[1].1.clone()),
+    ];
+    assert_eq!(
+      manipulate_enabled_states(
+        &conditions,
+        &[("kind".to_string(), "\"a\"".to_string())]
+      ),
+      vec![true, true, false]
+    );
+    assert_eq!(
+      manipulate_enabled_states(
+        &conditions,
+        &[("kind".to_string(), "\"b\"".to_string())]
+      ),
+      vec![true, false, true]
+    );
   }
 
   #[test]
