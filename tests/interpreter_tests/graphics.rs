@@ -2236,7 +2236,7 @@ mod graphics {
       }
       assert_eq!(strokes("EdgeForm[{Thick, Red}],"), ["rgb(255,0,0)"]);
       assert_eq!(strokes("EdgeForm[Thick], EdgeForm[Red],"), ["rgb(255,0,0)"]);
-      assert!(strokes("EdgeForm[None],").is_empty());
+      assert_eq!(strokes("EdgeForm[None],"), Vec::<String>::new());
     }
 
     /// `Polygon[{outer1, outer2, …} -> {holes1, holes2, …}]` pairs each
