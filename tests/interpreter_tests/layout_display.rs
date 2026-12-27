@@ -4520,3 +4520,63 @@ mod serif_rows_in_fixed_width_columns {
     );
   }
 }
+
+/// A `Text[Grid[…]]` is set in the proportional text face, whose `M` (the
+/// front end's `ItemSize` unit) is wider than the default face's. Its text
+/// wraps inside the column's margins, and blanks padding a label hang into
+/// them, so labels of a fixed-width column break where the front end
+/// breaks them.
+mod text_face_grid_item_size {
+  use super::*;
+
+  /// The lines each `<text>` element of the grid's SVG shows.
+  fn label_lines(expr: &str) -> Vec<Vec<String>> {
+    clear_state();
+    let svg = interpret(&format!("ExportString[{expr}, \"SVG\"]")).unwrap();
+    let body = svg.find("</defs>").map_or(svg.as_str(), |i| &svg[i..]);
+    body
+      .split("<text ")
+      .skip(1)
+      .map(|t| {
+        let t = &t[..t.find("</text>").unwrap()];
+        let inner = &t[t.find('>').unwrap() + 1..];
+        if inner.contains("<tspan") {
+          inner
+            .split("<tspan")
+            .skip(1)
+            .map(|s| {
+              let s = &s[s.find('>').unwrap() + 1..];
+              s[..s.find("</tspan>").unwrap()].to_string()
+            })
+            .collect()
+        } else {
+          vec![inner.to_string()]
+        }
+      })
+      .collect()
+  }
+
+  #[test]
+  fn labels_break_like_the_front_end() {
+    let lines = label_lines(
+      r#"Text[Grid[{{"approximate value =", 1}, {"      exact value =", 2}, {" truncation error =", 3}}, Alignment -> Right, ItemSize -> {{10, 13}, 2}]]"#,
+    );
+    assert_eq!(lines[0], ["approximate", "value ="]);
+    assert_eq!(lines[2], ["      exact value ="]);
+    assert_eq!(lines[4], [" truncation error ="]);
+  }
+
+  #[test]
+  fn columns_are_measured_in_text_face_ms() {
+    // Two `ItemSize -> 10` columns of 0.833 em `M`s at 14 pt, each with
+    // its 0.4 em of padding: 2 × (116.6 + 5.6) points.
+    clear_state();
+    let svg = interpret(
+      r#"ExportString[Text[Grid[{{"a", "b"}}, ItemSize -> 10]], "SVG"]"#,
+    )
+    .unwrap();
+    let w = &svg[svg.find("width=\"").unwrap() + 7..];
+    let w: f64 = w[..w.find('"').unwrap()].parse().unwrap();
+    assert!((w - 244.4).abs() < 2.0, "{w}");
+  }
+}
