@@ -196,6 +196,8 @@ pub(crate) fn display_char_units(c: char) -> f64 {
 pub(crate) fn char_width_em(c: char) -> f64 {
   match c {
     ' '..='~' => ARIAL_ASCII[c as usize - 0x20] as f64 / 2048.0,
+    // The no-break space is as wide as the plain one.
+    '\u{00A0}' => char_width_em(' '),
     // Greek letters run far from the generic advance: `ω` is wider than
     // `w`, `ι` as narrow as `i`.
     '\u{0391}'..='\u{03A9}' => {
@@ -283,6 +285,7 @@ pub(crate) fn atkinson_has_glyph(c: char) -> bool {
 pub(crate) fn atkinson_width_em(c: char) -> f64 {
   match c {
     ' '..='~' => ATKINSON_ASCII[c as usize - 0x20] as f64 / 1000.0,
+    '\u{00A0}' => atkinson_width_em(' '),
     '\u{2212}' => 0.606,
     '\u{00D7}' => 0.532,
     // The prime marks a derivative typesets (`f′`, `T″`) are narrow ticks,

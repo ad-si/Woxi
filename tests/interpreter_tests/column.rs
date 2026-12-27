@@ -3232,4 +3232,81 @@ mod column_boxes {
       assert!(svg.contains("font-size=\"20.0\""), "{cell}: {svg}");
     }
   }
+
+  /// The SVG drawn for `code`.
+  fn drawn(code: &str) -> String {
+    clear_state();
+    interpret_with_stdout(code).unwrap().graphics.unwrap()
+  }
+
+  fn svg_width(svg: &str) -> f64 {
+    let start = svg.find("width=\"").unwrap() + 7;
+    svg[start..].split('"').next().unwrap().parse().unwrap()
+  }
+
+  fn svg_height(svg: &str) -> f64 {
+    let start = svg.find("height=\"").unwrap() + 8;
+    svg[start..].split('"').next().unwrap().parse().unwrap()
+  }
+
+  /// Regression: a tab in a displayed string was written into the SVG as it
+  /// is, where it shows as a single space, so the parts of a readout ran
+  /// into each other. It advances to the next tab stop, 4 ems apart.
+  #[test]
+  fn tabs_advance_to_the_next_tab_stop() {
+    for code in [
+      r#"Row[{"a: ", 1, "\tb: ", 2}]"#,
+      r#"Row[{1, 2}, "\t"]"#,
+      r#"Column[{"a\tb", "abcd\te"}]"#,
+      r#"Text[Style[Column[{Row[{"a: ", 1, "\tb: ", 2}]}], "Label"]]"#,
+      r#"Grid[{{"a\tb", 1}}]"#,
+      r#"Style["a\tb", 20]"#,
+      r#"Framed["a\tb"]"#,
+      r#"Graphics[{Text["a\tb", {0, 0}]}]"#,
+      r#"Plot[x, {x, 0, 1}, PlotLabel -> "a\tb"]"#,
+    ] {
+      clear_state();
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      assert!(!svg.contains('\t'), "{code}: {svg}");
+      assert!(svg.contains("\u{a0}\u{a0}"), "{code}: {svg}");
+    }
+    // A leading tab takes 4 ems of the 9 pt label text, 36 pt.
+    let label = |s: &str| {
+      svg_width(&drawn(&format!("Text[Style[Row[{{\"{s}\"}}], \"Label\"]]")))
+    };
+    let gap = label(r"\tabc") - label("abc");
+    assert!((gap - 36.0).abs() < 3.0, "{gap}");
+  }
+
+  /// Text of different lengths before a tab ends at the same tab stop, and
+  /// each line of a string counts its stops anew.
+  #[test]
+  fn tabs_align_the_text_after_them() {
+    let end = |s: &str| svg_width(&drawn(&format!("Row[{{\"{s}\"}}]")));
+    assert_eq!(end(r"a\tx"), end(r"abcd\tx"));
+    assert!(end(r"abcdefg\tx") > end(r"abcd\tx"));
+    let grid =
+      |s: &str| svg_width(&drawn(&format!("Grid[{{{{\"{s}\", \"x\"}}}}]")));
+    // The column of a tabbed cell is as wide as its text, not wider.
+    assert!(grid(r"a\tb") < 100.0, "{}", grid(r"a\tb"));
+  }
+
+  /// Regression: a `Row` of small text was as tall as a line of 14 pt text,
+  /// so the lines of a `"Label"` readout stood far apart in a `Column`.
+  #[test]
+  fn row_of_small_text_is_as_tall_as_its_text() {
+    let height = |code: &str| svg_height(&drawn(code));
+    let small = height("Row[{Style[1, 9], Style[2, 9]}]");
+    assert_eq!(small, 17.0);
+    // The blank between the items does not raise the line.
+    assert_eq!(height("Row[{Style[1, 9], Spacer[5], Style[2, 9]}]"), small);
+    // The tallest text sets the height, and the default size is unchanged.
+    assert_eq!(height("Row[{Style[1, 9], 2}]"), height("Row[{1, 2}]"));
+    let column = |n: usize| {
+      let rows = vec!["Row[{\"n = \", 1}]"; n].join(", ");
+      height(&format!("Text[Style[Column[{{{rows}}}], \"Label\"]]"))
+    };
+    let pitch = (column(5) - column(1)) / 4.0;
+    assert!((pitch - 9.0 * 1.28).abs() < 0.5, "{pitch}");
+  }
 }
