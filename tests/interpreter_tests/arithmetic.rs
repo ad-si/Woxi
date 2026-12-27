@@ -20964,4 +20964,49 @@ mod complex_signs_and_angles {
       );
     }
   }
+
+  // Integer and mixed arrays are combined elementwise in one pass; the exact
+  // results stay exact, beyond the machine range too.
+  #[test]
+  fn arrays_of_integers_combine_elementwise() {
+    clear_state();
+    for (input, expected) in [
+      ("{1, 2, 3} - 2", "{-1, 0, 1}"),
+      ("2 - {1, 2, 3}", "{1, 0, -1}"),
+      ("3 {1, {2, -4}}", "{3, {6, -12}}"),
+      ("{{1, 2}, {3, 4}} {5, 6}", "{{5, 10}, {18, 24}}"),
+      ("{1, 2} + {3, 4} + {5, 6}", "{9, 12}"),
+      ("{1, 2} + 3 + {5, 6.5}", "{9, 11.5}"),
+      ("Subtract[{7, 8}, {1, {2, 3}}]", "{6, {6, 5}}"),
+      ("{1, 2.5} - {1, 1}", "{0, 1.5}"),
+      ("{4, 1/2, x} - 1", "{3, -1/2, -1 + x}"),
+      ("{4, 6, 7}/2", "{2, 3, 7/2}"),
+      ("{} - 1", "{}"),
+      (
+        "{2^127 - 1, 1} + 1",
+        "{170141183460469231731687303715884105728, 2}",
+      ),
+      (
+        "{1 - 2^127, 1} - 1",
+        "{-170141183460469231731687303715884105728, 0}",
+      ),
+      ("{2^100, 1} 2^30 - {2^130, 0}", "{0, 1073741824}"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn user_rules_on_plus_reach_the_elements_of_arrays() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Unprotect[Plus]; Plus[a_Integer, b_Integer] := f[a, b]; \
+         {{1, 2} + 3, Subtract[{5}, 3]}"
+      )
+      .unwrap(),
+      "{{f[1, 3], f[2, 3]}, {f[5, -3]}}"
+    );
+    clear_state();
+  }
 }

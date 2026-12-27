@@ -1,4 +1,5 @@
 use super::*;
+use crate::functions::math_ast::TensorOp;
 use crate::functions::math_ast::rat_reduce;
 
 /// Transform a Dataset type expression for DeleteMissing:
@@ -1808,12 +1809,19 @@ fn evaluate_function_call_ast_inner(
     None
   };
   let args = folded_scalars.as_deref().unwrap_or(args);
-  if let Some(op) = match name {
-    "Plus" => Some((|a, b| a + b) as fn(f64, f64) -> f64),
-    "Times" if args.len() == 2 => Some((|a, b| a * b) as fn(f64, f64) -> f64),
+  // User-defined rules on the heads involved see every element instead.
+  if let Some((op, heads)) = match name {
+    "Plus" => Some((TensorOp::PLUS, &["Plus"][..])),
+    "Times" if args.len() == 2 => Some((TensorOp::TIMES, &["Times"][..])),
+    "Subtract" if args.len() == 2 => {
+      Some((TensorOp::MINUS, &["Subtract", "Times", "Plus"][..]))
+    }
     _ => None,
-  } && let Some(result) =
-    crate::functions::math_ast::machine_tensor_call(args, op)
+  } && !heads
+    .iter()
+    .any(|h| crate::evaluator::core_eval::arith_rules_may_apply(h, args))
+    && let Some(result) =
+      crate::functions::math_ast::machine_tensor_call(args, op)
   {
     return Ok(result);
   }
