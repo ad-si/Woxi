@@ -2918,7 +2918,7 @@ pub(crate) fn axes_label_svg(
     axes,
     font_size,
     label_fill,
-    "",
+    ("sans-serif", ""),
     None,
   )
 }
@@ -2932,8 +2932,9 @@ pub(crate) fn axes_label_svg_at(
   (show_x_axis, show_y_axis): (bool, bool),
   font_size: f64,
   label_fill: &str,
-  // The ` font-weight` / ` font-style` attributes `LabelStyle` sets.
-  weight: &str,
+  // The `font-family` value and the ` font-weight` / ` font-style`
+  // attributes `LabelStyle` sets.
+  (family, weight): (&str, &str),
   canvas: Option<(f64, f64)>,
 ) -> String {
   let Some((x_label, y_label)) = axes_label else {
@@ -2988,7 +2989,7 @@ pub(crate) fn axes_label_svg_at(
       - (lines.len() - 1) as f64 * pitch / 2.0;
     svg.push_str(&format!(
       "<text x=\"{label_x:.1}\" y=\"{first_baseline:.1}\" \
-       text-anchor=\"start\" font-family=\"sans-serif\" \
+       text-anchor=\"start\" font-family=\"{family}\" \
        font-size=\"{label_font:.0}\"{weight} fill=\"{label_fill}\">{}</text>\n",
       join_label_lines(&lines, label_x, pitch)
     ));
@@ -3021,7 +3022,7 @@ pub(crate) fn axes_label_svg_at(
       - (lines.len() - 1) as f64 * pitch;
     svg.push_str(&format!(
       "<text x=\"{lx:.1}\" y=\"{first_baseline:.1}\" \
-       text-anchor=\"middle\" font-family=\"sans-serif\" \
+       text-anchor=\"middle\" font-family=\"{family}\" \
        font-size=\"{font_size:.0}\"{weight} fill=\"{label_fill}\">{}</text>\n",
       join_label_lines(&lines, lx, pitch)
     ));
@@ -3675,6 +3676,8 @@ pub(crate) struct FrameTicksLayout<'a> {
   pub marked: FrameEdges,
   pub paints: &'a [FrameEdgePaint; 4],
   pub sf: f64,
+  /// The `font-family` of the tick labels.
+  pub family: &'a str,
   /// Tick label font size, in points, and whether it is bold.
   pub font: f64,
   pub bold: bool,
@@ -3701,6 +3704,7 @@ pub(crate) fn frame_ticks_svg(l: &FrameTicksLayout) -> String {
   let rgb = |c: RGBColor| format!("rgb({},{},{})", c.0, c.1, c.2);
   let font = l.font * sf;
   let weight = if l.bold { " font-weight=\"bold\"" } else { "" };
+  let family = super::graphics::svg_escape(l.family);
   // The positions along one axis, as (fraction of the span, is major).
   let auto_ticks = |(min, max, major): (f64, f64, f64)| -> Vec<(f64, bool)> {
     if !(major > 0.0 && max > min) {
@@ -3862,23 +3866,23 @@ pub(crate) fn frame_ticks_svg(l: &FrameTicksLayout) -> String {
       let pitch = line_pitch(own_pt) * sf;
       let text = match edge {
         0 => format!(
-          "<text x=\"{px:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"{font:.0}\"{weight} fill=\"{fill}\">{}</text>\n",
+          "<text x=\"{px:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-family=\"{family}\" font-size=\"{font:.0}\"{weight} fill=\"{fill}\">{}</text>\n",
           py + gap + ascent(own_pt) * sf,
           stacked_lines_svg(label, px, pitch),
         ),
         2 => format!(
-          "<text x=\"{px:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"{font:.0}\"{weight} fill=\"{fill}\">{}</text>\n",
+          "<text x=\"{px:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-family=\"{family}\" font-size=\"{font:.0}\"{weight} fill=\"{fill}\">{}</text>\n",
           py - gap
             - (line_height(own_pt) - ascent(own_pt)) * sf
             - (lines - 1) as f64 * pitch,
           stacked_lines_svg(label, px, pitch),
         ),
         1 => format!(
-          "<text x=\"{:.1}\" y=\"{py:.1}\" text-anchor=\"end\" dominant-baseline=\"central\" font-family=\"sans-serif\" font-size=\"{font:.0}\"{weight} fill=\"{fill}\">{label}</text>\n",
+          "<text x=\"{:.1}\" y=\"{py:.1}\" text-anchor=\"end\" dominant-baseline=\"central\" font-family=\"{family}\" font-size=\"{font:.0}\"{weight} fill=\"{fill}\">{label}</text>\n",
           px - gap,
         ),
         _ => format!(
-          "<text x=\"{:.1}\" y=\"{py:.1}\" text-anchor=\"start\" dominant-baseline=\"central\" font-family=\"sans-serif\" font-size=\"{font:.0}\"{weight} fill=\"{fill}\">{label}</text>\n",
+          "<text x=\"{:.1}\" y=\"{py:.1}\" text-anchor=\"start\" dominant-baseline=\"central\" font-family=\"{family}\" font-size=\"{font:.0}\"{weight} fill=\"{fill}\">{label}</text>\n",
           px + gap,
         ),
       };
@@ -4960,6 +4964,10 @@ pub(crate) struct PlotOptions {
   pub frame_label_top: Option<String>,
   /// Label on the right frame edge (FrameLabel 4-element form: right of {left,right})
   pub frame_label_right: Option<String>,
+  /// The angle (radians, counterclockwise) a `Rotate[label, θ]` turns the
+  /// bottom, left, top and right `FrameLabel` by, beyond the edge's own
+  /// orientation.
+  pub frame_label_rotations: [f64; 4],
   /// `RotateLabel`: whether the left and right frame labels are turned to
   /// read upward along their edge (the default) or stay upright.
   pub rotate_label: bool,
@@ -5261,11 +5269,62 @@ pub(crate) struct LabelStyleSpec {
   pub font_size: Option<f64>,
   pub bold: bool,
   pub italic: bool,
+  /// The `FontFamily -> "…"` the labels are set in (interned, so the
+  /// spec stays `Copy`).
+  pub font_family: Option<&'static str>,
+}
+
+/// One `&'static str` per distinct font family name: the few families a
+/// session names are kept for its lifetime.
+fn intern_font_family(family: &str) -> &'static str {
+  use std::collections::HashSet;
+  use std::sync::{Mutex, OnceLock};
+  static FAMILIES: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+  let mut set = FAMILIES
+    .get_or_init(|| Mutex::new(HashSet::new()))
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  if let Some(&known) = set.get(family) {
+    return known;
+  }
+  let leaked: &'static str = Box::leak(family.to_string().into_boxed_str());
+  set.insert(leaked);
+  leaked
+}
+
+/// The `FontFamily -> "name"` among style directives (at any depth of
+/// lists and `Directive`s); the last one wins.
+fn style_font_family(items: &[Expr]) -> Option<&'static str> {
+  let mut found = None;
+  for item in items {
+    match item {
+      Expr::List(inner) => {
+        found = style_font_family(inner).or(found);
+      }
+      Expr::FunctionCall { name, args } if name == "Directive" => {
+        found = style_font_family(args).or(found);
+      }
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "FontFamily") => {
+        if let Expr::String(family) = replacement.as_ref() {
+          found = Some(intern_font_family(family));
+        }
+      }
+      _ => {}
+    }
+  }
+  found
 }
 
 impl LabelStyleSpec {
   /// Read a `LabelStyle` / `FrameTicksStyle` value; `None` when it sets
-  /// none of the color, size and weight.
+  /// none of the color, size, weight and family.
   pub(crate) fn parse(value: &Expr) -> Option<Self> {
     let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
     let items: Vec<Expr> = match &val {
@@ -5275,11 +5334,18 @@ impl LabelStyleSpec {
     };
     let (bold, italic, color, font_size) =
       crate::functions::chart::parse_style_directive_args(&items);
-    (color.is_some() || font_size.is_some() || bold || italic).then_some(Self {
+    let font_family = style_font_family(&items);
+    (color.is_some()
+      || font_size.is_some()
+      || bold
+      || italic
+      || font_family.is_some())
+    .then_some(Self {
       color,
       font_size,
       bold,
       italic,
+      font_family,
     })
   }
 
@@ -5292,6 +5358,7 @@ impl LabelStyleSpec {
         font_size: t.font_size.or(b.font_size),
         bold: t.bold || b.bold,
         italic: t.italic || b.italic,
+        font_family: t.font_family.or(b.font_family),
       }),
       (b, t) => t.or(b),
     }
@@ -5317,6 +5384,7 @@ impl PlotOptions {
     self.frame_label_left = None;
     self.frame_label_top = None;
     self.frame_label_right = None;
+    self.frame_label_rotations = [0.0; 4];
     self.frame_label_bottom_graphic = None;
     self.frame_label_top_graphic = None;
   }
@@ -5427,6 +5495,7 @@ impl Default for PlotOptions {
       frame_label_left: None,
       frame_label_top: None,
       frame_label_right: None,
+      frame_label_rotations: [0.0; 4],
       rotate_label: true,
       frame_label_bottom_graphic: None,
       frame_label_top_graphic: None,
@@ -6319,6 +6388,13 @@ pub(crate) fn plot_labels_svg(
   let label_fill_owned =
     label_style_color.map(super::graphics::Color::to_svg_rgb);
   let label_fill = label_fill_owned.as_deref().unwrap_or(label_fill);
+  // `LabelStyle` font family of the labels and title.
+  let label_family = super::graphics::svg_escape(
+    opts
+      .label_style
+      .and_then(|s| s.font_family)
+      .unwrap_or("sans-serif"),
+  );
   // `LabelStyle` / `BaseStyle` weight and slant of the labels and title.
   let label_weight = {
     let mut attrs = String::new();
@@ -6403,10 +6479,70 @@ pub(crate) fn plot_labels_svg(
     let (keep, markup) = text_svg(label, cx);
     format!(
       "<text x=\"{cx:.1}\" y=\"{base_y:.1}\" text-anchor=\"middle\" \
-         font-family=\"sans-serif\" font-size=\"{font_size:.0}\"{label_weight} \
+         font-family=\"{label_family}\" font-size=\"{font_size:.0}\"{label_weight} \
          fill=\"{fill}\"{keep}>{markup}</text>\n",
     )
   };
+  // The width and height a label takes drawn upright: a stacked-fraction
+  // picture's own size, else its text's.
+  let upright_size = |label: &str| {
+    crate::functions::graphics::axes_label_picture_size(label).map_or_else(
+      || {
+        (
+          upright_width(label),
+          block_height(lines_of(label), pt_of(label)) * sf,
+        )
+      },
+      |(w, h)| (w * sf, h * sf),
+    )
+  };
+  // How far `edge`'s label reaches away from the frame and along it before
+  // a `Rotate` turns it.
+  let natural_extent = |edge: usize, label: &str| {
+    let (w, h) = upright_size(label);
+    if edge % 2 == 1 && !opts.rotate_label {
+      (w, h)
+    } else {
+      (h, w)
+    }
+  };
+  // A `Rotate[label, θ]` FrameLabel: the edge's markup (appended to
+  // `labels_svg` from `start` on) turned by θ about its center, the turned
+  // box keeping the edge's gap from the frame.
+  let turn_edge_label = |labels_svg: &mut String,
+                         start: usize,
+                         edge: usize,
+                         label: Option<&String>| {
+    let angle = opts.frame_label_rotations[edge];
+    let Some(label) = label.filter(|l| !l.is_empty()) else {
+      return;
+    };
+    if angle == 0.0 || labels_svg.len() == start {
+      return;
+    }
+    let extent = natural_extent(edge, label);
+    let across = extent.0;
+    let center = match edge {
+      0 => (plot_x0 + plot_w / 2.0, bottom_label_top + across / 2.0),
+      1 => (
+        plot_x0 - room_left - gap - across / 2.0,
+        margin_top + plot_h / 2.0,
+      ),
+      2 => (
+        plot_x0 + plot_w / 2.0,
+        margin_top - room_top - gap - across / 2.0,
+      ),
+      _ => (
+        plot_x0 + plot_w + room_right + gap + across / 2.0,
+        margin_top + plot_h / 2.0,
+      ),
+    };
+    let markup = labels_svg.split_off(start);
+    labels_svg.push_str(&turned_frame_label_svg(
+      &markup, edge, angle, extent, center,
+    ));
+  };
+  let bottom_start = labels_svg.len();
   if let Some(x_label) = &opts.frame_label_bottom
     && let Some(h) = picture_h(x_label)
   {
@@ -6426,10 +6562,24 @@ pub(crate) fn plot_labels_svg(
     let (keep, markup) = text_svg(x_label, cx);
     labels_svg.push_str(&format!(
       "<text x=\"{cx:.1}\" y=\"{base_y:.1}\" text-anchor=\"middle\" \
-         font-family=\"sans-serif\" font-size=\"{font_size:.0}\"{label_weight} \
+         font-family=\"{label_family}\" font-size=\"{font_size:.0}\"{label_weight} \
          fill=\"{fill}\"{keep}>{markup}</text>\n",
       fill = edge_fill(0),
     ));
+  }
+  turn_edge_label(
+    &mut labels_svg,
+    bottom_start,
+    0,
+    opts.frame_label_bottom.as_ref(),
+  );
+  if let Some(x_label) = &opts.frame_label_bottom
+    && opts.frame_label_rotations[0] != 0.0
+    && bottom_text_h > 0.0
+  {
+    let (across, along) = natural_extent(0, x_label);
+    bottom_text_h =
+      frame_label_turned_extent(across, along, opts.frame_label_rotations[0]);
   }
   // A `FrameLabel` that is a `Grid[…]`/`TableForm[…]` is embedded as a
   // picture, scaled to the frame's width, instead of drawn as text.
@@ -6452,6 +6602,7 @@ pub(crate) fn plot_labels_svg(
       gh,
     ));
   }
+  let left_start = labels_svg.len();
   if let Some(y_label) = &opts.frame_label_left
     && let Some(h) = picture_h(y_label)
   {
@@ -6482,11 +6633,17 @@ pub(crate) fn plot_labels_svg(
     let (keep, markup) = text_svg(y_label, lx);
     labels_svg.push_str(&format!(
       "<text x=\"{lx:.1}\" y=\"{cy:.1}\" text-anchor=\"middle\" \
-         font-family=\"sans-serif\" font-size=\"{font_size:.0}\"{label_weight} \
+         font-family=\"{label_family}\" font-size=\"{font_size:.0}\"{label_weight} \
          fill=\"{fill}\" transform=\"rotate(-90,{lx:.1},{cy:.1})\"{keep}>{markup}</text>\n",
       fill = edge_fill(1),
     ));
   }
+  turn_edge_label(
+    &mut labels_svg,
+    left_start,
+    1,
+    opts.frame_label_left.as_ref(),
+  );
 
   // AxesLabel: at the far end of each axis, the way Wolfram writes it.
   let x_scale = AxisScale {
@@ -6535,7 +6692,7 @@ pub(crate) fn plot_labels_svg(
         opts.axes,
         font_size,
         fill.as_deref().unwrap_or(label_fill),
-        &label_weight,
+        (&label_family, &label_weight),
         Some((canvas_width, sf)),
       ));
     }
@@ -6547,12 +6704,13 @@ pub(crate) fn plot_labels_svg(
       opts.axes,
       font_size,
       label_fill,
-      &label_weight,
+      (&label_family, &label_weight),
       Some((canvas_width, sf)),
     ));
   }
 
   // Top FrameLabel: 6 pt above the frame (and its tick labels).
+  let top_start = labels_svg.len();
   if let Some(top_label) = &opts.frame_label_top
     && let Some(h) = picture_h(top_label)
   {
@@ -6578,12 +6736,13 @@ pub(crate) fn plot_labels_svg(
       let keep = preserve_blanks_attr(markup);
       labels_svg.push_str(&format!(
         "<text x=\"{cx:.1}\" y=\"{ty:.1}\" text-anchor=\"middle\" \
-           font-family=\"sans-serif\" font-size=\"{font_size:.0}\"{label_weight} \
+           font-family=\"{label_family}\" font-size=\"{font_size:.0}\"{label_weight} \
            fill=\"{fill}\"{keep}>{markup}</text>\n",
       fill = edge_fill(2),
       ));
     }
   }
+  turn_edge_label(&mut labels_svg, top_start, 2, opts.frame_label_top.as_ref());
 
   // A top `FrameLabel` drawn as a picture sits just above the frame.
   if let Some(graphic) = &opts.frame_label_top_graphic {
@@ -6601,6 +6760,7 @@ pub(crate) fn plot_labels_svg(
 
   // Right FrameLabel: 6 pt right of the frame, reading upwards like the
   // left one (the glyphs rise to the left of the baseline).
+  let right_start = labels_svg.len();
   if let Some(right_label) = &opts.frame_label_right
     && let Some(h) = picture_h(right_label)
   {
@@ -6627,11 +6787,17 @@ pub(crate) fn plot_labels_svg(
     let (keep, markup) = text_svg(right_label, rx);
     labels_svg.push_str(&format!(
       "<text x=\"{rx:.1}\" y=\"{cy:.1}\" text-anchor=\"middle\" \
-         font-family=\"sans-serif\" font-size=\"{font_size:.0}\"{label_weight} \
+         font-family=\"{label_family}\" font-size=\"{font_size:.0}\"{label_weight} \
          fill=\"{fill}\" transform=\"rotate(-90,{rx:.1},{cy:.1})\"{keep}>{markup}</text>\n",
       fill = edge_fill(3),
     ));
   }
+  turn_edge_label(
+    &mut labels_svg,
+    right_start,
+    3,
+    opts.frame_label_right.as_ref(),
+  );
 
   // PlotLabel: centered over the plotting area in its own band at the top.
   if let Some(sl) = &opts.plot_label
@@ -6719,7 +6885,7 @@ pub(crate) fn plot_labels_svg(
     let preserve_attr = preserve_blanks_attr(&body);
     labels_svg.push_str(&format!(
       "<text x=\"{tx:.1}\" y=\"{ty:.1}\" text-anchor=\"{anchor}\" \
-         font-family=\"sans-serif\" font-size=\"{fs:.0}\" \
+         font-family=\"{label_family}\" font-size=\"{fs:.0}\" \
          fill=\"{fill}\"{style_attrs}{preserve_attr}>{body}</text>\n",
     ));
   }
@@ -7496,6 +7662,67 @@ fn without_axis_only_ticks(
   std::borrow::Cow::Owned(out)
 }
 
+/// How far a label reaching `across` away from its edge and `along` it
+/// reaches away from the edge once turned by `angle` radians.
+pub(crate) fn frame_label_turned_extent(
+  across: f64,
+  along: f64,
+  angle: f64,
+) -> f64 {
+  (across * angle.cos()).abs() + (along * angle.sin()).abs()
+}
+
+/// The markup of `edge`'s (bottom, left, top, right) `FrameLabel`, drawn
+/// centered on `center` reaching `across` away from the frame and `along`
+/// it, turned by a `Rotate`'s `angle` (radians, counterclockwise) about its
+/// center and moved outward so the turned box keeps the edge's gap from the
+/// frame.
+pub(crate) fn turned_frame_label_svg(
+  markup: &str,
+  edge: usize,
+  angle: f64,
+  (across, along): (f64, f64),
+  (cx, cy): (f64, f64),
+) -> String {
+  let outward =
+    (frame_label_turned_extent(across, along, angle) - across) / 2.0;
+  let (sx, sy) = match edge {
+    0 => (0.0, outward),
+    1 => (-outward, 0.0),
+    2 => (0.0, -outward),
+    _ => (outward, 0.0),
+  };
+  // SVG turns clockwise for a positive angle; Wolfram counterclockwise.
+  format!(
+    "<g transform=\"translate({:.1},{:.1}) rotate({:.4}) translate({:.1},{:.1})\">\n{markup}</g>\n",
+    cx + sx,
+    cy + sy,
+    -angle.to_degrees(),
+    -cx,
+    -cy,
+  )
+}
+
+/// The room `Rotate`d `FrameLabel`s take: each turned label reaches as far
+/// from its edge (`across`) and along it (`lengths`) as its turned box.
+pub(crate) fn turn_frame_label_extents(
+  across: &mut [Option<f64>; 4],
+  lengths: &mut [f64; 4],
+  rotations: [f64; 4],
+) {
+  for edge in 0..4 {
+    let angle = rotations[edge];
+    if angle == 0.0 {
+      continue;
+    }
+    if let Some(a) = across[edge] {
+      let l = lengths[edge];
+      across[edge] = Some(frame_label_turned_extent(a, l, angle));
+      lengths[edge] = frame_label_turned_extent(l, a, angle);
+    }
+  }
+}
+
 /// `FrameLabel` captions the frame's edges, so a plot without a frame
 /// (`Frame -> False`, the default for `Plot`/`ListPlot`) shows none of
 /// them, just as Wolfram ignores the option there.
@@ -7946,6 +8173,11 @@ fn generate_svg_with_options(
   // marks and its tick labels.
   let frame_paints = frame_edge_paints(opts, theme_gray, theme_label_rgb());
   let dark_gray = theme_gray;
+  // The `LabelStyle` font family of the tick labels.
+  let tick_family: &'static str = opts
+    .label_style
+    .and_then(|s| s.font_family)
+    .unwrap_or("sans-serif");
   let label_weight = if opts.label_style.is_some_and(|s| s.bold) {
     FontStyle::Bold
   } else {
@@ -8112,7 +8344,7 @@ fn generate_svg_with_options(
             .axis_style(axis_style)
             .x_label_style(
               (
-                "sans-serif",
+                tick_family,
                 // Plotters' SVG backend writes 1/1.24 of the size it is given.
                 frame_tick_font * sf * 1.24,
                 label_weight,
@@ -8121,7 +8353,7 @@ fn generate_svg_with_options(
                 .color(&frame_paints[0].label),
             )
             .y_label_style(
-              ("sans-serif", frame_tick_font * sf * 1.24, label_weight)
+              (tick_family, frame_tick_font * sf * 1.24, label_weight)
                 .into_font()
                 .color(&frame_paints[1].label),
             )
@@ -8265,53 +8497,6 @@ fn generate_svg_with_options(
                 .map_err(|e| {
                   InterpreterError::EvaluationError(format!("Plot: {e}"))
                 })?;
-            }
-          }
-        }
-
-        // WL 15 keeps the axes of a framed plot: a hairline (0.2 pt) through
-        // the origin, drawn where the origin lies strictly inside the
-        // unpadded plot range.
-        if opts.frame && !log_x && !log_y {
-          let (ux, uy) = opts
-            .unpadded_range
-            .or(opts.grid_interior)
-            .unwrap_or(((x_min, x_max), (y_min, y_max)));
-          let inside = |v: f64, (a, b): (f64, f64)| {
-            let eps = (b - a).abs() * 1e-9;
-            v > a.min(b) + eps && v < a.max(b) - eps
-          };
-          let ox = opts.axes_origin.0.unwrap_or(0.0);
-          let oy = opts.axes_origin.1.unwrap_or(0.0);
-          let mut lines = Vec::new();
-          if show_x_axis && inside(oy, uy) {
-            lines.push((0, vec![(x_min, oy), (x_max, oy)]));
-          }
-          if show_y_axis && inside(ox, ux) {
-            lines.push((1, vec![(ox, y_min), (ox, y_max)]));
-          }
-          // `AxesStyle` colors and dashes the hairline of its axis.
-          for (axis, line) in lines {
-            let style = opts.axes_style[axis].as_ref();
-            let (r, g, b) = style
-              .and_then(|s| s.color)
-              .map_or((dark_gray.0, dark_gray.1, dark_gray.2), color_to_rgb8);
-            if let Some(dashes) = style.and_then(|s| s.dashing.clone()) {
-              defer_dashed!(chart, DashedOverlay {
-                color: (r, g, b),
-                opacity: 1.0,
-                stroke_w: 2,
-                dashes,
-                points: line,
-                continues: false,
-              });
-            } else {
-              chart
-                .draw_series(std::iter::once(PathElement::new(
-                  line,
-                  RGBColor(r, g, b).stroke_width(2),
-                )))
-                .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
             }
           }
         }
@@ -9073,6 +9258,55 @@ fn generate_svg_with_options(
           }))
           .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
 
+        // WL 15 keeps the axes of a framed plot: a hairline (0.2 pt) through
+        // the origin, drawn where the origin lies strictly inside the
+        // unpadded plot range. Like WL's (whose `"AxesInFront"` method
+        // defaults to `True`) they lie over everything the plot draws, so
+        // a white `FillingStyle` does not hide them.
+        if opts.frame && !log_x && !log_y {
+          let (ux, uy) = opts
+            .unpadded_range
+            .or(opts.grid_interior)
+            .unwrap_or(((x_min, x_max), (y_min, y_max)));
+          let inside = |v: f64, (a, b): (f64, f64)| {
+            let eps = (b - a).abs() * 1e-9;
+            v > a.min(b) + eps && v < a.max(b) - eps
+          };
+          let ox = opts.axes_origin.0.unwrap_or(0.0);
+          let oy = opts.axes_origin.1.unwrap_or(0.0);
+          let mut lines = Vec::new();
+          if show_x_axis && inside(oy, uy) {
+            lines.push((0, vec![(x_min, oy), (x_max, oy)]));
+          }
+          if show_y_axis && inside(ox, ux) {
+            lines.push((1, vec![(ox, y_min), (ox, y_max)]));
+          }
+          // `AxesStyle` colors and dashes the hairline of its axis.
+          for (axis, line) in lines {
+            let style = opts.axes_style[axis].as_ref();
+            let (r, g, b) = style
+              .and_then(|s| s.color)
+              .map_or((dark_gray.0, dark_gray.1, dark_gray.2), color_to_rgb8);
+            if let Some(dashes) = style.and_then(|s| s.dashing.clone()) {
+              defer_dashed!(chart, DashedOverlay {
+                color: (r, g, b),
+                opacity: 1.0,
+                stroke_w: 2,
+                dashes,
+                points: line,
+                continues: false,
+              });
+            } else {
+              chart
+                .draw_series(std::iter::once(PathElement::new(
+                  line,
+                  RGBColor(r, g, b).stroke_width(2),
+                )))
+                .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
+            }
+          }
+        }
+
         root
           .present()
           .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
@@ -9354,6 +9588,10 @@ fn generate_svg_with_options(
       sf,
       font: plot_padding::plot_tick_font(opts),
       bold: opts.label_style.is_some_and(|s| s.bold),
+      family: opts
+        .label_style
+        .and_then(|s| s.font_family)
+        .unwrap_or("sans-serif"),
     });
     if let Some(pos) = buf.rfind("</svg>") {
       buf.insert_str(pos, &ticks_svg);
@@ -9400,6 +9638,10 @@ fn generate_svg_with_options(
         sf,
         font: plot_padding::plot_tick_font(opts),
         bold: opts.label_style.is_some_and(|s| s.bold),
+        family: opts
+          .label_style
+          .and_then(|s| s.font_family)
+          .unwrap_or("sans-serif"),
       }));
       let spine_x = if side == 0 {
         x0 + shift
@@ -9460,6 +9702,10 @@ fn generate_svg_with_options(
       tick_font: plot_padding::plot_tick_font(opts),
       mark_lens: [&opts.tick_mark_lens[0], &opts.tick_mark_lens[1]],
       bold: opts.label_style.is_some_and(|s| s.bold),
+      family: opts
+        .label_style
+        .and_then(|s| s.font_family)
+        .unwrap_or("sans-serif"),
     });
     if let Some(pos) = buf.rfind("</svg>") {
       buf.insert_str(pos, &axes_svg);
@@ -10420,7 +10666,7 @@ pub(crate) fn build_plot_source(
     })
     .collect();
 
-  crate::syntax::PlotSource {
+  let mut source = crate::syntax::PlotSource {
     series,
     x_range,
     y_range,
@@ -10438,7 +10684,10 @@ pub(crate) fn build_plot_source(
     mesh_marks: Vec::new(),
     mesh_baked: false,
     axes_origin_low: (None, None),
-  }
+  };
+  // Every plot built from these options carries its per-series fills.
+  apply_filling_rules_to_source(&mut source, opts);
+  source
 }
 
 /// The height/width ratio of the plotting area a plot with these options is
@@ -13348,6 +13597,10 @@ pub(crate) fn generate_bar_svg(
         tick_font: tick_font_pt,
         mark_lens: [&[], &[]],
         bold: look.label_style.is_some_and(|st| st.bold),
+        family: look
+          .label_style
+          .and_then(|st| st.font_family)
+          .unwrap_or("sans-serif"),
       },
     );
     let axis_y = plot_y0 + plot_h - y_scale.frac(origin.1) * plot_h;
@@ -16971,6 +17224,7 @@ pub(crate) fn generate_histogram_svg(
         tick_font: crate::functions::plot_axes::AXIS_TICK_FONT,
         mark_lens: [&[], &[]],
         bold: false,
+        family: "sans-serif",
       },
     );
     if opts.frame {
@@ -19105,6 +19359,27 @@ fn plot_theme_options(
       ],
       false,
     ),
+    // `"Classic"`: the look of version 6 to 9 plots, with curves in hues
+    // spaced by the golden angle from `Hue[0.67, 0.6, 0.6]`, solid gray
+    // grid lines and black serif labels on a black frame.
+    "Classic" => {
+      let styles: Vec<String> = (0..15)
+        .map(|k| {
+          let hue = (0.67 + k as f64 * 0.2360679774997897).fract();
+          format!("Directive[Hue[{hue}, 0.6, 0.6]]")
+        })
+        .collect();
+      (
+        vec![
+          "AxesStyle -> GrayLevel[0]".into(),
+          "FrameStyle -> GrayLevel[0]".into(),
+          "GridLinesStyle -> GrayLevel[0.5]".into(),
+          "LabelStyle -> {FontFamily -> \"Times\", GrayLevel[0]}".into(),
+          format!("PlotStyle -> {{{}}}", styles.join(", ")),
+        ],
+        false,
+      )
+    }
     "Grid" => (vec!["GridLines -> Automatic".into(), dotted.into()], false),
     "Frame" => (
       vec![
@@ -19168,11 +19443,14 @@ pub(crate) fn expand_plot_theme(
     .iter()
     .filter_map(|o| crate::syntax::string_to_expr(o).ok())
     .collect();
-  // An explicit `PlotStyle` replaces the theme's colors but keeps the
-  // rest of its curve style (the thick butt-capped lines of "Business"):
-  // each given style is drawn over the theme's non-color directives.
+  // An explicit `PlotStyle` is drawn over the theme's curve styles: each
+  // given style follows the theme's style for its curve (the color and
+  // the thick butt-capped lines of "Business"), so a style without a
+  // color of its own (`Thick`) keeps the theme's color, and one with a
+  // color overrides it. A single style applies to every curve, each over
+  // its own theme style.
   if given.contains("PlotStyle")
-    && let Some(base) = table.iter().find_map(theme_curve_base)
+    && let Some(theme_styles) = table.iter().find_map(theme_curve_styles)
   {
     for opt in &mut explicit {
       if rule_option_name(opt) == Some("PlotStyle")
@@ -19181,17 +19459,36 @@ pub(crate) fn expand_plot_theme(
           replacement,
         } = opt
       {
-        let over = |style: &Expr| {
-          let mut parts = base.clone();
-          parts.push(style.clone());
-          Expr::FunctionCall {
-            name: "Directive".into(),
-            args: parts.into(),
+        let over = |style: &Expr, i: usize| match style {
+          Expr::Identifier(n) if n == "None" => style.clone(),
+          Expr::Identifier(n) if n == "Automatic" => {
+            theme_styles[i % theme_styles.len()].clone()
+          }
+          _ => {
+            let mut parts = theme_styles[i % theme_styles.len()].clone();
+            match &mut parts {
+              Expr::FunctionCall { name, args } if name == "Directive" => {
+                let mut v = args.to_vec();
+                v.push(style.clone());
+                *args = v.into();
+              }
+              other => {
+                *other = Expr::FunctionCall {
+                  name: "Directive".into(),
+                  args: vec![other.clone(), style.clone()].into(),
+                };
+              }
+            }
+            parts
           }
         };
         let styled = match replacement.as_ref() {
-          Expr::List(items) => Expr::List(items.iter().map(over).collect()),
-          other => over(other),
+          Expr::List(items) => Expr::List(
+            items.iter().enumerate().map(|(i, s)| over(s, i)).collect(),
+          ),
+          other => Expr::List(
+            (0..theme_styles.len()).map(|i| over(other, i)).collect(),
+          ),
         };
         *opt = Expr::Rule {
           pattern: pattern.clone(),
@@ -19208,9 +19505,9 @@ pub(crate) fn expand_plot_theme(
   (explicit, simple_ticks)
 }
 
-/// The non-color directives of a theme's `PlotStyle` (from its first
-/// entry): what an explicit `PlotStyle` keeps of the theme.
-fn theme_curve_base(opt: &Expr) -> Option<Vec<Expr>> {
+/// The per-curve styles of a theme's `PlotStyle` list: what an explicit
+/// `PlotStyle` is drawn over.
+fn theme_curve_styles(opt: &Expr) -> Option<Vec<Expr>> {
   let Expr::Rule {
     pattern,
     replacement,
@@ -19221,24 +19518,10 @@ fn theme_curve_base(opt: &Expr) -> Option<Vec<Expr>> {
   if !matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PlotStyle") {
     return None;
   }
-  let Expr::List(styles) = replacement.as_ref() else {
-    return None;
-  };
-  let Some(Expr::FunctionCall { name, args }) = styles.first() else {
-    return None;
-  };
-  if name != "Directive" {
-    return None;
+  match replacement.as_ref() {
+    Expr::List(styles) if !styles.is_empty() => Some(styles.to_vec()),
+    _ => None,
   }
-  let base: Vec<Expr> = args
-    .iter()
-    .filter(|a| {
-      !matches!(a, Expr::FunctionCall { name, .. }
-        if matches!(name.as_str(), "RGBColor" | "Hue" | "GrayLevel"))
-    })
-    .cloned()
-    .collect();
-  (!base.is_empty()).then_some(base)
 }
 
 /// Parse a `GridLines` option value into per-axis (x, y) specifications.
@@ -19739,6 +20022,10 @@ pub(crate) struct FrameLabels {
   /// The bottom, left, top and right labels given as an empty string —
   /// blank labels, which a plot still makes room for, unlike `None`.
   pub blank: [bool; 4],
+  /// The angle (radians, counterclockwise) a `Rotate[label, θ]` turns the
+  /// bottom, left, top and right labels by, beyond their edge's own
+  /// orientation.
+  pub rotations: [f64; 4],
 }
 
 impl FrameLabels {
@@ -20045,6 +20332,19 @@ pub(crate) fn parse_explicit_tick_entries(
         let label_expr =
           crate::functions::graphics::style_forms_as_style(&label_expr)
             .unwrap_or(label_expr);
+        // `Rotate[label, θ]` turns the label by θ counterclockwise: it is
+        // set as a picture of the turned label.
+        if let Some(picture) = crate::functions::graphics::rotated_label_svg(
+          &label_expr,
+          plot_padding::TICK_FONT,
+        ) {
+          return Some(ExplicitTick {
+            pos,
+            label: picture,
+            len: pair.get(2).and_then(tick_len),
+            style: pair.get(3).and_then(parse_style_directives),
+          });
+        }
         // An expression the plain-text label reader has no reading for
         // (`-Infinity`, i.e. `DirectedInfinity[-1]`) is still typeset the
         // way a graphic's `Text` sets it — `{-0.05, -Infinity}` labels its
@@ -20549,6 +20849,7 @@ pub(crate) fn apply_frame_label_option(value: &Expr, opts: &mut PlotOptions) {
   if !right.is_empty() {
     opts.frame_label_right = Some(right);
   }
+  opts.frame_label_rotations = fl.rotations;
 }
 
 /// Parse a `FrameLabel` option value, supporting both forms:
@@ -20579,62 +20880,60 @@ fn parse_frame_label_edges(value: &Expr) -> FrameLabels {
     if items.len() == 2
       && let (Expr::List(lr), Expr::List(bt)) = (&items[0], &items[1])
     {
-      if let Some(e) = lr.first() {
-        out.left = frame_label_entry(e);
-        out.pictures[1] = frame_label_picture(e);
-        out.blank[1] = is_blank_label(e);
-      }
-      if let Some(e) = lr.get(1) {
-        out.right = frame_label_entry(e);
-        out.pictures[3] = frame_label_picture(e);
-        out.blank[3] = is_blank_label(e);
-      }
-      if let Some(e) = bt.first() {
-        out.bottom = frame_label_entry(e);
-        out.bottom_graphic = frame_label_graphic(e);
-        out.pictures[0] = frame_label_picture(e);
-        out.blank[0] = is_blank_label(e);
-      }
-      if let Some(e) = bt.get(1) {
-        out.top = frame_label_entry(e);
-        out.top_graphic = frame_label_graphic(e);
-        out.pictures[2] = frame_label_picture(e);
-        out.blank[2] = is_blank_label(e);
+      for (edge, e) in [
+        (1, lr.first()),
+        (3, lr.get(1)),
+        (0, bt.first()),
+        (2, bt.get(1)),
+      ] {
+        if let Some(e) = e {
+          set_frame_label_edge(&mut out, edge, e);
+        }
       }
       return out;
     }
-    // 2-element form `{bottom, left}`.
-    if let Some(e) = items.first() {
-      out.bottom = frame_label_entry(e);
-      out.bottom_graphic = frame_label_graphic(e);
-      out.pictures[0] = frame_label_picture(e);
-      out.blank[0] = is_blank_label(e);
-    }
-    if let Some(e) = items.get(1) {
-      out.left = frame_label_entry(e);
-      out.pictures[1] = frame_label_picture(e);
-      out.blank[1] = is_blank_label(e);
-    }
-    // Flat 4-element form `{bottom, left, top, right}`.
-    if let Some(e) = items.get(2) {
-      out.top = frame_label_entry(e);
-      out.top_graphic = frame_label_graphic(e);
-      out.pictures[2] = frame_label_picture(e);
-      out.blank[2] = is_blank_label(e);
-    }
-    if let Some(e) = items.get(3) {
-      out.right = frame_label_entry(e);
-      out.pictures[3] = frame_label_picture(e);
-      out.blank[3] = is_blank_label(e);
+    // 2-element form `{bottom, left}`, or the flat 4-element form
+    // `{bottom, left, top, right}`.
+    for (edge, e) in items.iter().take(4).enumerate() {
+      set_frame_label_edge(&mut out, edge, e);
     }
   } else {
     // A bare label labels the bottom edge.
-    out.bottom = frame_label_entry(&val);
-    out.bottom_graphic = frame_label_graphic(&val);
-    out.pictures[0] = frame_label_picture(&val);
-    out.blank[0] = is_blank_label(&val);
+    set_frame_label_edge(&mut out, 0, &val);
   }
   out
+}
+
+/// Record the `FrameLabel` entry `e` of `edge` (bottom, left, top, right).
+/// A `Rotate[label, θ]` turns the label by θ beyond its edge's own
+/// orientation: the angle is kept in [`FrameLabels::rotations`] and the
+/// label itself parsed like any other.
+fn set_frame_label_edge(out: &mut FrameLabels, edge: usize, e: &Expr) {
+  let mut e = e;
+  let mut angle = 0.0;
+  while let Expr::FunctionCall { name, args } = e
+    && name == "Rotate"
+    && args.len() == 2
+    && let Some(a) = crate::functions::graphics::rotation_angle(&args[1])
+  {
+    angle += a;
+    e = &args[0];
+  }
+  out.rotations[edge] = angle;
+  let text = frame_label_entry(e);
+  match edge {
+    0 => out.bottom = text,
+    1 => out.left = text,
+    2 => out.top = text,
+    _ => out.right = text,
+  }
+  match edge {
+    0 => out.bottom_graphic = frame_label_graphic(e),
+    2 => out.top_graphic = frame_label_graphic(e),
+    _ => {}
+  }
+  out.pictures[edge] = frame_label_picture(e);
+  out.blank[edge] = is_blank_label(e);
 }
 
 /// Parse PlotLegends option value into a list of legend strings.
@@ -21281,6 +21580,8 @@ pub(crate) struct PlotRangeOverrides {
   /// domain, reaching to 0 when close if `Some(true)` (see
   /// [`plot_range_x_from_points`]).
   pub x_from_points: Option<bool>,
+  /// The given `x` range is drawn with the automatic padding around it.
+  pub x_padded: bool,
   pub aspect_ratio: Option<f64>,
   /// `AspectRatio -> Automatic`.
   pub aspect_automatic: bool,
@@ -23250,15 +23551,13 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for (s, grid) in source.series.iter_mut().zip(&plot_opts.mesh_full_points) {
     s.mesh_full_points.clone_from(grid);
   }
-  apply_filling_rules_to_source(&mut source, &plot_opts);
 
   // Return -Graphics- as the text representation
   Ok(crate::graphics_result_with_source(svg, source))
 }
 
-/// `build_plot_source` only knows the single global `Filling` mode; a
-/// per-series `Filling -> {i -> spec, …}` rule list is resolved here
-/// instead, so `source.series[i].filling` (which `Part`/`First` reads to
+/// Resolves a per-series `Filling -> {i -> spec, …}` rule list (beyond
+/// the single global `Filling` mode) for `build_plot_source`, so `source.series[i].filling` (which `Part`/`First` reads to
 /// reconstitute the plot's primitives, and which `Show` reads to re-render
 /// it) reflects each series' own target rather than staying unfilled.
 /// A curve-to-curve target (`{i -> {j}}`) is kept as `SeriesFilling::Series`.

@@ -17311,6 +17311,9 @@ fn primitive_root_polynomial(poly: &Expr, var: &str) -> Option<Expr> {
 pub fn transcendental_root_value(f: &Expr, x0: &Expr) -> Option<Expr> {
   let t = Expr::Identifier("Internal`RootVariable".to_string());
   let applied = crate::evaluator::apply_function_to_arg(f, &t).ok()?;
+  if crate::functions::math_ast::try_eval_to_f64(x0).is_none() {
+    return complex_transcendental_root_value(&applied, &t, x0);
+  }
   let found = crate::evaluator::evaluate_expr_to_expr(&call(
     "Quiet",
     vec![call(
@@ -17355,13 +17358,85 @@ pub fn transcendental_root_value(f: &Expr, x0: &Expr) -> Option<Expr> {
     "SetPrecision",
     vec![replacement.as_ref().clone(), Expr::Integer(40)],
   ))?;
-  for _ in 0..4 {
-    x = eval(call(
-      "N",
+  // A multiple zero converges only linearly, losing digits on the way:
+  // up to 40 steps, each iterate reset to 40 digits.
+  for _ in 0..40 {
+    let next = eval(call(
+      "SetPrecision",
       vec![substitute_expr(&step, &t, &x), Expr::Integer(40)],
     ))?;
+    let moved = eval(call1(
+      "N",
+      call("Abs", vec![call("Subtract", vec![next.clone(), x])]),
+    ))
+    .and_then(|d| crate::functions::math_ast::try_eval_to_f64(&d));
+    x = next;
+    let scale = crate::functions::math_ast::try_eval_to_f64(&x)?
+      .abs()
+      .max(1.0);
+    if moved.is_none_or(|d| d <= 1e-25 * scale) {
+      break;
+    }
   }
   crate::functions::math_ast::try_eval_to_f64(&x).map(Expr::Real)
+}
+
+/// A complex machine number `re + im I` (a real when `im` is zero).
+pub(crate) fn complex_machine_value(re: f64, im: f64) -> Expr {
+  if im == 0.0 {
+    Expr::Real(re)
+  } else {
+    let raw = call("Complex", vec![Expr::Real(re), Expr::Real(im)]);
+    crate::evaluator::evaluate_expr_to_expr(&raw).unwrap_or(raw)
+  }
+}
+
+/// The zero of `applied` (a function of `t`) near the complex number `x0`:
+/// Newton's method at 40 digits from `x0`, as a complex machine number, or
+/// None when `x0` is not close to a zero.
+fn complex_transcendental_root_value(
+  applied: &Expr,
+  t: &Expr,
+  x0: &Expr,
+) -> Option<Expr> {
+  let (re0, im0) = expr_to_complex_f64(
+    &crate::evaluator::evaluate_expr_to_expr(&call1("N", x0.clone())).ok()?,
+  )?;
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let derivative = eval(call("D", vec![applied.clone(), t.clone()]))?;
+  let step = call(
+    "Times",
+    vec![
+      applied.clone(),
+      call("Power", vec![derivative, Expr::Integer(-1)]),
+    ],
+  );
+  let mut x = eval(call("SetPrecision", vec![x0.clone(), Expr::Integer(40)]))?;
+  // A multiple zero converges only linearly: up to 40 steps.
+  for _ in 0..40 {
+    let dx = eval(call(
+      "N",
+      vec![substitute_expr(&step, t, &x), Expr::Integer(40)],
+    ))?;
+    let (dre, dim) = expr_to_complex_f64(&eval(call1("N", dx.clone()))?)?;
+    let moved = dre.hypot(dim);
+    // Near a multiple zero each step loses digits: the iterate is reset to
+    // 40 digits.
+    x = eval(call(
+      "SetPrecision",
+      vec![
+        call("Plus", vec![x, call("Times", vec![Expr::Integer(-1), dx])]),
+        Expr::Integer(40),
+      ],
+    ))?;
+    if moved <= 1e-25 * re0.hypot(im0).max(1.0) {
+      break;
+    }
+  }
+  let (re, im) = expr_to_complex_f64(&eval(call1("N", x))?)?;
+  let scale = re0.hypot(im0).max(1.0);
+  ((re - re0).hypot(im - im0) <= 1e-6 * scale)
+    .then(|| complex_machine_value(re, im))
 }
 
 /// `Root[{f, x0}]` — the root of the transcendental function `f` that the
@@ -20431,21 +20506,25 @@ fn find_root_multivariate(
   // then cost a pass over each equation, where the symbolic Jacobian of a
   // large stage-by-stage model took most of a minute to differentiate and
   // simplify, and every entry was re-evaluated as an expression.
-  // Only for larger systems: a small one keeps the expression evaluation,
-  // whose last digits agree with Wolfram's.
-  let compiled: Option<Vec<NumNode>> = if n >= 8 {
-    eqns
-      .iter()
-      .map(|f| compile_numeric(f, &vars).filter(|node| !node.has_fallback()))
-      .collect()
-  } else {
-    None
-  };
+  // The Jacobian comes from the compiled gradient for systems of every
+  // size: differentiating and simplifying even a three-equation
+  // phase-equilibrium model symbolically took most of a second per
+  // FindRoot call, so a loop of a hundred solves (one per mole fraction)
+  // took over a minute. The residuals of a small system are still
+  // evaluated as expressions (see `compiled_residuals`), whose last digits
+  // agree with Wolfram's; the Jacobian only steers the Newton steps and
+  // does not change the root they converge to.
+  let compiled: Option<Vec<NumNode>> = eqns
+    .iter()
+    .map(|f| compile_numeric(f, &vars).filter(|node| !node.has_fallback()))
+    .collect();
+  let compiled_residuals = n >= 8;
   let mut jac: Vec<Vec<Option<Expr>>> = Vec::with_capacity(n);
   for f in &eqns {
     if compiled.is_some() {
-      // Not used: the compiled gradient stands for every entry.
-      jac.push(vec![Some(Expr::Integer(0)); n]);
+      // The compiled gradient stands for every entry; where it comes out
+      // non-finite, a central difference does.
+      jac.push(vec![None; n]);
       continue;
     }
     let mut row = Vec::with_capacity(n);
@@ -20476,9 +20555,10 @@ fn find_root_multivariate(
   // then cheaply rank-1 updated from the step already taken, so each
   // further iteration costs exactly the `n` evaluations needed for the
   // residual itself.
-  let needs_finite_diff = jac
-    .iter()
-    .any(|row| row.iter().any(std::option::Option::is_none));
+  let needs_finite_diff = compiled.is_none()
+    && jac
+      .iter()
+      .any(|row| row.iter().any(std::option::Option::is_none));
   let tol = 1e-13;
 
   // The point with the smallest residual seen so far, and that residual.
@@ -20681,7 +20761,7 @@ fn find_root_multivariate(
     // above already avoids by updating `best_x` right after each step.
     let eval_residual =
       |x: &[f64]| -> Result<(Vec<f64>, f64), InterpreterError> {
-        if let Some(nodes) = &compiled {
+        if let Some(nodes) = compiled.as_ref().filter(|_| compiled_residuals) {
           let fv: Vec<f64> = nodes.iter().map(|node| node.eval(x)).collect();
           if fv.iter().all(|v| v.is_finite()) {
             let resid = fv.iter().fold(0.0f64, |a, &b| a.max(b.abs()));
@@ -27882,15 +27962,22 @@ fn specialize_periodic_solution(
   ))?)?;
 
   // Numeric bounds on `var` taken from the inequality operands.
+  // A bound on `Abs[var]` bounds `var` on both sides: `Abs[z] < 4` gives
+  // -4 and 4.
   let mut x_bounds: Vec<f64> = Vec::new();
+  let abs_of_var = format!("Abs[{var_name}]");
   for ineq in ineqs {
     if let Expr::Comparison { operands, .. } = ineq {
+      let on_abs = operands.iter().any(|op| expr_to_string(op) == abs_of_var);
       for op in operands {
         if expr_to_string(op) == var_name {
           continue;
         }
         if let Some(v) = try_eval_to_f64(op) {
           x_bounds.push(v);
+          if on_abs {
+            x_bounds.push(-v);
+          }
         }
       }
     }

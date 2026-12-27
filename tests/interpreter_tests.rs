@@ -7626,6 +7626,43 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_curve_tooltips_survive_show() {
+    // `Show` redraws the plots it is given. Regression: the redrawn curves
+    // lost their `Tooltip` labels, whether merged with another plot or
+    // layered with plain graphics.
+    let count = |code: &str, tip: &str| {
+      clear_state();
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      let hex = tip.bytes().fold(String::new(), |mut acc, b| {
+        use std::fmt::Write;
+        let _ = write!(acc, "{b:02x}");
+        acc
+      });
+      svg.matches(&format!("woxi-tip-{hex}\"")).count()
+    };
+    let plot = "Plot[{Tooltip[x, \"line\"], x^2, Tooltip[x^3, \"cubic\"]}, \
+                {x, 0, 1}]";
+    for code in [
+      format!("Show[{plot}, ImageSize -> 300]"),
+      format!("Show[{plot}, Plot[1 - x, {{x, 0, 1}}]]"),
+      format!("Show[Plot[1 - x, {{x, 0, 1}}], {plot}]"),
+      format!("Show[{plot}, Graphics[Point[{{0, 0}}]]]"),
+      format!("Show[Graphics[Point[{{0, 0}}]], {plot}]"),
+    ] {
+      assert!(count(&code, "line") > 0, "{code}");
+      assert!(count(&code, "cubic") > 0, "{code}");
+    }
+    // Curves without a label get none.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Show[Plot[{x, x^2}, {x, 0, 1}], \
+       Graphics[Point[{0, 0}]]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(!svg.contains("woxi-tip-"));
+  }
+
+  #[test]
   fn test_tooltip_label_shows_private_use_characters_visibly() {
     // A tooltip label is shown in an ordinary UI font, which has no glyph
     // for Wolfram's private-use characters. Regression: `\[Wolf]` (U+F720)
@@ -9532,6 +9569,31 @@ font-size=\"90%\">i</tspan>"
         .unwrap(),
       "Hold[\\!\\(\\*FormBox[RowBox[{\"g\", \"(\", RowBox[{\"x\", \",\", \"y\", \",\", \"z\"}], \")\"}], TraditionalForm]\\)]",
     );
+  }
+
+  #[test]
+  fn test_to_string_of_held_form_wrapper_typesets_held_content() {
+    // HoldForm prints as its bare content in OutputForm, so a held
+    // TraditionalForm is typeset like the unheld one, and what it holds
+    // stays unevaluated: the Limit is a `lim`, not its value.
+    clear_state();
+    assert_eq!(
+      interpret(
+        "ToString[HoldForm[TraditionalForm[Limit[(x - 1)/(x^2 - 1), x -> 1]]]]"
+      )
+      .unwrap(),
+      "DisplayForm[FormBox[RowBox[{UnderscriptBox[lim, RowBox[{x, →, 1}]],  , FractionBox[RowBox[{x, -, 1}], RowBox[{SuperscriptBox[x, 2], -, 1}]]}], TraditionalForm]]",
+    );
+    assert_eq!(
+      interpret("ToString[HoldForm[StandardForm[1 + 1]]]").unwrap(),
+      "DisplayForm[RowBox[{1, +, 1}]]",
+    );
+    assert_eq!(
+      interpret("ToString[HoldForm[TeXForm[1 + 1]]]").unwrap(),
+      "1+1",
+    );
+    // Any other held expression still prints as its content.
+    assert_eq!(interpret("ToString[HoldForm[1 + 1]]").unwrap(), "1 + 1");
   }
 
   #[test]

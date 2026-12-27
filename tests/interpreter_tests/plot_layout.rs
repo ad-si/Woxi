@@ -654,6 +654,41 @@ mod framed_axes {
       0
     );
   }
+
+  /// Positions of the axis hairlines and of the first curve-colored
+  /// element (the filling or the curve) in the SVG.
+  fn axis_and_curve_positions(expr: &str, curve: &str) -> (Vec<usize>, usize) {
+    let svg = svg_of(expr);
+    let axes = svg
+      .match_indices("stroke=\"#666666\" stroke-width=\"2\" points=")
+      .map(|(i, _)| i)
+      .collect();
+    (axes, svg.find(curve).expect("curve drawn"))
+  }
+
+  // WL draws the axes in front of the plot ("AxesInFront" -> True): a
+  // white filling hides the grid lines beneath it but not the axes.
+  #[test]
+  fn axes_lie_over_the_filling_and_the_curves() {
+    let (axes, fill) = axis_and_curve_positions(
+      "Plot[x^2 - 1, {x, -2, 2}, Frame -> True, Filling -> Bottom, \
+       FillingStyle -> Red]",
+      "fill=\"#FF0000\"",
+    );
+    assert_eq!(axes.len(), 2);
+    assert!(axes.iter().all(|&a| a > fill), "{axes:?} vs fill at {fill}");
+
+    let (axes, curve) = axis_and_curve_positions(
+      "Show[Plot[x^2 - 1, {x, -2, 2}, Frame -> True], \
+       Plot[1 - x^2, {x, -2, 2}, PlotStyle -> Red, Filling -> Bottom]]",
+      "stroke=\"#FF0000\"",
+    );
+    assert_eq!(axes.len(), 2);
+    assert!(
+      axes.iter().all(|&a| a > curve),
+      "{axes:?} vs curve at {curve}"
+    );
+  }
 }
 
 // ListPolarPlot draws its points at ListPlot's automatic size (WL 15:
@@ -3144,6 +3179,84 @@ mod decimal_range_tick_step {
       labels("ListPlot[{{0, 0}}, PlotRange -> {{-2, 2}, {-0.4, 0.4}}]"),
       ["-2", "-1", "1", "2", "-0.4", "-0.2", "0.2", "0.4"]
     );
+  }
+}
+
+mod rotated_frame_labels {
+  use super::*;
+
+  // `Rotate[label, θ]` as a `FrameLabel` turns the label by θ beyond its
+  // edge's own orientation instead of drawing it as unrotated text: a half
+  // turn on the bottom edge sets it upside down, about its own center.
+  #[test]
+  fn bottom_frame_label_turns_by_its_angle() {
+    let svg = svg_of(
+      "Plot[x, {x, 0, 1}, Frame -> True, FrameLabel -> {Rotate[\"abc\", Pi], \
+       \"y\"}]",
+    );
+    let at = svg.find(">abc</text>").expect("label text");
+    let group = &svg[svg[..at].rfind("<g transform=").unwrap()..at];
+    assert!(group.contains("rotate(-180.0000)"), "{group}");
+    // The side label keeps its own quarter turn, unturned by a `Rotate`.
+    let at = svg.find(">y</text>").expect("side label");
+    let text = &svg[svg[..at].rfind("<text ").unwrap()..at];
+    assert!(text.contains("rotate(-90,"), "{text}");
+    assert_eq!(svg.matches("rotate(-180.0000)").count(), 1);
+  }
+
+  // `Show` draws the plot's captions itself and turns them the same way.
+  #[test]
+  fn shown_frame_label_turns_by_its_angle() {
+    let svg = svg_of(
+      "Show[Plot[x, {x, 0, 1}, Frame -> True, FrameLabel -> \
+       {Rotate[\"abc\", Pi], \"y\"}], Graphics[{}]]",
+    );
+    let at = svg.find(">abc</text>").expect("label text");
+    let group = &svg[svg[..at].rfind("<g transform=").unwrap()..at];
+    assert!(group.contains("rotate(-180.0000)"), "{group}");
+    assert_eq!(svg.matches("rotate(-180.0000)").count(), 1);
+  }
+
+  // A quarter turn stands the bottom label on end: it reaches its length
+  // below the frame, so the frame leaves that much room for it.
+  #[test]
+  fn quarter_turned_bottom_label_takes_its_length_below_the_frame() {
+    let height = |label: &str| {
+      let svg = svg_of(&format!(
+        "Plot[x, {{x, 0, 1}}, Frame -> True, FrameLabel -> {label}, \
+         ImageSize -> {{300, 300}}, AspectRatio -> Full]"
+      ));
+      curve_extent(&svg).1
+    };
+    let plain = height("\"a long bottom label\"");
+    let turned = height("Rotate[\"a long bottom label\", Pi/2]");
+    assert!(turned < plain - 100.0, "plain {plain}, turned {turned}");
+    // A half turn keeps the label's extent.
+    assert_eq!(height("Rotate[\"a long bottom label\", Pi]"), plain);
+  }
+
+  // `Rotate[label, θ]` as an explicit tick label is drawn turned: a picture
+  // of the label turned by θ counterclockwise, as large as its turned box.
+  #[test]
+  fn tick_label_turns_by_its_angle() {
+    let svg = svg_of(
+      "Plot[x, {x, 0, 1}, Frame -> True, FrameTicks -> {{None, None}, \
+       {{{0, Rotate[\"zero\", Pi/2]}, {1, \"one\"}}, None}}]",
+    );
+    let at = svg.find("rotate(-90.0000)").expect("turned tick label");
+    let picture = &svg[svg[..at].rfind("<svg ").unwrap()..at];
+    // Turned a quarter, the word stands taller than it is wide.
+    let attr = |name: &str| -> f64 {
+      let start =
+        picture.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      picture[start..start + picture[start..].find('"').unwrap()]
+        .parse()
+        .unwrap()
+    };
+    assert!(attr("height") > attr("width"), "{picture}");
+    assert!(svg[at..].contains(">zero</text>"));
+    // The label without a `Rotate` stays plain text.
+    assert!(svg.contains(">one</text>"));
   }
 }
 
