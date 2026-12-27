@@ -2,6 +2,34 @@
 
 # Unreleased
 
+- A `Grid` with `Frame -> All` keeps all its lines when `Dividers` rules
+    (`Dividers -> {2 -> Red, 2 -> Red}`) restyle only some of them.
+- Woxi Studio restores a saved `Manipulate` value that is only among the
+    choices of a list following another control (`{k, Range[n]}`).
+- The automatic range of a `ParametricPlot3D` curve drops outlying
+    stretches axis by axis, as `Plot` does, so a trajectory whose transient
+    shoots far out is framed where it settles.
+- `Row[…, Frame -> True]` honors `FrameMargins`, as a label in a picture and
+    on its own. The `Background` of a picture label covers its digits as
+    drawn, so a line under a distance label no longer runs through them.
+- A styled `PaneSelector` in a `Grid`, `Column` or `Row` draws its selected
+    pane instead of its source, and reserves the size of its largest pane.
+    `LineSpacing` sets the line pitch of multi-line strings, whose width is
+    now measured correctly when they hold symbols. `ElementData` knows the
+    `"Valence"` of the elements.
+- `Reduce[f[z] == 0 && Abs[z] < r, z]` solves transcendental equations of
+    entire functions (built from polynomials, `Exp`, `Sin`, `Cos`, `Sinh`,
+    `Cosh`) in a disk. It used to answer `False`. Zeros are exact where
+    simple and otherwise `Root[{f, z0}]` objects, and `N` evaluates those for
+    complex `z0` and multiple zeros. `Abs[z] < r` now bounds periodic `Solve`
+    families on both sides, and bounded trigonometric `Reduce` results are
+    in increasing order. (#4449)
+- `LocatorPane` draws its locators on a picture inside a display wrapper
+    (`LocatorPane[pts, Labeled[Plot[…], "time", Bottom]]`), and
+    `ParametricPlot[…, PlotRange -> {min, max}]` keeps the default padding
+    of the horizontal axis.
+- Formulas in the text of a notebook keep the grouping of products written
+    without a sign: `1/(2k)` and `x^(2n)` instead of `1/2k` and `x^2n`.
 - A line along the edge of a `Graphics`' explicit `PlotRange` is drawn at its
     whole width instead of being cut in half.
 - Woxi Studio wraps long code without spaces inside its cell, where the end
@@ -469,6 +497,9 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Woxi Studio: a `Manipulate` output larger than the `ContentSize` keeps its
+    size and scrolls inside that area, where it used to be scaled down to the
+    width of the cell.
 - Woxi Studio: a slider with an explicit step (`{w, 0, 180, 1}`) keeps it
     when the body assigns a value between two steps, instead of switching to
     a hundredth of its range.

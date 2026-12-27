@@ -7663,6 +7663,27 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_grid_tooltip_cells_are_marked_as_hover_regions() {
+    // `Tooltip[label, tip]` cells of a `Grid` are grouped under a hover id
+    // carrying the tip (hex-encoded), also when wrapped in `Item`; plain
+    // cells and empty tips are not. Regression: grid cells dropped the tip.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Grid[{{Tooltip[Style[\"ab\", Red], \"first\"], \"cd\",        Item[Tooltip[\"ef\", \"third\"]], Tooltip[\"gh\", \"\"]}}], \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(svg.matches("woxi-tip-").count(), 2, "{svg}");
+    // "first" and "third".
+    assert!(svg.contains("woxi-tip-6669727374\""), "{svg}");
+    assert!(svg.contains("woxi-tip-7468697264\""), "{svg}");
+    // The group holds the label's own text.
+    let start = svg.find("woxi-tip-6669727374").unwrap();
+    let group = &svg[start..start + svg[start..].find("</g>").unwrap()];
+    assert!(group.contains(">ab</text>"), "{group}");
+    assert!(!group.contains(">cd</text>"), "{group}");
+  }
+
+  #[test]
   fn test_tooltip_label_shows_private_use_characters_visibly() {
     // A tooltip label is shown in an ordinary UI font, which has no glyph
     // for Wolfram's private-use characters. Regression: `\[Wolf]` (U+F720)
@@ -9569,6 +9590,31 @@ font-size=\"90%\">i</tspan>"
         .unwrap(),
       "Hold[\\!\\(\\*FormBox[RowBox[{\"g\", \"(\", RowBox[{\"x\", \",\", \"y\", \",\", \"z\"}], \")\"}], TraditionalForm]\\)]",
     );
+  }
+
+  #[test]
+  fn test_to_string_of_held_form_wrapper_typesets_held_content() {
+    // HoldForm prints as its bare content in OutputForm, so a held
+    // TraditionalForm is typeset like the unheld one, and what it holds
+    // stays unevaluated: the Limit is a `lim`, not its value.
+    clear_state();
+    assert_eq!(
+      interpret(
+        "ToString[HoldForm[TraditionalForm[Limit[(x - 1)/(x^2 - 1), x -> 1]]]]"
+      )
+      .unwrap(),
+      "DisplayForm[FormBox[RowBox[{UnderscriptBox[lim, RowBox[{x, →, 1}]],  , FractionBox[RowBox[{x, -, 1}], RowBox[{SuperscriptBox[x, 2], -, 1}]]}], TraditionalForm]]",
+    );
+    assert_eq!(
+      interpret("ToString[HoldForm[StandardForm[1 + 1]]]").unwrap(),
+      "DisplayForm[RowBox[{1, +, 1}]]",
+    );
+    assert_eq!(
+      interpret("ToString[HoldForm[TeXForm[1 + 1]]]").unwrap(),
+      "1+1",
+    );
+    // Any other held expression still prints as its content.
+    assert_eq!(interpret("ToString[HoldForm[1 + 1]]").unwrap(), "1 + 1");
   }
 
   #[test]
