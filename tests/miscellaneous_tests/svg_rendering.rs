@@ -1599,7 +1599,23 @@ mod tests {
       let svg = box_string_to_svg("v=\\!\\(\\*SqrtBox[\\(s\\)]\\)");
       assert_eq!(
         svg,
-        "v=\u{221A}<tspan text-decoration=\"overline\">s</tspan>"
+        "v=<tspan font-size=\"130%\" baseline-shift=\"0.063em\" letter-spacing=\"-0.07em\">\u{221A}</tspan>\
+         <tspan text-decoration=\"overline\">s</tspan>"
+      );
+    }
+
+    #[test]
+    fn box_string_sqrtbox_sign_meets_its_vinculum() {
+      // The overline vinculum sits at the font's ascent, above the top of
+      // a text-sized `\u{221A}`; the sign is enlarged, raised and kerned
+      // toward the radicand so its tip joins the bar instead of leaving it
+      // floating. The same holds for a `RadicalBox` with its index.
+      let svg = box_string_to_svg("\\!\\(\\*RadicalBox[\\(x\\), \\(3\\)]\\)");
+      assert_eq!(
+        svg,
+        "<tspan baseline-shift=\"super\" font-size=\"70%\">3</tspan>\
+         <tspan font-size=\"130%\" baseline-shift=\"0.063em\" letter-spacing=\"-0.07em\">\u{221A}</tspan>\
+         <tspan text-decoration=\"overline\">x</tspan>"
       );
     }
 
@@ -1959,7 +1975,7 @@ mod tests {
       .expect("interpret should succeed");
       assert!(
         svg.contains(
-          "\u{221A}<tspan text-decoration=\"overline\">\
+          "\u{221A}</tspan><tspan text-decoration=\"overline\">\
            <tspan font-style=\"italic\">s</tspan></tspan>"
         ),
         "SqrtBox not rendered in FrameLabel: {svg}"
