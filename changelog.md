@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- Woxi Studio shows a `Manipulate` readout written as a product with a
+    `Dynamic` factor (`"z = " Dynamic[z]`) as the caption followed by the
+    live value; it used to print the held source `z = *Dynamic[z]`.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
