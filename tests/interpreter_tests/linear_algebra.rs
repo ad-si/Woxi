@@ -6398,6 +6398,41 @@ mod nonlinear_model_fit {
     );
   }
 
+  // Regression: the derivative of `(x/q)^r` in `r` is `0 Log[0]` at `x = 0`,
+  // where the model itself is fine. That one data point made the whole
+  // gradient NaN, and every method returned its starting values.
+  #[test]
+  fn fit_moves_past_a_point_with_an_indeterminate_derivative() {
+    for method in [
+      "Automatic",
+      "\"Gradient\"",
+      "\"ConjugateGradient\"",
+      "\"QuasiNewton\"",
+      "\"Newton\"",
+      "\"LevenbergMarquardt\"",
+    ] {
+      assert_eq!(
+        interpret(&format!(
+          "d = Table[{{x, 7. (x/3)^2.5/(1 + (x/3)^2.5)}}, {{x, 0, 12}}]; \
+           Round[{{p, q, r}} /. NonlinearModelFit[d, p (1 - 1/(1 + (x/q)^r)), \
+           {{{{p, 6}}, {{q, 4}}, {{r, 2}}}}, x, Method -> {method}]\
+           [\"BestFitParameters\"], 10^-3] == {{7, 3, 5/2}}"
+        ))
+        .unwrap(),
+        "True",
+        "{method}"
+      );
+    }
+    assert_eq!(
+      interpret(
+        "Round[{k, r} /. FindFit[Table[{x, 2. x^1.5}, {x, 0, 6}], k x^r, \
+         {{k, 1}, {r, 1}}, x], 10^-4]"
+      )
+      .unwrap(),
+      "{2, 3/2}"
+    );
+  }
+
   // FittedModel[<|…|>] is a symbolic constructor object like
   // AssessmentFunction/QuestionObject — querying one of its properties must
   // not be misread as calling an unimplemented builtin named "FittedModel".

@@ -13636,9 +13636,27 @@ fn find_fit_weighted(
         let (val, grad) = node.eval_dual(&compiled_point(i, &param_values));
         residuals[i] = (y_vals[i] - val) * scale[i];
         for (k, d) in grad {
-          if k >= n_vars {
-            jacobian[i][k - n_vars] = d * scale[i];
+          if k < n_vars {
+            continue;
           }
+          let j = k - n_vars;
+          // The exact derivative can be indeterminate where the model is
+          // not: `(x/b)^c` at `x = 0` differentiates to `0 Log[0]`. One
+          // such point would turn the whole gradient into NaN and leave
+          // the fit at its starting values, so difference it instead.
+          let slope = if d.is_finite() || !val.is_finite() {
+            d
+          } else {
+            let orig = param_values[j];
+            let h = 1e-6 * orig.abs().max(1.0);
+            param_values[j] = orig + h;
+            let up = node.eval(&compiled_point(i, &param_values));
+            param_values[j] = orig - h;
+            let down = node.eval(&compiled_point(i, &param_values));
+            param_values[j] = orig;
+            (up - down) / (2.0 * h)
+          };
+          jacobian[i][j] = slope * scale[i];
         }
         continue;
       }

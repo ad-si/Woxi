@@ -7249,45 +7249,74 @@ const LABEL_LINE_PITCH_EM: f64 = 4.0 / 3.0;
 /// just these overshoots (a framed column of 18 pt `Subscript`s or
 /// `BaseForm`s is about 26 px per row, not the 30 px that growing it by the
 /// larger overshoot on both sides gave), and sets the line off center by
-/// half their difference; see [`scripted_line_center_offset_em`].
-fn scripted_line_overshoot_em(has_super: bool, has_sub: bool) -> (f64, f64) {
+/// half their difference, so that a subscript, too, stays inside the row.
+///
+/// A script of a script (`E^(-b E^(-k^3 t))`) starts from the raised line of
+/// the one around it, so every nested `<tspan>` is followed and the furthest
+/// reach counts. `flatten_nested_shift_tspans` may have turned such a script
+/// into a sibling span with an `…em` shift of its own size already.
+fn scripted_line_overshoot_em(markup: &str) -> (f64, f64) {
   const ASCENT: f64 = 0.8;
   const DESCENT: f64 = 0.2;
-  let above = if has_super {
-    (SCRIPT_SHIFT_EM + SCRIPT_SCALE * ASCENT - ASCENT).max(0.0)
-  } else {
-    0.0
-  };
-  let below = if has_sub {
-    (SCRIPT_SHIFT_EM + SCRIPT_SCALE * DESCENT - DESCENT).max(0.0)
-  } else {
-    0.0
-  };
+  fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+    let end = tag[start..].find('"')?;
+    Some(&tag[start..start + end])
+  }
+  let (mut above, mut below) = (0.0f64, 0.0f64);
+  if !markup.contains("baseline-shift=") {
+    return (above, below);
+  }
+  // The size of the text inside each open span and the height of its
+  // baseline over the line's, both in ems of the line.
+  let mut open: Vec<(f64, f64)> = vec![(1.0, 0.0)];
+  let mut rest = markup;
+  while let Some(start) = rest.find('<') {
+    let Some(len) = rest[start..].find('>') else {
+      break;
+    };
+    let tag = &rest[start..=start + len];
+    rest = &rest[start + len + 1..];
+    if tag.starts_with("</tspan") {
+      if open.len() > 1 {
+        open.pop();
+      }
+      continue;
+    }
+    if !tag.starts_with("<tspan") || tag.ends_with("/>") {
+      continue;
+    }
+    let (parent_size, parent_rise) = open.last().copied().unwrap_or((1.0, 0.0));
+    let size = attr(tag, "font-size")
+      .and_then(|v| v.strip_suffix('%'))
+      .and_then(|v| v.parse::<f64>().ok())
+      .map_or(parent_size, |percent| parent_size * percent / 100.0);
+    let shift = attr(tag, "baseline-shift");
+    let rise = match shift {
+      Some("super") => parent_rise + SCRIPT_SHIFT_EM * parent_size,
+      Some("sub") => parent_rise - SCRIPT_SHIFT_EM * parent_size,
+      Some(other) => other
+        .strip_suffix("em")
+        .and_then(|v| v.parse::<f64>().ok())
+        .map_or(parent_rise, |em| {
+          parent_rise + em * size + NESTED_CENTRAL_LIFT * (parent_size - size)
+        }),
+      None => parent_rise,
+    };
+    if shift.is_some() {
+      above = above.max(rise + size * ASCENT - ASCENT);
+      below = below.max(size * DESCENT - rise - DESCENT);
+    }
+    open.push((size, rise));
+  }
   (above, below)
 }
 
-/// How far (in ems of the surrounding text) a lowered script
-/// (`baseline-shift="sub"`) in `markup` reaches below the line's own
+/// How far (in ems of the surrounding text) the lowered scripts
+/// (`baseline-shift="sub"`) in `markup` reach below the line's own
 /// descenders; 0 without one.
 pub(crate) fn subscript_overshoot_em(markup: &str) -> f64 {
-  scripted_line_overshoot_em(false, markup.contains("baseline-shift=\"sub\"")).1
-}
-
-/// The height (in ems of the surrounding text) a line needs so that its
-/// raised and lowered scripts stay inside it: one em plus the overshoots
-/// of [`scripted_line_overshoot_em`].
-fn scripted_line_height_em(has_super: bool, has_sub: bool) -> f64 {
-  let (above, below) = scripted_line_overshoot_em(has_super, has_sub);
-  1.0 + above + below
-}
-
-/// How far (in ems, positive downwards) the center of a scripted line's em
-/// box sits from the center of the whole line, scripts included: a line
-/// with a subscript is raised so that its subscript, too, stays inside a
-/// row grown by [`scripted_line_height_em`].
-fn scripted_line_center_offset_em(has_super: bool, has_sub: bool) -> f64 {
-  let (above, below) = scripted_line_overshoot_em(has_super, has_sub);
-  (above - below) / 2.0
+  scripted_line_overshoot_em(markup).1
 }
 
 /// The text of a `Grid` item without the line break it ends in: the front
@@ -47839,13 +47868,11 @@ fn grid_svg_styled_internal_reporting(
           // (its line box and the `TableSpacing` gap below it), which
           // already has room for a script: rows of `Subscript`s are set
           // as far apart as rows of plain text there.
-          let has_super = markup.contains("baseline-shift=\"super\"");
-          let has_sub = markup.contains("baseline-shift=\"sub\"");
-          if (has_super || has_sub) && !is_table_form {
-            cell_h = cell_h
-              .max(pad_y + base * scripted_line_height_em(has_super, has_sub));
-            let offset =
-              base * scripted_line_center_offset_em(has_super, has_sub);
+          let (above, below) = scripted_line_overshoot_em(markup);
+          if (above > 0.0 || below > 0.0) && !is_table_form {
+            cell_h = cell_h.max(pad_y + base * (1.0 + above + below));
+            // Positive downwards: a raised script pushes its line down.
+            let offset = base * (above - below) / 2.0;
             if offset.abs() > row_script_offsets[i].abs() {
               row_script_offsets[i] = offset;
             }
@@ -82118,9 +82145,10 @@ fn holds_stacked_traditional_form(expr: &Expr) -> bool {
         ),
       )
     }
-    // Held code and dynamic content are not typeset formulas.
+    // Held code and dynamic content are not typeset formulas; a `HoldForm`
+    // is, as it displays like its content.
     Expr::FunctionCall { name, .. }
-      if matches!(name.as_str(), "Hold" | "HoldForm" | "Dynamic") =>
+      if matches!(name.as_str(), "Hold" | "Dynamic") =>
     {
       false
     }
@@ -82345,9 +82373,10 @@ fn has_unmapped_subscript(expr: &Expr) -> bool {
         })
       }) || args.first().is_some_and(has_unmapped_subscript)
     }
-    // Held code and dynamic content are not typeset text.
+    // Held code and dynamic content are not typeset text; a `HoldForm` is,
+    // as it displays like its content.
     Expr::FunctionCall { name, .. }
-      if matches!(name.as_str(), "Hold" | "HoldForm" | "Dynamic") =>
+      if matches!(name.as_str(), "Hold" | "Dynamic") =>
     {
       false
     }
@@ -82519,7 +82548,11 @@ fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
     Expr::FunctionCall { name, args }
       if name == "HoldForm" && args.len() == 1 =>
     {
-      stacked_standard_form_svg(label)
+      stacked_standard_form_svg(label).or_else(|| {
+        label_has_unmapped_subscript(label)
+          .then(|| form_box_svg(label))
+          .flatten()
+      })
     }
     // Arithmetic around a formula in `TraditionalForm`
     // (`TraditionalForm[Log[x]]^2`) is typeset like the bare formula, so
@@ -91453,6 +91486,38 @@ mod manipulate_traditional_form_choice_svg_tests {
     assert!(value_label_svgs[1].is_none(), "{value_label_svgs:?}");
     assert_eq!(value_labels[1], "u + v");
     assert!(value_label_svgs[2].is_none());
+  }
+
+  /// A `HoldForm` inside a label is typeset like the formula it holds: a
+  /// subscript without a Unicode form (`c`) was flattened to `rc` when the
+  /// label held its formula, while the same label without the `HoldForm` was
+  /// drawn as a picture. Code in `Hold` stays text.
+  #[test]
+  fn held_formula_choice_labels_keep_their_subscripts() {
+    let ManipulateControl::Discrete {
+      value_labels,
+      value_label_svgs,
+      ..
+    } = discrete_control(
+      "Manipulate[w, {{w, 1, \"law\"}, \
+       {1 -> Row[{\"held\\n\", Style[TraditionalForm[HoldForm[Row[{\"2 \", \
+          Subscript[r, c]}]]], 11]}], \
+        2 -> HoldForm[Subscript[r, c]], \
+        3 -> Row[{\"plain\\n\", TraditionalForm[Subscript[r, c]]}], \
+        4 -> Row[{Hold[Subscript[r, c]]}]}, \
+       ControlType -> PopupMenu}]",
+    )
+    else {
+      panic!("expected a discrete control");
+    };
+    for svg in &value_label_svgs[..3] {
+      let svg = svg.as_deref().unwrap_or_else(|| {
+        panic!("subscript must be typeset: {value_labels:?}")
+      });
+      assert!(svg.starts_with("<svg"), "{svg}");
+      assert!(!svg.contains("HoldForm"), "{svg}");
+    }
+    assert!(value_label_svgs[3].is_none(), "{value_label_svgs:?}");
   }
 
   /// A choice label written as arithmetic over a quoted parameter name

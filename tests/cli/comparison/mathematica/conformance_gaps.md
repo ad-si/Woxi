@@ -5721,6 +5721,18 @@ compared as nominal data), and with `DistanceFunction -> EuclideanDistance`
 the entries are the unevaluated `Abs[EuclideanDistance[a, b]]`. Woxi gives
 `Abs[a - b]` in both.
 
+### `NonlinearModelFit` ignores `AccuracyGoal` and `PrecisionGoal`
+
+Woxi always iterates to the minimum. With low goals WL stops earlier, so the
+fitted parameters differ in the third digit: a Weibull growth curve fitted to
+11 points with `Method -> "Gradient", AccuracyGoal -> 3, PrecisionGoal -> 3`
+is `{48.4087, 30.7875, 3.6906}` in a notebook saved by Mathematica 14.1 and
+`{48.3925, 30.7778, 3.6922}` (a slightly smaller sum of squares) in Woxi.
+
+The same notebook stores the uncentered `RSquared` (`1 - SSE/Σ y²`, `0.9991`).
+Woxi follows wolframscript 15, which reports the centered one (`0.9978`).
+
+
 ### `NonlinearModelFit` with as many parameters as data points
 
 ```wolfram
