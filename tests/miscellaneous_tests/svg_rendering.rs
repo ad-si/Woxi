@@ -2762,6 +2762,49 @@ mod tests {
 
     const LIGHT_INK: &str = "rgb(224,224,224)";
 
+    // A note on a white panel used to be light gray on white in
+    // dark mode, which nobody can read.
+    #[test]
+    fn text_on_a_light_background_is_dark_in_dark_mode() {
+      let note = |style: &str| {
+        format!(
+          "Framed[Style[Column[{{\"note\", Row[{{\"energy \", x}}]}}], 16{style}]]"
+        )
+      };
+      let ink = |svg: &str, word: &str| -> String {
+        let tag = svg
+          .split("<text")
+          .find(|t| t.contains(&format!(">{word}<")))
+          .unwrap_or_else(|| panic!("no {word:?}:\n{svg}"));
+        let fill = tag.split("fill=\"").nth(1).expect("fill");
+        fill.split('"').next().unwrap().to_string()
+      };
+      const DARK: &str = "rgb(0,0,0)";
+      for (style, expected) in [
+        (", Background -> White", DARK),
+        (", Background -> LightYellow", DARK),
+        // The theme's ink is readable on a dark panel and on none at all.
+        (", Background -> Black", "#e0e0e0"),
+        ("", "#e0e0e0"),
+        // A color of its own always wins.
+        (", Red, Background -> White", "rgb(255,0,0)"),
+      ] {
+        let svg = dark_svg(&note(style));
+        // Plain text and the parts of a `Row` are drawn separately.
+        assert_eq!(ink(&svg, "note"), expected, "{style}: {svg}");
+        assert_eq!(ink(&svg, "energy "), expected, "{style}: {svg}");
+      }
+      // A `Text` primitive with a panel of its own.
+      let label = dark_svg(
+        "Graphics[{Circle[], Text[Style[\"note\", Background -> White], {0, 0}]}]",
+      );
+      assert_eq!(ink(&label, "note"), DARK);
+      // The color may be set outside the style with the panel.
+      let nested =
+        dark_svg("Framed[Style[Style[\"note\", Background -> White], Red]]");
+      assert!(nested.contains("rgb(255,0,0)"), "{nested}");
+    }
+
     #[test]
     fn undirected_primitives_are_light_in_dark_mode() {
       for primitive in [

@@ -42,6 +42,14 @@
 - `Element` and `NotElement` are typeset infix with double-struck number
     domains (`x ∈ ℝ`) in StandardForm, and the boxes read back as input.
 - `PDF` evaluates a `FisherHypergeometricDistribution` with explicit counts.
+- `NIntegrate` over a two-dimensional region given by a `Boole` factor
+    (`f[x, y] Boole[x >= y]`) compiles the other factors, which makes it up
+    to about 100 times faster, and a term with a complex coefficient
+    that is switched off no longer turns the result into `… + 0.*I`.
+- Text with a light `Background` and no color of its own is drawn in black
+    in dark mode, where it used to be light gray on white.
+- `\[ExponentialE]` and `\[ImaginaryI]` show as `ⅇ` and `ⅈ` in the code
+    cells of Woxi Studio instead of an empty box.
 - Woxi Studio shows the choices of a `PopupMenu` over images as thumbnails
     and selects the one that was picked; every entry used to read `-Image-`
     and pick the first image.

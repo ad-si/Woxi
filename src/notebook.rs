@@ -3801,6 +3801,11 @@ fn named_char_to_code_op(name: &str) -> Option<&'static str> {
     "And" => "&&",
     "Or" => "||",
     "Cross" => "\\[Cross]",
+    // The private-use code points of the typeset constants (U+F74D, U+F74E)
+    // have no glyph in normal fonts either; the parser reads the Unicode
+    // double-struck letters as the same constants.
+    "ExponentialE" => "\u{2147}",
+    "ImaginaryI" => "\u{2148}",
     // `expr\[Transpose]`/`expr\[ConjugateTranspose]` are the FrontEnd's
     // postfix notation for `Transpose[expr]`/`ConjugateTranspose[expr]`.
     // Their private-use codepoints (U+F3C7, U+F3C9) have no glyph in
@@ -8245,6 +8250,19 @@ Cell["Chapter 2", "Chapter"]
     // The same character as an operator token still becomes `>=`.
     let s = r#"BoxData[RowBox[{"a", "\[GreaterEqual]", "b"}]]"#;
     assert_eq!(extract_cell_content(s), "a>=b");
+  }
+
+  /// The private-use code points of the typeset constants `\[ExponentialE]`
+  /// and `\[ImaginaryI]` have no glyph in normal fonts, so the code cells of
+  /// Woxi Studio showed a box in place of the `ⅇ` of `ⅇ^(-r)`. The Unicode
+  /// letters are drawn, and read back as the same constants.
+  #[test]
+  fn test_typeset_constants_in_code_have_a_glyph() {
+    let s = r#"BoxData[RowBox[{SuperscriptBox["\[ExponentialE]", "2"], "+", RowBox[{"3", "\[ImaginaryI]"}]}]]"#;
+    let code = extract_cell_content(s);
+    assert!(code.contains('ⅇ') && code.contains('ⅈ'), "{code}");
+    assert!(!crate::syntax::has_private_use_char(&code), "{code}");
+    assert_eq!(crate::interpret(&code).unwrap(), "3*I + E^2");
   }
 
   /// `\[CenterDot]` is the dot product a Demonstration's prose writes its
