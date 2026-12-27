@@ -32429,6 +32429,34 @@ mod plot3d {
       assert!((areas[0] - areas[1]).abs() < 0.01 * areas[0], "{areas:?}");
     }
 
+    // The per-series fills of a list line plot survive in its primitives,
+    // so `Part` and `Show` with other graphics still draw them.
+    #[test]
+    fn list_line_plot_filling_rules_kept_in_primitives() {
+      assert_eq!(
+        interpret(
+          "First /@ Split[Head /@ Cases[ListLinePlot[{{1, 2, 3}, {2, 3, 4}, \
+           {0, 1, 2}}, Filling -> {2 -> {3}}][[1]], _Polygon | _Line, Infinity]]"
+        )
+        .unwrap(),
+        "{Polygon, Line}"
+      );
+      assert_eq!(
+        interpret(
+          "Count[Show[ListLinePlot[{{{0, 0}, {1, 1}}, {{0, 1}, {1, 2}}}, \
+           Filling -> {1 -> Axis}], Graphics[Point[{0, 0}]]], _Polygon, \
+           Infinity]"
+        )
+        .unwrap(),
+        "1"
+      );
+      let svg = export_svg(
+        "Show[ListLinePlot[{{1, 2, 3}, {2, 3, 4}, {0, 1, 2}}, \
+         Filling -> {2 -> {3}}], Graphics[Point[{1, 1}]]]",
+      );
+      assert_eq!(svg.matches("<polygon").count(), 1, "{svg}");
+    }
+
     #[test]
     fn plot_filling_between_curves() {
       insta::assert_snapshot!(export_svg(
@@ -72411,7 +72439,7 @@ mod manipulate {
   /// Without an `AnimationRate`, a finite Trigger sweeps its range over
   /// its `DefaultDuration` (5 seconds by default) instead of jumping a
   /// whole step per tick. An explicit step alone keeps per-tick stepping,
-  /// and an infinite sweep has no duration-derived rate.
+  /// and a stepless infinite sweep runs in real time.
   #[test]
   fn trigger_default_duration_sets_the_sweep_rate() {
     let rate = |spec: &str| {
@@ -72452,9 +72480,19 @@ mod manipulate {
       rate("{{x, 0}, 0, 12, ControlType -> Trigger, AnimationRate -> 1}"),
       (Some(2.4), Some(1.0))
     );
-    // An unbounded sweep has no duration to spread over.
+    // A stepless unbounded sweep has no duration to spread over: it runs
+    // in real time, one unit per second, instead of a unit per tick.
     assert_eq!(
       rate("{{x, 0}, 0, Infinity, ControlType -> Trigger}"),
+      (Some(1.0), Some(1.0))
+    );
+    assert_eq!(
+      rate("{{t, 0, \"time\"}, 0, Infinity, ControlType -> Trigger}"),
+      (Some(1.0), Some(1.0))
+    );
+    // An unbounded sweep with an explicit step keeps stepping per tick.
+    assert_eq!(
+      rate("{{x, 0}, 0, Infinity, 1, ControlType -> Trigger}"),
       (None, None)
     );
   }
@@ -98131,6 +98169,157 @@ mod pane_selector_display {
     .unwrap();
     assert!(svg.contains(">neither<"), "{svg}");
     assert!(!svg.contains(">one<") && !svg.contains(">two<"), "{svg}");
+  }
+
+  /// The `width` and `height` of the outermost `<svg>`.
+  fn canvas_size(svg: &str) -> (f64, f64) {
+    let attr = |name: &str| {
+      let start = svg.find(&format!("{name}=\"")).unwrap() + name.len() + 2;
+      svg[start..].split('"').next().unwrap().parse().unwrap()
+    };
+    (attr("width"), attr("height"))
+  }
+
+  /// Regression: under a `Style`, a selector in a `Grid`, `Column` or `Row`
+  /// was printed as the source of the call.
+  #[test]
+  fn styled_selector_in_a_layout_draws_its_pane() {
+    for layout in [
+      r#"Grid[{{Style[SEL, 30], "z"}}]"#,
+      r#"Column[{Style[SEL, 30], "z"}]"#,
+      r#"Row[{Style[SEL, 30], "z"}]"#,
+      r#"Style[Column[{SEL, "z"}], 30]"#,
+      r#"Style[SEL, 30]"#,
+    ] {
+      let code = layout
+        .replace("SEL", r#"PaneSelector[{1 -> "alpha", 2 -> "beta"}, 2]"#);
+      let svg = export_svg(&code);
+      assert!(svg.contains(">beta<"), "{code}: {svg}");
+      assert!(!svg.contains("PaneSelector"), "{code}: {svg}");
+      assert!(!svg.contains("alpha"), "{code}: {svg}");
+      assert!(svg.contains("font-size=\"30\""), "{code}: {svg}");
+    }
+  }
+
+  /// All panes take the space of the largest one (`ImageSize -> All`), so
+  /// a layout keeps its size while its selector switches.
+  #[test]
+  fn selector_reserves_the_size_of_its_largest_pane() {
+    for layout in [
+      r#"Grid[{{Style[SEL, 20], "z"}}]"#,
+      r#"Column[{Style[SEL, 20], "z"}]"#,
+      r#"Row[{Style[SEL, 20], "z"}]"#,
+    ] {
+      let size = |sel: &str, options: &str| {
+        canvas_size(&export_svg(&layout.replace(
+          "SEL",
+          &format!(
+            r#"PaneSelector[{{1 -> "a", 2 -> "a much longer line\nb\nc"}}, {sel}{options}]"#
+          ),
+        )))
+      };
+      assert_eq!(size("1", ""), size("2", ""), "{layout}");
+      let own = size("1", ", ImageSize -> Automatic");
+      let all = size("1", "");
+      assert!(own.0 < all.0 && own.1 < all.1, "{layout}: {own:?} {all:?}");
+    }
+  }
+
+  /// An option in third position is not the default pane.
+  #[test]
+  fn option_is_not_taken_for_the_default_pane() {
+    let svg = export_svg(
+      r#"Column[{PaneSelector[{1 -> "one"}, 7, ImageSize -> Automatic], "z"}]"#,
+    );
+    assert!(!svg.contains("ImageSize"), "{svg}");
+  }
+}
+
+mod width_of_multi_line_strings {
+  use super::*;
+
+  fn canvas_width(code: &str) -> f64 {
+    let svg = export_svg(code);
+    let start = svg.find("width=\"").unwrap() + "width=\"".len();
+    svg[start..].split('"').next().unwrap().parse().unwrap()
+  }
+
+  /// Regression: the lines of a string were measured by their bytes, so a
+  /// line of symbols reserved about three times its width.
+  #[test]
+  fn lines_of_symbols_are_measured_by_character() {
+    for layout in ["TEXT", "Column[{TEXT}]", "Grid[{{TEXT}}]"] {
+      for style in ["", ", \"Label\""] {
+        let width = |text: &str| {
+          canvas_width(
+            &layout.replace("TEXT", &format!("Style[\"{text}\", 16{style}]")),
+          )
+        };
+        let one = width("●●●●●●●●");
+        let two = width("●●●●●●●●\\n●");
+        assert!(
+          (one - two).abs() <= 0.1 * one,
+          "{layout}{style}: {one} vs {two}"
+        );
+      }
+    }
+  }
+
+  /// Regression: a long run of round signs, wider than letters, was cut off
+  /// at the edge of its box.
+  #[test]
+  fn long_run_of_round_signs_fits_its_box() {
+    let run = "●".repeat(40);
+    let width =
+      canvas_width(&format!(r#"Column[{{Style["{run}\na", "Label", 16]}}]"#));
+    assert!(width >= 40.0 * 16.0 * 0.6, "{width}");
+  }
+}
+
+mod line_spacing_of_multi_line_strings {
+  use super::*;
+
+  /// The distances between the lines `a`, `b` and `c` of the picture,
+  /// whether they are spans (`dy`) or texts of their own (`y`).
+  fn pitches(svg: &str) -> Vec<f64> {
+    let number = |tag: &str, name: &str| -> Option<f64> {
+      let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+      tag[start..].split('"').next()?.parse().ok()
+    };
+    let tag_of = |line: &str| {
+      let end = svg.find(&format!(">{line}<")).expect(line);
+      &svg[svg[..end].rfind('<').unwrap()..end]
+    };
+    let (a, b, c) = (tag_of("a"), tag_of("b"), tag_of("c"));
+    if let (Some(first), Some(second)) = (number(b, "dy"), number(c, "dy")) {
+      vec![first, second]
+    } else {
+      let y = |tag| number(tag, "y").unwrap();
+      vec![y(b) - y(a), y(c) - y(b)]
+    }
+  }
+
+  /// Regression: `LineSpacing -> {c, n}` sets the lines of a string `c`
+  /// times its font size plus `n` points apart; it was ignored.
+  #[test]
+  fn sets_the_line_pitch() {
+    for layout in [
+      "Grid[{{TEXT, \"z\"}}]",
+      "Column[{TEXT, \"z\"}]",
+      "Row[{TEXT, \"z\"}]",
+      "TEXT",
+    ] {
+      for (spacing, pitch) in [("{0.5, 0}", 10.0), ("{1.5, 4}", 34.0)] {
+        let code = layout.replace(
+          "TEXT",
+          &format!(r#"Style["a\nb\nc", 20, LineSpacing -> {spacing}]"#),
+        );
+        let svg = export_svg(&code);
+        for p in pitches(&svg) {
+          assert!((p - pitch).abs() < 0.11, "{code}: {p} vs {pitch}: {svg}");
+        }
+      }
+    }
   }
 }
 

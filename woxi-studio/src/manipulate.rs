@@ -13295,6 +13295,22 @@ mod tests {
     assert!(dump.contains("label: \"σ₁₂= \""), "{dump}");
   }
 
+  /// A setter choice whose superscript sits on a lone closing parenthesis
+  /// (`"f(x\!\(\*SuperscriptBox[\()\), \(k\)]\)"`, how the FrontEnd stores
+  /// `f(x)ᵏ` typed with the script on its last character) reads `f(x)ᵏ`,
+  /// not `f(x` and a caret spelling `)^k`.
+  #[test]
+  fn setter_label_raises_script_on_closing_parenthesis() {
+    let code = r#"Manipulate[h, {h, {1 -> "f(x\!\(\*SuperscriptBox[\()\), \(k\)]\)", 2 -> "\!\(\*SuperscriptBox[\(]\), \(2\)]\)"}, ControlType -> Setter}]"#;
+    let expr =
+      woxi::interpret_to_expr(code).expect("Manipulate should parse and hold");
+    let state = ManipulateState::from_expr(&expr).expect("widget should build");
+    let ControlState::Discrete { value_labels, .. } = &state.controls[0] else {
+      panic!("expected a discrete control: {:?}", state.controls[0]);
+    };
+    assert_eq!(value_labels, &["f(x)ᵏ", "]²"], "{:?}", state.controls[0]);
+  }
+
   /// A toggle captioned with a typeset derivative operator
   /// (`\!\(\*FractionBox[\(\[DifferentialD]\), \(\[DifferentialD]x\)]\)`)
   /// reads `ⅆ/ⅆx`, not the evaluated `ⅆ/DifferentialD[x]` source.
@@ -15418,6 +15434,35 @@ mod tests {
       12.0 / 5.0 * (ticks as u64 * ANIM_INTERVAL_MS) as f64 / 1000.0;
     assert!(
       (current(&state) - expected).abs() < 1e-9,
+      "t = {} after {ticks} ticks, expected {expected}",
+      current(&state)
+    );
+  }
+
+  /// A stepless Trigger toward `Infinity` runs in real time, one unit per
+  /// second, and never wraps. Regression: it stepped a whole unit per tick
+  /// (about 17 per second), so a traveling wave `Cos[ω t - x]` driven by
+  /// it flickered instead of moving smoothly.
+  #[test]
+  fn stepless_infinite_trigger_runs_in_real_time() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[t, {{t, 0, \"time\"}, 0, Infinity, ControlType -> Trigger}]",
+    )
+    .expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let current = |s: &ManipulateState| match &s.controls[0] {
+      ControlState::Trigger { current, .. } => *current,
+      other => panic!("expected a Trigger, got {other:?}"),
+    };
+    state.toggle_play();
+    let ticks = 500;
+    for _ in 0..ticks {
+      state.advance_animation();
+    }
+    let expected = (ticks as u64 * ANIM_INTERVAL_MS) as f64 / 1000.0;
+    assert!(
+      (current(&state) - expected).abs() < 1e-6,
       "t = {} after {ticks} ticks, expected {expected}",
       current(&state)
     );
@@ -19392,6 +19437,52 @@ mod tooltip_region_tests {
         .all(|r| r.text == "circle" || r.text == "r = 2"),
       "{regions:?}"
     );
+  }
+
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (a grid of styled
+  /// labels, each explained by a tooltip). `Tooltip[label, tip]` cells of a
+  /// `Grid` become hover regions over their own cell, carrying the tip,
+  /// while plain cells and empty tips get none. Regression: grid cells
+  /// dropped the tip, so hovering a label showed nothing.
+  /// This is a self-authored, construct-equivalent example.
+  #[test]
+  fn tooltip_cells_of_a_grid_become_hover_regions() {
+    let code = r#"Manipulate[
+      Grid[Partition[Table[
+        If[k <= n,
+          Tooltip[Style[FromCharacterCode[64 + k], RGBColor[1, 0, 0]],
+            "letter " <> ToString[k]],
+          Tooltip["-", ""]], {k, 6}], 3],
+        ItemSize -> {3, 2}, Background -> Black],
+      {{n, 4, "count"}, {2, 4}}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state = ManipulateState::from_expr(&expr).expect("should build");
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    let regions = &state.tooltip_regions;
+    let texts: Vec<&str> = regions.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(texts, ["letter 1", "letter 2", "letter 3", "letter 4"]);
+    // Each region covers just its own label: the first row's labels sit
+    // side by side, the fourth starts the second row below them.
+    let [a, b, c, d] = &regions[..] else {
+      unreachable!()
+    };
+    assert!(a.x + a.width <= b.x && b.x + b.width <= c.x, "{regions:?}");
+    assert!((a.y - b.y).abs() < 1.0, "{regions:?}");
+    assert!(d.y >= a.y + a.height, "{regions:?}");
+    assert!((d.x - a.x).abs() < 1.0, "{regions:?}");
+
+    assert!(state.select_discrete_index(0, 0));
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    let texts: Vec<&str> = state
+      .tooltip_regions
+      .iter()
+      .map(|r| r.text.as_str())
+      .collect();
+    assert_eq!(texts, ["letter 1", "letter 2"]);
   }
 
   /// A picture without any `Tooltip` has no hover regions.

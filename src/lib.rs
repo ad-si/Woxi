@@ -6452,7 +6452,7 @@ fn render_inline_display_wrapper_impl(expr: &syntax::Expr) -> syntax::Expr {
     // text of a layout inside (`Text[Row[{"Depth = ", x, " m"}]]`) is
     // proportional too.
     let in_face = functions::graphics::with_text_display_grids(|| {
-      render_inline_display_wrapper(&functions::graphics::in_text_face(
+      render_inline_display_wrapper(&functions::graphics::text_display_face(
         &args[0],
       ))
     });
@@ -7302,6 +7302,9 @@ fn column_svg_with_aligned_items(args: &[syntax::Expr]) -> Option<String> {
   {
     return column_svg_with_rendered_items(&styled);
   }
+  if let Some(shown) = functions::graphics::pane_selector_items_args(args) {
+    return column_svg_with_rendered_items(&shown);
+  }
   // A `Column` that is laid out as a one-column `Grid` (dividers, row
   // backgrounds, lines aligned on a character) leaves its items to the grid
   // renderer, which draws them itself and can still see what they show.
@@ -7418,13 +7421,13 @@ fn render_styled_layout_if_needed(expr: syntax::Expr) -> syntax::Expr {
   }
   // `Style[Text[Row[…]], 16]`: the `Text` adds the proportional text face
   // to the directives, nearest the layout.
-  if let Some((layout, family)) =
+  if let Some((layout, directives)) =
     functions::graphics::text_layout_face(&args[0])
     && !matches!(layout, syntax::Expr::String(_))
   {
     let mut styled = vec![layout.clone()];
     styled.extend(args[1..].iter().cloned());
-    styled.push(family);
+    styled.extend(directives);
     return render_styled_layout_if_needed(syntax::Expr::FunctionCall {
       name: name.clone(),
       args: styled.into(),
@@ -7566,6 +7569,9 @@ pub(crate) fn row_svg_with_rendered_items(
   if let Some(styled) = functions::graphics::base_style_pushed_args("Row", args)
   {
     return row_svg_with_rendered_items(&styled);
+  }
+  if let Some(shown) = functions::graphics::pane_selector_items_args(args) {
+    return row_svg_with_rendered_items(&shown);
   }
   // A `Row` is a container of its own: its automatically sized pictures
   // are drawn at the reduced size it gives them, also when it is an item
