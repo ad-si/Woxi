@@ -17037,6 +17037,32 @@ mod recurrence_table {
     );
   }
 
+  /// A recurrence that divides by its previous term (Heron's square root
+  /// step) is not linear in it, so no value before the initial one is
+  /// sought; looking for one divided by zero and printed Power::infy.
+  #[test]
+  fn divides_by_previous_term_without_messages() {
+    for (code, expected) in [
+      (
+        "RecurrenceTable[{b[n+1] == (3/b[n] + b[n])/2, b[1] == 3}, b, {n, 1, 4}]",
+        "{3, 2, 7/4, 97/56}",
+      ),
+      (
+        "RecurrenceTable[{b[n+1] == 2/b[n] + b[n], b[1] == 2}, b, {n, 1, 3}]",
+        "{2, 3, 11/3}",
+      ),
+      (
+        "RecurrenceTable[{b[n+1] == b[n]/2 + 1/b[n]^2, b[0] == 1}, b, {n, 0, 2}]",
+        "{1, 3/2, 43/36}",
+      ),
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, expected, "{code}");
+      assert!(result.warnings.is_empty(), "{code}: {:?}", result.warnings);
+    }
+  }
+
   #[test]
   fn fibonacci() {
     assert_eq!(

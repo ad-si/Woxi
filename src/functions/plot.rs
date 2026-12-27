@@ -8902,7 +8902,29 @@ fn generate_svg_with_options(
                 // range is marked where it is cut off at the edge, while
                 // the points beyond the range are not drawn at all (they
                 // would otherwise be pinned to the edge at their own x).
-                Mesh::All => segments.iter().flatten().copied().map(mesh_dot).collect(),
+                // A point with no finite neighbor (a one-point list) is in
+                // no segment, as it has no line to draw, but it is a curve
+                // point all the same and is marked.
+                Mesh::All => {
+                  let finite = |i: usize| {
+                    points.get(i).is_some_and(|&(x, y)| x.is_finite() && y.is_finite())
+                  };
+                  let isolated = (0..points.len())
+                    .filter(|&i| {
+                      finite(i)
+                        && !(i > 0 && finite(i - 1))
+                        && !finite(i + 1)
+                        && in_plot_range(&points[i])
+                    })
+                    .map(|i| points[i]);
+                  segments
+                    .iter()
+                    .flatten()
+                    .copied()
+                    .chain(isolated)
+                    .map(mesh_dot)
+                    .collect()
+                }
                 Mesh::Full => {
                   let src: &[(f64, f64)] = opts
                     .mesh_full_points

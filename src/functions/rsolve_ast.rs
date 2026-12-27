@@ -2927,6 +2927,15 @@ fn solve_for_outer_term(
     vec![difference, call("Rule", vec![term, marker.clone()])],
   ))?;
   let poly = ev(call("Expand", vec![poly]))?;
+  // Only a polynomial in the term can be linear in it; one that divides by
+  // it (`b[n + 1] == 2/b[n] + b[n]` for the furthest-back term) cannot be
+  // solved for it, and setting the term to zero below would divide by zero.
+  if !matches!(
+    ev(call("PolynomialQ", vec![poly.clone(), marker.clone()]))?,
+    Expr::Identifier(ref t) if t == "True"
+  ) {
+    return None;
+  }
   if !matches!(
     ev(call(
       "Coefficient",
