@@ -2016,6 +2016,26 @@ pub fn dispatch_polynomial_functions(
           "{}::bdomv: Warning: {d} is not a valid domain specification. Assuming it is a variable to eliminate.",
           crate::functions::polynomial_ast::solve::solver_head()
         ));
+        let wanted = match &positional[1] {
+          Expr::List(items) => items.to_vec(),
+          one => vec![one.clone()],
+        };
+        if wanted
+          .iter()
+          .any(|v| matches!(v, Expr::Identifier(v) if *v == d))
+        {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            &format!(
+              "{}::disj: Variable lists {{}} and {{}} should be disjoint.",
+              crate::functions::polynomial_ast::solve::solver_head()
+            ),
+            &[
+              &Expr::List(wanted.into()),
+              &Expr::List(vec![Expr::Identifier(d)].into()),
+            ],
+          ));
+          return Some(Ok(unevaluated("Solve", args)));
+        }
         if crate::syntax::expr_to_string(&positional[0])
           .split(|c: char| !(c.is_alphanumeric() || c == '$' || c == '`'))
           .any(|tok| tok == d)

@@ -10019,6 +10019,14 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     ));
   }
 
+  if let ("GraphPower", [Expr::FunctionCall { name: graph, .. }]) = (name, args)
+    && graph == "Graph"
+  {
+    return evaluate_function_call_ast(
+      name,
+      &[args[0].clone(), Expr::Integer(1)],
+    );
+  }
   // GraphPower[graph, k] — connect every pair of distinct vertices whose
   // graph distance is at most k. Edges are listed in vertex-index order.
   if name == "GraphPower"
@@ -12234,6 +12242,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     }
     // Helper: check if an expression is continuous over all reals w.r.t. given variables
     fn is_continuous_on_reals(expr: &Expr, vars: &[String]) -> Option<bool> {
+      if matches!(expr, Expr::FunctionCall { .. })
+        && !expr_mentions_vars(expr, vars)
+        && !crate::functions::calculus_ast::is_nonfinite_result(expr)
+      {
+        return Some(true);
+      }
       match expr {
         Expr::Integer(_)
         | Expr::Real(_)
@@ -12620,7 +12634,28 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       };
 
       if let Some(b) = result {
-        return Ok(bool_expr(b));
+        let verdict = bool_expr(b);
+        if args.len() > 2 {
+          return Ok(verdict);
+        }
+        let mut conditions = Vec::new();
+        return Ok(
+          match parameter_conditions(func_expr, &var_names, &mut conditions) {
+            None => verdict,
+            Some(parameters) => {
+              conditions
+                .insert(0, call("Element", vec![parameters, id_expr("Reals")]));
+              let condition = if conditions.len() == 1 {
+                conditions.remove(0)
+              } else {
+                call("And", conditions)
+              };
+              let condition =
+                crate::evaluator::evaluate_expr_to_expr(&condition)?;
+              call("ConditionalExpression", vec![verdict, condition])
+            }
+          },
+        );
       }
     }
   }
@@ -14668,7 +14703,8 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       return Ok(result);
     }
     if let Some(bad) = args.iter().find(|a| {
-      matches!(a, Expr::List(_))
+      matches!(a, Expr::List(items)
+        if items.iter().all(|i| matches!(i, Expr::Integer(_))))
         && compose_permutation_lists(std::slice::from_ref(a)).is_none()
     }) {
       crate::emit_message(&crate::syntax::format_message_with_expr(
@@ -20716,8 +20752,15 @@ fn image_argument_message(name: &str, first: &Expr) -> Option<String> {
         || is_numeric_array(first)
         || image_and_labels(first),
       format!(
-        "{name}::invarg1: Expecting a valid label matrix, an image or a \
-         list of an image and a label matrix instead of "
+        "{name}::{} instead of ",
+        if matches!(first, Expr::List(rows)
+          if rows.iter().all(|r| matches!(r, Expr::List(_))))
+        {
+          "invsegs: Expecting a label matrix of machine integers"
+        } else {
+          "invarg1: Expecting a valid label matrix, an image or a list of \
+           an image and a label matrix"
+        }
       ),
       ".",
     ),
@@ -20933,4 +20976,114 @@ fn has_real_leaves(e: &Expr) -> bool {
     Expr::List(items) => items.iter().all(has_real_leaves),
     other => crate::functions::math_ast::try_eval_to_f64(other).is_some(),
   }
+}
+
+/// The symbols of `f` besides `vars` as alternatives, with what has to hold
+/// for the parts of `f` in them alone to be real: `Log[a]` real, `1/a` with
+/// `a != 0`. `None` without such symbols.
+fn parameter_conditions(
+  f: &Expr,
+  vars: &[String],
+  conditions: &mut Vec<Expr>,
+) -> Option<Expr> {
+  fn symbols(e: &Expr, vars: &[String], out: &mut Vec<String>) {
+    match e {
+      Expr::Identifier(s) => {
+        if !vars.contains(s)
+          && !out.contains(s)
+          && !crate::evaluator::is_builtin_symbol(s)
+        {
+          out.push(s.clone());
+        }
+      }
+      _ => crate::syntax::expr_children(e)
+        .into_iter()
+        .for_each(|c| symbols(c, vars, out)),
+    }
+  }
+  fn walk(e: &Expr, vars: &[String], out: &mut Vec<Expr>) {
+    for child in crate::syntax::expr_children(e) {
+      walk(child, vars, out);
+    }
+    let free = vars
+      .iter()
+      .all(|v| crate::functions::calculus_ast::is_constant_wrt(e, v));
+    let mut names = Vec::new();
+    symbols(e, vars, &mut names);
+    if !free || names.is_empty() {
+      return;
+    }
+    let real = |e: &Expr| call("Element", vec![e.clone(), id_expr("Reals")]);
+    let nonzero = |e: Expr| {
+      let condition = Expr::Comparison {
+        operands: vec![e.clone(), Expr::Integer(0)],
+        operators: vec![ComparisonOp::NotEqual],
+      };
+      // `a + 1 != 0` reads `a != -1`.
+      let solved = crate::quietly(|| {
+        evaluate_function_call_ast(
+          "Solve",
+          &[
+            Expr::Comparison {
+              operands: vec![e, Expr::Integer(0)],
+              operators: vec![ComparisonOp::Equal],
+            },
+            id_expr(&names[0]),
+          ],
+        )
+      });
+      if names.len() == 1
+        && let Ok(Expr::List(solutions)) = &solved
+        && let [Expr::List(rules)] = &solutions[..]
+        && let [rule] = &rules[..]
+        && let Some((_, value, _)) =
+          crate::functions::expr_form::rule_parts(rule)
+        && crate::functions::math_ast::expr_to_rational(value).is_some()
+      {
+        return Expr::Comparison {
+          operands: vec![id_expr(&names[0]), value.clone()],
+          operators: vec![ComparisonOp::NotEqual],
+        };
+      }
+      condition
+    };
+    if let Some((base, exponent)) = crate::functions::symbolic_sums::as_power(e)
+    {
+      match &exponent {
+        Expr::Integer(k) if *k < 0 => out.push(nonzero(base)),
+        Expr::Integer(_) => {}
+        _ => out.push(real(e)),
+      }
+      return;
+    }
+    if let Expr::FunctionCall { name, args } = e
+      && let [argument] = args.as_slice()
+    {
+      let plain_nonzero = |head: &str| Expr::Comparison {
+        operands: vec![call1(head, argument.clone()), Expr::Integer(0)],
+        operators: vec![ComparisonOp::NotEqual],
+      };
+      match name.as_str() {
+        "Log" | "ArcSin" | "ArcCos" | "ArcCosh" | "ArcTanh" => {
+          out.push(real(e));
+        }
+        "Tan" | "Sec" => out.push(plain_nonzero("Cos")),
+        "Cot" | "Csc" => out.push(plain_nonzero("Sin")),
+        _ => {}
+      }
+    }
+  }
+  let mut names = Vec::new();
+  symbols(f, vars, &mut names);
+  if names.is_empty() {
+    return None;
+  }
+  names.sort();
+  walk(f, vars, conditions);
+  let mut names: Vec<Expr> = names.iter().map(|n| id_expr(n)).collect();
+  Some(if names.len() == 1 {
+    names.remove(0)
+  } else {
+    call("Alternatives", names)
+  })
 }

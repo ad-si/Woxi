@@ -91,6 +91,10 @@ fn holds_symbolic_entries(e: &Expr) -> bool {
           s.as_str(),
           "Infinity" | "Indeterminate" | "ComplexInfinity" | "Overflow"
         ))
+        || matches!(i, Expr::FunctionCall { .. } | Expr::String(_))
+          && !crate::functions::predicate_ast::is_numeric_q(i)
+          && !matches!(i, Expr::FunctionCall { name, .. }
+            if name == "DirectedInfinity")
     }),
     _ => false,
   }
@@ -1021,6 +1025,117 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[data],
       ))
     }
+    ("SparseArray", [array @ Expr::List(items)])
+      if items.iter().all(|i| matches!(i, Expr::List(_)))
+        && crate::functions::calculus_ast::is_ragged(array) =>
+    {
+      Some(format_message_slots(
+        "SparseArray::rect: List of rules or nonempty rectangular array \
+         expected at position 1 in {}.",
+        &[&call()],
+      ))
+    }
+    ("Orthogonalize", [array @ Expr::List(_), ..])
+      if crate::functions::calculus_ast::is_ragged(array) =>
+    {
+      Some(format_message_slots(
+        "Orthogonalize::ornt: The first argument {} is incorrect. It should \
+         be a vector, matrix or tensor.",
+        &[array],
+      ))
+    }
+    ("FindEulerianCycle", [Expr::FunctionCall { name: graph, .. }, count])
+      if graph == "Graph"
+        && !super::arg_count::is_option_arg(count)
+        && !matches!(count, Expr::Integer(1..))
+        && !matches!(count, Expr::Identifier(a) if a == "All" || a == "Infinity") =>
+    {
+      Some(format_message_slots(
+        "FindEulerianCycle::inv: The argument {} in {} is not a valid \
+         parameter.",
+        &[count, &call()],
+      ))
+    }
+    (
+      "GraphUnion" | "GraphIntersection" | "GraphDifference"
+      | "GraphDisjointUnion" | "GraphSum" | "GraphJoin" | "GraphProduct",
+      [Expr::FunctionCall { name: graph, .. }, others @ ..],
+    ) if graph == "Graph"
+      && let Some(at) = others.iter().position(|o| {
+        !super::arg_count::is_option_arg(o)
+          && !matches!(o, Expr::String(_) | Expr::List(_) | Expr::Identifier(_))
+          && !matches!(o, Expr::FunctionCall { name, .. } if name == "Graph")
+      }) =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "{name}::graph: A graph object is expected at position {} in {{}}.",
+          at + 2
+        ),
+        &[&call()],
+      ))
+    }
+    ("GraphPower", [Expr::FunctionCall { .. }, _, extra, ..])
+      if !super::arg_count::is_option_arg(extra) =>
+    {
+      Some(format!(
+        "GraphPower::argt: GraphPower called with {} arguments; 1 or 2 \
+         arguments are expected.",
+        args.len()
+      ))
+    }
+    (
+      "AtomCount" | "BondCount" | "MoleculeValue" | "AtomList" | "BondList",
+      [
+        molecule @ Expr::FunctionCall {
+          name: head,
+          args: parts,
+        },
+        ..,
+      ],
+    ) if head == "Molecule"
+      && matches!(&parts[..], [Expr::String(_), other, ..]
+        if !super::arg_count::is_option_arg(other)) =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::mol: Argument {{}} is not a valid molecule."),
+        &[molecule],
+      ))
+    }
+    (
+      "NumericArray",
+      [
+        Expr::FunctionCall { .. } | Expr::String(_),
+        Expr::String(_),
+        ..,
+      ],
+    ) => Some(format_message_slots(
+      "NumericArray::lend: The argument at position 1 in {} should be a \
+         list of data.",
+      &[&call()],
+    )),
+    ("WienerFilter", [array @ Expr::List(_), ..])
+      if !entries_all(array, &|e: &Expr| {
+        try_eval_to_f64(e).is_some()
+          && !crate::functions::predicate_ast::is_complex_number(e)
+      }) =>
+    {
+      Some(format_message_slots(
+        "WienerFilter::imginv: Expecting an image or a nonempty real numeric \
+         array instead of {}.",
+        &[array],
+      ))
+    }
+    ("ComponentMeasurements", [labels @ Expr::List(rows), _, ..])
+      if rows.iter().all(|r| matches!(r, Expr::List(_)))
+        && !entries_all(labels, &|e: &Expr| matches!(e, Expr::Integer(_))) =>
+    {
+      Some(format_message_slots(
+        "ComponentMeasurements::invsegs: Expecting a label matrix of machine \
+         integers instead of {}.",
+        &[labels],
+      ))
+    }
     ("RotationTransform", [_, _, axis])
       if matches!(axis, Expr::List(rows)
         if !rows.is_empty() && rows.iter().all(|r| matches!(r, Expr::List(_)))) =>
@@ -1209,6 +1324,27 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       Some(format_message_slots(
         &format!("{name}::sing: Input curve {{}} is singular."),
         &[curve],
+      ))
+    }
+    (
+      "SetAccuracy" | "SetPrecision",
+      [
+        _,
+        Expr::FunctionCall {
+          name: form,
+          args: shown,
+        },
+      ],
+    ) if form == "DecimalForm" && !shown.is_empty() => {
+      Some(format_message_slots(
+        if name == "SetAccuracy" {
+          "SetAccuracy::accbd: Requested accuracy {} is not a real number \
+           within the allowable range."
+        } else {
+          "SetPrecision::precbd: Requested precision {} is not a \
+           machine-sized real number between $MinPrecision and $MaxPrecision."
+        },
+        &[&shown[0]],
       ))
     }
     ("SetAccuracy", [_, accuracy])
@@ -3378,6 +3514,20 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         "Subresultants::modp: The value of the option {} should be a prime \
          number or zero.",
         &[option],
+      ))
+    }
+    ("Subresultants", [p, q, Expr::Identifier(var), ..])
+      if [p, q].into_iter().any(|e| {
+        let (_, below) =
+          crate::functions::polynomial_ast::together::extract_num_den(
+            &crate::functions::polynomial_ast::together::together_expr(e),
+          );
+        crate::functions::polynomial_ast::contains_var(&below, var)
+      }) =>
+    {
+      Some(format_message_slots(
+        "Subresultants::npolys: {} and {} should be polynomials.",
+        &[p, q],
       ))
     }
     ("Subresultants", [_, _, var, ..])

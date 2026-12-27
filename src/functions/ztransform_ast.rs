@@ -839,6 +839,39 @@ fn split_fraction(expr: &Expr) -> (i128, Expr, Expr) {
 pub fn inverse_z_transform_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
+  let mut result = inverse_z_transform_any(args)?;
+  // The power of `n` common to the terms of a polynomial comes out.
+  if let [_, _, Expr::Identifier(n)] = args {
+    let factors =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(&result);
+    let split: Vec<Expr> = factors
+      .iter()
+      .map(|f| {
+        let terms = crate::functions::polynomial_ast::collect_additive_terms(f);
+        let divisible = terms.len() > 1
+          && crate::functions::polynomial_ast::is_polynomial(f, n)
+          && terms
+            .iter()
+            .all(|t| crate::functions::polynomial_ast::contains_var(t, n));
+        if divisible {
+          crate::evaluator::evaluate_function_call_ast(
+            "Factor",
+            std::slice::from_ref(f),
+          )
+          .unwrap_or_else(|_| f.clone())
+        } else {
+          f.clone()
+        }
+      })
+      .collect();
+    if factors.len() > 1 {
+      result = crate::evaluator::evaluate_expr_to_expr(&times(split))?;
+    }
+  }
+  Ok(result)
+}
+
+fn inverse_z_transform_any(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let result = inverse_z_transform_closed_form(args)?;
   if let [f, Expr::Identifier(z), Expr::Identifier(n)] = args
     && matches!(&result, Expr::FunctionCall { name, .. }

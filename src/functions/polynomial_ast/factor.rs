@@ -1241,6 +1241,9 @@ fn factor_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() == 2
     && let Some(d) = quadratic_extension_option(&args[1])
   {
+    if crate::functions::math_ast::expr_to_rational(&args[0]).is_some() {
+      return Ok(args[0].clone());
+    }
     let Some((constants, factors)) =
       quadratic_extension_factor_list(&args[0], d)?
     else {
@@ -3662,6 +3665,8 @@ fn extract_non_numeric_factors(term: &Expr) -> Vec<Expr> {
 /// multiplicity and re-expand each multiplicity group, so only repeated
 /// factors stay split out — a^2 + 2ab + b^2 → (a + b)^2, while the
 /// square-free a^2 + 3ab + 2b^2 stays expanded (matching wolframscript).
+/// The content in every variable comes out before, so only factors in the
+/// same variables stay together: 1 + a + b + a b → (1 + a) (1 + b).
 fn multivariate_square_free(
   original: &Expr,
   expanded: &Expr,
@@ -3680,7 +3685,8 @@ fn multivariate_square_free(
   // (-1+x)^2*(1+x)^2 becomes (-1+x^2)^2 without disturbing the order of
   // the remaining factors.
   let mut out: Vec<Option<Expr>> = Vec::new();
-  let mut groups: Vec<(i128, usize, Vec<Expr>)> = Vec::new();
+  type Group = (i128, usize, Vec<Expr>, std::collections::BTreeSet<String>);
+  let mut groups: Vec<Group> = Vec::new();
   let mut any_repeat = false;
   // A bare negation is not content: FactorSquareFree[-x - y] stays
   // -x - y. Only numeric/monomial factors (or repeats) commit a rebuild.
@@ -3771,11 +3777,18 @@ fn multivariate_square_free(
       }));
       continue;
     }
-    if let Some(entry) = groups.iter_mut().find(|(e, _, _)| *e == exp) {
+    let mut symbols = std::collections::HashSet::new();
+    super::simplify::collect_variables(&base, &mut symbols);
+    let symbols: std::collections::BTreeSet<String> =
+      symbols.into_iter().collect();
+    if let Some(entry) = groups
+      .iter_mut()
+      .find(|(e, _, _, among)| *e == exp && *among == symbols)
+    {
       entry.2.push(base);
     } else {
       out.push(None);
-      groups.push((exp, out.len() - 1, vec![base]));
+      groups.push((exp, out.len() - 1, vec![base], symbols));
     }
   }
 
@@ -3783,11 +3796,11 @@ fn multivariate_square_free(
   // the input is square-free with unit content: return it untouched
   // (not the re-expanded form, whose term order may differ) rather than
   // exposing the full factorization.
-  if !any_repeat && !any_content {
+  if !any_repeat && !any_content && groups.len() < 2 {
     return Ok(original.clone());
   }
 
-  for (e, slot, bases) in groups {
+  for (e, slot, bases, _) in groups {
     let prod = if bases.len() == 1 {
       bases.into_iter().next().unwrap()
     } else {

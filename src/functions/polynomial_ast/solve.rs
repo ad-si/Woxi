@@ -20,116 +20,69 @@ use crate::{ENV, StoredValue};
 /// In Solve context, simplify Sqrt[expr^(2n)] → expr^n since ± handles the sign.
 /// Also simplifies products containing such terms.
 /// `Sqrt[c s1^e1 s2^e2 …]` of a monomial taken apart the way Solve
-/// reports roots: the even powers of the symbols come out
-/// (`Sqrt[a^2 b] → a Sqrt[b]`) and a negative coefficient becomes a factor
-/// `I` (`Sqrt[-a] → I Sqrt[a]`). `None` for anything but such a monomial.
+/// reports roots: every power of a symbol has a root of its own
+/// (`Sqrt[a^3 b] → a^(3/2) Sqrt[b]`) and a negative coefficient becomes a
+/// factor `I` (`Sqrt[-a] → I Sqrt[a]`). `None` for anything but such a
+/// monomial.
 fn split_monomial_sqrt(arg: &Expr) -> Option<Expr> {
-  split_monomial_root(arg, 2)
+  let (root, negative) = split_monomial_root(arg, 2)?;
+  if !negative {
+    return Some(root);
+  }
+  crate::evaluator::evaluate_expr_to_expr(&times2(id_expr("I"), root)).ok()
 }
 
-/// The `n`th-root counterpart of [`split_monomial_sqrt`]: whole `n`th
-/// powers of the symbols come out (`(a^3 b)^(1/3) → a b^(1/3)`). Only a
-/// square root turns a negative coefficient into `I`; for a higher root
-/// that is `None`.
-fn split_monomial_root(arg: &Expr, n: i128) -> Option<Expr> {
-  fn factors(e: &Expr, out: &mut Vec<Expr>) {
-    match e {
-      Expr::FunctionCall { name, args } if name == "Times" => {
-        args.iter().for_each(|a| factors(a, out));
-      }
-      Expr::BinaryOp {
-        op: BinaryOperator::Times,
-        left,
-        right,
-      } => {
-        factors(left, out);
-        factors(right, out);
-      }
-      Expr::UnaryOp {
-        op: UnaryOperator::Minus,
-        operand,
-      } => {
-        out.push(Expr::Integer(-1));
-        factors(operand, out);
-      }
-      other => out.push(other.clone()),
-    }
-  }
-  let mut parts = Vec::new();
-  factors(arg, &mut parts);
+/// The `n`th-root counterpart of [`split_monomial_sqrt`]
+/// (`(a^3 b)^(1/3) → a b^(1/3)`), of the magnitude of the coefficient, and
+/// whether that is negative. For a higher root than the second the factors
+/// may also be sums, as the `1 + a` of `(1 + a)^2`.
+fn split_monomial_root(arg: &Expr, n: i128) -> Option<(Expr, bool)> {
   let mut coefficient = Expr::Integer(1);
-  let mut outside = Vec::new();
-  let mut inside = Vec::new();
-  let mut inside_denominator = Vec::new();
-  for part in parts {
+  let mut result = Vec::new();
+  for part in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(arg)
+  {
     if crate::functions::predicate_ast::is_numeric_q(&part)
       && try_eval_to_f64(&part).is_some()
     {
       coefficient = times2(coefficient, part);
       continue;
     }
-    let (base, exponent) = match &part {
-      Expr::Identifier(_) => (part.clone(), 1),
-      Expr::BinaryOp {
-        op: BinaryOperator::Power,
-        left,
-        right,
-      } if matches!(left.as_ref(), Expr::Identifier(_)) => match right.as_ref()
-      {
-        Expr::Integer(n) if *n != 0 => (*left.clone(), *n),
-        _ => return None,
-      },
-      Expr::FunctionCall { name, args }
-        if name == "Power"
-          && args.len() == 2
-          && matches!(args[0], Expr::Identifier(_)) =>
-      {
-        match &args[1] {
-          Expr::Integer(n) if *n != 0 => (args[0].clone(), *n),
-          _ => return None,
-        }
-      }
-      _ => return None,
+    let is_base = |e: &Expr| {
+      matches!(e, Expr::Identifier(_))
+        || n > 2
+          && (matches!(e, Expr::FunctionCall { name, .. } if name == "Plus")
+            || matches!(
+              e,
+              Expr::BinaryOp {
+                op: BinaryOperator::Plus | BinaryOperator::Minus,
+                ..
+              }
+            ))
     };
-    // Whole multiples of n come out; the rest stays under the root, in the
-    // denominator for a negative power (`Sqrt[a/b]` is `Sqrt[a]/Sqrt[b]`).
-    let whole = exponent / n;
-    if whole != 0 {
-      outside.push(pow2(base.clone(), Expr::Integer(whole)));
-    }
-    let rest = exponent % n;
-    if rest > 0 {
-      inside.push(pow2(base, Expr::Integer(rest)));
-    } else if rest < 0 {
-      inside_denominator.push(pow2(base, Expr::Integer(-rest)));
-    }
+    let (base, exponent) = if is_base(&part) {
+      (part, 1)
+    } else {
+      match crate::functions::symbolic_sums::as_power(&part) {
+        Some((base, Expr::Integer(e))) if e != 0 && is_base(&base) => (base, e),
+        _ => return None,
+      }
+    };
+    result.push(pow2(base, make_rational(exponent, n)));
   }
-  if outside.is_empty() && inside.is_empty() && inside_denominator.is_empty() {
+  if result.is_empty() {
     return None;
   }
-  let c = try_eval_to_f64(
+  let negative = try_eval_to_f64(
     &crate::evaluator::evaluate_expr_to_expr(&coefficient).ok()?,
-  )?;
-  let mut result = outside;
-  if c < 0.0 {
-    if n != 2 {
-      return None;
-    }
-    result.push(Expr::Identifier("I".to_string()));
+  )? < 0.0;
+  if negative {
     coefficient = negate_expr(&coefficient);
   }
-  let root = |e: Expr| {
-    if n == 2 {
-      make_sqrt(e)
-    } else {
-      pow2(e, make_rational(1, n))
-    }
-  };
-  result.push(root(times2(coefficient, times(inside))));
-  if !inside_denominator.is_empty() {
-    result.push(pow2(root(times(inside_denominator)), Expr::Integer(-1)));
-  }
-  crate::evaluator::evaluate_expr_to_expr(&times(result)).ok()
+  result.push(pow2(coefficient, make_rational(1, n)));
+  crate::evaluator::evaluate_expr_to_expr(&times(result))
+    .ok()
+    .map(|root| (root, negative))
 }
 
 fn strip_sqrt_square(expr: Expr) -> Expr {
@@ -4233,6 +4186,27 @@ fn solve_enumerated_integers(args: &[Expr]) -> Option<Expr> {
 pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(result) = solve_conjugated(args) {
     return result;
+  }
+  // `Re[x] == 1` leaves a line of the plane.
+  if let [
+    Expr::Comparison {
+      operands,
+      operators,
+    },
+    Expr::Identifier(x),
+  ] = args
+    && matches!(operators[..], [ComparisonOp::Equal])
+    && let [Expr::FunctionCall { name, args: inner }, value] = &operands[..]
+    && matches!(name.as_str(), "Re" | "Im" | "Arg")
+    && matches!(&inner[..], [Expr::Identifier(v)] if v == x)
+    && try_eval_to_f64(value).is_some()
+  {
+    crate::emit_message(&format!(
+      "{}::fulldim: The solution set contains a full-dimensional component; \
+       use Reduce for complete solution information.",
+      solver_head()
+    ));
+    return Ok(Expr::List(vec![Expr::List(vec![].into())].into()));
   }
   if let [system, ..] = args
     && equation_with_infinity(system)
@@ -12040,11 +12014,37 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
             );
             crate::evaluator::evaluate_expr_to_expr(&raw).unwrap_or(raw)
           };
-          let monomial_root = (!negative_val)
-            .then(|| split_monomial_root(&val, n))
-            .flatten();
-          let val_root = if let Some(r) = monomial_root {
-            r
+          let monomial_root = if negative_val {
+            None
+          } else {
+            // `(1 + a)^2` came expanded.
+            let is_sum = |e: &Expr| {
+              crate::functions::polynomial_ast::collect_additive_terms(e).len()
+                > 1
+            };
+            if is_sum(&val) {
+              crate::evaluator::evaluate_function_call_ast(
+                "FactorSquareFree",
+                std::slice::from_ref(&val),
+              )
+              .ok()
+              .filter(|factored| !is_sum(factored))
+              .and_then(|factored| split_monomial_root(&factored, n))
+            } else {
+              split_monomial_root(&val, n)
+            }
+          };
+          // Of `x^4 == -a` the roots are those of `a` times odd powers of
+          // `(-1)^(1/4)`.
+          let odd_turns =
+            n % 2 == 0 && monomial_root.as_ref().is_some_and(|(_, neg)| *neg);
+          let val_root = if let Some((r, negative)) = monomial_root {
+            if negative && n % 2 == 1 {
+              crate::evaluator::evaluate_expr_to_expr(&negate_expr(&r))
+                .unwrap_or_else(|_| negate_expr(&r))
+            } else {
+              r
+            }
           } else if n % 2 == 1 && negative_val {
             let magnitude =
               crate::evaluator::evaluate_expr_to_expr(&negate_expr(&val))
@@ -12089,7 +12089,7 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
             // Even n: pairs (negative, positive) for each fractional exponent
             let half_n = n / 2;
             for j in 0..half_n {
-              let frac_num = 2 * j;
+              let frac_num = 2 * j + i128::from(odd_turns);
               let frac_den = n;
               let g = gcd_i128(frac_num, frac_den);
 
@@ -20907,6 +20907,19 @@ fn find_root_multivariate(
     ));
     return Ok(unevaluated("FindRoot", call_args));
   }
+  // So does a function that is not real at a real start.
+  let complex_start = complex_start.or_else(|| {
+    let nonreal = eqns.iter().any(|f| {
+      let at_start = vars.iter().zip(&x).fold(f.clone(), |f, (v, x)| {
+        crate::syntax::substitute_variable(&f, v, &Expr::Real(*x))
+      });
+      crate::quietly(|| {
+        crate::evaluator::evaluate_expr_to_expr(&call1("N", at_start))
+      })
+      .is_ok_and(|v| crate::functions::predicate_ast::is_complex_number(&v))
+    });
+    nonreal.then(|| x.iter().map(|x| Complex64::new(*x, 0.0)).collect())
+  });
   if let Some(start) = complex_start {
     let root = find_root_complex_system(&eqns, &vars, start, max_iter)?;
     return Ok(Expr::List(

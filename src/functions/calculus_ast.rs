@@ -6439,6 +6439,10 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
     Expr::Integer(_) | Expr::Real(_) | Expr::Constant(_) => {
       Ok(Expr::Integer(0))
     }
+    Expr::UnaryOp {
+      op: UnaryOperator::Not,
+      operand,
+    } if is_constant_wrt(operand, var) => Ok(Expr::Integer(0)),
     Expr::FunctionCall { name, args }
       if name == "RootSum"
         && !is_constant_wrt(expr, var)
@@ -23758,6 +23762,9 @@ fn has_poles_towards_infinity(e: &Expr, var: &str) -> bool {
 }
 
 pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let [f @ Expr::Association(_), Expr::Rule { .. }] = args {
+    return Ok(f.clone());
+  }
   // Rules have no limit, unless they do not change at all.
   if let [f, Expr::Rule { pattern, .. }, ..] = args
     && let Expr::Identifier(var) = pattern.as_ref()

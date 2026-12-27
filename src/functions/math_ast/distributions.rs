@@ -1843,6 +1843,9 @@ pub fn quantile_distribution_closed_form(
     return None;
   }
   let is_exact_q = !crate::syntax::contains_inexact(q);
+  if dist_name == "HypoexponentialDistribution" {
+    return hypoexponential_quantile(dargs, q);
+  }
   // The ends of the range are open while the parameter is a symbol.
   if (dist_name == "PoissonDistribution" && (q_num == 0.0 || q_num == 1.0)
     || dist_name == "GeometricDistribution" && q_num == 0.0)
@@ -12817,6 +12820,81 @@ fn hypoexponential_coefficients(
     coeffs.push(eval(&div2(product(num), product(den)))?);
   }
   Ok(coeffs)
+}
+
+/// `Quantile[HypoexponentialDistribution[{n1, …}], q]` for distinct positive
+/// integer rates: with `w = E^x` the survival function `Σ c_i w^-n_i` is
+/// `1 - q`, whose root above 1 is the quantile's exponential.
+pub(crate) fn hypoexponential_quantile(
+  dargs: &[Expr],
+  q: &Expr,
+) -> Option<Expr> {
+  if let Expr::Real(level) = q
+    && *level > 0.0
+    && *level < 1.0
+  {
+    let exact = eval(&call("Rationalize", vec![q.clone(), int(0)])).ok()?;
+    return eval(&call1("N", hypoexponential_quantile(dargs, &exact)?)).ok();
+  }
+  let rates = hypoexponential_rates(dargs)?;
+  let whole: Vec<i128> = rates
+    .iter()
+    .map(|r| match r {
+      Expr::Integer(n @ 1..=64) => Some(*n),
+      _ => None,
+    })
+    .collect::<Option<_>>()?;
+  let distinct: std::collections::HashSet<&i128> = whole.iter().collect();
+  let inside = try_eval_to_f64(q).is_some_and(|q| q > 0.0 && q < 1.0);
+  if distinct.len() != whole.len()
+    || !inside
+    || crate::functions::math_ast::expr_to_rational(q).is_none()
+  {
+    return None;
+  }
+  if let [rate] = &rates[..] {
+    return eval(&div2(
+      neg(call1("Log", minus2(int(1), q.clone()))),
+      rate.clone(),
+    ))
+    .ok();
+  }
+  let highest = *whole.iter().max()?;
+  let w = id_expr("Hypoexponential$w");
+  let mut terms = vec![times2(
+    minus2(int(1), q.clone()),
+    pow2(w.clone(), int(highest)),
+  )];
+  for (c, n) in hypoexponential_coefficients(&rates)
+    .ok()?
+    .iter()
+    .zip(&whole)
+  {
+    terms.push(times(vec![
+      int(-1),
+      c.clone(),
+      pow2(w.clone(), int(highest - n)),
+    ]));
+  }
+  let polynomial =
+    eval(&call1("Numerator", call1("Together", plus(terms)))).ok()?;
+  let equation = comparison(polynomial, ComparisonOp::Equal, int(0));
+  let above = comparison(w.clone(), ComparisonOp::Greater, int(1));
+  let found = crate::quietly(|| {
+    eval(&call(
+      "Solve",
+      vec![call("And", vec![equation, above]), w, id_expr("Reals")],
+    ))
+  })
+  .ok()?;
+  let Expr::List(solutions) = &found else {
+    return None;
+  };
+  let [Expr::List(rules)] = &solutions[..] else {
+    return None;
+  };
+  let (_, root, _) = crate::functions::expr_form::rule_parts(rules.first()?)?;
+  eval(&call1("Log", root.clone())).ok()
 }
 
 /// PDF[HypoexponentialDistribution[{λ1, …}], x]: for distinct rates

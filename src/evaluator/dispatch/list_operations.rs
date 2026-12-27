@@ -1995,7 +1995,7 @@ pub(crate) fn numeric_array_payload(expr: &Expr) -> Option<&Expr> {
   match expr {
     Expr::FunctionCall { name, args }
       if name == "NumericArray"
-        && (args.len() == 1 || args.len() == 2)
+        && args.len() == 2
         && matches!(&args[0], Expr::List(_)) =>
     {
       Some(&args[0])
@@ -5415,6 +5415,10 @@ pub fn dispatch_list_operations(
       // LexicographicSort compares lists element by element (shorter lists are
       // NOT pulled to the front the way the canonical Sort does).
       return Some(list_helpers_ast::lexicographic_sort_ast(&args[0]));
+    }
+    "Sort" if args.len() == 1 && matches!(&args[0], Expr::Image { .. }) => {
+      list_helpers_ast::emit_nonatomic_normal_message("Sort", args);
+      return Some(Ok(unevaluated("Sort", args)));
     }
     "Sort" if args.len() == 1 => {
       return Some(list_helpers_ast::sort_ast(&args[0]));
@@ -8992,7 +8996,16 @@ pub fn dispatch_list_operations(
         {
           usize::MAX
         }
-        Some(_) => return Some(Ok(unevaluated())),
+        Some(_) => {
+          let call = unevaluated();
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "SubsetReplace::innf: Non-negative integer or Infinity expected \
+             at position 3 in ",
+            &call,
+            ".",
+          ));
+          return Some(Ok(call));
+        }
       };
       let mut replacements_done: usize = 0;
       let Expr::List(list) = &args[0] else {

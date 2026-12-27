@@ -70,6 +70,30 @@ pub fn resultant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => return Ok(unevaluated("Resultant", args)),
   };
 
+  // Of quotients it is the quotient of those of their parts.
+  let parts = [poly1, poly2].map(|poly| {
+    super::together::extract_num_den(&super::together::together_expr(poly))
+  });
+  if parts.iter().any(|(_, den)| super::contains_var(den, &var))
+    && parts.iter().all(|(num, den)| {
+      [num, den]
+        .into_iter()
+        .all(|p| !super::contains_var(p, &var) || super::is_polynomial(p, &var))
+    })
+  {
+    let of = |a: &Expr, b: &Expr| {
+      resultant_ast(&[a.clone(), b.clone(), args[2].clone()])
+    };
+    let [(n1, d1), (n2, d2)] = &parts;
+    let below = [of(n1, d2)?, of(d1, n2)?];
+    if below.iter().any(|b| matches!(b, Expr::Integer(0))) {
+      return Ok(unevaluated("Resultant", args));
+    }
+    return crate::evaluator::evaluate_expr_to_expr(&div2(
+      times2(of(n1, n2)?, of(d1, d2)?),
+      times(below.to_vec()),
+    ));
+  }
   // Only polynomials in the variable have a resultant.
   for poly in [poly1, poly2] {
     if !super::contains_var(poly, &var) || super::is_polynomial(poly, &var) {

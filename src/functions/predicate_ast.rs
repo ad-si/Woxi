@@ -489,8 +489,10 @@ pub fn string_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn is_atomic_object(expr: &Expr) -> bool {
   matches!(expr, Expr::FunctionCall { name, .. }
     if name == "ByteArray"
-      || name == "NumericArray"
       || name == "SparseArray")
+    // (Without a type it holds no valid data.)
+    || matches!(expr, Expr::FunctionCall { name, args }
+      if name == "NumericArray" && args.len() == 2)
     || crate::functions::linear_algebra_ast::is_structured_matrix(expr)
     || is_fully_atomic_object(expr)
     || crate::functions::boolean_ast::bdd_from_object(expr).is_some()
@@ -2762,6 +2764,13 @@ pub fn length_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::List(items) => items.len() as i128,
     Expr::Association(items) => items.len() as i128,
     Expr::FunctionCall { name, .. } if name == "Rational" => 0,
+    Expr::FunctionCall { name, args }
+      if name == "NumericArray"
+        && args.len() == 1
+        && matches!(args[0], Expr::List(_)) =>
+    {
+      1
+    }
     // ByteArray["base64"] — length is number of bytes
     Expr::FunctionCall { name, args }
       if name == "ByteArray" && args.len() == 1 =>

@@ -3032,14 +3032,10 @@ mod covariance {
   }
 
   #[test]
-  fn covariance_symbolic_matrix_unevaluated() {
-    // The symbolic covariance *matrix* is still left unevaluated: its
-    // lower-triangle entries multiply a plain difference by a Conjugate
-    // difference, and Woxi's Times ordering of those factors diverges from
-    // wolframscript's.
+  fn covariance_symbolic_matrix() {
     assert_eq!(
       interpret("Covariance[{{a, b}, {c, d}}]").unwrap(),
-      "Covariance[{{a, b}, {c, d}}]"
+      "{{((a - c)*(Conjugate[a] - Conjugate[c]))/2, ((a - c)*(Conjugate[b] - Conjugate[d]))/2}, {((b - d)*(Conjugate[a] - Conjugate[c]))/2, ((b - d)*(Conjugate[b] - Conjugate[d]))/2}}"
     );
   }
 

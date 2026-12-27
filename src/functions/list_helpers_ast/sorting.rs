@@ -2105,8 +2105,12 @@ pub fn is_atomic_arg(e: &Expr) -> bool {
   ) || matches!(e, Expr::FunctionCall { name, args }
       if (name == "Rational" || name == "Complex") && args.len() == 2)
     || crate::functions::predicate_ast::is_complex_number(e)
-    || matches!(e, Expr::FunctionCall { name, .. } if name == "Graph")
+    || matches!(e, Expr::FunctionCall { name, .. }
+      if name == "Graph" || name == "Tree")
       && crate::functions::predicate_ast::is_fully_atomic_object(e)
+    || matches!(e, Expr::FunctionCall { name, .. }
+      if name == "NumericArray" || name == "ByteArray")
+      && crate::functions::predicate_ast::is_atomic_object(e)
 }
 
 /// Emit `<F>::normal: Nonatomic expression expected at position 1 in <call>.`,

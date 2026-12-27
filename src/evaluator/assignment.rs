@@ -2309,7 +2309,7 @@ pub fn get_attributes(expr: &Expr) -> Option<u32> {
       }
     } else {
       // Non-symbol attribute — emit warning
-      let attr_str = expr_to_string(attr_expr);
+      let attr_str = crate::syntax::expr_to_output(attr_expr);
       crate::emit_message(&format!(
         "Attributes::attnf: {attr_str} is not a known attribute."
       ));
@@ -2338,7 +2338,7 @@ fn set_attributes_from_value(sym_name: &str, rhs_value: &Expr) -> Expr {
   }
 
   let Some(valid_attrs) = get_attributes(rhs_value) else {
-    return fail_expr();
+    return rhs_value.clone();
   };
 
   // The assignment replaces every attribute, built-in ones included:
@@ -2515,6 +2515,35 @@ fn set_upvalues_from_rules(
 
 /// Install `rules` as the own value of `sym` — the single
 /// `HoldPattern[sym] :> value` rule `OwnValues` reports.
+/// Report a value that is no list of rules where `head[sym] = value` needs
+/// one.
+fn refuses_rule_list(head: &str, sym: &str, value: &Expr) -> bool {
+  let target = call1(head, id_expr(sym));
+  let Expr::List(items) = value else {
+    if crate::syntax::is_rule_expr(value) {
+      return false;
+    }
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "{head}::vlist: Cannot set {{}} to {{}}; value must be a list of rules."
+      ),
+      &[&target, value],
+    ));
+    return true;
+  };
+  let Some(bad) = items.iter().find(|i| !crate::syntax::is_rule_expr(i)) else {
+    return false;
+  };
+  crate::emit_message(&crate::syntax::format_message_slots(
+    &format!(
+      "{head}::vrule: Cannot set {{}} to {{}}; value contains {{}}, which is \
+       not a rule."
+    ),
+    &[&target, value, bad],
+  ));
+  true
+}
+
 fn set_ownvalues_from_rules(
   sym: &str,
   value: &Expr,
@@ -4713,6 +4742,9 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     && let Expr::Identifier(sym_name) = &lhs_args[0]
   {
     let rhs_value = evaluate_expr_to_expr(rhs)?;
+    if refuses_rule_list(func_name, sym_name, &rhs_value) {
+      return Ok(rhs_value);
+    }
     let clear_head = clear_replaced_values(func_name, sym_name);
     return set_downvalues_from_rules(&rhs_value, clear_head);
   }
@@ -4748,7 +4780,10 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     && let Expr::Identifier(sym) = &lhs_args[0]
   {
     let rhs_value = evaluate_expr_to_expr(rhs)?;
-    return set_upvalues_from_rules(sym, &rhs_value);
+    if !refuses_rule_list(func_name, sym, &rhs_value) {
+      set_upvalues_from_rules(sym, &rhs_value)?;
+    }
+    return Ok(rhs_value);
   }
 
   // Handle OwnValues[sym] = rules — the value the single rule carries
@@ -4762,7 +4797,10 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     && let Expr::Identifier(sym) = &lhs_args[0]
   {
     let rhs_value = evaluate_expr_to_expr(rhs)?;
-    return set_ownvalues_from_rules(sym, &rhs_value);
+    if !refuses_rule_list(func_name, sym, &rhs_value) {
+      set_ownvalues_from_rules(sym, &rhs_value)?;
+    }
+    return Ok(rhs_value);
   }
 
   // Handle DefaultValues[sym] = rules — same machinery as DownValues but
@@ -4797,6 +4835,9 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     && let Expr::Identifier(sym_name) = &lhs_args[0]
   {
     let rhs_value = evaluate_expr_to_expr(rhs)?;
+    if refuses_rule_list(func_name, sym_name, &rhs_value) {
+      return Ok(rhs_value);
+    }
     // Filter MessageName DownValues, keeping only entries whose slot-0
     // SameQ literal does NOT equal `sym_name`.
     crate::FUNC_DEFS.with(|m| {
@@ -4893,6 +4934,9 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
   {
     let wrapped_rhs = wrap_rule_lhs_in_holdpattern(rhs);
     let rhs_value = evaluate_expr_to_expr(&wrapped_rhs)?;
+    if refuses_rule_list(func_name, sym_name, &rhs_value) {
+      return Ok(rhs_value);
+    }
     let rule_items: Vec<Expr> = match &rhs_value {
       Expr::List(items) => items.to_vec(),
       _ => vec![],
@@ -5594,11 +5638,12 @@ fn store_definition(
   {
     // SetDelayed still evaluates the RHS for Attributes
     let rhs_value = evaluate_expr_to_expr(body)?;
+    // SetDelayed returns Null, or $Failed where the value names no
+    // attributes.
+    let known = crate::quietly(|| get_attributes(&rhs_value)).is_some();
     let result = set_attributes_from_value(sym_name, &rhs_value);
-    // On success, SetDelayed returns Null (no visible output) — matching
-    // wolframscript. Error paths (`$Failed`) are preserved as-is.
-    if matches!(&result, Expr::Identifier(s) if s == "$Failed") {
-      return Ok(result);
+    if !known || matches!(&result, Expr::Identifier(s) if s == "$Failed") {
+      return Ok(fail_expr());
     }
     return Ok(null_expr());
   }

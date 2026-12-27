@@ -17417,3 +17417,23 @@ Found with seed 1124:
   `PDF[TransformedDistribution[2 x, …]]` of a `LaplaceDistribution`, and
   truncated or mixed distributions whose cases are ordered the other way.
 - `MathieuCharacteristicExponent[1.*^-300, 10^30]` does not finish.
+
+Found with seed 1125:
+
+- `Series` of a `Piecewise` expands each case, and `DSolveValue` of integral
+  equations is unevaluated.
+- `Sqrt[2, 3] Infinity` is `DirectedInfinity[Sqrt[2, 3]]`, and
+  `DirectedInfinity[I, I]` in a sum shows as `Infinity`.
+- `FindEulerianCycle[CycleGraph[4], All]` finds one cycle, not both directions.
+- `Round[x, x]` with an inexact unevaluated `x` returns `x`.
+- `HypergeometricU[a, b, z]` with integer `b` other than 1 and 2 has closed
+  forms (`HypergeometricU[2, 0, z]`, `HypergeometricU[2, 4, z]`).
+- `Solve[(x + 1)^4 == a^2, x]` lists the roots of `-a` first.
+- `HararyGraph[5, 4]` still is a graph for `EdgeCount`.
+- `Subresultants[x^2 - 4, Sin[x], x]` takes `Sin[x]` as a constant, and
+  `ShiftRegisterSequence` accepts an option before the polynomial.
+- `MedianFilter` of lists with strings stays unevaluated.
+- `D[Nand[a, x], x]` stays unevaluated.
+- `InverseLaplaceTransform[s/(s^3 + 1), s, -2]` is written with exponentials.
+- `Reduce[x^(1/2) + 3 x^500 + 2 == 0, x, Reals]` does not finish.
+- `Table[i, InverseJacobiCS[x, 0]]` keeps the iterator as written.

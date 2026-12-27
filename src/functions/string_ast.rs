@@ -22245,6 +22245,12 @@ pub fn snippet_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
     return Ok(original());
   }
+  if args.len() == 2
+    && (!matches!(args[0], Expr::String(_))
+      || matches!(args[1], Expr::Identifier(_)))
+  {
+    return Ok(original());
+  }
   let Expr::String(text) = &args[0] else {
     crate::emit_message(
       "Snippet::invcnt: Content should be string, File, URL, or valid \

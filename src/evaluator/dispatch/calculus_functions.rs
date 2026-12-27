@@ -2908,6 +2908,12 @@ fn inverse_laplace_transform(
     }
     _ => crate::functions::predicate_ast::is_numeric_q(e),
   };
+  if matches!(t_expr, Expr::Real(t) if *t < 0.0) {
+    return Ok(call(
+      "InverseLaplaceTransform",
+      vec![expr.clone(), s_expr.clone(), t_expr.clone()],
+    ));
+  }
   if numbers(s_expr) {
     let targets = match (s_expr, t_expr) {
       (Expr::List(s), Expr::List(t)) if s.len() == t.len() => t.to_vec(),

@@ -2771,20 +2771,12 @@ pub fn covariance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let Some(cols) = transpose_rows(rows) else {
       return unevaluated();
     };
-    // Only the numeric covariance matrix is closed-formed here. The symbolic
-    // matrix form is left unevaluated: its lower-triangle entries multiply a
-    // plain difference by a Conjugate-difference, and Woxi's Times ordering of
-    // those two factors diverges from wolframscript's (e.g. it prints
-    // (Conjugate[a] - Conjugate[c])*(b - d) where WL keeps (b - d) first).
-    if !cols.iter().all(|c| all_numeric_scalars(c)) {
-      return unevaluated();
-    }
     // Build the symmetric p×p covariance matrix.
     let mut matrix_rows = Vec::with_capacity(cols.len());
     for ci in &cols {
       let mut row = Vec::with_capacity(cols.len());
       for cj in &cols {
-        row.push(covariance_pair(ci, cj)?);
+        row.push(covariance_two(ci, cj)?);
       }
       matrix_rows.push(Expr::List(row.into()));
     }
@@ -2808,18 +2800,11 @@ pub fn covariance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     else {
       return unevaluated();
     };
-    // Only the numeric form is closed-formed here; the symbolic form has the
-    // same Times-ordering divergence noted for the single-matrix case.
-    if !cols1.iter().all(|c| all_numeric_scalars(c))
-      || !cols2.iter().all(|c| all_numeric_scalars(c))
-    {
-      return unevaluated();
-    }
     let mut matrix_rows = Vec::with_capacity(cols1.len());
     for ci in &cols1 {
       let mut row = Vec::with_capacity(cols2.len());
       for cj in &cols2 {
-        row.push(covariance_pair(ci, cj)?);
+        row.push(covariance_two(ci, cj)?);
       }
       matrix_rows.push(Expr::List(row.into()));
     }
@@ -3738,7 +3723,10 @@ pub fn correlation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Symbolic two-element vectors collapse to a clean closed form:
     //   r = (v0-v1)(Conj(w0)-Conj(w1)) /
     //       (Sqrt[(v0-v1)(Conj(v0)-Conj(v1))] * Sqrt[(w0-w1)(Conj(w0)-Conj(w1))])
-    if xs.len() == 2 && ys.len() == 2 {
+    if xs.len() == 2
+      && ys.len() == 2
+      && !xs.iter().chain(ys.iter()).any(is_numeric)
+    {
       let v0 = xs[0].clone();
       let v1 = xs[1].clone();
       let w0 = ys[0].clone();
@@ -3760,7 +3748,23 @@ pub fn correlation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // reorder differently than wolframscript for some variable names).
       return Ok(div2(numer, denom));
     }
-    return Ok(unevaluated("Correlation", args));
+    if crate::evaluator::expr_equal(&args[0], &args[1]) {
+      return Ok(Expr::Integer(1));
+    }
+    let n = xs.len() as i128;
+    let scaled = |a: &[Expr], b: &[Expr]| {
+      crate::evaluator::evaluate_expr_to_expr(&times2(
+        Expr::Integer(n * (n - 1)),
+        covariance_two(a, b)?,
+      ))
+    };
+    return crate::evaluator::evaluate_expr_to_expr(&div2(
+      scaled(xs, ys)?,
+      times2(
+        call1("Sqrt", scaled(xs, xs)?),
+        call1("Sqrt", scaled(ys, ys)?),
+      ),
+    ));
   }
   // If any input is a machine-precision Real, fall through to a direct
   // f64 computation: the result is a machine number either way, and the

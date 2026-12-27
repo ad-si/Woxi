@@ -983,7 +983,13 @@ fn take_ast(list: &Expr, n: &Expr) -> Result<Expr, InterpreterError> {
           ));
         }
         if step != 0 {
-          take_drop_message("Take", start, end, list);
+          let written = |e: &Expr, at: i128| upto_count(e).unwrap_or(at);
+          take_drop_message(
+            "Take",
+            written(&spec[0], start),
+            written(&spec[1], end),
+            list,
+          );
           return Ok(call("Take", vec![list.clone(), n.clone()]));
         }
       }
@@ -1135,7 +1141,9 @@ pub fn drop_ast(list: &Expr, n: &Expr) -> Result<Expr, InterpreterError> {
     };
     if let Some((m, n_end, step)) = bounds {
       let Some(positions) = step_range_positions(len, m, n_end, step) else {
-        take_drop_message("Drop", m, n_end, list);
+        let written =
+          |i: usize, at: i128| spec.get(i).and_then(upto_count).unwrap_or(at);
+        take_drop_message("Drop", written(0, m), written(1, n_end), list);
         return Ok(call("Drop", vec![list.clone(), n.clone()]));
       };
       let to_drop: std::collections::HashSet<usize> =

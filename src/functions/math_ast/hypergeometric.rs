@@ -2199,35 +2199,6 @@ pub(crate) fn hypergeometric_1f1_complex(
 }
 
 /// HypergeometricU[a, b, z] - confluent hypergeometric function of the second kind
-/// Recursively apply Distribute so every nested `Rational · Plus[…]` and
-/// `Integer · Plus[…]` factor inside a Times is fully distributed.
-fn distribute_recursive(e: &Expr) -> Result<Expr, InterpreterError> {
-  let dist = crate::evaluator::evaluate_function_call_ast(
-    "Distribute",
-    std::slice::from_ref(e),
-  )?;
-  match &dist {
-    Expr::FunctionCall { name, args } if name == "Plus" => {
-      let mut new_args = Vec::with_capacity(args.len());
-      for a in args {
-        new_args.push(distribute_recursive(a)?);
-      }
-      crate::evaluator::evaluate_expr_to_expr(&plus(new_args))
-    }
-    Expr::FunctionCall { name, args } if name == "Times" => {
-      let mut new_args = Vec::with_capacity(args.len());
-      for a in args {
-        new_args.push(distribute_recursive(a)?);
-      }
-      crate::evaluator::evaluate_function_call_ast(
-        "Distribute",
-        &[times(new_args)],
-      )
-    }
-    _ => Ok(dist),
-  }
-}
-
 pub fn hypergeometric_u_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return Err(InterpreterError::EvaluationError(
@@ -2349,54 +2320,14 @@ pub fn hypergeometric_u_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ]));
   }
 
-  // U[a, 2, z] for positive integer a ≥ 2 via the contiguous relation
-  //   a(a-1) U[a+1, 2, z] = (2(a-1) + z) U[a, 2, z] - U[a-1, 2, z]
-  // with base cases U[1, 2, z] = 1/z and U[2, 2, z] = 1/z - E^z·Gamma[0, z].
-  // E.g. `HypergeometricU[3, 2, 1] → 1 - (3*E*Gamma[0, 1])/2`.
-  if let Expr::Integer(a) = &args[0]
-    && let Expr::Integer(b) = &args[1]
-    && *b == 2
-    && *a >= 2
+  // U[a, b, z] for b = 1, 2 and integers a ≥ 2 is P + E^z Q Gamma[0, z] with
+  // rational functions P and Q, by the contiguous relation
+  //   a (a - b + 1) U[a+1] = (2 a + z - b) U[a] - U[a-1].
+  if let Expr::Integer(a @ 2..=30) = &args[0]
+    && let Expr::Integer(b @ 1..=2) = &args[1]
+    && let Some(value) = hypergeometric_u_logarithmic(*a, *b, &args[2])
   {
-    let z = &args[2];
-    // U[1, 2, z] = z^{-1}
-    let mut u_prev = crate::evaluator::evaluate_expr_to_expr(&pow(
-      z.clone(),
-      Expr::Integer(-1),
-    ))?;
-    // U[2, 2, z] = z^{-1} - E^z · Gamma[0, z]
-    let exp_z = pow(id_expr("E"), z.clone());
-    let mut u_curr = crate::evaluator::evaluate_expr_to_expr(&plus(vec![
-      pow(z.clone(), Expr::Integer(-1)),
-      times(vec![
-        Expr::Integer(-1),
-        exp_z,
-        call("Gamma", vec![Expr::Integer(0), z.clone()]),
-      ]),
-    ]))?;
-    // Iterate the recurrence from k=2 up to a-1 to obtain U[a, 2, z].
-    for k in 2..*a {
-      let coeff_curr = plus(vec![Expr::Integer(2 * (k - 1)), z.clone()]);
-      let next = times(vec![
-        call(
-          "Rational",
-          vec![Expr::Integer(1), Expr::Integer(k * (k - 1))],
-        ),
-        plus(vec![
-          times(vec![coeff_curr, u_curr.clone()]),
-          neg(u_prev.clone()),
-        ]),
-      ]);
-      let next = crate::evaluator::evaluate_expr_to_expr(&next)?;
-      // Distribute the rational coefficients over Plus so the result stays
-      // in the canonical "constant + coefficient·E^z·Γ[0,z]" shape rather
-      // than `(stuff)/(k(k-1))`. Apply Distribute repeatedly to flatten
-      // nested products and Distribute children too.
-      let next = distribute_recursive(&next)?;
-      u_prev = u_curr;
-      u_curr = next;
-    }
-    return Ok(u_curr);
+    return crate::evaluator::evaluate_expr_to_expr(&value);
   }
 
   // Return unevaluated
@@ -3766,4 +3697,86 @@ fn whittaker_m_complex(
   let z_pow = cpow(z, (m.0 + 0.5, m.1));
 
   cmul(cmul(exp_part, z_pow), h)
+}
+
+/// `HypergeometricU[a, b, z]` for `b` 1 or 2 and an integer `a >= 2`, see
+/// [`hypergeometric_u_ast`].
+fn hypergeometric_u_logarithmic(a: i128, b: i128, z: &Expr) -> Option<Expr> {
+  // The numerators over the common denominator `scale`, lowest power first;
+  // for b = 2 those of P are over `z` as well.
+  type Pair = (Vec<i128>, Vec<i128>, i128);
+  let (mut previous, mut current): (Pair, Pair) = if b == 1 {
+    ((vec![1], vec![], 1), (vec![], vec![1], 1))
+  } else {
+    ((vec![1], vec![], 1), (vec![1], vec![0, -1], 1))
+  };
+  // (For b = 2 the pair is U[1] = 1/z and U[2] = 1/z - E^z Gamma[0, z].)
+  if b == 2 {
+    current.1 = vec![-1];
+  }
+  for k in b..a {
+    let step = |now: &[i128], before: &[i128], down: i128, up: i128| {
+      let mut out = vec![0i128; (now.len() + 1).max(before.len())];
+      for (i, c) in now.iter().enumerate() {
+        let c = c.checked_mul(up)?;
+        out[i] = out[i].checked_add(c.checked_mul(2 * k - b)?)?;
+        out[i + 1] = out[i + 1].checked_add(c)?;
+      }
+      for (i, c) in before.iter().enumerate() {
+        out[i] = out[i].checked_sub(c.checked_mul(down)?)?;
+      }
+      while out.last() == Some(&0) {
+        out.pop();
+      }
+      Some(out)
+    };
+    // Both over scale(now) * scale(before).
+    let scale = current
+      .2
+      .checked_mul(previous.2)?
+      .checked_mul(k * (k - b + 1))?;
+    let mut p = step(&current.0, &previous.0, current.2, previous.2)?;
+    let mut q = step(&current.1, &previous.1, current.2, previous.2)?;
+    let common = p.iter().chain(&q).fold(scale, |g, c| gcd_i128(g, *c)).abs();
+    p.iter_mut().chain(q.iter_mut()).for_each(|c| *c /= common);
+    previous = current;
+    current = (p, q, scale / common);
+  }
+  let polynomial = |coefficients: &[i128], scale: i128| {
+    let common = coefficients
+      .iter()
+      .fold(scale, |g, c| gcd_i128(g, *c))
+      .abs()
+      .max(1);
+    let terms = coefficients
+      .iter()
+      .enumerate()
+      .filter(|(_, c)| **c != 0)
+      .map(|(i, c)| {
+        times2(
+          Expr::Integer(c / common),
+          pow2(z.clone(), Expr::Integer(i as i128)),
+        )
+      })
+      .collect();
+    (plus(terms), scale / common)
+  };
+  let (p, p_scale) = polynomial(&current.0, current.2);
+  let (q, q_scale) = polynomial(&current.1, current.2);
+  let p_below = if b == 2 {
+    times2(Expr::Integer(p_scale), z.clone())
+  } else {
+    Expr::Integer(p_scale)
+  };
+  Some(plus2(
+    div2(p, p_below),
+    div2(
+      times(vec![
+        pow2(id_expr("E"), z.clone()),
+        q,
+        call("Gamma", vec![Expr::Integer(0), z.clone()]),
+      ]),
+      Expr::Integer(q_scale),
+    ),
+  ))
 }

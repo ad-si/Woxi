@@ -1587,6 +1587,19 @@ pub fn dispatch_math_functions(
         args,
       ));
     }
+    "MathieuCharacteristicB"
+      if matches!(args, [Expr::Integer(0), q]
+        if crate::functions::predicate_ast::is_numeric_q(q)) =>
+    {
+      if matches!(args[1], Expr::Integer(0)) {
+        return Some(Ok(Expr::Integer(0)));
+      }
+      crate::emit_message(
+        "MathieuCharacteristicB::zord: There is no zero-order \
+         MathieuCharacteristicB.",
+      );
+      return Some(Ok(unevaluated(name, args)));
+    }
     "MathieuCharacteristicB" if args.len() == 2 => {
       return Some(crate::functions::math_ast::mathieu_characteristic_b_ast(
         args,
@@ -1938,6 +1951,9 @@ pub fn dispatch_math_functions(
     // evaluates it (exactly or numerically) when every argument is a number,
     // and otherwise keeps the 4-argument form symbolic.
     "BetaRegularized" if args.len() == 4 => {
+      if args[2..].iter().any(|p| matches!(p, Expr::Integer(0))) {
+        return Some(Ok(Expr::Integer(0)));
+      }
       if args.iter().all(is_numeric_literal) {
         let f = |z: &Expr| {
           call(
