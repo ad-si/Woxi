@@ -654,7 +654,8 @@ fn apply_directive(expr: &Expr, style: &mut EpilogStyle) -> bool {
     },
     Expr::FunctionCall { name, args } => match name.as_str() {
       "Directive" => {
-        for a in args {
+        // `Directive[{Red, Dashed}]` is `Directive[Red, Dashed]`.
+        for a in crate::functions::graphics::splice_directives(args) {
           if !apply_directive(a, style) {
             apply_font_directive(a, style);
           }

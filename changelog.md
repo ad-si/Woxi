@@ -511,6 +511,12 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Solutions of large `NDSolve` systems are looked up and evaluated much
+    faster: an `InterpolatingFunction` applied to a symbol or an exact number
+    no longer reads its whole table.
+- `Graphics[img]` of an `Image` shows the image instead of an empty picture.
+- `Directive[{Red, Dashed}]` styles the primitives of an `Epilog` or
+    `Prolog` like `Directive[Red, Dashed]`.
 - `GraphicsColumn` without an `ImageSize` keeps the widths its pictures set
     themselves, also when a picture comes from an `If` or a variable, and
     sizes cells of every plot function (`QuantilePlot`, `SmoothHistogram`,
