@@ -311,8 +311,7 @@
     face only up to about 0.4 % of the box diagonal in front of them, as in
     the Wolfram front end, instead of the 1.5 % that holds for a `Line`.
 - In `Graphics3D`, the outline edges of an opaque `Polygon` are drawn with
-    the same depth offset toward the viewer as a `Line`, as in the Wolfram
-    front end, so the edge of a panel sunk a little into a thin rod laid
+    a small depth offset toward the viewer, as in the Wolfram front end, so the edge of a panel sunk a little into a thin rod laid
     along it shows over the rod. The creases between the polygons of an
     open surface seen from its hollow side (an umbrella seen from below)
     are no longer taken for hidden edges on the far side of a solid.
