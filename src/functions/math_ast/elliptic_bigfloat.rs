@@ -165,6 +165,229 @@ pub(crate) fn elliptic_f_bigfloat(
   ))
 }
 
+/// `R_C(1, 1 + e)` for real `e > -1`: `ArcTan[Sqrt[e]]/Sqrt[e]`.
+fn carlson_rc_one(
+  e: &BigFloat,
+  wp: usize,
+  rm: RoundingMode,
+  cc: &mut Consts,
+) -> BigFloat {
+  let one = int(1, wp);
+  if bf_exp(e) < -2 {
+    // 1 - e/3 + e²/5 - …
+    let mut sum = one.clone();
+    let mut power = one;
+    for k in 1..(wp as i32) {
+      power = power.mul(e, wp, rm).neg();
+      if power.is_zero() || bf_exp(&power) < -(wp as i64) {
+        break;
+      }
+      sum = sum.add(&power.div(&int(2 * k + 1, wp), wp, rm), wp, rm);
+    }
+    return sum;
+  }
+  let t = e.abs().sqrt(wp, rm);
+  if e.is_positive() {
+    return t.atan(wp, rm, cc).div(&t, wp, rm);
+  }
+  let ratio = one.add(&t, wp, rm).div(&one.sub(&t, wp, rm), wp, rm);
+  ratio
+    .ln(wp, rm, cc)
+    .div(&t.mul(&int(2, wp), wp, rm), wp, rm)
+}
+
+/// `R_C(x, y)` for `x >= 0` and real `y`, Cauchy's principal value for a
+/// negative one.
+fn carlson_rc_bigfloat(
+  x: &BigFloat,
+  y: &BigFloat,
+  wp: usize,
+  rm: RoundingMode,
+  cc: &mut Consts,
+) -> Option<BigFloat> {
+  if is_neg(x) || y.is_zero() {
+    return None;
+  }
+  if is_neg(y) {
+    let shifted = x.sub(y, wp, rm);
+    let factor = x.div(&shifted, wp, rm).sqrt(wp, rm);
+    let value = carlson_rc_bigfloat(&shifted, &y.neg(), wp, rm, cc)?;
+    return Some(factor.mul(&value, wp, rm));
+  }
+  if x.is_zero() {
+    let half_pi = cc.pi(wp, rm).div(&int(2, wp), wp, rm);
+    return Some(half_pi.div(&y.sqrt(wp, rm), wp, rm));
+  }
+  let e = y.sub(x, wp, rm).div(x, wp, rm);
+  Some(carlson_rc_one(&e, wp, rm, cc).div(&x.sqrt(wp, rm), wp, rm))
+}
+
+/// `R_J(x, y, z, p)` for non-negative `x, y, z`, at most one of them zero,
+/// and a nonzero real `p` (Cauchy's principal value for a negative one).
+pub(crate) fn carlson_rj_bigfloat(
+  x: &BigFloat,
+  y: &BigFloat,
+  z: &BigFloat,
+  p: &BigFloat,
+  wp: usize,
+  rm: RoundingMode,
+  cc: &mut Consts,
+) -> Option<BigFloat> {
+  let args = [x, y, z];
+  if p.is_zero()
+    || args.iter().any(|v| is_neg(v) || v.is_nan() || v.is_inf())
+    || args.iter().filter(|v| v.is_zero()).count() > 1
+  {
+    return None;
+  }
+  if is_neg(p) {
+    let mut sorted = args;
+    sorted.sort_by(|a, b| a.cmp(b).unwrap_or(0).cmp(&0));
+    let [x, y, z] = sorted;
+    let a = int(1, wp).div(&y.sub(p, wp, rm), wp, rm);
+    let b = a
+      .mul(&z.sub(y, wp, rm), wp, rm)
+      .mul(&y.sub(x, wp, rm), wp, rm);
+    let q = y.add(&b, wp, rm);
+    let rho = x.mul(z, wp, rm).div(y, wp, rm);
+    let tau = p.mul(&q, wp, rm).div(y, wp, rm);
+    let rc = carlson_rc_bigfloat(&rho, &tau, wp, rm, cc)?;
+    let rf = carlson_rf_bigfloat(x, y, z, wp, rm)?;
+    let rj = carlson_rj_bigfloat(x, y, z, &q, wp, rm, cc)?;
+    let rest = rc.sub(&rf, wp, rm).mul(&int(3, wp), wp, rm);
+    return Some(b.mul(&rj, wp, rm).add(&rest, wp, rm).mul(&a, wp, rm));
+  }
+  let quarter =
+    crate::functions::math_ast::numerical::bigfloat_from_f64(0.25, wp);
+  let (mut x, mut y, mut z, mut p) =
+    (x.clone(), y.clone(), z.clone(), p.clone());
+  let mut fac = int(1, wp);
+  let mut sum = int(0, wp);
+  let target = -(wp as i64) / 6 - 2;
+  for _ in 0..(wp + 200) {
+    let a = x
+      .add(&y, wp, rm)
+      .add(&z, wp, rm)
+      .add(&p, wp, rm)
+      .add(&p, wp, rm)
+      .div(&int(5, wp), wp, rm);
+    let deviation = |v: &BigFloat| a.sub(v, wp, rm).div(&a, wp, rm);
+    let (dx, dy, dz) = (deviation(&x), deviation(&y), deviation(&z));
+    let dp = deviation(&p);
+    let largest = [&dx, &dy, &dz, &dp]
+      .into_iter()
+      .map(bf_exp)
+      .max()
+      .unwrap_or(0);
+    if largest < target {
+      let mul = |a: &BigFloat, b: &BigFloat| a.mul(b, wp, rm);
+      let add = |a: &BigFloat, b: &BigFloat| a.add(b, wp, rm);
+      let times = |a: &BigFloat, n: i32, d: i32| {
+        a.mul(&int(n, wp), wp, rm).div(&int(d, wp), wp, rm)
+      };
+      let dp2 = mul(&dp, &dp);
+      let xyz = mul(&mul(&dx, &dy), &dz);
+      let pairs = add(&mul(&dx, &add(&dy, &dz)), &mul(&dy, &dz));
+      let e2 = add(&pairs, &times(&dp2, -3, 1));
+      let e2p = mul(&e2, &dp);
+      let p3 = mul(&dp2, &dp);
+      let e3 = add(&add(&xyz, &times(&e2p, 2, 1)), &times(&p3, 4, 1));
+      let e4 =
+        mul(&add(&add(&times(&xyz, 2, 1), &e2p), &times(&p3, 3, 1)), &dp);
+      let e5 = mul(&xyz, &dp2);
+      let series = [
+        times(&e2, -3, 14),
+        times(&e3, 1, 6),
+        times(&mul(&e2, &e2), 9, 88),
+        times(&e4, -3, 22),
+        times(&mul(&e2, &e3), -9, 52),
+        times(&e5, 3, 26),
+      ]
+      .iter()
+      .fold(int(1, wp), |acc, t| add(&acc, t));
+      let scale = mul(&a, &a.sqrt(wp, rm));
+      return Some(add(
+        &mul(&series, &fac).div(&scale, wp, rm),
+        &times(&sum, 6, 1),
+      ));
+    }
+    let (sx, sy) = (x.sqrt(wp, rm), y.sqrt(wp, rm));
+    let (sz, sp) = (z.sqrt(wp, rm), p.sqrt(wp, rm));
+    let lambda =
+      sx.mul(&sy.add(&sz, wp, rm), wp, rm)
+        .add(&sy.mul(&sz, wp, rm), wp, rm);
+    let d = sp.add(&sx, wp, rm).mul(&sp.add(&sy, wp, rm), wp, rm).mul(
+      &sp.add(&sz, wp, rm),
+      wp,
+      rm,
+    );
+    let e = p
+      .sub(&x, wp, rm)
+      .mul(&p.sub(&y, wp, rm), wp, rm)
+      .mul(&p.sub(&z, wp, rm), wp, rm)
+      .div(&d.mul(&d, wp, rm), wp, rm);
+    let rc = carlson_rc_one(&e, wp, rm, cc);
+    sum = sum.add(&fac.mul(&rc, wp, rm).div(&d, wp, rm), wp, rm);
+    fac = fac.mul(&quarter, wp, rm);
+    for v in [&mut x, &mut y, &mut z, &mut p] {
+      *v = v.add(&lambda, wp, rm).mul(&quarter, wp, rm);
+    }
+  }
+  None
+}
+
+/// `Pi(n; phi | m)` for real arguments where the value is real, `phi` None
+/// for the complete integral: `s R_F(c², Δ, 1) + n/3 s³ R_J(c², Δ, 1, 1 - n s²)`
+/// with `s = Sin[r]`, `Δ = 1 - m s²` and `phi = r + k Pi`, plus `2 k`
+/// complete ones.
+pub(crate) fn elliptic_pi_bigfloat(
+  n: &BigFloat,
+  phi: Option<&BigFloat>,
+  m: &BigFloat,
+  wp: usize,
+  rm: RoundingMode,
+  cc: &mut Consts,
+) -> Option<BigFloat> {
+  let one = int(1, wp);
+  let mut turns = 0.0;
+  let (s, c) = match phi {
+    None => (one.clone(), int(0, wp)),
+    Some(phi) => {
+      let pi = cc.pi(wp, rm);
+      let ratio = crate::functions::math_ast::bigfloat_to_f64_approx(
+        &phi.div(&pi, 64, rm),
+      )?;
+      turns = ratio.round();
+      if !turns.is_finite() || turns.abs() > 1e15 {
+        return None;
+      }
+      let k =
+        crate::functions::math_ast::numerical::bigfloat_from_f64(turns, wp);
+      let r = phi.sub(&pi.mul(&k, wp, rm), wp, rm);
+      (r.sin(wp, rm, cc), r.cos(wp, rm, cc))
+    }
+  };
+  let s2 = s.mul(&s, wp, rm);
+  let c2 = c.mul(&c, wp, rm);
+  let delta = one.sub(&m.mul(&s2, wp, rm), wp, rm);
+  let p = one.sub(&n.mul(&s2, wp, rm), wp, rm);
+  let rf = carlson_rf_bigfloat(&c2, &delta, &one, wp, rm)?;
+  let rj = carlson_rj_bigfloat(&c2, &delta, &one, &p, wp, rm, cc)?;
+  let value = n
+    .mul(&s2, wp, rm)
+    .mul(&rj, wp, rm)
+    .div(&int(3, wp), wp, rm)
+    .add(&rf, wp, rm)
+    .mul(&s, wp, rm);
+  if turns == 0.0 {
+    return Some(value);
+  }
+  let complete = elliptic_pi_bigfloat(n, None, m, wp, rm, cc)?;
+  let periods =
+    crate::functions::math_ast::numerical::bigfloat_from_f64(2.0 * turns, wp);
+  Some(value.add(&complete.mul(&periods, wp, rm), wp, rm))
+}
+
 /// The amplitude whose `F(·, m)` is the inverse function value.
 enum Amplitude {
   Sin(BigFloat),
