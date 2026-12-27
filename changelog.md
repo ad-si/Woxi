@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `DensityPlot[lhs == rhs, …]` shades the difference `lhs - rhs`, as
+    `ContourPlot` does for the zero contour of an equation. The plot used
+    to come out blank.
 - Woxi Studio wraps long code without spaces inside its cell, where the end
     of the line used to be cut off at the right edge.
 - Curves of a `Plot` keep their `Tooltip` labels when `Show` resizes the plot
