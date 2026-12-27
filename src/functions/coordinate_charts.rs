@@ -365,3 +365,183 @@ pub fn to_cartesian(spec: &Expr, point: &[Expr]) -> Option<Expr> {
   }
   crate::evaluator::evaluate_expr_to_expr(&mapping).ok()
 }
+
+/// `e` with a one for every parameter of the chart.
+fn without_symbols(e: &Expr) -> Expr {
+  match e {
+    Expr::Identifier(name) if name != "I" => Expr::Integer(1),
+    _ => crate::syntax::map_children(e, &without_symbols),
+  }
+}
+
+/// The properties of a chart, as `CoordinateChartData` names them.
+const PROPERTIES: &[&str] = &[
+  "AlternateCoordinateNames",
+  "CoordinateRangeAssumptions",
+  "Dimension",
+  "InverseMetric",
+  "Metric",
+  "ParameterRangeAssumptions",
+  "ScaleFactors",
+  "StandardCoordinateNames",
+  "StandardName",
+  "VolumeFactor",
+];
+
+/// `CoordinateChartData[chart, property, point]`, the geometry of a chart
+/// from its mapping to Cartesian coordinates.
+pub fn chart_data(
+  spec: &Expr,
+  property: &str,
+  point: Option<&Expr>,
+) -> Option<Expr> {
+  use crate::helpers::{call, call1, id_expr, pow2, rule_expr};
+  let ev = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let strings = |names: &[&str]| {
+    Expr::List(
+      names
+        .iter()
+        .map(|n| Expr::String((*n).to_string()))
+        .collect::<Vec<_>>()
+        .into(),
+    )
+  };
+  let point = match point {
+    None => {
+      return match property {
+        "Dimension" => {
+          Some(Expr::Integer(chart_dimension(spec, None)? as i128))
+        }
+        "StandardName" => {
+          Some(Expr::String(find_chart(spec, None)?.0.name.to_string()))
+        }
+        "Properties" => {
+          find_chart(spec, None)?;
+          Some(strings(PROPERTIES))
+        }
+        "StandardCoordinateNames" => {
+          Some(strings(match find_chart(spec, None)?.0.name {
+            "Polar" => &["r", "\u{3b8}"],
+            "Cylindrical" => &["r", "\u{3b8}", "z"],
+            "Spherical" => &["r", "\u{3b8}", "\u{3c6}"],
+            _ => return None,
+          }))
+        }
+        _ => None,
+      };
+    }
+    Some(Expr::List(point)) => point,
+    Some(_) => return None,
+  };
+  // The ranges of the coordinates of the usual charts.
+  let ranges = || {
+    let pi = || id_expr("Pi");
+    let positive =
+      |x: &Expr| call("Greater", vec![x.clone(), Expr::Integer(0)]);
+    let around = |x: &Expr| {
+      call(
+        "Inequality",
+        vec![
+          crate::helpers::times2(Expr::Integer(-1), pi()),
+          id_expr("Less"),
+          x.clone(),
+          id_expr("LessEqual"),
+          pi(),
+        ],
+      )
+    };
+    let down = |x: &Expr| call("Less", vec![Expr::Integer(0), x.clone(), pi()]);
+    match (
+      find_chart(spec, Some(point.len()))?.0.name,
+      point.as_slice(),
+    ) {
+      ("Polar", [r, t]) => ev(&call("And", vec![positive(r), around(t)])),
+      ("Cylindrical", [r, t, _]) => {
+        ev(&call("And", vec![positive(r), around(t)]))
+      }
+      ("Spherical", [r, t, p]) => {
+        ev(&call("And", vec![positive(r), down(t), around(p)]))
+      }
+      ("Cartesian", _) => Some(id_expr("True")),
+      _ => None,
+    }
+  };
+  if property == "CoordinateRangeAssumptions" {
+    return ranges();
+  }
+  let n = point.len();
+  // Differentiate at symbols, then go to the point.
+  let symbols: Vec<Expr> =
+    (0..n).map(|i| id_expr(&format!("Chart`x{i}"))).collect();
+  let Expr::List(map) = &to_cartesian(spec, &symbols)? else {
+    return None;
+  };
+  let mut squares = Vec::new();
+  for x in &symbols {
+    let terms = map
+      .iter()
+      .map(|m| {
+        Some(pow2(
+          ev(&call("D", vec![m.clone(), x.clone()]))?,
+          Expr::Integer(2),
+        ))
+      })
+      .collect::<Option<Vec<_>>>()?;
+    squares.push(ev(&call1("Simplify", call("Plus", terms)))?);
+  }
+  let factors = || {
+    squares
+      .iter()
+      .map(|s| {
+        let factor = ev(&call1("PowerExpand", call1("Sqrt", s.clone())))?;
+        // A scale is positive: `1/(Cosh[s] - Cos[t])`.
+        let mut sample = factor.clone();
+        for (i, x) in symbols.iter().enumerate() {
+          let Expr::Identifier(x) = x else {
+            return None;
+          };
+          let at = Expr::Real([0.7, 0.4, 0.9][i % 3]);
+          sample = crate::syntax::substitute_variable(&sample, x, &at);
+        }
+        if ev(&call1("Negative", without_symbols(&sample)))
+          .is_some_and(|n| matches!(&n, Expr::Identifier(b) if b == "True"))
+        {
+          let part = |head: &str| call1(head, factor.clone());
+          ev(&crate::helpers::div2(
+            part("Numerator"),
+            call1(
+              "Expand",
+              crate::helpers::times2(Expr::Integer(-1), part("Denominator")),
+            ),
+          ))
+        } else {
+          Some(factor)
+        }
+      })
+      .collect::<Option<Vec<_>>>()
+  };
+  let diagonal = |entries: Vec<Expr>| {
+    Some(call1("DiagonalMatrix", Expr::List(entries.into())))
+  };
+  let value = match property {
+    "Metric" => diagonal(squares),
+    "InverseMetric" => diagonal(
+      squares
+        .into_iter()
+        .map(|s| pow2(s, Expr::Integer(-1)))
+        .collect(),
+    ),
+    "ScaleFactors" => Some(Expr::List(factors()?.into())),
+    "VolumeFactor" => Some(call("Times", factors()?)),
+    _ => None,
+  }?;
+  let rules = symbols
+    .into_iter()
+    .zip(point.iter())
+    .map(|(s, x)| rule_expr(s, x.clone()))
+    .collect::<Vec<_>>();
+  ev(&call(
+    "ReplaceAll",
+    vec![ev(&value)?, Expr::List(rules.into())],
+  ))
+}

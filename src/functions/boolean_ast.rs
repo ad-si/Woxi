@@ -257,25 +257,6 @@ fn reduce_xor_operands(args: &[Expr]) -> (Vec<Expr>, bool) {
   (remaining, true_count % 2 == 1)
 }
 
-#[cfg(test)]
-mod xor_reduction_tests {
-  use super::*;
-
-  #[test]
-  fn duplicate_cancellation_preserves_true_parity() {
-    for true_count in 0..6 {
-      for copies in 0..6 {
-        let mut args = vec![Expr::Identifier("a".into()); copies];
-        args.extend(vec![bool_expr(true); true_count]);
-        args.push(bool_expr(false));
-        let (remaining, odd) = reduce_xor_operands(&args);
-        assert_eq!(remaining.len(), copies % 2);
-        assert_eq!(odd, true_count % 2 == 1);
-      }
-    }
-  }
-}
-
 pub fn xor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Xor[] = False (empty XOR is the identity element)
   if args.is_empty() {
@@ -647,10 +628,19 @@ pub fn which_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// While[test, body] or While[test] - While loop
 /// Single-arg form: evaluates test repeatedly (do-while pattern with side effects)
 pub fn while_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  loop_with_test("While", args)
+}
+
+/// `Until[test, body]` evaluates `test` after each `body`, until it is `True`.
+pub fn until_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  loop_with_test("Until", args).map(crate::evaluator::take_return)
+}
+
+fn loop_with_test(name: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
-    return Err(InterpreterError::EvaluationError(
-      "While expects 1 or 2 arguments".into(),
-    ));
+    return Err(InterpreterError::EvaluationError(format!(
+      "{name} expects 1 or 2 arguments"
+    )));
   }
 
   // Safety cap to catch runaway loops in interactive use. Wolframscript
@@ -660,39 +650,43 @@ pub fn while_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // trips) aren't truncated, while a true infinite loop still terminates
   // eventually instead of hanging the host.
   const MAX_ITERATIONS: usize = 1_000_000_000;
+  let until = name == "Until";
   let mut iterations: usize = 0;
 
   loop {
-    let test = evaluate_expr_to_expr(&args[0])?;
-    match as_bool(&test) {
-      Some(true) => {
-        if args.len() == 2 {
-          match evaluate_expr_to_expr(&args[1]) {
-            // A nested Block/Module/While/For already turned a `Return` into
-            // the literal `Return[val]`; pass it up instead of looping on.
-            Ok(val) if crate::evaluator::is_literal_return(&val) => {
-              return Ok(val);
-            }
-            Ok(_) => {}
-            Err(InterpreterError::BreakSignal) => break,
-            Err(InterpreterError::ContinueSignal) => {}
-            Err(InterpreterError::ReturnValue(val)) => {
-              return Ok(call1("Return", *val));
-            }
-            Err(e) => return Err(e),
-          }
+    // `While` runs the body only while the test is literally `True`. Any
+    // other result (`False`, a number, an unassigned symbol) ends the loop
+    // quietly; `Until` goes on with them, and runs its body first.
+    if !until || iterations > 0 {
+      let test = match evaluate_expr_to_expr(&args[0]) {
+        Err(
+          InterpreterError::BreakSignal | InterpreterError::ContinueSignal,
+        ) => {
+          break;
         }
-        iterations += 1;
-        if iterations >= MAX_ITERATIONS {
-          return Err(InterpreterError::EvaluationError(
-            "While: maximum iterations exceeded".into(),
-          ));
-        }
+        other => other?,
+      };
+      if (as_bool(&test) == Some(true)) == until {
+        break;
       }
-      // `While` runs the body only while the test is literally `True`.
-      // Any other result — `False`, a number, an unassigned symbol — ends
-      // the loop quietly, exactly as wolframscript does.
-      _ => break,
+    }
+    if args.len() == 2 {
+      match evaluate_expr_to_expr(&args[1]) {
+        // A `Return` ends the loop and is passed up.
+        Ok(val) if crate::evaluator::is_literal_return(&val) => {
+          return Ok(val);
+        }
+        Ok(_) => {}
+        Err(InterpreterError::BreakSignal) => break,
+        Err(InterpreterError::ContinueSignal) => {}
+        Err(e) => return Err(e),
+      }
+    }
+    iterations += 1;
+    if iterations >= MAX_ITERATIONS {
+      return Err(InterpreterError::EvaluationError(format!(
+        "{name}: maximum iterations exceeded"
+      )));
     }
   }
 
@@ -1850,6 +1844,29 @@ fn boolean_table_levels(
 
 /// Read one variable-group argument: a list of variables, or a bare
 /// variable standing for a one-element group.
+/// Is `e` a combination of truth values rather than one of its own?
+fn is_connective(e: &Expr) -> bool {
+  match e {
+    Expr::BinaryOp { op, .. } => {
+      matches!(op, BinaryOperator::And | BinaryOperator::Or)
+    }
+    Expr::UnaryOp { op, .. } => matches!(op, UnaryOperator::Not),
+    Expr::FunctionCall { name, .. } => matches!(
+      name.as_str(),
+      "And"
+        | "Or"
+        | "Not"
+        | "Xor"
+        | "Nand"
+        | "Nor"
+        | "Xnor"
+        | "Implies"
+        | "Equivalent"
+    ),
+    _ => false,
+  }
+}
+
 fn boolean_table_group(spec: &Expr) -> Result<Vec<Expr>, InterpreterError> {
   // BooleanTable holds nothing, so a group given as an expression
   // (`Take[vars, 2]`, a symbol bound to a list, `Array[x, 3]`, …) is the list
@@ -1930,6 +1947,14 @@ pub fn boolean_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     for spec in &args[1..] {
       let mut names = Vec::new();
       for var in boolean_table_group(spec)? {
+        if is_connective(&var) {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "BooleanTable::bvar: ",
+            &var,
+            " is not a valid Boolean variable.",
+          ));
+          return Ok(unevaluated("BooleanTable", args));
+        }
         match &var {
           Expr::Identifier(name) => names.push(name.clone()),
           other => {
@@ -3500,14 +3525,92 @@ fn bc_drop_redundant_clauses(
   })
 }
 
+fn is_truth_value(e: &Expr) -> bool {
+  matches!(e, Expr::Identifier(s) if s == "True" || s == "False")
+}
+
+/// `expr` where `condition` holds: `True` or `False` where the condition
+/// decides it, and with the values of the variables that it fixes.
+fn under_condition(
+  expr: &Expr,
+  condition: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let literals: Vec<Expr> = match condition {
+    Expr::FunctionCall { name, args } if name == "And" => args.to_vec(),
+    other => vec![other.clone()],
+  };
+  let mut value = expr.clone();
+  let mut fixed = true;
+  for literal in &literals {
+    match literal {
+      Expr::Identifier(v) if v != "True" && v != "False" => {
+        value = crate::syntax::substitute_variable(&value, v, &bool_expr(true));
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Not" && matches!(&args[..], [Expr::Identifier(_)]) =>
+      {
+        if let Expr::Identifier(v) = &args[0] {
+          value =
+            crate::syntax::substitute_variable(&value, v, &bool_expr(false));
+        }
+      }
+      _ => fixed = false,
+    }
+  }
+  if fixed {
+    return crate::evaluator::evaluate_expr_to_expr(&value);
+  }
+  if !matches!(condition, Expr::FunctionCall { name, .. }
+    if matches!(name.as_str(), "And" | "Or" | "Not" | "Xor" | "Implies" | "Equivalent" | "Nand" | "Nor"))
+  {
+    return Ok(expr.clone());
+  }
+  let follows = |e: Expr| {
+    crate::evaluator::evaluate_expr_to_expr(&call1(
+      "TautologyQ",
+      call("Implies", vec![condition.clone(), e]),
+    ))
+    .map(|v| matches!(&v, Expr::Identifier(s) if s == "True"))
+  };
+  if follows(expr.clone())? {
+    return Ok(bool_expr(true));
+  }
+  if follows(call1("Not", expr.clone()))? {
+    return Ok(bool_expr(false));
+  }
+  Ok(expr.clone())
+}
+
 /// BooleanConvert[expr] or BooleanConvert[expr, form]
 /// Convert boolean expressions to different normal forms.
 /// Supported forms: "DNF"/"SOP", "CNF"/"POS", "AND", "OR", "NAND", "NOR",
 /// "IMPLIES", "ANF", "IF"/"BDT", "BFF", or default (DNF).
 pub fn boolean_convert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // With a condition as well, the form has to be one.
+  if let [expr, form, _] = args {
+    if !matches!(form, Expr::String(_)) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "BooleanConvert::bform: {} is not a valid Boolean expression form \
+         specification.",
+        &[form],
+      ));
+      return Ok(unevaluated("BooleanConvert", args));
+    }
+    let expr = &under_condition(expr, &args[2])?;
+    if is_truth_value(expr) {
+      return Ok(expr.clone());
+    }
+    let converted = boolean_convert_ast(&[expr.clone(), form.clone()])?;
+    return Ok(match &converted {
+      Expr::FunctionCall { name, .. } if name == "BooleanConvert" => {
+        unevaluated("BooleanConvert", args)
+      }
+      _ => converted,
+    });
+  }
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
-      "BooleanConvert expects 1 or 2 arguments".into(),
+      "BooleanConvert expects 1 to 3 arguments".into(),
     ));
   }
 
@@ -3581,8 +3684,15 @@ pub fn boolean_convert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
         form
       }
-      // Anything else asks for the default.
-      _ => "DNF".to_string(),
+      // Anything else is a condition, under the default form.
+      condition => {
+        let value = under_condition(&args[0], condition)?;
+        return if is_truth_value(&value) {
+          Ok(value)
+        } else {
+          boolean_convert_ast(&[value])
+        };
+      }
     }
   } else {
     "DNF".to_string()
@@ -3601,8 +3711,33 @@ pub fn boolean_convert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
-  let dnf = || canonicalize_dnf(&normalize_not(&to_dnf(expr)));
+  // A conjunction of literals is a normal form as it is written.
+  let normalized = normalize_not(expr);
+  let is_literal = |e: &Expr| {
+    let atom = match e {
+      Expr::UnaryOp {
+        op: UnaryOperator::Not,
+        operand,
+      } => operand.as_ref(),
+      other => other,
+    };
+    variables
+      .iter()
+      .any(|v| crate::evaluator::expr_equal(v, atom))
+  };
+  let literals = matches!(&normalized, Expr::FunctionCall { name, args }
+    if name == "And"
+      && args.len() == variables.len()
+      && args.iter().all(is_literal));
+  let dnf = || match &table {
+    _ if literals => normalized.clone(),
+    Some(table) => truth_table_to_expr(table, &variables),
+    None => canonicalize_dnf(&normalize_not(&to_dnf(expr))),
+  };
   let cnf = || -> Result<Expr, InterpreterError> {
+    if let Some(table) = &table {
+      return Ok(truth_table_to_cnf(table, &variables));
+    }
     let cnf =
       sort_boolean_expr(&normalize_not(&reduce_cnf_clauses(&to_cnf(expr))));
     match &table {
@@ -3642,7 +3777,18 @@ pub fn boolean_convert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
     // Express with Implies and Not only, starting from the DNF.
-    "IMPLIES" => normalize_not(&bc_to_implies(&dnf())),
+    // (A disjunction of literals keeps its order.)
+    "IMPLIES" => {
+      let written = match &normalized {
+        Expr::FunctionCall { name, args }
+          if name == "Or" && args.iter().all(is_literal) =>
+        {
+          normalized.clone()
+        }
+        _ => dnf(),
+      };
+      normalize_not(&bc_to_implies(&written))
+    }
     // Express with Or and Not only: take the DNF and rewrite every
     // conjunctive clause And[l…] as Not[Or[!l…]] (De Morgan). normalize_not
     // renders the introduced Not[…] wrappers with the `!` operator.
@@ -3800,20 +3946,18 @@ pub fn tautology_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let expr = &args[0];
-  let explicit_vars = args.len() == 2;
+  // (An empty list names no variables.)
+  let explicit_vars =
+    args.len() == 2 && !matches!(&args[1], Expr::List(v) if v.is_empty());
 
   // Determine the variables to enumerate over.
   let var_list: Vec<Expr> = if explicit_vars {
     // A single variable may stand alone.
-    let items = match &args[1] {
+
+    match &args[1] {
       Expr::List(items) => items.to_vec(),
-      v @ Expr::Identifier(_) => vec![v.clone()],
-      _ => return unevaluated(),
-    };
-    if !items.iter().all(|item| matches!(item, Expr::Identifier(_))) {
-      return unevaluated();
+      v => vec![v.clone()],
     }
-    items
   } else {
     boolean_variable_list(expr)
   };
@@ -3826,16 +3970,28 @@ pub fn tautology_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let compiled = BoolNode::compile(expr, &var_list);
   let mut has_false = false;
-  for bits in 0..(1u64 << n) {
-    let values = |i: usize| (bits >> i) & 1 == 1;
+  // From all True on, the last variable changing fastest.
+  for bits in (0..(1u64 << n)).rev() {
+    let values = |i: usize| (bits >> (n - 1 - i)) & 1 == 1;
     match boolean_value_under(expr, compiled.as_ref(), &var_list, &values)? {
       Some(true) => {}
       Some(false) => has_false = true,
       None => {
         // A non-Boolean result means a free variable remained. With an explicit
-        // variable list this is the wolframscript `boolv` error → unevaluated;
-        // for the auto-detected form it cannot happen, but treat it as not-True.
+        // variable list this is an error; for the auto-detected form it
+        // cannot happen, but treat it as not-True.
         if explicit_vars {
+          use crate::syntax::MessagePiece;
+          let negated = call1("Not", expr.clone());
+          let assignment =
+            Expr::List((0..n).map(|i| bool_expr(values(i))).collect());
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            MessagePiece::Text("TautologyQ::boolv: ".to_string()),
+            MessagePiece::Expr(&negated),
+            MessagePiece::Text(" is not Boolean valued at ".to_string()),
+            MessagePiece::Expr(&assignment),
+            MessagePiece::Text(".".to_string()),
+          ]));
           return unevaluated();
         }
         has_false = true;
@@ -4089,26 +4245,113 @@ pub fn truth_table_to_expr(table: &[bool], vars: &[Expr]) -> Expr {
   if n == 0 {
     return bool_expr(table.first().copied().unwrap_or(false));
   }
-  // `implicants_to_expr` reads variable `i` off bit `1 << i`, while the
-  // table index puts the first variable in the highest bit, so the two bit
-  // orders are mirror images of each other.
-  let minterms: Vec<u64> = (0..(1u64 << n))
-    .filter(|bits| {
-      let index: usize = (0..n)
-        .map(|i| ((bits >> i) as usize & 1) << (n - 1 - i))
-        .sum();
-      table[index]
-    })
+  implicants_to_expr(&irredundant_cover(table, n), vars)
+}
+
+/// The conjunctive counterpart of [`truth_table_to_expr`]: the negated terms
+/// of the negated function.
+pub fn truth_table_to_cnf(table: &[bool], vars: &[Expr]) -> Expr {
+  let negated: Vec<bool> = table.iter().map(|v| !v).collect();
+  if vars.is_empty() {
+    return bool_expr(table.first().copied().unwrap_or(false));
+  }
+  cover_to_expr(&irredundant_cover(&negated, vars.len()), vars, true)
+}
+
+/// An irredundant sum of prime implicants of a truth table (Minato and
+/// Morreale). The last variable is split on first, which is what
+/// wolframscript's choice among such sums agrees with most often.
+fn irredundant_cover(table: &[bool], n: usize) -> Vec<Implicant> {
+  /// Covers `lower` without leaving `upper`; `order` are the variables, the
+  /// first of which the halves of the tables belong to.
+  fn cover(
+    lower: &[bool],
+    upper: &[bool],
+    order: &[usize],
+  ) -> (Vec<Implicant>, Vec<bool>) {
+    if !lower.contains(&true) {
+      return (Vec::new(), vec![false; lower.len()]);
+    }
+    if !upper.contains(&false) {
+      let all = Implicant { mask: 0, value: 0 };
+      return (vec![all], vec![true; lower.len()]);
+    }
+    let combine = |a: &[bool], b: &[bool], f: fn(bool, bool) -> bool| {
+      a.iter()
+        .zip(b)
+        .map(|(a, b)| f(*a, *b))
+        .collect::<Vec<bool>>()
+    };
+    let minus = |a: &[bool], b: &[bool]| combine(a, b, |a, b| a && !b);
+    let or = |a: &[bool], b: &[bool]| combine(a, b, |a, b| a || b);
+    let half = lower.len() / 2;
+    let (low0, low1) = lower.split_at(half);
+    let (up0, up1) = upper.split_at(half);
+    let (without, covered0) = cover(&minus(low0, up1), up0, &order[1..]);
+    let (with, covered1) = cover(&minus(low1, up0), up1, &order[1..]);
+    let (free, covered) = cover(
+      &or(&minus(low0, &covered0), &minus(low1, &covered1)),
+      &combine(up0, up1, |a, b| a && b),
+      &order[1..],
+    );
+    let bit = 1u64 << order[0];
+    let mut terms = free;
+    terms.extend(without.into_iter().map(|t| Implicant {
+      mask: t.mask | bit,
+      value: t.value,
+    }));
+    terms.extend(with.into_iter().map(|t| Implicant {
+      mask: t.mask | bit,
+      value: t.value | bit,
+    }));
+    let mut all = or(&covered0, &covered);
+    all.extend(or(&covered1, &covered));
+    (terms, all)
+  }
+  let order: Vec<usize> = std::iter::once(n - 1).chain(0..n - 1).collect();
+  // The table with the last variable in the highest bit of the index.
+  let rotated: Vec<bool> = (0..table.len())
+    .map(|i| table[(i << 1 | i >> (n - 1)) & (table.len() - 1)])
     .collect();
-  if minterms.is_empty() {
-    return bool_expr(false);
+  cover(&rotated, &rotated, &order).0
+}
+
+/// `If[p, q, r]` among the connectives of a Boolean expression as
+/// `(p && q) || (!p && r)`.
+pub fn expand_conditionals(expr: &Expr) -> Expr {
+  match expr {
+    Expr::FunctionCall { name, args } if name == "If" && args.len() == 3 => {
+      eliminate_connectives(expr)
+    }
+    Expr::FunctionCall { name, .. }
+      if !matches!(
+        name.as_str(),
+        "And"
+          | "Or"
+          | "Not"
+          | "Xor"
+          | "Xnor"
+          | "Nand"
+          | "Nor"
+          | "Implies"
+          | "Equivalent"
+          | "Majority"
+      ) =>
+    {
+      expr.clone()
+    }
+    Expr::FunctionCall { .. }
+    | Expr::List(_)
+    | Expr::UnaryOp {
+      op: UnaryOperator::Not,
+      ..
+    }
+    | Expr::BinaryOp {
+      op: BinaryOperator::And | BinaryOperator::Or,
+      ..
+    } => crate::syntax::map_children(expr, &|c| expand_conditionals(c)),
+    _ => expr.clone(),
   }
-  if minterms.len() == (1usize << n) {
-    return bool_expr(true);
-  }
-  let primes = quine_mccluskey(&minterms, n);
-  let cover = greedy_cover(&primes, &minterms);
-  implicants_to_expr(&cover, vars)
 }
 
 /// Rewrites every `BooleanFunction[bdd][v1, …, vn]` inside an expression to
@@ -4190,6 +4433,60 @@ pub fn boolean_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(truth_table_to_expr(&table, &vars[..n]))
 }
 
+/// `BooleanFunction[spec, {x1, …}]`, where `spec` is an index, a truth table
+/// or a list of rules, written out in the variables; a form such as `"CNF"`
+/// may follow, also after `BooleanFunction[k, n, {x1, …}]`.
+pub fn boolean_function_of_ast(
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let bad = || {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BooleanFunction::bspec: ",
+      &unevaluated("BooleanFunction", args),
+      " is not a valid BooleanFunction specification.",
+    ));
+    Ok(unevaluated("BooleanFunction", args))
+  };
+  let (written, format) = if args.len() == 4 {
+    (boolean_function_ast(&args[..3])?, Some(&args[3]))
+  } else {
+    let Expr::List(vars) = &args[1] else {
+      return bad();
+    };
+    let written = match &args[0] {
+      Expr::Integer(_) => boolean_function_ast(&[
+        args[0].clone(),
+        Expr::Integer(vars.len() as i128),
+        args[1].clone(),
+      ])?,
+      Expr::List(entries) => {
+        // (The messages name the whole call.)
+        let object = crate::quietly(|| boolean_function_rules_ast(&args[..1]))?;
+        match &object {
+          Expr::Function { body } => body.as_ref().clone(),
+          _ => match bdd_from_object(&object) {
+            Some((n, table)) if n == vars.len() && !entries.is_empty() => {
+              truth_table_to_expr(&table, vars)
+            }
+            _ => return bad(),
+          },
+        }
+      }
+      _ => return bad(),
+    };
+    (written, args.get(2))
+  };
+  if matches!(&written, Expr::FunctionCall { name, .. }
+    if name == "BooleanFunction")
+  {
+    return bad();
+  }
+  match format {
+    Some(format) => boolean_convert_ast(&[written, format.clone()]),
+    None => Ok(written),
+  }
+}
+
 /// BooleanFunction[{{b1, …, bn} -> v, …}] — the Boolean function given by
 /// rules whose left sides are lists of 1/0/True/False or `_` (any value).
 /// The first rule matching an input decides its value. Inputs no rule
@@ -4219,6 +4516,15 @@ pub fn boolean_function_rules_ast(
     Expr::Identifier(s) if s == "False" => Some(false),
     _ => None,
   };
+  // A list of values is the truth table, from all inputs True to all False.
+  if let Some(table) = rules.iter().map(bit).collect::<Option<Vec<bool>>>()
+    && table.len() > 1
+    && table.len().is_power_of_two()
+  {
+    let n = table.len().trailing_zeros() as usize;
+    let table: Vec<bool> = table.into_iter().rev().collect();
+    return Ok(bdd_object(&table, n));
+  }
   // Each rule as (per-variable constraint, value); `None` matches anything.
   let mut parsed: Vec<(Vec<Option<bool>>, bool)> = Vec::new();
   for r in rules {
@@ -4573,8 +4879,23 @@ fn greedy_cover(primes: &[Implicant], minterms: &[u64]) -> Vec<Implicant> {
 /// `BooleanFunction[k, n, vars]` accepts any expression per position (a
 /// Demonstration typically passes styled labels), not just symbols.
 fn implicants_to_expr(implicants: &[Implicant], vars: &[Expr]) -> Expr {
+  cover_to_expr(implicants, vars, false)
+}
+
+/// The sum of the implicants or, when `negated`, the product of clauses its
+/// negation is.
+fn cover_to_expr(
+  implicants: &[Implicant],
+  vars: &[Expr],
+  negated: bool,
+) -> Expr {
+  let (outer, inner) = if negated {
+    ("And", "Or")
+  } else {
+    ("Or", "And")
+  };
   if implicants.is_empty() {
-    return bool_expr(false);
+    return bool_expr(negated);
   }
 
   // wolframscript writes the terms in descending order of their literal
@@ -4605,22 +4926,22 @@ fn implicants_to_expr(implicants: &[Implicant], vars: &[Expr]) -> Expr {
       let bit = 1u64 << i;
       if imp.mask & bit != 0 {
         let var = var.clone();
-        if imp.value & bit != 0 {
-          literals.push(var);
-        } else {
+        if (imp.value & bit != 0) == negated {
           literals.push(Expr::UnaryOp {
             op: UnaryOperator::Not,
             operand: Box::new(var),
           });
+        } else {
+          literals.push(var);
         }
       }
     }
     let term = if literals.is_empty() {
-      bool_expr(true)
+      bool_expr(!negated)
     } else if literals.len() == 1 {
       literals.remove(0)
     } else {
-      call("And", literals)
+      call(inner, literals)
     };
     terms.push(term);
   }
@@ -4628,7 +4949,7 @@ fn implicants_to_expr(implicants: &[Implicant], vars: &[Expr]) -> Expr {
   if terms.len() == 1 {
     terms.remove(0)
   } else {
-    call("Or", terms)
+    call(outer, terms)
   }
 }
 
@@ -5288,7 +5609,9 @@ pub fn boolean_variables_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// Resolve the variable list for the 1- or 2-argument satisfiability forms.
 fn satisfiability_vars(args: &[Expr]) -> std::vec::Vec<Expr> {
-  if args.len() >= 2 {
+  // (An empty list names none; the formula's own ones count then.)
+  if args.len() >= 2 && !matches!(&args[1], Expr::List(vars) if vars.is_empty())
+  {
     match &args[1] {
       Expr::List(items) => items.iter().cloned().collect(),
       single => vec![single.clone()],
@@ -5406,9 +5729,23 @@ pub fn satisfying_assignments(
   let mut table = vec![false; size];
   for idx in (0..size).rev() {
     let values = |i: usize| (idx >> (n - 1 - i)) & 1 == 1;
-    match boolean_value_under(expr, compiled.as_ref(), vars, &values)? {
-      Some(b) => table[idx] = b,
-      None => return Ok(Some(Err((0..n).map(values).collect()))),
+    if let Some(b) =
+      boolean_value_under(expr, compiled.as_ref(), vars, &values)?
+    {
+      table[idx] = b;
+    } else {
+      // The instances wanted may come before the first undecided one.
+      let found: Vec<Vec<bool>> = (idx + 1..size)
+        .rev()
+        .filter(|&i| table[i])
+        .take(limit)
+        .map(|i| (0..n).map(|k| (i >> (n - 1 - k)) & 1 == 1).collect())
+        .collect();
+      return Ok(Some(if found.len() == limit {
+        Ok(found)
+      } else {
+        Err((0..n).map(values).collect())
+      }));
     }
   }
 
@@ -5631,6 +5968,44 @@ pub fn majority_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(call("Majority", sorted))
 }
 
+/// The arguments of `BooleanMinterms` or `BooleanMaxterms` with a single
+/// index as a list of one, and rows of 0 and 1 as rows of truth values.
+fn listed_terms(args: &[Expr]) -> Vec<Expr> {
+  let mut out = args.to_vec();
+  let count = match args.get(1) {
+    Some(Expr::Integer(n)) => *n,
+    Some(Expr::List(vars)) => vars.len() as i128,
+    _ => return out,
+  };
+  match &args[0] {
+    Expr::Integer(k) if (1..=32).contains(&count) => {
+      let index = k.rem_euclid(1i128 << count);
+      out[0] = Expr::List(vec![Expr::Integer(index)].into());
+    }
+    Expr::List(rows)
+      if !rows.is_empty()
+        && rows.iter().all(|row| {
+          matches!(row, Expr::List(cells) if !cells.is_empty()
+            && cells.iter().all(|c| matches!(c, Expr::Integer(_))))
+        }) =>
+    {
+      let row = |r: &Expr| match r {
+        Expr::List(cells) => Expr::List(
+          cells
+            .iter()
+            .map(|c| bool_expr(matches!(c, Expr::Integer(n) if n % 2 != 0)))
+            .collect::<Vec<_>>()
+            .into(),
+        ),
+        other => other.clone(),
+      };
+      out[0] = Expr::List(rows.iter().map(row).collect::<Vec<_>>().into());
+    }
+    _ => {}
+  }
+  out
+}
+
 /// `BooleanMinterms[spec, n]` / `BooleanMaxterms[spec, n]` — the same
 /// function as the variable-list form, but of an unnamed `n` variables, so
 /// wolframscript hands back the opaque `BooleanFunction["BDD" -> …]`
@@ -5695,6 +6070,7 @@ fn boolean_terms_object(
 /// specification gives False. Boolean expressions and other malformed
 /// specifications emit ::bspec.
 pub fn boolean_minterms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let args = &listed_terms(args)[..];
   if let Some(object) = boolean_terms_object("BooleanMinterms", args, true) {
     return object;
   }
@@ -5786,36 +6162,40 @@ pub fn boolean_minterms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(bool_expr(true));
   }
 
-  let terms: Vec<Expr> = rows
+  let Some(table) = table_of_rows(&rows, nvars) else {
+    return Ok(cover_to_expr(&implicants_of_rows(&rows, true), vars, false));
+  };
+  Ok(truth_table_to_expr(&table, vars))
+}
+
+/// The truth table that holds for the assignments beginning with one of the
+/// rows, unless there are too many variables to write it out.
+fn table_of_rows(rows: &[Vec<bool>], nvars: usize) -> Option<Vec<bool>> {
+  if nvars > 16 {
+    return None;
+  }
+  let mut table = vec![false; 1 << nvars];
+  for row in rows {
+    let prefix = row.iter().fold(0usize, |k, b| k << 1 | *b as usize);
+    let free = nvars - row.len();
+    table[prefix << free..(prefix + 1) << free].fill(true);
+  }
+  Some(table)
+}
+
+/// The rows as terms, a variable being positive where its cell is `positive`.
+fn implicants_of_rows(rows: &[Vec<bool>], positive: bool) -> Vec<Implicant> {
+  rows
     .iter()
-    .map(|row| {
-      let literals: Vec<Expr> = row
+    .map(|row| Implicant {
+      mask: (1u64 << row.len()) - 1,
+      value: row
         .iter()
         .enumerate()
-        .map(|(i, &b)| {
-          if b {
-            vars[i].clone()
-          } else {
-            Expr::UnaryOp {
-              op: UnaryOperator::Not,
-              operand: Box::new(vars[i].clone()),
-            }
-          }
-        })
-        .collect();
-      if literals.len() == 1 {
-        literals.into_iter().next().unwrap()
-      } else {
-        call("And", literals)
-      }
+        .map(|(i, b)| u64::from(*b == positive) << i)
+        .sum(),
     })
-    .collect();
-  let result = match terms.len() {
-    0 => bool_expr(false),
-    1 => terms.into_iter().next().unwrap(),
-    _ => call("Or", terms),
-  };
-  evaluate_expr_to_expr(&result)
+    .collect()
 }
 
 /// UnateQ[bf] / UnateQ[bf, {vars}] — True when the Boolean function is
@@ -5902,6 +6282,7 @@ pub fn unate_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// empty specification is True, and covering every index collapses to
 /// False.
 pub fn boolean_maxterms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let args = &listed_terms(args)[..];
   let unevaluated = || unevaluated("BooleanMaxterms", args);
   if args.len() != 2 {
     return Ok(unevaluated());
@@ -5994,36 +6375,15 @@ pub fn boolean_maxterms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(bool_expr(false));
   }
 
-  let terms: Vec<Expr> = rows
-    .iter()
-    .map(|row| {
-      let literals: Vec<Expr> = row
-        .iter()
-        .enumerate()
-        .map(|(i, &b)| {
-          if b {
-            vars[i].clone()
-          } else {
-            Expr::UnaryOp {
-              op: UnaryOperator::Not,
-              operand: Box::new(vars[i].clone()),
-            }
-          }
-        })
-        .collect();
-      if literals.len() == 1 {
-        literals.into_iter().next().unwrap()
-      } else {
-        call("Or", literals)
-      }
-    })
-    .collect();
-  let result = match terms.len() {
-    0 => bool_expr(true),
-    1 => terms.into_iter().next().unwrap(),
-    _ => call("And", terms),
+  // The clause with the given literals fails where all of them do.
+  let Some(mut table) = table_of_rows(&rows, nvars) else {
+    return Ok(cover_to_expr(&implicants_of_rows(&rows, false), vars, true));
   };
-  evaluate_expr_to_expr(&result)
+  table.reverse();
+  Ok(truth_table_to_cnf(
+    &table.iter().map(|v| !v).collect::<Vec<bool>>(),
+    vars,
+  ))
 }
 
 /// Conjunction[expr, vars] / Disjunction[expr, vars] — And/Or of the
@@ -6127,4 +6487,23 @@ pub fn conjunction_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 pub fn disjunction_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   boolean_quantifier("Disjunction", args, false)
+}
+
+#[cfg(test)]
+mod xor_reduction_tests {
+  use super::*;
+
+  #[test]
+  fn duplicate_cancellation_preserves_true_parity() {
+    for true_count in 0..6 {
+      for copies in 0..6 {
+        let mut args = vec![Expr::Identifier("a".into()); copies];
+        args.extend(vec![bool_expr(true); true_count]);
+        args.push(bool_expr(false));
+        let (remaining, odd) = reduce_xor_operands(&args);
+        assert_eq!(remaining.len(), copies % 2);
+        assert_eq!(odd, true_count % 2 == 1);
+      }
+    }
+  }
 }
