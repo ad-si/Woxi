@@ -8281,3 +8281,55 @@ mod directional_light_target {
     assert!(down.contains("0,0,0"), "{down:?}");
   }
 }
+
+mod show_wrapped_3d_scene {
+  use super::*;
+
+  /// `Graphics[plot]` around a `ParametricPlot3D` merges into a `Show` of
+  /// 3D graphics as the scene it stands for, whether or not the plot drew
+  /// anything. Regression: an empty curve plot (kept only as a rendering)
+  /// was drawn as a flat inset and the result lost its `Graphics3D` head.
+  #[test]
+  fn empty_curve_plot_keeps_show_three_dimensional() {
+    assert_eq!(
+      interpret(
+        "Head[Show[{Graphics3D[Cuboid[]], \
+         Graphics[ParametricPlot3D[0, {t, 0, 1}]]}]]"
+      )
+      .unwrap(),
+      "Graphics3D"
+    );
+    assert_eq!(
+      interpret(
+        "g = ParametricPlot3D[0, {t, 0, 1}, PlotPoints -> 10]; \
+         Head[Show[Graphics3D[Sphere[]], Graphics[g]]]"
+      )
+      .unwrap(),
+      "Graphics3D"
+    );
+  }
+
+  #[test]
+  fn empty_and_drawn_curve_plots_merge_alike() {
+    for curve in ["0", "{Cos[t], 0, Sin[t]}"] {
+      let shown = interpret(&format!(
+        "s = Show[{{Graphics3D[Cuboid[]], \
+         Graphics[ParametricPlot3D[{curve}, {{t, 0, 1}}]]}}]; \
+         {{Head[s], Head[s[[1, 1]]], Head[s[[1, 2]]]}}"
+      ))
+      .unwrap();
+      assert_eq!(shown, "{Graphics3D, Cuboid, Graphics3D}", "{curve}");
+    }
+  }
+
+  /// The 3D primitives are drawn as a scene, not as flat 2D shapes.
+  #[test]
+  fn empty_curve_plot_scene_renders_its_solids() {
+    let svg = interpret(
+      "ExportString[Show[{Graphics3D[{Red, Cuboid[]}], \
+       Graphics[ParametricPlot3D[0, {t, 0, 1}]]}], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.matches("<polygon").count() >= 3, "{svg}");
+  }
+}
