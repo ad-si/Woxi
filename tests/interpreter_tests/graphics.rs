@@ -2838,6 +2838,46 @@ mod graphics {
       }
     }
 
+    /// Regression: a framed `Text[Grid[…]]` without a position stands at
+    /// `{0, 0}` like any `Text`, so `Translate` moves its center to the
+    /// offset (not to the plot-range center plus the offset).
+    #[test]
+    fn a_positionless_text_grid_is_centered_at_the_origin() {
+      // The center of the first embedded picture.
+      let center = |code: &str| -> (f64, f64) {
+        let svg = export_svg(code);
+        let start = svg[1..].find("<svg ").expect("embedded table") + 1;
+        let tag = &svg[start..start + svg[start..].find('>').unwrap()];
+        let attr = |name: &str| -> f64 {
+          let from = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+          tag[from..from + tag[from..].find('"').unwrap()]
+            .parse()
+            .unwrap()
+        };
+        (
+          attr("x") + attr("width") / 2.0,
+          attr("y") + attr("height") / 2.0,
+        )
+      };
+      let grid = "Grid[{{\"ab\", \"cd\"}, {\"e\", \"f\"}}, Frame -> All]";
+      for (dx, dy) in [(0.0, 0.0), (2.5, 1.5), (-1.0, 3.0)] {
+        let opts = "PlotRange -> {{-2, 4}, {-1, 4}}, ImageSize -> 300";
+        let moved = center(&format!(
+          "Graphics[{{Translate[Text[{grid}], {{{dx}, {dy}}}]}}, {opts}]"
+        ));
+        let placed = center(&format!(
+          "Graphics[{{Text[{grid}, {{{dx}, {dy}}}]}}, {opts}]"
+        ));
+        assert!(
+          (moved.0 - placed.0).abs() < 0.5 && (moved.1 - placed.1).abs() < 0.5,
+          "offset {dx}, {dy}: translated {moved:?} vs placed {placed:?}"
+        );
+        // The point `{dx, dy}` in the 300-point-wide picture.
+        let want_x = (dx + 2.0) * 50.0;
+        assert!((placed.0 - want_x).abs() < 1.0, "{placed:?} vs x {want_x}");
+      }
+    }
+
     /// A fraction in a graphics `Inset` is typeset compactly around a bar
     /// line, not as three full-height lines of text.
     #[test]
@@ -5916,6 +5956,30 @@ mod graphics {
       }
     }
 
+    /// Regression: the horizontal ellipses (`…`, `⋯`) are an em wide in the
+    /// faces that draw them, but a plot label row measured them like a
+    /// letter, so the item after ` + ⋯ + ` was set over the last `+`.
+    #[test]
+    fn plot_label_row_measures_ellipses_an_em_wide() {
+      fn fraction_offset(text: &str) -> f64 {
+        let svg = export_svg(&format!(
+          "Graphics[{{}}, PlotLabel -> Row[{{\"{text}\", 1/n}}]]"
+        ));
+        let marker = ",0.0)\"><g transform=\"translate(";
+        let end = svg.find(marker).expect(&svg);
+        let start =
+          svg[..end].rfind("translate(").unwrap() + "translate(".len();
+        svg[start..end].parse().unwrap()
+      }
+      let letters = fraction_offset("xx");
+      for ellipsis in ["\\[CenterEllipsis]", "\\[Ellipsis]"] {
+        let offset = fraction_offset(&format!("x{ellipsis}"));
+        // At the 12-point label size the dots take a whole em, about twice
+        // the advance of an `x`.
+        assert!(offset - letters >= 5.0, "{ellipsis}: {offset} vs {letters}");
+      }
+    }
+
     /// A `Tooltip[content, tip]` item of a plot label row shows its
     /// content — the tip only appears on hover — whether the content is a
     /// string, a styled item or a row of its own.
@@ -6060,6 +6124,28 @@ mod graphics {
         assert!((top - bottom).abs() < 0.02, "{code}");
         assert!((top - 0.96 * left).abs() < 0.05, "{code}: {top} {left}");
       }
+    }
+
+    /// `\[LeftBracketingBar]` and `\[RightBracketingBar]` are drawn as a plain
+    /// `|`, so a caption written with them is laid out exactly like one with
+    /// typed bars. They were measured as an average letter, which left a wide
+    /// gap before the subscripted name that follows.
+    #[test]
+    fn bracketing_bars_take_the_room_of_a_plain_bar() {
+      let caption = |left: &str, right: &str| {
+        interpret(&format!(
+          "ExportString[Text[Column[{{\"radius {left}QR{right} meets \
+           \\!\\(\\*SubscriptBox[\\(T\\), \\(2\\)]\\) twice\" \
+           Invisible[TraditionalForm[3/7]]}}]], \"SVG\"]"
+        ))
+        .unwrap()
+      };
+      let named = caption("\\[LeftBracketingBar]", "\\[RightBracketingBar]");
+      assert!(named.contains("radius |QR| meets "));
+      assert!(
+        named == caption("|", "|"),
+        "the named bars must be laid out like typed ones"
+      );
     }
 
     /// A label's inline box notation is measured by the characters it
@@ -7541,6 +7627,29 @@ mod graphics {
       assert!(svg.contains("stroke=\"rgb(255,0,0)\""), "{svg}");
       assert!(!svg.contains("Framed["), "{svg}");
       assert!(!svg.contains("FrameStyle"), "{svg}");
+    }
+
+    /// `EventHandler[content, rules…]` displays its content, on its own and
+    /// boxed by `Framed`/`Panel`; the call and its rules are not typeset.
+    #[test]
+    fn event_handler_shows_only_its_content() {
+      let handler = |content: &str| {
+        format!("EventHandler[{content}, {{\"MouseDown\" :> (hit = 1)}}]")
+      };
+      for content in ["Graphics[{Red, Disk[]}, ImageSize -> 100]", "\"label\""]
+      {
+        for wrap in ["", "Framed", "Panel"] {
+          let code = |shown: &str| match wrap {
+            "" => shown.to_string(),
+            _ => format!("{wrap}[{shown}]"),
+          };
+          assert_eq!(
+            export_svg(&code(&handler(content))),
+            export_svg(&code(content)),
+            "{wrap} around {content}"
+          );
+        }
+      }
     }
 
     /// A `Framed`/`Panel` of `Text[…]` laid out in a grid cell's `Row` or
@@ -29532,6 +29641,61 @@ mod plot3d {
          GridLinesStyle -> AbsoluteThickness[1]]",
       );
       assert!(thick.contains("stroke-width=\"10\""), "{thick}");
+    }
+
+    /// The directives of a single grid line apply on top of
+    /// `GridLinesStyle`, so each keeps what the other does not set.
+    #[test]
+    fn grid_line_directives_layer_over_grid_lines_style() {
+      let dashed = |svg: &str| -> Vec<String> {
+        svg
+          .lines()
+          .filter(|l| l.contains("stroke-dasharray"))
+          .map(str::to_string)
+          .collect()
+      };
+      // The line's dashing joins the style's color, on either axis.
+      for grid in ["{{{2, Dashed}}, None}", "{None, {{2, Dashed}}}"] {
+        for plot in ["Plot[x, {x, 0, 5}", "ListPlot[{1, 2, 3, 4}"] {
+          let svg = export_svg(&format!(
+            "{plot}, GridLines -> {grid}, GridLinesStyle -> Directive[Blue]]"
+          ));
+          let lines = dashed(&svg);
+          assert_eq!(lines.len(), 1, "{plot} {grid}: {svg}");
+          assert!(lines[0].contains("rgb(0,0,255)"), "{}", lines[0]);
+          assert!(lines[0].contains("\"40.0,40.0\""), "{}", lines[0]);
+        }
+      }
+      // A color of the line's own wins, and the style's dashing and
+      // thickness stay.
+      let svg = export_svg(
+        "Plot[x, {x, 0, 5}, GridLines -> {{{2, Red}, 3}, None}, \
+         GridLinesStyle -> Directive[Blue, Dashed, AbsoluteThickness[3]]]",
+      );
+      let lines = dashed(&svg);
+      assert_eq!(lines.len(), 2, "{svg}");
+      assert!(lines[0].contains("rgb(255,0,0)"), "{}", lines[0]);
+      assert!(lines[1].contains("rgb(0,0,255)"), "{}", lines[1]);
+      assert!(
+        lines.iter().all(|l| l.contains("stroke-width=\"30\"")),
+        "{lines:?}"
+      );
+    }
+
+    /// A named dashing is a length in points on a horizontal bar chart's
+    /// grid lines too, not a (negative) fraction of the plot's width.
+    #[test]
+    fn horizontal_bar_chart_dashed_grid_line() {
+      let svg = export_svg(
+        "BarChart[{1, 2, 3}, BarOrigin -> Left, \
+         GridLines -> {{{2, Dashed}}, None}, GridLinesStyle -> Red]",
+      );
+      let line = svg
+        .lines()
+        .find(|l| l.contains("stroke-dasharray"))
+        .unwrap_or_else(|| panic!("no dashed line: {svg}"));
+      assert!(line.contains("rgb(255,0,0)"), "{line}");
+      assert!(line.contains("stroke-dasharray=\"40.00,40.00\""), "{line}");
     }
 
     /// A y tick label whose Atkinson glyphs are wider than the Arial room
@@ -105603,6 +105767,52 @@ mod tables_inside_brackets_and_stirling_numbers {
     );
     let texts = drawn_texts(&svg);
     assert!(!texts.iter().any(|t| t.contains("StirlingS2")), "{texts:?}");
+  }
+}
+
+mod grid_alignment_named_by_strings {
+  use super::*;
+
+  fn svg(code: &str) -> String {
+    clear_state();
+    interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+  }
+
+  // `Alignment -> "Left"` places the columns as `Alignment -> Left` does,
+  // not centered: a string naming a position is that position.
+  #[test]
+  fn string_alignment_matches_the_symbol() {
+    for (string, symbol) in [
+      ("\"Left\"", "Left"),
+      ("\"Right\"", "Right"),
+      ("{\"Left\", \"Top\"}", "{Left, Top}"),
+      ("{{\"Right\", \"Left\"}}", "{{Right, Left}}"),
+    ] {
+      let rows = "{{\"down payment\", 1}, {\"months\", 36}}";
+      let with_string = svg(&format!("Grid[{rows}, Alignment -> {string}]"));
+      let with_symbol = svg(&format!("Grid[{rows}, Alignment -> {symbol}]"));
+      assert_eq!(with_string, with_symbol, "Alignment -> {string}");
+    }
+    let left = svg("Grid[{{\"a\"}, {\"bbbb\"}}, Alignment -> \"Left\"]");
+    assert!(left.contains("text-anchor=\"start\""), "{left}");
+    assert!(!left.contains("text-anchor=\"middle\""), "{left}");
+  }
+
+  // An `Item`'s own string alignment works the same way.
+  #[test]
+  fn item_string_alignment_matches_the_symbol() {
+    assert_eq!(
+      svg("Grid[{{Item[\"a\", Alignment -> \"Right\"]}, {\"bbbb\"}}]"),
+      svg("Grid[{{Item[\"a\", Alignment -> Right]}, {\"bbbb\"}}]")
+    );
+  }
+
+  // A one-character string still names the character to align on.
+  #[test]
+  fn one_character_string_still_aligns_on_the_character() {
+    let dot = svg("Grid[{{\"1.5\"}, {\"10.25\"}}, Alignment -> \".\"]");
+    let left = svg("Grid[{{\"1.5\"}, {\"10.25\"}}, Alignment -> Left]");
+    assert_ne!(dot, left);
   }
 }
 

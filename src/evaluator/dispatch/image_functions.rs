@@ -2614,6 +2614,16 @@ pub fn dispatch_image_functions(
       let (format, requested_element): (&str, Option<String>) =
         if args.len() == 2 {
           match &args[1] {
+            // A bare element name of a tabular format (`"Data"`,
+            // `"RawData"`, …) names no format: it is read from the
+            // format the string itself looks like, as with one argument.
+            Expr::String(s)
+              if s != "Elements"
+                && s != "Summary"
+                && crate::functions::csv_ast::is_csv_element(s) =>
+            {
+              (guess_text_format(&content), Some(s.clone()))
+            }
             Expr::String(s) => (s.as_str(), None),
             Expr::List(spec) if !spec.is_empty() && spec.len() <= 2 => {
               let Expr::String(name) = &spec[0] else {
@@ -2633,7 +2643,7 @@ pub fn dispatch_image_functions(
             }
           }
         } else {
-          ("CSV", None)
+          (guess_text_format(&content), None)
         };
       // A text format reads the string as the bytes ExportString makes:
       // UTF-8 sequences decode, any other character stays as it is — so
@@ -2991,6 +3001,17 @@ pub fn dispatch_image_functions(
     _ => {}
   }
   None
+}
+
+/// The tabular format an `ImportString` without a format reads its string
+/// as: tab-separated when the fields are split by tabs and never by commas,
+/// comma-separated otherwise.
+fn guess_text_format(content: &str) -> &'static str {
+  if content.contains('\t') && !content.contains(',') {
+    "TSV"
+  } else {
+    "CSV"
+  }
 }
 
 /// The `"HTML"` named-color scheme: the CSS color names with the exact

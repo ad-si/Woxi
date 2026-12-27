@@ -7535,6 +7535,96 @@ font-size=\"90%\">i</tspan>"
     assert!(svg.contains("76616c7565203d203432"), "{svg}");
   }
 
+  /// Hex-encoded labels of every `woxi-tip-` hover group in `svg`.
+  fn tooltip_labels_in(svg: &str) -> Vec<String> {
+    let mut labels: Vec<String> = svg
+      .match_indices("woxi-tip-")
+      .map(|(i, _)| {
+        let hex: String = svg[i + 9..]
+          .chars()
+          .take_while(char::is_ascii_hexdigit)
+          .collect();
+        (0..hex.len())
+          .step_by(2)
+          .map(|k| u8::from_str_radix(&hex[k..k + 2], 16).unwrap() as char)
+          .collect()
+      })
+      .collect();
+    labels.sort();
+    labels.dedup();
+    labels
+  }
+
+  #[test]
+  fn test_parametric_plot_tooltip_curves_get_hover_areas() {
+    // Regression: `ParametricPlot` looked through `Tooltip` around its
+    // curves and dropped the label, so hovering a curve in a live widget
+    // showed nothing. Each labeled curve now gets hover areas carrying its
+    // own label; an unlabeled curve gets none.
+    clear_state();
+    let svg = interpret(
+      "ExportString[ParametricPlot[{Tooltip[{Cos[t], Sin[t]}, \"circle\"], \
+       {t/7, t/7}}, {t, 0, 2 Pi}], \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(tooltip_labels_in(&svg), vec!["circle".to_string()]);
+    // A tooltip around the whole list labels every curve.
+    let svg = interpret(
+      "ExportString[ParametricPlot[Tooltip[{{Cos[t], Sin[t]}, \
+       {2 Cos[t], Sin[t]}}, \"both\"], {t, 0, 2 Pi}], \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(tooltip_labels_in(&svg), vec!["both".to_string()]);
+    // Two labeled curves keep their own labels.
+    let svg = interpret(
+      "ExportString[ParametricPlot[{Tooltip[{Cos[t], Sin[t]}, \"inner\"], \
+       Tooltip[{3 Cos[t], 2 Sin[t]}, Row[{\"outer \", 2}]]}, {t, 0, 2 Pi}], \
+       \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(
+      tooltip_labels_in(&svg),
+      vec!["inner".to_string(), "outer 2".to_string()]
+    );
+  }
+
+  #[test]
+  fn test_show_keeps_curve_tooltips_of_plots() {
+    // Regression: `Show` redraws a plot from its sampled curves and lost
+    // their `Tooltip` labels, so a plot given extra `Epilog` shapes (as a
+    // Manipulate does to draw its `Locator`s) had no hover areas.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Show[Plot[{Tooltip[x, \"rising\"], 1 - x}, {x, 0, 1}], \
+       Epilog -> {Point[{0.5, 0.5}]}], \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(tooltip_labels_in(&svg), vec!["rising".to_string()]);
+    let svg = interpret(
+      "ExportString[Show[ParametricPlot[Tooltip[{Cos[t], Sin[t]}, \
+       \"circle\"], {t, 0, 2 Pi}], Epilog -> {Point[{0, 0}]}], \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(tooltip_labels_in(&svg), vec!["circle".to_string()]);
+  }
+
+  #[test]
+  fn test_plot_epilog_tooltip_shapes_get_hover_groups() {
+    // Regression: a `Tooltip[shape, label]` in a plot's `Epilog` or
+    // `Prolog` drew the shape but dropped the label, unlike in `Graphics`.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Plot[x, {x, 0, 1}, Prolog -> {Tooltip[Disk[{0.2, 0.8}, \
+       0.05], \"before\"]}, Epilog -> {Transparent, PointSize[0.1], \
+       Tooltip[Point[{0.5, 0.5}], Row[{\"p = \", 1/2}]]}], \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(
+      tooltip_labels_in(&svg),
+      vec!["before".to_string(), "p = 1/2".to_string()]
+    );
+  }
+
   #[test]
   fn test_tooltip_label_shows_private_use_characters_visibly() {
     // A tooltip label is shown in an ordinary UI font, which has no glyph
@@ -7923,6 +8013,53 @@ font-size=\"90%\">i</tspan>"
       let scale = cell[2] * 10.0 / cell[4];
       assert!((scale - 1.0).abs() < 0.06, "{cell:?}\n{svg}");
     }
+  }
+
+  #[test]
+  fn test_graphics_grid_finished_plots_ignore_their_own_image_size() {
+    // Regression: a finished plot held in a variable kept the `ImageSize`
+    // it was made with when a `GraphicsGrid` drew it again at the cell
+    // width, so the sized plots stayed small beside a default-sized one.
+    // Every cell is as wide as the others and drawn at the size shown.
+    for size in ["{200, 100}", "2 {100, 50}", "150"] {
+      clear_state();
+      let svg = interpret(&format!(
+        "g1 = Plot[x, {{x, -6, 6}}]; \
+         g2 = Plot[1/x, {{x, 1/5, 5}}, ImageSize -> {size}]; \
+         ExportString[GraphicsGrid[{{{{g1, g2}}, {{g2, g2}}}}], \"SVG\"]"
+      ))
+      .unwrap();
+      let cells = graphics_grid_cells_with_view(&svg);
+      assert_eq!(cells.len(), 4, "{size}: {svg}");
+      for cell in &cells {
+        assert!((cell[2] - cells[0][2]).abs() <= 1.0, "{size}: {svg}");
+        let scale = cell[2] * 10.0 / cell[4];
+        assert!((scale - 1.0).abs() < 0.06, "{size}: {cell:?}\n{svg}");
+      }
+    }
+  }
+
+  #[test]
+  fn test_graphics_grid_inline_plot_computed_image_size() {
+    // A plot holds its options, so `ImageSize -> 2 {100, 50}` reaches the
+    // layout unevaluated; it sizes the cell exactly like `{200, 100}`.
+    let grid = |size: &str| {
+      clear_state();
+      let svg = interpret(&format!(
+        "ExportString[GraphicsGrid[{{{{Plot[x, {{x, 0, 1}}], \
+         Plot[x, {{x, 0, 1}}, ImageSize -> {size}]}}}}], \"SVG\"]"
+      ))
+      .unwrap();
+      graphics_grid_cells_with_view(&svg)
+    };
+    let literal = grid("{200, 100}");
+    let computed = grid("2 {100, 50}");
+    assert_eq!(literal.len(), 2);
+    assert_eq!(literal, computed);
+    assert!(
+      (computed[0][2] - computed[1][2]).abs() <= 1.0,
+      "{computed:?}"
+    );
   }
 
   /// The black lines of a layout's frame and dividers, as

@@ -11129,8 +11129,15 @@ fn text_row_layout_inset(
 /// expression is embedded as a picture the way `Inset` embeds one, that
 /// offset becomes the matching `Scaled` point of the object, since an
 /// `Inset` reads a bare `{0, 0}` as the object's lower left corner.
+///
+/// `Text[expr]` without a position stands at `{0, 0}`, whereas a bare
+/// `Inset[obj]` sits at the center of the plot range, so the default
+/// position is written out.
 fn text_offset_as_inset_args(args: &[Expr]) -> Vec<Expr> {
   let mut out = args.to_vec();
+  if out.len() == 1 {
+    out.push(Expr::List(vec![Expr::Integer(0), Expr::Integer(0)].into()));
+  }
   if let Some(offset) = out.get_mut(2)
     && let Some((ox, oy)) = expr_to_point(offset)
   {
@@ -25793,7 +25800,7 @@ fn pane_box_lines(
 /// (see the host CSS), whose glyphs advance 632/1000 em. The per-atom width
 /// estimate must match this, or successive atoms (e.g. a function name and its
 /// opening `[`) overlap.
-pub(crate) const MONO_ADVANCE: f64 = 0.632;
+pub const MONO_ADVANCE: f64 = 0.632;
 
 /// The width of one `Grid` `ItemSize` unit as a fraction of the font size:
 /// the front end's item-size "em" is narrower than the full font size.
@@ -44485,6 +44492,37 @@ fn alignment_to_anchor(expr: &Expr) -> &'static str {
   }
 }
 
+/// An alignment spec with every string that names a position (`"Left"`,
+/// `"Center"`, `"Top"`, …) turned into that symbol: Wolfram reads
+/// `Alignment -> "Left"` as `Alignment -> Left`. One-character strings
+/// (`"."`) stay, as they name the character to align on.
+fn named_alignment_strings_to_symbols(expr: &Expr) -> Expr {
+  match expr {
+    Expr::String(s)
+      if matches!(
+        s.as_str(),
+        "Left" | "Right" | "Center" | "Top" | "Bottom" | "Baseline" | "Axis"
+      ) =>
+    {
+      Expr::Identifier(s.clone())
+    }
+    Expr::List(items) => Expr::List(
+      items
+        .iter()
+        .map(named_alignment_strings_to_symbols)
+        .collect(),
+    ),
+    Expr::Rule {
+      pattern,
+      replacement,
+    } => Expr::Rule {
+      pattern: pattern.clone(),
+      replacement: Box::new(named_alignment_strings_to_symbols(replacement)),
+    },
+    other => other.clone(),
+  }
+}
+
 /// The character a one-character string alignment (`"."`, `":"`, …) lines
 /// a column's entries up on; `Decimal` is the decimal point.
 fn alignment_char(expr: &Expr) -> Option<char> {
@@ -46478,6 +46516,7 @@ fn grid_svg_styled_internal_reporting(
       for (key, value) in args[1..].iter().filter_map(option_kv) {
         match key {
           "Alignment" => {
+            let value = &named_alignment_strings_to_symbols(value);
             let h = match value {
               Expr::List(pair) if !pair.is_empty() => &pair[0],
               other => other,
@@ -46726,8 +46765,16 @@ fn grid_svg_styled_internal_reporting(
   let mut col_align_chars_repeating: Vec<char> = Vec::new();
   let char_of = |e: &Expr| alignment_char(e).unwrap_or('.');
   for raw_opt in &args[1..] {
-    let opt =
+    let mut opt =
       evaluate_expr_to_expr(raw_opt).unwrap_or_else(|_| raw_opt.clone());
+    if let Expr::Rule {
+      pattern,
+      replacement,
+    } = &mut opt
+      && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Alignment")
+    {
+      **replacement = named_alignment_strings_to_symbols(replacement);
+    }
     if let Expr::Rule {
       pattern,
       replacement,
@@ -51740,7 +51787,17 @@ fn with_cell_image_size_shaped(
     };
     let scaled = args.iter().find_map(|a| match a {
       Expr::Rule { replacement, .. } if is_size_rule(a) => {
-        match replacement.as_ref() {
+        // A plot holds its options, so a size computed in place
+        // (`ImageSize -> 2 {100, 50}`, or a variable holding the size)
+        // arrives unevaluated; evaluate it so it is recognized like the
+        // literal `{200, 100}` it stands for.
+        let evaluated = match replacement.as_ref() {
+          Expr::BinaryOp { .. }
+          | Expr::FunctionCall { .. }
+          | Expr::Identifier(_) => evaluate_expr_to_expr(replacement).ok(),
+          _ => None,
+        };
+        match evaluated.as_ref().unwrap_or(replacement.as_ref()) {
           // A 3D picture with an automatic `AspectRatio` draws its
           // projected content inside the fixed `{w, h}` box; a layout cell
           // takes the shape of that content, not of the box (a tall
@@ -53033,6 +53090,27 @@ fn render_items_at_size(
   render_items_at_widths(items, &widths, per_cell_h, golden_cells)
 }
 
+/// A finished plot's data set to be drawn again at `size`. The plot's own
+/// `ImageSize` option goes with it, since it would otherwise win over the
+/// cell size (`p = Plot[…, ImageSize -> {200, 100}]` in a grid is drawn as
+/// large as its neighbors, not at its standalone 200 points).
+fn plot_source_resized(
+  source: &crate::syntax::PlotSource,
+  size: (u32, u32),
+) -> crate::syntax::PlotSource {
+  let options = source
+    .options
+    .iter()
+    .filter(|o| !matches!(option_name_value(o), Some(("ImageSize", _))))
+    .cloned()
+    .collect();
+  crate::syntax::PlotSource {
+    image_size: size,
+    options,
+    ..source.clone()
+  }
+}
+
 /// Like `render_items_at_size`, with the width each item is drawn at
 /// (`widths[i]` for `items[i]`, a span marker's being the width it
 /// stands for).
@@ -53076,10 +53154,10 @@ fn render_items_at_widths(
         },
       ) = (per_cell_h, &target)
       {
-        let resized = crate::syntax::PlotSource {
-          image_size: (widths[item_idx].max(1) as u32, h.max(1) as u32),
-          ..source.as_ref().clone()
-        };
+        let resized = plot_source_resized(
+          source,
+          (widths[item_idx].max(1) as u32, h.max(1) as u32),
+        );
         return crate::functions::plot::render_merged_plot_source(&resized)
           .ok()
           .map(|svg| transparent_layout_cell(&target, svg));
@@ -53102,10 +53180,7 @@ fn render_items_at_widths(
         let (w0, h0) = source.image_size;
         let w = widths[item_idx].max(1) as u32;
         let h = ((w as f64 * h0 as f64 / w0 as f64).round() as u32).max(1);
-        let resized = crate::syntax::PlotSource {
-          image_size: (w, h),
-          ..source.as_ref().clone()
-        };
+        let resized = plot_source_resized(source, (w, h));
         if let Ok(svg) =
           crate::functions::plot::render_merged_plot_source(&resized)
         {
@@ -60518,6 +60593,16 @@ fn framed_box_to_svg(
   // `BaseStyle -> directives` sets the content the way a `Style` does.
   if let Some(styled) = frame_base_styled_args(args) {
     return framed_box_to_svg(&styled, default_background);
+  }
+  // `Framed[EventHandler[content, rules…]]` boxes what the handler shows:
+  // its picture, with the mouse events a live widget can deliver recorded
+  // on it. Resolved here, so that the handler's call is not typeset.
+  if matches!(&args[0], Expr::FunctionCall { name, args: handler }
+    if name == "EventHandler" && !handler.is_empty())
+  {
+    let mut shown = args.to_vec();
+    shown[0] = resolve_display_item(&args[0]);
+    return framed_box_to_svg(&shown, default_background);
   }
 
   let content = &args[0];
