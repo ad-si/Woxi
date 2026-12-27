@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- A stacked fraction in a `FrameLabel` or `AxesLabel` follows the size and
+    color of `LabelStyle` like the text around it, and one in a `Style`
+    (`Style[a/b, Red]`) stays stacked. It used to keep 10 points in a frame,
+    and a styled one was written `a/b`.
 - A tall picture of automatic size leaves enough room for labels overhanging
     its sides; their outer letters used to be cut off at the picture's edge.
 - A framed `ListPlot` or `ListLinePlot` with a `PlotRange` for only one axis

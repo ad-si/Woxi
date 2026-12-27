@@ -18662,11 +18662,13 @@ fn render_axes(
     let (x_label_fill, y_label_fill) =
       (label_fill_of(&axes_style.0), label_fill_of(&axes_style.1));
     if axes.0 && !x_label.is_empty() {
-      if let Some((_, h)) = axes_label_picture_size(x_label) {
+      if let Some((_, h)) = label_picture_size_at(x_label, label_font) {
         svg.push_str(&format!(
-          "<g transform=\"translate({:.2},{:.2})\">{x_label}</g>\n",
+          "<g transform=\"translate({:.2},{:.2}) scale({:.3})\">{}</g>\n",
           svg_w + AXES_LABEL_GAP_X,
           axis_y_px - h / 2.0,
+          label_picture_scale(x_label, label_font),
+          label_picture_in_color(x_label, &x_label_fill),
         ));
       } else {
         // The lines of a multi-line label stay centered on the axis.
@@ -18682,11 +18684,13 @@ fn render_axes(
       }
     }
     if axes.1 && !y_label.is_empty() {
-      if let Some((w, h)) = axes_label_picture_size(y_label) {
+      if let Some((w, h)) = label_picture_size_at(y_label, label_font) {
         svg.push_str(&format!(
-          "<g transform=\"translate({:.2},{:.2})\">{y_label}</g>\n",
+          "<g transform=\"translate({:.2},{:.2}) scale({:.3})\">{}</g>\n",
           axis_x_px - w / 2.0,
           -AXES_LABEL_GAP_Y - h,
+          label_picture_scale(y_label, label_font),
+          label_picture_in_color(y_label, &y_label_fill),
         ));
       } else {
         // The last line sits above the axis; earlier lines stack upward.
@@ -19148,9 +19152,9 @@ fn graphics_decorations(
       .collect::<Vec<_>>()
   };
   // A text label's size (a `Style[label, size]` label at its own size),
-  // or a picture label's own.
+  // or a picture label's as drawn.
   let measure = |markup: &str| {
-    axes_label_picture_size(markup).unwrap_or_else(|| {
+    label_picture_size_at(markup, axes_label_font).unwrap_or_else(|| {
       let size = crate::functions::plot_padding::markup_font_size(markup)
         .unwrap_or(axes_label_font);
       // A multi-line label (`"arrival time\nof A"`) is as wide as its
@@ -19212,7 +19216,7 @@ fn graphics_decorations(
           // A `Style[label, size]` label stands at its own size.
           let size = crate::functions::plot_padding::markup_font_size(s)
             .unwrap_or(label_font);
-          axes_label_picture_size(s)
+          label_picture_size_at(s, label_font)
             .map_or(block_height(text_label_lines(s).len(), size), |(_, h)| h)
         })
       };
@@ -19221,7 +19225,7 @@ fn graphics_decorations(
         if s.is_empty() {
           return 0.0;
         }
-        axes_label_picture_size(s).map_or_else(
+        label_picture_size_at(s, label_font).map_or_else(
           || {
             let size = crate::functions::plot_padding::markup_font_size(s)
               .unwrap_or(LABEL_FONT);
@@ -25465,14 +25469,15 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     // A stacked-fraction caption is a picture, centered on its edge at
     // its own height (padded for by `frame_labels` above).
-    let picture_h = |s: &str| axes_label_picture_size(s).map(|(_, h)| h);
+    let picture_h = |s: &str| label_picture_size_at(s, flf).map(|(_, h)| h);
     if let Some(h) = picture_h(bottom) {
       svg.push_str(&frame_label_picture_svg(
         bottom,
-        svg_w / 2.0,
-        svg_h + room(0) + h / 2.0,
+        (svg_w / 2.0, svg_h + room(0) + h / 2.0),
         false,
+        flf,
         1.0,
+        &frame_label_fills[0],
       ));
     } else if !bottom.is_empty() {
       let x = svg_w / 2.0;
@@ -25508,16 +25513,17 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if rotate_label {
         h
       } else {
-        axes_label_picture_size(label).map_or(h, |(w, _)| w)
+        label_picture_size_at(label, flf).map_or(h, |(w, _)| w)
       }
     };
     if let Some(h) = picture_h(left) {
       svg.push_str(&frame_label_picture_svg(
         left,
-        -(room(1) + across(left, h) / 2.0),
-        svg_h / 2.0,
+        (-(room(1) + across(left, h) / 2.0), svg_h / 2.0),
         rotate_label,
+        flf,
         1.0,
+        &frame_label_fills[1],
       ));
     } else if !left.is_empty() && !rotate_label {
       svg.push_str(&upright(
@@ -25541,10 +25547,11 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Some(h) = picture_h(top) {
       svg.push_str(&frame_label_picture_svg(
         top,
-        svg_w / 2.0,
-        -room(2) - h / 2.0,
+        (svg_w / 2.0, -room(2) - h / 2.0),
         false,
+        flf,
         1.0,
+        &frame_label_fills[2],
       ));
     } else if !top.is_empty() {
       let lines = text_label_lines(top);
@@ -25561,10 +25568,11 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Some(h) = picture_h(right) {
       svg.push_str(&frame_label_picture_svg(
         right,
-        svg_w + room(3) + across(right, h) / 2.0,
-        svg_h / 2.0,
+        (svg_w + room(3) + across(right, h) / 2.0, svg_h / 2.0),
         rotate_label,
+        flf,
         1.0,
+        &frame_label_fills[3],
       ));
     } else if !right.is_empty() && !rotate_label {
       svg.push_str(&upright(
@@ -56168,10 +56176,67 @@ fn graphics_label_markup(expr: &Expr) -> String {
 /// it to the plot's label size) and in the plot's label face, like the text
 /// labels around it, not in the box layout's 14 pt monospace default.
 pub(crate) fn axes_label_fraction_picture(expr: &Expr) -> Option<String> {
-  with_box_font_family(Some("sans-serif"), || {
+  let picture = with_box_font_family(Some("sans-serif"), || {
     inline_fraction_string_svg_at(expr, LABEL_FONT)
       .or_else(|| fraction_label_svg(expr, LABEL_FONT))
-  })
+  })?;
+  if !label_sets_own_size(expr) {
+    return Some(picture);
+  }
+  Some(picture.replacen(" width=", &format!(" {OWN_SIZE_ATTR} width="), 1))
+}
+
+/// Marks a label picture whose expression sets its own type size
+/// (`Style[a/b, 16]`), which the plot's label font leaves alone.
+const OWN_SIZE_ATTR: &str = "data-own-size=\"true\"";
+
+/// Whether a label, or an item of its `Row`, is a `Style[…]` that sets the
+/// type size.
+fn label_sets_own_size(e: &Expr) -> bool {
+  match e {
+    Expr::FunctionCall { name, args }
+      if is_style_wrapper(name) && !args.is_empty() =>
+    {
+      style_directives_to_svg_attrs(&args[1..]).contains("font-size=")
+        || label_sets_own_size(&args[0])
+    }
+    Expr::FunctionCall { name, args } if name == "Row" => {
+      args.first().is_some_and(label_sets_own_size)
+    }
+    Expr::List(items) => items.iter().any(label_sets_own_size),
+    _ => false,
+  }
+}
+
+/// How much a label picture (see [`axes_label_fraction_picture`]) is
+/// enlarged in a plot whose labels are set at `font` points: it is typeset
+/// at `LABEL_FONT`, unless it sets a size of its own.
+pub(crate) fn label_picture_scale(markup: &str, font: f64) -> f64 {
+  let root = markup.split('>').next().unwrap_or_default();
+  if root.contains(OWN_SIZE_ATTR) {
+    1.0
+  } else {
+    font / LABEL_FONT
+  }
+}
+
+/// The drawn width and height, in points, of a label picture in a plot
+/// whose labels are set at `font` points; `None` for a text label.
+pub(crate) fn label_picture_size_at(
+  markup: &str,
+  font: f64,
+) -> Option<(f64, f64)> {
+  let (w, h) = axes_label_picture_size(markup)?;
+  let k = label_picture_scale(markup, font);
+  Some((w * k, h * k))
+}
+
+/// A label picture with its unstyled ink in the label color `fill`.
+pub(crate) fn label_picture_in_color(markup: &str, fill: &str) -> String {
+  markup.replace(
+    &format!("\"{}\"", theme().text_primary),
+    &format!("\"{fill}\""),
+  )
 }
 
 /// An axis label expression that TraditionalForm typesets as a stacked
@@ -56189,7 +56254,13 @@ pub(crate) fn fraction_label_svg(expr: &Expr, size: f64) -> Option<String> {
     {
       return fraction_label_svg(&args[0], size);
     }
-    // Styling and layout wrappers keep their own label rendering.
+    // Styling (`Style[a/b, Red]`) leaves the fraction it wraps stacked.
+    Expr::FunctionCall { name, args }
+      if is_style_wrapper(name)
+        && args.first().is_some_and(|label| {
+          !matches!(label, Expr::String(_)) && label_typesets_fraction(label)
+        }) => {}
+    // Other styling and layout wrappers keep their own label rendering.
     Expr::FunctionCall { name, .. }
       if is_style_wrapper(name)
         || matches!(
@@ -56226,16 +56297,20 @@ pub(crate) fn fraction_label_svg(expr: &Expr, size: f64) -> Option<String> {
 /// A frame caption typeset as a picture (see [`axes_label_picture_size`])
 /// centered on `(cx, cy)`; a `rotated` one (the left and right edges) is
 /// turned a quarter counterclockwise to read upwards along its edge, the
-/// way a text caption there is. `scale` sizes the picture's natural size
-/// into the drawing's coordinates.
+/// way a text caption there is. The picture is set at the plot's label size
+/// `font` in the color `fill`; `unit` is the length of a point in the
+/// drawing's coordinates.
 pub(crate) fn frame_label_picture_svg(
   markup: &str,
-  cx: f64,
-  cy: f64,
+  (cx, cy): (f64, f64),
   rotated: bool,
-  scale: f64,
+  font: f64,
+  unit: f64,
+  fill: &str,
 ) -> String {
   let (w, h) = axes_label_picture_size(markup).unwrap_or((0.0, 0.0));
+  let scale = unit * label_picture_scale(markup, font);
+  let markup = label_picture_in_color(markup, fill);
   let turn = if rotated { " rotate(-90)" } else { "" };
   let zoom = if scale == 1.0 {
     String::new()

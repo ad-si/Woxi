@@ -1576,7 +1576,7 @@ fn frame_label_room(label: &str, font: f64, upright: bool) -> f64 {
   // The gap grows with the label font (`LabelStyle`) like the text does.
   let gap = FRAME_LABEL_GAP * font / LABEL_FONT;
   if let Some((w, h)) =
-    crate::functions::graphics::axes_label_picture_size(label)
+    crate::functions::graphics::label_picture_size_at(label, font)
   {
     return gap + if upright { w } else { h };
   }

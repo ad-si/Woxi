@@ -125,6 +125,17 @@ upright. `Graphics[Text[TraditionalForm[x^2]]]` (an expression, not a box
 string) is italic as in Wolfram. Exported on its own (not inside graphics),
 the same math is upright in both.
 
+### Fractions in a `Row` frame label may be upright and in StandardForm order
+
+A published Demonstration snapshot (written by Wolfram 14.1) shows the
+quotient in a `FrameLabel` of the form
+`Row[{Style[Row[{(a - Subscript[a, 0])/(Subscript[a, Infinity] - Subscript[a, 0])}], Red], …}]`
+with upright letters and the denominator ordered `-a₀ + a∞`, as
+`StandardForm` sets it. Woxi typesets every frame label in
+`TraditionalForm`: italic letters and `a∞ - a₀`. Snapshots of other
+notebooks show italic letters in `Row` labels, so the rule that tells them
+apart waits for a wolframscript check.
+
 ### A long number in a fixed-width column breaks a few digits later
 
 A published Demonstration snapshot shows a long integer string in
