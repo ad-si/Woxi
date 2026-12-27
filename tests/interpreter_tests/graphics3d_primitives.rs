@@ -6997,7 +6997,8 @@ mod range_padding {
 
   /// `VectorPlot3D` sizes its heads as Wolfram does: `Arrowheads` of `0.3`
   /// times the longest arrow (as a fraction of the box side) and tubes a
-  /// twentieth of that arrow thick, drawn by the `Arrow[Tube[…]]` renderer.
+  /// twentieth of that arrow thick, drawn by the `Arrow[Tube[…]]` renderer
+  /// (0.0491 and 0.0164 for `VectorPoints -> 4`).
   #[test]
   fn vector_plot3d_arrowheads_follow_the_longest_arrow() {
     clear_state();
@@ -7006,8 +7007,8 @@ mod range_padding {
         "g = VectorPlot3D[{-y, x, z}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
          VectorPoints -> 4]; \
          {Max[Abs[Cases[g, Arrowheads[{{s_, _}}, ___] :> s, Infinity] - \
-         0.0525]] < 10^-9, Max[Abs[Cases[g, Tube[_, r_] :> r, Infinity] - \
-         0.0175]] < 10^-9, Count[g, CapForm[\"Butt\"], Infinity]}"
+         0.27/5.5]] < 10^-9, Max[Abs[Cases[g, Tube[_, r_] :> r, Infinity] - \
+         0.09/5.5]] < 10^-9, Count[g, CapForm[\"Butt\"], Infinity]}"
       )
       .unwrap(),
       "{True, True, 1}"
@@ -8328,6 +8329,97 @@ mod translucent_surface_seams {
       line < last_layer,
       "the line is painted over the front facets"
     );
+  }
+}
+
+/// A flat face under a light at a point is lit spot by spot, as in Wolfram:
+/// the light's direction and distance change across the face.
+mod flat_faces_under_positional_lights {
+  use super::*;
+
+  /// The least and greatest red level any fill of the picture `s` takes,
+  /// counting the end colors of its gradients.
+  fn red_levels(s: &str) -> (u8, u8) {
+    let stops = s
+      .split("stop-color=\"#")
+      .skip(1)
+      .map(|c| u8::from_str_radix(&c[..2], 16).unwrap());
+    let flat = s
+      .split("<polygon ")
+      .skip(1)
+      .filter_map(|p| p.split("fill=\"rgb(").nth(1))
+      .map(|c| c.split(',').next().unwrap().parse().unwrap());
+    let levels: Vec<u8> = stops.chain(flat).collect();
+    (*levels.iter().min().unwrap(), *levels.iter().max().unwrap())
+  }
+
+  fn lit_square(light: &str) -> String {
+    svg(&format!(
+      "Graphics3D[{{EdgeForm[], White, \
+       Polygon[{{{{-1, -1, 0}}, {{1, -1, 0}}, {{1, 1, 0}}, {{-1, 1, 0}}}}]}}, \
+       Lighting -> {{{light}}}, ViewPoint -> {{0, 0, 10}}, Boxed -> False]"
+    ))
+  }
+
+  /// A light one unit above the middle of a square meets it head on there
+  /// and at the angle with cosine 1/Sqrt[3] in the corners. Regression:
+  /// each of the square's two triangles was filled in one color.
+  #[test]
+  fn point_light_brightens_the_near_middle_of_a_face() {
+    let (least, greatest) =
+      red_levels(&lit_square("{\"Point\", White, {0, 0, 1}}"));
+    assert!((145..=149).contains(&least), "corners: {least}");
+    assert!(greatest >= 253, "middle: {greatest}");
+  }
+
+  /// The cone of a spot light falls on the middle of the square only.
+  #[test]
+  fn spot_light_lights_only_its_cone() {
+    let (least, greatest) = red_levels(&lit_square(
+      "{\"Spot\", White, {{0, 0, 1}, {0, 0, 0}}, Pi/6}",
+    ));
+    assert_eq!(least, 0);
+    assert!(greatest >= 250, "middle: {greatest}");
+  }
+
+  /// A light that is the same everywhere still fills a face in one color.
+  #[test]
+  fn directional_light_fills_a_face_evenly() {
+    let s = lit_square("{\"Directional\", White, {{0, 0, 10}, {0, 0, 0}}}");
+    let (least, greatest) = red_levels(&s);
+    assert_eq!(least, greatest);
+    assert!(!s.contains("<linearGradient"), "{s}");
+  }
+
+  /// Each face of a translucent box is one translucent layer of opaque
+  /// pieces. Regression: its two triangles differed in color and were
+  /// painted one by one, so the diagonal showed as a seam.
+  #[test]
+  fn translucent_faces_show_no_diagonal() {
+    let s = svg(
+      "Graphics3D[{Opacity[0.9], Cuboid[]}, \
+       Lighting -> {{\"Point\", White, {2, -2, 3}}}, Boxed -> False]",
+    );
+    assert_eq!(s.matches("<g opacity=\"0.9\">").count(), 6, "{s}");
+    assert!(
+      !s.split("<polygon ").skip(1).any(|p| p
+        .split("/>")
+        .next()
+        .unwrap()
+        .contains("opacity=")),
+      "a piece is painted translucently on its own: {s}"
+    );
+  }
+
+  /// `Opacity[0]` leaves the outlines of the faces and paints no fill.
+  #[test]
+  fn invisible_faces_paint_only_their_outline() {
+    let s = svg(
+      "Graphics3D[{Opacity[0], Cuboid[]}, \
+       Lighting -> {{\"Point\", White, {2, -2, 3}}}, Boxed -> False]",
+    );
+    assert!(!s.contains("<polygon"), "{s}");
+    assert!(s.contains("<line"), "{s}");
   }
 }
 
