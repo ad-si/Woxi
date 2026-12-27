@@ -7340,6 +7340,35 @@ Sign[Round[s[[All, 2]], 0.001]]}}"
   }
 
   #[test]
+  fn nsolve_dependent_square_linear_system_is_parametric() {
+    // Two equations of the same line have a whole line of solutions: the
+    // answer is the parametric one, not a set of sampled points.
+    assert_eq!(
+      interpret("NSolve[{2 y - 2 x == 0, y - x == 0}, {x, y}]").unwrap(),
+      "{{x -> y}}"
+    );
+    assert_eq!(
+      interpret("NSolve[{x + y == 1, 2 x + 2 y == 2}, {x, y}]").unwrap(),
+      "{{x -> 1. - 1.*y}}"
+    );
+    assert_eq!(
+      interpret(
+        "NSolve[{(y - 1) 2 == 2 (x - 1), (y - 4) 1 == 1 (x - 4)}, {x, y}]"
+      )
+      .unwrap(),
+      "{{x -> y}}"
+    );
+    // The intersection of two coinciding lines is therefore not numeric.
+    assert_eq!(
+      interpret(
+        "And @@ NumericQ /@ ({x, y} /. First[NSolve[{3 y == 3 x, 5 y == 5 x}, {x, y}]])"
+      )
+      .unwrap(),
+      "False"
+    );
+  }
+
+  #[test]
   fn nsolve_polynomial_with_complex_coefficients() {
     // Every root of a polynomial with non-real coefficients is found, and
     // each one satisfies the equation.

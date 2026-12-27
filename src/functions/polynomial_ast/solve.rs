@@ -1008,6 +1008,7 @@ fn nsolve_ast_unpolished(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && sols
       .iter()
       .any(|s| matches!(s, Expr::List(rules) if rules.len() < vars.len()))
+    && !sols.iter().all(|s| solves_identically(&args[0], s))
     && let Some(found) = try_nsolve_numeric_system(args)
   {
     return Ok(sort_radical_system_solutions(&args[0], found));
@@ -1206,6 +1207,49 @@ fn numericized_univariate_polynomial(args: &[Expr]) -> Option<Vec<Expr>> {
   let mut new_args = args.to_vec();
   new_args[0] = numeric;
   Some(new_args)
+}
+
+/// Whether substituting the (possibly partial) solution `{v -> expr, …}`
+/// turns every equation of `eqns` into an identity. A dependent system
+/// (`{2 y == 2 x, y == x}`) has a whole family of solutions that Solve's
+/// parametric answer (`{{y -> x}}`) describes completely; such an answer is
+/// not a branch the elimination left unfinished.
+fn solves_identically(eqns: &Expr, solution: &Expr) -> bool {
+  let Expr::List(rules) = solution else {
+    return false;
+  };
+  let mut point = Vec::new();
+  for rule in rules {
+    let Expr::Rule {
+      pattern,
+      replacement,
+    } = rule
+    else {
+      return false;
+    };
+    point.push((pattern.as_ref().clone(), replacement.as_ref().clone()));
+  }
+  let equations: Vec<Expr> = match eqns {
+    Expr::List(items) => items.to_vec(),
+    other => vec![other.clone()],
+  };
+  !equations.is_empty()
+    && equations.iter().all(|eq| {
+      let Some((lhs, rhs, CompOp::Equal)) =
+        crate::functions::polynomial_ast::reduce::extract_comparison(eq)
+      else {
+        return false;
+      };
+      let difference = point
+        .iter()
+        .fold(minus2(lhs.clone(), rhs.clone()), |e, (var, v)| {
+          substitute_expr(&e, var, v)
+        });
+      crate::quietly(|| {
+        crate::evaluator::evaluate_function_call_ast("Expand", &[difference])
+      })
+      .is_ok_and(|e| is_zero_expr(&e))
+    })
 }
 
 /// Whether the numeric solution `{v -> value, …}` clearly fails one of the
