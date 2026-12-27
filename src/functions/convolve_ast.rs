@@ -96,6 +96,41 @@ pub fn convolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // Factors free of the variable come out.
+  let mut constants = Vec::new();
+  let mut kept = Vec::new();
+  for f in &args[..2] {
+    let (free, rest): (Vec<Expr>, Vec<Expr>) =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(f)
+        .into_iter()
+        .partition(|e| {
+          crate::functions::calculus_ast::is_constant_wrt(e, &x_var)
+        });
+    let free: Vec<Expr> = free
+      .into_iter()
+      .filter(|e| !matches!(e, Expr::Integer(1)))
+      .collect();
+    kept.push(if free.is_empty() {
+      f.clone()
+    } else {
+      times(rest)
+    });
+    constants.extend(free);
+  }
+  if !constants.is_empty()
+    && !kept
+      .iter()
+      .any(|f| crate::functions::calculus_ast::is_constant_wrt(f, &x_var))
+  {
+    let mut inner = kept
+      .iter()
+      .map(crate::evaluator::evaluate_expr_to_expr)
+      .collect::<Result<Vec<_>, _>>()?;
+    inner.extend(full_args[2..].iter().cloned());
+    constants.push(convolve_ast(&inner)?);
+    return crate::evaluator::evaluate_expr_to_expr(&times(constants));
+  }
+
   // DiracDelta[x] ⊛ g → g(y) (convolution is commutative; try both sides)
   for (f, g) in [(&args[0], &args[1]), (&args[1], &args[0])] {
     if is_call_on_x(f, "DiracDelta") {

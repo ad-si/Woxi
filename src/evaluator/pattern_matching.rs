@@ -415,7 +415,7 @@ fn is_delayed_entry(key: &Expr, value: &Expr) -> bool {
 /// Whether `expr` holds anything that makes it a pattern rather than a
 /// literal: a pattern object `contains_pattern` recognizes, or one of the
 /// pattern heads that can stand among literal arguments.
-fn has_pattern_construct(expr: &Expr) -> bool {
+pub(crate) fn has_pattern_construct(expr: &Expr) -> bool {
   if contains_pattern(expr) {
     return true;
   }
@@ -653,6 +653,9 @@ fn try_ast_pattern_replace_impl(
   // stays `1/2`, not `z/z`).
   if is_replacement_atom(expr) {
     return Ok(None);
+  }
+  if matches!(expr, Expr::Graphics { .. }) {
+    return replace_in_nested_graphic(expr);
   }
 
   // If top-level didn't match, recurse into sub-expressions. `recurse`
@@ -1370,7 +1373,7 @@ pub fn try_replace_top(
     };
     let (pat_expr, condition) = extract_pattern_and_condition(pattern);
     let pat_expr = canonical_pattern(&pat_expr);
-    if contains_pattern(&pat_expr) {
+    if has_pattern_construct(&pat_expr) {
       if let Some(result) = try_ast_pattern_replace_single(
         expr,
         &pat_expr,
@@ -1382,8 +1385,8 @@ pub fn try_replace_top(
       continue;
     }
     // Simple string-based matching at top level
-    if expr_to_string(expr) == expr_to_string(pattern)
-      && crate::syntax::same_imaginary_units(expr, pattern)
+    if expr_to_string(expr) == expr_to_string(&pat_expr)
+      && crate::syntax::same_imaginary_units(expr, &pat_expr)
     {
       return Ok(Some((**replacement).clone()));
     }
@@ -1484,10 +1487,10 @@ fn replaced_head(
 }
 
 /// Build `head[args]` for an arbitrary (possibly non-symbol) head.
-fn call_with_head(head: Expr, args: Vec<Expr>) -> Expr {
+pub fn call_with_head(head: Expr, args: Vec<Expr>) -> Expr {
   match &head {
     Expr::Identifier(name) if name == "List" => Expr::List(args.into()),
-    Expr::Identifier(name) => Expr::FunctionCall {
+    Expr::Identifier(name) | Expr::Constant(name) => Expr::FunctionCall {
       name: name.clone(),
       args: args.into(),
     },
@@ -2472,6 +2475,8 @@ fn try_symbol_replace_all(
     // Direct symbol match: replace identifiers that match the pattern
     Expr::Identifier(name) if name == pattern_sym => Some(replacement.clone()),
 
+    Expr::Graphics { .. } => replace_in_nested_graphic(expr).ok().flatten(),
+
     // List head replacement: List -> X turns {a,b} into X[a,b]
     Expr::List(items) if pattern_sym == "List" => {
       // Recurse into items first
@@ -3434,6 +3439,46 @@ fn apply_replace_all_canonical(
   apply_replace_all_ast_impl(expr, rules)
 }
 
+thread_local! {
+  /// The rules of the `ReplaceAll`s in progress, innermost last.
+  static NESTED_GRAPHIC_RULES: RefCell<Vec<Expr>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Keeps `rules` on `NESTED_GRAPHIC_RULES` while it lives.
+struct NestedGraphicRules;
+
+impl NestedGraphicRules {
+  fn push(rules: &Expr) -> Self {
+    NESTED_GRAPHIC_RULES.with(|s| s.borrow_mut().push(rules.clone()));
+    Self
+  }
+}
+
+impl Drop for NestedGraphicRules {
+  fn drop(&mut self) {
+    NESTED_GRAPHIC_RULES.with(|s| {
+      s.borrow_mut().pop();
+    });
+  }
+}
+
+/// A rendered graphic the replacement walkers met below the top of the
+/// expression (`{plot, …} //. k -> 2`, the layers a Demonstration collects
+/// for `Show`): rewritten the way a graphic at the top is, so the rules reach
+/// the ticks, labels and primitives it remembers. `None` when nothing in it
+/// changed.
+fn replace_in_nested_graphic(
+  graphic: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let Some(rules) = NESTED_GRAPHIC_RULES.with(|s| s.borrow().last().cloned())
+  else {
+    return Ok(None);
+  };
+  let replaced = apply_replace_all_ast(graphic, &rules)?;
+  // Compared through `Debug`: a rendering prints as `-Graphics-` otherwise.
+  Ok((format!("{replaced:?}") != format!("{graphic:?}")).then_some(replaced))
+}
+
 fn apply_replace_all_ast_impl(
   expr: &Expr,
   rules: &Expr,
@@ -3601,6 +3646,11 @@ fn apply_replace_all_ast_impl(
       structure: new_structure,
     });
   }
+
+  // The walkers below treat a rendered graphic they reach inside `expr` as a
+  // leaf; they hand it back here through `replace_in_nested_graphic`, which
+  // needs the rules that are being applied.
+  let _rules_guard = NestedGraphicRules::push(rules);
 
   // Try AST-based structural pattern matching first for single rules
   match rules {
@@ -3884,6 +3934,11 @@ fn replace_literal_subexpr(
       if expr_equal(node, target) {
         hit.set(true);
         return Some(replacement.clone());
+      }
+      if matches!(node, Expr::Graphics { .. }) {
+        let replaced = replace_in_nested_graphic(node).ok().flatten();
+        hit.set(hit.get() || replaced.is_some());
+        return Some(replaced.unwrap_or_else(|| node.clone()));
       }
       // The keys of an association are out of reach.
       if let Expr::Association(pairs) = node {
@@ -4601,49 +4656,9 @@ fn get_sequence_info(pattern: &Expr) -> Option<SeqInfo> {
         && !args.is_empty()
         && args.len() <= 2 =>
     {
-      let is_null = name == "RepeatedNull";
-      let (mut min, mut max): (usize, Option<usize>) =
-        if is_null { (0, None) } else { (1, None) };
-
-      // Parse optional count spec: {n}, {min, max}, or bare n
-      //   `Repeated[pat, {n}]`        — exactly n matches
-      //   `Repeated[pat, {min, max}]` — between min and max matches
-      //   `Repeated[pat, n]`          — between 1 and n (or 0 and n for
-      //                                 RepeatedNull); the bare integer
-      //                                 caps the max but keeps the
-      //                                 default minimum.
-      if args.len() == 2 {
-        let spec_items: Option<&[Expr]> = match &args[1] {
-          Expr::List(items) => Some(items),
-          Expr::FunctionCall {
-            name: list_name,
-            args: spec,
-          } if list_name == "List" => Some(spec),
-          _ => None,
-        };
-        if let Some(items) = spec_items {
-          match items.len() {
-            1 => {
-              if let Expr::Integer(n) = &items[0] {
-                let n = *n as usize;
-                min = n;
-                max = Some(n);
-              }
-            }
-            2 => {
-              if let Expr::Integer(lo) = &items[0] {
-                min = *lo as usize;
-              }
-              if let Expr::Integer(hi) = &items[1] {
-                max = Some(*hi as usize);
-              }
-            }
-            _ => {}
-          }
-        } else if let Expr::Integer(n) = &args[1] {
-          max = Some(*n as usize);
-        }
-      }
+      // An invalid count never matches.
+      let (min, max) =
+        repeated_bounds(name, args.get(1)).unwrap_or((usize::MAX, None));
 
       Some(SeqInfo {
         name: String::new(),
@@ -4658,6 +4673,92 @@ fn get_sequence_info(pattern: &Expr) -> Option<SeqInfo> {
     }
     _ => None,
   }
+}
+
+/// The least and the greatest number of repetitions of `Repeated[p, spec]`
+/// and `RepeatedNull[p, spec]`: `n` stands for at most n, `{n}` for exactly
+/// n and `{m, n}` for m up to n. The error is the message for an invalid
+/// specification, up to the call it names.
+pub(crate) fn repeated_bounds(
+  name: &str,
+  spec: Option<&Expr>,
+) -> Result<(usize, Option<usize>), &'static str> {
+  const RANGE: &str = "::range: Range specification in integers (max or \
+                       {min, max}) expected at position 2 in ";
+  let least = usize::from(name == "Repeated");
+  let count = |e: &Expr| match e {
+    Expr::Integer(n) if *n >= 0 => usize::try_from(*n).map_err(|_| RANGE),
+    _ => Err(RANGE),
+  };
+  let upper = |e: &Expr| match e {
+    Expr::Identifier(s) if s == "Infinity" => Ok(None),
+    other => count(other).map(Some),
+  };
+  let (min, max) = match spec {
+    None => return Ok((least, None)),
+    Some(Expr::List(items)) => match &items[..] {
+      [n] => (count(n)?, Some(count(n)?)),
+      [m, n] => (count(m)?, upper(n)?),
+      _ => return Err(RANGE),
+    },
+    Some(n) => (least, upper(n)?),
+  };
+  if max.is_some_and(|max| max < min) {
+    return Err("::order: Range out of order in ");
+  }
+  Ok((min, max))
+}
+
+/// Reports the first `Repeated` in `pattern` with an invalid count.
+pub(crate) fn report_invalid_repetition(pattern: &Expr) -> bool {
+  if let Expr::FunctionCall { name, args } = pattern
+    && matches!(
+      name.as_str(),
+      "Blank" | "BlankSequence" | "BlankNullSequence"
+    )
+    && args.len() > 1
+  {
+    crate::emit_message(&format!(
+      "{name}::argt: {name} called with {} arguments; 0 or 1 arguments are \
+       expected.",
+      args.len()
+    ));
+    return true;
+  }
+  if let Expr::FunctionCall { name, args } = pattern
+    && name == "Pattern"
+    && args.len() == 2
+    && matches!(
+      args[0],
+      Expr::Integer(_)
+        | Expr::Real(_)
+        | Expr::String(_)
+        | Expr::BinaryOp { .. }
+        | Expr::FunctionCall { .. }
+    )
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Pattern::patvar: First element in pattern ",
+      pattern,
+      " is not a valid pattern name.",
+    ));
+    return true;
+  }
+  if let Expr::FunctionCall { name, args } = pattern
+    && (name == "Repeated" || name == "RepeatedNull")
+    && args.len() == 2
+    && let Err(text) = repeated_bounds(name, args.get(1))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}{text}"),
+      pattern,
+      ".",
+    ));
+    return true;
+  }
+  crate::syntax::expr_children(pattern)
+    .into_iter()
+    .any(report_invalid_repetition)
 }
 
 /// Apply a PatternTest function to an expression, returning true if it passes.
@@ -4772,6 +4873,45 @@ fn acts_as_sequence(pattern: &Expr) -> bool {
       && args.len() == 2
       && matches!(&args[usize::from(name == "Pattern")],
         Expr::FunctionCall { name: inner, .. } if inner == "PatternSequence"))
+}
+
+fn canonically_sorted(items: &[Expr]) -> Vec<Expr> {
+  let mut sorted = items.to_vec();
+  sorted.sort_by(|a, b| {
+    crate::functions::list_helpers_ast::sorting::compare_exprs(b, a).cmp(&0)
+  });
+  sorted
+}
+
+/// `OrderlessPatternSequence[pats…]`, some of them sequences, followed by
+/// `rest_pats`: the shortest block that the patterns match in some order.
+fn match_orderless_block(
+  expr_args: &[Expr],
+  pats: &[Expr],
+  rest_pats: &[Expr],
+  prior: Option<&PriorBindings<'_>>,
+) -> Option<Vec<(String, Expr)>> {
+  for length in 0..=expr_args.len().min(7) {
+    let block = canonically_sorted(&expr_args[..length]);
+    for perm in index_permutations(length) {
+      let ordered: Vec<Expr> = perm.iter().map(|i| block[*i].clone()).collect();
+      let Some(mut bindings) = match_args_with_prior(&ordered, pats, prior)
+      else {
+        continue;
+      };
+      let next = PriorBindings {
+        bindings: &bindings,
+        parent: prior,
+      };
+      if let Some(rest) =
+        match_args_with_prior(&expr_args[length..], rest_pats, Some(&next))
+        && merge_bindings(&mut bindings, rest)
+      {
+        return Some(bindings);
+      }
+    }
+  }
+  None
 }
 
 /// All permutations of `0..n`, the identity first, in lexicographic order.
@@ -5008,10 +5148,15 @@ fn match_args_with_prior(
     && name == "OrderlessPatternSequence"
   {
     let k = ordered_pats.len();
+    // With sequences among them, the patterns take a block of any length.
+    if ordered_pats.iter().any(acts_as_sequence) {
+      return match_orderless_block(expr_args, ordered_pats, rest_pats, prior);
+    }
     if expr_args.len() < k || k > 8 {
       return None;
     }
-    let block = &expr_args[..k];
+    // (In canonical order: `{7, 2}` gives `x_, y_` the values 2 and 7.)
+    let block = canonically_sorted(&expr_args[..k]);
     for perm in index_permutations(k) {
       let mut bindings: Vec<(String, Expr)> = Vec::new();
       let mut ok = true;
@@ -5094,25 +5239,8 @@ fn match_args_with_prior(
     && !group.is_empty()
   {
     let k = group.len();
-    let mut min_reps = usize::from(name == "Repeated");
-    let mut max_reps = usize::MAX;
-    if let Some(spec) = args.get(1) {
-      match spec {
-        Expr::Integer(n) if *n >= 0 => max_reps = *n as usize,
-        Expr::List(bounds) => match &bounds[..] {
-          [Expr::Integer(n)] if *n >= 0 => {
-            min_reps = *n as usize;
-            max_reps = *n as usize;
-          }
-          [Expr::Integer(lo), Expr::Integer(hi)] if *lo >= 0 && *hi >= *lo => {
-            min_reps = *lo as usize;
-            max_reps = *hi as usize;
-          }
-          _ => {}
-        },
-        _ => {}
-      }
-    }
+    let (min_reps, max_reps) = repeated_bounds(name, args.get(1)).ok()?;
+    let mut max_reps = max_reps.unwrap_or(usize::MAX);
     let rest_min = min_args_for_patterns(rest_pats);
     let available = expr_args.len().checked_sub(rest_min)?;
     max_reps = max_reps.min(available / k);
@@ -5980,7 +6108,45 @@ fn canonical_arithmetic_form(expr: &Expr) -> Option<Expr> {
   }
   let (head, args) =
     crate::functions::list_helpers_ast::expr_to_head_args(expr)?;
-  Some(crate::functions::expr_form::compose_expr(&head, &args))
+  // `a - b c` is `Plus[a, Times[-1, b, c]]` and `a - 2` is `Plus[a, -2]`:
+  // the minus joins the product or the number it stands before.
+  let args: Vec<Expr> = args.iter().map(join_minus).collect();
+  let joined =
+    join_minus(&crate::functions::expr_form::compose_expr(&head, &args));
+  Some(joined)
+}
+
+/// `Times[-1, e]` with `e` a product or a number as a single product or
+/// number; every other expression as it is.
+fn join_minus(expr: &Expr) -> Expr {
+  let factors = match expr {
+    Expr::FunctionCall { name, args } if name == "Times" => args.to_vec(),
+    Expr::BinaryOp {
+      op: BinaryOperator::Times,
+      left,
+      right,
+    } => vec![left.as_ref().clone(), right.as_ref().clone()],
+    Expr::UnaryOp {
+      op: crate::syntax::UnaryOperator::Minus,
+      operand,
+    } => vec![Expr::Integer(-1), operand.as_ref().clone()],
+    _ => return expr.clone(),
+  };
+  let [Expr::Integer(-1), operand] = factors.as_slice() else {
+    return expr.clone();
+  };
+  match operand {
+    Expr::Integer(n) if *n != i128::MIN => Expr::Integer(-n),
+    Expr::Real(x) => Expr::Real(-x),
+    _ => match crate::functions::list_helpers_ast::expr_to_head_args(operand) {
+      Some((head, inner)) if head == "Times" => {
+        let mut joined = vec![Expr::Integer(-1)];
+        joined.extend(inner);
+        crate::helpers::call("Times", joined)
+      }
+      _ => expr.clone(),
+    },
+  }
 }
 
 fn match_pattern_impl(
@@ -7058,7 +7224,9 @@ pub fn get_expr_head(expr: &Expr) -> String {
     {
       "NearestFunction"
     }
-    Expr::FunctionCall { name, .. } => name.as_str(),
+    Expr::FunctionCall { name, .. } => name
+      .strip_prefix(super::assignment::FROZEN_HEAD)
+      .unwrap_or(name.as_str()),
     Expr::Association(_) => "Association",
     Expr::BinaryOp { op, .. } => match op {
       BinaryOperator::Plus | BinaryOperator::Minus => "Plus",
@@ -7556,6 +7724,11 @@ fn apply_replace_all_multi_ast_impl(
     }
   }
 
+  if matches!(expr, Expr::Graphics { .. }) {
+    return Ok(
+      replace_in_nested_graphic(expr)?.unwrap_or_else(|| expr.clone()),
+    );
+  }
   // Rational and Complex are atoms: their internal parts are not
   // subexpressions, so once no rule matched the whole atom, leave it as is.
   if is_replacement_atom(expr) {

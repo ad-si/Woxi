@@ -1560,6 +1560,33 @@ pub fn free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(args) = with_graphic_form(args) {
     return free_q_ast(&args);
   }
+  // FreeQ[…, Heads -> False] does not look at the heads.
+  if let Some((Expr::Identifier(option), heads, _)) = args
+    .last()
+    .and_then(crate::functions::expr_form::rule_parts)
+    && option == "Heads"
+    && args.len() >= 3
+  {
+    let levels = if args.len() > 3 {
+      args[2].clone()
+    } else {
+      Expr::List(vec![Expr::Integer(0), id_expr("Infinity")].into())
+    };
+    let parts = crate::evaluator::evaluate_function_call_ast(
+      "Level",
+      &[
+        args[0].clone(),
+        levels,
+        crate::helpers::rule_expr(id_expr("Heads"), heads.clone()),
+      ],
+    )?;
+    let Expr::List(parts) = &parts else {
+      return Ok(unevaluated("FreeQ", args));
+    };
+    return Ok(bool_expr(!parts.iter().any(|p| {
+      crate::functions::list_helpers_ast::matches_pattern_ast(p, &args[1])
+    })));
+  }
   // FreeQ[expr, form, levelspec]: True when no part of expr at the
   // given levels matches form. Invalid specs emit ::level.
   if args.len() == 3 {
@@ -3099,6 +3126,10 @@ pub fn construct_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn leap_year_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A bare symbol or arbitrary function call cannot be interpreted as a date;
   // Wolfram emits LeapYearQ::date and leaves the call unevaluated.
+  // Neither is a fraction a date, but it is only no leap year.
+  if matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational") {
+    return Ok(bool_expr(false));
+  }
   if let Some(unevaluated) =
     crate::functions::datetime_ast::date_spec_error("LeapYearQ", args, args)
   {
@@ -3120,10 +3151,18 @@ pub fn leap_year_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(bool_expr(false));
     }
     // Accept list format: LeapYearQ[{year}] or LeapYearQ[{year, month, day}]
-    Expr::List(items) if !items.is_empty() => match extract_year(&items[0]) {
-      Some(y) => y,
-      None => return Ok(bool_expr(false)),
-    },
+    Expr::List(items) if !items.is_empty() => {
+      if let Some(y) = extract_year(&items[0]) {
+        y
+      } else {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "LeapYearQ::date: Expression ",
+          &args[0],
+          " cannot be interpreted as a date specification.",
+        ));
+        return Ok(unevaluated("LeapYearQ", args));
+      }
+    }
     // Accept DateObject: LeapYearQ[DateObject[{year, ...}]]
     Expr::FunctionCall { name, args: dargs }
       if name == "DateObject" && !dargs.is_empty() =>
@@ -3757,6 +3796,21 @@ pub fn mandelbrot_set_member_q_ast(
     )
   };
 
+  // Lists of points and of iteration counts go together.
+  if let [Expr::List(points), Expr::List(counts)] = args
+    && points.len() == counts.len()
+    && !counts.iter().any(crate::syntax::is_rule_expr)
+  {
+    return points
+      .iter()
+      .zip(counts)
+      .map(|(point, count)| {
+        mandelbrot_set_member_q_ast(&[point.clone(), count.clone()])
+      })
+      .collect::<Result<Vec<_>, _>>()
+      .map(|all| Expr::List(all.into()));
+  }
+
   let mut max_iter: usize = 1000;
   let mut rest_start = 1;
   // Undocumented positional form MandelbrotSetMemberQ[c, n]. A non-integer
@@ -3769,6 +3823,9 @@ pub fn mandelbrot_set_member_q_ast(
         rest_start = 2;
       }
       Expr::Real(_) | Expr::BigInteger(_) | Expr::BigFloat(..) => {
+        rest_start = 2;
+      }
+      Expr::List(items) if !items.iter().all(crate::syntax::is_rule_expr) => {
         rest_start = 2;
       }
       _ => {}

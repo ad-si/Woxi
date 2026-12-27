@@ -768,6 +768,23 @@ mod region_centroid {
     assert_eq!(interpret("RegionCentroid[Disk[]]").unwrap(), "{0, 0}");
   }
 
+  // A regular polygon is symmetric about its center, whatever its radius
+  // or rotation.
+  #[test]
+  fn regular_polygon() {
+    assert_eq!(
+      interpret(
+        "{RegionCentroid[RegularPolygon[5]], RegionCentroid[RegularPolygon[2, 6]], RegionCentroid[RegularPolygon[{2, Pi/3}, 3]], RegionCentroid[RegularPolygon[{1, 2}, 3, 4]], RegionCentroid[RegularPolygon[{1, 2}, {3, Pi}, 7]]}"
+      )
+      .unwrap(),
+      "{{0, 0}, {0, 0}, {0, 0}, {1, 2}, {1, 2}}"
+    );
+    assert_eq!(
+      interpret("RegionCentroid[RegularPolygon[n]]").unwrap(),
+      "RegionCentroid[RegularPolygon[n]]"
+    );
+  }
+
   // Standard n-simplex: centroid is the mean of {0, e1, …, en}, i.e.
   // {1/(n+1), …, 1/(n+1)}.
   #[test]

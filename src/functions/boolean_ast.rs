@@ -628,10 +628,19 @@ pub fn which_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// While[test, body] or While[test] - While loop
 /// Single-arg form: evaluates test repeatedly (do-while pattern with side effects)
 pub fn while_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  loop_with_test("While", args)
+}
+
+/// `Until[test, body]` evaluates `test` after each `body`, until it is `True`.
+pub fn until_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  loop_with_test("Until", args).map(crate::evaluator::take_return)
+}
+
+fn loop_with_test(name: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
-    return Err(InterpreterError::EvaluationError(
-      "While expects 1 or 2 arguments".into(),
-    ));
+    return Err(InterpreterError::EvaluationError(format!(
+      "{name} expects 1 or 2 arguments"
+    )));
   }
 
   // Safety cap to catch runaway loops in interactive use. Wolframscript
@@ -641,39 +650,43 @@ pub fn while_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // trips) aren't truncated, while a true infinite loop still terminates
   // eventually instead of hanging the host.
   const MAX_ITERATIONS: usize = 1_000_000_000;
+  let until = name == "Until";
   let mut iterations: usize = 0;
 
   loop {
-    let test = evaluate_expr_to_expr(&args[0])?;
-    match as_bool(&test) {
-      Some(true) => {
-        if args.len() == 2 {
-          match evaluate_expr_to_expr(&args[1]) {
-            // A nested Block/Module/While/For already turned a `Return` into
-            // the literal `Return[val]`; pass it up instead of looping on.
-            Ok(val) if crate::evaluator::is_literal_return(&val) => {
-              return Ok(val);
-            }
-            Ok(_) => {}
-            Err(InterpreterError::BreakSignal) => break,
-            Err(InterpreterError::ContinueSignal) => {}
-            Err(InterpreterError::ReturnValue(val)) => {
-              return Ok(call1("Return", *val));
-            }
-            Err(e) => return Err(e),
-          }
+    // `While` runs the body only while the test is literally `True`. Any
+    // other result (`False`, a number, an unassigned symbol) ends the loop
+    // quietly; `Until` goes on with them, and runs its body first.
+    if !until || iterations > 0 {
+      let test = match evaluate_expr_to_expr(&args[0]) {
+        Err(
+          InterpreterError::BreakSignal | InterpreterError::ContinueSignal,
+        ) => {
+          break;
         }
-        iterations += 1;
-        if iterations >= MAX_ITERATIONS {
-          return Err(InterpreterError::EvaluationError(
-            "While: maximum iterations exceeded".into(),
-          ));
-        }
+        other => other?,
+      };
+      if (as_bool(&test) == Some(true)) == until {
+        break;
       }
-      // `While` runs the body only while the test is literally `True`.
-      // Any other result — `False`, a number, an unassigned symbol — ends
-      // the loop quietly, exactly as wolframscript does.
-      _ => break,
+    }
+    if args.len() == 2 {
+      match evaluate_expr_to_expr(&args[1]) {
+        // A `Return` ends the loop and is passed up.
+        Ok(val) if crate::evaluator::is_literal_return(&val) => {
+          return Ok(val);
+        }
+        Ok(_) => {}
+        Err(InterpreterError::BreakSignal) => break,
+        Err(InterpreterError::ContinueSignal) => {}
+        Err(e) => return Err(e),
+      }
+    }
+    iterations += 1;
+    if iterations >= MAX_ITERATIONS {
+      return Err(InterpreterError::EvaluationError(format!(
+        "{name}: maximum iterations exceeded"
+      )));
     }
   }
 
@@ -1050,24 +1063,93 @@ pub fn complex_constants_equal(args: &[Expr]) -> Option<bool> {
   let any_inexact = args.iter().any(|a| expr_to_string(a).contains('.'));
   let (r0, i0) = parts[0];
   let mut all_same = true;
-  for &(r, i) in parts.iter().skip(1) {
+  for (k, &(r, i)) in parts.iter().enumerate().skip(1) {
     let scale = r0.abs().max(i0.abs()).max(r.abs()).max(i.abs());
     let diff = (r - r0).abs().max((i - i0).abs());
-    let tol = scale
-      * if any_inexact {
-        2.0_f64.powi(-46)
-      } else {
-        1e-12
-      };
-    if diff > tol {
-      return Some(false);
+    if diff == 0.0 {
+      continue;
     }
-    all_same &= diff == 0.0;
+    if any_inexact {
+      if diff > scale * 2.0_f64.powi(-46) {
+        return Some(false);
+      }
+      continue;
+    }
+    // The machine values of exact operands carry the rounding error of the
+    // terms that canceled in them, which can dwarf the result itself:
+    // `((3*10^8 - I Sqrt[10])/10^9 - 3/10)^2` comes out with an imaginary
+    // part of `-3.5*^-25` against a value of `-1.*^-17`. So the exact
+    // difference decides, and only failing that a clear machine gap.
+    match exact_complex_numbers_coincide(&args[0], &args[k], scale) {
+      Some(true) => {}
+      Some(false) => return Some(false),
+      None if diff > scale * 1e-6 => return Some(false),
+      None => all_same = false,
+    }
   }
   if all_same || any_inexact {
     Some(true)
   } else {
     None
+  }
+}
+
+/// Whether two exact complex numbers are equal, judged from their
+/// difference: `Some(true)` when it expands to zero or vanishes to 70 digits
+/// between elementary numbers, `Some(false)` when its high-precision value
+/// is clearly away from zero relative to `scale`, the size of the operands,
+/// and `None` when neither can be told.
+fn exact_complex_numbers_coincide(
+  a: &Expr,
+  b: &Expr,
+  scale: f64,
+) -> Option<bool> {
+  let difference = crate::helpers::plus2(
+    a.clone(),
+    crate::helpers::times2(Expr::Integer(-1), b.clone()),
+  );
+  let evaluate = |head: &str, args: Vec<Expr>| {
+    crate::quietly(|| {
+      crate::evaluator::evaluate_expr_to_expr(&crate::helpers::call(head, args))
+    })
+    .ok()
+  };
+  if matches!(
+    evaluate("Expand", vec![difference.clone()]),
+    Some(Expr::Integer(0))
+  ) {
+    return Some(true);
+  }
+  let value = evaluate("N", vec![difference, Expr::Integer(80)])?;
+  // A part's base-10 exponent, `None` for zero or anything not a number.
+  let exponent = |part: Expr| -> Option<Option<f64>> {
+    match &part {
+      Expr::Integer(0) => Some(None),
+      Expr::Integer(n) => Some(Some((*n as f64).abs().log10())),
+      Expr::Real(r) if *r == 0.0 => Some(None),
+      Expr::Real(r) => Some(Some(r.abs().log10())),
+      Expr::BigFloat(digits, _) => {
+        let (mantissa, exp) =
+          crate::functions::math_ast::numerical::split_compact_digits(digits)
+            .unwrap_or((digits.as_str(), 0));
+        let mantissa: f64 = mantissa.parse().ok()?;
+        Some(
+          (mantissa != 0.0)
+            .then(|| mantissa.abs().log10() + f64::from(exp as i32)),
+        )
+      }
+      _ => None,
+    }
+  };
+  let re = exponent(evaluate("Re", vec![value.clone()])?)?;
+  let im = exponent(evaluate("Im", vec![value])?)?;
+  let threshold = scale.max(f64::MIN_POSITIVE).log10() - 70.0;
+  if [re, im].iter().flatten().any(|e| *e >= threshold) {
+    Some(false)
+  } else {
+    // Agreement to 70 digits proves the identity between elementary
+    // numbers, as it does for real ones (see `exact_numbers_coincide`).
+    (is_elementary_number(a) && is_elementary_number(b)).then_some(true)
   }
 }
 
@@ -3443,14 +3525,92 @@ fn bc_drop_redundant_clauses(
   })
 }
 
+fn is_truth_value(e: &Expr) -> bool {
+  matches!(e, Expr::Identifier(s) if s == "True" || s == "False")
+}
+
+/// `expr` where `condition` holds: `True` or `False` where the condition
+/// decides it, and with the values of the variables that it fixes.
+fn under_condition(
+  expr: &Expr,
+  condition: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let literals: Vec<Expr> = match condition {
+    Expr::FunctionCall { name, args } if name == "And" => args.to_vec(),
+    other => vec![other.clone()],
+  };
+  let mut value = expr.clone();
+  let mut fixed = true;
+  for literal in &literals {
+    match literal {
+      Expr::Identifier(v) if v != "True" && v != "False" => {
+        value = crate::syntax::substitute_variable(&value, v, &bool_expr(true));
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Not" && matches!(&args[..], [Expr::Identifier(_)]) =>
+      {
+        if let Expr::Identifier(v) = &args[0] {
+          value =
+            crate::syntax::substitute_variable(&value, v, &bool_expr(false));
+        }
+      }
+      _ => fixed = false,
+    }
+  }
+  if fixed {
+    return crate::evaluator::evaluate_expr_to_expr(&value);
+  }
+  if !matches!(condition, Expr::FunctionCall { name, .. }
+    if matches!(name.as_str(), "And" | "Or" | "Not" | "Xor" | "Implies" | "Equivalent" | "Nand" | "Nor"))
+  {
+    return Ok(expr.clone());
+  }
+  let follows = |e: Expr| {
+    crate::evaluator::evaluate_expr_to_expr(&call1(
+      "TautologyQ",
+      call("Implies", vec![condition.clone(), e]),
+    ))
+    .map(|v| matches!(&v, Expr::Identifier(s) if s == "True"))
+  };
+  if follows(expr.clone())? {
+    return Ok(bool_expr(true));
+  }
+  if follows(call1("Not", expr.clone()))? {
+    return Ok(bool_expr(false));
+  }
+  Ok(expr.clone())
+}
+
 /// BooleanConvert[expr] or BooleanConvert[expr, form]
 /// Convert boolean expressions to different normal forms.
 /// Supported forms: "DNF"/"SOP", "CNF"/"POS", "AND", "OR", "NAND", "NOR",
 /// "IMPLIES", "ANF", "IF"/"BDT", "BFF", or default (DNF).
 pub fn boolean_convert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // With a condition as well, the form has to be one.
+  if let [expr, form, _] = args {
+    if !matches!(form, Expr::String(_)) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "BooleanConvert::bform: {} is not a valid Boolean expression form \
+         specification.",
+        &[form],
+      ));
+      return Ok(unevaluated("BooleanConvert", args));
+    }
+    let expr = &under_condition(expr, &args[2])?;
+    if is_truth_value(expr) {
+      return Ok(expr.clone());
+    }
+    let converted = boolean_convert_ast(&[expr.clone(), form.clone()])?;
+    return Ok(match &converted {
+      Expr::FunctionCall { name, .. } if name == "BooleanConvert" => {
+        unevaluated("BooleanConvert", args)
+      }
+      _ => converted,
+    });
+  }
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
-      "BooleanConvert expects 1 or 2 arguments".into(),
+      "BooleanConvert expects 1 to 3 arguments".into(),
     ));
   }
 
@@ -3524,8 +3684,15 @@ pub fn boolean_convert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
         form
       }
-      // Anything else asks for the default.
-      _ => "DNF".to_string(),
+      // Anything else is a condition, under the default form.
+      condition => {
+        let value = under_condition(&args[0], condition)?;
+        return if is_truth_value(&value) {
+          Ok(value)
+        } else {
+          boolean_convert_ast(&[value])
+        };
+      }
     }
   } else {
     "DNF".to_string()

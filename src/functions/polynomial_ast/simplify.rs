@@ -4014,6 +4014,16 @@ fn refine_log(
     ]));
   }
 
+  // Log[x^p] with a positive x and a real p → p*Log[x]
+  if let Some((base, exponent)) =
+    crate::functions::integrate_kernels::as_power(arg)
+    && !crate::functions::predicate_ast::is_numeric_q(base)
+    && is_known_positive(base, info)
+    && is_real_under_assumptions(&exponent, info)
+  {
+    return Some(times2(exponent, call1("Log", base.clone())));
+  }
+
   // Log[x^p] with -1 < p < 1 → p*Log[x]
   // This is the identity log(x^p) = p*log(x) when p is in (-1, 1)
   if let Expr::BinaryOp {
@@ -5631,6 +5641,9 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return simplify_ast(&[evaluated]);
     }
   }
+  if let Some(radical) = root_as_radical(&args[0]) {
+    return Ok(radical);
+  }
   if let Expr::Rule {
     pattern,
     replacement,
@@ -5656,7 +5669,10 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         {
           simplify_piecewise_values(&folded, true)
         } else {
-          finishing_passes(simplify_expr_with_together(item))
+          settle_quotient_form(
+            item,
+            finishing_passes(item, simplify_expr_with_together(item)),
+          )
         }
       })
       .collect();
@@ -5690,8 +5706,7 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
   if let Some(alt) =
-    trig_expand_candidate(&args[0], &simplify_expr_with_together)
-    && wl_simplify_count(&alt) < wl_simplify_count(&simplified)
+    trig_expand_candidate(&args[0], &simplified, &simplify_expr_with_together)
   {
     simplified = alt;
   }
@@ -5713,7 +5728,9 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => assumed,
   };
   crate::evaluator::check_limits()?;
-  let assumed = finishing_passes(assumed);
+  let assumed = finishing_passes(&args[0], assumed);
+  let assumed = settle_quotient_form(&args[0], assumed);
+  let assumed = with_unit_denominator_inverted(&assumed).unwrap_or(assumed);
   let assumed = current_assumptions()
     .and_then(|a| merge_positive_logs(&assumed, &extract_assumption_info(&a)))
     .unwrap_or(assumed);
@@ -5727,11 +5744,250 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(assumed)
 }
 
+/// `c/(p + q Sqrt[d])` as `c (p - q Sqrt[d])` or its negative when
+/// `p^2 - q^2 d` is 1 or -1 and the product is simpler:
+/// `a/(1 + Sqrt[2])` is `(-1 + Sqrt[2])*a`.
+fn with_unit_denominator_inverted(e: &Expr) -> Option<Expr> {
+  let (num, den) = super::together::extract_num_den(e);
+  let factors = super::together::flatten_times_args(std::slice::from_ref(&den));
+  let (at, conjugate) = factors.iter().enumerate().find_map(|(i, f)| {
+    let terms = super::coefficient::collect_additive_terms(f);
+    let [a, b] = &terms[..] else {
+      return None;
+    };
+    let (p, root) = match (a, b) {
+      (Expr::Integer(p), root) | (root, Expr::Integer(p)) => (*p, root),
+      _ => return None,
+    };
+    let square = crate::evaluator::evaluate_expr_to_expr(&pow2(
+      root.clone(),
+      Expr::Integer(2),
+    ))
+    .ok()?;
+    let Expr::Integer(square) = square else {
+      return None;
+    };
+    let norm = p.checked_mul(p)?.checked_sub(square)?;
+    if norm.abs() != 1 {
+      return None;
+    }
+    // norm (p - root)
+    Some((
+      i,
+      plus(vec![
+        Expr::Integer(norm * p),
+        times2(Expr::Integer(-norm), root.clone()),
+      ]),
+    ))
+  })?;
+  let conjugate = crate::evaluator::evaluate_expr_to_expr(&conjugate).ok()?;
+  let mut rest = factors;
+  rest.remove(at);
+  let quotient = |conjugate: Expr, sign: i128| {
+    let mut parts = vec![conjugate, num.clone()];
+    if sign < 0 {
+      parts.insert(0, Expr::Integer(-1));
+    }
+    parts.extend(rest.iter().map(|f| pow2(f.clone(), Expr::Integer(-1))));
+    crate::evaluator::evaluate_expr_to_expr(&times(parts)).ok()
+  };
+  let negated = crate::evaluator::evaluate_expr_to_expr(&call1(
+    "Expand",
+    times2(Expr::Integer(-1), conjugate.clone()),
+  ))
+  .ok()?;
+  [quotient(conjugate, 1)?, quotient(negated, -1)?]
+    .into_iter()
+    .min_by_key(wl_simplify_count)
+    .filter(|best| wl_simplify_count(best) < wl_simplify_count(e))
+}
+
+/// The form of the quotient `result` that `Simplify[input]` gives when the
+/// denominator is the one of `input` up to factoring: of the factored and the
+/// expanded denominator, and of the numerator and the denominator as they were
+/// written, the one with the smallest `SimplifyCount`.
+fn settle_quotient_form(input: &Expr, result: Expr) -> Expr {
+  use super::coefficient::collect_additive_terms;
+  use super::factor::factor_ast;
+  use super::together::{extract_num_den, flatten_times_args};
+  use std::slice::from_ref;
+  let factors_of = |e: &Expr| flatten_times_args(from_ref(e));
+  let is_number =
+    |e: &Expr| crate::functions::math_ast::expr_to_rational(e).is_some();
+  let has_number = |e: &Expr| factors_of(e).iter().any(is_number);
+  let non_numeric =
+    |e: &Expr| factors_of(e).iter().filter(|f| !is_number(f)).count();
+  let is_polynomial = |e: &Expr| {
+    let mut vars = std::collections::HashSet::new();
+    collect_variables(e, &mut vars);
+    !vars.is_empty()
+      && vars
+        .iter()
+        .all(|v| super::polynomial_q::is_polynomial(e, v))
+  };
+  let same = |a: &Expr, b: &Expr| {
+    matches!(
+      expand_and_combine(&minus2(a.clone(), b.clone())),
+      Expr::Integer(0)
+    )
+  };
+  let starts_negative = |e: &Expr| {
+    collect_additive_terms(e).first().is_some_and(|term| {
+      matches!(
+        term,
+        Expr::UnaryOp {
+          op: UnaryOperator::Minus,
+          ..
+        }
+      ) || factors_of(term).iter().any(|f| {
+        crate::functions::math_ast::expr_to_rational(f)
+          .is_some_and(|(n, _)| n < 0)
+      })
+    })
+  };
+  let count = wl_quotient_simplify_count;
+
+  let (input_num, input_den) = extract_num_den(input);
+  let (num, den) = extract_num_den(&result);
+  if !is_polynomial(&den)
+    || !is_polynomial(&input_den)
+    || collect_additive_terms(&expand_and_combine(&den)).len() < 2
+  {
+    return result;
+  }
+  let quotient = |num: &Expr, den: &Expr| {
+    crate::evaluator::evaluate_expr_to_expr(&crate::helpers::div2(
+      num.clone(),
+      den.clone(),
+    ))
+    .unwrap_or_else(|_| result.clone())
+  };
+  let same_quotient = same(&den, &input_den) && same(&num, &input_num);
+  let written_factored = non_numeric(&input_den) > 1;
+
+  if has_number(&den) || (has_number(&input_den) && !written_factored) {
+    let Ok(factored) = factor_ast(from_ref(&den)) else {
+      return result;
+    };
+    // `4 (x + x^2)` is no form that is tried, only `4 x + 4 x^2` and
+    // `4 x (1 + x)` are.
+    let expanded = expand_and_combine(&den);
+    if non_numeric(&factored) > 1
+      && (!is_number(&num) || matches!(num, Expr::Integer(1)))
+      && !collect_additive_terms(&expanded).iter().any(is_number)
+      && !(non_numeric(&den) > 1 && starts_negative(&expanded))
+    {
+      let shorter = if count(&num, &expanded) <= count(&num, &factored) {
+        &expanded
+      } else {
+        &factored
+      };
+      let chosen = quotient(&num, shorter);
+      // A factor that both parts still shared is gone now.
+      return if same(&extract_num_den(&chosen).1, &den) {
+        chosen
+      } else {
+        settle_quotient_form(&chosen, chosen.clone())
+      };
+    }
+    // `1/(4 x + 4 y)` counts as much as `1/(4 (x + y))` and stays.
+    if !written_factored {
+      return if !same_quotient
+        || has_number(&input_den)
+        || count(&num, &input_den) > count(&num, &factored)
+      {
+        result
+      } else {
+        quotient(&num, &input_den)
+      };
+    }
+  }
+  if !same_quotient {
+    return result;
+  }
+
+  // A numerator that is a sum (or a power of one) as written stays a sum
+  // unless a product is simpler, and the other way round.
+  let (written, given) = (non_numeric(&input_num), non_numeric(&num));
+  let num_changed = if written == 1 && given > 1 {
+    count(&input_num, &den) <= count(&num, &den)
+  } else if written > 1 && given == 1 && is_polynomial(&input_num) {
+    let saved = count(&num, &den) - count(&input_num, &den);
+    saved > 0 || (saved == 0 && !starts_negative(&num))
+  } else {
+    false
+  };
+  let num = if num_changed { input_num } else { num };
+
+  // A numeric factor that was written in front of the others stays there.
+  let (content, den_factors): (Vec<Expr>, Vec<Expr>) =
+    factors_of(if written_factored { &input_den } else { &den })
+      .into_iter()
+      .partition(is_number);
+  let factored = if den_factors.len() > 1 {
+    times(den_factors)
+  } else {
+    match factor_ast(from_ref(&den)) {
+      Ok(f) if non_numeric(&f) > 1 => f,
+      _ if num_changed => return quotient(&num, &den),
+      _ => return result,
+    }
+  };
+  let expanded = expand_and_combine(&factored);
+  // `x + x^2` is weighed against `x (1 + x)` where the sign is settled.
+  if !written_factored
+    && !collect_additive_terms(&expanded).iter().any(is_number)
+  {
+    return if num_changed {
+      quotient(&num, &den)
+    } else {
+      result
+    };
+  }
+  let saved = count(&num, &factored) - count(&num, &expanded);
+  // A numerator that is a product with a sum in it, or a sum that starts with
+  // a negative term, has to save more, as has such a denominator.
+  let num_factors = factors_of(&num);
+  let is_sum = |e: &Expr| collect_additive_terms(e).len() > 1;
+  let demanding_num =
+    if num_factors.iter().filter(|f| !is_number(f)).count() > 1 {
+      num_factors.iter().any(is_sum)
+    } else {
+      is_sum(&num) && starts_negative(&num)
+    };
+  let expand = if !written_factored {
+    saved >= 0
+  } else if starts_negative(&expanded) {
+    let terms = collect_additive_terms(&expanded);
+    saved >= 3 && terms.len() <= 3 && terms.first().is_some_and(is_number)
+  } else if demanding_num {
+    saved >= 3
+  } else if saved == 0 {
+    // On a tie the denominator as written wins over the expanded one, which
+    // wins over the factors that `Factor` finds.
+    factor_ast(from_ref(&factored))
+      .is_ok_and(|f| non_numeric(&f) == non_numeric(&factored))
+  } else {
+    saved > 0
+  };
+  if expand && !num_changed && content.is_empty() && non_numeric(&den) == 1 {
+    return result;
+  }
+  let chosen = if expand { expanded } else { factored };
+  let mut factors = content;
+  factors.push(chosen);
+  let chosen = times(factors);
+  if !num_changed && expr_to_string(&chosen) == expr_to_string(&den) {
+    return result;
+  }
+  quotient(&num, &chosen)
+}
+
 /// The whole-expression rewrites that close every `Simplify` and
 /// `FullSimplify` call (with or without assumptions), so `FullSimplify` is
 /// never weaker than `Simplify`: `FullSimplify[Log[2] + Log[3] - Log[6]]`
 /// is `0` just as `Simplify`'s is.
-fn finishing_passes(expr: Expr) -> Expr {
+fn finishing_passes(input: &Expr, expr: Expr) -> Expr {
   // wolframscript merges integer-base logs (whether standalone like
   // `2 Log[2]` -> `Log[4]` or summed like `Log[2]+Log[3]` -> `Log[6]`) into
   // a single Log when that reduces its digit-aware complexity measure.
@@ -5740,6 +5996,7 @@ fn finishing_passes(expr: Expr) -> Expr {
   let expr = try_double_angles(&expr).unwrap_or(expr);
   let expr = try_radical_square_content(&expr).unwrap_or(expr);
   let expr = minus_before_quotient(&expr).unwrap_or(expr);
+  let expr = minus_into_sum(input, &expr).unwrap_or(expr);
   // Idempotence for And/Or of repeated predicates that BooleanMinimize leaves
   // opaque: Simplify[a > 2 && a > 2] -> a > 2, Simplify[a == 1 || a == 1] ->
   // a == 1. Only collapses when every operand of a connective is identical,
@@ -5750,6 +6007,87 @@ fn finishing_passes(expr: Expr) -> Expr {
   // Simplify[(a || b) && (a || !b)] -> a, but Xor/Implies stay because their
   // minimized (DNF) form is larger.
   try_boolean_minimize(&expr).unwrap_or(expr)
+}
+
+/// A product with a negative number and a sum with the sign moved into the
+/// sum where that is simpler: `-(a (b - c))` is `a (-b + c)`. Two terms with
+/// a common factor and different signs become such a product first.
+fn minus_into_sum(input: &Expr, expr: &Expr) -> Option<Expr> {
+  use super::together::flatten_times_args;
+  let ev = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let is_sum =
+    |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "Plus");
+  let expr = &ev(expr)?;
+  let has_common_factor = |e: &Expr| {
+    let Expr::FunctionCall { name, args } = e else {
+      return false;
+    };
+    let ("Plus", [a, b]) = (name.as_str(), &args[..]) else {
+      return false;
+    };
+    let factors = |e: &Expr| flatten_times_args(std::slice::from_ref(e));
+    let (left, right) = (factors(a), factors(b));
+    left.iter().any(|f| {
+      crate::functions::math_ast::try_eval_to_f64(f).is_none()
+        && right.iter().any(|g| crate::evaluator::expr_equal(f, g))
+    })
+  };
+  let product = if is_sum(expr) {
+    if !has_common_factor(expr) {
+      return None;
+    }
+    super::factor::factor_ast(std::slice::from_ref(expr)).ok()?
+  } else {
+    expr.clone()
+  };
+  let mut factors = flatten_times_args(std::slice::from_ref(&ev(&product)?));
+  let number = factors.iter().position(|f| {
+    crate::functions::math_ast::expr_to_rational(f).is_some_and(|(p, _)| p < 0)
+  })?;
+  let sum = factors.iter().position(is_sum)?;
+  // A sum with a number for a term keeps its sign beside `-1`, `I` and the
+  // power of a sum: `-(-1 + x) y`, `-I/4 (-1 + 2 Pi^2)`.
+  let Expr::FunctionCall { args: terms, .. } = &factors[sum] else {
+    return None;
+  };
+  if terms
+    .iter()
+    .any(|t| crate::functions::math_ast::try_eval_to_f64(t).is_some())
+    && (matches!(factors[number], Expr::Integer(-1))
+      || factors.iter().enumerate().any(|(i, f)| {
+        i != sum
+          && (matches!(f, Expr::Identifier(s) if s == "I")
+            || crate::functions::symbolic_sums::as_power(f)
+              .is_some_and(|(base, _)| is_sum(&base)))
+      }))
+  {
+    return None;
+  }
+  // The sign of a number other than `-1/n` moves only where that saves more
+  // than the sign: `-3 a (f - g)` and `-4 (-3 + 2 x)/13` stay.
+  let unit = crate::functions::math_ast::expr_to_rational(&factors[number])
+    .is_some_and(|(p, _)| p == -1);
+  let least_gain = if unit || is_sum(expr) || has_common_factor(&ev(input)?) {
+    1
+  } else {
+    2
+  };
+  if crate::syntax::contains_inexact(expr) {
+    return None;
+  }
+  factors[number] = ev(&times2(Expr::Integer(-1), factors[number].clone()))?;
+  let Expr::FunctionCall { args, .. } = &factors[sum] else {
+    return None;
+  };
+  factors[sum] = ev(&plus(
+    args
+      .iter()
+      .map(|t| times2(Expr::Integer(-1), t.clone()))
+      .collect(),
+  ))?;
+  let candidate = ev(&times(factors))?;
+  (wl_simplify_count(&candidate) + least_gain <= wl_simplify_count(expr))
+    .then_some(candidate)
 }
 
 /// The logarithms of integers in `expr` merged as `Simplify` does.
@@ -6012,6 +6350,51 @@ fn simplify_function_arguments(expr: &Expr) -> Option<Expr> {
   }
 }
 
+/// `e` with the arguments of its trigonometric functions and logarithms as
+/// products where that is no longer.
+pub fn with_factored_arguments(e: &Expr) -> Expr {
+  crate::syntax::map_children(e, &|child| {
+    let child = with_factored_arguments(child);
+    match e {
+      Expr::FunctionCall { name, .. } => {
+        factored_argument(name, &child).unwrap_or(child)
+      }
+      _ => child,
+    }
+  })
+}
+
+/// The argument of a trigonometric function or a logarithm as a product, as
+/// long as that is no longer: `Sin[2 (1 + x)]` for `Sin[2 + 2 x]`.
+fn factored_argument(name: &str, argument: &Expr) -> Option<Expr> {
+  let factors = matches!(
+    name,
+    "Sin"
+      | "Cos"
+      | "Tan"
+      | "Cot"
+      | "Sec"
+      | "Csc"
+      | "Sinh"
+      | "Cosh"
+      | "Tanh"
+      | "Coth"
+      | "Sech"
+      | "Csch"
+      | "Log"
+  );
+  if !factors
+    || super::collect_additive_terms(argument).len() < 2
+    || crate::syntax::contains_inexact(argument)
+  {
+    return None;
+  }
+  let factored = super::factor_ast(std::slice::from_ref(argument)).ok()?;
+  let is_product = super::collect_additive_terms(&factored).len() == 1;
+  (is_product && wl_simplify_count(&factored) <= wl_simplify_count(argument))
+    .then_some(factored)
+}
+
 /// Fold each `Sin[u] Cos[u]` pair of a product into `Sin[2 u]/2` and keep
 /// the result when it has fewer leaves: `2 Cos[x] Sin[x]` → `Sin[2 x]`, and
 /// at rational multiples of Pi the doubled angle evaluates on, so
@@ -6108,13 +6491,15 @@ fn try_double_angles(expr: &Expr) -> Option<Expr> {
 /// trigonometric or hyperbolic function of a sum or an integer multiple,
 /// `TrigExpand` it and simplify the result with `simplifier`, so identities
 /// between different angles cancel: `Sin[2 x] - 2 Sin[x] Cos[x]` → `0`,
-/// `Sin[2 x]/Sin[x]` → `2 Cos[x]`. The caller keeps the candidate only when
-/// it is simpler. Expansions that would grow too large (an angle multiple
+/// `Sin[2 x]/Sin[x]` → `2 Cos[x]`. Returned only when simpler than `best`,
+/// the caller's result so far; an atom can't be improved on, so nothing is
+/// tried then. Expansions that would grow too large (an angle multiple
 /// past 12, more than 8 expandable functions, or an expanded form of more
 /// than 1000 leaves, such as a cube of `Tan[x + y]` times other factors)
 /// are not tried: simplifying them costs far more than they can save.
 fn trig_expand_candidate(
   expr: &Expr,
+  best: &Expr,
   simplifier: &dyn Fn(&Expr) -> Expr,
 ) -> Option<Expr> {
   const MAX_MULTIPLE: i128 = 12;
@@ -6122,7 +6507,7 @@ fn trig_expand_candidate(
   const MAX_EXPANDED_LEAVES: usize = 1000;
   // Counts the expandable trig calls; `None` when one is too large.
   fn expandable(e: &Expr) -> Option<usize> {
-    let own = match e {
+    match e {
       Expr::FunctionCall { name, args }
         if args.len() == 1
           && matches!(
@@ -6161,32 +6546,38 @@ fn trig_expand_candidate(
             | Expr::Real(_)
             | Expr::BigFloat(..)
         );
+        // The angle itself is not expanded inside.
         if !has_symbolic || (terms < 2 && multiple < 2) {
-          0
+          Some(0)
         } else if multiple > MAX_MULTIPLE || terms > MAX_MULTIPLE as usize {
-          return None;
+          None
         } else {
-          1
+          Some(1)
         }
       }
-      _ => 0,
-    };
-    crate::syntax::expr_children(e)
-      .into_iter()
-      .try_fold(own, |acc, child| Some(acc + expandable(child)?))
+      _ => crate::syntax::expr_children(e)
+        .into_iter()
+        .try_fold(0, |acc, child| Some(acc + expandable(child)?)),
+    }
+  }
+  let best_count = wl_simplify_count(best);
+  if best_count <= 1 {
+    return None;
   }
   let count = expandable(expr)?;
   if count == 0 || count > MAX_EXPANDABLE {
     return None;
   }
   let expanded =
-    crate::functions::math_ast::trig_expand_ast(std::slice::from_ref(expr))
-      .ok()?;
-  if leaf_count(&expanded) > MAX_EXPANDED_LEAVES {
+    crate::functions::math_ast::trig_expand_subexpressions(expr).ok()?;
+  // An unchanged expression would send FullSimplify round in circles.
+  if leaf_count(&expanded) > MAX_EXPANDED_LEAVES || exprs_equal(&expanded, expr)
+  {
     return None;
   }
   let simplified = simplifier(&expanded);
-  Some(try_double_angles(&simplified).unwrap_or(simplified))
+  let candidate = try_double_angles(&simplified).unwrap_or(simplified);
+  (wl_simplify_count(&candidate) < best_count).then_some(candidate)
 }
 
 /// Flatten a nested And/Or chain into its leaf operands.
@@ -8425,6 +8816,16 @@ pub(crate) fn wl_simplify_count(e: &Expr) -> i64 {
     Expr::BinaryOp { left, right, .. } => {
       1 + wl_simplify_count(left) + wl_simplify_count(right)
     }
+    // `-I a` is Times[Complex[0, -1], a].
+    Expr::FunctionCall { name, args }
+      if name == "Times"
+        && args.len() > 2
+        && matches!(args[0], Expr::Integer(_))
+        && matches!(&args[1], Expr::Identifier(i) if i == "I") =>
+    {
+      let number = 2 + wl_simplify_count(&args[0]);
+      1 + number + args[2..].iter().map(wl_simplify_count).sum::<i64>()
+    }
     Expr::FunctionCall { args, .. } | Expr::List(args) => {
       1 + args.iter().map(wl_simplify_count).sum::<i64>()
     }
@@ -8589,28 +8990,97 @@ pub fn full_simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if args.len() >= 2 {
     let (combined, _) = combine_assumption_args(&args[1..]);
-    return Ok(simplify_with_assumptions(&args[0], &combined, true));
+    return Ok(factorials_as_gamma(&simplify_with_assumptions(
+      &args[0], &combined, true,
+    )));
   }
   // Thread over Lists
   if let Expr::List(items) = &args[0] {
     let results: Vec<Expr> = items
       .iter()
       .map(|e| {
-        with_square_radical(finishing_passes(apply_active_assumptions(
-          &full_simplify_expr_with_together(e),
-        )))
+        with_square_radical(finishing_passes(
+          e,
+          apply_active_assumptions(&full_simplify_expr_with_together(e)),
+        ))
       })
+      .map(|e| factorials_as_gamma(&e))
       .collect();
     return Ok(Expr::List(results.into()));
   }
   let simplified = full_simplify_expr_with_together(&args[0]);
-  Ok(with_square_radical(finishing_passes(flatten_nested_sum(
-    apply_active_assumptions(&simplified),
+  Ok(factorials_as_gamma(&with_square_radical(finishing_passes(
+    &args[0],
+    flatten_nested_sum(apply_active_assumptions(&simplified)),
   ))))
+}
+
+/// `(n + 5)!` as `Gamma[6 + n]`: the factorial of a sum with a number in it
+/// is the simpler one as a Gamma function.
+fn factorials_as_gamma(e: &Expr) -> Expr {
+  if !crate::functions::dsolve_tools::mentions_head(e, "Factorial") {
+    return e.clone();
+  }
+  fn go(e: &Expr) -> Expr {
+    let e = crate::syntax::map_children(e, &go);
+    if let Expr::FunctionCall { name, args } = &e
+      && let (
+        "Factorial",
+        [
+          Expr::FunctionCall {
+            name: sum,
+            args: terms,
+          },
+        ],
+      ) = (name.as_str(), &args[..])
+      && sum == "Plus"
+      && terms.iter().any(|t| {
+        matches!(t, Expr::Integer(_))
+          || matches!(t, Expr::FunctionCall { name, .. } if name == "Rational")
+      })
+    {
+      let mut terms = terms.to_vec();
+      terms.push(Expr::Integer(1));
+      return call1("Gamma", plus(terms));
+    }
+    e
+  }
+  let changed = go(e);
+  crate::evaluator::evaluate_expr_to_expr(&changed).unwrap_or(changed)
+}
+
+/// A `Root` object by itself as a radical, when that is simpler:
+/// `Root[-2 + #^3 &, 1]` is `2^(1/3)`. (Square roots of numbers that are not
+/// real are not looked at.)
+fn root_as_radical(result: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = result else {
+    return None;
+  };
+  if name != "Root" || !matches!(args.first(), Some(Expr::Function { .. })) {
+    return None;
+  }
+  let radical =
+    super::to_radicals::to_radicals_ast(std::slice::from_ref(result)).ok()?;
+  fn has_complex_sum(e: &Expr) -> bool {
+    (matches!(e, Expr::FunctionCall { name, .. } if name == "Plus")
+      && super::contains_var(e, "I"))
+      || crate::syntax::expr_children(e)
+        .into_iter()
+        .any(has_complex_sum)
+  }
+  let is_root =
+    matches!(&radical, Expr::FunctionCall { name, .. } if name == "Root");
+  (!is_root
+    && !has_complex_sum(&radical)
+    && wl_simplify_count(&radical) < wl_simplify_count(result))
+  .then_some(radical)
 }
 
 /// The final result, or the radical of its square when that is cheaper.
 fn with_square_radical(result: Expr) -> Expr {
+  if let Some(radical) = root_as_radical(&result) {
+    return radical;
+  }
   // The result is measured as it evaluates.
   let evaluated = crate::evaluator::evaluate_expr_to_expr(&result)
     .unwrap_or_else(|_| result.clone());
@@ -8693,10 +9163,8 @@ fn full_simplify_expr_with_together(expr: &Expr) -> Expr {
   // FullSimplify tries at least everything Simplify does, including the
   // double-angle fold `2 Cos[x] Sin[x]` → `Sin[2 x]` and the trig expansion.
   let best = try_double_angles(&best).unwrap_or(best);
-  match trig_expand_candidate(expr, &full_simplify_expr_with_together) {
-    Some(alt) if wl_simplify_count(&alt) < wl_simplify_count(&best) => alt,
-    _ => best,
-  }
+  trig_expand_candidate(expr, &best, &full_simplify_expr_with_together)
+    .unwrap_or(best)
 }
 
 /// A real algebraic number x written as the radical of its square,
@@ -9270,6 +9738,15 @@ pub(crate) fn apply_active_assumptions(expr: &Expr) -> Expr {
   }
 }
 
+/// Is there a power of a power in `e`, as in `(x^2)^a`?
+fn holds_power_of_power(e: &Expr) -> bool {
+  use crate::functions::integrate_kernels::as_power;
+  as_power(e).is_some_and(|(base, _)| as_power(base).is_some())
+    || crate::syntax::expr_children(e)
+      .into_iter()
+      .any(holds_power_of_power)
+}
+
 /// Apply Simplify or FullSimplify with an explicit assumption argument.
 ///
 /// Accepts either the direct form `Simplify[expr, assum]` (where `assum` is a
@@ -9344,6 +9821,18 @@ fn simplify_with_assumptions(expr: &Expr, opts: &Expr, full: bool) -> Expr {
     }
   }
 
+  // (Powers of powers and logarithms of powers come apart for positive ones.)
+  if let Ok(refined) =
+    crate::quietly(|| refine_ast(&[result.clone(), combined.clone()]))
+    && expr_to_string(&refined) != expr_to_string(&result)
+    && (wl_simplify_count(&refined) < wl_simplify_count(&result)
+      || wl_simplify_count(&refined) == wl_simplify_count(&result)
+        && (crate::functions::dsolve_tools::mentions_head(&result, "Log")
+          || holds_power_of_power(&result)))
+  {
+    result = refined;
+  }
+
   // Restore previous $Assumptions
   crate::ENV.with(|e| {
     let mut env = e.borrow_mut();
@@ -9354,7 +9843,7 @@ fn simplify_with_assumptions(expr: &Expr, opts: &Expr, full: bool) -> Expr {
     }
   });
 
-  let result = finishing_passes(evaluate_refined(result));
+  let result = finishing_passes(expr, evaluate_refined(result));
   merge_positive_logs(&result, &info).unwrap_or(result)
 }
 
