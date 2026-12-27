@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `Show` ends each curve at the range of the plot it comes from, so poles
+    stay cut when shown with a taller plot. `Rescale[a, {a, a}]` gives the
+    lower end of the target range, and tiny ranges rescale. (#4342)
 - Faces in `Graphics3D` are outlined in a black hairline by default, as
     thin as the lines of the scene, instead of a dark gray line twice as
     wide.

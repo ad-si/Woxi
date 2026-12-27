@@ -1118,6 +1118,31 @@ mod rescale {
     assert_eq!(interpret("Rescale[{1, 2, 3}]").unwrap(), "{0, 1/2, 1}");
   }
 
+  // A value sitting on an empty range maps to the lower end of the target.
+  #[test]
+  fn rescale_value_on_an_empty_range() {
+    assert_eq!(
+      interpret(
+        "{Rescale[7, {7, 7}], Rescale[1/3, {1/3, 1/3}], \
+         Rescale[7, {7, 7}, {4, 9}], Rescale[{7, 7}, {7, 7}]}"
+      )
+      .unwrap(),
+      "{0, 0, 4, {0, 0}}"
+    );
+    assert_eq!(interpret("Rescale[2.5, {2.5, 2.5}]").unwrap(), "0.");
+  }
+
+  // Only the size of the range relative to its bounds makes it empty.
+  #[test]
+  fn rescale_over_a_tiny_range() {
+    assert_eq!(interpret("Rescale[1/10^20, {0, 4/10^20}]").unwrap(), "1/4");
+    assert_eq!(interpret("Rescale[1.*^-20, {0, 4.*^-20}]").unwrap(), "0.25");
+    assert_eq!(
+      interpret("Rescale[10^20 + 1, {10^20, 10^20 + 2}]").unwrap(),
+      "1/2"
+    );
+  }
+
   // Degenerate (zero-range) inexact data maps to the machine real 0.,
   // while exact data maps to the Integer 0.
   #[test]
