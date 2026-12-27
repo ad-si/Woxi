@@ -561,14 +561,8 @@ FullInformationQuery = { "??" ~ InformationPattern }
 // InformationPattern: identifier possibly containing * wildcards (e.g. Plot*, *Plot*, *Plot)
 InformationPattern = @{ (ASCII_ALPHA | "$" | "*")+ ~ (ASCII_ALPHANUMERIC | "$" | "*")* }
 
-// Unset: x =. (removes definition for simple identifiers)
-// Function call unsets (f[x] =.) are handled by UnsetSuffix in Expression.
-// Wolfram allows whitespace between `=` and `.` (e.g. `x = .`), so split
-// the literal across `=` and `.` to leverage pest's implicit whitespace.
-Unset = { Identifier ~ "=" ~ "." ~ !ASCII_DIGIT }
-
 // UnsetSuffix: "=." postfix operator used within Expression to handle f[x] =.
-// This is separate from Term-level Unset because it needs to participate in
+// It is a suffix of the expression because it needs to participate in
 // operator precedence (same level as = assignment).
 UnsetSuffix = { "=" ~ "." ~ !ASCII_DIGIT }
 
@@ -610,7 +604,7 @@ BracketGroupScan = _{ BalancedAssociation | BalancedBraces | BalancedParens }
 // the (slower) ImplicitTimes path rather than being mis-rejected.
 GroupTerminator = _{
     EOI | "," | "]" | "}" | ")" | "|>" | ";" | "&"
-  | "+" | "-" | "\u{2212}" | "*" | "/" | "<" | ">" | "=" | "@" | "~" | "|"
+  | "+" | "-" | "\u{2212}" | "*" | "/" | !"<|" ~ "<" | ">" | "=" | "@" | "~" | "|"
 }
 // A symbol, slot or literal followed only by bracket groups (`a[[b[[1]]]]`)
 // is the same situation: `PartExtract` parses it again after `ImplicitTimes`.
@@ -874,7 +868,6 @@ Term = _{
   | AngleBrackets
   | BracketingBars
   | DoubleBracketingBars
-  | Unset
   | Increment
   | Decrement
   | PartExtract
@@ -981,6 +974,8 @@ SimpleTerm = _{
   | List
   | StringCall
   | String
+  | AssociationExtended
+  | Association
   // A parenthesized group applied to arguments / parts / a prime is one
   // factor: `a (f)[x]` is `a f[x]`, not a parse error.
   | ParenExtended
@@ -999,7 +994,6 @@ TermNoImplicit = _{
   | AngleBrackets
   | BracketingBars
   | DoubleBracketingBars
-  | Unset
   | Increment
   | Decrement
   | PartExtract

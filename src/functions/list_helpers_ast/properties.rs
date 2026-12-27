@@ -250,6 +250,7 @@ pub fn tensor_rank_ast(expr: &Expr) -> Result<Expr, InterpreterError> {
     && args.len() == 2
     && let Expr::List(pairs) = &args[1]
     && !pairs.is_empty()
+    && !repeats_levels(&args[1])
     && pairs
       .iter()
       .all(|p| matches!(p, Expr::List(inner) if inner.len() == 2))
@@ -272,6 +273,20 @@ pub fn tensor_rank_ast(expr: &Expr) -> Result<Expr, InterpreterError> {
     }
     _ => Ok(call1("TensorRank", expr.clone())),
   }
+}
+
+/// Whether contractions of a tensor name a level twice.
+pub fn repeats_levels(pairs: &Expr) -> bool {
+  let Expr::List(pairs) = pairs else {
+    return false;
+  };
+  let mut seen = std::collections::HashSet::new();
+  pairs.iter().any(|pair| {
+    matches!(pair, Expr::List(levels)
+    if levels.iter().any(|level| {
+      matches!(level, Expr::Integer(k) if !seen.insert(*k))
+    }))
+  })
 }
 
 /// TensorContract[T, {{i1, j1}, {i2, j2}, ...}] contracts pairs of indices
@@ -984,8 +999,24 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   };
 
   // A tree is an atom, so it has no dimensions.
-  if crate::functions::predicate_ast::is_fully_atomic_object(&args[0]) {
+  if crate::functions::predicate_ast::is_fully_atomic_object(&args[0])
+    || crate::functions::list_helpers_ast::sorting::is_atomic_arg(&args[0])
+      && crate::functions::predicate_ast::is_numeric_q(&args[0])
+  {
     return Ok(Expr::List(Vec::new().into()));
+  }
+  // Operators are calls of their heads: `1/x` is `Power[x, -1]`.
+  if let Expr::BinaryOp { .. }
+  | Expr::UnaryOp { .. }
+  | Expr::Comparison { .. }
+  | Expr::Rule { .. }
+  | Expr::RuleDelayed { .. }
+  | Expr::ReplaceAll { .. } = &args[0]
+    && let Some((parts, Some(head))) = super::parts_and_head(&args[0])
+  {
+    let mut call_args = args.to_vec();
+    call_args[0] = call(&head, parts);
+    return dimensions_ast(&call_args);
   }
 
   // A Dataset reports the dimensions of the data it wraps, and there an
@@ -1054,6 +1085,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           dims.extend(common_dimensions_prefix(&sub_dims));
         }
         dims
+      }
+      // Exact fractions and complex numbers are atoms.
+      Expr::FunctionCall { name, .. }
+        if name == "Rational" || name == "Complex" =>
+      {
+        vec![]
       }
       Expr::FunctionCall { name, args } => {
         let mut dims = vec![args.len() as i128];

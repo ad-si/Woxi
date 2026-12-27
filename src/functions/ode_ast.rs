@@ -1952,9 +1952,17 @@ fn flatten_equation_system(equations: &Expr) -> Expr {
 /// The first entry of a system of differential equations (lists of them
 /// nest freely) that
 /// is not an equation, an event or a boundary condition.
-fn first_non_equation(e: &Expr) -> Option<&Expr> {
+pub fn first_non_equation(e: &Expr) -> Option<&Expr> {
   match e {
     Expr::List(items) => items.iter().find_map(first_non_equation),
+    Expr::FunctionCall { name, args } if name == "And" => {
+      args.iter().find_map(first_non_equation)
+    }
+    Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::And,
+      left,
+      right,
+    } => first_non_equation(left).or_else(|| first_non_equation(right)),
     other => (!is_ndsolve_equation(other)).then_some(other),
   }
 }
@@ -5346,7 +5354,11 @@ pub(crate) fn restore_compound_heads(
   expr: &Expr,
   renames: &[(Expr, String)],
 ) -> Expr {
-  if renames.is_empty() {
+  // An `InterpolatingFunction` holds numbers only.
+  if renames.is_empty()
+    || matches!(expr, Expr::FunctionCall { name, .. }
+      if name == "InterpolatingFunction")
+  {
     return expr.clone();
   }
   if let Expr::Identifier(name) = expr
@@ -8786,7 +8798,13 @@ fn ndsolve_system(
     }
   }
   ordered.append(&mut rules);
-  Ok(Some(Expr::List(vec![Expr::List(ordered.into())].into())))
+  let mut solution = Expr::List(vec![Expr::List(ordered.into())].into());
+  // The steps above this one (renamed heads, regrouped components, the
+  // caller's own `[[…]]` and `/.`) pass the solution on by copying it; with
+  // shared tables that copies pointers rather than every step of every
+  // unknown.
+  crate::evaluator::core_eval::share_large_lists(&mut solution, 0);
+  Ok(Some(solution))
 }
 
 /// The solution rules of an initial value problem integrated in arbitrary
@@ -9789,43 +9807,11 @@ fn parse_periodic_when_event(
   })
 }
 
-/// Integrate one leg with RK4. Returns the points in integration order
-/// (starting at `x_from`), or `None` if a derivative evaluation failed.
 /// State events on a leg integrated with adaptive steps: each crossing is
 /// located between two output points by bisecting the straight line
 /// between their states, the action runs there, and a reset state (or a
-/// stop) restarts (or ends) the integration from the event.
-#[allow(clippy::type_complexity)]
-fn state_events_on_points(
-  leg: Vec<(f64, Vec<f64>)>,
-  state_events: &StateEventCtx,
-  funcs: &[SysFunc],
-  state_offset: &[usize],
-  x_name: &str,
-  x_to: f64,
-  integrate: &dyn Fn(
-    &[f64],
-    f64,
-    f64,
-  )
-    -> Result<Option<Vec<(f64, Vec<f64>)>>, InterpreterError>,
-) -> Result<Option<Vec<(f64, Vec<f64>)>>, InterpreterError> {
-  Ok(
-    state_events_on_points_flagged(
-      leg,
-      state_events,
-      funcs,
-      state_offset,
-      x_name,
-      x_to,
-      integrate,
-    )?
-    .map(|(points, _)| points),
-  )
-}
-
-/// [`state_events_on_points`], also telling whether an event's action
-/// stopped the integration.
+/// stop) restarts (or ends) the integration from the event. Also tells
+/// whether an event's action stopped the integration.
 fn state_events_on_points_flagged(
   mut leg: Vec<(f64, Vec<f64>)>,
   state_events: &StateEventCtx,
@@ -10215,30 +10201,104 @@ fn integrate_leg(
     }
     stiff::dormand_prince_leg(&rhs, start, a, b, false)
   };
+  // Whether an armed state event fires across the step from `(x0, y0)`
+  // to `(x1, y1)`.
+  let crossing = |x0: f64, y0: &[f64], x1: f64, y1: &[f64]| {
+    state_events.events.iter().any(|ev| {
+      ev.active.get()
+        && matches!(
+          (state_value(ev, x0, y0), state_value(ev, x1, y1)),
+          (Some(g0), Some(g1)) if ev.fires(g0, g1)
+        )
+    })
+  };
+  // [`adaptive`] whose piece ends after the first step an event fires in.
+  let adaptive_until =
+    |start: &[f64],
+     a: f64,
+     b: f64|
+     -> Result<Option<Vec<(f64, Vec<f64>)>>, InterpreterError> {
+      if costly {
+        return stiff::rosenbrock_leg_until(
+          &rhs,
+          analytic_jac,
+          start,
+          a,
+          b,
+          COSTLY_STIFF_STEPS,
+          error_goals((COSTLY_STIFF_ATOL, COSTLY_STIFF_RTOL)).1,
+          error_goals((COSTLY_STIFF_ATOL, COSTLY_STIFF_RTOL)).0,
+          &crossing,
+        );
+      }
+      use stiff::LegEnd;
+      let (p, end) =
+        stiff::dormand_prince_leg_until(&rhs, start, a, b, true, &crossing, 0)?;
+      if matches!(end, LegEnd::Done | LegEnd::Event) {
+        return Ok(Some(p));
+      }
+      if let Some(p) = stiff::rosenbrock_leg_crossing(
+        &rhs,
+        analytic_jac,
+        start,
+        a,
+        b,
+        &crossing,
+      )? {
+        return Ok(Some(p));
+      }
+      let (p, end) = stiff::dormand_prince_leg_until(
+        &rhs, start, a, b, false, &crossing, 0,
+      )?;
+      Ok(matches!(end, LegEnd::Done | LegEnd::Event).then_some(p))
+    };
   // With state events the leg goes on adaptively from where the fixed
   // steps stopped (the events found up to there have run their actions),
-  // and the events of the rest are located on the adaptive points.
+  // piece by piece: each piece ends after the first step an event fires
+  // in, the events of the piece are located on its points, and the next
+  // piece starts from where the last one ended (or from an event's reset).
+  // An event that stops the integration (glucose running out in a fed-batch
+  // culture) thus ends the leg without the steps going on to the end of a
+  // long leg first, perhaps into trouble beyond the event.
   let adaptive_with_events =
     |points: &mut Vec<(f64, Vec<f64>)>,
      from_state: &[f64],
      from_x: f64|
      -> Result<Option<Vec<(f64, Vec<f64>)>>, InterpreterError> {
-      let Some(leg) = adaptive(from_state, from_x, x_to)? else {
-        return Ok(None);
-      };
+      let restart = |s: &[f64], a: f64, _: f64| Ok(Some(vec![(a, s.to_vec())]));
       let mut done = std::mem::take(points);
-      if let Some(rest) = state_events_on_points(
-        leg,
-        &state_events,
-        funcs,
-        state_offset,
-        x_name,
-        x_to,
-        &adaptive,
-      )? {
-        done.extend(rest.into_iter().skip(1));
+      if done.is_empty() {
+        done.push((from_x, from_state.to_vec()));
       }
-      Ok(Some(done))
+      let mut first = true;
+      loop {
+        let (cx, cs) = done.last().cloned().unwrap_or_default();
+        let Some(piece) = adaptive_until(&cs, cx, x_to)? else {
+          return Ok(if first { None } else { Some(done) });
+        };
+        first = false;
+        let reached = piece.last().map_or(cx, |p| p.0);
+        let (piece, stopped) = if piece.len() > 1 {
+          state_events_on_points_flagged(
+            piece,
+            &state_events,
+            funcs,
+            state_offset,
+            x_name,
+            reached,
+            &restart,
+          )?
+          .unwrap_or_default()
+        } else {
+          (piece, false)
+        };
+        let progressed = piece.len() > 1;
+        done.extend(piece.into_iter().skip(1));
+        let lx = done.last().map_or(cx, |p| p.0);
+        if stopped || lx == x_to || !progressed {
+          return Ok(Some(done));
+        }
+      }
     };
   // Where a step cannot be taken (the state runs into a singularity inside
   // it) and events are watched, the leg creeps up to the trouble with ever
@@ -10279,15 +10339,6 @@ fn integrate_leg(
     && (residuals.iter().any(NumFn::is_interpreted) || goals_beat_the_grid())
   {
     adaptive_tried = true;
-    let crossing = |x0: f64, y0: &[f64], x1: f64, y1: &[f64]| {
-      state_events.events.iter().any(|ev| {
-        ev.active.get()
-          && matches!(
-            (state_value(ev, x0, y0), state_value(ev, x1, y1)),
-            (Some(g0), Some(g1)) if ev.fires(g0, g1)
-          )
-      })
-    };
     // An event's reset hands back the state it leaves, and the next piece
     // starts from there.
     let restart = |s: &[f64], a: f64, _: f64| Ok(Some(vec![(a, s.to_vec())]));
@@ -16286,8 +16337,14 @@ fn solve_first_order_linear(
 
   let mu = pow2(const_expr("E"), p_integral.clone());
 
-  let mu_q =
-    crate::functions::calculus_ast::simplify(times2(mu.clone(), q_expr));
+  // Evaluated before simplifying, so `x/x^2` is `1/x` and its primitive
+  // `Log[x]`, not `Log[x^2]/2`.
+  let mu_q = {
+    let product = times2(mu.clone(), q_expr);
+    crate::functions::calculus_ast::simplify(
+      crate::evaluator::evaluate_expr_to_expr(&product).unwrap_or(product),
+    )
+  };
 
   let mu_q_integral = primitive(&mu_q, x_name, 1, start);
 
@@ -16304,8 +16361,23 @@ fn solve_first_order_linear(
     .unwrap_or(mu_q_integral);
   let particular = match &mu_q_integral {
     // A sum of several antiderivative terms: scale each one so the
-    // exponentials cancel term by term instead of staying nested.
+    // exponentials cancel term by term instead of staying nested. An
+    // algebraic factor (`E^(-2 Log[-1 + p])` is `(-1 + p)^(-2)`) has no
+    // exponentials to merge, so it multiplies the sum as a whole:
+    // `(p^2/2 - p^3/3)/(-1 + p)^2`, as in wolframscript.
     Expr::FunctionCall { name, args } if name == "Plus" => {
+      let factor = crate::evaluator::evaluate_expr_to_expr(&inv_mu)?;
+      if !crate::functions::polynomial_ast::solve_periodic::has_exponential(
+        &factor, x_name,
+      ) {
+        return Ok(plus2(
+          crate::evaluator::evaluate_expr_to_expr(&times2(
+            factor.clone(),
+            mu_q_integral.clone(),
+          ))?,
+          crate::functions::calculus_ast::simplify(times2(factor, make_c(1))),
+        ));
+      }
       let scaled: Vec<Expr> = args
         .iter()
         .map(|t| {
@@ -16889,7 +16961,7 @@ fn calls_user_function(expr: &Expr) -> bool {
   expr_children(expr).iter().any(|c| calls_user_function(c))
 }
 
-fn mentions_list(expr: &Expr) -> bool {
+pub(crate) fn mentions_list(expr: &Expr) -> bool {
   matches!(expr, Expr::List(_))
     || expr_children(expr).iter().any(|c| mentions_list(c))
 }
@@ -17578,6 +17650,42 @@ pub fn interpolation_ast(
         && matches!(replacement.as_ref(), Expr::Identifier(v) if v == "True"))
   });
   let data_arg = &args[0];
+  if head == "Interpolation"
+    && let Some((option, order)) = args[1..].iter().find_map(|o| match o {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "InterpolationOrder") => {
+        Some((o, replacement.as_ref()))
+      }
+      _ => None,
+    })
+  {
+    let dimensions = match data_arg {
+      Expr::List(points) => match points.first() {
+        Some(Expr::List(point)) => match point.first() {
+          Some(Expr::List(at)) => at.len(),
+          _ => point.len().saturating_sub(1).max(1),
+        },
+        _ => 1,
+      },
+      _ => 1,
+    };
+    let is_order = |e: &Expr| matches!(e, Expr::Integer(k) if *k >= 0);
+    let valid = is_order(order)
+      || matches!(order, Expr::Identifier(a) if a == "Automatic")
+      || matches!(order, Expr::List(items)
+        if items.len() == dimensions && items.iter().all(is_order));
+    if !valid {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Interpolation::inord: The value of the option {} should be a \
+         non-negative machine-sized integer or a list of integers with length \
+         equal to the number of dimensions, {}.",
+        &[option, &Expr::Integer(dimensions as i128)],
+      ));
+      return Ok(crate::helpers::unevaluated("Interpolation", args));
+    }
+  }
 
   let mut apply_interpolation_order = |replacement: &Expr| {
     if let Some(n) = crate::functions::math_ast::expr_to_i128(replacement) {
@@ -17765,6 +17873,39 @@ pub fn interpolation_ast(
        specified. It cannot be omitted or given as \"Automatic\"."
     ));
     return Ok(unevaluated(head, args));
+  }
+
+  // Abscissas are real numbers, or points of one space.
+  if head != "ListInterpolation"
+    && data_list
+      .iter()
+      .all(|row| matches!(row, Expr::List(p) if p.len() >= 2))
+  {
+    let abscissa = |row: &Expr| match row {
+      Expr::List(p) => p[0].clone(),
+      other => other.clone(),
+    };
+    let is_real =
+      |e: &Expr| crate::functions::math_ast::try_eval_to_f64(e).is_some();
+    let dimension = data_list.iter().find_map(|row| match abscissa(row) {
+      Expr::List(ref p) if !p.is_empty() => Some(p.len()),
+      _ => None,
+    });
+    let invalid = data_list.iter().find(|row| match &abscissa(row) {
+      Expr::List(p) => Some(p.len()) != dimension || !p.iter().all(is_real),
+      x => dimension.is_some() || !is_real(x),
+    });
+    if let Some(row) = invalid {
+      use crate::syntax::MessagePiece;
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        MessagePiece::Text("Interpolation::indat: Data point ".to_string()),
+        MessagePiece::Expr(row),
+        MessagePiece::Text(" contains abscissa ".to_string()),
+        MessagePiece::Expr(&abscissa(row)),
+        MessagePiece::Text(", which is not a real number.".to_string()),
+      ]));
+      return Ok(unevaluated(head, args));
+    }
   }
 
   // `{{x}, f, f', …}` rows: with any derivative given, Hermite interpolation;
@@ -20049,6 +20190,23 @@ fn evaluate_interpolating_function_values(
     _ => 0,
   };
 
+  // At an argument that is not a number (`f[t]`, before `t` gets its value)
+  // the call stays as it is, whatever the table holds, so the table is not
+  // read: a solution of a large system is evaluated in that form every time
+  // it is looked up.
+  let point = if matches!(&call_args[0], Expr::String(_)) {
+    None
+  } else {
+    let x = crate::evaluator::evaluate_expr_to_expr(&call_args[0])?;
+    let Ok(x) = interp_value_to_f64(&x) else {
+      return Ok(Expr::CurriedCall {
+        func: Box::new(unevaluated("InterpolatingFunction", func_args)),
+        args: call_args.to_vec(),
+      });
+    };
+    Some(x)
+  };
+
   // An interpolating B-spline (`Method -> "Spline"`).
   if let Some(sp) =
     crate::functions::spline_interpolation::Spline::from_data(data, order)
@@ -20073,15 +20231,16 @@ fn evaluate_interpolating_function_values(
   }
 
   // Values with derivatives: `{{x}, f, f', …}` rows, read straight from
-  // the table at a machine point inside it.
+  // the table at a point inside it when its coordinates are machine numbers
+  // (an exact point gives a machine number there, too).
   if let Expr::List(items) = data
-    && let Expr::Real(x) = &call_args[0]
+    && let Some(x) = point
     && let Some(v) =
       crate::functions::hermite_interpolation::evaluate_sorted_machine(
         items,
         order,
         derivative_order,
-        *x,
+        x,
       )
   {
     return Ok(Expr::Real(v));
