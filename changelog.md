@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `DensityPlot[lhs == rhs, …]` shades the difference `lhs - rhs`, as
+    `ContourPlot` does for the zero contour of an equation. The plot used
+    to come out blank.
 - The automatic range of a `ParametricPlot3D` curve drops outlying
     stretches axis by axis, as `Plot` does, so a trajectory whose transient
     shoots far out is framed where it settles.

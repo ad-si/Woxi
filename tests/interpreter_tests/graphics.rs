@@ -25379,17 +25379,18 @@ mod plot3d {
       }
     }
 
-    // A density plot of a body with no numeric values (an equation) is blank
-    // but still merges under `Show`: options given to `Show` apply and the
-    // primitives of the other graphics land on the plotted domain.
+    // A density plot of an equation merges under `Show`: options given to
+    // `Show` apply and the primitives of the other graphics land on the
+    // plotted domain, over the shaded density.
     #[test]
-    fn show_blank_density_plot_with_graphics() {
+    fn show_equation_density_plot_with_graphics() {
       let svg = export_svg(
         "Show[{DensityPlot[y^2 - x^2 == -4, {x, -5, 5}, {y, -5, 5}], \
          Graphics[Circle[{0, 0}, 2]]}, PlotRange -> 5, Frame -> False]",
       );
       assert!(!svg.contains("<text"), "no frame ticks expected: {svg}");
       assert!(svg.contains("<ellipse"), "circle expected: {svg}");
+      assert!(svg.contains("<image"), "density image expected");
       assert_eq!(
         interpret(
           "Options[Show[{DensityPlot[y^2 - x^2 == -4, {x, -1, 1}, {y, -1, 1}], \
@@ -25398,6 +25399,35 @@ mod plot3d {
         .unwrap(),
         "{Frame -> False}"
       );
+    }
+
+    // `DensityPlot[lhs == rhs, …]` shades the difference `lhs - rhs`, the
+    // function whose zero contour `ContourPlot` draws for the equation.
+    #[test]
+    fn density_plot_of_equation_shades_difference() {
+      for (equation, difference) in [
+        ("y^2 - x^2 == -4", "y^2 - x^2 + 4"),
+        ("Equal[x y, 1]", "x y - 1"),
+        ("Sin[x] == Cos[y]", "Sin[x] - Cos[y]"),
+      ] {
+        assert_eq!(
+          export_svg(&format!(
+            "DensityPlot[{equation}, {{x, -3, 3}}, {{y, -3, 3}}]"
+          )),
+          export_svg(&format!(
+            "DensityPlot[{difference}, {{x, -3, 3}}, {{y, -3, 3}}]"
+          )),
+          "{equation}"
+        );
+        assert_eq!(
+          interpret(&format!(
+            "Head[First[Cases[DensityPlot[{equation}, {{x, -3, 3}}, \
+             {{y, -3, 3}}], _Raster, Infinity]]]"
+          ))
+          .unwrap(),
+          "Raster"
+        );
+      }
     }
 
     // `FrameTicks -> None` on a field plot keeps the frame box but draws

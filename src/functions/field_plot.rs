@@ -5045,6 +5045,10 @@ pub fn density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     &[xvar.as_str(), yvar.as_str()],
   );
   let body = resolved.as_ref().unwrap_or(&args[0]);
+  // An equation `lhs == rhs` is shaded by the difference `lhs - rhs`, the
+  // same function whose zero contour `ContourPlot` draws for it.
+  let difference = equation_zero_body(body);
+  let body = difference.as_ref().unwrap_or(body);
   let mut opts = parse_density_contour_options(args, 3);
   opts.unpadded_axes =
     field_plot_unpadded_axes(args, 3, (x_min, x_max), (y_min, y_max));
