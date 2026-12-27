@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `Text` in `Graphics3D` whose anchor lies outside the box an explicit
+    `PlotRange` displays is no longer drawn, like a `Point` there. Labels
+    raised past the padded range of a plot shown with `Show` disappear,
+    as in Wolfram.
 - A `Locator[Dynamic[pos], …]` drawn in a picture can be dragged on the
     picture in Woxi Studio without a setter function, and also when it is
     invisible (`None` or `Appearance -> None`), by an area of its
