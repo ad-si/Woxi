@@ -3176,6 +3176,40 @@ mod graphics {
       }
     }
 
+    /// A plot's `BaseStyle` sets the default font of its `Epilog` and
+    /// `Prolog` text too, not only of its ticks and labels; a label's own
+    /// `Style[…]` still wins, and `LabelStyle` leaves the overlay alone.
+    #[test]
+    fn a_plot_base_style_sets_the_font_of_its_overlay_text() {
+      let label_tag = |svg: &str| {
+        let end = svg.find(">zzcap</text>").expect(svg);
+        let start = svg[..end].rfind("<text").expect(svg);
+        svg[start..end].to_string()
+      };
+      for (opt, overlay, expected) in [
+        ("BaseStyle -> 14", "Epilog", "font-size=\"140\""),
+        (
+          "BaseStyle -> {FontSize -> 18}",
+          "Prolog",
+          "font-size=\"180\"",
+        ),
+        ("BaseStyle -> {Bold}", "Epilog", "font-weight=\"bold\""),
+        ("LabelStyle -> 14", "Epilog", "font-size=\"100\""),
+      ] {
+        let svg = export_svg(&format!(
+          "Plot[t, {{t, 0, 1}}, {overlay} -> {{Text[\"zzcap\", {{0.5, 0.5}}]}}, \
+           {opt}]"
+        ));
+        let tag = label_tag(&svg);
+        assert!(tag.contains(expected), "{opt}: {tag}");
+      }
+      let svg = export_svg(
+        "Plot[t, {t, 0, 1}, Epilog -> {Text[Style[\"zzcap\", 20], \
+         {0.5, 0.5}]}, BaseStyle -> 14]",
+      );
+      assert!(label_tag(&svg).contains("font-size=\"200\""), "{svg}");
+    }
+
     /// `Inset[obj, pos, opos, size, {dx, dy}]` names only the direction of
     /// the object's x axis. A label inset that way runs along it, the same
     /// as with the full `{{dx, dy}, {ex, ey}}` pair.

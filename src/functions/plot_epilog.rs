@@ -236,6 +236,20 @@ pub(crate) fn render_overlay_svg(
   kind: &str,
   clip: bool,
 ) -> String {
+  render_overlay_svg_styled(prims, area, kind, clip, None)
+}
+
+/// [`render_overlay_svg`] under a plot's `BaseStyle`: its font size,
+/// weight and slant become the defaults of every `Text` primitive in the
+/// overlay (a label's own `Style[…]` still wins), as Wolfram sets
+/// `Plot[…, Epilog -> Text[…], BaseStyle -> 14]` captions at 14 points.
+pub(crate) fn render_overlay_svg_styled(
+  prims: &[Expr],
+  area: &PlotArea,
+  kind: &str,
+  clip: bool,
+  base_style: Option<&crate::functions::plot::LabelStyleSpec>,
+) -> String {
   if !span_is_drawable(area.x_min, area.x_max)
     || !span_is_drawable(area.y_min, area.y_max)
   {
@@ -244,6 +258,11 @@ pub(crate) fn render_overlay_svg(
   let mut out = String::new();
   let mut style = EpilogStyle::new();
   style.clipped = clip;
+  if let Some(base) = base_style {
+    style.font_size = base.font_size;
+    style.bold = base.bold;
+    style.italic = base.italic;
+  }
   for prim in prims {
     render_item(prim, &mut style, area, &mut out);
   }
