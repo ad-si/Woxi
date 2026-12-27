@@ -6476,9 +6476,10 @@ fn default_box_form(expr: &Expr) -> Expr {
     //   TagBox[FormBox[<inner-box>, <form>], <form>, Editable -> True]
     // The inner content uses [/] brackets in StandardForm and
     // (/) parentheses in TraditionalForm for function calls.
+    // Arguments of `TraditionalForm` after the first are ignored.
     Expr::FunctionCall { name, args }
-      if (name == "StandardForm" || name == "TraditionalForm")
-        && args.len() == 1 =>
+      if (name == "StandardForm" && args.len() == 1)
+        || (name == "TraditionalForm" && !args.is_empty()) =>
     {
       // These boxes are what `ToBoxes`/`MakeBoxes` hand back, so they take
       // the box-text shapes wolframscript writes (`TemplateBox[…,
@@ -17854,6 +17855,23 @@ fn compute_region_centroid(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         _ => unevaluated(),
       },
+      // RegularPolygon[n] / [r, n] / [{r, θ}, n] / [{x, y}, rspec, n] — a
+      // regular polygon is symmetric about its center, so that is its
+      // centroid whatever the radius or rotation.
+      "RegularPolygon" => {
+        let valid_n = |n: &Expr| matches!(n, Expr::Integer(k) if *k >= 3);
+        match args.len() {
+          1 | 2 if valid_n(&args[args.len() - 1]) => {
+            Ok(Expr::List(vec![Expr::Integer(0), Expr::Integer(0)].into()))
+          }
+          3 if valid_n(&args[2])
+            && matches!(&args[0], Expr::List(c) if c.len() == 2) =>
+          {
+            Ok(args[0].clone())
+          }
+          _ => unevaluated(),
+        }
+      }
       // Ellipsoid[center, {r1, ...}] — centroid is the center (works for any
       // dimension since an ellipsoid is symmetric about its center).
       "Ellipsoid" if args.len() == 2 && matches!(&args[0], Expr::List(_)) => {

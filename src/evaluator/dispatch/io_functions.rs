@@ -2426,7 +2426,7 @@ pub fn dispatch_io_functions(
               items.len(),
             );
           for item in items {
-            let svg = expr_to_svg(item);
+            let svg = crate::with_light_mode(|| expr_to_svg(item));
             match crate::functions::image_ast::rasterize_svg(&svg, dpi) {
               Ok(Expr::Image {
                 width,
@@ -2456,7 +2456,7 @@ pub fn dispatch_io_functions(
           return Some(Ok(Expr::String(filename)));
         }
 
-        let svg = expr_to_svg(&args[1]);
+        let svg = crate::with_light_mode(|| expr_to_svg(&args[1]));
         match crate::functions::image_ast::rasterize_svg(&svg, dpi) {
           Ok(Expr::Image {
             width,

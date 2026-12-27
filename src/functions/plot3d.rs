@@ -959,6 +959,38 @@ fn face_grids_style(opts: &[Expr]) -> (String, f64) {
   )
 }
 
+/// A straight line in 3D, rounded: its unit direction and its point
+/// nearest the origin (see `straight_line_of`).
+type StraightLineKey = ([i64; 3], [i64; 3]);
+
+/// Key of the straight line through `a` and `b` (its direction, pointing
+/// the same way whichever end comes first, and its point nearest the
+/// origin, both rounded so collinear segments share a key; `tol` is the
+/// rounding scale of the point) and where `a` and `b` lie along it. `None`
+/// for a segment no longer than `tol`.
+fn straight_line_of(
+  a: Point3D,
+  b: Point3D,
+  tol: f64,
+) -> Option<(StraightLineKey, [f64; 2])> {
+  let v = [b.x - a.x, b.y - a.y, b.z - a.z];
+  let len = v_len(v);
+  if len.is_nan() || len <= tol {
+    return None;
+  }
+  let mut d = v_scale(v, 1.0 / len);
+  if let Some(&lead) = d.iter().find(|c| c.abs() > 1e-9)
+    && lead < 0.0
+  {
+    d = v_scale(d, -1.0);
+  }
+  let pa = [a.x, a.y, a.z];
+  let base = v_sub(pa, v_scale(d, v_dot(pa, d)));
+  let q = |x: f64, unit: f64| (x / unit).round() as i64;
+  let key = (d.map(|c| q(c, 1e-6)), base.map(|c| q(c, tol * 10.0)));
+  Some((key, [v_dot(pa, d), v_dot([b.x, b.y, b.z], d)]))
+}
+
 /// Lifts each line piece `pieces[n]` (`None` for a dot) that runs along an
 /// outline edge piece `outlines[j]` (on the same straight line, overlapping
 /// it over some length) to at least that edge's slot `outline_slots[j]`.
@@ -978,31 +1010,11 @@ fn lift_onto_outline_runs(
     .fold(0.0, f64::max)
     .max(1e-300);
   let tol = 1e-7 * extent;
-  // The straight line through `a` and `b`: its direction (pointing the
-  // same way whichever end comes first) and its point nearest the origin,
-  // both rounded so the pieces of one line share a key.
-  let line_of = |[a, b]: [Point3D; 2]| {
-    let v = [b.x - a.x, b.y - a.y, b.z - a.z];
-    let len = v_len(v);
-    if len.is_nan() || len <= tol {
-      return None;
-    }
-    let mut d = v_scale(v, 1.0 / len);
-    if let Some(&lead) = d.iter().find(|c| c.abs() > 1e-9)
-      && lead < 0.0
-    {
-      d = v_scale(d, -1.0);
-    }
-    let pa = [a.x, a.y, a.z];
-    let base = v_sub(pa, v_scale(d, v_dot(pa, d)));
-    let q = |x: f64, unit: f64| (x / unit).round() as i64;
-    let key = (d.map(|c| q(c, 1e-6)), base.map(|c| q(c, tol * 10.0)));
-    Some((key, d, [v_dot(pa, d), v_dot([b.x, b.y, b.z], d)]))
-  };
+  let line_of = |[a, b]: [Point3D; 2]| straight_line_of(a, b, tol);
   let mut by_line: std::collections::HashMap<_, Vec<(usize, [f64; 2])>> =
     std::collections::HashMap::new();
   for (j, seg) in outlines.iter().enumerate() {
-    if let Some((key, _, [s0, s1])) = line_of(*seg) {
+    if let Some((key, [s0, s1])) = line_of(*seg) {
       by_line
         .entry(key)
         .or_default()
@@ -1010,7 +1022,7 @@ fn lift_onto_outline_runs(
     }
   }
   for (n, piece) in pieces.iter().enumerate() {
-    let Some((key, _, [t0, t1])) = piece.and_then(line_of) else {
+    let Some((key, [t0, t1])) = piece.and_then(line_of) else {
       continue;
     };
     let (t0, t1) = (t0.min(t1), t0.max(t1));
@@ -1159,22 +1171,38 @@ fn front_outline_edges(
   tris: &[Triangle],
   camera: &Camera,
 ) -> Vec<bool> {
-  let key = |p: Point3D| {
-    let q = |v: f64| (v * 1e7).round() as i64;
-    (q(p.x), q(p.y), q(p.z))
-  };
-  let edge_key = |v: &[Point3D; 3], e: usize| {
-    let (a, b) = (key(v[e]), key(v[(e + 1) % 3]));
-    if a <= b { (a, b) } else { (b, a) }
-  };
-  let mut by_edge: std::collections::HashMap<_, Vec<(usize, usize)>> =
+  let n = verts.len();
+  let extent = verts
+    .iter()
+    .flatten()
+    .map(|p| p.x.abs().max(p.y.abs()).max(p.z.abs()))
+    .fold(0.0, f64::max)
+    .max(1e-300);
+  let tol = 1e-7 * extent;
+  // Two faces meet along an edge where an edge of each runs along the same
+  // straight line over some length. Their corners need not coincide: a
+  // face cut where another passes through it (see `split_interpenetrating`)
+  // meets its uncut neighbor along only a piece of the neighbor's edge.
+  let mut by_line: std::collections::HashMap<_, Vec<(usize, [f64; 2])>> =
     std::collections::HashMap::new();
+  for (k, v) in verts.iter().enumerate() {
+    for e in 0..3 {
+      if let Some((key, [s0, s1])) = straight_line_of(v[e], v[(e + 1) % 3], tol)
+      {
+        by_line
+          .entry(key)
+          .or_default()
+          .push((k * 3 + e, [s0.min(s1), s0.max(s1)]));
+      }
+    }
+  }
+  // Whether each edge meets an edge of another face, and the outline edge
+  // of another face it meets with the lowest index (the face across it).
+  let mut shared = vec![false; n * 3];
+  let mut across: Vec<Option<usize>> = vec![None; n * 3];
   // The faces joined by any shared edge (the triangles of one polygon
-  // meet along edges that are not outline edges) form one surface, with
-  // the first face found on each edge and how many share it.
-  let mut all_edges: std::collections::HashMap<_, (usize, usize)> =
-    std::collections::HashMap::new();
-  let mut parent: Vec<usize> = (0..verts.len()).collect();
+  // meet along edges that are not outline edges) form one surface.
+  let mut parent: Vec<usize> = (0..n).collect();
   fn root(parent: &mut [usize], mut k: usize) -> usize {
     while parent[k] != k {
       parent[k] = parent[parent[k]];
@@ -1182,61 +1210,74 @@ fn front_outline_edges(
     }
     k
   }
-  for (k, (v, t)) in verts.iter().zip(tris).enumerate() {
-    for e in 0..3 {
-      let edge = edge_key(v, e);
-      if t.boundary[e] {
-        by_edge.entry(edge).or_default().push((k, e));
-      }
-      match all_edges.entry(edge) {
-        std::collections::hash_map::Entry::Occupied(mut o) => {
-          let (first, count) = o.get_mut();
-          *count += 1;
-          let (a, b) = (root(&mut parent, *first), root(&mut parent, k));
-          parent[a] = b;
+  for edges in by_line.values_mut() {
+    edges.sort_by(|x, y| x.1[0].total_cmp(&y.1[0]));
+    for (i, &(ei, [s0, s1])) in edges.iter().enumerate() {
+      for &(ej, [t0, t1]) in &edges[i + 1..] {
+        if t0 >= s1 - tol {
+          break;
         }
-        std::collections::hash_map::Entry::Vacant(slot) => {
-          slot.insert((k, 1));
+        let (ki, kj) = (ei / 3, ej / 3);
+        if ki == kj || t1.min(s1) - t0.max(s0) <= tol {
+          continue;
+        }
+        shared[ei] = true;
+        shared[ej] = true;
+        let (a, b) = (root(&mut parent, ki), root(&mut parent, kj));
+        parent[a] = b;
+        if tris[ki].boundary[ei % 3] && tris[kj].boundary[ej % 3] {
+          for (from, to) in [(ei, ej), (ej, ei)] {
+            if across[from].is_none_or(|c| to < c) {
+              across[from] = Some(to);
+            }
+          }
         }
       }
     }
   }
   // A surface with an edge no other face shares has a rim. (The rim of a
   // `Cylinder`'s cap is an outline edge of the cap only, but the facets of
-  // its side share it.)
-  let mut open = vec![false; verts.len()];
-  for &(k, count) in all_edges.values() {
-    if count == 1 {
+  // its side share it.) The rim of a polygon runs along its outline: a cut
+  // inside it that no piece across shares (where a sliver of a face cut
+  // by another was dropped) is no rim.
+  let mut open = vec![false; n];
+  for (index, &is_shared) in shared.iter().enumerate() {
+    let (k, e) = (index / 3, index % 3);
+    let v = &verts[k];
+    if !is_shared
+      && (tris[k].boundary[e] || !tris[k].polygon)
+      && straight_line_of(v[e], v[(e + 1) % 3], tol).is_some()
+    {
       let r = root(&mut parent, k);
       open[r] = true;
     }
   }
   let toward_viewer = camera.toward_viewer_fn();
   let mut front = vec![true; verts.len() * 3];
-  for faces in by_edge.values() {
-    for &(k, e) in faces {
-      if tris[k].polygon && open[root(&mut parent, k)] {
-        continue;
-      }
-      let Some(&(other, oe)) = faces.iter().find(|&&(j, _)| j != k) else {
-        continue;
-      };
-      let v = &verts[k];
-      let n = triangle_normal(v[0], v[1], v[2]);
-      let far = verts[other][(oe + 2) % 3];
-      let reach = [far.x - v[0].x, far.y - v[0].y, far.z - v[0].z];
-      let inward = v_dot(n, reach);
-      // A neighbor lying in the face's own plane (a flat sheet split into
-      // faces, or faces folded flat onto one another) makes no solid
-      // whose front could hide the edge: the edge shows, as the depth
-      // offset of the Wolfram front end lifts it over every face in that
-      // plane.
-      if inward.abs() <= 1e-9 * v_len(reach) {
-        continue;
-      }
-      let toward = v_dot(n, toward_viewer(v[0]));
-      front[k * 3 + e] = inward * toward < 0.0;
+  for (index, &other_edge) in across.iter().enumerate() {
+    let Some(other_edge) = other_edge else {
+      continue;
+    };
+    let k = index / 3;
+    if tris[k].polygon && open[root(&mut parent, k)] {
+      continue;
     }
+    let (other, oe) = (other_edge / 3, other_edge % 3);
+    let v = &verts[k];
+    let normal = triangle_normal(v[0], v[1], v[2]);
+    let far = verts[other][(oe + 2) % 3];
+    let reach = [far.x - v[0].x, far.y - v[0].y, far.z - v[0].z];
+    let inward = v_dot(normal, reach);
+    // A neighbor lying in the face's own plane (a flat sheet split into
+    // faces, or faces folded flat onto one another) makes no solid
+    // whose front could hide the edge: the edge shows, as the depth
+    // offset of the Wolfram front end lifts it over every face in that
+    // plane.
+    if inward.abs() <= 1e-9 * v_len(reach) {
+      continue;
+    }
+    let toward = v_dot(normal, toward_viewer(v[0]));
+    front[index] = inward * toward < 0.0;
   }
   front
 }
@@ -4694,7 +4735,17 @@ fn parse_dependent_iterator(
 /// Automatic` cuts the surface open if its values jump there. The body
 /// is worked out with the plot variables symbolic first, so a function
 /// named through a variable (`f[x + I y]` with `f = Log`) is found too.
-fn surface_branch_cut_fields(body: &Expr, xvar: &str, yvar: &str) -> Vec<Expr> {
+///
+/// Each field comes with whether it is the field of a condition (of an
+/// `If`, `Which`, `Piecewise`, … in the body, see
+/// `exclusion_condition_fields`) rather than of a branch cut: where the
+/// surface jumps at a condition's boundary, the points on the boundary
+/// itself are left out, and each side runs on to it.
+fn surface_jump_fields(
+  body: &Expr,
+  xvar: &str,
+  yvar: &str,
+) -> Vec<(Expr, bool)> {
   use crate::functions::plot::{eval_body_vars_symbolic, expr_mentions_var};
   let varies =
     |e: &Expr| expr_mentions_var(e, xvar) || expr_mentions_var(e, yvar);
@@ -4754,7 +4805,18 @@ fn surface_branch_cut_fields(body: &Expr, xvar: &str, yvar: &str) -> Vec<Expr> {
   let evaluated = eval_body_vars_symbolic(body, &[xvar, yvar]);
   let mut out = Vec::new();
   walk(&evaluated, &varies, &mut out);
-  out.into_iter().map(|(_, field)| field).collect()
+  let branch_count = out.len();
+  for field in exclusion_condition_fields(&evaluated) {
+    let key = crate::syntax::expr_to_string(&field);
+    if varies(&field) && !out.iter().any(|(k, _)| *k == key) {
+      out.push((key, field));
+    }
+  }
+  out
+    .into_iter()
+    .enumerate()
+    .map(|(k, (_, field))| (field, k >= branch_count))
+    .collect()
 }
 
 /// How a `Plot3D` surface is continued over the points its function has no
@@ -4924,6 +4986,8 @@ fn plot3d_surface_point(
 /// order) leaves the surface whole.
 struct SurfaceJumps<'a> {
   fields: Vec<crate::functions::plot::PlotBody2<'a>>,
+  /// Whether each field is that of a condition (see `surface_jump_fields`).
+  conditions: Vec<bool>,
   body: crate::functions::plot::PlotBody2<'a>,
   /// The smallest difference between the values on the two sides of a
   /// flip that counts as a jump.
@@ -4932,7 +4996,7 @@ struct SurfaceJumps<'a> {
 
 impl<'a> SurfaceJumps<'a> {
   fn new(
-    fields: &'a [Expr],
+    fields: &'a [(Expr, bool)],
     body: &'a Expr,
     xvar: &'a str,
     yvar: &'a str,
@@ -4943,8 +5007,9 @@ impl<'a> SurfaceJumps<'a> {
       fields: fields
         .iter()
         .take(64)
-        .map(|f| PlotBody2::new(f, xvar, yvar))
+        .map(|(f, _)| PlotBody2::new(f, xvar, yvar))
         .collect(),
+      conditions: fields.iter().take(64).map(|(_, c)| *c).collect(),
       body: PlotBody2::new(body, xvar, yvar),
       tolerance,
     }
@@ -4960,6 +5025,80 @@ impl<'a> SurfaceJumps<'a> {
       .enumerate()
       .filter(|(_, f)| f.at(x, y).is_some_and(|v| v >= 0.0))
       .fold(0, |code, (k, _)| code | (1 << k))
+  }
+
+  /// The condition fields among `fields` (`None` without any), for
+  /// telling the points `excluded_at` a conditional jump.
+  fn of_conditions(
+    fields: Option<&'a [(Expr, bool)]>,
+    body: &'a Expr,
+    xvar: &'a str,
+    yvar: &'a str,
+  ) -> Option<Self> {
+    fields
+      .filter(|fields| fields.iter().any(|(_, condition)| *condition))
+      .map(|fields| SurfaceJumps::new(fields, body, xvar, yvar, 0.0))
+  }
+
+  /// Whether `(x, y)` lies on the boundary of a condition the surface
+  /// jumps at (`Exclusions -> Automatic` leaves such a point out, as the
+  /// value there belongs to only one of the sides meeting at it). The
+  /// surface counts as jumping when its values at points a distance `h`
+  /// around the point `within` the plot domain (and at the point itself)
+  /// stay apart. Gives the lowest and highest of the values around the
+  /// point: the heights the sides meeting there run on to.
+  fn excluded_at(
+    &self,
+    x: f64,
+    y: f64,
+    h: f64,
+    within: &dyn Fn(f64, f64) -> bool,
+  ) -> Option<(f64, f64)> {
+    let on_boundary = |x: f64, y: f64| {
+      let scale = 1.0 + x.abs() + y.abs();
+      self
+        .fields
+        .iter()
+        .zip(&self.conditions)
+        .any(|(field, &condition)| {
+          condition && field.at(x, y).is_some_and(|v| v.abs() <= 1e-12 * scale)
+        })
+    };
+    if !on_boundary(x, y) {
+      return None;
+    }
+    let value =
+      |px: f64, py: f64| self.body.at(px, py).filter(|v| v.is_finite());
+    let (mut lo, mut hi) =
+      value(x, y).map_or((f64::INFINITY, f64::NEG_INFINITY), |v| (v, v));
+    let (mut side_lo, mut side_hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for (dx, dy) in [
+      (1.0, 0.0),
+      (-1.0, 0.0),
+      (0.0, 1.0),
+      (0.0, -1.0),
+      (1.0, 1.0),
+      (-1.0, -1.0),
+      (1.0, -1.0),
+      (-1.0, 1.0),
+    ] {
+      // Beyond the domain's edge the surface is not drawn, so a jump
+      // there leaves the point in place.
+      let (px, py) = (x + dx * h, y + dy * h);
+      if within(px, py)
+        && let Some(v) = value(px, py)
+      {
+        lo = lo.min(v);
+        hi = hi.max(v);
+        // A point along the boundary itself is left out as well.
+        if !on_boundary(px, py) {
+          side_lo = side_lo.min(v);
+          side_hi = side_hi.max(v);
+        }
+      }
+    }
+    let size = lo.abs().max(hi.abs());
+    (hi - lo > 1e-6 * (1.0 + size)).then_some((side_lo, side_hi))
   }
 
   /// Whether the surface jumps between the domain points `p` and `q`: some
@@ -5530,23 +5669,69 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let x_step = (x_max - x_min) / grid_n as f64;
   let y_step = (y_max - y_min) / grid_n as f64;
 
+  // The branch-cut and condition fields of each surface that `Exclusions
+  // -> Automatic` cuts it open along (`None` without any).
+  let all_jump_fields: Vec<Option<Vec<(Expr, bool)>>> =
+    if crate::functions::plot::automatic_exclusions_enabled(&args[3..]) {
+      bodies
+        .iter()
+        .map(|body| {
+          Some(surface_jump_fields(body, &xvar, &yvar))
+            .filter(|fields| !fields.is_empty())
+        })
+        .collect()
+    } else {
+      vec![None; bodies.len()]
+    };
+
+  // How far around a sample on a condition's boundary the surface is
+  // probed for a jump, and whether a point lies in the plot domain.
+  let probe = 1e-6 * x_step.abs().min(y_step.abs());
+  let within = |x: f64, y: f64| {
+    (x_min.min(x_max)..=x_min.max(x_max)).contains(&x)
+      && (y_min.min(y_max)..=y_min.max(y_max)).contains(&y)
+  };
+
   // Phase 1: Sample all grids and compute global z range
   let mut grids: Vec<Vec<Vec<f64>>> = Vec::with_capacity(bodies.len());
   let mut global_z_min = f64::INFINITY;
   let mut global_z_max = f64::NEG_INFINITY;
+  // The heights the sides of a conditional jump run on to at the samples
+  // left out on its boundary: they belong to the vertical range too.
+  let mut limit_heights: Vec<f64> = Vec::new();
   // Set for each surface that is continued over removable gaps.
   let mut surface_gaps: Vec<Option<RemovableGaps>> =
     Vec::with_capacity(bodies.len());
 
-  for func_body in &bodies {
+  for (surface_idx, func_body) in bodies.iter().enumerate() {
     let mut grid = vec![vec![f64::NAN; grid_n + 1]; grid_n + 1];
     let (mut surface_lo, mut surface_hi) = (f64::INFINITY, f64::NEG_INFINITY);
     let compiled =
       crate::functions::plot::PlotBody2::new(func_body, &xvar, &yvar);
+    // A sample on the boundary of a condition the surface jumps at is
+    // left out: each side is drawn on up to the boundary instead.
+    let excluded = SurfaceJumps::of_conditions(
+      all_jump_fields[surface_idx].as_deref(),
+      func_body,
+      &xvar,
+      &yvar,
+    );
     for i in 0..=grid_n {
       let xval = x_min + i as f64 * x_step;
       for j in 0..=grid_n {
         let yval = y_min + j as f64 * y_step;
+        if let Some((lo, hi)) = excluded
+          .as_ref()
+          .and_then(|jumps| jumps.excluded_at(xval, yval, probe, &within))
+        {
+          // The sides meeting there reach the vertical range.
+          if lo.is_finite() && hi.is_finite() {
+            global_z_min = global_z_min.min(lo);
+            global_z_max = global_z_max.max(hi);
+            limit_heights.extend([lo, hi]);
+          }
+          continue;
+        }
         if let Some(z) = compiled.at(xval, yval)
           && z.is_finite()
         {
@@ -5632,6 +5817,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         })
       })
     });
+    let kept = kept.chain(limit_heights.iter().copied());
     let drawn = |x: f64, y: f64, z: f64| {
       region_test.as_ref().is_none_or(|rf| rf.allows(x, y, z))
     };
@@ -5932,7 +6118,19 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             &xvar,
             &yvar,
           );
+          // The points on a conditional jump are left out here too.
+          let excluded = SurfaceJumps::of_conditions(
+            all_jump_fields[surface_idx].as_deref(),
+            bodies[surface_idx],
+            &xvar,
+            &yvar,
+          );
           let surface_at = |x: f64, y: f64| -> Option<[f64; 3]> {
+            if excluded.as_ref().is_some_and(|jumps| {
+              jumps.excluded_at(x, y, probe, &within).is_some()
+            }) {
+              return None;
+            }
             plot3d_surface_point(&compiled, surface_gaps[surface_idx], x, y)
           };
           let inside = |p: &[f64; 3]| {
@@ -6223,21 +6421,6 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     call("Graphics3D", structure_args)
   };
 
-  // The branch-cut fields of each surface that `Exclusions -> Automatic`
-  // cuts it open along (`None` without any).
-  let all_jump_fields: Vec<Option<Vec<Expr>>> =
-    if crate::functions::plot::automatic_exclusions_enabled(&args[3..]) {
-      bodies
-        .iter()
-        .map(|body| {
-          Some(surface_branch_cut_fields(body, &xvar, &yvar))
-            .filter(|fields| !fields.is_empty())
-        })
-        .collect()
-    } else {
-      vec![None; bodies.len()]
-    };
-
   let nx = |x: f64| -> f64 { box_coord(0, x) };
   let ny = |y: f64| -> f64 { box_coord(1, y) };
   let nz = |z: f64| -> f64 { box_coord(2, z.clamp(z_lo, z_hi)) };
@@ -6266,8 +6449,22 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for (surface_idx, grid) in grids.iter().enumerate() {
     let compiled =
       crate::functions::plot::PlotBody2::new(bodies[surface_idx], &xvar, &yvar);
+    // The points on the boundary of a condition the surface jumps at are
+    // left out, as in the sampling grid.
+    let excluded = SurfaceJumps::of_conditions(
+      all_jump_fields[surface_idx].as_deref(),
+      bodies[surface_idx],
+      &xvar,
+      &yvar,
+    );
     // The surface point over (x, y), or `None` where it is undefined.
     let surface_at = |x: f64, y: f64| -> Option<[f64; 3]> {
+      if excluded
+        .as_ref()
+        .is_some_and(|jumps| jumps.excluded_at(x, y, probe, &within).is_some())
+      {
+        return None;
+      }
       plot3d_surface_point(&compiled, surface_gaps[surface_idx], x, y)
     };
     let inside = |p: &[f64; 3]| {
@@ -37125,6 +37322,22 @@ fn exclusion_condition_fields(body: &Expr) -> Vec<Expr> {
       {
         for pair in args.windows(2) {
           out.push(difference(&pair[0], &pair[1]));
+        }
+      }
+      // `Inequality[a, Less, b, LessEqual, c, …]`: the operands alternate
+      // with the names of the comparisons between them.
+      Expr::FunctionCall { name, args } if name == "Inequality" => {
+        for k in (1..args.len().saturating_sub(1)).step_by(2) {
+          if matches!(
+            &args[k],
+            Expr::Identifier(op)
+              if matches!(
+                op.as_str(),
+                "Less" | "LessEqual" | "Greater" | "GreaterEqual"
+              )
+          ) {
+            out.push(difference(&args[k - 1], &args[k + 1]));
+          }
         }
       }
       Expr::FunctionCall { name, args }
