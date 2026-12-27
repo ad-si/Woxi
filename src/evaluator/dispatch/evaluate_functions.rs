@@ -1406,6 +1406,15 @@ pub(crate) fn register_standard_context_symbols(ctx: &str) {
     }
     crate::prepend_to_context_path(ctx);
   }
+  if ctx == "WorldPlot`" {
+    // A bare `WorldPlot` read after the package is loaded is the package's,
+    // and `World` holds the names of every country.
+    for name in crate::functions::world_plot_package::EXPORTS {
+      crate::evaluator::contexts::create_symbol(&format!("{ctx}{name}"));
+    }
+    crate::functions::world_plot_package::on_load();
+    crate::prepend_to_context_path(ctx);
+  }
   if ctx == "HypothesisTesting`" {
     // A bare `MeanCI` read after the package is loaded is the package's.
     for name in [
@@ -8076,6 +8085,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   }
 
   if let Some(result) =
+    crate::functions::world_plot_package::world_plot_ast(name, args)
+  {
+    return result;
+  }
+
+  if let Some(result) =
     crate::functions::splines_package::splines_ast(name, args)
   {
     return result;
@@ -9666,7 +9681,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     return crate::functions::graph::neighborhood_graph_ast(args);
   }
 
-  if name == "Subgraph" && args.len() == 2 {
+  if name == "Subgraph"
+    && args.len() >= 2
+    && args[2..]
+      .iter()
+      .all(|a| matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+  {
     return crate::functions::graph::subgraph_ast(args);
   }
 

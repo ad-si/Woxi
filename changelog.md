@@ -2,6 +2,20 @@
 
 # Unreleased
 
+- `Subgraph[g, vertices, opts]` passes its trailing Graph options on to
+    the induced subgraph instead of staying unevaluated.
+- Plot tick labels that are pictures (`Graphics[…]`, a `Graph`, an `Image`)
+    are drawn as those pictures below their ticks, and the image grows to
+    fit them.
+- `Rotate[text, θ]` in a `Grid` cell (and so in a `Labeled` caption laid out
+    through a grid) is drawn turned instead of upright.
+- The legacy `WorldPlot`` package loads: `WorldPlot` draws maps of the
+    countries in a list (`World` holds all of them), shaded by a function of
+    their names, under any projection, turned by `WorldRotation` and cut to
+    `WorldRange`, with grid, frame and background.
+- `VectorPlot3D` draws all arrows equally long, so only their color shows the
+    magnitude, unless `VectorScaling -> Automatic` is given. The arrows have
+    Wolfram's sizes and the range is widened to make room for them.
 - A `Grid` with `Frame -> All` keeps all its lines when `Dividers` rules
     (`Dividers -> {2 -> Red, 2 -> Red}`) restyle only some of them.
 - Woxi Studio restores a saved `Manipulate` value that is only among the
@@ -497,6 +511,22 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- `GraphicsColumn` without an `ImageSize` keeps the widths its pictures set
+    themselves, also when a picture comes from an `If` or a variable, and
+    sizes cells of every plot function (`QuantilePlot`, `SmoothHistogram`,
+    `PairedHistogram`, `ReImPlot`, …) like those of `Plot`.
+- `Show[Histogram[…], …]` spans everything shown vertically, so a density
+    curve rising above the tallest bar is no longer cut off, and keeps the
+    histogram's bins as the horizontal range.
+- A compiled function called in a loop runs about ten times faster: its body
+    is translated once instead of on every call, and complex results are
+    built directly.
+- An entry of a machine complex `Dot` product that is the imaginary unit
+    stays a machine number (`0. + 1.*I`) instead of turning into the exact
+    `I`.
+- A `Grid` or `TableForm` cell with a number format around a styled value
+    (`NumberForm[Style[x, 10], 4]`) sizes its column by the style's font
+    size.
 - Woxi Studio: a `Manipulate` output larger than the `ContentSize` keeps its
     size and scrolls inside that area, where it used to be scaled down to the
     width of the cell.

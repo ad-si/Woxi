@@ -7608,6 +7608,13 @@ pub(crate) fn region_plot_polygons(loops: &[Vec<(f64, f64)>]) -> Vec<Expr> {
   polygons
 }
 
+/// `VectorScaling -> Automatic` maps the magnitude rescaled to `[0, 1]`, `s`,
+/// to `1/3 + 2/3 (√(1 + 80 s) - 1) / 8` of the full arrow length, as Wolfram
+/// does.
+pub(crate) fn automatic_vector_scaling(s: f64) -> f64 {
+  1.0 / 3.0 + 2.0 / 3.0 * ((1.0 + 80.0 * s).sqrt() - 1.0) / 8.0
+}
+
 /// How `VectorPlot` colors and shapes its vectors, from
 /// `VectorColorFunction`, `VectorColorFunctionScaling`, `VectorStyle` and
 /// `VectorScaling`.
@@ -8075,12 +8082,8 @@ fn vector_arrow_primitives(
     {
       continue;
     }
-    // `VectorScaling -> Automatic` maps the rescaled magnitude `s` to
-    // `1/3 + 2/3 (√(1 + 80 s) - 1) / 8` of the full length, as Wolfram does.
     let len = if style.scaled_lengths {
-      let s = rescale(mag, ranges[4]);
-      arrow_len
-        * (1.0 / 3.0 + 2.0 / 3.0 * ((1.0 + 80.0 * s).sqrt() - 1.0) / 8.0)
+      arrow_len * automatic_vector_scaling(rescale(mag, ranges[4]))
     } else {
       arrow_len
     };
@@ -9681,6 +9684,17 @@ pub fn list_density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // sharp bands of the triangle interpolation survive the image's scaling.
   // `InterpolationOrder -> 0` keeps the data's cells as flat blocks, at
   // any grid size.
+  // The colors span `PlotRange -> {zmin, zmax}` when given, else the data's
+  // values with WL's automatic outlier rule (all of them under
+  // `PlotRange -> All`), as in `ListContourPlot`. Values beyond the range
+  // follow `ClippingStyle`, blank by default.
+  let (v_min, v_max) = opts.value_range.unwrap_or_else(|| {
+    crate::functions::plot::list_value_extent(
+      grid.iter().flatten().copied(),
+      opts.full_value_range,
+    )
+    .unwrap_or((v_min, v_max))
+  });
   let grid = if nearest {
     lower_node_cell_grid(&grid, 256)
   } else if grid.len() < 64 || grid[0].len() < 64 {
@@ -9691,17 +9705,20 @@ pub fn list_density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     grid
   };
 
-  embed_grid_image(
-    &mut svg,
+  let colors = cell_colors(
     &grid,
-    v_min,
-    v_max,
+    (v_min, v_max),
+    opts.color_function.as_deref(),
+    opts.cf_expr(),
+    opts.clipping,
+  );
+  embed_color_image(
+    &mut svg,
+    &colors,
     area.plot_x0,
     area.plot_y0,
     area.plot_w,
     area.plot_h,
-    opts.color_function.as_deref(),
-    opts.cf_expr(),
   );
   match opts.data_mesh {
     Some(kind) if !triples => {
@@ -9742,11 +9759,18 @@ fn nearest_sample_density_svg(
         (lo.min(v), hi.max(v))
       })
   };
-  let (x_range, y_range, (v_min, v_max)) =
-    (bounds(|p| p.0), bounds(|p| p.1), bounds(|p| p.2));
+  let (x_range, y_range) = (bounds(|p| p.0), bounds(|p| p.1));
   if samples.is_empty() {
     return "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_string();
   }
+  // The same automatic (or explicit) value range as the interpolated plot.
+  let (v_min, v_max) = opts.value_range.unwrap_or_else(|| {
+    crate::functions::plot::list_value_extent(
+      samples.iter().map(|p| p.2),
+      opts.full_value_range,
+    )
+    .unwrap_or((f64::INFINITY, f64::NEG_INFINITY))
+  });
   let mut area = field_plot_axes(x_range, y_range, opts);
   let mut svg = std::mem::take(&mut area.svg);
   if let Some(pos) = svg.rfind("</svg>") {
@@ -9759,12 +9783,13 @@ fn nearest_sample_density_svg(
   )
   .all();
   push_voronoi_cells(&mut svg, samples, &cells, &area, |v| {
-    scaled_color(
-      scale_value(v, v_min, v_max),
-      v,
+    cell_colors(
+      &[vec![v]],
+      (v_min, v_max),
       opts.color_function.as_deref(),
       opts.cf_expr(),
-    )
+      opts.clipping,
+    )[0][0]
   });
   if let Some(DataMesh::All) = opts.data_mesh {
     push_voronoi_mesh(&mut svg, &cells, &area, opts);
@@ -10909,18 +10934,18 @@ fn render_voronoi_bands(
       .iter()
       .position(|&l| value < l)
       .unwrap_or(levels.len());
-    band_color(band, levels, v_min, v_max, coloring)
+    Some(band_color(band, levels, v_min, v_max, coloring))
   });
 }
 
 /// Fill each of the Voronoi `cells` of `samples` in the color `color`
-/// gives its sample's value.
+/// gives its sample's value; a cell without a color is left blank.
 fn push_voronoi_cells(
   svg: &mut String,
   samples: &[(f64, f64, f64)],
   cells: &[LabeledPolygon],
   area: &crate::functions::plot::PlotArea,
-  color: impl Fn(f64) -> (u8, u8, u8),
+  color: impl Fn(f64) -> Option<(u8, u8, u8)>,
 ) {
   let device = plot_device(area);
   // A stroke in the fill color hides antialiasing seams between cells.
@@ -10929,7 +10954,9 @@ fn push_voronoi_cells(
     if cell.len() < 3 {
       continue;
     }
-    let (r, g, b) = color(value);
+    let Some((r, g, b)) = color(value) else {
+      continue;
+    };
     let fill = format!("rgb({r},{g},{b})");
     let mut d = String::new();
     for (k, &(pt, _)) in cell.iter().enumerate() {
