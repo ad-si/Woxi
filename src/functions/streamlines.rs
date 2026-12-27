@@ -153,9 +153,15 @@ impl Occupancy {
 /// Spacing is measured as Wolfram measures it, in the plot domain scaled
 /// to the unit square: `separation` is the distance between neighboring
 /// streamlines as a fraction of each axis' range.
+///
+/// `obstacles` are segments (in data coordinates) already drawn over the
+/// plot, such as the arrows of a `VectorPlot`: a streamline stops just
+/// short of one, and none starts beside one, so the streamlines run in the
+/// gaps between them, as Wolfram draws them.
 pub(crate) fn even_streamlines(
   field: &SampledField,
   separation: f64,
+  obstacles: &[((f64, f64), (f64, f64))],
 ) -> Vec<Vec<(f64, f64)>> {
   let (x_min, x_max) = field.x_range;
   let (y_min, y_max) = field.y_range;
@@ -182,6 +188,32 @@ pub(crate) fn even_streamlines(
   let skip = (2.0 * d_sep / step).ceil() as i64;
   let max_steps = (16.0 / step) as usize;
   let mut grid = Occupancy::new(1.0, 1.0, d_sep);
+  // Each obstacle is marked along its length, a step apart, in a grid of
+  // its own: a streamline stops as close to one as it may come to another
+  // streamline, and a seed keeps about two thirds of a separation clear.
+  let obstacle_gap = d_test;
+  let seed_gap = 0.65 * d_sep;
+  let mut blocked = Occupancy::new(1.0, 1.0, d_sep);
+  for &((x0, y0), (x1, y1)) in obstacles {
+    let (u0, v0) = ((x0 - x_min) / xr, (y0 - y_min) / yr);
+    let (u1, v1) = ((x1 - x_min) / xr, (y1 - y_min) / yr);
+    if ![u0, v0, u1, v1].iter().all(|c| c.is_finite()) {
+      continue;
+    }
+    let pieces = ((u1 - u0).hypot(v1 - v0) / step).ceil().max(1.0) as usize;
+    for k in 0..=pieces {
+      let t = k as f64 / pieces as f64;
+      let (u, v) = (u0 + t * (u1 - u0), v0 + t * (v1 - v0));
+      if in_bounds(u, v) {
+        blocked.insert(Placed {
+          u,
+          v,
+          line: 0,
+          index: 0,
+        });
+      }
+    }
+  }
 
   // Grow streamline `line` from `seed` in one direction (`sign` = ±1),
   // placing each point as it goes; stops at the border, where the flow
@@ -212,6 +244,7 @@ pub(crate) fn even_streamlines(
         }
         if !in_bounds(nu, nv)
           || grid.crowded(nu, nv, d_test, Some((line, index, skip)))
+          || blocked.crowded(nu, nv, obstacle_gap, None)
         {
           break;
         }
@@ -237,6 +270,7 @@ pub(crate) fn even_streamlines(
     if !in_bounds(seed.0, seed.1)
       || direction(seed.0, seed.1).is_none()
       || grid.crowded(seed.0, seed.1, 0.99 * d_sep, None)
+      || blocked.crowded(seed.0, seed.1, seed_gap, None)
     {
       return None;
     }
@@ -400,7 +434,7 @@ mod tests {
   fn closed_orbits_close_at_their_seed() {
     let field =
       SampledField::sample(|x, y| Some((-y, x)), (-3.0, 3.0), (-3.0, 3.0), 64);
-    let lines = even_streamlines(&field, 1.0 / 20.0);
+    let lines = even_streamlines(&field, 1.0 / 20.0, &[]);
     let closed = lines
       .iter()
       .filter(|l| {
@@ -409,5 +443,42 @@ mod tests {
       })
       .count();
     assert!(closed >= 5, "{closed} closed of {}", lines.len());
+  }
+
+  /// Streamlines keep clear of the obstacles they are given (the arrows of
+  /// a `VectorPlot`), while still filling the space between them.
+  #[test]
+  fn streamlines_keep_clear_of_obstacles() {
+    let field =
+      SampledField::sample(|_, _| Some((1.0, 0.3)), (0.0, 1.0), (0.0, 1.0), 64);
+    let separation = 1.0 / 26.0;
+    // A lattice of short level segments, like a VectorPlot's arrows.
+    let obstacles: Vec<_> = (0..8)
+      .flat_map(|i| (0..8).map(move |j| (i, j)))
+      .map(|(i, j)| {
+        let (x, y) = ((i as f64 + 0.5) / 8.0, (j as f64 + 0.5) / 8.0);
+        ((x - 0.03, y), (x + 0.03, y))
+      })
+      .collect();
+    let lines = even_streamlines(&field, separation, &obstacles);
+    assert!(!lines.is_empty());
+    let distance =
+      |(px, py): (f64, f64), ((ax, ay), (bx, _)): &((f64, f64), (f64, f64))| {
+        let x = px.clamp(*ax, *bx);
+        (px - x).hypot(py - ay)
+      };
+    for point in lines.iter().flatten() {
+      for obstacle in &obstacles {
+        assert!(
+          distance(*point, obstacle) > 0.4 * separation,
+          "{point:?} next to {obstacle:?}"
+        );
+      }
+    }
+    // Without them the same field is filled densely.
+    let free = even_streamlines(&field, separation, &[]);
+    let points =
+      |ls: &[Vec<(f64, f64)>]| ls.iter().map(Vec::len).sum::<usize>();
+    assert!(points(&free) > points(&lines));
   }
 }

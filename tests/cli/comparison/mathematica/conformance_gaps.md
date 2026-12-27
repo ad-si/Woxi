@@ -8602,6 +8602,12 @@ cylinder (`{x, -3, 3}, {y, -2, 2}`) has 17 at its upstream edge. Its seeding
 algorithm is not recoverable from the output, so Woxi's default sits between
 the two, and `StreamPoints` settings keep Wolfram's proportions to it.
 
+The streamlines `StreamPoints` adds to a `VectorPlot` stop short of the
+vectors' arrows and start only in the gaps between them, as in Wolfram. How
+close Woxi lets them come (a half separation, two thirds for a seed) was
+tuned by eye against Wolfram's output, so Woxi draws a similar sparse set of
+short streamlines, but not the same ones.
+
 ### `VectorPlot3D` lays its arrows out differently
 
 Woxi centers one arrow in each cell of an `n`×`n`×`n` grid
