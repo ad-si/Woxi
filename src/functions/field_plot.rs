@@ -6378,6 +6378,7 @@ fn contour_plot_equations(
           continues_previous: false,
           arrowheads: None,
           color_function: None,
+          tooltip: None,
         });
       }
     }

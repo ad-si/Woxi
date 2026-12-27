@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- Curves of a `Plot` keep their `Tooltip` labels when `Show` resizes the plot
+    or combines it with other graphics. In Woxi Studio, the tooltip of a
+    slanted or curved line shows only near the line, not anywhere in its
+    bounding box.
 - `GraphicsGrid` takes `ItemAspectRatio`, which gives every item a region of
     that height-to-width ratio with its picture fitted inside. `Alignment`
     places the pictures of `GraphicsGrid`, `GraphicsRow` and `GraphicsColumn`
