@@ -2258,6 +2258,34 @@ mod graphics {
       assert!(svg.contains("should be a pair of numbers"), "{svg}");
     }
 
+    // A spline curve through a single point (or none) is too short to
+    // draw, but its coordinates are valid (no error frame).
+    #[test]
+    fn spline_curves_with_single_point() {
+      for curve in [
+        "BSplineCurve[{{0, 0}}]",
+        "BSplineCurve[{{1., 2.}}, SplineDegree -> 3]",
+        "BSplineCurve[{}]",
+        "BezierCurve[{{0, 0}}]",
+        "BezierCurve[{}]",
+      ] {
+        let svg = export_svg(&format!(
+          "Graphics[{{Red, {curve}, Circle[{{1, 0}}, 1]}}]"
+        ));
+        assert!(
+          !svg.contains("should be a pair of numbers"),
+          "{curve}: {svg}"
+        );
+      }
+      for curve in ["BSplineCurve[{0, 0}]", "BezierCurve[{0, 0}]"] {
+        let svg = export_svg(&format!("Graphics[{{{curve}, Circle[]}}]"));
+        assert!(
+          svg.contains("should be a pair of numbers"),
+          "{curve}: {svg}"
+        );
+      }
+    }
+
     /// The points of the first `<polygon>` (an arrowhead) of an SVG.
     fn first_polygon_points(svg: &str) -> Vec<(f64, f64)> {
       let start = svg.find("<polygon points=\"").expect(svg) + 17;
