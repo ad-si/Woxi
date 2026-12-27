@@ -10754,6 +10754,20 @@ fn group_items_as_row(inner: &[char]) -> Vec<char> {
   // (`\(\*SuperscriptBox[…] + 4\)` reads `x² + 4`, the way `\(x - 1\)`
   // keeps its own), and loses only the padding at the group's two edges.
   fn flush_text(text: &mut String, items: &mut Vec<String>, at_end: bool) {
+    // A nested group of nothing but spaces (`\(\ \)` after a box) is a
+    // space token written on purpose: it stays one blank atom, where its
+    // grouping markers inside quotes would hide it from the box source.
+    let blank = text.trim();
+    if let Some(inner) = blank
+      .strip_prefix(BOX_OPEN)
+      .and_then(|rest| rest.strip_suffix(BOX_CLOSE))
+      && !inner.is_empty()
+      && inner.chars().all(|c| c == ' ')
+    {
+      items.push("\" \"".to_string());
+      text.clear();
+      return;
+    }
     let mut t = text.as_str();
     if items.is_empty() {
       t = t.trim_start();
@@ -10839,13 +10853,24 @@ fn matching_box_close(chars: &[char], open: usize) -> Option<usize> {
 /// Whether the content of a `\(…\)` group is nothing but words separated by
 /// spaces — no nested box code, brackets, quotes or backslashes — and so
 /// reads as literal text.
+///
+/// A written-out equation of such words (`\(y\ = \ b\ sin\ t\)`) is text
+/// too: a relation sign in a typeset label states the equation, it does not
+/// assign, and read back as source the group would become `Set[y, b*sin*t]`.
+/// Arithmetic signs may then sit between the words as well.
 fn is_spaced_plain_text(chars: &[char]) -> bool {
   let text = unescape_box_spaces(chars);
-  text.chars().any(char::is_whitespace)
-    && text.chars().any(char::is_alphanumeric)
-    && text.chars().all(|c| {
-      c.is_alphanumeric() || c.is_whitespace() || "'.,:;!?-".contains(c)
-    })
+  let is_word_char = |c: char| {
+    c.is_alphanumeric() || c.is_whitespace() || "'.,:;!?-".contains(c)
+  };
+  let has_word_gap = text.chars().any(char::is_whitespace)
+    && text.chars().any(char::is_alphanumeric);
+  has_word_gap
+    && (text.chars().all(is_word_char)
+      || (text.chars().any(|c| "=<>≤≥≠".contains(c))
+        && text
+          .chars()
+          .all(|c| is_word_char(c) || "=<>≤≥≠+*/×·±−".contains(c))))
 }
 
 /// Whether a text atom is an infix operator set off by spaces from what
@@ -10873,6 +10898,12 @@ fn unescape_box_spaces(chars: &[char]) -> String {
     .filter(|c| **c != BOX_OPEN && **c != BOX_CLOSE)
     .collect::<String>()
     .replace("\\ ", " ")
+}
+
+/// Whether `c` is one of Wolfram's private-use bracket characters:
+/// `\[LeftModified]`/`\[RightModified]` and the (double) bracketing bars.
+fn is_private_use_bracket(c: char) -> bool {
+  matches!(c, '\u{F76B}' | '\u{F76C}' | '\u{F603}'..='\u{F606}')
 }
 
 /// Whether a group sits alone in an argument slot of box source: `out` (the
@@ -10904,12 +10935,16 @@ fn strip_box_markup(chars: &[char], keep_punct_quotes: bool) -> String {
       // A group holding only bracket punctuation (`\()\)`, a closing
       // parenthesis typeset on its own) is a text atom, not box source:
       // stripped bare it would unbalance the surrounding box expression,
-      // so it keeps quotes.
+      // so it keeps quotes. The same holds for Wolfram's private-use
+      // bracket characters (`\(\[LeftModified]\)`, a bracketing bar),
+      // which no expression reads as an operand.
       BOX_OPEN
         if !in_box_text
           && let Some(close) = matching_box_close(chars, i)
           && close > i + 1
-          && chars[i + 1..close].iter().all(|c| "()[]{},".contains(*c)) =>
+          && chars[i + 1..close]
+            .iter()
+            .all(|c| "()[]{},".contains(*c) || is_private_use_bracket(*c)) =>
       {
         out.push('"');
         out.extend(&chars[i + 1..close]);
@@ -10951,8 +10986,11 @@ fn strip_box_markup(chars: &[char], keep_punct_quotes: bool) -> String {
           && let Some(close) = matching_box_close(chars, i)
           && is_spaced_plain_text(&chars[i + 1..close]) =>
       {
+        // A linear-syntax escaped space written beside a plain one
+        // (`y\  = \ b`) draws a single gap.
+        let text = unescape_box_spaces(&chars[i + 1..close]);
         out.push('"');
-        out.push_str(&unescape_box_spaces(&chars[i + 1..close]));
+        out.push_str(&text.split_whitespace().collect::<Vec<_>>().join(" "));
         out.push('"');
         i = close + 1;
         continue;

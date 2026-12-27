@@ -81559,9 +81559,12 @@ fn parenthesized_script_box_runs(
   ))
 }
 
-/// Label runs for a `SubscriptBox` whose base is a plain atom and whose
-/// script is a text atom of spaced words (`SubscriptBox[y, "1 max"]`): the
-/// same runs as `Subscript[y, "1 max"]`. None for any other box.
+/// Label runs for a `SubscriptBox`, `SuperscriptBox` or `SubsuperscriptBox`
+/// whose base is a plain atom and whose scripts are atoms, at least one of
+/// them a text atom of spaced words (`SubscriptBox[y, "1 max"]`, or the
+/// two written-out equations of `SubsuperscriptBox[b, "y = …", "x = …"]`):
+/// the same runs as `Subscript[y, "1 max"]` and its siblings. None for any
+/// other box.
 fn spaced_text_script_runs(
   boxes: &Expr,
   italic: bool,
@@ -81569,11 +81572,11 @@ fn spaced_text_script_runs(
   let Expr::FunctionCall { name, args } = boxes else {
     return None;
   };
-  if name != "SubscriptBox" {
-    return None;
-  }
-  let [base, script] = args.as_slice() else {
-    return None;
+  let head = match (name.as_str(), args.len()) {
+    ("SubscriptBox", 2) => "Subscript",
+    ("SuperscriptBox", 2) => "Superscript",
+    ("SubsuperscriptBox", 3) => "Subsuperscript",
+    _ => return None,
   };
   let atom_text = |e: &Expr| match e {
     Expr::String(s) => Some(s.clone()),
@@ -81581,16 +81584,24 @@ fn spaced_text_script_runs(
     Expr::Integer(n) => Some(n.to_string()),
     _ => None,
   };
-  let base = atom_text(base)?;
-  let Expr::String(script) = script else {
-    return None;
-  };
+  let base =
+    crate::syntax::substitute_private_use_glyphs(&atom_text(&args[0])?)
+      .into_owned();
   if base.trim().contains(' ') {
     return None;
   }
+  let scripts = args[1..]
+    .iter()
+    .map(|script| atom_text(script).map(|t| t.trim().to_string()))
+    .collect::<Option<Vec<_>>>()?;
+  if !scripts.iter().any(|t| t.contains(' ')) {
+    return None;
+  }
   let label = Expr::FunctionCall {
-    name: "Subscript".to_string(),
-    args: vec![Expr::String(base), Expr::String(script.trim().to_string())]
+    name: head.to_string(),
+    args: std::iter::once(Expr::String(base))
+      .chain(scripts.into_iter().map(Expr::String))
+      .collect::<Vec<_>>()
       .into(),
   };
   Some(manipulate_label_runs(&label, italic))
