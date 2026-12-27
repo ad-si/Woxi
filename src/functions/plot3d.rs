@@ -2171,6 +2171,27 @@ struct SmoothFacet {
   /// The surface's own style when it varies by facet (a `MeshShading`
   /// color over a `PlotStyle`).
   plot_style: Option<StyleState3D>,
+  /// The `ColorFunction` colors at the three corners, blended across the
+  /// facet in place of the one color `style` gives it.
+  corner_colors: Option<[(u8, u8, u8); 3]>,
+}
+
+impl SmoothFacet {
+  /// The style that lights corner `at` of the facet: the corner's own
+  /// `ColorFunction` color where there is one, else the facet's `style`.
+  fn style_at_corner(&self, at: Point3D) -> Option<StyleState3D> {
+    let corner = self
+      .world
+      .iter()
+      .position(|w| (w.x, w.y, w.z) == (at.x, at.y, at.z));
+    match (self.corner_colors, corner) {
+      (Some(colors), Some(k)) => Some(StyleState3D {
+        color: Some(colors[k]),
+        ..self.style.clone().unwrap_or_default()
+      }),
+      _ => self.style.clone(),
+    }
+  }
 }
 
 /// Re-lights the triangles of one surface at their corners, with normals
@@ -6341,6 +6362,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           world: [v0, v1, v2],
           style: cell_style.or(shading_style),
           plot_style: None,
+          corner_colors: None,
         });
         all_triangles.push(Triangle {
           polygon: false,
@@ -7418,8 +7440,8 @@ fn generate_svg(
   // Wolfram leaves a margin around it, drawing the surface about
   // 1 / AUTO_PADDED_SPHERE_SPAN as large (see `conformance_gaps.md`).
   //
-  // A `Manipulate` frame's default framing of a surface left to its
-  // automatic range uses the sphere around the box center that just
+  // A `Manipulate` frame's default framing of a surface plotted with
+  // `PlotRange -> All` uses the sphere around the box center that just
   // encloses the surface, the one `Graphics3D` frames such a scene by (see
   // `contents_sphere_radius`): a flat or rounded surface stays well inside
   // the sphere through the corners of its box. Wolfram's three snapshots
@@ -7427,15 +7449,32 @@ fn generate_svg(
   // `ImageSize -> {450, 350}` inside a `Manipulate`, boxes of about
   // 6.4 × 5.3 × 1.9, 5.9 × 4.9 × 1.2 and 9.9 × 7.7 × 6.8) draw it 327, 339
   // and 290 px wide — the contents sphere gives 315, 315 and 290 px, the
-  // box sphere 197 px for the first. An explicit `SphericalRegion -> True`
+  // box sphere 197 px for the first.
+  // Without a `PlotRange` the plot records the range it resolved to (see
+  // `parametric_plot3d_recorded_range`), so the scene the frame shows is
+  // pinned and framed by the sphere through the corners of its padded box,
+  // which it fills without a further margin: Wolfram's four snapshots of a
+  // Demonstration's unboxed closed surface at `ImageSize -> {450, 450}`,
+  // seen from a distant `ViewPoint`, draw it 216 × 219, 204 × 232,
+  // 219 × 220 and 219 × 219 px — that sphere gives 214 × 217, 206 × 231,
+  // 220 × 220 and 220 × 218 px, the contents sphere about 1.6× as much.
+  // An explicit `SphericalRegion -> True`
   // keeps the box sphere its own snapshots were measured against (see
   // `AUTO_PADDED_SPHERE_SPAN`).
   let explicit_sphere = matches!(
     plot_option_value(options, "SphericalRegion").as_ref(),
     Some(Expr::Identifier(v)) if v == "True"
   );
+  let range_pinned = plot_range_is_pinned(options);
   let contents_radius = worlds
-    .filter(|_| !explicit_sphere && !plot_range_is_pinned(options))
+    .filter(|_| {
+      !explicit_sphere
+        && !range_pinned
+        && matches!(
+          plot_option_value(options, "PlotRange").as_ref(),
+          Some(Expr::Identifier(v)) if v == "All" || v == "Full"
+        )
+    })
     .map(|worlds| {
       let center = Point3D {
         x: 0.0,
@@ -7454,7 +7493,7 @@ fn generate_svg(
       Some(r) if r < box_radius => spherical_region_span(r, distance),
       _ => {
         let span = spherical_region_span(box_radius, distance);
-        if image_padding.is_some() {
+        if image_padding.is_some() || !(explicit_sphere || range_pinned) {
           span
         } else {
           span * AUTO_PADDED_SPHERE_SPAN
@@ -27909,6 +27948,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         world: verts,
         style: color_at(avg),
         plot_style: None,
+        corner_colors: None,
       });
       base.push(Triangle {
         polygon: false,
@@ -28059,6 +28099,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           world: [v0, v1, v2],
           style: color_at(avg),
           plot_style: None,
+          corner_colors: None,
         });
         let center = tri_center(v0, v1, v2);
         grid_keys.push(height_field_order.key(
@@ -32184,6 +32225,7 @@ fn contour3d_render(
       world: tri_norm,
       style: cf_style,
       plot_style: style.cloned(),
+      corner_colors: None,
     });
   }
   // Each triangle keeps its `ColorFunction` style in the extracted
@@ -37703,6 +37745,22 @@ fn parameter_grid_normals(
   normals
 }
 
+/// The arguments of a surface plot with the options its `PlotTheme` stands
+/// for added after the explicit ones, which override them. The "Minimal"
+/// theme draws the bare surface, without mesh lines or an outline, as
+/// Wolfram's snapshots of a `ParametricPlot3D` with it show.
+fn with_surface_theme_options(args: &[Expr]) -> Vec<Expr> {
+  let mut out = args.to_vec();
+  if matches!(
+    plot_option_value(args, "PlotTheme"),
+    Some(Expr::String(ref theme)) if theme == "Minimal"
+  ) && plot_option_value(args, "Mesh").is_none()
+  {
+    out.push(rule_expr(id_expr("Mesh"), id_expr("None")));
+  }
+  out
+}
+
 /// Implementation of ParametricPlot3D.
 ///
 /// Two forms are supported:
@@ -37751,6 +37809,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Some((vvar, v_lo_expr, v_hi_expr)) = surface_iter else {
     return parametric_plot3d_curve_ast(body, &uvar, u_min, u_max, &args[2..]);
   };
+  let args = &with_surface_theme_options(args);
 
   // Parse options
   let mut svg_width = DEFAULT_SIZE;
@@ -38534,8 +38593,67 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // away and was lit from behind.
   let scene = Scene::new(&camera, args);
 
-  // `ColorFunction`: the color of facet `(i, j)`, from `f` at the facet's
-  // mean point and its center in parameter space.
+  // `ColorFunction`: the color of the surface point `(x, y, z)` at the
+  // parameters `(u, v)`.
+  let has_color_function =
+    surface_color_fn.is_some() || surface_color_scheme.is_some();
+  let function_color_at =
+    |(x, y, z): (f64, f64, f64), (u, v): (f64, f64)| -> Option<(u8, u8, u8)> {
+      if let Some(scheme) = &surface_color_scheme {
+        let t = if (cz_max - cz_min).abs() < 1e-15 {
+          0.5
+        } else {
+          (z - cz_min) / (cz_max - cz_min)
+        };
+        return Some(crate::functions::field_plot::apply_named_color_function(
+          scheme, t,
+        ));
+      }
+      let cf = surface_color_fn.as_ref()?;
+      let args = if color_scaling {
+        let unit = |t: f64, lo: f64, hi: f64| {
+          if (hi - lo).abs() < 1e-15 {
+            0.0
+          } else {
+            (t - lo) / (hi - lo)
+          }
+        };
+        [
+          unit(x, cx_min, cx_max),
+          unit(y, cy_min, cy_max),
+          unit(z, cz_min, cz_max),
+          unit(u, u_min, u_max),
+          unit(v, v_min, v_max),
+        ]
+      } else {
+        [x, y, z, u, v]
+      };
+      let call = Expr::CurriedCall {
+        func: Box::new(cf.clone()),
+        args: args.iter().map(|a| Expr::Real(*a)).collect(),
+      };
+      let mut value = evaluate_expr_to_expr(&call).ok()?;
+      // A bare `{r, g, b}` list (a sampled texture) stands for the
+      // color `RGBColor[r, g, b]`.
+      if let Expr::List(channels) = &value
+        && channels.len() == 3
+        && channels.iter().all(|c| try_eval_to_f64(c).is_some())
+      {
+        value = Expr::FunctionCall {
+          name: "RGBColor".to_string(),
+          args: channels.clone(),
+        };
+      }
+      crate::functions::graphics::parse_color(&value).map(|c| {
+        (
+          (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+          (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+          (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+        )
+      })
+    };
+  // The color of facet `(i, j)`, at its mean point and its center in
+  // parameter space.
   let facet_colors: Vec<Vec<Vec<Option<(u8, u8, u8)>>>> = all_surface_points
     .iter()
     .map(|sg| {
@@ -38543,7 +38661,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .map(|i| {
           (0..grid_v)
             .map(|j| {
-              if surface_color_fn.is_none() && surface_color_scheme.is_none() {
+              if !has_color_function {
                 return None;
               }
               let pts: Vec<(f64, f64, f64)> =
@@ -38555,65 +38673,37 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                 return None;
               }
               let n = pts.len() as f64;
-              let x = pts.iter().map(|p| p.0).sum::<f64>() / n;
-              let y = pts.iter().map(|p| p.1).sum::<f64>() / n;
-              let z = pts.iter().map(|p| p.2).sum::<f64>() / n;
-              if let Some(scheme) = &surface_color_scheme {
-                let t = if (cz_max - cz_min).abs() < 1e-15 {
-                  0.5
-                } else {
-                  (z - cz_min) / (cz_max - cz_min)
-                };
-                return Some(
-                  crate::functions::field_plot::apply_named_color_function(
-                    scheme, t,
-                  ),
-                );
-              }
-              let cf = surface_color_fn.as_ref()?;
+              let mean = (
+                pts.iter().map(|p| p.0).sum::<f64>() / n,
+                pts.iter().map(|p| p.1).sum::<f64>() / n,
+                pts.iter().map(|p| p.2).sum::<f64>() / n,
+              );
               let u = u_min + (i as f64 + 0.5) * u_step;
               let v = v_ranges[i].0 + (j as f64 + 0.5) * v_step_at(i);
-              let args = if color_scaling {
-                let unit = |t: f64, lo: f64, hi: f64| {
-                  if (hi - lo).abs() < 1e-15 {
-                    0.0
-                  } else {
-                    (t - lo) / (hi - lo)
-                  }
-                };
-                [
-                  unit(x, cx_min, cx_max),
-                  unit(y, cy_min, cy_max),
-                  unit(z, cz_min, cz_max),
-                  unit(u, u_min, u_max),
-                  unit(v, v_min, v_max),
-                ]
-              } else {
-                [x, y, z, u, v]
-              };
-              let call = Expr::CurriedCall {
-                func: Box::new(cf.clone()),
-                args: args.iter().map(|a| Expr::Real(*a)).collect(),
-              };
-              let mut value = evaluate_expr_to_expr(&call).ok()?;
-              // A bare `{r, g, b}` list (a sampled texture) stands for the
-              // color `RGBColor[r, g, b]`.
-              if let Expr::List(channels) = &value
-                && channels.len() == 3
-                && channels.iter().all(|c| try_eval_to_f64(c).is_some())
-              {
-                value = Expr::FunctionCall {
-                  name: "RGBColor".to_string(),
-                  args: channels.clone(),
-                };
-              }
-              crate::functions::graphics::parse_color(&value).map(|c| {
-                (
-                  (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
-                  (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
-                  (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
-                )
-              })
+              function_color_at(mean, (u, v))
+            })
+            .collect()
+        })
+        .collect()
+    })
+    .collect();
+  // The color at each sample. Like Wolfram's `VertexColors`, these are
+  // blended across the facets, so a gradient runs smoothly over the
+  // surface rather than in one step per facet.
+  let sample_colors: Vec<Vec<Vec<Option<(u8, u8, u8)>>>> = all_surface_points
+    .iter()
+    .map(|sg| {
+      sg.iter()
+        .enumerate()
+        .map(|(i, row)| {
+          row
+            .iter()
+            .enumerate()
+            .map(|(j, p)| {
+              let p = p.filter(|_| has_color_function)?;
+              let u = u_min + i as f64 * u_step;
+              let v = v_ranges[i].0 + j as f64 * v_step_at(i);
+              function_color_at(p, (u, v))
             })
             .collect()
         })
@@ -39216,94 +39306,108 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // One triangle `(a, b, c)` of the cell `(i, j)`. An explicit
     // `PlotRange` cuts it at the faces of the box it pins, leaving the
     // surface open there, as `Graphics3D` clips its polygons.
-    let mut push_triangle = |a: (f64, f64, f64),
-                             b: (f64, f64, f64),
-                             c: (f64, f64, f64),
-                             (i, j): (usize, usize),
-                             band: Option<usize>| {
-      let inside = |p: &(f64, f64, f64)| match &plot_range {
-        Some(bounds) => point_in_box(
-          &Point3D {
-            x: p.0,
-            y: p.1,
-            z: p.2,
-          },
-          bounds,
-        ),
-        None => true,
-      };
-      let pieces: Vec<[(f64, f64, f64); 3]> = match &plot_range {
-        Some(bounds) if ![a, b, c].iter().all(inside) => {
-          let pt = |p: (f64, f64, f64)| Point3D {
-            x: p.0,
-            y: p.1,
-            z: p.2,
-          };
-          clip_triangles_to_box(&[(pt(a), pt(b), pt(c))], bounds)
-            .into_iter()
-            .map(|(p, q, r)| [p, q, r].map(|v| (v.x, v.y, v.z)))
-            .collect()
-        }
-        _ => vec![[a, b, c]],
-      };
-      for [a, b, c] in pieces {
-        let v0 = normalize(a);
-        let v1 = normalize(b);
-        let v2 = normalize(c);
-        // A `ColorFunction` color is lit like WL's, under neutral
-        // lights; a `MeshShading` color like a `PlotStyle` one.
-        let cf_style = facet_colors[surface_idx][i][j].map(|c| StyleState3D {
-          color: Some(c),
-          ..StyleState3D::default()
-        });
-        let shaded_style = mesh_facet_color(a, b, c, band).map(|c| {
-          let mut st = style.cloned().unwrap_or_default();
-          st.color = Some(c);
-          st
-        });
-        let normal = triangle_normal(v0, v1, v2);
-        let (color, opacity) = shade_facet(
-          SurfaceDefault::Theme(surface_idx),
-          cf_style.as_ref(),
-          shaded_style.as_ref().or(style),
-          normal,
-          tri_center(v0, v1, v2),
-          &scene,
-        );
-        facets.push(SmoothFacet {
-          index: all_triangles.len(),
-          world: [v0, v1, v2],
-          style: cf_style,
-          plot_style: shaded_style.or_else(|| style.cloned()),
-        });
-        all_worlds.push([v0, v1, v2]);
-        let center = Point3D {
-          x: (v0.x + v1.x + v2.x) / 3.0,
-          y: (v0.y + v1.y + v2.y) / 3.0,
-          z: (v0.z + v1.z + v2.z) / 3.0,
+    let mut push_triangle =
+      |a: (f64, f64, f64),
+       b: (f64, f64, f64),
+       c: (f64, f64, f64),
+       (i, j): (usize, usize),
+       band: Option<usize>,
+       corners: [Option<(u8, u8, u8)>; 3]| {
+        let corner_colors = match corners {
+          [Some(p), Some(q), Some(r)] => Some([p, q, r]),
+          _ => None,
         };
-        all_triangles.push(Triangle {
-          polygon: false,
-          explicit_opacity: false,
-          boundary: [true; 3],
-          edge_color: None,
-          edge_opacity: 1.0,
-          edge_width: None,
-          edge_dashing: None,
-          projected: [
-            project(v0, &camera),
-            project(v1, &camera),
-            project(v2, &camera),
-          ],
-          depth: depth(center, &camera),
-          color,
-          opacity,
-          texture: None,
-          vertex_colors: None,
-        });
-      }
-    };
+        let whole = [a, b, c].map(normalize);
+        let inside = |p: &(f64, f64, f64)| match &plot_range {
+          Some(bounds) => point_in_box(
+            &Point3D {
+              x: p.0,
+              y: p.1,
+              z: p.2,
+            },
+            bounds,
+          ),
+          None => true,
+        };
+        let pieces: Vec<[(f64, f64, f64); 3]> = match &plot_range {
+          Some(bounds) if ![a, b, c].iter().all(inside) => {
+            let pt = |p: (f64, f64, f64)| Point3D {
+              x: p.0,
+              y: p.1,
+              z: p.2,
+            };
+            clip_triangles_to_box(&[(pt(a), pt(b), pt(c))], bounds)
+              .into_iter()
+              .map(|(p, q, r)| [p, q, r].map(|v| (v.x, v.y, v.z)))
+              .collect()
+          }
+          _ => vec![[a, b, c]],
+        };
+        for [a, b, c] in pieces {
+          let v0 = normalize(a);
+          let v1 = normalize(b);
+          let v2 = normalize(c);
+          // A `ColorFunction` color is lit like WL's, under neutral
+          // lights; a `MeshShading` color like a `PlotStyle` one.
+          let cf_style =
+            facet_colors[surface_idx][i][j].map(|c| StyleState3D {
+              color: Some(c),
+              ..StyleState3D::default()
+            });
+          let shaded_style = mesh_facet_color(a, b, c, band).map(|c| {
+            let mut st = style.cloned().unwrap_or_default();
+            st.color = Some(c);
+            st
+          });
+          let normal = triangle_normal(v0, v1, v2);
+          let (color, opacity) = shade_facet(
+            SurfaceDefault::Theme(surface_idx),
+            cf_style.as_ref(),
+            shaded_style.as_ref().or(style),
+            normal,
+            tri_center(v0, v1, v2),
+            &scene,
+          );
+          facets.push(SmoothFacet {
+            index: all_triangles.len(),
+            world: [v0, v1, v2],
+            style: cf_style,
+            plot_style: shaded_style.or_else(|| style.cloned()),
+            // A piece cut off by the `PlotRange` takes its corners' colors
+            // from the blend across the whole triangle.
+            corner_colors: corner_colors.map(|colors| {
+              [v0, v1, v2].map(|p| interpolate_corner_color(&whole, colors, p))
+            }),
+          });
+          all_worlds.push([v0, v1, v2]);
+          let center = Point3D {
+            x: (v0.x + v1.x + v2.x) / 3.0,
+            y: (v0.y + v1.y + v2.y) / 3.0,
+            z: (v0.z + v1.z + v2.z) / 3.0,
+          };
+          all_triangles.push(Triangle {
+            polygon: false,
+            explicit_opacity: false,
+            boundary: [true; 3],
+            edge_color: None,
+            edge_opacity: 1.0,
+            edge_width: None,
+            edge_dashing: None,
+            projected: [
+              project(v0, &camera),
+              project(v1, &camera),
+              project(v2, &camera),
+            ],
+            depth: depth(center, &camera),
+            color,
+            opacity,
+            texture: None,
+            vertex_colors: None,
+          });
+        }
+      };
 
+    let colors = &sample_colors[surface_idx];
     for i in 0..grid_u {
       for j in 0..grid_v {
         // The cells a `RegionFunction` keeps only in part are drawn from
@@ -39321,17 +39425,36 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let p01 = sg[i][j + 1];
         let p11 = sg[i + 1][j + 1];
         if let (Some(a), Some(b), Some(c)) = (p00, p10, p01) {
-          push_triangle(a, b, c, (i, j), None);
+          let corners = [colors[i][j], colors[i + 1][j], colors[i][j + 1]];
+          push_triangle(a, b, c, (i, j), None, corners);
         }
         if let (Some(a), Some(b), Some(c)) = (p11, p01, p10) {
-          push_triangle(a, b, c, (i, j), None);
+          let corners =
+            [colors[i + 1][j + 1], colors[i][j + 1], colors[i + 1][j]];
+          push_triangle(a, b, c, (i, j), None, corners);
         }
       }
     }
     for piece in &all_region_pieces[surface_idx] {
       let p = &piece.points;
+      let colors: Vec<Option<(u8, u8, u8)>> = p
+        .iter()
+        .zip(&piece.params)
+        .map(|(&at, &uv)| {
+          has_color_function
+            .then(|| function_color_at(at, uv))
+            .flatten()
+        })
+        .collect();
       for k in 1..p.len() - 1 {
-        push_triangle(p[0], p[k], p[k + 1], piece.cell, piece.shade);
+        push_triangle(
+          p[0],
+          p[k],
+          p[k + 1],
+          piece.cell,
+          piece.shade,
+          [colors[0], colors[k], colors[k + 1]],
+        );
       }
     }
     // Like Wolfram's `VertexNormals`, a sample is lit with the normal of
@@ -39355,7 +39478,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       |facet, normal, at| {
         shade_facet(
           SurfaceDefault::Theme(surface_idx),
-          facet.style.as_ref(),
+          facet.style_at_corner(at).as_ref(),
           facet.plot_style.as_ref(),
           normal,
           at,

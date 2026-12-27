@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `ParametricPlot3D` blends the colors of a `ColorFunction` across the
+    facets of a surface, draws no mesh under `PlotTheme -> "Minimal"`, and is
+    framed by its bounding box inside a `Manipulate`, as in Wolfram.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
