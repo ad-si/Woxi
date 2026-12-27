@@ -180,7 +180,7 @@ mod tests {
 
   #[test]
   fn a_function_without_a_known_derivative_is_refused() {
-    let e = NExpr::Fn1(|v| v.floor(), Box::new(var(0)));
+    let e = NExpr::Fn1(f64::floor, Box::new(var(0)));
     assert!(!is_differentiable(&e));
   }
 }
