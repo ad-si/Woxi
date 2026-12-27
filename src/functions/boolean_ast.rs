@@ -628,10 +628,19 @@ pub fn which_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// While[test, body] or While[test] - While loop
 /// Single-arg form: evaluates test repeatedly (do-while pattern with side effects)
 pub fn while_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  loop_with_test("While", args)
+}
+
+/// `Until[test, body]` evaluates `test` after each `body`, until it is `True`.
+pub fn until_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  loop_with_test("Until", args).map(crate::evaluator::take_return)
+}
+
+fn loop_with_test(name: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
-    return Err(InterpreterError::EvaluationError(
-      "While expects 1 or 2 arguments".into(),
-    ));
+    return Err(InterpreterError::EvaluationError(format!(
+      "{name} expects 1 or 2 arguments"
+    )));
   }
 
   // Safety cap to catch runaway loops in interactive use. Wolframscript
@@ -641,39 +650,43 @@ pub fn while_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // trips) aren't truncated, while a true infinite loop still terminates
   // eventually instead of hanging the host.
   const MAX_ITERATIONS: usize = 1_000_000_000;
+  let until = name == "Until";
   let mut iterations: usize = 0;
 
   loop {
-    let test = evaluate_expr_to_expr(&args[0])?;
-    match as_bool(&test) {
-      Some(true) => {
-        if args.len() == 2 {
-          match evaluate_expr_to_expr(&args[1]) {
-            // A nested Block/Module/While/For already turned a `Return` into
-            // the literal `Return[val]`; pass it up instead of looping on.
-            Ok(val) if crate::evaluator::is_literal_return(&val) => {
-              return Ok(val);
-            }
-            Ok(_) => {}
-            Err(InterpreterError::BreakSignal) => break,
-            Err(InterpreterError::ContinueSignal) => {}
-            Err(InterpreterError::ReturnValue(val)) => {
-              return Ok(call1("Return", *val));
-            }
-            Err(e) => return Err(e),
-          }
+    // `While` runs the body only while the test is literally `True`. Any
+    // other result (`False`, a number, an unassigned symbol) ends the loop
+    // quietly; `Until` goes on with them, and runs its body first.
+    if !until || iterations > 0 {
+      let test = match evaluate_expr_to_expr(&args[0]) {
+        Err(
+          InterpreterError::BreakSignal | InterpreterError::ContinueSignal,
+        ) => {
+          break;
         }
-        iterations += 1;
-        if iterations >= MAX_ITERATIONS {
-          return Err(InterpreterError::EvaluationError(
-            "While: maximum iterations exceeded".into(),
-          ));
-        }
+        other => other?,
+      };
+      if (as_bool(&test) == Some(true)) == until {
+        break;
       }
-      // `While` runs the body only while the test is literally `True`.
-      // Any other result — `False`, a number, an unassigned symbol — ends
-      // the loop quietly, exactly as wolframscript does.
-      _ => break,
+    }
+    if args.len() == 2 {
+      match evaluate_expr_to_expr(&args[1]) {
+        // A `Return` ends the loop and is passed up.
+        Ok(val) if crate::evaluator::is_literal_return(&val) => {
+          return Ok(val);
+        }
+        Ok(_) => {}
+        Err(InterpreterError::BreakSignal) => break,
+        Err(InterpreterError::ContinueSignal) => {}
+        Err(e) => return Err(e),
+      }
+    }
+    iterations += 1;
+    if iterations >= MAX_ITERATIONS {
+      return Err(InterpreterError::EvaluationError(format!(
+        "{name}: maximum iterations exceeded"
+      )));
     }
   }
 
@@ -3443,14 +3456,92 @@ fn bc_drop_redundant_clauses(
   })
 }
 
+fn is_truth_value(e: &Expr) -> bool {
+  matches!(e, Expr::Identifier(s) if s == "True" || s == "False")
+}
+
+/// `expr` where `condition` holds: `True` or `False` where the condition
+/// decides it, and with the values of the variables that it fixes.
+fn under_condition(
+  expr: &Expr,
+  condition: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let literals: Vec<Expr> = match condition {
+    Expr::FunctionCall { name, args } if name == "And" => args.to_vec(),
+    other => vec![other.clone()],
+  };
+  let mut value = expr.clone();
+  let mut fixed = true;
+  for literal in &literals {
+    match literal {
+      Expr::Identifier(v) if v != "True" && v != "False" => {
+        value = crate::syntax::substitute_variable(&value, v, &bool_expr(true));
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Not" && matches!(&args[..], [Expr::Identifier(_)]) =>
+      {
+        if let Expr::Identifier(v) = &args[0] {
+          value =
+            crate::syntax::substitute_variable(&value, v, &bool_expr(false));
+        }
+      }
+      _ => fixed = false,
+    }
+  }
+  if fixed {
+    return crate::evaluator::evaluate_expr_to_expr(&value);
+  }
+  if !matches!(condition, Expr::FunctionCall { name, .. }
+    if matches!(name.as_str(), "And" | "Or" | "Not" | "Xor" | "Implies" | "Equivalent" | "Nand" | "Nor"))
+  {
+    return Ok(expr.clone());
+  }
+  let follows = |e: Expr| {
+    crate::evaluator::evaluate_expr_to_expr(&call1(
+      "TautologyQ",
+      call("Implies", vec![condition.clone(), e]),
+    ))
+    .map(|v| matches!(&v, Expr::Identifier(s) if s == "True"))
+  };
+  if follows(expr.clone())? {
+    return Ok(bool_expr(true));
+  }
+  if follows(call1("Not", expr.clone()))? {
+    return Ok(bool_expr(false));
+  }
+  Ok(expr.clone())
+}
+
 /// BooleanConvert[expr] or BooleanConvert[expr, form]
 /// Convert boolean expressions to different normal forms.
 /// Supported forms: "DNF"/"SOP", "CNF"/"POS", "AND", "OR", "NAND", "NOR",
 /// "IMPLIES", "ANF", "IF"/"BDT", "BFF", or default (DNF).
 pub fn boolean_convert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // With a condition as well, the form has to be one.
+  if let [expr, form, _] = args {
+    if !matches!(form, Expr::String(_)) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "BooleanConvert::bform: {} is not a valid Boolean expression form \
+         specification.",
+        &[form],
+      ));
+      return Ok(unevaluated("BooleanConvert", args));
+    }
+    let expr = &under_condition(expr, &args[2])?;
+    if is_truth_value(expr) {
+      return Ok(expr.clone());
+    }
+    let converted = boolean_convert_ast(&[expr.clone(), form.clone()])?;
+    return Ok(match &converted {
+      Expr::FunctionCall { name, .. } if name == "BooleanConvert" => {
+        unevaluated("BooleanConvert", args)
+      }
+      _ => converted,
+    });
+  }
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
-      "BooleanConvert expects 1 or 2 arguments".into(),
+      "BooleanConvert expects 1 to 3 arguments".into(),
     ));
   }
 
@@ -3524,8 +3615,15 @@ pub fn boolean_convert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
         form
       }
-      // Anything else asks for the default.
-      _ => "DNF".to_string(),
+      // Anything else is a condition, under the default form.
+      condition => {
+        let value = under_condition(&args[0], condition)?;
+        return if is_truth_value(&value) {
+          Ok(value)
+        } else {
+          boolean_convert_ast(&[value])
+        };
+      }
     }
   } else {
     "DNF".to_string()

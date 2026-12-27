@@ -4813,6 +4813,17 @@ pub fn fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::functions::calculus_ast::emit_invalid_variable("General", bad);
     return Ok(unevaluated("Fit", args));
   }
+  if crate::evaluator::dispatch::argument_messages::infinite_or_indeterminate_entry(
+    &args[0],
+  )
+  .is_some()
+  {
+    crate::emit_message(
+      "Fit::fitm: Unable to solve for the fit parameters; the design matrix \
+       is nonrectangular, non-numerical or could not be inverted.",
+    );
+    return Ok(unevaluated("Fit", args));
+  }
   // No basis functions: nothing to fit (wolframscript never returns).
   if matches!(&args[1], Expr::List(b) if b.is_empty()) {
     return Ok(unevaluated("Fit", args));
@@ -14257,6 +14268,11 @@ fn triangularize_ast(args: &[Expr], upper: bool) -> Expr {
 
   let nrows = rows.len();
   let mut result_rows = Vec::with_capacity(nrows);
+  // A matrix with machine numbers gets machine zeros.
+  let inexact = rows.iter().any(|row| {
+    matches!(row, Expr::List(cols)
+      if cols.iter().any(|c| matches!(c, Expr::Real(_))))
+  });
 
   for (i, row) in rows.iter().enumerate() {
     match row {
@@ -14273,6 +14289,8 @@ fn triangularize_ast(args: &[Expr], upper: bool) -> Expr {
           };
           if keep {
             new_cols.push(elem.clone());
+          } else if inexact {
+            new_cols.push(Expr::Real(0.0));
           } else {
             new_cols.push(Expr::Integer(0));
           }
@@ -21241,6 +21259,9 @@ pub fn linear_solve_modulus_ast(
   let rows = a.len();
   let cols = a[0].len();
   if b_cols.iter().any(|b| b.len() != rows) {
+    crate::emit_message(
+      "LinearSolve::lslc: Coefficient matrix and target vector(s) or matrix do not have the same dimensions.",
+    );
     return Ok(la_unevaluated("LinearSolve", args));
   }
   let mut solutions: Vec<Vec<i128>> = Vec::new();

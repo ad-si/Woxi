@@ -417,6 +417,32 @@ fn serialized_spec_rank(spec: &Expr) -> usize {
   }
 }
 
+/// Reports what is no attribute in the third argument of a `Function`.
+fn report_unknown_attributes(attrs: &Expr) -> bool {
+  let all = match attrs {
+    Expr::List(items) => &items[..],
+    one => std::slice::from_ref(one),
+  };
+  let unknown: Vec<&Expr> = all
+    .iter()
+    .filter(|a| {
+      !matches!(a, Expr::Identifier(n)
+        if crate::evaluator::attributes::Attributes::mask(n)
+          != crate::evaluator::attributes::Attributes::None)
+    })
+    .collect();
+  // (The attributes are looked at twice, for the arguments and the body.)
+  for _ in 0..2 {
+    for a in &unknown {
+      crate::emit_message(&format!(
+        "Attributes::attnf: {} is not a known attribute.",
+        crate::syntax::expr_to_output(a)
+      ));
+    }
+  }
+  !unknown.is_empty()
+}
+
 /// Whether the attribute argument of `Function[params, body, attrs]` (a
 /// symbol or a list of symbols) contains `Listable`.
 fn function_attrs_listable(attrs: &Expr) -> bool {
@@ -932,6 +958,17 @@ pub(crate) fn differentiate_function_body(
   let mut current = crate::syntax::substitute_slots(body, &dummy_exprs);
 
   for (i, &n_i) in orders.iter().enumerate() {
+    // A negative order integrates.
+    for _ in n_i..0 {
+      current = crate::evaluator::evaluate_function_call_ast(
+        "Integrate",
+        &[current, dummy_exprs[i].clone()],
+      )
+      .ok()?;
+      if crate::functions::dsolve_tools::mentions_head(&current, "Integrate") {
+        return None;
+      }
+    }
     if n_i <= 0 {
       continue;
     }
@@ -998,6 +1035,17 @@ fn differentiate_named_function_body(
   let mut current = body.clone();
 
   for (param, &n_i) in params.iter().zip(orders.iter()) {
+    // A negative order integrates.
+    for _ in n_i..0 {
+      current = crate::evaluator::evaluate_function_call_ast(
+        "Integrate",
+        &[current, Expr::Identifier(param.clone())],
+      )
+      .ok()?;
+      if crate::functions::dsolve_tools::mentions_head(&current, "Integrate") {
+        return None;
+      }
+    }
     if n_i <= 0 {
       continue;
     }
@@ -1558,7 +1606,8 @@ fn try_apply_curry(
   new_args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
   let (f, perm, acc) = parse_curry_form(func)?;
-  let n = perm.len();
+  // As many arguments as the highest slot, which may appear repeatedly.
+  let n = perm.iter().copied().max()?;
   let mut collected = acc;
   collected.extend_from_slice(new_args);
 
@@ -1576,7 +1625,7 @@ fn try_apply_curry(
   }
 
   // Arrange the first `n` collected arguments by the permutation.
-  let mut head_args = Vec::with_capacity(n);
+  let mut head_args = Vec::with_capacity(perm.len());
   for &src in &perm {
     if src < 1 || src > collected.len() {
       // Out-of-range slot: leave unevaluated.
@@ -2012,22 +2061,11 @@ fn try_sub_value_curried_match(
         }
         return Some(Ok(raw));
       }
-      // The rule body is a definition body, so a `Return` raised inside it
-      // (directly or through Block/Module/While/For) ends the call with its
-      // value instead of escaping to the caller.
+      // The rule body is a definition body: a `Return` in it ends the call
+      // with its value.
       return Some(
-        match crate::evaluator::pattern_matching::apply_bindings(
-          body, &bindings,
-        ) {
-          Err(InterpreterError::ReturnValue(val)) => Ok(*val),
-          Ok(ref ret) if crate::evaluator::is_literal_return(ret) => {
-            let Expr::FunctionCall { args, .. } = ret else {
-              unreachable!();
-            };
-            Ok(args[0].clone())
-          }
-          other => other,
-        },
+        crate::evaluator::pattern_matching::apply_bindings(body, &bindings)
+          .map(crate::evaluator::take_return),
       );
     }
   }
@@ -4567,10 +4605,11 @@ body,
         new_args.extend(func_args.iter().cloned());
         evaluate_function_call_ast(name, &new_args)
       } else if name == "Function"
-        && func_args.len() == 2
-        && crate::evaluator::dispatch::structural::report_invalid_parameters(
-          func_args,
-        )
+        && (func_args.len() == 2
+          && crate::evaluator::dispatch::structural::report_invalid_parameters(
+            func_args,
+          )
+          || func_args.len() == 3 && report_unknown_attributes(&func_args[2]))
       {
         Ok(Expr::CurriedCall {
           func: Box::new(func.clone()),
@@ -5193,8 +5232,17 @@ fn apply_transformation_function(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
+    let function = call1("TransformationFunction", matrix.clone());
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "TransformationFunction::argx: ",
+      &function,
+      &format!(
+        " called with {} arguments; 1 argument is expected.",
+        args.len()
+      ),
+    ));
     return Ok(Expr::CurriedCall {
-      func: Box::new(call1("TransformationFunction", matrix.clone())),
+      func: Box::new(function),
       args: args.to_vec(),
     });
   }
@@ -5246,7 +5294,21 @@ fn apply_transformation_function(
       .iter()
       .map(|pt| apply_transformation_function(matrix, std::slice::from_ref(pt)))
       .collect();
-    return Ok(Expr::List(mapped?.into()));
+    let mapped = Expr::List(mapped?.into());
+    // Numeric points are machine numbers as soon as one coordinate is.
+    let entries = || match &mapped {
+      Expr::List(points) => points.iter().flat_map(|p| match p {
+        Expr::List(cells) => cells.to_vec(),
+        other => vec![other.clone()],
+      }),
+      _ => unreachable!(),
+    };
+    if entries().any(|e| matches!(e, Expr::Real(_)))
+      && entries().all(|e| crate::functions::predicate_ast::is_numeric_q(&e))
+    {
+      return evaluate_expr_to_expr(&call1("N", mapped));
+    }
+    return Ok(mapped);
   }
 
   if let Some(mapped) = apply_machine_transformation(rows, coords) {
@@ -5294,7 +5356,9 @@ fn apply_transformation_function(
         .collect(),
     ))?;
     // Only rescale when the homogeneous coordinate is not the constant 1.
-    if !matches!(&h, Expr::Integer(1)) {
+    if !matches!(&h, Expr::Integer(1))
+      && !matches!(&h, Expr::Real(v) if *v == 1.0)
+    {
       for comp in &mut result {
         *comp = evaluate_expr_to_expr(&div2(comp.clone(), h.clone()))?;
       }

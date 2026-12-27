@@ -1018,7 +1018,6 @@ pub fn mean_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // (1 - ns/nt)*(-n + nt), but Woxi's Times canonicalization orders
         // those two factors the other way, diverging from wolframscript.
         | "HypergeometricDistribution"
-        // Mean only: the Variance closed form involves Hypergeometric2F1.
         | "WaringYuleDistribution"
     ) =>
     {
@@ -1489,6 +1488,7 @@ pub fn variance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         | "LogisticDistribution"
         | "GeometricDistribution"
         | "LogSeriesDistribution"
+        | "WaringYuleDistribution"
         | "NakagamiDistribution"
         | "LogLogisticDistribution"
         | "CauchyDistribution"
@@ -3930,6 +3930,72 @@ fn skellam_central_moment(a: &Expr, b: &Expr, n: i128) -> Expr {
   plus(terms)
 }
 
+/// The moment of order `n` of a Gumbel or extreme value distribution, whose
+/// cumulants are `b^k PolyGamma[k - 1, 1]`.
+fn extreme_value_moment(dist: &Expr, n: i128, central: bool) -> Option<Expr> {
+  let (a, b) = two_params_of(dist, "GumbelDistribution").or_else(|| {
+    two_params_of(dist, "ExtremeValueDistribution").map(|(a, b)| (a, neg(b)))
+  })?;
+  if !(3..=60).contains(&n) {
+    return None;
+  }
+  let binomial = |n: i128, k: i128| {
+    call("Binomial", vec![Expr::Integer(n), Expr::Integer(k)])
+  };
+  // The moments of the standard form from its cumulants.
+  let mut moments = vec![Expr::Integer(1), Expr::Integer(0)];
+  for m in 2..=n {
+    let terms = (2..=m)
+      .map(|k| {
+        times(vec![
+          binomial(m - 1, k - 1),
+          call("PolyGamma", vec![Expr::Integer(k - 1), Expr::Integer(1)]),
+          moments[(m - k) as usize].clone(),
+        ])
+      })
+      .collect();
+    let sum = call1("Expand", plus(terms));
+    moments.push(crate::evaluator::evaluate_expr_to_expr(&sum).ok()?);
+  }
+  let scaled = |k: i128| {
+    let power = pow2(b.clone(), Expr::Integer(k));
+    match &moments[k as usize] {
+      Expr::FunctionCall { name, args } if name == "Plus" => plus(
+        args
+          .iter()
+          .map(|t| times2(power.clone(), t.clone()))
+          .collect(),
+      ),
+      one => times2(power, one.clone()),
+    }
+  };
+  if central {
+    return Some(scaled(n));
+  }
+  let mean = minus2(
+    a,
+    times2(b.clone(), crate::helpers::const_expr("EulerGamma")),
+  );
+  Some(plus(
+    (0..=n)
+      .map(|k| {
+        let factor =
+          times2(binomial(n, k), pow2(mean.clone(), Expr::Integer(n - k)));
+        let moment = scaled(k);
+        match &moment {
+          Expr::FunctionCall { name, args } if name == "Plus" => plus(
+            args
+              .iter()
+              .map(|t| times2(factor.clone(), t.clone()))
+              .collect(),
+          ),
+          _ => times2(factor, moment.clone()),
+        }
+      })
+      .collect(),
+  ))
+}
+
 fn distribution_moment(
   dist: &Expr,
   n_expr: &Expr,
@@ -3939,6 +4005,9 @@ fn distribution_moment(
     Some(v) if v >= 0.0 && v.fract() == 0.0 => v as i128,
     _ => return Ok(None),
   };
+  if let Some(moment) = extreme_value_moment(dist, n, central) {
+    return crate::evaluator::evaluate_expr_to_expr(&moment).map(Some);
+  }
   let var = fresh_moment_var(dist);
 
   // A Laplace distribution centered at 0 has equal raw and central moments.
@@ -4544,11 +4613,65 @@ fn known_shape_moment(which: &str, dist: &Expr) -> Option<Expr> {
   };
   let skewness = which == "Skewness";
   match (name.as_str(), &args[..]) {
+    // The third moment exists for the normal limit alone.
+    ("StableDistribution", [_, a, _, _, _]) => {
+      Some(crate::functions::primitive_rules::form(
+        "Piecewise[{{v$, a$ == 2}}, Indeterminate]",
+        &[
+          ("a$", a),
+          ("v$", &Expr::Integer(if skewness { 0 } else { 3 })),
+        ],
+      ))
+    }
     ("MultinormalDistribution", [Expr::List(mean), Expr::List(_)]) => {
       let each = Expr::Integer(if skewness { 0 } else { 3 });
       Some(Expr::List(vec![each; mean.len()].into()))
     }
     ("VonMisesDistribution", [_, _]) if skewness => Some(Expr::Integer(0)),
+    // The location changes neither.
+    ("FrechetDistribution", [a, b, _]) => {
+      crate::evaluator::evaluate_function_call_ast(
+        which,
+        &[call("FrechetDistribution", vec![a.clone(), b.clone()])],
+      )
+      .ok()
+    }
+    ("SuzukiDistribution", [_, n]) => {
+      let form = crate::syntax::string_to_expr(if skewness {
+        "(2 Sqrt[Pi] (-6 E^n^2 + 3 E^(3 n^2) + Pi))/(4 E^n^2 - Pi)^(3/2)"
+      } else {
+        "(32 E^(6 n^2) + 24 E^n^2 Pi - 24 E^(3 n^2) Pi - 3 Pi^2)/\
+         (4 E^n^2 - Pi)^2"
+      })
+      .ok()?;
+      crate::evaluator::evaluate_expr_to_expr(
+        &crate::syntax::substitute_variable(&form, "n", n),
+      )
+      .ok()
+    }
+    ("WaringYuleDistribution", [a] | [a, _]) => {
+      let least = if skewness { 3 } else { 4 };
+      let value = match (skewness, args.len()) {
+        (true, 1) => "(Sqrt[a$ - 2] (1 + a$)^2)/((a$ - 3) a$)",
+        (false, 1) => {
+          "((a$ - 2) (11 + a$ (-6 + a$ (12 + a$))))/((a$ - 4) (a$ - 3) a$)"
+        }
+        (true, _) => {
+          "((1 + a$) (-1 + a$ + 2 b$))/((a$ - 3) \
+           Sqrt[(a$ b$ (-1 + a$ + b$))/(a$ - 2)])"
+        }
+        (false, _) => {
+          "((a$ - 2) ((a$ - 1)^2 a$ (5 + a$) + 3 (a$ - 1) (2 + a$ + 3 a$^2) \
+           b$ + 3 (2 + a$ + 3 a$^2) b$^2))/((a$ - 4) (a$ - 3) a$ b$ \
+           (-1 + a$ + b$))"
+        }
+      };
+      let b = args.get(1).cloned().unwrap_or(Expr::Integer(1));
+      Some(crate::functions::primitive_rules::form(
+        &format!("Piecewise[{{{{{value}, a$ > {least}}}}}, Indeterminate]"),
+        &[("a$", a), ("b$", &b)],
+      ))
+    }
     ("NoncentralFRatioDistribution", [_, m, _]) => {
       let least = if skewness { 6.0 } else { 8.0 };
       try_eval_to_f64(m)
@@ -5232,6 +5355,7 @@ fn quantile_single(sorted: &[&Expr], q: &Expr) -> Expr {
         );
       }
     }
+    _ if let Some(value) = try_eval_to_f64(q) => value,
     _ => {
       return call(
         "Quantile",
@@ -7522,7 +7646,8 @@ pub fn group_orbits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut orbits: Vec<Vec<i128>> = Vec::new();
   for &p in &seeds {
     let orb = orbit_of(p);
-    if !orbits.contains(&orb) {
+    // (A point that nothing moves counts as often as it is given.)
+    if orb.len() == 1 || !orbits.contains(&orb) {
       orbits.push(orb);
     }
   }
@@ -7905,9 +8030,6 @@ pub fn covariance_function_data(
   let n = items.len();
   // The lag magnitude must be strictly less than the series length.
   if h.unsigned_abs() >= n as u128 {
-    crate::emit_message(&format!(
-      "CovarianceFunction::bdlag: The lag specification {h} should be a symbol, an integer with magnitude less than the length of the data or a range specification indicating such integers."
-    ));
     return Some(Ok(call(
       "CovarianceFunction",
       vec![data.clone(), lag.clone()],
@@ -7926,6 +8048,76 @@ pub fn covariance_function_data(
   let sum = plus(terms);
   let result = div2(sum, Expr::Integer(n as i128));
   Some(crate::evaluator::evaluate_expr_to_expr(&result))
+}
+
+/// `name[data, spec]` for the correlation functions of a time series at a lag
+/// specification that is no single admissible integer: `{h}` runs from 0 (a
+/// partial correlation from 1) to `h`, `{h1, h2}` and `{h1, h2, dh}` between
+/// their ends. `None` for a single lag in range, and for anything but data.
+pub fn lag_range_ast(name: &str, args: &[Expr]) -> Option<Expr> {
+  let [data, spec] = args else {
+    return None;
+  };
+  let n = series_values(data)?.len() as i128;
+  if n == 0 {
+    return None;
+  }
+  let partial = name == "PartialCorrelationFunction";
+  let valid = |h: i128| h.abs() < n && !(partial && h == 0);
+  let range = |from: i128, to: i128, step: i128| -> Option<Vec<i128>> {
+    if step == 0 || !valid(to) || !valid(from) {
+      return None;
+    }
+    let step = if (to - from) * step < 0 { -step } else { step };
+    let mut lags = Vec::new();
+    let mut h = from;
+    while (step > 0 && h <= to) || (step < 0 && h >= to) {
+      if !(partial && h == 0) {
+        lags.push(h);
+      }
+      h += step;
+    }
+    Some(lags)
+  };
+  let lags = match spec {
+    Expr::Integer(h) if valid(*h) => return None,
+    Expr::List(bounds) => match &bounds[..] {
+      [Expr::Integer(to)] => {
+        let from = i128::from(partial);
+        if *to < 0 {
+          range(*to, -from, 1)
+        } else {
+          range(from, *to, 1)
+        }
+      }
+      [Expr::Integer(from), Expr::Integer(to)] => range(*from, *to, 1),
+      [Expr::Integer(from), Expr::Integer(to), Expr::Integer(step)] => {
+        range(*from, *to, *step)
+      }
+      _ => None,
+    },
+    _ => None,
+  };
+  let Some(lags) = lags else {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::bdlag: The lag specification "),
+      spec,
+      if partial {
+        " should be a symbol, a nonzero integer with magnitude less than the \
+         length of the data or a range specification indicating such integers."
+      } else {
+        " should be a symbol, an integer with magnitude less than the length \
+         of the data or a range specification indicating such integers."
+      },
+    ));
+    return Some(unevaluated(name, args));
+  };
+  Some(Expr::List(
+    lags
+      .into_iter()
+      .map(|h| call(name, vec![data.clone(), Expr::Integer(h)]))
+      .collect(),
+  ))
 }
 
 /// AbsoluteCorrelationFunction[data, hspec] — the non-centered second
@@ -7947,54 +8139,20 @@ pub fn absolute_correlation_function_ast(
     return unevaluated();
   }
   let n = items.len();
-  let bdlag = || {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      "AbsoluteCorrelationFunction::bdlag: The lag specification ",
-      &args[1],
-      " should be a symbol, an integer with magnitude less than the length of the data or a range specification indicating such integers.",
-    ));
+  let Expr::Integer(h) = &args[1] else {
+    return unevaluated();
   };
-  let single = |h: i128| -> Result<Expr, InterpreterError> {
-    let h_us = h.unsigned_abs() as usize;
-    let terms: Vec<Expr> = (0..(n - h_us))
-      .map(|t| times2(items[t].clone(), items[t + h_us].clone()))
-      .collect();
-    crate::evaluator::evaluate_expr_to_expr(&div2(
-      plus(terms),
-      Expr::Integer(n as i128),
-    ))
-  };
-  let lags: Vec<i128> = match &args[1] {
-    Expr::Integer(h) => vec![*h],
-    Expr::List(spec) => {
-      let ints: Option<Vec<i128>> = spec
-        .iter()
-        .map(|e| match e {
-          Expr::Integer(v) => Some(*v),
-          _ => None,
-        })
-        .collect();
-      match ints.as_deref() {
-        Some([hmax]) => (0..=*hmax).collect(),
-        Some([h1, h2]) if h1 <= h2 => (*h1..=*h2).collect(),
-        _ => return unevaluated(),
-      }
-    }
-    _ => return unevaluated(),
-  };
-  if lags.iter().any(|h| h.unsigned_abs() >= n as u128) {
-    bdlag();
+  let h = h.unsigned_abs() as usize;
+  if h >= n {
     return unevaluated();
   }
-  let mut values = Vec::with_capacity(lags.len());
-  for h in &lags {
-    values.push(single(*h)?);
-  }
-  if matches!(&args[1], Expr::Integer(_)) {
-    Ok(values.into_iter().next().unwrap())
-  } else {
-    Ok(Expr::List(values.into()))
-  }
+  let terms: Vec<Expr> = (0..(n - h))
+    .map(|t| times2(items[t].clone(), items[t + h].clone()))
+    .collect();
+  crate::evaluator::evaluate_expr_to_expr(&div2(
+    plus(terms),
+    Expr::Integer(n as i128),
+  ))
 }
 
 /// CovarianceFunction[proc, s, t] gives the autocovariance Cov[X_s, X_t]
@@ -9418,6 +9576,20 @@ pub fn cumulant_generating_function_ast(
       ]))),
     ])),
     // a*t + Log[(-1 + E^((-a + b)*t))/((-a + b)*t)]
+    ("LogisticDistribution", [m, b]) => Some(minus2(
+      times2(m.clone(), t.clone()),
+      log(call1(
+        "Sinc",
+        times(vec![b.clone(), const_expr("Pi"), t.clone()]),
+      )),
+    )),
+    ("GumbelDistribution", [a, b]) => Some(plus2(
+      times2(a.clone(), t.clone()),
+      call1(
+        "LogGamma",
+        plus2(Expr::Integer(1), times2(b.clone(), t.clone())),
+      ),
+    )),
     ("UniformDistribution", [Expr::List(bounds)]) if bounds.len() == 2 => {
       let (a, b) = (bounds[0].clone(), bounds[1].clone());
       let span = || plus(vec![neg1(a.clone()), b.clone()]);
@@ -9721,10 +9893,12 @@ pub fn partial_correlation_function_ast(
   let [series, Expr::Integer(h)] = args else {
     return Ok(uneval());
   };
-  if *h < 1 {
+  let is_process = extract_arma_params(series).is_some();
+  if *h == 0 || *h < 0 && is_process {
     return Ok(uneval());
   }
-  let is_process = extract_arma_params(series).is_some();
+  // The correlation at a lag and its negative agree.
+  let h = &h.abs();
   let values = if is_process {
     None
   } else {
@@ -9733,16 +9907,6 @@ pub fn partial_correlation_function_ast(
       None => return Ok(uneval()),
     }
   };
-  if let Some(Expr::List(values)) = &values
-    && *h >= values.len() as i128
-  {
-    crate::emit_message(&format!(
-      "PartialCorrelationFunction::bdlag: The lag specification {h} should \
-       be a symbol, an integer with magnitude less than the length of the \
-       data or a range specification indicating such integers.",
-    ));
-    return Ok(uneval());
-  }
   let mut rho: Vec<Expr> = Vec::with_capacity(*h as usize);
   for k in 1..=*h {
     let r = match &values {
@@ -9842,11 +10006,6 @@ pub fn correlation_function_ast(
   let data = &values;
   let n = data.len() as i128;
   if k.abs() >= n {
-    crate::emit_message(&format!(
-      "CorrelationFunction::bdlag: The lag specification {k} should be a \
-       symbol, an integer with magnitude less than the length of the data \
-       or a range specification indicating such integers.",
-    ));
     return Ok(uneval());
   }
   let lag = k.unsigned_abs() as usize;
@@ -10484,11 +10643,33 @@ pub fn group_stabilizer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(args[0].clone());
   }
   let mut pts: Vec<usize> = Vec::new();
+  // Points that no element moves do not matter.
+  let mut other = false;
   for p in pt_items {
     match p {
       Expr::Integer(v) if *v >= 1 => pts.push(*v as usize),
-      _ => return Ok(unevaluated()),
+      Expr::Integer(_) => {}
+      _ => other = true,
     }
+  }
+  let small = match &args[0] {
+    Expr::FunctionCall { name, args: n }
+      if matches!(name.as_str(), "CyclicGroup" | "DihedralGroup") =>
+    {
+      matches!(n.first(), Some(Expr::Integer(n))
+        if pts.iter().all(|p| *p as i128 > *n))
+    }
+    _ => pts.is_empty(),
+  };
+  if small {
+    if !other {
+      return Ok(args[0].clone());
+    }
+    let generators = crate::evaluator::evaluate_function_call_ast(
+      "GroupGenerators",
+      &args[..1],
+    )?;
+    return Ok(call1("PermutationGroup", generators));
   }
   let permutation_group =
     |gens: Vec<Expr>| call1("PermutationGroup", Expr::List(gens.into()));

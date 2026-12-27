@@ -201,6 +201,17 @@ pub fn hypergeometric_pfq_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let z = &args[2];
 
+  // Without a series left, only its precision matters.
+  if a_list.iter().any(|a| matches!(a, Expr::Integer(0)))
+    && a_list
+      .iter()
+      .chain(b_list.iter())
+      .chain(std::iter::once(z))
+      .any(|e| matches!(e, Expr::Real(_)))
+  {
+    return Ok(Expr::Real(1.0));
+  }
+
   // HypergeometricPFQ[{a...}, {b...}, 0] = 1
   match z {
     Expr::Integer(0) => return Ok(Expr::Integer(1)),

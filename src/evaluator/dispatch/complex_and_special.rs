@@ -34,6 +34,13 @@ pub fn dispatch_complex_and_special(
         .collect();
       return Some(Ok(call1("Dispatch", Expr::List(rules.into()))));
     }
+    // (Another argument means nothing.)
+    "Dispatch" if args.len() == 2 => {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        "Dispatch",
+        &args[..1],
+      ));
+    }
     // Nothing as a head reduces any expression to Nothing.
     "Nothing" if !args.is_empty() => {
       return Some(Ok(Expr::Identifier("Nothing".to_string())));
@@ -961,6 +968,11 @@ pub fn dispatch_complex_and_special(
     // ReplaceAll and ReplaceRepeated function call forms
     "ReplaceAll" if args.len() == 2 => {
       let rules = unwrap_dispatch(&args[1]);
+      if let Some(results) =
+        crate::evaluator::core_eval::replace_by_each_list(name, &args[0], rules)
+      {
+        return Some(results);
+      }
       // Same rules-shape validation as the `/.` operator form.
       if crate::evaluator::core_eval::reject_invalid_replace_rules(
         "ReplaceAll",
@@ -1004,6 +1016,11 @@ pub fn dispatch_complex_and_special(
     }
     "Replace" if args.len() == 2 => {
       let rules = unwrap_dispatch(&args[1]);
+      if let Some(results) =
+        crate::evaluator::core_eval::replace_by_each_list(name, &args[0], rules)
+      {
+        return Some(results);
+      }
       if crate::evaluator::core_eval::reject_invalid_replace_rules(
         "Replace", rules,
       ) {
@@ -1030,6 +1047,16 @@ pub fn dispatch_complex_and_special(
       };
       if max_matches == Some(0) {
         return Some(Ok(Expr::List(vec![].into())));
+      }
+
+      let rules = unwrap_dispatch(&args[1]);
+      if !matches!(rules, Expr::List(items)
+        if items.iter().all(|i| matches!(i, Expr::List(_))))
+        && crate::evaluator::core_eval::reject_invalid_replace_rules(
+          name, rules,
+        )
+      {
+        return Some(Ok(unevaluated(name, args)));
       }
 
       // ReplaceList[expr, Dispatch[rules], ...] behaves like the plain rules.
@@ -2270,11 +2297,80 @@ pub fn dispatch_complex_and_special(
         Expr::FunctionCall { name: dname, .. }
           if dname.ends_with("Distribution") =>
         {
-          let numeric_of = |stat: &str| -> Option<f64> {
-            let expr = call("N", vec![call1(stat, args[0].clone())]);
-            let value = crate::evaluator::evaluate_expr_to_expr(&expr).ok()?;
+          use crate::functions::math_ast::is_discrete_distribution;
+          if is_discrete_distribution(&args[0]) {
+            return unevaluated();
+          }
+          // A symmetric distribution has its mean and standard deviation.
+          if matches!(
+            dname.as_str(),
+            "NormalDistribution" | "UniformDistribution"
+          ) && crate::evaluator::has_free_symbols(&args[0])
+          {
+            return Some(evaluate_expr_to_expr(&call(
+              "Around",
+              vec![
+                call1("Mean", args[0].clone()),
+                call1(
+                  "Simplify",
+                  call1(
+                    "PowerExpand",
+                    call1("StandardDeviation", args[0].clone()),
+                  ),
+                ),
+              ],
+            )));
+          }
+          let number = |expr: Expr| -> Option<f64> {
+            let value = crate::quietly(|| {
+              crate::evaluator::evaluate_expr_to_expr(&call1("N", expr))
+            })
+            .ok()?;
             crate::functions::math_ast::try_eval_to_f64(&value)
           };
+          let numeric_of = |stat: &str| number(call1(stat, args[0].clone()));
+          // Another one has its median, and the distances to the quantiles
+          // one standard deviation of a normal distribution away from it.
+          let quantile = |sigmas: i128| {
+            number(call(
+              "Quantile",
+              vec![
+                args[0].clone(),
+                call1(
+                  "N",
+                  call(
+                    "CDF",
+                    vec![
+                      call("NormalDistribution", vec![]),
+                      Expr::Integer(sigmas),
+                    ],
+                  ),
+                ),
+              ],
+            ))
+          };
+          if let (Some(median), Some(low), Some(high)) =
+            (quantile(0), quantile(-1), quantile(1))
+          {
+            let (below, above) = (median - low, high - median);
+            let scale = below.abs().max(above.abs());
+            let deviation = numeric_of("StandardDeviation");
+            if (below - above).abs() > 1e-6 * scale {
+              return Some(Ok(call(
+                "Around",
+                vec![
+                  Expr::Real(median),
+                  Expr::List(vec![Expr::Real(below), Expr::Real(above)].into()),
+                ],
+              )));
+            }
+            if deviation.is_none() {
+              return Some(Ok(call(
+                "Around",
+                vec![Expr::Real(median), Expr::Real(above)],
+              )));
+            }
+          }
           if let (Some(mean), Some(sd)) =
             (numeric_of("Mean"), numeric_of("StandardDeviation"))
           {
@@ -2412,6 +2508,11 @@ pub fn dispatch_complex_and_special(
           _ => {}
         }
       }
+      fn drop_sign(a: &mut Expr) {
+        if let Expr::Real(v) = a {
+          *v = v.abs();
+        }
+      }
       // (Anything beyond the uncertainty is carried along as it is.)
       for a in new_args.iter_mut().take(2) {
         if let Expr::List(items) = a {
@@ -2425,6 +2526,14 @@ pub fn dispatch_complex_and_special(
         } else {
           promote_to_real(a);
         }
+      }
+      match &mut new_args[1] {
+        Expr::List(items) if items.len() == 2 => {
+          let mut sides = items.to_vec();
+          sides.iter_mut().for_each(drop_sign);
+          new_args[1] = Expr::List(sides.into());
+        }
+        one => drop_sign(one),
       }
       return Some(Ok(call("Around", new_args)));
     }
@@ -2466,6 +2575,18 @@ pub fn dispatch_complex_and_special(
       return Some(Ok(Expr::Raw(rendered)));
     }
 
+    // A string names the symbol.
+    "Default"
+      if let Some(Expr::String(symbol)) = args.first()
+        && symbol.starts_with(|c: char| c.is_alphabetic() || c == '$')
+        && symbol
+          .chars()
+          .all(|c| c.is_alphanumeric() || matches!(c, '$' | '`')) =>
+    {
+      let mut named = args.to_vec();
+      named[0] = Expr::Identifier(symbol.clone());
+      return Some(evaluate_expr_to_expr(&call("Default", named)));
+    }
     // Default[symbol] - return the default value for a built-in symbol
     "Default" if args.len() == 1 => {
       if let Expr::Identifier(sym) = &args[0]
@@ -14056,6 +14177,14 @@ fn polygon_coordinates(
       Expr::Integer(0)
     }
   };
+  if let Some(crossings) = polygon_crossings(pts) {
+    let mut all = pts.to_vec();
+    all.extend(crossings);
+    return crate::evaluator::evaluate_function_call_ast(
+      "Union",
+      &[Expr::List(all.into())],
+    );
+  }
   let mut terms = Vec::with_capacity(pts.len());
   for i in 0..pts.len() {
     let j = (i + 1) % pts.len();
@@ -14083,6 +14212,59 @@ fn polygon_coordinates(
     "Sort",
     &[Expr::List(pts.clone())],
   )
+}
+
+/// The points in which edges of a polygon with rational vertices cross
+/// inside of both edges. `None` if there are none.
+fn polygon_crossings(points: &[Expr]) -> Option<Vec<Expr>> {
+  use crate::functions::math_ast::expr_to_rational;
+  let points = points
+    .iter()
+    .map(|p| match p {
+      Expr::List(c) if c.iter().all(|x| expr_to_rational(x).is_some()) => {
+        Some((c[0].clone(), c[1].clone()))
+      }
+      _ => None,
+    })
+    .collect::<Option<Vec<_>>>()?;
+  let value = |e: Expr| evaluate_expr_to_expr(&e).ok();
+  let difference = |a: &Expr, b: &Expr| value(minus2(a.clone(), b.clone()));
+  let cross = |a: &(Expr, Expr), b: &(Expr, Expr)| {
+    value(minus2(
+      times2(a.0.clone(), b.1.clone()),
+      times2(a.1.clone(), b.0.clone()),
+    ))
+  };
+  let n = points.len();
+  let mut found = Vec::new();
+  for i in 0..n {
+    for j in i + 2..n {
+      let (a, c) = (&points[i], &points[j]);
+      let (b, d) = (&points[i + 1], &points[(j + 1) % n]);
+      let along = |from: &(Expr, Expr), to: &(Expr, Expr)| {
+        Some((difference(&to.0, &from.0)?, difference(&to.1, &from.1)?))
+      };
+      let (u, v, w) = (along(a, b)?, along(c, d)?, along(a, c)?);
+      let determinant = cross(&u, &v)?;
+      if matches!(determinant, Expr::Integer(0)) {
+        continue;
+      }
+      // Where on either edge the lines meet, from 0 to 1.
+      let s = value(div2(cross(&w, &v)?, determinant.clone()))?;
+      let t = value(div2(cross(&w, &u)?, determinant))?;
+      let inside =
+        |v: &Expr| expr_to_rational(v).is_some_and(|(p, q)| p > 0 && p < q);
+      if inside(&s) && inside(&t) {
+        let point = |start: &Expr, step: &Expr| {
+          value(plus2(start.clone(), times2(s.clone(), step.clone())))
+        };
+        found.push(Expr::List(
+          vec![point(&a.0, &u.0)?, point(&a.1, &u.1)?].into(),
+        ));
+      }
+    }
+  }
+  (!found.is_empty()).then_some(found)
 }
 
 /// The measure of a region with machine numbers has machine numbers.
@@ -18316,11 +18498,66 @@ fn find_sequence_function(
 
   // Try polynomial via finite differences
   if let Some(expr) = try_polynomial(&vals, &var_name) {
-    return Ok(expr);
+    return sequence_polynomial_form(expr, &var_name);
   }
 
   // If nothing works, return unevaluated
   Ok(unevaluated_call())
+}
+
+/// A polynomial with fractions is written over their common denominator, in
+/// factors for binomial coefficients and pentagonal numbers:
+/// `(n (1 + n))/2` and `(n (-1 + 3 n))/2`, but `(n + 3 n^2)/2`.
+fn sequence_polynomial_form(
+  polynomial: Expr,
+  var: &str,
+) -> Result<Expr, InterpreterError> {
+  let call1 = |head: &str, e: &Expr| {
+    crate::evaluator::evaluate_function_call_ast(head, std::slice::from_ref(e))
+  };
+  let together = call1("Together", &polynomial)?;
+  let denominator = call1("Denominator", &together)?;
+  if matches!(denominator, Expr::Integer(1)) {
+    return Ok(polynomial);
+  }
+  let numerator = call1("Numerator", &together)?;
+  let coefficients = |e: &Expr| -> Result<Vec<Expr>, InterpreterError> {
+    match &crate::evaluator::evaluate_function_call_ast(
+      "CoefficientList",
+      &[e.clone(), id_expr(var)],
+    )? {
+      Expr::List(c) => Ok(c.to_vec()),
+      _ => Ok(Vec::new()),
+    }
+  };
+  let whole = coefficients(&numerator)?;
+  if !matches!(whole.last(), Some(Expr::Integer(1..))) {
+    return Ok(together);
+  }
+  let factored = call1("Factor", &numerator)?;
+  let mut roots = Vec::new();
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(&factored)
+  {
+    if let [Expr::Integer(c), Expr::Integer(1)] = &coefficients(&factor)?[..] {
+      roots.push(-c);
+    } else {
+      roots.clear();
+      break;
+    }
+  }
+  roots.sort_unstable();
+  let falling = roots.len() + 1 == whole.len()
+    && roots.windows(2).all(|pair| pair[1] == pair[0] + 1);
+  let pentagonal = matches!(
+    &whole[..],
+    [Expr::Integer(0), Expr::Integer(-1), Expr::Integer(3)]
+  );
+  if falling || pentagonal {
+    crate::evaluator::evaluate_expr_to_expr(&div2(factored, denominator))
+  } else {
+    Ok(together)
+  }
 }
 
 /// Convert a rational (n, d) back to an Expr.
@@ -19499,7 +19736,7 @@ fn polygon_point_2d(v: &Expr) -> Option<(f64, f64)> {
 fn compute_polygon_angle(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("PolygonAngle", args));
   // Accept Polygon[pts] or Triangle[pts].
-  let verts: Vec<Expr> = match &args[0] {
+  let mut verts: Vec<Expr> = match &args[0] {
     Expr::FunctionCall { name, args: ra }
       if (name == "Polygon" || name == "Triangle") && !ra.is_empty() =>
     {
@@ -19510,7 +19747,17 @@ fn compute_polygon_angle(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => return unevaluated(),
   };
+  // A vertex that repeats its predecessor makes no edge.
+  verts.dedup_by(|b, a| expr_to_string(a) == expr_to_string(b));
+  while verts.len() > 1
+    && expr_to_string(&verts[0]) == expr_to_string(&verts[verts.len() - 1])
+  {
+    verts.pop();
+  }
   let n = verts.len();
+  if n < 3 {
+    return unevaluated();
+  }
 
   // Polygon orientation via the shoelace sum (numeric when possible): the
   // sign tells which turn direction corresponds to a convex vertex.
@@ -20211,7 +20458,20 @@ fn compute_angle_bisector(
   } else {
     plus(vec![normalized_leg(q1), normalized_leg(q2)])
   };
-  let dir = crate::evaluator::evaluate_expr_to_expr(&call1("Simplify", sum))?;
+  let mut dir =
+    crate::evaluator::evaluate_expr_to_expr(&call1("Simplify", sum))?;
+  // The bisector of a straight angle stands upright on it.
+  if matches!(&dir, Expr::List(d)
+    if d.iter().all(|c| matches!(c, Expr::Integer(0))))
+  {
+    dir = crate::evaluator::evaluate_expr_to_expr(&Expr::List(
+      vec![
+        minus2(q2[1].clone(), q1[1].clone()),
+        minus2(q1[0].clone(), q2[0].clone()),
+      ]
+      .into(),
+    ))?;
+  }
 
   Ok(call("InfiniteLine", vec![Expr::List(p.clone()), dir]))
 }

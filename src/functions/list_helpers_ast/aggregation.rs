@@ -379,14 +379,16 @@ fn distribution_median(name: &str, dargs: &[Expr]) -> Option<Expr> {
     return r.ok();
   }
   match name {
-    "ErlangDistribution" => crate::functions::math_ast::quantile_ast(&[
-      call(name, dargs.to_vec()),
-      crate::functions::math_ast::make_rational(1, 2),
-    ])
-    .ok()
-    .filter(
-      |q| !matches!(q, Expr::FunctionCall { name, .. } if name == "Quantile"),
-    ),
+    "ErlangDistribution" | "TruncatedDistribution" | "CensoredDistribution" => {
+      crate::functions::math_ast::quantile_ast(&[
+        call(name, dargs.to_vec()),
+        crate::functions::math_ast::make_rational(1, 2),
+      ])
+      .ok()
+      .filter(
+        |q| !matches!(q, Expr::FunctionCall { name, .. } if name == "Quantile"),
+      )
+    }
     "SinghMaddalaDistribution" | "BenktanderWeibullDistribution" => {
       crate::functions::quantile_distribution_closed_form(
         name,
@@ -1198,9 +1200,7 @@ pub fn gather_with_test_ast(
   let mut groups: Vec<Vec<Expr>> = Vec::new();
   'outer: for item in items {
     for group in &mut groups {
-      let result =
-        super::utilities::apply_func_to_two_args(test, &group[0], item)?;
-      if matches!(result, Expr::Identifier(ref s) if s == "True") {
+      if super::utilities::passes_same_test("Gather", test, &group[0], item)? {
         group.push(item.clone());
         continue 'outer;
       }

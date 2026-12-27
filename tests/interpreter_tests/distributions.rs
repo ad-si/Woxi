@@ -6604,14 +6604,18 @@ mod inverse_survival_function {
     assert!((n - 0.6744897501960817).abs() < 1e-8, "got {n}");
   }
 
-  // An unsupported distribution or non-distribution stays unevaluated.
+  #[test]
+  fn symbolic_beta_distribution() {
+    assert_eq!(
+      interpret("InverseSurvivalFunction[BetaDistribution[a, b], 1/2]")
+        .unwrap(),
+      "InverseBetaRegularized[1, -1/2, a, b]"
+    );
+  }
+
+  // A non-distribution stays unevaluated.
   #[test]
   fn unsupported_stays_unevaluated() {
-    assert_eq!(
-      interpret("Head[InverseSurvivalFunction[BetaDistribution[2, 3], 1/4]]")
-        .unwrap(),
-      "InverseSurvivalFunction"
-    );
     assert_eq!(
       interpret("InverseSurvivalFunction[x, 1/4]").unwrap(),
       "InverseSurvivalFunction[x, 1/4]"
@@ -7687,13 +7691,13 @@ Sqrt[x]), x >= 2}}, 0]"
     clear_state();
     assert_eq!(
       interpret("PDF[BeniniDistribution[a, b, s], x]").unwrap(),
-      "Piecewise[{{(a/x + (2*b*Log[x/s])/x)/(E^(b*Log[x/s]^2)*(x/s)^a), \
-        x >= s}}, 0]"
+      "Piecewise[{{E^(-(a*Log[x/s]) - b*Log[x/s]^2)*\
+(a/x + (2*b*Log[x/s])/x), x >= s}}, 0]"
     );
     clear_state();
     assert_eq!(
       interpret("CDF[BeniniDistribution[a, b, s], x]").unwrap(),
-      "Piecewise[{{1 - 1/(E^(b*Log[x/s]^2)*(x/s)^a), x >= s}}, 0]"
+      "Piecewise[{{1 - E^(-(a*Log[x/s]) - b*Log[x/s]^2), x >= s}}, 0]"
     );
     // Float parameters fold; below the support the density is 0.
     clear_state();

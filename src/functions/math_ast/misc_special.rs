@@ -126,6 +126,13 @@ fn q_pochhammer_infinite(a: &Expr, q: &Expr) -> Result<Expr, InterpreterError> {
   if matches!(a, Expr::Integer(0)) {
     return Ok(Expr::Integer(1));
   }
+  // Only the first factor is left for q = 0.
+  if matches!(q, Expr::Integer(0)) || matches!(q, Expr::Real(f) if *f == 0.0) {
+    return crate::evaluator::evaluate_expr_to_expr(&minus2(
+      Expr::Integer(1),
+      a.clone(),
+    ));
+  }
   // a = 1 with an explicit number q: the first factor 1 - a is 0.
   if (matches!(a, Expr::Integer(1)) || matches!(a, Expr::Real(f) if *f == 1.0))
     && matches!(
@@ -738,6 +745,10 @@ fn lambert_w_complex(k: i128, zr: f64, zi: f64) -> Option<(f64, f64)> {
 pub(crate) fn lambert_w0(x: f64) -> f64 {
   if x < -1.0 / std::f64::consts::E {
     return f64::NAN;
+  }
+  // The branch point.
+  if x <= -1.0 / std::f64::consts::E + 1e-16 {
+    return -1.0;
   }
   let mut w = if x < 1.0 { x } else { x.ln() };
   for _ in 0..50 {
@@ -2312,6 +2323,21 @@ pub fn associated_anger_weber_ast(
     && let Some(v) = associated_anger_weber(nu, mu, z, is_weber)
   {
     return Ok(Expr::Real(v));
+  }
+  // At the origin only the power of the sine is left.
+  if let [nu, mu, Expr::Integer(0)] = args
+    && (!is_weber || matches!(nu, Expr::Integer(n) if n % 2 == 0))
+  {
+    // (The sine of the Weber function vanishes for even orders.)
+    if is_weber {
+      return Ok(Expr::Integer(0));
+    }
+    return crate::evaluator::evaluate_expr_to_expr(
+      &crate::functions::primitive_rules::form(
+        "(Cos[(n$ Pi)/2] m$!)/(Gamma[1 + (m$ - n$)/2] Gamma[1 + (m$ + n$)/2])",
+        &[("n$", nu), ("m$", mu)],
+      ),
+    );
   }
   Ok(unevaluated(name, args))
 }

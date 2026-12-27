@@ -3942,9 +3942,8 @@ mod series {
     );
   }
 
-  // Integrating a Laurent SeriesData: negative-power terms integrate fine as
-  // long as no term has exponent -1 (which would produce a logarithm). The
-  // exponent -1 slot is allowed when its coefficient is zero.
+  // Integrating a Laurent SeriesData: a term with exponent -1 gives a
+  // logarithm in the coefficient of the power 0.
   #[test]
   fn integrate_series_laurent() {
     assert_eq!(
@@ -3955,11 +3954,9 @@ mod series {
       interpret("Integrate[Series[1/x^3, {x, 0, 2}], x]").unwrap(),
       "SeriesData[x, 0, {-1/2}, -2, 4, 1]"
     );
-    // A genuine 1/x term integrates to a logarithm, which has no SeriesData
-    // form, so Woxi leaves it unevaluated.
     assert_eq!(
       interpret("Integrate[Series[1/x + x, {x, 0, 3}], x]").unwrap(),
-      "Integrate[SeriesData[x, 0, {1, 0, 1}, -1, 4, 1], x]"
+      "SeriesData[x, 0, {Log[x], 0, 1/2}, 0, 5, 1]"
     );
   }
 
@@ -23697,10 +23694,10 @@ mod fourier_coefficient {
   }
 
   #[test]
-  fn unsupported_stays_unevaluated() {
+  fn sine_has_two_waves() {
     assert_eq!(
       interpret("FourierCoefficient[Sin[t], t, n]").unwrap(),
-      "FourierCoefficient[Sin[t], t, n]"
+      "Piecewise[{{-1/2*I, n == 1}, {I/2, n == -1}}, 0]"
     );
   }
 }
@@ -23776,10 +23773,10 @@ mod fourier_sin_cos_coefficient {
   }
 
   #[test]
-  fn unsupported_stays_unevaluated() {
+  fn sine_has_one_wave() {
     assert_eq!(
       interpret("FourierSinCoefficient[Sin[t], t, n]").unwrap(),
-      "FourierSinCoefficient[Sin[t], t, n]"
+      "DiscreteDelta[-1 + n]"
     );
   }
 }
@@ -24612,11 +24609,9 @@ mod sum_convergence {
   }
 
   #[test]
-  fn unsupported_stays_unevaluated() {
-    assert_eq!(
-      interpret("SumConvergence[Sin[n], n]").unwrap(),
-      "SumConvergence[Sin[n], n]"
-    );
+  fn oscillating_terms() {
+    assert_eq!(interpret("SumConvergence[Sin[n], n]").unwrap(), "False");
+    assert_eq!(interpret("SumConvergence[Sin[n]/n, n]").unwrap(), "True");
   }
 }
 

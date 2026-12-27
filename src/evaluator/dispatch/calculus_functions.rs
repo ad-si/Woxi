@@ -677,7 +677,10 @@ pub fn dispatch_calculus_functions(
       return Some(Ok(unevaluated(name, args)));
     }
     "Integrate" if args.len() >= 2 => {
-      return Some(crate::functions::calculus_ast::integrate_ast(args));
+      return Some(
+        crate::functions::calculus_ast::integrate_ast(args)
+          .and_then(without_constant_factors),
+      );
     }
     "NIntegrate`GaussRuleData" if args.len() == 2 => {
       return Some(crate::functions::calculus_ast::gauss_rule_data_ast(args));
@@ -1236,6 +1239,41 @@ pub fn dispatch_calculus_functions(
     | "InverseFourierCosTransform"
       if args.len() >= 3 =>
     {
+      // What does not depend on the variable, or on one that is a number, is
+      // a constant.
+      let (function, variable, frequency) = (&args[0], &args[1], &args[2]);
+      let constant = match variable {
+        Expr::Identifier(t) => !depends_on(function, t),
+        other => crate::functions::predicate_ast::is_numeric_q(other),
+      };
+      if constant
+        && args.len() == 3
+        && matches!(frequency, Expr::Identifier(w) if !depends_on(function, w))
+        && !matches!(function, Expr::List(_))
+      {
+        let two_pi =
+          make_sqrt(make_times(vec![Expr::Integer(2), const_expr("Pi")]));
+        let value = match name {
+          "FourierSinTransform" if matches!(variable, Expr::Identifier(_)) => {
+            Some(vec![
+              function.clone(),
+              make_sqrt(div2(Expr::Integer(2), const_expr("Pi"))),
+              make_power(frequency.clone(), Expr::Integer(-1)),
+            ])
+          }
+          "FourierTransform" | "FourierCosTransform" => Some(vec![
+            function.clone(),
+            two_pi,
+            make_dirac_delta(frequency.clone()),
+          ]),
+          _ => None,
+        };
+        if let Some(factors) = value {
+          return Some(crate::evaluator::evaluate_expr_to_expr(&make_times(
+            factors,
+          )));
+        }
+      }
       return Some(fourier_family(name, args));
     }
     "FunctionDomain" if args.len() >= 2 && args.len() <= 3 => {
@@ -2805,6 +2843,9 @@ fn inverse_laplace_transform(
   if let Some(result) = inverse_laplace_shifted_sum(&normalized, s, t)? {
     return Ok(result);
   }
+  if let Some(result) = inverse_laplace_linear_power(&normalized, s, t)? {
+    return Ok(result);
+  }
   if let Some(result) = inverse_laplace_inner(&normalized, s, t) {
     let result = crate::evaluator::evaluate_expr_to_expr(&result)?;
     Ok(pull_common_symbolic_factor(&result, t).unwrap_or(result))
@@ -2816,6 +2857,52 @@ fn inverse_laplace_transform(
   } else {
     Ok(unevaluated())
   }
+}
+
+/// A negative fractional power of a linear polynomial: `(a + b s)^(-q)`
+/// transforms to `t^(q - 1)/(b^q E^(a t/b) Gamma[q])`.
+fn inverse_laplace_linear_power(
+  expr: &Expr,
+  s: &str,
+  t: &str,
+) -> Result<Option<Expr>, InterpreterError> {
+  let evaluate = crate::evaluator::evaluate_expr_to_expr;
+  let Some(("Power", parts)) = as_func_args(expr) else {
+    return Ok(None);
+  };
+  let [base, exponent] = parts[..] else {
+    return Ok(None);
+  };
+  if !matches!(exponent, Expr::FunctionCall { name, .. } if name == "Rational")
+    || crate::functions::math_ast::try_eval_to_f64(exponent)
+      .is_none_or(|v| v >= 0.0)
+    || !depends_on(base, s)
+  {
+    return Ok(None);
+  }
+  let coefficients =
+    evaluate(&call("CoefficientList", vec![base.clone(), id_expr(s)]))?;
+  let Expr::List(coefficients) = &coefficients else {
+    return Ok(None);
+  };
+  let [a, b] = &coefficients[..] else {
+    return Ok(None);
+  };
+  // (A pure power has its own rule.)
+  if matches!(a, Expr::Integer(0)) {
+    return Ok(None);
+  }
+  let q = evaluate(&crate::helpers::neg(exponent.clone()))?;
+  evaluate(&times(vec![
+    pow(b.clone(), exponent.clone()),
+    pow(id_expr(t), minus2(q.clone(), Expr::Integer(1))),
+    pow(
+      const_expr("E"),
+      crate::helpers::neg(div2(times2(a.clone(), id_expr(t)), b.clone())),
+    ),
+    pow(call1("Gamma", q), Expr::Integer(-1)),
+  ]))
+  .map(Some)
 }
 
 /// The terms of a sum one by one, and factors free of `s` in front, when the
@@ -4966,6 +5053,12 @@ fn mellin_inner(expr: &Expr, x: &str, s: &Expr) -> Option<Expr> {
         let a = crate::evaluator::evaluate_expr_to_expr(&neg(coeff)).ok()?;
         if let Some(v) = crate::functions::math_ast::try_eval_to_f64(&a)
           && v <= 0.0
+        {
+          return None;
+        }
+        // An oscillating exponential has no transform here.
+        if crate::functions::predicate_ast::is_numeric_q(&a)
+          && crate::functions::math_ast::try_eval_to_f64(&a).is_none()
         {
           return None;
         }
@@ -8476,4 +8569,32 @@ fn dsolve_unknowns(
     Expr::List(vars.into())
   };
   Ok(Some((funcs, vars)))
+}
+
+/// An indefinite integral that stays, with the constant factors of its
+/// integrand in front: `Integrate[a f[x]/10, x]` is
+/// `(a Integrate[f[x], x])/10`.
+fn without_constant_factors(integral: Expr) -> Result<Expr, InterpreterError> {
+  let Expr::FunctionCall { name, args } = &integral else {
+    return Ok(integral);
+  };
+  let [integrand, Expr::Identifier(var)] = &args[..] else {
+    return Ok(integral);
+  };
+  if name != "Integrate" {
+    return Ok(integral);
+  }
+  let (constants, rest): (Vec<Expr>, Vec<Expr>) =
+    crate::functions::polynomial_ast::together::flatten_times_args(
+      std::slice::from_ref(integrand),
+    )
+    .into_iter()
+    .partition(|f| crate::functions::calculus_ast::is_constant_wrt(f, var));
+  if constants.is_empty() || rest.is_empty() {
+    return Ok(integral);
+  }
+  let rest = crate::evaluator::evaluate_expr_to_expr(&times(rest))?;
+  let mut factors = constants;
+  factors.push(unevaluated("Integrate", &[rest, args[1].clone()]));
+  crate::evaluator::evaluate_function_call_ast("Times", &factors)
 }

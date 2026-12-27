@@ -360,13 +360,15 @@ fn blend_positioned(items: &[Expr], t: &Expr, list: &Expr) -> Option<Expr> {
   };
   let n = colors.len();
   let whole = |c: &Color| build(&c.head, c.comps.clone(), c.alpha.clone());
-  if tf <= positions[0].1 {
+  if tf <= positions[0].1 || positions[0].1 >= positions[n - 1].1 {
     return Some(whole(&colors[0]));
   }
-  if tf >= positions[n - 1].1 {
+  if tf >= positions[n - 1].1 && positions[0].1 < positions[n - 1].1 {
     return Some(whole(&colors[n - 1]));
   }
+  // (Of the colors at one position the last one counts.)
   let seg = (0..n - 1)
+    .rev()
     .find(|&i| tf >= positions[i].1 && tf <= positions[i + 1].1)
     .unwrap_or(0);
   let (p0, p1) = (&positions[seg].0, &positions[seg + 1].0);

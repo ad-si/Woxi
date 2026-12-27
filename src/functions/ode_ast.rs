@@ -1952,9 +1952,17 @@ fn flatten_equation_system(equations: &Expr) -> Expr {
 /// The first entry of a system of differential equations (lists of them
 /// nest freely) that
 /// is not an equation, an event or a boundary condition.
-fn first_non_equation(e: &Expr) -> Option<&Expr> {
+pub fn first_non_equation(e: &Expr) -> Option<&Expr> {
   match e {
     Expr::List(items) => items.iter().find_map(first_non_equation),
+    Expr::FunctionCall { name, args } if name == "And" => {
+      args.iter().find_map(first_non_equation)
+    }
+    Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::And,
+      left,
+      right,
+    } => first_non_equation(left).or_else(|| first_non_equation(right)),
     other => (!is_ndsolve_equation(other)).then_some(other),
   }
 }
@@ -17578,6 +17586,42 @@ pub fn interpolation_ast(
         && matches!(replacement.as_ref(), Expr::Identifier(v) if v == "True"))
   });
   let data_arg = &args[0];
+  if head == "Interpolation"
+    && let Some((option, order)) = args[1..].iter().find_map(|o| match o {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "InterpolationOrder") => {
+        Some((o, replacement.as_ref()))
+      }
+      _ => None,
+    })
+  {
+    let dimensions = match data_arg {
+      Expr::List(points) => match points.first() {
+        Some(Expr::List(point)) => match point.first() {
+          Some(Expr::List(at)) => at.len(),
+          _ => point.len().saturating_sub(1).max(1),
+        },
+        _ => 1,
+      },
+      _ => 1,
+    };
+    let is_order = |e: &Expr| matches!(e, Expr::Integer(k) if *k >= 0);
+    let valid = is_order(order)
+      || matches!(order, Expr::Identifier(a) if a == "Automatic")
+      || matches!(order, Expr::List(items)
+        if items.len() == dimensions && items.iter().all(is_order));
+    if !valid {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Interpolation::inord: The value of the option {} should be a \
+         non-negative machine-sized integer or a list of integers with length \
+         equal to the number of dimensions, {}.",
+        &[option, &Expr::Integer(dimensions as i128)],
+      ));
+      return Ok(crate::helpers::unevaluated("Interpolation", args));
+    }
+  }
 
   let mut apply_interpolation_order = |replacement: &Expr| {
     if let Some(n) = crate::functions::math_ast::expr_to_i128(replacement) {

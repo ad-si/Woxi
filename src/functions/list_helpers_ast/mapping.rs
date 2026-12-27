@@ -67,7 +67,7 @@ pub fn map_ast(func: &Expr, list: &Expr) -> Result<Expr, InterpreterError> {
     Expr::List(items) => {
       let results: Result<Vec<Expr>, _> = items
         .iter()
-        .map(|item| apply_func_value(func, item))
+        .map(|item| apply_func_ast(func, item))
         .collect();
       let results: Vec<Expr> =
         results?.into_iter().filter(|e| !is_nothing(e)).collect();
@@ -819,6 +819,27 @@ fn map_at_rebuilt(
   // The reported part is the specification as written, so an `All` or a Span
   // is echoed rather than one of the positions it expanded to.
   let partw_parts = |parts: &[String]| {
+    // (ReplaceAt names the whole call.)
+    if caller == "ReplaceAt" {
+      let rules = match func {
+        Expr::Function { body } => match body.as_ref() {
+          Expr::FunctionCall { args, .. } if args.len() == 2 => &args[1],
+          _ => func,
+        },
+        _ => func,
+      };
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "ReplaceAt::partw: Part {} of {} does not exist.",
+        &[
+          pos_spec,
+          &call(
+            "ReplaceAt",
+            vec![list.clone(), rules.clone(), pos_spec.clone()],
+          ),
+        ],
+      ));
+      return;
+    }
     crate::emit_message(&crate::syntax::format_message_with_expr(
       &format!("{caller}::partw: Part {{{}}} of ", parts.join(", ")),
       list,
@@ -847,6 +868,34 @@ fn map_at_rebuilt(
       ),
     ]));
   };
+
+  // A range between ends that are no integers is reported before anything
+  // is looked up.
+  let as_span = |e: &Expr| match e {
+    Expr::FunctionCall { name, args } if name == "Span" => Some(args.clone()),
+    _ => None,
+  };
+  let spans: Vec<&Expr> = match pos_spec {
+    Expr::List(items) => items.iter().collect(),
+    other => vec![other],
+  };
+  if let Some(bad) = spans.into_iter().find(|s| {
+    as_span(s).is_some_and(|ends| {
+      ends.iter().any(|e| {
+        !matches!(e, Expr::Integer(_))
+          && !matches!(e, Expr::Identifier(s) if s == "All")
+      })
+    })
+  }) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "MapAt::span: ",
+      bad,
+      " is not a valid Span specification. A Span specification should be 1, \
+       2 or 3 machine-sized integers separated by ;;. (Any of the integers \
+       can be omitted or replaced with All.)",
+    ));
+    return Ok(unevaluated());
+  }
 
   // A path with a step that is no part specification, or that names a key
   // where there is no association.

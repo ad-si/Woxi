@@ -8973,7 +8973,8 @@ mod batch_inert_symbols_2 {
     );
   }
 
-  // Around[dist] gives Around[N[Mean[dist]], N[StandardDeviation[dist]]].
+  // Around[dist] is the mean and standard deviation of a normal or uniform
+  // distribution; discrete distributions stay.
   #[test]
   fn around_from_distribution() {
     assert_eq!(
@@ -8986,7 +8987,7 @@ mod batch_inert_symbols_2 {
     );
     assert_eq!(
       interpret("Around[PoissonDistribution[4]]").unwrap(),
-      "Around[4., 2.]"
+      "Around[PoissonDistribution[4]]"
     );
   }
 

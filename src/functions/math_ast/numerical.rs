@@ -486,6 +486,15 @@ fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
     Expr::Function { body } => Ok(Expr::Function {
       body: Box::new(n_held_numbers(body)),
     }),
+    Expr::NamedFunction {
+      params,
+      body,
+      bracketed,
+    } => Ok(Expr::NamedFunction {
+      params: params.clone(),
+      body: Box::new(n_held_numbers(body)),
+      bracketed: *bracketed,
+    }),
     Expr::BigInteger(n) => Ok(Expr::Real(
       n.to_string().parse::<f64>().unwrap_or(f64::INFINITY),
     )),
@@ -3543,6 +3552,22 @@ fn n_eval_arbitrary_partial(
     || matches!(expr, Expr::BigInteger(n) if n.sign() == Sign::NoSign)
   {
     return Ok(Expr::Integer(0));
+  }
+  // The numbers in the body of a pure function are converted where they are.
+  if let Expr::Function { body } | Expr::NamedFunction { body, .. } = expr {
+    let body = Box::new(n_held_numbers_with(body, &|number| {
+      n_eval_arbitrary(number, precision)
+    }));
+    return Ok(match expr {
+      Expr::NamedFunction {
+        params, bracketed, ..
+      } => Expr::NamedFunction {
+        params: params.clone(),
+        body,
+        bracketed: *bracketed,
+      },
+      _ => Expr::Function { body },
+    });
   }
   // Lists are handled element-wise so nested lists (e.g. inside an
   // equation) pick up the precision tag too.
@@ -7187,6 +7212,8 @@ fn collect_variables(expr: &Expr, vars: &mut Vec<Expr>) {
       | "Equivalent"
       | "SameQ"
       | "UnsameQ"
+      | "Exists"
+      | "ForAll"
   ) {
     return;
   }
@@ -8925,14 +8952,53 @@ fn nsum_slowly_decaying(f: &Expr, var: &str, min: i64) -> Option<f64> {
 /// `{f, {i, a, b, s}, …}` with a step `s` other than 1 rewritten to iterate
 /// a fresh variable `j` from 0 in unit steps, `i` being `a + s j` (an upper
 /// bound of Infinity stays infinite); `None` without such a step.
+/// What `NSum` and `NProduct` make of a range that takes no whole number of
+/// steps (`istep`), or no step at all.
+fn degenerate_iteration(head: &str, args: &[Expr]) -> Option<Expr> {
+  let Expr::List(items) = &args[1] else {
+    return None;
+  };
+  let one = Expr::Integer(1);
+  let (lo, hi, step) = match items.as_slice() {
+    [Expr::Identifier(_), lo, hi, step] => (lo, hi, step),
+    [Expr::Identifier(_), lo, hi] => (lo, hi, &one),
+    _ => return None,
+  };
+  let number = |e: &Expr| try_eval_to_f64(e).filter(|v| v.is_finite());
+  let (from, to, by) = (number(lo)?, number(hi)?, number(step)?);
+  let steps = (to - from) / by;
+  if by == 0.0 {
+    return None;
+  }
+  if (steps - steps.round()).abs() > 1e-9 * steps.abs().max(1.0) {
+    for _ in 0..4 {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!(
+          "{head}::istep: Cannot get from {{}} to {{}} in steps of {{}}."
+        ),
+        &[lo, hi, step],
+      ));
+    }
+    return Some(call(head, args.to_vec()));
+  }
+  (steps < -0.5).then(|| Expr::Integer(i128::from(head != "NSum")))
+}
+
 fn unit_step_iteration(args: &[Expr]) -> Option<Vec<Expr>> {
   let Expr::List(items) = &args[1] else {
     return None;
   };
-  let [Expr::Identifier(var), lo, hi, step] = items.as_slice() else {
+  let one = Expr::Integer(1);
+  let (Expr::Identifier(var), lo, hi, step) = (match items.as_slice() {
+    [var, lo, hi, step] => (var, lo, hi, step),
+    [var, lo, hi] => (var, lo, hi, &one),
+    _ => return None,
+  }) else {
     return None;
   };
-  if matches!(step, Expr::Integer(1)) {
+  if matches!(step, Expr::Integer(1))
+    && try_eval_to_f64(lo).is_none_or(|v| v.fract() == 0.0)
+  {
     return None;
   }
   let j = "NumericIterationStep$".to_string();
@@ -9174,6 +9240,9 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let _silent_underflow = crate::SilentMachineUnderflow::new();
   if args.len() < 2 {
     return Ok(unevaluated("NSum", args));
+  }
+  if let Some(result) = degenerate_iteration("NSum", args) {
+    return Ok(result);
   }
   if let Some(unit_step) = unit_step_iteration(args) {
     return nsum_ast(&unit_step);
@@ -9482,6 +9551,9 @@ pub fn nproduct_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let _silent_underflow = crate::SilentMachineUnderflow::new();
   if args.len() < 2 {
     return Ok(unevaluated("NProduct", args));
+  }
+  if let Some(result) = degenerate_iteration("NProduct", args) {
+    return Ok(result);
   }
   if let Some(unit_step) = unit_step_iteration(args) {
     return nproduct_ast(&unit_step);

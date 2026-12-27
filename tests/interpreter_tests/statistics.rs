@@ -9417,12 +9417,10 @@ mod log_likelihood {
   }
 
   #[test]
-  fn symbolic_data_stays_unevaluated() {
-    // wolframscript wraps symbolic observations in domain Piecewise
-    // conditions; Woxi leaves them unevaluated
+  fn symbolic_data_has_to_lie_in_the_support() {
     assert_eq!(
       interpret("LogLikelihood[ExponentialDistribution[a], {x1, x2}]").unwrap(),
-      "LogLikelihood[ExponentialDistribution[a], {x1, x2}]"
+      "Piecewise[{{-(a*(x1 + x2)) + 2*Log[a], x1 >= 0 && x2 >= 0}}, -Infinity]"
     );
   }
 

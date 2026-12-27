@@ -2428,7 +2428,7 @@ fn unary_condition_number(name: &str, x: f64) -> Option<f64> {
     "Gamma" => x * digamma(x),
     "LogGamma" => x * digamma(x) / ln_gamma(x),
     "Erf" => x * TWO_OVER_SQRT_PI * (-x * x).exp() / erf_f64(x),
-    "Erfc" => x * TWO_OVER_SQRT_PI * (-x * x).exp() / (1.0 - erf_f64(x)),
+    "Erfc" => x * TWO_OVER_SQRT_PI * (-x * x).exp() / erfc_f64(x),
     "Erfi" => {
       x * TWO_OVER_SQRT_PI * (x * x).exp()
         / crate::functions::math_ast::numeric_utils::erfi_f64(x)
@@ -3421,6 +3421,13 @@ pub fn dawson_f_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// Whether `args` is a single exact real number.
+fn is_exact_real_number(args: &[Expr]) -> bool {
+  matches!(args, [x] if !crate::syntax::contains_inexact(x)
+    && crate::functions::predicate_ast::is_numeric_q(x)
+    && try_eval_to_f64(x).is_some())
+}
+
 pub fn inverse_erf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(
@@ -3428,6 +3435,12 @@ pub fn inverse_erf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   match &args[0] {
+    // The inverse undoes Erf at real numbers.
+    Expr::FunctionCall { name, args: at }
+      if name == "Erf" && is_exact_real_number(at) =>
+    {
+      Ok(at[0].clone())
+    }
     // InverseErf[0] = 0
     Expr::Integer(0) => Ok(Expr::Integer(0)),
     // InverseErf[1] = Infinity
@@ -3533,6 +3546,12 @@ pub fn inverse_erfc_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   match &args[0] {
+    // The inverse undoes Erfc at real numbers.
+    Expr::FunctionCall { name, args: at }
+      if name == "Erfc" && is_exact_real_number(at) =>
+    {
+      Ok(at[0].clone())
+    }
     // InverseErfc[0] = Infinity
     Expr::Integer(0) => Ok(id_expr("Infinity")),
     // InverseErfc[1] = 0
@@ -3617,6 +3636,27 @@ fn log_base_exact(base: i128, p: i128, q: i128) -> Option<Expr> {
   let c = exact_integer_log(q, g)?;
   // base^k = g^(a - c) and base = g^s, so k = (a - c) / s.
   Some(make_rational(a - c, s))
+}
+
+/// `Log[pb/qb, p/q]` for a fractional base when it is a rational number.
+fn rational_log(pb: i128, qb: i128, p: i128, q: i128) -> Option<Expr> {
+  use num_bigint::BigInt;
+  if pb <= 0 || qb <= 0 || p <= 0 || q <= 0 || p == q {
+    return None;
+  }
+  let ln = |n: i128, d: i128| (n as f64).ln() - (d as f64).ln();
+  let ratio = ln(p, q) / ln(pb, qb);
+  // A fraction of machine integers is no higher power than the 126th.
+  let (num, den) = (1..=126u32).find_map(|den| {
+    let num = (ratio * f64::from(den)).round();
+    ((ratio * f64::from(den) - num).abs() < 1e-9 && num.abs() <= 126.0)
+      .then_some((num as i128, den))
+  })?;
+  let (up, down) = if num < 0 { (qb, pb) } else { (pb, qb) };
+  let e = num.unsigned_abs() as u32;
+  let equal = BigInt::from(up).pow(e) * BigInt::from(q).pow(den)
+    == BigInt::from(p).pow(den) * BigInt::from(down).pow(e);
+  equal.then(|| make_rational(num, i128::from(den)))
 }
 
 pub fn log_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -3985,12 +4025,41 @@ pub fn log_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // Collapses to a rational exponent when both are exact powers of a common
       // primitive root (Log[2, 8] = 3, Log[2, 1/8] = -3, Log[4, 1/2] = -1/2).
       // Non-power arguments fall through to the Log[x]/Log[base] canonical form.
+      // No number but 1 is a power of 1: the quotient `Log[x]/0`.
+      if matches!(&args[0], Expr::Integer(1) | Expr::Real(1.0))
+        && args.iter().any(crate::syntax::contains_inexact)
+        && crate::functions::predicate_ast::is_numeric_q(&args[1])
+      {
+        let logarithms = [&args[1], &args[0]]
+          .into_iter()
+          .map(|e| {
+            crate::evaluator::evaluate_function_call_ast(
+              "Log",
+              std::slice::from_ref(e),
+            )
+          })
+          .collect::<Result<Vec<_>, _>>()?;
+        if matches!(&logarithms[0], Expr::Identifier(_)) {
+          return Ok(logarithms[0].clone());
+        }
+        return crate::evaluator::evaluate_function_call_ast(
+          "Divide",
+          &logarithms,
+        );
+      }
       if let (Some(base), Some((p, q))) =
         (expr_to_i128(&args[0]), expr_to_rational(&args[1]))
         && base > 1
         && p > 0
         && q > 0
         && let Some(result) = log_base_exact(base, p, q)
+      {
+        return Ok(result);
+      }
+      if let (Some((pb, qb)), Some((p, q))) =
+        (expr_to_rational(&args[0]), expr_to_rational(&args[1]))
+        && qb > 1
+        && let Some(result) = rational_log(pb, qb, p, q)
       {
         return Ok(result);
       }
@@ -5243,6 +5312,27 @@ fn hyperbolic_of_log(
 /// through each function's own odd/even reflection arm (e.g. `Tanh[-Infinity]`
 /// → `-Tanh[Infinity]` → `-1`).
 fn hyperbolic_at_infinity(name: &str, arg: &Expr) -> Option<Expr> {
+  // Along the imaginary axis the functions are circular ones.
+  if let Some((re, _)) = direction_of_infinity(arg) {
+    if re != 0.0 {
+      return matches!(name, "Sinh" | "Cosh")
+        .then(|| id_expr("ComplexInfinity"));
+    }
+    let circular = match name {
+      "Sinh" => "Sin",
+      "Cosh" => "Cos",
+      "Tanh" => "Tan",
+      "Sech" => "Sec",
+      _ => return None,
+    };
+    let range = circular_at_infinity(circular, &id_expr("Infinity"))?.ok()?;
+    let value = if matches!(name, "Sinh" | "Tanh") {
+      times2(id_expr("I"), range)
+    } else {
+      range
+    };
+    return crate::evaluator::evaluate_expr_to_expr(&value).ok();
+  }
   let Expr::Identifier(id) = arg else {
     return None;
   };
@@ -5254,6 +5344,18 @@ fn hyperbolic_at_infinity(name: &str, arg: &Expr) -> Option<Expr> {
       _ => None,
     },
     "ComplexInfinity" => Some(id_expr("Indeterminate")),
+    _ => None,
+  }
+}
+
+/// The direction of a `DirectedInfinity[z]` off the real axis.
+fn direction_of_infinity(arg: &Expr) -> Option<(f64, f64)> {
+  match arg {
+    Expr::FunctionCall { name, args }
+      if name == "DirectedInfinity" && args.len() == 1 =>
+    {
+      try_extract_complex_float(&args[0]).filter(|(_, im)| *im != 0.0)
+    }
     _ => None,
   }
 }
@@ -5271,6 +5373,21 @@ fn circular_at_infinity(
   name: &str,
   arg: &Expr,
 ) -> Option<Result<Expr, InterpreterError>> {
+  // Along the imaginary axis the functions are hyperbolic ones; in any other
+  // direction off the real axis Sin and Cos have no direction either.
+  if let Some((re, im)) = direction_of_infinity(arg) {
+    let sign = Expr::Integer(if im > 0.0 { 1 } else { -1 });
+    let imaginary = |sign: Expr| times2(sign, id_expr("I"));
+    let result = match name {
+      "Sin" | "Cos" if re != 0.0 => id_expr("ComplexInfinity"),
+      "Sin" => call1("DirectedInfinity", imaginary(sign)),
+      "Cos" => id_expr("Infinity"),
+      "Tan" => imaginary(sign),
+      "Cot" => neg(imaginary(sign)),
+      _ => Expr::Integer(0),
+    };
+    return Some(crate::evaluator::evaluate_expr_to_expr(&result));
+  }
   let is_real_infinity = matches!(arg, Expr::Identifier(id) if id == "Infinity")
     || matches!(
       try_extract_negated(arg),
@@ -5615,7 +5732,13 @@ pub fn sech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   match &args[0] {
     Expr::Integer(0) => return Ok(Expr::Integer(1)),
-    Expr::Real(f) => return Ok(Expr::Real(1.0 / f.cosh())),
+    Expr::Real(f) => {
+      let value = 1.0 / f.cosh();
+      if value == 0.0 {
+        emit_machine_underflow(&unevaluated("Sech", args));
+      }
+      return Ok(Expr::Real(value));
+    }
     _ => {}
   }
   if let Some(r) = complex_float_trig("Sech", &args[0]) {
@@ -5675,7 +5798,12 @@ pub fn csch_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // the exact Csch[0], rather than raising an error.
       return Ok(id_expr("ComplexInfinity"));
     }
-    return Ok(Expr::Real(1.0 / s));
+    let value = 1.0 / s;
+    if value == 0.0 {
+      emit_machine_underflow(&unevaluated("Csch", args));
+      return Ok(Expr::Real(0.0));
+    }
+    return Ok(Expr::Real(value));
   }
   if let Some(r) = complex_float_trig("Csch", &args[0]) {
     return r;
@@ -6605,6 +6733,24 @@ pub fn gudermannian_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       neg1(id_expr("I"))
     };
     return Ok(call1("DirectedInfinity", direction));
+  }
+  // The period 2 Pi I of a multiple of Pi I.
+  if let Ok(turns) = crate::evaluator::evaluate_expr_to_expr(&div2(
+    args[0].clone(),
+    times2(id_expr("I"), const_expr("Pi")),
+  )) && let Some((p, q)) =
+    crate::functions::math_ast::expr_to_rational(&turns)
+    && p > 2 * q
+    && p % (2 * q) != 0
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&call1(
+      "Gudermannian",
+      times(vec![
+        make_rational(p % (2 * q), q),
+        id_expr("I"),
+        const_expr("Pi"),
+      ]),
+    ));
   }
   // A real arbitrary-precision argument: at its precision.
   if let Expr::BigFloat(_, p) = &args[0]

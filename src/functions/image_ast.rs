@@ -9644,7 +9644,7 @@ pub fn gaussian_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && radii.len() == 2
   {
     let radius = gaussian_matrix_radius;
-    let positive = |e: &Expr| expr_to_f64_opt(e).filter(|v| *v > 0.0);
+    let positive = |e: &Expr| expr_to_f64_opt(e).filter(|v| *v >= 0.0);
     let (Some(r1), Some(r2)) = (radius(&radii[0]), radius(&radii[1])) else {
       return Ok(symbolic_gaussian_matrix(args));
     };
@@ -9658,11 +9658,19 @@ pub fn gaussian_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       Some(s) => positive(s).map(|v| (v, v)),
     };
-    let Some((s1, s2)) = sigmas.filter(|(a, b)| *a > 0.0 && *b > 0.0) else {
+    let Some((s1, s2)) = sigmas.filter(|(a, b)| *a >= 0.0 && *b >= 0.0) else {
       return Ok(symbolic_gaussian_matrix(args));
     };
-    let rows = gaussian_filter_kernel(r1, s1);
-    let cols = gaussian_filter_kernel(r2, s2);
+    // (Without spread the kernel is the unit impulse at its center.)
+    let kernel = |r: usize, s: f64| {
+      if s == 0.0 {
+        (0..=2 * r).map(|i| f64::from(u8::from(i == r))).collect()
+      } else {
+        gaussian_filter_kernel(r, s)
+      }
+    };
+    let rows = kernel(r1, s1);
+    let cols = kernel(r2, s2);
     return Ok(Expr::List(
       rows
         .iter()
@@ -13182,18 +13190,33 @@ pub fn threshold_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // unknown spec are left unevaluated. The threshold value must be numeric.
   let (method, threshold): (ThreshMethod, Expr) = if args.len() == 2 {
     if let Expr::List(spec) = &args[1] {
-      if spec.len() == 2
+      let number =
+        |e: &Expr| crate::functions::math_ast::try_eval_to_f64(e).is_some();
+      if matches!(spec.len(), 2 | 3)
         && let Expr::String(name) = &spec[0]
-        && crate::functions::math_ast::try_eval_to_f64(&spec[1]).is_some()
+        && number(&spec[1])
+        && (spec.len() == 2
+          || (matches!(name.as_str(), "Firm" | "SmoothGarrote")
+            && number(&spec[2])))
       {
+        let parameter = spec
+          .get(2)
+          .and_then(crate::functions::math_ast::try_eval_to_f64);
         let m = match name.as_str() {
           "Hard" => ThreshMethod::Hard,
-          "Firm" => ThreshMethod::Firm,
+          "Firm" => ThreshMethod::Firm(parameter),
           "Soft" => ThreshMethod::Soft,
           "PiecewiseGarrote" => ThreshMethod::Garrote,
           "Hyperbola" => ThreshMethod::Hyperbola,
-          "SmoothGarrote" => ThreshMethod::SmoothGarrote,
-          _ => return Ok(unevaluated()),
+          "SmoothGarrote" => {
+            ThreshMethod::SmoothGarrote(parameter.unwrap_or(1.0))
+          }
+          _ => {
+            crate::emit_message(&format!(
+              "Threshold::method: Method \"{name}\" is not a valid method."
+            ));
+            return Ok(unevaluated());
+          }
         };
         (m, spec[1].clone())
       } else {
@@ -13300,16 +13323,17 @@ enum ThreshMethod {
   Hard,
   /// `Firm[delta]` with a single cutoff is identical to `Hard` (the firm
   /// transition region only exists with a two-value spec, which Wolfram
-  /// rejects here).
-  Firm,
+  /// rejects here). With the parameter `p` the values rise from 0 at the
+  /// cutoff `delta` to themselves at `(p + 1) delta`.
+  Firm(Option<f64>),
   /// Sign[x] * Max[|x| - delta, 0].
   Soft,
   /// Non-negative garrote: x - delta^2 / x when |x| > delta, else 0.
   Garrote,
   /// Garrote hyperbola: Sign[x] * Sqrt[x^2 - delta^2] when |x| > delta, else 0.
   Hyperbola,
-  /// Smooth garrote: x^3 / (x^2 + delta^2) for all x.
-  SmoothGarrote,
+  /// Smooth garrote: x^(2 p + 1) / (x^(2 p) + delta^(2 p)) for all x.
+  SmoothGarrote(f64),
 }
 
 /// Apply a single thresholding method to one numeric leaf. "Hard"/"Firm"
@@ -13323,7 +13347,15 @@ fn threshold_one_method(x: &Expr, t: &Expr, method: ThreshMethod) -> Expr {
   let pow = |b: Expr, e: i128| pow(b, Expr::Integer(e));
   let abs_x = call1("Abs", x.clone());
   let expr = match method {
-    ThreshMethod::Hard | ThreshMethod::Firm => return threshold_one(x, t),
+    ThreshMethod::Hard | ThreshMethod::Firm(None) => {
+      return threshold_one(x, t);
+    }
+    ThreshMethod::Firm(Some(_)) => {
+      return Expr::Real(threshold_one_method_f64(x, t, method));
+    }
+    ThreshMethod::SmoothGarrote(p) if p != 1.0 => {
+      return Expr::Real(threshold_one_method_f64(x, t, method));
+    }
     // Sign[x] * Max[|x| - t, 0]
     ThreshMethod::Soft => times(vec![
       call1("Sign", x.clone()),
@@ -13367,7 +13399,7 @@ fn threshold_one_method(x: &Expr, t: &Expr, method: ThreshMethod) -> Expr {
       ],
     ),
     // x^3 / (x^2 + t^2)
-    ThreshMethod::SmoothGarrote => times(vec![
+    ThreshMethod::SmoothGarrote(_) => times(vec![
       pow(x.clone(), 3),
       pow(plus(vec![pow(x.clone(), 2), pow(t.clone(), 2)]), -1),
     ]),
@@ -13383,7 +13415,10 @@ fn threshold_one_method_f64(x: &Expr, t: &Expr, method: ThreshMethod) -> f64 {
   let xf = crate::functions::math_ast::try_eval_to_f64(x).unwrap_or(0.0);
   let tf = crate::functions::math_ast::try_eval_to_f64(t).unwrap_or(0.0);
   match method {
-    ThreshMethod::Hard | ThreshMethod::Firm => {
+    ThreshMethod::Firm(Some(p)) if xf.abs() < (p + 1.0) * tf => {
+      xf.signum() * ((p + 1.0) / p * (xf.abs() - tf)).max(0.0)
+    }
+    ThreshMethod::Hard | ThreshMethod::Firm(_) => {
       if xf.abs() > tf {
         xf
       } else {
@@ -13405,7 +13440,11 @@ fn threshold_one_method_f64(x: &Expr, t: &Expr, method: ThreshMethod) -> f64 {
         0.0
       }
     }
-    ThreshMethod::SmoothGarrote => xf * xf * xf / (xf * xf + tf * tf),
+    ThreshMethod::SmoothGarrote(1.0) => xf * xf * xf / (xf * xf + tf * tf),
+    ThreshMethod::SmoothGarrote(p) => {
+      let power = (xf * xf).powf(p);
+      xf * power / (power + (tf * tf).powf(p))
+    }
   }
 }
 

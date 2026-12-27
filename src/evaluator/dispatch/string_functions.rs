@@ -175,6 +175,17 @@ fn dispatch_resolved(
     // ToExpression[input, InputForm, HoldComplete]: a string, or boxes read
     // as the source they typeset.
     "MakeExpression" if args.len() == 1 || args.len() == 2 => {
+      if let Some(form) = args.get(1)
+        && !matches!(form, Expr::Identifier(f)
+          if f == "StandardForm" || f == "TraditionalForm")
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "MakeExpression::boxfmt: {} in {} is not a box formatting type. A \
+           box formatting type is any member of $BoxForms.",
+          &[form, &unevaluated("MakeExpression", args)],
+        ));
+        return Some(Ok(unevaluated("MakeExpression", args)));
+      }
       // A list of boxes gives the list of their held expressions.
       if let Expr::List(items) = &args[0] {
         let mut out = Vec::with_capacity(items.len());
@@ -296,6 +307,9 @@ fn dispatch_resolved(
           ".",
         ));
         return Some(Ok(unevaluated("FromCharacterCode", args)));
+      }
+      if let Some(e) = args.get(1) {
+        crate::functions::string_ast::check_character_encoding(e);
       }
       // With an encoding, codes below 256 are bytes in it (UTF-8 bytes,
       // say, or MacintoshRoman ones) and larger codes are characters

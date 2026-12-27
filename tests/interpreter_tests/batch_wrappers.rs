@@ -2107,7 +2107,7 @@ mod batch_unevaluated_wrappers_2 {
   fn fourier_coefficient() {
     assert_eq!(
       interpret("FourierCoefficient[x, y, z]").unwrap(),
-      "FourierCoefficient[x, y, z]"
+      "x*DiscreteDelta[z]"
     );
   }
   #[test]
