@@ -2658,9 +2658,9 @@ fn expand_band_rules(data: &Expr, dims: &[usize]) -> Option<Expr> {
       && name == "Band"
       && !args.is_empty()
     {
-      let start = list_of_positive_ints(&args[0], dims.len())?;
+      let start = list_of_positive_ints(&args[0], dims)?;
       let end: Vec<usize> = if args.len() >= 2 {
-        list_of_positive_ints(&args[1], dims.len())?
+        list_of_positive_ints(&args[1], dims)?
           .into_iter()
           .enumerate()
           .map(|(i, v)| v.min(dims[i]))
@@ -3502,14 +3502,16 @@ fn expr_contains_pattern(expr: &Expr) -> bool {
   crate::evaluator::pattern_matching::contains_pattern(expr)
 }
 
-fn list_of_positive_ints(e: &Expr, rank: usize) -> Option<Vec<usize>> {
+fn list_of_positive_ints(e: &Expr, dims: &[usize]) -> Option<Vec<usize>> {
   let Expr::List(items) = e else { return None };
-  if items.len() != rank {
+  if items.len() != dims.len() {
     return None;
   }
-  let mut out = Vec::with_capacity(rank);
-  for it in items {
+  let mut out = Vec::with_capacity(dims.len());
+  for (it, dim) in items.iter().zip(dims) {
     let n = expr_to_i128(it)?;
+    // A negative index counts from the end.
+    let n = if n < 0 { n + *dim as i128 + 1 } else { n };
     if n < 1 {
       return None;
     }

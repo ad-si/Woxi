@@ -80,6 +80,16 @@ pub fn together_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(pull_common_exponential(&combined).unwrap_or(combined))
 }
 
+/// Whether no factor of `e` is a sum or a power of one.
+pub(crate) fn has_only_monomial_factors(e: &Expr) -> bool {
+  let (num, den) = extract_num_den(e);
+  flatten_times_args(&[num, den]).iter().all(|f| {
+    !is_sum(f)
+      && crate::functions::symbolic_sums::as_power(f)
+        .is_none_or(|(base, _)| !is_sum(&base))
+  })
+}
+
 /// The powers of sums in the denominators of `input` that a cancellation
 /// multiplied out are written as powers again: `(x^2 - 1)/(x - 1)^8` is
 /// `(1 + x)/(-1 + x)^7`. `None` when there is nothing to factor.

@@ -835,6 +835,13 @@ fn string_take_drop(
         Expr::String(s.clone())
       })
     }
+    // (Only positions to take are given as a list of specifications.)
+    Expr::List(elems)
+      if !is_take && elems.iter().any(|e| matches!(e, Expr::List(_))) =>
+    {
+      emit_seqs(fname, args);
+      Ok(unevaluated())
+    }
     // A list of sub-specifications returns a list
     Expr::List(elems) if elems.iter().any(|e| matches!(e, Expr::List(_))) => {
       let results: Result<Vec<Expr>, InterpreterError> = elems
@@ -4824,7 +4831,11 @@ pub(crate) fn number_form_parts(
       return scientific_form_parts(x, n);
     }
   }
-  Some((number_form_to_string(x, n)?, None))
+  let rounded = match x {
+    Expr::Real(f) => Expr::Real(round_shortest_digits(*f, n.max(1) as usize)),
+    _ => x.clone(),
+  };
+  Some((number_form_to_string(&rounded, n)?, None))
 }
 
 /// Render `NumberForm[x, {n, f}]` as a `(mantissa, exponent)` pair. A real
@@ -12616,6 +12627,19 @@ pub fn string_free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(bool_expr(!contains))
 }
 
+/// `$CharacterEncoding::charcode` for an encoding that is no name.
+pub fn check_character_encoding(encoding: &Expr) {
+  if !matches!(encoding, Expr::String(_))
+    && !matches!(encoding, Expr::Identifier(s) if s == "None")
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "$CharacterEncoding::charcode: {} is not a valid character encoding. \
+       Possible settings are the names given by $CharacterEncodings or None.",
+      &[encoding],
+    ));
+  }
+}
+
 /// ToCharacterCode[s] - converts a string to a list of character codes
 pub fn to_character_code_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
@@ -12635,6 +12659,10 @@ pub fn to_character_code_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let e = e.replace('-', "").to_ascii_lowercase();
     e == "utf8"
   });
+
+  if let Some(e) = args.get(1) {
+    check_character_encoding(e);
+  }
 
   // A known encoding gives the bytes of each character in it (None for
   // one it lacks); without one the codes are the characters' own.
@@ -13897,19 +13925,27 @@ pub fn string_replace_part_ast(
         vec![r; range_vec.len()]
       };
 
-      // Sort ranges by start position, along with their replacements
-      let mut indexed: Vec<(usize, (usize, usize), &str)> = range_vec
-        .iter()
-        .zip(replacements.iter())
-        .enumerate()
-        .map(|(i, (&range, repl))| (i, range, repl.as_str()))
-        .collect();
-      indexed.sort_by_key(|&(_, (start, _), _)| start);
+      // A range that overlaps an earlier one is reported and left out.
+      let mut indexed: Vec<((usize, usize), &str)> = Vec::new();
+      for (i, (&(start, end), repl)) in
+        range_vec.iter().zip(&replacements).enumerate()
+      {
+        if indexed.iter().any(|&((s, e), _)| start < e && s < end) {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "StringReplacePart::ovlp: Position {} overlaps previous \
+             positions; new string {} will not be inserted.",
+            &[&ranges[i], &Expr::String(repl.clone())],
+          ));
+          continue;
+        }
+        indexed.push(((start, end), repl.as_str()));
+      }
+      indexed.sort_by_key(|&((start, _), _)| start);
 
       // Build result
       let mut result = String::new();
       let mut pos = 0;
-      for (_, (start, end), repl) in &indexed {
+      for ((start, end), repl) in &indexed {
         if *start > pos {
           result.extend(&chars[pos..*start]);
         }
@@ -21328,10 +21364,19 @@ pub(crate) fn with_valid_digit_spec(
       [n, f, ..] if positive(n) && natural(f) => {
         (Some(Expr::List(vec![n.clone(), f.clone()].into())), false)
       }
-      [_, f, ..] if natural(f) => (
-        Some(Expr::List(vec![Expr::Integer(6), f.clone()].into())),
-        true,
-      ),
+      [_, f @ Expr::Integer(places), ..] if *places >= 0 => {
+        // As many digits as the number takes.
+        let digits = match inner.first() {
+          Some(Expr::Real(x)) if x.is_finite() && *x != 0.0 => {
+            (x.abs().log10().floor() as i128 + 1).max(1) + places
+          }
+          _ => 6,
+        };
+        (
+          Some(Expr::List(vec![Expr::Integer(digits), f.clone()].into())),
+          true,
+        )
+      }
       [n, _] if positive(n) => (Some(n.clone()), true),
       _ => return None,
     },
@@ -21350,6 +21395,10 @@ pub(crate) fn with_valid_digit_spec(
     None => {
       valid.remove(at);
     }
+  }
+  // (The number itself keeps six digits.)
+  if reported && let Some(Expr::Real(x)) = valid.first() {
+    valid[0] = Expr::Real(round_shortest_digits(*x, 6));
   }
   Some(valid)
 }

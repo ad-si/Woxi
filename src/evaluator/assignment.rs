@@ -2705,6 +2705,27 @@ fn expr_references_identifier(expr: &Expr, name: &str) -> bool {
   }
 }
 
+/// Whether `lhs` is `Default[e, …]` for an `e` that cannot have a default
+/// value, which is reported.
+fn reports_default_of_no_symbol(lhs: &Expr) -> bool {
+  let no_symbol = matches!(lhs, Expr::FunctionCall { name, args }
+  if name == "Default"
+    && matches!(args.first(), Some(
+      Expr::Integer(_)
+        | Expr::Real(_)
+        | Expr::List(_)
+        | Expr::FunctionCall { .. }
+    )));
+  if no_symbol {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "Default::fnsym: The first argument in {} is not a symbol or a string \
+       naming a symbol.",
+      &[lhs],
+    ));
+  }
+  no_symbol
+}
+
 /// AST-based Set implementation to handle Part assignment on associations and lists
 /// The left-hand side of an assignment, evaluated as far as wolframscript
 /// does before it is stored. (`Symbol["x"]` is none: `Symbol` is protected.)
@@ -2718,8 +2739,21 @@ fn normalize_symbol_lhs(lhs: &Expr) -> Expr {
       args.iter().cloned().collect::<Vec<_>>().into(),
     ));
   }
-  let lhs = crate::evaluator::pattern_matching::with_short_form_blanks(lhs)
+  let mut lhs = crate::evaluator::pattern_matching::with_short_form_blanks(lhs)
     .into_owned();
+  // A string names the symbol: `Default["f"]` is `Default[f]`.
+  if let Expr::FunctionCall { name, args } = &lhs
+    && name == "Default"
+    && let Some(Expr::String(symbol)) = args.first()
+    && symbol.starts_with(|c: char| c.is_alphabetic() || c == '$')
+    && symbol
+      .chars()
+      .all(|c| c.is_alphanumeric() || matches!(c, '$' | '`'))
+  {
+    let mut named = args.to_vec();
+    named[0] = Expr::Identifier(symbol.clone());
+    lhs = call("Default", named);
+  }
   // `f[Sequence[a__]]` is `f[a__]`: the left-hand side is evaluated far
   // enough to splice sequences into its head's arguments.
   let lhs = match &lhs {
@@ -4199,12 +4233,38 @@ fn assign_part(
     return Ok(rhs_value);
   }
 
+  // What cannot be a part specification is reported whatever the target.
+  if let Some(bad) = eval_indices.iter().find(|i| !is_part_specification(i)) {
+    let template = if matches!(bad, Expr::String(_)) {
+      "Set::pspec1: Part specification {} is not applicable."
+    } else {
+      "Set::pkspec1: The expression {} cannot be used as a part specification."
+    };
+    emit_part_message(&crate::syntax::format_message_slots(template, &[bad]));
+    return Ok(rhs_value);
+  }
+
   // Matching wolframscript: if the target has no value at all, emit a
   // 'Set::noval' warning and return the RHS (the assignment is a no-op).
   emit_part_message(&format!(
     "Set::noval: Symbol {var_name} in part assignment does not have an immediate value."
   ));
   Ok(rhs_value)
+}
+
+/// Whether `e` can name parts: a position, `All`, a span or a list of
+/// positions. (A string is one only for an association.)
+fn is_part_specification(e: &Expr) -> bool {
+  match e {
+    Expr::List(items) => items.iter().all(is_part_specification),
+    Expr::Identifier(s) => matches!(s.as_str(), "All" | "None"),
+    Expr::Constant(_) | Expr::String(_) => false,
+    Expr::FunctionCall { name, .. } => {
+      matches!(name.as_str(), "Span" | "Key" | "UpTo")
+    }
+    Expr::BinaryOp { .. } | Expr::UnaryOp { .. } => false,
+    _ => true,
+  }
 }
 
 /// The symbol whose NValues hold `N[target, …]`: a bare symbol, or the
@@ -4327,6 +4387,9 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     UpvalueOutcome::NotClaimed(value) => value,
   };
   let rhs = evaluated_rhs.as_ref().unwrap_or(rhs);
+  if reports_default_of_no_symbol(lhs) {
+    return evaluate_expr_to_expr(rhs);
+  }
 
   // Handle Entity property mutation: Entity["type", "name"]["property"] = value
   if let Expr::CurriedCall { func, args } = lhs
@@ -5334,6 +5397,9 @@ fn store_definition(
     return Ok(Expr::Identifier(
       if failed { "$Failed" } else { "Null" }.to_string(),
     ));
+  }
+  if reports_default_of_no_symbol(lhs) {
+    return Ok(Expr::Identifier("$Failed".to_string()));
   }
   // A number or string is a raw object, and a slot has the Protected head
   // Slot: nothing is defined.

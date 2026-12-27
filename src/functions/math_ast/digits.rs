@@ -2767,6 +2767,40 @@ pub fn from_digits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return crate::evaluator::evaluate_expr_to_expr(&sum);
   }
 
+  if args.len() == 2
+    && let Expr::FunctionCall {
+      name: mr,
+      args: mr_args,
+    } = &args[1]
+    && mr == "MixedRadix"
+  {
+    if let [Expr::List(radices)] = &mr_args[..]
+      && let Expr::List(digits) = &args[0]
+    {
+      // Symbolic radices: each digit weighs the product of the radices
+      // behind it, and one with no radix left has no weight.
+      let terms = digits
+        .iter()
+        .rev()
+        .enumerate()
+        .take(radices.len() + 1)
+        .map(|(k, digit)| {
+          let mut factors = vec![digit.clone()];
+          factors.extend(radices.iter().rev().take(k).cloned());
+          times(factors)
+        })
+        .collect();
+      return crate::evaluator::evaluate_expr_to_expr(&plus(terms));
+    }
+    if !matches!(&mr_args[..], [Expr::List(_)]) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "FromDigits::mxrds: The mixed radix specification {} must contain a \
+         list of radices.",
+        &[&args[1]],
+      ));
+    }
+  }
+
   // Any other base: a number b with 1 <= |b| and |b|^n < 2^64 (n digits)
   // nests the digits by Horner's scheme from `0 b`,
   // `FromDigits[{a, b, c}, 3/2]` being `(3*((3*a)/2 + b))/2 + c`. Otherwise
@@ -3018,6 +3052,12 @@ pub fn integer_length_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(unevaluated("IntegerLength", args));
       }
       None => {
+        if crate::functions::predicate_ast::is_numeric_q(&args[1]) {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "IntegerLength::ibase: Base {} is not an integer greater than 1.",
+            &[&args[1]],
+          ));
+        }
         return Ok(unevaluated("IntegerLength", args));
       }
     }
@@ -3049,6 +3089,15 @@ pub fn integer_length_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Integer(count));
   }
 
+  if matches!(&args[0], Expr::Real(_) | Expr::BigFloat(..))
+    || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational")
+    || crate::functions::predicate_ast::is_complex_number(&args[0])
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "IntegerLength::int: Integer expected at position 1 in {}.",
+      &[&unevaluated("IntegerLength", args)],
+    ));
+  }
   Ok(unevaluated("IntegerLength", args))
 }
 
@@ -3086,7 +3135,10 @@ pub fn integer_reverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let base = if args.len() >= 2 {
     match expr_to_i128(&args[1]) {
       Some(b) if b >= 2 => b,
-      Some(_) => {
+      bad
+        if bad.is_some()
+          || crate::functions::predicate_ast::is_numeric_q(&args[1]) =>
+      {
         // wolframscript says "at position 2 of", not "in".
         crate::emit_message(&crate::syntax::format_message_pieces(&[
 crate::syntax::MessagePiece::Text("IntegerReverse::ibmr: Positive integer greater than 1 or mixed radix specification expected at position 2 of ".to_string()),
@@ -3095,7 +3147,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
 ]));
         return uneval();
       }
-      None => return uneval(),
+      _ => return uneval(),
     }
   } else {
     10

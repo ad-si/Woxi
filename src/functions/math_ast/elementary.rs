@@ -3448,7 +3448,18 @@ fn mod3_ast(m: &Expr, n: &Expr, d: &Expr) -> Result<Expr, InterpreterError> {
       mod_indet_message(&[m.clone(), n.clone(), d.clone()]);
       return Ok(id_expr("Indeterminate"));
     }
-    let result = a - b * ((a - c) / b).floor();
+    let quotient = ((a - c) / b).floor();
+    // An inexact offset only decides which multiple is taken off.
+    if !mod_contains_machine_real(m)
+      && !mod_contains_machine_real(n)
+      && quotient.abs() < 1e15
+    {
+      return crate::evaluator::evaluate_expr_to_expr(&minus2(
+        m.clone(),
+        times2(n.clone(), Expr::Integer(quotient as i128)),
+      ));
+    }
+    let result = a - b * quotient;
     // Reached only when an operand is an inexact machine real, so the result
     // stays Real even when it is a whole number (Mod[6., 3, 0] = 0., not 0).
     return Ok(Expr::Real(result));

@@ -7687,13 +7687,13 @@ Sqrt[x]), x >= 2}}, 0]"
     clear_state();
     assert_eq!(
       interpret("PDF[BeniniDistribution[a, b, s], x]").unwrap(),
-      "Piecewise[{{(a/x + (2*b*Log[x/s])/x)/(E^(b*Log[x/s]^2)*(x/s)^a), \
-        x >= s}}, 0]"
+      "Piecewise[{{E^(-(a*Log[x/s]) - b*Log[x/s]^2)*\
+(a/x + (2*b*Log[x/s])/x), x >= s}}, 0]"
     );
     clear_state();
     assert_eq!(
       interpret("CDF[BeniniDistribution[a, b, s], x]").unwrap(),
-      "Piecewise[{{1 - 1/(E^(b*Log[x/s]^2)*(x/s)^a), x >= s}}, 0]"
+      "Piecewise[{{1 - E^(-(a*Log[x/s]) - b*Log[x/s]^2), x >= s}}, 0]"
     );
     // Float parameters fold; below the support the density is 0.
     clear_state();

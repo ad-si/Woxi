@@ -30,6 +30,45 @@ pub(crate) enum Property<'a> {
 
 const FORMS: &[Forms] = &[
   Forms {
+    name: "DagumDistribution",
+    kind: "",
+    parameters: 3,
+    skewness: None,
+    kurtosis: None,
+    second_moment: None,
+    third_moment: None,
+    fourth_moment: None,
+    hazard: Some(
+      "Piecewise[{{(par2$*par1$)/((-1 + (1 + (par3$/var$)^par2$)^par1$)*var$*(1 + (var$/par3$)^par2$)), var$ > 0}}, 0]",
+    ),
+  },
+  Forms {
+    name: "SinghMaddalaDistribution",
+    kind: "",
+    parameters: 3,
+    skewness: None,
+    kurtosis: None,
+    second_moment: None,
+    third_moment: None,
+    fourth_moment: None,
+    hazard: Some(
+      "Piecewise[{{(par2$*par1$*(var$/par3$)^(-1 + par2$))/(par3$*(1 + (var$/par3$)^par2$)), var$ > 0}}, 0]",
+    ),
+  },
+  Forms {
+    name: "GompertzMakehamDistribution",
+    kind: "",
+    parameters: 4,
+    skewness: None,
+    kurtosis: None,
+    second_moment: None,
+    third_moment: None,
+    fourth_moment: None,
+    hazard: Some(
+      "Piecewise[{{E^(par1$*var$)*par2$*par1$ + par2$*par1$*par3$ + 2*par4$*par2$*par1$^2*var$, var$ >= 0}}, 0]",
+    ),
+  },
+  Forms {
     name: "ExtremeValueDistribution",
     kind: "",
     parameters: 2,
@@ -109,21 +148,23 @@ const FORMS: &[Forms] = &[
     kind: "",
     parameters: 3,
     skewness: Some(
-      "(-2*s*(-6*b*E^((-3 + a)^2/(4*b))*Erfc[(-3 + a)/(2*Sqrt[b])] + 12*b*E^((-2 + a)^2/(4*b))*Erfc[(-2 + a)/(2*Sqrt[b])] - 6*b*E^((-1 + a)^2/(4*b))*Erfc[(-1 + a)/(2*Sqrt[b])] + 6*Sqrt[b]*E^((-2 + a)^2/(4*b) + (-1 + a)^2/(4*b))*Sqrt[Pi]*Erfc[(-2 + a)/(2*Sqrt[b])]*Erfc[(-1 + a)/(2*Sqrt[b])] - 6*Sqrt[b]*E^((-1 + a)^2/(2*b))*Sqrt[Pi]*Erfc[(-1 + a)/(2*Sqrt[b])]^2 - E^((3*(-1 + a)^2)/(4*b))*Pi*Erfc[(-1 + a)/(2*Sqrt[b])]^3))/(Sqrt[b]*Pi^(1/4)*(4*Sqrt[b]*E^((-2 + a)^2/(4*b))*Erfc[(-2 + a)/(2*Sqrt[b])] - 4*Sqrt[b]*E^((-1 + a)^2/(4*b))*Erfc[(-1 + a)/(2*Sqrt[b])] - E^((-1 + a)^2/(2*b))*Sqrt[Pi]*Erfc[(-1 + a)/(2*Sqrt[b])]^2)*Sqrt[(s^2*(4*Sqrt[b]*E^((-2 + a)^2/(4*b))*Erfc[(-2 + a)/(2*Sqrt[b])] - 4*Sqrt[b]*E^((-1 + a)^2/(4*b))*Erfc[(-1 + a)/(2*Sqrt[b])] - E^((-1 + a)^2/(2*b))*Sqrt[Pi]*Erfc[(-1 + a)/(2*Sqrt[b])]^2))/b])",
+      "(-2*par3$*(-6*par2$*E^((-3 + par1$)^2/(4*par2$))*Erfc[(-3 + par1$)/(2*Sqrt[par2$])] + 12*par2$*E^((-2 + par1$)^2/(4*par2$))*Erfc[(-2 + par1$)/(2*Sqrt[par2$])] - 6*par2$*E^((-1 + par1$)^2/(4*par2$))*Erfc[(-1 + par1$)/(2*Sqrt[par2$])] + 6*Sqrt[par2$]*E^((-2 + par1$)^2/(4*par2$) + (-1 + par1$)^2/(4*par2$))*Sqrt[Pi]*Erfc[(-2 + par1$)/(2*Sqrt[par2$])]*Erfc[(-1 + par1$)/(2*Sqrt[par2$])] - 6*Sqrt[par2$]*E^((-1 + par1$)^2/(2*par2$))*Sqrt[Pi]*Erfc[(-1 + par1$)/(2*Sqrt[par2$])]^2 - E^((3*(-1 + par1$)^2)/(4*par2$))*Pi*Erfc[(-1 + par1$)/(2*Sqrt[par2$])]^3))/(Sqrt[par2$]*Pi^(1/4)*(4*Sqrt[par2$]*E^((-2 + par1$)^2/(4*par2$))*Erfc[(-2 + par1$)/(2*Sqrt[par2$])] - 4*Sqrt[par2$]*E^((-1 + par1$)^2/(4*par2$))*Erfc[(-1 + par1$)/(2*Sqrt[par2$])] - E^((-1 + par1$)^2/(2*par2$))*Sqrt[Pi]*Erfc[(-1 + par1$)/(2*Sqrt[par2$])]^2)*Sqrt[(par3$^2*(4*Sqrt[par2$]*E^((-2 + par1$)^2/(4*par2$))*Erfc[(-2 + par1$)/(2*Sqrt[par2$])] - 4*Sqrt[par2$]*E^((-1 + par1$)^2/(4*par2$))*Erfc[(-1 + par1$)/(2*Sqrt[par2$])] - E^((-1 + par1$)^2/(2*par2$))*Sqrt[Pi]*Erfc[(-1 + par1$)/(2*Sqrt[par2$])]^2))/par2$])",
     ),
     kurtosis: Some(
-      "(32*b^(3/2)*E^((-4 + a)^2/(4*b))*Erfc[(-4 + a)/(2*Sqrt[b])] + (24*Sqrt[b]*E^((4 + a^2)/(4*b))*Erfc[(-2 + a)/(2*Sqrt[b])]*(2*Sqrt[b]*E^(a/(2*b)) + E^((1 + a^2)/(4*b))*Sqrt[Pi]*Erfc[(-1 + a)/(2*Sqrt[b])])^2 - 48*b*E^(9/(4*b))*Erfc[(-3 + a)/(2*Sqrt[b])]*(2*Sqrt[b]*E^((a*(2 + a))/(4*b)) + E^((1 + 2*a^2)/(4*b))*Sqrt[Pi]*Erfc[(-1 + a)/(2*Sqrt[b])]) - Erfc[(-1 + a)/(2*Sqrt[b])]*(32*b^(3/2)*E^((1 + a*(6 + a))/(4*b)) + 3*E^((1 + a^2)/(2*b))*Sqrt[Pi]*Erfc[(-1 + a)/(2*Sqrt[b])]*(4*Sqrt[b]*E^(a/(2*b)) + E^((1 + a^2)/(4*b))*Sqrt[Pi]*Erfc[(-1 + a)/(2*Sqrt[b])])^2))/E^((2*a)/b))/(Sqrt[Pi]*(-4*Sqrt[b]*E^((-2 + a)^2/(4*b))*Erfc[(-2 + a)/(2*Sqrt[b])] + E^((-1 + a)^2/(4*b))*Erfc[(-1 + a)/(2*Sqrt[b])]*(4*Sqrt[b] + E^((-1 + a)^2/(4*b))*Sqrt[Pi]*Erfc[(-1 + a)/(2*Sqrt[b])]))^2)",
+      "(32*par2$^(3/2)*E^((-4 + par1$)^2/(4*par2$))*Erfc[(-4 + par1$)/(2*Sqrt[par2$])] + (24*Sqrt[par2$]*E^((4 + par1$^2)/(4*par2$))*Erfc[(-2 + par1$)/(2*Sqrt[par2$])]*(2*Sqrt[par2$]*E^(par1$/(2*par2$)) + E^((1 + par1$^2)/(4*par2$))*Sqrt[Pi]*Erfc[(-1 + par1$)/(2*Sqrt[par2$])])^2 - 48*par2$*E^(9/(4*par2$))*Erfc[(-3 + par1$)/(2*Sqrt[par2$])]*(2*Sqrt[par2$]*E^((par1$*(2 + par1$))/(4*par2$)) + E^((1 + 2*par1$^2)/(4*par2$))*Sqrt[Pi]*Erfc[(-1 + par1$)/(2*Sqrt[par2$])]) - Erfc[(-1 + par1$)/(2*Sqrt[par2$])]*(32*par2$^(3/2)*E^((1 + par1$*(6 + par1$))/(4*par2$)) + 3*E^((1 + par1$^2)/(2*par2$))*Sqrt[Pi]*Erfc[(-1 + par1$)/(2*Sqrt[par2$])]*(4*Sqrt[par2$]*E^(par1$/(2*par2$)) + E^((1 + par1$^2)/(4*par2$))*Sqrt[Pi]*Erfc[(-1 + par1$)/(2*Sqrt[par2$])])^2))/E^((2*par1$)/par2$))/(Sqrt[Pi]*(-4*Sqrt[par2$]*E^((-2 + par1$)^2/(4*par2$))*Erfc[(-2 + par1$)/(2*Sqrt[par2$])] + E^((-1 + par1$)^2/(4*par2$))*Erfc[(-1 + par1$)/(2*Sqrt[par2$])]*(4*Sqrt[par2$] + E^((-1 + par1$)^2/(4*par2$))*Sqrt[Pi]*Erfc[(-1 + par1$)/(2*Sqrt[par2$])]))^2)",
     ),
     second_moment: Some(
-      "-1/4*(s^2*(4*Sqrt[b]*E^((-1 + a)^2/(4*b))*Sqrt[Pi]*Erfc[(-1 + a)/(2*Sqrt[b])] + E^((-1 + a)^2/(2*b))*Pi*Erfc[(-1 + a)/(2*Sqrt[b])]^2 - 8*Sqrt[b]*HermiteH[-1, (-2 + a)/(2*Sqrt[b])]))/b",
+      "-1/4*(par3$^2*(4*Sqrt[par2$]*E^((-1 + par1$)^2/(4*par2$))*Sqrt[Pi]*Erfc[(-1 + par1$)/(2*Sqrt[par2$])] + E^((-1 + par1$)^2/(2*par2$))*Pi*Erfc[(-1 + par1$)/(2*Sqrt[par2$])]^2 - 8*Sqrt[par2$]*HermiteH[-1, (-2 + par1$)/(2*Sqrt[par2$])]))/par2$",
     ),
     third_moment: Some(
-      "(s^3*(6*b*E^((-1 + a)^2/(4*b))*Sqrt[Pi]*Erfc[(-1 + a)/(2*Sqrt[b])] + 6*Sqrt[b]*E^((-1 + a)^2/(2*b))*Pi*Erfc[(-1 + a)/(2*Sqrt[b])]^2 + E^((3*(-1 + a)^2)/(4*b))*Pi^(3/2)*Erfc[(-1 + a)/(2*Sqrt[b])]^3 + 12*b*HermiteH[-1, (-3 + a)/(2*Sqrt[b])] - 24*b*HermiteH[-1, (-2 + a)/(2*Sqrt[b])] - 12*Sqrt[b]*E^((-1 + a)^2/(4*b))*Sqrt[Pi]*Erfc[(-1 + a)/(2*Sqrt[b])]*HermiteH[-1, (-2 + a)/(2*Sqrt[b])]))/(4*b^(3/2))",
+      "(par3$^3*(6*par2$*E^((-1 + par1$)^2/(4*par2$))*Sqrt[Pi]*Erfc[(-1 + par1$)/(2*Sqrt[par2$])] + 6*Sqrt[par2$]*E^((-1 + par1$)^2/(2*par2$))*Pi*Erfc[(-1 + par1$)/(2*Sqrt[par2$])]^2 + E^((3*(-1 + par1$)^2)/(4*par2$))*Pi^(3/2)*Erfc[(-1 + par1$)/(2*Sqrt[par2$])]^3 + 12*par2$*HermiteH[-1, (-3 + par1$)/(2*Sqrt[par2$])] - 24*par2$*HermiteH[-1, (-2 + par1$)/(2*Sqrt[par2$])] - 12*Sqrt[par2$]*E^((-1 + par1$)^2/(4*par2$))*Sqrt[Pi]*Erfc[(-1 + par1$)/(2*Sqrt[par2$])]*HermiteH[-1, (-2 + par1$)/(2*Sqrt[par2$])]))/(4*par2$^(3/2))",
     ),
     fourth_moment: Some(
-      "-1/16*(s^4*(32*b^(3/2)*E^((-1 + a)^2/(4*b))*Sqrt[Pi]*Erfc[(-1 + a)/(2*Sqrt[b])] + 48*b*E^((-1 + a)^2/(2*b))*Pi*Erfc[(-1 + a)/(2*Sqrt[b])]^2 + 24*Sqrt[b]*E^((3*(-1 + a)^2)/(4*b))*Pi^(3/2)*Erfc[(-1 + a)/(2*Sqrt[b])]^3 + 3*E^((-1 + a)^2/b)*Pi^2*Erfc[(-1 + a)/(2*Sqrt[b])]^4 - 64*b^(3/2)*HermiteH[-1, (-4 + a)/(2*Sqrt[b])] + 192*b^(3/2)*HermiteH[-1, (-3 + a)/(2*Sqrt[b])] + 96*b*E^((-1 + a)^2/(4*b))*Sqrt[Pi]*Erfc[(-1 + a)/(2*Sqrt[b])]*HermiteH[-1, (-3 + a)/(2*Sqrt[b])] - 192*b^(3/2)*HermiteH[-1, (-2 + a)/(2*Sqrt[b])] - 192*b*E^((-1 + a)^2/(4*b))*Sqrt[Pi]*Erfc[(-1 + a)/(2*Sqrt[b])]*HermiteH[-1, (-2 + a)/(2*Sqrt[b])] - 48*Sqrt[b]*E^((-1 + a)^2/(2*b))*Pi*Erfc[(-1 + a)/(2*Sqrt[b])]^2*HermiteH[-1, (-2 + a)/(2*Sqrt[b])]))/b^2",
+      "-1/16*(par3$^4*(32*par2$^(3/2)*E^((-1 + par1$)^2/(4*par2$))*Sqrt[Pi]*Erfc[(-1 + par1$)/(2*Sqrt[par2$])] + 48*par2$*E^((-1 + par1$)^2/(2*par2$))*Pi*Erfc[(-1 + par1$)/(2*Sqrt[par2$])]^2 + 24*Sqrt[par2$]*E^((3*(-1 + par1$)^2)/(4*par2$))*Pi^(3/2)*Erfc[(-1 + par1$)/(2*Sqrt[par2$])]^3 + 3*E^((-1 + par1$)^2/par2$)*Pi^2*Erfc[(-1 + par1$)/(2*Sqrt[par2$])]^4 - 64*par2$^(3/2)*HermiteH[-1, (-4 + par1$)/(2*Sqrt[par2$])] + 192*par2$^(3/2)*HermiteH[-1, (-3 + par1$)/(2*Sqrt[par2$])] + 96*par2$*E^((-1 + par1$)^2/(4*par2$))*Sqrt[Pi]*Erfc[(-1 + par1$)/(2*Sqrt[par2$])]*HermiteH[-1, (-3 + par1$)/(2*Sqrt[par2$])] - 192*par2$^(3/2)*HermiteH[-1, (-2 + par1$)/(2*Sqrt[par2$])] - 192*par2$*E^((-1 + par1$)^2/(4*par2$))*Sqrt[Pi]*Erfc[(-1 + par1$)/(2*Sqrt[par2$])]*HermiteH[-1, (-2 + par1$)/(2*Sqrt[par2$])] - 48*Sqrt[par2$]*E^((-1 + par1$)^2/(2*par2$))*Pi*Erfc[(-1 + par1$)/(2*Sqrt[par2$])]^2*HermiteH[-1, (-2 + par1$)/(2*Sqrt[par2$])]))/par2$^2",
     ),
-    hazard: Some("Piecewise[{{(a + 2*b*Log[var$/s])/var$, var$ >= s}}, 0]"),
+    hazard: Some(
+      "Piecewise[{{(par1$ + 2*par2$*Log[var$/par3$])/var$, var$ >= par3$}}, 0]",
+    ),
   },
   Forms {
     name: "GammaDistribution",
@@ -878,6 +919,14 @@ pub(crate) fn closed_form(dist: &Expr, property: &Property) -> Option<Expr> {
       Expr::List(items) => slots.extend(items.iter()),
       other => slots.push(other),
     }
+  }
+  // The peak of a triangle is in the middle by default.
+  let peak;
+  if name == "TriangularDistribution"
+    && let [low, high] = slots[..]
+  {
+    peak = form("(a$ + b$)/2", &[("a$", low), ("b$", high)]);
+    slots.push(&peak);
   }
   let forms = FORMS.iter().find(|f| {
     f.name == name && f.kind == kind && f.parameters == slots.len()

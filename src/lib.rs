@@ -10561,6 +10561,36 @@ fn store_function_definition(
     *name = evaluator::assignment::slot_name(name, position);
   }
 
+  // The test of an argument (`f[x_, y_ /; y > x]`) sees the variables of
+  // that argument alone. One naming a variable of another argument is
+  // matched on its own, as is one on a repeated variable.
+  if written_args.len() == params.len() {
+    let names: Vec<Vec<String>> = written_args
+      .iter()
+      .map(evaluator::scoping::pattern_variable_names)
+      .collect();
+    for (i, written) in written_args.iter().enumerate() {
+      let syntax::Expr::FunctionCall { name, args } = written else {
+        continue;
+      };
+      let foreign = name == "Condition"
+        && args.len() == 2
+        && names.iter().enumerate().any(|(j, others)| {
+          j != i
+            && others
+              .iter()
+              .any(|v| functions::polynomial_ast::contains_var(&args[1], v))
+        });
+      if foreign {
+        params[i] = format!("__sp{i}");
+        conditions[i] = Some(helpers::call(
+          "__StructuralPattern__",
+          vec![syntax::Expr::Identifier(params[i].clone()), written.clone()],
+        ));
+      }
+    }
+  }
+
   // A pattern variable repeated across the argument list (`f[i_, i_] := …`)
   // constrains the arguments to be identical; lower it before the definition
   // is filed so dispatch enforces it.

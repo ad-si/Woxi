@@ -3997,9 +3997,15 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
       }
     }
     Rule::PatternCondition => {
-      // Store the full pattern string as Raw to preserve test/condition info
-      // The string-based pattern matching in apply_replace_all_direct handles these
-      Expr::Raw(pair.as_str().to_string())
+      let mut inner = pair.into_inner();
+      let name = inner.next().map_or("", |p| p.as_str()).trim().to_string();
+      let condition = inner.next().map_or_else(null_expr, pair_to_expr);
+      let blank = Expr::Pattern {
+        name,
+        head: None,
+        blank_type: 1,
+      };
+      call("Condition", vec![blank, condition])
     }
     Rule::SimpleAnonymousFunction => {
       // Simple anonymous function like #^2& — never has BracketArgs
@@ -23056,7 +23062,10 @@ fn lay_out_message_pieces(pieces: &[MessagePiece]) -> String {
             }
             // A tree is summarized, as an image is.
             Expr::FunctionCall { name, args }
-              if name == "Tree" && (2..=3).contains(&args.len()) =>
+              if name == "Tree"
+                && (2..=3).contains(&args.len())
+                && (matches!(&args[1], Expr::List(_))
+                  || matches!(&args[1], Expr::Identifier(s) if s == "None")) =>
             {
               Some(Expr::Raw("-Tree-".to_string()))
             }

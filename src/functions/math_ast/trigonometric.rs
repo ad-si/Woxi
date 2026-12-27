@@ -3421,6 +3421,13 @@ pub fn dawson_f_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// Whether `args` is a single exact real number.
+fn is_exact_real_number(args: &[Expr]) -> bool {
+  matches!(args, [x] if !crate::syntax::contains_inexact(x)
+    && crate::functions::predicate_ast::is_numeric_q(x)
+    && try_eval_to_f64(x).is_some())
+}
+
 pub fn inverse_erf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(
@@ -3428,6 +3435,12 @@ pub fn inverse_erf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   match &args[0] {
+    // The inverse undoes Erf at real numbers.
+    Expr::FunctionCall { name, args: at }
+      if name == "Erf" && is_exact_real_number(at) =>
+    {
+      Ok(at[0].clone())
+    }
     // InverseErf[0] = 0
     Expr::Integer(0) => Ok(Expr::Integer(0)),
     // InverseErf[1] = Infinity
@@ -3533,6 +3546,12 @@ pub fn inverse_erfc_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   match &args[0] {
+    // The inverse undoes Erfc at real numbers.
+    Expr::FunctionCall { name, args: at }
+      if name == "Erfc" && is_exact_real_number(at) =>
+    {
+      Ok(at[0].clone())
+    }
     // InverseErfc[0] = Infinity
     Expr::Integer(0) => Ok(id_expr("Infinity")),
     // InverseErfc[1] = 0
@@ -6655,6 +6674,24 @@ pub fn gudermannian_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       neg1(id_expr("I"))
     };
     return Ok(call1("DirectedInfinity", direction));
+  }
+  // The period 2 Pi I of a multiple of Pi I.
+  if let Ok(turns) = crate::evaluator::evaluate_expr_to_expr(&div2(
+    args[0].clone(),
+    times2(id_expr("I"), const_expr("Pi")),
+  )) && let Some((p, q)) =
+    crate::functions::math_ast::expr_to_rational(&turns)
+    && p > 2 * q
+    && p % (2 * q) != 0
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&call1(
+      "Gudermannian",
+      times(vec![
+        make_rational(p % (2 * q), q),
+        id_expr("I"),
+        const_expr("Pi"),
+      ]),
+    ));
   }
   // A real arbitrary-precision argument: at its precision.
   if let Expr::BigFloat(_, p) = &args[0]

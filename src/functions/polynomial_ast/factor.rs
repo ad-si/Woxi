@@ -248,6 +248,228 @@ fn factor_in_roots(e: &Expr) -> Result<Option<Expr>, InterpreterError> {
   crate::evaluator::evaluate_expr_to_expr(&back).map(Some)
 }
 
+/// An expression with symbolic exponents, factored in the powers they are
+/// made of: `E^(2 x) - 1` is `(E^x - 1) (E^x + 1)`, `x^(2 a) + x^a` is
+/// `x^a (1 + x^a)`. `None` when nothing comes apart.
+fn factor_in_exponentials(e: &Expr) -> Result<Option<Expr>, InterpreterError> {
+  use crate::functions::math_ast::{expr_to_rational, lcm_i128, make_rational};
+  use crate::functions::symbolic_sums::as_power;
+  /// `base^part` to the power of `1/denominator` stands for a variable.
+  struct Kernel {
+    base: Expr,
+    part: Expr,
+    denominator: i128,
+  }
+  let same = crate::evaluator::expr_equal;
+  let ev = crate::evaluator::evaluate_expr_to_expr;
+  /// The rational multiple and the rest of each term of an exponent.
+  fn parts(exponent: &Expr) -> Option<Vec<((i128, i128), Expr)>> {
+    let expanded = super::expand_expr(exponent);
+    super::collect_additive_terms(&expanded)
+      .iter()
+      .map(|term| {
+        let mut number = Expr::Integer(1);
+        let mut rest = Vec::new();
+        for factor in super::collect_multiplicative_factors(term) {
+          if expr_to_rational(&factor).is_some() {
+            number = times2(number, factor);
+          } else if let Some(((0, _), (p, q))) =
+            crate::functions::math_ast::try_extract_complex_exact(&factor)
+          {
+            number = times2(number, make_rational(p, q));
+            rest.push(id_expr("I"));
+          } else {
+            rest.push(factor);
+          }
+        }
+        let number = crate::evaluator::evaluate_expr_to_expr(&number).ok()?;
+        Some((
+          expr_to_rational(&number)?,
+          crate::evaluator::evaluate_expr_to_expr(&times(rest)).ok()?,
+        ))
+      })
+      .collect()
+  }
+  fn is_kernel(base: &Expr, exponent: &Expr) -> bool {
+    expr_to_rational(exponent).is_none()
+      && !crate::syntax::contains_inexact(exponent)
+      && matches!(
+        base,
+        Expr::Constant(_) | Expr::Identifier(_) | Expr::Integer(2..)
+      )
+  }
+  /// The smallest integer that `n` is a power of, and the exponent.
+  fn root_of(n: i128) -> (i128, i128) {
+    for k in (2..=126).rev() {
+      let r = (n as f64).powf(1.0 / k as f64).round() as i128;
+      if r >= 2 && r.checked_pow(k) == Some(n) {
+        return (r, i128::from(k));
+      }
+    }
+    (n, 1)
+  }
+  fn powers(e: &Expr, out: &mut Vec<(Expr, Expr)>) {
+    if let Some((base, exponent)) = as_power(e) {
+      if is_kernel(&base, &exponent) {
+        out.push((base, exponent));
+      } else if matches!(exponent, Expr::Integer(_)) {
+        powers(&base, out);
+      }
+      return;
+    }
+    match e {
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "Plus" | "Times") =>
+      {
+        args.iter().for_each(|a| powers(a, out));
+      }
+      Expr::BinaryOp { left, right, .. } => {
+        powers(left, out);
+        powers(right, out);
+      }
+      Expr::UnaryOp { operand, .. } => powers(operand, out),
+      _ => {}
+    }
+  }
+  let mut found = Vec::new();
+  powers(e, &mut found);
+  if found.is_empty() || found.len() > 60 {
+    return Ok(None);
+  }
+  // Integers that are powers of the same one, such as 2 and 4.
+  let bases: Vec<i128> = found
+    .iter()
+    .filter_map(|(b, _)| match b {
+      Expr::Integer(n) => Some(*n),
+      _ => None,
+    })
+    .collect();
+  let shared = |n: i128| {
+    let (root, k) = root_of(n);
+    if bases.iter().any(|m| *m != n && root_of(*m).0 == root) {
+      (root, k)
+    } else {
+      (n, 1)
+    }
+  };
+  let normal = |base: &Expr| match base {
+    Expr::Integer(n) => {
+      let (root, k) = shared(*n);
+      (Expr::Integer(root), k)
+    }
+    _ => (base.clone(), 1),
+  };
+  let mut kernels: Vec<Kernel> = Vec::new();
+  for (base, exponent) in &found {
+    let (base, k) = normal(base);
+    let Some(terms) = parts(exponent) else {
+      return Ok(None);
+    };
+    for ((p, q), part) in terms {
+      if matches!(part, Expr::Integer(1))
+        && q == 1
+        && !matches!(base, Expr::Constant(_))
+      {
+        continue;
+      }
+      let q = make_rational(p * k, q);
+      let Some((_, q)) = expr_to_rational(&q) else {
+        return Ok(None);
+      };
+      match kernels
+        .iter_mut()
+        .find(|known| same(&known.base, &base) && same(&known.part, &part))
+      {
+        Some(known) => known.denominator = lcm_i128(known.denominator, q),
+        None => kernels.push(Kernel {
+          base: base.clone(),
+          part,
+          denominator: q,
+        }),
+      }
+    }
+  }
+  if kernels.iter().any(|k| k.denominator > 60) {
+    return Ok(None);
+  }
+  let symbol = |i: usize| format!("Factor$power{i}");
+  let written = |base: &Expr, exponent: &Expr| -> Option<Expr> {
+    let (base, k) = normal(base);
+    let mut factors = Vec::new();
+    for ((p, q), part) in parts(exponent)? {
+      match kernels
+        .iter()
+        .position(|known| same(&known.base, &base) && same(&known.part, &part))
+      {
+        Some(i) => factors.push(pow2(
+          id_expr(&symbol(i)),
+          Expr::Integer(p * k * kernels[i].denominator / q),
+        )),
+        None => factors.push(pow2(base.clone(), make_rational(p * k, q))),
+      }
+    }
+    Some(times(factors))
+  };
+  fn replace(
+    e: &Expr,
+    written: &dyn Fn(&Expr, &Expr) -> Option<Expr>,
+  ) -> Option<Expr> {
+    if let Some((base, exponent)) = as_power(e) {
+      if is_kernel(&base, &exponent) {
+        return written(&base, &exponent);
+      }
+      if matches!(exponent, Expr::Integer(_)) {
+        return Some(pow2(replace(&base, written)?, exponent));
+      }
+      return Some(e.clone());
+    }
+    match e {
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "Plus" | "Times") =>
+      {
+        let args = args
+          .iter()
+          .map(|a| replace(a, written))
+          .collect::<Option<Vec<_>>>()?;
+        Some(call(name, args))
+      }
+      Expr::BinaryOp { op, left, right } => Some(binop(
+        *op,
+        replace(left, written)?,
+        replace(right, written)?,
+      )),
+      Expr::UnaryOp { op, operand } => Some(Expr::UnaryOp {
+        op: *op,
+        operand: Box::new(replace(operand, written)?),
+      }),
+      _ => Some(e.clone()),
+    }
+  }
+  let Some(polynomial) = replace(e, &written) else {
+    return Ok(None);
+  };
+  let factored = factor_ast(&[ev(&polynomial)?])?;
+  // Without a product or power of sums nothing was gained.
+  let gained = super::collect_multiplicative_factors(&factored).len() > 1
+    || as_power(&factored).is_some();
+  if !gained || super::together::has_only_monomial_factors(&factored) {
+    return Ok(None);
+  }
+  let mut back =
+    super::together::signs_before_quotient(&factored).unwrap_or(factored);
+  for (i, kernel) in kernels.iter().enumerate() {
+    let exponent =
+      times2(make_rational(1, kernel.denominator), kernel.part.clone());
+    back = crate::syntax::substitute_variable(
+      &back,
+      &symbol(i),
+      &pow2(kernel.base.clone(), exponent),
+    );
+  }
+  let back = ev(&back)?;
+  Ok((!same(&back, e)).then_some(back))
+}
+
 /// The `Factor[…]` a user calls. A machine-coefficient polynomial comes
 /// back the way Wolfram leaves it, every coefficient written out and not
 /// evaluated again (`2.*(0.5 + 1.*x)`); internal callers of `factor_ast`
@@ -266,6 +488,12 @@ pub fn factor_builtin_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let [e] = args
     && !matches!(e, Expr::List(_) | Expr::Comparison { .. })
     && let Some(factored) = factor_in_roots(e)?
+  {
+    return Ok(factored);
+  }
+  if let [e] = args
+    && !matches!(e, Expr::List(_) | Expr::Comparison { .. })
+    && let Some(factored) = factor_in_exponentials(e)?
   {
     return Ok(factored);
   }
@@ -2313,6 +2541,25 @@ fn factored_expr_to_list(
   let mut numeric_coeff = Expr::Integer(1);
 
   decompose_product(factored, &mut pairs, &mut numeric_coeff);
+  // Gaussian numbers belong to the numeric content: `{{2*I, 1}, {x, 1}}`.
+  let gaussian = |pair: &Expr| {
+    matches!(pair, Expr::List(items)
+      if matches!(&items[1], Expr::Integer(1))
+        && try_extract_complex_exact(&items[0]).is_some())
+  };
+  if pairs.iter().any(&gaussian) {
+    let (numbers, factors): (Vec<Expr>, Vec<Expr>) =
+      pairs.into_iter().partition(&gaussian);
+    pairs = factors;
+    for number in numbers {
+      if let Expr::List(items) = &number {
+        numeric_coeff = crate::evaluator::evaluate_function_call_ast(
+          "Times",
+          &[numeric_coeff, items[0].clone()],
+        )?;
+      }
+    }
+  }
   normalize_factor_signs(&mut pairs, &mut numeric_coeff)?;
   // FactorList orders normalized bases canonically, independently of the
   // Factor output's retained product order. FactorSquareFreeList preserves
@@ -2434,6 +2681,11 @@ fn has_negative_leading_coeff(factor: &Expr) -> bool {
   crate::functions::math_ast::strip_negation(leading).is_some()
 }
 
+/// The denominator of the fraction `n/d` in lowest terms.
+fn lowest_denominator((n, d): (i128, i128)) -> i128 {
+  d / crate::functions::math_ast::gcd_i128(n, d)
+}
+
 /// The leading numeric-content entries of a `FactorList` result. An integer
 /// content `n` becomes the single entry `{n, 1}`. A rational `p/q` (in lowest
 /// terms, `q > 1`) becomes `{p, 1}` (omitted when `p == 1`) followed by
@@ -2453,6 +2705,17 @@ fn numeric_content_entries(coeff: &Expr) -> Vec<Expr> {
     }
     out.push(entry(args[1].clone(), -1));
     return out;
+  }
+  // `(1 + I)/2` is `{{1 + I, 1}, {2, -1}}`.
+  if let Some((re, im)) = try_extract_complex_exact(coeff)
+    && let den = lcm_i128(lowest_denominator(re), lowest_denominator(im))
+    && den > 1
+    && let Ok(numerator) = crate::evaluator::evaluate_function_call_ast(
+      "Times",
+      &[Expr::Integer(den), coeff.clone()],
+    )
+  {
+    return vec![entry(numerator, 1), entry(Expr::Integer(den), -1)];
   }
   vec![entry(coeff.clone(), 1)]
 }

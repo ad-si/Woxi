@@ -4172,9 +4172,14 @@ pub fn check_argument_kind(
       (!ok).then(|| a.clone())
     }
     "IntegerName" if !args.is_empty() => {
+      fn nested_numbers(e: &Expr, number: &dyn Fn(&Expr) -> bool) -> bool {
+        match e {
+          Expr::List(l) => l.iter().all(|i| nested_numbers(i, number)),
+          _ => number(e),
+        }
+      }
       let a = &args[0];
-      let ok = real_number(a)
-        || matches!(a, Expr::List(l) if l.iter().all(real_number));
+      let ok = nested_numbers(a, &real_number);
       (!ok).then(|| a.clone())
     }
     "RemoveDiacritics" | "WordFrequency" if !args.is_empty() => {

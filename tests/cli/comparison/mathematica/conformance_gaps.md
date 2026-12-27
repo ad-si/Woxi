@@ -16799,8 +16799,8 @@ Found with seed 1108:
 - `FunctionDomain[Sqrt[a - x^2], x]` includes the condition `a >= 0`.
 - `AsymptoticLess[x^a, x^9, x -> Infinity]` with a symbolic exponent.
 - `NSolve` and `Reduce` report `bdomv` before `ivar`.
-- `RSolve::dvnoarg`, `DSolve::deqx`, `FactorList::bmod`, `Tabular::ndata`,
-  `AdjacencyGraph::matsq` and `TriangularDistribution::arg2`.
+- `RSolve::dvnoarg`, `DSolve::deqx`, `FactorList::bmod`, `Tabular::ndata` and
+  `AdjacencyGraph::matsq`.
 - `k = 2.5; k[1][2] := 2` is refused with `SetDelayed::write`.
 - `Collect[series, x]` keeps a series in another variable.
 - `ProductLog[-1., 2]` stays unevaluated.
@@ -16839,3 +16839,58 @@ Found with seed 1109:
 - `Dimensions[PermutationCycles[{1}, h]]`, `Nearest[{a, 1}]`,
   `DSolveValue[eq, y[x, 4], x]`.
 - `Compile[{x}, Do[If[i > x, Return[i]], {i, 5}]][3.]` is the integer 4.
+
+Found with seed 1110:
+
+- `DiscreteAsymptotic[Pochhammer[n, n], n -> Infinity]`.
+- `Integrate` places contents and signs differently for denominators such as
+  `x (x^2 - 2/3)`, and writes partial fractions over a common denominator
+  (`Integrate[x/((x^3 + 1) (x^2 - 12)), x]`).
+- `Integrate[Sec[x] Sin[Sin[x]], x]` stays, and
+  `Integrate[Sec[x] Log[Sin[x]], x]` uses `PolyLog[2, 1 - Sin[x]]`.
+- `Together[…, Extension -> Automatic]` with several variables.
+- `SubresultantPolynomials` with fractional powers.
+- `Factor[2. x^a + 2. x]` is `2.*(1.*x + 1.*x^a)`.
+- `PowerExpand` of the CDF of `BernoulliDistribution` rearranges the
+  `Piecewise`.
+- `NSum::istep` and `NSum::nsnum` for nested sums.
+- `NIntegrate::ilim` returns the integrand as written (`1/x`).
+- `Blend` between exact colors gives reals at the inner positions.
+- `TrigFactor` of sums of two numeric sines, of `Sinh` and `Cosh` with
+  numbers, and `TrigFactor[Sin[1] + Cos[y]]`.
+- `Reduce[x^10 == 4]` lists the roots in another order.
+- `Range::range` is reported again when a part of the call is taken.
+- `ConnectedGraphQ` and `VertexList` accept graphs with invalid vertices.
+- `Mean` of `TruncatedDistribution` and `CensoredDistribution` with symbolic
+  bounds.
+- `TimeSeries::numdate`, `TimeSeries::tsconv` and `EventSeries::numdate`.
+- An unknown name of a character encoding is reported as `Get::noopen`.
+- `Volume::reg` for typeset wrappers such as `Mouseover` and `Button`.
+- `Simplify` multiplies out `-2 (a - b)`, `(1 - x) y` and
+  `-2 (-1 + 2 x) y` (`-2*a + 2*b`, `y - x*y`, `(2 - 4*x)*y`).
+- `FourierSeries[t^3 + t, t, 2]` writes the coefficient at `-2` as
+  `I/4*(1 - 2*Pi^2)`.
+- `AppendTo[a[[2/3]], 9]` sets the part of the part.
+- `Insert` into an association at a list of keys.
+- `Limit[{f[x], g[x]}, x -> 0]` stays as one `Limit`.
+- `SeriesCoefficient[(1 + x)^Pi, {x, 4, n}]` and `JordanReduce` with roots.
+- `Integrate[Log[Sin[x]], {x, 2, Pi}]`.
+
+Found with seed 1111:
+
+- `Reduce` over the integers with parameters: equations such as
+  `x^2 == 2 a`, `2 x == a b`, `a x == b` and `x == a^2 + a` stay, and strict
+  inequalities and `!=` are not parametrized.
+- `FourierCoefficient` of waves with frequencies that are no integers
+  (`Cos[a x]`, `E^x`), of `Abs[x]`, and of `x + Cos[x]`.
+- `FourierCosCoefficient[Cos[x]^2, x, n]` is 0.
+- `NumberFieldDiscriminant` where the powers of the generator are no integral
+  basis (`5^(1/4)`).
+- `N[EllipticK[3], 20]` and `N[EllipticE[3], 20]` have machine precision.
+- `Quantile` of `TruncatedDistribution` and `CensoredDistribution` at a
+  symbolic probability.
+- `HazardFunction` of `TsallisQGaussianDistribution` and of
+  `StudentTDistribution` with a number of degrees of freedom.
+- `Default::notfound`.
+- `MaxLimit` and `MinLimit` of `2/Abs[Sin[x]]` at infinity.
+- `ComplexExpand[Abs[x + I y]^3]` splits the power.

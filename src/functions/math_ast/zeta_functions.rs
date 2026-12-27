@@ -25,6 +25,20 @@ pub fn zeta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(r);
   }
   if args.len() == 2 {
+    // The pole at 1 for every second argument.
+    if matches!(&args[0], Expr::Real(s) if *s == 1.0) {
+      return Ok(id_expr("ComplexInfinity"));
+    }
+    // Zeta[-n, a] = -BernoulliB[n + 1, a]/(n + 1)
+    if let Expr::Integer(s @ -20..=0) = &args[0]
+      && matches!(&args[1], Expr::Real(_))
+    {
+      let n = 1 - *s;
+      return crate::evaluator::evaluate_expr_to_expr(&div2(
+        call("BernoulliB", vec![Expr::Integer(n), args[1].clone()]),
+        Expr::Integer(-n),
+      ));
+    }
     if let Some(r) = integer_shift_without_closed_form("Zeta", args) {
       return r;
     }

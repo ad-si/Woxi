@@ -1171,7 +1171,8 @@ fn tree_node(e: &Expr) -> Option<(&Expr, Vec<&Expr>)> {
   {
     let children = match &args[1] {
       Expr::List(cs) => cs.iter().collect(),
-      _ => Vec::new(), // None or any other spec → leaf
+      Expr::Identifier(s) if s == "None" => Vec::new(),
+      _ => return None,
     };
     return Some((&args[0], children));
   }
@@ -5017,6 +5018,17 @@ pub fn dispatch_list_operations(
     "Take" | "Drop" if args.len() == 1 => {
       return Some(Ok(args[0].clone()));
     }
+    // A graph is an atom without elements to take.
+    "Take" | "Drop"
+      if let [graph, Expr::Integer(n)] = args
+        && *n != 0
+        && matches!(graph, Expr::FunctionCall { name, .. } if name == "Graph")
+        && crate::functions::predicate_ast::is_fully_atomic_object(graph) =>
+    {
+      let (from, to) = if *n > 0 { (1, *n) } else { (*n, -1) };
+      list_helpers_ast::take_drop_message(name, from, to, graph);
+      return Some(Ok(unevaluated(name, args)));
+    }
     // A machine real with an integer value counts as that integer in a
     // sequence specification: `Take[list, 2.]` is `Take[list, 2]`.
     "Take" | "Drop"
@@ -5251,6 +5263,14 @@ pub fn dispatch_list_operations(
       // ReverseSort[list, p] sorts by p then reverses
       // (The arguments are evaluated already; evaluating them again would
       // repeat their messages.)
+      // (Equal values of an association keep their order.)
+      let turned = match args {
+        [Expr::Association(pairs)] => {
+          Some([Expr::Association(pairs.iter().rev().cloned().collect())])
+        }
+        _ => None,
+      };
+      let args = turned.as_ref().map_or(args, |t| &t[..]);
       let mut sorted =
         match crate::evaluator::evaluate_function_call_ast("Sort", args) {
           Ok(v) => v,
@@ -5900,10 +5920,20 @@ pub fn dispatch_list_operations(
         name,
         args: parameters,
       } = &args[0]
-        && name == "FRatioDistribution"
-        && !parameters
-          .iter()
-          .all(crate::functions::predicate_ast::is_numeric_q)
+        && match name.as_str() {
+          "StudentTDistribution" => parameters.len() == 3,
+          "FRatioDistribution"
+          | "TriangularDistribution"
+          | "MaxwellDistribution"
+          | "LevyDistribution"
+          | "KumaraswamyDistribution" => parameters.iter().any(|p| match p {
+            Expr::List(range) => !range
+              .iter()
+              .all(crate::functions::predicate_ast::is_numeric_q),
+            _ => !crate::functions::predicate_ast::is_numeric_q(p),
+          }),
+          _ => false,
+        }
       {
         return Some(crate::evaluator::evaluate_function_call_ast(
           "Quantile",
@@ -6208,6 +6238,7 @@ pub fn dispatch_list_operations(
       if let Expr::FunctionCall { name: tn, args: ta } = &args[0]
         && tn == "Tree"
         && ta.len() == 2
+        && tree_node(&args[0]).is_some()
       {
         return Some(Ok(if name == "TreeData" {
           ta[0].clone()
@@ -12270,11 +12301,17 @@ fn array_rules_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         _ => Vec::new(),
       };
       let depth = dims.len().max(1);
-      let sa_default = if args.len() == 2 {
-        default_val.clone()
-      } else {
-        na[2].clone()
-      };
+      // Against another background every element that differs is listed.
+      if args.len() == 2 && !crate::evaluator::expr_equal(&args[1], &na[2]) {
+        let dense = crate::evaluator::evaluate_function_call_ast(
+          "Normal",
+          std::slice::from_ref(&normalized),
+        )?;
+        if matches!(dense, Expr::List(_)) {
+          return array_rules_ast(&[dense, args[1].clone()]);
+        }
+      }
+      let sa_default = na[2].clone();
       // Extract (position, value) pairs from the CSR-form fourth argument.
       let extracted =
         crate::functions::list_helpers_ast::sparse_array_extract_rules(

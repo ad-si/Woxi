@@ -893,6 +893,66 @@ pub(crate) fn reject_bad_distribution_params(dist: &Expr) -> bool {
     ));
     return true;
   }
+  // Bounds in the wrong order.
+  if let ("TruncatedDistribution" | "CensoredDistribution", [bounds, inner]) =
+    (name.as_str(), args.as_slice())
+    && let Expr::List(ends) = bounds
+    && let [a, b] = &ends[..]
+    && let (Some(a), Some(b)) = (try_eval_to_f64(a), try_eval_to_f64(b))
+    && (a > b || a == b && name == "TruncatedDistribution")
+  {
+    let kind = if name == "TruncatedDistribution" {
+      "truncation"
+    } else {
+      "censoring"
+    };
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "{name}::invarg1: The first argument of {{}} is expected to be a \
+         valid {kind} specification for the distribution {{}}."
+      ),
+      &[dist, inner],
+    ));
+    return true;
+  }
+  if name == "TriangularDistribution"
+    && let [ends @ Expr::List(bounds), mode @ Expr::List(_)] = args.as_slice()
+    && let [_, high] = &bounds[..]
+    && !matches!(ends, Expr::List(b) if b.iter().any(|e| matches!(e, Expr::List(_))))
+  {
+    for _ in 0..2 {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "TriangularDistribution::arg2: The second argument {} is expected to \
+         be a number or symbol.",
+        &[mode],
+      ));
+    }
+    crate::emit_message(
+      &crate::syntax::format_message_slots(
+        "TriangularDistribution::grteq: Parameter {} at position {1, 2} in {} \
+       is expected to be greater than or equal to {}."
+          .replace("{1, 2}", "\u{1}")
+          .as_str(),
+        &[high, dist, mode],
+      )
+      .replace('\u{1}', "{1, 2}"),
+    );
+    return true;
+  }
+  // A covariance that is no matrix.
+  if name == "MultinormalDistribution"
+    && let [Expr::List(_), covariance] = args.as_slice()
+    && (matches!(covariance, Expr::Identifier(_))
+      || matches!(covariance, Expr::List(rows)
+        if rows.iter().any(|r| !matches!(r, Expr::List(_)))))
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "MultinormalDistribution::posdefprm: The value {} at position 2 in {} \
+       is expected to be a symmetric positive definite matrix.",
+      &[covariance, dist],
+    ));
+    return true;
+  }
   if name == "MixtureDistribution" {
     return matches!(args.as_slice(), [_, Expr::List(components)]
       if components.iter().any(reject_bad_distribution_params));

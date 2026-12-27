@@ -192,6 +192,16 @@ fn structuring_element_in_width(
     }
     Expr::List(row.into())
   }
+  // A cross with arms has none of them in a single cell.
+  if cross
+    && rank > 1
+    && dims.iter().all(|d| *d == 1)
+    && (0..rank).all(|i| at(&radii, i) >= 1)
+  {
+    return Some(Ok(
+      (0..rank).fold(Expr::Integer(0), |cell, _| Expr::List(vec![cell].into())),
+    ));
+  }
   Some(Ok(build(
     &dims,
     &thresholds,

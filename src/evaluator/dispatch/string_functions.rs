@@ -297,6 +297,9 @@ fn dispatch_resolved(
         ));
         return Some(Ok(unevaluated("FromCharacterCode", args)));
       }
+      if let Some(e) = args.get(1) {
+        crate::functions::string_ast::check_character_encoding(e);
+      }
       // With an encoding, codes below 256 are bytes in it (UTF-8 bytes,
       // say, or MacintoshRoman ones) and larger codes are characters
       // already; an encoding Woxi does not know passes the codes through.

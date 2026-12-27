@@ -5661,7 +5661,7 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         } else {
           settle_quotient_form(
             item,
-            finishing_passes(simplify_expr_with_together(item)),
+            finishing_passes(item, simplify_expr_with_together(item)),
           )
         }
       })
@@ -5719,7 +5719,7 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => assumed,
   };
   crate::evaluator::check_limits()?;
-  let assumed = finishing_passes(assumed);
+  let assumed = finishing_passes(&args[0], assumed);
   let assumed = settle_quotient_form(&args[0], assumed);
   let assumed = with_unit_denominator_inverted(&assumed).unwrap_or(assumed);
   let assumed = current_assumptions()
@@ -5978,7 +5978,7 @@ fn settle_quotient_form(input: &Expr, result: Expr) -> Expr {
 /// `FullSimplify` call (with or without assumptions), so `FullSimplify` is
 /// never weaker than `Simplify`: `FullSimplify[Log[2] + Log[3] - Log[6]]`
 /// is `0` just as `Simplify`'s is.
-fn finishing_passes(expr: Expr) -> Expr {
+fn finishing_passes(input: &Expr, expr: Expr) -> Expr {
   // wolframscript merges integer-base logs (whether standalone like
   // `2 Log[2]` -> `Log[4]` or summed like `Log[2]+Log[3]` -> `Log[6]`) into
   // a single Log when that reduces its digit-aware complexity measure.
@@ -5987,6 +5987,7 @@ fn finishing_passes(expr: Expr) -> Expr {
   let expr = try_double_angles(&expr).unwrap_or(expr);
   let expr = try_radical_square_content(&expr).unwrap_or(expr);
   let expr = minus_before_quotient(&expr).unwrap_or(expr);
+  let expr = minus_into_sum(input, &expr).unwrap_or(expr);
   // Idempotence for And/Or of repeated predicates that BooleanMinimize leaves
   // opaque: Simplify[a > 2 && a > 2] -> a > 2, Simplify[a == 1 || a == 1] ->
   // a == 1. Only collapses when every operand of a connective is identical,
@@ -5997,6 +5998,87 @@ fn finishing_passes(expr: Expr) -> Expr {
   // Simplify[(a || b) && (a || !b)] -> a, but Xor/Implies stay because their
   // minimized (DNF) form is larger.
   try_boolean_minimize(&expr).unwrap_or(expr)
+}
+
+/// A product with a negative number and a sum with the sign moved into the
+/// sum where that is simpler: `-(a (b - c))` is `a (-b + c)`. Two terms with
+/// a common factor and different signs become such a product first.
+fn minus_into_sum(input: &Expr, expr: &Expr) -> Option<Expr> {
+  use super::together::flatten_times_args;
+  let ev = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let is_sum =
+    |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "Plus");
+  let expr = &ev(expr)?;
+  let has_common_factor = |e: &Expr| {
+    let Expr::FunctionCall { name, args } = e else {
+      return false;
+    };
+    let ("Plus", [a, b]) = (name.as_str(), &args[..]) else {
+      return false;
+    };
+    let factors = |e: &Expr| flatten_times_args(std::slice::from_ref(e));
+    let (left, right) = (factors(a), factors(b));
+    left.iter().any(|f| {
+      crate::functions::math_ast::try_eval_to_f64(f).is_none()
+        && right.iter().any(|g| crate::evaluator::expr_equal(f, g))
+    })
+  };
+  let product = if is_sum(expr) {
+    if !has_common_factor(expr) {
+      return None;
+    }
+    super::factor::factor_ast(std::slice::from_ref(expr)).ok()?
+  } else {
+    expr.clone()
+  };
+  let mut factors = flatten_times_args(std::slice::from_ref(&ev(&product)?));
+  let number = factors.iter().position(|f| {
+    crate::functions::math_ast::expr_to_rational(f).is_some_and(|(p, _)| p < 0)
+  })?;
+  let sum = factors.iter().position(is_sum)?;
+  // A sum with a number for a term keeps its sign beside `-1`, `I` and the
+  // power of a sum: `-(-1 + x) y`, `-I/4 (-1 + 2 Pi^2)`.
+  let Expr::FunctionCall { args: terms, .. } = &factors[sum] else {
+    return None;
+  };
+  if terms
+    .iter()
+    .any(|t| crate::functions::math_ast::try_eval_to_f64(t).is_some())
+    && (matches!(factors[number], Expr::Integer(-1))
+      || factors.iter().enumerate().any(|(i, f)| {
+        i != sum
+          && (matches!(f, Expr::Identifier(s) if s == "I")
+            || crate::functions::symbolic_sums::as_power(f)
+              .is_some_and(|(base, _)| is_sum(&base)))
+      }))
+  {
+    return None;
+  }
+  // The sign of a number other than `-1/n` moves only where that saves more
+  // than the sign: `-3 a (f - g)` and `-4 (-3 + 2 x)/13` stay.
+  let unit = crate::functions::math_ast::expr_to_rational(&factors[number])
+    .is_some_and(|(p, _)| p == -1);
+  let least_gain = if unit || is_sum(expr) || has_common_factor(&ev(input)?) {
+    1
+  } else {
+    2
+  };
+  if crate::syntax::contains_inexact(expr) {
+    return None;
+  }
+  factors[number] = ev(&times2(Expr::Integer(-1), factors[number].clone()))?;
+  let Expr::FunctionCall { args, .. } = &factors[sum] else {
+    return None;
+  };
+  factors[sum] = ev(&plus(
+    args
+      .iter()
+      .map(|t| times2(Expr::Integer(-1), t.clone()))
+      .collect(),
+  ))?;
+  let candidate = ev(&times(factors))?;
+  (wl_simplify_count(&candidate) + least_gain <= wl_simplify_count(expr))
+    .then_some(candidate)
 }
 
 /// The logarithms of integers in `expr` merged as `Simplify` does.
@@ -8853,17 +8935,19 @@ pub fn full_simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let results: Vec<Expr> = items
       .iter()
       .map(|e| {
-        with_square_radical(finishing_passes(apply_active_assumptions(
-          &full_simplify_expr_with_together(e),
-        )))
+        with_square_radical(finishing_passes(
+          e,
+          apply_active_assumptions(&full_simplify_expr_with_together(e)),
+        ))
       })
       .collect();
     return Ok(Expr::List(results.into()));
   }
   let simplified = full_simplify_expr_with_together(&args[0]);
-  Ok(with_square_radical(finishing_passes(flatten_nested_sum(
-    apply_active_assumptions(&simplified),
-  ))))
+  Ok(with_square_radical(finishing_passes(
+    &args[0],
+    flatten_nested_sum(apply_active_assumptions(&simplified)),
+  )))
 }
 
 /// A `Root` object by itself as a radical, when that is simpler:
@@ -9641,7 +9725,7 @@ fn simplify_with_assumptions(expr: &Expr, opts: &Expr, full: bool) -> Expr {
     }
   });
 
-  let result = finishing_passes(evaluate_refined(result));
+  let result = finishing_passes(expr, evaluate_refined(result));
   merge_positive_logs(&result, &info).unwrap_or(result)
 }
 

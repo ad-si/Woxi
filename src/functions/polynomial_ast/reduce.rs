@@ -325,7 +325,18 @@ fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
       )
     });
     extra.dedup();
+    let extra_count = extra.len();
     let vars: Vec<String> = extra.into_iter().chain(named).collect();
+    if vars.len() > extra_count
+      && extra_count > 0
+      && let Some(result) =
+        try_reduce_linear_diophantine(&args[0], &vars, Some("Integers"))?
+    {
+      return Ok(result);
+    }
+    if let Some(result) = reduce_integer_graph(&args[0], &vars)? {
+      return Ok(result);
+    }
     // One polynomial equation in one variable: its integer roots, found
     // from the divisors of the lowest coefficient (see `sparse_roots`).
     if let [var] = vars.as_slice()
@@ -610,7 +621,11 @@ fn reduce_internal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let result = reduce_expr(expr, &vars, domain)?;
-  if holds_unreduced(&result) {
+  // Roots with parameters are not refuted by not being integers as such.
+  let undecided = domain == Some("Integers")
+    && matches!(&result, Expr::Identifier(b) if b == "False")
+    && is_nonlinear_with_parameters(expr, &vars);
+  if undecided || holds_unreduced(&result) {
     crate::emit_message(
       "Reduce::nsmet: This system cannot be solved with the methods available to Reduce.",
     );
@@ -649,6 +664,147 @@ fn reduce_internal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   Ok(result)
+}
+
+/// Whether `expr` is a polynomial equation that is not linear and has other
+/// symbols than `vars`.
+fn is_nonlinear_with_parameters(expr: &Expr, vars: &[String]) -> bool {
+  let Some((lhs, rhs, CompOp::Equal)) = extract_comparison(expr) else {
+    return false;
+  };
+  let mut all = Vec::new();
+  constraint_variables(expr, &mut all);
+  let difference = expand_and_combine(&minus2(lhs, rhs));
+  let degree: i128 = all
+    .iter()
+    .map(|v| max_power_int(&difference, v).unwrap_or(2))
+    .sum();
+  all.iter().any(|v| !vars.contains(v)) && degree > 1 && {
+    let factors = collect_additive_terms(&difference);
+    factors
+      .iter()
+      .any(|t| all.iter().filter_map(|v| max_power_int(t, v)).sum::<i128>() > 1)
+  }
+}
+
+/// An equation `u == p` over the integers for a polynomial `p` with integer
+/// coefficients in the other variables, which takes every integer value of
+/// them: either a multiple of one square (or a cube) and a number, whose base
+/// becomes the parameter `C[1]`, or a polynomial in several variables with
+/// `u` as the last variable of `vars`.
+fn reduce_integer_graph(
+  expr: &Expr,
+  vars: &[String],
+) -> Result<Option<Expr>, InterpreterError> {
+  let Some((lhs, rhs, CompOp::Equal)) = extract_comparison(expr) else {
+    return Ok(None);
+  };
+  if vars.len() < 2 {
+    return Ok(None);
+  }
+  let difference = expand_and_combine(&minus2(lhs, rhs));
+  let integral = |p: &Expr| {
+    vars.iter().all(|v| is_polynomial(p, v))
+      && collect_additive_terms(p).iter().all(|t| {
+        super::together::flatten_times_args(std::slice::from_ref(t))
+          .iter()
+          .all(|f| {
+            matches!(f, Expr::Integer(_))
+              || vars.iter().any(|v| contains_var(f, v))
+          })
+      })
+  };
+  // The variable that occurs once, as a term of its own, and the polynomial
+  // it equals; the last one of them.
+  let mut solved = None;
+  for (index, v) in vars.iter().enumerate().rev() {
+    let var = || Expr::Identifier(v.clone());
+    if max_power_int(&difference, v) != Some(1) {
+      continue;
+    }
+    let sign = coefficient_ast(&[difference.clone(), var()])?;
+    let sign = match sign {
+      Expr::Integer(s) if s.abs() == 1 => s,
+      _ => continue,
+    };
+    let others = expand_and_combine(&times2(
+      Expr::Integer(-sign),
+      minus2(difference.clone(), times2(Expr::Integer(sign), var())),
+    ));
+    solved = Some((index, var(), others));
+    break;
+  }
+  let Some((index, solved, value)) = solved else {
+    return Ok(None);
+  };
+  if !integral(&value) {
+    return Ok(None);
+  }
+  let element = |what: Expr| call("Element", vec![what, id_expr("Integers")]);
+  let equal = |a: &Expr, b: &Expr| {
+    Ok::<_, InterpreterError>(make_equality(
+      a,
+      &crate::evaluator::evaluate_expr_to_expr(b)?,
+    ))
+  };
+  let present: Vec<&String> =
+    vars.iter().filter(|v| contains_var(&value, v)).collect();
+  if let ([base], 2) = (&present[..], vars.len()) {
+    let Some(k) = max_power_int(&value, base) else {
+      return Ok(None);
+    };
+    let terms = collect_additive_terms(&value);
+    let pure = terms
+      .iter()
+      .all(|t| !contains_var(t, base) || max_power_int(t, base) == Some(k));
+    let base_is_last = index == 0;
+    if !pure || !(k == 2 || k == 3 && base_is_last) {
+      return Ok(None);
+    }
+    let scale = coefficient_ast(&[
+      value.clone(),
+      Expr::Identifier((*base).clone()),
+      Expr::Integer(k),
+    ])?;
+    let negative =
+      k == 2 && (base_is_last || matches!(scale, Expr::Integer(c) if c < 0));
+    let parameter = call1("C", Expr::Integer(1));
+    let base_value = if negative {
+      neg(parameter.clone())
+    } else {
+      parameter.clone()
+    };
+    let at_base = crate::syntax::substitute_variable(&value, base, &base_value);
+    let first = equal(&Expr::Identifier((*base).clone()), &base_value)?;
+    let second = equal(&solved, &at_base)?;
+    let (first, second) = if base_is_last {
+      (second, first)
+    } else {
+      (first, second)
+    };
+    let all = and_results(&element(parameter), &first);
+    return Ok(Some(and_results(&all, &second)));
+  }
+  let mixed = collect_additive_terms(&value).iter().any(|t| {
+    present
+      .iter()
+      .filter_map(|v| max_power_int(t, v))
+      .sum::<i128>()
+      > 1
+  });
+  if index + 1 != vars.len() || present.len() < 2 || !mixed {
+    return Ok(None);
+  }
+  let mut names: Vec<&String> = vars[..index].iter().collect();
+  names.sort();
+  let members = names
+    .into_iter()
+    .map(|v| element(Expr::Identifier(v.clone())))
+    .reduce(|a, b| and_results(&a, &b));
+  Ok(Some(match members {
+    Some(members) => and_results(&members, &equal(&solved, &value)?),
+    None => return Ok(None),
+  }))
 }
 
 /// True for a logical combination of conditions, or a comparison chain that

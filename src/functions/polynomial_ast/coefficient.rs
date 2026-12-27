@@ -142,6 +142,22 @@ fn coefficient_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(coefficient_of_monomial(&args[0], &var_powers));
   }
 
+  // A power of a product of variables is the product of their powers.
+  if let [f, form, Expr::Integer(n @ 2..)] = args
+    && let Some(powers) = as_multivar_monomial(form)
+    && powers.len() > 1
+  {
+    let powers: Vec<_> = powers.into_iter().map(|(v, k)| (v, k * n)).collect();
+    return Ok(coefficient_of_monomial(f, &powers));
+  }
+
+  // Any other exponent: the terms with exactly that power of the form.
+  if let [f, form, exponent] = args
+    && !matches!(exponent, Expr::Integer(_))
+  {
+    return Ok(coefficient_of_exact_power(f, form, exponent));
+  }
+
   // Composite form like `2*x` or `b*x` — anything beyond a bare symbol or
   // pure variable monomial. Wolfram matches this as a literal factor
   // multiset: each term in the expanded expression must contain every
@@ -226,6 +242,26 @@ fn coefficient_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     Ok(simplify(result))
   }
+}
+
+/// What multiplies `form^exponent` in the terms of the expanded `f`, for an
+/// exponent that is no integer.
+fn coefficient_of_exact_power(f: &Expr, form: &Expr, exponent: &Expr) -> Expr {
+  let same = crate::evaluator::expr_equal;
+  let expanded = expand_expr(f);
+  let mut coefficients = Vec::new();
+  for term in collect_additive_terms(&expanded) {
+    let mut factors = super::collect_multiplicative_factors(&term);
+    let at = factors.iter().position(|factor| {
+      crate::functions::symbolic_sums::as_power(factor)
+        .is_some_and(|(base, e)| same(&base, form) && same(&e, exponent))
+    });
+    if let Some(at) = at {
+      factors.remove(at);
+      coefficients.push(crate::helpers::times(factors));
+    }
+  }
+  crate::helpers::plus(coefficients)
 }
 
 /// Whether a form factor is a plain number (`2` in `2 x`), which can't

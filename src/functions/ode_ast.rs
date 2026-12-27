@@ -1952,9 +1952,17 @@ fn flatten_equation_system(equations: &Expr) -> Expr {
 /// The first entry of a system of differential equations (lists of them
 /// nest freely) that
 /// is not an equation, an event or a boundary condition.
-fn first_non_equation(e: &Expr) -> Option<&Expr> {
+pub fn first_non_equation(e: &Expr) -> Option<&Expr> {
   match e {
     Expr::List(items) => items.iter().find_map(first_non_equation),
+    Expr::FunctionCall { name, args } if name == "And" => {
+      args.iter().find_map(first_non_equation)
+    }
+    Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::And,
+      left,
+      right,
+    } => first_non_equation(left).or_else(|| first_non_equation(right)),
     other => (!is_ndsolve_equation(other)).then_some(other),
   }
 }

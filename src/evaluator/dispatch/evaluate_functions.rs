@@ -19807,7 +19807,7 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
   };
   match (name, args) {
     ("Clip", [value, bounds, rest @ ..]) if rest.len() <= 1 => {
-      if complex(value) && !pair(bounds) {
+      if complex(value) && !pair(bounds) || complex(bounds) {
         return Some(
           "Clip::ncompl: Symbolic or noncomplex numerical arguments are \
            expected."

@@ -1018,7 +1018,6 @@ pub fn mean_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // (1 - ns/nt)*(-n + nt), but Woxi's Times canonicalization orders
         // those two factors the other way, diverging from wolframscript.
         | "HypergeometricDistribution"
-        // Mean only: the Variance closed form involves Hypergeometric2F1.
         | "WaringYuleDistribution"
     ) =>
     {
@@ -1489,6 +1488,7 @@ pub fn variance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         | "LogisticDistribution"
         | "GeometricDistribution"
         | "LogSeriesDistribution"
+        | "WaringYuleDistribution"
         | "NakagamiDistribution"
         | "LogLogisticDistribution"
         | "CauchyDistribution"
@@ -4544,6 +4544,16 @@ fn known_shape_moment(which: &str, dist: &Expr) -> Option<Expr> {
   };
   let skewness = which == "Skewness";
   match (name.as_str(), &args[..]) {
+    // The third moment exists for the normal limit alone.
+    ("StableDistribution", [_, a, _, _, _]) => {
+      Some(crate::functions::primitive_rules::form(
+        "Piecewise[{{v$, a$ == 2}}, Indeterminate]",
+        &[
+          ("a$", a),
+          ("v$", &Expr::Integer(if skewness { 0 } else { 3 })),
+        ],
+      ))
+    }
     ("MultinormalDistribution", [Expr::List(mean), Expr::List(_)]) => {
       let each = Expr::Integer(if skewness { 0 } else { 3 });
       Some(Expr::List(vec![each; mean.len()].into()))
@@ -4569,6 +4579,29 @@ fn known_shape_moment(which: &str, dist: &Expr) -> Option<Expr> {
         &crate::syntax::substitute_variable(&form, "n", n),
       )
       .ok()
+    }
+    ("WaringYuleDistribution", [a] | [a, _]) => {
+      let least = if skewness { 3 } else { 4 };
+      let value = match (skewness, args.len()) {
+        (true, 1) => "(Sqrt[a$ - 2] (1 + a$)^2)/((a$ - 3) a$)",
+        (false, 1) => {
+          "((a$ - 2) (11 + a$ (-6 + a$ (12 + a$))))/((a$ - 4) (a$ - 3) a$)"
+        }
+        (true, _) => {
+          "((1 + a$) (-1 + a$ + 2 b$))/((a$ - 3) \
+           Sqrt[(a$ b$ (-1 + a$ + b$))/(a$ - 2)])"
+        }
+        (false, _) => {
+          "((a$ - 2) ((a$ - 1)^2 a$ (5 + a$) + 3 (a$ - 1) (2 + a$ + 3 a$^2) \
+           b$ + 3 (2 + a$ + 3 a$^2) b$^2))/((a$ - 4) (a$ - 3) a$ b$ \
+           (-1 + a$ + b$))"
+        }
+      };
+      let b = args.get(1).cloned().unwrap_or(Expr::Integer(1));
+      Some(crate::functions::primitive_rules::form(
+        &format!("Piecewise[{{{{{value}, a$ > {least}}}}}, Indeterminate]"),
+        &[("a$", a), ("b$", &b)],
+      ))
     }
     ("NoncentralFRatioDistribution", [_, m, _]) => {
       let least = if skewness { 6.0 } else { 8.0 };
@@ -5253,6 +5286,7 @@ fn quantile_single(sorted: &[&Expr], q: &Expr) -> Expr {
         );
       }
     }
+    _ if let Some(value) = try_eval_to_f64(q) => value,
     _ => {
       return call(
         "Quantile",
@@ -10539,11 +10573,33 @@ pub fn group_stabilizer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(args[0].clone());
   }
   let mut pts: Vec<usize> = Vec::new();
+  // Points that no element moves do not matter.
+  let mut other = false;
   for p in pt_items {
     match p {
       Expr::Integer(v) if *v >= 1 => pts.push(*v as usize),
-      _ => return Ok(unevaluated()),
+      Expr::Integer(_) => {}
+      _ => other = true,
     }
+  }
+  let small = match &args[0] {
+    Expr::FunctionCall { name, args: n }
+      if matches!(name.as_str(), "CyclicGroup" | "DihedralGroup") =>
+    {
+      matches!(n.first(), Some(Expr::Integer(n))
+        if pts.iter().all(|p| *p as i128 > *n))
+    }
+    _ => pts.is_empty(),
+  };
+  if small {
+    if !other {
+      return Ok(args[0].clone());
+    }
+    let generators = crate::evaluator::evaluate_function_call_ast(
+      "GroupGenerators",
+      &args[..1],
+    )?;
+    return Ok(call1("PermutationGroup", generators));
   }
   let permutation_group =
     |gens: Vec<Expr>| call1("PermutationGroup", Expr::List(gens.into()));

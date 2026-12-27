@@ -854,6 +854,11 @@ pub fn extract_part_ast(
   // A tree is an atom: Part cannot reach inside it, so the call stays
   // unevaluated and the caller reports Part::partd.
   if crate::functions::predicate_ast::is_fully_atomic_object(expr) {
+    if matches!(index, Expr::Integer(0))
+      && let Expr::FunctionCall { name, .. } = expr
+    {
+      return Ok(Expr::Identifier(name.clone()));
+    }
     return Ok(Expr::Part {
       expr: Box::new(expr.clone()),
       index: Box::new(index.clone()),

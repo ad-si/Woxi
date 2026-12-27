@@ -34,6 +34,13 @@ pub fn dispatch_complex_and_special(
         .collect();
       return Some(Ok(call1("Dispatch", Expr::List(rules.into()))));
     }
+    // (Another argument means nothing.)
+    "Dispatch" if args.len() == 2 => {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        "Dispatch",
+        &args[..1],
+      ));
+    }
     // Nothing as a head reduces any expression to Nothing.
     "Nothing" if !args.is_empty() => {
       return Some(Ok(Expr::Identifier("Nothing".to_string())));
@@ -2466,6 +2473,18 @@ pub fn dispatch_complex_and_special(
       return Some(Ok(Expr::Raw(rendered)));
     }
 
+    // A string names the symbol.
+    "Default"
+      if let Some(Expr::String(symbol)) = args.first()
+        && symbol.starts_with(|c: char| c.is_alphabetic() || c == '$')
+        && symbol
+          .chars()
+          .all(|c| c.is_alphanumeric() || matches!(c, '$' | '`')) =>
+    {
+      let mut named = args.to_vec();
+      named[0] = Expr::Identifier(symbol.clone());
+      return Some(evaluate_expr_to_expr(&call("Default", named)));
+    }
     // Default[symbol] - return the default value for a built-in symbol
     "Default" if args.len() == 1 => {
       if let Expr::Identifier(sym) = &args[0]
@@ -20221,7 +20240,20 @@ fn compute_angle_bisector(
   } else {
     plus(vec![normalized_leg(q1), normalized_leg(q2)])
   };
-  let dir = crate::evaluator::evaluate_expr_to_expr(&call1("Simplify", sum))?;
+  let mut dir =
+    crate::evaluator::evaluate_expr_to_expr(&call1("Simplify", sum))?;
+  // The bisector of a straight angle stands upright on it.
+  if matches!(&dir, Expr::List(d)
+    if d.iter().all(|c| matches!(c, Expr::Integer(0))))
+  {
+    dir = crate::evaluator::evaluate_expr_to_expr(&Expr::List(
+      vec![
+        minus2(q2[1].clone(), q1[1].clone()),
+        minus2(q1[0].clone(), q2[0].clone()),
+      ]
+      .into(),
+    ))?;
+  }
 
   Ok(call("InfiniteLine", vec![Expr::List(p.clone()), dir]))
 }

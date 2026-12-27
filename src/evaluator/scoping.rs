@@ -2236,12 +2236,12 @@ fn scope_bound_names(expr: &Expr) -> Option<Vec<String>> {
         };
         for v in vars {
           match v {
-            Expr::Identifier(n) => names.push(n.clone()),
+            Expr::Identifier(n) | Expr::Constant(n) => names.push(n.clone()),
             Expr::FunctionCall { name, args }
               if (name == "Set" || name == "SetDelayed")
                 && !args.is_empty() =>
             {
-              if let Expr::Identifier(n) = &args[0] {
+              if let Expr::Identifier(n) | Expr::Constant(n) = &args[0] {
                 names.push(n.clone());
               }
             }
@@ -2309,7 +2309,7 @@ fn collect_pattern_names(expr: &Expr, out: &mut Vec<String>) {
 fn mentions_any_symbol(expr: &Expr, names: &[String]) -> bool {
   match expr {
     Expr::List(items) if crate::evaluator::is_shared_inert_list(items) => false,
-    Expr::Identifier(n) => names.contains(n),
+    Expr::Identifier(n) | Expr::Constant(n) => names.contains(n),
     Expr::FunctionCall { name, .. } if names.contains(name) => true,
     _ => crate::syntax::expr_children(expr)
       .into_iter()

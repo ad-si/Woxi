@@ -28,6 +28,39 @@ pub fn apply_func_to_two_args(
   apply_func_to_args(func, &[arg1.clone(), arg2.clone()])
 }
 
+/// Whether `test[a, b]` is True. A test that gives neither True nor False
+/// is reported as `head::smtst` and counts as False.
+pub fn passes_same_test(
+  head: &str,
+  test: &Expr,
+  a: &Expr,
+  b: &Expr,
+) -> Result<bool, InterpreterError> {
+  let result = apply_func_to_two_args(test, a, b)?;
+  match &result {
+    Expr::Identifier(s) if s == "True" => return Ok(true),
+    Expr::Identifier(s) if s == "False" => return Ok(false),
+    _ => {}
+  }
+  let pair = vec![a.clone(), b.clone()];
+  let applied = match test {
+    Expr::Identifier(name) => call(name, pair),
+    _ => Expr::CurriedCall {
+      func: Box::new(test.clone()),
+      args: pair,
+    },
+  };
+  crate::emit_message(&crate::syntax::format_message_slots(
+    &format!(
+      "{head}::smtst: Application of the SameTest function yielded {{}}, \
+       which evaluates to {{}}. The SameTest function must evaluate to True \
+       or False at every pair of elements."
+    ),
+    &[&applied, &result],
+  ));
+  Ok(false)
+}
+
 /// Apply a function to an arbitrary number of arguments (generalizes
 /// `apply_func_to_two_args` to n-ary application).
 pub fn apply_func_to_args(

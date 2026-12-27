@@ -5244,7 +5244,21 @@ fn apply_transformation_function(
       .iter()
       .map(|pt| apply_transformation_function(matrix, std::slice::from_ref(pt)))
       .collect();
-    return Ok(Expr::List(mapped?.into()));
+    let mapped = Expr::List(mapped?.into());
+    // Numeric points are machine numbers as soon as one coordinate is.
+    let entries = || match &mapped {
+      Expr::List(points) => points.iter().flat_map(|p| match p {
+        Expr::List(cells) => cells.to_vec(),
+        other => vec![other.clone()],
+      }),
+      _ => unreachable!(),
+    };
+    if entries().any(|e| matches!(e, Expr::Real(_)))
+      && entries().all(|e| crate::functions::predicate_ast::is_numeric_q(&e))
+    {
+      return evaluate_expr_to_expr(&call1("N", mapped));
+    }
+    return Ok(mapped);
   }
 
   if let Some(mapped) = apply_machine_transformation(rows, coords) {
@@ -5292,7 +5306,9 @@ fn apply_transformation_function(
         .collect(),
     ))?;
     // Only rescale when the homogeneous coordinate is not the constant 1.
-    if !matches!(&h, Expr::Integer(1)) {
+    if !matches!(&h, Expr::Integer(1))
+      && !matches!(&h, Expr::Real(v) if *v == 1.0)
+    {
       for comp in &mut result {
         *comp = evaluate_expr_to_expr(&div2(comp.clone(), h.clone()))?;
       }

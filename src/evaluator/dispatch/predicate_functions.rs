@@ -687,6 +687,23 @@ pub fn dispatch_predicate_functions(
       ]));
       return Some(Ok(held));
     }
+    "SquareFreeQ"
+      if args.len() > 2
+        && args[2..]
+          .iter()
+          .any(|a| !super::arg_count::is_option_arg(a)) =>
+    {
+      let bad = args[2..]
+        .iter()
+        .find(|a| !super::arg_count::is_option_arg(a))?;
+      let held = unevaluated("SquareFreeQ", args);
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "SquareFreeQ::nonopt: Options expected (instead of {}) beyond \
+         position 1 in {}. An option must be a rule or a list of rules.",
+        &[bad, &held],
+      ));
+      return Some(Ok(held));
+    }
     "SquareFreeQ" if args.len() == 2 => {
       let vars: Vec<Expr> = match &args[1] {
         Expr::List(vs) if vs.is_empty() => {

@@ -954,6 +954,13 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       survival_function_ast,
     );
   }
+  // wolframscript has no survivors below the range of this one.
+  if matches!(&args[0], Expr::FunctionCall { name, .. }
+    if name == "HyperexponentialDistribution")
+    && try_eval_to_f64(&args[1]).is_some_and(|x| x < 0.0)
+  {
+    return Ok(int(0));
+  }
   // FailureDistribution has its own survival shape:
   // Piecewise[{{1, t < 0}}, 1 - cdfvalue] (wolframscript-verified).
   if let Expr::FunctionCall { name, args: dargs } = &args[0]
@@ -1110,7 +1117,13 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       {
         return Ok(result);
       }
-      let new_default = complement_cdf_value(&default)?;
+      let new_default = if matches!(&args[0], Expr::FunctionCall { name, .. }
+        if name == "HyperexponentialDistribution")
+      {
+        int(0)
+      } else {
+        complement_cdf_value(&default)?
+      };
       return Ok(call(
         "Piecewise",
         vec![Expr::List(new_pieces.into()), new_default],
@@ -1432,6 +1445,8 @@ pub fn hazard_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     "ExponentialDistribution"
       | "ParetoDistribution"
       | "ReliabilityDistribution"
+      | "HyperexponentialDistribution"
+      | "HypoexponentialDistribution"
   ) {
     return Ok(unevaluated(args));
   }
@@ -1442,8 +1457,21 @@ pub fn hazard_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(hazard);
   }
 
+  // Mixtures of exponentials stay a plain quotient.
+  let plain = matches!(
+    dist_name,
+    "HyperexponentialDistribution" | "HypoexponentialDistribution"
+  );
   let simplify_ratio = |p: Expr, s: Expr| -> Result<Expr, InterpreterError> {
-    eval(&call1("Simplify", div2(p, s)))
+    if is_expr_zero(&p) {
+      return Ok(int(0));
+    }
+    let ratio = div2(p, s);
+    eval(&if plain {
+      ratio
+    } else {
+      call1("Simplify", ratio)
+    })
   };
 
   let pdf = pdf_ast(args)?;
@@ -1538,15 +1566,16 @@ pub fn quantile_distribution_closed_form(
   // Numeric q in [0, 1] only; the symbolic-q forms wolframscript returns
   // are ConditionalExpression/Piecewise wrappers that are out of scope.
   // (A rational with big-integer parts has no machine expr_to_num value.)
+  // An exact number such as Pi/4 has one through the evaluator.
   let q_num = expr_to_num(q).or_else(|| {
-    matches!(q, Expr::FunctionCall { name, .. } if name == "Rational")
+    crate::functions::predicate_ast::is_numeric_q(q)
       .then(|| try_eval_to_f64(q))
       .flatten()
   })?;
   if !(0.0..=1.0).contains(&q_num) {
     return None;
   }
-  let is_exact_q = !matches!(q, Expr::Real(_));
+  let is_exact_q = !crate::syntax::contains_inexact(q);
 
   // Builders for the elementary inverse-CDF formulas below.
   let log = |x: Expr| call1("Log", x);
@@ -3520,6 +3549,14 @@ pub fn cdf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     "BenfordDistribution" => cdf_benford(dargs, x),
     "BenktanderWeibullDistribution" => cdf_benktander_weibull(dargs, x),
     "SinghMaddalaDistribution" => cdf_singh_maddala(dargs, x),
+    "DagumDistribution" if let [p, a, b] = dargs => {
+      let body = pow2(
+        plus2(int(1), pow2(div2(x.clone(), b.clone()), neg(a.clone()))),
+        neg(p.clone()),
+      );
+      let cond = comparison(x, ComparisonOp::Greater, int(0));
+      eval(&piecewise(vec![(body, cond)], int(0)))
+    }
     "HypergeometricDistribution"
       if let (
         [Expr::Integer(n), Expr::Integer(ns), Expr::Integer(nt)],
@@ -19510,7 +19547,22 @@ fn waring_yule_mean_variance(
       indeterminate(),
     ),
   };
-  Ok((mean, indeterminate()))
+  let variance = if ms_numeric(&a).is_some() {
+    "Piecewise[{{a$ b$ (a$ + b$ - 1)/((a$ - 1)^2 (a$ - 2)), a$ > 2}}, \
+     Indeterminate]"
+  } else if dargs.len() == 1 {
+    "Piecewise[{{-(a$ - 1)^(-2) + (a$ Hypergeometric2F1[2, 2, 3 + a$, 1])/\
+     ((a$ - 2) (1 + a$)), a$ > 2}}, Indeterminate]"
+  } else {
+    "Piecewise[{{b$ (-(b$/(a$ - 1)^2) + (a$ (a$ + 2 b$) Gamma[a$ + b$] \
+     Hypergeometric2F1Regularized[2, 1 + b$, 2 + a$ + b$, 1])/(a$ - 2)), \
+     a$ > 2}}, Indeterminate]"
+  };
+  let variance = crate::functions::primitive_rules::form(
+    variance,
+    &[("a$", &a), ("b$", dargs.get(1).unwrap_or(&int(1)))],
+  );
+  Ok((mean, variance))
 }
 
 fn zipf_mean_variance(

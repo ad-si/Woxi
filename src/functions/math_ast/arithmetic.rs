@@ -17911,14 +17911,23 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
         {
           true
         }
+        // Only a numeric multiple of a logarithm comes out of the sum.
         Expr::FunctionCall { name, args } if name == "Times" => {
-          args.iter().any(term_has_log)
+          args.iter().filter(|a| term_has_log(a)).count() == 1
+            && args.iter().all(|a| {
+              term_has_log(a)
+                || is_number_literal(a)
+                || matches!(a, Expr::Identifier(i) if i == "I")
+            })
         }
         Expr::BinaryOp {
           op: BinaryOperator::Times,
           left,
           right,
-        } => term_has_log(left) || term_has_log(right),
+        } => {
+          (term_has_log(left) && is_number_literal(right))
+            || (is_number_literal(left) && term_has_log(right))
+        }
         Expr::UnaryOp {
           op: UnaryOperator::Minus,
           operand,
@@ -17985,6 +17994,27 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
   if let Some(x) = log_quotient_for_base(base, exp) {
     return Ok(x);
   }
+  // Also with an integer factor, and as a term of the exponent.
+  if let Expr::FunctionCall { name, args } = exp
+    && name == "Times"
+    && let [Expr::Integer(k), rest @ ..] = &args[..]
+    && rest.len() == 2
+    && let Some(x) = log_quotient_for_base(base, &times(rest.to_vec()))
+  {
+    return power_two(&x, &Expr::Integer(*k));
+  }
+  if let Expr::FunctionCall { name, args } = exp
+    && name == "Plus"
+    && args
+      .iter()
+      .any(|t| log_quotient_for_base(base, t).is_some())
+  {
+    let factors = args
+      .iter()
+      .map(|t| power_two(base, t))
+      .collect::<Result<Vec<_>, _>>()?;
+    return crate::evaluator::evaluate_expr_to_expr(&times(factors));
+  }
 
   // E^(n*Log[x]) -> x^n (generalized inverse)
   if (matches!(base, Expr::Identifier(s) if s == "E")
@@ -18017,7 +18047,13 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
         }
         coeff_factors.push(f);
       }
-      if let Some(x) = log_arg {
+      // (Two logarithms: neither is the exponent of the other.)
+      if let Some(x) = log_arg
+        && !coeff_factors.iter().any(|f| {
+          matches!(f, Expr::FunctionCall { name, args }
+            if name == "Log" && args.len() == 1)
+        })
+      {
         let coeff = if coeff_factors.len() == 1 {
           coeff_factors[0].clone()
         } else {

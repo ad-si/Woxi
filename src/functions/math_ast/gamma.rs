@@ -652,6 +652,22 @@ fn gamma_incomplete_upper(
     }
     return Ok(id_expr("ComplexInfinity"));
   }
+  // A complex order has the value of its half-plane: `Gamma[a]` on the
+  // right, a pole on the left and none in between.
+  if is_expr_zero(z)
+    && try_eval_to_f64(a).is_none()
+    && let Some((re, _)) = try_extract_complex_float(a)
+  {
+    return if re > 0.0 {
+      gamma_ast(std::slice::from_ref(a))
+    } else {
+      Ok(id_expr(if re == 0.0 {
+        "Indeterminate"
+      } else {
+        "ComplexInfinity"
+      }))
+    };
+  }
   // Same divergences for an inexact zero z: Gamma[0, 0.] = Infinity and
   // Gamma[a, 0.] = ComplexInfinity for a < 0. (a > 0 falls through to the
   // numeric paths below, which return the finite Gamma[a] as a machine real,
@@ -1080,8 +1096,23 @@ fn incomplete_beta_ast(
   a: &Expr,
   b: &Expr,
 ) -> Result<Expr, InterpreterError> {
-  // The integrand t^(-1) (1 - t)^(b - 1) diverges at 0.
-  if matches!(a, Expr::Integer(0)) && !matches!(z, Expr::Integer(0 | 1)) {
+  // The integrand t^(a - 1) (1 - t)^(b - 1) diverges at 0.
+  if matches!(a, Expr::Integer(0)) && !matches!(z, Expr::Integer(0 | 1))
+    || matches!(a, Expr::Integer(n) if *n < 0)
+      && !matches!(z, Expr::Integer(1))
+      && !matches!(z, Expr::Real(f) if *f == 1.0)
+  {
+    // z^a (1 - z)^-a/a has the derivative t^(a - 1) (1 - t)^(-a - 1).
+    if let (Expr::Integer(a), Expr::Integer(b)) = (a, b)
+      && *a < 0
+      && *b == -*a
+    {
+      let ratio = div2(minus2(Expr::Integer(1), z.clone()), z.clone());
+      return crate::evaluator::evaluate_expr_to_expr(&div2(
+        pow2(ratio, Expr::Integer(*b)),
+        Expr::Integer(*a),
+      ));
+    }
     return Ok(id_expr("ComplexInfinity"));
   }
   // Special case: Beta[1, a, b] = Beta[a, b] (complete). wolframscript only
@@ -1111,7 +1142,6 @@ fn incomplete_beta_ast(
   // i.e. for a numeric positive a.
   if (matches!(z, Expr::Integer(0)) || matches!(z, Expr::Real(f) if *f == 0.0))
     && try_eval_to_f64(a).is_some_and(|af| af > 0.0)
-    && try_eval_to_f64(b).is_some()
   {
     let inexact = matches!(z, Expr::Real(_))
       || contains_inexact_real(a)

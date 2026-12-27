@@ -580,6 +580,23 @@ pub fn finite_group_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .into(),
     ));
   }
+  // The orders of the infinite families.
+  if let [Expr::List(spec), Expr::String(property)] = args
+    && property == "Order"
+    && let [
+      Expr::String(family),
+      n @ (Expr::Integer(1..) | Expr::Identifier(_)),
+    ] = &spec[..]
+    && let Some(order) = match family.as_str() {
+      "CyclicGroup" => Some("n$"),
+      "DihedralGroup" => Some("2 n$"),
+      "SymmetricGroup" => Some("n$!"),
+      "AlternatingGroup" => Some("Piecewise[{{1, n$ <= 1}}, n$!/2]"),
+      _ => None,
+    }
+  {
+    return Ok(super::primitive_rules::form(order, &[("n$", n)]));
+  }
   let Some(n) = args.first().and_then(point_group_index) else {
     if let Some(spec) = args.first()
       && is_unknown_group(spec)

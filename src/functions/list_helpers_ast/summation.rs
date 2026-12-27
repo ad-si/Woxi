@@ -3008,6 +3008,11 @@ fn with_distinct_indices(
 }
 
 pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let [body, range @ Expr::List(_)] = args
+    && let Some(result) = sum_of_powers_of_zero(body, range, args)
+  {
+    return Ok(result);
+  }
   let depth = SUM_DEPTH.get();
   if depth == 0 {
     DIVERGENCE_REPORTED.set(false);
@@ -3024,6 +3029,60 @@ thread_local! {
   /// Whether the outermost of them has reported that it diverges.
   static DIVERGENCE_REPORTED: std::cell::Cell<bool> =
     const { std::cell::Cell::new(false) };
+}
+
+/// The sum to infinity of terms with a factor `0^(a n + b)`: they vanish
+/// for positive exponents, and the sum stays when it starts with others.
+fn sum_of_powers_of_zero(
+  body: &Expr,
+  range: &Expr,
+  args: &[Expr],
+) -> Option<Expr> {
+  use crate::functions::math_ast::try_eval_to_f64;
+  use crate::functions::symbolic_sums::{as_power, linear};
+  let Expr::List(items) = range else {
+    return None;
+  };
+  let [Expr::Identifier(var), min, Expr::Identifier(max)] = &items[..] else {
+    return None;
+  };
+  if max != "Infinity" {
+    return None;
+  }
+  let min = try_eval_to_f64(min)?;
+  let (numerator, _) =
+    crate::functions::polynomial_ast::together::extract_num_den(body);
+  let (slope, offset) =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(
+      &numerator,
+    )
+    .iter()
+    .find_map(|factor| {
+      let (base, exponent) = as_power(factor)?;
+      let zero = match &base {
+        Expr::Integer(0) => true,
+        Expr::UnaryOp { operand, .. } => {
+          matches!(operand.as_ref(), Expr::Integer(0))
+        }
+        _ => false,
+      };
+      zero.then(|| linear(&exponent, var)).flatten()
+    })?;
+  let (slope, offset) = (try_eval_to_f64(&slope)?, try_eval_to_f64(&offset)?);
+  if slope <= 0.0 {
+    return None;
+  }
+  let first = slope * min + offset;
+  if first > 0.0 {
+    return Some(Expr::Integer(0));
+  }
+  let shown = crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(body));
+  (first < 0.0).then(|| {
+    unevaluated(
+      "Sum",
+      &[shown.unwrap_or_else(|_| body.clone()), args[1].clone()],
+    )
+  })
 }
 
 /// Says that a sum diverges, once for all the sums it is worked out through.

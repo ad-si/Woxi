@@ -43,9 +43,18 @@ pub fn elliptic_k_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // Compute via arithmetic-geometric mean: K(m) = pi / (2 * AGM(1, sqrt(1 - m)))
         Ok(Expr::Real(elliptic_k(*f)))
       } else {
-        // m > 1 requires complex numbers, return unevaluated
-        Ok(unevaluated("EllipticK", args))
+        let (re, im) = elliptic_k_c64((*f, 0.0));
+        Ok(build_complex_float_expr(re, im))
       }
+    }
+    m if expr_is_inexact(m)
+      && let Some(m) = try_extract_complex_float(m) =>
+    {
+      if m == (1.0, 0.0) {
+        return Ok(id_expr("ComplexInfinity"));
+      }
+      let (re, im) = elliptic_k_c64(m);
+      Ok(build_complex_float_expr(re, im))
     }
     _ => Ok(unevaluated("EllipticK", args)),
   }
@@ -97,9 +106,15 @@ pub fn elliptic_nome_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let q = -(-std::f64::consts::PI * k_1m / k_m).exp();
         Ok(Expr::Real(q))
       } else {
-        // m > 1: complex result, return unevaluated for now
-        Ok(unevaluated("EllipticNomeQ", args))
+        let (re, im) = elliptic_nome_c64((*f, 0.0));
+        Ok(build_complex_float_expr(re, im))
       }
+    }
+    m if expr_is_inexact(m)
+      && let Some(m) = try_extract_complex_float(m) =>
+    {
+      let (re, im) = elliptic_nome_c64(m);
+      Ok(build_complex_float_expr(re, im))
     }
     // Symbolic special case: EllipticNomeQ[1/2] = E^(-Pi) (since K(1/2)=K(1-1/2)=K(1/2))
     Expr::FunctionCall { name, args: rargs }
@@ -291,8 +306,19 @@ pub fn elliptic_e_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       } else if *f < 1.0 {
         Ok(Expr::Real(elliptic_e(*f)))
       } else {
-        Ok(unevaluated("EllipticE", args))
+        let (re, im) = elliptic_e_c64((*f, 0.0));
+        Ok(build_complex_float_expr(re, im))
       }
+    }
+    m if expr_is_inexact(m)
+      && let Some(m) = try_extract_complex_float(m) =>
+    {
+      let (re, im) = if m == (1.0, 0.0) {
+        (1.0, 0.0)
+      } else {
+        elliptic_e_c64(m)
+      };
+      Ok(build_complex_float_expr_keep_real(re, im))
     }
     _ => Ok(unevaluated("EllipticE", args)),
   }
@@ -574,6 +600,32 @@ pub(crate) fn elliptic_k_c64(m: C64) -> C64 {
   carlson_rf_complex((0.0, 0.0), (1.0 - m.0, -m.1), (1.0, 0.0))
 }
 
+/// The complete integral `E(m) = R_F(0, 1 - m, 1) - (m/3) R_D(0, 1 - m, 1)`
+/// for complex m.
+fn elliptic_e_c64(m: C64) -> C64 {
+  use crate::functions::math_ast::carlson::carlson_rd_complex;
+  let one_minus_m = (1.0 - m.0, -m.1);
+  let rf = carlson_rf_complex((0.0, 0.0), one_minus_m, (1.0, 0.0));
+  let rd = carlson_rd_complex((0.0, 0.0), one_minus_m, (1.0, 0.0));
+  let rd_term = c_mul((m.0 / 3.0, m.1 / 3.0), rd);
+  (rf.0 - rd_term.0, rf.1 - rd_term.1)
+}
+
+/// The nome `exp(-Pi K(1 - m)/K(m))` for complex m.
+fn elliptic_nome_c64(m: C64) -> C64 {
+  let k = elliptic_k_c64(m);
+  let other = elliptic_k_c64((1.0 - m.0, -m.1));
+  let size = k.0 * k.0 + k.1 * k.1;
+  let ratio = (
+    (other.0 * k.0 + other.1 * k.1) / size,
+    (other.1 * k.0 - other.0 * k.1) / size,
+  );
+  let pi = std::f64::consts::PI;
+  let scale = (-pi * ratio.0).exp();
+  let phase = -pi * ratio.1;
+  (scale * phase.cos(), scale * phase.sin())
+}
+
 /// F(phi, m) for complex phi and m:
 /// `Sin[r] R_F(Cos[r]^2, 1 - m Sin[r]^2, 1) + 2 k K(m)` with `phi = r + k Pi` and `|Re r| <= Pi/2`, the principal
 /// branch WL uses (the quasi-periodic continuation in Re phi).
@@ -636,12 +688,7 @@ fn elliptic_e_complex(phi: C64, m: C64) -> C64 {
   if k == 0.0 {
     return value;
   }
-  // Complete E(m) = R_F(0, 1 - m, 1) - (m/3) R_D(0, 1 - m, 1).
-  let one_minus_m = (1.0 - m.0, -m.1);
-  let rf0 = carlson_rf_complex((0.0, 0.0), one_minus_m, (1.0, 0.0));
-  let rd0 = carlson_rd_complex((0.0, 0.0), one_minus_m, (1.0, 0.0));
-  let rd_term = c_mul((m.0 / 3.0, m.1 / 3.0), rd0);
-  let complete = (rf0.0 - rd_term.0, rf0.1 - rd_term.1);
+  let complete = elliptic_e_c64(m);
   (
     value.0 + 2.0 * k * complete.0,
     value.1 + 2.0 * k * complete.1,

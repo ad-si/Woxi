@@ -397,11 +397,34 @@ fn factor_plain(expr: &Expr) -> Option<Expr> {
   // (Cos and Sin), so Woxi's Times ordering already matches Wolfram.
   //   Sin[p] + Sin[q] = 2 Cos[p/2 - q/2] Sin[p/2 + q/2]
   //   Sin[p] - Sin[q] = 2 Cos[p/2 + q/2] Sin[p/2 - q/2]
+  let atom = |e: &Expr| {
+    matches!(e, Expr::Identifier(_) | Expr::Integer(_))
+      || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+  };
+  // (At least one of the arguments is a symbol.)
+  let atoms = |p: &Expr, q: &Expr| {
+    atom(p)
+      && atom(q)
+      && (matches!(p, Expr::Identifier(_)) || matches!(q, Expr::Identifier(_)))
+      && !same(p, q)
+  };
+  let evaluated = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  //   Cos[p] + Cos[q] =  2 Cos[p/2 - q/2] Cos[p/2 + q/2]
+  //   Cos[p] - Cos[q] = -2 Sin[p/2 - q/2] Sin[p/2 + q/2]
+  if let (Some((false, na, ua)), Some((false, nb, ub))) =
+    (classify(a), classify(b))
+    && atoms(&ua, &ub)
+  {
+    let (head, sign) = if na == nb { ("Cos", 1) } else { ("Sin", -1) };
+    return evaluated(times(vec![
+      Expr::Integer(if na { -2 * sign } else { 2 * sign }),
+      call1(head, half_diff(&ua, &ub)),
+      call1(head, half_sum(&ua, &ub)),
+    ]));
+  }
   if let (Some((true, na, ua)), Some((true, nb, ub))) =
     (classify(a), classify(b))
-    && matches!(ua, Expr::Identifier(_))
-    && matches!(ub, Expr::Identifier(_))
-    && !same(&ua, &ub)
+    && atoms(&ua, &ub)
   {
     let hd = half_diff(&ua, &ub);
     let hs = half_sum(&ua, &ub);
@@ -410,7 +433,7 @@ fn factor_plain(expr: &Expr) -> Option<Expr> {
     let cos_sin = |k: i128, c: Expr, s: Expr| {
       times(vec![Expr::Integer(k), call1("Cos", c), call1("Sin", s)])
     };
-    return Some(match (na, nb) {
+    return evaluated(match (na, nb) {
       (false, false) => cos_sin(2, hd, hs), // +Sin[p] +Sin[q]
       (false, true) => cos_sin(2, hs, hd),  // +Sin[p] -Sin[q]
       (true, false) => cos_sin(-2, hs, hd), // -Sin[p] +Sin[q]

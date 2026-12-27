@@ -126,6 +126,13 @@ fn q_pochhammer_infinite(a: &Expr, q: &Expr) -> Result<Expr, InterpreterError> {
   if matches!(a, Expr::Integer(0)) {
     return Ok(Expr::Integer(1));
   }
+  // Only the first factor is left for q = 0.
+  if matches!(q, Expr::Integer(0)) || matches!(q, Expr::Real(f) if *f == 0.0) {
+    return crate::evaluator::evaluate_expr_to_expr(&minus2(
+      Expr::Integer(1),
+      a.clone(),
+    ));
+  }
   // a = 1 with an explicit number q: the first factor 1 - a is 0.
   if (matches!(a, Expr::Integer(1)) || matches!(a, Expr::Real(f) if *f == 1.0))
     && matches!(

@@ -1923,6 +1923,16 @@ pub fn dispatch_math_functions(
     "OwenT" if args.len() == 2 => {
       return Some(crate::functions::math_ast::owen_t_ast(args));
     }
+    // 1/Gamma[a] vanishes at the poles of Gamma, and an empty range has no
+    // mass.
+    "GammaRegularized"
+      if (args.len() == 3 || args.len() == 2)
+        && matches!(&args[0], Expr::Integer(a) if *a <= 0)
+        || args.len() == 3
+          && crate::evaluator::expr_equal(&args[1], &args[2]) =>
+    {
+      return Some(Ok(Expr::Integer(0)));
+    }
     "GammaRegularized" if args.len() == 2 => {
       return Some(crate::functions::math_ast::gamma_regularized_ast(args));
     }
