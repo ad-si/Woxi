@@ -4,6 +4,14 @@
 
 - A `\[LightBulb]` label in `Graphics` is drawn in the color of its text. It
     used to become an emoji that is yellow whatever the color.
+- `Framed` and `Panel` around an `EventHandler` box the picture it shows
+    instead of the typeset `EventHandler[…]` call, and in Woxi Studio the
+    boxed picture takes presses and drags. Dragging over a picture no longer
+    also runs its `"MouseClicked"` action.
+- `ImportString` reads a string given with only an element name
+    (`ImportString[str, "Data"]`) in the format the string looks like,
+    tab- or comma-separated, where it used to stay unevaluated. Without a
+    format, a tab-separated string is no longer read as CSV.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
@@ -156,6 +164,11 @@
     stray axis line inside its frame.
 - A `ContourPlot` with a list of `ContourStyle`s keeps each contour's own
     style when merged by `Show`; every contour used to take the last style.
+- The directives of a single grid line apply on top of `GridLinesStyle` in
+    plots: `GridLines -> {{{2, Dashed}}, None}` with
+    `GridLinesStyle -> Black` draws a black dashed line, where the line's own
+    directive used to discard the common style. Dashed grid lines of
+    horizontal bar charts show as well.
 - `ContourLabels -> f` labels each contour with the primitive
     `f[x, y, level]` gives (e.g. a `Style`d `Text` with a `Background`),
     instead of a plain `Text` of the level.
@@ -393,6 +406,8 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Woxi Studio sizes the card of a stored checkbox output to its text; long
+    captions were cut off at the right edge.
 - Woxi Studio: a slider whose variable the `Manipulate` body sets to
     something that is no number (an equation, a string) shows that value in
     full, instead of the last number it stood at.

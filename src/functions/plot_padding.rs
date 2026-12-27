@@ -211,6 +211,10 @@ pub(crate) fn char_width_em(c: char) -> f64 {
     '\u{2212}' => 1196.0 / 2048.0,
     '\u{00D7}' => 1196.0 / 2048.0,
     '\u{00B7}' => 683.0 / 2048.0,
+    // The horizontal ellipses (`…`, `⋯`) span a whole em in Arial and in
+    // the fallback faces that draw them, so the blank after ` + ⋯ + `
+    // keeps the next part of a label clear of the dots.
+    '\u{2026}' | '\u{22EF}' => 1.0,
     // The double-struck letters (`ℂ`, `ℝ`, `ℤ`, and the mathematical
     // alphanumeric block) are not in the embedded face; the fallback faces
     // that carry them draw the capitals up to 0.8 em wide, far wider than
