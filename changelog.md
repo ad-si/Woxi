@@ -112,6 +112,10 @@
 - Graphics stored in a notebook show their text labels (`PlotLabel`,
     `AxesLabel`, `FrameLabel`, tick labels) without quote marks or the
     `FormBox` they are saved in.
+- A stacked fraction in a `FrameLabel` or `AxesLabel` follows the size and
+    color of `LabelStyle` like the text around it, and one in a `Style`
+    (`Style[a/b, Red]`) stays stacked. It used to keep 10 points in a frame,
+    and a styled one was written `a/b`.
 - A `FrameLabel` moves closer to the tick labels when `ImagePadding` is
     slightly too tight for it, instead of being cut off.
 - Characters such as `\[LeftBracketingBar]` that are drawn as another glyph

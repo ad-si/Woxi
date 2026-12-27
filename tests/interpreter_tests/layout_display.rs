@@ -4438,6 +4438,19 @@ mod frameless_tile_button_grid {
       tight.starts_with("<svg width=\"40\" height=\"80\""),
       "{tight}"
     );
+    // The half point before the drawing is taken back, so it starts at the
+    // very corner of its cell: 0.5 points, stretched by 40/39.
+    let back = "<g transform=\"translate(-0.513,-0.513)\">";
+    assert_eq!(tight.matches(back).count(), 2, "{tight}");
+    // A picture without an explicit range has its empty point only on the
+    // right and bottom.
+    let automatic = grid(
+      "Graphics[Raster[{{0}}], ImageSize -> {40, 40}, \
+       PlotRangePadding -> None]",
+      ", Spacings -> {0, 0}",
+    );
+    assert_eq!(automatic.matches(stretched).count(), 2, "{automatic}");
+    assert!(!automatic.contains("translate(-"), "{automatic}");
     // A magnified picture is closed up the same way.
     let magnified = grid(
       &format!("Style[{picture}, Magnification -> 2]"),

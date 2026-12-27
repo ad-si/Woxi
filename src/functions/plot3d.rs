@@ -9346,14 +9346,10 @@ fn draw_axes_on_box_with_ticks(
           .fold(f64::from(tick_font_size) * 0.45, f64::max);
         // A typeset label (a stacked fraction, `1/a`) is a picture set at
         // the label font; its size in pixels at this axis's font.
-        let picture = crate::functions::graphics::axes_label_picture_size(
+        let picture = crate::functions::graphics::label_picture_size_at(
           label,
-        )
-        .map(|(w, h)| {
-          let k =
-            f64::from(font_size) / crate::functions::plot_padding::LABEL_FONT;
-          (w * k, h * k)
-        });
+          f64::from(font_size),
+        );
         let half_h = picture.map_or(font_size as f64 * 0.5, |(_, h)| h * 0.5);
         // A label string holding newlines (`"rate\n(units)"`) is set as
         // a block of lines centered on its anchor.
@@ -9405,7 +9401,11 @@ fn draw_axes_on_box_with_ticks(
             label,
             (lx, ly),
             (0.5, 0.5),
-            f64::from(font_size),
+            crate::functions::plot_padding::TICK_FONT
+              * crate::functions::graphics::label_picture_scale(
+                label,
+                f64::from(font_size),
+              ),
             axis_color,
           ) {
             svg.push_str(&markup);

@@ -2987,25 +2987,38 @@ pub(crate) fn axes_label_svg_at(
   };
   let mut svg = String::new();
   // A stacked-fraction label is a picture typeset at the label font's
-  // point size; it scales up to render units and takes the label color.
+  // point size; it scales up to render units and takes the label color. One
+  // setting its own size (`Style[a/b, 16]`) keeps it.
   let k = font_size / plot_padding::LABEL_FONT;
   // The gaps between the axes and their labels are fixed lengths in
   // points (the automatic padding reserves them so), whatever the label
   // font; given the canvas, `sf` render units make a point.
   let gap_unit = canvas.map_or(k, |(_, sf)| sf);
   let canvas_width = canvas.map(|(cw, _)| cw);
+  let picture_scale = |markup: &str| {
+    gap_unit
+      * crate::functions::graphics::label_picture_scale(
+        markup,
+        font_size / gap_unit,
+      )
+  };
   let picture = |markup: &str, x: f64, y: f64| {
-    let theme_fill = crate::functions::graphics::theme().text_primary;
     format!(
-      "<g transform=\"translate({x:.1},{y:.1}) scale({k:.3})\">{}</g>\n",
-      markup.replace(theme_fill, label_fill)
+      "<g transform=\"translate({x:.1},{y:.1}) scale({:.3})\">{}</g>\n",
+      picture_scale(markup),
+      crate::functions::graphics::label_picture_in_color(markup, label_fill)
     )
   };
-  let picture_size = crate::functions::graphics::axes_label_picture_size;
+  // The size a picture label is drawn at, in render units.
+  let picture_size = |markup: &str| {
+    let (w, h) = crate::functions::graphics::axes_label_picture_size(markup)?;
+    let k = picture_scale(markup);
+    Some((w * k, h * k))
+  };
   if show_x_axis && let Some((_, h)) = picture_size(x_label) {
     // 8 pt past the end of the axis, vertically centered on it.
     let label_x = x0 + w + plot_padding::AXES_LABEL_GAP_X * gap_unit;
-    svg.push_str(&picture(x_label, label_x, axis_y - h * k / 2.0));
+    svg.push_str(&picture(x_label, label_x, axis_y - h / 2.0));
   } else if show_x_axis && !x_label.is_empty() {
     // 8 pt past the end of the axis, vertically centered on it.
     let label_x = x0 + w + plot_padding::AXES_LABEL_GAP_X * gap_unit;
@@ -3042,9 +3055,9 @@ pub(crate) fn axes_label_svg_at(
   if show_y_axis && let Some((pw, ph)) = picture_size(y_label) {
     // Centered over the top of the y axis, 6 pt above it, and kept inside
     // the image.
-    let lx = axis_x.max(pw * k / 2.0 + font_size * 0.2);
-    let top = y0 - plot_padding::AXES_LABEL_GAP_Y * gap_unit - ph * k;
-    svg.push_str(&picture(y_label, lx - pw * k / 2.0, top));
+    let lx = axis_x.max(pw / 2.0 + font_size * 0.2);
+    let top = y0 - plot_padding::AXES_LABEL_GAP_Y * gap_unit - ph;
+    svg.push_str(&picture(y_label, lx - pw / 2.0, top));
   } else if show_y_axis && !y_label.is_empty() {
     // Centered over the top of the y axis, but never so far left that the
     // label runs off the image — a wide one (`{a, b, c, d}`) over an axis
@@ -6491,15 +6504,20 @@ pub(crate) fn plot_labels_svg(
   // the tick labels of their edge.
   let bottom_label_top = axis_y + room_bottom + gap;
   let mut bottom_text_h = 0.0;
-  // A stacked-fraction label is a picture, at its natural size scaled to
-  // the rendering.
+  // A stacked-fraction label is a picture, set at the label font like the
+  // text labels.
   let picture_h = |label: &str| {
-    crate::functions::graphics::axes_label_picture_size(label)
+    crate::functions::graphics::label_picture_size_at(label, label_pt)
       .map(|(_, h)| h * sf)
   };
-  let picture = |label: &str, cx: f64, cy: f64, rotated: bool| {
+  let picture = |label: &str, center: (f64, f64), rotated: bool, edge| {
     crate::functions::graphics::frame_label_picture_svg(
-      label, cx, cy, rotated, sf,
+      label,
+      center,
+      rotated,
+      label_pt,
+      sf,
+      edge_fill(edge),
     )
   };
   // How far a side label's picture reaches away from its edge: its height
@@ -6508,7 +6526,7 @@ pub(crate) fn plot_labels_svg(
     if opts.rotate_label {
       h
     } else {
-      crate::functions::graphics::axes_label_picture_size(label)
+      crate::functions::graphics::label_picture_size_at(label, label_pt)
         .map_or(h, |(w, _)| w * sf)
     }
   };
@@ -6531,15 +6549,16 @@ pub(crate) fn plot_labels_svg(
   // The width and height a label takes drawn upright: a stacked-fraction
   // picture's own size, else its text's.
   let upright_size = |label: &str| {
-    crate::functions::graphics::axes_label_picture_size(label).map_or_else(
-      || {
-        (
-          upright_width(label),
-          block_height(lines_of(label), pt_of(label)) * sf,
-        )
-      },
-      |(w, h)| (w * sf, h * sf),
-    )
+    crate::functions::graphics::label_picture_size_at(label, label_pt)
+      .map_or_else(
+        || {
+          (
+            upright_width(label),
+            block_height(lines_of(label), pt_of(label)) * sf,
+          )
+        },
+        |(w, h)| (w * sf, h * sf),
+      )
   };
   // How far `edge`'s label reaches away from the frame and along it before
   // a `Rotate` turns it.
@@ -6594,9 +6613,9 @@ pub(crate) fn plot_labels_svg(
     bottom_text_h = h;
     labels_svg.push_str(&picture(
       x_label,
-      plot_x0 + plot_w / 2.0,
-      bottom_label_top + h / 2.0,
+      (plot_x0 + plot_w / 2.0, bottom_label_top + h / 2.0),
       false,
+      0,
     ));
   } else if let Some(x_label) = &opts.frame_label_bottom
     && !x_label.is_empty()
@@ -6654,9 +6673,12 @@ pub(crate) fn plot_labels_svg(
     let across = side_picture_across(y_label, h);
     labels_svg.push_str(&picture(
       y_label,
-      plot_x0 - room_left - gap - across / 2.0,
-      margin_top + plot_h / 2.0,
+      (
+        plot_x0 - room_left - gap - across / 2.0,
+        margin_top + plot_h / 2.0,
+      ),
       opts.rotate_label,
+      1,
     ));
   } else if let Some(y_label) = &opts.frame_label_left
     && !y_label.is_empty()
@@ -6761,9 +6783,12 @@ pub(crate) fn plot_labels_svg(
   {
     labels_svg.push_str(&picture(
       top_label,
-      plot_x0 + plot_w / 2.0,
-      margin_top - room_top - gap - h / 2.0,
+      (
+        plot_x0 + plot_w / 2.0,
+        margin_top - room_top - gap - h / 2.0,
+      ),
       false,
+      2,
     ));
   } else if let Some(top_label) = &opts.frame_label_top
     && !top_label.is_empty()
@@ -6812,9 +6837,12 @@ pub(crate) fn plot_labels_svg(
     let across = side_picture_across(right_label, h);
     labels_svg.push_str(&picture(
       right_label,
-      plot_x0 + plot_w + room_right + gap + across / 2.0,
-      margin_top + plot_h / 2.0,
+      (
+        plot_x0 + plot_w + room_right + gap + across / 2.0,
+        margin_top + plot_h / 2.0,
+      ),
       opts.rotate_label,
+      3,
     ));
   } else if let Some(right_label) = &opts.frame_label_right
     && !right_label.is_empty()
@@ -16987,12 +17015,11 @@ pub(crate) fn generate_histogram_svg(
       plot_padding::tick_label_width(l, plot_padding::TICK_FONT) / 2.0
     });
   let axes_label_margin_right = axes_label_x.map_or(0.0, |label| {
-    // A stacked-fraction picture is typeset at `LABEL_FONT` and drawn
-    // scaled to `font_size`.
+    // A stacked-fraction picture is drawn at the label font.
     if let Some((w, _)) =
-      crate::functions::graphics::axes_label_picture_size(label)
+      crate::functions::graphics::label_picture_size_at(label, CHART_LABEL_FONT)
     {
-      return 8.0 * sf + w * sf * CHART_LABEL_FONT / plot_padding::LABEL_FONT;
+      return (8.0 + w) * sf;
     }
     // Measured glyph by glyph, as a line plot measures its axes label.
     (plot_padding::AXES_LABEL_GAP_X

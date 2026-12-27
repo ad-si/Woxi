@@ -1611,8 +1611,9 @@ pub(crate) fn plot_decorations(
   }
   // A `Style[label, size]` label is set at its own size.
   let font_of = |t: &str| markup_font_size(t).unwrap_or(label_font);
-  // A stacked-fraction label is a picture of its own size.
-  let picture = crate::functions::graphics::axes_label_picture_size;
+  // A stacked-fraction label is a picture set at the label font.
+  let picture =
+    |t: &str| crate::functions::graphics::label_picture_size_at(t, label_font);
   let text_label = |t: &Option<String>| {
     t.as_ref().filter(|t| !t.is_empty()).map(|t| {
       picture(t).map_or_else(
@@ -1696,12 +1697,8 @@ pub(crate) fn plot_decorations(
     && !frame
   {
     let measure = |t: &str| {
-      // A stacked-fraction picture is typeset at `LABEL_FONT`.
-      if let Some((w, h)) =
-        crate::functions::graphics::axes_label_picture_size(t)
-      {
-        let k = label_font / LABEL_FONT;
-        return Some((w * k, h * k));
+      if let Some(size) = picture(t) {
+        return Some(size);
       }
       // A `Style[label, size]` label is set (and so needs room) at its
       // own size, like a frame label.

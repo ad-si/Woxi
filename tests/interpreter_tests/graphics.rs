@@ -26862,6 +26862,165 @@ mod plot3d {
       assert!(!svg.contains("<svg xmlns"), "{svg}");
     }
 
+    /// The scale factors of the label pictures (nested `<svg>`s) of an
+    /// exported graphic, relative to the 10-point label font they are
+    /// typeset at.
+    fn label_picture_scales(svg: &str) -> Vec<f64> {
+      let view_width = |s: &str| -> (f64, f64) {
+        let num = |key: &str| -> f64 {
+          let start = s.find(key).expect(key) + key.len();
+          s[start..]
+            .split(['"', ' '])
+            .next()
+            .unwrap()
+            .parse()
+            .expect(key)
+        };
+        (num("width=\""), num("viewBox=\"0 0 "))
+      };
+      let (width, units) = view_width(svg);
+      svg
+        .match_indices("<svg xmlns")
+        .filter(|(i, _)| *i > 0)
+        .map(|(i, _)| {
+          let line = &svg[svg[..i].rfind('\n').map_or(0, |n| n + 1)..i];
+          let scale = line.rfind("scale(").map_or(1.0, |at| {
+            line[at + 6..].split(')').next().unwrap().parse().unwrap()
+          });
+          scale * width / units
+        })
+        .collect()
+    }
+
+    /// A stacked-fraction label is set at the `LabelStyle` size and color
+    /// like the text labels around it, on a frame and on axes, in a plot, a
+    /// contour plot and a `Graphics` alike. Regression: a `FrameLabel`
+    /// fraction stayed at the default 10 points in the default ink.
+    #[test]
+    fn fraction_labels_follow_the_label_style() {
+      let style = "LabelStyle -> {20, Blue}";
+      for (code, labels) in [
+        (
+          "Plot[u, {u, 0, 1}, Frame -> True, FrameLabel -> {a/b, c/d}",
+          2,
+        ),
+        (
+          "Plot[u, {u, 0, 1}, Frame -> True, \
+           FrameLabel -> {{a/b, c/d}, {p/q, r/s}}",
+          4,
+        ),
+        ("Plot[u, {u, 0, 1}, AxesLabel -> {a/b, c/d}", 2),
+        (
+          "ContourPlot[x y, {x, 0, 1}, {y, 0, 1}, FrameLabel -> {a/b, c/d}",
+          2,
+        ),
+        (
+          "Graphics[Circle[], Frame -> True, FrameLabel -> {a/b, c/d}",
+          2,
+        ),
+        (
+          "Graphics[Circle[], Axes -> True, AxesLabel -> {a/b, c/d}",
+          2,
+        ),
+      ] {
+        let svg = export_svg(&format!("{code}, {style}]"));
+        let scales = label_picture_scales(&svg);
+        assert_eq!(scales.len(), labels, "{code}: {svg}");
+        for k in scales {
+          assert!((k - 2.0).abs() < 0.02, "{code}: {k}");
+        }
+        for picture in svg.split("<svg xmlns").skip(2) {
+          assert!(
+            picture.contains("fill=\"rgb(0,0,255)\""),
+            "{code}: {picture}"
+          );
+        }
+        // Without the style they keep the default size.
+        for k in label_picture_scales(&export_svg(&format!("{code}]"))) {
+          assert!((k - 1.0).abs() < 0.01, "{code}: {k}");
+        }
+      }
+    }
+
+    /// The room beside the frame grows with a larger fraction label, so the
+    /// label does not run into the tick labels or off the image.
+    #[test]
+    fn fraction_frame_label_reserves_room_at_its_drawn_size() {
+      let pad = |size: u32, label: &str| -> f64 {
+        interpret(&format!(
+          "ImageDimensions[Rasterize[Graphics[Circle[], Frame -> True, \
+           FrameTicks -> None, ImageSize -> {{300, Automatic}}, \
+           LabelStyle -> {size}, FrameLabel -> {{{label}, None}}], \
+           ImageResolution -> 72]][[2]]"
+        ))
+        .unwrap()
+        .parse()
+        .unwrap()
+      };
+      let bare = pad(10, "None");
+      let small = pad(10, "a/b") - bare;
+      let large = pad(30, "a/b") - bare;
+      assert!(large > small + 40.0, "{small} {large}");
+    }
+
+    /// A `Rotate`d fraction label turns about the center of the label as
+    /// drawn at the `LabelStyle` size, in a plot and a `Graphics` frame.
+    #[test]
+    fn rotated_fraction_label_turns_about_its_drawn_center() {
+      for head in ["Plot[u, {u, 0, 1}", "Graphics[Circle[]"] {
+        let svg = export_svg(&format!(
+          "{head}, Frame -> True, LabelStyle -> 30, \
+           FrameLabel -> {{Rotate[a/b, Pi/4], None}}]"
+        ));
+        let numbers = |s: &str| -> Vec<f64> {
+          s.split(')')
+            .next()
+            .unwrap()
+            .split(',')
+            .map(|n| n.parse().unwrap())
+            .collect()
+        };
+        let turn = svg.find("rotate(-45").expect("a turned label");
+        let mut moves = svg[turn..].split("translate(").skip(1).map(numbers);
+        let (back, center) = (moves.next().unwrap(), moves.next().unwrap());
+        for i in 0..2 {
+          assert!(
+            (back[i] + center[i]).abs() < 0.2,
+            "{head}: {back:?} {center:?}"
+          );
+        }
+      }
+    }
+
+    /// `Style[a/b, Red]` as a frame or axes label stays a stacked fraction,
+    /// in its color, and one that sets its own size keeps it whatever the
+    /// `LabelStyle` says. Regression: the styled fraction was flattened to
+    /// inline `a/b` text.
+    #[test]
+    fn styled_fraction_label_stays_stacked() {
+      for option in ["Frame -> True, FrameLabel", "AxesLabel"] {
+        let svg = export_svg(&format!(
+          "Plot[u, {{u, 0, 1}}, LabelStyle -> 20, \
+           {option} -> {{Style[a/b, Red], Style[c/d, 15]}}]"
+        ));
+        assert!(!svg.contains("</tspan>/"), "{option}: {svg}");
+        let mut scales = label_picture_scales(&svg);
+        scales.sort_by(f64::total_cmp);
+        assert_eq!(scales.len(), 2, "{option}: {svg}");
+        assert!((scales[0] - 1.0).abs() < 0.01, "{option}: {scales:?}");
+        assert!((scales[1] - 2.0).abs() < 0.02, "{option}: {scales:?}");
+        assert!(svg.contains("rgb(255,0,0)"), "{option}: {svg}");
+        assert!(svg.contains("font-size=\"15.0\""), "{option}: {svg}");
+      }
+      // A 3-D axes label keeps its own size too.
+      let svg = export_svg(
+        "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, \
+         AxesLabel -> {Style[a/b, 20], None, None}]",
+      );
+      assert!(svg.contains("font-size=\"20.0\""), "{svg}");
+      assert!(svg.contains("scale(1.000)"), "{svg}");
+    }
+
     /// A `Row` caption holding a fraction next to a unit
     /// (`Row[{HoldForm[a/b], "/sec"}]`) stacks the fraction like a bare one,
     /// with the held factors in their written order, in a contour plot and
