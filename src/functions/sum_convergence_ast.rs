@@ -28,6 +28,9 @@ pub fn sum_convergence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => return Ok(unevaluated(args)),
   };
   let f = &args[0];
+  if crate::functions::math_ast::try_eval_to_f64(f) == Some(0.0) {
+    return Ok(bool_expr(true));
+  }
 
   // Bare symbolic-base power x^n -> Abs[x] < 1
   if let Some((base, exp)) = as_power(f)
@@ -55,8 +58,32 @@ pub fn sum_convergence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut geo_ratio: Option<(f64, bool)> = None; // (|r|, alternating-sign)
   let mut inv_factorial = false;
   let mut ok = true;
+  // A sine or cosine changes sign: it stays away from zero, but any decay
+  // makes the sum converge.
+  let mut waves = 0;
+  let mut others: Vec<Expr> = Vec::new();
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(f)
+  {
+    let is_wave = matches!(&factor, Expr::FunctionCall { name, args }
+      if (name == "Sin" || name == "Cos" || name == "Tan")
+        && args.len() == 1
+        && poly_degree(&args[0], &n_var) == Some(1));
+    let is_tangent =
+      matches!(&factor, Expr::FunctionCall { name, .. } if name == "Tan");
+    // (What a decaying tangent does is not known.)
+    if is_wave
+      && (!is_tangent
+        || matches!(f, Expr::FunctionCall { name, .. } if name == "Tan"))
+    {
+      waves += 1;
+    } else {
+      others.push(factor);
+    }
+  }
+  let reduced = if waves == 1 { times(others) } else { f.clone() };
   classify_factors(
-    f,
+    &reduced,
     &n_var,
     1,
     &mut net_degree,
@@ -74,6 +101,7 @@ pub fn sum_convergence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   match geo_ratio {
+    None if waves == 1 => Ok(bool_expr(net_degree <= -1)),
     Some((r_abs, alternating)) => {
       if r_abs < 1.0 {
         Ok(bool_expr(true))

@@ -225,7 +225,7 @@ impl AssumedSigns {
     self.reals.insert(symbol.to_string());
   }
 
-  fn is_real(&self, e: &Expr) -> bool {
+  pub fn is_real(&self, e: &Expr) -> bool {
     if mentions_imaginary_unit(e) {
       return false;
     }

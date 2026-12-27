@@ -1640,17 +1640,21 @@ mod styled_number_forms {
   }
 
   // A digit count that is no number (`PaddedForm[7, x]`) cannot format the
-  // number, so it typesets as just the number.
+  // number, so it typesets as the number in its default format.
   #[test]
   fn traditional_number_form_with_invalid_spec_is_the_number() {
     clear_state();
-    for code in [
-      "ToBoxes[TraditionalForm[PaddedForm[7, x]]]",
-      "ToBoxes[TraditionalForm[NumberForm[7, Text[3]]]]",
+    for (code, shown, tag) in [
+      ("PaddedForm[7, x]", " 7", "PaddedForm[#1, x]"),
+      ("NumberForm[7, Text[3]]", "7", "NumberForm[#1, Text[3]]"),
     ] {
       assert_eq!(
-        interpret(code).unwrap(),
-        "TagBox[FormBox[7, TraditionalForm], TraditionalForm, Editable -> True]",
+        interpret(&format!("ToBoxes[TraditionalForm[{code}]]")).unwrap(),
+        format!(
+          "TagBox[FormBox[TagBox[InterpretationBox[StyleBox[\"{shown}\", \
+           ShowStringCharacters -> False], 7, Editable -> False], {tag} & ], \
+           TraditionalForm], TraditionalForm, Editable -> True]"
+        ),
         "{code}"
       );
     }
