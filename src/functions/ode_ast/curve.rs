@@ -22,6 +22,11 @@ use super::*;
 /// for the ordinary integrator.
 const NOMINAL_STEPS: f64 = 1000.0;
 const MAX_NEWTON_ITERATIONS: usize = 50;
+/// A Newton correction this small (relative to the unknowns) is the last
+/// one: with quadratic convergence what is left after it is below rounding.
+/// The residual itself cannot tell — with large coefficients (a spectral
+/// collocation matrix) rounding alone keeps it far above any fixed bound.
+const NEWTON_CONVERGED: f64 = 1e-9;
 /// The longest step is the whole interval over this.
 const MAX_STEP_DIVISIONS: f64 = 10.0;
 /// Projected points from the step's cubic inside a step longer than the
@@ -31,18 +36,33 @@ const INTERIOR_POINTS: usize = 3;
 struct Curve {
   /// Residuals of the algebraic equations over `[x, y…, y'…]`.
   algebraic: Vec<NumFn>,
-  /// The algebraic residuals' derivatives in `y` (row per residual, `None`
-  /// where it does not read that unknown), when they could be taken
-  /// symbolically; otherwise the Jacobian is differenced.
-  algebraic_jacobian: Option<Vec<Vec<Option<NumFn>>>>,
+  /// How each algebraic residual's derivatives in `y` are found; `None`
+  /// when one of them can only be differenced.
+  algebraic_jacobian: Option<Vec<JacobianRow>>,
   /// Residuals of the derivative equations over `[x, y…, y'…]`.
   derivative: Vec<NumFn>,
+  /// Whether every derivative residual has a [`NumFn::gradient`].
+  derivative_gradients: bool,
   n: usize,
   /// `WhenEvent`s on the curve, with what they need to be evaluated.
   events: Vec<StateEvent>,
   funcs: Vec<SysFunc>,
   var_names: Vec<String>,
   x_name: String,
+}
+
+/// The derivatives of one algebraic residual in the unknowns.
+enum JacobianRow {
+  /// Read off the compiled residual itself ([`NumFn::gradient`]).
+  Gradient,
+  /// Taken symbolically, one per unknown (`None` where the residual does not
+  /// read it).
+  Symbolic(Vec<Option<NumFn>>),
+}
+
+/// The largest absolute value.
+fn max_abs(v: &[f64]) -> f64 {
+  v.iter().fold(0.0_f64, |m, v| m.max(v.abs()))
 }
 
 impl Curve {
@@ -73,11 +93,16 @@ impl Curve {
       let vars = self.vars(x, y, &vec![0.0; self.n]);
       return rows
         .iter()
-        .map(|row| {
-          row
+        .zip(&self.algebraic)
+        .map(|(row, g)| match row {
+          JacobianRow::Gradient => Ok(g.gradient(&vars).map_or_else(
+            || vec![f64::NAN; self.n],
+            |d| d[1..=self.n].to_vec(),
+          )),
+          JacobianRow::Symbolic(entries) => entries
             .iter()
             .map(|d| d.as_ref().map_or(Ok(0.0), |d| d.eval(&vars)))
-            .collect()
+            .collect(),
         })
         .collect();
     }
@@ -95,6 +120,40 @@ impl Curve {
       }
     }
     Ok(jac)
+  }
+
+  /// Jacobian of the derivative equations with respect to `y'`.
+  fn derivative_jacobian(
+    &self,
+    x: f64,
+    y: &[f64],
+    p: &[f64],
+  ) -> Result<Vec<Vec<f64>>, InterpreterError> {
+    if self.derivative_gradients {
+      let vars = self.vars(x, y, p);
+      return Ok(
+        self
+          .derivative
+          .iter()
+          .filter_map(|h| h.gradient(&vars))
+          .map(|mut d| d.split_off(1 + self.n))
+          .collect(),
+      );
+    }
+    let mut probe = p.to_vec();
+    let mut rows = vec![vec![0.0; self.n]; self.derivative.len()];
+    for j in 0..self.n {
+      let h = 1e-6 * (1.0 + p[j].abs());
+      probe[j] = p[j] + h;
+      let hi = self.vars(x, y, &probe);
+      probe[j] = p[j] - h;
+      let lo = self.vars(x, y, &probe);
+      probe[j] = p[j];
+      for (row, hf) in rows.iter_mut().zip(&self.derivative) {
+        row[j] = (hf.eval(&hi)? - hf.eval(&lo)?) / (2.0 * h);
+      }
+    }
+    Ok(rows)
   }
 
   /// The tangent `y'` at `(x, y)`, found by Newton's method from `guess`.
@@ -122,27 +181,13 @@ impl Curve {
       if r.iter().any(|v| !v.is_finite()) {
         return Ok(None);
       }
-      let norm = r.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
-      if norm < 1e-13 {
+      if max_abs(&r) < 1e-13 {
         return Ok(Some(p));
       }
       // Jacobian of the residual: the constraint rows are linear in `p`,
-      // the derivative rows are differenced.
+      // the derivative rows are differentiated at the current `p`.
       let mut m = jac.clone();
-      let mut probe = p.clone();
-      let mut cols = vec![vec![0.0; self.n]; self.derivative.len()];
-      for j in 0..self.n {
-        let h = 1e-6 * (1.0 + p[j].abs());
-        probe[j] = p[j] + h;
-        let hi = self.vars(x, y, &probe);
-        probe[j] = p[j] - h;
-        let lo = self.vars(x, y, &probe);
-        probe[j] = p[j];
-        for (i, hf) in self.derivative.iter().enumerate() {
-          cols[i][j] = (hf.eval(&hi)? - hf.eval(&lo)?) / (2.0 * h);
-        }
-      }
-      m.extend(cols);
+      m.extend(self.derivative_jacobian(x, y, &p)?);
       let Some(dp) = solve_dense_linear(m, r.iter().map(|v| -v).collect())
       else {
         return Ok(None);
@@ -150,10 +195,8 @@ impl Curve {
       for (pi, d) in p.iter_mut().zip(&dp) {
         *pi += d;
       }
-      if dp.iter().fold(0.0_f64, |m, v| m.max(v.abs())) < 1e-14 {
-        let r = residual(&p)?;
-        let norm = r.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
-        return Ok((norm < 1e-9).then_some(p));
+      if max_abs(&dp) <= NEWTON_CONVERGED * (1.0 + max_abs(&p)) {
+        return Ok(Some(p));
       }
     }
     Ok(None)
@@ -166,19 +209,20 @@ impl Curve {
       if g.iter().any(|v| !v.is_finite()) {
         return Ok(false);
       }
-      if g.iter().fold(0.0_f64, |m, v| m.max(v.abs())) < 1e-13 {
+      if max_abs(&g) < 1e-13 {
         return Ok(true);
       }
       let jac = self.jacobian(x, y)?;
       // Minimum-norm correction `dy = -Jᵀ (J Jᵀ)⁻¹ g`.
       let k = jac.len();
-      let gram: Vec<Vec<f64>> = (0..k)
-        .map(|a| {
-          (0..k)
-            .map(|b| jac[a].iter().zip(&jac[b]).map(|(u, v)| u * v).sum())
-            .collect()
-        })
-        .collect();
+      let mut gram = vec![vec![0.0; k]; k];
+      for a in 0..k {
+        for b in a..k {
+          let dot = jac[a].iter().zip(&jac[b]).map(|(u, v)| u * v).sum();
+          gram[a][b] = dot;
+          gram[b][a] = dot;
+        }
+      }
       let Some(lambda) =
         solve_dense_linear(gram, g.iter().map(|v| -v).collect())
       else {
@@ -190,12 +234,12 @@ impl Curve {
         *yj += d;
         moved = moved.max(d.abs());
       }
-      if moved < 1e-15 {
+      if moved <= NEWTON_CONVERGED * (1.0 + max_abs(y)) {
         return Ok(true);
       }
     }
     let g = self.constraint(x, y)?;
-    Ok(g.iter().fold(0.0_f64, |m, v| m.max(v.abs())) < 1e-9)
+    Ok(max_abs(&g) < 1e-9)
   }
 
   /// Trace the curve from `(x0, y0)` with initial tangent `p0` to `x_end`.
@@ -575,14 +619,20 @@ pub(super) fn ndsolve_implicit_curve(
         .collect(),
     )
   };
-  // The algebraic residuals' derivatives in each unknown they read, taken
-  // once: differencing the Jacobian at every tangent and projection costs
+  let algebraic = compile(&algebraic_eqs)?;
+  let derivative = compile(&derivative_eqs)?;
+  // The algebraic residuals' derivatives in each unknown they read, from the
+  // compiled residual or else taken symbolically once: differencing the Jacobian at every tangent and projection costs
   // two evaluations of every residual per unknown.
   let algebraic_jacobian = {
     let unknowns = &var_names[1..=n];
     residuals(&algebraic_eqs)?
       .iter()
-      .map(|r| {
+      .zip(&algebraic)
+      .map(|(r, g)| {
+        if g.has_gradient() {
+          return Some(JacobianRow::Gradient);
+        }
         let mut read = Vec::new();
         collect_var_refs(r, unknowns, &mut read);
         (0..n)
@@ -602,6 +652,7 @@ pub(super) fn ndsolve_implicit_curve(
             Some(Some(NumFn::new(d, &var_names)))
           })
           .collect::<Option<Vec<_>>>()
+          .map(JacobianRow::Symbolic)
       })
       .collect::<Option<Vec<_>>>()
   };
@@ -609,11 +660,10 @@ pub(super) fn ndsolve_implicit_curve(
     .into_iter()
     .map(|raw| StateEvent::new(raw, &funcs, x_name, &var_names))
     .collect();
-  let algebraic = compile(&algebraic_eqs)?;
-  let derivative = compile(&derivative_eqs)?;
   let curve = Curve {
     algebraic,
     algebraic_jacobian,
+    derivative_gradients: derivative.iter().all(NumFn::has_gradient),
     derivative,
     n,
     events,

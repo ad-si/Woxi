@@ -11739,6 +11739,36 @@ mod ndsolve {
     );
   }
 
+  // The arclength continuation of a boundary value problem discretized by
+  // Chebyshev collocation (y'' + p Exp[y] == 0, y[-1] == y[1] == 0): every
+  // unknown is in every equation, with coefficients large enough that
+  // rounding keeps the residuals from reaching any fixed bound. The branch
+  // is followed around its fold, at p == 0.8784577 for the exact problem.
+  #[test]
+  fn implicit_curve_of_a_collocated_boundary_value_problem() {
+    assert_eq!(
+      interpret(
+        "n = 10; x = Table[N[Cos[i Pi/n]], {i, 0, n}]; \
+         c[i_] := If[i == 0 || i == n, 2, 1]; \
+         d = Table[If[i == j, 0., c[i]/c[j] (-1)^(i + j)/(x[[i + 1]] - \
+         x[[j + 1]])], {i, 0, n}, {j, 0, n}]; \
+         d = d - DiagonalMatrix[Total /@ d]; d2 = d.d; \
+         sol = First[NDSolve[Flatten[{u[1][s] == 0, u[n + 1][s] == 0, \
+         Table[Sum[d2[[k, j]] u[j][s], {j, n + 1}] + u[n + 2][s] \
+         Exp[u[k][s]] == 0, {k, 2, n}], \
+         Sum[u[k]'[s]^2, {k, n + 2}] == 1, \
+         Table[{u[k][0] == 0, u[k]'[0] == 0}, {k, n + 1}], \
+         u[n + 2][0] == 0, u[n + 2]'[0] == 1}], \
+         Table[u[k][s], {k, n + 2}], {s, 0, 6}]]; \
+         p = Table[u[n + 2][s] /. sol /. s -> t, {t, 0, 6, 0.01}]; \
+         {Abs[Max[p] - 0.8784577] < 10^-5, Last[p] < 0.6, \
+         (u[n/2 + 1][s] /. sol /. s -> 6) > 2}"
+      )
+      .unwrap(),
+      "{True, True, True}"
+    );
+  }
+
   // Dry friction that sticks at the belt speed puts a jump of the right-hand
   // side inside every step; refinement stops once halving no longer pays
   // instead of bisecting to the limit (DryFriction: 717185 grid points).
