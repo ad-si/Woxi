@@ -96647,7 +96647,24 @@ mod styled_math_typesetting {
   #[test]
   fn styled_radical_is_typeset() {
     let svg = export_svg("Row[{Style[Sqrt[x], 18], \" y\"}]");
-    assert!(!svg.contains("\u{221A}<tspan"), "{svg}");
+    assert!(!svg.contains("\u{221A}"), "{svg}");
+    assert!(!svg.contains("text-decoration=\"overline\""), "{svg}");
+  }
+
+  #[test]
+  fn radical_tick_label_sign_meets_its_vinculum() {
+    // A `Sqrt[2]` tick is set as text: the radical sign is enlarged,
+    // raised and kerned in so its tip reaches the overline vinculum, which
+    // sits at the font's ascent, rather than leaving the bar floating.
+    let svg = export_svg("Plot[x, {x, 0, 2}, Ticks -> {{Sqrt[2]}, None}]");
+    assert!(
+      svg.contains(
+        "<tspan font-size=\"130%\" baseline-shift=\"0.063em\" \
+         letter-spacing=\"-0.07em\">\u{221A}</tspan>\
+         <tspan text-decoration=\"overline\">2</tspan>"
+      ),
+      "{svg}"
+    );
   }
 
   #[test]

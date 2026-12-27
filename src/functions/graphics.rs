@@ -20634,6 +20634,29 @@ fn render_math_letterlike_glyphs(s: &str) -> String {
   out
 }
 
+/// How much larger than the text around it the radical sign `√` is set,
+/// and how far it is raised (in ems of the sign) and pulled toward its
+/// radicand (in ems of the sign). A vinculum drawn as an overline sits at
+/// the font's ascent, well above the top of a text-sized `√` (which ends at
+/// the cap height in the bundled Atkinson Hyperlegible face), so the bar
+/// would float detached over the radicand. Enlarged, lifted and kerned in
+/// like this, the sign's tip reaches the bar and meets its left end.
+pub(crate) const RADICAL_SIGN_SCALE: f64 = 1.3;
+pub(crate) const RADICAL_SIGN_RAISE_EM: f64 = 0.063;
+pub(crate) const RADICAL_SIGN_KERN_EM: f64 = 0.07;
+
+/// SVG text markup of a square root of the (already rendered) `content`:
+/// the radical sign joined to an overline vinculum over the radicand.
+pub(crate) fn radical_svg_markup(content: &str) -> String {
+  format!(
+    "<tspan font-size=\"{:.0}%\" baseline-shift=\"{}em\" letter-spacing=\"-{}em\">\u{221A}</tspan>\
+     <tspan text-decoration=\"overline\">{content}</tspan>",
+    RADICAL_SIGN_SCALE * 100.0,
+    RADICAL_SIGN_RAISE_EM,
+    RADICAL_SIGN_KERN_EM,
+  )
+}
+
 /// Draw the characters a combining overline (U+0305) bars — an accent
 /// `Overscript[x, "_"]` or `OverBar[x]` in a label — under one rule, as a
 /// `<tspan>` with an overline decoration. The embedded fonts lack the
@@ -31062,9 +31085,7 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
     && unit_fraction_root_index(exp) == Some(2)
   {
     let content = expr_to_svg_markup(base);
-    return format!(
-      "\u{221A}<tspan text-decoration=\"overline\">{content}</tspan>"
-    );
+    return radical_svg_markup(&content);
   }
 
   // A negative power is a reciprocal fraction, not a superscripted negative
@@ -33413,7 +33434,7 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
       // SqrtBox[expr] → √content with overline
       "SqrtBox" if args.len() == 1 => {
         let content = boxes_to_svg(&args[0]);
-        format!("\u{221A}<tspan text-decoration=\"overline\">{content}</tspan>")
+        radical_svg_markup(&content)
       }
 
       // RadicalBox[expr, n] → index√content with overline
@@ -33421,7 +33442,8 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
         let content = boxes_to_svg(&args[0]);
         let index = boxes_to_svg(&args[1]);
         format!(
-          "<tspan baseline-shift=\"super\" font-size=\"70%\">{index}</tspan>\u{221A}<tspan text-decoration=\"overline\">{content}</tspan>"
+          "<tspan baseline-shift=\"super\" font-size=\"70%\">{index}</tspan>{}",
+          radical_svg_markup(&content)
         )
       }
 
