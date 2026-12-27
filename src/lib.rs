@@ -6805,34 +6805,13 @@ fn render_with_upright_letters(
     return Some(render(&upright));
   }
   if !functions::graphics::single_letter_italics_off()
-    && is_shown_with_upright_letters(expr)
+    && functions::graphics::is_shown_with_upright_letters(expr)
   {
     return Some(functions::graphics::without_single_letter_italics(|| {
       render(expr)
     }));
   }
   None
-}
-
-/// Whether `expr` is `Style[content, …, SingleLetterItalics -> False]`,
-/// possibly inside display wrappers that only box or style what they hold.
-fn is_shown_with_upright_letters(expr: &syntax::Expr) -> bool {
-  let mut current = expr;
-  while let syntax::Expr::FunctionCall { name, args } = current
-    && let Some(first) = args.first()
-  {
-    match name.as_str() {
-      "Style"
-        if functions::graphics::disables_single_letter_italics(&args[1..]) =>
-      {
-        return true;
-      }
-      "Text" | "Pane" | "Item" | "Deploy" | "Style" | "TraditionalForm"
-      | "StandardForm" | "ExpressionCell" => current = first,
-      _ => return false,
-    }
-  }
-  false
 }
 
 /// Whether `expr` is `Text[content]`, possibly inside display wrappers

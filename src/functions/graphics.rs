@@ -33049,6 +33049,25 @@ pub(crate) fn disables_single_letter_italics(directives: &[Expr]) -> bool {
   })
 }
 
+/// Whether `expr` is `Style[content, …, SingleLetterItalics -> False]`,
+/// possibly inside display wrappers that only box or style what they hold.
+pub(crate) fn is_shown_with_upright_letters(expr: &Expr) -> bool {
+  let mut current = expr;
+  while let Expr::FunctionCall { name, args } = current
+    && let Some(first) = args.first()
+  {
+    match name.as_str() {
+      "Style" if disables_single_letter_italics(&args[1..]) => {
+        return true;
+      }
+      "Text" | "Pane" | "Item" | "Deploy" | "Style" | "TraditionalForm"
+      | "StandardForm" | "ExpressionCell" => current = first,
+      _ => return false,
+    }
+  }
+  false
+}
+
 /// `Style[content, directives…]` holding `SingleLetterItalics -> False`,
 /// with that directive dropped (just `content` when it was the only one).
 /// `None` for any other expression.
@@ -43239,6 +43258,13 @@ pub(crate) fn label_has_large_operator_script(expr: &Expr) -> bool {
 /// sub-expression is drawn instead of its escape source. `None` for any
 /// other cell.
 fn traditional_inline_box_cell_svg(cell: &Expr) -> Option<String> {
+  // The wrappers are peeled off below, so a `SingleLetterItalics -> False`
+  // among them is switched on around the cell.
+  if !single_letter_italics_off() && is_shown_with_upright_letters(cell) {
+    return without_single_letter_italics(|| {
+      traditional_inline_box_cell_svg(cell)
+    });
+  }
   let mut content = cell;
   let mut size = 14.0;
   // The outermost of the innermost run of style wrappers: a stacked
