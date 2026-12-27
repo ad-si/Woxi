@@ -5055,6 +5055,11 @@ pub(crate) struct PlotOptions {
   /// plot whose range is automatic on both axes keeps it in
   /// `grid_interior`.
   pub unpadded_range: Option<((f64, f64), (f64, f64))>,
+  /// The unpadded range the plots merged by `Show` drew themselves over,
+  /// whatever `PlotRange` they are shown in. A framed picture draws an
+  /// automatic axis only strictly inside this range as well: pinning a
+  /// wider one does not bring back an axis on the end of the data.
+  pub own_range: Option<((f64, f64), (f64, f64))>,
   /// The y range proper of the plot, inside its padding: a joined curve is
   /// cut off where it leaves it, and `Filling -> Bottom | Top` fills to its
   /// edges. `None` uses the displayed range.
@@ -5435,6 +5440,7 @@ impl Default for PlotOptions {
       plot_layout: None,
       image_size_value: None,
       unpadded_range: None,
+      own_range: None,
       curve_clip_y: None,
       clipping_style: [None, None],
       join_across_jumps: false,
@@ -8226,11 +8232,16 @@ fn generate_svg_with_options(
           };
           let ox = opts.axes_origin.0.unwrap_or(0.0);
           let oy = opts.axes_origin.1.unwrap_or(0.0);
+          // An explicit `AxesOrigin` asks for its lines wherever they run.
+          let (own_x, own_y) = opts
+            .own_range
+            .filter(|_| opts.axes_origin == (None, None))
+            .unwrap_or((ux, uy));
           let mut lines = Vec::new();
-          if show_x_axis && inside(oy, uy) {
+          if show_x_axis && inside(oy, uy) && inside(oy, own_y) {
             lines.push((0, vec![(x_min, oy), (x_max, oy)]));
           }
-          if show_y_axis && inside(ox, ux) {
+          if show_y_axis && inside(ox, ux) && inside(ox, own_x) {
             lines.push((1, vec![(ox, y_min), (ox, y_max)]));
           }
           // `AxesStyle` colors and dashes the hairline of its axis.
@@ -11470,7 +11481,9 @@ pub(crate) fn render_merged_plot_source(
   // The merged plot keeps the unpadded range of the plots shown (an axis
   // `Show` pins with a `PlotRange` is unpadded as given), so its frame
   // leaves out an axis lying on the end of that range, as each plot does
-  // on its own.
+  // on its own. A pinned range does not bring back an axis on the end of
+  // the plots' own range.
+  opts.own_range = source.plot_range;
   if opts.unpadded_range.is_none()
     && let Some((ux, uy)) = source.plot_range
   {

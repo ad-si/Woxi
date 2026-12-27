@@ -34475,13 +34475,39 @@ ParametricPlot[f[t], {t, 0, 1}]]",
          Frame -> True, AxesOrigin -> {-1, -1}]",
       );
       assert_eq!(spanning_axis_lines(&svg), (1, 1), "{svg}");
-      // `Axes` picks among the axes that qualify; it adds none.
-      let svg = export_svg(
-        "Show[ListPlot[{{1, 0}, {2, 1}, {3, 0}}], Plot[x/3, {x, 0, 4}], \
-         PlotRange -> {{0, 4}, {-0.1, 1.1}}, Frame -> True, \
-         Axes -> {True, False}]",
-      );
-      assert_eq!(spanning_axis_lines(&svg), (0, 0), "{svg}");
+    }
+
+    /// `Options` lists only the options Wolfram knows, not the notes `Show`
+    /// leaves for the renderer.
+    #[test]
+    fn show_options_hide_the_renderer_notes() {
+      let options = interpret(
+        "Options[Show[ListPlot[{{0, 0}, {2, 1}}], Graphics[Point[{1, 1}]], \
+         PlotRange -> {{-1, 3}, {-1, 2}}, Frame -> True]]",
+      )
+      .unwrap();
+      assert!(options.contains("Frame -> True"), "{options}");
+      assert!(!options.contains("Woxi`"), "{options}");
+    }
+
+    /// The same for plots alone, which `Show` merges into one plot that
+    /// draws its axes as hairline `<polyline>`s.
+    #[test]
+    fn show_of_plots_in_a_wider_range_adds_no_axis_on_the_end_of_the_data() {
+      let hairlines = |list: &str, options: &str| {
+        let svg = export_svg(&format!(
+          "Show[ListPlot[{list}], Plot[x/3, {{x, 0, 4}}], \
+           PlotRange -> {{{{-5, 5}}, {{-2, 2}}}}, Frame -> True{options}]"
+        ));
+        svg.matches("stroke=\"#666666\" stroke-width=\"2\"").count()
+      };
+      let touching = "{{0, 0}, {2, 1}, {4, 0}}";
+      let crossing = "{{-1, -1}, {2, 1}, {4, 0}}";
+      assert_eq!(hairlines(touching, ""), 0);
+      assert_eq!(hairlines(touching, ", Axes -> {True, False}"), 0);
+      assert_eq!(hairlines(crossing, ""), 2);
+      assert_eq!(hairlines(crossing, ", Axes -> {True, False}"), 1);
+      assert_eq!(hairlines(touching, ", AxesOrigin -> {-1, -1}"), 2);
     }
 
     /// Automatic grid lines follow the range shown, not the leading plot's

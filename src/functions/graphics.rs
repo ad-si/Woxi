@@ -19590,6 +19590,14 @@ const PLOT_INTERIOR_OPTION: &str = "Woxi`PlotInterior";
 /// -> True]` draws no line at y = 0, though 0 is inside the range shown.
 const PLOT_OWN_RANGE_OPTION: &str = "Woxi`PlotOwnRange";
 
+/// Whether `option` is one of the notes `Show` leaves for the renderer,
+/// which `Options` does not report.
+pub(crate) fn is_hidden_option(option: &Expr) -> bool {
+  option_name_value(option).is_some_and(|(name, _)| {
+    name == PLOT_INTERIOR_OPTION || name == PLOT_OWN_RANGE_OPTION
+  })
+}
+
 /// Whether `v` lies inside `range`, off both of its ends.
 fn strictly_inside(v: f64, (a, b): (f64, f64)) -> bool {
   let eps = (b - a).abs() * 1e-9;
