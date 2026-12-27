@@ -2,6 +2,8 @@
 
 # Unreleased
 
+- A `Rotate[label, θ]` frame label or explicit tick label is drawn turned
+    by θ, with room for its turned box, instead of as unrotated text.
 - `Equal` decides exact complex numbers by their exact difference:
     `(1 + Sqrt[2] I)^2 == -1 + 2 Sqrt[2] I` is `True` instead of staying
     unevaluated, and an exact value whose machine evaluation carries a
