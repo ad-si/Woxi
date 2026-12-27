@@ -413,6 +413,8 @@ enum Message {
   /// (cell_idx, ctrl_idx, choice index): a discrete choice picked by its
   /// position, for widgets whose choices may share a label.
   ManipulateDiscreteIndexChanged(usize, usize, usize),
+  /// (cell_idx, ctrl_idx): unfold or fold a dropdown of picture choices.
+  ManipulatePictureMenuToggled(usize, usize),
   /// (cell_idx, ctrl_idx, axis 0=x/1=y, value)
   ManipulateSlider2DChanged(usize, usize, u8, f64),
   /// A 2D control's slider was released, ending its drag. (cell_idx)
@@ -840,7 +842,10 @@ impl WoxiStudio {
                 // Run the earlier Input cells (helper definitions) before
                 // the widget's body first evaluates; the dump's saved
                 // Initialization (SaveDefinitions -> True) then runs on
-                // top of them inside instantiate_stored_manipulate.
+                // top of them inside instantiate_stored_manipulate. A
+                // helper named like a built-in (`Cube`) is defined by
+                // those cells too, so its name is released first.
+                release_saved_context_symbols(output.as_deref().unwrap_or(""));
                 evaluate_pending_initialization(&mut pending_init);
                 instantiate_stored_manipulate(
                   &cell.content,
@@ -2060,6 +2065,15 @@ impl WoxiStudio {
         Task::none()
       }
 
+      Message::ManipulatePictureMenuToggled(cell_idx, ctrl_idx) => {
+        if let Some(editor) = self.cell_editors.get_mut(cell_idx)
+          && let Some(state) = editor.manipulate_state.as_mut()
+        {
+          state.toggle_picture_menu(ctrl_idx);
+        }
+        Task::none()
+      }
+
       Message::ManipulateSlider2DChanged(cell_idx, ctrl_idx, axis, value) => {
         if let Some(editor) = self.cell_editors.get_mut(cell_idx)
           && let Some(state) = editor.manipulate_state.as_mut()
@@ -2757,6 +2771,12 @@ impl WoxiStudio {
           ThemeChoice::Light => Theme::Light,
           ThemeChoice::Dark => Theme::Dark,
         };
+        redraw_for_theme(
+          &mut self.cell_editors,
+          !matches!(self.theme, Theme::Light),
+          self.scale_factor,
+          &self.fontdb,
+        );
         Task::none()
       }
 
@@ -4492,6 +4512,77 @@ fn with_choice_tooltip<'a>(
   }
 }
 
+/// A dropdown whose choices are pictures (`{{p, photos[[1]]}, photos,
+/// PopupMenu}`), which a `pick_list` could only list as identical text
+/// placeholders. The button shows the current choice; unfolded, all choices
+/// are stacked below it, each at its thumbnail size. Choices without a
+/// picture show their text label.
+#[allow(clippy::too_many_arguments)]
+fn picture_menu<'a>(
+  labels: &[String],
+  icons: &[Option<svg::Handle>],
+  tooltips: &[Option<String>],
+  selected: Option<usize>,
+  text_size: f32,
+  enabled: bool,
+  open: bool,
+  on_toggle: Message,
+  on_select: impl Fn(usize) -> Message,
+) -> Element<'a, Message> {
+  let face = |i: usize| -> Element<'a, Message> {
+    if let Some(icon) = icons.get(i).and_then(Option::as_ref) {
+      let (width, height) = radio_choice_icon_size(icon);
+      svg::Svg::new(icon.clone())
+        .width(iced::Length::Fixed(width))
+        .height(iced::Length::Fixed(height))
+        .into()
+    } else {
+      text(labels.get(i).cloned().unwrap_or_default())
+        .size(text_size)
+        .into()
+    }
+  };
+  let current = selected.map_or_else(|| text("").size(text_size).into(), face);
+  let chevron =
+    svg::Svg::new(svg::Handle::from_memory(ICON_CHEVRON_DOWN.as_bytes()))
+      .width(12)
+      .height(12)
+      .style(|theme: &Theme, _status| svg::Style {
+        color: Some(theme.palette().text),
+      });
+  let mut trigger = button(row![current, chevron].align_y(Center).spacing(8))
+    .padding([4, 8])
+    .style(move |theme: &Theme, status| {
+      setter_button_style(theme, status, false, 0, 1, enabled, false)
+    });
+  if enabled {
+    trigger = trigger.on_press(on_toggle);
+  }
+  let mut menu = Column::new().push(trigger).spacing(4);
+  if open && enabled {
+    let count = labels.len();
+    let entries = (0..count).map(|i| {
+      let entry = button(face(i))
+        .padding([4, 8])
+        .style(move |theme: &Theme, status| {
+          setter_button_style(
+            theme,
+            status,
+            selected == Some(i),
+            i,
+            count,
+            true,
+            true,
+          )
+        })
+        .on_press(on_select(i));
+      with_choice_tooltip(entry.into(), tooltips.get(i))
+    });
+    menu = menu.push(Column::with_children(entries));
+  }
+  menu.into()
+}
+
 /// A picture caption, drawn at its own size in the shared label column.
 fn manipulate_label_icon<'a>(
   icon: &manipulate::LabelIcon,
@@ -4955,9 +5046,9 @@ fn fixed_slider_line_item_width(
   label_width: f32,
 ) -> Option<f32> {
   let slider = fixed_slider_width(state, ctrl_idx)?;
-  // The row is `label, slider, value` with 8px gaps; the value readout is
-  // 72px wide.
-  Some(label_width + 8.0 + slider + 8.0 + 72.0)
+  let readout = state.continuous_readout_width(state.controls.get(ctrl_idx)?);
+  // The row is `label, slider, value` with 8px gaps.
+  Some(label_width + 8.0 + slider + 8.0 + readout)
 }
 
 /// Track length (px) of a `ControlType -> VerticalSlider` control without
@@ -5372,6 +5463,7 @@ fn render_manipulate_widget<'a>(
         };
         // An exact value (`-7/6` on a `1/6`-step slider) reads as a
         // stacked fraction, the way the FrontEnd typesets it.
+        let readout_width = state.continuous_readout_width(ctrl);
         let value_widget: Element<Message> =
           match state.continuous_value_icon(ctrl) {
             Some(icon) => container(
@@ -5379,12 +5471,12 @@ fn render_manipulate_widget<'a>(
                 .width(iced::Length::Fixed(icon.width))
                 .height(iced::Length::Fixed(icon.height)),
             )
-            .width(iced::Length::Fixed(72.0))
+            .width(iced::Length::Fixed(readout_width))
             .into(),
             None => text(slider_value_text(*current, *is_real, *exact_value))
               .size(11)
               .font(Font::MONOSPACE)
-              .width(iced::Length::Fixed(72.0))
+              .width(iced::Length::Fixed(readout_width))
               .into(),
           };
         let slider_width =
@@ -5751,21 +5843,38 @@ fn render_manipulate_widget<'a>(
               .align_y(Center)
               .into()
           }
+        } else if value_label_svgs.iter().any(Option::is_some) {
+          picture_menu(
+            value_labels,
+            value_label_svgs,
+            value_tooltips,
+            (!has_overflow).then_some(*current_index),
+            choice_size,
+            enabled,
+            state.open_picture_menu == Some(ctrl_idx),
+            Message::ManipulatePictureMenuToggled(cell_idx, ctrl_idx),
+            move |i| {
+              Message::ManipulateDiscreteIndexChanged(cell_idx, ctrl_idx, i)
+            },
+          )
         } else {
-          let selected = if has_overflow {
-            None
-          } else {
-            value_labels.get(*current_index).cloned()
-          };
-          let on_select = move |choice: String| {
+          let items = popup_choices(value_labels.iter());
+          let selected = (!has_overflow)
+            .then(|| items.get(*current_index).cloned())
+            .flatten();
+          let on_select = move |choice: PopupChoice| {
             if enabled {
-              Message::ManipulateDiscreteChanged(cell_idx, ctrl_idx, choice)
+              Message::ManipulateDiscreteIndexChanged(
+                cell_idx,
+                ctrl_idx,
+                choice.index,
+              )
             } else {
               Message::Noop
             }
           };
-          let mut menu = pick_list(value_labels.clone(), selected, on_select)
-            .width(iced::Length::Shrink);
+          let mut menu =
+            pick_list(items, selected, on_select).width(iced::Length::Shrink);
           if let Some(size) = font_size {
             menu = menu.text_size(*size as f32);
           }
@@ -6543,6 +6652,19 @@ impl std::fmt::Display for PopupChoice {
   }
 }
 
+/// The `pick_list` entries for `labels`, each knowing its position.
+fn popup_choices<'a>(
+  labels: impl Iterator<Item = &'a String>,
+) -> Vec<PopupChoice> {
+  labels
+    .enumerate()
+    .map(|(index, label)| PopupChoice {
+      index,
+      label: label.clone(),
+    })
+    .collect()
+}
+
 /// Build a `DisplayNode::Popup`'s `pick_list` options and current selection
 /// from its `(value, label)` choices and the live value at `current`. Kept
 /// separate from `render_display_node` so the selection logic (in
@@ -6553,14 +6675,7 @@ fn popup_menu_state(
   choices: &[(String, String)],
   current: &str,
 ) -> (Vec<PopupChoice>, Option<PopupChoice>) {
-  let items: Vec<PopupChoice> = choices
-    .iter()
-    .enumerate()
-    .map(|(index, (_, label))| PopupChoice {
-      index,
-      label: label.clone(),
-    })
-    .collect();
+  let items = popup_choices(choices.iter().map(|(_, label)| label));
   // No selection (rather than fabricating one) when the live value at
   // `target` doesn't match any choice.
   let selected = choices
@@ -7796,6 +7911,25 @@ fn evaluate_pending_initialization(pending: &mut Vec<String>) {
   }
 }
 
+/// Unprotect the names the stored widget dump's saved initialization kept
+/// in the DynamicModule's private `$CellContext``. They lived there,
+/// isolated from anything of the same name elsewhere, including a built-in
+/// a later Wolfram Language version introduces (a Demonstration's own
+/// pre-10.0 `Activate` or `Cube` helper, a pre-12.0 `Midpoint`). The prefix
+/// is stripped so bare references resolve, which reopens exactly that
+/// collision: unprotecting them lets the notebook's own definition still
+/// win, as it does in Wolfram. This must happen before the notebook's
+/// initialization cells run as well, since they make the same definitions.
+fn release_saved_context_symbols(stored_output: &str) {
+  let names =
+    woxi::notebook::saved_initialization_context_symbols(stored_output);
+  if !names.is_empty() {
+    let unprotect = format!("Unprotect[{}]", names.join(", "));
+    manipulate::trace_evaluation(&unprotect);
+    let _ = woxi::interpret(&unprotect);
+  }
+}
+
 /// Rebuild the interactive widget for a loaded Input cell whose stored
 /// output was a dynamic-widget dump. Only a cell that is exactly one held
 /// interactive expression (`Manipulate[…]`, `Animate[…]`, …) is
@@ -7848,22 +7982,9 @@ fn instantiate_stored_manipulate(
   let has_own_initialization = parsed_source.as_ref().is_some_and(|parsed| {
     woxi::functions::graphics::manipulate_has_own_initialization(parsed)
   });
-  // The names the dump's saved initialization kept in the DynamicModule's
-  // private `$CellContext`` lived there, isolated from anything of the same
-  // name elsewhere, including a built-in a later Wolfram Language version
-  // introduces (a Demonstration's own pre-10.0 `Activate` helper, a
-  // pre-12.0 `Midpoint`). The prefix is stripped so bare references
-  // resolve, which reopens exactly that collision: unprotect them first so
-  // the notebook's own definition can still win, as it does in Wolfram.
   // This holds whether the stored copy or the live source's own
   // `Initialization` runs the definitions.
-  let names =
-    woxi::notebook::saved_initialization_context_symbols(stored_output);
-  if !names.is_empty() {
-    let unprotect = format!("Unprotect[{}]", names.join(", "));
-    manipulate::trace_evaluation(&unprotect);
-    let _ = woxi::interpret(&unprotect);
-  }
+  release_saved_context_symbols(stored_output);
   if let Some(init) =
     woxi::notebook::extract_saved_initialization(stored_output)
   {
@@ -8125,6 +8246,36 @@ fn instantiate_manipulate_from_box_dump(
   let code =
     woxi::notebook::reconstruct_manipulate_from_box_dump(stored_output)?;
   instantiate_stored_manipulate(&code, stored_output)
+}
+
+/// Redraw the pictures on screen after a theme change. Widgets re-run their
+/// body, which draws them in the new theme's colors. The picture of an
+/// evaluated cell is kept until the cell runs again, so on a switch to the
+/// light theme only its default ink is turned dark enough to read.
+fn redraw_for_theme(
+  editors: &mut [CellEditor],
+  is_dark: bool,
+  scale_factor: f32,
+  fontdb: &Arc<resvg::usvg::fontdb::Database>,
+) {
+  if woxi::is_dark_mode() == is_dark {
+    return;
+  }
+  woxi::set_dark_mode(is_dark);
+  for editor in editors {
+    if let Some(state) = editor.manipulate_state.as_mut() {
+      state.reevaluate();
+    }
+    if !is_dark
+      && editor.output_dark
+      && let Some(svg) = editor.graphics_svg.take()
+    {
+      let svg = woxi::functions::graphics::dark_ink_to_light(&svg);
+      editor.graphics_handle = Some(manipulate::text_svg_handle(&svg));
+      editor.graphics_image = rasterize_svg(&svg, scale_factor, fontdb);
+      editor.graphics_svg = Some(svg);
+    }
+  }
 }
 
 fn evaluate_cell_statements(
@@ -9676,13 +9827,27 @@ fn pdf_cell(editor: &CellEditor) -> PdfCell {
     text: editor.content.text(),
     output: editor.output.clone(),
     stdout: editor.stdout.clone(),
-    graphics_svg: editor.graphics_svg.clone().or_else(|| {
+    // The page is white, so a picture drawn for the dark theme needs its
+    // default ink turned dark.
+    graphics_svg: if let Some(svg) = &editor.graphics_svg {
+      Some(if editor.output_dark {
+        woxi::functions::graphics::dark_ink_to_light(svg)
+      } else {
+        svg.clone()
+      })
+    } else {
       editor
         .manipulate_state
         .as_ref()
         .and_then(|state| state.current_svg())
-        .map(str::to_string)
-    }),
+        .map(|svg| {
+          if woxi::is_dark_mode() {
+            woxi::functions::graphics::dark_ink_to_light(svg)
+          } else {
+            svg.to_string()
+          }
+        })
+    },
     // Studio shows the typeset results only when every result has one.
     output_svgs: if editor.output_all_svg {
       editor
@@ -12274,6 +12439,54 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     let icon = icons[0].as_ref().expect("the arrow caption is a picture");
     assert_eq!(radio_choice_icon_size(icon), (20.0, 20.0));
     assert!(icons[1].is_none(), "a text caption stays text");
+  }
+
+  /// A `PopupMenu` over images must keep its choices apart: each carries a
+  /// thumbnail, and picking one selects that very image. Regression: every
+  /// entry read `-Image-` and picking any of them resolved that label to
+  /// the first image.
+  #[test]
+  fn manipulate_popup_of_images_selects_the_picked_image() {
+    let code = "Manipulate[ImageDimensions[p], \
+      {{p, Image[ConstantArray[0.2, {2, 3}]], \"picture\"}, \
+       {Image[ConstantArray[0.2, {2, 3}]], Image[ConstantArray[0.5, {4, 5}]], \
+        Image[ConstantArray[0.8, {6, 7}]]}, PopupMenu}]";
+    let mut state = instantiate_stored_manipulate(code, "")
+      .expect("the image popup Manipulate must build a widget");
+    let manipulate::ControlState::Discrete {
+      value_labels,
+      value_label_svgs,
+      popup,
+      ..
+    } = &state.controls[0]
+    else {
+      panic!("expected a discrete control");
+    };
+    assert!(*popup);
+    assert_eq!(value_label_svgs.len(), 3);
+    // A raster image states its size too, so its thumbnail keeps the
+    // image's proportions instead of the fallback icon slot.
+    let sizes: Vec<(f32, f32)> = value_label_svgs
+      .iter()
+      .map(|icon| radio_choice_icon_size(icon.as_ref().expect("a thumbnail")))
+      .collect();
+    assert_eq!(sizes, [(3.0, 2.0), (5.0, 4.0), (7.0, 6.0)]);
+
+    // The entries are told apart by position although they share a label.
+    let items = popup_choices(value_labels.iter());
+    assert_eq!(items[0].label, items[2].label);
+    assert_ne!(items[0], items[2]);
+
+    state.toggle_picture_menu(0);
+    assert_eq!(state.open_picture_menu, Some(0));
+    assert!(state.select_discrete_index(0, items[2].index));
+    assert_eq!(state.open_picture_menu, None, "picking folds the menu");
+    state.reevaluate();
+    assert_eq!(state.text_output.as_deref(), Some("{7, 6}"));
+
+    state.toggle_picture_menu(0);
+    state.toggle_picture_menu(0);
+    assert_eq!(state.open_picture_menu, None);
   }
 
   #[test]
@@ -16399,6 +16612,35 @@ Cell[BoxData["standalone output"], "Output"]
       state.text_output.as_deref(),
       Some("5"),
       "the notebook's own Midpoint must win over the built-in"
+    );
+  }
+
+  #[test]
+  fn initialization_cell_may_shadow_a_builtin_saved_in_cell_context() {
+    // A Demonstration written before Wolfram shipped a built-in `Cube`
+    // defines its own `Cube` helper in an initialization cell, and the
+    // stored widget's saved initialization keeps it in the private
+    // `$CellContext``. Regression: the initialization cells ran before the
+    // saved context's names were unprotected, so their `SetDelayed` failed
+    // with `Cube is Protected` and only the saved copy's rules existed.
+    let nb_src = r#"Notebook[{
+Cell[BoxData["Cube[a_] := a + 100"], "Input", InitializationCell->True],
+Cell[CellGroupData[{
+Cell[BoxData["Manipulate[Cube[x], {{x, 3}, 0, 10}]"], "Input"],
+Cell[BoxData["DynamicModuleBox[{$CellContext`x$$ = 3}, DynamicBox[\"\"], Initialization:>($CellContext`Cube[Pattern[$CellContext`a, Blank[]], Pattern[$CellContext`b, Blank[]]] := $CellContext`a $CellContext`b; Typeset`initDone$$ = True), SynchronousInitialization->True]"], "Output"]
+}, Open]]
+}]"#;
+    let nb = woxi::notebook::parse_notebook(nb_src).unwrap();
+    let editors = WoxiStudio::editors_from_notebook(&nb);
+    let widget = editors
+      .iter()
+      .find_map(|e| e.manipulate_state.as_ref())
+      .expect("the stored Manipulate must instantiate on load");
+    assert!(widget.error.is_none(), "{:?}", widget.error);
+    assert_eq!(
+      widget.text_output.as_deref(),
+      Some("103"),
+      "the initialization cell's own Cube must win over the built-in"
     );
   }
 
@@ -22821,6 +23063,45 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
     let mut editor = blank_editor();
     evaluate_cell_statements(&mut editor, "10.^10", true, 1.0, &fontdb);
     assert!(editor.output_dark);
+  }
+
+  #[test]
+  fn theme_change_redraws_widgets_and_pictures() {
+    // Undirected lines and labels are drawn in the theme's foreground, so a
+    // widget must be redrawn, and an evaluated picture's ink adapted, when
+    // the theme changes.
+    const LIGHT_INK: &str = "rgb(224,224,224)";
+    let fontdb = Arc::new(resvg::usvg::fontdb::Database::new());
+    let mut editors = vec![blank_editor(), blank_editor()];
+    let picture = "Graphics[{Circle[], Text[\"q\", {0, 0}]}]";
+    let widget = "Manipulate[Graphics[Circle[{0, 0}, r]], {{r, 1}, 1, 2}]";
+    evaluate_cell_statements(&mut editors[0], picture, true, 1.0, &fontdb);
+    evaluate_cell_statements(&mut editors[1], widget, true, 1.0, &fontdb);
+    let svgs = |editors: &[CellEditor]| {
+      let widget = editors[1].manipulate_state.as_ref().unwrap();
+      [
+        editors[0].graphics_svg.clone().unwrap(),
+        widget.current_svg().unwrap().to_string(),
+      ]
+    };
+    for svg in svgs(&editors) {
+      assert!(svg.contains(LIGHT_INK), "{svg}");
+      assert!(!svg.contains("rgb(0,0,0)"), "{svg}");
+    }
+    // A PDF page is white whatever the theme.
+    for editor in &editors {
+      let svg = pdf_cell(editor).graphics_svg.unwrap();
+      assert!(!svg.contains(LIGHT_INK), "{svg}");
+    }
+
+    redraw_for_theme(&mut editors, false, 1.0, &fontdb);
+    for svg in svgs(&editors) {
+      assert!(svg.contains("rgb(0,0,0)"), "{svg}");
+      assert!(!svg.contains(LIGHT_INK), "{svg}");
+    }
+
+    redraw_for_theme(&mut editors, true, 1.0, &fontdb);
+    assert!(svgs(&editors)[1].contains(LIGHT_INK));
   }
 
   /// The full widget of the "Trigonometric Sums as Parametric Curves"

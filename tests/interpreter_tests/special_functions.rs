@@ -523,7 +523,7 @@ mod generating_function {
   fn linear_denominator_does_not_overflow() {
     assert_eq!(
       interpret("GeneratingFunction[1/(2 n + 1), n, x]").unwrap(),
-      "GeneratingFunction[(1 + 2*n)^(-1), n, x]"
+      "ArcTanh[Sqrt[x]]/Sqrt[x]"
     );
     assert_eq!(
       interpret("GeneratingFunction[1/(2 n), n, x]").unwrap(),
@@ -2365,12 +2365,18 @@ mod hypergeometric_pfq_complex {
     );
   }
 
-  // Exact complex input stays symbolic.
+  // Exact complex input stays exact.
   #[test]
-  fn exact_stays_unevaluated() {
+  fn exact_closed_form() {
     assert_eq!(
       interpret("HypergeometricPFQ[{1}, {3/2, 2}, -I/2]").unwrap(),
-      "HypergeometricPFQ[{1}, {3/2, 2}, -1/2*I]"
+      "I*(-1 + Cos[(-1)^(1/4)*Sqrt[2]])"
+    );
+    assert_eq!(
+      interpret("HypergeometricPFQ[{1}, {3/2, 2}, #] & /@ {z, -x, x^2, -2}")
+        .unwrap(),
+      "{(-1 + Cosh[2*Sqrt[z]])/(2*z), (1 - Cos[2*Sqrt[x]])/(2*x), \
+       (-1 + Cosh[2*x])/(2*x^2), (1 - Cos[2*Sqrt[2]])/4}"
     );
   }
 
@@ -3702,12 +3708,12 @@ mod cases {
   fn struve_half_integer_closed_form() {
     assert_case(
       "StruveH[1/2, z]",
-      "Sqrt[2*Pi]/(Pi*Sqrt[z]) - (Sqrt[2/Pi]*Cos[z])/Sqrt[z]",
+      "Sqrt[2/Pi]/Sqrt[z] - (Sqrt[2/Pi]*Cos[z])/Sqrt[z]",
     );
     assert_case("StruveH[-1/2, z]", "(Sqrt[2/Pi]*Sin[z])/Sqrt[z]");
     assert_case(
       "StruveL[1/2, z]",
-      "-(Sqrt[2*Pi]/(Pi*Sqrt[z])) + (Sqrt[2/Pi]*Cosh[z])/Sqrt[z]",
+      "-(Sqrt[2/Pi]/Sqrt[z]) + (Sqrt[2/Pi]*Cosh[z])/Sqrt[z]",
     );
     assert_case("StruveL[-1/2, z]", "(Sqrt[2/Pi]*Sinh[z])/Sqrt[z]");
     // A machine-Real argument folds to the same float as wolframscript.

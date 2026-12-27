@@ -2202,6 +2202,35 @@ mod text_display_face {
     assert!(!out.contains("Hyperlegible Mono"), "{out}");
   }
 
+  /// An arbitrary-precision real in a `Text` row is measured by the digits
+  /// of its precision, not by the longer mantissa and backtick marker of
+  /// its OutputForm: a label that runs past a sized `Pane` moves the number
+  /// onto a line of its own instead of leaving the row uncut at the edge.
+  #[test]
+  fn sized_pane_wraps_text_row_before_arbitrary_precision_real() {
+    clear_state();
+    let out = interpret(
+      "ExportString[Pane[Column[{Text[Style[Row[{\"x = \", N[Pi, 52]}], \
+       20]]}], ImageSize -> {600, 450}], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(out.contains(">x =</text>"), "{out}");
+    assert!(
+      out.contains(
+        ">3.141592653589793238462643383279502884197169399375106</text>"
+      ),
+      "{out}"
+    );
+    // The two pieces are set on separate lines.
+    let y = |needle: &str| {
+      let at = out.find(needle).unwrap();
+      let tag = &out[out[..at].rfind("<text").unwrap()..at];
+      let y = &tag[tag.find(" y=\"").unwrap() + 4..];
+      y[..y.find('"').unwrap()].parse::<f64>().unwrap()
+    };
+    assert!(y(">x =</text>") < y(">3.14159265358979"), "{out}");
+  }
+
   /// A `Column` sizes a plain `Text` string glyph by glyph: narrow letters
   /// take less room than wide ones.
   #[test]
@@ -3105,6 +3134,102 @@ mod text_face_under_form_wrapper {
         // The other item keeps the monospace output face.
         assert!(text_family(&svg, "1").contains("monospace"), "{layout}");
       }
+    }
+  }
+}
+
+mod column_boxes {
+  use super::*;
+
+  #[test]
+  fn column_boxes_are_a_tagged_one_column_grid_box() {
+    clear_state();
+    assert_eq!(
+      interpret("ToBoxes[Column[{1, x}]]").unwrap(),
+      "TagBox[GridBox[{{1}, {x}}, GridBoxAlignment -> {Columns -> {{Left}}}, \
+       DefaultBaseStyle -> Column, GridBoxItemSize -> {Columns -> \
+       {{Automatic}}, Rows -> {{Automatic}}}], Column]"
+    );
+  }
+
+  #[test]
+  fn column_boxes_take_alignment_spacing_and_item_style() {
+    clear_state();
+    assert_eq!(
+      interpret("ToBoxes[Column[{1, x}, Center, 0, ItemStyle -> Red]]")
+        .unwrap(),
+      "TagBox[GridBox[{{1}, {x}}, GridBoxAlignment -> {Columns -> \
+       {{Center}}}, DefaultBaseStyle -> Column, GridBoxItemSize -> \
+       {Columns -> {{Automatic}}, Rows -> {{Automatic}}}, GridBoxItemStyle \
+       -> {Columns -> {{RGBColor[1, 0, 0]}}, Rows -> {{RGBColor[1, 0, 0]}}}, \
+       GridBoxSpacings -> {Columns -> {{Automatic}}, Rows -> {{0}}}], Column]"
+    );
+  }
+
+  fn svg_texts(svg: &str) -> Vec<String> {
+    svg
+      .split("</text>")
+      .filter_map(|chunk| chunk.rfind('>').map(|i| chunk[i + 1..].to_string()))
+      .filter(|t| !t.trim().is_empty())
+      .collect()
+  }
+
+  /// Regression: a `Column` inside another expression had no box form and
+  /// was spelled out as `Column[{…}]` instead of stacking its items.
+  #[test]
+  fn nested_column_is_typeset_not_spelled_out() {
+    clear_state();
+    let svg =
+      interpret("ExportString[Column[{7, \"x\"}] + a, \"SVG\"]").unwrap();
+    let texts = svg_texts(&svg);
+    assert!(!texts.iter().any(|t| t.contains("Column")), "{texts:?}");
+    assert!(texts.contains(&"7".to_string()), "{texts:?}");
+    assert!(texts.contains(&"x".to_string()), "{texts:?}");
+  }
+
+  /// The items of a nested `Column` take its `ItemStyle`, and a named style
+  /// in it (`"Label"`) does not override the explicit size, whatever the
+  /// order of the directives.
+  #[test]
+  fn nested_column_item_style_sets_its_items() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Framed[Column[{7, \"x\"}, Center, 0, ItemStyle -> \
+       Directive[24, \"Label\", Bold]]] + a, \"SVG\"]",
+    )
+    .unwrap();
+    let seven = svg
+      .split("</text>")
+      .find(|chunk| chunk.ends_with(">7"))
+      .unwrap();
+    assert!(seven.contains("font-size=\"24.0\""), "{seven}");
+    assert!(seven.contains("font-weight=\"bold\""), "{seven}");
+  }
+
+  /// Regression: a value a user's `Format` draws as a framed column was
+  /// spelled as its source (`cd[2] + cd[3]`) in a styled `Grid` cell.
+  #[test]
+  fn user_formatted_cells_of_a_grid_are_typeset() {
+    clear_state();
+    interpret(
+      "Format[cd[v_], StandardForm] := Framed[Column[{v, \"s\"}, Center, 0, \
+       ItemStyle -> Directive[20, \"Label\", Bold]]]",
+    )
+    .unwrap();
+    for cell in ["cd[2] + cd[3]", "cd[2]", "cd[2] (cd[3] + cd[4]/cd[5])"] {
+      let svg = interpret_with_stdout(&format!(
+        "Grid[{{{{Text@Style[{cell}, Bold, 24], 1}}}}, Alignment -> {{Right}}]"
+      ))
+      .unwrap()
+      .graphics
+      .unwrap();
+      let texts = svg_texts(&svg);
+      assert!(
+        !texts.iter().any(|t| t.contains("cd[")),
+        "{cell}: {texts:?}"
+      );
+      assert!(texts.contains(&"2".to_string()), "{cell}: {texts:?}");
+      assert!(svg.contains("font-size=\"20.0\""), "{cell}: {svg}");
     }
   }
 }
