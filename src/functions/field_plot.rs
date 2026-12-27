@@ -8365,7 +8365,8 @@ fn render_sampled_vector_plot(
   push_field_primitives_svg(&mut svg, &primitives, &area, "vectors");
 
   // `StreamPoints` (other than the default `None`) adds streamlines over
-  // the vectors, as in Wolfram.
+  // the vectors, as in Wolfram, which stop short of the vectors' arrows
+  // rather than run through them.
   let opts_tail = &args[start.min(args.len())..];
   if option_rule(opts_tail, "StreamPoints").is_some_and(
     |p| !matches!(p, Expr::Identifier(s) if s == "None" || s == "False"),
@@ -8376,6 +8377,7 @@ fn render_sampled_vector_plot(
       (y_min, y_max),
       opts_tail,
       None,
+      &primitive_segments(&primitives),
     );
     push_field_primitives_svg(&mut svg, &streams, &area, "streams");
     primitives.extend(streams);
@@ -8393,6 +8395,36 @@ fn render_sampled_vector_plot(
     ((x_min, x_max), (y_min, y_max)),
     &opts,
   )
+}
+
+/// The straight pieces of the `Line`s and `Arrow`s among `primitives`
+/// (nested in style lists or not), in data coordinates.
+fn primitive_segments(primitives: &[Expr]) -> Vec<((f64, f64), (f64, f64))> {
+  fn point(e: &Expr) -> Option<(f64, f64)> {
+    match e {
+      Expr::List(xy) if xy.len() == 2 => {
+        Some((try_eval_to_f64(&xy[0])?, try_eval_to_f64(&xy[1])?))
+      }
+      _ => None,
+    }
+  }
+  fn collect(e: &Expr, out: &mut Vec<((f64, f64), (f64, f64))>) {
+    match e {
+      Expr::List(items) => items.iter().for_each(|i| collect(i, out)),
+      Expr::FunctionCall { name, args }
+        if (name == "Line" || name == "Arrow") && args.len() == 1 =>
+      {
+        if let Expr::List(pts) = &args[0] {
+          let pts: Vec<_> = pts.iter().filter_map(point).collect();
+          out.extend(pts.windows(2).map(|w| (w[0], w[1])));
+        }
+      }
+      _ => {}
+    }
+  }
+  let mut out = Vec::new();
+  primitives.iter().for_each(|p| collect(p, &mut out));
+  out
 }
 
 /// The result of a vector or stream plot: its picture `svg` with the
@@ -8808,6 +8840,7 @@ fn render_stream_plot(
             crate::functions::plot::PLOT_COLORS
               [i % crate::functions::plot::PLOT_COLORS.len()],
           ),
+          &[],
         )
       })
       .collect()
@@ -8818,6 +8851,7 @@ fn render_stream_plot(
       (y_min, y_max),
       &args[start..],
       None,
+      &[],
     )
   };
   if opts.boundary_style.is_some()
@@ -9054,13 +9088,16 @@ fn rgb_color((r, g, b): (u8, u8, u8)) -> Expr {
 /// domain, as primitives in data coordinates: evenly spaced streamlines of
 /// the field `body`, each a run of arrows colored by the flow speed, styled
 /// by the plot's `StreamPoints`, `StreamColorFunction`, `StreamStyle` and
-/// `RegionFunction` options among `options`.
+/// `RegionFunction` options among `options`. Evenly spaced streamlines
+/// weave between the `obstacles` (segments in data coordinates, such as
+/// the arrows of a `VectorPlot`) instead of crossing them.
 fn stream_primitives(
   field_at: &dyn Fn(f64, f64) -> Option<(f64, f64)>,
   (x_min, x_max): (f64, f64),
   (y_min, y_max): (f64, f64),
   options: &[Expr],
   field_color: Option<(u8, u8, u8)>,
+  obstacles: &[((f64, f64), (f64, f64))],
 ) -> Vec<Expr> {
   // `StreamStyle -> color` paints every streamline alike; the default
   // cycles through the plot colors. An `Opacity[a]` in it makes every
@@ -9152,6 +9189,7 @@ fn stream_primitives(
       let lines = crate::functions::streamlines::even_streamlines(
         &field,
         1.0 / lines_across,
+        obstacles,
       );
       let styles = vec![None; lines.len()];
       (lines, styles)
@@ -9480,6 +9518,7 @@ pub fn stream_density_plot_ast(
     (y_min, y_max),
     &args[3..],
     None,
+    &[],
   );
   push_field_primitives_svg(&mut svg, &primitives, &area, "streams");
   push_field_frame(&mut svg, &area, &density_opts);

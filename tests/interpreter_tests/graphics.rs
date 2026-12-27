@@ -43901,6 +43901,31 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn vector_plot_streamlines_stop_short_of_the_vectors() {
+      clear_state();
+      // Regression: the streamlines `StreamPoints` adds to a VectorPlot ran
+      // straight through the vectors' arrows; Wolfram ends them short of
+      // the arrows, so they only fill the gaps between them. Here every
+      // arrow is level, so a streamline point lies on one when it is at
+      // the arrow's height within its horizontal extent.
+      assert_eq!(
+        interpret(
+          "g = VectorPlot[{1, 0}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4, \
+             StreamPoints -> Fine, StreamScale -> None, \
+             StreamColorFunction -> None]; \
+           pts = Flatten[Cases[g[[1]], Line[p_] :> p, Infinity], 1]; \
+           arrows = Cases[g[[1]], Arrow[{a_, b_}] :> {a, b}, Infinity]; \
+           {Length[pts] > 100, Length[arrows] > 0, \
+            Count[pts, p_ /; AnyTrue[arrows, \
+              Abs[p[[2]] - #[[1, 2]]] < 0.01 && \
+              #[[1, 1]] - 0.01 <= p[[1]] <= #[[2, 1]] + 0.01 &]]}"
+        )
+        .unwrap(),
+        "{True, True, 0}"
+      );
+    }
+
+    #[test]
     fn vector_plot_stream_points_add_streamlines() {
       clear_state();
       // Regression: VectorPlot ignored `StreamPoints`, so no streamlines
