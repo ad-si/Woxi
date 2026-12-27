@@ -218,14 +218,17 @@ mod contour_plot3d_region_and_boundary {
     );
   }
 
+  // Without a `BoundaryStyle` the rim is kept in the default black, so
+  // that `Show` still outlines the surface (see conformance_gaps.md: the
+  // wolframscript primitives keep it implicit).
   #[test]
-  fn no_boundary_without_boundary_style() {
+  fn default_boundary_without_boundary_style() {
     assert_eq!(
       interpret(
-        "Count[ContourPlot3D[z == 0, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, Mesh -> None], _Line, Infinity]"
+        "Cases[ContourPlot3D[z == 0, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, Mesh -> None], {_AbsoluteThickness, s_, _Line} :> s, Infinity]"
       )
       .unwrap(),
-      "0"
+      "{GrayLevel[0]}"
     );
   }
 

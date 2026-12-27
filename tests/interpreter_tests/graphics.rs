@@ -62993,10 +62993,12 @@ mod contour_plot_3d {
     use super::*;
 
     /// A level surface cut open by the plot box gets its rim outlined in
-    /// black by default (as in Plot3D). The outline belongs to the plot's
-    /// own picture: the extracted primitives stay free of default lines.
-    /// Regression: the rims were only drawn for an explicit
-    /// `BoundaryStyle`, so clipped isosurfaces showed no edge at the walls.
+    /// black by default (as in Plot3D), in the plot's own picture and in
+    /// its extracted primitives, so that `Show` keeps the outline.
+    /// Regressions: the rims were only drawn for an explicit
+    /// `BoundaryStyle`, so clipped isosurfaces showed no edge at the walls;
+    /// later the default rim was left out of the primitives, so a clipped
+    /// plane combined with other plots by `Show` lost its outline.
     #[test]
     fn clipped_surface_rims_are_outlined_by_default() {
       let plot = "ContourPlot3D[x^2 + y^2 + z^2 == 4, {x, -1.5, 1.5}, \
@@ -63016,8 +63018,24 @@ mod contour_plot_3d {
         black_lines(&format!("{plot}]"))
       );
       assert_eq!(
-        interpret(&format!("Count[{plot}], _Line, Infinity]")).unwrap(),
+        interpret(&format!(
+          "Cases[{plot}], {{AbsoluteThickness[t_], s_, _Line}} :> {{t, s}}, \
+           Infinity]"
+        ))
+        .unwrap(),
+        "{{0.75, GrayLevel[0]}}"
+      );
+      assert_eq!(
+        interpret(&format!(
+          "Count[{plot}, BoundaryStyle -> None], _Line, Infinity]"
+        ))
+        .unwrap(),
         "0"
+      );
+      // `Show` with another plot keeps the rim in the combined picture.
+      assert!(
+        black_lines(&format!("Show[{plot}], Graphics3D[Point[{{0, 0, 0}}]]]"))
+          > 0
       );
       // A sphere lying wholly inside the box has no rim to outline.
       assert_eq!(
