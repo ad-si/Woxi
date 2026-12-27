@@ -1482,6 +1482,23 @@ pub fn dispatch_polynomial_functions(
         Err(e) => return Some(Err(e)),
       }
     }
+    // The sides of a relation and the values of rules one by one.
+    "Together" | "Cancel" | "Apart"
+      if !args.is_empty()
+        && !args[1..]
+          .iter()
+          .any(crate::functions::predicate_ast::is_numeric_q)
+        && let Some(threaded) =
+          crate::functions::polynomial_ast::through_statements(&args[0], &|e| {
+            let mut args = args.to_vec();
+            args[0] = e.clone();
+            crate::evaluator::evaluate_function_call_ast(name, &args)
+          }) =>
+    {
+      return Some(
+        threaded.and_then(|e| crate::evaluator::evaluate_expr_to_expr(&e)),
+      );
+    }
     "Factor" if args.len() == 1 || args.len() == 2 => {
       return Some(
         crate::functions::polynomial_ast::factor_builtin_ast(args)

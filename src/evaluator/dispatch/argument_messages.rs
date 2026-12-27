@@ -555,6 +555,85 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[pairs],
       ))
     }
+    (
+      "VectorLess" | "VectorLessEqual" | "VectorGreater" | "VectorGreaterEqual",
+      [Expr::List(_), cone],
+    ) if !matches!(cone, Expr::Identifier(_) | Expr::FunctionCall { .. })
+      && !matches!(cone, Expr::List(parts)
+        if matches!(parts.first(), Some(Expr::String(_))))
+      && !matches!(cone, Expr::String(s) if s.ends_with("Cone")) =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "{name}::pconef: The value given in position 2 of {{}} should be a \
+           specification of a proper convex cone or family of cones."
+        ),
+        &[cone],
+      ))
+    }
+    (
+      "Solve" | "SolveValues" | "NSolve" | "NSolveValues",
+      [_, _, _, domain],
+    ) if !crate::syntax::is_rule_expr(domain)
+      && name == "SolveValues"
+      && !matches!(domain, Expr::Identifier(d)
+        if super::polynomial_functions::solve_domain_name(d)) =>
+    {
+      Some(format_message_slots(
+        "SolveValues::bddom: Value {} of the domain argument should be \
+         Complexes, Reals, Algebraics, Rationals, Integers, Primes or \
+         Automatic.",
+        &[domain],
+      ))
+    }
+    ("Solve", [_, variable, Expr::Identifier(_)])
+      if crate::syntax::is_rule_expr(variable) =>
+    {
+      Some(format_message_slots(
+        "Solve::ivar: {} is not a valid variable.",
+        &[variable],
+      ))
+    }
+    (
+      "ShortestCurveDistance",
+      [
+        Expr::FunctionCall {
+          name: region,
+          args: of,
+        },
+        points @ ..,
+      ],
+    ) if let Some(dimension) = match region.as_str() {
+      "Circle" => Some(2),
+      "Sphere" => Some(3),
+      _ => None,
+    } && !matches!(of.first(), Some(Expr::List(c)) if c.len() != dimension)
+      && let Some(bad) = points
+        .iter()
+        .find(|p| matches!(p, Expr::List(c) if c.len() != dimension)) =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "ShortestCurveDistance::realnl: {{}} should be a real-valued point \
+           or list of points in dimension {dimension}."
+        ),
+        &[bad],
+      ))
+    }
+    ("Dataset", [_, kind @ Expr::List(_)]) => Some(format_message_slots(
+      "Dataset::type: {} is not a valid type.",
+      &[kind],
+    )),
+    ("Molecule", [first @ Expr::String(_), second])
+      if !crate::syntax::is_rule_expr(second)
+        && !matches!(second, Expr::List(_)) =>
+    {
+      Some(format_message_slots(
+        "Molecule::nintrp: Unable to interpret {} as a name or chemical \
+         identifier.",
+        &[first],
+      ))
+    }
     ("IntegerName", [number, kind])
       if crate::functions::predicate_ast::is_numeric_q(number)
         || matches!(number, Expr::List(_)) =>
@@ -1161,12 +1240,21 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
     }
     ("Reduce", [_, vars, elims, ..])
       if !super::arg_count::is_option_arg(elims)
+        && !matches!(elims, Expr::Identifier(d)
+          if super::polynomial_functions::solve_domain_name(d))
         && elements(vars).iter().any(|v| {
           elements(elims)
             .iter()
             .any(|e| crate::evaluator::expr_equal(v, e))
         }) =>
     {
+      if args.len() == 3 && matches!(elims, Expr::Identifier(_)) {
+        crate::emit_message(&format_message_slots(
+          "Reduce::bdomv: Warning: {} is not a valid domain specification. \
+           Assuming it is a variable to eliminate.",
+          &[elims],
+        ));
+      }
       Some(format_message_slots(
         "Reduce::disj: Variable lists {} and {} should be disjoint.",
         &[
@@ -1547,6 +1635,7 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
     }
     ("DivideSides", [side])
       if !matches!(side, Expr::Comparison { .. } | Expr::List(_))
+        && !matches!(side, Expr::Identifier(t) if t == "True" || t == "False")
         && !matches!(side, Expr::FunctionCall { name, .. }
           if crate::evaluator::is_builtin_symbol(name)) =>
     {

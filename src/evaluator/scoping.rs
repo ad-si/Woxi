@@ -1484,7 +1484,7 @@ fn part_set_no_such_part(index: &Expr, target: &Expr) -> InterpreterError {
   InterpreterError::EvaluationError(format!(
     "Set::partw: Part {} of {} does not exist.",
     crate::syntax::format_expr(index, crate::syntax::ExprForm::Output),
-    expr_to_string(target)
+    crate::syntax::format_expr(target, crate::syntax::ExprForm::Output)
   ))
 }
 
@@ -1669,9 +1669,8 @@ pub fn set_part_deep(
       };
       let actual_idx = if n < 0 { len + n } else { n - 1 };
       if actual_idx < 0 || actual_idx >= len {
-        return Err(InterpreterError::EvaluationError(format!(
-          "Part::partw: Part {n} of list does not exist."
-        )));
+        let shown = if n < 0 { n + len + 1 } else { n };
+        return Err(part_set_no_such_part(&Expr::Integer(shown as i128), expr));
       }
       positions.push(actual_idx as usize);
     }
@@ -1719,9 +1718,12 @@ pub fn set_part_deep(
       let len = pairs.len() as i64;
       let actual_idx = if n < 0 { len + n } else { n - 1 };
       if actual_idx < 0 || actual_idx >= len {
-        return Err(InterpreterError::EvaluationError(format!(
-          "Part::partw: Part {n} of association does not exist."
-        )));
+        // (A position from the end is shown counted from the front.)
+        let shown = if n < 0 { n + len + 1 } else { n };
+        return Err(part_set_no_such_part(
+          &Expr::Integer(shown as i128),
+          &Expr::Association(pairs.clone()),
+        ));
       }
       return set_part_deep(
         &mut pairs[actual_idx as usize].1,

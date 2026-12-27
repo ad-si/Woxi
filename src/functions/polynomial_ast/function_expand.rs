@@ -75,11 +75,45 @@ pub fn function_expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let expanded = crate::evaluator::evaluate_expr_to_expr(&result)?;
   // FunctionExpand[expr, assum]: refine the expansion under the assumptions.
   match args.get(1) {
+    // (An expression that says nothing assumes nothing.)
+    Some(assum) if !is_statement(assum) => Ok(expanded),
     Some(assum) => crate::evaluator::evaluate_expr_to_expr(&call(
       "Refine",
       vec![expanded, assum.clone()],
     )),
     None => Ok(expanded),
+  }
+}
+
+/// Whether `e` can be an assumption: a relation, a truth value, a membership
+/// or a combination of those.
+fn is_statement(e: &Expr) -> bool {
+  match e {
+    Expr::List(items) => items.iter().any(is_statement),
+    Expr::Comparison { .. } => true,
+    Expr::Identifier(t) => t == "True" || t == "False",
+    Expr::BinaryOp { left, right, .. } => {
+      is_statement(left) || is_statement(right)
+    }
+    Expr::UnaryOp { operand, .. } => is_statement(operand),
+    Expr::FunctionCall { name, args } => {
+      matches!(
+        name.as_str(),
+        "Element"
+          | "NotElement"
+          | "Equal"
+          | "Unequal"
+          | "Less"
+          | "LessEqual"
+          | "Greater"
+          | "GreaterEqual"
+          | "Inequality"
+          | "Alternatives"
+          | "Divisible"
+          | "PrimeQ"
+      ) || args.iter().any(is_statement)
+    }
+    _ => false,
   }
 }
 

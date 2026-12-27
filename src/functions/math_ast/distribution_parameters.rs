@@ -687,9 +687,15 @@ impl Parameters {
           let Some(bound) = self.expression(bound) else {
             continue;
           };
-          let (Known::Number(v), Known::Number(b)) =
+          // (A symbol is neither less nor greater than itself.)
+          let same = matches!(*op, "<" | ">")
+            && matches!(known(&bound), Known::Symbolic)
+            && crate::evaluator::expr_equal(&self.slots[*i].1, &bound);
+          let (Known::Number(v), Known::Number(b)) = (if same {
+            (Known::Number(0.0), Known::Number(0.0))
+          } else {
             (known(&self.slots[*i].1), known(&bound))
-          else {
+          }) else {
             continue;
           };
           let (tag, holds, words) = match *op {
@@ -1053,4 +1059,10 @@ pub(crate) fn distribution_parameter_assumptions(
     return parameters.assumptions();
   }
   Ok(unevaluated("DistributionParameterAssumptions", args))
+}
+
+/// Whether `name` is the head of a distribution.
+pub(crate) fn is_distribution_name(name: &str) -> bool {
+  name.ends_with("Distribution")
+    && crate::evaluator::functions::is_builtin_symbol(name)
 }

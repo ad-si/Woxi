@@ -16953,3 +16953,33 @@ Found with seed 1114:
 - `2*Sign[12 - 4 I]` is `(3 - I)*Sqrt[2/5]`.
 - `PolynomialExtendedGCD` leaves the coefficients unreduced.
 - `N[TransformationFunction[...], 20]` keeps the function.
+
+Found with seed 1115:
+
+- `Simplify` clears fractions inside a quotient with a numerator or with more
+  terms: `y/(x + 1/x)` is `(x*y)/(1 + x^2)`.
+- `FullSimplify[1. + 3. x + 2. x^2]` is in Horner form, and
+  `FullSimplify[(n + 9)!/n!]` keeps the factorials.
+- `Orthogonalize` and `Normalize` with symbols write the norm with `Abs`.
+- `Inverse[{{1, a}, {3, 4}}]` has `-4 + 3*a` in its denominators, and
+  `Together[(Sqrt[26] - Sqrt[28]) Sqrt[63]]` a minus sign in front.
+- Elements of a product of sparse arrays are stored in the order they are
+  computed in, and parts out of range name the sparse array.
+- `s matrix` with a `SparseArray` `s` of other dimensions reports
+  `Thread::tdlen`.
+- `TrigReduce` of sums with `Tan`, `Cot`, `Sec` or `Csc` puts the powers of
+  the reciprocal function into every term.
+- `Limit` with a complex value rationalizes the denominator:
+  `Limit[1/(1 + Sqrt[x]), x -> -3]` is `(1 - I*Sqrt[3])/4`.
+- `Integrate[Abs[x], {x, -6, Infinity}]` is `Infinity`, and
+  `Integrate[x Sin[x^5], x]` and the like are written with `Gamma`.
+- `CDF` of `TsallisQGaussianDistribution` beyond `q = 1`.
+- `Solve[x^2.5 == 1, x]` reports `Solve::ifun`, and
+  `Solve[Sqrt[2] 6^x == 3, x]` gives the real solution alone.
+- `Reduce[0 < x < 5, y, x]` eliminates `x`.
+- `VectorLess` with the cone `"NonNegativeCone"` compares elements.
+- `E^a 6^a 2^b` is `2^(a + b)*(3*E)^a`: bases with `E` share their numbers.
+- `Series[Sqrt[2] 6^x, {x, 0, 2}]` combines the logarithms.
+- `FourierCoefficient` and `FourierSeries` are linear in what they leave
+  unevaluated.
+- `Likelihood` with symbolic data is a single `Piecewise`.

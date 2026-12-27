@@ -30,7 +30,21 @@ pub fn together_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Together expects 1 or 2 arguments".into(),
     ));
   }
+  if let Some(threaded) = super::through_statements(&args[0], &|e| {
+    together_ast(std::slice::from_ref(e))
+  }) {
+    return crate::evaluator::evaluate_expr_to_expr(&threaded?);
+  }
   // Thread over List
+  if let Expr::List(items) = &args[0]
+    && items.iter().any(|e| matches!(e, Expr::Rule { .. }))
+  {
+    return items
+      .iter()
+      .map(|e| together_ast(std::slice::from_ref(e)))
+      .collect::<Result<Vec<_>, _>>()
+      .map(|items| Expr::List(items.into()));
+  }
   if let Expr::List(items) = &args[0] {
     let results: Vec<Expr> = items
       .iter()
@@ -1992,13 +2006,15 @@ pub(super) fn extract_quotient_minus(num: &Expr, den: &Expr) -> Option<Expr> {
 /// A factored quotient with the signs of its sums in front: every sum of the
 /// numerator and denominator gets a positive leading coefficient
 /// (`Factor[(1 - a)/c]` is `-((-1 + a)/c)`).
-pub(super) fn signs_before_quotient(expr: &Expr) -> Option<Expr> {
+pub(super) fn signs_before_quotient(
+  expr: &Expr,
+  order: &[String],
+) -> Option<Expr> {
   let (num, den) = extract_num_den(expr);
   if matches!(&den, Expr::Integer(_)) || super::reduce::contains_imaginary(expr)
   {
     return None;
   }
-  let order = appearance_order(expr);
   let mut negative = false;
   let mut changed = false;
   let mut turned = |e: &Expr| -> Vec<Expr> {
@@ -2006,7 +2022,7 @@ pub(super) fn signs_before_quotient(expr: &Expr) -> Option<Expr> {
       .into_iter()
       .map(|f| {
         if collect_additive_terms(&f).len() < 2
-          || additive_content_sign(&f, &order) != Some(-1)
+          || additive_content_sign(&f, order) != Some(-1)
         {
           return f;
         }

@@ -968,6 +968,11 @@ pub fn dispatch_complex_and_special(
     // ReplaceAll and ReplaceRepeated function call forms
     "ReplaceAll" if args.len() == 2 => {
       let rules = unwrap_dispatch(&args[1]);
+      if let Some(results) =
+        crate::evaluator::core_eval::replace_by_each_list(name, &args[0], rules)
+      {
+        return Some(results);
+      }
       // Same rules-shape validation as the `/.` operator form.
       if crate::evaluator::core_eval::reject_invalid_replace_rules(
         "ReplaceAll",
@@ -1011,6 +1016,11 @@ pub fn dispatch_complex_and_special(
     }
     "Replace" if args.len() == 2 => {
       let rules = unwrap_dispatch(&args[1]);
+      if let Some(results) =
+        crate::evaluator::core_eval::replace_by_each_list(name, &args[0], rules)
+      {
+        return Some(results);
+      }
       if crate::evaluator::core_eval::reject_invalid_replace_rules(
         "Replace", rules,
       ) {
@@ -1037,6 +1047,16 @@ pub fn dispatch_complex_and_special(
       };
       if max_matches == Some(0) {
         return Some(Ok(Expr::List(vec![].into())));
+      }
+
+      let rules = unwrap_dispatch(&args[1]);
+      if !matches!(rules, Expr::List(items)
+        if items.iter().all(|i| matches!(i, Expr::List(_))))
+        && crate::evaluator::core_eval::reject_invalid_replace_rules(
+          name, rules,
+        )
+      {
+        return Some(Ok(unevaluated(name, args)));
       }
 
       // ReplaceList[expr, Dispatch[rules], ...] behaves like the plain rules.
@@ -2488,6 +2508,11 @@ pub fn dispatch_complex_and_special(
           _ => {}
         }
       }
+      fn drop_sign(a: &mut Expr) {
+        if let Expr::Real(v) = a {
+          *v = v.abs();
+        }
+      }
       // (Anything beyond the uncertainty is carried along as it is.)
       for a in new_args.iter_mut().take(2) {
         if let Expr::List(items) = a {
@@ -2501,6 +2526,14 @@ pub fn dispatch_complex_and_special(
         } else {
           promote_to_real(a);
         }
+      }
+      match &mut new_args[1] {
+        Expr::List(items) if items.len() == 2 => {
+          let mut sides = items.to_vec();
+          sides.iter_mut().for_each(drop_sign);
+          new_args[1] = Expr::List(sides.into());
+        }
+        one => drop_sign(one),
       }
       return Some(Ok(call("Around", new_args)));
     }

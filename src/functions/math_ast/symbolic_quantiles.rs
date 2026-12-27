@@ -12,6 +12,17 @@ pub fn symbolic_quantile(name: &str, dargs: &[Expr], q: &Expr) -> Option<Expr> {
     return None;
   }
   if let Some(at) = try_eval_to_f64(q) {
+    if name == "WeibullDistribution"
+      && let [_, _, low] = dargs
+    {
+      return Some(if at <= 0.0 {
+        low.clone()
+      } else if at >= 1.0 {
+        crate::helpers::id_expr("Infinity")
+      } else {
+        fill("c$ + b$ (-Log[1 - q$])^(1/a$)", dargs, q)
+      });
+    }
     // At a probability the parameters may still be symbolic.
     let symbolic = dargs.iter().any(|d| match d {
       Expr::List(items) => !items

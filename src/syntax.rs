@@ -22181,6 +22181,20 @@ fn exponent_textbox(exp: &Expr) -> TextBox {
       || negative_power_parts(e).is_some()
       || expr_children(e).into_iter().any(has_fraction)
   }
+  // Powers with negative whole exponents but -1 are laid out as others.
+  let terms = crate::functions::polynomial_ast::collect_additive_terms(exp);
+  let raised = |e: &Expr| {
+    let factors =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(e);
+    matches!(factors.as_slice(), [p] | [Expr::Integer(-1), p]
+      if matches!(crate::functions::symbolic_sums::as_power(p),
+        Some((b, Expr::Integer(n))) if n < -1 && !has_fraction(&b)))
+  };
+  if terms.iter().any(raised)
+    && terms.iter().all(|t| raised(t) || !has_fraction(t))
+  {
+    return expr_to_textbox(exp);
+  }
   if has_fraction(exp) {
     TextBox::atom(&exponent_linear_form(exp))
   } else {
@@ -22196,6 +22210,53 @@ fn exponent_linear_form(exp: &Expr) -> String {
     && *n < 0
   {
     return format!("-({}/{})", -n, expr_to_output(&args[1]));
+  }
+  // A reciprocal term is a fraction: `1/x`, `-(1/x)`, `1 + 1/x`.
+  let terms = crate::functions::polynomial_ast::collect_additive_terms(exp);
+  let reciprocal = |t: &Expr| {
+    let factors =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(t);
+    let (negative, power) = match factors.as_slice() {
+      [p] => (false, p),
+      [Expr::Integer(-1), p] => (true, p),
+      _ => return None,
+    };
+    match crate::functions::symbolic_sums::as_power(power) {
+      Some((base, Expr::Integer(-1))) => {
+        let below = exponent_linear_form(&base);
+        let compound = matches!(&base, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Plus" | "Times" | "Power" | "Rational"))
+          || matches!(&base, Expr::BinaryOp { .. } | Expr::UnaryOp { .. });
+        let fraction = if compound {
+          format!("1/({below})")
+        } else {
+          format!("1/{below}")
+        };
+        Some((negative, fraction))
+      }
+      _ => None,
+    }
+  };
+  if terms.iter().any(|t| reciprocal(t).is_some()) {
+    let mut text = String::new();
+    for (i, term) in terms.iter().enumerate() {
+      let (negative, written) = match reciprocal(term) {
+        Some((true, fraction)) if i == 0 => (false, format!("-({fraction})")),
+        Some(found) => found,
+        None => {
+          let written = exponent_linear_form(term);
+          match written.strip_prefix('-') {
+            Some(rest) if i > 0 => (true, rest.to_string()),
+            _ => (false, written),
+          }
+        }
+      };
+      if i > 0 {
+        text.push_str(if negative { " - " } else { " + " });
+      }
+      text.push_str(&written);
+    }
+    return text;
   }
   let text = expr_to_output(exp);
   fn has_string(e: &Expr) -> bool {

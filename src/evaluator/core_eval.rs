@@ -1770,7 +1770,42 @@ pub fn take_return(expr: Expr) -> Expr {
   }
 }
 
+/// `expr /. {rules1, …}` where every element is a list, but not all of them
+/// rules: each is applied (and reported) on its own.
+pub(crate) fn replace_by_each_list(
+  head: &str,
+  expr: &Expr,
+  rules: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  let Expr::List(lists) = rules else {
+    return None;
+  };
+  if lists.is_empty()
+    || is_valid_replace_rules(rules)
+    || !lists.iter().all(|l| matches!(l, Expr::List(_)))
+  {
+    return None;
+  }
+  let results = lists
+    .iter()
+    .map(|l| evaluate_function_call_ast(head, &[expr.clone(), l.clone()]))
+    .collect::<Result<Vec<_>, _>>();
+  Some(results.map(|r| Expr::List(r.into())))
+}
+
 pub(crate) fn reject_invalid_replace_rules(head: &str, rules: &Expr) -> bool {
+  if let Expr::List(items) = rules
+    && head != "ReplaceList"
+    && items.iter().any(|i| matches!(i, Expr::List(_)))
+    && !items.iter().all(|i| matches!(i, Expr::List(_)))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::rmix: Elements of "),
+      rules,
+      " are a mixture of lists and nonlists.",
+    ));
+    return true;
+  }
   if is_valid_replace_rules(rules) {
     // (A left-hand side that is no valid pattern matches nothing.)
     let each: Vec<&Expr> = match rules {
@@ -5419,6 +5454,11 @@ fn evaluate_expr_to_expr_uncached(
       // (or list of such, possibly nested for multi-solution forms).
       // Mirror that here so `eqs /. sol` with `sol` unbound surfaces the
       // same diagnostic instead of silently returning `eqs`.
+      if let Some(results) =
+        replace_by_each_list("ReplaceAll", &evaluated_expr, unwrapped)
+      {
+        return results;
+      }
       if reject_invalid_replace_rules("ReplaceAll", unwrapped) {
         return Ok(Expr::ReplaceAll {
           expr: Box::new(evaluated_expr),
@@ -5446,6 +5486,11 @@ fn evaluate_expr_to_expr_uncached(
       // ReplaceRepeated::reps message and return the call unevaluated
       // when the rules slot isn't a Rule / RuleDelayed (or list of
       // such, possibly nested for multi-solution forms).
+      if let Some(results) =
+        replace_by_each_list("ReplaceRepeated", &evaluated_expr, unwrapped)
+      {
+        return results;
+      }
       if reject_invalid_replace_rules("ReplaceRepeated", unwrapped) {
         return Ok(Expr::ReplaceRepeated {
           expr: Box::new(evaluated_expr),

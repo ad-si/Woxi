@@ -3930,6 +3930,72 @@ fn skellam_central_moment(a: &Expr, b: &Expr, n: i128) -> Expr {
   plus(terms)
 }
 
+/// The moment of order `n` of a Gumbel or extreme value distribution, whose
+/// cumulants are `b^k PolyGamma[k - 1, 1]`.
+fn extreme_value_moment(dist: &Expr, n: i128, central: bool) -> Option<Expr> {
+  let (a, b) = two_params_of(dist, "GumbelDistribution").or_else(|| {
+    two_params_of(dist, "ExtremeValueDistribution").map(|(a, b)| (a, neg(b)))
+  })?;
+  if !(3..=60).contains(&n) {
+    return None;
+  }
+  let binomial = |n: i128, k: i128| {
+    call("Binomial", vec![Expr::Integer(n), Expr::Integer(k)])
+  };
+  // The moments of the standard form from its cumulants.
+  let mut moments = vec![Expr::Integer(1), Expr::Integer(0)];
+  for m in 2..=n {
+    let terms = (2..=m)
+      .map(|k| {
+        times(vec![
+          binomial(m - 1, k - 1),
+          call("PolyGamma", vec![Expr::Integer(k - 1), Expr::Integer(1)]),
+          moments[(m - k) as usize].clone(),
+        ])
+      })
+      .collect();
+    let sum = call1("Expand", plus(terms));
+    moments.push(crate::evaluator::evaluate_expr_to_expr(&sum).ok()?);
+  }
+  let scaled = |k: i128| {
+    let power = pow2(b.clone(), Expr::Integer(k));
+    match &moments[k as usize] {
+      Expr::FunctionCall { name, args } if name == "Plus" => plus(
+        args
+          .iter()
+          .map(|t| times2(power.clone(), t.clone()))
+          .collect(),
+      ),
+      one => times2(power, one.clone()),
+    }
+  };
+  if central {
+    return Some(scaled(n));
+  }
+  let mean = minus2(
+    a,
+    times2(b.clone(), crate::helpers::const_expr("EulerGamma")),
+  );
+  Some(plus(
+    (0..=n)
+      .map(|k| {
+        let factor =
+          times2(binomial(n, k), pow2(mean.clone(), Expr::Integer(n - k)));
+        let moment = scaled(k);
+        match &moment {
+          Expr::FunctionCall { name, args } if name == "Plus" => plus(
+            args
+              .iter()
+              .map(|t| times2(factor.clone(), t.clone()))
+              .collect(),
+          ),
+          _ => times2(factor, moment.clone()),
+        }
+      })
+      .collect(),
+  ))
+}
+
 fn distribution_moment(
   dist: &Expr,
   n_expr: &Expr,
@@ -3939,6 +4005,9 @@ fn distribution_moment(
     Some(v) if v >= 0.0 && v.fract() == 0.0 => v as i128,
     _ => return Ok(None),
   };
+  if let Some(moment) = extreme_value_moment(dist, n, central) {
+    return crate::evaluator::evaluate_expr_to_expr(&moment).map(Some);
+  }
   let var = fresh_moment_var(dist);
 
   // A Laplace distribution centered at 0 has equal raw and central moments.

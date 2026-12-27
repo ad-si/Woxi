@@ -4875,6 +4875,45 @@ fn acts_as_sequence(pattern: &Expr) -> bool {
         Expr::FunctionCall { name: inner, .. } if inner == "PatternSequence"))
 }
 
+fn canonically_sorted(items: &[Expr]) -> Vec<Expr> {
+  let mut sorted = items.to_vec();
+  sorted.sort_by(|a, b| {
+    crate::functions::list_helpers_ast::sorting::compare_exprs(b, a).cmp(&0)
+  });
+  sorted
+}
+
+/// `OrderlessPatternSequence[pats…]`, some of them sequences, followed by
+/// `rest_pats`: the shortest block that the patterns match in some order.
+fn match_orderless_block(
+  expr_args: &[Expr],
+  pats: &[Expr],
+  rest_pats: &[Expr],
+  prior: Option<&PriorBindings<'_>>,
+) -> Option<Vec<(String, Expr)>> {
+  for length in 0..=expr_args.len().min(7) {
+    let block = canonically_sorted(&expr_args[..length]);
+    for perm in index_permutations(length) {
+      let ordered: Vec<Expr> = perm.iter().map(|i| block[*i].clone()).collect();
+      let Some(mut bindings) = match_args_with_prior(&ordered, pats, prior)
+      else {
+        continue;
+      };
+      let next = PriorBindings {
+        bindings: &bindings,
+        parent: prior,
+      };
+      if let Some(rest) =
+        match_args_with_prior(&expr_args[length..], rest_pats, Some(&next))
+        && merge_bindings(&mut bindings, rest)
+      {
+        return Some(bindings);
+      }
+    }
+  }
+  None
+}
+
 /// All permutations of `0..n`, the identity first, in lexicographic order.
 fn index_permutations(n: usize) -> Vec<Vec<usize>> {
   let mut current: Vec<usize> = (0..n).collect();
@@ -5109,10 +5148,15 @@ fn match_args_with_prior(
     && name == "OrderlessPatternSequence"
   {
     let k = ordered_pats.len();
+    // With sequences among them, the patterns take a block of any length.
+    if ordered_pats.iter().any(acts_as_sequence) {
+      return match_orderless_block(expr_args, ordered_pats, rest_pats, prior);
+    }
     if expr_args.len() < k || k > 8 {
       return None;
     }
-    let block = &expr_args[..k];
+    // (In canonical order: `{7, 2}` gives `x_, y_` the values 2 and 7.)
+    let block = canonically_sorted(&expr_args[..k]);
     for perm in index_permutations(k) {
       let mut bindings: Vec<(String, Expr)> = Vec::new();
       let mut ok = true;

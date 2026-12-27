@@ -1402,7 +1402,17 @@ pub fn position_extreme_ast(
     let n = match &args[1] {
       Expr::Integer(n) if *n >= 0 => Some(*n as usize),
       Expr::Identifier(s) if s == "Automatic" => None,
-      _ => return unevaluated(),
+      _ => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!(
+            "{name}::intpma: Positive machine-sized integer or Automatic \
+             expected at position 2 in "
+          ),
+          &crate::helpers::unevaluated(name, args),
+          ".",
+        ));
+        return unevaluated();
+      }
     };
     return Ok(keep_extreme_groups(&groups, n, largest));
   }

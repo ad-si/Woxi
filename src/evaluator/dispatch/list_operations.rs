@@ -4691,6 +4691,13 @@ pub fn dispatch_list_operations(
         && (na_args.len() == 1 || na_args.len() == 2)
         && matches!(&na_args[0], Expr::List(_))
       {
+        // (A machine number among them makes all of them machine numbers.)
+        if na_args.len() == 1 && crate::syntax::contains_inexact(&na_args[0]) {
+          return Some(crate::evaluator::evaluate_function_call_ast(
+            "N",
+            &na_args[..1],
+          ));
+        }
         return Some(Ok(na_args[0].clone()));
       }
       // Normal[ByteArray["base64"]] extracts the byte list
@@ -5953,7 +5960,9 @@ pub fn dispatch_list_operations(
         args: parameters,
       } = &args[0]
         && match name.as_str() {
-          "StudentTDistribution" => parameters.len() == 3,
+          "StudentTDistribution" | "WeibullDistribution" => {
+            parameters.len() == 3
+          }
           "FRatioDistribution"
           | "TriangularDistribution"
           | "MaxwellDistribution"
@@ -9267,7 +9276,10 @@ pub fn dispatch_list_operations(
         && items.iter().all(|item| {
           use crate::evaluator::pattern_matching::is_number;
           match item {
-            Expr::List(points) => points.iter().all(is_number),
+            Expr::List(points) => points.iter().all(|p| {
+              is_number(p)
+                || crate::functions::math_ast::expr_to_rational(p).is_some()
+            }),
             point => is_number(point),
           }
         })
@@ -12608,7 +12620,10 @@ pub(crate) fn build_sparse_array_csr(
     return make_outer(inner);
   }
   let mut sorted: Vec<(Vec<usize>, Expr)> = entries.to_vec();
-  sorted.sort_by(|a, b| a.0.cmp(&b.0));
+  // (Within a row the elements keep the order they are given in.)
+  if k > 1 {
+    sorted.sort_by_key(|(at, _)| at[0]);
+  }
   if k == 1 {
     let row_ptr = Expr::List(
       vec![Expr::Integer(0), Expr::Integer(sorted.len() as i128)].into(),

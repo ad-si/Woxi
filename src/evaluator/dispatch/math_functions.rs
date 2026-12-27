@@ -515,6 +515,13 @@ pub fn dispatch_math_functions(
             }
             return Some(Ok(args[0].clone()));
           }
+          // Real numbers come out of a product.
+          if let Some((number, rest)) = real_factor(&args[0]) {
+            return Some(crate::evaluator::evaluate_expr_to_expr(&times2(
+              call1("RealAbs", number),
+              call1("RealAbs", rest),
+            )));
+          }
           return Some(Ok(unevaluated("RealAbs", args)));
         }
       }
@@ -571,6 +578,12 @@ pub fn dispatch_math_functions(
             } else {
               0
             })));
+          }
+          if let Some((number, rest)) = real_factor(&args[0]) {
+            return Some(crate::evaluator::evaluate_expr_to_expr(&times2(
+              call1("RealSign", number),
+              call1("RealSign", rest),
+            )));
           }
           return Some(Ok(unevaluated("RealSign", args)));
         }
@@ -6010,6 +6023,17 @@ crate::syntax::MessagePiece::Text("].".to_string()),
         );
       }
     }
+    // A truth value has no sides.
+    "AddSides" | "SubtractSides" | "MultiplySides" | "DivideSides"
+      if matches!(args.first(), Some(Expr::Identifier(t))
+        if t == "True" || t == "False") =>
+    {
+      return Some(Ok(args[0].clone()));
+    }
+    "ApplySides" if matches!(args, [_, Expr::Identifier(t)] if t == "True" || t == "False") =>
+    {
+      return Some(Ok(args[1].clone()));
+    }
     // AddSides[rel, expr] — add expr to both sides of a relation
     "AddSides" if args.len() == 2 => {
       if let Some(result) = pair_sides(&args[0], &args[1], SideOp::Add) {
@@ -6368,9 +6392,7 @@ crate::syntax::MessagePiece::Text("].".to_string()),
         && let Some(first) = args.first()
       {
         let valid = matches!(first, Expr::Integer(b) if *b >= 2);
-        if !valid
-          && crate::functions::math_ast::try_eval_to_f64(first).is_some()
-        {
+        if !valid && crate::functions::predicate_ast::is_numeric_q(first) {
           crate::emit_message(&crate::syntax::format_message_with_expr(
             "ChampernowneNumber::ibase: Base ",
             first,
@@ -6467,7 +6489,18 @@ fn qgamma_ast(z_expr: &Expr, q_expr: &Expr) -> Result<Expr, InterpreterError> {
   }
 
   let Some(n) = expr_to_i128(z_expr) else {
-    return unevaluated();
+    return match (expr_to_f64(z_expr), expr_to_f64(q_expr)) {
+      (Some(z), Some(q))
+        if q > 0.0
+          && q != 1.0
+          && z.fract() != 0.0
+          && (crate::syntax::contains_inexact(z_expr)
+            || crate::syntax::contains_inexact(q_expr)) =>
+      {
+        Ok(Expr::Real(qgamma_f64(z, q)))
+      }
+      _ => unevaluated(),
+    };
   };
   if i64::try_from(n).is_err() {
     return unevaluated();
@@ -6506,6 +6539,22 @@ fn qgamma_ast(z_expr: &Expr, q_expr: &Expr) -> Result<Expr, InterpreterError> {
   }
   let product = times(factors);
   crate::evaluator::evaluate_expr_to_expr(&product)
+}
+
+/// `(1 - q)^(1 - z) (q; q)/(q^z; q)` for `0 < q < 1`, and from the value at
+/// `1/q` beyond.
+fn qgamma_f64(z: f64, q: f64) -> f64 {
+  if q > 1.0 {
+    return q.powf((z - 1.0) * (z - 2.0) / 2.0) * qgamma_f64(z, 1.0 / q);
+  }
+  let mut product = (1.0 - q).powf(1.0 - z);
+  let (mut above, mut below) = (q, q.powf(z));
+  while above.abs() > 1e-18 || below.abs() > 1e-18 {
+    product *= (1.0 - above) / (1.0 - below);
+    above *= q;
+    below *= q;
+  }
+  product
 }
 
 /// Compute the Cantor staircase (devil's staircase) function.
@@ -8632,6 +8681,22 @@ fn trig_to_exp_scalar_and_sum(expr: &Expr) -> Option<(Expr, Expr)> {
 }
 
 fn trig_to_exp_recursive_impl(expr: &Expr, grouped: bool) -> Expr {
+  // The angle of a point: -I Log[(x + I y)/Sqrt[x^2 + y^2]].
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "ArcTan"
+    && let [x, y] = &args[..]
+  {
+    let x = trig_to_exp_recursive_impl(x, false);
+    let y = trig_to_exp_recursive_impl(y, false);
+    let two = || Expr::Integer(2);
+    let point = plus2(x.clone(), times2(id_expr("I"), y.clone()));
+    let length = call1("Sqrt", plus2(pow2(x, two()), pow2(y, two())));
+    return times(vec![
+      Expr::Integer(-1),
+      id_expr("I"),
+      call1("Log", div2(point, length)),
+    ]);
+  }
   if grouped
     && let Some((coefficient, unscaled)) = trig_to_exp_scalar_and_sum(expr)
   {
@@ -10080,6 +10145,18 @@ fn parity_reflection(
     "Times",
     &[Expr::Integer(-1), inner],
   ))
+}
+
+/// The product of the real numbers among the factors of `e`, and the rest.
+fn real_factor(e: &Expr) -> Option<(Expr, Expr)> {
+  let (numbers, rest): (Vec<Expr>, Vec<Expr>) =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(e)
+      .into_iter()
+      .partition(|f| {
+        crate::functions::math_ast::try_eval_to_f64(f).is_some_and(|v| v != 0.0)
+      });
+  (!numbers.is_empty() && !rest.is_empty())
+    .then(|| (times(numbers), times(rest)))
 }
 
 /// `f[-x]` → `-f[x]` for the odd one-argument functions `Round`,

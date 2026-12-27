@@ -12689,6 +12689,156 @@ fn absorb_coefficient_into_powers(
 /// Arbitrary-size natural number for the coefficient absorption below.
 type Nat = num_bigint::BigUint;
 
+/// Powers of numbers whose bases share prime factors, at least one of them
+/// with a symbolic exponent, as powers of numbers that share none:
+/// `2^b 6^a` is `2^(a + b) 3^a`, `6^a (2/3)^b` is `2^(a + b) 3^(a - b)`.
+fn split_shared_power_bases(
+  coeff: &Expr,
+  symbolic_args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  struct Power {
+    at: usize,
+    negative: bool,
+    num: Nat,
+    den: Nat,
+    exp: Expr,
+  }
+  if symbolic_args.len() < 2 {
+    return Ok(None);
+  }
+  let one = || Nat::from(1u8);
+  let mut powers: Vec<Power> = Vec::new();
+  for (at, factor) in symbolic_args.iter().enumerate() {
+    let (base, exp) = extract_base_exponent_ref(factor);
+    let (num, den) = match base.as_ref() {
+      Expr::Integer(_) | Expr::BigInteger(_) => {
+        (crate::functions::math_ast::expr_to_bigint(&base), None)
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Rational" && args.len() == 2 =>
+      {
+        (
+          crate::functions::math_ast::expr_to_bigint(&args[0]),
+          crate::functions::math_ast::expr_to_bigint(&args[1]),
+        )
+      }
+      _ => continue,
+    };
+    let Some(num) = num else { continue };
+    if crate::syntax::contains_inexact(&exp)
+      || matches!(exp.as_ref(), Expr::Integer(_))
+    {
+      continue;
+    }
+    powers.push(Power {
+      at,
+      negative: num < BigInt::ZERO,
+      num: num.magnitude().clone(),
+      den: den.map_or_else(one, |d| d.magnitude().clone()),
+      exp: exp.into_owned(),
+    });
+  }
+  if powers.len() < 2 {
+    return Ok(None);
+  }
+  let share = |a: &Power, b: &Power| {
+    [&a.num, &a.den]
+      .iter()
+      .any(|p| [&b.num, &b.den].iter().any(|q| !is_one_big(&gcd_big(p, q))))
+  };
+  // (Two roots of numbers are combined elsewhere.)
+  let splits: Vec<bool> = powers
+    .iter()
+    .enumerate()
+    .map(|(i, a)| {
+      powers.iter().enumerate().any(|(j, b)| {
+        i != j
+          && !(is_real_number_exponent(&a.exp)
+            && is_real_number_exponent(&b.exp))
+          && share(a, b)
+      })
+    })
+    .collect();
+  if !splits.contains(&true) {
+    return Ok(None);
+  }
+  // The bases apart from their common divisors, until no two share any.
+  let mut parts: Vec<Nat> = Vec::new();
+  let mut waiting: Vec<Nat> = powers
+    .iter()
+    .zip(&splits)
+    .filter(|(_, s)| **s)
+    .flat_map(|(p, _)| [p.num.clone(), p.den.clone()])
+    .collect();
+  while let Some(n) = waiting.pop() {
+    if is_one_big(&n) {
+      continue;
+    }
+    let Some(at) = parts.iter().position(|p| !is_one_big(&gcd_big(p, &n)))
+    else {
+      parts.push(n);
+      continue;
+    };
+    let other = parts.swap_remove(at);
+    let common = gcd_big(&other, &n);
+    if common == other && common == n {
+      parts.push(n);
+      continue;
+    }
+    waiting.extend([&other / &common, &n / &common, common]);
+  }
+  let mut factors = vec![coeff.clone()];
+  for (at, factor) in symbolic_args.iter().enumerate() {
+    let Some((power, _)) =
+      powers.iter().zip(&splits).find(|(p, s)| p.at == at && **s)
+    else {
+      factors.push(factor.clone());
+      continue;
+    };
+    let mut signed = power.negative;
+    let mut own: Vec<(Nat, bool, u32)> = Vec::new();
+    for (number, inverse) in [(&power.num, false), (&power.den, true)] {
+      let mut rest = number.clone();
+      for part in &parts {
+        let mut count = 0;
+        while divides_big(part, &rest) {
+          rest /= part;
+          count += 1;
+        }
+        if count > 0 {
+          own.push((part.clone(), inverse, count));
+        }
+      }
+    }
+    // The sign stays with a part that no other power has.
+    let alone = own.iter().position(|(part, inverse, count)| {
+      !inverse
+        && *count == 1
+        && powers.iter().zip(&splits).all(|(p, s)| {
+          p.at == at
+            || !*s
+            || !divides_big(part, &p.num) && !divides_big(part, &p.den)
+        })
+    });
+    for (i, (part, inverse, count)) in own.iter().enumerate() {
+      let negative = signed && alone == Some(i);
+      signed = signed && !negative;
+      let mut exp = scale_exponent(*count, &power.exp)?;
+      if *inverse {
+        exp = crate::evaluator::evaluate_function_call_ast(
+          "Expand",
+          &[times_ast(&[Expr::Integer(-1), exp])?],
+        )?;
+      }
+      factors.push(power_two(&biguint_expr(part, negative), &exp)?);
+    }
+    if signed {
+      factors.push(power_two(&Expr::Integer(-1), &power.exp)?);
+    }
+  }
+  times_ast(&factors).map(Some)
+}
+
 fn gcd_big(a: &Nat, b: &Nat) -> Nat {
   let (mut a, mut b) = (a.clone(), b.clone());
   while b != Nat::ZERO {
@@ -14359,6 +14509,11 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       return Ok(product);
     }
+    if let Some(product) =
+      split_shared_power_bases(&coeff_expr, &symbolic_args)?
+    {
+      return Ok(product);
+    }
     sort_symbolic_factors(&mut symbolic_args);
     if let Some(merged) =
       merge_coefficient_into_radical(&coeff_expr, &symbolic_args)?
@@ -14959,6 +15114,9 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some(product) = absorb_coefficient_into_roots(&coeff, &symbolic_args)?
   {
+    return Ok(product);
+  }
+  if let Some(product) = split_shared_power_bases(&coeff, &symbolic_args)? {
     return Ok(product);
   }
 

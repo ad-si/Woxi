@@ -17,6 +17,17 @@ use crate::functions::calculus_ast::is_constant_wrt;
 use crate::functions::math_ast::{gcd_i128, rat_reduce};
 
 pub fn z_transform_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // A number is no index, and a string is one that nothing depends on.
+  match args {
+    [_, Expr::Identifier(unit), _] if unit == "I" => {
+      return Ok(unevaluated("ZTransform", args));
+    }
+    [f, Expr::String(_), point] => {
+      let index = id_expr("System`Private`n");
+      return z_transform_ast(&[f.clone(), index, point.clone()]);
+    }
+    _ => {}
+  }
   // At anything but a symbol of its own, the transform is the one at a
   // symbol with the point put in its place.
   if let [f, n @ Expr::Identifier(index), point] = args

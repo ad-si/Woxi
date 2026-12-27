@@ -4014,6 +4014,16 @@ fn refine_log(
     ]));
   }
 
+  // Log[x^p] with a positive x and a real p → p*Log[x]
+  if let Some((base, exponent)) =
+    crate::functions::integrate_kernels::as_power(arg)
+    && !crate::functions::predicate_ast::is_numeric_q(base)
+    && is_known_positive(base, info)
+    && is_real_under_assumptions(&exponent, info)
+  {
+    return Some(times2(exponent, call1("Log", base.clone())));
+  }
+
   // Log[x^p] with -1 < p < 1 → p*Log[x]
   // This is the identity log(x^p) = p*log(x) when p is in (-1, 1)
   if let Expr::BinaryOp {
@@ -8973,7 +8983,9 @@ pub fn full_simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if args.len() >= 2 {
     let (combined, _) = combine_assumption_args(&args[1..]);
-    return Ok(simplify_with_assumptions(&args[0], &combined, true));
+    return Ok(factorials_as_gamma(&simplify_with_assumptions(
+      &args[0], &combined, true,
+    )));
   }
   // Thread over Lists
   if let Expr::List(items) = &args[0] {
@@ -8985,14 +8997,49 @@ pub fn full_simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           apply_active_assumptions(&full_simplify_expr_with_together(e)),
         ))
       })
+      .map(|e| factorials_as_gamma(&e))
       .collect();
     return Ok(Expr::List(results.into()));
   }
   let simplified = full_simplify_expr_with_together(&args[0]);
-  Ok(with_square_radical(finishing_passes(
+  Ok(factorials_as_gamma(&with_square_radical(finishing_passes(
     &args[0],
     flatten_nested_sum(apply_active_assumptions(&simplified)),
-  )))
+  ))))
+}
+
+/// `(n + 5)!` as `Gamma[6 + n]`: the factorial of a sum with a number in it
+/// is the simpler one as a Gamma function.
+fn factorials_as_gamma(e: &Expr) -> Expr {
+  if !crate::functions::dsolve_tools::mentions_head(e, "Factorial") {
+    return e.clone();
+  }
+  fn go(e: &Expr) -> Expr {
+    let e = crate::syntax::map_children(e, &go);
+    if let Expr::FunctionCall { name, args } = &e
+      && let (
+        "Factorial",
+        [
+          Expr::FunctionCall {
+            name: sum,
+            args: terms,
+          },
+        ],
+      ) = (name.as_str(), &args[..])
+      && sum == "Plus"
+      && terms.iter().any(|t| {
+        matches!(t, Expr::Integer(_))
+          || matches!(t, Expr::FunctionCall { name, .. } if name == "Rational")
+      })
+    {
+      let mut terms = terms.to_vec();
+      terms.push(Expr::Integer(1));
+      return call1("Gamma", plus(terms));
+    }
+    e
+  }
+  let changed = go(e);
+  crate::evaluator::evaluate_expr_to_expr(&changed).unwrap_or(changed)
 }
 
 /// A `Root` object by itself as a radical, when that is simpler:
@@ -9686,6 +9733,15 @@ pub(crate) fn apply_active_assumptions(expr: &Expr) -> Expr {
   }
 }
 
+/// Is there a power of a power in `e`, as in `(x^2)^a`?
+fn holds_power_of_power(e: &Expr) -> bool {
+  use crate::functions::integrate_kernels::as_power;
+  as_power(e).is_some_and(|(base, _)| as_power(base).is_some())
+    || crate::syntax::expr_children(e)
+      .into_iter()
+      .any(holds_power_of_power)
+}
+
 /// Apply Simplify or FullSimplify with an explicit assumption argument.
 ///
 /// Accepts either the direct form `Simplify[expr, assum]` (where `assum` is a
@@ -9758,6 +9814,18 @@ fn simplify_with_assumptions(expr: &Expr, opts: &Expr, full: bool) -> Expr {
     if leaf_count(&again) < leaf_count(&result) {
       result = again;
     }
+  }
+
+  // (Powers of powers and logarithms of powers come apart for positive ones.)
+  if let Ok(refined) =
+    crate::quietly(|| refine_ast(&[result.clone(), combined.clone()]))
+    && expr_to_string(&refined) != expr_to_string(&result)
+    && (wl_simplify_count(&refined) < wl_simplify_count(&result)
+      || wl_simplify_count(&refined) == wl_simplify_count(&result)
+        && (crate::functions::dsolve_tools::mentions_head(&result, "Log")
+          || holds_power_of_power(&result)))
+  {
+    result = refined;
   }
 
   // Restore previous $Assumptions

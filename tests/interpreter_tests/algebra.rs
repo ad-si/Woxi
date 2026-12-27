@@ -10138,10 +10138,10 @@ mod full_simplify {
       interpret("FullSimplify[(n + 3)! / n!]").unwrap(),
       "(1 + n)*(2 + n)*(3 + n)"
     );
-    // k = 4: left unevaluated.
+    // k = 4: not a product, the factorial of the sum as a Gamma function.
     assert_eq!(
       interpret("FullSimplify[n! / (n - 4)!]").unwrap(),
-      "n!/(-4 + n)!"
+      "n!/Gamma[-3 + n]"
     );
   }
 

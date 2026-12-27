@@ -6,6 +6,13 @@ use crate::functions::calculus_ast::simplify;
 /// Expand[expr] - Expands products and positive integer powers
 /// Expand[expr, Modulus -> n] - Expands and reduces coefficients modulo n
 pub fn expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let [e] = args
+    && !matches!(e, Expr::Rule { .. })
+    && let Some(threaded) =
+      super::through_statements(e, &|e| expand_ast(std::slice::from_ref(e)))
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&threaded?);
+  }
   expand_ast_inner(args).map(|e| match e {
     Expr::List(ref items) => Expr::List(
       items

@@ -417,6 +417,32 @@ fn serialized_spec_rank(spec: &Expr) -> usize {
   }
 }
 
+/// Reports what is no attribute in the third argument of a `Function`.
+fn report_unknown_attributes(attrs: &Expr) -> bool {
+  let all = match attrs {
+    Expr::List(items) => &items[..],
+    one => std::slice::from_ref(one),
+  };
+  let unknown: Vec<&Expr> = all
+    .iter()
+    .filter(|a| {
+      !matches!(a, Expr::Identifier(n)
+        if crate::evaluator::attributes::Attributes::mask(n)
+          != crate::evaluator::attributes::Attributes::None)
+    })
+    .collect();
+  // (The attributes are looked at twice, for the arguments and the body.)
+  for _ in 0..2 {
+    for a in &unknown {
+      crate::emit_message(&format!(
+        "Attributes::attnf: {} is not a known attribute.",
+        crate::syntax::expr_to_output(a)
+      ));
+    }
+  }
+  !unknown.is_empty()
+}
+
 /// Whether the attribute argument of `Function[params, body, attrs]` (a
 /// symbol or a list of symbols) contains `Listable`.
 fn function_attrs_listable(attrs: &Expr) -> bool {
@@ -4579,10 +4605,11 @@ body,
         new_args.extend(func_args.iter().cloned());
         evaluate_function_call_ast(name, &new_args)
       } else if name == "Function"
-        && func_args.len() == 2
-        && crate::evaluator::dispatch::structural::report_invalid_parameters(
-          func_args,
-        )
+        && (func_args.len() == 2
+          && crate::evaluator::dispatch::structural::report_invalid_parameters(
+            func_args,
+          )
+          || func_args.len() == 3 && report_unknown_attributes(&func_args[2]))
       {
         Ok(Expr::CurriedCall {
           func: Box::new(func.clone()),

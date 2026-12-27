@@ -3956,10 +3956,11 @@ pub fn sparse_array_normalize_ast(
   // the same position appears more than once, the *first* rule wins — this
   // matches wolframscript:
   //   Normal[SparseArray[{1 -> 5, 1 -> 9}, 3]] == {5, 0, 0}
-  // BTreeMap gives us deterministic lexicographic ordering.
+  // The rules of a row keep the order they are given in.
   let default_str = expr_to_string(&default);
-  let mut dedup: std::collections::BTreeMap<Vec<i128>, Expr> =
-    std::collections::BTreeMap::new();
+  let mut seen: std::collections::HashSet<Vec<i128>> =
+    std::collections::HashSet::new();
+  let mut sorted: Vec<(Vec<i128>, Expr)> = Vec::new();
   for (pos, val) in parsed_rules {
     if pos.len() != dims.len() {
       continue;
@@ -3974,7 +3975,16 @@ pub fn sparse_array_normalize_ast(
     if expr_to_string(&val) == default_str {
       continue;
     }
-    dedup.entry(pos).or_insert(val);
+    if seen.insert(pos.clone()) {
+      sorted.push((pos, val));
+    }
+  }
+  if matches!(args.first(), Some(Expr::FunctionCall { name, .. })
+    if name == "SparseArray")
+  {
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+  } else if dims.len() > 1 {
+    sorted.sort_by_key(|(pos, _)| pos[0]);
   }
 
   // Build the CSR-style fourth argument that wolframscript exposes for
@@ -3982,7 +3992,6 @@ pub fn sparse_array_normalize_ast(
   //   {1, {row_ptr, inner_positions}, values}
   // where `row_ptr` groups entries by their first coordinate and
   // `inner_positions` lists the remaining coordinates for each entry.
-  let sorted: Vec<(Vec<i128>, Expr)> = dedup.into_iter().collect();
   let dims_expr =
     Expr::List(dims.iter().map(|&n| Expr::Integer(n as i128)).collect());
   let rank = dims.len();

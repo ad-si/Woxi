@@ -93,6 +93,24 @@ pub fn dispatch_boolean_functions(
     "BooleanVariables" if args.len() == 1 => {
       return Some(crate::functions::boolean_variables_ast(args));
     }
+    // A compound expression is no variable.
+    "SatisfiableQ"
+    | "SatisfiabilityCount"
+    | "SatisfiabilityInstances"
+    | "TautologyQ"
+      if let Some(variables) = args.get(1)
+        && let Some(bad) = match variables {
+          Expr::List(items) => items.iter().find(|v| is_connective(v)),
+          one => is_connective(one).then_some(one),
+        } =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::bvar: "),
+        bad,
+        " is not a valid Boolean variable.",
+      ));
+      return Some(Ok(unevaluated(name, args)));
+    }
     "SatisfiableQ" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::satisfiable_q_ast(args));
     }
@@ -281,4 +299,22 @@ pub fn dispatch_boolean_functions(
     _ => {}
   }
   None
+}
+
+/// Whether `e` combines statements: `a && b`, `!a`, `Xor[a, b]`, …
+fn is_connective(e: &Expr) -> bool {
+  match e {
+    Expr::BinaryOp { op, .. } => {
+      matches!(
+        op,
+        crate::syntax::BinaryOperator::And | crate::syntax::BinaryOperator::Or
+      )
+    }
+    Expr::UnaryOp { op, .. } => *op == crate::syntax::UnaryOperator::Not,
+    Expr::FunctionCall { name, .. } => matches!(
+      name.as_str(),
+      "And" | "Or" | "Not" | "Xor" | "Nand" | "Nor" | "Implies" | "Equivalent"
+    ),
+    _ => false,
+  }
 }

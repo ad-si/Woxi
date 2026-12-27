@@ -232,8 +232,11 @@ fn factor_in_roots(e: &Expr) -> Result<Option<Expr>, InterpreterError> {
   };
   let polynomial = crate::evaluator::evaluate_expr_to_expr(&polynomial)?;
   let factored = factor_ast(&[polynomial])?;
-  let factored =
-    super::together::signs_before_quotient(&factored).unwrap_or(factored);
+  let factored = super::together::signs_before_quotient(
+    &factored,
+    &super::together::appearance_order(&factored),
+  )
+  .unwrap_or(factored);
   let mut back = factored;
   for (name, (p, q)) in &roots {
     back = crate::syntax::substitute_variable(
@@ -455,8 +458,11 @@ fn factor_in_exponentials(e: &Expr) -> Result<Option<Expr>, InterpreterError> {
   if !gained || super::together::has_only_monomial_factors(&factored) {
     return Ok(None);
   }
-  let mut back =
-    super::together::signs_before_quotient(&factored).unwrap_or(factored);
+  let mut back = super::together::signs_before_quotient(
+    &factored,
+    &super::together::appearance_order(&factored),
+  )
+  .unwrap_or(factored);
   for (i, kernel) in kernels.iter().enumerate() {
     let exponent =
       times2(make_rational(1, kernel.denominator), kernel.part.clone());
@@ -498,7 +504,12 @@ pub fn factor_builtin_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(factored);
   }
   let factored = factor_ast(args)?;
-  Ok(super::together::signs_before_quotient(&factored).unwrap_or(factored))
+  // (The variables in the order they have in the given expression.)
+  let order = super::together::appearance_order(&args[0]);
+  Ok(
+    super::together::signs_before_quotient(&factored, &order)
+      .unwrap_or(factored),
+  )
 }
 
 /// `e` evaluated and factored, the signs of a quotient left where they are.
@@ -1269,6 +1280,13 @@ fn factor_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .map(|item| factor_ast(std::slice::from_ref(item)))
       .collect();
     return Ok(Expr::List(results?.into()));
+  }
+
+  // Thread over the statements and values that hold expressions.
+  if let Some(threaded) = super::through_statements(&args[0], &|e| {
+    factor_ast(std::slice::from_ref(e))
+  }) {
+    return crate::evaluator::evaluate_expr_to_expr(&threaded?);
   }
 
   // A positive integer power of a sum factors as its base does: expanding

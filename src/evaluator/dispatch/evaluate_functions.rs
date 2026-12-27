@@ -10437,12 +10437,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           }
         }
       }
-      return Ok(Expr::List(
-        matrix
-          .into_iter()
-          .map(|v| Expr::List(v.into_iter().map(Expr::Integer).collect()))
-          .collect(),
-      ));
+      return Ok(sparse_graph_matrix(&integer_rows(matrix), n, false));
     }
     return Ok(unevaluated(name, args));
   }
@@ -10455,8 +10450,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   // except self-loops which contribute once. When EdgeWeight is absent (or has
   // fewer entries than edges) the missing weights default to 1, matching
   // wolframscript. Weights may be numbers or symbolic expressions; parallel
-  // edges have their weights summed. wolframscript returns a SparseArray here;
-  // Woxi mirrors AdjacencyMatrix and returns the dense (Normal) list of lists.
+  // edges have their weights summed.
   if name == "WeightedAdjacencyMatrix" && args.len() == 1 {
     if let Expr::FunctionCall {
       name: gname,
@@ -10517,7 +10511,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
 
       // Collapse each cell's weight list into a single Expr: 0 when empty,
       // the lone weight when one edge, or a summed Plus[...] otherwise.
-      let mut matrix: Vec<Expr> = Vec::with_capacity(n);
+      let mut matrix: Vec<Vec<Expr>> = Vec::with_capacity(n);
       for row in cells {
         let mut out_row: Vec<Expr> = Vec::with_capacity(n);
         for ws in row {
@@ -10528,9 +10522,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           };
           out_row.push(entry);
         }
-        matrix.push(Expr::List(out_row.into()));
+        matrix.push(out_row);
       }
-      return Ok(Expr::List(matrix.into()));
+      return Ok(sparse_graph_matrix(&matrix, n, false));
     }
     return Ok(unevaluated(name, args));
   }
@@ -10599,12 +10593,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           }
         }
       }
-      return Ok(Expr::List(
-        matrix
-          .into_iter()
-          .map(|row| Expr::List(row.into_iter().map(Expr::Integer).collect()))
-          .collect(),
-      ));
+      return Ok(sparse_graph_matrix(&integer_rows(matrix), e, false));
     }
     return Ok(unevaluated(name, args));
   }
@@ -10615,9 +10604,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   // adjacency matrix. For undirected edges {u,v} both endpoints contribute to
   // the degree and the adjacency entries A[u][v] and A[v][u]; for directed
   // edges u->v only the source's out-degree and A[u][v] are incremented while
-  // the target still gains an in-degree count on the diagonal. wolframscript
-  // returns a SparseArray here; Woxi mirrors AdjacencyMatrix and returns the
-  // dense (Normal) list of lists.
+  // the target still gains an in-degree count on the diagonal.
   if name == "KirchhoffMatrix" && args.len() == 1 {
     if let Expr::FunctionCall {
       name: gname,
@@ -10699,12 +10686,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           }
         }
       }
-      return Ok(Expr::List(
-        matrix
-          .into_iter()
-          .map(|row| Expr::List(row.into_iter().map(Expr::Integer).collect()))
-          .collect(),
-      ));
+      return Ok(sparse_graph_matrix(&integer_rows(matrix), n, true));
     }
     return Ok(unevaluated(name, args));
   }
@@ -20286,6 +20268,30 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
         " should be a region or a list of points.",
       ))
     }
+    ("ArrayFlatten", [array, rest @ ..])
+      if let Some(rank) = match rest {
+        [] => Some(2),
+        [Expr::Integer(r)] => Some(*r),
+        _ => None,
+      } && (rest.is_empty() || !matches!(array, Expr::Identifier(_)))
+        && matches!(
+          crate::evaluator::evaluate_function_call_ast(
+            "ArrayDepth",
+            std::slice::from_ref(array),
+          ),
+          Ok(Expr::Integer(ref depth)) if *depth < rank
+        ) =>
+    {
+      Some(crate::syntax::format_message_with_expr(
+        "ArrayFlatten::depth: The ArrayDepth of the expression at position 1 \
+         of ",
+        &unevaluated(name, args),
+        &format!(
+          " must be at least equal to the specified rank {rank}. (The rank is \
+           given by the optional second argument, which defaults to 2.)"
+        ),
+      ))
+    }
     ("ArrayFlatten", [_, rank]) if !matches!(rank, Expr::Integer(r) if *r >= 0) =>
     {
       // Typeset like any message argument: a large real breaks the line
@@ -20512,4 +20518,37 @@ fn continuous_within(
     }
   }
   Ok(Some(true))
+}
+
+fn integer_rows(rows: Vec<Vec<i128>>) -> Vec<Vec<Expr>> {
+  rows
+    .into_iter()
+    .map(|r| r.into_iter().map(Expr::Integer).collect())
+    .collect()
+}
+
+/// A matrix of a graph as the sparse array that wolframscript gives, where a
+/// row may name its diagonal element first.
+fn sparse_graph_matrix(
+  rows: &[Vec<Expr>],
+  width: usize,
+  diagonal_first: bool,
+) -> Expr {
+  let mut entries = Vec::new();
+  for (i, row) in rows.iter().enumerate() {
+    let mut order: Vec<usize> = (0..row.len()).collect();
+    if diagonal_first {
+      order.sort_by_key(|j| *j != i);
+    }
+    for j in order {
+      if !matches!(row[j], Expr::Integer(0)) {
+        entries.push((vec![i + 1, j + 1], row[j].clone()));
+      }
+    }
+  }
+  super::list_operations::build_sparse_array_csr(
+    &[rows.len(), width],
+    &Expr::Integer(0),
+    &entries,
+  )
 }

@@ -3484,6 +3484,14 @@ pub fn dispatch_linear_algebra_functions(
         && matches!(&args[0], Expr::List(_)) =>
     {
       if let Expr::List(scales) = &args[0] {
+        if scales.iter().any(|s| matches!(s, Expr::List(_))) {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "ScalingTransform::inpv: ",
+            &args[0],
+            " is not a vector.",
+          ));
+          return Some(Ok(unevaluated("ScalingTransform", args)));
+        }
         let n = scales.len();
         let center = match args.get(1) {
           None => None,

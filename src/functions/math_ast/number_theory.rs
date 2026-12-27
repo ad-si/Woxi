@@ -5993,7 +5993,9 @@ pub fn power_mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
   };
   if args.iter().all(is_number)
-    && (is_fraction(&args[0]) || is_fraction(&args[2]))
+    && (is_fraction(&args[0])
+      || is_fraction(&args[2])
+      || matches!(args[1], Expr::Real(_) | Expr::BigFloat(..)))
   {
     crate::emit_message(&crate::syntax::format_message_slots(
       "PowerMod::pmod: The base and modulus arguments in {} must be Gaussian \
@@ -6542,6 +6544,28 @@ pub fn next_prime_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // An exact number between two integers steps from the one it is past.
+  if !matches!(
+    &args[0],
+    Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::BigFloat(..)
+      | Expr::List(_)
+  ) && expr_to_rational(&args[0]).is_none()
+    && try_eval_to_f64(&args[0]).is_some()
+  {
+    let backwards = matches!(args.get(1), Some(Expr::Integer(k)) if *k < 0);
+    let floor = crate::evaluator::evaluate_function_call_ast(
+      if backwards { "Ceiling" } else { "Floor" },
+      &args[..1],
+    )?;
+    if matches!(floor, Expr::Integer(_) | Expr::BigInteger(_)) {
+      let mut shifted = args.to_vec();
+      shifted[0] = floor;
+      return next_prime_ast(&shifted);
+    }
+  }
   // A list of steps gives a list for every number.
   if let [n, Expr::List(steps)] = args {
     return Ok(Expr::List(

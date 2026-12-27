@@ -1413,6 +1413,16 @@ fn at_compound_point(
   compute: fn(&[Expr]) -> Result<Expr, InterpreterError>,
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
+  // (No distribution has a value at a distribution.)
+  if let [
+    Expr::FunctionCall { .. },
+    Expr::FunctionCall { name, args: own },
+  ] = args
+    && super::distribution_parameters::is_distribution_name(name)
+    && !own.is_empty()
+  {
+    return Ok(unevaluated(head, args));
+  }
   let value = compute(args)?;
   let [dist @ Expr::FunctionCall { name, .. }, x] = args else {
     return Ok(value);
@@ -5115,6 +5125,9 @@ fn probability_value(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
   // Apply Together to normalize fractions (e.g. 1 - E^(-2) → (-1 + E^2)/E^2)
+  if matches!(&result, Expr::FunctionCall { name, .. } if name == "Piecewise") {
+    return Ok(result);
+  }
   eval(&call1("Together", result))
 }
 
@@ -9615,8 +9628,9 @@ fn pdf_multinomial(dargs: &[Expr], x: &Expr) -> Result<Expr, InterpreterError> {
   };
   let m = probs.len();
   if xs.len() != m {
-    return Err(InterpreterError::EvaluationError(
-      "PDF[MultinomialDistribution[...]]: length of x must match length of probabilities".into(),
+    return Ok(call(
+      "PDF",
+      vec![unevaluated("MultinomialDistribution", dargs), x.clone()],
     ));
   }
   if any_concrete_non_integer(&xs) {
@@ -14407,10 +14421,134 @@ pub fn log_likelihood_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     matches!(e, Expr::Integer(_) | Expr::Real(_))
       || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
   };
-  if !data.iter().all(is_numeric) {
-    return Ok(uneval());
-  }
   let n = data.len() as i128;
+  // Symbolic data has to lie where the distribution does.
+  if !data.iter().all(is_numeric) {
+    let symbolic: Vec<&Expr> = data.iter().filter(|x| !is_numeric(x)).collect();
+    let known: Vec<Expr> =
+      data.iter().filter(|x| is_numeric(x)).cloned().collect();
+    let total = eval(&unevaluated("Plus", data))?;
+    let log = |e: Expr| call1("Log", e);
+    if dist_name == "NormalDistribution" && matches!(dargs.len(), 0 | 2) {
+      let (mean, deviation) = match dargs {
+        [m, s] => (m.clone(), s.clone()),
+        _ => (int(0), int(1)),
+      };
+      let squares = plus(
+        data
+          .iter()
+          .map(|x| pow2(minus2(x.clone(), mean.clone()), int(2)))
+          .collect(),
+      );
+      return eval(&minus2(
+        times(vec![
+          make_rational(-1, 2),
+          squares,
+          pow2(deviation.clone(), int(-2)),
+        ]),
+        times2(
+          int(n),
+          plus2(log(deviation), div2(plus2(log(int(2)), log(pi())), int(2))),
+        ),
+      ));
+    }
+    if dist_name == "UniformDistribution"
+      && let [Expr::List(range)] = dargs
+      && let [low, high] = &range[..]
+      && known.is_empty()
+    {
+      let inside = symbolic
+        .into_iter()
+        .map(|x| call("LessEqual", vec![low.clone(), x.clone(), high.clone()]))
+        .collect();
+      let value = times2(int(-n), log(minus2(high.clone(), low.clone())));
+      return eval(&call(
+        "Piecewise",
+        vec![
+          Expr::List(
+            vec![Expr::List(vec![value, call("And", inside)].into())].into(),
+          ),
+          neg(id_expr("Infinity")),
+        ],
+      ));
+    }
+    let (highest, value) = match (dist_name, dargs) {
+      ("BernoulliDistribution", [p]) => (
+        Some(int(1)),
+        plus2(
+          times2(
+            minus2(int(n), total.clone()),
+            log(minus2(int(1), p.clone())),
+          ),
+          times2(total, log(p.clone())),
+        ),
+      ),
+      ("GeometricDistribution", [p]) => (
+        None,
+        plus2(
+          times2(total, log(minus2(int(1), p.clone()))),
+          times2(int(n), log(p.clone())),
+        ),
+      ),
+      ("ExponentialDistribution", [a]) => (
+        None,
+        plus2(
+          neg(times2(a.clone(), total)),
+          times2(int(n), log(a.clone())),
+        ),
+      ),
+      ("PoissonDistribution", [m]) => {
+        let mut terms =
+          vec![times2(int(-n), m.clone()), times2(total, log(m.clone()))];
+        terms.push(neg(log(times(
+          known.iter().map(|x| factorial(x.clone())).collect(),
+        ))));
+        terms
+          .extend(symbolic.iter().map(|x| neg(log(factorial((*x).clone())))));
+        (None, plus(terms))
+      }
+      ("BinomialDistribution", [m @ Expr::Integer(_), p]) => (
+        Some(m.clone()),
+        plus(vec![
+          times2(
+            minus2(times2(int(n), m.clone()), total.clone()),
+            log(minus2(int(1), p.clone())),
+          ),
+          times2(total, log(p.clone())),
+          log(times(
+            data
+              .iter()
+              .map(|x| call("Binomial", vec![m.clone(), x.clone()]))
+              .collect(),
+          )),
+        ]),
+      ),
+      _ => return Ok(uneval()),
+    };
+    if !known.is_empty() {
+      let possible =
+        log_likelihood_ast(&[args[0].clone(), Expr::List(known.into())])?;
+      if expr_to_string(&possible) == "-Infinity" {
+        return Ok(possible);
+      }
+    }
+    let conditions = symbolic
+      .into_iter()
+      .map(|x| match &highest {
+        Some(high) => call("LessEqual", vec![int(0), x.clone(), high.clone()]),
+        None => call("GreaterEqual", vec![x.clone(), int(0)]),
+      })
+      .collect();
+    return eval(&call(
+      "Piecewise",
+      vec![
+        Expr::List(
+          vec![Expr::List(vec![value, call("And", conditions)].into())].into(),
+        ),
+        neg(id_expr("Infinity")),
+      ],
+    ));
+  }
 
   // A datum the distribution cannot produce makes the data impossible.
   let mut densities = Vec::with_capacity(data.len());

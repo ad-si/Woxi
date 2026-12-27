@@ -43,7 +43,13 @@ pub fn distribution_defaults(name: &str, args: &[Expr]) -> Option<Vec<Expr>> {
       Some(vec![Expr::Integer(0), Expr::Integer(1), shape.clone()])
     }
     ("TriangularDistribution", []) => Some(vec![unit()]),
-    ("UniformSumDistribution", [n]) => Some(vec![n.clone(), unit()]),
+    // (A count that is none is left as it is.)
+    ("UniformSumDistribution", [n])
+      if matches!(n, Expr::Integer(1..))
+        || !crate::functions::predicate_ast::is_numeric_q(n) =>
+    {
+      Some(vec![n.clone(), unit()])
+    }
     // A dimension stands for the unit cube.
     ("UniformDistribution", [Expr::Integer(n)]) if (1..=1000).contains(n) => {
       Some(vec![Expr::List(vec![unit(); *n as usize].into())])
@@ -4205,6 +4211,11 @@ pub fn check_argument_kind(
     {
       let pos = if name == "ApplySides" { 2 } else { 1 };
       let a = &args[pos - 1];
+      // (A truth value stays what it is.)
+      if matches!(a, Expr::Identifier(t) if t == "True" || t == "False")
+      {
+        return None;
+      }
 
       match a {
         Expr::List(items) => items.iter().find(|e| !is_relation(e)).cloned(),

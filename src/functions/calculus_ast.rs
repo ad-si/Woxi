@@ -208,7 +208,19 @@ pub fn d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       rule_expr(id_expr("NonConstants"), Expr::List(non_constants.into()));
     let mut new_args = vec![expr.clone()];
     new_args.extend(diff_vars);
-    return with_non_constants(names, rule, || d_ast(&new_args));
+    return with_non_constants(names, rule, || d_ast(&new_args)).map(
+      |result| {
+        // (A call that stays keeps its option.)
+        if crate::evaluator::expr_equal(
+          &result,
+          &crate::helpers::unevaluated("D", &new_args),
+        ) {
+          unevaluated()
+        } else {
+          result
+        }
+      },
+    );
   }
 
   // D[expr, x, y, ...] — mixed partial derivatives: differentiate sequentially
@@ -2150,6 +2162,127 @@ fn polygamma_antiderivative(f: &Expr, var: &str) -> Option<Expr> {
   .ok()
 }
 
+/// The integral of a function with several powers `b^(p + q x)` of numbers
+/// that do not make up a single one, as `2^(a + x) 3^x`: that with `t^x` in
+/// their place, where `Log[t]` is the sum of the `q Log[b]`.
+fn integrate_products_of_exponentials(
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  use crate::functions::symbolic_sums::{as_power, linear};
+  let [f, spec] = args else { return None };
+  let (var, range) = match spec {
+    Expr::Identifier(v) => (v, None),
+    Expr::List(items) => match &items[..] {
+      [Expr::Identifier(v), from, to] => (v, Some((from, to))),
+      _ => return None,
+    },
+    _ => return None,
+  };
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(f);
+  if factors.len() < 2 {
+    return None;
+  }
+  let ev = crate::evaluator::evaluate_expr_to_expr;
+  let (mut powers, mut rest) = (Vec::new(), Vec::new());
+  for factor in &factors {
+    let power = as_power(factor)
+      .filter(|(base, exponent)| {
+        is_constant_wrt(base, var)
+          && !is_constant_wrt(exponent, var)
+          && !crate::syntax::contains_inexact(factor)
+          && crate::functions::predicate_ast::is_numeric_q(base)
+          && crate::functions::math_ast::try_eval_to_f64(base)
+            .is_some_and(|b| b > 0.0)
+      })
+      .and_then(|(base, exponent)| Some((base, linear(&exponent, var)?)));
+    match power {
+      Some((base, (slope, offset))) => {
+        powers.push((factor.clone(), base, slope, offset));
+      }
+      None => rest.push(factor.clone()),
+    }
+  }
+  if powers.len() < 2
+    || powers
+      .iter()
+      .all(|(.., offset)| matches!(offset, Expr::Integer(0)))
+  {
+    return None;
+  }
+  let whole = |e: &Expr| matches!(e, Expr::Integer(_));
+  if range.is_some() {
+    // The constant powers come out of a definite integral.
+    if !powers.iter().all(|(_, _, slope, _)| whole(slope)) {
+      return None;
+    }
+    let constants = powers
+      .iter()
+      .map(|(_, base, _, offset)| pow(base.clone(), offset.clone()))
+      .collect();
+    rest.push(pow(
+      times(
+        powers
+          .iter()
+          .map(|(_, base, slope, _)| pow(base.clone(), slope.clone()))
+          .collect(),
+      ),
+      id_expr(var),
+    ));
+    let inner = integrate_ast(&[ev(&times(rest)).ok()?, spec.clone()]).ok()?;
+    if crate::functions::dsolve_tools::mentions_head(&inner, "Integrate") {
+      return None;
+    }
+    return Some(ev(&times2(times(constants), inner)));
+  }
+  // The logarithm of the common base.
+  let (mut number, mut logs) = (Vec::new(), Vec::new());
+  for (_, base, slope, _) in &powers {
+    for b in
+      crate::functions::polynomial_ast::collect_multiplicative_factors(base)
+    {
+      if matches!(&b, Expr::Constant(e) if e == "E") {
+        logs.push(slope.clone());
+      } else if whole(slope) {
+        number.push(pow(b, slope.clone()));
+      } else {
+        logs.push(times2(slope.clone(), call1("Log", b)));
+      }
+    }
+  }
+  if !number.is_empty() {
+    logs.push(call1("Log", times(number)));
+  }
+  let rate = ev(&plus(logs)).ok()?;
+  let fresh = "Integrate`base";
+  rest.push(pow(id_expr(fresh), id_expr(var)));
+  let result = integrate_ast(&[ev(&times(rest)).ok()?, id_expr(var)]).ok()?;
+  if crate::functions::dsolve_tools::mentions_head(&result, "Integrate") {
+    return None;
+  }
+  let written = times(powers.into_iter().map(|(power, ..)| power).collect());
+  fn restore(e: &Expr, var: &str, fresh: &str, to: (&Expr, &Expr)) -> Expr {
+    let is_fresh = |e: &Expr| matches!(e, Expr::Identifier(n) if n == fresh);
+    match e {
+      Expr::FunctionCall { name, args }
+        if name == "Log" && args.len() == 1 && is_fresh(&args[0]) =>
+      {
+        to.0.clone()
+      }
+      _ => match crate::functions::symbolic_sums::as_power(e) {
+        Some((b, x))
+          if is_fresh(&b) && matches!(&x, Expr::Identifier(v) if v == var) =>
+        {
+          to.1.clone()
+        }
+        _ => crate::syntax::map_children(e, &|c| restore(c, var, fresh, to)),
+      },
+    }
+  }
+  let result = restore(&result, var, fresh, (&rate, &written));
+  is_constant_wrt(&result, fresh).then(|| ev(&result))
+}
+
 /// The integral of `c/(b x^2 + d)` whose `d` has an odd power `a^k`: that of
 /// the function of `s = a^k`, with `s^(1/2)` as `a^(k/2)`.
 fn integrate_over_symbolic_power(
@@ -2296,6 +2429,10 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .map(Ok)
       .or_else(|| integrate_over_symbolic_power(f, var))
   {
+    return result;
+  }
+
+  if let Some(result) = integrate_products_of_exponentials(args) {
     return result;
   }
 
@@ -5536,6 +5673,35 @@ fn is_all_zero(e: &Expr) -> bool {
   }
 }
 
+/// The derivative orders `index` of an argument raised by one in turn at every
+/// place where the derivative `rate` of the argument does not vanish, each
+/// with the rate there: a list has an order for every element.
+fn raised_orders(index: &Expr, rate: &Expr) -> Vec<(Expr, Expr)> {
+  let Expr::List(rates) = rate else {
+    if is_all_zero(rate) {
+      return Vec::new();
+    }
+    let raised = match index {
+      Expr::Integer(k) => Expr::Integer(k + 1),
+      other => plus2(Expr::Integer(1), other.clone()),
+    };
+    return vec![(raised, rate.clone())];
+  };
+  let orders: Vec<Expr> = match index {
+    Expr::List(items) if items.len() == rates.len() => items.to_vec(),
+    _ => rates.iter().map(structured_zero).collect(),
+  };
+  let mut all = Vec::new();
+  for (at, rate) in rates.iter().enumerate() {
+    for (raised, factor) in raised_orders(&orders[at], rate) {
+      let mut index = orders.clone();
+      index[at] = raised;
+      all.push((Expr::List(index.into()), factor));
+    }
+  }
+  all
+}
+
 /// The general chain rule for an opaque (unknown) function applied to N
 /// arguments — shared by a plain-symbol head like `f[g1,...,gn]`
 /// (`Expr::FunctionCall`) and a compound head like `Subscript[c, A][g1,...]`
@@ -5566,16 +5732,17 @@ fn chain_rule_unknown_function(
   };
 
   let mut terms: Vec<Expr> = Vec::new();
-  for i in 0..n {
-    if is_all_zero(&dargs[i]) {
-      continue;
-    }
-
+  let raised = (0..n).flat_map(|i| {
+    raised_orders(&structured_zero(&args[i]), &dargs[i])
+      .into_iter()
+      .map(move |(order, rate)| (i, order, rate))
+  });
+  for (i, order, rate) in raised {
     // Build Derivative[0,...,1,...,0][h][g1,...,gn]
     let deriv_indices: Vec<Expr> = (0..n)
       .map(|j| {
         if j == i {
-          Expr::Integer(1)
+          order.clone()
         } else {
           structured_zero(&args[j])
         }
@@ -5620,10 +5787,10 @@ fn chain_rule_unknown_function(
       }
     };
 
-    if matches!(&dargs[i], Expr::Integer(1)) {
+    if matches!(&rate, Expr::Integer(1)) {
       terms.push(deriv_expr);
     } else {
-      terms.push(times2(dargs[i].clone(), deriv_expr));
+      terms.push(times2(rate, deriv_expr));
     }
   }
 
@@ -7898,26 +8065,17 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
         }
 
         let mut terms: Vec<Expr> = Vec::new();
-        for i in 0..n {
-          if matches!(&dargs[i], Expr::Integer(0)) {
-            continue;
-          }
-
+        let raised = (0..n).flat_map(|i| {
+          raised_orders(&indices[i], &dargs[i])
+            .into_iter()
+            .map(move |(order, rate)| (i, order, rate))
+        });
+        for (i, order, rate) in raised {
           // Increment the i-th derivative index
           let new_indices: Vec<Expr> = indices
             .iter()
             .enumerate()
-            .map(|(j, idx)| {
-              if j == i {
-                if let Expr::Integer(k) = idx {
-                  Expr::Integer(k + 1)
-                } else {
-                  plus2(Expr::Integer(1), idx.clone())
-                }
-              } else {
-                idx.clone()
-              }
-            })
+            .map(|(j, idx)| if j == i { order.clone() } else { idx.clone() })
             .collect();
 
           let deriv_expr = Expr::CurriedCall {
@@ -7928,10 +8086,10 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
             args: args.clone(),
           };
 
-          if matches!(&dargs[i], Expr::Integer(1)) {
+          if matches!(&rate, Expr::Integer(1)) {
             terms.push(deriv_expr);
           } else {
-            terms.push(times2(dargs[i].clone(), deriv_expr));
+            terms.push(times2(rate, deriv_expr));
           }
         }
 
