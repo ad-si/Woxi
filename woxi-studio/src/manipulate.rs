@@ -17913,10 +17913,23 @@ mod repeated_option_tests {
          {{n, 40}, 1, 50, 1}, ContentSize -> {300, 200}]",
     );
     assert!(svg.contains(">Positions<"), "{svg}");
-    assert!(svg.contains("{{1, 2}, {2, 3},"), "{svg}");
-    assert!(svg.contains("{40, 41}}"), "{svg}");
-    let lines = svg.matches("<text").count();
-    assert!(lines > 3, "the list spans too few lines: {svg}");
+    // Each token of the typeset list is a text element of its own: read
+    // them in order, and the lines off the vertical offsets of their groups.
+    let text: String = svg
+      .split("<text")
+      .skip(1)
+      .filter_map(|t| t.split_once('>')?.1.split('<').next())
+      .flat_map(str::chars)
+      .filter(|c| !c.is_whitespace())
+      .collect();
+    assert!(text.contains("{{1,2},{2,3},"), "{text}");
+    assert!(text.contains("{40,41}}"), "{text}");
+    let lines: std::collections::BTreeSet<&str> = svg
+      .split("<g transform=\"translate(0.0,")
+      .skip(1)
+      .filter_map(|g| g.split(')').next())
+      .collect();
+    assert!(lines.len() > 3, "the list spans too few lines: {svg}");
   }
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a
