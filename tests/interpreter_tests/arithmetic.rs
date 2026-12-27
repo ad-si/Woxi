@@ -3409,6 +3409,28 @@ mod infinity_arithmetic {
     }
   }
 
+  // An operand already past machine range is carried on as the
+  // arbitrary-precision number it is rather than made exact: the exact
+  // value of `Exp[6.*^6]` has millions of digits, and raising it to a
+  // machine power took a quarter of a second.
+  #[test]
+  fn machine_power_of_number_past_range() {
+    assert_eq!(interpret("Exp[6.*^6]^0.5 == Exp[3.*^6]").unwrap(), "True");
+    assert_eq!(
+      interpret("Precision[Exp[6.*^6]^1.5]").unwrap(),
+      "15.954589770191005"
+    );
+    assert_eq!(
+      interpret("(-Exp[6.*^6])^0.5").unwrap(),
+      "0. + 2.790678172222337324074659`15.954589770191005*^1302883*I"
+    );
+    assert_eq!(
+      interpret("First[AbsoluteTiming[Do[Exp[6.*^6 + k]^0.5, {k, 20}]]] < 1")
+        .unwrap(),
+      "True"
+    );
+  }
+
   fn assert_munfl(input: &str, expected: &str, culprit: &str) {
     let result = woxi::interpret_with_stdout(input).unwrap();
     assert_eq!(result.result, expected, "{input}");
@@ -4149,6 +4171,36 @@ mod chained_order_comparisons {
     assert_eq!(interpret("1/2 + I == 0.5 + I").unwrap(), "True");
     assert_eq!(interpret("If[1 + I == 0, a, b]").unwrap(), "b");
     assert_eq!(interpret("x + I == 0").unwrap(), "I + x == 0");
+  }
+
+  // Exact complex numbers compare by their exact difference, not by machine
+  // values that carry the rounding of the terms canceling in them: the
+  // square of `(3*10^8 - I Sqrt[10])/10^9 - 3/10` is `-1/10^17`, though its
+  // machine value has an imaginary part of `-3.5*^-25`.
+  #[test]
+  fn exact_complex_equality_ignores_machine_rounding() {
+    assert_eq!(
+      interpret("((300000000 - I Sqrt[10])/1000000000 - 3/10)^2 == -1/10^17")
+        .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret("((300000000 - I Sqrt[10])/1000000000 - 3/10)^2 != -1/10^17")
+        .unwrap(),
+      "False"
+    );
+    assert_eq!(
+      interpret("(1 + Sqrt[2] I)^2 == -1 + 2 Sqrt[2] I").unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret("(1 + Sqrt[2] I)^2 == -1 + 2 Sqrt[2] I + 10^-20").unwrap(),
+      "False"
+    );
+    assert_eq!(
+      interpret("(1 + Sqrt[2] I)^2 != -1 + 2 Sqrt[2] I + 10^-20").unwrap(),
+      "True"
+    );
   }
 
   // Equal/Unequal between two complex infinities is indeterminate and

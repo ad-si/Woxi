@@ -2219,6 +2219,50 @@ mod integrate_reciprocal_powers {
   }
 }
 
+/// A product that expands to a sum of powers of the variable is integrated
+/// term by term, so a `1/x` term gives `Log[x]` and not the `Log[x^2]/2` of
+/// the substitution `u = x^2`.
+mod integrate_laurent_product {
+  use super::*;
+
+  #[test]
+  fn power_times_sum_with_reciprocal_square() {
+    assert_eq!(
+      interpret("Integrate[x (1 + x^(-2)), x]").unwrap(),
+      "x^2/2 + Log[x]"
+    );
+    assert_eq!(
+      interpret("Integrate[x (2 + x^(-2)), x]").unwrap(),
+      "x^2 + Log[x]"
+    );
+  }
+
+  #[test]
+  fn power_of_sum_with_reciprocal_square() {
+    assert_eq!(
+      interpret("Integrate[x (1 + x^(-2))^2, x]").unwrap(),
+      "-1/2*1/x^2 + x^2/2 + 2*Log[x]"
+    );
+  }
+
+  #[test]
+  fn product_expanding_to_a_polynomial() {
+    assert_eq!(
+      interpret("Integrate[x^3 (1 + x^(-2)), x]").unwrap(),
+      "x^2/2 + x^4/4"
+    );
+    assert_eq!(
+      interpret("Integrate[(a + x^(-1)) x^2, x]").unwrap(),
+      "x^2/2 + (a*x^3)/3"
+    );
+  }
+
+  #[test]
+  fn polynomial_power_keeps_its_form() {
+    assert_eq!(interpret("Integrate[(1 + x)^5, x]").unwrap(), "(1 + x)^6/6");
+  }
+}
+
 mod differentiate_arctan2 {
   use super::*;
 
@@ -10331,6 +10375,42 @@ mod quadratic_denominator {
 mod dsolve {
   use super::*;
 
+  /// With an algebraic integrating factor nothing merges term by term, so
+  /// the factor multiplies the antiderivative as a whole.
+  #[test]
+  fn first_order_linear_algebraic_integrating_factor() {
+    assert_eq!(
+      interpret("DSolve[-2 p x[p] + (p - p^2) x'[p] == p^2, x[p], p]").unwrap(),
+      "{{x[p] -> (p^2/2 - p^3/3)/(-1 + p)^2 + C[1]/(-1 + p)^2}}"
+    );
+    assert_eq!(
+      interpret("DSolve[-2 x[p] - p x'[p] == -Log[p], x[p], p]").unwrap(),
+      "{{x[p] -> C[1]/p^2 + (-1 + 2*Log[p])/4}}"
+    );
+  }
+
+  /// An exponential integrating factor still cancels term by term.
+  #[test]
+  fn first_order_linear_exponential_integrating_factor() {
+    assert_eq!(
+      interpret("DSolve[y'[x] + 2 y[x] == E^x + E^(3 x), y[x], x]").unwrap(),
+      "{{y[x] -> E^x/3 + E^(3*x)/5 + C[1]/E^(2*x)}}"
+    );
+  }
+
+  /// `x/x^2` is `1/x` before it is integrated: `Log[x]`, not `Log[x^2]/2`.
+  #[test]
+  fn first_order_linear_reciprocal_forcing() {
+    assert_eq!(
+      interpret("DSolve[y'[x] + y[x]/x == 1/x^2, y[x], x]").unwrap(),
+      "{{y[x] -> C[1]/x + Log[x]/x}}"
+    );
+    assert_eq!(
+      interpret("DSolve[y'[x] + y[x]/x == 1/x^2 + 1, y[x], x]").unwrap(),
+      "{{y[x] -> C[1]/x + (x^2/2 + Log[x])/x}}"
+    );
+  }
+
   /// `a x y' + b y + c y^2 == d x^k` is a Riccati equation that the
   /// substitution `y = (a/c) x u'/u` turns into a Bessel equation; it used
   /// to stay unevaluated. The general solution must satisfy the equation
@@ -13639,6 +13719,27 @@ mod ndsolve {
       .unwrap();
       assert_eq!(result, "693", "{method}");
     }
+  }
+
+  // A stiff system over a long range whose right-hand side blows up past
+  // the event (z' = 1/(5 - t)^2 at t = 5): the adaptive steps must stop at
+  // the event rather than integrate the whole range first and then look
+  // for it, which was slow and located the event on coarse points.
+  // z = 1/(5 - t) - 1/5 reaches 1/4 at t = 25/9.
+  #[test]
+  fn event_locator_stops_stiff_leg_before_its_end() {
+    clear_state();
+    let result = interpret(
+      "sol = NDSolve[{y'[t] == -1000 (y[t] - Cos[t]), \
+       z'[t] == 1/(5 - t)^2, y[0] == 0, z[0] == 0}, {y, z}, {t, 0, 1000}, \
+       Method -> {\"EventLocator\", \"Event\" :> z[t] - 1/4, \
+       \"EventAction\" :> Throw[tEnd = t, \"StopIntegration\"]}]; \
+       {Abs[tEnd - 25/9] < 10^-8, \
+       Abs[Last[First[(y /. sol[[1]])[\"Domain\"]]] - 25/9] < 10^-8, \
+       Abs[(y /. sol[[1]])[1] - Cos[1.]] < 10^-2}",
+    )
+    .unwrap();
+    assert_eq!(result, "{True, True, True}");
   }
 
   #[test]
@@ -18836,6 +18937,82 @@ mod trig_to_exp {
 
 mod interpolation {
   use super::*;
+
+  // A solution applied to a symbol (`sol = x[t] /. NDSolve[…]`) stays as it
+  // is without its table being read, so looking it up does not get slower
+  // with the number of steps.
+  #[test]
+  fn long_table_at_a_symbol_is_not_read() {
+    clear_state();
+    interpret(
+      "f = Interpolation[Table[{{N[i]}, N[i]^2, 2. i}, {i, 0, 20000}]];",
+    )
+    .unwrap();
+    let started = std::time::Instant::now();
+    assert_eq!(
+      interpret("Do[f[t], {5000}]; {Head[Head[f[t]]], f[t] /. t -> 2.5}")
+        .unwrap(),
+      "{InterpolatingFunction, 6.25}"
+    );
+    // Milliseconds against more than ten seconds when the table is parsed.
+    assert!(
+      started.elapsed().as_secs_f64() < 5.0,
+      "{:?}",
+      started.elapsed()
+    );
+    clear_state();
+  }
+
+  // An exact point reads the same machine numbers as its machine value,
+  // inside the data and outside of it, derivatives included.
+  #[test]
+  fn exact_point_of_machine_data() {
+    clear_state();
+    interpret(
+      "f = Interpolation[Table[{{N[i]}, N[i]^2, 2. i}, {i, 0, 10}]]; \
+       g = x /. First[NDSolve[{x'[t] == -x[t], x[0] == 1}, x, {t, 0, 2}]];",
+    )
+    .unwrap();
+    assert_eq!(
+      interpret("{f[2], f[5/2], f'[5/2], f[0], f[10]}").unwrap(),
+      "{4., 6.25, 5., 0., 100.}"
+    );
+    assert_eq!(
+      interpret("{g[1] === g[1.], g[1/2] === g[0.5], g'[1] === g'[1.]}")
+        .unwrap(),
+      "{True, True, True}"
+    );
+    assert_eq!(interpret("Quiet[f[12] === f[12.]]").unwrap(), "True");
+    assert_eq!(interpret("f[\"Domain\"]").unwrap(), "{{0., 10.}}");
+    clear_state();
+  }
+
+  // Exact data still gives exact values at exact points.
+  #[test]
+  fn exact_point_of_exact_data_with_derivatives() {
+    assert_eq!(
+      interpret("Interpolation[Table[{{i}, i^2, 2 i}, {i, 0, 5}]][5/2]")
+        .unwrap(),
+      "25/4"
+    );
+  }
+
+  // Solutions of a list-valued system keep their unknowns' rules.
+  #[test]
+  fn solutions_of_a_system_given_as_lists() {
+    assert_eq!(
+      interpret(
+        "u[t_] := {a[t], b[t]}; \
+         s = u[t] /. NDSolve[{D[u[t], t] == {b[t], -a[t]}, \
+           u[0] == {0, 1}}, {u[t]}, {t, 0, 2}][[1, 1]]; \
+         Round[Table[s /. t -> v, {v, 0, 2, 1}], 0.001]"
+      )
+      .unwrap(),
+      interpret("Round[Table[{Sin[v], Cos[v]}, {v, 0., 2., 1.}], 0.001]")
+        .unwrap()
+    );
+    clear_state();
+  }
 
   // Complex values interpolate their real and imaginary parts (a wave
   // function in RadioactiveDecayInTheCausalInterpretation...), derivatives
@@ -31563,6 +31740,78 @@ fn linear_rational_substitution_orients_content_and_logarithms() {
     ),
   ] {
     assert_eq!(interpret(code).unwrap(), expected, "{code}");
+  }
+}
+
+// Checked against Mathematica 15.
+#[test]
+fn trig_expand_leaves_function_arguments_alone() {
+  for (input, expected) in [
+    ("TrigExpand[Sin[Cos[2*x]]]", "Sin[Cos[2*x]]"),
+    // Used to expand Cos[8*x] first, and its coefficients as multiple angles.
+    ("TrigExpand[Sin[Cos[8*x]]]", "Sin[Cos[8*x]]"),
+    ("TrigExpand[Tan[Cos[2*x]]]", "Tan[Cos[2*x]]"),
+    ("TrigExpand[Sinh[Cos[2*x]]]", "Sinh[Cos[2*x]]"),
+    ("TrigExpand[Sin[Sin[x+y]]]", "Sin[Sin[x + y]]"),
+    (
+      "TrigExpand[Sin[2*Cos[2*x]]]",
+      "2*Cos[Cos[2*x]]*Sin[Cos[2*x]]",
+    ),
+    (
+      "TrigExpand[Sin[a+Cos[2*x]]]",
+      "Cos[Cos[2*x]]*Sin[a] + Cos[a]*Sin[Cos[2*x]]",
+    ),
+    ("TrigExpand[Log[Sin[2*x]]]", "Log[Sin[2*x]]"),
+    ("TrigExpand[E^Sin[2*x]]", "E^Sin[2*x]"),
+    ("TrigExpand[Sqrt[Sin[2*x]]]", "Sqrt[Sin[2*x]]"),
+    ("TrigExpand[Sin[2*x]^n]", "Sin[2*x]^n"),
+    ("TrigExpand[f[Sin[2*x]]]", "f[Sin[2*x]]"),
+    ("TrigExpand[Hold[Sin[2*x]]]", "Hold[Sin[2*x]]"),
+    (
+      "TrigExpand[x*Sin[2*x]+f[Cos[2*x]]]",
+      "f[Cos[2*x]] + 2*x*Cos[x]*Sin[x]",
+    ),
+    ("TrigExpand[Sin[2*x] && a]", "2*Cos[x]*Sin[x] && a"),
+    (
+      "TrigExpand[{Sin[2*x],{Cos[2*x]}}]",
+      "{2*Cos[x]*Sin[x], {Cos[x]^2 - Sin[x]^2}}",
+    ),
+  ] {
+    assert_eq!(interpret(input).unwrap(), expected, "{input}");
+  }
+}
+
+#[test]
+fn simplify_expands_trig_inside_functions() {
+  for (input, expected) in [
+    ("Simplify[1+Tan[3-x]^2-Sec[3-x]^2]", "0"),
+    ("Simplify[Sin[x+y]-Sin[x]*Cos[y]-Cos[x]*Sin[y]]", "0"),
+    ("Simplify[Sin[2*x]/Sin[x]]", "2*Cos[x]"),
+    ("FullSimplify[Sin[2*x]-2*Sin[x]*Cos[x]]", "0"),
+    ("Simplify[Log[Sin[2*x]]-Log[2*Sin[x]*Cos[x]]]", "0"),
+    ("Simplify[Sqrt[Sin[2*x]]-Sqrt[2*Sin[x]*Cos[x]]]", "0"),
+    ("Simplify[f[Cos[x+y]]-f[Cos[x]*Cos[y]-Sin[x]*Sin[y]]]", "0"),
+    ("Simplify[E^Sin[x+y]-E^(Sin[x]*Cos[y]+Cos[x]*Sin[y])]", "0"),
+    (
+      "Simplify[Sin[Cos[x+y]]-Sin[Cos[x]*Cos[y]-Sin[x]*Sin[y]]]",
+      "0",
+    ),
+    (
+      "FullSimplify[Sqrt[Sin[x+y]]-Sqrt[Sin[x]*Cos[y]+Cos[x]*Sin[y]]]",
+      "0",
+    ),
+    // Nothing to expand: these used to hang or recurse.
+    (
+      "Simplify[Sin[Cos[8*x]]-Sin[Cos[9*x]]]",
+      "Sin[Cos[8*x]] - Sin[Cos[9*x]]",
+    ),
+    ("FullSimplify[Sin[Cos[8*x]]]", "Sin[Cos[8*x]]"),
+    (
+      "FullSimplify[Sin[2*x]*Sin[Cos[2*x]]]",
+      "Sin[2*x]*Sin[Cos[2*x]]",
+    ),
+  ] {
+    assert_eq!(interpret(input).unwrap(), expected, "{input}");
   }
 }
 

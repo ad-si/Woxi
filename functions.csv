@@ -3181,7 +3181,7 @@ Boxes,"",🚫,,6.0,3200
 CalendarType,"",,,9.0,3200
 EntityPropertyClass,"",🚫,,10.0,3200
 FoldWhile,"Folds while a test holds returning the first failing value",✅,pure,12.2,3200
-MouseAnnotation,"",🚫,,6.0,3200
+MouseAnnotation,"Annotation under the pointer (Null or the default in a widget without a pointer; notavail without a front end)",✅,io,6.0,3200
 RectangleChart3D,"3D chart of cuboids with given widths depths and heights",✅,pure,7.0,3200
 RegionMoment,"Polynomial moment integral of coordinates over a region",✅,pure,10.4,3200
 StringPadRight,"Pads a string on the right to a specified length; a bare list of strings is padded to the longest",✅,pure,10.1,3200
@@ -4263,7 +4263,7 @@ GaussianSymplecticMatrixDistribution,"",,,10.3,4356
 GeoGroup,"",🚫,,10.0,4356
 HeatTemperatureCondition,"",,,12.2,4356
 InputAssumptions,"",🚫,,8.0,4356
-ItemAspectRatio,"",,,6.0,4356
+ItemAspectRatio,"Option of GraphicsGrid specifying the ratio of height to width of each item's region",✅,none,6.0,4356
 KnownUnitQ,"Tests whether an expression is a recognized unit specification",✅,pure,9.0,4356
 LeftVector,"Operator without built-in meaning displayed infix",✅,pure,3.0,4356
 LinearSolveFunction,"",,,5.0,4356
@@ -6466,6 +6466,10 @@ VectorFieldPlots`PolyaFieldPlot,"Legacy package function: the Polya field {Re[f]
 Splines`Spline,"Legacy package graphics primitive: a spline curve of type Cubic, Bezier or CompositeBezier through or controlled by points",✅,pure,2.0,
 Splines`SplineFit,"Legacy package function: the SplineFunction of a Cubic, Bezier or CompositeBezier spline through points",✅,pure,2.0,
 Splines`SplineFunction,"Legacy package object: a fitted spline mapping a parameter to a point on the curve",✅,pure,2.0,
+WorldPlot`WorldPlot,"Legacy package function: a map of the named countries, each shaded by a function of its name, under a projection of latitude and longitude in minutes as Graphics",✅,pure,2.0,
+WorldPlot`Equirectangular,"Legacy package projection: {lon, lat} from a latitude and a longitude",✅,pure,2.0,
+WorldPlot`RandomGrays,"Legacy package shading function: a random GrayLevel for each country",✅,contextual,2.0,
+WorldPlot`RandomColors,"Legacy package shading function: a random RGBColor for each country",✅,contextual,2.0,
 Combinatorica`FromCycles,"The permutation sending each element of a cycle to the next one",✅,pure,6.0,
 Combinatorica`PermutationWithCycle,"The size-n permutation with one given cycle and every other point fixed",✅,pure,6.0,
 Combinatorica`CompleteGraph,"The complete Combinatorica graph on n vertices on the circular embedding",✅,pure,6.0,

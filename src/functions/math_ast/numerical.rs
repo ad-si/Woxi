@@ -2975,7 +2975,22 @@ pub(crate) fn continue_past_machine_range(
     }
   }
   let _done = Done;
-  let exact = call(head, args.iter().map(set_precision_exact).collect());
+  // Only the machine numbers are made exact. An operand that already left
+  // machine range (`Exp[6.*^6]` is about 10^2605766) is an
+  // arbitrary-precision number the arbitrary-precision evaluation takes
+  // as it is: its exact value would be a numerator or denominator of
+  // millions of digits, whose arithmetic took a quarter of a second per
+  // operation (seconds for one FindRoot whose trial point overflows).
+  let exact = call(
+    head,
+    args
+      .iter()
+      .map(|a| match a {
+        Expr::BigFloat(..) => a.clone(),
+        _ => set_precision_exact(a),
+      })
+      .collect(),
+  );
   let machine_part = |part: &Expr| match part {
     Expr::BigFloat(digits, _) => match digits.parse::<f64>() {
       Ok(f) if f.is_finite() && (f != 0.0 || part_is_zero(digits)) => {
@@ -3002,23 +3017,31 @@ pub(crate) fn continue_past_machine_range(
     ))
   };
   crate::push_quiet();
-  let continued = n_eval_arbitrary(&exact, 38.0)
-    .ok()
-    .and_then(|value| machine_number(&value))
-    .or_else(|| {
-      // A function without an arbitrary-precision kernel (`Beta`,
-      // `LucasL`): by its exact value, where that is not itself too large.
-      const LARGEST_EXACT_ARGUMENT: f64 = 1.0e5;
-      let small = |e: &Expr| {
-        crate::functions::math_ast::try_eval_to_f64(e)
-          .is_some_and(|v| v.abs() <= LARGEST_EXACT_ARGUMENT)
-      };
-      if !args.iter().all(small) {
-        return None;
-      }
-      let value = crate::evaluator::evaluate_expr_to_expr(&exact).ok()?;
-      machine_number(&n_eval_arbitrary(&value, 38.0).ok()?)
-    });
+  // A call with an arbitrary-precision operand is evaluated first
+  // (`n_eval_arbitrary` leaves `Power[-7.8*^2605766, 1/2]` as it is).
+  let has_big = args.iter().any(|a| matches!(a, Expr::BigFloat(..)));
+  let continued = if has_big {
+    crate::evaluator::evaluate_expr_to_expr(&exact)
+  } else {
+    Ok(exact.clone())
+  }
+  .and_then(|e| n_eval_arbitrary(&e, 38.0))
+  .ok()
+  .and_then(|value| machine_number(&value))
+  .or_else(|| {
+    // A function without an arbitrary-precision kernel (`Beta`,
+    // `LucasL`): by its exact value, where that is not itself too large.
+    const LARGEST_EXACT_ARGUMENT: f64 = 1.0e5;
+    let small = |e: &Expr| {
+      crate::functions::math_ast::try_eval_to_f64(e)
+        .is_some_and(|v| v.abs() <= LARGEST_EXACT_ARGUMENT)
+    };
+    if !args.iter().all(small) {
+      return None;
+    }
+    let value = crate::evaluator::evaluate_expr_to_expr(&exact).ok()?;
+    machine_number(&n_eval_arbitrary(&value, 38.0).ok()?)
+  });
   crate::pop_quiet();
   continued
 }
@@ -7935,12 +7958,40 @@ pub(crate) fn dft_core(
   let two_pi_over_n = 2.0 * std::f64::consts::PI / nf;
   let mut result = Vec::with_capacity(n);
 
+  // With an integer `b` the twiddle factors are the n-th roots of unity:
+  // reduce `b r s` modulo n and take each root from the first quadrant's
+  // angles, so equal roots get bit-identical values and the large angles
+  // of long lists lose no precision.
+  let roots: Option<Vec<(f64, f64)>> =
+    (exp_sign.fract() == 0.0 && exp_sign.abs() < 1e15).then(|| {
+      (0..n)
+        .map(|k| {
+          // cos and sin of 2 pi k / n through the angle nearest to 0.
+          let (m, neg_sin) = if 2 * k > n { (n - k, true) } else { (k, false) };
+          let (mut sin_a, mut cos_a) = if 4 * m > n {
+            // pi - x keeps sin and negates cos.
+            let (s, c) = (two_pi_over_n * (n - 2 * m) as f64 / 2.0).sin_cos();
+            (s, -c)
+          } else {
+            (two_pi_over_n * m as f64).sin_cos()
+          };
+          if 4 * m == n {
+            (sin_a, cos_a) = (1.0, 0.0);
+          }
+          (if neg_sin { -sin_a } else { sin_a }, cos_a)
+        })
+        .collect()
+    });
+  let b_mod = (exp_sign as i128).rem_euclid(n as i128) as usize;
+
   for s in 0..n {
     let mut sum_re = 0.0;
     let mut sum_im = 0.0;
     for r in 0..n {
-      let angle = two_pi_over_n * exp_sign * (r as f64) * (s as f64);
-      let (sin_a, cos_a) = angle.sin_cos();
+      let (sin_a, cos_a) = match &roots {
+        Some(roots) => roots[(b_mod * ((r * s) % n)) % n],
+        None => (two_pi_over_n * exp_sign * (r as f64) * (s as f64)).sin_cos(),
+      };
       let (ur, ui) = data[r];
       // (ur + ui*i) * (cos_a + sin_a*i) = (ur*cos_a - ui*sin_a) + (ur*sin_a + ui*cos_a)*i
       sum_re += ur * cos_a - ui * sin_a;

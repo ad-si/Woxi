@@ -13869,3 +13869,121 @@ mod independent_components {
     );
   }
 }
+
+mod repeated_edge_and_layered_layouts {
+  use super::*;
+
+  #[test]
+  fn repeated_edges_along_a_chain_are_laid_out_as_a_path_from_its_source() {
+    // Repeated edges do not change the shape: a chain of edge bundles is a
+    // path along a horizontal line, starting at the vertex its directed
+    // edges leave from.
+    clear_state();
+    assert_eq!(
+      interpret("GraphEmbedding[Graph[{2 -> 1, 3 -> 2, 2 -> 1}]]").unwrap(),
+      "{{1., 0.}, {2., 0.}, {0., 0.}}"
+    );
+    assert_eq!(
+      interpret(
+        "GraphPlot[{2 -> 1, 3 -> 2, 2 -> 1, 3 -> 2}, DirectedEdges -> True][[1, 1]]"
+      )
+      .unwrap(),
+      "{{1., 0.}, {2., 0.}, {0., 0.}}"
+    );
+    // A simple directed path also runs from its source.
+    assert_eq!(
+      interpret("GraphEmbedding[Graph[{2 -> 1, 3 -> 2}]]").unwrap(),
+      "{{1., 0.}, {2., 0.}, {0., 0.}}"
+    );
+  }
+
+  #[test]
+  fn layered_side_chain_hangs_right_above_where_it_joins() {
+    // A chain from a second source is not started on the top layer with a
+    // long edge down: it slides down until its last edge is one layer long.
+    clear_state();
+    assert_eq!(
+      interpret(
+        "p = GraphEmbedding[g = Graph[{a -> b, b -> c, c -> d, d -> e, \
+           e -> f, f -> h, x -> y, y -> f, a -> b}]]; \
+         AssociationThread[VertexList[g], p[[All, 2]]]"
+      )
+      .unwrap(),
+      "<|a -> 6., b -> 5., c -> 4., d -> 3., e -> 2., f -> 1., h -> 0., \
+       x -> 3., y -> 2.|>"
+    );
+  }
+
+  #[test]
+  fn large_directed_acyclic_graph_is_spring_embedded() {
+    // Up to 50 vertices a directed acyclic graph is drawn in layers (one
+    // vertex per layer here, so in a narrow band of two columns); a larger
+    // one gets a spring embedding instead.
+    clear_state();
+    let columns = |n: usize| {
+      interpret(&format!(
+        "Length[Union[Round[GraphEmbedding[Graph[Join[\
+           Table[i -> i + 1, {{i, {n} - 1}}], \
+           Table[i -> i + 2, {{i, {n} - 2}}]]]][[All, 1]], 0.01]]]"
+      ))
+      .unwrap()
+    };
+    assert_eq!(columns(40), "2");
+    assert_eq!(columns(60), "60");
+  }
+}
+
+/// Regression: `GraphPlot` drew the edges joining the same two vertices on
+/// top of each other instead of as separate curves.
+mod graph_plot_multiedges {
+  use super::super::case_helpers::assert_case;
+  use super::*;
+
+  #[test]
+  fn repeated_edges_are_curves_of_their_own() {
+    assert_case(
+      "count[g_, opts___] := With[{p = GraphPlot[g, opts]}, \
+       {Length[Cases[p, _BezierCurve, Infinity]], \
+       Cases[p, Arrow[l_List, _] :> l, Infinity]}]; \
+       {count[{1 -> 2, 2 -> 3}], count[{1 -> 2, 2 -> 3, 2 -> 1}], \
+       count[{1 -> 2, 1 -> 2}], count[{1 -> 2, 1 -> 2, 1 -> 2}], \
+       count[{1 -> 2, 2 -> 1}, DirectedEdges -> True]}",
+      "{{0, {{{1, 2}, {2, 3}}}}, {2, {{{2, 3}}}}, {2, {}}, \
+       {2, {{{1, 2}}}}, {2, {}}}",
+    );
+  }
+
+  #[test]
+  fn curves_bow_to_opposite_sides_of_the_edge() {
+    assert_case(
+      "Cases[GraphPlot[{a -> b, b -> a}, VertexCoordinates -> \
+       {{0, 0}, {2, 0}}], BezierCurve[{i_, {x_, y_}, j_}] :> \
+       {i, Round[x, 0.01], Sign[y], j}, Infinity]",
+      "{{1, 1., -1, 2}, {1, 1., 1, 2}}",
+    );
+  }
+
+  #[test]
+  fn curved_edges_are_drawn() {
+    let polylines = |edges: &str| {
+      let svg =
+        interpret(&format!("ExportString[GraphPlot[{edges}], \"SVG\"]"))
+          .unwrap();
+      assert!(!svg.contains("<title>"), "{svg}");
+      svg.matches("<polyline").count()
+    };
+    assert_eq!(polylines("{1 -> 2, 2 -> 3}"), 2);
+    assert_eq!(polylines("{1 -> 2, 2 -> 3, 1 -> 2, 3 -> 2}"), 4);
+  }
+
+  #[test]
+  fn graphics_complex_indices_inside_a_nested_curve() {
+    assert_case(
+      "Normal[GraphicsComplex[{{0, 0}, {4, 0}, {2, 3}}, \
+       {Arrow[BezierCurve[{1, 3, 2}]], Arrow[BSplineCurve[{1, {5, 5}, 2}], \
+       1]}]]",
+      "{Arrow[BezierCurve[{{0, 0}, {2, 3}, {4, 0}}]], \
+       Arrow[BSplineCurve[{{0, 0}, {5, 5}, {4, 0}}], 1]}",
+    );
+  }
+}

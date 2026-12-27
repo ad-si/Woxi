@@ -252,6 +252,10 @@ pub(crate) fn char_width_em(c: char) -> f64 {
     // round sign wider than a letter (0.8 em in the math faces that carry
     // them), so the blanks around ` ⊕ ` keep it clear of its neighbors.
     '\u{2295}'..='\u{22A1}' => 0.8,
+    // The square and round signs (`■`, `□`, `○`, `●`), drawn by a fallback
+    // face, are wider than a letter: a run of them outgrows the generic
+    // advance.
+    '\u{25A0}' | '\u{25A1}' | '\u{25CB}' | '\u{25CF}' => 1237.0 / 2048.0,
     // The angle signs (`∠`, `∡`, `∢`) are not in the embedded face either;
     // the fallback faces that carry them draw them about 0.9 em wide, so a
     // grid cell reading `∠ABC` must not be sized like four plain letters.
@@ -502,6 +506,18 @@ pub(crate) fn text_width(markup: &str, size: f64) -> f64 {
         + spacer_gaps_points(line)
     })
     .fold(0.0, f64::max)
+}
+
+/// The width of a line of label markup in the face the exported SVG draws
+/// it with, its text outside any sized part set at `base` points and each
+/// sized part at its own size.
+pub(crate) fn drawn_text_width(line: &str, base: f64) -> f64 {
+  let glyphs: f64 = sized_visible_chars_at(line, Some(base))
+    .into_iter()
+    .map(|(c, scale)| atkinson_width_em(c) * scale)
+    .sum();
+  (glyphs + tspan_shift_em(line)) * base * weight_scale(line)
+    + spacer_gaps_points(line)
 }
 
 /// The width, in points, of one line of label markup whose parts set their
@@ -1641,6 +1657,12 @@ pub(crate) fn plot_decorations(
       }
     }
   }
+  // A `Rotate[label, θ]` label reaches as far as its turned box.
+  crate::functions::plot::turn_frame_label_extents(
+    &mut d.frame_labels,
+    &mut d.frame_label_lengths,
+    opts.frame_label_rotations,
+  );
   if d.frame_labels[0].is_none() && bottom_graphic_h > 0.0 {
     d.frame_labels[0] = Some(bottom_graphic_h);
   }

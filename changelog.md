@@ -2,6 +2,89 @@
 
 # Unreleased
 
+- `ParametricPlot` and `PolarPlot` honor an explicit `PlotRangePadding`:
+    it widens an explicit `PlotRange` and replaces the default margin
+    around the curve, so primitives drawn just outside the range stay
+    visible.
+- `Fourier` of lists whose length is no power of two takes its roots of
+    unity from reduced angles, so the transform of real data is exactly
+    conjugate-symmetric and matches Wolfram to the last digit.
+- `NDSolve` and `RecurrenceTable` accept a range with a symbolic end
+    (`{t, tmax}`) again, instead of reporting `::dvlen`.
+- `Graphics3D` lights a flat face under a `"Point"` or `"Spot"` light spot by
+    spot, instead of filling each of its triangles in one color, and shows no
+    diagonal seams across such a face when it is translucent.
+- `Subgraph[g, vertices, opts]` passes its trailing Graph options on to
+    the induced subgraph instead of staying unevaluated.
+- Plot tick labels that are pictures (`Graphics[…]`, a `Graph`, an `Image`)
+    are drawn as those pictures below their ticks, and the image grows to
+    fit them.
+- `Rotate[text, θ]` in a `Grid` cell (and so in a `Labeled` caption laid out
+    through a grid) is drawn turned instead of upright.
+- The legacy `WorldPlot`` package loads: `WorldPlot` draws maps of the
+    countries in a list (`World` holds all of them), shaded by a function of
+    their names, under any projection, turned by `WorldRotation` and cut to
+    `WorldRange`, with grid, frame and background.
+- `VectorPlot3D` draws all arrows equally long, so only their color shows the
+    magnitude, unless `VectorScaling -> Automatic` is given. The arrows have
+    Wolfram's sizes and the range is widened to make room for them.
+- A `Grid` with `Frame -> All` keeps all its lines when `Dividers` rules
+    (`Dividers -> {2 -> Red, 2 -> Red}`) restyle only some of them.
+- Woxi Studio restores a saved `Manipulate` value that is only among the
+    choices of a list following another control (`{k, Range[n]}`).
+- The automatic range of a `ParametricPlot3D` curve drops outlying
+    stretches axis by axis, as `Plot` does, so a trajectory whose transient
+    shoots far out is framed where it settles.
+- `Row[…, Frame -> True]` honors `FrameMargins`, as a label in a picture and
+    on its own. The `Background` of a picture label covers its digits as
+    drawn, so a line under a distance label no longer runs through them.
+- A styled `PaneSelector` in a `Grid`, `Column` or `Row` draws its selected
+    pane instead of its source, and reserves the size of its largest pane.
+    `LineSpacing` sets the line pitch of multi-line strings, whose width is
+    now measured correctly when they hold symbols. `ElementData` knows the
+    `"Valence"` of the elements.
+- `Reduce[f[z] == 0 && Abs[z] < r, z]` solves transcendental equations of
+    entire functions (built from polynomials, `Exp`, `Sin`, `Cos`, `Sinh`,
+    `Cosh`) in a disk. It used to answer `False`. Zeros are exact where
+    simple and otherwise `Root[{f, z0}]` objects, and `N` evaluates those for
+    complex `z0` and multiple zeros. `Abs[z] < r` now bounds periodic `Solve`
+    families on both sides, and bounded trigonometric `Reduce` results are
+    in increasing order. (#4449)
+- `LocatorPane` draws its locators on a picture inside a display wrapper
+    (`LocatorPane[pts, Labeled[Plot[…], "time", Bottom]]`), and
+    `ParametricPlot[…, PlotRange -> {min, max}]` keeps the default padding
+    of the horizontal axis.
+- Formulas in the text of a notebook keep the grouping of products written
+    without a sign: `1/(2k)` and `x^(2n)` instead of `1/2k` and `x^2n`.
+- A line along the edge of a `Graphics`' explicit `PlotRange` is drawn at its
+    whole width instead of being cut in half.
+- Woxi Studio wraps long code without spaces inside its cell, where the end
+    of the line used to be cut off at the right edge.
+- Curves of a `Plot` keep their `Tooltip` labels when `Show` resizes the plot
+    or combines it with other graphics. In Woxi Studio, the tooltip of a
+    slanted or curved line shows only near the line, not anywhere in its
+    bounding box.
+- `GraphicsGrid` takes `ItemAspectRatio`, which gives every item a region of
+    that height-to-width ratio with its picture fitted inside. `Alignment`
+    places the pictures of `GraphicsGrid`, `GraphicsRow` and `GraphicsColumn`
+    in their regions. Both options used to be ignored.
+- `Rasterize`, and exports of graphics to bitmap formats, draw uncolored
+    primitives for the white page of the bitmap also in dark mode, where they
+    used to take the dark theme's light foreground and vanish.
+- A `Rotate[label, θ]` frame label or explicit tick label is drawn turned
+    by θ, with room for its turned box, instead of as unrotated text.
+- `Equal` decides exact complex numbers by their exact difference:
+    `(1 + Sqrt[2] I)^2 == -1 + 2 Sqrt[2] I` is `True` instead of staying
+    unevaluated, and an exact value whose machine evaluation carries a
+    rounding residue in its imaginary part no longer compares `False`.
+- `Solve` keeps both solutions of a conjugate pair that lies very close
+    together (a line all but tangent to a circle). The exact system used to
+    reject both, and with machine coefficients the pair was merged into
+    one solution.
+- A tall picture of automatic size leaves enough room for labels overhanging
+    its sides; their outer letters used to be cut off at the picture's edge.
+- A framed `ListPlot` or `ListLinePlot` with a `PlotRange` for only one axis
+    no longer draws an extra line where the data ends on the other axis.
 - A `Button` in a `Grid` row of a `Manipulate`'s controls sits beside the
     control or button before it instead of on a line of its own.
 - Bold tick labels at the edge of a plot are no longer cut off.
@@ -440,6 +523,34 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Solutions of large `NDSolve` systems are looked up and evaluated much
+    faster: an `InterpolatingFunction` applied to a symbol or an exact number
+    no longer reads its whole table.
+- `Graphics[img]` of an `Image` shows the image instead of an empty picture.
+- `Directive[{Red, Dashed}]` styles the primitives of an `Epilog` or
+    `Prolog` like `Directive[Red, Dashed]`.
+- `GraphicsColumn` without an `ImageSize` keeps the widths its pictures set
+    themselves, also when a picture comes from an `If` or a variable, and
+    sizes cells of every plot function (`QuantilePlot`, `SmoothHistogram`,
+    `PairedHistogram`, `ReImPlot`, …) like those of `Plot`.
+- `Show[Histogram[…], …]` spans everything shown vertically, so a density
+    curve rising above the tallest bar is no longer cut off, and keeps the
+    histogram's bins as the horizontal range.
+- A compiled function called in a loop runs about ten times faster: its body
+    is translated once instead of on every call, and complex results are
+    built directly.
+- An entry of a machine complex `Dot` product that is the imaginary unit
+    stays a machine number (`0. + 1.*I`) instead of turning into the exact
+    `I`.
+- A `Grid` or `TableForm` cell with a number format around a styled value
+    (`NumberForm[Style[x, 10], 4]`) sizes its column by the style's font
+    size.
+- Woxi Studio: a `Manipulate` output larger than the `ContentSize` keeps its
+    size and scrolls inside that area, where it used to be scaled down to the
+    width of the cell.
+- Woxi Studio: a slider with an explicit step (`{w, 0, 180, 1}`) keeps it
+    when the body assigns a value between two steps, instead of switching to
+    a hundredth of its range.
 - Woxi Studio sizes the card of a stored checkbox output to its text; long
     captions were cut off at the right edge.
 - Woxi Studio: a slider whose variable the `Manipulate` body sets to

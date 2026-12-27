@@ -24754,6 +24754,30 @@ mod mutated_test_snippets {
     );
   }
 
+  /// The end of the range of `NDSolve` and `RecurrenceTable` may be a
+  /// symbol. Regression: `{t, end}` was read as a list of two variables and
+  /// the functions of one variable reported with `::dvlen`.
+  #[test]
+  fn ranges_with_a_symbolic_end_are_not_lists_of_variables() {
+    for (input, expected) in [
+      (
+        "end = 1; Round[p[1] /. First[NDSolve[{p'[t] == q[t], \
+         q'[t] == 0, p[0] == 1, q[0] == 2}, {p, q}, {t, end}]], 0.001]",
+        "3.",
+      ),
+      (
+        "end = 4; RecurrenceTable[{a[n + 1] == 2 a[n], a[1] == 1}, a, \
+         {n, end}]",
+        "{1, 2, 4, 8}",
+      ),
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(input).unwrap();
+      assert_eq!(result.result, expected, "{input}");
+      assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+  }
+
   // Mutations of seed 10.
   #[test]
   fn seed_10_mutations() {
@@ -50457,9 +50481,12 @@ mod mutated_test_snippets {
   fn seed_1114_1() {
     for (input, expected) in [
       ("Chop[0. + 0. I]", "0"),
+      // wolframscript gives 2.220446049250313*^-16; the last bit of the two
+      // machine values depends on the platform's libm (glibc gives 0., see
+      // conformance_gaps.md).
       (
-        "N[ArcTanh[Sin[1]] - Log[Sec[1] + Tan[1]]]",
-        "2.220446049250313*^-16",
+        "Abs[N[ArcTanh[Sin[1]] - Log[Sec[1] + Tan[1]]]] < 10^-15",
+        "True",
       ),
       (
         r#"MakeExpression["f[x, y]", StandardForm]"#,
@@ -51051,9 +51078,13 @@ mod mutated_test_snippets {
         "Around[UniformDistribution[{a, b}]]",
         "Around[(a + b)/2, (-a + b)/(2*Sqrt[3])]",
       ),
+      // wolframscript gives Around[0., 1.8373372014715832]; the last bit of
+      // the uncertainty depends on the platform's libm (see
+      // conformance_gaps.md).
       (
-        "Around[CauchyDistribution[0, 1]]",
-        "Around[0., 1.8373372014715832]",
+        "Around[CauchyDistribution[0, 1]] /. \
+         Around[v_, u_] :> {v, Abs[u - 1.8373372014715832] < 10^-12}",
+        "{0., True}",
       ),
       (
         "Around[BetaDistribution[2, 2]]",

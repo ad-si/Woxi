@@ -15032,6 +15032,24 @@ mod nearest {
     assert_eq!(interpret("Nearest[{1, 3, 5, 7, 9}, 4]").unwrap(), "{3, 5}");
   }
 
+  // Exact irrational coordinates are measured by their value, and exact
+  // ties among them all count.
+  #[test]
+  fn exact_irrational_points() {
+    assert_eq!(
+      interpret("Nearest[CirclePoints[4], {0, 5}]").unwrap(),
+      "{{1/Sqrt[2], 1/Sqrt[2]}, {-(1/Sqrt[2]), 1/Sqrt[2]}}"
+    );
+    assert_eq!(
+      interpret("Nearest[{{Sqrt[2], 0}, {3, 0}}, {0, 0}]").unwrap(),
+      "{{Sqrt[2], 0}}"
+    );
+    assert_eq!(
+      interpret("Nearest[{{Pi, E}, {3, 0}}, {3, 3}]").unwrap(),
+      "{{Pi, E}}"
+    );
+  }
+
   // Only exact ties count: machine distances a bit apart pick the closer.
   #[test]
   fn machine_near_ties_are_not_ties() {
@@ -25836,6 +25854,50 @@ mod part_assignment_failures {
     assert_eq!(interpret("a = {1,2}; a[[0]] = g; a").unwrap(), "g[1, 2]");
     assert_eq!(interpret("a = f[1,2]; a[[0]] = List; a").unwrap(), "{1, 2}");
     assert_eq!(interpret("a = f[1,2]; a[[0]] = 5; a").unwrap(), "5[1, 2]");
+  }
+
+  /// Regression: a compound head assigned to part 0 was stored as a symbol
+  /// named after its printed form, so reading it back gave a `Symbol`.
+  #[test]
+  fn a_compound_head_assigned_to_part_zero_stays_an_expression() {
+    for (code, expected) in [
+      (
+        "a = {1, 2}; a[[0]] = p[q]; {a, a[[0]], Head[a[[0]]], a[[0]] === p[q]}",
+        "{p[q][1, 2], p[q], p, True}",
+      ),
+      ("a = {1, 2}; a[[0]] = \"s\"; Head[a[[0]]]", "String"),
+      ("a = {1, 2}; a[[0]] = 3; Head[a[[0]]]", "Integer"),
+      ("a = {1, 2}; a[[0]] = #1 + #2 &; a", "3"),
+      (
+        "a = {{1, 2}, {3}}; a[[All, 0]] = p[q]; {a, Head[a[[2, 0]]]}",
+        "{{p[q][1, 2], p[q][3]}, p}",
+      ),
+      // The other parts can still be assigned, and the head replaced again.
+      ("a = {1, 2}; a[[0]] = p[q]; a[[1]] = 7; a", "p[q][7, 2]"),
+      ("a = {1, 2}; a[[0]] = p[q]; a[[0]] = List; a", "{1, 2}"),
+      // A graphic kept there is still a graphic.
+      (
+        "a = {1, 2}; a[[0]] = Graphics[Disk[]]; a[[1]] = 7; \
+         {Head[a[[0]]], a[[0]] === Graphics[Disk[]], a[[1]]}",
+        "{Graphics, True, 7}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  /// `a[[0, i]]` assigns into a compound head.
+  #[test]
+  fn assigning_into_a_compound_head() {
+    for (code, expected) in [
+      ("a = p[q][1, 2]; a[[0, 1]] = z; a", "p[z][1, 2]"),
+      ("a = p[q][1, 2]; a[[0, 0]] = z; a", "z[q][1, 2]"),
+      ("a = p[q][r][1, 2]; a[[0, 0, 1]] = z; a", "p[z][r][1, 2]"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
   }
 
   /// A negative position counts from the end of a call, just as it does for

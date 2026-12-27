@@ -347,10 +347,20 @@ pub(crate) fn split_graph_operands(
   }
 }
 
+/// How far apart, in edge lengths, the control points of neighboring curves
+/// joining the same two vertices sit in a `GraphPlot`: two edges bow out
+/// into a lens 0.18 edge lengths wide.
+const MULTIEDGE_SPREAD: f64 = 0.36;
+
+/// The farthest a control point of such a bundle gets from the straight
+/// edge, in edge lengths.
+const MULTIEDGE_MAX_BOW: f64 = 0.6;
+
 /// The symbolic picture a plain `GraphPlot[…]` evaluates to in Wolfram:
 /// `Graphics[GraphicsComplex[coords, {edges, vertices}], {FormatType ->
 /// TraditionalForm, FrameTicks -> None}]`, with the edges as one indexed
-/// `Arrow` and every vertex as an indexed `Disk`. Demonstrations take it
+/// `Arrow` (repeated ones each as a curved `Arrow[BezierCurve[…]]`) and every
+/// vertex as an indexed `Disk`. Demonstrations take it
 /// apart (`GraphPlot[g][[1, 1]]` for the vertex positions), so the shape
 /// matters, not just the picture. `None` when an edge names an unknown
 /// vertex or the coordinates do not cover every vertex.
@@ -382,6 +392,50 @@ pub fn legacy_graph_plot(
   if !directed {
     pairs.sort_unstable();
   }
+  // Edges joining the same two vertices (either way round) are drawn as
+  // curves bowed apart by their place in the bundle, each its own `Arrow`.
+  let mut bundles: std::collections::HashMap<(usize, usize), usize> =
+    std::collections::HashMap::new();
+  for &(i, j) in pairs.iter().filter(|(i, j)| i != j) {
+    *bundles.entry((i.min(j), i.max(j))).or_default() += 1;
+  }
+  let mut drawn: std::collections::HashMap<(usize, usize), usize> =
+    std::collections::HashMap::new();
+  let mut curves: Vec<Expr> = Vec::new();
+  pairs.retain(|&(i, j)| {
+    let key = (i.min(j), i.max(j));
+    let total = bundles.get(&key).copied().unwrap_or(1);
+    if total < 2 {
+      return true;
+    }
+    let place = drawn.entry(key).or_default();
+    let offset = *place as f64 - (total as f64 - 1.0) / 2.0;
+    *place += 1;
+    // The middle edge of an odd bundle runs straight.
+    if offset == 0.0 {
+      return true;
+    }
+    // The control points sit `MULTIEDGE_SPREAD` edge lengths apart, closer
+    // in a large bundle so that its outermost curves stay near the edge.
+    let outer = (total as f64 - 1.0) / 2.0;
+    let bow = offset * MULTIEDGE_SPREAD.min(MULTIEDGE_MAX_BOW / outer);
+    let ((x1, y1), (x2, y2)) = (coords[key.0 - 1], coords[key.1 - 1]);
+    let control = Expr::List(
+      vec![
+        Expr::Real(f64::midpoint(x1, x2) - (y2 - y1) * bow),
+        Expr::Real(f64::midpoint(y1, y2) + (x2 - x1) * bow),
+      ]
+      .into(),
+    );
+    curves.push(crate::helpers::call1(
+      "BezierCurve",
+      Expr::List(
+        vec![Expr::Integer(i as i128), control, Expr::Integer(j as i128)]
+          .into(),
+      ),
+    ));
+    false
+  });
   // The marker radius scales with the drawing: 71/6280 of its larger
   // extent (Wolfram's value for a two-vertex path of length 2 is 71/3140).
   let extent = |f: fn(&(f64, f64)) -> f64| {
@@ -415,26 +469,33 @@ pub fn legacy_graph_plot(
   );
   let arrow =
     |spec: Expr| crate::helpers::call("Arrow", vec![spec, radius.clone()]);
+  let curved_arrows: Vec<Expr> = curves.into_iter().map(arrow).collect();
   let edge_group = if directed {
     let spec = match pairs.as_slice() {
-      [single] => pair(single),
-      _ => Expr::List(pairs.iter().map(pair).collect()),
+      [single] => Some(pair(single)),
+      [] if !curved_arrows.is_empty() => None,
+      _ => Some(Expr::List(pairs.iter().map(pair).collect())),
     };
-    vec![
+    let mut group = vec![
       crate::helpers::call1(
         "Arrowheads",
         Expr::Identifier("Medium".to_string()),
       ),
       edge_style,
-      arrow(spec),
-    ]
+    ];
+    group.extend(spec.map(arrow));
+    group.extend(curved_arrows);
+    group
   } else {
+    let mut arrows = Vec::with_capacity(curved_arrows.len() + 1);
+    if !pairs.is_empty() || curved_arrows.is_empty() {
+      arrows.push(arrow(Expr::List(pairs.iter().map(pair).collect())));
+    }
+    arrows.extend(curved_arrows);
     vec![
       edge_style,
       crate::helpers::call1("Arrowheads", Expr::Real(0.0)),
-      Expr::List(
-        vec![arrow(Expr::List(pairs.iter().map(pair).collect()))].into(),
-      ),
+      Expr::List(arrows.into()),
     ]
   };
   let mut vertex_group = vec![crate::helpers::call(
@@ -3131,6 +3192,67 @@ fn spanning_tree_children(
   (reached == n).then_some(children)
 }
 
+/// Moves vertices of a longest-path layering (`layer`, every edge of
+/// `forward` pointing to a later layer) to shorten the edges, as the
+/// layering of Wolfram's layered drawings does: a vertex with at least as
+/// many edges (counting repeated ones) to its successors as from its
+/// predecessors slides down until it sits right above its nearest
+/// successor, and one with more from its predecessors slides up right
+/// below the lowest of them. A chain from a source thus hangs right above
+/// where it joins the rest, instead of starting on the top layer with a
+/// long edge down. Every move shortens the edges in total or (a tie) goes
+/// down, so the passes end; the layers are then renumbered from 0.
+fn shorten_layered_edges(
+  graph: &DiGraph<usize, RenderEdgeData>,
+  forward: &[Vec<usize>],
+  layer: &mut [usize],
+) {
+  let n = layer.len();
+  let mut out: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
+  let mut inc: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
+  for e in graph.edge_references() {
+    let (s, d) = (e.source().index(), e.target().index());
+    if s == d || !forward[s].contains(&d) {
+      continue;
+    }
+    match out[s].iter_mut().find(|(w, _)| *w == d) {
+      Some((_, count)) => *count += 1,
+      None => out[s].push((d, 1)),
+    }
+    match inc[d].iter_mut().find(|(u, _)| *u == s) {
+      Some((_, count)) => *count += 1,
+      None => inc[d].push((s, 1)),
+    }
+  }
+  let weight =
+    |edges: &[(usize, usize)]| -> usize { edges.iter().map(|&(_, c)| c).sum() };
+  let mut changed = true;
+  while changed {
+    changed = false;
+    for v in 0..n {
+      let (w_out, w_in) = (weight(&out[v]), weight(&inc[v]));
+      if w_out >= w_in
+        && let Some(nearest) = out[v].iter().map(|&(w, _)| layer[w]).min()
+        && nearest > layer[v] + 1
+      {
+        layer[v] = nearest - 1;
+        changed = true;
+      } else if w_in > w_out
+        && let Some(lowest) = inc[v].iter().map(|&(u, _)| layer[u]).max()
+        && lowest + 1 < layer[v]
+      {
+        layer[v] = lowest + 1;
+        changed = true;
+      }
+    }
+  }
+  if let Some(&top) = layer.iter().min() {
+    for l in layer.iter_mut() {
+      *l -= top;
+    }
+  }
+}
+
 /// A tidy drawing of a rooted tree (in the spirit of Reingold and
 /// Tilford): subtrees are placed side by side as close as their outlines
 /// allow — one unit apart on every level — and a parent sits midway
@@ -3441,6 +3563,7 @@ fn layered_layout(
         }
       }
     }
+    shorten_layered_edges(graph, &forward, &mut layer);
   }
   for l in &mut layer {
     if *l == usize::MAX {
@@ -3833,6 +3956,39 @@ pub(crate) fn computed_graph_embedding(
 /// with springs; the exact cutoff in between is not documented.
 const MAX_TIDY_TREE_VERTICES: usize = 32;
 
+/// The most vertices a directed acyclic graph may have for the automatic
+/// layout to put it in layers; larger ones get a spring-electrical
+/// embedding. Wolfram's front end layers such graphs of 34 and 42 vertices
+/// and spring embeds ones of 51 and 140; the exact cutoff in between is not
+/// documented.
+const MAX_LAYERED_DAG_VERTICES: usize = 50;
+
+/// Whether two edges of `graph` join the same pair of distinct vertices
+/// (in either direction).
+fn has_parallel_edges(graph: &DiGraph<usize, RenderEdgeData>) -> bool {
+  let mut pairs = std::collections::HashSet::new();
+  graph.edge_references().any(|e| {
+    let (s, d) = (e.source().index(), e.target().index());
+    s != d && !pairs.insert((s.min(d), s.max(d)))
+  })
+}
+
+/// A copy of `graph` that keeps only the first edge joining each pair of
+/// vertices (in either direction), the vertices unchanged.
+fn without_parallel_edges(
+  graph: &DiGraph<usize, RenderEdgeData>,
+) -> DiGraph<usize, RenderEdgeData> {
+  let mut pairs = std::collections::HashSet::new();
+  graph.filter_map(
+    |_, &node| Some(node),
+    |idx, edge| {
+      let (s, d) = graph.edge_endpoints(idx)?;
+      let (s, d) = (s.index(), d.index());
+      pairs.insert((s.min(d), s.max(d))).then(|| edge.clone())
+    },
+  )
+}
+
 /// Whether every pair of distinct vertices of `graph` is adjacent and at
 /// least one pair is joined by several edges (antiparallel or repeated).
 fn is_complete_multigraph(graph: &DiGraph<usize, RenderEdgeData>) -> bool {
@@ -3888,6 +4044,18 @@ fn compute_layout(
         _ => (graph_center(graph), false),
       }
     };
+    // Repeated edges (the same step listed once per walk that takes it)
+    // do not change the shape: a chain of such bundles is still laid out
+    // as a path.
+    if tree_children(graph, root).is_none() && has_parallel_edges(graph) {
+      let simple = without_parallel_edges(graph);
+      if let Some(children) = tree_children(&simple, root) {
+        let branching_root = rooted && children[root].len() > 1;
+        if !branching_root && let Some(pts) = path_positions(&simple) {
+          return from_source(pts, rooted.then_some(root));
+        }
+      }
+    }
     if let Some(children) = tree_children(graph, root) {
       // A path lies along a horizontal line, from the end that comes
       // first among the vertices — unless its edges all lead away from a
@@ -3895,7 +4063,7 @@ fn compute_layout(
       // above them like any other tree.
       let branching_root = rooted && children[root].len() > 1;
       if !branching_root && let Some(pts) = path_positions(graph) {
-        return pts;
+        return from_source(pts, rooted.then_some(root));
       }
       // A large tree would crowd its deepest layers into a sliver, so
       // Wolfram spreads it out with a spring-electrical embedding instead
@@ -3927,6 +4095,7 @@ fn compute_layout(
     // circle.
     let small_single_cycle = n <= 8 && graph.edge_count() <= n;
     if !plain_lines
+      && n <= MAX_LAYERED_DAG_VERTICES
       && (rooted || !small_single_cycle)
       && graph.edge_references().all(|e| e.weight().directed)
       && !petgraph::algo::is_cyclic_directed(graph)
@@ -4533,6 +4702,18 @@ fn path_positions(
     }
   }
   Some(pts)
+}
+
+/// A path of [`path_positions`] turned so that it runs from `source`, the
+/// one vertex its directed edges leave from, when that is one of its ends.
+fn from_source(pts: Vec<(f64, f64)>, source: Option<usize>) -> Vec<(f64, f64)> {
+  let last = pts.len() as f64 - 1.0;
+  match source {
+    Some(s) if pts.get(s).is_some_and(|p| p.0 == last) && last > 0.0 => {
+      pts.into_iter().map(|(x, y)| (last - x, y)).collect()
+    }
+    _ => pts,
+  }
 }
 
 /// The vertex of smallest eccentricity (the first such), treating every
@@ -11644,7 +11825,8 @@ pub fn highlight_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 // earlier-position endpoint first — matching wolframscript for generator
 // graphs (CycleGraph, PetersenGraph, ...). Note: wolframscript's edge
 // display order for explicitly-constructed graphs is an igraph artifact
-// that is not replicated.
+// that is not replicated. Subgraph[g, vertices, opts] passes the trailing
+// Graph options on to the resulting graph.
 pub fn subgraph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("Subgraph", args);
   // Subgraph[{e1, e2, …}, vs]: the edge list (rules or edges) stands for
@@ -11663,7 +11845,9 @@ pub fn subgraph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       args[0].clone(),
     ))?;
     if matches!(&g, Expr::FunctionCall { name, .. } if name == "Graph") {
-      return subgraph_ast(&[g, args[1].clone()]);
+      let mut new_args = vec![g];
+      new_args.extend(args[1..].iter().cloned());
+      return subgraph_ast(&new_args);
     }
     return Ok(unevaluated());
   }
@@ -11733,13 +11917,12 @@ pub fn subgraph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if !has_directed {
     edges.sort_by_key(|(k, _)| *k);
   }
-  Ok(call(
-    "Graph",
-    vec![
-      Expr::List(sub_vertices.into()),
-      Expr::List(edges.into_iter().map(|(_, e)| e).collect::<Vec<_>>().into()),
-    ],
-  ))
+  let mut graph_args = vec![
+    Expr::List(sub_vertices.into()),
+    Expr::List(edges.into_iter().map(|(_, e)| e).collect::<Vec<_>>().into()),
+  ];
+  graph_args.extend(args[2..].iter().cloned());
+  Ok(call("Graph", graph_args))
 }
 
 /// KirchhoffGraph[m] / KirchhoffGraph[vertices, m] — build the graph whose

@@ -7727,6 +7727,39 @@ Sign[Round[s[[All, 2]], 0.001]]}}"
     );
   }
 
+  // A conjugate pair of solutions split by a tiny imaginary part (a line
+  // all but tangent to a circle) is two solutions: checking them against
+  // the system used to reject both, and with machine coefficients the
+  // numeric continuation merged them into one.
+  #[test]
+  fn nearly_double_conjugate_pair_of_a_system() {
+    assert_eq!(
+      interpret("Solve[{(x - 3/10)^2 == -1/10^17, y == x}, {x, y}]").unwrap(),
+      "{{x -> (300000000 - I*Sqrt[10])/1000000000, \
+       y -> (300000000 - I*Sqrt[10])/1000000000}, \
+       {x -> (300000000 + I*Sqrt[10])/1000000000, \
+       y -> (300000000 + I*Sqrt[10])/1000000000}}"
+    );
+    assert_eq!(
+      interpret("Quiet[Solve[{(x - 0.3)^2 == -1.*^-17, y == x}, {x, y}]]")
+        .unwrap(),
+      "{{x -> 0.3 - 3.162277660168379*^-9*I, \
+       y -> 0.3 - 3.162277660168379*^-9*I}, \
+       {x -> 0.3 + 3.162277660168379*^-9*I, \
+       y -> 0.3 + 3.162277660168379*^-9*I}}"
+    );
+    // A circle touching a line at machine-number coordinates.
+    assert_eq!(
+      interpret(
+        "Length[Quiet[Solve[{(u - 0.31818181818181834)^2 + \
+         (v - 0.4090909090909094)^2 == 0.43121968093205165^2, \
+         u == -0.5 k, v == 1.5 k}, {u, v, k}]]]"
+      )
+      .unwrap(),
+      "2"
+    );
+  }
+
   // A system that falls apart into separate one-variable problems keeps
   // each root's multiplicity, one factor per group — wolframscript-verified.
   #[test]
@@ -9457,6 +9490,125 @@ mod reduce_univariate_polynomial_inequalities {
 
 // `Element[Piecewise[…], Reals]` holds where the applicable branch is real;
 // an `Indeterminate` branch never is. It used to stay unevaluated.
+// A transcendental entire equation in a disk has finitely many solutions:
+// `Reduce` used to answer `False`.
+mod reduce_entire_function_in_disk {
+  use super::*;
+
+  #[test]
+  fn simple_zeros_as_transcendental_roots() {
+    assert_eq!(
+      interpret("Reduce[Sin[z] == z/2 && Abs[z] < 3, z]").unwrap(),
+      "z == Root[{-1/2*#1 + Sin[#1] & , -1.895494267033981}] || z == 0 || \
+       z == Root[{-1/2*#1 + Sin[#1] & , 1.895494267033981}]"
+    );
+  }
+
+  #[test]
+  fn complex_zeros_in_conjugate_pairs() {
+    assert_eq!(
+      interpret("Reduce[z - Sin[z] + 3/20 == 0 && Abs[z] < 2, z]").unwrap(),
+      "z == Root[{3/20 + #1 - Sin[#1] & , -0.9811216100746346}] || \
+       z == Root[{3/20 + #1 - Sin[#1] & , 0.4680580781227942 - 0.8356461500441879*I}] || \
+       z == Root[{3/20 + #1 - Sin[#1] & , 0.4680580781227942 + 0.8356461500441879*I}]"
+    );
+  }
+
+  #[test]
+  fn bound_written_first_or_reversed() {
+    let expected =
+      interpret("Reduce[Cos[5 z] == Sinh[3 z] && Abs[z] < 2, z]").unwrap();
+    assert_eq!(
+      interpret("Reduce[2 > Abs[z] && Cos[5 z] == Sinh[3 z], z]").unwrap(),
+      expected
+    );
+    assert_eq!(
+      interpret(
+        "Length[{ToRules[Reduce[Cos[5 z] == Sinh[3 z] && Abs[z] < 2, z]]}]"
+      )
+      .unwrap(),
+      "7"
+    );
+  }
+
+  #[test]
+  fn multiple_zeros_listed_once() {
+    assert_eq!(
+      interpret(
+        "Round[{Re[z], Im[z]} /. {ToRules[Reduce[Expand[(z - Sin[z] + 3/20)^2] \
+         == 0 && Abs[z] < 2, z]]} // N, 10^-12]"
+      )
+      .unwrap(),
+      "{{-39244864403/40000000000, 0}, \
+       {468058078123/1000000000000, -208911537511/250000000000}, \
+       {468058078123/1000000000000, 208911537511/250000000000}}"
+    );
+  }
+
+  #[test]
+  fn exact_zeros_stay_exact() {
+    assert_eq!(
+      interpret("Reduce[Exp[z] == 1 && Abs[z] < 7, z]").unwrap(),
+      "z == (-2*I)*Pi || z == 0 || z == (2*I)*Pi"
+    );
+  }
+
+  #[test]
+  fn closed_disk_and_no_zeros() {
+    assert_eq!(
+      interpret("Reduce[Exp[z] == 1 && Abs[z] <= 2 Pi, z]").unwrap(),
+      "z == (-2*I)*Pi || z == 0 || z == (2*I)*Pi"
+    );
+    assert_eq!(
+      interpret("Reduce[Exp[z] == 2 z + 5 && Abs[z] < 1/10, z]").unwrap(),
+      "False"
+    );
+  }
+
+  #[test]
+  fn lower_bound_on_abs_is_not_a_disk() {
+    // `7 < Abs[z]` bounds `Abs[z]` from below: no finite list of zeros.
+    assert_ne!(
+      interpret("Reduce[Exp[z] == 1 && 7 < Abs[z], z]").unwrap(),
+      interpret("Reduce[Exp[z] == 1 && Abs[z] < 7, z]").unwrap()
+    );
+  }
+
+  #[test]
+  fn numeric_value_of_complex_root() {
+    assert_eq!(
+      interpret(
+        "N[Root[{(3/20 + #1 - Sin[#1])^2 &, 0.46805807809846134 + \
+         0.8356461500273599*I}]]"
+      )
+      .unwrap(),
+      "0.4680580781227942 + 0.8356461500441879*I"
+    );
+  }
+}
+
+// `Abs[z] < r` bounds a periodic family on both sides: the members below
+// `-r` used to be kept as an open-ended `C[1] <= 0` condition.
+mod solve_periodic_family_in_disk {
+  use super::*;
+
+  #[test]
+  fn both_ends_bounded() {
+    assert_eq!(
+      interpret("Solve[Sin[z] == 1/2 && Abs[z] < 4, z]").unwrap(),
+      "{{z -> (-7*Pi)/6}, {z -> Pi/6}, {z -> (5*Pi)/6}}"
+    );
+    assert_eq!(
+      interpret("Reduce[Sin[z] == 0 && Abs[z] < 4, z]").unwrap(),
+      "z == -Pi || z == 0 || z == Pi"
+    );
+    assert_eq!(
+      interpret("Reduce[Sin[x] == 0 && -4 < x < 4, x]").unwrap(),
+      "x == -Pi || x == 0 || x == Pi"
+    );
+  }
+}
+
 mod reduce_piecewise_in_reals {
   use super::*;
 
@@ -27589,6 +27741,35 @@ mod find_root_compiled_system {
       "{67919779, 74056033, 80114767, 86135178, 92072908, 98138622, 103758045, 110628414, \
        114119615, 126492200, 116445629, 161369703}"
     );
+  }
+
+  // A small system of large equations (a cubic equation of state coupled
+  // with two vapor-pressure balances) takes its Jacobian from the compiled
+  // gradient: differentiating and simplifying it symbolically took most of
+  // a second per call, so a loop of solves took minutes.
+  #[test]
+  fn small_system_of_large_equations_in_a_loop() {
+    let setup = "ps1 = Exp[70 - 6000/t - 8.4 Log[t] + 6.6*^-6 t^2]; \
+       ps2 = Exp[78 - 6900/t - 9.4 Log[t] + 6.5*^-6 t^2]; \
+       aa = 0.1 + 0.01 y; bb = 0.02 + 0.001 y; \
+       ph1 = Exp[(z - 1) 0.9 - Log[z - bb] - 0.2 aa/bb Log[(z + bb)/z]]; \
+       ph2 = Exp[(z - 1) 1.1 - Log[z - bb] - 0.4 aa/bb Log[(z + bb)/z]]; \
+       eqs[x_] := {z^3 - z^2 + z (aa - bb - bb^2) - aa bb, \
+         ps1 x Exp[(300. - ps1)/t]/ph1 + ps2 (1 - x) Exp[(300. - ps2)/t]/ph2 - 300., \
+         y - ps1 x Exp[(300. - ps1)/t]/(300. ph1)}; \
+       sols = Table[FindRoot[eqs[x] == 0, {z, 0.8, 0.99}, {y, 0.1, 0.9}, \
+         {t, 380, 420}], {x, 0.1, 0.9, 0.1}];";
+    let result = woxi::interpret_with_stdout(&format!(
+      "{setup} {{Length[sols], Max[Table[Abs[eqs[0.1 k] /. sols[[k]]], {{k, 9}}]] < 10^-8, \
+       And @@ Table[0 < (y /. s) < 1 && 0.8 < (z /. s) < 1, {{s, sols}}]}}"
+    ))
+    .unwrap();
+    assert_eq!(result.result, "{9, True, True}");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    let timing =
+      interpret(&format!("{setup} First[AbsoluteTiming[{setup}]] < 5"))
+        .unwrap();
+    assert_eq!(timing, "True");
   }
 }
 

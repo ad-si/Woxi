@@ -1583,6 +1583,13 @@ OS. glibc rounds `Cos[2.0943951023931953]` (`N[2 Pi/3]`) correctly to
 (`CompleteGraph[3]`, …) show it on Linux. Matching Wolfram everywhere would
 need its own trigonometric kernel.
 
+`N[ArcTanh[Sin[1]] - Log[Sec[1] + Tan[1]]]` is `2.220446049250313*^-16` in
+wolframscript and `0.` on Linux, where glibc gives both machine values as
+`1.2261911708835171`.
+
+The uncertainty of `Around[CauchyDistribution[0, 1]]` is
+`1.8373372014715832` in wolframscript and `1.837337201471583` on Linux.
+
 `Sin[4.]` is another case: glibc gives the correctly rounded
 `-0.7568024953079282`, wolframscript `-0.7568024953079283`. It carries into
 `N[Integrate[t Sin[t] E^(-I t), {t, 0, 2}]]`, which is
@@ -7582,6 +7589,20 @@ the caller's options and appends only `AspectRatio -> Automatic` and
 notebooks take apart with `[[1, 3]]` — are identical; only
 `InputForm[plot]`'s option tail differs.
 
+### Legacy `WorldPlot`` maps use other outlines (unverified)
+
+Woxi draws ``WorldPlot`WorldPlot`` from the Natural Earth 1:110m country
+outlines it also uses for `GeoGraphics`, so the list in `World`, the country
+names and every coordinate differ from the package's own `WorldData`
+database, and holes (Lesotho inside South Africa) are not cut out. The
+structure follows the package: `Graphics[{grid, {Tooltip[{shading[name],
+{landmass…}}, name]…}, frame}, AspectRatio -> Automatic]`. Not checked against
+wolframscript: how `WorldRotation -> {lat, lon, rot}` turns the globe (Woxi
+brings `{lat, lon}` to the center, then turns `rot` degrees about it), the
+default `WorldGrid` (Woxi: every 30 degrees, plain lines), the default
+`WorldFrame` (Woxi: the outline of `WorldRange`), how unshaded countries look
+(Woxi: outlines), and which projections besides `Equirectangular` exist.
+
 ### `Graphics` with `Axes` clips its edge tick labels
 
 `Graphics[…, Axes -> True, ImageSize -> {400, 400}]` lays its plotting area out
@@ -7860,6 +7881,19 @@ it crosses the range's edge. Woxi starts the leader at the range's right
 edge. Seen in a Demonstration snapshot; WL's leader optimizer has not been
 measured.
 
+### A framed axis or grid line at the very edge of the data range
+
+`Show[Plot[c, …, Frame -> True, GridLines -> Automatic, PlotRange -> All],
+…, Plot[f, {x, -2, 2}, …]]` where the highest value of `f` is a hair above
+0 (`32 - 32 Tanh[8]`, about `7.2*^-6`, with the data reaching down to
+`-8`): a Demonstration snapshot (Mathematica 14.1) draws neither the
+x-axis hairline at `y = 0` nor the grid line there, though it keeps the
+grid lines at `-2` and `-4` and the y-axis at `x = 0`. Woxi draws both,
+because 0 lies inside the unpadded range by more than its `1e-9` relative
+tolerance. Whether WL uses a wider tolerance, or takes the unpadded
+range of a `Show` from somewhere else, is not yet checked with
+wolframscript.
+
 ### A legend placed at a named corner is aligned to the whole image
 
 `PlotLegends -> Placed[legend, {Right, Top}]` (and the other named
@@ -7903,6 +7937,8 @@ With the same scene both engines place every primitive identically, but:
   - Woxi shades each facet flat with its face normal; WL interpolates vertex
     normals per pixel, so curved surfaces read smooth there and faceted here,
     and a highlight smaller than a facet is lost or smeared.
+    (The flat faces of a `Graphics3D` primitive under a `"Point"` or
+    `"Spot"` light are lit spot by spot, to within a few levels of 255.)
   - WL's camera is perspective, so its specular half vector varies across a
     face (local viewer); Woxi's is the same everywhere. A highlight on a large
     flat face can sit a little off (up to a few levels of 255).
@@ -8558,13 +8594,30 @@ woxi eval 'GraphPlot[Table[If[PrimeQ[n/m], 1, 0], {m, 51}, {n, 51}],
   DirectedEdges -> True]'
 ```
 
-Woxi lays out connected directed acyclic graphs in layers whatever their size.
-Wolfram's front end (from a notebook's stored renderings) does so for the
-graph above up to 34 vertices but switches to a spring-electrical embedding
-at 51 vertices; the exact cutoff was not determined. Within a layer Wolfram
+Woxi lays out connected directed acyclic graphs of up to 50 vertices in
+layers and larger ones with a spring-electrical embedding. Wolfram's front end
+(from notebooks' stored renderings) layers such graphs of 34 and 42 vertices
+and spring embeds ones of 51 and 140; the exact cutoff in between was not
+determined. Within a layer Wolfram
 also orders the vertices differently (vertices without successors tend to
 come first), by a crossing-reduction heuristic that is internal. **Not
 reproducible** from the available output.
+
+### Arrowheads of a tall, labeled layered drawing under `ImageSize -> {w, h}`
+
+```sh
+woxi eval 'ExportString[GraphPlot[Flatten[Table[Rule @@@ Partition[
+  NestWhileList[If[EvenQ[#], #/2, 3 # + 1] &, i, # > 1 &], 2, 1], {i, 2, 17}]],
+  DirectedEdges -> True, VertexLabels -> All, ImageSize -> {500, 500}], "SVG"]'
+```
+
+A graph of more than 20 vertices gets arrowheads 2.5 vertex radii long as a
+fraction of the layout's width. Under an explicit `ImageSize` the vertex
+labels widen the automatic plot range those fractions are measured against,
+so in a narrow layered drawing (a few columns, many layers) the heads come out
+about twice as long as in Wolfram's rendering of the same plot, where they
+stay about 2.5 vertex radii long. Not fixed: how Wolfram's front end sizes the
+plot range around such labels was not determined.
 
 ### GraphPlot's legacy `EdgeRenderingFunction` arguments
 
@@ -8605,14 +8658,16 @@ the two, and `StreamPoints` settings keep Wolfram's proportions to it.
 ### `VectorPlot3D` lays its arrows out differently
 
 Woxi centers one arrow in each cell of an `n`×`n`×`n` grid
-(`VectorPoints -> n`), the longest `0.7 / n` of the box side. wolframscript
+(`VectorPoints -> n`). wolframscript
 samples a staggered lattice with spacing `1 / (2 (n - 1))` of the side and
 drops some of its points (4, 18, 49, 100, 221 arrows for `n = 2 … 6` of a
-uniform field), its longest arrow `0.225, 0.18, 0.164, 0.155, 0.15` of the
-side for `n = 2 … 6` and `0.9 / n` from there on, and widens the range (to
-`±1.222` for `{x, -1, 1}` at `n = 4`). Both size the heads
-(`Arrowheads[{{0.3 L, 1.}}]`) and tubes (`L / 20`) by the longest arrow `L`,
-so only the layout and `L` differ.
+uniform field). Both make the longest arrow `L` `0.225, 0.18, 0.164, 0.155,
+0.15` of the side for `n = 2 … 6` and `0.9 / n` from there on, draw all
+arrows equally long by default, size the heads (`Arrowheads[{{0.3 L, 1.}}]`)
+and tubes (`L / 20`) by `L` and widen the range (to `±1.222` for `{x, -1, 1}`
+at `n = 4`, `±1.2` at `n = 6`), so only the layout differs. The widening for
+other `n` (`1 / (0.9 / L - 1)` half sides) is fitted to those two values, the
+second read off a Mathematica 14.1 rendering.
 
 ### `VectorPlot3D` `VectorScale` arrow lengths (unverified)
 
@@ -8748,6 +8803,12 @@ Still different:
   WL's is scaled (`{0.008, 0}`) and varies with the chart.
 - `PieChart` of several datasets keeps the plain pie's outer radius; WL's
   rings fill a little more of the frame.
+- `PieChart` ring labels (`Labeled[dataset, label, {{θ, r}, {ox, oy}}]`):
+  Woxi applies `{ox, oy}` as a `Text` offset in both directions. A stored
+  Demonstration output (Hill's apportionment) shows WL lifting the labels by
+  `oy` but keeping them centered on `θ` for `ox` from 0.15 to -1.8. Where WL
+  puts a ring label without a position (Woxi: centered in the ring at the
+  top) is unverified.
 - A log x axis (`Histogram[…, {"Log", n}]`) is labeled `0.05, 0.1, 0.5, …`
   where WL writes `0.010, 0.100, 1, 10`.
 - `DiscretePlot`: `ExtentSize`.
@@ -11591,6 +11652,13 @@ fallback. Woxi does not record whether a symbol's value came from `=` or
   (`2/2^t + 2/3^t == 1` gives `-2 - 2*E^(Log[2]*#1 - Log[3]*#1) +
   E^(-(Log[3]*#1) + (Log[2] + Log[3])*#1) &`); Woxi uses `lhs - rhs`
   (`-1 + 2^(1 - #1) + 2/3^#1 &`). The roots agree.
+- `Reduce[f[z] == 0 && Abs[z] < r, z]` for a transcendental entire `f`
+  lists the zeros in the disk (found by the argument principle) as
+  `Root[{f, z0}]` with a complex machine `z0`, ordered by real, then
+  imaginary part. The function `f` is `lhs - rhs` as evaluated, and the
+  order of the disjuncts has not been checked against wolframscript.
+- A lower bound (`Exp[z] == 1 && 7 < Abs[z]`) leaves infinitely many zeros;
+  Woxi answers `False` instead of the periodic family outside the disk.
 - `Root::invrt` is reported when the refined root is more than 10^-6
   (relative) away from `x0`; wolframscript's exact threshold is somewhere
   between 1.6*10^-7 and 4.8*10^-6 for the cases probed.
@@ -13167,8 +13235,11 @@ rule. Still open:
   sine). With an explicit `GridLinesStyle`, WL draws those outermost lines
   in it but the interior ones in a darker default, so the automatic grid
   lines carry two styles; not decoded.
-- `Show[Histogram[…, PlotRange -> All], Plot[…]]`: the combined x range is
-  the union (0..80); WL ends at the histogram's 75.
+- `PlotTheme -> "Classic"` matches a WL rendering in curve color
+  (`Hue[0.67, 0.6, 0.6]`), solid `GrayLevel[0.5]` grid lines, a black frame
+  and serif labels; the hues after the first (stepped by the golden angle),
+  the default curve thickness and the grid line thickness were not checked
+  against `Charting`ResolvePlotTheme["Classic", Plot]`.
 - Label-driven range widening is still missing: `LabelingFunction` /
   `Callout` labels of `ListPlot` do not widen the range (WL makes room so
   the top label is inside), `LabelingFunction -> Above` does not pad the
@@ -14058,6 +14129,15 @@ of a graphics `Text` stays upright. Not verified against `wolframscript`:
 it is open whether the front end does the same for strings outside
 `Text`, for other graphics `Text` labels, and whether
 `SingleLetterItalics -> False` turns it off.
+
+### A lone hyphen as a graphics label is a minus sign
+
+Saved snapshots of a labeled diagram holding `Text[Style["-", 24], pt]` and
+`Text[Style["+", 24], pt]` draw the first as a minus sign exactly as wide as
+the plus, and Woxi now does so for a graphics `Text` whose whole string is
+`"-"`. Not verified against `wolframscript`: it is open whether hyphens
+inside a longer string (`"2024-09"`) and a lone `"-"` outside a graphics
+`Text` are widened too; Woxi keeps the hyphen there.
 
 ### A one-letter string subscripted in a graphics label is drawn upright
 
@@ -15168,6 +15248,25 @@ pictures of a framed grid 9 pixels apart and 4.5 pixels inside the frame
 (the spacing its top-level framed picture grids use). Whether the front
 end's smaller gap comes from the Manipulate pane's base style (grid
 spacings counted in ems of a smaller font) is not yet verified.
+
+### Studio: buttons and tooltips inside a typeset widget body
+
+A Manipulate body that is typeset math, not a picture, draws a `Button`
+inside it as a button plate, and an `Annotation`, `Tooltip` or `Mouseover`
+as its content. Woxi Studio only presses buttons and shows tooltips drawn
+inside a picture, so these stay inert in a typeset body. When pressed in
+Wolfram, a button whose action is a pure function (`Button[s, (r = First[#1]) &]`)
+gets arguments from the front end (its `ButtonSource`, which seems to be
+the label's boxes). Which arguments those are is not yet verified, so
+Woxi does not emulate the call.
+
+The box forms Woxi now gives `Button` (`ButtonBox[…, ButtonFunction :> …]`)
+and `Mouseover` (`PaneSelectorBox[{False -> …, True -> …},
+Dynamic[CurrentValue["MouseOver"]], ImageSize -> All]`) follow the front
+end's documented structure. Their exact option lists have not been checked
+against `wolframscript`. In a kernel without a front end, `MouseAnnotation[]`
+answers like `MousePosition` (`FrontEndObject::notavail`, `$Failed`), which
+is not yet verified either.
 
 ### Grazing intersections of coarsely sampled 3D surfaces
 

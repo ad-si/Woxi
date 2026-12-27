@@ -3317,6 +3317,40 @@ mod interpreter_tests {
   }
 
   #[test]
+  fn test_grid_cell_constants_draw_letterlike_glyphs_double_struck() {
+    // Regression: a `Grid` text cell typesets its expression through
+    // `expr_to_svg_markup`, which returned the glyph of a constant (`ⅈ` of
+    // `1 + I`, `ⅇ` of `E^x`) raw. The embedded fonts lack those glyphs, so
+    // the renderer drew the whole cell in a fallback face, larger than the
+    // cells beside it. They must be drawn as the double-struck stand-in
+    // letters, as in every other piece of typeset text.
+    for (code, letter) in [
+      ("Grid[{{Style[\"z\", Italic], \" = \", 1 + I}}]", 'i'),
+      ("Grid[{{x + 2 I}}]", 'i'),
+      ("Grid[{{E^x}}]", 'e'),
+    ] {
+      clear_state();
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      assert!(
+        !svg.contains('\u{2147}') && !svg.contains('\u{2148}'),
+        "{code}: the raw U+2147/U+2148 glyph must not be drawn:\n{svg}"
+      );
+      assert!(
+        svg.contains(&format!(
+          "<tspan font-style=\"normal\" font-weight=\"800\" fill=\"none\" \
+           stroke=\"currentColor\" stroke-width=\"0.035em\">{letter}</tspan>"
+        )),
+        "{code}: the constant must be drawn as a double-struck \
+         \"{letter}\":\n{svg}"
+      );
+    }
+    // `π` is in the embedded fonts and stays as it is.
+    clear_state();
+    let svg = interpret("ExportString[Grid[{{Pi}}], \"SVG\"]").unwrap();
+    assert!(svg.contains(">π</text>"), "{svg}");
+  }
+
+  #[test]
   fn test_manipulate_row_style_symbolic_divide_svg_renders_as_fraction() {
     // Regression (Wolfram Demonstrations Project "Diagrammatic
     // Representations of Scientific Formulas"): a `Manipulate`'s
@@ -7626,6 +7660,64 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_curve_tooltips_survive_show() {
+    // `Show` redraws the plots it is given. Regression: the redrawn curves
+    // lost their `Tooltip` labels, whether merged with another plot or
+    // layered with plain graphics.
+    let count = |code: &str, tip: &str| {
+      clear_state();
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      let hex = tip.bytes().fold(String::new(), |mut acc, b| {
+        use std::fmt::Write;
+        let _ = write!(acc, "{b:02x}");
+        acc
+      });
+      svg.matches(&format!("woxi-tip-{hex}\"")).count()
+    };
+    let plot = "Plot[{Tooltip[x, \"line\"], x^2, Tooltip[x^3, \"cubic\"]}, \
+                {x, 0, 1}]";
+    for code in [
+      format!("Show[{plot}, ImageSize -> 300]"),
+      format!("Show[{plot}, Plot[1 - x, {{x, 0, 1}}]]"),
+      format!("Show[Plot[1 - x, {{x, 0, 1}}], {plot}]"),
+      format!("Show[{plot}, Graphics[Point[{{0, 0}}]]]"),
+      format!("Show[Graphics[Point[{{0, 0}}]], {plot}]"),
+    ] {
+      assert!(count(&code, "line") > 0, "{code}");
+      assert!(count(&code, "cubic") > 0, "{code}");
+    }
+    // Curves without a label get none.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Show[Plot[{x, x^2}, {x, 0, 1}], \
+       Graphics[Point[{0, 0}]]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(!svg.contains("woxi-tip-"));
+  }
+
+  #[test]
+  fn test_grid_tooltip_cells_are_marked_as_hover_regions() {
+    // `Tooltip[label, tip]` cells of a `Grid` are grouped under a hover id
+    // carrying the tip (hex-encoded), also when wrapped in `Item`; plain
+    // cells and empty tips are not. Regression: grid cells dropped the tip.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Grid[{{Tooltip[Style[\"ab\", Red], \"first\"], \"cd\",        Item[Tooltip[\"ef\", \"third\"]], Tooltip[\"gh\", \"\"]}}], \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(svg.matches("woxi-tip-").count(), 2, "{svg}");
+    // "first" and "third".
+    assert!(svg.contains("woxi-tip-6669727374\""), "{svg}");
+    assert!(svg.contains("woxi-tip-7468697264\""), "{svg}");
+    // The group holds the label's own text.
+    let start = svg.find("woxi-tip-6669727374").unwrap();
+    let group = &svg[start..start + svg[start..].find("</g>").unwrap()];
+    assert!(group.contains(">ab</text>"), "{group}");
+    assert!(!group.contains(">cd</text>"), "{group}");
+  }
+
+  #[test]
   fn test_tooltip_label_shows_private_use_characters_visibly() {
     // A tooltip label is shown in an ordinary UI font, which has no glyph
     // for Wolfram's private-use characters. Regression: `\[Wolf]` (U+F720)
@@ -9532,6 +9624,31 @@ font-size=\"90%\">i</tspan>"
         .unwrap(),
       "Hold[\\!\\(\\*FormBox[RowBox[{\"g\", \"(\", RowBox[{\"x\", \",\", \"y\", \",\", \"z\"}], \")\"}], TraditionalForm]\\)]",
     );
+  }
+
+  #[test]
+  fn test_to_string_of_held_form_wrapper_typesets_held_content() {
+    // HoldForm prints as its bare content in OutputForm, so a held
+    // TraditionalForm is typeset like the unheld one, and what it holds
+    // stays unevaluated: the Limit is a `lim`, not its value.
+    clear_state();
+    assert_eq!(
+      interpret(
+        "ToString[HoldForm[TraditionalForm[Limit[(x - 1)/(x^2 - 1), x -> 1]]]]"
+      )
+      .unwrap(),
+      "DisplayForm[FormBox[RowBox[{UnderscriptBox[lim, RowBox[{x, →, 1}]],  , FractionBox[RowBox[{x, -, 1}], RowBox[{SuperscriptBox[x, 2], -, 1}]]}], TraditionalForm]]",
+    );
+    assert_eq!(
+      interpret("ToString[HoldForm[StandardForm[1 + 1]]]").unwrap(),
+      "DisplayForm[RowBox[{1, +, 1}]]",
+    );
+    assert_eq!(
+      interpret("ToString[HoldForm[TeXForm[1 + 1]]]").unwrap(),
+      "1+1",
+    );
+    // Any other held expression still prints as its content.
+    assert_eq!(interpret("ToString[HoldForm[1 + 1]]").unwrap(), "1 + 1");
   }
 
   #[test]
