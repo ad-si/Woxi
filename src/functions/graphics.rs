@@ -262,6 +262,20 @@ fn dark_theme_ink() -> Color {
   parse_hex_color(DARK_THEME.stroke_default).unwrap_or(BLACK)
 }
 
+/// Whether dark ink reads better than light ink on `bg`.
+fn is_light(bg: &Color) -> bool {
+  0.299 * bg.r + 0.587 * bg.g + 0.114 * bg.b > 0.5
+}
+
+/// The color of text without one of its own on an explicit `Background`:
+/// black where the dark theme's light ink would vanish on a light panel,
+/// `None` where the theme's ink is readable.
+fn ink_on_text_background(background: Option<Color>) -> Option<Color> {
+  background
+    .filter(|bg| crate::is_dark_mode() && bg.a >= 0.5 && is_light(bg))
+    .map(|_| BLACK)
+}
+
 /// Keeps the default ink readable on a picture's explicit `Background`,
 /// restoring the surrounding picture's ink when dropped. A picture without
 /// one (or with a mostly transparent one) shares its surroundings' ink.
@@ -271,8 +285,7 @@ impl PictureInkGuard {
   fn new(background: Option<&Color>) -> Self {
     let previous = PICTURE_INK.get();
     if let Some(bg) = background.filter(|c| c.a >= 0.5) {
-      let luminance = 0.299 * bg.r + 0.587 * bg.g + 0.114 * bg.b;
-      PICTURE_INK.set(Some(if luminance > 0.5 {
+      PICTURE_INK.set(Some(if is_light(bg) {
         BLACK
       } else {
         dark_theme_ink()
@@ -13220,6 +13233,25 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
   };
   if hidden {
     return;
+  }
+  // A label still in the default ink is read against its own panel.
+  let ink = default_ink();
+  let on_panel = inner_frame
+    .as_ref()
+    .map_or(frame_opts, |(opts, _)| &opts[..]);
+  if (
+    local_style.color.r,
+    local_style.color.g,
+    local_style.color.b,
+  ) == (ink.r, ink.g, ink.b)
+    && let Some(dark) = ink_on_text_background(
+      option_value(on_panel, "Background")
+        .or_else(|| option_value(&args[1..], "Background"))
+        .and_then(parse_background_color)
+        .or(local_style.text_background),
+    )
+  {
+    local_style.color = dark;
   }
   if frame_opts.is_empty()
     && args.len() == 2
@@ -28842,7 +28874,9 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         // The color reaches the rules the content draws in `currentColor`
         // too — a fraction bar, a radical's sign and vinculum — not only
         // its glyphs, as Wolfram sets them all in the font color.
-        if let Some(color) = font_color {
+        if let Some(color) =
+          font_color.or_else(|| ink_on_text_background(background))
+        {
           elements.push_str(&format!(
             "<g fill=\"{rgb}\" color=\"{rgb}\"{}>{}</g>",
             color.opacity_attr(),
@@ -42621,13 +42655,24 @@ fn is_relative_font_size_name(name: &str) -> bool {
   matches!(name, "Larger" | "Smaller")
 }
 
-/// Extract style info from a Style[content, directives...] cell.
+/// Extract style info from a Style[content, directives...] cell. Text on a
+/// `Background` that no level of the styling colors gets an ink that is
+/// readable on it.
 fn extract_cell_style(cell: &Expr) -> CellTextStyle<'_> {
+  let mut style = written_cell_style(cell);
+  style.color = style
+    .color
+    .or_else(|| ink_on_text_background(style.background));
+  style
+}
+
+/// The style a cell's own `Style` wrappers spell out.
+fn written_cell_style(cell: &Expr) -> CellTextStyle<'_> {
   // `Invisible[Style[…]]` — the wrapper outside the styling.
   if let Some(inner) = peel_invisible(cell) {
     return CellTextStyle {
       hidden: true,
-      ..extract_cell_style(inner)
+      ..written_cell_style(inner)
     };
   }
   if let Expr::FunctionCall { name, args } = cell
@@ -42784,7 +42829,7 @@ fn extract_cell_style(cell: &Expr) -> CellTextStyle<'_> {
     if matches!(content, Expr::FunctionCall { name, args }
       if is_style_wrapper(name) && !args.is_empty())
     {
-      let inner = extract_cell_style(content);
+      let inner = written_cell_style(content);
       // A relative inner size scales the outer one.
       let (font_size, relative_size) =
         match (inner.relative_size, outer.relative_size) {
@@ -59866,6 +59911,7 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
         "none".to_string()
       } else {
         color
+          .or_else(|| ink_on_text_background(st.text_background))
           .map_or_else(|| theme().text_primary.to_string(), Color::to_svg_rgb)
       },
       size: st.font_size,

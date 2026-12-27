@@ -1097,7 +1097,6 @@ pub(crate) struct NestedQuadrature {
 impl NestedQuadrature {
   /// Evaluations after which another method is to be tried.
   const BUDGET: u64 = 4_000_000;
-  const START_PANELS: usize = 4;
 
   /// `None` when a part does not compile.
   pub(crate) fn new(
@@ -1168,39 +1167,55 @@ impl NestedQuadrature {
       // samples as roughness.
       self.level(depth + 1, position, &points, (goal * 1e-2).max(1e-13))
     };
-    let mut panels = Vec::new();
-    for ends in points.windows(2).filter(|w| w[0] != w[1]) {
-      let width = (ends[1] - ends[0]) / Self::START_PANELS as f64;
-      for k in 0..Self::START_PANELS {
-        let a = ends[0] + width * k as f64;
-        let b = if k + 1 == Self::START_PANELS {
-          ends[1]
-        } else {
-          a + width
-        };
-        panels.push(gk11_panel(&f, a, b, 0)?);
-      }
+    globally_adaptive(&f, points, goal, &|| {
+      self.evaluations.get() > Self::BUDGET
+    })
+  }
+}
+
+/// The integral of `f` between successive `points` to the relative tolerance
+/// `goal`: the Gauss–Kronrod panel with the largest error is halved until the
+/// summed error meets it. `None` when `f` has no value at a node, when the
+/// panels cannot be halved any further, or once `exhausted`.
+pub(crate) fn globally_adaptive(
+  f: &impl Fn(f64) -> Option<f64>,
+  points: &[f64],
+  goal: f64,
+  exhausted: &dyn Fn() -> bool,
+) -> Option<f64> {
+  const START_PANELS: usize = 4;
+  let mut panels = Vec::new();
+  for ends in points.windows(2).filter(|w| w[0] != w[1]) {
+    let width = (ends[1] - ends[0]) / START_PANELS as f64;
+    for k in 0..START_PANELS {
+      let a = ends[0] + width * k as f64;
+      let b = if k + 1 == START_PANELS {
+        ends[1]
+      } else {
+        a + width
+      };
+      panels.push(gk11_panel(f, a, b, 0)?);
     }
-    loop {
-      let size: f64 = panels.iter().map(|p| p.value.abs()).sum();
-      let error: f64 = panels.iter().map(|p| p.error).sum();
-      if error <= goal * size {
-        return Some(panels.iter().map(|p| p.value).sum());
-      }
-      let (worst, _) = panels
-        .iter()
-        .enumerate()
-        .max_by(|(_, a), (_, b)| a.error.total_cmp(&b.error))?;
-      let p = panels.swap_remove(worst);
-      let middle = f64::midpoint(p.a, p.b);
-      if self.evaluations.get() > Self::BUDGET
-        || (p.b - p.a).abs() <= 1e-14 * middle.abs().max(f64::MIN_POSITIVE)
-      {
-        return None;
-      }
-      panels.push(gk11_panel(&f, p.a, middle, 0)?);
-      panels.push(gk11_panel(&f, middle, p.b, 0)?);
+  }
+  loop {
+    let size: f64 = panels.iter().map(|p| p.value.abs()).sum();
+    let error: f64 = panels.iter().map(|p| p.error).sum();
+    if error <= goal * size {
+      return Some(panels.iter().map(|p| p.value).sum());
     }
+    let (worst, _) = panels
+      .iter()
+      .enumerate()
+      .max_by(|(_, a), (_, b)| a.error.total_cmp(&b.error))?;
+    let p = panels.swap_remove(worst);
+    let middle = f64::midpoint(p.a, p.b);
+    if exhausted()
+      || (p.b - p.a).abs() <= 1e-14 * middle.abs().max(f64::MIN_POSITIVE)
+    {
+      return None;
+    }
+    panels.push(gk11_panel(f, p.a, middle, 0)?);
+    panels.push(gk11_panel(f, middle, p.b, 0)?);
   }
 }
 

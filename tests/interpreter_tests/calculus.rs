@@ -33655,6 +33655,76 @@ mod nintegrate_box_cubature {
     assert!(odd.abs() < 1e-12, "{odd}");
   }
 
+  // A smooth weight over a `Boole` region is integrated slice by slice with
+  // the weight compiled once; an evaluated `NIntegrate` per outer sample
+  // took seconds for a sum of exponentials like the last one.
+  #[test]
+  fn smooth_weight_over_boole_region() {
+    let start = std::time::Instant::now();
+    for (code, expected) in [
+      (
+        "NIntegrate[u Exp[-2 u] v^2 Exp[-3 v] Boole[u >= v], {u, 0, 50}, \
+         {v, 0, 50}]",
+        0.0088,
+      ),
+      // The boundary leaves the box through its top partway across.
+      (
+        "NIntegrate[x y Boole[x + y < 1], {x, 0, 2}, {y, 0, 3/4}]",
+        0.039_550_781_25,
+      ),
+      // 2 Pi BesselI[1, 1]
+      (
+        "NIntegrate[Exp[x] Boole[x^2 + y^2 < 1], {x, -1, 1}, {y, -1, 1}]",
+        3.550_999_378_424_361_8,
+      ),
+      // The region is empty.
+      (
+        "1 + NIntegrate[x y Boole[x + y > 5], {x, 0, 1}, {y, 0, 1}]",
+        1.0,
+      ),
+      // Symmetric in u and v, so half the square of the single integral.
+      (
+        "With[{f = Function[s, s^2 (40 Exp[-9 s] + 3 s^2 Exp[-4 s] + \
+         s^3 Exp[-2 s] + s^4 Exp[-7 s/2] + 5 s Exp[-5 s])]}, \
+         NIntegrate[f[u] f[v] Boole[u >= v], {u, 0, 60}, {v, 0, 60}]]",
+        {
+          let single: f64 = 40.0 * 2.0 / 9f64.powi(3)
+            + 3.0 * 24.0 / 4f64.powi(5)
+            + 120.0 / 2f64.powi(6)
+            + 720.0 / 3.5f64.powi(7)
+            + 5.0 * 6.0 / 5f64.powi(4);
+          single * single / 2.0
+        },
+      ),
+    ] {
+      assert_rel(code, expected, 1e-8);
+    }
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+  }
+
+  // A complex coefficient switched off by a zero factor leaves `0. + 0.*I`
+  // in the integrand, which is still a real one: the iterated integral came
+  // out as `0.333… + 0.*I`.
+  #[test]
+  fn vanishing_complex_term_keeps_iterated_integral_real() {
+    for (code, expected) in [
+      (
+        "NIntegrate[(x + 0 (-2.5)^1.5 y) Boole[x >= y], {x, 0, 1}, \
+         {y, 0, 1}]",
+        1.0 / 3.0,
+      ),
+      ("NIntegrate[x + 0 (-2.5)^1.5 y, {x, 0, 1}, {y, 0, 1}]", 0.5),
+    ] {
+      assert_rel(code, expected, 1e-9);
+    }
+    // A complex integrand stays complex.
+    assert_eq!(
+      interpret("Round[NIntegrate[x + 2. I y, {x, 0, 1}, {y, 0, 1}], 1/100]")
+        .unwrap(),
+      "1/2 + I"
+    );
+  }
+
   // The kink heads still take the breakpoint-scanning nested path.
   #[test]
   fn boole_region_unchanged() {

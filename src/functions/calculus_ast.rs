@@ -28902,7 +28902,7 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if !olo.is_finite() || !ohi.is_finite() {
       return Ok(unevaluated("NIntegrate", args));
     }
-    let integrand0 = args[0].clone();
+    let integrand0 = drop_zero_imaginary_parts(&args[0]);
     let fixed_box = constant_box(
       &std::iter::once(&args[1])
         .chain(inner_ranges.iter())
@@ -29109,26 +29109,34 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // function, …), and — the part that matters for correctness, not just
     // speed — get back how many True/False crossings the inner slice has,
     // not just its resulting measure.
-    let boole_shape =
-      if let (Expr::FunctionCall { name, args: bargs }, [Expr::List(items)]) =
-        (&integrand0, inner_ranges.as_slice())
-        && name == "Boole"
-        && bargs.len() == 1
-        && items.len() == 3
-        && matches!(&items[0], Expr::Identifier(_))
-      {
-        let Expr::Identifier(ivar) = &items[0] else {
-          unreachable!()
-        };
-        Some((
-          bargs[0].clone(),
-          ivar.clone(),
-          items[1].clone(),
-          items[2].clone(),
-        ))
-      } else {
-        None
-      };
+    //
+    // `weight Boole[cond]` with a smooth weight goes the same way: the
+    // weight, compiled once in both variables, is integrated over the
+    // intervals of the slice.
+    let boole_shape = if let [Expr::List(items)] = inner_ranges.as_slice()
+      && let [Expr::Identifier(ivar), ilo, ihi] = &items[..]
+      && let Some((cond, weight)) = split_boole_factors(&integrand0)
+    {
+      let shape =
+        |weight| (cond.clone(), ivar.clone(), ilo.clone(), ihi.clone(), weight);
+      match weight {
+        None => Some(shape(None)),
+        Some(w)
+          if max_points.is_none()
+            && monitor.is_none()
+            && !may_have_kinks(&w) =>
+        {
+          crate::functions::ode_ast::CompiledReal::new(
+            &w,
+            &[ivar.clone(), ovar.clone()],
+          )
+          .map(|w| shape(Some(w)))
+        }
+        Some(_) => None,
+      }
+    } else {
+      None
+    };
     // `(measure, crossing count)` at outer sample `x`. The count is always
     // 0 outside the `Boole`-shape fast path — there's no way to recover it
     // from a generic reduction that only ever returns a single number —
@@ -29143,7 +29151,7 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
       slices.quadratics.is_some().then_some(slices)
     });
     let measure_and_crossings = |x: f64| -> Option<(f64, usize)> {
-      if let Some((cond, ivar, ilo_e, ihi_e)) = &boole_shape {
+      if let Some((cond, ivar, ilo_e, ihi_e, weight)) = &boole_shape {
         let x_expr = Expr::Real(x);
         let eval_bound = |e: &Expr| {
           crate::functions::math_ast::try_eval_to_f64(
@@ -29161,7 +29169,15 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
           let cond_x = crate::syntax::substitute_variable(cond, &ovar, &x_expr);
           boole_exact_measure_with_crossings(&cond_x, ivar, ilo, ihi)?
         };
-        Some((interval_total(&intervals), signature))
+        let value = match weight {
+          None => interval_total(&intervals),
+          Some(w) => intervals
+            .iter()
+            .map(|&(a, b)| slice_integral(w, x, a, b))
+            .sum::<Option<f64>>()
+            .or_else(|| inner_eval(x))?,
+        };
+        Some((value, signature))
       } else {
         Some((inner_eval(x)?, 0))
       }
@@ -31444,9 +31460,77 @@ fn boole_exact_measure(
     .map(|(intervals, _, _)| interval_total(&intervals))
 }
 
+/// `expr` with every machine complex number whose imaginary part is zero
+/// (`0. + 0.*I`, what a complex coefficient times a vanishing factor leaves)
+/// replaced by its real part, so that a real integrand is recognized as one.
+fn drop_zero_imaginary_parts(expr: &Expr) -> Expr {
+  if !expr_contains_imaginary_unit(expr) {
+    return expr.clone();
+  }
+  if let Some((re, 0.0)) =
+    crate::functions::math_ast::try_extract_complex_float(expr)
+  {
+    return Expr::Real(re);
+  }
+  crate::syntax::map_children(expr, &drop_zero_imaginary_parts)
+}
+
+/// The integral of the compiled `weight(v, outer)` over `v` in `[a, b]`, a
+/// slice of an iterated integral's region; `None` when it does not converge
+/// within a few thousand evaluations.
+fn slice_integral(
+  weight: &crate::functions::ode_ast::CompiledReal,
+  outer: f64,
+  a: f64,
+  b: f64,
+) -> Option<f64> {
+  const BUDGET: u32 = 5_000;
+  let evaluations = std::cell::Cell::new(0);
+  crate::functions::nintegrate_methods::globally_adaptive(
+    &|v: f64| {
+      evaluations.set(evaluations.get() + 1);
+      Some(weight.eval(&[v, outer])).filter(|w| w.is_finite())
+    },
+    &[a, b],
+    1e-10,
+    &|| evaluations.get() > BUDGET,
+  )
+}
+
 /// The summed length of disjoint intervals.
 fn interval_total(intervals: &[(f64, f64)]) -> f64 {
   intervals.iter().map(|(a, b)| b - a).sum()
+}
+
+/// An integrand `Boole[cond]` or `weight Boole[cond]` as its condition and
+/// its weight (`None` for the bare indicator). Several `Boole` factors hold
+/// together where their conjunction does. `None` without a `Boole` factor.
+fn split_boole_factors(integrand: &Expr) -> Option<(Expr, Option<Expr>)> {
+  let mut conditions = Vec::new();
+  let mut rest = Vec::new();
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(integrand)
+  {
+    match &factor {
+      Expr::FunctionCall { name, args }
+        if name == "Boole" && args.len() == 1 =>
+      {
+        conditions.push(args[0].clone());
+      }
+      _ => rest.push(factor),
+    }
+  }
+  let condition = match conditions.len() {
+    0 => return None,
+    1 => conditions.pop()?,
+    _ => call("And", conditions),
+  };
+  let weight = match rest.len() {
+    0 => None,
+    1 => rest.pop(),
+    _ => Some(call("Times", rest)),
+  };
+  Some((condition, weight))
 }
 
 /// A one-dimensional `NIntegrate` of a product with a single `Boole[cond]`
@@ -31461,44 +31545,13 @@ fn nintegrate_boole_product(
   lo: f64,
   hi: f64,
 ) -> Result<Option<Expr>, InterpreterError> {
-  let Expr::FunctionCall {
-    name,
-    args: factors,
-  } = integrand
-  else {
+  let Some((condition, Some(rest))) = split_boole_factors(integrand) else {
     return Ok(None);
-  };
-  if name != "Times" {
-    return Ok(None);
-  }
-  let is_boole = |f: &Expr| matches!(f, Expr::FunctionCall { name, args } if name == "Boole" && args.len() == 1);
-  // Several `Boole` factors hold together where their conjunction does.
-  let conditions: Vec<Expr> = factors
-    .iter()
-    .filter_map(|f| match f {
-      Expr::FunctionCall { name, args }
-        if name == "Boole" && args.len() == 1 =>
-      {
-        Some(args[0].clone())
-      }
-      _ => None,
-    })
-    .collect();
-  let condition = match conditions.len() {
-    0 => return Ok(None),
-    1 => conditions.into_iter().next().unwrap(),
-    _ => call("And", conditions),
   };
   let Some((intervals, _, _)) =
     boole_exact_measure_with_crossings(&condition, var_name, lo, hi)
   else {
     return Ok(None);
-  };
-  let rest: Vec<Expr> =
-    factors.iter().filter(|f| !is_boole(f)).cloned().collect();
-  let rest = match rest.len() {
-    1 => rest.into_iter().next().unwrap(),
-    _ => call("Times", rest),
   };
   let mut total = 0.0;
   for (a, b) in intervals {
@@ -31970,6 +32023,8 @@ fn integrand_samples_complex(f: &Expr, outer: &Expr, inner: &[Expr]) -> bool {
       return matches!(
         crate::evaluator::evaluate_expr_to_expr(&call("N", vec![f.clone()])),
         Ok(v) if expr_contains_imaginary_unit(&v)
+          && crate::functions::math_ast::try_extract_complex_float(&v)
+            .is_none_or(|(_, im)| im != 0.0)
       );
     };
     let Expr::List(items) = first else {

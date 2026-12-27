@@ -2,6 +2,14 @@
 
 # Unreleased
 
+- `NIntegrate` over a two-dimensional region given by a `Boole` factor
+    (`f[x, y] Boole[x >= y]`) compiles the other factors, which makes it up
+    to a few hundred times faster, and a term with a complex coefficient
+    that is switched off no longer turns the result into `… + 0.*I`.
+- Text with a light `Background` and no color of its own is drawn in black
+    in dark mode, where it used to be light gray on white.
+- `\[ExponentialE]` and `\[ImaginaryI]` show as `ⅇ` and `ⅈ` in the code
+    cells of Woxi Studio instead of an empty box.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
