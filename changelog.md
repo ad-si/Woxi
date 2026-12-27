@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- `RecurrenceTable` of a recurrence that divides by its previous term
+    (`b[n + 1] == (2/b[n] + b[n])/2`) no longer prints a spurious
+    `Power::infy` message.
+- `Mesh -> All` in a joined `ListPlot` or `ListLinePlot` marks a point with
+    no finite neighbor, such as the only point of a one-point list, which
+    used to be left out.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,

@@ -30067,6 +30067,19 @@ mod plot3d {
       assert_eq!(svg.matches("<circle").count(), 3);
     }
 
+    // A point with no finite neighbor has no line to draw, yet `Mesh -> All`
+    // still marks it: a one-point list shows its dot, and so does a point
+    // cut off from the rest by a gap. Without the mesh nothing is drawn.
+    #[test]
+    fn list_plot_mesh_all_marks_isolated_points() {
+      let svg = export_svg("ListPlot[{11.}, Joined -> True, Mesh -> All]");
+      assert_eq!(svg.matches("<circle").count(), 1, "{svg}");
+      let svg = export_svg("ListLinePlot[{1, None, 3, 4}, Mesh -> All]");
+      assert_eq!(svg.matches("<circle").count(), 3, "{svg}");
+      let svg = export_svg("ListPlot[{11.}, Joined -> True]");
+      assert_eq!(svg.matches("<circle").count(), 0, "{svg}");
+    }
+
     // A joined curve leaving the plot range: `Mesh -> All` marks the points
     // of the drawn curve, so the last dot sits where the line is cut off at
     // the edge, not at the out-of-range point pinned to the edge at its own
