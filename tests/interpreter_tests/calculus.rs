@@ -13771,6 +13771,65 @@ mod ndsolve {
   }
 
   #[test]
+  fn event_locator_list_of_events_with_directions() {
+    // "Event" -> {f1, f2} watches both functions, each restricted by the
+    // matching "Direction" entry. x = 1 + t - t^2/2: x - 1 starts at zero
+    // (no crossing) and falls through zero at t = 2, which Direction 1
+    // ignores; x itself falls through zero at t = 1 + Sqrt[3].
+    assert_eq!(
+      interpret(
+        "stop = Infinity; \
+         sol = NDSolve[{x''[t] == -1, x[0] == 1, x'[0] == 1}, x, \
+         {t, 0, 5}, Method -> {\"EventLocator\", \
+         \"Event\" -> {x[t] - 1, x[t]}, \"Direction\" -> {1, -1}, \
+         \"EventAction\" :> Throw[stop = t, \"StopIntegration\"]}]; \
+         {Round[stop, 0.001], Round[x[\"Domain\"] /. sol, 0.001]}"
+      )
+      .unwrap(),
+      "{2.732, {{{0., 2.732}}}}"
+    );
+    // Direction 0 (either way) for the first event fires at t = 2.
+    assert_eq!(
+      interpret(
+        "stop = Infinity; \
+         NDSolve[{x''[t] == -1, x[0] == 1, x'[0] == 1}, x, {t, 0, 5}, \
+         Method -> {\"EventLocator\", \"Event\" -> {x[t] - 1, x[t]}, \
+         \"Direction\" -> {0, -1}, \
+         \"EventAction\" :> Throw[stop = t, \"StopIntegration\"]}]; \
+         Round[stop, 0.001]"
+      )
+      .unwrap(),
+      "2."
+    );
+  }
+
+  #[test]
+  fn event_locator_single_direction() {
+    // A scalar "Direction" applies to the one event. x - 1/2 starts
+    // positive and only falls through zero, at t = 1 + Sqrt[2]: Direction 1
+    // never fires and the whole domain is integrated, Direction -1 stops
+    // at the fall.
+    assert_eq!(
+      interpret(
+        "sol = NDSolve[{x''[t] == -1, x[0] == 1, x'[0] == 1}, x, \
+         {t, 0, 5}, Method -> {\"EventLocator\", \"Event\" -> x[t] - 1/2, \
+         \"Direction\" -> 1}]; Round[x[\"Domain\"] /. sol, 0.001]"
+      )
+      .unwrap(),
+      "{{{0., 5.}}}"
+    );
+    assert_eq!(
+      interpret(
+        "sol = NDSolve[{x''[t] == -1, x[0] == 1, x'[0] == 1}, x, \
+         {t, 0, 5}, Method -> {\"EventLocator\", \"Event\" -> x[t] - 1/2, \
+         \"Direction\" -> -1}]; Round[x[\"Domain\"] /. sol, 0.001]"
+      )
+      .unwrap(),
+      "{{{0., 2.414}}}"
+    );
+  }
+
+  #[test]
   fn event_locator_follows_indexed_unknowns() {
     // Unknowns written as indexed heads (`x[1]`, `x[2]`) are renamed while
     // integrating; the event must be renamed with them, or it never fires.

@@ -498,6 +498,7 @@ pub(super) fn ndsolve_implicit_curve(
       raw_events.push(RawStateEvent {
         condition: wargs[0].clone(),
         action: wargs[1].clone(),
+        direction: 0,
       });
       continue;
     }

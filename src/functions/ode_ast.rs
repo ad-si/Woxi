@@ -2847,24 +2847,28 @@ fn ndsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // The event of an `EventLocator` method names the unknowns the same way
   // the equations do, so it follows them through both renamings.
-  let event = event.map(|e| {
-    let renamed = |expr: &Expr| {
-      let expr = if idx_renames.is_empty() {
-        expr.clone()
-      } else {
-        rename_indexed_vars(expr, &idx_renames)
+  let event: Vec<RawStateEvent> = event
+    .into_iter()
+    .map(|e| {
+      let renamed = |expr: &Expr| {
+        let expr = if idx_renames.is_empty() {
+          expr.clone()
+        } else {
+          rename_indexed_vars(expr, &idx_renames)
+        };
+        if renames.is_empty() {
+          expr
+        } else {
+          rename_compound_heads(&expr, &renames)
+        }
       };
-      if renames.is_empty() {
-        expr
-      } else {
-        rename_compound_heads(&expr, &renames)
+      RawStateEvent {
+        condition: renamed(&e.condition),
+        action: renamed(&e.action),
+        direction: e.direction,
       }
-    };
-    RawStateEvent {
-      condition: renamed(&e.condition),
-      action: renamed(&e.action),
-    }
-  });
+    })
+    .collect();
 
   // Every shape — one equation or a coupled system, linear or not — goes
   // through the same integrator. A single scalar equation used to take a
@@ -2902,8 +2906,8 @@ fn ndsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A system of algebraic equations plus unit-speed conditions on the
   // derivatives is an implicit curve rather than an initial value problem.
   let starting = shooting_starting_conditions(opts);
-  let solved = match ndsolve_system(&positional, event.as_ref(), &starting) {
-    Ok(None) if event.is_none() => {
+  let solved = match ndsolve_system(&positional, &event, &starting) {
+    Ok(None) if event.is_empty() => {
       match curve::ndsolve_implicit_curve(&positional) {
         // A complex-valued system is solved as the real system of its parts.
         Ok(None) => complex_ode::ndsolve_complex_split(&positional),
@@ -5632,7 +5636,7 @@ fn shooting_starting_conditions(opts: &[Expr]) -> Vec<Expr> {
   Vec::new()
 }
 
-fn parse_event_locator_option(opts: &[Expr]) -> Option<RawStateEvent> {
+fn parse_event_locator_option(opts: &[Expr]) -> Vec<RawStateEvent> {
   for opt in opts {
     let (Expr::Rule {
       pattern,
@@ -5659,6 +5663,7 @@ fn parse_event_locator_option(opts: &[Expr]) -> Option<RawStateEvent> {
     }
     let mut event = None;
     let mut action = None;
+    let mut direction = None;
     for item in &items[1..] {
       if let Expr::Rule {
         pattern,
@@ -5676,6 +5681,9 @@ fn parse_event_locator_option(opts: &[Expr]) -> Option<RawStateEvent> {
           Expr::String(s) | Expr::Identifier(s) if s == "EventAction" => {
             action = Some(replacement.as_ref().clone());
           }
+          Expr::String(s) | Expr::Identifier(s) if s == "Direction" => {
+            direction = Some(replacement.as_ref().clone());
+          }
           _ => {}
         }
       }
@@ -5684,7 +5692,7 @@ fn parse_event_locator_option(opts: &[Expr]) -> Option<RawStateEvent> {
       operands: vec![lhs, rhs],
       operators: vec![ComparisonOp::Equal],
     };
-    let condition = event.map(|e| match &e {
+    let to_condition = |e: Expr| match &e {
       Expr::Comparison {
         operands,
         operators,
@@ -5701,16 +5709,43 @@ fn parse_event_locator_option(opts: &[Expr]) -> Option<RawStateEvent> {
       }
       _ if is_logical_event(&e) => e,
       _ => equation(e, Expr::Integer(0)),
-    });
-    if let Some(condition) = condition {
-      return Some(RawStateEvent {
-        condition,
-        action: action
-          .unwrap_or_else(|| Expr::String("StopIntegration".to_string())),
-      });
-    }
+    };
+    let Some(event) = event else {
+      continue;
+    };
+    // `"Event" -> {f1, f2, …}` watches every function, each with the
+    // matching entry of a `"Direction" -> {d1, d2, …}` list (or the one
+    // direction given for all): 1 fires only where the function rises
+    // through zero, -1 only where it falls, 0 (the default) either way.
+    let events: Vec<Expr> = match &event {
+      Expr::List(es) => es.to_vec(),
+      e => vec![e.clone()],
+    };
+    let direction_of = |i: usize| -> i8 {
+      let d = match &direction {
+        Some(Expr::List(ds)) => ds.get(i),
+        Some(d) => Some(d),
+        None => None,
+      };
+      match d.and_then(nval_to_f64) {
+        Some(v) if v > 0.0 => 1,
+        Some(v) if v < 0.0 => -1,
+        _ => 0,
+      }
+    };
+    let action =
+      action.unwrap_or_else(|| Expr::String("StopIntegration".to_string()));
+    return events
+      .into_iter()
+      .enumerate()
+      .map(|(i, e)| RawStateEvent {
+        condition: to_condition(e),
+        action: action.clone(),
+        direction: direction_of(i),
+      })
+      .collect();
   }
-  None
+  Vec::new()
 }
 
 /// Whether an event is a logical condition (a comparison, a connective or
@@ -7259,7 +7294,7 @@ fn reduce_index(
 
 fn ndsolve_system(
   args: &[Expr],
-  event: Option<&RawStateEvent>,
+  event: &[RawStateEvent],
   starting: &[Expr],
 ) -> Result<Option<Expr>, InterpreterError> {
   // Domain {x, xmin, xmax}, or the shorthand {x, xmax} that integrates
@@ -7281,7 +7316,7 @@ fn ndsolve_system(
       // method when to quit, so without one it's left unevaluated like
       // any other pattern this solver doesn't cover.
       let max = if is_infinity(&domain_items[2]) {
-        if event.is_none() && !mentions_head(&args[0], "WhenEvent") {
+        if event.is_empty() && !mentions_head(&args[0], "WhenEvent") {
           return Ok(None);
         }
         f64::INFINITY
@@ -7383,6 +7418,7 @@ fn ndsolve_system(
           raw_state_events.push(RawStateEvent {
             condition: c.clone(),
             action: action.clone(),
+            direction: 0,
           });
         }
         continue;
@@ -7392,6 +7428,7 @@ fn ndsolve_system(
         None if wargs.len() == 2 => raw_state_events.push(RawStateEvent {
           condition: wargs[0].clone(),
           action: wargs[1].clone(),
+          direction: 0,
         }),
         None => return Ok(None),
       }
@@ -7407,10 +7444,11 @@ fn ndsolve_system(
   } else {
     Vec::new()
   };
-  if let Some(ev) = event {
+  for ev in event {
     raw_state_events.push(RawStateEvent {
       condition: ev.condition.clone(),
       action: ev.action.clone(),
+      direction: ev.direction,
     });
   }
   let time_events_empty =
@@ -7556,7 +7594,7 @@ fn ndsolve_system(
     &mut hidden,
     &mut dummy_subs,
     x_name,
-    event.is_none(),
+    event.is_empty(),
   );
 
   // An algebraic constraint — an equation with no derivative in it — that
@@ -7607,14 +7645,14 @@ fn ndsolve_system(
     &mut hidden,
     &mut dummy_subs,
     x_name,
-    event.is_none(),
+    event.is_empty(),
   );
 
   // A constraint with no closed-form solution (index-1 DAE): its unknown is
   // found by Newton iteration whenever the residuals are evaluated.
   if let Some((mut eq_idxs, mut fis)) = find_numeric_constraints(&odes, &funcs)
   {
-    if event.is_some() {
+    if !event.is_empty() {
       return Ok(None);
     }
     eq_idxs.sort_unstable_by(|a, b| b.cmp(a));
@@ -8132,6 +8170,7 @@ fn ndsolve_system(
       let raw = RawStateEvent {
         condition: explicit_highest(&raw.condition),
         action: raw.action,
+        direction: raw.direction,
       };
       StateEvent::new(raw, &funcs, x_name, &var_names)
     })
@@ -9436,6 +9475,9 @@ impl TimeEvent {
 struct RawStateEvent {
   condition: Expr,
   action: Expr,
+  /// For a crossing: 1 fires only where the residual rises through zero,
+  /// -1 only where it falls, 0 either way.
+  direction: i8,
 }
 
 /// How a state event's condition is watched while integrating.
@@ -9475,6 +9517,8 @@ struct StateEvent {
   /// crossing happens (over the state placeholders).
   guard: Option<Expr>,
   action: Expr,
+  /// See [`RawStateEvent::direction`].
+  direction: i8,
   active: std::cell::Cell<bool>,
 }
 
@@ -9561,6 +9605,7 @@ impl StateEvent {
       trigger,
       guard,
       action: raw.action,
+      direction: raw.direction,
       active: std::cell::Cell::new(true),
     }
   }
@@ -9607,7 +9652,13 @@ impl StateEvent {
   fn fires(&self, prev: f64, next: f64) -> bool {
     match self.trigger {
       StateTrigger::Crossing(_) => {
-        (prev < 0.0 && next >= 0.0) || (prev > 0.0 && next <= 0.0)
+        let rising = prev < 0.0 && next >= 0.0;
+        let falling = prev > 0.0 && next <= 0.0;
+        match self.direction {
+          1 => rising,
+          -1 => falling,
+          _ => rising || falling,
+        }
       }
       StateTrigger::Condition(_) => prev < 0.0 && next > 0.0,
     }
