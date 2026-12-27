@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- Graphics stored in a notebook show their text labels (`PlotLabel`,
+    `AxesLabel`, `FrameLabel`, tick labels) without quote marks or the
+    `FormBox` they are saved in.
+- A `FrameLabel` moves closer to the tick labels when `ImagePadding` is
+    slightly too tight for it, instead of being cut off.
 - Characters such as `\[LeftBracketingBar]` that are drawn as another glyph
     take the room of that glyph in typeset text, so a caption reading
     `|KE|` no longer leaves a gap before what follows.
