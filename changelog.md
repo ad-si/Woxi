@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- Woxi Studio lets a `Locator[Dynamic[pos]]` without a setter be dragged
+    on the picture wherever it is drawn (also by a function the
+    `Initialization` defines), writing the point back to `pos`, a part of a
+    variable, or a list of those (`Dynamic[{x, y}]`).
+- `NDSolve` and `RecurrenceTable` accept a range `{t, tmax}` whose end is a
+    symbol instead of reporting a false `dvlen` message.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
