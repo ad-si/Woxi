@@ -59068,6 +59068,26 @@ mod grid_frame_and_background {
     }
   }
 
+  /// A bare style for one direction of `Dividers -> {xspec, yspec}` rules
+  /// every line of that direction in that style. Regression: such a style
+  /// was ignored, so `Dividers -> {Thick, Thick}` drew no line at all.
+  #[test]
+  fn dividers_bare_style_per_direction() {
+    let svg = export_svg(
+      r#"Grid[{{"a", "b"}, {"c", "d"}}, Dividers -> {Thick, Thick}]"#,
+    );
+    let lines = grid_lines(&svg);
+    assert_eq!(lines.len(), 6, "{svg}");
+    assert!(svg.contains(r#"stroke-width="2""#), "{svg}");
+
+    let svg =
+      export_svg(r#"Grid[{{"a", "b"}, {"c", "d"}}, Dividers -> {Red, None}]"#);
+    let lines = grid_lines(&svg);
+    assert_eq!(lines.len(), 3, "{svg}");
+    assert!(lines.iter().all(|l| l.0 == l.2), "only vertical: {svg}");
+    assert!(svg.contains("rgb(255,0,0)"), "{svg}");
+  }
+
   /// `Dividers -> Center` rules only the boundaries *between* cells, so the
   /// same grid keeps its outer edges open.
   #[test]
