@@ -86445,6 +86445,30 @@ mod grid_repeating_decimal_alignment {
     assert!(text_x(&svg, "37.5") < text_x(&svg, "7.25"), "{svg}");
   }
 
+  /// Regression: an `ItemStyle` setting the items' size (or a named style)
+  /// wraps every item in `Style`, and such items fell back to being
+  /// centered in a column aligned on `"."`, so their decimal points no
+  /// longer lined up.
+  #[test]
+  fn decimal_points_line_up_with_sized_item_style() {
+    for style in ["{\"Label\", 13}", "13", "FontSize -> 18", "\"Label\""] {
+      let svg = export_svg(&format!(
+        "Grid[{{{{\"a\", NumberForm[1.5, {{10, 2}}]}}, \
+         {{\"b\", NumberForm[12.5, {{10, 2}}]}}, {{\"c\", 135.25}}}}, \
+         Alignment -> {{{{Left, \".\"}}}}, ItemStyle -> {style}]"
+      ));
+      // Each extra integer digit starts the number one (scaled) character
+      // further left, so the dots share one position.
+      let (x1, x2, x3) = (
+        text_x(&svg, "1.50"),
+        text_x(&svg, "12.50"),
+        text_x(&svg, "135.25"),
+      );
+      assert!(x2 < x1 && x3 < x2, "{style}: {svg}");
+      assert!(((x1 - x2) - (x2 - x3)).abs() < 1e-6, "{style}: {svg}");
+    }
+  }
+
   /// A half-open `PlotRange -> {0, Automatic}` on a plot is a vertical
   /// range, not an `{x, y}` pair; layering a `Graphics` on it with `Show`
   /// used to collapse the horizontal range and drop the whole curve
