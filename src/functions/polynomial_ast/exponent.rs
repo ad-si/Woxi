@@ -168,6 +168,15 @@ pub fn exponent_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // A number is no form: every term is its zeroth power.
+  if crate::functions::predicate_ast::is_numeric_q(&args[1]) {
+    return exponent_ast(&{
+      let mut zeroth = args.to_vec();
+      zeroth[0] = Expr::Integer(1);
+      zeroth[1] = Expr::Identifier("Exponent`x".to_string());
+      zeroth
+    });
+  }
   // Exponent[expr, form, h] applies h to the list of the distinct
   // exponents: `Exponent[x^-2 + x, x, Plus]` is -1, and `h[]` for 0.
   if let Some(h) = args.get(2)
@@ -211,6 +220,13 @@ pub fn exponent_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(exponent_of_form(args));
     }
   };
+
+  let opaque = functions_as_constants(&args[0], var);
+  if let Some(opaque) = opaque {
+    let mut args = args.to_vec();
+    args[0] = opaque;
+    return exponent_ast(&args);
+  }
 
   // Exponent[0, x] has no exponents: Max[] is -Infinity, Min[] Infinity.
   if matches!(&args[0], Expr::Integer(0)) {
@@ -271,6 +287,67 @@ pub fn exponent_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(build_max_expr(exprs));
     }
     Ok(unevaluated("Exponent", args))
+  }
+}
+
+/// The expression with a constant in place of every other function of the
+/// variable, such as `Sin[x]`, or `None` if there is none. Only `Exponent`
+/// reads them as zeroth powers: for the solvers they are no polynomials.
+fn functions_as_constants(expr: &Expr, var: &str) -> Option<Expr> {
+  if is_constant_wrt(expr, var) {
+    return None;
+  }
+  let each = |items: &[Expr]| -> Option<Vec<Expr>> {
+    let replaced: Vec<Option<Expr>> = items
+      .iter()
+      .map(|i| functions_as_constants(i, var))
+      .collect();
+    replaced.iter().any(Option::is_some).then(|| {
+      replaced
+        .into_iter()
+        .zip(items)
+        .map(|(new, old)| new.unwrap_or_else(|| old.clone()))
+        .collect()
+    })
+  };
+  match expr {
+    Expr::Identifier(_) | Expr::List(_) => None,
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => functions_as_constants(operand, var).map(neg1),
+    Expr::BinaryOp { op, left, right }
+      if matches!(
+        op,
+        BinaryOperator::Plus
+          | BinaryOperator::Minus
+          | BinaryOperator::Times
+          | BinaryOperator::Divide
+          | BinaryOperator::Power
+      ) =>
+    {
+      let mut parts = each(&[(**left).clone(), (**right).clone()])?.into_iter();
+      Some(Expr::BinaryOp {
+        op: *op,
+        left: Box::new(parts.next()?),
+        right: Box::new(parts.next()?),
+      })
+    }
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Plus" | "Times" | "Power") =>
+    {
+      each(args).map(|parts| call(name, parts))
+    }
+    Expr::FunctionCall { .. }
+    | Expr::CurriedCall { .. }
+    | Expr::Comparison { .. } => {
+      // Distinct functions stay distinct, so that none cancel.
+      Some(Expr::Identifier(format!(
+        "Exponent`f{}",
+        expr_to_string(expr).replace(|c: char| !c.is_alphanumeric(), "$")
+      )))
+    }
+    _ => None,
   }
 }
 
