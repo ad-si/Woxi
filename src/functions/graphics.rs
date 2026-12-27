@@ -91742,7 +91742,7 @@ mod manipulate_traditional_form_choice_svg_tests {
     else {
       panic!("expected a discrete control");
     };
-    assert!(delimiters.is_empty());
+    assert_eq!(delimiters, Vec::<usize>::new());
   }
 
   #[test]
