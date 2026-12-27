@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- In `Graphics3D`, hidden edges of a `Polygon` no longer show as stubs
+    across the faces in front of them, most visibly at the corners of a
+    solid put together from polyhedra. Polygon outlines are drawn over a
+    face only up to about 0.4 % of the box diagonal in front of them, as in
+    the Wolfram front end, instead of the 1.5 % that holds for a `Line`.
 - A `Rotate[label, θ]` frame label or explicit tick label is drawn turned
     by θ, with room for its turned box, instead of as unrotated text.
 - `Equal` decides exact complex numbers by their exact difference:

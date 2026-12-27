@@ -328,7 +328,7 @@ pub(crate) struct Triangle {
   pub vertex_colors: Option<[(u8, u8, u8); 3]>,
   /// Whether the face is part of a `Polygon` rather than of the surface of
   /// a solid (a `Cylinder`, a `Sphere`, …): its outline edges are drawn
-  /// with the depth offset of a `Line` (see `outline_draw_slots`).
+  /// with a depth offset toward the viewer (see `outline_draw_slots`).
   pub polygon: bool,
 }
 
@@ -1088,10 +1088,9 @@ fn line_draw_slots(
 ///
 /// `lift` is the depth offset toward the viewer the edges of opaque
 /// polygons (see `Triangle::polygon`) are drawn with, as `line_draw_slots`
-/// lifts a line: the Wolfram front end draws the outline of a `Polygon`
-/// like a `Line`, so an edge lying just behind a thin solid in front of it
-/// (the rim of a panel sunk a little into the rod laid along it) is still
-/// drawn over it. The outlines of solids (the rim of a roller tucked just
+/// lifts a line (see `OUTLINE_DEPTH_OFFSET`), so an edge lying just behind
+/// a thin solid in front of it (the rim of a panel sunk a little into the
+/// rod laid along it) is still drawn over it. The outlines of solids (the rim of a roller tucked just
 /// under a table top) and of translucent faces are not lifted.
 ///
 /// Each edge gets its slot and the latest slot it could be drawn at
@@ -1398,6 +1397,15 @@ const OUTLINE_HALO_PX: f64 = 0.75;
 /// Wolfram front end wherever it lies less than about this far inside the
 /// disks, and hidden where it lies deeper.
 const LINE_DEPTH_OFFSET: f64 = 1.5e-2;
+
+/// The depth offset toward the viewer that the outline edges of opaque
+/// polygons are drawn with, as a fraction of the diagonal of the plot box
+/// (see `outline_draw_slots`), much smaller than that of a `Line`. In a
+/// solid put together from polyhedra, hidden edges run inward from the
+/// corners on its silhouette, sinking slowly behind the front faces: the
+/// Wolfram front end draws only the first few pixels of them, up to a depth
+/// of about 0.4 % of the diagonal.
+const OUTLINE_DEPTH_OFFSET: f64 = 4e-3;
 
 /// The most a line is lifted (see `line_draw_slots`) over a translucent
 /// face, or a translucent line over any face, as a fraction of the face's
@@ -25511,7 +25519,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         owners,
         &camera,
         OUTLINE_HALO_PX / scale.abs().max(1e-300),
-        depth_quantum * 1e3 * LINE_DEPTH_OFFSET,
+        depth_quantum * 1e3 * OUTLINE_DEPTH_OFFSET,
       )
     };
     let placed = place_outlines(&outline_segs, &outline_owners);
