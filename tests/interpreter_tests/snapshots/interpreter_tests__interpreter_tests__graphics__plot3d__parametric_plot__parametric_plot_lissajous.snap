@@ -1,6 +1,5 @@
 ---
 source: tests/interpreter_tests/graphics.rs
-assertion_line: 27213
 expression: "export_svg(\"ParametricPlot[{Sin[2 t], Sin[3 t]}, {t, 0, 2 Pi}]\")"
 ---
 <svg width="360" height="360" viewBox="0 0 3600 3600" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">

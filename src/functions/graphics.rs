@@ -1,7 +1,9 @@
 use super::*;
 use crate::evaluator::evaluate_expr_to_expr;
 use crate::functions::math_ast::try_eval_to_f64;
-use crate::functions::plot::{DEFAULT_HEIGHT, DEFAULT_WIDTH, parse_image_size};
+use crate::functions::plot::{
+  DEFAULT_HEIGHT, DEFAULT_WIDTH, ExplicitTick, parse_image_size,
+};
 
 /// Dash length for the "Small" named size in Dashing directives.
 /// This is the default dash segment length used by Dashed, Dotted, etc.
@@ -41,6 +43,11 @@ fn rescale_relative_point_sizes(primitives: &mut [Primitive], factor: f64) {
     }
   }
 }
+
+/// How far a drawing reaches past an explicit plot range by default: half
+/// the width of a default stroke, so a line along the range's edge shows
+/// whole.
+const EDGE_BLEED: f64 = 0.5;
 
 /// Half of the one-pixel minimum diameter of a drawn point.
 pub(crate) const MIN_POINT_RADIUS: f64 = 0.5;
@@ -4692,7 +4699,12 @@ fn collect_primitives(
         "BezierCurve" if !args.is_empty() => {
           let before = prims.len();
           parse_bezier(args, &style.stroked(), prims);
-          if prims.len() == before {
+          // A curve through a single point (`BezierCurve[{{0, 0}}]`) is
+          // valid but too short to draw anything, like `Line[{{0, 0}}]`.
+          if prims.len() == before
+            && !is_empty_list(&args[0])
+            && expr_to_point_list(&args[0]).is_none()
+          {
             errors.push(format!("Coordinate {} should be a pair of numbers, or a list of pairs of numbers.", expr_to_string(&args[0])));
           }
         }
@@ -4706,7 +4718,12 @@ fn collect_primitives(
         "BSplineCurve" if !args.is_empty() => {
           let before = prims.len();
           parse_bspline(args, &style.stroked(), prims);
-          if prims.len() == before {
+          // A curve through a single point (`BSplineCurve[{{0, 0}}]`) is
+          // valid but too short to draw anything, like `Line[{{0, 0}}]`.
+          if prims.len() == before
+            && !is_empty_list(&args[0])
+            && expr_to_point_list(&args[0]).is_none()
+          {
             errors.push(format!("Coordinate {} should be a pair of numbers, or a list of pairs of numbers.", expr_to_string(&args[0])));
           }
         }
@@ -13259,6 +13276,17 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
     }
     other => other,
   };
+  // A label that is only a hyphen (the `-` beside an electrode, opposite a
+  // `+`) is set as an operator: Wolfram draws a minus sign as wide as the
+  // plus. A hyphen within a longer string stays as it is.
+  let minus_label;
+  let content = match content {
+    Expr::String(s) if s.trim() == "-" => {
+      minus_label = Expr::String(s.replace('-', "\u{2212}"));
+      &minus_label
+    }
+    other => other,
+  };
   // `Style[Invisible[…], dirs…]` — the wrapper inside the styling.
   let content = match peel_invisible(content) {
     Some(inner) => {
@@ -18888,14 +18916,14 @@ fn parse_frame_tick_modes(value: &Expr) -> [EdgeTicks; 4] {
   }
 }
 
-/// Explicit tick lists (`{pos, …}` / `{pos, label}` entries) a `FrameTicks`
-/// value gives per edge, in bottom, left, top, right order. Edges given as
+/// Explicit tick lists (`{pos, …}` / `{pos, label}` entries, which may state
+/// their mark's length and style) a `FrameTicks` value gives per edge, in bottom, left, top, right order. Edges given as
 /// anything else (`Automatic`, `None`, `All`) hold `None`.
-fn parse_frame_tick_lists(value: &Expr) -> [Option<Vec<(f64, String)>>; 4] {
+fn parse_frame_tick_lists(value: &Expr) -> [Option<Vec<ExplicitTick>>; 4] {
   let one = |e: &Expr| {
     let ticks = match e {
       Expr::List(_) | Expr::FunctionCall { .. } => {
-        crate::functions::plot::parse_explicit_ticks(e)
+        crate::functions::plot::parse_explicit_tick_entries(e)
       }
       _ => None,
     };
@@ -18903,13 +18931,25 @@ fn parse_frame_tick_lists(value: &Expr) -> [Option<Vec<(f64, String)>>; 4] {
       // Charting separates a tick mark with Spacer[0] from its label at
       // the same position. Draw one combined tick, retaining every visible
       // label and avoiding a duplicate stroke under it.
+      // The combined tick takes the blank one's mark (its length and style).
       ticks
         .iter()
-        .filter(|(pos, label)| {
-          !label.is_empty()
-            || !ticks.iter().any(|(p, l)| p == pos && !l.is_empty())
+        .filter(|t| {
+          !t.label.is_empty()
+            || !ticks.iter().any(|o| o.pos == t.pos && !o.label.is_empty())
         })
-        .cloned()
+        .map(|t| {
+          let mut t = t.clone();
+          if !t.label.is_empty()
+            && let Some(mark) = ticks
+              .iter()
+              .find(|o| o.pos == t.pos && o.label.is_empty() && o.len.is_some())
+          {
+            t.len = mark.len;
+            t.style = mark.style.clone();
+          }
+          t
+        })
         .collect()
     })
   };
@@ -19099,7 +19139,7 @@ fn graphics_decorations(
   axes: (bool, bool),
   origin: (Option<f64>, Option<f64>),
   ticks: (&TickSpec, &TickSpec),
-  frame: Option<(&[EdgeTicks; 4], &[Option<Vec<(f64, String)>>; 4])>,
+  frame: Option<(&[EdgeTicks; 4], &[Option<Vec<ExplicitTick>>; 4])>,
   frame_label: Option<&(String, String, String, String)>,
   rotate_label: bool,
   axes_label: Option<&(String, String)>,
@@ -19186,13 +19226,16 @@ fn graphics_decorations(
         continue;
       }
       let horizontal = edge % 2 == 0;
-      let listed = lists[edge].clone().unwrap_or_else(|| {
-        if horizontal {
-          auto_labels(bb.x_min, bb.x_max)
-        } else {
-          auto_labels(bb.y_min, bb.y_max)
-        }
-      });
+      let listed = lists[edge].as_ref().map_or_else(
+        || {
+          if horizontal {
+            auto_labels(bb.x_min, bb.x_max)
+          } else {
+            auto_labels(bb.y_min, bb.y_max)
+          }
+        },
+        |ticks| ticks.iter().map(|t| (t.pos, t.label.clone())).collect(),
+      );
       d.frame_ticks[edge] = listed
         .iter()
         .filter(|(_, l)| !l.is_empty())
@@ -19326,7 +19369,7 @@ fn render_frame(
   svg_h: f64,
   edges: [bool; 4],
   ticks: [EdgeTicks; 4],
-  explicit: &[Option<Vec<(f64, String)>>; 4],
+  explicit: &[Option<Vec<ExplicitTick>>; 4],
   frame_styles: &[AxisLineStyle; 4],
   ticks_style: Option<AxisLineStyle>,
   label_fill: Option<Color>,
@@ -19385,10 +19428,6 @@ fn render_frame(
     return;
   }
 
-  let x_ticks = generate_ticks(bb.x_min, bb.x_max);
-  let y_ticks = generate_ticks(bb.y_min, bb.y_max);
-  let x_step = tick_sequence_step(&x_ticks);
-  let y_step = tick_sequence_step(&y_ticks);
   // A tick starting on the origin edge is written as a bare `0`.
   let tick_coord = |v: f64| {
     if v == 0.0 {
@@ -19426,30 +19465,26 @@ fn render_frame(
     }
     let (tick_stroke, tick_label_fill) =
       (&tick_strokes[i], &tick_label_fills[i]);
-    let (listed, minor): (Vec<(f64, String)>, Vec<f64>) = match &explicit[i] {
-      Some(list) => (list.clone(), Vec::new()),
-      None => (
-        x_ticks
-          .iter()
-          .map(|&v| (v, svg_escape(&format_tick_in_sequence(v, x_step))))
-          .collect(),
-        axis_minor_ticks(&TickSpec::Automatic, bb.x_min, bb.x_max),
-      ),
-    };
-    let marks = listed
-      .iter()
-      .map(|(v, l)| (*v, Some(l.as_str()), major_len))
-      .chain(minor.iter().map(|&v| (v, None, minor_len)));
-    for (t_val, label, len) in marks {
+    let marks = frame_edge_marks(
+      explicit[i].as_deref(),
+      (bb.x_min, bb.x_max),
+      (major_len, minor_len),
+      svg_w,
+      tick_stroke,
+    );
+    for (t_val, label, (len, out), stroke) in &marks {
+      let (t_val, label, len, out) = (*t_val, label.as_deref(), *len, *out);
       let x = coord_x(t_val, bb, svg_w);
       if !x.is_finite() || !in_range(t_val, bb.x_min, bb.x_max) {
         continue;
       }
-      svg.push_str(&format!(
-        "<line x1=\"{x:.2}\" y1=\"{}\" x2=\"{x:.2}\" y2=\"{}\" {tick_stroke}/>\n",
-        tick_coord(edge_y),
-        tick_coord(edge_y + inward * len)
-      ));
+      if len + out > 0.0 {
+        svg.push_str(&format!(
+          "<line x1=\"{x:.2}\" y1=\"{}\" x2=\"{x:.2}\" y2=\"{}\" {stroke}/>\n",
+          tick_coord(edge_y - inward * out),
+          tick_coord(edge_y + inward * len)
+        ));
+      }
       if let Some(label) = label
         && ticks[i] == EdgeTicks::Labels
       {
@@ -19514,30 +19549,26 @@ fn render_frame(
     }
     let (tick_stroke, tick_label_fill) =
       (&tick_strokes[i], &tick_label_fills[i]);
-    let (listed, minor): (Vec<(f64, String)>, Vec<f64>) = match &explicit[i] {
-      Some(list) => (list.clone(), Vec::new()),
-      None => (
-        y_ticks
-          .iter()
-          .map(|&v| (v, svg_escape(&format_tick_in_sequence(v, y_step))))
-          .collect(),
-        axis_minor_ticks(&TickSpec::Automatic, bb.y_min, bb.y_max),
-      ),
-    };
-    let marks = listed
-      .iter()
-      .map(|(v, l)| (*v, Some(l.as_str()), major_len))
-      .chain(minor.iter().map(|&v| (v, None, minor_len)));
-    for (t_val, label, len) in marks {
+    let marks = frame_edge_marks(
+      explicit[i].as_deref(),
+      (bb.y_min, bb.y_max),
+      (major_len, minor_len),
+      svg_w,
+      tick_stroke,
+    );
+    for (t_val, label, (len, out), stroke) in &marks {
+      let (t_val, label, len, out) = (*t_val, label.as_deref(), *len, *out);
       let y = coord_y(t_val, bb, svg_h);
       if !y.is_finite() || !in_range(t_val, bb.y_min, bb.y_max) {
         continue;
       }
-      svg.push_str(&format!(
-        "<line x1=\"{}\" y1=\"{y:.2}\" x2=\"{}\" y2=\"{y:.2}\" {tick_stroke}/>\n",
-        tick_coord(edge_x),
-        tick_coord(edge_x + inward * len)
-      ));
+      if len + out > 0.0 {
+        svg.push_str(&format!(
+          "<line x1=\"{}\" y1=\"{y:.2}\" x2=\"{}\" y2=\"{y:.2}\" {stroke}/>\n",
+          tick_coord(edge_x - inward * out),
+          tick_coord(edge_x + inward * len)
+        ));
+      }
       if let Some(label) = label
         && ticks[i] == EdgeTicks::Labels
       {
@@ -19579,6 +19610,79 @@ fn render_frame(
       }
     }
   }
+}
+
+/// The marks of one frame edge spanning `range`: the explicit ticks when the
+/// edge lists them, else the automatic labeled and unlabeled ones. Each is
+/// its position, its label (none for a minor mark), how far it reaches into
+/// and out of the frame, and its stroke attributes. An explicit tick's own
+/// length (`{pos, label, {plen, mlen}}`) is a fraction of the frame width
+/// `svg_w`, and its own style (`{pos, label, len, Red}`) paints its mark.
+#[allow(clippy::type_complexity)]
+fn frame_edge_marks(
+  explicit: Option<&[ExplicitTick]>,
+  range: (f64, f64),
+  (major_len, minor_len): (f64, f64),
+  svg_w: f64,
+  edge_stroke: &str,
+) -> Vec<(f64, Option<String>, (f64, f64), String)> {
+  if let Some(list) = explicit {
+    list
+      .iter()
+      .map(|t| {
+        let reach = t
+          .len
+          .map_or((major_len, 0.0), |(i, o)| (i * svg_w, o * svg_w));
+        let stroke = t.style.as_ref().map_or_else(
+          || edge_stroke.to_string(),
+          |st| frame_tick_mark_stroke(st, edge_stroke),
+        );
+        (t.pos, Some(t.label.clone()), reach, stroke)
+      })
+      .collect()
+  } else {
+    let ticks = generate_ticks(range.0, range.1);
+    let step = tick_sequence_step(&ticks);
+    let minor = axis_minor_ticks(&TickSpec::Automatic, range.0, range.1);
+    ticks
+      .iter()
+      .map(|&v| {
+        let label = svg_escape(&format_tick_in_sequence(v, step));
+        (v, Some(label), (major_len, 0.0), edge_stroke.to_string())
+      })
+      .chain(
+        minor
+          .into_iter()
+          .map(|v| (v, None, (minor_len, 0.0), edge_stroke.to_string())),
+      )
+      .collect()
+  }
+}
+
+/// The stroke attributes of a frame tick mark given its own style: its color
+/// and thickness replace the edge's (`edge_stroke`), whose other attributes
+/// stay.
+fn frame_tick_mark_stroke(
+  style: &crate::functions::plot::SeriesStyle,
+  edge_stroke: &str,
+) -> String {
+  let mut attrs: Vec<String> =
+    edge_stroke.split_whitespace().map(str::to_string).collect();
+  let mut set = |key: &str, value: String| {
+    let attr = format!("{key}=\"{value}\"");
+    match attrs.iter_mut().find(|a| a.starts_with(&format!("{key}="))) {
+      Some(a) => *a = attr,
+      None => attrs.push(attr),
+    }
+  };
+  if let Some(c) = style.color {
+    let (r, g, b) = crate::functions::plot::color_to_rgb8(c);
+    set("stroke", format!("rgb({r},{g},{b})"));
+  }
+  if let Some(t) = style.thickness {
+    set("stroke-width", format!("{}", (t * 100.0).round() / 100.0));
+  }
+  attrs.join(" ")
 }
 
 /// One frame tick label whose first line has its baseline at `y`. A label
@@ -23506,7 +23610,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut frame_edges = [false; 4];
   // What each frame edge carries (see `parse_frame_tick_modes`).
   let mut frame_tick_modes = DEFAULT_FRAME_TICKS;
-  let mut frame_tick_lists: [Option<Vec<(f64, String)>>; 4] =
+  let mut frame_tick_lists: [Option<Vec<ExplicitTick>>; 4] =
     [None, None, None, None];
   let mut stored_frame_ticks = None;
   // `GridLines -> {xspec, yspec}` / `Ticks -> {xspec, yspec}` when a side
@@ -24809,8 +24913,15 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           (left, right.max(1.0), bottom.max(1.0), top)
         },
       ),
+      // Content on the edge of an explicit range is common (such a range has
+      // no padding), so there the point is split evenly: a line along any
+      // edge keeps its whole width inside the picture.
       None if !frame && !axes.0 && !axes.1 && pad.title == 0.0 => {
-        (0.0, 1.0, 1.0, 0.0)
+        if clip_x.is_some() || clip_y.is_some() {
+          (EDGE_BLEED, EDGE_BLEED, EDGE_BLEED, EDGE_BLEED)
+        } else {
+          (0.0, 1.0, 1.0, 0.0)
+        }
       }
       None => (pad.left, pad.right, pad.bottom, pad.above()),
     };
@@ -25039,12 +25150,37 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     format!("plotClip_{svg_w:.0}x{svg_h:.0}")
   };
+  // A line along the edge of an explicit range shows at its whole width,
+  // so the clip leaves room for the outer half of a default stroke unless
+  // `PlotRangeClipping -> True` asks for the exact range. (A frame or axes
+  // have margins of their own to spill into.)
+  let bare = !frame && !axes.0 && !axes.1;
+  let bleed = |explicit: bool| {
+    if explicit && bare && !clipping_requested {
+      EDGE_BLEED
+    } else {
+      0.0
+    }
+  };
+  let (bleed_x, bleed_y) = (bleed(clip_x.is_some()), bleed(clip_y.is_some()));
+  let clip_id = if bleed_x > 0.0 || bleed_y > 0.0 {
+    let sides = match (bleed_x > 0.0, bleed_y > 0.0) {
+      (true, true) => "xy",
+      (true, false) => "x",
+      _ => "y",
+    };
+    clip_id.replacen("plotClip_", &format!("plotClip_edge_{sides}_"), 1)
+  } else {
+    clip_id
+  };
   svg.push_str("<defs>\n");
-  if narrowed {
+  if narrowed || bleed_x > 0.0 || bleed_y > 0.0 {
     svg.push_str(&format!(
-      "<clipPath id=\"{clip_id}\"><rect x=\"{clip_x0:.2}\" y=\"{clip_y0:.2}\" width=\"{:.2}\" height=\"{:.2}\"/></clipPath>\n",
-      clip_x1 - clip_x0,
-      clip_y1 - clip_y0
+      "<clipPath id=\"{clip_id}\"><rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\"/></clipPath>\n",
+      clip_x0 - bleed_x,
+      clip_y0 - bleed_y,
+      clip_x1 - clip_x0 + 2.0 * bleed_x,
+      clip_y1 - clip_y0 + 2.0 * bleed_y
     ));
   } else {
     svg.push_str(&format!(
@@ -39247,6 +39383,7 @@ pub fn plot_source_primitives(ps: &crate::syntax::PlotSource) -> Vec<Expr> {
     fill_layer.extend(crate::functions::plot::scatter_stem_primitives(
       &ps.series, si, ps.y_range, 0.3,
     ));
+    let series_start = series_prims.len();
     // Color directive
     series_prims.push(crate::functions::plot::series_color_expr(sd));
     // `Opacity[a]` from `PlotStyle`; once any series is faded, the rest
@@ -39341,6 +39478,7 @@ pub fn plot_source_primitives(ps: &crate::syntax::PlotSource) -> Vec<Expr> {
         skip_until = chain_end;
         series_prims
           .extend(continued_run_lines(&ps.series[si..chain_end], clip_y));
+        wrap_series_tooltip(&mut series_prims, series_start, sd);
         continue;
       }
       let segments = crate::functions::plot::split_into_segments(&sd.points);
@@ -39414,10 +39552,29 @@ pub fn plot_source_primitives(ps: &crate::syntax::PlotSource) -> Vec<Expr> {
         push_marker_primitives(&mut series_prims, marker, &in_range);
       }
     }
+    wrap_series_tooltip(&mut series_prims, series_start, sd);
   }
   fill_layer.extend(series_prims);
   fill_layer.extend(mesh_mark_primitives(&mesh_marks));
   fill_layer
+}
+
+/// Put the primitives a series added from index `start` on inside
+/// `Tooltip[{…}, label]` when its curve was given a `Tooltip` label. Every
+/// series states its own style, so scoping the directives changes nothing
+/// for the ones after it.
+fn wrap_series_tooltip(
+  prims: &mut Vec<Expr>,
+  start: usize,
+  series: &crate::syntax::PlotSeriesData,
+) {
+  if let Some(label) = &series.tooltip {
+    let own = prims.split_off(start);
+    prims.push(call(
+      "Tooltip",
+      vec![Expr::List(own.into()), Expr::String(label.clone())],
+    ));
+  }
 }
 
 /// A plot's mesh points as the `Point` primitives Wolfram's plot output
@@ -84207,8 +84364,11 @@ pub fn read_manipulate_state(names: &[String]) -> Vec<(String, String)> {
       if matches!(&value, Expr::Identifier(s) if s == name) {
         return None;
       }
-      let source = crate::freeze_graphic(name, &value)
-        .unwrap_or_else(|| crate::syntax::expr_to_source_form(&value));
+      let source = crate::freeze_graphic(name, &value).unwrap_or_else(|| {
+        let source = crate::syntax::expr_to_source_form(&value);
+        crate::remember_binding_value(&source, &value);
+        source
+      });
       Some((name.clone(), source))
     })
     .collect()

@@ -2258,6 +2258,34 @@ mod graphics {
       assert!(svg.contains("should be a pair of numbers"), "{svg}");
     }
 
+    // A spline curve through a single point (or none) is too short to
+    // draw, but its coordinates are valid (no error frame).
+    #[test]
+    fn spline_curves_with_single_point() {
+      for curve in [
+        "BSplineCurve[{{0, 0}}]",
+        "BSplineCurve[{{1., 2.}}, SplineDegree -> 3]",
+        "BSplineCurve[{}]",
+        "BezierCurve[{{0, 0}}]",
+        "BezierCurve[{}]",
+      ] {
+        let svg = export_svg(&format!(
+          "Graphics[{{Red, {curve}, Circle[{{1, 0}}, 1]}}]"
+        ));
+        assert!(
+          !svg.contains("should be a pair of numbers"),
+          "{curve}: {svg}"
+        );
+      }
+      for curve in ["BSplineCurve[{0, 0}]", "BezierCurve[{0, 0}]"] {
+        let svg = export_svg(&format!("Graphics[{{{curve}, Circle[]}}]"));
+        assert!(
+          svg.contains("should be a pair of numbers"),
+          "{curve}: {svg}"
+        );
+      }
+    }
+
     /// The points of the first `<polygon>` (an arrowhead) of an SVG.
     fn first_polygon_points(svg: &str) -> Vec<(f64, f64)> {
       let start = svg.find("<polygon points=\"").expect(svg) + 17;
@@ -10471,11 +10499,12 @@ mod graphics {
         svg.contains("clip-path"),
         "the primitives must be clipped to the drawing area: {svg}"
       );
-      // No frame/axes means the drawing area is the whole canvas but the
-      // point a bare picture keeps on its right and bottom.
+      // No frame/axes means the drawing area is the whole canvas but half
+      // a point on each side, which the outer half of a line along the edge
+      // of the range may use.
       assert!(
         svg.contains(
-          "<rect x=\"0\" y=\"0\" width=\"359.00\" height=\"359.00\"/>"
+          "<rect x=\"-0.50\" y=\"-0.50\" width=\"360.00\" height=\"360.00\"/>"
         ),
         "the clip rect must match the drawing area: {svg}"
       );
@@ -24751,6 +24780,54 @@ mod plot3d {
         vec!["0", "5", "10", "0", "5", "10"],
         "{shown}"
       );
+    }
+
+    // An explicit frame tick of a `Graphics` keeps its own mark length and
+    // style: `{plen, mlen}` reach into and out of the frame as fractions of
+    // its width, `{0, 0}` leaves the tick unmarked (only labeled), and the
+    // style paints the mark.
+    #[test]
+    fn graphics_frame_ticks_keep_their_mark_lengths_and_styles() {
+      let svg = export_svg(
+        r#"Graphics[{Point[{0, 0}], Point[{10, 10}]}, Frame -> True,
+          ImageSize -> 200,
+          FrameTicks -> {{{{2, "a", {0, 0}}}, None},
+            {{{3, "b", {0.05, 0}, Gray}, {5, "c", {0.1, 0.02}, Red}}, None}}]"#,
+      );
+      let lines: Vec<&str> = svg
+        .split("<line")
+        .skip(1)
+        .map(|l| l.split("/>").next().unwrap())
+        .collect();
+      // The unmarked `a` draws no line; `b` and `c` one each.
+      assert_eq!(lines.len(), 2, "{svg}");
+      let attr = |line: &str, name: &str| -> f64 {
+        let at = line.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+        line[at..at + line[at..].find('"').unwrap()]
+          .parse()
+          .unwrap()
+      };
+      let frame_w = {
+        let rect = svg.split("<rect").nth(1).unwrap();
+        attr(rect, "width")
+      };
+      let span = |line: &str| attr(line, "y1") - attr(line, "y2");
+      assert!(
+        (span(lines[0]) - 0.05 * frame_w).abs() < 0.05,
+        "{}: {svg}",
+        lines[0]
+      );
+      assert!(lines[0].contains("rgb(128,128,128)"), "{svg}");
+      // `c` reaches 0.1 in and 0.02 out of the bottom edge.
+      assert!(
+        (span(lines[1]) - 0.12 * frame_w).abs() < 0.05,
+        "{}: {svg}",
+        lines[1]
+      );
+      assert!(lines[1].contains("rgb(255,0,0)"), "{svg}");
+      for label in ["a", "b", "c"] {
+        assert!(svg.contains(&format!(">{label}</text>")), "{svg}");
+      }
     }
 
     // Inline `UnderoverscriptBox` notation in text stacks the underscript
@@ -76348,6 +76425,67 @@ mod manipulate {
     woxi::interpret("cacheBase = 10").unwrap();
     assert_eq!(eval_dep(), "11");
   }
+
+  /// The state a Manipulate body leaves behind is installed again for the
+  /// next frame. A simulation changes that state on every frame, so its
+  /// text is new each time; it must not be parsed back, since the value it
+  /// was written from is known. The values still have to survive the round
+  /// trip exactly.
+  #[test]
+  fn manipulate_state_read_back_is_not_parsed_again() {
+    clear_state();
+    let names = ["simDots".to_string(), "simPic".to_string()];
+    let mut state = vec![
+      (names[0].clone(), "{{0.1, 1/3}}".to_string()),
+      (names[1].clone(), "0".to_string()),
+    ];
+    let mut parses = None;
+    for _ in 0..10 {
+      state = woxi::with_scoped_globals(&state, || {
+        woxi::interpret(
+          "AppendTo[simDots, simDots[[-1]] + {0.1, 1/7}]; \
+           simPic = {Red, Style[\"a \\\"q\\\"\", FontSize -> 12], x^2 - y, \
+             Map[Disk, simDots]};",
+        )
+        .unwrap();
+        woxi::functions::graphics::read_manipulate_state(&names)
+      });
+      // The first frame parses the initial sources; later ones only
+      // install what the frame before them left.
+      let count = woxi::binding_source_parse_count();
+      assert_eq!(*parses.get_or_insert(count), count);
+    }
+    let check = woxi::with_scoped_globals(&state, || {
+      woxi::interpret(
+        "{Length[simDots], simDots[[-1, 2]], simPic[[2]], simPic[[3]], \
+          simPic[[4, -1, 1]] === simDots[[-1]], \
+          simDots[[-1, 1]] == Fold[Plus, 0.1, Table[0.1, {10}]]}",
+      )
+      .unwrap()
+    });
+    assert_eq!(check, "{11, 37/21, a \"q\", x^2 - y, True, True}");
+  }
+
+  /// A `Text` primitive that is only a hyphen is drawn as a minus sign, as
+  /// wide as the `+` it is usually paired with; a hyphen inside a longer
+  /// label keeps its shape.
+  #[test]
+  fn lone_hyphen_label_is_drawn_as_a_minus_sign() {
+    clear_state();
+    let svg = |label: &str| {
+      woxi::interpret(&format!(
+        "ExportString[Graphics[{{Circle[], Text[{label}, {{0, 0}}]}}], \
+         \"SVG\"]"
+      ))
+      .unwrap()
+    };
+    for label in ["\"-\"", "Style[\"-\", 24]", "Style[\"-\", Bold, Blue]"] {
+      let out = svg(label);
+      assert!(out.contains(">\u{2212}</text>"), "{label}: {out}");
+    }
+    assert!(svg("\"x-axis\"").contains(">x-axis</text>"));
+    assert!(svg("\"+\"").contains(">+</text>"));
+  }
 }
 
 // ----- Callout tests -----
@@ -85704,10 +85842,13 @@ fn explicit_plot_range_clips_content_in_widened_drawing_area() {
   };
   let clip_rect =
     "<rect x=\"66.61\" y=\"0.00\" width=\"415.79\" height=\"395.00\"/>";
+  // The default leaves room for the outer half of a line on the edge.
+  let bled_rect =
+    "<rect x=\"66.11\" y=\"-0.50\" width=\"416.79\" height=\"396.00\"/>";
   let svg = export_svg(&code(""));
-  assert!(svg.contains(clip_rect), "{svg}");
+  assert!(svg.contains(bled_rect), "{svg}");
   assert!(svg.contains("clip-path=\"url("), "{svg}");
-  // `PlotRangeClipping -> True` keeps the same bound.
+  // `PlotRangeClipping -> True` cuts exactly at the range.
   let clipped = export_svg(&code(", PlotRangeClipping -> True"));
   assert!(clipped.contains(clip_rect), "{clipped}");
   // `PlotRangeClipping -> False` lets the content run to the image edge.
@@ -85717,6 +85858,35 @@ fn explicit_plot_range_clips_content_in_widened_drawing_area() {
   let auto = export_svg("Graphics[{Rectangle[{-12, 0}, {12, 1}]}]");
   assert!(auto.contains("<clipPath id=\"plotClip_"), "{auto}");
   assert!(auto.contains("<rect x=\"0\" y=\"0\" width="), "{auto}");
+}
+
+#[test]
+fn line_on_the_edge_of_an_explicit_plot_range_keeps_its_width() {
+  // Regression: a line along the edge of a bare picture's explicit range
+  // was cut to half its width, by the clip and by the picture's own edge.
+  let code = |options: &str| {
+    format!(
+      "Graphics[Line[{{{{0, 0}}, {{0, 4}}, {{3, 4}}, {{3, 0}}, {{0, 0}}}}], \
+       PlotRange -> {{{{0, 3}}, {{0, 4}}}}{options}]"
+    )
+  };
+  // `ImageSize -> {301, 401}` leaves a drawing area of exactly 300 x 400.
+  for options in ["", ", ImageSize -> 200", ", ImageSize -> {301, 401}"] {
+    let svg = export_svg(&code(options));
+    // The area starts half a point inside the picture …
+    assert!(svg.contains("translate(0.50,0.50)"), "{svg}");
+    // … and the clip reaches that half point past it on every side.
+    let clip = &svg[svg.find("<clipPath id=\"plotClip_").expect("clip")..];
+    assert!(clip.contains("<rect x=\"-0.50\" y=\"-0.50\""), "{svg}");
+  }
+  // The same in a `Pane`, which places the picture at its corner.
+  let pane = export_svg(&format!("Pane[{}, {{500, 400}}]", code("")));
+  assert!(pane.contains("translate(0.50,0.50)"), "{pane}");
+  assert!(pane.contains("<rect x=\"-0.50\" y=\"-"), "{pane}");
+  // An axis with an automatic range is not widened.
+  let partly =
+    export_svg("Graphics[Line[{{0, 0}, {3, 4}}], PlotRange -> {{0, 3}, All}]");
+  assert!(partly.contains("<rect x=\"-0.50\" y=\"0.00\""), "{partly}");
 }
 
 #[test]
@@ -85731,7 +85901,7 @@ fn explicit_plot_range_clips_lattice_in_wide_image_on_both_sides() {
   );
   // 24.9 px per unit: the range spans the middle 199.2 px of the image.
   assert!(
-    svg.contains("<rect x=\"149.90\" y=\"0.00\" width=\"199.20\""),
+    svg.contains("<rect x=\"149.40\" y=\"-0.50\" width=\"200.20\""),
     "{svg}"
   );
   assert!(svg.contains("clip-path=\"url("), "{svg}");

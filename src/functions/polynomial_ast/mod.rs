@@ -51,7 +51,7 @@ mod simplify;
 pub(crate) use simplify::collect_variables;
 pub mod solve;
 mod solve_logarithmic;
-mod solve_periodic;
+pub(crate) mod solve_periodic;
 mod sparse_roots;
 pub(crate) use sparse_roots::sparse_real_root_value;
 mod symmetric_reduction;
