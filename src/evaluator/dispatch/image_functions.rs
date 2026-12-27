@@ -880,6 +880,9 @@ fn image_argument_positions(name: &str, argc: usize) -> Vec<usize> {
     | "ImagePad"
     | "ImageTrim"
     | "GaussianFilter"
+    | "GradientFilter"
+    | "LaplacianFilter"
+    | "LaplacianGaussianFilter"
     | "MedianFilter"
     | "Dilation"
     | "Erosion"
@@ -1400,6 +1403,11 @@ pub fn dispatch_image_functions(
     }
     "LaplacianFilter" if args.len() == 2 => {
       return Some(crate::functions::image_ast::laplacian_filter_ast(args));
+    }
+    "LaplacianGaussianFilter" if args.len() == 2 => {
+      return Some(crate::functions::image_ast::laplacian_gaussian_filter_ast(
+        args,
+      ));
     }
     "TextRecognize" if !args.is_empty() => {
       return Some(crate::functions::image_ast::text_recognize_ast(args));

@@ -6757,6 +6757,77 @@ mod batch_unevaluated_wrappers_2 {
     );
   }
   #[test]
+  fn laplacian_gaussian_filter_vector() {
+    // The radius-1 kernel is the second difference {1, -2, 1}.
+    assert_eq!(
+      interpret("LaplacianGaussianFilter[{0, 0, 0, 1, 0, 0, 0}, 1]").unwrap(),
+      "{0., 0., 1., -2., 1., 0., 0.}"
+    );
+    // A parabola k^2 has a second derivative of 2 away from the edges.
+    assert_eq!(
+      interpret(
+        "Chop[Take[LaplacianGaussianFilter[Range[10]^2, 2], {3, 8}] - 2, 10^-10]"
+      )
+      .unwrap(),
+      "{0, 0, 0, 0, 0, 0}"
+    );
+    // An explicit standard deviation.
+    assert_eq!(
+      interpret("LaplacianGaussianFilter[{1, 2, 3}, {1, 0.5}]").unwrap(),
+      "{1., 0., -1.}"
+    );
+  }
+  #[test]
+  fn laplacian_gaussian_filter_matrix_uses_gaussian_matrix_derivatives() {
+    // An impulse picks out the kernel, which is the sum of the second
+    // derivative Gaussian matrices along both axes.
+    assert_eq!(
+      interpret(
+        "m = ReplacePart[Table[0, {7}, {7}], {4, 4} -> 1]; \
+         Chop[LaplacianGaussianFilter[m, 2][[2 ;; 6, 2 ;; 6]] - \
+         (GaussianMatrix[2, {2, 0}] + GaussianMatrix[2, {0, 2}]), 10^-12] == \
+         Table[0, {5}, {5}]"
+      )
+      .unwrap(),
+      "True"
+    );
+    // A constant matrix has no curvature.
+    assert_eq!(
+      interpret(
+        "Chop[LaplacianGaussianFilter[Table[3, {4}, {5}], 1], 10^-12] == Table[0, {4}, {5}]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+  #[test]
+  fn laplacian_gaussian_filter_image() {
+    assert_eq!(
+      interpret(
+        "i = LaplacianGaussianFilter[Image[ReplacePart[Table[0, {5}, {5}], {3, 3} -> 1], \"Byte\"], 1]; \
+         d = ImageData[i]; {ImageType[i], d[[3, 3]] < 0, d[[3, 2]] > 0, d[[2, 2]] > 0}"
+      )
+      .unwrap(),
+      "{Real32, True, True, True}"
+    );
+    // A graphic is rasterized first.
+    assert_eq!(
+      interpret(
+        "i = LaplacianGaussianFilter[Graphics[Disk[], ImageSize -> 40], 2]; \
+         {Head[i], ImageDimensions[i]}"
+      )
+      .unwrap(),
+      "{Image, {40, 40}}"
+    );
+  }
+  #[test]
+  fn laplacian_gaussian_filter_non_array_unevaluated() {
+    assert_eq!(
+      interpret("LaplacianGaussianFilter[x, 1]").unwrap(),
+      "LaplacianGaussianFilter[x, 1]"
+    );
+  }
+  #[test]
   fn gradient_filter_basic_radius_1() {
     // 1-D GradientFilter[list, 1]: |central difference| with edge replication.
     // wolframscript: {0.5, 1., 1., 1., 1.5, 0., 1.5, 1., 1., 1., 0.5}

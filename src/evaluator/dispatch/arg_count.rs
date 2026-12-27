@@ -984,6 +984,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Max" => Some((0, usize::MAX)),
     "MaxFilter" => Some((2, 2)),
     "LaplacianFilter" => Some((2, 2)),
+    "LaplacianGaussianFilter" => Some((2, 2)),
     "MedianFilter" => Some((2, 2)),
     "MeanFilter" => Some((2, 2)),
     "StandardDeviationFilter" => Some((2, 2)),
