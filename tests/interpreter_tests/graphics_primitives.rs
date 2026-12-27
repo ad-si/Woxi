@@ -693,6 +693,32 @@ mod graphics_primitives {
   }
 
   #[test]
+  fn arrowhead_sequence_is_spread_by_arc_length_in_graphic_coordinates() {
+    // The path is 1 unit across and 10 units up, drawn in a square, so on
+    // screen both legs are equally long. The middle of three heads sits
+    // halfway along the arrow measured in its own coordinates (5.5 of 11
+    // units, i.e. 4.5 units up the vertical leg), not at the corner where
+    // the screen arc length would put it.
+    let svg = svg_of(
+      "Graphics[{Arrowheads[{0.1, 0.1, 0.1}], \
+       Arrow[{{0, 0}, {1, 0}, {1, 10}}]}, AspectRatio -> 1, \
+       PlotRange -> {{0, 1}, {0, 10}}]",
+    );
+    let tips: Vec<(f64, f64)> = svg
+      .split("<polygon points=\"")
+      .skip(1)
+      .map(|rest| {
+        let first = rest.split(' ').next().unwrap();
+        let (x, y) = first.split_once(',').unwrap();
+        (x.parse().unwrap(), y.parse().unwrap())
+      })
+      .collect();
+    assert_eq!(tips.len(), 3, "{svg}");
+    assert!(close(tips[1].0, 359.0, 0.1), "{svg}");
+    assert!(close(tips[1].1, 359.0 * (1.0 - 0.45), 0.1), "{svg}");
+  }
+
+  #[test]
   fn automatic_arrowhead_size_and_position_take_the_defaults() {
     // `{Automatic, Automatic, g}` draws `g` at the tip at the default head
     // size (4% of the drawing width) instead of dropping the whole
