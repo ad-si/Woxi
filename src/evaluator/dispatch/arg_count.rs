@@ -5021,7 +5021,15 @@ pub fn check_argument_kind(
           && matches!(&args[2], Expr::List(_))
           && matches!(&args[1], Expr::Integer(_) | Expr::FunctionCall { .. })
           && !matches!(&args[1], Expr::FunctionCall { name, .. }
-            if name != "Span") =>
+            if name != "Span")
+        || args.len() == 3
+          && matches!(&args[1], Expr::List(_))
+          && matches!(&args[2], Expr::List(positions) if positions.iter().any(
+            |p| !matches!(p, Expr::Integer(_) | Expr::List(_))
+              && !matches!(p, Expr::Identifier(s) if s == "All")
+              && !matches!(p, Expr::FunctionCall { name, .. }
+                if name == "Span" || name == "Key"),
+          )) =>
     {
       return {
         crate::emit_message(&crate::syntax::format_message_pieces(&[

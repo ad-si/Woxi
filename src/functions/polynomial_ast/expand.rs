@@ -56,7 +56,7 @@ fn expand_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Parse options from second argument
   let modulus = if args.len() == 2 {
-    extract_modulus_option(&args[1])
+    super::polynomial_gcd::extract_modulus_option(&args[1])
   } else {
     None
   };
@@ -463,32 +463,6 @@ fn extract_trig_option(opt: &Expr) -> bool {
     return matches!(&args[1], Expr::Identifier(v) if v == "True");
   }
   false
-}
-
-/// Extract Modulus -> n from an option argument
-fn extract_modulus_option(opt: &Expr) -> Option<i128> {
-  // Handle Expr::Rule { pattern, replacement } form (from -> syntax)
-  if let Expr::Rule {
-    pattern,
-    replacement,
-  } = opt
-    && let Expr::Identifier(s) = pattern.as_ref()
-    && s == "Modulus"
-  {
-    return crate::functions::math_ast::expr_to_i128(replacement)
-      .filter(|&m| m > 1);
-  }
-  // Handle FunctionCall form (Rule[...])
-  if let Expr::FunctionCall { name, args } = opt
-    && (name == "Rule" || name == "RuleDelayed")
-    && args.len() == 2
-    && let Expr::Identifier(s) = &args[0]
-    && s == "Modulus"
-  {
-    return crate::functions::math_ast::expr_to_i128(&args[1])
-      .filter(|&m| m > 1);
-  }
-  None
 }
 
 /// Reduce all integer coefficients in an expression modulo m,
@@ -1784,7 +1758,7 @@ pub fn expand_all_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   let modulus = if args.len() == 2 {
-    extract_modulus_option(&args[1])
+    super::polynomial_gcd::extract_modulus_option(&args[1])
   } else {
     None
   };

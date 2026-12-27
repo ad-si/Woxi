@@ -692,10 +692,21 @@ pub fn dms_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some(v) = to_angle(other) {
         Ok(Expr::String(format_scalar(&v)))
       } else {
+        let (message, reason) =
+          if crate::functions::predicate_ast::is_complex_number(other) {
+            (
+              "DMSString::num: ",
+              " cannot be interpreted as a numerical angle specification.",
+            )
+          } else {
+            (
+              "DMSString::ang: ",
+              " cannot be interpreted as a degree-minute-second angle \
+               specification.",
+            )
+          };
         crate::emit_message(&crate::syntax::format_message_with_expr(
-          "DMSString::ang: ",
-          other,
-          " cannot be interpreted as a degree-minute-second angle specification.",
+          message, other, reason,
         ));
         unevaluated()
       }

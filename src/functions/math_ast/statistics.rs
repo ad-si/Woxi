@@ -4442,6 +4442,15 @@ fn general_cumulant(name: &str, params: &[Expr], r: &Expr) -> Option<Expr> {
   ))
 }
 
+/// The Cauchy distribution, also as a Student one, has not even a mean.
+fn has_no_moments(dist: &Expr) -> bool {
+  matches!(dist, Expr::FunctionCall { name, args } if matches!(
+    (name.as_str(), &args[..]),
+    ("CauchyDistribution", [_, _] | [])
+      | ("StudentTDistribution", [Expr::Integer(1)])
+  ))
+}
+
 /// Cumulant[list, r] - the r-th (sample) cumulant of the data in `list`.
 ///
 /// Computed from the raw moments mu'_j = (1/n) Sum[x_i^j] via the standard
@@ -4453,6 +4462,11 @@ pub fn cumulant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let symbolic = || Ok(unevaluated("Cumulant", args));
   if args.len() != 2 {
     return symbolic();
+  }
+  if has_no_moments(&args[0])
+    && matches!(args[1], Expr::Integer(r) if (1..=64).contains(&r))
+  {
+    return Ok(id_expr("Indeterminate"));
   }
   // An order past the machine integers cannot be iterated to:
   // wolframscript's moment recursion reports its `Table` iterator (twice)
@@ -5512,6 +5526,9 @@ pub fn moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return Ok(unevaluated("Moment", args));
   }
+  if has_no_moments(&args[0]) && matches!(args[1], Expr::Integer(r) if r > 0) {
+    return Ok(id_expr("Indeterminate"));
+  }
 
   // The mixed moment of independent components is the product of theirs.
   if let Some(components) = independent_components(&args[0]) {
@@ -5717,6 +5734,10 @@ pub fn factorial_moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Some(result) = factorial_moment_of_distribution(dist_name, dargs, *r)
     {
       return crate::evaluator::evaluate_expr_to_expr(&result);
+    }
+    // Without one of the moments there is no factorial moment either.
+    if *r > 0 && (has_no_moments(&args[0]) || dist_name == "LevyDistribution") {
+      return Ok(id_expr("Indeterminate"));
     }
     // General fallback for any other distribution (continuous or discrete):
     // E[X(X-1)...(X-r+1)] = Expectation[FallingFactorial(x, r), x ~ dist].

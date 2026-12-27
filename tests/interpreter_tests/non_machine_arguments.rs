@@ -1319,9 +1319,13 @@ mod results_past_memory {
     nomem("MovingMap[Identity, {1, 2, 3, 5}, 2^63, \"Periodic\"]");
     // A negative width used to wrap around to a huge one.
     check(
-      "MovingMap[Total, {1, 2, 3, 5}, -1]",
-      "MovingMap[Total, {1, 2, 3, 5}, -1]",
-      &[],
+      "Head[MovingMap[Total, {1, 2, 3, 5}, -1]]",
+      "Failure",
+      &[
+        "MovingMap::wsizen: Window size specification -1 is expected to be a \
+         positive numeric quantity or a positive integer magnitude quantity \
+         with unit \"Events\".",
+      ],
     );
     check("MovingMap[Total, {1, 2, 3, 5}, 3]", "{11}", &[]);
   }

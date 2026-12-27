@@ -1700,7 +1700,7 @@ fn tree_map(func: &Expr, e: &Expr) -> Result<Option<Expr>, InterpreterError> {
   let Expr::FunctionCall { name, args } = e else {
     return Ok(None);
   };
-  if name != "Tree" || args.len() != 2 {
+  if name != "Tree" || args.len() != 2 || tree_node(e).is_none() {
     return Ok(None);
   }
   let new_data = list_helpers_ast::apply_func_ast(func, &args[0])?;
@@ -3007,6 +3007,46 @@ pub fn dispatch_list_operations(
         crate::functions::timeseries_ast::moving_map_series_ast(args)
       {
         return Some(result);
+      }
+      // A window that is no whole number reaches back to the elements within
+      // it, from the first position that lies a full window in.
+      let (width, aligned) = match &args[2] {
+        Expr::List(spec) => match &spec[..] {
+          [width] => (width, false),
+          [width, Expr::Identifier(at)]
+            if matches!(at.as_str(), "Left" | "Center" | "Right") =>
+          {
+            (width, true)
+          }
+          _ => (&args[2], false),
+        },
+        width => (width, false),
+      };
+      let size = crate::functions::math_ast::try_eval_to_f64(width);
+      if !matches!(&args[2], Expr::List(_))
+        && size.is_none_or(|w| w <= 0.0)
+        && !matches!(&args[2], Expr::FunctionCall { name, .. }
+          if name == "Quantity")
+      {
+        return Some(Ok(invalid_moving_window(&args[2])));
+      }
+      if args.len() == 3
+        && let Expr::List(items) = &args[1]
+        && let Some(w) = size.filter(|w| w.is_finite() && *w > 0.0)
+        && (aligned || !matches!(width, Expr::Integer(_)))
+      {
+        let (reach, start) = (w.floor() as usize, w.ceil() as usize);
+        return Some(
+          (start..items.len())
+            .map(|i| {
+              crate::evaluator::function_application::apply_function_to_arg(
+                &args[0],
+                &Expr::List(items[i - reach..=i].to_vec().into()),
+              )
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(|values| Expr::List(values.into())),
+        );
       }
       if let Expr::List(items) = &args[1]
         && let Some(n) = match &args[2] {
@@ -6716,7 +6756,21 @@ pub fn dispatch_list_operations(
         match &args[1] {
           Expr::Integer(k) if *k >= 0 => Some(*k),
           e if is_infinity_symbol(e) => None,
-          _ => return Some(Ok(unevaluated())),
+          // Every level of a leaf is the leaf.
+          Expr::Integer(_)
+            if tree_node(&args[0]).is_some_and(|(_, c)| c.is_empty()) =>
+          {
+            None
+          }
+          Expr::Integer(_) => return Some(Ok(unevaluated())),
+          level => {
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "RootTree::level2: Level specification ",
+              level,
+              " is not a machine integer or Infinity.",
+            ));
+            return Some(Ok(unevaluated()));
+          }
         }
       } else {
         Some(0)
@@ -7122,6 +7176,14 @@ pub fn dispatch_list_operations(
     "TreeFold" if args.len() == 2 => match tree_fold(&args[0], &args[1]) {
       Ok(Some(v)) => return Some(Ok(v)),
       Ok(None) => {
+        if matches!(&args[1], Expr::FunctionCall { name, .. } if name == "Tree")
+        {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "TreeFold::tree: Tree expected at position 2 in ",
+            &unevaluated("TreeFold", args),
+            ".",
+          ));
+        }
         return Some(Ok(unevaluated("TreeFold", args)));
       }
       Err(e) => return Some(Err(e)),
@@ -10175,6 +10237,16 @@ pub fn dispatch_list_operations(
     //   * a list of position paths (`{{1,1},{2,2}}` or `{{2},{4}}`)
     //   * a Part-style multi-level spec (`{All, 2}`, `{1 ;; 2, 3}`) → the
     //     covered deep positions, in row-major order
+    // The values of an association at some of its keys.
+    "SubsetMap"
+      if args.len() == 3
+        && matches!(
+          (&args[1], &args[2]),
+          (Expr::Association(_), Expr::List(_))
+        ) =>
+    {
+      return subset_map_association(args);
+    }
     "SubsetMap" if args.len() == 3 => {
       if matches!(&args[1], Expr::List(_)) {
         let f = &args[0];
@@ -10259,6 +10331,80 @@ pub fn dispatch_list_operations(
     _ => {}
   }
   None
+}
+
+/// `SubsetMap[f, assoc, {k1, k2, …}]` for keys (strings or `Key[k]`) and
+/// positions.
+fn subset_map_association(
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let [f, Expr::Association(pairs), Expr::List(keys)] = args else {
+    return None;
+  };
+  let place = |spec: &Expr| -> Option<Result<usize, Expr>> {
+    let key = match spec {
+      Expr::String(_) => spec,
+      Expr::FunctionCall { name, args } if name == "Key" && args.len() == 1 => {
+        &args[0]
+      }
+      Expr::Integer(n) => {
+        let i = if *n < 0 {
+          pairs.len() as i128 + n
+        } else {
+          n - 1
+        };
+        return usize::try_from(i).ok().filter(|i| *i < pairs.len()).map(Ok);
+      }
+      _ => return None,
+    };
+    Some(
+      pairs
+        .iter()
+        .position(|(k, _)| crate::evaluator::expr_equal(k, key))
+        .ok_or_else(|| key.clone()),
+    )
+  };
+  let places: Vec<Result<usize, Expr>> =
+    keys.iter().map(place).collect::<Option<_>>()?;
+  let subset: Vec<Expr> = places
+    .iter()
+    .map(|place| match place {
+      Ok(i) => pairs[*i].1.clone(),
+      Err(key) => call(
+        "Missing",
+        vec![Expr::String("KeyAbsent".into()), key.clone()],
+      ),
+    })
+    .collect();
+  let list = Expr::List(subset.into());
+  let mapped =
+    match crate::evaluator::function_application::apply_function_to_arg(
+      f, &list,
+    ) {
+      Ok(mapped) => mapped,
+      Err(e) => return Some(Err(e)),
+    };
+  let stays = unevaluated("SubsetMap", args);
+  match &mapped {
+    Expr::List(values) if values.len() == places.len() => {
+      let mut result = pairs.clone();
+      for (place, value) in places.iter().zip(values.iter()) {
+        match place {
+          Ok(i) => result[*i].1 = value.clone(),
+          Err(_) => return Some(Ok(stays)),
+        }
+      }
+      Some(Ok(Expr::Association(result)))
+    }
+    _ => {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "SubsetMap::newls: The function {} does not give a list of the same \
+         length when applied to list {}.",
+        &[f, &list],
+      ));
+      Some(Ok(stays))
+    }
+  }
 }
 
 /// Expand a `Span[start, end, step]` (the parsed form of `start ;; end ;; step`)
@@ -11884,6 +12030,34 @@ fn build_reshaped(
 /// `"Reflected"` mirrors about the first element, `None` leaves the leading
 /// windows short, and anything else is used as a constant fill. Returns `None`
 /// for an empty list, so the caller leaves the call unevaluated.
+/// `MovingMap::wsizen` and the failure that `MovingMap` returns for it.
+fn invalid_moving_window(window: &Expr) -> Expr {
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "MovingMap::wsizen: Window size specification ",
+    window,
+    " is expected to be a positive numeric quantity or a positive integer \
+     magnitude quantity with unit \"Events\".",
+  ));
+  let text = |s: &str| Expr::String(s.to_string());
+  call(
+    "Failure",
+    vec![
+      text("WindowSizeNumeric"),
+      Expr::Association(vec![
+        (
+          text("MessageTemplate"),
+          crate::syntax::string_to_expr("MovingMap::wsizen")
+            .unwrap_or_else(|_| text("wsizen")),
+        ),
+        (
+          text("MessageParameters"),
+          Expr::List(vec![window.clone()].into()),
+        ),
+      ]),
+    ],
+  )
+}
+
 fn moving_map_padded_windows(
   items: &[Expr],
   n: usize,

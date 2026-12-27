@@ -260,6 +260,16 @@ pub fn music_pitch(args: &[Expr]) -> Option<Expr> {
       let (letter, accidental, octave) = parse_pitch_spelled(name)?;
       Some(note_pitch_object(letter, accidental, octave))
     }
+    // A small negative number is an accidental, any other an octave.
+    Expr::Integer(n @ (-2 | -1)) => Some(music_assoc(
+      "MusicPitch",
+      vec![("Accidental", Expr::Integer(*n))],
+    )),
+    Expr::Integer(n) if *n < 0 => Some(music_assoc(
+      "MusicPitch",
+      vec![("Octave", Expr::Integer(*n))],
+    )),
+    Expr::Integer(n) if *n > 127 => None,
     // MIDI note number (middle C = 60): no spelling, keep the number.
     Expr::Integer(midi) => Some(midi_number_pitch(*midi)),
     // Already canonical (any association form).
@@ -615,6 +625,27 @@ fn axes_to_music_interval(dia: i128, semi: i128) -> Expr {
       ("CompoundOctaves", Expr::Integer(compound)),
     ],
   )
+}
+
+/// `MusicInterval[size]` for a number of semitones, whose fraction is given
+/// in cents.
+pub fn music_interval(size: &Expr) -> Option<Expr> {
+  if let Expr::Integer(_) = size {
+    return Some(music_assoc(
+      "MusicInterval",
+      vec![("Semitones", size.clone())],
+    ));
+  }
+  let value = crate::functions::math_ast::try_eval_to_f64(size)
+    .filter(|v| v.is_finite() && v.abs() < 1e15)?;
+  let semitones = value.trunc();
+  Some(music_assoc(
+    "MusicInterval",
+    vec![
+      ("Semitones", Expr::Integer(semitones as i128)),
+      ("CentDeviation", Expr::Real(100.0 * (value - semitones))),
+    ],
+  ))
 }
 
 /// The `(diatonic step, semitone)` span of a bare-semitone interval such as

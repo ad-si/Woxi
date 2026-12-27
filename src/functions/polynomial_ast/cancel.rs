@@ -419,6 +419,38 @@ fn cancel_expr_with_opaque_fallback(
   expr: &Expr,
   canonicalize_sign: bool,
 ) -> Expr {
+  if canonicalize_sign {
+    if let Some(Ok(canceled)) =
+      super::real_powers::with_real_powers_as_symbols(expr, |e| {
+        Ok(cancel_expr_with_opaque_fallback(e, true))
+      })
+    {
+      return canceled;
+    }
+    // A sum with fractions in the denominator is combined first.
+    let (num, den) = super::together::extract_num_den(expr);
+    let terms = collect_additive_terms(&den);
+    if terms.len() > 1
+      && !crate::functions::predicate_ast::is_numeric_q(&num)
+      && terms.iter().any(|t| {
+        let (_, d) = super::together::extract_num_den(t);
+        !crate::functions::predicate_ast::is_numeric_q(&d)
+      })
+      && let combined = super::together::together_expr(&den)
+      && collect_additive_terms(&combined).len() == 1
+      && let Ok(quotient) =
+        crate::evaluator::evaluate_expr_to_expr(&div2(num, combined))
+      && let (_, den) = super::together::extract_num_den(&quotient)
+      && collect_multiplicative_factors(&den).iter().all(|f| {
+        collect_additive_terms(f).iter().all(|t| {
+          let (_, d) = super::together::extract_num_den(t);
+          crate::functions::predicate_ast::is_numeric_q(&d)
+        })
+      })
+    {
+      return cancel_expr_with_opaque_fallback(&quotient, true);
+    }
+  }
   // The direct path may reshape a quotient without canceling anything
   // (reordering a numerator it could not factor), so the opaque-atom
   // attempt is always made and the smaller result wins.

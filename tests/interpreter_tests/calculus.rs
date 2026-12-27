@@ -26827,7 +26827,7 @@ mod integrate_polynomial_over_sqrt_quadratic {
       ("Integrate[z^4/Sqrt[1 - z^2], {z, 0, 1}]", "(3*Pi)/16"),
       (
         "Integrate[(1 + a z^2)/Sqrt[1 - z^2], {z, 0, 1}]",
-        "Pi/2 + (a*Pi)/4",
+        "((2 + a)*Pi)/4",
       ),
     ] {
       assert_eq!(interpret(input).unwrap(), expected, "{input}");
@@ -33607,7 +33607,7 @@ mod integrate_interior_singularity {
   fn symbolic_parameter_is_not_examined() {
     assert_eq!(
       interpret("Integrate[(1 + a z^2)/Sqrt[1 - z^2], {z, 0, 1}]").unwrap(),
-      "Pi/2 + (a*Pi)/4"
+      "((2 + a)*Pi)/4"
     );
   }
 

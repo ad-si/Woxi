@@ -14548,11 +14548,6 @@ where only the last digit differs).
   is `2*Pi + 14*Sin[Pi/14]*Sin[Pi/7]` in wolframscript and
   `2*Pi + 7*Cos[Pi/14] - 7*Cos[(3*Pi)/14]` in Woxi (equal values, same leaf
   count class).
-- **Definite integrals keep the grouping of the antiderivative**:
-  `Integrate[(1 + a z^2)/Sqrt[1 - z^2], {z, 0, 1}]` is `((2 + a)*Pi)/4` in
-  wolframscript, whose antiderivative collects `(2 + a)*ArcTan[…]`; Woxi
-  integrates term by term (`a*(… + ArcSin[z]/2) + ArcSin[z]`) and gives
-  `Pi/2 + (a*Pi)/4`.
 - **`ToString` of a string with embedded boxes**: `ToString[s]` with
   `s = ToString[a^2 + b, TraditionalForm]` typesets the boxes into 2D
   OutputForm text in wolframscript (`" 2\na  + b"`); Woxi returns the box
@@ -17437,3 +17432,34 @@ Found with seed 1125:
 - `InverseLaplaceTransform[s/(s^3 + 1), s, -2]` is written with exponentials.
 - `Reduce[x^(1/2) + 3 x^500 + 2 == 0, x, Reals]` does not finish.
 - `Table[i, InverseJacobiCS[x, 0]]` keeps the iterator as written.
+
+Found with seed 1126:
+
+- `TopologicalSort` of graphs with isolated vertices or several sources lists
+  them in another order, and `HararyGraph` has no `GraphLayout` option.
+- `Simplify` leaves `1 + a E^x + b E^x`, `a + x (b + c + (d + e) x)`,
+  `(1/2 + a) x`, `2 + x (y - a y)` and `Log[4 a]` in other forms.
+- Definite integrals over symbolic bounds come without their conditions
+  (`Integrate[x^n, {x, a, 1}]`), `Integrate[E^(-x), {x, a, b}]` is not
+  written with `Cosh` and `Sinh`, and those of `BesselJ[n, x]` and
+  `ChebyshevT[n, x]` for symbolic `n` stay or keep their values at the ends.
+- `Integrate` of `Hypergeometric1F1[a, b, x]`, `Hypergeometric2F1`,
+  `StruveH[0, x]`, `Fibonacci[n, x]` and `x HermiteH[n, x]`;
+  `Integrate[1/(x^(-1.5) - 1/2), x]`.
+- `D[Subfactorial[x], x]`, `D[RiemannSiegelZ[x], x]` and derivatives of
+  `ChebyshevT` in the order; `D[LegendreP[n, x], {x, 2}]` is not collected.
+- `Together[s^(-1.5) - 5/2]` is written `-1/2*(-2 + 5*s^1.5)/s^1.5`,
+  `Together[1 + E^(-1.5 x)]` and `Apart[1/(1 + x^(-1.5))]` stay, and `Solve`
+  reports `Solve::ifun` for negative machine-number exponents.
+- `InverseLaplaceTransform[s/(s^(3/2) - 1), s, t]` and other quotients of
+  fractional powers.
+- `MaxLimit` of products and sums of several waves
+  (`Sin[x] Cos[x]`, `Sin[x] + Cos[x]`).
+- `Moment` and `FactorialMoment` of `ParetoDistribution` with orders past its
+  parameter.
+- Sums and multiples of `MusicInterval` objects, whose `"CentDeviation"` is
+  dropped from pitches; `MusicInterval::args`.
+- `MovingMap` of data that is no list reports `MovingMap::tsdata`.
+- `WeberE[v, m, 0]` has a closed form, and `Series[LegendreP[n, x], {x, 0, 2}]`
+  keeps `LegendreP[n, 0]`.
+- `FindMinimum[ProductLog[x]^2, {x, 1}]` stops at the start value.

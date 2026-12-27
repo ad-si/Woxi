@@ -42,6 +42,14 @@ fn unknown_option_fallback(head: &str, args: &[Expr]) -> Expr {
 }
 
 pub fn factor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let [e] = args
+    && let Some(factored) =
+      super::real_powers::with_real_powers_as_symbols(e, |e| {
+        factor_ast(std::slice::from_ref(e))
+      })
+  {
+    return factored;
+  }
   canonical_factored_result(factor_ast_impl(args)?)
 }
 

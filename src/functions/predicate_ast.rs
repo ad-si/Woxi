@@ -1311,6 +1311,13 @@ pub fn prime_power_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ));
       return Ok(unevaluated("PrimePowerQ", args));
     }
+    // The reciprocal of a prime power is one as well.
+    Expr::FunctionCall { name, args: parts }
+      if name == "Rational"
+        && matches!(parts.first(), Some(Expr::Integer(1 | -1))) =>
+    {
+      return prime_power_q_ast(&parts[1..]);
+    }
     // A Gaussian integer is tested over the Gaussian integers.
     other if is_complex_number(other) => {
       let gaussian = matches!(

@@ -5428,7 +5428,12 @@ fn dirac_delta_scale(arg: &Expr) -> Option<(Expr, Expr)> {
   }
   let (consts, rest): (Vec<Expr>, Vec<Expr>) =
     factors.into_iter().partition(is_real_constant);
-  if consts.is_empty() || rest.is_empty() {
+  if consts.is_empty()
+    || rest.is_empty()
+    || rest
+      .iter()
+      .any(crate::functions::predicate_ast::is_complex_number)
+  {
     return None;
   }
   let c = if consts.len() == 1 {

@@ -21079,9 +21079,12 @@ pub fn hermite_decomposition_ast(
 // ─── Modulus -> m support for Det / Inverse / RowReduce / NullSpace /
 //     MatrixRank / LinearSolve ────────────────────────────────────────
 
-/// Extract `Modulus -> m` (m >= 0) from an option argument.
+/// Extract `Modulus -> m` from an option argument; the sign of `m` does not
+/// matter.
 pub fn extract_modulus_option_la(opt: &Expr) -> Option<i128> {
-  let value = |v: &Expr| crate::functions::math_ast::expr_to_i128(v);
+  let value = |v: &Expr| {
+    crate::functions::math_ast::expr_to_i128(v).and_then(i128::checked_abs)
+  };
   if let Expr::Rule {
     pattern,
     replacement,
@@ -21089,7 +21092,7 @@ pub fn extract_modulus_option_la(opt: &Expr) -> Option<i128> {
     && let Expr::Identifier(s) = pattern.as_ref()
     && s == "Modulus"
   {
-    return value(replacement).filter(|&m| m >= 0);
+    return value(replacement);
   }
   if let Expr::FunctionCall { name, args } = opt
     && (name == "Rule" || name == "RuleDelayed")
@@ -21097,7 +21100,7 @@ pub fn extract_modulus_option_la(opt: &Expr) -> Option<i128> {
     && let Expr::Identifier(s) = &args[0]
     && s == "Modulus"
   {
-    return value(&args[1]).filter(|&m| m >= 0);
+    return value(&args[1]);
   }
   None
 }

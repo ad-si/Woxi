@@ -2327,6 +2327,15 @@ pub fn dispatch_math_functions(
     "WeberE" if args.len() == 2 => {
       return Some(crate::functions::math_ast::weber_e_ast(args));
     }
+    "AngerJ" | "WeberE"
+      if args.len() == 3
+        && matches!(args[1], Expr::Integer(0) | Expr::Real(0.0)) =>
+    {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name,
+        &[args[0].clone(), args[2].clone()],
+      ));
+    }
     "AngerJ" | "WeberE" if args.len() == 3 => {
       return Some(crate::functions::math_ast::associated_anger_weber_ast(
         name, args,
@@ -4186,6 +4195,15 @@ crate::syntax::MessagePiece::Text("].".to_string()),
     }
     "EulerE" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::math_ast::euler_e_ast(args));
+    }
+    "BellB"
+      if matches!(args, [_, Expr::Integer(1)])
+        && !crate::syntax::contains_inexact(&args[0]) =>
+    {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name,
+        &args[..1],
+      ));
     }
     "BellB" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::math_ast::bell_b_ast(args));
@@ -10029,7 +10047,7 @@ fn modulus_option(opt: &Expr) -> Option<i128> {
       replacement,
     } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Modulus") => {
       match replacement.as_ref() {
-        Expr::Integer(m) if *m > 0 => Some(*m),
+        Expr::Integer(m) if *m != 0 => m.checked_abs(),
         _ => None,
       }
     }

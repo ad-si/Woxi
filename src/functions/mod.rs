@@ -198,6 +198,7 @@ pub mod shortest_tour;
 pub mod smooth_shading;
 pub mod socket_ast;
 pub mod sound;
+pub mod special_function_calculus;
 pub mod spline_interpolation;
 pub mod splines_package;
 pub(crate) mod state_space;

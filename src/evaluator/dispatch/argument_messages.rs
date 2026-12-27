@@ -1175,12 +1175,32 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[bad],
       ))
     }
-    ("MusicPitch", [_, properties])
+    ("MusicPitch" | "MusicInterval", [_, properties])
       if !matches!(properties, Expr::List(_) | Expr::Association(_)) =>
     {
       Some(format_message_slots(
-        "MusicPitch::passc: {} is not a valid property association.",
+        &format!("{name}::passc: {{}} is not a valid property association."),
         &[properties],
+      ))
+    }
+    ("MusicPitch", [midi @ Expr::Integer(n)]) if *n > 127 => {
+      Some(format_message_slots(
+        "MusicPitch::pvinv2: {} is not a valid value for the \
+         \"MIDINumber\" property.",
+        &[midi],
+      ))
+    }
+    ("MusicInterval", [size])
+      if !matches!(size, Expr::String(_) | Expr::Association(_))
+        && !matches!(size, Expr::FunctionCall { name, .. }
+          if name.starts_with("Music"))
+        && crate::functions::math_ast::try_eval_to_f64(size)
+          .is_none_or(f64::is_infinite) =>
+    {
+      Some(format_message_slots(
+        "MusicInterval::pvinv2: {} is not a valid value for the \
+         \"Semitones\" property.",
+        &[size],
       ))
     }
     ("PadeApproximant", [_, Expr::List(spec)]) if spec.len() == 3 => {
@@ -3280,6 +3300,7 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
     }
     ("Downsample" | "Upsample", [data, _, ..])
       if matches!(data, Expr::Identifier(_) | Expr::String(_))
+        || crate::functions::predicate_ast::is_numeric_q(data)
         || matches!(data, Expr::List(items) if items.is_empty())
         || matches!(data, Expr::FunctionCall { name, .. }
           if !crate::evaluator::is_builtin_symbol(name)) =>

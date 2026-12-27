@@ -2956,7 +2956,11 @@ fn inverse_laplace_transform(
   }
 
   let s = match s_expr {
-    Expr::Identifier(name) => name.as_str(),
+    Expr::Identifier(name)
+      if matches!(t_expr, Expr::Identifier(_)) || !depends_on(t_expr, name) =>
+    {
+      name.as_str()
+    }
     _ => {
       return Ok(call(
         "InverseLaplaceTransform",
@@ -3036,6 +3040,9 @@ fn inverse_laplace_transform(
   {
     return Ok(result);
   }
+  if let Some(result) = inverse_laplace_fractional_pole(&normalized, s, t) {
+    return crate::evaluator::evaluate_expr_to_expr(&result);
+  }
   if let Some(result) = inverse_laplace_bessel(&normalized, s, t) {
     return crate::evaluator::evaluate_expr_to_expr(&result);
   }
@@ -3055,6 +3062,89 @@ fn inverse_laplace_transform(
   } else {
     Ok(unevaluated())
   }
+}
+
+/// `c/(k s^a + b)` for a positive `a` that is no integer transforms to
+/// `c/k t^(a - 1) MittagLefflerE[a, a, -b/k t^a]`, which for `a = 1/2` is
+/// written with `Erfc`.
+fn inverse_laplace_fractional_pole(
+  expr: &Expr,
+  s: &str,
+  t: &str,
+) -> Option<Expr> {
+  use crate::functions::polynomial_ast::{
+    collect_additive_terms, collect_multiplicative_factors,
+  };
+  use crate::functions::symbolic_sums::as_power;
+  let (constant, rest): (Vec<Expr>, Vec<Expr>) =
+    collect_multiplicative_factors(expr)
+      .into_iter()
+      .partition(|f| !depends_on(f, s));
+  let [single] = &rest[..] else {
+    return None;
+  };
+  let (denominator, Expr::Integer(-1)) = as_power(single)? else {
+    return None;
+  };
+  let (offset, power): (Vec<Expr>, Vec<Expr>) =
+    collect_additive_terms(&denominator)
+      .into_iter()
+      .partition(|f| !depends_on(f, s));
+  let [power] = &power[..] else {
+    return None;
+  };
+  if offset.is_empty() {
+    return None;
+  }
+  let (scale, power): (Vec<Expr>, Vec<Expr>) =
+    collect_multiplicative_factors(power)
+      .into_iter()
+      .partition(|f| !depends_on(f, s));
+  let [power] = &power[..] else {
+    return None;
+  };
+  let (base, a) = as_power(power)?;
+  let half = matches!(&a, Expr::FunctionCall { name, args }
+    if name == "Rational" && matches!(args[..], [Expr::Integer(1), Expr::Integer(2)]));
+  if !matches!(&base, Expr::Identifier(name) if name == s)
+    || matches!(a, Expr::Integer(_))
+    || crate::functions::math_ast::try_eval_to_f64(&a)? <= 0.0
+  {
+    return None;
+  }
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let (k, b, t) = (times(scale), plus(offset), id_expr(t));
+  let ratio = eval(div2(b.clone(), k.clone()))?;
+  let transform = if half {
+    let root = || pow2(t.clone(), a.clone());
+    let pi = Expr::Constant("Pi".to_string());
+    minus2(
+      pow2(
+        times(vec![k.clone(), call1("Sqrt", pi), root()]),
+        Expr::Integer(-1),
+      ),
+      times(vec![
+        eval(div2(ratio.clone(), k))?,
+        pow2(
+          Expr::Constant("E".to_string()),
+          times2(pow2(ratio.clone(), Expr::Integer(2)), t.clone()),
+        ),
+        call1("Erfc", times2(ratio, root())),
+      ]),
+    )
+  } else {
+    times(vec![
+      pow2(k, Expr::Integer(-1)),
+      pow2(t.clone(), minus2(a.clone(), Expr::Integer(1))),
+      call(
+        "MittagLefflerE",
+        vec![a.clone(), a.clone(), neg(times2(ratio, pow2(t, a)))],
+      ),
+    ])
+  };
+  let mut factors = constant;
+  factors.push(eval(transform)?);
+  Some(times(factors))
 }
 
 /// `c E^(-a/s)/s^n` for an integer `n` of at least 1 transforms to

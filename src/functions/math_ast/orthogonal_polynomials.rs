@@ -2608,6 +2608,19 @@ pub fn laguerre_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let n = match &args[0] {
     Expr::Integer(n) if *n >= 0 => *n as usize,
+    // L_(-n)(x) is E^x L_(n-1)(-x), which only numbers are written as.
+    Expr::Integer(n)
+      if crate::functions::predicate_ast::is_numeric_q(&args[1])
+        && !contains_float(&args[1]) =>
+    {
+      return crate::evaluator::evaluate_expr_to_expr(&times2(
+        pow(Expr::Constant("E".to_string()), args[1].clone()),
+        call(
+          "LaguerreL",
+          vec![Expr::Integer(-n - 1), neg(args[1].clone())],
+        ),
+      ));
+    }
     _ => {
       // Non-negative integer n has the polynomial formula; everything else
       // (rational / Real / symbolic n) uses the identity
@@ -2701,27 +2714,38 @@ fn generalized_laguerre_l_ast(
       // Gamma[n+a+1]/(Gamma[n+1] Gamma[a+1]) Hypergeometric1F1[-n, a+1, x].
       if args.iter().any(contains_float) {
         let one = || Expr::Integer(1);
-        let rewrite = times(vec![
-          call1("Gamma", plus(vec![n_expr.clone(), a_expr.clone(), one()])),
-          pow(
-            call1("Gamma", plus(vec![n_expr.clone(), one()])),
-            Expr::Integer(-1),
-          ),
-          pow(
-            call1("Gamma", plus(vec![a_expr.clone(), one()])),
-            Expr::Integer(-1),
-          ),
-          call(
-            "Hypergeometric1F1",
-            vec![
-              neg(n_expr.clone()),
-              plus(vec![a_expr.clone(), one()]),
-              x_expr.clone(),
-            ],
-          ),
-        ]);
-        let evaluated = crate::evaluator::evaluate_expr_to_expr(&rewrite)?;
-        if is_inexact_complex(&evaluated) {
+        // (For a negative integer the Gamma functions have their poles.)
+        let scale = if matches!(n_expr, Expr::Integer(_)) {
+          vec![call(
+            "Binomial",
+            vec![plus2(n_expr.clone(), a_expr.clone()), n_expr.clone()],
+          )]
+        } else {
+          vec![
+            call1("Gamma", plus(vec![n_expr.clone(), a_expr.clone(), one()])),
+            pow(
+              call1("Gamma", plus(vec![n_expr.clone(), one()])),
+              Expr::Integer(-1),
+            ),
+            pow(
+              call1("Gamma", plus(vec![a_expr.clone(), one()])),
+              Expr::Integer(-1),
+            ),
+          ]
+        };
+        let mut rewrite = scale;
+        rewrite.push(call(
+          "Hypergeometric1F1",
+          vec![
+            neg(n_expr.clone()),
+            plus(vec![a_expr.clone(), one()]),
+            x_expr.clone(),
+          ],
+        ));
+        let evaluated =
+          crate::evaluator::evaluate_expr_to_expr(&times(rewrite))?;
+        if is_inexact_complex(&evaluated) || matches!(evaluated, Expr::Real(_))
+        {
           return Ok(evaluated);
         }
       }

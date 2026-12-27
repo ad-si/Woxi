@@ -5831,6 +5831,19 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let assumed = finishing_passes(&args[0], assumed);
   let assumed = settle_quotient_form(&args[0], assumed);
   let assumed = with_unit_denominator_inverted(&assumed).unwrap_or(assumed);
+  let assumed =
+    super::partial_collect::partially_collected(&assumed).unwrap_or(assumed);
+  let assumed = super::partial_collect::with_negative_exponentials(&assumed)
+    .unwrap_or(assumed);
+  // What is written shorter already stays: `1 + (a + b) x`.
+  let assumed = if current_assumptions().is_none()
+    && super::partial_collect::is_integer_sum(&args[0])
+    && wl_simplify_count(&args[0]) < wl_simplify_count(&assumed)
+  {
+    args[0].clone()
+  } else {
+    assumed
+  };
   let assumed = current_assumptions()
     .and_then(|a| merge_positive_logs(&assumed, &extract_assumption_info(&a)))
     .unwrap_or(assumed);
@@ -6352,7 +6365,16 @@ fn merge_positive_logs(expr: &Expr, info: &AssumptionInfo) -> Option<Expr> {
   if !symbolic {
     return None;
   }
-  crate::evaluator::evaluate_expr_to_expr(&call1("Log", times(factors))).ok()
+  let argument =
+    crate::evaluator::evaluate_expr_to_expr(&times(factors)).ok()?;
+  // `1 + 1/s` is shorter than `(1 + s)/s`.
+  let apart = expand_and_combine(&argument);
+  let argument = if wl_simplify_count(&apart) < wl_simplify_count(&argument) {
+    apart
+  } else {
+    argument
+  };
+  crate::evaluator::evaluate_expr_to_expr(&call1("Log", argument)).ok()
 }
 
 /// `(-a - b)/c` as `-((a + b)/c)`, where the numerator saves more by that
@@ -15301,7 +15323,7 @@ fn contains_fractional_power(e: &Expr) -> bool {
 
 /// Count the complexity of an expression (leaf nodes + internal nodes).
 /// Used as a metric for choosing the simplest form.
-pub(super) fn leaf_count(expr: &Expr) -> usize {
+pub(crate) fn leaf_count(expr: &Expr) -> usize {
   match expr {
     Expr::Integer(_)
     | Expr::Real(_)

@@ -30,6 +30,13 @@ pub fn together_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Together expects 1 or 2 arguments".into(),
     ));
   }
+  if let Some(combined) =
+    super::real_powers::with_real_powers_as_symbols(&args[0], |e| {
+      together_ast(std::slice::from_ref(e))
+    })
+  {
+    return combined;
+  }
   if let Some(threaded) = super::through_statements(&args[0], &|e| {
     together_ast(std::slice::from_ref(e))
   }) {
@@ -2578,6 +2585,13 @@ fn rationalize_numeric_radical_denominator(
 pub fn together_expr(expr: &Expr) -> Expr {
   if crate::evaluator::limit_reached() {
     return expr.clone();
+  }
+  if let Some(Ok(combined)) =
+    super::real_powers::with_real_powers_as_symbols(expr, |e| {
+      Ok(together_expr(e))
+    })
+  {
+    return combined;
   }
   // First recursively apply Together to sub-expressions so that nested
   // fractions (e.g. `1/(1 + 1/x)` or continued-fraction-like forms) get
