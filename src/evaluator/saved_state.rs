@@ -187,6 +187,15 @@ impl<T: Saved> Saved for Option<T> {
   }
 }
 
+impl Saved for crate::evaluator::assignment::SubValueRules {
+  fn write(&self, out: &mut Writer) {
+    (**self).write(out);
+  }
+  fn read(from: &mut Reader) -> Option<Self> {
+    Vec::read(from).map(Self::from)
+  }
+}
+
 impl<T: Saved> Saved for Vec<T> {
   fn write(&self, out: &mut Writer) {
     self.len().write(out);

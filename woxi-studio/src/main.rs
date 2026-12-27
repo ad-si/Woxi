@@ -8155,8 +8155,10 @@ fn instantiate_stored_manipulate_after(
         woxi::functions::graphics::saved_definitions_beyond_initialization(
           parsed, &stored,
         );
-      let already = woxi::functions::graphics::saved_definitions_already_made(
-        &saved, recomputed,
+      let already = woxi::functions::graphics::rendered_definitions(
+        &woxi::functions::graphics::saved_definitions_already_made(
+          &saved, recomputed,
+        ),
       );
       for (_, def) in saved {
         if woxi::functions::graphics::is_among(&def, &already) {

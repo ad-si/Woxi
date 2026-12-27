@@ -558,6 +558,28 @@ impl<'a> PlotBody2<'a> {
     self.compiled.is_some()
   }
 
+  /// Whether the body compiled to arithmetic of its own, rather than to
+  /// one call evaluated symbolically at every sample.
+  pub(crate) fn is_compiled_natively(&self) -> bool {
+    self
+      .compiled
+      .as_ref()
+      .is_some_and(|c| !c.is_external_call())
+  }
+
+  /// The body as written.
+  pub(crate) fn body(&self) -> &'a Expr {
+    self.body
+  }
+
+  /// The value of `expr` (the body or a part of it) at `(x, y)` of the
+  /// body's variables, evaluated symbolically.
+  pub(crate) fn value_at(&self, expr: &Expr, x: f64, y: f64) -> Option<Expr> {
+    let sub1 = substitute_var(expr, self.xvar, &Expr::Real(x));
+    let sub2 = substitute_var(&sub1, self.yvar, &Expr::Real(y));
+    evaluate_expr_to_expr(&sub2).ok()
+  }
+
   pub(crate) fn at(&self, x: f64, y: f64) -> Option<f64> {
     if let Some(c) = &self.compiled
       && let Some(sample) = c.sample(&[x, y])

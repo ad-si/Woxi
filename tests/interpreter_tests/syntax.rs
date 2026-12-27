@@ -16470,3 +16470,56 @@ mod implicit_times_power_tower {
     );
   }
 }
+
+// A named character outside a string is the letter it names, so
+// `\[Gamma]_` is a pattern named `γ` just like `γ_`.
+mod named_character_letters {
+  use super::*;
+
+  #[test]
+  fn pattern_name_in_sub_value_definition() {
+    assert_eq!(
+      interpret("f[\\[Gamma]_][t_] := {\\[Gamma], t}; f[2][3]").unwrap(),
+      "{2, 3}"
+    );
+  }
+
+  #[test]
+  fn pattern_names_with_heads_and_sequences() {
+    assert_eq!(
+      interpret(
+        "g[\\[Alpha]_Integer, \\[Beta]__] := {\\[Alpha], {\\[Beta]}}; \
+         g[1, 2, 3]"
+      )
+      .unwrap(),
+      "{1, {2, 3}}"
+    );
+    assert_eq!(
+      interpret("h[\\[Theta]_?NumberQ] := \\[Theta]^2; {h[3], h[x]}").unwrap(),
+      "{9, h[x]}"
+    );
+  }
+
+  #[test]
+  fn pattern_name_through_to_expression() {
+    assert_eq!(
+      interpret(
+        "ToExpression[\"f[\\\\[Alpha]_][t_] := \\\\[Alpha] t\"]; f[2][3]"
+      )
+      .unwrap(),
+      "6"
+    );
+  }
+
+  #[test]
+  fn letters_join_symbols_and_operators_stay() {
+    assert_eq!(
+      interpret(
+        "{\\[Alpha]\\[Beta] === \u{3b1}\u{3b2}, \\[Pi], a \\[Rule] b, \
+         ToCharacterCode[\"\\[Alpha]\"]}"
+      )
+      .unwrap(),
+      "{True, Pi, a -> b, {945}}"
+    );
+  }
+}

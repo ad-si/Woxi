@@ -67937,18 +67937,31 @@ pub fn saved_definitions_already_made(
   made
 }
 
-/// Whether `def` is one of `defs` (compared by their rendered form).
-pub fn is_among(def: &Expr, defs: &[Expr]) -> bool {
-  let rendered = crate::syntax::expr_to_string(def);
-  defs
-    .iter()
-    .any(|d| crate::syntax::expr_to_string(d) == rendered)
+/// The rendered forms of `defs`, for [`is_among`]: rendered once, since a
+/// `SaveDefinitions` Manipulate can save tens of thousands of memoized values
+/// and each of them is looked up.
+pub fn rendered_definitions(
+  defs: &[Expr],
+) -> std::collections::HashSet<String> {
+  defs.iter().map(crate::syntax::expr_to_string).collect()
+}
+
+/// Whether `def` is one of the definitions `rendered` (see
+/// [`rendered_definitions`]), compared by their rendered form.
+pub fn is_among(
+  def: &Expr,
+  rendered: &std::collections::HashSet<String>,
+) -> bool {
+  !rendered.is_empty() && rendered.contains(&crate::syntax::expr_to_string(def))
 }
 
 /// Saved initialization code with the definitions in `skip` left out: each
 /// such `Set`/`SetDelayed` in its `CompoundExpression` or list becomes
 /// `Null`, so everything else still runs in its original order.
-fn without_definitions(code: &Expr, skip: &[Expr]) -> Expr {
+fn without_definitions(
+  code: &Expr,
+  skip: &std::collections::HashSet<String>,
+) -> Expr {
   match code {
     Expr::CompoundExpr(items) => Expr::CompoundExpr(
       items
@@ -68003,7 +68016,10 @@ pub fn run_saved_initialization_keeping_session_definitions(
   if already.is_empty() {
     let _ = crate::interpret(init);
   } else {
-    let _ = evaluate_expr_to_expr(&without_definitions(&stored, &already));
+    let _ = evaluate_expr_to_expr(&without_definitions(
+      &stored,
+      &rendered_definitions(&already),
+    ));
   }
 }
 
