@@ -47019,6 +47019,61 @@ fn grid_svg_with_message_policy(
 /// lines line up by `align` (`"Left"`, `"Center"` or `"Right"`), the
 /// horizontal alignment of the item they continue. `None` when the cell
 /// is no such row or already fits.
+/// A list cell `{a, b, …}` of plain atoms (numbers, symbols, strings) as
+/// the one string it is drawn as, `"{a, b, …}"`, so a fixed-width column
+/// can break it at the spaces after its commas. A `Style[…]` around the
+/// list (as `ItemStyle` puts there) is kept. `None` for anything else,
+/// including a number drawn with a superscript exponent.
+fn atom_list_text(cell: &Expr) -> Option<Expr> {
+  if let Expr::FunctionCall { name, args } = cell
+    && name == "Style"
+    && !args.is_empty()
+  {
+    let mut styled = args.to_vec();
+    styled[0] = atom_list_text(&args[0])?;
+    return Some(call("Style", styled));
+  }
+  let Expr::List(elems) = cell else {
+    return None;
+  };
+  if elems.len() < 2 {
+    return None;
+  }
+  let parts = elems
+    .iter()
+    .map(|e| match e {
+      // A machine real shows its six significant figures, as drawn.
+      Expr::Real(f) => {
+        let shown = machine_real_display_parts(*f);
+        shown.exponent.is_none().then_some(shown.mantissa)
+      }
+      Expr::Integer(_) | Expr::Identifier(_) => {
+        Some(crate::syntax::expr_to_output(e))
+      }
+      Expr::String(s)
+        if !s.contains(crate::functions::string_ast::BOX_START) =>
+      {
+        Some(s.clone())
+      }
+      _ => None,
+    })
+    .collect::<Option<Vec<_>>>()?;
+  Some(str_expr(&format!("{{{}}}", parts.join(", "))))
+}
+
+/// The plain text of a string cell, under any `Style[…]` wrappers.
+fn styled_text_of(cell: &Expr) -> String {
+  match cell {
+    Expr::String(s) => s.clone(),
+    Expr::FunctionCall { name, args }
+      if name == "Style" && !args.is_empty() =>
+    {
+      styled_text_of(&args[0])
+    }
+    _ => String::new(),
+  }
+}
+
 fn wrap_row_cell_to_width(
   cell: &Expr,
   max_w: f64,
@@ -48775,6 +48830,15 @@ fn grid_svg_styled_internal_reporting(
           .map(|k| item_size_at(&item_size_w, k, num_cols))
           .sum();
         let cell = &mut row[j];
+        // A list of plain atoms wider than its fixed column breaks after a
+        // comma, as the front end breaks the `RowBox` of `{a, b, c}`: it
+        // is drawn as one run of text anyway, so it wraps as that text.
+        if let Some(w) = span_w
+          && let Some(text) = atom_list_text(cell)
+          && text_face_px(&styled_text_of(&text)) > w * item_em * font_size
+        {
+          *cell = text;
+        }
         if let Some(w) = span_w
           && let Expr::String(text) = &*cell
           && !text.contains(crate::functions::string_ast::BOX_START)
