@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `Rasterize`, and exports of graphics to bitmap formats, draw uncolored
+    primitives for the white page of the bitmap also in dark mode, where they
+    used to take the dark theme's light foreground and vanish.
 - A `Rotate[label, θ]` frame label or explicit tick label is drawn turned
     by θ, with room for its turned box, instead of as unrotated text.
 - `Equal` decides exact complex numbers by their exact difference:
