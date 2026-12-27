@@ -7347,9 +7347,11 @@ fn with_frame_tick_functions(
       Expr::List(vec![Expr::List(vec![resolve(&lr[0], y), resolve(&lr[1], y)].into()),
         Expr::List(vec![resolve(&bt[0], x), resolve(&bt[1], x)].into())].into())
     }
-    // A flat `{b, l, t, r}` list is not a valid setting (see
-    // `parse_frame_ticks`), so its edges are left unresolved.
-    Expr::List(items) if items.len() == 4 => spec.clone(),
+    // A flat list of edges or positions is not a valid setting (see
+    // `parse_frame_ticks`, which also works out a call that gives one), so
+    // it is not handed to the axes.
+    Expr::List(items) if !items.is_empty() && items.len() != 2 => spec.clone(),
+    Expr::FunctionCall { .. } => spec.clone(),
     Expr::List(items) if items.len() == 2 => Expr::List(vec![resolve(&items[0], x), resolve(&items[1], y)].into()),
     // A lone tick function gives each axis its own list; a lone symbol
     // (`True`, `All`, …) stays as it is, since `{s, s}` can mean more.
@@ -17128,10 +17130,20 @@ pub(crate) fn parse_frame_ticks(value: &Expr) -> [FrameEdgeTicks; 4] {
     _ => false,
   };
   match value {
-    // A plot normalizes its frame ticks and no longer takes the
-    // pre-version-6 flat `{b, l, t, r}` list: Wolfram ignores it and draws
-    // the automatic ticks.
-    Expr::List(items) if items.len() == 4 => FrameEdgeTicks::defaults(),
+    // A list that is not one spec per axis or edge pair is ignored and the
+    // automatic ticks are drawn: neither the pre-version-6 flat
+    // `{b, l, t, r}` list nor a bare list of positions (`{0, 0.25, 0.5}`)
+    // says which edges it is for.
+    Expr::List(items) if !items.is_empty() && items.len() != 2 => {
+      FrameEdgeTicks::defaults()
+    }
+    // A list still to be worked out (`Range[0, 1, 0.25]`) reads like the
+    // list it gives.
+    Expr::FunctionCall { .. } | Expr::CurriedCall { .. }
+      if let Ok(list @ Expr::List(_)) = evaluate_expr_to_expr(value) =>
+    {
+      parse_frame_ticks(&list)
+    }
     Expr::List(items) if items.len() == 2 && items.iter().all(is_pair) => {
       match (&items[0], &items[1]) {
         (Expr::List(lr), Expr::List(bt)) => [

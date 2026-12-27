@@ -24586,6 +24586,31 @@ mod plot3d {
       }
     }
 
+    // A bare list of positions says neither which axis nor which edge it is
+    // for: it is ignored like the flat four-edge list. Regression: it was
+    // drawn on every edge, crowding the y positions onto the x axis.
+    #[test]
+    fn frame_ticks_flat_position_list_falls_back_to_automatic() {
+      for plot in [
+        "Plot[x/10, {x, 0, 10}, Frame -> True",
+        "ListPlot[{0.1, 0.9, 0.4, 0.7}, Frame -> True, Joined -> True",
+        "ParametricPlot[{4 t, t}, {t, 0, 1}, Frame -> True",
+        "BarChart[{1, 2, 3}, Frame -> True",
+      ] {
+        let auto = export_svg(&format!("{plot}]"));
+        for ticks in [
+          "{0.3}",
+          "{0., 0.3, 0.6}",
+          "{-0.3, 0., 0.3, 0.6, 0.9}",
+          "Range[0, 1, 0.3]",
+          "Table[k/3, {k, 0, 4}]",
+        ] {
+          let svg = export_svg(&format!("{plot}, FrameTicks -> {ticks}]"));
+          assert_eq!(svg, auto, "{plot}, FrameTicks -> {ticks}]");
+        }
+      }
+    }
+
     // Bare tick positions in a plot's `FrameTicks` are evaluated, so a tick
     // set from variables is labeled with its value, not the expression.
     #[test]

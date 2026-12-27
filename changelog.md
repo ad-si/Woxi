@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- Framed plots ignore a flat list of positions in `FrameTicks`
+    (`FrameTicks -> {0, 0.25, 0.5}`) and draw the automatic ticks, as Wolfram
+    does. The positions used to be drawn on both axes.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
