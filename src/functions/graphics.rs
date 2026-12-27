@@ -47541,6 +47541,20 @@ fn grid_svg_styled_internal_reporting(
                       positions.iter().map(parse_divider_entry).collect();
                   }
                 }
+                // A bare style for one axis (`Dividers -> {Thick, Red}`)
+                // rules every line of that axis, the outer edges included,
+                // in that style, like a bare style for both axes.
+                spec if name == "Dividers" => {
+                  if let Some(line) = parse_divider_entry(spec) {
+                    if idx == 0 {
+                      col_div_has_repeating = true;
+                      col_div_repeating = vec![Some(line)];
+                    } else {
+                      row_div_has_repeating = true;
+                      row_div_repeating = vec![Some(line)];
+                    }
+                  }
+                }
                 _ => {}
               }
             }
@@ -85677,7 +85691,9 @@ fn divider_positions(spec: &Expr, lines: usize) -> Vec<bool> {
       }
       on
     }
-    _ => vec![false; lines],
+    // A bare style (`Thick`, `Red`, `Directive[Blue, Dashed]`) rules every
+    // line in that style, the outer edges included.
+    style => vec![parse_divider_entry(style).is_some(); lines],
   }
 }
 
@@ -95116,6 +95132,27 @@ mod manipulate_display_grid_layout_tests {
     );
     assert_eq!(layout.column_dividers, vec![false, true, true, false]);
     assert_eq!(layout.row_dividers, vec![false, true]);
+  }
+
+  /// A bare style for one direction (`Dividers -> {Thick, Red}`), or for
+  /// both (`Dividers -> Thick`), rules every line, the edges included.
+  #[test]
+  fn divider_bare_styles_rule_every_line() {
+    let (_, layout) = grid_of(
+      r#"Grid[{{"p", Dynamic[v]}}, Dividers -> {Thick, Directive[Red, Dashed]}]"#,
+    );
+    assert_eq!(layout.column_dividers, vec![true; 3]);
+    assert_eq!(layout.row_dividers, vec![true; 2]);
+
+    let (_, layout) =
+      grid_of(r#"Grid[{{"p", Dynamic[v]}, {"r", "s"}}, Dividers -> Thick]"#);
+    assert_eq!(layout.column_dividers, vec![true; 3]);
+    assert_eq!(layout.row_dividers, vec![true; 3]);
+
+    let (_, layout) =
+      grid_of(r#"Grid[{{"p", Dynamic[v]}}, Dividers -> {None, Blue}]"#);
+    assert_eq!(layout.column_dividers, vec![false; 3]);
+    assert_eq!(layout.row_dividers, vec![true; 2]);
   }
 
   /// `Style[…, Underlined]` (or `FontVariations -> {"Underline" -> True}`)
