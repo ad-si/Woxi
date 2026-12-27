@@ -33021,9 +33021,15 @@ thread_local! {
     const { std::cell::Cell::new(false) };
 }
 
+/// Whether single-letter italics are switched off (see
+/// [`without_single_letter_italics`]).
+pub(crate) fn single_letter_italics_off() -> bool {
+  SINGLE_LETTER_ITALICS_OFF.with(std::cell::Cell::get)
+}
+
 /// Whether a `Style`/`StyleBox`'s directives hold `SingleLetterItalics ->
 /// False`.
-fn disables_single_letter_italics(directives: &[Expr]) -> bool {
+pub(crate) fn disables_single_letter_italics(directives: &[Expr]) -> bool {
   directives.iter().any(|opt| {
     let (key, val) = match opt {
       Expr::Rule {

@@ -6690,6 +6690,16 @@ fn render_visual_display_pipeline(expr: &syntax::Expr) -> syntax::Expr {
   {
     return render_visual_display_pipeline(&upright);
   }
+  // The layout passes below (`Grid`, `Column`, …) typeset their items one
+  // by one without seeing the `SingleLetterItalics -> False` of a style
+  // around the layout, so it is switched on around them.
+  if !functions::graphics::single_letter_italics_off()
+    && is_shown_with_upright_letters(expr)
+  {
+    return functions::graphics::without_single_letter_italics(|| {
+      render_visual_display_pipeline(expr)
+    });
+  }
   // A `Pane` with a `BaseStyle` sets what it shows in the style's
   // directives, and a `Background` among them fills the whole pane box.
   // The passes below peel the pane off, so the style is put on its
@@ -6777,6 +6787,27 @@ fn render_magnified_layout(expr: &syntax::Expr) -> Option<syntax::Expr> {
     w * factor,
     h * factor,
   )))
+}
+
+/// Whether `expr` is `Style[content, …, SingleLetterItalics -> False]`,
+/// possibly inside display wrappers that only box or style what they hold.
+fn is_shown_with_upright_letters(expr: &syntax::Expr) -> bool {
+  let mut current = expr;
+  while let syntax::Expr::FunctionCall { name, args } = current
+    && let Some(first) = args.first()
+  {
+    match name.as_str() {
+      "Style"
+        if functions::graphics::disables_single_letter_italics(&args[1..]) =>
+      {
+        return true;
+      }
+      "Text" | "Pane" | "Item" | "Deploy" | "Style" | "TraditionalForm"
+      | "StandardForm" | "ExpressionCell" => current = first,
+      _ => return false,
+    }
+  }
+  false
 }
 
 /// Whether `expr` is `Text[content]`, possibly inside display wrappers

@@ -56622,6 +56622,47 @@ mod graphics_grid {
     );
   }
 
+  /// Regression: the cells of a `Grid` and the items of a `Column` inside a
+  /// `TraditionalForm[Text[…]]` were set in italics, unlike those of a
+  /// `Row`: the layouts typeset their items one by one and lost the upright
+  /// letters of the text around them.
+  #[test]
+  fn traditional_form_text_layouts_keep_single_letters_upright() {
+    clear_state();
+    let graphics =
+      |code: &str| interpret_with_stdout(code).unwrap().graphics.unwrap();
+    for layout in [
+      "Grid[{{Row[{F[u], \" = \", 1}], F[u]}}]",
+      "Grid[{{Row[{F[u], \" = \", 1}]}, {u^2}}, Frame -> All]",
+      "Column[{Row[{F[u], \" = \", 1}], F[u]}]",
+    ] {
+      for code in [
+        format!("TraditionalForm[Text[{layout}]]"),
+        format!("Style[TraditionalForm[Text[{layout}]], 17]"),
+        format!("Pane[TraditionalForm[Text[{layout}]]]"),
+        format!(
+          "Column[{{Graphics[Disk[]], TraditionalForm[Text[{layout}]]}}]"
+        ),
+        format!("Grid[{{{{1, TraditionalForm[Text[{layout}]]}}}}]"),
+        format!(
+          "Style[TraditionalForm[{layout}], SingleLetterItalics -> False]"
+        ),
+      ] {
+        let svg = graphics(&code);
+        assert!(!svg.contains("italic"), "{code} should be upright: {svg}");
+      }
+      // Without the `Text` the form sets the letters in italics as usual,
+      // also right after an upright layout.
+      let code = format!("TraditionalForm[{layout}]");
+      let svg = graphics(&code);
+      assert!(svg.contains("italic"), "{code} should be italic: {svg}");
+    }
+    // An explicit slant still applies.
+    let svg =
+      graphics("TraditionalForm[Text[Grid[{{Style[\"v\", Italic], F[u]}}]]]");
+    assert_eq!(svg.matches("italic").count(), 1, "{svg}");
+  }
+
   /// `Text[expr]` displays `expr` in plain text format, so in a `Row` or
   /// `Column` it is set in the proportional text face (and measured as
   /// such), while bare strings keep the layout's monospace default.
