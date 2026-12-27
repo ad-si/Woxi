@@ -23598,13 +23598,29 @@ TrackedSymbols->Manipulate,\n ControlPlacement -> Left,SaveDefinitions->True,Aut
         "example",
         "sum index",
         "sample points",
-        "xₘᵢₙ",
-        "xₘₐₓ",
-        "yₘᵢₙ",
-        "yₘₐₓ",
+        "xmin",
+        "xmax",
+        "ymin",
+        "ymax",
         "frame",
       ]
     );
+    // The range labels are typeset: a base letter with a subscript.
+    for (control, script) in state.controls[3..7]
+      .iter()
+      .zip(["min", "max", "min", "max"])
+    {
+      let manipulate::ControlState::Continuous { label_runs, .. } = control
+      else {
+        panic!("expected a slider: {control:?}");
+      };
+      let subscript: String = label_runs
+        .iter()
+        .filter(|r| r.subscript)
+        .map(|r| r.text.as_str())
+        .collect();
+      assert_eq!(subscript, script, "runs: {label_runs:?}");
+    }
     match (&state.controls[0], &state.controls[1]) {
       (
         manipulate::ControlState::Discrete {
@@ -24140,26 +24156,45 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
     // nothing at all), but every outline survives. Neighboring cells share
     // faces, and an opaque face covered by an identical later one is left
     // out, so the opaque sheet draws each shared edge once while the
-    // transparent one may draw it twice: compare the distinct edges, with
-    // each segment's ends taken in either order.
-    let outlines = |svg: &str| {
-      let attr = |l: &str, name: &str| -> String {
+    // transparent one may draw it twice. The depth sorting also cuts an edge
+    // at different points in the two: compare what the segments cover.
+    type Segment = [(f64, f64); 2];
+    let outlines = |svg: &str| -> Vec<Segment> {
+      let attr = |l: &str, name: &str| -> f64 {
         l.split(&format!(" {name}=\""))
           .nth(1)
           .and_then(|r| r.split('"').next())
-          .unwrap_or("")
-          .to_string()
+          .and_then(|v| v.parse().ok())
+          .expect("a line has numeric ends")
       };
       svg
         .lines()
         .filter(|l| l.starts_with("<line"))
         .filter(|l| l.contains("stroke=\"rgb(64,64,64)\""))
         .map(|l| {
-          let a = (attr(l, "x1"), attr(l, "y1"));
-          let b = (attr(l, "x2"), attr(l, "y2"));
-          if a <= b { (a, b) } else { (b, a) }
+          [
+            (attr(l, "x1"), attr(l, "y1")),
+            (attr(l, "x2"), attr(l, "y2")),
+          ]
         })
-        .collect::<std::collections::BTreeSet<_>>()
+        .collect()
+    };
+    // Whether points along every segment of `edges` lie on one of `cover`,
+    // up to the rounding of the written coordinates.
+    let covered = |edges: &[Segment], cover: &[Segment]| {
+      let distance = |(px, py): (f64, f64), [a, b]: &Segment| {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let len2 = (dx * dx + dy * dy).max(1e-12);
+        let t = (((px - a.0) * dx + (py - a.1) * dy) / len2).clamp(0.0, 1.0);
+        (px - a.0 - t * dx).hypot(py - a.1 - t * dy)
+      };
+      edges.iter().all(|[a, b]| {
+        (0..=20).all(|i| {
+          let t = f64::from(i) / 20.0;
+          let p = (a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1));
+          cover.iter().any(|s| distance(p, s) < 0.2)
+        })
+      })
     };
     set(&mut widget, 4, 0.0);
     widget.reevaluate();
@@ -24171,10 +24206,13 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
       "no blue face may show through: {hidden:?}"
     );
     assert!(!outlines(&sheet).is_empty(), "the cells are outlined");
-    assert_eq!(
-      outlines(&hollow),
-      outlines(&sheet),
+    assert!(
+      covered(&outlines(&sheet), &outlines(&hollow)),
       "the transparent cells keep every edge they had"
+    );
+    assert!(
+      covered(&outlines(&hollow), &outlines(&sheet)),
+      "the transparent cells gain no edges"
     );
   }
 

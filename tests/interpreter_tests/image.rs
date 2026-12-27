@@ -10753,9 +10753,9 @@ mod rasterize_any_expression {
     );
   }
 
-  // A `RasterSize -> {w, h}` around typeset text is a pane: the text keeps
-  // its own size (drawn at 144 dpi) and is centered instead of being
-  // stretched to fill the raster.
+  // A `RasterSize -> {w, h}` with an ImageSize or ImageResolution around
+  // typeset text is a pane: the text keeps its own size (drawn at 144 dpi)
+  // and is centered instead of being stretched to fill the raster.
   #[test]
   fn raster_size_box_keeps_text_at_its_size() {
     // The ink's {height, width, center row, center column}.
@@ -10783,10 +10783,48 @@ mod rasterize_any_expression {
     assert_eq!(
       interpret(
         "ImageDimensions[Rasterize[Style[\"a long line of text\", 20], \
-         RasterSize -> {40, 30}]]"
+         RasterSize -> {40, 30}, ImageResolution -> 144]]"
       )
       .unwrap(),
       "{40, 30}"
+    );
+  }
+
+  // `RasterSize -> {w, h}` alone scales typeset text uniformly until its
+  // line fits the raster, whatever the font size; it used to stay at its
+  // natural size, lost in a large raster.
+  #[test]
+  fn raster_size_alone_scales_text_to_fit() {
+    // The ink's {height, width} and the raster's dimensions.
+    let ink = |expr: &str, size: &str| {
+      interpret(&format!(
+        "r = Rasterize[{expr}, RasterSize -> {size}]; \
+         p = Position[ImageData[Binarize[r]], 0]; \
+         {{Round[Max[#] - Min[#] & /@ Transpose[p[[All, {{1, 2}}]]], 10], \
+          ImageDimensions[r]}}"
+      ))
+      .unwrap()
+    };
+    // The height limits a single letter: twice the raster, twice the ink.
+    let small = ink("Style[\"H\", 12]", "{100, 100}");
+    let large = ink("Style[\"H\", 12]", "{200, 200}");
+    assert_eq!(small, "{{50, 40}, {100, 100}}");
+    assert_eq!(large, "{{100, 80}, {200, 200}}");
+    // The font size cancels out.
+    assert_eq!(ink("Style[\"H\", 40]", "{200, 200}"), large);
+    // Extra width leaves the letter as it is, without stretching it.
+    assert_eq!(ink("\"H\"", "{400, 200}"), "{{100, 80}, {400, 200}}");
+    // The width limits a long line, which is shrunk rather than cropped.
+    assert_eq!(
+      interpret(
+        "d = ImageData[Binarize[Rasterize[\"HHHHHHHHHHHH\", \
+         RasterSize -> {120, 100}]]]; \
+         p = Position[d, 0]; \
+         {Min[p[[All, 2]]] > 1, Max[p[[All, 2]]] < 120, \
+          Max[p[[All, 2]]] - Min[p[[All, 2]]] > 100}"
+      )
+      .unwrap(),
+      "{True, True, True}"
     );
   }
 

@@ -16183,10 +16183,21 @@ fn rasterize_on_white(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // An explicit RasterSize wins; otherwise an ImageSize box holds the
   // drawing scaled to fit, centered, without distorting it.
   match (raster_size, image_size) {
-    // Typeset content (text, formulas) is laid out at its own size: a
-    // `w` x `h` raster is a pane around it, not a box it is stretched to
-    // fill. Like WL, the content is drawn at 144 dpi (`ImageResolution`
-    // when given) and centered in the raster, cropped if it overflows.
+    // A `w` x `h` raster alone says nothing about the size of typeset
+    // content (text, formulas): like WL, it is scaled uniformly until it
+    // fits the raster, and centered.
+    (Some((w, Some(h))), None) if !is_graphics && !explicit_resolution => {
+      let fit = if is_bare_text(&args[0]) {
+        RasterFit::ContainText
+      } else {
+        RasterFit::Contain
+      };
+      rasterize_svg_with(&svg_str, dpi, Some((w, Some(h))), fit, None)
+    }
+    // With an ImageSize or ImageResolution as well, the content is laid
+    // out at its own size and the raster is a pane around it: it is drawn
+    // at 144 dpi (`ImageResolution` when given) and centered in the raster,
+    // cropped if it overflows.
     (Some((w, Some(h))), _) if !is_graphics => {
       let pane_dpi = if explicit_resolution { dpi } else { 144.0 };
       rasterize_svg_with(
@@ -16210,6 +16221,31 @@ fn rasterize_on_white(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// Whether `expr` is typeset as nothing but its text: a string, symbol or
+/// number, possibly under `Style` and `Text`, with no option that reserves
+/// space around it.
+#[cfg(not(target_arch = "wasm32"))]
+fn is_bare_text(expr: &Expr) -> bool {
+  match expr {
+    Expr::String(_)
+    | Expr::Identifier(_)
+    | Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_) => true,
+    Expr::FunctionCall { name, args }
+      if (name == "Style" || name == "Text") && !args.is_empty() =>
+    {
+      is_bare_text(&args[0])
+        && !args[1..].iter().any(|opt| {
+          matches!(opt, Expr::Rule { pattern, .. }
+            if matches!(pattern.as_ref(), Expr::Identifier(n)
+              if n == "ImageSize" || n == "ImageMargins"))
+        })
+    }
+    _ => false,
+  }
+}
+
 /// How [`rasterize_svg_with`] places the drawing in an explicit `w` x `h`
 /// raster.
 #[cfg(not(target_arch = "wasm32"))]
@@ -16219,6 +16255,10 @@ enum RasterFit {
   Stretch,
   /// Scaled uniformly to fit inside, and centered.
   Contain,
+  /// Like `Contain`, but fitting the lines of text themselves (advance
+  /// width by the font's ascent and descent) without the padding the
+  /// drawing leaves around them.
+  ContainText,
   /// Kept at its size for the resolution, and centered.
   Natural,
 }
@@ -16305,8 +16345,24 @@ fn rasterize_svg_with(
     None => (draw_w, draw_h),
   };
   let (origin_x, origin_y) = ((svg_w - draw_w) / 2.0, (svg_h - draw_h) / 2.0);
+  // The box of a text node spans its advance width and the ascent and
+  // descent of its font, so the root's box is that of the lines of text.
+  let text_box = (fit == RasterFit::ContainText)
+    .then(|| tree.root().abs_bounding_box())
+    .filter(|b| b.width() > 0.0 && b.height() > 0.0);
+  let (svg_w, svg_h, origin_x, origin_y) = match text_box {
+    Some(b) => (
+      b.width() as f64,
+      b.height() as f64,
+      -b.x() as f64,
+      -b.y() as f64,
+    ),
+    None => (svg_w, svg_h, origin_x, origin_y),
+  };
   let (pix_w, pix_h, scale_x, scale_y) = match raster_size {
-    Some((w, Some(h))) if fit == RasterFit::Contain => {
+    Some((w, Some(h)))
+      if matches!(fit, RasterFit::Contain | RasterFit::ContainText) =>
+    {
       let k = (w as f64 / svg_w).min(h as f64 / svg_h);
       (w, h, k, k)
     }
