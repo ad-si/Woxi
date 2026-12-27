@@ -346,7 +346,14 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[tolerance],
       ))
     }
-    ("FindInstance", [condition, _, ..]) if is_no_statement(condition) => {
+    ("FindInstance", [condition, _, rest @ ..])
+      if is_no_statement(condition)
+        && !matches!(rest.first(), Some(Expr::Identifier(d))
+          if d == "Booleans")
+        && !matches!(rest, [_, count, ..]
+          if !crate::syntax::is_rule_expr(count)
+            && !matches!(count, Expr::Integer(k) if *k > 0)) =>
+    {
       let shown = match condition {
         Expr::List(items) => unevaluated("And", items),
         other => other.clone(),
@@ -468,6 +475,84 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         "BSplineFunction::invdeg: The value of the option {} should be a \
          positive integer or a list of positive integers.",
         &[option],
+      ))
+    }
+    (
+      "AsymptoticLess"
+      | "AsymptoticLessEqual"
+      | "AsymptoticGreater"
+      | "AsymptoticGreaterEqual"
+      | "AsymptoticEqual"
+      | "AsymptoticEquivalent",
+      [_, _, Expr::Rule { pattern, .. }, ..],
+    ) if !matches!(pattern.as_ref(), Expr::List(_))
+      && crate::functions::calculus_ast::is_invalid_variable(pattern) =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::ivar: {{}} is not a valid variable."),
+        &[pattern],
+      ))
+    }
+    ("StringCases", [subject, _, ..])
+      if crate::syntax::is_rule_expr(subject) =>
+    {
+      Some(format_message_slots(
+        "StringCases::strse: A string or list of strings is expected at \
+         position 1 in {}.",
+        &[&call()],
+      ))
+    }
+    ("EventData", [Expr::List(events), censoring @ Expr::List(flags)])
+      if events.len() != flags.len() =>
+    {
+      Some(format_message_slots(
+        "EventData::cnsmsg: The argument {} is not a valid censoring \
+         specification.",
+        &[censoring],
+      ))
+    }
+    (
+      "ByteArrayToString",
+      [
+        bytes @ Expr::FunctionCall {
+          name: head,
+          args: of,
+        },
+        ..,
+      ],
+    ) if head == "ByteArray" && matches!(of.as_slice(), [Expr::List(_)]) => {
+      Some(format_message_slots(
+        "ByteArrayToString::barray: {} is not a ByteArray object or {}.",
+        &[bytes],
+      ))
+    }
+    ("NumericArray", [array @ Expr::List(_)])
+      if crate::functions::calculus_ast::is_ragged(array) =>
+    {
+      Some(format_message_slots(
+        "NumericArray::nata: Elements in {} are inconsistent with all \
+         supported types.",
+        &[array],
+      ))
+    }
+    ("TensorContract", [_, Expr::List(pairs), ..])
+      if let Some(pair) = pairs.iter().find(|p| {
+        matches!(p, Expr::List(levels)
+          if matches!(levels.as_slice(),
+            [Expr::Integer(a), Expr::Integer(b)] if a == b))
+      }) =>
+    {
+      Some(format_message_slots(
+        "TensorContract::lvrep: Contraction {} contains repeated levels.",
+        &[pair],
+      ))
+    }
+    ("TensorContract", [_, pairs, ..])
+      if crate::functions::list_helpers_ast::repeats_levels(pairs) =>
+    {
+      Some(format_message_slots(
+        "TensorContract::lvreps: Contractions {} contain repeated levels.",
+        &[pairs],
       ))
     }
     ("IntegerName", [number, kind])
@@ -1015,7 +1100,8 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       })
     }
     (
-      "GroupOrder" | "GroupElements" | "GroupOrbits" | "GroupGenerators",
+      "GroupOrder" | "GroupElements" | "GroupOrbits" | "GroupGenerators"
+      | "GroupStabilizer",
       [group, ..],
     ) if is_invalid_named_group(group) => Some(format_message_slots(
       &format!("{name}::grp: {{}} is not a valid group."),
@@ -3028,6 +3114,9 @@ fn is_invalid_named_group(group: &Expr) -> bool {
   let Expr::FunctionCall { name, args } = group else {
     return false;
   };
+  if name == "AbelianGroup" {
+    return !matches!(args.as_slice(), [Expr::List(_)]);
+  }
   matches!(
     name.as_str(),
     "SymmetricGroup" | "AlternatingGroup" | "CyclicGroup" | "DihedralGroup"

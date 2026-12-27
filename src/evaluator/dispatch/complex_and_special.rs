@@ -2277,11 +2277,80 @@ pub fn dispatch_complex_and_special(
         Expr::FunctionCall { name: dname, .. }
           if dname.ends_with("Distribution") =>
         {
-          let numeric_of = |stat: &str| -> Option<f64> {
-            let expr = call("N", vec![call1(stat, args[0].clone())]);
-            let value = crate::evaluator::evaluate_expr_to_expr(&expr).ok()?;
+          use crate::functions::math_ast::is_discrete_distribution;
+          if is_discrete_distribution(&args[0]) {
+            return unevaluated();
+          }
+          // A symmetric distribution has its mean and standard deviation.
+          if matches!(
+            dname.as_str(),
+            "NormalDistribution" | "UniformDistribution"
+          ) && crate::evaluator::has_free_symbols(&args[0])
+          {
+            return Some(evaluate_expr_to_expr(&call(
+              "Around",
+              vec![
+                call1("Mean", args[0].clone()),
+                call1(
+                  "Simplify",
+                  call1(
+                    "PowerExpand",
+                    call1("StandardDeviation", args[0].clone()),
+                  ),
+                ),
+              ],
+            )));
+          }
+          let number = |expr: Expr| -> Option<f64> {
+            let value = crate::quietly(|| {
+              crate::evaluator::evaluate_expr_to_expr(&call1("N", expr))
+            })
+            .ok()?;
             crate::functions::math_ast::try_eval_to_f64(&value)
           };
+          let numeric_of = |stat: &str| number(call1(stat, args[0].clone()));
+          // Another one has its median, and the distances to the quantiles
+          // one standard deviation of a normal distribution away from it.
+          let quantile = |sigmas: i128| {
+            number(call(
+              "Quantile",
+              vec![
+                args[0].clone(),
+                call1(
+                  "N",
+                  call(
+                    "CDF",
+                    vec![
+                      call("NormalDistribution", vec![]),
+                      Expr::Integer(sigmas),
+                    ],
+                  ),
+                ),
+              ],
+            ))
+          };
+          if let (Some(median), Some(low), Some(high)) =
+            (quantile(0), quantile(-1), quantile(1))
+          {
+            let (below, above) = (median - low, high - median);
+            let scale = below.abs().max(above.abs());
+            let deviation = numeric_of("StandardDeviation");
+            if (below - above).abs() > 1e-6 * scale {
+              return Some(Ok(call(
+                "Around",
+                vec![
+                  Expr::Real(median),
+                  Expr::List(vec![Expr::Real(below), Expr::Real(above)].into()),
+                ],
+              )));
+            }
+            if deviation.is_none() {
+              return Some(Ok(call(
+                "Around",
+                vec![Expr::Real(median), Expr::Real(above)],
+              )));
+            }
+          }
           if let (Some(mean), Some(sd)) =
             (numeric_of("Mean"), numeric_of("StandardDeviation"))
           {
@@ -14075,6 +14144,14 @@ fn polygon_coordinates(
       Expr::Integer(0)
     }
   };
+  if let Some(crossings) = polygon_crossings(pts) {
+    let mut all = pts.to_vec();
+    all.extend(crossings);
+    return crate::evaluator::evaluate_function_call_ast(
+      "Union",
+      &[Expr::List(all.into())],
+    );
+  }
   let mut terms = Vec::with_capacity(pts.len());
   for i in 0..pts.len() {
     let j = (i + 1) % pts.len();
@@ -14102,6 +14179,59 @@ fn polygon_coordinates(
     "Sort",
     &[Expr::List(pts.clone())],
   )
+}
+
+/// The points in which edges of a polygon with rational vertices cross
+/// inside of both edges. `None` if there are none.
+fn polygon_crossings(points: &[Expr]) -> Option<Vec<Expr>> {
+  use crate::functions::math_ast::expr_to_rational;
+  let points = points
+    .iter()
+    .map(|p| match p {
+      Expr::List(c) if c.iter().all(|x| expr_to_rational(x).is_some()) => {
+        Some((c[0].clone(), c[1].clone()))
+      }
+      _ => None,
+    })
+    .collect::<Option<Vec<_>>>()?;
+  let value = |e: Expr| evaluate_expr_to_expr(&e).ok();
+  let difference = |a: &Expr, b: &Expr| value(minus2(a.clone(), b.clone()));
+  let cross = |a: &(Expr, Expr), b: &(Expr, Expr)| {
+    value(minus2(
+      times2(a.0.clone(), b.1.clone()),
+      times2(a.1.clone(), b.0.clone()),
+    ))
+  };
+  let n = points.len();
+  let mut found = Vec::new();
+  for i in 0..n {
+    for j in i + 2..n {
+      let (a, c) = (&points[i], &points[j]);
+      let (b, d) = (&points[i + 1], &points[(j + 1) % n]);
+      let along = |from: &(Expr, Expr), to: &(Expr, Expr)| {
+        Some((difference(&to.0, &from.0)?, difference(&to.1, &from.1)?))
+      };
+      let (u, v, w) = (along(a, b)?, along(c, d)?, along(a, c)?);
+      let determinant = cross(&u, &v)?;
+      if matches!(determinant, Expr::Integer(0)) {
+        continue;
+      }
+      // Where on either edge the lines meet, from 0 to 1.
+      let s = value(div2(cross(&w, &v)?, determinant.clone()))?;
+      let t = value(div2(cross(&w, &u)?, determinant))?;
+      let inside =
+        |v: &Expr| expr_to_rational(v).is_some_and(|(p, q)| p > 0 && p < q);
+      if inside(&s) && inside(&t) {
+        let point = |start: &Expr, step: &Expr| {
+          value(plus2(start.clone(), times2(s.clone(), step.clone())))
+        };
+        found.push(Expr::List(
+          vec![point(&a.0, &u.0)?, point(&a.1, &u.1)?].into(),
+        ));
+      }
+    }
+  }
+  (!found.is_empty()).then_some(found)
 }
 
 /// The measure of a region with machine numbers has machine numbers.

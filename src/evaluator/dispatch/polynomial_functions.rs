@@ -1,5 +1,6 @@
 use super::*;
 use crate::functions::math_ast::rat_reduce;
+use crate::functions::polynomial_ast::gaussian_content::with_content_taken_out;
 
 /// The optimization family takes an optional domain as its third argument.
 /// `Reals` is the default, so it is dropped here — which also lets the
@@ -661,6 +662,17 @@ fn find_search_spec_message(
     };
     let first = two_starts(&specs[0]);
     if let Some(odd) = specs.iter().find(|s| two_starts(s) != first) {
+      // A number stands where the variable belongs.
+      if let (Expr::List(items), Expr::List(before)) = (odd, &specs[0])
+        && !is_var(&items[0])
+        && is_var(&before[0])
+      {
+        return Some(crate::syntax::format_message_with_expr(
+          &format!("{name}::ivar: "),
+          &items[0],
+          " is not a valid variable.",
+        ));
+      }
       return Some(crate::syntax::format_message_pieces(&[
         crate::syntax::MessagePiece::Text(format!(
           "{name}::fdin: The form of start specification "
@@ -1471,7 +1483,10 @@ pub fn dispatch_polynomial_functions(
       }
     }
     "Factor" if args.len() == 1 || args.len() == 2 => {
-      return Some(crate::functions::polynomial_ast::factor_builtin_ast(args));
+      return Some(
+        crate::functions::polynomial_ast::factor_builtin_ast(args)
+          .map(|r| with_content_taken_out(name, &args[0], r)),
+      );
     }
     "FactorSquareFree" if args.len() == 1 => {
       return Some(crate::functions::polynomial_ast::factor_square_free_ast(
@@ -1516,7 +1531,9 @@ pub fn dispatch_polynomial_functions(
       ));
     }
     "FactorTerms" if !args.is_empty() && args.len() <= 2 => {
-      return Some(crate::functions::polynomial_ast::factor_terms_ast(args));
+      return Some(crate::functions::polynomial_ast::factor_terms_ast(args).map(
+        |r| with_content_taken_out(name, &args[0], r),
+      ));
     }
     "FactorList" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::polynomial_ast::factor_list_ast(args));
@@ -2480,7 +2497,9 @@ pub fn dispatch_polynomial_functions(
       ));
     }
     "Cancel" if args.len() == 1 => {
-      return Some(crate::functions::polynomial_ast::cancel_ast(args));
+      return Some(crate::functions::polynomial_ast::cancel_ast(args).map(
+        |r| with_content_taken_out(name, &args[0], r),
+      ));
     }
     "Collect" if args.len() == 2 || args.len() == 3 => {
       // A series is collected as the polynomial it holds.
@@ -2503,7 +2522,12 @@ pub fn dispatch_polynomial_functions(
       return Some(crate::functions::polynomial_ast::collect_ast(args));
     }
     "Together" if args.len() == 1 || args.len() == 2 => {
-      return Some(crate::functions::polynomial_ast::together_ast(args));
+      let result = crate::functions::polynomial_ast::together_ast(args);
+      return Some(if args.len() == 1 {
+        result.map(|r| with_content_taken_out(name, &args[0], r))
+      } else {
+        result
+      });
     }
     // Apart / ApartSquareFree / FactorSquareFree [expr, (x,) Modulus -> p]
     // over GF(p) for univariate integer rational functions.
@@ -2530,7 +2554,10 @@ pub fn dispatch_polynomial_functions(
       });
     }
     "Apart" if !args.is_empty() && args.len() <= 2 => {
-      return Some(crate::functions::polynomial_ast::apart_ast(args));
+      return Some(
+        crate::functions::polynomial_ast::apart_ast(args)
+          .map(|r| with_content_taken_out(name, &args[0], r)),
+      );
     }
     "ApartSquareFree" if !args.is_empty() && args.len() <= 2 => {
       return Some(crate::functions::polynomial_ast::apart_square_free_ast(
@@ -3885,6 +3912,10 @@ fn reevaluate_simplified(
   let evaluate =
     |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).unwrap_or(e);
   let working = args.first().and_then(working_precision);
+  let simplify = |args: &[Expr]| {
+    simplify(args)
+      .map(|e| crate::functions::polynomial_ast::with_factored_arguments(&e))
+  };
   let result = simplify(args)?;
   let evaluated = evaluate(result.clone());
   if crate::syntax::expr_to_string(&evaluated)

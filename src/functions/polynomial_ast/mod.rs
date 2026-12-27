@@ -21,6 +21,7 @@ mod expand;
 mod exponent;
 mod factor;
 mod function_expand;
+pub mod gaussian_content;
 mod gf_factor;
 mod helpers;
 mod homotopy;

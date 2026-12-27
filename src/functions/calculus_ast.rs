@@ -8886,6 +8886,31 @@ fn make_gaussian_antiderivative(
   erf_name: &str,
 ) -> Expr {
   let var_expr = id_expr(var);
+  if let Some((number, above, below)) = radicals_of_quotient(coeff) {
+    let prefix = div2(
+      make_sqrt(div2(const_expr("Pi"), number.clone())),
+      Expr::Integer(2),
+    );
+    let prefix = crate::evaluator::evaluate_function_call_ast(
+      "Simplify",
+      std::slice::from_ref(&prefix),
+    )
+    .unwrap_or(prefix);
+    return over_radicals(
+      prefix,
+      call1(
+        erf_name,
+        times(vec![
+          make_sqrt(number),
+          above.clone(),
+          var_expr,
+          pow2(below.clone(), Expr::Integer(-1)),
+        ]),
+      ),
+      above,
+      below,
+    );
+  }
   let (erf_arg, prefix) = match coeff {
     Expr::Integer(1) => {
       // a=1: Erf[x], prefix = Sqrt[Pi]
@@ -8927,6 +8952,46 @@ fn match_pos_a_x_squared(expr: &Expr, var: &str) -> Option<Expr> {
   Some(coeff)
 }
 
+/// A coefficient with a symbolic denominator as its rational number and the
+/// square roots of what is left of the numerator and the denominator.
+fn radicals_of_quotient(coeff: &Expr) -> Option<(Expr, Expr, Expr)> {
+  use crate::functions::polynomial_ast::{
+    collect_multiplicative_factors, together::extract_num_den,
+  };
+  let (num, den) = extract_num_den(coeff);
+  if crate::functions::predicate_ast::is_numeric_q(&den) {
+    return None;
+  }
+  let split = |e: &Expr| {
+    let (numbers, rest): (Vec<Expr>, Vec<Expr>) =
+      collect_multiplicative_factors(e)
+        .into_iter()
+        .partition(|f| {
+          crate::functions::math_ast::expr_to_rational(f).is_some()
+        });
+    (times(numbers), times(rest))
+  };
+  let root = |e: Expr| {
+    crate::evaluator::evaluate_expr_to_expr(&call1("PowerExpand", make_sqrt(e)))
+      .ok()
+  };
+  let ((p, above), (q, below)) = (split(&num), split(&den));
+  let number = crate::evaluator::evaluate_expr_to_expr(&div2(p, q)).ok()?;
+  Some((number, root(above)?, root(below)?))
+}
+
+/// `prefix special below/above`.
+fn over_radicals(
+  prefix: Expr,
+  special: Expr,
+  above: Expr,
+  below: Expr,
+) -> Expr {
+  let result =
+    times(vec![below, prefix, special, pow2(above, Expr::Integer(-1))]);
+  crate::evaluator::evaluate_expr_to_expr(&result).unwrap_or(result)
+}
+
 /// Build the Fresnel antiderivative of Sin[a*x^2] (`fresnel_name` = "FresnelS")
 /// or Cos[a*x^2] (`fresnel_name` = "FresnelC"):
 ///   ∫ Sin[a x^2] dx = Sqrt[Pi/2]/Sqrt[a] * FresnelS[Sqrt[a]*Sqrt[2/Pi]*x].
@@ -8937,6 +9002,36 @@ fn make_fresnel_antiderivative(
   coeff: &Expr,
   fresnel_name: &str,
 ) -> Expr {
+  if let Some((number, above, below)) = radicals_of_quotient(coeff) {
+    let simplified = |e: Expr| {
+      crate::evaluator::evaluate_function_call_ast(
+        "Simplify",
+        std::slice::from_ref(&e),
+      )
+      .unwrap_or(e)
+    };
+    let pi = || const_expr("Pi");
+    let prefix = simplified(make_sqrt(div2(
+      pi(),
+      times2(Expr::Integer(2), number.clone()),
+    )));
+    let factor =
+      simplified(make_sqrt(div2(times2(Expr::Integer(2), number), pi())));
+    return over_radicals(
+      prefix,
+      call1(
+        fresnel_name,
+        times(vec![
+          factor,
+          above.clone(),
+          id_expr(var),
+          pow2(below.clone(), Expr::Integer(-1)),
+        ]),
+      ),
+      above,
+      below,
+    );
+  }
   let x = id_expr(var);
   let pi = const_expr("Pi");
   let sqrt_pi_2 = make_sqrt(div2(pi.clone(), Expr::Integer(2)));
@@ -17539,6 +17634,23 @@ fn eval_at_infinity_diverges(expr: &Expr, var: &str) -> Option<bool> {
   None
 }
 
+/// Whether `expr` is `Sinh`, `Cosh` or `Tanh` of `a + I b var` with a real
+/// part.
+fn oscillates_along_imaginary_line(expr: &Expr, var_name: &str) -> bool {
+  use crate::functions::math_ast::try_extract_complex_float;
+  let Expr::FunctionCall { name, args } = expr else {
+    return false;
+  };
+  matches!(name.as_str(), "Sinh" | "Cosh" | "Tanh")
+    && args.len() == 1
+    && crate::functions::symbolic_sums::linear(&args[0], var_name).is_some_and(
+      |(slope, offset)| {
+        try_extract_complex_float(&slope).is_some_and(|(re, _)| re == 0.0)
+          && try_extract_complex_float(&offset).is_some_and(|(re, _)| re != 0.0)
+      },
+    )
+}
+
 /// Classify a sum of `c_i * trig[poly_i(var)]` summands as
 /// `Interval[{-bound, bound}]` (if any two arguments have different
 /// polynomial degrees in `var`) or `Indeterminate` (same polynomial
@@ -18742,6 +18854,26 @@ fn limit_at_infinity(
     && arg_name == var_name
   {
     return Ok(id_expr("Indeterminate"));
+  }
+
+  // So do the hyperbolic ones along a line parallel to the imaginary axis,
+  // which stay bounded off that axis: `Tanh[1 - I x]/x` goes to 0.
+  if oscillates_along_imaginary_line(expr, var_name) {
+    return Ok(id_expr("Indeterminate"));
+  }
+  {
+    let (bounded, rest): (Vec<Expr>, Vec<Expr>) =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(expr)
+        .into_iter()
+        .partition(|f| oscillates_along_imaginary_line(f, var_name));
+    if !bounded.is_empty()
+      && matches!(
+        limit_at_infinity(&times(rest), var_name, point)?,
+        Expr::Integer(0)
+      )
+    {
+      return Ok(Expr::Integer(0));
+    }
   }
 
   // Bounded oscillating sum at infinity: a sum of Sin/Cos terms with

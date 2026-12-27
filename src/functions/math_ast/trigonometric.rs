@@ -5312,6 +5312,27 @@ fn hyperbolic_of_log(
 /// through each function's own odd/even reflection arm (e.g. `Tanh[-Infinity]`
 /// → `-Tanh[Infinity]` → `-1`).
 fn hyperbolic_at_infinity(name: &str, arg: &Expr) -> Option<Expr> {
+  // Along the imaginary axis the functions are circular ones.
+  if let Some((re, _)) = direction_of_infinity(arg) {
+    if re != 0.0 {
+      return matches!(name, "Sinh" | "Cosh")
+        .then(|| id_expr("ComplexInfinity"));
+    }
+    let circular = match name {
+      "Sinh" => "Sin",
+      "Cosh" => "Cos",
+      "Tanh" => "Tan",
+      "Sech" => "Sec",
+      _ => return None,
+    };
+    let range = circular_at_infinity(circular, &id_expr("Infinity"))?.ok()?;
+    let value = if matches!(name, "Sinh" | "Tanh") {
+      times2(id_expr("I"), range)
+    } else {
+      range
+    };
+    return crate::evaluator::evaluate_expr_to_expr(&value).ok();
+  }
   let Expr::Identifier(id) = arg else {
     return None;
   };
@@ -5323,6 +5344,18 @@ fn hyperbolic_at_infinity(name: &str, arg: &Expr) -> Option<Expr> {
       _ => None,
     },
     "ComplexInfinity" => Some(id_expr("Indeterminate")),
+    _ => None,
+  }
+}
+
+/// The direction of a `DirectedInfinity[z]` off the real axis.
+fn direction_of_infinity(arg: &Expr) -> Option<(f64, f64)> {
+  match arg {
+    Expr::FunctionCall { name, args }
+      if name == "DirectedInfinity" && args.len() == 1 =>
+    {
+      try_extract_complex_float(&args[0]).filter(|(_, im)| *im != 0.0)
+    }
     _ => None,
   }
 }
@@ -5340,6 +5373,21 @@ fn circular_at_infinity(
   name: &str,
   arg: &Expr,
 ) -> Option<Result<Expr, InterpreterError>> {
+  // Along the imaginary axis the functions are hyperbolic ones; in any other
+  // direction off the real axis Sin and Cos have no direction either.
+  if let Some((re, im)) = direction_of_infinity(arg) {
+    let sign = Expr::Integer(if im > 0.0 { 1 } else { -1 });
+    let imaginary = |sign: Expr| times2(sign, id_expr("I"));
+    let result = match name {
+      "Sin" | "Cos" if re != 0.0 => id_expr("ComplexInfinity"),
+      "Sin" => call1("DirectedInfinity", imaginary(sign)),
+      "Cos" => id_expr("Infinity"),
+      "Tan" => imaginary(sign),
+      "Cot" => neg(imaginary(sign)),
+      _ => Expr::Integer(0),
+    };
+    return Some(crate::evaluator::evaluate_expr_to_expr(&result));
+  }
   let is_real_infinity = matches!(arg, Expr::Identifier(id) if id == "Infinity")
     || matches!(
       try_extract_negated(arg),
@@ -5684,7 +5732,13 @@ pub fn sech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   match &args[0] {
     Expr::Integer(0) => return Ok(Expr::Integer(1)),
-    Expr::Real(f) => return Ok(Expr::Real(1.0 / f.cosh())),
+    Expr::Real(f) => {
+      let value = 1.0 / f.cosh();
+      if value == 0.0 {
+        emit_machine_underflow(&unevaluated("Sech", args));
+      }
+      return Ok(Expr::Real(value));
+    }
     _ => {}
   }
   if let Some(r) = complex_float_trig("Sech", &args[0]) {
@@ -5744,7 +5798,12 @@ pub fn csch_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // the exact Csch[0], rather than raising an error.
       return Ok(id_expr("ComplexInfinity"));
     }
-    return Ok(Expr::Real(1.0 / s));
+    let value = 1.0 / s;
+    if value == 0.0 {
+      emit_machine_underflow(&unevaluated("Csch", args));
+      return Ok(Expr::Real(0.0));
+    }
+    return Ok(Expr::Real(value));
   }
   if let Some(r) = complex_float_trig("Csch", &args[0]) {
     return r;

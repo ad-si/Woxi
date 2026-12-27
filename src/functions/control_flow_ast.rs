@@ -95,6 +95,13 @@ pub fn piecewise_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::List(items) => items.clone(),
     _ => return Ok(piecewise_not_pairs(args, &evaluated_first)),
   };
+  // A list of any other length is no piece, whichever is selected.
+  if pairs
+    .iter()
+    .any(|p| matches!(p, Expr::List(items) if items.len() != 2))
+  {
+    return Ok(piecewise_not_pairs(args, &evaluated_first));
+  }
   let pairs = &pairs;
 
   let default = if args.len() == 2 {

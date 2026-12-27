@@ -211,7 +211,10 @@ pub fn lacks_residues(name: &str, args: &[Expr]) -> bool {
 
 /// `polynomial` with each fraction that is a coefficient replaced by its
 /// residue modulo `m`; the first one that has none otherwise.
-fn without_fractions(polynomial: &Expr, m: i128) -> Result<Expr, Expr> {
+pub(super) fn without_fractions(
+  polynomial: &Expr,
+  m: i128,
+) -> Result<Expr, Expr> {
   use crate::functions::math_ast::expr_to_rational;
   let residue = |e: &Expr| -> Option<Result<Expr, Expr>> {
     let (p, q) = expr_to_rational(e).filter(|(_, q)| *q != 1)?;

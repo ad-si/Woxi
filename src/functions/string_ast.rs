@@ -6052,7 +6052,14 @@ pub fn to_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if !valid {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "ToString::fmtval: ",
-        &args[1],
+        match &args[1] {
+          Expr::FunctionCall { name, args }
+            if name == "InputForm" && args.len() == 1 =>
+          {
+            &args[0]
+          }
+          other => other,
+        },
         " is not a valid format type.",
       ));
       return Ok(unevaluated("ToString", args));
@@ -21758,12 +21765,12 @@ pub fn string_extract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     match e {
       // All blocks.
       Expr::Identifier(a) if a == "All" => Some(Pos::Range(1, None)),
-      Expr::Integer(n) if *n != 0 => Some(Pos::One(*n as i64)),
+      Expr::Integer(n) => Some(Pos::One(*n as i64)),
       Expr::List(items) => {
         let mut v = Vec::with_capacity(items.len());
         for i in items {
           match i {
-            Expr::Integer(n) if *n != 0 => v.push(*n as i64),
+            Expr::Integer(n) => v.push(*n as i64),
             _ => return None,
           }
         }
@@ -21857,6 +21864,10 @@ pub fn string_extract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
   let pick = |fields: &[String], n: i64| -> Result<String, Expr> {
+    // Position 0 is the head of the list of blocks.
+    if n == 0 {
+      return Err(id_expr("List"));
+    }
     let len = fields.len() as i64;
     let idx = if n > 0 { n - 1 } else { len + n };
     if idx >= 0 && idx < len {

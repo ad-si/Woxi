@@ -1580,7 +1580,8 @@ fn try_apply_curry(
   new_args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
   let (f, perm, acc) = parse_curry_form(func)?;
-  let n = perm.len();
+  // As many arguments as the highest slot, which may appear repeatedly.
+  let n = perm.iter().copied().max()?;
   let mut collected = acc;
   collected.extend_from_slice(new_args);
 
@@ -1598,7 +1599,7 @@ fn try_apply_curry(
   }
 
   // Arrange the first `n` collected arguments by the permutation.
-  let mut head_args = Vec::with_capacity(n);
+  let mut head_args = Vec::with_capacity(perm.len());
   for &src in &perm {
     if src < 1 || src > collected.len() {
       // Out-of-range slot: leave unevaluated.

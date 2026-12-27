@@ -6341,6 +6341,51 @@ fn simplify_function_arguments(expr: &Expr) -> Option<Expr> {
   }
 }
 
+/// `e` with the arguments of its trigonometric functions and logarithms as
+/// products where that is no longer.
+pub fn with_factored_arguments(e: &Expr) -> Expr {
+  crate::syntax::map_children(e, &|child| {
+    let child = with_factored_arguments(child);
+    match e {
+      Expr::FunctionCall { name, .. } => {
+        factored_argument(name, &child).unwrap_or(child)
+      }
+      _ => child,
+    }
+  })
+}
+
+/// The argument of a trigonometric function or a logarithm as a product, as
+/// long as that is no longer: `Sin[2 (1 + x)]` for `Sin[2 + 2 x]`.
+fn factored_argument(name: &str, argument: &Expr) -> Option<Expr> {
+  let factors = matches!(
+    name,
+    "Sin"
+      | "Cos"
+      | "Tan"
+      | "Cot"
+      | "Sec"
+      | "Csc"
+      | "Sinh"
+      | "Cosh"
+      | "Tanh"
+      | "Coth"
+      | "Sech"
+      | "Csch"
+      | "Log"
+  );
+  if !factors
+    || super::collect_additive_terms(argument).len() < 2
+    || crate::syntax::contains_inexact(argument)
+  {
+    return None;
+  }
+  let factored = super::factor_ast(std::slice::from_ref(argument)).ok()?;
+  let is_product = super::collect_additive_terms(&factored).len() == 1;
+  (is_product && wl_simplify_count(&factored) <= wl_simplify_count(argument))
+    .then_some(factored)
+}
+
 /// Fold each `Sin[u] Cos[u]` pair of a product into `Sin[2 u]/2` and keep
 /// the result when it has fewer leaves: `2 Cos[x] Sin[x]` → `Sin[2 x]`, and
 /// at rational multiples of Pi the doubled angle evaluates on, so

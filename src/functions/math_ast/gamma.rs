@@ -1200,7 +1200,10 @@ fn incomplete_beta_ast(
   //   Beta[z, 1, b] = (1 - (1 - z)^b)/b
   //   Beta[z, a, 1] = (z^a - 0^a)/a   (the lower-limit boundary term 0^a is
   //                                    kept symbolic, matching wolframscript).
-  if !z_is_numeric {
+  // So has a numeric z when the other parameter is a symbol.
+  let is_symbolic =
+    |e: &Expr| !crate::functions::predicate_ast::is_numeric_q(e);
+  if !z_is_numeric || is_symbolic(a) || is_symbolic(b) {
     if matches!(a, Expr::Integer(1)) {
       let num = minus2(
         Expr::Integer(1),
@@ -1274,7 +1277,10 @@ fn incomplete_beta_ast(
     || contains_inexact_real(b);
   if let Some(b_i) = b_whole
     && z_is_numeric
-    && !(inexact_args && b_i > 20)
+    && !(inexact_args
+      && b_i > 20
+      // (Below 0 all terms have the same sign.)
+      && try_eval_to_f64(z).is_none_or(|z| z >= 0.0))
   {
     // B(z; a, b) = Σ_{k=0..b-1} C(b-1, k) (-1)^k z^(a+k) / (a+k)
     // (binomial expansion of (1 - t)^(b-1), integrated term by term).

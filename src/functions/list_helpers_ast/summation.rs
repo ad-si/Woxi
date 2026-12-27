@@ -1572,6 +1572,110 @@ fn product_from_nonpositive(
   ev(&times(factors)).map(Some)
 }
 
+/// The product over `var` from `min` of factors with `(var + c)!`,
+/// `Gamma[var + c]` and `Binomial[max, var]` in Barnes G-functions; the
+/// product of the other factors has to close as well.
+fn product_of_factorials(
+  body: &Expr,
+  var: &str,
+  min: i128,
+  max: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::functions::symbolic_sums::{as_power, linear};
+  let barnes = |c: i128| call1("BarnesG", plus2(Expr::Integer(c), max.clone()));
+  let mut done = Vec::new();
+  let mut rest = Vec::new();
+  // `BarnesG[c + max]` with its exponent.
+  let mut barnes_powers: Vec<(i128, i128)> = Vec::new();
+  let body = crate::evaluator::evaluate_expr_to_expr(body)?;
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(&body)
+  {
+    let (base, exponent) = as_power(&factor)
+      .filter(|(_, k)| matches!(k, Expr::Integer(_)))
+      .unwrap_or((factor.clone(), Expr::Integer(1)));
+    // `Gamma[var + shift]`.
+    let shift = match &base {
+      Expr::FunctionCall { name, args } if args.len() == 1 => {
+        let offset = linear(&args[0], var).and_then(|(slope, offset)| {
+          match (slope, offset) {
+            (Expr::Integer(1), Expr::Integer(c)) => Some(c),
+            _ => None,
+          }
+        });
+        match name.as_str() {
+          "Factorial" => offset.map(|c| c + 1),
+          "Gamma" => offset,
+          _ => None,
+        }
+      }
+      _ => None,
+    };
+    if let Some(shift) = shift.filter(|s| s + min > 0) {
+      let start = call1("BarnesG", Expr::Integer(shift + min));
+      done.push(pow2(start, neg(exponent.clone())));
+      if let Expr::Integer(k) = exponent {
+        barnes_powers.push((shift + 1, k));
+      }
+      continue;
+    }
+    if let Expr::FunctionCall { name, args } = &base
+      && name == "Binomial"
+      && min <= 1
+      && let [n, Expr::Identifier(k)] = args.as_slice()
+      && k == var
+      && crate::evaluator::expr_equal(n, max)
+    {
+      let gamma = call1("Gamma", plus2(Expr::Integer(1), max.clone()));
+      let inner = pow2(gamma, exponent.clone());
+      done.push(pow2(inner, max.clone()));
+      done.push(pow2(times2(barnes(1), barnes(2)), neg(exponent.clone())));
+      continue;
+    }
+    rest.push(factor);
+  }
+  if done.is_empty() {
+    return Ok(None);
+  }
+  // `BarnesG[z + 1]/BarnesG[z]` is `Gamma[z]`.
+  while let Some(above) = barnes_powers.iter().position(|(_, k)| *k > 0)
+    && let Some(below) = barnes_powers.iter().position(|(_, k)| *k < 0)
+  {
+    let ((a, k), (b, l)) = (barnes_powers[above], barnes_powers[below]);
+    let common = k.min(-l);
+    for c in a.min(b)..a.max(b) {
+      done.push(pow2(
+        call1("Gamma", plus2(Expr::Integer(c), max.clone())),
+        Expr::Integer(if a > b { common } else { -common }),
+      ));
+    }
+    barnes_powers[above].1 -= common;
+    barnes_powers[below].1 += common;
+  }
+  for (c, k) in barnes_powers {
+    done.push(pow2(barnes(c), Expr::Integer(k)));
+  }
+  if !rest.is_empty() {
+    let spec = Expr::List(
+      vec![
+        Expr::Identifier(var.to_string()),
+        Expr::Integer(min),
+        max.clone(),
+      ]
+      .into(),
+    );
+    let product = product_ast(&[
+      crate::evaluator::evaluate_expr_to_expr(&times(rest))?,
+      spec,
+    ])?;
+    if crate::functions::dsolve_tools::mentions_head(&product, "Product") {
+      return Ok(None);
+    }
+    done.push(product);
+  }
+  crate::evaluator::evaluate_expr_to_expr(&times(done)).map(Some)
+}
+
 /// [`product_ast`] for a call whose factor already had its index-dependent
 /// symbols replaced (see [`sum_ast_expanded`]).
 fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -1819,6 +1923,15 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
             ]))?;
             let power = pow2(body.clone(), count);
             return crate::evaluator::evaluate_expr_to_expr(&power);
+          }
+
+          if let Some(min_val) = min_concrete.filter(|m| *m >= 0)
+            && !max_is_infinity
+            && max_concrete.is_none()
+            && let Some(value) =
+              product_of_factorials(body, &var_name, min_val, max_expr)?
+          {
+            return Ok(value);
           }
 
           // Over 0 the powers of the variable vanish, and `c/k^m` from a

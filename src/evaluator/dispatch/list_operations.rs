@@ -1980,6 +1980,15 @@ fn with_held_default(
 fn block_map_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let echo = || Ok(unevaluated("BlockMap", args));
   let positive = |e: &Expr| matches!(e, Expr::Integer(n) if (1..=i64::MAX as i128).contains(n));
+  // An atom has no blocks, whatever their size.
+  if args.len() > 3
+    && matches!(&args[1], Expr::Integer(_) | Expr::Real(_) | Expr::String(_))
+  {
+    crate::emit_message(
+      "BlockMap::ldep: The expression has insufficient depth 1.",
+    );
+    return echo();
+  }
   for (i, spec) in args[2..].iter().enumerate() {
     let valid = match spec {
       Expr::List(sizes) => !sizes.is_empty() && sizes.iter().all(positive),
@@ -3192,6 +3201,18 @@ pub fn dispatch_list_operations(
     }
     "MapIndexed" if args.len() == 2 => {
       return Some(list_helpers_ast::map_indexed_ast(&args[0], &args[1]));
+    }
+    "MapIndexed"
+      if args.len() == 3
+        && matches!(crate::functions::expr_form::rule_parts(&args[2]),
+          Some((Expr::Identifier(o), _, _)) if o == "Heads") =>
+    {
+      return Some(list_helpers_ast::map_indexed_with_level_heads_ast(
+        &args[0],
+        &args[1],
+        &Expr::List(vec![Expr::Integer(1)].into()),
+        &args[2],
+      ));
     }
     "MapIndexed" if args.len() == 3 => {
       return Some(list_helpers_ast::map_indexed_with_level_ast(
@@ -5714,6 +5735,11 @@ pub fn dispatch_list_operations(
       };
       let result =
         list_helpers_ast::tensor_transpose_ast(&args[0], perm.as_deref());
+      if crate::functions::calculus_ast::is_ragged(&args[0]) {
+        crate::emit_message(
+          "TensorTranspose::rect: Nonrectangular array encountered.",
+        );
+      }
       return Some(Ok(match result {
         TensorTransposeResult::Ok(e) => e,
         TensorTransposeResult::RankError { rank } => {
@@ -6890,6 +6916,32 @@ pub fn dispatch_list_operations(
           }
         }
       }
+    }
+    // TakeLargest[list, n, p] ranks the elements with the ordering function p.
+    "TakeLargest" | "TakeSmallest"
+      if args.len() == 3
+        && matches!(&args[0], Expr::List(_))
+        && !crate::syntax::is_rule_expr(&args[2]) =>
+    {
+      if let (Expr::List(items), Expr::Integer(n)) = (&args[0], &args[1])
+        && *n > items.len() as i128
+      {
+        crate::emit_message(&format!(
+          "{name}::insuff: Cannot take {n} element(s) from a list of length \
+           {}.",
+          items.len()
+        ));
+        return Some(Ok(unevaluated(name, args)));
+      }
+      return dispatch_list_operations(
+        &format!("{name}By"),
+        &[
+          args[0].clone(),
+          Expr::Identifier("Identity".to_string()),
+          args[1].clone(),
+          args[2].clone(),
+        ],
+      );
     }
     "TakeLargest" if args.len() == 3 => {
       if let Some(n) = expr_to_i128(&args[1])
@@ -9712,9 +9764,13 @@ pub fn dispatch_list_operations(
         }
         let paths = subsetmap_positions(subject, &args[2])?;
         // Extract the elements at those positions, in spec order.
+        // (Position 0 is the head.)
         let subset: Vec<Expr> = paths
           .iter()
-          .filter_map(|p| get_at_path(subject, p))
+          .filter_map(|p| match p[..] {
+            [0] => Some(Expr::Identifier("List".to_string())),
+            _ => get_at_path(subject, p),
+          })
           .collect();
         // Apply f to the extracted sublist (as a single list argument).
         let mapped =
@@ -9729,12 +9785,22 @@ pub fn dispatch_list_operations(
               && subset.len() == paths.len() =>
           {
             let mut result = subject.clone();
+            let mut head = None;
             for (path, val) in paths.iter().zip(mapped_items.iter()) {
-              if let Some(updated) = set_at_path(&result, path, val) {
+              if path[..] == [0] {
+                head = Some(val);
+              } else if let Some(updated) = set_at_path(&result, path, val) {
                 result = updated;
               }
             }
-            return Some(Ok(result));
+            return Some(match (head, &result) {
+              (Some(head), Expr::List(items)) => {
+                crate::evaluator::function_application::apply_curried_call(
+                  head, items,
+                )
+              }
+              _ => Ok(result),
+            });
           }
           _ => {
             crate::emit_message(&crate::syntax::format_message_with_expr(

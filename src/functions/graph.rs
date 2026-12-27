@@ -10177,6 +10177,11 @@ fn weighted_adjacency_graph_core(
     [Expr::List(m)] => (None, m),
     [Expr::List(v), Expr::List(m)] => (Some(v.clone()), m),
     // A matrix followed by anything else is not this function's form.
+    [m, w]
+      if is_matrix(m) && crate::functions::predicate_ast::is_numeric_q(w) =>
+    {
+      return matsq(2);
+    }
     [m, _] if is_matrix(m) => return unevaluated(args),
     [_, m] if !matches!(m, Expr::List(_)) => return matsq(2),
     [_, _] => {

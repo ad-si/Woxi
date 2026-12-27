@@ -5986,6 +5986,22 @@ pub fn power_mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "PowerMod expects exactly 3 arguments".into(),
     ));
   }
+  // Numbers other than Gaussian integers have no residues.
+  let is_number = crate::functions::predicate_ast::is_numeric_q;
+  let is_fraction = |e: &Expr| {
+    matches!(e, Expr::Real(_) | Expr::BigFloat(..))
+      || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+  };
+  if args.iter().all(is_number)
+    && (is_fraction(&args[0]) || is_fraction(&args[2]))
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "PowerMod::pmod: The base and modulus arguments in {} must be Gaussian \
+       integers, and the power must be an integer or rational.",
+      &[&unevaluated("PowerMod", args)],
+    ));
+    return Ok(unevaluated("PowerMod", args));
+  }
   // Modular root: PowerMod[a, 1/n, m] returns an x with x^n ≡ a (mod m), or an
   // unevaluated result with a PowerMod::root message when no such x exists.
   if let Some(n) = rational_reciprocal_exponent(&args[1]) {

@@ -16918,8 +16918,6 @@ Found with seed 1112:
 
 Found with seed 1113:
 
-- `Together` of sums with imaginary terms: `1 + I Pi` is `I*(-I + Pi)`
-  in Wolfram.
 - `Reduce` puts the last variable first in alternatives of conjunctions:
   `(x == 2 && y == 1) || (x == 1 && y == 2)` for `{x, y}` is
   `(y == 1 && x == 2) || (y == 2 && x == 1)`.
@@ -16935,3 +16933,23 @@ Found with seed 1113:
   messages about options.
 - `Sinh`, `Cosh` and `Sin` of `N[19, 0]` have no accurate digit and show
   as `0``0` in Wolfram.
+
+Found with seed 1114:
+
+- `Factor` over the Gaussian integers: `x^2 + 2 I x - 1` is `(I + x)^2` and
+  `Apart[1/(I x^2 + I)]` splits at `I` and `-I`.
+- `Product[(2 k)!, {k, 1, n}]`, `Product[Gamma[k + 1/2], {k, 1, n}]` and
+  `Product[Binomial[2 k, k], {k, 1, n}]` in terms of `Glaisher`.
+- `Solve` lists repeated roots of systems modulo a prime.
+- `Around` of distributions with symbolic parameters.
+- `Exp[DirectedInfinity[I]]` reports `Infinity::indet`.
+- `HazardFunction` of `MultinomialDistribution` and
+  `NegativeMultinomialDistribution`.
+- `Simplify[2^(2 x + 2)]` is `4^(1 + x)` and `Simplify[Abs[2 x + 2]]` is
+  `2*Abs[1 + x]`.
+- `ApartSquareFree` with a modulus.
+- `Format` as a head inside other expressions: `Length[Format[f[x, y]]]` is 1.
+- `DivideSides` by an inequality reports `DivideSides::ineq`.
+- `2*Sign[12 - 4 I]` is `(3 - I)*Sqrt[2/5]`.
+- `PolynomialExtendedGCD` leaves the coefficients unreduced.
+- `N[TransformationFunction[...], 20]` keeps the function.

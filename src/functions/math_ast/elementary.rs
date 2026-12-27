@@ -3812,7 +3812,11 @@ pub fn integer_exponent_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::Integer(b) => BigInt::from(*b),
       Expr::BigInteger(b) => b.clone(),
       // A non-integer base is invalid: emit IntegerExponent::ibase.
-      other if !crate::functions::predicate_ast::is_numeric_q(other) => {
+      other
+        if !crate::functions::predicate_ast::is_numeric_q(other)
+          || !crate::syntax::contains_inexact(other)
+            && expr_to_rational(other).is_none() =>
+      {
         return Ok(unevaluated("IntegerExponent", args));
       }
       _ => {
@@ -4816,8 +4820,25 @@ pub fn find_divisions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     || !matches!(&args[1], Expr::Integer(_) | Expr::List(_))
     || matches!(&args[1], Expr::Integer(n) if *n < 1)
     || matches!(&args[0], Expr::List(ends)
-      if ends.iter().any(|e| !crate::functions::predicate_ast::is_numeric_q(e)))
+    if ends.iter().any(|e| {
+      !crate::functions::predicate_ast::is_numeric_q(e)
+        || crate::functions::predicate_ast::is_complex_number(e)
+    }))
   {
+    if let Expr::List(ends) = &args[0]
+      && let Some(complex) = ends
+        .iter()
+        .find(|e| crate::functions::predicate_ast::is_complex_number(e))
+    {
+      for comparison in ["Less", "LessEqual"] {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          &format!(
+            "{comparison}::nord: Invalid comparison with {{}} attempted."
+          ),
+          &[complex],
+        ));
+      }
+    }
     let mut shown = args.to_vec();
     if shown.len() == 2 {
       shown.push(Expr::Integer(10));

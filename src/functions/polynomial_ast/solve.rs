@@ -9051,6 +9051,27 @@ fn solve_modular(
       ));
     }
   }
+  // One equation in one variable modulo a prime repeats its multiple roots.
+  let branches = match (&vars[..], extract_comparison(&positional[0])) {
+    ([var], Some((left, right, CompOp::Equal)))
+      if crate::functions::math_ast::is_prime_i128(n) =>
+    {
+      let polynomial = minus2(left, right);
+      branches
+        .into_iter()
+        .flat_map(|assignment| {
+          let times = match &assignment[..] {
+            [(_, Expr::Integer(root))] => {
+              multiplicity_modulo(&polynomial, var, *root, n)
+            }
+            _ => 1,
+          };
+          std::iter::repeat_n(assignment, times)
+        })
+        .collect()
+    }
+    _ => branches,
+  };
   Ok(Expr::List(
     branches
       .into_iter()
@@ -9070,6 +9091,48 @@ fn solve_modular(
       })
       .collect(),
   ))
+}
+
+/// How often `root` is a root of `polynomial` modulo the prime `p`, at least
+/// once.
+fn multiplicity_modulo(
+  polynomial: &Expr,
+  var: &str,
+  root: i128,
+  p: i128,
+) -> usize {
+  let coefficients = crate::evaluator::evaluate_function_call_ast(
+    "CoefficientList",
+    &[polynomial.clone(), Expr::Identifier(var.to_string())],
+  );
+  let Ok(Expr::List(ref coefficients)) = coefficients else {
+    return 1;
+  };
+  let residues: Option<Vec<i128>> = coefficients
+    .iter()
+    .rev()
+    .map(|c| match c {
+      Expr::Integer(c) => Some(c.rem_euclid(p)),
+      _ => None,
+    })
+    .collect();
+  let (Some(mut rest), true) = (residues, p < 1 << 60) else {
+    return 1;
+  };
+  let mut count = 0;
+  while rest.iter().any(|c| *c != 0) {
+    // (Division by `var - root`.)
+    let mut carry = 0;
+    for c in &mut rest {
+      carry = (carry * root + *c).rem_euclid(p);
+      *c = carry;
+    }
+    if rest.pop() != Some(0) {
+      break;
+    }
+    count += 1;
+  }
+  count.max(1)
 }
 
 /// One linear equation modulo `n`, solved for the last of the variables
@@ -17455,7 +17518,29 @@ fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // `Root[poly, x, k]` names the k-th root of the polynomial `poly` in the
   // variable `x`; it is the same number as `Root[poly /. x -> #1 &, k]`.
-  if let [poly, Expr::Identifier(var), k @ Expr::Integer(_)] = args {
+  if let [poly, Expr::Identifier(var), k] = args {
+    let valid = matches!(k, Expr::Integer(k) if *k > 0);
+    if !valid {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Root::rnum: {} is not a valid root number.",
+        &[k],
+      ));
+      return Ok(unevaluated("Root", args));
+    }
+    let degree = crate::evaluator::evaluate_function_call_ast(
+      "Exponent",
+      &[poly.clone(), args[1].clone()],
+    )?;
+    if let (Expr::Integer(degree), Expr::Integer(index)) = (&degree, k)
+      && *degree > 0
+      && index > degree
+    {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Root::deg: {} has fewer than {} root(s) as a polynomial in {}.",
+        &[poly, k, &args[1]],
+      ));
+      return Ok(unevaluated("Root", args));
+    }
     let body = crate::syntax::substitute_variable(poly, var, &Expr::Slot(1));
     return root_ast(&[
       Expr::Function {

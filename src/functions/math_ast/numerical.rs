@@ -7212,6 +7212,8 @@ fn collect_variables(expr: &Expr, vars: &mut Vec<Expr>) {
       | "Equivalent"
       | "SameQ"
       | "UnsameQ"
+      | "Exists"
+      | "ForAll"
   ) {
     return;
   }

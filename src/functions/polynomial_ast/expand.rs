@@ -94,6 +94,12 @@ fn expand_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(result);
   }
 
+  if let Some(m) = modulus
+    && let Some(expanded) = expand_over_sums_modulo(&args[0], m)?
+  {
+    return Ok(expanded);
+  }
+
   // Calls of undefined functions are opaque generators too, unless the
   // result is reduced modulo n below without being evaluated again.
   if modulus.is_none()
@@ -120,6 +126,8 @@ fn expand_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     expanded = expand_and_combine(&expanded);
   }
   if let Some(m) = modulus {
+    let expanded = super::polynomial_mod::without_fractions(&expanded, m)
+      .unwrap_or(expanded);
     Ok(reduce_coefficients_mod(&expanded, m))
   } else {
     // The distributed terms are assembled in multiplication order; one
@@ -127,6 +135,53 @@ fn expand_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // `c*Sin[2*x] + Sin[x]*Sin[2*x]`, not `… + Sin[2*x]*Sin[x]`.
     Ok(crate::evaluator::evaluate_expr_to_expr(&expanded).unwrap_or(expanded))
   }
+}
+
+/// Fractions over sums are not split modulo `m`: those with the same
+/// denominator are added, and both sides are expanded.
+fn expand_over_sums_modulo(
+  e: &Expr,
+  m: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  let is_sum = |f: &Expr| {
+    let base = crate::functions::symbolic_sums::as_power(f)
+      .map_or_else(|| f.clone(), |(base, _)| base);
+    collect_additive_terms(&base).len() > 1
+  };
+  let modulus =
+    || rule_expr(Expr::Identifier("Modulus".to_string()), Expr::Integer(m));
+  let reduced = |e: Expr| expand_ast(&[e, modulus()]);
+  let mut rest = Vec::new();
+  let mut fractions: Vec<(Expr, Vec<Expr>)> = Vec::new();
+  for term in collect_additive_terms(e) {
+    let (num, den) = super::together::extract_num_den(&term);
+    if !collect_multiplicative_factors(&den).iter().any(is_sum) {
+      rest.push(term);
+      continue;
+    }
+    let same = fractions
+      .iter_mut()
+      .find(|(d, _)| crate::evaluator::expr_equal(d, &den));
+    match same {
+      Some((_, numerators)) => numerators.push(num),
+      None => fractions.push((den, vec![num])),
+    }
+  }
+  if fractions.is_empty() {
+    return Ok(None);
+  }
+  let mut terms = Vec::new();
+  if !rest.is_empty() {
+    terms.push(reduced(plus(rest))?);
+  }
+  for (den, numerators) in fractions {
+    let den = reduced(den)?;
+    if is_zero_expr(&den) {
+      return Ok(None);
+    }
+    terms.push(div2(reduced(plus(numerators))?, den));
+  }
+  crate::evaluator::evaluate_expr_to_expr(&plus(terms)).map(Some)
 }
 
 /// Terms equal but for a radical of one integer, `b^r` against `b^s` with

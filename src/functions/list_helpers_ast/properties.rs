@@ -250,6 +250,7 @@ pub fn tensor_rank_ast(expr: &Expr) -> Result<Expr, InterpreterError> {
     && args.len() == 2
     && let Expr::List(pairs) = &args[1]
     && !pairs.is_empty()
+    && !repeats_levels(&args[1])
     && pairs
       .iter()
       .all(|p| matches!(p, Expr::List(inner) if inner.len() == 2))
@@ -272,6 +273,20 @@ pub fn tensor_rank_ast(expr: &Expr) -> Result<Expr, InterpreterError> {
     }
     _ => Ok(call1("TensorRank", expr.clone())),
   }
+}
+
+/// Whether contractions of a tensor name a level twice.
+pub fn repeats_levels(pairs: &Expr) -> bool {
+  let Expr::List(pairs) = pairs else {
+    return false;
+  };
+  let mut seen = std::collections::HashSet::new();
+  pairs.iter().any(|pair| {
+    matches!(pair, Expr::List(levels)
+    if levels.iter().any(|level| {
+      matches!(level, Expr::Integer(k) if !seen.insert(*k))
+    }))
+  })
 }
 
 /// TensorContract[T, {{i1, j1}, {i2, j2}, ...}] contracts pairs of indices

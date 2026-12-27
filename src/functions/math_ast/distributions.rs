@@ -1107,7 +1107,22 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Expr::List(pair) = piece
         && pair.len() == 2
       {
-        let val = complement_cdf_value(&pair[0])?;
+        let val = match uniform_sum_count(&args[0]) {
+          // Half the sum of 1 and what is left of twice the distribution
+          // function, over a common denominator.
+          Some(n) if !matches!(&pair[0], Expr::Integer(_)) => {
+            let factorial = int((1..=n).product::<i128>() * 2);
+            let doubled = eval(&call1(
+              "Expand",
+              times2(
+                minus2(div2(int(1), int(2)), pair[0].clone()),
+                factorial.clone(),
+              ),
+            ))?;
+            plus2(make_rational(1, 2), div2(doubled, factorial))
+          }
+          _ => complement_cdf_value(&pair[0])?,
+        };
         new_pieces.push(Expr::List(vec![val, pair[1].clone()].into()));
       } else {
         all_pairs = false;
@@ -1241,6 +1256,28 @@ fn survival_with_zero_default(
 /// a machine evaluation keeps its relative accuracy deep in the tail:
 ///   1 - GammaRegularized[a, 0, z] = GammaRegularized[a, z] (and back),
 ///   1 - BetaRegularized[z, a, b] = BetaRegularized[1 - z, b, a].
+/// The number of terms of a `UniformSumDistribution[n]`.
+fn uniform_sum_count(distribution: &Expr) -> Option<i128> {
+  match distribution {
+    Expr::FunctionCall { name, args } if name == "UniformSumDistribution" => {
+      match args.as_slice() {
+        [Expr::Integer(n @ 1..=30)] => Some(*n),
+        // (Over the default range.)
+        [Expr::Integer(n @ 1..=30), Expr::List(range)]
+          if matches!(
+            range.as_slice(),
+            [Expr::Integer(0), Expr::Integer(1)]
+          ) =>
+        {
+          Some(*n)
+        }
+        _ => None,
+      }
+    }
+    _ => None,
+  }
+}
+
 fn complement_cdf_value(value: &Expr) -> Result<Expr, InterpreterError> {
   if let Expr::FunctionCall { name, args } = value {
     match (name.as_str(), args.len()) {
@@ -1708,6 +1745,13 @@ pub fn quantile_distribution_closed_form(
     return None;
   }
   let is_exact_q = !crate::syntax::contains_inexact(q);
+  // The ends of the range are open while the parameter is a symbol.
+  if (dist_name == "PoissonDistribution" && (q_num == 0.0 || q_num == 1.0)
+    || dist_name == "GeometricDistribution" && q_num == 0.0)
+    && dargs.iter().any(crate::evaluator::has_free_symbols)
+  {
+    return None;
+  }
 
   // Builders for the elementary inverse-CDF formulas below.
   let log = |x: Expr| call1("Log", x);
@@ -2381,6 +2425,28 @@ pub fn inverse_survival_closed_form(
     }
     _ => None,
   }
+}
+
+/// Whether a distribution takes on single values only.
+pub fn is_discrete_distribution(distribution: &Expr) -> bool {
+  let Expr::FunctionCall { name, args } = distribution else {
+    return false;
+  };
+  discrete_support(name, args).is_some()
+    || matches!(
+      name.as_str(),
+      "BernoulliDistribution"
+        | "BetaBinomialDistribution"
+        | "BinomialDistribution"
+        | "DataDistribution"
+        | "DiscreteUniformDistribution"
+        | "EmpiricalDistribution"
+        | "HypergeometricDistribution"
+        | "LogSeriesDistribution"
+        | "NegativeBinomialDistribution"
+        | "PascalDistribution"
+        | "ZipfDistribution"
+    )
 }
 
 /// The integer support `(min, max)` of a discrete distribution; `max` is `None`
@@ -18620,7 +18686,7 @@ fn pdf_marchenko_pastur(
     times(vec![int(2), pi(), lambda.clone(), y.clone()]),
   ))?;
   let density = if let Some(yv) = ms_numeric(&y) {
-    match (ms_numeric(&lo), ms_numeric(&hi)) {
+    match (try_eval_to_f64(&lo), try_eval_to_f64(&hi)) {
       (Some(a), Some(b)) if yv < a || yv > b => int(0),
       _ => body,
     }

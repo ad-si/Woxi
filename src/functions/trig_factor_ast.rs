@@ -25,6 +25,23 @@ fn div(a: Expr, b: i128) -> Expr {
 /// Half-angle term `e/2`, printed as `e/2` (Wolfram's distributed form,
 /// not the collapsed `(...)/2`).
 fn half(e: &Expr) -> Expr {
+  // An even coefficient is halved: `2*a` for `4*a`.
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(e);
+  if let [Expr::Integer(k), rest @ ..] = &factors[..]
+    && k % 2 == 0
+    && !rest.is_empty()
+  {
+    let mut all = rest.to_vec();
+    if *k != 2 {
+      all.insert(0, Expr::Integer(k / 2));
+    }
+    return if all.len() == 1 {
+      all.remove(0)
+    } else {
+      times(all)
+    };
+  }
   div(e.clone(), 2)
 }
 
