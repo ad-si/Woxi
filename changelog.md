@@ -2,6 +2,13 @@
 
 # Unreleased
 
+- `Reduce[f[z] == 0 && Abs[z] < r, z]` solves transcendental equations of
+    entire functions (built from polynomials, `Exp`, `Sin`, `Cos`, `Sinh`,
+    `Cosh`) in a disk. It used to answer `False`. Zeros are exact where
+    simple and otherwise `Root[{f, z0}]` objects, and `N` evaluates those for
+    complex `z0` and multiple zeros. `Abs[z] < r` now bounds periodic `Solve`
+    families on both sides, and bounded trigonometric `Reduce` results are
+    in increasing order. (#4449)
 - `LocatorPane` draws its locators on a picture inside a display wrapper
     (`LocatorPane[pts, Labeled[Plot[…], "time", Bottom]]`), and
     `ParametricPlot[…, PlotRange -> {min, max}]` keeps the default padding
