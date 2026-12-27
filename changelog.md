@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- Characters such as `\[LeftBracketingBar]` that are drawn as another glyph
+    take the room of that glyph in typeset text, so a caption reading
+    `|KE|` no longer leaves a gap before what follows.
 - `Framed` and `Panel` around an `EventHandler` box the picture it shows
     instead of the typeset `EventHandler[…]` call, and in Woxi Studio the
     boxed picture takes presses and drags. Dragging over a picture no longer
