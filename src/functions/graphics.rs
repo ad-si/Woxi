@@ -1912,6 +1912,8 @@ fn with_coord_mode<T>(mode: CoordMode, f: impl FnOnce() -> T) -> (T, bool) {
 fn deferred_coordinate(name: &str, args: &[Expr]) -> Option<(f64, f64)> {
   let base = match args.get(1) {
     Some(p) => Some(expr_to_point(p)?),
+    // As a position, `Offset[{dx, dy}]` is an offset from the origin.
+    None if name == "Offset" => Some((0.0, 0.0)),
     None => None,
   };
   let (dx, dy) = expr_to_point(&args[0])?;
@@ -1934,7 +1936,6 @@ fn deferred_coordinate(name: &str, args: &[Expr]) -> Option<(f64, f64)> {
     ("ImageScaled", Some((x, y))) => {
       (x + dx * f.image_w / f.w * bw, y + dy * f.image_h / f.h * bh)
     }
-    // `Offset[{dx, dy}]` alone is a size, not a position.
     (_, None) => return None,
     (_, Some((x, y))) => (x + dx / f.w * bw, y + dy / f.h * bh),
   })
@@ -69225,6 +69226,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   for spec in &arg_items {
     collect_bare_setterbar_state(spec, &sibling_names, &mut state);
     collect_display_module_state(spec, &sibling_names, &mut state);
+    collect_display_control_state(spec, &sibling_names, &mut state);
   }
   // Filled in on demand by the spec loop below, when a spec only parses
   // once the body has run (see the retry there).
@@ -72839,6 +72841,183 @@ fn collect_bare_setterbar_state(
       }
     }
     _ => {}
+  }
+}
+
+/// Seed `state` with the starting value of every `Control[spec]` that an
+/// extra display argument draws among its own content — e.g. a checkbox in
+/// a cell of a `Dynamic[Grid[Join[Table[…], {{"reverse", Control[…]}}]]]`
+/// whose rows are computed, so the grid is no control layout that could be
+/// flattened into the panel. Wolfram declares such a control's variable for
+/// the whole Manipulate (and draws the control where it is written), so the
+/// body reads its starting value rather than the bare symbol.
+fn collect_display_control_state(
+  spec: &Expr,
+  known: &[String],
+  state: &mut Vec<(String, String)>,
+) {
+  fn walk(e: &Expr, specs: &mut Vec<Expr>) {
+    match e {
+      Expr::FunctionCall { name, args } => {
+        if name == "Control" && !args.is_empty() {
+          specs.push(args[0].clone());
+          return;
+        }
+        for a in args {
+          walk(a, specs);
+        }
+      }
+      Expr::List(items) => {
+        for it in items {
+          walk(it, specs);
+        }
+      }
+      Expr::CompoundExpr(items) => {
+        for it in items {
+          walk(it, specs);
+        }
+      }
+      Expr::Rule { replacement, .. }
+      | Expr::RuleDelayed { replacement, .. } => {
+        walk(replacement, specs);
+      }
+      Expr::Apply { func, list } => {
+        walk(func, specs);
+        walk(list, specs);
+      }
+      Expr::CurriedCall { func, args } => {
+        walk(func, specs);
+        for a in args {
+          walk(a, specs);
+        }
+      }
+      Expr::BinaryOp { left, right, .. } => {
+        walk(left, specs);
+        walk(right, specs);
+      }
+      _ => {}
+    }
+  }
+  // A formal control spec (`{var, …}`) declares its own variable.
+  if control_spec_variable(spec).is_some() {
+    return;
+  }
+  let mut specs = Vec::new();
+  walk(spec, &mut specs);
+  for spec in &specs {
+    let Expr::List(items) = spec else { continue };
+    let entry = match items.first() {
+      // `{{var, init, …}, …}` states its starting value.
+      Some(Expr::List(head)) if head.len() >= 2 => match &head[0] {
+        Expr::Identifier(var) => {
+          Some((var.clone(), crate::syntax::expr_to_source_form(&head[1])))
+        }
+        _ => None,
+      },
+      // `{var, {c1, …}}` starts at its first choice, `{var, min, max, …}`
+      // at its minimum.
+      Some(Expr::Identifier(var)) if items.len() >= 2 => {
+        match evaluate_expr_to_expr(&items[1]) {
+          Ok(Expr::List(ref choices)) => choices.first().map(|first| {
+            let value = match first {
+              Expr::Rule { pattern, .. }
+              | Expr::RuleDelayed { pattern, .. } => pattern.as_ref(),
+              other => other,
+            };
+            (var.clone(), crate::syntax::expr_to_source_form(value))
+          }),
+          Ok(min) if expr_to_f64(&min).is_some() => {
+            Some((var.clone(), crate::syntax::expr_to_source_form(&min)))
+          }
+          _ => None,
+        }
+      }
+      _ => None,
+    };
+    if let Some((var, init)) = entry
+      && !known.contains(&var)
+      && !state.iter().any(|(n, _)| *n == var)
+    {
+      state.push((var, init));
+    }
+  }
+}
+
+/// The stand-alone widget that a `Control[{{var, init, label}, domain…}]`
+/// written inside a Manipulate display draws as, bound to `var`: a checkbox
+/// for a `{True, False}` domain, a setter bar for up to five choices and a
+/// popup menu for more (or the `ControlType` the spec names), and a
+/// manipulator for a `min, max[, step]` range.
+fn display_control_widget(args: &[Expr]) -> Option<Expr> {
+  let Expr::List(items) = args.first()? else {
+    return None;
+  };
+  let var = control_spec_variable(args.first()?)?;
+  let mut domain: Vec<&Expr> = Vec::new();
+  let mut control_type: Option<&str> = None;
+  for item in &items[1..] {
+    match item {
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } => {
+        if let (Expr::Identifier(p), Expr::Identifier(t)) =
+          (pattern.as_ref(), replacement.as_ref())
+          && p == "ControlType"
+        {
+          control_type = Some(t.as_str());
+        }
+      }
+      Expr::Identifier(t) if is_control_type_name(t) => {
+        control_type = Some(t.as_str());
+      }
+      other => domain.push(other),
+    }
+  }
+  if control_type == Some("None") {
+    return None;
+  }
+  let target = call1("Dynamic", Expr::Identifier(var));
+  match domain.as_slice() {
+    [choices] => {
+      let choices = evaluate_expr_to_expr(choices).ok()?;
+      let Expr::List(entries) = &choices else {
+        return None;
+      };
+      let is_bool = |e: &Expr| matches!(e, Expr::Identifier(s) if s == "True" || s == "False");
+      let boolean = entries.len() == 2
+        && entries.iter().all(is_bool)
+        && crate::syntax::expr_to_source_form(&entries[0])
+          != crate::syntax::expr_to_source_form(&entries[1]);
+      let head = match control_type {
+        Some("Checkbox") if entries.len() == 2 => {
+          return Some(call(
+            "Checkbox",
+            vec![target, Expr::List(entries.iter().rev().cloned().collect())],
+          ));
+        }
+        None if boolean => return Some(call1("Checkbox", target)),
+        Some("PopupMenu") => "PopupMenu",
+        Some("RadioButton" | "RadioButtonBar") => "RadioButtonBar",
+        Some(_) => "SetterBar",
+        None if entries.len() <= 5 => "SetterBar",
+        None => "PopupMenu",
+      };
+      Some(call(head, vec![target, choices.clone()]))
+    }
+    [min, max, rest @ ..] if rest.len() <= 1 => {
+      let range: Vec<Expr> = std::iter::once(*min)
+        .chain(std::iter::once(*max))
+        .chain(rest.iter().copied())
+        .map(|e| evaluate_expr_to_expr(e).unwrap_or_else(|_| e.clone()))
+        .collect();
+      Some(call("Manipulator", vec![target, Expr::List(range.into())]))
+    }
+    _ => None,
   }
 }
 
@@ -87573,6 +87752,13 @@ fn display_expr_to_node(
         DisplayNode::Row(list_children(&args[0], bindings, probes, ons))
       }
       "Checkbox" => checkbox_node(args, probes, ons),
+      // `Control[{{var, init, label}, domain…}]` drawn among a display's
+      // content (a cell of a computed `Grid`): the control it stands for,
+      // live in its place.
+      "Control" if !args.is_empty() => match display_control_widget(args) {
+        Some(widget) => display_expr_to_node(&widget, bindings, probes, ons),
+        None => static_leaf_node(expr, bindings),
+      },
       "RadioButton"
         if args.len() >= 2
           && matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Dynamic") =>
@@ -87597,7 +87783,7 @@ fn display_expr_to_node(
       // `Manipulator[Dynamic[lval], {min, max, step}, …]` / `Slider[…]`
       // written inside a display element: a live slider writing back to
       // `lval`.
-      "Manipulator" | "Slider" | "VerticalSlider" if args.len() >= 2 => {
+      "Manipulator" | "Slider" | "VerticalSlider" if !args.is_empty() => {
         match slider_node(args, Vec::new(), name == "VerticalSlider", bindings)
         {
           Some(node) => node,
@@ -89314,10 +89500,45 @@ fn slider_node(
     _ => return None,
   };
   let target = crate::syntax::expr_to_source_form(lval);
-  let range = crate::evaluator::evaluate_expr_to_expr(&args[1]).ok()?;
+  // Without a range a slider runs from 0 to 1.
+  let range = match args.get(1) {
+    Some(range) => crate::evaluator::evaluate_expr_to_expr(range).ok()?,
+    None => Expr::List(vec![Expr::Integer(0), Expr::Integer(1)].into()),
+  };
   let Expr::List(bounds) = &range else {
     return None;
   };
+  // `Slider[Dynamic[x], {{e1, e2, …}}]` steps through the listed values:
+  // the rail runs over their positions, and a move sets `x` to the value
+  // at the position reached.
+  if let [Expr::List(values)] = bounds.as_slice()
+    && !values.is_empty()
+  {
+    let current = read_display_value(lval, bindings)
+      .map(|e| crate::syntax::expr_to_source_form(&e));
+    let index = current
+      .and_then(|c| {
+        values
+          .iter()
+          .position(|v| crate::syntax::expr_to_source_form(v) == c)
+      })
+      .unwrap_or(0);
+    let mut writes = vec![format!(
+      "{target} = Part[{}, Round[{DISCRETE_SLIDER_POSITION}]]",
+      crate::syntax::expr_to_source_form(&bounds[0])
+    )];
+    writes.extend(after);
+    return Some(DisplayNode::Slider {
+      target: DISCRETE_SLIDER_POSITION.to_string(),
+      min: 1.0,
+      max: values.len() as f64,
+      step: 1.0,
+      current: (index + 1) as f64,
+      enabled: display_option_enabled(args.get(2..).unwrap_or_default()),
+      after: writes,
+      vertical,
+    });
+  }
   if bounds.len() < 2 {
     return None;
   }
@@ -89353,7 +89574,7 @@ fn slider_node(
     .filter(|v| v.is_finite())
     .unwrap_or(min)
     .clamp(min.min(max), max.max(min));
-  let enabled = display_option_enabled(&args[2..]);
+  let enabled = display_option_enabled(args.get(2..).unwrap_or_default());
   Some(DisplayNode::Slider {
     target,
     min,
@@ -89364,6 +89585,24 @@ fn slider_node(
     after,
     vertical,
   })
+}
+
+/// The scratch symbol a discrete display slider (`Slider[Dynamic[x], {{e1,
+/// e2, …}}]`) writes the rail position it reached to, before setting `x` to
+/// the listed value at that position.
+const DISCRETE_SLIDER_POSITION: &str = "Manipulate`Dump`sliderPosition";
+
+/// The current value of a display widget's target `lval` at the live
+/// `bindings` (or, without any, its global value).
+fn read_display_value(
+  lval: &Expr,
+  bindings: &[(String, String)],
+) -> Option<Expr> {
+  if bindings.is_empty() {
+    crate::evaluator::evaluate_expr_to_expr(lval).ok()
+  } else {
+    eval_display_in_scope(lval, bindings)
+  }
 }
 
 /// A display `Toggler[Dynamic[lval], states]`: `states` is a list of
@@ -94029,6 +94268,112 @@ mod manipulate_control_placement_tests {
     // The `Row` comes before the slider, the `Grid` after the delimiter.
     assert_eq!(spec.panel_displays, vec![(0, 0), (1, 2)]);
     assert_eq!(spec.control_placement, ControlPlacement::Left);
+  }
+}
+
+#[cfg(test)]
+mod manipulate_display_control_tests {
+  use super::*;
+
+  /// A `Control[…]` in a cell of a display whose rows are computed
+  /// (`Grid[Join[Table[…], {…}]]`) declares its variable for the whole
+  /// Manipulate, so the body reads its starting value, and it is drawn as
+  /// the live control in its cell.
+  #[test]
+  fn controls_inside_a_computed_grid_declare_and_draw_their_variables() {
+    let expr = crate::parse_to_expr(
+      "Manipulate[{a, b, c, m, k}, {{a, {1, 2}}, ControlType -> None}, \
+       Dynamic[Grid[Join[Table[With[{i = i}, {\"x\", \
+         Slider[Dynamic[a[[i]]], {0, 5}]}], {i, 2}], \
+         {{\"b\", Control[{{b, False, \"\"}, {True, False}}]}, \
+          {\"c\", Row[{Control[{{c, 2 + 1, \"\"}, 1, 5, 1}], \" c\"}]}, \
+          {\"m\", Control[{{m, \"p\", \"\"}, {\"p\", \"q\", \"r\"}}]}, \
+          {\"k\", Control[{k, Range[6]}]}}]]]]",
+    )
+    .expect("parse");
+    let spec = extract_manipulate_spec(&expr).expect("extract spec");
+    for (var, init) in
+      [("b", "False"), ("c", "2 + 1"), ("m", "\"p\""), ("k", "1")]
+    {
+      assert!(
+        spec.state.iter().any(|(n, v)| n == var && v == init),
+        "{var} = {init} missing from {:?}",
+        spec.state
+      );
+    }
+    let bindings: Vec<(String, String)> = spec.state.clone();
+    let node = build_manipulate_display(&spec.displays[0], &bindings);
+    let DisplayNode::Grid(rows, _) = &node else {
+      panic!("expected a grid, got {node:?}");
+    };
+    assert_eq!(rows.len(), 6, "{rows:?}");
+    assert!(
+      matches!(&rows[2][1], DisplayNode::Checkbox { target: Some(t), .. } if t == "b"),
+      "{:?}",
+      rows[2][1]
+    );
+    let DisplayNode::Row(items) = &rows[3][1] else {
+      panic!("expected a row, got {:?}", rows[3][1]);
+    };
+    assert!(
+      matches!(&items[0], DisplayNode::Slider { target, min, max, step, current, .. }
+        if target == "c" && *min == 1.0 && *max == 5.0 && *step == 1.0 && *current == 3.0),
+      "{:?}",
+      items[0]
+    );
+    // Up to five choices make a setter bar, more a popup menu.
+    let DisplayNode::Row(setters) = &rows[4][1] else {
+      panic!("expected a setter bar, got {:?}", rows[4][1]);
+    };
+    assert_eq!(setters.len(), 3, "{setters:?}");
+    assert!(
+      matches!(&rows[5][1], DisplayNode::Popup { target, choices, .. }
+        if target == "k" && choices.len() == 6),
+      "{:?}",
+      rows[5][1]
+    );
+  }
+
+  /// `Slider[Dynamic[x], {{e1, e2, …}}]` steps through the listed values:
+  /// its rail runs over their positions, starting at the position of `x`'s
+  /// value, and a move sets `x` to the value at the position reached.
+  #[test]
+  fn discrete_display_slider_steps_through_its_values() {
+    let node = build_manipulate_display(
+      r#"Slider[Dynamic[x], {{"u", "v", "w"}}]"#,
+      &[("x".into(), "\"v\"".into())],
+    );
+    let DisplayNode::Slider {
+      target,
+      min,
+      max,
+      step,
+      current,
+      after,
+      ..
+    } = &node
+    else {
+      panic!("expected a slider, got {node:?}");
+    };
+    assert_eq!(target, DISCRETE_SLIDER_POSITION);
+    assert_eq!((*min, *max, *step, *current), (1.0, 3.0, 1.0, 2.0));
+    let mutation = format!("{target} = 3.; {}", after.join("; "));
+    let x = crate::interpret(&format!("Block[{{x}}, {mutation}; x]")).unwrap();
+    assert_eq!(x, "w");
+  }
+
+  /// Without a range a display slider runs from 0 to 1.
+  #[test]
+  fn display_slider_without_a_range_runs_from_zero_to_one() {
+    let node = build_manipulate_display(
+      "Slider[Dynamic[x]]",
+      &[("x".into(), "0.25".into())],
+    );
+    assert!(
+      matches!(&node, DisplayNode::Slider { target, min, max, current, .. }
+        if target == "x" && *min == 0.0 && *max == 1.0 && *current == 0.25),
+      "{node:?}"
+    );
   }
 }
 

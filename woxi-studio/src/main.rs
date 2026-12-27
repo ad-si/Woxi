@@ -22725,6 +22725,52 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
     }
   }
 
+  /// A computed `Grid` display holding discrete sliders over the parts of a
+  /// list and a `Control[…]` checkbox: the checkbox's variable is declared
+  /// (the body reads `False`, not the bare symbol), and moving a slider
+  /// writes the listed value at the position reached into its part.
+  #[test]
+  fn computed_grid_display_controls_write_back() {
+    use woxi::functions::graphics::DisplayNode;
+    fn first_slider(node: &DisplayNode) -> Option<(String, Vec<String>)> {
+      match node {
+        DisplayNode::Slider { target, after, .. } => {
+          Some((target.clone(), after.clone()))
+        }
+        DisplayNode::Row(children) | DisplayNode::Column(children) => {
+          children.iter().find_map(first_slider)
+        }
+        DisplayNode::Grid(rows, _) => {
+          rows.iter().flatten().find_map(first_slider)
+        }
+        DisplayNode::Panel(child) => first_slider(child),
+        _ => None,
+      }
+    }
+    let code = r#"Manipulate[{ch, If[flag, "on", "off"]},
+      {{ch, {"a", "b"}}, ControlType -> None},
+      Dynamic[Grid[Join[
+        Table[With[{i = i}, {Slider[Dynamic[ch[[i]]], {{"a", "b", "c"}}]}], {i, 2}],
+        {{Control[{{flag, False, ""}, {True, False}}]}}]]]]"#;
+    let mut state = instantiate_stored_manipulate(code, "")
+      .expect("Manipulate with a computed grid display must build a widget");
+    assert_eq!(state.text_output.as_deref(), Some(r#"{{a, b}, off}"#));
+    let (target, after) = state
+      .display_trees
+      .iter()
+      .find_map(first_slider)
+      .expect("a slider in the display");
+    let mut mutation = format!("{target} = 3.");
+    for a in &after {
+      mutation.push_str("; ");
+      mutation.push_str(a);
+    }
+    state.apply_display_mutation(&mutation);
+    assert_eq!(state.text_output.as_deref(), Some(r#"{{c, b}, off}"#));
+    state.apply_display_mutation("flag = True");
+    assert_eq!(state.text_output.as_deref(), Some(r#"{{c, b}, on}"#));
+  }
+
   #[test]
   fn display_manipulator_in_event_handler_writes_back_and_runs_actions() {
     use woxi::functions::graphics::DisplayNode;
