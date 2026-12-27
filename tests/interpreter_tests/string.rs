@@ -17642,3 +17642,27 @@ mod letters_of_constants_in_box_text {
     }
   }
 }
+
+mod to_string_table_numbers {
+  use super::*;
+
+  /// The cells of a `TableForm`, `MatrixForm` or `Grid` show their numbers
+  /// as `ToString` does elsewhere: machine reals at six figures and
+  /// arbitrary-precision reals without their precision marker.
+  #[test]
+  fn cells_use_display_digits() {
+    for (input, expected) in [
+      (
+        "ToString[TableForm[{{1.23456789, SetAccuracy[0.5712, 3]}}]]",
+        "1.23457   0.57",
+      ),
+      (
+        "ToString[MatrixForm[{{N[Pi, 5], SetAccuracy[-0.31, 3]}}]]",
+        "3.1416   -0.31",
+      ),
+      ("ToString[Grid[{{N[E, 3]}, {2.5}}]]", "2.72\n\n2.5"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+}

@@ -6176,7 +6176,8 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
         if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "TableSpacing"))
     })
     && let Some(spacing) = text_table_spacing(opts)
-    && let Some(rendered) = text_table(data, spacing, false)
+    && let Some(rendered) =
+      text_table(&truncate_machine_reals_for_to_string(data), spacing, false)
   {
     return Ok(Expr::String(rendered));
   }
@@ -6193,7 +6194,9 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && !is_input_form
     && !typesets
     && inner_args.len() == 1
-    && let Some(rendered) = table_form_to_string(&inner_args[0])
+    && let Some(rendered) = table_form_to_string(
+      &truncate_machine_reals_for_to_string(&inner_args[0]),
+    )
   {
     return Ok(Expr::String(rendered));
   }
@@ -6207,7 +6210,12 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && name == "MatrixForm"
     && !is_input_form
     && !typesets
-    && let Some(rendered) = matrix_form_to_string(inner_args)
+    && let Some((data, opts)) = inner_args.split_first()
+    && let Some(rendered) = matrix_form_to_string(
+      &std::iter::once(truncate_machine_reals_for_to_string(data))
+        .chain(opts.iter().cloned())
+        .collect::<Vec<_>>(),
+    )
   {
     return Ok(Expr::String(rendered));
   }
