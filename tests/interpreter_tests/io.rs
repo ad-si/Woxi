@@ -13207,3 +13207,44 @@ mod open_stream_failures {
     }
   }
 }
+
+mod input_form_styled_products {
+  use super::*;
+
+  /// InputForm keeps the `Style` factors of a product, which OutputForm
+  /// shows as their content only: a notebook's held code written back out
+  /// (`AxesLabel -> {Style[a, c1] Style[b, c2]}`) must keep its colors.
+  #[test]
+  fn style_factors_of_a_product_are_kept() {
+    clear_state();
+    assert_eq!(
+      interpret("ToString[Hold[{Style[a, Red] Style[b, Green]}], InputForm]")
+        .unwrap(),
+      "Hold[{Style[a, Red]*Style[b, Green]}]"
+    );
+    assert_eq!(
+      interpret("ToString[Hold[2 Style[a, Red]], InputForm]").unwrap(),
+      "Hold[2*Style[a, Red]]"
+    );
+    assert_eq!(
+      interpret("ToString[Style[a, Red] x^2, InputForm]").unwrap(),
+      "x^2*Style[a, RGBColor[1, 0, 0]]"
+    );
+    assert_eq!(
+      interpret("ToString[-Style[a, Red] x, InputForm]").unwrap(),
+      "-(x*Style[a, RGBColor[1, 0, 0]])"
+    );
+  }
+
+  /// A negated product with a string factor is parenthesized like any
+  /// other negated product.
+  #[test]
+  fn negated_product_with_a_string_is_parenthesized() {
+    clear_state();
+    assert_eq!(
+      interpret("ToString[-a \"s\", InputForm]").unwrap(),
+      "-(\"s\"*a)"
+    );
+    assert_eq!(interpret("ToString[-\"s\", InputForm]").unwrap(), "-\"s\"");
+  }
+}
