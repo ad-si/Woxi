@@ -20346,6 +20346,68 @@ fn point_dot_radius(style: &StyleState3D) -> f64 {
 /// The `PointSize` a 3D `Point` gets when no directive sets one.
 const DEFAULT_POINT_SIZE_3D: f64 = 0.01;
 
+/// How many layers of transparent fragments the Wolfram front end blends
+/// at one pixel of a 3D scene: it draws translucent geometry by depth
+/// peeling, and `RenderingOptions -> {"DepthPeelingLayers" -> 8}` is its
+/// default. Whatever lies behind the eighth translucent layer is not drawn,
+/// so a dense cloud of `Opacity[0.1]` dots saturates at a mid gray
+/// (`1 - 0.9^8` coverage) instead of piling up to solid black.
+const DEPTH_PEELING_LAYERS: usize = 8;
+
+/// For translucent dots given far-to-near as `(screen center, radius)`,
+/// the share of each that depth peeling still draws, as a factor on its
+/// opacity: a spot of a dot covered by [`DEPTH_PEELING_LAYERS`] or more
+/// nearer translucent dots lies past the last peeled layer, so it is not
+/// drawn there. Each dot is sampled at its center and on a ring at half its
+/// radius; a dot hidden at every sample gets 0 and is dropped. Every nearer
+/// dot counts, drawn or not, since depth peeling keeps the nearest
+/// fragments.
+fn depth_peeled_dots(dots: &[((f64, f64), f64)]) -> Vec<f64> {
+  const RING: usize = 6;
+  let mut shares = vec![1.0; dots.len()];
+  let cell = dots.iter().map(|&(_, r)| r).fold(0.0_f64, f64::max);
+  if dots.len() <= DEPTH_PEELING_LAYERS || !(cell > 0.0 && cell.is_finite()) {
+    return shares;
+  }
+  let key =
+    |(x, y): (f64, f64)| ((x / cell).floor() as i64, (y / cell).floor() as i64);
+  let mut grid: std::collections::HashMap<(i64, i64), Vec<usize>> =
+    std::collections::HashMap::new();
+  let peeled_at = |grid: &std::collections::HashMap<(i64, i64), Vec<usize>>,
+                   p: (f64, f64)| {
+    let (kx, ky) = key(p);
+    let mut covering = 0;
+    for gx in kx - 1..=kx + 1 {
+      for gy in ky - 1..=ky + 1 {
+        for &j in grid.get(&(gx, gy)).map_or(&[][..], Vec::as_slice) {
+          let ((x, y), r) = dots[j];
+          if (x - p.0).hypot(y - p.1) < r {
+            covering += 1;
+            if covering >= DEPTH_PEELING_LAYERS {
+              return true;
+            }
+          }
+        }
+      }
+    }
+    false
+  };
+  for i in (0..dots.len()).rev() {
+    let (c, r) = dots[i];
+    if !(c.0.is_finite() && c.1.is_finite()) {
+      continue;
+    }
+    let samples = std::iter::once(c).chain((0..RING).map(|k| {
+      let t = k as f64 * std::f64::consts::TAU / RING as f64;
+      (c.0 + 0.5 * r * t.cos(), c.1 + 0.5 * r * t.sin())
+    }));
+    let shown = samples.filter(|&p| !peeled_at(&grid, p)).count();
+    shares[i] = shown as f64 / (RING + 1) as f64;
+    grid.entry(key(c)).or_default().push(i);
+  }
+  shares
+}
+
 /// The room each side of the picture (`[left, right, bottom, top]`)
 /// needs for the disks of the `Point`s that reach that side of the
 /// projected outline `[x_min, x_max, y_min, y_max]`: the largest radius
@@ -25744,6 +25806,32 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .partial_cmp(&a.depth)
         .unwrap_or(std::cmp::Ordering::Equal)
     });
+  }
+  // Translucent dots past the last depth-peeled layer are not drawn.
+  {
+    let is_translucent_dot = |e: &SceneEdge| {
+      e.dot_radius.is_some() && e.opacity > 0.0 && e.opacity < 1.0
+    };
+    let dots: Vec<((f64, f64), f64)> = sorted_edges
+      .iter()
+      .filter(|e| is_translucent_dot(e))
+      .map(|e| {
+        let (px, py) = project(e.endpoints[0], &camera);
+        (to_svg(px, py), e.dot_radius.unwrap_or(0.0))
+      })
+      .collect();
+    let shares = depth_peeled_dots(&dots);
+    if shares.iter().any(|&f| f < 1.0) {
+      let mut next = shares.into_iter();
+      sorted_edges.retain_mut(|e| {
+        if !is_translucent_dot(e) {
+          return true;
+        }
+        let share = next.next().unwrap_or(1.0);
+        e.opacity *= share;
+        share > 0.0
+      });
+    }
   }
 
   let mut svg = String::with_capacity(all_triangles.len() * 120 + 1000);
@@ -42635,5 +42723,43 @@ mod tube_tessellation_tests {
       straight_tube_detail(tube_detail(1), &flared, &[0.2, 0.1]).sides,
       24
     );
+  }
+}
+
+#[cfg(test)]
+mod depth_peeling_tests {
+  use super::*;
+
+  /// A dot is dropped once 8 nearer translucent dots cover all of it; dots
+  /// beside the stack, and a stack of 8, are drawn in full.
+  #[test]
+  fn drops_dots_behind_the_eighth_layer() {
+    // Far-to-near: the first entries are the farthest.
+    let mut dots = vec![((0.0, 0.0), 2.0); 12];
+    dots.insert(0, ((10.0, 0.0), 2.0));
+    let shares = depth_peeled_dots(&dots);
+    assert_eq!(shares[0], 1.0, "a dot beside the stack is kept");
+    // The nearest 8 are the ones kept.
+    assert!(shares[5..].iter().all(|&f| f == 1.0));
+    assert!(shares[1..5].iter().all(|&f| f == 0.0));
+    assert!(
+      depth_peeled_dots(&[((0.0, 0.0), 1.0); 8])
+        .iter()
+        .all(|&f| f == 1.0)
+    );
+  }
+
+  /// A dot only partly behind 8 nearer ones keeps the share of it that
+  /// shows; one whose center and inner ring are all clear is kept whole.
+  #[test]
+  fn a_partly_hidden_dot_keeps_the_share_that_shows() {
+    let mut dots = vec![((0.0, 0.0), 1.0)];
+    dots.extend(std::iter::repeat_n(((1.6, 0.0), 1.0), 10));
+    assert_eq!(depth_peeled_dots(&dots)[0], 1.0);
+    dots[0].0 = (0.6, 0.0);
+    let share = depth_peeled_dots(&dots)[0];
+    assert!(share > 0.0 && share < 1.0, "{share}");
+    dots[0].0 = (1.6, 0.0);
+    assert_eq!(depth_peeled_dots(&dots)[0], 0.0);
   }
 }
