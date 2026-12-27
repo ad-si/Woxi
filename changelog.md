@@ -2,6 +2,8 @@
 
 # Unreleased
 
+- Woxi Studio draws the hue bar of color sliders from left to right, so the
+    color below the handle is the one it sets.
 - `ParametricPlot` and `PolarPlot` honor an explicit `PlotRangePadding`:
     it widens an explicit `PlotRange` and replaces the default margin
     around the curve, so primitives drawn just outside the range stay
