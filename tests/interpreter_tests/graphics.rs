@@ -105665,3 +105665,105 @@ mod derivative_prime_marks {
     );
   }
 }
+
+mod frame_ticks_style_per_edge {
+  use super::*;
+
+  /// The `<g opacity=…>` groups the frame ticks of a picture are drawn in.
+  fn opacity_groups(svg: &str) -> Vec<&str> {
+    svg
+      .match_indices("<g opacity=\"")
+      .map(|(i, _)| {
+        let rest = &svg[i + 12..];
+        &rest[..rest.find('"').unwrap()]
+      })
+      .collect()
+  }
+
+  /// The flat `{bottom, left, top, right}` form hides only the bottom
+  /// ticks with `Opacity[0]`, while the left ones keep the `Directive`'s
+  /// font size.
+  #[test]
+  fn flat_four_edge_list() {
+    clear_state();
+    let svg = export_svg(
+      "Graphics[Line[{{0, 0}, {1, 1}}], Frame -> True, \
+       FrameTicksStyle -> {Opacity[0], Directive[9.5], None, None}]",
+    );
+    assert_eq!(opacity_groups(&svg), vec!["0"], "{svg}");
+    let hidden = &svg[svg.find("<g opacity=\"0\">").unwrap()..];
+    let hidden = &hidden[..hidden.find("</g>").unwrap()];
+    // The bottom labels sit below the frame: anchored in the middle.
+    assert!(hidden.contains("text-anchor=\"middle\""), "{hidden}");
+    assert!(!hidden.contains("text-anchor=\"end\""), "{hidden}");
+    assert!(svg.contains("font-size=\"9.5\""), "{svg}");
+  }
+
+  /// `{{left, right}, {bottom, top}}` styles each edge on its own: a
+  /// translucent bottom edge fades its marks and labels as one group.
+  #[test]
+  fn nested_pair_form() {
+    clear_state();
+    let svg = export_svg(
+      "Graphics[Line[{{0, 0}, {1, 1}}], Frame -> True, \
+       FrameTicksStyle -> {{Red, None}, {Opacity[0.5], None}}]",
+    );
+    assert_eq!(opacity_groups(&svg), vec!["0.5"], "{svg}");
+    let open = "<g opacity=\"0.5\">";
+    let faded = &svg[svg.find(open).unwrap() + open.len()..];
+    let faded = &faded[..faded.find("</g>").unwrap()];
+    // Drawn opaque inside the group, so the alpha is not applied twice.
+    assert!(!faded.contains(" opacity="), "{faded}");
+    assert!(!faded.contains("rgb(255,0,0)"), "{faded}");
+    assert!(svg.contains("stroke=\"rgb(255,0,0)\""), "{svg}");
+  }
+
+  /// A single style still applies to every edge.
+  #[test]
+  fn single_style_for_every_edge() {
+    clear_state();
+    let svg = export_svg(
+      "Graphics[Line[{{0, 0}, {1, 1}}], Frame -> True, \
+       FrameTicksStyle -> Opacity[0.25]]",
+    );
+    assert_eq!(opacity_groups(&svg), vec!["0.25"; 4], "{svg}");
+  }
+}
+
+mod graphics_grid_show_cells {
+  use super::*;
+
+  /// The width and height of the plot area of a rendered picture.
+  fn plot_clip(svg: &str) -> (f64, f64) {
+    let i = svg.find("<clipPath id=\"plotClip_").unwrap();
+    let rect = &svg[i..];
+    let rect = &rect[rect.find("<rect").unwrap()..];
+    let attr = |name: &str| -> f64 {
+      let key = format!(" {name}=\"");
+      let start = rect.find(&key).unwrap() + key.len();
+      let len = rect[start..].find('"').unwrap();
+      rect[start..start + len].parse().unwrap()
+    };
+    (attr("width"), attr("height"))
+  }
+
+  /// A `Show` cell keeps the `{w, h}` box of the picture it is built
+  /// from: with `AspectRatio -> Full` it is not squashed to the shape of
+  /// its wide `PlotRange`.
+  #[test]
+  fn show_of_full_aspect_picture_keeps_its_box() {
+    clear_state();
+    let setup = "g = Graphics[Line[{{0, 3}, {500, 3}}], Frame -> True, \
+                 ImageSize -> {450, 350}, AspectRatio -> Full, \
+                 PlotRange -> {{0, 500}, {2, 8}}];";
+    let plain = export_svg(&format!("{setup} GraphicsGrid[{{{{g}}}}]"));
+    let shown = export_svg(&format!(
+      "{setup} GraphicsGrid[{{{{Show[g, Graphics[Point[{{1, 5}}]]]}}}}]"
+    ));
+    for svg in [&plain, &shown] {
+      let (w, h) = plot_clip(svg);
+      // Close to the 450 x 350 box's own proportions.
+      assert!(h / w > 0.6 && h / w < 0.9, "{w} x {h}: {svg}");
+    }
+  }
+}

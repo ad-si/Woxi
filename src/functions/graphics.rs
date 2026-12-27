@@ -18249,6 +18249,34 @@ impl AxisLineStyle {
     }
   }
 
+  /// `FrameTicksStyle` for each edge, in the order bottom, left, top,
+  /// right: one style for every edge, `{xStyle, yStyle}`,
+  /// `{{left, right}, {bottom, top}}`, or the flat
+  /// `{bottom, left, top, right}`. An edge given `None` or `Automatic`
+  /// keeps the default style (`None` here).
+  fn frame_ticks_edges(
+    spec: &Expr,
+    bb: &BBox,
+    svg_w: f64,
+  ) -> [Option<Self>; 4] {
+    let one = |e: &Expr| match e {
+      Expr::Identifier(s) if s == "None" || s == "Automatic" => None,
+      other => Some(Self::from_directive(other, bb, svg_w)),
+    };
+    match spec {
+      Expr::List(items) if items.len() == 2 => match (&items[0], &items[1]) {
+        (Expr::List(lr), Expr::List(bt)) if lr.len() == 2 && bt.len() == 2 => {
+          [one(&bt[0]), one(&lr[0]), one(&bt[1]), one(&lr[1])]
+        }
+        (x, y) => [one(x), one(y), one(x), one(y)],
+      },
+      Expr::List(items) if items.len() == 4 => {
+        std::array::from_fn(|i| one(&items[i]))
+      }
+      other => std::array::from_fn(|_| one(other)),
+    }
+  }
+
   fn stroke_attrs(&self, theme_stroke: &str) -> String {
     // Shortest form, so the default axis keeps its `stroke-width="1"`.
     let width = (self.width * 100.0).round() / 100.0;
@@ -19180,7 +19208,7 @@ fn render_frame(
   ticks: [EdgeTicks; 4],
   explicit: &[Option<Vec<(f64, String)>>; 4],
   frame_styles: &[AxisLineStyle; 4],
-  ticks_style: Option<AxisLineStyle>,
+  ticks_styles: [Option<AxisLineStyle>; 4],
   label_fill: Option<Color>,
   tick_font: f64,
   // The ` font-family`, ` font-weight` and ` font-style` attributes the
@@ -19194,13 +19222,42 @@ fn render_frame(
     std::array::from_fn(|i| frame_styles[i].stroke_attrs(t.axis_stroke));
   // The marks take an edge's color, but not its thickness or dashing.
   let edge_ticks_styles: [AxisLineStyle; 4] = std::array::from_fn(|i| {
-    ticks_style.clone().unwrap_or_else(|| AxisLineStyle {
+    ticks_styles[i].clone().unwrap_or_else(|| AxisLineStyle {
       color: frame_styles[i].color,
       ..AxisLineStyle::default()
     })
   });
-  let tick_strokes: [String; 4] =
-    std::array::from_fn(|i| edge_ticks_styles[i].stroke_attrs(t.axis_stroke));
+  // A translucent tick style (`Opacity[0]` hides an edge's ticks while
+  // keeping their room) fades the marks and the labels of its edge alike:
+  // both are drawn opaque inside a group carrying the alpha.
+  let edge_alphas: [Option<f64>; 4] = std::array::from_fn(|i| {
+    let style = &edge_ticks_styles[i];
+    style
+      .opacity
+      .or(style.color.map(|c| c.a))
+      .filter(|a| *a < 1.0)
+      .map(|a| a.max(0.0))
+  });
+  let tick_strokes: [String; 4] = std::array::from_fn(|i| {
+    let mut style = edge_ticks_styles[i].clone();
+    if edge_alphas[i].is_some() {
+      style.opacity = None;
+      if let Some(c) = &mut style.color {
+        c.a = 1.0;
+      }
+    }
+    style.stroke_attrs(t.axis_stroke)
+  });
+  let edge_group = |svg: &mut String, i: usize| {
+    if let Some(a) = edge_alphas[i] {
+      svg.push_str(&format!("<g opacity=\"{a}\">\n"));
+    }
+  };
+  let end_edge_group = |svg: &mut String, i: usize| {
+    if edge_alphas[i].is_some() {
+      svg.push_str("</g>\n");
+    }
+  };
   let tick_label_fills: [String; 4] = std::array::from_fn(|i| {
     edge_ticks_styles[i]
       .color
@@ -19276,6 +19333,7 @@ fn render_frame(
     if ticks[i] == EdgeTicks::None {
       continue;
     }
+    edge_group(svg, i);
     let (tick_stroke, tick_label_fill) =
       (&tick_strokes[i], &tick_label_fills[i]);
     let (listed, minor): (Vec<(f64, String)>, Vec<f64>) = match &explicit[i] {
@@ -19354,6 +19412,7 @@ fn render_frame(
         ));
       }
     }
+    end_edge_group(svg, i);
   }
 
   // Vertical edges (left = 1, right = 3): ticks run along y.
@@ -19364,6 +19423,7 @@ fn render_frame(
     if ticks[i] == EdgeTicks::None {
       continue;
     }
+    edge_group(svg, i);
     let (tick_stroke, tick_label_fill) =
       (&tick_strokes[i], &tick_label_fills[i]);
     let (listed, minor): (Vec<(f64, String)>, Vec<f64>) = match &explicit[i] {
@@ -19430,6 +19490,7 @@ fn render_frame(
         ));
       }
     }
+    end_edge_group(svg, i);
   }
 }
 
@@ -25247,9 +25308,10 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       frame_tick_modes,
       &frame_tick_lists,
       &frame_edge_styles,
-      frame_ticks_style
-        .as_ref()
-        .map(|spec| AxisLineStyle::from_directive(spec, &bb, svg_w)),
+      frame_ticks_style.as_ref().map_or_else(
+        || std::array::from_fn(|_| None),
+        |spec| AxisLineStyle::frame_ticks_edges(spec, &bb, svg_w),
+      ),
       label_color,
       tick_font,
       &label_font.face_attrs(),
@@ -51739,8 +51801,49 @@ fn with_cell_image_size_shaped(
       new_args.push(rule_expr(id_expr("ImageSize"), new_size));
       return call(name.as_str(), new_args);
     }
+    // `Show[g, …]` takes its `ImageSize` from the pictures it combines, so
+    // a `{w, h}` one of `g` sizes the cell like it would for `g` itself. A
+    // bare width would replace that box, and a picture with
+    // `AspectRatio -> Full` would then take the shape of its `PlotRange`.
+    if name == "Show"
+      && let Some(shaped) = show_cell_shaped_size(inner, size)
+    {
+      let mut new_args: Vec<Expr> = args.iter().cloned().collect();
+      new_args.push(rule_expr(id_expr("ImageSize"), shaped));
+      return call(name.as_str(), new_args);
+    }
   }
   with_default_image_size_shaped(expr, size, golden_cells)
+}
+
+/// The `{size, h}` `ImageSize` of a layout cell `size` wide for the
+/// `Show[…]` call `show`, which has no `ImageSize` of its own but combines
+/// pictures with a `{w, h}` one: the cell keeps that box's proportions.
+fn show_cell_shaped_size(show: &Expr, size: i128) -> Option<Expr> {
+  let evaluated = evaluate_expr_to_expr(show).ok()?;
+  graphics_options_head(&evaluated)?;
+  let options = graphics_options(&evaluated)?;
+  let (w, h) = options.iter().find_map(|o| {
+    let (name, value) = option_name_value(o)?;
+    if name != "ImageSize" {
+      return None;
+    }
+    match &*value {
+      Expr::List(dims) if dims.len() == 2 => {
+        Some((expr_to_f64(&dims[0])?, expr_to_f64(&dims[1])?))
+      }
+      _ => None,
+    }
+  })?;
+  (w > 0.0 && h > 0.0).then(|| {
+    Expr::List(
+      vec![
+        Expr::Integer(size),
+        Expr::Integer((size as f64 * h / w).round() as i128),
+      ]
+      .into(),
+    )
+  })
 }
 
 /// Whether the options of a graphics call set an `AspectRatio`.
