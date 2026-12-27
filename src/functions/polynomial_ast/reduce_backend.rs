@@ -380,6 +380,10 @@ pub fn cylindrical_decomposition_ast(
     return Ok(unevaluated());
   }
   let reduce_args = [args[0].clone(), args[1].clone(), id_expr("Reals")];
+  if let Some(cells) = super::reduce::try_polynomial_inequalities(&reduce_args)
+  {
+    return Ok(cells);
+  }
   if let Some(request) = lower::request_from_args(&reduce_args) {
     let formula = if request.formula.contains_quantifier() {
       woxi_reduce::rational_qe::eliminate_quantifiers(request.formula)

@@ -1483,6 +1483,62 @@ mod surface_plot_legends {
   }
 
   #[test]
+  fn spherical_plot_legend_names_each_surface_in_its_style() {
+    let plain = svg_of(
+      "SphericalPlot3D[{1, 2}, {t, 0, Pi}, {p, 0, 2 Pi}, PlotPoints -> 6]",
+    );
+    let svg = svg_of(
+      "SphericalPlot3D[{1, 2}, {t, 0, Pi}, {p, 0, 2 Pi}, PlotPoints -> 6, \
+       PlotStyle -> {Red, Blue}, PlotLegends -> {\"QQQ\", \"ZZZ\"}]",
+    );
+    assert!(root_attr(&svg, "width") > root_attr(&plain, "width"));
+    let swatch_before = |label: &str| {
+      let at = svg.find(&format!(">{label}</text>")).unwrap();
+      let rect = svg[..at].rfind("<rect ").unwrap();
+      svg[rect..at].to_string()
+    };
+    assert!(swatch_before("QQQ").contains("fill=\"rgb(255,0,0)\""));
+    assert!(swatch_before("ZZZ").contains("fill=\"rgb(0,0,255)\""));
+    assert!(label_y(&svg, "QQQ") < label_y(&svg, "ZZZ"));
+  }
+
+  #[test]
+  fn parametric_and_revolution_surface_plots_draw_their_legends() {
+    let svg = svg_of(
+      "ParametricPlot3D[{{u, v, 0}, {u, v, 1}}, {u, 0, 1}, {v, 0, 1}, \
+       PlotPoints -> 4, PlotLegends -> {\"QQQ\", \"ZZZ\"}]",
+    );
+    assert!(svg.contains(">QQQ</text>") && svg.contains(">ZZZ</text>"));
+    let svg = svg_of(
+      "RevolutionPlot3D[{{t, t}, {t, 2 t}}, {t, 0, 1}, PlotPoints -> 4, \
+       PlotLegends -> {\"QQQ\", \"ZZZ\"}]",
+    );
+    assert!(svg.contains(">QQQ</text>") && svg.contains(">ZZZ</text>"));
+  }
+
+  #[test]
+  fn swatch_legend_label_and_frame_head_a_surface_legend() {
+    let plain = svg_of(&format!(
+      "Plot3D[{SURFACE}, PlotLegends -> SwatchLegend[{{\"QQQ\"}}]]"
+    ));
+    assert!(!plain.contains("fill=\"none\" stroke=\"rgb(153,153,153)\""));
+    for frame in ["Frame", "\"Frame\""] {
+      let svg = svg_of(&format!(
+        "Plot3D[{SURFACE}, PlotLegends -> SwatchLegend[{{\"QQQ\"}}, \
+         LegendLabel -> \"TTT\", LegendFunction -> {frame}]]"
+      ));
+      // The title sits on a row of its own above the entries, and the
+      // column is framed and wider than the plain one.
+      assert!(label_y(&svg, "TTT") < label_y(&svg, "QQQ"), "{svg}");
+      assert!(
+        svg.contains("fill=\"none\" stroke=\"rgb(153,153,153)\""),
+        "{svg}"
+      );
+      assert!(root_attr(&svg, "width") > root_attr(&plain, "width"));
+    }
+  }
+
+  #[test]
   fn show_of_a_surface_plot_without_legends_is_unchanged() {
     let svg = svg_of(
       "Show[Plot3D[x y, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 4], \
