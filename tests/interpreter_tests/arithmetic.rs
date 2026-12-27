@@ -3409,6 +3409,28 @@ mod infinity_arithmetic {
     }
   }
 
+  // An operand already past machine range is carried on as the
+  // arbitrary-precision number it is rather than made exact: the exact
+  // value of `Exp[6.*^6]` has millions of digits, and raising it to a
+  // machine power took a quarter of a second.
+  #[test]
+  fn machine_power_of_number_past_range() {
+    assert_eq!(interpret("Exp[6.*^6]^0.5 == Exp[3.*^6]").unwrap(), "True");
+    assert_eq!(
+      interpret("Precision[Exp[6.*^6]^1.5]").unwrap(),
+      "15.954589770191005"
+    );
+    assert_eq!(
+      interpret("(-Exp[6.*^6])^0.5").unwrap(),
+      "0. + 2.790678172222337324074659`15.954589770191005*^1302883*I"
+    );
+    assert_eq!(
+      interpret("First[AbsoluteTiming[Do[Exp[6.*^6 + k]^0.5, {k, 20}]]] < 1")
+        .unwrap(),
+      "True"
+    );
+  }
+
   fn assert_munfl(input: &str, expected: &str, culprit: &str) {
     let result = woxi::interpret_with_stdout(input).unwrap();
     assert_eq!(result.result, expected, "{input}");
