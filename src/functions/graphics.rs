@@ -3923,7 +3923,7 @@ fn needs_early_initialization(spec: &Expr) -> bool {
 /// `Style[x, {RGBColor[…], 15}]` and `Style[x, Directive[Red, 15]]` — lists
 /// and `Directive`s of directives are the same as the directives written out
 /// one by one, so splice (nested) ones in place.
-fn splice_directives(directives: &[Expr]) -> Vec<&Expr> {
+pub(crate) fn splice_directives(directives: &[Expr]) -> Vec<&Expr> {
   fn flatten<'a>(ds: &'a [Expr], out: &mut Vec<&'a Expr>) {
     for d in ds {
       match d {
@@ -5593,6 +5593,9 @@ fn substitute_indices_in_points(pts: &[Expr], expr: &Expr) -> Expr {
         .collect::<Vec<_>>()
         .into(),
     ),
+    // A curve standing in for the points (`Arrow[BezierCurve[{1, 3, 2}]]`)
+    // names its own points by index.
+    Expr::FunctionCall { .. } => substitute_complex_indices(pts, expr, &[]),
     _ => expr.clone(),
   }
 }
@@ -23606,6 +23609,30 @@ pub fn graphics_option_args(args: &[Expr]) -> Vec<Expr> {
     .collect()
 }
 
+/// An `Image` as a primitive whose coordinates are its pixel grid: it fills
+/// `{0, w} × {0, h}`.
+fn image_pixel_raster(image: &Expr, w: f64, h: f64) -> Expr {
+  let corner =
+    |x: f64, y: f64| Expr::List(vec![Expr::Real(x), Expr::Real(y)].into());
+  call(
+    "Raster",
+    vec![
+      image.clone(),
+      Expr::List(vec![corner(0.0, 0.0), corner(w, h)].into()),
+    ],
+  )
+}
+
+/// The `PlotRange` that shows exactly the pixels of [`image_pixel_raster`].
+fn image_pixel_plot_range(w: f64, h: f64) -> Expr {
+  let range =
+    |hi: f64| Expr::List(vec![Expr::Integer(0), Expr::Real(hi)].into());
+  rule_expr(
+    id_expr("PlotRange"),
+    Expr::List(vec![range(w), range(h)].into()),
+  )
+}
+
 /// A picture drawn once shows an option set to `Dynamic[v]` with the
 /// current value of `v`: `Axes -> Dynamic[False]` hides the axes just like
 /// `Axes -> False` does, instead of reading the unknown head as truthy.
@@ -23671,6 +23698,43 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       let inner: Vec<Expr> = inner.iter().cloned().collect();
       return graphics_ast(&inner);
+    }
+    // `Graphics[img]` for an `Image` shows its pixels, at the size the image
+    // itself is shown at unless the `Graphics` names an `ImageSize`.
+    Expr::Image {
+      width,
+      height,
+      display_size,
+      ..
+    } if *width > 0 && *height > 0 => {
+      let (w, h) = (*width as f64, *height as f64);
+      let (shown_w, shown_h) = display_size.unwrap_or((*width, *height));
+      let mut with_raster = vec![image_pixel_raster(&content, w, h)];
+      with_raster.extend(args[1..].iter().cloned());
+      for default in [
+        image_pixel_plot_range(w, h),
+        rule_expr(
+          id_expr("ImageSizeRaw"),
+          Expr::List(
+            vec![
+              Expr::Integer(shown_w as i128),
+              Expr::Integer(shown_h as i128),
+            ]
+            .into(),
+          ),
+        ),
+      ] {
+        let Some((name, _)) = option_name_value(&default) else {
+          continue;
+        };
+        if !args[1..]
+          .iter()
+          .any(|o| option_name_value(o).is_some_and(|(n, _)| n == name))
+        {
+          with_raster.push(default);
+        }
+      }
+      return graphics_ast(&with_raster);
     }
     _ => {}
   }
@@ -41851,26 +41915,9 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
             .push(rule_expr(id_expr("ImageSize"), Expr::Integer(*dw as i128)));
         }
         layers.push(Layer::Prims(merged_primitives.len()));
-        let corner = |x: f64, y: f64| {
-          Expr::List(vec![Expr::Real(x), Expr::Real(y)].into())
-        };
-        merged_primitives.push(call(
-          "Raster",
-          vec![
-            expr_ref.clone(),
-            Expr::List(vec![corner(0.0, 0.0), corner(w, h)].into()),
-          ],
-        ));
+        merged_primitives.push(image_pixel_raster(expr_ref, w, h));
         if graphic_count == 1 {
-          let range =
-            |hi: f64| Expr::List(vec![Expr::Integer(0), Expr::Real(hi)].into());
-          merge_option(
-            &mut merged_options,
-            &rule_expr(
-              id_expr("PlotRange"),
-              Expr::List(vec![range(w), range(h)].into()),
-            ),
-          );
+          merge_option(&mut merged_options, &image_pixel_plot_range(w, h));
         }
       }
       _ => {}
@@ -64948,6 +64995,19 @@ pub(crate) fn clip_svg_to_pane_box(
   )
 }
 
+/// The drawn `Column` of lines a `Pane` broke its text into, without the
+/// blank inset a column of text keeps at its left and right edges: the
+/// lines are the pane's own text, so they start at its very edge and have
+/// its whole width, as text that fits on one line does.
+pub(crate) fn without_text_column_inset(svg: &str) -> String {
+  let (w, h) = parse_svg_wh(svg);
+  let w = (w - 2.0 * COLUMN_TEXT_SIDE_MARGIN).max(1.0);
+  format!(
+    "<svg width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\" xmlns=\"http://www.w3.org/2000/svg\">\n<g transform=\"translate(-{COLUMN_TEXT_SIDE_MARGIN} 0)\">\n{}\n</g>\n</svg>",
+    strip_svg_wrapper(svg)
+  )
+}
+
 /// Place content that fits inside a `width` x `height` Pane box: the box
 /// keeps its full size and the content sits where `align` puts it.
 fn place_in_pane_box(
@@ -69565,7 +69625,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         let label_runs = manipulate_label_runs(&args[0], false);
         let label_code = dynamic_button_label_code(&args[0]);
         let enabled = extract_enabled_condition(&args[2..])
-          .map(crate::syntax::expr_to_source_form);
+          .map(|cond| crate::syntax::expr_to_source_form(&cond));
         let background = extract_button_background(&args[2..]);
         let label = flatten_label_runs(&label_runs);
         let action = crate::syntax::expr_to_source_form(&args[1]);
@@ -69607,6 +69667,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
       {
         // `ButtonBar[…, Enabled -> cond]` gates every button of the bar.
         let enabled = extract_enabled_condition(&args[1..])
+          .as_ref()
           .map(crate::syntax::expr_to_source_form);
         // `Dynamic[ButtonBar[Which[n == 2, {…}, n == 3, {…}]]]`: the set of
         // buttons follows another control. Every branch's buttons join the
@@ -72017,7 +72078,7 @@ fn body_locator_pane_enabled(body: &Expr, var: &str) -> Option<String> {
       if name == "LocatorPane" && args.len() >= 2 && drives(&args[0], var) =>
     {
       extract_enabled_condition(&args[2..])
-        .map(crate::syntax::expr_to_source_form)
+        .map(|cond| crate::syntax::expr_to_source_form(&cond))
     }
     Expr::FunctionCall { args, .. } => args
       .iter()
@@ -72641,8 +72702,7 @@ fn collect_body_popup_menus(expr: &Expr) -> Vec<BodyPopupMenu> {
           let enabled_code =
             extract_enabled_condition(&args[2..]).map(|cond| {
               crate::syntax::expr_to_source_form(&rewrap_in_popup_scopes(
-                cond.clone(),
-                scopes,
+                cond, scopes,
               ))
             });
           found.push(BodyPopupMenu {
@@ -82593,7 +82653,7 @@ fn parse_manipulate_control(
   };
   let enabled: Option<String> = extract_enabled_condition(items)
     .or_else(|| extract_enabled_condition(head_options))
-    .map(crate::syntax::expr_to_source_form);
+    .map(|cond| crate::syntax::expr_to_source_form(&cond));
 
   // `TrackingFunction -> f` / `:> f` runs `f[newValue]` whenever this
   // control's value changes, so a Demonstration can reset a companion
@@ -89111,7 +89171,13 @@ fn backdrop_css_color((r, g, b): (f64, f64, f64)) -> String {
 /// enabled. Shared by top-level control specs (`parse_manipulate_control`),
 /// an embedded `PopupMenu[…, Enabled -> …]` (`popup_node`), and one such
 /// `PopupMenu` promoted out of a Manipulate body (`collect_body_popup_menus`).
-fn extract_enabled_condition(items: &[Expr]) -> Option<&Expr> {
+///
+/// A `Dynamic[x]` nested inside the condition (`Enabled -> Dynamic[x] ===
+/// "a"`, which Manipulate stores as `Dynamic[Dynamic[x] === "a"]`) stands
+/// for the live value of `x`, as it does in the front end: it is unwrapped
+/// too, so the comparison sees `x` rather than an inert `Dynamic` head that
+/// would never equal `"a"`.
+fn extract_enabled_condition(items: &[Expr]) -> Option<Expr> {
   items.iter().find_map(|it| match it {
     Expr::Rule {
       pattern,
@@ -89132,11 +89198,25 @@ fn extract_enabled_condition(items: &[Expr]) -> Option<&Expr> {
       if matches!(cond, Expr::Identifier(s) if s == "True") {
         None
       } else {
-        Some(cond)
+        Some(unwrap_nested_dynamic(cond))
       }
     }
     _ => None,
   })
+}
+
+/// Replace every `Dynamic[expr, …]` inside `expr` by its tracked `expr`, so
+/// a condition evaluated against the live bindings reads the values the
+/// `Dynamic` wrappers would display.
+fn unwrap_nested_dynamic(expr: &Expr) -> Expr {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if name == "Dynamic" && !args.is_empty() =>
+    {
+      unwrap_nested_dynamic(&args[0])
+    }
+    _ => crate::syntax::map_children(expr, &unwrap_nested_dynamic),
+  }
 }
 
 /// Whether a display element's trailing options leave it enabled: its
@@ -89146,7 +89226,7 @@ fn extract_enabled_condition(items: &[Expr]) -> Option<&Expr> {
 /// default for top-level controls.
 pub(crate) fn display_option_enabled(options: &[Expr]) -> bool {
   extract_enabled_condition(options).is_none_or(|cond| {
-    !crate::evaluator::evaluate_expr_to_expr(cond)
+    !crate::evaluator::evaluate_expr_to_expr(&cond)
       .is_ok_and(|r| enabled_result_disables(&r))
   })
 }
