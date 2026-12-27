@@ -12870,6 +12870,62 @@ mod svg_default_font_family {
   }
 }
 
+/// usvg drops a blank at the start of a `<tspan>` that follows other text
+/// (`2<tspan> V</tspan>`, the label `Row[{2, Style[" V", Italic]}]`), which
+/// a browser keeps. Such text is marked to preserve its blanks.
+#[cfg(not(target_arch = "wasm32"))]
+mod blanks_at_span_edges {
+  use resvg::usvg::fontdb::Database;
+  use std::borrow::Cow;
+  use woxi::functions::image_ast::{
+    keep_blanks_at_span_edges, prepare_svg_text,
+  };
+
+  #[test]
+  fn text_with_a_blank_at_a_span_edge_preserves_it() {
+    for (body, marked) in [
+      (
+        "<text x=\"5\">2<tspan font-style=\"italic\"> V</tspan></text>",
+        "<text x=\"5\" xml:space=\"preserve\">2<tspan font-style=\"italic\"> V</tspan></text>",
+      ),
+      (
+        "<g><text>a</text><text>b<tspan> c<tspan>d</tspan></tspan></text></g>",
+        "<g><text>a</text><text xml:space=\"preserve\">b<tspan> c<tspan>d</tspan></tspan></text></g>",
+      ),
+    ] {
+      assert_eq!(keep_blanks_at_span_edges(body), marked);
+      // The whole preparation applies it, and marks it only once.
+      let db = Database::new();
+      let prepared = prepare_svg_text(body, &db);
+      assert_eq!(prepared.matches("xml:space").count(), 1);
+      assert_eq!(prepare_svg_text(&prepared, &db), prepared);
+    }
+  }
+
+  #[test]
+  fn other_text_is_left_alone() {
+    for body in [
+      // No blank at a span edge, and no span at all.
+      "<text>a b<tspan>c d</tspan></text>",
+      "<text>a b</text>",
+      // Blanks a browser trims or collapses.
+      "<text> a<tspan> b</tspan></text>",
+      "<text>a <tspan> b</tspan></text>",
+      "<text>a<tspan> b</tspan>\n</text>",
+      // Already marked.
+      "<text xml:space=\"preserve\">a<tspan> b</tspan></text>",
+      // Not a text element, or one without content.
+      "<textPath>a<tspan> b</tspan></textPath>",
+      "<text/><g>a<tspan> b</tspan></g>",
+    ] {
+      assert!(
+        matches!(keep_blanks_at_span_edges(body), Cow::Borrowed(_)),
+        "{body}"
+      );
+    }
+  }
+}
+
 /// usvg merges the glyphs of each later `<tspan>` run into the shaping of
 /// the whole text chunk, and mismatches the glyphs of a base character plus
 /// a combining mark there: the run's following glyphs are dropped or the

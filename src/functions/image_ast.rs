@@ -14986,7 +14986,8 @@ pub fn load_embedded_fonts(fontdb: &mut resvg::usvg::fontdb::Database) {
 }
 
 /// Prepare the text of `svg` for usvg (rasterization or PDF export), so
-/// usvg lays it out the way a browser does: pin its script shifts
+/// usvg lays it out the way a browser does: keep the blanks at the edges of
+/// its spans ([`keep_blanks_at_span_edges`]), pin its script shifts
 /// ([`pin_script_baseline_shifts`]), keep combining marks in the run of
 /// their base ([`unwrap_spans_before_combining_marks`]) and slant italic
 /// text whose face has no italic ([`synthesize_oblique_text`]).
@@ -14997,20 +14998,77 @@ pub fn prepare_svg_text<'a>(
   fontdb: &resvg::usvg::fontdb::Database,
 ) -> std::borrow::Cow<'a, str> {
   use std::borrow::Cow;
-  let pinned = pin_script_baseline_shifts(svg);
-  let unwrapped = match unwrap_spans_before_combining_marks(&pinned) {
-    Cow::Borrowed(_) => None,
-    Cow::Owned(s) => Some(s),
-  };
-  let text = unwrapped.as_deref().unwrap_or(&pinned);
-  match synthesize_oblique_text(text, fontdb) {
-    Cow::Owned(s) => Cow::Owned(s),
-    Cow::Borrowed(_) => match (unwrapped, pinned) {
-      (Some(s), _) => Cow::Owned(s),
-      (None, Cow::Owned(s)) => Cow::Owned(s),
-      (None, Cow::Borrowed(_)) => Cow::Borrowed(svg),
-    },
+  let mut text = Cow::Borrowed(svg);
+  if let Cow::Owned(s) = keep_blanks_at_span_edges(&text) {
+    text = Cow::Owned(s);
   }
+  if let Cow::Owned(s) = pin_script_baseline_shifts(&text) {
+    text = Cow::Owned(s);
+  }
+  if let Cow::Owned(s) = unwrap_spans_before_combining_marks(&text) {
+    text = Cow::Owned(s);
+  }
+  if let Cow::Owned(s) = synthesize_oblique_text(&text, fontdb) {
+    text = Cow::Owned(s);
+  }
+  text
+}
+
+/// Mark each `<text>` of `svg` that has a blank at the edge of one of its
+/// spans (`2<tspan font-style="italic"> V</tspan>`) with
+/// `xml:space="preserve"`.
+///
+/// A browser keeps such a blank, as it separates two visible characters,
+/// but usvg drops it at the `<tspan>` boundary. Text whose blanks a browser
+/// would trim or collapse (at the ends of the text, or in runs) is left
+/// alone, since preserving would draw them.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn keep_blanks_at_span_edges(svg: &str) -> std::borrow::Cow<'_, str> {
+  use std::borrow::Cow;
+  let mut out = String::new();
+  let mut copied = 0;
+  let mut search = 0;
+  while let Some(found) = svg[search..].find("<text") {
+    let start = search + found;
+    let Some(tag_len) = svg[start..].find('>') else {
+      break;
+    };
+    let tag_end = start + tag_len;
+    search = tag_end + 1;
+    let tag = &svg[start..tag_end];
+    if tag.ends_with('/')
+      || tag["<text".len()..].starts_with(|c: char| !c.is_whitespace())
+      || tag.contains("xml:space")
+    {
+      continue;
+    }
+    let Some(body_len) = svg[search..].find("</text>") else {
+      break;
+    };
+    let body = &svg[search..search + body_len];
+    search += body_len;
+    if !body.contains('<') {
+      continue;
+    }
+    let visible = crate::functions::graphics::svg_markup_visible_text(body);
+    if visible.trim() != visible
+      || visible.contains("  ")
+      || visible.contains(['\n', '\t', '\r'])
+    {
+      continue;
+    }
+    let attr = crate::functions::plot::preserve_blanks_attr(body);
+    if !attr.is_empty() {
+      out.push_str(&svg[copied..tag_end]);
+      out.push_str(attr);
+      copied = tag_end;
+    }
+  }
+  if copied == 0 {
+    return Cow::Borrowed(svg);
+  }
+  out.push_str(&svg[copied..]);
+  Cow::Owned(out)
 }
 
 /// How far a subscript (`baseline-shift="sub"`) is lowered, in ems of the

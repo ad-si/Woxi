@@ -2669,6 +2669,42 @@ impl ManipulateState {
     lines
   }
 
+  /// Whether each control, parallel to `controls`, sits on a line of a table
+  /// with column headings: a line holding nothing but captions (`{"left",
+  /// "right"}` heading a `Grid` of controls) or one of the lines right below
+  /// it with as many items. The items of such lines share their width
+  /// equally, so every heading stands over its own column.
+  pub fn headed_table_controls(&self) -> Vec<bool> {
+    let lines = self.panel_lines();
+    let mut out = vec![false; self.controls.len()];
+    let mut mark = |line: &Vec<Vec<usize>>| {
+      for idx in line.iter().flatten() {
+        out[*idx] = true;
+      }
+    };
+    let is_heading_line = |line: &Vec<Vec<usize>>| {
+      line.len() > 1
+        && line.iter().flatten().all(|idx| {
+          matches!(self.controls[*idx], ControlState::Heading { .. })
+        })
+    };
+    let mut headed: Option<&Vec<Vec<usize>>> = None;
+    for line in &lines {
+      if is_heading_line(line) {
+        headed = Some(line);
+      } else if let Some(heading) = headed
+        && line.len() == heading.len()
+        && self.grid_column_offset(line[0][0]) == 0
+      {
+        mark(heading);
+        mark(line);
+      } else {
+        headed = None;
+      }
+    }
+    out
+  }
+
   /// For a control placed in a later column of a `Grid` row (see
   /// [`Self::grid_column_offset`]), the controls that the nearest line
   /// above with that many columns holds in each of the skipped columns, in
@@ -7503,6 +7539,65 @@ mod tests {
       ("d".into(), false, false),
     ];
     assert_eq!(layout, expected);
+  }
+
+  /// A `Grid` of column headings over cells that each stack a caption
+  /// written over two lines and its control lays out as two panel lines: the
+  /// headings, then the cells side by side. Regression: the captions broke
+  /// the cells up, so every control took a line of its own below headings
+  /// that no longer named a column.
+  #[test]
+  fn grid_cells_with_two_line_captions_sit_under_their_headings() {
+    let code = r#"Manipulate[
+      {a, b, c, d},
+      Grid[{
+        {"left", "middle", "right"},
+        {Column[{Control[{{a, 1, "a"}, Range[3]}],
+            Control[{{b, 2, "b"}, Range[3]}]}],
+          Column[{Column[{Row[{Style["m", Italic], " (in"}], " units)"},
+              Spacings -> 0],
+            Control[{{c, 0, ""}, 0, 1, ImageSize -> Tiny}]}],
+          Column[{Column[{Row[{Style["n", Italic], " (in"}], " units)"},
+              Spacings -> 0],
+            Control[{{d, 0, ""}, 0, 1, ImageSize -> Tiny}]}]}
+      }, Frame -> All]
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None, "build must not report an error");
+    assert_eq!(
+      state.panel_lines(),
+      vec![
+        vec![vec![0], vec![1], vec![2]],
+        vec![vec![3, 4], vec![5, 6], vec![7, 8]],
+      ]
+    );
+    // Every heading stands over its own column.
+    assert_eq!(state.headed_table_controls(), vec![true; 9]);
+  }
+
+  /// Only lines with as many items as the heading line belong to its table;
+  /// lines of controls without headings above them form none.
+  #[test]
+  fn headed_table_ends_at_a_line_of_another_length() {
+    let code = r#"Manipulate[
+      {a, b, c, d, e, f},
+      Row[{Control[{{a, 0}, 0, 1}], Control[{{b, 0}, 0, 1}]}],
+      Grid[{
+        {"left", "right"},
+        {Control[{{c, 0}, 0, 1}], Control[{{d, 0}, 0, 1}]}
+      }],
+      {{e, 0}, 0, 1},
+      Row[{Control[{{f, 0}, 0, 1}], Control[{{g, 0}, 0, 1}]}]
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(
+      state.headed_table_controls(),
+      vec![false, false, true, true, true, true, false, false, false]
+    );
   }
 
   /// Two `Column`s of a `Row` whose last entries are rows — a preset
@@ -17126,10 +17221,22 @@ mod repeated_option_tests {
          {{n, 40}, 1, 50, 1}, ContentSize -> {300, 200}]",
     );
     assert!(svg.contains(">Positions<"), "{svg}");
-    assert!(svg.contains("{{1, 2}, {2, 3},"), "{svg}");
-    assert!(svg.contains("{40, 41}}"), "{svg}");
-    let lines = svg.matches("<text").count();
-    assert!(lines > 3, "the list spans too few lines: {svg}");
+    // `StandardForm` typesets every token of the list on its own, so its
+    // text is read without the markup and the blanks between the tokens.
+    let mut text = String::new();
+    let mut in_tag = false;
+    for c in svg.chars() {
+      match c {
+        '<' => in_tag = true,
+        '>' => in_tag = false,
+        _ if !in_tag && !c.is_whitespace() => text.push(c),
+        _ => {}
+      }
+    }
+    assert!(text.contains("{{1,2},{2,3},"), "{text}");
+    assert!(text.contains("{40,41}}"), "{text}");
+    let (_, height) = woxi::functions::graphics::parse_svg_wh(&svg);
+    assert!(height > 4.0 * 14.0, "the list spans too few lines: {svg}");
   }
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a

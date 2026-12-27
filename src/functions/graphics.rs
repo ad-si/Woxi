@@ -72900,6 +72900,18 @@ fn column_stack_keys(
       {
         vars.push(control_spec_variable(&c[0])?);
       }
+      // A `Row`/`Column` of nothing but caption pieces (a label written over
+      // two lines) is one heading row, as `control_group_items` keeps it.
+      Expr::FunctionCall { name, args: c }
+        if (name == "Row" || name == "Column")
+          && !c.is_empty()
+          && !row_item_holds_control(item)
+          && !annotation_contains_place(item)
+          && !annotation_stacks_scripts(item)
+          && !annotation_lays_out_a_graphic(item) =>
+      {
+        vars.push(caption_heading_key(item));
+      }
       // A column of columns (each a framed group of controls) is still one
       // stack of controls, the groups one below the other.
       Expr::FunctionCall { name, args: c } if name == "Column" => {
@@ -73541,7 +73553,7 @@ pub(crate) fn selected_pane_content(args: &[Expr]) -> Expr {
 
 /// The characters an SVG text markup fragment draws: `markup` with its
 /// `<tspan …>`/`</tspan>` (and any other) tags removed.
-fn svg_markup_visible_text(markup: &str) -> String {
+pub(crate) fn svg_markup_visible_text(markup: &str) -> String {
   let mut out = String::with_capacity(markup.len());
   let mut in_tag = false;
   for c in markup.chars() {
@@ -92560,6 +92572,49 @@ mod manipulate_button_enabled_tests {
       ]
     );
     assert_eq!(spec.column_stacked_controls, Vec::<String>::new());
+  }
+
+  /// A `Grid` cell that stacks a caption written over two lines above its
+  /// control (`Column[{Column[{Row[{…}], "…"}], Control[…]}]`) is one block
+  /// of the grid's line: the caption is one heading row joining the line and
+  /// the control stacks below it. Regression: the caption layout made the
+  /// column unrecognized, so every control of the grid took a line of its own
+  /// instead of sitting under its column heading.
+  #[test]
+  fn grid_cells_with_layout_captions_stack_in_their_columns() {
+    let expr = crate::parse_to_expr(
+      "Manipulate[{a, b, c, d}, \
+       Grid[{{\"left\", \"middle\", \"right\"}, \
+       {Column[{Control[{{a, 1}, Range[3]}], Control[{{b, 2}, Range[3]}]}], \
+       Column[{Column[{Row[{Style[\"m\", Italic], \" (in\"}], \" units)\"}, \
+         Spacings -> 0], Control[{{c, 0, \"\"}, 0, 1}]}], \
+       Column[{Row[{\"n\", Style[\" of\", Bold]}], \
+         Control[{{d, 0, \"\"}, 0, 1}]}]}}, Frame -> All]]",
+    )
+    .expect("parse");
+    let spec = extract_manipulate_spec(&expr).expect("extract spec");
+    let headings: Vec<&str> = spec
+      .controls
+      .iter()
+      .filter_map(|c| match c {
+        ManipulateControl::Heading { label, .. } => Some(label.as_str()),
+        _ => None,
+      })
+      .collect();
+    assert_eq!(
+      headings,
+      vec!["left", "middle", "right", "m (in\n units)", "n of"]
+    );
+    assert_eq!(
+      spec.row_joined_controls,
+      vec![
+        heading_visibility_key("middle"),
+        heading_visibility_key("right"),
+        heading_visibility_key("m (in\n units)"),
+        heading_visibility_key("n of"),
+      ]
+    );
+    assert_eq!(spec.column_stacked_controls, vec!["b", "c", "d"]);
   }
 
   /// The caption cells of a control-free `Grid` row (column headings above
