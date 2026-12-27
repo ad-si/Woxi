@@ -4888,7 +4888,7 @@ fn collect_primitives(
             text_args[0] = label;
             parse_text(&inset_as_text_args(&text_args), style, prims);
           } else {
-            match inset_primitives(args, errors) {
+            match inset_primitives_with(args, errors, true) {
               Some(inner) => prims.extend(inner),
               None => parse_text(&inset_as_text_args(args), style, prims),
             }
@@ -10363,6 +10363,75 @@ fn parse_inset_layout_size(args: &[Expr]) -> (Option<f64>, Option<f64>) {
   }
 }
 
+/// The picture of an automatically sized object inset with no `size`
+/// (`Inset[g, pos]`), drawn at the reduced size a notebook gives it.
+///
+/// An inset is an object inside another construct, so the front end applies
+/// the first of its `ImageSizeMultipliers` to it, the same half a list or a
+/// `Grid` gives its pictures: a `Graphics` with no `ImageSize` of its own is
+/// 180 points wide rather than 360, and an image with no `ImageSize` half of
+/// what it shows alone. `embedded` is the object's picture at that own size.
+/// `None` when the object keeps it: a `size` is given, or the object sets
+/// its own `ImageSize`, or it is not a picture (a `Grid`, a `Panel`, …).
+fn reduced_inset_picture(args: &[Expr], embedded: &str) -> Option<String> {
+  use crate::functions::container_layout::{
+    LIST_MULTIPLIER, nested_image_size_multiplier, with_image_size_multiplier,
+  };
+  if parse_inset_target_size(args) != (None, None) {
+    return None;
+  }
+  let object = peel_style_wrapper(&args[0]);
+  if !pane_picture_is_auto_sized(object) {
+    return None;
+  }
+  let multiplier = nested_image_size_multiplier(LIST_MULTIPLIER);
+  // A picture drawn anew at the reduced width keeps its text and line
+  // widths in points, as the notebook draws it.
+  let redrawn = with_image_size_multiplier(multiplier, || match object {
+    // Without the plate a scene or a chart paints, as at its own size.
+    Expr::Graphics { svg, is_3d, .. } => {
+      crate::functions::container_layout::cell_graphic_svg(object).map(
+        |redrawn| {
+          if *is_3d || is_chart_svg(svg) {
+            strip_default_background_plate(&redrawn)
+          } else {
+            redrawn
+          }
+        },
+      )
+    }
+    Expr::FunctionCall { name, args: gargs }
+      if name == "Graphics" || name == "Graphics3D" =>
+    {
+      let gargs =
+        crate::functions::container_layout::symbolic_graphics_args(gargs)?;
+      let svg = crate::evaluator::expr_to_svg(&call(name, gargs));
+      Some(if name == "Graphics3D" {
+        strip_default_background_plate(&svg)
+      } else {
+        svg
+      })
+    }
+    _ => None,
+  })
+  .filter(|svg| svg.starts_with("<svg"));
+  if redrawn.is_some() {
+    return redrawn;
+  }
+  // Anything else (an image, a picture that cannot be drawn again) is the
+  // same picture scaled down.
+  let dims = parse_svg_dimensions(embedded)?;
+  let (w, h) = (dims.nat_w, dims.nat_h);
+  if !(w > 0.0 && h > 0.0) {
+    return None;
+  }
+  let (sw, sh) = (w * multiplier, h * multiplier);
+  Some(format!(
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{sw:.2}\" \
+     height=\"{sh:.2}\" viewBox=\"0 0 {w:.2} {h:.2}\">{embedded}</svg>"
+  ))
+}
+
 /// `Inset[obj, pos, opos, Scaled[size]]`: the size is a fraction of the
 /// enclosing plot range, known only at render time.
 fn inset_size_is_scaled(args: &[Expr]) -> bool {
@@ -11314,6 +11383,18 @@ fn inset_primitives(
   args: &[Expr],
   errors: &mut Vec<String>,
 ) -> Option<Vec<Primitive>> {
+  inset_primitives_with(args, errors, false)
+}
+
+/// [`inset_primitives`] for an `Inset` primitive itself, whose sizeless
+/// automatically sized picture is drawn at its reduced size (see
+/// [`reduced_inset_picture`]). The other callers (`Text[picture, pos]`, a
+/// composed label) keep the picture at its own size.
+fn inset_primitives_with(
+  args: &[Expr],
+  errors: &mut Vec<String>,
+  reduce_auto_size: bool,
+) -> Option<Vec<Primitive>> {
   // A graphic that has already been rendered — a `Plot`, a `Show`, any
   // picture whose symbolic content was not kept — is embedded whole, at
   // its own size. That is what an inset is: the object keeps the size it
@@ -11339,7 +11420,7 @@ fn inset_primitives(
   {
     let mut inner_args = args.to_vec();
     inner_args[0] = wargs[0].clone();
-    let inner = inset_primitives(&inner_args, errors)?;
+    let inner = inset_primitives_with(&inner_args, errors, reduce_auto_size)?;
     let label = if wrapper == "Tooltip" {
       wargs.get(1).map_or_default(tooltip_label_text)
     } else {
@@ -11673,7 +11754,10 @@ fn inset_primitives(
     (None, None) if !symbolic_graphics => Some((0.0, 0.0, false)),
     (anchor, _) => anchor,
   };
-  if let Some(svg) = embedded
+  let reduced = embedded
+    .filter(|_| reduce_auto_size)
+    .and_then(|svg| reduced_inset_picture(args, svg));
+  if let Some(svg) = reduced.as_ref().or(embedded)
     && let Some(dims) = parse_svg_dimensions(svg)
     && let Some((x, y, scaled)) = anchor
   {
