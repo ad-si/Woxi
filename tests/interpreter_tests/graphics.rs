@@ -14860,15 +14860,17 @@ mod plot3d {
     /// colored lights.
     #[test]
     fn spot_light_with_exact_angle_and_attenuation() {
-      let white = vec![(253, 253, 253)];
+      // From far away the light meets the whole square head-on; closer up
+      // it would fade toward the corners.
+      let white = vec![(255, 255, 255)];
       assert_eq!(
-        square_under(r#"{"Spot", White, {{0, 0, 5}, {0, 0, 0}}, Pi/4}"#),
+        square_under(r#"{"Spot", White, {{0, 0, 500}, {0, 0, 0}}, Pi/4}"#),
         white
       );
       // Wolfram draws a spot with a non-list fifth element unattenuated.
       assert_eq!(
         square_under(
-          r#"{"Spot", White, {{0, 0, 5}, {0, 0, 0}}, {Pi/4, 1}, 2}"#
+          r#"{"Spot", White, {{0, 0, 500}, {0, 0, 0}}, {Pi/4, 1}, 2}"#
         ),
         white
       );
@@ -24321,6 +24323,95 @@ mod plot3d {
          ImagePadding -> 25]",
       );
       assert!(svg.starts_with("<svg width=\"500\" height=\"328\""));
+    }
+
+    /// A y `AxesLabel` stands beside the `PlotLabel`, so the image still
+    /// grows by the title's band and the plotting area keeps its shape. A
+    /// `Null` title (a one-armed `If`) draws nothing but keeps the band,
+    /// which leaves the axis label its room above a tight top padding.
+    #[test]
+    fn plot_label_band_over_image_padding_holds_the_y_axes_label() {
+      let height = |svg: &str| -> f64 {
+        let rest = svg.split_once(" height=\"").unwrap().1;
+        rest.split_once('"').unwrap().0.parse().unwrap()
+      };
+      let plot = |label: &str| {
+        export_svg(&format!(
+          "Plot[Sin[u], {{u, 0, 6}}, PlotRange -> {{{{0, 6}}, {{-2, 2}}}}, \
+           ImageSize -> 370, AspectRatio -> 1/3, \
+           ImagePadding -> {{{{30, 40}}, {{6, 6}}}}, \
+           AxesLabel -> {{\"u\", \"wave\"}}{label}]"
+        ))
+      };
+      let bare = plot("");
+      // 300 * 1/3 plus the padding.
+      assert_eq!(height(&bare), 112.0);
+      let titled = plot(", PlotLabel -> \"title\"");
+      let null = plot(", PlotLabel -> If[1 > 2, \"title\"]");
+      assert!(height(&titled) > 122.0, "{}", height(&titled));
+      assert_eq!(height(&null), height(&titled));
+      assert!(!null.contains("Null") && !null.contains("title"));
+      for svg in [&titled, &null] {
+        let tag = svg.split_once(">wave").unwrap().0;
+        let tag = &tag[tag.rfind("<text").unwrap()..];
+        let y = tag.split_once(" y=\"").unwrap().1;
+        let y: f64 = y.split_once('"').unwrap().0.parse().unwrap();
+        assert!(y > 0.0, "the axis label is off the image: {tag}");
+      }
+    }
+
+    /// A sample one rounding error away from a removable singularity
+    /// (`-0.7 + 35 * 1.4/49` is `0.3` but for the last bit) evaluates to
+    /// noise as large as `10^14`; the curve is drawn smooth through it.
+    #[test]
+    fn plot_draws_no_spike_at_a_removable_singularity() {
+      let top = |code: &str| -> f64 {
+        interpret(&format!(
+          "Max[Cases[{code}, Line[p_] :> Max[p[[All, 2]]], Infinity]]"
+        ))
+        .unwrap()
+        .replace("*^", "e")
+        .parse()
+        .unwrap()
+      };
+      let smooth = top(
+        "Plot[Abs[2 x/(x^2 - 0.3^2) - 1/(x - 0.3) - 1/(x + 0.3) + Cos[x]], \
+         {x, -0.7, 0.7}, PlotRange -> All]",
+      );
+      assert!((0.9..1.1).contains(&smooth), "spike of height {smooth}");
+      // A pole and a needle that is really there keep their height.
+      let pole = top("Plot[1/Abs[x - 0.3], {x, -0.7, 0.7}, PlotRange -> All]");
+      assert!(pole > 1e6, "{pole}");
+      let needle =
+        top("Plot[Exp[-(10^4 (x - 0.3))^2], {x, -0.7, 0.7}, PlotRange -> All]");
+      assert!(needle > 0.99, "{needle}");
+    }
+
+    /// `Ticks -> {f[len], …}`: a tick function may be a definition with
+    /// several argument lists (`f[len_][min_, max_] := …`), applied to the
+    /// displayed range like a plain function symbol.
+    #[test]
+    fn ticks_accept_a_function_with_leading_arguments() {
+      let define = "marks[len_][lo_, hi_] := \
+        Table[{k, 2 k \"q\", len}, {k, Ceiling[lo], Floor[hi]}]; ";
+      for plot in [
+        "Plot[Sin[x], {x, 0, 3}, Ticks -> {marks[0.04], None}]",
+        "Plot[Sin[x], {x, 0, 3}, Ticks -> {marks[0.04], Automatic}]",
+        "ListPlot[{1, 2, 3}, Ticks -> {marks[0.04], None}]",
+        "Graphics[Line[{{0, 0}, {3, 1}}], Axes -> True, \
+         Ticks -> {marks[0.04], None}]",
+      ] {
+        interpret(define).unwrap();
+        let svg = export_svg(plot);
+        assert!(svg.contains(">4 q<"), "{plot}: {svg}");
+        assert!(svg.contains(">6 q<"), "{plot}: {svg}");
+      }
+      // A call that is no tick function leaves the automatic ticks.
+      let plain = export_svg("Plot[Sin[x], {x, 0, 3}]");
+      let unknown = export_svg(
+        "Plot[Sin[x], {x, 0, 3}, Ticks -> {undefined[1], Automatic}]",
+      );
+      assert_eq!(plain, unknown);
     }
 
     /// `Graphics[…, ImageSize -> {w, h}, AspectRatio -> r]` centers a
@@ -35260,6 +35351,70 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         )
         .unwrap(),
         "{PlotRange -> {{-2., 2.}, {-2., 2.}}}"
+      );
+    }
+
+    /// An explicit `PlotRangePadding` of a parametric plot widens an
+    /// explicit `PlotRange` by that amount, so primitives drawn just
+    /// outside the range (e.g. a dial in a `Prolog`) stay visible.
+    #[test]
+    fn parametric_plot_plot_range_padding_widens_explicit_range() {
+      let svg = export_svg(
+        "ParametricPlot[{Cos[t], Sin[t]}, {t, 0, 2 Pi}, PlotRange -> 1, \
+         PlotRangePadding -> 1]",
+      );
+      let xs = x_tick_labels(&svg);
+      assert!(
+        xs.iter().any(|l| l == "2") && xs.iter().any(|l| l == "-2"),
+        "expected the padded -2..2 x axis to carry ±2 tick labels: {xs:?}"
+      );
+      // `PolarPlot` shares the range handling.
+      let svg = export_svg(
+        "PolarPlot[1, {t, 0, 2 Pi}, PlotRange -> 1, PlotRangePadding -> 1]",
+      );
+      let xs = x_tick_labels(&svg);
+      assert!(
+        xs.iter().any(|l| l == "2") && xs.iter().any(|l| l == "-2"),
+        "expected the padded -2..2 x axis of PolarPlot: {xs:?}"
+      );
+      // The reported `PlotRange` stays the unpadded one.
+      assert_eq!(
+        interpret(
+          "AbsoluteOptions[ParametricPlot[{Cos[t], Sin[t]}, {t, 0, 2 Pi}, \
+           PlotRange -> 1, PlotRangePadding -> 1], PlotRange]"
+        )
+        .unwrap(),
+        "{PlotRange -> {{-1., 1.}, {-1., 1.}}}"
+      );
+    }
+
+    /// Without an explicit `PlotRange`, `PlotRangePadding` replaces the
+    /// default margin around the curve, per axis and per side; an
+    /// `Automatic` side keeps the default margin.
+    #[test]
+    fn parametric_plot_plot_range_padding_replaces_automatic_margin() {
+      let svg = export_svg(
+        "ParametricPlot[{Cos[t], Sin[t]}, {t, 0, 2 Pi}, \
+         PlotRangePadding -> {None, 2}]",
+      );
+      let ys = y_tick_labels(&svg);
+      assert!(
+        ys.iter().any(|l| l == "3") && ys.iter().any(|l| l == "-3"),
+        "expected the y axis padded to -3..3: {ys:?}"
+      );
+      let xs = x_tick_labels(&svg);
+      assert!(
+        !xs.iter().any(|l| l == "2" || l == "1.5"),
+        "expected the x axis to stay within -1..1: {xs:?}"
+      );
+      let svg = export_svg(
+        "ParametricPlot[{Cos[t], Sin[t]}, {t, 0, 2 Pi}, \
+         PlotRangePadding -> {{Automatic, 2}, None}]",
+      );
+      let xs = x_tick_labels(&svg);
+      assert!(
+        xs.iter().any(|l| l == "3") && !xs.iter().any(|l| l == "-2"),
+        "expected only the right end of the x axis padded: {xs:?}"
       );
     }
 
@@ -55238,6 +55393,53 @@ mod show {
     assert!(svg.contains(">outer</text>") && !svg.contains(">inner</text>"));
   }
 
+  /// A histogram's `PlotRange` is `{{first edge, last edge}, {All, All}}`:
+  /// what `Show` lays over it widens the vertical range but not the
+  /// horizontal one. Regression: a density curve rising above the tallest
+  /// bar was cut off at the bar's height.
+  #[test]
+  fn show_histogram_spans_everything_shown_vertically() {
+    clear_state();
+    // `{x0, x1, y0, y1}`, up to the few percent of padding an overlay of
+    // primitives reports along with its range.
+    let assert_range = |code: &str, expected: [f64; 4]| {
+      let range = interpret(&format!("Flatten[PlotRange[{code}]]")).unwrap();
+      let range: Vec<f64> = range
+        .trim_matches(['{', '}'])
+        .split(", ")
+        .map(|v| v.parse().unwrap())
+        .collect();
+      let slack = [
+        0.03 * (expected[1] - expected[0]),
+        0.06 * (expected[3] - expected[2]),
+      ];
+      for (i, (got, want)) in range.iter().zip(expected).enumerate() {
+        assert!((got - want).abs() <= slack[i / 2], "{code}: {range:?}");
+      }
+    };
+    let bars = |opts: &str| {
+      format!("Histogram[{{0.5, 1.5, 1.6, 2.5}}, {{0, 4, 1}}, \"PDF\"{opts}]")
+    };
+    let curve = "Plot[2 - x/4, {x, 0, 8}]";
+    for opts in ["", ", PlotRange -> All", ", PlotRange -> {{0, 4}, All}"] {
+      for over in [
+        curve,
+        "Graphics[Line[{{0, 0}, {8, 2}}]]",
+        "Plot[1/2, {x, 0, 8}], Graphics[Point[{1, 2}]]",
+      ] {
+        let shown = format!("Show[{}, {over}]", bars(opts));
+        assert_range(&shown, [0.0, 4.0, 0.0, 2.0]);
+      }
+    }
+    // A vertical range the histogram was given stands.
+    let fixed = format!("Show[{}, {curve}]", bars(", PlotRange -> {0, 1}"));
+    assert_range(&fixed, [0.0, 4.0, 0.0, 1.0]);
+    // A graphic without data coordinates of its own widens nothing.
+    let label = "Graphics[Text[\"a\", Scaled[{0.5, 0.5}]]]";
+    let labeled = format!("Show[{}, {label}]", bars(""));
+    assert_range(&labeled, [0.0, 4.0, 0.0, 0.5]);
+  }
+
   /// A bare `PlotRange -> {min, max}` given to `Show` on top of a plot is the
   /// y range: the plotted x domain (here -7..7) stays fully visible.
   #[test]
@@ -55612,6 +55814,103 @@ mod list_plot_3d {
       .unwrap(),
       "{Graphics3D, {}, True}"
     );
+  }
+
+  fn list_plot3d_svg(data: &str, opts: &str) -> String {
+    clear_state();
+    interpret(&format!(
+      "ExportString[ListPlot3D[{data}, {opts}], \"SVG\"]"
+    ))
+    .unwrap()
+  }
+
+  // Regression: the x and y intervals of a per-axis `PlotRange` were
+  // ignored, so the box always spanned the data.
+  #[test]
+  fn list_plot3d_box_spans_the_xy_plot_range() {
+    let data = "Flatten[Table[{x, y, 5}, {y, 0, 1, 1/4}, {x, 0, 1, 1/4}], 1]";
+    let wide = list_plot3d_svg(data, "PlotRange -> {{0, 1}, {0, 40}, All}");
+    assert!(wide.contains(">40</text>"));
+    // The range may name variables: the plot holds its arguments.
+    let named =
+      list_plot3d_svg(data, "PlotRange -> {{0, 1}, {0, Last[{10, 40}]}, All}");
+    assert_eq!(wide, named);
+  }
+
+  // Data reaching past the range is cut off at it, on a grid as well as
+  // for scattered points.
+  #[test]
+  fn list_plot3d_cuts_data_at_the_xy_plot_range() {
+    for data in [
+      "Table[x + y, {y, 0, 40}, {x, 0, 40}]",
+      "Append[Flatten[Table[{x, y, x + y}, {y, 0, 40, 5}, \
+       {x, 0, 40, 5}], 1], {41, 42, 80}]",
+    ] {
+      let full = list_plot3d_svg(data, "PlotRange -> All");
+      assert!(full.contains(">40</text>"), "{data}");
+      let cut = list_plot3d_svg(data, "PlotRange -> {{1, 9}, {1, 9}, All}");
+      assert!(cut.contains("<polygon") || cut.contains("<path"), "{data}");
+      assert!(!cut.contains(">40</text>"), "{data}");
+      assert!(!cut.contains(">80</text>"), "{data}");
+    }
+  }
+
+  // A range beside the data leaves an empty box.
+  #[test]
+  fn list_plot3d_range_beside_the_data_draws_an_empty_box() {
+    let svg = list_plot3d_svg(
+      "Table[x + y, {y, 5}, {x, 5}]",
+      "PlotRange -> {{100, 140}, {0, 5}, All}",
+    );
+    assert!(svg.contains(">140</text>"));
+  }
+
+  // Regression: a surface collapsed onto a line (every sample at the same
+  // y) vanished; within an explicit y range its edge is drawn as a curve.
+  #[test]
+  fn list_plot3d_collapsed_surface_leaves_its_edge() {
+    let row = "Table[{x, 0, x^2}, {x, 0, 1, 1/10}]";
+    let data = format!("Join[{row}, {row}]");
+    let range = "PlotRange -> {{0, 1}, {0, 2}, All}";
+    let lines = |svg: &str| {
+      svg.matches("<line").count() + svg.matches("<polyline").count()
+    };
+    let drawn = list_plot3d_svg(&data, range);
+    let bare = list_plot3d_svg(&data, &format!("Mesh -> None, {range}"));
+    assert!(lines(&drawn) > lines(&bare));
+    assert!(drawn.contains(">2.0</text>"));
+  }
+
+  // Regression: a `Grid` inside a `PlotLabel` grid ran each of its rows
+  // together into one centered line, which overflowed the frame; it is set
+  // as a table with its columns lined up.
+  #[test]
+  fn plot_label_grid_lines_up_a_nested_grid() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Graphics[Point[{0, 0}], PlotLabel -> Grid[{{\"heading\"}, \
+       {Grid[{{\"elapsed\", \"00000000\"}, {\"dt\", \"1\"}}, \
+       Alignment -> Left]}}, Frame -> True]], \"SVG\"]",
+    )
+    .unwrap();
+    for cell in ["elapsed", "00000000", "dt", "1"] {
+      assert!(svg.contains(&format!(">{cell}</text>")), "{cell}");
+    }
+    let x_of = |cell: &str| {
+      let line = svg
+        .lines()
+        .find(|l| l.contains(&format!(">{cell}</text>")))
+        .unwrap();
+      line
+        .split(" x=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_string()
+    };
+    assert_eq!(x_of("elapsed"), x_of("dt"));
   }
 
   // Regression: a flattened tensor grid of {x, y, z} triples (non-uniform
@@ -57116,6 +57415,84 @@ mod graphics_grid {
     assert_eq!(cells.len(), 2, "{svg}");
     assert!((cells[0][2] - 300.0).abs() <= 1.0, "{svg}");
     assert!((cells[1][2] - 300.0).abs() <= 1.0, "{svg}");
+  }
+
+  /// Every plot head sizes its cell like `Plot` does. Regression: the
+  /// picture of a head the layout did not know (`QuantilePlot`, …) ignored
+  /// its `ImageSize` there and was drawn at the default width, half again
+  /// as large as its equally sized neighbor.
+  #[test]
+  fn graphics_column_sizes_statistical_plots_like_their_neighbors() {
+    for plot in [
+      "QuantilePlot[{1, 2, 4, 7}, ExponentialDistribution[0.3], SIZE]",
+      "ProbabilityPlot[{1, 2, 4, 7}, SIZE]",
+      "ProbabilityScalePlot[{1, 2, 4, 7}, SIZE]",
+      "SmoothHistogram[{1, 2, 4, 7}, SIZE]",
+      "PairedHistogram[{1, 2, 2, 3}, {2, 3, 4}, SIZE]",
+      "RectangleChart[{{1, 2}, {2, 3}}, SIZE]",
+      "ReImPlot[Sqrt[x], {x, -2, 2}, SIZE]",
+    ] {
+      let plot = plot.replace("SIZE", "ImageSize -> {200, 120}");
+      let svg = export_svg(&format!(
+        "GraphicsColumn[{{Plot[x, {{x, 0, 1}}, ImageSize -> {{200, 120}}], \
+         {plot}, Graphics[Disk[]]}}, ImageSize -> 396]"
+      ));
+      let cells = layout_cells(&svg);
+      assert_eq!(cells.len(), 3, "{plot}: {svg}");
+      assert!((cells[0][2] - 200.0).abs() <= 1.0, "{plot}: {cells:?}");
+      assert!(
+        (cells[1][2] - cells[0][2]).abs() <= 1.0
+          && (cells[1][3] - cells[0][3]).abs() <= 1.0,
+        "{plot}: {cells:?}"
+      );
+    }
+  }
+
+  /// A `GraphicsColumn` without an `ImageSize` keeps the widths its
+  /// pictures set, however a cell comes by its picture. Regression: a plot
+  /// call was stretched to the default width while the same plot behind an
+  /// `If` or in a variable kept its own, so equally sized plots came out in
+  /// different sizes.
+  #[test]
+  fn graphics_column_without_image_size_keeps_own_widths() {
+    clear_state();
+    let sized = |head: &str| format!("{head}, ImageSize -> {{240, 148}}]");
+    let plot = sized("Plot[x, {x, 0, 1}");
+    let disk = sized("Graphics[Disk[]");
+    let quantiles = sized("QuantilePlot[{1, 2, 4, 7}");
+    let overlay = sized("Show[Histogram[{1, 2, 2, 3}], Plot[x, {x, 0, 4}]");
+    let column = |cells: &[String]| {
+      let svg =
+        export_svg(&format!("GraphicsColumn[{{{}}}]", cells.join(", ")));
+      (picture_size(&svg), layout_cells(&svg))
+    };
+    for picture in [&plot, &disk, &quantiles, &overlay] {
+      for cell in [
+        picture.clone(),
+        format!("If[1 < 2, {picture}, 0]"),
+        format!("If[1 < 2, held = {picture}; held]"),
+      ] {
+        let (size, cells) = column(&[plot.clone(), cell.clone()]);
+        assert!((size.0 - 240.0).abs() <= 1.0, "{cell}: {size:?}");
+        assert_eq!(cells.len(), 2, "{cell}");
+        for c in &cells {
+          assert!((c[2] - 240.0).abs() <= 1.0, "{cell}: {cells:?}");
+          assert!((c[3] - 148.0).abs() <= 1.0, "{cell}: {cells:?}");
+        }
+      }
+    }
+    // An unsized picture counts as the default width; the narrower one is
+    // centered above it.
+    for (cell, unsized_disk) in [
+      (plot.clone(), "Graphics[Disk[]]"),
+      (format!("If[1 < 2, {plot}]"), "If[1 < 2, Graphics[Disk[]]]"),
+    ] {
+      let (size, cells) = column(&[cell, unsized_disk.to_string()]);
+      assert!((size.0 - 360.0).abs() <= 1.0, "{size:?}");
+      assert!((cells[0][2] - 240.0).abs() <= 1.0, "{cells:?}");
+      assert!((cells[0][0] - 60.0).abs() <= 1.0, "{cells:?}");
+      assert!((cells[1][2] - 360.0).abs() <= 1.0, "{cells:?}");
+    }
   }
 
   /// `GraphicsColumn[list, alignment, spacing]` takes the spacing as its
@@ -73789,6 +74166,47 @@ mod manipulate {
   }
 
   #[test]
+  fn spec_enabled_nested_dynamic_reads_live_value() {
+    // `Enabled -> Dynamic[kind] === "a"` (stored by Manipulate as
+    // `Dynamic[Dynamic[kind] === "a"]`) compares the live value of `kind`:
+    // every `Dynamic` wrapper inside the condition is unwrapped, not only
+    // the outermost one.
+    let expr = interpret_to_expr(
+      "Manipulate[{kind, s, t}, {{kind, \"a\"}, {\"a\", \"b\"}}, \
+       {{s, 1}, 0, 2, Enabled -> Dynamic[kind] === \"a\"}, \
+       {{t, 1}, 0, 2, Enabled -> Dynamic[Dynamic[kind] === \"b\"]}]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("well-formed manipulate");
+    assert_eq!(
+      spec.control_enabled,
+      vec![
+        ("s".to_string(), "kind === \"a\"".to_string()),
+        ("t".to_string(), "kind === \"b\"".to_string()),
+      ]
+    );
+    let conditions: Vec<Option<String>> = vec![
+      None,
+      Some(spec.control_enabled[0].1.clone()),
+      Some(spec.control_enabled[1].1.clone()),
+    ];
+    assert_eq!(
+      manipulate_enabled_states(
+        &conditions,
+        &[("kind".to_string(), "\"a\"".to_string())]
+      ),
+      vec![true, true, false]
+    );
+    assert_eq!(
+      manipulate_enabled_states(
+        &conditions,
+        &[("kind".to_string(), "\"b\"".to_string())]
+      ),
+      vec![true, false, true]
+    );
+  }
+
+  #[test]
   fn spec_enabled_dynamic_gates_controls() {
     // The Yin-Yang demonstration disables the curve sliders while `YinYang` is
     // True and disables the radius slider otherwise. `Enabled -> Dynamic[cond]`
@@ -86997,13 +87415,14 @@ fn pane_resize_to_fit_rewraps_text_at_the_scaled_width() {
   assert!(!svg.contains("paneClip"), "{svg}");
   // Scaled up past the 16pt size, so the 26 letters take three lines.
   assert_eq!(svg.matches("<text ").count(), 3, "{svg}");
-  let prefix = "<svg width=\"200.0\" height=\"";
-  let inner = svg.find(prefix).expect(&svg);
-  let height: f64 = svg[inner + prefix.len()..]
-    .split('"')
-    .next()
-    .and_then(|h| h.parse().ok())
-    .expect(&svg);
+  // The scaled text fills the box's height without leaving its width.
+  let scaled = svg.split("<svg ").nth(2).expect(&svg);
+  let size = |name: &str| -> f64 {
+    let value = scaled.split(&format!("{name}=\"")).nth(1).expect(&svg);
+    value.split('"').next().unwrap().parse().expect(&svg)
+  };
+  let (width, height) = (size("width"), size("height"));
+  assert!(width > 180.0 && width <= 200.0, "{svg}");
   assert!(height > 80.0 && height <= 100.0, "{svg}");
   // Text without `ResizeToFit` keeps its size and breaks at the box width.
   let plain = export_svg(
@@ -106975,6 +107394,64 @@ fn graphics_text_row_spaces_operator_separators() {
   assert!(svg.contains(">ab|1<"), "{svg}");
 }
 
+mod interactive_wrapper_boxes {
+  use super::*;
+
+  #[test]
+  fn annotation_boxes_as_a_tagged_content() {
+    assert_eq!(
+      interpret("ToBoxes[Annotation[x, 4, \"Mouse\"] + 1]").unwrap(),
+      "RowBox[{1, +, TagBox[x, Annotation[#1, 4, Mouse] & ]}]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[Annotation[x, y]]").unwrap(),
+      "TagBox[x, Annotation[#1, y] & ]"
+    );
+  }
+
+  #[test]
+  fn button_boxes_with_its_action_held() {
+    assert_eq!(
+      interpret("ToBoxes[Button[x, r = 1]]").unwrap(),
+      "ButtonBox[x, Appearance -> Automatic, ButtonFunction :> (r = 1), \
+       Evaluator -> Automatic, Method -> Preemptive]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[Button[x, f[1], ImageSize -> Medium]]").unwrap(),
+      "ButtonBox[x, Appearance -> Automatic, ButtonFunction :> f[1], \
+       Evaluator -> Automatic, ImageSize -> Medium, Method -> Preemptive]"
+    );
+  }
+
+  #[test]
+  fn mouseover_boxes_as_a_pane_selector() {
+    assert_eq!(
+      interpret("ToBoxes[Mouseover[x, y]]").unwrap(),
+      "PaneSelectorBox[{False -> x, True -> y}, \
+       Dynamic[CurrentValue[MouseOver]], ImageSize -> All]"
+    );
+  }
+
+  /// Inside typeset math, an `Annotation` and a `Mouseover` draw only their
+  /// content, and a `Button` draws as a pressable plate around its label.
+  #[test]
+  fn draw_inside_typeset_math() {
+    let svg = export_svg("Annotation[q, 4, \"Mouse\"] + Mouseover[w, 5] + 1");
+    assert!(!svg.contains(">Annotation<"), "{svg}");
+    assert!(!svg.contains(">Mouseover<"), "{svg}");
+    assert!(!svg.contains(">5<"), "{svg}");
+    assert!(svg.contains(">q<") && svg.contains(">w<"), "{svg}");
+    let svg = export_svg("Sqrt[Button[c, r = 1] + 2]");
+    assert!(!svg.contains(">Button<"), "{svg}");
+    assert!(svg.contains(">c<"), "{svg}");
+    assert!(svg.contains("stroke=\"#BFBFBF\""), "{svg}");
+    assert!(
+      svg.contains(woxi::functions::graphics::BUTTON_HIT_ID_PREFIX),
+      "the plate must be pressable: {svg}"
+    );
+  }
+}
+
 mod saved_initialization_session_definitions {
   use super::*;
 
@@ -106991,6 +107468,7 @@ mod saved_initialization_session_definitions {
       "{faceList[Pattern[s, Blank[]], Pattern[o, Blank[]]] := \
         {Opacity[o], faceList[s]}, faceList[Pattern[s, Blank[]]] := \
         \"stale\", offset = 3}",
+      &[],
     );
     assert_eq!(
       interpret("{faceList[{a}], faceList[{a}, 0.5], offset}").unwrap(),
@@ -107005,8 +107483,44 @@ mod saved_initialization_session_definitions {
     interpret("scale = 2").unwrap();
     woxi::functions::graphics::run_saved_initialization_keeping_session_definitions(
       "{scale = 5, shift = 1}",
+      &[],
     );
     assert_eq!(interpret("{scale, shift}").unwrap(), "{2, 1}");
+  }
+
+  /// An own value a notebook cell computed by a call gives way to the saved
+  /// one: the saved copy holds the result the author's Wolfram session got,
+  /// which a later version can compute differently. A literal the cell
+  /// writes out still wins.
+  #[test]
+  fn restores_saved_computed_own_values() {
+    clear_state();
+    let cells = "rules = Table[i -> i^2, {i, 2}]; scale = 2; \
+                 width = -3/2; f[x_] := x + 1;";
+    interpret(cells).unwrap();
+    let recomputed =
+      woxi::functions::graphics::computed_own_value_symbols(cells);
+    assert_eq!(recomputed, vec!["rules".to_string()]);
+    woxi::functions::graphics::run_saved_initialization_keeping_session_definitions(
+      "{rules = {1 -> 1, 2 -> 8}, scale = 5, width = 7, f[x_] := x + 2}",
+      &recomputed,
+    );
+    assert_eq!(
+      interpret("{rules, scale, width, f[1]}").unwrap(),
+      "{{1 -> 1, 2 -> 8}, 2, -3/2, 2}"
+    );
+  }
+
+  /// Only immediate assignments of a bare symbol whose right-hand side is
+  /// computed count; values written out as numbers, strings, symbols,
+  /// lists, rules or arithmetic of those do not.
+  #[test]
+  fn computed_own_value_symbols_skip_literals() {
+    let syms = woxi::functions::graphics::computed_own_value_symbols(
+      "a = {1, \"x\", b -> 2.5}; c = Red; d := Now; e = f @@ {1}; \
+       g[1] = Sin[2]; h = 2^(1/3) + I; k = Range[3]",
+    );
+    assert_eq!(syms, vec!["e".to_string(), "k".to_string()]);
   }
 }
 
