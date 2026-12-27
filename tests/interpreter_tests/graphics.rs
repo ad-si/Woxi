@@ -43054,6 +43054,48 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// Regression: a field plot draws at 10x render scale, but the sizes a
+    /// `PlotLabel` sets inside its markup (a named style such as `"Label"`
+    /// or `"Section"`, a `Style` nested in a `Row`) stayed in points, so
+    /// the title came out ten times too small.
+    #[test]
+    fn field_plot_label_sizes_from_markup_are_scaled() {
+      let tspan_sizes = |svg: &str| -> Vec<String> {
+        svg
+          .split("<tspan font-size=\"")
+          .skip(1)
+          .filter_map(|rest| rest.split('"').next().map(str::to_string))
+          .collect()
+      };
+      for (label, outer, inner) in [
+        // A named style's size sizes the whole label; its markup inherits.
+        (r#"Style["hi", "Label"]"#, "90", None),
+        (r#"Style["hi", "Section"]"#, "280", None),
+        // The explicit size wins over the named style's.
+        (r#"Style["hi", 20, "Label"]"#, "200", None),
+        (r#"Row[{Style["hi", 20], "b"}]"#, "140", Some("200")),
+      ] {
+        for head in ["ContourPlot", "DensityPlot"] {
+          let svg = export_svg(&format!(
+            "{head}[x y, {{x, -1, 1}}, {{y, -1, 1}}, PlotLabel -> {label}]"
+          ));
+          let text = svg
+            .split("<text ")
+            .find(|t| t.contains(">hi<"))
+            .unwrap_or_else(|| panic!("{head} {label}: no title in\n{svg}"));
+          assert!(
+            text.contains(&format!("font-size=\"{outer}\"")),
+            "{head} {label}: {text}"
+          );
+          assert_eq!(
+            tspan_sizes(text),
+            inner.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            "{head} {label}"
+          );
+        }
+      }
+    }
+
     /// Regression: a font size in a field plot's `PlotLabel` style dropped
     /// the other directives with it, drawing a `Black` or `Red` title in
     /// the default gray.
