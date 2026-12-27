@@ -2213,10 +2213,10 @@ mod multinomial {
 
   #[test]
   fn two_args_one_numeric() {
-    // Multinomial[3, x] = Binomial[3 + x, x]
+    // Multinomial[3, x] = Binomial[3 + x, 3]
     assert_eq!(
       interpret("Multinomial[3, x]").unwrap(),
-      "Binomial[3 + x, x]"
+      "((1 + x)*(2 + x)*(3 + x))/6"
     );
   }
 
@@ -4156,10 +4156,10 @@ mod bernoulli_b {
     );
   }
 
-  // A symbolic argument stays unevaluated silently, and the two-argument
-  // polynomial form never emits the message.
+  // A symbolic argument stays unevaluated silently; the polynomial form
+  // reports a negative index as well.
   #[test]
-  fn symbolic_and_polynomial_forms_stay_silent() {
+  fn symbolic_index_stays_silent() {
     assert_eq!(interpret("BernoulliB[x]").unwrap(), "BernoulliB[x]");
     let msgs = woxi::get_captured_messages_raw();
     assert!(
@@ -4169,8 +4169,8 @@ mod bernoulli_b {
     assert_eq!(interpret("BernoulliB[-2, x]").unwrap(), "BernoulliB[-2, x]");
     let msgs = woxi::get_captured_messages_raw();
     assert!(
-      msgs.iter().all(|m| !m.contains("BernoulliB::intnm")),
-      "unexpected intnm for polynomial form, got {msgs:?}"
+      msgs.iter().any(|m| m.contains("BernoulliB::intnm")),
+      "expected intnm for the polynomial form, got {msgs:?}"
     );
   }
 }
