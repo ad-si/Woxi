@@ -899,7 +899,9 @@ pub(super) fn probability_of_values(
       _ => Some(value),
     }
   };
-  let Some((first, last)) = discrete_support(name, args) else {
+  let support =
+    discrete_support(name, args).filter(|_| name != "LogSeriesDistribution");
+  let Some((first, last)) = support else {
     // The number of trials is a symbol: only one value at a time.
     let [(Some(lo), Some(hi))] = ends else {
       return None;
