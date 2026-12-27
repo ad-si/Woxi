@@ -13576,6 +13576,12 @@ impl CompiledReal {
     compile_numeric(expr, var_names).map(Self)
   }
 
+  /// Whether the whole expression is one call evaluated symbolically on
+  /// every sample (see `NExpr::External`), so compiling it saves nothing.
+  pub(crate) fn is_external_call(&self) -> bool {
+    matches!(self.0, NExpr::External { .. })
+  }
+
   /// The value at `values`. Where machine arithmetic leaves the machine
   /// range on the way (`(4^k (2^k - 2))^m` for `m` in the hundreds, times an
   /// `8^(-k m)` that underflows), the expression is evaluated again with

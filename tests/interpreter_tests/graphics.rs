@@ -107412,6 +107412,26 @@ mod saved_initialization_session_definitions {
     );
   }
 
+  /// Tens of thousands of saved memoized values (a `SaveDefinitions`
+  /// Manipulate of a memoizing function saves every one it computed) are
+  /// sorted out without comparing each with all the others.
+  #[test]
+  fn many_saved_memoized_values_stay_fast() {
+    clear_state();
+    interpret("g[a_][x_] := g[a][x] = x^2").unwrap();
+    let saved: Vec<String> = (0..20000)
+      .map(|k| format!("g[1][{k}] = {}", k * k))
+      .collect();
+    let init = format!("{{{}, offset = 3}}", saved.join(", "));
+    let start = std::time::Instant::now();
+    woxi::functions::graphics::run_saved_initialization_keeping_session_definitions(
+      &init,
+      &[],
+    );
+    assert!(start.elapsed().as_secs() < 30, "took {:?}", start.elapsed());
+    assert_eq!(interpret("{offset, g[1][7]}").unwrap(), "{3, 49}");
+  }
+
   /// An own value the session already holds is not replaced.
   #[test]
   fn keeps_session_own_values() {
@@ -107917,6 +107937,25 @@ mod derivative_prime_marks {
     assert!(
       svg.contains("<tspan baseline-shift=\"super\" font-size=\"70%\">2"),
       "{svg}"
+    );
+  }
+}
+
+// A surface given as one opaque call (`f[u, v]` that is only a point at
+// numbers) is evaluated once per sample, not once per coordinate.
+mod parametric_plot3d_opaque_body {
+  use super::*;
+
+  #[test]
+  fn body_is_evaluated_once_per_sample() {
+    assert_eq!(
+      interpret(
+        "cnt = 0; f[u_?NumberQ, v_?NumberQ] := (cnt++; {u, v, u v}); \
+         ParametricPlot3D[f[u, v], {u, 0, 1}, {v, 0, 1}, PlotPoints -> 5, \
+           MaxRecursion -> 0]; cnt < 40"
+      )
+      .unwrap(),
+      "True"
     );
   }
 }

@@ -325,4 +325,91 @@ mod with_keeps_large_arrays_shared {
     );
     assert!(start.elapsed().as_secs() < 5, "took {:?}", start.elapsed());
   }
+
+  // Memoized curried functions (`g[a_][t_] := g[a][t] = …`) leave one
+  // pattern-free SubValue per call; those are found by a hash lookup and
+  // tried before the rules with patterns, as in Wolfram.
+  mod sub_value_memoization {
+    use super::*;
+
+    #[test]
+    fn many_memoized_values_stay_fast() {
+      let start = std::time::Instant::now();
+      assert_eq!(
+        interpret(
+          "g[a_][x_] := g[a][x] = x^2; Do[g[1][N[i/7]], {i, 20000}]; \
+           {Length[SubValues[g]], g[1][N[3/7]] == 9/49}"
+        )
+        .unwrap(),
+        "{20001, True}"
+      );
+      assert!(start.elapsed().as_secs() < 20, "took {:?}", start.elapsed());
+    }
+
+    #[test]
+    fn literal_value_is_tried_before_patterns() {
+      assert_eq!(
+        interpret("g[a_][t_?NumberQ] := 7; g[1][2] = 5; {g[1][2], g[1][3]}")
+          .unwrap(),
+        "{5, 7}"
+      );
+    }
+
+    #[test]
+    fn literal_value_is_replaced() {
+      assert_eq!(
+        interpret("g[1][2] = 5; g[1][2] = 6; {g[1][2], Length[SubValues[g]]}")
+          .unwrap(),
+        "{6, 1}"
+      );
+    }
+
+    #[test]
+    fn guarded_literal_values_are_tried_in_turn() {
+      assert_eq!(
+        interpret("h[1][2] := a /; False; h[1][2] := b; h[1][2]").unwrap(),
+        "b"
+      );
+    }
+
+    #[test]
+    fn cleared_values_are_gone() {
+      assert_eq!(
+        interpret(
+          "g[1][2] = 5; Clear[g]; g[1][2] = 6; g[x_][y_] := 0; \
+           {g[1][2], g[3][4]}"
+        )
+        .unwrap(),
+        "{6, 0}"
+      );
+    }
+  }
+
+  // A memoized value of machine-real arguments is found without comparing
+  // the arguments with every stored one, also one ULP away.
+  mod real_argument_memoization {
+    use super::*;
+
+    #[test]
+    fn real_within_one_ulp_finds_the_value() {
+      assert_eq!(
+        interpret("f[0.30000000000000004] = 5; {f[0.3], f[0.31]}").unwrap(),
+        "{5, f[0.31]}"
+      );
+    }
+
+    #[test]
+    fn many_real_arguments_stay_fast() {
+      let start = std::time::Instant::now();
+      assert_eq!(
+        interpret(
+          "k[x_, y_] := k[x, y] = x + y; Do[k[N[i/7], 0.5], {i, 20000}]; \
+           {k[1., 0.5], Length[DownValues[k]]}"
+        )
+        .unwrap(),
+        "{1.5, 20001}"
+      );
+      assert!(start.elapsed().as_secs() < 20, "took {:?}", start.elapsed());
+    }
+  }
 }

@@ -13,7 +13,7 @@
 use super::*;
 
 use super::assignment::{
-  DELAYED_OWN_VALUES, FORMAT_VALUES, N_VALUES, SUB_VALUES, SubValue,
+  DELAYED_OWN_VALUES, FORMAT_VALUES, N_VALUES, SUB_VALUES, SubValueRules,
   install_sub_value, note_delayed_own_value, pattern_canonical_string,
   store_format_rule,
 };
@@ -68,7 +68,7 @@ pub(crate) struct SymbolValues {
   options_delayed: bool,
   opts_inline: Option<Vec<Option<Vec<Expr>>>>,
   format: Option<Vec<super::assignment::FormatValue>>,
-  sub: Option<Vec<SubValue>>,
+  sub: Option<SubValueRules>,
   n: Option<Vec<(Expr, Expr, bool)>>,
   up: Option<Vec<UpValue>>,
   /// The mirrored copies an UpValue installs in the outer head's DownValues,
@@ -221,7 +221,9 @@ pub(crate) fn install_symbol_values(mut saved: SymbolValues) {
   match now.sub {
     None => restore_map_entry(&SUB_VALUES, &sym, saved.sub),
     Some(mut rules) => {
-      for (lhs, body, written) in saved.sub.into_iter().flatten() {
+      for (lhs, body, written) in
+        saved.sub.into_iter().flat_map(SubValueRules::into_rules)
+      {
         install_sub_value(&mut rules, lhs, body, (*written).clone());
       }
       restore_map_entry(&SUB_VALUES, &sym, Some(rules));

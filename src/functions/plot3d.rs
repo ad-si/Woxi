@@ -37719,6 +37719,12 @@ fn evaluate_parametric_at_uv(
   uval: f64,
   vval: f64,
 ) -> Option<(f64, f64, f64)> {
+  // Components read off one opaque body (`Part[f[u, v], k]`, see
+  // `resolve_parametric_triples`) come from a single evaluation of it, not
+  // one per coordinate.
+  if let Some(point) = shared_part_triple_at(fx, fy, fz, uval, vval) {
+    return point;
+  }
   let x = fx.at(uval, vval)?;
   let y = fy.at(uval, vval)?;
   let z = fz.at(uval, vval)?;
@@ -37727,6 +37733,62 @@ fn evaluate_parametric_at_uv(
   } else {
     None
   }
+}
+
+/// The point of a triple `Part[body, 1]`, `Part[body, 2]`, `Part[body, 3]`
+/// of one uncompiled `body` at `(u, v)`, from a single evaluation of the
+/// body. `None` when the triple is not of that shape; `Some(None)` when the
+/// body has no finite point there.
+fn shared_part_triple_at(
+  fx: &crate::functions::plot::PlotBody2,
+  fy: &crate::functions::plot::PlotBody2,
+  fz: &crate::functions::plot::PlotBody2,
+  uval: f64,
+  vval: f64,
+) -> Option<Option<(f64, f64, f64)>> {
+  fn part_of_body<'a>(
+    b: &crate::functions::plot::PlotBody2<'a>,
+    k: i128,
+  ) -> Option<&'a Expr> {
+    match b.body() {
+      Expr::FunctionCall { name, args }
+        if name == "Part"
+          && args.len() == 2
+          && matches!(args[1], Expr::Integer(i) if i == k) =>
+      {
+        Some(&args[0])
+      }
+      _ => None,
+    }
+  }
+  let body = part_of_body(fx, 1)?;
+  let same = |b: Option<&Expr>| {
+    b.is_some_and(|b| crate::evaluator::pattern_matching::expr_equal(b, body))
+  };
+  if fx.is_compiled_natively()
+    || !same(part_of_body(fy, 2))
+    || !same(part_of_body(fz, 3))
+  {
+    return None;
+  }
+  let value = fx.value_at(body, uval, vval)?;
+  let Expr::List(items) = &value else {
+    // Not a point here: sample each component the usual way.
+    return None;
+  };
+  if items.len() != 3 {
+    return None;
+  }
+  let coords: Option<Vec<f64>> = items
+    .iter()
+    .map(crate::functions::math_ast::try_eval_to_f64_lenient)
+    .collect();
+  Some(match coords.as_deref() {
+    Some(&[x, y, z]) if x.is_finite() && y.is_finite() && z.is_finite() => {
+      Some((x, y, z))
+    }
+    _ => None,
+  })
 }
 
 /// A part of a parametric surface's sampling cell that a `RegionFunction`

@@ -3004,6 +3004,60 @@ pub fn packages_list() -> Vec<String> {
   out
 }
 
+/// For `args` whose inexact ones are all machine reals (at most three), the
+/// key of the entry in `cache` whose arguments are `SameQ` to them, found by
+/// spelling each real one ULP up and down: `Some(None)` when there is none.
+/// `None` when the arguments are of another kind and need the full search.
+fn memo_key_of_neighbors<S: std::hash::BuildHasher>(
+  cache: &HashMap<String, (Vec<syntax::Expr>, syntax::Expr), S>,
+  args: &[syntax::Expr],
+  parts: &[String],
+  real_at: &[bool],
+) -> Option<Option<String>> {
+  let mut choices: Vec<Vec<String>> = Vec::with_capacity(args.len());
+  let mut real_count = 0;
+  for (i, arg) in args.iter().enumerate() {
+    if !real_at[i] {
+      choices.push(vec![parts[i].clone()]);
+      continue;
+    }
+    let syntax::Expr::Real(x) = arg else {
+      return None;
+    };
+    real_count += 1;
+    if real_count > 3 || !x.is_finite() {
+      return None;
+    }
+    let mut near = vec![x.next_down(), *x, x.next_up()];
+    if *x == 0.0 {
+      near.push(-x);
+    }
+    choices.push(
+      near
+        .into_iter()
+        .map(|v| syntax::expr_to_string(&syntax::Expr::Real(v)))
+        .collect(),
+    );
+  }
+  // Every combination of the choices, joined like a key.
+  let mut keys = vec![String::new()];
+  for (i, options) in choices.iter().enumerate() {
+    keys = keys
+      .iter()
+      .flat_map(|prefix| {
+        options.iter().map(move |option| {
+          if i == 0 {
+            option.clone()
+          } else {
+            format!("{prefix}\u{1}{option}")
+          }
+        })
+      })
+      .collect();
+  }
+  Some(keys.into_iter().find(|k| cache.contains_key(k)))
+}
+
 /// The `MEMO_VALUES` key under which `args` are stored in `cache`: their
 /// joined spelling, or — for arguments holding machine reals — the key of an
 /// entry whose arguments are `SameQ` to them, since `SameQ` lets machine
@@ -3022,6 +3076,12 @@ pub fn memo_key<S: std::hash::BuildHasher>(
   let real_at: Vec<bool> = args.iter().map(syntax::contains_inexact).collect();
   if cache.contains_key(&key) || !real_at.iter().any(|&r| r) {
     return key;
+  }
+  // Machine reals given directly as arguments (a plot's sample points) are
+  // SameQ only to themselves and the reals one ULP away, so the entries
+  // that can match are looked up by those spellings, without a scan.
+  if let Some(found) = memo_key_of_neighbors(cache, args, &parts, &real_at) {
+    return found.unwrap_or(key);
   }
   // Check the positions holding reals first, shortest spelling first, on
   // the stored expressions themselves: most entries differ there, and
@@ -9240,6 +9300,21 @@ fn normalize_circumflex_operator(input: &str) -> String {
   result
 }
 
+/// The letter a named character stands for (`Gamma` → `γ`), if it is a
+/// single standard (not private-use) alphabetic character.
+fn named_letter(name: &str) -> Option<char> {
+  let text = syntax::named_char_to_unicode(name)?;
+  let mut chars = text.chars();
+  match (chars.next(), chars.next()) {
+    (Some(c), None)
+      if c.is_alphabetic() && !('\u{E000}'..='\u{F8FF}').contains(&c) =>
+    {
+      Some(c)
+    }
+    _ => None,
+  }
+}
+
 pub(crate) fn expand_char_escapes(input: &str) -> String {
   // Fast path: no backslash means nothing to do.
   if !input.contains('\\') {
@@ -9350,6 +9425,23 @@ pub(crate) fn expand_char_escapes(input: &str) -> String {
             continue;
           }
         }
+      // `\[Name]` naming a letter (`\[Gamma]`, `\[CapitalOmega]`) outside a
+      // string: the reader takes it as that letter, so `\[Gamma]_` is a
+      // pattern named `γ` exactly like `γ_`. Operators (`\[Rule]`), signs
+      // (`\[Degree]`) and the private-use letters Wolfram gives meanings of
+      // their own (`\[ExponentialE]`) keep their escape for the grammar.
+      Some('[') if !in_string => {
+        if let Some(close) = chars[i + 2..].iter().position(|&c| c == ']') {
+          let name: String = chars[i + 2..i + 2 + close].iter().collect();
+          if name.chars().all(|c| c.is_ascii_alphanumeric())
+            && let Some(letter) = named_letter(&name)
+          {
+            result.push(letter);
+            i += close + 3;
+            continue;
+          }
+        }
+      }
       _ => {}
     }
     // Not a recognized escape — emit the backslash and continue.

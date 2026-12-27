@@ -28,7 +28,7 @@ thread_local! {
   /// `(lhs_curried_call, rhs_body)` pairs in source order, with the
   /// definition each came from.
   pub static SUB_VALUES: crate::epoch::EpochCell<
-    std::collections::HashMap<String, Vec<SubValue>>,
+    std::collections::HashMap<String, SubValueRules>,
   > = crate::epoch::EpochCell::new(std::collections::HashMap::new());
 
   /// NValue rules registered via `N[sym, …] := …` / `N[sym, …] = …`,
@@ -56,6 +56,123 @@ thread_local! {
 
 pub(crate) type FormatValue = (String, Expr, Expr, std::rc::Rc<WrittenRule>);
 pub(crate) type SubValue = (Expr, Expr, std::rc::Rc<WrittenRule>);
+
+/// The SubValue rules of one symbol, in the order they are tried, with an
+/// index of the pattern-free ones by their left-hand side's spelling.
+///
+/// Memoizing a curried function (`g[a_][t_] := g[a][t] = …`) leaves one
+/// pattern-free rule per argument it was called with, often thousands (a
+/// plot samples it at every point, and a `SaveDefinitions` Manipulate
+/// brings back the ones saved with it). Like Wolfram, a call tries those
+/// first, by a hash lookup, and then only the rules with patterns, so
+/// neither a call nor a new memoized value scans the accumulated rules.
+///
+/// The index is built on first use and kept up to date by
+/// [`install_sub_value`]; any other change goes through `DerefMut`, which
+/// drops it to be rebuilt.
+#[derive(Default)]
+pub(crate) struct SubValueRules {
+  rules: Vec<SubValue>,
+  index: std::cell::RefCell<Option<SubValueIndex>>,
+}
+
+#[derive(Clone)]
+struct SubValueIndex {
+  /// The positions of the pattern-free rules, by their left-hand side's
+  /// spelling (several only when their `/;` guards differ).
+  literal: std::collections::HashMap<String, Vec<usize>>,
+  /// The positions of the other rules, in order.
+  patterns: Vec<usize>,
+}
+
+impl Clone for SubValueRules {
+  fn clone(&self) -> Self {
+    Self {
+      rules: self.rules.clone(),
+      index: std::cell::RefCell::new(self.index.borrow().clone()),
+    }
+  }
+}
+
+impl From<Vec<SubValue>> for SubValueRules {
+  fn from(rules: Vec<SubValue>) -> Self {
+    Self {
+      rules,
+      index: std::cell::RefCell::new(None),
+    }
+  }
+}
+
+impl std::ops::Deref for SubValueRules {
+  type Target = Vec<SubValue>;
+  fn deref(&self) -> &Vec<SubValue> {
+    &self.rules
+  }
+}
+
+impl std::ops::DerefMut for SubValueRules {
+  fn deref_mut(&mut self) -> &mut Vec<SubValue> {
+    *self.index.get_mut() = None;
+    &mut self.rules
+  }
+}
+
+/// Whether a SubValue's left-hand side is pattern-free, so it matches only
+/// a call spelled exactly like it.
+fn is_literal_sub_value_lhs(lhs: &Expr) -> bool {
+  !crate::evaluator::pattern_matching::contains_pattern(lhs)
+    && !crate::syntax::mentions_symbol(lhs, "HoldPattern")
+    && !crate::syntax::mentions_symbol(lhs, "Verbatim")
+}
+
+impl SubValueRules {
+  pub(crate) fn into_rules(self) -> Vec<SubValue> {
+    self.rules
+  }
+
+  fn with_index<R>(&self, f: impl FnOnce(&SubValueIndex) -> R) -> R {
+    let mut slot = self.index.borrow_mut();
+    let index = slot.get_or_insert_with(|| {
+      let mut literal = std::collections::HashMap::new();
+      let mut patterns = Vec::new();
+      for (i, (lhs, ..)) in self.rules.iter().enumerate() {
+        if is_literal_sub_value_lhs(lhs) {
+          literal
+            .entry(expr_to_string(lhs))
+            .or_insert_with(Vec::new)
+            .push(i);
+        } else {
+          patterns.push(i);
+        }
+      }
+      SubValueIndex { literal, patterns }
+    });
+    f(index)
+  }
+
+  /// The rules that may match the curried call `actual`, in the order they
+  /// are to be tried: the pattern-free rule spelled like it, then each rule
+  /// with patterns that `keep` lets through.
+  pub(crate) fn candidates(
+    &self,
+    actual: &Expr,
+    keep: impl Fn(&Expr) -> bool,
+  ) -> Vec<(Expr, Expr)> {
+    self.with_index(|index| {
+      let hits = (!index.literal.is_empty())
+        .then(|| index.literal.get(&expr_to_string(actual)))
+        .flatten();
+      hits
+        .into_iter()
+        .flatten()
+        .chain(&index.patterns)
+        .map(|&i| &self.rules[i])
+        .filter(|(lhs, ..)| keep(lhs))
+        .map(|(lhs, body, _)| (lhs.clone(), body.clone()))
+        .collect()
+    })
+  }
+}
 
 /// If `expr` is a pattern with a head constraint (e.g. `_Q`, `x_Q`, `Blank[Q]`,
 /// `Pattern[x, Blank[Q]]`), return that head symbol so it can be used as the
@@ -6235,7 +6352,7 @@ pub(crate) fn store_format_rule(
     rules.drain(..).partition(|(f, ..)| *f == form);
   let mut of_form: Vec<SubValue> =
     same_form.drain(..).map(|(_, l, b, w)| (l, b, w)).collect();
-  install_sub_value(&mut of_form, lhs, body, written);
+  install_ordered_rule(&mut of_form, lhs, body, std::rc::Rc::new(written));
   others.extend(
     of_form
       .into_iter()
@@ -6258,7 +6375,7 @@ pub(crate) fn store_format_rule(
 /// after an unguarded `f[a_][x_]`. A rule whose guard the new one lacks
 /// keeps its place.
 pub(crate) fn install_sub_value(
-  rules: &mut Vec<SubValue>,
+  rules: &mut SubValueRules,
   mut lhs: Expr,
   mut body: Expr,
   written: WrittenRule,
@@ -6268,6 +6385,47 @@ pub(crate) fn install_sub_value(
   // (an InterpolatingFunction's, say) is copied in O(1) once it is shared.
   crate::evaluator::core_eval::share_large_lists(&mut lhs, 0);
   crate::evaluator::core_eval::share_large_lists(&mut body, 0);
+  let lhs_str = expr_to_string(&lhs);
+  // A pattern-free rule without a guard is tried before the others
+  // whatever its place, so it replaces the unguarded one spelled alike or
+  // goes last, both found through the index instead of by comparing it
+  // with every stored rule.
+  if is_literal_sub_value_lhs(&lhs) && rhs_condition(&body).is_none() {
+    let existing = rules.with_index(|index| {
+      index.literal.get(&lhs_str).and_then(|positions| {
+        positions
+          .iter()
+          .copied()
+          .find(|&i| rhs_condition(&rules.rules[i].1).is_none())
+      })
+    });
+    if let Some(idx) = existing {
+      rules.rules[idx] = (lhs, body, written)
+    } else {
+      let idx = rules.rules.len();
+      rules.rules.push((lhs, body, written));
+      if let Some(index) = rules.index.get_mut() {
+        index
+          .literal
+          .entry(lhs_str)
+          .or_insert_with(Vec::new)
+          .push(idx);
+      }
+    }
+    return;
+  }
+  install_ordered_rule(rules, lhs, body, written);
+}
+
+/// Add a rule to `rules` in the order Wolfram tries them: in place of the
+/// one with the same left-hand side and guard, or before the first rule
+/// whose left-hand side it is more specific than.
+fn install_ordered_rule(
+  rules: &mut Vec<SubValue>,
+  lhs: Expr,
+  body: Expr,
+  written: std::rc::Rc<WrittenRule>,
+) {
   let lhs_str = expr_to_string(&lhs);
   let condition = rhs_condition(&body);
   // Atoms that differ in place tell two left-hand sides apart without

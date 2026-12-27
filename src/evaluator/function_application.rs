@@ -2017,11 +2017,7 @@ fn try_sub_value_curried_match(
   let rules: Vec<(Expr, Expr)> = crate::evaluator::assignment::SUB_VALUES
     .with(|m| {
       m.borrow().get(&head).map(|rules| {
-        rules
-          .iter()
-          .filter(|(lhs, ..)| !literal_atoms_rule_out(&actual, lhs))
-          .map(|(lhs, body, _)| (lhs.clone(), body.clone()))
-          .collect()
+        rules.candidates(&actual, |lhs| !literal_atoms_rule_out(&actual, lhs))
       })
     })?;
   for (lhs, body) in &rules {
