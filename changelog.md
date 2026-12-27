@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `Graphics` with a `PlotLabel` shows what lies just past the top of an
+    explicit `PlotRange` in the label's band, behind the label, unless
+    `PlotRangeClipping -> True` is given.
 - `NDSolve` and `RecurrenceTable` accept a range with a symbolic end
     (`{t, tmax}`) again, instead of reporting `::dvlen`.
 - `Graphics3D` lights a flat face under a `"Point"` or `"Spot"` light spot by

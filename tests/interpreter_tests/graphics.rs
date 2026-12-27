@@ -86774,6 +86774,53 @@ fn explicit_plot_range_clips_content_in_widened_drawing_area() {
 }
 
 #[test]
+fn content_past_the_plot_range_shows_behind_the_plot_label() {
+  // Regression: the band above a bare picture that holds its `PlotLabel`
+  // stayed empty: a caption or curve just past the top of an explicit
+  // `PlotRange` was cut off at the range instead of running on to the edge
+  // of the image, as `PlotRangeClipping -> False` (the default) has it.
+  let code = |options: &str| {
+    format!(
+      "Graphics[{{Disk[], Text[\"north\", {{0, 1.1}}]}}, \
+       PlotRange -> {{{{-1, 1}}, {{-1, 1}}}}{options}]"
+    )
+  };
+  let clip = |svg: &str| {
+    let start = svg.find("<clipPath id=\"plotClip_").expect("clip path");
+    let rect = &svg[start + svg[start..].find("<rect").expect("clip rect")..];
+    (tag_number(rect, "y"), tag_number(rect, "height"))
+  };
+  let area_top = |svg: &str| -> f64 {
+    let at = svg.find("translate(").expect("drawing area");
+    svg[at..].split([',', ')']).nth(1).unwrap().parse().unwrap()
+  };
+  for label in ["\"title\"", "\"title\\n\"", "Style[\"title\", 20]"] {
+    for size in ["200", "{400, 300}", "{200, 400}"] {
+      let options = format!(", PlotLabel -> {label}, ImageSize -> {size}");
+      let svg = export_svg(&code(&options));
+      let exact =
+        export_svg(&code(&format!("{options}, PlotRangeClipping -> True")));
+      let (y, height) = clip(&svg);
+      let (exact_y, exact_height) = clip(&exact);
+      // The clip reaches up over the label's band but no further down.
+      assert!(exact_y - y > 10.0, "{options}: {svg}");
+      let bottom = (y + height) - (exact_y + exact_height);
+      assert!((0.0..=0.51).contains(&bottom), "{options}: {svg}");
+      // It ends at the top edge of the image, never past it.
+      assert!(area_top(&svg) + y >= -0.51, "{options}: {svg}");
+      // The label is painted over what shows in its band.
+      assert!(
+        svg.find(">title").expect("label") > svg.find(">north").unwrap(),
+        "{options}: {svg}"
+      );
+    }
+  }
+  // Without a label there is no band to show anything in.
+  let (y, _) = clip(&export_svg(&code("")));
+  assert_eq!(y, -0.5);
+}
+
+#[test]
 fn line_on_the_edge_of_an_explicit_plot_range_keeps_its_width() {
   // Regression: a line along the edge of a bare picture's explicit range
   // was cut to half its width, by the clip and by the picture's own edge.

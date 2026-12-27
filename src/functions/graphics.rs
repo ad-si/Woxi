@@ -22512,17 +22512,13 @@ fn render_primitive_smoothing_as_given(
         // It is measured like the box the offset positions, with scripts
         // at their reduced size and their markers drawing nothing, so a
         // panel never reaches past that box over what the label points at.
-        let glyphs_w = styled_text_width(
-          text,
-          styled_ranges,
-          fs,
-          box_line_em,
-          |_| 1.0,
-        ) * if style.font_weight == "bold" {
-          crate::functions::plot_padding::BOLD_WIDTH_SCALE
-        } else {
-          1.0
-        };
+        let glyphs_w =
+          styled_text_width(text, styled_ranges, fs, box_line_em, |_| 1.0)
+            * if style.font_weight == "bold" {
+              crate::functions::plot_padding::BOLD_WIDTH_SCALE
+            } else {
+              1.0
+            };
         let (m_left, m_right, m_bottom, m_top) =
           frame.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |f| f.margins);
         let panel_w = glyphs_w + m_left + m_right;
@@ -25315,11 +25311,49 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ),
     None => (0.0, svg_h),
   };
+  // With an automatic plot range the range is the primitives' own bounding
+  // box, so nothing is out of range — except text, whose extent the range
+  // ignores. A label wider than its picture (a lone `Text` pinned by its
+  // edge) must spill past the box rather than be cut off.
+  let has_explicit_range = plot_range_x.is_some() || plot_range_y.is_some();
+  // Wolfram's default (`PlotRangeClipping -> False`) cuts primitives off
+  // only at the image's edge: past a frame or axes, into an explicit
+  // `ImagePadding` or into the room labels took beside the drawing, they
+  // spill into the margins.
+  let has_explicit_padding =
+    image_padding.is_some_and(|p| p.iter().any(|&m| m > 0.0));
+  let clip_primitives = clip_primitives
+    && (clipping_requested
+      || !(frame
+        || axes.0
+        || axes.1
+        || has_explicit_padding
+        || text_overflow.is_some()))
+    && (has_explicit_range
+      || !primitives
+        .iter()
+        .any(|p| matches!(p, Primitive::TextPrim { .. })));
+  // The band a `PlotLabel` takes above a bare picture belongs to the image
+  // too, so by default primitives past the top of an explicit range show
+  // there, behind the label.
+  let title_band = decorations.title;
+  let spills_into_title = has_explicit_range
+    && !clipping_requested
+    && image_padding.is_none()
+    && title_band > 0.0;
+  let clip_y0 = if spills_into_title {
+    clip_y0 - title_band
+  } else {
+    clip_y0
+  };
+  // Primitives that can reach the label's band are painted before it.
+  let title_on_top =
+    title_band > 0.0 && (spills_into_title || !clip_primitives);
   // A range narrower than the drawing area (widened to its shape) gets
   // its own id so it never shares a definition with an unclipped picture
   // of the same size.
   let narrowed = clip_x0 > 0.5
-    || clip_y0 > 0.5
+    || clip_y0.abs() > 0.5
     || clip_x1 < svg_w - 0.5
     || clip_y1 < svg_h - 0.5;
   let clip_id = if narrowed {
@@ -25397,6 +25431,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .map_or_else(|| theme().tick_label_fill.to_string(), Color::to_svg_rgb)
   });
 
+  let title_start = svg.len();
   // PlotLabel: centered above the drawing area, in the reserved strip. It
   // arrives already typeset as SVG markup (sub/superscript tspans included).
   if let (Some(_), Some((picture, w, h))) = (&plot_label, &plot_label_picture) {
@@ -25502,6 +25537,8 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     svg.push_str("</text>\n");
   }
 
+  let title_on_top = title_on_top.then(|| svg.split_off(title_start));
+
   // Offset the drawing area so axes/frame labels fit in the margins
   // Only room left of or above the drawing area moves it.
   let has_margin = margin_left > 0.0 || margin_top > 0.0;
@@ -25555,28 +25592,6 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // group is clipped to the drawing area so a primitive that falls outside
   // the plot range is cut off at the frame edge instead of spilling into
   // the margins or off the canvas.
-  // With an automatic plot range the range is the primitives' own bounding
-  // box, so nothing is out of range — except text, whose extent the range
-  // ignores. A label wider than its picture (a lone `Text` pinned by its
-  // edge) must spill past the box rather than be cut off.
-  let has_explicit_range = plot_range_x.is_some() || plot_range_y.is_some();
-  // Wolfram's default (`PlotRangeClipping -> False`) cuts primitives off
-  // only at the image's edge: past a frame or axes, into an explicit
-  // `ImagePadding` or into the room labels took beside the drawing, they
-  // spill into the margins.
-  let has_explicit_padding =
-    image_padding.is_some_and(|p| p.iter().any(|&m| m > 0.0));
-  let clip_primitives = clip_primitives
-    && (clipping_requested
-      || !(frame
-        || axes.0
-        || axes.1
-        || has_explicit_padding
-        || text_overflow.is_some()))
-    && (has_explicit_range
-      || !primitives
-        .iter()
-        .any(|p| matches!(p, Primitive::TextPrim { .. })));
   if clip_primitives {
     svg.push_str(&format!("<g clip-path=\"url(#{clip_id})\">\n"));
   } else if letterbox_w > 0.5 || letterbox_h > 0.5 {
@@ -25961,6 +25976,9 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   if has_margin {
     svg.push_str("</g>\n");
+  }
+  if let Some(title) = title_on_top {
+    svg.push_str(&title);
   }
 
   svg.push_str(&plot_frame_marker(
