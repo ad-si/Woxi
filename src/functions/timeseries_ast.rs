@@ -681,6 +681,11 @@ pub fn series_pairs_of(expr: &Expr) -> Option<Vec<(Expr, Expr)>> {
       _ => return None,
     }
   }
+  // Events run in time order however they were given.
+  if out.iter().all(|(t, _)| try_eval_to_f64(t).is_some()) {
+    let time = |t: &Expr| try_eval_to_f64(t).unwrap_or(0.0);
+    out.sort_by(|a, b| time(&a.0).total_cmp(&time(&b.0)));
+  }
   Some(uniform_stamps(out))
 }
 
@@ -2301,8 +2306,25 @@ fn apply_property(
 pub fn event_series_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let is_event_series = matches!(&args[0], Expr::FunctionCall { name, args: a }
     if name == "EventSeries" && a.len() == 1)
-    && series_pairs_of(&args[0]).is_some();
+    && (series_pairs_of(&args[0]).is_some()
+      // One event may be a longer list.
+      || matches!(&args[0], Expr::FunctionCall { args: a, .. }
+        if matches!(&a[0], Expr::List(items)
+          if items.len() == 1
+            && matches!(&items[0], Expr::List(event) if event.len() > 1))));
   Ok(bool_expr(is_event_series))
+}
+
+/// TimeSeriesQ[expr] — whether `expr` is a valid time series.
+pub fn time_series_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let is_time_series = matches!(&args[0], Expr::FunctionCall { name, .. }
+    if name == "TimeSeries")
+    && series_pairs_of(&args[0]).is_some_and(|pairs| {
+      pairs.iter().all(|(time, _)| {
+        crate::functions::math_ast::try_eval_to_f64(time).is_some()
+      })
+    });
+  Ok(bool_expr(is_time_series))
 }
 
 /// EventSeriesLookup[series, t] — the events nearest to `t`, as `{time, value}`

@@ -801,16 +801,36 @@ pub fn take_multi_ast(
     return Ok(call("Take", all));
   }
 
-  match &result {
-    Expr::List(items) => {
-      let mut new_items = Vec::new();
+  // The first part whose take is refused leaves the whole call as written.
+  let take_parts =
+    |items: &[Expr]| -> Result<Option<Vec<Expr>>, InterpreterError> {
+      let mut taken = Vec::with_capacity(items.len());
       for item in items {
-        new_items.push(take_multi_ast(item, &specs[1..])?);
+        let part = take_multi_ast(item, &specs[1..])?;
+        if matches!(&part, Expr::FunctionCall { name, .. } if name == "Take") {
+          return Ok(None);
+        }
+        taken.push(part);
       }
-      Ok(Expr::List(new_items.into()))
+      Ok(Some(taken))
+    };
+  let refused = || {
+    let mut all = vec![list.clone()];
+    all.extend(specs.iter().cloned());
+    call("Take", all)
+  };
+  Ok(match &result {
+    Expr::List(items) => {
+      take_parts(items)?.map_or_else(refused, |parts| Expr::List(parts.into()))
     }
-    _ => Ok(result),
-  }
+    Expr::FunctionCall { name, args } if name != "SparseArray" => {
+      take_parts(args)?.map_or_else(refused, |parts| Expr::FunctionCall {
+        name: name.clone(),
+        args: parts.into(),
+      })
+    }
+    _ => result,
+  })
 }
 
 /// Convert a `Span[i, j]` / `Span[i, j, k]` sequence spec into the equivalent
@@ -1189,11 +1209,27 @@ pub fn drop_multi_ast(
     Expr::List(items) => {
       let mut result = Vec::with_capacity(items.len());
       for item in items {
-        result.push(drop_ast(item, cols)?);
+        let part = drop_ast(item, cols)?;
+        // The first refused part leaves the whole call as written.
+        if matches!(&part, Expr::FunctionCall { name, .. } if name == "Drop") {
+          return Ok(call(
+            "Drop",
+            vec![list.clone(), rows.clone(), cols.clone()],
+          ));
+        }
+        result.push(part);
       }
       Ok(Expr::List(result.into()))
     }
     _ => Ok(call("Drop", vec![list.clone(), rows.clone(), cols.clone()])),
+  }
+}
+
+/// A single position as the list of parts that `Insert::ins` shows.
+fn position_path(pos: &Expr) -> Expr {
+  match pos {
+    Expr::List(_) => pos.clone(),
+    _ => Expr::List(vec![pos.clone()].into()),
   }
 }
 
@@ -1449,7 +1485,7 @@ pub fn insert_ast(
       crate::syntax::MessagePiece::Text(
         "Insert::ins: Cannot insert at position ".to_string(),
       ),
-      crate::syntax::MessagePiece::Expr(pos),
+      crate::syntax::MessagePiece::Expr(&position_path(pos)),
       crate::syntax::MessagePiece::Text(" in ".to_string()),
       crate::syntax::MessagePiece::Expr(list),
     ]));
@@ -1525,7 +1561,7 @@ pub fn insert_ast(
       crate::syntax::MessagePiece::Text(
         "Insert::ins: Cannot insert at position ".to_string(),
       ),
-      crate::syntax::MessagePiece::Expr(pos),
+      crate::syntax::MessagePiece::Expr(&position_path(pos)),
       crate::syntax::MessagePiece::Text(" in ".to_string()),
       crate::syntax::MessagePiece::Expr(list),
     ]));
@@ -2189,6 +2225,74 @@ pub fn replace_part_ast(
 
 /// `ReplacePart[expr, rules, Heads -> heads]`: with `heads` true, position
 /// patterns also match the head positions (index 0).
+/// The rules of `ReplacePart` without the positions that can never match: a
+/// component is an integer, a string, a key or a pattern, and anything else
+/// is reported.
+fn without_invalid_positions(
+  rules: Vec<(Expr, Expr, bool)>,
+  keyed: bool,
+) -> Vec<(Expr, Expr, bool)> {
+  let invalid = |parts: &[Expr]| -> bool {
+    if let [text @ Expr::String(_)] = parts
+      && !keyed
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ReplacePart::int: Integer expected at position 1 in ",
+        &Expr::List(vec![text.clone()].into()),
+        ".",
+      ));
+      return true;
+    }
+    let bad = parts.iter().find(|p| {
+      !matches!(p, Expr::Integer(_) | Expr::BigInteger(_) | Expr::String(_))
+        && !matches!(p, Expr::FunctionCall { name, .. } if name == "Key")
+        && !crate::evaluator::pattern_matching::has_pattern_construct(p)
+    });
+    if let Some(bad) = bad {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ReplacePart::pkspec1: The expression ",
+        bad,
+        " cannot be used as a part specification.",
+      ));
+    }
+    bad.is_some()
+  };
+  rules
+    .into_iter()
+    .filter_map(|(lhs, rhs, delayed)| {
+      let lhs = match &lhs {
+        Expr::List(items) if items.is_empty() => lhs,
+        Expr::List(items)
+          if items.iter().all(|i| matches!(i, Expr::List(_))) =>
+        {
+          let kept: Vec<Expr> = items
+            .iter()
+            .filter(|i| !matches!(i, Expr::List(parts) if invalid(parts)))
+            .cloned()
+            .collect();
+          if kept.is_empty() {
+            return None;
+          }
+          Expr::List(kept.into())
+        }
+        Expr::List(items) => {
+          if invalid(items) {
+            return None;
+          }
+          lhs
+        }
+        single => {
+          if invalid(std::slice::from_ref(single)) {
+            return None;
+          }
+          lhs
+        }
+      };
+      Some((lhs, rhs, delayed))
+    })
+    .collect()
+}
+
 pub fn replace_part_heads_ast(
   expr: &Expr,
   rule: &Expr,
@@ -2235,7 +2339,10 @@ pub fn replace_part_heads_ast(
     );
   }
 
-  // Association subject: positions are integer indices, `Key[k]`, bare keys,
+  let rules =
+    without_invalid_positions(rules, matches!(expr, Expr::Association(_)));
+
+  // Association subject: positions are integer indices, `Key[k]`, strings,
   // or single-element wrappers thereof. Apply each rule's RHS to the value at
   // the resolved position.
   if let Expr::Association(pairs) = expr {
@@ -2644,7 +2751,14 @@ pub fn delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let len = items.len() as i128;
       if pos != 0 && (pos > len || pos < -len) {
         crate::emit_message(&crate::syntax::format_message_with_expr(
-          &format!("Delete::partw: Part {{{pos}}} of "),
+          // (A graph is an atom to Delete.)
+          &if matches!(&args[0], Expr::FunctionCall { name, .. }
+            if name == "Graph")
+          {
+            format!("Delete::partw: Part {pos} of ")
+          } else {
+            format!("Delete::partw: Part {{{pos}}} of ")
+          },
           &args[0],
           " does not exist.",
         ));
@@ -2763,7 +2877,8 @@ pub fn delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // Multi-part position: Delete[expr, {i, j, ...}]
       let pos: Vec<i128> = pos_list.iter().filter_map(expr_to_i128).collect();
       if pos.len() == pos_list.len() {
-        if pos.len() == 1 {
+        let len = items.len() as i128;
+        if pos.len() == 1 && (-len..=len).contains(&pos[0]) {
           let deleted = delete_at_position_general(items, pos[0], head_name);
           return crate::evaluator::evaluate_expr_to_expr(&deleted);
         }

@@ -868,7 +868,7 @@ fn try_eval_to_f64_machine(expr: &Expr) -> Option<f64> {
         try_eval_to_f64_machine(&args[0]).map(erf_f64)
       }
       "Erfc" if args.len() == 1 => {
-        try_eval_to_f64_machine(&args[0]).map(|v| 1.0 - erf_f64(v))
+        try_eval_to_f64_machine(&args[0]).map(erfc_f64)
       }
       "Erfi" if args.len() == 1 => {
         try_eval_to_f64_machine(&args[0]).map(erfi_f64)
@@ -1311,6 +1311,34 @@ pub fn gcd_bigint(a: &BigInt, b: &BigInt) -> BigInt {
     {
       return BigInt::from(1) << tp.min(tq);
     }
+  }
+  // Lehmer's algorithm: the quotients of a run of Euclidean steps follow
+  // from the leading bits of both numbers, and are applied at once.
+  if a < b {
+    std::mem::swap(&mut a, &mut b);
+  }
+  const LEADING: u64 = 62;
+  while b.bits() > LEADING {
+    let shift = a.bits() - LEADING;
+    let leading = |v: &BigInt| i128::try_from(v >> shift).unwrap_or(0);
+    let (mut x, mut y) = (leading(&a), leading(&b));
+    // a' = p a + q b and b' = r a + s b.
+    let (mut p, mut q, mut r, mut s) = (1i128, 0i128, 0i128, 1i128);
+    while y + r != 0 && y + s != 0 {
+      let quotient = (x + p) / (y + r);
+      if quotient != (x + q) / (y + s) {
+        break;
+      }
+      (p, r) = (r, p - quotient * r);
+      (q, s) = (s, q - quotient * s);
+      (x, y) = (y, x - quotient * y);
+    }
+    (a, b) = if q == 0 {
+      let rest = &a % &b;
+      (b, rest)
+    } else {
+      (&a * p + &b * q, &a * r + &b * s)
+    };
   }
   while !b.is_zero() {
     let r = &a % &b;
@@ -1964,28 +1992,43 @@ pub fn machine_complex_parts(expr: &Expr) -> Option<(f64, f64)> {
   (im != 0.0 || has_inexact_imag_term(expr)).then_some((re, im))
 }
 
-/// A machine complex result: a zero imaginary part stays as `re + 0.*I`.
+/// A machine complex result: both parts stay, so a zero imaginary part shows
+/// as `re + 0.*I` and a unit imaginary number as `0. + 1.*I`, not `I`.
 pub fn machine_complex_result(re: f64, im: f64) -> Expr {
   if re.is_nan() || im.is_nan() {
     return id_expr("Indeterminate");
   }
-  if im == 0.0 {
-    // What `Complex[re, 0.]` evaluates to, built directly: a product of
-    // complex matrices makes one per element.
-    Expr::FunctionCall {
-      name: "Plus".to_string(),
-      args: vec![
-        Expr::Real(re),
-        Expr::FunctionCall {
-          name: "Times".to_string(),
-          args: vec![Expr::Real(0.0), Expr::Identifier("I".to_string())].into(),
-        },
-      ]
-      .into(),
-    }
+  if re.is_finite() && im.is_finite() {
+    machine_complex_expr(re, im)
   } else {
     build_complex_float_expr(re, im)
   }
+}
+
+/// The expression `Complex[re, im]` evaluates to for machine numbers, built
+/// directly rather than through the evaluator: both parts are kept, also
+/// when one is zero (`0. + 1.*I`, `2. + 0.*I`).
+pub fn machine_complex_expr(re: f64, im: f64) -> Expr {
+  // A part that is not finite takes the evaluator's own path.
+  if !(re.is_finite() && im.is_finite()) {
+    return crate::evaluator::evaluate_function_call_ast(
+      "Complex",
+      &[Expr::Real(re), Expr::Real(im)],
+    )
+    .unwrap_or(Expr::Real(f64::NAN));
+  }
+  // A zero imaginary part is written as a plain zero, and so is a zero real
+  // part beside it.
+  let (re, im) = if im == 0.0 {
+    (if re == 0.0 { 0.0 } else { re }, 0.0)
+  } else {
+    (re, im)
+  };
+  let imaginary = crate::helpers::call(
+    "Times",
+    vec![Expr::Real(im), Expr::Identifier("I".to_string())],
+  );
+  crate::helpers::call("Plus", vec![Expr::Real(re), imaginary])
 }
 
 /// Try to extract float complex parts (re, im) from an expression.

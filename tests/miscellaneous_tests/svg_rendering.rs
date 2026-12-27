@@ -2100,7 +2100,8 @@ mod tests {
           "grid line not styled red/dashed: {code}"
         );
       }
-      // A per-line directive still wins over the plot-wide default.
+      // A per-line directive wins over the plot-wide default, which still
+      // supplies what the line does not set: blue, and dashed.
       let svg = woxi::interpret(
         r#"ExportString[ListPlot[{{0., 0.}, {1., 1.}},
           GridLines -> {{{0.5, Blue}}, None},
@@ -2108,7 +2109,8 @@ mod tests {
       )
       .expect("interpret should succeed");
       assert!(
-        svg.contains("stroke=\"#0000FF\"")
+        svg.lines().any(|l| l.contains("stroke=\"rgb(0,0,255)\"")
+          && l.contains("stroke-dasharray="))
           && !svg.contains("stroke=\"rgb(255,0,0)\""),
         "per-line style should override GridLinesStyle: {svg}"
       );
@@ -2784,6 +2786,23 @@ mod tests {
         ));
         assert!(svg.contains(LIGHT_INK), "{option}: {svg}");
       }
+    }
+
+    #[test]
+    fn rasterized_graphics_are_drawn_for_white_paper_in_dark_mode() {
+      // A bitmap is always white behind the drawing, so an uncolored disk
+      // must stay black on it; the theme is back in force afterwards.
+      let code = "ImageData[Rasterize[Graphics[Disk[]], \
+                  ImageSize -> {20, 20}]][[10, 10]]";
+      woxi::set_dark_mode(false);
+      let light = woxi::interpret(code).unwrap();
+      woxi::set_dark_mode(true);
+      let dark = woxi::interpret(code).unwrap();
+      let still_dark = woxi::is_dark_mode();
+      woxi::set_dark_mode(false);
+      assert_eq!(dark, light);
+      assert_eq!(light, "{0., 0., 0.}");
+      assert!(still_dark);
     }
 
     #[test]
@@ -4530,6 +4549,20 @@ baseline-shift=\"sub\" font-size=\"70%\">max</tspan>"
       ] {
         let boxes = tf(code);
         assert!(boxes.contains(glyph), "{code}: {boxes}");
+      }
+    }
+
+    #[test]
+    fn membership_in_a_number_domain_draws_its_letter() {
+      for code in [
+        "Element[a | b, Reals] && s > 0",
+        "TraditionalForm[Element[a | b, Reals]]",
+      ] {
+        let svg = tf_svg(code);
+        for glyph in [">(<", ">\u{2208}<", ">\u{211D}<"] {
+          assert!(svg.contains(glyph), "{code} lacks {glyph}: {svg}");
+        }
+        assert!(!svg.contains("Element"), "{code}: {svg}");
       }
     }
 
@@ -7746,5 +7779,55 @@ mod picture_arithmetic {
        Graphics3D[{Cuboid[]}, ImageSize -> 50]",
     );
     assert!(!row.contains("<text"));
+  }
+}
+
+mod picture_tick_labels {
+  fn svg(code: &str) -> String {
+    woxi::clear_state();
+    woxi::interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+  }
+
+  /// A tick label that is a picture (`Graphics[…]`, a `Graph`) is drawn as
+  /// that picture under its tick. Regression: a `Graph` label was dropped
+  /// (or printed as its source text) and a `Graphics` one became a glyph.
+  #[test]
+  fn graphics_and_graph_tick_labels_are_drawn_as_pictures() {
+    let plot = svg(
+      "ListLinePlot[{3, 5}, Ticks -> {{{1, Graphics[Disk[], ImageSize -> \
+       20]}, {2, CycleGraph[3, ImageSize -> 30]}}, Automatic}]",
+    );
+    // The plot itself, the disk and the graph.
+    assert!(plot.matches("<svg").count() >= 3, "{plot}");
+    assert!(plot.contains("<ellipse"), "the disk is missing");
+    assert!(
+      !plot.contains(">\u{25CF}</text>"),
+      "the disk became a glyph"
+    );
+    assert!(!plot.contains("Graph["), "the graph became source text");
+    // The pictures take room below the axis: the image grows.
+    let plain = svg(
+      "ListLinePlot[{3, 5}, Ticks -> {{{1, \"a\"}, {2, \"b\"}}, Automatic}]",
+    );
+    let height = |s: &str| -> f64 {
+      let start = s.find("height=\"").unwrap() + 8;
+      s[start..].split('"').next().unwrap().parse().unwrap()
+    };
+    assert!(height(&plot) > height(&plain));
+  }
+
+  /// `Rotate[text, θ]` in a grid cell is drawn turned, as it is on its own;
+  /// so is a rotated caption of a `Labeled` plot inside an aligned
+  /// `Column`. Regression: the grid's text pass set it upright.
+  #[test]
+  fn rotated_text_in_a_grid_cell_stays_rotated() {
+    for code in [
+      "Grid[{{Rotate[\"abc\", Pi/2]}}]",
+      "Grid[{{Rotate[\"abc\", 90 Degree], 1}}]",
+      "Column[{Labeled[ListLinePlot[{1, 2}], {\"\", Rotate[Style[\"abc\", \
+       11], 90 Degree]}, {Bottom, Left}]}, Alignment -> Center]",
+    ] {
+      assert!(svg(code).contains("rotate(-90"), "{code} is not rotated");
+    }
   }
 }

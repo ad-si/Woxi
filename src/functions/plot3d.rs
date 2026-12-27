@@ -209,6 +209,22 @@ impl Default for Camera {
   }
 }
 
+/// Whether a projected triangle covers no area: a face seen exactly
+/// edge-on (the line of sight lies in its plane) collapses onto a line.
+/// Its fill paints nothing, and the seam hairline it would get otherwise
+/// draws that line across whatever lies behind it, so it is left out;
+/// only its outline edges, if any, are drawn.
+pub(crate) fn is_edge_on(corners: [(f64, f64); 3]) -> bool {
+  let [(ax, ay), (bx, by), (cx, cy)] = corners;
+  let twice_area = ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)).abs();
+  let longest = [(ax - bx, ay - by), (bx - cx, by - cy), (cx - ax, cy - ay)]
+    .iter()
+    .map(|(dx, dy)| dx.hypot(*dy))
+    .fold(0.0_f64, f64::max);
+  // The triangle's least height, in pixels.
+  longest == 0.0 || twice_area / longest < 1e-6
+}
+
 /// The outline of a projected triangle's fill, widened by a band of
 /// `overlap` pixels across internal cuts (`boundary[i] == false`), so
 /// neighboring pieces of one surface overlap and no anti-aliasing seam
@@ -280,6 +296,10 @@ pub(crate) struct Triangle {
   pub depth: f64,
   pub color: (u8, u8, u8),
   pub opacity: f64,
+  /// Whether an `Opacity` directive set that opacity. Even `Opacity[1]`
+  /// moves a face from the opaque pass of Wolfram's renderer to its
+  /// translucent one (see `hide_covered_coincident_faces`).
+  pub explicit_opacity: bool,
   /// Whether edge *i* (from vertex `i` to vertex `i + 1`) is an outline of
   /// the primitive rather than an internal cut of its triangulation. Only
   /// outline edges are stroked, so a face with more than three corners
@@ -306,6 +326,9 @@ pub(crate) struct Triangle {
   /// the triangle is filled with a gradient between them (see
   /// `smooth_shading`). `None` fills it flat in `color`.
   pub vertex_colors: Option<[(u8, u8, u8); 3]>,
+  /// How the flat face this triangle is cut from is lit, when that varies
+  /// across it (see [`FaceLight`]). The triangles of one face share it.
+  pub face_light: Option<std::sync::Arc<FaceLight>>,
   /// Whether the face is part of a `Polygon` rather than of the surface of
   /// a solid (a `Cylinder`, a `Sphere`, …): its outline edges are drawn
   /// with the depth offset of a `Line` (see `outline_draw_slots`).
@@ -398,7 +421,8 @@ fn triangles_overlap_by(
 /// overlap checks a facet joining them makes.
 const TRANSLUCENT_LAYERS_MAX_FACETS: usize = 4096;
 
-/// Most translucent layers held open at once.
+/// Most translucent layers (and line entries between them) held open at
+/// once.
 const TRANSLUCENT_LAYERS_MAX: usize = 16;
 
 /// The translucent facets of a smoothly shaded surface, painted opaque
@@ -406,25 +430,75 @@ const TRANSLUCENT_LAYERS_MAX: usize = 16;
 /// lets the background show through the anti-aliased cut it shares with
 /// its neighbor, tracing the tessellation across the surface as light
 /// seams. Facets that cover no part of each other composite the same either
-/// way, so a facet joins the earliest open layer painted after every layer
-/// holding a facet it overlaps (the back half of a translucent solid ends
+/// way, so a facet joins the earliest open layer painted after every entry
+/// holding something it overlaps (the back half of a translucent solid ends
 /// up in one layer, its front half in the next), which keeps the painter's
 /// order of everything that overlaps. Each layer has its own opacity: a
 /// facet of another opacity (a translucent sphere seen through a
 /// differently translucent surface) takes the first later layer of its
 /// opacity, or a new one, so the two surfaces interleaved in depth do not
-/// break each other into single facets. A thin line crossing the layers (a
-/// mesh line on the surface) waits to be painted right after them, until a
-/// facet in front of it arrives; anything else painted in between that
-/// overlaps them closes the layers first.
+/// break each other into single facets. Thin lines and dots crossing the
+/// layers (a mesh line on the surface, a point marked on a solid) take
+/// their own entry right after the last one they overlap: only the facets
+/// drawn after them that cover them go after that entry, while the others
+/// keep joining their layers, so a point does not cut a translucent solid
+/// into two layers whose shared cuts show as seams. Anything else painted
+/// in between that overlaps the entries closes them first.
 #[derive(Default)]
 struct TranslucentLayers {
-  layers: Vec<(f64, Vec<LayerFacet>)>,
+  entries: Vec<LayerEntry>,
   facets: usize,
-  /// The lines waiting to be painted over the layers, and their on-screen
-  /// segments: a later facet crossing one is painted after it.
-  lines: String,
-  line_segments: Vec<[(f64, f64); 2]>,
+}
+
+/// One entry of the open translucent layers, painted in order.
+enum LayerEntry {
+  /// Facets painted opaque inside a group of this opacity.
+  Facets(f64, Vec<LayerFacet>),
+  /// Lines or dots (their SVG and on-screen traces) painted over the
+  /// entries before them.
+  Lines(String, Vec<LineMark>),
+}
+
+impl LayerEntry {
+  /// Whether something in this entry covers part of the on-screen facet
+  /// `corners`.
+  fn overlaps(&self, corners: &[(f64, f64); 3]) -> bool {
+    match self {
+      LayerEntry::Facets(_, facets) => {
+        facets.iter().any(|f| facets_overlap(&f.corners, corners))
+      }
+      LayerEntry::Lines(_, marks) => marks
+        .iter()
+        .any(|m| segment_crosses_facet(&m.segment, m.reach, corners)),
+    }
+  }
+
+  /// Whether something in this entry lies under part of a line or dot,
+  /// allowing for its width and anti-aliasing.
+  fn overlaps_mark(&self, mark: &LineMark) -> bool {
+    let [a, b] = mark.segment;
+    segment_areas(a, b, mark.reach + 1.5)
+      .iter()
+      .any(|area| self.overlaps(area))
+  }
+}
+
+/// The on-screen trace (in pixels) of a line piece or dot painted near the
+/// translucent layers: its `segment` (both ends the same for a dot) and how
+/// far its paint reaches to either side beyond a hairline (a dot's radius).
+#[derive(Clone, Copy)]
+struct LineMark {
+  segment: [(f64, f64); 2],
+  reach: f64,
+}
+
+impl LineMark {
+  fn line(segment: [(f64, f64); 2]) -> Self {
+    LineMark {
+      segment,
+      reach: 0.0,
+    }
+  }
 }
 
 /// A facet of a translucent layer: its corners on screen (in pixels) and
@@ -484,10 +558,15 @@ fn facets_overlap(a: &[(f64, f64); 3], b: &[(f64, f64); 3]) -> bool {
     })
 }
 
-/// Whether the segment `s` (on screen, in pixels) passes through the
-/// interior of the facet `t`, beyond touching its edges or corners: a line
-/// along the boundary of a surface only touches the facets it borders.
-fn segment_crosses_facet(s: &[(f64, f64); 2], t: &[(f64, f64); 3]) -> bool {
+/// Whether the segment `s` (on screen, in pixels), widened by `reach` to
+/// either side, passes through the interior of the facet `t`, beyond
+/// touching its edges or corners: a line along the boundary of a surface
+/// only touches the facets it borders.
+fn segment_crosses_facet(
+  s: &[(f64, f64); 2],
+  reach: f64,
+  t: &[(f64, f64); 3],
+) -> bool {
   const SLACK_PX: f64 = 0.01;
   let range = |points: &[(f64, f64)], (nx, ny): (f64, f64)| {
     points
@@ -508,6 +587,7 @@ fn segment_crosses_facet(s: &[(f64, f64); 2], t: &[(f64, f64); 3]) -> bool {
     }
     let axis = (nx / len, ny / len);
     let (slo, shi) = range(s, axis);
+    let (slo, shi) = (slo - reach, shi + reach);
     let (tlo, thi) = range(t, axis);
     if shi <= tlo + SLACK_PX || thi <= slo + SLACK_PX {
       return false;
@@ -516,147 +596,164 @@ fn segment_crosses_facet(s: &[(f64, f64); 2], t: &[(f64, f64); 3]) -> bool {
   true
 }
 
+/// Paint `facets` into `svg`. Each reaches a little across every edge it
+/// shares with another of them, so the two overlap there and no
+/// anti-aliasing seam traces the edge; an edge without a neighbor stays
+/// where it is. With `hairline` each facet is stroked in its own paint too.
+fn paint_facets(svg: &mut String, facets: &[LayerFacet], hairline: bool) {
+  let key = |a: (f64, f64), b: (f64, f64)| {
+    let q =
+      |p: (f64, f64)| ((p.0 * 1e6).round() as i64, (p.1 * 1e6).round() as i64);
+    let (a, b) = (q(a), q(b));
+    if a <= b { (a, b) } else { (b, a) }
+  };
+  let mut cuts: std::collections::HashMap<_, Vec<(f64, f64)>> =
+    std::collections::HashMap::new();
+  for f in facets {
+    for e in 0..3 {
+      cuts
+        .entry(key(f.corners[e], f.corners[(e + 1) % 3]))
+        .or_default()
+        .push(f.corners[(e + 2) % 3]);
+    }
+  }
+  for f in facets {
+    let neighbors: [Option<(f64, f64)>; 3] = std::array::from_fn(|e| {
+      let own = f.corners[(e + 2) % 3];
+      cuts
+        .get(&key(f.corners[e], f.corners[(e + 1) % 3]))?
+        .iter()
+        .find(|&&c| c != own)
+        .copied()
+    });
+    // Every edge counts as a cut: one with a neighbor reaches into that
+    // neighbor (never past the silhouette), one without stays where it is.
+    let points =
+      widen_across_internal_cuts(f.corners, [false; 3], neighbors, 0.5)
+        .iter()
+        .map(|(x, y)| format!("{x:.1},{y:.1}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let paint = &f.paint;
+    let stroke = if hairline {
+      format!("stroke=\"{paint}\" stroke-width=\"0.5\"")
+    } else {
+      "stroke=\"none\"".to_string()
+    };
+    svg.push_str(&format!(
+      "<polygon points=\"{points}\" fill=\"{paint}\" {stroke}/>\n"
+    ));
+  }
+}
+
 impl TranslucentLayers {
-  /// Whether a facet with on-screen `corners` covers part of an open layer.
-  /// One that does not may be painted before the layers instead of after.
+  /// Whether a facet with on-screen `corners` covers part of an open entry.
+  /// One that does not may be painted before the entries instead of after.
   fn covers(&self, corners: &[(f64, f64); 3]) -> bool {
-    self.layers.iter().any(|(_, facets)| {
-      facets.iter().any(|f| facets_overlap(&f.corners, corners))
-    }) || self.covers_lines(corners)
+    self.entries.iter().any(|entry| entry.overlaps(corners))
   }
 
-  /// Whether a facet with on-screen `corners` covers part of a waiting line.
-  fn covers_lines(&self, corners: &[(f64, f64); 3]) -> bool {
-    self
-      .line_segments
-      .iter()
-      .any(|s| segment_crosses_facet(s, corners))
-  }
-
-  /// Paint thin lines (`svg`) running along the on-screen `segments`,
-  /// drawn behind the next facet. Lines that cross none of the open layers
-  /// or waiting lines are painted beneath them; the others wait to be
-  /// painted over the layers.
-  fn paint_lines(
-    &mut self,
-    svg: &mut String,
-    lines: &str,
-    segments: &[[(f64, f64); 2]],
-  ) {
+  /// Paint thin lines and dots (`svg`) tracing the on-screen `marks`,
+  /// drawn behind the next facet. Those that cross none of the open
+  /// entries are painted beneath them; the others take an entry right
+  /// after the last one they cross.
+  fn paint_lines(&mut self, svg: &mut String, lines: &str, marks: &[LineMark]) {
     if lines.is_empty() {
       return;
     }
-    if !self.lines.is_empty()
-      || segments.iter().any(|&[a, b]| self.covers_segment(a, b))
-    {
-      self.lines.push_str(lines);
-      self.line_segments.extend_from_slice(segments);
-    } else {
+    let Some(last) = self
+      .entries
+      .iter()
+      .rposition(|entry| marks.iter().any(|m| entry.overlaps_mark(m)))
+    else {
       svg.push_str(lines);
+      return;
+    };
+    // The entries after the last one crossed cover no part of the lines,
+    // so their order against them does not matter. Lines crossing waiting
+    // lines (the next piece of the same curve) are painted after them in
+    // the same entry.
+    let join = if matches!(self.entries[last], LayerEntry::Lines(..)) {
+      last
+    } else {
+      last + 1
+    };
+    if let Some(LayerEntry::Lines(svg, traces)) = self.entries.get_mut(join) {
+      svg.push_str(lines);
+      traces.extend_from_slice(marks);
+    } else if self.entries.len() >= TRANSLUCENT_LAYERS_MAX {
+      self.close(svg);
+      svg.push_str(lines);
+    } else {
+      self.entries.insert(
+        last + 1,
+        LayerEntry::Lines(lines.to_string(), marks.to_vec()),
+      );
     }
   }
 
-  /// Paint the open layers, back to front. Each facet reaches a little
-  /// across every edge it shares with a neighbor in its own layer, so the
-  /// two overlap there and no anti-aliasing seam traces the edge. That
-  /// includes the outlines of separate primitives meeting edge to edge,
-  /// such as the quads of a `Plot3D` or `ParametricPlot3D` surface: inside
-  /// the opaque layer the overlap paints nothing twice, and the strokes
-  /// of a visible `EdgeForm` are drawn on top afterwards. An edge shared
-  /// with a facet in another layer is left as it is: widened, the two
-  /// layers would both cover the band and darken it.
+  /// Paint the open entries, back to front. Neighboring facets of a layer
+  /// overlap a little (see [`paint_facets`]). That includes the outlines of
+  /// separate primitives meeting edge to edge, such as the quads of a
+  /// `Plot3D` or `ParametricPlot3D` surface: inside the opaque layer the
+  /// overlap paints nothing twice, and the strokes of a visible `EdgeForm`
+  /// are drawn on top afterwards. An edge shared with a facet in another
+  /// layer is left as it is: widened, the two layers would both cover the
+  /// band and darken it.
   fn close(&mut self, svg: &mut String) {
-    let key = |a: (f64, f64), b: (f64, f64)| {
-      let q = |p: (f64, f64)| {
-        ((p.0 * 1e6).round() as i64, (p.1 * 1e6).round() as i64)
-      };
-      let (a, b) = (q(a), q(b));
-      if a <= b { (a, b) } else { (b, a) }
-    };
-    for (opacity, layer) in self.layers.drain(..) {
-      let mut cuts: std::collections::HashMap<_, Vec<(f64, f64)>> =
-        std::collections::HashMap::new();
-      for f in &layer {
-        for e in 0..3 {
-          cuts
-            .entry(key(f.corners[e], f.corners[(e + 1) % 3]))
-            .or_default()
-            .push(f.corners[(e + 2) % 3]);
+    for entry in self.entries.drain(..) {
+      let (opacity, layer) = match entry {
+        LayerEntry::Facets(opacity, layer) => (opacity, layer),
+        LayerEntry::Lines(lines, _) => {
+          svg.push_str(&lines);
+          continue;
         }
-      }
+      };
       svg.push_str(&format!("<g opacity=\"{opacity}\">\n"));
-      for f in &layer {
-        let neighbors: [Option<(f64, f64)>; 3] = std::array::from_fn(|e| {
-          let own = f.corners[(e + 2) % 3];
-          cuts
-            .get(&key(f.corners[e], f.corners[(e + 1) % 3]))?
-            .iter()
-            .find(|&&c| c != own)
-            .copied()
-        });
-        // Every edge counts as a cut: one with a neighbor in this layer
-        // reaches into that neighbor (never past the silhouette), one
-        // without stays where it is.
-        let points =
-          widen_across_internal_cuts(f.corners, [false; 3], neighbors, 0.5)
-            .iter()
-            .map(|(x, y)| format!("{x:.1},{y:.1}"))
-            .collect::<Vec<_>>()
-            .join(" ");
-        svg.push_str(&format!(
-          "<polygon points=\"{points}\" fill=\"{}\" stroke=\"none\"/>\n",
-          f.paint
-        ));
-      }
+      paint_facets(svg, &layer, false);
       svg.push_str("</g>\n");
     }
     self.facets = 0;
-    svg.push_str(&self.lines);
-    self.lines.clear();
-    self.line_segments.clear();
-  }
-
-  /// Whether a line from `a` to `b` (on screen, in pixels) crosses part of
-  /// an open layer, allowing for its width and anti-aliasing.
-  fn covers_segment(&self, a: (f64, f64), b: (f64, f64)) -> bool {
-    if self.layers.is_empty() && self.lines.is_empty() {
-      return false;
-    }
-    segment_areas(a, b, 1.5)
-      .iter()
-      .any(|area| self.covers(area))
   }
 
   /// Add a facet to a layer painted at `opacity`.
   fn admit(&mut self, svg: &mut String, opacity: f64, facet: LayerFacet) {
     let corners = facet.corners;
-    if self.facets >= TRANSLUCENT_LAYERS_MAX_FACETS
-      || self.covers_lines(&corners)
-    {
+    if self.facets >= TRANSLUCENT_LAYERS_MAX_FACETS {
       self.close(svg);
     }
-    // After every layer the facet overlaps, the first of its opacity: the
-    // layers in between cover no part of it, so their order against it
-    // does not matter.
+    // After every entry the facet overlaps, the first layer of its
+    // opacity: the entries in between cover no part of it, so their order
+    // against it does not matter.
     let after = self
-      .layers
+      .entries
       .iter()
-      .rposition(|(_, facets)| {
-        facets.iter().any(|f| facets_overlap(&f.corners, &corners))
-      })
+      .rposition(|entry| entry.overlaps(&corners))
       .map_or(0, |i| i + 1);
-    let mut index = self.layers[after..]
-      .iter()
-      .position(|(o, _)| *o == opacity)
-      .map_or(self.layers.len(), |i| after + i);
-    if index == TRANSLUCENT_LAYERS_MAX {
-      self.close(svg);
-      index = 0;
+    let found = self.entries[after..].iter().position(
+      |entry| matches!(entry, LayerEntry::Facets(o, _) if *o == opacity),
+    );
+    let index = match found {
+      Some(i) => after + i,
+      // A new layer goes right after the last entry the facet overlaps,
+      // before the lines waiting over the layers behind it: a line drawn
+      // over the next band of a meshed surface then joins those lines
+      // instead of opening an entry of its own past the new layer.
+      None if self.entries.len() < TRANSLUCENT_LAYERS_MAX => {
+        self
+          .entries
+          .insert(after, LayerEntry::Facets(opacity, Vec::new()));
+        after
+      }
+      None => {
+        self.close(svg);
+        self.entries.push(LayerEntry::Facets(opacity, Vec::new()));
+        0
+      }
+    };
+    if let LayerEntry::Facets(_, facets) = &mut self.entries[index] {
+      facets.push(facet);
     }
-    if index == self.layers.len() {
-      self.layers.push((opacity, Vec::new()));
-    }
-    self.layers[index].1.push(facet);
     self.facets += 1;
   }
 }
@@ -875,6 +972,38 @@ fn face_grids_style(opts: &[Expr]) -> (String, f64) {
   )
 }
 
+/// A straight line in 3D, rounded: its unit direction and its point
+/// nearest the origin (see `straight_line_of`).
+type StraightLineKey = ([i64; 3], [i64; 3]);
+
+/// Key of the straight line through `a` and `b` (its direction, pointing
+/// the same way whichever end comes first, and its point nearest the
+/// origin, both rounded so collinear segments share a key; `tol` is the
+/// rounding scale of the point) and where `a` and `b` lie along it. `None`
+/// for a segment no longer than `tol`.
+fn straight_line_of(
+  a: Point3D,
+  b: Point3D,
+  tol: f64,
+) -> Option<(StraightLineKey, [f64; 2])> {
+  let v = [b.x - a.x, b.y - a.y, b.z - a.z];
+  let len = v_len(v);
+  if len.is_nan() || len <= tol {
+    return None;
+  }
+  let mut d = v_scale(v, 1.0 / len);
+  if let Some(&lead) = d.iter().find(|c| c.abs() > 1e-9)
+    && lead < 0.0
+  {
+    d = v_scale(d, -1.0);
+  }
+  let pa = [a.x, a.y, a.z];
+  let base = v_sub(pa, v_scale(d, v_dot(pa, d)));
+  let q = |x: f64, unit: f64| (x / unit).round() as i64;
+  let key = (d.map(|c| q(c, 1e-6)), base.map(|c| q(c, tol * 10.0)));
+  Some((key, [v_dot(pa, d), v_dot([b.x, b.y, b.z], d)]))
+}
+
 /// Lifts each line piece `pieces[n]` (`None` for a dot) that runs along an
 /// outline edge piece `outlines[j]` (on the same straight line, overlapping
 /// it over some length) to at least that edge's slot `outline_slots[j]`.
@@ -894,31 +1023,11 @@ fn lift_onto_outline_runs(
     .fold(0.0, f64::max)
     .max(1e-300);
   let tol = 1e-7 * extent;
-  // The straight line through `a` and `b`: its direction (pointing the
-  // same way whichever end comes first) and its point nearest the origin,
-  // both rounded so the pieces of one line share a key.
-  let line_of = |[a, b]: [Point3D; 2]| {
-    let v = [b.x - a.x, b.y - a.y, b.z - a.z];
-    let len = v_len(v);
-    if len.is_nan() || len <= tol {
-      return None;
-    }
-    let mut d = v_scale(v, 1.0 / len);
-    if let Some(&lead) = d.iter().find(|c| c.abs() > 1e-9)
-      && lead < 0.0
-    {
-      d = v_scale(d, -1.0);
-    }
-    let pa = [a.x, a.y, a.z];
-    let base = v_sub(pa, v_scale(d, v_dot(pa, d)));
-    let q = |x: f64, unit: f64| (x / unit).round() as i64;
-    let key = (d.map(|c| q(c, 1e-6)), base.map(|c| q(c, tol * 10.0)));
-    Some((key, d, [v_dot(pa, d), v_dot([b.x, b.y, b.z], d)]))
-  };
+  let line_of = |[a, b]: [Point3D; 2]| straight_line_of(a, b, tol);
   let mut by_line: std::collections::HashMap<_, Vec<(usize, [f64; 2])>> =
     std::collections::HashMap::new();
   for (j, seg) in outlines.iter().enumerate() {
-    if let Some((key, _, [s0, s1])) = line_of(*seg) {
+    if let Some((key, [s0, s1])) = line_of(*seg) {
       by_line
         .entry(key)
         .or_default()
@@ -926,7 +1035,7 @@ fn lift_onto_outline_runs(
     }
   }
   for (n, piece) in pieces.iter().enumerate() {
-    let Some((key, _, [t0, t1])) = piece.and_then(line_of) else {
+    let Some((key, [t0, t1])) = piece.and_then(line_of) else {
       continue;
     };
     let (t0, t1) = (t0.min(t1), t0.max(t1));
@@ -975,7 +1084,7 @@ fn line_draw_slots(
 ) -> Vec<usize> {
   line_draw_bounds(verts, tris, segs, dots, camera, None, end_zones, lifts, 0.0)
     .into_iter()
-    .map(|(slot, _)| slot)
+    .map(|bounds| bounds.slot)
     .collect()
 }
 
@@ -1000,7 +1109,9 @@ fn line_draw_slots(
 ///
 /// Each edge gets its slot and the latest slot it could be drawn at
 /// instead without showing over a face that hides it: the index of that
-/// first face in front (never before the slot itself).
+/// first face in front (never before the slot itself). The last entry says
+/// whether the edge is only partly hidden, so that no single slot may be
+/// right for all of it (see `split_partly_hidden_pieces`).
 fn outline_draw_slots(
   verts: &[[Point3D; 3]],
   tris: &[Triangle],
@@ -1009,7 +1120,7 @@ fn outline_draw_slots(
   camera: &Camera,
   halo: f64,
   lift: f64,
-) -> Vec<(usize, usize)> {
+) -> Vec<(usize, usize, bool)> {
   let lifts: Vec<(f64, bool)> = owners
     .iter()
     .map(|&k| {
@@ -1031,9 +1142,25 @@ fn outline_draw_slots(
   )
   .into_iter()
   .zip(owners)
-  .map(|((slot, first_front), &owner)| {
+  .zip(&lifts)
+  .map(|((bounds, &owner), &(lift, _))| {
+    let DrawBounds {
+      slot,
+      mut first_front,
+      hider,
+      mixed,
+    } = bounds;
+    // A face in front of a point of a lifted edge lies in front of it by
+    // more than the lift, so it is no neighbor that merely touches the
+    // edge, however narrow it is on screen: it hides the edge there. The
+    // edges of solids and translucent faces are not lifted and stay whole.
+    let mut partly_hidden = false;
+    if lift > 0.0 {
+      first_front = first_front.min(hider);
+      partly_hidden = mixed || slot > first_front;
+    }
     let slot = slot.min(first_front).max(owner + 1);
-    (slot, first_front.max(slot))
+    (slot, first_front.max(slot), partly_hidden)
   })
   .collect()
 }
@@ -1057,22 +1184,38 @@ fn front_outline_edges(
   tris: &[Triangle],
   camera: &Camera,
 ) -> Vec<bool> {
-  let key = |p: Point3D| {
-    let q = |v: f64| (v * 1e7).round() as i64;
-    (q(p.x), q(p.y), q(p.z))
-  };
-  let edge_key = |v: &[Point3D; 3], e: usize| {
-    let (a, b) = (key(v[e]), key(v[(e + 1) % 3]));
-    if a <= b { (a, b) } else { (b, a) }
-  };
-  let mut by_edge: std::collections::HashMap<_, Vec<(usize, usize)>> =
+  let n = verts.len();
+  let extent = verts
+    .iter()
+    .flatten()
+    .map(|p| p.x.abs().max(p.y.abs()).max(p.z.abs()))
+    .fold(0.0, f64::max)
+    .max(1e-300);
+  let tol = 1e-7 * extent;
+  // Two faces meet along an edge where an edge of each runs along the same
+  // straight line over some length. Their corners need not coincide: a
+  // face cut where another passes through it (see `split_interpenetrating`)
+  // meets its uncut neighbor along only a piece of the neighbor's edge.
+  let mut by_line: std::collections::HashMap<_, Vec<(usize, [f64; 2])>> =
     std::collections::HashMap::new();
+  for (k, v) in verts.iter().enumerate() {
+    for e in 0..3 {
+      if let Some((key, [s0, s1])) = straight_line_of(v[e], v[(e + 1) % 3], tol)
+      {
+        by_line
+          .entry(key)
+          .or_default()
+          .push((k * 3 + e, [s0.min(s1), s0.max(s1)]));
+      }
+    }
+  }
+  // Whether each edge meets an edge of another face, and the outline edge
+  // of another face it meets with the lowest index (the face across it).
+  let mut shared = vec![false; n * 3];
+  let mut across: Vec<Option<usize>> = vec![None; n * 3];
   // The faces joined by any shared edge (the triangles of one polygon
-  // meet along edges that are not outline edges) form one surface, with
-  // the first face found on each edge and how many share it.
-  let mut all_edges: std::collections::HashMap<_, (usize, usize)> =
-    std::collections::HashMap::new();
-  let mut parent: Vec<usize> = (0..verts.len()).collect();
+  // meet along edges that are not outline edges) form one surface.
+  let mut parent: Vec<usize> = (0..n).collect();
   fn root(parent: &mut [usize], mut k: usize) -> usize {
     while parent[k] != k {
       parent[k] = parent[parent[k]];
@@ -1080,61 +1223,74 @@ fn front_outline_edges(
     }
     k
   }
-  for (k, (v, t)) in verts.iter().zip(tris).enumerate() {
-    for e in 0..3 {
-      let edge = edge_key(v, e);
-      if t.boundary[e] {
-        by_edge.entry(edge).or_default().push((k, e));
-      }
-      match all_edges.entry(edge) {
-        std::collections::hash_map::Entry::Occupied(mut o) => {
-          let (first, count) = o.get_mut();
-          *count += 1;
-          let (a, b) = (root(&mut parent, *first), root(&mut parent, k));
-          parent[a] = b;
+  for edges in by_line.values_mut() {
+    edges.sort_by(|x, y| x.1[0].total_cmp(&y.1[0]));
+    for (i, &(ei, [s0, s1])) in edges.iter().enumerate() {
+      for &(ej, [t0, t1]) in &edges[i + 1..] {
+        if t0 >= s1 - tol {
+          break;
         }
-        std::collections::hash_map::Entry::Vacant(slot) => {
-          slot.insert((k, 1));
+        let (ki, kj) = (ei / 3, ej / 3);
+        if ki == kj || t1.min(s1) - t0.max(s0) <= tol {
+          continue;
+        }
+        shared[ei] = true;
+        shared[ej] = true;
+        let (a, b) = (root(&mut parent, ki), root(&mut parent, kj));
+        parent[a] = b;
+        if tris[ki].boundary[ei % 3] && tris[kj].boundary[ej % 3] {
+          for (from, to) in [(ei, ej), (ej, ei)] {
+            if across[from].is_none_or(|c| to < c) {
+              across[from] = Some(to);
+            }
+          }
         }
       }
     }
   }
   // A surface with an edge no other face shares has a rim. (The rim of a
   // `Cylinder`'s cap is an outline edge of the cap only, but the facets of
-  // its side share it.)
-  let mut open = vec![false; verts.len()];
-  for &(k, count) in all_edges.values() {
-    if count == 1 {
+  // its side share it.) The rim of a polygon runs along its outline: a cut
+  // inside it that no piece across shares (where a sliver of a face cut
+  // by another was dropped) is no rim.
+  let mut open = vec![false; n];
+  for (index, &is_shared) in shared.iter().enumerate() {
+    let (k, e) = (index / 3, index % 3);
+    let v = &verts[k];
+    if !is_shared
+      && (tris[k].boundary[e] || !tris[k].polygon)
+      && straight_line_of(v[e], v[(e + 1) % 3], tol).is_some()
+    {
       let r = root(&mut parent, k);
       open[r] = true;
     }
   }
   let toward_viewer = camera.toward_viewer_fn();
   let mut front = vec![true; verts.len() * 3];
-  for faces in by_edge.values() {
-    for &(k, e) in faces {
-      if tris[k].polygon && open[root(&mut parent, k)] {
-        continue;
-      }
-      let Some(&(other, oe)) = faces.iter().find(|&&(j, _)| j != k) else {
-        continue;
-      };
-      let v = &verts[k];
-      let n = triangle_normal(v[0], v[1], v[2]);
-      let far = verts[other][(oe + 2) % 3];
-      let reach = [far.x - v[0].x, far.y - v[0].y, far.z - v[0].z];
-      let inward = v_dot(n, reach);
-      // A neighbor lying in the face's own plane (a flat sheet split into
-      // faces, or faces folded flat onto one another) makes no solid
-      // whose front could hide the edge: the edge shows, as the depth
-      // offset of the Wolfram front end lifts it over every face in that
-      // plane.
-      if inward.abs() <= 1e-9 * v_len(reach) {
-        continue;
-      }
-      let toward = v_dot(n, toward_viewer(v[0]));
-      front[k * 3 + e] = inward * toward < 0.0;
+  for (index, &other_edge) in across.iter().enumerate() {
+    let Some(other_edge) = other_edge else {
+      continue;
+    };
+    let k = index / 3;
+    if tris[k].polygon && open[root(&mut parent, k)] {
+      continue;
     }
+    let (other, oe) = (other_edge / 3, other_edge % 3);
+    let v = &verts[k];
+    let normal = triangle_normal(v[0], v[1], v[2]);
+    let far = verts[other][(oe + 2) % 3];
+    let reach = [far.x - v[0].x, far.y - v[0].y, far.z - v[0].z];
+    let inward = v_dot(normal, reach);
+    // A neighbor lying in the face's own plane (a flat sheet split into
+    // faces, or faces folded flat onto one another) makes no solid
+    // whose front could hide the edge: the edge shows, as the depth
+    // offset of the Wolfram front end lifts it over every face in that
+    // plane.
+    if inward.abs() <= 1e-9 * v_len(reach) {
+      continue;
+    }
+    let toward = v_dot(normal, toward_viewer(v[0]));
+    front[index] = inward * toward < 0.0;
   }
   front
 }
@@ -1174,6 +1330,46 @@ fn point_along(a: Point3D, b: Point3D, t: f64) -> Point3D {
     y: a.y + t * (b.y - a.y),
     z: a.z + t * (b.z - a.z),
   }
+}
+
+/// Longest stretch, in pixels, of a piece of an outline edge that is only
+/// partly hidden (see `split_partly_hidden_pieces`).
+const FINE_OUTLINE_PIECE_PX: f64 = 2.0;
+
+/// Splits every piece `segs[i]` of an outline edge flagged in `partly_hidden`
+/// into pieces at most `max_piece` long on screen (in projected units), so
+/// the edge can stop where the face hiding it begins: the far edge of a
+/// floor passing behind a roller would otherwise be drawn a whole piece far
+/// across it. Returns the new pieces and, for each piece passed in, the
+/// index of the first piece it became (with the total count at the end).
+fn split_partly_hidden_pieces(
+  segs: &[[Point3D; 2]],
+  partly_hidden: &[bool],
+  camera: &Camera,
+  max_piece: f64,
+) -> (Vec<[Point3D; 2]>, Vec<usize>) {
+  let mut pieces = Vec::with_capacity(segs.len());
+  let mut starts = Vec::with_capacity(segs.len() + 1);
+  for (&[a, b], &split) in segs.iter().zip(partly_hidden) {
+    starts.push(pieces.len());
+    let n = if split {
+      outline_piece_count(a, b, camera, max_piece)
+    } else {
+      1
+    };
+    if n == 1 {
+      pieces.push([a, b]);
+      continue;
+    }
+    pieces.extend((0..n).map(|i| {
+      [
+        point_along(a, b, i as f64 / n as f64),
+        point_along(a, b, (i + 1) as f64 / n as f64),
+      ]
+    }));
+  }
+  starts.push(pieces.len());
+  (pieces, starts)
 }
 
 /// Joins the neighboring pieces of an outline edge that can share a slot
@@ -1223,11 +1419,27 @@ const LINE_DEPTH_OFFSET: f64 = 1.5e-2;
 /// surface by a small fraction of their size), but no more.
 const TRANSLUCENT_LIFT: f64 = 0.05;
 
+/// Where `line_draw_bounds` finds a piece may go in the draw order.
+#[derive(Clone, Copy)]
+struct DrawBounds {
+  /// The slot `line_draw_slots` describes.
+  slot: usize,
+  /// The first face that hides the piece, `usize::MAX` for none.
+  first_front: usize,
+  /// The first face lying in front of any one of the points the piece is
+  /// sampled at, `usize::MAX` for none. It may merely touch the piece.
+  hider: usize,
+  /// Whether some of those points have a face in front of them and others,
+  /// away from the ends of the piece, have none. (An end may merely sit on
+  /// a corner of the face that hides the rest.)
+  mixed: bool,
+}
+
 /// For each piece `segs[k]`: the slot `line_draw_slots` describes, and the
 /// index of the first triangle that covers the piece on screen and lies in
 /// front of it. That first face is only looked for when `owners` gives
 /// the face each piece belongs to, and only among the faces drawn after
-/// it; otherwise it is `usize::MAX`.
+/// it; otherwise it is `usize::MAX`. See `DrawBounds`.
 fn line_draw_bounds(
   verts: &[[Point3D; 3]],
   tris: &[Triangle],
@@ -1238,9 +1450,15 @@ fn line_draw_bounds(
   end_zones: Option<&[[f64; 2]]>,
   lifts: Option<&[(f64, bool)]>,
   halo: f64,
-) -> Vec<(usize, usize)> {
+) -> Vec<DrawBounds> {
   if tris.is_empty() || verts.len() != tris.len() {
-    return vec![(0, usize::MAX); segs.len()];
+    let anywhere = DrawBounds {
+      slot: 0,
+      first_front: usize::MAX,
+      hider: usize::MAX,
+      mixed: false,
+    };
+    return vec![anywhere; segs.len()];
   }
   // The screen grid that narrows down the faces near a point: finer for a
   // crowded scene, so a cell does not hold thousands of faces.
@@ -1315,6 +1533,7 @@ fn line_draw_bounds(
       // paint a stub of the hidden line over that face.
       let mut end_slot = 0;
       let mut cap = usize::MAX;
+      let (mut any_hidden, mut any_clear) = (false, false);
       // Just past the last face that lies beside an outline edge on
       // screen, within the reach of its widened fill.
       let mut touch_slot = 0;
@@ -1376,6 +1595,7 @@ fn line_draw_bounds(
         if pm.0 < lo.0 || pm.0 > hi.0 || pm.1 < lo.1 || pm.1 > hi.1 {
           continue;
         }
+        let mut hidden = false;
         let (c, r) = cell(pm.0, pm.1);
         // Each cell lists its faces in draw order.
         let near = &grid[r * cells + c];
@@ -1476,6 +1696,7 @@ fn line_draw_bounds(
             }
             if inset >= -margin * 1e-3 {
               cap = cap.min(k);
+              hidden = true;
             }
             if inset > margin && floor.is_some() {
               // Only a face that really covers the piece hides it: the
@@ -1490,6 +1711,8 @@ fn line_draw_bounds(
             slot = slot.max(k + 1);
           }
         }
+        any_hidden |= hidden;
+        any_clear |= !hidden && !at_end;
       }
       // The samples are a few pixels apart, so a narrow face in front
       // (one triangle of a face split along its diagonal) can hide a
@@ -1530,7 +1753,12 @@ fn line_draw_bounds(
         }
       }
       let slot = slot.max(end_slot.max(touch_slot).min(cap));
-      (slot.max(ring_slot.min(center_front)), first_front)
+      DrawBounds {
+        slot: slot.max(ring_slot.min(center_front)),
+        first_front,
+        hider: cap,
+        mixed: any_hidden && any_clear,
+      }
     })
     .collect()
 }
@@ -2354,34 +2582,174 @@ fn apply_split_planes(
       continue;
     };
     for poly in pieces {
-      let m = poly.len();
-      for c in 1..m - 1 {
-        let (v0, v1, v2) = (poly[0].0, poly[c].0, poly[c + 1].0);
-        let center = Point3D {
-          x: (v0.x + v1.x + v2.x) / 3.0,
-          y: (v0.y + v1.y + v2.y) / 3.0,
-          z: (v0.z + v1.z + v2.z) / 3.0,
-        };
-        let mut piece = tri.clone();
-        piece.projected = [
-          project(v0, camera),
-          project(v1, camera),
-          project(v2, camera),
-        ];
-        piece.depth = depth(center, camera);
-        piece.vertex_colors = tri.vertex_colors.map(|colors| {
-          [v0, v1, v2]
-            .map(|p| interpolate_corner_color(&original[k], colors, p))
-        });
-        piece.boundary =
-          [c == 1 && poly[0].1, poly[c].1, c + 2 == m && poly[m - 1].1];
-        new_verts.push([v0, v1, v2]);
-        new_tris.push(piece);
-      }
+      push_piece(
+        &tri,
+        &original[k],
+        &poly,
+        camera,
+        &mut new_verts,
+        &mut new_tris,
+      );
     }
   }
   *verts = new_verts;
   *triangles = new_tris;
+}
+
+/// Appends the convex piece `poly` (corner, flag of the edge to the next
+/// corner) of triangle `tri` with the corners `corners`, triangulated, to
+/// `verts` and `triangles`.
+fn push_piece(
+  tri: &Triangle,
+  corners: &[Point3D; 3],
+  poly: &[(Point3D, bool)],
+  camera: &Camera,
+  verts: &mut Vec<[Point3D; 3]>,
+  triangles: &mut Vec<Triangle>,
+) {
+  let m = poly.len();
+  for c in 1..m - 1 {
+    let piece_corners = [poly[0].0, poly[c].0, poly[c + 1].0];
+    let [v0, v1, v2] = piece_corners;
+    let mut piece = tri.clone();
+    piece.projected = piece_corners.map(|p| project(p, camera));
+    piece.depth = depth(tri_center(v0, v1, v2), camera);
+    piece.vertex_colors = tri.vertex_colors.map(|colors| {
+      piece_corners.map(|p| interpolate_corner_color(corners, colors, p))
+    });
+    piece.boundary =
+      [c == 1 && poly[0].1, poly[c].1, c + 2 == m && poly[m - 1].1];
+    verts.push(piece_corners);
+    triangles.push(piece);
+  }
+}
+
+/// Splits the convex polygon `poly` into the parts outside triangle `cover`,
+/// which lies in its plane, and the part inside it, if any.
+fn split_off_covered(
+  poly: &[(Point3D, bool)],
+  cover: &[Point3D; 3],
+) -> (Vec<Vec<(Point3D, bool)>>, Option<Vec<(Point3D, bool)>>) {
+  let n = triangle_normal(cover[0], cover[1], cover[2]);
+  let mut outside = Vec::new();
+  let mut inside = poly.to_vec();
+  for e in 0..3 {
+    let (a, b, c) = (cover[e], cover[(e + 1) % 3], cover[(e + 2) % 3]);
+    // The plane through this edge, square to the triangle.
+    let len = v_len([b.x - a.x, b.y - a.y, b.z - a.z]);
+    let above = Point3D {
+      x: a.x + n[0] * len,
+      y: a.y + n[1] * len,
+      z: a.z + n[2] * len,
+    };
+    let plane = [a, b, above];
+    let side = v_dot(
+      triangle_normal(a, b, above),
+      [c.x - a.x, c.y - a.y, c.z - a.z],
+    );
+    let (pos, neg) = clip_polygon_by_plane(&inside, &plane);
+    let (inner, outer) = if side > 0.0 { (pos, neg) } else { (neg, pos) };
+    if inner.len() < 3 {
+      // Clear of the triangle after all: the piece stays whole.
+      return (vec![poly.to_vec()], None);
+    }
+    if outer.len() >= 3 {
+      outside.push(outer);
+    }
+    inside = inner;
+  }
+  (outside, Some(inside))
+}
+
+/// Unfills each face of the translucent pass where a later face of that pass
+/// lies exactly on it, cutting it where it is only partly covered.
+///
+/// Wolfram draws translucent faces by depth peeling: every layer is the next
+/// strictly farther one, so of several faces at one depth a single one is
+/// seen, the last drawn. Two translucent polygons on top of each other (the
+/// wall shared by two cells) therefore show the color of the second alone
+/// rather than a blend of both. A face given an explicit `Opacity[1]` takes
+/// part in that pass, so it too vanishes under a translucent face on top of
+/// it, while a plainly opaque one is drawn beforehand and stays (see
+/// `depth_order_edges`). The covered part is kept as a fully transparent
+/// face, as `FaceForm[None]` leaves one, so its outline is still drawn.
+fn hide_covered_coincident_faces(
+  verts: &mut Vec<[Point3D; 3]>,
+  triangles: &mut Vec<Triangle>,
+  camera: &Camera,
+  limit: usize,
+) {
+  let peeled: Vec<usize> = (0..triangles.len())
+    .filter(|&k| {
+      let t = &triangles[k];
+      t.opacity > 0.0
+        && (t.opacity < 1.0 || t.explicit_opacity)
+        && t.texture.is_none()
+    })
+    .collect();
+  if !(2..=SPLIT_MAX_TRIANGLES).contains(&peeled.len()) {
+    return;
+  }
+  let projected: Vec<_> =
+    peeled.iter().map(|&k| triangles[k].projected).collect();
+  let mut covers: Vec<Vec<usize>> = vec![Vec::new(); triangles.len()];
+  for_each_overlapping_pair(&projected, |i, j| {
+    let (under, over) = (peeled[i.min(j)], peeled[i.max(j)]);
+    if coplanar(&verts[under], &verts[over], 0.0) {
+      covers[under].push(over);
+    }
+  });
+  if covers.iter().all(std::vec::Vec::is_empty) {
+    return;
+  }
+  let original = std::mem::take(verts);
+  let mut total = original.len();
+  let mut kept = Vec::with_capacity(total);
+  for (k, mut tri) in std::mem::take(triangles).into_iter().enumerate() {
+    let mut visible: Vec<Vec<(Point3D, bool)>> =
+      vec![(0..3).map(|c| (original[k][c], tri.boundary[c])).collect()];
+    let mut covered = Vec::new();
+    for &over in &covers[k] {
+      if visible.len() + covered.len() >= MAX_PIECES_PER_TRIANGLE {
+        break;
+      }
+      let mut rest = Vec::with_capacity(visible.len());
+      for piece in visible {
+        let (outside, inside) = split_off_covered(&piece, &original[over]);
+        rest.extend(outside);
+        covered.extend(inside);
+      }
+      visible = rest;
+    }
+    if covered.is_empty() || visible.is_empty() {
+      if visible.is_empty() {
+        tri.opacity = 0.0;
+      }
+      verts.push(original[k]);
+      kept.push(tri);
+      continue;
+    }
+    let pieces: usize = visible
+      .iter()
+      .chain(&covered)
+      .map(|poly| poly.len() - 2)
+      .sum();
+    // A scene at its split budget keeps the face as it is.
+    if total + pieces > limit {
+      verts.push(original[k]);
+      kept.push(tri);
+      continue;
+    }
+    total += pieces - 1;
+    for poly in &visible {
+      push_piece(&tri, &original[k], poly, camera, verts, &mut kept);
+    }
+    tri.opacity = 0.0;
+    for poly in &covered {
+      push_piece(&tri, &original[k], poly, camera, verts, &mut kept);
+    }
+  }
+  *triangles = kept;
 }
 
 /// Most rounds of cutting `split_depth_cycles` makes: each round cuts the
@@ -2478,6 +2846,7 @@ fn painter_sorted(
   camera: &Camera,
 ) -> (Vec<Triangle>, Vec<[Point3D; 3]>) {
   let limit = split_result_limit(worlds.len());
+  hide_covered_coincident_faces(&mut worlds, &mut triangles, camera, limit);
   split_interpenetrating(&mut worlds, &mut triangles, camera, limit);
   let edges = split_depth_cycles(&mut worlds, &mut triangles, camera, limit);
   let projected: Vec<_> = triangles.iter().map(|t| t.projected).collect();
@@ -2500,8 +2869,8 @@ fn painter_sorted(
   (triangles, worlds)
 }
 
-/// The translucent flat polygon each triangle is a piece of, as an id shared
-/// by its pieces: triangles that are cuts of one triangulated face (not
+/// The translucent flat polygon (or face lit by a [`FaceLight`], translucent
+/// or not) each triangle is a piece of, as an id shared by its pieces: triangles that are cuts of one triangulated face (not
 /// outlined on every edge), share a corner-exact edge, lie in one plane and
 /// are styled alike belong together. Every other triangle is its own face.
 fn translucent_faces(
@@ -2520,13 +2889,12 @@ fn translucent_faces(
   }
   let piece = |t: &Triangle| {
     t.opacity > 0.0
-      && t.opacity < 1.0
-      && paints_flat(t)
+      && (t.face_light.is_some() || t.opacity < 1.0 && paints_flat(t))
       && t.texture.is_none()
       && t.boundary != [true; 3]
   };
   let alike = |a: &Triangle, b: &Triangle| {
-    a.color == b.color
+    painted_alike(a, b)
       && a.opacity == b.opacity
       && a.edge_color == b.edge_color
       && a.edge_opacity == b.edge_opacity
@@ -4379,7 +4747,17 @@ fn parse_dependent_iterator(
 /// Automatic` cuts the surface open if its values jump there. The body
 /// is worked out with the plot variables symbolic first, so a function
 /// named through a variable (`f[x + I y]` with `f = Log`) is found too.
-fn surface_branch_cut_fields(body: &Expr, xvar: &str, yvar: &str) -> Vec<Expr> {
+///
+/// Each field comes with whether it is the field of a condition (of an
+/// `If`, `Which`, `Piecewise`, … in the body, see
+/// `exclusion_condition_fields`) rather than of a branch cut: where the
+/// surface jumps at a condition's boundary, the points on the boundary
+/// itself are left out, and each side runs on to it.
+fn surface_jump_fields(
+  body: &Expr,
+  xvar: &str,
+  yvar: &str,
+) -> Vec<(Expr, bool)> {
   use crate::functions::plot::{eval_body_vars_symbolic, expr_mentions_var};
   let varies =
     |e: &Expr| expr_mentions_var(e, xvar) || expr_mentions_var(e, yvar);
@@ -4439,7 +4817,18 @@ fn surface_branch_cut_fields(body: &Expr, xvar: &str, yvar: &str) -> Vec<Expr> {
   let evaluated = eval_body_vars_symbolic(body, &[xvar, yvar]);
   let mut out = Vec::new();
   walk(&evaluated, &varies, &mut out);
-  out.into_iter().map(|(_, field)| field).collect()
+  let branch_count = out.len();
+  for field in exclusion_condition_fields(&evaluated) {
+    let key = crate::syntax::expr_to_string(&field);
+    if varies(&field) && !out.iter().any(|(k, _)| *k == key) {
+      out.push((key, field));
+    }
+  }
+  out
+    .into_iter()
+    .enumerate()
+    .map(|(k, (_, field))| (field, k >= branch_count))
+    .collect()
 }
 
 /// How a `Plot3D` surface is continued over the points its function has no
@@ -4609,6 +4998,8 @@ fn plot3d_surface_point(
 /// order) leaves the surface whole.
 struct SurfaceJumps<'a> {
   fields: Vec<crate::functions::plot::PlotBody2<'a>>,
+  /// Whether each field is that of a condition (see `surface_jump_fields`).
+  conditions: Vec<bool>,
   body: crate::functions::plot::PlotBody2<'a>,
   /// The smallest difference between the values on the two sides of a
   /// flip that counts as a jump.
@@ -4617,7 +5008,7 @@ struct SurfaceJumps<'a> {
 
 impl<'a> SurfaceJumps<'a> {
   fn new(
-    fields: &'a [Expr],
+    fields: &'a [(Expr, bool)],
     body: &'a Expr,
     xvar: &'a str,
     yvar: &'a str,
@@ -4628,8 +5019,9 @@ impl<'a> SurfaceJumps<'a> {
       fields: fields
         .iter()
         .take(64)
-        .map(|f| PlotBody2::new(f, xvar, yvar))
+        .map(|(f, _)| PlotBody2::new(f, xvar, yvar))
         .collect(),
+      conditions: fields.iter().take(64).map(|(_, c)| *c).collect(),
       body: PlotBody2::new(body, xvar, yvar),
       tolerance,
     }
@@ -4645,6 +5037,80 @@ impl<'a> SurfaceJumps<'a> {
       .enumerate()
       .filter(|(_, f)| f.at(x, y).is_some_and(|v| v >= 0.0))
       .fold(0, |code, (k, _)| code | (1 << k))
+  }
+
+  /// The condition fields among `fields` (`None` without any), for
+  /// telling the points `excluded_at` a conditional jump.
+  fn of_conditions(
+    fields: Option<&'a [(Expr, bool)]>,
+    body: &'a Expr,
+    xvar: &'a str,
+    yvar: &'a str,
+  ) -> Option<Self> {
+    fields
+      .filter(|fields| fields.iter().any(|(_, condition)| *condition))
+      .map(|fields| SurfaceJumps::new(fields, body, xvar, yvar, 0.0))
+  }
+
+  /// Whether `(x, y)` lies on the boundary of a condition the surface
+  /// jumps at (`Exclusions -> Automatic` leaves such a point out, as the
+  /// value there belongs to only one of the sides meeting at it). The
+  /// surface counts as jumping when its values at points a distance `h`
+  /// around the point `within` the plot domain (and at the point itself)
+  /// stay apart. Gives the lowest and highest of the values around the
+  /// point: the heights the sides meeting there run on to.
+  fn excluded_at(
+    &self,
+    x: f64,
+    y: f64,
+    h: f64,
+    within: &dyn Fn(f64, f64) -> bool,
+  ) -> Option<(f64, f64)> {
+    let on_boundary = |x: f64, y: f64| {
+      let scale = 1.0 + x.abs() + y.abs();
+      self
+        .fields
+        .iter()
+        .zip(&self.conditions)
+        .any(|(field, &condition)| {
+          condition && field.at(x, y).is_some_and(|v| v.abs() <= 1e-12 * scale)
+        })
+    };
+    if !on_boundary(x, y) {
+      return None;
+    }
+    let value =
+      |px: f64, py: f64| self.body.at(px, py).filter(|v| v.is_finite());
+    let (mut lo, mut hi) =
+      value(x, y).map_or((f64::INFINITY, f64::NEG_INFINITY), |v| (v, v));
+    let (mut side_lo, mut side_hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for (dx, dy) in [
+      (1.0, 0.0),
+      (-1.0, 0.0),
+      (0.0, 1.0),
+      (0.0, -1.0),
+      (1.0, 1.0),
+      (-1.0, -1.0),
+      (1.0, -1.0),
+      (-1.0, 1.0),
+    ] {
+      // Beyond the domain's edge the surface is not drawn, so a jump
+      // there leaves the point in place.
+      let (px, py) = (x + dx * h, y + dy * h);
+      if within(px, py)
+        && let Some(v) = value(px, py)
+      {
+        lo = lo.min(v);
+        hi = hi.max(v);
+        // A point along the boundary itself is left out as well.
+        if !on_boundary(px, py) {
+          side_lo = side_lo.min(v);
+          side_hi = side_hi.max(v);
+        }
+      }
+    }
+    let size = lo.abs().max(hi.abs());
+    (hi - lo > 1e-6 * (1.0 + size)).then_some((side_lo, side_hi))
   }
 
   /// Whether the surface jumps between the domain points `p` and `q`: some
@@ -5215,23 +5681,69 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let x_step = (x_max - x_min) / grid_n as f64;
   let y_step = (y_max - y_min) / grid_n as f64;
 
+  // The branch-cut and condition fields of each surface that `Exclusions
+  // -> Automatic` cuts it open along (`None` without any).
+  let all_jump_fields: Vec<Option<Vec<(Expr, bool)>>> =
+    if crate::functions::plot::automatic_exclusions_enabled(&args[3..]) {
+      bodies
+        .iter()
+        .map(|body| {
+          Some(surface_jump_fields(body, &xvar, &yvar))
+            .filter(|fields| !fields.is_empty())
+        })
+        .collect()
+    } else {
+      vec![None; bodies.len()]
+    };
+
+  // How far around a sample on a condition's boundary the surface is
+  // probed for a jump, and whether a point lies in the plot domain.
+  let probe = 1e-6 * x_step.abs().min(y_step.abs());
+  let within = |x: f64, y: f64| {
+    (x_min.min(x_max)..=x_min.max(x_max)).contains(&x)
+      && (y_min.min(y_max)..=y_min.max(y_max)).contains(&y)
+  };
+
   // Phase 1: Sample all grids and compute global z range
   let mut grids: Vec<Vec<Vec<f64>>> = Vec::with_capacity(bodies.len());
   let mut global_z_min = f64::INFINITY;
   let mut global_z_max = f64::NEG_INFINITY;
+  // The heights the sides of a conditional jump run on to at the samples
+  // left out on its boundary: they belong to the vertical range too.
+  let mut limit_heights: Vec<f64> = Vec::new();
   // Set for each surface that is continued over removable gaps.
   let mut surface_gaps: Vec<Option<RemovableGaps>> =
     Vec::with_capacity(bodies.len());
 
-  for func_body in &bodies {
+  for (surface_idx, func_body) in bodies.iter().enumerate() {
     let mut grid = vec![vec![f64::NAN; grid_n + 1]; grid_n + 1];
     let (mut surface_lo, mut surface_hi) = (f64::INFINITY, f64::NEG_INFINITY);
     let compiled =
       crate::functions::plot::PlotBody2::new(func_body, &xvar, &yvar);
+    // A sample on the boundary of a condition the surface jumps at is
+    // left out: each side is drawn on up to the boundary instead.
+    let excluded = SurfaceJumps::of_conditions(
+      all_jump_fields[surface_idx].as_deref(),
+      func_body,
+      &xvar,
+      &yvar,
+    );
     for i in 0..=grid_n {
       let xval = x_min + i as f64 * x_step;
       for j in 0..=grid_n {
         let yval = y_min + j as f64 * y_step;
+        if let Some((lo, hi)) = excluded
+          .as_ref()
+          .and_then(|jumps| jumps.excluded_at(xval, yval, probe, &within))
+        {
+          // The sides meeting there reach the vertical range.
+          if lo.is_finite() && hi.is_finite() {
+            global_z_min = global_z_min.min(lo);
+            global_z_max = global_z_max.max(hi);
+            limit_heights.extend([lo, hi]);
+          }
+          continue;
+        }
         if let Some(z) = compiled.at(xval, yval)
           && z.is_finite()
         {
@@ -5317,6 +5829,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         })
       })
     });
+    let kept = kept.chain(limit_heights.iter().copied());
     let drawn = |x: f64, y: f64, z: f64| {
       region_test.as_ref().is_none_or(|rf| rf.allows(x, y, z))
     };
@@ -5617,7 +6130,19 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             &xvar,
             &yvar,
           );
+          // The points on a conditional jump are left out here too.
+          let excluded = SurfaceJumps::of_conditions(
+            all_jump_fields[surface_idx].as_deref(),
+            bodies[surface_idx],
+            &xvar,
+            &yvar,
+          );
           let surface_at = |x: f64, y: f64| -> Option<[f64; 3]> {
+            if excluded.as_ref().is_some_and(|jumps| {
+              jumps.excluded_at(x, y, probe, &within).is_some()
+            }) {
+              return None;
+            }
             plot3d_surface_point(&compiled, surface_gaps[surface_idx], x, y)
           };
           let inside = |p: &[f64; 3]| {
@@ -5908,21 +6433,6 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     call("Graphics3D", structure_args)
   };
 
-  // The branch-cut fields of each surface that `Exclusions -> Automatic`
-  // cuts it open along (`None` without any).
-  let all_jump_fields: Vec<Option<Vec<Expr>>> =
-    if crate::functions::plot::automatic_exclusions_enabled(&args[3..]) {
-      bodies
-        .iter()
-        .map(|body| {
-          Some(surface_branch_cut_fields(body, &xvar, &yvar))
-            .filter(|fields| !fields.is_empty())
-        })
-        .collect()
-    } else {
-      vec![None; bodies.len()]
-    };
-
   let nx = |x: f64| -> f64 { box_coord(0, x) };
   let ny = |y: f64| -> f64 { box_coord(1, y) };
   let nz = |z: f64| -> f64 { box_coord(2, z.clamp(z_lo, z_hi)) };
@@ -5951,8 +6461,22 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for (surface_idx, grid) in grids.iter().enumerate() {
     let compiled =
       crate::functions::plot::PlotBody2::new(bodies[surface_idx], &xvar, &yvar);
+    // The points on the boundary of a condition the surface jumps at are
+    // left out, as in the sampling grid.
+    let excluded = SurfaceJumps::of_conditions(
+      all_jump_fields[surface_idx].as_deref(),
+      bodies[surface_idx],
+      &xvar,
+      &yvar,
+    );
     // The surface point over (x, y), or `None` where it is undefined.
     let surface_at = |x: f64, y: f64| -> Option<[f64; 3]> {
+      if excluded
+        .as_ref()
+        .is_some_and(|jumps| jumps.excluded_at(x, y, probe, &within).is_some())
+      {
+        return None;
+      }
       plot3d_surface_point(&compiled, surface_gaps[surface_idx], x, y)
     };
     let inside = |p: &[f64; 3]| {
@@ -6109,6 +6633,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         });
         all_triangles.push(Triangle {
           polygon: false,
+          explicit_opacity: false,
           boundary: [true; 3],
           edge_color: None,
           edge_opacity: 1.0,
@@ -6120,6 +6645,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           opacity,
           texture: None,
           vertex_colors: None,
+          face_light: None,
         });
       };
 
@@ -6273,6 +6799,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                   };
                   all_triangles.push(Triangle {
                     polygon: false,
+                    explicit_opacity: false,
                     boundary: [true; 3],
                     edge_color: None,
                     edge_opacity: 1.0,
@@ -6284,6 +6811,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                     opacity,
                     texture: None,
                     vertex_colors: None,
+                    face_light: None,
                   });
                 }
               }
@@ -6434,6 +6962,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           };
           all_triangles.push(Triangle {
             polygon: false,
+            explicit_opacity: false,
             boundary: [false; 3],
             edge_color: None,
             edge_opacity: 1.0,
@@ -6445,6 +6974,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             opacity,
             texture: None,
             vertex_colors: None,
+            face_light: None,
           });
         }
       }
@@ -6770,12 +7300,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A `PlotLabel` sets a title above the finished picture.
   let svg = with_plot_label(svg, args, svg_width, svg_height);
   // `PlotLegends` sets a swatch per surface beside the picture.
-  let svg = match plot3d_legend(&args[3..], &bodies) {
-    Some((labels, colors, position)) => {
-      with_plot3d_legend(svg, &labels, &colors, position)
-    }
-    None => svg,
-  };
+  let svg = with_surface_plot_legend(svg, &args[3..], &bodies);
 
   Ok(crate::plot3d_result_with_structure(svg, structure))
 }
@@ -6924,11 +7449,53 @@ pub(crate) fn plot3d_legend_entries(
 
 /// Set a surface plot's swatch legend (see [`plot3d_legend`]) beside the
 /// picture, or in a row below or above it when it is `Placed` there.
+/// A surface plot's `svg` with the swatch legend its `PlotLegends` option
+/// (among `options`) asks for beside it, one entry per surface of
+/// `bodies` (see [`plot3d_legend`]); unchanged without that option.
+pub(crate) fn with_surface_plot_legend(
+  svg: String,
+  options: &[Expr],
+  bodies: &[&Expr],
+) -> String {
+  match plot3d_legend(options, bodies) {
+    Some((labels, colors, position)) => with_plot3d_legend(
+      svg,
+      &labels,
+      &colors,
+      position,
+      &plot3d_legend_decor(options),
+    ),
+    None => svg,
+  }
+}
+
+/// The title and frame the `PlotLegends` option among a surface plot's
+/// `options` asks for: `LegendLabel` and `LegendFunction -> Frame` of a
+/// `SwatchLegend[…]` (or another `XLegend[…]`).
+pub(crate) fn plot3d_legend_decor(
+  options: &[Expr],
+) -> crate::functions::chart::LegendDecor {
+  let spec = options.iter().find_map(|o| match o {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PlotLegends") => {
+      Some(replacement.as_ref())
+    }
+    _ => None,
+  });
+  spec.map_or_default(|spec| crate::functions::chart::LegendDecor {
+    title: crate::functions::plot::legend_label(spec),
+    framed: crate::functions::plot::legend_flags(spec).2,
+  })
+}
+
 pub(crate) fn with_plot3d_legend(
   svg: String,
   labels: &[String],
   colors: &[(u8, u8, u8)],
   position: crate::functions::plot::LegendPosition,
+  decor: &crate::functions::chart::LegendDecor,
 ) -> String {
   use crate::functions::plot::LegendPosition;
   let color = |i: usize| colors.get(i).copied().unwrap_or((0, 0, 0));
@@ -6941,7 +7508,9 @@ pub(crate) fn with_plot3d_legend(
         position == LegendPosition::Top,
       )
     }
-    _ => crate::functions::chart::with_chart_legend(svg, labels, color),
+    _ => crate::functions::chart::with_chart_legend_decorated(
+      svg, labels, color, false, false, decor,
+    ),
   }
 }
 
@@ -6953,9 +7522,19 @@ pub(crate) fn paints_flat(t: &Triangle) -> bool {
     .is_none_or(|corners| corners.iter().all(|&c| c == t.color))
 }
 
+/// Whether two triangles are filled the same way: as pieces of one face
+/// under the same [`FaceLight`], or in the same flat color.
+fn painted_alike(a: &Triangle, b: &Triangle) -> bool {
+  match (&a.face_light, &b.face_light) {
+    (Some(x), Some(y)) => std::sync::Arc::ptr_eq(x, y),
+    (None, None) => a.color == b.color,
+    _ => false,
+  }
+}
+
 /// The triangles from `tris[start]` on that are painted as one translucent
-/// flat face: each next triangle in the draw order has the same color,
-/// opacity and outline style, carries no gradient or texture, and shares
+/// flat face (or one face lit by a [`FaceLight`], translucent or not): each
+/// next triangle in the draw order has the same color or light, opacity and outline style, carries no gradient or texture, and shares
 /// a projected edge with a triangle already in the run (the pieces of a
 /// fan-triangulated polygon). A single triangle when nothing joins it.
 pub(crate) fn translucent_face_run(
@@ -6965,8 +7544,7 @@ pub(crate) fn translucent_face_run(
   let first = &tris[start];
   let flat = |t: &Triangle| {
     t.opacity > 0.0
-      && t.opacity < 1.0
-      && paints_flat(t)
+      && (t.face_light.is_some() || t.opacity < 1.0 && paints_flat(t))
       && t.texture.is_none()
       && t.boundary != [true; 3]
   };
@@ -6984,7 +7562,7 @@ pub(crate) fn translucent_face_run(
   while end < tris.len() {
     let t = &tris[end];
     let joins = flat(t)
-      && t.color == first.color
+      && painted_alike(t, first)
       && t.opacity == first.opacity
       && t.edge_color == first.edge_color
       && t.edge_opacity == first.edge_opacity
@@ -7656,17 +8234,21 @@ fn generate_svg(
       {
         let line = sorted_mesh[mi];
         behind.push_str(&mesh_svg(line));
-        behind_segments.push(line.projected.map(|(px, py)| to_svg(px, py)));
+        behind_segments.push(LineMark::line(
+          line.projected.map(|(px, py)| to_svg(px, py)),
+        ));
         mi += 1;
       }
       // Emit the face-grid pieces and box edges that are further from the
       // camera than this triangle
       while gi < grid_edges.len() && grid_edges[gi].depth >= tri.depth {
         behind.push_str(&grid_edge_svg(&grid_edges[gi]));
-        behind_segments.push(grid_edges[gi].endpoints.map(|p| {
-          let (px, py) = project(p, camera);
-          to_svg(px, py)
-        }));
+        behind_segments.push(LineMark::line(grid_edges[gi].endpoints.map(
+          |p| {
+            let (px, py) = project(p, camera);
+            to_svg(px, py)
+          },
+        )));
         gi += 1;
       }
       while ei < sorted_edges.len() && sorted_edges[ei].depth >= tri.depth {
@@ -7680,7 +8262,7 @@ fn generate_svg(
           project(edge.endpoints[1], camera).1,
         );
         behind.push_str(&box_edge_svg(edge, (ex0, ey0), (ex1, ey1)));
-        behind_segments.push([(ex0, ey0), (ex1, ey1)]);
+        behind_segments.push(LineMark::line([(ex0, ey0), (ex1, ey1)]));
         ei += 1;
       }
       let layered = mesh_mode != MeshMode::All
@@ -9691,10 +10273,22 @@ fn evaluate_vector3d(
   None
 }
 
+/// How the length of a `VectorPlot3D` arrow follows its vector's magnitude.
+#[derive(Clone, Copy, PartialEq)]
+enum ArrowLengths {
+  /// Every arrow is as long as the longest one; only the color shows the
+  /// magnitude (the default, `VectorScaling -> None`).
+  Uniform,
+  /// `VectorScaling -> Automatic`: longer for larger magnitudes.
+  Scaled,
+  /// The legacy `VectorScale`: proportional to the magnitude.
+  Proportional,
+}
+
 /// `VectorPlot3D`'s default picture: one `Arrow[Tube[{a, b}], r]` per sample
 /// point (the cell centers of an `n`³ grid, or the given points), its
-/// length proportional to the magnitude (the longest 0.7 of a cell, or
-/// `scale` box sides under `VectorScale -> scale`), drawn through
+/// length set by `lengths` (the longest as Wolfram's for `n` points per
+/// side, or `scale` box sides under `VectorScale -> scale`), drawn through
 /// `Graphics3D` with Wolfram's axes and 1 x 1 x 1 box.
 #[allow(clippy::too_many_arguments)]
 fn vector_plot3d_solid(
@@ -9705,7 +10299,7 @@ fn vector_plot3d_solid(
   scale: Option<f64>,
   color_function: Option<&ColorFn>,
   color_scaling: bool,
-  uniform_lengths: bool,
+  lengths: ArrowLengths,
   styles: &[Vec<Expr>],
   opts: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -9762,11 +10356,19 @@ fn vector_plot3d_solid(
   );
   // In box units each axis spans 1 (BoxRatios {1, 1, 1}), so lengths are
   // measured on the box, then mapped back to data per axis.
-  let cell = 1.0 / n as f64;
+  // Wolfram fits `across` arrows along a side for `VectorPoints -> n`: its
+  // longest arrow is 0.225, 0.18, 0.164, 0.155, 0.15 of the side for
+  // `n = 2 … 6` and `0.9 / n` from there on.
+  let across = if n < 2 {
+    2.0
+  } else if n < 6 {
+    7.0 - 6.0 / n as f64
+  } else {
+    n as f64
+  };
   // `VectorScale -> s` keeps the solid arrows and only resizes them: the
   // longest becomes `s` of the box side.
-  let longest = scale.filter(|s| *s > 0.0).unwrap_or(0.7 * cell);
-  let length_per = longest / m_hi;
+  let longest = scale.filter(|s| *s > 0.0).unwrap_or(0.9 / across);
   // Wolfram sizes every arrow by the longest one, `L` (in box units): an
   // `Arrowheads` size of `0.3 L` -- a fraction of the box's diagonal, so
   // the head of the longest arrow covers about two thirds of it -- and a
@@ -9791,21 +10393,21 @@ fn vector_plot3d_solid(
     ),
   ];
   for ((f, p, v, m), cargs) in samples.iter().zip(&color_args) {
-    // A `None` scaling function (`VectorScale -> {s, aspect, None}`) draws
-    // every arrow as long as the longest one.
-    let per = if uniform_lengths {
-      longest / m
-    } else {
-      length_per
-    };
-    let half = [0, 1, 2].map(|d| 0.5 * v[d] * per * sides[d]);
-    let a = [p[0] - half[0], p[1] - half[1], p[2] - half[2]];
-    let b = [p[0] + half[0], p[1] + half[1], p[2] + half[2]];
     let t = if m_hi > m_lo {
       (m - m_lo) / (m_hi - m_lo)
     } else {
       1.0
     };
+    let per = match lengths {
+      ArrowLengths::Uniform => longest / m,
+      ArrowLengths::Scaled => {
+        longest * crate::functions::field_plot::automatic_vector_scaling(t) / m
+      }
+      ArrowLengths::Proportional => longest / m_hi,
+    };
+    let half = [0, 1, 2].map(|d| 0.5 * v[d] * per * sides[d]);
+    let a = [p[0] - half[0], p[1] - half[1], p[2] - half[2]];
+    let b = [p[0] + half[0], p[1] + half[1], p[2] + half[2]];
     let function_color = color_function
       .filter(|_| bodies.len() == 1)
       .and_then(|cf| cf.directive(cargs, t));
@@ -9867,6 +10469,7 @@ fn vector_plot3d_solid(
   const PLOT_ONLY: &[&str] = &[
     "VectorPoints",
     "VectorScale",
+    "VectorScaling",
     "VectorStyle",
     "VectorMarkers",
     "ColorFunction",
@@ -9889,13 +10492,22 @@ fn vector_plot3d_solid(
     ));
   }
   if !named("PlotRange") {
+    // Automatic sample points widen the range by half the distance between
+    // two of the `across` arrows on each end, so arrows at the border fit
+    // (`{x, -1, 1}` spans ±1.222 for `VectorPoints -> 4`, ±1.2 by default).
+    let margin = if points.is_some() {
+      0.0
+    } else {
+      0.5 / (across - 1.0)
+    };
     g_args.push(rule_expr(
       id_expr("PlotRange"),
       Expr::List(
         [(x0, x1), (y0, y1), (z0, z1)]
           .iter()
           .map(|(lo, hi)| {
-            Expr::List(vec![Expr::Real(*lo), Expr::Real(*hi)].into())
+            let pad = margin * (hi - lo);
+            Expr::List(vec![Expr::Real(lo - pad), Expr::Real(hi + pad)].into())
           })
           .collect::<Vec<_>>()
           .into(),
@@ -9951,7 +10563,8 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut vector_markers = "Arrow"; // "Arrow" or "Tube"
   let mut vector_points: Option<Vec<(f64, f64, f64)>> = None;
   let mut vector_scale: Option<f64> = None;
-  let mut uniform_lengths = false;
+  let mut legacy_lengths: Option<ArrowLengths> = None;
+  let mut lengths = ArrowLengths::Uniform;
   let mut vector_grid: Option<usize> = None;
   let mut color_function: Option<ColorFn> = None;
   let mut vector_color_function_given = false;
@@ -10040,9 +10653,18 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // of the plot's overall width, overriding the automatic
         // one-grid-cell-relative sizing below.
         "VectorScale" => {
-          uniform_lengths = matches!(replacement.as_ref(),
-            Expr::List(items) if matches!(items.get(2),
-              Some(Expr::Identifier(n)) if n == "None"));
+          // A `None` scaling function (`{s, aspect, None}`) draws every
+          // arrow as long as the longest one.
+          legacy_lengths = match replacement.as_ref() {
+            Expr::Identifier(n) if n == "Automatic" => None,
+            Expr::List(items)
+              if matches!(items.get(2),
+              Some(Expr::Identifier(n)) if n == "None") =>
+            {
+              Some(ArrowLengths::Uniform)
+            }
+            _ => Some(ArrowLengths::Proportional),
+          };
           let first = match replacement.as_ref() {
             Expr::List(items) => items.first().cloned(),
             other => Some(other.clone()),
@@ -10054,6 +10676,17 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }) {
             vector_scale = Some(v);
           }
+        }
+        // `VectorScaling -> Automatic` lets the lengths grow with the
+        // magnitude; by default all arrows are equally long.
+        "VectorScaling" => {
+          lengths = if matches!(replacement.as_ref(),
+            Expr::Identifier(v) if v == "Automatic")
+          {
+            ArrowLengths::Scaled
+          } else {
+            ArrowLengths::Uniform
+          };
         }
         // `VectorStyle -> {color, Thickness[t], Arrowheads[a]}` (one style
         // for every field) or `{style1, style2, …}` (one per field, for a
@@ -10090,7 +10723,7 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       vector_scale,
       color_function.as_ref(),
       color_scaling,
-      uniform_lengths,
+      legacy_lengths.unwrap_or(lengths),
       &style_directives,
       &args[4..],
     );
@@ -12275,6 +12908,7 @@ enum TubeCaps {
 
 /// A 3D primitive for Graphics3D
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools)]
 struct StyleState3D {
   color: Option<(u8, u8, u8)>,
   /// `FaceForm[front, back]`: the color of faces turned away from the
@@ -12284,6 +12918,9 @@ struct StyleState3D {
   /// undrawn, so a see-through solid shows its near wall alone.
   back_faces: bool,
   opacity: f64,
+  /// Whether an `Opacity` directive (or a translucent color) set the
+  /// opacity faces are drawn with, even if only to 1.
+  opacity_given: bool,
   /// Stroke width in pixels for Line3D primitives. None means
   /// [`DEFAULT_LINE_3D_WIDTH`].
   thickness: Option<f64>,
@@ -12340,6 +12977,12 @@ struct StyleState3D {
   /// `VertexColors` of the polygon or line being added: one RGB color per
   /// vertex, blended across the face (or along the line) between them.
   vertex_colors: Option<std::sync::Arc<Vec<(f64, f64, f64)>>>,
+  /// The opacity of each vertex of `vertex_colors`, when the colors carry
+  /// alphas that differ (`{r, g, b, a}` or `RGBColor[r, g, b, a]`): each
+  /// triangle of the face is drawn with the mean opacity of its corners.
+  /// `None` when the colors are opaque or share one opacity (then folded
+  /// into `opacity`).
+  vertex_alphas: Option<std::sync::Arc<Vec<f64>>>,
   /// `VertexNormals` of the polygon being added: one normal per vertex,
   /// lighting each corner with its own normal so a mesh of flat facets
   /// shades as the smooth surface it samples.
@@ -12432,6 +13075,7 @@ impl StyleState3D {
       }
       None => self.opacity = opacity,
     }
+    self.opacity_given = true;
   }
 }
 
@@ -12442,6 +13086,7 @@ impl Default for StyleState3D {
       back_color: None,
       back_faces: true,
       opacity: 1.0,
+      opacity_given: false,
       thickness: None,
       caps: TubeCaps::Round,
       edges: true,
@@ -12458,6 +13103,7 @@ impl Default for StyleState3D {
       texture: None,
       texture_coords: None,
       vertex_colors: None,
+      vertex_alphas: None,
       vertex_normals: None,
       arrowheads: None,
       font_size: None,
@@ -12802,6 +13448,7 @@ fn apply_3d_directive(expr: &Expr, style: &mut StyleState3D) -> bool {
     }
     style.color = front.color.or(base_color);
     style.opacity = face_opacity.unwrap_or(base_opacity);
+    style.opacity_given |= front.opacity_given;
     style.face_form = Some(FaceFormOverride {
       color: front.color,
       opacity: face_opacity,
@@ -13464,6 +14111,159 @@ impl Scene {
     Scene {
       frame: camera.view_frame(),
       lighting: lighting_option(opts),
+    }
+  }
+}
+
+/// The lighting of a flat face under a `"Point"` or `"Spot"` light, whose
+/// direction and distance change from one spot of the face to the next, so
+/// that no single color fits it. Wolfram lights such a face pixel by pixel.
+pub(crate) struct FaceLight {
+  base_color: (u8, u8, u8),
+  style: std::sync::Arc<StyleState3D>,
+  normal: [f64; 3],
+  scene: std::sync::Arc<Scene>,
+}
+
+impl FaceLight {
+  /// The most pieces an edge of a triangle is cut into to follow the light.
+  const MAX_CUTS: usize = 16;
+  /// Pieces are not cut shorter than this on screen (in pixels).
+  const MIN_PIECE_PX: f64 = 8.0;
+  /// How far (of 255) the color blended across a piece may be off.
+  const TOLERANCE: f64 = 5.0;
+
+  fn color_at(&self, at: Point3D) -> (u8, u8, u8) {
+    shade_facet(
+      SurfaceDefault::Plain(self.base_color),
+      None,
+      Some(&self.style),
+      self.normal,
+      at,
+      &self.scene,
+    )
+    .0
+  }
+
+  /// The spot `i / n` of the way from the first to the second corner of
+  /// `world` and `j / n` of the way from the first to the third.
+  fn spot(world: &[Point3D; 3], i: usize, j: usize, n: usize) -> Point3D {
+    let (u, v) = (i as f64 / n as f64, j as f64 / n as f64);
+    let [a, b, c] = world;
+    let at = |a: f64, b: f64, c: f64| a + u * (b - a) + v * (c - a);
+    Point3D {
+      x: at(a.x, b.x, c.x),
+      y: at(a.y, b.y, c.y),
+      z: at(a.z, b.z, c.z),
+    }
+  }
+
+  /// The corners of the `n * n` equal pieces of a triangle, as the grid
+  /// positions [`Self::spot`] takes.
+  fn pieces(n: usize) -> impl Iterator<Item = [(usize, usize); 3]> {
+    (0..n).flat_map(move |i| {
+      (0..n - i).flat_map(move |j| {
+        let lower = [(i, j), (i + 1, j), (i, j + 1)];
+        let upper = [(i + 1, j), (i + 1, j + 1), (i, j + 1)];
+        std::iter::once(lower).chain((i + j + 2 <= n).then_some(upper))
+      })
+    })
+  }
+
+  /// How many pieces each edge of the triangle `world`, drawn at `screen`,
+  /// must be cut into for the colors blended across the pieces to follow
+  /// the light.
+  fn cuts(&self, world: &[Point3D; 3], screen: &[(f64, f64); 3]) -> usize {
+    let longest = (0..3)
+      .map(|k| {
+        let (a, b) = (screen[k], screen[(k + 1) % 3]);
+        (b.0 - a.0).hypot(b.1 - a.1)
+      })
+      .fold(0.0, f64::max);
+    let mut most = 1;
+    while most < Self::MAX_CUTS
+      && longest >= 2.0 * most as f64 * Self::MIN_PIECE_PX
+    {
+      most *= 2;
+    }
+    if most == 1 {
+      return 1;
+    }
+    let row = most + 1;
+    let mut colors = vec![[0.0; 3]; row * row];
+    for i in 0..=most {
+      for j in 0..=most - i {
+        let (r, g, b) = self.color_at(Self::spot(world, i, j, most));
+        colors[i * row + j] = [f64::from(r), f64::from(g), f64::from(b)];
+      }
+    }
+    let color = |(i, j): (usize, usize)| colors[i * row + j];
+    let mut n = 1;
+    // Cutting a piece in half adds the midpoints of its edges; every finer
+    // sample is compared with the blend across the piece it lies in.
+    while n < most {
+      let step = most / n;
+      let fits = Self::pieces(n).all(|corners| {
+        let [p, q, r] = corners.map(|(i, j)| (i * step, j * step));
+        let [cp, cq, cr] = [p, q, r].map(color);
+        Self::pieces(step).flatten().all(|(a, b)| {
+          let along = |p: usize, q: usize, r: usize| {
+            (p * (step - a - b) + q * a + r * b) / step
+          };
+          let c = color((along(p.0, q.0, r.0), along(p.1, q.1, r.1)));
+          let (u, v) = (a as f64 / step as f64, b as f64 / step as f64);
+          (0..3).all(|k| {
+            let blend = cp[k] + u * (cq[k] - cp[k]) + v * (cr[k] - cp[k]);
+            (c[k] - blend).abs() <= Self::TOLERANCE
+          })
+        })
+      });
+      if fits {
+        break;
+      }
+      n *= 2;
+    }
+    n
+  }
+
+  /// Fill the triangles `worlds` of the face, blending the lit colors
+  /// across pieces small enough to follow the light. All are cut alike, so
+  /// the pieces of neighbors meet corner to corner.
+  fn paint(
+    &self,
+    svg: &mut String,
+    worlds: &[[Point3D; 3]],
+    opacity: f64,
+    on_screen: &dyn Fn(Point3D) -> (f64, f64),
+    gradients: &mut crate::functions::smooth_shading::GradientDefs,
+  ) {
+    let n = worlds
+      .iter()
+      .map(|w| self.cuts(w, &w.map(on_screen)))
+      .max()
+      .unwrap_or(1);
+    let mut facets = Vec::with_capacity(worlds.len() * n * n);
+    for world in worlds {
+      for piece in Self::pieces(n) {
+        let spots = piece.map(|(i, j)| Self::spot(world, i, j, n));
+        let corners = spots.map(on_screen);
+        let colors = spots.map(|p| self.color_at(p));
+        let paint =
+          gradients.paint(svg, corners, colors).unwrap_or_else(|| {
+            let (r, g, b) = average_color(colors);
+            format!("rgb({r},{g},{b})")
+          });
+        facets.push(LayerFacet { corners, paint });
+      }
+    }
+    // A translucent face is painted opaque inside one translucent group, so
+    // the overlap of its pieces does not show.
+    if opacity < 1.0 {
+      svg.push_str(&format!("<g opacity=\"{opacity}\">\n"));
+      paint_facets(svg, &facets, false);
+      svg.push_str("</g>\n");
+    } else {
+      paint_facets(svg, &facets, true);
     }
   }
 }
@@ -15094,13 +15894,16 @@ fn transformed_surface_normals(
 /// With `colors` (the complex's `VertexColors`, one color per point) each
 /// `Polygon` facet carries the colors of its own corners as
 /// `VertexColors`, blended across it (and its mean color as a plain
-/// directive). With `tex` (its `VertexTextureCoordinates`, one `(u, v)`
+/// directive). With `alphas` (the colors' opacities, one per point, when
+/// they differ) each facet's corner colors carry their opacity as
+/// `{r, g, b, a}`. With `tex` (its `VertexTextureCoordinates`, one `(u, v)`
 /// per point) and `normals` (its `VertexNormals`) each facet likewise
 /// carries the coordinates and normals of its own corners.
 fn resolve_complex_indices(
   expr: &Expr,
   points: &[Expr],
   colors: Option<&[(f64, f64, f64)]>,
+  alphas: Option<&[f64]>,
   tex: Option<&[(f64, f64)]>,
   normals: Option<&[[f64; 3]]>,
 ) -> Expr {
@@ -15150,8 +15953,20 @@ fn resolve_complex_indices(
         && !args.is_empty()
         && (colors.is_some() || tex.is_some() || normals.is_some()) =>
     {
-      let corner_colors: Option<Vec<[f64; 3]>> =
-        colors.map(|c| c.iter().map(|&(r, g, b)| [r, g, b]).collect());
+      let corner_colors: Option<Vec<Vec<f64>>> = colors.map(|c| {
+        c.iter()
+          .enumerate()
+          .map(|(i, &(r, g, b))| match alphas.and_then(|a| a.get(i)) {
+            Some(&a) => vec![r, g, b, a],
+            None => vec![r, g, b],
+          })
+          .collect()
+      });
+      let color_slices: Option<Vec<&[f64]>> = corner_colors
+        .as_ref()
+        .map(|c| c.iter().map(Vec::as_slice).collect());
+      let normal_slices: Option<Vec<&[f64]>> =
+        normals.map(|n| n.iter().map(<[f64; 3]>::as_slice).collect());
       let facet = |indices: &Expr| -> Expr {
         // Not `args.to_vec()`: that copied every facet's indices for each
         // facet.
@@ -15182,7 +15997,7 @@ fn resolve_complex_indices(
           }
         }
         // The corner colors and normals of this facet, as bare triples.
-        let per_corner = |name: &str, values: &[[f64; 3]]| -> Option<Expr> {
+        let per_corner = |name: &str, values: &[&[f64]]| -> Option<Expr> {
           let Expr::List(items) = indices else {
             return None;
           };
@@ -15204,12 +16019,12 @@ fn resolve_complex_indices(
             Expr::List(picked?.into()),
           ))
         };
-        if let Some(colors) = &corner_colors
+        if let Some(colors) = &color_slices
           && let Some(rule) = per_corner("VertexColors", colors)
         {
           new_args.push(rule);
         }
-        if let Some(normals) = normals
+        if let Some(normals) = &normal_slices
           && let Some(rule) = per_corner("VertexNormals", normals)
         {
           new_args.push(rule);
@@ -15245,7 +16060,9 @@ fn resolve_complex_indices(
         Expr::FunctionCall { name: inner, .. }
           if name == "Arrow" && matches!(inner.as_str(), "Tube" | "Line") =>
         {
-          resolve_complex_indices(&args[0], points, colors, tex, normals)
+          resolve_complex_indices(
+            &args[0], points, colors, alphas, tex, normals,
+          )
         }
         first => substitute(first, points),
       };
@@ -15266,7 +16083,7 @@ fn resolve_complex_indices(
         .enumerate()
         .map(|(i, a)| match a {
           Expr::Integer(_) if slots.contains(&i) => substitute(a, points),
-          _ => resolve_complex_indices(a, points, colors, tex, normals),
+          _ => resolve_complex_indices(a, points, colors, alphas, tex, normals),
         })
         .collect();
       Expr::FunctionCall {
@@ -15277,7 +16094,9 @@ fn resolve_complex_indices(
     Expr::List(items) => Expr::List(
       items
         .iter()
-        .map(|e| resolve_complex_indices(e, points, colors, tex, normals))
+        .map(|e| {
+          resolve_complex_indices(e, points, colors, alphas, tex, normals)
+        })
         .collect::<Vec<_>>()
         .into(),
     ),
@@ -15285,7 +16104,9 @@ fn resolve_complex_indices(
       name: name.clone(),
       args: args
         .iter()
-        .map(|e| resolve_complex_indices(e, points, colors, tex, normals))
+        .map(|e| {
+          resolve_complex_indices(e, points, colors, alphas, tex, normals)
+        })
         .collect::<Vec<_>>()
         .into(),
     },
@@ -15294,10 +16115,11 @@ fn resolve_complex_indices(
 }
 
 /// The per-point colors of a `GraphicsComplex`'s `VertexColors -> {…}`
-/// option, as unit-range RGB triples.
-fn complex_vertex_colors(
-  options: &[Expr],
-) -> Option<(Vec<(f64, f64, f64)>, Option<f64>)> {
+/// option, as unit-range RGB triples, with their opacity: one shared by
+/// every point, or (when the points' alphas differ) one per point.
+type VertexPalette = (Vec<(f64, f64, f64)>, Option<f64>, Option<Vec<f64>>);
+
+fn complex_vertex_colors(options: &[Expr]) -> Option<VertexPalette> {
   fn color(expr: &Expr) -> Option<crate::functions::graphics::Color> {
     match expr {
       Expr::FunctionCall { name, args } if name == "Directive" => {
@@ -15320,11 +16142,22 @@ fn complex_vertex_colors(
     if !matches!(pattern.as_ref(), Expr::Identifier(k) if k == "VertexColors") {
       return None;
     }
-    // A list of bare numeric triples (what a resolved complex facet
-    // carries) needs no evaluation.
+    // A list of bare numeric triples or quadruples (what a resolved
+    // complex facet carries) needs no evaluation.
     let numeric = |c: &Expr| {
-      matches!(c, Expr::List(rgb) if rgb.len() == 3
+      matches!(c, Expr::List(rgb) if (rgb.len() == 3 || rgb.len() == 4)
         && rgb.iter().all(|v| matches!(v, Expr::Real(_) | Expr::Integer(_))))
+    };
+    // A bare `{r, g, b}` triple or `{r, g, b, a}` quadruple of numbers (what
+    // a stored complex holds) is an RGB(A) color too.
+    let bare = |c: &Expr| -> Option<Vec<f64>> {
+      match c {
+        Expr::List(rgb) if rgb.len() == 3 || rgb.len() == 4 => rgb
+          .iter()
+          .map(crate::functions::math_ast::expr_to_f64)
+          .collect(),
+        _ => None,
+      }
     };
     let value = match replacement.as_ref() {
       Expr::List(items) if items.iter().all(numeric) => {
@@ -15338,15 +16171,7 @@ fn complex_vertex_colors(
     let colors = items
       .iter()
       .map(|c| {
-        // A bare `{r, g, b}` triple (what a stored complex holds) is an
-        // RGB color too.
-        if let Expr::List(rgb) = c
-          && rgb.len() == 3
-          && let Some(v) = rgb
-            .iter()
-            .map(crate::functions::math_ast::expr_to_f64)
-            .collect::<Option<Vec<f64>>>()
-        {
+        if let Some(v) = bare(c) {
           return Some((v[0], v[1], v[2]));
         }
         color(c).map(|c| (c.r, c.g, c.b))
@@ -15357,16 +16182,24 @@ fn complex_vertex_colors(
         })
       })
       .collect::<Option<Vec<_>>>()?;
-    let opacity = items
+    let alphas: Vec<f64> = items
       .iter()
       .map(|c| {
+        if let Some(v) = bare(c) {
+          return v.get(3).map_or(1.0, |a| a.clamp(0.0, 1.0));
+        }
         let mut style = StyleState3D::default();
         apply_3d_directive(c, &mut style);
         style.opacity
       })
+      .collect();
+    let uniform = alphas
+      .iter()
+      .copied()
       .reduce(|a, b| if a == b { a } else { f64::NAN })
       .filter(|a| a.is_finite());
-    Some((colors, opacity))
+    let per_vertex = uniform.is_none().then_some(alphas);
+    Some((colors, uniform, per_vertex))
   })
 }
 
@@ -16005,14 +16838,17 @@ fn collect_3d_primitives_styled(
                 c.truncate(pts.len());
                 std::sync::Arc::new(c)
               });
-            let palette = complex_vertex_colors(&args[1..]);
-            if let Some((_, Some(alpha))) = &palette {
+            let palette = complex_vertex_colors(&args[1..])
+              .filter(|p| p.0.len() == pts.len());
+            if let Some((_, Some(alpha), _)) = &palette {
               style.opacity *= alpha;
             }
-            style.vertex_colors = palette
-              .map(|p| p.0)
-              .filter(|c| c.len() == pts.len())
-              .map(std::sync::Arc::new);
+            let (colors, alphas) = match palette {
+              Some((colors, _, alphas)) => (Some(colors), alphas),
+              None => (None, None),
+            };
+            style.vertex_colors = colors.map(std::sync::Arc::new);
+            style.vertex_alphas = alphas.map(std::sync::Arc::new);
             style.vertex_normals = parse_vertex_normals3d(&args[1..])
               .filter(|n| n.len() == pts.len())
               .map(std::sync::Arc::new);
@@ -16915,10 +17751,13 @@ fn collect_3d_primitives_styled(
           if let Ok(Expr::List(ref points)) = evaluate_expr_to_expr(&args[0]) {
             let palette = complex_vertex_colors(&args[2..]);
             let saved = style.clone();
-            if let Some((_, Some(alpha))) = &palette {
+            if let Some((_, Some(alpha), _)) = &palette {
               style.opacity *= alpha;
             }
-            let colors = palette.map(|p| p.0);
+            let (colors, alphas) = match palette {
+              Some((colors, _, alphas)) => (Some(colors), alphas),
+              None => (None, None),
+            };
             let tex = parse_texture_coords3d(&args[2..]);
             let normals = parse_vertex_normals3d(&args[2..])
               .filter(|n| n.len() == points.len());
@@ -16926,6 +17765,7 @@ fn collect_3d_primitives_styled(
               &args[1],
               points,
               colors.as_deref(),
+              alphas.as_deref().filter(|a| a.len() == points.len()),
               tex.as_deref(),
               normals.as_deref(),
             );
@@ -21870,7 +22710,13 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Expr::Graphics { svg, .. } = &mut result
   {
     crate::remove_captured_graphics(svg);
-    *svg = with_plot3d_legend(std::mem::take(svg), &labels, &colors, position);
+    *svg = with_plot3d_legend(
+      std::mem::take(svg),
+      &labels,
+      &colors,
+      position,
+      &plot3d_legend_decor(options.get(1..).unwrap_or_default()),
+    );
     crate::capture_graphics(svg);
   }
   Ok(result)
@@ -22512,10 +23358,10 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     );
     prims.extend(cut_rims);
 
-    // Points outside the box are not drawn. Text is not clipped by the
-    // box: a label anchored just past an explicit range (e.g. an axis name
-    // at `{3, 0, 0}` with `PlotRange -> {{0, 2.5}, …}`) is still drawn, as
-    // in Wolfram; one anchored far outside simply lands off the canvas.
+    // Points, and labels whose anchor lies outside the box, are not drawn:
+    // `Show` of a torus `ParametricPlot3D` with `Text` set 0.3 above
+    // points on its surface drops the labels that rise past the plot's
+    // padded height and keeps the ones that stay below it.
     let slack = |(lo, hi): (f64, f64)| 1e-9 * (hi - lo).abs().max(1.0);
     let inside_range = |p: &Point3D| {
       [p.x, p.y, p.z]
@@ -22533,6 +23379,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     prims.retain(|p| match p {
       Primitive3D::Point3DPrim { points, .. } => !points.is_empty(),
+      Primitive3D::Text3D { pos, .. } => inside_range(pos),
       _ => true,
     });
   }
@@ -22837,7 +23684,15 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `axis_scale` divides them back out where they are drawn.
   let mut axis_scale = [1.0_f64; 3];
   if let Some(ratios) = box_ratios {
-    let bounds = plot_range.unwrap_or_else(|| primitives_bounds(&prims));
+    // The ratios are those of the displayed box, padding included: with
+    // `PlotRange -> {{0, 100}, {0, 10}, {0, 180}}`, `PlotRangePadding ->
+    // {10, 1, 0}` and `BoxRatios -> {1, 1, 1}` Wolfram draws the
+    // 120 × 12 × 180 box as a cube.
+    let bounds = displayed_box_3d(
+      plot_range.unwrap_or_else(|| primitives_bounds(&prims)),
+      explicit_axes,
+      range_padding,
+    );
     let extents = [
       bounds[0].1 - bounds[0].0,
       bounds[1].1 - bounds[1].0,
@@ -22876,6 +23731,21 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           range[i] = (range[i].0 * axis_scale[i], range[i].1 * axis_scale[i]);
         }
         anchored_bounds.set(Some(range));
+      }
+      // An absolute padding is a length in plot coordinates, so it is
+      // scaled along with them; a `Scaled` one is a fraction of the box
+      // and stays as it is.
+      if let Some(pads) = range_padding.as_mut() {
+        let scale = |pad: RangePad, k: f64| match pad {
+          RangePad::Absolute(p) => RangePad::Absolute(p * k),
+          other => other,
+        };
+        for i in 0..3 {
+          pads[i] = (
+            scale(pads[i].0, axis_scale[i]),
+            scale(pads[i].1, axis_scale[i]),
+          );
+        }
       }
     }
   }
@@ -22918,7 +23788,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A face without a color directive is white; the colored default
   // lights are what tint it.
   let base_color = (0xFF_u8, 0xFF_u8, 0xFF_u8);
-  let scene = {
+  let scene = std::sync::Arc::new({
     let mut frame = camera.view_frame();
     // Lights are placed about the middle of the box the picture shows,
     // which an explicit `PlotRange` pins.
@@ -22939,7 +23809,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       frame,
       lighting: scene_lighting,
     }
-  };
+  });
 
   // Sphere-scene statistics for adaptive tessellation (see
   // `sphere_detail`): how many spheres there are and how large the
@@ -23128,6 +23998,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             back_color: None,
             back_faces: true,
             opacity: 1.0,
+            opacity_given: false,
             thickness: None,
             caps: TubeCaps::Round,
             edges: true,
@@ -23144,6 +24015,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             texture: None,
             texture_coords: None,
             vertex_colors: None,
+            vertex_alphas: None,
             vertex_normals: None,
             arrowheads: None,
             font_size: None,
@@ -23346,7 +24218,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // each fan triangle (corners 0, i + 1, i + 2), drawn as a fine grid of
     // sub-triangles each in its interpolated color. `VertexNormals` light
     // each corner with its own normal instead of the face's.
-    let (vertex_colors, vertex_normals) = match prim {
+    let (vertex_colors, vertex_alphas, vertex_normals) = match prim {
       Primitive3D::Polygon3D {
         points,
         holes,
@@ -23355,18 +24227,23 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && holed_boundaries.is_empty()
         && points.len() >= 3 =>
       {
+        let colors = style
+          .vertex_colors
+          .as_ref()
+          .filter(|c| c.len() == points.len());
         (
+          colors,
           style
-            .vertex_colors
+            .vertex_alphas
             .as_ref()
-            .filter(|c| c.len() == points.len()),
+            .filter(|a| colors.is_some() && a.len() == points.len()),
           style
             .vertex_normals
             .as_ref()
             .filter(|n| n.len() == points.len()),
         )
       }
-      _ => (None, None),
+      _ => (None, None, None),
     };
     // A textured polygon shows its image rather than a color gradient:
     // its `VertexNormals` then light each fan triangle as a whole (see
@@ -23417,10 +24294,18 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           .0
         };
         let lit = [corner(0, v0), corner(i + 1, v1), corner(i + 2, v2)];
+        // Corners of differing opacity: the triangle takes their mean.
+        let opacity = match vertex_alphas {
+          Some(alphas) => {
+            prim_opacity * (alphas[0] + alphas[i + 1] + alphas[i + 2]) / 3.0
+          }
+          None => prim_opacity,
+        };
         let center = tri_center(v0, v1, v2);
         triangle_vertices.push([v0, v1, v2]);
         all_triangles.push(Triangle {
           polygon: matches!(prim, Primitive3D::Polygon3D { .. }),
+          explicit_opacity: prim_style.opacity_given,
           boundary,
           edge_color: prim_style.edge_color,
           edge_opacity: prim_style.edge_opacity,
@@ -23429,9 +24314,10 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           projected: [v0, v1, v2].map(|p| project(p, &camera)),
           depth: depth(center, &camera),
           color: average_color(lit),
-          opacity: prim_opacity,
+          opacity,
           texture: None,
           vertex_colors: Some(lit),
+          face_light: None,
         });
       }
       continue;
@@ -23611,6 +24497,17 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
         lit
       });
+    // A flat face under a light at a point is lit spot by spot (see
+    // `FaceLight`); its triangles, one after another, share the light.
+    let spot_lit_style = (!smooth_surface
+      && prim_style.texture.is_none()
+      && prim_style
+        .lighting
+        .as_ref()
+        .or(scene.lighting.as_ref())
+        .is_some_and(Lighting::varies_by_position))
+    .then(|| std::sync::Arc::new(prim_style.clone()));
+    let mut last_light: Option<std::sync::Arc<FaceLight>> = None;
     for (i, (v0, v1, v2)) in tris.into_iter().enumerate() {
       if let Some(inner) = closed_center {
         let n = triangle_normal(v0, v1, v2);
@@ -23680,6 +24577,20 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         &scene,
       );
       let vertex_colors = corner_colors.as_ref().map(|c| c[i]);
+      let face_light = spot_lit_style.as_ref().map(|style| {
+        last_light
+          .take()
+          .filter(|l| (0..3).all(|k| (l.normal[k] - normal[k]).abs() < 1e-9))
+          .unwrap_or_else(|| {
+            std::sync::Arc::new(FaceLight {
+              base_color,
+              style: style.clone(),
+              normal,
+              scene: scene.clone(),
+            })
+          })
+      });
+      last_light.clone_from(&face_light);
       let p0 = project(v0, &camera);
       let p1 = project(v1, &camera);
       let p2 = project(v2, &camera);
@@ -23691,6 +24602,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       triangle_vertices.push([v0, v1, v2]);
       all_triangles.push(Triangle {
         polygon: matches!(prim, Primitive3D::Polygon3D { .. }),
+        explicit_opacity: prim_style.opacity_given,
         boundary,
         edge_color: prim_style.edge_color,
         edge_opacity: prim_style.edge_opacity,
@@ -23722,6 +24634,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           },
         ),
         vertex_colors,
+        face_light,
       });
     }
   }
@@ -25084,15 +25997,66 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
       }
     }
-    let outline_slots = outline_draw_slots(
-      &triangle_vertices,
-      &all_triangles,
-      &outline_segs,
-      &outline_owners,
-      &camera,
-      OUTLINE_HALO_PX / scale.abs().max(1e-300),
-      depth_quantum * 1e3 * LINE_DEPTH_OFFSET,
-    );
+    let place_outlines = |segs: &[[Point3D; 2]], owners: &[usize]| {
+      outline_draw_slots(
+        &triangle_vertices,
+        &all_triangles,
+        segs,
+        owners,
+        &camera,
+        OUTLINE_HALO_PX / scale.abs().max(1e-300),
+        depth_quantum * 1e3 * LINE_DEPTH_OFFSET,
+      )
+    };
+    let placed = place_outlines(&outline_segs, &outline_owners);
+    let partly_hidden: Vec<bool> = placed
+      .iter()
+      .zip(&outline_owners)
+      .map(|(&(.., partly), &k)| {
+        partly && all_triangles[k].edge_dashing.is_none()
+      })
+      .collect();
+    let mut outline_slots: Vec<(usize, usize)> = placed
+      .iter()
+      .map(|&(slot, latest, _)| (slot, latest))
+      .collect();
+    if partly_hidden.contains(&true) {
+      let (segs, starts) = split_partly_hidden_pieces(
+        &outline_segs,
+        &partly_hidden,
+        &camera,
+        FINE_OUTLINE_PIECE_PX / scale.abs().max(1e-300),
+      );
+      // Only the new pieces need placing.
+      let mut fine_segs = Vec::new();
+      let mut fine_owners = Vec::new();
+      for (i, &owner) in outline_owners.iter().enumerate() {
+        let range = starts[i]..starts[i + 1];
+        if range.len() > 1 {
+          fine_owners.extend(range.clone().map(|_| owner));
+          fine_segs.extend_from_slice(&segs[range]);
+        }
+      }
+      let mut fine = place_outlines(&fine_segs, &fine_owners).into_iter();
+      let mut slots = Vec::with_capacity(segs.len());
+      for (i, &whole) in outline_slots.iter().enumerate() {
+        let n = starts[i + 1] - starts[i];
+        if n > 1 {
+          slots.extend(fine.by_ref().take(n).map(|(s, latest, _)| (s, latest)));
+        } else {
+          slots.push(whole);
+        }
+      }
+      for (first, pieces) in outline_index.iter_mut().zip(&mut outline_pieces) {
+        if *first != usize::MAX {
+          let end = starts[*first + *pieces];
+          *first = starts[*first];
+          *pieces = end - *first;
+        }
+      }
+      outline_segs = segs;
+      outline_slots = slots;
+    }
     let outline_slot = |pos: usize, e: usize| {
       outline_index
         .get(pos * 3 + e)
@@ -25228,26 +26192,26 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let outlines_flushed = !behind.is_empty();
       let run = &sorted_edges[run_start..ei];
       emit_edge_run(&mut behind, run);
-      // Thin line pieces go beneath the open translucent layers or wait
-      // over them (see `TranslucentLayers::paint_lines`), so a surface's
-      // mesh lines do not split its facets into many layers whose cuts
-      // show as seams. Anything else (face outlines, dots, arrowheads,
-      // wide strokes) closes them first.
+      // Thin line pieces and dots go beneath the open translucent layers
+      // or wait over them (see `TranslucentLayers::paint_lines`), so a
+      // surface's mesh lines, or a point marked on a translucent solid, do
+      // not split its facets into several layers whose cuts show as seams.
+      // Anything else (face outlines, arrowheads, wide strokes) closes
+      // them first.
       if outlines_flushed
-        || run.iter().any(|edge| {
-          edge.dot_radius.is_some() || edge.arrow_head || edge.width > 2.0
-        })
+        || run.iter().any(|edge| edge.arrow_head || edge.width > 2.0)
       {
         layer.close(&mut svg);
         svg.push_str(&behind);
       } else {
         let segments: Vec<_> = run
           .iter()
-          .map(|edge| {
-            edge.endpoints.map(|p| {
+          .map(|edge| LineMark {
+            segment: edge.endpoints.map(|p| {
               let (px, py) = project(p, &camera);
               to_svg(px, py)
-            })
+            }),
+            reach: edge.dot_radius.unwrap_or(0.0),
           })
           .collect();
         layer.paint_lines(&mut svg, &behind, &segments);
@@ -25324,7 +26288,10 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // neighboring triangles. Where the seam is an internal cut of a
       // fan-triangulated polygon it is stroked in the triangle's own
       // color instead, so the face reads as one flat surface.
-      if tri.boundary == [true; 3] && tri.edge_dashing.is_none() {
+      if tri.boundary == [true; 3]
+        && tri.edge_dashing.is_none()
+        && tri.face_light.is_none()
+      {
         svg.push_str(&format!(
           "<polygon points=\"{x0:.1},{y0:.1} {x1:.1},{y1:.1} {x2:.1},{y2:.1}\" fill=\"{paint}\" stroke=\"{edge_stroke}\" stroke-width=\"{edge_width}\"{fill_opacity_attr}/>\n"
         ));
@@ -25354,7 +26321,20 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         skip_until = pos + group.len();
         // A fully transparent face (`FaceForm[None]`, `Opacity[0]`) paints
         // nothing; only its outline below is drawn.
-        if group.len() > 1 {
+        if let Some(light) = &tri.face_light {
+          if tri.opacity > 0.0 {
+            light.paint(
+              &mut svg,
+              &triangle_vertices[pos..skip_until],
+              tri.opacity,
+              &|p| {
+                let (px, py) = project(p, &camera);
+                to_svg(px, py)
+              },
+              &mut gradients,
+            );
+          }
+        } else if group.len() > 1 {
           let d: Vec<String> = group
             .iter()
             .map(|t| {
@@ -25369,7 +26349,9 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             "<path d=\"{}\" fill=\"{paint}\" stroke=\"{seam_stroke}\" stroke-width=\"0.5\"{opacity_attr}/>\n",
             d.join(" ")
           ));
-        } else if tri.opacity > 0.0 {
+        } else if tri.opacity > 0.0
+          && !is_edge_on([(x0, y0), (x1, y1), (x2, y2)])
+        {
           let corners = [(x0, y0), (x1, y1), (x2, y2)];
           // An opaque triangle reaches a little across the internal cuts
           // it shares with its neighbors (the diagonal of a quad face, the
@@ -26386,19 +27368,23 @@ fn with_plot_label_framed(
       let keep = crate::functions::plot::preserve_blanks_attr(&line.markup);
       let _ = writeln!(
         out,
-        "{}<text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" \
+        "{}<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"{}\" \
            font-family=\"sans-serif\" font-size=\"{font_size:.0}\" \
            fill=\"{fill}\"{style_attrs}{keep}>{}</text>",
-        line.frame_rect, line.baseline, line.markup
+        line.frame_rect, line.x, line.baseline, line.anchor, line.markup
       );
     }
     out
   } else {
-    let label = styled.svg_scaled_stacked(1.0, cx, line_height);
+    let crate::functions::chart::AlignedTitle {
+      anchor,
+      x,
+      body: label,
+    } = styled.aligned_title(cx, font_size, 1.0, 1.0, styled.bold, line_height);
     // A run of blanks the label asks for (`Row[{a, "   ", b}]`) is kept.
     let keep = crate::functions::plot::preserve_blanks_attr(&label);
     format!(
-      "<text x=\"{cx:.1}\" y=\"17\" text-anchor=\"middle\" \
+      "<text x=\"{x:.1}\" y=\"17\" text-anchor=\"{anchor}\" \
          font-family=\"sans-serif\" font-size=\"{font_size:.0}\" \
          fill=\"{fill}\"{style_attrs}{keep}>{label}</text>\n"
     )
@@ -26413,10 +27399,12 @@ fn with_plot_label_framed(
   )
 }
 
-/// One line of a framed 3-D title: its box (possibly empty), its baseline
-/// and its typeset markup.
+/// One line of a framed 3-D title: its box (possibly empty), the `x` and
+/// `text-anchor` it is set at, its baseline and its typeset markup.
 struct FramedTitleLine {
   frame_rect: String,
+  x: f64,
+  anchor: &'static str,
   baseline: f64,
   markup: String,
 }
@@ -26434,7 +27422,10 @@ fn framed_label_svg(
   font_size: f64,
 ) -> Option<(Vec<FramedTitleLine>, f64)> {
   use crate::functions::chart::markup_font_size;
-  use crate::functions::plot_padding::{ascent, line_height, text_width};
+  use crate::functions::graphics::ColumnAlignment;
+  use crate::functions::plot_padding::{
+    BOLD_WIDTH_SCALE, ascent, line_height, text_width,
+  };
   if styled.frame.is_none() && styled.line_frames.iter().all(Option::is_none) {
     return None;
   }
@@ -26446,45 +27437,68 @@ fn framed_label_svg(
     .iter()
     .map(|m| markup_font_size(m).unwrap_or(font_size))
     .collect();
-  let rect =
-    |frame: &crate::functions::chart::LabelFrame, w: f64, top: f64, h: f64| {
-      let fill = frame
-        .background
-        .as_ref()
-        .map_or_else(|| "none".to_string(), |c| c.to_svg_rgb());
-      let stroke = frame.stroke.as_ref().map_or_else(
-        || {
-          crate::functions::graphics::theme()
-            .framed_border
-            .to_string()
-        },
-        |c| c.to_svg_rgb(),
-      );
-      format!(
-        "<rect x=\"{:.1}\" y=\"{top:.1}\" width=\"{w:.1}\" \
+  let bold = if styled.bold { BOLD_WIDTH_SCALE } else { 1.0 };
+  let margin_of = |i: usize| {
+    let framed = styled.line_frames.get(i).is_some_and(Option::is_some);
+    if framed { MARGIN } else { 0.0 }
+  };
+  // Each line's width with its own box, and that of the whole block.
+  let widths: Vec<f64> = markups
+    .iter()
+    .zip(&sizes)
+    .enumerate()
+    .map(|(i, (m, s))| text_width(m, *s) * bold + 2.0 * margin_of(i))
+    .collect();
+  let block_w = widths.iter().copied().fold(0.0, f64::max);
+  // A `Column` title lines its rows (boxes included) up at one edge, the
+  // block as a whole centered over the picture.
+  let alignment = styled.line_alignment;
+  let edge_x = alignment.anchor_x(cx, block_w);
+  let rect = |frame: &crate::functions::chart::LabelFrame,
+              mid: f64,
+              w: f64,
+              top: f64,
+              h: f64| {
+    let fill = frame
+      .background
+      .as_ref()
+      .map_or_else(|| "none".to_string(), |c| c.to_svg_rgb());
+    let stroke = frame.stroke.as_ref().map_or_else(
+      || {
+        crate::functions::graphics::theme()
+          .framed_border
+          .to_string()
+      },
+      |c| c.to_svg_rgb(),
+    );
+    format!(
+      "<rect x=\"{:.1}\" y=\"{top:.1}\" width=\"{w:.1}\" \
        height=\"{h:.1}\" fill=\"{fill}\" stroke=\"{stroke}\" \
        stroke-width=\"1\"/>\n",
-        cx - w / 2.0
-      )
-    };
+      mid - w / 2.0
+    )
+  };
   let mut lines = Vec::with_capacity(markups.len());
   // A whole framed title has a margin above its first line.
   let outer = if styled.frame.is_some() { MARGIN } else { 0.0 };
   let mut y = 1.0 + outer;
   for (i, (markup, size)) in markups.iter().zip(&sizes).enumerate() {
     let frame = styled.line_frames.get(i).and_then(Option::as_ref);
-    let margin = if frame.is_some() { MARGIN } else { 0.0 };
+    let margin = margin_of(i);
     let line_h = line_height(*size);
+    // The middle of this line's box and the point its text is anchored at.
+    let (mid, x) = match alignment {
+      ColumnAlignment::Left => (edge_x + widths[i] / 2.0, edge_x + margin),
+      ColumnAlignment::Center => (cx, cx),
+      ColumnAlignment::Right => (edge_x - widths[i] / 2.0, edge_x - margin),
+    };
     let frame_rect = frame.map_or_else(String::new, |f| {
-      rect(
-        f,
-        text_width(markup, *size) + 2.0 * margin,
-        y,
-        line_h + 2.0 * margin,
-      )
+      rect(f, mid, widths[i], y, line_h + 2.0 * margin)
     });
     lines.push(FramedTitleLine {
       frame_rect,
+      x,
+      anchor: alignment.text_anchor(),
       baseline: y + margin + ascent(*size),
       markup: markup.clone(),
     });
@@ -26492,14 +27506,9 @@ fn framed_label_svg(
   }
   let height = y + outer + 2.0;
   if let Some(frame) = &styled.frame {
-    let w = markups
-      .iter()
-      .zip(&sizes)
-      .map(|(m, s)| text_width(m, *s))
-      .fold(0.0, f64::max)
-      + 2.0 * MARGIN;
+    let w = block_w + 2.0 * MARGIN;
     if let Some(first) = lines.first_mut() {
-      first.frame_rect = rect(frame, w, 1.0, y + MARGIN - 1.0);
+      first.frame_rect = rect(frame, cx, w, 1.0, y + MARGIN - 1.0);
     }
   }
   Some((lines, height))
@@ -27010,6 +28019,85 @@ pub fn list_plot3d_report_invalid_data_range(args: &[Expr]) {
   }
 }
 
+/// The smallest and largest finite value, `None` when there is none.
+fn finite_extent(values: impl Iterator<Item = f64>) -> Option<(f64, f64)> {
+  values.filter(|v| v.is_finite()).fold(None, |extent, v| {
+    Some(extent.map_or((v, v), |(lo, hi): (f64, f64)| (lo.min(v), hi.max(v))))
+  })
+}
+
+/// The part of a height grid (`grid[i][j]`, `i` along x) inside `clip`
+/// along `axis` (0 for x, 1 for y), where the grid spans `extent`: as many
+/// samples as before, spread over the overlap and interpolated linearly.
+/// All of them are undefined when the two intervals do not overlap.
+fn crop_grid_axis(
+  grid: &[Vec<f64>],
+  axis: usize,
+  extent: (f64, f64),
+  clip: (f64, f64),
+) -> Vec<Vec<f64>> {
+  let (rows, cols) = (grid.len(), grid.first().map_or(0, Vec::len));
+  let n = if axis == 0 { rows } else { cols };
+  let (lo, hi) = (extent.0.max(clip.0), extent.1.min(clip.1));
+  let width = extent.1 - extent.0;
+  // The two samples around the new sample `k`, and the way between them.
+  let locate = |k: usize| {
+    if lo > hi {
+      return None;
+    }
+    if width <= 0.0 || n < 2 {
+      return Some((k, k, 0.0));
+    }
+    let v = lo + (hi - lo) * k as f64 / (n - 1) as f64;
+    let at =
+      ((v - extent.0) / width * (n - 1) as f64).clamp(0.0, (n - 1) as f64);
+    let a = (at.floor() as usize).min(n - 2);
+    Some((a, a + 1, at - a as f64))
+  };
+  let mix = |a: f64, b: f64, t: f64| {
+    // A sample on a grid line does not depend on the one beyond it.
+    if t <= 1e-12 {
+      a
+    } else if t >= 1.0 - 1e-12 {
+      b
+    } else {
+      a * (1.0 - t) + b * t
+    }
+  };
+  (0..rows)
+    .map(|i| {
+      (0..cols)
+        .map(|j| match locate(if axis == 0 { i } else { j }) {
+          None => f64::NAN,
+          Some((a, b, t)) if axis == 0 => mix(grid[a][j], grid[b][j], t),
+          Some((a, b, t)) => mix(grid[i][a], grid[i][b], t),
+        })
+        .collect()
+    })
+    .collect()
+}
+
+/// The edge of a surface collapsed onto a line along `axis` (0 for x, 1 for
+/// y): its distinct points in order, without those outside the `clip`
+/// intervals of the two axes.
+fn collapsed_surface_edge(
+  points: &[(f64, f64, f64)],
+  axis: usize,
+  clip: [Option<(f64, f64)>; 2],
+) -> Vec<(f64, f64, f64)> {
+  let inside =
+    |v: f64, c: Option<(f64, f64)>| c.is_none_or(|(lo, hi)| v >= lo && v <= hi);
+  let along = |p: &(f64, f64, f64)| if axis == 0 { p.0 } else { p.1 };
+  let mut edge: Vec<(f64, f64, f64)> = points
+    .iter()
+    .filter(|p| inside(p.0, clip[0]) && inside(p.1, clip[1]))
+    .copied()
+    .collect();
+  edge.sort_by(|a, b| along(a).total_cmp(&along(b)));
+  edge.dedup();
+  edge
+}
+
 /// Implementation of ListPlot3D[data, opts...].
 /// Accepts two formats:
 /// - `{{x1,y1,z1}, {x2,y2,z2}, ...}` — explicit 3D coordinates
@@ -27031,6 +28119,9 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // of) the surface to that vertical range instead of the raw data extent,
   // same as `Plot3D`.
   let mut z_clip: Option<(f64, f64)> = None;
+  // The x and y intervals of a per-axis `PlotRange`: the box spans them
+  // rather than the extent of the data.
+  let mut xy_clip: [Option<(f64, f64)>; 2] = [None; 2];
   let mut open_z_range: Option<OpenZRange> = None;
   let mut axes_labels: [Option<String>; 3] = [None, None, None];
   // `PlotStyle`: the surface's color (and opacity, specularity, …); empty
@@ -27096,10 +28187,15 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // `{{xmin, xmax}, {ymin, ymax}, {zmin, zmax}}` (with `All` or
         // `Automatic` for an axis that keeps the data extent).
         Expr::Identifier(name) if name == "PlotRange" => {
-          z_clip = parse_z_only_range(replacement).or_else(|| {
-            parse_partial_axis_ranges(replacement).and_then(|r| r[2])
-          });
-          open_z_range = parse_open_z_range(replacement);
+          // The plot holds its arguments, so the range may still name
+          // variables (`{{g[[1]], g[[-1]]}, {0, t}, All}`).
+          let value = evaluate_expr_to_expr(replacement)
+            .unwrap_or_else(|_| (**replacement).clone());
+          let per_axis = parse_partial_axis_ranges(&value);
+          z_clip =
+            parse_z_only_range(&value).or_else(|| per_axis.and_then(|r| r[2]));
+          xy_clip = per_axis.map_or([None; 2], |r| [r[0], r[1]]);
+          open_z_range = parse_open_z_range(&value);
         }
         Expr::Identifier(name) if name == "AxesLabel" => {
           axes_labels = parse_axes_labels(replacement, None);
@@ -27145,7 +28241,9 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // triangles, which are drawn as they are (the grid only samples them for
   // the symbolic result).
   let mut scattered: Option<(Vec<(f64, f64, f64)>, Vec<[usize; 3]>)> = None;
-  let (grid, rows, cols, x_min, x_max, y_min, y_max) = match &evaled_data {
+  // Points on one line across the plot, which span no surface.
+  let mut curve: Vec<(f64, f64, f64)> = Vec::new();
+  let (mut grid, rows, cols, x_min, x_max, y_min, y_max) = match &evaled_data {
     Expr::List(outer) if !outer.is_empty() => {
       // Check first element to determine format
       match &outer[0] {
@@ -27261,6 +28359,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             }
             (grid, 50)
           } else {
+            curve.clone_from(&points);
             // Bin points onto a grid
             let grid_n = 50usize.min(points.len());
             let x_range = if (xmax - xmin).abs() < 1e-15 {
@@ -27314,6 +28413,30 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ));
     }
   };
+
+  // Data reaching past an explicit x or y range is cut off at it. Cut
+  // scattered points are drawn from their sampling grid.
+  let (mut x_min, mut x_max, mut y_min, mut y_max) =
+    (x_min, x_max, y_min, y_max);
+  let full_z = finite_extent(grid.iter().flatten().copied());
+  for (axis, (lo, hi)) in [(&mut x_min, &mut x_max), (&mut y_min, &mut y_max)]
+    .into_iter()
+    .enumerate()
+  {
+    let Some((clip_lo, clip_hi)) = xy_clip[axis] else {
+      continue;
+    };
+    if *lo >= clip_lo && *hi <= clip_hi {
+      continue;
+    }
+    scattered = None;
+    grid = crop_grid_axis(&grid, axis, (*lo, *hi), (clip_lo, clip_hi));
+    *lo = lo.clamp(clip_lo, clip_hi);
+    *hi = hi.clamp(clip_lo, clip_hi);
+  }
+  // What the box spans along x and y, before its padding.
+  let frame_x = xy_clip[0].unwrap_or((x_min, x_max));
+  let frame_y = xy_clip[1].unwrap_or((y_min, y_max));
 
   if args[1..].iter().any(|o| {
     matches!(o, Expr::Rule { pattern, replacement }
@@ -27414,6 +28537,13 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // Nothing is left inside the range: an empty box over the full heights.
+  if z_min > z_max
+    && let Some((lo, hi)) = full_z
+  {
+    (z_min, z_max) = (lo, hi);
+  }
+
   if !z_min.is_finite() || !z_max.is_finite() {
     return Err(InterpreterError::EvaluationError(
       "ListPlot3D: data produced no finite values".into(),
@@ -27443,6 +28573,18 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let pad = [pad_of(false), pad_of(false), pad_of(z_clip.is_some())];
   let fill = pad.map(|s| 1.0 - 2.0 * s);
+  // The box coordinate at the fraction `t` of the data's own extent along
+  // an axis whose box spans `frame`.
+  let across = |t: f64, (lo, hi): (f64, f64), frame: (f64, f64), fill: f64| {
+    let t = if frame.1 > frame.0 && (lo, hi) != frame {
+      (lo + t * (hi - lo) - frame.0) / (frame.1 - frame.0)
+    } else {
+      t
+    };
+    (t * 2.0 - 1.0) * fill
+  };
+  let box_x = |t: f64| across(t, (x_min, x_max), frame_x, fill[0]);
+  let box_y = |t: f64| across(t, (y_min, y_max), frame_y, fill[1]);
 
   // The surface's triangles in data coordinates: the two halves of each
   // grid cell, or the triangulation of scattered points.
@@ -27539,8 +28681,8 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let (x, y, z) = points[k];
         let (fx, fy) = frac(x, y);
         Point3D {
-          x: (fx / (rows - 1).max(1) as f64 * 2.0 - 1.0) * fill[0],
-          y: (fy / (cols - 1).max(1) as f64 * 2.0 - 1.0) * fill[1],
+          x: box_x(fx / (rows - 1).max(1) as f64),
+          y: box_y(fy / (cols - 1).max(1) as f64),
           z: (((z.clamp(z_lo, z_hi) - z_lo) / z_range) * 2.0 * Z_SCALE
             - Z_SCALE)
             * fill[2],
@@ -27568,6 +28710,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       });
       base.push(Triangle {
         polygon: false,
+        explicit_opacity: false,
         boundary: [true; 3],
         edge_color: None,
         edge_opacity: 1.0,
@@ -27579,6 +28722,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         opacity,
         texture: None,
         vertex_colors: None,
+        face_light: None,
       });
     }
     shade_smoothly(&mut base, &base_facets, &scene.frame, |f, n, at| {
@@ -27661,12 +28805,8 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         f64::NAN
       };
 
-      let nx = |ii: usize| -> f64 {
-        ((ii as f64 / (rows - 1).max(1) as f64) * 2.0 - 1.0) * fill[0]
-      };
-      let ny = |jj: usize| -> f64 {
-        ((jj as f64 / (cols - 1).max(1) as f64) * 2.0 - 1.0) * fill[1]
-      };
+      let nx = |ii: usize| box_x(ii as f64 / (rows - 1).max(1) as f64);
+      let ny = |jj: usize| box_y(jj as f64 / (cols - 1).max(1) as f64);
       let nz = |z: f64| -> f64 {
         (((z.clamp(z_lo, z_hi) - z_lo) / z_range) * 2.0 * Z_SCALE - Z_SCALE)
           * fill[2]
@@ -27723,6 +28863,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         mesh_world.push([v0, v1, v2]);
         all_triangles.push(Triangle {
           polygon: false,
+          explicit_opacity: false,
           boundary: [true; 3],
           edge_color: None,
           edge_opacity: 1.0,
@@ -27734,6 +28875,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           opacity,
           texture: None,
           vertex_colors: None,
+          face_light: None,
         });
       }
     }
@@ -27792,7 +28934,18 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   );
 
   // Data spanning no area (every point on one line, as in two copies of
-  // the same collinear row) draws the empty box, as in wolframscript.
+  // the same collinear row) draws the empty box, as in wolframscript —
+  // unless a `PlotRange` gives the flat axis an extent, which leaves the
+  // edge of the collapsed surface as a curve across the box.
+  let curve = match (x_max > x_min, y_max > y_min) {
+    (true, false) if frame_y.1 > frame_y.0 => {
+      collapsed_surface_edge(&curve, 0, xy_clip)
+    }
+    (false, true) if frame_x.1 > frame_x.0 => {
+      collapsed_surface_edge(&curve, 1, xy_clip)
+    }
+    _ => Vec::new(),
+  };
 
   let (z_axis_min, z_axis_max) = if (z_lo - z_hi).abs() < 1e-15 {
     (z_lo - 0.5, z_hi + 0.5)
@@ -27829,8 +28982,8 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `Mesh -> Automatic`: as in WL, 15 lines across each direction of the
   // data plus its outline, whatever the size of the data.
   let to_box = |fi: f64, fj: f64, z: f64| Point3D {
-    x: (fi / (rows - 1).max(1) as f64 * 2.0 - 1.0) * fill[0],
-    y: (fj / (cols - 1).max(1) as f64 * 2.0 - 1.0) * fill[1],
+    x: box_x(fi / (rows - 1).max(1) as f64),
+    y: box_y(fj / (cols - 1).max(1) as f64),
     z: (((z.clamp(z_lo, z_hi) - z_lo) / z_range) * 2.0 * Z_SCALE - Z_SCALE)
       * fill[2],
   };
@@ -27919,6 +29072,20 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  if mesh_mode != MeshMode::None {
+    mesh_lines.extend(curve.windows(2).map(|ends| {
+      let at = |(x, y, z): (f64, f64, f64)| {
+        let (fi, fj) = frac(x, y);
+        to_box(fi, fj, z)
+      };
+      let line = mesh_segment(at(ends[0]), at(ends[1]), &camera);
+      match &mesh_style {
+        Some(style) => styled_line_like(&line, style),
+        None => line,
+      }
+    }));
+  }
+
   let svg = generate_svg(
     &all_triangles,
     &mesh_lines,
@@ -27926,12 +29093,12 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     false,
     &camera,
     padded_axis_range(
-      (x_min, x_max),
+      frame_x,
       RangePad::Scaled(pad[0]),
       RangePad::Scaled(pad[0]),
     ),
     padded_axis_range(
-      (y_min, y_max),
+      frame_y,
       RangePad::Scaled(pad[1]),
       RangePad::Scaled(pad[1]),
     ),
@@ -27948,10 +29115,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     [1.0, 1.0, Z_SCALE],
     &axes_labels,
     !image_height_is_explicit(args),
-    &with_tick_functions(
-      args,
-      [(x_min, x_max), (y_min, y_max), (z_axis_min, z_axis_max)],
-    ),
+    &with_tick_functions(args, [frame_x, frame_y, (z_axis_min, z_axis_max)]),
   )?;
   // A `PlotLabel` sets a title above the finished picture.
   let svg = with_plot_label(svg, args, svg_width, svg_height);
@@ -28821,6 +29985,7 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
           all_triangles.push(Triangle {
             polygon: false,
+            explicit_opacity: false,
             boundary: [true; 3],
             edge_color: None,
             edge_opacity: 1.0,
@@ -28832,6 +29997,7 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             opacity,
             texture: None,
             vertex_colors: None,
+            face_light: None,
           });
         }
 
@@ -28867,6 +30033,7 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
           all_triangles.push(Triangle {
             polygon: false,
+            explicit_opacity: false,
             boundary: [true; 3],
             edge_color: None,
             edge_opacity: 1.0,
@@ -28878,6 +30045,7 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             opacity,
             texture: None,
             vertex_colors: None,
+            face_light: None,
           });
         }
       }
@@ -29239,6 +30407,8 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   )?;
   // A `PlotLabel` sets a title above the finished picture.
   let svg = with_plot_label(svg, args, svg_width, svg_height);
+  // `PlotLegends` sets a swatch per surface beside the picture.
+  let svg = with_surface_plot_legend(svg, &args[opt_start..], &bodies);
 
   Ok(crate::plot3d_result_with_structure(svg, structure))
 }
@@ -29338,19 +30508,37 @@ pub fn region_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // closed off where it meets the box — as wolframscript draws it.
   if let Some(field) = region_signed_field(body) {
     reset_scalar_3d_cache();
-    const CELLS: usize = 24;
+    // `PlotPoints -> n` samples n points per direction (n - 1 cells), as
+    // in `ContourPlot3D`; the default grid stands in for `Automatic`.
+    let plot_points = args[4..].iter().find_map(|o| match o {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PlotPoints") => {
+        match evaluate_expr_to_expr(replacement).ok()? {
+          Expr::Integer(n) if n >= 2 => Some(n as usize),
+          Expr::List(ref items) => match items.first() {
+            Some(Expr::Integer(n)) if *n >= 2 => Some(*n as usize),
+            _ => None,
+          },
+          _ => None,
+        }
+      }
+      _ => None,
+    });
+    let cells: usize = plot_points.map_or(24, |p| p - 1);
     let ranges = [(x_min, x_max), (y_min, y_max), (z_min, z_max)];
     // One layer beyond each face, outside the region, so the surface
     // closes on the face itself.
-    let n = CELLS + 3;
+    let n = cells + 3;
     let samples = sample_region_field(
       &field,
       [xvar.as_str(), yvar.as_str(), zvar.as_str()],
       ranges,
-      CELLS,
+      cells,
       false,
     );
-    let m = CELLS + 1;
+    let m = cells + 1;
     let mut grid = vec![vec![vec![f64::NAN; n]; n]; n];
     let mut inside_any = false;
     for (i, plane) in grid.iter_mut().enumerate() {
@@ -29383,7 +30571,7 @@ pub fn region_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if inside_any {
       // The padded grid spans one cell more on each side; the faces of the
       // box are where the padding meets the samples.
-      let h = [0, 1, 2].map(|d| (ranges[d].1 - ranges[d].0) / CELLS as f64);
+      let h = [0, 1, 2].map(|d| (ranges[d].1 - ranges[d].0) / cells as f64);
       let padded: [(f64, f64); 3] =
         [0, 1, 2].map(|d| (ranges[d].0 - h[d], ranges[d].1 + h[d]));
       // Shift the outer layer onto the face: `contour3d_render` spaces the
@@ -29763,6 +30951,7 @@ pub fn region_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             };
             all_triangles.push(Triangle {
               polygon: false,
+              explicit_opacity: false,
               boundary: [true; 3],
               edge_color: None,
               edge_opacity: 1.0,
@@ -29774,6 +30963,7 @@ pub fn region_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               opacity: face_opacity,
               texture: None,
               vertex_colors: None,
+              face_light: None,
             });
           }
 
@@ -29790,6 +30980,7 @@ pub fn region_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             };
             all_triangles.push(Triangle {
               polygon: false,
+              explicit_opacity: false,
               boundary: [true; 3],
               edge_color: None,
               edge_opacity: 1.0,
@@ -29801,6 +30992,7 @@ pub fn region_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               opacity: face_opacity,
               texture: None,
               vertex_colors: None,
+              face_light: None,
             });
           }
         }
@@ -31814,6 +33006,7 @@ fn contour3d_render(
     };
     all_triangles.push(Triangle {
       polygon: false,
+      explicit_opacity: false,
       boundary: [mesh_all; 3],
       edge_color: style.and_then(|s| s.edge_color),
       edge_opacity: style.map_or(1.0, |s| s.edge_opacity),
@@ -31825,6 +33018,7 @@ fn contour3d_render(
       opacity,
       texture: None,
       vertex_colors: None,
+      face_light: None,
     });
     facets.push(SmoothFacet {
       index: facets.len(),
@@ -34386,6 +35580,8 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     0.0,
   )?;
   let svg = with_plot_label(svg, args, svg_width, svg_height);
+  // `PlotLegends` sets a swatch per surface beside the picture.
+  let svg = with_surface_plot_legend(svg, &args[3..], &bodies);
 
   let content = if complexes.len() == 1 {
     complexes.into_iter().next().expect("one complex")
@@ -35365,6 +36561,23 @@ fn parametric_plot3d_curve_ast(
     })
     .collect();
   let meshes = space_mesh.curve_meshes(&curve_segments);
+  // Each axis' coordinate against the parameter, per curve, with `NaN`
+  // at a break: what the automatic range clips outliers off.
+  let coordinate_series: [Vec<Vec<(f64, f64)>>; 3] = std::array::from_fn(|k| {
+    curve_segments
+      .iter()
+      .map(|runs| {
+        let mut series = Vec::new();
+        for (r, run) in runs.iter().enumerate() {
+          if r > 0 {
+            series.push((run[0][3], f64::NAN));
+          }
+          series.extend(run.iter().map(|p| (p[3], p[k])));
+        }
+        series
+      })
+      .collect()
+  });
 
   for (curve_idx, curve) in curves.iter().enumerate() {
     let mut curve_items: Vec<Expr> = Vec::new();
@@ -35540,7 +36753,24 @@ fn parametric_plot3d_curve_ast(
     }
   });
   // The range and padding are recorded axis by axis, as for a surface.
-  let extents = curve_points_extent(&g3d_args[0]);
+  // An automatic axis drops the outlying stretches of the curves, as
+  // `Plot` does with its y range: an ODE trajectory whose transient
+  // shoots far out is shown at the scale of where it settles, the
+  // excursion cut off at the box.
+  let extents = curve_points_extent(&g3d_args[0]).map(|full| {
+    std::array::from_fn(|k| {
+      let (lo, hi) =
+        crate::functions::plot::drawn_y_range(&coordinate_series[k], false);
+      // A curve drawn segment by segment (a `ColorFunction`) or clipped
+      // by a region still keeps its extent when no stretch is found.
+      let (lo, hi) = (lo.max(full[k].0), hi.min(full[k].1));
+      if lo.is_finite() && hi.is_finite() && lo < hi {
+        (lo, hi)
+      } else {
+        full[k]
+      }
+    })
+  });
   let recorded = extents
     .filter(|e| e.iter().all(|(lo, hi)| hi > lo))
     .and_then(|extents| {
@@ -36658,6 +37888,22 @@ fn exclusion_condition_fields(body: &Expr) -> Vec<Expr> {
           out.push(difference(&pair[0], &pair[1]));
         }
       }
+      // `Inequality[a, Less, b, LessEqual, c, …]`: the operands alternate
+      // with the names of the comparisons between them.
+      Expr::FunctionCall { name, args } if name == "Inequality" => {
+        for k in (1..args.len().saturating_sub(1)).step_by(2) {
+          if matches!(
+            &args[k],
+            Expr::Identifier(op)
+              if matches!(
+                op.as_str(),
+                "Less" | "LessEqual" | "Greater" | "GreaterEqual"
+              )
+          ) {
+            out.push(difference(&args[k - 1], &args[k + 1]));
+          }
+        }
+      }
       Expr::FunctionCall { name, args }
         if matches!(name.as_str(), "And" | "Or" | "Not" | "Xor") =>
       {
@@ -37159,6 +38405,150 @@ fn mesh_levels_without_seams(
   })
 }
 
+/// The position of the parameters `(u, v)` on a parametric surface's
+/// sampling grid, in (fractional) grid rows `(i, j)`. `column(i)` gives
+/// the first parameter, the start of the second one's range and its step
+/// at grid column `i` (the second range may depend on the first).
+fn parameter_grid_position(
+  (u, v): (f64, f64),
+  nu: usize,
+  column: &dyn Fn(usize) -> (f64, f64, f64),
+) -> (f64, f64) {
+  let (u0, _, _) = column(0);
+  let u_step = if nu > 0 { column(1).0 - u0 } else { 0.0 };
+  let gi = if u_step == 0.0 {
+    0.0
+  } else {
+    (u - u0) / u_step
+  };
+  let i = (gi.floor().max(0.0) as usize).min(nu.saturating_sub(1));
+  let f = gi - i as f64;
+  let (_, lo0, step0) = column(i);
+  let (_, lo1, step1) = column((i + 1).min(nu));
+  let lo = lo0 + (lo1 - lo0) * f;
+  let step = step0 + (step1 - step0) * f;
+  let gj = if step == 0.0 { 0.0 } else { (v - lo) / step };
+  (gi, gj)
+}
+
+/// `levels` of the directions marked `even` (counts of evenly spaced
+/// lines) spread over the part of each parameter's range that a
+/// `RegionFunction` keeps of the surface (its samples `sg` and the clipped
+/// `pieces` of the cells its edge runs through), as Wolfram spaces `Mesh ->
+/// n` over the range of the mesh function's values on the plotted surface.
+/// The edges of a range the region cuts are left out: the mesh draws the
+/// surface's edges, and the region's edge is the boundary's.
+fn mesh_levels_in_kept_range(
+  levels: &ParameterMeshLevels,
+  even: [bool; 2],
+  sg: &[Vec<Option<(f64, f64, f64)>>],
+  pieces: &[RegionPiece],
+  nu: usize,
+  nv: usize,
+  column: &dyn Fn(usize) -> (f64, f64, f64),
+) -> ParameterMeshLevels {
+  let mut lo = [f64::INFINITY; 2];
+  let mut hi = [f64::NEG_INFINITY; 2];
+  let mut include = |p: [f64; 2]| {
+    for axis in 0..2 {
+      lo[axis] = lo[axis].min(p[axis]);
+      hi[axis] = hi[axis].max(p[axis]);
+    }
+  };
+  for (i, row) in sg.iter().enumerate() {
+    for (j, p) in row.iter().enumerate() {
+      if p.is_some() {
+        include([i as f64, j as f64]);
+      }
+    }
+  }
+  for piece in pieces {
+    for &uv in &piece.params {
+      let (gi, gj) = parameter_grid_position(uv, nu, column);
+      include([gi, gj]);
+    }
+  }
+  let n = [nu as f64, nv as f64];
+  std::array::from_fn(|axis| {
+    let (lo, hi) = (lo[axis].max(0.0), hi[axis].min(n[axis]));
+    let whole = lo <= 1e-9 && hi >= n[axis] - 1e-9;
+    if !even[axis]
+      || whole
+      || hi.partial_cmp(&lo) != Some(std::cmp::Ordering::Greater)
+    {
+      return levels[axis].clone();
+    }
+    levels[axis]
+      .iter()
+      .filter(|&&(a, b)| {
+        (a != 0.0 || lo <= 1e-9) && (a != b || hi >= n[axis] - 1e-9)
+      })
+      .map(|&(a, b)| (lo + (hi - lo) * a / b, n[axis]))
+      .collect()
+  })
+}
+
+/// The stretches of the mesh lines at `levels` (see
+/// [`parameter_grid_mesh_polylines_split`]) that cross the parts of cells
+/// a `RegionFunction` keeps (`pieces`), where the grid's lines, which run
+/// only through whole cells, leave off. Each stretch is the piece of the
+/// line of constant first (`0`) or second (`1`) parameter across one
+/// piece, between two points on its outline.
+fn region_piece_mesh_segments(
+  pieces: &[RegionPiece],
+  levels: &ParameterMeshLevels,
+  nu: usize,
+  nv: usize,
+  column: &dyn Fn(usize) -> (f64, f64, f64),
+) -> Vec<(usize, [(f64, f64, f64); 2])> {
+  let n = [nu as f64, nv as f64];
+  let lerp = |a: (f64, f64, f64), b: (f64, f64, f64), f: f64| {
+    (
+      a.0 + (b.0 - a.0) * f,
+      a.1 + (b.1 - a.1) * f,
+      a.2 + (b.2 - a.2) * f,
+    )
+  };
+  let mut segments = Vec::new();
+  for piece in pieces {
+    if piece.points.len() < 3 {
+      continue;
+    }
+    let grid: Vec<[f64; 2]> = piece
+      .params
+      .iter()
+      .map(|&uv| {
+        let (gi, gj) = parameter_grid_position(uv, nu, column);
+        [gi, gj]
+      })
+      .collect();
+    for axis in 0..2 {
+      for &(a, b) in &levels[axis] {
+        let level = n[axis] * a / b;
+        let mut crossings: Vec<(f64, f64, f64)> = Vec::new();
+        for k in 0..grid.len() {
+          let next = (k + 1) % grid.len();
+          let (g0, g1) = (grid[k][axis], grid[next][axis]);
+          if g0 == g1 || (g0 - level) * (g1 - level) > 0.0 {
+            continue;
+          }
+          let f = (level - g0) / (g1 - g0);
+          let p = lerp(piece.points[k], piece.points[next], f);
+          if !crossings.iter().any(|q| {
+            (q.0 - p.0).abs() + (q.1 - p.1).abs() + (q.2 - p.2).abs() < 1e-12
+          }) {
+            crossings.push(p);
+          }
+        }
+        if crossings.len() == 2 {
+          segments.push((axis, [crossings[0], crossings[1]]));
+        }
+      }
+    }
+  }
+  segments
+}
+
 /// The key a sample of a parameter grid is looked up by: its normalized
 /// position, to a billionth.
 fn grid_point_key(p: Point3D) -> (i64, i64, i64) {
@@ -37577,6 +38967,10 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // parameter whose range depends on the other one are not supported, so
   // that direction keeps the default count.
   let mut mesh_levels = even_mesh_levels(mesh_count.unwrap_or([15, 15]));
+  // Which directions' levels are counts of evenly spaced lines (spread
+  // over the range a `RegionFunction` keeps) rather than explicit values
+  // or the lines through the initial grid of `Mesh -> Full`.
+  let mut mesh_even = [!mesh_full; 2];
   if mesh_function.is_none()
     && let Some(specs) = &mesh_direction_specs
   {
@@ -37589,6 +38983,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some((lo, hi)) = ranges[axis]
         && let Some(levels) = mesh_direction_levels(&specs[axis], lo, hi)
       {
+        mesh_even[axis] &= matches!(specs[axis], MeshLevels::Count(_));
         mesh_levels[axis] = levels;
       }
     }
@@ -37606,6 +39001,12 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .into_iter()
       .map(|(fx, fy, fz)| ParametricSurface { fx, fy, fz })
       .collect();
+  // Each surface as `{fx, fy, fz}`, naming it in an `Automatic` legend.
+  let surface_body_exprs: Vec<Expr> = surfaces
+    .iter()
+    .map(|s| Expr::List(vec![s.fx.clone(), s.fy.clone(), s.fz.clone()].into()))
+    .collect();
+  let surface_bodies: Vec<&Expr> = surface_body_exprs.iter().collect();
 
   // `PlotStyle`, one style per surface (cycling); empty means it was not
   // given, so the default theme material is used.
@@ -37747,6 +39148,9 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // region, and the segments along which it cut them, per surface.
   let mut all_region_pieces: Vec<Vec<RegionPiece>> = Vec::new();
   let mut all_region_cuts: Vec<Vec<[(f64, f64, f64); 2]>> = Vec::new();
+  // The levels of the parameter-line mesh of each surface (spread over the
+  // part of the parameters' ranges a `RegionFunction` keeps).
+  let mut all_surface_mesh_levels: Vec<ParameterMeshLevels> = Vec::new();
   // The cells `MeshShading` splits into bands (drawn from their pieces in
   // `all_region_pieces` instead), per surface.
   let mut all_mesh_split_cells: Vec<std::collections::HashSet<(usize, usize)>> =
@@ -37918,6 +39322,19 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       gz_min = gz_min.min(z);
       gz_max = gz_max.max(z);
     }
+    all_surface_mesh_levels.push(if region_fn.is_some() {
+      mesh_levels_in_kept_range(
+        &mesh_levels,
+        mesh_even,
+        &points,
+        &pieces,
+        grid_u,
+        grid_v,
+        &|i| (u_min + i as f64 * u_step, v_ranges[i].0, v_step_at(i)),
+      )
+    } else {
+      mesh_levels.clone()
+    });
     all_surface_points.push(points);
     all_region_pieces.push(pieces);
     all_region_cuts.push(cuts);
@@ -38445,13 +39862,42 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             uv: (lerp(a.uv.0, b.uv.0, f), lerp(a.uv.1, b.uv.1, f)),
           };
           let sides = all_exclusion_sides[surface_idx].as_ref();
-          let polylines = parameter_grid_mesh_polylines_split(
+          let surface_levels = mesh_levels_without_seams(
+            &all_surface_mesh_levels[surface_idx],
+            sg,
             grid_u,
             grid_v,
-            &mesh_levels_without_seams(&mesh_levels, sg, grid_u, grid_v),
+          );
+          let mut polylines = parameter_grid_mesh_polylines_split(
+            grid_u,
+            grid_v,
+            &surface_levels,
             &at,
             &interpolate,
             &|i, j| exclusion_side_or_zero(sides, i, j),
+          );
+          // The lines' stretches across the cells a `RegionFunction` cuts.
+          polylines.extend(
+            region_piece_mesh_segments(
+              &all_region_pieces[surface_idx],
+              &surface_levels,
+              grid_u,
+              grid_v,
+              &|i| (u_min + i as f64 * u_step, v_ranges[i].0, v_step_at(i)),
+            )
+            .into_iter()
+            .map(|(axis, ends)| {
+              (
+                axis,
+                ends
+                  .map(|pos| MeshVertex {
+                    index: None,
+                    pos,
+                    uv: (0.0, 0.0),
+                  })
+                  .to_vec(),
+              )
+            }),
           );
           // Lines of constant first (`[0]`) and of constant second (`[1]`)
           // parameter, as lists of 1-based point indices.
@@ -38601,6 +40047,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       PARAMETRIC_RANGE_PADDING,
     )?;
     let svg = with_plot_label(svg, args, svg_width, svg_height);
+    let svg = with_surface_plot_legend(svg, &args[3..], &surface_bodies);
     return Ok(crate::plot3d_result_with_structure(svg, structure));
   }
 
@@ -38728,6 +40175,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         };
         all_triangles.push(Triangle {
           polygon: false,
+          explicit_opacity: false,
           boundary: [true; 3],
           edge_color: None,
           edge_opacity: 1.0,
@@ -38743,6 +40191,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           opacity,
           texture: None,
           vertex_colors: None,
+          face_light: None,
         });
       }
     };
@@ -38850,16 +40299,36 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         z: ((p.2 - gz_min) / rz) * 2.0 * box_ratios[2] - box_ratios[2],
       }
     };
-    for (sg, sides) in all_surface_points.iter().zip(&all_exclusion_sides) {
+    for (surface_idx, (sg, sides)) in all_surface_points
+      .iter()
+      .zip(&all_exclusion_sides)
+      .enumerate()
+    {
       let sides = sides.as_ref();
+      let surface_levels = mesh_levels_without_seams(
+        &all_surface_mesh_levels[surface_idx],
+        sg,
+        grid_u,
+        grid_v,
+      );
       mesh_lines.extend(parameter_grid_mesh_lines_split(
         grid_u,
         grid_v,
-        &mesh_levels_without_seams(&mesh_levels, sg, grid_u, grid_v),
+        &surface_levels,
         &|i, j| sg[i][j].map(normalize),
         &|i, j| exclusion_side_or_zero(sides, i, j),
         &segment,
       ));
+      // The lines' stretches across the cells a `RegionFunction` cuts.
+      for (axis, [a, b]) in region_piece_mesh_segments(
+        &all_region_pieces[surface_idx],
+        &surface_levels,
+        grid_u,
+        grid_v,
+        &|i| (u_min + i as f64 * u_step, v_ranges[i].0, v_step_at(i)),
+      ) {
+        mesh_lines.push(segment(normalize(a), normalize(b), axis));
+      }
     }
   }
 
@@ -38934,6 +40403,8 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   )?;
   // A `PlotLabel` sets a title above the finished picture.
   let svg = with_plot_label(svg, args, svg_width, svg_height);
+  // `PlotLegends` sets a swatch per surface beside the picture.
+  let svg = with_surface_plot_legend(svg, &args[3..], &surface_bodies);
 
   Ok(crate::plot3d_result_with_structure(svg, structure))
 }
@@ -39624,6 +41095,7 @@ mod painter_order_tests {
   fn flat_triangle(verts: [Point3D; 3], camera: &Camera) -> Triangle {
     Triangle {
       polygon: false,
+      explicit_opacity: false,
       projected: std::array::from_fn(|i| project(verts[i], camera)),
       depth: 0.0,
       color: (0, 0, 0),
@@ -39635,6 +41107,7 @@ mod painter_order_tests {
       edge_dashing: None,
       texture: None,
       vertex_colors: None,
+      face_light: None,
     }
   }
 
@@ -39667,7 +41140,7 @@ mod painter_order_tests {
     let seg = [p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0)];
     let slots =
       outline_draw_slots(&verts, &tris, &[seg], &[0], &camera, 0.0, 0.0);
-    let (slot, latest) = slots[0];
+    let (slot, latest, _) = slots[0];
     assert!(
       slot <= 1,
       "edge drawn after the face in front (slot {slot})"
@@ -39682,7 +41155,7 @@ mod painter_order_tests {
       verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
     let slots =
       outline_draw_slots(&verts, &tris, &[seg], &[0], &camera, 0.0, 0.0);
-    assert_eq!(slots[0], (3, usize::MAX));
+    assert_eq!(slots[0], (3, usize::MAX, false));
   }
 
   /// A line traced on a sharply bent surface (an orbit on a contour
@@ -39750,10 +41223,11 @@ mod painter_order_tests {
     };
     // Rising in front of the edge away from the shared corner.
     let in_front = [p(10.0, 0.0, 0.0), p(9.0, -0.05, 1.0), p(9.0, 0.05, 1.0)];
-    assert_eq!(slots_with(in_front), (1, 1), "edge drawn over the face");
+    let (slot, latest, _) = slots_with(in_front);
+    assert_eq!((slot, latest), (1, 1), "edge drawn over the face");
     // Sinking behind the edge, the face hides nothing.
     let behind = [p(10.0, 0.0, 0.0), p(9.0, -0.05, -1.0), p(9.0, 0.05, -1.0)];
-    assert_eq!(slots_with(behind), (3, usize::MAX));
+    assert_eq!(slots_with(behind), (3, usize::MAX, false));
   }
 
   /// A hidden outline edge running along the seam between two faces in
@@ -40032,6 +41506,51 @@ mod painter_order_tests {
         "lift {lift}"
       );
     }
+  }
+
+  /// An edge hidden along only part of its length is flagged as such, and
+  /// the pieces it is split into are placed each on its own: under the
+  /// face in front where that covers them, over the later faces elsewhere.
+  #[test]
+  fn partly_hidden_edge_is_split_where_the_face_in_front_ends() {
+    // Looking straight down the z axis: screen position is (x, y), and a
+    // larger z is nearer.
+    let camera = Camera {
+      azimuth: 0.0,
+      elevation: std::f64::consts::FRAC_PI_2,
+      perspective: None,
+      ..Camera::default()
+    };
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let verts = vec![
+      // The face owning the edge from (0, 0, 0) to (10, 0, 0).
+      [p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0), p(5.0, -3.0, 0.0)],
+      // In front of the edge up to about x = 4.
+      [p(-2.0, -4.0, 1.0), p(4.0, 0.0, 1.0), p(-2.0, 4.0, 1.0)],
+      // Behind the rest of the edge, drawn later.
+      [p(5.0, -4.0, -1.0), p(12.0, -4.0, -1.0), p(8.5, 4.0, -1.0)],
+    ];
+    let mut tris: Vec<Triangle> =
+      verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
+    tris[0].polygon = true;
+    let place = |segs: &[[Point3D; 2]]| {
+      let owners = vec![0; segs.len()];
+      outline_draw_slots(&verts, &tris, segs, &owners, &camera, 0.0, 0.1)
+    };
+    let segs = [[p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0)]];
+    assert!(place(&segs)[0].2, "edge not flagged as partly hidden");
+
+    let (pa, pb) = (project(segs[0][0], &camera), project(segs[0][1], &camera));
+    let len = ((pb.0 - pa.0).powi(2) + (pb.1 - pa.1).powi(2)).sqrt();
+    let (whole, starts) =
+      split_partly_hidden_pieces(&segs, &[false], &camera, len / 9.5);
+    assert_eq!((whole.len(), starts), (1, vec![0, 1]));
+    let (pieces, starts) =
+      split_partly_hidden_pieces(&segs, &[true], &camera, len / 9.5);
+    assert_eq!((pieces.len(), starts), (10, vec![0, 10]));
+    let slots = place(&pieces);
+    assert!(slots[..3].iter().all(|s| s.0 == 1), "{slots:?}");
+    assert!(slots[6..].iter().all(|s| s.0 == 3), "{slots:?}");
   }
 
   #[test]

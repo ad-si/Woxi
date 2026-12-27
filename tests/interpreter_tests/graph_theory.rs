@@ -351,7 +351,7 @@ mod complete_graph {
   #[test]
   fn adjacency_matrix() {
     assert_eq!(
-      interpret("AdjacencyMatrix[CompleteGraph[3]]").unwrap(),
+      interpret("Normal[AdjacencyMatrix[CompleteGraph[3]]]").unwrap(),
       "{{0, 1, 1}, {1, 0, 1}, {1, 1, 0}}"
     );
   }
@@ -433,7 +433,8 @@ mod adjacency_matrix {
   #[test]
   fn directed_cycle() {
     assert_eq!(
-      interpret("AdjacencyMatrix[Graph[{1 -> 2, 2 -> 3, 3 -> 1}]]").unwrap(),
+      interpret("Normal[AdjacencyMatrix[Graph[{1 -> 2, 2 -> 3, 3 -> 1}]]]")
+        .unwrap(),
       "{{0, 1, 0}, {0, 0, 1}, {1, 0, 0}}"
     );
   }
@@ -441,7 +442,7 @@ mod adjacency_matrix {
   #[test]
   fn directed_chain() {
     assert_eq!(
-      interpret("AdjacencyMatrix[Graph[{a -> b, b -> c}]]").unwrap(),
+      interpret("Normal[AdjacencyMatrix[Graph[{a -> b, b -> c}]]]").unwrap(),
       "{{0, 1, 0}, {0, 0, 1}, {0, 0, 0}}"
     );
   }
@@ -449,7 +450,7 @@ mod adjacency_matrix {
   #[test]
   fn single_edge() {
     assert_eq!(
-      interpret("AdjacencyMatrix[Graph[{1 -> 2}]]").unwrap(),
+      interpret("Normal[AdjacencyMatrix[Graph[{1 -> 2}]]]").unwrap(),
       "{{0, 1}, {0, 0}}"
     );
   }
@@ -457,7 +458,7 @@ mod adjacency_matrix {
   #[test]
   fn self_loop() {
     assert_eq!(
-      interpret("AdjacencyMatrix[Graph[{1 -> 1, 1 -> 2}]]").unwrap(),
+      interpret("Normal[AdjacencyMatrix[Graph[{1 -> 1, 1 -> 2}]]]").unwrap(),
       "{{1, 1}, {0, 0}}"
     );
   }
@@ -467,11 +468,12 @@ mod adjacency_matrix {
   #[test]
   fn parallel_edges_are_counted() {
     assert_eq!(
-      interpret("AdjacencyMatrix[Graph[{1 -> 2, 1 -> 2, 2 -> 3}]]").unwrap(),
+      interpret("Normal[AdjacencyMatrix[Graph[{1 -> 2, 1 -> 2, 2 -> 3}]]]")
+        .unwrap(),
       "{{0, 2, 0}, {0, 0, 1}, {0, 0, 0}}"
     );
     assert_eq!(
-      interpret("AdjacencyMatrix[Graph[{1 <-> 2, 1 <-> 2}]]").unwrap(),
+      interpret("Normal[AdjacencyMatrix[Graph[{1 <-> 2, 1 <-> 2}]]]").unwrap(),
       "{{0, 2}, {2, 0}}"
     );
   }
@@ -484,8 +486,8 @@ mod adjacency_matrix {
     assert_eq!(
       interpret(
         "Quiet[Get[\"GraphUtilities`\"]]; \
-         GraphUtilities`AdjacencyMatrix[{{3 -> 1, \"a\"}, {1 -> 2, \"b\"}, \
-           {2 -> 3, \"c\"}, {3 -> 2, \"d\"}}]"
+         Normal[GraphUtilities`AdjacencyMatrix[{{3 -> 1, \"a\"}, {1 -> 2, \"b\"}, \
+           {2 -> 3, \"c\"}, {3 -> 2, \"d\"}}]]"
       )
       .unwrap(),
       "{{0, 1, 1}, {0, 0, 1}, {1, 0, 0}}"
@@ -500,7 +502,7 @@ mod adjacency_matrix {
     assert_eq!(
       interpret(
         "Quiet[Get[\"GraphUtilities`\"]]; \
-         {AdjacencyMatrix[{{1 -> 2, 1}, {2 -> 1, 2}}], \
+         Normal /@ {AdjacencyMatrix[{{1 -> 2, 1}, {2 -> 1, 2}}], \
           AdjacencyMatrix[Graph[{1 -> 2}]]}"
       )
       .unwrap(),
@@ -531,7 +533,7 @@ mod incidence_matrix {
   fn undirected_complete() {
     // Rows = vertices, columns = edges; both endpoints get +1.
     assert_eq!(
-      interpret("IncidenceMatrix[CompleteGraph[3]]").unwrap(),
+      interpret("Normal[IncidenceMatrix[CompleteGraph[3]]]").unwrap(),
       "{{1, 1, 0}, {1, 0, 1}, {0, 1, 1}}"
     );
   }
@@ -539,9 +541,6 @@ mod incidence_matrix {
   #[test]
   fn undirected_path() {
     assert_eq!(
-      // Normal[...] makes the comparison representation-agnostic: Woxi already
-      // returns a dense matrix, and wolframscript's SparseArray collapses to
-      // the same dense list, so the conformance check holds for both.
       interpret("Normal[IncidenceMatrix[PathGraph[{1, 2, 3, 4}]]]").unwrap(),
       "{{1, 0, 0}, {1, 1, 0}, {0, 1, 1}, {0, 0, 1}}"
     );
@@ -595,11 +594,11 @@ mod kirchhoff_matrix {
   fn complete_graph() {
     // L = D - A; the complete graph K_n has diagonal n-1 and -1 off-diagonal.
     assert_eq!(
-      interpret("KirchhoffMatrix[CompleteGraph[3]]").unwrap(),
+      interpret("Normal[KirchhoffMatrix[CompleteGraph[3]]]").unwrap(),
       "{{2, -1, -1}, {-1, 2, -1}, {-1, -1, 2}}"
     );
     assert_eq!(
-      interpret("KirchhoffMatrix[CompleteGraph[4]]").unwrap(),
+      interpret("Normal[KirchhoffMatrix[CompleteGraph[4]]]").unwrap(),
       "{{3, -1, -1, -1}, {-1, 3, -1, -1}, \
        {-1, -1, 3, -1}, {-1, -1, -1, 3}}"
     );
@@ -608,8 +607,6 @@ mod kirchhoff_matrix {
   #[test]
   fn undirected_path() {
     assert_eq!(
-      // Normal[...] reconciles Woxi's dense matrix with wolframscript's
-      // SparseArray result without changing the values.
       interpret(
         "Normal[KirchhoffMatrix[Graph[{1, 2, 3, 4}, {1 <-> 2, 2 <-> 3, 3 <-> 4}]]]"
       )
@@ -2142,6 +2139,41 @@ mod graph_rendering {
         "{style}: {result}"
       );
     }
+  }
+
+  #[test]
+  fn graph_default_style_nested_directive_lists() {
+    // A list of directives nested in the list a style option takes applies
+    // its members to every edge (or vertex), like a flat list or a
+    // `Directive` does.
+    for style in [
+      "{{Red, Thickness[0.01]}}",
+      "{{Red}, {Thickness[0.01]}}",
+      "{Directive[{Red, Thickness[0.01]}]}",
+    ] {
+      let result = interpret(&format!(
+        "ExportString[Graph[{{1, 2, 3}}, {{1 <-> 2, 2 <-> 3}}, \
+         EdgeStyle -> {style}], \"SVG\"]"
+      ))
+      .unwrap();
+      assert_eq!(
+        result
+          .matches("stroke=\"rgb(255,0,0)\" stroke-width=\"3.59\"")
+          .count(),
+        2,
+        "{style}: {result}"
+      );
+    }
+    let result = interpret(
+      "ExportString[Graph[{1, 2, 3}, {1 <-> 2, 2 <-> 3}, \
+       VertexStyle -> {{Green}}], \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(
+      result.matches("fill=\"rgb(0,255,0)\"").count(),
+      3,
+      "{result}"
+    );
   }
 
   #[test]
@@ -11847,6 +11879,28 @@ mod wolfram_graph_layouts {
   }
 
   #[test]
+  fn tree_plot_draws_a_graph_with_a_cycle_by_its_spanning_tree() {
+    // The edge `3 -> 1` closes a cycle, so the graph is no tree; the
+    // drawing hangs the breadth-first spanning tree from the root: 2 and 3
+    // side by side below it, the root midway between them, and the chain
+    // 4, 5, 6 straight below 3.
+    let pts = svg_vertex_centers(
+      "TreePlot[{1 -> 2, 2 -> 3, 3 -> 1, 3 -> 4, 4 -> 5, 5 -> 6}, Top, 1]",
+    );
+    assert_eq!(pts.len(), 6, "{pts:?}");
+    let [root, two, three, four, five, six] = pts[..] else {
+      unreachable!()
+    };
+    assert_eq!(two.1, three.1, "{pts:?}");
+    assert!(root.1 < two.1, "{pts:?}");
+    assert!((2 * root.0 - two.0 - three.0).abs() <= 1, "{pts:?}");
+    for (upper, lower) in [(three, four), (four, five), (five, six)] {
+      assert_eq!(upper.0, lower.0, "{pts:?}");
+      assert!(upper.1 < lower.1, "{pts:?}");
+    }
+  }
+
+  #[test]
   fn tree_plot_layer_size_function_shrinks_the_layers() {
     // A path drawn from the top: each layer half as deep as the one
     // before it, so the gaps between the vertices halve.
@@ -13812,6 +13866,124 @@ mod independent_components {
        UniformDistribution[{7, 8}]], UniformDistribution[{{0, 1}, {5, 6}}]}",
       "{{{3}, {5, 3}, {2, 5, 3}, {0, 0, 15/2}}, \
        {{2}, {5, 2}, {2, 5, 2}, {1/2, 11/2}}}",
+    );
+  }
+}
+
+mod repeated_edge_and_layered_layouts {
+  use super::*;
+
+  #[test]
+  fn repeated_edges_along_a_chain_are_laid_out_as_a_path_from_its_source() {
+    // Repeated edges do not change the shape: a chain of edge bundles is a
+    // path along a horizontal line, starting at the vertex its directed
+    // edges leave from.
+    clear_state();
+    assert_eq!(
+      interpret("GraphEmbedding[Graph[{2 -> 1, 3 -> 2, 2 -> 1}]]").unwrap(),
+      "{{1., 0.}, {2., 0.}, {0., 0.}}"
+    );
+    assert_eq!(
+      interpret(
+        "GraphPlot[{2 -> 1, 3 -> 2, 2 -> 1, 3 -> 2}, DirectedEdges -> True][[1, 1]]"
+      )
+      .unwrap(),
+      "{{1., 0.}, {2., 0.}, {0., 0.}}"
+    );
+    // A simple directed path also runs from its source.
+    assert_eq!(
+      interpret("GraphEmbedding[Graph[{2 -> 1, 3 -> 2}]]").unwrap(),
+      "{{1., 0.}, {2., 0.}, {0., 0.}}"
+    );
+  }
+
+  #[test]
+  fn layered_side_chain_hangs_right_above_where_it_joins() {
+    // A chain from a second source is not started on the top layer with a
+    // long edge down: it slides down until its last edge is one layer long.
+    clear_state();
+    assert_eq!(
+      interpret(
+        "p = GraphEmbedding[g = Graph[{a -> b, b -> c, c -> d, d -> e, \
+           e -> f, f -> h, x -> y, y -> f, a -> b}]]; \
+         AssociationThread[VertexList[g], p[[All, 2]]]"
+      )
+      .unwrap(),
+      "<|a -> 6., b -> 5., c -> 4., d -> 3., e -> 2., f -> 1., h -> 0., \
+       x -> 3., y -> 2.|>"
+    );
+  }
+
+  #[test]
+  fn large_directed_acyclic_graph_is_spring_embedded() {
+    // Up to 50 vertices a directed acyclic graph is drawn in layers (one
+    // vertex per layer here, so in a narrow band of two columns); a larger
+    // one gets a spring embedding instead.
+    clear_state();
+    let columns = |n: usize| {
+      interpret(&format!(
+        "Length[Union[Round[GraphEmbedding[Graph[Join[\
+           Table[i -> i + 1, {{i, {n} - 1}}], \
+           Table[i -> i + 2, {{i, {n} - 2}}]]]][[All, 1]], 0.01]]]"
+      ))
+      .unwrap()
+    };
+    assert_eq!(columns(40), "2");
+    assert_eq!(columns(60), "60");
+  }
+}
+
+/// Regression: `GraphPlot` drew the edges joining the same two vertices on
+/// top of each other instead of as separate curves.
+mod graph_plot_multiedges {
+  use super::super::case_helpers::assert_case;
+  use super::*;
+
+  #[test]
+  fn repeated_edges_are_curves_of_their_own() {
+    assert_case(
+      "count[g_, opts___] := With[{p = GraphPlot[g, opts]}, \
+       {Length[Cases[p, _BezierCurve, Infinity]], \
+       Cases[p, Arrow[l_List, _] :> l, Infinity]}]; \
+       {count[{1 -> 2, 2 -> 3}], count[{1 -> 2, 2 -> 3, 2 -> 1}], \
+       count[{1 -> 2, 1 -> 2}], count[{1 -> 2, 1 -> 2, 1 -> 2}], \
+       count[{1 -> 2, 2 -> 1}, DirectedEdges -> True]}",
+      "{{0, {{{1, 2}, {2, 3}}}}, {2, {{{2, 3}}}}, {2, {}}, \
+       {2, {{{1, 2}}}}, {2, {}}}",
+    );
+  }
+
+  #[test]
+  fn curves_bow_to_opposite_sides_of_the_edge() {
+    assert_case(
+      "Cases[GraphPlot[{a -> b, b -> a}, VertexCoordinates -> \
+       {{0, 0}, {2, 0}}], BezierCurve[{i_, {x_, y_}, j_}] :> \
+       {i, Round[x, 0.01], Sign[y], j}, Infinity]",
+      "{{1, 1., -1, 2}, {1, 1., 1, 2}}",
+    );
+  }
+
+  #[test]
+  fn curved_edges_are_drawn() {
+    let polylines = |edges: &str| {
+      let svg =
+        interpret(&format!("ExportString[GraphPlot[{edges}], \"SVG\"]"))
+          .unwrap();
+      assert!(!svg.contains("<title>"), "{svg}");
+      svg.matches("<polyline").count()
+    };
+    assert_eq!(polylines("{1 -> 2, 2 -> 3}"), 2);
+    assert_eq!(polylines("{1 -> 2, 2 -> 3, 1 -> 2, 3 -> 2}"), 4);
+  }
+
+  #[test]
+  fn graphics_complex_indices_inside_a_nested_curve() {
+    assert_case(
+      "Normal[GraphicsComplex[{{0, 0}, {4, 0}, {2, 3}}, \
+       {Arrow[BezierCurve[{1, 3, 2}]], Arrow[BSplineCurve[{1, {5, 5}, 2}], \
+       1]}]]",
+      "{Arrow[BezierCurve[{{0, 0}, {2, 3}, {4, 0}}]], \
+       Arrow[BSplineCurve[{{0, 0}, {5, 5}, {4, 0}}], 1]}",
     );
   }
 }

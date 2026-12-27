@@ -169,7 +169,20 @@ fn extract_span_from_items(
       i128::from(step),
     )
   else {
-    part_take_warn(expr, start_raw, end_shown);
+    // (The number of an `UpTo` is shown as given.)
+    let shown = |e: &Expr, value: i64| match e {
+      Expr::FunctionCall { name, args }
+        if name == "UpTo" && args.len() == 1 =>
+      {
+        expr_to_i64(&args[0]).unwrap_or(value)
+      }
+      _ => value,
+    };
+    part_take_warn(
+      expr,
+      shown(start_expr, start_raw),
+      shown(end_expr, end_shown),
+    );
     return Ok(part_take_unevaluated(expr, index));
   };
   if positions.is_empty() {
@@ -607,6 +620,36 @@ pub fn eval_part_base(e: &Expr) -> Result<Expr, InterpreterError> {
   evaluate_expr_to_expr(e)
 }
 
+/// Whether the leading integers of `indices` address parts of nested lists.
+pub fn integer_path_exists(expr: &Expr, indices: &[Expr]) -> bool {
+  let mut current = expr;
+  for index in indices {
+    let Expr::Integer(i) = index else {
+      return true;
+    };
+    let items = match current {
+      Expr::List(items) => items,
+      Expr::Integer(_) | Expr::Real(_) | Expr::Identifier(_) => return *i == 0,
+      _ => return true,
+    };
+    let Some(at) = usize::try_from(i.unsigned_abs())
+      .ok()
+      .filter(|at| *at <= items.len())
+    else {
+      return false;
+    };
+    if at == 0 {
+      return true;
+    }
+    current = if *i > 0 {
+      &items[at - 1]
+    } else {
+      &items[items.len() - at]
+    };
+  }
+  true
+}
+
 /// Number of positionally-indexable parts of `expr`, or `None` for atoms and
 /// expressions (like ByteArray) whose part count differs from their argument
 /// count. Used to validate a list-of-positions spec atomically.
@@ -811,6 +854,11 @@ pub fn extract_part_ast(
   // A tree is an atom: Part cannot reach inside it, so the call stays
   // unevaluated and the caller reports Part::partd.
   if crate::functions::predicate_ast::is_fully_atomic_object(expr) {
+    if matches!(index, Expr::Integer(0))
+      && let Expr::FunctionCall { name, .. } = expr
+    {
+      return Ok(Expr::Identifier(name.clone()));
+    }
     return Ok(Expr::Part {
       expr: Box::new(expr.clone()),
       index: Box::new(index.clone()),
@@ -1768,9 +1816,16 @@ fn extract_part_ast_rest(
           &args[0],
           &args[1],
           args.get(2),
-          |selected| Expr::FunctionCall {
-            name: name.clone(),
-            args: selected.into(),
+          |mut selected| {
+            // A single term or factor stands for itself.
+            if selected.len() == 1 && matches!(name.as_str(), "Plus" | "Times")
+            {
+              return selected.remove(0);
+            }
+            Expr::FunctionCall {
+              name: name.clone(),
+              args: selected.into(),
+            }
           },
         );
       }

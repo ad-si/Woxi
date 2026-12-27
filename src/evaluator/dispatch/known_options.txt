@@ -335,3 +335,6 @@ WaveletPhi	name	MaxRecursion,WorkingPrecision
 WaveletPsi	name	MaxRecursion,WorkingPrecision
 ZTest	name	AlternativeHypothesis,Method,SignificanceLevel,VerifyTestAssumptions
 Zeta	name	IncludeSingularTerm
+Sum	name	Assumptions,GenerateConditions,GeneratedParameters,Method,Regularization,VerifyConvergence
+Product	name	Assumptions,GenerateConditions,GeneratedParameters,Method,Regularization,VerifyConvergence
+InputForm	name	NumberMarks

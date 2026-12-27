@@ -170,6 +170,9 @@ pub(crate) fn primitive_by_family(f: &Expr, var: &str) -> Option<Expr> {
     return None;
   }
   let parts = Parts::of(f, var);
+  if let Some(found) = reciprocal_inverse_function(&parts, var) {
+    return Some(eval(&times2(parts.constant, found)));
+  }
   let found = crate::quietly(|| {
     if !parts.polynomial.is_empty() {
       return polynomial_times_gaussian(&parts, var);
@@ -181,6 +184,88 @@ pub(crate) fn primitive_by_family(f: &Expr, var: &str) -> Option<Expr> {
     }
   })?;
   Some(eval(&times2(parts.constant, found)))
+}
+
+/// `x^m ArcSec[a x]` and the like for the powers with short forms.
+fn reciprocal_inverse_function(parts: &Parts, var: &str) -> Option<Expr> {
+  if !parts.polynomial.is_empty() {
+    return None;
+  }
+  let [(function, exponent)] = &parts.rest[..] else {
+    return None;
+  };
+  let Expr::FunctionCall { name, args } = function else {
+    return None;
+  };
+  let [argument] = &args[..] else { return None };
+  if !matches!(exponent, Expr::Integer(1)) {
+    return None;
+  }
+  let (a, offset) = linear(argument, var)?;
+  if !is_zero(&offset) {
+    return None;
+  }
+  let plain = matches!(a, Expr::Integer(1));
+  let template = match (as_int(&parts.m)?, name.as_str()) {
+    (0, "ArcSec") if plain => {
+      "x$ ArcSec[x$] - (Sqrt[-1 + x$^2] Log[x$ + Sqrt[-1 + x$^2]])\
+       /(Sqrt[1 - x$^(-2)] x$)"
+    }
+    (0, "ArcCsc") if plain => {
+      "x$ ArcCsc[x$] + (Sqrt[-1 + x$^2] Log[x$ + Sqrt[-1 + x$^2]])\
+       /(Sqrt[1 - x$^(-2)] x$)"
+    }
+    (0, "ArcCsch") if plain => {
+      "x$ (ArcCsch[x$] + (Sqrt[1 + x$^(-2)] ArcSinh[x$])/Sqrt[1 + x$^2])"
+    }
+    (0, "ArcSech") if plain => {
+      "x$ ArcSech[x$] + (2 Sqrt[(1 - x$)/(1 + x$)] Sqrt[1 - x$^2] \
+       ArcTan[Sqrt[1 - x$^2]/(-1 + x$)])/(-1 + x$)"
+    }
+    (0, _) if try_eval_to_f64(&a).is_some() => return None,
+    (0, "ArcSec") => {
+      "x$ ArcSec[a$ x$] - (Sqrt[1 - a$^2 x$^2] ArcSinh[Sqrt[-a$^2] x$])\
+       /(a$ Sqrt[-a$^2] Sqrt[1 - 1/(a$^2 x$^2)] x$)"
+    }
+    (0, "ArcCsc") => {
+      "x$ ArcCsc[a$ x$] + (Sqrt[1 - a$^2 x$^2] ArcSinh[Sqrt[-a$^2] x$])\
+       /(a$ Sqrt[-a$^2] Sqrt[1 - 1/(a$^2 x$^2)] x$)"
+    }
+    (0, "ArcCsch") => {
+      "x$ (ArcCsch[a$ x$] + (Sqrt[a$^2] Sqrt[1 + 1/(a$^2 x$^2)] \
+       ArcSinh[Sqrt[a$^2] x$])/(a$ Sqrt[1 + a$^2 x$^2]))"
+    }
+    (0, "ArcSech") => {
+      "x$ ArcSech[a$ x$] + (2 Sqrt[(1 - a$ x$)/(1 + a$ x$)] \
+       Sqrt[1 - a$^2 x$^2] ArcTan[Sqrt[1 - a$^2 x$^2]/(1 - a$ x$)])\
+       /(a$ - a$^2 x$)"
+    }
+    _ if !plain => return None,
+    (1, "ArcSec") => "(x$ (-Sqrt[1 - x$^(-2)] + x$ ArcSec[x$]))/2",
+    (1, "ArcCsc") => "(x$ (Sqrt[1 - x$^(-2)] + x$ ArcCsc[x$]))/2",
+    (1, "ArcCsch") => "(x$ (Sqrt[1 + x$^(-2)] + x$ ArcCsch[x$]))/2",
+    (1, "ArcSech") => {
+      "(-(Sqrt[(1 - x$)/(1 + x$)] (1 + x$)) + x$^2 ArcSech[x$])/2"
+    }
+    (2, "ArcSec") => {
+      "(-(Sqrt[1 - x$^(-2)] x$^2) + 2 x$^3 ArcSec[x$] \
+       - Log[(1 + Sqrt[1 - x$^(-2)]) x$])/6"
+    }
+    (2, "ArcCsc") => {
+      "(Sqrt[1 - x$^(-2)] x$^2 + 2 x$^3 ArcCsc[x$] \
+       + Log[(1 + Sqrt[1 - x$^(-2)]) x$])/6"
+    }
+    (3, "ArcSec") => {
+      "-(Sqrt[1 - x$^(-2)] x$ (2 + x$^2))/12 + (x$^4 ArcSec[x$])/4"
+    }
+    (3, "ArcCsc") => {
+      "(Sqrt[1 - x$^(-2)] x$ (2 + x$^2))/12 + (x$^4 ArcCsc[x$])/4"
+    }
+    (-2, "ArcSec") => "Sqrt[(-1 + x$^2)/x$^2] - ArcSec[x$]/x$",
+    (-2, "ArcCsc") => "-Sqrt[(-1 + x$^2)/x$^2] - ArcCsc[x$]/x$",
+    _ => return None,
+  };
+  Some(form(template, &[("x$", &id_expr(var)), ("a$", &a)]))
 }
 
 /// `x^m LogIntegral[a x]`.
@@ -328,6 +413,54 @@ fn double_factorial(n: i128) -> i128 {
   (1..=n).rev().step_by(2).product()
 }
 
+/// The antiderivative of `x^(s q - 1) E^(c/x^q)` for `steps` = `s`: a
+/// polynomial times the exponential and an exponential integral.
+fn reciprocal_exponential(steps: i128, q: i128, c: &Expr, x: &Expr) -> Expr {
+  let factorial = |k: i128| (1..=k).product::<i128>();
+  let u = pow2(x.clone(), int(q));
+  // (Without one factor `x^q` that stands in front.)
+  let polynomial = plus(
+    (0..steps)
+      .map(|k| {
+        times(vec![
+          int(factorial(steps - 1 - k)),
+          pow2(c.clone(), int(k)),
+          pow2(u.clone(), int(steps - 1 - k)),
+        ])
+      })
+      .collect(),
+  );
+  let whole = eval(&int(factorial(steps) * q));
+  let parts = [
+    ("p$", &eval(&polynomial)),
+    ("u$", &u),
+    ("c$", c),
+    ("s$", &int(steps)),
+    ("w$", &whole),
+  ];
+  if matches!(c, Expr::Integer(-1)) && (steps > 2 || steps > 1 && q > 1) {
+    let sign = int(if steps % 2 == 0 { -1 } else { 1 });
+    return form(
+      "g$ (Expand[g$ u$ p$] + E^(1/u$) ExpIntegralEi[-1/u$])\
+       /(w$ E^(1/u$))",
+      &[
+        ("g$", &sign),
+        ("u$", &u),
+        ("p$", &eval(&polynomial)),
+        ("w$", &whole),
+      ],
+    );
+  }
+  if try_eval_to_f64(c).is_some_and(|c| c < 0.0) {
+    let expanded = form(
+      "(E^(c$/u$) Expand[u$ p$] - c$^s$ ExpIntegralEi[c$/u$])/w$",
+      &parts,
+    );
+    return ev("Simplify", vec![eval(&expanded)]);
+  }
+  form("(E^(c$/u$) u$ p$ - c$^s$ ExpIntegralEi[c$/u$])/w$", &parts)
+}
+
 /// `x^m E^(c x^n + b)` through the incomplete gamma function of order
 /// `(m + 1)/n`, unless the order is an integer or the exponent linear or
 /// quadratic with a numeric `m`, which have closed forms of their own.
@@ -344,6 +477,16 @@ fn exponential_of_power(m: &Expr, exponent: &Expr, var: &str) -> Option<Expr> {
   let shift = eval(&plus(constants));
   let x = id_expr(var);
   let scale = form("E^b$", &[("b$", &shift)]);
+  if let (Some(k @ 1..), Some(n @ ..=-1)) = (as_int(m), as_int(n))
+    && k < MAX_POWER
+    && (k + 1) % n == 0
+  {
+    let steps = (k + 1) / -n;
+    if steps > 1 || matches!(c, Expr::Integer(-1)) {
+      let found = reciprocal_exponential(steps, -n, c, &x);
+      return Some(eval(&times2(scale, found)));
+    }
+  }
   if let Some(n) = as_int(n) {
     if n == -1 && is_zero(m) {
       return Some(eval(&times2(
@@ -371,15 +514,63 @@ fn exponential_of_power(m: &Expr, exponent: &Expr, var: &str) -> Option<Expr> {
   if as_int(&order).is_some() {
     return None;
   }
+  // Half-integer orders are Gaussians in `u = x^(n/2)`:
+  // `x^m dx` is `2/n u^(2 h) du` for the order `h + 1/2`.
+  if let Some((twice, 2)) = expr_to_rational(&order)
+    && twice > 0
+  {
+    let u = "$WoxiGaussian$";
+    let primitive = ev(
+      "Integrate",
+      vec![
+        form(
+          "u$^k$ E^(c$ u$^2)",
+          &[("u$", &id_expr(u)), ("k$", &int(twice - 1)), ("c$", c)],
+        ),
+        id_expr(u),
+      ],
+    );
+    if !crate::functions::dsolve_tools::mentions_head(&primitive, "Integrate") {
+      let inner = eval(&pow2(x, div2(n.clone(), int(2))));
+      // (The root of a square is its base here: `Erf[a x^3]`.)
+      let primitive = if try_eval_to_f64(c).is_some() {
+        primitive
+      } else {
+        ev("PowerExpand", vec![primitive])
+      };
+      let value = crate::syntax::substitute_variable(&primitive, u, &inner);
+      let front = eval(&times2(scale, div2(int(2), n.clone())));
+      let terms = collect_additive_terms(&eval(&value));
+      return Some(eval(&plus(
+        terms
+          .into_iter()
+          .map(|t| times2(front.clone(), t))
+          .collect(),
+      )));
+    }
+  }
   // A number in the coefficient leaves the power: `2^(1/3) (-x^3)^(1/3)`.
   let (size, rest) = match try_eval_to_f64(c) {
     Some(v) if v < 0.0 => (eval(&times2(int(-1), c.clone())), int(-1)),
     Some(_) => (c.clone(), int(1)),
     None => (int(1), c.clone()),
   };
+  // With a power of x in front, the root of the exponent moves to the
+  // numerator: `((-x^3)^(1/3) Gamma[2/3, -x^3])/(3 x)`.
+  let turns = match (as_int(m), as_int(n), expr_to_rational(&order)) {
+    (Some(1..), Some(2..), Some((p, q)))
+      if q > 0 && matches!(rest, Expr::Integer(_)) =>
+    {
+      p.div_euclid(q) + 1
+    }
+    _ => 0,
+  };
+  let turns = int(turns);
   let value = form(
-    "-((x$^(m$ + 1) Gamma[o$, -(c$ x$^n$)])/(n$ k$^o$ (-(r$ x$^n$))^o$))",
+    "-((x$^(m$ + 1 - n$ j$) Gamma[o$, -(c$ x$^n$)] \
+     (-(r$ x$^n$))^(j$ - o$))/(n$ k$^o$ (-r$)^j$))",
     &[
+      ("j$", &turns),
       ("x$", &x),
       ("m$", m),
       ("n$", n),

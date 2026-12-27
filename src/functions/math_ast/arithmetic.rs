@@ -925,6 +925,25 @@ pub fn try_threaded_op(
       }
     }));
   }
+  // A list with parts of different depths or lengths takes no threading.
+  if args.iter().any(|a| {
+    as_threaded(a).is_none()
+      && matches!(a, Expr::List(_))
+      && crate::functions::calculus_ast::is_ragged(a)
+  }) {
+    let name = match op {
+      ThreadedOp::Plus => "Plus",
+      ThreadedOp::Times => "Times",
+    };
+    let shown = unevaluated(name, args);
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Threaded::thrra: Threaded combined with nonrectangular list arguments \
+       encountered in ",
+      &shown,
+      ".",
+    ));
+    return Some(Ok(shown));
+  }
   // The threaded array must match the lowest-level dimensions of every
   // array it is combined with.
   let plain_dims: Vec<Vec<usize>> = args
@@ -1535,6 +1554,9 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Around (uncertain-value) error propagation.
     if let Some(result) = try_around_plus(args) {
       return Ok(result);
+    }
+    if let Some(result) = symbolic_around_plus(args) {
+      return result;
     }
   }
 
@@ -12667,6 +12689,156 @@ fn absorb_coefficient_into_powers(
 /// Arbitrary-size natural number for the coefficient absorption below.
 type Nat = num_bigint::BigUint;
 
+/// Powers of numbers whose bases share prime factors, at least one of them
+/// with a symbolic exponent, as powers of numbers that share none:
+/// `2^b 6^a` is `2^(a + b) 3^a`, `6^a (2/3)^b` is `2^(a + b) 3^(a - b)`.
+fn split_shared_power_bases(
+  coeff: &Expr,
+  symbolic_args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  struct Power {
+    at: usize,
+    negative: bool,
+    num: Nat,
+    den: Nat,
+    exp: Expr,
+  }
+  if symbolic_args.len() < 2 {
+    return Ok(None);
+  }
+  let one = || Nat::from(1u8);
+  let mut powers: Vec<Power> = Vec::new();
+  for (at, factor) in symbolic_args.iter().enumerate() {
+    let (base, exp) = extract_base_exponent_ref(factor);
+    let (num, den) = match base.as_ref() {
+      Expr::Integer(_) | Expr::BigInteger(_) => {
+        (crate::functions::math_ast::expr_to_bigint(&base), None)
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Rational" && args.len() == 2 =>
+      {
+        (
+          crate::functions::math_ast::expr_to_bigint(&args[0]),
+          crate::functions::math_ast::expr_to_bigint(&args[1]),
+        )
+      }
+      _ => continue,
+    };
+    let Some(num) = num else { continue };
+    if crate::syntax::contains_inexact(&exp)
+      || matches!(exp.as_ref(), Expr::Integer(_))
+    {
+      continue;
+    }
+    powers.push(Power {
+      at,
+      negative: num < BigInt::ZERO,
+      num: num.magnitude().clone(),
+      den: den.map_or_else(one, |d| d.magnitude().clone()),
+      exp: exp.into_owned(),
+    });
+  }
+  if powers.len() < 2 {
+    return Ok(None);
+  }
+  let share = |a: &Power, b: &Power| {
+    [&a.num, &a.den]
+      .iter()
+      .any(|p| [&b.num, &b.den].iter().any(|q| !is_one_big(&gcd_big(p, q))))
+  };
+  // (Two roots of numbers are combined elsewhere.)
+  let splits: Vec<bool> = powers
+    .iter()
+    .enumerate()
+    .map(|(i, a)| {
+      powers.iter().enumerate().any(|(j, b)| {
+        i != j
+          && !(is_real_number_exponent(&a.exp)
+            && is_real_number_exponent(&b.exp))
+          && share(a, b)
+      })
+    })
+    .collect();
+  if !splits.contains(&true) {
+    return Ok(None);
+  }
+  // The bases apart from their common divisors, until no two share any.
+  let mut parts: Vec<Nat> = Vec::new();
+  let mut waiting: Vec<Nat> = powers
+    .iter()
+    .zip(&splits)
+    .filter(|(_, s)| **s)
+    .flat_map(|(p, _)| [p.num.clone(), p.den.clone()])
+    .collect();
+  while let Some(n) = waiting.pop() {
+    if is_one_big(&n) {
+      continue;
+    }
+    let Some(at) = parts.iter().position(|p| !is_one_big(&gcd_big(p, &n)))
+    else {
+      parts.push(n);
+      continue;
+    };
+    let other = parts.swap_remove(at);
+    let common = gcd_big(&other, &n);
+    if common == other && common == n {
+      parts.push(n);
+      continue;
+    }
+    waiting.extend([&other / &common, &n / &common, common]);
+  }
+  let mut factors = vec![coeff.clone()];
+  for (at, factor) in symbolic_args.iter().enumerate() {
+    let Some((power, _)) =
+      powers.iter().zip(&splits).find(|(p, s)| p.at == at && **s)
+    else {
+      factors.push(factor.clone());
+      continue;
+    };
+    let mut signed = power.negative;
+    let mut own: Vec<(Nat, bool, u32)> = Vec::new();
+    for (number, inverse) in [(&power.num, false), (&power.den, true)] {
+      let mut rest = number.clone();
+      for part in &parts {
+        let mut count = 0;
+        while divides_big(part, &rest) {
+          rest /= part;
+          count += 1;
+        }
+        if count > 0 {
+          own.push((part.clone(), inverse, count));
+        }
+      }
+    }
+    // The sign stays with a part that no other power has.
+    let alone = own.iter().position(|(part, inverse, count)| {
+      !inverse
+        && *count == 1
+        && powers.iter().zip(&splits).all(|(p, s)| {
+          p.at == at
+            || !*s
+            || !divides_big(part, &p.num) && !divides_big(part, &p.den)
+        })
+    });
+    for (i, (part, inverse, count)) in own.iter().enumerate() {
+      let negative = signed && alone == Some(i);
+      signed = signed && !negative;
+      let mut exp = scale_exponent(*count, &power.exp)?;
+      if *inverse {
+        exp = crate::evaluator::evaluate_function_call_ast(
+          "Expand",
+          &[times_ast(&[Expr::Integer(-1), exp])?],
+        )?;
+      }
+      factors.push(power_two(&biguint_expr(part, negative), &exp)?);
+    }
+    if signed {
+      factors.push(power_two(&Expr::Integer(-1), &power.exp)?);
+    }
+  }
+  times_ast(&factors).map(Some)
+}
+
 fn gcd_big(a: &Nat, b: &Nat) -> Nat {
   let (mut a, mut b) = (a.clone(), b.clone());
   while b != Nat::ZERO {
@@ -13276,6 +13448,9 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Around (uncertain-value) error propagation.
   if let Some(result) = try_around_times(args) {
     return Ok(result);
+  }
+  if let Some(result) = symbolic_around_times(args) {
+    return result;
   }
 
   // A NESTED exact-times-constant product multiplying a machine Real does
@@ -14334,6 +14509,11 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       return Ok(product);
     }
+    if let Some(product) =
+      split_shared_power_bases(&coeff_expr, &symbolic_args)?
+    {
+      return Ok(product);
+    }
     sort_symbolic_factors(&mut symbolic_args);
     if let Some(merged) =
       merge_coefficient_into_radical(&coeff_expr, &symbolic_args)?
@@ -14936,6 +15116,9 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(product);
   }
+  if let Some(product) = split_shared_power_bases(&coeff, &symbolic_args)? {
+    return Ok(product);
+  }
 
   // If all symbolic args canceled (e.g. x^2 * x^(-2)), return coefficient
   if symbolic_args.is_empty() {
@@ -15395,7 +15578,7 @@ pub fn divide_head_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     if (is_machine_complex_zero(&args[1])
       && (num_is_number || complex(&args[0])))
-      || (denom_is_zero && is_machine_complex_zero(&args[0]))
+      || (denom_is_zero && !num_is_number && complex(&args[0]))
     {
       let zero = |e: &Expr| {
         matches!(e, Expr::Integer(0) | Expr::Real(0.0))
@@ -17186,6 +17369,39 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
       return power_two(&numeric, exp);
     }
   }
+  // The numeric factors of a product come out of a machine-number power:
+  // `(2 x)^2.` is `4.*x^2.` and `(-2 a)^2.` `4.*(-a)^2.`.
+  if matches!(exp, Expr::Real(e) if e.is_finite() && *e != 0.0)
+    && matches!(base, Expr::FunctionCall { name, .. } if name == "Times")
+    || matches!(exp, Expr::Real(e) if e.is_finite() && *e != 0.0)
+      && matches!(
+        base,
+        Expr::BinaryOp {
+          op: BinaryOperator::Times | BinaryOperator::Divide,
+          ..
+        }
+      )
+  {
+    let (numbers, mut rest): (Vec<Expr>, Vec<Expr>) =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(base)
+        .into_iter()
+        .partition(|f| try_eval_to_f64(f).is_some_and(|v| v != 0.0));
+    let factor: f64 = numbers.iter().filter_map(try_eval_to_f64).product();
+    if factor.is_finite()
+      && factor.abs() != 1.0
+      && factor != 0.0
+      && !rest.is_empty()
+    {
+      if factor < 0.0 {
+        rest.insert(0, Expr::Integer(-1));
+      }
+      let rest = times_ast(&rest)?;
+      return times_ast(&[
+        power_two(&Expr::Real(factor.abs()), exp)?,
+        power_two(&rest, exp)?,
+      ]);
+    }
+  }
   // The machine complex zero, like any inexact zero, has no reciprocal and
   // no zeroth power.
   if is_machine_complex_zero(base)
@@ -17535,6 +17751,29 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
   if let Some(result) = try_around_power(base, exp) {
     return Ok(result);
   }
+  if let Some((value, sides)) = symbolic_around(base)
+    && let [side] = sides[..]
+    && around_literal(&value).is_none()
+    && around_literal(exp).is_some()
+  {
+    let slope = call1(
+      "Abs",
+      times2(
+        exp.clone(),
+        pow2(value.clone(), plus2(exp.clone(), Expr::Integer(-1))),
+      ),
+    );
+    return Ok(call(
+      "Around",
+      vec![
+        power_two(&value, exp)?,
+        crate::evaluator::evaluate_expr_to_expr(&times2(
+          Expr::Real(side),
+          slope,
+        ))?,
+      ],
+    ));
+  }
 
   // x^1 -> x
   if matches!(exp, Expr::Integer(1)) {
@@ -17830,14 +18069,23 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
         {
           true
         }
+        // Only a numeric multiple of a logarithm comes out of the sum.
         Expr::FunctionCall { name, args } if name == "Times" => {
-          args.iter().any(term_has_log)
+          args.iter().filter(|a| term_has_log(a)).count() == 1
+            && args.iter().all(|a| {
+              term_has_log(a)
+                || is_number_literal(a)
+                || matches!(a, Expr::Identifier(i) if i == "I")
+            })
         }
         Expr::BinaryOp {
           op: BinaryOperator::Times,
           left,
           right,
-        } => term_has_log(left) || term_has_log(right),
+        } => {
+          (term_has_log(left) && is_number_literal(right))
+            || (is_number_literal(left) && term_has_log(right))
+        }
         Expr::UnaryOp {
           op: UnaryOperator::Minus,
           operand,
@@ -17904,6 +18152,27 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
   if let Some(x) = log_quotient_for_base(base, exp) {
     return Ok(x);
   }
+  // Also with an integer factor, and as a term of the exponent.
+  if let Expr::FunctionCall { name, args } = exp
+    && name == "Times"
+    && let [Expr::Integer(k), rest @ ..] = &args[..]
+    && rest.len() == 2
+    && let Some(x) = log_quotient_for_base(base, &times(rest.to_vec()))
+  {
+    return power_two(&x, &Expr::Integer(*k));
+  }
+  if let Expr::FunctionCall { name, args } = exp
+    && name == "Plus"
+    && args
+      .iter()
+      .any(|t| log_quotient_for_base(base, t).is_some())
+  {
+    let factors = args
+      .iter()
+      .map(|t| power_two(base, t))
+      .collect::<Result<Vec<_>, _>>()?;
+    return crate::evaluator::evaluate_expr_to_expr(&times(factors));
+  }
 
   // E^(n*Log[x]) -> x^n (generalized inverse)
   if (matches!(base, Expr::Identifier(s) if s == "E")
@@ -17936,7 +18205,13 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
         }
         coeff_factors.push(f);
       }
-      if let Some(x) = log_arg {
+      // (Two logarithms: neither is the exponent of the other.)
+      if let Some(x) = log_arg
+        && !coeff_factors.iter().any(|f| {
+          matches!(f, Expr::FunctionCall { name, args }
+            if name == "Log" && args.len() == 1)
+        })
+      {
         let coeff = if coeff_factors.len() == 1 {
           coeff_factors[0].clone()
         } else {
@@ -19773,6 +20048,127 @@ fn try_around_times(args: &[Expr]) -> Option<Expr> {
     var_plus.sqrt(),
     asym,
   ))
+}
+
+/// The value and the sides of the uncertainty of `Around[value, δ]` or
+/// `Around[value, {δ₋, δ₊}]`, whose value may be symbolic.
+fn symbolic_around(e: &Expr) -> Option<(Expr, Vec<f64>)> {
+  let Expr::FunctionCall { name, args } = e else {
+    return None;
+  };
+  let [value, uncertainty] = &args[..] else {
+    return None;
+  };
+  if name != "Around" {
+    return None;
+  }
+  let sides = match uncertainty {
+    Expr::List(sides) if sides.len() == 2 => sides
+      .iter()
+      .map(around_literal)
+      .collect::<Option<Vec<f64>>>()?,
+    one => vec![around_literal(one)?],
+  };
+  Some((value.clone(), sides))
+}
+
+/// Whether any of `args` is an `Around` of a symbolic value.
+fn has_symbolic_around(args: &[Expr]) -> bool {
+  args.iter().any(|a| {
+    symbolic_around(a).is_some_and(|(v, _)| around_literal(&v).is_none())
+  })
+}
+
+/// A sum of numbers and `Around`s, some of symbolic values:
+/// `Around[a, 1.] + Around[3., 2.]` is `Around[3. + a, Sqrt[5.]]`.
+fn symbolic_around_plus(
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  if args.len() < 2 || !has_symbolic_around(args) {
+    return None;
+  }
+  let mut values = Vec::with_capacity(args.len());
+  let mut variances: Vec<Vec<f64>> = Vec::new();
+  for a in args {
+    if let Some((value, sides)) = symbolic_around(a) {
+      values.push(value);
+      variances.push(sides);
+    } else {
+      around_literal(a)?;
+      values.push(a.clone());
+    }
+  }
+  let sides = variances.iter().map(Vec::len).max()?;
+  let total: Vec<Expr> = (0..sides)
+    .map(|i| {
+      let side = |v: &Vec<f64>| v.get(i).copied().unwrap_or(v[0]);
+      Expr::Real(if let [only] = &variances[..] {
+        side(only)
+      } else {
+        variances
+          .iter()
+          .map(|v| side(v) * side(v))
+          .sum::<f64>()
+          .sqrt()
+      })
+    })
+    .collect();
+  let uncertainty = match &total[..] {
+    [one] => one.clone(),
+    _ => Expr::List(total.into()),
+  };
+  Some(plus_ast(&values).map(|value| call("Around", vec![value, uncertainty])))
+}
+
+/// A product of numbers and `Around`s, some of symbolic values:
+/// `2 Around[a, 1.]` is `Around[2*a, 2.]`.
+fn symbolic_around_times(
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  if args.len() < 2 || !has_symbolic_around(args) {
+    return None;
+  }
+  let mut factor = 1.0;
+  let mut numbers = Vec::new();
+  let mut arounds = Vec::new();
+  for a in args {
+    match symbolic_around(a) {
+      Some((value, sides)) if sides.len() == 1 => {
+        arounds.push((value, sides[0]));
+      }
+      Some(_) => return None,
+      None => {
+        factor *= around_literal(a)?;
+        numbers.push(a.clone());
+      }
+    }
+  }
+  let mut values = numbers;
+  values.extend(arounds.iter().map(|(v, _)| v.clone()));
+  let uncertainty = if let [(_, d)] = &arounds[..] {
+    Expr::Real((factor * d).abs())
+  } else {
+    let squares = arounds
+      .iter()
+      .enumerate()
+      .map(|(i, (_, d))| {
+        let mut factors = vec![Expr::Real((factor * d) * (factor * d))];
+        factors.extend(
+          arounds
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != i)
+            .map(|(_, (v, _))| pow2(v.clone(), Expr::Integer(2))),
+        );
+        times(factors)
+      })
+      .collect();
+    pow2(plus(squares), make_rational(1, 2))
+  };
+  Some(times_ast(&values).and_then(|value| {
+    let uncertainty = crate::evaluator::evaluate_expr_to_expr(&uncertainty)?;
+    Ok(call("Around", vec![value, uncertainty]))
+  }))
 }
 
 /// Around[a, δ]^n = Around[a^n, |n·a^(n-1)|·δ] for a literal exponent n.

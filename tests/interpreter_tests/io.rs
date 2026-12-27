@@ -2912,6 +2912,46 @@ mod grid_graphics {
     assert!(!svg.contains(&italic("α")), "{svg}");
   }
 
+  /// A `Row[{…}, "="]` inside a grid cell of a `Text[…]` display spaces its
+  /// relation separator (`θ = 1.5`) the way the same row drawn on its own
+  /// does, and its lone Greek letters are italic like those of any other
+  /// text display, also when that `Text` is itself an item of an outer
+  /// `Grid` (a picture beside a framed table of values). As part of a
+  /// scheduled QA routine, Woxi Studio was tested against a randomly sampled
+  /// Wolfram Demonstration notebook laid out that way; its snapshots show
+  /// `θ = 1.120` with spaces and an italic `θ`, Woxi drew `θ=1.120`
+  /// upright. This is a self-authored, construct-equivalent example.
+  #[test]
+  fn text_display_grid_rows_space_relations_and_italicize_greek() {
+    let italic = |s: &str| format!("<tspan font-style=\"italic\">{s}</tspan>");
+    let display = |code: &str| {
+      clear_state();
+      let result = interpret_with_stdout(code).unwrap();
+      result
+        .graphics
+        .or(result.output_svg)
+        .unwrap_or_else(|| panic!("{code}: no SVG"))
+    };
+    let table = "Text[Grid[{{Row[{\"θ\", 1.5}, \"=\"]}, \
+                 {Row[{Subscript[\"μ\", \"s\"], 2}, \"=\"]}}, Frame -> True]]";
+    for code in [
+      table.to_string(),
+      format!("Grid[{{{{Graphics[Disk[]], {table}}}}}]"),
+    ] {
+      let svg = display(&code);
+      assert!(
+        svg.contains(&format!("{} = 1.5", italic("θ"))),
+        "{code}: {svg}"
+      );
+      assert!(svg.contains(&italic("μ")), "{code}: {svg}");
+      assert!(svg.contains(" = 2"), "{code}: {svg}");
+    }
+    // Outside `Text` the letters stay upright, the relation still spaced.
+    let svg = display("Grid[{{Row[{\"θ\", 1.5}, \"=\"]}}]");
+    assert!(!svg.contains(&italic("θ")), "{svg}");
+    assert!(svg.contains("θ = 1.5"), "{svg}");
+  }
+
   #[test]
   fn grid_stacked_fraction() {
     clear_state();
@@ -6834,6 +6874,35 @@ mod import_string {
         .unwrap();
     assert!(result.contains("{name, age}"));
     assert!(result.contains("30"));
+  }
+
+  #[test]
+  fn import_string_bare_element_reads_comma_separated_data() {
+    assert_eq!(
+      interpret(r#"ImportString["T,R\n-40,195.6\n25,10.", "Data"]"#).unwrap(),
+      "{{T, R}, {-40, 195.6}, {25, 10.}}"
+    );
+    assert_eq!(
+      interpret(r#"ImportString["x,1\ny,2", "Data"][[All, 2]]"#).unwrap(),
+      "{1, 2}"
+    );
+    assert_eq!(
+      interpret(r#"ToString[ImportString["x,1\ny,2", "RawData"], InputForm]"#)
+        .unwrap(),
+      r#"{{"x", "1"}, {"y", "2"}}"#
+    );
+  }
+
+  #[test]
+  fn import_string_bare_element_reads_tab_separated_data() {
+    assert_eq!(
+      interpret(r#"ImportString["a\tb\n1\t2.5", "Data"]"#).unwrap(),
+      "{{a, b}, {1, 2.5}}"
+    );
+    assert_eq!(
+      interpret(r#"ImportString["a\tb\n1\t2.5"]"#).unwrap(),
+      "{{a, b}, {1, 2.5}}"
+    );
   }
 
   #[test]

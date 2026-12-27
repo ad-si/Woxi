@@ -75,11 +75,48 @@ fn apart_polynomial_in(
 }
 
 /// Apart[expr] - Partial fraction decomposition
+/// Whether a sum with a symbolic denominator is itself in a denominator or a
+/// factor of a quotient: `(1 + 1/x)/(1 + x)`.
+fn is_compound_fraction(e: &Expr) -> bool {
+  let has_denominator = |e: &Expr| {
+    super::collect_additive_terms(e).iter().any(|term| {
+      let (_, denominator) = super::together::extract_num_den(term);
+      !crate::functions::predicate_ast::is_numeric_q(&denominator)
+    })
+  };
+  super::collect_additive_terms(e).iter().any(|term| {
+    let (numerator, denominator) = super::together::extract_num_den(term);
+    !crate::functions::predicate_ast::is_numeric_q(&denominator)
+      && [numerator, denominator].iter().any(|part| {
+        super::collect_multiplicative_factors(part)
+          .iter()
+          .any(|factor| {
+            let base = match crate::functions::symbolic_sums::as_power(factor) {
+              Some((base, Expr::Integer(_))) => base,
+              _ => factor.clone(),
+            };
+            super::collect_additive_terms(&base).len() > 1
+              && has_denominator(&base)
+          })
+      })
+  })
+}
+
 pub fn apart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
       "Apart expects 1 or 2 arguments".into(),
     ));
+  }
+
+  // A fraction within a fraction is a quotient of polynomials first.
+  if is_compound_fraction(&args[0]) {
+    let mut simple = args.to_vec();
+    simple[0] =
+      crate::evaluator::evaluate_function_call_ast("Together", &args[..1])?;
+    if !is_compound_fraction(&simple[0]) {
+      return apart_ast(&simple);
+    }
   }
 
   // Thread over lists
@@ -180,6 +217,16 @@ pub fn apart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       expr = together;
       den_check = den;
     }
+  }
+  // Fractions inside of the denominator are cleared: `1/(1/2 + x)` is
+  // `2/(1 + 2 x)`.
+  if has_fraction_in_sum(&den_check) && !crate::syntax::contains_inexact(&expr)
+  {
+    let together = crate::evaluator::evaluate_expr_to_expr(
+      &crate::helpers::call("Together", vec![expr.clone()]),
+    )?;
+    den_check = super::together::extract_num_den(&together).1;
+    expr = together;
   }
   let args: Vec<Expr> = std::iter::once(expr)
     .chain(args.iter().skip(1).cloned())
@@ -305,6 +352,34 @@ fn has_nested_fraction(expr: &Expr) -> bool {
     }
     _ => false,
   }
+}
+
+/// Whether a term of a sum in `expr`, itself a factor or a power of one, has
+/// a denominator.
+fn has_fraction_in_sum(expr: &Expr) -> bool {
+  use super::coefficient::collect_additive_terms;
+  super::collect_multiplicative_factors(expr)
+    .iter()
+    .any(|factor| {
+      let base = match factor {
+        Expr::FunctionCall { name, args }
+          if name == "Power" && args.len() == 2 =>
+        {
+          args[0].clone()
+        }
+        Expr::BinaryOp {
+          op: BinaryOperator::Power,
+          left,
+          ..
+        } => left.as_ref().clone(),
+        _ => factor.clone(),
+      };
+      let terms = collect_additive_terms(&base);
+      terms.len() > 1
+        && terms.iter().any(|term| {
+          !matches!(super::together::extract_num_den(term).1, Expr::Integer(1))
+        })
+    })
 }
 
 /// Evaluate the Wolfram Language `template`, with each placeholder

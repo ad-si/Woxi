@@ -665,8 +665,12 @@ pub fn polynomial_lcm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       None => Ok(unevaluated()),
     };
   }
-  if pos.len() < 2 {
+  if pos.is_empty() {
     return Ok(unevaluated());
+  }
+  // Nothing but 0 is a multiple of 0.
+  if pos.iter().any(|p| matches!(p, Expr::Integer(0))) {
+    return Ok(Expr::Integer(0));
   }
   // LCM(p1, p2) = (p1 / gcd) * p2, kept as an unexpanded product to match
   // Wolfram's factored display (e.g. (-1 + x)*(1 + x), not -1 + x^2).
@@ -674,8 +678,16 @@ pub fn polynomial_lcm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut result = pos[0].clone();
   for arg in &pos[1..] {
     let gcd = call("PolynomialGCD", vec![result.clone(), arg.clone()]);
+    let gcd = crate::evaluator::evaluate_expr_to_expr(&gcd)?;
+    // (A numeric divisor leaves the terms of the first polynomial.)
+    let simplifier =
+      if crate::functions::math_ast::expr_to_rational(&gcd).is_some() {
+        "Expand"
+      } else {
+        "Cancel"
+      };
     let quotient = call(
-      "Cancel",
+      simplifier,
       vec![times(vec![result, pow(gcd, Expr::Integer(-1))])],
     );
     let quotient = crate::evaluator::evaluate_expr_to_expr(&quotient)

@@ -67,8 +67,8 @@ pub fn report_conflicting_assumptions(name: &str, args: &[Expr]) -> bool {
 
 fn report(name: &str, assumptions: &[Expr]) -> bool {
   let mut facts = Vec::new();
-  for a in assumptions {
-    collect(a, &mut facts);
+  for assumption in assumptions {
+    collect(assumption, &mut facts);
   }
   let all = match facts.as_slice() {
     [one] => one.clone(),
