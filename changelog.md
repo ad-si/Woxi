@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- A `Column` whose alignment is a list other than a `{horizontal, vertical}`
+    pair (`Alignment -> {Center}`) keeps its items flush left, as Wolfram
+    draws it, instead of centering them.
+- Bare pictures stacked in a `Grid` without gaps are stretched over their
+    empty last point again when their clip leaves room for edge strokes, so
+    no seams show between them.
 - `Subgraph[g, vertices, opts]` passes its trailing Graph options on to
     the induced subgraph instead of staying unevaluated.
 - Plot tick labels that are pictures (`Graphics[…]`, a `Graph`, an `Image`)

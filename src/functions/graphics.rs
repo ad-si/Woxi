@@ -13923,7 +13923,8 @@ impl ColumnAlignment {
 /// single reader of both spellings, the positional `Column[{…}, Center]`
 /// and the option `Column[{…}, Alignment -> Center]` (which wins when both
 /// are given). Either may be a `{horizontal, vertical}` pair, and the front
-/// end also reads the string spellings (`"Center"`). `None` when the column
+/// end also reads the string spellings (`"Center"`), but not another list
+/// such as `{Center}`. `None` when the column
 /// names no alignment, which leaves it at its default, `Left`.
 ///
 /// An empty second argument — `Column[{…}, ]`, i.e. `Null`, as a stray
@@ -13938,7 +13939,19 @@ pub(crate) fn column_alignment(args: &[Expr]) -> Option<ColumnAlignment> {
         ColumnAlignment::Right
       }
       Expr::Identifier(s) if s == "Null" => ColumnAlignment::Right,
-      Expr::List(parts) if !parts.is_empty() => of(&parts[0]),
+      // A `{horizontal, vertical}` pair sets the items by its first part.
+      Expr::List(parts)
+        if parts.len() == 2
+          && matches!(&parts[1], Expr::Identifier(v)
+            if matches!(v.as_str(),
+              "Top" | "Bottom" | "Center" | "Baseline" | "Axis")) =>
+      {
+        of(&parts[0])
+      }
+      // Any other list (`Alignment -> {Center}`) becomes a cell of the
+      // column's `GridBoxAlignment -> {"Columns" -> {{{Center}}}}`, which
+      // the front end does not read as an alignment: the items stay flush
+      // left.
       // A compound spec the front end has no reading for (the
       // `Alignment[Center, Top]` some notebooks write) leaves the column's
       // grid at the grid's own default: its items centered.
@@ -22506,17 +22519,13 @@ fn render_primitive_smoothing_as_given(
         // It is measured like the box the offset positions, with scripts
         // at their reduced size and their markers drawing nothing, so a
         // panel never reaches past that box over what the label points at.
-        let glyphs_w = styled_text_width(
-          text,
-          styled_ranges,
-          fs,
-          box_line_em,
-          |_| 1.0,
-        ) * if style.font_weight == "bold" {
-          crate::functions::plot_padding::BOLD_WIDTH_SCALE
-        } else {
-          1.0
-        };
+        let glyphs_w =
+          styled_text_width(text, styled_ranges, fs, box_line_em, |_| 1.0)
+            * if style.font_weight == "bold" {
+              crate::functions::plot_padding::BOLD_WIDTH_SCALE
+            } else {
+              1.0
+            };
         let (m_left, m_right, m_bottom, m_top) =
           frame.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |f| f.margins);
         let panel_w = glyphs_w + m_left + m_right;
@@ -51152,15 +51161,23 @@ fn fill_bare_picture(svg: &str) -> String {
     }
     let root = &head[head.rfind("<svg ")?..];
     let area = &svg[clip..];
-    let area = &area[area.find("<rect x=\"0\" y=\"0\" ")?..];
+    let area = &area[area.find("<rect ")?..];
     let number = |attr: Option<&str>| attr?.parse::<f64>().ok();
     // The clip is in the picture's own units, which a magnified one is not
     // shown at.
     let mut view_box = find_svg_attr(root, "viewBox")?.split_whitespace();
     let (w, h) = (number(view_box.nth(2))?, number(view_box.next())?);
     let area = &area[..area.find('>')?];
-    let area_w = number(find_svg_attr(area, " width"))?;
-    let area_h = number(find_svg_attr(area, " height"))?;
+    // The clip starts at the drawing area's corner, or half a stroke before
+    // it when it leaves room for lines along the edges of an explicit
+    // range; either way it reaches as far past the far edges.
+    let x = number(find_svg_attr(area, " x"))?;
+    let y = number(find_svg_attr(area, " y"))?;
+    if !(-1.0..=0.0).contains(&x) || !(-1.0..=0.0).contains(&y) {
+      return None;
+    }
+    let area_w = number(find_svg_attr(area, " width"))? + 2.0 * x;
+    let area_h = number(find_svg_attr(area, " height"))? + 2.0 * y;
     // The height of a picture is rounded to whole points, so its margin is
     // only one point up to that rounding.
     let is_bare =
