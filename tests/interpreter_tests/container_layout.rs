@@ -311,6 +311,25 @@ mod container_layout {
     }
   }
 
+  /// A `Labeled` cell of a grid sets its text parts in the grid's
+  /// proportional face like the plain text cells beside it, not in the
+  /// monospace face of typeset output.
+  #[test]
+  fn labeled_cells_of_a_grid_use_the_grid_face() {
+    for grid in [
+      "Grid[{{Labeled[x^2, \"caption\"], \"beside\"}}]",
+      "Text[Grid[{{Labeled[Column[{Style[\"first\", \"Text\", 11], \
+       Style[\"second\", Gray]}], \"caption\", Top]}}]]",
+      "Grid[{{Labeled[Row[{x^2, \" \", Style[\"second\", Red]}], \
+       \"caption\", Left]}}]",
+    ] {
+      let svg = export_svg(grid);
+      assert!(svg.contains("caption") || svg.contains("second"), "{svg}");
+      assert!(!svg.contains("mono"), "{grid}: {svg}");
+      assert!(svg.contains("sans-serif"), "{grid}: {svg}");
+    }
+  }
+
   /// A `Style[Column[…], size]` cell of a grid is set in the grid's text
   /// face like a bare `Column` cell, at the size the cell asks for —
   /// whether the column is plain lines or holds typeset rows.

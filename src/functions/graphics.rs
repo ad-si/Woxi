@@ -44147,7 +44147,24 @@ fn grid_cell_graphic(cell: &Expr) -> Option<(String, f64, f64)> {
         Some(Expr::Identifier(p)) => p.as_str(),
         _ => "Bottom",
       };
-      let list = |items: Vec<Expr>| Expr::List(items.into());
+      // Its text parts are set in the grid's proportional text face, like
+      // the plain text cells beside them, not in the monospace face of
+      // output; a control or picture part is laid out as it is.
+      let list = |items: Vec<Expr>| {
+        Expr::List(
+          items
+            .iter()
+            .map(|e| {
+              if sets_as_plain_text(e) {
+                in_text_face(e)
+              } else {
+                e.clone()
+              }
+            })
+            .collect::<Vec<_>>()
+            .into(),
+        )
+      };
       let svg = match position {
         "Top" | "Bottom" => {
           let (first, second) = if position == "Top" {
@@ -44206,6 +44223,37 @@ fn grid_cell_graphic(cell: &Expr) -> Option<(String, f64, f64)> {
   }
   let parsed = parse_svg_dimensions(&svg)?;
   Some((svg, parsed.nat_w, parsed.nat_h))
+}
+
+/// Whether `expr` is only text: strings, numbers, symbols and arithmetic,
+/// possibly styled and arranged in `Row`s or `Column`s, with no picture or
+/// control in it — so it can be set in a text face without changing how
+/// any part of it is laid out.
+fn sets_as_plain_text(expr: &Expr) -> bool {
+  match expr {
+    Expr::String(_)
+    | Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_)
+    | Expr::BigFloat(..)
+    | Expr::Identifier(_) => true,
+    Expr::List(items) => items.iter().all(sets_as_plain_text),
+    Expr::BinaryOp { .. } | Expr::UnaryOp { .. } => {
+      crate::syntax::expr_children(expr)
+        .into_iter()
+        .all(sets_as_plain_text)
+    }
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Style" | "Row" | "Column" | "Text" => {
+        args.first().is_some_and(sets_as_plain_text)
+      }
+      "Times" | "Plus" | "Power" | "Rational" | "Subscript" | "Superscript" => {
+        args.iter().all(sets_as_plain_text)
+      }
+      _ => false,
+    },
+    _ => false,
+  }
 }
 
 /// Whether a `Row`'s items include a nested `Grid` or `Column` (possibly
@@ -78095,6 +78143,17 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
       | "Defer" | "Pane" | "Panel" => args
         .first()
         .map_or_default(|a| manipulate_label_runs(a, italic)),
+      // A `Setter[value, label, …]` or `Button[label, action, …]` as a label
+      // (a choice list of frameless setters) shows as the button's face:
+      // the setter's label, or its value when it has none.
+      "Setter" | "Button" if !args.is_empty() => {
+        let is_option = |e: &Expr| discrete_choice_rule(e).is_some();
+        let face = match args.get(1) {
+          Some(label) if name == "Setter" && !is_option(label) => label,
+          _ => &args[0],
+        };
+        manipulate_label_runs(face, italic)
+      }
       // `Labeled[content, label, …]` draws its label alongside the content
       // (by default below it); a Demonstration's setter option can pair a
       // picture with a caption this way. Placement specs (a 3rd argument, or
@@ -93268,10 +93327,12 @@ mod review_layout_tests {
           vec![content.clone(), label.clone(), id_expr(side)],
         );
         let (_, actual, _) = grid_cell_graphic(&labeled).unwrap();
+        // The text label is set in the grid's text face; the framed
+        // content is laid out as it is.
         let cells = if side == "Left" {
-          vec![label.clone(), content.clone()]
+          vec![in_text_face(&label), content.clone()]
         } else {
-          vec![content.clone(), label.clone()]
+          vec![content.clone(), in_text_face(&label)]
         };
         let row = row_to_svg(&[Expr::List(cells.into())]).unwrap();
         let plain = parse_svg_dimensions(&row).unwrap().nat_w;
