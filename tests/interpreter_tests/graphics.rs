@@ -100470,9 +100470,10 @@ mod graphics_multi_line_axes_label {
     let two_lines = graphics_with_labels("wwwwwwww\\nof xx", "y");
     let first_line = graphics_with_labels("wwwwwwww", "y");
     let joined = graphics_with_labels("wwwwwwww of xx", "y");
-    let x2 = label_text_x(&two_lines, "wwwwwwww");
-    let x1 = label_text_x(&first_line, "wwwwwwww");
-    let xj = label_text_x(&joined, "wwwwwwww");
+    // The last tick of the x axis moves left as the label takes more room.
+    let x2 = label_text_x(&two_lines, ">30<");
+    let x1 = label_text_x(&first_line, ">30<");
+    let xj = label_text_x(&joined, ">30<");
     assert!((x2 - x1).abs() < 0.01, "{x2} vs {x1}");
     assert!(x2 > xj + 1.0, "{x2} vs {xj}");
   }
@@ -107982,5 +107983,189 @@ mod derivative_prime_marks {
       svg.contains("<tspan baseline-shift=\"super\" font-size=\"70%\">2"),
       "{svg}"
     );
+  }
+}
+
+mod label_font_family_and_line_alignment {
+  use super::*;
+
+  /// The `<text …>` element whose content starts with `label`.
+  fn text_tag<'a>(svg: &'a str, label: &str) -> &'a str {
+    svg
+      .split("<text ")
+      .skip(1)
+      .find(|t| {
+        t.find('>').is_some_and(|end| {
+          visible_text(&t[end + 1..t.find("</text>").unwrap_or(t.len())])
+            .starts_with(label)
+        })
+      })
+      .unwrap_or_else(|| panic!("no text {label} in {svg}"))
+  }
+
+  /// Markup with its tags dropped.
+  fn visible_text(markup: &str) -> String {
+    let mut in_tag = false;
+    markup
+      .chars()
+      .filter(|&c| {
+        let keep = !in_tag && c != '<';
+        in_tag = c == '<' || (in_tag && c != '>');
+        keep
+      })
+      .collect()
+  }
+
+  /// The value of attribute `name` of an element.
+  fn attr<'a>(tag: &'a str, name: &str) -> &'a str {
+    let key = format!("{name}=\"");
+    let start = tag.find(&key).expect(name) + key.len();
+    let len = tag[start..].find('"').unwrap();
+    &tag[start..start + len]
+  }
+
+  /// `FontFamily` in a label's `Style`, bare or in a list of directives,
+  /// sets the face of a plot's title and of the text drawn over a plot.
+  #[test]
+  fn font_family_reaches_titles_and_overlay_text() {
+    clear_state();
+    for style in [
+      "FontFamily -> \"Georgia\"",
+      "{FontFamily -> \"Georgia\", FontSize -> 11}, Purple",
+      "Directive[Bold, FontFamily -> \"Georgia\"]",
+    ] {
+      let label = format!("Style[\"caption\", {style}]");
+      for plot in [
+        format!("Plot[x, {{x, 0, 1}}, PlotLabel -> {label}]"),
+        format!("ListPlot[{{1, 2}}, PlotLabel -> {label}]"),
+        format!("BarChart[{{1, 2}}, PlotLabel -> {label}]"),
+        format!("Histogram[{{1, 2, 2}}, PlotLabel -> {label}]"),
+        format!("PieChart[{{1, 2}}, PlotLabel -> {label}]"),
+        format!("Graphics3D[{{Sphere[]}}, PlotLabel -> {label}]"),
+        format!("Graphics3D[{{Text[{label}, {{0, 0, 0}}]}}]"),
+        format!("ListLinePlot[{{1, 2}}, Epilog -> Text[{label}, {{1, 1}}]]"),
+        format!("Plot[x, {{x, 0, 1}}, Prolog -> {{Text[{label}, {{0, 0}}]}}]"),
+      ] {
+        let svg = export_svg(&plot);
+        let family = attr(text_tag(&svg, "caption"), "font-family");
+        assert!(family.starts_with("Georgia"), "{plot}: {family}");
+      }
+    }
+  }
+
+  /// The label's own family wins over the one around it, which in turn
+  /// reaches a label that names none.
+  #[test]
+  fn innermost_font_family_wins() {
+    clear_state();
+    for (plot, expected) in [
+      (
+        "Plot[x, {x, 0, 1}, LabelStyle -> {FontFamily -> \"Courier\"}, \
+         PlotLabel -> Style[\"caption\", FontFamily -> \"Georgia\"]]",
+        "Georgia",
+      ),
+      (
+        "Plot[x, {x, 0, 1}, LabelStyle -> {FontFamily -> \"Courier\"}, \
+         PlotLabel -> Style[\"caption\", Bold]]",
+        "Courier",
+      ),
+      (
+        "Plot[x, {x, 0, 1}, Epilog -> Style[Text[\"caption\", {0, 0}], \
+         FontFamily -> \"Georgia\"]]",
+        "Georgia",
+      ),
+      (
+        "Plot[x, {x, 0, 1}, Epilog -> Style[Text[Style[\"caption\", \
+         FontFamily -> \"Georgia\"], {0, 0}], FontFamily -> \"Courier\"]]",
+        "Georgia",
+      ),
+    ] {
+      let svg = export_svg(plot);
+      let family = attr(text_tag(&svg, "caption"), "font-family");
+      assert!(family.starts_with(expected), "{plot}: {family}");
+    }
+  }
+
+  /// The lines of a multi-line x-axis label are centered on its widest one,
+  /// which still starts right after the axis; a `Column` keeps its lines at
+  /// the edge its alignment names.
+  #[test]
+  fn multi_line_x_axis_label_lines_are_centered() {
+    clear_state();
+    for plot in [
+      "Plot[x, {x, 0, 1}, AxesLabel -> {LABEL, \"y\"}]",
+      "ListPlot[{1, 2}, AxesLabel -> {LABEL, \"y\"}]",
+      "BarChart[{1, 2}, AxesLabel -> {LABEL, \"y\"}]",
+      "Graphics[{Disk[]}, Axes -> True, AxesLabel -> {LABEL, \"y\"}]",
+    ] {
+      let tag = |label: &str| {
+        let svg = export_svg(&plot.replace("LABEL", label));
+        assert!(!svg.contains("Column["), "{plot} {label}: {svg}");
+        assert!(!svg.contains("-lines"), "{plot} {label}: {svg}");
+        let tag = text_tag(&svg, "discount");
+        let x: f64 = attr(tag, "x").parse().unwrap();
+        (attr(tag, "text-anchor").to_string(), x)
+      };
+      let (anchor, middle) = tag("\"discount\\nrate\"");
+      assert_eq!(anchor, "middle", "{plot}");
+      let (anchor, left) = tag("Column[{\"discount\", \"rate\"}]");
+      assert_eq!(anchor, "start", "{plot}");
+      let (anchor, right) = tag("Column[{\"discount\", \"rate\"}, Right]");
+      assert_eq!(anchor, "end", "{plot}");
+      let (anchor, center) = tag("Column[{\"discount\", \"rate\"}, Center]");
+      assert_eq!(anchor, "middle", "{plot}");
+      assert_eq!(center, middle, "{plot}");
+      assert!(left < middle, "{plot}");
+      assert!(
+        (f64::midpoint(left, right) - middle).abs() < 0.2,
+        "{plot}: {left} {middle} {right}"
+      );
+      // One line needs no centering.
+      assert_eq!(tag("\"discount\"").0, "start", "{plot}");
+    }
+  }
+
+  /// A line that sets its own size is centered by the width it is drawn at.
+  #[test]
+  fn sized_multi_line_axis_label_starts_after_the_axis() {
+    clear_state();
+    let left = |label: &str| {
+      let svg = export_svg(&format!(
+        "Plot[x, {{x, 0, 1}}, AxesLabel -> {{{label}, \"y\"}}]"
+      ));
+      attr(text_tag(&svg, "discount"), "x")
+        .parse::<f64>()
+        .unwrap()
+    };
+    let half_width = |style: &str| {
+      left(&format!("Style[\"discount\\nrate\", {style}]"))
+        - left(&format!(
+          "Style[Column[{{\"discount\", \"rate\"}}], {style}]"
+        ))
+    };
+    let ratio = half_width("20") / half_width("10");
+    assert!((ratio - 2.0).abs() < 0.05, "{ratio}");
+  }
+
+  /// A `Column` axes label of a 3D picture stacks its items instead of
+  /// showing the `Column` source.
+  #[test]
+  fn column_axes_label_stacks_in_3d() {
+    clear_state();
+    for label in [
+      "Column[{\"discount\", \"rate\"}]",
+      "Style[Column[{\"discount\", \"rate\"}], Bold]",
+    ] {
+      let svg = export_svg(&format!(
+        "Graphics3D[{{Sphere[]}}, Axes -> True, \
+         AxesLabel -> {{{label}, \"y\", \"z\"}}]"
+      ));
+      assert!(!svg.contains("Column["), "{svg}");
+      let tag = text_tag(&svg, "discount");
+      assert_eq!(
+        tag.split("</text>").next().unwrap().matches("dy=").count(),
+        2
+      );
+    }
   }
 }

@@ -16287,25 +16287,6 @@ fn font_family_rule(directive: &Expr) -> Option<String> {
   }
 }
 
-/// The face the `Style` (and `Framed`) wrappers of a label set it in: the
-/// innermost `FontFamily` wins, as it is nearest the text.
-fn label_font_family(expr: &Expr) -> Option<String> {
-  let mut family = None;
-  let mut current = expr;
-  while let Expr::FunctionCall { name, args } = current
-    && matches!(name.as_str(), "Style" | "Framed")
-    && !args.is_empty()
-  {
-    if name == "Style"
-      && let Some(f) = args[1..].iter().rev().find_map(font_family_rule)
-    {
-      family = Some(f);
-    }
-    current = &args[0];
-  }
-  family
-}
-
 /// The opacity an `Opacity[a]` among the `Style` (and `Framed`) wrappers
 /// of a label sets it at: the innermost one wins, as it is nearest the
 /// text. `None` when no wrapper names one.
@@ -16461,8 +16442,8 @@ fn push_text3d_label(
   }
   let mut text_style = style.clone();
   text_style.without_face_form();
-  if let Some(family) = label_font_family(label_expr) {
-    text_style.font_family = Some(family);
+  if let Some(family) = crate::functions::chart::label_font_family(label_expr) {
+    text_style.font_family = Some(family.to_string());
   }
   // `Style[…, Opacity[a]]` sets the label's opacity, as it does a 2D
   // `Text`'s; a translucent color (`Transparent`, an `RGBColor` with an
@@ -27083,6 +27064,12 @@ fn axis_label_markup_traditional(
     {
       Some(picture)
     }
+    // A `Column` (or `Grid`) stacks its items as lines of text.
+    _ if let Some(lines) =
+      crate::functions::graphics::styled_column_label_lines(expr) =>
+    {
+      Some(lines.join("\n"))
+    }
     _ => {
       use crate::functions::graphics::{
         STYLED_LABEL_MARKER, traditional_label,
@@ -27342,6 +27329,7 @@ fn with_plot_label_framed(
     },
     |c| c.to_svg_rgb(),
   );
+  let family = styled.family_attr("sans-serif");
   let mut style_attrs = String::new();
   if styled.bold {
     style_attrs.push_str(" font-weight=\"bold\"");
@@ -27369,7 +27357,7 @@ fn with_plot_label_framed(
       let _ = writeln!(
         out,
         "{}<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"{}\" \
-           font-family=\"sans-serif\" font-size=\"{font_size:.0}\" \
+           font-family=\"{family}\" font-size=\"{font_size:.0}\" \
            fill=\"{fill}\"{style_attrs}{keep}>{}</text>",
         line.frame_rect, line.x, line.baseline, line.anchor, line.markup
       );
@@ -27385,7 +27373,7 @@ fn with_plot_label_framed(
     let keep = crate::functions::plot::preserve_blanks_attr(&label);
     format!(
       "<text x=\"{x:.1}\" y=\"17\" text-anchor=\"{anchor}\" \
-         font-family=\"sans-serif\" font-size=\"{font_size:.0}\" \
+         font-family=\"{family}\" font-size=\"{font_size:.0}\" \
          fill=\"{fill}\"{style_attrs}{keep}>{label}</text>\n"
     )
   };

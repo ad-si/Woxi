@@ -18696,11 +18696,16 @@ fn render_axes(
         ));
       } else {
         // The lines of a multi-line label stay centered on the axis.
-        let x = svg_w + AXES_LABEL_GAP_X;
         let lines = text_label_lines(x_label);
+        let (x, anchor) = crate::functions::plot::x_label_anchor(
+          x_label,
+          &lines,
+          svg_w + AXES_LABEL_GAP_X,
+          label_font,
+        );
         let pitch = line_pitch(label_font);
         svg.push_str(&format!(
-          "<text x=\"{x:.2}\" y=\"{:.2}\" fill=\"{x_label_fill}\" font-size=\"{label_font}\"{face} text-anchor=\"start\">{}</text>\n",
+          "<text x=\"{x:.2}\" y=\"{:.2}\" fill=\"{x_label_fill}\" font-size=\"{label_font}\"{face} text-anchor=\"{anchor}\">{}</text>\n",
           axis_y_px + center_to_baseline(label_font)
             - (lines.len() - 1) as f64 * pitch / 2.0,
           crate::functions::plot::join_label_lines(&lines, x, pitch),
@@ -18733,6 +18738,7 @@ fn render_axes(
 /// The lines of a text label's SVG markup: one per newline in the label,
 /// each well-formed on its own (see [`split_markup_lines`]).
 fn text_label_lines(markup: &str) -> Vec<String> {
+  let markup = &*without_alignment_mark(markup);
   if markup.contains('\n') {
     split_markup_lines(markup)
   } else {
@@ -36834,9 +36840,62 @@ pub fn axes_label_pair(val: &Expr) -> Option<(String, String)> {
 }
 
 pub fn axes_label_entry(e: &Expr) -> Option<String> {
-  axes_label_fraction_picture(e)
+  let label = axes_label_fraction_picture(e)
     .or_else(|| traditional_math_axis_label(e))
-    .or_else(|| styled_axis_label(e))
+    .or_else(|| styled_axis_label(e))?;
+  let Some(mark) = alignment_mark(e, &label) else {
+    return Some(label);
+  };
+  // The mark is markup, so the label becomes finished markup with it.
+  let markup = match label.strip_prefix(STYLED_LABEL_MARKER) {
+    Some(markup) => markup.to_string(),
+    None => traditional_box_string_to_svg(&label),
+  };
+  Some(format!("{STYLED_LABEL_MARKER}{mark}{markup}"))
+}
+
+/// Empty markup in front of a multi-line axes label that is a `Column`,
+/// recording the edge its lines line up at. Lines of any other label are
+/// centered, so it carries none.
+const LEFT_LINES_MARK: &str = "<tspan class=\"left-lines\"/>";
+const RIGHT_LINES_MARK: &str = "<tspan class=\"right-lines\"/>";
+
+/// The mark (see [`LEFT_LINES_MARK`]) for the label `e` typeset as `label`.
+fn alignment_mark(e: &Expr, label: &str) -> Option<&'static str> {
+  if !label.contains('\n') || axes_label_picture_size(label).is_some() {
+    return None;
+  }
+  match crate::functions::chart::column_line_alignment(
+    crate::functions::chart::peel_label_styles(e),
+  ) {
+    ColumnAlignment::Left => Some(LEFT_LINES_MARK),
+    ColumnAlignment::Right => Some(RIGHT_LINES_MARK),
+    ColumnAlignment::Center => None,
+  }
+}
+
+/// How the lines of an axes label from [`axes_label_entry`] or
+/// [`axes_label_markup`] line up.
+pub(crate) fn axes_label_alignment(label: &str) -> ColumnAlignment {
+  if label.contains(LEFT_LINES_MARK) {
+    ColumnAlignment::Left
+  } else if label.contains(RIGHT_LINES_MARK) {
+    ColumnAlignment::Right
+  } else {
+    ColumnAlignment::Center
+  }
+}
+
+/// `label` without the mark [`axes_label_alignment`] reads.
+pub(crate) fn without_alignment_mark(label: &str) -> std::borrow::Cow<'_, str> {
+  if label.contains(LEFT_LINES_MARK) || label.contains(RIGHT_LINES_MARK) {
+    label
+      .replace(LEFT_LINES_MARK, "")
+      .replace(RIGHT_LINES_MARK, "")
+      .into()
+  } else {
+    label.into()
+  }
 }
 
 /// The text markup of a tick label that holds symbols. A graphic's
@@ -36969,7 +37028,7 @@ pub(crate) fn traditional_math_axis_label(e: &Expr) -> Option<String> {
 /// Larger]`, or a `Column` with a styled item — each as the markup of one
 /// line carrying the styles wrapped around the column. `None` for any other
 /// label.
-fn styled_column_label_lines(e: &Expr) -> Option<Vec<String>> {
+pub(crate) fn styled_column_label_lines(e: &Expr) -> Option<Vec<String>> {
   let mut directives: Vec<Expr> = Vec::new();
   let mut inner = e;
   while let Expr::FunctionCall { name, args } = inner
@@ -57597,6 +57656,14 @@ fn standard_form_box_svg(expr: &Expr) -> Option<String> {
 /// notation holds a fraction is a stacked-fraction picture (a nested `<svg>`),
 /// anything else the usual text markup.
 pub(crate) fn axes_label_markup(expr: &Expr) -> String {
+  let markup = unmarked_axes_label_markup(expr);
+  match alignment_mark(expr, &markup) {
+    Some(mark) => format!("{mark}{markup}"),
+    None => markup,
+  }
+}
+
+fn unmarked_axes_label_markup(expr: &Expr) -> String {
   axes_label_fraction_picture(expr).unwrap_or_else(|| {
     // A mathematical label is set in TraditionalForm (italic letters),
     // the same as on a plot (see `axes_label_entry`).
@@ -57605,6 +57672,10 @@ pub(crate) fn axes_label_markup(expr: &Expr) -> String {
         .strip_prefix(STYLED_LABEL_MARKER)
         .map(str::to_string)
         .unwrap_or(label);
+    }
+    // A `Column` (or `Grid`) stacks its items as lines of text.
+    if let Some(lines) = styled_column_label_lines(expr) {
+      return lines.join("\n");
     }
     // A styled one keeps its styling around the TraditionalForm of what
     // it wraps: `Style[u, 15]` is an italic u.

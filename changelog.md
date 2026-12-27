@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A `FontFamily` in a label's `Style` sets the face of plot and chart titles
+    and of `Text` in an `Epilog` or `Prolog`, which kept the default face.
+- The lines of a multi-line x-axis label are centered on each other instead
+    of set flush left, and a `Column` as an `AxesLabel` of `Graphics` and of
+    3D plots stacks its items instead of showing its source.
 - `ParametricPlot` and `PolarPlot` honor an explicit `PlotRangePadding`:
     it widens an explicit `PlotRange` and replaces the default margin
     around the curve, so primitives drawn just outside the range stay

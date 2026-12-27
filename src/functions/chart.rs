@@ -329,6 +329,8 @@ pub(crate) struct StyledLabel {
   pub italic: bool,
   pub color: Option<Color>,
   pub font_size: Option<f64>,
+  /// The `FontFamily` the label's own `Style` sets it in (interned).
+  pub font_family: Option<&'static str>,
   /// `Framed[…]` title: drawn inside a thin box.
   pub frame: Option<LabelFrame>,
   /// The boxes of the individual lines of a stacked title
@@ -535,6 +537,12 @@ pub(crate) struct AlignedTitle {
 }
 
 impl StyledLabel {
+  /// The `font-family` attribute value the label is drawn with: its own
+  /// `FontFamily`, else the `default` face of the picture around it.
+  pub(crate) fn family_attr(&self, default: &str) -> String {
+    crate::functions::graphics::svg_escape(self.font_family.unwrap_or(default))
+  }
+
   /// The label as SVG `<text>` content.
   pub(crate) fn svg(&self) -> String {
     self.markup.clone().unwrap_or_else(|| {
@@ -1136,6 +1144,7 @@ fn picture_label(svg: String, w: f64, h: f64, text: &str) -> StyledLabel {
     italic: false,
     color: None,
     font_size: None,
+    font_family: None,
     frame: None,
     line_frames: Vec::new(),
     segments,
@@ -1149,7 +1158,7 @@ fn picture_label(svg: String, w: f64, h: f64, text: &str) -> StyledLabel {
 /// `Alignment -> …` option says otherwise; anything else centers each line.
 /// `expr` without the `Style[…]`/`Text[…]` wrappers and `BaseStyle` that
 /// only style what they hold.
-fn peel_label_styles(expr: &Expr) -> &Expr {
+pub(crate) fn peel_label_styles(expr: &Expr) -> &Expr {
   match expr {
     Expr::FunctionCall { name, args }
       if (name == "Style" || (name == "Text" && args.len() == 1))
@@ -1238,8 +1247,28 @@ pub(crate) fn parse_styled_label(expr: &Expr) -> Option<StyledLabel> {
         label.markup = Some(markup);
       }
     }
+    label.font_family = label_font_family(expr);
     Some(label)
   })
+}
+
+/// The face the `Style`, `Text` and `Framed` wrappers of a label set it in:
+/// the innermost `FontFamily` wins, as it is nearest the text.
+pub(crate) fn label_font_family(expr: &Expr) -> Option<&'static str> {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if !args.is_empty()
+        && (matches!(name.as_str(), "Style" | "Framed")
+          || (name == "Text" && args.len() == 1)) =>
+    {
+      label_font_family(&args[0]).or_else(|| {
+        (name == "Style")
+          .then(|| crate::functions::plot::style_font_family(&args[1..]))
+          .flatten()
+      })
+    }
+    _ => None,
+  }
 }
 
 fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
@@ -1396,6 +1425,7 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
       italic: false,
       color: None,
       font_size: None,
+      font_family: None,
       frame: None,
       line_frames,
       segments: Vec::new(),
@@ -1463,6 +1493,7 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
         italic: false,
         color: None,
         font_size: None,
+        font_family: None,
         frame: None,
         line_frames: Vec::new(),
         segments: Vec::new(),
@@ -1490,6 +1521,7 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
         italic: false,
         color: None,
         font_size: None,
+        font_family: None,
         frame: None,
         line_frames: Vec::new(),
         segments: Vec::new(),
@@ -1505,6 +1537,7 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
       italic: false,
       color: None,
       font_size: None,
+      font_family: None,
       frame: None,
       line_frames: Vec::new(),
       segments: Vec::new(),
@@ -1525,6 +1558,7 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
       italic: false,
       color: None,
       font_size: None,
+      font_family: None,
       frame: None,
       line_frames: Vec::new(),
       segments: Vec::new(),
@@ -1585,6 +1619,7 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
         italic,
         color,
         font_size,
+        font_family: None,
         frame: None,
         line_frames: Vec::new(),
         segments,
@@ -1629,6 +1664,7 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
           italic: false,
           color: None,
           font_size: None,
+          font_family: None,
           frame: None,
           line_frames: Vec::new(),
           segments,
@@ -6876,9 +6912,10 @@ fn pie_plot_label_svg(opts: &ChartOptions, cx: f64, top_margin: f64) -> String {
   }
   let AlignedTitle { anchor, x, body } =
     sl.aligned_title(cx, fs, 1.0, 1.0, sl.bold, fs * 1.2);
+  let family = sl.family_attr("sans-serif");
   format!(
     "<text x=\"{x:.1}\" y=\"{ty:.1}\" text-anchor=\"{anchor}\" \
-     font-family=\"sans-serif\" font-size=\"{fs:.0}\" \
+     font-family=\"{family}\" font-size=\"{fs:.0}\" \
      fill=\"{fill}\"{style_attrs}>{body}</text>\n",
   )
 }
