@@ -105665,3 +105665,88 @@ mod derivative_prime_marks {
     );
   }
 }
+
+/// The named `FrameMargins` sizes set the space around a framed label, on
+/// every side or per side; they used to fall back to the default margin.
+#[test]
+fn framed_label_named_margins() {
+  let frame_size = |options: &str| -> (f64, f64) {
+    let svg = export_svg(&format!(
+      "Graphics[{{Text[Framed[Style[\"ab\", 17], FrameStyle -> Red{options}], \
+       {{0, 0}}], Point[{{1, 1}}]}}]"
+    ));
+    let rect = svg
+      .split("<rect ")
+      .find(|r| r.contains("stroke=\"rgb(255,0,0)\""))
+      .unwrap_or_else(|| panic!("no frame: {svg}"));
+    let attr = |name: &str| -> f64 {
+      rect
+        .split_once(&format!(" {name}=\""))
+        .and_then(|(_, r)| r.split_once('"'))
+        .and_then(|(v, _)| v.parse().ok())
+        .unwrap()
+    };
+    (attr("width"), attr("height"))
+  };
+  let tiny = frame_size(", FrameMargins -> Tiny");
+  assert_eq!(tiny, frame_size(", FrameMargins -> 2"));
+  let default = frame_size("");
+  assert!(tiny.0 < default.0 && tiny.1 < default.1);
+  let widths = ["Tiny", "Small", "Medium", "Large"]
+    .map(|name| frame_size(&format!(", FrameMargins -> {name}")).0);
+  assert!(widths.is_sorted_by(|a, b| a < b), "{widths:?}");
+  assert_eq!(
+    frame_size(", FrameMargins -> {{Tiny, Tiny}, {9, 9}}"),
+    frame_size(", FrameMargins -> {{2, 2}, {9, 9}}")
+  );
+}
+
+/// The lines of one multi-line item of a `Column` title center on that
+/// item, while the items themselves line up at the column's left edge.
+#[test]
+fn graphics_column_title_centers_the_lines_of_an_item() {
+  let line_starts = |label: &str| -> Vec<f64> {
+    let svg = export_svg(&format!(
+      "Graphics[{{Point[{{0, 0}}]}}, PlotLabel -> {label}]"
+    ));
+    let title = svg
+      .lines()
+      .find(|l| l.contains("a rather long line"))
+      .unwrap_or_else(|| panic!("no title: {svg}"));
+    title
+      .split(" x=\"")
+      .skip(1)
+      .map(|r| r.split_once('"').unwrap().0.parse().unwrap())
+      .collect()
+  };
+  for label in [
+    "Column[{\"a rather long line\\nshort\", \"last\"}]",
+    "Style[Column[{\"a rather long line\\nshort\", \"last\"}], 17]",
+  ] {
+    let xs = line_starts(label);
+    assert_eq!(xs.len(), 3, "{label}: {xs:?}");
+    assert!(xs[1] > xs[0] + 10.0, "short line not centered: {xs:?}");
+    assert_eq!(xs[0], xs[2], "items not lined up: {xs:?}");
+  }
+  let xs = line_starts("Column[{\"a rather long line\", \"short\"}]");
+  assert_eq!(xs[0], xs[1], "items not lined up: {xs:?}");
+}
+
+/// A lone `"∑"` string in a title is literal text at the size of the words
+/// around it, also when the title is typeset for a fraction beside it.
+#[test]
+fn literal_sum_sign_in_a_typeset_title_keeps_the_text_size() {
+  let svg = export_svg(
+    "Graphics[{}, PlotLabel -> Column[{Row[{\"∑\", \" of parts\"}], a/b}]]",
+  );
+  let size_of = |text: &str| -> String {
+    let before = svg
+      .split_once(&format!(">{text}</text>"))
+      .unwrap_or_else(|| panic!("no {text:?}: {svg}"))
+      .0;
+    let element = before.rsplit_once("<text").unwrap().1;
+    let size = element.split_once("font-size=\"").unwrap().1;
+    size.split_once('"').unwrap().0.to_string()
+  };
+  assert_eq!(size_of("∑"), size_of(" of parts"));
+}
