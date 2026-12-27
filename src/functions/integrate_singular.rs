@@ -757,6 +757,42 @@ pub fn emit_idiv(f: &Expr, lo: &Expr, hi: &Expr) {
   });
 }
 
+/// Whether the integral of `f`, which depends on nothing but `var`, diverges
+/// at a pole of the first order or higher inside its range.
+pub fn diverges_inside(f: &Expr, var: &str, lo: &Expr, hi: &Expr) -> bool {
+  use crate::functions::math_ast::try_eval_to_f64_with_infinity;
+  /// How far an infinite range is searched.
+  const REACH: f64 = 40.0;
+  let mut names = std::collections::BTreeSet::new();
+  crate::functions::assumed_sign::parameters(f, &mut names);
+  names.remove(var);
+  if !names.is_empty() || crate::syntax::contains_inexact(f) {
+    return false;
+  }
+  let (Some(l), Some(h)) = (
+    try_eval_to_f64_with_infinity(lo),
+    try_eval_to_f64_with_infinity(hi),
+  ) else {
+    return false;
+  };
+  let (l, h) = match (l.is_finite(), h.is_finite()) {
+    (true, true) => (l, h),
+    (true, false) => (l, l + REACH),
+    (false, true) => (h - REACH, h),
+    (false, false) => (-REACH, REACH),
+  };
+  let size = |x: f64| real_at(f, var, x).map(f64::abs);
+  interior_poles(f, var, l, h).into_iter().any(|p| {
+    // `|f|` grows tenfold each time the distance shrinks to a tenth.
+    [-1.0, 1.0].iter().any(|side| {
+      match (size(p + side * 1e-4), size(p + side * 1e-5)) {
+        (Some(far), Some(near)) => far > 0.0 && near / far > 9.0,
+        _ => false,
+      }
+    })
+  })
+}
+
 /// The points strictly inside the finite range `(l, h)` where the integrand
 /// `f` has a pole: zeros of a candidate expression near which `|f|` grows
 /// without bound. `NIntegrate` splits its range there, so that an

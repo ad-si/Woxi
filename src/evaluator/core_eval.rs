@@ -1242,10 +1242,7 @@ fn evaluate_expr_to_expr_early_dispatch(
               // A `Return[val]` produced by Block/Module/While/For
               // short-circuits the remaining statements — matching
               // wolframscript's CompoundExpression behavior.
-              if let Expr::FunctionCall { name: n, args: a } = &val
-                && n == "Return"
-                && a.len() == 1
-              {
+              if is_literal_return(&val) {
                 return Ok(Some(val));
               }
               result = val;
@@ -1379,6 +1376,20 @@ fn evaluate_expr_to_expr_early_dispatch(
         &prepared,
       )?));
     }
+    "NSum" | "NProduct"
+      if let Some(Expr::List(spec)) = args.get(1)
+        && let Some(var) = spec.first()
+        && crate::functions::calculus_ast::is_invalid_calculus_variable(
+          var,
+        ) =>
+    {
+      crate::emit_message(
+        &crate::functions::list_helpers_ast::iterator_variable_message(
+          name, var,
+        ),
+      );
+      return Ok(Some(crate::helpers::unevaluated(name, args)));
+    }
     "NSum" if args.len() >= 2 => {
       let prepared = prepare_iterating_function_args(args)?;
       return Ok(Some(crate::functions::math_ast::nsum_ast(&prepared)?));
@@ -1443,6 +1454,58 @@ fn name_count_only_iterators(
 /// dropped, as by wolframscript; any other one is reported (`::itform`, or
 /// `::itfn` for `NSum`/`NProduct`) and the call stays unevaluated.
 fn malformed_sum_iterators(name: &str, args: &[Expr]) -> Option<Expr> {
+  // With no iterator at all, the first option is taken for one.
+  if let [_, option @ Expr::Rule { .. }, rest @ ..] = args
+    && rest.iter().all(|a| matches!(a, Expr::Rule { .. }))
+  {
+    let (tag, text) = if matches!(name, "NSum" | "NProduct") {
+      ("itfn", "{} does not have the correct form for an iterator.")
+    } else {
+      (
+        "vloc",
+        "The variable {} cannot be localized so that it can be assigned to \
+         numerical values.",
+      )
+    };
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!("{name}::{tag}: {text}"),
+      &[option],
+    ));
+    return Some(crate::helpers::unevaluated(name, args));
+  }
+  if matches!(name, "Sum" | "Product")
+    && args.len() > 2
+    && let Some(Ok(result)) =
+      crate::evaluator::dispatch::unknown_options::check_unknown_options(
+        name, args,
+      )
+  {
+    return Some(result);
+  }
+  // A number is no iterator: the summand of a call without one is evaluated.
+  if matches!(name, "Sum" | "Product")
+    && args[1..].iter().any(|a| {
+      matches!(a, Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_))
+    })
+  {
+    let mut shown = args.to_vec();
+    shown[0] = evaluate_expr_to_expr(&args[0]).unwrap_or(args[0].clone());
+    // A list is summed element by element.
+    fn each(name: &str, summand: &Expr, rest: &[Expr]) -> Expr {
+      if let Expr::List(items) = summand {
+        return Expr::List(items.iter().map(|e| each(name, e, rest)).collect());
+      }
+      // The empty sum of zeros and product of ones.
+      let neutral = i128::from(name == "Product");
+      if matches!(summand, Expr::Integer(n) if *n == neutral) {
+        return summand.clone();
+      }
+      let mut args = vec![summand.clone()];
+      args.extend_from_slice(rest);
+      crate::helpers::unevaluated(name, &args)
+    }
+    return Some(each(name, &shown[0], &shown[1..]));
+  }
   let is_empty = |e: &Expr| matches!(e, Expr::List(items) if items.is_empty());
   let iterator_end = args.iter().rposition(|a| {
     !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })
@@ -1456,6 +1519,23 @@ fn malformed_sum_iterators(name: &str, args: &[Expr]) -> Option<Expr> {
     matches!(&args[i], Expr::List(items) if items.is_empty() || items.len() > 4)
   });
   let Some(i) = bad else {
+    if let Some(result) = unusable_sum_variable(name, args, end) {
+      return Some(result);
+    }
+    // The number of steps of size zero is infinite.
+    if args[1..end].iter().any(|a| {
+      matches!(a, Expr::List(items)
+        if items.len() == 4
+          && matches!(items[3], Expr::Integer(0))
+          && crate::syntax::expr_to_string(&items[1])
+            != crate::syntax::expr_to_string(&items[2]))
+    }) {
+      let _ = crate::evaluator::evaluate_function_call_ast(
+        "Power",
+        &[Expr::Integer(0), Expr::Integer(-1)],
+      );
+      return Some(crate::helpers::unevaluated(name, args));
+    }
     if end == iterator_end {
       return None;
     }
@@ -1490,6 +1570,70 @@ fn malformed_sum_iterators(name: &str, args: &[Expr]) -> Option<Expr> {
   Some(crate::helpers::unevaluated(name, args))
 }
 
+/// A number or an arithmetic expression in place of the variable of `Sum` or
+/// `Product` cannot take values: the call stays as written.
+fn unusable_sum_variable(
+  name: &str,
+  args: &[Expr],
+  end: usize,
+) -> Option<Expr> {
+  if !matches!(name, "Sum" | "Product") {
+    return None;
+  }
+  let neutral = i128::from(name == "Product");
+  if matches!(&args[0], Expr::Integer(n) if *n == neutral) {
+    return None;
+  }
+  let arithmetic = |e: &Expr| match e {
+    Expr::BinaryOp { op, .. } => {
+      use crate::syntax::BinaryOperator as B;
+      matches!(op, B::Plus | B::Minus | B::Times | B::Divide | B::Power)
+    }
+    Expr::FunctionCall { name, .. } => {
+      matches!(name.as_str(), "Plus" | "Times" | "Power")
+    }
+    _ => false,
+  };
+  use crate::functions::list_helpers_ast as lh;
+  let (position, var, message) =
+    args[1..end]
+      .iter()
+      .enumerate()
+      .find_map(|(i, spec)| match spec {
+        Expr::List(items)
+          if items.len() >= 2 && !lh::is_iterator_variable(&items[0]) =>
+        {
+          let message = lh::iterator_variable_message(name, &items[0]);
+          // (A protected head is only noted once the bounds are known.)
+          let known = !items[1..].iter().any(|bound| {
+            crate::evaluator::has_free_symbols(bound)
+              || crate::functions::expr_form::infinity_children(bound).is_some()
+              || matches!(bound, Expr::Identifier(s) if s == "Infinity")
+          });
+          let message =
+            Some(message).filter(|m| known || !m.contains("::write: "));
+          Some((i, &items[0], message))
+        }
+        Expr::List(_) => None,
+        Expr::String(_) | Expr::Rule { .. } | Expr::RuleDelayed { .. } => {
+          Some((i, spec, None))
+        }
+        other => arithmetic(other).then_some((i, other, None)),
+      })?;
+  // (An inner iterator fails on each attempt.)
+  for _ in 0..if position == 0 { 1 } else { 4 } {
+    if let Some(message) = &message {
+      crate::emit_message(message);
+    }
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::vloc: The variable "),
+      var,
+      " cannot be localized so that it can be assigned to numerical values.",
+    ));
+  }
+  Some(crate::helpers::unevaluated(name, args))
+}
+
 /// An iterator variable may be any compound expression, not just a symbol:
 /// `Table[Subscript[x, 1]^2, {Subscript[x, 1], 3}]`. Rename each such
 /// iterator of an iterating function's `args` (body first) to a fresh symbol
@@ -1501,7 +1645,11 @@ pub fn rename_compound_iterators(
 ) -> Option<(Vec<Expr>, Vec<(Expr, Expr)>)> {
   let compound_var = |it: &Expr| match it {
     Expr::List(items)
-      if items.len() >= 2 && matches!(items[0], Expr::FunctionCall { .. }) =>
+      if items.len() >= 2
+        && matches!(items[0], Expr::FunctionCall { .. })
+        && crate::functions::list_helpers_ast::is_iterator_variable(
+          &items[0],
+        ) =>
     {
       Some(items[0].clone())
     }
@@ -1603,18 +1751,76 @@ fn is_valid_replace_rules(expr: &Expr) -> bool {
 /// wolframscript shows the offending argument as a list of rules, so a bare
 /// rule is displayed wrapped in braces while one that is already a list is
 /// shown as is.
-/// Whether `expr` is a literal `Return[val]` — what `Block`, `Module`, `While`
-/// and `For` hand back when a `Return` unwinds out of them. Wolfram lets such
-/// a `Return` keep traveling up through `CompoundExpression` and the loops
-/// until a definition body consumes it, so every one of those boundaries has
-/// to recognize it.
-pub(crate) fn is_literal_return(expr: &Expr) -> bool {
+/// Whether `expr` is `Return[]` or `Return[val]`. A `Return` is a value like
+/// any other (`{Return[1], 2}` stays) that `CompoundExpression` and the loops
+/// stop at and that definitions, `Do` and `Scan` take the value of.
+pub fn is_literal_return(expr: &Expr) -> bool {
   matches!(expr, Expr::FunctionCall { name, args }
-    if name == "Return" && args.len() == 1)
+    if name == "Return" && args.len() <= 1)
+}
+
+/// The value a `Return` that reaches a definition stands for, and anything
+/// else as it is.
+pub fn take_return(expr: Expr) -> Expr {
+  match &expr {
+    Expr::FunctionCall { args, .. } if is_literal_return(&expr) => {
+      args.first().cloned().unwrap_or_else(null_expr)
+    }
+    _ => expr,
+  }
+}
+
+/// `expr /. {rules1, …}` where every element is a list, but not all of them
+/// rules: each is applied (and reported) on its own.
+pub(crate) fn replace_by_each_list(
+  head: &str,
+  expr: &Expr,
+  rules: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  let Expr::List(lists) = rules else {
+    return None;
+  };
+  if lists.is_empty()
+    || is_valid_replace_rules(rules)
+    || !lists.iter().all(|l| matches!(l, Expr::List(_)))
+  {
+    return None;
+  }
+  let results = lists
+    .iter()
+    .map(|l| evaluate_function_call_ast(head, &[expr.clone(), l.clone()]))
+    .collect::<Result<Vec<_>, _>>();
+  Some(results.map(|r| Expr::List(r.into())))
 }
 
 pub(crate) fn reject_invalid_replace_rules(head: &str, rules: &Expr) -> bool {
+  if let Expr::List(items) = rules
+    && head != "ReplaceList"
+    && items.iter().any(|i| matches!(i, Expr::List(_)))
+    && !items.iter().all(|i| matches!(i, Expr::List(_)))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::rmix: Elements of "),
+      rules,
+      " are a mixture of lists and nonlists.",
+    ));
+    return true;
+  }
   if is_valid_replace_rules(rules) {
+    // (A left-hand side that is no valid pattern matches nothing.)
+    let each: Vec<&Expr> = match rules {
+      Expr::List(items) => items.iter().collect(),
+      one => vec![one],
+    };
+    // (Replace checks its own.)
+    for rule in each.into_iter().filter(|_| head == "ReplaceAll") {
+      if let Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } =
+        rule
+        && matches!(pattern.as_ref(), Expr::FunctionCall { .. } | Expr::List(_))
+      {
+        crate::evaluator::pattern_matching::report_invalid_repetition(pattern);
+      }
+    }
     return false;
   }
   let shown = match rules {
@@ -1630,20 +1836,6 @@ pub(crate) fn reject_invalid_replace_rules(head: &str, rules: &Expr) -> bool {
   true
 }
 
-/// Evaluate `expr` for its value, at a boundary a `Return` does not cross.
-///
-/// Wolfram only lets a `Return` out of a definition body, `Do` and `Scan`;
-/// a `Table` body or a pure function applied to an argument keeps it, so
-/// `Table[Return[1], {2}]` is `{Return[1], Return[1]}` and not `1`. Woxi
-/// raises `Return` as a signal, so those boundaries turn it back into the
-/// expression it names — the same wrapping `Module` and `Block` already do.
-pub fn evaluate_value(expr: &Expr) -> Result<Expr, InterpreterError> {
-  match evaluate_expr_to_expr(expr) {
-    Err(InterpreterError::ReturnValue(val)) => Ok(call1("Return", *val)),
-    other => other,
-  }
-}
-
 /// Evaluate an Expr AST and return a new Expr (not a string).
 /// This is the core function for AST-based evaluation without string round-trips.
 pub fn evaluate_expr_to_expr(expr: &Expr) -> Result<Expr, InterpreterError> {
@@ -1655,6 +1847,108 @@ pub fn evaluate_expr_to_expr(expr: &Expr) -> Result<Expr, InterpreterError> {
   stacker::maybe_grow(2 * 1024 * 1024, 4 * 1024 * 1024, || {
     evaluate_expr_to_expr_impl(expr)
   })
+}
+
+/// The value of a symbol from what is stored for it.
+fn own_value(
+  name: &String,
+  stored: StoredValue,
+) -> Result<Expr, InterpreterError> {
+  match stored {
+    // Re-evaluate the stored value so that later changes to free
+    // symbols propagate, matching Wolfram's OwnValues semantics
+    // (`z = 1 + x; x = 2; z` returns 3). Only re-evaluate when the
+    // stored expression mentions a free Identifier that itself has
+    // a stored value — otherwise the stored value is already at
+    // fixpoint and re-evaluating is wasted work (plus risks
+    // quadratic blowup for growing lists like `k = {k, 1}`).
+    StoredValue::ExprVal(e) => {
+      // Several conditional own values: the first whose guard holds
+      // gives the value, else the unconditional one, else the symbol.
+      if let Some((rules, fallback)) =
+        crate::evaluator::assignment::conditional_own_values(&e)
+      {
+        for rule in &rules {
+          if let Expr::FunctionCall { args, .. } = rule
+            && args.len() == 2
+            && matches!(
+              evaluate_expr_to_expr(&args[1]),
+              Ok(Expr::Identifier(ref s)) if s == "True"
+            )
+          {
+            return evaluate_expr_to_expr(&args[0]);
+          }
+        }
+        return match fallback {
+          Some(v) => evaluate_expr_to_expr(&v),
+          None => Ok(Expr::Identifier(name.clone())),
+        };
+      }
+      // `a /; cond := body` stored the OwnValue as
+      // `Condition[body, cond]` so the guard can be re-checked at
+      // lookup time. Evaluate the test; if it isn't True the rule
+      // doesn't fire and the symbol returns as itself.
+      if let Expr::FunctionCall {
+        name: cond_name,
+        args: cond_args,
+      } = &e
+        && cond_name == "Condition"
+        && cond_args.len() == 2
+      {
+        let test_eval = evaluate_expr_to_expr(&cond_args[1]);
+        let passes = matches!(
+          test_eval,
+          Ok(Expr::Identifier(ref s)) if s == "True"
+        );
+        if !passes {
+          return Ok(Expr::Identifier(name.clone()));
+        }
+        return evaluate_expr_to_expr(&cond_args[0]);
+      }
+      if matches!(&e, Expr::Identifier(s) if s == name) {
+        return Ok(e);
+      }
+      if !needs_reevaluation(&e, name) {
+        return Ok(e);
+      }
+      let _settled = crate::SettledMessages::new(
+        crate::evaluator::assignment::own_value_messages(name),
+        || crate::syntax::expr_to_string(&e),
+      );
+      // A value that leads back to the symbol itself (`x = x + 1`
+      // with `x` unbound, `z = {z}`) recurses until $RecursionLimit
+      // terminates the evaluation, as in wolframscript.
+      evaluate_expr_to_expr(&e)
+    }
+    StoredValue::Raw(val) => {
+      // Parse the stored value back to Expr. If the parsed result is
+      // itself a free symbol bound to another value (e.g. `a = b;
+      // b = 4` stored a as Raw("b")), recursively evaluate so the
+      // chain resolves all the way through.
+      let parsed = string_to_expr(&val)?;
+      if matches!(&parsed, Expr::Identifier(s) if s == name) {
+        return Ok(parsed);
+      }
+      if !needs_reevaluation(&parsed, name) {
+        return Ok(parsed);
+      }
+      // A value that leads back to the symbol itself (`x = x + 1`
+      // with `x` unbound, `z = {z}`) recurses until $RecursionLimit
+      // terminates the evaluation, as in wolframscript.
+      evaluate_expr_to_expr(&parsed)
+    }
+    StoredValue::Association(items) => {
+      // Convert stored association back to Expr::Association
+      let expr_items: Vec<(Expr, Expr)> = items
+        .into_iter()
+        .map(|(k, v)| {
+          let key_expr = string_to_expr(&k).unwrap_or(Expr::String(k));
+          (key_expr, v)
+        })
+        .collect();
+      Ok(Expr::Association(expr_items))
+    }
+  }
 }
 
 fn evaluate_expr_to_expr_impl(expr: &Expr) -> Result<Expr, InterpreterError> {
@@ -1701,6 +1995,7 @@ fn evaluate_expr_to_expr_impl(expr: &Expr) -> Result<Expr, InterpreterError> {
   // up-front Expr::clone() and only allocate the owned `current` once a
   // TailCall is actually observed.
   let assign_seq = crate::epoch::own_value_seq();
+  let leaves = |expr: &Expr, head: &str| matches!(expr, Expr::FunctionCall { name, .. } if name == head);
   let result = match evaluate_expr_to_expr_inner(expr) {
     Err(InterpreterError::TailCall(next)) => {
       let mut current = *next;
@@ -1708,9 +2003,17 @@ fn evaluate_expr_to_expr_impl(expr: &Expr) -> Result<Expr, InterpreterError> {
         check_limits()?;
         match evaluate_expr_to_expr_inner(&current) {
           Err(InterpreterError::TailCall(next)) => current = *next,
+          Err(InterpreterError::ReturnFrom(value, head))
+            if leaves(&current, &head) || leaves(expr, &head) =>
+          {
+            break Ok(*value);
+          }
           result => break result,
         }
       }
+    }
+    Err(InterpreterError::ReturnFrom(value, head)) if leaves(expr, &head) => {
+      Ok(*value)
     }
     result => result,
   }?;
@@ -1768,6 +2071,7 @@ fn holds_arguments_by_name(name: &str) -> bool {
   || name == "Function"
   || name == "For"
   || name == "While"
+  || name == "Until"
   || name == "ClearAll"
   || name == "Clear"
   || name == "Hold"
@@ -2359,97 +2663,8 @@ fn evaluate_expr_to_expr_uncached(
       }
       // Look up in environment
       if let Some(stored) = stored_value_for_lookup(name) {
-        match stored {
-          // Re-evaluate the stored value so that later changes to free
-          // symbols propagate, matching Wolfram's OwnValues semantics
-          // (`z = 1 + x; x = 2; z` returns 3). Only re-evaluate when the
-          // stored expression mentions a free Identifier that itself has
-          // a stored value — otherwise the stored value is already at
-          // fixpoint and re-evaluating is wasted work (plus risks
-          // quadratic blowup for growing lists like `k = {k, 1}`).
-          StoredValue::ExprVal(e) => {
-            // Several conditional own values: the first whose guard holds
-            // gives the value, else the unconditional one, else the symbol.
-            if let Some((rules, fallback)) =
-              crate::evaluator::assignment::conditional_own_values(&e)
-            {
-              for rule in &rules {
-                if let Expr::FunctionCall { args, .. } = rule
-                  && args.len() == 2
-                  && matches!(
-                    evaluate_expr_to_expr(&args[1]),
-                    Ok(Expr::Identifier(ref s)) if s == "True"
-                  )
-                {
-                  return evaluate_expr_to_expr(&args[0]);
-                }
-              }
-              return match fallback {
-                Some(v) => evaluate_expr_to_expr(&v),
-                None => Ok(Expr::Identifier(name.clone())),
-              };
-            }
-            // `a /; cond := body` stored the OwnValue as
-            // `Condition[body, cond]` so the guard can be re-checked at
-            // lookup time. Evaluate the test; if it isn't True the rule
-            // doesn't fire and the symbol returns as itself.
-            if let Expr::FunctionCall {
-              name: cond_name,
-              args: cond_args,
-            } = &e
-              && cond_name == "Condition"
-              && cond_args.len() == 2
-            {
-              let test_eval = evaluate_expr_to_expr(&cond_args[1]);
-              let passes = matches!(
-                test_eval,
-                Ok(Expr::Identifier(ref s)) if s == "True"
-              );
-              if !passes {
-                return Ok(Expr::Identifier(name.clone()));
-              }
-              return evaluate_expr_to_expr(&cond_args[0]);
-            }
-            if matches!(&e, Expr::Identifier(s) if s == name) {
-              return Ok(e);
-            }
-            if !needs_reevaluation(&e, name) {
-              return Ok(e);
-            }
-            // A value that leads back to the symbol itself (`x = x + 1`
-            // with `x` unbound, `z = {z}`) recurses until $RecursionLimit
-            // terminates the evaluation, as in wolframscript.
-            evaluate_expr_to_expr(&e)
-          }
-          StoredValue::Raw(val) => {
-            // Parse the stored value back to Expr. If the parsed result is
-            // itself a free symbol bound to another value (e.g. `a = b;
-            // b = 4` stored a as Raw("b")), recursively evaluate so the
-            // chain resolves all the way through.
-            let parsed = string_to_expr(&val)?;
-            if matches!(&parsed, Expr::Identifier(s) if s == name) {
-              return Ok(parsed);
-            }
-            if !needs_reevaluation(&parsed, name) {
-              return Ok(parsed);
-            }
-            // A value that leads back to the symbol itself (`x = x + 1`
-            // with `x` unbound, `z = {z}`) recurses until $RecursionLimit
-            // terminates the evaluation, as in wolframscript.
-            evaluate_expr_to_expr(&parsed)
-          }
-          StoredValue::Association(items) => {
-            // Convert stored association back to Expr::Association
-            let expr_items: Vec<(Expr, Expr)> = items
-              .into_iter()
-              .map(|(k, v)| {
-                let key_expr = string_to_expr(&k).unwrap_or(Expr::String(k));
-                (key_expr, v)
-              })
-              .collect();
-            Ok(Expr::Association(expr_items))
-          }
-        }
+        // (An own value is a definition: a `Return` ends it.)
+        own_value(name, stored).map(take_return)
       } else {
         #[cfg(not(target_arch = "wasm32"))]
         if name == "Now" {
@@ -2974,14 +3189,9 @@ fn evaluate_expr_to_expr_uncached(
             }
             return Ok(Expr::List(results.into()));
           }
-          // A constant (`Pi`) is a protected symbol too.
-          if let Expr::Constant(var_name) = &args[0] {
-            crate::emit_message(&format!(
-              "Unset::wrsym: Symbol {var_name} is Protected."
-            ));
-            return Ok(Expr::Identifier("$Failed".to_string()));
-          }
-          if let Expr::Identifier(var_name) = &args[0] {
+          if let Expr::Identifier(var_name) | Expr::Constant(var_name) =
+            &args[0]
+          {
             if crate::evaluator::pattern_matching::is_symbol_protected(var_name)
             {
               crate::emit_message(&format!(
@@ -3110,7 +3320,20 @@ fn evaluate_expr_to_expr_uncached(
           {
             crate::emit_message(&crate::syntax::format_message_with_expr(
               &format!("Unset::write: Tag {head} in "),
-              &args[0],
+              &crate::evaluator::assignment::evaluated_arithmetic_lhs(&args[0]),
+              " is Protected.",
+            ));
+            return Ok(fail_expr());
+          }
+          if let Expr::FunctionCall { name: symbol, .. } = &args[0]
+            && let Some((head, shown)) =
+              crate::evaluator::assignment::protected_value_call(
+                symbol, &args[0],
+              )
+          {
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              &format!("Unset::write: Tag {head} in "),
+              &shown,
               " is Protected.",
             ));
             return Ok(fail_expr());
@@ -3934,15 +4157,19 @@ fn evaluate_expr_to_expr_uncached(
           });
           return Ok(new_val);
         }
-        // Special handling for Return - raises ReturnValue to short-circuit
-        // evaluation (with too many arguments it stays, and says so).
+        // Return[val] is a value that the constructs around it look for;
+        // Return[val, head] leaves the nearest `head` at once.
         if name == "Return" && args.len() <= 2 {
-          let val = if args.is_empty() {
-            null_expr()
-          } else {
-            evaluate_expr_to_expr(&args[0])?
-          };
-          return Err(InterpreterError::ReturnValue(Box::new(val)));
+          let mut values = args
+            .iter()
+            .map(evaluate_expr_to_expr)
+            .collect::<Result<Vec<_>, _>>()?;
+          if let [_, Expr::Identifier(head)] = &values[..] {
+            let head = head.clone();
+            let value = values.swap_remove(0);
+            return Err(InterpreterError::ReturnFrom(Box::new(value), head));
+          }
+          return Ok(call("Return", values));
         }
         // Break[] and Continue[] raise their loop signals; Break[val] (or
         // Break[val, loop]) also makes `val` the value of the loop it
@@ -3950,7 +4177,7 @@ fn evaluate_expr_to_expr_uncached(
         if (name == "Break" || name == "Continue")
           && (args.len() < 2
             || matches!(&args[1], Expr::Identifier(h)
-              if matches!(h.as_str(), "Do" | "For" | "While")))
+              if matches!(h.as_str(), "Do" | "For" | "While" | "Until")))
         {
           let value = match args.first() {
             Some(a) => Some(evaluate_expr_to_expr(a)?),
@@ -4381,6 +4608,44 @@ fn evaluate_expr_to_expr_uncached(
               _ => {}
             }
           }
+          // What names no message leaves the call as it stands.
+          fn misnamed(e: &Expr) -> Option<&Expr> {
+            match e {
+              Expr::FunctionCall { name, .. } if name == "MessageName" => None,
+              // (Groups of messages go by the name of one.)
+              Expr::String(_) => None,
+              Expr::List(items) => items.iter().find_map(misnamed),
+              other => Some(other),
+            }
+          }
+          if let Some(group) = args[2..].iter().find(|e| {
+            matches!(e, Expr::String(s) if !matches!(
+              s.as_str(),
+              "Compiler"
+                | "CompilerWarnings"
+                | "Graphics"
+                | "Obsolete"
+                | "Packing"
+                | "Spelling"
+                | "Symbolics"
+            ))
+          }) {
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "Check::mgre: Message group ",
+              group,
+              " was not resolved to a list of messages of the form \
+               symbol::name or symbol::name::language.",
+            ));
+            return Ok(unevaluated("Check", args));
+          }
+          if let Some(bad) = args[2..].iter().find_map(misnamed) {
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "Message::name: Message name ",
+              bad,
+              " is not of the form symbol::name or symbol::name::language.",
+            ));
+            return Ok(unevaluated("Check", args));
+          }
           // A message counts as soon as it is generated, even when
           // `General::stop` withholds it from the output — so the counters
           // rather than the captured-message buffer are what is compared.
@@ -4418,7 +4683,7 @@ fn evaluate_expr_to_expr_uncached(
             // it passes straight through, so `Catch[Check[Throw[1], "F"]]`
             // is `1` and not `"F"`.
             Err(
-              signal @ (InterpreterError::ReturnValue(_)
+              signal @ (InterpreterError::ReturnFrom(..)
               | InterpreterError::BreakSignal
               | InterpreterError::ContinueSignal
               | InterpreterError::ThrowValue(_, _)
@@ -4943,7 +5208,12 @@ fn evaluate_expr_to_expr_uncached(
         }
 
         // Evaluate arguments (respecting Hold attributes)
+        let shown = crate::shown_message_count();
         let evaluated_args = evaluate_args_with_hold(name, args)?;
+        let _dispatched = crate::DispatchedCall::new(name, &evaluated_args);
+        // (`DeleteDuplicates` and `Log` do evaluate their argument again.)
+        let _settled = (!matches!(name.as_str(), "DeleteDuplicates" | "Log"))
+          .then(|| crate::SettledMessages::since(shown, &evaluated_args));
         // Flatten Sequence arguments (unless function has SequenceHold
         // attribute), then dispatch to the function implementation. The
         // arguments are handed over owned when nothing was spliced, so an
@@ -5074,6 +5344,14 @@ fn evaluate_expr_to_expr_uncached(
               "Times",
               &[Expr::Integer(-1), val],
             );
+          }
+          // `-Sequence[a, b]` is `Times[-1, a, b]`.
+          if let Expr::FunctionCall { name, args } = &val
+            && name == "Sequence"
+          {
+            let mut factors = vec![Expr::Integer(-1)];
+            factors.extend(args.iter().cloned());
+            return evaluate_function_call_ast("Times", &factors);
           }
           // Use times_ast for proper distribution: -(a+b) → -a - b
           crate::functions::math_ast::times_ast(&[Expr::Integer(-1), val])
@@ -5208,6 +5486,11 @@ fn evaluate_expr_to_expr_uncached(
       // (or list of such, possibly nested for multi-solution forms).
       // Mirror that here so `eqs /. sol` with `sol` unbound surfaces the
       // same diagnostic instead of silently returning `eqs`.
+      if let Some(results) =
+        replace_by_each_list("ReplaceAll", &evaluated_expr, unwrapped)
+      {
+        return results;
+      }
       if reject_invalid_replace_rules("ReplaceAll", unwrapped) {
         return Ok(Expr::ReplaceAll {
           expr: Box::new(evaluated_expr),
@@ -5235,6 +5518,11 @@ fn evaluate_expr_to_expr_uncached(
       // ReplaceRepeated::reps message and return the call unevaluated
       // when the rules slot isn't a Rule / RuleDelayed (or list of
       // such, possibly nested for multi-solution forms).
+      if let Some(results) =
+        replace_by_each_list("ReplaceRepeated", &evaluated_expr, unwrapped)
+      {
+        return results;
+      }
       if reject_invalid_replace_rules("ReplaceRepeated", unwrapped) {
         return Ok(Expr::ReplaceRepeated {
           expr: Box::new(evaluated_expr),
@@ -5488,7 +5776,16 @@ fn evaluate_expr_to_expr_uncached(
       let base_val = if args_evaluated {
         base_expr.clone()
       } else {
-        eval_part_base(base_expr)?
+        let stored = eval_part_base(base_expr)?;
+        // A failure names the parts of a stored list by their present values.
+        if matches!(base_expr, Expr::Identifier(_))
+          && matches!(&stored, Expr::List(_))
+          && !part_extraction::integer_path_exists(&stored, &indices)
+        {
+          evaluate_expr_to_expr(&stored)?
+        } else {
+          stored
+        }
       };
       // Only the extraction counts as inside this Part: the base and the
       // indices are evaluations of their own, which report their own failed
@@ -6634,10 +6931,8 @@ pub fn has_free_symbols(expr: &Expr) -> bool {
     | Expr::PatternTest { .. } => true,
     // Compound heads: `Subscript[c, 1][0]` is as symbolic as `f[0]`, so
     // `Subscript[c, 1][0] == 0` must stay unevaluated rather than collapse
-    // to False. Both the head and the arguments can carry free symbols.
-    Expr::CurriedCall { func, args } => {
-      has_free_symbols(func) || args.iter().any(has_free_symbols)
-    }
+    // to False. So is `0[0]`, whose head may be anything.
+    Expr::CurriedCall { .. } => true,
     Expr::Part { expr, index } => {
       has_free_symbols(expr) || has_free_symbols(index)
     }
@@ -6843,6 +7138,28 @@ pub fn loop_result(
   }
 }
 
+/// The `::nord` message for the first of `values` that has no order.
+fn unorderable_message(
+  op: crate::syntax::ComparisonOp,
+  values: &[Expr],
+) -> Option<String> {
+  use crate::syntax::{ComparisonOp, MessagePiece};
+  let culprit = values
+    .iter()
+    .find_map(crate::functions::math_ast::unorderable_display)?;
+  let head = match op {
+    ComparisonOp::Less => "Less",
+    ComparisonOp::LessEqual => "LessEqual",
+    ComparisonOp::Greater => "Greater",
+    _ => "GreaterEqual",
+  };
+  Some(crate::syntax::format_message_pieces(&[
+    MessagePiece::Text(format!("{head}::nord: Invalid comparison with ")),
+    culprit,
+    MessagePiece::Text(" attempted.".to_string()),
+  ]))
+}
+
 /// Decides a comparison chain whose operands are already evaluated: the
 /// operator form `a < b` after evaluating its operands, and `Less[a, b]`
 /// and its relatives, whose arguments the evaluator has evaluated before.
@@ -6942,6 +7259,26 @@ pub fn compare_values(
         _ => true,
       };
       if !ok {
+        // Numbers without an order are reported in each pair up to the
+        // one that fails, or three times when that takes the whole chain.
+        if let Some(message) = unorderable_message(*op, &values) {
+          let count = if w[1].0 == w[0].0 + 1 {
+            values[..=w[0].0]
+              .windows(2)
+              .filter(|pair| {
+                pair
+                  .iter()
+                  .all(crate::functions::predicate_ast::is_numeric_q)
+                  && unorderable_message(*op, pair).is_some()
+              })
+              .count()
+          } else {
+            3
+          };
+          for _ in 0..count {
+            crate::emit_message(&message);
+          }
+        }
         return Ok(bool_expr(false));
       }
     }
@@ -6988,6 +7325,33 @@ pub fn compare_values(
           operands: kept,
         });
       }
+    }
+  }
+
+  // Relations with intervals that hold are left out at both ends of a
+  // chain: `2 <= Interval[{3, 6}] <= 5` is `Interval[{3, 6}] <= 5`.
+  if let Some(op) = monotone_op
+    && operators.len() >= 2
+    && values
+      .iter()
+      .any(|v| crate::functions::interval_ast::is_interval(v).is_some())
+  {
+    let verdicts: Vec<Option<bool>> = values
+      .windows(2)
+      .map(|pair| interval_compare(*op, &pair[0], &pair[1]))
+      .collect();
+    if verdicts.contains(&Some(false)) {
+      return Ok(bool_expr(false));
+    }
+    let Some(first) = verdicts.iter().position(Option::is_none) else {
+      return Ok(bool_expr(true));
+    };
+    let last = verdicts.iter().rposition(Option::is_none).unwrap_or(first);
+    if last - first + 1 < operators.len() {
+      return Ok(Expr::Comparison {
+        operands: values[first..=last + 1].to_vec(),
+        operators: operators[first..=last].to_vec(),
+      });
     }
   }
 
@@ -7106,6 +7470,29 @@ pub fn compare_values(
       });
     }
     return Ok(result);
+  }
+
+  // A chain of three or more with a number in it that has no order is
+  // reported three times over, and loses the ends that are known to hold.
+  if let Some(op) = monotone_op
+    && let Some(message) = unorderable_message(*op, &values)
+  {
+    for _ in 0..if operators.len() == 1 { 1 } else { 3 } {
+      crate::emit_message(&message);
+    }
+    let decided = |k: usize| {
+      try_eval_to_f64(&values[k]).is_some()
+        && try_eval_to_f64(&values[k + 1]).is_some()
+    };
+    let start = (0..operators.len()).find(|&k| !decided(k)).unwrap_or(0);
+    let end = (0..operators.len())
+      .rev()
+      .find(|&k| !decided(k))
+      .unwrap_or(operators.len() - 1);
+    return Ok(Expr::Comparison {
+      operands: values[start..=end + 1].to_vec(),
+      operators: operators[start..=end].to_vec(),
+    });
   }
 
   // Evaluate comparison chain

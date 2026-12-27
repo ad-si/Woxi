@@ -3458,12 +3458,12 @@ mod high_level_functions {
 
     #[test]
     fn trace_of_simple_arithmetic() {
-      // Trace wraps each step in HoldForm and the wrapper is preserved on
+      // Trace wraps each step in HoldCompleteForm and the wrapper is preserved on
       // print, matching `wolframscript -code 'Trace[1 + 2]'` →
-      // `{HoldForm[1 + 2], HoldForm[3]}`.
+      // `{HoldCompleteForm[1 + 2], HoldCompleteForm[3]}`.
       assert_eq!(
         interpret("Trace[1 + 2]").unwrap(),
-        "{HoldForm[1 + 2], HoldForm[3]}"
+        "{HoldCompleteForm[1 + 2], HoldCompleteForm[3]}"
       );
     }
 
@@ -3471,7 +3471,7 @@ mod high_level_functions {
     fn trace_of_times() {
       assert_eq!(
         interpret("Trace[3 * 4]").unwrap(),
-        "{HoldForm[3*4], HoldForm[12]}"
+        "{HoldCompleteForm[3*4], HoldCompleteForm[12]}"
       );
     }
 
