@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- Woxi Studio draws an `Animator` control from the elements its
+    `AppearanceElements` name (progress slider, play/pause, faster/slower,
+    direction, step and reset buttons) in its own row, so one without a
+    `"ProgressSlider"` shows only its buttons. The faster/slower buttons
+    also work on a `Trigger`.
 - `ParametricPlot` and `PolarPlot` honor an explicit `PlotRangePadding`:
     it widens an explicit `PlotRange` and replaces the default margin
     around the curve, so primitives drawn just outside the range stay

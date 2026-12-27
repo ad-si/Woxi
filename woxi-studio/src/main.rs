@@ -20,6 +20,7 @@ use iced::{
 };
 
 use notebook::{Cell, CellEntry, CellGroup, CellStyle, Notebook};
+use woxi::functions::graphics::AnimatorElement;
 
 /// Widest a `Tooltip` label is shown before its text wraps, in pixels.
 const TOOLTIP_MAX_WIDTH: f32 = 340.0;
@@ -478,6 +479,9 @@ enum Message {
   ManipulateTriggerReset(usize, usize),
   /// A Trigger's direction button was pressed: (cell, control).
   ManipulateTriggerFlip(usize, usize),
+  /// The faster (`true`) or slower button of an Animator or Trigger was
+  /// pressed.
+  ManipulateAnimationSpeed(usize, bool),
   /// A `Button[…]` control row was pressed; run its action code.
   /// (cell_idx, ctrl_idx)
   ManipulateButtonPressed(usize, usize),
@@ -2357,6 +2361,15 @@ impl WoxiStudio {
           && let Some(state) = editor.manipulate_state.as_mut()
         {
           state.flip_trigger_direction(ctrl_idx);
+        }
+        Task::none()
+      }
+
+      Message::ManipulateAnimationSpeed(cell_idx, faster) => {
+        if let Some(editor) = self.cell_editors.get_mut(cell_idx)
+          && let Some(state) = editor.manipulate_state.as_mut()
+        {
+          state.change_animation_speed(faster);
         }
         Task::none()
       }
@@ -4893,6 +4906,85 @@ fn svg_handle_root_size(icon: &svg::Handle) -> Option<(f32, f32)> {
     .and_then(manipulate::svg_root_size)
 }
 
+/// One button (or the faster/slower pair) of a `Trigger` or `Animator`
+/// control. `backward` is the direction the animation currently runs in.
+fn animator_button<'a>(
+  element: AnimatorElement,
+  cell_idx: usize,
+  ctrl_idx: usize,
+  playing: bool,
+  backward: bool,
+  enabled: bool,
+) -> Element<'a, Message> {
+  let pressable = |face: Element<'a, Message>, message: Message| {
+    button(face).padding([3, 10]).on_press(if enabled {
+      message
+    } else {
+      Message::Noop
+    })
+  };
+  let symbol_button = |symbol: &'static str, message: Message| {
+    pressable(text(symbol).size(11).into(), message).into()
+  };
+  // Double chevrons, drawn as Wolfram does: no bundled font has the glyphs.
+  let speed_button = |faster: bool| {
+    let icon: &'static [u8] = if faster {
+      br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M2 6 6 2.5 10 6M2 10 6 6.5 10 10" fill="none" stroke="#000" stroke-width="1.4"/></svg>"##
+    } else {
+      br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M2 2 6 5.5 10 2M2 6 6 9.5 10 6" fill="none" stroke="#000" stroke-width="1.4"/></svg>"##
+    };
+    pressable(
+      svg::Svg::new(svg::Handle::from_memory(icon))
+        .width(12)
+        .height(14)
+        .style(|theme: &Theme, _| svg::Style {
+          color: Some(theme.extended_palette().primary.base.text),
+        })
+        .into(),
+      Message::ManipulateAnimationSpeed(cell_idx, faster),
+    )
+  };
+  // The separate play and pause buttons only start and only stop it.
+  let toggle_unless = |already: bool| {
+    if already {
+      Message::Noop
+    } else {
+      Message::ManipulateTogglePlay(cell_idx)
+    }
+  };
+  match element {
+    AnimatorElement::StepLeft => symbol_button(
+      "−",
+      Message::ManipulateTriggerStep(cell_idx, ctrl_idx, false),
+    ),
+    AnimatorElement::StepRight => symbol_button(
+      "+",
+      Message::ManipulateTriggerStep(cell_idx, ctrl_idx, true),
+    ),
+    AnimatorElement::PlayPause => symbol_button(
+      if playing { "❚❚" } else { "▶" },
+      Message::ManipulateTogglePlay(cell_idx),
+    ),
+    AnimatorElement::Play => symbol_button("▶", toggle_unless(playing)),
+    AnimatorElement::Pause => symbol_button("❚❚", toggle_unless(!playing)),
+    AnimatorElement::Direction => symbol_button(
+      if backward { "←" } else { "→" },
+      Message::ManipulateTriggerFlip(cell_idx, ctrl_idx),
+    ),
+    AnimatorElement::Reset => {
+      symbol_button("⏮", Message::ManipulateTriggerReset(cell_idx, ctrl_idx))
+    }
+    AnimatorElement::FasterSlower => {
+      row![speed_button(true), speed_button(false)]
+        .spacing(2)
+        .into()
+    }
+    // The slider is not a button: the Animator row draws it itself, and a
+    // Trigger has none.
+    AnimatorElement::ProgressSlider => Row::new().into(),
+  }
+}
+
 /// Whether an animation tick generated at `tick_at` should advance the
 /// animation, given when the previous advance finished. The animation timer
 /// keeps producing ticks while a (blocking, possibly slower-than-interval)
@@ -5448,6 +5540,7 @@ fn render_manipulate_widget<'a>(
         exact_value,
         orientation,
         reversed,
+        animator_elements,
         ..
       } => {
         let label_widget = match state.label_svg(name) {
@@ -5517,9 +5610,48 @@ fn render_manipulate_widget<'a>(
             if !enabled {
               s = s.style(disabled_slider_style);
             }
-            row![label_widget, s, value_widget]
-              .align_y(Center)
-              .spacing(8)
+            match animator_elements {
+              None => row![label_widget, s, value_widget],
+              // An Animator draws the elements its spec asks for, in order;
+              // without a `"ProgressSlider"` it is a row of buttons only.
+              Some(elements) => {
+                let mut track =
+                  Some(row![s, value_widget].align_y(Center).spacing(8).into());
+                let mut parts: Vec<Element<Message>> = Vec::new();
+                for run in elements.chunk_by(|a, b| {
+                  *a != AnimatorElement::ProgressSlider
+                    && *b != AnimatorElement::ProgressSlider
+                }) {
+                  if run[0] == AnimatorElement::ProgressSlider {
+                    parts.extend(track.take());
+                    continue;
+                  }
+                  let mut buttons = Row::new().spacing(2).align_y(Center);
+                  for element in run {
+                    buttons = buttons.push(animator_button(
+                      *element,
+                      cell_idx,
+                      ctrl_idx,
+                      state.playing,
+                      state.animation_backward,
+                      enabled,
+                    ));
+                  }
+                  parts.push(buttons.into());
+                }
+                // The narrow panel beside the output has no room for the
+                // slider and the buttons on one line.
+                let beside_output =
+                  matches!(current_slot, SLOT_LEFT | SLOT_RIGHT);
+                if beside_output {
+                  row![label_widget, Column::with_children(parts).spacing(4)]
+                } else {
+                  row![label_widget].extend(parts)
+                }
+              }
+            }
+            .align_y(Center)
+            .spacing(8)
           };
         controls_col = controls_col.push(control_row);
       }
@@ -6222,53 +6354,18 @@ fn render_manipulate_widget<'a>(
         // A Trigger control: the buttons its `AppearanceElements` ask for,
         // in that order (Wolfram's trigger, pause and reset buttons by
         // default). Like Wolfram's, it shows no readout of its variable.
-        use woxi::functions::graphics::TriggerElement;
         let label_widget =
           manipulate_label_widget(label_runs, label, label_col_width, enabled);
-        let trigger_button = |symbol: &'static str, message: Message| {
-          button(text(symbol).size(11))
-            .padding([3, 10])
-            .on_press(if enabled { message } else { Message::Noop })
-        };
-        let play_symbol = if state.playing { "❚❚" } else { "▶" };
-        // The separate play and pause buttons only start and only stop it.
-        let toggle_unless = |already: bool| {
-          if already {
-            Message::Noop
-          } else {
-            Message::ManipulateTogglePlay(cell_idx)
-          }
-        };
         let mut buttons = Row::new().spacing(2).align_y(Center);
         for element in elements {
-          buttons = buttons.push(match element {
-            TriggerElement::StepLeft => trigger_button(
-              "−",
-              Message::ManipulateTriggerStep(cell_idx, ctrl_idx, false),
-            ),
-            TriggerElement::StepRight => trigger_button(
-              "+",
-              Message::ManipulateTriggerStep(cell_idx, ctrl_idx, true),
-            ),
-            TriggerElement::PlayPause => trigger_button(
-              play_symbol,
-              Message::ManipulateTogglePlay(cell_idx),
-            ),
-            TriggerElement::Play => {
-              trigger_button("▶", toggle_unless(state.playing))
-            }
-            TriggerElement::Pause => {
-              trigger_button("❚❚", toggle_unless(!state.playing))
-            }
-            TriggerElement::Direction => trigger_button(
-              if *backward { "←" } else { "→" },
-              Message::ManipulateTriggerFlip(cell_idx, ctrl_idx),
-            ),
-            TriggerElement::Reset => trigger_button(
-              "⏮",
-              Message::ManipulateTriggerReset(cell_idx, ctrl_idx),
-            ),
-          });
+          buttons = buttons.push(animator_button(
+            *element,
+            cell_idx,
+            ctrl_idx,
+            state.playing,
+            *backward,
+            enabled,
+          ));
         }
         let control_row =
           row![label_widget, buttons].align_y(Center).spacing(8);
@@ -6450,9 +6547,10 @@ fn render_manipulate_widget<'a>(
   // toggle that starts in the playing state (Wolfram's default
   // AnimationRunning -> True). It stays visible under Appearance -> None so
   // the animation can still be paused. A Trigger control renders its own
-  // toggle in its row, so the widget-level one would be redundant.
-  let show_play_toggle =
-    state.animated && !(show_controls && state.has_trigger());
+  // toggle in its row, as does an Animator, so the widget-level one would be
+  // redundant.
+  let show_play_toggle = state.animated
+    && !(show_controls && (state.has_trigger() || state.animator_row_plays()));
   if show_play_toggle {
     let symbol = if state.playing { "❚❚" } else { "▶" };
     let play_btn = button(text(symbol).size(11))
@@ -6948,7 +7046,7 @@ fn char_alignment_pads(
 ) -> Vec<f32> {
   let tails: Vec<f32> = column
     .iter()
-    .map(|cell| match cell.and_then(|c| text_cell_metrics(c)) {
+    .map(|cell| match cell.and_then(text_cell_metrics) {
       Some((t, size)) => {
         let line = t.lines().next().unwrap_or("");
         let after = line.find(ch).map_or(0, |i| line[i..].chars().count());
@@ -23213,6 +23311,7 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
       orientation: manipulate::ControlOrientation::Horizontal,
       unit: manipulate::SliderUnit::Plain,
       reversed: false,
+      animator_elements: None,
     };
     let empty = manipulate::ControlState::Continuous {
       name: "theta".to_string(),
@@ -23228,6 +23327,7 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
       orientation: manipulate::ControlOrientation::Horizontal,
       unit: manipulate::SliderUnit::Plain,
       reversed: false,
+      animator_elements: None,
     };
     assert_eq!(manipulate_label_char_count(&m1), 2);
     assert_eq!(manipulate_label_char_count(&empty), 0);
@@ -23251,6 +23351,7 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
       orientation: manipulate::ControlOrientation::Horizontal,
       unit: manipulate::SliderUnit::Degree,
       reversed: false,
+      animator_elements: None,
     };
     assert_eq!(c.current_code(), "96*Degree");
   }
@@ -23273,6 +23374,7 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
       orientation: manipulate::ControlOrientation::Horizontal,
       unit: manipulate::SliderUnit::Imaginary,
       reversed: false,
+      animator_elements: None,
     };
     assert_eq!(c.current_code(), "Complex[0, 1]");
     if let manipulate::ControlState::Continuous { unit, .. } = &mut c {
