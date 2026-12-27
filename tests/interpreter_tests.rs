@@ -4242,6 +4242,45 @@ mod interpreter_tests {
   }
 
   #[test]
+  fn test_play_range_maps_amplitudes_linearly() {
+    // `PlayRange -> {amin, amax}` maps that range onto [-1, 1] instead of
+    // scaling the peak to fit: an amplitude of 3 in {-6, 6} plays at half
+    // level, like an amplitude of 1/2 with no range.
+    let ranged = wav_samples(&sound_wav_bytes(
+      "Play[3 Sin[2 Pi 50 t], {t, 0, 0.1}, PlayRange -> {-6, 6}]",
+    ));
+    let half =
+      wav_samples(&sound_wav_bytes("Play[Sin[2 Pi 50 t]/2, {t, 0, 0.1}]"));
+    assert_eq!(ranged.len(), half.len());
+    for (a, b) in ranged.iter().zip(&half) {
+      assert!((i32::from(*a) - i32::from(*b)).abs() <= 2, "{a} vs {b}");
+    }
+    // An amplitude past the range clips at full level.
+    let clipped = wav_samples(&sound_wav_bytes(
+      "Play[3 Sin[2 Pi 50 t], {t, 0, 0.1}, PlayRange -> {-1, 1}]",
+    ));
+    let at_peak = clipped
+      .iter()
+      .filter(|s| i32::from(**s).abs() >= 32700)
+      .count();
+    assert!(at_peak > 300, "clipped samples, got {at_peak}");
+    // An offset range shifts the signal: {0, 2} maps 0 to -1.
+    let shifted = wav_samples(&sound_wav_bytes(
+      "Play[0 t, {t, 0, 0.01}, PlayRange -> {0, 2}]",
+    ));
+    assert!(shifted.iter().all(|s| *s <= -32700), "{:?}", &shifted[..4]);
+    // `PlayRange -> Automatic` keeps the peak-fitting default.
+    let auto = wav_samples(&sound_wav_bytes(
+      "Play[3 Sin[2 Pi 50 t], {t, 0, 0.1}, PlayRange -> Automatic]",
+    ));
+    let single =
+      wav_samples(&sound_wav_bytes("Play[Sin[2 Pi 50 t], {t, 0, 0.1}]"));
+    for (a, b) in auto.iter().zip(&single) {
+      assert!((i32::from(*a) - i32::from(*b)).abs() <= 2, "{a} vs {b}");
+    }
+  }
+
+  #[test]
   fn test_sound_notes_play_in_sequence() {
     // Notes in a list (nested lists included) follow one another:
     // 0.25 s + 0.5 s + 0.25 s at 8000 Hz, 16-bit mono.
