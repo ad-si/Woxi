@@ -158,6 +158,22 @@ struct FieldPlotLabel {
 }
 
 impl FieldPlotLabel {
+  /// The point size the label is set at: that of an outermost `Style`,
+  /// else the default 14 points.
+  fn font_pt(&self) -> f64 {
+    self.size.unwrap_or(14.0)
+  }
+
+  /// The point size the label's lines need room for: its own size, or
+  /// that of a larger part (`Row[{Style["a", 20], "b"}]`).
+  fn line_pt(&self) -> f64 {
+    self
+      .lines
+      .iter()
+      .filter_map(|l| crate::functions::plot_padding::markup_font_size(l))
+      .fold(self.font_pt(), f64::max)
+  }
+
   /// The `text-anchor` and `x` each line of the label is drawn at, for a
   /// label centered on `cx` whose lines are set at `font_pt` points, with
   /// `scale` drawing units per point.
@@ -237,25 +253,61 @@ fn field_plot_label_is_blank(lines: &[String]) -> bool {
 }
 
 /// Split `Style[expr, …, n, …]` into its content and the font size `n`.
-/// The other directives (a color, `Bold`, …) stay on the content.
+/// The size may be a number, `FontSize -> n` or a named size (`Small`,
+/// `Large`, …). The other directives (a color, `Bold`, …) stay on the
+/// content.
+///
+/// A named style (`"Label"`) sizes the label too, but an explicit size
+/// wins wherever it is written: `Style[t, 14, "Label"]` is 14-point text in
+/// the "Label" color. Since the size is applied to the label as a whole,
+/// the named style left on the content is told to inherit it rather than
+/// set its own stylesheet size again.
 fn peel_label_font_size(value: &Expr) -> (Expr, Option<f64>) {
+  use crate::functions::graphics::{
+    named_font_size, named_style_appearance,
+    style_directives_in_application_order,
+  };
   let Expr::FunctionCall { name, args } = value else {
     return (value.clone(), None);
   };
   if !crate::functions::graphics::is_style_wrapper(name) || args.is_empty() {
     return (value.clone(), None);
   }
-  let is_size = |d: &Expr| matches!(d, Expr::Integer(_) | Expr::Real(_));
-  let size = args[1..].iter().find_map(|d| match d {
+  let number = |d: &Expr| match d {
     Expr::Integer(n) => Some(*n as f64),
     Expr::Real(f) => Some(*f),
+    Expr::Identifier(n) => named_font_size(n, 12.0),
     _ => None,
+  };
+  let explicit_size = |d: &Expr| match d {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "FontSize") => {
+      number(replacement)
+    }
+    d => number(d),
+  };
+  let is_named = |d: &Expr| matches!(d, Expr::String(s) if named_style_appearance(s).is_some());
+  let ordered = style_directives_in_application_order(&args[1..]);
+  let size = ordered.iter().rev().find_map(|d| match d {
+    Expr::String(s) => named_style_appearance(s).map(|(size, _)| size),
+    d => explicit_size(d),
   });
   if size.is_none() {
     return (value.clone(), None);
   }
-  let rest: Vec<Expr> =
-    args[1..].iter().filter(|d| !is_size(d)).cloned().collect();
+  let mut rest: Vec<Expr> = ordered
+    .iter()
+    .filter(|d| explicit_size(d).is_none())
+    .map(|d| (*d).clone())
+    .collect();
+  if rest.iter().any(is_named) {
+    rest.push(Expr::Rule {
+      pattern: Box::new(Expr::Identifier("FontSize".to_string())),
+      replacement: Box::new(Expr::Identifier("Inherited".to_string())),
+    });
+  }
   if rest.is_empty() {
     return (args[0].clone(), size);
   }
@@ -281,9 +333,11 @@ fn inject_field_plot_label(
     return;
   }
   let sf = f64::from(crate::functions::plot::RESOLUTION_SCALE);
-  let pt = label.size.unwrap_or(14.0);
+  let pt = label.font_pt();
   let font = pt * sf;
   let line_h = font * 1.35;
+  // The first line's tallest glyphs must stay inside the image.
+  let tallest = label.line_pt() * sf;
   let cx = area.plot_x0 + area.plot_w / 2.0;
   // The last line sits just above the frame; earlier lines stack upward.
   // A boxed title keeps its border (one margin below the descenders)
@@ -296,7 +350,7 @@ fn inject_field_plot_label(
   };
   let descent = if label.framed { font * 0.3 } else { 0.0 };
   let y_last = (area.plot_y0 - sf * 8.0 - margin - descent)
-    .max(font + first * line_h + margin);
+    .max(tallest + first * line_h + margin);
   if label.framed {
     let widest = lines
       .iter()
@@ -317,6 +371,9 @@ fn inject_field_plot_label(
   let (anchor, x) = label.line_anchor(cx, pt, sf);
   for (i, label) in lines.iter().enumerate() {
     let y = y_last - (first - i as f64) * line_h;
+    // Sizes the markup sets itself (`Row[{Style["a", 20], …}]`, a named
+    // style) are in points, and the picture is drawn at render resolution.
+    let label = crate::functions::chart::scale_markup_lengths(label, sf);
     svg.push_str(&format!(
       "<text x=\"{x:.1}\" y=\"{y:.1}\" text-anchor=\"{anchor}\" \
        font-family=\"sans-serif\" font-size=\"{font:.0}\" fill=\"{fill}\">{label}</text>\n",
@@ -477,6 +534,9 @@ struct DensityContourOptions {
   color_function_scaling: bool,
   contours: ContourSpec,
   contour_shading: bool,
+  /// The opacity of contour lines whose style names neither a color nor an
+  /// opacity: translucent, but solid under `ContourShading -> None`.
+  contour_line_opacity: f64,
   /// `ContourShading -> {c1, c2, …}`: the colors of the bands from the
   /// bottom up (cycled); empty for the color function's.
   contour_shading_colors: Vec<(u8, u8, u8)>,
@@ -714,7 +774,7 @@ impl DensityContourOptions {
   /// The parts of the default contour line look that a contour `style`
   /// leaves unset, spelled out ahead of it in the plot's primitives so the
   /// lines keep that look once `plot[[1]]` is drawn in another `Graphics`:
-  /// black, translucent over shading, unless the style gives a color.
+  /// black at `contour_line_opacity`, unless the style gives a color.
   fn contour_default_directives(
     &self,
     style: Option<&crate::functions::plot::SeriesStyle>,
@@ -723,8 +783,10 @@ impl DensityContourOptions {
       return Vec::new();
     }
     let mut defaults = vec![call1("GrayLevel", Expr::Integer(0))];
-    if self.contour_shading && style.is_none_or(|s| s.opacity.is_none()) {
-      defaults.push(call1("Opacity", Expr::Real(CONTOUR_LINE_OPACITY)));
+    if self.contour_line_opacity < 1.0
+      && style.is_none_or(|s| s.opacity.is_none())
+    {
+      defaults.push(call1("Opacity", Expr::Real(self.contour_line_opacity)));
     }
     defaults
   }
@@ -824,6 +886,7 @@ fn parse_density_contour_options(
   let mut color_function = None;
   let mut contours = ContourSpec::Automatic;
   let mut contour_shading = true;
+  let mut contour_line_opacity = CONTOUR_LINE_OPACITY;
   let mut contour_shading_colors = Vec::new();
   let mut mesh: Option<usize> = None;
   let mut mesh_per_function: Vec<MeshLines> = Vec::new();
@@ -883,6 +946,14 @@ fn parse_density_contour_options(
         v @ (Expr::Integer(_) | Expr::Real(_) | Expr::List(_)) => v.clone(),
         other => evaluate_expr_to_expr(other).unwrap_or_else(|_| other.clone()),
       };
+      // `ColorFunction -> {f}`: a function wrapped in a one-element list
+      // colors the plot as `f` itself does.
+      let resolved = match &resolved {
+        Expr::List(items) if name == "ColorFunction" && items.len() == 1 => {
+          items[0].clone()
+        }
+        _ => resolved,
+      };
       let replacement = &resolved;
       match name.as_str() {
         "ColorFunction" => {
@@ -937,11 +1008,18 @@ fn parse_density_contour_options(
         },
         // `ContourShading -> None` is the documented way to ask for
         // contour lines with nothing filled in between; `False` is the
-        // older spelling.
+        // older spelling, whose lines stay translucent as over shading
+        // (Wolfram's snapshots of a Demonstration's isoquants).
         "ContourShading" => {
           if matches!(replacement, Expr::Identifier(v) if v == "False" || v == "None")
           {
             contour_shading = false;
+            contour_line_opacity = if matches!(replacement, Expr::Identifier(v) if v == "None")
+            {
+              1.0
+            } else {
+              CONTOUR_LINE_OPACITY
+            };
           } else if let Expr::List(items) = replacement {
             contour_shading_colors = items
               .iter()
@@ -1139,6 +1217,7 @@ fn parse_density_contour_options(
     color_function_scaling,
     contours,
     contour_shading,
+    contour_line_opacity,
     contour_shading_colors,
     mesh,
     mesh_per_function,
@@ -1353,7 +1432,7 @@ impl DensityContourOptions {
   /// The stroke color, weight and extra SVG attributes (its opacity) of
   /// the contour lines: whatever `ContourStyle` asked for, otherwise WL's
   /// default `Directive[GrayLevel[0], Opacity[0.5]]` at 1 point (opaque
-  /// without shading).
+  /// under `ContourShading -> None`).
   ///
   /// `render_contour_lines_styled` scales its weight by
   /// `render_width / 1000`, so a thickness given in display pixels
@@ -1448,18 +1527,11 @@ impl DensityContourOptions {
         String::new()
       }
     };
-    // Over shading the default line is translucent; on a blank plot
-    // (`ContourShading -> False`) it is solid black.
-    let default_opacity = if self.contour_shading {
-      CONTOUR_LINE_OPACITY
-    } else {
-      1.0
-    };
     let Some(style) = style else {
       return (
         CONTOUR_LINE_COLOR.to_string(),
         points(CONTOUR_LINE_WEIGHT),
-        opacity_attr(default_opacity),
+        opacity_attr(self.contour_line_opacity),
       );
     };
     let color = style.color.map_or_else(
@@ -1471,7 +1543,7 @@ impl DensityContourOptions {
     let opacity = style.opacity.unwrap_or(if style.color.is_some() {
       1.0
     } else {
-      default_opacity
+      self.contour_line_opacity
     });
     // `Dashed`/`Dashing[…]` in the style dashes the lines.
     let dashes = contour_dash_attr(
@@ -1777,8 +1849,7 @@ fn field_frame_layout(
   // A plot label sits in its own strip above the padding (drawn at 14
   // points by `inject_field_plot_label`).
   let title = opts.plot_label.as_ref().map_or(0.0, |label| {
-    let text =
-      label.size.unwrap_or(14.0) * 1.35 * label.lines.len().max(1) as f64;
+    let text = label.line_pt() * 1.35 * label.lines.len().max(1) as f64;
     // A boxed title adds Framed's margin above and below its lines.
     if label.framed {
       text + 2.0 * FRAMED_LABEL_MARGIN
@@ -5721,16 +5792,20 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
   // `Contours -> n` spaces its levels, and the band colors between them,
-  // over every sampled value: the outlier fence of the automatic range
-  // would drop a genuine minority of values (the inlet ramp of a field
-  // saturated over most of the domain), leaving it without levels or
-  // shading.
+  // over the automatic range Wolfram gives the sampled values (see
+  // `outlier_clipped_extent`): a far outlying tail is cut off, while the
+  // values of a field saturated over most of the domain (whose quantiles
+  // coincide) all count.
   // An explicit `PlotRange -> {zmin, zmax}` fixes the range instead: the
   // levels and band colors span it, and the values beyond it are left
   // blank (the default `ClippingStyle -> None`).
   let range_of = |values: &[f64]| match (opts.value_range, &opts.contours) {
     (Some(range), _) => range,
-    (None, ContourSpec::Count(_)) => full_value_range(values),
+    (None, ContourSpec::Count(_)) => crate::functions::plot::list_value_extent(
+      values.iter().copied(),
+      opts.full_value_range,
+    )
+    .unwrap_or((f64::INFINITY, f64::NEG_INFINITY)),
     (None, _) => opts.sampled_range(values),
   };
   let (v_min, v_max) = range_of(&samples);
@@ -6303,6 +6378,7 @@ fn contour_plot_equations(
           dashing: style.and_then(|s| s.dashing.clone()),
           opacity: style.and_then(|s| s.opacity).filter(|o| *o < 1.0),
           labels: Vec::new(),
+          tooltip: None,
           mesh_full_points: Vec::new(),
           extra_fills: Vec::new(),
           own_y_range: None,
@@ -8326,8 +8402,13 @@ fn render_sampled_vector_plot(
   if option_rule(opts_tail, "StreamPoints").is_some_and(
     |p| !matches!(p, Expr::Identifier(s) if s == "None" || s == "False"),
   ) {
-    let streams =
-      stream_primitives(field_at, (x_min, x_max), (y_min, y_max), opts_tail);
+    let streams = stream_primitives(
+      field_at,
+      (x_min, x_max),
+      (y_min, y_max),
+      opts_tail,
+      None,
+    );
     push_field_primitives_svg(&mut svg, &streams, &area, "streams");
     primitives.extend(streams);
   }
@@ -8605,9 +8686,13 @@ pub fn list_stream_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let samples = parse_vector_field_data(&data);
   let (x_range, y_range) = vector_data_ranges(&samples);
   let field = ScatteredVectorField::new(&samples);
-  render_stream_plot(args, 1, x_range, y_range, &|x, y| {
-    field.as_ref().and_then(|f| f.at(x, y))
-  })
+  render_stream_plot(
+    args,
+    1,
+    x_range,
+    y_range,
+    &[&|x, y| field.as_ref().and_then(|f| f.at(x, y))],
+  )
 }
 
 /// StreamPlot[{vx, vy}, {x, xmin, xmax}, {y, ymin, ymax}]
@@ -8623,9 +8708,95 @@ pub fn stream_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     &[xvar.as_str(), yvar.as_str()],
   );
   let body = resolved.as_ref().unwrap_or(&args[0]);
-  render_stream_plot(args, 3, (x_min, x_max), (y_min, y_max), &|x, y| {
-    evaluate_vector(body, &xvar, &yvar, x, y)
-  })
+  // `{{vx, vy}, {wx, wy}, …}` plots several fields together.
+  let count =
+    stream_field_count(body, &xvar, &yvar, (x_min, x_max), (y_min, y_max));
+  if count > 1 {
+    let fields: Vec<Box<dyn Fn(f64, f64) -> Option<(f64, f64)>>> = (0..count)
+      .map(|i| {
+        let body = body.clone();
+        let (xvar, yvar) = (xvar.clone(), yvar.clone());
+        Box::new(move |x, y| evaluate_field_of(&body, &xvar, &yvar, x, y, i))
+          as Box<dyn Fn(f64, f64) -> Option<(f64, f64)>>
+      })
+      .collect();
+    let fields: Vec<&dyn Fn(f64, f64) -> Option<(f64, f64)>> =
+      fields.iter().map(|f| &**f).collect();
+    return render_stream_plot(
+      args,
+      3,
+      (x_min, x_max),
+      (y_min, y_max),
+      &fields,
+    );
+  }
+  render_stream_plot(
+    args,
+    3,
+    (x_min, x_max),
+    (y_min, y_max),
+    &[&|x, y| evaluate_vector(body, &xvar, &yvar, x, y)],
+  )
+}
+
+/// How many vector fields the `StreamPlot` body `body` holds: 1 for a
+/// field `{vx, vy}`, `n` for a list `{{vx, vy}, {wx, wy}, …}` of `n`
+/// fields, told apart by evaluating the body at a few points of the plot.
+fn stream_field_count(
+  body: &Expr,
+  xvar: &str,
+  yvar: &str,
+  (x_min, x_max): (f64, f64),
+  (y_min, y_max): (f64, f64),
+) -> usize {
+  for (s, t) in [(0.5, 0.5), (0.31, 0.47), (0.73, 0.21), (0.17, 0.83)] {
+    let x = x_min + s * (x_max - x_min);
+    let y = y_min + t * (y_max - y_min);
+    let sub = substitute_var(body, xvar, &Expr::Real(x));
+    let sub = substitute_var(&sub, yvar, &Expr::Real(y));
+    let Ok(result) = evaluate_expr_to_expr(&sub) else {
+      continue;
+    };
+    let Expr::List(items) = &result else {
+      continue;
+    };
+    if items
+      .iter()
+      .all(|item| matches!(item, Expr::List(v) if v.len() == 2))
+    {
+      return items.len().max(1);
+    }
+    if items.len() == 2
+      && items.iter().all(|item| try_eval_to_f64(item).is_some())
+    {
+      return 1;
+    }
+  }
+  1
+}
+
+/// The `index`-th of the fields `{{vx, vy}, {wx, wy}, …}` at (x, y).
+fn evaluate_field_of(
+  body: &Expr,
+  xvar: &str,
+  yvar: &str,
+  xval: f64,
+  yval: f64,
+  index: usize,
+) -> Option<(f64, f64)> {
+  let sub = substitute_var(body, xvar, &Expr::Real(xval));
+  let sub = substitute_var(&sub, yvar, &Expr::Real(yval));
+  let result = evaluate_expr_to_expr(&sub).ok()?;
+  let Expr::List(fields) = &result else {
+    return None;
+  };
+  let Expr::List(items) = fields.get(index)? else {
+    return None;
+  };
+  if items.len() != 2 {
+    return None;
+  }
+  Some((try_eval_to_f64(&items[0])?, try_eval_to_f64(&items[1])?))
 }
 
 /// The stream plot of the field `field_at` over the given ranges, with the
@@ -8637,8 +8808,9 @@ fn render_stream_plot(
   start: usize,
   (x_min, x_max): (f64, f64),
   (y_min, y_max): (f64, f64),
-  field_at: &dyn Fn(f64, f64) -> Option<(f64, f64)>,
+  fields: &[&dyn Fn(f64, f64) -> Option<(f64, f64)>],
 ) -> Result<Expr, InterpreterError> {
+  let field_at = fields[0];
   let mut opts = parse_density_contour_options(args, start);
   opts.range_padding = 0.05;
   let mut area = field_plot_axes((x_min, x_max), (y_min, y_max), &mut opts);
@@ -8653,8 +8825,33 @@ fn render_stream_plot(
   // The axes go under the streamlines, which are drawn over them.
   push_field_origin_axes(&mut svg, &area, &opts);
 
-  let mut primitives =
-    stream_primitives(field_at, (x_min, x_max), (y_min, y_max), &args[start..]);
+  // Several fields are told apart by color, each in the next plot color.
+  let mut primitives: Vec<Expr> = if fields.len() > 1 {
+    fields
+      .iter()
+      .enumerate()
+      .flat_map(|(i, field)| {
+        stream_primitives(
+          *field,
+          (x_min, x_max),
+          (y_min, y_max),
+          &args[start..],
+          Some(
+            crate::functions::plot::PLOT_COLORS
+              [i % crate::functions::plot::PLOT_COLORS.len()],
+          ),
+        )
+      })
+      .collect()
+  } else {
+    stream_primitives(
+      field_at,
+      (x_min, x_max),
+      (y_min, y_max),
+      &args[start..],
+      None,
+    )
+  };
   if opts.boundary_style.is_some()
     && let Some(style) = option_rule(&args[start..], "BoundaryStyle")
   {
@@ -8895,6 +9092,7 @@ fn stream_primitives(
   (x_min, x_max): (f64, f64),
   (y_min, y_max): (f64, f64),
   options: &[Expr],
+  field_color: Option<(u8, u8, u8)>,
 ) -> Vec<Expr> {
   // `StreamStyle -> color` paints every streamline alike; the default
   // cycles through the plot colors. An `Opacity[a]` in it makes every
@@ -8965,8 +9163,31 @@ fn stream_primitives(
     (y_min, y_max),
     64,
   );
-  let lines =
-    crate::functions::streamlines::even_streamlines(&field, 1.0 / lines_across);
+  // `StreamPoints -> {pt1, {pt2, style2}, …}` draws just the streamlines
+  // through those points, each in its own style if it has one; any other
+  // setting fills the plot with evenly spaced ones.
+  let (lines, line_styles): (Vec<Vec<(f64, f64)>>, Vec<Option<Expr>>) =
+    if let Some(seeds) =
+      option_rule(options, "StreamPoints").and_then(explicit_stream_seeds)
+    {
+      let points: Vec<(f64, f64)> = seeds.iter().map(|(p, _)| *p).collect();
+      crate::functions::streamlines::seeded_streamlines(
+        &field,
+        &points,
+        0.1 / lines_across,
+      )
+      .into_iter()
+      .zip(seeds)
+      .filter_map(|(line, (_, style))| Some((line?, style)))
+      .unzip()
+    } else {
+      let lines = crate::functions::streamlines::even_streamlines(
+        &field,
+        1.0 / lines_across,
+      );
+      let styles = vec![None; lines.len()];
+      (lines, styles)
+    };
 
   // By default the speed picks a color on WL12DefaultVectorGradient, which
   // overrides a `StreamStyle` color as in Wolfram. `StreamColorFunction ->
@@ -8976,8 +9197,9 @@ fn stream_primitives(
   // drawn streamlines unless `StreamColorFunctionScaling -> False`).
   let color_function = option_rule(options, "StreamColorFunction")
     .filter(|f| !matches!(f, Expr::Identifier(s) if s == "Automatic"));
-  let uniform_color =
-    matches!(color_function, Some(Expr::Identifier(s)) if s == "None");
+  // One of several fields is drawn all in its own color.
+  let uniform_color = field_color.is_some()
+    || matches!(color_function, Some(Expr::Identifier(s)) if s == "None");
   let scaling = !matches!(
     option_rule(options, "StreamColorFunctionScaling"),
     Some(Expr::Identifier(s)) if s == "False"
@@ -8992,7 +9214,10 @@ fn stream_primitives(
   // so the color can follow the flow along them.
   let scale = option_rule(options, "StreamScale");
   let headless = matches!(scale, Some(Expr::Identifier(s)) if s == "None");
+  // `StreamScale -> Full` draws each streamline as one arrow.
+  let full = matches!(scale, Some(Expr::Identifier(s)) if s == "Full");
   let segment = match (headless, uniform_color) {
+    (false, _) if full => f64::INFINITY,
     (false, _) => stream_segment_length(scale),
     (true, false) => 0.02,
     (true, true) => f64::INFINITY,
@@ -9002,27 +9227,32 @@ fn stream_primitives(
     let dv = (b.1 - a.1) / (y_max - y_min);
     (du * du + dv * dv).sqrt()
   };
-  let mut segments: Vec<(Vec<(f64, f64)>, f64)> = Vec::new();
-  for line in &lines {
+  // Each piece of a streamline with the index of its streamline.
+  let mut segments: Vec<(Vec<(f64, f64)>, f64, usize)> = Vec::new();
+  for (index, line) in lines.iter().enumerate() {
     let mut current = vec![line[0]];
     let mut length = 0.0;
     for pair in line.windows(2) {
       current.push(pair[1]);
       length += normalized_len(pair[0], pair[1]);
       if length >= segment {
-        segments.push((std::mem::replace(&mut current, vec![pair[1]]), length));
+        segments.push((
+          std::mem::replace(&mut current, vec![pair[1]]),
+          length,
+          index,
+        ));
         length = 0.0;
       }
     }
     if current.len() > 1 {
-      segments.push((current, length));
+      segments.push((current, length, index));
     }
   }
 
   // The color arguments `x, y, vx, vy, |v|` of each piece, at its middle.
   let samples: Vec<[f64; 5]> = segments
     .iter()
-    .map(|(points, _)| {
+    .map(|(points, _, _)| {
       let (x, y) = points[points.len() / 2];
       let (vx, vy) = field.at(x, y).unwrap_or((0.0, 0.0));
       [x, y, vx, vy, vx.hypot(vy)]
@@ -9039,6 +9269,9 @@ fn stream_primitives(
   };
   let color_of = |sample: &[f64; 5]| -> (u8, u8, u8) {
     let t = rescale(sample[4], ranges[4]);
+    if let Some(color) = field_color {
+      return color;
+    }
     match color_function {
       None => crate::functions::plot::wl_default_vector_gradient(t),
       Some(Expr::Identifier(s)) if s == "None" => {
@@ -9076,7 +9309,7 @@ fn stream_primitives(
   segments
     .into_iter()
     .zip(&samples)
-    .map(|((points, length), sample)| {
+    .map(|((points, length, index), sample)| {
       let coords = Expr::List(
         points
           .into_iter()
@@ -9084,8 +9317,10 @@ fn stream_primitives(
           .collect(),
       );
       let color = rgb_color(color_of(sample));
+      // A seed's own style comes last, so it overrides the others.
       let style: Vec<Expr> = std::iter::once(color)
         .chain(stream_opacity.clone())
+        .chain(line_styles[index].clone())
         .collect();
       if headless {
         return Expr::List(
@@ -9097,7 +9332,13 @@ fn stream_primitives(
       }
       // The head is a quarter of the full arrow length, so it grows and
       // shrinks with `StreamScale` (0.02 of the plot width by default).
-      let head = 0.25 * length.min(segment);
+      // A whole streamline (`StreamScale -> Full`) keeps the default head.
+      let head_basis = if full {
+        stream_segment_length(None)
+      } else {
+        segment
+      };
+      let head = 0.25 * length.min(head_basis);
       Expr::List(
         vec![call1(
           "Arrowheads",
@@ -9113,6 +9354,43 @@ fn stream_primitives(
       )
     })
     .collect()
+}
+
+/// The seeds of an explicit `StreamPoints` setting, in data coordinates
+/// with their styles: `{pt1, pt2, …}`, `{{pt1, style1}, …}` (the two may
+/// be mixed), or either of those as the first element of `{seeds, dmin,
+/// maxlen}`. `None` for a count, a named density or `Automatic`.
+fn explicit_stream_seeds(
+  spec: &Expr,
+) -> Option<Vec<((f64, f64), Option<Expr>)>> {
+  let spec = evaluate_expr_to_expr(spec).unwrap_or_else(|_| spec.clone());
+  let point = |e: &Expr| match e {
+    Expr::List(items) if items.len() == 2 => {
+      Some((try_eval_to_f64(&items[0])?, try_eval_to_f64(&items[1])?))
+    }
+    _ => None,
+  };
+  let seed = |e: &Expr| {
+    if let Some(p) = point(e) {
+      return Some((p, None));
+    }
+    match e {
+      Expr::List(items) if items.len() == 2 => {
+        Some((point(&items[0])?, Some(items[1].clone())))
+      }
+      _ => None,
+    }
+  };
+  let seeds = |e: &Expr| match e {
+    Expr::List(items) if !items.is_empty() => {
+      items.iter().map(seed).collect::<Option<Vec<_>>>()
+    }
+    _ => None,
+  };
+  seeds(&spec).or_else(|| match &spec {
+    Expr::List(items) => seeds(items.first()?),
+    _ => None,
+  })
 }
 
 /// The length of each streamline arrow, as a fraction of the plot range,
@@ -9233,6 +9511,7 @@ pub fn stream_density_plot_ast(
     (x_min, x_max),
     (y_min, y_max),
     &args[3..],
+    None,
   );
   push_field_primitives_svg(&mut svg, &primitives, &area, "streams");
   push_field_frame(&mut svg, &area, &density_opts);

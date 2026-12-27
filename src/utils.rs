@@ -218,6 +218,7 @@ const STANDARD_DISTRIBUTION_CONTEXTS: &[&str] = &[
   "ComputationalGeometry",
   "ComputerArithmetic",
   "DatabaseLink",
+  "DemonstrationsTools",
   "Developer",
   "DifferentialEquations",
   "ErrorBarPlots",
