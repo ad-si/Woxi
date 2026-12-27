@@ -3145,6 +3145,43 @@ mod random_graph {
   }
 
   #[test]
+  fn options_given_as_a_list() {
+    assert_eq!(
+      interpret(
+        "g = RandomGraph[{6, 4}, {VertexStyle -> Red, VertexSize -> Small}]; \
+         {VertexCount[g], EdgeCount[g], Options[g, VertexSize]}"
+      )
+      .unwrap(),
+      "{6, 4, {VertexSize -> {Small}}}"
+    );
+  }
+
+  #[test]
+  fn spatial_graph_with_an_option_list() {
+    assert_eq!(
+      interpret(
+        "g = RandomGraph[SpatialGraphDistribution[12, 0.4, \
+           DistanceFunction -> Automatic], \
+           {VertexStyle -> Red, PlotRange -> {{0, 1}, {0, 1}}}]; \
+         {Head[g], VertexCount[g], Length[GraphEmbedding[g]]}"
+      )
+      .unwrap(),
+      "{Graph, 12, 12}"
+    );
+  }
+
+  #[test]
+  fn option_list_with_a_count_of_graphs() {
+    assert_eq!(
+      interpret(
+        "Map[VertexCount, RandomGraph[{5, 3}, 2, {VertexStyle -> Red}]]"
+      )
+      .unwrap(),
+      "{5, 5}"
+    );
+  }
+
+  #[test]
   fn edges_are_unique() {
     assert_eq!(
       interpret("Length[DeleteDuplicates[EdgeList[RandomGraph[{8, 12}]]]]")

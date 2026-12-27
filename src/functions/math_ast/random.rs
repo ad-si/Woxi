@@ -4068,10 +4068,12 @@ pub fn random_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let unevaluated = || unevaluated("RandomGraph", args);
 
-  // Split positional args from trailing Rule options.
+  // Split positional args from trailing Rule options; an option list
+  // (`RandomGraph[spec, {VertexSize -> Small}]`) means its rules.
+  let spliced = crate::functions::graphics::splice_option_lists(args);
   let mut positional: Vec<&Expr> = Vec::new();
   let mut options: Vec<Expr> = Vec::new();
-  for a in args {
+  for a in &spliced {
     if matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }) {
       options.push(a.clone());
     } else {
