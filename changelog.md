@@ -2,6 +2,8 @@
 
 # Unreleased
 
+- A `\[LightBulb]` label in `Graphics` is drawn in the color of its text. It
+    used to become an emoji that is yellow whatever the color.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
