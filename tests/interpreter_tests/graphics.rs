@@ -105665,3 +105665,60 @@ mod derivative_prime_marks {
     );
   }
 }
+
+mod row_line_breaks_and_wide_scripts {
+  use super::*;
+
+  /// A line break inside a nested `Row` ends the line of the whole row,
+  /// as the front end lays out a cell's lines across nested rows: the
+  /// nested row's parts join the outer row's lines instead of stacking as
+  /// a block of their own beside the outer row's first part.
+  #[test]
+  fn nested_row_line_break_breaks_the_outer_row() {
+    for (nested, flat) in [
+      (
+        "Row[{\"x = \", Row[{b, \"  \\n\\n =  \", a^2}]}]",
+        "Row[{\"x = \", b, \"  \\n\\n =  \", a^2}]",
+      ),
+      (
+        "Row[{\"x = \", Row[{b, Row[{\" =\\n\", c}]}], d}]",
+        "Row[{\"x = \", b, \" =\\n\", c, d}]",
+      ),
+      (
+        "TraditionalForm[Row[{\"x = \", Row[{b, \"\\n =  \", c}]}]]",
+        "TraditionalForm[Row[{\"x = \", b, \"\\n =  \", c}]]",
+      ),
+      (
+        "Text[Style[TraditionalForm[Row[{\"x = \", \
+         Row[{Overscript[a, \"q\"], \"\\n =  \", c}]}]], 14]]",
+        "Text[Style[TraditionalForm[Row[{\"x = \", \
+         Overscript[a, \"q\"], \"\\n =  \", c}]], 14]]",
+      ),
+    ] {
+      assert_eq!(export_svg(nested), export_svg(flat), "{nested}");
+    }
+  }
+
+  /// A nested row without a line break is still laid out as one unit.
+  #[test]
+  fn nested_row_without_line_break_keeps_its_layout() {
+    let svg = export_svg("Row[{\"x = \", Row[{b, \" + \", c}]}]");
+    assert!(svg.contains(">b<") && svg.contains(">c<"), "{svg}");
+  }
+
+  /// A script wider than its base (`Overscript[a, "1 time"]`, the label of
+  /// a single factor under a brace) widens the box, both centered on it,
+  /// instead of hanging off its left edge where it is cut off.
+  #[test]
+  fn script_wider_than_its_base_is_not_cut_off() {
+    for code in [
+      "Overscript[a, \"1 time\"]",
+      "Underscript[a, \"1 time\"]",
+      "Overscript[Overscript[a, \"\\[OverBrace]\"], Row[{1, \" time\"}]]",
+    ] {
+      let svg = export_svg(code);
+      assert!(!svg.contains("translate(-"), "{code} was cut off: {svg}");
+      assert!(svg.contains("time"), "{code}: {svg}");
+    }
+  }
+}

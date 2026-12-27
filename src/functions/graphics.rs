@@ -27635,6 +27635,81 @@ fn spacer_size(e: &Expr) -> Option<f64> {
   }
 }
 
+/// The parts of a `TemplateBox[{…}, "RowDefault"]` (the box text of a
+/// `Row`) as the items of a `RowBox`: a quoted string part stays quoted, so
+/// it is still drawn as a literal.
+fn row_default_parts(items: &[Expr]) -> Vec<Expr> {
+  items
+    .iter()
+    .map(|item| match item {
+      Expr::String(s)
+        if s.len() >= 2 && s.starts_with('"') && s.ends_with('"') =>
+      {
+        let text = match crate::syntax::string_to_expr(s) {
+          Ok(Expr::String(ref t)) => t.clone(),
+          _ => s[1..s.len() - 1].to_string(),
+        };
+        str_expr(&format!("\"{text}\""))
+      }
+      other => other.clone(),
+    })
+    .collect()
+}
+
+/// The items of a box that lays out as a row: a `RowBox[{…}]`, or the
+/// `TemplateBox[{…}, "RowDefault"]` of a `Row`.
+fn nested_row_box_items(e: &Expr) -> Option<Vec<Expr>> {
+  match e {
+    Expr::FunctionCall { name, args }
+      if name == "RowBox" && args.len() == 1 =>
+    {
+      match &args[0] {
+        Expr::List(items) => Some(items.to_vec()),
+        _ => None,
+      }
+    }
+    Expr::FunctionCall { name, args }
+      if name == "TemplateBox"
+        && args.len() == 2
+        && matches!(&args[1], Expr::String(t)
+          if t.trim_matches('"') == "RowDefault") =>
+    {
+      template_box_items(&args[0]).map(row_default_parts)
+    }
+    _ => None,
+  }
+}
+
+/// Whether a row's item is a nested row that holds a line break, in one of
+/// its strings or in a row nested deeper still.
+fn is_line_breaking_row(e: &Expr) -> bool {
+  nested_row_box_items(e).is_some_and(|items| {
+    items.iter().any(|item| match item {
+      Expr::String(s) => split_outside_box_escapes(s).len() > 1,
+      other => is_line_breaking_row(other),
+    })
+  })
+}
+
+/// A row's items with every nested row that holds a line break replaced by
+/// its own items (recursively), so the break ends a line of the outer row;
+/// `None` when no item is such a row.
+fn splice_line_breaking_rows(items: &[Expr]) -> Option<Vec<Expr>> {
+  if !items.iter().any(is_line_breaking_row) {
+    return None;
+  }
+  let mut out = Vec::new();
+  for item in items {
+    if is_line_breaking_row(item) {
+      let inner = nested_row_box_items(item).expect("a nested row");
+      out.extend(splice_line_breaking_rows(&inner).unwrap_or(inner));
+    } else {
+      out.push(item.clone());
+    }
+  }
+  Some(out)
+}
+
 /// The lines of a `RowBox`'s items, split at each line break inside a
 /// string item; `None` when no string of the row holds a line break.
 ///
@@ -27847,23 +27922,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
           && matches!(&args[1], Expr::String(t) if t == "RowDefault")
           && template_box_items(&args[0]).is_some() =>
       {
-        let items = template_box_items(&args[0]).unwrap();
-        let parts: Vec<Expr> = items
-          .iter()
-          .map(|item| match item {
-            Expr::String(s)
-              if s.len() >= 2 && s.starts_with('"') && s.ends_with('"') =>
-            {
-              // Keep the part quoted, so it is still drawn as a literal.
-              let text = match crate::syntax::string_to_expr(s) {
-                Ok(Expr::String(ref t)) => t.clone(),
-                _ => s[1..s.len() - 1].to_string(),
-              };
-              str_expr(&format!("\"{text}\""))
-            }
-            other => other.clone(),
-          })
-          .collect();
+        let parts = row_default_parts(template_box_items(&args[0]).unwrap());
         layout_box(&call1("RowBox", Expr::List(parts.into())), font_size)
       }
       // `TemplateBox[{w}, "Spacer1"]` / `TemplateBox[{w, h}, "Spacer2"]`,
@@ -27912,6 +27971,11 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         // ends the line there: the row's lines stack, each centered. The
         // lines are running text, so a fraction standing in one is set a
         // script level down, as Wolfram sets math inside text.
+        // A nested row holding a line break (`Row[{x, Row[{y, "\n", z}]}]`)
+        // breaks the line of the whole row, as the front end lays out the
+        // lines of a cell across nested rows: its parts join this row's.
+        let spliced = splice_line_breaking_rows(items);
+        let items = spliced.as_deref().unwrap_or(items);
         if let Some(lines) = row_box_lines(items) {
           let laid: Vec<BoxLayout> = with_inline_text_math(|| {
             lines
@@ -28429,13 +28493,16 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         }
         let over = layout_script_box(&args[1], font_size * 0.7);
         let base_y = over.height;
+        // Base and script are centered on the wider of the two, so a script
+        // wider than its base (`Overscript[a, "1 time"]`) is not cut off.
+        let width = base.width.max(over.width);
         let elements = format!(
           "{}{}",
-          over.translate((base.width - over.width) / 2.0, 0.0),
-          base.translate(0.0, base_y)
+          over.translate((width - over.width) / 2.0, 0.0),
+          base.translate((width - base.width) / 2.0, base_y)
         );
         BoxLayout {
-          width: base.width.max(over.width),
+          width,
           height: base_y + base.height,
           baseline: base_y + base.baseline,
           elements,
@@ -28483,13 +28550,16 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         }
         let under = layout_script_box(&args[1], font_size * 0.7);
         let under_y = base.height;
+        // Base and script are centered on the wider of the two, so a script
+        // wider than its base (`Underscript[a, "1 time"]`) is not cut off.
+        let width = base.width.max(under.width);
         let elements = format!(
           "{}{}",
-          base.translate(0.0, 0.0),
-          under.translate((base.width - under.width) / 2.0, under_y)
+          base.translate((width - base.width) / 2.0, 0.0),
+          under.translate((width - under.width) / 2.0, under_y)
         );
         BoxLayout {
-          width: base.width.max(under.width),
+          width,
           height: under_y + under.height,
           baseline: base.baseline,
           elements,
@@ -55728,6 +55798,16 @@ pub(crate) fn style_pushed_into_layout(
     )
   }
   let restyle = |e: &Expr| restyle(e, directives);
+  // A nested row holding a line break joins this row's text flow (see
+  // `row_flow_items`) before its items are styled, or the style would hide
+  // it there and the nested row be set as a block of lines of its own.
+  let flowed: Vec<Expr>;
+  let items = if name == "Row" && args.len() == 1 {
+    flowed = items.iter().flat_map(row_flow_items).collect();
+    &flowed[..]
+  } else {
+    &items[..]
+  };
   // A `Grid`'s items are rows of cells; everything else is a flat list.
   let styled: Vec<Expr> = items
     .iter()
@@ -59485,6 +59565,26 @@ fn proportional_separator_width(
   }
 }
 
+/// The items one item of a `Row` contributes to the row's text flow: the
+/// factors of a product with a string factor (see `times_flow_factors`),
+/// the flow items of a nested plain `Row` that holds a line break, else the
+/// item itself.
+pub(crate) fn row_flow_items(item: &Expr) -> Vec<Expr> {
+  if let Some(factors) = times_flow_factors(item) {
+    return factors;
+  }
+  if let Expr::FunctionCall { name, args } = item
+    && name == "Row"
+    && let [Expr::List(inner)] = args.as_slice()
+  {
+    let inner: Vec<Expr> = inner.iter().flat_map(row_flow_items).collect();
+    if inner.iter().any(|i| newline_text(i).is_some()) {
+      return inner;
+    }
+  }
+  vec![item.clone()]
+}
+
 fn row_layout_svg(args: &[Expr]) -> Option<String> {
   if args.is_empty() {
     return None;
@@ -59506,10 +59606,10 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
   // A product with such a string factor (e.g. `Row[…] " \n\n  "`, an
   // implicit multiplication) displays its factors space-separated, so its
   // string breaks the row just like a bare string item.
-  let flow_items: Vec<Expr> = items
-    .iter()
-    .flat_map(|i| times_flow_factors(i).unwrap_or_else(|| vec![i.clone()]))
-    .collect();
+  // A nested plain `Row` holding such a break (`Row[{x, Row[{y, "\n", z}]}]`)
+  // breaks this row's line too, as the front end lays out the lines of a
+  // cell across nested rows: its items join this row's flow.
+  let flow_items: Vec<Expr> = items.iter().flat_map(row_flow_items).collect();
   if args.len() == 1 && flow_items.iter().any(|i| newline_text(i).is_some()) {
     let mut lines: Vec<Vec<Expr>> = vec![Vec::new()];
     // The blank each line shows when nothing follows its break: as tall
@@ -79340,18 +79440,62 @@ fn inline_box_label_runs(s: &str, italic: bool) -> Option<Vec<LabelRun>> {
         manipulate_label_runs(&source_products(&expr), italic)
       });
     match rendered {
-      // A box with no expression form (a `TagBox`/`GridBox` layout of
-      // formulas) is drawn as the display text it typesets to.
-      None => runs.push(LabelRun {
-        text: crate::notebook::render_boxes_text(&seg.text)
-          .replace('\u{2060}', ""),
-        italic,
-        ..Default::default()
-      }),
+      // A superscript on a base with no expression form (a lone closing
+      // parenthesis, as in `(a b` followed by `SuperscriptBox[")", m]`) is
+      // still a raised script: draw it with script glyphs (`)ᵐ`), not the
+      // linear `)^m` reading.
+      None => match unparsed_superscript_box_runs(&seg.text, italic) {
+        Some(script_runs) => runs.extend(script_runs),
+        // A box with no expression form (a `TagBox`/`GridBox` layout of
+        // formulas) is drawn as the display text it typesets to.
+        None => runs.push(LabelRun {
+          text: crate::notebook::render_boxes_text(&seg.text)
+            .replace('\u{2060}', ""),
+          italic,
+          ..Default::default()
+        }),
+      },
       Some(box_runs) => runs.extend(box_runs),
     }
   }
   Some(runs)
+}
+
+/// The runs of a `SuperscriptBox[base, script]` label segment whose boxes
+/// have no expression form: the base as its display text, followed by the
+/// script in Unicode superscript glyphs. `None` unless every character of
+/// the script has such a glyph (anything else keeps the linear fallback).
+fn unparsed_superscript_box_runs(
+  box_source: &str,
+  italic: bool,
+) -> Option<Vec<LabelRun>> {
+  let args =
+    crate::notebook::positional_box_args("SuperscriptBox", box_source.trim())?;
+  let [base, script] = args.as_slice() else {
+    return None;
+  };
+  let base = crate::notebook::render_boxes_text(base);
+  let script = crate::notebook::render_boxes_text(script);
+  if base.is_empty()
+    || script.is_empty()
+    || !script
+      .chars()
+      .all(|c| unicode_script_char(c, true).is_some())
+  {
+    return None;
+  }
+  Some(vec![
+    LabelRun {
+      text: base,
+      italic,
+      ..Default::default()
+    },
+    LabelRun {
+      text: to_unicode_script(&script, true),
+      italic,
+      ..Default::default()
+    },
+  ])
 }
 
 thread_local! {
@@ -87910,6 +88054,27 @@ mod manipulate_label_tests {
     assert_eq!(
       label_text(r#""\!\(\*SubscriptBox[\(\[ExponentialE]\), \(0\)]\)""#),
       "\u{2147}\u{2080}"
+    );
+  }
+
+  #[test]
+  fn linear_syntax_superscript_on_a_parenthesis_stays_raised() {
+    // A label typed as `(a b` followed by a superscripted closing
+    // parenthesis has no expression form for the box's base, but the
+    // script is still raised: `(a b)ᵐ`, not `(a b)^m`.
+    let label_text = |source: &str| -> String {
+      let label = crate::parse_to_expr(source).unwrap();
+      runs(&label).iter().map(|r| r.text.as_str()).collect()
+    };
+    assert_eq!(
+      label_text(r#"" (a b\!\(\*SuperscriptBox[\()\), \(m\)]\) ""#),
+      " (a b)\u{1D50} "
+    );
+    assert_eq!(
+      label_text(
+        r#""(\!\(\*SuperscriptBox[\(x\), \(k\)]\)\!\(\*SuperscriptBox[\()\), \(2\)]\)""#
+      ),
+      "(x\u{1D4F})\u{00B2}"
     );
   }
 
