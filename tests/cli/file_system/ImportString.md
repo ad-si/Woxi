@@ -152,3 +152,11 @@ A field written `true` or `false` is read as a boolean:
 $ wo 'ToString[ImportString["true,false", "CSV"], InputForm]'
 {{True, False}}
 ```
+
+A bare element name in place of the format reads that element of the format
+the string is read as:
+
+```scrut
+$ wo 'ImportString["t,r\n-40,188.5\n25,10", "Data"][[2 ;; -1, 2]]'
+{188.5, 10}
+```
