@@ -5593,6 +5593,9 @@ fn substitute_indices_in_points(pts: &[Expr], expr: &Expr) -> Expr {
         .collect::<Vec<_>>()
         .into(),
     ),
+    // A curve standing in for the points (`Arrow[BezierCurve[{1, 3, 2}]]`)
+    // names its own points by index.
+    Expr::FunctionCall { .. } => substitute_complex_indices(pts, expr, &[]),
     _ => expr.clone(),
   }
 }
@@ -64983,6 +64986,19 @@ pub(crate) fn clip_svg_to_pane_box(
   )
 }
 
+/// The drawn `Column` of lines a `Pane` broke its text into, without the
+/// blank inset a column of text keeps at its left and right edges: the
+/// lines are the pane's own text, so they start at its very edge and have
+/// its whole width, as text that fits on one line does.
+pub(crate) fn without_text_column_inset(svg: &str) -> String {
+  let (w, h) = parse_svg_wh(svg);
+  let w = (w - 2.0 * COLUMN_TEXT_SIDE_MARGIN).max(1.0);
+  format!(
+    "<svg width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\" xmlns=\"http://www.w3.org/2000/svg\">\n<g transform=\"translate(-{COLUMN_TEXT_SIDE_MARGIN} 0)\">\n{}\n</g>\n</svg>",
+    strip_svg_wrapper(svg)
+  )
+}
+
 /// Place content that fits inside a `width` x `height` Pane box: the box
 /// keeps its full size and the content sits where `align` puts it.
 fn place_in_pane_box(
@@ -69600,7 +69616,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         let label_runs = manipulate_label_runs(&args[0], false);
         let label_code = dynamic_button_label_code(&args[0]);
         let enabled = extract_enabled_condition(&args[2..])
-          .map(crate::syntax::expr_to_source_form);
+          .map(|cond| crate::syntax::expr_to_source_form(&cond));
         let background = extract_button_background(&args[2..]);
         let label = flatten_label_runs(&label_runs);
         let action = crate::syntax::expr_to_source_form(&args[1]);
@@ -69642,6 +69658,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
       {
         // `ButtonBar[…, Enabled -> cond]` gates every button of the bar.
         let enabled = extract_enabled_condition(&args[1..])
+          .as_ref()
           .map(crate::syntax::expr_to_source_form);
         // `Dynamic[ButtonBar[Which[n == 2, {…}, n == 3, {…}]]]`: the set of
         // buttons follows another control. Every branch's buttons join the
@@ -72052,7 +72069,7 @@ fn body_locator_pane_enabled(body: &Expr, var: &str) -> Option<String> {
       if name == "LocatorPane" && args.len() >= 2 && drives(&args[0], var) =>
     {
       extract_enabled_condition(&args[2..])
-        .map(crate::syntax::expr_to_source_form)
+        .map(|cond| crate::syntax::expr_to_source_form(&cond))
     }
     Expr::FunctionCall { args, .. } => args
       .iter()
@@ -72676,8 +72693,7 @@ fn collect_body_popup_menus(expr: &Expr) -> Vec<BodyPopupMenu> {
           let enabled_code =
             extract_enabled_condition(&args[2..]).map(|cond| {
               crate::syntax::expr_to_source_form(&rewrap_in_popup_scopes(
-                cond.clone(),
-                scopes,
+                cond, scopes,
               ))
             });
           found.push(BodyPopupMenu {
@@ -82628,7 +82644,7 @@ fn parse_manipulate_control(
   };
   let enabled: Option<String> = extract_enabled_condition(items)
     .or_else(|| extract_enabled_condition(head_options))
-    .map(crate::syntax::expr_to_source_form);
+    .map(|cond| crate::syntax::expr_to_source_form(&cond));
 
   // `TrackingFunction -> f` / `:> f` runs `f[newValue]` whenever this
   // control's value changes, so a Demonstration can reset a companion
@@ -89146,7 +89162,13 @@ fn backdrop_css_color((r, g, b): (f64, f64, f64)) -> String {
 /// enabled. Shared by top-level control specs (`parse_manipulate_control`),
 /// an embedded `PopupMenu[…, Enabled -> …]` (`popup_node`), and one such
 /// `PopupMenu` promoted out of a Manipulate body (`collect_body_popup_menus`).
-fn extract_enabled_condition(items: &[Expr]) -> Option<&Expr> {
+///
+/// A `Dynamic[x]` nested inside the condition (`Enabled -> Dynamic[x] ===
+/// "a"`, which Manipulate stores as `Dynamic[Dynamic[x] === "a"]`) stands
+/// for the live value of `x`, as it does in the front end: it is unwrapped
+/// too, so the comparison sees `x` rather than an inert `Dynamic` head that
+/// would never equal `"a"`.
+fn extract_enabled_condition(items: &[Expr]) -> Option<Expr> {
   items.iter().find_map(|it| match it {
     Expr::Rule {
       pattern,
@@ -89167,11 +89189,25 @@ fn extract_enabled_condition(items: &[Expr]) -> Option<&Expr> {
       if matches!(cond, Expr::Identifier(s) if s == "True") {
         None
       } else {
-        Some(cond)
+        Some(unwrap_nested_dynamic(cond))
       }
     }
     _ => None,
   })
+}
+
+/// Replace every `Dynamic[expr, …]` inside `expr` by its tracked `expr`, so
+/// a condition evaluated against the live bindings reads the values the
+/// `Dynamic` wrappers would display.
+fn unwrap_nested_dynamic(expr: &Expr) -> Expr {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if name == "Dynamic" && !args.is_empty() =>
+    {
+      unwrap_nested_dynamic(&args[0])
+    }
+    _ => crate::syntax::map_children(expr, &unwrap_nested_dynamic),
+  }
 }
 
 /// Whether a display element's trailing options leave it enabled: its
@@ -89181,7 +89217,7 @@ fn extract_enabled_condition(items: &[Expr]) -> Option<&Expr> {
 /// default for top-level controls.
 pub(crate) fn display_option_enabled(options: &[Expr]) -> bool {
   extract_enabled_condition(options).is_none_or(|cond| {
-    !crate::evaluator::evaluate_expr_to_expr(cond)
+    !crate::evaluator::evaluate_expr_to_expr(&cond)
       .is_ok_and(|r| enabled_result_disables(&r))
   })
 }
