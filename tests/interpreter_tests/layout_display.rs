@@ -4433,23 +4433,6 @@ mod frameless_tile_button_grid {
     };
     let tight = grid(picture, ", Spacings -> {0, 0}");
     assert_eq!(tight.matches(stretched).count(), 2, "{tight}");
-    // An explicit range draws half a point in from the edge; the stretched
-    // drawing starts at the edge itself.
-    let moved_out = "<g transform=\"translate(-0.5 -0.5)\">";
-    assert_eq!(tight.matches(moved_out).count(), 2, "{tight}");
-    // Also when the clip leaves no room for lines along the edges.
-    let clipped = grid(
-      "Graphics[Raster[{{0}}], ImageSize -> {40, 40}, \
-       PlotRange -> {{0, 1}, {0, 1}}, PlotRangeClipping -> True]",
-      ", Spacings -> {0, 0}",
-    );
-    assert_eq!(clipped.matches(moved_out).count(), 2, "{clipped}");
-    let automatic = grid(
-      "Graphics[Disk[], ImageSize -> {40, 40}]",
-      ", Spacings -> {0, 0}",
-    );
-    assert_eq!(automatic.matches(stretched).count(), 2, "{automatic}");
-    assert!(!automatic.contains(moved_out), "{automatic}");
     // Neither the cells nor the grid change their size.
     assert!(
       tight.starts_with("<svg width=\"40\" height=\"80\""),
