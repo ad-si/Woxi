@@ -23699,11 +23699,11 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
 
     // Turning the blue opacity down to zero empties those cells without
     // erasing them: no blue face shows (a fully transparent face paints
-    // nothing at all), but every outline survives. Neighboring cells share
-    // faces, and an opaque face covered by an identical later one is left
-    // out, so the opaque sheet draws each shared edge once while the
-    // transparent one may draw it twice: compare the distinct edges, with
-    // each segment's ends taken in either order.
+    // nothing at all), but every outline survives. An opaque face hides
+    // the edges behind it, and one covered by an identical later face is
+    // left out, so the transparent sheet may draw more edges, and shared
+    // ones twice: compare the distinct edges, with each segment's ends
+    // taken in either order.
     let outlines = |svg: &str| {
       let attr = |l: &str, name: &str| -> String {
         l.split(&format!(" {name}=\""))
@@ -23733,9 +23733,8 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
       "no blue face may show through: {hidden:?}"
     );
     assert!(!outlines(&sheet).is_empty(), "the cells are outlined");
-    assert_eq!(
-      outlines(&hollow),
-      outlines(&sheet),
+    assert!(
+      outlines(&hollow).is_superset(&outlines(&sheet)),
       "the transparent cells keep every edge they had"
     );
   }
