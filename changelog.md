@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- A list wider than its fixed-width `Grid` column (`ItemSize`) breaks after
+    its commas onto further lines, indented past its opening brace, instead
+    of running across the neighboring columns; a typeset item sharing its
+    row sits level with the list's first line.
 - `ParametricPlot` and `PolarPlot` honor an explicit `PlotRangePadding`:
     it widens an explicit `PlotRange` and replaces the default margin
     around the curve, so primitives drawn just outside the range stay
