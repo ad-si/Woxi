@@ -1272,6 +1272,26 @@ pub fn random_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let held = || unevaluated("Random", args);
 
+  // Random[distribution] is a variate of a statistical distribution, the
+  // legacy form of RandomVariate[distribution].
+  // Parameters that are not numeric leave it unevaluated.
+  fn numeric_params(e: &Expr) -> bool {
+    match e {
+      Expr::List(items) => items.iter().all(numeric_params),
+      other => try_eval_to_f64(other).is_some(),
+    }
+  }
+  if let [dist @ Expr::FunctionCall { name, args: params }] = args
+    && name.ends_with("Distribution")
+    && params.iter().all(numeric_params)
+  {
+    let value = random_variate_ast(std::slice::from_ref(dist))?;
+    if !matches!(&value, Expr::FunctionCall { name, .. } if name == "RandomVariate")
+    {
+      return Ok(value);
+    }
+  }
+
   // The first argument is the type, the second the range and the third
   // the precision of a real or complex number.
   let kind = match &args[0] {

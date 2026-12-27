@@ -8558,13 +8558,30 @@ woxi eval 'GraphPlot[Table[If[PrimeQ[n/m], 1, 0], {m, 51}, {n, 51}],
   DirectedEdges -> True]'
 ```
 
-Woxi lays out connected directed acyclic graphs in layers whatever their size.
-Wolfram's front end (from a notebook's stored renderings) does so for the
-graph above up to 34 vertices but switches to a spring-electrical embedding
-at 51 vertices; the exact cutoff was not determined. Within a layer Wolfram
+Woxi lays out connected directed acyclic graphs of up to 50 vertices in
+layers and larger ones with a spring-electrical embedding. Wolfram's front end
+(from notebooks' stored renderings) layers such graphs of 34 and 42 vertices
+and spring embeds ones of 51 and 140; the exact cutoff in between was not
+determined. Within a layer Wolfram
 also orders the vertices differently (vertices without successors tend to
 come first), by a crossing-reduction heuristic that is internal. **Not
 reproducible** from the available output.
+
+### Arrowheads of a tall, labeled layered drawing under `ImageSize -> {w, h}`
+
+```sh
+woxi eval 'ExportString[GraphPlot[Flatten[Table[Rule @@@ Partition[
+  NestWhileList[If[EvenQ[#], #/2, 3 # + 1] &, i, # > 1 &], 2, 1], {i, 2, 17}]],
+  DirectedEdges -> True, VertexLabels -> All, ImageSize -> {500, 500}], "SVG"]'
+```
+
+A graph of more than 20 vertices gets arrowheads 2.5 vertex radii long as a
+fraction of the layout's width. Under an explicit `ImageSize` the vertex
+labels widen the automatic plot range those fractions are measured against,
+so in a narrow layered drawing (a few columns, many layers) the heads come out
+about twice as long as in Wolfram's rendering of the same plot, where they
+stay about 2.5 vertex radii long. Not fixed: how Wolfram's front end sizes the
+plot range around such labels was not determined.
 
 ### GraphPlot's legacy `EdgeRenderingFunction` arguments
 
@@ -8748,6 +8765,12 @@ Still different:
   WL's is scaled (`{0.008, 0}`) and varies with the chart.
 - `PieChart` of several datasets keeps the plain pie's outer radius; WL's
   rings fill a little more of the frame.
+- `PieChart` ring labels (`Labeled[dataset, label, {{θ, r}, {ox, oy}}]`):
+  Woxi applies `{ox, oy}` as a `Text` offset in both directions. A stored
+  Demonstration output (Hill's apportionment) shows WL lifting the labels by
+  `oy` but keeping them centered on `θ` for `ox` from 0.15 to -1.8. Where WL
+  puts a ring label without a position (Woxi: centered in the ring at the
+  top) is unverified.
 - A log x axis (`Histogram[…, {"Log", n}]`) is labeled `0.05, 0.1, 0.5, …`
   where WL writes `0.010, 0.100, 1, 10`.
 - `DiscretePlot`: `ExtentSize`.
@@ -13173,6 +13196,11 @@ rule. Still open:
   sine). With an explicit `GridLinesStyle`, WL draws those outermost lines
   in it but the interior ones in a darker default, so the automatic grid
   lines carry two styles; not decoded.
+- `PlotTheme -> "Classic"` matches a WL rendering in curve color
+  (`Hue[0.67, 0.6, 0.6]`), solid `GrayLevel[0.5]` grid lines, a black frame
+  and serif labels; the hues after the first (stepped by the golden angle),
+  the default curve thickness and the grid line thickness were not checked
+  against `Charting`ResolvePlotTheme["Classic", Plot]`.
 - `Show[Histogram[…, PlotRange -> All], Plot[…]]`: the combined x range is
   the union (0..80); WL ends at the histogram's 75.
 - Label-driven range widening is still missing: `LabelingFunction` /

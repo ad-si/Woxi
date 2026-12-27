@@ -2100,7 +2100,8 @@ mod tests {
           "grid line not styled red/dashed: {code}"
         );
       }
-      // A per-line directive still wins over the plot-wide default.
+      // A per-line directive wins over the plot-wide default, which still
+      // supplies what the line does not set: blue, and dashed.
       let svg = woxi::interpret(
         r#"ExportString[ListPlot[{{0., 0.}, {1., 1.}},
           GridLines -> {{{0.5, Blue}}, None},
@@ -2108,7 +2109,8 @@ mod tests {
       )
       .expect("interpret should succeed");
       assert!(
-        svg.contains("stroke=\"#0000FF\"")
+        svg.lines().any(|l| l.contains("stroke=\"rgb(0,0,255)\"")
+          && l.contains("stroke-dasharray="))
           && !svg.contains("stroke=\"rgb(255,0,0)\""),
         "per-line style should override GridLinesStyle: {svg}"
       );
@@ -2784,6 +2786,23 @@ mod tests {
         ));
         assert!(svg.contains(LIGHT_INK), "{option}: {svg}");
       }
+    }
+
+    #[test]
+    fn rasterized_graphics_are_drawn_for_white_paper_in_dark_mode() {
+      // A bitmap is always white behind the drawing, so an uncolored disk
+      // must stay black on it; the theme is back in force afterwards.
+      let code = "ImageData[Rasterize[Graphics[Disk[]], \
+                  ImageSize -> {20, 20}]][[10, 10]]";
+      woxi::set_dark_mode(false);
+      let light = woxi::interpret(code).unwrap();
+      woxi::set_dark_mode(true);
+      let dark = woxi::interpret(code).unwrap();
+      let still_dark = woxi::is_dark_mode();
+      woxi::set_dark_mode(false);
+      assert_eq!(dark, light);
+      assert_eq!(light, "{0., 0., 0.}");
+      assert!(still_dark);
     }
 
     #[test]

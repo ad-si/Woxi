@@ -737,9 +737,6 @@ impl ControlState {
         is_real,
         exact_value,
         exact_code,
-        step,
-        min,
-        max,
         unit,
         ..
       } => {
@@ -770,19 +767,11 @@ impl ControlState {
           *exact_value =
             (!matches!(expr, Expr::Real(_) | Expr::BigFloat(..))).then_some(v);
           // A machine real assigned to a slider whose spec was all exact
-          // integers (`{c, -2, 2}`) shows Wolfram's slider is continuous.
-          // Its step only gives way when the value lies off the step's
-          // grid: a whole-number real (`100.` on `{h, low + 1, 140, 1}`,
-          // as a saved dump records a slider with dynamic bounds) is
-          // still a position that step produces.
-          if matches!(expr, Expr::Real(_)) && !*is_real {
+          // integers (`{c, -2, 2}`) keeps the variable real. The step stays
+          // the spec's own, even when the value lies off its grid: `{a, 0,
+          // 360, 1}` showing `289.9` still moves in whole units.
+          if matches!(expr, Expr::Real(_)) {
             *is_real = true;
-            let span = (*max - *min).abs();
-            let k = (v - *min) / *step;
-            let on_grid = *step > 0.0 && (k - k.round()).abs() < 1e-9;
-            if span > 0.0 && !on_grid {
-              *step = span / 100.0;
-            }
           }
         } else if *unit == SliderUnit::Plain
           && !matches!(&expr, Expr::Identifier(s)
@@ -1209,7 +1198,7 @@ pub fn button_regions_of(svg: &str) -> Vec<ButtonRegion> {
 }
 
 /// The marker of a `Locator[Dynamic[pos, setter]]` drawn inside a rendered
-/// picture: its rectangle in the picture's pixel coordinates, its setter
+/// picture (the transparent grab area of an invisible one): its rectangle in the picture's pixel coordinates, its setter
 /// and the map from picture pixels back to the marker group's own SVG
 /// coordinates.
 #[derive(Debug, Clone, PartialEq)]
@@ -1261,7 +1250,7 @@ impl HandleRegion {
   }
 }
 
-/// Find the marker of every `Locator` with a setter function the renderer
+/// Find the marker of every `Locator` with a writable position the renderer
 /// drew in `svg` (see `woxi::functions::graphics::LOCATOR_HANDLE_ID_PREFIX`).
 pub fn locator_handle_regions_of(svg: &str) -> Vec<HandleRegion> {
   use resvg::usvg;
@@ -1947,6 +1936,10 @@ fn dynamic_feedback(body: &str, whole_body: bool) -> DynamicFeedback {
 /// (and the Playground's pace).
 pub const ANIM_INTERVAL_MS: u64 = 60;
 
+/// How far (in picture pixels) a pressed pointer may stray and still click:
+/// beyond it the press is a drag.
+const CLICK_TOLERANCE_PX: f32 = 3.0;
+
 /// Full state for a Manipulate cell: the held body plus its rendered
 /// output.
 #[derive(Debug, Clone)]
@@ -2032,6 +2025,10 @@ pub struct ManipulateState {
   /// Whether the pointer was pressed over `mouse_region` and not yet
   /// released.
   pub mouse_pressed: bool,
+  /// Where that press began, while the pointer has stayed there. `None`
+  /// once it moved away: the press is a drag then, and its release is no
+  /// `"MouseClicked"`.
+  click_origin: Option<(f32, f32)>,
   /// Last cursor position over the picture, in its pixel coordinates.
   pub pointer: (f32, f32),
   /// Whether the cursor is over the picture (it left since its last move
@@ -2479,15 +2476,25 @@ impl ManipulateState {
   /// as a slider, and the list starts over when it runs out, so `{Left,
   /// Right}` deals them out alternately. A `Delimiter` takes no turn: it
   /// closes the group of the item before it and so stays on that side, as
-  /// does a control sharing the line of the one before it.
+  /// does a control sharing the line of the one before it or stacked below
+  /// it in one item of that line.
   fn dealt_placement(&self, ctrl_idx: usize) -> Option<ControlPlacement> {
     if self.successive_placements.is_empty() || ctrl_idx >= self.controls.len()
     {
       return None;
     }
+    // A button drawn in the run of the button before it is part of that
+    // item as well.
     let takes_turn = |idx: usize| {
-      !matches!(self.controls[idx], ControlState::Divider)
-        && !self.joins_previous_control(idx)
+      !matches!(
+        self.controls[idx],
+        ControlState::Divider
+          | ControlState::Button {
+            joins_previous: true,
+            ..
+          }
+      ) && !self.joins_previous_control(idx)
+        && !self.stacks_under_previous_control(idx)
     };
     // The item whose turn decides the side: this one, or the closest one
     // before it that takes a turn.
@@ -2907,6 +2914,7 @@ impl ManipulateState {
       display_pane_action: None,
       mouse_region: None,
       mouse_pressed: false,
+      click_origin: None,
       pointer: (0.0, 0.0),
       pointer_over: false,
       text_output: None,
@@ -3289,16 +3297,31 @@ impl ManipulateState {
 
   /// The pointer was pressed at the last pointer position: on the marker
   /// of a `Locator` with a setter (the topmost one under it), start
-  /// dragging that handle. Returns whether one was grabbed.
+  /// dragging that handle. A point whose control is disabled (`Enabled ->
+  /// False`) stays put. Returns whether one was grabbed.
   pub fn handle_press(&mut self) -> bool {
     let (px, py) = self.pointer;
     self.handle_drag = self
       .handle_regions
       .iter()
       .rev()
-      .find(|r| r.contains(px, py))
+      .find(|r| {
+        r.contains(px, py) && self.handle_target_is_enabled(&r.handle.target)
+      })
       .cloned();
     self.handle_drag.is_some()
+  }
+
+  /// Whether the control holding a handle's position (`p`, or `pts` for
+  /// `pts[[k]]`) may be moved. A target no control holds always can.
+  fn handle_target_is_enabled(&self, target: &str) -> bool {
+    let var = target.split("[[").next().unwrap_or(target).trim();
+    self
+      .controls
+      .iter()
+      .position(|c| c.name() == var)
+      .and_then(|i| self.control_is_enabled.get(i).copied())
+      .unwrap_or(true)
   }
 
   /// Whether a press begun over the picture is still held.
@@ -3400,6 +3423,7 @@ impl ManipulateState {
       return;
     }
     self.mouse_pressed = true;
+    self.click_origin = Some((px, py));
     self.apply_mouse_events(&["MouseDown"]);
   }
 
@@ -3420,6 +3444,12 @@ impl ManipulateState {
       return;
     }
     if self.mouse_pressed {
+      if self
+        .click_origin
+        .is_some_and(|(x, y)| (px - x).hypot(py - y) > CLICK_TOLERANCE_PX)
+      {
+        self.click_origin = None;
+      }
       self.apply_mouse_events(&["MouseDragged"]);
     } else if self
       .mouse_region
@@ -3447,14 +3477,19 @@ impl ManipulateState {
   }
 
   /// The pointer was released: end a press begun over the `EventHandler`
-  /// with its `"MouseUp"` and then `"MouseClicked"` actions.
+  /// with its `"MouseUp"` action, followed by `"MouseClicked"` when the
+  /// pointer was not dragged in between.
   pub fn mouse_up(&mut self) {
     self.slider_drag = None;
     self.handle_drag = None;
     if !std::mem::take(&mut self.mouse_pressed) {
       return;
     }
-    self.apply_mouse_events(&["MouseUp", "MouseClicked"]);
+    if self.click_origin.take().is_some() {
+      self.apply_mouse_events(&["MouseUp", "MouseClicked"]);
+    } else {
+      self.apply_mouse_events(&["MouseUp"]);
+    }
   }
 
   /// Run the `EventHandler` actions for `events` (in order) with
@@ -7451,6 +7486,68 @@ mod tests {
     );
   }
 
+  /// A `Row[{ButtonBar[…], Control[…], Spacer[…], ButtonBar[…]}]`
+  /// argument is one line of the panel: the control sits beside the first
+  /// bar and the second bar beside the control. A bar with `Appearance ->
+  /// "Vertical"` stacks its buttons in one item of that line, and the line
+  /// as a whole takes a single turn of a `ControlPlacement` list.
+  /// Regression: the control and the second bar each started a line of
+  /// their own, and the control was dealt the wrong side.
+  #[test]
+  fn button_bars_in_a_row_share_its_line_with_the_control_between_them() {
+    let code = r#"Manipulate[
+      {k, c, s},
+      {k, 1, 3, 1},
+      Row[{
+        ButtonBar[{"up" :> (s = s + 1), "down" :> (s = s - 1)},
+          Appearance -> "Vertical"],
+        Control[{{c, Red, ""}, ColorSlider}],
+        Spacer[5],
+        ButtonBar[{"zero" :> (s = 0), "ten" :> (s = 10)}]}],
+      {{s, 0}, ControlType -> None},
+      ControlPlacement -> {Top, Bottom}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None, "build must not report an error");
+    let layout: Vec<(String, bool, bool, ControlPlacement)> = state
+      .controls
+      .iter()
+      .enumerate()
+      .map(|(i, c)| {
+        let key = match c {
+          ControlState::Button { label, .. } => format!("button {label}"),
+          other => other.name().to_string(),
+        };
+        (
+          key,
+          state.joins_previous_control(i),
+          state.stacks_under_previous_control(i),
+          state.placement_of(i),
+        )
+      })
+      .collect();
+    use ControlPlacement::{Bottom, Top};
+    let expected: Vec<(String, bool, bool, ControlPlacement)> = vec![
+      ("k".into(), false, false, Top),
+      ("button up".into(), false, false, Bottom),
+      ("button down".into(), false, true, Bottom),
+      ("c".into(), true, false, Bottom),
+      ("button zero".into(), true, false, Bottom),
+      ("button ten".into(), false, false, Bottom),
+    ];
+    assert_eq!(layout, expected);
+    // The horizontal bar keeps its buttons on one line.
+    assert!(matches!(
+      state.controls[5],
+      ControlState::Button {
+        joins_previous: true,
+        ..
+      }
+    ));
+  }
+
   /// A `Row[{Column[{Control[…], …}], Control[…], Button[…]}]` argument
   /// keeps its column of controls as one block of the panel line: the
   /// column's later controls stack below its first, and the control and
@@ -8996,10 +9093,10 @@ mod tests {
 
   /// Regression: a saved whole-number machine real (`b = 100.`, as a dump
   /// records a slider whose bounds are dynamic) keeps the spec's explicit
-  /// integer step instead of falling back to a hundredth of the range,
-  /// while a real off that grid still makes the slider continuous.
+  /// integer step instead of falling back to a hundredth of the range, and
+  /// so does a real off that step's grid.
   #[test]
-  fn saved_whole_real_keeps_explicit_integer_step() {
+  fn saved_real_keeps_explicit_integer_step() {
     let expr = woxi::interpret_to_expr(
       "Manipulate[{a, b}, {{a, 20}, 0, b - 1, 1}, {{b, 50}, a + 1, 90, 1}]",
     )
@@ -9013,11 +9110,40 @@ mod tests {
     assert_eq!(step_of(&state.controls[1]), 1.0);
     assert_eq!(state.controls[1].current_code(), "50.");
     state.controls[0].set_current_from_code("20.5");
-    let ControlState::Continuous { min, max, step, .. } = &state.controls[0]
-    else {
-      panic!("expected a slider");
-    };
-    assert!((*step - (*max - *min) / 100.0).abs() < 1e-12, "got {step}");
+    assert_eq!(step_of(&state.controls[0]), 1.0);
+    assert_eq!(state.controls[0].current_code(), "20.5");
+  }
+
+  /// Regression: a body that loads a preset assigns a slider's variable a
+  /// real between two steps (`w = 47.25` on `{w, 0, 180, 1}`). The slider
+  /// shows that value but keeps moving in the spec's own steps, while a
+  /// slider without a step keeps its hundredth of the range.
+  #[test]
+  fn off_grid_real_set_by_the_body_keeps_explicit_slider_step() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[If[preset != loaded, w = 47.25; h = 3.21; loaded = preset]; \
+       {w, h}, {{preset, 1}, {1, 2}}, {{w, 10}, 0, 180, 1}, \
+       {{h, 5}, 0, 50}, {{loaded, 0}, ControlType -> None}]",
+    )
+    .expect("parse Manipulate expr");
+    let state = ManipulateState::from_expr(&expr).expect("build widget");
+    let sliders: Vec<(String, f64, String)> = state
+      .controls
+      .iter()
+      .filter_map(|c| match c {
+        ControlState::Continuous { name, step, .. } => {
+          Some((name.clone(), *step, c.current_code()))
+        }
+        _ => None,
+      })
+      .collect();
+    assert_eq!(
+      sliders,
+      vec![
+        ("w".to_string(), 1.0, "47.25".to_string()),
+        ("h".to_string(), 0.5, "3.21".to_string())
+      ]
+    );
   }
 
   /// Regression: a narrow exact-integer range such as `{r, 0, 2}` or
@@ -14185,6 +14311,72 @@ mod tests {
     assert!(!state.handle_press());
   }
 
+  /// Tiles that are moved and turned on the picture: each has an invisible
+  /// `Locator` moving it and, on top of that, a smaller invisible one whose
+  /// setter turns it. Both must be draggable though neither draws a marker,
+  /// and their options must not show up as text.
+  #[test]
+  fn invisible_locators_move_and_turn_tiles_on_the_picture() {
+    let code = r#"Manipulate[
+      Graphics[{
+        Dynamic[Table[With[{k = k}, {
+          Dynamic[Translate[Rotate[Rectangle[{-1, -0.2}, {1, 0.2}], turn[[k]]], at[[k]]]],
+          Locator[Dynamic[at[[k]]], None, ImageSize -> 40]}], {k, Length[at]}]],
+        Dynamic[Table[With[{k = k},
+          Locator[Dynamic[at[[k]], (turn[[k]] = ArcTan @@ (#1 - at[[k]])) &],
+            Appearance -> None, ImageSize -> 16]], {k, Length[at]}]]},
+        PlotRange -> {{0, 10}, {0, 6}}, ImageSize -> 300],
+      {{at, {{2, 3}, {7, 3}}}, ControlType -> None},
+      {{turn, {0, 0}}, ControlType -> None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    assert!(!state.current_svg().unwrap().contains("<text"));
+    let widths: Vec<f32> = state
+      .handle_regions
+      .iter()
+      .map(|r| r.width.round())
+      .collect();
+    assert_eq!(widths, [40.0, 40.0, 16.0, 16.0]);
+    let value = |state: &ManipulateState, name: &str| {
+      state
+        .bindings()
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default()
+    };
+
+    // The middle of the second tile turns it.
+    let turner = state.handle_regions[3].clone();
+    let (cx, cy) = turner.pixel_at(7.0, 3.0).unwrap();
+    state.mouse_moved(cx, cy);
+    assert!(state.handle_press());
+    let up = turner.pixel_at(7.0, 5.0).unwrap();
+    state.mouse_moved(up.0, up.1);
+    state.mouse_up();
+    assert!(state.error.is_none(), "drag failed: {:?}", state.error);
+    assert!(value(&state, "turn").starts_with("{0, 1.57"));
+    assert_eq!(value(&state, "at"), "{{2, 3}, {7, 3}}", "not moved");
+
+    // Beside the middle the larger locator is grabbed, which moves it.
+    let turned = value(&state, "turn");
+    state.mouse_moved(cx + 14.0, cy);
+    assert!(state.handle_press());
+    let to = turner.pixel_at(4.0, 1.0).unwrap();
+    state.mouse_moved(to.0, to.1);
+    state.mouse_up();
+    assert!(state.error.is_none(), "drag failed: {:?}", state.error);
+    let at = woxi::interpret(&format!(
+      "Round[{}, 0.01] == {{{{2, 3}}, {{4, 1}}}}",
+      value(&state, "at")
+    ));
+    assert_eq!(at.unwrap(), "True", "{}", value(&state, "at"));
+    assert_eq!(value(&state, "turn"), turned, "not turned");
+  }
+
   /// A Manipulate `Locator` control drawn on the body's graphic is dragged
   /// on the picture itself, and its `{xmin, ymin}`/`{xmax, ymax}` corners
   /// keep it inside their box: corners on the x axis let the point slide
@@ -14238,6 +14430,175 @@ mod tests {
         "{name} after the drag: {got}"
       );
       assert!(got.contains(expected.2), "{name} pinned: {got}");
+    }
+  }
+
+  /// An `Appearance -> None` Locator control shows no marker, yet the point
+  /// the body draws in its place is dragged on the picture like any other
+  /// Locator: single points and lists of points alike, unless `Enabled`
+  /// currently forbids it.
+  #[test]
+  fn invisible_manipulate_locators_drag_on_the_picture() {
+    let code = r#"Manipulate[
+      p = 2 Normalize[p];
+      Graphics[{Circle[{0, 0}, 2], Point[p], Line[pts]},
+        PlotRange -> {{-5, 5}, {-5, 5}}, ImageSize -> 300],
+      {{p, {2, 0}}, {-4, -4}, {4, 4}, Locator, Appearance -> None},
+      {{pts, {{-3, -3}, {3, -3}}}, {-5, -5}, {5, 5}, Locator,
+        Appearance -> None, Enabled -> !frozen},
+      {{frozen, False}, {True, False}}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    assert_eq!(state.handle_regions.len(), 3, "one handle per point");
+
+    // Nothing is painted for them: the picture is the body's own.
+    let pixels = |code: &str| {
+      let svg = woxi::interpret_with_stdout(code).unwrap().graphics.unwrap();
+      let tree =
+        resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default())
+          .unwrap();
+      let mut map = tiny_skia::Pixmap::new(300, 300).unwrap();
+      resvg::render(&tree, tiny_skia::Transform::identity(), &mut map.as_mut());
+      map.data().to_vec()
+    };
+    let plain = "Graphics[{Point[{2, 0}], Line[{{-3, -3}, {3, -3}}]}, \
+                 PlotRange -> 5, ImageSize -> 300]";
+    let shown = woxi::with_scoped_globals(
+      &[
+        ("p".to_string(), "{2, 0}".to_string()),
+        ("pts".to_string(), "{{-3, -3}, {3, -3}}".to_string()),
+      ],
+      || pixels(&state.display_code(plain)),
+    );
+    assert!(shown == pixels(plain), "the locators must be invisible");
+
+    let drag = |state: &mut ManipulateState, k: usize, to: (f64, f64)| {
+      let handle = state.handle_regions[k].clone();
+      state.mouse_moved(
+        handle.x + handle.width / 2.0,
+        handle.y + handle.height / 2.0,
+      );
+      let grabbed = state.handle_press();
+      let (px, py) = handle.pixel_at(to.0, to.1).unwrap();
+      state.mouse_moved(px, py);
+      state.mouse_up();
+      assert!(state.error.is_none(), "drag failed: {:?}", state.error);
+      grabbed
+    };
+    let coords = |state: &ManipulateState, name: &str| -> Vec<f64> {
+      let control = state.controls.iter().find(|c| c.name() == name).unwrap();
+      control
+        .current_code()
+        .split(['{', '}', ',', ' '])
+        .filter(|v| !v.is_empty())
+        .map(|v| v.parse().unwrap())
+        .collect()
+    };
+    let near = |got: &[f64], want: &[f64]| {
+      assert!(
+        got.len() == want.len()
+          && got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-3),
+        "expected {want:?}, got {got:?}"
+      );
+    };
+    // The body pulls the dragged point back onto its circle.
+    assert!(drag(&mut state, 0, (0.0, 3.5)));
+    near(&coords(&state, "p"), &[0.0, 2.0]);
+    assert!(drag(&mut state, 2, (4.0, 1.0)));
+    near(&coords(&state, "pts"), &[-3.0, -3.0, 4.0, 1.0]);
+
+    state.apply_button_action("frozen = True");
+    assert!(!drag(&mut state, 2, (0.0, 0.0)), "a disabled point stays");
+    near(&coords(&state, "pts"), &[-3.0, -3.0, 4.0, 1.0]);
+  }
+
+  /// A drag ends in `"MouseUp"` alone; only a press released where it began
+  /// is also `"MouseClicked"`. Regression: every release ran the click
+  /// action, so an editor that draws a segment by dragging and deletes the
+  /// segments at a clicked point lost each segment as it was drawn.
+  #[test]
+  fn event_handler_drag_is_not_a_click() {
+    let code = r#"Manipulate[
+      EventHandler[
+        Graphics[Line[segments], PlotRange -> 2, ImageSize -> {200, 200}],
+        {"MouseDown" :> (from = Round[MousePosition["Graphics"]]),
+         "MouseUp" :> AppendTo[segments,
+           {from, Round[MousePosition["Graphics"]]}],
+         "MouseClicked" :> (segments =
+           DeleteCases[segments, {from, _} | {_, from}])}],
+      {{from, {0, 0}}, ControlType -> None},
+      {{segments, {{{-1, -1}, {0, 1}}}}, ControlType -> None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    let region = state.mouse_region.clone().expect("a mouse region");
+    let segments = |state: &ManipulateState| {
+      state
+        .state
+        .iter()
+        .find(|(n, _)| n == "segments")
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default()
+    };
+
+    // Dragging adds a segment and keeps it.
+    state.pointer = pixel_of(&region, 0.0, 1.0);
+    state.mouse_down();
+    let (px, py) = pixel_of(&region, 1.0, 0.0);
+    state.mouse_moved(px, py);
+    state.mouse_up();
+    assert_eq!(segments(&state), "{{{-1, -1}, {0, 1}}, {{0, 1}, {1, 0}}}");
+
+    // A drag that returns to its start is still a drag.
+    let start = pixel_of(&region, 1.0, 1.0);
+    state.pointer = start;
+    state.mouse_down();
+    state.mouse_moved(px, py);
+    state.mouse_moved(start.0, start.1);
+    state.mouse_up();
+    assert!(segments(&state).contains("{{1, 1}, {1, 1}}"));
+
+    // A click, even with a slightly unsteady hand, deletes what meets there.
+    let (px, py) = pixel_of(&region, 0.0, 1.0);
+    state.pointer = (px, py);
+    state.mouse_down();
+    state.mouse_moved(px + 1.0, py);
+    state.mouse_up();
+    assert_eq!(segments(&state), "{{{1, 1}, {1, 1}}}");
+  }
+
+  /// A sketch pad boxed as `Pane[Framed[EventHandler[…]], {w, h}]` draws
+  /// its picture and takes presses. Regression: the frame boxed the typeset
+  /// `EventHandler[…]` call, and no press reached the actions.
+  #[test]
+  fn framed_event_handler_takes_presses() {
+    for wrap in ["Framed", "Panel"] {
+      let code = format!(
+        r#"Manipulate[
+          Pane[{wrap}[EventHandler[
+            Graphics[Point[spot], PlotRange -> 1, ImageSize -> {{200, 200}}],
+            {{"MouseDown" :> (spot = Round[MousePosition["Graphics"], 1/2])}}
+          ]], {{220, 220}}],
+          {{{{spot, {{0, 0}}}}, ControlType -> None}}]"#
+      );
+      let expr = woxi::interpret_to_expr(&code).expect("should parse");
+      let mut state =
+        ManipulateState::from_expr(&expr).expect("should build a widget");
+      assert!(state.error.is_none(), "body failed: {:?}", state.error);
+      let svg = state.current_svg().unwrap();
+      assert!(!svg.contains(">EventHandler<"), "{wrap}: {svg}");
+      let region = state.mouse_region.clone().expect("a mouse region");
+      assert_eq!(region.frames.len(), 1, "the graphic's drawing area");
+      state.pointer = pixel_of(&region, 0.5, -0.5);
+      state.mouse_down();
+      let spot = state.state.iter().find(|(n, _)| n == "spot").unwrap();
+      assert_eq!(spot.1, "{1/2, -1/2}", "{wrap}");
+      state.mouse_up();
     }
   }
 
@@ -18684,6 +19045,38 @@ mod tooltip_region_tests {
     assert!(first.x + 100.0 < last.x, "{first:?} {last:?}");
   }
 
+  /// `ListPlot[{Tooltip[data], curve}, Joined -> True]` in a Manipulate with
+  /// a switch for the tooltips: every data point gets a hover region showing
+  /// its `{x, y}`, the other curve none, and switching off removes them.
+  /// Regression: list plots dropped the tooltip, so the switch did nothing.
+  #[test]
+  fn tooltip_data_of_a_list_plot_become_hover_regions_on_the_points() {
+    let build = |tips: &str| {
+      let code = format!(
+        "Manipulate[Module[{{d = Table[{{k, k^2}}, {{k, 4}}]}}, \
+         If[tips, d = Tooltip[d]]; \
+         ListPlot[{{d, {{{{1, 0}}, {{4, 9}}}}}}, Joined -> True, \
+           PlotRange -> {{{{0, 5}}, {{0, 20}}}}, ImageSize -> 300]], \
+         {{{{tips, {tips}, \"values\"}}, {{True, False}}}}]"
+      );
+      let expr = woxi::interpret_to_expr(&code).expect("should parse");
+      let mut state = ManipulateState::from_expr(&expr).expect("should build");
+      state.reevaluate();
+      assert_eq!(state.error, None);
+      state.tooltip_regions
+    };
+    let regions = build("True");
+    let texts: Vec<&str> = regions.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(texts, ["{1, 1}", "{2, 4}", "{3, 9}", "{4, 16}"]);
+    assert!(
+      regions
+        .windows(2)
+        .all(|w| w[0].x < w[1].x && w[0].y > w[1].y),
+      "{regions:?}"
+    );
+    assert!(build("False").is_empty());
+  }
+
   /// `Tooltip[shape, label]` inside a Manipulate's picture: each wrapped
   /// shape — a `Text` included — becomes a hover region carrying the label,
   /// placed where the shape is drawn, and the regions follow the controls.
@@ -18753,6 +19146,50 @@ mod tooltip_region_tests {
     state.reevaluate();
     assert_eq!(state.error, None);
     assert_eq!(state.text_output.as_deref(), Some("{1, 0, 1, 0}"));
+  }
+
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (curves of constant
+  /// coordinates through a draggable point). Its `ParametricPlot` labels
+  /// each curve with `Tooltip`, and its `Epilog` puts a `Tooltip` on an
+  /// invisible point under the locator. Regression: both labels were
+  /// dropped, so hovering showed nothing. This is a self-authored,
+  /// construct-equivalent example.
+  #[test]
+  fn parametric_curve_and_epilog_tooltips_become_hover_regions() {
+    let code = r#"Manipulate[
+      ParametricPlot[{Tooltip[{r Cos[t], r Sin[t]}, "circle"],
+          {t, t/2}},
+        {t, -3, 3}, PlotRange -> {{-4, 4}, {-4, 4}}, ImageSize -> 300,
+        Epilog -> {Transparent, PointSize[0.1],
+          Tooltip[Point[p], Row[{"r = ", r}]]}],
+      {{p, {1, 1}}, {-4, -4}, {4, 4}, Locator},
+      {{r, 2, "radius"}, 1, 3}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state = ManipulateState::from_expr(&expr).expect("should build");
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    let regions = &state.tooltip_regions;
+    let circle: Vec<_> =
+      regions.iter().filter(|r| r.text == "circle").collect();
+    assert!(circle.len() > 5, "expected many regions, got {regions:?}");
+    // Each stretch of the circle hugs the line.
+    assert!(
+      circle.iter().all(|r| r.width < 30.0 && r.height < 30.0),
+      "{circle:?}"
+    );
+    let point: Vec<_> = regions.iter().filter(|r| r.text == "r = 2").collect();
+    assert_eq!(point.len(), 1, "{regions:?}");
+    // The point at (1, 1) lies in the upper right quarter of the picture.
+    let dot = point[0];
+    assert!(dot.x > 150.0 && dot.y + dot.height < 150.0, "{dot:?}");
+    assert!(
+      regions
+        .iter()
+        .all(|r| r.text == "circle" || r.text == "r = 2"),
+      "{regions:?}"
+    );
   }
 
   /// A picture without any `Tooltip` has no hover regions.

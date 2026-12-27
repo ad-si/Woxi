@@ -74,6 +74,66 @@ mod plot_theme {
     ));
     assert!(single.contains(">sin(x)</text>"), "{single}");
   }
+
+  /// `"Classic"`: curves in hues stepped by the golden angle from
+  /// `Hue[0.67, 0.6, 0.6]`, solid `GrayLevel[0.5]` grid lines and a black
+  /// frame with serif labels.
+  #[test]
+  fn classic_uses_golden_angle_hues() {
+    let svg = svg_of(
+      r#"Plot[{x, 2 x}, {x, 0, 1}, PlotTheme -> "Classic", GridLines -> Automatic, Frame -> True]"#,
+    );
+    assert!(svg.contains("stroke=\"#3F3D99\""), "first curve: {svg}");
+    assert!(svg.contains("stroke=\"#993D71\""), "second curve: {svg}");
+    assert!(svg.contains("stroke=\"#808080\""), "gray grid: {svg}");
+    assert!(svg.contains("font-family=\"Times, serif\""), "{svg}");
+    assert!(!svg.contains("#3D99CC"), "no default palette color");
+  }
+
+  /// A style without a color of its own (`Thick`) is drawn over the
+  /// theme's style, so the curve keeps the theme's color; a style with a
+  /// color overrides it.
+  #[test]
+  fn colorless_plot_style_keeps_the_theme_color() {
+    let svg = svg_of(
+      r#"Plot[x, {x, 0, 1}, PlotTheme -> "Classic", PlotStyle -> Thick]"#,
+    );
+    assert!(svg.contains("stroke=\"#3F3D99\""), "{svg}");
+    let dark = svg_of(
+      r#"Plot[{x, 2 x}, {x, 0, 1}, PlotTheme -> "Dark", PlotStyle -> Dashed]"#,
+    );
+    assert!(dark.contains("rgb(230,92,14)"), "first theme color: {dark}");
+    assert!(
+      dark.contains("rgb(93,109,193)"),
+      "second theme color: {dark}"
+    );
+    let red =
+      svg_of(r#"Plot[x, {x, 0, 1}, PlotTheme -> "Classic", PlotStyle -> Red]"#);
+    assert!(red.contains("stroke=\"#FF0000\""), "{red}");
+    assert!(!red.contains("#3F3D99"), "{red}");
+  }
+}
+
+mod label_style {
+  use super::*;
+
+  /// `LabelStyle -> {FontFamily -> …}` sets the tick labels, frame labels
+  /// and plot label in that family.
+  #[test]
+  fn font_family_sets_the_label_text() {
+    let svg = svg_of(
+      r#"Plot[x, {x, 0, 1}, Frame -> True, FrameLabel -> {"a", "b"}, PlotLabel -> "t", LabelStyle -> {FontFamily -> "Courier"}]"#,
+    );
+    let texts = svg.matches("<text").count();
+    let courier = svg.matches("font-family=\"Courier").count();
+    assert!(texts > 0 && courier == texts, "{courier}/{texts}: {svg}");
+    let axes = svg_of(
+      r#"Plot[x, {x, 0, 1}, AxesLabel -> {"u", "v"}, LabelStyle -> {FontFamily -> "Courier"}]"#,
+    );
+    let texts = axes.matches("<text").count();
+    let courier = axes.matches("font-family=\"Courier").count();
+    assert!(texts > 0 && courier == texts, "{courier}/{texts}: {axes}");
+  }
 }
 
 mod legends {

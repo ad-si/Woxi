@@ -2,6 +2,67 @@
 
 # Unreleased
 
+- `GraphicsGrid` takes `ItemAspectRatio`, which gives every item a region of
+    that height-to-width ratio with its picture fitted inside. `Alignment`
+    places the pictures of `GraphicsGrid`, `GraphicsRow` and `GraphicsColumn`
+    in their regions. Both options used to be ignored.
+- `Rasterize`, and exports of graphics to bitmap formats, draw uncolored
+    primitives for the white page of the bitmap also in dark mode, where they
+    used to take the dark theme's light foreground and vanish.
+- A `Rotate[label, θ]` frame label or explicit tick label is drawn turned
+    by θ, with room for its turned box, instead of as unrotated text.
+- `Equal` decides exact complex numbers by their exact difference:
+    `(1 + Sqrt[2] I)^2 == -1 + 2 Sqrt[2] I` is `True` instead of staying
+    unevaluated, and an exact value whose machine evaluation carries a
+    rounding residue in its imaginary part no longer compares `False`.
+- `Solve` keeps both solutions of a conjugate pair that lies very close
+    together (a line all but tangent to a circle). The exact system used to
+    reject both, and with machine coefficients the pair was merged into
+    one solution.
+- A tall picture of automatic size leaves enough room for labels overhanging
+    its sides; their outer letters used to be cut off at the picture's edge.
+- A framed `ListPlot` or `ListLinePlot` with a `PlotRange` for only one axis
+    no longer draws an extra line where the data ends on the other axis.
+- A `Button` in a `Grid` row of a `Manipulate`'s controls sits beside the
+    control or button before it instead of on a line of its own.
+- Bold tick labels at the edge of a plot are no longer cut off.
+- `Text` in `Graphics3D` whose anchor lies outside the box an explicit
+    `PlotRange` displays is no longer drawn, like a `Point` there. Labels
+    raised past the padded range of a plot shown with `Show` disappear,
+    as in Wolfram.
+- A `Locator[Dynamic[pos], …]` drawn in a picture can be dragged on the
+    picture in Woxi Studio without a setter function, and also when it is
+    invisible (`None` or `Appearance -> None`), by an area of its
+    `ImageSize`. Its options are no longer drawn as text when they directly
+    follow the position.
+- An `Arrow` along a finely sampled curve points its end heads along the
+    chord to where the head's base meets the path, as Wolfram does, so a
+    tiny loop at a cusp no longer turns a head around.
+- `Tooltip` around the data of `ListPlot`, `ListLinePlot` and their relatives
+    shows on hover in Woxi Studio: each point's value for `Tooltip[data]`,
+    the label for `Tooltip[data, label]`. It used to be dropped.
+- The choice labels of a `Manipulate` control raise the exponents inside a
+    formula (`Defer[f[n^2]]` reads `f[n²]`, not `f[n^2]`).
+- A `Column` used as the `PlotLabel` of a 3D picture (`Graphics3D`, `Plot3D`,
+    …) or a chart (`BarChart`, `Histogram`, `PieChart`, …) lines its rows up
+    at the left edge, or as its alignment asks, as it already did for `Plot`
+    and `Graphics`; every row used to be centered on its own.
+- Graphics stored in a notebook show their text labels (`PlotLabel`,
+    `AxesLabel`, `FrameLabel`, tick labels) without quote marks or the
+    `FormBox` they are saved in.
+- A `FrameLabel` moves closer to the tick labels when `ImagePadding` is
+    slightly too tight for it, instead of being cut off.
+- Characters such as `\[LeftBracketingBar]` that are drawn as another glyph
+    take the room of that glyph in typeset text, so a caption reading
+    `|KE|` no longer leaves a gap before what follows.
+- `Framed` and `Panel` around an `EventHandler` box the picture it shows
+    instead of the typeset `EventHandler[…]` call, and in Woxi Studio the
+    boxed picture takes presses and drags. Dragging over a picture no longer
+    also runs its `"MouseClicked"` action.
+- `ImportString` reads a string given with only an element name
+    (`ImportString[str, "Data"]`) in the format the string looks like,
+    tab- or comma-separated, where it used to stay unevaluated. Without a
+    format, a tab-separated string is no longer read as CSV.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
@@ -154,6 +215,11 @@
     stray axis line inside its frame.
 - A `ContourPlot` with a list of `ContourStyle`s keeps each contour's own
     style when merged by `Show`; every contour used to take the last style.
+- The directives of a single grid line apply on top of `GridLinesStyle` in
+    plots: `GridLines -> {{{2, Dashed}}, None}` with
+    `GridLinesStyle -> Black` draws a black dashed line, where the line's own
+    directive used to discard the common style. Dashed grid lines of
+    horizontal bar charts show as well.
 - `ContourLabels -> f` labels each contour with the primitive
     `f[x, y, level]` gives (e.g. a `Style`d `Text` with a `Background`),
     instead of a plain `Text` of the level.
@@ -244,6 +310,10 @@
     (`ToExpression[ToString[Compile[…], InputForm]]`, or a stored
     `Manipulate` variable holding one) stays the same callable value
     instead of printing a spurious `CompiledFunction::argrx` message.
+- Woxi Studio: a `Manipulate` `Locator` control with `Appearance -> None`
+    can be dragged on the picture, where the body draws its own point; before,
+    only its sliders moved it. A locator disabled by `Enabled` can no longer
+    be dragged on the picture.
 - Woxi Studio: a `Manipulate` custom control whose builder draws a choice
     widget bound to its variable (`{{k, 1, "pick"}, choices,
     PopupMenu[Dynamic[k, setter], Sequence @@ #2, opts…] &}`), at the top
@@ -391,6 +461,11 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Woxi Studio: a slider with an explicit step (`{w, 0, 180, 1}`) keeps it
+    when the body assigns a value between two steps, instead of switching to
+    a hundredth of its range.
+- Woxi Studio sizes the card of a stored checkbox output to its text; long
+    captions were cut off at the right edge.
 - Woxi Studio: a slider whose variable the `Manipulate` body sets to
     something that is no number (an equation, a string) shows that value in
     full, instead of the last number it stood at.
