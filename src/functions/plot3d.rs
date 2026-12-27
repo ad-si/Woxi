@@ -488,6 +488,25 @@ fn facets_overlap(a: &[(f64, f64); 3], b: &[(f64, f64); 3]) -> bool {
     })
 }
 
+/// Whether the segment `s` (on screen, in pixels) lies on the line of the
+/// edge `e` and shares a stretch of it longer than a hair.
+fn segment_runs_along(s: &[(f64, f64); 2], e: &[(f64, f64); 2]) -> bool {
+  const SLACK_PX: f64 = 0.01;
+  let (dx, dy) = (e[1].0 - e[0].0, e[1].1 - e[0].1);
+  let len = dx.hypot(dy);
+  if len < 1e-12 {
+    return false;
+  }
+  let (ux, uy) = (dx / len, dy / len);
+  let off = |p: (f64, f64)| (p.0 - e[0].0) * uy - (p.1 - e[0].1) * ux;
+  if off(s[0]).abs() > SLACK_PX || off(s[1]).abs() > SLACK_PX {
+    return false;
+  }
+  let along = |p: (f64, f64)| (p.0 - e[0].0) * ux + (p.1 - e[0].1) * uy;
+  let (a, b) = (along(s[0]), along(s[1]));
+  a.max(b).min(len) - a.min(b).max(0.0) > SLACK_PX
+}
+
 /// Whether the segment `s` (on screen, in pixels) passes through the
 /// interior of the facet `t`, beyond touching its edges or corners: a line
 /// along the boundary of a surface only touches the facets it borders.
@@ -529,12 +548,18 @@ impl TranslucentLayers {
     }) || self.covers_lines(corners)
   }
 
-  /// Whether a facet with on-screen `corners` covers part of a waiting line.
+  /// Whether a facet with on-screen `corners` covers part of a waiting line:
+  /// it crosses the line, or one of its edges runs along it. Every facet
+  /// arriving after a line lies in front of it where they overlap, and a
+  /// line lying on screen exactly on the cut between two such facets (an
+  /// axis through the poles of a translucent sphere, seen along a
+  /// meridian) is covered by them although neither crosses it.
   fn covers_lines(&self, corners: &[(f64, f64); 3]) -> bool {
-    self
-      .line_segments
-      .iter()
-      .any(|s| segment_crosses_facet(s, corners))
+    self.line_segments.iter().any(|s| {
+      segment_crosses_facet(s, corners)
+        || (0..3)
+          .any(|e| segment_runs_along(s, &[corners[e], corners[(e + 1) % 3]]))
+    })
   }
 
   /// Paint thin lines (`svg`) running along the on-screen `segments`,
@@ -24767,6 +24792,11 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     /// sight, to hide it (see `line_draw_slots`): the Wolfram front end's
     /// depth offset for `Line` primitives. Zero for box edges and dots.
     lift: f64,
+    /// For a piece of a box edge between two faces turned away from the
+    /// viewer, `-1`: it is drawn before all the content. For one between
+    /// two faces turned toward the viewer, `1`: it is drawn after all the
+    /// content. `0` for anything else, placed among the faces.
+    box_side: i8,
   }
 
   // Build depth-sorted segments: the bounding-box edges plus all Line
@@ -24810,15 +24840,26 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       let a = box_corners[i];
       let b = box_corners[j];
-      // Only an edge between two back faces is behind everything; an edge
-      // on the outline of the box also borders a face turned toward the
-      // viewer and keeps its own depth.
-      let back_edge = (0..6).all(|f| {
-        let mut only = [false; 6];
-        only[f] = true;
-        back_faces[f] || !box_edge_on_faces(i, j, only)
-      });
-      let depth_shift = if back_edge { behind_content } else { 0.0 };
+      // Only an edge between two back faces is behind everything, and
+      // only an edge between two faces turned toward the viewer is in
+      // front of everything inside the box: it is drawn over the content
+      // as a whole rather than sorted piece by piece, so a solid close to
+      // it does not cut it into dashes where the midpoints of its pieces
+      // happen to sort behind the solid's faces. An edge on the outline
+      // of the box borders one face of each kind and keeps its own depth.
+      let edge_faces = |back: bool| {
+        (0..6).all(|f| {
+          let mut only = [false; 6];
+          only[f] = true;
+          back_faces[f] == back || !box_edge_on_faces(i, j, only)
+        })
+      };
+      let box_side: i8 = if edge_faces(true) {
+        -1
+      } else {
+        i8::from(edge_faces(false))
+      };
+      let depth_shift = -f64::from(box_side) * behind_content;
       // On-screen length of the whole edge, so a dashed `BoxStyle` runs
       // continuously across the depth-sorting subdivisions below.
       let (pa, pb) = (project(a, &camera), project(b, &camera));
@@ -24846,6 +24887,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           arrow_head: false,
           end_zone: [0.0, 1.0],
           lift: 0.0,
+          box_side,
         });
       }
     }
@@ -24886,6 +24928,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           arrow_head: false,
           end_zone: [0.0, 1.0],
           lift: 0.0,
+          box_side: 0,
         });
       }
     }
@@ -24972,6 +25015,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             arrow_head: true,
             end_zone: [0.0, 1.0],
             lift: line_lift,
+            box_side: 0,
           });
         }
       }
@@ -25029,6 +25073,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                 (1.0 - LINE_END_REACH - t0) / (t1 - t0),
               ],
               lift: line_lift,
+              box_side: 0,
             });
             piece_index += 1;
           }
@@ -25079,6 +25124,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             arrow_head: false,
             end_zone: [0.0, 1.0],
             lift: 0.0,
+            box_side: 0,
           });
         }
       }
@@ -25106,6 +25152,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           arrow_head: false,
           end_zone: [0.0, 1.0],
           lift: 0.0,
+          box_side: 0,
         });
       }
     }
@@ -25480,6 +25527,15 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       &outline_segs,
       &run_slots,
     );
+    // Everything inside the box lies behind its front edges and in front
+    // of its back edges, however the pieces would be placed one by one.
+    for (slot, edge) in edge_slots.iter_mut().zip(&sorted_edges) {
+      match edge.box_side {
+        -1 => *slot = 0,
+        1 => *slot = all_triangles.len(),
+        _ => {}
+      }
+    }
     let mut by_slot: Vec<usize> = (0..sorted_edges.len()).collect();
     by_slot.sort_by_key(|&k| edge_slots[k]);
     let sorted_edges: Vec<&SceneEdge> =

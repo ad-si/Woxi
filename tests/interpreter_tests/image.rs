@@ -9507,6 +9507,49 @@ mod color_data_gradients {
     );
   }
 
+  /// `"M10DefaultDensityGradient"`, which the bands and `BarLegend` of
+  /// contour plots saved by Mathematica 14.1 and earlier blend: dark blue
+  /// through gray and orange to a pale yellow.
+  #[test]
+  fn blend_m10_default_density_gradient() {
+    clear_state();
+    assert_eq!(
+      interpret("Blend[\"M10DefaultDensityGradient\", 0]").unwrap(),
+      "RGBColor[0.148, 0.33, 0.54]"
+    );
+    assert_eq!(
+      interpret("Blend[\"M10DefaultDensityGradient\", 1/2]").unwrap(),
+      "RGBColor[0.859030537569863, 0.6056017863664056, 0.3140842846234671]"
+    );
+    assert_eq!(
+      interpret("Blend[\"M10DefaultDensityGradient\", 1.]").unwrap(),
+      "RGBColor[1., 0.95, 0.75]"
+    );
+    // A stored legend's color function gives colors, not a gray ramp.
+    assert_eq!(
+      interpret("Head[(Blend[\"M10DefaultDensityGradient\", #1] &)[0.3]]")
+        .unwrap(),
+      "RGBColor"
+    );
+  }
+
+  /// The legends Mathematica saves with a contour plot carry the hidden
+  /// options `Charting`TickAnnotations`, `Charting`TickSide` and
+  /// `ColorFunctionScaling`: `BarLegend` takes them without a message.
+  #[test]
+  fn bar_legend_takes_its_hidden_options() {
+    clear_state();
+    let r = woxi::interpret_with_stdout(
+      "Head[BarLegend[{Blend[\"M10DefaultDensityGradient\", #1] &, \
+        {0.08, 0.65}}, {0.1, 0.2}, LegendLayout -> \"Row\", \
+        Charting`TickAnnotations -> None, Charting`TickSide -> Right, \
+        ColorFunctionScaling -> True]]",
+    )
+    .unwrap();
+    assert_eq!(r.result, "BarLegend");
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+  }
+
   #[test]
   fn refresh_returns_its_first_argument() {
     clear_state();

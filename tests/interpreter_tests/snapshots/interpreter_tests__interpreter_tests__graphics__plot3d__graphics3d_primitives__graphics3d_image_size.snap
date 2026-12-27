@@ -1,5 +1,6 @@
 ---
 source: tests/interpreter_tests/graphics.rs
+assertion_line: 51358
 expression: "export_svg(\"Graphics3D[Sphere[], ImageSize -> 200]\")"
 ---
 <svg width="200" height="216" viewBox="0 0 200 216" xmlns="http://www.w3.org/2000/svg">
@@ -157,64 +158,33 @@ expression: "export_svg(\"Graphics3D[Sphere[], ImageSize -> 200]\")"
 <line x1="142.9" y1="200.3" x2="145.7" y2="195.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="11.8" y1="121.3" x2="11.0" y2="115.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="96.5" y1="198.9" x2="102.5" y2="201.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="196.7" y1="30.6" x2="199.0" y2="27.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="37.4" y1="30.7" x2="41.5" y2="27.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="139.9" y1="205.1" x2="142.9" y2="200.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="102.5" y1="201.5" x2="108.6" y2="204.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="11.0" y1="115.9" x2="10.0" y2="110.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="108.6" y1="204.1" x2="114.8" y2="206.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="194.4" y1="33.4" x2="196.7" y2="30.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="33.3" y1="33.5" x2="37.4" y2="30.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="136.9" y1="210.0" x2="139.9" y2="205.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="10.0" y1="110.4" x2="9.1" y2="104.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="114.8" y1="206.8" x2="121.1" y2="209.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="192.0" y1="36.3" x2="194.4" y2="33.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="121.1" y1="209.5" x2="127.4" y2="212.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="29.0" y1="36.5" x2="33.3" y2="33.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="9.1" y1="104.8" x2="8.2" y2="99.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="133.9" y1="215.0" x2="136.9" y2="210.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="127.4" y1="212.2" x2="133.9" y2="215.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="189.6" y1="39.3" x2="192.0" y2="36.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="24.6" y1="39.4" x2="29.0" y2="36.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="8.2" y1="99.0" x2="7.2" y2="93.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="133.9" y1="215.0" x2="134.1" y2="210.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="7.2" y1="93.2" x2="6.2" y2="87.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="187.1" y1="42.3" x2="189.6" y2="39.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="20.1" y1="42.5" x2="24.6" y2="39.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="134.1" y1="210.3" x2="134.4" y2="205.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="6.2" y1="87.2" x2="5.2" y2="81.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="134.4" y1="205.5" x2="134.7" y2="200.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="184.5" y1="45.5" x2="187.1" y2="42.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="15.5" y1="45.6" x2="20.1" y2="42.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="5.2" y1="81.1" x2="4.2" y2="74.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="134.7" y1="200.6" x2="135.0" y2="195.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="181.9" y1="48.7" x2="184.5" y2="45.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="10.8" y1="48.8" x2="15.5" y2="45.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="4.2" y1="74.9" x2="3.2" y2="68.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="135.0" y1="195.6" x2="135.3" y2="190.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="179.2" y1="51.9" x2="181.9" y2="48.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="6.0" y1="52.1" x2="10.8" y2="48.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="3.2" y1="68.6" x2="2.1" y2="62.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="135.3" y1="190.5" x2="135.6" y2="185.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="176.5" y1="55.3" x2="179.2" y2="51.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="1.0" y1="55.5" x2="6.0" y2="52.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="2.1" y1="62.1" x2="1.0" y2="55.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="135.6" y1="185.2" x2="136.0" y2="179.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="1.0" y1="55.5" x2="7.1" y2="57.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="173.7" y1="58.8" x2="176.5" y2="55.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="136.0" y1="179.9" x2="136.3" y2="174.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="7.1" y1="57.4" x2="13.2" y2="59.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="13.2" y1="59.3" x2="19.4" y2="61.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="136.3" y1="174.5" x2="136.6" y2="168.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="170.8" y1="62.3" x2="173.7" y2="58.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="19.4" y1="61.2" x2="25.8" y2="63.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="136.6" y1="168.9" x2="137.0" y2="163.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="25.8" y1="63.2" x2="32.2" y2="65.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="167.8" y1="65.9" x2="170.8" y2="62.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="32.2" y1="65.2" x2="38.7" y2="67.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="137.0" y1="163.3" x2="137.3" y2="157.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="164.7" y1="69.7" x2="167.8" y2="65.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="38.7" y1="67.2" x2="45.3" y2="69.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s8f9e60d535" gradientUnits="userSpaceOnUse" x1="166.6" y1="96.8" x2="169.5" y2="96.9"><stop stop-color="#b1cde1"/><stop offset="1" stop-color="#9ab3c3"/></linearGradient>
 <polygon points="166.5,99.6 166.5,100.1 169.2,100.1 169.4,99.6 168.8,91.3 168.3,91.4 166.4,98.1" fill="url(#s8f9e60d535)" stroke="url(#s8f9e60d535)" stroke-width="0.5"/>
 <linearGradient id="sa0ff7e5a9c" gradientUnits="userSpaceOnUse" x1="165.7" y1="88.8" x2="168.5" y2="88.6"><stop stop-color="#bed7e3"/><stop offset="1" stop-color="#a8bec5"/></linearGradient>
@@ -319,7 +289,6 @@ expression: "export_svg(\"Graphics3D[Sphere[], ImageSize -> 200]\")"
 <polygon points="164.4,83.8 164.9,83.7 165.0,76.6 164.5,75.2 164.3,74.7 161.8,75.7 161.8,76.3 161.6,77.0 163.9,84.0" fill="url(#s62dc9886f2)" stroke="url(#s62dc9886f2)" stroke-width="0.5"/>
 <linearGradient id="s190a8b2b1a" gradientUnits="userSpaceOnUse" x1="159.4" y1="71.4" x2="162.0" y2="70.3"><stop stop-color="#dceae1"/><stop offset="1" stop-color="#cbd4c2"/></linearGradient>
 <polygon points="161.8,76.3 162.3,76.1 161.5,69.0 160.8,67.6 160.5,67.2 158.2,68.6 158.3,69.1 158.1,69.8 161.4,76.4" fill="url(#s190a8b2b1a)" stroke="url(#s190a8b2b1a)" stroke-width="0.5"/>
-<line x1="161.6" y1="73.5" x2="164.7" y2="69.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sd6673008fb" gradientUnits="userSpaceOnUse" x1="155.3" y1="64.6" x2="157.7" y2="63.1"><stop stop-color="#e5eedc"/><stop offset="1" stop-color="#d5d7bd"/></linearGradient>
 <polygon points="158.3,69.1 158.8,68.8 157.0,61.9 156.1,60.7 155.8,60.3 153.7,62.0 153.9,62.4 153.8,63.2 157.9,69.3" fill="url(#sd6673008fb)" stroke="url(#sd6673008fb)" stroke-width="0.5"/>
 <linearGradient id="scff3f4052c" gradientUnits="userSpaceOnUse" x1="152.5" y1="56.4" x2="150.3" y2="58.5"><stop stop-color="#ded8b6"/><stop offset="1" stop-color="#edf0d6"/></linearGradient>
@@ -416,7 +385,6 @@ expression: "export_svg(\"Graphics3D[Sphere[], ImageSize -> 200]\")"
 <polygon points="158.2,85.5 158.3,86.0 164.1,84.4 164.4,83.8 164.4,82.3 162.3,76.1 161.8,76.3 161.2,76.5 157.9,84.8" fill="url(#s260bbeb63e)" stroke="url(#s260bbeb63e)" stroke-width="0.5"/>
 <linearGradient id="s63f4fbef03" gradientUnits="userSpaceOnUse" x1="154.9" y1="76.0" x2="161.0" y2="73.9"><stop stop-color="#e6f6f4"/><stop offset="1" stop-color="#d9e7df"/></linearGradient>
 <polygon points="155.9,78.7 156.0,79.2 161.6,76.9 161.8,76.3 161.7,74.8 158.7,68.8 158.3,69.1 157.7,69.4 155.5,78.0" fill="url(#s63f4fbef03)" stroke="url(#s63f4fbef03)" stroke-width="0.5"/>
-<line x1="158.4" y1="77.5" x2="161.6" y2="73.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s23b3dc6a51" gradientUnits="userSpaceOnUse" x1="151.4" y1="70.1" x2="156.9" y2="66.8"><stop stop-color="#eefaf1"/><stop offset="1" stop-color="#e4eddb"/></linearGradient>
 <polygon points="152.7,72.3 152.9,72.8 158.1,69.8 158.3,69.1 157.9,67.6 154.3,62.1 153.9,62.4 153.3,62.9 152.3,71.7" fill="url(#s23b3dc6a51)" stroke="url(#s23b3dc6a51)" stroke-width="0.5"/>
 <linearGradient id="s292d793bf3" gradientUnits="userSpaceOnUse" x1="147.3" y1="65.0" x2="152.2" y2="59.9"><stop stop-color="#f6fded"/><stop offset="1" stop-color="#edefd4"/></linearGradient>
@@ -451,7 +419,6 @@ expression: "export_svg(\"Graphics3D[Sphere[], ImageSize -> 200]\")"
 <polygon points="62.0,66.4 62.3,66.0 57.6,62.3 56.9,62.4 55.7,63.3 52.0,68.8 52.5,69.1 53.1,69.4 61.6,67.0" fill="url(#s897dd314d4)" stroke="url(#s897dd314d4)" stroke-width="0.5"/>
 <linearGradient id="s506a1bf4f2" gradientUnits="userSpaceOnUse" x1="49.1" y1="72.3" x2="58.0" y2="72.8"><stop stop-color="#b15649"/><stop offset="1" stop-color="#d07c5d"/></linearGradient>
 <polygon points="58.0,72.3 58.3,71.9 53.1,68.9 52.5,69.1 51.4,70.1 48.5,76.1 48.9,76.3 49.6,76.5 57.7,73.0" fill="url(#s506a1bf4f2)" stroke="url(#s506a1bf4f2)" stroke-width="0.5"/>
-<line x1="45.3" y1="69.2" x2="52.0" y2="71.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sda5f9bc8b1" gradientUnits="userSpaceOnUse" x1="46.2" y1="79.8" x2="54.9" y2="79.4"><stop stop-color="#a34a46"/><stop offset="1" stop-color="#c6715a"/></linearGradient>
 <polygon points="54.9,78.7 55.1,78.3 49.6,76.0 48.9,76.3 48.0,77.4 45.9,83.7 46.3,83.8 47.0,84.0 54.6,79.5" fill="url(#sda5f9bc8b1)" stroke="url(#sda5f9bc8b1)" stroke-width="0.5"/>
 <linearGradient id="saaf9c2201f" gradientUnits="userSpaceOnUse" x1="44.8" y1="87.0" x2="52.6" y2="87.0"><stop stop-color="#9a4445"/><stop offset="1" stop-color="#b96558"/></linearGradient>
@@ -492,7 +459,6 @@ expression: "export_svg(\"Graphics3D[Sphere[], ImageSize -> 200]\")"
 <polygon points="126.3,150.2 125.8,150.3 128.1,155.8 128.8,156.1 130.3,155.9 136.2,153.0 135.9,152.6 135.6,152.0 127.0,149.8" fill="url(#s3e788c925e)" stroke="url(#s3e788c925e)" stroke-width="0.5"/>
 <linearGradient id="s1d7b5f938a" gradientUnits="userSpaceOnUse" x1="136.4" y1="146.2" x2="137.7" y2="152.2"><stop stop-color="#747cba"/><stop offset="1" stop-color="#6d659e"/></linearGradient>
 <polygon points="132.7,147.0 132.3,147.2 135.3,152.4 135.9,152.6 137.4,152.2 142.9,148.5 142.6,148.1 142.2,147.6 133.4,146.6" fill="url(#s1d7b5f938a)" stroke="url(#s1d7b5f938a)" stroke-width="0.5"/>
-<line x1="137.3" y1="157.5" x2="137.7" y2="151.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sff407a535e" gradientUnits="userSpaceOnUse" x1="142.3" y1="141.8" x2="144.3" y2="147.6"><stop stop-color="#7888c4"/><stop offset="1" stop-color="#7171aa"/></linearGradient>
 <polygon points="138.7,143.0 138.2,143.3 141.9,148.0 142.6,148.1 144.0,147.6 148.9,143.2 148.6,142.9 148.1,142.4 139.2,142.5" fill="url(#sff407a535e)" stroke="url(#sff407a535e)" stroke-width="0.5"/>
 <linearGradient id="sa7c872f210" gradientUnits="userSpaceOnUse" x1="147.4" y1="136.6" x2="150.2" y2="142.0"><stop stop-color="#8096ce"/><stop offset="1" stop-color="#737fb6"/></linearGradient>
@@ -589,7 +555,6 @@ expression: "export_svg(\"Graphics3D[Sphere[], ImageSize -> 200]\")"
 <polygon points="126.3,150.2 126.5,150.7 135.2,152.9 135.9,152.6 136.4,152.3 133.3,147.1 132.7,147.0 132.2,146.7 126.1,149.7" fill="url(#s34fd1a0e65)" stroke="url(#s34fd1a0e65)" stroke-width="0.5"/>
 <linearGradient id="s7e0ba59e3b" gradientUnits="userSpaceOnUse" x1="137.4" y1="143.3" x2="138.6" y2="149.0"><stop stop-color="#7887c5"/><stop offset="1" stop-color="#7171ab"/></linearGradient>
 <polygon points="132.7,147.0 133.0,147.5 141.9,148.6 142.6,148.1 143.0,147.8 139.3,143.0 138.7,143.0 138.1,142.8 132.5,146.6" fill="url(#s7e0ba59e3b)" stroke="url(#s7e0ba59e3b)" stroke-width="0.5"/>
-<line x1="137.7" y1="151.5" x2="138.0" y2="145.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sbac71973a4" gradientUnits="userSpaceOnUse" x1="142.9" y1="138.6" x2="144.6" y2="144.1"><stop stop-color="#8095cf"/><stop offset="1" stop-color="#737eb7"/></linearGradient>
 <polygon points="138.7,143.0 139.0,143.5 148.0,143.4 148.6,142.9 148.9,142.5 144.6,138.2 144.0,138.3 143.5,138.1 138.4,142.6" fill="url(#sbac71973a4)" stroke="url(#sbac71973a4)" stroke-width="0.5"/>
 <linearGradient id="s22fe043184" gradientUnits="userSpaceOnUse" x1="147.7" y1="133.4" x2="150.0" y2="138.6"><stop stop-color="#8ba2d9"/><stop offset="1" stop-color="#788ac2"/></linearGradient>
@@ -610,8 +575,6 @@ expression: "export_svg(\"Graphics3D[Sphere[], ImageSize -> 200]\")"
 <polygon points="149.7,93.8 149.8,94.3 158.8,93.1 159.6,92.5 160.0,91.8 158.7,85.4 158.2,85.5 157.2,85.8 149.6,93.2" fill="url(#scb6bf787fd)" stroke="url(#scb6bf787fd)" stroke-width="0.5"/>
 <linearGradient id="s4623784491" gradientUnits="userSpaceOnUse" x1="150.9" y1="82.7" x2="158.1" y2="85.7"><stop stop-color="#e7f7fc"/><stop offset="1" stop-color="#dcf1f4"/></linearGradient>
 <polygon points="148.6,88.1 148.7,88.6 157.5,86.2 158.2,85.5 158.5,84.8 156.3,78.5 155.9,78.7 154.9,79.1 148.4,87.5" fill="url(#s4623784491)" stroke="url(#s4623784491)" stroke-width="0.5"/>
-<line x1="155.1" y1="81.5" x2="158.4" y2="77.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="151.7" y1="85.7" x2="155.1" y2="81.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s3c70b55775" gradientUnits="userSpaceOnUse" x1="145.9" y1="79.6" x2="155.3" y2="76.8"><stop stop-color="#effbfe"/><stop offset="1" stop-color="#e9f8f2"/></linearGradient>
 <polygon points="146.7,82.5 146.9,83.0 155.3,79.5 155.9,78.7 156.1,78.0 153.2,72.1 152.7,72.3 151.8,72.8 146.5,82.0" fill="url(#s3c70b55775)" stroke="url(#s3c70b55775)" stroke-width="0.5"/>
 <linearGradient id="sdfe6b162d1" gradientUnits="userSpaceOnUse" x1="143.2" y1="76.1" x2="151.4" y2="69.7"><stop stop-color="#f6fffb"/><stop offset="1" stop-color="#f2fbef"/></linearGradient>
@@ -648,7 +611,6 @@ expression: "export_svg(\"Graphics3D[Sphere[], ImageSize -> 200]\")"
 <polygon points="69.9,72.4 70.2,72.0 63.0,66.5 62.0,66.4 61.3,66.6 57.6,72.1 58.0,72.3 58.9,72.8 69.5,72.9" fill="url(#s709a94a1b4)" stroke="url(#s709a94a1b4)" stroke-width="0.5"/>
 <linearGradient id="s100366b10d" gradientUnits="userSpaceOnUse" x1="55.2" y1="75.6" x2="66.7" y2="76.8"><stop stop-color="#c87258"/><stop offset="1" stop-color="#df9981"/></linearGradient>
 <polygon points="66.6,77.3 66.9,76.9 59.0,72.3 58.0,72.3 57.3,72.6 54.4,78.5 54.9,78.7 55.8,79.1 66.4,77.8" fill="url(#s100366b10d)" stroke="url(#s100366b10d)" stroke-width="0.5"/>
-<line x1="52.0" y1="71.3" x2="58.8" y2="73.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s4fda7caa84" gradientUnits="userSpaceOnUse" x1="52.3" y1="82.6" x2="64.0" y2="81.7"><stop stop-color="#bb6655"/><stop offset="1" stop-color="#d68e7b"/></linearGradient>
 <polygon points="64.0,82.5 64.3,82.1 55.9,78.6 54.9,78.7 54.2,79.1 52.1,85.4 52.6,85.5 53.5,85.8 63.8,83.1" fill="url(#s4fda7caa84)" stroke="url(#s4fda7caa84)" stroke-width="0.5"/>
 <linearGradient id="s5227994911" gradientUnits="userSpaceOnUse" x1="50.6" y1="89.5" x2="62.0" y2="87.5"><stop stop-color="#af5b53"/><stop offset="1" stop-color="#cc8576"/></linearGradient>
@@ -743,7 +705,6 @@ expression: "export_svg(\"Graphics3D[Sphere[], ImageSize -> 200]\")"
 <polygon points="73.7,68.0 73.1,67.4 62.4,65.9 62.0,66.4 61.7,66.8 69.0,72.4 69.9,72.4 70.4,72.6 74.1,68.4" fill="url(#s21df97694d)" stroke="url(#s21df97694d)" stroke-width="0.5"/>
 <linearGradient id="s34bb0813e9" gradientUnits="userSpaceOnUse" x1="57.9" y1="73.0" x2="69.5" y2="74.7"><stop stop-color="#d07c5e"/><stop offset="1" stop-color="#e4a289"/></linearGradient>
 <polygon points="69.9,72.4 69.2,71.9 58.4,71.8 58.0,72.3 57.8,72.8 65.8,77.4 66.6,77.3 67.1,77.4 70.3,72.7" fill="url(#s34bb0813e9)" stroke="url(#s34bb0813e9)" stroke-width="0.5"/>
-<line x1="58.8" y1="73.4" x2="65.7" y2="75.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s1820dc6772" gradientUnits="userSpaceOnUse" x1="54.9" y1="79.8" x2="66.7" y2="79.3"><stop stop-color="#c5715b"/><stop offset="1" stop-color="#dd9884"/></linearGradient>
 <polygon points="66.6,77.3 65.9,76.9 55.1,78.2 54.9,78.7 54.7,79.2 63.2,82.7 64.0,82.5 64.6,82.6 67.1,77.5" fill="url(#s1820dc6772)" stroke="url(#s1820dc6772)" stroke-width="0.5"/>
 <linearGradient id="s33ffc0f15d" gradientUnits="userSpaceOnUse" x1="52.7" y1="86.2" x2="64.3" y2="84.8"><stop stop-color="#b86558"/><stop offset="1" stop-color="#d38e7d"/></linearGradient>
@@ -786,10 +747,8 @@ expression: "export_svg(\"Graphics3D[Sphere[], ImageSize -> 200]\")"
 <polygon points="122.5,141.0 122.8,141.8 132.2,147.3 132.7,147.0 133.1,146.7 128.5,138.7 127.8,138.4 127.4,138.0 122.3,140.5" fill="url(#sa0de5166c2)" stroke="url(#sa0de5166c2)" stroke-width="0.5"/>
 <linearGradient id="seb69ff5151" gradientUnits="userSpaceOnUse" x1="132.5" y1="135.2" x2="133.7" y2="143.7"><stop stop-color="#98a2d6"/><stop offset="1" stop-color="#7988c4"/></linearGradient>
 <polygon points="127.8,138.4 128.2,139.1 138.2,143.3 138.7,143.0 139.0,142.7 133.4,135.4 132.6,135.1 132.2,134.8 127.5,138.0" fill="url(#seb69ff5151)" stroke="url(#seb69ff5151)" stroke-width="0.5"/>
-<line x1="138.0" y1="145.5" x2="138.4" y2="139.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s9d84ab5968" gradientUnits="userSpaceOnUse" x1="137.2" y1="131.3" x2="138.8" y2="139.3"><stop stop-color="#a0adde"/><stop offset="1" stop-color="#8295ce"/></linearGradient>
 <polygon points="132.6,135.1 133.1,135.8 143.6,138.7 144.0,138.3 144.4,137.9 137.8,131.4 137.0,131.3 136.5,131.0 132.3,134.7" fill="url(#s9d84ab5968)" stroke="url(#s9d84ab5968)" stroke-width="0.5"/>
-<line x1="138.4" y1="139.3" x2="138.8" y2="132.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sd9f4b5d3b8" gradientUnits="userSpaceOnUse" x1="141.2" y1="126.8" x2="143.4" y2="134.5"><stop stop-color="#a8b8e6"/><stop offset="1" stop-color="#8ca2d7"/></linearGradient>
 <polygon points="137.0,131.3 137.6,131.9 148.4,133.4 148.7,132.9 149.0,132.5 141.7,126.9 140.9,126.9 140.4,126.7 136.7,130.9" fill="url(#sd9f4b5d3b8)" stroke="url(#sd9f4b5d3b8)" stroke-width="0.5"/>
 <linearGradient id="s452a84f09f" gradientUnits="userSpaceOnUse" x1="144.5" y1="121.9" x2="147.4" y2="129.1"><stop stop-color="#b1c3ed"/><stop offset="1" stop-color="#97afe0"/></linearGradient>
@@ -806,7 +765,6 @@ expression: "export_svg(\"Graphics3D[Sphere[], ImageSize -> 200]\")"
 <polygon points="137.2,99.6 137.1,100.1 148.5,100.1 150.1,99.6 150.6,99.3 150.2,93.7 149.7,93.8 148.1,94.0 137.1,99.1" fill="url(#sd6ded8c863)" stroke="url(#sd6ded8c863)" stroke-width="0.5"/>
 <linearGradient id="s21b08acfcf" gradientUnits="userSpaceOnUse" x1="144.1" y1="89.7" x2="146.1" y2="95.2"><stop stop-color="#e7f5fe"/><stop offset="1" stop-color="#dfeffe"/></linearGradient>
 <polygon points="136.9,95.5 136.9,96.0 148.2,94.5 149.7,93.8 150.2,93.4 149.1,87.9 148.6,88.1 147.0,88.5 136.8,95.0" fill="url(#s21b08acfcf)" stroke="url(#s21b08acfcf)" stroke-width="0.5"/>
-<line x1="148.2" y1="90.0" x2="151.7" y2="85.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sc1ea399a22" gradientUnits="userSpaceOnUse" x1="144.5" y1="89.5" x2="142.6" y2="83.9"><stop stop-color="#e8f4fe"/><stop offset="1" stop-color="#eefbfe"/></linearGradient>
 <polygon points="136.1,91.4 136.2,91.9 147.2,89.0 148.6,88.1 149.0,87.6 147.2,82.3 146.7,82.5 145.2,83.2 135.9,90.9" fill="url(#sc1ea399a22)" stroke="url(#sc1ea399a22)" stroke-width="0.5"/>
 <linearGradient id="scbe9abf77f" gradientUnits="userSpaceOnUse" x1="142.6" y1="84.3" x2="140.4" y2="78.8"><stop stop-color="#eff9fd"/><stop offset="1" stop-color="#f6fffb"/></linearGradient>
@@ -843,7 +801,6 @@ expression: "export_svg(\"Graphics3D[Sphere[], ImageSize -> 200]\")"
 <polygon points="82.9,77.2 83.3,76.8 75.2,68.8 73.7,68.0 73.1,67.9 69.5,72.1 69.9,72.4 71.2,73.4 82.6,77.6" fill="url(#seee57623c5)" stroke="url(#seee57623c5)" stroke-width="0.5"/>
 <linearGradient id="sff70cdd8f3" gradientUnits="userSpaceOnUse" x1="66.6" y1="76.5" x2="80.3" y2="76.9"><stop stop-color="#e09a80"/><stop offset="1" stop-color="#ecbaab"/></linearGradient>
 <polygon points="80.2,80.3 80.5,79.9 71.4,73.0 69.9,72.4 69.3,72.4 66.2,77.0 66.6,77.3 68.1,78.1 79.9,80.7" fill="url(#sff70cdd8f3)" stroke="url(#sff70cdd8f3)" stroke-width="0.5"/>
-<line x1="65.7" y1="75.6" x2="72.7" y2="77.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sc768837ab6" gradientUnits="userSpaceOnUse" x1="64.0" y1="81.8" x2="77.4" y2="80.3"><stop stop-color="#d78f7a"/><stop offset="1" stop-color="#e6b2a5"/></linearGradient>
 <polygon points="77.9,83.8 78.1,83.3 68.3,77.6 66.6,77.3 66.0,77.3 63.6,82.3 64.0,82.5 65.6,83.2 77.6,84.2" fill="url(#sc768837ab6)" stroke="url(#sc768837ab6)" stroke-width="0.5"/>
 <linearGradient id="seb480bd181" gradientUnits="userSpaceOnUse" x1="62.0" y1="86.9" x2="75.6" y2="84.7"><stop stop-color="#ce8675"/><stop offset="1" stop-color="#e0aba2"/></linearGradient>
@@ -890,7 +847,6 @@ expression: "export_svg(\"Graphics3D[Sphere[], ImageSize -> 200]\")"
 <polygon points="124.7,124.9 124.3,125.1 131.3,134.2 132.6,135.1 133.2,135.3 137.4,131.6 137.0,131.3 135.8,130.1 125.1,124.5" fill="url(#sf0eee61daf)" stroke="url(#sf0eee61daf)" stroke-width="0.5"/>
 <linearGradient id="se313da52e2" gradientUnits="userSpaceOnUse" x1="134.9" y1="121.6" x2="135.6" y2="131.4"><stop stop-color="#b9c2e8"/><stop offset="1" stop-color="#9eafe1"/></linearGradient>
 <polygon points="127.8,122.1 127.5,122.4 135.5,130.5 137.0,131.3 137.6,131.4 141.3,127.2 140.9,126.9 139.6,125.9 128.2,121.7" fill="url(#se313da52e2)" stroke="url(#se313da52e2)" stroke-width="0.5"/>
-<line x1="138.8" y1="132.9" x2="139.2" y2="126.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sf360db1a8f" gradientUnits="userSpaceOnUse" x1="138.0" y1="118.1" x2="139.1" y2="127.1"><stop stop-color="#becaed"/><stop offset="1" stop-color="#a6bae8"/></linearGradient>
 <polygon points="130.6,119.0 130.3,119.4 139.3,126.3 140.9,126.9 141.5,126.9 144.6,122.3 144.1,122.0 142.7,121.2 130.9,118.5" fill="url(#sf360db1a8f)" stroke="url(#sf360db1a8f)" stroke-width="0.5"/>
 <linearGradient id="sb449feae0d" gradientUnits="userSpaceOnUse" x1="140.5" y1="114.1" x2="142.0" y2="122.4"><stop stop-color="#c4d1f2"/><stop offset="1" stop-color="#afc5ee"/></linearGradient>
@@ -903,8 +859,6 @@ expression: "export_svg(\"Graphics3D[Sphere[], ImageSize -> 200]\")"
 <polygon points="136.9,103.8 136.8,104.3 148.1,105.8 149.7,105.5 150.3,105.2 150.6,99.6 150.1,99.6 148.5,99.6 136.9,103.3" fill="url(#s0e885d6523)" stroke="url(#s0e885d6523)" stroke-width="0.5"/>
 <linearGradient id="s03afe1be31" gradientUnits="userSpaceOnUse" x1="140.5" y1="94.2" x2="141.8" y2="97.9"><stop stop-color="#e5f0fd"/><stop offset="1" stop-color="#deecfd"/></linearGradient>
 <polygon points="137.2,99.6 138.3,99.6 149.8,94.3 149.7,93.8 149.6,93.3 137.9,94.9 136.9,95.5 136.4,95.6 136.6,99.6" fill="url(#s03afe1be31)" stroke="url(#s03afe1be31)" stroke-width="0.5"/>
-<line x1="144.5" y1="94.4" x2="148.2" y2="90.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="140.8" y1="98.9" x2="144.5" y2="94.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s006d3f4e43" gradientUnits="userSpaceOnUse" x1="141.2" y1="94.4" x2="140.1" y2="90.1"><stop stop-color="#e5effd"/><stop offset="1" stop-color="#e9f5fe"/></linearGradient>
 <polygon points="136.9,95.5 138.1,95.3 148.7,88.6 148.6,88.1 148.4,87.6 137.0,90.7 136.1,91.4 135.6,91.6 136.4,95.6" fill="url(#s006d3f4e43)" stroke="url(#s006d3f4e43)" stroke-width="0.5"/>
 <linearGradient id="s41d671cfe4" gradientUnits="userSpaceOnUse" x1="140.1" y1="90.2" x2="138.5" y2="84.9"><stop stop-color="#ecf3fd"/><stop offset="1" stop-color="#f0fafd"/></linearGradient>
@@ -991,18 +945,14 @@ expression: "export_svg(\"Graphics3D[Sphere[], ImageSize -> 200]\")"
 <polygon points="127.8,122.1 128.7,123.0 140.5,127.3 140.9,126.9 141.2,126.5 131.7,119.2 130.6,119.0 130.1,118.7 127.5,121.8" fill="url(#s6c556661e7)" stroke="url(#s6c556661e7)" stroke-width="0.5"/>
 <linearGradient id="sba2a417842" gradientUnits="userSpaceOnUse" x1="135.3" y1="115.2" x2="136.5" y2="123.2"><stop stop-color="#c6cff0"/><stop offset="1" stop-color="#b0c3ec"/></linearGradient>
 <polygon points="130.6,119.0 131.5,119.7 143.8,122.5 144.1,122.0 144.4,121.6 134.1,115.6 132.9,115.5 132.4,115.3 130.2,118.7" fill="url(#sba2a417842)" stroke="url(#sba2a417842)" stroke-width="0.5"/>
-<line x1="139.2" y1="126.4" x2="139.6" y2="119.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sbb97bdd90f" gradientUnits="userSpaceOnUse" x1="137.4" y1="111.3" x2="138.9" y2="118.4"><stop stop-color="#cdd6f4"/><stop offset="1" stop-color="#b9cdf2"/></linearGradient>
 <polygon points="132.9,115.5 133.9,116.1 146.5,117.2 146.7,116.8 146.9,116.3 135.9,111.8 134.7,111.8 134.2,111.7 132.5,115.3" fill="url(#sbb97bdd90f)" stroke="url(#sbb97bdd90f)" stroke-width="0.5"/>
-<line x1="139.6" y1="119.8" x2="140.0" y2="113.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s3a2b70d871" gradientUnits="userSpaceOnUse" x1="138.7" y1="107.0" x2="140.9" y2="113.7"><stop stop-color="#d3ddf7"/><stop offset="1" stop-color="#c2d7f7"/></linearGradient>
 <polygon points="134.7,111.8 135.8,112.3 148.4,111.7 148.6,111.2 148.7,110.7 137.2,107.7 136.1,107.9 135.6,107.8 134.3,111.6" fill="url(#s3a2b70d871)" stroke="url(#s3a2b70d871)" stroke-width="0.5"/>
 <linearGradient id="s1409d770df" gradientUnits="userSpaceOnUse" x1="139.8" y1="102.7" x2="141.9" y2="108.4"><stop stop-color="#d9e3fa"/><stop offset="1" stop-color="#cbdffa"/></linearGradient>
 <polygon points="136.1,107.9 137.2,108.2 149.6,106.0 149.7,105.5 149.8,105.0 138.0,103.4 136.9,103.8 136.4,103.8 135.6,107.7" fill="url(#s1409d770df)" stroke="url(#s1409d770df)" stroke-width="0.5"/>
-<line x1="140.0" y1="113.0" x2="140.4" y2="106.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sa14d0dc617" gradientUnits="userSpaceOnUse" x1="139.9" y1="98.2" x2="142.7" y2="103.5"><stop stop-color="#dfe9fb"/><stop offset="1" stop-color="#d4e7fd"/></linearGradient>
 <polygon points="136.9,103.8 138.1,103.9 150.1,100.2 150.1,99.6 150.1,99.1 138.2,99.1 137.2,99.6 136.6,99.7 136.4,103.7" fill="url(#sa14d0dc617)" stroke="url(#sa14d0dc617)" stroke-width="0.5"/>
-<line x1="140.4" y1="106.0" x2="140.8" y2="98.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s9d15e00168" gradientUnits="userSpaceOnUse" x1="127.4" y1="104.0" x2="135.2" y2="94.2"><stop stop-color="#e2e2f1"/><stop offset="1" stop-color="#e2eefe"/></linearGradient>
 <polygon points="121.9,99.6 121.8,100.1 133.6,100.1 137.2,99.6 137.6,99.4 137.4,95.4 136.9,95.5 133.3,96.0 121.8,99.1" fill="url(#s9d15e00168)" stroke="url(#s9d15e00168)" stroke-width="0.5"/>
 <linearGradient id="s939379953b" gradientUnits="userSpaceOnUse" x1="126.5" y1="101.2" x2="134.9" y2="90.5"><stop stop-color="#e6e4f2"/><stop offset="1" stop-color="#e9f3fe"/></linearGradient>
@@ -1101,10 +1051,8 @@ expression: "export_svg(\"Graphics3D[Sphere[], ImageSize -> 200]\")"
 <polygon points="121.7,101.8 121.6,102.3 133.3,103.8 136.9,103.8 137.4,103.6 137.7,99.6 137.2,99.6 133.5,99.6 121.8,101.3" fill="url(#sdd3cfe0c78)" stroke="url(#sdd3cfe0c78)" stroke-width="0.5"/>
 <linearGradient id="sa1de2fac13" gradientUnits="userSpaceOnUse" x1="123.9" y1="101.2" x2="131.8" y2="91.4"><stop stop-color="#e5e2f1"/><stop offset="1" stop-color="#e5effd"/></linearGradient>
 <polygon points="121.9,99.6 123.8,99.6 136.9,96.0 136.9,95.5 136.8,95.0 123.5,96.8 121.7,97.5 121.2,97.6 121.4,99.6" fill="url(#sa1de2fac13)" stroke="url(#sa1de2fac13)" stroke-width="0.5"/>
-<line x1="132.8" y1="96.4" x2="140.8" y2="98.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s2d3a1f3987" gradientUnits="userSpaceOnUse" x1="123.4" y1="98.7" x2="131.5" y2="88.0"><stop stop-color="#e8e4f1"/><stop offset="1" stop-color="#ebf3fd"/></linearGradient>
 <polygon points="121.7,97.5 123.6,97.2 136.2,91.9 136.1,91.4 135.9,90.9 122.9,94.4 121.3,95.4 120.8,95.5 121.2,97.6" fill="url(#s2d3a1f3987)" stroke="url(#s2d3a1f3987)" stroke-width="0.5"/>
-<line x1="124.9" y1="93.9" x2="132.8" y2="96.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sd0f6625baa" gradientUnits="userSpaceOnUse" x1="122.7" y1="96.3" x2="130.5" y2="84.7"><stop stop-color="#ebe6f1"/><stop offset="1" stop-color="#f1f7fc"/></linearGradient>
 <polygon points="121.3,95.4 123.1,94.9 134.9,88.0 134.7,87.5 134.5,87.0 122.1,92.2 120.6,93.3 120.2,93.5 120.8,95.5" fill="url(#sd0f6625baa)" stroke="url(#sd0f6625baa)" stroke-width="0.5"/>
 <linearGradient id="sed1b3b5995" gradientUnits="userSpaceOnUse" x1="120.7" y1="93.4" x2="131.3" y2="82.2"><stop stop-color="#eee8f0"/><stop offset="1" stop-color="#f6f9fb"/></linearGradient>
@@ -1137,11 +1085,8 @@ expression: "export_svg(\"Graphics3D[Sphere[], ImageSize -> 200]\")"
 <polygon points="97.1,85.3 96.2,83.7 86.5,74.2 86.0,74.4 85.7,74.8 93.8,85.4 95.3,86.5 95.6,86.9 97.4,85.8" fill="url(#s7037078a3e)" stroke="url(#s7037078a3e)" stroke-width="0.5"/>
 <linearGradient id="sb288bf1ac9" gradientUnits="userSpaceOnUse" x1="82.9" y1="83.9" x2="95.3" y2="83.9"><stop stop-color="#f1c1b0"/><stop offset="1" stop-color="#eed0cd"/></linearGradient>
 <polygon points="95.3,86.5 94.2,85.1 83.3,76.8 82.9,77.2 82.6,77.6 92.1,87.0 93.7,88.0 94.1,88.3 95.6,86.9" fill="url(#sb288bf1ac9)" stroke="url(#sb288bf1ac9)" stroke-width="0.5"/>
-<line x1="87.0" y1="82.2" x2="94.4" y2="84.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="scaef8507ae" gradientUnits="userSpaceOnUse" x1="81.0" y1="86.9" x2="93.4" y2="85.4"><stop stop-color="#ebbaab"/><stop offset="1" stop-color="#ecccca"/></linearGradient>
 <polygon points="93.7,88.0 92.4,86.6 80.5,79.9 80.2,80.3 79.9,80.7 90.5,88.9 92.3,89.6 92.7,89.9 94.1,88.3" fill="url(#scaef8507ae)" stroke="url(#scaef8507ae)" stroke-width="0.5"/>
-<line x1="72.7" y1="77.8" x2="79.8" y2="80.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="79.8" y1="80.0" x2="87.0" y2="82.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s0b72427bd1" gradientUnits="userSpaceOnUse" x1="78.5" y1="89.2" x2="92.1" y2="87.7"><stop stop-color="#e5b2a6"/><stop offset="1" stop-color="#e9c8c8"/></linearGradient>
 <polygon points="92.3,89.6 90.8,88.5 78.1,83.3 77.9,83.8 77.6,84.2 89.3,90.9 91.1,91.4 91.5,91.6 92.7,89.9" fill="url(#s0b72427bd1)" stroke="url(#s0b72427bd1)" stroke-width="0.5"/>
 <linearGradient id="s7a063aace5" gradientUnits="userSpaceOnUse" x1="77.3" y1="92.8" x2="90.6" y2="89.5"><stop stop-color="#dfaba2"/><stop offset="1" stop-color="#e5c4c6"/></linearGradient>
@@ -1210,7 +1155,6 @@ expression: "export_svg(\"Graphics3D[Sphere[], ImageSize -> 200]\")"
 <polygon points="105.4,99.6 109.1,98.7 120.8,93.8 120.6,93.3 121.0,93.0 120.1,91.1 119.7,91.4 119.4,91.0 108.4,97.3" fill="url(#s6c5c3c89a9)" stroke="url(#s6c5c3c89a9)" stroke-width="0.5"/>
 <linearGradient id="s1f73c62b35" gradientUnits="userSpaceOnUse" x1="107.9" y1="101.7" x2="118.0" y2="89.2"><stop stop-color="#e2d1dc"/><stop offset="1" stop-color="#f1eaf0"/></linearGradient>
 <polygon points="105.4,99.6 108.9,98.2 119.9,91.8 119.7,91.4 120.0,91.0 118.9,89.3 118.5,89.6 118.1,89.2 108.1,96.9" fill="url(#s1f73c62b35)" stroke="url(#s1f73c62b35)" stroke-width="0.5"/>
-<line x1="117.1" y1="91.5" x2="124.9" y2="93.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s10fd5d7504" gradientUnits="userSpaceOnUse" x1="105.3" y1="99.5" x2="117.8" y2="88.8"><stop stop-color="#e2d1dc"/><stop offset="1" stop-color="#f3eaee"/></linearGradient>
 <polygon points="105.4,99.6 108.7,97.7 118.7,90.0 118.5,89.6 118.8,89.2 117.4,87.6 117.0,88.0 116.7,87.6 107.7,96.6" fill="url(#s10fd5d7504)" stroke="url(#s10fd5d7504)" stroke-width="0.5"/>
 <linearGradient id="s18edd5b733" gradientUnits="userSpaceOnUse" x1="104.7" y1="99.0" x2="116.6" y2="87.5"><stop stop-color="#e2d1dc"/><stop offset="1" stop-color="#f5eaec"/></linearGradient>
@@ -1221,7 +1165,6 @@ expression: "export_svg(\"Graphics3D[Sphere[], ImageSize -> 200]\")"
 <polygon points="105.4,99.6 107.7,96.6 114.0,85.6 113.6,85.3 113.8,84.9 111.9,83.9 111.7,84.4 111.2,84.2 106.4,95.9" fill="url(#s4b12409cd7)" stroke="url(#s4b12409cd7)" stroke-width="0.5"/>
 <linearGradient id="s247ae8997e" gradientUnits="userSpaceOnUse" x1="102.5" y1="97.3" x2="112.4" y2="84.9"><stop stop-color="#e2d1dc"/><stop offset="1" stop-color="#f8e8e5"/></linearGradient>
 <polygon points="105.4,99.6 107.3,96.3 112.1,84.6 111.7,84.4 111.8,83.9 109.8,83.2 109.6,83.7 109.2,83.6 105.9,95.8" fill="url(#s247ae8997e)" stroke="url(#s247ae8997e)" stroke-width="0.5"/>
-<line x1="109.4" y1="89.1" x2="117.1" y2="91.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s04adbd88ed" gradientUnits="userSpaceOnUse" x1="101.6" y1="96.8" x2="110.8" y2="84.5"><stop stop-color="#e2d1dc"/><stop offset="1" stop-color="#f9e6e2"/></linearGradient>
 <polygon points="105.4,99.6 106.8,96.1 110.1,83.9 109.6,83.7 109.6,83.2 107.6,82.8 107.5,83.3 107.0,83.2 105.4,95.8" fill="url(#s04adbd88ed)" stroke="url(#s04adbd88ed)" stroke-width="0.5"/>
 <linearGradient id="s82a1cf9316" gradientUnits="userSpaceOnUse" x1="100.6" y1="96.2" x2="109.2" y2="84.5"><stop stop-color="#e2d1dc"/><stop offset="1" stop-color="#f8e4df"/></linearGradient>
@@ -1232,10 +1175,8 @@ expression: "export_svg(\"Graphics3D[Sphere[], ImageSize -> 200]\")"
 <polygon points="105.4,99.6 105.4,95.8 103.7,83.2 103.2,83.3 103.0,82.8 101.0,83.2 101.1,83.7 100.6,83.9 103.9,96.1" fill="url(#saf11422cb2)" stroke="url(#saf11422cb2)" stroke-width="0.5"/>
 <linearGradient id="s55a65b8085" gradientUnits="userSpaceOnUse" x1="102.4" y1="83.8" x2="100.9" y2="99.2"><stop stop-color="#f5dad5"/><stop offset="1" stop-color="#e2d1dc"/></linearGradient>
 <polygon points="105.4,99.6 104.9,95.8 101.6,83.6 101.1,83.7 100.8,83.3 98.9,83.9 99.1,84.4 98.6,84.6 103.5,96.3" fill="url(#s55a65b8085)" stroke="url(#s55a65b8085)" stroke-width="0.5"/>
-<line x1="101.8" y1="86.8" x2="109.4" y2="89.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s84036dfa9f" gradientUnits="userSpaceOnUse" x1="100.2" y1="84.3" x2="101.1" y2="99.9"><stop stop-color="#f3d6d1"/><stop offset="1" stop-color="#e2d1dc"/></linearGradient>
 <polygon points="105.4,99.6 104.4,95.9 99.5,84.2 99.1,84.4 98.7,84.0 96.9,84.9 97.1,85.3 96.7,85.6 103.0,96.6" fill="url(#s84036dfa9f)" stroke="url(#s84036dfa9f)" stroke-width="0.5"/>
-<line x1="94.4" y1="84.5" x2="101.8" y2="86.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sdff9909f54" gradientUnits="userSpaceOnUse" x1="96.9" y1="85.5" x2="103.9" y2="100.3"><stop stop-color="#f1d3ce"/><stop offset="1" stop-color="#e2d1dc"/></linearGradient>
 <polygon points="105.4,99.6 103.9,96.1 97.6,85.1 97.1,85.3 96.8,85.0 95.0,86.2 95.3,86.5 95.0,86.9 102.7,96.9" fill="url(#sdff9909f54)" stroke="url(#sdff9909f54)" stroke-width="0.5"/>
 <linearGradient id="s9d9bba6f1a" gradientUnits="userSpaceOnUse" x1="93.1" y1="89.9" x2="107.0" y2="94.0"><stop stop-color="#eecfcb"/><stop offset="1" stop-color="#e2d1dc"/></linearGradient>
@@ -1300,4 +1241,64 @@ expression: "export_svg(\"Graphics3D[Sphere[], ImageSize -> 200]\")"
 <polygon points="105.4,99.6 108.9,101.1 121.2,104.4 121.3,103.9 121.8,103.9 122.2,101.9 121.7,101.8 121.8,101.3 109.2,99.6" fill="url(#sfa5b73cf33)" stroke="url(#sfa5b73cf33)" stroke-width="0.5"/>
 <linearGradient id="s6074909f84" gradientUnits="userSpaceOnUse" x1="109.1" y1="105.2" x2="120.5" y2="97.6"><stop stop-color="#e2d1dc"/><stop offset="1" stop-color="#e2e1f2"/></linearGradient>
 <polygon points="105.4,99.6 109.1,100.6 121.6,102.3 121.7,101.8 122.2,101.7 122.4,99.6 121.9,99.6 121.8,99.1 109.2,99.1" fill="url(#s6074909f84)" stroke="url(#s6074909f84)" stroke-width="0.5"/>
+<line x1="196.7" y1="30.6" x2="199.0" y2="27.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="194.4" y1="33.4" x2="196.7" y2="30.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="192.0" y1="36.3" x2="194.4" y2="33.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="189.6" y1="39.3" x2="192.0" y2="36.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="133.9" y1="215.0" x2="134.1" y2="210.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="187.1" y1="42.3" x2="189.6" y2="39.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="134.1" y1="210.3" x2="134.4" y2="205.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="134.4" y1="205.5" x2="134.7" y2="200.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="184.5" y1="45.5" x2="187.1" y2="42.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="134.7" y1="200.6" x2="135.0" y2="195.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="181.9" y1="48.7" x2="184.5" y2="45.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="135.0" y1="195.6" x2="135.3" y2="190.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="179.2" y1="51.9" x2="181.9" y2="48.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="135.3" y1="190.5" x2="135.6" y2="185.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="176.5" y1="55.3" x2="179.2" y2="51.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="135.6" y1="185.2" x2="136.0" y2="179.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="1.0" y1="55.5" x2="7.1" y2="57.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="173.7" y1="58.8" x2="176.5" y2="55.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="136.0" y1="179.9" x2="136.3" y2="174.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="7.1" y1="57.4" x2="13.2" y2="59.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="13.2" y1="59.3" x2="19.4" y2="61.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="136.3" y1="174.5" x2="136.6" y2="168.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="170.8" y1="62.3" x2="173.7" y2="58.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="19.4" y1="61.2" x2="25.8" y2="63.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="136.6" y1="168.9" x2="137.0" y2="163.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="25.8" y1="63.2" x2="32.2" y2="65.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="167.8" y1="65.9" x2="170.8" y2="62.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="32.2" y1="65.2" x2="38.7" y2="67.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="137.0" y1="163.3" x2="137.3" y2="157.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="164.7" y1="69.7" x2="167.8" y2="65.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="38.7" y1="67.2" x2="45.3" y2="69.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="137.3" y1="157.5" x2="137.7" y2="151.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="45.3" y1="69.2" x2="52.0" y2="71.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="161.6" y1="73.5" x2="164.7" y2="69.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="52.0" y1="71.3" x2="58.8" y2="73.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="137.7" y1="151.5" x2="138.0" y2="145.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="58.8" y1="73.4" x2="65.7" y2="75.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="158.4" y1="77.5" x2="161.6" y2="73.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="138.0" y1="145.5" x2="138.4" y2="139.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="65.7" y1="75.6" x2="72.7" y2="77.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="72.7" y1="77.8" x2="79.8" y2="80.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="138.4" y1="139.3" x2="138.8" y2="132.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="155.1" y1="81.5" x2="158.4" y2="77.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="79.8" y1="80.0" x2="87.0" y2="82.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="138.8" y1="132.9" x2="139.2" y2="126.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="87.0" y1="82.2" x2="94.4" y2="84.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="151.7" y1="85.7" x2="155.1" y2="81.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="94.4" y1="84.5" x2="101.8" y2="86.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="139.2" y1="126.4" x2="139.6" y2="119.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="101.8" y1="86.8" x2="109.4" y2="89.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="148.2" y1="90.0" x2="151.7" y2="85.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="139.6" y1="119.8" x2="140.0" y2="113.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="109.4" y1="89.1" x2="117.1" y2="91.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="144.5" y1="94.4" x2="148.2" y2="90.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="117.1" y1="91.5" x2="124.9" y2="93.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="140.0" y1="113.0" x2="140.4" y2="106.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="124.9" y1="93.9" x2="132.8" y2="96.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="140.8" y1="98.9" x2="144.5" y2="94.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="140.4" y1="106.0" x2="140.8" y2="98.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="132.8" y1="96.4" x2="140.8" y2="98.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 </svg>

@@ -2625,6 +2625,21 @@ const SOLAR_COLORS_GRADIENT: [(f64, f64, f64); 5] = [
   (1., 0.820127, 0.126955),
 ];
 
+/// `"M10DefaultDensityGradient"`, the bands and `BarLegend` of contour
+/// plots saved by Mathematica 14.1 and earlier. The colors at `t = k/6`,
+/// measured from the explicit band colors of a saved seven-band
+/// `ContourPlot` (band `k` is filled with the gradient at `k/6`); the
+/// gradient between them is interpolated linearly.
+const M10_DEFAULT_DENSITY_GRADIENT: [(f64, f64, f64); 7] = [
+  (0.148, 0.33, 0.54),
+  (0.30974865788848305, 0.4125634260949941, 0.63698481453201),
+  (0.5843895977291731, 0.5090826062306998, 0.47553454957773855),
+  (0.859030537569863, 0.6056017863664056, 0.3140842846234671),
+  (0.9373277120464143, 0.7133192801160357, 0.4057159073438842),
+  (0.9812000666535532, 0.8230001666338831, 0.5417202066260149),
+  (1., 0.95, 0.75),
+];
+
 const TEMPERATURE_MAP_GRADIENT: [(f64, f64, f64); 13] = [
   (0.178927, 0.305394, 0.933501),
   (0.308746, 0.441842, 0.940894),
@@ -3816,6 +3831,7 @@ pub(crate) fn named_color_scheme(
     "SouthwestColors" => &SOUTHWEST_COLORS_GRADIENT,
     "ValentineTones" => &VALENTINE_TONES_GRADIENT,
     "WatermelonColors" => &WATERMELON_COLORS_GRADIENT,
+    "M10DefaultDensityGradient" => &M10_DEFAULT_DENSITY_GRADIENT,
     _ => return None,
   };
   Some(scheme)
