@@ -2,6 +2,14 @@
 
 # Unreleased
 
+- The per-cell rules of a `Grid`'s `Frame`, `Background`, `ItemStyle` and
+    `Alignment` accept positions counted from the end of a row or column
+    (`Frame -> {None, None, {{{1, 1}, {1, -1}} -> True}}`).
+- The font styles `"TR"`, `"TI"`, `"TB"`, `"TBI"` and their monospaced
+    (`"MR"`, …) and sans-serif (`"SR"`, …) counterparts set text in the face
+    they name.
+- `Style[Text[…], Bold]` draws a `Row` in the `Text` plain, as it does for
+    other content.
 - `ParametricPlot` and `PolarPlot` honor an explicit `PlotRangePadding`:
     it widens an explicit `PlotRange` and replaces the default margin
     around the curve, so primitives drawn just outside the range stay
