@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- The legacy `WorldPlot`` package loads: `WorldPlot` draws maps of the
+    countries in a list (`World` holds all of them), shaded by a function of
+    their names, under any projection, turned by `WorldRotation` and cut to
+    `WorldRange`, with grid, frame and background.
 - `VectorPlot3D` draws all arrows equally long, so only their color shows the
     magnitude, unless `VectorScaling -> Automatic` is given. The arrows have
     Wolfram's sizes and the range is widened to make room for them.
