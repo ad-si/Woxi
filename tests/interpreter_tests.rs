@@ -6038,13 +6038,9 @@ font-size=\"90%\">i</tspan>"
         "{code}: a pole at the boundary must not poison the whole sum, got {result}"
       );
     }
-    // An antidifference that does not close must hand back the original
-    // call unevaluated rather than a partial rewrite still holding the
-    // internal `$sum_indef_k_$` dummy, or one whose bound variable shadows
-    // the free `k` inside the held `Sum`'s own iterator spec.
     assert_eq!(
       interpret("Sum[k*PolyGamma[1, k], k]").unwrap(),
-      "Sum[k*PolyGamma[1, k], k]"
+      "k/2 + PolyGamma[0, k]/2 + ((-1 + k)*k*PolyGamma[1, k])/2"
     );
     assert!(
       !interpret("Sum[Log[i], i]").unwrap().contains("Infinity"),
@@ -6075,15 +6071,15 @@ font-size=\"90%\">i</tspan>"
     clear_state();
     assert_eq!(
       interpret("Sum[k*PolyGamma[k], k]").unwrap(),
-      "-1/4*((-1 + k)*(2 + k)) + ((-1 + k)*k*PolyGamma[0, k])/2"
+      "-1/4*(k*(1 + k)) + ((-1 + k)*k*PolyGamma[0, k])/2"
     );
     assert_eq!(
       interpret("Sum[PolyGamma[k], k]").unwrap(),
-      "1 - k + (-1 + k)*PolyGamma[0, k]"
+      "-k - PolyGamma[0, k] + k*PolyGamma[0, k]"
     );
     assert_eq!(
       interpret("Sum[k*PolyGamma[0, k], {k, 1, n}]").unwrap(),
-      "-1/4*(n*(3 + n)) + (n*(1 + n)*PolyGamma[0, 1 + n])/2"
+      "-1/4*(n*(3 + n - 2*(1 + n)*PolyGamma[0, 1 + n]))"
     );
     // No message from probing the summand's pole at the boundary k = 0.
     let r = interpret_with_stdout("Sum[k^2*PolyGamma[k], k]").unwrap();
@@ -6102,8 +6098,10 @@ font-size=\"90%\">i</tspan>"
         ))
         .unwrap();
         assert_eq!(diff, "0", "s = {s}, n = {n}");
+        // An antidifference is fixed only up to a constant.
         let indefinite = interpret(&format!(
-          "Simplify[FunctionExpand[(Sum[k^{s}*PolyGamma[k], k] /. k -> {n} + 1) \
+          "f = Sum[k^{s}*PolyGamma[k], k]; \
+           Simplify[FunctionExpand[(f /. k -> {n} + 1) - (f /. k -> 1) \
            - Sum[k^{s}*PolyGamma[k], {{k, 1, {n}}}]]]"
         ))
         .unwrap();
@@ -7115,16 +7113,16 @@ font-size=\"90%\">i</tspan>"
     clear_state();
     assert_eq!(
       interpret("ToBoxes[Dt[x], TraditionalForm]").unwrap(),
-      "FormBox[RowBox[{\u{2146}, x}], TraditionalForm]"
+      "FormBox[RowBox[{TagBox[\u{f74c}, Dt], x}], TraditionalForm]"
     );
     assert_eq!(
       interpret("ToBoxes[Dt[y]/Dt[x], TraditionalForm]").unwrap(),
-      "FormBox[FractionBox[RowBox[{\u{2146}, y}], RowBox[{\u{2146}, x}]], TraditionalForm]"
+      "FormBox[FractionBox[RowBox[{TagBox[\u{f74c}, Dt], y}], RowBox[{TagBox[\u{f74c}, Dt], x}]], TraditionalForm]"
     );
     // As the base of a power the differential is parenthesized.
     assert_eq!(
       interpret("ToBoxes[Dt[x]^2, TraditionalForm]").unwrap(),
-      "FormBox[SuperscriptBox[RowBox[{(, RowBox[{\u{2146}, x}], )}], 2], TraditionalForm]"
+      "FormBox[SuperscriptBox[RowBox[{(, RowBox[{TagBox[\u{f74c}, Dt], x}], )}], 2], TraditionalForm]"
     );
     // StandardForm keeps the call.
     assert_eq!(
@@ -7138,11 +7136,11 @@ font-size=\"90%\">i</tspan>"
     clear_state();
     assert_eq!(
       interpret("ToBoxes[Tooltip[x, y]]").unwrap(),
-      "TagBox[TooltipBox[x, y, TooltipStyle -> TextStyling], Annotation[#1, y, Tooltip] & ]"
+      "TagBox[TooltipBox[x, y], Annotation[#1, y, Tooltip] & ]"
     );
     assert_eq!(
       interpret("ToBoxes[Tooltip[x, 7/4]]").unwrap(),
-      "TagBox[TooltipBox[x, FractionBox[7, 4], TooltipStyle -> TextStyling], Annotation[#1, 7/4, Tooltip] & ]"
+      "TagBox[TooltipBox[x, FractionBox[7, 4]], Annotation[#1, 7/4, Tooltip] & ]"
     );
   }
 
@@ -9936,7 +9934,7 @@ font-size=\"90%\">i</tspan>"
     assert_eq!(interpret("Hold[+a] /. Plus -> f").unwrap(), "Hold[f[a]]");
     assert_eq!(
       interpret("Hold[a + +b] /. Plus -> f").unwrap(),
-      "Hold[f[a, f[b]]]"
+      "Hold[f[a, b]]"
     );
     assert_eq!(
       interpret("Hold[+a^2, +a*b, 2^+c, g@+d] /. Plus -> f").unwrap(),

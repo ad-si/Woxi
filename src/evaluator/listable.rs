@@ -345,12 +345,34 @@ pub fn thread_listable(
   name: &str,
   args: &[Expr],
 ) -> Result<Option<Expr>, InterpreterError> {
+  // NextPrime takes a list of steps itself, for every number.
+  if name == "NextPrime"
+    && let [numbers, Expr::List(_)] = args
+  {
+    let Expr::List(numbers) = numbers else {
+      return Ok(None);
+    };
+    return numbers
+      .iter()
+      .map(|n| {
+        crate::evaluator::evaluate_function_call_ast(
+          name,
+          &[n.clone(), args[1].clone()],
+        )
+      })
+      .collect::<Result<Vec<_>, _>>()
+      .map(|rows| Some(Expr::List(rows.into())));
+  }
   // Check if any argument is a list
   let has_list = args.iter().any(|a| matches!(a, Expr::List(_)));
   // Without lists, a Listable function threads over the values of its
   // associations, which must share their keys:
   // `<|"a" -> 1|> + 3` is `<|"a" -> 4|>`.
-  if !has_list && args.iter().any(|a| matches!(a, Expr::Association(_))) {
+  // (NextPrime threads over lists by its own definition only.)
+  if !has_list
+    && name != "NextPrime"
+    && args.iter().any(|a| matches!(a, Expr::Association(_)))
+  {
     return thread_over_associations(name, args);
   }
   if !has_list {
@@ -628,6 +650,19 @@ fn thread_over_associations(
       " are incompatible.".into(),
     ));
     crate::emit_message(&crate::syntax::format_message_pieces(&pieces));
+    // What stays of an Orderless call is in canonical order.
+    if matches!(name, "Plus" | "Times") {
+      let sorted = crate::evaluator::evaluate_function_call_ast(
+        "Sort",
+        &[Expr::List(args.to_vec().into())],
+      )?;
+      if let Expr::List(items) = &sorted {
+        return Ok(Some(Expr::FunctionCall {
+          name: name.to_string(),
+          args: items.clone(),
+        }));
+      }
+    }
     return Ok(Some(call));
   }
   let mut result = Vec::with_capacity(keys.len());
