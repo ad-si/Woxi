@@ -79,6 +79,30 @@ mod slice_density_plot3d {
       "{Graphics3D, True}"
     );
   }
+
+  // A range written from high to low spans the same box as the
+  // increasing one, for the slices and for the PlotRange alike.
+  #[test]
+  fn decreasing_iterator_range_spans_the_same_box() {
+    assert_eq!(
+      interpret(
+        "a = SliceDensityPlot3D[x + z, \"BackPlanes\", {x, -1, 1}, {y, -1, 1}, {z, 2, -2}, PlotPoints -> 3]; b = SliceDensityPlot3D[x + z, \"BackPlanes\", {x, -1, 1}, {y, -1, 1}, {z, -2, 2}, PlotPoints -> 3]; {Head[a], a === b, PlotRange /. AbsoluteOptions[a, PlotRange]}"
+      )
+      .unwrap(),
+      "{Graphics3D, True, {{-1., 1.}, {-1., 1.}, {-2., 2.}}}"
+    );
+  }
+
+  #[test]
+  fn decreasing_ranges_in_density_plot3d() {
+    assert_eq!(
+      interpret(
+        "DensityPlot3D[x y z, {x, 1, 0}, {y, 0, 1}, {z, 1, 0}, PlotPoints -> 3] === DensityPlot3D[x y z, {x, 0, 1}, {y, 0, 1}, {z, 0, 1}, PlotPoints -> 3]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
 }
 
 mod slice_contour_plot3d {
