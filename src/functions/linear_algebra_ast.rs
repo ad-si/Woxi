@@ -3430,6 +3430,14 @@ fn diagonal_element(expr: &Expr, i: usize, depth: usize) -> Option<Expr> {
 /// `array[[i, i, ..., i]]` for i = 1..min(dimensions). For a rank-1 vector
 /// this is the sum of all entries; for a matrix it is the usual trace. With a
 /// second argument f, the combining head f is used in place of Plus.
+/// The length of a row, `None` for an element that is no list.
+fn row_length(row: &Expr) -> Option<usize> {
+  match row {
+    Expr::List(items) => Some(items.len()),
+    _ => None,
+  }
+}
+
 pub fn tr_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 3 {
     return Err(InterpreterError::EvaluationError(
@@ -3488,6 +3496,21 @@ pub fn tr_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // `n` levels (default: all levels), i = 1..min(first n dimensions). For
     // n < rank each diagonal entry is the remaining sub-array (slice). A
     // rank-2 matrix with the default level reduces to the usual trace.
+    // The elements of a ragged list are combined as they are.
+    if args.len() <= 2
+      && let Expr::List(rows) = &args[0]
+      && let Some(length) = rows
+        .iter()
+        .map(row_length)
+        .reduce(|a, b| if a == b { a } else { Some(usize::MAX) })
+      && length == Some(usize::MAX)
+    {
+      crate::emit_message("Tr::rect: Nonrectangular tensor encountered.");
+      return crate::evaluator::evaluate_expr_to_expr(&Expr::CurriedCall {
+        func: Box::new(combine_head),
+        args: rows.to_vec(),
+      });
+    }
     let shape = array_shape(&args[0]);
     if shape.len() < 2 {
       return Ok(unevaluated());
@@ -3573,6 +3596,21 @@ pub fn identity_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// says otherwise, and n below that point is `::lowlen`.
 pub fn permutation_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("PermutationMatrix", args));
+  if let [Expr::FunctionCall { name, .. }, size] = args
+    && name == "Cycles"
+    && !matches!(size, Expr::Integer(1..))
+    && !matches!(size, Expr::Identifier(s) if s == "Automatic")
+    && !matches!(size, Expr::Rule { .. })
+  {
+    let held = call("PermutationMatrix", args.to_vec());
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "PermutationMatrix::intpa: Positive integer or Automatic expected at \
+       position 2 in ",
+      &held,
+      ".",
+    ));
+    return Ok(held);
+  }
   let (cycles, n) = match args {
     [list @ Expr::List(items)] => {
       if items.is_empty()
@@ -18166,6 +18204,23 @@ pub fn design_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let mut new_args = args.to_vec();
     new_args[0] = Expr::List(rows.into());
     return design_matrix_ast(&new_args);
+  }
+
+  // Data points without a coordinate cannot carry the variables.
+  let count = match &args[2] {
+    Expr::List(vs) => vs.len(),
+    _ => 1,
+  };
+  if data
+    .iter()
+    .all(|row| matches!(row, Expr::List(r) if r.is_empty()))
+    && !data.is_empty()
+  {
+    crate::emit_message(&format!(
+      "DesignMatrix::fitc: The number of coordinates (-1) is not equal to the \
+       number of variables ({count})."
+    ));
+    return Ok(unevaluated("DesignMatrix", args));
   }
 
   // Parse basis functions - can be single function or list

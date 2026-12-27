@@ -662,6 +662,46 @@ pub fn accumulate_ast(list: &Expr) -> Result<Expr, InterpreterError> {
       plus2(pattern.as_ref().clone(), replacement.as_ref().clone()),
     ));
   }
+  if let Expr::RuleDelayed {
+    pattern,
+    replacement,
+  } = list
+  {
+    return Ok(Expr::RuleDelayed {
+      pattern: pattern.clone(),
+      replacement: Box::new(crate::evaluator::evaluate_expr_to_expr(&plus2(
+        pattern.as_ref().clone(),
+        replacement.as_ref().clone(),
+      ))?),
+    });
+  }
+  // So are the sides of a relation, and the base and the exponent of a
+  // power.
+  let parts: Option<Vec<Expr>> = match list {
+    Expr::Comparison {
+      operands,
+      operators,
+    } if operators.windows(2).all(|w| w[0] == w[1]) => Some(operands.clone()),
+    Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::Power,
+      left,
+      right,
+    } => Some(vec![left.as_ref().clone(), right.as_ref().clone()]),
+    _ => None,
+  };
+  if let Some(parts) = parts {
+    let sums = accumulate_ast(&Expr::List(parts.into()))?;
+    let Expr::List(sums) = &sums else {
+      return Ok(call1("Accumulate", list.clone()));
+    };
+    return crate::evaluator::evaluate_expr_to_expr(&match list {
+      Expr::Comparison { operators, .. } => Expr::Comparison {
+        operands: sums.to_vec(),
+        operators: operators.clone(),
+      },
+      _ => call("Power", sums.to_vec()),
+    });
+  }
   // Determine the head to wrap the result in and the items to accumulate over.
   let (items, head): (&[Expr], Option<String>) = match list {
     Expr::List(items) => (items.as_slice(), None),

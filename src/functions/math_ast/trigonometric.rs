@@ -7048,7 +7048,15 @@ fn trig_degrees_ast(
   {
     return Ok(unevaluated(degrees_name, args));
   }
-  Ok(to_degree_form(&result))
+  // A hyperbolic function of an imaginary number of degrees takes radians.
+  let result = to_degree_form(&result);
+  if ["Sinh", "Cosh", "Tanh", "Coth", "Sech", "Csch"]
+    .iter()
+    .any(|h| super::numeric_utils::expr_contains_head(&result, h))
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&replace_degree(&result));
+  }
+  Ok(result)
 }
 
 /// `{name[e1], name[e2], …}`: the degree functions have no `Listable`
@@ -7101,32 +7109,63 @@ fn strip_degree_factor(call: &Expr) -> Option<Expr> {
 /// `f[u Degree]` becomes `fDegrees[u]` and a remaining `Degree` factor
 /// `Pi/180`, as wolframscript writes `D[SinDegrees[x], x]`.
 pub(crate) fn from_radian_form(e: &Expr) -> Result<Expr, InterpreterError> {
-  fn replace_degree(e: &Expr) -> Expr {
-    match e {
-      Expr::Constant(s) | Expr::Identifier(s) if s == "Degree" => times(vec![
-        div2(Expr::Integer(1), Expr::Integer(180)),
-        const_expr("Pi"),
-      ]),
-      Expr::FunctionCall { name, args } if !name.ends_with("Degrees") => {
-        Expr::FunctionCall {
-          name: name.clone(),
-          args: args.iter().map(replace_degree).collect::<Vec<_>>().into(),
-        }
-      }
-      Expr::BinaryOp { op, left, right } => Expr::BinaryOp {
-        op: *op,
-        left: Box::new(replace_degree(left)),
-        right: Box::new(replace_degree(right)),
-      },
-      Expr::UnaryOp { op, operand } => Expr::UnaryOp {
-        op: *op,
-        operand: Box::new(replace_degree(operand)),
-      },
-      _ => e.clone(),
-    }
-  }
   let e = crate::evaluator::evaluate_expr_to_expr(e)?;
   crate::evaluator::evaluate_expr_to_expr(&replace_degree(&to_degree_form(&e)))
+}
+
+/// Writes `Pi/180` for every `Degree` outside the degree functions.
+fn replace_degree(e: &Expr) -> Expr {
+  match e {
+    Expr::Constant(s) | Expr::Identifier(s) if s == "Degree" => times(vec![
+      div2(Expr::Integer(1), Expr::Integer(180)),
+      const_expr("Pi"),
+    ]),
+    Expr::FunctionCall { name, args } if !name.ends_with("Degrees") => {
+      Expr::FunctionCall {
+        name: name.clone(),
+        args: args.iter().map(replace_degree).collect::<Vec<_>>().into(),
+      }
+    }
+    Expr::BinaryOp { op, left, right } => Expr::BinaryOp {
+      op: *op,
+      left: Box::new(replace_degree(left)),
+      right: Box::new(replace_degree(right)),
+    },
+    Expr::UnaryOp { op, operand } => Expr::UnaryOp {
+      op: *op,
+      operand: Box::new(replace_degree(operand)),
+    },
+    _ => e.clone(),
+  }
+}
+
+/// Writes `f[u Degree]` for every degree function `fDegrees[u]` in `e`;
+/// `None` when there is none.
+pub(crate) fn to_radian_form(e: &Expr) -> Option<Expr> {
+  fn rewrite(e: &Expr, found: &std::cell::Cell<bool>) -> Expr {
+    if let Expr::FunctionCall { name, args } = e
+      && matches!(
+        name.as_str(),
+        "SinDegrees"
+          | "CosDegrees"
+          | "TanDegrees"
+          | "CotDegrees"
+          | "SecDegrees"
+          | "CscDegrees"
+      )
+      && let [u] = &args[..]
+    {
+      found.set(true);
+      return call1(
+        name.trim_end_matches("Degrees"),
+        times2(u.clone(), const_expr("Degree")),
+      );
+    }
+    crate::syntax::map_children(e, &|c| rewrite(c, found))
+  }
+  let found = std::cell::Cell::new(false);
+  let radians = rewrite(e, &found);
+  found.get().then_some(radians)
 }
 
 /// Rewrites every `f[u Degree]` (f a circular function) in `e` as

@@ -336,15 +336,83 @@ fn round_half_even_div(p: i128, d: i128) -> i128 {
 /// Remainder of the Gaussian division a / b (a, b as (re, im) integer pairs):
 /// r = a - b*Round[a/b], with the quotient rounded component-wise. `b` must be
 /// nonzero.
-fn gaussian_rem(a: (i128, i128), b: (i128, i128)) -> (i128, i128) {
+/// `None` when the numbers are too large for machine arithmetic.
+fn gaussian_rem(a: (i128, i128), b: (i128, i128)) -> Option<(i128, i128)> {
   let (ar, ai) = a;
   let (br, bi) = b;
-  let denom = br * br + bi * bi;
+  let denom = br.checked_mul(br)?.checked_add(bi.checked_mul(bi)?)?;
   // a * conj(b) = (ar*br + ai*bi) + (ai*br - ar*bi) i
-  let q_re = round_half_even_div(ar * br + ai * bi, denom);
-  let q_im = round_half_even_div(ai * br - ar * bi, denom);
+  let (qr, qi) = gaussian_mul_checked(a, (br, bi.checked_neg()?))?;
+  let q_re = round_half_even_div(qr, denom);
+  let q_im = round_half_even_div(qi, denom);
   // b*q = (br*q_re - bi*q_im) + (br*q_im + bi*q_re) i
-  (ar - (br * q_re - bi * q_im), ai - (br * q_im + bi * q_re))
+  let (pr, pi) = gaussian_mul_checked(b, (q_re, q_im))?;
+  Some((ar.checked_sub(pr)?, ai.checked_sub(pi)?))
+}
+
+/// `gaussian_rem` for numbers of any size.
+fn gaussian_rem_big(
+  a: &(BigInt, BigInt),
+  b: &(BigInt, BigInt),
+) -> (BigInt, BigInt) {
+  let denom: BigInt = &b.0 * &b.0 + &b.1 * &b.1;
+  // Round[n/d] = Floor[(2 n + d)/(2 d)]; ties do not matter for a gcd.
+  let nearest = |n: BigInt| -> BigInt {
+    num_traits::Euclid::div_euclid(&(n * 2 + &denom), &(&denom * 2))
+  };
+  let q_re = nearest(&a.0 * &b.0 + &a.1 * &b.1);
+  let q_im = nearest(&a.1 * &b.0 - &a.0 * &b.1);
+  (
+    &a.0 - (&b.0 * &q_re - &b.1 * &q_im),
+    &a.1 - (&b.0 * &q_im + &b.1 * &q_re),
+  )
+}
+
+/// `gaussian_gcd` for numbers whose products leave the machine range. The
+/// gcd is no larger than either number.
+fn gaussian_gcd_big(
+  mut a: (BigInt, BigInt),
+  mut b: (BigInt, BigInt),
+) -> (BigInt, BigInt) {
+  let zero = (BigInt::from(0), BigInt::from(0));
+  while b != zero {
+    let r = gaussian_rem_big(&a, &b);
+    a = b;
+    b = r;
+  }
+  a
+}
+
+fn gaussian_to_big(z: (i128, i128)) -> (BigInt, BigInt) {
+  (BigInt::from(z.0), BigInt::from(z.1))
+}
+
+/// LCM of Gaussian integers: (a / gcd(a, b)) * b, normalized to the
+/// canonical associate (Re > 0, Im >= 0). `(0, 0)` if any is zero.
+fn gaussian_lcm(numbers: &[(i128, i128)]) -> (BigInt, BigInt) {
+  let zero = (BigInt::from(0), BigInt::from(0));
+  let mut lcm = (BigInt::from(1), BigInt::from(0));
+  for &z in numbers {
+    let z = gaussian_to_big(z);
+    if z == zero {
+      return zero;
+    }
+    let g = gaussian_gcd_big(lcm.clone(), z.clone());
+    let norm: BigInt = &g.0 * &g.0 + &g.1 * &g.1;
+    let quotient = (
+      (&lcm.0 * &g.0 + &lcm.1 * &g.1) / &norm,
+      (&lcm.1 * &g.0 - &lcm.0 * &g.1) / &norm,
+    );
+    lcm = (
+      &quotient.0 * &z.0 - &quotient.1 * &z.1,
+      &quotient.0 * &z.1 + &quotient.1 * &z.0,
+    );
+  }
+  let nil = BigInt::from(0);
+  while !(lcm.0 > nil && lcm.1 >= nil) {
+    lcm = (-lcm.1, lcm.0); // multiply by i
+  }
+  lcm
 }
 
 /// Normalize a nonzero Gaussian integer to its canonical associate with
@@ -367,7 +435,13 @@ fn gaussian_normalize(mut g: (i128, i128)) -> (i128, i128) {
 /// GCD of two Gaussian integers via the Euclidean algorithm over Z[i].
 fn gaussian_gcd(mut a: (i128, i128), mut b: (i128, i128)) -> (i128, i128) {
   while b != (0, 0) {
-    let r = gaussian_rem(a, b);
+    let Some(r) = gaussian_rem(a, b) else {
+      let g = gaussian_gcd_big(gaussian_to_big(a), gaussian_to_big(b));
+      return match (i128::try_from(&g.0), i128::try_from(&g.1)) {
+        (Ok(re), Ok(im)) => gaussian_normalize((re, im)),
+        _ => (1, 0),
+      };
+    };
     a = b;
     b = r;
   }
@@ -385,7 +459,7 @@ fn gaussian_inverse(a: (i128, i128), m: (i128, i128)) -> Option<(i128, i128)> {
   let (mut r0, mut r1) = (a, m);
   let (mut s0, mut s1) = ((1i128, 0i128), (0i128, 0i128));
   while r1 != (0, 0) {
-    let rem = gaussian_rem(r0, r1);
+    let rem = gaussian_rem(r0, r1)?;
     // q = (r0 - rem) / r1, exact.
     let q = gaussian_exact_div(sub(r0, rem)?, r1);
     let s2 = sub(s0, gaussian_mul_checked(q, s1)?)?;
@@ -416,13 +490,6 @@ pub(crate) fn gaussian_square_free(z: (i128, i128)) -> Option<bool> {
   Some(factors.iter().all(|(_, e)| *e <= 1))
 }
 
-/// Product of two Gaussian integers.
-fn gaussian_mul(a: (i128, i128), b: (i128, i128)) -> (i128, i128) {
-  let (ar, ai) = a;
-  let (br, bi) = b;
-  (ar * br - ai * bi, ar * bi + ai * br)
-}
-
 /// Exact Gaussian division a / b, assuming b divides a evenly (b nonzero).
 fn gaussian_exact_div(a: (i128, i128), b: (i128, i128)) -> (i128, i128) {
   let (ar, ai) = a;
@@ -430,16 +497,6 @@ fn gaussian_exact_div(a: (i128, i128), b: (i128, i128)) -> (i128, i128) {
   let denom = br * br + bi * bi;
   // a * conj(b) / denom
   ((ar * br + ai * bi) / denom, (ai * br - ar * bi) / denom)
-}
-
-/// LCM of two Gaussian integers: (a / gcd(a, b)) * b, normalized to the
-/// canonical associate. `(0, 0)` if either operand is zero.
-fn gaussian_lcm(a: (i128, i128), b: (i128, i128)) -> (i128, i128) {
-  if a == (0, 0) || b == (0, 0) {
-    return (0, 0);
-  }
-  let g = gaussian_gcd(a, b);
-  gaussian_normalize(gaussian_mul(gaussian_exact_div(a, g), b))
 }
 
 /// Extract a Gaussian integer (re, im) from an expression, or None if it is not
@@ -686,7 +743,7 @@ fn gaussian_extended_gcd(
       std::mem::swap(&mut t0, &mut t1);
     }
     while r1 != (0, 0) {
-      let rem = gaussian_rem(r0, r1);
+      let rem = gaussian_rem(r0, r1)?;
       let q = gaussian_exact_div(sub(r0, rem)?, r1);
       (s0, s1) = (s1, sub(s0, gaussian_mul_checked(q, s1)?)?);
       (t0, t1) = (t1, sub(t0, gaussian_mul_checked(q, t1)?)?);
@@ -735,15 +792,11 @@ pub fn lcm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .collect::<Option<Vec<_>>>()
     && gs.iter().any(|(_, im)| *im != 0)
   {
-    let mut g = gs[0];
-    for &z in &gs[1..] {
-      g = gaussian_lcm(g, z);
+    let (re, im) = gaussian_lcm(&gs);
+    if im == BigInt::from(0) {
+      return Ok(bigint_to_expr(re));
     }
-    let (re, im) = gaussian_normalize(g);
-    if im == 0 {
-      return Ok(Expr::Integer(re));
-    }
-    let complex = call("Complex", vec![Expr::Integer(re), Expr::Integer(im)]);
+    let complex = call("Complex", vec![bigint_to_expr(re), bigint_to_expr(im)]);
     return crate::evaluator::evaluate_expr_to_expr(&complex);
   }
 
@@ -3936,9 +3989,10 @@ fn sum_of_two_squares_big(p: &BigInt) -> Option<(BigInt, BigInt)> {
 /// `{{5, 1}, {12, 1}}`. `k = 1` returns `{{n, 1}}` (no factoring). When the
 /// number already has `≤ k` distinct primes the full factorization is returned.
 ///
-/// Only non-negative `n` is handled: for negative `n` wolframscript's choice of
-/// which prime the sign attaches to is internal to its factoring algorithm and
-/// not reproducible, so that case is left unevaluated.
+/// The sign of a negative number goes to the cofactor when there is one and to
+/// the last prime power otherwise (`FactorInteger[-12, 3]` is
+/// `{{-3, 1}, {2, 2}}`). The numerator and the denominator of a fraction are
+/// factored on their own.
 fn factor_integer_partial(
   n_expr: &Expr,
   k_expr: &Expr,
@@ -3952,18 +4006,78 @@ fn factor_integer_partial(
     _ => return unevaluated(),
   };
 
-  // n must be a non-negative machine integer.
-  let n = match n_expr {
-    Expr::Integer(n) if *n >= 0 => *n,
-    _ => return unevaluated(),
+  let list_of = |pairs: Vec<(Expr, i128)>| {
+    Expr::List(
+      pairs
+        .into_iter()
+        .map(|(p, e)| Expr::List(vec![p, Expr::Integer(e)].into()))
+        .collect(),
+    )
   };
-
   // k == 1 never factors: report the number itself.
-  if k == 1 {
-    return Ok(Expr::List(
-      vec![Expr::List(vec![Expr::Integer(n), Expr::Integer(1)].into())].into(),
-    ));
+  if k == 1
+    && (matches!(n_expr, Expr::Integer(_))
+      || matches!(n_expr, Expr::FunctionCall { name, .. } if name == "Rational"))
+  {
+    return Ok(list_of(vec![(n_expr.clone(), 1)]));
   }
+  if let Expr::FunctionCall { name, args } = n_expr
+    && name == "Rational"
+    && let [Expr::Integer(p), Expr::Integer(q)] = &args[..]
+    && *q > 1
+  {
+    let part = |n: i128| -> Option<Vec<(i128, i128)>> {
+      let factored =
+        factor_integer_partial(&Expr::Integer(n), &Expr::Integer(k)).ok()?;
+      let Expr::List(items) = &factored else {
+        return None;
+      };
+      items
+        .iter()
+        .map(|item| match item {
+          Expr::List(pair) => match &pair[..] {
+            [Expr::Integer(p), Expr::Integer(e)] => Some((*p, *e)),
+            _ => None,
+          },
+          _ => None,
+        })
+        .collect()
+    };
+    let (Some(above), Some(below)) = (part(p.abs()), part(*q)) else {
+      return unevaluated();
+    };
+    let mut pairs: Vec<(Expr, i128)> = above
+      .into_iter()
+      .filter(|(p, _)| *p != 1)
+      .map(|(p, e)| (Expr::Integer(p), e))
+      .collect();
+    let count = below.len();
+    let p_negative = *p < 0;
+    for (i, (p, e)) in below.into_iter().enumerate() {
+      if p_negative && i + 1 == count {
+        let Some(value) = u32::try_from(e).ok().and_then(|e| p.checked_pow(e))
+        else {
+          return unevaluated();
+        };
+        pairs.push((make_rational(-1, value), 1));
+      } else {
+        pairs.push((Expr::Integer(p), -e));
+      }
+    }
+    pairs.sort_by(|(a, _), (b, _)| {
+      let value = |e: &Expr| {
+        crate::functions::math_ast::try_eval_to_f64(e).unwrap_or(f64::NAN)
+      };
+      value(a).total_cmp(&value(b))
+    });
+    return Ok(list_of(pairs));
+  }
+  let Expr::Integer(signed) = n_expr else {
+    return unevaluated();
+  };
+  let Some(n) = signed.checked_abs() else {
+    return unevaluated();
+  };
 
   // Fully factor, then extract the (prime, exponent) pairs (sorted ascending by
   // prime, which `factor_integer_i128` already guarantees).
@@ -3989,7 +4103,7 @@ fn factor_integer_partial(
   };
 
   let m = pairs.len() as i128;
-  let result_pairs: Vec<(i128, i128)> = if m <= k {
+  let mut result_pairs: Vec<(i128, i128)> = if m <= k {
     // Already few enough distinct primes — full factorization.
     pairs
   } else {
@@ -4003,9 +4117,18 @@ fn factor_integer_partial(
     }
     let mut out = vec![(cofactor, 1)];
     out.extend_from_slice(&pairs[n_combine..]);
+    if *signed < 0 {
+      out[0].0 = -cofactor;
+    }
     out.sort_by_key(|&(p, _)| p);
     out
   };
+  if *signed < 0
+    && m <= k
+    && let Some((p, e)) = result_pairs.pop()
+  {
+    result_pairs.insert(0, (-p.pow(e as u32), 1));
+  }
 
   Ok(Expr::List(
     result_pairs

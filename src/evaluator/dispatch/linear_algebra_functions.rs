@@ -1009,9 +1009,11 @@ pub fn dispatch_linear_algebra_functions(
     // list nor SparseArray) stays unevaluated with wolframscript's message.
     "IdentityMatrix"
       if args.len() == 2
-        && !matches!(&args[1], Expr::List(_))
         && option_rule_value(&args[1], "TargetStructure").is_none() =>
     {
+      if matches!(&args[1], Expr::Identifier(s) if s == "List") {
+        return Some(evaluate_function_call_ast(name, &args[..1]));
+      }
       let call = unevaluated("IdentityMatrix", args);
       // A symbolic size holds the call silently.
       if !crate::functions::predicate_ast::is_numeric_q(&args[0])
@@ -4606,7 +4608,6 @@ pub fn dispatch_linear_algebra_functions(
     }
     // FourierMatrix[n] — discrete Fourier transform matrix
     // Entry (j,k) = omega^((j-1)*(k-1)) / sqrt(n), omega = e^(2*pi*i/n)
-    // Uses Cos + I*Sin for exact symbolic results
     "FourierMatrix" if args.len() == 1 => {
       if let Some(n) = expr_to_i128(&args[0])
         && n > 0
@@ -4634,19 +4635,25 @@ pub fn dispatch_linear_algebra_functions(
               // entry = 1/sqrt(n)
               row.push(inv_sqrt_n.clone());
             } else {
-              // angle = 2*Pi*exp/n, compute (Cos[angle] + I*Sin[angle]) / Sqrt[n]
-              // Simplify the fraction 2*exp/n
-              let (snum, sden) = rat_reduce(2 * exp, n as i128);
-              let angle = if sden == 1 {
-                times(vec![int(snum), id_expr("Pi")])
-              } else {
-                let frac = call("Rational", vec![int(snum), int(sden)]);
-                times(vec![frac, id_expr("Pi")])
-              };
-              // Build (Cos[angle] + I*Sin[angle]) / Sqrt[n]
-              let cos_part = call1("Cos", angle.clone());
-              let sin_part = times(vec![id_expr("I"), call1("Sin", angle)]);
-              let omega = plus(vec![cos_part, sin_part]);
+              // E^(I angle) / Sqrt[n] with the angle 2 Pi exp/n in (-Pi, Pi].
+              let turns = 2 * exp;
+              let size = n as i128;
+              let (snum, sden) = rat_reduce(
+                if turns > size {
+                  turns - 2 * size
+                } else {
+                  turns
+                },
+                size,
+              );
+              let omega = pow(
+                const_expr("E"),
+                times(vec![
+                  crate::functions::math_ast::make_rational(snum, sden),
+                  id_expr("I"),
+                  const_expr("Pi"),
+                ]),
+              );
               let entry = times(vec![omega, inv_sqrt_n.clone()]);
               row.push(entry);
             }

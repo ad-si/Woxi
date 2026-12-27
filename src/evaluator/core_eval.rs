@@ -1484,7 +1484,7 @@ fn malformed_sum_iterators(name: &str, args: &[Expr]) -> Option<Expr> {
   }
   // A number is no iterator: the summand of a call without one is evaluated.
   if matches!(name, "Sum" | "Product")
-    && args[1..].iter().any(|a| {
+    && args.iter().skip(1).any(|a| {
       matches!(a, Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_))
     })
   {

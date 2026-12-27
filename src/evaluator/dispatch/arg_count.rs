@@ -4190,7 +4190,11 @@ pub fn check_argument_kind(
         }
       }
       let a = &args[0];
-      let ok = nested_numbers(a, &real_number);
+      let ok = nested_numbers(a, &|e| {
+        real_number(e)
+          || crate::functions::predicate_ast::is_numeric_q(e)
+            && crate::functions::math_ast::try_eval_to_f64(e).is_some()
+      });
       (!ok).then(|| a.clone())
     }
     "RemoveDiacritics" | "WordFrequency" if !args.is_empty() => {
@@ -4266,7 +4270,18 @@ pub fn check_argument_kind(
       .then(|| a.clone())
     }
     // A list must hold real numbers only, in a vector or a matrix.
-    "TrimmedMean" | "WinsorizedMean" if !args.is_empty() => {
+    "TrimmedMean" | "WinsorizedMean" | "TrimmedVariance"
+    | "WinsorizedVariance"
+      if !args.is_empty() =>
+    {
+      // (The rows have one length.)
+      let ragged = matches!(&args[0], Expr::List(rows)
+        if rows.iter().any(|r| matches!(r, Expr::List(_)))
+          && rows.windows(2).any(|w| match (&w[0], &w[1]) {
+            (Expr::List(a), Expr::List(b)) => a.len() != b.len(),
+            _ => true,
+          }));
+
       fn real_array(e: &Expr) -> bool {
         match e {
           Expr::List(items) => items.iter().all(real_array),
@@ -4274,7 +4289,11 @@ pub fn check_argument_kind(
         }
       }
       let a = &args[0];
-      (matches!(a, Expr::List(_)) && !real_array(a)).then(|| a.clone())
+      (ragged
+        || name.ends_with("Mean")
+          && matches!(a, Expr::List(_))
+          && !real_array(a))
+      .then(|| a.clone())
     }
     // A location is a position, a list of them, an entity or another Geo
     // object.
@@ -4995,7 +5014,12 @@ pub fn check_argument_kind(
       if args.len() == 3
         && !matches!(&args[2], Expr::Integer(_) | Expr::List(_))
         && !matches!(&args[2], Expr::Identifier(s) if s == "All")
-        && !matches!(&args[2], Expr::FunctionCall { name, .. } if name == "Span") =>
+        && !matches!(&args[2], Expr::FunctionCall { name, .. } if name == "Span")
+        || args.len() == 3
+          && matches!(&args[2], Expr::List(_))
+          && matches!(&args[1], Expr::Integer(_) | Expr::FunctionCall { .. })
+          && !matches!(&args[1], Expr::FunctionCall { name, .. }
+            if name != "Span") =>
     {
       return {
         crate::emit_message(&crate::syntax::format_message_pieces(&[
@@ -5603,7 +5627,7 @@ pub fn check_argument_kind(
     "RotationMatrix" if args.len() == 2 => {
       let axis = &args[1];
       let plane = matches!(axis, Expr::List(p)
-        if p.len() == 2 && p.iter().all(is_list));
+        if p.len() == 2 && p.iter().any(is_list));
       (!plane && matches!(axis, Expr::List(v) if v.len() != 3))
         .then(|| axis.clone())
     }
@@ -6501,7 +6525,8 @@ pub fn check_argument_kind(
         " is not a valid dataset or list of datasets.".to_string(),
       ),
     ],
-    "TrimmedMean" | "WinsorizedMean" => vec![
+    "TrimmedMean" | "WinsorizedMean" | "TrimmedVariance"
+    | "WinsorizedVariance" => vec![
       MessagePiece::Text(format!("{name}::arg1: The first argument ")),
       MessagePiece::Expr(&bad),
       MessagePiece::Text(

@@ -1412,6 +1412,28 @@ pub fn dispatch_polynomial_functions(
         &args[..3],
       ));
     }
+    // A numeric power is a variable nothing depends on: the first
+    // divisor divides everything.
+    "PolynomialReduce"
+      if args.len() == 3
+        && let Expr::List(divisors) = &args[1]
+        && let Some(first) = divisors.first()
+        && crate::functions::symbolic_sums::as_power(&args[2]).is_some()
+        && crate::functions::predicate_ast::is_numeric_q(&args[2]) =>
+    {
+      let quotient = match crate::evaluator::evaluate_function_call_ast(
+        "Divide",
+        &[args[0].clone(), first.clone()],
+      ) {
+        Ok(q) => q,
+        Err(e) => return Some(Err(e)),
+      };
+      let mut quotients = vec![quotient];
+      quotients.resize(divisors.len(), Expr::Integer(0));
+      return Some(Ok(Expr::List(
+        vec![Expr::List(quotients.into()), Expr::Integer(0)].into(),
+      )));
+    }
     "PolynomialReduce" if args.len() == 3 => {
       return Some(crate::functions::polynomial_ast::polynomial_reduce_ast(
         args,

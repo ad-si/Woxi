@@ -2612,7 +2612,15 @@ fn covariance_two(xs: &[Expr], ys: &[Expr]) -> Result<Expr, InterpreterError> {
 /// distribution or a time series is a call and has rules of its own.)
 fn refuse_unpaired_data(name: &str, args: &[Expr]) -> bool {
   let unpaired = match args {
-    [Expr::List(a), Expr::List(b)] => a.len() != b.len(),
+    [Expr::List(a), Expr::List(b)] => {
+      let ragged = |rows: &[Expr]| {
+        rows.windows(2).any(|w| match (&w[0], &w[1]) {
+          (Expr::List(x), Expr::List(y)) => x.len() != y.len(),
+          _ => false,
+        })
+      };
+      a.len() != b.len() || ragged(a) || ragged(b)
+    }
     [a, b] => ![a, b]
       .iter()
       .any(|e| matches!(e, Expr::FunctionCall { .. })),

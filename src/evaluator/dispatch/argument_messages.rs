@@ -1006,7 +1006,8 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       })
     }
     ("StringTake" | "StringDrop", [Expr::String(_) | Expr::List(_), spec])
-      if string_part_expected(spec) =>
+      if string_part_expected(spec)
+        || name == "StringTake" && string_parts_mixed(spec) =>
     {
       let (tag, or_list) = if name == "StringTake" {
         ("mseqs", " or a list of sequence specifications")
@@ -1591,6 +1592,13 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[bad],
       ))
     }
+    // (A numeric power is taken as a variable.)
+    ("PolynomialReduce", [_, Expr::List(_), vars])
+      if crate::functions::symbolic_sums::as_power(vars).is_some()
+        && crate::functions::predicate_ast::is_numeric_q(vars) =>
+    {
+      None
+    }
     ("PolynomialReduce", [_, _, vars, ..])
       if !super::arg_count::is_option_arg(vars) =>
     {
@@ -1947,20 +1955,57 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         point.len()
       ))
     }
+    ("AngleVector", [Expr::List(center), _]) if center.len() != 2 => {
+      Some(format_message_slots(
+        "AngleVector::dim: {} is not a vector of dimension 2.",
+        &[&args[0]],
+      ))
+    }
+    (
+      "AngleVector",
+      [angle @ Expr::List(parts)] | [_, angle @ Expr::List(parts)],
+    ) if parts.len() != 2 => Some(format_message_slots(
+      &format!(
+        "AngleVector::ara: {{}} is not a valid angle or {}radius, angle{} \
+           specification.",
+        '{', '}'
+      ),
+      &[angle],
+    )),
+    ("FindRoot", [_, spec @ Expr::List(parts), ..])
+      if parts.len() > 2
+        && parts[1..].iter().any(|v| matches!(v, Expr::List(_)))
+        && !parts[1..].iter().all(|v| matches!(v, Expr::List(_))) =>
+    {
+      Some(format_message_slots(
+        "FindRoot::scdims: Values given in search specification {} do not \
+         have consistent dimensions.",
+        &[spec],
+      ))
+    }
     ("ListConvolve" | "ListCorrelate", [_, _, overhang, ..])
-      if overhang_zero(overhang) =>
+      if overhang_zero(overhang)
+        || matches!(args, [Expr::List(_), Expr::List(_), ..])
+          && !super::arg_count::is_option_arg(overhang)
+          && overhang_invalid(overhang) =>
     {
       // ListConvolve states them as those of the ListCorrelate it does.
+      let negated = |e: &Expr| {
+        crate::evaluator::evaluate_expr_to_expr(&crate::helpers::neg(e.clone()))
+          .unwrap_or_else(|_| e.clone())
+      };
       let shown = match overhang {
         Expr::List(items) if name == "ListConvolve" => Expr::List(
           items
             .iter()
             .map(|e| match e {
               Expr::Integer(n) => Expr::Integer(-n),
-              other => other.clone(),
+              other => negated(other),
             })
             .collect(),
         ),
+        Expr::Identifier(_) | Expr::Integer(_) => overhang.clone(),
+        other if name == "ListConvolve" => negated(other),
         other => other.clone(),
       };
       Some(format_message_slots(
@@ -2000,14 +2045,19 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[coefficients, &call()],
       ))
     }
-    ("Differences", [data, ..])
-      if matches!(data, Expr::BinaryOp { .. })
+    ("Differences" | "Ratios", [data, ..])
+      if name == "Differences"
+        && (matches!(data, Expr::BinaryOp { .. })
+          || matches!(data, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Plus" | "Times" | "Power")))
         || matches!(data, Expr::FunctionCall { name, .. }
-          if matches!(name.as_str(), "Plus" | "Times" | "Power")) =>
+          if name == "Interval") =>
     {
       Some(format_message_slots(
-        "Differences::listrp: List, SparseArray object or structured array \
-         expected at position 1 in {}.",
+        &format!(
+          "{name}::listrp: List, SparseArray object or structured array \
+           expected at position 1 in {{}}."
+        ),
         &[&call()],
       ))
     }
@@ -2432,6 +2482,25 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       Some(format_message_slots(
         &format!("{name}::idir: Direction vector {{}} has zero magnitude."),
         &[zero],
+      ))
+    }
+    ("RotationMatrix", [_, axis @ Expr::List(pair)])
+      if pair.len() == 2
+        && pair.iter().any(|v| matches!(v, Expr::List(_)))
+        && !pair.iter().all(|v| matches!(v, Expr::List(_))) =>
+    {
+      Some(format_message_slots(
+        "RotationMatrix::inpf2: {} is not a vector or a list of two vectors.",
+        &[axis],
+      ))
+    }
+    ("RotationMatrix", [_, Expr::List(pair)])
+      if let [u @ Expr::List(a), v @ Expr::List(b)] = &pair[..]
+        && a.len() != b.len() =>
+    {
+      Some(format_message_slots(
+        "RotationMatrix::idim: {} and {} must have the same length.",
+        &[u, v],
       ))
     }
     ("RotationMatrix", [_, axis @ Expr::List(items)])
@@ -3320,6 +3389,14 @@ fn uneven_points(points: &[Expr]) -> bool {
 }
 
 /// Is there a zero among the overhangs of a list convolution?
+fn overhang_invalid(overhang: &Expr) -> bool {
+  match overhang {
+    Expr::Integer(n) => *n == 0 || i64::try_from(*n).is_err(),
+    Expr::List(items) => items.iter().any(overhang_invalid),
+    _ => true,
+  }
+}
+
 fn overhang_zero(overhang: &Expr) -> bool {
   match overhang {
     Expr::Integer(0) => true,
@@ -3618,6 +3695,20 @@ fn string_part_expected(spec: &Expr) -> bool {
     }
     one => wrong(one),
   }
+}
+
+/// A list of sequence specifications with something in it that is none.
+fn string_parts_mixed(spec: &Expr) -> bool {
+  fn wrong(e: &Expr) -> bool {
+    match e {
+      Expr::List(parts) => parts
+        .iter()
+        .any(|p| !matches!(p, Expr::List(_)) && wrong(p)),
+      Expr::FunctionCall { name, .. } => name != "UpTo" && name != "Span",
+      other => string_part_expected(other),
+    }
+  }
+  matches!(spec, Expr::List(items) if items.iter().any(wrong))
 }
 
 /// A nonnegative real number.

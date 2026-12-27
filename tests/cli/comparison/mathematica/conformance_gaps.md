@@ -17299,3 +17299,28 @@ Found with seed 1120:
 - `Inverse[{{1, 2}, {3, 3}}, Modulus -> 12]` names `2/3` in `::nmod`.
 - `D[Limit[Sin[x], {x, 4, 10}], x]` stays unevaluated.
 - `x*Sqrt[2, 2]` keeps `x` in front.
+
+Found with seed 1121:
+
+- `CenteredInterval` stays as it is; wolframscript stores the center and the
+  radius as scaled integers (`CenteredInterval[{{5, 0, 0, -30}, 63}]`).
+- `SinDegrees[x + I]` is `I*Sinh[Pi/180 - I/180*Pi*x]`; the integrals of
+  `TanDegrees` and `SecDegrees` are written differently.
+- `Simplify[4 Sqrt[2] - 8 Sqrt[31]]` takes the 4 out.
+- `Series[(Sin[x] - x)/x^3, x -> 0]` has one order more.
+- `Maximize[1/x, x, Integers]` is `{Infinity, {x -> 0}}` after `::natt`.
+- `LaplaceTransform[Cosh[a t], t, Sqrt[2]/x]` simplifies the result.
+- `Solve` with a `Modulus` and parameters in the equations.
+- `Sum[(k + 1)/k, {k, 9, n}]` is one fraction, and `Sum[k (1/3)^k, {k, 2.5,
+  Infinity}]` is evaluated.
+- `Integrate[f, x, x]` simplifies the second integral.
+- `FactorSquareFree` with an `Extension` keeps the content.
+- `Accumulate[a <= b < c]` adds up the operators as well.
+- `EigenvectorCentrality` differs in the last digits.
+- `FindRoot` with inconsistent start values repeats `::scdims`.
+- `FullSimplify[(1 + Sin[t])^2 + Cos[t]^4]` keeps the square of the sum.
+- `DiscreteAsymptotic[2^n, 2^n, n -> Infinity]` reports `::optx`,
+  `NSum` of an unknown function `::nsnum`, and `MusicChord` with invalid
+  arguments `::passc` and `::pvinv2`.
+- `ConnectedComponents` starts a component at another vertex.
+- `Solve[Cos[t] == Sin[t + 2 Pi/5], t]` writes the solutions with `ArcTan`.

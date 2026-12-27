@@ -16188,6 +16188,23 @@ fn compute_moment_of_inertia(
 ) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("MomentOfInertia", args));
   let Some(dim) = moment_region_dim(region) else {
+    // A number, a list or a function of numbers is no region.
+    let region_like = match region {
+      Expr::FunctionCall { name, .. } => {
+        crate::evaluator::is_known_wolfram_function(name)
+          && !crate::evaluator::attributes::get_builtin_attributes(name)
+            .contains(crate::evaluator::attributes::Attributes::NumericFunction)
+      }
+      Expr::Identifier(_) => true,
+      _ => false,
+    };
+    if !region_like {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "MomentOfInertia::reg: ",
+        region,
+        " is not a correctly specified region.",
+      ));
+    }
     return unevaluated();
   };
   let vector = |e: &Expr| match e {

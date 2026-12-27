@@ -17952,10 +17952,21 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     return Ok(id_expr("ComplexInfinity"));
   }
   // E raised to a power series is a power series (`Exp[s]`).
-  if matches!(base, Expr::Constant(c) | Expr::Identifier(c) if c == "E")
-    && matches!(exp, Expr::FunctionCall { name, .. } if name == "SeriesData")
-    && let Some(series) =
+  let is_series = |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "SeriesData");
+  if is_series(exp)
+    && let Some(series) = if matches!(base, Expr::Constant(c) | Expr::Identifier(c) if c == "E")
+    {
       crate::functions::calculus_ast::function_of_series("Exp", exp)
+    } else {
+      crate::functions::calculus_ast::power_to_series(base, exp)
+    }
+  {
+    return Ok(series);
+  }
+  if is_series(base)
+    && !matches!(exp, Expr::Integer(_))
+    && let Some(series) =
+      crate::functions::calculus_ast::power_of_series(base, exp)
   {
     return Ok(series);
   }

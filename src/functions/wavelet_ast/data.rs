@@ -39,6 +39,23 @@ fn num(e: &Expr) -> Option<f64> {
   crate::functions::math_ast::expr_to_num(e)
 }
 
+/// `SymletWavelet::word` for a wavelet with an order that is none.
+fn report_wavelet_order(wavelet: &Expr) {
+  if let Expr::FunctionCall { name, args } = wavelet
+    && name == "SymletWavelet"
+    && let [order] = &args[..]
+    && !matches!(order, Expr::Integer(1..=20))
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "{name}::word: The specified order {{}} should be a positive machine \
+         integer less than or equal to 20."
+      ),
+      &[order],
+    ));
+  }
+}
+
 pub fn wind_to_expr(wind: &[u8]) -> Expr {
   Expr::List(
     wind
@@ -579,6 +596,7 @@ pub fn wavelet_transform_ast(
     None => default_wavelet,
   };
   let Some(spec) = parse_discrete_wavelet(&wavelet_expr) else {
+    report_wavelet_order(&wavelet_expr);
     crate::emit_message(&crate::syntax::format_message_slots(
       &format!(
         "{fname}::bdwave: The wavelet specification {{}} cannot be used to \
@@ -721,6 +739,7 @@ pub fn inverse_wavelet_transform_ast(
     Some(w) => (*w).clone(),
   };
   let Some(spec) = parse_discrete_wavelet(&wavelet_expr) else {
+    report_wavelet_order(&wavelet_expr);
     crate::emit_message(&crate::syntax::format_message_slots(
       &format!(
         "{fname}::bdwave: The wavelet specification {{}} cannot be used to \
@@ -1700,7 +1719,8 @@ pub fn wavelet_best_basis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if !dwd.kind.is_packet() {
     crate::emit_message(&format!(
-      "{fname}::invtrans: The wavelet data should come from a wavelet packet transform."
+      "{fname}::wtrans: DiscreteWaveletData was not computed using a wavelet \
+       packet transform."
     ));
     return Ok(unevaluated(fname, args));
   }

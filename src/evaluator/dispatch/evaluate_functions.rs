@@ -10031,16 +10031,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       // supported only on the dominant strongly-connected component. Vertices
       // outside it — and every vertex of an acyclic graph — get 0.
       let mut in_adj = vec![vec![0.0_f64; n]; n];
-      let mut has_self = vec![false; n];
       for e in edges {
         if let Some((u, v, _)) = crate::functions::graph::edge_endpoints(e)
           && let (Some(&i), Some(&j)) =
             (idx.get(&expr_to_string(&u)), idx.get(&expr_to_string(&v)))
         {
           in_adj[j][i] += 1.0; // edge i -> j is an in-edge to j
-          if i == j {
-            has_self[i] = true;
-          }
         }
       }
       // Strongly-connected components come from ConnectedComponents.
@@ -10064,8 +10060,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       let mut best_lambda = 0.0_f64;
       let mut best: Vec<(Vec<usize>, Vec<f64>)> = Vec::new();
       for scc in &sccs {
-        let cyclic = scc.len() > 1 || (scc.len() == 1 && has_self[scc[0]]);
-        if !cyclic {
+        if scc.len() < 2 {
           continue;
         }
         let sub: Vec<Vec<f64>> = scc
@@ -13583,14 +13578,70 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           } else {
             (Expr::Integer(-1), Expr::Integer(1))
           };
-          let cond_lo = Expr::Comparison {
-            operands: vec![x.clone(), lo.clone()],
-            operators: vec![ComparisonOp::Less],
+          let compare = |a: Expr, op: ComparisonOp, b: Expr| Expr::Comparison {
+            operands: vec![a, b],
+            operators: vec![op],
           };
-          let cond_hi = Expr::Comparison {
-            operands: vec![x.clone(), hi.clone()],
-            operators: vec![ComparisonOp::Greater],
+          let zero = Expr::Integer(0);
+          let number = crate::functions::predicate_ast::is_numeric_q;
+          let mut cond_lo = compare(x.clone(), ComparisonOp::Less, lo.clone());
+          let mut cond_hi =
+            compare(x.clone(), ComparisonOp::Greater, hi.clone());
+          // Below and above the bounds there may be other values.
+          let (below, above) = match fargs.get(2) {
+            Some(Expr::List(values)) if values.len() == 2 => {
+              (values[0].clone(), values[1].clone())
+            }
+            _ => (lo.clone(), hi.clone()),
           };
+          // A piece that is 0 joins what is left over.
+          let is_zero = |e: &Expr| matches!(e, Expr::Integer(0));
+          if number(&lo) && number(&hi) && is_zero(&below) != is_zero(&above) {
+            let inside = Expr::Comparison {
+              operands: vec![lo, x.clone(), hi],
+              operators: vec![ComparisonOp::LessEqual, ComparisonOp::LessEqual],
+            };
+            let (value, condition) = if is_zero(&below) {
+              (above, cond_hi)
+            } else {
+              (below, cond_lo)
+            };
+            let outer =
+              (value, evaluate_expr_to_expr(&call1("Simplify", condition))?);
+            let pairs = [outer, (x, inside)];
+            if let Some(result) =
+              crate::functions::calculus_ast::canonical_piecewise(
+                &pairs, &zero,
+              )?
+            {
+              return Ok(result);
+            }
+            let cases: Vec<Expr> = pairs
+              .into_iter()
+              .map(|(v, c)| Expr::List(vec![v, c].into()))
+              .collect();
+            return evaluate_expr_to_expr(&call(
+              "Piecewise",
+              vec![Expr::List(cases.into()), zero],
+            ));
+          }
+          if !number(&lo) && !number(&hi) {
+            let left = minus2(lo, x.clone());
+            cond_lo =
+              compare(left.clone(), ComparisonOp::Greater, zero.clone());
+            cond_hi = call(
+              "And",
+              vec![
+                compare(
+                  minus2(hi, x.clone()),
+                  ComparisonOp::Less,
+                  zero.clone(),
+                ),
+                compare(left, ComparisonOp::LessEqual, zero),
+              ],
+            );
+          }
+          let (lo, hi) = (below, above);
           let pw = call(
             "Piecewise",
             vec![
@@ -19999,6 +20050,22 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
       _ => nonreal(e),
     }
   };
+  let no_variable = |e: &Expr| {
+    crate::functions::predicate_ast::is_numeric_q(e)
+      || matches!(e, Expr::Comparison { .. })
+      || matches!(e, Expr::FunctionCall { name, .. }
+        if name == "Plus" || name == "Times")
+      || matches!(
+        e,
+        Expr::BinaryOp {
+          op: BinaryOperator::Plus
+            | BinaryOperator::Minus
+            | BinaryOperator::Times
+            | BinaryOperator::Divide,
+          ..
+        }
+      )
+  };
   match (name, args) {
     ("Clip", [value, bounds, rest @ ..]) if rest.len() <= 1 => {
       if complex(value) && !pair(bounds) || complex(bounds) {
@@ -20079,7 +20146,18 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
         shown(m)
       ))
     }
-    ("Eliminate" | "ApartSquareFree", [_, var])
+    ("Eliminate", [_, spec])
+      if let Some(var) = match spec {
+        Expr::List(items) => items.iter().find(|v| no_variable(v)),
+        one => no_variable(one).then_some(one),
+      } =>
+    {
+      Some(format!(
+        "General::ivar: {} is not a valid variable.",
+        shown(var)
+      ))
+    }
+    ("ApartSquareFree", [_, var])
       if matches!(
         var,
         Expr::Integer(_) | Expr::Real(_) | Expr::BigInteger(_)

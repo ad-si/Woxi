@@ -2512,6 +2512,20 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(result);
   }
 
+  // Functions of degrees are integrated in radians.
+  if let Some(radians) = crate::functions::math_ast::to_radian_form(&args[0]) {
+    let mut call_args = args.to_vec();
+    call_args[0] = radians;
+    let result = integrate_ast(&call_args)?;
+    if !crate::functions::math_ast::numeric_utils::expr_contains_head(
+      &result,
+      "Integrate",
+    ) {
+      return crate::functions::math_ast::from_radian_form(&result);
+    }
+    return Ok(unevaluated("Integrate", args));
+  }
+
   // Erf[a, b] is Erf[b] - Erf[a].
   if let Expr::FunctionCall { name, args: ends } = &args[0]
     && name == "Erf"
@@ -26281,6 +26295,168 @@ pub fn function_of_series(name: &str, sd: &Expr) -> Option<Expr> {
   );
   let composed = compose_series_pair(&outer, &inner)?;
   crate::evaluator::evaluate_expr_to_expr(&composed).ok()
+}
+
+/// `base^exponent` for a series and an exponent that is no whole number:
+/// with `c x^m` the leading term, `(c x^m)^e (1 + u)^e` expanded by the
+/// recurrence for the powers of a series. A leading `x` gives a series of
+/// fractional powers for a rational exponent; any other power of `x` stays a
+/// factor of the coefficients, as Wolfram has it.
+pub(crate) fn power_of_series(base: &Expr, exponent: &Expr) -> Option<Expr> {
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let s = parse_integer_series(base)?;
+  let Expr::Identifier(var) = &s.var else {
+    return None;
+  };
+  if matches!(exponent, Expr::Integer(_)) || !is_constant_wrt(exponent, var) {
+    return None;
+  }
+  let lead = s.coeffs.first()?.clone();
+  if matches!(lead, Expr::Integer(0)) || s.nmax - s.nmin > 200 {
+    return None;
+  }
+  let length = usize::try_from(s.nmax - s.nmin).ok()?;
+  let ratios = (1..length)
+    .map(|k| match s.coeffs.get(k) {
+      Some(c) => eval(&div2(c.clone(), lead.clone())),
+      None => Some(Expr::Integer(0)),
+    })
+    .collect::<Option<Vec<_>>>()?;
+  let int = |n: usize| Expr::Integer(n as i128);
+  let mut powers = vec![Expr::Integer(1)];
+  for k in 1..length {
+    let terms: Vec<Expr> = (1..=k)
+      .filter(|j| !matches!(ratios[j - 1], Expr::Integer(0)))
+      .map(|j| {
+        times(vec![
+          minus2(times2(exponent.clone(), int(j)), int(k - j)),
+          ratios[j - 1].clone(),
+          powers[k - j].clone(),
+        ])
+      })
+      .collect();
+    let sum = if terms.is_empty() {
+      Expr::Integer(0)
+    } else {
+      plus(terms)
+    };
+    powers.push(eval(&call1(
+      "Together",
+      call1("Expand", div2(sum, int(k))),
+    ))?);
+  }
+  let offset = if matches!(s.center, Expr::Integer(0)) {
+    s.var.clone()
+  } else {
+    minus2(s.var.clone(), s.center.clone())
+  };
+  let rational = crate::functions::math_ast::expr_to_rational(exponent);
+  let mut factor = if matches!(lead, Expr::Integer(1)) {
+    lead
+  } else {
+    pow(lead, exponent.clone())
+  };
+  let mut outside = None;
+  let mut spacing = (0, 1);
+  match (s.nmin, rational) {
+    (0, _) => {}
+    (1, Some((p, q))) => spacing = (p, q),
+    (m, Some(_)) => {
+      factor =
+        times2(factor, pow(pow(offset, Expr::Integer(m)), exponent.clone()));
+    }
+    (1, None) => outside = Some(pow(offset, exponent.clone())),
+    _ => return None,
+  }
+  let factor = eval(&factor)?;
+  let (start, den) = spacing;
+  let mut coefficients = Vec::new();
+  for (k, power) in powers.into_iter().enumerate() {
+    if k > 0 {
+      coefficients.extend((1..den).map(|_| Expr::Integer(0)));
+    }
+    coefficients.push(eval(&times2(factor.clone(), power))?);
+  }
+  while matches!(coefficients.last(), Some(Expr::Integer(0))) {
+    coefficients.pop();
+  }
+  let series = call(
+    "SeriesData",
+    vec![
+      s.var,
+      s.center,
+      Expr::List(coefficients.into()),
+      Expr::Integer(start),
+      Expr::Integer(start + den * length as i128),
+      Expr::Integer(den),
+    ],
+  );
+  match outside {
+    Some(factor) => eval(&times2(factor, series)),
+    None => Some(series),
+  }
+}
+
+/// `base^s` for a series `s`: `E^(Log[base] s)`.
+pub(crate) fn power_to_series(base: &Expr, exponent: &Expr) -> Option<Expr> {
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  if matches!(base, Expr::FunctionCall { name, .. } if name == "SeriesData") {
+    let log = function_of_series("Log", base)?;
+    return function_of_series("Exp", &eval(&times2(log, exponent.clone()))?);
+  }
+  if matches!(base, Expr::Integer(0 | 1)) {
+    return None;
+  }
+  let s = parse_integer_series(exponent)?;
+  let log = eval(&call1("Log", base.clone()))?;
+  let mut coefficients = s
+    .coeffs
+    .iter()
+    .map(|c| eval(&times2(c.clone(), log.clone())))
+    .collect::<Option<Vec<_>>>()?;
+  // The constant term is a factor of the whole.
+  let mut factor = Expr::Integer(1);
+  if s.nmin == 0
+    && let Some(constant) = coefficients.first_mut()
+  {
+    factor = eval(&pow(
+      base.clone(),
+      s.coeffs.first().cloned().unwrap_or(Expr::Integer(0)),
+    ))?;
+    *constant = Expr::Integer(0);
+  }
+  let result = function_of_series(
+    "Exp",
+    &call(
+      "SeriesData",
+      vec![
+        s.var,
+        s.center,
+        Expr::List(coefficients.into()),
+        Expr::Integer(s.nmin),
+        Expr::Integer(s.nmax),
+        Expr::Integer(1),
+      ],
+    ),
+  )?;
+  let Expr::FunctionCall { name, args } = &result else {
+    return None;
+  };
+  let [_, _, Expr::List(terms), ..] = &args[..] else {
+    return None;
+  };
+  let terms = terms
+    .iter()
+    .map(|c| {
+      eval(&times2(
+        factor.clone(),
+        eval(&call1("Together", c.clone()))?,
+      ))
+    })
+    .collect::<Option<Vec<_>>>()?;
+  let mut parts = args.to_vec();
+  parts[2] = Expr::List(terms.into());
+  Some(call(name, parts))
 }
 
 /// `SeriesData[inner, x0, …]` with something other than a symbol in its

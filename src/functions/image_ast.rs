@@ -3248,7 +3248,23 @@ pub fn thumbnail_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("Thumbnail", args));
   }
   let size_arg = if args.len() == 2 {
-    expr_to_f64(&args[1])? as i64
+    if matches!(&args[1], Expr::Identifier(s)
+      if matches!(s.as_str(), "Tiny" | "Small" | "Medium" | "Large" | "All"
+        | "Automatic" | "Full"))
+    {
+      return Ok(unevaluated("Thumbnail", args));
+    }
+    match crate::functions::math_ast::try_eval_to_f64(&args[1]) {
+      Some(size) if size > 0.0 && size.is_finite() => size as i64,
+      _ => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Thumbnail::imgrssz: The size ",
+          &args[1],
+          " is not a valid image size specification.",
+        ));
+        return Ok(unevaluated("Thumbnail", args));
+      }
+    }
   } else {
     150
   };

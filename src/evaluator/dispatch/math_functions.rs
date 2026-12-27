@@ -475,9 +475,15 @@ pub fn dispatch_math_functions(
         dispatch_math_functions("Quartiles", args)
         && qs.len() == 3
       {
-        let half_iqr =
-          div2(minus2(qs[2].clone(), qs[0].clone()), Expr::Integer(2));
-        return Some(crate::evaluator::evaluate_expr_to_expr(&half_iqr));
+        let half = |e: Expr| {
+          crate::evaluator::evaluate_expr_to_expr(&e).and_then(|e| {
+            crate::evaluator::evaluate_expr_to_expr(&div2(e, Expr::Integer(2)))
+          })
+        };
+        return Some(half(qs[2].clone()).and_then(|upper| {
+          let lower = half(neg(qs[0].clone()))?;
+          crate::evaluator::evaluate_expr_to_expr(&plus2(upper, lower))
+        }));
       }
     }
     // QuartileSkewness = (Q1 - 2 Q2 + Q3) / (Q3 - Q1), the Bowley skewness.
@@ -6002,7 +6008,8 @@ crate::syntax::MessagePiece::Text("].".to_string()),
         let ord = primary_key(s1)
           .cmp(&primary_key(s2))
           .then_with(|| s1.to_lowercase().cmp(&s2.to_lowercase()))
-          .then_with(|| s1.cmp(s2));
+          // (A lowercase letter comes before its capital.)
+          .then_with(|| s2.cmp(s1));
         let result = match ord {
           std::cmp::Ordering::Less => 1,
           std::cmp::Ordering::Greater => -1,
@@ -6050,6 +6057,13 @@ crate::syntax::MessagePiece::Text("].".to_string()),
     "ApplySides" if matches!(args, [_, Expr::Identifier(t)] if t == "True" || t == "False") =>
     {
       return Some(Ok(args[1].clone()));
+    }
+    "AddSides" | "SubtractSides" | "MultiplySides" | "DivideSides"
+      if let [relation, second] = args
+        && let Some(message) = sides_refused(name, relation, second) =>
+    {
+      crate::emit_message(&message);
+      return Some(Ok(unevaluated(name, args)));
     }
     // AddSides[rel, expr] — add expr to both sides of a relation
     "AddSides" if args.len() == 2 => {
@@ -9486,9 +9500,11 @@ fn pair_sides(relation: &Expr, second: &Expr, op: SideOp) -> Option<Expr> {
   if operands.len() != 2 || v_ops.len() != 2 {
     return None;
   }
-  // The second argument must be an equation for the pairing to be meaningful.
-  if v_operators.first() != Some(&ComparisonOp::Equal) {
-    return None;
+  if v_operators.first() != Some(&ComparisonOp::Equal)
+    || matches!(op, SideOp::Multiply)
+      && operators.first() != Some(&ComparisonOp::Equal)
+  {
+    return pair_with_inequality(relation, second, op);
   }
   // Multiplying/dividing an inequality requires sign-dependent reasoning
   // (the direction can flip), which Wolfram expresses with a larger
@@ -9535,6 +9551,159 @@ fn pair_sides(relation: &Expr, second: &Expr, op: SideOp) -> Option<Expr> {
     }
     _ => Some(paired),
   }
+}
+
+/// The message for two relations whose sides cannot be combined, if any.
+fn sides_refused(name: &str, relation: &Expr, second: &Expr) -> Option<String> {
+  let (
+    Expr::Comparison {
+      operands,
+      operators,
+    },
+    Expr::Comparison {
+      operands: others,
+      operators: other_operators,
+    },
+  ) = (relation, second)
+  else {
+    return None;
+  };
+  let ordered = |op: &ComparisonOp| {
+    !matches!(op, ComparisonOp::Equal | ComparisonOp::NotEqual)
+  };
+  let verb = match name {
+    "AddSides" => "added",
+    "SubtractSides" => "subtracted",
+    "MultiplySides" if operators.iter().chain(other_operators).all(ordered) => {
+      return Some(
+        "MultiplySides::ineq: Cannot multiply inequalities unless all terms \
+         have equal nonzero signs."
+          .to_string(),
+      );
+    }
+    "DivideSides" if other_operators.iter().all(ordered) => {
+      return Some(
+        "DivideSides::ineq: Cannot divide by an inequality unless all terms \
+         have equal nonzero signs."
+          .to_string(),
+      );
+    }
+    _ => return None,
+  };
+  if operands.len() != others.len() {
+    return Some(crate::syntax::format_message_slots(
+      &format!(
+        "{name}::eqlen: Equations or inequalities {{}} and {{}} have \
+         different lengths and cannot be {verb}."
+      ),
+      &[relation, second],
+    ));
+  }
+  let unequal = |ops: &[ComparisonOp]| ops.contains(&ComparisonOp::NotEqual);
+  (unequal(operators) && other_operators.iter().all(ordered)
+    || unequal(other_operators) && operators.iter().all(ordered))
+  .then(|| {
+    "AddSides::iuneq: Cannot add sides of an inequation and an inequality."
+      .to_string()
+  })
+}
+
+/// Two relations of which one at least is an inequality, side by side.
+/// `AddSides[c < d, a > b]` is `b + c < a + d`, and multiplying an equation
+/// and an inequality depends on the sign of the equal sides.
+fn pair_with_inequality(
+  relation: &Expr,
+  second: &Expr,
+  op: SideOp,
+) -> Option<Expr> {
+  use ComparisonOp::{Equal, Greater, GreaterEqual, Less, LessEqual, NotEqual};
+  let (
+    Expr::Comparison {
+      operands,
+      operators,
+    },
+    Expr::Comparison {
+      operands: others,
+      operators: other_operators,
+    },
+  ) = (relation, second)
+  else {
+    return None;
+  };
+  let (&[first], &[other]) = (&operators[..], &other_operators[..]) else {
+    return None;
+  };
+  let (left, right) = (operands[0].clone(), operands[1].clone());
+  let (a, b) = (others[0].clone(), others[1].clone());
+  let compare = |l: Expr, op: ComparisonOp, r: Expr| Expr::Comparison {
+    operands: vec![l, r],
+    operators: vec![op],
+  };
+  if matches!(op, SideOp::Multiply) {
+    // The equal sides decide.
+    let (c, d, a, b, order) = if first == Equal {
+      (left, right, a, b, other)
+    } else if other == Equal {
+      (a, b, left, right, first)
+    } else {
+      return None;
+    };
+    if !matches!(order, Less | LessEqual | Greater | GreaterEqual) {
+      return None;
+    }
+    let (ac, bd) = (times2(a, c.clone()), times2(b, d));
+    let zero = Expr::Integer(0);
+    let case = |value: Expr, sign: ComparisonOp| {
+      Expr::List(vec![value, compare(c.clone(), sign, zero.clone())].into())
+    };
+    return Some(call(
+      "Piecewise",
+      vec![
+        Expr::List(
+          vec![
+            case(compare(ac.clone(), order, bd.clone()), Greater),
+            case(compare(bd.clone(), order, ac.clone()), Less),
+          ]
+          .into(),
+        ),
+        compare(ac, Equal, bd),
+      ],
+    ));
+  }
+  let direction = |op: ComparisonOp| match op {
+    Less | LessEqual => Some(true),
+    Greater | GreaterEqual => Some(false),
+    _ => None,
+  };
+  let subtract = match op {
+    SideOp::Add => false,
+    SideOp::Subtract => true,
+    _ => return None,
+  };
+  let combined = match (first, other) {
+    (Equal, o) | (o, Equal) => o,
+    (NotEqual, _) | (_, NotEqual) => return None,
+    (LessEqual, Less) => Less,
+    (GreaterEqual, Greater) => Greater,
+    // A strict relation makes the result strict.
+    (Less | LessEqual, Less | Greater) => Less,
+    (Greater | GreaterEqual, Less | Greater) => Greater,
+    (o, _) => o,
+  };
+  // The sides of the second relation change places when it runs the other
+  // way.
+  let swap = match (direction(first), direction(other)) {
+    (Some(x), Some(y)) => (x != y) != subtract,
+    (None, Some(_)) => subtract,
+    _ => false,
+  };
+  let (a, b) = if swap { (b, a) } else { (a, b) };
+  let signed = |e: Expr| if subtract { neg(e) } else { e };
+  Some(compare(
+    plus2(left, signed(a)),
+    combined,
+    plus2(right, signed(b)),
+  ))
 }
 
 /// Apply a per-channel min (`use_min = true`) or max filter to an

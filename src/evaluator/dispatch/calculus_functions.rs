@@ -865,6 +865,46 @@ pub fn dispatch_calculus_functions(
         }
         return Some(Ok(id_expr("Indeterminate")));
       }
+      // A fractional power of x: looked up in the series up to the next
+      // whole power (`SeriesCoefficient[Sqrt[x], {x, 0, 1/2}]` is 1).
+      if let Expr::List(spec) = &args[1]
+        && let [x, x0, order] = &spec[..]
+        && let Some((p, q)) = crate::functions::math_ast::expr_to_rational(order)
+        && q > 1
+        && p.abs() < 1000 * q
+      {
+        let up_to = Expr::Integer(p.div_euclid(q) + 1);
+        let series = crate::functions::calculus_ast::series_ast(&[
+          args[0].clone(),
+          Expr::List(vec![x.clone(), x0.clone(), up_to].into()),
+        ]);
+        if let Ok(Expr::FunctionCall {
+          name: ref head,
+          args: ref parts,
+        }) = series
+          && head == "SeriesData"
+          && let [_, _, Expr::List(coefficients), low, high, den] = &parts[..]
+          && let (
+            Expr::Integer(low),
+            Expr::Integer(high),
+            Expr::Integer(den),
+          ) = (low, high, den)
+        {
+          if p * den % q != 0 || p * den / q < *low {
+            return Some(Ok(Expr::Integer(0)));
+          }
+          let index = p * den / q;
+          if index < *high {
+            return Some(Ok(
+              coefficients
+                .get((index - low) as usize)
+                .cloned()
+                .unwrap_or(Expr::Integer(0)),
+            ));
+          }
+        }
+        return Some(Ok(unevaluated("SeriesCoefficient", args)));
+      }
       // SeriesCoefficient[f, {x, x0, n}]
       if let Expr::List(spec) = &args[1]
         && spec.len() == 3
@@ -888,13 +928,13 @@ pub fn dispatch_calculus_functions(
                 crate::functions::math_ast::expr_to_i128(&sargs[3])
               && let Some(den) =
                 crate::functions::math_ast::expr_to_i128(&sargs[5])
-              && den == 1
             {
-              let idx = (n as i128 - nmin) as usize;
-              if idx < coeffs.len() {
-                return Some(Ok(coeffs[idx].clone()));
-              }
-              return Some(Ok(Expr::Integer(0)));
+              return Some(Ok(
+                usize::try_from(n as i128 * den - nmin)
+                  .ok()
+                  .and_then(|i| coeffs.get(i).cloned())
+                  .unwrap_or(Expr::Integer(0)),
+              ));
             }
           }
           // A series free of x (an `f` that cancels to a constant) has
@@ -6605,6 +6645,31 @@ fn shifted_series_coefficient(f: &Expr, spec: &Expr) -> Option<Expr> {
         cases.push(when(constant, compare(ComparisonOp::Equal, 0)));
       }
       cases
+    }
+    "Sinh" | "Cosh" if !matches!(value, Expr::Integer(0)) => {
+      let even = i128::from(name == "Sinh");
+      let case = |head: &str, parity: i128| {
+        when(
+          div2(
+            times2(pow2(slope.clone(), n.clone()), call1(head, value.clone())),
+            call1("Factorial", n.clone()),
+          ),
+          call(
+            "And",
+            vec![
+              Expr::Comparison {
+                operands: vec![
+                  call("Mod", vec![n.clone(), int(2)]),
+                  int(parity),
+                ],
+                operators: vec![ComparisonOp::Equal],
+              },
+              compare(ComparisonOp::GreaterEqual, 0),
+            ],
+          ),
+        )
+      };
+      vec![case("Cosh", even), case("Sinh", 1 - even)]
     }
     "Sin" | "Cos" if !matches!(value, Expr::Integer(0)) => {
       let phase = plus2(value, div2(times2(n.clone(), id_expr("Pi")), int(2)));

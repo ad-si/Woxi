@@ -13569,6 +13569,9 @@ fn character_name(c: char) -> Option<String> {
   }
   let raw = match c {
     '\t' => "RawTab",
+    '\n' => "NewLine",
+    '\r' => "RawReturn",
+    '\u{1b}' => "RawEscape",
     ' ' => "RawSpace",
     '!' => "RawExclamation",
     '"' => "RawDoubleQuote",

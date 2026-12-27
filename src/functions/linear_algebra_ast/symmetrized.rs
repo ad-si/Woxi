@@ -876,6 +876,13 @@ pub fn symmetrize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       crate::emit_message(
         "Symmetrize::rect: Nonrectangular array encountered.",
       );
+      if args.len() == 1 {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "SymmetrizedArray::rect: Rectangular array or list of rules of \
+           homogeneous rank expected instead of {}.",
+          &[&dense],
+        ));
+      }
       // Only the levels at which it is an array have slots.
       let widths: Vec<Option<usize>> = rows
         .iter()

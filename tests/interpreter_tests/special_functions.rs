@@ -1422,7 +1422,7 @@ mod piecewise_expand {
   fn clip_custom_bounds() {
     assert_eq!(
       interpret("PiecewiseExpand[Clip[x, {0, 10}]]").unwrap(),
-      "Piecewise[{{0, x < 0}, {10, x > 10}}, x]"
+      "Piecewise[{{10, x > 10}, {x, Inequality[0, LessEqual, x, LessEqual, 10]}}, 0]"
     );
   }
 

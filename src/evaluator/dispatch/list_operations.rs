@@ -884,6 +884,52 @@ fn regional_extrema(values: &[f64], find_max: bool) -> Vec<Expr> {
   result
 }
 
+/// Levels the extrema no higher (deeper) than `h`: the values lowered by `h`
+/// grow back under the original ones (the h-maxima transform; for minima the
+/// other way round).
+fn suppress_extrema(
+  values: &[Vec<f64>],
+  h: f64,
+  find_max: bool,
+) -> Vec<Vec<f64>> {
+  let sign = if find_max { 1.0 } else { -1.0 };
+  let ceiling: Vec<Vec<f64>> = values
+    .iter()
+    .map(|row| row.iter().map(|v| sign * v).collect())
+    .collect();
+  let mut level: Vec<Vec<f64>> = ceiling
+    .iter()
+    .map(|row| row.iter().map(|v| v - h).collect())
+    .collect();
+  loop {
+    let mut changed = false;
+    for y in 0..level.len() {
+      for x in 0..level[y].len() {
+        let mut best = level[y][x];
+        for row in &level[y.saturating_sub(1)..(y + 2).min(level.len())] {
+          for v in &row[x.saturating_sub(1)..(x + 2).min(row.len())] {
+            best = best.max(*v);
+          }
+        }
+        let grown = best.min(ceiling[y][x]);
+        if grown > level[y][x] {
+          level[y][x] = grown;
+          changed = true;
+        }
+      }
+    }
+    if !changed {
+      break;
+    }
+  }
+  for row in &mut level {
+    for v in row {
+      *v *= sign;
+    }
+  }
+  level
+}
+
 /// Parse `items` as a rectangular numeric matrix (each element a non-empty
 /// list of equal length of real numbers); None if the shape is irregular or a
 /// value is non-numeric.
@@ -4830,8 +4876,15 @@ pub fn dispatch_list_operations(
           }
         }
         // Fallback: if it's already a list (shouldn't happen but be safe)
-        if matches!(&ba_args[0], Expr::List(_)) {
-          return Some(Ok(ba_args[0].clone()));
+        if let Expr::List(items) = &ba_args[0] {
+          let valid = items
+            .iter()
+            .all(|b| matches!(b, Expr::Integer(n) if (0..=255).contains(n)));
+          return Some(Ok(if valid {
+            ba_args[0].clone()
+          } else {
+            args[0].clone()
+          }));
         }
       }
       // Normal[SparseArray[...]] expands to a regular list
@@ -4841,6 +4894,12 @@ pub fn dispatch_list_operations(
       } = &args[0]
         && name == "SparseArray"
       {
+        // (One with a rule outside its dimensions stays.)
+        if let [rules, dims, ..] = &sa_args[..]
+          && sparse_array_misplaced_rule(rules, dims).is_some()
+        {
+          return Some(Ok(args[0].clone()));
+        }
         return Some(list_helpers_ast::sparse_array_ast(sa_args));
       }
       // Normal[Dataset[data, ...]] extracts the data
@@ -6158,6 +6217,18 @@ pub fn dispatch_list_operations(
     // ArrayFilter[f, array, r]: apply f to every radius-r block of a list or
     // matrix (edges replicated). Non-integer radius / template forms are left
     // unevaluated.
+    "ArrayFilter"
+      if args.len() == 3
+        && !matches!(&args[1], Expr::List(_))
+        && list_helpers_ast::densify_sparse_array(&args[1]).is_none() =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ArrayFilter::array: ",
+        &args[1],
+        " must be a valid array.",
+      ));
+      return Some(Ok(unevaluated("ArrayFilter", args)));
+    }
     "ArrayFilter" if args.len() == 3 => {
       if let Some(r) = expr_to_i128(&args[2])
         && r >= 0
@@ -6169,6 +6240,43 @@ pub fn dispatch_list_operations(
     }
     // MaxDetect[list] / MinDetect[list]: regional-extrema mask of a numeric
     // list. The 2-argument h-maxima form is left for the morphology code.
+    "MaxDetect" | "MinDetect"
+      if args.len() == 2 && matches!(&args[0], Expr::List(_)) =>
+    {
+      // (Extrema of no height are all of them.)
+      if !matches!(crate::functions::math_ast::try_eval_to_f64(&args[1]),
+        Some(h) if h < 0.0)
+        && let Some(h) = crate::functions::math_ast::try_eval_to_f64(&args[1])
+        && h > 0.0
+        && let Expr::List(items) = &args[0]
+      {
+        let find_max = name == "MaxDetect";
+        if let Some(mat) = parse_numeric_matrix(items) {
+          let flat = suppress_extrema(&mat, h, find_max);
+          return Some(Ok(regional_extrema_2d(&flat, find_max)));
+        }
+        if let Some(values) =
+          items.iter().map(expr_to_f64).collect::<Option<Vec<f64>>>()
+        {
+          let flat = suppress_extrema(&[values], h, find_max);
+          return Some(Ok(Expr::List(
+            regional_extrema(&flat[0], find_max).into(),
+          )));
+        }
+        return Some(Ok(unevaluated(name, args)));
+      }
+      if matches!(crate::functions::math_ast::try_eval_to_f64(&args[1]),
+        Some(h) if h == 0.0)
+      {
+        return dispatch_list_operations(name, &args[..1]);
+      }
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::invh: The height specification "),
+        &args[1],
+        " must be positive.",
+      ));
+      return Some(Ok(unevaluated(name, args)));
+    }
     "MaxDetect" | "MinDetect" if args.len() == 1 => {
       if let Expr::List(items) = &args[0]
         && !items.is_empty()
@@ -13495,14 +13603,43 @@ fn sparse_array_misplaced_rule<'a>(
   };
   let index_ok =
     |i: i128, d: i128| (1..=d).contains(&i) || (-d..=-1).contains(&i);
-  // (A sum or a plain symbol is no index, unless it holds a pattern.)
+  // (A sum, a call or a plain symbol is no index, unless it is a pattern.)
+  let no_position = |p: &Expr| match p {
+    Expr::FunctionCall { name, .. } => match name.as_str() {
+      "Plus" | "Times" | "Power" => {
+        !crate::evaluator::pattern_matching::contains_pattern(p)
+      }
+      "Rational" | "Complex" => true,
+      // Bands and patterns stand for positions.
+      "Band"
+      | "Condition"
+      | "Alternatives"
+      | "Pattern"
+      | "Blank"
+      | "BlankSequence"
+      | "BlankNullSequence"
+      | "PatternTest"
+      | "Except"
+      | "Repeated"
+      | "RepeatedNull"
+      | "HoldPattern"
+      | "Verbatim"
+      | "Optional"
+      | "Shortest"
+      | "Longest"
+      | "PatternSequence"
+      | "OrderlessPatternSequence" => false,
+      _ => !crate::evaluator::is_known_wolfram_function(name),
+    },
+    _ => false,
+  };
   let index_bad = |p: &Expr, d: i128| match p {
     Expr::Integer(i) => !index_ok(*i, d),
-    Expr::Identifier(_) => true,
-    Expr::FunctionCall { name, .. } => {
-      matches!(name.as_str(), "Plus" | "Times" | "Power")
-        && !crate::evaluator::pattern_matching::contains_pattern(p)
-    }
+    Expr::Identifier(_)
+    | Expr::String(_)
+    | Expr::Real(_)
+    | Expr::Constant(_) => true,
+    Expr::FunctionCall { .. } => no_position(p),
     _ => false,
   };
   let rank = sparse_rules_rank(&rules);
@@ -13514,6 +13651,7 @@ fn sparse_array_misplaced_rule<'a>(
       position.len() != rank || position.iter().any(|p| index_bad(p, d))
     }
     Expr::Identifier(_) => true,
+    Expr::FunctionCall { .. } => no_position(position),
     Expr::List(position) => {
       position.len() != dims.len()
         || position.iter().zip(&dims).any(|(p, d)| index_bad(p, *d))

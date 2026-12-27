@@ -4580,7 +4580,11 @@ body,
         // `Derivative[n][f][a]` is held flat as `Derivative[n, f, a]`; a
         // further application (`Derivative[1][f][a][x]`, the derivative of
         // a curried function) is a new call, not more arguments of `f'`.
-        if name == "Derivative" && func_args.len() >= 3 {
+        // (With two orders, `Derivative[1/2, 1][f]`, it is that call.)
+        if name == "Derivative"
+          && (func_args.len() >= 3
+            || matches!(func_args.as_slice(), [_, Expr::Integer(_)]))
+        {
           return Ok(Expr::CurriedCall {
             func: Box::new(func.clone()),
             args: args.to_vec(),

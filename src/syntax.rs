@@ -9986,15 +9986,21 @@ pub fn singularize_unit_if_one(mag: &Expr, unit_str: &str) -> String {
 /// Check if an expression is Power[base, negative_integer] where base is symbolic
 /// (contains variables, not a purely numeric expression like Sqrt[2]).
 /// Symbols and Plus/Times expressions containing identifiers are considered symbolic.
-/// A negative fractional radical of an integer other than a square root:
-/// wolframscript keeps its exponent under a minus (`-5^(-1/3)`), but writes
-/// `-(1/Sqrt[5])`.
+/// A negative fractional power other than a reciprocal square root:
+/// wolframscript keeps its exponent under a minus (`-5^(-1/3)`,
+/// `-x^(-3/2)`), but writes `-(1/Sqrt[5])`.
 fn is_integer_neg_fractional_radical(base: &Expr, exp: &Expr) -> bool {
-  matches!(base, Expr::Integer(b) if *b > 1)
+  !matches!(base, Expr::Integer(b) if *b <= 1)
+    && !matches!(
+      base,
+      Expr::BigInteger(_) | Expr::Real(_) | Expr::BigFloat(..)
+    )
+    && !matches!(base, Expr::FunctionCall { name, .. }
+      if name == "Rational" || name == "Complex")
     && matches!(exp, Expr::FunctionCall { name, args: r }
       if name == "Rational"
         && matches!((&r[0], &r[1]), (Expr::Integer(n), Expr::Integer(d))
-          if *n < 0 && *d > 2))
+          if *n < 0 && (*d > 2 || *n < -1 && !matches!(base, Expr::Integer(_)))))
 }
 
 fn is_symbolic_neg_int_power(expr: &Expr) -> bool {
@@ -12048,7 +12054,11 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
             return format!("ByteArray[<{}>]", decoded.len());
           }
         }
-        if let Expr::List(items) = &args[0] {
+        if let Expr::List(items) = &args[0]
+          && items
+            .iter()
+            .all(|b| matches!(b, Expr::Integer(n) if (0..=255).contains(n)))
+        {
           return format!("ByteArray[<{}>]", items.len());
         }
       }

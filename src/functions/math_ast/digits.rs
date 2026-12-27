@@ -3900,7 +3900,8 @@ pub fn integer_name_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => false,
   };
   let non_integer = matches!(&args[0], Expr::Real(_) | Expr::BigFloat(..))
-    || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational");
+    || !matches!(&args[0], Expr::Integer(_) | Expr::BigInteger(_))
+      && crate::functions::predicate_ast::is_numeric_q(&args[0]);
   if non_integer && plain_english {
     let Some(x) = crate::functions::math_ast::try_eval_to_f64(&args[0]) else {
       return unevaluated();

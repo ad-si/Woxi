@@ -1008,6 +1008,22 @@ fn meijer_g_closed_form(
   }
   let m = make_rational(m_num, m_den);
   let unit = m_num == 1 && m_den == 1;
+  // G^{0,1}_{1,0}(z | a) = z^(a - 1) E^(-1/z).
+  if unit
+    && let [a] = &an[..]
+    && ap.is_empty()
+    && bm.is_empty()
+    && bq.is_empty()
+  {
+    return eval(&times2(
+      pow(z.clone(), plus2(Expr::Integer(-1), a.clone())),
+      pow(
+        const_expr("E"),
+        times2(Expr::Integer(-1), pow(z.clone(), Expr::Integer(-1))),
+      ),
+    ))
+    .map(Some);
+  }
   // z^(m k).
   let zpow = |k: Expr| -> Expr {
     if unit {
@@ -1118,7 +1134,12 @@ pub fn meijer_g_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // matching message.
   let upper_ok = matches!(&args[0], Expr::List(v) if v.len() == 2 && matches!(&v[0], Expr::List(_)) && matches!(&v[1], Expr::List(_)));
   let lower_ok = matches!(&args[1], Expr::List(v) if v.len() == 2 && matches!(&v[0], Expr::List(_)) && matches!(&v[1], Expr::List(_)));
-  if !upper_ok || !lower_ok {
+  // Without a parameter in either first list there is no contour.
+  let no_contour = |e: &Expr| {
+    matches!(e, Expr::List(v)
+      if matches!(v.first(), Some(Expr::List(l)) if l.is_empty()))
+  };
+  if !upper_ok || !lower_ok || no_contour(&args[0]) && no_contour(&args[1]) {
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       crate::syntax::MessagePiece::Text("MeijerG::hdiv: MeijerG[".to_string()),
       crate::syntax::MessagePiece::Expr(&args[0]),
@@ -3034,6 +3055,8 @@ fn norlund_b_poly_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let a = &args[1];
   let x = &args[2];
 
+  // The coefficients of every order up to n, each in k^2 steps.
+  crate::evaluator::reserve_memory((n as u128 + 1).saturating_pow(3) * 16)?;
   let mut terms: Vec<Expr> = Vec::with_capacity(n + 1);
   for k in 0..=n {
     let binom = call(

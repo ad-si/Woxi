@@ -1034,6 +1034,25 @@ pub fn groupings_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       e if crate::functions::math_ast::is_number_literal(e) => {
         "arity: Invalid arity specification {}."
       }
+      Expr::Rule { replacement, .. }
+        if !matches!(replacement.as_ref(), Expr::List(_)) =>
+      {
+        "arity: Invalid arity specification {}."
+      }
+      // The first rule of a list that is none is named on its own.
+      Expr::List(rules)
+        if let Some(bad) = rules.iter().find(|r| {
+          matches!(r, Expr::Rule { pattern, replacement }
+            if !matches!(replacement.as_ref(), Expr::List(_))
+              && parse_single_rule(pattern, replacement).is_none())
+        }) =>
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "Groupings::arity: Invalid arity specification {}.",
+          &[bad],
+        ));
+        return Ok(unevaluated("Groupings", args));
+      }
       Expr::List(_) => "arities: Invalid list of arity specifications {}.",
       _ => return Ok(unevaluated("Groupings", args)),
     };

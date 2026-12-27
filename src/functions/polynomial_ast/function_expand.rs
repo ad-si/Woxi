@@ -1339,6 +1339,26 @@ fn try_expand_function(name: &str, args: &[Expr]) -> Option<Expr> {
     // HarmonicNumber[n, r] -> Zeta[r] - HurwitzZeta[r, 1 + n]. For an integer
     // order r >= 2 the HurwitzZeta is itself reduced to a PolyGamma (reusing the
     // HurwitzZeta rule above), giving e.g. Pi^2/6 - PolyGamma[1, 1 + n].
+    // A whole n gives the sum itself: 1 + 2^(-r) + 3^(-r) + ….
+    "HarmonicNumber"
+      if args.len() == 2
+        && let Expr::Integer(n @ 1..=100) = &args[0]
+        && matches!(&args[1], Expr::Identifier(_)) =>
+    {
+      let terms: Vec<Expr> = (1..=*n)
+        .map(|k| {
+          if k == 1 {
+            Expr::Integer(1)
+          } else {
+            crate::helpers::pow2(
+              Expr::Integer(k),
+              crate::helpers::neg(args[1].clone()),
+            )
+          }
+        })
+        .collect();
+      Some(crate::helpers::plus(terms))
+    }
     "HarmonicNumber" if args.len() == 2 => {
       let r = &args[1];
       let arg = mk_plus(mk_int(1), args[0].clone());
