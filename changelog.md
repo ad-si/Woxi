@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- A tall picture of automatic size leaves enough room for labels overhanging
+    its sides; their outer letters used to be cut off at the picture's edge.
+- A framed `ListPlot` or `ListLinePlot` with a `PlotRange` for only one axis
+    no longer draws an extra line where the data ends on the other axis.
 - A `Button` in a `Grid` row of a `Manipulate`'s controls sits beside the
     control or button before it instead of on a line of its own.
 - Bold tick labels at the edge of a plot are no longer cut off.
