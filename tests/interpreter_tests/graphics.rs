@@ -7764,7 +7764,7 @@ mod graphics {
 
     /// A `Column` label of `Framed` items sets each item as its own label:
     /// every framed row keeps its font size and gets a panel of its own,
-    /// one row high, while `Spacer` and `Null` rows only take up room.
+    /// one row and its margins high, while `Spacer` and `Null` rows only take up room.
     /// Regression: the column was flattened into one 14-point text block
     /// and the items' `Background` panels were dropped.
     #[test]
@@ -7775,25 +7775,45 @@ mod graphics {
           Framed[Style[\"bc\", 16], Background -> Yellow, \
           FrameStyle -> None], Null}, Center], {0, 0}]}, ImageSize -> 200]",
       );
-      let panels: Vec<&str> =
-        svg.lines().filter(|l| l.starts_with("<rect")).collect();
-      assert_eq!(panels.len(), 2, "one panel per framed item: {svg}");
-      assert!(panels[0].contains("fill=\"rgb(255,255,255)\""), "{svg}");
-      assert!(panels[0].contains("height=\"18.00\""), "{svg}");
-      assert!(panels[1].contains("fill=\"rgb(255,255,0)\""), "{svg}");
-      assert!(panels[1].contains("height=\"16.00\""), "{svg}");
-      let texts: Vec<&str> =
-        svg.lines().filter(|l| l.starts_with("<text")).collect();
-      assert_eq!(texts.len(), 2, "{svg}");
-      assert!(texts[0].contains("font-size=\"18\""), "{svg}");
-      assert!(texts[0].contains(">a = 1</text>"), "{svg}");
-      assert!(texts[1].contains("font-size=\"16\""), "{svg}");
-      // The rows stack downward from the first.
-      let y = |t: &str| -> f64 {
-        let i = t.find(" y=\"").unwrap() + 4;
-        t[i..].split('"').next().unwrap().parse().unwrap()
+      let attr = |markup: &str, key: &str| -> f64 {
+        let pat = format!(" {key}=\"");
+        let i = markup.find(&pat).unwrap() + pat.len();
+        markup[i..].split('"').next().unwrap().parse().unwrap()
       };
-      assert!(y(texts[0]) < y(texts[1]), "{svg}");
+      // Each boxed item is a picture of its own, inside the padding that
+      // moves it to its row.
+      let items: Vec<(&str, &str)> = svg
+        .lines()
+        .zip(svg.lines().skip(1))
+        .filter(|(_, l)| l.contains("data-text-label"))
+        .collect();
+      assert_eq!(items.len(), 2, "one panel per framed item: {svg}");
+      let mut bottom = f64::NEG_INFINITY;
+      for ((outer, item), (fill, size, text)) in items.iter().zip([
+        ("rgb(255,255,255)", 18.0, "a = 1"),
+        ("rgb(255,255,0)", 16.0, "bc"),
+      ]) {
+        let panel = &item[item.find("<rect").expect("a panel")..];
+        assert!(panel.contains(&format!("fill=\"{fill}\"")), "{svg}");
+        assert!(item.contains(&format!("font-size=\"{size}\"")), "{svg}");
+        assert!(item.contains(&format!(">{text}</text>")), "{svg}");
+        // One line of text between the default margins of 5 points.
+        let height = attr(panel, "height");
+        assert!(
+          height > size + 10.0 && height < 1.2 * size + 11.0,
+          "{height}: {svg}"
+        );
+        // The rows stack downward from the first without touching.
+        let shift: f64 = item
+          .split_once("translate(")
+          .and_then(|(_, r)| r.split_once(')'))
+          .and_then(|(t, _)| t.split_once(','))
+          .and_then(|(_, dy)| dy.parse().ok())
+          .expect("the item's place in its row");
+        let top = attr(outer, "y") + shift;
+        assert!(top > bottom, "{svg}");
+        bottom = top + height;
+      }
     }
 
     /// A framed item of several lines in a `Column` label takes the room of
