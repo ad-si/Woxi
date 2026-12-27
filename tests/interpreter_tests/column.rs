@@ -3265,7 +3265,9 @@ mod column_boxes {
       r#"Graphics[{Text["a\tb", {0, 0}]}]"#,
       r#"Plot[x, {x, 0, 1}, PlotLabel -> "a\tb"]"#,
     ] {
-      let svg = drawn(code);
+      clear_state();
+      let svg =
+        interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
       assert!(!svg.contains('\t'), "{code}: {svg}");
       assert!(svg.contains("\u{a0}\u{a0}"), "{code}: {svg}");
     }
@@ -3284,9 +3286,8 @@ mod column_boxes {
     let end = |s: &str| svg_width(&drawn(&format!("Row[{{\"{s}\"}}]")));
     assert_eq!(end(r"a\tx"), end(r"abcd\tx"));
     assert!(end(r"abcdefg\tx") > end(r"abcd\tx"));
-    let grid = |s: &str| {
-      svg_width(&drawn(&format!("Grid[{{{{\"{s}\", \"x\"}}}}]")))
-    };
+    let grid =
+      |s: &str| svg_width(&drawn(&format!("Grid[{{{{\"{s}\", \"x\"}}}}]")));
     // The column of a tabbed cell is as wide as its text, not wider.
     assert!(grid(r"a\tb") < 100.0, "{}", grid(r"a\tb"));
   }
