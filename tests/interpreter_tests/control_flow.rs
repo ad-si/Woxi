@@ -4101,7 +4101,10 @@ mod cases {
   }
   #[test]
   fn trace() {
-    assert_case(r#"Trace[1 + 2]"#, r#"{HoldForm[1 + 2], HoldForm[3]}"#);
+    assert_case(
+      r#"Trace[1 + 2]"#,
+      r#"{HoldCompleteForm[1 + 2], HoldCompleteForm[3]}"#,
+    );
   }
   #[test]
   fn reap_1() {
