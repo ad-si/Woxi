@@ -1132,6 +1132,20 @@ impl Decorations {
     out + TICK_LABEL_GAP + ticks.iter().map(size).fold(0.0, f64::max)
   }
 
+  /// Room everything between frame edge `edge` and its `FrameLabel`
+  /// takes: the edge's tick marks and labels, and, past the top and right
+  /// edges, the `AxesLabel` of the y and x axis, which stands beyond the
+  /// frame at the far end of its axis. The frame label is set beyond the
+  /// axes label rather than over it.
+  pub(crate) fn frame_edge_room(&self, edge: usize, w: f64) -> f64 {
+    let axes_label = match edge {
+      2 => self.axes_labels.1.map(|(_, lh)| AXES_LABEL_GAP_Y + lh),
+      3 => self.axes_labels.0.map(|(lw, _)| AXES_LABEL_GAP_X + lw),
+      _ => None,
+    };
+    self.frame_tick_room(edge, w).max(axes_label.unwrap_or(0.0))
+  }
+
   /// How far each extra axis of the left (`side` 0) or right (1) frame
   /// edge stands from that edge, in points, in order outward.
   pub(crate) fn extra_axis_offsets(&self, side: usize) -> Vec<f64> {
@@ -1174,7 +1188,7 @@ impl Decorations {
       // Edge order bottom, left, top, right; sides L R B T.
       let side_of = [B, L, T, R];
       for edge in 0..4 {
-        let mut room = self.frame_tick_room(edge, w);
+        let mut room = self.frame_edge_room(edge, w);
         for b in &self.frame_ticks[edge] {
           if edge % 2 == 0 {
             along_x(&mut reach, b);
@@ -1312,7 +1326,7 @@ impl Decorations {
   /// `w` is the plot width, in points.
   pub(crate) fn tick_rooms(&self, w: f64) -> [f64; 4] {
     if self.frame {
-      [0, 1, 2, 3].map(|edge| self.frame_tick_room(edge, w))
+      [0, 1, 2, 3].map(|edge| self.frame_edge_room(edge, w))
     } else {
       [0.0; 4]
     }
@@ -1676,9 +1690,7 @@ pub(crate) fn plot_decorations(
       d.extra_axes[usize::from(axis.edge == 3)].push(width);
     }
   }
-  if let Some((lx, ly)) = &opts.axes_label
-    && !frame
-  {
+  if let Some((lx, ly)) = &opts.axes_label {
     let measure = |t: &str| {
       // A stacked-fraction picture is typeset at `LABEL_FONT`.
       if let Some((w, h)) =

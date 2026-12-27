@@ -26900,7 +26900,16 @@ fn with_plot_label_framed(
     let lines: Vec<String> = std::iter::once(styled.svg())
       .chain(styled.extra_lines.iter().cloned())
       .collect();
-    crate::functions::graphics::fit_title_font(&lines, 16.0, f64::from(width))
+    // A title set in bold as a whole (`Style[label, Bold]`) is that much
+    // wider, as a 2-D title is.
+    let fit_width = if styled.bold {
+      (f64::from(width) - 8.0)
+        / crate::functions::plot_padding::BOLD_WIDTH_SCALE
+        + 8.0
+    } else {
+      f64::from(width)
+    };
+    crate::functions::graphics::fit_title_font(&lines, 16.0, fit_width)
   });
   // A stacked title (`Grid`/`Column`) needs one more line height per extra
   // row, on top of the strip a single-line title reserves.

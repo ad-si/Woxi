@@ -106757,3 +106757,98 @@ mod derivative_prime_marks {
     );
   }
 }
+
+mod framed_axes_labels_and_bold_3d_titles {
+  use super::*;
+
+  /// The coordinate `attr` of the SVG `<text>` element showing `label`.
+  fn text_coord(svg: &str, label: &str, attr: &str) -> f64 {
+    let end = svg.find(&format!(">{label}</text>")).expect(label);
+    let start = svg[..end].rfind("<text").unwrap();
+    svg[start..end]
+      .split(&format!(" {attr}=\""))
+      .nth(1)
+      .unwrap()
+      .split('"')
+      .next()
+      .unwrap()
+      .parse()
+      .unwrap()
+  }
+
+  /// A framed plot that also draws its axes sets the y `AxesLabel` above
+  /// the frame and the top `FrameLabel` above that, instead of drawing the
+  /// two on the same line.
+  #[test]
+  fn top_frame_label_stands_above_the_y_axes_label() {
+    let svg = export_svg(
+      "ParametricPlot[{Cos[t], Sin[t]}, {t, 0, 2 Pi}, Axes -> True, \
+       Ticks -> None, AxesLabel -> {\"xa\", \"ya\"}, Frame -> True, \
+       FrameTicks -> None, ImageSize -> {150, 150}, \
+       FrameLabel -> {{None, None}, {\"bottom\", \"heading\"}}]",
+    );
+    let heading = text_coord(&svg, "heading", "y");
+    let y_label = text_coord(&svg, "ya", "y");
+    // Both are set at 10 pt (100 render units): the baselines must be a
+    // whole line apart.
+    assert!(y_label - heading >= 100.0, "{heading} vs {y_label}: {svg}");
+  }
+
+  /// The same holds on the right: the right `FrameLabel` is set beyond the
+  /// x `AxesLabel` standing past the frame's right edge.
+  #[test]
+  fn right_frame_label_stands_beyond_the_x_axes_label() {
+    let with_axes_label = export_svg(
+      "Plot[x, {x, -1, 1}, Axes -> True, AxesLabel -> {\"longxlabel\", \
+       None}, Frame -> True, FrameLabel -> {{None, \"right\"}, {None, None}}]",
+    );
+    let x_label = text_coord(&with_axes_label, "longxlabel", "x");
+    // The right label is rotated, so its anchor is in its transform.
+    let right_x = |svg: &str| {
+      let end = svg.find(">right</text>").expect("right");
+      let start = svg[..end].rfind("<text").unwrap();
+      let tag = &svg[start..end];
+      tag
+        .split("rotate(")
+        .nth(1)
+        .and_then(|r| r.split(',').nth(1))
+        .map(|v| v.trim().parse::<f64>().unwrap())
+        .unwrap_or_else(|| text_coord(svg, "right", "x"))
+    };
+    // The ten letters of the axes label run at least 40 pt (400 render
+    // units) past its start.
+    assert!(
+      right_x(&with_axes_label) > x_label + 400.0,
+      "right label not beyond the axes label: {with_axes_label}"
+    );
+  }
+
+  /// A 3-D title set in bold as a whole shrinks to fit the picture's width
+  /// with its bold widening counted, as a 2-D title does.
+  #[test]
+  fn bold_3d_plot_label_fits_the_picture_width() {
+    let size = |code: &str| -> f64 {
+      let svg = export_svg(code);
+      let end = svg.find(">Polarization Sphere</text>").expect("title");
+      let start = svg[..end].rfind("<text").unwrap();
+      svg[start..end]
+        .split(" font-size=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+    };
+    let plain = size(
+      "Graphics3D[Sphere[], PlotLabel -> \"Polarization Sphere\", \
+       ImageSize -> {150, 150}]",
+    );
+    let bold = size(
+      "Graphics3D[Sphere[], PlotLabel -> Style[\"Polarization Sphere\", \
+       Bold], ImageSize -> {150, 150}]",
+    );
+    assert!(bold < plain, "bold {bold} vs plain {plain}");
+  }
+}
