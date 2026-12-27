@@ -2258,6 +2258,34 @@ mod graphics {
       assert!(svg.contains("should be a pair of numbers"), "{svg}");
     }
 
+    // A spline curve through a single point (or none) is too short to
+    // draw, but its coordinates are valid (no error frame).
+    #[test]
+    fn spline_curves_with_single_point() {
+      for curve in [
+        "BSplineCurve[{{0, 0}}]",
+        "BSplineCurve[{{1., 2.}}, SplineDegree -> 3]",
+        "BSplineCurve[{}]",
+        "BezierCurve[{{0, 0}}]",
+        "BezierCurve[{}]",
+      ] {
+        let svg = export_svg(&format!(
+          "Graphics[{{Red, {curve}, Circle[{{1, 0}}, 1]}}]"
+        ));
+        assert!(
+          !svg.contains("should be a pair of numbers"),
+          "{curve}: {svg}"
+        );
+      }
+      for curve in ["BSplineCurve[{0, 0}]", "BezierCurve[{0, 0}]"] {
+        let svg = export_svg(&format!("Graphics[{{{curve}, Circle[]}}]"));
+        assert!(
+          svg.contains("should be a pair of numbers"),
+          "{curve}: {svg}"
+        );
+      }
+    }
+
     /// The points of the first `<polygon>` (an arrowhead) of an SVG.
     fn first_polygon_points(svg: &str) -> Vec<(f64, f64)> {
       let start = svg.find("<polygon points=\"").expect(svg) + 17;
@@ -12590,6 +12618,53 @@ mod plot3d {
       let (automatic, none) = plot3d_exclusion_svgs(body, "");
       assert_eq!(automatic, none, "{body} should stay whole");
     }
+  }
+
+  // A condition of a `Piecewise`, `If` or `Which` (spelled with chained
+  // comparisons or `Inequality`) the surface jumps at cuts it open too.
+  #[test]
+  fn plot3d_cuts_the_surface_open_at_a_conditional_jump() {
+    for body in [
+      "Piecewise[{{x + 3, x <= y}, {x, Inequality[-2, Less, y, Less, x, LessEqual, 2]}}, 0]",
+      "If[x < y, 1, 0]",
+      "Which[x^2 + y^2 < 1, 2, True, 0]",
+    ] {
+      let (automatic, none) = plot3d_exclusion_svgs(body, "");
+      assert_ne!(automatic, none, "{body} should be cut open");
+    }
+  }
+
+  #[test]
+  fn plot3d_keeps_a_surface_whole_across_a_continuous_condition() {
+    for body in ["Piecewise[{{x, x < y}}, y]", "If[x < 0, x^2, 0]"] {
+      let (automatic, none) = plot3d_exclusion_svgs(body, "");
+      assert_eq!(automatic, none, "{body} should stay whole");
+    }
+  }
+
+  // The samples on the boundary of a condition the surface jumps at are
+  // left out (their value belongs to one side only), while a boundary that
+  // only meets the domain's edge keeps them.
+  #[test]
+  fn plot3d_leaves_out_the_samples_on_a_conditional_jump() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g = Plot3D[Piecewise[{{1, 0 < y}}, 0], {x, 0, 1}, {y, 0, 1}]; \
+         MinMax[Cases[g, {_Real, _Real, z_Real} :> z, Infinity]]"
+      )
+      .unwrap(),
+      "{1., 1.}"
+    );
+    assert_eq!(
+      interpret(
+        "g = Plot3D[Piecewise[{{1, y <= 1}}, 0], {x, 0, 1}, {y, 0, 1}]; \
+         pts = Cases[g, {_Real, _Real, _Real}, Infinity]; \
+         {Max[pts[[All, 2]]], MinMax[pts[[All, 3]]]}"
+      )
+      .unwrap(),
+      "{1., {1., 1.}}"
+    );
   }
 
   // The sampling grid of a range symmetric around 0 runs exactly through
@@ -90640,6 +90715,103 @@ mod wl_table_layout {
     let svg = export_svg(&format!("GraphicsGrid[{{{{{tall}, {tall}}}}}]"));
     // (wolframscript: 225 x 414.)
     assert!(svg.starts_with("<svg width=\"226\""), "{svg}");
+  }
+
+  #[test]
+  fn graphics_grid_item_aspect_ratio_shapes_the_regions() {
+    // The nested pictures of each region follow the region's own `<svg>`.
+    let disk = "Graphics[Disk[]]";
+    let grid = |opts: &str| {
+      export_svg(&format!(
+        "GraphicsGrid[{{{{{disk}, {disk}}}}}, Spacings -> 0, \
+         ImageSize -> 400{opts}]"
+      ))
+    };
+    // Two square pictures in 200-wide regions, as tall as the ratio asks.
+    for (ratio, height) in [("1/2", 100), ("1", 200), ("2", 400)] {
+      let svg = grid(&format!(", ItemAspectRatio -> {ratio}"));
+      assert!(
+        svg.starts_with(&format!("<svg width=\"400\" height=\"{height}\"")),
+        "{ratio}: {}",
+        &svg[..200]
+      );
+    }
+    // `Automatic` keeps the pictures' own shape.
+    let head = |svg: &str| svg.lines().next().unwrap().to_string();
+    assert_eq!(
+      head(&grid(", ItemAspectRatio -> Automatic")),
+      head(&grid(""))
+    );
+    // In a wide region the picture is 100 across; `Alignment` places it.
+    for (align, x) in [
+      ("Center", 50.0),
+      ("Left", 0.0),
+      ("Right", 100.0),
+      ("{Left, Center}", 0.0),
+      ("1/2", 75.0),
+    ] {
+      let svg =
+        grid(&format!(", ItemAspectRatio -> 1/2, Alignment -> {align}"));
+      assert_eq!(
+        attr_values(&svg, "<svg x=\""),
+        vec![0.0, x, 200.0, x],
+        "{align}"
+      );
+    }
+    // By column.
+    let svg = grid(", ItemAspectRatio -> 1/2, Alignment -> {{Left, Right}}");
+    assert_eq!(attr_values(&svg, "<svg x=\""), vec![0.0, 0.0, 200.0, 100.0]);
+    // In a tall one the spare room is above and below.
+    for (align, y) in [("Top", "0.00"), ("Bottom", "200.00")] {
+      let svg = grid(&format!(
+        ", ItemAspectRatio -> 2, Alignment -> {{Center, {align}}}"
+      ));
+      assert_eq!(
+        svg.matches(&format!("<svg x=\"0.00\" y=\"{y}\"")).count(),
+        2,
+        "{align}: {svg}"
+      );
+    }
+  }
+
+  #[test]
+  fn graphics_grid_item_aspect_ratio_holds_blank_and_spanned_cells() {
+    // A `Null` item keeps its region, and spanning items get the regions
+    // they cover.
+    let d = "Graphics[Disk[]]";
+    for (grid, height) in [
+      (format!("{{{{{d}, Null}}, {{Null, Null}}}}"), 200),
+      (format!("{{{{{d}, SpanFromLeft}}, {{{d}, {d}}}}}"), 200),
+      (format!("{{{{{d}, {d}}}, {{SpanFromAbove, {d}}}}}"), 200),
+    ] {
+      let svg = export_svg(&format!(
+        "GraphicsGrid[{grid}, Spacings -> 0, ImageSize -> 400, \
+         ItemAspectRatio -> 1/2]"
+      ));
+      assert!(
+        svg.starts_with(&format!("<svg width=\"400\" height=\"{height}\"")),
+        "{grid}: {}",
+        &svg[..200]
+      );
+    }
+  }
+
+  #[test]
+  fn graphics_grid_alignment_places_shorter_pictures_in_their_row() {
+    let ys = |align: &str| {
+      let svg = export_svg(&format!(
+        "GraphicsGrid[{{{{Graphics[Disk[]], \
+         Graphics[Rectangle[{{0, 0}}, {{2, 1}}]]}}}}, Spacings -> 0, \
+         ImageSize -> 400, Alignment -> {{Center, {align}}}]"
+      ));
+      // The second cell starts at the middle of the 400-wide grid.
+      let cell = svg.split("<svg x=\"200\"").nth(1).unwrap().to_string();
+      attr_values(&cell, " y=\"")[0]
+    };
+    // The 2:1 picture is 105 tall beside the 200-tall square one.
+    assert_eq!(ys("Top"), 0.0);
+    assert_eq!(ys("Center"), 48.0);
+    assert_eq!(ys("Bottom"), 95.0);
   }
 
   #[test]

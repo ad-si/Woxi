@@ -4692,7 +4692,12 @@ fn collect_primitives(
         "BezierCurve" if !args.is_empty() => {
           let before = prims.len();
           parse_bezier(args, &style.stroked(), prims);
-          if prims.len() == before {
+          // A curve through a single point (`BezierCurve[{{0, 0}}]`) is
+          // valid but too short to draw anything, like `Line[{{0, 0}}]`.
+          if prims.len() == before
+            && !is_empty_list(&args[0])
+            && expr_to_point_list(&args[0]).is_none()
+          {
             errors.push(format!("Coordinate {} should be a pair of numbers, or a list of pairs of numbers.", expr_to_string(&args[0])));
           }
         }
@@ -4706,7 +4711,12 @@ fn collect_primitives(
         "BSplineCurve" if !args.is_empty() => {
           let before = prims.len();
           parse_bspline(args, &style.stroked(), prims);
-          if prims.len() == before {
+          // A curve through a single point (`BSplineCurve[{{0, 0}}]`) is
+          // valid but too short to draw anything, like `Line[{{0, 0}}]`.
+          if prims.len() == before
+            && !is_empty_list(&args[0])
+            && expr_to_point_list(&args[0]).is_none()
+          {
             errors.push(format!("Coordinate {} should be a pair of numbers, or a list of pairs of numbers.", expr_to_string(&args[0])));
           }
         }
@@ -39269,6 +39279,7 @@ pub fn plot_source_primitives(ps: &crate::syntax::PlotSource) -> Vec<Expr> {
     fill_layer.extend(crate::functions::plot::scatter_stem_primitives(
       &ps.series, si, ps.y_range, 0.3,
     ));
+    let series_start = series_prims.len();
     // Color directive
     series_prims.push(crate::functions::plot::series_color_expr(sd));
     // `Opacity[a]` from `PlotStyle`; once any series is faded, the rest
@@ -39363,6 +39374,7 @@ pub fn plot_source_primitives(ps: &crate::syntax::PlotSource) -> Vec<Expr> {
         skip_until = chain_end;
         series_prims
           .extend(continued_run_lines(&ps.series[si..chain_end], clip_y));
+        wrap_series_tooltip(&mut series_prims, series_start, sd);
         continue;
       }
       let segments = crate::functions::plot::split_into_segments(&sd.points);
@@ -39436,10 +39448,29 @@ pub fn plot_source_primitives(ps: &crate::syntax::PlotSource) -> Vec<Expr> {
         push_marker_primitives(&mut series_prims, marker, &in_range);
       }
     }
+    wrap_series_tooltip(&mut series_prims, series_start, sd);
   }
   fill_layer.extend(series_prims);
   fill_layer.extend(mesh_mark_primitives(&mesh_marks));
   fill_layer
+}
+
+/// Put the primitives a series added from index `start` on inside
+/// `Tooltip[{…}, label]` when its curve was given a `Tooltip` label. Every
+/// series states its own style, so scoping the directives changes nothing
+/// for the ones after it.
+fn wrap_series_tooltip(
+  prims: &mut Vec<Expr>,
+  start: usize,
+  series: &crate::syntax::PlotSeriesData,
+) {
+  if let Some(label) = &series.tooltip {
+    let own = prims.split_off(start);
+    prims.push(call(
+      "Tooltip",
+      vec![Expr::List(own.into()), Expr::String(label.clone())],
+    ));
+  }
 }
 
 /// A plot's mesh points as the `Point` primitives Wolfram's plot output
@@ -50813,6 +50844,59 @@ struct LayoutOptions {
   /// `Dividers -> {columns, rows}` of a `GraphicsGrid`: the column and row
   /// specs of the lines drawn between (and around) its cells.
   dividers: Option<(Expr, Expr)>,
+  /// `ItemAspectRatio -> r`: every item of a `GraphicsGrid` gets a region
+  /// `r` times as tall as it is wide, its picture fitted inside.
+  item_aspect: Option<f64>,
+  /// `Alignment -> {horizontal, vertical}` of a graphics layout: where a
+  /// picture sits in the spare room of its region, by column and by row.
+  h_align: AxisAlignment,
+  v_align: AxisAlignment,
+}
+
+/// One direction of a graphics layout's `Alignment`, as fractions of the
+/// spare room (0 left/top, 1/2 centered, 1 right/bottom).
+#[derive(Clone)]
+enum AxisAlignment {
+  /// The same for every position.
+  All(f64),
+  /// By position; positions past the end are centered.
+  Each(Vec<f64>),
+}
+
+impl AxisAlignment {
+  const CENTER: Self = Self::All(0.5);
+
+  fn at(&self, index: usize) -> f64 {
+    match self {
+      Self::All(frac) => *frac,
+      Self::Each(fracs) => fracs.get(index).copied().unwrap_or(0.5),
+    }
+  }
+
+  /// Parse one direction of the spec: a side, a number from -1 (left,
+  /// bottom) to 1 (right, top), or a list of these by position.
+  fn parse(spec: &Expr, horizontal: bool) -> Self {
+    match spec {
+      Expr::List(items) => Self::Each(
+        items
+          .iter()
+          .map(|item| Self::side(item, horizontal).unwrap_or(0.5))
+          .collect(),
+      ),
+      other => Self::side(other, horizontal).map_or(Self::CENTER, Self::All),
+    }
+  }
+
+  fn side(spec: &Expr, horizontal: bool) -> Option<f64> {
+    match spec {
+      Expr::Identifier(name) if name == "Automatic" => None,
+      Expr::Identifier(_) => alignment_axis_fraction(spec, horizontal),
+      _ => {
+        let pos = try_eval_to_f64(spec)?.clamp(-1.0, 1.0);
+        Some(f64::midpoint(1.0, if horizontal { pos } else { -pos }))
+      }
+    }
+  }
 }
 
 /// How a layout treats an explicit `ImageSize -> {w, h}`.
@@ -50835,23 +50919,51 @@ fn parse_graphics_layout_options(args: &[Expr]) -> LayoutOptions {
   }
   opts.v_spacing = opts.v_spacing.for_graphics_layout();
   opts.image_size_fit = ImageSizeFit::Exact;
-  // `Dividers -> spec` rules both directions alike; `{columns, rows}` each
-  // on its own.
   for arg in args {
-    if let Expr::Rule {
+    let (Expr::Rule {
       pattern,
       replacement,
-    } = arg
-      && matches!(pattern.as_ref(), Expr::Identifier(k) if k == "Dividers")
-    {
-      let spec = evaluate_expr_to_expr(replacement)
-        .unwrap_or_else(|_| replacement.as_ref().clone());
-      opts.dividers = Some(match &spec {
-        Expr::List(pair) if pair.len() == 2 => {
-          (pair[0].clone(), pair[1].clone())
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    }) = arg
+    else {
+      continue;
+    };
+    let Expr::Identifier(name) = pattern.as_ref() else {
+      continue;
+    };
+    if !matches!(name.as_str(), "Dividers" | "ItemAspectRatio" | "Alignment") {
+      continue;
+    }
+    let spec = evaluate_expr_to_expr(replacement)
+      .unwrap_or_else(|_| replacement.as_ref().clone());
+    match (name.as_str(), &spec) {
+      // `Dividers -> spec` rules both directions alike; `{columns, rows}`
+      // each on its own.
+      ("Dividers", Expr::List(pair)) if pair.len() == 2 => {
+        opts.dividers = Some((pair[0].clone(), pair[1].clone()));
+      }
+      ("Dividers", _) => opts.dividers = Some((spec.clone(), spec)),
+      ("ItemAspectRatio", _) => {
+        opts.item_aspect =
+          try_eval_to_f64(&spec).filter(|r| r.is_finite() && *r > 0.0);
+      }
+      // `Alignment -> {horizontal, vertical}`; a single side sets the
+      // direction it belongs to.
+      (_, Expr::List(pair)) => {
+        if let Some(h) = pair.first() {
+          opts.h_align = AxisAlignment::parse(h, true);
         }
-        other => (other.clone(), other.clone()),
-      });
+        if let Some(v) = pair.get(1) {
+          opts.v_align = AxisAlignment::parse(v, false);
+        }
+      }
+      (_, Expr::Identifier(side)) if side == "Top" || side == "Bottom" => {
+        opts.v_align = AxisAlignment::parse(&spec, false);
+      }
+      _ => opts.h_align = AxisAlignment::parse(&spec, true),
     }
   }
   opts
@@ -51479,8 +51591,12 @@ fn compute_grid_layout(
         (*cw, *ch)
       };
       let (cw, ch) = (&cw, &ch);
-      let y_off = ((covered_h - ch) / 2.0).max(0.0);
-      let frac = opts.row_align.get(i).copied().unwrap_or(0.5);
+      let y_off = ((covered_h - ch) * opts.v_align.at(i)).max(0.0);
+      let frac = opts
+        .row_align
+        .get(i)
+        .copied()
+        .unwrap_or_else(|| opts.h_align.at(j));
       let x = col_x[j] + (span_w - cw) * frac;
       cells.push(LayoutCell {
         x,
@@ -51789,6 +51905,9 @@ fn default_layout_options() -> LayoutOptions {
     image_size_fit: ImageSizeFit::Within,
     width_share: 1.0,
     dividers: None,
+    item_aspect: None,
+    h_align: AxisAlignment::CENTER,
+    v_align: AxisAlignment::CENTER,
   }
 }
 
@@ -53375,22 +53494,113 @@ fn render_items_at_size(
   per_cell_h: Option<i128>,
   golden_cells: bool,
 ) -> Vec<String> {
-  // A cell followed by `SpanFromLeft` markers is laid out across the
-  // columns they occupy, so it is rendered that many cells wide.
-  let widths: Vec<i128> = (0..items.len())
-    .map(|i| {
-      if CellPlaceholder::of_cell(&items[i]).is_some() {
-        return per_cell_w;
-      }
-      let span = 1
-        + items[i + 1..]
-          .iter()
-          .take_while(|c| is_span_from_left(c))
-          .count() as i128;
-      per_cell_w * span
-    })
-    .collect();
+  let widths = spanned_cell_widths(items, per_cell_w);
   render_items_at_widths(items, &widths, per_cell_h, golden_cells)
+}
+
+/// How many columns item `i` of a layout row covers: itself and the
+/// `SpanFromLeft` markers after it.
+fn column_span(items: &[Expr], i: usize) -> usize {
+  if CellPlaceholder::of_cell(&items[i]).is_some() {
+    return 1;
+  }
+  1 + items[i + 1..]
+    .iter()
+    .take_while(|c| is_span_from_left(c))
+    .count()
+}
+
+/// The width each item of a layout row is rendered at: a cell followed by
+/// `SpanFromLeft` markers is laid out across the columns they occupy, so it
+/// is that many cells wide.
+fn spanned_cell_widths(items: &[Expr], per_cell_w: i128) -> Vec<i128> {
+  (0..items.len())
+    .map(|i| per_cell_w * column_span(items, i) as i128)
+    .collect()
+}
+
+/// Render row `row` of a `GraphicsGrid` with item `j` drawn `widths[j]`
+/// wide. With an `ItemAspectRatio` every item becomes a region of that
+/// shape, its picture drawn as large as fits and placed by `Alignment`.
+fn render_grid_row(
+  grid: &[Vec<Expr>],
+  row: usize,
+  widths: &[i128],
+  per_cell_h: Option<i128>,
+  opts: &LayoutOptions,
+) -> Vec<String> {
+  let items = &grid[row];
+  let svgs = render_items_at_widths(items, widths, per_cell_h, false);
+  let (Some(aspect), None) = (opts.item_aspect, per_cell_h) else {
+    return svgs;
+  };
+  if svgs.len() != items.len() {
+    return svgs;
+  }
+  svgs
+    .into_iter()
+    .enumerate()
+    .map(|(j, svg)| {
+      let placeholder = CellPlaceholder::of_cell(&items[j]);
+      if matches!(
+        placeholder,
+        Some(CellPlaceholder::Left | CellPlaceholder::Above)
+      ) {
+        return svg;
+      }
+      let region_w = widths[j] as f64;
+      let rows_covered = 1 + grid[row + 1..]
+        .iter()
+        .take_while(|below| below.get(j).is_some_and(is_span_from_above))
+        .count();
+      let region_h =
+        region_w / column_span(items, j) as f64 * aspect * rows_covered as f64;
+      let fit_of = |svg: &str| {
+        let (w, h) = parse_svg_wh(svg);
+        (region_w / w.max(1e-6))
+          .min(region_h / h.max(1e-6))
+          .min(1.0)
+      };
+      let mut svg = svg;
+      if placeholder.is_none() {
+        // Drawn again at the size it is shown at, so its labels and lines
+        // keep their own sizes.
+        let fit = fit_of(&svg);
+        if fit < 0.98 {
+          let shown = ((parse_svg_wh(&svg).0 * fit).round() as i128).max(1);
+          if let Some(redrawn) = render_items_at_widths(
+            std::slice::from_ref(&items[j]),
+            &[shown],
+            None,
+            false,
+          )
+          .pop()
+          {
+            svg = redrawn;
+          }
+        }
+      }
+      let picture = parse_svg_dimensions(&svg)
+        .filter(|p| !p.inner_content.trim().is_empty())
+        .map_or_else(String::new, |p| {
+          let fit = fit_of(&svg);
+          let (w, h) = (p.nat_w * fit, p.nat_h * fit);
+          format!(
+            "<svg x=\"{:.2}\" y=\"{:.2}\" width=\"{w:.2}\" \
+             height=\"{h:.2}\" viewBox=\"{}\" overflow=\"visible\">\n{}</svg>\n",
+            (region_w - w) * opts.h_align.at(j),
+            (region_h - h) * opts.v_align.at(row),
+            p.view_box,
+            p.inner_content,
+          )
+        });
+      format!(
+        "<svg width=\"{region_w}\" height=\"{region_h}\" \
+         viewBox=\"0 0 {region_w} {region_h}\" \
+         xmlns=\"http://www.w3.org/2000/svg\">\n{picture}</svg>"
+      )
+    })
+    .collect()
 }
 
 /// A finished plot's data set to be drawn again at `size`. The plot's own
@@ -54299,6 +54509,13 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let widest = outer_items.iter().map(row_width).fold(0.0_f64, f64::max);
     opts.target_width = Some(widest.clamp(1.0, 600.0));
   }
+  let grid: Vec<Vec<Expr>> = outer_items
+    .iter()
+    .map(|item| match item {
+      Expr::List(cells) => cells.to_vec(),
+      other => vec![other.clone()],
+    })
+    .collect();
   let render_rows = |opts: &LayoutOptions| -> Vec<Vec<String>> {
     let (mut per_cell_w, per_cell_h) =
       layout_cell_size(opts, max_cols, outer_items.len(), max_cols);
@@ -54314,18 +54531,12 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       };
       per_cell_w = (w.round() as i128).max(1);
     }
-    outer_items
+    grid
       .iter()
-      .map(|item| match item {
-        Expr::List(row_items) => {
-          render_items_at_size(row_items, per_cell_w, per_cell_h, false)
-        }
-        other => render_items_at_size(
-          std::slice::from_ref(other),
-          per_cell_w,
-          per_cell_h,
-          false,
-        ),
+      .enumerate()
+      .map(|(i, items)| {
+        let widths = spanned_cell_widths(items, per_cell_w);
+        render_grid_row(&grid, i, &widths, per_cell_h, opts)
       })
       .collect()
   };
@@ -54343,7 +54554,7 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // height) is drawn again at the size it is shown at, so its labels and
   // tick marks keep their point sizes instead of being scaled with it.
   if !opts.aspect_full
-    && let Some(resized) = redraw_at_layout_size(outer_items, &rows, &opts)
+    && let Some(resized) = redraw_at_layout_size(&grid, &rows, &opts)
   {
     rows = resized;
   }
@@ -54370,21 +54581,14 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// shows them at, or `None` when no cell is shown smaller than drawn (or the
 /// rendered cells cannot be matched up with the items).
 fn redraw_at_layout_size(
-  outer_items: &[Expr],
+  grid: &[Vec<Expr>],
   rows: &[Vec<String>],
   opts: &LayoutOptions,
 ) -> Option<Vec<Vec<String>>> {
   let layout = compute_grid_layout(rows, opts)?;
-  let row_items = |item: &Expr| -> Vec<Expr> {
-    match item {
-      Expr::List(cells) => cells.to_vec(),
-      other => vec![other.clone()],
-    }
-  };
   let mut widths: Vec<Vec<i128>> = Vec::with_capacity(rows.len());
   let mut changed = false;
-  for ((item, svgs), row) in outer_items.iter().zip(rows).zip(&layout.rows) {
-    let items = row_items(item);
+  for ((items, svgs), row) in grid.iter().zip(rows).zip(&layout.rows) {
     if items.len() != svgs.len() || svgs.len() != row.cells.len() {
       return None;
     }
@@ -54402,13 +54606,13 @@ fn redraw_at_layout_size(
     }
     widths.push(row_widths);
   }
-  if !changed || outer_items.len() != rows.len() {
+  if !changed || grid.len() != rows.len() {
     return None;
   }
-  let resized: Vec<Vec<String>> = outer_items
+  let resized: Vec<Vec<String>> = widths
     .iter()
-    .zip(&widths)
-    .map(|(item, w)| render_items_at_widths(&row_items(item), w, None, false))
+    .enumerate()
+    .map(|(i, w)| render_grid_row(grid, i, w, None, opts))
     .collect();
   // Keep the first drawing if a cell drops out of the second.
   resized

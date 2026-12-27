@@ -7860,6 +7860,19 @@ it crosses the range's edge. Woxi starts the leader at the range's right
 edge. Seen in a Demonstration snapshot; WL's leader optimizer has not been
 measured.
 
+### A framed axis or grid line at the very edge of the data range
+
+`Show[Plot[c, …, Frame -> True, GridLines -> Automatic, PlotRange -> All],
+…, Plot[f, {x, -2, 2}, …]]` where the highest value of `f` is a hair above
+0 (`32 - 32 Tanh[8]`, about `7.2*^-6`, with the data reaching down to
+`-8`): a Demonstration snapshot (Mathematica 14.1) draws neither the
+x-axis hairline at `y = 0` nor the grid line there, though it keeps the
+grid lines at `-2` and `-4` and the y-axis at `x = 0`. Woxi draws both,
+because 0 lies inside the unpadded range by more than its `1e-9` relative
+tolerance. Whether WL uses a wider tolerance, or takes the unpadded
+range of a `Show` from somewhere else, is not yet checked with
+wolframscript.
+
 ### A legend placed at a named corner is aligned to the whole image
 
 `PlotLegends -> Placed[legend, {Right, Top}]` (and the other named
@@ -13190,6 +13203,11 @@ rule. Still open:
   sine). With an explicit `GridLinesStyle`, WL draws those outermost lines
   in it but the interior ones in a darker default, so the automatic grid
   lines carry two styles; not decoded.
+- `PlotTheme -> "Classic"` matches a WL rendering in curve color
+  (`Hue[0.67, 0.6, 0.6]`), solid `GrayLevel[0.5]` grid lines, a black frame
+  and serif labels; the hues after the first (stepped by the golden angle),
+  the default curve thickness and the grid line thickness were not checked
+  against `Charting`ResolvePlotTheme["Classic", Plot]`.
 - `Show[Histogram[…, PlotRange -> All], Plot[…]]`: the combined x range is
   the union (0..80); WL ends at the histogram's 75.
 - Label-driven range widening is still missing: `LabelingFunction` /

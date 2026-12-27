@@ -2,6 +2,16 @@
 
 # Unreleased
 
+- Woxi Studio wraps long code without spaces inside its cell, where the end
+    of the line used to be cut off at the right edge.
+- Curves of a `Plot` keep their `Tooltip` labels when `Show` resizes the plot
+    or combines it with other graphics. In Woxi Studio, the tooltip of a
+    slanted or curved line shows only near the line, not anywhere in its
+    bounding box.
+- `GraphicsGrid` takes `ItemAspectRatio`, which gives every item a region of
+    that height-to-width ratio with its picture fitted inside. `Alignment`
+    places the pictures of `GraphicsGrid`, `GraphicsRow` and `GraphicsColumn`
+    in their regions. Both options used to be ignored.
 - `Rasterize`, and exports of graphics to bitmap formats, draw uncolored
     primitives for the white page of the bitmap also in dark mode, where they
     used to take the dark theme's light foreground and vanish.
@@ -457,6 +467,9 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Woxi Studio: a slider with an explicit step (`{w, 0, 180, 1}`) keeps it
+    when the body assigns a value between two steps, instead of switching to
+    a hundredth of its range.
 - Woxi Studio sizes the card of a stored checkbox output to its text; long
     captions were cut off at the right edge.
 - Woxi Studio: a slider whose variable the `Manipulate` body sets to
