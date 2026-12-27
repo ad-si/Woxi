@@ -26,6 +26,8 @@
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
     and `DistributionParameterQ` rejects values that violate them.
+- A `\[LightBulb]` label in `Graphics` is drawn in the color of its text. It
+    used to become an emoji that is yellow whatever the color.
 - `Element` and `NotElement` are typeset infix with double-struck number
     domains (`x ∈ ℝ`) in StandardForm, and the boxes read back as input.
 - `PDF` evaluates a `FisherHypergeometricDistribution` with explicit counts.

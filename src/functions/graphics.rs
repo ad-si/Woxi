@@ -20555,6 +20555,53 @@ fn stacked_label_rows(text: &str) -> Option<Vec<LabelRow<'_>>> {
   any_fraction.then_some(rows)
 }
 
+/// `\[LightBulb]`, a private-use character only Wolfram's fonts draw.
+const LIGHT_BULB: &str = "\u{F723}";
+
+/// `\[LightBulb]` as a line drawing of `size` points centered on
+/// `(cx, cy)`: a bulb standing on its open neck under five rays. Wolfram's
+/// glyph takes the color of the text around it, but its Unicode look-alike 💡
+/// is usually drawn by a color emoji font, which ignores that color, so a lit
+/// (yellow) and an unlit (black) bulb would look the same.
+fn light_bulb_svg(
+  cx: f64,
+  cy: f64,
+  size: f64,
+  stroke: &str,
+  opacity_attr: &str,
+) -> String {
+  // Lengths in ems: the globe's radius and the height of its center above
+  // the glyph's, half the neck's width, and the neck's depth below it.
+  const RADIUS: f64 = 0.218;
+  const GLOBE_LIFT: f64 = 0.083;
+  const NECK: f64 = 0.068;
+  const NECK_DEPTH: f64 = 0.305;
+  const RAY_ANGLES: [f64; 5] = [-64.0, -32.0, 0.0, 32.0, 64.0];
+  let at =
+    |x: f64, y: f64| format!("{:.2} {:.2}", cx + x * size, cy + y * size);
+  let r = RADIUS * size;
+  let mut d = format!(
+    "M{} C{} {} {} A{r:.2} {r:.2} 0 0 1 {} C{} {} {}",
+    at(-NECK, NECK_DEPTH),
+    at(-NECK, 0.16),
+    at(-RADIUS, 0.08),
+    at(-RADIUS, -GLOBE_LIFT),
+    at(RADIUS, -GLOBE_LIFT),
+    at(RADIUS, 0.08),
+    at(NECK, 0.16),
+    at(NECK, NECK_DEPTH),
+  );
+  for angle in RAY_ANGLES {
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let ray = |dist: f64| at(dist * sin, -GLOBE_LIFT - dist * cos);
+    d.push_str(&format!(" M{} L{}", ray(0.26), ray(0.34)));
+  }
+  format!(
+    "<path d=\"{d}\" fill=\"none\" stroke=\"{stroke}\" stroke-width=\"{:.2}\"{opacity_attr}/>",
+    0.05 * size
+  )
+}
+
 /// [`svg_escape`] a single-line label, wrapping the characters inside
 /// `ranges` in a `<tspan>` that sets whatever of their slant, weight and
 /// color differs from the label's own (`style`, drawn in `fill`).
@@ -22244,6 +22291,23 @@ fn render_primitive_smoothing_as_given(
         out.push_str(&format!(
           "<g{rotate_attr}>{}</g>\n",
           stacked_fraction(sx, sy, fraction)
+        ));
+      } else if text == LIGHT_BULB {
+        // A nested `Style` around the character sets its color and size.
+        let run = styled_ranges.first();
+        let stroke = run.and_then(|r| r.color).map_or_else(
+          || color.to_svg_rgb(),
+          |(r, g, b)| Color::new(r as f64, g as f64, b as f64).to_svg_rgb(),
+        );
+        let size = run.and_then(|r| r.size).unwrap_or(fs);
+        let cx = match anchor_attr {
+          "start" => sx + box_w / 2.0,
+          "end" => sx - box_w / 2.0,
+          _ => sx,
+        };
+        out.push_str(&format!(
+          "<g{rotate_attr}>{}</g>\n",
+          light_bulb_svg(cx, sy, size, &stroke, &color.opacity_attr())
         ));
       } else if let Some(rows) = label_rows {
         // A multi-line label whose items include fractions (`Column[{0,

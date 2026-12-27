@@ -69240,6 +69240,45 @@ mod manipulate {
     );
   }
 
+  /// A `\[LightBulb]` label takes the color of its text, as Wolfram's glyph
+  /// does. Its look-alike 💡 comes from a color emoji font that ignores the
+  /// color, so a lit and an unlit bulb looked the same.
+  #[test]
+  fn light_bulb_label_is_drawn_in_the_text_color() {
+    let draw = |code: &str| {
+      interpret(&format!("ExportString[Graphics[{{{code}}}], \"SVG\"]"))
+        .unwrap()
+    };
+    let stroke_attrs = |svg: &str| {
+      let start = svg.find("<path d=\"M").expect("bulb outline");
+      let path = &svg[start..start + svg[start..].find("/>").unwrap()];
+      path[path.find(" fill=").unwrap()..].to_string()
+    };
+
+    // Directives around the label, for a string and for the bare symbol.
+    for bulb in ["\"\\[LightBulb]\"", "\\[LightBulb]"] {
+      let svg = draw(&format!("Blue, Style[Text[{bulb}, {{1, 2}}], 40]"));
+      assert_eq!(
+        stroke_attrs(&svg),
+        " fill=\"none\" stroke=\"rgb(0,0,255)\" stroke-width=\"2.00\""
+      );
+      assert!(!svg.contains('\u{1F4A1}'), "{svg}");
+    }
+
+    // A `Style` inside the label, and translucent text.
+    let svg = draw("Text[Style[\"\\[LightBulb]\", Red, 60]]");
+    assert_eq!(
+      stroke_attrs(&svg),
+      " fill=\"none\" stroke=\"rgb(255,0,0)\" stroke-width=\"3.00\""
+    );
+    let svg = draw("Opacity[0.5], Text[\"\\[LightBulb]\"]");
+    assert!(stroke_attrs(&svg).ends_with(" opacity=\"0.5\""), "{svg}");
+
+    // `Rotate` turns the drawing.
+    let svg = draw("Rotate[Text[\"\\[LightBulb]\"], Pi]");
+    assert!(svg.contains("<g transform=\"rotate(-180.000 "), "{svg}");
+  }
+
   /// `\[TripleDot]` (U+F758) is a private-use code point only Wolfram's
   /// fonts draw. Used as the overscript of a dash in a chemistry label
   /// (`CH\!\(\*OverscriptBox[\(\[LongDash]\), \(\[TripleDot]\)]\)CH`)
