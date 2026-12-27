@@ -84832,6 +84832,28 @@ fn display_expr_to_node(
       "Row" if !args.is_empty() => {
         DisplayNode::Row(list_children(&args[0], bindings, probes, ons))
       }
+      // A product with a live factor (`"x = " Dynamic[x]`, written as an
+      // implicit multiplication) is typeset by the front end as its factors
+      // side by side, separated by the multiplication space, with each
+      // `Dynamic` showing its current value instead of the held source.
+      "Times"
+        if args.len() >= 2
+          && args.iter().any(|a| {
+            matches!(a, Expr::FunctionCall { name, args } if name == "Dynamic" && !args.is_empty())
+          }) =>
+      {
+        let mut parts = Vec::with_capacity(2 * args.len() - 1);
+        for (i, factor) in args.iter().enumerate() {
+          if i > 0 {
+            parts.push(DisplayNode::Static {
+              svg: None,
+              text: " ".to_string(),
+            });
+          }
+          parts.push(display_expr_to_node(factor, bindings, probes, ons));
+        }
+        DisplayNode::Row(parts)
+      }
       "Checkbox" => checkbox_node(args, probes, ons),
       "RadioButton"
         if args.len() >= 2
@@ -89968,6 +89990,43 @@ mod manipulate_display_action_menu_tests {
     );
     assert!(json.contains(r#""label":"cw""#), "{json}");
     assert!(json.contains(r#""action":"a = a + 1""#), "{json}");
+  }
+}
+
+#[cfg(test)]
+mod manipulate_display_times_dynamic_tests {
+  use super::*;
+
+  fn row_text(node: &DisplayNode) -> String {
+    match node {
+      DisplayNode::Text { runs } => flatten_label_runs(runs),
+      DisplayNode::Static { text, .. } => text.clone(),
+      DisplayNode::Row(items) => items.iter().map(row_text).collect(),
+      other => panic!("unexpected node {other:?}"),
+    }
+  }
+
+  /// Regression: a readout written as an implicit product of a caption and
+  /// a live value (`"z = " Dynamic[z]`) showed the held source
+  /// `/cm = *Dynamic[z]` instead of the caption followed by the value.
+  #[test]
+  fn product_with_dynamic_factor_shows_live_value() {
+    let node = build_manipulate_display(
+      r#"Row[{Style["z", Italic], "/cm = " Dynamic[z]}]"#,
+      &[("z".to_string(), "1.5".to_string())],
+    );
+    // The caption's own trailing space is followed by the multiplication
+    // space, as the front end lays out the product's `RowBox`.
+    assert_eq!(row_text(&node), "z/cm =  1.5");
+  }
+
+  #[test]
+  fn product_of_number_and_dynamic_keeps_multiplication_space() {
+    let node = build_manipulate_display(
+      "2 Dynamic[t]",
+      &[("t".to_string(), "7".to_string())],
+    );
+    assert_eq!(row_text(&node), "2 7");
   }
 }
 
