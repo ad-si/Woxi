@@ -11895,7 +11895,12 @@ mod fuzz_hard_errors {
 
   #[test]
   fn session_timers_argument_handling() {
-    check("TimeUsed[1, 2] > 0", "True", &[]);
+    // Windows counts CPU time in ticks of about 16 ms, so spend some first.
+    check(
+      "Do[If[TimeUsed[1, 2] > 0, Break[]], {10^6}]; TimeUsed[1, 2] > 0",
+      "True",
+      &[],
+    );
     check(
       "SessionTime[1]",
       "SessionTime[1]",

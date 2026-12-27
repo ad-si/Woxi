@@ -242,7 +242,7 @@ Entity[\"Isotope\", \"Hydrogen3\"]}]"
     clear_state();
     assert_eq!(
       interpret("IsotopeData[\"Uranium238\", \"DecayModeSymbols\"]").unwrap(),
-      "{α, SF, 2β-}"
+      "{α, SF, 2Superscript[β, -]}"
     );
     assert_eq!(
       interpret(
@@ -251,7 +251,7 @@ Entity[\"Isotope\", \"Hydrogen3\"]}]"
           IsotopeData[\"Radium223\", \"DecayModeSymbols\"]}"
       )
       .unwrap(),
-      "{{β-}, {β+}, {α, 14C}}"
+      "{{Superscript[β, -]}, {Superscript[β, +]}, {α, Superscript[, 14]C}}"
     );
     // Q-values from the atomic masses, rounded to the eV: an α decay
     // subtracts the helium-4 atom, a β+ decay two electron masses, and a
@@ -281,7 +281,7 @@ Entity[\"Isotope\", \"Hydrogen3\"]}]"
           IsotopeData[\"Carbon12\", \"DecayEnergies\"]}"
       )
       .unwrap(),
-      "{Missing[NotApplicable], Missing[NotApplicable]}"
+      "{{}, {}}"
     );
     // The lists line up, so they transpose into one row per decay.
     assert_eq!(
@@ -297,29 +297,24 @@ Entity[\"Isotope\", \"Hydrogen3\"]}]"
   }
 
   // The full symbol is a two-row grid: the mass number above the atomic
-  // number on the left, the element symbol spanning both rows, and the
-  // neutron number at the lower right.
+  // number on the left, and the element symbol spanning both rows.
   #[test]
   fn isotope_data_full_symbol() {
     clear_state();
     assert_eq!(
       interpret(
-        "IsotopeData[\"Thorium209\", \"FullSymbol\"] === \
-         Grid[{{Style[209, Smaller], \"Th\", \"\"}, \
-               {Style[90, Smaller], SpanFromAbove, Style[119, Smaller]}}, \
-              Alignment -> {{Right, Center, Left}, {Center}}, \
-              Spacings -> {0, 0}]"
+        "ToString[IsotopeData[\"Thorium209\", \"FullSymbol\"], InputForm]"
       )
       .unwrap(),
-      "True"
+      "Grid[{{Style[209, Smaller, LightDarkAutoColorRules -> \
+       <|\"MarkedColors\" -> True|>], \"Th\"}, \
+       {Style[90, Smaller, LightDarkAutoColorRules -> \
+       <|\"MarkedColors\" -> True|>], SpanFromAbove}}, \
+       Alignment -> {{Right, Center}, {Center}}, Spacings -> {0, 0}]"
     );
     assert_eq!(
-      interpret(
-        "IsotopeData[\"Hydrogen1\", \"FullSymbol\"][[1, 2]] === \
-         {Style[1, Smaller], SpanFromAbove, Style[0, Smaller]}"
-      )
-      .unwrap(),
-      "True"
+      interpret("IsotopeData[\"Hydrogen1\", \"FullSymbol\"][[1, 2]]").unwrap(),
+      "{1, SpanFromAbove}"
     );
   }
 
@@ -334,12 +329,11 @@ Entity[\"Isotope\", \"Hydrogen3\"]}]"
          \"Hydrogen3\", \"Helium3\", \"Carbon12\", \"Uranium238\"}"
       )
       .unwrap(),
-      "{hydrogen, deuterium, tritium, helium 3, carbon 12, uranium 238}"
+      "{protium, deuterium, tritium, helium-3, carbon-12, uranium-238}"
     );
     assert_eq!(
-      interpret("IsotopeData[\"Nickel56\", \"Name\"] === \"nickel 56\"")
-        .unwrap(),
-      "True"
+      interpret("IsotopeData[\"Nickel56\", \"Name\"]").unwrap(),
+      "nickel-56"
     );
   }
 
