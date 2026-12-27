@@ -4,7 +4,7 @@
 
 - `NIntegrate` over a two-dimensional region given by a `Boole` factor
     (`f[x, y] Boole[x >= y]`) compiles the other factors, which makes it up
-    to a few hundred times faster, and a term with a complex coefficient
+    to about 100 times faster, and a term with a complex coefficient
     that is switched off no longer turns the result into `… + 0.*I`.
 - Text with a light `Background` and no color of its own is drawn in black
     in dark mode, where it used to be light gray on white.
