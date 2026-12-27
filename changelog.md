@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- Fractions in a `TraditionalForm["\!\(\*FractionBox[…]\)"]` string inside
+    `Text` or a `Grid` are set at the reduced inline size with tight
+    operators, like the formula they spell. Typeset formulas draw minus
+    signs instead of hyphens, keep a radical clear of the operator before
+    it, and no longer stretch parentheses around a one-line radical.
 - `ParametricPlot` and `PolarPlot` honor an explicit `PlotRangePadding`:
     it widens an explicit `PlotRange` and replaces the default margin
     around the curve, so primitives drawn just outside the range stay

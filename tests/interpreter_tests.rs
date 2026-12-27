@@ -7044,7 +7044,7 @@ font-size=\"90%\">i</tspan>"
     };
     assert_eq!(texts("C/(2 r)"), ["C", "2", "r", "b"]);
     assert_eq!(texts("3 C/(2 r)"), ["3", "C", "2", "r", "b"]);
-    assert_eq!(texts("-C/(2 r)"), ["-", "C", "2", "r", "b"]);
+    assert_eq!(texts("-C/(2 r)"), ["\u{2212}", "C", "2", "r", "b"]);
     assert_eq!(texts("C/(2 r s)"), ["C", "2", "r", "s", "b"]);
   }
 
