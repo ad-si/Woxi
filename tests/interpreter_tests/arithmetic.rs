@@ -9421,6 +9421,25 @@ mod cases {
     );
   }
 
+  /// A held product keeps the order its factors were written in under
+  /// TraditionalForm, numeric constants included: `HoldForm[n^2 Pi^2]` is
+  /// set as `n² π²`, not `π² n²`. An evaluated product still leads with them.
+  #[test]
+  fn held_product_keeps_written_factor_order_in_traditional_form() {
+    assert_case(
+      r#"ToBoxes[HoldForm[z^2 - n^2 Pi^2], TraditionalForm]"#,
+      r#"FormBox[TagBox[RowBox[{SuperscriptBox[z, 2], -, RowBox[{SuperscriptBox[n, 2],  , SuperscriptBox[π, 2]}]}], HoldForm], TraditionalForm]"#,
+    );
+    assert_case(
+      r#"ToBoxes[HoldForm[4 k Pi x], TraditionalForm]"#,
+      r#"FormBox[TagBox[RowBox[{4,  , k,  , π,  , x}], HoldForm], TraditionalForm]"#,
+    );
+    assert_case(
+      r#"ToBoxes[k Pi, TraditionalForm]"#,
+      r#"FormBox[RowBox[{π,  , k}], TraditionalForm]"#,
+    );
+  }
+
   /// A held product keeps the literal coefficient `1` it was written with
   /// in TraditionalForm, as in StandardForm (e.g. a `With` substituting
   /// `1` into a held formula), while `-1` still sets as a bare minus and a
