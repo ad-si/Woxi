@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- A `Button` in a `Grid` row of a `Manipulate`'s controls sits beside the
+    control or button before it instead of on a line of its own.
+- Bold tick labels at the edge of a plot are no longer cut off.
 - `Text` in `Graphics3D` whose anchor lies outside the box an explicit
     `PlotRange` displays is no longer drawn, like a `Point` there. Labels
     raised past the padded range of a plot shown with `Show` disappear,
