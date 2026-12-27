@@ -6865,7 +6865,7 @@ fn chart_title_svg(
 /// right and centered on `cx`. `ty` is the text baseline; each picture is
 /// centered on the text's x-height line. Lengths are in render units, with
 /// `sf` render units per nominal point.
-fn inline_segments_svg(
+pub(crate) fn inline_segments_svg(
   segments: &[crate::functions::chart::LabelSegment],
   cx: f64,
   ty: f64,

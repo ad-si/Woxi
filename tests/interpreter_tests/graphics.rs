@@ -106391,6 +106391,16 @@ mod chart_title_fractions {
     assert!(!svg.contains("font-size=\"13.5\""), "{svg}");
   }
 
+  /// A pie chart draws such a title as its typeset picture.
+  #[test]
+  fn pie_chart_title_fraction_is_drawn() {
+    let svg = export_svg(
+      "PieChart[{1, 2}, PlotLabel -> Style[Row[{\"K = \", a/b}], 18]]",
+    );
+    assert!(svg.contains("<g color="), "{svg}");
+    assert!(svg.contains("<line x1=\"0\""), "{svg}");
+  }
+
   /// Fractions side by side are parted by a medium space, so their rules
   /// do not run together into a single bar.
   #[test]
