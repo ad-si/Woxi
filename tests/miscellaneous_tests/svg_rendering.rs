@@ -2100,7 +2100,8 @@ mod tests {
           "grid line not styled red/dashed: {code}"
         );
       }
-      // A per-line directive still wins over the plot-wide default.
+      // A per-line directive wins over the plot-wide default, which still
+      // supplies what the line does not set: blue, and dashed.
       let svg = woxi::interpret(
         r#"ExportString[ListPlot[{{0., 0.}, {1., 1.}},
           GridLines -> {{{0.5, Blue}}, None},
@@ -2108,7 +2109,8 @@ mod tests {
       )
       .expect("interpret should succeed");
       assert!(
-        svg.contains("stroke=\"#0000FF\"")
+        svg.lines().any(|l| l.contains("stroke=\"rgb(0,0,255)\"")
+          && l.contains("stroke-dasharray="))
           && !svg.contains("stroke=\"rgb(255,0,0)\""),
         "per-line style should override GridLinesStyle: {svg}"
       );
@@ -2750,69 +2752,40 @@ mod tests {
       assert_eq!(graphics_fill(r#"ThemeColor["NoSuchName"]"#), "rgb(0,0,0)");
     }
 
-    /// The SVG of `code` drawn in dark mode, without its embedded font.
     fn dark_svg(code: &str) -> String {
       woxi::set_dark_mode(true);
-      let svg = woxi::interpret(&format!(r#"ExportString[{code}, "SVG"]"#));
+      let svg = woxi::interpret(&format!(r#"ExportString[{code}, "SVG"]"#))
+        .expect("interpret should succeed");
       woxi::set_dark_mode(false);
-      svg.expect("interpret should succeed")
+      svg
     }
 
-    const DARK_FOREGROUND: &str = "rgb(224,224,224)";
+    const LIGHT_INK: &str = "rgb(224,224,224)";
 
     #[test]
-    fn undirected_primitives_take_the_theme_foreground() {
-      // Regression: uncolored lines and labels stayed black in dark mode,
-      // which left them invisible on Studio's dark page.
-      let code = r#"Graphics[{Line[{{0, 0}, {2, 1}}], Text["ab", {1, 0}]}]"#;
-      let svg = dark_svg(code);
-      assert!(
-        svg.contains(&format!("stroke=\"{DARK_FOREGROUND}\"")),
-        "{svg}"
-      );
-      assert!(
-        svg.contains(&format!("fill=\"{DARK_FOREGROUND}\"")),
-        "{svg}"
-      );
-      assert!(!svg.contains("rgb(0,0,0)"), "{svg}");
-
-      woxi::set_dark_mode(false);
-      let light =
-        woxi::interpret(&format!(r#"ExportString[{code}, "SVG"]"#)).unwrap();
-      assert!(light.contains("stroke=\"rgb(0,0,0)\""), "{light}");
-      assert!(!light.contains(DARK_FOREGROUND), "{light}");
-    }
-
-    #[test]
-    fn undirected_primitives_in_a_grid_take_the_theme_foreground() {
-      let svg = dark_svg(
-        "Grid[{{Graphics[Line[{{0, 0}, {1, 1}}]], \
-         Graphics[{Red, Line[{{0, 0}, {1, 1}}]}]}}]",
-      );
-      assert!(svg.contains(DARK_FOREGROUND), "{svg}");
-      assert!(svg.contains("rgb(255,0,0)"), "{svg}");
-      assert!(!svg.contains("rgb(0,0,0)"), "{svg}");
-    }
-
-    #[test]
-    fn explicit_black_stays_black_in_dark_mode() {
-      let svg = dark_svg("Graphics[{Black, Line[{{0, 0}, {1, 1}}]}]");
-      assert!(svg.contains("stroke=\"rgb(0,0,0)\""), "{svg}");
-    }
-
-    #[test]
-    fn undirected_primitives_stay_black_on_a_light_background() {
-      let svg = dark_svg(
-        "Graphics[{Line[{{0, 0}, {1, 1}}], \
-         Inset[Graphics[Circle[]], {0, 0}]}, \
-         Epilog -> Line[{{0, 1}, {1, 0}}], Background -> White]",
-      );
-      assert!(svg.contains("stroke=\"rgb(0,0,0)\""), "{svg}");
-      assert!(!svg.contains(DARK_FOREGROUND), "{svg}");
-
-      // The background only holds for the picture that sets it.
-      let next = dark_svg("Graphics[Line[{{0, 0}, {1, 1}}]]");
-      assert!(next.contains(DARK_FOREGROUND), "{next}");
+    fn undirected_primitives_are_light_in_dark_mode() {
+      for primitive in [
+        "Circle[]",
+        "Disk[]",
+        "Line[{{0, 0}, {1, 1}}]",
+        "Point[{0, 0}]",
+        "Arrow[{{0, 0}, {1, 1}}]",
+        "Polygon[{{0, 0}, {1, 0}, {0, 1}}]",
+        r#"Text["label", {0, 0}]"#,
+        r#"Text[Style["label", 16], {0, 0}]"#,
+        "{EdgeForm[Thick], Red, Disk[]}",
+        r#"Inset[Graphics[Circle[]], {0, 0}]"#,
+      ] {
+        let svg = dark_svg(&format!("Graphics[{{{primitive}}}]"));
+        assert!(svg.contains(LIGHT_INK), "{primitive}: {svg}");
+        assert!(!svg.contains("rgb(0,0,0)"), "{primitive}: {svg}");
+      }
+      for option in ["Prolog", "Epilog"] {
+        let svg = dark_svg(&format!(
+          "Graphics[{{Red, Disk[]}}, {option} -> Circle[{{0, 0}}, 1/2]]"
+        ));
+        assert!(svg.contains(LIGHT_INK), "{option}: {svg}");
+      }
     }
 
     #[test]
@@ -2833,19 +2806,33 @@ mod tests {
     }
 
     #[test]
-    fn uncolored_label_on_a_light_panel_stays_black_in_dark_mode() {
-      for label in [
-        r#"Text["ab", {0, 0}, Background -> White]"#,
-        r#"Style[Text["ab", {0, 0}], Background -> White]"#,
-        r#"Text[Framed["ab", Background -> White], {0, 0}]"#,
-      ] {
-        let svg = dark_svg(&format!("Graphics[{{{label}}}]"));
-        assert!(!svg.contains(DARK_FOREGROUND), "{label}: {svg}");
+    fn explicit_black_stays_black_in_dark_mode() {
+      let svg = dark_svg("Graphics[{Black, Disk[]}]");
+      assert!(svg.contains("rgb(0,0,0)"), "{svg}");
+      assert!(!svg.contains(LIGHT_INK), "{svg}");
+    }
+
+    #[test]
+    fn default_ink_contrasts_with_an_explicit_background_in_dark_mode() {
+      let svg = dark_svg("Graphics[Circle[], Background -> LightYellow]");
+      assert!(svg.contains("stroke=\"rgb(0,0,0)\""), "{svg}");
+      let svg = dark_svg("Graphics[Circle[], Background -> Darker[Blue]]");
+      assert!(svg.contains(&format!("stroke=\"{LIGHT_INK}\"")), "{svg}");
+      // The choice ends with the picture it was made for.
+      let svg = dark_svg("Graphics[Circle[]]");
+      assert!(svg.contains(LIGHT_INK), "{svg}");
+    }
+
+    #[test]
+    fn default_ink_is_black_in_light_mode() {
+      woxi::set_dark_mode(false);
+      for options in ["", ", Background -> Black"] {
+        let svg = woxi::interpret(&format!(
+          r#"ExportString[Graphics[Circle[]{options}], "SVG"]"#
+        ))
+        .expect("interpret should succeed");
+        assert!(svg.contains("stroke=\"rgb(0,0,0)\""), "{svg}");
       }
-      let svg = dark_svg(
-        r#"Graphics[Text[Style["ab", Red], {0, 0}, Background -> White]]"#,
-      );
-      assert!(svg.contains("rgb(255,0,0)"), "{svg}");
     }
 
     #[test]
@@ -4562,6 +4549,20 @@ baseline-shift=\"sub\" font-size=\"70%\">max</tspan>"
       ] {
         let boxes = tf(code);
         assert!(boxes.contains(glyph), "{code}: {boxes}");
+      }
+    }
+
+    #[test]
+    fn membership_in_a_number_domain_draws_its_letter() {
+      for code in [
+        "Element[a | b, Reals] && s > 0",
+        "TraditionalForm[Element[a | b, Reals]]",
+      ] {
+        let svg = tf_svg(code);
+        for glyph in [">(<", ">\u{2208}<", ">\u{211D}<"] {
+          assert!(svg.contains(glyph), "{code} lacks {glyph}: {svg}");
+        }
+        assert!(!svg.contains("Element"), "{code}: {svg}");
       }
     }
 

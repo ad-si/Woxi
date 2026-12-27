@@ -34,6 +34,13 @@ pub fn dispatch_complex_and_special(
         .collect();
       return Some(Ok(call1("Dispatch", Expr::List(rules.into()))));
     }
+    // (Another argument means nothing.)
+    "Dispatch" if args.len() == 2 => {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        "Dispatch",
+        &args[..1],
+      ));
+    }
     // Nothing as a head reduces any expression to Nothing.
     "Nothing" if !args.is_empty() => {
       return Some(Ok(Expr::Identifier("Nothing".to_string())));
@@ -369,119 +376,28 @@ pub fn dispatch_complex_and_special(
             }
             return Some(Ok(id_expr("ComplexInfinity")));
           }
-          // Try to normalize: DirectedInfinity[z] -> DirectedInfinity[z/Abs[z]]
-          if let Some(((re_n, re_d), (im_n, im_d))) =
-            crate::functions::math_ast::try_extract_complex_exact(&args[0])
-          {
-            if im_n == 0 {
-              // Pure real: just check sign
-              if re_n > 0 {
-                return Some(Ok(id_expr("Infinity")));
-              } else if re_n < 0 {
-                return Some(Ok(neg1(id_expr("Infinity"))));
-              }
-              return Some(Ok(id_expr("ComplexInfinity")));
+          // A direction is given by its sign: DirectedInfinity[(1 + I) a] is
+          // DirectedInfinity[((1 + I) Sign[a])/Sqrt[2]]. Where only the sign
+          // of something is left, that stands for it: DirectedInfinity[2 a]
+          // is DirectedInfinity[a].
+          let sign = match crate::functions::math_ast::sign_ast(
+            std::slice::from_ref(&args[0]),
+          ) {
+            Ok(sign) => sign,
+            Err(e) => return Some(Err(e)),
+          };
+          let direction = match &sign {
+            Expr::FunctionCall { name, args } if name == "Sign" => {
+              args[0].clone()
             }
-            // Compute magnitude squared: (re_n/re_d)^2 + (im_n/im_d)^2
-            let mag_sq_num = re_n
-              .checked_mul(re_n)
-              .and_then(|a| {
-                im_d.checked_mul(im_d).and_then(|b| a.checked_mul(b))
-              })
-              .and_then(|a| {
-                im_n
-                  .checked_mul(im_n)
-                  .and_then(|c| {
-                    re_d.checked_mul(re_d).and_then(|d| c.checked_mul(d))
-                  })
-                  .and_then(|b| a.checked_add(b))
-              });
-            let mag_sq_den = re_d.checked_mul(re_d).and_then(|a| {
-              im_d.checked_mul(im_d).and_then(|b| a.checked_mul(b))
-            });
-
-            if let (Some(msn), Some(msd)) = (mag_sq_num, mag_sq_den) {
-              // Build z/Abs[z] = z / Sqrt[msn/msd]
-              let sqrt_arg = if msd == 1 {
-                Expr::Integer(msn)
-              } else {
-                call("Rational", vec![Expr::Integer(msn), Expr::Integer(msd)])
-              };
-              let normalized = div2(args[0].clone(), make_sqrt(sqrt_arg));
-              let normalized = match evaluate_expr_to_expr(&normalized) {
-                Ok(v) => v,
-                Err(e) => return Some(Err(e)),
-              };
-              // Check if normalized reduced to 1 or -1
-              if matches!(&normalized, Expr::Integer(1)) {
-                return Some(Ok(id_expr("Infinity")));
-              }
-              if matches!(&normalized, Expr::Integer(-1)) {
-                return Some(Ok(neg1(id_expr("Infinity"))));
-              }
-              return Some(Ok(call1("DirectedInfinity", normalized)));
-            }
-          }
-          // Symbolic complex with real-valued numeric components (e.g.
-          // `-1 + 2*Pi*I`). When neither part is identically zero and both
-          // are real-valued, normalize to `DirectedInfinity[z/Sqrt[Re^2+Im^2]]`
-          // — matching wolframscript's `(-1 + 2*Pi*I)*Infinity` →
-          // `DirectedInfinity[(-1 + 2*I*Pi)/Sqrt[1 + 4*Pi^2]]`.
-          if !expr_contains_real(&args[0])
-            && let Some((re, im)) = split_real_imag_symbolic(&args[0])
-            && !is_zero_expr(&im)
-          {
-            let re_sq = pow2(re.clone(), Expr::Integer(2));
-            let im_sq = pow2(im.clone(), Expr::Integer(2));
-            let mag_sq = plus2(re_sq, im_sq);
-            let mag_sq = match evaluate_expr_to_expr(&mag_sq) {
-              Ok(v) => v,
-              Err(e) => return Some(Err(e)),
-            };
-            let direction = div2(args[0].clone(), make_sqrt(mag_sq));
-            let direction = match evaluate_expr_to_expr(&direction) {
-              Ok(v) => v,
-              Err(e) => return Some(Err(e)),
-            };
-            return Some(Ok(call1("DirectedInfinity", direction)));
-          }
-          // Floating-point complex direction: normalize numerically so
-          // `DirectedInfinity[1. + 2. I]` displays as
-          // `DirectedInfinity[0.4472… + 0.8944…*I]`, matching Wolfram.
-          // Only apply when the input is genuinely inexact — an exact
-          // symbolic expression like `(1 + 2 I)/Sqrt[5]` should keep
-          // its closed form, even though `try_extract_complex_f64`
-          // could compute a float for it.
-          if expr_contains_real(&args[0])
-            && let Some((re, im)) =
-              crate::functions::math_ast::try_extract_complex_f64(&args[0])
-            && (re != 0.0 || im != 0.0)
-            && (re.is_finite() && im.is_finite())
-          {
-            let mag = (re * re + im * im).sqrt();
-            if mag.is_finite() && mag > 0.0 {
-              let nre = re / mag;
-              let nim = im / mag;
-              if nim == 0.0 {
-                if nre > 0.0 {
-                  return Some(Ok(id_expr("Infinity")));
-                }
-                if nre < 0.0 {
-                  return Some(Ok(neg1(id_expr("Infinity"))));
-                }
-              }
-              // Build `re + im*I` so the regular Times printer handles
-              // sign placement and `0. + r*I` Re/Im split.
-              let im_term = times2(Expr::Real(nim), id_expr("I"));
-              let direction = plus2(Expr::Real(nre), im_term);
-              let direction = match evaluate_expr_to_expr(&direction) {
-                Ok(v) => v,
-                Err(e) => return Some(Err(e)),
-              };
-              return Some(Ok(call1("DirectedInfinity", direction)));
-            }
-          }
-          return Some(Ok(unevaluated("DirectedInfinity", args)));
+            _ => sign,
+          };
+          return Some(match &direction {
+            Expr::Integer(1) => Ok(id_expr("Infinity")),
+            Expr::Integer(-1) => Ok(neg1(id_expr("Infinity"))),
+            Expr::Integer(0) => Ok(id_expr("ComplexInfinity")),
+            _ => Ok(call1("DirectedInfinity", direction)),
+          });
         }
       }
     }
@@ -1052,6 +968,11 @@ pub fn dispatch_complex_and_special(
     // ReplaceAll and ReplaceRepeated function call forms
     "ReplaceAll" if args.len() == 2 => {
       let rules = unwrap_dispatch(&args[1]);
+      if let Some(results) =
+        crate::evaluator::core_eval::replace_by_each_list(name, &args[0], rules)
+      {
+        return Some(results);
+      }
       // Same rules-shape validation as the `/.` operator form.
       if crate::evaluator::core_eval::reject_invalid_replace_rules(
         "ReplaceAll",
@@ -1095,6 +1016,11 @@ pub fn dispatch_complex_and_special(
     }
     "Replace" if args.len() == 2 => {
       let rules = unwrap_dispatch(&args[1]);
+      if let Some(results) =
+        crate::evaluator::core_eval::replace_by_each_list(name, &args[0], rules)
+      {
+        return Some(results);
+      }
       if crate::evaluator::core_eval::reject_invalid_replace_rules(
         "Replace", rules,
       ) {
@@ -1121,6 +1047,16 @@ pub fn dispatch_complex_and_special(
       };
       if max_matches == Some(0) {
         return Some(Ok(Expr::List(vec![].into())));
+      }
+
+      let rules = unwrap_dispatch(&args[1]);
+      if !matches!(rules, Expr::List(items)
+        if items.iter().all(|i| matches!(i, Expr::List(_))))
+        && crate::evaluator::core_eval::reject_invalid_replace_rules(
+          name, rules,
+        )
+      {
+        return Some(Ok(unevaluated(name, args)));
       }
 
       // ReplaceList[expr, Dispatch[rules], ...] behaves like the plain rules.
@@ -1412,13 +1348,16 @@ pub fn dispatch_complex_and_special(
     // other forms stay unevaluated.
     "ToBoxes" if args.len() == 1 || args.len() == 2 => {
       return Some(Ok(match args.get(1) {
-        None => expr_to_box_form(&args[0]),
+        None => with_text_glyphs(&expr_to_box_form(&args[0])),
         Some(Expr::Identifier(f)) if f == "StandardForm" => {
-          expr_to_box_form(&args[0])
+          with_text_glyphs(&expr_to_box_form(&args[0]))
         }
         Some(Expr::Identifier(f)) if f == "TraditionalForm" => call(
           "FormBox",
-          vec![expr_to_box_form_traditional_text(&args[0]), args[1].clone()],
+          vec![
+            with_text_glyphs(&expr_to_box_form_traditional_text(&args[0])),
+            args[1].clone(),
+          ],
         ),
         Some(_) => unevaluated(name, args),
       }));
@@ -1453,9 +1392,11 @@ pub fn dispatch_complex_and_special(
       }
       if matches!(args.get(1), Some(Expr::Identifier(f)) if f == "TraditionalForm")
       {
-        return Some(Ok(with_tf_box_text(|| default_tf(&args[0]))));
+        return Some(Ok(with_text_glyphs(&with_tf_box_text(|| {
+          default_tf(&args[0])
+        }))));
       }
-      return Some(Ok(default_box_form(&args[0])));
+      return Some(Ok(with_text_glyphs(&default_box_form(&args[0]))));
     }
     // RawBoxes[boxes] — wrapper that tells the display system to render boxes directly
     // It simply returns itself; the rendering pipeline in generate_output_svg() handles it.
@@ -1717,8 +1658,43 @@ pub fn dispatch_complex_and_special(
       });
     }
     // Area[region] — compute the area of a geometric region
+    "Area" | "Volume" | "RegionMeasure"
+      if args.len() == 1
+        && let Some(measure) =
+          crate::functions::region_integral::formula_measure(
+            strip_region_wrapper(&args[0]),
+            match name {
+              "Area" => Some(2),
+              "Volume" => Some(3),
+              _ => None,
+            },
+          ) =>
+    {
+      return Some(Ok(measure));
+    }
+    "RegionCentroid"
+      if args.len() == 1
+        && let Some(centroid) =
+          crate::functions::region_integral::formula_centroid(
+            strip_region_wrapper(&args[0]),
+          ) =>
+    {
+      return Some(Ok(centroid));
+    }
+    "RegionBounds"
+      if args.len() == 1
+        && let Some(bounds) =
+          crate::functions::region_integral::formula_bounds(
+            strip_region_wrapper(&args[0]),
+          ) =>
+    {
+      return Some(Ok(bounds));
+    }
     "Area" if args.len() == 1 => {
-      return Some(compute_area(strip_region_wrapper(&args[0])));
+      return Some(
+        compute_area(strip_region_wrapper(&args[0]))
+          .map(|measure| at_region_precision(measure, &args[0])),
+      );
     }
     // Area[{x[u, v], …}, {u, …}, {v, …}] and Volume[{x[u, v, w], …}, {u, …},
     // {v, …}, {w, …}]: the measure of a parametrized surface or solid
@@ -1730,7 +1706,10 @@ pub fn dispatch_complex_and_special(
     }
     // Volume[region] — n-dimensional measure of a geometric region
     "Volume" if args.len() == 1 => {
-      return Some(compute_volume(strip_region_wrapper(&args[0])));
+      return Some(
+        compute_volume(strip_region_wrapper(&args[0]))
+          .map(|measure| at_region_precision(measure, &args[0])),
+      );
     }
     // SurfaceArea[region] — total boundary area of a 3-D solid
     "SurfaceArea" if args.len() == 1 => {
@@ -1813,7 +1792,10 @@ pub fn dispatch_complex_and_special(
     }
     // RegionMeasure[region] — n-dim measure for explicit regions
     "RegionMeasure" if args.len() == 1 => {
-      return Some(compute_region_measure(strip_region_wrapper(&args[0])));
+      return Some(
+        compute_region_measure(strip_region_wrapper(&args[0]))
+          .map(|measure| at_region_precision(measure, &args[0])),
+      );
     }
     // RegionMoment[region, {i1, …, in}] — the polynomial moment
     // Integrate[x1^i1 ⋯ xn^in, region]
@@ -1837,6 +1819,16 @@ pub fn dispatch_complex_and_special(
     }
     "RegionConvert" if args.len() == 2 => {
       return Some(crate::functions::region_convert::region_convert_ast(args));
+    }
+    "RegionMember"
+      if args.len() == 2
+        && let Some(member) =
+          crate::functions::region_integral::membership_formula(
+            strip_region_wrapper(&args[0]),
+            &args[1],
+          ) =>
+    {
+      return Some(Ok(member));
     }
     "RegionMember" if args.len() == 2 => {
       return Some(compute_region_member(
@@ -1923,7 +1915,10 @@ pub fn dispatch_complex_and_special(
       return Some(compute_region_centroid(strip_region_wrapper(&args[0])));
     }
     "ArcLength" if args.len() == 1 => {
-      return Some(compute_arc_length(strip_region_wrapper(&args[0])));
+      return Some(
+        compute_arc_length(strip_region_wrapper(&args[0]))
+          .map(|measure| at_region_precision(measure, &args[0])),
+      );
     }
     "ArcLength" if args.len() == 2 => {
       return Some(compute_arc_length_curve(&args[0], &args[1], args));
@@ -2302,11 +2297,80 @@ pub fn dispatch_complex_and_special(
         Expr::FunctionCall { name: dname, .. }
           if dname.ends_with("Distribution") =>
         {
-          let numeric_of = |stat: &str| -> Option<f64> {
-            let expr = call("N", vec![call1(stat, args[0].clone())]);
-            let value = crate::evaluator::evaluate_expr_to_expr(&expr).ok()?;
+          use crate::functions::math_ast::is_discrete_distribution;
+          if is_discrete_distribution(&args[0]) {
+            return unevaluated();
+          }
+          // A symmetric distribution has its mean and standard deviation.
+          if matches!(
+            dname.as_str(),
+            "NormalDistribution" | "UniformDistribution"
+          ) && crate::evaluator::has_free_symbols(&args[0])
+          {
+            return Some(evaluate_expr_to_expr(&call(
+              "Around",
+              vec![
+                call1("Mean", args[0].clone()),
+                call1(
+                  "Simplify",
+                  call1(
+                    "PowerExpand",
+                    call1("StandardDeviation", args[0].clone()),
+                  ),
+                ),
+              ],
+            )));
+          }
+          let number = |expr: Expr| -> Option<f64> {
+            let value = crate::quietly(|| {
+              crate::evaluator::evaluate_expr_to_expr(&call1("N", expr))
+            })
+            .ok()?;
             crate::functions::math_ast::try_eval_to_f64(&value)
           };
+          let numeric_of = |stat: &str| number(call1(stat, args[0].clone()));
+          // Another one has its median, and the distances to the quantiles
+          // one standard deviation of a normal distribution away from it.
+          let quantile = |sigmas: i128| {
+            number(call(
+              "Quantile",
+              vec![
+                args[0].clone(),
+                call1(
+                  "N",
+                  call(
+                    "CDF",
+                    vec![
+                      call("NormalDistribution", vec![]),
+                      Expr::Integer(sigmas),
+                    ],
+                  ),
+                ),
+              ],
+            ))
+          };
+          if let (Some(median), Some(low), Some(high)) =
+            (quantile(0), quantile(-1), quantile(1))
+          {
+            let (below, above) = (median - low, high - median);
+            let scale = below.abs().max(above.abs());
+            let deviation = numeric_of("StandardDeviation");
+            if (below - above).abs() > 1e-6 * scale {
+              return Some(Ok(call(
+                "Around",
+                vec![
+                  Expr::Real(median),
+                  Expr::List(vec![Expr::Real(below), Expr::Real(above)].into()),
+                ],
+              )));
+            }
+            if deviation.is_none() {
+              return Some(Ok(call(
+                "Around",
+                vec![Expr::Real(median), Expr::Real(above)],
+              )));
+            }
+          }
           if let (Some(mean), Some(sd)) =
             (numeric_of("Mean"), numeric_of("StandardDeviation"))
           {
@@ -2319,6 +2383,28 @@ pub fn dispatch_complex_and_special(
             )));
           }
           unevaluated()
+        }
+        // Repeated measurements: their mean and how far they scatter.
+        Expr::List(items) if items.len() == 1 => {
+          Some(crate::evaluator::evaluate_function_call_ast(
+            "Around",
+            items.as_slice(),
+          ))
+        }
+        Expr::List(items) if items.len() > 1 => {
+          let statistic = |head: &str| {
+            crate::evaluator::evaluate_function_call_ast(head, args)
+          };
+          Some(statistic("Mean").and_then(|mean| {
+            crate::evaluator::evaluate_function_call_ast(
+              "Around",
+              &[mean, statistic("StandardDeviation")?],
+            )
+          }))
+        }
+        // A number alone is taken to be exact.
+        number if crate::functions::predicate_ast::is_numeric_q(number) => {
+          Some(Ok(number.clone()))
         }
         _ => unevaluated(),
       };
@@ -2364,6 +2450,16 @@ pub fn dispatch_complex_and_special(
             new_args[0] = Expr::Real(x);
           }
           return Some(Ok(call("Around", new_args)));
+        }
+        // A fraction of a symbolic value.
+        if s_num.is_none_or(|s| s >= 0.0)
+          && x_num.is_none_or(|x| x >= 0.0)
+          && !matches!(&sargs[0], Expr::List(_))
+        {
+          let share =
+            crate::helpers::times2(new_args[0].clone(), sargs[0].clone());
+          new_args[1] =
+            crate::evaluator::evaluate_expr_to_expr(&share).unwrap_or(share);
         }
       }
       // A zero uncertainty collapses to the bare value (Around[5, 0] -> 5,
@@ -2412,7 +2508,13 @@ pub fn dispatch_complex_and_special(
           _ => {}
         }
       }
-      for a in &mut new_args {
+      fn drop_sign(a: &mut Expr) {
+        if let Expr::Real(v) = a {
+          *v = v.abs();
+        }
+      }
+      // (Anything beyond the uncertainty is carried along as it is.)
+      for a in new_args.iter_mut().take(2) {
         if let Expr::List(items) = a {
           if items.len() == 2 {
             let mut promoted = items.to_vec();
@@ -2424,6 +2526,14 @@ pub fn dispatch_complex_and_special(
         } else {
           promote_to_real(a);
         }
+      }
+      match &mut new_args[1] {
+        Expr::List(items) if items.len() == 2 => {
+          let mut sides = items.to_vec();
+          sides.iter_mut().for_each(drop_sign);
+          new_args[1] = Expr::List(sides.into());
+        }
+        one => drop_sign(one),
       }
       return Some(Ok(call("Around", new_args)));
     }
@@ -2465,6 +2575,18 @@ pub fn dispatch_complex_and_special(
       return Some(Ok(Expr::Raw(rendered)));
     }
 
+    // A string names the symbol.
+    "Default"
+      if let Some(Expr::String(symbol)) = args.first()
+        && symbol.starts_with(|c: char| c.is_alphabetic() || c == '$')
+        && symbol
+          .chars()
+          .all(|c| c.is_alphanumeric() || matches!(c, '$' | '`')) =>
+    {
+      let mut named = args.to_vec();
+      named[0] = Expr::Identifier(symbol.clone());
+      return Some(evaluate_expr_to_expr(&call("Default", named)));
+    }
     // Default[symbol] - return the default value for a built-in symbol
     "Default" if args.len() == 1 => {
       if let Expr::Identifier(sym) = &args[0]
@@ -2480,7 +2602,12 @@ pub fn dispatch_complex_and_special(
     // specific multi-argument Default[f, n] DownValue, fall through to the
     // single-argument Default[f] (matching Wolfram's lookup chain).
     "Default" if (args.len() == 2 || args.len() == 3) => {
-      if let Expr::Identifier(sym) = &args[0] {
+      let positions = args[1..]
+        .iter()
+        .all(|p| matches!(p, Expr::Integer(n) if *n > 0));
+      if let Expr::Identifier(sym) = &args[0]
+        && positions
+      {
         // First try the position-less form.
         let one_arg_call = call1("Default", args[0].clone());
         if let Ok(result) = evaluate_expr_to_expr(&one_arg_call) {
@@ -3395,10 +3522,34 @@ fn interpretation_box_of(boxes: Expr, expr: &Expr) -> Expr {
 
 /// The most `RowBox`es nested one in another along any path of a box tree.
 fn row_box_depth(boxes: &Expr) -> usize {
+  /// A letter or number, styled or not.
+  fn is_atom_box(b: &Expr) -> bool {
+    match b {
+      Expr::String(_) => true,
+      Expr::FunctionCall { name, args } if name == "StyleBox" => {
+        args.first().is_some_and(is_atom_box)
+      }
+      _ => false,
+    }
+  }
   match boxes {
     Expr::FunctionCall { name, args } => {
       let inner = args.iter().map(row_box_depth).max().unwrap_or(0);
-      inner + usize::from(name == "RowBox")
+      let row: &[Expr] = match args.as_slice() {
+        [Expr::List(row)] if name == "RowBox" => row,
+        _ => &[],
+      };
+      let is_sign =
+        |b: &Expr| matches!(b, Expr::String(s) if s == "-" || s == "+");
+      // A signed argument, `-x`, is as light as the argument; a sum of
+      // anything but bare symbols and numbers counts as nested.
+      if row.len() == 2 && is_sign(&row[0]) {
+        return inner;
+      }
+      if row.len() > 2 && is_sign(&row[1]) && !row.iter().all(is_atom_box) {
+        return (inner + 1).max(2);
+      }
+      inner + usize::from(name == "RowBox" || name == "FractionBox")
     }
     Expr::List(items) => items.iter().map(row_box_depth).max().unwrap_or(0),
     _ => 0,
@@ -3594,12 +3745,14 @@ fn needs_paren_in_product(expr: &Expr) -> bool {
   match expr {
     // A held term draws as its content and is bracketed like it.
     Expr::FunctionCall { name, args }
-      if matches!(name.as_str(), "HoldForm" | "Defer") && args.len() == 1 =>
+      if matches!(name.as_str(), "HoldForm" | "HoldCompleteForm" | "Defer")
+        && args.len() == 1 =>
     {
       needs_paren_in_product(&args[0])
     }
     Expr::FunctionCall { name, args } => {
-      (name == "Plus" && args.len() >= 2)
+      (matches!(name.as_str(), "Plus" | "Element" | "NotElement")
+        && args.len() >= 2)
         // Negative term Times[-n, ...] renders with a leading minus sign
         // and also needs parens when used as a multiplicand/Power base.
         || (name == "Times"
@@ -3817,7 +3970,7 @@ fn box_signed_operand(expr: &Expr) -> Expr {
 /// negative numbers do: `(1+x)^2`, `(x y)^z`, `(-x)^y`, `(-2)^y`.
 fn needs_paren_as_power_base(base: &Expr) -> bool {
   if let Expr::FunctionCall { name, args } = base
-    && matches!(name.as_str(), "HoldForm" | "Defer")
+    && matches!(name.as_str(), "HoldForm" | "HoldCompleteForm" | "Defer")
     && args.len() == 1
   {
     return needs_paren_as_power_base(&args[0]);
@@ -3902,6 +4055,8 @@ fn infix_operator_symbol(head: &str) -> Option<&'static str> {
     "StringJoin" => "<>",
     "Alternatives" => "|",
     "Dot" => ".",
+    "Element" => "\u{2208}",
+    "NotElement" => "\u{2209}",
     _ => return None,
   })
 }
@@ -3912,12 +4067,26 @@ fn box_operator_precedence(head: &str) -> Option<u16> {
     "Alternatives" => 160,
     "And" | "Or" => 215,
     "Not" => 230,
+    "Element" | "NotElement" => 250,
     "Plus" => 310,
     "Times" => 400,
     "Dot" => 490,
     "StringJoin" => 600,
     _ => return None,
   })
+}
+
+/// The FrontEnd's template of a number domain, `TemplateBox[{}, "Reals"]`,
+/// which is drawn as its double-struck letter ℝ.
+fn number_domain_box(domain: &Expr) -> Option<Expr> {
+  let Expr::Identifier(name) = domain else {
+    return None;
+  };
+  crate::functions::graphics::number_domain_glyph(name)?;
+  Some(call(
+    "TemplateBox",
+    vec![Expr::List(Vec::new().into()), str_expr(name)],
+  ))
 }
 
 /// Box of an operand of the `parent` infix/prefix operator, parenthesized
@@ -3927,6 +4096,12 @@ fn box_operator_precedence(head: &str) -> Option<u16> {
 /// y}]}]`).
 fn box_infix_operand(operand: &Expr, parent: &str) -> Expr {
   let operand = canonical_operator_call(operand);
+  // The domain of a membership is set as its letter: `x ∈ ℝ`.
+  if matches!(parent, "Element" | "NotElement")
+    && let Some(domain) = number_domain_box(&operand)
+  {
+    return domain;
+  }
   let boxed = expr_to_box_form(&operand);
   let needs_paren = match (&operand, box_operator_precedence(parent)) {
     (Expr::FunctionCall { name, args }, Some(parent_prec))
@@ -3986,6 +4161,39 @@ fn box_with_paren_if_needed(expr: &Expr) -> Expr {
   }
 }
 
+/// An argument of a graphics primitive or directive as its box holds it:
+/// exact coordinates other than integers come with their machine values,
+/// `NCache[{1/2, 1}, {0.5, 1}]`.
+fn with_cached_numbers(arg: &Expr) -> Expr {
+  fn approximate(e: &Expr, found: &mut bool) -> Expr {
+    match e {
+      Expr::List(items) => {
+        Expr::List(items.iter().map(|i| approximate(i, found)).collect())
+      }
+      Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_) => e.clone(),
+      _ if crate::functions::predicate_ast::is_numeric_q(e)
+        && !crate::syntax::contains_inexact(e) =>
+      {
+        match crate::functions::math_ast::try_eval_to_f64(e) {
+          Some(v) => {
+            *found = true;
+            Expr::Real(v)
+          }
+          None => e.clone(),
+        }
+      }
+      _ => e.clone(),
+    }
+  }
+  let mut found = false;
+  let approximation = approximate(arg, &mut found);
+  if found {
+    call("NCache", vec![arg.clone(), approximation])
+  } else {
+    arg.clone()
+  }
+}
+
 /// Convert graphics primitives to their box equivalents, recursing into
 /// Lists and inner Graphics/Graphics3D expressions. Leaves non-primitive
 /// expressions (numbers, symbols, options, colors) untouched. Used only
@@ -4018,10 +4226,30 @@ fn to_graphics_boxes(expr: &Expr) -> Expr {
         "Text",
         "Tube",
       ];
+      const DIRECTIVES: &[&str] = &[
+        "CMYKColor",
+        "Dashing",
+        "GrayLevel",
+        "Hue",
+        "LABColor",
+        "LCHColor",
+        "LUVColor",
+        "Opacity",
+        "PointSize",
+        "RGBColor",
+        "Thickness",
+        "XYZColor",
+      ];
       if PRIMITIVES.contains(&name.as_str()) {
         return Expr::FunctionCall {
           name: format!("{name}Box"),
-          args: args.to_vec().into(),
+          args: args.iter().map(with_cached_numbers).collect(),
+        };
+      }
+      if DIRECTIVES.contains(&name.as_str()) {
+        return Expr::FunctionCall {
+          name: name.clone(),
+          args: args.iter().map(with_cached_numbers).collect(),
         };
       }
       Expr::FunctionCall {
@@ -4353,6 +4581,23 @@ fn number_display_form_box(name: &str, args: &[Expr]) -> Option<Expr> {
       _ => return None,
     })
   };
+  // The numbers are formatted by the usable part of a specification, which
+  // stays as written in the tag.
+  if name == "NumberForm"
+    && let [value, _] = args
+    && let Some(valid) = string_ast::with_valid_digit_spec(name, args)
+  {
+    let body = match value {
+      Expr::String(_) => expr_to_box_form(value),
+      _ => number_display_form_box(name, &valid)
+        .or_else(|| symbolic_number_display_box(name, &valid))
+        .map(strip_number_display_tag)?,
+    };
+    return Some(call(
+      "TagBox",
+      vec![body, number_display_tag(name, &args[1..])],
+    ));
+  }
   // These forms are Listable in wolframscript: a list argument is rendered as a
   // braced, comma-separated row of per-element display boxes, all wrapped in a
   // single `TagBox[..., Head]`.
@@ -4571,7 +4816,19 @@ fn symbolic_number_display_box(name: &str, args: &[Expr]) -> Option<Expr> {
       _ => None,
     }
   }
-  let canonical = canonical_operator_call(&args[0]);
+  let mut canonical = canonical_operator_call(&args[0]);
+  // A machine imaginary number shows its real part too:
+  // `NumberForm[0.5 I, {4, 3}]` is `0.000 + 0.500 I`.
+  if let Expr::FunctionCall {
+    name,
+    args: factors,
+  } = &canonical
+    && name == "Times"
+    && let [Expr::Real(_), Expr::Identifier(unit)] = &factors[..]
+    && unit == "I"
+  {
+    canonical = call("Plus", vec![Expr::Real(0.0), canonical.clone()]);
+  }
   Some(call(
     "TagBox",
     vec![
@@ -4736,7 +4993,13 @@ fn braced_row_box(elems: Vec<Expr>) -> Expr {
     }
     row.push(elem);
   }
-  row_box(vec![str_expr("{"), row_box(row), str_expr("}")])
+  // A single element needs no row of its own.
+  let inner = if row.len() == 1 {
+    row.remove(0)
+  } else {
+    row_box(row)
+  };
+  row_box(vec![str_expr("{"), inner, str_expr("}")])
 }
 
 /// StandardForm boxes for a derivative — `f′[x]`, `f′′[x]`, `f⁽⁴⁾[x]`,
@@ -5176,17 +5439,7 @@ fn entity_icon_boxes(expr: &Expr) -> Option<Expr> {
 
 /// The tagged `TooltipBox` that `Tooltip[content, label]` boxes as.
 fn tooltip_box(content: Expr, label: &Expr) -> Expr {
-  let tooltip = call(
-    "TooltipBox",
-    vec![
-      content,
-      expr_to_box_form(label),
-      rule_expr(
-        id_expr("TooltipStyle"),
-        Expr::String("TextStyling".to_string()),
-      ),
-    ],
-  );
+  let tooltip = call("TooltipBox", vec![content, expr_to_box_form(label)]);
   let annotation = Expr::Function {
     body: Box::new(call(
       "Annotation",
@@ -5621,14 +5874,16 @@ fn default_box_form(expr: &Expr) -> Expr {
             "FractionBox",
             vec![str_expr(&p.abs().to_string()), str_expr(&q.to_string())],
           );
-          // The factors follow it in one flat row.
-          let mut parts = vec![fraction];
+          // The factors follow it in one flat row, a minus sign stays with
+          // the fraction: `-1/4 x` is `(-1/4) x`.
+          let mut parts = vec![if *p < 0 {
+            row_box(vec![str_expr("-"), fraction])
+          } else {
+            fraction
+          }];
           for factor in &rest {
             parts.push(str_expr(" "));
             parts.push(box_with_paren_if_needed(factor));
-          }
-          if *p < 0 {
-            return row_box(vec![str_expr("-"), row_box(parts)]);
           }
           return row_box(parts);
         }
@@ -5943,6 +6198,12 @@ fn default_box_form(expr: &Expr) -> Expr {
       };
       grid_tag_box(rows, expr_to_box_form)
     }
+    // `Column[{a, b}, …]` is a one-column grid box tagged "Column".
+    Expr::FunctionCall { name, args }
+      if name == "Column" && column_tag_box(args).is_some() =>
+    {
+      column_tag_box(args).unwrap()
+    }
     Expr::FunctionCall { name, args }
       if name == "Subscript" && args.len() == 2 =>
     {
@@ -6189,12 +6450,10 @@ fn default_box_form(expr: &Expr) -> Expr {
     // `HoldForm[expr]` draws as its content but marks the box tree with a
     // `TagBox` naming it, as the TraditionalForm boxes do.
     Expr::FunctionCall { name, args }
-      if name == "HoldForm" && args.len() == 1 =>
+      if matches!(name.as_str(), "HoldForm" | "HoldCompleteForm")
+        && args.len() == 1 =>
     {
-      call(
-        "TagBox",
-        vec![expr_to_box_form(&args[0]), id_expr("HoldForm")],
-      )
+      call("TagBox", vec![expr_to_box_form(&args[0]), id_expr(name)])
     }
     // `PolynomialForm[p, opts]` sets `p` in standard order unless
     // `TraditionalOrder -> True` asks for the descending one, tagged with
@@ -6217,9 +6476,10 @@ fn default_box_form(expr: &Expr) -> Expr {
     //   TagBox[FormBox[<inner-box>, <form>], <form>, Editable -> True]
     // The inner content uses [/] brackets in StandardForm and
     // (/) parentheses in TraditionalForm for function calls.
+    // Arguments of `TraditionalForm` after the first are ignored.
     Expr::FunctionCall { name, args }
-      if (name == "StandardForm" || name == "TraditionalForm")
-        && args.len() == 1 =>
+      if (name == "StandardForm" && args.len() == 1)
+        || (name == "TraditionalForm" && !args.is_empty()) =>
     {
       // These boxes are what `ToBoxes`/`MakeBoxes` hand back, so they take
       // the box-text shapes wolframscript writes (`TemplateBox[…,
@@ -6810,13 +7070,29 @@ const TF_SYMBOL_GLYPHS: &[(&str, &str)] = &[
   ("ComplexInfinity", "\u{221E}"), // ∞
 ];
 
-/// The private-use characters wolframscript spells `ⅇ`/`ⅈ` with in box
-/// text (`\[ExponentialE]`, `\[ImaginaryI]`), paired with the Unicode
-/// letters Woxi's own renderers draw.
+/// The private-use characters wolframscript spells `ⅆ`/`ⅇ`/`ⅈ` with in box
+/// text (`\[DifferentialD]`, `\[ExponentialE]`, `\[ImaginaryI]`), paired
+/// with the Unicode letters Woxi's own renderers draw.
 const TF_TEXT_GLYPHS: &[(&str, &str)] = &[
+  ("\u{2146}", "\u{F74C}"), // ⅆ
   ("\u{2147}", "\u{F74D}"), // ⅇ
   ("\u{2148}", "\u{F74E}"), // ⅈ
 ];
+
+/// Boxes made for Woxi's renderers with the letters of `TF_TEXT_GLYPHS`
+/// spelled the way wolframscript does.
+fn with_text_glyphs(boxes: &Expr) -> Expr {
+  match boxes {
+    Expr::String(s) => TF_TEXT_GLYPHS
+      .iter()
+      .find(|(glyph, _)| glyph == s)
+      .map_or_else(|| boxes.clone(), |(_, text)| tf_string(text)),
+    Expr::List(_) | Expr::FunctionCall { .. } => {
+      crate::syntax::map_children(boxes, &with_text_glyphs)
+    }
+    _ => boxes.clone(),
+  }
+}
 
 fn tf_symbol(name: &str) -> String {
   let glyph = tf_render_symbol(name);
@@ -7502,7 +7778,8 @@ fn tf_needs_paren_factor(expr: &Expr) -> bool {
     Expr::Comparison { .. } => true,
     // A held term draws as its content and is bracketed like it.
     Expr::FunctionCall { name, args }
-      if matches!(name.as_str(), "HoldForm" | "Defer") && args.len() == 1 =>
+      if matches!(name.as_str(), "HoldForm" | "HoldCompleteForm" | "Defer")
+        && args.len() == 1 =>
     {
       tf_needs_paren_factor(&args[0])
     }
@@ -7889,12 +8166,10 @@ impl TfProduct {
 /// rather than `a b⁻¹`.
 fn tf_times(expr: &Expr) -> Expr {
   // A rational coefficient is folded into one fraction with factors that
-  // box lightly, as TeXForm does (see
-  // `rational_coefficient_factors_weight`): `(n - 1)/3`, `(a b + c)/4`,
-  // `log(x)/2` and `-u²/2` stack over the bar. Factors that box too heavily
-  // keep it as a fraction in front: `1/2 (p² - r²)`, `6/5 (x - 7/8)²`,
-  // `1/4 x sin(2 x)` and `-1/2 log(2 - 2 u)`. A negative coefficient is set
-  // behind a minus. Another divisor keeps the whole product over the bar.
+  // box lightly (see `row_box_depth`): `(n - 1)/3`, `log(x)/2` and `-u²/2`
+  // stack over the bar. Factors with nested rows keep it as a fraction in
+  // front: `1/4 x sin(2 x)` and `-1/2 log(2 - 2 u)`. Another divisor keeps
+  // the whole product over the bar.
   if let Expr::FunctionCall { name, args } = expr
     && name == "Times"
     && args.len() >= 2
@@ -7908,25 +8183,39 @@ fn tf_times(expr: &Expr) -> Expr {
     && *q > 1
   {
     let rest = &args[1..];
-    let heavy =
-      crate::functions::string_ast::rational_coefficient_factors_weight(rest)
-        + usize::from(*p < 0)
-        > 2;
-    if heavy && rest.iter().all(|f| tf_reciprocal_factor(f).is_none()) {
-      let fraction = tf_box(
-        "FractionBox",
-        vec![tf_string(&p.abs().to_string()), tf_string(&q.to_string())],
-      );
+    if rest.iter().all(|f| tf_reciprocal_factor(f).is_none()) {
+      // (The same depth rule as in StandardForm.)
       let product = if let [only] = rest {
-        tf_factor_boxed(only)
+        tf(only)
       } else {
         tf_times(&unevaluated("Times", rest))
       };
-      let row = tf_row(vec![fraction, tf_thin_space(), product]);
-      if *p < 0 {
-        return tf_row(vec![tf_string("-"), row]);
+      if row_box_depth(&product) >= 2 {
+        let fraction = tf_box(
+          "FractionBox",
+          vec![tf_string(&p.abs().to_string()), tf_string(&q.to_string())],
+        );
+        let mut row = vec![
+          if *p < 0 {
+            tf_row(vec![tf_string("-"), fraction])
+          } else {
+            fraction
+          },
+          tf_thin_space(),
+        ];
+        // The factors stand in the same row as the fraction.
+        match &product {
+          _ if rest.len() == 1 => row.push(tf_factor_boxed(&rest[0])),
+          Expr::FunctionCall { name, args: inner }
+            if name == "RowBox"
+              && let [Expr::List(items)] = inner.as_slice() =>
+          {
+            row.extend(items.iter().cloned());
+          }
+          other => row.push((*other).clone()),
+        }
+        return tf_row(row);
       }
-      return row;
     }
   }
   let mut product = TfProduct::default();
@@ -9578,6 +9867,7 @@ fn tf_prec(expr: &Expr) -> f64 {
       "Plus" if args.len() >= 2 => of("Plus"),
       "Times" if args.len() >= 2 => of("Times"),
       "Power" if args.len() == 2 => of("Power"),
+      "Alternatives" if args.len() >= 2 => of("Alternatives"),
       "And" | "Or" | "Xor" | "Not" | "Equal" | "Unequal" | "Less"
       | "LessEqual" | "Greater" | "GreaterEqual" | "Inequality" | "ForAll"
       | "Exists" | "NotExists" | "Sum" | "Product" | "Integrate" | "Limit"
@@ -9659,6 +9949,13 @@ fn tf_infix(head: &str, args: &[Expr]) -> Expr {
     }
     let same_head =
       matches!(arg, Expr::FunctionCall { name, .. } if name == head);
+    if i > 0
+      && matches!(head, "Element" | "NotElement")
+      && let Some(domain) = number_domain_box(arg)
+    {
+      parts.push(domain);
+      continue;
+    }
     let p = tf_prec(arg);
     let bracket =
       p < prec || (p == prec && !(same_head && tf_infix_is_associative(head)));
@@ -9682,7 +9979,7 @@ fn tf_script_base(expr: &Expr) -> Expr {
 fn tf_script_needs_parens(expr: &Expr) -> bool {
   // `HoldForm` draws nothing, so what it holds decides.
   if let Expr::FunctionCall { name, args } = expr
-    && matches!(name.as_str(), "HoldForm" | "Defer")
+    && matches!(name.as_str(), "HoldForm" | "HoldCompleteForm" | "Defer")
     && args.len() == 1
   {
     return tf_script_needs_parens(&args[0]);
@@ -10046,7 +10343,7 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
     }
     // `HoldForm` leaves a mark on the box tree — a `TagBox` naming it — so
     // the boxes still say the expression was held; it draws as its content.
-    "HoldForm" if args.len() == 1 => {
+    "HoldForm" | "HoldCompleteForm" if args.len() == 1 => {
       struct Reset(bool);
       impl Drop for Reset {
         fn drop(&mut self) {
@@ -10057,11 +10354,11 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
         let _reset = Reset(TF_HELD.replace(true));
         tf(&args[0])
       };
-      call("TagBox", vec![inner, id_expr("HoldForm")])
+      call("TagBox", vec![inner, id_expr(name)])
     }
     // Wrappers that only hold or re-label their content: typeset what is
     // inside them.
-    "HoldComplete" | "HoldCompleteForm" | "Defer" | "Identity"
+    "HoldComplete" | "Defer" | "Identity"
     | "TraditionalForm" | "StandardForm" | "DisplayForm" | "OutputForm"
     | "Text"
       if args.len() == 1 =>
@@ -10506,7 +10803,10 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
     "D" if args.len() >= 2 => tf_derivative("D", "\u{2202}", args), // ∂
     "Dt" if args.len() >= 2 => tf_derivative("Dt", "\u{2146}", args), // ⅆ
     // The total differential `ⅆx`, the same way `DifferentialD` is drawn.
-    "Dt" if args.len() == 1 => tf_row(vec![tf_string("\u{2146}"), tf(&args[0])]),
+    "Dt" if args.len() == 1 => tf_row(vec![
+      call("TagBox", vec![tf_string("\u{2146}"), id_expr("Dt")]),
+      tf(&args[0]),
+    ]),
     "Abs" if args.len() == 1 => {
       tf_row(vec![tf_string("|"), tf(&args[0]), tf_string("|")])
     }
@@ -11147,6 +11447,126 @@ fn grid_tag_box(rows: &[Expr], cell: impl Fn(&Expr) -> Expr) -> Expr {
       str_expr("Grid"),
     ],
   )
+}
+
+/// The FrontEnd's box for `Column[{a, b, …}, alignment, spacing, opts]`: a
+/// one-column grid box in the "Column" base style, tagged so it reads back
+/// as a `Column`:
+/// `TagBox[GridBox[{{a}, {b}, …}, GridBoxAlignment -> {"Columns" ->
+/// {{Left}}}, DefaultBaseStyle -> "Column", GridBoxItemSize -> {…}],
+/// "Column"]`. A spacing becomes the rows' `GridBoxSpacings` and an
+/// `ItemStyle` the `GridBoxItemStyle`. `None` for arguments `Column` leaves
+/// as they are (no list, an option it does not box).
+fn column_tag_box(args: &[Expr]) -> Option<Expr> {
+  let Some(Expr::List(items)) = args.first() else {
+    return None;
+  };
+  let is_option =
+    |e: &Expr| matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. });
+  let positional: Vec<&Expr> =
+    args[1..].iter().take_while(|a| !is_option(a)).collect();
+  let options = &args[1 + positional.len()..];
+  if positional.len() > 2 || !options.iter().all(is_option) {
+    return None;
+  }
+  let rule = |k: Expr, v: Expr| Expr::Rule {
+    pattern: Box::new(k),
+    replacement: Box::new(v),
+  };
+  // `{"Columns" -> {{v}}}`-style specs, the value repeated for every one.
+  let cyclic = |v: Expr| Expr::List(vec![Expr::List(vec![v].into())].into());
+  let mut alignment = positional
+    .first()
+    .map_or_else(|| Expr::Identifier("Left".into()), |a| (*a).clone());
+  let mut spacing = positional.get(1).map(|s| (*s).clone());
+  let mut item_style = None;
+  for option in options {
+    let (Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    }) = option
+    else {
+      return None;
+    };
+    match pattern.as_ref() {
+      Expr::Identifier(k) if k == "Alignment" => {
+        alignment = replacement.as_ref().clone();
+      }
+      Expr::Identifier(k) if k == "Spacings" => {
+        spacing = Some(replacement.as_ref().clone());
+      }
+      Expr::Identifier(k) if k == "ItemStyle" => {
+        item_style = Some(replacement.as_ref().clone());
+      }
+      _ => return None,
+    }
+  }
+  let rows: Vec<Expr> = items
+    .iter()
+    .map(|item| Expr::List(vec![expr_to_box_form(item)].into()))
+    .collect();
+  let mut grid_args = vec![
+    Expr::List(rows.into()),
+    rule(
+      Expr::Identifier("GridBoxAlignment".into()),
+      Expr::List(vec![rule(str_expr("Columns"), cyclic(alignment))].into()),
+    ),
+    rule(
+      Expr::Identifier("DefaultBaseStyle".into()),
+      str_expr("Column"),
+    ),
+    rule(
+      Expr::Identifier("GridBoxItemSize".into()),
+      Expr::List(
+        vec![
+          rule(
+            str_expr("Columns"),
+            cyclic(Expr::Identifier("Automatic".into())),
+          ),
+          rule(
+            str_expr("Rows"),
+            cyclic(Expr::Identifier("Automatic".into())),
+          ),
+        ]
+        .into(),
+      ),
+    ),
+  ];
+  if let Some(style) = item_style {
+    grid_args.push(rule(
+      Expr::Identifier("GridBoxItemStyle".into()),
+      Expr::List(
+        vec![
+          rule(str_expr("Columns"), cyclic(style.clone())),
+          rule(str_expr("Rows"), cyclic(style)),
+        ]
+        .into(),
+      ),
+    ));
+  }
+  if let Some(spacing) = spacing {
+    grid_args.push(rule(
+      Expr::Identifier("GridBoxSpacings".into()),
+      Expr::List(
+        vec![
+          rule(
+            str_expr("Columns"),
+            cyclic(Expr::Identifier("Automatic".into())),
+          ),
+          rule(str_expr("Rows"), cyclic(spacing)),
+        ]
+        .into(),
+      ),
+    ));
+  }
+  Some(call(
+    "TagBox",
+    vec![call("GridBox", grid_args), str_expr("Column")],
+  ))
 }
 
 /// Convert an expression to its TraditionalForm box tree for typeset SVG
@@ -12317,6 +12737,7 @@ fn surely_no_region(e: &Expr) -> bool {
   // (A list of numbers is a point, no region.)
   matches!(e, Expr::List(items) if !items.is_empty()
     && items.iter().all(crate::functions::predicate_ast::is_numeric_q))
+    || matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. })
     || matches!(e, Expr::FunctionCall { name, .. }
     if !crate::evaluator::functions::is_builtin_symbol(name))
     || matches!(
@@ -13474,6 +13895,20 @@ fn compute_find_shortest_curve(
     return unevaluated();
   };
 
+  // Points of another dimension than the curve's.
+  if name == "Circle"
+    && let Some(bad) = [s, t]
+      .into_iter()
+      .find(|p| matches!(p, Expr::List(c) if c.len() != 2))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "FindShortestCurve::realnl: ",
+      bad,
+      " should be a real-valued point or list of points in dimension 2.",
+    ));
+    return unevaluated();
+  }
+
   match name.as_str() {
     "Circle" => {
       let Some((center, radius)) = circle_center_radius(args, 2) else {
@@ -13743,6 +14178,14 @@ fn polygon_coordinates(
       Expr::Integer(0)
     }
   };
+  if let Some(crossings) = polygon_crossings(pts) {
+    let mut all = pts.to_vec();
+    all.extend(crossings);
+    return crate::evaluator::evaluate_function_call_ast(
+      "Union",
+      &[Expr::List(all.into())],
+    );
+  }
   let mut terms = Vec::with_capacity(pts.len());
   for i in 0..pts.len() {
     let j = (i + 1) % pts.len();
@@ -13770,6 +14213,73 @@ fn polygon_coordinates(
     "Sort",
     &[Expr::List(pts.clone())],
   )
+}
+
+/// The points in which edges of a polygon with rational vertices cross
+/// inside of both edges. `None` if there are none.
+fn polygon_crossings(points: &[Expr]) -> Option<Vec<Expr>> {
+  use crate::functions::math_ast::expr_to_rational;
+  let points = points
+    .iter()
+    .map(|p| match p {
+      Expr::List(c) if c.iter().all(|x| expr_to_rational(x).is_some()) => {
+        Some((c[0].clone(), c[1].clone()))
+      }
+      _ => None,
+    })
+    .collect::<Option<Vec<_>>>()?;
+  let value = |e: Expr| evaluate_expr_to_expr(&e).ok();
+  let difference = |a: &Expr, b: &Expr| value(minus2(a.clone(), b.clone()));
+  let cross = |a: &(Expr, Expr), b: &(Expr, Expr)| {
+    value(minus2(
+      times2(a.0.clone(), b.1.clone()),
+      times2(a.1.clone(), b.0.clone()),
+    ))
+  };
+  let n = points.len();
+  let mut found = Vec::new();
+  for i in 0..n {
+    for j in i + 2..n {
+      let (a, c) = (&points[i], &points[j]);
+      let (b, d) = (&points[i + 1], &points[(j + 1) % n]);
+      let along = |from: &(Expr, Expr), to: &(Expr, Expr)| {
+        Some((difference(&to.0, &from.0)?, difference(&to.1, &from.1)?))
+      };
+      let (u, v, w) = (along(a, b)?, along(c, d)?, along(a, c)?);
+      let determinant = cross(&u, &v)?;
+      if matches!(determinant, Expr::Integer(0)) {
+        continue;
+      }
+      // Where on either edge the lines meet, from 0 to 1.
+      let s = value(div2(cross(&w, &v)?, determinant.clone()))?;
+      let t = value(div2(cross(&w, &u)?, determinant))?;
+      let inside =
+        |v: &Expr| expr_to_rational(v).is_some_and(|(p, q)| p > 0 && p < q);
+      if inside(&s) && inside(&t) {
+        let point = |start: &Expr, step: &Expr| {
+          value(plus2(start.clone(), times2(s.clone(), step.clone())))
+        };
+        found.push(Expr::List(
+          vec![point(&a.0, &u.0)?, point(&a.1, &u.1)?].into(),
+        ));
+      }
+    }
+  }
+  (!found.is_empty()).then_some(found)
+}
+
+/// The measure of a region with machine numbers has machine numbers.
+fn at_region_precision(measure: Expr, region: &Expr) -> Expr {
+  let unevaluated = matches!(&measure, Expr::FunctionCall { name, .. }
+    if matches!(name.as_str(), "Area" | "Volume" | "ArcLength" | "RegionMeasure"));
+  if unevaluated
+    || !crate::functions::math_ast::contains_inexact_real(region)
+    || matches!(&measure, Expr::Integer(0) | Expr::Identifier(_))
+  {
+    return measure;
+  }
+  crate::evaluator::evaluate_expr_to_expr(&call1("N", measure.clone()))
+    .unwrap_or(measure)
 }
 
 fn compute_region_measure(expr: &Expr) -> Result<Expr, InterpreterError> {
@@ -15468,11 +15978,22 @@ fn compute_moment_of_inertia(
   let Some(dim) = moment_region_dim(region) else {
     return unevaluated();
   };
-  let pt: Vec<Expr> = if args.len() >= 2 {
-    match &args[1] {
-      Expr::List(p) if p.len() == dim => p.iter().cloned().collect(),
-      _ => return unevaluated(),
-    }
+  let vector = |e: &Expr| match e {
+    Expr::List(p) if p.len() == dim => Some(p.to_vec()),
+    _ => None,
+  };
+  if let Some(bad) = args[1..].iter().find(|v| vector(v).is_none()) {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "MomentOfInertia::realnl: {{}} should be a real-valued point or list \
+         of points in dimension {dim}."
+      ),
+      &[bad],
+    ));
+    return unevaluated();
+  }
+  let pt: Vec<Expr> = if let Some(point) = args.get(1).and_then(vector) {
+    point
   } else {
     match compute_region_centroid(region)? {
       Expr::List(ref c) if c.len() == dim => c.iter().cloned().collect(),
@@ -15827,9 +16348,52 @@ fn platonic_scaled_metric(
 /// SurfaceArea[reg] — the total boundary area of a 3-D solid. Regions of
 /// intrinsic dimension < 3 are Undefined (wolframscript-verified for
 /// Sphere, Disk, Triangle, and 2-D Cuboid/Ball).
+/// Whether the points of a `Tetrahedron`, `Prism` or `Pyramid` span no solid:
+/// the call is then no region at all.
+fn is_flat_solid(expr: &Expr) -> bool {
+  let Expr::FunctionCall { name, args } = expr else {
+    return false;
+  };
+  let [Expr::List(points)] = &args[..] else {
+    return false;
+  };
+  let Some(p) = points
+    .iter()
+    .map(|p| match p {
+      Expr::List(c) if c.len() == 3 => c
+        .iter()
+        .map(crate::functions::math_ast::try_eval_to_f64)
+        .collect::<Option<Vec<f64>>>(),
+      _ => None,
+    })
+    .collect::<Option<Vec<_>>>()
+  else {
+    return false;
+  };
+  let flat = |ends: [usize; 3]| {
+    let [a, b, c] = ends.map(|i| [0, 1, 2].map(|axis| p[i][axis] - p[0][axis]));
+    let volume = a[0] * (b[1] * c[2] - b[2] * c[1])
+      - a[1] * (b[0] * c[2] - b[2] * c[0])
+      + a[2] * (b[0] * c[1] - b[1] * c[0]);
+    let size: f64 = [a, b, c]
+      .iter()
+      .map(|v| v.iter().map(|x| x * x).sum::<f64>().sqrt())
+      .product();
+    volume.abs() <= 1e-12 * size
+  };
+  match (name.as_str(), p.len()) {
+    ("Tetrahedron", 4) | ("Prism", 6) => flat([1, 2, 3]),
+    ("Pyramid", 5) => (1..5).any(|i| p[..i].contains(&p[i])),
+    _ => false,
+  }
+}
+
 fn compute_surface_area(expr: &Expr) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(call1("SurfaceArea", expr.clone()));
   let undefined = || Ok(id_expr("Undefined"));
+  if is_flat_solid(expr) {
+    return unevaluated();
+  }
   let Expr::FunctionCall { name, args } = expr else {
     return unevaluated();
   };
@@ -16072,6 +16636,9 @@ fn cylinder_height_sq_radius(args: &[Expr]) -> Option<(Expr, Expr)> {
 }
 
 fn compute_volume(expr: &Expr) -> Result<Expr, InterpreterError> {
+  if is_flat_solid(expr) {
+    return Ok(call1("Volume", expr.clone()));
+  }
   // Cylinder[]/Cylinder[{p1, p2}]/Cylinder[{p1, p2}, r]:
   //   Volume = Pi * r^2 * Sqrt[Sum_i (p2_i - p1_i)^2].
   // Cone[]/Cone[{p1, p2}]/Cone[{p1, p2}, r]:
@@ -16729,6 +17296,15 @@ fn compute_area(expr: &Expr) -> Result<Expr, InterpreterError> {
             return Ok(call1("Area", expr.clone()));
           }
         };
+        // Fewer than three corners make no polygon.
+        match &n_expr {
+          Expr::Integer(1 | 2) => return Ok(id_expr("Undefined")),
+          Expr::Integer(3..) => {}
+          n if crate::functions::predicate_ast::is_numeric_q(n) => {
+            return Ok(call1("Area", expr.clone()));
+          }
+          _ => {}
+        }
         // area = n/2 * r^2 * Sin[2 Pi / n]
         let half_n = times(vec![
           call("Rational", vec![Expr::Integer(1), Expr::Integer(2)]),
@@ -17923,11 +18499,66 @@ fn find_sequence_function(
 
   // Try polynomial via finite differences
   if let Some(expr) = try_polynomial(&vals, &var_name) {
-    return Ok(expr);
+    return sequence_polynomial_form(expr, &var_name);
   }
 
   // If nothing works, return unevaluated
   Ok(unevaluated_call())
+}
+
+/// A polynomial with fractions is written over their common denominator, in
+/// factors for binomial coefficients and pentagonal numbers:
+/// `(n (1 + n))/2` and `(n (-1 + 3 n))/2`, but `(n + 3 n^2)/2`.
+fn sequence_polynomial_form(
+  polynomial: Expr,
+  var: &str,
+) -> Result<Expr, InterpreterError> {
+  let call1 = |head: &str, e: &Expr| {
+    crate::evaluator::evaluate_function_call_ast(head, std::slice::from_ref(e))
+  };
+  let together = call1("Together", &polynomial)?;
+  let denominator = call1("Denominator", &together)?;
+  if matches!(denominator, Expr::Integer(1)) {
+    return Ok(polynomial);
+  }
+  let numerator = call1("Numerator", &together)?;
+  let coefficients = |e: &Expr| -> Result<Vec<Expr>, InterpreterError> {
+    match &crate::evaluator::evaluate_function_call_ast(
+      "CoefficientList",
+      &[e.clone(), id_expr(var)],
+    )? {
+      Expr::List(c) => Ok(c.to_vec()),
+      _ => Ok(Vec::new()),
+    }
+  };
+  let whole = coefficients(&numerator)?;
+  if !matches!(whole.last(), Some(Expr::Integer(1..))) {
+    return Ok(together);
+  }
+  let factored = call1("Factor", &numerator)?;
+  let mut roots = Vec::new();
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(&factored)
+  {
+    if let [Expr::Integer(c), Expr::Integer(1)] = &coefficients(&factor)?[..] {
+      roots.push(-c);
+    } else {
+      roots.clear();
+      break;
+    }
+  }
+  roots.sort_unstable();
+  let falling = roots.len() + 1 == whole.len()
+    && roots.windows(2).all(|pair| pair[1] == pair[0] + 1);
+  let pentagonal = matches!(
+    &whole[..],
+    [Expr::Integer(0), Expr::Integer(-1), Expr::Integer(3)]
+  );
+  if falling || pentagonal {
+    crate::evaluator::evaluate_expr_to_expr(&div2(factored, denominator))
+  } else {
+    Ok(together)
+  }
 }
 
 /// Convert a rational (n, d) back to an Expr.
@@ -18272,6 +18903,20 @@ fn compute_arc_length_curve(
   if spec.len() != 3 || !matches!(&spec[0], Expr::Identifier(_)) {
     return unevaluated();
   }
+  // The length does not depend on the direction: a range written backward is
+  // the forward one.
+  if let (Some(from), Some(to)) = (
+    crate::functions::math_ast::try_eval_to_f64(&spec[1]),
+    crate::functions::math_ast::try_eval_to_f64(&spec[2]),
+  ) && from > to
+  {
+    let forward = Expr::List(
+      vec![spec[0].clone(), spec[2].clone(), spec[1].clone()].into(),
+    );
+    let mut swapped = args.to_vec();
+    swapped[1] = forward.clone();
+    return compute_arc_length_curve(curve, &forward, &swapped);
+  }
   let t = &spec[0];
   // Evaluate each derivative to a concrete expression BEFORE squaring. Squaring
   // a still-unevaluated `D[…]` whose value is `-g(t)` mis-signs the result
@@ -18499,6 +19144,18 @@ fn compute_arc_length(expr: &Expr) -> Result<Expr, InterpreterError> {
       }
       // Unbounded 1-D regions have infinite arc length.
       "HalfLine" | "InfiniteLine" if !args.is_empty() => {
+        // (Both points, or the point and the direction, in one space.)
+        let ends: &[Expr] = match &args[..] {
+          [Expr::List(points)] => points,
+          other => other,
+        };
+        let size = |e: &Expr| match e {
+          Expr::List(v) => v.len(),
+          _ => 0,
+        };
+        if ends.iter().any(|e| size(e) != size(&ends[0])) {
+          return unevaluated();
+        }
         Ok(id_expr("Infinity"))
       }
       // Line[{{x1,y1},{x2,y2},...}] -> sum of segment lengths
@@ -18553,16 +19210,38 @@ fn compute_perimeter(expr: &Expr) -> Result<Expr, InterpreterError> {
           times(vec![Expr::Integer(2), const_expr("Pi"), r]),
         ]))
       }
-      // DiskSegment (circular only) — chord + arc:
-      // 2 r Sin[Δθ/2] + r Δθ. Elliptical segments need elliptic
-      // integrals and stay unevaluated.
+      // DiskSegment — chord + arc: 2 r Sin[Δθ/2] + r Δθ.
       "DiskSegment" => {
-        let Some((_, rx, _ry, th1, th2, d)) = disk_segment_parts(args) else {
+        let Some((_, rx, ry, th1, th2, d)) = disk_segment_parts(args) else {
           return unevaluated();
         };
-        // Elliptical case: the radius argument is a list.
-        if matches!(&args[1], Expr::List(_)) || d < 0.0 {
+        if d < 0.0 {
           return unevaluated();
+        }
+        // Elliptical case (the radius argument is a list): the elliptic arc
+        // and, as wolframscript has it, the distances of its ends from the
+        // center in place of the chord.
+        if matches!(&args[1], Expr::List(_)) {
+          let squared = |e: Expr| pow2(e, Expr::Integer(2));
+          let distance = |theta: &Expr| {
+            call1(
+              "Sqrt",
+              plus2(
+                squared(times2(rx.clone(), call1("Cos", theta.clone()))),
+                squared(times2(ry.clone(), call1("Sin", theta.clone()))),
+              ),
+            )
+          };
+          let m =
+            minus2(Expr::Integer(1), squared(div2(rx.clone(), ry.clone())));
+          let arc_to =
+            |theta: &Expr| call("EllipticE", vec![theta.clone(), m.clone()]);
+          let arc = times2(ry.clone(), minus2(arc_to(&th2), arc_to(&th1)));
+          return crate::evaluator::evaluate_expr_to_expr(&plus(vec![
+            distance(&th1),
+            distance(&th2),
+            arc,
+          ]));
         }
         let dt = disk_segment_dtheta(&th1, &th2)?;
         let half_dt = div2(dt.clone(), Expr::Integer(2));
@@ -19058,7 +19737,7 @@ fn polygon_point_2d(v: &Expr) -> Option<(f64, f64)> {
 fn compute_polygon_angle(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("PolygonAngle", args));
   // Accept Polygon[pts] or Triangle[pts].
-  let verts: Vec<Expr> = match &args[0] {
+  let mut verts: Vec<Expr> = match &args[0] {
     Expr::FunctionCall { name, args: ra }
       if (name == "Polygon" || name == "Triangle") && !ra.is_empty() =>
     {
@@ -19069,7 +19748,17 @@ fn compute_polygon_angle(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => return unevaluated(),
   };
+  // A vertex that repeats its predecessor makes no edge.
+  verts.dedup_by(|b, a| expr_to_string(a) == expr_to_string(b));
+  while verts.len() > 1
+    && expr_to_string(&verts[0]) == expr_to_string(&verts[verts.len() - 1])
+  {
+    verts.pop();
+  }
   let n = verts.len();
+  if n < 3 {
+    return unevaluated();
+  }
 
   // Polygon orientation via the shoelace sum (numeric when possible): the
   // sign tells which turn direction corresponds to a convex vertex.
@@ -19770,7 +20459,20 @@ fn compute_angle_bisector(
   } else {
     plus(vec![normalized_leg(q1), normalized_leg(q2)])
   };
-  let dir = crate::evaluator::evaluate_expr_to_expr(&call1("Simplify", sum))?;
+  let mut dir =
+    crate::evaluator::evaluate_expr_to_expr(&call1("Simplify", sum))?;
+  // The bisector of a straight angle stands upright on it.
+  if matches!(&dir, Expr::List(d)
+    if d.iter().all(|c| matches!(c, Expr::Integer(0))))
+  {
+    dir = crate::evaluator::evaluate_expr_to_expr(&Expr::List(
+      vec![
+        minus2(q2[1].clone(), q1[1].clone()),
+        minus2(q1[0].clone(), q2[0].clone()),
+      ]
+      .into(),
+    ))?;
+  }
 
   Ok(call("InfiniteLine", vec![Expr::List(p.clone()), dir]))
 }
@@ -19966,6 +20668,50 @@ fn compute_circumsphere(expr: &Expr) -> Result<Expr, InterpreterError> {
   let uneval = || Ok(call1("Circumsphere", expr.clone()));
   if let Expr::FunctionCall { name, args } = expr {
     match (name.as_str(), args.as_slice()) {
+      ("Point", _) => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Circumsphere::indep: Circumsphere does not exist for ",
+          expr,
+          ".",
+        ));
+        return uneval();
+      }
+      // A box: the sphere about its center through its corners.
+      ("Cuboid" | "Rectangle", [Expr::List(low), rest @ ..])
+        if match rest {
+          [] => true,
+          [Expr::List(high)] => high.len() == low.len(),
+          _ => false,
+        } =>
+      {
+        let low = Expr::List(low.clone());
+        let high = match rest {
+          [high] => high.clone(),
+          _ => plus2(low.clone(), Expr::Integer(1)),
+        };
+        let half = crate::functions::math_ast::make_rational(1, 2);
+        let center =
+          evaluate_expr_to_expr(&times2(half, plus2(low, high.clone())))?;
+        let radius = evaluate_expr_to_expr(&call1(
+          "Sqrt",
+          call1("Total", pow(minus2(high, center.clone()), Expr::Integer(2))),
+        ))?;
+        return Ok(call("Sphere", vec![center, radius]));
+      }
+      // The regular solids of edge length 1 about the origin.
+      ("Tetrahedron" | "Cube" | "Octahedron", []) => {
+        let squared = match name.as_str() {
+          "Tetrahedron" => (3, 8),
+          "Cube" => (3, 4),
+          _ => (1, 2),
+        };
+        let radius = evaluate_expr_to_expr(&call1(
+          "Sqrt",
+          crate::functions::math_ast::make_rational(squared.0, squared.1),
+        ))?;
+        let origin = Expr::List(vec![Expr::Integer(0); 3].into());
+        return Ok(call("Sphere", vec![origin, radius]));
+      }
       // The simplex on a triangle's or tetrahedron's vertices.
       ("Triangle" | "Tetrahedron" | "Simplex", [points @ Expr::List(_)]) => {
         let sphere = compute_circumsphere(points)?;
@@ -20031,12 +20777,18 @@ fn compute_circumsphere(expr: &Expr) -> Result<Expr, InterpreterError> {
         };
         return Ok(call("Sphere", vec![center, r]));
       }
-      _ => return uneval(),
+      _ => {}
     }
   }
   let Expr::List(points) = expr else {
-    // An atom specifies nothing to circumscribe.
-    if crate::functions::list_helpers_ast::sorting::is_atomic_arg(expr) {
+    // An atom or a curved region specifies nothing to circumscribe.
+    if !matches!(expr, Expr::FunctionCall { name, .. } if matches!(
+      name.as_str(),
+      "Triangle" | "Tetrahedron" | "Simplex" | "Polygon" | "Cuboid"
+        | "Rectangle" | "RegularPolygon" | "Cube" | "Octahedron"
+        | "Dodecahedron" | "Icosahedron" | "Polyhedron" | "Hexahedron"
+        | "Prism" | "Pyramid" | "Parallelepiped" | "Parallelogram"
+    )) {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "Circumsphere::spec: ",
         expr,
@@ -20064,10 +20816,23 @@ fn compute_circumsphere(expr: &Expr) -> Result<Expr, InterpreterError> {
     })
     .collect();
   if coords.len() != points.len() {
+    // A list of numbers is a single point.
+    if !points.iter().any(|p| matches!(p, Expr::List(_))) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Circumsphere::spec: ",
+        expr,
+        " is not a valid Circumsphere specification.",
+      ));
+    }
     return uneval();
   }
   let n = coords.len();
-  if n < 2 {
+  if n == 0 {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Circumsphere::spec: ",
+      expr,
+      " is not a valid Circumsphere specification.",
+    ));
     return uneval();
   }
   let d = coords[0].len();
@@ -20121,6 +20886,59 @@ fn compute_circumsphere(expr: &Expr) -> Result<Expr, InterpreterError> {
     let radius =
       crate::evaluator::evaluate_function_call_ast("Sqrt", &[r2.to_expr()?])?;
     return Ok(call("Sphere", vec![center_expr, radius]));
+  }
+
+  // Other exact numbers: the same equations solved exactly, the radius
+  // measured to the last point.
+  if coords.iter().copied().flatten().all(|c| {
+    crate::functions::predicate_ast::is_numeric_q(c)
+      && !crate::functions::math_ast::contains_inexact_real(c)
+  }) {
+    let squares = |p: &[Expr]| {
+      plus(p.iter().map(|c| pow(c.clone(), Expr::Integer(2))).collect())
+    };
+    let difference = |a: &Expr, b: &Expr| plus(vec![a.clone(), neg(b.clone())]);
+    let rows: Vec<Expr> = coords[1..]
+      .iter()
+      .map(|p| {
+        Expr::List(
+          p.iter()
+            .zip(coords[0])
+            .map(|(a, b)| times(vec![Expr::Integer(2), difference(a, b)]))
+            .collect(),
+        )
+      })
+      .collect();
+    let right: Vec<Expr> = coords[1..]
+      .iter()
+      .map(|p| difference(&squares(p), &squares(coords[0])))
+      .collect();
+    let matrix = evaluate_expr_to_expr(&Expr::List(rows.into()))?;
+    let determinant =
+      evaluate_expr_to_expr(&call1("Simplify", call1("Det", matrix.clone())))?;
+    if matches!(determinant, Expr::Integer(0)) {
+      return no_sphere();
+    }
+    let center = evaluate_expr_to_expr(&call(
+      "LinearSolve",
+      vec![matrix, Expr::List(right.into())],
+    ))?;
+    if let Expr::List(ref c) = center
+      && c.len() == d
+    {
+      let last = coords[n - 1];
+      let radius = evaluate_expr_to_expr(&call1(
+        "Sqrt",
+        plus(
+          last
+            .iter()
+            .zip(c.iter())
+            .map(|(a, b)| pow(difference(a, b), Expr::Integer(2)))
+            .collect(),
+        ),
+      ))?;
+      return Ok(call("Sphere", vec![center.clone(), radius]));
+    }
   }
 
   // Float path.
@@ -20196,7 +21014,41 @@ fn solve_float_system(
 /// Compute the insphere (incircle) of a geometric region.
 /// For a 2D Triangle: returns Sphere[{cx, cy}, r]
 /// For a 3D Tetrahedron: returns Sphere[{cx, cy, cz}, r]
+/// The center and half the side of the square `Rectangle[low, high]`.
+fn square_center(args: &[Expr]) -> Option<(Expr, Expr)> {
+  let origin = Expr::List(vec![Expr::Integer(0); 2].into());
+  let low = args.first().unwrap_or(&origin);
+  let high = match args.get(1) {
+    Some(high) => high.clone(),
+    None => plus2(low.clone(), Expr::Integer(1)),
+  };
+  let half = |e: Expr| {
+    evaluate_expr_to_expr(&times2(
+      crate::functions::math_ast::make_rational(1, 2),
+      e,
+    ))
+    .ok()
+  };
+  let Expr::List(ref sides) = half(minus2(high.clone(), low.clone()))? else {
+    return None;
+  };
+  let [side, other] = sides.as_slice() else {
+    return None;
+  };
+  crate::evaluator::expr_equal(side, other)
+    .then(|| Some((half(plus2(low.clone(), high))?, side.clone())))
+    .flatten()
+}
+
 fn compute_insphere(expr: &Expr) -> Result<Expr, InterpreterError> {
+  let invalid = || {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Insphere::spec: ",
+      expr,
+      " is not a valid Insphere specification.",
+    ));
+    Ok(call1("Insphere", expr.clone()))
+  };
   match expr {
     // Raw point-list form: Insphere[{p1, …, p_{n+1}}] — the sphere inscribed
     // in the simplex spanned by the points. Handles a triangle (3 points in
@@ -20345,6 +21197,24 @@ fn compute_insphere(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         Ok(call1("Insphere", expr.clone()))
       }
+      "Cube" if args.is_empty() => Ok(call(
+        "Sphere",
+        vec![
+          Expr::List(vec![Expr::Integer(0); 3].into()),
+          crate::functions::math_ast::make_rational(1, 2),
+        ],
+      )),
+      // The box with equal sides.
+      "Rectangle" if let Some((center, radius)) = square_center(args) => {
+        Ok(call("Sphere", vec![center, radius]))
+      }
+      // Neither a region nor one that is well formed.
+      _ if !crate::evaluator::functions::is_builtin_symbol(name)
+        || (matches!(name.as_str(), "Disk" | "Ball")
+          && !matches!(args.first(), None | Some(Expr::List(_)))) =>
+      {
+        invalid()
+      }
       _ => {
         // Normalize no-arg primitives like Disk[] → Disk[{0,0}]
         let normalized = if args.is_empty()
@@ -20374,7 +21244,7 @@ fn compute_insphere(expr: &Expr) -> Result<Expr, InterpreterError> {
         Ok(call1("Insphere", normalized))
       }
     },
-    _ => Ok(call1("Insphere", expr.clone())),
+    _ => invalid(),
   }
 }
 
@@ -21040,14 +21910,6 @@ fn region_within(
   unevaluated()
 }
 
-/// `true` if `expr` is structurally zero (e.g. `Integer(0)`). Used to
-/// short-circuit the symbolic-complex DirectedInfinity normalization when
-/// the imaginary part collapses to zero — that's the pure-real case
-/// already handled above.
-fn is_zero_expr(expr: &Expr) -> bool {
-  matches!(expr, Expr::Integer(0))
-}
-
 /// Split a complex-shaped expression into its real and imaginary parts as
 /// separate Expr values. Each Plus term either contains a single `I`
 /// factor (imaginary contribution) or none (real contribution); both kinds
@@ -21308,7 +22170,8 @@ fn compute_region_set_op(
       {
         region
       }
-      "RegionIntersection" => match region_box_intersection(&acc, next)
+      "RegionIntersection" => match region_points_intersection(&acc, next)
+        .or_else(|| region_box_intersection(&acc, next))
         .or_else(|| region_line_intersection(&acc, next))
         .or_else(|| region_flat_line_intersection(&acc, next))
         .or_else(|| region_infinite_lines_intersection(&acc, next))
@@ -21327,6 +22190,62 @@ fn compute_region_set_op(
     };
   }
   Ok(acc)
+}
+
+/// The common part of two intervals, or the points among those of a `Point`
+/// that lie in the other region.
+fn region_points_intersection(a: &Expr, b: &Expr) -> Option<Expr> {
+  let head = |e: &Expr, h: &str| matches!(e, Expr::FunctionCall { name, .. } if name == h);
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  if head(a, "Interval") && head(b, "Interval") {
+    let common =
+      eval(&call("IntervalIntersection", vec![a.clone(), b.clone()]))?;
+    return match &common {
+      Expr::FunctionCall { name, args } if name == "Interval" => {
+        Some(if args.is_empty() {
+          call1("EmptyRegion", Expr::Integer(1))
+        } else {
+          common.clone()
+        })
+      }
+      _ => None,
+    };
+  }
+  let (points, region) = if head(a, "Point") { (a, b) } else { (b, a) };
+  let Expr::FunctionCall { name, args } = points else {
+    return None;
+  };
+  let [Expr::List(coordinates)] = &args[..] else {
+    return None;
+  };
+  if name != "Point" || coordinates.is_empty() {
+    return None;
+  }
+  let several = coordinates.iter().all(|c| matches!(c, Expr::List(_)));
+  let candidates: Vec<Expr> = if several {
+    coordinates.to_vec()
+  } else {
+    vec![args[0].clone()]
+  };
+  let dimension = match &candidates[0] {
+    Expr::List(c) => c.len() as i128,
+    _ => return None,
+  };
+  let mut inside = Vec::new();
+  for point in candidates {
+    let member =
+      eval(&call("RegionMember", vec![region.clone(), point.clone()]))?;
+    match &member {
+      Expr::Identifier(s) if s == "True" => inside.push(point),
+      Expr::Identifier(s) if s == "False" => {}
+      _ => return None,
+    }
+  }
+  Some(match inside.len() {
+    0 => call1("EmptyRegion", Expr::Integer(dimension)),
+    1 => call1("Point", inside.remove(0)),
+    _ => call1("Point", Expr::List(inside.into())),
+  })
 }
 
 /// The `BooleanRegion[op, {…}]` form Wolfram leaves behind when a set
