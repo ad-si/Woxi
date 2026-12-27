@@ -1,5 +1,6 @@
 use super::*;
 use crate::functions::math_ast::rat_reduce;
+use crate::functions::polynomial_ast::gaussian_content::with_content_taken_out;
 
 /// The optimization family takes an optional domain as its third argument.
 /// `Reals` is the default, so it is dropped here — which also lets the
@@ -661,6 +662,17 @@ fn find_search_spec_message(
     };
     let first = two_starts(&specs[0]);
     if let Some(odd) = specs.iter().find(|s| two_starts(s) != first) {
+      // A number stands where the variable belongs.
+      if let (Expr::List(items), Expr::List(before)) = (odd, &specs[0])
+        && !is_var(&items[0])
+        && is_var(&before[0])
+      {
+        return Some(crate::syntax::format_message_with_expr(
+          &format!("{name}::ivar: "),
+          &items[0],
+          " is not a valid variable.",
+        ));
+      }
       return Some(crate::syntax::format_message_pieces(&[
         crate::syntax::MessagePiece::Text(format!(
           "{name}::fdin: The form of start specification "
@@ -1082,6 +1094,18 @@ pub fn dispatch_polynomial_functions(
     "Distribute" if !args.is_empty() && args.len() <= 5 => {
       return Some(distribute_ast(args));
     }
+    // Fractions without a value modulo the number leave the call alone.
+    "PolynomialRemainder"
+    | "PolynomialQuotient"
+    | "PolynomialQuotientRemainder"
+    | "PolynomialGCD"
+    | "PolynomialLCM"
+      if crate::functions::polynomial_ast::polynomial_mod::lacks_residues(
+        name, args,
+      ) =>
+    {
+      return Some(Ok(unevaluated(name, args)));
+    }
     "PolynomialRemainder" if args.len() >= 3 => {
       return Some(crate::functions::polynomial_ast::polynomial_remainder_ast(
         args,
@@ -1267,6 +1291,14 @@ pub fn dispatch_polynomial_functions(
         variables,
       ]));
     }
+    // (Nothing is said about another symbol after the variables.)
+    "PolynomialReduce"
+      if args.len() == 4 && matches!(&args[3], Expr::Identifier(_)) =>
+    {
+      return Some(crate::functions::polynomial_ast::polynomial_reduce_ast(
+        &args[..3],
+      ));
+    }
     "PolynomialReduce" if args.len() == 3 => {
       return Some(crate::functions::polynomial_ast::polynomial_reduce_ast(
         args,
@@ -1450,8 +1482,28 @@ pub fn dispatch_polynomial_functions(
         Err(e) => return Some(Err(e)),
       }
     }
+    // The sides of a relation and the values of rules one by one.
+    "Together" | "Cancel" | "Apart"
+      if !args.is_empty()
+        && !args[1..]
+          .iter()
+          .any(crate::functions::predicate_ast::is_numeric_q)
+        && let Some(threaded) =
+          crate::functions::polynomial_ast::through_statements(&args[0], &|e| {
+            let mut args = args.to_vec();
+            args[0] = e.clone();
+            crate::evaluator::evaluate_function_call_ast(name, &args)
+          }) =>
+    {
+      return Some(
+        threaded.and_then(|e| crate::evaluator::evaluate_expr_to_expr(&e)),
+      );
+    }
     "Factor" if args.len() == 1 || args.len() == 2 => {
-      return Some(crate::functions::polynomial_ast::factor_builtin_ast(args));
+      return Some(
+        crate::functions::polynomial_ast::factor_builtin_ast(args)
+          .map(|r| with_content_taken_out(name, &args[0], r)),
+      );
     }
     "FactorSquareFree" if args.len() == 1 => {
       return Some(crate::functions::polynomial_ast::factor_square_free_ast(
@@ -1496,7 +1548,9 @@ pub fn dispatch_polynomial_functions(
       ));
     }
     "FactorTerms" if !args.is_empty() && args.len() <= 2 => {
-      return Some(crate::functions::polynomial_ast::factor_terms_ast(args));
+      return Some(crate::functions::polynomial_ast::factor_terms_ast(args).map(
+        |r| with_content_taken_out(name, &args[0], r),
+      ));
     }
     "FactorList" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::polynomial_ast::factor_list_ast(args));
@@ -1536,7 +1590,8 @@ pub fn dispatch_polynomial_functions(
       let rules: Vec<Expr> = facts
         .into_iter()
         .map(|fact| Expr::Rule {
-          pattern: Box::new(fact),
+          // (As written: `f[a..]` is no pattern here.)
+          pattern: Box::new(unevaluated("Verbatim", &[fact])),
           replacement: Box::new(Expr::Identifier("True".to_string())),
         })
         .collect();
@@ -1677,6 +1732,35 @@ pub fn dispatch_polynomial_functions(
     {
       return Some(Ok(unevaluated("Solve", args)));
     }
+    // Without variables, a truth value over a domain has one or no solution.
+    "Solve"
+      if args.len() == 2
+        && matches!(&args[0], Expr::Identifier(t) if t == "True" || t == "False")
+        && matches!(&args[1], Expr::Identifier(d) if solve_domain_name(d)) =>
+    {
+      let solutions = if matches!(&args[0], Expr::Identifier(t) if t == "True")
+      {
+        vec![Expr::List(vec![].into())]
+      } else {
+        vec![]
+      };
+      return Some(Ok(Expr::List(solutions.into())));
+    }
+    // Before a domain comes another domain, which says nothing, or a variable
+    // to eliminate, which need not occur.
+    "Solve"
+      if let [equations, variables, Expr::Identifier(other), domain] = args
+        && matches!(domain, Expr::Identifier(d) if solve_domain_name(d))
+        && (solve_domain_name(other)
+          || crate::functions::calculus_ast::is_constant_wrt(
+            equations, other,
+          )) =>
+    {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name,
+        &[equations.clone(), variables.clone(), domain.clone()],
+      ));
+    }
     // Solve[eqns, vars, (dom,) opts…]: `WorkingPrecision -> p` solves
     // exactly and numericizes to p digits; a third argument that is no
     // domain is a variable to eliminate (Solve::bdomv), dropped when the
@@ -1735,6 +1819,7 @@ pub fn dispatch_polynomial_functions(
           _ => positional.push(a.clone()),
         }
       }
+      let mut left_out = false;
       if let Some(d) = positional.get(2).and_then(|e| match e {
         Expr::Identifier(d) => Some(d.clone()),
         _ => None,
@@ -1750,6 +1835,17 @@ pub fn dispatch_polynomial_functions(
         {
           positional[2] = Expr::List(vec![Expr::Identifier(d)].into());
         } else {
+          // (The call is left with it when a variable is none.)
+          let numbers = match &args[1] {
+            Expr::List(items) => items
+              .iter()
+              .any(crate::functions::predicate_ast::is_numeric_q),
+            v => crate::functions::predicate_ast::is_numeric_q(v),
+          };
+          left_out = matches!(args[1], Expr::BinaryOp { .. })
+            || numbers
+            || matches!(&args[1], Expr::FunctionCall { name, .. }
+              if name == "Plus");
           positional.remove(2);
         }
       }
@@ -1764,7 +1860,7 @@ pub fn dispatch_polynomial_functions(
       };
       // A Solve that stays unevaluated is returned as it was called,
       // `WorkingPrecision` option included.
-      if precision.is_some()
+      if (precision.is_some() || left_out)
         && matches!(&solved, Expr::FunctionCall { name, .. } if name == "Solve")
       {
         return Some(Ok(unevaluated("Solve", args)));
@@ -1805,7 +1901,15 @@ pub fn dispatch_polynomial_functions(
         return Some(Ok(unevaluated(name, args)));
       }
       // 1-arg Solve[eqns] auto-detects the variables.
-      return Some(crate::functions::polynomial_ast::solve_ast(args).map(
+      let as_roots =
+        crate::functions::polynomial_ast::solve::wants_root_objects(args);
+      return Some(crate::functions::polynomial_ast::solve_ast(args).map(|s| {
+        if as_roots {
+          crate::functions::polynomial_ast::solve::real_solutions_with_roots(s)
+        } else {
+          s
+        }
+      }).map(
         |solved| {
           let solved = crate::functions::polynomial_ast::inverse_ranges::restrict_to_inverse_range(
             args, solved,
@@ -2062,6 +2166,21 @@ pub fn dispatch_polynomial_functions(
       return Some(crate::evaluator::evaluate_function_call_ast(
         "Reduce",
         &[args[0].clone(), Expr::Identifier(only), args[2].clone()],
+      ));
+    }
+    // Of several domains the last one counts.
+    "Reduce"
+      if args.len() == 4
+        && args[2..].iter().all(|d| {
+          matches!(d, Expr::Identifier(d) if matches!(
+            d.as_str(),
+            "Reals" | "Integers" | "Rationals" | "Complexes" | "Primes"
+          ))
+        }) =>
+    {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        "Reduce",
+        &[args[0].clone(), args[1].clone(), args[3].clone()],
       ));
     }
     "Reduce" if args.len() == 3 => {
@@ -2395,7 +2514,9 @@ pub fn dispatch_polynomial_functions(
       ));
     }
     "Cancel" if args.len() == 1 => {
-      return Some(crate::functions::polynomial_ast::cancel_ast(args));
+      return Some(crate::functions::polynomial_ast::cancel_ast(args).map(
+        |r| with_content_taken_out(name, &args[0], r),
+      ));
     }
     "Collect" if args.len() == 2 || args.len() == 3 => {
       // A series is collected as the polynomial it holds.
@@ -2418,7 +2539,12 @@ pub fn dispatch_polynomial_functions(
       return Some(crate::functions::polynomial_ast::collect_ast(args));
     }
     "Together" if args.len() == 1 || args.len() == 2 => {
-      return Some(crate::functions::polynomial_ast::together_ast(args));
+      let result = crate::functions::polynomial_ast::together_ast(args);
+      return Some(if args.len() == 1 {
+        result.map(|r| with_content_taken_out(name, &args[0], r))
+      } else {
+        result
+      });
     }
     // Apart / ApartSquareFree / FactorSquareFree [expr, (x,) Modulus -> p]
     // over GF(p) for univariate integer rational functions.
@@ -2445,7 +2571,10 @@ pub fn dispatch_polynomial_functions(
       });
     }
     "Apart" if !args.is_empty() && args.len() <= 2 => {
-      return Some(crate::functions::polynomial_ast::apart_ast(args));
+      return Some(
+        crate::functions::polynomial_ast::apart_ast(args)
+          .map(|r| with_content_taken_out(name, &args[0], r)),
+      );
     }
     "ApartSquareFree" if !args.is_empty() && args.len() <= 2 => {
       return Some(crate::functions::polynomial_ast::apart_square_free_ast(
@@ -3645,7 +3774,7 @@ fn rational_parts_with_options(
 }
 
 /// Whether `name` is a domain `Solve` takes as its third argument.
-fn solve_domain_name(name: &str) -> bool {
+pub(super) fn solve_domain_name(name: &str) -> bool {
   matches!(
     name,
     "Reals"
@@ -3800,6 +3929,10 @@ fn reevaluate_simplified(
   let evaluate =
     |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).unwrap_or(e);
   let working = args.first().and_then(working_precision);
+  let simplify = |args: &[Expr]| {
+    simplify(args)
+      .map(|e| crate::functions::polynomial_ast::with_factored_arguments(&e))
+  };
   let result = simplify(args)?;
   let evaluated = evaluate(result.clone());
   if crate::syntax::expr_to_string(&evaluated)
@@ -4168,7 +4301,7 @@ fn reduce_argument_checks(
     ));
     return Some(Ok(unevaluated(name, args)));
   }
-  if name == "Reduce" && positional.len() >= 2 && is_no_condition(&args[0]) {
+  if name == "Reduce" && !positional.is_empty() && is_no_condition(&args[0]) {
     let shown = match &args[0] {
       Expr::List(items) if items.len() == 1 => items[0].clone(),
       Expr::List(items) => Expr::FunctionCall {
@@ -4292,16 +4425,7 @@ fn contains_subexpression(expr: &Expr, part: &Expr) -> bool {
 /// The number standing in an assumption argument, alone or as an element of
 /// a list of assumptions: no condition, so not a well-formed assumption.
 fn non_assumption(assumption: &Expr) -> Option<&Expr> {
-  let number = |e: &Expr| {
-    matches!(
-      e,
-      Expr::Integer(_)
-        | Expr::BigInteger(_)
-        | Expr::Real(_)
-        | Expr::BigFloat(..)
-    ) || matches!(e, Expr::FunctionCall { name, args }
-      if name == "Rational" && args.len() == 2)
-  };
+  let number = crate::functions::predicate_ast::is_numeric_q;
   match assumption {
     Expr::List(items) => items.iter().find(|i| number(i)),
     other => number(other).then_some(other),

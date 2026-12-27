@@ -43,7 +43,13 @@ pub fn distribution_defaults(name: &str, args: &[Expr]) -> Option<Vec<Expr>> {
       Some(vec![Expr::Integer(0), Expr::Integer(1), shape.clone()])
     }
     ("TriangularDistribution", []) => Some(vec![unit()]),
-    ("UniformSumDistribution", [n]) => Some(vec![n.clone(), unit()]),
+    // (A count that is none is left as it is.)
+    ("UniformSumDistribution", [n])
+      if matches!(n, Expr::Integer(1..))
+        || !crate::functions::predicate_ast::is_numeric_q(n) =>
+    {
+      Some(vec![n.clone(), unit()])
+    }
     // A dimension stands for the unit cube.
     ("UniformDistribution", [Expr::Integer(n)]) if (1..=1000).contains(n) => {
       Some(vec![Expr::List(vec![unit(); *n as usize].into())])
@@ -1307,7 +1313,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Rest" => Some((1, 1)),
     "Resultant" => Some((3, 3)),
     "Reverse" => Some((1, 2)),
-    "ReverseGraph" => Some((1, 2)),
+    "ReverseGraph" => Some((1, 1)),
     "DirectedGraph" => Some((1, usize::MAX)),
     "UndirectedGraph" => Some((1, usize::MAX)),
     "FindHamiltonianPath" => Some((1, 3)),
@@ -1695,7 +1701,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     // Which accepts any even count (Which[] -> Null); an odd count is reported
     // by which_ast itself with the Which::argct/argctu messages, so it is not
     // registered here.
-    "While" => Some((1, 2)),
+    "While" | "Until" => Some((1, 2)),
     "WignerD" => Some((2, 4)),
     "WinsorizedMean" => Some((1, 2)),
     "WinsorizedVariance" => Some((1, 2)),
@@ -2582,6 +2588,7 @@ fn reads_options(name: &str) -> bool {
 /// one argument too many in wolframscript).
 const COUNT_BEFORE_OPTIONS: &[&str] = &[
   "VertexContract",
+  "ReverseGraph",
   "Cells",
   "DelaunayMesh",
   "SunPosition",
@@ -4171,9 +4178,14 @@ pub fn check_argument_kind(
       (!ok).then(|| a.clone())
     }
     "IntegerName" if !args.is_empty() => {
+      fn nested_numbers(e: &Expr, number: &dyn Fn(&Expr) -> bool) -> bool {
+        match e {
+          Expr::List(l) => l.iter().all(|i| nested_numbers(i, number)),
+          _ => number(e),
+        }
+      }
       let a = &args[0];
-      let ok = real_number(a)
-        || matches!(a, Expr::List(l) if l.iter().all(real_number));
+      let ok = nested_numbers(a, &real_number);
       (!ok).then(|| a.clone())
     }
     "RemoveDiacritics" | "WordFrequency" if !args.is_empty() => {
@@ -4199,6 +4211,11 @@ pub fn check_argument_kind(
     {
       let pos = if name == "ApplySides" { 2 } else { 1 };
       let a = &args[pos - 1];
+      // (A truth value stays what it is.)
+      if matches!(a, Expr::Identifier(t) if t == "True" || t == "False")
+      {
+        return None;
+      }
 
       match a {
         Expr::List(items) => items.iter().find(|e| !is_relation(e)).cloned(),

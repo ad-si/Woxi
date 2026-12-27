@@ -10138,10 +10138,10 @@ mod full_simplify {
       interpret("FullSimplify[(n + 3)! / n!]").unwrap(),
       "(1 + n)*(2 + n)*(3 + n)"
     );
-    // k = 4: left unevaluated.
+    // k = 4: not a product, the factorial of the sum as a Gamma function.
     assert_eq!(
       interpret("FullSimplify[n! / (n - 4)!]").unwrap(),
-      "n!/(-4 + n)!"
+      "n!/Gamma[-3 + n]"
     );
   }
 
@@ -19594,10 +19594,9 @@ mod find_sequence_function {
 
   #[test]
   fn triangular_numbers() {
-    // (n*(1+n))/2 expanded form
     assert_eq!(
       interpret("FindSequenceFunction[{1, 3, 6, 10, 15}, n]").unwrap(),
-      "n/2 + n^2/2"
+      "(n*(1 + n))/2"
     );
   }
 
@@ -22821,10 +22820,14 @@ mod groebner_basis {
   }
 
   #[test]
-  fn unsupported_stays_unevaluated() {
+  fn functions_and_other_symbols_are_further_variables() {
     assert_eq!(
       interpret("GroebnerBasis[{Sin[x]}, {x}]").unwrap(),
-      "GroebnerBasis[{Sin[x]}, {x}]"
+      "{Sin[x]}"
+    );
+    assert_eq!(
+      interpret("GroebnerBasis[{x*y - a, x - b}, {x, y}]").unwrap(),
+      "{-a + b*y, -b + x}"
     );
   }
 

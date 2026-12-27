@@ -2370,6 +2370,7 @@ fn harmonic_number_decorated(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     if !(inexact && is_numeric(r) && is_numeric(s) && count <= 100_000)
       && count > 4
+      && !matches!(r, Expr::Integer(_) if count <= 1000)
     {
       return symbolic();
     }
@@ -2646,6 +2647,33 @@ pub fn multiple_harmonic_number_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("MultipleHarmonicNumber", args);
+  if let Some(weights) = args.get(1) {
+    // A symbol may still become a list or an integer.
+    let undecided = |e: &Expr| {
+      matches!(e, Expr::Identifier(_) | Expr::FunctionCall { .. })
+        && !crate::functions::predicate_ast::is_numeric_q(e)
+    };
+    let listed = matches!(weights, Expr::List(_));
+    if !listed && !undecided(weights) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "MultipleHarmonicNumber::list: List expected at position 2 in ",
+        &unevaluated(),
+        ".",
+      ));
+    }
+    let n = &args[0];
+    let single = matches!(weights, Expr::List(w) if w.len() == 1);
+    if !single && expr_to_i128(n).is_none() && !undecided(n) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "MultipleHarmonicNumber::intarg: Argument {} of \
+         MultipleHarmonicNumber[{}, …] must be an integer.",
+        &[n, n],
+      ));
+    }
+    if !listed {
+      return Ok(unevaluated());
+    }
+  }
   if args.is_empty() || args.len() > 3 {
     return Ok(unevaluated());
   }
@@ -2692,12 +2720,6 @@ pub fn multiple_harmonic_number_ast(
     }
     v
   } else {
-    // A non-list second argument is a usage error in wolframscript.
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      "MultipleHarmonicNumber::list: List expected at position 2 in ",
-      &unevaluated(),
-      ".",
-    ));
     return Ok(unevaluated());
   };
 
@@ -5223,40 +5245,22 @@ fn carmichael_lambda_u128(n: u128) -> u128 {
     return 1;
   }
 
-  // Factor n into prime powers, accumulating the LCM of λ(p^k).
-  let mut remaining = n;
-  let mut result: u128 = 1;
-
-  let mut p: u128 = 2;
-  while p * p <= remaining {
-    if remaining.is_multiple_of(p) {
-      let mut pk: u128 = 1;
-      while remaining.is_multiple_of(p) {
-        pk *= p;
-        remaining /= p;
-      }
-      let lambda_pk = if p == 2 {
-        if pk <= 2 {
-          1 // lambda(2) = 1
-        } else if pk == 4 {
-          2 // lambda(4) = 2
-        } else {
-          pk / 4 // lambda(2^k) = 2^(k-2) for k >= 3
-        }
+  // The LCM of λ(p^k) over the prime powers.
+  prime_powers(n).into_iter().fold(1, |result, (p, pk)| {
+    let lambda_pk = if p == 2 {
+      if pk <= 2 {
+        1 // lambda(2) = 1
+      } else if pk == 4 {
+        2 // lambda(4) = 2
       } else {
-        // lambda(p^k) = phi(p^k) = p^(k-1) * (p - 1)
-        (pk / p) * (p - 1)
-      };
-      result = lcm_u128(result, lambda_pk);
-    }
-    p += 1;
-  }
-  if remaining > 1 {
-    // remaining is a prime p with exponent 1: lambda(p) = p - 1
-    result = lcm_u128(result, remaining - 1);
-  }
-
-  result
+        pk / 4 // lambda(2^k) = 2^(k-2) for k >= 3
+      }
+    } else {
+      // lambda(p^k) = phi(p^k) = p^(k-1) * (p - 1)
+      (pk / p) * (p - 1)
+    };
+    lcm_u128(result, lambda_pk)
+  })
 }
 
 fn lcm_u128(a: u128, b: u128) -> u128 {
@@ -5982,10 +5986,44 @@ pub fn power_mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "PowerMod expects exactly 3 arguments".into(),
     ));
   }
+  // Numbers other than Gaussian integers have no residues.
+  let is_number = crate::functions::predicate_ast::is_numeric_q;
+  let is_fraction = |e: &Expr| {
+    matches!(e, Expr::Real(_) | Expr::BigFloat(..))
+      || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+  };
+  if args.iter().all(is_number)
+    && (is_fraction(&args[0])
+      || is_fraction(&args[2])
+      || matches!(args[1], Expr::Real(_) | Expr::BigFloat(..)))
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "PowerMod::pmod: The base and modulus arguments in {} must be Gaussian \
+       integers, and the power must be an integer or rational.",
+      &[&unevaluated("PowerMod", args)],
+    ));
+    return Ok(unevaluated("PowerMod", args));
+  }
   // Modular root: PowerMod[a, 1/n, m] returns an x with x^n ≡ a (mod m), or an
   // unevaluated result with a PowerMod::root message when no such x exists.
   if let Some(n) = rational_reciprocal_exponent(&args[1]) {
     return power_mod_root_ast(args, n);
+  }
+  // PowerMod[a, p/q, m] is the q-th root of the power p.
+  if let Expr::FunctionCall { name, args: parts } = &args[1]
+    && name == "Rational"
+    && let [p @ Expr::Integer(_), Expr::Integer(q)] = &parts[..]
+    && *q > 1
+  {
+    let power = power_mod_ast(&[args[0].clone(), p.clone(), args[2].clone()])?;
+    if matches!(power, Expr::Integer(_)) {
+      let root =
+        power_mod_ast(&[power, make_rational(1, *q), args[2].clone()])?;
+      if matches!(root, Expr::Integer(_)) {
+        return Ok(root);
+      }
+    }
+    return Ok(unevaluated("PowerMod", args));
   }
   if let Some(result) = gaussian_power_mod(args)? {
     return Ok(result);
@@ -6185,21 +6223,69 @@ fn power_mod_root_ast(
     }
   }
 
-  // Otherwise search for the smallest root. For n == 2 this matches
-  // wolframscript; for n ≥ 3 with multiple roots the chosen root may differ,
-  // so only the n == 2 result is returned.
-  let mut smallest: Option<u128> = None;
-  for x in 0..m_u {
-    if mod_pow_unsigned(x, n, m_u) == a_u {
-      smallest = Some(x);
-      break;
-    }
-  }
-  match smallest {
-    Some(x) if n == 2 => Ok(Expr::Integer(x as i128)),
-    Some(_) => unevaluated(),
+  match chosen_modular_root(a_u, n, m_u) {
+    Some(x) => Ok(Expr::Integer(x as i128)),
     None => no_root(),
   }
+}
+
+/// The root of `x^n = a (mod m)` that wolframscript picks among several.
+///
+/// A prime power that shares a factor with `a` contributes its smallest root
+/// (except for cube roots). Modulo each other prime the root is the smallest
+/// one for cube roots and the largest one for higher roots, and of the
+/// numbers that agree with all of these the smallest solution is taken; a
+/// square root is the smallest solution right away.
+fn chosen_modular_root(a: u128, n: u128, m: u128) -> Option<u128> {
+  let root = |modulus: u128, largest: bool| {
+    let mut solutions =
+      (0..modulus).filter(|x| mod_pow_unsigned(*x, n, modulus) == a % modulus);
+    if largest {
+      solutions.next_back()
+    } else {
+      solutions.next()
+    }
+  };
+  // (modulus, residue) of the numbers to choose from.
+  let mut constraints: Vec<(u128, u128)> = Vec::new();
+  for (p, power) in prime_powers(m) {
+    if n != 3 && power > p && a.is_multiple_of(p) {
+      constraints.push((power, root(power, false)?));
+    } else if n > 2 {
+      constraints.push((p, root(p, n > 3)?));
+    }
+  }
+  let (mut step, mut start) = (1u128, 0u128);
+  for (modulus, residue) in constraints {
+    while start % modulus != residue {
+      start += step;
+    }
+    step *= modulus;
+  }
+  (start..m)
+    .step_by(step as usize)
+    .find(|x| mod_pow_unsigned(*x, n, m) == a)
+}
+
+/// The primes dividing `n`, each with its full power in `n`.
+fn prime_powers(mut n: u128) -> Vec<(u128, u128)> {
+  let mut powers = Vec::new();
+  let mut p: u128 = 2;
+  while p * p <= n {
+    let mut power: u128 = 1;
+    while n.is_multiple_of(p) {
+      power *= p;
+      n /= p;
+    }
+    if power > 1 {
+      powers.push((p, power));
+    }
+    p += 1;
+  }
+  if n > 1 {
+    powers.push((n, n));
+  }
+  powers
 }
 
 /// Binary exponentiation: base^exp mod modulus (all unsigned)
@@ -6458,6 +6544,38 @@ pub fn next_prime_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // An exact number between two integers steps from the one it is past.
+  if !matches!(
+    &args[0],
+    Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::BigFloat(..)
+      | Expr::List(_)
+  ) && expr_to_rational(&args[0]).is_none()
+    && try_eval_to_f64(&args[0]).is_some()
+  {
+    let backwards = matches!(args.get(1), Some(Expr::Integer(k)) if *k < 0);
+    let floor = crate::evaluator::evaluate_function_call_ast(
+      if backwards { "Ceiling" } else { "Floor" },
+      &args[..1],
+    )?;
+    if matches!(floor, Expr::Integer(_) | Expr::BigInteger(_)) {
+      let mut shifted = args.to_vec();
+      shifted[0] = floor;
+      return next_prime_ast(&shifted);
+    }
+  }
+  // A list of steps gives a list for every number.
+  if let [n, Expr::List(steps)] = args {
+    return Ok(Expr::List(
+      steps
+        .iter()
+        .map(|k| next_prime_ast(&[n.clone(), k.clone()]))
+        .collect::<Result<Vec<_>, _>>()?
+        .into(),
+    ));
+  }
   let k: i128 = if args.len() == 2 {
     // wolframscript steps through the primes with Nest, which takes only a
     // machine count: past that it reports the Nest it would have run.
@@ -7870,6 +7988,28 @@ pub fn hyperfactorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn debruijn_sequence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let alphabet = match &args[0] {
     Expr::List(items) => items.clone(),
+    Expr::Integer(size @ 0..) => (0..*size).map(Expr::Integer).collect(),
+    // The sequence over the characters of a string is a string.
+    Expr::String(text) => {
+      let characters: Vec<Expr> =
+        text.chars().map(|c| Expr::String(c.to_string())).collect();
+      let sequence = debruijn_sequence_ast(&[
+        Expr::List(characters.into()),
+        args[1].clone(),
+      ])?;
+      return Ok(match &sequence {
+        Expr::List(items) => Expr::String(
+          items
+            .iter()
+            .filter_map(|c| match c {
+              Expr::String(c) => Some(c.as_str()),
+              _ => None,
+            })
+            .collect(),
+        ),
+        _ => unevaluated("DeBruijnSequence", args),
+      });
+    }
     _ => {
       return Ok(unevaluated("DeBruijnSequence", args));
     }

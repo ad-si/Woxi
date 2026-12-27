@@ -112,8 +112,10 @@ pub enum InterpreterError {
   EmptyInput,
   #[error("Evaluation error: {0}")]
   EvaluationError(String),
+  /// `Return[value, head]`, on its way out to the nearest enclosing `head`.
+  /// (`Return[value]` is no signal: see `evaluator::take_return`.)
   #[error("Return")]
-  ReturnValue(Box<syntax::Expr>),
+  ReturnFrom(Box<syntax::Expr>, String),
   #[error("Break")]
   BreakSignal,
   #[error("Continue")]
@@ -3996,15 +3998,13 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
         let mut result_expr = match evaluator::evaluate_expr_to_expr(
           expr_to_eval,
         ) {
-          Err(InterpreterError::ReturnValue(val)) => {
+          Err(InterpreterError::ReturnFrom(val, _)) => {
             return_short_circuit = true;
             *val
           }
-          Ok(syntax::Expr::FunctionCall { ref name, ref args })
-            if name == "Return" && args.len() == 1 =>
-          {
+          Ok(ref returned) if evaluator::is_literal_return(returned) => {
             return_short_circuit = true;
-            args[0].clone()
+            evaluator::take_return(returned.clone())
           }
           Err(InterpreterError::Abort) => {
             return Ok("$Aborted".to_string());
@@ -10224,7 +10224,8 @@ fn store_function_definition(
   // Likewise a head bound to another symbol or call: with `g = f`,
   // `g[x_] := …` defines `f[x_]`, which `set_delayed_ast` works out.
   if (holds_association
-    || evaluator::assignment::lhs_head_is_rebound(&func_name))
+    || evaluator::assignment::lhs_head_is_rebound(&func_name)
+    || evaluator::assignment::protected_value(&func_name).is_some())
     && let Ok(lhs_expr) = syntax::string_to_expr(&raw_lhs)
     && let Ok(rhs_expr) = syntax::string_to_expr(&raw_rhs)
   {
@@ -10558,6 +10559,36 @@ fn store_function_definition(
 
   for (position, name) in params.iter_mut().enumerate() {
     *name = evaluator::assignment::slot_name(name, position);
+  }
+
+  // The test of an argument (`f[x_, y_ /; y > x]`) sees the variables of
+  // that argument alone. One naming a variable of another argument is
+  // matched on its own, as is one on a repeated variable.
+  if written_args.len() == params.len() {
+    let names: Vec<Vec<String>> = written_args
+      .iter()
+      .map(evaluator::scoping::pattern_variable_names)
+      .collect();
+    for (i, written) in written_args.iter().enumerate() {
+      let syntax::Expr::FunctionCall { name, args } = written else {
+        continue;
+      };
+      let foreign = name == "Condition"
+        && args.len() == 2
+        && names.iter().enumerate().any(|(j, others)| {
+          j != i
+            && others
+              .iter()
+              .any(|v| functions::polynomial_ast::contains_var(&args[1], v))
+        });
+      if foreign {
+        params[i] = format!("__sp{i}");
+        conditions[i] = Some(helpers::call(
+          "__StructuralPattern__",
+          vec![syntax::Expr::Identifier(params[i].clone()), written.clone()],
+        ));
+      }
+    }
   }
 
   // A pattern variable repeated across the argument list (`f[i_, i_] := …`)

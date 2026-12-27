@@ -351,7 +351,7 @@ mod complete_graph {
   #[test]
   fn adjacency_matrix() {
     assert_eq!(
-      interpret("AdjacencyMatrix[CompleteGraph[3]]").unwrap(),
+      interpret("Normal[AdjacencyMatrix[CompleteGraph[3]]]").unwrap(),
       "{{0, 1, 1}, {1, 0, 1}, {1, 1, 0}}"
     );
   }
@@ -433,7 +433,8 @@ mod adjacency_matrix {
   #[test]
   fn directed_cycle() {
     assert_eq!(
-      interpret("AdjacencyMatrix[Graph[{1 -> 2, 2 -> 3, 3 -> 1}]]").unwrap(),
+      interpret("Normal[AdjacencyMatrix[Graph[{1 -> 2, 2 -> 3, 3 -> 1}]]]")
+        .unwrap(),
       "{{0, 1, 0}, {0, 0, 1}, {1, 0, 0}}"
     );
   }
@@ -441,7 +442,7 @@ mod adjacency_matrix {
   #[test]
   fn directed_chain() {
     assert_eq!(
-      interpret("AdjacencyMatrix[Graph[{a -> b, b -> c}]]").unwrap(),
+      interpret("Normal[AdjacencyMatrix[Graph[{a -> b, b -> c}]]]").unwrap(),
       "{{0, 1, 0}, {0, 0, 1}, {0, 0, 0}}"
     );
   }
@@ -449,7 +450,7 @@ mod adjacency_matrix {
   #[test]
   fn single_edge() {
     assert_eq!(
-      interpret("AdjacencyMatrix[Graph[{1 -> 2}]]").unwrap(),
+      interpret("Normal[AdjacencyMatrix[Graph[{1 -> 2}]]]").unwrap(),
       "{{0, 1}, {0, 0}}"
     );
   }
@@ -457,7 +458,7 @@ mod adjacency_matrix {
   #[test]
   fn self_loop() {
     assert_eq!(
-      interpret("AdjacencyMatrix[Graph[{1 -> 1, 1 -> 2}]]").unwrap(),
+      interpret("Normal[AdjacencyMatrix[Graph[{1 -> 1, 1 -> 2}]]]").unwrap(),
       "{{1, 1}, {0, 0}}"
     );
   }
@@ -467,11 +468,12 @@ mod adjacency_matrix {
   #[test]
   fn parallel_edges_are_counted() {
     assert_eq!(
-      interpret("AdjacencyMatrix[Graph[{1 -> 2, 1 -> 2, 2 -> 3}]]").unwrap(),
+      interpret("Normal[AdjacencyMatrix[Graph[{1 -> 2, 1 -> 2, 2 -> 3}]]]")
+        .unwrap(),
       "{{0, 2, 0}, {0, 0, 1}, {0, 0, 0}}"
     );
     assert_eq!(
-      interpret("AdjacencyMatrix[Graph[{1 <-> 2, 1 <-> 2}]]").unwrap(),
+      interpret("Normal[AdjacencyMatrix[Graph[{1 <-> 2, 1 <-> 2}]]]").unwrap(),
       "{{0, 2}, {2, 0}}"
     );
   }
@@ -484,8 +486,8 @@ mod adjacency_matrix {
     assert_eq!(
       interpret(
         "Quiet[Get[\"GraphUtilities`\"]]; \
-         GraphUtilities`AdjacencyMatrix[{{3 -> 1, \"a\"}, {1 -> 2, \"b\"}, \
-           {2 -> 3, \"c\"}, {3 -> 2, \"d\"}}]"
+         Normal[GraphUtilities`AdjacencyMatrix[{{3 -> 1, \"a\"}, {1 -> 2, \"b\"}, \
+           {2 -> 3, \"c\"}, {3 -> 2, \"d\"}}]]"
       )
       .unwrap(),
       "{{0, 1, 1}, {0, 0, 1}, {1, 0, 0}}"
@@ -500,7 +502,7 @@ mod adjacency_matrix {
     assert_eq!(
       interpret(
         "Quiet[Get[\"GraphUtilities`\"]]; \
-         {AdjacencyMatrix[{{1 -> 2, 1}, {2 -> 1, 2}}], \
+         Normal /@ {AdjacencyMatrix[{{1 -> 2, 1}, {2 -> 1, 2}}], \
           AdjacencyMatrix[Graph[{1 -> 2}]]}"
       )
       .unwrap(),
@@ -531,7 +533,7 @@ mod incidence_matrix {
   fn undirected_complete() {
     // Rows = vertices, columns = edges; both endpoints get +1.
     assert_eq!(
-      interpret("IncidenceMatrix[CompleteGraph[3]]").unwrap(),
+      interpret("Normal[IncidenceMatrix[CompleteGraph[3]]]").unwrap(),
       "{{1, 1, 0}, {1, 0, 1}, {0, 1, 1}}"
     );
   }
@@ -539,9 +541,6 @@ mod incidence_matrix {
   #[test]
   fn undirected_path() {
     assert_eq!(
-      // Normal[...] makes the comparison representation-agnostic: Woxi already
-      // returns a dense matrix, and wolframscript's SparseArray collapses to
-      // the same dense list, so the conformance check holds for both.
       interpret("Normal[IncidenceMatrix[PathGraph[{1, 2, 3, 4}]]]").unwrap(),
       "{{1, 0, 0}, {1, 1, 0}, {0, 1, 1}, {0, 0, 1}}"
     );
@@ -595,11 +594,11 @@ mod kirchhoff_matrix {
   fn complete_graph() {
     // L = D - A; the complete graph K_n has diagonal n-1 and -1 off-diagonal.
     assert_eq!(
-      interpret("KirchhoffMatrix[CompleteGraph[3]]").unwrap(),
+      interpret("Normal[KirchhoffMatrix[CompleteGraph[3]]]").unwrap(),
       "{{2, -1, -1}, {-1, 2, -1}, {-1, -1, 2}}"
     );
     assert_eq!(
-      interpret("KirchhoffMatrix[CompleteGraph[4]]").unwrap(),
+      interpret("Normal[KirchhoffMatrix[CompleteGraph[4]]]").unwrap(),
       "{{3, -1, -1, -1}, {-1, 3, -1, -1}, \
        {-1, -1, 3, -1}, {-1, -1, -1, 3}}"
     );
@@ -608,8 +607,6 @@ mod kirchhoff_matrix {
   #[test]
   fn undirected_path() {
     assert_eq!(
-      // Normal[...] reconciles Woxi's dense matrix with wolframscript's
-      // SparseArray result without changing the values.
       interpret(
         "Normal[KirchhoffMatrix[Graph[{1, 2, 3, 4}, {1 <-> 2, 2 <-> 3, 3 <-> 4}]]]"
       )

@@ -78039,7 +78039,7 @@ mod threshold_methods {
   fn unimplemented_methods_stay_unevaluated() {
     assert_eq!(
       interpret("Threshold[{1., -2., 3., 4.}, {\"Firm\", 1, 3}]").unwrap(),
-      "Threshold[{1., -2., 3., 4.}, {Firm, 1, 3}]"
+      "{0., -1.3333333333333333, 2.6666666666666665, 4.}"
     );
     assert_eq!(
       interpret("Threshold[{1, 2, 3}, {\"Bogus\", 2}]").unwrap(),

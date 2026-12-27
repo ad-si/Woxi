@@ -7681,6 +7681,15 @@ pub fn find_hamiltonian_cycle_ast(
     a.sort_by_key(|x| x.0);
   }
 
+  // A single vertex is a cycle without edges, and one undirected edge is
+  // not walked back and forth.
+  if n == 1 {
+    return Ok(Expr::List(vec![empty].into()));
+  }
+  if n == 2 && raw_edges.len() == 1 {
+    return Ok(empty);
+  }
+
   // Greedy DFS from vertex 0 recording the traversal edges.
   let mut visited = vec![false; n];
   let mut path: Vec<(usize, usize, bool)> = Vec::new(); // (from, to, directed)
@@ -10177,6 +10186,11 @@ fn weighted_adjacency_graph_core(
     [Expr::List(m)] => (None, m),
     [Expr::List(v), Expr::List(m)] => (Some(v.clone()), m),
     // A matrix followed by anything else is not this function's form.
+    [m, w]
+      if is_matrix(m) && crate::functions::predicate_ast::is_numeric_q(w) =>
+    {
+      return matsq(2);
+    }
     [m, _] if is_matrix(m) => return unevaluated(args),
     [_, m] if !matches!(m, Expr::List(_)) => return matsq(2),
     [_, _] => {

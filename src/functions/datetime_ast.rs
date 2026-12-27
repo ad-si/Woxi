@@ -2549,7 +2549,14 @@ fn is_uninterpretable_date_spec(e: &Expr) -> bool {
     | Expr::Function { .. }
     | Expr::NamedFunction { .. } => true,
     // A date list names at least its year.
-    Expr::List(items) => items.is_empty(),
+    Expr::List(items) => {
+      items.is_empty()
+        || items.iter().any(|i| {
+          crate::functions::predicate_ast::is_numeric_q(i)
+            && !crate::syntax::contains_inexact(i)
+            && crate::functions::math_ast::expr_to_rational(i).is_none()
+        })
+    }
     Expr::Identifier(name) => {
       !matches!(name.as_str(), "Today" | "Now" | "Yesterday" | "Tomorrow")
     }

@@ -2225,6 +2225,74 @@ pub fn replace_part_ast(
 
 /// `ReplacePart[expr, rules, Heads -> heads]`: with `heads` true, position
 /// patterns also match the head positions (index 0).
+/// The rules of `ReplacePart` without the positions that can never match: a
+/// component is an integer, a string, a key or a pattern, and anything else
+/// is reported.
+fn without_invalid_positions(
+  rules: Vec<(Expr, Expr, bool)>,
+  keyed: bool,
+) -> Vec<(Expr, Expr, bool)> {
+  let invalid = |parts: &[Expr]| -> bool {
+    if let [text @ Expr::String(_)] = parts
+      && !keyed
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ReplacePart::int: Integer expected at position 1 in ",
+        &Expr::List(vec![text.clone()].into()),
+        ".",
+      ));
+      return true;
+    }
+    let bad = parts.iter().find(|p| {
+      !matches!(p, Expr::Integer(_) | Expr::BigInteger(_) | Expr::String(_))
+        && !matches!(p, Expr::FunctionCall { name, .. } if name == "Key")
+        && !crate::evaluator::pattern_matching::has_pattern_construct(p)
+    });
+    if let Some(bad) = bad {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ReplacePart::pkspec1: The expression ",
+        bad,
+        " cannot be used as a part specification.",
+      ));
+    }
+    bad.is_some()
+  };
+  rules
+    .into_iter()
+    .filter_map(|(lhs, rhs, delayed)| {
+      let lhs = match &lhs {
+        Expr::List(items) if items.is_empty() => lhs,
+        Expr::List(items)
+          if items.iter().all(|i| matches!(i, Expr::List(_))) =>
+        {
+          let kept: Vec<Expr> = items
+            .iter()
+            .filter(|i| !matches!(i, Expr::List(parts) if invalid(parts)))
+            .cloned()
+            .collect();
+          if kept.is_empty() {
+            return None;
+          }
+          Expr::List(kept.into())
+        }
+        Expr::List(items) => {
+          if invalid(items) {
+            return None;
+          }
+          lhs
+        }
+        single => {
+          if invalid(std::slice::from_ref(single)) {
+            return None;
+          }
+          lhs
+        }
+      };
+      Some((lhs, rhs, delayed))
+    })
+    .collect()
+}
+
 pub fn replace_part_heads_ast(
   expr: &Expr,
   rule: &Expr,
@@ -2271,7 +2339,10 @@ pub fn replace_part_heads_ast(
     );
   }
 
-  // Association subject: positions are integer indices, `Key[k]`, bare keys,
+  let rules =
+    without_invalid_positions(rules, matches!(expr, Expr::Association(_)));
+
+  // Association subject: positions are integer indices, `Key[k]`, strings,
   // or single-element wrappers thereof. Apply each rule's RHS to the value at
   // the resolved position.
   if let Expr::Association(pairs) = expr {
@@ -2680,10 +2751,13 @@ pub fn delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let len = items.len() as i128;
       if pos != 0 && (pos > len || pos < -len) {
         crate::emit_message(&crate::syntax::format_message_with_expr(
-          &if matches!(args[0], Expr::List(_)) {
-            format!("Delete::partw: Part {{{pos}}} of ")
-          } else {
+          // (A graph is an atom to Delete.)
+          &if matches!(&args[0], Expr::FunctionCall { name, .. }
+            if name == "Graph")
+          {
             format!("Delete::partw: Part {pos} of ")
+          } else {
+            format!("Delete::partw: Part {{{pos}}} of ")
           },
           &args[0],
           " does not exist.",

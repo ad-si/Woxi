@@ -225,6 +225,18 @@ pub fn subresultants_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     let poly1 = crate::evaluator::evaluate_expr_to_expr(&pos[0])?;
     let poly2 = crate::evaluator::evaluate_expr_to_expr(&pos[1])?;
+    let residues = |polynomial: &Expr| {
+      super::expand_ast(std::slice::from_ref(polynomial))
+        .map(|e| super::polynomial_mod::without_fractions(&e, p))
+    };
+    let (Ok(poly1), Ok(poly2)) = (residues(&poly1)?, residues(&poly2)?) else {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Subresultants::mpolys: {} and {} should be polynomials with \
+         rational number coefficients valid modulo {}.",
+        &[&poly1, &poly2, &Expr::Integer(p)],
+      ));
+      return Ok(unevaluated(args));
+    };
     let var = match &pos[2] {
       Expr::Identifier(name) => name.clone(),
       _ => return Ok(unevaluated(args)),

@@ -2087,6 +2087,58 @@ fn is_call_pattern(p: &Expr) -> bool {
 /// refuses the definition: its arguments evaluated, except those the head
 /// holds and those holding patterns (`Sin[Range[2]] := 1` names
 /// `Sin[{1, 2}]`).
+/// The protected head of a symbol's value, and the value, if that is no symbol
+/// but a number, a string or a call of a protected function.
+pub(crate) fn protected_value(symbol: &str) -> Option<(String, Expr)> {
+  let has_value = crate::ENV.with(|env| env.borrow().contains_key(symbol));
+  if !has_value {
+    return None;
+  }
+  let value = evaluate_expr_to_expr(&id_expr(symbol)).ok()?;
+  let head = match &value {
+    Expr::Integer(_) | Expr::BigInteger(_) => "Integer".to_string(),
+    Expr::Real(_) | Expr::BigFloat(..) => "Real".to_string(),
+    Expr::String(_) => "String".to_string(),
+    Expr::Function { .. } => "Function".to_string(),
+    Expr::List(_)
+    | Expr::Rule { .. }
+    | Expr::BinaryOp { .. }
+    | Expr::UnaryOp { .. }
+    | Expr::Comparison { .. } => {
+      crate::evaluator::pattern_matching::get_expr_head(&value)
+    }
+    Expr::FunctionCall { name, .. }
+      if matches!(
+        name.as_str(),
+        "Plus" | "Times" | "Power" | "Rational" | "Complex"
+      ) =>
+    {
+      name.clone()
+    }
+    _ => return None,
+  };
+  Some((head, value))
+}
+
+/// [`protected_value`] of the head of a call, and the call with it in place.
+pub(crate) fn protected_value_call(
+  symbol: &str,
+  lhs: &Expr,
+) -> Option<(String, Expr)> {
+  let (head, value) = protected_value(symbol)?;
+  let evaluated = lhs_with_evaluated_args(lhs);
+  let Expr::FunctionCall { args, .. } = &evaluated else {
+    return None;
+  };
+  Some((
+    head,
+    Expr::CurriedCall {
+      func: Box::new(value),
+      args: args.to_vec(),
+    },
+  ))
+}
+
 fn lhs_with_evaluated_args(lhs: &Expr) -> Expr {
   let Expr::FunctionCall { name, args } = lhs else {
     return lhs.clone();
@@ -2653,19 +2705,31 @@ fn expr_references_identifier(expr: &Expr, name: &str) -> bool {
   }
 }
 
-/// AST-based Set implementation to handle Part assignment on associations and lists
-/// `Symbol["x"]` on the left-hand side of an assignment denotes the symbol
-/// `x` itself, so rewrite it to a plain `Identifier` before storing. This
-/// lets `Set[Symbol["x"], v]` (and `Symbol["x"] = v`) bind the same `x` that a
-/// later bare `x` lookup resolves, matching wolframscript.
-fn normalize_symbol_lhs(lhs: &Expr) -> Expr {
-  if let Expr::FunctionCall { name, args } = lhs
-    && name == "Symbol"
-    && args.len() == 1
-    && let Expr::String(s) = &args[0]
-  {
-    return Expr::Identifier(s.clone());
+/// Whether `lhs` is `Default[e, …]` for an `e` that cannot have a default
+/// value, which is reported.
+fn reports_default_of_no_symbol(lhs: &Expr) -> bool {
+  let no_symbol = matches!(lhs, Expr::FunctionCall { name, args }
+  if name == "Default"
+    && matches!(args.first(), Some(
+      Expr::Integer(_)
+        | Expr::Real(_)
+        | Expr::List(_)
+        | Expr::FunctionCall { .. }
+    )));
+  if no_symbol {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "Default::fnsym: The first argument in {} is not a symbol or a string \
+       naming a symbol.",
+      &[lhs],
+    ));
   }
+  no_symbol
+}
+
+/// AST-based Set implementation to handle Part assignment on associations and lists
+/// The left-hand side of an assignment, evaluated as far as wolframscript
+/// does before it is stored. (`Symbol["x"]` is none: `Symbol` is protected.)
+fn normalize_symbol_lhs(lhs: &Expr) -> Expr {
   // `List[a, b]` built by a rewrite (`h[g] /. h -> List`) is the same
   // target list as a written `{a, b}`.
   if let Expr::FunctionCall { name, args } = lhs
@@ -2675,8 +2739,21 @@ fn normalize_symbol_lhs(lhs: &Expr) -> Expr {
       args.iter().cloned().collect::<Vec<_>>().into(),
     ));
   }
-  let lhs = crate::evaluator::pattern_matching::with_short_form_blanks(lhs)
+  let mut lhs = crate::evaluator::pattern_matching::with_short_form_blanks(lhs)
     .into_owned();
+  // A string names the symbol: `Default["f"]` is `Default[f]`.
+  if let Expr::FunctionCall { name, args } = &lhs
+    && name == "Default"
+    && let Some(Expr::String(symbol)) = args.first()
+    && symbol.starts_with(|c: char| c.is_alphabetic() || c == '$')
+    && symbol
+      .chars()
+      .all(|c| c.is_alphanumeric() || matches!(c, '$' | '`'))
+  {
+    let mut named = args.to_vec();
+    named[0] = Expr::Identifier(symbol.clone());
+    lhs = call("Default", named);
+  }
   // `f[Sequence[a__]]` is `f[a__]`: the left-hand side is evaluated far
   // enough to splice sequences into its head's arguments.
   let lhs = match &lhs {
@@ -4156,12 +4233,38 @@ fn assign_part(
     return Ok(rhs_value);
   }
 
+  // What cannot be a part specification is reported whatever the target.
+  if let Some(bad) = eval_indices.iter().find(|i| !is_part_specification(i)) {
+    let template = if matches!(bad, Expr::String(_)) {
+      "Set::pspec1: Part specification {} is not applicable."
+    } else {
+      "Set::pkspec1: The expression {} cannot be used as a part specification."
+    };
+    emit_part_message(&crate::syntax::format_message_slots(template, &[bad]));
+    return Ok(rhs_value);
+  }
+
   // Matching wolframscript: if the target has no value at all, emit a
   // 'Set::noval' warning and return the RHS (the assignment is a no-op).
   emit_part_message(&format!(
     "Set::noval: Symbol {var_name} in part assignment does not have an immediate value."
   ));
   Ok(rhs_value)
+}
+
+/// Whether `e` can name parts: a position, `All`, a span or a list of
+/// positions. (A string is one only for an association.)
+fn is_part_specification(e: &Expr) -> bool {
+  match e {
+    Expr::List(items) => items.iter().all(is_part_specification),
+    Expr::Identifier(s) => matches!(s.as_str(), "All" | "None"),
+    Expr::Constant(_) | Expr::String(_) => false,
+    Expr::FunctionCall { name, .. } => {
+      matches!(name.as_str(), "Span" | "Key" | "UpTo")
+    }
+    Expr::BinaryOp { .. } | Expr::UnaryOp { .. } => false,
+    _ => true,
+  }
 }
 
 /// The symbol whose NValues hold `N[target, …]`: a bare symbol, or the
@@ -4284,6 +4387,9 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     UpvalueOutcome::NotClaimed(value) => value,
   };
   let rhs = evaluated_rhs.as_ref().unwrap_or(rhs);
+  if reports_default_of_no_symbol(lhs) {
+    return evaluate_expr_to_expr(rhs);
+  }
 
   // Handle Entity property mutation: Entity["type", "name"]["property"] = value
   if let Expr::CurriedCall { func, args } = lhs
@@ -4831,6 +4937,19 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     // Resolve Module-scoped unique symbols (e.g. f → f$1)
     let func_name = &resolve_func_name(func_name);
 
+    // An argument that is no valid pattern is reported and matches nothing.
+    crate::evaluator::pattern_matching::report_invalid_repetition(lhs);
+    // A symbol that stands for `2.5` or `a + b` names no function.
+    if let Some((head, shown)) = protected_value_call(func_name, lhs) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("Set::write: Tag {head} in "),
+        &shown,
+        " is Protected.",
+      ));
+      let value = evaluate_expr_to_expr(rhs)?;
+      return Ok(value);
+    }
+
     // A DownValue may not be attached to a Protected head — wolframscript
     // emits `Set::write` (naming the tag and the whole left-hand side) and
     // returns the right-hand side without storing anything.
@@ -5279,6 +5398,9 @@ fn store_definition(
       if failed { "$Failed" } else { "Null" }.to_string(),
     ));
   }
+  if reports_default_of_no_symbol(lhs) {
+    return Ok(Expr::Identifier("$Failed".to_string()));
+  }
   // A number or string is a raw object, and a slot has the Protected head
   // Slot: nothing is defined.
   if matches!(
@@ -5646,6 +5768,19 @@ fn store_definition(
   {
     // Resolve Module-scoped unique symbols (e.g. f → f$1)
     let func_name = &resolve_func_name(func_name);
+
+    // An argument that is no valid pattern is reported and matches nothing.
+    crate::evaluator::pattern_matching::report_invalid_repetition(lhs);
+    // A symbol that stands for `2.5` or `a + b` names no function.
+    if let Some((head, shown)) = protected_value_call(func_name, lhs) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("SetDelayed::write: Tag {head} in "),
+        &shown,
+        " is Protected.",
+      ));
+      return Ok(fail_expr());
+    }
+
     // A DownValue may not be attached to a Protected head, whether the
     // attribute is built in (`Sin`, `C`, …) or was set by `Protect`.
     // wolframscript emits `SetDelayed::write` (not `::wrsym`) naming the
@@ -7258,6 +7393,14 @@ fn writable_upvalue_tags(
   lhs: &Expr,
   lhs_args: &[Expr],
 ) -> Vec<String> {
+  // (A symbol that stands for a number is shown as that number.)
+  let shown = match lhs {
+    Expr::FunctionCall { name, .. } => {
+      protected_value_call(name, lhs).map(|(_, shown)| shown)
+    }
+    _ => None,
+  };
+  let lhs = shown.as_ref().unwrap_or(lhs);
   let tags = upvalue_tags(lhs_args);
   if tags.is_empty() {
     crate::emit_message(&crate::syntax::format_message_with_expr(

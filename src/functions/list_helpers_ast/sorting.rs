@@ -1252,12 +1252,8 @@ pub fn sort_by_ast(list: &Expr, func: &Expr) -> Result<Expr, InterpreterError> {
         .collect::<Result<_, InterpreterError>>()?;
 
       crate::functions::list_helpers_ast::stable_sort_by(&mut keyed, |a, b| {
-        let key_ord = canonical_cmp(&a.1, &b.1);
-        if key_ord == std::cmp::Ordering::Equal {
-          canonical_cmp(&(a.0).1, &(b.0).1)
-        } else {
-          key_ord
-        }
+        // (Values with equal keys keep their order.)
+        canonical_cmp(&a.1, &b.1)
       });
 
       Ok(Expr::Association(
@@ -1406,7 +1402,17 @@ pub fn position_extreme_ast(
     let n = match &args[1] {
       Expr::Integer(n) if *n >= 0 => Some(*n as usize),
       Expr::Identifier(s) if s == "Automatic" => None,
-      _ => return unevaluated(),
+      _ => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!(
+            "{name}::intpma: Positive machine-sized integer or Automatic \
+             expected at position 2 in "
+          ),
+          &crate::helpers::unevaluated(name, args),
+          ".",
+        ));
+        return unevaluated();
+      }
     };
     return Ok(keep_extreme_groups(&groups, n, largest));
   }
@@ -2099,6 +2105,8 @@ pub fn is_atomic_arg(e: &Expr) -> bool {
   ) || matches!(e, Expr::FunctionCall { name, args }
       if (name == "Rational" || name == "Complex") && args.len() == 2)
     || crate::functions::predicate_ast::is_complex_number(e)
+    || matches!(e, Expr::FunctionCall { name, .. } if name == "Graph")
+      && crate::functions::predicate_ast::is_fully_atomic_object(e)
 }
 
 /// Emit `<F>::normal: Nonatomic expression expected at position 1 in <call>.`,

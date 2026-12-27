@@ -162,14 +162,25 @@ pub fn confirm_assert_failure(
   evaluated: &Expr,
   information: Expr,
 ) -> Expr {
-  confirmation_failure(
-    "ConfirmAssert",
-    "Assertion `` failed.",
-    vec![call1("HoldForm", held.clone())],
-    evaluated.clone(),
-    information,
+  let delayed = |key: &str, value: Expr| Expr::RuleDelayed {
+    pattern: Box::new(str_expr(key)),
+    replacement: Box::new(value),
+  };
+  failure(
+    "ConfirmationFailed",
     vec![
-      ("Test", evaluated.clone()),
+      ("MessageTemplate", str_expr("Assertion `` failed.")),
+      (
+        "MessageParameters",
+        delayed(
+          "MessageParameters",
+          Expr::List(vec![call1("HoldForm", held.clone())].into()),
+        ),
+      ),
+      ("ConfirmationType", str_expr("ConfirmAssert")),
+      ("Expression", delayed("Expression", evaluated.clone())),
+      ("Information", information),
+      ("Test", delayed("Test", evaluated.clone())),
       ("HeldTest", call1("Hold", held.clone())),
     ],
   )

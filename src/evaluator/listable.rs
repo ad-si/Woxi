@@ -345,6 +345,24 @@ pub fn thread_listable(
   name: &str,
   args: &[Expr],
 ) -> Result<Option<Expr>, InterpreterError> {
+  // NextPrime takes a list of steps itself, for every number.
+  if name == "NextPrime"
+    && let [numbers, Expr::List(_)] = args
+  {
+    let Expr::List(numbers) = numbers else {
+      return Ok(None);
+    };
+    return numbers
+      .iter()
+      .map(|n| {
+        crate::evaluator::evaluate_function_call_ast(
+          name,
+          &[n.clone(), args[1].clone()],
+        )
+      })
+      .collect::<Result<Vec<_>, _>>()
+      .map(|rows| Some(Expr::List(rows.into())));
+  }
   // Check if any argument is a list
   let has_list = args.iter().any(|a| matches!(a, Expr::List(_)));
   // Without lists, a Listable function threads over the values of its

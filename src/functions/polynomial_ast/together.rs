@@ -30,7 +30,21 @@ pub fn together_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Together expects 1 or 2 arguments".into(),
     ));
   }
+  if let Some(threaded) = super::through_statements(&args[0], &|e| {
+    together_ast(std::slice::from_ref(e))
+  }) {
+    return crate::evaluator::evaluate_expr_to_expr(&threaded?);
+  }
   // Thread over List
+  if let Expr::List(items) = &args[0]
+    && items.iter().any(|e| matches!(e, Expr::Rule { .. }))
+  {
+    return items
+      .iter()
+      .map(|e| together_ast(std::slice::from_ref(e)))
+      .collect::<Result<Vec<_>, _>>()
+      .map(|items| Expr::List(items.into()));
+  }
   if let Expr::List(items) = &args[0] {
     let results: Vec<Expr> = items
       .iter()
@@ -75,7 +89,88 @@ pub fn together_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     collect_additive_terms(&args[0]).len() > 1,
   ));
   let combined = multiplied_out(&combined).unwrap_or(combined);
+  let combined =
+    with_denominator_powers(&args[0], &combined).unwrap_or(combined);
   Ok(pull_common_exponential(&combined).unwrap_or(combined))
+}
+
+/// Whether no factor of `e` is a sum or a power of one.
+pub(crate) fn has_only_monomial_factors(e: &Expr) -> bool {
+  let (num, den) = extract_num_den(e);
+  flatten_times_args(&[num, den]).iter().all(|f| {
+    !is_sum(f)
+      && crate::functions::symbolic_sums::as_power(f)
+        .is_none_or(|(base, _)| !is_sum(&base))
+  })
+}
+
+/// The powers of sums in the denominators of `input` that a cancellation
+/// multiplied out are written as powers again: `(x^2 - 1)/(x - 1)^8` is
+/// `(1 + x)/(-1 + x)^7`. `None` when there is nothing to factor.
+fn with_denominator_powers(input: &Expr, combined: &Expr) -> Option<Expr> {
+  fn has_denominator_power(e: &Expr) -> bool {
+    if let Some((base, Expr::Integer(n))) =
+      crate::functions::symbolic_sums::as_power(e).as_ref()
+      && *n <= -2
+      && is_sum(base)
+    {
+      return true;
+    }
+    match e {
+      Expr::BinaryOp {
+        op: BinaryOperator::Divide,
+        left,
+        right,
+      } => {
+        has_denominator_power(left)
+          || flatten_times_args(std::slice::from_ref(right))
+            .iter()
+            .any(|f| {
+              matches!(
+                crate::functions::symbolic_sums::as_power(f).as_ref(),
+                Some((base, Expr::Integer(2..))) if is_sum(base)
+              )
+            })
+      }
+      Expr::BinaryOp { left, right, .. } => {
+        has_denominator_power(left) || has_denominator_power(right)
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Plus" || name == "Times" =>
+      {
+        args.iter().any(has_denominator_power)
+      }
+      _ => false,
+    }
+  }
+  if !has_denominator_power(input) || contains_inexact_number(input) {
+    return None;
+  }
+  let (num, den) = extract_num_den(combined);
+  let mut changed = false;
+  let mut factors = Vec::new();
+  for factor in flatten_times_args(std::slice::from_ref(&den)) {
+    if !is_sum(&factor) {
+      factors.push(factor);
+      continue;
+    }
+    let factored =
+      super::factor::factor_ast(std::slice::from_ref(&factor)).ok()?;
+    let parts = flatten_times_args(std::slice::from_ref(&factored));
+    if parts.iter().any(|p| {
+      crate::functions::symbolic_sums::as_power(p)
+        .is_some_and(|(base, _)| is_sum(&base))
+    }) {
+      changed = true;
+      factors.extend(parts);
+    } else {
+      factors.push(factor);
+    }
+  }
+  if !changed {
+    return None;
+  }
+  crate::evaluator::evaluate_expr_to_expr(&div2(num, times(factors))).ok()
 }
 
 /// A sum without denominators is multiplied out: `x + 3*(2 - x)` is
@@ -1911,13 +2006,15 @@ pub(super) fn extract_quotient_minus(num: &Expr, den: &Expr) -> Option<Expr> {
 /// A factored quotient with the signs of its sums in front: every sum of the
 /// numerator and denominator gets a positive leading coefficient
 /// (`Factor[(1 - a)/c]` is `-((-1 + a)/c)`).
-pub(super) fn signs_before_quotient(expr: &Expr) -> Option<Expr> {
+pub(super) fn signs_before_quotient(
+  expr: &Expr,
+  order: &[String],
+) -> Option<Expr> {
   let (num, den) = extract_num_den(expr);
   if matches!(&den, Expr::Integer(_)) || super::reduce::contains_imaginary(expr)
   {
     return None;
   }
-  let order = appearance_order(expr);
   let mut negative = false;
   let mut changed = false;
   let mut turned = |e: &Expr| -> Vec<Expr> {
@@ -1925,7 +2022,7 @@ pub(super) fn signs_before_quotient(expr: &Expr) -> Option<Expr> {
       .into_iter()
       .map(|f| {
         if collect_additive_terms(&f).len() < 2
-          || additive_content_sign(&f, &order) != Some(-1)
+          || additive_content_sign(&f, order) != Some(-1)
         {
           return f;
         }

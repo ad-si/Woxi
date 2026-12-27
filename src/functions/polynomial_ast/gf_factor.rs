@@ -678,8 +678,16 @@ pub fn polynomial_lcm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut result = pos[0].clone();
   for arg in &pos[1..] {
     let gcd = call("PolynomialGCD", vec![result.clone(), arg.clone()]);
+    let gcd = crate::evaluator::evaluate_expr_to_expr(&gcd)?;
+    // (A numeric divisor leaves the terms of the first polynomial.)
+    let simplifier =
+      if crate::functions::math_ast::expr_to_rational(&gcd).is_some() {
+        "Expand"
+      } else {
+        "Cancel"
+      };
     let quotient = call(
-      "Cancel",
+      simplifier,
       vec![times(vec![result, pow(gcd, Expr::Integer(-1))])],
     );
     let quotient = crate::evaluator::evaluate_expr_to_expr(&quotient)

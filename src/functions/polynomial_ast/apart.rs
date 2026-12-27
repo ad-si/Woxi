@@ -75,11 +75,48 @@ fn apart_polynomial_in(
 }
 
 /// Apart[expr] - Partial fraction decomposition
+/// Whether a sum with a symbolic denominator is itself in a denominator or a
+/// factor of a quotient: `(1 + 1/x)/(1 + x)`.
+fn is_compound_fraction(e: &Expr) -> bool {
+  let has_denominator = |e: &Expr| {
+    super::collect_additive_terms(e).iter().any(|term| {
+      let (_, denominator) = super::together::extract_num_den(term);
+      !crate::functions::predicate_ast::is_numeric_q(&denominator)
+    })
+  };
+  super::collect_additive_terms(e).iter().any(|term| {
+    let (numerator, denominator) = super::together::extract_num_den(term);
+    !crate::functions::predicate_ast::is_numeric_q(&denominator)
+      && [numerator, denominator].iter().any(|part| {
+        super::collect_multiplicative_factors(part)
+          .iter()
+          .any(|factor| {
+            let base = match crate::functions::symbolic_sums::as_power(factor) {
+              Some((base, Expr::Integer(_))) => base,
+              _ => factor.clone(),
+            };
+            super::collect_additive_terms(&base).len() > 1
+              && has_denominator(&base)
+          })
+      })
+  })
+}
+
 pub fn apart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
       "Apart expects 1 or 2 arguments".into(),
     ));
+  }
+
+  // A fraction within a fraction is a quotient of polynomials first.
+  if is_compound_fraction(&args[0]) {
+    let mut simple = args.to_vec();
+    simple[0] =
+      crate::evaluator::evaluate_function_call_ast("Together", &args[..1])?;
+    if !is_compound_fraction(&simple[0]) {
+      return apart_ast(&simple);
+    }
   }
 
   // Thread over lists

@@ -192,6 +192,16 @@ fn structuring_element_in_width(
     }
     Expr::List(row.into())
   }
+  // A cross with arms has none of them in a single cell.
+  if cross
+    && rank > 1
+    && dims.iter().all(|d| *d == 1)
+    && (0..rank).all(|i| at(&radii, i) >= 1)
+  {
+    return Some(Ok(
+      (0..rank).fold(Expr::Integer(0), |cell, _| Expr::List(vec![cell].into())),
+    ));
+  }
   Some(Ok(build(
     &dims,
     &thresholds,
@@ -956,6 +966,11 @@ pub fn dispatch_linear_algebra_functions(
             Ok(d) => d,
             err => return Some(err),
           };
+        if matches!(&dense, Expr::FunctionCall { name, .. }
+          if name == "IdentityMatrix")
+        {
+          return Some(Ok(unevaluated(name, args)));
+        }
         return Some(crate::evaluator::evaluate_expr_to_expr(&call1(
           "SparseArray",
           dense,
@@ -3469,6 +3484,14 @@ pub fn dispatch_linear_algebra_functions(
         && matches!(&args[0], Expr::List(_)) =>
     {
       if let Expr::List(scales) = &args[0] {
+        if scales.iter().any(|s| matches!(s, Expr::List(_))) {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "ScalingTransform::inpv: ",
+            &args[0],
+            " is not a vector.",
+          ));
+          return Some(Ok(unevaluated("ScalingTransform", args)));
+        }
         let n = scales.len();
         let center = match args.get(1) {
           None => None,

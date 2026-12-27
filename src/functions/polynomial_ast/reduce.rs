@@ -39,10 +39,73 @@ pub fn reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     vec![],
   );
   let previous = REDUCE_PRESENTATION.with(|f| f.replace(true));
+  let sorted;
+  let args = match args {
+    [condition, variables, rest @ ..]
+      if let Some(alternatives) = sorted_alternatives(condition, variables) =>
+    {
+      let mut all = vec![alternatives, variables.clone()];
+      all.extend(rest.iter().cloned());
+      sorted = all;
+      &sorted[..]
+    }
+    _ => args,
+  };
   let result = reduce_ast_unquieted(args);
   REDUCE_PRESENTATION.with(|f| f.set(previous));
   crate::pop_quiet_filter();
   result
+}
+
+/// `x == 12 || x == 2`, values of the unknowns alone, by unknown and value:
+/// real numbers in their order, then complex ones, then those with symbols.
+fn sorted_alternatives(condition: &Expr, variables: &Expr) -> Option<Expr> {
+  let names: Vec<&Expr> = match variables {
+    Expr::List(items) => items.iter().collect(),
+    single => vec![single],
+  };
+  let branches = collect_or_terms(condition);
+  if branches.len() < 2 {
+    return None;
+  }
+  let mut keyed: Vec<((usize, usize, f64, f64), Expr, Expr)> = Vec::new();
+  for branch in branches {
+    let (lhs, rhs, CompOp::Equal) = extract_comparison(&branch)? else {
+      return None;
+    };
+    let position = names
+      .iter()
+      .position(|v| crate::evaluator::expr_equal(v, &lhs))?;
+    if names
+      .iter()
+      .any(|v| matches!(v, Expr::Identifier(name) if contains_var(&rhs, name)))
+    {
+      return None;
+    }
+    let (kind, re, im) = if let Some(x) = try_eval_to_f64(&rhs) {
+      (0, x, 0.0)
+    } else if let Some((re, im)) =
+      crate::evaluator::evaluate_expr_to_expr(&call1("N", rhs.clone()))
+        .ok()
+        .and_then(|v| crate::functions::math_ast::try_extract_complex_float(&v))
+    {
+      (1, re, im)
+    } else {
+      (2, 0.0, 0.0)
+    };
+    keyed.push(((position, kind, re, im), rhs, branch));
+  }
+  keyed.sort_by(|(a, x, _), (b, y, _)| {
+    a.partial_cmp(b)
+      .unwrap_or(std::cmp::Ordering::Equal)
+      .then_with(|| {
+        crate::functions::list_helpers_ast::compare_exprs(y, x).cmp(&0)
+      })
+  });
+  Some(call(
+    "Or",
+    keyed.into_iter().map(|(_, _, branch)| branch).collect(),
+  ))
 }
 
 thread_local! {
@@ -325,7 +388,18 @@ fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
       )
     });
     extra.dedup();
+    let extra_count = extra.len();
     let vars: Vec<String> = extra.into_iter().chain(named).collect();
+    if vars.len() > extra_count
+      && extra_count > 0
+      && let Some(result) =
+        try_reduce_linear_diophantine(&args[0], &vars, Some("Integers"))?
+    {
+      return Ok(result);
+    }
+    if let Some(result) = reduce_integer_graph(&args[0], &vars)? {
+      return Ok(result);
+    }
     // One polynomial equation in one variable: its integer roots, found
     // from the divisors of the lowest coefficient (see `sparse_roots`).
     if let [var] = vars.as_slice()
@@ -610,7 +684,11 @@ fn reduce_internal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let result = reduce_expr(expr, &vars, domain)?;
-  if holds_unreduced(&result) {
+  // Roots with parameters are not refuted by not being integers as such.
+  let undecided = domain == Some("Integers")
+    && matches!(&result, Expr::Identifier(b) if b == "False")
+    && is_nonlinear_with_parameters(expr, &vars);
+  if undecided || holds_unreduced(&result) {
     crate::emit_message(
       "Reduce::nsmet: This system cannot be solved with the methods available to Reduce.",
     );
@@ -649,6 +727,147 @@ fn reduce_internal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   Ok(result)
+}
+
+/// Whether `expr` is a polynomial equation that is not linear and has other
+/// symbols than `vars`.
+fn is_nonlinear_with_parameters(expr: &Expr, vars: &[String]) -> bool {
+  let Some((lhs, rhs, CompOp::Equal)) = extract_comparison(expr) else {
+    return false;
+  };
+  let mut all = Vec::new();
+  constraint_variables(expr, &mut all);
+  let difference = expand_and_combine(&minus2(lhs, rhs));
+  let degree: i128 = all
+    .iter()
+    .map(|v| max_power_int(&difference, v).unwrap_or(2))
+    .sum();
+  all.iter().any(|v| !vars.contains(v)) && degree > 1 && {
+    let factors = collect_additive_terms(&difference);
+    factors
+      .iter()
+      .any(|t| all.iter().filter_map(|v| max_power_int(t, v)).sum::<i128>() > 1)
+  }
+}
+
+/// An equation `u == p` over the integers for a polynomial `p` with integer
+/// coefficients in the other variables, which takes every integer value of
+/// them: either a multiple of one square (or a cube) and a number, whose base
+/// becomes the parameter `C[1]`, or a polynomial in several variables with
+/// `u` as the last variable of `vars`.
+fn reduce_integer_graph(
+  expr: &Expr,
+  vars: &[String],
+) -> Result<Option<Expr>, InterpreterError> {
+  let Some((lhs, rhs, CompOp::Equal)) = extract_comparison(expr) else {
+    return Ok(None);
+  };
+  if vars.len() < 2 {
+    return Ok(None);
+  }
+  let difference = expand_and_combine(&minus2(lhs, rhs));
+  let integral = |p: &Expr| {
+    vars.iter().all(|v| is_polynomial(p, v))
+      && collect_additive_terms(p).iter().all(|t| {
+        super::together::flatten_times_args(std::slice::from_ref(t))
+          .iter()
+          .all(|f| {
+            matches!(f, Expr::Integer(_))
+              || vars.iter().any(|v| contains_var(f, v))
+          })
+      })
+  };
+  // The variable that occurs once, as a term of its own, and the polynomial
+  // it equals; the last one of them.
+  let mut solved = None;
+  for (index, v) in vars.iter().enumerate().rev() {
+    let var = || Expr::Identifier(v.clone());
+    if max_power_int(&difference, v) != Some(1) {
+      continue;
+    }
+    let sign = coefficient_ast(&[difference.clone(), var()])?;
+    let sign = match sign {
+      Expr::Integer(s) if s.abs() == 1 => s,
+      _ => continue,
+    };
+    let others = expand_and_combine(&times2(
+      Expr::Integer(-sign),
+      minus2(difference.clone(), times2(Expr::Integer(sign), var())),
+    ));
+    solved = Some((index, var(), others));
+    break;
+  }
+  let Some((index, solved, value)) = solved else {
+    return Ok(None);
+  };
+  if !integral(&value) {
+    return Ok(None);
+  }
+  let element = |what: Expr| call("Element", vec![what, id_expr("Integers")]);
+  let equal = |a: &Expr, b: &Expr| {
+    Ok::<_, InterpreterError>(make_equality(
+      a,
+      &crate::evaluator::evaluate_expr_to_expr(b)?,
+    ))
+  };
+  let present: Vec<&String> =
+    vars.iter().filter(|v| contains_var(&value, v)).collect();
+  if let ([base], 2) = (&present[..], vars.len()) {
+    let Some(k) = max_power_int(&value, base) else {
+      return Ok(None);
+    };
+    let terms = collect_additive_terms(&value);
+    let pure = terms
+      .iter()
+      .all(|t| !contains_var(t, base) || max_power_int(t, base) == Some(k));
+    let base_is_last = index == 0;
+    if !pure || !(k == 2 || k == 3 && base_is_last) {
+      return Ok(None);
+    }
+    let scale = coefficient_ast(&[
+      value.clone(),
+      Expr::Identifier((*base).clone()),
+      Expr::Integer(k),
+    ])?;
+    let negative =
+      k == 2 && (base_is_last || matches!(scale, Expr::Integer(c) if c < 0));
+    let parameter = call1("C", Expr::Integer(1));
+    let base_value = if negative {
+      neg(parameter.clone())
+    } else {
+      parameter.clone()
+    };
+    let at_base = crate::syntax::substitute_variable(&value, base, &base_value);
+    let first = equal(&Expr::Identifier((*base).clone()), &base_value)?;
+    let second = equal(&solved, &at_base)?;
+    let (first, second) = if base_is_last {
+      (second, first)
+    } else {
+      (first, second)
+    };
+    let all = and_results(&element(parameter), &first);
+    return Ok(Some(and_results(&all, &second)));
+  }
+  let mixed = collect_additive_terms(&value).iter().any(|t| {
+    present
+      .iter()
+      .filter_map(|v| max_power_int(t, v))
+      .sum::<i128>()
+      > 1
+  });
+  if index + 1 != vars.len() || present.len() < 2 || !mixed {
+    return Ok(None);
+  }
+  let mut names: Vec<&String> = vars[..index].iter().collect();
+  names.sort();
+  let members = names
+    .into_iter()
+    .map(|v| element(Expr::Identifier(v.clone())))
+    .reduce(|a, b| and_results(&a, &b));
+  Ok(Some(match members {
+    Some(members) => and_results(&members, &equal(&solved, &value)?),
+    None => return Ok(None),
+  }))
 }
 
 /// True for a logical combination of conditions, or a comparison chain that
@@ -3158,7 +3377,7 @@ fn reduce_univariate_polynomial_inequality(
     var,
   )?
   .into_iter()
-  .map(|(x, e, pole)| ((x, e), pole))
+  .map(|(x, e, pole)| ((x, split_quadratic_root(e)), pole))
   .unzip();
   let holds_at = |x: f64| -> Option<bool> {
     let value = try_eval_to_f64(&crate::syntax::substitute_variable(
@@ -3214,6 +3433,39 @@ fn reduce_univariate_polynomial_inequality(
     i += 1;
   }
   Some(build_or(conditions))
+}
+
+/// A bound that is the root of a quadratic with irrational coefficients, with
+/// its midpoint apart: `(1 - Pi)/2 - Sqrt[1 + 2 Pi + Pi^2]/2`.
+fn split_quadratic_root(root: Expr) -> Expr {
+  let (numerator, denominator) = super::together::extract_num_den(&root);
+  if matches!(denominator, Expr::Integer(1)) {
+    return root;
+  }
+  let nested = |t: &Expr| {
+    crate::functions::polynomial_ast::collect_multiplicative_factors(t)
+      .iter()
+      .any(|f| {
+        crate::functions::symbolic_sums::as_power(f).is_some_and(|(b, _)| {
+          crate::functions::polynomial_ast::collect_additive_terms(&b).len() > 1
+        })
+      })
+  };
+  let (radicals, others): (Vec<Expr>, Vec<Expr>) =
+    crate::functions::polynomial_ast::collect_additive_terms(&numerator)
+      .into_iter()
+      .partition(nested);
+  if radicals.len() != 1
+    || others.is_empty()
+    || others
+      .iter()
+      .all(|t| crate::functions::math_ast::expr_to_rational(t).is_some())
+  {
+    return root;
+  }
+  let over = |terms: Vec<Expr>| div2(plus(terms), denominator.clone());
+  crate::evaluator::evaluate_expr_to_expr(&plus2(over(others), over(radicals)))
+    .unwrap_or(root)
 }
 
 /// The real roots of `numerator` and of `denominator` (the poles, marked
@@ -5575,7 +5827,10 @@ fn reduce_with_vanishing(
 ) -> Result<Expr, InterpreterError> {
   let mut in_d = Vec::new();
   constraint_variables(d, &mut in_d);
-  in_d.retain(|v| vars.contains(v));
+  // (Parameters are assumed to take the value only where no variable does.)
+  if in_d.iter().any(|v| vars.contains(v)) {
+    in_d.retain(|v| vars.contains(v));
+  }
   in_d.dedup();
   if let [v] = in_d.as_slice()
     && let Ok(Expr::List(sols)) = &solve_ast(&[
@@ -5607,7 +5862,30 @@ fn reduce_with_vanishing(
         .into_iter()
         .filter(|c| !matches!(c, Expr::Identifier(b) if b == "True"))
         .collect();
-      let reduced = if rest.is_empty() || live.is_empty() {
+      // Conditions on parameters alone stay as they are.
+      let on_parameters = !live.is_empty()
+        && live
+          .iter()
+          .all(|c| !vars.iter().any(|x| contains_var(c, x)))
+        && live.iter().all(|c| {
+          matches!(extract_comparison(c), Some((_, _, CompOp::Equal)))
+        });
+      let reduced = if on_parameters {
+        let zero = Expr::Integer(0);
+        and_chain(
+          &live
+            .iter()
+            .filter_map(extract_comparison)
+            .map(|(l, r, _)| {
+              if matches!(l, Expr::Integer(0)) {
+                make_equality(&r, &zero)
+              } else {
+                make_equality(&l, &r)
+              }
+            })
+            .collect::<Vec<_>>(),
+        )
+      } else if rest.is_empty() || live.is_empty() {
         if live.is_empty() {
           bool_expr(true)
         } else {
@@ -6040,9 +6318,27 @@ fn reduce_multi_var_and_inner(
                   crate::evaluator::evaluate_expr_to_expr(&substituted)
                     .unwrap_or(substituted)
                 })
+                // (A reciprocal never vanishes.)
+                .filter(|c| {
+                  !matches!(
+                    extract_comparison(c),
+                    Some((lhs, Expr::Integer(0), CompOp::NotEqual))
+                      if crate::functions::symbolic_sums::as_power(&lhs)
+                        .is_some_and(|(_, n)| {
+                          matches!(n, Expr::Integer(..=-1))
+                        })
+                  )
+                })
                 .collect();
               if !remaining.is_empty() {
-                remaining.extend(nonzero.iter().cloned());
+                for condition in &nonzero {
+                  if !remaining
+                    .iter()
+                    .any(|r| crate::evaluator::expr_equal(r, condition))
+                  {
+                    remaining.push(condition.clone());
+                  }
+                }
               }
 
               let remaining_vars: Vec<String> = vars
@@ -6081,8 +6377,19 @@ fn reduce_multi_var_and_inner(
                   .iter()
                   .skip(1)
                   .fold(remaining[0].clone(), |acc, c| and2(acc, c.clone()));
-                let sub_result =
-                  reduce_expr(&combined, &remaining_vars, domain)?;
+                // A parameter in a denominator is no zero in any case.
+                let (kept, other): (Vec<Expr>, Vec<Expr>) = remaining
+                  .iter()
+                  .cloned()
+                  .partition(|c| is_nonzero_parameter(c, vars));
+                let sub_result = if kept.is_empty() || other.is_empty() {
+                  reduce_expr(&combined, &remaining_vars, domain)?
+                } else {
+                  under_nonzero_parameters(
+                    &reduce_expr(&and_chain(&other), &remaining_vars, domain)?,
+                    &kept,
+                  )
+                };
 
                 if !matches!(&sub_result, Expr::Identifier(s) if s == "False") {
                   if matches!(&sub_result, Expr::Identifier(s) if s == "True") {
@@ -6128,6 +6435,14 @@ fn reduce_multi_var_and_inner(
                           .unwrap_or(simplify(final_value));
                       let final_value =
                         expanded_if_polynomial(&final_value, vars);
+                      // A multiple of a quotient found before is given by
+                      // that one: `y == 2/x && z == 3 y`.
+                      let final_value = sub_equalities
+                        .iter()
+                        .find_map(|(sv, sval)| {
+                          multiple_of_quotient(&final_value, sv, sval, vars)
+                        })
+                        .unwrap_or(final_value);
                       let var_eq = make_equality(
                         &Expr::Identifier(var.clone()),
                         &final_value,
@@ -6313,6 +6628,77 @@ thread_local! {
     const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// `p != 0` for a symbol `p` that is none of `vars`.
+fn is_nonzero_parameter(condition: &Expr, vars: &[String]) -> bool {
+  matches!(
+    &extract_comparison(condition),
+    Some((Expr::Identifier(p), Expr::Integer(0), CompOp::NotEqual))
+      if !vars.contains(p)
+  )
+}
+
+/// The branches of `reduced` that the conditions `kept` (`p != 0`) allow,
+/// each with those conditions.
+fn under_nonzero_parameters(reduced: &Expr, kept: &[Expr]) -> Expr {
+  let mut branches = Vec::new();
+  for branch in collect_or_terms(reduced) {
+    if matches!(&branch, Expr::Identifier(b) if b == "False") {
+      continue;
+    }
+    let mut parts = Vec::new();
+    collect_and_constraints(&branch, &mut parts);
+    let excluded = parts.iter().any(|p| {
+      matches!(
+        extract_comparison(p),
+        Some((l, Expr::Integer(0), CompOp::Equal))
+          if kept.iter().any(|k| {
+            extract_comparison(k)
+              .is_some_and(|(v, _, _)| crate::evaluator::expr_equal(&v, &l))
+          })
+      )
+    });
+    if excluded {
+      continue;
+    }
+    parts.retain(|p| {
+      !kept.iter().any(|k| crate::evaluator::expr_equal(k, p))
+        && !matches!(p, Expr::Identifier(b) if b == "True")
+    });
+    branches.push(and_chain(&[kept, &parts[..]].concat()));
+  }
+  if branches.is_empty() {
+    bool_expr(false)
+  } else {
+    build_or(branches)
+  }
+}
+
+/// `value` as a numeric multiple of the variable `other`, which equals
+/// `quotient` with one of `vars` in its denominator.
+fn multiple_of_quotient(
+  value: &Expr,
+  other: &str,
+  quotient: &Expr,
+  vars: &[String],
+) -> Option<Expr> {
+  if vanishing_denominators(quotient, vars).is_empty()
+    || vanishing_denominators(value, vars).is_empty()
+  {
+    return None;
+  }
+  let ratio = crate::evaluator::evaluate_expr_to_expr(&call1(
+    "Together",
+    div2(value.clone(), quotient.clone()),
+  ))
+  .ok()?;
+  crate::functions::math_ast::expr_to_rational(&ratio)?;
+  crate::evaluator::evaluate_expr_to_expr(&times2(
+    ratio,
+    Expr::Identifier(other.to_string()),
+  ))
+  .ok()
+}
+
 /// The factors of `value`'s denominator that involve one of `vars` — those
 /// whose vanishing the solution excludes. A power counts as its base.
 fn vanishing_denominators(value: &Expr, vars: &[String]) -> Vec<Expr> {
@@ -6341,7 +6727,8 @@ fn vanishing_denominators(value: &Expr, vars: &[String]) -> Vec<Expr> {
       } => left.as_ref().clone(),
       _ => f,
     };
-    if vars.iter().any(|v| contains_var(&base, v))
+    if (vars.iter().any(|v| contains_var(&base, v))
+      || vars.len() > 1 && matches!(&base, Expr::Identifier(_)))
       && !out
         .iter()
         .any(|o| expr_to_string(o) == expr_to_string(&base))
