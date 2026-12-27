@@ -9607,6 +9607,16 @@ mod cases {
       r#"ToBoxes[NumberForm[0.7712, 2] x "m", TraditionalForm]"#,
       r#"FormBox[RowBox[{TagBox[InterpretationBox[StyleBox["0.77", ShowStringCharacters -> False], 0.7712, AutoDelete -> True], NumberForm[#1, 2] & ],  , "m",  , x}], TraditionalForm]"#,
     );
+    // A string that shows no letters (a constant such as π) ties with the
+    // number on letters, but the number still leads.
+    assert_case(
+      r#"ToBoxes[NumberForm[0.0612, {3, 2}] "π", TraditionalForm]"#,
+      r#"FormBox[RowBox[{TagBox[InterpretationBox[StyleBox["0.06", ShowStringCharacters -> False], 0.0612, AutoDelete -> True], NumberForm[#1, {3, 2}] & ],  , "π"}], TraditionalForm]"#,
+    );
+    assert_case(
+      r#"ToBoxes[PaddedForm[1.5, {3, 1}] "π", TraditionalForm]"#,
+      r#"FormBox[RowBox[{TagBox[InterpretationBox[StyleBox["  1.5", ShowStringCharacters -> False], 1.5, AutoDelete -> True], PaddedForm[#1, {3, 1}] & ],  , "π"}], TraditionalForm]"#,
+    );
     assert_case(
       r#"ToBoxes["m" NumberForm[x, 2], TraditionalForm]"#,
       r#"FormBox[RowBox[{"m",  , TagBox[x, NumberForm[#1, 2] & ]}], TraditionalForm]"#,

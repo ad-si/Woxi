@@ -12996,9 +12996,10 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
 - A plot label written as a product of a string and a number wrapper,
   `PlotLabel -> "opacity =" NumberForm[x, {3, 2}]`, is drawn by the
   notebook front end with the number first (`3.03 opacity =`); Woxi keeps
-  the canonical `Times` order and draws the string first. Not checked
-  against wolframscript, so whether `Times` or the label's TraditionalForm
-  formatting reorders it is unknown.
+  the canonical `Times` order and draws the string first. The reordering
+  is TraditionalForm's (a Demonstration's `Inset` of
+  `NumberForm[x, {3, 2}] "π"` is drawn `0.06 π`, as Woxi now sets it in
+  `Text` and `Inset`), but Woxi's `PlotLabel` path does not apply it yet.
 - `PointSize[0.004]` points come out at r 0.43 instead of 0.5 pt.
 
 ## TraditionalForm typesetting leftovers (graphics comparison sweep, 2026-11)

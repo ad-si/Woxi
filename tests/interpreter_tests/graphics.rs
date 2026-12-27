@@ -8393,6 +8393,18 @@ mod graphics {
     }
 
     #[test]
+    fn inset_product_of_number_form_and_string_sets_the_number_first() {
+      // A graphic's text is set in TraditionalForm, which puts a number
+      // shown through `NumberForm` ahead of a string it multiplies, even a
+      // string without letters (`Times` itself sorts the string first).
+      let svg = export_svg(
+        "Graphics[{Circle[], Inset[Style[NumberForm[0.0612, {3, 2}] \"π\", Large], {0, 0}]}]",
+      );
+      assert!(svg.contains(">0.06 π<"), "{svg}");
+      assert!(!svg.contains("π 0.06"), "{svg}");
+    }
+
+    #[test]
     fn traditional_form_number_form_with_options_in_grid() {
       // Regression: `TraditionalForm[NumberForm[x, {4, 1}, opts…]]` in a Grid
       // cell (the Three Component Food Mixtures readout) printed the raw
