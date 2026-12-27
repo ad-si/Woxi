@@ -714,6 +714,9 @@ impl WoxiStudio {
     // dump and re-instantiates from the input, so the earlier cells must
     // run first for the widget's body to evaluate.
     let mut pending_init: Vec<String> = Vec::new();
+    // Symbols those cells gave a computed own value (`table = f[…]`): a
+    // widget's saved initialization restores the author's result for them.
+    let mut recomputed: Vec<String> = Vec::new();
     let mut state_cleared = false;
 
     for entry in &notebook.cells {
@@ -752,9 +755,9 @@ impl WoxiStudio {
               woxi::clear_state();
               state_cleared = true;
             }
-            evaluate_pending_initialization(&mut pending_init);
+            evaluate_pending_initialization(&mut pending_init, &mut recomputed);
             if let Some(state) =
-              instantiate_manipulate_from_box_dump(&cell.content)
+              instantiate_manipulate_from_box_dump(&cell.content, &recomputed)
             {
               editors.push(widget_dump_editor(cell, state));
               continue;
@@ -846,10 +849,14 @@ impl WoxiStudio {
                 // helper named like a built-in (`Cube`) is defined by
                 // those cells too, so its name is released first.
                 release_saved_context_symbols(output.as_deref().unwrap_or(""));
-                evaluate_pending_initialization(&mut pending_init);
-                instantiate_stored_manipulate(
+                evaluate_pending_initialization(
+                  &mut pending_init,
+                  &mut recomputed,
+                );
+                instantiate_stored_manipulate_after(
                   &cell.content,
                   output.as_deref().unwrap_or(""),
+                  &recomputed,
                 )
               } else {
                 pending_init.push(cell.content.clone());
@@ -909,8 +916,11 @@ impl WoxiStudio {
                   woxi::clear_state();
                   state_cleared = true;
                 }
-                evaluate_pending_initialization(&mut pending_init);
-                instantiate_manipulate_from_box_dump(&cell.content)
+                evaluate_pending_initialization(
+                  &mut pending_init,
+                  &mut recomputed,
+                );
+                instantiate_manipulate_from_box_dump(&cell.content, &recomputed)
               }
             {
               editors.push(widget_dump_editor(cell, state));
@@ -6564,7 +6574,8 @@ fn render_manipulate_widget<'a>(
         .on_release(Message::ManipulateMouseReleased(cell_idx))
         .into()
     };
-    // A `Pane[…, Scrollbars -> …]` body scrolls inside its box.
+    // A `Pane[…, Scrollbars -> …]` body scrolls inside its box, and a
+    // picture larger than the `ContentSize` inside that area.
     let picture = match state.scroll_viewport {
       Some(viewport) => scroll_pane_element(picture, viewport),
       None => picture,
@@ -6851,6 +6862,7 @@ fn render_display_grid<'a>(
           };
           container(content)
             .width(iced::Length::Fixed(width))
+            .align_x(grid_column_horizontal(layout.column_alignment(j)))
             .clip(true)
         }
         None => container(render_display_node(cell_idx, cell)),
@@ -6870,15 +6882,146 @@ fn render_display_grid<'a>(
   col.into()
 }
 
+/// Where a display grid places a cell in its column: a column aligned on a
+/// character, drawn without per-cell padding, keeps its cells' right edges
+/// in line.
+fn grid_column_horizontal(
+  align: woxi::functions::graphics::GridColumnAlign,
+) -> iced::alignment::Horizontal {
+  use woxi::functions::graphics::GridColumnAlign;
+  match align {
+    GridColumnAlign::Left => iced::alignment::Horizontal::Left,
+    GridColumnAlign::Center => iced::alignment::Horizontal::Center,
+    GridColumnAlign::Right | GridColumnAlign::Char(_) => {
+      iced::alignment::Horizontal::Right
+    }
+  }
+}
+
+/// The text and font size of a text cell of a display grid, as
+/// `render_display_node` draws it (12 points unless a run sets a size).
+fn text_cell_metrics(
+  cell: &woxi::functions::graphics::DisplayNode,
+) -> Option<(String, f32)> {
+  use woxi::functions::graphics::DisplayNode;
+  match cell {
+    DisplayNode::Text { runs } => Some((
+      runs.iter().map(|r| r.text.as_str()).collect(),
+      runs
+        .iter()
+        .filter_map(|r| r.size)
+        .fold(12.0_f32, |a, b| a.max(b as f32)),
+    )),
+    DisplayNode::Static { svg: None, text } => Some((text.clone(), 12.0)),
+    _ => None,
+  }
+}
+
+/// The height in pixels of each row of a text grid: its tallest text cell
+/// (lines × font size × iced's default 1.3 line height), or one empty
+/// 12-point line for a row holding only spacers.
+fn text_grid_row_heights(
+  rows: &[Vec<woxi::functions::graphics::DisplayNode>],
+) -> Vec<f32> {
+  rows
+    .iter()
+    .map(|row| {
+      row
+        .iter()
+        .filter_map(text_cell_metrics)
+        .map(|(t, size)| t.split('\n').count().max(1) as f32 * size * 1.3)
+        .fold(None, |acc: Option<f32>, h| {
+          Some(acc.map_or(h, |a| a.max(h)))
+        })
+        .unwrap_or(12.0 * 1.3)
+    })
+    .collect()
+}
+
+/// The gap in pixels to leave right of each cell of a column aligned on
+/// `ch`, so the character lines up from cell to cell: the cells are drawn in
+/// a monospaced font, so the text from `ch` on is as wide as its characters.
+/// A cell without `ch` lines the character up at its right edge.
+fn char_alignment_pads(
+  column: &[Option<&woxi::functions::graphics::DisplayNode>],
+  ch: char,
+) -> Vec<f32> {
+  let tails: Vec<f32> = column
+    .iter()
+    .map(|cell| match cell.and_then(|c| text_cell_metrics(c)) {
+      Some((t, size)) => {
+        let line = t.lines().next().unwrap_or("");
+        let after = line.find(ch).map_or(0, |i| line[i..].chars().count());
+        after as f32 * size * MONOSPACE_ADVANCE_EM
+      }
+      None => 0.0,
+    })
+    .collect();
+  let widest = tails.iter().copied().fold(0.0, f32::max);
+  tails.iter().map(|t| widest - t).collect()
+}
+
+/// The advance width of a monospaced glyph, in ems.
+const MONOSPACE_ADVANCE_EM: f32 = 0.6;
+
+/// Lay a grid of text cells out column by column, so every column lines up
+/// (under its heading in a `TableForm` readout): each row gets one height
+/// across the columns, each column the width `ItemSize` fixes (or its widest
+/// cell), and the cells of a column the column's `Alignment`.
+fn render_text_grid<'a>(
+  cell_idx: usize,
+  rows: &[Vec<woxi::functions::graphics::DisplayNode>],
+  layout: &woxi::functions::graphics::DisplayGridLayout,
+) -> Element<'a, Message> {
+  use woxi::functions::graphics::GridColumnAlign;
+  let heights = text_grid_row_heights(rows);
+  let mut r = Row::new().spacing(12);
+  for (j, column) in grid_columns(rows).into_iter().enumerate() {
+    let align = layout.column_alignment(j);
+    let pads = match align {
+      GridColumnAlign::Char(ch) => char_alignment_pads(&column, ch),
+      _ => vec![0.0; column.len()],
+    };
+    let mut col = Column::new()
+      .spacing(2)
+      .align_x(grid_column_horizontal(align));
+    if let Some(ems) = layout.column_widths.get(j).copied().flatten() {
+      col = col
+        .width(iced::Length::Fixed(ems as f32 * GRID_ITEM_EM_PX))
+        .clip(true);
+    }
+    for ((cell, height), pad) in column.into_iter().zip(&heights).zip(pads) {
+      let content: Element<'a, Message> = match cell {
+        Some(cell) if pad > 0.0 => Row::new()
+          .push(render_display_node(cell_idx, cell))
+          .push(space::Space::new().width(pad))
+          .into(),
+        Some(cell) => render_display_node(cell_idx, cell),
+        None => text("").size(12).into(),
+      };
+      col = col.push(
+        container(content)
+          .height(iced::Length::Fixed(*height))
+          .align_y(Center),
+      );
+    }
+    r = r.push(col);
+  }
+  r.into()
+}
+
 /// Whether a display grid holds only text cells (styled text or a plain text
-/// leaf, never a picture), so it can be laid out column by column.
+/// leaf, never a picture, and spacers), so it can be laid out column by
+/// column.
 fn is_text_table(rows: &[Vec<woxi::functions::graphics::DisplayNode>]) -> bool {
   use woxi::functions::graphics::DisplayNode;
   rows.len() > 1
     && rows.iter().flatten().all(|cell| {
       matches!(
         cell,
-        DisplayNode::Text { .. } | DisplayNode::Static { svg: None, .. }
+        DisplayNode::Text { .. }
+          | DisplayNode::Static { svg: None, .. }
+          | DisplayNode::Spacer { .. }
       )
     })
 }
@@ -6925,29 +7068,21 @@ fn render_display_node<'a>(
     // differ from row to row. Grids holding widgets or pictures keep the
     // row-by-row layout, where a spanning cell cannot widen a whole column.
     DisplayNode::Grid(rows, layout)
-      if *layout == Default::default() && is_text_table(rows) =>
+      if !layout.has_dividers() && is_text_table(rows) =>
     {
-      let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
-      let mut r = Row::new().spacing(12);
-      for c in 0..columns {
-        let mut col = Column::new().spacing(2).align_x(Center);
-        for row_cells in rows {
-          col = col.push(match row_cells.get(c) {
-            Some(cell) => render_display_node(cell_idx, cell),
-            None => text("").into(),
-          });
-        }
-        r = r.push(col);
-      }
-      r.into()
+      render_text_grid(cell_idx, rows, layout)
     }
-    DisplayNode::Grid(rows, layout) if *layout == Default::default() => {
-      // Wolfram lines a grid's cells up in columns, each cell centered in
-      // its column (the default `Alignment -> Center`), so the grid is laid
-      // out column by column rather than as independent rows.
+    DisplayNode::Grid(rows, layout)
+      if layout.column_widths.is_empty() && !layout.has_dividers() =>
+    {
+      // Wolfram lines a grid's cells up in columns, each cell placed in
+      // its column by the column's `Alignment` (centered by default), so the
+      // grid is laid out column by column rather than as independent rows.
       let mut grid = Row::new().spacing(6);
-      for column_cells in grid_columns(rows) {
-        let mut col = Column::new().spacing(2).align_x(Center);
+      for (j, column_cells) in grid_columns(rows).into_iter().enumerate() {
+        let mut col = Column::new()
+          .spacing(2)
+          .align_x(grid_column_horizontal(layout.column_alignment(j)));
         for cell in column_cells {
           col = col.push(match cell {
             Some(cell) => render_display_node(cell_idx, cell),
@@ -7265,20 +7400,15 @@ fn render_display_node<'a>(
   }
 }
 
-/// Thickness of a scrolling `Pane`'s scrollbar, which the FrontEnd takes
-/// out of the pane's box.
-const PANE_SCROLLBAR_WIDTH: f32 = 11.0;
-const PANE_SCROLLBAR_MARGIN: f32 = 2.0;
-
 /// The scrollbars a scrolling `Pane` shows: one per direction it scrolls
 /// in, embedded in the pane's box rather than floating over its content.
 fn scroll_pane_direction(
   viewport: manipulate::ScrollViewport,
 ) -> scrollable::Direction {
   let bar = scrollable::Scrollbar::new()
-    .width(PANE_SCROLLBAR_WIDTH)
-    .scroller_width(PANE_SCROLLBAR_WIDTH)
-    .margin(PANE_SCROLLBAR_MARGIN)
+    .width(manipulate::SCROLLBAR_WIDTH)
+    .scroller_width(manipulate::SCROLLBAR_WIDTH)
+    .margin(manipulate::SCROLLBAR_MARGIN)
     .spacing(0);
   match (viewport.horizontal, viewport.vertical) {
     (true, false) => scrollable::Direction::Horizontal(bar),
@@ -7901,10 +8031,19 @@ fn is_dynamic_box_dump(output: &str) -> bool {
 /// initialization cells (e.g. the Wolfram Demonstrations "Initialization
 /// Code" section) are in scope when the widget's body evaluates. Results
 /// and errors are discarded — the cells keep their stored outputs until
-/// the user explicitly evaluates them.
-fn evaluate_pending_initialization(pending: &mut Vec<String>) {
+/// the user explicitly evaluates them. The symbols the cells give a
+/// computed own value are added to `recomputed`.
+fn evaluate_pending_initialization(
+  pending: &mut Vec<String>,
+  recomputed: &mut Vec<String>,
+) {
   let cells: Vec<String> = std::mem::take(pending);
   for code in woxi::notebook::join_continuation_cells(&cells) {
+    for sym in woxi::functions::graphics::computed_own_value_symbols(&code) {
+      if !recomputed.contains(&sym) {
+        recomputed.push(sym);
+      }
+    }
     for stmt in woxi::split_into_statements(&code) {
       manipulate::trace_evaluation(&stmt);
       let _ = woxi::interpret_with_stdout(&stmt);
@@ -7936,9 +8075,21 @@ fn release_saved_context_symbols(stored_output: &str) {
 /// interactive expression (`Manipulate[…]`, `Animate[…]`, …) is
 /// instantiated on load; anything else (definitions, side effects) waits
 /// for an explicit evaluation.
+#[cfg(test)]
 fn instantiate_stored_manipulate(
   code: &str,
   stored_output: &str,
+) -> Option<manipulate::ManipulateState> {
+  instantiate_stored_manipulate_after(code, stored_output, &[])
+}
+
+/// [`instantiate_stored_manipulate`] after the notebook's earlier cells ran,
+/// `recomputed` naming the symbols they gave a computed own value (see
+/// [`woxi::functions::graphics::computed_own_value_symbols`]).
+fn instantiate_stored_manipulate_after(
+  code: &str,
+  stored_output: &str,
+  recomputed: &[String],
 ) -> Option<manipulate::ManipulateState> {
   let code = woxi::notebook::strip_cell_context_prefix(code);
   let statements = woxi::split_into_statements(&code);
@@ -7991,7 +8142,9 @@ fn instantiate_stored_manipulate(
   {
     if !has_own_initialization {
       manipulate::trace_evaluation(&init);
-      woxi::functions::graphics::run_saved_initialization_keeping_session_definitions(&init);
+      woxi::functions::graphics::run_saved_initialization_keeping_session_definitions(
+        &init, recomputed,
+      );
     } else if let Some(parsed) = parsed_source.as_ref()
       && woxi::functions::graphics::manipulate_saves_definitions(parsed)
       && let Ok(stored) = woxi::parse_to_expr(&init)
@@ -8002,8 +8155,9 @@ fn instantiate_stored_manipulate(
         woxi::functions::graphics::saved_definitions_beyond_initialization(
           parsed, &stored,
         );
-      let already =
-        woxi::functions::graphics::saved_definitions_already_made(&saved);
+      let already = woxi::functions::graphics::saved_definitions_already_made(
+        &saved, recomputed,
+      );
       for (_, def) in saved {
         if woxi::functions::graphics::is_among(&def, &already) {
           continue;
@@ -8243,10 +8397,11 @@ fn widget_dump_editor(
 /// instantiates exactly as it would a notebook's own Input-cell source.
 fn instantiate_manipulate_from_box_dump(
   stored_output: &str,
+  recomputed: &[String],
 ) -> Option<manipulate::ManipulateState> {
   let code =
     woxi::notebook::reconstruct_manipulate_from_box_dump(stored_output)?;
-  instantiate_stored_manipulate(&code, stored_output)
+  instantiate_stored_manipulate_after(&code, stored_output, recomputed)
 }
 
 /// Redraw the pictures on screen after a theme change. Widgets re-run their
@@ -10603,6 +10758,32 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k$$ = 1}, \"…\"]"], "Output"]
     assert!(widget.error.is_none(), "{:?}", widget.error);
     assert!(widget.graphics_handle.is_some(), "the solid must render");
   }
+  /// A `SaveDefinitions -> True` widget's saved initialization restores the
+  /// own value an initialization cell *computes* (`table = Table[…]`): the
+  /// saved copy holds the author's result, which a newer version can
+  /// compute differently (a quartic's `Solve` roots, once radicals, are now
+  /// `Root` objects). A value the cell writes out (`scale = 3`) still wins.
+  #[test]
+  fn saved_initialization_restores_computed_own_values() {
+    let nb_src = r#"Notebook[{
+Cell[BoxData["table = Table[i -> i, {i, 2}]; scale = 3;"], "Input", InitializationCell->True],
+Cell[CellGroupData[{
+Cell[BoxData["Manipulate[{n, table, scale}, {n, 1, 2, 1}, SaveDefinitions -> True]"], "Input"],
+Cell[BoxData["DynamicModuleBox[{$CellContext`n$$ = 1}, "…", Initialization:>({$CellContext`table = {1 -> 10, 2 -> 20}, $CellContext`scale = 9})]"], "Output"]
+}, Open]]
+}]"#;
+    let nb = woxi::notebook::parse_notebook(nb_src).unwrap();
+    let editors = WoxiStudio::editors_from_notebook(&nb);
+    let widget = editors
+      .into_iter()
+      .find_map(|e| e.manipulate_state)
+      .expect("the stored Manipulate must instantiate on load");
+    assert!(widget.error.is_none(), "{:?}", widget.error);
+    assert_eq!(
+      widget.text_output.as_deref(),
+      Some("{1, {1 -> 10, 2 -> 20}, 3}")
+    );
+  }
   /// A solid picker over `Join` of the Platonic and Archimedean classes lists
   /// the choices in Wolfram's order: the Platonic block by face count
   /// (tetrahedron first), then the Archimedean block alphabetically. The
@@ -11088,6 +11269,53 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
       panic!("expected a grid, got {mixed:?}");
     };
     assert!(!is_text_table(rows), "{rows:?}");
+  }
+
+  /// A readout grid of labels and decimal numbers with a spacer row, fixed
+  /// column widths and `Alignment -> {{Center, "."}}` is still a text table:
+  /// its rows share one height across the columns (the spacer row one empty
+  /// line), and the number column pads each cell so the decimal points line
+  /// up. Regression: fixed widths sent the grid down the row-by-row layout,
+  /// where the content-sized label column shifted every row's number by a
+  /// different amount, and the alignment was dropped.
+  #[test]
+  fn aligned_readout_grid_lines_up_rows_and_decimal_points() {
+    use woxi::functions::graphics::{
+      DisplayNode, GridColumnAlign, build_manipulate_display,
+    };
+    let node = build_manipulate_display(
+      r#"Grid[{{Style["short", 16], Style["1.5", 16]},
+        {Spacer[40]},
+        {"a longer label", Style["123.25", 16]},
+        {"", "7"}},
+        ItemSize -> {{Full, 10}}, Alignment -> {{Center, "."}}]"#,
+      &[],
+    );
+    let DisplayNode::Grid(rows, layout) = &node else {
+      panic!("expected a grid, got {node:?}");
+    };
+    assert!(is_text_table(rows), "{rows:?}");
+    assert!(!layout.has_dividers());
+    assert_eq!(layout.column_widths, vec![None, Some(10.0)]);
+    assert_eq!(layout.column_alignment(1), GridColumnAlign::Char('.'));
+
+    let heights = text_grid_row_heights(rows);
+    let line = |size: f32| size * 1.3;
+    assert_eq!(
+      heights,
+      vec![line(16.0), line(12.0), line(16.0), line(12.0)]
+    );
+
+    let numbers: Vec<Option<&DisplayNode>> = grid_columns(rows)
+      .into_iter()
+      .nth(1)
+      .expect("second column");
+    let advance = 16.0 * MONOSPACE_ADVANCE_EM;
+    let pads = char_alignment_pads(&numbers, '.');
+    // ".25" is the widest tail, so ".5" is padded by one digit; the spacer
+    // row has no cell, and "7" (no point) aligns its right edge with the
+    // points.
+    assert_eq!(pads, vec![advance, 3.0 * advance, 0.0, 3.0 * advance]);
   }
 
   /// A SetterBar with `Appearance -> "Horizontal" -> {2, Automatic}` over
@@ -16553,7 +16781,7 @@ Manipulate[
       .expect("reconstructed source");
     assert!(code.contains("FrameLabel -> Column"), "{code}");
     assert!(!code.contains("ImageSize"), "{code}");
-    let state = instantiate_manipulate_from_box_dump(dump)
+    let state = instantiate_manipulate_from_box_dump(dump, &[])
       .expect("the dump must rebuild a live widget");
     assert!(state.error.is_none(), "{:?}", state.error);
     assert_eq!(state.controls.len(), 1);
@@ -16576,7 +16804,7 @@ Manipulate[
       \"Options\" :> {FrameLabel -> {{None, None}, {None, Grid[{{Dynamic[\
       Style[\"size is \" <> ToString[$CellContext`k$$], 12]]}}]}}}],\n\
       DynamicModuleValues:>{}]]";
-    let state = instantiate_manipulate_from_box_dump(dump)
+    let state = instantiate_manipulate_from_box_dump(dump, &[])
       .expect("the dump must rebuild a live widget");
     assert!(state.error.is_none(), "{:?}", state.error);
     assert_eq!(state.displays.len(), 1, "{:?}", state.displays);
@@ -33419,7 +33647,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`nmax$$ = 10}, DynamicBox[\[Ellipsis
         {{$CellContext`m$$, 1, \"mode\"}, {1 -> \" one \", 2 -> \" two \"}}}, \n\
       \"Options\" :> {}],\n\
       DynamicModuleValues:>{}]]";
-    let state = instantiate_manipulate_from_box_dump(dump)
+    let state = instantiate_manipulate_from_box_dump(dump, &[])
       .expect("the reconstructed Manipulate must build a widget");
     match &state.controls[0] {
       manipulate::ControlState::Continuous { current, .. } => {
@@ -33447,7 +33675,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`nmax$$ = 10}, DynamicBox[\[Ellipsis
       \"Specifications\" :> {{{$CellContext`c$$, -2, \"c\"}, -2, 2}}, \n\
       \"Options\" :> {}],\n\
       DynamicModuleValues:>{}]]";
-    let state = instantiate_manipulate_from_box_dump(dump)
+    let state = instantiate_manipulate_from_box_dump(dump, &[])
       .expect("the reconstructed Manipulate must build a widget");
     match &state.controls[0] {
       manipulate::ControlState::Continuous {
@@ -33488,7 +33716,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`nmax$$ = 10}, DynamicBox[\[Ellipsis
         {{$CellContext`n$$, 3}, 1, 10}}, \n\
       \"Options\" :> {}],\n\
       DynamicModuleValues:>{}]]";
-    let state = instantiate_manipulate_from_box_dump(dump)
+    let state = instantiate_manipulate_from_box_dump(dump, &[])
       .expect("the reconstructed Manipulate must build a widget");
     assert!(
       state.error.is_none(),
@@ -33539,7 +33767,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`nmax$$ = 10}, DynamicBox[\[Ellipsis
            Dynamic[$CellContext`step$$ > 1]]}]}, \n\
       \"Options\" :> {}],\n\
       DynamicModuleValues:>{}]]";
-    let mut state = instantiate_manipulate_from_box_dump(dump)
+    let mut state = instantiate_manipulate_from_box_dump(dump, &[])
       .expect("the reconstructed Manipulate must build a widget");
     assert!(state.error.is_none(), "unexpected error: {:?}", state.error);
     assert_eq!(
@@ -41177,7 +41405,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`rate$$ = 4}, DynamicBox[\[Ellipsis]
         -5, 5, Rational[1, 6]}}, \n\
       \"Options\" :> {}],\n\
       DynamicModuleValues:>{}]]";
-    let state = instantiate_manipulate_from_box_dump(dump)
+    let state = instantiate_manipulate_from_box_dump(dump, &[])
       .expect("the reconstructed Manipulate must build a widget");
     assert!(state.error.is_none(), "unexpected error: {:?}", state.error);
     assert_eq!(state.text_output.as_deref(), Some("{Rational, 11/6}"));
@@ -41485,6 +41713,44 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`a$$ = 1}, \"\\[Ellipsis]\"]"], "Out
         assert!((-1.0..=361.0).contains(&v), "polygon spills out: {v}");
       }
     }
+  }
+
+  /// A control panel hand-built from `Panel[Labeled[…, title, Top]]`
+  /// sections yields its sliders under their titles, and a tick function
+  /// with leading arguments labels the axis of the picture.
+  #[test]
+  fn titled_control_panels_drive_a_plot_with_its_own_tick_function() {
+    let code = r#"Manipulate[
+      wavePlot[amp, freq],
+      Panel[Labeled[Grid[{
+        {Control[{{amp, 1, "amplitude"}, 0, 2, 0.1}]},
+        {Control[{{freq, 2, "frequency"}, 1, 5, 1}]}}],
+        Style["wave", 10], {{Top, Center}}], ImageSize -> 190],
+      ControlPlacement -> Left,
+      Initialization :> {
+        turns[len_][lo_, hi_] :=
+          Table[{k, k "turn", len}, {k, Ceiling[lo], Floor[hi]}];
+        wavePlot[a_, f_] := Plot[a Sin[f u], {u, 0, 3},
+          Ticks -> {turns[0.05], Automatic}]}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut widget =
+      manipulate::ManipulateState::from_expr(&expr).expect("build widget");
+    let kinds: Vec<String> = widget
+      .controls
+      .iter()
+      .map(|c| match c {
+        manipulate::ControlState::Continuous { name, .. } => name.clone(),
+        manipulate::ControlState::Heading { label, .. } => {
+          format!("heading:{label}")
+        }
+        other => format!("other:{}", other.name()),
+      })
+      .collect();
+    assert_eq!(kinds, ["heading:wave", "amp", "freq"]);
+    widget.reevaluate();
+    assert!(widget.error.is_none(), "{:?}", widget.error);
+    let svg = widget.current_svg().expect("the plot must draw");
+    assert!(svg.contains(">2 turn<"), "{svg}");
   }
 
   /// Controls written as `Labeled[Control[…], …]` and a `TabView` whose panes

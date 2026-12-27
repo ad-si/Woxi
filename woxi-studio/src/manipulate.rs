@@ -41,7 +41,14 @@ pub fn text_svg_handle(svg: &str) -> svg::Handle {
   svg::Handle::from_memory(woxi::with_default_text_family(&svg).into_bytes())
 }
 
-/// The box a scrolling `Pane` body is shown in, scrollbars included.
+/// Thickness of a scrollbar, which the FrontEnd takes out of the box it
+/// scrolls.
+pub const SCROLLBAR_WIDTH: f32 = 11.0;
+/// Free space on either side of a scrollbar's thumb.
+pub const SCROLLBAR_MARGIN: f32 = 2.0;
+
+/// The box a scrolling `Pane` body, or a picture larger than the widget's
+/// `ContentSize`, is shown in, scrollbars included.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScrollViewport {
   pub width: f32,
@@ -805,17 +812,7 @@ impl ControlState {
         // Source form, like the choices: a `TraditionalForm[…]` value has
         // to stay that, not turn into its box rendering.
         let form = woxi::syntax::expr_to_source_form(&expr);
-        // A value saved by another Wolfram build can differ from the
-        // choice recomputed here in the last bits of its machine reals
-        // (`0.23904572186687875` vs `0.23904572186687872`); it is still
-        // that choice, so the popup shows it selected.
-        let index = values.iter().position(|v| *v == form).or_else(|| {
-          let saved = woxi::syntax::string_to_expr(&form).ok()?;
-          values.iter().position(|v| {
-            woxi::syntax::string_to_expr(v)
-              .is_ok_and(|choice| equal_up_to_machine_rounding(&choice, &saved))
-          })
-        });
+        let index = choice_index(values, &form);
         if let Some(i) = index {
           *current_index = i;
           *overflow = None;
@@ -2107,7 +2104,8 @@ pub struct ManipulateState {
   /// The rendered widget tree for each display element.
   pub display_trees: Vec<DisplayNode>,
   pub graphics_handle: Option<svg::Handle>,
-  /// The box of a `Pane[…, Scrollbars -> …]` body. `graphics_handle` then
+  /// The box of a `Pane[…, Scrollbars -> …]` body, or the `ContentSize`
+  /// area of a picture too large for it. `graphics_handle` then
   /// holds the whole content at its own size, which the view scrolls inside
   /// this box; the regions below are in the content's coordinates.
   pub scroll_viewport: Option<ScrollViewport>,
@@ -4006,9 +4004,12 @@ impl ManipulateState {
     let updated =
       apply_manipulate_mutations(&self.bindings(), &[mutation.to_string()]);
     for (name, value) in updated {
-      match self.state.iter_mut().find(|(n, _)| *n == name) {
-        Some(slot) => slot.1 = value,
-        None => self.state.push((name, value)),
+      if let Some(slot) = self.state.iter_mut().find(|(n, _)| *n == name) {
+        slot.1 = value;
+      } else if self.controls.iter().any(|c| c.name() == name) {
+        self.apply_variable_updates(vec![(name, value)]);
+      } else {
+        self.state.push((name, value));
       }
     }
     self.reevaluate();
@@ -5483,6 +5484,15 @@ impl ManipulateState {
               vertical: pane.vertical,
             });
           let svg = scroll_pane.map_or(svg, |pane| pane.content_svg);
+          // So does the content area around a picture larger than it.
+          if self.scroll_viewport.is_none() {
+            self.scroll_viewport = content_area_viewport(
+              &svg,
+              result.expr.as_ref(),
+              content_width,
+              content_height,
+            );
+          }
           let handle = text_svg_handle(&svg);
           self.button_regions = button_regions_of(&svg);
           self.handle_regions = locator_handle_regions_of(&svg);
@@ -5776,6 +5786,7 @@ impl ManipulateState {
         value_label_runs,
         value_tooltips,
         current_index,
+        overflow,
         ..
       }) = self.controls.iter_mut().find(
         |c| matches!(c, ControlState::Discrete { name: n, .. } if n == name),
@@ -5809,12 +5820,35 @@ impl ManipulateState {
       *value_label_svgs = new_handles;
       value_label_runs.clone_from(new_runs);
       value_tooltips.clone_from(new_tooltips);
-      let kept = selected.and_then(|v| values.iter().position(|nv| *nv == v));
+      // A value the old list lacked (a saved `i = 14` restored while the list
+      // was still `Range[12]`) is selected once the new list offers it.
+      let regained = overflow.as_ref().and_then(|v| choice_index(values, v));
+      if regained.is_some() {
+        *overflow = None;
+      }
+      let kept = regained.or_else(|| {
+        selected.and_then(|v| values.iter().position(|nv| *nv == v))
+      });
       *current_index = kept.unwrap_or_else(|| values.len().saturating_sub(1));
       selection_moved |= kept.is_none();
     }
     selection_moved
   }
+}
+
+/// The position of the choice whose source form is `form`. A value saved by
+/// another Wolfram build can differ from the choice recomputed here in the
+/// last bits of its machine reals (`0.23904572186687875` vs
+/// `0.23904572186687872`); it is still that choice, so the popup shows it
+/// selected.
+fn choice_index(values: &[String], form: &str) -> Option<usize> {
+  values.iter().position(|v| v == form).or_else(|| {
+    let saved = woxi::syntax::string_to_expr(form).ok()?;
+    values.iter().position(|v| {
+      woxi::syntax::string_to_expr(v)
+        .is_ok_and(|choice| equal_up_to_machine_rounding(&choice, &saved))
+    })
+  })
 }
 
 /// A 2D control's dynamic corners re-resolved to points:
@@ -9565,6 +9599,41 @@ mod tests {
     );
   }
 
+  /// A saved value that only the choice list of the *saved* state offers (the
+  /// list follows another control) selects its choice once the list has been
+  /// re-resolved. Regression: the slider's thumb stayed at the default's
+  /// position while the body and the readout used the saved value.
+  #[test]
+  fn saved_value_selects_choice_of_a_list_grown_by_another_saved_value() {
+    let code = r#"Manipulate[{size, k},
+      {{size, 4}, Range[3, 10]},
+      {{k, 2}, Range[size], Appearance -> "Labeled"}
+    ]"#;
+    let selection = |size: &str, k: &str| {
+      let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+      let mut state =
+        ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+      state.apply_saved_variables(&[
+        ("size".to_string(), size.to_string()),
+        ("k".to_string(), k.to_string()),
+      ]);
+      state.controls.iter().find_map(|c| match c {
+        ControlState::Discrete {
+          name,
+          values,
+          current_index,
+          overflow,
+          ..
+        } if name == "k" => {
+          Some((values.len(), *current_index, overflow.clone()))
+        }
+        _ => None,
+      })
+    };
+    assert_eq!(selection("9", "7"), Some((9, 6, None)));
+    assert_eq!(selection("9", "3"), Some((9, 2, None)));
+  }
+
   /// A hidden `ControlType -> None` variable whose default needs helper code
   /// the Studio cannot run reopens on the value saved in the notebook's
   /// widget dump, not on the failed recomputation.
@@ -10205,6 +10274,92 @@ mod tests {
     );
   }
 
+  /// A radio bar in the panel whose choices are plots, under
+  /// `Evaluate@With[…]`, which draws the plots before the panel is built:
+  /// the pictures used to be lost with the whole bar. Its `Dynamic[var, f]`
+  /// setter used to be skipped for a plain assignment.
+  #[test]
+  fn radio_bar_of_drawn_plots_shows_them_and_runs_its_setter() {
+    use woxi::functions::graphics::DisplayNode;
+    fn togglers<'a>(node: &'a DisplayNode, out: &mut Vec<&'a DisplayNode>) {
+      match node {
+        DisplayNode::Toggler { .. } => out.push(node),
+        DisplayNode::Grid(rows, ..) => {
+          rows.iter().flatten().for_each(|c| togglers(c, out));
+        }
+        DisplayNode::Row(items) | DisplayNode::Column(items) => {
+          items.iter().for_each(|c| togglers(c, out));
+        }
+        DisplayNode::Panel(child) | DisplayNode::Backdrop { child, .. } => {
+          togglers(child, out);
+        }
+        _ => {}
+      }
+    }
+    woxi::clear_state();
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[{kind, offset, presses}, \
+         Evaluate@With[{small = ImageSize -> 40}, \
+           Item[Grid[{{RadioButtonBar[Dynamic[kind, \
+             {kind = #; offset = kind + 10; presses++} &], \
+             {1 -> Plot[x, {x, 0, 1}, small], \
+              2 -> Plot[x^2, {x, 0, 1}, small]}]}}]]], \
+         {{kind, 1}, None}, {{offset, 0}, None}, {{presses, 0}, None}]",
+    )
+    .unwrap();
+    let mut state = ManipulateState::from_expr(&expr).expect("a widget");
+    let mut found = Vec::new();
+    for tree in &state.display_trees {
+      togglers(tree, &mut found);
+    }
+    assert_eq!(found.len(), 2);
+    let mut second = String::new();
+    for node in found {
+      let DisplayNode::Toggler {
+        label, mutation, ..
+      } = node
+      else {
+        unreachable!()
+      };
+      assert!(
+        matches!(&**label, DisplayNode::Static { svg: Some(svg), .. }
+          if svg.starts_with("<svg")),
+        "{label:?}"
+      );
+      second.clone_from(mutation);
+    }
+    state.apply_display_mutation(&second);
+    let value = |name: &str| {
+      let slot = state.state.iter().find(|(n, _)| n == name);
+      slot.map(|(_, v)| v.clone()).unwrap_or_default()
+    };
+    assert_eq!(value("kind"), "2");
+    assert_eq!(value("offset"), "12");
+    assert_eq!(value("presses"), "1");
+  }
+
+  /// The formula choices of a menu in the panel read as formulas rather
+  /// than as the values they stand for.
+  #[test]
+  fn panel_menu_lists_its_formula_choices() {
+    woxi::clear_state();
+    let node = woxi::functions::graphics::build_manipulate_display(
+      "PopupMenu[Dynamic[w], {1 -> Style[\"plain\", 12], \
+       2 -> Style[TraditionalForm[HoldForm[a Sin[b t]]], 12], \
+       3 -> Text[TraditionalForm[HoldForm[a + r^2]]]}]",
+      &[("w".to_string(), "2".to_string())],
+    );
+    let woxi::functions::graphics::DisplayNode::Popup { choices, .. } = &node
+    else {
+      panic!("expected a menu, got {node:?}");
+    };
+    let labels: Vec<String> = choices
+      .iter()
+      .map(|(_, label)| label.replace('\u{2009}', " "))
+      .collect();
+    assert_eq!(labels, ["plain", "a sin(b t)", "a + r²"]);
+  }
+
   /// A popup choice labeled with a power whose exponent negates a styled
   /// piece (`e^(-Style["x", Italic])`) raises the whole exponent, its
   /// letter slanted, instead of spelling out the `Style[…]` source in
@@ -10680,6 +10835,32 @@ mod tests {
     for n in ["flag", "r", "k"] {
       assert!(names.iter().any(|x| x == n), "missing {n}: {names:?}");
     }
+  }
+
+  /// A `Dynamic[v]` nested inside an `Enabled` condition stands for the
+  /// live value of `v`: `Enabled -> Dynamic[kind] === "a"` enables its
+  /// slider exactly while `kind` is `"a"`, rather than comparing an inert
+  /// `Dynamic[…]` head that never equals the string (which disabled the
+  /// control for every choice). Self-authored, construct-equivalent example.
+  #[test]
+  fn nested_dynamic_in_enabled_condition_reads_the_live_value() {
+    let code = r#"Manipulate[
+      {kind, s, t, k},
+      {{kind, "a", "kind"}, {"a", "b"}},
+      {{s, 1, "for a"}, 0, 2, Enabled -> Dynamic[kind] === "a"},
+      {{t, 1, "for b"}, 0, 2, Enabled -> Dynamic[kind] === "b"},
+      {{k, 1, "for b too"}, {1, 2, 3}, Enabled -> Dynamic[Dynamic[kind] == "b"]}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert!(state.error.is_none(), "{:?}", state.error);
+    assert_eq!(state.control_is_enabled, vec![true, true, false, false]);
+
+    assert!(state.select_discrete_index(0, 1));
+    state.reevaluate();
+    assert!(state.error.is_none(), "{:?}", state.error);
+    assert_eq!(state.control_is_enabled, vec![true, false, true, true]);
   }
 
   /// A row of `Control[{{var, default, "label"}, Checkbox}]` cells inside a
@@ -17345,6 +17526,75 @@ pub fn text_pane_width(render: &woxi::InterpretResult) -> Option<f64> {
   }
 }
 
+/// The axes (width, height) along which the FrontEnd is free to shrink
+/// `shown` into the content area: those of a `Graphics` whose `ImageSize`
+/// leaves them automatic. Any other output keeps its size.
+fn automatic_picture_axes(shown: Option<&Expr>) -> (bool, bool) {
+  let is_automatic =
+    |e: &Expr| matches!(e, Expr::Identifier(n) if n == "Automatic");
+  let Some(Expr::FunctionCall { name, args }) = shown else {
+    return (false, false);
+  };
+  if !matches!(name.as_str(), "Graphics" | "Graphics3D") {
+    return (false, false);
+  }
+  let size = args.iter().skip(1).find_map(|opt| match opt {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ImageSize") => {
+      Some(replacement.as_ref())
+    }
+    _ => None,
+  });
+  match size {
+    None => (true, true),
+    Some(Expr::List(sizes)) => (sizes.first().is_some_and(is_automatic), false),
+    Some(size) => (is_automatic(size), is_automatic(size)),
+  }
+}
+
+/// The scrolling box a picture larger than the widget's `ContentSize ->
+/// {width, height}` area is shown in: the FrontEnd keeps such a picture (a
+/// `Pane` of a fixed size, a wide `Grid`) at its own size and gives the area
+/// a scrollbar along each side it overflows. `None` when the picture fits.
+fn content_area_viewport(
+  svg: &str,
+  shown: Option<&Expr>,
+  width: Option<f64>,
+  height: Option<f64>,
+) -> Option<ScrollViewport> {
+  let (picture_w, picture_h) = svg_root_size(svg)?;
+  let (auto_w, auto_h) = automatic_picture_axes(shown);
+  let bar = SCROLLBAR_WIDTH + 2.0 * SCROLLBAR_MARGIN;
+  let overflows = |picture: f32, area: Option<f64>, taken: f32| {
+    area.is_some_and(|area| picture > area as f32 - taken + 0.5)
+  };
+  let mut horizontal = !auto_w && overflows(picture_w, width, 0.0);
+  let vertical =
+    !auto_h && overflows(picture_h, height, if horizontal { bar } else { 0.0 });
+  // A vertical scrollbar takes its room from the width in turn.
+  horizontal |= vertical && !auto_w && overflows(picture_w, width, bar);
+  if !horizontal && !vertical {
+    return None;
+  }
+  // A side without a set size is as long as the picture and the scrollbar.
+  let side = |area: Option<f64>, picture: f32, crossed: bool| {
+    let needed = picture + if crossed { bar } else { 0.0 };
+    area.map_or(needed, |area| area as f32)
+  };
+  Some(ScrollViewport {
+    width: side(width, picture_w, vertical),
+    height: side(height, picture_h, horizontal),
+    horizontal,
+    vertical,
+  })
+}
+
 /// The room a Manipulate's content area keeps free on each side of a
 /// picture it fits into its `ContentSize`, in points.
 const CONTENT_AREA_MARGIN: f64 = 10.0;
@@ -17954,6 +18204,74 @@ mod repeated_option_tests {
     )
     .expect("evaluate a sized picture");
     assert!(fit_to_content_height(&sized, 400.0).is_none());
+  }
+
+  /// A body wider or taller than the `ContentSize` area keeps its size and
+  /// scrolls inside the area, as the FrontEnd shows it; the editor used to
+  /// scale the whole picture down to the width of the column.
+  #[test]
+  fn content_size_scrolls_a_larger_picture() {
+    let build = |body: &str, size: &str| {
+      let code = format!(
+        "Manipulate[{body}, {{{{n, 3}}, 1, 9, 1}}, ContentSize -> {size}]"
+      );
+      let expr = woxi::interpret_to_expr(&code).expect("parse Manipulate");
+      let state =
+        ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+      assert_eq!(state.error, None);
+      state
+    };
+    let viewport = |width, height, horizontal, vertical| {
+      Some(ScrollViewport {
+        width,
+        height,
+        horizontal,
+        vertical,
+      })
+    };
+    let pane = |size: &str| {
+      format!(
+        "Text@Pane[Column[{{n/7, Graphics[Disk[], ImageSize -> 90]}}], {size}]"
+      )
+    };
+
+    // Too wide: one horizontal bar. The picture itself is not cut or scaled.
+    let mut wide = build(&pane("{900, 200}"), "{500, 300}");
+    assert_eq!(wide.scroll_viewport, viewport(500.0, 300.0, true, false));
+    let svg = wide.current_svg().expect("the pane is drawn").to_string();
+    assert_eq!(svg_root_size(&svg), Some((900.0, 200.0)));
+    wide.reevaluate();
+    assert_eq!(wide.scroll_viewport, viewport(500.0, 300.0, true, false));
+
+    // Too tall: one vertical bar.
+    let tall = build(&pane("{300, 700}"), "{500, 300}");
+    assert_eq!(tall.scroll_viewport, viewport(500.0, 300.0, false, true));
+
+    // The room a bar takes can push the other side over as well.
+    let both = build(&pane("{900, 295}"), "{500, 300}");
+    assert_eq!(both.scroll_viewport, viewport(500.0, 300.0, true, true));
+
+    // Only the width is set: the area is as tall as the picture and its bar.
+    let width_only = build(&pane("{900, 200}"), "500");
+    assert_eq!(
+      width_only.scroll_viewport,
+      viewport(500.0, 215.0, true, false)
+    );
+
+    // A picture that fits, or any picture without a `ContentSize`, does not
+    // scroll.
+    let fits = build(&pane("{400, 200}"), "{500, 300}");
+    assert_eq!(fits.scroll_viewport, None);
+    let unset = build(&pane("{900, 200}"), "Automatic");
+    assert_eq!(unset.scroll_viewport, None);
+
+    // A picture of automatic size shrinks into the area instead, unless it
+    // names its size.
+    let automatic = build("Graphics[Disk[{0, 0}, n]]", "{200, 200}");
+    assert_eq!(automatic.scroll_viewport, None);
+    let sized =
+      build("Graphics[Disk[{0, 0}, n], ImageSize -> 400]", "{200, 500}");
+    assert_eq!(sized.scroll_viewport, viewport(200.0, 500.0, true, false));
   }
 
   /// A style a pure function applies in the body survives the round trip
