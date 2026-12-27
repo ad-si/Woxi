@@ -84128,6 +84128,51 @@ mod grid_text_in_graphics {
     );
   }
 
+  /// A grid draws each of its pictures once, however often its layout asks
+  /// for one. Regression: every level of nesting drew the picture about ten
+  /// times over, so these eight levels would take practically forever.
+  #[test]
+  fn deeply_nested_grids_draw_their_picture_once_per_level() {
+    let nested = |levels: usize| {
+      let svg = interpret(&format!(
+        r#"ExportString[Nest[Grid[{{{{#}}}}, Alignment -> Left] &, Graphics[{{Red, Disk[]}}, ImageSize -> 40], {levels}], "SVG"]"#
+      ))
+      .unwrap();
+      assert_eq!(svg.matches("<ellipse").count(), 1, "{svg}");
+      svg
+    };
+    assert!(nested(2).contains("rgb(255,0,0)"));
+    assert!(nested(8).contains("rgb(255,0,0)"));
+  }
+
+  /// Equal cells and cells of a grid nested in another keep their own
+  /// pictures: a cell's drawing is never taken for another cell's.
+  #[test]
+  fn nested_grid_cells_keep_their_own_pictures() {
+    let svg = interpret(
+      r#"g[c_] := Graphics[{c, Disk[]}, ImageSize -> 40];
+         ExportString[Grid[{
+           {g[Red], Grid[{{g[Green], g[Blue]}}, Alignment -> Left]},
+           {Grid[{{g[Blue], g[Red]}}, Alignment -> Left], g[Green]}
+         }, Alignment -> Left], "SVG"]"#,
+    )
+    .unwrap();
+    let fills: Vec<&str> = svg
+      .split("<ellipse")
+      .skip(1)
+      .map(|e| {
+        e.split("fill=\"")
+          .nth(1)
+          .unwrap()
+          .split('"')
+          .next()
+          .unwrap()
+      })
+      .collect();
+    let (r, g, b) = ("rgb(255,0,0)", "rgb(0,255,0)", "rgb(0,0,255)");
+    assert_eq!(fills, [r, g, b, b, r, g], "{svg}");
+  }
+
   /// The `<svg x=… y=…>` origins of the pictures nested in a grid's SVG.
   fn nested_picture_origins(svg: &str) -> Vec<(f64, f64)> {
     svg

@@ -32,6 +32,9 @@
     (`Dividers -> {2 -> Red, 2 -> Red}`) restyle only some of them.
 - Woxi Studio restores a saved `Manipulate` value that is only among the
     choices of a list following another control (`{k, Range[n]}`).
+- A `Grid` draws each picture in its cells once instead of about ten times.
+    The cost used to multiply with every level of nesting, so `Manipulate`s
+    showing pictures in nested grids and panes took seconds to update.
 - The automatic range of a `ParametricPlot3D` curve drops outlying
     stretches axis by axis, as `Plot` does, so a trajectory whose transient
     shoots far out is framed where it settles.

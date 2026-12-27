@@ -44932,7 +44932,85 @@ fn graphic_content_anchor(cell: &Expr, height: f64) -> f64 {
   height / 2.0
 }
 
-fn grid_cell_graphic(cell: &Expr) -> Option<(String, f64, f64)> {
+/// The SVG of a picture cell with its natural width and height.
+type CellGraphic = (String, f64, f64);
+
+/// The pictures of one grid's cells, by the address of the cell and the
+/// picture size multiplier it is drawn at. A text cell is kept as `None`.
+struct CellGraphicCache {
+  cells: std::collections::HashSet<usize>,
+  drawn: std::collections::HashMap<(usize, u64), Option<CellGraphic>>,
+}
+
+thread_local! {
+  /// One cache per grid being laid out, the innermost last.
+  static CELL_GRAPHIC_CACHES: std::cell::RefCell<Vec<CellGraphicCache>> =
+    const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// While alive, [`grid_cell_graphic`] draws each cell of `rows` only once.
+///
+/// Laying out a grid asks for a cell's picture many times over (to tell it
+/// from text, to measure it, to draw it). Drawing it anew each time
+/// multiplies with every level of nesting, so that a large picture a few
+/// grids deep took seconds. Borrowing `rows` keeps the cells, which are told
+/// apart by their address, in place for as long as the cache is in use.
+struct CellGraphicScope<'a>(std::marker::PhantomData<&'a [Vec<Expr>]>);
+
+impl<'a> CellGraphicScope<'a> {
+  fn new(rows: &'a [Vec<Expr>]) -> Self {
+    let cells = rows
+      .iter()
+      .flatten()
+      .map(|cell| std::ptr::from_ref(cell) as usize)
+      .collect();
+    CELL_GRAPHIC_CACHES.with(|caches| {
+      caches.borrow_mut().push(CellGraphicCache {
+        cells,
+        drawn: std::collections::HashMap::new(),
+      });
+    });
+    Self(std::marker::PhantomData)
+  }
+}
+
+impl Drop for CellGraphicScope<'_> {
+  fn drop(&mut self) {
+    CELL_GRAPHIC_CACHES.with(|caches| caches.borrow_mut().pop());
+  }
+}
+
+/// The picture a `Grid` item is drawn as, or `None` for an item set as text.
+fn grid_cell_graphic(cell: &Expr) -> Option<CellGraphic> {
+  let address = std::ptr::from_ref(cell) as usize;
+  let key = (
+    address,
+    crate::functions::container_layout::image_size_multiplier().to_bits(),
+  );
+  // Only the innermost grid's own cells are looked up: anything else may be
+  // a temporary whose address is used again.
+  let (cacheable, drawn) =
+    CELL_GRAPHIC_CACHES.with(|caches| match caches.borrow().last() {
+      Some(cache) if cache.cells.contains(&address) => {
+        (true, cache.drawn.get(&key).cloned())
+      }
+      _ => (false, None),
+    });
+  if let Some(graphic) = drawn {
+    return graphic;
+  }
+  let graphic = draw_grid_cell_graphic(cell);
+  if cacheable {
+    CELL_GRAPHIC_CACHES.with(|caches| {
+      if let Some(cache) = caches.borrow_mut().last_mut() {
+        cache.drawn.insert(key, graphic.clone());
+      }
+    });
+  }
+  graphic
+}
+
+fn draw_grid_cell_graphic(cell: &Expr) -> Option<CellGraphic> {
   // `TextGrid[…]` is effectively `Text[Grid[…]]`: as an item it is laid out
   // in the proportional text face, exactly as it is on its own.
   if let Expr::FunctionCall { name, args } = cell
@@ -48816,6 +48894,9 @@ fn grid_svg_styled_internal_reporting(
       }
     }
   }
+
+  // The cells are final from here on.
+  let _cell_graphics = CellGraphicScope::new(&rows);
 
   let mut col_widths: Vec<f64> = vec![0.0; num_cols];
   // Cells that span several columns are held back: their columns are sized
