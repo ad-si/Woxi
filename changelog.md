@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- The automatic range of a `ParametricPlot3D` curve drops outlying
+    stretches axis by axis, as `Plot` does, so a trajectory whose transient
+    shoots far out is framed where it settles.
 - `Row[…, Frame -> True]` honors `FrameMargins`, as a label in a picture and
     on its own. The `Background` of a picture label covers its digits as
     drawn, so a line under a distance label no longer runs through them.

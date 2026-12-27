@@ -36049,6 +36049,23 @@ fn parametric_plot3d_curve_ast(
     })
     .collect();
   let meshes = space_mesh.curve_meshes(&curve_segments);
+  // Each axis' coordinate against the parameter, per curve, with `NaN`
+  // at a break: what the automatic range clips outliers off.
+  let coordinate_series: [Vec<Vec<(f64, f64)>>; 3] = std::array::from_fn(|k| {
+    curve_segments
+      .iter()
+      .map(|runs| {
+        let mut series = Vec::new();
+        for (r, run) in runs.iter().enumerate() {
+          if r > 0 {
+            series.push((run[0][3], f64::NAN));
+          }
+          series.extend(run.iter().map(|p| (p[3], p[k])));
+        }
+        series
+      })
+      .collect()
+  });
 
   for (curve_idx, curve) in curves.iter().enumerate() {
     let mut curve_items: Vec<Expr> = Vec::new();
@@ -36224,7 +36241,24 @@ fn parametric_plot3d_curve_ast(
     }
   });
   // The range and padding are recorded axis by axis, as for a surface.
-  let extents = curve_points_extent(&g3d_args[0]);
+  // An automatic axis drops the outlying stretches of the curves, as
+  // `Plot` does with its y range: an ODE trajectory whose transient
+  // shoots far out is shown at the scale of where it settles, the
+  // excursion cut off at the box.
+  let extents = curve_points_extent(&g3d_args[0]).map(|full| {
+    std::array::from_fn(|k| {
+      let (lo, hi) =
+        crate::functions::plot::drawn_y_range(&coordinate_series[k], false);
+      // A curve drawn segment by segment (a `ColorFunction`) or clipped
+      // by a region still keeps its extent when no stretch is found.
+      let (lo, hi) = (lo.max(full[k].0), hi.min(full[k].1));
+      if lo.is_finite() && hi.is_finite() && lo < hi {
+        (lo, hi)
+      } else {
+        full[k]
+      }
+    })
+  });
   let recorded = extents
     .filter(|e| e.iter().all(|(lo, hi)| hi > lo))
     .and_then(|extents| {
