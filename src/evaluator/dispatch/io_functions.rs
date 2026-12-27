@@ -8434,6 +8434,14 @@ fn wrap_pane_text_at(
       } else {
         per_line as f64 * mono
       };
+      // Text beside a number (or another item kept whole) is drawn item by
+      // item in the exported text face, each item as wide as it is there.
+      let set_item_by_item = proportional && atoms.iter().any(Option::is_some);
+      let drawn_text_width = |markup: &str| {
+        (crate::functions::plot_padding::exported_text_extent(markup, 1.0).1
+          + crate::functions::plot_padding::tspan_shift_em(markup))
+          * line_size
+      };
       for u in &mut units {
         // A number, a symbol or a flat list of them is written out as text
         // on the line, so under `Text[…]` it is as wide as its glyphs in
@@ -8445,12 +8453,13 @@ fn wrap_pane_text_at(
         {
           // An arbitrary-precision real shows the digits of its precision,
           // not the full mantissa and backtick marker of its OutputForm.
-          u.width =
-            crate::syntax::expr_to_output(&crate::to_display_precision(atom))
-              .chars()
-              .map(crate::functions::plot_padding::char_width_em)
-              .sum::<f64>()
-              * line_size;
+          // (The markup holds the gaps between the digit groups of a long
+          // number.)
+          u.width = drawn_text_width(
+            &crate::functions::graphics::expr_to_svg_markup(
+              &crate::to_display_precision(atom),
+            ),
+          );
           continue;
         }
         // An item that is no plain text is as wide as it is drawn: a
@@ -8487,12 +8496,12 @@ fn wrap_pane_text_at(
           && atoms[u.idx].is_none()
           && u.text.chars().count() == u.cols
         {
-          u.width = u
-            .text
-            .chars()
-            .map(crate::functions::plot_padding::char_width_em)
-            .sum::<f64>()
-            * line_size;
+          let advance = if set_item_by_item {
+            crate::functions::plot_padding::atkinson_width_em
+          } else {
+            crate::functions::plot_padding::char_width_em
+          };
+          u.width = u.text.chars().map(advance).sum::<f64>() * line_size;
           continue;
         }
         let piece_family = styles[u.idx]
@@ -9082,6 +9091,14 @@ fn is_display_box(expr: &Expr) -> bool {
     if matches!(name.as_str(), "Framed" | "Panel" | "Text") && !args.is_empty())
 }
 
+/// Whether the `lines` a sized `Pane` broke its `content` into are drawn as
+/// a `Column` that insets them from the pane's edges. A `Column` the content
+/// already is keeps the inset it has in any pane.
+pub(crate) fn pane_lines_are_inset(content: &Expr, lines: &Expr) -> bool {
+  !pane_content_is_column(content)
+    && crate::functions::graphics::is_inset_text_column(lines)
+}
+
 /// The lines a sized `Pane` broke its text into follow the pane's
 /// horizontal `Alignment`: `Alignment -> Center` (or `{Center, Top}`)
 /// centers every line in the pane, `Right` sets them flush right.
@@ -9437,6 +9454,9 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
           }),
         _ => None,
       };
+      let flush_lines = wrapped
+        .as_ref()
+        .is_some_and(|lines| pane_lines_are_inset(&args[0], lines));
       // A list in a grid or column wider than the pane breaks into lines
       // that fit it.
       let wrapped =
@@ -9551,6 +9571,14 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
         });
         let inner_svg = expr_to_svg(wrapped.as_ref().unwrap_or(&args[0]));
         if inner_svg.starts_with("<svg") {
+          let inner_svg = if wrapped
+            .as_ref()
+            .is_some_and(|lines| pane_lines_are_inset(&args[0], lines))
+          {
+            crate::functions::graphics::without_text_column_inset(&inner_svg)
+          } else {
+            inner_svg
+          };
           let (_, h) = crate::functions::graphics::parse_svg_wh(&inner_svg);
           return crate::functions::graphics::clip_svg_to_pane_box(
             &inner_svg,
@@ -9578,6 +9606,11 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
           })
         }
         None => expr_to_svg(wrapped.as_ref().unwrap_or(&args[0])),
+      };
+      let inner_svg = if flush_lines && inner_svg.starts_with("<svg") {
+        crate::functions::graphics::without_text_column_inset(&inner_svg)
+      } else {
+        inner_svg
       };
       match (name.as_str(), pane_size.as_ref()) {
         ("Pane", Some(size)) => {
