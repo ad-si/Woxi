@@ -1033,9 +1033,46 @@ fn product_series(
   if let Some((_, data)) = expanded(f, var, center, order) {
     return Some(data);
   }
+  // Each term of a sum has its own essential factor (`Sin[x] + Cos[x]`);
+  // those that have none make up one series.
+  let terms = collect_additive_terms(f);
+  if terms.len() > 1 {
+    let (plain, essential): (Vec<Expr>, Vec<Expr>) = terms
+      .into_iter()
+      .partition(|t| expanded(t, var, center, 0).is_some());
+    if essential.is_empty() {
+      return None;
+    }
+    let mut parts = Vec::with_capacity(essential.len() + 1);
+    if !plain.is_empty() {
+      let point = Point { var, center, order };
+      let s = with_leading_term(&eval(&plus(plain))?, &point)?;
+      parts.push(point.series_data(&s, leading_order(&s, order)));
+    }
+    for term in essential {
+      parts.push(product_series(&term, var, center, order)?);
+    }
+    return eval(&plus(parts));
+  }
+  // A factor that is such a sum is multiplied out.
+  let factors = collect_multiplicative_factors(f);
+  if let Some(i) = factors.iter().position(|factor| {
+    collect_additive_terms(factor).len() > 1
+      && expanded(factor, var, center, 0).is_none()
+  }) {
+    let products: Option<Vec<Expr>> = collect_additive_terms(&factors[i])
+      .into_iter()
+      .map(|term| {
+        let mut product = factors.clone();
+        product[i] = term;
+        eval(&times(product))
+      })
+      .collect();
+    return product_series(&eval(&plus(products?))?, var, center, order);
+  }
   let mut ordinary = Vec::new();
   let mut front = Vec::new();
-  for factor in collect_multiplicative_factors(f) {
+  for factor in factors {
     if expanded(&factor, var, center, 0).is_some() {
       ordinary.push(factor);
       continue;
@@ -1076,7 +1113,7 @@ fn product_series(
       }
       _ => return None,
     };
-    let (s, data) = expanded(&inner, var, center, order)?;
+    let (s, data) = expanded(&inner, var, center, order.max(1))?;
     if s.min >= 0 {
       return None;
     }
@@ -1090,9 +1127,16 @@ fn product_series(
     return None;
   }
   let point = Point { var, center, order };
+  // Next to an essential factor the leading term is always given.
+  let essential = front.iter().all(|(_, series)| series.is_none());
   let mut product = Puiseux::constant(int(1));
   if !ordinary.is_empty() {
-    product = expanded(&times(ordinary), var, center, order)?.0;
+    let ordinary = times(ordinary);
+    product = if essential {
+      with_leading_term(&ordinary, &point)?
+    } else {
+      expanded(&ordinary, var, center, order)?.0
+    };
   }
   let mut factors = Vec::new();
   for (factor, series) in front {
@@ -1101,11 +1145,40 @@ fn product_series(
       product = product.times(&series, order)?;
     }
   }
-  let trivial = product.end == EXACT
+  if product.end == EXACT
     && product.min == 0
-    && matches!(product.coefficients.as_slice(), [Expr::Integer(1)]);
-  if !trivial {
+    && let [constant] = product.coefficients.as_slice()
+  {
+    // A constant factor is no series.
+    factors.push(constant.clone());
+  } else {
+    let order = if essential {
+      leading_order(&product, order)
+    } else {
+      order
+    };
     factors.push(point.series_data(&product, order));
   }
   eval(&times(factors))
+}
+
+/// The expansion of `f` to the order of `point`, or as far as its leading
+/// term when that lies beyond.
+fn with_leading_term(f: &Expr, point: &Point) -> Option<Puiseux> {
+  for further in [0, 1, 3, 10, 40] {
+    let (s, _) = expanded(f, point.var, point.center, point.order + further)?;
+    if !s.coefficients.is_empty() || s.end == EXACT {
+      return Some(s);
+    }
+  }
+  None
+}
+
+/// `order`, or that of the leading term of `s` when that lies beyond.
+fn leading_order(s: &Puiseux, order: i128) -> i128 {
+  if s.den == 1 && !s.coefficients.is_empty() {
+    order.max(s.min)
+  } else {
+    order
+  }
 }

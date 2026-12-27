@@ -526,6 +526,14 @@ fn inline_graphic_segments(expr: &Expr) -> Option<Vec<LabelSegment>> {
   walk(expr, None, &mut out).then_some(out)
 }
 
+/// The lines of a title laid out by [`StyledLabel::aligned_title`]: the
+/// `text-anchor` and `x` of the `<text>` element and the markup it holds.
+pub(crate) struct AlignedTitle {
+  pub anchor: &'static str,
+  pub x: f64,
+  pub body: String,
+}
+
 impl StyledLabel {
   /// The label as SVG `<text>` content.
   pub(crate) fn svg(&self) -> String {
@@ -615,6 +623,51 @@ impl StyledLabel {
       ));
     }
     out
+  }
+
+  /// The lines of a title whose block is centered on `cx`, each lined up the
+  /// way [`Self::line_alignment`] asks: a `Column` title sets its rows at
+  /// one edge (the left one unless it asks otherwise), every other title
+  /// centers each line on its own. `fs` is the font size and `line_height`
+  /// the line pitch in render units, of which `unit` make one point; sizes
+  /// the markup sets itself are further multiplied by `fit`.
+  pub(crate) fn aligned_title(
+    &self,
+    cx: f64,
+    fs: f64,
+    unit: f64,
+    fit: f64,
+    bold: bool,
+    line_height: f64,
+  ) -> AlignedTitle {
+    let alignment = if self.extra_lines.is_empty() || !self.segments.is_empty()
+    {
+      ColumnAlignment::Center
+    } else {
+      self.line_alignment
+    };
+    let bold = if bold {
+      crate::functions::plot_padding::BOLD_WIDTH_SCALE
+    } else {
+      1.0
+    };
+    let x = if alignment == ColumnAlignment::Center {
+      cx
+    } else {
+      let w = self.widest_line_width(fs / unit, fit) * unit * bold;
+      alignment.anchor_x(cx, w)
+    };
+    // The lines of one item of a `Column` center on that item.
+    let line_xs: Vec<f64> = self
+      .line_group_shifts(alignment, fs / unit, fit, unit * bold)
+      .iter()
+      .map(|shift| x + shift)
+      .collect();
+    AlignedTitle {
+      anchor: alignment.text_anchor(),
+      x: line_xs.first().copied().unwrap_or(x),
+      body: self.svg_scaled_stacked_at(unit * fit, &line_xs, line_height),
+    }
   }
 
   /// The horizontal shift of each line that centers it on the widest line
@@ -6813,11 +6866,12 @@ fn pie_plot_label_svg(opts: &ChartOptions, cx: f64, top_margin: f64) -> String {
   if sl.italic {
     style_attrs.push_str(" font-style=\"italic\"");
   }
+  let AlignedTitle { anchor, x, body } =
+    sl.aligned_title(cx, fs, 1.0, 1.0, sl.bold, fs * 1.2);
   format!(
-    "<text x=\"{cx:.1}\" y=\"{ty:.1}\" text-anchor=\"middle\" \
+    "<text x=\"{x:.1}\" y=\"{ty:.1}\" text-anchor=\"{anchor}\" \
      font-family=\"sans-serif\" font-size=\"{fs:.0}\" \
-     fill=\"{fill}\"{style_attrs}>{}</text>\n",
-    sl.svg_scaled_stacked(1.0, cx, fs * 1.2)
+     fill=\"{fill}\"{style_attrs}>{body}</text>\n",
   )
 }
 
@@ -7718,6 +7772,7 @@ pub fn bar_chart_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         };
         all_triangles.push(Triangle {
           polygon: false,
+          explicit_opacity: false,
           boundary: [true; 3],
           edge_color: None,
           edge_opacity: 1.0,
@@ -7936,6 +7991,7 @@ pub fn histogram_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         };
         all_triangles.push(Triangle {
           polygon: false,
+          explicit_opacity: false,
           boundary: [true; 3],
           edge_color: None,
           edge_opacity: 1.0,
@@ -8440,6 +8496,36 @@ pub(crate) fn with_chart_legend_laid_out(
   bold: bool,
   row: bool,
 ) -> String {
+  with_chart_legend_decorated(
+    svg,
+    legends,
+    color,
+    bold,
+    row,
+    &LegendDecor::default(),
+  )
+}
+
+/// The title and border an `XLegend[…, LegendLabel -> title,
+/// LegendFunction -> Frame]` puts around a column of legend entries.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct LegendDecor {
+  /// `LegendLabel -> title`, as box text.
+  pub title: Option<String>,
+  /// `LegendFunction -> Frame`.
+  pub framed: bool,
+}
+
+/// [`with_chart_legend_laid_out`] with the column's `decor` (a row legend
+/// is set without it).
+pub(crate) fn with_chart_legend_decorated(
+  svg: String,
+  legends: &[String],
+  color: impl Fn(usize) -> (u8, u8, u8),
+  bold: bool,
+  row: bool,
+  decor: &LegendDecor,
+) -> String {
   if legends.is_empty() {
     return svg;
   }
@@ -8487,7 +8573,12 @@ pub(crate) fn with_chart_legend_laid_out(
     crate::functions::plot::chart_legend_row_width(legends, 1.0)
       * if bold { 1.1 } else { 1.0 }
   } else {
-    crate::functions::plot::chart_legend_column_width(legends, 1.0) + bold_room
+    crate::functions::plot::chart_legend_decorated_column_width(
+      legends,
+      decor.title.as_deref(),
+      decor.framed,
+      1.0,
+    ) + bold_room
   }
   .round();
   let new_w = w + legend_width * scale;
@@ -8550,13 +8641,15 @@ pub(crate) fn with_chart_legend_laid_out(
       bold,
     )
   } else {
-    crate::functions::plot::chart_legend_column_svg(
+    crate::functions::plot::chart_legend_column_decorated_svg(
       legends,
       color,
       w,
       h / 2.0,
       scale,
       bold,
+      decor.title.as_deref(),
+      decor.framed,
     )
   });
   let close = body.rfind("</svg>").unwrap_or(body.len());
@@ -8774,6 +8867,7 @@ fn build_cylindrical_sector(
       };
       all.push(Triangle {
         polygon: false,
+        explicit_opacity: false,
         boundary: [true; 3],
         edge_color: None,
         edge_opacity: 1.0,
@@ -8820,6 +8914,7 @@ fn build_cylindrical_sector(
       };
       all.push(Triangle {
         polygon: false,
+        explicit_opacity: false,
         boundary: [true; 3],
         edge_color: None,
         edge_opacity: 1.0,
@@ -8946,6 +9041,7 @@ fn build_torus_sector(
       };
       all.push(Triangle {
         polygon: false,
+        explicit_opacity: false,
         boundary: [true; 3],
         edge_color: None,
         edge_opacity: 1.0,
@@ -9544,6 +9640,10 @@ pub fn bubble_histogram_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Expr::List(items) = &data else {
     return Ok(invalid_dataset("BubbleHistogram", args));
   };
+  let is_pair = |e: &Expr| matches!(e, Expr::List(p) if p.len() == 2);
+  if !items.is_empty() && !items.iter().any(is_pair) {
+    return Ok(invalid_dataset("BubbleHistogram", args));
+  }
 
   // Parse the {x, y} pairs, silently skipping entries that aren't numeric
   // pairs (mirrors how the other charts treat unparseable points).
