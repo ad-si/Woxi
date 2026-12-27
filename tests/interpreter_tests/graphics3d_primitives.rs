@@ -274,6 +274,33 @@ mod solids {
     assert!(after_far.contains("<circle"), "{s}");
   }
 
+  /// Points marked on and just above a see-through sphere leave its near
+  /// half in one layer: only the few facets that lie over a dot follow it.
+  /// Regression: a dot crossing the open translucent layers closed them,
+  /// so the near half was split into two layers along a jagged ring whose
+  /// shared cuts showed as seams across the ball.
+  #[test]
+  fn points_on_a_translucent_sphere_keep_its_near_half_whole() {
+    let s = svg(
+      "Graphics3D[{Opacity[0.5], Sphere[], PointSize[Large], Opacity[1], \
+       Red, Point[{0, 0, 1.1}], Yellow, Point[{0, 0, 1}]}, \
+       Boxed -> False, ImageSize -> 300]",
+    );
+    let mut layers: Vec<usize> = s
+      .split("<g opacity=\"0.5\">")
+      .skip(1)
+      .map(|g| g.split("</g>").next().unwrap().matches("<polygon").count())
+      .collect();
+    let total: usize = layers.iter().sum();
+    layers.sort_unstable_by(|a, b| b.cmp(a));
+    let rest = total - layers.iter().take(2).sum::<usize>();
+    assert!(rest <= 12, "layers {layers:?}");
+    assert!(layers[1] > total / 3, "layers {layers:?}");
+    // Both dots are drawn, after the far half.
+    let after_far = s.split_once("</g>").unwrap().1;
+    assert_eq!(after_far.matches("<circle").count(), 2, "{s}");
+  }
+
   /// The far half of a see-through sphere is lit on its inner side right
   /// out to the outline, as its neighboring band is. Regression: under a
   /// perspective view (here a `PlotRange` larger than the sphere moves the
@@ -8202,6 +8229,49 @@ mod translucent_surface_seams {
       line < last_layer,
       "the line is painted over the front facets"
     );
+  }
+}
+
+mod edge_on_faces {
+  use super::*;
+
+  /// A face seen exactly edge-on (the line of sight lies in its plane)
+  /// collapses onto a line and paints nothing. Regression: without
+  /// `EdgeForm`, its seam hairline still drew that line as a dark streak
+  /// across the faces behind it.
+  #[test]
+  fn edge_on_face_without_edges_paints_nothing() {
+    let s = svg(
+      "Graphics3D[{EdgeForm[None], \
+       Polygon[{{0, 0, 0}, {1, 0, 0}, {1, 0, 1}}], \
+       Polygon[{{1/2, 0, 0}, {1/2, 1, 0}, {1/2, 1, 1}}]}, \
+       ViewPoint -> {0, -10, 0}, Boxed -> False]",
+    );
+    assert_eq!(polygon_count(&s), 1, "{s}");
+  }
+
+  /// The same face turned a little away from edge-on is drawn.
+  #[test]
+  fn nearly_edge_on_face_is_drawn() {
+    let s = svg(
+      "Graphics3D[{EdgeForm[None], \
+       Polygon[{{0, 0, 0}, {1, 0, 0}, {1, 0, 1}}], \
+       Polygon[{{1/2, 0, 0}, {0.6, 1, 0}, {0.6, 1, 1}}]}, \
+       ViewPoint -> {0, -10, 0}, Boxed -> False]",
+    );
+    assert_eq!(polygon_count(&s), 2, "{s}");
+  }
+
+  /// An edge-on face with the default edges keeps its outline, which is
+  /// what Wolfram shows of it.
+  #[test]
+  fn edge_on_face_keeps_its_outline() {
+    let s = svg(
+      "Graphics3D[{Polygon[{{1/2, 0, 0}, {1/2, 1, 0}, {1/2, 1, 1}}], \
+       Polygon[{{0, 0, 0}, {1, 0, 0}, {1, 0, 1}}]}, \
+       ViewPoint -> {0, -10, 0}, Boxed -> False]",
+    );
+    assert!(polygon_count(&s) + s.matches("<line").count() >= 2, "{s}");
   }
 }
 

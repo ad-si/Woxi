@@ -4682,6 +4682,30 @@ pub(crate) struct SeriesStyle {
   pub continues_previous: bool,
 }
 
+impl SeriesStyle {
+  /// The line style that results from applying this style's directives after
+  /// those of `base`: whatever this style leaves unset comes from `base`.
+  fn layered_over(&self, base: &Self) -> Self {
+    let mut style = base.clone();
+    if self.color.is_some() {
+      style.color = self.color;
+      style.color_expr.clone_from(&self.color_expr);
+    }
+    // The relative and the absolute thickness describe the same setting.
+    if self.thickness.is_some() {
+      style.thickness = self.thickness;
+      style.thickness_fraction = self.thickness_fraction;
+    }
+    if self.dashing.is_some() {
+      style.dashing.clone_from(&self.dashing);
+    }
+    if self.opacity.is_some() {
+      style.opacity = self.opacity;
+    }
+    style
+  }
+}
+
 /// A single explicit grid line: a position on its axis plus an optional
 /// per-line style override (color, thickness, dashing).
 #[derive(Clone, Debug)]
@@ -5945,8 +5969,9 @@ const DEFAULT_GRID_THICKNESS: f64 = 0.2;
 ///
 /// Explicit positions (with their optional per-line directives) take
 /// precedence over the evenly spaced automatic lines that `GridLines ->
-/// Automatic` draws at `step` intervals. Lines that carry no style of their
-/// own inherit `default_style` (the plot's `GridLinesStyle`).
+/// Automatic` draws at `step` intervals. A line's own directives apply on
+/// top of `default_style` (the plot's `GridLinesStyle`): `{x, Dashed}` under
+/// `GridLinesStyle -> Black` is black and dashed.
 pub(crate) fn resolve_grid_lines(
   explicit: &[GridLine],
   automatic: bool,
@@ -5955,17 +5980,9 @@ pub(crate) fn resolve_grid_lines(
   step: f64,
   default_style: Option<&SeriesStyle>,
 ) -> Vec<(f64, SeriesStyle)> {
-  let inherit = |style: &SeriesStyle| -> SeriesStyle {
-    match default_style {
-      Some(d)
-        if style.color.is_none()
-          && style.thickness.is_none()
-          && style.dashing.is_none() =>
-      {
-        d.clone()
-      }
-      _ => style.clone(),
-    }
+  let inherit = |style: &SeriesStyle| match default_style {
+    Some(base) => style.layered_over(base),
+    None => style.clone(),
   };
   if !explicit.is_empty() {
     return explicit
@@ -10353,6 +10370,7 @@ pub(crate) fn build_plot_source(
         dashing,
         opacity,
         labels: Vec::new(),
+        tooltip: opts.curve_tooltips.get(i).cloned().flatten(),
         mesh_full_points: Vec::new(),
         extra_fills: Vec::new(),
         own_y_range: None,
@@ -11291,6 +11309,7 @@ pub(crate) fn line_legend_plot_source(
         dashing: parsed.dashing,
         opacity: parsed.opacity,
         labels: Vec::new(),
+        tooltip: None,
         mesh_full_points: Vec::new(),
         extra_fills: Vec::new(),
         own_y_range: None,
@@ -11513,6 +11532,9 @@ pub(crate) fn render_merged_plot_source(
 
   if drawn.iter().any(|s| !s.labels.is_empty()) {
     opts.point_labels = drawn.iter().map(|s| s.labels.clone()).collect();
+  }
+  if drawn.iter().any(|s| s.tooltip.is_some()) {
+    opts.curve_tooltips = drawn.iter().map(|s| s.tooltip.clone()).collect();
   }
   if source.mesh_baked {
     opts.mesh_baked = true;
@@ -14308,7 +14330,9 @@ pub(crate) fn generate_horizontal_bar_svg(
       let dash_attr = dash.map_or_default(|d| {
         let parts: Vec<String> = d
           .iter()
-          .map(|f| format!("{:.2}", f * plot_w.max(1.0)))
+          .map(|f| {
+            format!("{:.2}", dash_len(*f, plot_w, RESOLUTION_SCALE as f64))
+          })
           .collect();
         format!(" stroke-dasharray=\"{}\"", parts.join(","))
       });
@@ -16262,6 +16286,7 @@ pub(crate) fn histogram_plot_source(
       dashing: None,
       opacity: Some(0.66),
       labels: Vec::new(),
+      tooltip: None,
       mesh_full_points: Vec::new(),
       extra_fills: Vec::new(),
       own_y_range: None,

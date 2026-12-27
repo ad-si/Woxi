@@ -1947,6 +1947,10 @@ fn dynamic_feedback(body: &str, whole_body: bool) -> DynamicFeedback {
 /// (and the Playground's pace).
 pub const ANIM_INTERVAL_MS: u64 = 60;
 
+/// How far (in picture pixels) a pressed pointer may stray and still click:
+/// beyond it the press is a drag.
+const CLICK_TOLERANCE_PX: f32 = 3.0;
+
 /// Full state for a Manipulate cell: the held body plus its rendered
 /// output.
 #[derive(Debug, Clone)]
@@ -2032,6 +2036,10 @@ pub struct ManipulateState {
   /// Whether the pointer was pressed over `mouse_region` and not yet
   /// released.
   pub mouse_pressed: bool,
+  /// Where that press began, while the pointer has stayed there. `None`
+  /// once it moved away: the press is a drag then, and its release is no
+  /// `"MouseClicked"`.
+  click_origin: Option<(f32, f32)>,
   /// Last cursor position over the picture, in its pixel coordinates.
   pub pointer: (f32, f32),
   /// Whether the cursor is over the picture (it left since its last move
@@ -2907,6 +2915,7 @@ impl ManipulateState {
       display_pane_action: None,
       mouse_region: None,
       mouse_pressed: false,
+      click_origin: None,
       pointer: (0.0, 0.0),
       pointer_over: false,
       text_output: None,
@@ -3400,6 +3409,7 @@ impl ManipulateState {
       return;
     }
     self.mouse_pressed = true;
+    self.click_origin = Some((px, py));
     self.apply_mouse_events(&["MouseDown"]);
   }
 
@@ -3420,6 +3430,12 @@ impl ManipulateState {
       return;
     }
     if self.mouse_pressed {
+      if self
+        .click_origin
+        .is_some_and(|(x, y)| (px - x).hypot(py - y) > CLICK_TOLERANCE_PX)
+      {
+        self.click_origin = None;
+      }
       self.apply_mouse_events(&["MouseDragged"]);
     } else if self
       .mouse_region
@@ -3447,14 +3463,19 @@ impl ManipulateState {
   }
 
   /// The pointer was released: end a press begun over the `EventHandler`
-  /// with its `"MouseUp"` and then `"MouseClicked"` actions.
+  /// with its `"MouseUp"` action, followed by `"MouseClicked"` when the
+  /// pointer was not dragged in between.
   pub fn mouse_up(&mut self) {
     self.slider_drag = None;
     self.handle_drag = None;
     if !std::mem::take(&mut self.mouse_pressed) {
       return;
     }
-    self.apply_mouse_events(&["MouseUp", "MouseClicked"]);
+    if self.click_origin.take().is_some() {
+      self.apply_mouse_events(&["MouseUp", "MouseClicked"]);
+    } else {
+      self.apply_mouse_events(&["MouseUp"]);
+    }
   }
 
   /// Run the `EventHandler` actions for `events` (in order) with
@@ -14241,6 +14262,93 @@ mod tests {
     }
   }
 
+  /// A drag ends in `"MouseUp"` alone; only a press released where it began
+  /// is also `"MouseClicked"`. Regression: every release ran the click
+  /// action, so an editor that draws a segment by dragging and deletes the
+  /// segments at a clicked point lost each segment as it was drawn.
+  #[test]
+  fn event_handler_drag_is_not_a_click() {
+    let code = r#"Manipulate[
+      EventHandler[
+        Graphics[Line[segments], PlotRange -> 2, ImageSize -> {200, 200}],
+        {"MouseDown" :> (from = Round[MousePosition["Graphics"]]),
+         "MouseUp" :> AppendTo[segments,
+           {from, Round[MousePosition["Graphics"]]}],
+         "MouseClicked" :> (segments =
+           DeleteCases[segments, {from, _} | {_, from}])}],
+      {{from, {0, 0}}, ControlType -> None},
+      {{segments, {{{-1, -1}, {0, 1}}}}, ControlType -> None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    let region = state.mouse_region.clone().expect("a mouse region");
+    let segments = |state: &ManipulateState| {
+      state
+        .state
+        .iter()
+        .find(|(n, _)| n == "segments")
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default()
+    };
+
+    // Dragging adds a segment and keeps it.
+    state.pointer = pixel_of(&region, 0.0, 1.0);
+    state.mouse_down();
+    let (px, py) = pixel_of(&region, 1.0, 0.0);
+    state.mouse_moved(px, py);
+    state.mouse_up();
+    assert_eq!(segments(&state), "{{{-1, -1}, {0, 1}}, {{0, 1}, {1, 0}}}");
+
+    // A drag that returns to its start is still a drag.
+    let start = pixel_of(&region, 1.0, 1.0);
+    state.pointer = start;
+    state.mouse_down();
+    state.mouse_moved(px, py);
+    state.mouse_moved(start.0, start.1);
+    state.mouse_up();
+    assert!(segments(&state).contains("{{1, 1}, {1, 1}}"));
+
+    // A click, even with a slightly unsteady hand, deletes what meets there.
+    let (px, py) = pixel_of(&region, 0.0, 1.0);
+    state.pointer = (px, py);
+    state.mouse_down();
+    state.mouse_moved(px + 1.0, py);
+    state.mouse_up();
+    assert_eq!(segments(&state), "{{{1, 1}, {1, 1}}}");
+  }
+
+  /// A sketch pad boxed as `Pane[Framed[EventHandler[…]], {w, h}]` draws
+  /// its picture and takes presses. Regression: the frame boxed the typeset
+  /// `EventHandler[…]` call, and no press reached the actions.
+  #[test]
+  fn framed_event_handler_takes_presses() {
+    for wrap in ["Framed", "Panel"] {
+      let code = format!(
+        r#"Manipulate[
+          Pane[{wrap}[EventHandler[
+            Graphics[Point[spot], PlotRange -> 1, ImageSize -> {{200, 200}}],
+            {{"MouseDown" :> (spot = Round[MousePosition["Graphics"], 1/2])}}
+          ]], {{220, 220}}],
+          {{{{spot, {{0, 0}}}}, ControlType -> None}}]"#
+      );
+      let expr = woxi::interpret_to_expr(&code).expect("should parse");
+      let mut state =
+        ManipulateState::from_expr(&expr).expect("should build a widget");
+      assert!(state.error.is_none(), "body failed: {:?}", state.error);
+      let svg = state.current_svg().unwrap();
+      assert!(!svg.contains(">EventHandler<"), "{wrap}: {svg}");
+      let region = state.mouse_region.clone().expect("a mouse region");
+      assert_eq!(region.frames.len(), 1, "the graphic's drawing area");
+      state.pointer = pixel_of(&region, 0.5, -0.5);
+      state.mouse_down();
+      let spot = state.state.iter().find(|(n, _)| n == "spot").unwrap();
+      assert_eq!(spot.1, "{1/2, -1/2}", "{wrap}");
+      state.mouse_up();
+    }
+  }
+
   #[test]
   fn event_handler_mouse_drag_moves_a_token() {
     let code = r#"Manipulate[
@@ -18753,6 +18861,50 @@ mod tooltip_region_tests {
     state.reevaluate();
     assert_eq!(state.error, None);
     assert_eq!(state.text_output.as_deref(), Some("{1, 0, 1, 0}"));
+  }
+
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (curves of constant
+  /// coordinates through a draggable point). Its `ParametricPlot` labels
+  /// each curve with `Tooltip`, and its `Epilog` puts a `Tooltip` on an
+  /// invisible point under the locator. Regression: both labels were
+  /// dropped, so hovering showed nothing. This is a self-authored,
+  /// construct-equivalent example.
+  #[test]
+  fn parametric_curve_and_epilog_tooltips_become_hover_regions() {
+    let code = r#"Manipulate[
+      ParametricPlot[{Tooltip[{r Cos[t], r Sin[t]}, "circle"],
+          {t, t/2}},
+        {t, -3, 3}, PlotRange -> {{-4, 4}, {-4, 4}}, ImageSize -> 300,
+        Epilog -> {Transparent, PointSize[0.1],
+          Tooltip[Point[p], Row[{"r = ", r}]]}],
+      {{p, {1, 1}}, {-4, -4}, {4, 4}, Locator},
+      {{r, 2, "radius"}, 1, 3}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state = ManipulateState::from_expr(&expr).expect("should build");
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    let regions = &state.tooltip_regions;
+    let circle: Vec<_> =
+      regions.iter().filter(|r| r.text == "circle").collect();
+    assert!(circle.len() > 5, "expected many regions, got {regions:?}");
+    // Each stretch of the circle hugs the line.
+    assert!(
+      circle.iter().all(|r| r.width < 30.0 && r.height < 30.0),
+      "{circle:?}"
+    );
+    let point: Vec<_> = regions.iter().filter(|r| r.text == "r = 2").collect();
+    assert_eq!(point.len(), 1, "{regions:?}");
+    // The point at (1, 1) lies in the upper right quarter of the picture.
+    let dot = point[0];
+    assert!(dot.x > 150.0 && dot.y + dot.height < 150.0, "{dot:?}");
+    assert!(
+      regions
+        .iter()
+        .all(|r| r.text == "circle" || r.text == "r = 2"),
+      "{regions:?}"
+    );
   }
 
   /// A picture without any `Tooltip` has no hover regions.
