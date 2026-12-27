@@ -12323,11 +12323,15 @@ pub(crate) fn stacked_label_picture(
   }
   let lay =
     || with_box_font_family(Some(family), || layout_box(&boxes, font_size));
-  let layout = if inline_text {
-    with_inline_text_math(lay)
-  } else {
-    lay()
-  };
+  // A graphics label is never a `Text[expr]` display, even when the
+  // picture it labels is shown inside one.
+  let layout = with_text_display_set(false, || {
+    if inline_text {
+      with_running_string_math(lay)
+    } else {
+      lay()
+    }
+  });
   (layout.width > 0.0 && layout.height > 0.0).then(|| {
     (
       layout_to_svg(&layout, color),
@@ -27731,13 +27735,49 @@ thread_local! {
   /// `ScriptLevel -> 1`), so even an outermost fraction there is drawn at
   /// the reduced size of a nested one.
   static BOX_INLINE_TEXT_MATH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+  /// Set while drawing the content of a `Text[expr]` display (as opposed
+  /// to the running text of a label string, which also sets
+  /// [`BOX_INLINE_TEXT_MATH`]). The text style's `ScriptLevel -> 1` also
+  /// reaches a `TraditionalForm` formula embedded in a string there, so
+  /// `Text["x " <> ToString[2/3, TraditionalForm]]` draws a reduced
+  /// fraction, while the same string as a graphics label draws it at full
+  /// size.
+  static BOX_TEXT_DISPLAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Run `f` with [`BOX_INLINE_TEXT_MATH`] set, restoring it after: the
 /// scope of the content of a `Text[expr]` display, whose strings also set
 /// a lone lowercase Greek letter in italics (see [`TEXT_GREEK_ITALICS`]).
 pub(crate) fn with_inline_text_math<R>(f: impl FnOnce() -> R) -> R {
+  with_text_display_set(true, || with_running_string_math(f))
+}
+
+/// Run `f` with [`BOX_INLINE_TEXT_MATH`] set, restoring it after, but
+/// outside a `Text[expr]` display: the running text of a string that
+/// carries inline `\!\(\*…\)` boxes. A `TraditionalForm` formula in such
+/// a string is a formula of its own and keeps its outermost fraction at
+/// full size, unless the string is itself shown inside a `Text[expr]`
+/// display (see [`BOX_TEXT_DISPLAY`]).
+fn with_running_string_math<R>(f: impl FnOnce() -> R) -> R {
   with_text_greek_italics(|| with_inline_text_math_set(true, f))
+}
+
+/// Run `f` with [`BOX_TEXT_DISPLAY`] set to `on`, restoring it after.
+fn with_text_display_set<R>(on: bool, f: impl FnOnce() -> R) -> R {
+  struct Restore(bool);
+  impl Drop for Restore {
+    fn drop(&mut self) {
+      BOX_TEXT_DISPLAY.with(|c| c.set(self.0));
+    }
+  }
+  let _restore = Restore(BOX_TEXT_DISPLAY.with(|c| c.replace(on)));
+  f()
+}
+
+/// Whether math is being laid out inside a `Text[expr]` display, where
+/// even a `TraditionalForm` formula is set one script level down.
+fn in_text_display() -> bool {
+  BOX_TEXT_DISPLAY.with(std::cell::Cell::get)
 }
 
 /// Run `f` with [`BOX_INLINE_TEXT_MATH`] set to `on`, restoring it after.
@@ -28695,7 +28735,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         // lines are running text, so a fraction standing in one is set a
         // script level down, as Wolfram sets math inside text.
         if let Some(lines) = row_box_lines(items) {
-          let laid: Vec<BoxLayout> = with_inline_text_math(|| {
+          let laid: Vec<BoxLayout> = with_running_string_math(|| {
             lines
               .into_iter()
               .map(|line| {
@@ -29472,7 +29512,11 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
       "TooltipBox" if !args.is_empty() => layout_box(&args[0], font_size),
       // FormBox[boxes, TraditionalForm] is a formula of its own: also in
       // the running text of a string (`"m = " <> ToString[1/2,
-      // TraditionalForm]`) its outermost fraction keeps the full size.
+      // TraditionalForm]`) its outermost fraction keeps the full size —
+      // except when the string is shown inside a `Text[expr]` display:
+      // the text style's script level reaches the inline cell the string
+      // embeds. (A `TraditionalForm[…]` wrapper of the shown expression
+      // itself is not an inline cell; see `layout_inline_box_string`.)
       "FormBox"
         if matches!(
           args.get(1),
@@ -29480,7 +29524,9 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             if form == "TraditionalForm"
         ) =>
       {
-        with_inline_text_math_set(false, || layout_box(&args[0], font_size))
+        with_inline_text_math_set(in_text_display(), || {
+          layout_box(&args[0], font_size)
+        })
       }
       // Any other form marker is display-only.
       "FormBox" if !args.is_empty() => layout_box(&args[0], font_size),

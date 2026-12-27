@@ -9294,6 +9294,46 @@ mod graphics {
       assert!(svg.contains("font-size=\"15.0\""), "{svg}");
     }
 
+    /// Regression: the same `TraditionalForm` formula embedded in a string
+    /// is set one script level down inside a `Text[…]` display (a
+    /// Manipulate body's reaction equation `Text[Column[{Row[{"2A ⟶ " <>
+    /// ToString[2/3, TraditionalForm] <> …}]}]]`), whose text style
+    /// reaches every math box in it, but keeps its full size outside one
+    /// and as the label of a graphic drawn inside one.
+    #[test]
+    fn traditional_form_fraction_in_a_text_display_is_script_size() {
+      let sizes = |code: &str| -> Vec<f64> {
+        export_svg(code)
+          .split("font-size=\"")
+          .skip(1)
+          .filter_map(|rest| rest.split('"').next()?.parse().ok())
+          .collect()
+      };
+      for value in [
+        "ToString[2/3, FormatType -> TraditionalForm]",
+        "ToString[TraditionalForm[x/y]]",
+      ] {
+        for code in [
+          format!("Text[\"r = \" <> {value}]"),
+          format!("Text[Row[{{\"r = \" <> {value}}}]]"),
+          format!(
+            "Pane[Text[Column[{{Row[{{\"r = \" <> {value}}}]}}]], {{300, 100}}]"
+          ),
+        ] {
+          let s = sizes(&code);
+          assert!(s.contains(&10.5), "{code}: {s:?}");
+          assert!(s.contains(&14.0), "{code}: {s:?}");
+        }
+        let plain = sizes(&format!("Row[{{\"r = \" <> {value}}}]"));
+        assert!(!plain.contains(&10.5), "{value}: {plain:?}");
+        let label = sizes(&format!(
+          "Text[Column[{{Graphics[{{Text[Style[\"r = \" <> {value}, 20], {{0, 0}}]}}]}}]]"
+        ));
+        assert!(!label.contains(&15.0), "{value}: {label:?}");
+        assert!(label.contains(&20.0), "{value}: {label:?}");
+      }
+    }
+
     /// Regression: a rational number in a list (the coordinates written
     /// beside a point) or in a function's argument lost its fraction bar
     /// once the `TraditionalForm` label was styled or set in a `Row`:
