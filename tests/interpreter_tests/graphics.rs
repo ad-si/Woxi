@@ -48329,6 +48329,24 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// `ColorFunction -> {f}`: a color function wrapped in a one-element list
+    /// colors the plot as `f` does. The list itself was applied to each
+    /// value, which gives no color, so the plot fell back to gray.
+    #[test]
+    fn density_plot_color_function_in_one_element_list() {
+      for plot in ["DensityPlot", "ContourPlot"] {
+        let wrapped = export_svg(&format!(
+          "{plot}[Sin[x]^2, {{x, -Pi, Pi}}, {{y, 0, 1}}, \
+           ColorFunction -> {{Blend[{{White, Green, White}}, #] &}}]"
+        ));
+        let bare = export_svg(&format!(
+          "{plot}[Sin[x]^2, {{x, -Pi, Pi}}, {{y, 0, 1}}, \
+           ColorFunction -> (Blend[{{White, Green, White}}, #] &)]"
+        ));
+        assert_eq!(wrapped, bare, "{plot}");
+      }
+    }
+
     /// Contours -> {levels} draws exactly the requested levels.
     #[test]
     fn contour_plot_contours_list_option() {
@@ -49534,6 +49552,48 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     #[test]
     fn graphics3d_sphere() {
       insta::assert_snapshot!(export_svg("Graphics3D[Sphere[]]"));
+    }
+
+    // The outline of a double-struck letter (`ⅇ`, `ⅈ`, `ⅆ`) is stroked in
+    // `currentColor`, so its text run must set `color` along with `fill`;
+    // otherwise the letter of a colored label is drawn in black.
+    #[test]
+    fn a_double_struck_letter_takes_the_color_of_its_text() {
+      const RED: &str = "color=\"rgb(255,0,0)\"";
+      for code in [
+        "Graphics[{Red, Text[E]}]",
+        "Graphics[{Red, Text[Row[{\"base \", E}]]}]",
+        "Graphics[{Red, Inset[Rotate[Row[{\"base \", I}], 1]]}]",
+        "Graphics[{Text[Row[{\"base \", Style[E, Red]}]]}]",
+        "Graphics3D[{Red, Text[E, {0, 0, 0}]}]",
+        "Plot[x, {x, 0, 1}, PlotLabel -> Style[Row[{\"base \", E}], Red]]",
+        "Plot[x, {x, 0, 1}, AxesLabel -> {E, None}, LabelStyle -> Red]",
+        "BarChart[{1, 2}, ChartLabels -> {E, I}, LabelStyle -> Red]",
+        "Plot[x, {x, 0, 1}, Ticks -> {{{1/2, Style[E, Red]}}, None}]",
+        "Style[E, Red]",
+        "Grid[{{Style[E, Red], 1}}]",
+      ] {
+        let svg = export_svg(code);
+        let letter = svg
+          .find("stroke=\"currentColor\" stroke-width=\"0.035em\"")
+          .unwrap_or_else(|| panic!("no double-struck letter for {code}"));
+        let run = svg[..letter].rfind("<text").unwrap();
+        let end = letter + svg[letter..].find("</text>").unwrap();
+        // The color is set on the run itself or on a group around it.
+        let around = svg[..run].rfind("<g ").map_or("", |g| &svg[g..run]);
+        assert!(
+          svg[run..end].contains(RED) || around.contains(RED),
+          "{code}: {}",
+          &svg[run..end]
+        );
+      }
+    }
+
+    #[test]
+    fn text_without_a_double_struck_letter_sets_no_stroke_color() {
+      let svg = export_svg("Graphics[{Red, Text[\"e\"]}]");
+      assert!(svg.contains("fill=\"rgb(255,0,0)\""), "{svg}");
+      assert!(!svg.contains(" color=\""), "{svg}");
     }
 
     // Text inside a picture is typeset, not printed: a mathematical constant
@@ -59385,6 +59445,51 @@ mod grid_frame_and_background {
     assert_eq!(purple, 6, "{svg}");
     assert!(svg.contains("rgb(255,0,0)"), "{svg}");
     assert!(!svg.contains("rgb(0,0,0)"), "{svg}");
+  }
+
+  /// `Dividers` rules restyle only the positions they name; every other line
+  /// `Frame -> All` (or a leading `All`) asks for stays. An explicit `False`
+  /// leaves its inner line out. Regression: naming a single position dropped
+  /// all the other inner lines.
+  #[test]
+  fn divider_rules_keep_the_other_frame_all_lines() {
+    // (vertical, horizontal) line counts: every line, then the red ones.
+    let count = |options: &str| {
+      let svg = export_svg(&format!(
+        r#"Grid[{{{{"a", "b", "c"}}, {{"d", "e", "f"}}, {{"g", "h", "i"}}}}, {options}]"#
+      ));
+      let tally = |needle: &str| {
+        let matching: Vec<&str> =
+          svg.lines().filter(|l| l.contains(needle)).collect();
+        let lines = grid_lines(&matching.join("\n"));
+        let vertical = lines.iter().filter(|l| l.0 == l.2).count();
+        (vertical, lines.len() - vertical)
+      };
+      (tally(""), tally("rgb(255,0,0)"))
+    };
+    assert_eq!(
+      count("Frame -> All, Dividers -> {2 -> {Thick, Red}, 3 -> Red}"),
+      ((4, 4), (1, 1))
+    );
+    // An axis without rules keeps its lines as well.
+    assert_eq!(
+      count("Frame -> All, Dividers -> {{-2 -> Red}, {}}"),
+      ((4, 4), (1, 0))
+    );
+    assert_eq!(
+      count("Frame -> All, Dividers -> {{2 -> False}, {3 -> Red}}"),
+      ((3, 4), (0, 1))
+    );
+    assert_eq!(
+      count("Dividers -> {{All, 2 -> Red}, None}"),
+      ((4, 0), (1, 0))
+    );
+    // Without `All` only the named line and the outer frame are drawn.
+    assert_eq!(
+      count("Frame -> True, Dividers -> {2 -> Red, 2 -> Red}"),
+      ((3, 3), (1, 1))
+    );
+    assert_eq!(count("Dividers -> {2 -> Red, 2 -> Red}"), ((1, 1), (1, 1)));
   }
 
   /// The thickness and dashing in `FrameStyle` draw the frame and every

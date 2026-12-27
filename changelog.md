@@ -5,6 +5,10 @@
 - `DensityPlot[lhs == rhs, …]` shades the difference `lhs - rhs`, as
     `ContourPlot` does for the zero contour of an equation. The plot used
     to come out blank.
+- A `Grid` with `Frame -> All` keeps all its lines when `Dividers` rules
+    (`Dividers -> {2 -> Red, 2 -> Red}`) restyle only some of them.
+- Woxi Studio restores a saved `Manipulate` value that is only among the
+    choices of a list following another control (`{k, Range[n]}`).
 - The automatic range of a `ParametricPlot3D` curve drops outlying
     stretches axis by axis, as `Plot` does, so a trajectory whose transient
     shoots far out is framed where it settles.
@@ -496,6 +500,15 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- A compiled function called in a loop runs about ten times faster: its body
+    is translated once instead of on every call, and complex results are
+    built directly.
+- An entry of a machine complex `Dot` product that is the imaginary unit
+    stays a machine number (`0. + 1.*I`) instead of turning into the exact
+    `I`.
+- A `Grid` or `TableForm` cell with a number format around a styled value
+    (`NumberForm[Style[x, 10], 4]`) sizes its column by the style's font
+    size.
 - Woxi Studio: a `Manipulate` output larger than the `ContentSize` keeps its
     size and scrolls inside that area, where it used to be scaled down to the
     width of the cell.
