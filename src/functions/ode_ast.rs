@@ -18384,10 +18384,36 @@ pub fn interpolation_ast(
     }
   }
 
+  // Among pairs, a value alone stands at its position.
+  let positioned: Vec<Expr>;
+  let mut data_list: &[Expr] = data_list;
+  if head != "ListInterpolation"
+    && data_list.iter().any(
+      |r| matches!(r, Expr::List(p) if p.len() == 2 && p.iter().all(|e| !matches!(e, Expr::List(_)))),
+    )
+    && data_list
+      .iter()
+      .any(|r| matches!(r, Expr::List(p) if p.len() == 1))
+    && data_list
+      .iter()
+      .all(|r| matches!(r, Expr::List(p) if matches!(p.len(), 1 | 2)))
+  {
+    positioned = data_list
+      .iter()
+      .enumerate()
+      .map(|(i, row)| match row {
+        Expr::List(p) if p.len() == 1 => Expr::List(
+          vec![Expr::Integer(i as i128 + 1), p[0].clone()].into(),
+        ),
+        other => other.clone(),
+      })
+      .collect();
+    data_list = &positioned;
+  }
+
   // `{{x}, f, f', …}` rows: with any derivative given, Hermite interpolation;
   // with values only, the same as `{x, f}` pairs.
   let normalized_rows: Vec<Expr>;
-  let mut data_list: &[Expr] = data_list;
   if head != "ListInterpolation"
     && let Some(rows) =
       crate::functions::hermite_interpolation::parse_rows(data_list)

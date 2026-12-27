@@ -15330,6 +15330,13 @@ fn try_solve_inverse_function(
         operators: vec![ComparisonOp::Equal],
       };
       let solved = solve_ast(&[new_eq, id_expr(var)]);
+      if rational_parts(&exp).is_none()
+        && crate::functions::math_ast::expr_to_rational(&exp).is_none()
+        && !contains_inexact_real(&exp)
+        && matches!(solved, Ok(Expr::List(_)))
+      {
+        report_inverse_function_use();
+      }
       // An even root takes only its principal value, so undoing it can
       // produce an answer the equation itself does not have.
       return Some(match rational_parts(&exp) {
@@ -21494,6 +21501,9 @@ pub fn minimize_ast(
   // The critical points come from Solve, whose inverted functions are its
   // own business: wolframscript's Maximize never reports Solve::ifun.
   let _no_ifun = SuppressIfun::new(true);
+  if let Some(found) = optimize_pieces(args, maximize) {
+    return Ok(found);
+  }
   let result = minimize_ast_inner(args, maximize)?;
   let result = minimize_with_reduced_constraints(args, maximize, &result)?
     .unwrap_or(result);
@@ -21502,6 +21512,77 @@ pub fn minimize_ast(
   }
   warn_on_strict_boundary(args, maximize, &result);
   Ok(result)
+}
+
+/// The optimum of `Piecewise[{{f, c}}, g]` in one variable, from the optimum
+/// of each side where it holds. `None` when a side has none or the better
+/// one is not attained.
+fn optimize_pieces(args: &[Expr], maximize: bool) -> Option<Expr> {
+  let [
+    Expr::FunctionCall { name, args: parts },
+    Expr::Identifier(var),
+  ] = args
+  else {
+    return None;
+  };
+  if name != "Piecewise" {
+    return None;
+  }
+  let [Expr::List(cases), other] = parts.as_slice() else {
+    return None;
+  };
+  let [Expr::List(case)] = cases.as_slice() else {
+    return None;
+  };
+  let [value, condition @ Expr::Comparison { operands, .. }] = case.as_slice()
+  else {
+    return None;
+  };
+  if !matches!(operands.as_slice(), [Expr::Identifier(v), bound]
+    if v == var && try_eval_to_f64(bound).is_some())
+  {
+    return None;
+  }
+  let rest = crate::evaluator::evaluate_function_call_ast(
+    "Not",
+    std::slice::from_ref(condition),
+  )
+  .ok()?;
+  let mut best: Option<(f64, Expr)> = None;
+  for (side, holds) in [(value, condition), (other, &rest)] {
+    let problem = Expr::List(vec![side.clone(), holds.clone()].into());
+    let found =
+      crate::quietly(|| minimize_ast(&[problem, args[1].clone()], maximize))
+        .ok()?;
+    let Expr::List(pair) = &found else {
+      return None;
+    };
+    let [optimum, Expr::List(rules)] = pair.as_slice() else {
+      return None;
+    };
+    let (_, point) = crate::functions::expr_form::rule_parts(rules.first()?)
+      .map(|(l, r, _)| (l, r))?;
+    let at = try_eval_to_f64(optimum)?;
+    // What the whole function is there: an open end belongs to the other
+    // side.
+    let whole = crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::substitute_variable(&args[0], var, point),
+    )
+    .ok()
+    .and_then(|w| try_eval_to_f64(&w));
+    let attained =
+      whole.is_some_and(|w| (w - at).abs() <= 1e-12 * (1.0 + at.abs()));
+    let better = best
+      .as_ref()
+      .is_none_or(|(b, _)| if maximize { at > *b } else { at < *b });
+    if better {
+      if !attained {
+        return None;
+      }
+      best = Some((at, found.clone()));
+    }
+  }
+  best.map(|(_, found)| found)
 }
 
 /// The optimum of a strictly bounded problem lies on the excluded boundary
@@ -22790,8 +22871,15 @@ fn minimize_unbounded_direction(f: &Expr, var: &str) -> bool {
       .ok()
       .and_then(|e| minimize_try_f64(&e))
   };
+  // The lower end wins whenever the objective falls without bound there.
+  let falls = match (probe(-1e4), probe(-1e6), probe(-1e8)) {
+    (Some(near), Some(far), Some(farther)) => {
+      far < near && farther < far && farther - far <= far - near
+    }
+    _ => false,
+  };
   match (probe(1e6), probe(-1e6)) {
-    (Some(at_pos), Some(at_neg)) => at_pos < at_neg,
+    (Some(at_pos), Some(at_neg)) => !falls && at_pos < at_neg,
     _ => false,
   }
 }

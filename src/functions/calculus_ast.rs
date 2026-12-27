@@ -2512,18 +2512,18 @@ fn integrate_parameter_switch(args: &[Expr]) -> Option<Expr> {
   if crate::evaluator::expr_equal(&when_true, &when_false) {
     return Some(when_true);
   }
-  // A primitive belongs to the closed condition first.
-  let strict = matches!(condition, Expr::Comparison { operators, .. }
-  if operators.iter().all(|o| matches!(
-    o,
-    ComparisonOp::Greater | ComparisonOp::Less
-  )));
-  let (value, condition, otherwise) =
-    if !definite && strict && !matches!(when_false, Expr::Integer(0)) {
-      (when_false, call1("Not", condition.clone()), when_true)
-    } else {
-      (when_true, condition.clone(), when_false)
-    };
+  // The canonically greater branch is the default of a primitive.
+  let later = parts.get(2).is_some_and(|other| {
+    crate::functions::list_helpers_ast::canonical_cmp(&parts[1], other).is_gt()
+  });
+  let (value, condition, otherwise) = match complement_of_bounds(condition) {
+    Some(complement)
+      if !definite && later && !matches!(when_false, Expr::Integer(0)) =>
+    {
+      (when_false, complement, when_true)
+    }
+    _ => (when_true, condition.clone(), when_false),
+  };
   crate::evaluator::evaluate_expr_to_expr(&call(
     "Piecewise",
     vec![
@@ -2532,6 +2532,341 @@ fn integrate_parameter_switch(args: &[Expr]) -> Option<Expr> {
     ],
   ))
   .ok()
+}
+
+/// Whether `e` branches on a condition in `var`.
+fn is_conditional_in(e: &Expr, var: &str) -> bool {
+  match e {
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "If" => matches!(args.len(), 2 | 3) && !is_constant_wrt(&args[0], var),
+      "Which" => {
+        !args.is_empty()
+          && args.len().is_multiple_of(2)
+          && !args.iter().step_by(2).all(|c| is_constant_wrt(c, var))
+      }
+      "Piecewise" => matches!(args.first(), Some(Expr::List(pieces))
+        if pieces.iter().any(|p| matches!(p, Expr::List(pair)
+          if pair.len() == 2 && !is_constant_wrt(&pair[1], var)))),
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// The cases `(value, condition)` of a conditional and its default.
+fn conditional_cases(e: &Expr) -> Option<(Vec<(Expr, Expr)>, Expr)> {
+  let Expr::FunctionCall { name, args } = e else {
+    return None;
+  };
+  match name.as_str() {
+    "If" => Some((
+      vec![(args[1].clone(), args[0].clone())],
+      args.get(2).cloned().unwrap_or(Expr::Integer(0)),
+    )),
+    "Which" => {
+      let mut cases = Vec::new();
+      for pair in args.chunks(2) {
+        if matches!(&pair[0], Expr::Identifier(t) if t == "True") {
+          return Some((cases, pair[1].clone()));
+        }
+        cases.push((pair[1].clone(), pair[0].clone()));
+      }
+      Some((cases, Expr::Integer(0)))
+    }
+    "Piecewise" => {
+      let Some(Expr::List(pieces)) = args.first() else {
+        return None;
+      };
+      let cases = pieces
+        .iter()
+        .map(|p| match p {
+          Expr::List(pair) if pair.len() == 2 => {
+            Some((pair[0].clone(), pair[1].clone()))
+          }
+          _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+      Some((cases, args.get(1).cloned().unwrap_or(Expr::Integer(0))))
+    }
+    _ => None,
+  }
+}
+
+/// The first conditional in `var` inside `e`.
+fn find_conditional(e: &Expr, var: &str) -> Option<Expr> {
+  if is_conditional_in(e, var) {
+    return Some(e.clone());
+  }
+  crate::syntax::expr_children(e)
+    .into_iter()
+    .find_map(|c| find_conditional(c, var))
+}
+
+/// `e` as the cases of its conditionals in `var`, outermost first.
+fn split_conditionals(
+  e: &Expr,
+  var: &str,
+  budget: &mut usize,
+) -> Option<(Vec<(Expr, Expr)>, Expr)> {
+  let Some(found) = find_conditional(e, var) else {
+    return Some((vec![], e.clone()));
+  };
+  *budget = budget.checked_sub(1)?;
+  let (cases, default) = conditional_cases(&found)?;
+  let replaced = |value: &Expr| {
+    crate::evaluator::evaluate_expr_to_expr(&replace_equal(e, &found, value))
+      .ok()
+  };
+  let mut out = Vec::new();
+  for (value, condition) in cases {
+    let (inner, rest) = split_conditionals(&replaced(&value)?, var, budget)?;
+    for (v, c) in inner {
+      out.push((v, call("And", vec![condition.clone(), c])));
+    }
+    out.push((rest, condition));
+  }
+  let (inner, rest) = split_conditionals(&replaced(&default)?, var, budget)?;
+  out.extend(inner);
+  Some((out, rest))
+}
+
+/// `e` with every part equal to `old` replaced.
+fn replace_equal(e: &Expr, old: &Expr, new: &Expr) -> Expr {
+  if crate::evaluator::expr_equal(e, old) {
+    return new.clone();
+  }
+  crate::syntax::map_children(e, &|c| replace_equal(c, old, new))
+}
+
+/// An indefinite integral of an integrand with `If`, `Which` or a part that is
+/// `Piecewise` in the variable, as that of one `Piecewise`: continuous where
+/// the conditions cut the axis at numbers, else piece by piece.
+fn integrate_conditional(args: &[Expr]) -> Option<Expr> {
+  let [f, Expr::Identifier(var)] = args else {
+    return None;
+  };
+  if matches!(f, Expr::List(_) | Expr::Comparison { .. })
+    || matches!(f, Expr::FunctionCall { name, .. } if name == "Piecewise")
+  {
+    return None;
+  }
+  find_conditional(f, var)?;
+  let mut budget = 8;
+  let (mut cases, default) = split_conditionals(f, var, &mut budget)?;
+  let equality = |c: &Expr, op: ComparisonOp| {
+    matches!(c, Expr::Comparison { operators, .. }
+      if matches!(&operators[..], [o] if *o == op))
+  };
+  // Single points do not count.
+  cases.retain(|(_, c)| !equality(c, ComparisonOp::Equal));
+  if let Some(i) = cases
+    .iter()
+    .position(|(_, c)| equality(c, ComparisonOp::NotEqual))
+  {
+    let (rest, _) = cases.remove(i);
+    cases.truncate(i);
+    return crate::evaluator::evaluate_function_call_ast(
+      "Integrate",
+      &[piecewise_of(cases, rest), id_expr(var)],
+    )
+    .ok()
+    .filter(|e| !expr_contains_head(e, "Integrate"));
+  }
+  crate::evaluator::evaluate_function_call_ast(
+    "Integrate",
+    &[piecewise_of(cases, default), id_expr(var)],
+  )
+  .ok()
+  .filter(|e| !expr_contains_head(e, "Integrate"))
+}
+
+/// The negation of a conjunction of single inequalities, as a disjunction.
+fn complement_of_bounds(condition: &Expr) -> Option<Expr> {
+  fn bounds(e: &Expr, out: &mut Vec<Expr>) -> Option<()> {
+    match e {
+      Expr::BinaryOp {
+        op: crate::syntax::BinaryOperator::And,
+        left,
+        right,
+      } => {
+        bounds(left, out)?;
+        bounds(right, out)
+      }
+      Expr::FunctionCall { name, args } if name == "And" => {
+        args.iter().try_for_each(|a| bounds(a, out))
+      }
+      Expr::Comparison {
+        operands,
+        operators,
+      } => {
+        let [op] = operators[..] else {
+          return None;
+        };
+        let op = match op {
+          ComparisonOp::Less => ComparisonOp::GreaterEqual,
+          ComparisonOp::Greater => ComparisonOp::LessEqual,
+          ComparisonOp::LessEqual => ComparisonOp::Greater,
+          ComparisonOp::GreaterEqual => ComparisonOp::Less,
+          _ => return None,
+        };
+        out.push(Expr::Comparison {
+          operands: operands.clone(),
+          operators: vec![op],
+        });
+        Some(())
+      }
+      _ => None,
+    }
+  }
+  let mut out = Vec::new();
+  bounds(condition, &mut out)?;
+  if out.len() == 1 {
+    out.pop()
+  } else {
+    Some(call("Or", out))
+  }
+}
+
+fn piecewise_of(cases: Vec<(Expr, Expr)>, default: Expr) -> Expr {
+  if cases.is_empty() {
+    return default;
+  }
+  let pieces: Vec<Expr> = cases
+    .into_iter()
+    .map(|(v, c)| Expr::List(vec![v, c].into()))
+    .collect();
+  call("Piecewise", vec![Expr::List(pieces.into()), default])
+}
+
+/// `Piecewise[{{f, x >= m}}, g]` whose sides mirror each other at `m`, as
+/// one expression in `Abs[x - m]`: `Piecewise[{{E^-x, x >= 0}}, E^x]` is
+/// `E^-Abs[x]`.
+pub fn mirrored_piecewise(e: &Expr, var: &str) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = e else {
+    return None;
+  };
+  if name != "Piecewise" {
+    return None;
+  }
+  let [Expr::List(cases), other] = args.as_slice() else {
+    return None;
+  };
+  let [Expr::List(case)] = cases.as_slice() else {
+    return None;
+  };
+  let [
+    value,
+    Expr::Comparison {
+      operands,
+      operators,
+    },
+  ] = case.as_slice()
+  else {
+    return None;
+  };
+  let ([Expr::Identifier(v), middle], [op]) =
+    (operands.as_slice(), operators.as_slice())
+  else {
+    return None;
+  };
+  if v != var || !is_constant_wrt(middle, var) {
+    return None;
+  }
+  let (above, below) = match op {
+    ComparisonOp::GreaterEqual | ComparisonOp::Greater => (value, other),
+    ComparisonOp::LessEqual | ComparisonOp::Less => (other, value),
+    _ => return None,
+  };
+  let at = |side: &Expr, distance: Expr| {
+    crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::substitute_variable(
+        side,
+        var,
+        &plus2(middle.clone(), distance),
+      ),
+    )
+    .ok()
+  };
+  let distance = Expr::Identifier("Mirrored$d".to_string());
+  let up = at(above, distance.clone())?;
+  let down = at(below, neg1(distance))?;
+  let same = crate::evaluator::expr_equal(&up, &down)
+    || matches!(
+      crate::evaluator::evaluate_function_call_ast(
+        "Simplify",
+        &[minus2(up, down)]
+      ),
+      Ok(Expr::Integer(0))
+    );
+  if !same {
+    return None;
+  }
+  at(
+    above,
+    call1(
+      "Abs",
+      minus2(Expr::Identifier(var.to_string()), middle.clone()),
+    ),
+  )
+}
+
+/// A bound of `var` by a symbolic expression as the sign of the difference:
+/// `x < a` is `a - x > 0`.
+fn condition_as_sign(cond: &Expr, var: &str) -> Expr {
+  let Expr::Comparison {
+    operands,
+    operators,
+  } = cond
+  else {
+    return cond.clone();
+  };
+  let ([lhs, rhs], [op]) = (&operands[..], &operators[..]) else {
+    return cond.clone();
+  };
+  if [lhs, rhs]
+    .into_iter()
+    .any(crate::functions::predicate_ast::is_numeric_q)
+    || is_constant_wrt(cond, var)
+  {
+    return cond.clone();
+  }
+  let flipped = match op {
+    ComparisonOp::Less => ComparisonOp::Greater,
+    ComparisonOp::Greater => ComparisonOp::Less,
+    ComparisonOp::LessEqual => ComparisonOp::GreaterEqual,
+    ComparisonOp::GreaterEqual => ComparisonOp::LessEqual,
+    _ => return cond.clone(),
+  };
+  let Ok(difference) = crate::evaluator::evaluate_function_call_ast(
+    "Expand",
+    &[plus2(lhs.clone(), neg1(rhs.clone()))],
+  ) else {
+    return cond.clone();
+  };
+  let negative =
+    crate::functions::polynomial_ast::collect_additive_terms(&difference)
+      .first()
+      .and_then(|t| {
+        crate::functions::polynomial_ast::collect_multiplicative_factors(t)
+          .first()
+          .and_then(crate::functions::math_ast::expr_to_rational)
+      })
+      .is_some_and(|(n, _)| n < 0);
+  let (side, op) = if negative {
+    let Ok(side) = crate::evaluator::evaluate_function_call_ast(
+      "Expand",
+      &[neg1(difference)],
+    ) else {
+      return cond.clone();
+    };
+    (side, flipped)
+  } else {
+    (difference, *op)
+  };
+  Expr::Comparison {
+    operands: vec![side, Expr::Integer(0)],
+    operators: vec![op],
+  }
 }
 
 pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -2589,6 +2924,9 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   if let Some(result) = integrate_parameter_switch(args) {
+    return Ok(result);
+  }
+  if let Some(result) = integrate_conditional(args) {
     return Ok(result);
   }
   if let Some(result) = integrate_discrete_delta(args) {
@@ -16897,8 +17235,9 @@ fn integrate_by_rules(expr: &Expr, var: &str) -> Option<Expr> {
               && pair.len() == 2
             {
               let antideriv = simplify(integrate(&pair[0], var)?);
-              new_pieces
-                .push(Expr::List(vec![antideriv, pair[1].clone()].into()));
+              new_pieces.push(Expr::List(
+                vec![antideriv, condition_as_sign(&pair[1], var)].into(),
+              ));
             } else {
               return None;
             }
@@ -35759,6 +36098,18 @@ pub fn asymptotic_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         _ => return unevaluated(),
       };
       let x0 = replacement.as_ref().clone();
+      // Growth beyond powers is that of DiscreteAsymptotic.
+      if matches!(&x0, Expr::Identifier(n) if n == "Infinity")
+        && !["Factorial", "Gamma"]
+          .iter()
+          .any(|head| expr_contains_head(f, head))
+        && let discrete =
+          crate::functions::math_ast::discrete_asymptotic_ast(args)?
+        && !matches!(&discrete, Expr::FunctionCall { name, .. }
+          if name == "DiscreteAsymptotic")
+      {
+        return Ok(discrete);
+      }
       // Only finite expansion points are handled here.
       let is_infinite = matches!(&x0, Expr::Identifier(n) if n == "Infinity" || n == "ComplexInfinity")
         || matches!(&x0, Expr::UnaryOp { op: UnaryOperator::Minus, operand }

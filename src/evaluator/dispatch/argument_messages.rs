@@ -973,6 +973,93 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[var],
       ))
     }
+    ("BSplineFunction", [Expr::List(points), dimension, ..])
+      if !super::arg_count::is_option_arg(dimension)
+        && !points.is_empty()
+        && !matches!(dimension, Expr::Integer(n)
+          if (1..=list_depth(&args[0])).contains(n)) =>
+    {
+      let depth = list_depth(&args[0]);
+      Some(format_message_slots(
+        &format!(
+          "BSplineFunction::invlvl: Argument {{}} at position 2 should be a \
+           positive integer that should not exceed {depth}, the depth of the \
+           given array."
+        ),
+        &[dimension],
+      ))
+    }
+    ("DSolve", [_, function, _, ..])
+      if matches!(
+        function,
+        Expr::Comparison { .. }
+          | Expr::Integer(_)
+          | Expr::Real(_)
+          | Expr::String(_)
+      ) =>
+    {
+      Some(format_message_slots(
+        "DSolve::dsfun: {} cannot be used as a function.",
+        &[function],
+      ))
+    }
+    ("Asymptotic" | "DiscreteAsymptotic", [_, middle, last])
+      if crate::functions::predicate_ast::is_numeric_q(middle)
+        && let Some((option @ Expr::Identifier(o), _, _)) =
+          crate::functions::expr_form::rule_parts(last)
+        && !crate::evaluator::functions::is_builtin_symbol(o) =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::optx: Unknown option {{}} in {{}}."),
+        &[option, &call()],
+      ))
+    }
+    ("Nearest", [data @ Expr::List(items)]) if items.is_empty() => {
+      Some(format_message_slots(
+        "Nearest::near1: {} is neither a list of real points nor a valid \
+         list of rules.",
+        &[data],
+      ))
+    }
+    ("RotationTransform", [_, _, axis])
+      if matches!(axis, Expr::List(rows)
+        if !rows.is_empty() && rows.iter().all(|r| matches!(r, Expr::List(_)))) =>
+    {
+      Some(format_message_slots(
+        "RotationTransform::inpv: {} is not a vector.",
+        &[axis],
+      ))
+    }
+    ("NRoots", [equation, variable])
+      if matches!(variable, Expr::FunctionCall { name, .. }
+        if !crate::evaluator::functions::is_builtin_symbol(name))
+        && matches!(equation, Expr::Comparison { .. })
+        && !crate::syntax::any_child(equation, &mut |side: &Expr| {
+          crate::functions::dsolve_tools::mentions_head(
+            side,
+            match variable {
+              Expr::FunctionCall { name, .. } => name,
+              _ => "",
+            },
+          )
+        }) =>
+    {
+      Some(format_message_slots(
+        "NRoots::nnumeq: {} is expected to be a polynomial equation in the \
+         variable {} with numeric coefficients.",
+        &[equation, variable],
+      ))
+    }
+    ("RecurrenceTable", [_, Expr::List(functions), ..])
+      if let Some(bad) = functions
+        .iter()
+        .find(|f| matches!(f, Expr::Integer(_) | Expr::Real(_))) =>
+    {
+      Some(format_message_slots(
+        "RecurrenceTable::dsfun: {} cannot be used as a function.",
+        &[bad],
+      ))
+    }
     ("MusicPitch", [_, properties])
       if !matches!(properties, Expr::List(_) | Expr::Association(_)) =>
     {
@@ -1407,6 +1494,30 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[count],
       ))
     }
+    ("SolveAlways", [equations, variables])
+      if !elements(variables).iter().any(|v| {
+        crate::functions::calculus_ast::is_invalid_variable(v)
+          || matches!(v, Expr::Comparison { .. } | Expr::List(_))
+      }) && let Some(bad) =
+        elements(equations).iter().find(|e| match e {
+          Expr::Identifier(s) => !matches!(s.as_str(), "True" | "False"),
+          Expr::FunctionCall { name, .. } => {
+            matches!(name.as_str(), "Plus" | "Times" | "Power")
+          }
+          Expr::BinaryOp { op, .. } => !matches!(
+            op,
+            crate::syntax::BinaryOperator::And
+              | crate::syntax::BinaryOperator::Or
+          ),
+          _ => false,
+        }) =>
+    {
+      let negated = crate::helpers::call1("Not", (*bad).clone());
+      Some(format_message_slots(
+        "SolveAlways::eqf: {} is not a well-formed equation.",
+        &[&negated],
+      ))
+    }
     ("SolveAlways", [_, variables])
       if let Some(bad) = elements(variables).iter().find(|v| {
         crate::functions::calculus_ast::is_invalid_variable(v)
@@ -1783,6 +1894,25 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[x],
       ))
     }
+    ("IntegerString", [Expr::Integer(_), base, ..])
+      if matches!(base, Expr::FunctionCall { name, .. }
+        if name == "Rational") =>
+    {
+      Some(format_message_slots(
+        "IntegerString::basf: Requested base {} should be an integer between \
+         2 and 36.",
+        &[base],
+      ))
+    }
+    ("IntegerDigits", [Expr::Integer(_), base])
+      if matches!(base, Expr::FunctionCall { name, .. }
+        if name == "Rational") =>
+    {
+      Some(format_message_slots(
+        "IntegerDigits::ibase: Base {} is not an integer greater than 1.",
+        &[base],
+      ))
+    }
     ("IntegerDigits", [Expr::Integer(_), base, _])
       if crate::functions::math_ast::try_extract_complex_f64(base)
         .is_some_and(|(_, im)| im != 0.0) =>
@@ -1989,11 +2119,12 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[data],
       ))
     }
-    ("BooleanFunction", [Expr::Integer(_), _, variables])
-      if !matches!(
-        variables,
-        Expr::List(_) | Expr::String(_) | Expr::Rule { .. }
-      ) =>
+    ("BooleanFunction", [Expr::Integer(_), count, variables])
+      if matches!(count, Expr::Integer(n) if *n < 0)
+        || !matches!(
+          variables,
+          Expr::List(_) | Expr::String(_) | Expr::Rule { .. }
+        ) =>
     {
       Some(format_message_slots(
         "BooleanFunction::bspec: {} is not a valid BooleanFunction \
@@ -3275,6 +3406,7 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       | "PolynomialRemainder"
       | "PolynomialQuotientRemainder"
       | "Factor"
+      | "FactorSquareFree"
       | "Cancel"
       | "Together",
       [_, .., option],
@@ -3908,5 +4040,13 @@ fn no_numeric_distance(point: &Expr, target: &Expr) -> bool {
         || matches!(p, Expr::FunctionCall { name, .. } if name != "NumericArray")
     }
     (p, t) => symbolic(p) && symbolic(t) && !crate::evaluator::expr_equal(p, t),
+  }
+}
+
+/// The depth of nested lists along their first elements.
+fn list_depth(e: &Expr) -> i128 {
+  match e {
+    Expr::List(items) => 1 + items.first().map_or(0, list_depth),
+    _ => 0,
   }
 }

@@ -770,6 +770,32 @@ pub fn interval_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 // ─── Set Operations ─────────────────────────────────────────────────────────
 
+/// The arguments with each exact real number `n` beside an interval as
+/// `Interval[{n, n}]`; `None` when there is none.
+fn numbers_as_intervals(args: &[Expr]) -> Option<Vec<Expr>> {
+  let exact = |e: &Expr| {
+    is_interval(e).is_none()
+      && !crate::syntax::contains_inexact(e)
+      && crate::functions::predicate_ast::is_numeric_q(e)
+      && expr_to_f64(e).is_some()
+  };
+  if !args.iter().any(exact) || !args.iter().any(|a| is_interval(a).is_some()) {
+    return None;
+  }
+  Some(
+    args
+      .iter()
+      .map(|a| {
+        if exact(a) {
+          span_interval(a.clone(), a.clone())
+        } else {
+          a.clone()
+        }
+      })
+      .collect(),
+  )
+}
+
 /// IntervalUnion[i1, i2, ...] — union of intervals.
 pub fn interval_union_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The union of nothing is the empty interval. The CenteredInterval branch
@@ -802,6 +828,9 @@ pub fn interval_union_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Some(c) => interval_union_ast(&c),
       None => Ok(unevaluated("IntervalUnion", args)),
     };
+  }
+  if let Some(converted) = numbers_as_intervals(args) {
+    return interval_union_ast(&converted);
   }
   let mut all_spans = Vec::new();
   for arg in args {
@@ -852,6 +881,10 @@ pub fn interval_intersection_ast(
         None => a.clone(),
       })
       .collect();
+    return interval_intersection_ast(&converted);
+  }
+
+  if let Some(converted) = numbers_as_intervals(args) {
     return interval_intersection_ast(&converted);
   }
 

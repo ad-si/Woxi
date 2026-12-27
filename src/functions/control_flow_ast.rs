@@ -15,12 +15,16 @@ pub fn switch_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // An even count is an error in wolframscript (there is no trailing default;
   // a catch-all uses the `_` pattern), reported as Switch::argct.
   if args.len().is_multiple_of(2) {
+    let mut call_args = args.to_vec();
+    if let Some(first) = call_args.first_mut() {
+      *first = evaluate_expr_to_expr(first)?;
+    }
     crate::emit_message(&format!(
       "Switch::argct: Switch called with {} arguments. \
        Switch must be called with an odd number of arguments.",
       args.len()
     ));
-    return Ok(unevaluated("Switch", args));
+    return Ok(unevaluated("Switch", &call_args));
   }
 
   // Evaluate the test expression

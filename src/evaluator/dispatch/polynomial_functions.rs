@@ -2745,7 +2745,21 @@ pub fn dispatch_polynomial_functions(
     "Together" if args.len() == 1 || args.len() == 2 => {
       let result = crate::functions::polynomial_ast::together_ast(args);
       return Some(if args.len() == 1 {
-        result.map(|r| with_content_taken_out(name, &args[0], r))
+        result
+          .map(|r| with_content_taken_out(name, &args[0], r))
+          .and_then(|r| {
+            // Over a large integer the quotient is a multiple of its sum.
+            let large = matches!(&r, Expr::BinaryOp {
+              op: crate::syntax::BinaryOperator::Divide,
+              right,
+              ..
+            } if matches!(right.as_ref(), Expr::BigInteger(_)));
+            if large {
+              crate::evaluator::evaluate_expr_to_expr(&r)
+            } else {
+              Ok(r)
+            }
+          })
       } else {
         result
       });

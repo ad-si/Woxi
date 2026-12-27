@@ -4883,9 +4883,10 @@ fn try_symbolic_sum(
   }
 
   // Binomial theorem: Sum[c Binomial[N, k] r^k, {k, 0, N}] = c (1 + r)^N.
-  if let Some(min @ (0 | 1)) = min_concrete
+  // (The terms below 0 vanish.)
+  if let Some(min @ ..=1) = min_concrete
     && let Some(result) =
-      try_binomial_theorem_sum(body, var_name, min, max_expr)
+      try_binomial_theorem_sum(body, var_name, min.max(0), max_expr)
   {
     return Ok(Some(crate::evaluator::evaluate_expr_to_expr(&result)?));
   }

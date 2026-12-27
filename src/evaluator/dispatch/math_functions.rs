@@ -6843,7 +6843,9 @@ fn find_linear_recurrence_impl(seq: &[Expr]) -> Expr {
     // Check if recurrence of order d works for all positions d..n-1
     // Build system: for each i in d..n: a[i] = c1*a[i-1] + c2*a[i-2] + ... + cd*a[i-d]
     // We need at least d equations to solve for d unknowns.
-    if n < 2 * d {
+    // One more term than unknowns has to confirm a recurrence of a higher
+    // order.
+    if n < 2 * d || (d > 1 && n == 2 * d) {
       continue;
     }
 

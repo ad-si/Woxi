@@ -23,7 +23,65 @@ pub fn trig_factor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(product) = factor_squares(&args[0]) {
     return Ok(product);
   }
-  Ok(factor(&args[0]).unwrap_or_else(|| args[0].clone()))
+  if let Some(factored) = factor(&args[0]) {
+    return Ok(factored);
+  }
+  if let Some(factored) = factor_reciprocal(&args[0]) {
+    return Ok(factored);
+  }
+  // A sum without circular functions is an ordinary polynomial.
+  if crate::functions::polynomial_ast::collect_additive_terms(&args[0]).len()
+    > 1
+    && !holds_circular(&args[0])
+  {
+    return crate::evaluator::evaluate_function_call_ast("Factor", args);
+  }
+  Ok(args[0].clone())
+}
+
+/// Whether `e` holds a circular or hyperbolic function of one argument.
+fn holds_circular(e: &Expr) -> bool {
+  matches!(e, Expr::FunctionCall { name, args }
+  if args.len() == 1
+    && matches!(
+      name.as_str(),
+      "Sin" | "Cos" | "Tan" | "Cot" | "Sec" | "Csc" | "Sinh" | "Cosh"
+        | "Tanh" | "Coth" | "Sech" | "Csch"
+    ))
+    || crate::syntax::expr_children(e)
+      .into_iter()
+      .any(holds_circular)
+}
+
+/// A quotient of circular functions of an even multiple by its factored parts:
+/// `Csc[2 t]` is `(Csc[t] Sec[t])/2`, and so for its powers.
+fn factor_reciprocal(e: &Expr) -> Option<Expr> {
+  if let Some((base, exponent)) = crate::functions::symbolic_sums::as_power(e)
+    && matches!(&exponent, Expr::Integer(n) if *n != 1)
+  {
+    let base = factor_reciprocal(&base)?;
+    return eval(&pow2(base, exponent));
+  }
+  let Expr::FunctionCall { name, args } = e else {
+    return None;
+  };
+  let [u] = &args[..] else {
+    return None;
+  };
+  let (above, below) = match name.as_str() {
+    "Csc" => (None, "Sin"),
+    "Sec" => (None, "Cos"),
+    "Csch" => (None, "Sinh"),
+    "Tan" => (Some("Sin"), "Cos"),
+    "Cot" => (Some("Cos"), "Sin"),
+    _ => return None,
+  };
+  let denominator = factor(&call1(below, u.clone()))?;
+  let mut parts = vec![pow2(denominator, Expr::Integer(-1))];
+  if let Some(above) = above {
+    parts.push(factor(&call1(above, u.clone()))?);
+  }
+  eval(&times(parts))
 }
 
 /// The sum or difference of two squares of circular or hyperbolic functions

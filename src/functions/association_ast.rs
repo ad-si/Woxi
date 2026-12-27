@@ -878,6 +878,23 @@ pub fn merge_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => None,
     }
   }
+  // Lists of rules may be nested at any depth.
+  fn only_rules(item: &Expr) -> bool {
+    match item {
+      Expr::List(items) => items.iter().all(only_rules),
+      other => rule_parts(other).is_some(),
+    }
+  }
+  fn collect_rules<'a>(item: &'a Expr, out: &mut Vec<&'a Expr>) {
+    match item {
+      Expr::List(items) => {
+        for i in items {
+          collect_rules(i, out);
+        }
+      }
+      other => out.push(other),
+    }
+  }
 
   for item in &assocs {
     match item {
@@ -890,8 +907,10 @@ pub fn merge_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let (k, v) = rule_parts(item).unwrap();
         push_pair(&mut key_values, k, v);
       }
-      Expr::List(items) if items.iter().all(|i| rule_parts(i).is_some()) => {
-        for i in items {
+      Expr::List(items) if items.iter().all(only_rules) => {
+        let mut rules = Vec::new();
+        collect_rules(item, &mut rules);
+        for i in rules {
           let (k, v) = rule_parts(i).unwrap();
           push_pair(&mut key_values, k, v);
         }

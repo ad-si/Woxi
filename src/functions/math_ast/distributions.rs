@@ -770,11 +770,23 @@ fn pdf_ast_direct(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // of the component PDFs: Σ w_i PDF[d_i, x] / Σ w_i.
   if dist_name == "MixtureDistribution" && dargs.len() == 2 {
     let x = args[1].clone();
-    return Ok(
-      mixture_weighted_component_quantity(dargs, |d| {
-        pdf_ast(&[d.clone(), x.clone()])
-      })?
-      .unwrap_or_else(|| unevaluated("PDF", args)),
+    return mixture_weighted_component_quantity(dargs, |d| {
+      pdf_ast(&[d.clone(), x.clone()])
+    })?
+    .map_or_else(
+      || Ok(unevaluated("PDF", args)),
+      |density| {
+        if crate::functions::math_ast::expr_contains_head(&density, "Piecewise")
+          && matches!(x, Expr::Identifier(_))
+        {
+          crate::evaluator::evaluate_function_call_ast(
+            "PiecewiseExpand",
+            &[density],
+          )
+        } else {
+          Ok(density)
+        }
+      },
     );
   }
 
@@ -9620,12 +9632,16 @@ fn pdf_laplace(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   }
   let mu = dargs[0].clone();
   let b = dargs[1].clone();
-  let abs_diff = call1("Abs", minus2(x, mu));
-  let pdf_val = div2(
-    pow2(e(), neg1(div2(abs_diff, b.clone()))),
-    times2(int(2), b),
-  );
-  eval(&pdf_val)
+  let branch = |distance: Expr| {
+    div2(
+      pow2(e(), div2(distance, b.clone())),
+      times2(int(2), b.clone()),
+    )
+  };
+  let high = branch(minus2(mu.clone(), x.clone()));
+  let low = branch(minus2(x.clone(), mu.clone()));
+  let cond = comparison(x, ComparisonOp::GreaterEqual, mu);
+  eval(&piecewise(vec![(high, cond)], low))
 }
 
 /// CDF[LaplaceDistribution[mu, b], x]
@@ -16295,6 +16311,8 @@ fn pdf_product_general(dargs: &[Expr], x: &Expr) -> Expr {
   }
   let mut values = Vec::new();
   let mut conds = Vec::new();
+  // Densities with a branch on either side of a point.
+  let mut two_sided: Vec<[Expr; 3]> = Vec::new();
   for (comp, v) in comps.iter().zip(vars.iter()) {
     if distribution_kind(comp).is_none() {
       return unevaluated_call();
@@ -16315,14 +16333,53 @@ fn pdf_product_general(dargs: &[Expr], x: &Expr) -> Expr {
         let [Expr::List(piece)] = pieces.as_slice() else {
           return unevaluated_call();
         };
-        if piece.len() != 2 || !matches!(&args[1], Expr::Integer(0)) {
+        if piece.len() != 2 {
           return unevaluated_call();
+        }
+        if !matches!(&args[1], Expr::Integer(0)) {
+          two_sided.push([piece[0].clone(), args[1].clone(), piece[1].clone()]);
+          continue;
         }
         values.push(piece[0].clone());
         conds.push(piece[1].clone());
       }
       _ => values.push(density),
     }
+  }
+  if !two_sided.is_empty() {
+    if !conds.is_empty() || two_sided.len() > 4 {
+      return unevaluated_call();
+    }
+    // Every choice of sides, the first component changing fastest; all on
+    // the other side is what is left.
+    let last = (1usize << two_sided.len()) - 1;
+    let mut pieces = Vec::with_capacity(last);
+    let mut default = int(0);
+    for choice in 0..=last {
+      let mut product = values.clone();
+      let mut held = Vec::with_capacity(two_sided.len());
+      for (i, [on, off, cond]) in two_sided.iter().enumerate() {
+        if choice >> i & 1 == 0 {
+          product.push(on.clone());
+          held.push(cond.clone());
+        } else {
+          product.push(off.clone());
+          held.push(call1("Not", cond.clone()));
+        }
+      }
+      let product = times(product);
+      if choice == last {
+        default = product;
+      } else if held.len() == 1 {
+        pieces.push((product, held.remove(0)));
+      } else {
+        pieces.push((product, call("And", held)));
+      }
+    }
+    return crate::evaluator::evaluate_expr_to_expr(&piecewise(
+      pieces, default,
+    ))
+    .unwrap_or_else(|_| unevaluated_call());
   }
   let Ok(value) = crate::evaluator::evaluate_expr_to_expr(&times(values))
   else {

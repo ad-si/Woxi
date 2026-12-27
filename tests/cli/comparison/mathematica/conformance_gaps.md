@@ -17381,3 +17381,39 @@ Found with seed 1123:
 - `Reduce` and `Solve` with a domain in the place of the variables.
 - `InverseZTransform[z/(z - 1)^8, z, n]` is a binomial coefficient.
 - The last guard digits of `N[2 x Pi, 20]`.
+
+Found with seed 1124:
+
+- `FindSequenceFunction` does not fit rational functions, and
+  `FindLinearRecurrence` of zeros differs.
+- `BooleanFunction[7, a]` and `ReverseSortBy[list, Most, Greater]`, whose ties
+  keep their order.
+- `Series` of `Csc`, `Sec` and `Tan` at symbolic points shows the
+  coefficients in another form.
+- `Interpolation` with complex values, or with derivatives for some points
+  only.
+- `IntervalIntersection` with symbols, `CenteredInterval` of numbers.
+- `Minimize[Log[x], x]`, `Maximize[b x - x^-3, x]`, the point reported for an
+  unbounded problem of several variables, and the choice among equal optima
+  in `LinearOptimization`.
+- `Integrate` of `If` with conditions such as `x^2 < 1` or `1/x < 1`; the
+  factors of `Integrate[x^3 Cos[2 x + 1], x]` keep their content.
+- `TrigFactor[Csc[4 t]]` and `TrigFactor[a Sin[x]^2 - a b]`.
+- `Asymptotic[n!, n -> Infinity]`, `Reduce[x^n == 4, x]`,
+  `Simplify[E^(1 - 4/x)]`, `Sum[a r^k, {k, 0.5, Infinity}]`.
+- `InverseLaplaceTransform[f, s, 5/2]` and derivatives of calls that were
+  invalid, such as `D[VandermondeMatrix[{1, 2}, 0], x]`, stay.
+- `D[ArcSin[3 x, 3 x], x]` is `6/Sqrt[1 - 9 x^2]`.
+- `RowReduce::nmod` shows the matrix as it was when the reduction failed, and
+  `CauchyMatrix` with a zero sum reports `Power::infy` and `Infinity::indet`.
+- `FindHamiltonianPath[CycleGraph[5]]` starts at another vertex.
+- `Fold[f, 0, assoc]` with a delayed entry reports `Fold::normal`, and
+  `Select` tests its evaluated value.
+- `Convolve` of exponentials of `Abs[x]`; `FourierTransform` of a `Piecewise`
+  with different rates on the two sides, and of functions shifted along the
+  axis, whose phase is written `Cos[w] + I*Sin[w]`; `FourierCosTransform` of
+  functions of `Abs[x]`.
+- `PDF` of `OrderDistribution` with a symbolic sample size,
+  `PDF[TransformedDistribution[2 x, …]]` of a `LaplaceDistribution`, and
+  truncated or mixed distributions whose cases are ordered the other way.
+- `MathieuCharacteristicExponent[1.*^-300, 10^30]` does not finish.

@@ -16912,7 +16912,21 @@ fn cylinder_height_sq_radius(args: &[Expr]) -> Option<(Expr, Expr)> {
   Some((sum_sq, radius))
 }
 
+/// Whether a coordinate or a length of a region is a nonreal number.
+fn holds_nonreal(e: &Expr) -> bool {
+  match e {
+    Expr::List(items) => items.iter().any(holds_nonreal),
+    other => crate::functions::math_ast::try_extract_complex_f64(other)
+      .is_some_and(|(_, im)| im != 0.0),
+  }
+}
+
 fn compute_volume(expr: &Expr) -> Result<Expr, InterpreterError> {
+  if let Expr::FunctionCall { args, .. } = expr
+    && args.iter().any(holds_nonreal)
+  {
+    return Ok(call1("Volume", expr.clone()));
+  }
   if is_flat_solid(expr) {
     return Ok(call1("Volume", expr.clone()));
   }
@@ -17011,19 +17025,7 @@ fn compute_volume(expr: &Expr) -> Result<Expr, InterpreterError> {
         if p1.len() != 3 {
           return Ok(id_expr("Undefined"));
         }
-        // Build (p2_i - p1_i) for each dimension and take Abs of the product.
-        let diffs: Vec<Expr> = p1
-          .iter()
-          .zip(p2.iter())
-          .map(|(a, b)| plus(vec![b.clone(), neg(a.clone())]))
-          .collect();
-        let product = if diffs.len() == 1 {
-          diffs.into_iter().next().unwrap()
-        } else {
-          times(diffs)
-        };
-        let abs_expr = call1("Abs", product);
-        crate::evaluator::evaluate_expr_to_expr(&abs_expr)
+        box_measure(p1, p2)
       }
       _ => Ok(call1("Volume", expr.clone())),
     };
@@ -17323,12 +17325,7 @@ fn compute_area(expr: &Expr) -> Result<Expr, InterpreterError> {
             && p1.len() == 2
             && p2.len() == 2
           {
-            let width =
-              call1("Abs", plus(vec![p2[0].clone(), neg(p1[0].clone())]));
-            let height =
-              call1("Abs", plus(vec![p2[1].clone(), neg(p1[1].clone())]));
-            let area = times(vec![width, height]);
-            return crate::evaluator::evaluate_expr_to_expr(&area);
+            return box_measure(p1, p2);
           }
           Ok(call1("Area", expr.clone()))
         } else {
@@ -23751,4 +23748,47 @@ fn infinite_value(e: &Expr) -> bool {
     Expr::UnaryOp { operand, .. } => infinite_value(operand),
     _ => false,
   }
+}
+
+/// The measure of the box between two corners: `Abs` of the product of the
+/// sides, an even number of negative first terms turned positive.
+fn box_measure(p1: &[Expr], p2: &[Expr]) -> Result<Expr, InterpreterError> {
+  let differences = p1
+    .iter()
+    .zip(p2)
+    .map(|(a, b)| {
+      crate::evaluator::evaluate_expr_to_expr(&plus(vec![
+        b.clone(),
+        neg(a.clone()),
+      ]))
+    })
+    .collect::<Result<Vec<_>, _>>()?;
+  let negative = |side: &Expr| {
+    crate::functions::polynomial_ast::collect_additive_terms(side)
+      .into_iter()
+      .find(|t| !crate::functions::predicate_ast::is_numeric_q(t))
+      .is_some_and(|t| {
+        crate::functions::polynomial_ast::collect_multiplicative_factors(&t)
+          .first()
+          .and_then(crate::functions::math_ast::expr_to_rational)
+          .is_some_and(|(n, _)| n < 0)
+      })
+  };
+  let even = differences
+    .iter()
+    .filter(|d| negative(d))
+    .count()
+    .is_multiple_of(2);
+  let sides = differences
+    .into_iter()
+    .map(|side| {
+      if even && negative(&side) {
+        crate::evaluator::evaluate_function_call_ast("Expand", &[neg(side)])
+      } else {
+        Ok(side)
+      }
+    })
+    .collect::<Result<Vec<_>, _>>()?;
+  let product = crate::evaluator::evaluate_expr_to_expr(&times(sides))?;
+  crate::evaluator::evaluate_expr_to_expr(&call1("Abs", product))
 }

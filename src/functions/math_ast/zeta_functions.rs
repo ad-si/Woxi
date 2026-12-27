@@ -3145,6 +3145,13 @@ pub fn riemann_siegel_z_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Real(riemann_siegel_z_numeric(t)));
   }
 
+  if matches!(&args[0], Expr::Integer(0)) {
+    return crate::evaluator::evaluate_expr_to_expr(&call1(
+      "Zeta",
+      crate::functions::math_ast::make_rational(1, 2),
+    ));
+  }
+
   Ok(unevaluated("RiemannSiegelZ", args))
 }
 
@@ -3165,6 +3172,10 @@ pub fn riemann_siegel_theta_ast(
     // Normalize negative zero to positive zero (theta(0) = 0).
     let v = if v == 0.0 { 0.0 } else { v };
     return Ok(Expr::Real(v));
+  }
+
+  if matches!(&args[0], Expr::Integer(0)) {
+    return Ok(Expr::Integer(0));
   }
 
   Ok(unevaluated("RiemannSiegelTheta", args))

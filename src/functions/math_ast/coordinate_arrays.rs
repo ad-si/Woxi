@@ -349,7 +349,14 @@ pub fn coordinate_bounds_array_ast(
   };
   let Some(ranges) = ranges else {
     // (A symbol or a call may still become bounds.)
-    if matches!(&args[0], Expr::Identifier(_) | Expr::FunctionCall { .. }) {
+    let open =
+      |e: &Expr| matches!(e, Expr::Identifier(_) | Expr::FunctionCall { .. });
+    if open(&args[0])
+      || matches!(&args[0], Expr::List(pairs) if pairs.iter().all(|p| {
+        matches!(p, Expr::List(mm) if mm.len() == 2
+          && mm.iter().all(|e| open(e) || to_num(e).is_some()))
+      }))
+    {
       return unevaluated();
     }
     crate::emit_message(&crate::syntax::format_message_with_expr(

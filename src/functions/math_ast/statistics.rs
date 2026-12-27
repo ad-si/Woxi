@@ -6961,6 +6961,33 @@ pub fn likelihood_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Check if all data is numeric (for forcing numerical evaluation)
   let all_numeric = data.iter().all(|x| try_eval_to_f64(x).is_some());
 
+  // The distances of a Laplace distribution as `d Sign[d]`.
+  if let Expr::FunctionCall {
+    name,
+    args: parameters,
+  } = dist
+    && name == "LaplaceDistribution"
+    && let [m, b] = &parameters[..]
+    && censored.iter().all(|c| !c)
+    && !(all_numeric
+      && [m, b].into_iter().all(|p| try_eval_to_f64(p).is_some()))
+  {
+    let distances = data
+      .iter()
+      .map(|x| {
+        let d = minus2(x.clone(), m.clone());
+        neg1(times2(d.clone(), call1("Sign", d)))
+      })
+      .collect();
+    return crate::evaluator::evaluate_expr_to_expr(&div2(
+      pow2(const_expr("E"), div2(plus(distances), b.clone())),
+      pow2(
+        times2(Expr::Integer(2), b.clone()),
+        Expr::Integer(data.len() as i128),
+      ),
+    ));
+  }
+
   // Compute PDF[dist, xi] (or SurvivalFunction[dist, xi]) for each point
   let mut pdf_values = Vec::with_capacity(data.len());
   for (xi, &is_censored) in data.iter().zip(&censored) {
@@ -10350,6 +10377,16 @@ pub fn cycle_index_polynomial_ast(
   if order == 0 {
     return Ok(uneval());
   }
+  // The trivial group moves nothing.
+  if order == 1 {
+    return Ok(Expr::Integer(1));
+  }
+  // `DihedralGroup[1]` swaps two points.
+  let degree = element_list
+    .iter()
+    .filter_map(cycles_expr_lengths)
+    .map(|lengths| lengths.iter().sum())
+    .fold(degree, usize::max);
 
   // Aggregate cycle types: counts of (multiplicity per cycle length)
   let mut type_counts: std::collections::BTreeMap<Vec<usize>, i128> =

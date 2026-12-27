@@ -7831,10 +7831,97 @@ fn simplify_expr_with_together(expr: &Expr) -> Expr {
     prefer_unexpanded_numeric_radical_product(
       expr,
       prefer_rationalized_radical_quotient(prefer_radical_denominator(
-        prefer_expanded_radical_sum(absorb_cheaper_polynomial_minus(best)),
+        prefer_expanded_radical_sum(absorb_cheaper_polynomial_minus(
+          prefer_combined_quotient(expr, best),
+        )),
       )),
     ),
   )
+}
+
+/// A sum with fractions as one quotient, its content and sign in front, when
+/// that costs no more: `-2 - 6/x` is `(-2*(3 + x))/x`.
+fn prefer_combined_quotient(expr: &Expr, best: Expr) -> Expr {
+  let fraction = |t: &Expr| {
+    let (_, d) = super::together::extract_num_den(t);
+    !crate::functions::predicate_ast::is_numeric_q(&d) && polynomial_like(&d)
+  };
+  let fractions = |e: &Expr| {
+    let terms = collect_additive_terms(e);
+    terms.len() > 1 && terms.iter().any(fraction)
+  };
+  // A sum of fractions does not get dearer.
+  let best =
+    if fractions(expr) && wl_simplify_count(expr) < wl_simplify_count(&best) {
+      expr.clone()
+    } else {
+      best
+    };
+  // A denominator that is cheaper multiplied out.
+  let (n, d) = super::together::extract_num_den(&best);
+  if polynomial_like(&d)
+    && {
+      let factors = crate::functions::collect_multiplicative_factors(&d);
+      factors.len() > 1
+        && factors.iter().all(|f| collect_additive_terms(f).len() > 1)
+    }
+    && let Ok(expanded) =
+      crate::evaluator::evaluate_expr_to_expr(&div2(n, call1("Expand", d)))
+    && wl_simplify_count(&expanded) < wl_simplify_count(&best)
+  {
+    return expanded;
+  }
+  if !fractions(&best) {
+    return best;
+  }
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let combined = (|| {
+    let together = eval(&super::together::together_expr(&best))?;
+    let (n, d) = super::together::extract_num_den(&together);
+    if !polynomial_like(&n) || !polynomial_like(&d) {
+      return None;
+    }
+    let n = eval(&call1("Factor", n))?;
+    let mut factors = crate::functions::collect_multiplicative_factors(&n);
+    // Only the content comes out.
+    if factors
+      .iter()
+      .filter(|f| {
+        let (base, _) = extract_base_exp(f);
+        collect_additive_terms(&base).len() > 1
+      })
+      .count()
+      > 1
+    {
+      return None;
+    }
+    // The sign of a sum of negative terms comes out.
+    for i in 0..factors.len() {
+      let inner = collect_additive_terms(&factors[i]);
+      if inner.len() > 1
+        && inner.iter().all(|t| {
+          crate::functions::collect_multiplicative_factors(t)
+            .first()
+            .and_then(crate::functions::math_ast::expr_to_rational)
+            .is_some_and(|(n, _)| n < 0)
+        })
+      {
+        factors[i] = eval(&plus(inner.into_iter().map(neg1).collect()))?;
+        factors.push(Expr::Integer(-1));
+      }
+    }
+    factors.push(pow2(d, Expr::Integer(-1)));
+    eval(&times(factors))
+  })();
+  match combined {
+    Some(c)
+      if wl_simplify_count(&c)
+        <= wl_simplify_count(&best).min(wl_simplify_count(expr)) =>
+    {
+      c
+    }
+    _ => best,
+  }
 }
 
 // Integer-plus-radical sums admit signed numeric content, with the final
@@ -10865,6 +10952,7 @@ fn full_simplify_expr(expr: &Expr) -> Expr {
   }
 
   let _ = best_complexity; // suppress unused warning
+  let best = prefer_combined_quotient(expr, best);
   let best = prefer_rationalized_radical_quotient(prefer_radical_denominator(
     prefer_expanded_radical_sum(best),
   ));

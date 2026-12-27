@@ -5720,7 +5720,13 @@ fn fourier_family(head: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
     let flat = normalize_to_func_calls(e);
     crate::evaluator::evaluate_expr_to_expr(&flat).unwrap_or(flat)
   };
-  let f = normalize(&args[0]);
+  let f = match &args[1] {
+    Expr::Identifier(t) => {
+      crate::functions::calculus_ast::mirrored_piecewise(&args[0], t)
+        .map_or_else(|| normalize(&args[0]), |mirrored| normalize(&mirrored))
+    }
+    _ => normalize(&args[0]),
+  };
   // The function must not mention the new variable.
   if let Expr::Identifier(target) = &args[2]
     && expr_to_string(&args[1]) != *target

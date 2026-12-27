@@ -2702,6 +2702,43 @@ pub fn recurrence_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     backward = Some((first, expr));
   }
+  // The order of a system is that of its functions together; too few values
+  // leave the table where they end.
+  let mut incomplete = false;
+  if is_system {
+    let steps: Vec<&Expr> = equations
+      .iter()
+      .filter(|eq| {
+        extract_equation(eq).is_some_and(|(lhs, rhs)| {
+          extract_func_at_integer(&lhs).is_none()
+            && extract_func_at_integer(&rhs).is_none()
+        })
+      })
+      .collect();
+    let mut order = 0;
+    for name in &func_names {
+      let mut found = Vec::new();
+      for step in &steps {
+        function_offsets(step, name, &var_name, &mut found);
+      }
+      if let (Some(low), Some(high)) = (found.iter().min(), found.iter().max())
+      {
+        order += (high - low) as usize;
+      }
+    }
+    let given = values.len();
+    if given < order {
+      crate::emit_message(&format!(
+        "RecurrenceTable::rtnc: The number of constraints or initial \
+         conditions given, {given}, should be the same as the total order of \
+         the system, {order}."
+      ));
+      if given == 0 {
+        return Ok(unevaluated());
+      }
+      incomplete = true;
+    }
+  }
   if let (Some((first, expr)), [name]) = (&backward, func_names.as_slice()) {
     let earliest = values.keys().map(|(_, idx)| *idx).min().unwrap_or(nmin);
     for n in (nmin..earliest).rev() {
@@ -2748,9 +2785,11 @@ pub fn recurrence_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let resolved = substitute_func_values(&substituted, &func_names, &values);
       let val = crate::evaluator::evaluate_expr_to_expr(&resolved)?;
       // A value that is not determined ends the table.
-      if backward.is_some()
+      if (backward.is_some() || incomplete)
         && n >= nmin
-        && crate::functions::dsolve_tools::mentions_head(&val, name)
+        && func_names
+          .iter()
+          .any(|f| crate::functions::dsolve_tools::mentions_head(&val, f))
       {
         return Ok(Expr::List(results.into()));
       }
@@ -2768,6 +2807,17 @@ pub fn recurrence_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   Ok(Expr::List(results.into()))
+}
+
+/// The offsets `k` at which `e` holds `name[var + k]`.
+fn function_offsets(e: &Expr, name: &str, var: &str, out: &mut Vec<i128>) {
+  if let Some(k) = extract_single_func_offset(e, name, var) {
+    out.push(k);
+    return;
+  }
+  for child in crate::syntax::expr_children(e) {
+    function_offsets(child, name, var, out);
+  }
 }
 
 /// A system `RecurrenceTable` whose equations do not each define one

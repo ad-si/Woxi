@@ -2774,7 +2774,9 @@ pub fn length_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         } else {
           1
         }
-      } else if let Expr::List(items) = &args[0] {
+      } else if let Expr::List(items) = &args[0]
+        && items.iter().all(|e| matches!(e, Expr::Integer(0..=255)))
+      {
         items.len() as i128
       } else {
         1

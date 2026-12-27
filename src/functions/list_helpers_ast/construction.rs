@@ -465,7 +465,7 @@ fn table_iterator_failure_message(
         return Some(format!(
           "{}::nliter: Nonlist iterator {} at position {} does not evaluate to a real numeric value.",
           name,
-          expr_to_string(iter),
+          crate::syntax::format_expr(iter, crate::syntax::ExprForm::Output),
           position
         ));
       }

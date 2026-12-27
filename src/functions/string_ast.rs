@@ -223,6 +223,21 @@ fn emit_strse(fname: &str, args: &[Expr]) {
   ));
 }
 
+/// `nonopt` for the pattern of a string operator beyond its one argument.
+pub(crate) fn emit_operator_options(fname: &str, args: &[Expr]) {
+  let shown = with_written_patterns(fname, args);
+  let Expr::FunctionCall { args: written, .. } = &shown else {
+    return;
+  };
+  crate::emit_message(&crate::syntax::format_message_slots(
+    &format!(
+      "{fname}::nonopt: Options expected (instead of {{}}) beyond position 1 \
+       in {{}}. An option must be a rule or a list of rules."
+    ),
+    &[&written[1], &shown],
+  ));
+}
+
 /// The call as messages show it, with string patterns written `a~~_`.
 fn with_written_patterns(name: &str, args: &[Expr]) -> Expr {
   unevaluated(
@@ -16275,9 +16290,14 @@ pub fn alphabetic_sort_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let lang = match args {
     [_] => "English",
     [_, Expr::String(lang)] => lang.as_str(),
+    [_, Expr::List(_) | Expr::Integer(_) | Expr::Real(_)] => "",
     _ => return Ok(unevaluated("AlphabeticSort", args)),
   };
   let Some(tailoring) = collation_tailoring(lang) else {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "AlphabeticSort::nalph: The alphabet {} is not known or not available.",
+      &[&args[1]],
+    ));
     return Ok(unevaluated("AlphabeticSort", args));
   };
   match &args[0] {

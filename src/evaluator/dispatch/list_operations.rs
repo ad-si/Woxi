@@ -794,7 +794,7 @@ fn flatten_at_unified(args: &[Expr]) -> Result<Expr, InterpreterError> {
 fn array_filter(
   f: &Expr,
   array: &Expr,
-  r: usize,
+  radii: &[usize],
 ) -> Option<Result<Expr, InterpreterError>> {
   let Expr::List(elems) = array else {
     return None;
@@ -811,8 +811,12 @@ fn array_filter(
   };
   let is_2d = row_len(&elems[0])
     .is_some_and(|w| w > 0 && elems.iter().all(|row| row_len(row) == Some(w)));
-  let r = r as i64;
   if is_2d {
+    let (ry, r) = match radii {
+      [r] => (*r as i64, *r as i64),
+      [ry, rx] => (*ry as i64, *rx as i64),
+      _ => return None,
+    };
     let h = elems.len();
     let w = row_len(&elems[0]).unwrap();
     let get = |y: usize, x: usize| match &elems[y] {
@@ -823,8 +827,8 @@ fn array_filter(
     for y in 0..h {
       let mut new_row = Vec::with_capacity(w);
       for x in 0..w {
-        let mut block = Vec::with_capacity((2 * r + 1) as usize);
-        for dy in -r..=r {
+        let mut block = Vec::with_capacity((2 * ry + 1) as usize);
+        for dy in -ry..=ry {
           let yy = clamp(y as i64 + dy, h);
           let mut brow = Vec::with_capacity((2 * r + 1) as usize);
           for dx in -r..=r {
@@ -842,6 +846,10 @@ fn array_filter(
     return Some(Ok(Expr::List(rows.into())));
   }
   // 1D path.
+  let [r] = radii else {
+    return None;
+  };
+  let r = *r as i64;
   let n = elems.len();
   let mut result = Vec::with_capacity(n);
   for i in 0..n {
@@ -2791,8 +2799,20 @@ pub fn dispatch_list_operations(
           } if upto == "UpTo" && uargs.len() == 1 => {
             let Some(m) = (match &uargs[0] {
               Expr::Integer(n) if *n >= 0 => Some(*n as usize),
+              Expr::Identifier(s) if s == "Infinity" => Some(remaining),
               _ => None,
             }) else {
+              if crate::functions::predicate_ast::is_numeric_q(&uargs[0]) {
+                crate::emit_message(&crate::syntax::format_message_slots(
+                  &format!(
+                    "TakeList::seqs: Sequence specification (+n, -n, {{+n}}, \
+                     {{-n}}, {{m, n}} or {{m, n, s}}) expected at position {} \
+                     in {{}}.",
+                    idx + 1
+                  ),
+                  &[&args[1]],
+                ));
+              }
               return Some(Ok(unevaluated));
             };
             let take = m.min(remaining);
@@ -6238,11 +6258,29 @@ pub fn dispatch_list_operations(
       return Some(Ok(unevaluated("ArrayFilter", args)));
     }
     "ArrayFilter" if args.len() == 3 => {
-      if let Some(r) = expr_to_i128(&args[2])
-        && r >= 0
-        && let Some(result) = array_filter(&args[0], &args[1], r as usize)
+      let radii: Option<Vec<usize>> = match &args[2] {
+        Expr::List(items) => items.to_vec(),
+        one => vec![one.clone()],
+      }
+      .iter()
+      .map(|r| expr_to_i128(r).and_then(|r| usize::try_from(r).ok()))
+      .collect();
+      let single = !matches!(&args[2], Expr::List(_));
+      let short = matches!((&radii, &args[1]), (Some(r), Expr::List(rows))
+        if r.len() == 1
+          && !single
+          && rows.iter().any(|row| matches!(row, Expr::List(_))));
+      if !short
+        && let Some(radii) = &radii
+        && let Some(result) = array_filter(&args[0], &args[1], radii)
       {
         return Some(result);
+      }
+      if (radii.is_none() && single) || short {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "ArrayFilter::bdr: Invalid block size or template specification {}.",
+          &[&args[2]],
+        ));
       }
       return Some(Ok(unevaluated("ArrayFilter", args)));
     }

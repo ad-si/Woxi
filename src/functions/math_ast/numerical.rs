@@ -6262,6 +6262,16 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 pub fn normalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let [Expr::List(items)] = args
+    && items.iter().any(|e| matches!(e, Expr::List(_)))
+  {
+    crate::emit_message(
+      "Normalize::nlnmt2: The first argument is not a number or a vector, or \
+       the second argument is not a norm function that always returns a \
+       non-negative real number for any numeric argument.",
+    );
+    return Ok(unevaluated("Normalize", args));
+  }
   if args.len() == 2 {
     // Normalize[v, f] — divides v by f[v]
     let norm_val =

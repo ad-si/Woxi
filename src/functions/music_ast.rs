@@ -1673,8 +1673,32 @@ pub fn music_property_access(
       _ => {}
     }
   }
+  if key != "Properties" && !MUSIC_PROPERTIES.contains(&key.as_str()) {
+    crate::emit_message(&format!(
+      "{head}::invprp: The argument {key} is not a valid property. Specify \
+       \"Properties\" to obtain a list of valid properties."
+    ));
+  }
   None
 }
+
+/// Properties some music object has, whether they are computed or not.
+const MUSIC_PROPERTIES: &[&str] = &[
+  "Accidental",
+  "CentDeviation",
+  "Duration",
+  "Frequency",
+  "Key",
+  "MIDINumber",
+  "Name",
+  "NameWithOctave",
+  "Octave",
+  "Pitch",
+  "PitchClass",
+  "Root",
+  "SoundNoteNumber",
+  "TuningStandardA",
+];
 
 /// Interpret one summand of a duration sum as `(coefficient, value)`, where the
 /// value is the summand's `MusicDuration` rhythmic value and the coefficient is

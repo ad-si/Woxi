@@ -1555,9 +1555,10 @@ pub fn position_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Some(e) => match strict_int(e) {
       Some(n) if n >= 0 => Some(n as usize),
       _ => {
-        crate::emit_message(&format!(
-          "Position::innf: Non-negative integer or Infinity expected at position 4 in {}.",
-          show(&original())
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "Position::innf: Non-negative integer or Infinity expected at \
+           position 4 in {}.",
+          &[&original()],
         ));
         return Ok(original());
       }

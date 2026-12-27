@@ -4509,6 +4509,13 @@ pub fn factor_square_free_list_ast(
     let factor = vec![args[0].clone(), Expr::Integer(1)];
     return Ok(Expr::List(vec![Expr::List(factor.into())].into()));
   }
+  // An association is a factor of its own.
+  if matches!(&args[0], Expr::Association(_)) {
+    let pair = |e: Expr| Expr::List(vec![e, Expr::Integer(1)].into());
+    return Ok(Expr::List(
+      vec![pair(Expr::Integer(1)), pair(args[0].clone())].into(),
+    ));
+  }
 
   if square_free_fraction(&args[0])?.is_some() {
     return factored_expr_to_list(&factor_square_free_ast(args)?, true);

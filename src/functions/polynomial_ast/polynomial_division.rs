@@ -1108,6 +1108,13 @@ pub fn poly_divide_symbolic(
     }
   }
 
+  // Coefficients with symbols are multiplied out.
+  for coefficient in quotient_coeffs.iter_mut().chain(&mut remainder) {
+    if !crate::functions::predicate_ast::is_numeric_q(coefficient) {
+      *coefficient = expand_and_combine(coefficient);
+    }
+  }
+
   // Build quotient expression
   let quotient = coeffs_to_expr_symbolic(&quotient_coeffs, var);
   let rem = coeffs_to_expr_symbolic(&remainder, var);

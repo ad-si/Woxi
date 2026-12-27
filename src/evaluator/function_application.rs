@@ -2526,6 +2526,34 @@ pub fn apply_curried_call(
       args: args.to_vec(),
     });
   }
+  // A call that is no operator form because its first argument is no subject
+  // takes what follows for options, or for too many arguments.
+  if let Expr::FunctionCall {
+    name,
+    args: func_args,
+  } = func
+    && let [_, second] = &func_args[..]
+    && args.len() == 1
+  {
+    if matches!(
+      name.as_str(),
+      "StringFreeQ"
+        | "StringContainsQ"
+        | "StringStartsQ"
+        | "StringEndsQ"
+        | "StringMatchQ"
+    ) && !crate::syntax::is_rule_expr(second)
+    {
+      crate::functions::string_ast::emit_operator_options(name, func_args);
+      return Ok(curried_call(func, args));
+    }
+    if matches!(name.as_str(), "Append" | "Prepend") {
+      crate::emit_message(&format!(
+        "{name}::argx: {name} called with 2 arguments; 1 argument is expected."
+      ));
+      return Ok(curried_call(func, args));
+    }
+  }
   if let Some(result) = try_apply_curry(func, args) {
     return result;
   }

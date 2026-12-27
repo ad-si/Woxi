@@ -945,6 +945,21 @@ pub(crate) fn reject_bad_distribution_params(dist: &Expr) -> bool {
     );
     return true;
   }
+  if name == "MultinormalDistribution"
+    && let [means @ Expr::List(m), covariance @ Expr::List(rows)] =
+      args.as_slice()
+    && m.len() != rows.len()
+    && rows
+      .iter()
+      .all(|r| matches!(r, Expr::List(r) if r.len() == rows.len()))
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "MultinormalDistribution::eqln: The values {} and {} at positions 1 and \
+       2 in {} are expected to have the same length.",
+      &[means, covariance, dist],
+    ));
+    return true;
+  }
   // A covariance that is no matrix.
   if name == "MultinormalDistribution"
     && let [Expr::List(_), covariance] = args.as_slice()

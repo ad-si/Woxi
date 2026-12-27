@@ -35,7 +35,7 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
     return Some(format!(
       "PetersenGraph::inv: The argument {} in {} is not a valid 0 or 2 \
        arguments.",
-      expr_to_string(&args[0]),
+      crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output),
       call_str()
     ));
   }
@@ -577,6 +577,51 @@ fn in_normal_form(name: &str, result: Expr) -> Result<Expr, InterpreterError> {
   let _reset = Reset;
   // The parts have given their messages on the way here.
   crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&result))
+}
+
+/// The arguments with the delayed values of an association that is reduced to
+/// its values evaluated: `Max[<|a -> 1, b :> 1 + 2|>]` is `3`.
+fn with_delayed_values(name: &str, args: &[Expr]) -> Option<Vec<Expr>> {
+  let at = usize::from(name == "Apply");
+  let Some(Expr::Association(items)) = args.get(at) else {
+    return None;
+  };
+  if !matches!(
+    name,
+    "Max"
+      | "Min"
+      | "MinMax"
+      | "Total"
+      | "Mean"
+      | "Median"
+      | "Variance"
+      | "StandardDeviation"
+      | "Quantile"
+      | "Quartiles"
+      | "Tally"
+      | "Counts"
+      | "First"
+      | "Last"
+      | "Apply"
+  ) || !items
+    .iter()
+    .any(|(_, v)| matches!(v, Expr::RuleDelayed { .. }))
+  {
+    return None;
+  }
+  let mut out = args.to_vec();
+  out[at] = Expr::Association(
+    items
+      .iter()
+      .map(|(k, v)| {
+        (
+          k.clone(),
+          crate::functions::association_ast::assoc_entry_value(k, v),
+        )
+      })
+      .collect(),
+  );
+  Some(out)
 }
 
 pub(crate) fn evaluate_function_call_ast(
@@ -1815,6 +1860,9 @@ fn evaluate_function_call_ast_inner(
   name: &str,
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
+  if let Some(values) = with_delayed_values(name, args) {
+    return evaluate_function_call_ast_inner(name, &values);
+  }
   // Throw[value] / Throw[value, tag] reached with evaluated arguments (as
   // `Throw /@ {a, b}` applies it) throws just like the written call.
   if name == "Throw" && (1..=2).contains(&args.len()) {
@@ -3052,6 +3100,8 @@ fn evaluate_function_call_ast_inner(
       Expr::FunctionCall { name: head, .. } => {
         matches!(head.as_str(), "Plus" | "Times" | "Power")
           || !crate::evaluator::functions::is_builtin_symbol(head)
+          || crate::evaluator::attributes::get_builtin_attributes(head)
+            .contains(crate::evaluator::attributes::Attributes::NumericFunction)
       }
       _ => false,
     };
@@ -4918,7 +4968,7 @@ fn evaluate_function_call_ast_inner(
           {
             !(da.len() == 1 && matches!(&da[0], Expr::Integer(1)))
           }
-          _ => false,
+          other => crate::functions::predicate_ast::is_complex_number(other),
         };
         if invalid {
           crate::emit_message(&crate::syntax::format_message_with_expr(
@@ -5391,6 +5441,21 @@ fn evaluate_function_call_ast_inner(
         }
       }
       Expr::List(perm) => {
+        let mut points: Vec<i128> = perm
+          .iter()
+          .filter_map(|p| match p {
+            Expr::Integer(n) => Some(*n),
+            _ => None,
+          })
+          .collect();
+        points.sort_unstable();
+        if !perm.is_empty() && !points.into_iter().eq(1..=perm.len() as i128) {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "PermutationReplace::permlist: Invalid permutation list {}.",
+            &[&args[1]],
+          ));
+          return Ok(unevaluated(name, args));
+        }
         valid_perm = true;
         for (i, p) in perm.iter().enumerate() {
           if let Expr::Integer(val) = p {
@@ -15021,6 +15086,32 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         ),
       ]));
       return Ok(unevaluated_call);
+    }
+    let rate = args[2..].iter().rev().find_map(|option| {
+      crate::functions::expr_form::rule_parts(option)
+        .filter(
+          |(key, _, _)| matches!(key, Expr::Identifier(s) if s == "SampleRate"),
+        )
+        .map(|(_, value, _)| value.clone())
+    });
+    if let Some(rate) = rate {
+      let rate = crate::evaluator::evaluate_expr_to_expr(&rate)?;
+      let valid = matches!(&rate, Expr::Integer(n) if *n > 0)
+        || matches!(&rate, Expr::Identifier(s) if s == "Automatic")
+        || matches!(&rate, Expr::FunctionCall { name, .. }
+          if name == "Quantity")
+        || matches!(&rate, Expr::Real(r) if *r > 0.0);
+      if !valid {
+        for _ in 0..3 {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "Play::srate: The sample rate should be a positive machine-sized \
+             integer number or a Quantity representing frequency instead of \
+             {}.",
+            &[&rate],
+          ));
+        }
+        return Ok(unevaluated("Play", args));
+      }
     }
     // Play holds its arguments; the sound samples their values.
     let evaluated = args
