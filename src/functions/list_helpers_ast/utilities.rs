@@ -40,6 +40,12 @@ pub fn passes_same_test(
   match &result {
     Expr::Identifier(s) if s == "True" => return Ok(true),
     Expr::Identifier(s) if s == "False" => return Ok(false),
+    // An equation that is not decided does not hold, without a message.
+    Expr::Comparison { operators, .. }
+      if operators.as_slice() == [crate::syntax::ComparisonOp::Equal] =>
+    {
+      return Ok(false);
+    }
     _ => {}
   }
   let pair = vec![a.clone(), b.clone()];

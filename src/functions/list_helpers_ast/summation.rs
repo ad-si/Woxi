@@ -1973,7 +1973,7 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
             } else if max_concrete.is_none() {
               // Product[k, {k, sym_min, sym_max}]
               // = Pochhammer[min, 1 - min + max]
-              return Ok(call(
+              return crate::evaluator::evaluate_expr_to_expr(&call(
                 "Pochhammer",
                 vec![
                   min_expr.clone(),

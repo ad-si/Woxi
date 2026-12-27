@@ -1183,6 +1183,13 @@ pub fn drop_multi_ast(
   if let Expr::FunctionCall { name, args } = list
     && name != "SparseArray"
   {
+    // (A range that does not fit is reported for the expression itself.)
+    if !matches!(rows, Expr::Identifier(s) if s == "None")
+      && matches!(&drop_ast(list, rows)?,
+        Expr::FunctionCall { name, .. } if name == "Drop")
+    {
+      return Ok(call("Drop", vec![list.clone(), rows.clone(), cols.clone()]));
+    }
     if let Expr::List(parts) =
       &drop_multi_ast(&Expr::List(args.clone()), rows, cols)?
     {
@@ -1673,6 +1680,8 @@ enum ExtractOutcome {
   Partw,
   /// Path descends below the depth of the object.
   Partd,
+  /// A key is looked up in what is no association.
+  Pspec1,
   /// Missing association key (with the inner association it was
   /// looked up in); the result is Missing[KeyAbsent, Key[k]].
   Keyw(Expr, Expr),
@@ -1761,7 +1770,7 @@ fn extract_resolve(subject: &Expr, path: &[ExtractComp]) -> ExtractOutcome {
       }
       ExtractComp::Key(key) => {
         let Expr::Association(pairs) = current.as_ref() else {
-          return ExtractOutcome::Partd;
+          return ExtractOutcome::Pspec1;
         };
         let key_str = expr_to_string(key);
         match pairs.iter().find(|(k, _)| expr_to_string(k) == key_str) {
@@ -1952,7 +1961,25 @@ pub fn extract_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ));
         Ok(None)
       }
-      ExtractOutcome::Partd => {
+      // A key looks nothing up outside an association.
+      ExtractOutcome::Pspec1
+        if let Some(ExtractComp::Key(key)) =
+          path.iter().find(|c| matches!(c, ExtractComp::Key(_))) =>
+      {
+        let shown = if matches!(key, Expr::String(_))
+          && !crate::functions::dsolve_tools::mentions_head(spec, "Key")
+        {
+          key.clone()
+        } else {
+          call1("Key", key.clone())
+        };
+        crate::emit_message(&format!(
+          "Extract::pspec1: Part specification {} is not applicable.",
+          show(&shown)
+        ));
+        Ok(None)
+      }
+      ExtractOutcome::Partd | ExtractOutcome::Pspec1 => {
         let path_expr = Expr::List(
           path
             .iter()
@@ -1974,8 +2001,14 @@ pub fn extract_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           show(&key),
           show(&container)
         ));
-        let missing =
-          call("Missing", vec![str_expr("KeyAbsent"), call1("Key", key)]);
+        let key = if matches!(key, Expr::String(_))
+          && !crate::functions::dsolve_tools::mentions_head(spec, "Key")
+        {
+          key
+        } else {
+          call1("Key", key)
+        };
+        let missing = call("Missing", vec![str_expr("KeyAbsent"), key]);
         Ok(Some(missing))
       }
     }

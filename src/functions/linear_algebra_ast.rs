@@ -18156,8 +18156,16 @@ pub fn design_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     single => vec![single.clone()],
   };
 
-  // Check if first function is already 1 (constant term)
-  let has_constant = matches!(&fns[0], Expr::Integer(1));
+  // A constant term is added unless one of the functions is constant.
+  let has_constant = fns.iter().any(|f| {
+    vars.iter().all(|v| {
+      crate::evaluator::evaluate_function_call_ast(
+        "FreeQ",
+        &[f.clone(), v.clone()],
+      )
+      .is_ok_and(|free| matches!(free, Expr::Identifier(ref t) if t == "True"))
+    })
+  });
   let basis_fns: Vec<Expr> = if has_constant {
     fns.clone()
   } else {

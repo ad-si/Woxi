@@ -73,6 +73,21 @@ fn wavelet_phi_psi_ast(args: &[Expr], phi: bool) -> Expr {
   // The pure-function form WaveletPhi[wave] would be an
   // InterpolatingFunction; only the explicit-formula families produce one.
   let Some(x) = positional.get(1) else {
+    let has_formula = !phi && parse_continuous_wavelet(wave).is_some()
+      || matches!(
+        parse_discrete_wavelet(wave),
+        Some(WaveletSpec::Haar | WaveletSpec::Shannon(_))
+      );
+    if has_formula {
+      let mut at_slot = args.to_vec();
+      at_slot.insert(1, Expr::Slot(1));
+      let body = wavelet_phi_psi_ast(&at_slot, phi);
+      if !matches!(&body, Expr::FunctionCall { name, .. } if name == fname) {
+        return Expr::Function {
+          body: Box::new(body),
+        };
+      }
+    }
     return unevaluated(fname, args);
   };
   let dual = matches!(positional.get(2), Some(Expr::String(s)) if s == "Dual");

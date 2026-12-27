@@ -1446,6 +1446,14 @@ pub fn monomial_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
+  let given = match &args[1] {
+    Expr::List(items) => items.as_slice(),
+    single => std::slice::from_ref(single),
+  };
+  if let Some(bad) = given.iter().find(|v| is_no_variable(v)) {
+    return Ok(invalid_variable("MonomialList", bad, args));
+  }
+
   // Extract variable names
   let vars: Vec<String> = match &args[1] {
     Expr::List(items) => items
@@ -1567,6 +1575,13 @@ fn term_power_of_var(term: &Expr, var: &str) -> i128 {
   }
 }
 
+/// A number, string, list or sum is no variable of a polynomial.
+fn is_no_variable(e: &Expr) -> bool {
+  matches!(e, Expr::List(_) | Expr::String(_))
+    || crate::functions::predicate_ast::is_numeric_q(e)
+    || crate::evaluator::pattern_matching::get_expr_head(e) == "Plus"
+}
+
 // ─── CoefficientRules ────────────────────────────────────────────────
 
 /// CoefficientRules[poly, var] or CoefficientRules[poly, {x, y, ...}]
@@ -1654,10 +1669,7 @@ pub fn coefficient_rules_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::List(items) => items.iter().collect(),
     v => vec![v],
   };
-  if let Some(bad) = named.iter().find(|v| {
-    matches!(v, Expr::String(_))
-      || crate::functions::predicate_ast::is_numeric_q(v)
-  }) {
+  if let Some(bad) = named.iter().find(|v| is_no_variable(v)) {
     return Ok(invalid_variable("CoefficientRules", bad, args));
   }
   if args.len() != 2 && args.len() != 3 {

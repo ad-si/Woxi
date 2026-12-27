@@ -6170,12 +6170,12 @@ pub fn check_argument_kind(
         && !crate::functions::predicate_ast::is_numeric_q(a))
       .then(|| a.clone())
     }
-    // A single argument is a matrix, or no vector of five or fewer.
+    // A single argument is a matrix, or no vector of fewer than five.
     "HoeffdingD" if args.len() == 1 => {
       let a = &args[0];
       let short = match a {
         Expr::List(items) => {
-          items.len() <= 5 && !items.iter().any(|i| matches!(i, Expr::List(_)))
+          items.len() < 5 && !items.iter().any(|i| matches!(i, Expr::List(_)))
         }
         _ => true,
       };

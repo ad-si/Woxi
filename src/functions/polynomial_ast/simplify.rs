@@ -1488,17 +1488,17 @@ fn refine_expr(expr: &Expr, info: &AssumptionInfo, assumption: &Expr) -> Expr {
       call1("Sign", refined_arg)
     }
 
-    // Arg[var] → 0 when var > 0, Pi when var < 0
+    // Arg[var] → 0 when var >= 0, Pi when var < 0
     Expr::FunctionCall { name, args } if name == "Arg" && args.len() == 1 => {
-      if let Expr::Identifier(var_name) = &args[0] {
-        if info.positive_vars.contains(var_name) {
+      let refined_arg = refine_expr(&args[0], info, assumption);
+      if let Expr::Identifier(var_name) = &refined_arg {
+        if info.nonnegative_vars.contains(var_name) {
           return Expr::Integer(0);
         }
         if info.negative_vars.contains(var_name) {
           return const_expr("Pi");
         }
       }
-      let refined_arg = refine_expr(&args[0], info, assumption);
       call1("Arg", refined_arg)
     }
 
@@ -5692,6 +5692,11 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(simplify_piecewise_values(&args[0], false));
   }
+  // The sides of an equation are in simplest form one by one: bringing the
+  // terms of `1/a + 1/b == 0` together makes it no simpler.
+  if is_exact_equation(&args[0]) {
+    return Ok(apply_active_assumptions(&simplify_expr(&args[0])));
+  }
   let mut simplified = simplify_expr_with_together(&args[0]);
   // The pipeline is infallible; a `TimeConstrained` limit that ran out
   // during a phase aborts between phases.
@@ -9009,6 +9014,20 @@ pub fn full_simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(results.into()));
   }
   let simplified = full_simplify_expr_with_together(&args[0]);
+  if is_exact_equation(&args[0]) && is_exact_equation(&simplified) {
+    if let Expr::Comparison {
+      operands,
+      operators,
+    } = &args[0]
+      && is_zero_constant(&full_simplify_expr_with_together(&minus2(
+        operands[0].clone(),
+        operands[1].clone(),
+      )))
+    {
+      return Ok(bool_expr(matches!(operators[0], ComparisonOp::Equal)));
+    }
+    return Ok(apply_active_assumptions(&simplify_expr(&args[0])));
+  }
   Ok(factorials_as_gamma(&with_square_radical(finishing_passes(
     &args[0],
     flatten_nested_sum(apply_active_assumptions(&simplified)),
@@ -11828,8 +11847,11 @@ fn simplify_expr_inner(expr: &Expr) -> Expr {
       } else {
         let (l, r) =
           cancel_equation_constant_factor(&lhs, &rhs).unwrap_or((lhs, rhs));
-        let (l, r) = relation_of_positive_terms(&l, &r, false)
-          .map_or((l, r), |(l, r, _)| (l, r));
+        let (l, r) = match relation_of_positive_terms(&l, &r, false) {
+          Some((l, r, _)) => (l, r),
+          None => sum_equal_to_zero(&l, &r)
+            .map_or((l, r), |sum| (sum, Expr::Integer(0))),
+        };
         Expr::Comparison {
           operands: vec![l, r],
           operators: operators.clone(),
@@ -11890,13 +11912,52 @@ fn simplify_expr_inner(expr: &Expr) -> Expr {
   }
 }
 
+/// `lhs == rhs` or `lhs != rhs` without machine numbers.
+fn is_exact_equation(e: &Expr) -> bool {
+  matches!(e, Expr::Comparison { operators, .. }
+    if matches!(operators.as_slice(),
+      [ComparisonOp::Equal | ComparisonOp::NotEqual]))
+    && !crate::functions::math_ast::contains_inexact_real(e)
+}
+
+/// `l - r` if `l - r == 0` is no longer than `l == r`, as for `1/a == -1/b`,
+/// which is `1/a + 1/b == 0`.
+fn sum_equal_to_zero(l: &Expr, r: &Expr) -> Option<Expr> {
+  use crate::functions::dsolve_tools::mentions_head;
+  use crate::functions::predicate_ast::is_numeric_q;
+  let sides = [l, r];
+  if sides.into_iter().any(|e| {
+    is_numeric_q(e)
+      || mentions_head(e, "List")
+      || crate::functions::math_ast::expr_contains_head(e, "DirectedInfinity")
+      || crate::functions::calculus_ast::is_infinity(e)
+      || crate::functions::math_ast::contains_inexact_real(e)
+  }) {
+    return None;
+  }
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let negated =
+    |e: &Expr| simplified_side(&times2(Expr::Integer(-1), e.clone()));
+  let sums = [
+    eval(plus2(l.clone(), negated(r)))?,
+    eval(plus2(negated(l), r.clone()))?,
+  ];
+  let sum = sums.into_iter().min_by_key(wl_simplify_count)?;
+  (wl_simplify_count(&sum) < wl_simplify_count(l) + wl_simplify_count(r))
+    .then_some(sum)
+}
+
 /// A side of an equation or inequality in simplest form. Machine numbers
 /// stay where they are.
 fn simplified_side(side: &Expr) -> Expr {
   if crate::functions::math_ast::contains_inexact_real(side) {
     side.clone()
   } else {
-    simplify_expr(side)
+    crate::evaluator::evaluate_function_call_ast(
+      "Simplify",
+      std::slice::from_ref(side),
+    )
+    .unwrap_or_else(|_| simplify_expr(side))
   }
 }
 

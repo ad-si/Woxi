@@ -3220,11 +3220,20 @@ pub fn hoeffding_d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       };
       let entries: Vec<Expr> = data
         .iter()
-        .map(|(ci, ri)| {
+        .enumerate()
+        .map(|(i, (ci, ri))| {
           Expr::List(
             data
               .iter()
-              .map(|(cj, rj)| pair_d(ci, cj, !(ri | rj)))
+              .enumerate()
+              .map(|(j, (cj, rj))| {
+                // A column depends on itself, ties or not.
+                match (i == j, ri | rj) {
+                  (true, false) => Expr::Integer(1),
+                  (true, true) => Expr::Real(1.0),
+                  (false, inexact) => pair_d(ci, cj, !inexact),
+                }
+              })
               .collect::<Vec<_>>()
               .into(),
           )
@@ -7308,10 +7317,10 @@ fn abelian_factors(expr: &Expr) -> Option<Vec<usize>> {
     let mut out = Vec::with_capacity(items.len());
     for item in items {
       if let Expr::Integer(n) = item
-        && *n >= 1
+        && *n >= 0
         && let Ok(n) = usize::try_from(*n)
       {
-        out.push(n);
+        out.push(n.max(1));
       } else {
         return None;
       }

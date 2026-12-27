@@ -3637,7 +3637,8 @@ fn evaluate_function_call_ast_inner(
       if args.first().is_some_and(|m| {
         !matches!(m, Expr::String(_))
           && !matches!(m, Expr::FunctionCall { name, .. }
-            if matches!(name.as_str(), "Molecule" | "Entity"))
+            if name == "Entity" || name == "Molecule"
+              && !crate::functions::molecule_ast::is_uninterpreted(m))
           && !matches!(m, Expr::List(items) if name == "MoleculeValue"
             && items.iter().all(|i| matches!(i, Expr::FunctionCall { name, .. }
               if matches!(name.as_str(), "Molecule" | "Entity"))))
@@ -14791,6 +14792,41 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   // evaluated, so it stays inert inside Sound), which avoids re-dispatching
   // into an endless loop. Trailing options (`SampleRate -> r`, `PlayRange`, …)
   // ride along inside the wrapped call so the synthesis honors them.
+  if let ("Play", [_, range, ..]) = (name, args)
+    && !crate::syntax::is_rule_expr(range)
+  {
+    let range = match range {
+      Expr::List(items) if items.len() > 1 => {
+        let mut items = items.to_vec();
+        for item in &mut items[1..] {
+          *item = crate::evaluator::evaluate_expr_to_expr(item)?;
+        }
+        Expr::List(items.into())
+      }
+      other => other.clone(),
+    };
+    let bad_limit = match &range {
+      Expr::List(items) if items.len() == 3 => items[1..]
+        .iter()
+        .find(|e| crate::functions::math_ast::try_eval_to_f64(e).is_none()),
+      _ => {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "Play::pllim: Range specification {} is not of the form {x, xmin, \
+           xmax}.",
+          &[&range],
+        ));
+        return Ok(unevaluated(name, args));
+      }
+    };
+    if let Some(bad) = bad_limit {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Play::plln: Limiting value {} in {} is not a machine-sized real \
+         number.",
+        &[bad, &range],
+      ));
+      return Ok(unevaluated(name, args));
+    }
+  }
   if name == "Play"
     && args.len() >= 2
     && matches!(&args[1], Expr::List(items) if items.len() == 3)
@@ -19952,7 +19988,8 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
       if matches!(
         var,
         Expr::Integer(_) | Expr::Real(_) | Expr::BigInteger(_)
-      ) || matches!(var, Expr::FunctionCall { name, .. } if name == "Rational") =>
+      ) || matches!(var, Expr::FunctionCall { name, .. }
+        if name == "Rational" || name == "Plus") =>
     {
       Some(format!(
         "General::ivar: {} is not a valid variable.",

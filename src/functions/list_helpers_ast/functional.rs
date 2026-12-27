@@ -651,6 +651,17 @@ pub fn accumulate_ast(list: &Expr) -> Result<Expr, InterpreterError> {
   if matches!(list, Expr::Identifier(s) if s == "Infinity") {
     return Ok(list.clone());
   }
+  // The two sides of a rule are its elements.
+  if let Expr::Rule {
+    pattern,
+    replacement,
+  } = list
+  {
+    return Ok(rule_expr(
+      pattern.as_ref().clone(),
+      plus2(pattern.as_ref().clone(), replacement.as_ref().clone()),
+    ));
+  }
   // Determine the head to wrap the result in and the items to accumulate over.
   let (items, head): (&[Expr], Option<String>) = match list {
     Expr::List(items) => (items.as_slice(), None),

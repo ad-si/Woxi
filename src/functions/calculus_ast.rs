@@ -1385,6 +1385,12 @@ fn definite_integral(
       None => Ok(Expr::Integer(0)),
     };
   }
+  if infinite
+    && let Some(value) =
+      crate::functions::integrate_special::airy_moment(&args[0], var, lo, hi)
+  {
+    return Ok(value);
+  }
   let kernel_first = infinite
     || !symbols.is_empty()
     || crate::functions::integrate_kernels::has_fractional_wave(&args[0], var);
@@ -15336,14 +15342,25 @@ fn search_primitive(expr: &Expr, var: &str) -> Option<Expr> {
     integrate_kernel_over_pole, integrate_kernel_times_rational,
     integrate_trig_product_over_pole,
   };
+  use crate::functions::integrate_special::{
+    airy_primitive, arc_tangent_moment, is_in_quadratic_of_square,
+    rational_in_power,
+  };
   use crate::functions::integrate_substitution::{
     Stage, integrate_by_substitution,
   };
   use crate::functions::primitive_rules::{
     primitive_by_family, squared_logarithm_over_variable, total_derivative,
   };
+  if is_in_quadratic_of_square(expr, var)
+    && let Some(primitive) = rational_in_power(expr, var)
+  {
+    return Some(primitive);
+  }
   // (Integration by parts would go around in circles for these.)
-  primitive_by_family(expr, var)
+  let primitive = primitive_by_family(expr, var)
+    .or_else(|| arc_tangent_moment(expr, var))
+    .or_else(|| airy_primitive(expr, var))
     .or_else(|| squared_logarithm_over_variable(expr, var))
     .or_else(|| integrate_kernel_over_pole(expr, var))
     .or_else(|| integrate_kernel_times_rational(expr, var))
@@ -15358,7 +15375,13 @@ fn search_primitive(expr: &Expr, var: &str) -> Option<Expr> {
       (!unknown.is_empty())
         .then(|| total_derivative(expr, var))
         .flatten()
-    })
+    });
+  match primitive {
+    Some(found) if expr_contains_head(&found, "RootSum") => {
+      Some(rational_in_power(expr, var).unwrap_or(found))
+    }
+    other => other,
+  }
 }
 
 /// A product, not itself a polynomial in `var`, that expands to a Laurent
@@ -26638,7 +26661,8 @@ pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // reported (Series::sspec) and the call stays.
   if let Some(bad) = args.iter().skip(1).find(|spec| {
     !matches!(spec, Expr::Rule { .. } | Expr::RuleDelayed { .. })
-      && !matches!(spec, Expr::List(items) if items.len() == 3)
+      && !matches!(spec, Expr::List(items)
+        if items.len() == 3 && !matches!(items[1], Expr::List(_)))
   }) {
     use crate::syntax::MessagePiece;
     crate::emit_message(&crate::syntax::format_message_pieces(&[

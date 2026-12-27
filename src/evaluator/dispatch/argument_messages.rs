@@ -2711,6 +2711,19 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         },
       }
     }
+    ("Subresultants", [_, _, _, option])
+      if let Some((Expr::Identifier(o), Expr::Integer(p), _)) =
+        crate::functions::expr_form::rule_parts(option)
+        && o == "Modulus"
+        && *p != 0
+        && !crate::functions::math_ast::is_prime_i128(p.abs()) =>
+    {
+      Some(format_message_slots(
+        "Subresultants::modp: The value of the option {} should be a prime \
+         number or zero.",
+        &[option],
+      ))
+    }
     ("Subresultants", [_, _, var, ..])
       if !matches!(var, Expr::Identifier(_))
         && crate::functions::calculus_ast::is_invalid_variable(var) =>
@@ -3207,7 +3220,8 @@ fn is_invalid_named_group(group: &Expr) -> bool {
     return false;
   };
   if name == "AbelianGroup" {
-    return !matches!(args.as_slice(), [Expr::List(_)]);
+    return !matches!(args.as_slice(), [Expr::List(orders)]
+      if orders.iter().all(|n| matches!(n, Expr::Integer(0..))));
   }
   matches!(
     name.as_str(),

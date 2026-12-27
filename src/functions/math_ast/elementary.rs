@@ -5253,31 +5253,23 @@ pub fn heaviside_theta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Multi-arg: HeavisideTheta[x1, x2, ...] = product, 0 if any xi < 0
   if args.len() > 1 {
-    let mut has_zero = false;
+    let mut has_zero = args.iter().any(|a| {
+      matches!(a, Expr::Integer(0)) || matches!(a, Expr::Real(x) if *x == 0.0)
+    });
     let mut remaining = Vec::new();
     for arg in args {
-      match arg {
-        Expr::Integer(n) => {
-          if *n < 0 {
-            return Ok(Expr::Integer(0));
-          }
-          if *n == 0 {
-            has_zero = true;
+      match try_eval_to_f64(arg).filter(|_| !has_zero) {
+        Some(value) if value < 0.0 => return Ok(Expr::Integer(0)),
+        // A positive number contributes 1.
+        Some(value) if value > 0.0 => {}
+        value => {
+          has_zero |= value.is_some();
+          if !remaining
+            .iter()
+            .any(|seen| crate::evaluator::expr_equal(seen, arg))
+          {
             remaining.push(arg.clone());
           }
-          // n > 0: contributes 1, skip
-        }
-        Expr::Real(f) => {
-          if *f < 0.0 {
-            return Ok(Expr::Integer(0));
-          }
-          if *f == 0.0 {
-            has_zero = true;
-            remaining.push(arg.clone());
-          }
-        }
-        _ => {
-          remaining.push(arg.clone());
         }
       }
     }
@@ -5455,6 +5447,11 @@ pub fn dirac_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::Real(f) if *f != 0.0 => return Ok(Expr::Integer(0)),
       Expr::Constant(_) => return Ok(Expr::Integer(0)), // Pi, E, etc. are non-zero
       Expr::Identifier(name) if name == "Infinity" => {
+        return Ok(Expr::Integer(0));
+      }
+      _ if args.len() > 1
+        && try_eval_to_f64(arg).is_some_and(|v| v.abs() > 1e-12) =>
+      {
         return Ok(Expr::Integer(0));
       }
       _ => {}

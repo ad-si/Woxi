@@ -39,6 +39,18 @@ pub fn reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     vec![],
   );
   let previous = REDUCE_PRESENTATION.with(|f| f.replace(true));
+  let without_roundings;
+  let args = match args {
+    [system, variables, domain @ Expr::Identifier(d)]
+      if matches!(d.as_str(), "Integers" | "Reals")
+        && let Some(system) =
+          super::rounding_conditions::without_roundings(system) =>
+    {
+      without_roundings = [system, variables.clone(), domain.clone()];
+      &without_roundings[..]
+    }
+    _ => args,
+  };
   let sorted;
   let args = match args {
     [condition, variables, rest @ ..]
@@ -723,9 +735,15 @@ fn reduce_internal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && matches!(&result, Expr::Identifier(b) if b == "False")
     && is_nonlinear_with_parameters(expr, &vars);
   if undecided || holds_unreduced(&result) {
-    crate::emit_message(
-      "Reduce::nsmet: This system cannot be solved with the methods available to Reduce.",
-    );
+    let (head, advice) = if super::solve::inside_solve() {
+      ("Solve", " Try Reduce or FindInstance instead.")
+    } else {
+      ("Reduce", "")
+    };
+    crate::emit_message(&format!(
+      "{head}::nsmet: This system cannot be solved with the methods available \
+       to {head}.{advice}"
+    ));
     return Ok(unevaluated("Reduce", args));
   }
 

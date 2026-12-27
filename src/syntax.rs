@@ -16680,7 +16680,8 @@ struct HeldFormatGuard(bool);
 impl HeldFormatGuard {
   fn enter(expr: &Expr) -> Option<Self> {
     if matches!(expr, Expr::FunctionCall { name, .. } if matches!(name.as_str(),
-      "Hold" | "HoldForm" | "HoldComplete" | "HoldPattern" | "Unevaluated" | "Defer" | "Verbatim" | "Function"))
+      "Hold" | "HoldForm" | "HoldComplete" | "HoldPattern" | "Unevaluated" | "Defer" | "Verbatim" | "Function"
+        | "Table" | "Do" | "Switch" | "Which" | "If" | "While" | "For" | "Module" | "Block" | "With"))
     {
       Some(Self(IN_HELD_FORMAT.with(|state| state.replace(true))))
     } else {

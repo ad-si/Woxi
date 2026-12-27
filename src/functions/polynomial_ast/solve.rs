@@ -3821,6 +3821,11 @@ pub(crate) fn solver_head() -> &'static str {
   IFUN_HEAD.with(|h| *h.borrow())
 }
 
+/// Whether a `Solve` is being evaluated.
+pub(super) fn inside_solve() -> bool {
+  SOLVE_DEPTH.with(std::cell::Cell::get) > 0
+}
+
 /// Report that an inverted function may have cost some solutions.
 pub(super) fn report_inverse_function_use() {
   if IFUN_SUPPRESS.with(std::cell::Cell::get) > 0 {
@@ -4131,12 +4136,112 @@ fn contains_inequality_call(e: &Expr) -> bool {
   }
 }
 
+/// `k (a x)^(p/q) == c` for a symbolic `c` and `|p| > 1`, by taking the
+/// power `q/p`.
+fn solve_fractional_power(equation: &Expr, var: &str) -> Option<Expr> {
+  use crate::functions::integrate_kernels::linear;
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let (lhs, rhs) = super::solve_periodic::sides(equation)?;
+  let difference = eval(minus2(lhs, rhs))?;
+  if contains_inexact_real(&difference) {
+    return None;
+  }
+  let (with_var, constant): (Vec<Expr>, Vec<Expr>) =
+    collect_additive_terms(&difference)
+      .into_iter()
+      .partition(|t| !is_constant_wrt(t, var));
+  let [term] = with_var.as_slice() else {
+    return None;
+  };
+  let (powers, scale): (Vec<Expr>, Vec<Expr>) =
+    collect_multiplicative_factors(term)
+      .into_iter()
+      .partition(|f| !is_constant_wrt(f, var));
+  let [power] = powers.as_slice() else {
+    return None;
+  };
+  let (base, exponent) = power_base_exponent(power)?;
+  let (p, q) = crate::functions::math_ast::expr_to_rational(exponent)?;
+  let (slope, offset) = linear(base, var)?;
+  let value = eval(div2(neg(plus(constant)), times(scale)))?;
+  if q < 2
+    || q == 2 && p.abs() == 1
+    || !is_zero_expr(&offset)
+    || !is_symbolic(&value)
+  {
+    return None;
+  }
+  let inverse =
+    crate::functions::math_ast::make_rational(q * p.signum(), p.abs());
+  let value = eval(call1("ExpandAll", pow2(value, inverse)))?;
+  let solution = eval(div2(value, slope))?;
+  if p.abs() < q {
+    report_nongen();
+  }
+  Some(Expr::List(
+    vec![Expr::List(vec![rule_expr(id_expr(var), solution)].into())].into(),
+  ))
+}
+
+/// `Solve[conditions, x, Integers]` with values of number-theoretic functions
+/// in the conditions, from the integers `Reduce` lists.
+fn solve_enumerated_integers(args: &[Expr]) -> Option<Expr> {
+  let [
+    system,
+    var @ Expr::Identifier(name),
+    domain @ Expr::Identifier(d),
+  ] = args
+  else {
+    return None;
+  };
+  let mentions =
+    |head: &str| crate::functions::dsolve_tools::mentions_head(system, head);
+  if d != "Integers"
+    || !["Mod", "Quotient", "Floor", "Ceiling", "Round"]
+      .into_iter()
+      .any(mentions)
+  {
+    return None;
+  }
+  let reduced = crate::quietly(|| {
+    super::reduce::reduce_ast(&[system.clone(), var.clone(), domain.clone()])
+  })
+  .ok()?;
+  if matches!(&reduced, Expr::Identifier(f) if f == "False") {
+    return Some(Expr::List(vec![].into()));
+  }
+  super::reduce::collect_or_terms(&reduced)
+    .iter()
+    .map(|term| match term {
+      Expr::Comparison {
+        operands,
+        operators,
+      } if operators.as_slice() == [ComparisonOp::Equal]
+        && matches!(operands.as_slice(),
+          [Expr::Identifier(x), Expr::Integer(_)] if x == name) =>
+      {
+        Some(Expr::List(
+          vec![rule_expr(var.clone(), operands[1].clone())].into(),
+        ))
+      }
+      _ => None,
+    })
+    .collect::<Option<Vec<_>>>()
+    .map(|solutions| Expr::List(solutions.into()))
+}
+
 pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let [system, vars, domain @ Expr::Identifier(d)] = args
     && d == "Reals"
     && let Some(bounded) = without_infinite_bounds(system)
   {
     return solve_ast(&[bounded, vars.clone(), domain.clone()]);
+  }
+  if let [system, vars, domain @ Expr::Identifier(d)] = args
+    && matches!(d.as_str(), "Integers" | "Reals")
+    && let Some(system) = super::rounding_conditions::without_roundings(system)
+  {
+    return solve_ast(&[system, vars.clone(), domain.clone()]);
   }
   if let Some(solutions) = super::solve_periodic::solve_bounded_product(args)
     .or_else(|| super::solve_periodic::solve_mixed_product(args))
@@ -4237,6 +4342,11 @@ pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if matches!(&solved, Expr::FunctionCall { name, .. } if name == "Solve")
     && let Some(solutions) = super::solve_logarithmic::solve_logarithmic(args)
+  {
+    return Ok(solutions);
+  }
+  if matches!(&solved, Expr::FunctionCall { name, .. } if name == "Solve")
+    && let Some(solutions) = solve_enumerated_integers(args)
   {
     return Ok(solutions);
   }
@@ -10505,6 +10615,12 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  if let [equation, Expr::Identifier(var)] = args
+    && let Some(solutions) = solve_fractional_power(equation, var)
+  {
+    return Ok(solutions);
+  }
+
   // A power with a symbolic exponent adds no solution to those of the other
   // factors: `x^a (2 - 3 x) == 0` is `x == 2/3`.
   if let Expr::Identifier(var) = &args[1]
@@ -10512,6 +10628,14 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
       split_zero_product(&args[0], |_, exponent| is_symbolic(exponent))
     && !is_constant_wrt(&rest, var)
   {
+    let is_exponential = |base: &Expr, exponent: &Expr| {
+      is_constant_wrt(base, var)
+        && !is_constant_wrt(exponent, var)
+        && crate::functions::integrate_kernels::linear(exponent, var).is_some()
+    };
+    if split_zero_product(&args[0], is_exponential).is_some() {
+      report_inverse_function_use();
+    }
     return solve_ast(&[rest, args[1].clone()]);
   }
 
@@ -17646,7 +17770,6 @@ fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
       &[poly.clone(), args[1].clone()],
     )?;
     if let (Expr::Integer(degree), Expr::Integer(index)) = (&degree, k)
-      && *degree > 0
       && index > degree
     {
       crate::emit_message(&crate::syntax::format_message_slots(

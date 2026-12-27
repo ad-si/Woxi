@@ -6821,9 +6821,16 @@ pub fn modular_inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     );
   }
 
-  // Both arguments must be ordinary integers.
-  let (Some(a), Some(m)) = (expr_to_bigint(&args[0]), expr_to_bigint(&args[1]))
-  else {
+  // Both arguments must be ordinary integers (a zero modulus is refused
+  // before that).
+  let first = if matches!(args[1], Expr::Integer(0))
+    && crate::functions::predicate_ast::is_numeric_q(&args[0])
+  {
+    Some(BigInt::from(1))
+  } else {
+    expr_to_bigint(&args[0])
+  };
+  let (Some(a), Some(m)) = (first, expr_to_bigint(&args[1])) else {
     crate::emit_message(
       "ModularInverse::minv: The two arguments to ModularInverse must be \
        ordinary or Gaussian integers.",

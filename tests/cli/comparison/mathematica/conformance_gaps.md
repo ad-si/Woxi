@@ -17126,3 +17126,35 @@ Found with seed 1115:
 - `FourierCoefficient` and `FourierSeries` are linear in what they leave
   unevaluated.
 - `Likelihood` with symbolic data is a single `Piecewise`.
+
+Found with seed 1116:
+
+- Constants iterate: `Table[Pi, {Pi, 0, 3}]` is `{0, 1, 2, 3}`, and likewise
+  with `E`, `I` and `Degree` and in `Do`, `Sum` and `Product`.
+- Neither of `f[{a, ___}]` and `f[{_, _}]` is more specific, so the order of
+  the definitions decides.
+- `Integrate[x^3 AiryAi[x], x]` and `Integrate[x AiryAiPrime[x], x]` are
+  written with `HypergeometricPFQ`.
+- `Integrate[x/(x^6 + 2), x]` is written with radicals instead of `RootSum`,
+  and `Integrate[x/(x^8 - 1), x]` with `ArcTan[x^(-2)]`.
+- `Integrate[ArcTan[2, x], x]` is `x*ArcTan[x/2] - Log[4 + x^2]`.
+- `SurvivalFunction` and `HazardFunction` of `ProductDistribution` with
+  components of limited support, and of `DirichletDistribution`.
+- `Solve[(1 + y)^(3/2) == c, y]` lists three solutions, and
+  `Solve[y^(3/2) == -8, y]` gives `-2 + (2*I)*Sqrt[3]`.
+- `Solve` reports `Solve::nsmet` for every equation it leaves, such as
+  `Sin[x] + x == Exp[x]`, and `Solve::ratnz` for inexact systems over the
+  integers.
+- `Simplify[1/a == 1/b]` is `b^(-1) == a^(-1)`, `Simplify[1/a + 1/b == c]` is
+  `c == a^(-1) + b^(-1)` and `Simplify[1/a < -1/b]` is `a*b*(a + b) < 0`.
+- Rows and columns of `BlockDiagonalMatrix` are sparse arrays.
+- `CoefficientRules[x^2 + y, {x, y^2}]` keeps the exponents of `y^2`.
+- `AsymptoticLess[x^a, 1/x, x -> Infinity]` is
+  `ConditionalExpression[False, a > -1]`.
+- `Product[k/2, {k, 1, n, k}]` is written with `Gamma` and `Sinh`.
+- `FactorSquareFree` of polynomials with machine numbers takes out the
+  leading coefficient.
+- `DSolve[{y'[m] == y[x], y[0] == 7}, y[x], x]` reports `DSolve::litarg`.
+- `FullSimplify[Gamma[x + 1] == x Gamma[x]]` is `True`, and equations keep
+  their terms positive on both sides: `FullSimplify[1/a - 1/b == c]` is
+  `b^(-1) + c == a^(-1)`.

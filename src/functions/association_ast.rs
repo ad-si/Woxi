@@ -1261,17 +1261,15 @@ fn key_set_op_assocs(
   };
   let mut all_assocs: Vec<Vec<(Expr, Expr)>> = Vec::new();
   for assoc in assocs {
-    match association_items(assoc) {
-      Some(items) => all_assocs.push(items),
-      _ => {
-        return Err(invalid_subject_message(
-          fname,
-          "invar",
-          "list of Associations or rules",
-          &args[0],
-          args,
-        ));
-      }
+    if let Some(items) = association_items(assoc) {
+      all_assocs.push(items);
+    } else {
+      let (tag, kind) = if fname == "KeyComplement" {
+        ("invrl", "Association or a list of rules")
+      } else {
+        ("invas", "Association or rule")
+      };
+      return Err(invalid_subject_message(fname, tag, kind, assoc, args));
     }
   }
   Ok(all_assocs)

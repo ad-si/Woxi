@@ -154,7 +154,8 @@ fn integer_shift_without_closed_form(
   };
   if contains_float(s)
     || matches!(s, Expr::Integer(k) if *k <= 1)
-    || !matches!(s, Expr::Identifier(_)) && !is_number_literal(s)
+    || !matches!(s, Expr::Identifier(_))
+      && !crate::functions::predicate_ast::is_numeric_q(s)
   {
     return None;
   }
@@ -339,6 +340,14 @@ pub fn hurwitz_zeta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && s_val > 0.0
   {
     return Ok(id_expr("ComplexInfinity"));
+  }
+
+  // (At a number such as Pi that is not written out nothing is decided.)
+  if matches!(a, Expr::Integer(0))
+    && expr_to_f64(s).is_none()
+    && crate::functions::predicate_ast::is_numeric_q(s)
+  {
+    return unevaluated();
   }
 
   if let Some(r) = zeta_bigfloat_args("HurwitzZeta", args) {
@@ -1875,6 +1884,15 @@ pub fn hurwitz_lerch_phi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let symbolic = || Ok(unevaluated("HurwitzLerchPhi", args));
   if args.len() != 3 {
     return symbolic();
+  }
+  // At z = 0 the first term is all there is.
+  if matches!(&args[0], Expr::Integer(0))
+    && matches!(&args[2], Expr::Integer(..=0))
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&pow2(
+      args[2].clone(),
+      times2(Expr::Integer(-1), args[1].clone()),
+    ));
   }
   // A non-positive integer third argument makes the k = -a term 0^-s,
   // which diverges for s > 0 and vanishes for s < 0 (leaving LerchPhi).

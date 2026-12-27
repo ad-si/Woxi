@@ -944,6 +944,48 @@ fn pdf_ast_direct(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// The components of a joint distribution of independent variables, each with
+/// its coordinate of `x`.
+fn components_at_point(
+  distribution: &Expr,
+  x: &Expr,
+) -> Option<Vec<(Expr, Expr)>> {
+  let (Expr::FunctionCall { name, args }, Expr::List(point)) =
+    (distribution, x)
+  else {
+    return None;
+  };
+  let components: Vec<Expr> = match (name.as_str(), args.as_slice()) {
+    ("ProductDistribution", _) => independent_components(distribution)?,
+    ("MultinormalDistribution", [Expr::List(means), Expr::List(rows)])
+      if means.len() == rows.len()
+        && matrix_symmetric_positive_definite(rows) != Some(false) =>
+    {
+      let mut components = Vec::with_capacity(rows.len());
+      for (i, (mean, row)) in means.iter().zip(rows).enumerate() {
+        let Expr::List(row) = row else {
+          return None;
+        };
+        if row.len() != rows.len()
+          || !row
+            .iter()
+            .enumerate()
+            .all(|(j, c)| i == j || is_expr_zero(c))
+        {
+          return None;
+        }
+        let deviation = eval(&call1("Sqrt", row[i].clone())).ok()?;
+        components
+          .push(call("NormalDistribution", vec![mean.clone(), deviation]));
+      }
+      components
+    }
+    _ => return None,
+  };
+  (components.len() == point.len() && !components.is_empty())
+    .then(|| components.into_iter().zip(point.iter().cloned()).collect())
+}
+
 /// `SurvivalFunction[dist, x] = 1 - CDF[dist, x]`.
 pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
@@ -957,6 +999,23 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       &args[0],
       survival_function_ast,
     );
+  }
+  if let Some(parts) = components_at_point(&args[0], &args[1]) {
+    let factors = parts
+      .iter()
+      .map(|(component, x)| {
+        survival_function_ast(&[component.clone(), x.clone()])
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+    let closed = !factors.iter().any(|f| {
+      matches!(f, Expr::FunctionCall { name, .. }
+        if name == "SurvivalFunction" || name == "Piecewise")
+    });
+    return if closed {
+      eval(&times(factors))
+    } else {
+      Ok(unevaluated("SurvivalFunction", args))
+    };
   }
   // wolframscript has no survivors below the range of this one.
   if matches!(&args[0], Expr::FunctionCall { name, .. }
@@ -1460,6 +1519,19 @@ pub fn hazard_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => return Ok(unevaluated(args)),
   };
   let x = args[1].clone();
+  if components_at_point(&args[0], &x).is_some() {
+    let survival = survival_function_ast(args)?;
+    let density = crate::evaluator::evaluate_function_call_ast("PDF", args)?;
+    let closed = |e: &Expr, head: &str| {
+      !matches!(e, Expr::FunctionCall { name, .. }
+        if name == head || name == "Piecewise")
+    };
+    return if closed(&survival, "SurvivalFunction") && closed(&density, "PDF") {
+      eval(&div2(density, survival))
+    } else {
+      Ok(unevaluated(args))
+    };
+  }
 
   // Standard normal: Sqrt[2/Pi]/(E^(x^2/2)*Erfc[x/Sqrt[2]])
   let is_std_normal = dist_name == "NormalDistribution"

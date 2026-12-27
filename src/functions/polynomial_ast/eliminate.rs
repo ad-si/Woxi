@@ -61,7 +61,14 @@ pub fn eliminate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   if let Some(result) = eliminate_by_basis(&equations, &vars_to_eliminate) {
-    return Ok(result);
+    // An equation in one other variable alone is solved for it.
+    let given = |x: &str| {
+      equations.iter().any(|e| {
+        contains_var(e, x)
+          && !vars_to_eliminate.iter().any(|v| contains_var(e, v))
+      })
+    };
+    return Ok(solved_for_symbol(&result, given).unwrap_or(result));
   }
 
   let mut eqs = equations;
@@ -90,6 +97,30 @@ pub fn eliminate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Multiple equations: join with And
     Ok(call("And", eqs))
   }
+}
+
+/// `c x == d` with rational numbers as `x == d/c`.
+fn solved_for_symbol(
+  equation: &Expr,
+  given: impl Fn(&str) -> bool,
+) -> Option<Expr> {
+  let (lhs, rhs) = extract_eq_sides(equation)?;
+  let factors = collect_multiplicative_factors(&lhs);
+  let [scale, x @ Expr::Identifier(name)] = factors.as_slice() else {
+    return None;
+  };
+  if !given(name) {
+    return None;
+  }
+  let (p, q) = crate::functions::math_ast::expr_to_rational(scale)?;
+  let (r, s) = crate::functions::math_ast::expr_to_rational(&rhs)?;
+  Some(self::equation(
+    x.clone(),
+    crate::functions::math_ast::make_rational(
+      r.checked_mul(q)?,
+      s.checked_mul(p)?,
+    ),
+  ))
 }
 
 /// The single equations of a system written with lists, `&&` and equations

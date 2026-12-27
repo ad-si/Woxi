@@ -297,6 +297,20 @@ pub fn dispatch_math_functions(
     {
       return Some(Ok(value.unwrap_or_else(|| unevaluated(name, args))));
     }
+    "PDF" | "CDF" | "SurvivalFunction" | "HazardFunction"
+      if let [
+        Expr::FunctionCall {
+          name: distribution, ..
+        },
+        x,
+      ] = args
+        && distribution == "SuzukiDistribution"
+        && crate::functions::math_ast::try_eval_to_f64(x).is_some_and(
+          |x| x < 0.0 || x == 0.0 && matches!(name, "CDF" | "SurvivalFunction"),
+        ) =>
+    {
+      return Some(Ok(Expr::Integer(i128::from(name == "SurvivalFunction"))));
+    }
     "Quantile" | "Quartiles" | "InterquartileRange" | "QuartileDeviation"
     | "QuartileSkewness" | "MedianDeviation"
       if super::arg_count::get_arg_count_range(name)
@@ -10521,6 +10535,14 @@ fn ranked_element(name: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => return stay(),
   };
   let Some(rank) = expr_to_i128(&args[1]) else {
+    if crate::functions::predicate_ast::is_numeric_q(&args[1]) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!(
+          "{name}::intm: Machine-sized integer expected at position {{}} in 2."
+        ),
+        &[&unevaluated(name, args)],
+      ));
+    }
     return stay();
   };
   let count = items.len() as i128;

@@ -3831,6 +3831,17 @@ pub fn dispatch_list_operations(
           _ => None,
         }
       };
+      if let (Expr::List(sizes), Some(Expr::List(offsets))) =
+        (&args[1], args.get(2))
+        && sizes.len() != offsets.len()
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "Partition::pttl: Partition arguments {} and {} must be the same \
+           length (since both are lists).",
+          &[&args[1], &args[2]],
+        ));
+        return uneval();
+      }
       // Partition[list, UpTo[n]] / Partition[list, UpTo[n], d] — sublists
       // of up to n elements at offsets d (n by default); the trailing
       // sublists may be short.
@@ -3867,21 +3878,36 @@ pub fn dispatch_list_operations(
       // Degenerate block size 0 with an explicit positive offset d yields
       // Floor[Length/d] + 1 empty blocks (Partition[{1,2,3}, 0, 1] ->
       // {{}, {}, {}, {}}), matching Wolfram. The 2-argument form still errors.
-      if args.len() == 3
-        && matches!(&args[1], Expr::Integer(0))
-        && let Some(d) = positive_machine(&args[2])
-      {
+      // An alignment leaves Ceiling[Length/d] of them.
+      let no_elements = |e: &Expr| {
+        matches!(e, Expr::Integer(0))
+          || matches!(e, Expr::List(items)
+            if matches!(items.as_slice(), [Expr::Integer(0)]))
+      };
+      if args.len() >= 3 && no_elements(&args[1]) {
+        let Some(d) = positive_machine(&args[2]) else {
+          ilsmp(3);
+          return uneval();
+        };
         let wrap = |elems: Vec<Expr>| -> Expr {
           match subject_head {
             Some(h) => call(h, elems),
             None => Expr::List(elems.into()),
           }
         };
-        let count = items.len() as i128 / d + 1;
+        let length = items.len() as i128;
+        let count = if args.len() == 3 {
+          length / d + 1
+        } else {
+          (length + d - 1) / d
+        };
         let blocks: Vec<Expr> = (0..count).map(|_| wrap(Vec::new())).collect();
         return Some(Ok(wrap(blocks)));
       }
-      if let Some(n) = positive_machine(&args[1]) {
+      if let Some(n) = positive_machine(&args[1])
+        && !matches!(args.get(2), Some(Expr::List(offsets))
+          if offsets.len() > 1 && offsets.iter().all(|d| positive_machine(d).is_some()))
+      {
         let d = if args.len() >= 3 {
           // A one-dimensional offset may be given as the list `{d}`.
           let offset = match &args[2] {
@@ -3918,7 +3944,13 @@ pub fn dispatch_list_operations(
       // Multi-dimensional form: Partition[tensor, {n1, n2, ...}, d]
       // partitions each dimension in turn with block sizes `n_i` and a
       // uniform offset `d`.
-      if let Expr::List(ns) = &args[1] {
+      let per_dimension = match (positive_machine(&args[1]), args.get(2)) {
+        (Some(_), Some(Expr::List(offsets))) => {
+          Some(Expr::List(vec![args[1].clone(); offsets.len()].into()))
+        }
+        _ => None,
+      };
+      if let Expr::List(ns) = per_dimension.as_ref().unwrap_or(&args[1]) {
         let Some(sizes) =
           ns.iter().map(positive_machine).collect::<Option<Vec<_>>>()
         else {
@@ -7563,6 +7595,15 @@ pub fn dispatch_list_operations(
         ));
         return Some(Ok(call));
       }
+      if let [_, Expr::List(sizes), Expr::List(origins), ..] = args
+        && sizes.len() != origins.len()
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          &format!("{name}::plen: {{}} and {{}} should have the same length."),
+          &[&args[1], &args[2]],
+        ));
+        return Some(Ok(unevaluated(name, args)));
+      }
       if args.len() == 2
         && let Some(n) = expr_to_i128(&args[1])
       {
@@ -9278,6 +9319,7 @@ pub fn dispatch_list_operations(
           match item {
             Expr::List(points) => points.iter().all(|p| {
               is_number(p)
+                || matches!(p, Expr::Identifier(i) if i == "I")
                 || crate::functions::math_ast::expr_to_rational(p).is_some()
             }),
             point => is_number(point),

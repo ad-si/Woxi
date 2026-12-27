@@ -1442,6 +1442,25 @@ pub fn power_range_ast(
     }
     crate::functions::math_ast::try_eval_to_f64(e)
   };
+  // Symbolic bounds in a numeric proportion: the powers up to it, times the
+  // lower one.
+  if call_args.len() == 2
+    && !is_numeric_q(min)
+    && !matches!(min, Expr::List(_))
+    && let Ok(ratio) = eval(call1("Simplify", div2(max.clone(), min.clone())))
+    && real_value(&ratio).is_some_and(|r| r > 0.0)
+  {
+    let powers = [Expr::Integer(1), ratio];
+    let powers = power_range_ast(&powers, &powers)?;
+    let Expr::List(terms) = &powers else {
+      return range_message();
+    };
+    return terms
+      .iter()
+      .map(|t| eval(times2(t.clone(), min.clone())))
+      .collect::<Result<Vec<_>, _>>()
+      .map(|terms| Expr::List(terms.into()));
+  }
   // The bounds are real numbers of one sign; the factor any number.
   let (Some(lo), Some(hi)) = (real_value(min), real_value(max)) else {
     return range_message();

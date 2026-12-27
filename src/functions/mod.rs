@@ -109,6 +109,7 @@ pub mod integrate_kernels;
 pub mod integrate_poles;
 pub mod integrate_refusals;
 pub mod integrate_singular;
+pub mod integrate_special;
 pub mod integrate_substitution;
 pub mod integrate_switches;
 pub mod interval_ast;

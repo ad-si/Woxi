@@ -1058,10 +1058,16 @@ pub fn dispatch_complex_and_special(
         Some(Expr::Integer(n)) => Some(*n),
         Some(Expr::Identifier(s)) if s == "Infinity" => None,
         None => None,
-        _ => {
-          return Some(Ok(unevaluated("ReplaceList", args)));
-        }
+        _ => Some(-1),
       };
+      if max_matches.is_some_and(|n| n < 0) {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "ReplaceList::innf: Non-negative integer or Infinity expected at \
+           position 3 in {}.",
+          &[&unevaluated("ReplaceList", args)],
+        ));
+        return Some(Ok(unevaluated("ReplaceList", args)));
+      }
       if max_matches == Some(0) {
         return Some(Ok(Expr::List(vec![].into())));
       }
@@ -16987,7 +16993,7 @@ fn compute_volume(expr: &Expr) -> Result<Expr, InterpreterError> {
         else {
           return Ok(call1("Volume", expr.clone()));
         };
-        if center.len() != radii.len() {
+        if center.len() != radii.len() || has_complex_radii(expr) {
           return Ok(call1("Volume", expr.clone()));
         }
         if radii.len() != 3 {
@@ -17106,7 +17112,21 @@ fn compute_volume(expr: &Expr) -> Result<Expr, InterpreterError> {
   Ok(call1("Volume", expr.clone()))
 }
 
+/// Whether `region` is an ellipsoid with a radius that is no real number.
+fn has_complex_radii(region: &Expr) -> bool {
+  matches!(region, Expr::FunctionCall { name, args }
+  if name == "Ellipsoid"
+    && matches!(args.get(1), Some(Expr::List(radii))
+      if radii.iter().any(|r| {
+        crate::functions::predicate_ast::is_numeric_q(r)
+          && crate::functions::math_ast::try_eval_to_f64(r).is_none()
+      })))
+}
+
 fn compute_area(expr: &Expr) -> Result<Expr, InterpreterError> {
+  if has_complex_radii(expr) {
+    return Ok(call1("Area", expr.clone()));
+  }
   match expr {
     Expr::FunctionCall { name, args } => match name.as_str() {
       "StadiumShape" if stadium_parts(args).is_some() => {
@@ -20870,6 +20890,19 @@ fn compute_circumsphere(expr: &Expr) -> Result<Expr, InterpreterError> {
   let uneval = || Ok(call1("Circumsphere", expr.clone()));
   if let Expr::FunctionCall { name, args } = expr {
     match (name.as_str(), args.as_slice()) {
+      // Points in spaces of different dimensions.
+      ("Triangle" | "Tetrahedron" | "Simplex", [Expr::List(points)])
+        if points.windows(2).any(|pair| {
+          matches!(pair, [Expr::List(p), Expr::List(q)] if p.len() != q.len())
+        }) =>
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Circumsphere::spec: ",
+          expr,
+          " is not a valid Circumsphere specification.",
+        ));
+        return uneval();
+      }
       ("Point", _) => {
         crate::emit_message(&crate::syntax::format_message_with_expr(
           "Circumsphere::indep: Circumsphere does not exist for ",
@@ -21348,6 +21381,9 @@ fn compute_insphere(expr: &Expr) -> Result<Expr, InterpreterError> {
             && pts[2].len() == 2
           {
             return insphere_triangle_2d(pts[0], pts[1], pts[2]);
+          }
+          if pts.len() == 3 && pts.iter().any(|p| p.len() != pts[0].len()) {
+            return invalid();
           }
         }
         Ok(call1("Insphere", expr.clone()))

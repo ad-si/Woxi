@@ -712,6 +712,15 @@ pub fn dispatch_predicate_functions(
         Expr::List(vs) => vs.to_vec(),
         x => vec![x.clone()],
       };
+      // Nothing is square free in a sum or a product, or a power of a sum.
+      let head = crate::evaluator::pattern_matching::get_expr_head;
+      if vars.iter().any(|v| {
+        matches!(head(v).as_str(), "Plus" | "Times")
+          || crate::functions::integrate_kernels::as_power(v)
+            .is_some_and(|(base, _)| head(base) == "Plus")
+      }) {
+        return Some(Ok(bool_expr(false)));
+      }
       for x in &vars {
         let derivative = match crate::evaluator::evaluate_function_call_ast(
           "D",

@@ -48,6 +48,7 @@ mod reduce_backend;
 mod reduce_integer_box;
 mod resultant;
 mod root_sum;
+mod rounding_conditions;
 mod simplify;
 pub(crate) use simplify::collect_variables;
 pub mod solve;
