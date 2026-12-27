@@ -51459,16 +51459,16 @@ fn fill_bare_picture(svg: &str) -> String {
     }
     let root = &head[head.rfind("<svg ")?..];
     let area = &svg[clip..];
-    let area = &area[area.find("<rect x=\"")?..];
+    let area = &area[area.find("<rect ")?..];
     let number = |attr: Option<&str>| attr?.parse::<f64>().ok();
     // The clip is in the picture's own units, which a magnified one is not
     // shown at.
     let mut view_box = find_svg_attr(root, "viewBox")?.split_whitespace();
     let (w, h) = (number(view_box.nth(2))?, number(view_box.next())?);
     let area = &area[..area.find('>')?];
-    // The clip of an explicit range reaches a little past the drawing area
-    // on both sides (see `EDGE_BLEED`); one that starts inside the area cuts
-    // the drawing short, so there is nothing to stretch to the edge.
+    // A clip may reach past the drawing area by the same amount on both
+    // sides (room for the outer half of a line along an explicit range's
+    // edge); the drawing area is what lies between.
     let (x, y) = (
       number(find_svg_attr(area, " x"))?,
       number(find_svg_attr(area, " y"))?,
