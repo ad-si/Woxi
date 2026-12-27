@@ -7777,7 +7777,7 @@ fn grid_wrapped_to_pane_width_in(
     match e {
       Expr::String(s) => s.clone(),
       Expr::FunctionCall { name, args }
-        if (is_style_wrapper(name) || name == "Tooltip")
+        if (is_style_wrapper(name) || is_hover_wrapper(name))
           && !args.is_empty() =>
       {
         atom_text(&args[0])
@@ -8540,9 +8540,11 @@ pub(crate) fn graphics_text_content(expr: &Expr) -> String {
     {
       graphics_text_content(&args[0])
     }
-    // A `Tooltip` shows its content; the hint appears only on hover.
+    // A `Tooltip`, `Mouseover` or `StatusArea` shows its content; the hint
+    // or hover appearance appears only while the pointer is over it.
     Expr::FunctionCall { name, args }
-      if (is_style_wrapper(name) || name == "Tooltip") && !args.is_empty() =>
+      if (is_style_wrapper(name) || is_hover_wrapper(name))
+        && !args.is_empty() =>
     {
       graphics_text_content(&args[0])
     }
@@ -22512,17 +22514,13 @@ fn render_primitive_smoothing_as_given(
         // It is measured like the box the offset positions, with scripts
         // at their reduced size and their markers drawing nothing, so a
         // panel never reaches past that box over what the label points at.
-        let glyphs_w = styled_text_width(
-          text,
-          styled_ranges,
-          fs,
-          box_line_em,
-          |_| 1.0,
-        ) * if style.font_weight == "bold" {
-          crate::functions::plot_padding::BOLD_WIDTH_SCALE
-        } else {
-          1.0
-        };
+        let glyphs_w =
+          styled_text_width(text, styled_ranges, fs, box_line_em, |_| 1.0)
+            * if style.font_weight == "bold" {
+              crate::functions::plot_padding::BOLD_WIDTH_SCALE
+            } else {
+              1.0
+            };
         let (m_left, m_right, m_bottom, m_top) =
           frame.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |f| f.margins);
         let panel_w = glyphs_w + m_left + m_right;
@@ -32613,9 +32611,13 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
           }
         }
 
-        // Tooltip[content, tip] → render content (the tip only shows on
-        // hover in the Wolfram FrontEnd, which static SVG can't do)
-        "Tooltip" if !args.is_empty() => expr_to_svg_markup(&args[0]),
+        // Tooltip[content, tip], Mouseover[content, over] and
+        // StatusArea[content, text] → render content (the tip, the hover
+        // appearance and the status text only show on hover in the Wolfram
+        // FrontEnd, which static SVG can't do)
+        "Tooltip" | "Mouseover" | "StatusArea" if !args.is_empty() => {
+          expr_to_svg_markup(&args[0])
+        }
 
         // `TextCell[label, …]` is a cell showing `label`; wrapped in
         // `TraditionalForm` it shows that same text.
@@ -33625,8 +33627,11 @@ pub fn estimate_display_width(expr: &Expr) -> f64 {
         }
         other => estimate_display_width(other),
       },
-      // Tooltip[content, tip] → width of content (tip is hover-only)
-      "Tooltip" | "TextCell" if !args.is_empty() => {
+      // Tooltip[content, tip] → width of content (tip is hover-only), and
+      // likewise for `Mouseover` and `StatusArea`
+      "Tooltip" | "Mouseover" | "StatusArea" | "TextCell"
+        if !args.is_empty() =>
+      {
         estimate_display_width(&args[0])
       }
       // Number-display wrappers estimate the width of their *rendered* form
@@ -43245,6 +43250,13 @@ fn span_origin(rows: &[Vec<Expr>], i: usize, j: usize) -> (usize, usize) {
 /// interpreted at display time), so every display path treats them alike.
 pub(crate) fn is_style_wrapper(name: &str) -> bool {
   name == "Style" || name == "StyleForm"
+}
+
+/// Whether `name` is a wrapper whose extra arguments show only while the
+/// pointer is over its content (`Tooltip[c, tip]`, `Mouseover[c, over]`,
+/// `StatusArea[c, text]`), so a static rendering shows just `c`.
+pub(crate) fn is_hover_wrapper(name: &str) -> bool {
+  matches!(name, "Tooltip" | "Mouseover" | "StatusArea")
 }
 
 /// Whether a `Style` directive selects traditional typesetting: the named
