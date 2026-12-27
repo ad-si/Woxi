@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- Woxi Studio widens a control panel beside the output for sliders and setter
+    bars captioned by a `Row` (`Row[{"scale ", Control[…]}]`), whose values
+    and last choices used to be squeezed off the panel.
+- Woxi Studio no longer cuts off the longest labels of stored checkbox lists.
+- `NDSolve` accepts a range `{t, tmax}` whose end is held in a variable again
+    instead of taking it for two independent variables.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,

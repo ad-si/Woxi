@@ -11317,6 +11317,26 @@ Round[N[closed] - N[numeric], 10^-6]"
 mod ndsolve {
   use super::*;
 
+  // `{t, span}` with the end of the range held in a variable is a range
+  // from the initial condition, not a list of two independent variables
+  // (which was refused with `NDSolve::dvlen`).
+  #[test]
+  fn two_element_range_with_a_symbolic_end() {
+    clear_state();
+    for (setup, open, close) in [
+      ("span = 2;", "", ""),
+      ("", "Block[{span = 2}, ", "]"),
+      ("", "Module[{span = 2}, ", "]"),
+    ] {
+      let code = format!(
+        "{setup} {open}s = NDSolve[{{u'[t] == v[t], v'[t] == -u[t], \
+         u[0] == 1, v[0] == 0}}, {{u, v}}, {{t, span}}]; \
+         Round[10^4 {{u[span], v[span]}} /. First[s]]{close}"
+      );
+      assert_eq!(interpret(&code).unwrap(), "{-4161, -9093}", "{code}");
+    }
+  }
+
   // A plot re-evaluates its held expression at every sample point; an
   // NDSolve call in it is solved once per plot (Demonstration
   // ReactionPathsOfWeiPraterComplexReactionNetworks plots 18 of them).
