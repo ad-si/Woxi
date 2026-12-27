@@ -12580,10 +12580,12 @@ World Bank year rather than WL's rounded estimate. Yearly series are
 returned as `TimeSeries[{{{year}, value}, …}]` (WL: a `TimeSeries` over
 `DateObject`s). The further indicators (`"BirthRateFraction"`,
 `"LifeExpectancy"`, `"PovertyFraction"`, sub-populations, trade and
-national-account figures, …; see `scripts/gen_country_indicators.py`) are
-the latest World Bank year and so also differ from WL's curated values;
+national-account figures, land use, government finance, military spending,
+…; see `scripts/gen_country_indicators.py`) are
+the latest World Bank year and so also differ from WL's curated values
+(`"GovernmentDebt"` is the World Bank's central-government debt);
 WL properties without a World Bank counterpart (radio stations, airports,
-military, …) return `Missing["NotAvailable", prop]`. The shape and polygon properties come from Natural Earth's
+median age, military-age populations, …) return `Missing["NotAvailable", prop]`. The shape and polygon properties come from Natural Earth's
 1:110m outlines, coarser than WL's and with their own nesting, so tests over
 their point structure (`SchematicCoordinates`, `{"Shape", …}`) differ.
 `"SchematicPolygon"` is a bare `Polygon[{{lon, lat}, …}]` where WL's is

@@ -996,6 +996,46 @@ mod country_data_tests {
       .unwrap(),
       "Missing[NotAvailable]"
     );
+    // Land use, government finance, military spending, electricity and
+    // HIV figures, with their units.
+    assert_eq!(
+      interpret(
+        "QuantityUnit[CountryData[\"France\", #]] & /@ \
+          {\"ArableLandArea\", \"CropsLandArea\", \"IrrigatedLandArea\", \
+           \"WaterArea\", \"MilitaryExpenditures\", \"GovernmentExpenditures\", \
+           \"GovernmentReceipts\", \"GovernmentSurplus\", \
+           \"ElectricityConsumption\", \"HIVAIDSPopulation\"}"
+      )
+      .unwrap(),
+      "{Kilometers^2, Kilometers^2, Kilometers^2, Kilometers^2, \
+       USDollars/Years, USDollars/Years, USDollars/Years, USDollars/Years, \
+       (Hours*Kilowatts)/Years, People}"
+    );
+    assert_eq!(
+      interpret("QuantityUnit[CountryData[\"India\", \"GovernmentDebt\"]]")
+        .unwrap(),
+      "USDollars"
+    );
+    assert_eq!(
+      interpret(
+        "Map[With[{v = CountryData[\"Germany\", #]}, \
+          {Head[v], 0 < v < 1}] &, \
+          {\"ArableLandFraction\", \"CropsLandFraction\", \
+           \"IrrigatedLandFraction\", \"MilitaryExpenditureFraction\"}]"
+      )
+      .unwrap(),
+      "{{Real, True}, {Real, True}, {Real, True}, {Real, True}}"
+    );
+    // Parts of the area stay below the whole: arable land and water.
+    assert_eq!(
+      interpret(
+        "And @@ Thread[QuantityMagnitude[CountryData[\"Brazil\", #]] & /@ \
+          {\"ArableLandArea\", \"WaterArea\"} < \
+          QuantityMagnitude[CountryData[\"Brazil\", \"Area\"]]]"
+      )
+      .unwrap(),
+      "True"
+    );
     // Pairing two indicators over all countries, dropping missing data.
     assert_eq!(
       interpret(
