@@ -397,6 +397,9 @@ pub fn dispatch_evaluation_control(
     "HypergeometricDistribution" if args.len() == 3 => {
       return Some(Ok(unevaluated("HypergeometricDistribution", args)));
     }
+    "FisherHypergeometricDistribution" if args.len() == 4 => {
+      return Some(Ok(unevaluated("FisherHypergeometricDistribution", args)));
+    }
     "BinormalDistribution" if (1..=3).contains(&args.len()) => {
       return Some(Ok(unevaluated("BinormalDistribution", args)));
     }
@@ -1001,9 +1004,11 @@ pub fn dispatch_evaluation_control(
                 raw_bytes.push(*n as u8);
               }
               _ => {
-                crate::emit_message(
-                  "ByteArray::lend: The argument at position 1 in ByteArray[...] should be a vector of unsigned byte values or a Base64-encoded string.",
-                );
+                crate::emit_message(&crate::syntax::format_message_with_expr(
+                  "ByteArray::batd: Elements in ",
+                  &args[0],
+                  " are not unsigned byte values.",
+                ));
                 return Some(Ok(unevaluated("ByteArray", args)));
               }
             }
@@ -1018,9 +1023,9 @@ pub fn dispatch_evaluation_control(
           if engine.decode(s).is_ok() {
             return Some(Ok(call1("ByteArray", Expr::String(s.clone()))));
           }
-          crate::emit_message(
-            "ByteArray::lend: The argument at position 1 in ByteArray[...] should be a vector of unsigned byte values or a Base64-encoded string.",
-          );
+          crate::emit_message(&format!(
+            "ByteArray::lend: The argument at position 1 in ByteArray[{s}] should be a vector of unsigned byte values or a Base64-encoded string."
+          ));
           return Some(Ok(unevaluated("ByteArray", args)));
         }
         _ => {
@@ -1252,25 +1257,16 @@ pub fn dispatch_evaluation_control(
         return Some(evaluate_expr_to_expr(&args[3]));
       }
     }
-    // Trace[expr] — minimal implementation: return
-    // {HoldForm[original], HoldForm[evaluated]} when the two differ,
-    // or {} when evaluation is idempotent, matching wolframscript.
-    "Trace" if args.len() == 1 => {
-      let original = args[0].clone();
-      let evaluated = match crate::evaluator::evaluate_expr_to_expr(&original) {
-        Ok(v) => v,
-        Err(e) => return Some(Err(e)),
-      };
-      // Compare via printed form since Expr doesn't implement PartialEq.
-      let orig_str = expr_to_string(&original);
-      let eval_str = expr_to_string(&evaluated);
-      if orig_str == eval_str {
-        return Some(Ok(Expr::List(vec![].into())));
-      }
-      let wrap = |e: Expr| call1("HoldForm", e);
-      return Some(Ok(Expr::List(
-        vec![wrap(original), wrap(evaluated)].into(),
-      )));
+    // `Trace[expr]` and `Trace[expr, form]`; options are not supported.
+    "Trace"
+      if args.len() == 1
+        || (args.len() == 2
+          && !matches!(
+            args[1],
+            Expr::Rule { .. } | Expr::RuleDelayed { .. }
+          )) =>
+    {
+      return Some(super::trace::trace_ast(args));
     }
     // Stack[] - return the current evaluation stack as a list of strings.
     // Exclude the outermost entry (which is the 'Stack' call itself) so that
@@ -1311,8 +1307,10 @@ fn release_hold_rec(e: &Expr) -> Expr {
       }
     }
     Expr::FunctionCall { name, args }
-      if matches!(name.as_str(), "HoldForm" | "HoldPattern")
-        && args.len() == 1 =>
+      if matches!(
+        name.as_str(),
+        "HoldForm" | "HoldCompleteForm" | "HoldPattern"
+      ) && args.len() == 1 =>
     {
       args[0].clone()
     }

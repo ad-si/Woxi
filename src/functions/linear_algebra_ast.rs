@@ -17,7 +17,8 @@ pub use symmetrized::{
   curl_of_gradient, hodge_dual_ast, levi_civita_tensor_symmetrized_ast,
   map_symmetrized_array, symmetrize_ast, symmetrized_array_ast,
   symmetrized_array_part, symmetrized_array_property,
-  symmetrized_array_rules_ast, tensor_symmetry_ast, tensor_wedge_ast,
+  symmetrized_array_rules_ast, tensor_symmetry_ast,
+  tensor_symmetry_of_slots_ast, tensor_wedge_ast,
 };
 use symmetrized::{
   is_symmetrized_array, symmetrized_array_call, symmetrized_array_parts,
@@ -90,6 +91,50 @@ fn try_invert(matrix: &[Vec<Expr>]) -> Option<Vec<Vec<Expr>>> {
     }
     Err(_) => None,
   }
+}
+
+/// Whether two vectors of numbers have only vanishing 2×2 minors.
+pub(crate) fn are_parallel(u: &[Expr], v: &[Expr]) -> bool {
+  let product = |a: &Expr, b: &Expr| times2(a.clone(), b.clone());
+  u.iter()
+    .chain(v)
+    .all(crate::functions::predicate_ast::is_numeric_q)
+    && (0..u.len()).all(|i| {
+      (0..i).all(|j| {
+        matches!(
+          crate::evaluator::evaluate_expr_to_expr(&minus2(
+            product(&u[i], &v[j]),
+            product(&u[j], &v[i]),
+          )),
+          Ok(Expr::Integer(0) | Expr::Real(0.0))
+        )
+      })
+    })
+}
+
+/// Reports a first argument that is a list but no nonempty rectangular matrix
+/// (`::matrix`) and tells whether it did.
+pub(crate) fn reports_no_matrix(name: &str, args: &[Expr]) -> bool {
+  let Expr::List(rows) = &args[0] else {
+    return false;
+  };
+  let width = |r: &Expr| match r {
+    Expr::List(cells) => Some(cells.len()),
+    _ => None,
+  };
+  if !rows.is_empty()
+    && rows
+      .iter()
+      .all(|r| width(r).is_some() && width(r) == width(&rows[0]))
+  {
+    return false;
+  }
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{name}::matrix: Argument "),
+    &args[0],
+    " at position 1 is not a nonempty rectangular matrix.",
+  ));
+  true
 }
 
 /// PseudoInverse[matrix] - Moore-Penrose pseudoinverse
@@ -2025,17 +2070,94 @@ pub fn array_dot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return unevaluated();
   }
-  // The contraction depth must be a non-negative integer.
+  let (a, b) = (&args[0], &args[1]);
+  // The contraction depth must be a non-negative integer, or a list of the
+  // pairs of levels to contract.
   let k = match &args[2] {
     Expr::Integer(n) if *n >= 0 => *n as usize,
-    _ => return unevaluated(),
+    Expr::Identifier(s)
+      if !crate::functions::predicate_ast::is_numeric_q(&args[2])
+        && !crate::evaluator::functions::is_builtin_symbol(s) =>
+    {
+      return unevaluated();
+    }
+    spec => {
+      let pairs = match spec {
+        Expr::List(pairs) => pairs
+          .iter()
+          .map(|pair| match pair {
+            Expr::List(levels) => match &levels[..] {
+              [Expr::Integer(i), Expr::Integer(j)] => Some((*i, *j)),
+              _ => None,
+            },
+            _ => None,
+          })
+          .collect::<Option<Vec<_>>>(),
+        _ => None,
+      };
+      let distinct = |levels: Vec<i128>| {
+        levels
+          .iter()
+          .enumerate()
+          .all(|(i, l)| !levels[..i].contains(l))
+      };
+      let Some(pairs) = pairs.filter(|p| {
+        distinct(p.iter().map(|(i, _)| *i).collect())
+          && distinct(p.iter().map(|(_, j)| *j).collect())
+      }) else {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "ArrayDot::bspec: ",
+          spec,
+          " is not a valid ArrayDot specification.",
+        ));
+        return unevaluated();
+      };
+      let (Some(da), Some(db)) = (tensor_dims(a), tensor_dims(b)) else {
+        return unevaluated();
+      };
+      let outside = |level: i128, rank: usize| {
+        (!(1..=rank as i128).contains(&level)).then_some((level, rank))
+      };
+      if let Some((level, rank)) = pairs
+        .iter()
+        .find_map(|(i, j)| outside(*i, da.len()).or(outside(*j, db.len())))
+      {
+        crate::emit_message(&format!(
+          "ArrayDot::lspec: The level specification {level} should be an \
+           integer between 1 and {rank}."
+        ));
+        return unevaluated();
+      }
+      let product = call("TensorProduct", vec![a.clone(), b.clone()]);
+      if pairs.is_empty() {
+        return crate::evaluator::evaluate_expr_to_expr(&product);
+      }
+      let levels = pairs
+        .iter()
+        .map(|(i, j)| {
+          Expr::List(
+            vec![Expr::Integer(*i), Expr::Integer(*j + da.len() as i128)]
+              .into(),
+          )
+        })
+        .collect::<Vec<_>>();
+      return crate::evaluator::evaluate_expr_to_expr(&call(
+        "TensorContract",
+        vec![product, Expr::List(levels.into())],
+      ));
+    }
   };
-  let (a, b) = (&args[0], &args[1]);
   let (Some(da), Some(db)) = (tensor_dims(a), tensor_dims(b)) else {
     return unevaluated();
   };
 
   // k may not exceed the depth (rank) of either array.
+  let symbolic = |e: &Expr, d: &[usize]| {
+    d.is_empty() && !crate::functions::predicate_ast::is_numeric_q(e)
+  };
+  if symbolic(a, &da) || symbolic(b, &db) {
+    return unevaluated();
+  }
   if k > da.len() || k > db.len() {
     let bad = if k > da.len() { a } else { b };
     crate::emit_message(&crate::syntax::format_message_with_expr(
@@ -3341,6 +3463,7 @@ pub fn tr_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // level is rejected with Tr::intnz, matching wolframscript.
   let level: Option<usize> = if args.len() == 3 {
     match expr_to_i128(&args[2]) {
+      _ if matches!(&args[2], Expr::Identifier(i) if i == "Infinity") => None,
       Some(n) if n >= 1 => Some(n as usize),
       Some(_) => {
         crate::emit_message(&crate::syntax::format_message_with_expr(
@@ -4690,6 +4813,17 @@ pub fn fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::functions::calculus_ast::emit_invalid_variable("General", bad);
     return Ok(unevaluated("Fit", args));
   }
+  if crate::evaluator::dispatch::argument_messages::infinite_or_indeterminate_entry(
+    &args[0],
+  )
+  .is_some()
+  {
+    crate::emit_message(
+      "Fit::fitm: Unable to solve for the fit parameters; the design matrix \
+       is nonrectangular, non-numerical or could not be inverted.",
+    );
+    return Ok(unevaluated("Fit", args));
+  }
   // No basis functions: nothing to fit (wolframscript never returns).
   if matches!(&args[1], Expr::List(b) if b.is_empty()) {
     return Ok(unevaluated("Fit", args));
@@ -4856,12 +4990,15 @@ pub fn fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
-  // Build Plus expression
-  if terms.len() == 1 {
-    Ok(terms.into_iter().next().unwrap())
+  // The combination is an ordinary sum: like wolframscript, it evaluates,
+  // so a basis function with a numeric factor (`LaguerreL[2, x]` is
+  // `(2 - 4 x + x^2)/2`) absorbs it and the terms come in canonical order.
+  let combination = if terms.len() == 1 {
+    terms.into_iter().next().unwrap()
   } else {
-    Ok(plus(terms))
-  }
+    plus(terms)
+  };
+  evaluate_expr_to_expr(&combination)
 }
 
 thread_local! {
@@ -14002,7 +14139,19 @@ pub fn dihedral_angle_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let v1p = perp(&v1)?;
   let v2p = perp(&v2)?;
-  vector_angle_ast(&[v1p, v2p])
+  let angle = vector_angle_ast(&[v1p, v2p])?;
+  // It is the angle from v1 to v2 around the edge, up to a full turn.
+  let volume = evaluate_expr_to_expr(&call1(
+    "Det",
+    Expr::List(vec![edge, v1, v2].into()),
+  ))?;
+  if crate::functions::math_ast::try_eval_to_f64(&volume)
+    .is_some_and(|v| v < 0.0)
+  {
+    let turn = times2(Expr::Integer(2), id_expr("Pi"));
+    return evaluate_expr_to_expr(&minus2(turn, angle));
+  }
+  Ok(angle)
 }
 
 /// SolidAngle[p, {u1, …, ud}] — the solid angle at point `p` spanned by the
@@ -14122,6 +14271,11 @@ fn triangularize_ast(args: &[Expr], upper: bool) -> Expr {
 
   let nrows = rows.len();
   let mut result_rows = Vec::with_capacity(nrows);
+  // A matrix with machine numbers gets machine zeros.
+  let inexact = rows.iter().any(|row| {
+    matches!(row, Expr::List(cols)
+      if cols.iter().any(|c| matches!(c, Expr::Real(_))))
+  });
 
   for (i, row) in rows.iter().enumerate() {
     match row {
@@ -14138,6 +14292,8 @@ fn triangularize_ast(args: &[Expr], upper: bool) -> Expr {
           };
           if keep {
             new_cols.push(elem.clone());
+          } else if inexact {
+            new_cols.push(Expr::Real(0.0));
           } else {
             new_cols.push(Expr::Integer(0));
           }
@@ -17903,6 +18059,16 @@ pub fn design_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Integer(0));
   }
 
+  // The data points have the same number of coordinates.
+  let size = |d: &Expr| match d {
+    Expr::List(items) => Some(items.len()),
+    _ => None,
+  };
+  if data.iter().any(|d| size(d) != size(&data[0])) {
+    emit_fit_data_failure("DesignMatrix", &args[0]);
+    return Ok(unevaluated("DesignMatrix", args));
+  }
+
   // Every data point needs one coordinate per variable (a 1-D list has
   // one, its position) besides the response.
   let var_count = match &args[2] {
@@ -19841,6 +20007,13 @@ pub fn ldl_decomposition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     for item in rules {
       let Some((lhs, rhs)) = rule_parts(item) else {
+        // The matrix is looked at first.
+        let first = ldl_decomposition_ast(&args[..1])?;
+        if matches!(&first, Expr::FunctionCall { name, .. }
+          if name == "LDLDecomposition")
+        {
+          return Ok(unevaluated());
+        }
         crate::emit_message(&crate::syntax::format_message_pieces(&[
           crate::syntax::MessagePiece::Text(
             "LDLDecomposition::nonopt: Options expected (instead of "
@@ -21089,6 +21262,9 @@ pub fn linear_solve_modulus_ast(
   let rows = a.len();
   let cols = a[0].len();
   if b_cols.iter().any(|b| b.len() != rows) {
+    crate::emit_message(
+      "LinearSolve::lslc: Coefficient matrix and target vector(s) or matrix do not have the same dimensions.",
+    );
     return Ok(la_unevaluated("LinearSolve", args));
   }
   let mut solutions: Vec<Vec<i128>> = Vec::new();

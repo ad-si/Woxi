@@ -204,7 +204,15 @@ pub fn resolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     "Exists" => {
       let reduced = crate::evaluator::evaluate_expr_to_expr(&call(
         "Reduce",
-        vec![cond.clone(), Expr::Identifier(var.clone())],
+        if over_reals {
+          vec![
+            cond.clone(),
+            Expr::Identifier(var.clone()),
+            Expr::Identifier("Reals".to_string()),
+          ]
+        } else {
+          vec![cond.clone(), Expr::Identifier(var.clone())]
+        },
       ))?;
       match &reduced {
         Expr::Identifier(s) if s == "False" => truth(false),

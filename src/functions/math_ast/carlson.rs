@@ -526,8 +526,14 @@ fn rf_exact(
     if expr_equal(others[0], others[1]) {
       return Some(pi_over_2sqrt(others[0]));
     }
-    // R_F(0, y, z) = Pi/2 R_K(y, z) — needs R_K, left symbolic.
-    return None;
+    // R_F(0, y, z) = Pi/2 R_K(y, z).
+    return Some(crate::evaluator::evaluate_expr_to_expr(&div2(
+      times2(
+        const_expr("Pi"),
+        call("CarlsonRK", vec![others[0].clone(), others[1].clone()]),
+      ),
+      Expr::Integer(2),
+    )));
   }
   // Two equal nonzero arguments collapse to R_C[distinct, repeated].
   if is_exact_num(a) && is_exact_num(b) && is_exact_num(c) {

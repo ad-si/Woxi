@@ -126,6 +126,11 @@ pub fn abs_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         {
           pulled.push(size);
           simplified = true;
+        } else if let Some((base, exponent)) = as_power(f)
+          && is_strictly_positive_real(base)
+        {
+          pulled.push(pow(base.clone(), call1("Re", exponent.clone())));
+          simplified = true;
         } else {
           kept.push((*f).clone());
         }
@@ -751,6 +756,27 @@ pub fn sign_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
   }
+  // An exact number with a real and an imaginary part, such as `Pi + 2 I`:
+  // z / Abs[z].
+  if crate::functions::predicate_ast::is_numeric_q(&args[0])
+    && !contains_inexact_real(&args[0])
+    && let Some((re, im)) =
+      crate::evaluator::dispatch::complex_and_special::split_real_imag_symbolic(
+        &args[0],
+      )
+    && numeric_real_sign(&re).is_some()
+    && matches!(numeric_real_sign(&im), Some(NumericSign::Known(s)) if s != 0)
+  {
+    let square = |e: Expr| pow(e, Expr::Integer(2));
+    let norm = crate::evaluator::evaluate_expr_to_expr(&plus(vec![
+      square(re),
+      square(im),
+    ]))?;
+    return crate::evaluator::evaluate_expr_to_expr(&div2(
+      args[0].clone(),
+      make_sqrt(norm),
+    ));
+  }
   // An arbitrary-precision complex number is z / Abs[z] at its precision,
   // and an imaginary one exactly `I` or `-I` (`Sign[3.`20 I]` is `I`).
   if !crate::functions::math_ast::jacobi::contains_machine_real(&args[0])
@@ -836,9 +862,46 @@ pub fn sign_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         } else if is_imaginary_unit(f) {
           pulled.push(id_expr("I"));
           simplified = true;
+        } else if crate::functions::predicate_ast::is_numeric_q(f)
+          || power_with_real_exponent(f).is_some()
+        {
+          // (A number whose sign is not known stays with the rest.)
+          let sign = sign_ast(std::slice::from_ref(*f))?;
+          if matches!(&sign, Expr::FunctionCall { name, .. } if name == "Sign")
+          {
+            kept.push((*f).clone());
+          } else {
+            pulled.push(sign);
+            simplified = true;
+          }
         } else {
           kept.push((*f).clone());
         }
+      }
+      // With a machine number, `I` is the machine complex `0. + 1.*I`.
+      let machine = factors.iter().any(|f| matches!(f, Expr::Real(_)));
+      let is_i = |e: &Expr| matches!(e, Expr::Identifier(n) if n == "I");
+      if machine
+        && !kept.is_empty()
+        && pulled.iter().filter(|e| is_i(e)).count() == 1
+        && pulled
+          .iter()
+          .all(|e| is_i(e) || matches!(e, Expr::Integer(_)))
+      {
+        let negative = pulled
+          .iter()
+          .filter(|e| matches!(e, Expr::Integer(-1)))
+          .count();
+        let im = if negative % 2 == 1 { -1.0 } else { 1.0 };
+        let sign = crate::evaluator::evaluate_expr_to_expr(&call1(
+          "Sign",
+          if kept.len() == 1 {
+            kept.remove(0)
+          } else {
+            times(kept)
+          },
+        ))?;
+        return Ok(times(vec![machine_complex_result(0.0, im), sign]));
       }
       if simplified {
         let mut all = pulled;
@@ -1829,6 +1892,50 @@ fn reject_non_real_base(head: &str, args: &[Expr]) -> Option<Expr> {
 }
 
 /// Surd[x, n] - Real-valued nth root
+/// `Surd[c x, n]` for a number `c`: the root of its absolute value comes out,
+/// and so does its sign for an odd `n` (`-2^(1/3) Surd[x, 3]`).
+fn surd_of_scaled(
+  base: &Expr,
+  n: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  if n < 2 {
+    return Ok(None);
+  }
+  let (numbers, rest): (Vec<Expr>, Vec<Expr>) =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(base)
+      .into_iter()
+      .partition(|f| try_eval_to_f64(f).is_some());
+  if numbers.is_empty() || rest.is_empty() {
+    return Ok(None);
+  }
+  let evaluate = crate::evaluator::evaluate_expr_to_expr;
+  let number = evaluate(&times(numbers))?;
+  let negative = try_eval_to_f64(&number).is_some_and(|v| v < 0.0);
+  let size = if negative {
+    evaluate(&neg(number.clone()))?
+  } else {
+    number
+  };
+  let unit = matches!(size, Expr::Integer(1));
+  let odd = n % 2 != 0;
+  if unit && !(negative && odd) {
+    return Ok(None);
+  }
+  let mut inner = evaluate(&times(rest))?;
+  if negative && !odd {
+    inner = evaluate(&neg(inner))?;
+  }
+  let mut factors = vec![];
+  if negative && odd {
+    factors.push(Expr::Integer(-1));
+  }
+  if !unit {
+    factors.push(pow(size, make_rational(1, n)));
+  }
+  factors.push(call("Surd", vec![inner, Expr::Integer(n)]));
+  evaluate(&times(factors)).map(Some)
+}
+
 pub fn surd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return Err(InterpreterError::EvaluationError(
@@ -1882,6 +1989,9 @@ pub fn surd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // needed, and `E`, `Pi`, `1/8` and `Sqrt[2]` have one even though they are
   // not plain numbers.
   let Some(x) = try_eval_to_f64(base) else {
+    if let Some(result) = surd_of_scaled(base, n)? {
+      return Ok(result);
+    }
     return Ok(unevaluated("Surd", args));
   };
   let power = |b: Expr| -> Result<Expr, InterpreterError> {
@@ -2218,6 +2328,21 @@ fn rounded_to_infinite_step(
       crate::evaluator::evaluate_function_call_ast(
         "Times",
         &[Expr::Integer(0), step.clone()],
+      )
+      .map(Some)
+    }
+    // `x/0` is infinite and `0 ComplexInfinity` indeterminate.
+    [x, step]
+      if crate::functions::predicate_ast::is_numeric_q(x)
+        && matches!(try_eval_to_f64(step), Some(s) if s == 0.0) =>
+    {
+      let quotient = crate::evaluator::evaluate_function_call_ast(
+        "Divide",
+        &[x.clone(), step.clone()],
+      )?;
+      crate::evaluator::evaluate_function_call_ast(
+        "Times",
+        &[step.clone(), quotient],
       )
       .map(Some)
     }
@@ -2743,6 +2868,22 @@ pub fn round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       );
     }
 
+    // So does a step that only is a number of machine precision, whose
+    // zero parts stay.
+    if let Some((_, im)) = try_extract_complex_float(&eval_a)
+      && im != 0.0
+      && let Some((x, _)) = try_extract_complex_float(&eval_x)
+    {
+      let (re, im) = try_extract_complex_float(&eval_a).unwrap_or((0.0, im));
+      let size = re * re + im * im;
+      let (qr, qi) = (x * re / size, -x * im / size);
+      let (nr, ni) = (qr.round_ties_even(), qi.round_ties_even());
+      return Ok(super::numeric_utils::machine_complex_result(
+        re * nr - im * ni + 0.0,
+        re * ni + im * nr + 0.0,
+      ));
+    }
+
     // A Rational step: a * Round[x/a], exact like the step.
     if let Expr::FunctionCall { name, args: rargs } = &eval_a
       && name == "Rational"
@@ -2927,7 +3068,7 @@ fn is_complex_number(expr: &Expr) -> bool {
 /// Mod[m, n] - Modulus, or Mod[m, n, d] with offset
 /// Is `expr` an infinite quantity (`Infinity`, `-Infinity`, `ComplexInfinity`
 /// or any `DirectedInfinity`)?
-fn is_infinite_expr(expr: &Expr) -> bool {
+pub(crate) fn is_infinite_expr(expr: &Expr) -> bool {
   matches!(expr, Expr::Identifier(n) | Expr::Constant(n)
     if n == "Infinity" || n == "ComplexInfinity")
     || is_neg_infinity(expr)
@@ -2953,11 +3094,14 @@ fn infinite_mod_quotient(
   if m_inf {
     // An infinite divisor as well leaves nothing determined either way.
     if n_inf || !quotient {
-      crate::emit_message(if quotient {
+      crate::emit_message(&if quotient {
         "Infinity::indet: Indeterminate expression 0 Infinity encountered."
+          .to_string()
       } else {
-        "Infinity::indet: Indeterminate expression Infinity - Infinity \
-         encountered."
+        crate::syntax::format_message_slots(
+          "Infinity::indet: Indeterminate expression {} - {} encountered.",
+          &[m, m],
+        )
       });
       return Some(indet());
     }
@@ -2972,6 +3116,13 @@ fn infinite_mod_quotient(
       Expr::Integer(if flip { -1 } else { 1 }),
     ]));
     return Some(divided);
+  }
+  if !quotient && matches!(n, Expr::Identifier(s) if s == "ComplexInfinity") {
+    crate::emit_message(
+      "Infinity::indet: Indeterminate expression 0 ComplexInfinity \
+       encountered.",
+    );
+    return Some(indet());
   }
   // Finite dividend, infinite divisor: nothing is taken away.
   Some(Ok(if quotient {
@@ -3028,6 +3179,10 @@ pub fn mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // 3-argument form: Mod[m, n, d] = m - n * Floor[(m - d) / n]
   if args.len() == 3 {
+    if is_infinite_expr(&args[0]) && !is_infinite_expr(&args[2]) {
+      return infinite_mod_quotient(false, &args[0], &args[1])
+        .unwrap_or_else(|| Ok(unevaluated("Mod", args)));
+    }
     return mod3_ast(&args[0], &args[1], &args[2]);
   }
 
@@ -3293,7 +3448,18 @@ fn mod3_ast(m: &Expr, n: &Expr, d: &Expr) -> Result<Expr, InterpreterError> {
       mod_indet_message(&[m.clone(), n.clone(), d.clone()]);
       return Ok(id_expr("Indeterminate"));
     }
-    let result = a - b * ((a - c) / b).floor();
+    let quotient = ((a - c) / b).floor();
+    // An inexact offset only decides which multiple is taken off.
+    if !mod_contains_machine_real(m)
+      && !mod_contains_machine_real(n)
+      && quotient.abs() < 1e15
+    {
+      return crate::evaluator::evaluate_expr_to_expr(&minus2(
+        m.clone(),
+        times2(n.clone(), Expr::Integer(quotient as i128)),
+      ));
+    }
+    let result = a - b * quotient;
     // Reached only when an operand is an inexact machine real, so the result
     // stays Real even when it is a whole number (Mod[6., 3, 0] = 0., not 0).
     return Ok(Expr::Real(result));
@@ -3646,6 +3812,13 @@ pub fn integer_exponent_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::Integer(b) => BigInt::from(*b),
       Expr::BigInteger(b) => b.clone(),
       // A non-integer base is invalid: emit IntegerExponent::ibase.
+      other
+        if !crate::functions::predicate_ast::is_numeric_q(other)
+          || !crate::syntax::contains_inexact(other)
+            && expr_to_rational(other).is_none() =>
+      {
+        return Ok(unevaluated("IntegerExponent", args));
+      }
       _ => {
         emit_integer_exponent_ibase(&args[1]);
         return Ok(unevaluated("IntegerExponent", args));
@@ -3887,6 +4060,12 @@ pub fn fractional_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "FractionalPart expects exactly 1 argument".into(),
     ));
+  }
+  if let Some(r) = crate::functions::interval_ast::map_monotonic_interval(
+    "FractionalPart",
+    &args[0],
+  ) {
+    return Ok(r);
   }
   // FractionalPart of an integer-valued expression is 0. IntegerPart, Floor,
   // Ceiling, and Round always return integers, so the fractional part of any
@@ -4297,7 +4476,15 @@ pub fn cube_root_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(rejected) = reject_non_real_base("CubeRoot", args) {
     return Ok(rejected);
   }
-  surd_ast(&[args[0].clone(), Expr::Integer(3)])
+  let root = surd_ast(&[args[0].clone(), Expr::Integer(3)])?;
+  // A call that nothing came out of stays under its own name.
+  if matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Times")
+    && matches!(&root, Expr::FunctionCall { name, args: parts }
+      if name == "Surd" && crate::evaluator::expr_equal(&parts[0], &args[0]))
+  {
+    return Ok(unevaluated("CubeRoot", args));
+  }
+  Ok(root)
 }
 
 // ─── Subdivide ─────────────────────────────────────────────────────
@@ -4633,8 +4820,25 @@ pub fn find_divisions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     || !matches!(&args[1], Expr::Integer(_) | Expr::List(_))
     || matches!(&args[1], Expr::Integer(n) if *n < 1)
     || matches!(&args[0], Expr::List(ends)
-      if ends.iter().any(|e| !crate::functions::predicate_ast::is_numeric_q(e)))
+    if ends.iter().any(|e| {
+      !crate::functions::predicate_ast::is_numeric_q(e)
+        || crate::functions::predicate_ast::is_complex_number(e)
+    }))
   {
+    if let Expr::List(ends) = &args[0]
+      && let Some(complex) = ends
+        .iter()
+        .find(|e| crate::functions::predicate_ast::is_complex_number(e))
+    {
+      for comparison in ["Less", "LessEqual"] {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          &format!(
+            "{comparison}::nord: Invalid comparison with {{}} attempted."
+          ),
+          &[complex],
+        ));
+      }
+    }
     let mut shown = args.to_vec();
     if shown.len() == 2 {
       shown.push(Expr::Integer(10));
@@ -4674,6 +4878,17 @@ pub fn find_divisions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return unevaluated();
   };
   let (min, max) = (rat_reduce(min.0, min.1), rat_reduce(max.0, max.1));
+  // The ends may come in either order, and a single point is its own division.
+  if min == max && matches!(range[0], Expr::Integer(_)) {
+    return Ok(Expr::List(vec![range[0].clone()].into()));
+  }
+  if rat_to_f64(min) > rat_to_f64(max) {
+    let mut swapped = args.to_vec();
+    let mut ends = range.to_vec();
+    ends.swap(0, 1);
+    swapped[0] = Expr::List(ends.into());
+    return find_divisions_ast(&swapped);
+  }
 
   // A symbolic spacing unit such as Pi: the divisions are integer multiples
   // of it, chosen in units of dx.

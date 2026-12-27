@@ -1912,10 +1912,13 @@ fn graph_render(
     let i = node_idx.index();
     let (x, y) = positions[i];
 
-    // `VertexRenderingFunction` replaces the shape, the fill color and
-    // the label alike: whatever it returns is the whole vertex.
+    // `VertexRenderingFunction` replaces the shape and the fill color:
+    // whatever it returns is the whole marker. A label asked for with
+    // `VertexLabeling -> True` (or `VertexLabels`) is still set beside it,
+    // also when `VertexRenderingFunction -> None` leaves the marker out.
+    let mut rendered_marker = false;
     match &vertex_render {
-      Some(VertexRender::Hidden) => continue,
+      Some(VertexRender::Hidden) => {}
       Some(VertexRender::Func(f)) => {
         let point = Expr::List(
           vec![
@@ -1939,102 +1942,109 @@ fn graph_render(
             render_scale,
             render_center,
           ));
-          continue;
+          rendered_marker = true;
         }
       }
       None => {}
     }
-
-    // `VertexShapeFunction -> f` hands the drawing of the vertex to `f`.
-    if let Some(f) = &vertex_shape_func {
-      let (cx, cy) = to_caller((x, y));
-      let point = pair(cx, cy);
-      let name = unwrap_vertex_style(&vertices[i]).0.clone();
-      let diameter = vertex_radius * 2.0 / coord_scale;
-      let size = pair(diameter, diameter);
-      if let Ok(drawn) =
-        crate::functions::list_helpers_ast::apply_func_to_n_args(
-          f,
-          &[point, name, size],
-        )
-      {
-        primitives.push(Expr::List(vec![to_internal(drawn)].into()));
-        if vertex_labels {
-          push_vertex_label(
-            &mut primitives,
-            &vertices[i],
-            x,
-            y,
-            vertex_radius,
-            base_style.is_some(),
-            vertex_label_style.as_deref().unwrap_or_default(),
-          );
-        }
-        continue;
-      }
-    }
-
-    // `VertexShape` replaces the default disk with a rendered picture
-    // (typically a nested `Graph[…]`) inset at the vertex's position.
-    let shape = vertex_shape_rules
-      .iter()
-      .find(|(target, _)| vertex_matches_rule(&vertices[i], target))
-      .map(|(_, s)| s.clone())
-      .or_else(|| vertex_shape_default.clone());
     // How far from its center the vertex's drawing reaches, which is where
     // its label goes.
     let mut radius = vertex_radii[i];
-    if let Some(shape) = shape
-      && let Some((inset, half_size)) =
-        vertex_shape_inset(&shape, x, y, vertex_radii[i], explicit_vertex_size)
-    {
-      radius = half_size;
-      // A sized picture takes up its vertex's whole square in the drawing,
-      // however much of that square the picture itself leaves blank.
-      if explicit_vertex_size {
-        let r = vertex_radii[i];
-        primitives.push(Expr::List(
-          vec![
-            call1("Opacity", Expr::Integer(0)),
-            call1("EdgeForm", id_expr("None")),
-            call(
-              "Rectangle",
-              vec![
-                Expr::List(vec![Expr::Real(x - r), Expr::Real(y - r)].into()),
-                Expr::List(vec![Expr::Real(x + r), Expr::Real(y + r)].into()),
-              ],
-            ),
-          ]
-          .into(),
-        ));
-      }
-      // The picture stands in for the marker only: the vertex keeps its
-      // label.
-      primitives.push(inset);
-    } else {
-      // Emit this vertex's fill color: per-vertex Style[] override wins over
-      // the VertexStyle option, which itself wins over the Wolfram default.
-      let fill_for_v: &Color = v_fill.as_ref().unwrap_or(&default_fill);
-      let vertex_start = primitives.len();
-      primitives.push(fill_for_v.to_expr());
-      // The vertex's own `Style[…]` directives apply to its marker only.
-      let own_style = style_directives(&vertices[i]);
-      if !own_style.is_empty() {
-        primitives.extend(own_style.iter().cloned());
+    let marker_hidden = matches!(vertex_render, Some(VertexRender::Hidden));
+    if !rendered_marker && !marker_hidden {
+      // `VertexShapeFunction -> f` hands the drawing of the vertex to `f`.
+      if let Some(f) = &vertex_shape_func {
+        let (cx, cy) = to_caller((x, y));
+        let point = pair(cx, cy);
+        let name = unwrap_vertex_style(&vertices[i]).0.clone();
+        let diameter = vertex_radius * 2.0 / coord_scale;
+        let size = pair(diameter, diameter);
+        if let Ok(drawn) =
+          crate::functions::list_helpers_ast::apply_func_to_n_args(
+            f,
+            &[point, name, size],
+          )
+        {
+          primitives.push(Expr::List(vec![to_internal(drawn)].into()));
+          if vertex_labels {
+            push_vertex_label(
+              &mut primitives,
+              &vertices[i],
+              x,
+              y,
+              vertex_radius,
+              base_style.is_some(),
+              vertex_label_style.as_deref().unwrap_or_default(),
+            );
+          }
+          continue;
+        }
       }
 
-      let shape_name = vertex_shape_name_rules
+      // `VertexShape` replaces the default disk with a rendered picture
+      // (typically a nested `Graph[…]`) inset at the vertex's position.
+      let shape = vertex_shape_rules
         .iter()
         .find(|(target, _)| vertex_matches_rule(&vertices[i], target))
-        .map(|(_, s)| s.as_str())
-        .or(vertex_shape.as_deref());
-      primitives.push(match vertex_points {
-        Some(half) => fixed_vertex_primitive(shape_name, x, y, half),
-        None => vertex_shape_primitive(shape_name, x, y, vertex_radii[i]),
-      });
-      if !own_style.is_empty() {
-        let scoped: Vec<Expr> = primitives.drain(vertex_start..).collect();
-        primitives.push(Expr::List(scoped.into()));
+        .map(|(_, s)| s.clone())
+        .or_else(|| vertex_shape_default.clone());
+      if let Some(shape) = shape
+        && let Some((inset, half_size)) = vertex_shape_inset(
+          &shape,
+          x,
+          y,
+          vertex_radii[i],
+          explicit_vertex_size,
+        )
+      {
+        radius = half_size;
+        // A sized picture takes up its vertex's whole square in the drawing,
+        // however much of that square the picture itself leaves blank.
+        if explicit_vertex_size {
+          let r = vertex_radii[i];
+          primitives.push(Expr::List(
+            vec![
+              call1("Opacity", Expr::Integer(0)),
+              call1("EdgeForm", id_expr("None")),
+              call(
+                "Rectangle",
+                vec![
+                  Expr::List(vec![Expr::Real(x - r), Expr::Real(y - r)].into()),
+                  Expr::List(vec![Expr::Real(x + r), Expr::Real(y + r)].into()),
+                ],
+              ),
+            ]
+            .into(),
+          ));
+        }
+        // The picture stands in for the marker only: the vertex keeps its
+        // label.
+        primitives.push(inset);
+      } else {
+        // Emit this vertex's fill color: per-vertex Style[] override wins over
+        // the VertexStyle option, which itself wins over the Wolfram default.
+        let fill_for_v: &Color = v_fill.as_ref().unwrap_or(&default_fill);
+        let vertex_start = primitives.len();
+        primitives.push(fill_for_v.to_expr());
+        // The vertex's own `Style[…]` directives apply to its marker only.
+        let own_style = style_directives(&vertices[i]);
+        if !own_style.is_empty() {
+          primitives.extend(own_style.iter().cloned());
+        }
+
+        let shape_name = vertex_shape_name_rules
+          .iter()
+          .find(|(target, _)| vertex_matches_rule(&vertices[i], target))
+          .map(|(_, s)| s.as_str())
+          .or(vertex_shape.as_deref());
+        primitives.push(match vertex_points {
+          Some(half) => fixed_vertex_primitive(shape_name, x, y, half),
+          None => vertex_shape_primitive(shape_name, x, y, vertex_radii[i]),
+        });
+        if !own_style.is_empty() {
+          let scoped: Vec<Expr> = primitives.drain(vertex_start..).collect();
+          primitives.push(Expr::List(scoped.into()));
+        }
       }
     }
 
@@ -2054,7 +2064,7 @@ fn graph_render(
       // `Placed[label, Tooltip]` draws no label: hovering the vertex's
       // marker (the primitive just drawn) shows it instead.
       if placement == "Tooltip" {
-        if let Some(marker) = primitives.pop() {
+        if !marker_hidden && let Some(marker) = primitives.pop() {
           primitives.push(call("Tooltip", vec![marker, label]));
         }
         continue;
@@ -3082,11 +3092,27 @@ fn tree_children(
   root: usize,
 ) -> Option<Vec<Vec<usize>>> {
   let n = graph.node_count();
-  let adj = edge_order_adjacency(graph);
-  let edges = adj.iter().map(Vec::len).sum::<usize>() / 2;
+  let edges = edge_order_adjacency(graph)
+    .iter()
+    .map(Vec::len)
+    .sum::<usize>()
+    / 2;
   if edges + 1 != n {
     return None;
   }
+  spanning_tree_children(graph, root)
+}
+
+/// The children of every vertex in the breadth-first spanning tree of the
+/// graph, read without edge directions, from `root`: each vertex hangs
+/// from the first neighbor (in edge order) of the layer above that reaches
+/// it. `None` when some vertex cannot be reached from `root`.
+fn spanning_tree_children(
+  graph: &DiGraph<usize, RenderEdgeData>,
+  root: usize,
+) -> Option<Vec<Vec<usize>>> {
+  let n = graph.node_count();
+  let adj = edge_order_adjacency(graph);
   let mut children = vec![Vec::new(); n];
   let mut seen = vec![false; n];
   seen[root] = true;
@@ -3103,6 +3129,67 @@ fn tree_children(
     }
   }
   (reached == n).then_some(children)
+}
+
+/// Moves vertices of a longest-path layering (`layer`, every edge of
+/// `forward` pointing to a later layer) to shorten the edges, as the
+/// layering of Wolfram's layered drawings does: a vertex with at least as
+/// many edges (counting repeated ones) to its successors as from its
+/// predecessors slides down until it sits right above its nearest
+/// successor, and one with more from its predecessors slides up right
+/// below the lowest of them. A chain from a source thus hangs right above
+/// where it joins the rest, instead of starting on the top layer with a
+/// long edge down. Every move shortens the edges in total or (a tie) goes
+/// down, so the passes end; the layers are then renumbered from 0.
+fn shorten_layered_edges(
+  graph: &DiGraph<usize, RenderEdgeData>,
+  forward: &[Vec<usize>],
+  layer: &mut [usize],
+) {
+  let n = layer.len();
+  let mut out: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
+  let mut inc: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
+  for e in graph.edge_references() {
+    let (s, d) = (e.source().index(), e.target().index());
+    if s == d || !forward[s].contains(&d) {
+      continue;
+    }
+    match out[s].iter_mut().find(|(w, _)| *w == d) {
+      Some((_, count)) => *count += 1,
+      None => out[s].push((d, 1)),
+    }
+    match inc[d].iter_mut().find(|(u, _)| *u == s) {
+      Some((_, count)) => *count += 1,
+      None => inc[d].push((s, 1)),
+    }
+  }
+  let weight =
+    |edges: &[(usize, usize)]| -> usize { edges.iter().map(|&(_, c)| c).sum() };
+  let mut changed = true;
+  while changed {
+    changed = false;
+    for v in 0..n {
+      let (w_out, w_in) = (weight(&out[v]), weight(&inc[v]));
+      if w_out >= w_in
+        && let Some(nearest) = out[v].iter().map(|&(w, _)| layer[w]).min()
+        && nearest > layer[v] + 1
+      {
+        layer[v] = nearest - 1;
+        changed = true;
+      } else if w_in > w_out
+        && let Some(lowest) = inc[v].iter().map(|&(u, _)| layer[u]).max()
+        && lowest + 1 < layer[v]
+      {
+        layer[v] = lowest + 1;
+        changed = true;
+      }
+    }
+  }
+  if let Some(&top) = layer.iter().min() {
+    for l in layer.iter_mut() {
+      *l -= top;
+    }
+  }
 }
 
 /// A tidy drawing of a rooted tree (in the spirit of Reingold and
@@ -3207,7 +3294,9 @@ fn spread_in_order(wanted: &[f64]) -> Vec<f64> {
 ///
 /// A tree (edge directions aside) is drawn tidily from its root — the
 /// given one, else the one vertex nothing points at, else the center —
-/// see [`tidy_tree`]. Any other graph gets a layered-digraph drawing:
+/// see [`tidy_tree`]; so is the breadth-first spanning tree of any graph
+/// whose plain-line drawing names its root (a `TreePlot`). Any other graph
+/// gets a layered-digraph drawing:
 /// every vertex one layer below the longest chain of edges leading to it
 /// (breadth-first from `root` when one is given), vertices ordered within
 /// a layer by the mean position of their neighbors to keep crossings
@@ -3284,9 +3373,17 @@ fn layered_layout(
     && !plain_lines
     && sources.len() > 1
     && graph.edge_references().all(|e| e.weight().directed);
-  if !several_directed_sources
-    && let Some(children) = tree_children(graph, tree_root)
-  {
+  // `TreePlot` from a root draws a graph that is not a tree by the
+  // breadth-first spanning tree from that root: the tree edges hang
+  // tidily, the others are drawn across between the vertices they join.
+  let children = if several_directed_sources {
+    None
+  } else if root.is_some() && plain_lines {
+    spanning_tree_children(graph, tree_root)
+  } else {
+    tree_children(graph, tree_root)
+  };
+  if let Some(children) = children {
     let tidy = tidy_tree(&children, tree_root);
     let deepest = tidy.iter().map(|p| p.1 as usize).max().unwrap_or(0);
     let offsets = layer_offsets(layer_size, deepest);
@@ -3405,6 +3502,7 @@ fn layered_layout(
         }
       }
     }
+    shorten_layered_edges(graph, &forward, &mut layer);
   }
   for l in &mut layer {
     if *l == usize::MAX {
@@ -3797,6 +3895,39 @@ pub(crate) fn computed_graph_embedding(
 /// with springs; the exact cutoff in between is not documented.
 const MAX_TIDY_TREE_VERTICES: usize = 32;
 
+/// The most vertices a directed acyclic graph may have for the automatic
+/// layout to put it in layers; larger ones get a spring-electrical
+/// embedding. Wolfram's front end layers such graphs of 34 and 42 vertices
+/// and spring embeds ones of 51 and 140; the exact cutoff in between is not
+/// documented.
+const MAX_LAYERED_DAG_VERTICES: usize = 50;
+
+/// Whether two edges of `graph` join the same pair of distinct vertices
+/// (in either direction).
+fn has_parallel_edges(graph: &DiGraph<usize, RenderEdgeData>) -> bool {
+  let mut pairs = std::collections::HashSet::new();
+  graph.edge_references().any(|e| {
+    let (s, d) = (e.source().index(), e.target().index());
+    s != d && !pairs.insert((s.min(d), s.max(d)))
+  })
+}
+
+/// A copy of `graph` that keeps only the first edge joining each pair of
+/// vertices (in either direction), the vertices unchanged.
+fn without_parallel_edges(
+  graph: &DiGraph<usize, RenderEdgeData>,
+) -> DiGraph<usize, RenderEdgeData> {
+  let mut pairs = std::collections::HashSet::new();
+  graph.filter_map(
+    |_, &node| Some(node),
+    |idx, edge| {
+      let (s, d) = graph.edge_endpoints(idx)?;
+      let (s, d) = (s.index(), d.index());
+      pairs.insert((s.min(d), s.max(d))).then(|| edge.clone())
+    },
+  )
+}
+
 /// Whether every pair of distinct vertices of `graph` is adjacent and at
 /// least one pair is joined by several edges (antiparallel or repeated).
 fn is_complete_multigraph(graph: &DiGraph<usize, RenderEdgeData>) -> bool {
@@ -3852,6 +3983,18 @@ fn compute_layout(
         _ => (graph_center(graph), false),
       }
     };
+    // Repeated edges (the same step listed once per walk that takes it)
+    // do not change the shape: a chain of such bundles is still laid out
+    // as a path.
+    if tree_children(graph, root).is_none() && has_parallel_edges(graph) {
+      let simple = without_parallel_edges(graph);
+      if let Some(children) = tree_children(&simple, root) {
+        let branching_root = rooted && children[root].len() > 1;
+        if !branching_root && let Some(pts) = path_positions(&simple) {
+          return from_source(pts, rooted.then_some(root));
+        }
+      }
+    }
     if let Some(children) = tree_children(graph, root) {
       // A path lies along a horizontal line, from the end that comes
       // first among the vertices — unless its edges all lead away from a
@@ -3859,7 +4002,7 @@ fn compute_layout(
       // above them like any other tree.
       let branching_root = rooted && children[root].len() > 1;
       if !branching_root && let Some(pts) = path_positions(graph) {
-        return pts;
+        return from_source(pts, rooted.then_some(root));
       }
       // A large tree would crowd its deepest layers into a sliver, so
       // Wolfram spreads it out with a spring-electrical embedding instead
@@ -3891,6 +4034,7 @@ fn compute_layout(
     // circle.
     let small_single_cycle = n <= 8 && graph.edge_count() <= n;
     if !plain_lines
+      && n <= MAX_LAYERED_DAG_VERTICES
       && (rooted || !small_single_cycle)
       && graph.edge_references().all(|e| e.weight().directed)
       && !petgraph::algo::is_cyclic_directed(graph)
@@ -4497,6 +4641,18 @@ fn path_positions(
     }
   }
   Some(pts)
+}
+
+/// A path of [`path_positions`] turned so that it runs from `source`, the
+/// one vertex its directed edges leave from, when that is one of its ends.
+fn from_source(pts: Vec<(f64, f64)>, source: Option<usize>) -> Vec<(f64, f64)> {
+  let last = pts.len() as f64 - 1.0;
+  match source {
+    Some(s) if pts.get(s).is_some_and(|p| p.0 == last) && last > 0.0 => {
+      pts.into_iter().map(|(x, y)| (last - x, y)).collect()
+    }
+    _ => pts,
+  }
 }
 
 /// The vertex of smallest eccentricity (the first such), treating every
@@ -7645,6 +7801,15 @@ pub fn find_hamiltonian_cycle_ast(
     a.sort_by_key(|x| x.0);
   }
 
+  // A single vertex is a cycle without edges, and one undirected edge is
+  // not walked back and forth.
+  if n == 1 {
+    return Ok(Expr::List(vec![empty].into()));
+  }
+  if n == 2 && raw_edges.len() == 1 {
+    return Ok(empty);
+  }
+
   // Greedy DFS from vertex 0 recording the traversal edges.
   let mut visited = vec![false; n];
   let mut path: Vec<(usize, usize, bool)> = Vec::new(); // (from, to, directed)
@@ -8343,13 +8508,6 @@ pub fn mean_neighbor_degree_ast(
   Ok(Expr::List(out.into()))
 }
 
-fn collect_directives(expr: &Expr) -> Vec<Expr> {
-  match expr {
-    Expr::FunctionCall { name, args } if name == "Directive" => args.to_vec(),
-    _ => vec![expr.clone()],
-  }
-}
-
 /// The directives one part's style rule (`edge -> style`) gives it:
 /// `Directive[d1, d2]` and a list `{d1, d2}` both stand for their
 /// members, however deeply they nest.
@@ -8404,7 +8562,7 @@ fn split_style_rules(expr: &Expr) -> (Vec<(Expr, Expr)>, Vec<Expr>) {
       Some((pattern, replacement)) => {
         rules.push((pattern.clone(), replacement.clone()));
       }
-      None => directives.extend(collect_directives(&item)),
+      None => directives.extend(rule_directives(&item)),
     }
   }
   (rules, directives)
@@ -10148,6 +10306,11 @@ fn weighted_adjacency_graph_core(
     [Expr::List(m)] => (None, m),
     [Expr::List(v), Expr::List(m)] => (Some(v.clone()), m),
     // A matrix followed by anything else is not this function's form.
+    [m, w]
+      if is_matrix(m) && crate::functions::predicate_ast::is_numeric_q(w) =>
+    {
+      return matsq(2);
+    }
     [m, _] if is_matrix(m) => return unevaluated(args),
     [_, m] if !matches!(m, Expr::List(_)) => return matsq(2),
     [_, _] => {
@@ -10450,6 +10613,13 @@ pub fn find_minimum_cost_flow_ast(
     Expr::List(rows) if !rows.is_empty() => rows,
     _ => return Ok(unevaluated(args)),
   };
+  // Nothing has to flow from a vertex to itself.
+  if let (Expr::Integer(s), Expr::Integer(t)) = (&args[1], &args[2])
+    && s == t
+    && (1..=matrix.len() as i128).contains(s)
+  {
+    return Ok(Expr::Integer(0));
+  }
   let n = matrix.len();
   let mut all_integer = true;
   let mut cost = vec![vec![0.0f64; n]; n];
@@ -11594,7 +11764,8 @@ pub fn highlight_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 // earlier-position endpoint first — matching wolframscript for generator
 // graphs (CycleGraph, PetersenGraph, ...). Note: wolframscript's edge
 // display order for explicitly-constructed graphs is an igraph artifact
-// that is not replicated.
+// that is not replicated. Subgraph[g, vertices, opts] passes the trailing
+// Graph options on to the resulting graph.
 pub fn subgraph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("Subgraph", args);
   // Subgraph[{e1, e2, …}, vs]: the edge list (rules or edges) stands for
@@ -11613,7 +11784,9 @@ pub fn subgraph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       args[0].clone(),
     ))?;
     if matches!(&g, Expr::FunctionCall { name, .. } if name == "Graph") {
-      return subgraph_ast(&[g, args[1].clone()]);
+      let mut new_args = vec![g];
+      new_args.extend(args[1..].iter().cloned());
+      return subgraph_ast(&new_args);
     }
     return Ok(unevaluated());
   }
@@ -11683,13 +11856,12 @@ pub fn subgraph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if !has_directed {
     edges.sort_by_key(|(k, _)| *k);
   }
-  Ok(call(
-    "Graph",
-    vec![
-      Expr::List(sub_vertices.into()),
-      Expr::List(edges.into_iter().map(|(_, e)| e).collect::<Vec<_>>().into()),
-    ],
-  ))
+  let mut graph_args = vec![
+    Expr::List(sub_vertices.into()),
+    Expr::List(edges.into_iter().map(|(_, e)| e).collect::<Vec<_>>().into()),
+  ];
+  graph_args.extend(args[2..].iter().cloned());
+  Ok(call("Graph", graph_args))
 }
 
 /// KirchhoffGraph[m] / KirchhoffGraph[vertices, m] — build the graph whose
@@ -13542,9 +13714,9 @@ pub fn graph_accessor_ast(
     let mut out: Vec<usize> = pairs
       .iter()
       .filter_map(|&(a, b)| {
-        if a == v && b != v {
+        if a == v {
           Some(b)
-        } else if b == v && a != v {
+        } else if b == v {
           Some(a)
         } else {
           None
@@ -13975,7 +14147,7 @@ pub(crate) fn graph3d_to_graphics3d(expr: &Expr) -> Option<Expr> {
         .find(|(target, _)| vertex_matches_rule(v, target))
         .map_or_else(
           || default_vertex_style.clone(),
-          |(_, s)| collect_directives(s),
+          |(_, s)| rule_directives(s),
         );
       group.push(call("Sphere", vec![point(p), Expr::Real(radius)]));
       Expr::List(group.into())

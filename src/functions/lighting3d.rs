@@ -11,10 +11,14 @@
 //!   The highlight only appears where the light reaches the face.
 //! - Faces are lit two-sided: a normal pointing away from the viewer is
 //!   turned round first.
-//! - A `"Directional"` light at a single point `p` shines from `p` toward
-//!   the origin of `p`'s own coordinate system, so `ImageScaled[{2, 0, 2}]`
-//!   is the direction `{1, 0, 1}` in the camera frame (x right, y up, z
-//!   toward the viewer) whatever the size of the picture.
+//! - A `"Directional"` light at `ImageScaled[p]` shines from `p` toward the
+//!   origin of the camera frame, so `ImageScaled[{2, 0, 2}]` is the
+//!   direction `{1, 0, 1}` in it (x right, y up, z toward the viewer)
+//!   whatever the size of the picture. One at a point `{x, y, z}` of the
+//!   scene shines toward the middle of the scene's box instead: in a
+//!   Demonstration snapshot white light from `{0, 0, 2}` over the box
+//!   `{{-2.5, 2.5}, {-.5, 2.5}, {-.5, .5}}`, with 0.65 ambient, lights a
+//!   face turned to -y by 1.098 = 0.65 + {0, -1, 0}·{0, -1, 2}/√5.
 //! - That camera frame is centered on the eye and measured in lengths of
 //!   the scene's longest side (the `ViewPoint` unit), so a `"Point"` light
 //!   at `ImageScaled[{0, 0, 0}]` is a headlight. `GraphPlot3D`'s
@@ -38,7 +42,8 @@ pub(crate) enum LightPoint {
   /// `ImageScaled[{x, y, z}]`: x across the picture, y up it, z toward
   /// the viewer, from the eye, in lengths of the scene's longest side.
   View([f64; 3]),
-  /// The middle of the scene, where a `"Spot"` light points by default.
+  /// The middle of the scene, where a `"Spot"` light and a
+  /// `"Directional"` one placed in the scene point by default.
   Center,
 }
 
@@ -275,9 +280,8 @@ impl Lighting {
           let items = match l {
             Light::Ambient(c) => vec![s("Ambient"), rgb(*c)],
             Light::Directional { color, from, to } => {
-              let origin = matches!(to,
-                LightPoint::View(v) | LightPoint::World(v) if *v == [0.0; 3]);
-              let target = if origin {
+              let default_target = *to == default_target(from);
+              let target = if default_target {
                 point(from)
               } else {
                 Expr::List(vec![point(from), point(to)].into())
@@ -328,6 +332,16 @@ pub(crate) fn neutral_lighting() -> &'static Lighting {
 /// [`Lighting::plot_theme`], shared.
 pub(crate) fn theme_surface(index: usize) -> &'static (Rgb, f64, Lighting) {
   &THEME[index % THEME.len()]
+}
+
+/// Where a `"Directional"` light at `from` points when no target is given:
+/// the middle of the scene, or the origin of the camera frame for a light
+/// fixed to the view.
+fn default_target(from: &LightPoint) -> LightPoint {
+  match from {
+    LightPoint::World(_) => LightPoint::Center,
+    LightPoint::View(_) | LightPoint::Center => LightPoint::View([0.0; 3]),
+  }
 }
 
 fn parse_rgb(expr: &Expr) -> Option<Rgb> {
@@ -395,10 +409,7 @@ fn parse_light(expr: &Expr) -> Option<Light> {
     ("Ambient", 2) => Some(Light::Ambient(color)),
     ("Directional", 3) => {
       let (from, to) = parse_light_pair(&items[2])?;
-      let to = to.unwrap_or(match from {
-        LightPoint::World(_) => LightPoint::World([0.0; 3]),
-        LightPoint::View(_) | LightPoint::Center => LightPoint::View([0.0; 3]),
-      });
+      let to = to.unwrap_or_else(|| default_target(&from));
       Some(Light::Directional { color, from, to })
     }
     ("Point", 3 | 4) => {

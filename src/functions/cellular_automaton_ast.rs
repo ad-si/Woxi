@@ -850,8 +850,8 @@ fn steps_message(spec: &Expr, dimension: usize) -> Option<String> {
     );
   }
   if parse_tspec(time).is_none()
-    && matches!(time, Expr::List(items)
-      if items.iter().any(|i| matches!(i, Expr::Identifier(_) | Expr::Real(_))))
+    && matches!(time, Expr::List(items) if items.iter().any(no_step)
+      || matches!(&items[..], [_, _, Expr::Integer(..=0)]))
   {
     return say(
       "CellularAutomaton::offtg: Temporal offset specification {} should be \
@@ -1365,6 +1365,16 @@ fn flat_list_of_rows(
 /// Upper bound on the number of returned states — far beyond any sensible
 /// use, but keeps a typo like 10^12 steps from exhausting memory.
 const MAX_STATES: usize = 100_000;
+
+/// Something in a temporal specification that is no whole number.
+fn no_step(e: &Expr) -> bool {
+  match e {
+    Expr::List(items) => items.iter().any(no_step),
+    Expr::Identifier(_) | Expr::Real(_) => true,
+    Expr::FunctionCall { name, .. } => name == "Rational",
+    _ => false,
+  }
+}
 
 /// Parse a `tspec` — the first element of the `{tspec, xspec, …}` step spec
 /// (or the whole third argument when that is a bare integer). Returns the

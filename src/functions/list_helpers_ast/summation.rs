@@ -1249,6 +1249,9 @@ fn outer_iteration_values(specs: &[Expr]) -> Option<(String, Vec<Expr>)> {
 }
 
 pub fn product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if is_list_over_nothing(args) {
+    return Ok(Expr::Integer(1));
+  }
   if let Some(result) = trivial_iteration(args, "Product")? {
     return Ok(result);
   }
@@ -1263,6 +1266,27 @@ pub fn product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some(value) = doubling_product(args) {
     return Ok(value);
+  }
+  // Without end, a factor of zero leaves zero, and a product that vanishes
+  // is a machine number where its factors are.
+  if let [body, Expr::List(spec)] = args
+    && let [Expr::Identifier(_), _, end] = &spec[..]
+    && crate::functions::calculus_ast::is_infinity(end)
+  {
+    let factor =
+      crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(body))?;
+    if matches!(factor, Expr::Integer(0) | Expr::Real(0.0)) {
+      return Ok(factor);
+    }
+    let product = product_ast_expanded(args)?;
+    return Ok(match product {
+      Expr::Integer(0)
+        if crate::functions::math_ast::contains_inexact_real(body) =>
+      {
+        Expr::Real(0.0)
+      }
+      product => product,
+    });
   }
   product_ast_expanded(args)
 }
@@ -1477,6 +1501,179 @@ fn iteration_terms(
     Expr::List(terms) => Some(terms.to_vec()),
     _ => None,
   })
+}
+
+/// `Product[body, {var, min, max}]` for a symbolic `max`, where `body` is a
+/// polynomial with a root at one of `min`, …, 0, or `c/var^m` with `min < 0`.
+fn product_from_nonpositive(
+  body: &Expr,
+  var: &str,
+  min: i128,
+  max: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let ev = crate::evaluator::evaluate_expr_to_expr;
+  if crate::functions::polynomial_ast::is_polynomial(body, var) {
+    for at in min.max(-100)..=0 {
+      let value = ev(&crate::syntax::substitute_index_variable(
+        body,
+        var,
+        &Expr::Integer(at),
+      ))?;
+      if matches!(value, Expr::Integer(0)) {
+        return Ok(Some(Expr::Integer(0)));
+      }
+    }
+    return Ok(None);
+  }
+  if min >= 0 {
+    return Ok(None);
+  }
+  let mut constants = Vec::new();
+  let mut power = None;
+  // (A held body still has its quotients as written.)
+  let (numerator, denominator) =
+    crate::functions::polynomial_ast::together::extract_num_den(body);
+  let mut factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(
+      &numerator,
+    );
+  factors.retain(|f| !matches!(f, Expr::Integer(1)));
+  for factor in crate::functions::polynomial_ast::collect_multiplicative_factors(
+    &denominator,
+  ) {
+    let (base, exponent) = crate::functions::symbolic_sums::as_power(&factor)
+      .unwrap_or((factor, Expr::Integer(1)));
+    if !matches!(base, Expr::Integer(1)) {
+      factors.push(pow2(base, ev(&neg(exponent))?));
+    }
+  }
+  for factor in factors {
+    match crate::functions::symbolic_sums::as_power(&factor) {
+      Some((Expr::Identifier(ref v), Expr::Integer(m)))
+        if v == var && m < 0 =>
+      {
+        power = Some(m);
+      }
+      _ if crate::functions::polynomial_ast::contains_var(&factor, var) => {
+        return Ok(None);
+      }
+      _ => constants.push(factor),
+    }
+  }
+  let Some(power) = power else {
+    return Ok(None);
+  };
+  let count = plus2(max.clone(), Expr::Integer(1 - min));
+  let rising = call("Pochhammer", vec![Expr::Integer(min), count.clone()]);
+  let mut factors = vec![pow2(rising, Expr::Integer(power))];
+  if !constants.is_empty() {
+    factors.push(pow2(times(constants), count));
+  }
+  ev(&times(factors)).map(Some)
+}
+
+/// The product over `var` from `min` of factors with `(var + c)!`,
+/// `Gamma[var + c]` and `Binomial[max, var]` in Barnes G-functions; the
+/// product of the other factors has to close as well.
+fn product_of_factorials(
+  body: &Expr,
+  var: &str,
+  min: i128,
+  max: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::functions::symbolic_sums::{as_power, linear};
+  let barnes = |c: i128| call1("BarnesG", plus2(Expr::Integer(c), max.clone()));
+  let mut done = Vec::new();
+  let mut rest = Vec::new();
+  // `BarnesG[c + max]` with its exponent.
+  let mut barnes_powers: Vec<(i128, i128)> = Vec::new();
+  let body = crate::evaluator::evaluate_expr_to_expr(body)?;
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(&body)
+  {
+    let (base, exponent) = as_power(&factor)
+      .filter(|(_, k)| matches!(k, Expr::Integer(_)))
+      .unwrap_or((factor.clone(), Expr::Integer(1)));
+    // `Gamma[var + shift]`.
+    let shift = match &base {
+      Expr::FunctionCall { name, args } if args.len() == 1 => {
+        let offset = linear(&args[0], var).and_then(|(slope, offset)| {
+          match (slope, offset) {
+            (Expr::Integer(1), Expr::Integer(c)) => Some(c),
+            _ => None,
+          }
+        });
+        match name.as_str() {
+          "Factorial" => offset.map(|c| c + 1),
+          "Gamma" => offset,
+          _ => None,
+        }
+      }
+      _ => None,
+    };
+    if let Some(shift) = shift.filter(|s| s + min > 0) {
+      let start = call1("BarnesG", Expr::Integer(shift + min));
+      done.push(pow2(start, neg(exponent.clone())));
+      if let Expr::Integer(k) = exponent {
+        barnes_powers.push((shift + 1, k));
+      }
+      continue;
+    }
+    if let Expr::FunctionCall { name, args } = &base
+      && name == "Binomial"
+      && min <= 1
+      && let [n, Expr::Identifier(k)] = args.as_slice()
+      && k == var
+      && crate::evaluator::expr_equal(n, max)
+    {
+      let gamma = call1("Gamma", plus2(Expr::Integer(1), max.clone()));
+      let inner = pow2(gamma, exponent.clone());
+      done.push(pow2(inner, max.clone()));
+      done.push(pow2(times2(barnes(1), barnes(2)), neg(exponent.clone())));
+      continue;
+    }
+    rest.push(factor);
+  }
+  if done.is_empty() {
+    return Ok(None);
+  }
+  // `BarnesG[z + 1]/BarnesG[z]` is `Gamma[z]`.
+  while let Some(above) = barnes_powers.iter().position(|(_, k)| *k > 0)
+    && let Some(below) = barnes_powers.iter().position(|(_, k)| *k < 0)
+  {
+    let ((a, k), (b, l)) = (barnes_powers[above], barnes_powers[below]);
+    let common = k.min(-l);
+    for c in a.min(b)..a.max(b) {
+      done.push(pow2(
+        call1("Gamma", plus2(Expr::Integer(c), max.clone())),
+        Expr::Integer(if a > b { common } else { -common }),
+      ));
+    }
+    barnes_powers[above].1 -= common;
+    barnes_powers[below].1 += common;
+  }
+  for (c, k) in barnes_powers {
+    done.push(pow2(barnes(c), Expr::Integer(k)));
+  }
+  if !rest.is_empty() {
+    let spec = Expr::List(
+      vec![
+        Expr::Identifier(var.to_string()),
+        Expr::Integer(min),
+        max.clone(),
+      ]
+      .into(),
+    );
+    let product = product_ast(&[
+      crate::evaluator::evaluate_expr_to_expr(&times(rest))?,
+      spec,
+    ])?;
+    if crate::functions::dsolve_tools::mentions_head(&product, "Product") {
+      return Ok(None);
+    }
+    done.push(product);
+  }
+  crate::evaluator::evaluate_expr_to_expr(&times(done)).map(Some)
 }
 
 /// [`product_ast`] for a call whose factor already had its index-dependent
@@ -1726,6 +1923,26 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
             ]))?;
             let power = pow2(body.clone(), count);
             return crate::evaluator::evaluate_expr_to_expr(&power);
+          }
+
+          if let Some(min_val) = min_concrete.filter(|m| *m >= 0)
+            && !max_is_infinity
+            && max_concrete.is_none()
+            && let Some(value) =
+              product_of_factorials(body, &var_name, min_val, max_expr)?
+          {
+            return Ok(value);
+          }
+
+          // Over 0 the powers of the variable vanish, and `c/k^m` from a
+          // negative bound is a rising factorial.
+          if let Some(min_val) = min_concrete.filter(|m| *m <= 1)
+            && !max_is_infinity
+            && max_concrete.is_none()
+            && let Some(value) =
+              product_from_nonpositive(body, &var_name, min_val, max_expr)?
+          {
+            return Ok(value);
           }
 
           // Body is the iteration variable itself: Product[k, {k, ...}]
@@ -2928,6 +3145,14 @@ fn with_distinct_indices(
 }
 
 pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let [body, range @ Expr::List(_)] = args
+    && let Some(result) = sum_of_powers_of_zero(body, range, args)
+  {
+    return Ok(result);
+  }
+  if is_list_over_nothing(args) {
+    return Ok(Expr::Integer(0));
+  }
   let depth = SUM_DEPTH.get();
   if depth == 0 {
     DIVERGENCE_REPORTED.set(false);
@@ -2938,12 +3163,81 @@ pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   result
 }
 
+/// Whether lists are added or multiplied over an empty range of numbers:
+/// there is no list to take the shape from.
+fn is_list_over_nothing(args: &[Expr]) -> bool {
+  use crate::functions::math_ast::try_eval_to_f64;
+  let [Expr::List(_), Expr::List(spec)] = args else {
+    return false;
+  };
+  let (low, high) = match &spec[..] {
+    [_, high] => (Some(1.0), try_eval_to_f64(high)),
+    [_, low, high] => (try_eval_to_f64(low), try_eval_to_f64(high)),
+    _ => return false,
+  };
+  low.zip(high).is_some_and(|(low, high)| high < low)
+}
+
 thread_local! {
   /// How many `Sum` calls are being worked out inside each other.
   static SUM_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
   /// Whether the outermost of them has reported that it diverges.
   static DIVERGENCE_REPORTED: std::cell::Cell<bool> =
     const { std::cell::Cell::new(false) };
+}
+
+/// The sum to infinity of terms with a factor `0^(a n + b)`: they vanish
+/// for positive exponents, and the sum stays when it starts with others.
+fn sum_of_powers_of_zero(
+  body: &Expr,
+  range: &Expr,
+  args: &[Expr],
+) -> Option<Expr> {
+  use crate::functions::math_ast::try_eval_to_f64;
+  use crate::functions::symbolic_sums::{as_power, linear};
+  let Expr::List(items) = range else {
+    return None;
+  };
+  let [Expr::Identifier(var), min, Expr::Identifier(max)] = &items[..] else {
+    return None;
+  };
+  if max != "Infinity" {
+    return None;
+  }
+  let min = try_eval_to_f64(min)?;
+  let (numerator, _) =
+    crate::functions::polynomial_ast::together::extract_num_den(body);
+  let (slope, offset) =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(
+      &numerator,
+    )
+    .iter()
+    .find_map(|factor| {
+      let (base, exponent) = as_power(factor)?;
+      let zero = match &base {
+        Expr::Integer(0) => true,
+        Expr::UnaryOp { operand, .. } => {
+          matches!(operand.as_ref(), Expr::Integer(0))
+        }
+        _ => false,
+      };
+      zero.then(|| linear(&exponent, var)).flatten()
+    })?;
+  let (slope, offset) = (try_eval_to_f64(&slope)?, try_eval_to_f64(&offset)?);
+  if slope <= 0.0 {
+    return None;
+  }
+  let first = slope * min + offset;
+  if first > 0.0 {
+    return Some(Expr::Integer(0));
+  }
+  let shown = crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(body));
+  (first < 0.0).then(|| {
+    unevaluated(
+      "Sum",
+      &[shown.unwrap_or_else(|_| body.clone()), args[1].clone()],
+    )
+  })
 }
 
 /// Says that a sum diverges, once for all the sums it is worked out through.
@@ -3044,6 +3338,42 @@ fn terms_stay_away_from_zero(body: &Expr, var: &str) -> bool {
   })
 }
 
+/// Whether the terms are `c 0^n` for `n` from a positive integer on.
+fn is_sum_of_zero_powers(args: &[Expr]) -> bool {
+  let [body, Expr::List(spec)] = args else {
+    return false;
+  };
+  let [Expr::Identifier(var), Expr::Integer(1..), _] = &spec[..] else {
+    return false;
+  };
+  let mut powers = 0;
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(body)
+  {
+    let (base, exponent) = match &factor {
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        (&args[0], &args[1])
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } => (left.as_ref(), right.as_ref()),
+      other => (other, other),
+    };
+    if matches!(base, Expr::Integer(0))
+      && matches!(exponent, Expr::Identifier(e) if e == var)
+    {
+      powers += 1;
+    } else if crate::functions::polynomial_ast::contains_var(&factor, var) {
+      return false;
+    }
+  }
+  powers > 0
+}
+
 fn sum_ast_nested(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(result) = trivial_iteration(args, "Sum")? {
     return Ok(result);
@@ -3053,6 +3383,36 @@ fn sum_ast_nested(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some(value) = with_distinct_indices(args, sum_ast)? {
     return Ok(value);
+  }
+  if is_sum_of_zero_powers(args) {
+    return Ok(Expr::Integer(0));
+  }
+  // An inexact bound makes no closed form with a symbolic one.
+  if let [_, Expr::List(spec)] = args
+    && let [_, Expr::Real(_), end] = &spec[..]
+    && !matches!(end, Expr::Identifier(s) if s == "Infinity")
+    && !crate::functions::predicate_ast::is_numeric_q(end)
+    && matches!(end, Expr::Identifier(_))
+  {
+    return Ok(unevaluated("Sum", args));
+  }
+  // A series from an inexact bound is the number of the exact one.
+  if let [body, Expr::List(spec)] = args
+    && let [var, Expr::Real(from), end] = &spec[..]
+    && matches!(end, Expr::Identifier(s) if s == "Infinity")
+  {
+    let exact = crate::evaluator::evaluate_function_call_ast(
+      "Rationalize",
+      &[Expr::Real(*from), Expr::Integer(0)],
+    )?;
+    let series = sum_ast(&[
+      body.clone(),
+      Expr::List(vec![var.clone(), exact, end.clone()].into()),
+    ])?;
+    if !crate::functions::predicate_ast::is_numeric_q(&series) {
+      return Ok(unevaluated("Sum", args));
+    }
+    return crate::evaluator::evaluate_function_call_ast("N", &[series]);
   }
   if let Some(expanded) = expand_index_dependent_symbols(args) {
     return sum_ast(&expanded);

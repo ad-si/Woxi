@@ -388,11 +388,16 @@ pub fn continuous_wavelet_transform_ast(
     Some(w) => (*w).clone(),
   };
   let Some(spec) = parse_continuous_wavelet(&wavelet_expr) else {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      &format!("{fname}::invw: "),
-      &wavelet_expr,
-      " is not a valid continuous wavelet.",
-    ));
+    // (A number or a symbol names no wavelet at all.)
+    if matches!(&wavelet_expr, Expr::FunctionCall { .. }) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!(
+          "{fname}::bdwave: The wavelet specification {{}} cannot be used to \
+           perform {fname}."
+        ),
+        &[&wavelet_expr],
+      ));
+    }
     return Ok(unevaluated(fname, args));
   };
   let Some(psi) = psi_numeric(&spec) else {
@@ -508,11 +513,16 @@ pub fn inverse_continuous_wavelet_transform_ast(
     Some(w) => (*w).clone(),
   };
   let Some(spec) = parse_continuous_wavelet(&wavelet_expr) else {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      &format!("{fname}::invw: "),
-      &wavelet_expr,
-      " is not a valid continuous wavelet.",
-    ));
+    // (A number or a symbol names no wavelet at all.)
+    if matches!(&wavelet_expr, Expr::FunctionCall { .. }) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!(
+          "{fname}::bdwave: The wavelet specification {{}} cannot be used to \
+           perform {fname}."
+        ),
+        &[&wavelet_expr],
+      ));
+    }
     return Ok(unevaluated(fname, args));
   };
   let Some(psi) = psi_numeric(&spec) else {
