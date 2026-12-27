@@ -65,7 +65,13 @@ fn parse_color(e: &Expr) -> Option<Color> {
   // `Opacity[a, color]` is that color with alpha `a`.
   if name == "Opacity" && args.len() == 2 && is_number(&args[0]) {
     let mut color = parse_color(&args[1])?;
-    color.alpha = Some(args[0].clone());
+    // (Between 0 and 1.)
+    let alpha = match crate::functions::math_ast::try_eval_to_f64(&args[0]) {
+      Some(a) if a > 1.0 => Expr::Integer(1),
+      Some(a) if a < 0.0 => Expr::Integer(0),
+      _ => args[0].clone(),
+    };
+    color.alpha = Some(alpha);
     return Some(color);
   }
   let n = component_count(name)?;
@@ -343,19 +349,26 @@ fn blend_positioned(items: &[Expr], t: &Expr, list: &Expr) -> Option<Expr> {
     colors.push(c);
   }
   let colors = common_space(&colors)?;
+  // The pairs are taken in the order of their positions.
+  let mut order: Vec<usize> = (0..colors.len()).collect();
+  order.sort_by(|&i, &j| positions[i].1.total_cmp(&positions[j].1));
+  let positions: Vec<_> = order.iter().map(|&i| positions[i].clone()).collect();
+  let colors: Vec<Color> = order.iter().map(|&i| colors[i].clone()).collect();
   let Some(tf) = crate::functions::math_ast::try_eval_to_f64(t) else {
     emit_bad_weights(t, list);
     return None;
   };
   let n = colors.len();
   let whole = |c: &Color| build(&c.head, c.comps.clone(), c.alpha.clone());
-  if tf <= positions[0].1 {
+  if tf <= positions[0].1 || positions[0].1 >= positions[n - 1].1 {
     return Some(whole(&colors[0]));
   }
-  if tf >= positions[n - 1].1 {
+  if tf >= positions[n - 1].1 && positions[0].1 < positions[n - 1].1 {
     return Some(whole(&colors[n - 1]));
   }
+  // (Of the colors at one position the last one counts.)
   let seg = (0..n - 1)
+    .rev()
     .find(|&i| tf >= positions[i].1 && tf <= positions[i + 1].1)
     .unwrap_or(0);
   let (p0, p1) = (&positions[seg].0, &positions[seg + 1].0);

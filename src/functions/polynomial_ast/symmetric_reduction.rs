@@ -162,6 +162,10 @@ pub fn power_symmetric_polynomial_ast(
       if negative_numeric(r) {
         return unevaluated();
       }
+      // The zeroth power sum counts the variables.
+      if matches!(r, Expr::Integer(0)) {
+        return Ok(Expr::Integer(data.len() as i128));
+      }
       let terms: Vec<Expr> = data.iter().map(|e| power(e, r)).collect();
       eval(&sum(terms))
     }
@@ -272,6 +276,44 @@ pub fn symmetric_reduction_ast(
   let n = vars.len();
   if n == 0 {
     return unevaluated();
+  }
+  let reject = |v: &Expr| {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "SymmetricReduction::ivar: {} is not a valid variable.",
+      &[v],
+    ));
+    unevaluated()
+  };
+  if let Some(bad) = vars
+    .iter()
+    .find(|v| crate::functions::predicate_ast::is_numeric_q(v))
+  {
+    return reject(bad);
+  }
+  // Powers of a variable that are no natural numbers make no polynomial.
+  for v in &vars {
+    let Expr::Identifier(name) = v else {
+      continue;
+    };
+    match super::coefficient::improper_power(f, std::slice::from_ref(name)) {
+      Some((_, Expr::Integer(_))) => {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "SymmetricReduction::poly: {} is not a polynomial.",
+          &[f],
+        ));
+        return unevaluated();
+      }
+      // Nothing of what is no polynomial is reduced.
+      Some((_, exponent))
+        if crate::functions::predicate_ast::is_numeric_q(&exponent)
+          && crate::functions::math_ast::expr_to_rational(&exponent)
+            .is_none() =>
+      {
+        return Ok(Expr::List(vec![f.clone(), Expr::Integer(0)].into()));
+      }
+      Some(_) => return reject(v),
+      None => {}
+    }
   }
 
   // Elementary symmetric polynomials e_1, ..., e_n in the variables (used both

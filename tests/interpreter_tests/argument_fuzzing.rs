@@ -12403,6 +12403,14 @@ fn integrals_and_quotients_4() {
       "Integrate[x^2 Log[x]^3/(1+x),{x,0,1}]",
       "45/8 - (7*Pi^4)/120",
     ),
+  ]);
+}
+
+// Split from `integrals_and_quotients_4` so each test stays well within the
+// per-test timeout: the logarithmic integrals below are slow.
+#[test]
+fn integrals_and_quotients_8() {
+  check(&[
     ("Integrate[(1-x)Log[x]/(1+x),{x,0,1}]", "1 - Pi^2/6"),
     (
       "Integrate[Log[x]^2/(1+x+x^2),{x,0,Infinity}]",
@@ -12485,6 +12493,13 @@ fn integrals_and_quotients_4() {
     ("Integrate[Sqrt[-Log[x]],{x,0,1}]", "Sqrt[Pi]/2"),
     ("Integrate[(-Log[x])^(3/2),{x,0,1}]", "(3*Sqrt[Pi])/4"),
     ("Integrate[Log[-Log[x]],{x,0,1}]", "-EulerGamma"),
+  ]);
+}
+
+// Split from `integrals_and_quotients_8` for the same reason.
+#[test]
+fn integrals_and_quotients_9() {
+  check(&[
     (
       "Integrate[Log[1+x^2]Log[x],{x,0,1}]",
       "4 - 2*Catalan - Pi/2 - Log[2]",
