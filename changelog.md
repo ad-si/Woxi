@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A styled `TraditionalForm` item of a `Row`, `Column` or `Grid` sets the
+    limits of `∑` and `∏` beside the sign, as an unstyled one does, so the
+    formula is no longer cut off by a `Pane` around it.
+- A `Row` lines up formulas and plain text on one baseline at every font
+    size, not only at 14 points.
 - `ParametricPlot` and `PolarPlot` honor an explicit `PlotRangePadding`:
     it widens an explicit `PlotRange` and replaces the default margin
     around the curve, so primitives drawn just outside the range stay

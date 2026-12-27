@@ -7564,6 +7564,14 @@ of the internal context `` Graphics`SphericalPlot3DDump` ``. Woxi stops at
 `$Failed`. With a range that is no list at all (`SphericalPlot3D[1, 5, 6]`)
 Woxi reports `SphericalPlot3D::pllim` and wolframscript the same cascade.
 
+### `LogLogPlot` toward a pole at the edge of its real domain
+
+Curves like `LogLogPlot[Zeta[s] - 1, {s, 1/10, 10}]`, whose logarithm is real
+only on one side of a pole, are followed closer to the pole by WL (to about `6*10^-5` from it,
+Woxi stops at about `6*10^-4`). With `PlotRange -> All` the vertical axis then
+reaches a decade further up in WL, which can also change the tick spacing.
+Seen in stored WL output; how WL refines there is not known.
+
 ### `LogLogPlot` over a range with no positive value: internal variable
 
 `LogLogPlot[x, {x, -1, 0}]` reports `plln` for the internal iterator the plot
