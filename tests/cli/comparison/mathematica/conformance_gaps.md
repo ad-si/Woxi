@@ -13101,6 +13101,12 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
   it (overlapping the y axis) where WL keeps it clear of the axis.
 - `PlotPoints -> n, MaxRecursion -> 0` samples evenly; WL jitters the
   initial samples, so the polyline vertices differ.
+- Woxi's refinement bisects the even grid, so it samples dyadic points
+  such as `x = 3/4` exactly, which WL's jittered samples never reach. A
+  sample (or jump-search probe) there that runs past `$RecursionLimit`
+  (a periodic extension `g[x_] := If[Abs[x] < 1, …, g[x - 2 Sign[x]]]`
+  at `Abs[x] == 1`) is left out rather than ending the plot; a failure on
+  the initial grid still gives `TerminatedEvaluation[RecursionLimit]`.
 - `EvaluationMonitor` sees Woxi's own adaptive samples (close to uniform),
   not WL's (clustered at the extrema); a `Plot` of a step function draws
   each step only between the samples either side of a jump.

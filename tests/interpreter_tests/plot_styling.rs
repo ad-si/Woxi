@@ -651,6 +651,37 @@ mod sampling {
       "{{0., 5.}, {0., 4.}}"
     );
   }
+
+  /// A periodic extension recurses forever exactly at the jump of its
+  /// condition (`Abs[x + 1/4] < 1` at `x = 3/4`), a dyadic point the
+  /// refinement bisects onto. That one sample must not end the whole plot,
+  /// nor break the curve (it is continuous there), with or without
+  /// automatic exclusions and as a sum of such terms.
+  #[test]
+  fn sample_running_past_recursion_limit_at_refined_point_is_dropped() {
+    let def = "ext[x_] := If[Abs[x] < 1, x^2, ext[x - 2 Sign[x]]]; ";
+    for plot in [
+      "Plot[ext[y + 1/4], {y, 0, 1}]",
+      "Plot[ext[y + 1/4], {y, 0, 1}, Exclusions -> None]",
+      "Plot[ext[y + 1/4] + ext[y - 1/4], {y, 0, 1}]",
+      "Plot[{ext[y], ext[y + 1/4]/2 + ext[y - 1/4]/2}, {y, -1, 2}]",
+    ] {
+      let lines =
+        interpret(&format!("{def}Length[Cases[{plot}, _Line, Infinity]]"))
+          .unwrap();
+      let expected = if plot.starts_with("Plot[{") { "2" } else { "1" };
+      assert_eq!(lines, expected, "{plot}");
+    }
+  }
+
+  /// A body that recurses at every sample still ends the plot.
+  #[test]
+  fn body_recursing_everywhere_still_terminates_plot() {
+    assert_eq!(
+      interpret("f[x_] := f[x] + 1; Plot[f[y], {y, 0, 1}]").unwrap(),
+      "TerminatedEvaluation[RecursionLimit]"
+    );
+  }
 }
 
 mod styles {
