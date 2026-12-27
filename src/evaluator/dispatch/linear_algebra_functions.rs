@@ -1868,77 +1868,23 @@ pub fn dispatch_linear_algebra_functions(
         &args[0],
       ));
     }
-    "PositiveDefiniteMatrixQ" if args.len() == 1 => {
-      // Non-square arguments are not positive definite. Guard before calling
-      // eigenvalues_ast, which would otherwise emit a spurious matsq message.
-      if !is_square_matrix_expr(&args[0]) {
-        return Some(Ok(bool_expr(false)));
-      }
-      // Compute eigenvalues and check all are strictly positive
-      let eigenvals_result =
-        crate::functions::linear_algebra_ast::eigenvalues_ast(args);
-      if let Ok(list_expr) = eigenvals_result
-        && let Expr::List(eigenvals) = &list_expr
-      {
-        for ev in eigenvals {
-          let n_val =
-            crate::evaluator::evaluate_expr_to_expr(&call1("N", ev.clone()));
-          match n_val {
-            Ok(Expr::Real(f)) if f > 0.0 => {}
-            Ok(Expr::Integer(n)) if n > 0 => {}
-            _ => return Some(Ok(bool_expr(false))),
-          }
-        }
-        return Some(Ok(bool_expr(true)));
-      }
-      return Some(Ok(bool_expr(false)));
-    }
-    "IndefiniteMatrixQ" if args.len() == 1 => {
-      // A matrix is "explicitly indefinite" iff its Hermitian part
-      // H = (m + ConjugateTranspose[m])/2 has at least one strictly
-      // positive eigenvalue AND at least one strictly negative eigenvalue.
-      // Anything that can't be confirmed indefinite returns False.
-      let false_res = || Some(Ok(bool_expr(false)));
-      if let Expr::List(rows) = &args[0] {
-        let n = rows.len();
-        if n == 0 {
-          return false_res();
-        }
-        // Require a square matrix (every row a list of length n).
-        for row in rows {
-          match row {
-            Expr::List(cols) if cols.len() == n => {}
-            _ => return false_res(),
-          }
-        }
-        // Build the Hermitian part: (m + ConjugateTranspose[m]) / 2.
-        let conj_t = call1("ConjugateTranspose", args[0].clone());
-        let herm = div(plus(vec![args[0].clone(), conj_t]), Expr::Integer(2));
-        let herm_eval =
-          evaluate_expr_to_expr(&herm).unwrap_or_else(|_| herm.clone());
-        if let Ok(Expr::List(ref eigenvals)) =
-          crate::functions::linear_algebra_ast::eigenvalues_ast(&[herm_eval])
-        {
-          let mut has_pos = false;
-          let mut has_neg = false;
-          for ev in eigenvals {
-            let n_val =
-              evaluate_expr_to_expr(&call1("N", call1("Re", ev.clone())));
-            match n_val {
-              Ok(Expr::Real(f)) if f > 0.0 => has_pos = true,
-              Ok(Expr::Real(f)) if f < 0.0 => has_neg = true,
-              Ok(Expr::Integer(v)) if v > 0 => has_pos = true,
-              Ok(Expr::Integer(v)) if v < 0 => has_neg = true,
-              _ => {}
-            }
-          }
-          if has_pos && has_neg {
-            return Some(Ok(bool_expr(true)));
-          }
-        }
-        return false_res();
-      }
-      return false_res();
+    "PositiveDefiniteMatrixQ"
+    | "PositiveSemidefiniteMatrixQ"
+    | "NegativeDefiniteMatrixQ"
+    | "NegativeSemidefiniteMatrixQ"
+    | "IndefiniteMatrixQ"
+      if args.len() == 1 =>
+    {
+      let holds = hermitian_part_signs(&args[0]).is_some_and(
+        |(positive, zero, negative)| match name {
+          "PositiveDefiniteMatrixQ" => !zero && !negative,
+          "PositiveSemidefiniteMatrixQ" => !negative,
+          "NegativeDefiniteMatrixQ" => !zero && !positive,
+          "NegativeSemidefiniteMatrixQ" => !positive,
+          _ => positive && negative,
+        },
+      );
+      return Some(Ok(bool_expr(holds)));
     }
     "Eigenvectors" if args.len() == 1 => {
       return Some(crate::functions::linear_algebra_ast::eigenvectors_ast(
@@ -2917,10 +2863,12 @@ pub fn dispatch_linear_algebra_functions(
       return Some(Ok(unevaluated("RotationMatrix", args)));
     }
     "EulerMatrix" if args.len() == 1 || args.len() == 2 => {
-      return Some(euler_matrix_ast(args));
+      return Some(euler_matrix_ast(args).and_then(|m| inexact_like(m, args)));
     }
     "RollPitchYawMatrix" if args.len() == 1 || args.len() == 2 => {
-      return Some(roll_pitch_yaw_matrix_ast(args));
+      return Some(
+        roll_pitch_yaw_matrix_ast(args).and_then(|m| inexact_like(m, args)),
+      );
     }
     "LyapunovSolve" if args.len() == 2 || args.len() == 3 => {
       return Some(lyapunov_solve_ast(args));
@@ -4012,174 +3960,6 @@ pub fn dispatch_linear_algebra_functions(
             }
             return Some(Ok(bool_expr(is_diagonal)));
           }
-        }
-        return Some(Ok(bool_expr(false)));
-      }
-    }
-    "PositiveSemidefiniteMatrixQ" if args.len() == 1 => {
-      // Non-square arguments (scalar, vector, ragged) are not positive
-      // semidefinite — answer False rather than staying unevaluated.
-      if !is_square_matrix_expr(&args[0]) {
-        return Some(Ok(bool_expr(false)));
-      }
-      // Check if all eigenvalues are non-negative
-      if let Expr::List(rows) = &args[0] {
-        let n = rows.len();
-        for row in rows {
-          if let Expr::List(cols) = row {
-            if cols.len() != n {
-              return Some(Ok(bool_expr(false)));
-            }
-          } else {
-            return None;
-          }
-        }
-        if let Ok(Expr::List(ref eigenvals)) =
-          crate::functions::linear_algebra_ast::eigenvalues_ast(args)
-        {
-          for ev in eigenvals {
-            // Evaluate the eigenvalue to check if it's non-negative
-            let evaluated = evaluate_expr_to_expr(ev).unwrap_or(ev.clone());
-            match &evaluated {
-              Expr::Integer(v) => {
-                if *v < 0 {
-                  return Some(Ok(bool_expr(false)));
-                }
-              }
-              Expr::Real(v) => {
-                if *v < 0.0 {
-                  return Some(Ok(bool_expr(false)));
-                }
-              }
-              Expr::FunctionCall {
-                name: fname,
-                args: fargs,
-              } if fname == "Rational" && fargs.len() == 2 => {
-                if let Expr::Integer(n) = &fargs[0]
-                  && *n < 0
-                {
-                  return Some(Ok(bool_expr(false)));
-                }
-              }
-              _ => {
-                // Try numeric evaluation
-                let nval =
-                  evaluate_expr_to_expr(&call1("N", evaluated.clone()));
-                if let Ok(Expr::Real(v)) = nval
-                  && v < 0.0
-                {
-                  return Some(Ok(bool_expr(false)));
-                }
-              }
-            }
-          }
-          return Some(Ok(bool_expr(true)));
-        }
-        return Some(Ok(bool_expr(false)));
-      }
-    }
-    "NegativeDefiniteMatrixQ" if args.len() == 1 => {
-      // Non-square arguments are not negative definite — answer False.
-      if !is_square_matrix_expr(&args[0]) {
-        return Some(Ok(bool_expr(false)));
-      }
-      // All eigenvalues must be strictly negative
-      if let Expr::List(rows) = &args[0] {
-        let n = rows.len();
-        for row in rows {
-          if let Expr::List(cols) = row {
-            if cols.len() != n {
-              return Some(Ok(bool_expr(false)));
-            }
-          } else {
-            return None;
-          }
-        }
-        if let Ok(Expr::List(ref eigenvals)) =
-          crate::functions::linear_algebra_ast::eigenvalues_ast(args)
-        {
-          for ev in eigenvals {
-            let evaluated = evaluate_expr_to_expr(ev).unwrap_or(ev.clone());
-            let is_neg = match &evaluated {
-              Expr::Integer(v) => *v < 0,
-              Expr::Real(v) => *v < 0.0,
-              Expr::FunctionCall { name, args: fargs }
-                if name == "Rational" && fargs.len() == 2 =>
-              {
-                if let Expr::Integer(n) = &fargs[0] {
-                  *n < 0
-                } else {
-                  false
-                }
-              }
-              _ => {
-                let nval =
-                  evaluate_expr_to_expr(&call1("N", evaluated.clone()));
-                if let Ok(Expr::Real(v)) = nval {
-                  v < 0.0
-                } else {
-                  false
-                }
-              }
-            };
-            if !is_neg {
-              return Some(Ok(bool_expr(false)));
-            }
-          }
-          return Some(Ok(bool_expr(true)));
-        }
-        return Some(Ok(bool_expr(false)));
-      }
-    }
-    "NegativeSemidefiniteMatrixQ" if args.len() == 1 => {
-      // Non-square arguments are not negative semidefinite — answer False.
-      if !is_square_matrix_expr(&args[0]) {
-        return Some(Ok(bool_expr(false)));
-      }
-      // All eigenvalues must be <= 0
-      if let Expr::List(rows) = &args[0] {
-        let n = rows.len();
-        for row in rows {
-          if let Expr::List(cols) = row {
-            if cols.len() != n {
-              return Some(Ok(bool_expr(false)));
-            }
-          } else {
-            return None;
-          }
-        }
-        if let Ok(Expr::List(ref eigenvals)) =
-          crate::functions::linear_algebra_ast::eigenvalues_ast(args)
-        {
-          for ev in eigenvals {
-            let evaluated = evaluate_expr_to_expr(ev).unwrap_or(ev.clone());
-            let is_pos = match &evaluated {
-              Expr::Integer(v) => *v > 0,
-              Expr::Real(v) => *v > 0.0,
-              Expr::FunctionCall { name, args: fargs }
-                if name == "Rational" && fargs.len() == 2 =>
-              {
-                if let Expr::Integer(n) = &fargs[0] {
-                  *n > 0
-                } else {
-                  false
-                }
-              }
-              _ => {
-                let nval =
-                  evaluate_expr_to_expr(&call1("N", evaluated.clone()));
-                if let Ok(Expr::Real(v)) = nval {
-                  v > 0.0
-                } else {
-                  false
-                }
-              }
-            };
-            if is_pos {
-              return Some(Ok(bool_expr(false)));
-            }
-          }
-          return Some(Ok(bool_expr(true)));
         }
         return Some(Ok(bool_expr(false)));
       }
@@ -5439,6 +5219,48 @@ fn is_zero_expr(expr: &Expr) -> bool {
     Expr::Real(v) => *v == 0.0,
     _ => false,
   }
+}
+
+/// A matrix of angles one of which is inexact has no exact entries.
+fn inexact_like(m: Expr, args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let inexact = args
+    .iter()
+    .any(crate::functions::math_ast::contains_inexact_real);
+  if inexact && matches!(m, Expr::List(_)) {
+    return evaluate_expr_to_expr(&call1("N", m));
+  }
+  Ok(m)
+}
+
+/// Whether the Hermitian part `(m + m^H)/2` of a square matrix has a
+/// positive, a zero and a negative eigenvalue. `None` where that cannot be
+/// told, as for a matrix with symbols.
+fn hermitian_part_signs(m: &Expr) -> Option<(bool, bool, bool)> {
+  if !is_square_matrix_expr(m) {
+    return None;
+  }
+  let conjugate = call1("ConjugateTranspose", m.clone());
+  let hermitian = evaluate_expr_to_expr(&div(
+    plus(vec![m.clone(), conjugate]),
+    Expr::Integer(2),
+  ))
+  .ok()?;
+  let Ok(Expr::List(ref eigenvalues)) =
+    crate::functions::linear_algebra_ast::eigenvalues_ast(&[hermitian])
+  else {
+    return None;
+  };
+  let (mut positive, mut zero, mut negative) = (false, false, false);
+  for eigenvalue in eigenvalues {
+    let value =
+      evaluate_expr_to_expr(&call1("N", call1("Re", eigenvalue.clone())))
+        .ok()?;
+    let value = crate::functions::math_ast::try_eval_to_f64(&value)?;
+    positive |= value > 0.0;
+    negative |= value < 0.0;
+    zero |= value == 0.0;
+  }
+  Some((positive, zero, negative))
 }
 
 /// True iff `expr` is a non-empty square matrix: a list of n rows, each a list

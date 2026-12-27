@@ -4902,9 +4902,14 @@ fn cover_to_expr(
   // pattern, reading the variables left to right and ranking a positive
   // literal above a negative one and a variable that does not appear at all
   // below both: `(a && b) || (a && c) || (b && c)`, `(a && b) || (!a && !b)`.
+  let mut order: Vec<usize> = (0..vars.len()).collect();
+  order.sort_by(|&a, &b| {
+    crate::functions::list_helpers_ast::canonical_cmp(&vars[a], &vars[b])
+  });
   let rank = |imp: &Implicant| -> Vec<i8> {
-    (0..vars.len())
-      .map(|i| {
+    order
+      .iter()
+      .map(|&i| {
         let bit = 1u64 << i;
         if imp.mask & bit == 0 {
           -1
@@ -4922,10 +4927,10 @@ fn cover_to_expr(
   let mut terms: Vec<Expr> = Vec::new();
   for imp in implicants {
     let mut literals: Vec<Expr> = Vec::new();
-    for (i, var) in vars.iter().enumerate() {
+    for &i in &order {
       let bit = 1u64 << i;
       if imp.mask & bit != 0 {
-        let var = var.clone();
+        let var = vars[i].clone();
         if (imp.value & bit != 0) == negated {
           literals.push(Expr::UnaryOp {
             op: UnaryOperator::Not,

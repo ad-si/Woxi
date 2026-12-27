@@ -74,6 +74,10 @@ fn apply_query_inner(
   let op = &key_extractor_strings(op);
   match op {
     Expr::Identifier(s) if s == "All" => map_rest(rest, data),
+    Expr::FunctionCall { name, .. } if name == "Span" => {
+      let part = eval(&call("Part", vec![data.clone(), op.clone()]))?;
+      map_rest(rest, &part)
+    }
     // A part or key that is not there ends the query.
     Expr::Integer(n) => {
       let len = match data {
@@ -109,6 +113,50 @@ fn apply_query_inner(
     }
     // `Query[{s1, s2, …}]` picks several parts at this level, keeping the
     // container type, then queries on inside each of them.
+    // Rules pick a part each and go on with their own operator.
+    Expr::List(specs)
+      if !specs.is_empty()
+        && holds_keys(data)
+        && specs.iter().all(|s| {
+          matches!(s, Expr::Rule { pattern, .. }
+            if matches!(pattern.as_ref(), Expr::String(_)))
+        }) =>
+    {
+      let mut results = Vec::with_capacity(specs.len());
+      for spec in specs {
+        let Expr::Rule {
+          pattern,
+          replacement,
+        } = spec
+        else {
+          unreachable!("only rules come here")
+        };
+        let mut inner = vec![(**pattern).clone(), (**replacement).clone()];
+        inner.extend(rest.iter().cloned());
+        results.push(((**pattern).clone(), apply_query_inner(&inner, data)?));
+      }
+      Ok(Expr::Association(results))
+    }
+    // An association of operators gives one of their results.
+    Expr::Association(specs) => {
+      let mut results = Vec::with_capacity(specs.len());
+      for (key, operator) in specs {
+        let mut inner = vec![operator.clone()];
+        inner.extend(rest.iter().cloned());
+        results.push((key.clone(), apply_query_inner(&inner, data)?));
+      }
+      Ok(Expr::Association(results))
+    }
+    // Operators among the parts are each applied to what is there.
+    Expr::List(specs) if specs.iter().any(|s| !names_one_part(s)) => {
+      let mut results = Vec::with_capacity(specs.len());
+      for spec in specs {
+        let mut inner = vec![spec.clone()];
+        inner.extend(rest.iter().cloned());
+        results.push(apply_query_inner(&inner, data)?);
+      }
+      Ok(Expr::List(results.into()))
+    }
     Expr::List(specs) => {
       if let Some(picked) = query_take_parts(data, specs) {
         map_rest(rest, &picked)
@@ -156,6 +204,14 @@ fn apply_query_inner(
         args: vec![deeper],
       })
     }
+  }
+}
+
+/// Whether an operator of a query names a single part: a position or a key.
+fn names_one_part(op: &Expr) -> bool {
+  match op {
+    Expr::FunctionCall { name, args } => name == "Key" && args.len() == 1,
+    _ => matches!(op, Expr::Integer(_) | Expr::String(_)),
   }
 }
 
@@ -229,6 +285,14 @@ fn query_take_parts(data: &Expr, specs: &[Expr]) -> Option<Expr> {
             }
           }
         } else {
+          let s = match s {
+            Expr::FunctionCall { name, args }
+              if name == "Key" && args.len() == 1 =>
+            {
+              &args[0]
+            }
+            s => s,
+          };
           let found = pairs
             .iter()
             .find(|(k, _)| expr_to_string(k) == expr_to_string(s))

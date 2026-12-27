@@ -1716,6 +1716,32 @@ pub(crate) fn weighted_data_parts(e: &Expr) -> Option<(Vec<Expr>, Vec<Expr>)> {
   None
 }
 
+/// Reports a list with lists below the levels it is rectangular in.
+fn report_ragged_array(name: &str, array: &Expr) {
+  let mut level: Vec<&Expr> = vec![array];
+  while level.iter().all(|e| matches!(e, Expr::List(_))) {
+    let rows: Vec<&crate::ExprList> = level
+      .iter()
+      .filter_map(|e| match e {
+        Expr::List(items) => Some(items),
+        _ => None,
+      })
+      .collect();
+    let Some(len) = rows.first().map(|r| r.len()).filter(|len| *len > 0) else {
+      return;
+    };
+    if rows.iter().any(|r| r.len() != len) {
+      break;
+    }
+    level = rows.into_iter().flat_map(|r| r.iter()).collect();
+  }
+  if level.iter().any(|e| matches!(e, Expr::List(_))) {
+    crate::emit_message(&format!(
+      "{name}::rect: Nonrectangular array encountered."
+    ));
+  }
+}
+
 /// Build `Plus[terms...]` and evaluate it.
 fn eval_plus(terms: Vec<Expr>) -> Result<Expr, InterpreterError> {
   evaluate_expr_to_expr(&plus(terms))
@@ -3344,6 +3370,9 @@ pub fn dispatch_list_operations(
       return Some(list_helpers_ast::delete_elements_ast(args));
     }
     "Dimensions" | "TensorDimensions" if args.len() == 1 || args.len() == 2 => {
+      if name == "TensorDimensions" {
+        report_ragged_array(name, &args[0]);
+      }
       // A NumericArray reports on the array it holds, not on the two-element
       // `NumericArray[data, type]` wrapper.
       if let Some(payload) = numeric_array_payload(&args[0]) {
@@ -4595,7 +4624,7 @@ pub fn dispatch_list_operations(
                   || matches!(i, Expr::Pattern { blank_type: 1, .. })
               }) && p.len() != depth
             }
-            _ => false,
+            number => is_number_literal(number),
           }
         })
       {
@@ -4616,7 +4645,9 @@ pub fn dispatch_list_operations(
           rule @ (Expr::Rule { pattern, .. }
           | Expr::RuleDelayed { pattern, .. }),
         ) = rules.first()
-        && matches!(pattern.as_ref(), Expr::Identifier(_))
+        && (matches!(pattern.as_ref(), Expr::Identifier(_))
+          || crate::functions::predicate_ast::is_numeric_q(pattern)
+            && !is_number_literal(pattern))
       {
         crate::emit_message(&crate::syntax::format_message_slots(
           "SparseArray::pos: The left-hand side of {} in {} is not a position \
@@ -5979,6 +6010,20 @@ pub fn dispatch_list_operations(
         return None;
       }
       if let (Expr::List(d), Expr::List(w)) = (&args[0], &args[1])
+        && (d.len() != w.len()
+          || w.iter().any(|w| {
+            crate::functions::math_ast::try_eval_to_f64(w)
+              .is_some_and(|w| w < 0.0)
+          }))
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "WeightedData::wtmsg: The argument ",
+          &args[1],
+          " is not a valid weight specification.",
+        ));
+        return None;
+      }
+      if let (Expr::List(d), Expr::List(w)) = (&args[0], &args[1])
         && d.len() == w.len()
         && !d.is_empty()
       {
@@ -6406,10 +6451,18 @@ pub fn dispatch_list_operations(
     // TreeExpression[tree] reconstructs the expression that the tree
     // represents — the inverse of ExpressionTree.
     "TreeExpression" if args.len() == 1 => {
-      return Some(Ok(
-        tree_to_expression(&args[0])
-          .unwrap_or_else(|| unevaluated("TreeExpression", args)),
-      ));
+      return Some(Ok(tree_to_expression(&args[0]).unwrap_or_else(|| {
+        let call = unevaluated("TreeExpression", args);
+        if matches!(&args[0], Expr::FunctionCall { name, .. }
+            if name == "Tree")
+        {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "TreeExpression::tree: Tree expected at position 1 in {}.",
+            &[&call],
+          ));
+        }
+        call
+      })));
     }
     // TreeRules[tree] gives the nested-rule representation of a tree.
     "TreeRules" if args.len() == 1 => {
@@ -7173,6 +7226,7 @@ pub fn dispatch_list_operations(
       return Some(list_helpers_ast::array_components_ast(args));
     }
     "TensorRank" if args.len() == 1 => {
+      report_ragged_array(name, &args[0]);
       return Some(list_helpers_ast::tensor_rank_ast(&args[0]));
     }
     "TensorSymmetry" if args.len() == 2 => {
@@ -13470,6 +13524,12 @@ fn sparse_array_list_value(rules: &Expr) -> Option<String> {
       &[rule],
     ))
   })
+}
+
+/// Whether an expression is a real number itself, not a constant like `Pi`.
+fn is_number_literal(e: &Expr) -> bool {
+  matches!(e, Expr::Real(_) | Expr::BigFloat(..))
+    || crate::functions::math_ast::expr_to_rational(e).is_some()
 }
 
 /// The number of indices in the first explicit position of the rules of a

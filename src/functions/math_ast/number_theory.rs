@@ -1169,7 +1169,10 @@ pub fn lucas_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Two-argument form: Lucas polynomial in x.
     // Negative index uses the reflection LucasL[-n, x] = (-1)^n LucasL[n, x].
     let Some(n_raw) = expr_to_i128(&args[0]) else {
-      return Ok(unevaluated("LucasL", args));
+      return Ok(
+        super::orthogonal_bigfloat::inexact_orthogonal_value("LucasL", args)
+          .unwrap_or_else(|| unevaluated("LucasL", args)),
+      );
     };
     if n_raw.unsigned_abs() > 2 && numeric_non_number(&args[1]) {
       return Ok(unevaluated("LucasL", args));

@@ -4426,12 +4426,15 @@ mod weber_e_anger_j_series {
   // Value at z=0 reduces by the closed form for symbolic ν.
   #[test]
   fn weber_e_at_zero_symbolic() {
-    assert_eq!(interpret("WeberE[v, 0]").unwrap(), "(1 - Cos[Pi*v])/(Pi*v)");
+    assert_eq!(
+      interpret("WeberE[v, 0]").unwrap(),
+      "(Pi*v*Sinc[(Pi*v)/2]^2)/2"
+    );
   }
 
   #[test]
   fn anger_j_at_zero_symbolic() {
-    assert_eq!(interpret("AngerJ[v, 0]").unwrap(), "Sin[Pi*v]/(Pi*v)");
+    assert_eq!(interpret("AngerJ[v, 0]").unwrap(), "Sinc[Pi*v]");
   }
 
   // Rational ν simplifies fully.

@@ -519,12 +519,34 @@ fn apart_in_var(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
           .collect(),
       )
     };
-    let forward = rules(deps, &symbols);
+    // (`Variables` names `n^Pi` for `n^(-Pi)` too.)
+    let reciprocal =
+      |e: &Expr| crate::helpers::pow2(e.clone(), Expr::Integer(-1));
+    let forward = rules(
+      &deps
+        .iter()
+        .cloned()
+        .chain(
+          deps
+            .iter()
+            .map(|d| crate::evaluator::evaluate_expr_to_expr(&reciprocal(d)))
+            .collect::<Result<Vec<_>, _>>()?,
+        )
+        .collect::<Vec<_>>(),
+      &symbols
+        .iter()
+        .cloned()
+        .chain(symbols.iter().map(reciprocal))
+        .collect::<Vec<_>>(),
+    );
     let backward = rules(&symbols, deps);
     let replaced = eval_template(
       "e$Apart /. r$Apart",
       &[("e$Apart", expr), ("r$Apart", &forward)],
     )?;
+    if crate::evaluator::expr_equal(&replaced, expr) {
+      return apart_expr(expr, var);
+    }
     let result = apart_in_var(&replaced, var)?;
     if is_unevaluated_apart(&result) {
       return Ok(result);

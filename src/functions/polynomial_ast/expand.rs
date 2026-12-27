@@ -2038,21 +2038,13 @@ fn expand_numerator_recursive(expr: &Expr) -> Expr {
       div2(expanded_num, *right.clone())
     }
 
-    // a * b : expand factors with positive power
+    // a * b : multiply out what is above the fraction bar
     Expr::BinaryOp {
       op: BinaryOperator::Times,
-      left,
-      right,
-    } => {
-      let left_result = expand_numerator_in_product(left);
-      let right_result = expand_numerator_in_product(right);
-      times2(left_result, right_result)
-    }
-
-    Expr::FunctionCall { name, args } if name == "Times" => {
-      let new_args: Vec<Expr> =
-        args.iter().map(expand_numerator_in_product).collect();
-      times(new_args)
+      ..
+    } => expand_numerator_of_product(expr),
+    Expr::FunctionCall { name, .. } if name == "Times" => {
+      expand_numerator_of_product(expr)
     }
 
     // base^n where n > 0: expand
@@ -2076,41 +2068,33 @@ fn expand_numerator_recursive(expr: &Expr) -> Expr {
   }
 }
 
-/// Expand numerator parts in a product factor.
-fn expand_numerator_in_product(factor: &Expr) -> Expr {
-  match factor {
-    // base^n where n > 0: expand
-    Expr::BinaryOp {
-      op: BinaryOperator::Power,
-      left: _base,
-      right: exp,
-    } if matches!(exp.as_ref(), Expr::Integer(n) if *n > 0) => {
-      expand_and_combine(factor)
-    }
-    Expr::FunctionCall { name, args }
-      if name == "Power"
-        && args.len() == 2
-        && matches!(&args[1], Expr::Integer(n) if *n > 0) =>
+/// The factors of a product that are no reciprocals multiplied out together:
+/// `(-1 + a) x/(1 + a)` is `(-x + a x)/(1 + a)`.
+fn expand_numerator_of_product(product: &Expr) -> Expr {
+  let mut above = Vec::new();
+  let mut below = Vec::new();
+  for factor in super::collect_multiplicative_factors(product) {
+    if let Some((n, d)) = crate::functions::math_ast::expr_to_rational(&factor)
     {
-      expand_and_combine(factor)
+      above.push(Expr::Integer(n));
+      if d != 1 {
+        below.push(crate::functions::math_ast::make_rational(1, d));
+      }
+      continue;
     }
-    // base^(-n): leave as-is (this is a denominator)
-    Expr::BinaryOp {
-      op: BinaryOperator::Power,
-      left: _,
-      right: exp,
-    } if is_negative_integer(exp) => factor.clone(),
-    // Nested product
-    Expr::BinaryOp {
-      op: BinaryOperator::Times,
-      left,
-      right,
-    } => times2(
-      expand_numerator_in_product(left),
-      expand_numerator_in_product(right),
-    ),
-    _ => factor.clone(),
+    let exponent = crate::functions::symbolic_sums::as_power(&factor)
+      .and_then(|(_, e)| crate::functions::math_ast::expr_to_rational(&e));
+    if exponent.is_some_and(|(n, d)| (n < 0) != (d < 0)) {
+      below.push(factor);
+    } else {
+      above.push(factor);
+    }
   }
+  if below.is_empty() {
+    return expand_and_combine(product);
+  }
+  below.insert(0, expand_and_combine(&times(above)));
+  times(below)
 }
 
 // ─── ExpandDenominator ─────────────────────────────────────────────

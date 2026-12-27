@@ -1503,18 +1503,21 @@ pub fn arg_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     args: factors,
   } = &args[0]
     && name == "Times"
-    && factors.iter().any(is_strictly_positive_real)
+    && factors
+      .iter()
+      .any(|f| magnitude_to_strip(f, factors).is_some())
     && !factors.iter().all(is_strictly_positive_real)
   {
     let kept: Vec<Expr> = factors
       .iter()
-      .filter(|f| !is_strictly_positive_real(f))
-      .cloned()
+      .filter_map(|f| {
+        magnitude_to_strip(f, factors).unwrap_or_else(|| Some(f.clone()))
+      })
       .collect();
     let remaining = if kept.len() == 1 {
       kept.into_iter().next().unwrap()
     } else {
-      times(kept)
+      crate::evaluator::evaluate_expr_to_expr(&times(kept))?
     };
     return arg_ast(&[remaining]);
   }
@@ -1636,6 +1639,11 @@ pub fn arg_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // A function of a complex number keeps its argument unresolved.
+  if !arg_is_inexact(&args[0]) && has_function_of_nonreal(&args[0]) {
+    return Ok(unevaluated("Arg", args));
+  }
+
   // Exact symbolic complex with real-valued (possibly surd) parts that the
   // rational extractor above can't see: Arg[z] = ArcTan[Re[z], Im[z]].
   // E.g. Arg[1 + I Sqrt[3]] = ArcTan[1, Sqrt[3]] = Pi/3.
@@ -1660,6 +1668,43 @@ pub fn arg_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   Ok(unevaluated("Arg", args))
+}
+
+/// What is left in the argument of `Arg` of a factor whose size does not
+/// matter there: nothing of a positive number and, next to symbols, `-1` of
+/// a negative one. `None` for a factor that stays.
+#[allow(clippy::option_option)]
+fn magnitude_to_strip(factor: &Expr, all: &[Expr]) -> Option<Option<Expr>> {
+  if is_strictly_positive_real(factor) {
+    return Some(None);
+  }
+  let beside_symbols = all
+    .iter()
+    .any(|f| !crate::functions::predicate_ast::is_numeric_q(f));
+  let negative = match factor {
+    Expr::Real(f) => *f < 0.0,
+    Expr::Integer(n) => *n < -1,
+    _ => expr_to_rational(factor).is_some_and(|(n, d)| (n < 0) == (d > 0)),
+  };
+  (beside_symbols && negative).then_some(Some(Expr::Integer(-1)))
+}
+
+/// Whether some function other than a power is applied to a number that is
+/// not real.
+fn has_function_of_nonreal(e: &Expr) -> bool {
+  let children = crate::syntax::expr_children(e);
+  if let Expr::FunctionCall { name, args } = e
+    && !matches!(
+      name.as_str(),
+      "Plus" | "Times" | "Power" | "Rational" | "Complex" | "Sqrt" | "List"
+    )
+    && args.iter().any(|a| {
+      crate::functions::predicate_ast::is_numeric_q(a) && !is_real_valued(a)
+    })
+  {
+    return true;
+  }
+  children.into_iter().any(has_function_of_nonreal)
 }
 
 /// Helper: create a rational multiple of Pi as an expression.

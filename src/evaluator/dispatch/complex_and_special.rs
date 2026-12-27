@@ -2536,6 +2536,21 @@ pub fn dispatch_complex_and_special(
           *v = v.abs();
         }
       }
+      // A list that is no pair, or a sum or product with symbols, is no
+      // uncertainty, and nothing changes.
+      if let Expr::Integer(_) = &new_args[0]
+        && match &new_args[1] {
+          Expr::List(items) => items.len() != 2,
+          other => {
+            !crate::functions::predicate_ast::is_numeric_q(other)
+              && !matches!(other, Expr::Identifier(n) if n == "Automatic")
+              && !matches!(other, Expr::FunctionCall { name, .. }
+                if name == "Quantity" || name == "Scaled")
+          }
+        }
+      {
+        return Some(Ok(call("Around", new_args)));
+      }
       // (Anything beyond the uncertainty is carried along as it is.)
       for a in new_args.iter_mut().take(2) {
         if let Expr::List(items) = a {

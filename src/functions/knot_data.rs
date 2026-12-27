@@ -1196,6 +1196,65 @@ fn crossing_number(knot: &Knot) -> Option<Expr> {
   }
 }
 
+/// The other properties of Wolfram's knots.
+static UNSUPPORTED_PROPERTIES: &[&str] = &[
+  "AlexanderPolynomial",
+  "AlternateNames",
+  "Alternating",
+  "Amphichiral",
+  "ArfInvariant",
+  "BLMHoPolynomial",
+  "BoundaryMeshRegion",
+  "BracketPolynomial",
+  "BraidImageData",
+  "BraidIndex",
+  "BraidWordNotation",
+  "BridgeIndex",
+  "Chiral",
+  "Classes",
+  "ColoringNumberSet",
+  "Composite",
+  "ConcordanceOrder",
+  "ConwayNotation",
+  "ConwayPolynomial",
+  "ConwayString",
+  "DegreeThreeVassiliev",
+  "DegreeTwoVassiliev",
+  "Determinant",
+  "DowkerList",
+  "DowkerNotation",
+  "Genus",
+  "HOMFLYPolynomial",
+  "Hyperbolic",
+  "HyperbolicVolume",
+  "Information",
+  "Invertible",
+  "JonesPolynomial",
+  "KauffmanPolynomial",
+  "KnotDiagramData",
+  "MeshRegion",
+  "NakanishiIndex",
+  "Nonalternating",
+  "Nonhyperbolic",
+  "Noninvertible",
+  "Nonsatellite",
+  "Nontorus",
+  "OzsvathSzaboTau",
+  "Polyhedron",
+  "Prime",
+  "Region",
+  "Satellite",
+  "SeifertMatrix",
+  "Signature",
+  "SmoothFourGenus",
+  "StickNumber",
+  "SuperbridgeIndex",
+  "ThurstonBennequin",
+  "TopologicalFourGenus",
+  "Torus",
+  "UnknottingNumber",
+];
+
 static PROPERTIES: &[&str] = &[
   "AlexanderBriggsList",
   "AlexanderBriggsNotation",
@@ -1326,6 +1385,25 @@ pub fn knot_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         })),
         ("Name", &Knot::Torus(p, q)) => {
           Ok(Expr::String(format!("({p},{q})-torus knot")))
+        }
+        (unknown, _)
+          if !PROPERTIES.contains(&unknown)
+            && !UNSUPPORTED_PROPERTIES.contains(&unknown) =>
+        {
+          crate::emit_message(&if matches!(spec, Expr::String(_)) {
+            crate::syntax::format_message_slots(
+              "KnotData::notent: {} is not a known entity, class or tag for \
+               KnotData. Use KnotData[] for a list of entities.",
+              &[spec],
+            )
+          } else {
+            format!(
+              "KnotData::notprop: {unknown} is not a known property for \
+               KnotData. Use KnotData[\"Properties\"] for a list of \
+               properties."
+            )
+          });
+          unevaluated()
         }
         _ => unevaluated(),
       }

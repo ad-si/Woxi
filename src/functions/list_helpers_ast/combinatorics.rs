@@ -728,8 +728,15 @@ pub fn subsets_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           i += s;
         }
         if clipped {
+          // (A single count from the end runs up to the last one.)
+          let last = if matches!(take, Expr::List(_)) || m >= 0 {
+            n
+          } else {
+            total
+          };
           let spec_display = Expr::List(
-            vec![Expr::Integer(m), Expr::Integer(n), Expr::Integer(s)].into(),
+            vec![Expr::Integer(m), Expr::Integer(last), Expr::Integer(s)]
+              .into(),
           );
           let two_arg = call("Subsets", vec![args[0].clone(), args[1].clone()]);
           crate::emit_message(&format!(

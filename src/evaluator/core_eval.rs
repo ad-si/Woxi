@@ -6398,6 +6398,48 @@ fn evaluate_flat_chain(
   }
 }
 
+/// Whether numbers in a chain that runs one way contradict each other:
+/// `10 < x <= 10` cannot hold, whatever `x` is.
+pub(crate) fn chain_is_contradictory(
+  values: &[Expr],
+  operators: &[ComparisonOp],
+) -> bool {
+  use ComparisonOp::{Equal, Greater, GreaterEqual, Less, LessEqual};
+  let upward = operators
+    .iter()
+    .all(|o| matches!(o, Less | LessEqual | Equal));
+  let downward = operators
+    .iter()
+    .all(|o| matches!(o, Greater | GreaterEqual | Equal));
+  if !upward && !downward {
+    return false;
+  }
+  let numbers: Vec<usize> = (0..values.len())
+    .filter(|&i| {
+      crate::functions::math_ast::try_eval_to_f64(&values[i]).is_some()
+    })
+    .collect();
+  numbers.windows(2).any(|pair| {
+    let between = &operators[pair[0]..pair[1]];
+    let operator = if between.iter().all(|o| matches!(o, Equal)) {
+      Equal
+    } else if between.iter().any(|o| matches!(o, Less | Greater)) {
+      if upward { Less } else { Greater }
+    } else if upward {
+      LessEqual
+    } else {
+      GreaterEqual
+    };
+    let ends = Expr::Comparison {
+      operands: vec![values[pair[0]].clone(), values[pair[1]].clone()],
+      operators: vec![operator],
+    };
+    pair[1] > pair[0] + 1
+      && matches!(evaluate_expr_to_expr(&ends),
+        Ok(Expr::Identifier(ref s)) if s == "False")
+  })
+}
+
 /// Fold the already-evaluated operands of a `+`/`-` or `*`/`/` chain
 /// pairwise along the chain's tree, in the order `evaluate_flat_chain`
 /// collected them.
@@ -7504,6 +7546,10 @@ pub fn compare_values(
       operands: values[start..=end + 1].to_vec(),
       operators: operators[start..=end].to_vec(),
     });
+  }
+
+  if operators.len() >= 2 && chain_is_contradictory(&values, operators) {
+    return Ok(bool_expr(false));
   }
 
   // Evaluate comparison chain

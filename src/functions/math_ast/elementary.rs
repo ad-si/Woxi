@@ -2644,7 +2644,10 @@ fn floor_ceil_two_arg(
   }
   // Complex x: apply componentwise to the real and imaginary parts, e.g.
   // Floor[a + b I, c] = Floor[a, c] + Floor[b, c] I.
-  if let Some((re, im)) = complex_parts_for_rounding(x) {
+  if crate::functions::predicate_ast::is_numeric_q(x)
+    && crate::functions::predicate_ast::is_numeric_q(a)
+    && let Some((re, im)) = complex_parts_for_rounding(x)
+  {
     let re_r = floor_ceil_two_arg(&re, a, is_floor)?;
     let im_r = floor_ceil_two_arg(&im, a, is_floor)?;
     return build_complex_result(re_r, im_r);
@@ -2844,6 +2847,7 @@ pub fn round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // A machine complex goes through `a Round[x/a]` instead, so a part that
     // rounds to zero vanishes: `Round[0.3 + 0.0001 I, 0.001]` is `0.3`.
     if !is_complex_number(&eval_a)
+      && crate::functions::predicate_ast::is_numeric_q(&eval_a)
       && !has_inexact_imag_term(&eval_x)
       && let Some((re, im)) = complex_parts_for_rounding(&eval_x)
     {
@@ -2853,6 +2857,12 @@ pub fn round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
 
     // Complex step or machine complex x: Round[x, a] = a * Round[x/a]
+    if !crate::functions::predicate_ast::is_numeric_q(&eval_a)
+      && crate::functions::predicate_ast::is_numeric_q(&eval_x)
+      && try_eval_to_f64(&eval_x).is_none()
+    {
+      return Ok(unevaluated("Round", &[eval_x, eval_a]));
+    }
     if is_complex_number(&eval_a)
       || is_complex_number(&eval_x)
       || has_inexact_imag_term(&eval_x)

@@ -8066,9 +8066,70 @@ fn build_sum(terms: &[Expr]) -> Expr {
 
 /// TrigReduce[expr] — rewrite products and powers of trig functions as
 /// sums of trig functions with linear arguments.
+/// Hyperbolic functions of rational numbers become powers of `E` in
+/// `TrigReduce`, where there are no others: `TrigReduce[Tanh[4]]` is
+/// `(-1 + E^8)/(1 + E^8)`.
+fn trig_reduce_hyperbolic_numbers(
+  e: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  /// Whether there is such a function, unless there are others too.
+  fn scan(e: &Expr, found: &mut bool) -> bool {
+    if let Expr::FunctionCall { name, args } = e
+      && let [x] = args.as_slice()
+    {
+      match name.as_str() {
+        "Sinh" | "Cosh" | "Tanh" | "Coth" | "Sech" | "Csch" => {
+          *found = true;
+          return expr_to_rational(x).is_some();
+        }
+        "Sin" | "Cos" | "Tan" | "Cot" | "Sec" | "Csc" => return false,
+        _ => {}
+      }
+    }
+    crate::syntax::expr_children(e)
+      .into_iter()
+      .all(|c| scan(c, found))
+  }
+  let mut found = false;
+  if !scan(e, &mut found) || !found {
+    return Ok(None);
+  }
+  fn exponential(e: &Expr) -> Expr {
+    if let Expr::FunctionCall { name, args } = e
+      && let [x] = args.as_slice()
+      && matches!(
+        name.as_str(),
+        "Sinh" | "Cosh" | "Tanh" | "Coth" | "Sech" | "Csch"
+      )
+    {
+      let twice = pow2(const_expr("E"), times2(Expr::Integer(2), x.clone()));
+      let once = times2(Expr::Integer(2), pow2(const_expr("E"), x.clone()));
+      let below = plus2(Expr::Integer(-1), twice.clone());
+      let above = plus2(Expr::Integer(1), twice);
+      return match name.as_str() {
+        "Sinh" => div2(below, once),
+        "Cosh" => div2(above, once),
+        "Tanh" => div2(below, above),
+        "Coth" => div2(above, below),
+        "Sech" => div2(once, above),
+        _ => div2(once, below),
+      };
+    }
+    crate::syntax::map_children(e, &exponential)
+  }
+  crate::evaluator::evaluate_expr_to_expr(&call1(
+    "ExpandNumerator",
+    call1("Together", exponential(e)),
+  ))
+  .map(Some)
+}
+
 pub fn trig_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Ok(unevaluated("TrigReduce", args));
+  }
+  if let Some(result) = trig_reduce_hyperbolic_numbers(&args[0])? {
+    return Ok(result);
   }
   if let Some(result) = trig_reduce_reciprocal_quotient(&args[0])? {
     return Ok(result);

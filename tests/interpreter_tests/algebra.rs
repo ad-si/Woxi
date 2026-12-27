@@ -30470,8 +30470,11 @@ mod coefficient_list_non_polynomial {
       match message {
         None => assert!(poly.is_empty(), "{code}: {poly:?}"),
         Some(expr) => {
-          let expected =
-            format!("CoefficientList::poly: {expr} is not a polynomial.");
+          let expected = woxi::syntax::format_message_with_expr(
+            "CoefficientList::poly: ",
+            &woxi::syntax::string_to_expr(expr).unwrap(),
+            " is not a polynomial.",
+          );
           assert!(
             poly.len() == 1 && poly[0].contains(&expected),
             "{code}: expected {expected:?}, got {msgs:?}"

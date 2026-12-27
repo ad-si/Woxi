@@ -17308,6 +17308,115 @@ pub(crate) fn negative_content_into_sum(
   Ok((!still_negative).then_some(flipped))
 }
 
+/// `(r^e)^(p/q t)` for a rational number to a multiple of something that is
+/// no rational number: every prime of the base takes its multiplicity into
+/// the exponent, so `4^(n/2)` is `2^n` and `12^(n/3)` `2^((2 n)/3) 3^(n/3)`.
+/// The sign of the base becomes a power of `I` in a square root, and else
+/// goes with the primes that occur once. `None` when nothing changes.
+fn split_rational_base(base: &Expr, exp: &Expr) -> Option<Vec<(Expr, Expr)>> {
+  use super::numeric_utils::{contains_inexact_real, expr_to_rational};
+  if !matches!(exp, Expr::FunctionCall { .. } | Expr::BinaryOp { .. }) {
+    return None;
+  }
+  let (above, below) = match base {
+    Expr::Integer(n) => (*n, 1),
+    Expr::FunctionCall { name, .. } if name == "Rational" => {
+      expr_to_rational(base)?
+    }
+    _ => return None,
+  };
+  if above == 0 {
+    return None;
+  }
+  let (mut p, mut q) = (1i128, 1i128);
+  let mut rest = Vec::new();
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(exp)
+  {
+    match expr_to_rational(&factor) {
+      Some((n, d)) => {
+        p = p.checked_mul(n)?;
+        q = q.checked_mul(d)?;
+      }
+      None => rest.push(factor),
+    }
+  }
+  let common = super::numeric_utils::gcd_i128(p, q).abs().max(1);
+  let (p, q) = (p / common, q / common);
+  if q < 2 || rest.is_empty() || contains_inexact_real(exp) {
+    return None;
+  }
+  let rest = if rest.len() == 1 {
+    rest.remove(0)
+  } else {
+    times_ast(&rest).ok()?
+  };
+  if crate::functions::predicate_ast::is_numeric_q(&rest)
+    && try_eval_to_f64(&rest).is_none()
+  {
+    return None;
+  }
+  // The primes by how often they occur, those of the denominator below.
+  let mut groups: std::collections::BTreeMap<i128, (i128, i128)> =
+    std::collections::BTreeMap::new();
+  for (number, is_above) in [(above.abs(), true), (below.abs(), false)] {
+    let mut left = number;
+    let mut take = |prime: i128, times: i128| {
+      let group = groups.entry(times).or_insert((1, 1));
+      let side = if is_above { &mut group.0 } else { &mut group.1 };
+      *side *= prime;
+    };
+    let mut d = 2i128;
+    while d < 1000 && d * d <= left {
+      let mut times = 0;
+      while left % d == 0 {
+        left /= d;
+        times += 1;
+      }
+      if times > 0 {
+        take(d, times);
+      }
+      d += 1;
+    }
+    if left > 1 {
+      let root = (left as f64).sqrt().round() as i128;
+      if root.checked_mul(root) == Some(left) {
+        take(root, 2);
+      } else {
+        take(left, 1);
+      }
+    }
+  }
+  let negative = (above < 0) != (below < 0);
+  if groups.keys().all(|times| *times == 1) && !(negative && q == 2) {
+    return None;
+  }
+  let signed_group = if q == 2 { 2 } else { 1 };
+  if negative {
+    groups.entry(signed_group).or_insert((1, 1));
+  }
+  groups
+    .into_iter()
+    .map(|(times, (n, d))| {
+      let mut share = make_rational(p.checked_mul(times)?, q);
+      let base = if negative && times == signed_group {
+        let number = make_rational(n, d);
+        if q == 2 {
+          times_ast(&[number, Expr::Identifier("I".to_string())]).ok()?
+        } else {
+          times_ast(&[Expr::Integer(-1), number]).ok()?
+        }
+      } else if n < d {
+        share = make_rational(-p.checked_mul(times)?, q);
+        make_rational(d, n)
+      } else {
+        make_rational(n, d)
+      };
+      Some((base, times_ast(&[share, rest.clone()]).ok()?))
+    })
+    .collect()
+}
+
 /// The positive numbers in a product raised to a power that is no integer,
 /// and what is left: `(-1.5 p)^n` is `1.5^n*(-p)^n` and `(Pi p)^n` is
 /// `p^n*Pi^n`. Products of rational numbers alone are [`power_two`]'s own.
@@ -18438,6 +18547,16 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     }
   }
 
+  if let Some(powers) = split_rational_base(base, exp) {
+    let powers = powers
+      .iter()
+      .map(|(base, exp)| power_two(base, exp))
+      .collect::<Result<Vec<_>, _>>()?;
+    return match &powers[..] {
+      [one] => Ok(one.clone()),
+      _ => times_ast(&powers),
+    };
+  }
   if let Some((number, rest)) = inexact_or_constant_factor(base, exp) {
     return times_ast(&[power_two(&number, exp)?, power_two(&rest, exp)?]);
   }

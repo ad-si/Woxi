@@ -911,9 +911,10 @@ fn coefficient_list_buckets(
 
 /// CoefficientList::poly: `expr` is not a polynomial.
 fn emit_not_polynomial(expr: &Expr) {
-  crate::emit_message(&format!(
-    "CoefficientList::poly: {} is not a polynomial.",
-    crate::syntax::expr_to_message_form(expr)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "CoefficientList::poly: ",
+    expr,
+    " is not a polynomial.",
   ));
 }
 

@@ -1232,6 +1232,23 @@ pub fn drop_multi_ast(
   }
 }
 
+/// Whether the integers at the start of a position lead to an association.
+fn ends_in_association(list: &Expr, path: &[Expr]) -> bool {
+  let steps: Vec<Expr> = path
+    .iter()
+    .take_while(|p| expr_to_i128(p).is_some())
+    .cloned()
+    .collect();
+  let mut part = vec![list.clone()];
+  part.extend(steps);
+  matches!(
+    crate::quietly(|| {
+      crate::evaluator::evaluate_function_call_ast("Part", &part)
+    }),
+    Ok(Expr::Association(_))
+  )
+}
+
 /// A single position as the list of parts that `Insert::ins` shows.
 fn position_path(pos: &Expr) -> Expr {
   match pos {
@@ -1628,6 +1645,12 @@ crate::syntax::MessagePiece::Text(" is not a machine-sized integer or a list of 
         .collect::<Option<Vec<i128>>>()
       {
         vec![p]
+      } else if ends_in_association(list, inner) {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "Insert::psl1: Position specification {} in {} is not applicable.",
+          &[pos, &unevaluated()],
+        ));
+        return Ok(unevaluated());
       } else {
         crate::emit_message(&crate::syntax::format_message_pieces(&[
 crate::syntax::MessagePiece::Text("Insert::psl: Position specification ".to_string()),

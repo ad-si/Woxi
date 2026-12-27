@@ -36152,7 +36152,12 @@ fn curvature_from_square(curve: &Expr, var: &str) -> Option<Expr> {
             call1("Sqrt", div2(build(&above), build(&below))),
           ));
         }
-        pow2(call1(size, b.clone()), Expr::Integer(m / 2))
+        // (An even power needs no absolute value.)
+        if m % 4 == 0 {
+          pow2(b.clone(), Expr::Integer(m / 2))
+        } else {
+          pow2(call1(size, b.clone()), Expr::Integer(m / 2))
+        }
       });
     }
     for (b, m) in &below {
@@ -36443,6 +36448,20 @@ pub fn discrete_shift_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return crate::evaluator::evaluate_expr_to_expr(&args[0]);
   }
 
+  if let Some(bad) = args[1..].iter().find(|spec| {
+    matches!(spec, Expr::List(items) if (2..=3).contains(&items.len())
+      && crate::functions::predicate_ast::is_numeric_q(&items[1])
+      && !matches!(items[1], Expr::Integer(_)))
+  }) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DiscreteShift::dvar: Shift specifier ",
+      bad,
+      " does not have the form {variable, n} or {variable, n, h}, where n is \
+       a non-negative machine integer.",
+    ));
+    return unevaluated();
+  }
+
   // Parse and validate every variable specifier first so a single bad one
   // leaves the whole expression unevaluated (no partial shifts).
   let mut specs: Vec<(String, Expr)> = Vec::with_capacity(args.len() - 1);
@@ -36567,6 +36586,25 @@ pub fn discrete_ratio_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let mut specs: Vec<(String, usize, Expr)> = Vec::new();
+  // (Compound "variables" are nowhere to be shifted.)
+  let is_compound = |var: &Expr| {
+    let var = match var {
+      Expr::List(items) if !items.is_empty() => &items[0],
+      var => var,
+    };
+    !crate::functions::predicate_ast::is_numeric_q(var)
+      && match var {
+        Expr::BinaryOp { .. } => true,
+        Expr::FunctionCall { name, .. } => {
+          matches!(name.as_str(), "Plus" | "Times" | "Power")
+            || shifts_nothing(&args[0], var)
+        }
+        _ => false,
+      }
+  };
+  if args[1..].iter().any(is_compound) {
+    return Ok(Expr::Integer(1));
+  }
   for spec in &args[1..] {
     match parse_spec(spec) {
       SpecResult::Ok(v, o, s) => specs.push((v, o, s)),

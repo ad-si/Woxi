@@ -20615,6 +20615,18 @@ fn find_root_multivariate(
     .iter()
     .map(|e| find_root_rename_vars(e, &raw_vars, &syn_idents))
     .collect();
+  if let Some(twice) = raw_vars.iter().enumerate().find_map(|(i, v)| {
+    raw_vars[..i]
+      .iter()
+      .any(|w| crate::evaluator::expr_equal(v, w))
+      .then_some(v)
+  }) {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "FindRoot::dupv: Duplicate variable {} found in {}.",
+      &[twice, &unevaluated("FindRoot", call_args)],
+    ));
+    return Ok(unevaluated("FindRoot", call_args));
+  }
   if eqns.len() != n {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "FindRoot::nveq: The number of equations does not match the number of variables in ",

@@ -6010,11 +6010,69 @@ fn finishing_passes(input: &Expr, expr: Expr) -> Expr {
   // a == 1. Only collapses when every operand of a connective is identical,
   // where the surviving order is unambiguous.
   let expr = collapse_duplicate_boolean(&expr);
+  let expr =
+    crate::functions::math_ast::trig_powers::trig_sum_as_powers(&expr, true)
+      .filter(|powers| wl_simplify_count(powers) <= wl_simplify_count(&expr))
+      .unwrap_or(expr);
+  let expr = factored_constant(&expr).unwrap_or(expr);
   // A Boolean expression gets minimized when that reduces the leaf count —
   // the same cost model wolframscript uses: Simplify[a && a] -> a,
   // Simplify[(a || b) && (a || !b)] -> a, but Xor/Implies stay because their
   // minimized (DNF) form is larger.
   try_boolean_minimize(&expr).unwrap_or(expr)
+}
+
+/// A polynomial or a fraction in constants such as `Pi` in factored form,
+/// where that is no more complex: `1 + 2 Pi + Pi^2` is `(1 + Pi)^2`.
+fn factored_constant(expr: &Expr) -> Option<Expr> {
+  fn holds_constant(e: &Expr) -> bool {
+    match e {
+      Expr::Constant(c) | Expr::Identifier(c) => {
+        matches!(c.as_str(), "Pi" | "E" | "EulerGamma" | "Catalan")
+      }
+      _ => crate::syntax::expr_children(e)
+        .into_iter()
+        .any(holds_constant),
+    }
+  }
+  fn is_rational_in_constants(e: &Expr) -> bool {
+    match e {
+      Expr::Integer(_) | Expr::Constant(_) => true,
+      Expr::Identifier(c) => {
+        matches!(c.as_str(), "Pi" | "E" | "EulerGamma" | "Catalan")
+      }
+      Expr::FunctionCall { name, args } => match name.as_str() {
+        "Rational" => true,
+        "Plus" | "Times" => args.iter().all(is_rational_in_constants),
+        "Power" => {
+          is_rational_in_constants(&args[0])
+            && matches!(args[1], Expr::Integer(_))
+        }
+        _ => false,
+      },
+      Expr::BinaryOp { op, left, right } => {
+        is_rational_in_constants(left)
+          && if matches!(op, BinaryOperator::Power) {
+            matches!(right.as_ref(), Expr::Integer(_))
+          } else {
+            is_rational_in_constants(right)
+          }
+      }
+      Expr::UnaryOp { operand, .. } => is_rational_in_constants(operand),
+      _ => false,
+    }
+  }
+  if !is_rational_in_constants(expr) || !holds_constant(expr) {
+    return None;
+  }
+  let factored = crate::evaluator::evaluate_function_call_ast(
+    "Factor",
+    std::slice::from_ref(expr),
+  )
+  .ok()?;
+  (!crate::evaluator::expr_equal(&factored, expr)
+    && wl_simplify_count(&factored) <= wl_simplify_count(expr))
+  .then_some(factored)
 }
 
 /// A product with a negative number and a sum with the sign moved into the

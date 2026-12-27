@@ -17187,3 +17187,41 @@ Found with seed 1117:
 - `DSolve[{y'[x] == Csc[x] y[x]^2, y[0] == 1}, y[x], x]` is `{}` with
   `DSolve::bvnul`.
 - `Activate[Inactive[Integrate, Integrate][x^12, x]]` integrates.
+
+Found with seed 1118:
+
+- `Solve[Sqrt[a x + 2] == x, x]` keeps both roots with `Solve::nongen`.
+- `Hypergeometric2F1[1, 1, 5, x]`, `Hypergeometric2F1[2, 2, 4, x]` and the
+  signs of similar closed forms.
+- Definite integrals with symbolic bounds are a `ConditionalExpression`.
+- `IntegerPart`, `Floor` and `Round` of numbers of low precision use their
+  guard digits: `Floor[N[Pi, 9]*10^25]`.
+- `HilbertCurve` beyond order 10.
+- `Fibonacci` and `LucasL` of inexact order with a symbol or a complex
+  number.
+- `Arg[(2 + 2 I) x]` is `Arg[(1 + I) x]`, and `Arg[BesselJ[0, I]]` is `0`.
+- `CDF[LaplaceDistribution[2, 1], 3]` is `(2 - E^(-1))/2`.
+- `TrigReduce[Sinh[2 + x]]` and `TrigReduce[Sinh[1 + Log[2]]]` have powers of
+  `E`.
+- `Rescale[x, {a, a}]` names `ComplexInfinity` in `Infinity::indet`, and
+  `Rescale[5, {Pi, Pi}]` is `ComplexInfinity`.
+- `Simplify[x Pi + x Pi^2]` is `Pi*(1 + Pi)*x`: sums in constants are
+  factored only where they are the whole expression.
+- `Limit[a, x -> 2, 5]` is `a`.
+- `Reduce[x^10 + y^I == 1, x, Integers]` reports `Reduce::nddc`.
+- `Expectation[x y, Distributed[{x, y}, BinormalDistribution[1/3]]]`.
+- `Solve` over the integers with the unknowns in the modulus of `Mod`.
+- `Solve[x^2 == 2, y, Modulus -> 7]` reports `Solve::fdimc`.
+- `Median` of a `MixtureDistribution`.
+- `DirichletConvolve[n, 1, 3, m]` with a number as variable.
+- `BooleanMaxterms[{{1, 1, 1}}]` is a `BooleanFunction`.
+- `KnotData` for `"Genus"` and the other invariants.
+- `DiscreteRatio[f[n], f[n]]` shifts `f[n]`.
+- `DSolve[y'[x] == 1, y[x, x], x]` reports `DSolve::ivar2`.
+- `StringEndsQ[BioSequence["DNA", "TGA"], n]` is `False`.
+- `DayCount[{2024, 1, 1/2}, {2024, 1, 5}]` and `DayMatchQ` with text that is
+  no date.
+- `Integrate[Gudermannian[x], x]`, `Integrate[x/(x^12 + 4)^2, x]`.
+- `RSolve` of order 12, and `Exception` as an operator.
+- `Apart[1/(n (1 + n)) + 1/n^Pi, n]` and `Apart[n^Pi/(n (1 + n)), n]` split
+  the fractions.

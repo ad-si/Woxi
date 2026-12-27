@@ -1110,8 +1110,18 @@ fn collect_option_bindings(
   // a name wins, as `OptionValue` takes the first matching option:
   // `f[a -> 1, a -> 2]` sees `a` as 1.
   let mut explicit_keys: Vec<String> = Vec::new();
+  let known: Vec<String> = bindings.iter().map(|(k, _)| k.clone()).collect();
+  // (Reported whenever `OptionValue` looks something up.)
+  let mut unknown = vec![match inline_opts.map(Vec::as_slice) {
+    Some([Expr::Identifier(source)]) => Expr::Identifier(source.clone()),
+    Some(rules) => Expr::List(rules.to_vec().into()),
+    None => Expr::Identifier(func_name.to_string()),
+  }];
   for rule in &explicit_rules {
     if let Some((key, val)) = extract_rule_pair(rule) {
+      if !known.contains(&key) {
+        unknown.push(Expr::Identifier(key.clone()));
+      }
       if explicit_keys.contains(&key) {
         continue;
       }
@@ -1122,6 +1132,12 @@ fn collect_option_bindings(
         bindings.push((key, val));
       }
     }
+  }
+  if unknown.len() > 1 {
+    bindings.push((
+      super::predicate_functions::UNKNOWN_OPTIONS.to_string(),
+      Expr::List(unknown.into()),
+    ));
   }
 
   Some(bindings)
@@ -12097,10 +12113,11 @@ crate::syntax::MessagePiece::Text(".".to_string()),
                 None
               }
             }
-            "Abs" | "RealAbs" | "Re" | "Ramp" | "UnitTriangle"
-            | "TriangleWave" | "HeavisideLambda" | "LogisticSigmoid"
-            | "AiryAi" | "AiryBi" | "FresnelS" | "FresnelC" | "SinIntegral"
-            | "Fibonacci" | "Haversine" | "Gudermannian" => {
+            "Abs" | "RealAbs" | "Re" | "Im" | "Conjugate" | "Ramp"
+            | "UnitTriangle" | "TriangleWave" | "HeavisideLambda"
+            | "LogisticSigmoid" | "AiryAi" | "AiryBi" | "FresnelS"
+            | "FresnelC" | "SinIntegral" | "Fibonacci" | "Haversine"
+            | "Gudermannian" => {
               if args.len() == 1 {
                 is_continuous_on_reals(&args[0], vars)
               } else {
@@ -12132,7 +12149,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
             "IntegerPart" | "FractionalPart" | "Mod" | "Quotient"
             | "UnitStep" | "HeavisideTheta" | "HeavisidePi" | "UnitBox"
             | "PrimePi" | "SawtoothWave" | "SquareWave" | "KroneckerDelta"
-            | "DiracDelta" | "Zeta" | "ArcSin" | "ArcCot"
+            | "DiracDelta" | "Zeta" | "ArcSin" | "ArcCot" | "Arg"
               if matches!(args.first(), Some(Expr::Identifier(s)) if vars.contains(s))
                 && args[1..].iter().all(|a| {
                   !expr_mentions_vars(a, vars)

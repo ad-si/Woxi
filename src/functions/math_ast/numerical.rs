@@ -5443,6 +5443,68 @@ fn rescale_symbolic(
   crate::evaluator::evaluate_expr_to_expr(&plus(vec![constant, slope_term]))
 }
 
+/// `Rescale[x, {a, a}, {c, d}]`: `c` at `a` itself, and elsewhere what
+/// `(d - c)/0 x - (a d - a c)/0` comes to.
+fn rescale_over_point(
+  x: &Expr,
+  a: &Expr,
+  c: &Expr,
+  d: &Expr,
+) -> Result<Expr, InterpreterError> {
+  use crate::evaluator::evaluate_expr_to_expr as ev;
+  let inexact = [x, a, c, d]
+    .into_iter()
+    .any(super::numeric_utils::contains_inexact_real);
+  let shown = |e: Expr| {
+    let e = ev(&e)?;
+    if inexact { ev(&call1("N", e)) } else { Ok(e) }
+  };
+  let is_zero =
+    |e: &Expr| matches!(e, Expr::Integer(0)) || matches!(e, Expr::Real(0.0));
+  let offset = shown(minus2(x.clone(), a.clone()))?;
+  if is_zero(&offset) {
+    return shown(c.clone());
+  }
+  let span = minus2(d.clone(), c.clone());
+  let numerators = [shown(span.clone())?, shown(times2(a.clone(), span))?];
+  let zero = shown(Expr::Integer(0))?;
+  for numerator in &numerators {
+    let quotient = Expr::BinaryOp {
+      op: BinaryOperator::Divide,
+      left: Box::new(numerator.clone()),
+      right: Box::new(zero.clone()),
+    };
+    let text = if is_zero(numerator) {
+      "Divide::indet: Indeterminate expression {} encountered."
+    } else {
+      "Divide::infy: Infinite expression {} encountered."
+    };
+    crate::emit_message(&crate::syntax::format_message_slots(
+      text,
+      &[&quotient],
+    ));
+  }
+  let indeterminate = || Ok(Expr::Identifier("Indeterminate".to_string()));
+  if numerators.iter().any(is_zero) {
+    return indeterminate();
+  }
+  if is_zero(x) {
+    crate::emit_message(
+      "Infinity::indet: Indeterminate expression 0 ComplexInfinity \
+       encountered.",
+    );
+    return indeterminate();
+  }
+  if expr_to_rational(x).is_none() && !matches!(x, Expr::Real(_)) {
+    crate::emit_message(
+      "Infinity::indet: Indeterminate expression ComplexInfinity + \
+       ComplexInfinity encountered.",
+    );
+    return indeterminate();
+  }
+  Ok(Expr::Identifier("ComplexInfinity".to_string()))
+}
+
 pub fn rescale_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 3 {
     return Err(InterpreterError::EvaluationError(
@@ -5602,6 +5664,9 @@ pub fn rescale_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
   if empty_range {
+    if range.iter().chain([ymin, ymax]).all(is_numeric_literal) {
+      return rescale_over_point(&args[0], &range[0], ymin, ymax);
+    }
     // A value sitting on an empty range maps to the lower end of the target,
     // like the equal elements of `Rescale[{2, 2}]`; inexact input gives an
     // inexact result.
@@ -7356,7 +7421,20 @@ fn collect_power_variables(
   vars: &mut Vec<Expr>,
 ) {
   if crate::functions::predicate_ast::is_numeric_q(exp) {
-    collect_variables(base, vars);
+    // Only a rational power is one of a polynomial in roots.
+    if expr_to_rational(exp).is_some()
+      || crate::functions::predicate_ast::is_numeric_q(base)
+    {
+      collect_variables(base, vars);
+    } else if try_eval_to_f64(exp).is_some_and(|v| v < 0.0) {
+      let up = crate::evaluator::evaluate_expr_to_expr(&pow2(
+        base.clone(),
+        neg(exp.clone()),
+      ));
+      vars.push(up.unwrap_or_else(|_| expr.clone()));
+    } else {
+      vars.push(expr.clone());
+    }
   } else if !crate::functions::predicate_ast::is_numeric_q(base) {
     vars.push(expr.clone());
   }

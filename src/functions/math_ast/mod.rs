@@ -63,6 +63,7 @@ mod random;
 mod statistics;
 pub mod symbolic_quantiles;
 mod triangles;
+pub(crate) mod trig_powers;
 mod trigonometric;
 mod weierstrass;
 mod weierstrass_lattice;

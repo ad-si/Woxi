@@ -5696,9 +5696,16 @@ pub fn factorial_moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // wolframscript's FactorialMoment output; a plain FactorialPower[a, 2] call
   // would stay unevaluated. Non-integer or negative orders fall back to
   // FactorialPower, which handles them (or stays symbolic).
+  let is_high = |r: &Expr| matches!(r, Expr::Integer(r) if *r >= 5);
+  let keeps_powers = match &args[1] {
+    Expr::List(orders) => orders.iter().any(is_high),
+    order => is_high(order),
+  };
   let factorial_power = |x: &Expr, r: &Expr| {
+    // (From the fifth on, those of symbols stay `FactorialPower`s.)
     if let Expr::Integer(rr) = r
       && *rr >= 0
+      && (!keeps_powers || crate::functions::predicate_ast::is_numeric_q(x))
     {
       if *rr == 0 {
         return Ok(Expr::Integer(1));

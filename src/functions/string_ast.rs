@@ -571,6 +571,20 @@ pub fn guard_string_pattern(
     }
     if let Some(bad) = invalid_string_pattern_element(lhs) {
       let show = string_pattern_message_form;
+      // Functions that test one pattern name the whole list.
+      let (bad, top) = if matches!(pattern, Expr::List(_))
+        && matches!(
+          name,
+          "StringMatchQ"
+            | "StringFreeQ"
+            | "StringContainsQ"
+            | "StringStartsQ"
+            | "StringEndsQ"
+        ) {
+        (pattern, pattern)
+      } else {
+        (bad, top)
+      };
       crate::emit_message(&format!(
         "StringExpression::invld: Element {} is not a valid string or \
          pattern element in {}.",
@@ -22048,6 +22062,12 @@ fn expand_template_parts(
         let [key] = positional else {
           return Ok(Err(expr.clone()));
         };
+        if !matches!(
+          key,
+          Expr::Integer(_) | Expr::String(_) | Expr::Identifier(_)
+        ) {
+          return Ok(Err(expr.clone()));
+        }
         let value = match template_slot_value(key, args)? {
           Some(value) => value,
           None => match template_option(opts, "DefaultValue") {

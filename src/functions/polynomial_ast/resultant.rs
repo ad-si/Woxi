@@ -541,6 +541,42 @@ pub fn subresultant_polynomials_ast(
   let int_coeffs2: Option<Vec<i128>> =
     coeff2.iter().map(expr_to_i128).collect();
   let integer_path = int_coeffs1.is_some() && int_coeffs2.is_some();
+  // Fractions have a value modulo a prime.
+  if let Some(p) = modulus
+    && !integer_path
+  {
+    let whole = |c: &Expr| -> Option<Expr> {
+      let (n, d) = crate::functions::math_ast::expr_to_rational(c)?;
+      let d = d.rem_euclid(p);
+      if d == 0 {
+        return None;
+      }
+      let inverse = mod_inverse(d, p);
+      Some(Expr::Integer((n.rem_euclid(p) * inverse).rem_euclid(p)))
+    };
+    let polynomial = |coefficients: &[Expr]| -> Option<Expr> {
+      let terms = coefficients
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+          Some(times2(
+            whole(c)?,
+            pow2(Expr::Identifier(var.clone()), Expr::Integer(i as i128)),
+          ))
+        })
+        .collect::<Option<Vec<_>>>()?;
+      crate::evaluator::evaluate_expr_to_expr(&crate::helpers::plus(terms)).ok()
+    };
+    if let (Some(p1), Some(p2)) = (polynomial(&coeff1), polynomial(&coeff2))
+      && max_power_int(&p1, &var) == Some(m as i128)
+      && max_power_int(&p2, &var) == Some(n as i128)
+    {
+      let mut whole_args = args.to_vec();
+      whole_args[pos_idx[0]] = p1;
+      whole_args[pos_idx[1]] = p2;
+      return subresultant_polynomials_ast(&whole_args);
+    }
+  }
   // Modular arithmetic on symbolic coefficients is not supported.
   if modulus.is_some() && !integer_path {
     return Ok(unevaluated(&rebuilt));

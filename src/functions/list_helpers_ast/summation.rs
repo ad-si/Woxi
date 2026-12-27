@@ -1279,6 +1279,12 @@ pub fn product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(factor);
     }
     let product = product_ast_expanded(args)?;
+    if matches!(product, Expr::FunctionCall { ref name, .. }
+      if name == "Product")
+      && starts_with_zero(args)
+    {
+      return Ok(Expr::Integer(0));
+    }
     return Ok(match product {
       Expr::Integer(0)
         if crate::functions::math_ast::contains_inexact_real(body) =>
@@ -1288,7 +1294,92 @@ pub fn product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       product => product,
     });
   }
-  product_ast_expanded(args)
+  if let Some(value) = product_from_symbolic_start(args) {
+    return Ok(value);
+  }
+  let product = product_ast_expanded(args)?;
+  if matches!(product, Expr::FunctionCall { ref name, .. } if name == "Product")
+    && starts_with_zero(args)
+  {
+    return Ok(Expr::Integer(0));
+  }
+  Ok(product)
+}
+
+/// Whether the first factor of a product from a whole number to something
+/// that is none is zero.
+fn starts_with_zero(args: &[Expr]) -> bool {
+  let [body, Expr::List(spec)] = args else {
+    return false;
+  };
+  let [Expr::Identifier(k), start @ Expr::Integer(_), end] = &spec[..] else {
+    return false;
+  };
+  // (A power without end stays as it is.)
+  if crate::functions::calculus_ast::is_infinity(end)
+    && crate::functions::polynomial_ast::is_polynomial(body, k)
+  {
+    return false;
+  }
+  !matches!(end, Expr::Integer(_))
+    && matches!(
+      crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(
+        &crate::syntax::substitute_variable(body, k, start)
+      )),
+      Ok(Expr::Integer(0))
+    )
+}
+
+/// `Product[c (a k + b)^m …, {k, n, last}]` for a whole number `last` and a
+/// symbolic `n`: rising factorials of `last + 1 - n` factors.
+fn product_from_symbolic_start(args: &[Expr]) -> Option<Expr> {
+  use crate::functions::predicate_ast::is_numeric_q;
+  let [body, Expr::List(spec)] = args else {
+    return None;
+  };
+  let [Expr::Identifier(k), start, Expr::Integer(last)] = &spec[..] else {
+    return None;
+  };
+  if is_numeric_q(start)
+    || crate::functions::polynomial_ast::contains_var(start, k)
+    || !crate::functions::polynomial_ast::contains_var(body, k)
+  {
+    return None;
+  }
+  let count = minus2(Expr::Integer(last.checked_add(1)?), start.clone());
+  let mut parts = Vec::new();
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(body)
+  {
+    let (base, exponent) = match &factor {
+      Expr::BinaryOp {
+        op: crate::syntax::BinaryOperator::Divide,
+        left,
+        right,
+      } if matches!(left.as_ref(), Expr::Integer(1)) => {
+        (right.as_ref().clone(), Expr::Integer(-1))
+      }
+      _ => crate::functions::symbolic_sums::as_power(&factor)
+        .unwrap_or_else(|| (factor.clone(), Expr::Integer(1))),
+    };
+    if !crate::functions::polynomial_ast::contains_var(&factor, k) {
+      parts.push(pow2(factor, count.clone()));
+      continue;
+    }
+    if !matches!(exponent, Expr::Integer(_)) {
+      return None;
+    }
+    let (slope, offset) = crate::functions::symbolic_sums::linear(&base, k)?;
+    let rising = call(
+      "Pochhammer",
+      vec![
+        plus2(start.clone(), div2(offset, slope.clone())),
+        count.clone(),
+      ],
+    );
+    parts.push(pow2(times2(pow2(slope, count.clone()), rising), exponent));
+  }
+  crate::evaluator::evaluate_expr_to_expr(&times(parts)).ok()
 }
 
 /// `Product[1 + b^(c 2^k), {k, lo, hi}]` for a symbolic or infinite `hi`:

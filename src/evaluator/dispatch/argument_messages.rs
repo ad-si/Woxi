@@ -1965,6 +1965,85 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[labels],
       ))
     }
+    ("CellularAutomaton", [_, _, Expr::List(times)])
+      if let [Expr::List(range)] = &times[..]
+        && let [Expr::Integer(from), Expr::Integer(to)] = &range[..]
+        && to < from =>
+    {
+      Some(format_message_slots(
+        "CellularAutomaton::offts: The number of steps {} requested by \
+         temporal offset specification {} must be a positive machine integer.",
+        &[&Expr::Integer(to - from + 1), &times[0]],
+      ))
+    }
+    ("InterpolatingPolynomial", [data @ Expr::List(points), _])
+      if let Some(bad) = points
+        .iter()
+        .find(|p| matches!(p, Expr::List(c) if c.len() == 1)) =>
+    {
+      Some(format_message_slots(
+        "InterpolatingPolynomial::ipnd: No function or derivative value was \
+         specified with {} in {}.",
+        &[bad, data],
+      ))
+    }
+    ("FunctionRange", [_, variables @ ..])
+      if let Some(bad) = variables.iter().take(2).find(|v| {
+        !super::arg_count::is_option_arg(v)
+          && !matches!(v, Expr::List(_))
+          && crate::functions::calculus_ast::is_invalid_variable(v)
+      }) =>
+    {
+      Some(format_message_slots(
+        "FunctionRange::isvar: {} is not a valid scalar variable.",
+        &[bad],
+      ))
+    }
+    ("Resolve", [Expr::Identifier(domain), variable])
+      if domain == "Reals"
+        && !super::arg_count::is_option_arg(variable)
+        && !matches!(variable, Expr::Identifier(_) | Expr::List(_)) =>
+    {
+      Some(format_message_slots(
+        "Resolve::ivar: {} is not a valid variable.",
+        &[variable],
+      ))
+    }
+    ("MaxLimit" | "MinLimit", [f, Expr::Rule { replacement, .. }])
+      if crate::functions::predicate_ast::is_numeric_q(replacement)
+        && crate::functions::math_ast::try_eval_to_f64(replacement)
+          .is_none()
+        && !crate::functions::predicate_ast::is_numeric_q(f)
+        && !matches!(&args[1], Expr::Rule { pattern, .. }
+        if matches!(pattern.as_ref(), Expr::Identifier(x)
+          if crate::quietly(|| {
+            crate::evaluator::evaluate_expr_to_expr(
+              &crate::syntax::substitute_variable(f, x, replacement),
+            )
+          })
+          .is_ok_and(|v| {
+            crate::functions::math_ast::try_eval_to_f64(&v).is_some()
+          }))) =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::compl: {{}} is not real valued for {{}}."),
+        &[f, &args[1]],
+      ))
+    }
+    ("VertexInComponent" | "VertexOutComponent", [graph, _, ..])
+      if matches!(
+        graph,
+        Expr::Integer(_) | Expr::String(_) | Expr::Identifier(_)
+      ) || matches!(graph, Expr::List(items) if !items.is_empty()
+          && items.iter().all(|i| matches!(i, Expr::Integer(_)))) =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "{name}::graph: A graph object is expected at position 1 in {{}}."
+        ),
+        &[&unevaluated(name, args)],
+      ))
+    }
     ("FunctionRange", [_, _, _, domain])
     | (
       "FunctionContinuous"
@@ -2342,6 +2421,15 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
     {
       Some(format_message_slots(
         "RotationTransform::idir: Direction vector {} has zero magnitude.",
+        &[axis],
+      ))
+    }
+    ("RotationTransform", [_, axis @ Expr::List(items)])
+      if !matches!(items.len(), 2 | 3)
+        && !items.iter().any(|v| matches!(v, Expr::List(_))) =>
+    {
+      Some(format_message_slots(
+        "RotationTransform::v3d: {} is not a vector of length 3.",
         &[axis],
       ))
     }

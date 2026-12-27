@@ -3037,6 +3037,21 @@ pub fn hermite_h_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Any other degree (non-integer, or an inexact integer like `3.`) with
     // real inexact arguments: H_ν(x) through its Kummer 1F1 form.
     _ => {
+      if let Expr::Real(degree) = &args[0]
+        && degree.fract() == 0.0
+        && (0.0..1000.0).contains(degree)
+        && try_eval_to_f64(&args[1]).is_none()
+        && try_extract_complex_float(&args[1]).is_some()
+      {
+        if *degree == 0.0 {
+          return Ok(Expr::Integer(1));
+        }
+        let whole = Expr::Integer(*degree as i128);
+        return crate::evaluator::evaluate_expr_to_expr(&call1(
+          "N",
+          hermite_h_ast(&[whole, args[1].clone()])?,
+        ));
+      }
       // H_ν(0) = 2^ν Sqrt[Pi]/Gamma[(1 - ν)/2]
       let at_zero = match &args[1] {
         Expr::Integer(0) => true,
@@ -3066,7 +3081,7 @@ pub fn hermite_h_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // A machine complex argument: the same Kummer form, summed by the
       // complex Hypergeometric1F1.
       if crate::functions::math_ast::try_eval_to_f64(&args[0]).is_some()
-        && crate::syntax::contains_inexact(&args[1])
+        && args.iter().any(crate::syntax::contains_inexact)
         && crate::functions::list_helpers_ast::sorting::expr_to_complex_parts(
           &args[1],
         )

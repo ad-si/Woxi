@@ -396,6 +396,13 @@ pub fn dispatch_predicate_functions(
             false
           }
         });
+        if all_comparisons
+          && crate::evaluator::core_eval::chain_is_contradictory(
+            &operands, &operators,
+          )
+        {
+          return Some(Ok(bool_expr(false)));
+        }
         if all_comparisons && operators.windows(2).any(|w| w[0] != w[1]) {
           return Some(Ok(Expr::Comparison {
             operands,
@@ -1982,6 +1989,7 @@ pub fn dispatch_predicate_functions(
       // Also note whether we're inside any OptionsPattern context at all —
       // when we are, an unresolved name falls back to the bare symbol
       // (Wolfram behavior); outside any context, OptionValue stays unevaluated.
+      let mut unknown: Option<Expr> = None;
       let (result, in_context) = crate::OPTION_VALUE_CONTEXT.with(|ctx| {
         let stack = ctx.borrow();
         let own = || {
@@ -1990,15 +1998,28 @@ pub fn dispatch_predicate_functions(
           })
         };
         let in_context = own().next().is_some();
-        for (_func_name, bindings) in own() {
-          for (key, val) in bindings {
-            if *key == opt_name {
-              return (Some(val.clone()), in_context);
-            }
-          }
-        }
-        (None, in_context)
+        let holder = own()
+          .find(|(_, bindings)| bindings.iter().any(|(k, _)| *k == opt_name));
+        unknown = holder.or_else(|| own().next()).and_then(|(_, b)| {
+          b.iter()
+            .find(|(k, _)| k == UNKNOWN_OPTIONS)
+            .map(|(_, v)| v.clone())
+        });
+        let value = holder.and_then(|(_, bindings)| {
+          bindings
+            .iter()
+            .find(|(k, _)| *k == opt_name)
+            .map(|(_, v)| v.clone())
+        });
+        (value, in_context)
       });
+      if let Some(Expr::List(parts)) = &unknown
+        && let [target, names @ ..] = parts.as_slice()
+      {
+        for name in names {
+          report_unknown_option(name, target);
+        }
+      }
       match result {
         // Evaluate the looked-up value: option rules from `:>` (RuleDelayed)
         // store the RHS held, so `OptionValue[a]` for `a :> Print["x"]`
@@ -2023,10 +2044,6 @@ pub fn dispatch_predicate_functions(
     // of rules may stand in for `f` when there is no head to fall back on, the
     // name may be a symbol or a string, and a list of names gives a list of
     // values. A fourth argument wraps each value in that head.
-    //
-    // Not implemented: the `::rep` message for an element of `opts` that is not
-    // a replacement rule. Such elements are ignored, which gives the value
-    // wolframscript gives; only the message is missing.
     "OptionValue" if (2..=4).contains(&args.len()) => {
       let mut evaluated = Vec::with_capacity(args.len());
       // (Evaluated already: their messages are not repeated.)
@@ -2145,6 +2162,35 @@ pub fn dispatch_predicate_functions(
         crate::syntax::ExprForm::Output,
       );
       let quiet = matches!(evaluated.first(), Some(Expr::List(items)) if items.is_empty());
+      // Options that the head does not have, and elements that are no rules.
+      let given = evaluated.len() > 1;
+      for rule in &explicit {
+        match rule {
+          Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+            if given
+              && !quiet
+              && !head.as_ref().is_some_and(|h| {
+                defaults.is_empty()
+                  && crate::evaluator::functions::is_builtin_symbol(h)
+              })
+              && let Expr::Identifier(key) | Expr::String(key) =
+                pattern.as_ref()
+              && value_of(&defaults, key).is_none()
+              && !matches!(&evaluated[0], Expr::List(own)
+                if value_of(own, key).is_some())
+            {
+              report_unknown_option(pattern, &evaluated[0]);
+            }
+          }
+          Expr::List(_) | Expr::Identifier(_) if !given => {}
+          Expr::List(_) => {}
+          other if head.is_none() && matches!(other, Expr::Identifier(_)) => {}
+          other => crate::emit_message(&crate::syntax::format_message_slots(
+            "OptionValue::rep: {} is not a valid replacement rule.",
+            &[other],
+          )),
+        }
+      }
       let resolve = |name: &Expr| -> Result<Expr, InterpreterError> {
         let key = match name {
           Expr::Identifier(n) => n.clone(),
@@ -2344,6 +2390,17 @@ fn make_rule_delayed(name: &str, value: Expr) -> Expr {
 }
 
 /// Return built-in default options for known functions.
+/// The key under which an option frame lists what `OptionValue` was given but
+/// the function does not have: the source of the defaults, then the names.
+pub(crate) const UNKNOWN_OPTIONS: &str = "\u{0}unknown";
+
+fn report_unknown_option(name: &Expr, target: &Expr) {
+  crate::emit_message(&crate::syntax::format_message_slots(
+    "OptionValue::nodef: Unknown option {} for {}.",
+    &[name, target],
+  ));
+}
+
 pub fn builtin_default_options(func_name: &str) -> Vec<Expr> {
   let id = |s: &str| id_expr(s);
   let real = |f: f64| Expr::Real(f);

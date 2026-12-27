@@ -4650,6 +4650,13 @@ fn splits_implicit_product(op: &str) -> bool {
   operator_precedence(op) > operator_precedence("*")
 }
 
+/// Whether the operator of `a ~op~ b` is a call such as `f[x]`, rather than
+/// a string, a number or an expression in parentheses.
+fn tilde_operator_is_call(op: &Expr) -> bool {
+  matches!(op, Expr::FunctionCall { name, .. }
+    if !matches!(name.as_str(), "Plus" | "Times" | "Power" | "Rational"))
+}
+
 /// Marks a term written with a prefix `!` until `apply_prefix_nots` knows
 /// how far the `Not` reaches.
 const PREFIX_NOT_MARK: &str = "\u{1}PrefixNot";
@@ -5634,6 +5641,9 @@ fn parse_expression_inner(
         // Store as "~<encoded>~" for make_binary_op to handle
         let func_str = match &func_expr {
           Expr::Identifier(name) => format!("~{name}~"),
+          other if !tilde_operator_is_call(other) => {
+            format!("~({})~", expr_to_input_form(other))
+          }
           _ => format!("~{}~", expr_to_string(&func_expr)),
         };
         operators.push(func_str);
@@ -6173,6 +6183,9 @@ fn apply_anon_continuation(
       let func_expr = pair_to_expr(inner);
       let func_str = match &func_expr {
         Expr::Identifier(name) => format!("~{name}~"),
+        other if !tilde_operator_is_call(other) => {
+          format!("~({})~", expr_to_input_form(other))
+        }
         _ => format!("~{}~", expr_to_string(&func_expr)),
       };
       post_ops.push(func_str);
@@ -7706,6 +7719,15 @@ fn make_binary_op(left: &Expr, op_str: &str, right: &Expr) -> Expr {
     s if s.starts_with('~') && s.ends_with('~') && s.len() > 2 => {
       // Tilde infix: a ~f~ b → f[a, b], a ~f[x]~ b → f[x][a, b]
       let func_name = &s[1..s.len() - 1];
+      // Anything else was written out in parentheses.
+      if func_name.starts_with('(')
+        && let Ok(func) = string_to_expr(func_name)
+      {
+        return Expr::CurriedCall {
+          func: Box::new(func),
+          args: vec![left.clone(), right.clone()],
+        };
+      }
       // Check if it's a function call like f[x] by looking for brackets
       if let Some(bracket_idx) = func_name.find('[') {
         // Parse as CurriedCall: f[x][a, b]
@@ -16679,8 +16701,9 @@ fn in_held_format() -> bool {
 struct HeldFormatGuard(bool);
 impl HeldFormatGuard {
   fn enter(expr: &Expr) -> Option<Self> {
-    if matches!(expr, Expr::FunctionCall { name, .. } if matches!(name.as_str(),
-      "Hold" | "HoldForm" | "HoldComplete" | "HoldPattern" | "Unevaluated" | "Defer" | "Verbatim" | "Function"
+    if matches!(expr, Expr::RuleDelayed { .. })
+      || matches!(expr, Expr::FunctionCall { name, .. } if matches!(name.as_str(),
+      "RuleDelayed" | "Hold" | "HoldForm" | "HoldComplete" | "HoldPattern" | "Unevaluated" | "Defer" | "Verbatim" | "Function"
         | "Table" | "Do" | "Switch" | "Which" | "If" | "While" | "For" | "Module" | "Block" | "With"))
     {
       Some(Self(IN_HELD_FORMAT.with(|state| state.replace(true))))

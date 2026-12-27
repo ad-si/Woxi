@@ -2541,17 +2541,15 @@ fn weber_e_integer_closed_form(
 fn anger_j_at_zero_symbolic(nu: &Expr) -> Expr {
   let pi = const_expr("Pi");
   let nu_pi = times2(nu.clone(), pi.clone());
-  let sin_nu_pi = call1("Sin", nu_pi.clone());
-  div2(sin_nu_pi, nu_pi)
+  call1("Sinc", nu_pi)
 }
 
-/// WeberE[ν, 0] closed form: (1 - Cos[ν*Pi]) / (ν*Pi).
+/// WeberE[ν, 0] closed form: (1 - Cos[ν*Pi]) / (ν*Pi), written with `Sinc`.
 fn weber_e_at_zero_symbolic(nu: &Expr) -> Expr {
   let pi = const_expr("Pi");
   let nu_pi = times2(nu.clone(), pi.clone());
-  let cos_nu_pi = call1("Cos", nu_pi.clone());
-  let one_minus_cos = minus2(Expr::Integer(1), cos_nu_pi);
-  div2(one_minus_cos, nu_pi)
+  let half = div2(nu_pi, Expr::Integer(2));
+  times2(half.clone(), pow2(call1("Sinc", half), Expr::Integer(2)))
 }
 
 /// Compute WeberE[nu, z] numerically using Gauss-Legendre quadrature.

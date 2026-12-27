@@ -15,6 +15,11 @@ pub fn trig_factor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Ok(unevaluated("TrigFactor", args));
   }
+  if let Some(powers) =
+    crate::functions::math_ast::trig_powers::trig_sum_as_powers(&args[0], false)
+  {
+    return Ok(powers);
+  }
   Ok(factor(&args[0]).unwrap_or_else(|| args[0].clone()))
 }
 

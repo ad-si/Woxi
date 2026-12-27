@@ -9620,7 +9620,8 @@ fn pdf_laplace(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   eval(&pdf_val)
 }
 
-/// CDF[LaplaceDistribution[mu, b], x] = Piecewise[{{E^((x-mu)/b)/2, x < mu}}, 1 - E^(-(x-mu)/b)/2]
+/// CDF[LaplaceDistribution[mu, b], x]
+///   = Piecewise[{{1 - E^((mu-x)/b)/2, x >= mu}}, E^((x-mu)/b)/2]
 fn cdf_laplace(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   if dargs.len() != 2 {
     return Err(InterpreterError::EvaluationError(
@@ -9630,10 +9631,13 @@ fn cdf_laplace(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   let mu = dargs[0].clone();
   let b = dargs[1].clone();
   let diff = minus2(x.clone(), mu.clone());
-  let low_val = div2(pow2(e(), div2(diff.clone(), b.clone())), int(2));
-  let high_val = minus2(int(1), div2(pow2(e(), neg1(div2(diff, b))), int(2)));
-  let cond = comparison(x, ComparisonOp::Less, mu);
-  eval(&piecewise(vec![(low_val, cond)], high_val))
+  let low_val = div2(pow2(e(), div2(diff, b.clone())), int(2));
+  let high_val = minus2(
+    int(1),
+    div2(pow2(e(), div2(minus2(mu.clone(), x.clone()), b)), int(2)),
+  );
+  let cond = comparison(x, ComparisonOp::GreaterEqual, mu);
+  eval(&piecewise(vec![(high_val, cond)], low_val))
 }
 
 /// PDF[RayleighDistribution[sigma], x] = (x/sigma^2) * E^(-x^2/(2*sigma^2)), x > 0
