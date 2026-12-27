@@ -3181,7 +3181,7 @@ Boxes,"",🚫,,6.0,3200
 CalendarType,"",,,9.0,3200
 EntityPropertyClass,"",🚫,,10.0,3200
 FoldWhile,"Folds while a test holds returning the first failing value",✅,pure,12.2,3200
-MouseAnnotation,"",🚫,,6.0,3200
+MouseAnnotation,"Annotation under the pointer (Null or the default in a widget without a pointer; notavail without a front end)",✅,io,6.0,3200
 RectangleChart3D,"3D chart of cuboids with given widths depths and heights",✅,pure,7.0,3200
 RegionMoment,"Polynomial moment integral of coordinates over a region",✅,pure,10.4,3200
 StringPadRight,"Pads a string on the right to a specified length; a bare list of strings is padded to the longest",✅,pure,10.1,3200
