@@ -29492,7 +29492,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
       // StyleBox — apply FontSize, FontColor, Background, FontWeight and
       // FontSlant from options
       "StyleBox" if !args.is_empty() => {
-        let mut effective_font_size = font_size;
+        let effective_font_size = style_box_font_size(args, font_size);
         let mut font_color: Option<Color> = None;
         let mut background: Option<Color> = None;
         let mut bold = false;
@@ -29524,13 +29524,9 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             {
               (&ra[0], &ra[1])
             }
-            // A bare number is the font size, `Bold` the weight.
-            Expr::Integer(_) | Expr::Real(_) => {
-              if let Some(sz) = expr_to_f64(opt).filter(|s| *s > 0.0) {
-                effective_font_size = sz;
-              }
-              continue;
-            }
+            // A bare number is the font size (see [`style_box_font_size`]),
+            // `Bold` the weight.
+            Expr::Integer(_) | Expr::Real(_) => continue,
             Expr::Identifier(b) if b == "Bold" => {
               bold = true;
               weight_set = true;
@@ -29550,8 +29546,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             // its stylesheet size and color, as `Style[expr, "Large"]`
             // boxes it.
             Expr::String(s) if named_style_appearance(s).is_some() => {
-              let (size, rgb) = named_style_appearance(s).unwrap();
-              effective_font_size = size;
+              let (_, rgb) = named_style_appearance(s).unwrap();
               if let Some((r, g, b)) = rgb {
                 font_color = Some(Color::new(
                   f64::from(r) / 255.0,
@@ -29559,15 +29554,6 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
                   f64::from(b) / 255.0,
                 ));
               }
-              continue;
-            }
-            // A named size (`Large`, `Small`, `Larger`, …), as
-            // `Style[expr, Large]` boxes it.
-            Expr::Identifier(n)
-              if named_font_size(n, effective_font_size).is_some() =>
-            {
-              effective_font_size =
-                named_font_size(n, effective_font_size).unwrap();
               continue;
             }
             _ => {
@@ -29591,15 +29577,6 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
                   if v == "Italic" || v == "Oblique");
                 upright = matches!(val, Expr::Identifier(v) | Expr::String(v)
                   if v == "Plain");
-              }
-              "FontSize" => {
-                if let Some(sz) = expr_to_f64(val) {
-                  effective_font_size = sz;
-                } else if let Expr::Identifier(n) = val
-                  && let Some(sz) = named_font_size(n, effective_font_size)
-                {
-                  effective_font_size = sz;
-                }
               }
               "FontColor" => {
                 font_color = parse_color(val);
@@ -30341,15 +30318,63 @@ pub fn layout_to_svg(layout: &BoxLayout, fill: &str) -> String {
   )
 }
 
-/// [`layout_to_svg`] of a formula typeset at `size`, in the text color,
-/// recording the formula's text axis — the central line of its base text,
-/// about a third of the font size above the baseline — so a row sets it on
-/// the line of the text beside it. A formula that rises far above its base
-/// line (a raised exponent holding a fraction) would otherwise be centered
-/// as a whole, its base text sunk below the row's.
-fn layout_to_svg_on_text_axis(layout: &BoxLayout, size: f64) -> String {
+/// The font size the text of `boxes` is set in when they are laid out at
+/// `font_size`: the size set by the style boxes around the whole content.
+fn box_text_font_size(boxes: &Expr, font_size: f64) -> f64 {
+  match boxes {
+    Expr::FunctionCall { name, args } if !args.is_empty() => {
+      match name.as_str() {
+        "StyleBox" => {
+          box_text_font_size(&args[0], style_box_font_size(args, font_size))
+        }
+        "FormBox" | "TagBox" | "InterpretationBox" => {
+          box_text_font_size(&args[0], font_size)
+        }
+        _ => font_size,
+      }
+    }
+    _ => font_size,
+  }
+}
+
+/// The font size a `StyleBox[…]` with the arguments `args` sets its content
+/// in, `font_size` being the size around it. The last size given wins, and
+/// a relative one (`Larger`) scales the size in force before it.
+fn style_box_font_size(args: &[Expr], font_size: f64) -> f64 {
+  splice_directives(&args[1..])
+    .into_iter()
+    .fold(font_size, |size, opt| {
+      let new = match opt {
+        Expr::Integer(_) | Expr::Real(_) => expr_to_f64(opt),
+        // The "Text" style keeps the size around it.
+        Expr::String(s) if s != "Text" => {
+          named_style_appearance(s).map(|(size, _)| size)
+        }
+        Expr::Identifier(n) => named_font_size(n, size),
+        _ => match option_kv(opt) {
+          Some(("FontSize", Expr::Identifier(n))) => named_font_size(n, size),
+          Some(("FontSize", v)) => expr_to_f64(v),
+          _ => None,
+        },
+      };
+      new.filter(|s| *s > 0.0).unwrap_or(size)
+    })
+}
+
+/// [`layout_to_svg`] of the formula `boxes` laid out at `font_size`, in the
+/// text color, recording the formula's text axis — the central line of its
+/// base text, about a third of its font size above the baseline — so a row
+/// sets it on the line of the text beside it. A formula that rises far above
+/// its base line (a raised exponent holding a fraction) would otherwise be
+/// centered as a whole, its base text sunk below the row's.
+fn layout_to_svg_on_text_axis(
+  layout: &BoxLayout,
+  boxes: &Expr,
+  font_size: f64,
+) -> String {
   let mut svg = layout_to_svg(layout, theme().text_primary);
-  let axis = (layout.baseline - size * 0.3).max(0.0);
+  let size = box_text_font_size(boxes, font_size);
+  let axis = (layout.baseline - size * 0.33).max(0.0);
   crate::functions::container_layout::set_baseline_attr(&mut svg, axis);
   svg
 }
@@ -44577,7 +44602,7 @@ fn traditional_inline_box_content_svg(
   if layout.width <= 0.0 || layout.height <= 0.0 {
     return None;
   }
-  Some(layout_to_svg_on_text_axis(&layout, size))
+  Some(layout_to_svg_on_text_axis(&layout, &boxes, size))
 }
 
 /// `outer`, a run of style wrappers whose innermost content is `inner`,
@@ -44723,7 +44748,7 @@ fn standard_fraction_cell_svg(cell: &Expr, size: f64) -> Option<String> {
   if layout.width <= 0.0 || layout.height <= 0.0 {
     return None;
   }
-  Some(layout_to_svg(&layout, theme().text_primary))
+  Some(layout_to_svg_on_text_axis(&layout, &boxes, size))
 }
 
 /// `cell` without the `StandardForm[…]` wrappers around its content, inside
@@ -57577,7 +57602,7 @@ fn form_box_svg(expr: &Expr) -> Option<String> {
   if layout.width <= 0.0 || layout.height <= 0.0 {
     return None;
   }
-  Some(layout_to_svg_on_text_axis(&layout, 14.0))
+  Some(layout_to_svg_on_text_axis(&layout, &boxes, 14.0))
 }
 
 /// Typeset `expr` in StandardForm, as the FrontEnd shows a value, to an SVG
@@ -57590,7 +57615,7 @@ fn standard_form_box_svg(expr: &Expr) -> Option<String> {
   if layout.width <= 0.0 || layout.height <= 0.0 {
     return None;
   }
-  Some(layout_to_svg_on_text_axis(&layout, 14.0))
+  Some(layout_to_svg_on_text_axis(&layout, &boxes, 14.0))
 }
 
 /// The markup an `AxesLabel` entry draws as: a label whose inline box
@@ -58263,26 +58288,9 @@ fn holds_picture(expr: &Expr) -> bool {
 /// recorded for the row to line it up with its neighbors.
 fn typeset_script_svg(expr: &Expr) -> Option<String> {
   let mut inner = expr;
-  let mut font_size = 14.0;
   while let Expr::FunctionCall { name, args } = inner {
     if name != "Style" || args.is_empty() {
       break;
-    }
-    for d in &args[1..] {
-      match d {
-        Expr::Integer(_) | Expr::Real(_) => {
-          if let Some(sz) = expr_to_f64(d).filter(|s| *s > 0.0) {
-            font_size = sz;
-          }
-        }
-        _ => {
-          if let Some(("FontSize", v)) = option_kv(d)
-            && let Some(sz) = expr_to_f64(v).filter(|s| *s > 0.0)
-          {
-            font_size = sz;
-          }
-        }
-      }
     }
     inner = &args[0];
   }
@@ -58315,12 +58323,7 @@ fn typeset_script_svg(expr: &Expr) -> Option<String> {
   let boxes =
     crate::evaluator::dispatch::complex_and_special::expr_to_box_form(expr);
   let layout = layout_box(&boxes, 14.0);
-  let mut svg = layout_to_svg(&layout, theme().text_primary);
-  // The text's central line (where a row sets its plain text items) sits
-  // about a third of the font size above the baseline.
-  let axis = (layout.baseline - font_size * 0.3).max(0.0);
-  crate::functions::container_layout::set_baseline_attr(&mut svg, axis);
-  Some(svg)
+  Some(layout_to_svg_on_text_axis(&layout, &boxes, 14.0))
 }
 
 /// The content an `Invisible[content]` item hides. The directives of any
@@ -58672,7 +58675,10 @@ fn nested_layout_svg(expr: &Expr) -> Option<String> {
           {
             let mut styled = vec![inner[0].clone()];
             styled.extend(args[1..].iter().cloned());
-            return form_box_svg(&call("Style", styled));
+            // An item of a layout is set inline, styled or not.
+            return with_box_inline_limits(|| {
+              form_box_svg(&call("Style", styled))
+            });
           }
         }
         // A styled quotient, `Style[a/b, 20]` (a row item once a
@@ -84712,7 +84718,7 @@ fn stacked_standard_form_svg(expr: &Expr) -> Option<String> {
   let boxes = crate::strip_number_precision_markers(&boxes);
   let layout = layout_box(&boxes, 14.0);
   (layout.width > 0.0 && layout.height > 0.0)
-    .then(|| layout_to_svg_on_text_axis(&layout, 14.0))
+    .then(|| layout_to_svg_on_text_axis(&layout, &boxes, 14.0))
 }
 
 /// Whether a choice label is a product, quotient or power with a styled
@@ -85097,7 +85103,7 @@ fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
       let boxes = crate::strip_number_precision_markers(&boxes);
       let layout = layout_box(&boxes, 14.0);
       (layout.width > 0.0 && layout.height > 0.0)
-        .then(|| layout_to_svg_on_text_axis(&layout, 14.0))
+        .then(|| layout_to_svg_on_text_axis(&layout, &boxes, 14.0))
     }
     // Text layout heads never become icons: `Column[{"…", "…"}]` has no
     // graphical meaning, and evaluating it only yields the typeset echo of

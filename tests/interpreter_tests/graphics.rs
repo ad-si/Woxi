@@ -60489,6 +60489,62 @@ mod grid_frame_and_background {
     }
   }
 
+  /// A styled `TraditionalForm` item of a layout is set inline like an
+  /// unstyled one, so the limits of its large operators sit beside the sign.
+  /// Regression: with a style around it they were stacked, which made the
+  /// formula too tall for a `Pane` of one text line's height.
+  #[test]
+  fn styled_traditional_form_items_set_operator_limits_inline() {
+    for operator in ["Sum", "Product"] {
+      let body = format!("HoldForm[{operator}[f[j], {{j, 1, m}}]]");
+      for layout in ["Grid[{{item}}]", "Row[{item, \"z\"}]"] {
+        let export = |item: &str| export_svg(&layout.replace("item", item));
+        let plain = export(&format!("TraditionalForm[{body}]"));
+        let styled = export(&format!("Style[TraditionalForm[{body}], 14]"));
+        assert_eq!(styled, plain, "{operator} in {layout}");
+      }
+    }
+  }
+
+  /// A row sets a formula with its base text on the line of the plain text
+  /// beside it, at any font size and whether or not it is `TraditionalForm`.
+  /// Regression: the formula's text axis was always that of 14 pt text (and
+  /// missing for a stacked fraction in `StandardForm`), so the `=` beside a
+  /// larger formula hung below its line.
+  #[test]
+  fn row_aligns_styled_formulas_with_text_at_any_size() {
+    // The numbers of the attribute or `translate` that `key` opens.
+    fn number(s: &str, key: &str) -> f64 {
+      let rest = s.split(key).nth(1).unwrap_or_else(|| panic!("{key}: {s}"));
+      let end = rest.find(['"', ')']).unwrap();
+      rest[..end].parse().unwrap()
+    }
+    for formula in [
+      "TraditionalForm[HoldForm[1 + 1/2^s]]",
+      "HoldForm[1 + 1/2^s]",
+      "TraditionalForm[HoldForm[1 + Sqrt[x]]]",
+    ] {
+      for size in ["14", "FontSize -> 24", "Large", "40"] {
+        let svg = export_svg(&format!(
+          "Row[{{Style[{formula}, {size}], Style[\"=\", {size}]}}]"
+        ));
+        let (_, body) = svg.split_once("<svg x=").unwrap();
+        // The formula's leading `1`: its picture, its group, its baseline.
+        let formula_line = number(body, " y=\"")
+          + number(body, "translate(0.0,")
+          + number(body.split_once("<text ").unwrap().1, "y=\"");
+        // The `=` is centered a third of its size above its baseline.
+        let text = body.rsplit_once("<text ").unwrap().1;
+        let text_line =
+          number(text, "y=\"") + 0.33 * number(text, "font-size=\"");
+        assert!(
+          (formula_line - text_line).abs() < 0.3,
+          "{formula} at {size}: {formula_line} vs {text_line}\n{svg}"
+        );
+      }
+    }
+  }
+
   /// A `StyleForm` item is styled content wherever it sits: in a `Row`
   /// inside a displayed `Grid` that also holds a picture, and around
   /// `TraditionalForm` at the top level. Regression: both printed the
