@@ -19594,10 +19594,9 @@ mod find_sequence_function {
 
   #[test]
   fn triangular_numbers() {
-    // (n*(1+n))/2 expanded form
     assert_eq!(
       interpret("FindSequenceFunction[{1, 3, 6, 10, 15}, n]").unwrap(),
-      "n/2 + n^2/2"
+      "(n*(1 + n))/2"
     );
   }
 

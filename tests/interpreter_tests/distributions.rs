@@ -6604,14 +6604,18 @@ mod inverse_survival_function {
     assert!((n - 0.6744897501960817).abs() < 1e-8, "got {n}");
   }
 
-  // An unsupported distribution or non-distribution stays unevaluated.
+  #[test]
+  fn symbolic_beta_distribution() {
+    assert_eq!(
+      interpret("InverseSurvivalFunction[BetaDistribution[a, b], 1/2]")
+        .unwrap(),
+      "InverseBetaRegularized[1, -1/2, a, b]"
+    );
+  }
+
+  // A non-distribution stays unevaluated.
   #[test]
   fn unsupported_stays_unevaluated() {
-    assert_eq!(
-      interpret("Head[InverseSurvivalFunction[BetaDistribution[2, 3], 1/4]]")
-        .unwrap(),
-      "InverseSurvivalFunction"
-    );
     assert_eq!(
       interpret("InverseSurvivalFunction[x, 1/4]").unwrap(),
       "InverseSurvivalFunction[x, 1/4]"

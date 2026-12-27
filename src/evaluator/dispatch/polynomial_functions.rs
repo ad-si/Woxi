@@ -1544,7 +1544,8 @@ pub fn dispatch_polynomial_functions(
       let rules: Vec<Expr> = facts
         .into_iter()
         .map(|fact| Expr::Rule {
-          pattern: Box::new(fact),
+          // (As written: `f[a..]` is no pattern here.)
+          pattern: Box::new(unevaluated("Verbatim", &[fact])),
           replacement: Box::new(Expr::Identifier("True".to_string())),
         })
         .collect();
@@ -1839,7 +1840,15 @@ pub fn dispatch_polynomial_functions(
         return Some(Ok(unevaluated(name, args)));
       }
       // 1-arg Solve[eqns] auto-detects the variables.
-      return Some(crate::functions::polynomial_ast::solve_ast(args).map(
+      let as_roots =
+        crate::functions::polynomial_ast::solve::wants_root_objects(args);
+      return Some(crate::functions::polynomial_ast::solve_ast(args).map(|s| {
+        if as_roots {
+          crate::functions::polynomial_ast::solve::real_solutions_with_roots(s)
+        } else {
+          s
+        }
+      }).map(
         |solved| {
           let solved = crate::functions::polynomial_ast::inverse_ranges::restrict_to_inverse_range(
             args, solved,
@@ -4217,7 +4226,7 @@ fn reduce_argument_checks(
     ));
     return Some(Ok(unevaluated(name, args)));
   }
-  if name == "Reduce" && positional.len() >= 2 && is_no_condition(&args[0]) {
+  if name == "Reduce" && !positional.is_empty() && is_no_condition(&args[0]) {
     let shown = match &args[0] {
       Expr::List(items) if items.len() == 1 => items[0].clone(),
       Expr::List(items) => Expr::FunctionCall {

@@ -18335,11 +18335,66 @@ fn find_sequence_function(
 
   // Try polynomial via finite differences
   if let Some(expr) = try_polynomial(&vals, &var_name) {
-    return Ok(expr);
+    return sequence_polynomial_form(expr, &var_name);
   }
 
   // If nothing works, return unevaluated
   Ok(unevaluated_call())
+}
+
+/// A polynomial with fractions is written over their common denominator, in
+/// factors for binomial coefficients and pentagonal numbers:
+/// `(n (1 + n))/2` and `(n (-1 + 3 n))/2`, but `(n + 3 n^2)/2`.
+fn sequence_polynomial_form(
+  polynomial: Expr,
+  var: &str,
+) -> Result<Expr, InterpreterError> {
+  let call1 = |head: &str, e: &Expr| {
+    crate::evaluator::evaluate_function_call_ast(head, std::slice::from_ref(e))
+  };
+  let together = call1("Together", &polynomial)?;
+  let denominator = call1("Denominator", &together)?;
+  if matches!(denominator, Expr::Integer(1)) {
+    return Ok(polynomial);
+  }
+  let numerator = call1("Numerator", &together)?;
+  let coefficients = |e: &Expr| -> Result<Vec<Expr>, InterpreterError> {
+    match &crate::evaluator::evaluate_function_call_ast(
+      "CoefficientList",
+      &[e.clone(), id_expr(var)],
+    )? {
+      Expr::List(c) => Ok(c.to_vec()),
+      _ => Ok(Vec::new()),
+    }
+  };
+  let whole = coefficients(&numerator)?;
+  if !matches!(whole.last(), Some(Expr::Integer(1..))) {
+    return Ok(together);
+  }
+  let factored = call1("Factor", &numerator)?;
+  let mut roots = Vec::new();
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(&factored)
+  {
+    if let [Expr::Integer(c), Expr::Integer(1)] = &coefficients(&factor)?[..] {
+      roots.push(-c);
+    } else {
+      roots.clear();
+      break;
+    }
+  }
+  roots.sort_unstable();
+  let falling = roots.len() + 1 == whole.len()
+    && roots.windows(2).all(|pair| pair[1] == pair[0] + 1);
+  let pentagonal = matches!(
+    &whole[..],
+    [Expr::Integer(0), Expr::Integer(-1), Expr::Integer(3)]
+  );
+  if falling || pentagonal {
+    crate::evaluator::evaluate_expr_to_expr(&div2(factored, denominator))
+  } else {
+    Ok(together)
+  }
 }
 
 /// Convert a rational (n, d) back to an Expr.

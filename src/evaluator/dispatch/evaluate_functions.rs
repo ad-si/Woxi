@@ -2986,7 +2986,18 @@ fn evaluate_function_call_ast_inner(
     [subject, order],
   ) = (name, args)
   {
-    if crate::functions::list_helpers_ast::sorting::is_atomic_arg(subject) {
+    // A sum of symbols or an undefined call is no data either.
+    let undefined = match subject {
+      Expr::BinaryOp { .. } | Expr::UnaryOp { .. } => true,
+      Expr::FunctionCall { name: head, .. } => {
+        matches!(head.as_str(), "Plus" | "Times" | "Power")
+          || !crate::evaluator::functions::is_builtin_symbol(head)
+      }
+      _ => false,
+    };
+    if undefined
+      || crate::functions::list_helpers_ast::sorting::is_atomic_arg(subject)
+    {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         &format!("{name}::arg1: The first argument "),
         subject,
@@ -3150,6 +3161,20 @@ fn evaluate_function_call_ast_inner(
     );
   }
 
+  // A function curried for no arguments is called at once.
+  if let ("Curry" | "CurryApplied", [f, arity]) = (name, args)
+    && (matches!(arity, Expr::Integer(0))
+      || matches!(arity, Expr::List(items) if items.is_empty()))
+  {
+    return evaluate_expr_to_expr(&match f {
+      Expr::Identifier(head) => call(head, Vec::new()),
+      head => Expr::CurriedCall {
+        func: Box::new(head.clone()),
+        args: Vec::new(),
+      },
+    });
+  }
+
   // The properties of a distribution with an invalid parameter stay
   // unevaluated under its message.
   if matches!(
@@ -3184,9 +3209,15 @@ fn evaluate_function_call_ast_inner(
       | "Likelihood"
       | "LogLikelihood"
   ) && let Some(dist @ Expr::FunctionCall { .. }) = args.first()
-    && crate::functions::math_ast::distribution_parameters::reject_bad_distribution_params(dist)
   {
-    return Ok(crate::helpers::unevaluated(name, args));
+    if crate::functions::math_ast::distribution_parameters::reject_bad_distribution_params(dist) {
+      return Ok(crate::helpers::unevaluated(name, args));
+    }
+    if let Some(value) =
+      crate::functions::math_ast::distribution_forms::tabulated(name, args)
+    {
+      return Ok(value);
+    }
   }
 
   // Several statistics functions operate on an association's values: replace
@@ -13241,6 +13272,8 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     } = &args[0]
     {
       match fname.as_str() {
+        // Parts of complex numbers have no pieces.
+        "Re" | "Im" if fargs.len() == 1 => return Ok(args[0].clone()),
         // Abs and Sign only split over the reals.
         "Abs" if over_reals && fargs.len() == 1 => {
           let x = fargs[0].clone();

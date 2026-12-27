@@ -886,9 +886,11 @@ fn exact_interpolation_integral(
   let node_f: Vec<f64> = nodes.iter().filter_map(try_eval_to_f64).collect();
   let (first, last) = (node_f[0], node_f[node_f.len() - 1]);
   let (a_f, b_f) = (lo_f.min(hi_f), lo_f.max(hi_f));
-  if a_f < first || b_f > last {
-    return Ok(None);
-  }
+  let outside: Vec<&Expr> = [(lo, lo_f), (hi, hi_f)]
+    .into_iter()
+    .filter(|(_, at)| *at < first || *at > last)
+    .map(|(end, _)| end)
+    .collect();
   let (a, b) = if lo_f <= hi_f { (lo, hi) } else { (hi, lo) };
   // Breakpoints: a, the nodes strictly inside (a, b), b.
   let mut breaks = vec![a.clone()];
@@ -911,9 +913,11 @@ fn exact_interpolation_integral(
           plus(vec![q.clone(), times(vec![Expr::Integer(-1), p.clone()])]),
         ]),
       ]))?;
-      let y = eval(&Expr::CurriedCall {
-        func: func.clone(),
-        args: vec![x.clone()],
+      let y = crate::quietly(|| {
+        eval(&Expr::CurriedCall {
+          func: func.clone(),
+          args: vec![x.clone()],
+        })
       })?;
       if !exact(&y) {
         return Ok(None);
@@ -936,7 +940,18 @@ fn exact_interpolation_integral(
   if lo_f > hi_f {
     total = eval(&times(vec![Expr::Integer(-1), total]))?;
   }
-  Ok(exact(&total).then_some(total))
+  if !exact(&total) {
+    return Ok(None);
+  }
+  for end in outside {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "InterpolatingFunction::dmvali: The integration endpoint {} in \
+       dimension 1 lies outside the range of data in the interpolating \
+       function. Extrapolation will be used.",
+      &[end],
+    ));
+  }
+  Ok(Some(total))
 }
 
 /// The limit of `F(R) - F(-R)` as `R` grows, where `F` itself has no finite
@@ -1287,7 +1302,7 @@ fn invalid_integration_spec(spec: &Expr) -> bool {
     Expr::List(items) => {
       matches!(&items[0], Expr::List(_)) || bad_variable(&items[0])
     }
-    _ => bad_variable(spec),
+    _ => bad_variable(spec) || is_infinity(spec),
   }
 }
 

@@ -7577,7 +7577,8 @@ pub fn group_orbits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut orbits: Vec<Vec<i128>> = Vec::new();
   for &p in &seeds {
     let orb = orbit_of(p);
-    if !orbits.contains(&orb) {
+    // (A point that nothing moves counts as often as it is given.)
+    if orb.len() == 1 || !orbits.contains(&orb) {
       orbits.push(orb);
     }
   }

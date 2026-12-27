@@ -1531,6 +1531,15 @@ pub fn beta_regularized_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Integer(1));
   }
 
+  // The complete function has a pole at a nonpositive integer: all of the
+  // weight then lies at that end.
+  if matches!(a_expr, Expr::Integer(..=0)) {
+    return Ok(Expr::Integer(1));
+  }
+  if matches!(b_expr, Expr::Integer(0)) {
+    return Ok(Expr::Integer(0));
+  }
+
   // Elementary closed forms when one shape parameter is 1 (matching
   // wolframscript), valid for any b / a, including symbolic ones:
   //   I_z(1, b) = 1 - (1 - z)^b

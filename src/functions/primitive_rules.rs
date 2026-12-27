@@ -371,6 +371,41 @@ fn exponential_of_power(m: &Expr, exponent: &Expr, var: &str) -> Option<Expr> {
   if as_int(&order).is_some() {
     return None;
   }
+  // Half-integer orders are Gaussians in `u = x^(n/2)`:
+  // `x^m dx` is `2/n u^(2 h) du` for the order `h + 1/2`.
+  if let Some((twice, 2)) = expr_to_rational(&order)
+    && twice > 0
+  {
+    let u = "$WoxiGaussian$";
+    let primitive = ev(
+      "Integrate",
+      vec![
+        form(
+          "u$^k$ E^(c$ u$^2)",
+          &[("u$", &id_expr(u)), ("k$", &int(twice - 1)), ("c$", c)],
+        ),
+        id_expr(u),
+      ],
+    );
+    if !crate::functions::dsolve_tools::mentions_head(&primitive, "Integrate") {
+      let inner = eval(&pow2(x, div2(n.clone(), int(2))));
+      // (The root of a square is its base here: `Erf[a x^3]`.)
+      let primitive = if try_eval_to_f64(c).is_some() {
+        primitive
+      } else {
+        ev("PowerExpand", vec![primitive])
+      };
+      let value = crate::syntax::substitute_variable(&primitive, u, &inner);
+      let front = eval(&times2(scale, div2(int(2), n.clone())));
+      let terms = collect_additive_terms(&eval(&value));
+      return Some(eval(&plus(
+        terms
+          .into_iter()
+          .map(|t| times2(front.clone(), t))
+          .collect(),
+      )));
+    }
+  }
   // A number in the coefficient leaves the power: `2^(1/3) (-x^3)^(1/3)`.
   let (size, rest) = match try_eval_to_f64(c) {
     Some(v) if v < 0.0 => (eval(&times2(int(-1), c.clone())), int(-1)),

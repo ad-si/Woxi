@@ -5594,7 +5594,6 @@ pub fn dispatch_list_operations(
       // permutation specification, whatever the first argument.
       if !matches!(&args[1], Expr::List(_) | Expr::Integer(_))
         && !matches!(&args[1], Expr::FunctionCall { name: h, .. } if h == "TwoWayRule")
-        && !matches!(&args[1], Expr::Rule { .. })
       {
         crate::emit_message(&crate::syntax::format_message_pieces(&[
           crate::syntax::MessagePiece::Text(format!(

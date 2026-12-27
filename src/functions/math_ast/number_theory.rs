@@ -6526,6 +6526,16 @@ pub fn next_prime_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // A list of steps gives a list for every number.
+  if let [n, Expr::List(steps)] = args {
+    return Ok(Expr::List(
+      steps
+        .iter()
+        .map(|k| next_prime_ast(&[n.clone(), k.clone()]))
+        .collect::<Result<Vec<_>, _>>()?
+        .into(),
+    ));
+  }
   let k: i128 = if args.len() == 2 {
     // wolframscript steps through the primes with Nest, which takes only a
     // machine count: past that it reports the Nest it would have run.

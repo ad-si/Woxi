@@ -288,12 +288,19 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         Expr::List(items) => items.to_vec(),
         one => vec![one.clone()],
       };
-      let bad = kinds.iter().find(|k| {
-        !matches!(k, Expr::String(s)
+      let known = |k: &Expr| {
+        matches!(k, Expr::String(s)
           if INTEGER_NAME_TYPES.contains(&s.as_str())
             || INTEGER_NAME_LANGUAGES.contains(&s.as_str()))
-          && !matches!(k, Expr::FunctionCall { name, .. } if name == "Entity")
-      })?;
+          || matches!(k, Expr::FunctionCall { name, .. } if name == "Entity")
+      };
+      let bad = kinds.iter().find(|k| !known(k))?;
+      // A list without any type is no list of types at all.
+      let bad = if kinds.len() > 2 && !kinds.iter().any(known) {
+        kind
+      } else {
+        bad
+      };
       Some(format_message_slots(
         "IntegerName::inputs: {} is not a valid type.",
         &[bad],
@@ -2177,10 +2184,47 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[&call()],
       ))
     }
+    ("ShearingTransform" | "ShearingMatrix", [_, first, second, ..])
+      if let (Expr::List(a), Expr::List(b)) = (first, second)
+        && a.len() != b.len() =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::idim: {{}} and {{}} must have the same length."),
+        &[first, second],
+      ))
+    }
+    ("CurryApplied" | "Curry", [_, arity])
+      if matches!(arity, Expr::Integer(..=-1))
+        || name == "CurryApplied"
+          && !matches!(arity, Expr::Integer(_))
+          && !matches!(arity, Expr::List(items)
+            if items.iter().all(|i| matches!(i, Expr::Integer(1..)))) =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::cst: Invalid {name} arity structure {{}}."),
+        &[arity],
+      ))
+    }
+    ("CarmichaelLambda", [n])
+      if crate::functions::predicate_ast::is_numeric_q(n)
+        && matches!(
+          n,
+          Expr::Real(_)
+            | Expr::BigFloat(..)
+            | Expr::Constant(_)
+            | Expr::Identifier(_)
+            | Expr::FunctionCall { .. }
+            | Expr::BinaryOp { .. }
+        ) =>
+    {
+      Some(format_message_slots(
+        "CarmichaelLambda::int: Integer expected at position 1 in {}.",
+        &[&call()],
+      ))
+    }
     ("BernsteinBasis", [degree, _, _])
-      if matches!(degree, Expr::Integer(..=-1) | Expr::Real(_))
-        || matches!(degree, Expr::FunctionCall { name, .. }
-          if name == "Rational" || name == "Complex") =>
+      if crate::functions::predicate_ast::is_numeric_q(degree)
+        && !matches!(degree, Expr::Integer(0..) | Expr::BigInteger(_)) =>
     {
       Some(format_message_slots(
         "BernsteinBasis::intnm: Non-negative machine-sized integer expected \
@@ -2667,6 +2711,33 @@ fn rows_and_vector(name: &str, matrix: &Expr, vector: &Expr) -> Option<String> {
 fn no_metric(metric: &Expr, dimension: usize) -> bool {
   match metric {
     Expr::Integer(_) | Expr::Real(_) | Expr::BinaryOp { .. } => true,
+    // (Known charts have a dimension of their own.)
+    Expr::String(chart)
+      if matches!(chart.as_str(), "Polar" | "Bipolar" | "Elliptic") =>
+    {
+      dimension != 2
+    }
+    Expr::String(chart)
+      if matches!(
+        chart.as_str(),
+        "Cylindrical"
+          | "Spherical"
+          | "Bispherical"
+          | "BipolarCylindrical"
+          | "CircularParaboloidal"
+          | "ConfocalEllipsoidal"
+          | "ConfocalParaboloidal"
+          | "Conical"
+          | "EllipticCylindrical"
+          | "OblateSpheroidal"
+          | "ParabolicCylindrical"
+          | "ProlateSpheroidal"
+          | "SixSphere"
+          | "Toroidal"
+      ) =>
+    {
+      dimension != 3
+    }
     Expr::String(chart) => !matches!(
       chart.as_str(),
       "Cartesian"
@@ -2790,7 +2861,7 @@ fn string_part_expected(spec: &Expr) -> bool {
   };
   match spec {
     Expr::List(items) => {
-      (1..=3).contains(&items.len())
+      !items.is_empty()
         && items
           .iter()
           .all(|i| !matches!(i, Expr::List(_) | Expr::FunctionCall { .. }))

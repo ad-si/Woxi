@@ -929,6 +929,11 @@ fn nsolve_ast_unpolished(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let mut exact_args = args.to_vec();
     exact_args[0] = exact;
     let solved = solve_ast(&exact_args)?;
+    let solved = if wants_root_objects(&exact_args) {
+      real_solutions_with_roots(solved)
+    } else {
+      solved
+    };
     if let Expr::List(sols) = &solved
       && !sols.is_empty()
     {
@@ -3716,6 +3721,27 @@ pub(super) fn with_single_ifun<T>(f: impl FnOnce() -> T) -> T {
   result
 }
 
+thread_local! {
+  /// Whether the solutions sought are those over the reals.
+  static OVER_REALS: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+/// Marks the solutions sought as real ones for as long as it is alive.
+struct OverReals(bool);
+
+impl OverReals {
+  fn new(active: bool) -> Self {
+    Self(OVER_REALS.with(|r| r.replace(active)))
+  }
+}
+
+impl Drop for OverReals {
+  fn drop(&mut self) {
+    OVER_REALS.with(|r| r.set(self.0));
+  }
+}
+
 /// Suppresses the `ifun` report for as long as it is alive.
 struct SuppressIfun(bool);
 
@@ -3737,12 +3763,12 @@ impl Drop for SuppressIfun {
 }
 
 /// Reports the message against `head` for as long as it is alive.
-struct IfunHead(&'static str);
+pub(super) struct IfunHead(&'static str);
 
 impl IfunHead {
   /// The outermost wrapper names the message, so an inner solver that also
   /// sets a head (`NSolveValues` delegating to `NSolve`) leaves it alone.
-  fn new(head: &'static str) -> Self {
+  pub(super) fn new(head: &'static str) -> Self {
     Self(IFUN_HEAD.with(|h| {
       let mut current = h.borrow_mut();
       if *current == "Solve" {
@@ -9513,6 +9539,34 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
+  // One equation under orderings of its unknown is their conjunction.
+  let conjoined: Vec<Expr>;
+  let args = match args {
+    [Expr::List(items), unknown]
+      if items.len() >= 2
+        && let var = (match unknown {
+          Expr::List(v) if v.len() == 1 => &v[0],
+          one => one,
+        })
+        && let Expr::Identifier(name) = var
+        && let (equations, orderings) = items
+          .iter()
+          .partition::<Vec<&Expr>, _>(|e| is_single_equation(e))
+        && equations.len() == 1
+        && contains_var(equations[0], name)
+        && orderings.iter().all(|o| {
+          matches!(o, Expr::Comparison { operators, .. }
+            if operators.iter().all(|o| !matches!(o,
+              ComparisonOp::Equal | ComparisonOp::SameQ
+                | ComparisonOp::NotEqual | ComparisonOp::UnsameQ)))
+        }) =>
+    {
+      conjoined = vec![call("And", items.to_vec()), var.clone()];
+      conjoined.as_slice()
+    }
+    _ => args,
+  };
+
   // A one-element equation list stands for the bare equation. Unwrapping it
   // keeps the bare form's root multiplicity: `Solve[{(x - 2)^2 == 0}, x]`
   // gives `{{x -> 2}, {x -> 2}}` just like `Solve[(x - 2)^2 == 0, x]`.
@@ -9962,6 +10016,7 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // reports no use of inverse functions.
     let base_solutions = {
       let _quiet = SuppressIfun::new(dom == "Reals");
+      let _reals = OverReals::new(dom == "Reals");
       let outer = IFUN_SWALLOWED.with(std::cell::Cell::get);
       let solved = solve_ast(&args[..2]);
       IFUN_SWALLOWED.with(|w| w.set(outer));
@@ -10393,6 +10448,9 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let mut seen: std::collections::HashSet<String> =
           std::collections::HashSet::new();
         let mut specialized = false;
+        // (Under `Reals` the solutions are found first without a domain.)
+        let over_complexes =
+          args.len() == 2 && !OVER_REALS.with(std::cell::Cell::get);
         for sol in solutions {
           // A single-rule solution `{var -> ConditionalExpression[...]}` may be
           // specialized into several concrete rules.
@@ -10455,13 +10513,7 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
             }
             // Nothing orders a complex number, so an ordering bound rules
             // one out: `Solve[x^4 == 16 && x > 0, x]` keeps only the 2.
-            let is_ordering = matches!(ineq, Expr::Comparison { operators, .. }
-              if operators.iter().any(|o| matches!(o,
-                ComparisonOp::Less
-                  | ComparisonOp::LessEqual
-                  | ComparisonOp::Greater
-                  | ComparisonOp::GreaterEqual)));
-            is_ordering
+            is_ordering(ineq)
               && try_extract_complex_float(&numeric)
                 .is_some_and(|(_re, im)| im.abs() > 1e-10)
           };
@@ -10469,12 +10521,69 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
             matches!(rule, Expr::Rule { replacement, .. }
               if ineqs.iter().any(|ineq| ineq_false(ineq, replacement)))
           }));
-          if !violated {
+          // Over the complex numbers no ordering holds of a value with
+          // parameters in general.
+          let undecided = over_complexes
+            && matches!(sol, Expr::List(rules) if rules.iter().any(|rule| {
+              matches!(rule, Expr::Rule { replacement, .. }
+                if !crate::functions::predicate_ast::is_numeric_q(replacement)
+                  && !crate::functions::dsolve_tools::mentions_head(
+                    replacement, "C")
+                  && !crate::functions::dsolve_tools::mentions_head(
+                    replacement, "ConditionalExpression"))
+            }))
+            && ineqs
+              .iter()
+              .any(|i| is_ordering(i) && contains_var(i, &var_name));
+          if !violated && !undecided {
             let key = expr_to_string(sol);
             if seen.insert(key) {
               out.push(sol.clone());
             }
           }
+        }
+        // An ordering of the parameters is a condition of every solution.
+        let conditions: Vec<Expr> = ineqs
+          .iter()
+          .filter(|i| {
+            is_ordering(i)
+              && !contains_var(i, &var_name)
+              && !crate::functions::predicate_ast::is_numeric_q(i)
+          })
+          .cloned()
+          .collect();
+        if over_complexes && !conditions.is_empty() && !specialized {
+          let condition = if conditions.len() == 1 {
+            conditions[0].clone()
+          } else {
+            call("And", conditions)
+          };
+          return Ok(Expr::List(
+            out
+              .iter()
+              .map(|sol| match sol {
+                Expr::List(rules) => Expr::List(
+                  rules
+                    .iter()
+                    .map(|rule| match rule {
+                      Expr::Rule {
+                        pattern,
+                        replacement,
+                      } => rule_expr(
+                        pattern.as_ref().clone(),
+                        call(
+                          "ConditionalExpression",
+                          vec![replacement.as_ref().clone(), condition.clone()],
+                        ),
+                      ),
+                      other => other.clone(),
+                    })
+                    .collect(),
+                ),
+                other => other.clone(),
+              })
+              .collect(),
+          ));
         }
         // Specialized periodic solutions are returned in canonical order,
         // matching wolframscript: `0` before `-Pi`.
@@ -24007,7 +24116,83 @@ fn minimize_multi_var(
   ))
 }
 
-/// Flatten And[a, b, c, ...] recursively into a flat list of constraints.
+/// A solution `{x -> value}` over the reals with a radical of degree three or
+/// more given as the `Root` object it is: `2^(1/3)` is
+/// `Root[-2 + #1^3 &, 1, 0]`.
+fn with_root_objects(solution: Expr) -> Expr {
+  let Expr::List(rules) = &solution else {
+    return solution;
+  };
+  let [
+    Expr::Rule {
+      pattern,
+      replacement,
+    },
+  ] = &rules[..]
+  else {
+    return solution;
+  };
+  let exact_radical = has_radical(replacement)
+    && !crate::functions::math_ast::contains_inexact_real(replacement)
+    && crate::functions::predicate_ast::is_numeric_q(replacement)
+    && !crate::functions::dsolve_tools::mentions_head(replacement, "Root");
+  if !exact_radical {
+    return solution;
+  }
+  let reduced = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call1(
+      "RootReduce",
+      replacement.as_ref().clone(),
+    ))
+  });
+  match reduced {
+    Ok(root @ Expr::FunctionCall { .. }) if matches!(&root, Expr::FunctionCall { name, .. } if name == "Root") => {
+      Expr::List(vec![rule_expr(pattern.as_ref().clone(), root)].into())
+    }
+    _ => solution,
+  }
+}
+
+/// Whether `Solve` gives the radicals of its solutions as `Root` objects:
+/// over the reals and under an ordering, but not on behalf of `Reduce`.
+pub(crate) fn wants_root_objects(args: &[Expr]) -> bool {
+  if solver_head() == "Reduce" {
+    return false;
+  }
+  match args {
+    [_, _, Expr::Identifier(domain)] => domain == "Reals",
+    [Expr::List(conditions), _] => conditions.iter().any(is_ordering),
+    [system, _] => extract_eq_and_ineq_parts(system).1.iter().any(is_ordering),
+    _ => false,
+  }
+}
+
+/// The solutions with their radicals as `Root` objects.
+pub(crate) fn real_solutions_with_roots(solved: Expr) -> Expr {
+  match &solved {
+    Expr::List(solutions) => {
+      Expr::List(solutions.iter().cloned().map(with_root_objects).collect())
+    }
+    _ => solved,
+  }
+}
+
+/// `lhs == rhs`.
+fn is_single_equation(e: &Expr) -> bool {
+  matches!(e, Expr::Comparison { operators, .. }
+    if matches!(operators[..], [ComparisonOp::Equal]))
+}
+
+/// Whether `constraint` is a comparison by order (`x > 0`, `0 < x <= 1`).
+fn is_ordering(constraint: &Expr) -> bool {
+  matches!(constraint, Expr::Comparison { operators, .. }
+    if operators.iter().any(|o| matches!(o,
+      ComparisonOp::Less
+        | ComparisonOp::LessEqual
+        | ComparisonOp::Greater
+        | ComparisonOp::GreaterEqual)))
+}
+
 /// The truth value of a constraint (`r > 0`, `x != 1`) at a solution, or
 /// `None` when it does not evaluate to `True` or `False` there.
 fn constraint_truth_at(constraint: &Expr, rules: &[Expr]) -> Option<bool> {
@@ -24024,11 +24209,28 @@ fn constraint_truth_at(constraint: &Expr, rules: &[Expr]) -> Option<bool> {
     };
     crate::syntax::substitute_variable(&acc, name, replacement)
   });
-  match crate::evaluator::evaluate_expr_to_expr(&substituted) {
+  let truth = |e: &Expr| match crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(e)
+  }) {
     Ok(Expr::Identifier(ref s)) if s == "True" => Some(true),
     Ok(Expr::Identifier(ref s)) if s == "False" => Some(false),
     _ => None,
-  }
+  };
+  // Nothing orders a complex number: an ordering rules one out.
+  truth(&substituted).or_else(|| {
+    let Expr::Comparison { operands, .. } = &substituted else {
+      return None;
+    };
+    let complex = |e: &Expr| {
+      crate::quietly(|| {
+        crate::evaluator::evaluate_expr_to_expr(&call1("N", e.clone()))
+      })
+      .ok()
+      .and_then(|v| try_extract_complex_float(&v))
+      .is_some_and(|(_, im)| im.abs() > 1e-10)
+    };
+    (is_ordering(&substituted) && operands.iter().any(complex)).then_some(false)
+  })
 }
 
 /// A system of two or more equations narrowed by inequalities
@@ -24095,6 +24297,7 @@ fn solve_equalities_then_filter_constraints(
   Ok(Some(Expr::List(kept.into())))
 }
 
+/// Flatten And[a, b, c, ...] recursively into a flat list of constraints.
 fn flatten_and_constraints(constraints: &[Expr]) -> Vec<Expr> {
   let mut result = Vec::new();
   for c in constraints {

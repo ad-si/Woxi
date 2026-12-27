@@ -677,7 +677,10 @@ pub fn dispatch_calculus_functions(
       return Some(Ok(unevaluated(name, args)));
     }
     "Integrate" if args.len() >= 2 => {
-      return Some(crate::functions::calculus_ast::integrate_ast(args));
+      return Some(
+        crate::functions::calculus_ast::integrate_ast(args)
+          .and_then(without_constant_factors),
+      );
     }
     "NIntegrate`GaussRuleData" if args.len() == 2 => {
       return Some(crate::functions::calculus_ast::gauss_rule_data_ast(args));
@@ -8525,4 +8528,32 @@ fn dsolve_unknowns(
     Expr::List(vars.into())
   };
   Ok(Some((funcs, vars)))
+}
+
+/// An indefinite integral that stays, with the constant factors of its
+/// integrand in front: `Integrate[a f[x]/10, x]` is
+/// `(a Integrate[f[x], x])/10`.
+fn without_constant_factors(integral: Expr) -> Result<Expr, InterpreterError> {
+  let Expr::FunctionCall { name, args } = &integral else {
+    return Ok(integral);
+  };
+  let [integrand, Expr::Identifier(var)] = &args[..] else {
+    return Ok(integral);
+  };
+  if name != "Integrate" {
+    return Ok(integral);
+  }
+  let (constants, rest): (Vec<Expr>, Vec<Expr>) =
+    crate::functions::polynomial_ast::together::flatten_times_args(
+      std::slice::from_ref(integrand),
+    )
+    .into_iter()
+    .partition(|f| crate::functions::calculus_ast::is_constant_wrt(f, var));
+  if constants.is_empty() || rest.is_empty() {
+    return Ok(integral);
+  }
+  let rest = crate::evaluator::evaluate_expr_to_expr(&times(rest))?;
+  let mut factors = constants;
+  factors.push(unevaluated("Integrate", &[rest, args[1].clone()]));
+  crate::evaluator::evaluate_function_call_ast("Times", &factors)
 }

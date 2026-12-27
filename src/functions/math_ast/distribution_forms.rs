@@ -906,28 +906,60 @@ const FORMS: &[Forms] = &[
   },
 ];
 
-/// The closed form of a property of `dist`, when the table has one.
-pub(crate) fn closed_form(dist: &Expr, property: &Property) -> Option<Expr> {
+/// The name of a distribution, the type of a `JohnsonDistribution` and its
+/// parameters, the ones in lists on their own.
+fn parameters(dist: &Expr) -> Option<(&str, &str, Vec<Expr>)> {
   let Expr::FunctionCall { name, args } = dist else {
     return None;
   };
   let mut kind = "";
-  let mut slots: Vec<&Expr> = Vec::new();
+  let mut slots: Vec<Expr> = Vec::new();
   for arg in args {
     match arg {
       Expr::String(s) => kind = s.as_str(),
-      Expr::List(items) => slots.extend(items.iter()),
-      other => slots.push(other),
+      Expr::List(items) => slots.extend(items.iter().cloned()),
+      other => slots.push(other.clone()),
     }
   }
   // The peak of a triangle is in the middle by default.
-  let peak;
   if name == "TriangularDistribution"
-    && let [low, high] = slots[..]
+    && let [low, high] = &slots[..]
   {
-    peak = form("(a$ + b$)/2", &[("a$", low), ("b$", high)]);
-    slots.push(&peak);
+    let peak = form("(a$ + b$)/2", &[("a$", low), ("b$", high)]);
+    slots.push(peak);
   }
+  // Defaults that are filled in don't count.
+  match (name.as_str(), &slots[..]) {
+    ("MarchenkoPasturDistribution", [_, Expr::Integer(1)])
+    | ("UniformSumDistribution", [_, Expr::Integer(0), Expr::Integer(1)]) => {
+      slots.truncate(1);
+    }
+    // The stable distribution with index 1 and no skewness has the
+    // location and scale of a Cauchy distribution.
+    (
+      "StableDistribution",
+      [Expr::Integer(1), Expr::Integer(1), Expr::Integer(0), _, _],
+    ) => slots = slots.split_off(3),
+    _ => {}
+  }
+  Some((name, kind, slots))
+}
+
+/// `template` with the parameters `slots` and the point.
+fn filled(template: &str, slots: &[Expr], point: Option<&Expr>) -> Expr {
+  let names: Vec<String> =
+    (1..=slots.len()).map(|i| format!("par{i}$")).collect();
+  let mut parts: Vec<(&str, &Expr)> =
+    names.iter().map(String::as_str).zip(slots).collect();
+  if let Some(x) = point {
+    parts.push(("var$", x));
+  }
+  form(template, &parts)
+}
+
+/// The closed form of a property of `dist`, when the table has one.
+pub(crate) fn closed_form(dist: &Expr, property: &Property) -> Option<Expr> {
+  let (name, kind, slots) = parameters(dist)?;
   let forms = FORMS.iter().find(|f| {
     f.name == name && f.kind == kind && f.parameters == slots.len()
   })?;
@@ -939,15 +971,99 @@ pub(crate) fn closed_form(dist: &Expr, property: &Property) -> Option<Expr> {
     Property::FourthCentralMoment => forms.fourth_moment,
     Property::Hazard(_) => forms.hazard,
   }?;
-  let names: Vec<String> =
-    (1..=slots.len()).map(|i| format!("par{i}$")).collect();
-  let mut parts: Vec<(&str, &Expr)> = names
-    .iter()
-    .map(String::as_str)
-    .zip(slots.iter().copied())
-    .collect();
-  if let Property::Hazard(x) = property {
-    parts.push(("var$", x));
+  let point = match property {
+    Property::Hazard(x) => Some(*x),
+    _ => None,
+  };
+  Some(filled(template, &slots, point))
+}
+
+/// The value of `property[dist, …]` from the table of generating functions,
+/// quantiles and moments.
+pub(crate) fn tabulated(property: &str, args: &[Expr]) -> Option<Expr> {
+  use super::distribution_functions::FUNCTIONS;
+  let (dist, rest) = args.split_first()?;
+  let Expr::FunctionCall {
+    name: head,
+    args: written,
+  } = dist
+  else {
+    return None;
+  };
+  let number = |e: &Expr| crate::functions::predicate_ast::is_numeric_q(e);
+  if head == "TriangularDistribution" {
+    // The default peak has forms of its own, and at a number the pieces
+    // depend on the bounds alone.
+    if written.len() == 1
+      && matches!(
+        property,
+        "MomentGeneratingFunction" | "CharacteristicFunction"
+      )
+      || property != "InterquartileRange" && rest.first().is_some_and(number)
+    {
+      return None;
+    }
   }
-  Some(form(template, &parts))
+  // Nothing survives a complex number.
+  if matches!(property, "SurvivalFunction" | "HazardFunction")
+    && rest.first().is_some_and(|x| {
+      number(x) && crate::functions::math_ast::try_eval_to_f64(x).is_none()
+    })
+  {
+    return None;
+  }
+  if !FUNCTIONS
+    .iter()
+    .any(|row| row.0 == head && row.3.starts_with(property))
+  {
+    return None;
+  }
+  let is_quantile = matches!(property, "Quantile" | "InverseSurvivalFunction");
+  let (key, point) = match (property, rest) {
+    ("CentralMoment", [Expr::Integer(order)]) => {
+      (format!("CentralMoment{order}"), None)
+    }
+    ("InterquartileRange" | "Median" | "Skewness" | "Kurtosis", []) => {
+      (property.to_string(), None)
+    }
+    (_, [Expr::List(points)]) if is_quantile => {
+      let values: Option<Vec<Expr>> = points
+        .iter()
+        .map(|p| tabulated(property, &[dist.clone(), p.clone()]))
+        .collect();
+      return Some(Expr::List(values?.into()));
+    }
+    (
+      "MomentGeneratingFunction"
+      | "CharacteristicFunction"
+      | "Quantile"
+      | "InverseSurvivalFunction"
+      | "HazardFunction"
+      | "SurvivalFunction",
+      [x],
+    ) if !matches!(x, Expr::List(_) | Expr::String(_)) => {
+      (property.to_string(), Some(x))
+    }
+    _ => return None,
+  };
+  if is_quantile
+    && let Some(q) = point.and_then(crate::functions::math_ast::try_eval_to_f64)
+    && !(0.0..=1.0).contains(&q)
+  {
+    return None;
+  }
+  let (name, kind, slots) = parameters(dist)?;
+  let row = FUNCTIONS.iter().find(|(n, k, count, p, _)| {
+    *n == name && *k == kind && *count == slots.len() && *p == key
+  })?;
+  // (Parameters that coincide can take a denominator to zero.)
+  let value = crate::quietly(|| filled(row.4, &slots, point));
+  let mentions = |s: &str| crate::syntax::expr_to_string(&value).contains(s);
+  if row.4 != "Indeterminate"
+    && (mentions("Indeterminate") && !row.4.contains("Indeterminate")
+      || mentions("ComplexInfinity"))
+  {
+    return None;
+  }
+  Some(value)
 }

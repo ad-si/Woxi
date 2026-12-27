@@ -244,7 +244,7 @@ pub fn dispatch_boolean_functions(
         crate::functions::boolean_ast::boolean_counting_function_ast(args),
       );
     }
-    "BooleanConvert" if !args.is_empty() && args.len() <= 2 => {
+    "BooleanConvert" if !args.is_empty() && args.len() <= 3 => {
       return Some(crate::functions::boolean_ast::boolean_convert_ast(args));
     }
     "UnateQ" if !args.is_empty() && args.len() <= 2 => {

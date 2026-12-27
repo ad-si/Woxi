@@ -104,6 +104,18 @@ pub fn polynomial_mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     // With an integer modulus too, divide over the integers mod it, where
     // a leading coefficient like the 2 of `2 x - 1` is invertible.
+    if numeric_gcd > 1
+      && !crate::functions::math_ast::is_prime_i128(numeric_gcd)
+    {
+      // Modulo a composite number only a leading coefficient without a
+      // common factor can be divided out.
+      let monic = monic_modulus(modulus, var, numeric_gcd)?;
+      result = crate::evaluator::evaluate_function_call_ast(
+        "PolynomialRemainder",
+        &[result, monic, var.clone()],
+      )?;
+      continue;
+    }
     if numeric_gcd > 1 {
       let modular = crate::evaluator::evaluate_function_call_ast(
         "PolynomialRemainder",
@@ -138,6 +150,70 @@ pub fn polynomial_mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     result = reduce_coefficients(&result, numeric_gcd)?;
   }
   evaluate_expr_to_expr(&result)
+}
+
+/// `modulus` times the inverse of its leading coefficient in `var` modulo
+/// `m`, or `modulus` itself where there is none.
+fn monic_modulus(
+  modulus: &Expr,
+  var: &Expr,
+  m: i128,
+) -> Result<Expr, InterpreterError> {
+  let coefficients = crate::evaluator::evaluate_function_call_ast(
+    "CoefficientList",
+    &[modulus.clone(), var.clone()],
+  )?;
+  let Expr::List(coefficients) = &coefficients else {
+    return Ok(modulus.clone());
+  };
+  let integers: Option<Vec<i128>> = coefficients
+    .iter()
+    .map(|c| match c {
+      Expr::Integer(c) => Some(*c),
+      _ => None,
+    })
+    .collect();
+  let Some(integers) = integers else {
+    return Ok(modulus.clone());
+  };
+  let Some(inverse) = integers.last().and_then(|lead| {
+    if gcd_i128(*lead, m) != 1 {
+      return None;
+    }
+    let inverse = crate::evaluator::evaluate_function_call_ast(
+      "PowerMod",
+      &[
+        Expr::Integer(lead.rem_euclid(m)),
+        Expr::Integer(-1),
+        Expr::Integer(m),
+      ],
+    );
+    match inverse {
+      Ok(Expr::Integer(i)) => Some(i),
+      _ => None,
+    }
+  }) else {
+    // Without an inverse the higher powers are dropped.
+    return crate::evaluator::evaluate_expr_to_expr(&pow(
+      var.clone(),
+      Expr::Integer(integers.len() as i128 - 1),
+    ));
+  };
+  let terms = integers
+    .iter()
+    .enumerate()
+    .map(|(power, c)| {
+      let coefficient = c
+        .rem_euclid(m)
+        .checked_mul(inverse)
+        .map_or(Expr::Integer(*c), |c| Expr::Integer(c.rem_euclid(m)));
+      times2(
+        coefficient,
+        crate::helpers::pow(var.clone(), Expr::Integer(power as i128)),
+      )
+    })
+    .collect();
+  evaluate_expr_to_expr(&plus(terms))
 }
 
 /// Reduce every integer coefficient of an expanded polynomial modulo `m`,

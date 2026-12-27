@@ -46059,4 +46059,2970 @@ mod mutated_test_snippets {
       ],
     );
   }
+
+  #[test]
+  fn seed_1112_1() {
+    for (input, expected) in [
+      ("NextPrime[{10, 20}, {6, 20}]", "{{29, 89}, {43, 107}}"),
+      ("NextPrime[10, {1, 2, 3}]", "{11, 13, 17}"),
+      ("NextPrime[{10, 20}, 2]", "{13, 29}"),
+      (
+        "NextPrime[{10, 20}, {1, 2, 3}]",
+        "{{11, 13, 17}, {23, 29, 31}}",
+      ),
+      ("Prime[{1, 2}]", "{2, 3}"),
+      ("BetaRegularized[z, 0, 1]", "1"),
+      ("BetaRegularized[z, 0, b]", "1"),
+      ("BetaRegularized[z, 1, 2]", "1 - (1 - z)^2"),
+      ("BetaRegularized[z, 2, -1/2]", "BetaRegularized[z, 2, -1/2]"),
+      ("BetaRegularized[z, -1, 2]", "1"),
+      ("BetaRegularized[1/2, 0, 2]", "1"),
+      ("BetaRegularized[1/2, -1, 1]", "1"),
+      ("BetaRegularized[z, 1, b]", "1 - (1 - z)^b"),
+      ("BetaRegularized[z, 2, 0]", "0"),
+      (
+        "ShearingTransform[t, {1, 0}, {1, 1}]",
+        "TransformationFunction[{{(2 + Tan[t])/2, Tan[t]/2, 0}, {-1/2*Tan[t], (2 - Tan[t])/2, 0}, {0, 0, 1}}]",
+      ),
+      ("BooleanConvert[a || b, foo]", "a || b"),
+      (r#"BooleanConvert[a || b, "DNF", "foo"]"#, "a || b"),
+      ("CurryApplied[f, {1, 3}]", "CurryApplied[f, {1, 3}]"),
+      ("CurryApplied[f, {}]", "f[]"),
+      ("Product[-1.5/n, {n, 1, Infinity}]", "0."),
+      ("Product[2/n, {n, 1, Infinity}]", "0"),
+      ("Product[x/n, {n, 1, Infinity}]", "0"),
+      ("Product[0/n, {n, 1, Infinity}]", "0"),
+      ("PolynomialMod[6 x^2 + 4 x + 2, {x + 1, 4}]", "0"),
+      ("PolynomialMod[7 x^2 + 3 x, {x + 1, 6}]", "4"),
+      ("PolynomialMod[6 x^2 + 4 x + 2, {2 x + 1, 4}]", "2"),
+      ("PolynomialMod[x^4 + 5, {x^2 - 2, 6}]", "3"),
+      ("PiecewiseExpand[Re[x], x > 2]", "Re[x]"),
+      ("PiecewiseExpand[Abs[x], x > 2]", "x"),
+      ("PiecewiseExpand[Im[x], x > 2]", "Im[x]"),
+      ("PiecewiseExpand[Sign[x], x > 2]", "1"),
+      ("CarmichaelLambda[x]", "CarmichaelLambda[x]"),
+      ("CarmichaelLambda[-6]", "2"),
+      ("Integrate[x Exp[-x^4], x]", "(Sqrt[Pi]*Erf[x^2])/4"),
+      ("Integrate[x^2 Exp[-x^6], x]", "(Sqrt[Pi]*Erf[x^3])/6"),
+      ("Integrate[x^3 Exp[-x^4], x]", "-1/4*1/E^x^4"),
+      ("Integrate[x Exp[x^4], x]", "(Sqrt[Pi]*Erfi[x^2])/4"),
+      (
+        "Integrate[x Exp[-a x^4], x]",
+        "(Sqrt[Pi]*Erf[Sqrt[a]*x^2])/(4*Sqrt[a])",
+      ),
+      (
+        "Integrate[x^2 Exp[-2 x^6], x]",
+        "(Sqrt[Pi/2]*Erf[Sqrt[2]*x^3])/6",
+      ),
+      (
+        "Integrate[x^5 Exp[-x^4], x]",
+        "-1/4*x^2/E^x^4 + (Sqrt[Pi]*Erf[x^2])/8",
+      ),
+      (
+        "Integrate[Exp[-x^4], x]",
+        "-1/4*(x*Gamma[1/4, x^4])/(x^4)^(1/4)",
+      ),
+      ("Integrate[x Exp[-x^4], {x, 0, Infinity}]", "Sqrt[Pi]/4"),
+      (
+        "Integrate[(6 Sin[FactorialPower[x, 3]] - Cos[x])/10, x]",
+        "Integrate[-Cos[x] + 6*Sin[FactorialPower[x, 3]], x]/10",
+      ),
+      ("Integrate[f[x]/10, x]", "Integrate[f[x], x]/10"),
+      ("Integrate[3 f[x], x]", "3*Integrate[f[x], x]"),
+      (
+        "Integrate[(2 f[x] + 4 g[x])/3, x]",
+        "Integrate[2*f[x] + 4*g[x], x]/3",
+      ),
+      ("Integrate[a f[x]/10, x]", "(a*Integrate[f[x], x])/10"),
+      (
+        "Integrate[a f[x] + 2 g[x], x]",
+        "Integrate[a*f[x] + 2*g[x], x]",
+      ),
+      (
+        "GroupOrbits[CyclicGroup[4], {5, 1, 5}]",
+        "{{1, 2, 3, 4}, {5}, {5}}",
+      ),
+      ("GroupOrbits[CyclicGroup[4], {1, 2, 1}]", "{{1, 2, 3, 4}}"),
+      ("GroupOrbits[CyclicGroup[4], {6, 5}]", "{{5}, {6}}"),
+      (
+        "GroupOrbits[CyclicGroup[4], {5, 6, 5, 6}]",
+        "{{5}, {5}, {6}, {6}}",
+      ),
+      (
+        "Solve[{x^3 == 2.5, x > 0}, x]",
+        "{{x -> 1.3572088082974534}}",
+      ),
+      (
+        "Solve[{x^2 == 2.5, x > 0}, x]",
+        "{{x -> 1.5811388300841895}}",
+      ),
+      (
+        "Solve[x^3 == 2.5 && x > 0, x]",
+        "{{x -> 1.3572088082974534}}",
+      ),
+      (
+        "NSolve[{x^3 == 2.5, x > 0}, x]",
+        "{{x -> 1.3572088082974534}}",
+      ),
+      (
+        "Solve[{x^3 == 2, x > 0}, x]",
+        "{{x -> Root[-2 + #1^3 & , 1, 0]}}",
+      ),
+      (
+        "SolveValues[m^3 == 4 && m > 0, m]",
+        "{Root[-4 + #1^3 & , 1, 0]}",
+      ),
+      (
+        "Solve[m^3 == 4 && m > 0, m]",
+        "{{m -> Root[-4 + #1^3 & , 1, 0]}}",
+      ),
+      ("SolveValues[m^2 == 4 && m > 0, m]", "{2}"),
+      (
+        "Reduce[{A*C == 5, B*C == 1}, {C, A, B}]",
+        "C != 0 && A == 5/C && B == A/5",
+      ),
+      (
+        "Reduce[{x y == 1, x z == 1}, {x, y, z}]",
+        "x != 0 && y == x^(-1) && z == y",
+      ),
+      (
+        "Reduce[{x y == 2, x z == 6}, {x, y, z}]",
+        "x != 0 && y == 2/x && z == 3*y",
+      ),
+      (
+        "FindSequenceFunction[{1, 3, 6, 10, 15}, b]",
+        "(b*(1 + b))/2",
+      ),
+      (
+        "FindSequenceFunction[{1, 3, 6, 10, 15}, n]",
+        "(n*(1 + n))/2",
+      ),
+      ("FindSequenceFunction[{1, 4, 9, 16, 25}, n]", "n^2"),
+      ("FindSequenceFunction[{2, 6, 12, 20, 30}, n]", "n + n^2"),
+      (
+        "FindSequenceFunction[{1, 5, 14, 30, 55, 91}, n]",
+        "(n + 3*n^2 + 2*n^3)/6",
+      ),
+      (
+        "PDF[RiceDistribution[2, 1], 2 x]",
+        "Piecewise[{{2*E^((-4 - 4*x^2)/2)*x*BesselI[0, 4*x], 2*x > 0}}, 0]",
+      ),
+      (
+        "PDF[RiceDistribution[2, 1], x]",
+        "Piecewise[{{E^((-4 - x^2)/2)*x*BesselI[0, 2*x], x > 0}}, 0]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1112_2() {
+    for (input, expected) in [
+      (
+        "PDF[RiceDistribution[a, b], x^2]",
+        "Piecewise[{{(E^((-a^2 - x^4)/(2*b^2))*x^2*BesselI[0, (a*x^2)/b^2])/b^2, x^2 > 0}}, 0]",
+      ),
+      (
+        "PDF[RiceDistribution[2, 1], 3]",
+        "(3*BesselI[0, 6])/E^(13/2)",
+      ),
+      (
+        "PDF[RayleighDistribution[2], 2 x]",
+        "Piecewise[{{x/(2*E^(x^2/2)), 2*x > 0}}, 0]",
+      ),
+      (
+        "PDF[ChiDistribution[2], 2 x]",
+        "Piecewise[{{(2*x)/E^(2*x^2), 2*x > 0}}, 0]",
+      ),
+      (
+        "PDF[NoncentralChiSquareDistribution[2, 1], 2 x]",
+        "Piecewise[{{(E^((-1 - 2*x)/2)*Hypergeometric0F1Regularized[1, x/2])/2, 2*x > 0}}, 0]",
+      ),
+      (
+        "PDF[LevyDistribution[0, 1], 2 x]",
+        "Piecewise[{{(x^(-1))^(3/2)/(4*E^(1/(4*x))*Sqrt[Pi]), 2*x > 0}}, 0]",
+      ),
+      (
+        "PDF[GammaDistribution[2, 1], 2 x]",
+        "Piecewise[{{(2*x)/E^(2*x), 2*x > 0}}, 0]",
+      ),
+      (
+        "N[Kurtosis[BirnbaumSaundersDistribution[a, l]]]",
+        "(48. + 360.*a^2 + 633.*a^4)/(4. + 5.*a^2)^2",
+      ),
+      ("N[Mean[GammaDistribution[a, l]]]", "a*l"),
+      (
+        "N[Variance[BirnbaumSaundersDistribution[a, l]]]",
+        "(0.25*a^2*(4. + 5.*a^2))/l^2",
+      ),
+      (
+        "Kurtosis[BirnbaumSaundersDistribution[a, l]]",
+        "(48 + 360*a^2 + 633*a^4)/(4 + 5*a^2)^2",
+      ),
+      ("N[Kurtosis[ExponentialDistribution[a]]]", "9."),
+      ("CauchyMatrix[{1, 2, 3}, x]", "CauchyMatrix[{1, 2, 3}, x]"),
+      (
+        "CauchyMatrix[{1, 2}, {1, 2}]",
+        "CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {1, 2}}]]",
+      ),
+      ("CauchyMatrix[x]", "CauchyMatrix[x]"),
+      (
+        "CauchyMatrix[{1, 2}, {3, 4}]",
+        "CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {3, 4}}]]",
+      ),
+      ("CauchyMatrix[{}]", "CauchyMatrix[{}]"),
+      (
+        "f = Interpolation[{{0, 0}, {1, 2}, {2, 2}}, InterpolationOrder -> 1]; Integrate[f[x], {x, 0, 2}]",
+        "3",
+      ),
+      (
+        "f = Interpolation[{{0, 0}, {1, 2}, {2, 2}}, InterpolationOrder -> 1]; Integrate[f[x], {x, 0, 3/2}]",
+        "2",
+      ),
+      (
+        "f = Interpolation[{{0, 0}, {1, 2}, {2, 2}}, InterpolationOrder -> 1]; Integrate[f[x], {x, 0., 2}]",
+        "3.",
+      ),
+      (
+        "Reduce[(x - 1)*(x + Pi) < 0, x]",
+        "Inequality[(1 - Pi)/2 - Sqrt[1 + 2*Pi + Pi^2]/2, Less, x, Less, (1 - Pi)/2 + Sqrt[1 + 2*Pi + Pi^2]/2]",
+      ),
+      (
+        "Reduce[(x - 1)*(x + Sqrt[2]) < 0, x]",
+        "Inequality[(1 - Sqrt[2])/2 - Sqrt[3 + 2*Sqrt[2]]/2, Less, x, Less, (1 - Sqrt[2])/2 + Sqrt[3 + 2*Sqrt[2]]/2]",
+      ),
+      ("Reduce[(x - 1)*(x + a) == 0, x]", "x == 1 || x == -a"),
+      (
+        "PDF[BenfordDistribution[10], 2 y]",
+        "Piecewise[{{Log[1 + 1/(2*y)]/Log[10], Inequality[1, LessEqual, 2*y, Less, 10]}}, 0]",
+      ),
+      (
+        "CDF[BenfordDistribution[10], 2 y]",
+        "Piecewise[{{Log[1 + Floor[2*y]]/Log[10], Inequality[1, LessEqual, 2*y, Less, 10]}, {0, 2*y < 1}}, 1]",
+      ),
+      (
+        "SurvivalFunction[BenfordDistribution[10], y^2]",
+        "Piecewise[{{Log[10/(1 + Floor[y^2])]/Log[10], Inequality[1, LessEqual, y^2, Less, 10]}, {1, y^2 < 1}}, 0]",
+      ),
+      (
+        "PDF[ZipfDistribution[2], 2 y]",
+        "Piecewise[{{1/(8*y^3*Zeta[3]), 2*y >= 1}}, 0]",
+      ),
+      (
+        "CDF[ZipfDistribution[2], 2 y]",
+        "Piecewise[{{HarmonicNumber[Floor[2*y], 3]/Zeta[3], 2*y >= 1}}, 0]",
+      ),
+      (
+        "SurvivalFunction[ZipfDistribution[2], y^2]",
+        "Piecewise[{{HurwitzZeta[3, 1 + Floor[y^2]]/Zeta[3], y^2 >= 1}}, 1]",
+      ),
+      (
+        "PDF[ExponentialPowerDistribution[2, 0, 1], 2 y]",
+        "1/(E^(2*y^2)*Sqrt[2*Pi])",
+      ),
+      (
+        "CDF[ExponentialPowerDistribution[2, 0, 1], 2 y]",
+        "Piecewise[{{GammaRegularized[1/2, 2*y^2]/2, 2*y < 0}}, 1 - GammaRegularized[1/2, 2*y^2]/2]",
+      ),
+      (
+        "SurvivalFunction[ExponentialPowerDistribution[2, 0, 1], y^2]",
+        "Piecewise[{{1 - GammaRegularized[1/2, y^4/2]/2, y^2 < 0}}, GammaRegularized[1/2, y^4/2]/2]",
+      ),
+      (
+        "PDF[BorelTannerDistribution[1/2, 2], 2 y]",
+        "Piecewise[{{y^(-3 + 2*y)/(E^y*(-2 + 2*y)!), 2*y >= 2}}, 0]",
+      ),
+      (
+        "CDF[BorelTannerDistribution[1/2, 2], 2 y]",
+        "CDF[BorelTannerDistribution[1/2, 2], 2*y]",
+      ),
+      (
+        "SurvivalFunction[BorelTannerDistribution[1/2, 2], y^2]",
+        "SurvivalFunction[BorelTannerDistribution[1/2, 2], y^2]",
+      ),
+      (
+        "PDF[BetaBinomialDistribution[2, 3, 10], 2 y]",
+        "Piecewise[{{(Binomial[10, 2*y]*Pochhammer[2, 2*y]*Pochhammer[3, 10 - 2*y])/3632428800, 0 <= 2*y <= 10}}, 0]",
+      ),
+      (
+        "PDF[SechDistribution[m, s], 2 y]",
+        "Sech[(Pi*(-m + 2*y))/(2*s)]/(2*s)",
+      ),
+      (
+        "CDF[SechDistribution[m, s], 2 y]",
+        "(2*ArcTan[E^((Pi*(-m + 2*y))/(2*s))])/Pi",
+      ),
+      (
+        "SurvivalFunction[SechDistribution[m, s], y^2]",
+        "(2*ArcTan[E^((Pi*(m - y^2))/(2*s))])/Pi",
+      ),
+      (
+        "PDF[MaxwellDistribution[a], 2 y]",
+        "Piecewise[{{(4*Sqrt[2/Pi]*y^2)/(a^3*E^((2*y^2)/a^2)), 2*y > 0}}, 0]",
+      ),
+      (
+        "CDF[MaxwellDistribution[a], 2 y]",
+        "Piecewise[{{(-2*Sqrt[2/Pi]*y)/(a*E^((2*y^2)/a^2)) + Erf[(Sqrt[2]*y)/a], 2*y > 0}}, 0]",
+      ),
+      (
+        "SurvivalFunction[MaxwellDistribution[a], y^2]",
+        "Piecewise[{{(Sqrt[2/Pi]*y^2)/(a*E^(y^4/(2*a^2))) + Erfc[y^2/(Sqrt[2]*a)], y^2 > 0}}, 1]",
+      ),
+      (
+        "PDF[TriangularDistribution[{0, 4}, 1], 2 y]",
+        "Piecewise[{{y, 0 <= 2*y <= 1}, {(4 - 2*y)/6, Inequality[1, Less, 2*y, LessEqual, 4]}}, 0]",
+      ),
+      (
+        "CDF[TriangularDistribution[{0, 4}, 1], 2 y]",
+        "Piecewise[{{y^2, 0 <= 2*y <= 1}, {1 - (4 - 2*y)^2/12, Inequality[1, Less, 2*y, LessEqual, 4]}, {1, 2*y > 4}}, 0]",
+      ),
+      (
+        "SurvivalFunction[TriangularDistribution[{0, 4}, 1], y^2]",
+        "Piecewise[{{1 - y^4/4, 0 <= y^2 <= 1}, {(4 - y^2)^2/12, Inequality[1, Less, y^2, LessEqual, 4]}, {1, y^2 < 0}}, 0]",
+      ),
+      (
+        "PDF[GumbelDistribution[a, b], 2 y]",
+        "E^(-E^((-a + 2*y)/b) + (-a + 2*y)/b)/b",
+      ),
+      (
+        "CDF[GumbelDistribution[a, b], 2 y]",
+        "1 - E^(-E^((-a + 2*y)/b))",
+      ),
+      (
+        "SurvivalFunction[GumbelDistribution[a, b], y^2]",
+        "E^(-E^((-a + y^2)/b))",
+      ),
+      (
+        "PDF[ExponentialPowerDistribution[3, 1, 2], 2 y]",
+        "Piecewise[{{1/(4*3^(1/3)*E^((-1 + 2*y)^3/24)*Gamma[4/3]), 2*y >= 1}}, 1/(4*3^(1/3)*E^((1 - 2*y)^3/24)*Gamma[4/3])]",
+      ),
+      (
+        "CDF[ExponentialPowerDistribution[3, 1, 2], 2 y]",
+        "Piecewise[{{GammaRegularized[1/3, (1 - 2*y)^3/24]/2, 2*y < 1}}, 1 - GammaRegularized[1/3, (-1 + 2*y)^3/24]/2]",
+      ),
+      (
+        "SurvivalFunction[ExponentialPowerDistribution[3, 1, 2], y^2]",
+        "Piecewise[{{1 - GammaRegularized[1/3, (1 - y^2)^3/24]/2, y^2 < 1}}, GammaRegularized[1/3, (-1 + y^2)^3/24]/2]",
+      ),
+      (
+        "PDF[WignerSemicircleDistribution[1], 2 y]",
+        "Piecewise[{{(2*Sqrt[1 - 4*y^2])/Pi, -1 < 2*y < 1}}, 0]",
+      ),
+      (
+        "CDF[WignerSemicircleDistribution[1], 2 y]",
+        "Piecewise[{{1/2 + (2*y*Sqrt[1 - 4*y^2])/Pi + ArcSin[2*y]/Pi, -1 < 2*y < 1}, {1, 2*y >= 1}}, 0]",
+      ),
+      (
+        "SurvivalFunction[WignerSemicircleDistribution[1], y^2]",
+        "Piecewise[{{1, y^2 <= -1}, {1/2 - (y^2*Sqrt[1 - y^4])/Pi - ArcSin[y^2]/Pi, -1 < y^2 < 1}}, 0]",
+      ),
+      (
+        "PDF[RiceDistribution[a, b], 2 y]",
+        "Piecewise[{{(2*E^((-a^2 - 4*y^2)/(2*b^2))*y*BesselI[0, (2*a*y)/b^2])/b^2, 2*y > 0}}, 0]",
+      ),
+      (
+        "CDF[RiceDistribution[a, b], 2 y]",
+        "Piecewise[{{MarcumQ[1, a/b, 0, (2*y)/b], 2*y > 0}}, 0]",
+      ),
+      (
+        "SurvivalFunction[RiceDistribution[a, b], y^2]",
+        "Piecewise[{{MarcumQ[1, a/b, y^2/b], y^2 > 0}}, 1]",
+      ),
+      (
+        "PDF[MoyalDistribution[m, s], 2 y]",
+        "E^(-1/2*1/E^((-m + 2*y)/s) - (-m + 2*y)/(2*s))/(Sqrt[2*Pi]*s)",
+      ),
+      (
+        "CDF[MoyalDistribution[m, s], 2 y]",
+        "Erfc[1/(Sqrt[2]*E^((-m + 2*y)/(2*s)))]",
+      ),
+      (
+        "SurvivalFunction[MoyalDistribution[m, s], y^2]",
+        "Erf[1/(Sqrt[2]*E^((-m + y^2)/(2*s)))]",
+      ),
+      (
+        "PDF[BetaPrimeDistribution[3, 5], 2 y]",
+        "Piecewise[{{(420*y^2)/(1 + 2*y)^8, 2*y > 0}}, 0]",
+      ),
+      (
+        "CDF[BetaPrimeDistribution[3, 5], 2 y]",
+        "Piecewise[{{BetaRegularized[(2*y)/(1 + 2*y), 3, 5], 2*y > 0}}, 0]",
+      ),
+      (
+        "SurvivalFunction[BetaPrimeDistribution[3, 5], y^2]",
+        "Piecewise[{{BetaRegularized[(1 + y^2)^(-1), 5, 3], y^2 > 0}}, 1]",
+      ),
+      (
+        "PDF[BenktanderGibratDistribution[1, 1/2], 2 y]",
+        "Piecewise[{{(-1 + (1 + Log[2*y])*(2 + Log[2*y]))/(8*E^(Log[2*y]^2/2)*y^3), 2*y >= 1}}, 0]",
+      ),
+      (
+        "CDF[BenktanderGibratDistribution[1, 1/2], 2 y]",
+        "Piecewise[{{1 - (1 + Log[2*y])/(4*E^(Log[2*y]^2/2)*y^2), 2*y >= 1}}, 0]",
+      ),
+      (
+        "SurvivalFunction[BenktanderGibratDistribution[1, 1/2], y^2]",
+        "Piecewise[{{(1 + Log[y^2])/(E^(Log[y^2]^2/2)*y^4), y^2 >= 1}}, 1]",
+      ),
+      (
+        "PDF[MinStableDistribution[0, 1, 1], 2 y]",
+        "Piecewise[{{1/(E^(1 - 2*y)^(-1)*(1 - 2*y)^2), 1 - 2*y > 0}}, 0]",
+      ),
+      (
+        "CDF[MinStableDistribution[0, 1, 1], 2 y]",
+        "Piecewise[{{1 - E^(-(1 - 2*y)^(-1)), 1 - 2*y > 0}}, 1]",
+      ),
+      (
+        "SurvivalFunction[MinStableDistribution[0, 1, 1], y^2]",
+        "Piecewise[{{E^(-(1 - y^2)^(-1)), 1 - y^2 > 0}}, 0]",
+      ),
+      (
+        "PDF[MarchenkoPasturDistribution[1/4], 2 y]",
+        "Piecewise[{{Sqrt[1 - (-5/4 + 2*y)^2]/(Pi*y), 1/4 <= 2*y <= 9/4}}, 0]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1112_3() {
+    for (input, expected) in [
+      (
+        "CDF[MarchenkoPasturDistribution[1/4], 2 y]",
+        "Piecewise[{{(2*(Pi/4 + Sqrt[1 - (-5/4 + 2*y)^2] - (5*ArcTan[(5/4 - 2*y)/Sqrt[1 - (-5/4 + 2*y)^2]])/4 - (3*ArcTan[(4*(-9/16 + (5*y)/2))/(3*Sqrt[1 - (-5/4 + 2*y)^2])])/4))/Pi, 1/4 < 2*y < 9/4}, {1, 2*y >= 9/4}}, 0]",
+      ),
+      (
+        "SurvivalFunction[MarchenkoPasturDistribution[1/4], y^2]",
+        "Piecewise[{{(2*(Pi/4 - Sqrt[1 - (-5/4 + y^2)^2] + (5*ArcTan[(5/4 - y^2)/Sqrt[1 - (-5/4 + y^2)^2]])/4 + (3*ArcTan[(4*(-9/16 + (5*y^2)/4))/(3*Sqrt[1 - (-5/4 + y^2)^2])])/4))/Pi, 1/4 < y^2 < 9/4}, {1, y^2 <= 1/4}}, 0]",
+      ),
+      (
+        "PDF[WignerSemicircleDistribution[r], 2 y]",
+        "Piecewise[{{(2*Sqrt[1 - (4*y^2)/r^2])/(Pi*r), -r < 2*y < r}}, 0]",
+      ),
+      (
+        "CDF[WignerSemicircleDistribution[r], 2 y]",
+        "Piecewise[{{1/2 + (2*y*Sqrt[1 - (4*y^2)/r^2])/(Pi*r) + ArcSin[(2*y)/r]/Pi, -r < 2*y < r}, {1, 2*y >= r}}, 0]",
+      ),
+      (
+        "SurvivalFunction[WignerSemicircleDistribution[r], y^2]",
+        "Piecewise[{{1, y^2 <= -r}, {1/2 - (y^2*Sqrt[1 - y^4/r^2])/(Pi*r) - ArcSin[y^2/r]/Pi, -r < y^2 < r}}, 0]",
+      ),
+      (
+        "PDF[MaxStableDistribution[a, b, g], 2 y]",
+        "Piecewise[{{E^(-E^((a - 2*y)/b) - (-a + 2*y)/b)/b, g == 0}, {(1 + (g*(-a + 2*y))/b)^(-1 - g^(-1))/(b*E^(1 + (g*(-a + 2*y))/b)^(-g^(-1))), g != 0 && 1 + (g*(-a + 2*y))/b > 0}}, 0]",
+      ),
+      (
+        "CDF[MaxStableDistribution[a, b, g], 2 y]",
+        "Piecewise[{{E^(-E^((a - 2*y)/b)), g == 0}, {E^(-(1 + (g*(-a + 2*y))/b)^(-g^(-1))), g != 0 && 1 + (g*(-a + 2*y))/b > 0}, {0, g > 0 && 1 + (g*(-a + 2*y))/b <= 0}}, 1]",
+      ),
+      (
+        "SurvivalFunction[MaxStableDistribution[a, b, g], y^2]",
+        "Piecewise[{{1 - E^(-E^((a - y^2)/b)), g == 0}, {1 - E^(-(1 + (g*(-a + y^2))/b)^(-g^(-1))), g != 0 && 1 + (g*(-a + y^2))/b > 0}, {1, g > 0 && 1 + (g*(-a + y^2))/b <= 0}}, 0]",
+      ),
+      (
+        "PDF[LindleyDistribution[d], 2 y]",
+        "Piecewise[{{(d^2*(1 + 2*y))/((1 + d)*E^(2*d*y)), 2*y > 0}}, 0]",
+      ),
+      (
+        "CDF[LindleyDistribution[d], 2 y]",
+        "Piecewise[{{1 - (1 + d + 2*d*y)/((1 + d)*E^(2*d*y)), 2*y > 0}}, 0]",
+      ),
+      (
+        "SurvivalFunction[LindleyDistribution[d], y^2]",
+        "Piecewise[{{(1 + d + d*y^2)/((1 + d)*E^(d*y^2)), y^2 > 0}}, 1]",
+      ),
+      (
+        "PDF[LevyDistribution[m, s], 2 y]",
+        "Piecewise[{{(s/(-m + 2*y))^(3/2)/(E^(s/(2*(-m + 2*y)))*Sqrt[2*Pi]*s), -m + 2*y > 0}}, 0]",
+      ),
+      (
+        "CDF[LevyDistribution[m, s], 2 y]",
+        "Piecewise[{{Erfc[Sqrt[s/(-m + 2*y)]/Sqrt[2]], -m + 2*y > 0}}, 0]",
+      ),
+      (
+        "SurvivalFunction[LevyDistribution[m, s], y^2]",
+        "Piecewise[{{Erf[Sqrt[s/(-m + y^2)]/Sqrt[2]], -m + y^2 > 0}}, 1]",
+      ),
+      (
+        "PDF[BetaPrimeDistribution[p, q, s], 2 y]",
+        "Piecewise[{{(2^(-1 + p)*(y/s)^(-1 + p)*(1 + (2*y)/s)^(-p - q))/(s*Beta[p, q]), 2*y > 0}}, 0]",
+      ),
+      (
+        "CDF[BetaPrimeDistribution[p, q, s], 2 y]",
+        "Piecewise[{{BetaRegularized[(2*y)/(s + 2*y), p, q], 2*y > 0}}, 0]",
+      ),
+      (
+        "SurvivalFunction[BetaPrimeDistribution[p, q, s], y^2]",
+        "Piecewise[{{BetaRegularized[s/(s + y^2), q, p], y^2 > 0}}, 1]",
+      ),
+      (
+        "PDF[BenktanderWeibullDistribution[a, b], 2 y]",
+        "Piecewise[{{2^(-2 + b)*E^((a*(1 - 2^b*y^b))/b)*y^(-2 + b)*(1 - b + 2^b*a*y^b), 2*y >= 1}}, 0]",
+      ),
+      (
+        "CDF[BenktanderWeibullDistribution[a, b], 2 y]",
+        "Piecewise[{{1 - 2^(-1 + b)*E^((a*(1 - 2^b*y^b))/b)*y^(-1 + b), 2*y >= 1}}, 0]",
+      ),
+      (
+        "SurvivalFunction[BenktanderWeibullDistribution[a, b], y^2]",
+        "Piecewise[{{E^((a*(1 - (y^2)^b))/b)*(y^2)^(-1 + b), y^2 >= 1}}, 1]",
+      ),
+      (
+        "PDF[SkewNormalDistribution[m, s, a], 2 y]",
+        "Erfc[-((a*(-m + 2*y))/(Sqrt[2]*s))]/(E^((-m + 2*y)^2/(2*s^2))*Sqrt[2*Pi]*s)",
+      ),
+      (
+        "CDF[SkewNormalDistribution[m, s, a], 2 y]",
+        "Erfc[(m - 2*y)/(Sqrt[2]*s)]/2 - 2*OwenT[(-m + 2*y)/s, a]",
+      ),
+      (
+        "SurvivalFunction[SkewNormalDistribution[m, s, a], y^2]",
+        "Erfc[(-m + y^2)/(Sqrt[2]*s)]/2 + 2*OwenT[(-m + y^2)/s, a]",
+      ),
+      (
+        "PDF[SkewNormalDistribution[0, 1, 1], 2 y]",
+        "Erfc[-(Sqrt[2]*y)]/(E^(2*y^2)*Sqrt[2*Pi])",
+      ),
+      (
+        "PDF[MarchenkoPasturDistribution[2], 2 y]",
+        "PDF[MarchenkoPasturDistribution[2, 1], 2*y]",
+      ),
+      (
+        "CDF[MarchenkoPasturDistribution[2], 2 y]",
+        "Piecewise[{{1 + (-Pi + Sqrt[8 - (-3 + 2*y)^2] - 3*ArcTan[(3 - 2*y)/Sqrt[8 - (-3 + 2*y)^2]] - ArcTan[(-1 + 6*y)/Sqrt[8 - (-3 + 2*y)^2]])/(4*Pi), (1 - Sqrt[2])^2 < 2*y < (1 + Sqrt[2])^2}, {1/2, 0 <= 2*y <= (1 - Sqrt[2])^2}, {1, 2*y >= (1 + Sqrt[2])^2}}, 0]",
+      ),
+      (
+        "SurvivalFunction[MarchenkoPasturDistribution[2], y^2]",
+        "Piecewise[{{(Pi - Sqrt[8 - (-3 + y^2)^2] + 3*ArcTan[(3 - y^2)/Sqrt[8 - (-3 + y^2)^2]] + ArcTan[(-1 + 3*y^2)/Sqrt[8 - (-3 + y^2)^2]])/(4*Pi), (1 - Sqrt[2])^2 < y^2 < (1 + Sqrt[2])^2}, {1/2, 0 <= y^2 <= (1 - Sqrt[2])^2}, {1, y^2 < 0}}, 0]",
+      ),
+      (
+        "PDF[BirnbaumSaundersDistribution[a, l], 2 y]",
+        "Piecewise[{{(1 + 2*l*y)/(8*a*E^((-1 + 2*l*y)^2/(4*a^2*l*y))*Sqrt[Pi]*Sqrt[l*y^3]), 2*y > 0}}, 0]",
+      ),
+      (
+        "CDF[BirnbaumSaundersDistribution[a, l], 2 y]",
+        "Piecewise[{{(1 + Erf[(-1 + 2*l*y)/(2*a*Sqrt[l*y])])/2, 2*y > 0}}, 0]",
+      ),
+      (
+        "SurvivalFunction[BirnbaumSaundersDistribution[a, l], y^2]",
+        "Piecewise[{{Erfc[(-1 + l*y^2)/(Sqrt[2]*a*Sqrt[l*y^2])]/2, y^2 > 0}}, 1]",
+      ),
+      (
+        "PDF[NoncentralChiSquareDistribution[3, 2], 2 y]",
+        "Piecewise[{{(E^((-2 - 2*y)/2)*Sinh[2*Sqrt[y]])/(2*Sqrt[Pi]), 2*y > 0}}, 0]",
+      ),
+      (
+        "CDF[NoncentralChiSquareDistribution[3, 2], 2 y]",
+        "Piecewise[{{MarcumQ[3/2, Sqrt[2], 0, Sqrt[2]*Sqrt[y]], 2*y > 0}}, 0]",
+      ),
+      (
+        "SurvivalFunction[NoncentralChiSquareDistribution[3, 2], y^2]",
+        "Piecewise[{{MarcumQ[3/2, Sqrt[2], Sqrt[y^2]], y^2 > 0}}, 1]",
+      ),
+      (
+        "SurvivalFunction[LevyDistribution[m, s], x]",
+        "Piecewise[{{Erf[Sqrt[s/(-m + x)]/Sqrt[2]], -m + x > 0}}, 1]",
+      ),
+      (
+        "SurvivalFunction[MaxwellDistribution[a], x]",
+        "Piecewise[{{(Sqrt[2/Pi]*x)/(a*E^(x^2/(2*a^2))) + Erfc[x/(Sqrt[2]*a)], x > 0}}, 1]",
+      ),
+      (
+        "SurvivalFunction[MoyalDistribution[m, s], x]",
+        "Erf[1/(Sqrt[2]*E^((-m + x)/(2*s)))]",
+      ),
+      (
+        "SurvivalFunction[BirnbaumSaundersDistribution[a, l], x]",
+        "Piecewise[{{Erfc[(-1 + l*x)/(Sqrt[2]*a*Sqrt[l*x])]/2, x > 0}}, 1]",
+      ),
+      (
+        "SurvivalFunction[SechDistribution[m, s], x]",
+        "(2*ArcTan[E^((Pi*(m - x))/(2*s))])/Pi",
+      ),
+      (
+        "SurvivalFunction[SechDistribution[0, 1], x]",
+        "(2*ArcTan[E^(-1/2*(Pi*x))])/Pi",
+      ),
+      (
+        "SurvivalFunction[RiceDistribution[a, b], x]",
+        "Piecewise[{{MarcumQ[1, a/b, x/b], x > 0}}, 1]",
+      ),
+      (
+        "SurvivalFunction[BetaPrimeDistribution[p, q], x]",
+        "Piecewise[{{BetaRegularized[(1 + x)^(-1), q, p], x > 0}}, 1]",
+      ),
+      (
+        "SurvivalFunction[BetaPrimeDistribution[p, q, s], x]",
+        "Piecewise[{{BetaRegularized[s/(s + x), q, p], x > 0}}, 1]",
+      ),
+      (
+        "SurvivalFunction[SkewNormalDistribution[m, s, a], x]",
+        "Erfc[(-m + x)/(Sqrt[2]*s)]/2 + 2*OwenT[(-m + x)/s, a]",
+      ),
+      (
+        "SurvivalFunction[HalfNormalDistribution[t], x]",
+        "Piecewise[{{Erfc[(t*x)/Sqrt[Pi]], x > 0}}, 1]",
+      ),
+      (
+        "SurvivalFunction[LogNormalDistribution[m, s], x]",
+        "Piecewise[{{Erfc[-((m - Log[x])/(Sqrt[2]*Sqrt[s^2]))]/2, x > 0}}, 0]",
+      ),
+      (
+        "SurvivalFunction[NormalDistribution[m, s], 2 x]",
+        "Erfc[(-m + 2*x)/(Sqrt[2]*s)]/2",
+      ),
+      (
+        "SurvivalFunction[InverseGaussianDistribution[m, l], x]",
+        "Piecewise[{{Erfc[(Sqrt[l/x]*(-m + x))/(Sqrt[2]*m)]/2 - (E^((2*l)/m)*Erfc[(Sqrt[l/x]*(m + x))/(Sqrt[2]*m)])/2, x > 0}}, 1]",
+      ),
+      (
+        "SurvivalFunction[NoncentralChiSquareDistribution[v, l], x]",
+        "Piecewise[{{MarcumQ[v/2, Sqrt[l], Sqrt[x]], x > 0}}, 1]",
+      ),
+      (
+        "SurvivalFunction[BetaDistribution[a, b], 2 x]",
+        "Piecewise[{{BetaRegularized[2*x, 1, a, b], 0 < 2*x < 1}, {1, 2*x <= 0}}, 0]",
+      ),
+      (
+        "SurvivalFunction[StudentTDistribution[v], x]",
+        "Piecewise[{{BetaRegularized[v/(v + x^2), v/2, 1/2]/2, -x <= 0}}, (1 + BetaRegularized[x^2/(v + x^2), 1/2, v/2])/2]",
+      ),
+      (
+        "SurvivalFunction[FRatioDistribution[a, b], x]",
+        "Piecewise[{{BetaRegularized[b/(b + a*x), b/2, a/2], x > 0}}, 1]",
+      ),
+      (
+        "SurvivalFunction[CauchyDistribution[a, b], x]",
+        "1/2 - ArcTan[(-a + x)/b]/Pi",
+      ),
+      (
+        "SurvivalFunction[ZipfDistribution[r], x]",
+        "Piecewise[{{HurwitzZeta[1 + r, 1 + Floor[x]]/Zeta[1 + r], x >= 1}}, 1]",
+      ),
+      (
+        "SurvivalFunction[MaxwellDistribution[2], 3]",
+        "3/(E^(9/8)*Sqrt[2*Pi]) + Erfc[3/(2*Sqrt[2])]",
+      ),
+      ("SurvivalFunction[LevyDistribution[0, 1], 2]", "Erf[1/2]"),
+      (
+        "SurvivalFunction[BirnbaumSaundersDistribution[1, 1], 3]",
+        "Erfc[Sqrt[2/3]]/2",
+      ),
+      (
+        "SurvivalFunction[SechDistribution[0, 1], 2]",
+        "(2*ArcTan[E^(-Pi)])/Pi",
+      ),
+      (
+        r#"SurvivalFunction[JohnsonDistribution["SU", 0, 1, 0, 1], x]"#,
+        "Erfc[ArcSinh[x]/Sqrt[2]]/2",
+      ),
+      (
+        "Solve[x^4 == 2 && x > 0, x]",
+        "{{x -> Root[-2 + #1^4 & , 2, 0]}}",
+      ),
+      ("Solve[x^2 == 2 && x > 0, x]", "{{x -> Sqrt[2]}}"),
+      ("Solve[x^3 == 8 && x > 0, x]", "{{x -> 2}}"),
+      (
+        "Solve[x^3 == 2 && x > -10, x]",
+        "{{x -> Root[-2 + #1^3 & , 1, 0]}}",
+      ),
+      ("Solve[x^3 == 2 && x < 0, x]", "{}"),
+      (
+        "Solve[x^6 == 5 && x > 0, x]",
+        "{{x -> Root[-5 + #1^6 & , 2, 0]}}",
+      ),
+      (
+        "Solve[x^3 - x == 1 && x > 0, x]",
+        "{{x -> Root[-1 - #1 + #1^3 & , 1, 0]}}",
+      ),
+      (
+        "Solve[x^3 - 3 x + 1 == 0 && x > 0, x]",
+        "{{x -> Root[1 - 3*#1 + #1^3 & , 2, 0]}, {x -> Root[1 - 3*#1 + #1^3 & , 3, 0]}}",
+      ),
+      (
+        "Solve[x^4 - 5 x^2 + 5 == 0 && x > 0, x]",
+        "{{x -> Root[5 - 5*#1^2 + #1^4 & , 3, 0]}, {x -> Root[5 - 5*#1^2 + #1^4 & , 4, 0]}}",
+      ),
+      (
+        "Solve[2 x^3 == 5 && x > 0, x]",
+        "{{x -> Root[-5 + 2*#1^3 & , 1, 0]}}",
+      ),
+      (
+        "Solve[x^3 == 2 && x > 0, x, Reals]",
+        "{{x -> Root[-2 + #1^3 & , 1, 0]}}",
+      ),
+      (
+        "Solve[x^3 == 2, x, Reals]",
+        "{{x -> Root[-2 + #1^3 & , 1, 0]}}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1112_4() {
+    for (input, expected) in [
+      ("Solve[x^3 == a && x > 0, x]", "{}"),
+      (
+        "Solve[x^3 == 2 && x != 0, x]",
+        "{{x -> -(-2)^(1/3)}, {x -> 2^(1/3)}, {x -> (-1)^(2/3)*2^(1/3)}}",
+      ),
+      (
+        "NSolve[x^3 == 2 && x > 0, x]",
+        "{{x -> 1.2599210498948732}}",
+      ),
+      ("Reduce[x^3 == 2 && x > 0, x]", "x == 2^(1/3)"),
+      ("Solve[x^4 == 16 && x > 0, x]", "{{x -> 2}}"),
+      ("Solve[x^4 == 4 && x > 0, x]", "{{x -> Sqrt[2]}}"),
+      ("Solve[Sqrt[x] == 2 && x > 0, x]", "{{x -> 4}}"),
+      ("Solve[x^(1/3) == 2 && x > 0, x]", "{{x -> 8}}"),
+      (
+        "Solve[x^3 == 1/2 && x > 0, x]",
+        "{{x -> Root[-1 + 2*#1^3 & , 1, 0]}}",
+      ),
+      ("CurryApplied[f, {}][a]", "f[][a]"),
+      ("CurryApplied[f, 0]", "f[]"),
+      ("CurryApplied[f, {1, 1}]", "CurryApplied[f, {1, 1}]"),
+      ("Curry[f, {}]", "f[]"),
+      ("Curry[f, 0]", "f[]"),
+      ("BooleanConvert[a || b, a && b]", "True"),
+      (r#"BooleanConvert[a || b, "CNF", True]"#, "a || b"),
+      (
+        "NextPrime[{10, 20}, x]",
+        "{NextPrime[10, x], NextPrime[20, x]}",
+      ),
+      ("NextPrime[5, {1, 2, 3}]", "{7, 11, 13}"),
+      ("NextPrime[5, {1, {2, 3}}]", "{7, {11, 13}}"),
+      (
+        "NextPrime[{x, 5}, {1, 2}]",
+        "{{NextPrime[x, 1], NextPrime[x, 2]}, {7, 11}}",
+      ),
+      ("CarmichaelLambda[-5]", "4"),
+      (r#"CarmichaelLambda["a"]"#, "CarmichaelLambda[a]"),
+      ("FindSequenceFunction[{1, 3/2, 2, 5/2, 3}, n]", "(1 + n)/2"),
+      ("FindSequenceFunction[{1/2, 1, 3/2, 2}, n]", "n/2"),
+      ("FindSequenceFunction[{1, 8, 27, 64, 125, 216}, n]", "n^3"),
+      (
+        "FindSequenceFunction[{0, 1, 3, 6, 10, 15}, n]",
+        "((-1 + n)*n)/2",
+      ),
+      (
+        "FindSequenceFunction[{-1, -3, -6, -10, -15}, n]",
+        "(-n - n^2)/2",
+      ),
+      (
+        "FindSequenceFunction[{1, 5, 12, 22, 35}, n]",
+        "(n*(-1 + 3*n))/2",
+      ),
+      ("FindSequenceFunction[{2, 5, 10, 17, 26}, n]", "1 + n^2"),
+      (
+        "FindSequenceFunction[{1, 4, 10, 20, 35, 56}, n]",
+        "(n*(1 + n)*(2 + n))/6",
+      ),
+      (
+        "FindSequenceFunction[{5/2, 4, 13/2, 10, 29/2}, n]",
+        "(4 + n^2)/2",
+      ),
+      ("FindSequenceFunction[{3, 7, 13, 21, 31}, n]", "1 + n + n^2"),
+      (
+        "FindSequenceFunction[{1/3, 4/3, 3, 16/3, 25/3}, n]",
+        "n^2/3",
+      ),
+      (
+        "FindSequenceFunction[{1, 3, 6, 10, 15}]",
+        "(#1*(1 + #1))/2 & ",
+      ),
+      ("FindSequenceFunction[{1, 3, 6, 10, 15}, 10]", "55"),
+      ("Integrate[x^2 Exp[x^6], x]", "(Sqrt[Pi]*Erfi[x^3])/6"),
+      (
+        "Integrate[x^5 Exp[x^4], x]",
+        "(E^x^4*x^2)/4 - (Sqrt[Pi]*Erfi[x^2])/8",
+      ),
+      (
+        "Integrate[x^5 Exp[a x^4], x]",
+        "(E^(a*x^4)*x^2)/(4*a) - (Sqrt[Pi]*Erfi[Sqrt[a]*x^2])/(8*a^(3/2))",
+      ),
+      (
+        "Integrate[x Exp[2 x^4 + 1], x]",
+        "(E*Sqrt[Pi/2]*Erfi[Sqrt[2]*x^2])/4",
+      ),
+      (
+        "Integrate[x Exp[-3 x^4], x]",
+        "(Sqrt[Pi/3]*Erf[Sqrt[3]*x^2])/4",
+      ),
+      (
+        "Integrate[x^8 Exp[-2 x^6], x]",
+        "((-4*x^3)/E^(2*x^6) + Sqrt[2*Pi]*Erf[Sqrt[2]*x^3])/48",
+      ),
+      ("Integrate[x^3 Exp[-x^8], x]", "(Sqrt[Pi]*Erf[x^4])/8"),
+      (
+        "Integrate[Sqrt[x] Exp[-x^3], x]",
+        "(Sqrt[Pi]*Erf[x^(3/2)])/3",
+      ),
+      (
+        "Integrate[x^2 Exp[-x^6/2], x]",
+        "(Sqrt[Pi/2]*Erf[x^3/Sqrt[2]])/3",
+      ),
+      (
+        "Integrate[x^2 Exp[-a^2 x^6], x]",
+        "(Sqrt[Pi]*Erf[a*x^3])/(6*a)",
+      ),
+      (
+        "Integrate[x 2^(-x^4), x]",
+        "(Erf[x^2*Sqrt[Log[2]]]*Sqrt[Pi/Log[2]])/4",
+      ),
+      (
+        "Integrate[x^(n - 1) Exp[-x^(2 n)], x]",
+        "(Sqrt[Pi]*Erf[x^n])/(2*n)",
+      ),
+      (
+        "Integrate[3 f[x], {x, 0, 1}]",
+        "Integrate[3*f[x], {x, 0, 1}]",
+      ),
+      (
+        "Integrate[a f[x], {x, 0, 1}]",
+        "Integrate[a*f[x], {x, 0, 1}]",
+      ),
+      ("Integrate[a Sin[Sin[x]], x]", "a*Integrate[Sin[Sin[x]], x]"),
+      ("Integrate[-f[x], x]", "-Integrate[f[x], x]"),
+      ("Integrate[Pi f[x] g[x], x]", "Pi*Integrate[f[x]*g[x], x]"),
+      ("Integrate[2 x f[x], x]", "2*Integrate[x*f[x], x]"),
+      ("Integrate[Sqrt[2] f[x], x]", "Sqrt[2]*Integrate[f[x], x]"),
+      ("Integrate[3 f[x], x, y]", "3*y*Integrate[f[x], x]"),
+      ("Integrate[(a + b) f[x], x]", "(a + b)*Integrate[f[x], x]"),
+      (
+        "Integrate[E^(x + a) f[x], x]",
+        "Integrate[E^(a + x)*f[x], x]",
+      ),
+      (
+        "Integrate[2 f[x] + 4 g[x], x]",
+        "Integrate[2*f[x] + 4*g[x], x]",
+      ),
+      ("Integrate[f[x] + a, x]", "Integrate[a + f[x], x]"),
+      ("Integrate[2.5 f[x], x]", "2.5*Integrate[f[x], x]"),
+      ("Integrate[f[x]/a, x]", "Integrate[f[x], x]/a"),
+      (
+        "Integrate[(f[x] + g[x])/a, x]",
+        "Integrate[f[x] + g[x], x]/a",
+      ),
+      ("Integrate[I f[x], x]", "I*Integrate[f[x], x]"),
+      ("Integrate[3 f[x] g[y], x]", "3*g[y]*Integrate[f[x], x]"),
+      ("Integrate[a^2 b f[x], x]", "a^2*b*Integrate[f[x], x]"),
+      ("Integrate[Exp[x^3 + x], x]", "Integrate[E^(x + x^3), x]"),
+      (
+        "Integrate[5 Exp[x^3 + x], x]",
+        "5*Integrate[E^(x + x^3), x]",
+      ),
+      (
+        "Integrate[Sin[x] Cos[Sin[Sin[x]]]/3, x]",
+        "Integrate[Cos[Sin[Sin[x]]]*Sin[x], x]/3",
+      ),
+      ("Product[0, {n, 1, Infinity}]", "0"),
+      ("Product[2.5/n, {n, 1, Infinity}]", "0."),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1112_5() {
+    for (input, expected) in [
+      ("Product[-1/n, {n, 1, Infinity}]", "0"),
+      ("Product[3/n, {n, 1, Infinity}]", "0"),
+      ("Product[1.5/n^2, {n, 1, Infinity}]", "0."),
+      ("Product[1/n, {n, 1, Infinity}]", "0"),
+      ("Product[0., {n, 1, 5}]", "0."),
+      ("Solve[{x^2 == a, x > 0}, x]", "{}"),
+      (
+        "Mean[BirnbaumSaundersDistribution[a, l]]",
+        "(2 + a^2)/(2*l)",
+      ),
+      (
+        "Skewness[BirnbaumSaundersDistribution[a, l]]",
+        "(4*a*(6 + 11*a^2))/(4 + 5*a^2)^(3/2)",
+      ),
+      ("Kurtosis[BirnbaumSaundersDistribution[1, 2]]", "347/27"),
+      (
+        "CentralMoment[BirnbaumSaundersDistribution[a, l], 3]",
+        "(6*a^4 + 11*a^6)/(2*l^3)",
+      ),
+      (
+        "Reduce[{x y == 1, x z == 2}, {x, y, z}]",
+        "x != 0 && y == x^(-1) && z == 2*y",
+      ),
+      (
+        "Reduce[{x y == 2, x z == 3}, {x, y, z}]",
+        "x != 0 && y == 2/x && z == (3*y)/2",
+      ),
+      (
+        "Reduce[{x y == 1, y z == 1}, {x, y, z}]",
+        "x != 0 && y == x^(-1) && z == x",
+      ),
+      (
+        "Reduce[x y == 1 && x + z == 2, {x, y, z}]",
+        "x != 0 && y == x^(-1) && z == 2 - x",
+      ),
+      (
+        "Reduce[(x - 2)*(x + Pi) <= 0, x]",
+        "Inequality[(2 - Pi)/2 - Sqrt[4 + 4*Pi + Pi^2]/2, LessEqual, x, LessEqual, (2 - Pi)/2 + Sqrt[4 + 4*Pi + Pi^2]/2]",
+      ),
+      (
+        "Reduce[(x - Sqrt[2])*(x + Sqrt[3]) > 0, x]",
+        "x < (Sqrt[2] - Sqrt[3])/2 - Sqrt[5 + 2*Sqrt[6]]/2 || x > (Sqrt[2] - Sqrt[3])/2 + Sqrt[5 + 2*Sqrt[6]]/2",
+      ),
+      (
+        "Reduce[x^2 + Pi x - 1 < 0, x]",
+        "Inequality[-1/2*Pi - Sqrt[4 + Pi^2]/2, Less, x, Less, -1/2*Pi + Sqrt[4 + Pi^2]/2]",
+      ),
+      (
+        "Reduce[x^2 + 2 Pi x - 1 < 0, x]",
+        "Inequality[-Pi - Sqrt[1 + Pi^2], Less, x, Less, -Pi + Sqrt[1 + Pi^2]]",
+      ),
+      (
+        "Reduce[2 x^2 + Pi x - 1 < 0, x]",
+        "Inequality[-1/4*Pi - Sqrt[8 + Pi^2]/4, Less, x, Less, -1/4*Pi + Sqrt[8 + Pi^2]/4]",
+      ),
+      (
+        "Reduce[x^2 + Pi x - 1 == 0, x]",
+        "x == (-Pi - Sqrt[4 + Pi^2])/2 || x == (-Pi + Sqrt[4 + Pi^2])/2",
+      ),
+      (
+        "Reduce[x^2 - Pi < 0, x]",
+        "Inequality[-Sqrt[Pi], Less, x, Less, Sqrt[Pi]]",
+      ),
+      (
+        "Reduce[{a x == 1, y == x}, {x, y}]",
+        "a != 0 && x == a^(-1) && y == x",
+      ),
+      (
+        "Reduce[{a x == b, y == x}, {x, y}]",
+        "(b == 0 && a == 0 && y == x) || (a != 0 && x == b/a && y == x)",
+      ),
+      (
+        "Reduce[{a x == 1, a y == 1}, {x, y}]",
+        "a != 0 && x == a^(-1) && y == x",
+      ),
+      (
+        "Reduce[{a x == 1, a y == 2, a z == 3}, {x, y, z}]",
+        "a != 0 && x == a^(-1) && y == 2*x && z == 3*x",
+      ),
+      (
+        "Reduce[{y == x + 1, z == 2 x + 2}, {x, y, z}]",
+        "y == 1 + x && z == 2 + 2*x",
+      ),
+      (
+        "Reduce[{y == 2 x, z == 4 x}, {x, y, z}]",
+        "y == 2*x && z == 4*x",
+      ),
+      (
+        "Solve[x^3 == 2 && x < 5, x]",
+        "{{x -> Root[-2 + #1^3 & , 1, 0]}}",
+      ),
+      ("Solve[x^3 == 2, x, Integers]", "{}"),
+      (
+        "Solve[x^5 == 3, x, Reals]",
+        "{{x -> Root[-3 + #1^5 & , 1, 0]}}",
+      ),
+      (
+        "SolveValues[x^3 == 2, x, Reals]",
+        "{Root[-2 + #1^3 & , 1, 0]}",
+      ),
+      (
+        "Solve[x^4 - 2 == 0, x, Reals]",
+        "{{x -> Root[-2 + #1^4 & , 1, 0]}, {x -> Root[-2 + #1^4 & , 2, 0]}}",
+      ),
+      (
+        "Solve[x^3 == 2 && 0 < x < 5, x, Reals]",
+        "{{x -> Root[-2 + #1^3 & , 1, 0]}}",
+      ),
+      ("Refine[g[a..], g[a..]]", "True"),
+      ("Simplify[f[x_] + 1, f[x_]]", "1 + True"),
+      ("BooleanConvert[a || b, ! a && ! b]", "False"),
+      (r#"BooleanConvert[a || b, "CNF", a]"#, "True"),
+      ("BooleanConvert[a && b, a]", "b"),
+      (r#"BooleanConvert[a && b, "DNF", a]"#, "b"),
+      (
+        "FindSequenceFunction[{1, 9, 36, 100, 225, 441}, n]",
+        "(n^2 + 2*n^3 + n^4)/4",
+      ),
+      (
+        "FindSequenceFunction[{1, 7, 18, 34, 55}, n]",
+        "(-3*n + 5*n^2)/2",
+      ),
+      (
+        "FindSequenceFunction[{2, 7, 15, 26, 40}, n]",
+        "(n + 3*n^2)/2",
+      ),
+      (
+        "FindSequenceFunction[{1/2, 3, 15/2, 14, 45/2}, n]",
+        "(-n + 2*n^2)/2",
+      ),
+      (
+        "FindSequenceFunction[{1, 6, 18, 40, 75, 126}, n]",
+        "(n^2 + n^3)/2",
+      ),
+      (
+        "Integrate[f[x] Sin[y], {x, 0, 1}]",
+        "Integrate[f[x]*Sin[y], {x, 0, 1}]",
+      ),
+      (
+        "Integrate[3 Sin[Sin[x]], {x, a, b}]",
+        "Integrate[3*Sin[Sin[x]], {x, a, b}]",
+      ),
+      (
+        "Integrate[2 f'[x] g[x], x]",
+        "2*Integrate[g[x]*Derivative[1][f][x], x]",
+      ),
+      (
+        "Integrate[Sin[Sin[x]] + 2, x]",
+        "Integrate[2 + Sin[Sin[x]], x]",
+      ),
+      ("D[Integrate[3 f[x], x], x]", "3*f[x]"),
+      ("Solve[{x == a, x > 0}, x]", "{}"),
+      ("Solve[{x == a + 1, x > 2}, x]", "{}"),
+      ("Solve[{2 x == a, x > 0}, x]", "{}"),
+      ("Solve[{x^2 == a, x < 5}, x]", "{}"),
+      ("Solve[{x^2 - a x == 0, x > 0}, x]", "{}"),
+      (
+        "Solve[x^2 == a && a > 0, x]",
+        "{{x -> ConditionalExpression[-Sqrt[a], a > 0]}, {x -> ConditionalExpression[Sqrt[a], a > 0]}}",
+      ),
+      (
+        "Solve[{x^2 == 4, a > 0}, x]",
+        "{{x -> ConditionalExpression[-2, a > 0]}, {x -> ConditionalExpression[2, a > 0]}}",
+      ),
+      (
+        "Solve[{x == 4, a > 0}, x]",
+        "{{x -> ConditionalExpression[4, a > 0]}}",
+      ),
+      ("Solve[{x^2 == 4, a != 0}, x]", "{{x -> -2}, {x -> 2}}"),
+      ("PolynomialMod[6 x^2 + 4 x + 2, {2 x + 1, 6}]", "2"),
+      ("PolynomialMod[x^3 + 1, {2 x + 1, 8}]", "1"),
+      ("PolynomialMod[x^3 + 1, {3 x + 1, 8}]", "6"),
+      ("PolynomialMod[4 x^3 + 1, {2 x^2 + 1, 6}]", "1"),
+      (
+        r#"PolyhedronData["Cube", "Faces", "Polygon"]"#,
+        "{Polygon[{{1/2, 1/2, 1/2}, {-1/2, 1/2, 1/2}, {-1/2, -1/2, 1/2}, {1/2, -1/2, 1/2}}], Polygon[{{1/2, 1/2, 1/2}, {1/2, -1/2, 1/2}, {1/2, -1/2, -1/2}, {1/2, 1/2, -1/2}}], Polygon[{{1/2, 1/2, 1/2}, {1/2, 1/2, -1/2}, {-1/2, 1/2, -1/2}, {-1/2, 1/2, 1/2}}], Polygon[{{-1/2, 1/2, 1/2}, {-1/2, 1/2, -1/2}, {-1/2, -1/2, -1/2}, {-1/2, -1/2, 1/2}}], Polygon[{{-1/2, -1/2, -1/2}, {-1/2, 1/2, -1/2}, {1/2, 1/2, -1/2}, {1/2, -1/2, -1/2}}], Polygon[{{-1/2, -1/2, 1/2}, {-1/2, -1/2, -1/2}, {1/2, -1/2, -1/2}, {1/2, -1/2, 1/2}}]}",
+      ),
+      ("CentralMoment[{{1, 2}, {3, 5}}, 3]", "{0, 0}"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1112_messages_1() {
+    reports(
+      "RandomPrime[1]",
+      "RandomPrime[1]",
+      &["RandomPrime::noprime: There are no primes in the specified interval."],
+    );
+    reports(
+      "ShearingTransform[Pi/4, {5, 2 I}, {0, 1, Pi}]",
+      "ShearingTransform[Pi/4, {5, 2*I}, {0, 1, Pi}]",
+      &[
+        "ShearingTransform::idim: {5, 2 I} and {0, 1, Pi} must have the same length.",
+      ],
+    );
+    reports(
+      "ShearingTransform[t, {1, 0}, {0, 1, 2}]",
+      "ShearingTransform[t, {1, 0}, {0, 1, 2}]",
+      &[
+        "ShearingTransform::idim: {1, 0} and {0, 1, 2} must have the same length.",
+      ],
+    );
+    reports(
+      "ShearingMatrix[t, {1, 0}, {0, 1, 2}]",
+      "ShearingMatrix[t, {1, 0}, {0, 1, 2}]",
+      &[
+        "ShearingMatrix::idim: {1, 0} and {0, 1, 2} must have the same length.",
+      ],
+    );
+    reports(
+      r#"StringTake["abcde", {1, 2, 3, 4, 5, 2.5}]"#,
+      "StringTake[abcde, {1, 2, 3, 4, 5, 2.5}]",
+      &[
+        "StringTake::mseqs: Sequence specification (+n, -n, {+n}, {-n}, {m, n} or {m, n, s}) or a list of sequence specifications expected at position 2 in StringTake[abcde, {1, 2, 3, 4, 5, 2.5}].",
+      ],
+    );
+    reports(
+      r#"StringTake["abcde", {1, 2.5}]"#,
+      "StringTake[abcde, {1, 2.5}]",
+      &[
+        "StringTake::mseqs: Sequence specification (+n, -n, {+n}, {-n}, {m, n} or {m, n, s}) or a list of sequence specifications expected at position 2 in StringTake[abcde, {1, 2.5}].",
+      ],
+    );
+    reports(
+      r#"StringTake["abcde", {1, 2, 3, x}]"#,
+      "StringTake[abcde, {1, 2, 3, x}]",
+      &[
+        "StringTake::mseqs: Sequence specification (+n, -n, {+n}, {-n}, {m, n} or {m, n, s}) or a list of sequence specifications expected at position 2 in StringTake[abcde, {1, 2, 3, x}].",
+      ],
+    );
+    reports(
+      r#"StringDrop["abcde", {1, 2, 3, x}]"#,
+      "StringDrop[abcde, {1, 2, 3, x}]",
+      &[
+        "StringDrop::seqs: Sequence specification (+n, -n, {+n}, {-n}, {m, n} or {m, n, s}) expected at position 2 in StringDrop[abcde, {1, 2, 3, x}].",
+      ],
+    );
+    reports(
+      "LinearSolve[{{1, 2}}, {3, 6, 3}, Modulus -> 5]",
+      "LinearSolve[{{1, 2}}, {3, 6, 3}, Modulus -> 5]",
+      &[
+        "LinearSolve::lslc: Coefficient matrix and target vector(s) or matrix do not have the same dimensions.",
+      ],
+    );
+    reports(
+      "LinearSolve[{{1, 2}}, {3, 6, 3}]",
+      "LinearSolve[{{1, 2}}, {3, 6, 3}]",
+      &[
+        "LinearSolve::lslc: Coefficient matrix and target vector(s) or matrix do not have the same dimensions.",
+      ],
+    );
+    reports(
+      r#"BooleanConvert[a || b, a && b, "AND"]"#,
+      "BooleanConvert[a || b, a && b, AND]",
+      &[
+        "BooleanConvert::bform: a && b is not a valid Boolean expression form specification.",
+      ],
+    );
+    reports(
+      r#"BooleanConvert[a || b, "foo"]"#,
+      "BooleanConvert[a || b, foo]",
+      &[
+        "BooleanConvert::bform: foo is not a valid Boolean expression form specification.",
+      ],
+    );
+    reports(
+      "CurryApplied[f, -3]",
+      "CurryApplied[f, -3]",
+      &["CurryApplied::cst: Invalid CurryApplied arity structure -3."],
+    );
+    reports(
+      "CurryApplied[f, x]",
+      "CurryApplied[f, x]",
+      &["CurryApplied::cst: Invalid CurryApplied arity structure x."],
+    );
+    reports(
+      "Curry[f, -2]",
+      "Curry[f, -2]",
+      &["Curry::cst: Invalid Curry arity structure -2."],
+    );
+    reports(
+      "Curry[f, -2][a][b]",
+      "Curry[f, -2][a][b]",
+      &["Curry::cst: Invalid Curry arity structure -2."],
+    );
+    reports(
+      "Curry[f, x]",
+      "Curry[f, x]",
+      &["Curry::cst: Invalid Curry arity structure x."],
+    );
+    reports(
+      "IntegerName[19, {3, 4, 12}]",
+      "IntegerName[19, {3, 4, 12}]",
+      &["IntegerName::inputs: {3, 4, 12} is not a valid type."],
+    );
+    reports(
+      r#"IntegerName[19, {"Words", 3}]"#,
+      "IntegerName[19, {Words, 3}]",
+      &["IntegerName::inputs: 3 is not a valid type."],
+    );
+    reports(
+      "IntegerName[19, 3]",
+      "IntegerName[19, 3]",
+      &["IntegerName::inputs: 3 is not a valid type."],
+    );
+    reports(
+      "PositionLargest[{-4, {1, 2}, 3}, 2]",
+      "PositionLargest[{-4, {1, 2}, 3}, 2]",
+      &[
+        "PositionLargest::rvec2: Input {-4, {1, 2}, 3} is not a real-valued vector.",
+      ],
+    );
+    reports(
+      "PositionLargest[{a, 2, 3}]",
+      "PositionLargest[{a, 2, 3}]",
+      &["PositionLargest::rvec2: Input {a, 2, 3} is not a real-valued vector."],
+    );
+    reports(
+      r#"PositionLargest[{1, "a"}]"#,
+      "PositionLargest[{1, a}]",
+      &["PositionLargest::rvec2: Input {1, a} is not a real-valued vector."],
+    );
+    reports(
+      "PositionSmallest[{{1, 2}, {3, 0}}]",
+      "PositionSmallest[{{1, 2}, {3, 0}}]",
+      &[
+        "PositionSmallest::rvec2: Input {{1, 2}, {3, 0}} is not a real-valued vector.",
+      ],
+    );
+    reports(
+      "CarmichaelLambda[-0.5]",
+      "CarmichaelLambda[-0.5]",
+      &[
+        "CarmichaelLambda::int: Integer expected at position 1 in CarmichaelLambda[-0.5].",
+      ],
+    );
+    reports(
+      "CarmichaelLambda[2 I]",
+      "CarmichaelLambda[2*I]",
+      &[
+        "CarmichaelLambda::int: Integer expected at position 1 in CarmichaelLambda[2 I].",
+      ],
+    );
+    reports(
+      "BernsteinBasis[2 I, 0, 1]",
+      "BernsteinBasis[2*I, 0, 1]",
+      &[
+        "BernsteinBasis::intnm: Non-negative machine-sized integer expected at position 1 in BernsteinBasis[2 I, 0, 1].",
+      ],
+    );
+    reports(
+      "BernsteinBasis[2.5, 0, 1]",
+      "BernsteinBasis[2.5, 0, 1]",
+      &[
+        "BernsteinBasis::intnm: Non-negative machine-sized integer expected at position 1 in BernsteinBasis[2.5, 0, 1].",
+      ],
+    );
+    reports(
+      "BernsteinBasis[-3, 0, 1]",
+      "BernsteinBasis[-3, 0, 1]",
+      &[
+        "BernsteinBasis::intnm: Non-negative machine-sized integer expected at position 1 in BernsteinBasis[-3, 0, 1].",
+      ],
+    );
+    reports(
+      "BernsteinBasis[3, 5, 1/2]",
+      "BernsteinBasis[3, 5, 1/2]",
+      &[
+        "BernsteinBasis::invidx2: Index 5 should be a machine-sized integer between 0 and 3.",
+      ],
+    );
+    reports(
+      r#"Laplacian[r^2, {t}, "Polar"]"#,
+      "Laplacian[r^2, {t}, Polar]",
+      &["Laplacian::bdmtrc: Polar does not define a metric in 1 dimensions."],
+    );
+    reports(
+      r#"Laplacian[r^2, {r, t, z}, "Polar"]"#,
+      "Laplacian[r^2, {r, t, z}, Polar]",
+      &["Laplacian::bdmtrc: Polar does not define a metric in 3 dimensions."],
+    );
+    reports(
+      r#"Grad[r^2, {t}, "Polar"]"#,
+      "Grad[r^2, {t}, Polar]",
+      &["Grad::bdmtrc: Polar does not define a metric in 1 dimensions."],
+    );
+    reports(
+      r#"Div[{r^2}, {t}, "Polar"]"#,
+      "Div[{r^2}, {t}, Polar]",
+      &["Div::bdmtrc: Polar does not define a metric in 1 dimensions."],
+    );
+    reports(
+      r#"Laplacian[r^2, {r, t}, "Spherical"]"#,
+      "Laplacian[r^2, {r, t}, Spherical]",
+      &[
+        "Laplacian::bdmtrc: Spherical does not define a metric in 2 dimensions.",
+      ],
+    );
+    reports(
+      r#"Laplacian[r^2, {r, t}, "Foo"]"#,
+      "Laplacian[r^2, {r, t}, Foo]",
+      &["Laplacian::bdmtrc: Foo does not define a metric in 2 dimensions."],
+    );
+    reports(
+      "Reduce[x]",
+      "Reduce[x]",
+      &[
+        "Reduce::naqs: x is not a quantified system of equations and inequalities.",
+      ],
+    );
+    reports(
+      "Reduce[x, y]",
+      "Reduce[x, y]",
+      &[
+        "Reduce::naqs: x is not a quantified system of equations and inequalities.",
+      ],
+    );
+    reports(
+      "Reduce[x, x]",
+      "Reduce[x, x]",
+      &[
+        "Reduce::naqs: x is not a quantified system of equations and inequalities.",
+      ],
+    );
+    reports(
+      "Reduce[f[x], x]",
+      "Reduce[f[x], x]",
+      &[
+        "Reduce::naqs: f[x] is not a quantified system of equations and inequalities.",
+      ],
+    );
+    reports(
+      "Reduce[x == 1 && y, x]",
+      "Reduce[x == 1 && y, x]",
+      &[
+        "Reduce::naqs: x == 1 && y is not a quantified system of equations and inequalities.",
+      ],
+    );
+    reports(
+      "Reduce[{1}, x]",
+      "Reduce[{1}, x]",
+      &[
+        "Reduce::naqs: 1 is not a quantified system of equations and inequalities.",
+      ],
+    );
+    reports(
+      r#"Reduce[x == 1, {"a", "b"}]"#,
+      "Reduce[x == 1, {a, b}]",
+      &["Reduce::ivar: a is not a valid variable."],
+    );
+    reports(
+      "Reduce[x == 1, {x, 3}]",
+      "Reduce[x == 1, {x, 3}]",
+      &["Reduce::ivar: 3 is not a valid variable."],
+    );
+    reports(
+      r#"Solve[x == 1, {"a", "b"}]"#,
+      "Solve[x == 1, {a, b}]",
+      &["Solve::ivar: a is not a valid variable."],
+    );
+    reports(
+      "CellularAutomaton[90, {{1}, 0}, {{1, 2, 0}}]",
+      "CellularAutomaton[90, {{1}, 0}, {{1, 2, 0}}]",
+      &[
+        "CellularAutomaton::offtg: Temporal offset specification {1, 2, 0} should be t, {t}, {{t}}, {t1, t2} or {t1, t2, dt}, where t, t1, t2 and dt are machine integers and dt is positive.",
+      ],
+    );
+    reports(
+      "CellularAutomaton[90, {{1}, 0}, x]",
+      "CellularAutomaton[90, {{1}, 0}, x]",
+      &[
+        "CellularAutomaton::offg: The offset specification x should be an integer or {offt, offx1, offx2, ... offxk}, where offt is present and k does not exceed 1, the number of spatial dimensions.",
+      ],
+    );
+    reports(
+      "CellularAutomaton[90, {{1}, 0}, -1]",
+      "CellularAutomaton[90, {{1}, 0}, -1]",
+      &[
+        "CellularAutomaton::offts: The number of steps 0 requested by temporal offset specification -1 must be a positive machine integer.",
+      ],
+    );
+    reports(
+      "CellularAutomaton[90, {{1}, 0}, 2.5]",
+      "CellularAutomaton[90, {{1}, 0}, 2.5]",
+      &[
+        "CellularAutomaton::offg: The offset specification 2.5 should be an integer or {offt, offx1, offx2, ... offxk}, where offt is present and k does not exceed 1, the number of spatial dimensions.",
+      ],
+    );
+    reports(
+      "Integrate[x, Infinity]",
+      "Integrate[x, Infinity]",
+      &[
+        "Integrate::ilim: Invalid integration variable or limit(s) in Infinity.",
+      ],
+    );
+    reports(
+      "Integrate[x, Pi]",
+      "Integrate[x, Pi]",
+      &["Integrate::ilim: Invalid integration variable or limit(s) in Pi."],
+    );
+    reports(
+      "Integrate[x, 5]",
+      "Integrate[x, 5]",
+      &["Integrate::ilim: Invalid integration variable or limit(s) in 5."],
+    );
+    reports(
+      "Integrate[x, {5, 0, 1}]",
+      "Integrate[x, {5, 0, 1}]",
+      &[
+        "Integrate::ilim: Invalid integration variable or limit(s) in {5, 0, 1}.",
+      ],
+    );
+    reports(
+      r#"Integrate[x, "a"]"#,
+      "Integrate[x, a]",
+      &["Integrate::ilim: Invalid integration variable or limit(s) in a."],
+    );
+    reports(
+      "Integrate[x, {x, 1}]",
+      "Integrate[x, {x, 1}]",
+      &["Integrate::ilim: Invalid integration variable or limit(s) in {x, 1}."],
+    );
+    reports(
+      "D[x!, {4, 0, 1}]",
+      "D[x!, {4, 0, 1}]",
+      &[
+        "D::dvar: Multiple derivative specifier {4, 0, 1} does not have the form {variable, n}, where n is symbolic or a non-negative integer.",
+      ],
+    );
+    reports(
+      "D[x, {1, 2}]",
+      "D[x, {1, 2}]",
+      &["D::ivar: 1 is not a valid variable."],
+    );
+    reports(
+      "D[x, {a, b, c, d}]",
+      "D[x, {a, b, c, d}]",
+      &[
+        "D::dvar: Multiple derivative specifier {a, b, c, d} does not have the form {variable, n}, where n is symbolic or a non-negative integer.",
+      ],
+    );
+    reports(
+      "D[x, {x, 1, 2}]",
+      "D[x, {x, 1, 2}]",
+      &[
+        "D::dvar: Multiple derivative specifier {x, 1, 2} does not have the form {variable, n}, where n is symbolic or a non-negative integer.",
+      ],
+    );
+    reports(
+      "D[x, {{1, 2}}]",
+      "D[x, {{1, 2}}]",
+      &["D::ivar: 1 is not a valid variable."],
+    );
+    reports(
+      "D[x^2, {{x, 3}}]",
+      "D[x^2, {{x, 3}}]",
+      &["D::ivar: 3 is not a valid variable."],
+    );
+    reports(
+      "Transpose[{{1, 2}, {3, 4}}, a -> 5]",
+      "Transpose[{{1, 2}, {3, 4}}, a -> 5]",
+      &[
+        "Transpose::permspec: Invalid permutation specification found at position 2 in Transpose[{{1, 2}, {3, 4}}, a -> 5].",
+      ],
+    );
+    reports(
+      "Transpose[{{1, 2}, {3, 4}}, x]",
+      "Transpose[{{1, 2}, {3, 4}}, x]",
+      &[
+        "Transpose::permspec: Invalid permutation specification found at position 2 in Transpose[{{1, 2}, {3, 4}}, x].",
+      ],
+    );
+    reports(
+      "Transpose[{{1, 2}, {3, 4}}, {1, x}]",
+      "Transpose[{{1, 2}, {3, 4}}, {1, x}]",
+      &[
+        "Transpose::perm1: Entry x in permutation {1, x} is not a positive machine integer.",
+      ],
+    );
+    reports(
+      r#"PolyhedronData["Cube", "Foo"]"#,
+      "PolyhedronData[Cube, Foo]",
+      &[
+        r#"PolyhedronData::notprop: Foo is not a known property or size specification for PolyhedronData. Use PolyhedronData["Properties"] for a list of properties."#,
+      ],
+    );
+    reports(
+      "f = Interpolation[{{0, 0}, {1, 2}, {2, 2}}, InterpolationOrder -> 1]; Integrate[f[x], {x, 5, 2}]",
+      "-6",
+      &[
+        "InterpolatingFunction::dmvali: The integration endpoint 5 in dimension 1 lies outside the range of data in the interpolating function. Extrapolation will be used.",
+      ],
+    );
+    reports(
+      "f = Interpolation[{{0, 0}, {1, 2}, {2, 2}}, InterpolationOrder -> 1]; Integrate[f[x], {x, 0, 3}]",
+      "5",
+      &[
+        "InterpolatingFunction::dmvali: The integration endpoint 3 in dimension 1 lies outside the range of data in the interpolating function. Extrapolation will be used.",
+      ],
+    );
+    reports(
+      "FrobeniusSolve[{2, 3}, 10, {2}]",
+      "FrobeniusSolve[{2, 3}, 10, {2}]",
+      &[
+        "FrobeniusSolve::nsol: The number {2} of requested solutions should be a positive integer.",
+      ],
+    );
+    reports(
+      "FrobeniusSolve[{2, 3}, 10, 0]",
+      "FrobeniusSolve[{2, 3}, 10, 0]",
+      &[
+        "FrobeniusSolve::nsol: The number 0 of requested solutions should be a positive integer.",
+      ],
+    );
+    reports(
+      r#"StringMatchQ["aaa", Repeated["a", {9, 4}]]"#,
+      "StringMatchQ[aaa, Repeated[a, {9, 4}]]",
+      &["Repeated::order: Range out of order in Repeated[a, {9, 4}]."],
+    );
+  }
+
+  #[test]
+  fn seed_1112_messages_2() {
+    reports(
+      "CurryApplied[f, {x}]",
+      "CurryApplied[f, {x}]",
+      &["CurryApplied::cst: Invalid CurryApplied arity structure {x}."],
+    );
+    reports(
+      "CurryApplied[f, 2.5]",
+      "CurryApplied[f, 2.5]",
+      &["CurryApplied::cst: Invalid CurryApplied arity structure 2.5."],
+    );
+    reports(
+      r#"CurryApplied[f, "a"]"#,
+      "CurryApplied[f, a]",
+      &["CurryApplied::cst: Invalid CurryApplied arity structure a."],
+    );
+    reports(
+      "CurryApplied[f, a + b]",
+      "CurryApplied[f, a + b]",
+      &["CurryApplied::cst: Invalid CurryApplied arity structure a + b."],
+    );
+    reports(
+      "Curry[f, a + b]",
+      "Curry[f, a + b]",
+      &["Curry::cst: Invalid Curry arity structure a + b."],
+    );
+    reports(
+      "BooleanConvert[a || b, foo, foo]",
+      "BooleanConvert[a || b, foo, foo]",
+      &[
+        "BooleanConvert::bform: foo is not a valid Boolean expression form specification.",
+      ],
+    );
+    reports(
+      r#"BooleanConvert[a || b, 3, "DNF"]"#,
+      "BooleanConvert[a || b, 3, DNF]",
+      &[
+        "BooleanConvert::bform: 3 is not a valid Boolean expression form specification.",
+      ],
+    );
+    reports(
+      "CarmichaelLambda[2.5]",
+      "CarmichaelLambda[2.5]",
+      &[
+        "CarmichaelLambda::int: Integer expected at position 1 in CarmichaelLambda[2.5].",
+      ],
+    );
+    reports(
+      "CarmichaelLambda[2 + I]",
+      "CarmichaelLambda[2 + I]",
+      &[
+        "CarmichaelLambda::int: Integer expected at position 1 in CarmichaelLambda[2 + I].",
+      ],
+    );
+    reports(
+      "CarmichaelLambda[Pi]",
+      "CarmichaelLambda[Pi]",
+      &[
+        "CarmichaelLambda::int: Integer expected at position 1 in CarmichaelLambda[Pi].",
+      ],
+    );
+    reports(
+      "CarmichaelLambda[{2.5, 10}]",
+      "{CarmichaelLambda[2.5], 4}",
+      &[
+        "CarmichaelLambda::int: Integer expected at position 1 in CarmichaelLambda[2.5].",
+      ],
+    );
+    reports(
+      "Transpose[{{1, 2}, {3, 4}}, a :> 5]",
+      "Transpose[{{1, 2}, {3, 4}}, a :> 5]",
+      &[
+        "Transpose::permspec: Invalid permutation specification found at position 2 in Transpose[{{1, 2}, {3, 4}}, a :> 5].",
+      ],
+    );
+    reports(
+      "Transpose[{{1, 2}, {3, 4}}, 2.5]",
+      "Transpose[{{1, 2}, {3, 4}}, 2.5]",
+      &[
+        "Transpose::permspec: Invalid permutation specification found at position 2 in Transpose[{{1, 2}, {3, 4}}, 2.5].",
+      ],
+    );
+    reports(
+      r#"Transpose[{{1, 2}, {3, 4}}, "a"]"#,
+      "Transpose[{{1, 2}, {3, 4}}, a]",
+      &[
+        "Transpose::permspec: Invalid permutation specification found at position 2 in Transpose[{{1, 2}, {3, 4}}, a].",
+      ],
+    );
+    reports(
+      "Transpose[x, a -> 5]",
+      "Transpose[x, a -> 5]",
+      &[
+        "Transpose::permspec: Invalid permutation specification found at position 2 in Transpose[x, a -> 5].",
+      ],
+    );
+    reports(
+      "Integrate[x, {x, 0, 1}, Infinity]",
+      "Integrate[x, {x, 0, 1}, Infinity]",
+      &[
+        "Integrate::ilim: Invalid integration variable or limit(s) in Infinity.",
+      ],
+    );
+    reports(
+      "CentralMoment[foo[a], 3]",
+      "CentralMoment[foo[a], 3]",
+      &[
+        "CentralMoment::arg1: The first argument foo[a] is expected to be a vector, a matrix or a distribution.",
+      ],
+    );
+    reports(
+      "CentralMoment[foo, 3]",
+      "CentralMoment[foo, 3]",
+      &[
+        "CentralMoment::arg1: The first argument foo is expected to be a vector, a matrix or a distribution.",
+      ],
+    );
+    reports(
+      r#"CentralMoment["a", 3]"#,
+      "CentralMoment[a, 3]",
+      &[
+        "CentralMoment::arg1: The first argument a is expected to be a vector, a matrix or a distribution.",
+      ],
+    );
+    reports(
+      "CentralMoment[3, 2]",
+      "CentralMoment[3, 2]",
+      &[
+        "CentralMoment::arg1: The first argument 3 is expected to be a vector, a matrix or a distribution.",
+      ],
+    );
+    reports(
+      "CentralMoment[a + b, 2]",
+      "CentralMoment[a + b, 2]",
+      &[
+        "CentralMoment::arg1: The first argument a + b is expected to be a vector, a matrix or a distribution.",
+      ],
+    );
+    reports(
+      "Moment[foo[a], 3]",
+      "Moment[foo[a], 3]",
+      &[
+        "Moment::arg1: The first argument foo[a] is expected to be a vector, a matrix or a distribution.",
+      ],
+    );
+    reports(
+      "Moment[3, 2]",
+      "Moment[3, 2]",
+      &[
+        "Moment::arg1: The first argument 3 is expected to be a vector, a matrix or a distribution.",
+      ],
+    );
+    reports(
+      "Cumulant[foo[a], 3]",
+      "Cumulant[foo[a], 3]",
+      &[
+        "Cumulant::arg1: The first argument foo[a] is expected to be a vector, a matrix or a distribution.",
+      ],
+    );
+    reports(
+      "FactorialMoment[foo[a], 3]",
+      "FactorialMoment[foo[a], 3]",
+      &[
+        "FactorialMoment::arg1: The first argument foo[a] is expected to be a vector, a matrix or a distribution.",
+      ],
+    );
+    reports(
+      r#"PolyhedronData["Tetrahedron", "Midradius", 3]"#,
+      "PolyhedronData[Tetrahedron, Midradius, 3]",
+      &[
+        "PolyhedronData::notdef: Arguments provided do not correspond to a valid PolyhedronData syntax.",
+      ],
+    );
+    reports(
+      r#"PolyhedronData["Tetrahedron", "Volume", x]"#,
+      "PolyhedronData[Tetrahedron, Volume, x]",
+      &[
+        "PolyhedronData::notdef: Arguments provided do not correspond to a valid PolyhedronData syntax.",
+      ],
+    );
+    reports(
+      r#"PolyhedronData["Cube", "Faces", 3]"#,
+      "PolyhedronData[Cube, Faces, 3]",
+      &[
+        "PolyhedronData::notdef: Arguments provided do not correspond to a valid PolyhedronData syntax.",
+      ],
+    );
+  }
+
+  #[test]
+  fn seed_1112_distributions_1() {
+    for (input, expected) in [
+      (
+        "InterquartileRange[PascalDistribution[n, p]]",
+        "InterquartileRange[PascalDistribution[n, p]]",
+      ),
+      (
+        "InverseSurvivalFunction[PascalDistribution[n, p], q]",
+        "InverseSurvivalFunction[PascalDistribution[n, p], q]",
+      ),
+      (
+        "MomentGeneratingFunction[ZipfDistribution[r], t]",
+        "MomentGeneratingFunction[ZipfDistribution[r], t]",
+      ),
+      ("Median[ZipfDistribution[r]]", "Median[ZipfDistribution[r]]"),
+      (
+        "InterquartileRange[NakagamiDistribution[m, w]]",
+        "-Sqrt[(w*InverseGammaRegularized[m, 0, 1/4])/m] + Sqrt[(w*InverseGammaRegularized[m, 0, 3/4])/m]",
+      ),
+      (
+        "InverseSurvivalFunction[NakagamiDistribution[m, w], q]",
+        "ConditionalExpression[Piecewise[{{Sqrt[(w*InverseGammaRegularized[m, q])/m], 0 < q < 1}, {Infinity, q <= 0}}, 0], 0 <= q <= 1]",
+      ),
+      (
+        "CentralMoment[NakagamiDistribution[m, w], 3]",
+        "(w^(3/2)*(-3*m*Pochhammer[m, 1/2]*(1 + Pochhammer[m, 1/2]^2/(3*m)) + (1 - (3*Pochhammer[m, 1/2]^2)/(-1/2 - m))*Pochhammer[m, 3/2]))/m^(3/2)",
+      ),
+      (
+        "CharacteristicFunction[SkellamDistribution[a, b], t]",
+        "E^(b*(-1 + E^(-I*t)) + a*(-1 + E^(I*t)))",
+      ),
+      (
+        "Quantile[SkellamDistribution[a, b], q]",
+        "Quantile[SkellamDistribution[a, b], q]",
+      ),
+      ("Kurtosis[SkellamDistribution[a, b]]", "3 + (a + b)^(-1)"),
+      (
+        "MomentGeneratingFunction[PolyaAeppliDistribution[l, p], t]",
+        "E^(((-1 + E^t)*l)/(1 - E^t*p))",
+      ),
+      (
+        "Median[PolyaAeppliDistribution[l, p]]",
+        "Median[PolyaAeppliDistribution[l, p]]",
+      ),
+      (
+        "Skewness[PolyaAeppliDistribution[l, p]]",
+        "(1 + 4*p + p^2)/((1 + p)*Sqrt[l*(1 + p)])",
+      ),
+      (
+        "CharacteristicFunction[SechDistribution[m, s], t]",
+        "E^(I*m*t)*Sech[s*t]",
+      ),
+      (
+        "Quantile[SechDistribution[m, s], q]",
+        "ConditionalExpression[Piecewise[{{(m*Pi - s*Log[Cot[(Pi*q)/2]^2])/Pi, 0 < q < 1}, {-Infinity, q <= 0}}, Infinity], 0 <= q <= 1]",
+      ),
+      ("Kurtosis[SechDistribution[m, s]]", "5"),
+      (
+        "MomentGeneratingFunction[BorelTannerDistribution[a, n], t]",
+        "(-(ProductLog[-(a*E^(-a + t))]/a))^n",
+      ),
+      (
+        "Median[BorelTannerDistribution[a, n]]",
+        "Median[BorelTannerDistribution[a, n]]",
+      ),
+      (
+        "Skewness[BorelTannerDistribution[a, n]]",
+        "(1 + 2*a)/Sqrt[(1 - a)*a*n]",
+      ),
+      (
+        "CentralMoment[BorelTannerDistribution[a, n], 4]",
+        "(-(a*n) - 8*a^2*n - 6*a^3*n - 3*a^2*n^2 + 3*a^3*n^2)/(-1 + a)^7",
+      ),
+      (
+        "InterquartileRange[NoncentralChiSquareDistribution[n, l]]",
+        "InterquartileRange[NoncentralChiSquareDistribution[n, l]]",
+      ),
+      (
+        "InverseSurvivalFunction[NoncentralChiSquareDistribution[n, l], q]",
+        "InverseSurvivalFunction[NoncentralChiSquareDistribution[n, l], q]",
+      ),
+      (
+        "CentralMoment[NoncentralChiSquareDistribution[n, l], 3]",
+        "8*(3*l + n)",
+      ),
+      (
+        "CharacteristicFunction[MaxwellDistribution[s], t]",
+        "I*(Sqrt[2/Pi]*s*t - ((-1 + s^2*t^2)*(-I + Erfi[(s*t)/Sqrt[2]]))/E^((s^2*t^2)/2))",
+      ),
+      (
+        "Quantile[MaxwellDistribution[s], q]",
+        "ConditionalExpression[Piecewise[{{Sqrt[2]*s*Sqrt[InverseGammaRegularized[3/2, 1 - q]], 0 < q < 1}, {0, q <= 0}}, Infinity], 0 <= q <= 1]",
+      ),
+      (
+        "Kurtosis[MaxwellDistribution[s]]",
+        "(-192 + Pi*(16 + 15*Pi))/(8 - 3*Pi)^2",
+      ),
+      (
+        "MomentGeneratingFunction[HalfNormalDistribution[l], t]",
+        "E^((Pi*t^2)/(4*l^2))*(1 + Erf[(Sqrt[Pi]*t)/(2*l)])",
+      ),
+      (
+        "Median[HalfNormalDistribution[l]]",
+        "(Sqrt[Pi]*InverseErf[1/2])/l",
+      ),
+      (
+        "Skewness[HalfNormalDistribution[l]]",
+        "(Sqrt[2]*(4 - Pi))/(-2 + Pi)^(3/2)",
+      ),
+      (
+        "CentralMoment[HalfNormalDistribution[l], 4]",
+        "(-3 - Pi + (3*Pi^2)/4)/l^4",
+      ),
+      (
+        "InterquartileRange[LogGammaDistribution[a, b, m]]",
+        "-E^(b*InverseGammaRegularized[a, 0, 1/4]) + E^(b*InverseGammaRegularized[a, 0, 3/4])",
+      ),
+      (
+        "InverseSurvivalFunction[LogGammaDistribution[a, b, m], q]",
+        "ConditionalExpression[Piecewise[{{-1 + E^(b*InverseGammaRegularized[a, q]) + m, 0 < q < 1}, {Infinity, q <= 0}}, m], 0 <= q <= 1]",
+      ),
+      (
+        "CharacteristicFunction[InverseGammaDistribution[a, b], t]",
+        "(2*(-I*b*t)^(a/2)*BesselK[a, 2*Sqrt[-I*b*t]])/Gamma[a]",
+      ),
+      (
+        "Quantile[InverseGammaDistribution[a, b], q]",
+        "ConditionalExpression[Piecewise[{{b/InverseGammaRegularized[a, q], 0 < q < 1}, {0, q <= 0}}, Infinity], 0 <= q <= 1]",
+      ),
+      (
+        "Kurtosis[InverseGammaDistribution[a, b]]",
+        "Piecewise[{{(3*(-2 + a)*(5 + a))/(12 - 7*a + a^2), a > 4}}, Indeterminate]",
+      ),
+      (
+        "MomentGeneratingFunction[ErlangDistribution[k, l], t]",
+        "(1 - t/l)^(-k)",
+      ),
+      (
+        "Median[ErlangDistribution[k, l]]",
+        "InverseGammaRegularized[k, 0, 1/2]/l",
+      ),
+      ("Skewness[ErlangDistribution[k, l]]", "2/Sqrt[k]"),
+      (
+        "CentralMoment[ErlangDistribution[k, l], 4]",
+        "(3*k*(2 + k))/l^4",
+      ),
+      (
+        "InterquartileRange[ChiDistribution[n]]",
+        "Sqrt[2]*(-Sqrt[InverseGammaRegularized[n/2, 0, 1/4]] + Sqrt[InverseGammaRegularized[n/2, 0, 3/4]])",
+      ),
+      (
+        "InverseSurvivalFunction[ChiDistribution[n], q]",
+        "ConditionalExpression[Piecewise[{{Sqrt[2]*Sqrt[InverseGammaRegularized[n/2, q]], 0 < q < 1}, {Infinity, q <= 0}}, 0], 0 <= q <= 1]",
+      ),
+      (
+        "CentralMoment[ChiDistribution[n], 3]",
+        "-((Sqrt[2]*Gamma[(1 + n)/2]*(-Gamma[n/2]^2 + 2*n*Gamma[n/2]^2 - 4*Gamma[(1 + n)/2]^2))/Gamma[n/2]^3)",
+      ),
+      (
+        "CharacteristicFunction[WignerSemicircleDistribution[r], t]",
+        "(2*BesselJ[1, r*t])/(r*t)",
+      ),
+      (
+        "Quantile[WignerSemicircleDistribution[r], q]",
+        "ConditionalExpression[r*Piecewise[{{-1 + 2*InverseBetaRegularized[q, 3/2, 3/2], 0 < q < 1}, {-1, q <= 0}}, 1], 0 <= q <= 1]",
+      ),
+      ("Kurtosis[WignerSemicircleDistribution[r]]", "2"),
+      (
+        "MomentGeneratingFunction[RiceDistribution[a, b], t]",
+        "MomentGeneratingFunction[RiceDistribution[a, b], t]",
+      ),
+      (
+        "Median[RiceDistribution[a, b]]",
+        "Median[RiceDistribution[a, b]]",
+      ),
+      (
+        "InterquartileRange[RayleighDistribution[s]]",
+        "s*(-Sqrt[Log[16/9]] + Sqrt[Log[16]])",
+      ),
+      (
+        "InverseSurvivalFunction[RayleighDistribution[s], q]",
+        "s*Sqrt[-Log[q^2]]",
+      ),
+      (
+        "CentralMoment[RayleighDistribution[s], 3]",
+        "3*Sqrt[Pi/2]*s^3 + (Pi^(3/2)*s^3)/Sqrt[2] - 3*Sqrt[2*Pi]*s^3",
+      ),
+      (
+        "CharacteristicFunction[MoyalDistribution[m, s], t]",
+        "(E^(I*m*t)*Gamma[1/2 - I*s*t])/(2^(I*s*t)*Sqrt[Pi])",
+      ),
+      (
+        "Quantile[MoyalDistribution[m, s], q]",
+        "ConditionalExpression[m + s*Piecewise[{{-Log[2*InverseErfc[q]^2], 0 < q < 1}, {-Infinity, q <= 0}}, Infinity], 0 <= q <= 1]",
+      ),
+      ("Kurtosis[MoyalDistribution[m, s]]", "7"),
+      (
+        "MomentGeneratingFunction[LandauDistribution[m, s], t]",
+        "Indeterminate",
+      ),
+      (
+        "Median[LandauDistribution[m, s]]",
+        "Median[LandauDistribution[m, s]]",
+      ),
+      ("Skewness[LandauDistribution[m, s]]", "Indeterminate"),
+      (
+        "CentralMoment[LandauDistribution[m, s], 4]",
+        "Indeterminate",
+      ),
+      (
+        "InterquartileRange[ExpGammaDistribution[k, l, m]]",
+        "l*(-Log[InverseGammaRegularized[k, 0, 1/4]] + Log[InverseGammaRegularized[k, 0, 3/4]])",
+      ),
+      (
+        "InverseSurvivalFunction[ExpGammaDistribution[k, l, m], q]",
+        "ConditionalExpression[Piecewise[{{m + l*Log[InverseGammaRegularized[k, q]], 0 < q < 1}, {Infinity, q <= 0}}, -Infinity], 0 <= q <= 1]",
+      ),
+      (
+        "CentralMoment[ExpGammaDistribution[k, l, m], 3]",
+        "l^3*PolyGamma[2, k]",
+      ),
+      (
+        "CharacteristicFunction[FrechetDistribution[a, b, c], t]",
+        "CharacteristicFunction[FrechetDistribution[a, b, c], t]",
+      ),
+      (
+        "Quantile[FrechetDistribution[a, b, c], q]",
+        "ConditionalExpression[Piecewise[{{c + b/(-Log[q])^a^(-1), 0 < q < 1}, {c, q <= 0}}, Infinity], 0 <= q <= 1]",
+      ),
+      (
+        "Kurtosis[FrechetDistribution[a, b, c]]",
+        "Piecewise[{{-3 + (Gamma[1 - 4/a] + 3*Gamma[1 - 2/a]^2 - 4*Gamma[1 - 3/a]*Gamma[1 - a^(-1)])/(Gamma[1 - 2/a] - Gamma[1 - a^(-1)]^2)^2, a > 4}}, Infinity]",
+      ),
+      (
+        "MomentGeneratingFunction[BetaPrimeDistribution[a, b], t]",
+        "Indeterminate",
+      ),
+      (
+        "Median[BetaPrimeDistribution[a, b]]",
+        "-1 + InverseBetaRegularized[1, -1/2, b, a]^(-1)",
+      ),
+      (
+        "Skewness[BetaPrimeDistribution[a, b]]",
+        "Piecewise[{{(2*(-1 + 2*a + b))/((-3 + b)*Sqrt[(a*(-1 + a + b))/(-2 + b)]), b > 3}}, Indeterminate]",
+      ),
+      (
+        "InterquartileRange[BatesDistribution[n]]",
+        "InterquartileRange[BatesDistribution[n]]",
+      ),
+      (
+        "InverseSurvivalFunction[BatesDistribution[n], q]",
+        "InverseSurvivalFunction[BatesDistribution[n], q]",
+      ),
+      ("CentralMoment[BatesDistribution[n], 3]", "0"),
+      (
+        "CharacteristicFunction[BetaNegativeBinomialDistribution[a, b, n], t]",
+        "(Hypergeometric2F1[b, n, a + b + n, E^(I*t)]*Pochhammer[a, n])/Pochhammer[a + b, n]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1112_distributions_2() {
+    for (input, expected) in [
+      (
+        "Quantile[BetaNegativeBinomialDistribution[a, b, n], q]",
+        "Quantile[BetaNegativeBinomialDistribution[a, b, n], q]",
+      ),
+      (
+        "MomentGeneratingFunction[BetaBinomialDistribution[a, b, n], t]",
+        "Hypergeometric2F1[a, -n, a + b, 1 - E^t]",
+      ),
+      (
+        "Median[BetaBinomialDistribution[a, b, n]]",
+        "Median[BetaBinomialDistribution[a, b, n]]",
+      ),
+      (
+        "Skewness[BetaBinomialDistribution[a, b, n]]",
+        "-(((a - b)*(a + b + 2*n))/((2 + a + b)*Sqrt[(a*b*n*(a + b + n))/(1 + a + b)]))",
+      ),
+      (
+        "CharacteristicFunction[HypergeometricDistribution[n, s, m], t]",
+        "Hypergeometric2F1[-n, -s, -m, 1 - E^(I*t)]",
+      ),
+      (
+        "Quantile[HypergeometricDistribution[n, s, m], q]",
+        "Quantile[HypergeometricDistribution[n, s, m], q]",
+      ),
+      (
+        "Kurtosis[HypergeometricDistribution[n, s, m]]",
+        "((-1 + m)*m^2*(m*(1 + m) - 6*(m - n)*n + (3*(m^2*(-2 + n) + 6*(m - n)*n - m*n^2)*(m - s)*s)/m^2))/((-3 + m)*(-2 + m)*(m - n)*n*(m - s)*s)",
+      ),
+      (
+        "MomentGeneratingFunction[SinghMaddalaDistribution[k, a, b], t]",
+        "Indeterminate",
+      ),
+      (
+        "Median[SinghMaddalaDistribution[k, a, b]]",
+        "(-1 + 2^k^(-1))^a^(-1)*b",
+      ),
+      (
+        "InterquartileRange[DagumDistribution[k, a, b]]",
+        "((-1 + (4/3)^k^(-1))^(-a^(-1)) - (-1 + 4^k^(-1))^(-a^(-1)))*b",
+      ),
+      (
+        "InverseSurvivalFunction[DagumDistribution[k, a, b], q]",
+        "ConditionalExpression[Piecewise[{{b/(-1 + (1 - q)^(-k^(-1)))^a^(-1), 0 < q < 1}, {Infinity, q <= 0}}, 0], 0 <= q <= 1]",
+      ),
+      (
+        "CharacteristicFunction[MinStableDistribution[a, b, g], t]",
+        "CharacteristicFunction[MinStableDistribution[a, b, g], t]",
+      ),
+      (
+        "MomentGeneratingFunction[MaxStableDistribution[a, b, g], t]",
+        "MomentGeneratingFunction[MaxStableDistribution[a, b, g], t]",
+      ),
+      (
+        "Median[MaxStableDistribution[a, b, g]]",
+        "Piecewise[{{a - b*Log[Log[2]], g == 0}}, a - (b*(1 - Log[2]^(-g)))/g]",
+      ),
+      (
+        "InterquartileRange[MarchenkoPasturDistribution[l]]",
+        "InterquartileRange[MarchenkoPasturDistribution[l, 1]]",
+      ),
+      (
+        "InverseSurvivalFunction[MarchenkoPasturDistribution[l], q]",
+        "InverseSurvivalFunction[MarchenkoPasturDistribution[l, 1], q]",
+      ),
+      ("CentralMoment[MarchenkoPasturDistribution[l], 3]", "l^2"),
+      (
+        "CharacteristicFunction[DiscreteUniformDistribution[{a, b}], t]",
+        "(-E^(I*a*t) + E^(I*t + I*b*t))/((1 - a + b)*(-1 + E^(I*t)))",
+      ),
+      (
+        "Quantile[DiscreteUniformDistribution[{a, b}], q]",
+        "ConditionalExpression[Piecewise[{{-1 + a + Max[1, Ceiling[(1 - a + b)*q]], 0 < q < 1}, {a, q <= 0}}, b], 0 <= q <= 1]",
+      ),
+      (
+        "Kurtosis[DiscreteUniformDistribution[{a, b}]]",
+        "(3*(3 - 4/(-1 + (1 - a + b)^2)))/5",
+      ),
+      (
+        "MomentGeneratingFunction[LogLogisticDistribution[g, s], t]",
+        "Indeterminate",
+      ),
+      ("Median[LogLogisticDistribution[g, s]]", "s"),
+      (
+        "InterquartileRange[ParetoDistribution[k, a]]",
+        "(-(4/3)^a^(-1) + 4^a^(-1))*k",
+      ),
+      (
+        "InverseSurvivalFunction[ParetoDistribution[k, a], q]",
+        "ConditionalExpression[Piecewise[{{k/q^a^(-1), 0 < q}}, Infinity], 0 <= q <= 1]",
+      ),
+      (
+        "CentralMoment[ParetoDistribution[k, a], 3]",
+        "Piecewise[{{(-2*a*(1 + a)*k^3)/((1 - a)^3*(-3 + a)*(-2 + a)), 3 < a}}, Indeterminate]",
+      ),
+      (
+        "CharacteristicFunction[PowerDistribution[k, a], t]",
+        "(a*Gamma[a, 0, (-I*t)/k])/((-I*t)/k)^a",
+      ),
+      (
+        "Quantile[PowerDistribution[k, a], q]",
+        "ConditionalExpression[Piecewise[{{q^a^(-1)/k, 0 < q < 1}, {0, q <= 0}}, k^(-1)], 0 <= q <= 1]",
+      ),
+      (
+        "Kurtosis[PowerDistribution[k, a]]",
+        "(3*(4 + 5*a^2 + 3*a^3))/(a*(3 + a)*(4 + a))",
+      ),
+      (
+        "MomentGeneratingFunction[KumaraswamyDistribution[a, b], t]",
+        "MomentGeneratingFunction[KumaraswamyDistribution[a, b], t]",
+      ),
+      (
+        "Median[KumaraswamyDistribution[a, b]]",
+        "(1 - 2^(-b^(-1)))^a^(-1)",
+      ),
+      (
+        "Skewness[KumaraswamyDistribution[a, b]]",
+        "(2*b^3*Beta[b, 1 + a^(-1)]^3 - 3*b^2*Beta[b, 1 + a^(-1)]*Beta[b, 1 + 2/a] + b*Beta[b, 1 + 3/a])/(-(b^2*Beta[b, 1 + a^(-1)]^2) + b*Beta[b, 1 + 2/a])^(3/2)",
+      ),
+      (
+        "CentralMoment[KumaraswamyDistribution[a, b], 4]",
+        "-3*b^4*Beta[b, 1 + a^(-1)]^4 + 6*b^3*Beta[b, 1 + a^(-1)]^2*Beta[b, 1 + 2/a] - 4*b^2*Beta[b, 1 + a^(-1)]*Beta[b, 1 + 3/a] + b*Beta[b, 1 + 4/a]",
+      ),
+      (
+        "InterquartileRange[FRatioDistribution[n, m]]",
+        "(m*(InverseBetaRegularized[1, -3/4, m/2, n/2]^(-1) - InverseBetaRegularized[1, -1/4, m/2, n/2]^(-1)))/n",
+      ),
+      (
+        "InverseSurvivalFunction[FRatioDistribution[n, m], q]",
+        "ConditionalExpression[Piecewise[{{(m*(-1 + InverseBetaRegularized[q, m/2, n/2]^(-1)))/n, 0 < q < 1}, {Infinity, q <= 0}}, 0], 0 <= q <= 1]",
+      ),
+      (
+        "CentralMoment[FRatioDistribution[n, m], 3]",
+        "Piecewise[{{(-8*m^3*(4 - 4*m + m^2 - 6*n + 3*m*n + 2*n^2))/((2 - m)^3*(-6 + m)*(-4 + m)*n^2), 6 < m}}, Indeterminate]",
+      ),
+      (
+        "CharacteristicFunction[StudentTDistribution[n], t]",
+        "(2^(1 - n/2)*n^(n/4)*Abs[t]^(n/2)*BesselK[n/2, Sqrt[n]*Abs[t]])/Gamma[n/2]",
+      ),
+      (
+        "Kurtosis[StudentTDistribution[n]]",
+        "Piecewise[{{3 + 6/(-4 + n), n > 4}}, Indeterminate]",
+      ),
+      (
+        "MomentGeneratingFunction[InverseGaussianDistribution[m, l], t]",
+        "E^((l*(1 - Sqrt[1 - (2*m^2*t)/l]))/m)",
+      ),
+      (
+        "Median[InverseGaussianDistribution[m, l]]",
+        "Median[InverseGaussianDistribution[m, l]]",
+      ),
+      ("Skewness[InverseGaussianDistribution[m, l]]", "3*Sqrt[m/l]"),
+      (
+        "CentralMoment[InverseGaussianDistribution[m, l], 4]",
+        "(3*m^6)/l^2 + (15*m^7)/l^3",
+      ),
+      (
+        "InterquartileRange[InverseChiSquareDistribution[n, s]]",
+        "(n*s*(-InverseGammaRegularized[n/2, 1/4]^(-1) + InverseGammaRegularized[n/2, 3/4]^(-1)))/2",
+      ),
+      (
+        "InverseSurvivalFunction[InverseChiSquareDistribution[n, s], q]",
+        "ConditionalExpression[Piecewise[{{(n*s)/(2*InverseGammaRegularized[n/2, 0, q]), 0 < q < 1}, {Infinity, q <= 0}}, 0], 0 <= q <= 1]",
+      ),
+      (
+        "CentralMoment[InverseChiSquareDistribution[n, s], 3]",
+        "Piecewise[{{((-2 + (3*(1 - n/2))/(2 - n/2) - (1 - n/2)^2/((2 - n/2)*(3 - n/2)))*n^3*s^3)/(2 - n)^3, 3 < n/2}}, Indeterminate]",
+      ),
+      (
+        "CharacteristicFunction[GompertzMakehamDistribution[l, x], t]",
+        "E^x*x*ExpIntegralE[(-I*t)/l, x]",
+      ),
+      (
+        "Quantile[GompertzMakehamDistribution[l, x], q]",
+        "ConditionalExpression[Piecewise[{{Log[1 - Log[1 - q]/x]/l, 0 < q < 1}, {0, q <= 0}}, Infinity], 0 <= q <= 1]",
+      ),
+      (
+        "MomentGeneratingFunction[LindleyDistribution[d], t]",
+        "(d^2*(1 + d - t))/((1 + d)*(d - t)^2)",
+      ),
+      (
+        "Median[LindleyDistribution[d]]",
+        "(-1 - d - ProductLog[-1, -1/2*((1 + d)*E^(-1 - d))])/d",
+      ),
+      (
+        "Skewness[LindleyDistribution[d]]",
+        "(2*(2 + 6*d + 6*d^2 + d^3))/(2 + 4*d + d^2)^(3/2)",
+      ),
+      (
+        "CentralMoment[LindleyDistribution[d], 4]",
+        "(-3*(2 + d)^4)/(d^4*(1 + d)^4) + (12*(2 + d)^2*(3 + d))/(d^4*(1 + d)^3) - (24*(2 + d)*(4 + d))/(d^4*(1 + d)^2) + (24*(5 + d))/(d^4*(1 + d))",
+      ),
+      (
+        "InterquartileRange[LevyDistribution[m, s]]",
+        "(s*(-InverseErfc[1/4]^(-2) + InverseErfc[3/4]^(-2)))/2",
+      ),
+      (
+        "InverseSurvivalFunction[LevyDistribution[m, s], q]",
+        "ConditionalExpression[Piecewise[{{m + s/(2*InverseErf[q]^2), 0 < q < 1}, {Infinity, q <= 0}}, m], 0 <= q <= 1]",
+      ),
+      ("CentralMoment[LevyDistribution[m, s], 3]", "Indeterminate"),
+      (
+        "CharacteristicFunction[HoytDistribution[k, w], t]",
+        "CharacteristicFunction[HoytDistribution[k, w], t]",
+      ),
+      (
+        "Quantile[HoytDistribution[k, w], q]",
+        "Quantile[HoytDistribution[k, w], q]",
+      ),
+      (
+        "MomentGeneratingFunction[BenktanderWeibullDistribution[a, b], t]",
+        "MomentGeneratingFunction[BenktanderWeibullDistribution[a, b], t]",
+      ),
+      (
+        "Median[BenktanderWeibullDistribution[a, b]]",
+        "Piecewise[{{1 + Log[2]/a, b == 1}}, (((1 - b)*ProductLog[(2^(b/(1 - b))*a*E^(a/(1 - b)))/(1 - b)])/a)^b^(-1)]",
+      ),
+      (
+        "Skewness[BenktanderWeibullDistribution[a, b]]",
+        "(2*(1 + (3*a*E^(a/b)*(a*ExpIntegralE[1 - 2/b, a/b] - (1 + a)*ExpIntegralE[1 - b^(-1), a/b]))/b))/(-1 + (2*a*E^(a/b)*ExpIntegralE[1 - b^(-1), a/b])/b)^(3/2)",
+      ),
+      (
+        "InterquartileRange[BenktanderGibratDistribution[a, b]]",
+        "InterquartileRange[BenktanderGibratDistribution[a, b]]",
+      ),
+      (
+        "InverseSurvivalFunction[BenktanderGibratDistribution[a, b], q]",
+        "InverseSurvivalFunction[BenktanderGibratDistribution[a, b], q]",
+      ),
+      (
+        "CharacteristicFunction[BeniniDistribution[a, b, s], t]",
+        "CharacteristicFunction[BeniniDistribution[a, b, s], t]",
+      ),
+      (
+        "MomentGeneratingFunction[SkewNormalDistribution[m, s, a], t]",
+        "E^(m*t + (s^2*t^2)/2)*(1 + Erf[(a*s*t)/(Sqrt[2]*Sqrt[1 + a^2])])",
+      ),
+      (
+        "Median[SkewNormalDistribution[m, s, a]]",
+        "Median[SkewNormalDistribution[m, s, a]]",
+      ),
+      (
+        "Skewness[SkewNormalDistribution[m, s, a]]",
+        "(Sqrt[2]*a^3*(4 - Pi))/(a^2*(-2 + Pi) + Pi)^(3/2)",
+      ),
+      (
+        "CentralMoment[SkewNormalDistribution[m, s, a], 4]",
+        "((-12*a^4 - 12*a^2*Pi - 4*a^4*Pi + 3*Pi^2 + 6*a^2*Pi^2 + 3*a^4*Pi^2)*s^4)/((1 + a^2)^2*Pi^2)",
+      ),
+      (
+        "Kurtosis[BirnbaumSaundersDistribution[a, l]]",
+        "(48 + 360*a^2 + 633*a^4)/(4 + 5*a^2)^2",
+      ),
+      (
+        "MomentGeneratingFunction[SuzukiDistribution[m, n], t]",
+        "MomentGeneratingFunction[SuzukiDistribution[m, n], t]",
+      ),
+      (
+        "Median[SuzukiDistribution[m, n]]",
+        "Median[SuzukiDistribution[m, n]]",
+      ),
+      (
+        "Skewness[SuzukiDistribution[m, n]]",
+        "(2*Sqrt[Pi]*(-6*E^n^2 + 3*E^(3*n^2) + Pi))/(4*E^n^2 - Pi)^(3/2)",
+      ),
+      (
+        "CentralMoment[SuzukiDistribution[m, n], 4]",
+        "8*E^(4*m + 8*n^2) + 6*E^(4*m + 3*n^2)*Pi - 6*E^(4*m + 5*n^2)*Pi - (3*E^(4*m + 2*n^2)*Pi^2)/4",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1112_distributions_3() {
+    for (input, expected) in [
+      (
+        "InterquartileRange[VarianceGammaDistribution[l, a, b, m]]",
+        "InterquartileRange[VarianceGammaDistribution[l, a, b, m]]",
+      ),
+      (
+        "InverseSurvivalFunction[VarianceGammaDistribution[l, a, b, m], q]",
+        "InverseSurvivalFunction[VarianceGammaDistribution[l, a, b, m], q]",
+      ),
+      (
+        "CharacteristicFunction[WaringYuleDistribution[a], t]",
+        "a*Gamma[1 + a]*Hypergeometric2F1Regularized[1, 1, 2 + a, E^(I*t)]",
+      ),
+      (
+        "Quantile[WaringYuleDistribution[a], q]",
+        "Quantile[WaringYuleDistribution[a], q]",
+      ),
+      (
+        "Kurtosis[WaringYuleDistribution[a]]",
+        "Piecewise[{{((-2 + a)*(11 + a*(-6 + a*(12 + a))))/((-4 + a)*(-3 + a)*a), a > 4}}, Indeterminate]",
+      ),
+      (
+        "MomentGeneratingFunction[LogSeriesDistribution[c], t]",
+        "Log[1 - c*E^t]/Log[1 - c]",
+      ),
+      (
+        "Median[LogSeriesDistribution[c]]",
+        "Median[LogSeriesDistribution[c]]",
+      ),
+      (
+        "Skewness[LogSeriesDistribution[c]]",
+        "-((2*c^2 + 3*c*Log[1 - c] + (1 + c)*Log[1 - c]^2)/((c + Log[1 - c])*Sqrt[-(c*(c + Log[1 - c]))]))",
+      ),
+      ("InterquartileRange[LaplaceDistribution[m, b]]", "b*Log[4]"),
+      ("CentralMoment[LaplaceDistribution[m, b], 3]", "0"),
+      (
+        "CharacteristicFunction[LogisticDistribution[m, b], t]",
+        "b*E^(I*m*t)*Pi*t*Csch[b*Pi*t]",
+      ),
+      (
+        "Quantile[LogisticDistribution[m, b], q]",
+        "ConditionalExpression[Piecewise[{{m - b*Log[-1 + q^(-1)], 0 < q < 1}, {-Infinity, q <= 0}}, Infinity], 0 <= q <= 1]",
+      ),
+      ("Kurtosis[LogisticDistribution[m, b]]", "21/5"),
+      (
+        "MomentGeneratingFunction[GumbelDistribution[a, b], t]",
+        "E^(a*t)*Gamma[1 + b*t]",
+      ),
+      ("Median[GumbelDistribution[a, b]]", "a + b*Log[Log[2]]"),
+      (
+        "Skewness[GumbelDistribution[a, b]]",
+        "(-12*Sqrt[6]*Zeta[3])/Pi^3",
+      ),
+      (
+        "CentralMoment[GumbelDistribution[a, b], 4]",
+        "(3*b^4*Pi^4)/20",
+      ),
+      (
+        "InterquartileRange[ExtremeValueDistribution[a, b]]",
+        "b*Log[Log[4]/Log[4/3]]",
+      ),
+      (
+        "InverseSurvivalFunction[ExtremeValueDistribution[a, b], q]",
+        "ConditionalExpression[Piecewise[{{a - b*Log[-Log[1 - q]], 0 < q < 1}, {Infinity, q <= 0}}, -Infinity], 0 <= q <= 1]",
+      ),
+      (
+        "CentralMoment[ExtremeValueDistribution[a, b], 3]",
+        "-(b^3*PolyGamma[2, 1])",
+      ),
+      (
+        "CharacteristicFunction[WeibullDistribution[a, b], t]",
+        "CharacteristicFunction[WeibullDistribution[a, b], t]",
+      ),
+      (
+        "Quantile[WeibullDistribution[a, b], q]",
+        "ConditionalExpression[Piecewise[{{b*(-Log[1 - q])^a^(-1), 0 < q < 1}, {0, q <= 0}}, Infinity], 0 <= q <= 1]",
+      ),
+      (
+        "Kurtosis[WeibullDistribution[a, b]]",
+        "(-3*Gamma[1 + a^(-1)]^4 + 6*Gamma[1 + a^(-1)]^2*Gamma[1 + 2/a] - 4*Gamma[1 + a^(-1)]*Gamma[1 + 3/a] + Gamma[1 + 4/a])/(-Gamma[1 + a^(-1)]^2 + Gamma[1 + 2/a])^2",
+      ),
+      (
+        "MomentGeneratingFunction[CauchyDistribution[a, b], t]",
+        "Indeterminate",
+      ),
+      ("Median[CauchyDistribution[a, b]]", "a"),
+      ("Skewness[CauchyDistribution[a, b]]", "Indeterminate"),
+      (
+        "CentralMoment[CauchyDistribution[a, b], 4]",
+        "Indeterminate",
+      ),
+      (
+        "InterquartileRange[ExponentialPowerDistribution[k, m, s]]",
+        "2*s*(k*InverseGammaRegularized[k^(-1), 1/2])^k^(-1)",
+      ),
+      (
+        "CentralMoment[ExponentialPowerDistribution[k, m, s], 3]",
+        "0",
+      ),
+      (
+        "CharacteristicFunction[UniformSumDistribution[n], t]",
+        "((-I*(-1 + E^(I*t)))/t)^n",
+      ),
+      (
+        "Quantile[UniformSumDistribution[n], q]",
+        "Quantile[UniformSumDistribution[n, {0, 1}], q]",
+      ),
+      ("Kurtosis[UniformSumDistribution[n]]", "3 - 6/(5*n)"),
+      (
+        "MomentGeneratingFunction[BinormalDistribution[{m1, m2}, {s1, s2}, r], t]",
+        "MomentGeneratingFunction[BinormalDistribution[{m1, m2}, {s1, s2}, r], t]",
+      ),
+      (
+        "Median[BinormalDistribution[{m1, m2}, {s1, s2}, r]]",
+        "Median[BinormalDistribution[{m1, m2}, {s1, s2}, r]]",
+      ),
+      (
+        "Skewness[BinormalDistribution[{m1, m2}, {s1, s2}, r]]",
+        "{0, 0}",
+      ),
+      (
+        "CentralMoment[BinormalDistribution[{m1, m2}, {s1, s2}, r], 4]",
+        "{3*s1^4, 3*s2^4}",
+      ),
+      (
+        "InterquartileRange[FisherZDistribution[n, m]]",
+        "(Log[(m*(-1 + InverseBetaRegularized[1, -3/4, m/2, n/2]^(-1)))/n] - Log[(m*(-1 + InverseBetaRegularized[1, -1/4, m/2, n/2]^(-1)))/n])/2",
+      ),
+      (
+        "InterquartileRange[NoncentralFRatioDistribution[n, m, l]]",
+        "InterquartileRange[NoncentralFRatioDistribution[n, m, l]]",
+      ),
+      (
+        "InverseSurvivalFunction[NoncentralFRatioDistribution[n, m, l], q]",
+        "InverseSurvivalFunction[NoncentralFRatioDistribution[n, m, l], q]",
+      ),
+      (
+        r#"CharacteristicFunction[JohnsonDistribution["SU", g, d, m, s], t]"#,
+        "CharacteristicFunction[JohnsonDistribution[SU, g, d, m, s], t]",
+      ),
+      (
+        r#"Quantile[JohnsonDistribution["SU", g, d, m, s], q]"#,
+        "ConditionalExpression[Piecewise[{{m + s*Sinh[(-g + Sqrt[2]*InverseErf[-1 + 2*q])/d], 0 < q < 1}, {-Infinity, q <= 0}}, Infinity], 0 <= q <= 1]",
+      ),
+      (
+        r#"MomentGeneratingFunction[JohnsonDistribution["SB", g, d, m, s], t]"#,
+        "MomentGeneratingFunction[JohnsonDistribution[SB, g, d, m, s], t]",
+      ),
+      (
+        r#"Median[JohnsonDistribution["SB", g, d, m, s]]"#,
+        "m + s/(1 + E^(g/d))",
+      ),
+      (
+        r#"Skewness[JohnsonDistribution["SB", g, d, m, s]]"#,
+        "Skewness[JohnsonDistribution[SB, g, d, m, s]]",
+      ),
+      (
+        r#"CentralMoment[JohnsonDistribution["SB", g, d, m, s], 4]"#,
+        "CentralMoment[JohnsonDistribution[SB, g, d, m, s], 4]",
+      ),
+      (
+        r#"InterquartileRange[JohnsonDistribution["SL", g, d, m, s]]"#,
+        "((-1 + E^((2*Sqrt[2]*InverseErfc[1/2])/d))*s)/E^((g + Sqrt[2]*InverseErfc[1/2])/d)",
+      ),
+      (
+        r#"InverseSurvivalFunction[JohnsonDistribution["SL", g, d, m, s], q]"#,
+        "ConditionalExpression[Piecewise[{{m + E^((-g + Sqrt[2]*InverseErfc[2*q])/d)*s, 0 < q < 1}, {Infinity, q <= 0}}, m], 0 <= q <= 1]",
+      ),
+      (
+        r#"CharacteristicFunction[JohnsonDistribution["SN", g, d, m, s], t]"#,
+        "E^((I/2*t*(2*d^2*m - 2*d*g*s + I*s^2*t))/d^2)",
+      ),
+      (
+        r#"Quantile[JohnsonDistribution["SN", g, d, m, s], q]"#,
+        "ConditionalExpression[Piecewise[{{m + (s*(-g - Sqrt[2]*InverseErfc[2*q]))/d, 0 < q < 1}, {-Infinity, q <= 0}}, Infinity], 0 <= q <= 1]",
+      ),
+      (r#"Kurtosis[JohnsonDistribution["SN", g, d, m, s]]"#, "3"),
+      (
+        "MomentGeneratingFunction[TukeyLambdaDistribution[l], t]",
+        "MomentGeneratingFunction[TukeyLambdaDistribution[l], t]",
+      ),
+      ("Median[TukeyLambdaDistribution[l]]", "0"),
+      (
+        "Skewness[TukeyLambdaDistribution[l]]",
+        "Piecewise[{{0, l > -1/3}}, Indeterminate]",
+      ),
+      (
+        "CentralMoment[TukeyLambdaDistribution[l], 4]",
+        "Piecewise[{{(6*(2*l)!^2 - 8*l!*(3*l)! + 2*(4*l)!)/(l^4*(1 + 4*l)!), l > -1/4}}, Indeterminate]",
+      ),
+      (
+        "InterquartileRange[ArcSinDistribution[{a, b}]]",
+        "(-a + b)/Sqrt[2]",
+      ),
+      (
+        "InverseSurvivalFunction[ArcSinDistribution[{a, b}], q]",
+        "ConditionalExpression[Piecewise[{{a + (-a + b)*Cos[(Pi*q)/2]^2, 0 < q < 1}, {b, q <= 0}}, a], 0 <= q <= 1]",
+      ),
+      ("CentralMoment[ArcSinDistribution[{a, b}], 3]", "0"),
+      (
+        "CharacteristicFunction[NormalDistribution[m, s], t]",
+        "E^(I*m*t - (s^2*t^2)/2)",
+      ),
+      (
+        "Quantile[NormalDistribution[m, s], q]",
+        "ConditionalExpression[m - Sqrt[2]*s*InverseErfc[2*q], 0 <= q <= 1]",
+      ),
+      ("Kurtosis[NormalDistribution[m, s]]", "3"),
+      (
+        "MomentGeneratingFunction[LogNormalDistribution[m, s], t]",
+        "MomentGeneratingFunction[LogNormalDistribution[m, s], t]",
+      ),
+      ("Median[LogNormalDistribution[m, s]]", "E^m"),
+      (
+        "Skewness[LogNormalDistribution[m, s]]",
+        "Sqrt[-1 + E^s^2]*(2 + E^s^2)",
+      ),
+      (
+        "CentralMoment[LogNormalDistribution[m, s], 4]",
+        "-3*E^(4*m + 2*s^2) + 6*E^(4*m + 3*s^2) - 4*E^(4*m + 5*s^2) + E^(4*m + 8*s^2)",
+      ),
+      (
+        "InterquartileRange[GammaDistribution[a, b]]",
+        "b*(-InverseGammaRegularized[a, 0, 1/4] + InverseGammaRegularized[a, 0, 3/4])",
+      ),
+      (
+        "InverseSurvivalFunction[GammaDistribution[a, b], q]",
+        "ConditionalExpression[Piecewise[{{b*InverseGammaRegularized[a, q], 0 < q < 1}, {Infinity, q <= 0}}, 0], 0 <= q <= 1]",
+      ),
+      ("CentralMoment[GammaDistribution[a, b], 3]", "2*a*b^3"),
+      (
+        "CharacteristicFunction[BernoulliDistribution[p], t]",
+        "1 - p + E^(I*t)*p",
+      ),
+      (
+        "Quantile[BernoulliDistribution[p], q]",
+        "ConditionalExpression[Piecewise[{{1, q > 1 - p}}, 0], 0 <= q <= 1]",
+      ),
+      (
+        "Kurtosis[BernoulliDistribution[p]]",
+        "3 + (1 - 6*(1 - p)*p)/((1 - p)*p)",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1112_distributions_4() {
+    for (input, expected) in [
+      (
+        "MomentGeneratingFunction[GeometricDistribution[p], t]",
+        "p/(1 - E^t*(1 - p))",
+      ),
+      (
+        "Median[GeometricDistribution[p]]",
+        "Median[GeometricDistribution[p]]",
+      ),
+      ("Skewness[GeometricDistribution[p]]", "(2 - p)/Sqrt[1 - p]"),
+      (
+        "InterquartileRange[NegativeBinomialDistribution[n, p]]",
+        "InterquartileRange[NegativeBinomialDistribution[n, p]]",
+      ),
+      (
+        "InverseSurvivalFunction[NegativeBinomialDistribution[n, p], q]",
+        "InverseSurvivalFunction[NegativeBinomialDistribution[n, p], q]",
+      ),
+      (
+        "CharacteristicFunction[BinomialDistribution[n, p], t]",
+        "(1 - p + E^(I*t)*p)^n",
+      ),
+      (
+        "Quantile[BinomialDistribution[n, p], q]",
+        "Quantile[BinomialDistribution[n, p], q]",
+      ),
+      (
+        "Kurtosis[BinomialDistribution[n, p]]",
+        "3 + (1 - 6*(1 - p)*p)/(n*(1 - p)*p)",
+      ),
+      (
+        "MomentGeneratingFunction[PoissonDistribution[m], t]",
+        "E^((-1 + E^t)*m)",
+      ),
+      (
+        "Median[PoissonDistribution[m]]",
+        "Median[PoissonDistribution[m]]",
+      ),
+      ("Skewness[PoissonDistribution[m]]", "1/Sqrt[m]"),
+      ("CentralMoment[PoissonDistribution[m], 4]", "m + 3*m^2"),
+      (
+        "InterquartileRange[UniformDistribution[{a, b}]]",
+        "(-a + b)/2",
+      ),
+      (
+        "InverseSurvivalFunction[UniformDistribution[{a, b}], q]",
+        "ConditionalExpression[Piecewise[{{b*(1 - q) + a*q, 0 < q < 1}, {b, q <= 0}}, a], 0 <= q <= 1]",
+      ),
+      ("CentralMoment[UniformDistribution[{a, b}], 3]", "0"),
+      (
+        "CharacteristicFunction[ExponentialDistribution[l], t]",
+        "l/(l - I*t)",
+      ),
+      (
+        "Quantile[ExponentialDistribution[l], q]",
+        "ConditionalExpression[Piecewise[{{-(Log[1 - q]/l), q < 1}}, Infinity], 0 <= q <= 1]",
+      ),
+      ("Kurtosis[ExponentialDistribution[l]]", "9"),
+      (
+        "MomentGeneratingFunction[ChiSquareDistribution[n], t]",
+        "(1 - 2*t)^(-1/2*n)",
+      ),
+      (
+        "Median[ChiSquareDistribution[n]]",
+        "2*InverseGammaRegularized[n/2, 0, 1/2]",
+      ),
+      (
+        "Skewness[ChiSquareDistribution[n]]",
+        "2*Sqrt[2]*Sqrt[n^(-1)]",
+      ),
+      (
+        "CentralMoment[ChiSquareDistribution[n], 4]",
+        "12*(4*n + n^2)",
+      ),
+      (
+        "InterquartileRange[BetaDistribution[a, b]]",
+        "-InverseBetaRegularized[1/4, a, b] + InverseBetaRegularized[3/4, a, b]",
+      ),
+      (
+        "InverseSurvivalFunction[BetaDistribution[a, b], q]",
+        "ConditionalExpression[Piecewise[{{InverseBetaRegularized[1, -q, a, b], 0 < q < 1}, {1, q <= 0}}, 0], 0 <= q <= 1]",
+      ),
+      (
+        "CentralMoment[BetaDistribution[a, b], 3]",
+        "(-2*a*(a*b - b^2))/((a + b)^3*(1 + a + b)*(2 + a + b))",
+      ),
+      (
+        "CharacteristicFunction[HyperbolicDistribution[a, b, d, m], t]",
+        "(Sqrt[a^2 - b^2]*E^(I*m*t)*BesselK[1, d*Sqrt[a^2 - (b + I*t)^2]])/(Sqrt[a^2 - (b + I*t)^2]*BesselK[1, Sqrt[a^2 - b^2]*d])",
+      ),
+      (
+        "Quantile[HyperbolicDistribution[a, b, d, m], u]",
+        "Quantile[HyperbolicDistribution[a, b, d, m], u]",
+      ),
+      (
+        "MomentGeneratingFunction[MeixnerDistribution[a, b, m, d], t]",
+        "E^(m*t)*(Cos[b/2]*Sec[(b + a*t)/2])^(2*d)",
+      ),
+      (
+        "Median[MeixnerDistribution[a, b, m, d]]",
+        "Median[MeixnerDistribution[a, b, m, d]]",
+      ),
+      (
+        "Skewness[MeixnerDistribution[a, b, m, d]]",
+        "Sqrt[2]*Sqrt[d^(-1)]*Sin[b/2]",
+      ),
+      (
+        "CentralMoment[MeixnerDistribution[a, b, m, d], 4]",
+        "(a^4*d + 3*a^4*d^2 + 4*a^4*d*Tan[b/2]^2 + 6*a^4*d^2*Tan[b/2]^2 + 3*a^4*d*Tan[b/2]^4 + 3*a^4*d^2*Tan[b/2]^4)/4",
+      ),
+      (
+        "InterquartileRange[PoissonConsulDistribution[m, l]]",
+        "InterquartileRange[PoissonConsulDistribution[m, l]]",
+      ),
+      (
+        "InverseSurvivalFunction[PoissonConsulDistribution[m, l], u]",
+        "InverseSurvivalFunction[PoissonConsulDistribution[m, l], u]",
+      ),
+      (
+        "CentralMoment[PoissonConsulDistribution[m, l], 3]",
+        "(-m - 2*l*m)/(-1 + l)^5",
+      ),
+      (
+        "CharacteristicFunction[CoxianDistribution[{p}, {a, b}], t]",
+        "(1 - p)/(1 - (I*t)/a) + p/((1 - (I*t)/a)*(1 - (I*t)/b))",
+      ),
+      (
+        "Quantile[CoxianDistribution[{p}, {a, b}], u]",
+        "Quantile[CoxianDistribution[{p}, {a, b}], u]",
+      ),
+      (
+        "InterquartileRange[HypoexponentialDistribution[{a, b}]]",
+        "InterquartileRange[HypoexponentialDistribution[{a, b}]]",
+      ),
+      (
+        "InverseSurvivalFunction[HypoexponentialDistribution[{a, b}], u]",
+        "InverseSurvivalFunction[HypoexponentialDistribution[{a, b}], u]",
+      ),
+      (
+        "CentralMoment[HypoexponentialDistribution[{a, b}], 3]",
+        "2*(a^(-3) + b^(-3))",
+      ),
+      (
+        "CharacteristicFunction[HyperexponentialDistribution[{p, 1 - p}, {a, b}], t]",
+        "(a*p)/(a - I*t) + (b*(1 - p))/(b - I*t)",
+      ),
+      (
+        "Quantile[HyperexponentialDistribution[{p, 1 - p}, {a, b}], u]",
+        "Quantile[HyperexponentialDistribution[{p, 1 - p}, {a, b}], u]",
+      ),
+      (
+        "MomentGeneratingFunction[VonMisesDistribution[m, k], t]",
+        "MomentGeneratingFunction[VonMisesDistribution[m, k], t]",
+      ),
+      ("Median[VonMisesDistribution[m, k]]", "m"),
+      ("Skewness[VonMisesDistribution[m, k]]", "0"),
+      (
+        "CentralMoment[VonMisesDistribution[m, k], 4]",
+        "CentralMoment[VonMisesDistribution[m, k], 4]",
+      ),
+      (
+        "InterquartileRange[BenfordDistribution[b]]",
+        "-Ceiling[b^(1/4)] + Ceiling[b^(3/4)]",
+      ),
+      (
+        "InverseSurvivalFunction[BenfordDistribution[b], u]",
+        "ConditionalExpression[Piecewise[{{-1 + Ceiling[b^(1 - u)], 0 < u < 1}, {-1 + b, u <= 0}}, 1], 0 <= u <= 1]",
+      ),
+      (
+        "CentralMoment[BenfordDistribution[b], 3]",
+        "CentralMoment[BenfordDistribution[b], 3]",
+      ),
+      (
+        "CharacteristicFunction[PERTDistribution[{a, b}, c], t]",
+        "E^(I*a*t)*Hypergeometric1F1[1 + (4*(-a + c))/(-a + b), 6, I*(-a + b)*t]",
+      ),
+      (
+        "Kurtosis[PERTDistribution[{a, b}, c]]",
+        "(7*(72*a^2 - 144*a*b + 72*b^2))/(24*(-a + 5*b - 4*c)*(-5*a + b + 4*c))",
+      ),
+      (
+        "MomentGeneratingFunction[StableDistribution[1, 1, 0, m, s], t]",
+        "Indeterminate",
+      ),
+      ("Median[StableDistribution[1, 1, 0, m, s]]", "m"),
+      (
+        "Skewness[StableDistribution[1, 1, 0, m, s]]",
+        "Indeterminate",
+      ),
+      (
+        "CentralMoment[StableDistribution[1, 1, 0, m, s], 4]",
+        "Indeterminate",
+      ),
+      (
+        "InterquartileRange[NormalInverseGaussianDistribution[a, b, d, m]]",
+        "InterquartileRange[NormalInverseGaussianDistribution[a, b, d, m]]",
+      ),
+      (
+        "InverseSurvivalFunction[NormalInverseGaussianDistribution[a, b, d, m], u]",
+        "InverseSurvivalFunction[NormalInverseGaussianDistribution[a, b, d, m], u]",
+      ),
+      (
+        "Median[TsallisQExponentialDistribution[l, q]]",
+        "Piecewise[{{(-2 + 2^(2 - q)^(-1))/(2*l*(-1 + q)), 2 - q != 1}}, -(Log[2]/(l*(-2 + q)))]",
+      ),
+      (
+        "Skewness[TsallisQExponentialDistribution[l, q]]",
+        "Piecewise[{{(-2*Sqrt[3 + 2/(-2 + q)])/(-5 + 4*q), q < 5/4}}, Infinity]",
+      ),
+      (
+        "CharacteristicFunction[TsallisQGaussianDistribution[m, b, q], t]",
+        "CharacteristicFunction[TsallisQGaussianDistribution[m, b, q], t]",
+      ),
+      (
+        "Quantile[TsallisQGaussianDistribution[m, b, q], u]",
+        "Quantile[TsallisQGaussianDistribution[m, b, q], u]",
+      ),
+      (
+        "Kurtosis[TsallisQGaussianDistribution[m, b, q]]",
+        "Piecewise[{{(15 - 9*q)/(7 - 5*q), q < 7/5}}, Indeterminate]",
+      ),
+      (
+        "MomentGeneratingFunction[NoncentralStudentTDistribution[n, d], t]",
+        "MomentGeneratingFunction[NoncentralStudentTDistribution[n, d], t]",
+      ),
+      (
+        "Median[NoncentralStudentTDistribution[n, d]]",
+        "Median[NoncentralStudentTDistribution[n, d]]",
+      ),
+      (
+        "MomentGeneratingFunction[NoncentralBetaDistribution[a, b, l], t]",
+        "MomentGeneratingFunction[NoncentralBetaDistribution[a, b, l], t]",
+      ),
+      (
+        "Median[NoncentralBetaDistribution[a, b, l]]",
+        "Median[NoncentralBetaDistribution[a, b, l]]",
+      ),
+      (
+        "HazardFunction[ZipfDistribution[r], u]",
+        "Piecewise[{{u^(-1 - r)/HurwitzZeta[1 + r, u], u >= 1}}, 0]",
+      ),
+      (
+        "SurvivalFunction[NakagamiDistribution[m, w], u]",
+        "Piecewise[{{GammaRegularized[m, (m*u^2)/w], u > 0}}, 1]",
+      ),
+      (
+        "HazardFunction[PolyaAeppliDistribution[l, p], u]",
+        "HazardFunction[PolyaAeppliDistribution[l, p], u]",
+      ),
+      (
+        "SurvivalFunction[TriangularDistribution[{a, b}, c], u]",
+        "Piecewise[{{1 - (-a + u)^2/((-a + b)*(-a + c)), a <= u <= c}, {(b - u)^2/((-a + b)*(b - c)), Inequality[c, Less, u, LessEqual, b]}, {1, u < a}}, 0]",
+      ),
+      (
+        "HazardFunction[BorelTannerDistribution[a, n], u]",
+        "HazardFunction[BorelTannerDistribution[a, n], u]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1112_distributions_5() {
+    for (input, expected) in [
+      (
+        "SurvivalFunction[NoncentralChiSquareDistribution[n, l], u]",
+        "Piecewise[{{MarcumQ[n/2, Sqrt[l], Sqrt[u]], u > 0}}, 1]",
+      ),
+      (
+        "HazardFunction[HalfNormalDistribution[l], u]",
+        "Piecewise[{{(2*l)/(E^((l^2*u^2)/Pi)*Pi*Erfc[(l*u)/Sqrt[Pi]]), u > 0}}, 0]",
+      ),
+      (
+        "SurvivalFunction[LogGammaDistribution[a, b, m], u]",
+        "Piecewise[{{GammaRegularized[a, Log[1 - m + u]/b], u >= m}}, 1]",
+      ),
+      (
+        "HazardFunction[ErlangDistribution[k, l], u]",
+        "Piecewise[{{(l^k*u^(-1 + k))/(E^(l*u)*Gamma[k, l*u]), u > 0}}, 0]",
+      ),
+      (
+        "SurvivalFunction[ChiDistribution[n], u]",
+        "Piecewise[{{GammaRegularized[n/2, u^2/2], u > 0}}, 1]",
+      ),
+      (
+        "HazardFunction[RiceDistribution[a, b], u]",
+        "Piecewise[{{0, u <= 0}}, (E^((-a^2 - u^2)/(2*b^2))*u*BesselI[0, (a*u)/b^2])/(b^2*MarcumQ[1, a/b, u/b])]",
+      ),
+      (
+        "SurvivalFunction[RayleighDistribution[s], u]",
+        "Piecewise[{{E^(-1/2*u^2/s^2), u > 0}}, 1]",
+      ),
+      (
+        "HazardFunction[LandauDistribution[m, s], u]",
+        "HazardFunction[LandauDistribution[m, s], u]",
+      ),
+      (
+        "SurvivalFunction[ExpGammaDistribution[k, l, m], u]",
+        "GammaRegularized[k, E^((-m + u)/l)]",
+      ),
+      (
+        "HazardFunction[BetaPrimeDistribution[a, b], u]",
+        "Piecewise[{{0, u <= 0}}, (u^(-1 + a)*(1 + u)^(-a - b))/(Beta[a, b]*BetaRegularized[(1 + u)^(-1), b, a])]",
+      ),
+      (
+        "SurvivalFunction[BatesDistribution[n], u]",
+        "SurvivalFunction[BatesDistribution[n], u]",
+      ),
+      (
+        "HazardFunction[DagumDistribution[k, a, b], u]",
+        "Piecewise[{{(a*k)/((-1 + (1 + (b/u)^a)^k)*u*(1 + (u/b)^a)), u > 0}}, 0]",
+      ),
+      (
+        "HazardFunction[MarchenkoPasturDistribution[l], u]",
+        "HazardFunction[MarchenkoPasturDistribution[l, 1], u]",
+      ),
+      (
+        "SurvivalFunction[DiscreteUniformDistribution[{a, b}], u]",
+        "Piecewise[{{1, u < a}, {(b - Floor[u])/(1 - a + b), Inequality[a, LessEqual, u, Less, b]}}, 0]",
+      ),
+      (
+        "HazardFunction[ParetoDistribution[k, a], u]",
+        "Piecewise[{{a/u, u >= k}}, 0]",
+      ),
+      (
+        "SurvivalFunction[PowerDistribution[k, a], u]",
+        "Piecewise[{{1 - (k*u)^a, Inequality[0, Less, u, LessEqual, k^(-1)]}, {1, u <= 0}}, 0]",
+      ),
+      (
+        "HazardFunction[FRatioDistribution[n, m], u]",
+        "Piecewise[{{0, u <= 0}}, (m^(m/2)*n^(n/2)*u^(-1 + n/2)*(m + n*u)^((-m - n)/2))/(Beta[n/2, m/2]*BetaRegularized[m/(m + n*u), m/2, n/2])]",
+      ),
+      (
+        "SurvivalFunction[StudentTDistribution[n], u]",
+        "Piecewise[{{BetaRegularized[n/(n + u^2), n/2, 1/2]/2, -u <= 0}}, (1 + BetaRegularized[u^2/(n + u^2), 1/2, n/2])/2]",
+      ),
+      (
+        "HazardFunction[InverseChiSquareDistribution[n, s], u]",
+        "Piecewise[{{((n*s)/u)^(n/2)/(2^(n/2)*E^((n*s)/(2*u))*u*(Gamma[n/2] - Gamma[n/2, (n*s)/(2*u)])), u > 0}}, 0]",
+      ),
+      (
+        "SurvivalFunction[GompertzMakehamDistribution[l, x], u]",
+        "Piecewise[{{E^((1 - E^(l*u))*x), u >= 0}}, 1]",
+      ),
+      (
+        "HazardFunction[LevyDistribution[m, s], u]",
+        "Piecewise[{{(s/(-m + u))^(3/2)/(E^(s/(2*(-m + u)))*Sqrt[2*Pi]*s*Erf[Sqrt[s/(-m + u)]/Sqrt[2]]), -m + u > 0}}, 0]",
+      ),
+      (
+        "HazardFunction[BenktanderGibratDistribution[a, b], u]",
+        "Piecewise[{{(1 + a + 2*b*Log[u] - (2*b)/(a + 2*b*Log[u]))/u, u >= 1}}, 0]",
+      ),
+      (
+        "SurvivalFunction[BeniniDistribution[a, b, s], u]",
+        "Piecewise[{{E^(-(a*Log[u/s]) - b*Log[u/s]^2), u >= s}}, 1]",
+      ),
+      (
+        "HazardFunction[BirnbaumSaundersDistribution[a, l], u]",
+        "Piecewise[{{(1 + l*u)/(a*E^((-(1/Sqrt[l*u]) + Sqrt[l*u])^2/(2*a^2))*Sqrt[2*Pi]*Sqrt[l*u^3]*Erfc[(-(1/Sqrt[l*u]) + Sqrt[l*u])/(Sqrt[2]*a)]), u > 0}}, 0]",
+      ),
+      (
+        "SurvivalFunction[SuzukiDistribution[m, n], u]",
+        "SurvivalFunction[SuzukiDistribution[m, n], u]",
+      ),
+      (
+        "HazardFunction[WaringYuleDistribution[a], u]",
+        "Piecewise[{{a/(1 + a + u), u >= 0}}, 0]",
+      ),
+      (
+        "SurvivalFunction[LogSeriesDistribution[c], u]",
+        "Piecewise[{{-(Beta[c, 1 + Floor[u], 0]/Log[1 - c]), u >= 1}}, 1]",
+      ),
+      (
+        "HazardFunction[LogisticDistribution[m, b], u]",
+        "1/(b*(1 + E^((m - u)/b)))",
+      ),
+      (
+        "SurvivalFunction[GumbelDistribution[a, b], u]",
+        "E^(-E^((-a + u)/b))",
+      ),
+      (
+        "HazardFunction[WeibullDistribution[a, b], u]",
+        "Piecewise[{{(a*(u/b)^(-1 + a))/b, u > 0}}, 0]",
+      ),
+      (
+        "SurvivalFunction[CauchyDistribution[a, b], u]",
+        "1/2 - ArcTan[(-a + u)/b]/Pi",
+      ),
+      (
+        "HazardFunction[UniformSumDistribution[n], u]",
+        "HazardFunction[UniformSumDistribution[n, {0, 1}], u]",
+      ),
+      (
+        "SurvivalFunction[BinormalDistribution[{m1, m2}, {s1, s2}, r], u]",
+        "SurvivalFunction[BinormalDistribution[{m1, m2}, {s1, s2}, r], u]",
+      ),
+      (
+        "HazardFunction[NoncentralFRatioDistribution[n, m, l], u]",
+        "HazardFunction[NoncentralFRatioDistribution[n, m, l], u]",
+      ),
+      (
+        r#"SurvivalFunction[JohnsonDistribution["SU", g, d, m, s], u]"#,
+        "Erfc[(g + d*ArcSinh[(-m + u)/s])/Sqrt[2]]/2",
+      ),
+      (
+        r#"SurvivalFunction[JohnsonDistribution["SN", g, d, m, s], u]"#,
+        "Erfc[(g + (d*(-m + u))/s)/Sqrt[2]]/2",
+      ),
+      (
+        "HazardFunction[ArcSinDistribution[{a, b}], u]",
+        "Piecewise[{{1/(2*Sqrt[(b - u)*(-a + u)]*ArcCos[Sqrt[(-a + u)/(-a + b)]]), a < u < b}}, 0]",
+      ),
+      (
+        "SurvivalFunction[NormalDistribution[m, s], u]",
+        "Erfc[(-m + u)/(Sqrt[2]*s)]/2",
+      ),
+      (
+        "HazardFunction[GammaDistribution[a, b], u]",
+        "Piecewise[{{(u/b)^(-1 + a)/(b*E^(u/b)*Gamma[a, u/b]), u > 0}}, 0]",
+      ),
+      (
+        "SurvivalFunction[BernoulliDistribution[p], u]",
+        "Piecewise[{{1, u < 0}, {p, Inequality[0, LessEqual, u, Less, 1]}}, 0]",
+      ),
+      (
+        "HazardFunction[NegativeBinomialDistribution[n, p], u]",
+        "Piecewise[{{p^n, u == 0}, {((1 - p)^u*p^n*Binomial[-1 + n + u, -1 + n])/BetaRegularized[p, 1, n, u], u > 0}}, 0]",
+      ),
+      (
+        "SurvivalFunction[BinomialDistribution[n, p], u]",
+        "Piecewise[{{BetaRegularized[p, 1 + Floor[u], n - Floor[u]], Inequality[0, LessEqual, u, Less, n]}, {1, u < 0}}, 0]",
+      ),
+      (
+        "HazardFunction[UniformDistribution[{a, b}], u]",
+        "Piecewise[{{(b - u)^(-1), Inequality[a, LessEqual, u, Less, b]}, {Infinity, u == b}}, 0]",
+      ),
+      (
+        "SurvivalFunction[ExponentialDistribution[l], u]",
+        "Piecewise[{{E^(-(l*u)), u >= 0}}, 1]",
+      ),
+      (
+        "HazardFunction[BetaDistribution[a, b], u]",
+        "Piecewise[{{((1 - u)^(-1 + b)*u^(-1 + a))/Beta[u, 1, a, b], 0 < u < 1}}, 0]",
+      ),
+      (
+        "SurvivalFunction[HyperbolicDistribution[a, b, d, m], u]",
+        "SurvivalFunction[HyperbolicDistribution[a, b, d, m], u]",
+      ),
+      (
+        "HazardFunction[PoissonConsulDistribution[m, l], u]",
+        "HazardFunction[PoissonConsulDistribution[m, l], u]",
+      ),
+      (
+        "SurvivalFunction[CoxianDistribution[{p}, {a, b}], u]",
+        "Piecewise[{{(a*p)/((a - b)*E^(b*u)) + (1 - p + (b*p)/(-a + b))/E^(a*u), u >= 0}}, 1]",
+      ),
+      (
+        "HazardFunction[HyperexponentialDistribution[{p, 1 - p}, {a, b}], u]",
+        "Piecewise[{{((b*(1 - p))/E^(b*u) + (a*p)/E^(a*u))/((1 - p)/E^(b*u) + p/E^(a*u)), u >= 0}}, 0]",
+      ),
+      (
+        "SurvivalFunction[VonMisesDistribution[m, k], u]",
+        "SurvivalFunction[VonMisesDistribution[m, k], u]",
+      ),
+      (
+        "SurvivalFunction[StableDistribution[1, 1, 0, m, s], u]",
+        "1/2 - ArcTan[(-m + u)/s]/Pi",
+      ),
+      (
+        "HazardFunction[TsallisQExponentialDistribution[l, q], u]",
+        "Piecewise[{{(l*(2 - q))/(1 + l*(-1 + q)*u), q == 1 || (u != 0 && (q >= 1 || l*(-1 + q)*u > -1))}, {l*(2 - q), u == 0 && q != 1}}, 0]",
+      ),
+      (
+        "HazardFunction[NoncentralBetaDistribution[a, b, l], u]",
+        "HazardFunction[NoncentralBetaDistribution[a, b, l], u]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
 }

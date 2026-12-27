@@ -604,6 +604,10 @@ fn is_fractional_number(x: &Expr) -> bool {
 }
 
 pub fn pdf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  at_compound_point("PDF", pdf_ast_at_point, args)
+}
+
+fn pdf_ast_at_point(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let [Expr::FunctionCall { name, .. }, x] = args
     && INTEGER_DISTRIBUTIONS.contains(&name.as_str())
     && is_fractional_number(x)
@@ -1253,16 +1257,144 @@ fn complement_cdf_value(value: &Expr) -> Result<Expr, InterpreterError> {
         ));
       }
       ("BetaRegularized", 3) => {
+        // (`1 - y^2/(1 + y^2)` is `1/(1 + y^2)`.)
         let one_minus_z = eval(&minus2(int(1), args[0].clone()))?;
+        let one_minus_z = if matches!(&args[0], Expr::Identifier(_))
+          || expr_to_rational(&one_minus_z).is_some()
+        {
+          one_minus_z
+        } else {
+          eval(&call1("Together", one_minus_z))?
+        };
         return eval(&call(
           "BetaRegularized",
           vec![one_minus_z, args[2].clone(), args[1].clone()],
         ));
       }
+      ("MarcumQ", 4) if is_expr_zero(&args[2]) => {
+        return eval(&call(
+          "MarcumQ",
+          vec![args[0].clone(), args[1].clone(), args[3].clone()],
+        ));
+      }
       _ => {}
     }
   }
+  if let Some(tail) = complement_error_function(value)? {
+    return Ok(tail);
+  }
   eval(&minus2(int(1), value.clone()))
+}
+
+/// `1 - value` for a sum with one term that is an error function or the
+/// angle of an exponential, which turns into its complement:
+///   1 - Erfc[z] = Erf[z],          1 - Erf[z] = Erfc[z],
+///   1 - Erfc[z]/2 = Erfc[-z]/2,    1/2 - Erf[z]/2 = Erfc[z]/2,
+///   1 - 2 ArcTan[E^z]/Pi = 2 ArcTan[E^-z]/Pi.
+fn complement_error_function(
+  value: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let heads = ["Erf", "Erfc", "ArcTan"];
+  let mentions = |e: &Expr| {
+    heads
+      .iter()
+      .filter(|h| crate::functions::dsolve_tools::mentions_head(e, h))
+      .count()
+  };
+  if mentions(value) != 1 {
+    return Ok(None);
+  }
+  let expanded = eval(&call1("Expand", value.clone()))?;
+  let mut constant = (1i128, 1i128);
+  let mut special = None;
+  let mut rest = Vec::new();
+  for term in
+    crate::functions::polynomial_ast::collect_additive_terms(&expanded)
+  {
+    if let Some((n, d)) = expr_to_rational(&term) {
+      constant = (constant.0 * d - n * constant.1, constant.1 * d);
+    } else if mentions(&term) == 0 {
+      rest.push(neg(term));
+    } else if special.is_none() {
+      special = Some(term);
+    } else {
+      return Ok(None);
+    }
+  }
+  let Some(term) = special else {
+    return Ok(None);
+  };
+  let factors = crate::functions::polynomial_ast::together::flatten_times_args(
+    std::slice::from_ref(&term),
+  );
+  let (functions, scale): (Vec<Expr>, Vec<Expr>) =
+    factors.into_iter().partition(|f| mentions(f) > 0);
+  let [Expr::FunctionCall { name, args }] = &functions[..] else {
+    return Ok(None);
+  };
+  let [z] = &args[..] else {
+    return Ok(None);
+  };
+  let scale = eval(&times(scale))?;
+  let whole = constant.0 == constant.1;
+  let half = constant.0 * 2 == constant.1;
+  let scale_is = |n, d| expr_to_rational(&scale) == Some((n, d));
+  let negated = |z: &Expr| eval(&call1("Simplify", neg(z.clone())));
+  let complement = match name.as_str() {
+    "Erfc" if whole && scale_is(1, 1) => call1("Erf", z.clone()),
+    "Erf" if whole && scale_is(1, 1) => call1("Erfc", z.clone()),
+    "Erfc" if whole && scale_is(1, 2) => {
+      div2(call1("Erfc", negated(z)?), int(2))
+    }
+    "Erf" if half && scale_is(1, 2) => div2(call1("Erfc", z.clone()), int(2)),
+    "ArcTan"
+      if whole
+        && let Some((
+          Expr::Identifier(base) | Expr::Constant(base),
+          exponent,
+        )) = crate::functions::symbolic_sums::as_power(z)
+          .as_ref()
+          .map(|(b, x)| (b.clone(), x.clone()))
+          .as_ref()
+        && base == "E"
+        && matches!(eval(&times2(scale.clone(), pi()))?, Expr::Integer(2)) =>
+    {
+      let inverse = pow2(id_expr("E"), negated(exponent)?);
+      times2(scale, call1("ArcTan", inverse))
+    }
+    _ => return Ok(None),
+  };
+  rest.push(complement);
+  eval(&plus(rest)).map(Some)
+}
+
+/// `head[dist, x]` computed by `compute`. A distribution with closed forms for
+/// a symbol only has them at an expression such as `2 x` as well: there `x`
+/// stands in place of the symbol.
+fn at_compound_point(
+  head: &str,
+  compute: fn(&[Expr]) -> Result<Expr, InterpreterError>,
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let value = compute(args)?;
+  let [dist @ Expr::FunctionCall { name, .. }, x] = args else {
+    return Ok(value);
+  };
+  if !matches!(&value, Expr::FunctionCall { name, args }
+    if name == head && args.len() == 2)
+    || matches!(x, Expr::Identifier(_) | Expr::List(_) | Expr::String(_))
+    || is_multivariate_distribution(name)
+    || try_eval_to_f64(x).is_some()
+    || crate::functions::predicate_ast::is_numeric_q(x)
+  {
+    return Ok(value);
+  }
+  let point = "$WoxiPoint$";
+  let at_symbol = compute(&[dist.clone(), id_expr(point)])?;
+  if crate::functions::dsolve_tools::mentions_head(&at_symbol, head) {
+    return Ok(value);
+  }
+  eval(&crate::syntax::substitute_variable(&at_symbol, point, x))
 }
 
 /// `HazardFunction[dist, x] = PDF[dist, x] / SurvivalFunction[dist, x]`.
@@ -2229,7 +2361,21 @@ pub fn inverse_survival_closed_form(
     | "ParetoDistribution"
     | "GumbelDistribution"
     | "LaplaceDistribution"
-    | "RayleighDistribution" => {
+    | "RayleighDistribution"
+    | "BinomialDistribution"
+    | "PoissonDistribution"
+    | "GeometricDistribution"
+    | "NegativeBinomialDistribution"
+    | "PascalDistribution"
+    | "BetaBinomialDistribution"
+    | "WaringYuleDistribution"
+    | "BenfordDistribution"
+    | "BetaNegativeBinomialDistribution"
+    | "HypergeometricDistribution"
+    | "LogSeriesDistribution"
+    | "PolyaAeppliDistribution"
+    | "SkellamDistribution"
+    | "DiscreteUniformDistribution" => {
       let one_minus_q = eval(&minus2(int(1), q.clone())).ok()?;
       quantile_distribution_closed_form(dist_name, dargs, &one_minus_q)
     }
@@ -3411,6 +3557,10 @@ fn is_multivariate_distribution(name: &str) -> bool {
 }
 
 pub fn cdf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  at_compound_point("CDF", cdf_ast_at_point, args)
+}
+
+fn cdf_ast_at_point(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let [dist, x] = args
     && let Some(value) =
       crate::functions::math_ast::process_slices::probability(dist, x, true)

@@ -16894,3 +16894,24 @@ Found with seed 1111:
 - `Default::notfound`.
 - `MaxLimit` and `MinLimit` of `2/Abs[Sin[x]]` at infinity.
 - `ComplexExpand[Abs[x + I y]^3]` splits the power.
+
+Found with seed 1112:
+
+- `Reduce` of linear systems with parameters: `{x y == a, x z == b}` for
+  `{y, z}` misses the branches for `a == 0`, and
+  `{a x + b y == 1, x - y == 2}` misses `a + b != 0`.
+- `Solve[{x^2 == a, x > 0}, x, Reals]` lists both roots without a condition,
+  and `Solve[x^3 == Pi && x > 0, x]` isn't a `Root` object.
+- `Quantile`, `Median`, `InterquartileRange` and `InverseSurvivalFunction`
+  of `BetaDistribution` and `PERTDistribution` with numbers are `Root`
+  objects.
+- `SurvivalFunction` and `HazardFunction` of `BetaBinomialDistribution`,
+  `HypergeometricDistribution` and `StudentTDistribution` with numbers, and
+  the moments of `BenfordDistribution`, `RiceDistribution` and
+  `UniformSumDistribution` with numbers.
+- `CoxianDistribution`, `HypoexponentialDistribution` and
+  `HyperexponentialDistribution` with equal rates or three and more stages.
+- `CDF[SkewNormalDistribution[0, 1, 1], x]` is written with `Erfc` alone.
+- `Integrate[x^9 Exp[-x^4], x]` is one fraction, and
+  `Integrate[x Exp[-x^4], {x, 0, 1}]` is written with `Erfc`.
+- `FindSequenceFunction` factors some sums only (`(n + 3 n^2)/2` stays).

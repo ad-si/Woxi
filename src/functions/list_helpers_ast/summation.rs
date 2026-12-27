@@ -1264,6 +1264,27 @@ pub fn product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(value) = doubling_product(args) {
     return Ok(value);
   }
+  // Without end, a factor of zero leaves zero, and a product that vanishes
+  // is a machine number where its factors are.
+  if let [body, Expr::List(spec)] = args
+    && let [Expr::Identifier(_), _, end] = &spec[..]
+    && crate::functions::calculus_ast::is_infinity(end)
+  {
+    let factor =
+      crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(body))?;
+    if matches!(factor, Expr::Integer(0) | Expr::Real(0.0)) {
+      return Ok(factor);
+    }
+    let product = product_ast_expanded(args)?;
+    return Ok(match product {
+      Expr::Integer(0)
+        if crate::functions::math_ast::contains_inexact_real(body) =>
+      {
+        Expr::Real(0.0)
+      }
+      product => product,
+    });
+  }
   product_ast_expanded(args)
 }
 

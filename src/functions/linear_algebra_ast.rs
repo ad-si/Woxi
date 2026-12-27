@@ -21259,6 +21259,9 @@ pub fn linear_solve_modulus_ast(
   let rows = a.len();
   let cols = a[0].len();
   if b_cols.iter().any(|b| b.len() != rows) {
+    crate::emit_message(
+      "LinearSolve::lslc: Coefficient matrix and target vector(s) or matrix do not have the same dimensions.",
+    );
     return Ok(la_unevaluated("LinearSolve", args));
   }
   let mut solutions: Vec<Vec<i128>> = Vec::new();
