@@ -3272,6 +3272,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         && let Expr::Identifier(flag) = replacement.as_ref()
         && (flag == "True" || flag == "False") =>
     {
+      if matches!(&args[0], Expr::Integer(0) | Expr::Identifier(_)) {
+        return Some(Ok(unevaluated(name, args)));
+      }
       if flag == "False" {
         return dispatch_math_functions(name, &args[..1]);
       }

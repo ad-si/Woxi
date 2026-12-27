@@ -4879,7 +4879,7 @@ pub fn find_divisions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let (min, max) = (rat_reduce(min.0, min.1), rat_reduce(max.0, max.1));
   // The ends may come in either order, and a single point is its own division.
-  if min == max && matches!(range[0], Expr::Integer(_)) {
+  if min == max {
     return Ok(Expr::List(vec![range[0].clone()].into()));
   }
   if rat_to_f64(min) > rat_to_f64(max) {

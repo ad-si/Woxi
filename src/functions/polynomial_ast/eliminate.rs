@@ -1133,7 +1133,8 @@ fn extract_leaf_coefficients(
 
   let var = &vars[var_idx];
   let coeffs_code = format!("CoefficientList[{poly_str}, {var}]");
-  let coeffs_str = crate::interpret(&coeffs_code)?;
+  // (What is no polynomial counts as a coefficient itself.)
+  let coeffs_str = crate::quietly(|| crate::interpret(&coeffs_code))?;
   let coeffs_expr = crate::syntax::string_to_expr(&coeffs_str)
     .unwrap_or(Expr::Identifier(coeffs_str));
 

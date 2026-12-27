@@ -2596,8 +2596,15 @@ pub fn dispatch_list_operations(
           let mut inner_args = Vec::with_capacity(args.len() - 1);
           inner_args.push(elem.clone());
           inner_args.extend(args[2..].iter().cloned());
-          match evaluate_function_call_ast("TakeList", &inner_args) {
+          match crate::quietly(|| {
+            evaluate_function_call_ast("TakeList", &inner_args)
+          }) {
             Ok(Expr::FunctionCall { ref name, .. }) if name == "TakeList" => {
+              crate::emit_message(&crate::syntax::format_message_slots(
+                "TakeList::iseqs: Cannot take list {} of sequence \
+                 specifications at level 2 of {}.",
+                &[&args[2], &args[0]],
+              ));
               return Some(Ok(unevaluated("TakeList", args)));
             }
             Ok(r) => rows.push(r),
@@ -4602,6 +4609,26 @@ pub fn dispatch_list_operations(
         ));
         return Some(Ok(unevaluated("SparseArray", args)));
       }
+      // What is neither a position nor a pattern gives no rank either.
+      if (args.len() == 1 || matches!(&args[1], Expr::Integer(_)))
+        && let Expr::List(rules) = &args[0]
+        && let Some(
+          rule @ (Expr::Rule { pattern, .. }
+          | Expr::RuleDelayed { pattern, .. }),
+        ) = rules.first()
+        && matches!(pattern.as_ref(), Expr::Identifier(_))
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "SparseArray::pos: The left-hand side of {} in {} is not a position \
+           or pattern that will match a position.",
+          &[rule, &args[0]],
+        ));
+        return Some(Ok(unevaluated("SparseArray", args)));
+      }
+      if let Some(message) = sparse_array_list_value(&args[0]) {
+        crate::emit_message(&message);
+        return Some(Ok(unevaluated("SparseArray", args)));
+      }
       // A rule whose position cannot lie inside the given dimensions is
       // reported with SparseArray::posd and the call stays unevaluated.
       if args.len() >= 2
@@ -6056,6 +6083,31 @@ pub fn dispatch_list_operations(
       }
       // Empty list, non-list, or non-numeric entries: leave unevaluated.
       return Some(Ok(unevaluated(name, args)));
+    }
+    // The third argument is the kind of array to make.
+    "ConstantArray"
+      if args.len() == 3
+        && crate::functions::predicate_ast::is_numeric_q(&args[2]) =>
+    {
+      let is_size = |e: &Expr| matches!(e, Expr::Integer(n) if *n >= 0);
+      let sizes = match &args[1] {
+        Expr::List(sizes) => sizes.to_vec(),
+        one => vec![one.clone()],
+      };
+      crate::emit_message(&if sizes.iter().all(is_size) {
+        crate::syntax::format_message_slots(
+          "ConstantArray::targ: Argument {} at position 3 should be a list \
+           or sparse array.",
+          &[&args[2]],
+        )
+      } else {
+        crate::syntax::format_message_slots(
+          "ConstantArray::ilsmn: Single or list of non-negative \
+           machine-sized integers expected at position 2 of {}.",
+          &[&unevaluated("ConstantArray", args)],
+        )
+      });
+      return Some(Ok(unevaluated("ConstantArray", args)));
     }
     "ConstantArray" if args.len() == 2 => {
       return Some(list_helpers_ast::constant_array_ast(&args[0], &args[1]));
@@ -9086,6 +9138,7 @@ pub fn dispatch_list_operations(
         block: &Expr,
         pad: &Expr,
         block_idx: &mut Vec<usize>,
+        position: &mut Vec<usize>,
         is_scalar_block: bool,
       ) -> Expr {
         if dims.is_empty() {
@@ -9100,27 +9153,63 @@ pub fn dispatch_list_operations(
         for i in 0..n {
           if i >= ax.left_pad && i < ax.left_pad + ax.effective_k {
             block_idx.push(ax.block_start + (i - ax.left_pad));
+            position.push(i);
             out.push(build(
               &dims[1..],
               &axes[1..],
               block,
               pad,
               block_idx,
+              position,
               is_scalar_block,
             ));
+            position.pop();
             block_idx.pop();
           } else {
-            out.push(pad_block(&dims[1..], pad));
+            position.push(i);
+            out.push(pad_block(&dims[1..], pad, position));
+            position.pop();
           }
         }
         Expr::List(out.into())
       }
-      fn pad_block(dims: &[usize], pad: &Expr) -> Expr {
+      // A padding given as an array is repeated from the first corner on; one
+      // of fewer dimensions lies along the last ones.
+      fn pad_block(
+        dims: &[usize],
+        pad: &Expr,
+        position: &mut Vec<usize>,
+      ) -> Expr {
         if dims.is_empty() {
-          return pad.clone();
+          let rank = {
+            let mut rank = 0;
+            let mut inner = pad;
+            while let Expr::List(items) = inner
+              && let Some(first) = items.first()
+            {
+              rank += 1;
+              inner = first;
+            }
+            rank
+          };
+          let mut cell = pad;
+          for &i in &position[position.len().saturating_sub(rank)..] {
+            match cell {
+              Expr::List(items) if !items.is_empty() => {
+                cell = &items[i % items.len()];
+              }
+              _ => break,
+            }
+          }
+          return cell.clone();
         }
-        let inner = pad_block(&dims[1..], pad);
-        Expr::List(vec![inner; dims[0]].into())
+        let mut row = Vec::with_capacity(dims[0]);
+        for i in 0..dims[0] {
+          position.push(i);
+          row.push(pad_block(&dims[1..], pad, position));
+          position.pop();
+        }
+        Expr::List(row.into())
       }
       let is_scalar = !matches!(a, Expr::List(_));
       let mut block_idx = Vec::with_capacity(dims.len());
@@ -9130,6 +9219,7 @@ pub fn dispatch_list_operations(
         &a,
         &pad,
         &mut block_idx,
+        &mut Vec::new(),
         is_scalar,
       )));
     }
@@ -13277,24 +13367,28 @@ fn sparse_array_misplaced_rule<'a>(
   };
   let index_ok =
     |i: i128, d: i128| (1..=d).contains(&i) || (-d..=-1).contains(&i);
+  // (A sum or a plain symbol is no index, unless it holds a pattern.)
+  let index_bad = |p: &Expr, d: i128| match p {
+    Expr::Integer(i) => !index_ok(*i, d),
+    Expr::Identifier(_) => true,
+    Expr::FunctionCall { name, .. } => {
+      matches!(name.as_str(), "Plus" | "Times" | "Power")
+        && !crate::evaluator::pattern_matching::contains_pattern(p)
+    }
+    _ => false,
+  };
   let rank = sparse_rules_rank(&rules);
   let position_bad = |position: &Expr| match position {
     Expr::Integer(i) => dims.len() != 1 || !index_ok(*i, dims[0]) || rank > 1,
     // No other number is a position.
     e if crate::functions::predicate_ast::is_numeric_q(e) => true,
     Expr::List(position) if let Some(d) = scalar_dim => {
-      position.len() != rank
-        || position
-          .iter()
-          .any(|p| matches!(p, Expr::Integer(i) if !index_ok(*i, d)))
+      position.len() != rank || position.iter().any(|p| index_bad(p, d))
     }
     Expr::Identifier(_) => true,
     Expr::List(position) => {
       position.len() != dims.len()
-        || position
-          .iter()
-          .zip(&dims)
-          .any(|(p, d)| matches!(p, Expr::Integer(i) if !index_ok(*i, *d)))
+        || position.iter().zip(&dims).any(|(p, d)| index_bad(p, *d))
     }
     _ => false,
   };
@@ -13316,6 +13410,65 @@ fn sparse_array_misplaced_rule<'a>(
       Expr::List(positions) if positions.is_empty() => false,
       other => position_bad(other),
     }
+  })
+}
+
+/// What is wrong with a list given as the value of a position: a single
+/// position takes no list, and a list of positions takes one of its length.
+fn sparse_array_list_value(rules: &Expr) -> Option<String> {
+  // `{3, 1} -> {5, 6}` lists the positions of a vector.
+  if let Expr::Rule {
+    pattern,
+    replacement,
+  } = rules
+    && let (Expr::List(positions), Expr::List(values)) =
+      (pattern.as_ref(), replacement.as_ref())
+    && positions.len() == values.len()
+  {
+    return None;
+  }
+  let rules: Vec<&Expr> = match rules {
+    Expr::List(items) => items.iter().collect(),
+    rule @ Expr::Rule { .. } => vec![rule],
+    _ => return None,
+  };
+  rules.into_iter().find_map(|rule| {
+    let Expr::Rule {
+      pattern,
+      replacement,
+    } = rule
+    else {
+      return None;
+    };
+    let Expr::List(values) = replacement.as_ref() else {
+      return None;
+    };
+    let is_index = |e: &Expr| matches!(e, Expr::Integer(_));
+    let single = match pattern.as_ref() {
+      Expr::Integer(_) => true,
+      Expr::List(position) if position.iter().all(is_index) => {
+        !position.is_empty()
+      }
+      Expr::List(positions)
+        if positions
+          .iter()
+          .all(|p| matches!(p, Expr::List(p) if p.iter().all(is_index)))
+          && positions.len() != values.len() =>
+      {
+        false
+      }
+      _ => return None,
+    };
+    Some(crate::syntax::format_message_slots(
+      if single {
+        "SparseArray::valnl: The value specified by the rule {} should not \
+         be a List."
+      } else {
+        "SparseArray::rule1: The rule {} is not of the form indices -> \
+         values."
+      },
+      &[rule],
+    ))
   })
 }
 

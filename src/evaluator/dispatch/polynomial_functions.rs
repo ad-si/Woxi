@@ -1348,7 +1348,7 @@ pub fn dispatch_polynomial_functions(
       return Some(Ok(unevaluated(name, args)));
     }
     // Over the reals and integers, no constant may be complex.
-    "Reduce"
+    "Reduce" | "Solve" | "NSolve" | "FindInstance"
       if args.len() == 3
         && let Expr::Identifier(domain) = &args[2]
         && (domain == "Reals" || domain == "Integers")
@@ -1357,7 +1357,7 @@ pub fn dispatch_polynomial_functions(
     {
       crate::emit_message(&crate::syntax::format_message_slots(
         &format!(
-          "Reduce::nddc: The system {{}} contains a nonreal constant {{}}. \
+          "{name}::nddc: The system {{}} contains a nonreal constant {{}}. \
            With the domain {domain} specified, all constants should be real."
         ),
         &[&args[0], &constant],

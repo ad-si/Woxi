@@ -38,7 +38,35 @@ fn frac_to_expr(f: Frac) -> Expr {
   }
 }
 
+/// `Convolve[f, g, x, y]`; what has no closed form of its own is taken apart
+/// term by term.
 pub fn convolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let result = convolve_whole(args)?;
+  if args.len() < 4
+    || !matches!(&result, Expr::FunctionCall { name, .. } if name == "Convolve")
+  {
+    return Ok(result);
+  }
+  for i in 0..2 {
+    let terms =
+      crate::functions::polynomial_ast::collect_additive_terms(&args[i]);
+    if terms.len() < 2 {
+      continue;
+    }
+    let parts = terms
+      .into_iter()
+      .map(|term| {
+        let mut part = args.to_vec();
+        part[i] = term;
+        crate::evaluator::evaluate_function_call_ast("Convolve", &part)
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+    return crate::evaluator::evaluate_function_call_ast("Plus", &parts);
+  }
+  Ok(result)
+}
+
+fn convolve_whole(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = |args: &[Expr]| unevaluated("Convolve", args);
   if args.len() < 4 {
     return Ok(unevaluated(args));

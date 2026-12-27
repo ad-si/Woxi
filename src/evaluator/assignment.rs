@@ -5293,9 +5293,9 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
   if raw || get_builtin_attributes(&head).contains(Attributes::Protected) {
     let rhs_value = evaluate_expr_to_expr(rhs)?;
     crate::emit_message(&if raw {
-      format!(
+      crate::syntax::format_message_slots(
         "Set::setraw: Cannot assign to raw object {}.",
-        expr_to_string(lhs)
+        &[lhs],
       )
     } else {
       crate::syntax::format_message_with_expr(

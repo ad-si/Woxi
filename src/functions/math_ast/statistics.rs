@@ -11464,6 +11464,17 @@ crate::syntax::MessagePiece::Text(" is expected to be a non-negative number less
     return Ok(Expr::List(results.into()));
   }
 
+  if head.starts_with("Trimmed")
+    && elems.iter().any(|e| try_eval_to_f64(e).is_none())
+    && !elems.iter().all(|e| matches!(e, Expr::List(_)))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::arg1: The first argument "),
+      &args[0],
+      " is expected to be a real numeric vector or matrix.",
+    ));
+    return uneval();
+  }
   let mut sorted: Vec<Expr> = elems.to_vec();
   sorted.sort_by(|a, b| {
     let (a, b) = (

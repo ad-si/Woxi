@@ -3155,6 +3155,11 @@ pub(crate) fn check_arg_count_with_message(
     if n >= min && (max == usize::MAX || n <= max) {
       return None; // arg count is valid
     }
+    // The forms these evaluate to, looked at again.
+    if name == "BezierFunction" && n == 7 || name == "BSplineFunction" && n == 9
+    {
+      return None;
+    }
     max
   };
 

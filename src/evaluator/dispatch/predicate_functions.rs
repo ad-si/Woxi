@@ -2258,6 +2258,7 @@ fn vector_order_ast(name: &str, arg: &Expr) -> Result<Expr, InterpreterError> {
   if vecs.len() < 2 {
     return unevaluated();
   }
+  let is_number = crate::functions::predicate_ast::is_numeric_q;
   let mut any_false = false;
   let mut any_symbolic = false;
   // Compare a single scalar pair, recording whether it is False or symbolic.
@@ -2281,6 +2282,10 @@ fn vector_order_ast(name: &str, arg: &Expr) -> Result<Expr, InterpreterError> {
       // Two vectors: compare element-wise (mismatched lengths are False).
       (Expr::List(u), Expr::List(v)) => {
         if u.len() != v.len() {
+          // Symbols may still stand for something of the right length.
+          if u.iter().chain(v.iter()).any(|e| !is_number(e)) {
+            return unevaluated();
+          }
           any_false = true;
           continue;
         }
@@ -2288,8 +2293,21 @@ fn vector_order_ast(name: &str, arg: &Expr) -> Result<Expr, InterpreterError> {
           compare(a, b, &mut any_false, &mut any_symbolic)?;
         }
       }
-      // A mix of a vector and a scalar is not a valid comparison.
-      (Expr::List(_), _) | (_, Expr::List(_)) => return unevaluated(),
+      // A number is compared with every element of a vector of numbers.
+      (Expr::List(u), number) | (number, Expr::List(u)) => {
+        if !is_number(number) || !u.iter().all(is_number) {
+          return unevaluated();
+        }
+        let vector_first = matches!(&window[0], Expr::List(_));
+        for a in u {
+          let (left, right) = if vector_first {
+            (a, number)
+          } else {
+            (number, a)
+          };
+          compare(left, right, &mut any_false, &mut any_symbolic)?;
+        }
+      }
       // Two scalars: a chained scalar comparison.
       (a, b) => compare(a, b, &mut any_false, &mut any_symbolic)?,
     }

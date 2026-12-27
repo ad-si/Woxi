@@ -4500,6 +4500,130 @@ fn try_binomial_theorem_sum(
   Some(times(vec![constant, result]))
 }
 
+/// The sum of [`try_binomial_theorem_sum`] from a later term on: the whole one
+/// without its first terms.
+fn try_late_binomial_theorem_sum(
+  body: &Expr,
+  var_name: &str,
+  min: i128,
+  max_expr: &Expr,
+) -> Option<Expr> {
+  let whole = try_binomial_theorem_sum(body, var_name, 0, max_expr)?;
+  let whole = sum_ev(whole);
+  let whole =
+    if crate::functions::math_ast::expr_contains_head(&whole, "KroneckerDelta")
+    {
+      Expr::Integer(0)
+    } else {
+      whole
+    };
+  let mut terms = vec![whole];
+  for k in 0..min {
+    terms.push(times2(
+      Expr::Integer(-1),
+      sum_ev(call1(
+        "FunctionExpand",
+        crate::syntax::substitute_variable(body, var_name, &Expr::Integer(k)),
+      )),
+    ));
+  }
+  // Powers `b^(n + m)` count as multiples of `b^n` when factored.
+  let sum = sum_ev(call1("Expand", plus(terms)));
+  let mut powers = Vec::new();
+  let split = split_number_powers(&sum, &mut powers);
+  let mut result = sum_factored(sum_ev(call1("Together", split)));
+  for (i, (base, exponent)) in powers.into_iter().enumerate() {
+    result = crate::syntax::substitute_variable(
+      &result,
+      &power_placeholder(i),
+      &pow2(Expr::Integer(base), exponent),
+    );
+  }
+  Some(result)
+}
+
+fn power_placeholder(i: usize) -> String {
+  // (Sorted before the other variables, as the leading one.)
+  format!("$$power{i}")
+}
+
+/// `e` with every power `b^(m + c u)` of an integer `b` as `b^m` times a
+/// placeholder for `(b^c)^u`, listed in `powers`.
+fn split_number_powers(e: &Expr, powers: &mut Vec<(i128, Expr)>) -> Expr {
+  if let Some((base, exponent)) = crate::functions::symbolic_sums::as_power(e)
+    && let Some((p, q @ 2..)) = expr_to_rational(&base)
+    && p > 0
+    && expr_to_rational(&exponent).is_none()
+  {
+    let below = sum_ev(times2(Expr::Integer(-1), exponent.clone()));
+    return times2(
+      split_number_powers(&pow2(Expr::Integer(p), exponent), powers),
+      split_number_powers(&pow2(Expr::Integer(q), below), powers),
+    );
+  }
+  if let Some((Expr::Integer(base), exponent)) =
+    crate::functions::symbolic_sums::as_power(e)
+    && base > 1
+    && !matches!(exponent, Expr::Integer(_))
+    && expr_to_rational(&exponent).is_none()
+  {
+    let mut number = 0;
+    let mut rest = Vec::new();
+    for term in crate::functions::polynomial_ast::collect_additive_terms(
+      &sum_ev(call1("Expand", exponent)),
+    ) {
+      match term {
+        Expr::Integer(m) => number += m,
+        other => rest.push(other),
+      }
+    }
+    let mut factors =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(
+        &sum_ev(plus(rest)),
+      );
+    let coefficient = match factors.first() {
+      Some(Expr::Integer(c)) if *c != 0 => {
+        let c = *c;
+        factors.remove(0);
+        c
+      }
+      _ => 1,
+    };
+    let whole = u32::try_from(coefficient.unsigned_abs())
+      .ok()
+      .and_then(|c| base.checked_pow(c));
+    if let Some(whole) = whole {
+      let exponent = sum_ev(times(factors));
+      let i = powers
+        .iter()
+        .position(|(b, u)| {
+          *b == whole && crate::evaluator::expr_equal(u, &exponent)
+        })
+        .unwrap_or_else(|| {
+          powers.push((whole, exponent));
+          powers.len() - 1
+        });
+      return times2(
+        pow2(Expr::Integer(base), Expr::Integer(number)),
+        pow2(
+          id_expr(&power_placeholder(i)),
+          Expr::Integer(coefficient.signum()),
+        ),
+      );
+    }
+  }
+  match e {
+    Expr::FunctionCall { name, args } => call(
+      name,
+      args
+        .iter()
+        .map(|a| split_number_powers(a, powers))
+        .collect(),
+    ),
+    other => other.clone(),
+  }
+}
+
 /// The symbols an index limit is written with.
 fn iteration_free_symbols(e: &Expr) -> Vec<String> {
   match &sum_ev(call1("Variables", e.clone())) {
@@ -4660,6 +4784,13 @@ fn try_symbolic_sum(
       try_binomial_theorem_sum(body, var_name, min, max_expr)
   {
     return Ok(Some(crate::evaluator::evaluate_expr_to_expr(&result)?));
+  }
+
+  if let Some(min @ 1..=20) = min_concrete
+    && let Some(result) =
+      try_late_binomial_theorem_sum(body, var_name, min, max_expr)
+  {
+    return Ok(Some(result));
   }
 
   // Sum[k^s, {k, 1, n}] = Faulhaber's formula, for any concrete positive

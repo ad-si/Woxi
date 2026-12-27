@@ -13188,6 +13188,37 @@ pub fn threshold_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // be a bare numeric threshold (Hard) or a method spec
   // {"Hard"|"Soft"|"PiecewiseGarrote", delta}. The "Firm" method and any
   // unknown spec are left unevaluated. The threshold value must be numeric.
+  // A method is known by its name; any other word or thing is none.
+  if let Some(spec) = args.get(1)
+    && crate::functions::math_ast::try_eval_to_f64(spec).is_none()
+    && let Some(name) = match spec {
+      Expr::List(items) => items.first(),
+      other => Some(other),
+    }
+    && !matches!(name, Expr::String(s) if matches!(
+      s.as_str(),
+      "Hard" | "Firm" | "Soft" | "PiecewiseGarrote" | "Hyperbola"
+        | "SmoothGarrote" | "LargestValues"
+    ))
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "Threshold::method: Method \"{}\" is not a valid method.",
+      &[name],
+    ));
+    return Ok(unevaluated());
+  }
+  // The name alone goes with the default threshold.
+  let named_only = match args.get(1) {
+    Some(name @ Expr::String(_)) => Some(name),
+    Some(Expr::List(spec)) if spec.len() == 1 => spec.first(),
+    _ => None,
+  };
+  if let Some(name @ Expr::String(method)) = named_only
+    && method != "LargestValues"
+  {
+    let spec = Expr::List(vec![name.clone(), Expr::Real(1e-10)].into());
+    return threshold_ast(&[args[0].clone(), spec]);
+  }
   let (method, threshold): (ThreshMethod, Expr) = if args.len() == 2 {
     if let Expr::List(spec) = &args[1] {
       let number =
@@ -13343,6 +13374,12 @@ enum ThreshMethod {
 /// `Sqrt[7]/2`) and inexact inputs reduce to a machine real — matching
 /// wolframscript. The caller (`apply`) handles real-promotion of the array.
 fn threshold_one_method(x: &Expr, t: &Expr, method: ThreshMethod) -> Expr {
+  // Nothing lies below a negative threshold.
+  if matches!(method, ThreshMethod::Hard)
+    && crate::functions::math_ast::try_eval_to_f64(t).is_some_and(|t| t < 0.0)
+  {
+    return x.clone();
+  }
   // Helper constructors for the symbolic forms.
   let pow = |b: Expr, e: i128| pow(b, Expr::Integer(e));
   let abs_x = call1("Abs", x.clone());

@@ -2358,6 +2358,86 @@ fn integrate_over_symbolic_power(
   Some(ev(&restore(&result, fresh, &base, k)))
 }
 
+/// A rule, or a list holding one at some level.
+fn is_rule_or_rules(e: &Expr) -> bool {
+  match e {
+    Expr::List(items) => items.iter().any(is_rule_or_rules),
+    other => crate::syntax::is_rule_expr(other),
+  }
+}
+
+/// `If[c, a, b]`, times other factors, with a condition free of the variable:
+/// the integrals of both formulas as a `Piecewise`.
+fn integrate_parameter_switch(args: &[Expr]) -> Option<Expr> {
+  let [f, spec] = args else {
+    return None;
+  };
+  let (variable, definite) = match spec {
+    Expr::Identifier(v) => (v, false),
+    Expr::List(range) => match range.first() {
+      Some(Expr::Identifier(v)) => (v, true),
+      _ => return None,
+    },
+    _ => return None,
+  };
+  if is_constant_wrt(f, variable) || !expr_contains_head(f, "If") {
+    return None;
+  }
+  let mut factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(f);
+  let position = factors.iter().position(|factor| {
+    matches!(factor, Expr::FunctionCall { name, args }
+      if name == "If" && matches!(args.len(), 2 | 3)
+        && is_constant_wrt(&args[0], variable))
+  })?;
+  let switch = factors.remove(position);
+  let Expr::FunctionCall { args: parts, .. } = &switch else {
+    return None;
+  };
+  let integral = |branch: &Expr| {
+    let mut product = factors.clone();
+    product.push(branch.clone());
+    crate::evaluator::evaluate_function_call_ast(
+      "Integrate",
+      &[
+        crate::evaluator::evaluate_expr_to_expr(&times(product)).ok()?,
+        spec.clone(),
+      ],
+    )
+    .ok()
+    .filter(|e| !expr_contains_head(e, "Integrate"))
+  };
+  let condition = &parts[0];
+  let when_true = integral(&parts[1])?;
+  let when_false = match parts.get(2) {
+    Some(branch) => integral(branch)?,
+    None => Expr::Integer(0),
+  };
+  if crate::evaluator::expr_equal(&when_true, &when_false) {
+    return Some(when_true);
+  }
+  // A primitive belongs to the closed condition first.
+  let strict = matches!(condition, Expr::Comparison { operators, .. }
+  if operators.iter().all(|o| matches!(
+    o,
+    ComparisonOp::Greater | ComparisonOp::Less
+  )));
+  let (value, condition, otherwise) =
+    if !definite && strict && !matches!(when_false, Expr::Integer(0)) {
+      (when_false, call1("Not", condition.clone()), when_true)
+    } else {
+      (when_true, condition.clone(), when_false)
+    };
+  crate::evaluator::evaluate_expr_to_expr(&call(
+    "Piecewise",
+    vec![
+      Expr::List(vec![Expr::List(vec![value, condition].into())].into()),
+      otherwise,
+    ],
+  ))
+  .ok()
+}
+
 pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let _nesting = crate::functions::integrate_refusals::Nesting::enter();
   if args.len() < 2 {
@@ -2410,6 +2490,10 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       crate::syntax::MessagePiece::Text(".".to_string()),
     ]));
     return Ok(unevaluated("Integrate", args));
+  }
+
+  if let Some(result) = integrate_parameter_switch(args) {
+    return Ok(result);
   }
 
   // Erf[a, b] is Erf[b] - Erf[a].
@@ -12345,7 +12429,7 @@ fn integrate_rational_hermite(
   };
   let apply = |e: Expr| eval("ReplaceAll", vec![e, solution.clone()]);
   // Factored, as wolframscript writes it: `(t*(5 + 3*t^2))/(8*(1 + t^2)^2)`.
-  let rational = eval("Factor", vec![apply(div2(p1, q1))?])?;
+  let rational = eval("Factor", vec![apply(div2(p1, q1.clone()))?])?;
   let rest = eval("Together", vec![apply(div2(p2, q2))?])?;
   let prefix = format!("{var}$hermite");
   let unresolved = |e: &Expr| {
@@ -12361,14 +12445,176 @@ fn integrate_rational_hermite(
   if unresolved(&rational) || unresolved(&rest) {
     return None;
   }
+  let rest = if matches!(rest, Expr::Integer(0)) {
+    None
+  } else {
+    Some(integrate(&rest, var)?)
+  };
+  if matches!(quotient, Expr::Integer(0))
+    && let Some(rest) = &rest
+    && let Some(whole) =
+      over_common_denominator(&rational, &q1, &den, rest, var)
+  {
+    return Some(whole);
+  }
   let mut parts = vec![rational];
   if !matches!(quotient, Expr::Integer(0)) {
     parts.push(integrate(&quotient, var)?);
   }
-  if !matches!(rest, Expr::Integer(0)) {
-    parts.push(integrate(&rest, var)?);
-  }
+  parts.extend(rest);
   crate::evaluator::evaluate_expr_to_expr(&plus(parts)).ok()
+}
+
+/// The two parts of the integral over a power `q^k` of a square-free
+/// polynomial, `rational` and the sum of logarithms and arc tangents `rest`,
+/// over the common denominator of their numbers:
+/// `((3 x)/(1 + x^3) + 2 Sqrt[3] ArcTan[…] + 2 Log[1 + x] - Log[…])/9`.
+/// `None` where wolframscript keeps the two apart: next to a quadratic whose
+/// two terms have different numbers.
+fn over_common_denominator(
+  rational: &Expr,
+  repeated: &Expr,
+  den: &Expr,
+  rest: &Expr,
+  var: &str,
+) -> Option<Expr> {
+  use crate::functions::polynomial_ast::{
+    collect_additive_terms, collect_multiplicative_factors, contains_var,
+  };
+  let eval = |name: &str, args: Vec<Expr>| {
+    crate::evaluator::evaluate_function_call_ast(name, &args).ok()
+  };
+  let x = id_expr(var);
+  let int = Expr::Integer;
+  // den = c q^k with q square-free.
+  let squarefree = eval("FactorSquareFreeList", vec![den.clone()])?;
+  let Expr::List(factors) = &squarefree else {
+    return None;
+  };
+  let mut power = None;
+  for factor in factors {
+    let Expr::List(pair) = factor else {
+      return None;
+    };
+    let [q, Expr::Integer(k)] = &pair[..] else {
+      return None;
+    };
+    if contains_var(q, var) {
+      if power.is_some() {
+        return None;
+      }
+      power = Some((q.clone(), *k));
+    }
+  }
+  let (q, k) = power?;
+  if k < 2
+    || matches!(
+      &eval("ReplaceAll", vec![q.clone(), rule_expr(x.clone(), int(0))])?,
+      Expr::Integer(0)
+    )
+  {
+    return None;
+  }
+  let q = eval("Expand", vec![q])?;
+  // rational = r x^m p/q^(k - 1)
+  let denominator = pow2(q, int(k - 1));
+  let numerator =
+    eval("Cancel", vec![times2(rational.clone(), repeated.clone())])?;
+  let scale =
+    eval("Cancel", vec![div2(repeated.clone(), denominator.clone())])?;
+  let numerator = eval("Expand", vec![div2(numerator, scale)])?;
+  let coefficients = eval("CoefficientList", vec![numerator, x.clone()])?;
+  let Expr::List(coefficients) = &coefficients else {
+    return None;
+  };
+  let coefficients: Vec<(i128, i128)> = coefficients
+    .iter()
+    .map(expr_to_rational)
+    .collect::<Option<_>>()?;
+  let shift = coefficients.iter().position(|c| c.0 != 0)?;
+  let common = coefficients.iter().fold(1, |d, c| lcm_i128(d, c.1));
+  let whole: Vec<i128> =
+    coefficients.iter().map(|c| c.0 * (common / c.1)).collect();
+  let mut content = whole.iter().copied().fold(0, gcd_i128);
+  if *whole.last()? < 0 {
+    content = -content;
+  }
+  let g = gcd_i128(content, common);
+  let first = (content / g, common / g);
+  let primitive = eval(
+    "Plus",
+    whole[shift..]
+      .iter()
+      .enumerate()
+      .map(|(i, c)| times2(int(c / content), pow2(x.clone(), int(i as i128))))
+      .collect(),
+  )?;
+  let fraction = times(vec![
+    pow2(x.clone(), int(shift as i128)),
+    primitive,
+    pow2(denominator, int(-1)),
+  ]);
+  // Each other term is a rational number times square roots of integers
+  // times a function.
+  let expanded = eval("Expand", vec![rest.clone()])?;
+  let mut terms = vec![(first, fraction)];
+  let mut radical = false;
+  for term in collect_additive_terms(&expanded) {
+    let (mut p, mut d) = (1_i128, 1_i128);
+    let mut others = Vec::new();
+    for factor in collect_multiplicative_factors(&term) {
+      if let Some((n, m)) = expr_to_rational(&factor) {
+        p = p.checked_mul(n)?;
+        d = d.checked_mul(m)?;
+      } else if contains_var(&factor, var) {
+        others.push(factor);
+      } else {
+        let (base, exponent) =
+          crate::functions::symbolic_sums::as_power(&factor)?;
+        let Expr::Integer(base) = base else {
+          return None;
+        };
+        match expr_to_rational(&exponent)? {
+          (1, 2) => {}
+          (-1, 2) => d = d.checked_mul(base)?,
+          _ => return None,
+        }
+        radical = true;
+        others.push(call1("Sqrt", int(base)));
+      }
+    }
+    let g = gcd_i128(p, d);
+    terms.push(((p / g, d / g), times(others)));
+  }
+  if terms.len() == 2 {
+    let equal = terms[0].0 == terms[1].0;
+    let radical_inside = radical || contains_radical(&terms[1].1);
+    if radical_inside || k == 2 && (!equal || terms[0].0.0 < 0) {
+      return None;
+    }
+  }
+  let common = terms.iter().fold(1, |d, ((_, m), _)| lcm_i128(d, *m));
+  let sum = eval(
+    "Plus",
+    terms
+      .into_iter()
+      .map(|((p, m), e)| times2(int(p * (common / m)), e))
+      .collect(),
+  )?;
+  eval("Times", vec![make_rational(1, common), sum])
+}
+
+/// Whether a square root of a number stands in `e`.
+fn contains_radical(e: &Expr) -> bool {
+  if let Some((base, exponent)) = crate::functions::symbolic_sums::as_power(e)
+    && matches!(base, Expr::Integer(_))
+    && !matches!(exponent, Expr::Integer(_))
+  {
+    return true;
+  }
+  crate::syntax::expr_children(e)
+    .into_iter()
+    .any(contains_radical)
 }
 
 fn try_integrate_rational_by_factors(
@@ -22881,6 +23127,14 @@ fn has_poles_towards_infinity(e: &Expr, var: &str) -> bool {
 }
 
 pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // Rules have no limit, unless they do not change at all.
+  if let [f, Expr::Rule { pattern, .. }, ..] = args
+    && let Expr::Identifier(var) = pattern.as_ref()
+    && is_rule_or_rules(f)
+    && is_constant_wrt(f, var)
+  {
+    return Ok(f.clone());
+  }
   if let Some(limit) = limit_along_direction(args)? {
     return Ok(limit);
   }

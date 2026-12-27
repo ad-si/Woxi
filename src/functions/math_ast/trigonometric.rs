@@ -5270,7 +5270,7 @@ fn hyperbolic_of_log(
     }
     _ => return None,
   };
-  // When `u` is a power with a non-integer exponent (e.g. Sqrt[2] =
+  // When `u` is a power of a number with a non-integer exponent (e.g. Sqrt[2] =
   // 2^(1/2)), wolframscript first rewrites Log[u] = exponent*Log[base]
   // (so Sinh[Log[Sqrt[2]]] stays as Sinh[Log[2]/2]). Woxi does not perform
   // that Log-of-power extraction, so firing here would yield a value-correct
@@ -5278,16 +5278,17 @@ fn hyperbolic_of_log(
   let exponent = match u {
     Expr::BinaryOp {
       op: B::Power,
+      left,
       right,
-      ..
-    } => Some(right.as_ref()),
+    } => Some((left.as_ref(), right.as_ref())),
     Expr::FunctionCall { name: n, args } if n == "Power" && args.len() == 2 => {
-      Some(&args[1])
+      Some((&args[0], &args[1]))
     }
     _ => None,
   };
-  if let Some(exp) = exponent
-    && !matches!(exp, Expr::Integer(_))
+  if let Some((base, exponent)) = exponent
+    && !matches!(exponent, Expr::Integer(_))
+    && crate::functions::predicate_ast::is_numeric_q(base)
   {
     return None;
   }

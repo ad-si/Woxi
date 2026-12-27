@@ -17158,3 +17158,32 @@ Found with seed 1116:
 - `FullSimplify[Gamma[x + 1] == x Gamma[x]]` is `True`, and equations keep
   their terms positive on both sides: `FullSimplify[1/a - 1/b == c]` is
   `b^(-1) + c == a^(-1)`.
+
+Found with seed 1117:
+
+- `LinearSolve[m]` and `LinearSolve[m, {}]` give a `LinearSolveFunction`.
+- `Thread::tdlen` for a sparse array and a list of other length is reported
+  once, and a sum of two sparse arrays of different dimensions is computed
+  instead of reported.
+- `GraphEmbedding` with `"CircularEmbedding"` puts two vertices at
+  `{1., 0.}` and `{-1., 0.}`.
+- The last digit of `RealDigits` of machine numbers in bases such as 5 and 8.
+- `Integrate[Sin[x^(-3)], x]`, `Integrate[Cos[x^(-3)], x]` and higher powers
+  are written with `Gamma`.
+- `Integrate[1/((x - 1)^2 (x + 1)), x]` has `Log[-1 + x]`, and
+  `Integrate[1/(x^3 + 2)^2, x]` radicals instead of `RootSum`.
+- `Integrate[1/((1 + x^2)^2 Sqrt[1 - x^2]), x]` is over a common denominator.
+- `Integrate[InverseGudermannian[x], x]` is written with `PolyLog`.
+- `LogLikelihood` of `ParetoDistribution`, of
+  `InverseGaussianDistribution` and the order of the terms for
+  `MaxwellDistribution` and `LogNormalDistribution`.
+- `HazardFunction` of `NegativeMultinomialDistribution` and
+  `MultivariatePoissonDistribution` at the origin.
+- `BooleanCountingFunction[{1, 2}, {a, b, c}]` has four terms.
+- `NSolve` with machine numbers in equations and inequalities reports
+  `NSolve::ratnz`.
+- `FoldPair` reports `FoldPair::pair` for functions giving no pair.
+- `SolveAlways[a Sin[x] == 0, x]` also gives `Sin[x] -> 0`.
+- `DSolve[{y'[x] == Csc[x] y[x]^2, y[0] == 1}, y[x], x]` is `{}` with
+  `DSolve::bvnul`.
+- `Activate[Inactive[Integrate, Integrate][x^12, x]]` integrates.

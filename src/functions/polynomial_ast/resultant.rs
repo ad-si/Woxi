@@ -203,6 +203,15 @@ pub(super) fn reduce_coeffs_modulus(
 /// reproduces wolframscript for every degree combination (m < n needs
 /// no swap or sign factor).
 pub fn subresultants_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // The coefficients are given as polynomials multiplied out.
+  let result = principal_subresultants(args)?;
+  if matches!(&result, Expr::List(_)) {
+    return super::expand_ast(&[result]);
+  }
+  Ok(result)
+}
+
+fn principal_subresultants(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = |args: &[Expr]| unevaluated("Subresultants", args);
   // A `Modulus -> p` option computes over GF(p) with the reduced inputs
   // (degrees drop where leading coefficients vanish mod p). Entries are

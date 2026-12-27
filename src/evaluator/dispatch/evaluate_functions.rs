@@ -4674,6 +4674,20 @@ fn evaluate_function_call_ast_inner(
   // Already-structured (9-arg) calls and `BSplineFunction[pts][t]` (handled at
   // function-application time) fall through unchanged.
   if name == "BSplineFunction"
+    && let Some(points @ Expr::List(_)) = args.first()
+    && !super::arg_count::is_option_arg(points)
+    && (crate::functions::math_ast::array_dimensions(points).is_none()
+      || !has_real_leaves(points))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BSplineFunction::invcpts: ",
+      points,
+      " should be a rectangular array of machine-sized real numbers of any \
+       depth whose dimensions are greater than 1.",
+    ));
+    return Ok(unevaluated(name, args));
+  }
+  if name == "BSplineFunction"
     && let Some(Expr::List(top)) = args.first()
     && !top.is_empty()
     && let Some(structured) = build_bspline_function(top, &args[1..])
@@ -20611,4 +20625,12 @@ fn sparse_graph_matrix(
     &Expr::Integer(0),
     &entries,
   )
+}
+
+/// Whether every element of a nested list is a real number.
+fn has_real_leaves(e: &Expr) -> bool {
+  match e {
+    Expr::List(items) => items.iter().all(has_real_leaves),
+    other => crate::functions::math_ast::try_eval_to_f64(other).is_some(),
+  }
 }

@@ -174,6 +174,10 @@ pub fn resolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => return Ok(unevaluated(args)),
   };
 
+  if let Some(result) = parametric_bound(head, &vars, &cond, over_reals) {
+    return Ok(result);
+  }
+
   // Several bound variables: use the separable-interval decision procedure.
   if vars.len() > 1 {
     return Ok(
@@ -679,6 +683,191 @@ impl Q {
 struct Interval {
   lo: Option<(Q, bool)>,
   hi: Option<(Q, bool)>,
+}
+
+/// A quantified inequality between a polynomial in the bound variables, each
+/// in terms of its own, and an expression of parameters: the condition on the
+/// parameters from the range of the polynomial.
+fn parametric_bound(
+  head: &str,
+  vars: &[String],
+  cond: &Expr,
+  over_reals: bool,
+) -> Option<Expr> {
+  use crate::functions::polynomial_ast::{
+    collect_additive_terms, contains_var, is_polynomial,
+  };
+  let eval = |name: &str, args: &[Expr]| {
+    crate::quietly(|| crate::evaluator::evaluate_function_call_ast(name, args))
+      .ok()
+  };
+  let Expr::Comparison {
+    operands,
+    operators,
+  } = cond
+  else {
+    return None;
+  };
+  let ([lhs, rhs], [op]) = (&operands[..], &operators[..]) else {
+    return None;
+  };
+  let difference = eval("Expand", &[minus2(lhs.clone(), rhs.clone())])?;
+  // A term of parameters goes to `free`, one of a bound variable to `bound`,
+  // a number to neither.
+  let mut parameters: Vec<String> = Vec::new();
+  let mut free = Vec::new();
+  let mut constant = Vec::new();
+  let mut bound: Vec<Vec<Expr>> = vec![Vec::new(); vars.len()];
+  for term in collect_additive_terms(&difference) {
+    let used: Vec<usize> = (0..vars.len())
+      .filter(|&i| contains_var(&term, &vars[i]))
+      .collect();
+    match &used[..] {
+      [] if crate::functions::predicate_ast::is_numeric_q(&term) => {
+        constant.push(term);
+      }
+      [] => {
+        let variables = eval("Variables", std::slice::from_ref(&term))?;
+        let Expr::List(names) = &variables else {
+          return None;
+        };
+        for name in names {
+          let Expr::Identifier(name) = name else {
+            return None;
+          };
+          if !parameters.contains(name) {
+            parameters.push(name.clone());
+          }
+        }
+        free.push(term);
+      }
+      [i] => {
+        if !is_polynomial(&term, &vars[*i]) || has_free_symbol(&term, &vars[*i])
+        {
+          return None;
+        }
+        bound[*i].push(term);
+      }
+      _ => return None,
+    }
+  }
+  if parameters.is_empty() || bound.iter().any(Vec::is_empty) {
+    return None;
+  }
+  parameters.sort();
+  let truth = |b: bool| Some(bool_expr(b));
+  // Over the complex numbers a polynomial takes every value.
+  let equation = matches!(op, ComparisonOp::Equal | ComparisonOp::NotEqual);
+  if equation && !over_reals {
+    return truth(head == "Exists");
+  }
+  if matches!((head, op), ("Exists", ComparisonOp::NotEqual))
+    || matches!((head, op), ("ForAll", ComparisonOp::Equal))
+  {
+    return truth(head == "Exists");
+  }
+  let end = |name: &str| -> Option<Expr> {
+    let ends = vars
+      .iter()
+      .zip(&bound)
+      .map(|(v, terms)| eval(name, &[plus(terms.clone()), id_expr(v)]))
+      .collect::<Option<Vec<_>>>()?;
+    let total = eval("Plus", &ends)?;
+    (crate::functions::predicate_ast::is_numeric_q(&total)
+      || crate::functions::calculus_ast::is_infinity(&total)
+      || crate::functions::calculus_ast::is_negative_infinity(&total))
+    .then_some(total)
+  };
+  // The relation that has to hold between the end of the range and 0.
+  let (name, relation) = match (head, op) {
+    ("Exists", ComparisonOp::Less | ComparisonOp::LessEqual)
+    | ("ForAll", ComparisonOp::Greater | ComparisonOp::GreaterEqual) => {
+      ("MinValue", *op)
+    }
+    ("Exists", ComparisonOp::Greater | ComparisonOp::GreaterEqual)
+    | ("ForAll", ComparisonOp::Less | ComparisonOp::LessEqual) => {
+      ("MaxValue", *op)
+    }
+    // (Every value on one side of the polynomial's.)
+    ("ForAll", ComparisonOp::NotEqual) => {
+      let (low, high) = (end("MinValue")?, end("MaxValue")?);
+      let bounded_below =
+        !crate::functions::calculus_ast::is_negative_infinity(&low);
+      let bounded_above = !crate::functions::calculus_ast::is_infinity(&high);
+      match (bounded_below, bounded_above) {
+        (false, false) => return truth(false),
+        (true, false) => ("MinValue", ComparisonOp::Greater),
+        (false, true) => ("MaxValue", ComparisonOp::Less),
+        (true, true) => return None,
+      }
+    }
+    _ => return None,
+  };
+  let at_end = end(name)?;
+  if !crate::functions::predicate_ast::is_numeric_q(&at_end) {
+    if head == "ForAll" {
+      return truth(false);
+    }
+    return Some(if over_reals {
+      bool_expr(true)
+    } else {
+      reals_of(&parameters)
+    });
+  }
+  let mut side = free;
+  side.push(at_end);
+  side.extend(constant);
+  let side = eval("Plus", &side)?;
+  let condition = Expr::Comparison {
+    operands: vec![side.clone(), Expr::Integer(0)],
+    operators: vec![relation],
+  };
+  let upper = matches!(relation, ComparisonOp::Less | ComparisonOp::LessEqual);
+  if let [parameter] = &parameters[..]
+    && (vars.len() == 1 || !upper)
+  {
+    let reduced =
+      eval("Reduce", &[condition, id_expr(parameter), id_expr("Reals")])?;
+    return Some(
+      if matches!(&reduced, Expr::Identifier(t) if t == "True") && !over_reals {
+        reals_of(&parameters)
+      } else {
+        reduced
+      },
+    );
+  }
+  // wolframscript writes the condition as `… < 0`.
+  let condition = if upper {
+    condition
+  } else {
+    Expr::Comparison {
+      operands: vec![
+        eval("Expand", &[times2(Expr::Integer(-1), side)])?,
+        Expr::Integer(0),
+      ],
+      operators: vec![if matches!(relation, ComparisonOp::Greater) {
+        ComparisonOp::Less
+      } else {
+        ComparisonOp::LessEqual
+      }],
+    }
+  };
+  Some(if over_reals {
+    condition
+  } else {
+    call("And", vec![reals_of(&parameters), condition])
+  })
+}
+
+/// `Element[a | b, Reals]`
+fn reals_of(parameters: &[String]) -> Expr {
+  let mut names: Vec<Expr> = parameters.iter().map(|p| id_expr(p)).collect();
+  let of = if names.len() == 1 {
+    names.remove(0)
+  } else {
+    call("Alternatives", names)
+  };
+  call("Element", vec![of, id_expr("Reals")])
 }
 
 fn resolve_multivar(

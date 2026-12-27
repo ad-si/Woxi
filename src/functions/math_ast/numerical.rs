@@ -2176,7 +2176,8 @@ pub fn set_precision_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // A precision is a real number.
   if !matches!(target, Expr::Identifier(s) | Expr::Constant(s) if s == "Infinity")
-    && !crate::functions::predicate_ast::is_numeric_q(target)
+    && (!crate::functions::predicate_ast::is_numeric_q(target)
+      || crate::functions::predicate_ast::is_complex_number(target))
   {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "SetPrecision::precbd: Requested precision ",
@@ -11352,6 +11353,9 @@ pub fn gaussian_window_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   else {
     return Ok(unevaluated());
   };
+  if sf == 0.0 {
+    return Ok(unevaluated());
+  }
   let inexact = window_arg_inexact(x) || window_arg_inexact(&sigma);
   let ax = xf.abs();
   if ax > 0.5 {

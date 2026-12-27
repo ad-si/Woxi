@@ -3016,6 +3016,17 @@ fn evaluate_expr_to_expr_uncached(
           return assuming_ast(args);
         }
         // Special handling for Set - first arg must be identifier or Part, second gets evaluated
+        // Any other number of values makes a sequence of them.
+        if matches!(name.as_str(), "Set" | "SetDelayed")
+          && (args.len() == 1 || args.len() > 2)
+        {
+          let values = call("Sequence", args[1..].to_vec());
+          return if name == "Set" {
+            set_ast(&unwrap_top_level_evaluate(&args[0])?, &values)
+          } else {
+            set_delayed_ast(&args[0], &values)
+          };
+        }
         if name == "Set" && args.len() == 2 {
           // Set has HoldFirst, but Evaluate[...] still forces evaluation of
           // the LHS even through the hold — the standard idiom for

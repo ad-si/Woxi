@@ -21127,6 +21127,89 @@ fn point_satisfies(point: &[(String, Expr)], constraints: &[Expr]) -> bool {
   })
 }
 
+/// Conditions on parameters as wolframscript lists them: those of one
+/// parameter together, the last parameter first.
+fn parameter_conditions(constraints: &[Expr]) -> Expr {
+  let parameter = |c: &Expr| match c {
+    Expr::Comparison { operands, .. } => {
+      let mut names = operands.iter().filter_map(|o| match o {
+        Expr::Identifier(name) => Some(name.clone()),
+        _ => None,
+      });
+      let name = names.next()?;
+      (names.next().is_none()
+        && operands.iter().all(|o| {
+          matches!(o, Expr::Identifier(_))
+            || crate::functions::predicate_ast::is_numeric_q(o)
+        }))
+      .then_some(name)
+    }
+    _ => None,
+  };
+  let mut groups: std::collections::BTreeMap<String, Vec<Expr>> =
+    std::collections::BTreeMap::new();
+  for constraint in constraints {
+    let Some(name) = parameter(constraint) else {
+      return call("And", constraints.to_vec());
+    };
+    let group = groups.entry(name).or_default();
+    if !group
+      .iter()
+      .any(|c| crate::evaluator::expr_equal(c, constraint))
+    {
+      group.push(constraint.clone());
+    }
+  }
+  let mut conditions: Vec<Expr> = groups
+    .into_iter()
+    .rev()
+    .map(|(name, group)| {
+      if let [one] = &group[..] {
+        one.clone()
+      } else {
+        let whole = call("And", group);
+        crate::evaluator::evaluate_function_call_ast(
+          "Reduce",
+          &[whole.clone(), id_expr(&name), id_expr("Reals")],
+        )
+        .unwrap_or(whole)
+      }
+    })
+    .collect();
+  if conditions.len() == 1 {
+    return conditions.remove(0);
+  }
+  call("And", conditions)
+}
+
+/// An unbounded objective of odd degree over the integers: no integer (and
+/// no end of the line) is given for the optimum.
+fn unbounded_over_integers(args: &[Expr], result: &Expr) -> Option<Expr> {
+  let [objective, variable, domain] = args else {
+    return None;
+  };
+  let var = match variable {
+    Expr::Identifier(v) => v,
+    Expr::List(vars) => match &vars[..] {
+      [Expr::Identifier(v)] => v,
+      _ => return None,
+    },
+    _ => return None,
+  };
+  if !matches!(domain, Expr::Identifier(d) if d == "Integers")
+    || matches!(objective, Expr::List(_))
+    || !is_polynomial(objective, var)
+    || max_power_int(objective, var)? % 2 == 0
+  {
+    return None;
+  }
+  let Expr::List(pair) = result else {
+    return None;
+  };
+  crate::functions::calculus_ast::is_nonfinite_result(pair.first()?)
+    .then(|| optimum_nowhere(pair[0].clone(), std::slice::from_ref(var)))
+}
+
 pub fn minimize_ast(
   args: &[Expr],
   maximize: bool,
@@ -21137,6 +21220,9 @@ pub fn minimize_ast(
   let result = minimize_ast_inner(args, maximize)?;
   let result = minimize_with_reduced_constraints(args, maximize, &result)?
     .unwrap_or(result);
+  if let Some(nowhere) = unbounded_over_integers(args, &result) {
+    return Ok(nowhere);
+  }
   warn_on_strict_boundary(args, maximize, &result);
   Ok(result)
 }
@@ -21553,7 +21639,7 @@ fn optimize_parametric_quadratic(
   let condition = match constraints {
     [] => None,
     [one] => Some(one.clone()),
-    _ => Some(call("And", constraints.to_vec())),
+    _ => Some(parameter_conditions(constraints)),
   };
   let sign_holds = match &condition {
     None => eval(&bounding_sign)?,

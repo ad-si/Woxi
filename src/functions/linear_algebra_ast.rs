@@ -11318,11 +11318,30 @@ pub fn linear_solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let b = match &args[1] {
+    // Nothing on the right side leaves the function that solves for any.
+    Expr::List(items) if items.is_empty() => {
+      return Ok(unevaluated("LinearSolve", args));
+    }
     Expr::List(items) => items.clone(),
     _ => {
       return Ok(unevaluated("LinearSolve", args));
     }
   };
+  let widths: Vec<Option<usize>> = b
+    .iter()
+    .map(|row| match row {
+      Expr::List(row) => Some(row.len()),
+      _ => None,
+    })
+    .collect();
+  if widths.iter().any(|w| *w != widths[0]) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "LinearSolve::matrix: Argument ",
+      &args[1],
+      " at position 2 is not a nonempty rectangular matrix.",
+    ));
+    return Ok(unevaluated("LinearSolve", args));
+  }
 
   let n = matrix.len();
   if n == 0 {

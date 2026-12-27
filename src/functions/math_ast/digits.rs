@@ -3115,6 +3115,17 @@ pub fn integer_reverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let uneval = || Ok(unevaluated("IntegerReverse", args));
 
+  if crate::functions::predicate_ast::is_numeric_q(&args[0])
+    && !matches!(&args[0], Expr::Integer(_) | Expr::BigInteger(_))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "IntegerReverse::int: Integer expected at position 1 in ",
+      &unevaluated("IntegerReverse", args),
+      ".",
+    ));
+    return uneval();
+  }
+
   // A mixed-radix base: the digits in that radix, reversed and read back.
   if args.len() == 2
     && matches!(&args[1], Expr::FunctionCall { name, .. } if name == "MixedRadix")

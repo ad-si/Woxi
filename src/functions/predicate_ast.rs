@@ -3981,7 +3981,13 @@ pub fn option_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   fn is_option(expr: &Expr) -> bool {
     match expr {
-      Expr::Rule { .. } | Expr::RuleDelayed { .. } => true,
+      // An option is named by a symbol or a string.
+      Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+        matches!(
+          pattern.as_ref(),
+          Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_)
+        )
+      }
       Expr::List(items) => items.iter().all(is_option),
       _ => false,
     }

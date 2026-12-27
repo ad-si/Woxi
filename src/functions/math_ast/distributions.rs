@@ -14477,6 +14477,181 @@ fn toeplitz_gaussian_log_likelihood(gamma: &[f64], x: &[f64]) -> Option<f64> {
 /// distributions; symbolic observations (which wolframscript wraps in
 /// domain Piecewise conditions) stay unevaluated.
 pub fn log_likelihood_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  log_likelihood(args)
+}
+
+fn sum_over(data: &[Expr], term: impl Fn(Expr) -> Expr) -> Expr {
+  plus(data.iter().map(|x| term(x.clone())).collect())
+}
+
+/// The log-likelihood under a distribution on all the reals.
+fn log_likelihood_on_line(
+  distribution: &str,
+  parameters: &[Expr],
+  data: &[Expr],
+) -> Option<Expr> {
+  let log = |e: Expr| call1("Log", e);
+  let e_to = |e: Expr| pow2(const_expr("E"), e);
+  let n = int(data.len() as i128);
+  if distribution == "StudentTDistribution"
+    && let [degrees] = parameters
+  {
+    let half = |e: Expr| div2(e, int(2));
+    return Some(plus2(
+      half(times2(
+        minus2(int(-1), degrees.clone()),
+        sum_over(data, |x| log(plus2(degrees.clone(), pow2(x, int(2))))),
+      )),
+      times2(
+        n,
+        minus2(
+          half(times2(degrees.clone(), log(degrees.clone()))),
+          log(call(
+            "Beta",
+            vec![half(degrees.clone()), make_rational(1, 2)],
+          )),
+        ),
+      ),
+    ));
+  }
+  let (m, b) = match parameters {
+    [] => (int(0), int(1)),
+    [m, b] => (m.clone(), b.clone()),
+    _ => return None,
+  };
+  let total = sum_over(data, |x| x);
+  let scaled = |from: Expr, to: Expr| div2(minus2(from, to), b.clone());
+  Some(match distribution {
+    "LaplaceDistribution" => minus2(
+      times2(neg(n), log(times2(int(2), b.clone()))),
+      div2(
+        sum_over(data, |x| {
+          let distance = minus2(x, m.clone());
+          times2(distance.clone(), call1("Sign", distance))
+        }),
+        b.clone(),
+      ),
+    ),
+    "CauchyDistribution" => plus2(
+      sum_over(data, |x| {
+        log(pow2(
+          plus2(int(1), pow2(scaled(x, m.clone()), int(2))),
+          int(-1),
+        ))
+      }),
+      times2(neg(n), plus2(log(b.clone()), log(pi()))),
+    ),
+    "LogisticDistribution" => plus(vec![
+      neg(div2(total, b.clone())),
+      times2(n, minus2(div2(m.clone(), b.clone()), log(b.clone()))),
+      times2(
+        int(-2),
+        sum_over(data, |x| log(plus2(int(1), e_to(scaled(m.clone(), x))))),
+      ),
+    ]),
+    "GumbelDistribution" => plus(vec![
+      div2(total, b.clone()),
+      neg(sum_over(data, |x| e_to(scaled(x, m.clone())))),
+      times2(n, minus2(neg(div2(m.clone(), b.clone())), log(b.clone()))),
+    ]),
+    "ExtremeValueDistribution" => plus(vec![
+      neg(div2(total, b.clone())),
+      neg(sum_over(data, |x| e_to(scaled(m.clone(), x)))),
+      times2(n, minus2(div2(m.clone(), b.clone()), log(b.clone()))),
+    ]),
+    _ => return None,
+  })
+}
+
+/// The log-likelihood of positive numbers under a distribution on them.
+fn log_likelihood_of_positive(
+  distribution: &str,
+  parameters: &[Expr],
+  data: &[Expr],
+) -> Option<Expr> {
+  let log = |e: Expr| call1("Log", e);
+  let square = |e: Expr| pow2(e, int(2));
+  let half = |e: Expr| div2(e, int(2));
+  let n = int(data.len() as i128);
+  let logs = sum_over(data, log);
+  let squares = sum_over(data, square);
+  let less_one = |e: &Expr| plus2(int(-1), e.clone());
+  Some(match (distribution, parameters) {
+    ("MaxwellDistribution", [s]) => plus(vec![
+      neg(div2(squares, times2(int(2), square(s.clone())))),
+      times2(int(2), logs),
+      times2(
+        n,
+        minus2(
+          half(minus2(log(int(2)), log(pi()))),
+          times2(int(3), log(s.clone())),
+        ),
+      ),
+    ]),
+    ("RayleighDistribution", [s]) => plus(vec![
+      neg(div2(squares, times2(int(2), square(s.clone())))),
+      logs,
+      times(vec![int(-2), n, log(s.clone())]),
+    ]),
+    ("HalfNormalDistribution", [s]) => plus2(
+      neg(div2(times2(squares, square(s.clone())), pi())),
+      times2(n, plus(vec![log(int(2)), neg(log(pi())), log(s.clone())])),
+    ),
+    ("GammaDistribution", [a, b]) => plus(vec![
+      neg(div2(sum_over(data, |x| x), b.clone())),
+      times2(less_one(a), logs),
+      times2(
+        neg(n),
+        plus2(
+          times2(a.clone(), log(b.clone())),
+          call1("LogGamma", a.clone()),
+        ),
+      ),
+    ]),
+    ("WeibullDistribution", [a, b]) => plus(vec![
+      neg(div2(
+        sum_over(data, |x| pow2(x, a.clone())),
+        pow2(b.clone(), a.clone()),
+      )),
+      times2(less_one(a), logs),
+      times2(n, log(div2(a.clone(), pow2(b.clone(), a.clone())))),
+    ]),
+    ("LogNormalDistribution", [a, b]) => plus(vec![
+      neg(logs.clone()),
+      neg(div2(
+        plus(vec![
+          times2(n.clone(), square(a.clone())),
+          times(vec![int(-2), a.clone(), logs]),
+          sum_over(data, |x| square(log(x))),
+        ]),
+        times2(int(2), square(b.clone())),
+      )),
+      times2(
+        neg(n),
+        plus2(log(b.clone()), half(plus2(log(int(2)), log(pi())))),
+      ),
+    ]),
+    ("ChiSquareDistribution", [k]) => plus(vec![
+      neg(half(sum_over(data, |x| x))),
+      times2(less_one(&half(k.clone())), logs),
+      times2(
+        n,
+        minus2(
+          neg(half(times2(k.clone(), log(int(2))))),
+          call1("LogGamma", half(k.clone())),
+        ),
+      ),
+    ]),
+    ("BetaDistribution", [a, b]) => plus(vec![
+      times2(less_one(b), sum_over(data, |x| log(minus2(int(1), x)))),
+      times2(less_one(a), logs),
+      times2(neg(n), log(call("Beta", vec![a.clone(), b.clone()]))),
+    ]),
+    _ => return None,
+  })
+}
+
+fn log_likelihood(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let uneval = || unevaluated("LogLikelihood", args);
   if args.len() != 2 {
     return Ok(uneval());
@@ -14494,6 +14669,9 @@ pub fn log_likelihood_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
   };
   let n = data.len() as i128;
+  if let Some(value) = log_likelihood_on_line(dist_name, dargs, data) {
+    return eval(&value);
+  }
   // Symbolic data has to lie where the distribution does.
   if !data.iter().all(is_numeric) {
     let symbolic: Vec<&Expr> = data.iter().filter(|x| !is_numeric(x)).collect();
@@ -14636,6 +14814,10 @@ pub fn log_likelihood_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       densities.push(density);
     }
+  }
+
+  if let Some(value) = log_likelihood_of_positive(dist_name, dargs, data) {
+    return eval(&value);
   }
 
   let log_of = |e: Expr| call1("Log", e);

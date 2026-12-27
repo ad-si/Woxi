@@ -169,6 +169,9 @@ pub(crate) fn primitive_by_family(f: &Expr, var: &str) -> Option<Expr> {
   if crate::syntax::contains_inexact(f) || is_constant_wrt(f, var) {
     return None;
   }
+  if let Some(found) = wave_of_reciprocal_power(f, var) {
+    return Some(eval(&found));
+  }
   let parts = Parts::of(f, var);
   if let Some(found) = reciprocal_inverse_function(&parts, var) {
     return Some(eval(&times2(parts.constant, found)));
@@ -184,6 +187,100 @@ pub(crate) fn primitive_by_family(f: &Expr, var: &str) -> Option<Expr> {
     }
   })?;
   Some(eval(&times2(parts.constant, found)))
+}
+
+/// `Sin`, `Cos` and the exponential of `c/x` and `c/x^2`, and the exponential
+/// of `c/x^n` for a number `c`.
+fn wave_of_reciprocal_power(f: &Expr, var: &str) -> Option<Expr> {
+  use crate::functions::symbolic_sums::as_power;
+  let x = id_expr(var);
+  let (kind, argument) = match f {
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Sin" | "Cos") && args.len() == 1 =>
+    {
+      (name.as_str(), args[0].clone())
+    }
+    _ => match as_power(f)? {
+      (Expr::Constant(ref e), exponent) if e == "E" => ("Exp", exponent),
+      _ => return None,
+    },
+  };
+  let mut constant = Vec::new();
+  let mut n = 0;
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(&argument)
+  {
+    if is_constant_wrt(&factor, var) {
+      constant.push(factor);
+      continue;
+    }
+    let (Expr::Identifier(ref name), exponent) = as_power(&factor)? else {
+      return None;
+    };
+    let k = as_int(&exponent)?;
+    if name != var || k >= 0 || n != 0 {
+      return None;
+    }
+    n = -k;
+  }
+  let c = eval(&times(constant));
+  let sqrt = |e: Expr| call1("Sqrt", e);
+  let over_x = |e: Expr| div2(e, x.clone());
+  let pi = || const_expr("Pi");
+  let two = || Expr::Integer(2);
+  let negative = term_is_negative(&c);
+  let first = times2(x.clone(), f.clone());
+  // Sqrt[m c Pi] for a number c, the root of c apart for a symbol.
+  let root = |c: &Expr, m: Expr| {
+    if crate::functions::predicate_ast::is_numeric_q(c) {
+      sqrt(eval(&times(vec![m, c.clone(), pi()])))
+    } else {
+      times2(sqrt(c.clone()), sqrt(eval(&times2(m, pi()))))
+    }
+  };
+  let second = match (kind, n) {
+    ("Sin", 1) => neg(times2(c, call1("CosIntegral", argument))),
+    ("Cos", 1) => times2(c, call1("SinIntegral", argument)),
+    ("Exp", 1) => neg(times2(c, call1("ExpIntegralEi", argument))),
+    ("Sin" | "Cos", 2) if !negative => {
+      let inner = if crate::functions::predicate_ast::is_numeric_q(&c) {
+        sqrt(eval(&div2(times2(two(), c.clone()), pi())))
+      } else {
+        times2(sqrt(c.clone()), sqrt(div2(two(), pi())))
+      };
+      let factor = root(&c, two());
+      if kind == "Sin" {
+        neg(times2(factor, call1("FresnelC", over_x(inner))))
+      } else {
+        times2(factor, call1("FresnelS", over_x(inner)))
+      }
+    }
+    ("Exp", 2) if negative => {
+      let c = eval(&neg(c));
+      times2(root(&c, Expr::Integer(1)), call1("Erf", over_x(sqrt(c))))
+    }
+    ("Exp", 2) => neg(times2(
+      root(&c, Expr::Integer(1)),
+      call1("Erfi", over_x(sqrt(c))),
+    )),
+    ("Exp", 3..) if try_eval_to_f64(&c).is_some() => {
+      let power = pow2(x.clone(), Expr::Integer(-n));
+      let (size, unit) = if negative {
+        (eval(&neg(c)), power)
+      } else {
+        (c, neg(power))
+      };
+      return Some(times(vec![
+        make_rational(1, n),
+        pow2(size, make_rational(1, n)),
+        pow2(unit, make_rational(1, n)),
+        x,
+        call("Gamma", vec![make_rational(-1, n), neg(argument)]),
+      ]));
+    }
+    _ => return None,
+  };
+  Some(plus2(first, second))
 }
 
 /// `x^m ArcSec[a x]` and the like for the powers with short forms.

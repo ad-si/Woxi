@@ -5599,6 +5599,9 @@ fn combine_assumption_args(rest: &[Expr]) -> (Expr, bool) {
 }
 
 pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if is_own_assumption(args) {
+    return Ok(bool_expr(true));
+  }
   if args.is_empty() {
     return Err(InterpreterError::EvaluationError(
       "Simplify expects at least 1 argument".into(),
@@ -8987,7 +8990,19 @@ fn together_subexpressions(expr: &Expr) -> Expr {
 }
 
 /// FullSimplify[expr] or FullSimplify[expr, assum]
+/// `Simplify[e, e]`: what is assumed is true.
+fn is_own_assumption(args: &[Expr]) -> bool {
+  matches!(args, [e, assumed]
+    if !matches!(e, Expr::List(_))
+      && !crate::syntax::is_rule_expr(e)
+      && !crate::functions::predicate_ast::is_numeric_q(e)
+      && crate::evaluator::expr_equal(e, assumed))
+}
+
 pub fn full_simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if is_own_assumption(args) {
+    return Ok(bool_expr(true));
+  }
   if args.is_empty() {
     return Err(InterpreterError::EvaluationError(
       "FullSimplify expects at least 1 argument".into(),

@@ -493,6 +493,41 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[pattern],
       ))
     }
+    (
+      "AsymptoticLess"
+      | "AsymptoticLessEqual"
+      | "AsymptoticGreater"
+      | "AsymptoticGreaterEqual"
+      | "AsymptoticEqual"
+      | "AsymptoticEquivalent",
+      [_, _, Expr::Rule { pattern, .. }, ..],
+    ) if let Expr::List(variables) = pattern.as_ref()
+      && let Some(bad) = variables
+        .iter()
+        .find(|v| crate::functions::calculus_ast::is_invalid_variable(v)) =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::ivar: {{}} is not a valid variable."),
+        &[bad],
+      ))
+    }
+    // An array of variables.
+    ("D", [_, Expr::List(array)])
+      if let [Expr::List(_), ..] = &array[..]
+        && array.iter().all(|row| matches!(row, Expr::List(_)))
+        && let Some(bad) = array.first().and_then(|row| match row {
+          Expr::List(row) => row.iter().find(|v| {
+            !matches!(v, Expr::List(_))
+              && crate::functions::calculus_ast::is_invalid_variable(v)
+          }),
+          _ => None,
+        }) =>
+    {
+      Some(format_message_slots(
+        "D::ivar: {} is not a valid variable.",
+        &[bad],
+      ))
+    }
     ("StringCases", [subject, _, ..])
       if crate::syntax::is_rule_expr(subject) =>
     {
@@ -1007,7 +1042,9 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       ))
     }
     ("SetAccuracy", [_, accuracy])
-      if (symbol(accuracy) || matches!(accuracy, Expr::List(_)))
+      if (symbol(accuracy)
+        || matches!(accuracy, Expr::List(_) | Expr::String(_))
+        || crate::functions::predicate_ast::is_complex_number(accuracy))
         && !matches!(accuracy, Expr::Identifier(s) | Expr::Constant(s)
           if s == "Infinity" || s == "MachinePrecision")
         && try_eval_to_f64(accuracy).is_none() =>
@@ -1713,6 +1750,35 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[data],
       ))
     }
+    ("BooleanFunction", [Expr::Integer(_), _, variables])
+      if !matches!(
+        variables,
+        Expr::List(_) | Expr::String(_) | Expr::Rule { .. }
+      ) =>
+    {
+      Some(format_message_slots(
+        "BooleanFunction::bspec: {} is not a valid BooleanFunction \
+         specification.",
+        &[&call()],
+      ))
+    }
+    (
+      "ButterworthFilterModel"
+      | "Chebyshev1FilterModel"
+      | "Chebyshev2FilterModel"
+      | "EllipticFilterModel"
+      | "BesselFilterModel",
+      [spec, variable],
+    ) if (matches!(spec, Expr::List(_))
+      || crate::functions::predicate_ast::is_numeric_q(spec))
+      && (!matches!(variable, Expr::Rule { .. } | Expr::Identifier(_))
+        || matches!(variable, Expr::Identifier(s) if s == "Infinity")) =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::ivar: {{}} is not a valid variable."),
+        &[variable],
+      ))
+    }
     ("BooleanFunction", [Expr::Integer(_), count, Expr::List(_)])
       if !matches!(count, Expr::Integer(_)) =>
     {
@@ -1954,6 +2020,35 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         return Some(format_message_slots(
           &format!("{name}::dsvar: {{}} cannot be used as a variable."),
           &[bad],
+        ));
+      }
+      let compound = |v: &&Expr| {
+        matches!(v, Expr::BinaryOp { .. })
+          || matches!(v, Expr::FunctionCall { name, .. }
+            if matches!(name.as_str(), "Plus" | "Times" | "Power"))
+      };
+      if let Some(bad) = variables.iter().find(compound) {
+        return match name {
+          "DSolve" | "RSolve" => Some(format_message_slots(
+            &format!("{name}::dsvar: {{}} cannot be used as a variable."),
+            &[bad],
+          )),
+          "DSolveValue" => Some(
+            "DSolveValue::dsvar: The variable specification is not valid."
+              .to_string(),
+          ),
+          _ => None,
+        };
+      }
+      // `y[x]` is no function of a variable such as `x[1]`.
+      if name == "DSolve"
+        && matches!(&variables[..], [Expr::FunctionCall { .. }])
+        && matches!(functions, Expr::FunctionCall { args, .. }
+          if matches!(&args[..], [Expr::Identifier(_)]))
+      {
+        return Some(format_message_slots(
+          "DSolve::dvnoarg: The function {} appears with no arguments.",
+          &[functions],
         ));
       }
       if !variables.iter().all(|v| matches!(v, Expr::Identifier(_))) {

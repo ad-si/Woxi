@@ -17308,6 +17308,68 @@ pub(crate) fn negative_content_into_sum(
   Ok((!still_negative).then_some(flipped))
 }
 
+/// The positive numbers in a product raised to a power that is no integer,
+/// and what is left: `(-1.5 p)^n` is `1.5^n*(-p)^n` and `(Pi p)^n` is
+/// `p^n*Pi^n`. Products of rational numbers alone are [`power_two`]'s own.
+fn inexact_or_constant_factor(base: &Expr, exp: &Expr) -> Option<(Expr, Expr)> {
+  if matches!(
+    exp,
+    Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_) | Expr::BigFloat(..)
+  ) {
+    return None;
+  }
+  let Expr::FunctionCall {
+    name,
+    args: factors,
+  } = base
+  else {
+    return None;
+  };
+  if name != "Times" {
+    return None;
+  }
+  let is_rational = |e: &Expr| {
+    matches!(e, Expr::Integer(_) | Expr::BigInteger(_))
+      || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+  };
+  let mut numbers = Vec::new();
+  let mut rest = Vec::new();
+  let mut beyond_rational = false;
+  for factor in factors {
+    let value = crate::functions::predicate_ast::is_numeric_q(factor)
+      .then(|| try_eval_to_f64(factor))
+      .flatten();
+    match value {
+      Some(v) if v > 0.0 => {
+        beyond_rational |= !is_rational(factor);
+        numbers.push(factor.clone());
+      }
+      None if crate::functions::predicate_ast::is_numeric_q(factor) => {
+        return None;
+      }
+      Some(v)
+        if v < 0.0
+          && (is_rational(factor) || matches!(factor, Expr::Real(_))) =>
+      {
+        beyond_rational |= !is_rational(factor);
+        rest.push(Expr::Integer(-1));
+        if !matches!(factor, Expr::Integer(-1)) {
+          numbers.push(times_ast(&[Expr::Integer(-1), factor.clone()]).ok()?);
+        }
+      }
+      _ => rest.push(factor.clone()),
+    }
+  }
+  if !beyond_rational
+    || !rest
+      .iter()
+      .any(|f| !crate::functions::predicate_ast::is_numeric_q(f))
+  {
+    return None;
+  }
+  Some((times_ast(&numbers).ok()?, times_ast(&rest).ok()?))
+}
+
 pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
   crate::evaluator::check_limits()?;
   // An inexact real base makes an exact numeric exponent inexact at its
@@ -18374,6 +18436,10 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
         .collect();
       return times_ast(&pow_factors?);
     }
+  }
+
+  if let Some((number, rest)) = inexact_or_constant_factor(base, exp) {
+    return times_ast(&[power_two(&number, exp)?, power_two(&rest, exp)?]);
   }
 
   // (c * rest)^n for a symbolic n and a rational c: c^n * rest^n, a negative

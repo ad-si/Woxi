@@ -15133,7 +15133,14 @@ pub fn string_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let mut per_string = Vec::with_capacity(items.len());
     for item in items {
       let part = string_part_ast(&[item.clone(), args[1].clone()])?;
-      if matches!(&args[1], Expr::String(_))
+      // What can be no part at all is no part of any of them.
+      let is_part = matches!(
+        &args[1],
+        Expr::Integer(_) | Expr::List(_) | Expr::BigInteger(_)
+      ) || matches!(&args[1], Expr::FunctionCall { name, .. }
+          if name == "Span" || name == "UpTo")
+        || matches!(&args[1], Expr::Identifier(s) if s == "All");
+      if !is_part
         && matches!(&part, Expr::FunctionCall { name, .. } if name == "StringPart")
       {
         return Ok(unevaluated("StringPart", args));

@@ -4450,10 +4450,36 @@ fn map_single_sparse_array(head: &str, args: &[Expr]) -> Option<Expr> {
 /// densified, or when a dense list is involved.
 pub fn try_sparse_array_arithmetic(head: &str, args: &[Expr]) -> Option<Expr> {
   let is_sparse = |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "SparseArray");
-  if !args.iter().any(is_sparse)
-    || args.iter().any(|a| matches!(a, Expr::List(_)))
-  {
+  if !args.iter().any(is_sparse) {
     return None;
+  }
+  if args.iter().any(|a| matches!(a, Expr::List(_))) {
+    // Lists of other lengths are combined as lists, in vain.
+    let lengths: Vec<usize> = args
+      .iter()
+      .filter_map(|a| match a {
+        Expr::List(items) => Some(items.len()),
+        sparse if is_sparse(sparse) => match densify_sparse_array(sparse)? {
+          Expr::List(ref rows) => Some(rows.len()),
+          _ => None,
+        },
+        _ => None,
+      })
+      .collect();
+    if lengths.iter().all(|l| *l == lengths[0]) {
+      return None;
+    }
+    let dense: Vec<Expr> = args
+      .iter()
+      .map(|a| {
+        if is_sparse(a) {
+          densify_sparse_array(a)
+        } else {
+          Some(a.clone())
+        }
+      })
+      .collect::<Option<_>>()?;
+    return crate::evaluator::evaluate_function_call_ast(head, &dense).ok();
   }
 
   if let Some(mapped) = map_single_sparse_array(head, args) {

@@ -82,13 +82,16 @@ fn coefficient_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
       | Expr::BigInteger(_)
       | Expr::BigFloat(_, _)
   ) || matches!(&args[1], Expr::FunctionCall { name, .. } if name == "Rational");
-  if is_number_literal && args.len() == 3 && !is_exponent(&args[2]) {
+  if is_number_literal
+    && args.len() == 3
+    && (!is_exponent(&args[2]) || matches!(&args[2], Expr::Real(_)))
+  {
     return Ok(Expr::Integer(0));
   }
   if is_number_literal {
-    crate::emit_message(&format!(
+    crate::emit_message(&crate::syntax::format_message_slots(
       "Coefficient::ivar: {} is not a valid variable.",
-      crate::syntax::expr_to_message_form(&args[1])
+      &[&args[1]],
     ));
     return Ok(unevaluated("Coefficient", args));
   }

@@ -931,6 +931,22 @@ pub fn dispatch_calculus_functions(
       }
       return Some(Ok(unevaluated("SeriesCoefficient", args)));
     }
+    "RSolve"
+      if let [equations, functions, Expr::List(variables)] = args
+        && let [variable @ Expr::Identifier(_)] = &variables[..] =>
+    {
+      let result = crate::functions::rsolve_ast::rsolve_ast(&[
+        equations.clone(),
+        functions.clone(),
+        variable.clone(),
+      ]);
+      return Some(result.map(|solved| match solved {
+        Expr::FunctionCall { ref name, .. } if name == "RSolve" => {
+          unevaluated("RSolve", args)
+        }
+        other => other,
+      }));
+    }
     "RSolve" if args.len() == 3 => {
       return Some(crate::functions::rsolve_ast::rsolve_ast(args));
     }
@@ -1590,6 +1606,10 @@ fn laplace_transform(
       vec![expr.clone(), t_expr.clone(), s_expr.clone()],
     ));
   }
+  // A pole of `t` at 0 leaves the integral divergent.
+  if let Some(result) = laplace_of_pole(expr, t, t_expr, s_expr) {
+    return result;
+  }
   // An unknown function of t has no transform to give: it stays as it is
   // (and stands for itself in the transforms of its derivatives).
   if unknown_function_of(expr, t).is_some() {
@@ -1615,6 +1635,54 @@ fn laplace_transform(
       vec![expr.clone(), t_expr.clone(), s_expr.clone()],
     ))
   }
+}
+
+/// The transform of a sum with a term `c t^p`, `p <= -1`, which stays as it
+/// is. The constant of a single such term comes out.
+fn laplace_of_pole(
+  expr: &Expr,
+  t: &str,
+  t_expr: &Expr,
+  s_expr: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  use crate::functions::polynomial_ast::{
+    collect_additive_terms, collect_multiplicative_factors,
+  };
+  let split = |term: &Expr| -> (Vec<Expr>, Vec<Expr>) {
+    collect_multiplicative_factors(term)
+      .into_iter()
+      .partition(|f| depends_on(f, t))
+  };
+  let is_pole = |factor: &Expr| {
+    let Some((base, exponent)) =
+      crate::functions::symbolic_sums::as_power(factor)
+    else {
+      return false;
+    };
+    matches!(&base, Expr::Identifier(name) if name == t)
+      && crate::functions::math_ast::try_eval_to_f64(&exponent)
+        .is_some_and(|p| p <= -1.0)
+  };
+  let terms = collect_additive_terms(expr);
+  let has_pole = terms.iter().any(|term| {
+    let (dependent, _) = split(term);
+    matches!(&dependent[..], [factor] if is_pole(factor))
+  });
+  if !has_pole {
+    return None;
+  }
+  let stays =
+    |e: Expr| call("LaplaceTransform", vec![e, t_expr.clone(), s_expr.clone()]);
+  if terms.len() > 1 {
+    return Some(Ok(stays(expr.clone())));
+  }
+  let (dependent, mut constants) = split(expr);
+  constants.push(stays(dependent.into_iter().next()?));
+  // (The call itself is not evaluated again.)
+  Some(match constants.len() {
+    1 => Ok(constants.remove(0)),
+    _ => crate::evaluator::evaluate_function_call_ast("Times", &constants),
+  })
 }
 
 /// The transform of `g[t]` from where a step switches it on, `t0 >= 0`:
@@ -6503,7 +6571,20 @@ fn symbolic_series_coefficient(f: &Expr, spec: &Expr) -> Option<Expr> {
         return None;
       }
       let km1 = k - 1;
-      let binom = format!("Together[Expand[Binomial[{nvar} + {km1}, {km1}]]]");
+      // The rising product, multiplied out but for alternating signs.
+      let rising = (1..=km1)
+        .map(|j| format!("({nvar} + {j})"))
+        .collect::<Vec<_>>()
+        .join("*");
+      let factorial = (1..=km1)
+        .map(|j| j.to_string())
+        .collect::<Vec<_>>()
+        .join("*");
+      let binom = match (km1, expr_to_string(&a).as_str()) {
+        (0, _) => "1".to_string(),
+        (_, "-1") => format!("{rising}/({factorial})"),
+        _ => format!("Expand[{rising}]/({factorial})"),
+      };
       build(
         format!("{binom}*{}^{nvar}", paren(&a)),
         &format!("{nvar} >= 0"),

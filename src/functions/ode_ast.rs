@@ -43,6 +43,21 @@ pub fn dsolve_ast_with_head(
   args: &[Expr],
   head: &str,
 ) -> Result<Expr, InterpreterError> {
+  // A list of one variable is that variable.
+  if let [equations, functions, Expr::List(variables), rest @ ..] = args
+    && let [variable @ Expr::Identifier(_)] = &variables[..]
+  {
+    let mut plain =
+      vec![equations.clone(), functions.clone(), variable.clone()];
+    plain.extend(rest.iter().cloned());
+    let solved = dsolve_ast_with_head(&plain, head)?;
+    return Ok(match solved {
+      Expr::FunctionCall { ref name, .. } if name == head => {
+        unevaluated(head, args)
+      }
+      other => other,
+    });
+  }
   // An ODE Woxi can't classify/solve should stay unevaluated (like
   // wolframscript for genuinely unsolvable equations) rather than leaking an
   // internal "DSolve: …" error to the user.
@@ -1949,6 +1964,105 @@ fn flatten_equation_system(equations: &Expr) -> Expr {
   Expr::List(out.into())
 }
 
+/// The number of initial conditions and the total order of a system of
+/// explicit ordinary differential equations, when they differ.
+fn mismatched_constraints(args: &[Expr]) -> Option<(usize, i128)> {
+  let [equations, functions, Expr::List(domain), ..] = args else {
+    return None;
+  };
+  let [Expr::Identifier(t), _, _] = &domain[..] else {
+    return None;
+  };
+  let unknowns: Vec<String> = match functions {
+    Expr::List(items) => items.to_vec(),
+    one => vec![one.clone()],
+  }
+  .into_iter()
+  .map(|f| match f {
+    Expr::Identifier(ref name) => Some(name.clone()),
+    Expr::FunctionCall { ref name, ref args }
+      if matches!(&args[..], [Expr::Identifier(v)] if v == t) =>
+    {
+      Some(name.clone())
+    }
+    _ => None,
+  })
+  .collect::<Option<_>>()?;
+  let equations = match equations {
+    Expr::List(items) => items.to_vec(),
+    one => vec![one.clone()],
+  };
+  let mut orders = vec![0_i128; unknowns.len()];
+  let mut differential = 0;
+  let mut constraints = 0;
+  for equation in &equations {
+    // (An equation between lists stands for several.)
+    if !matches!(equation, Expr::Comparison { operators, operands }
+      if matches!(&operators[..], [crate::syntax::ComparisonOp::Equal])
+        && !operands.iter().any(|o| matches!(o, Expr::List(_))))
+    {
+      return None;
+    }
+    if crate::functions::calculus_ast::is_constant_wrt(equation, t) {
+      constraints += 1;
+      continue;
+    }
+    let before: i128 = orders.iter().sum();
+    note_orders(equation, &unknowns, t, &mut orders)?;
+    // (An equation without a derivative makes the system an algebraic one.)
+    if !crate::functions::math_ast::expr_contains_head(equation, "Derivative")
+      && before == orders.iter().sum::<i128>()
+    {
+      return None;
+    }
+    differential += 1;
+  }
+  let order: i128 = orders.iter().sum();
+  (differential == unknowns.len()
+    && orders.iter().all(|o| *o > 0)
+    && constraints as i128 != order)
+    .then_some((constraints, order))
+}
+
+/// The highest derivative of each unknown of `t` in `e`. `None` when one is
+/// taken anywhere but at `t`.
+fn note_orders(
+  e: &Expr,
+  unknowns: &[String],
+  t: &str,
+  orders: &mut [i128],
+) -> Option<()> {
+  let at_t = |args: &[Expr]| matches!(args, [Expr::Identifier(v)] if v == t);
+  if let Expr::CurriedCall { func, args } = e
+    && let Expr::CurriedCall {
+      func: derivative,
+      args: of,
+    } = func.as_ref()
+    && matches!(derivative.as_ref(), Expr::FunctionCall { name, .. }
+      if name == "Derivative")
+    && let [Expr::Identifier(unknown)] = &of[..]
+    && let Some(i) = unknowns.iter().position(|u| u == unknown)
+  {
+    let Expr::FunctionCall { args: order, .. } = derivative.as_ref() else {
+      return None;
+    };
+    let [Expr::Integer(n)] = &order[..] else {
+      return None;
+    };
+    orders[i] = orders[i].max(*n);
+    return at_t(args).then_some(());
+  }
+  if let Expr::FunctionCall { name, args } = e
+    && unknowns.contains(name)
+  {
+    return at_t(args).then_some(());
+  }
+  for child in crate::syntax::expr_children(e) {
+    note_orders(child, unknowns, t, orders)?;
+  }
+  Some(())
+}
+
 /// The first entry of a system of differential equations (lists of them
 /// nest freely) that
 /// is not an equation, an event or a boundary condition.
@@ -2047,6 +2161,31 @@ pub fn ndsolve_ast_with_head(
     {
       *equations = flatten_equation_system(equations);
     }
+  }
+  if let Some(Expr::List(domain)) = evaluated.get(2)
+    && let [
+      variable @ (Expr::BinaryOp { .. } | Expr::FunctionCall { .. }),
+      _,
+      _,
+    ] = &domain[..]
+    && (!matches!(variable, Expr::FunctionCall { name, .. }
+      if !matches!(name.as_str(), "Plus" | "Times" | "Power")))
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!("{head}::dsvar: {{}} cannot be used as a variable."),
+      &[variable],
+    ));
+    return Ok(unevaluated(head, &evaluated));
+  }
+  if let Some((constraints, order)) = mismatched_constraints(&evaluated) {
+    crate::emit_message(&format!(
+      "{head}::ndnco: The number of constraints ({constraints}) (initial \
+       conditions) is not equal to the total differential order of the system \
+       plus the number of discrete variables ({order})."
+    ));
+    let mut shown = args.to_vec();
+    shown[0] = crate::evaluator::evaluate_expr_to_expr(&args[0])?;
+    return Ok(unevaluated(head, &shown));
   }
   // Each one must be an equation (or an event or boundary condition).
   if let Some(bad) = first_non_equation(&evaluated[0]) {
@@ -17823,6 +17962,27 @@ pub fn interpolation_ast(
         && matches!(replacement.as_ref(), Expr::Identifier(v) if v == "True"))
   });
   let data_arg = &args[0];
+  if head == "Interpolation"
+    && periodic
+    && let Expr::List(points) = data_arg
+    && let (Some(first), Some(last)) = (points.first(), points.last())
+  {
+    let value = |point: &Expr| match point {
+      Expr::List(pair) if pair.len() == 2 => {
+        crate::functions::math_ast::try_eval_to_f64(&pair[1])
+      }
+      other => crate::functions::math_ast::try_eval_to_f64(other),
+    };
+    if let (Some(first), Some(last)) = (value(first), value(last))
+      && first != last
+    {
+      crate::emit_message(
+        "Interpolation::per: In dimension 1, the data at the endpoints of \
+         the fundamental period are not equal.",
+      );
+      return Ok(unevaluated(head, args));
+    }
+  }
   if head == "Interpolation"
     && let Some((option, order)) = args[1..].iter().find_map(|o| match o {
       Expr::Rule {
