@@ -26869,7 +26869,14 @@ impl BoxLayout {
         other => other,
       })
       .collect();
-    let s = mapped.as_str();
+    // A tab advances to the next tab stop.
+    let proportional = BOX_FONT_FAMILY.with(|f| {
+      f.borrow()
+        .as_deref()
+        .is_some_and(|family| !is_monospace_font_family(family))
+    });
+    let expanded = expand_tabs(&mapped, proportional);
+    let s = expanded.as_str();
     // `\[NoBreak]` (which a TraditionalForm matrix sets inside its
     // parentheses), zero-width spaces and `\[InvisibleApplication]` take no
     // room, and neither do the private-use characters that are drawn as
@@ -36577,7 +36584,9 @@ pub fn box_string_to_svg(s: &str) -> String {
   if LABEL_GREEK_ITALICS.with(std::cell::Cell::get) {
     return traditional_box_string_to_svg(s);
   }
-  let norm = normalize_box_markers(s);
+  // The tabs of a monospace layout were expanded when it was laid out; any
+  // other text is set in the proportional face.
+  let norm = normalize_box_markers(&expand_tabs(s, true));
   let cs: Vec<char> = norm.chars().collect();
   parse_box_units(&cs).iter().map(boxes_to_svg).collect()
 }
@@ -46402,6 +46411,19 @@ fn grid_svg_styled_internal_reporting(
     }
   };
 
+  // The tabs of the cells' text advance to the next tab stop.
+  let proportional_cells = default_style
+    .font_family
+    .as_deref()
+    .is_none_or(|family| !is_monospace_font_family(family));
+  let mut has_tabs = false;
+  for cell in rows.iter_mut().flatten() {
+    if let Some(expanded) = with_tabs_expanded(cell, proportional_cells) {
+      *cell = expanded;
+      has_tabs = true;
+    }
+  }
+
   // A cell may arrive inside a wrapper that only says how to set it —
   // `Pane[…]` reserving an area, an `Item[…]` cell, `Text[…]` choosing a
   // font — or as a live `Dynamic[…]` readout (a Manipulate caption grid's
@@ -47652,7 +47674,20 @@ fn grid_svg_styled_internal_reporting(
           .or_else(|| {
             proportional_family_cell_width(cell, default_style, font_size)
           })
-          .unwrap_or_else(|| estimate_display_width(cell) * advance)
+          .unwrap_or_else(|| {
+            // The blanks of an expanded tab are far narrower than the
+            // average advance of the proportional face.
+            let slack = if has_tabs && proportional_cells {
+              let blanks =
+                expr_to_svg_markup(cell).matches(TAB_BLANK).count() as f64;
+              let blank =
+                crate::functions::plot_padding::atkinson_width_em(TAB_BLANK);
+              blanks * (advance - blank * font_size).max(0.0)
+            } else {
+              0.0
+            };
+            estimate_display_width(cell) * advance - slack
+          })
           * cell_text_scale(cell)
           + col_pad(j)
       };
@@ -57888,6 +57923,8 @@ fn column_layout_svg(
   if args.is_empty() {
     return None;
   }
+  let expanded = layout_args_with_tabs_expanded(args);
+  let args = expanded.as_deref().unwrap_or(args);
   // Items told apart as text or pictures were drawn by the caller, which
   // already broke their text to the column's width (and restated its
   // `ItemSize` in ems of 14 pt text, which must not be done twice).
@@ -58601,6 +58638,128 @@ fn column_layout_svg(
 fn is_text_flow_wrapper(name: &str, args: &[Expr]) -> bool {
   (is_style_wrapper(name) && !args.is_empty())
     || (name == "Text" && args.len() == 1)
+}
+
+/// The distance between two tab stops in ems of the text, the front end's
+/// default `TabSpacings`.
+const TAB_SPACING_EM: f64 = 4.0;
+
+/// The blank a tab is drawn with: SVG shows a tab as a single space and
+/// collapses runs of plain spaces, but keeps every no-break space.
+const TAB_BLANK: char = '\u{00A0}';
+
+/// `s` with each tab replaced by the blanks that reach the next tab stop of
+/// its line. The blanks are counted in the advances of the face the text is
+/// drawn in: the default sans face if `proportional`, else the monospace
+/// one. A string of box code is left alone.
+fn expand_tabs(s: &str, proportional: bool) -> String {
+  if !s.contains('\t') || s.contains("\\!") || s.contains(STYLED_LABEL_MARKER) {
+    return s.to_string();
+  }
+  let advance = |c: char| {
+    if proportional {
+      crate::functions::plot_padding::atkinson_width_em(c)
+    } else {
+      MONO_ADVANCE
+    }
+  };
+  let blank = advance(TAB_BLANK);
+  let mut out = String::with_capacity(s.len() + 16);
+  let mut x = 0.0;
+  for c in s.chars() {
+    match c {
+      '\t' => {
+        let stop = ((x / TAB_SPACING_EM).floor() + 1.0) * TAB_SPACING_EM;
+        let blanks = ((stop - x) / blank).round().max(1.0);
+        out.extend(std::iter::repeat_n(TAB_BLANK, blanks as usize));
+        // The rounded blanks may end just short of the stop, which the next
+        // tab must not take for its own.
+        x = stop.max(x + blanks * blank);
+      }
+      '\n' => {
+        out.push(c);
+        x = 0.0;
+      }
+      _ => {
+        out.push(c);
+        x += advance(c);
+      }
+    }
+  }
+  out
+}
+
+/// The items of a layout with the tabs of their text expanded (see
+/// [`expand_tabs`]), or `None` when there are none. `proportional` tells
+/// whether the layout's text is set in a proportional face; a `Text[…]` or
+/// a `Style[…]` around an item may choose another one.
+fn with_tabs_expanded(expr: &Expr, proportional: bool) -> Option<Expr> {
+  /// `args` with the tabs of its first `n` entries expanded.
+  fn expand_first(
+    args: &[Expr],
+    n: usize,
+    proportional: bool,
+  ) -> Option<Vec<Expr>> {
+    let mut changed = false;
+    let expanded = args
+      .iter()
+      .enumerate()
+      .map(|(i, a)| {
+        let new = (i < n).then(|| with_tabs_expanded(a, proportional));
+        new.flatten().map_or_else(
+          || a.clone(),
+          |new| {
+            changed = true;
+            new
+          },
+        )
+      })
+      .collect();
+    changed.then_some(expanded)
+  }
+  match expr {
+    Expr::String(s) if s.contains('\t') => {
+      Some(str_expr(&expand_tabs(s, proportional)))
+    }
+    Expr::List(items) => expand_first(items, items.len(), proportional)
+      .map(|items| Expr::List(items.into())),
+    Expr::FunctionCall { name, args } if !args.is_empty() => {
+      let (n, proportional) = match name.as_str() {
+        "Text" => (1, true),
+        "Row" => (2, proportional),
+        "Item" | "Invisible" | "Tooltip" => (1, proportional),
+        _ if is_style_wrapper(name) => {
+          let face = args[1..].iter().rev().find_map(|d| match d {
+            Expr::String(style) => named_style_font_family(style)
+              .map(|family| !is_monospace_font_family(family)),
+            _ => match option_kv(d) {
+              Some(("FontFamily", Expr::String(family))) => {
+                Some(!is_monospace_font_family(family))
+              }
+              _ => None,
+            },
+          });
+          (1, face.unwrap_or(proportional))
+        }
+        _ => return None,
+      };
+      expand_first(args, n, proportional).map(|args| call(name, args))
+    }
+    _ => None,
+  }
+}
+
+/// The arguments of a `Row` or `Column`, whose text is monospace unless
+/// styled otherwise, with the tabs of their items (and separator) expanded, or
+/// `None` when there are none.
+fn layout_args_with_tabs_expanded(args: &[Expr]) -> Option<Vec<Expr>> {
+  let mut expanded = None;
+  for (i, arg) in args.iter().enumerate() {
+    if let Some(new) = with_tabs_expanded(arg, false) {
+      expanded.get_or_insert_with(|| args.to_vec())[i] = new;
+    }
+  }
+  expanded
 }
 
 /// The text of a row item that is a string starting or ending with a
@@ -59489,6 +59648,8 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
   if args.is_empty() {
     return None;
   }
+  let expanded = layout_args_with_tabs_expanded(args);
+  let args = expanded.as_deref().unwrap_or(args);
 
   // First argument must be a list
   let Expr::List(items) = &args[0] else {
@@ -59946,12 +60107,27 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
               // `Text[expr]` displays `expr` in plain text format, set in
               // the proportional text face rather than the row's monospace
               // default, and so narrower.
-              if let Cell::Text { family, width, .. } = &mut cell
+              if let Cell::Text {
+                family,
+                width,
+                markup,
+                size,
+                ..
+              } = &mut cell
                 && family.is_empty()
                 && (shows_text || is_text_display_item(item))
               {
                 *family = "sans-serif".to_string();
-                *width *= SANS_ADVANCE / MONO_ADVANCE;
+                // The blanks of an expanded tab are far narrower than the
+                // face's average advance.
+                *width = if markup.contains(TAB_BLANK) {
+                  crate::functions::plot_padding::exported_text_extent(
+                    markup, *size,
+                  )
+                  .1
+                } else {
+                  *width * SANS_ADVANCE / MONO_ADVANCE
+                };
               }
               cell
             }
@@ -60008,9 +60184,24 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
   // whose raised exponent holds a fraction rises above the line without
   // leaving as much blank space below it.
   let centered = v_align == "center";
-  let mut above = f64::midpoint(font_size, pad_y);
+  // A row of text alone is as tall as its largest text, also when that is
+  // smaller than the default size (a `"Label"` readout); the blank of a
+  // `Spacer` has no height of its own.
+  let is_blank =
+    |c: &Cell| matches!(c, Cell::Text { markup, .. } if markup.is_empty());
+  let text_size = cells
+    .iter()
+    .filter(|c| !is_blank(c))
+    .map(|c| match c {
+      Cell::Text { size, .. } => Some(*size),
+      Cell::Svg { .. } => None,
+    })
+    .collect::<Option<Vec<f64>>>()
+    .and_then(|sizes| sizes.into_iter().reduce(f64::max))
+    .unwrap_or(font_size);
+  let mut above = f64::midpoint(text_size, pad_y);
   let mut below = above;
-  for c in &cells {
+  for c in cells.iter().filter(|c| !is_blank(c)) {
     let (up, down) = match c {
       Cell::Svg {
         height,
