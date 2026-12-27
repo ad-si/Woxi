@@ -395,6 +395,8 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Woxi Studio sizes the card of a stored checkbox output to its text; long
+    captions were cut off at the right edge.
 - Woxi Studio: a slider whose variable the `Manipulate` body sets to
     something that is no number (an equation, a string) shows that value in
     full, instead of the last number it stood at.
