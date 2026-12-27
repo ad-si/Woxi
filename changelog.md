@@ -2,6 +2,18 @@
 
 # Unreleased
 
+- `ParametricPlot` and `PolarPlot` honor an explicit `PlotRangePadding`:
+    it widens an explicit `PlotRange` and replaces the default margin
+    around the curve, so primitives drawn just outside the range stay
+    visible.
+- `Fourier` of lists whose length is no power of two takes its roots of
+    unity from reduced angles, so the transform of real data is exactly
+    conjugate-symmetric and matches Wolfram to the last digit.
+- `NDSolve` and `RecurrenceTable` accept a range with a symbolic end
+    (`{t, tmax}`) again, instead of reporting `::dvlen`.
+- `Graphics3D` lights a flat face under a `"Point"` or `"Spot"` light spot by
+    spot, instead of filling each of its triangles in one color, and shows no
+    diagonal seams across such a face when it is translucent.
 - `Subgraph[g, vertices, opts]` passes its trailing Graph options on to
     the induced subgraph instead of staying unevaluated.
 - Plot tick labels that are pictures (`Graphics[…]`, a `Graph`, an `Image`)
@@ -511,6 +523,19 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Solutions of large `NDSolve` systems are looked up and evaluated much
+    faster: an `InterpolatingFunction` applied to a symbol or an exact number
+    no longer reads its whole table.
+- `Graphics[img]` of an `Image` shows the image instead of an empty picture.
+- `Directive[{Red, Dashed}]` styles the primitives of an `Epilog` or
+    `Prolog` like `Directive[Red, Dashed]`.
+- `GraphicsColumn` without an `ImageSize` keeps the widths its pictures set
+    themselves, also when a picture comes from an `If` or a variable, and
+    sizes cells of every plot function (`QuantilePlot`, `SmoothHistogram`,
+    `PairedHistogram`, `ReImPlot`, …) like those of `Plot`.
+- `Show[Histogram[…], …]` spans everything shown vertically, so a density
+    curve rising above the tallest bar is no longer cut off, and keeps the
+    histogram's bins as the horizontal range.
 - A compiled function called in a loop runs about ten times faster: its body
     is translated once instead of on every call, and complex results are
     built directly.
