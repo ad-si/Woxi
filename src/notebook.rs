@@ -6335,8 +6335,14 @@ pub fn box_source_to_graphics_expr(s: &str) -> String {
     if let Some(list) = decode_compressed_raster_as_wl_list(payload) {
       return list;
     }
+    // Any other payload (an integer array such as a `SparseArray`'s row
+    // pointers and column indices, an arbitrary expression, …) is left as
+    // the `CompressedData` call: the evaluator decompresses it itself.
     return decode_compressed_real_array(payload).map_or_else(
-      || "Null".to_string(),
+      || {
+        let compact: String = payload.split_whitespace().collect();
+        format!("CompressedData[\"{compact}\"]")
+      },
       |(dims, values)| packed_real_array_to_wl_list(&dims, &values),
     );
   }
@@ -9151,6 +9157,23 @@ Cell["Chapter 2", "Chapter"]
         "GraphicsBox[RasterBox[NCache[{{1, 2}}, {{1., 2.}}]]]"
       ),
       "Graphics[Raster[{{1, 2}}]]"
+    );
+  }
+
+  /// A `CompressedData` payload that is neither raster bytes nor a packed
+  /// real array (here the integer row pointers of a typeset `SparseArray`)
+  /// is kept as the `CompressedData` call, with the FrontEnd's line wraps
+  /// removed, for the evaluator to decompress — not replaced by `Null`.
+  #[test]
+  fn test_box_source_to_graphics_expr_keeps_other_compressed_data() {
+    let source = "RasterBox[SparseArray[Automatic, {2, 3}, 1, \
+      {1, {CompressedData[\"\n1:eJxeJyrNtBR\nMNRRMK4FAAq4AiU=\n  \"], \
+      {{2}, {1}, {3}}}, {0, 0, 0}}]]";
+    assert_eq!(
+      box_source_to_graphics_expr(source),
+      "Raster[SparseArray[Automatic, {2, 3}, 1, {1, \
+       {CompressedData[\"1:eJxeJyrNtBRMNRRMK4FAAq4AiU=\"], \
+       {{2}, {1}, {3}}}, {0, 0, 0}}]]"
     );
   }
 
