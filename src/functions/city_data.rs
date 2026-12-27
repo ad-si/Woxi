@@ -92,8 +92,7 @@ fn cities_of_region(region: &str, country: &str) -> Vec<Expr> {
 }
 
 /// `CountryData[country, "Regions"]`: the administrative divisions the
-/// bundled cities lie in, as `Entity["AdministrativeDivision", {r, c}]`,
-/// in alphabetical order. `country` is the WL entity name.
+/// bundled cities lie in, by name, in alphabetical order. `country` is the WL entity name.
 pub fn country_regions(country: &str) -> Vec<Expr> {
   let key = normalize(country);
   let regions: std::collections::BTreeSet<&str> = CITIES
@@ -102,18 +101,7 @@ pub fn country_regions(country: &str) -> Vec<Expr> {
     .filter(|id| normalize(&id[2]) == key)
     .map(|id| id[1].as_str())
     .collect();
-  regions
-    .into_iter()
-    .map(|r| {
-      call(
-        "Entity",
-        vec![
-          str_expr("AdministrativeDivision"),
-          Expr::List(vec![str_expr(r), str_expr(country)].into()),
-        ],
-      )
-    })
-    .collect()
+  regions.into_iter().map(str_expr).collect()
 }
 
 /// The display name of a region id (`"NewHampshire"` → `"New Hampshire"`):
@@ -241,6 +229,10 @@ fn property(city: &City, id: &[String; 3], prop: &str) -> Expr {
     let country = crate::functions::country_data::record_display_name(&id[2])
       .map_or_else(|| region_display_name(&id[2], ""), str::to_string);
     let region = region_display_name(&id[1], &country);
+    // A city of the United States goes without the country.
+    if normalize(&id[2]) == normalize("UnitedStates") {
+      return str_expr(&format!("{name}, {region}"));
+    }
     return str_expr(&format!("{name}, {region}, {country}"));
   }
   if city.entities.first() != Some(id) {
@@ -282,8 +274,8 @@ pub fn city_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .map_or(name, str::to_string);
     return Ok(Expr::List(cities_of_country(&name).into()));
   }
-  // `CityData[{All, region, country}]`, the region given by name or as an
-  // `Entity["AdministrativeDivision", {region, country}]`.
+  // `CityData[{All, region, country}]`, the region given by name. (An
+  // `Entity["AdministrativeDivision", …]` names no region here.)
   if let [Expr::List(spec)] = args
     && let [Expr::Identifier(all), region, Expr::String(country)] =
       spec.as_slice()
@@ -291,18 +283,8 @@ pub fn city_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     let region = match region {
       Expr::String(s) => s.clone(),
-      Expr::FunctionCall { name, args: ea }
-        if name == "Entity"
-          && ea.len() == 2
-          && matches!(&ea[0], Expr::String(t) if t == "AdministrativeDivision") =>
-      {
-        match &ea[1] {
-          Expr::List(parts) => match parts.first() {
-            Some(Expr::String(s)) => s.clone(),
-            _ => return unchanged(),
-          },
-          _ => return unchanged(),
-        }
+      Expr::FunctionCall { name, .. } if name == "Entity" => {
+        return Ok(Expr::List(Vec::new().into()));
       }
       _ => return unchanged(),
     };

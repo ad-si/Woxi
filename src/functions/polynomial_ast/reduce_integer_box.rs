@@ -100,7 +100,7 @@ struct PolyConstraint {
   is_equation: bool,
 }
 
-fn flatten_conjuncts(expr: &Expr, out: &mut Vec<Expr>) {
+pub(super) fn flatten_conjuncts(expr: &Expr, out: &mut Vec<Expr>) {
   match expr {
     Expr::FunctionCall { name, args } if name == "And" => {
       for a in args {
