@@ -36,6 +36,56 @@ pub fn cancel_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(args[0].clone());
     }
   }
+  // Fractions inside of a sum in the numerator are put over a common
+  // denominator first: Cancel[x (1/x + 1/y)] is (x + y)/y.
+  {
+    let base_of = |f: &Expr| match f {
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } if matches!(right.as_ref(), Expr::Integer(1..)) => {
+        (left.as_ref().clone(), Some(right.as_ref().clone()))
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Power"
+          && args.len() == 2
+          && matches!(args[1], Expr::Integer(1..)) =>
+      {
+        (args[0].clone(), Some(args[1].clone()))
+      }
+      _ => (f.clone(), None),
+    };
+    let factors =
+      super::together::flatten_times_args(std::slice::from_ref(&args[0]));
+    let mut changed = false;
+    let mut combined = Vec::with_capacity(factors.len());
+    for f in &factors {
+      let (base, power) = base_of(f);
+      if factors.len() > 1
+        && super::coefficient::collect_additive_terms(&base).len() > 1
+        && contains_inner_fraction(&base)
+      {
+        let whole = crate::evaluator::evaluate_function_call_ast(
+          "Together",
+          std::slice::from_ref(&base),
+        )?;
+        if expr_to_string(&whole) != expr_to_string(&base) {
+          changed = true;
+          combined.push(match power {
+            Some(p) => pow2(whole, p),
+            None => whole,
+          });
+          continue;
+        }
+      }
+      combined.push(f.clone());
+    }
+    if changed {
+      let product = crate::evaluator::evaluate_expr_to_expr(&times(combined))?;
+      return cancel_ast(&[product]);
+    }
+  }
   if let Some(result) = cancel_factorwise(&args[0])? {
     return Ok(result);
   }
@@ -220,7 +270,12 @@ fn cancel_factorwise(expr: &Expr) -> Result<Option<Expr>, InterpreterError> {
         if !is_sum(&b) && !is_sum(&d) {
           continue;
         }
-        if super::mfactor::cancel_polynomial_gcd(&b, &d).is_none() {
+        if super::mfactor::cancel_polynomial_gcd(
+          &expand_and_combine(&b),
+          &expand_and_combine(&d),
+        )
+        .is_none()
+        {
           continue;
         }
         let g = eval("PolynomialGCD", vec![b.clone(), d.clone()])?;

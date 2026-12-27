@@ -12,8 +12,15 @@
 
 use crate::InterpreterError;
 use crate::evaluator::evaluate_function_call_ast;
+use crate::functions::math_ast::numerical::{
+  expr_to_bigfloat, nominal_bits, with_astro_consts,
+};
+use crate::functions::math_ast::{
+  bigfloat_to_f64_approx, bigfloat_to_string, wl_fraction_digits,
+};
 use crate::functions::ode_ast::is_exact_number;
 use crate::syntax::Expr;
+use astro_float::{BigFloat, RoundingMode};
 
 /// One data point: its coordinate and `f, f', f'', …` there.
 #[derive(Clone)]
@@ -92,8 +99,8 @@ fn to_f64(e: &Expr) -> Option<f64> {
   crate::functions::math_ast::try_eval_to_f64(e)
 }
 
-/// The number type the polynomial is built in: machine reals, or exact
-/// numbers through the evaluator.
+/// The number type the polynomial is built in: machine reals,
+/// arbitrary-precision numbers, or exact numbers through the evaluator.
 trait Field: Clone {
   fn from_expr(e: &Expr) -> Option<Self>;
   fn int(n: i128) -> Self;
@@ -174,6 +181,107 @@ impl Field for Exact {
   }
 }
 
+/// An arbitrary-precision number. The bits of an operation are the most any
+/// of its operands has.
+#[derive(Clone)]
+struct Big(BigFloat);
+
+const RM: RoundingMode = RoundingMode::ToEven;
+
+impl Big {
+  fn bits(&self, o: &Self) -> usize {
+    let own = |b: &BigFloat| b.mantissa_max_bit_len().unwrap_or(0);
+    own(&self.0).max(own(&o.0)).max(128)
+  }
+
+  /// `e` read at `bits`.
+  fn read(e: &Expr, bits: usize) -> Option<BigFloat> {
+    with_astro_consts(|cc| expr_to_bigfloat(e, bits, RM, cc).ok())
+      .ok()
+      .flatten()
+      .filter(|v| !v.is_nan() && !v.is_inf())
+  }
+}
+
+impl Field for Big {
+  fn from_expr(e: &Expr) -> Option<Self> {
+    // The digits stored and as many again: the divided differences of
+    // many derivatives cancel.
+    let digits = match e {
+      Expr::BigFloat(digits, _) => digits.len(),
+      _ => 0,
+    };
+    Self::read(e, (7 * digits).max(128)).map(Self)
+  }
+  fn int(n: i128) -> Self {
+    Self(BigFloat::from_i128(n, 128))
+  }
+  fn add(&self, o: &Self) -> Self {
+    Self(self.0.add(&o.0, self.bits(o), RM))
+  }
+  fn sub(&self, o: &Self) -> Self {
+    Self(self.0.sub(&o.0, self.bits(o), RM))
+  }
+  fn mul(&self, o: &Self) -> Self {
+    Self(self.0.mul(&o.0, self.bits(o), RM))
+  }
+  fn div(&self, o: &Self) -> Self {
+    Self(self.0.div(&o.0, self.bits(o), RM))
+  }
+  fn same(&self, o: &Self) -> bool {
+    self.0 == o.0
+  }
+  fn into_expr(self) -> Expr {
+    bigfloat_to_f64_approx(&self.0)
+      .map_or(Expr::Identifier("Indeterminate".into()), Expr::Real)
+  }
+}
+
+/// The lowest precision among the arbitrary-precision numbers of a piece;
+/// `None` when it has none, or a machine number (or anything else that is
+/// not a number) among them.
+fn piece_precision(piece: &[Row]) -> Option<f64> {
+  let mut lowest = f64::INFINITY;
+  for e in piece.iter().flat_map(|r| r.values.iter().chain([&r.x])) {
+    match e {
+      Expr::BigFloat(_, p) => lowest = lowest.min(*p),
+      e if is_exact_number(e) => {}
+      _ => return None,
+    }
+  }
+  (lowest.is_finite() && lowest > 0.0).then_some(lowest)
+}
+
+/// The value of an arbitrary-precision piece at `x`: a machine number at a
+/// machine `x`, else one of the lower of the two precisions.
+fn big_piece_value(
+  piece: &[Row],
+  precision: f64,
+  x: &Expr,
+  derivative: usize,
+) -> Option<Expr> {
+  let precision = match x {
+    Expr::BigFloat(_, p) => precision.min(*p),
+    _ => precision,
+  };
+  let bits = 2 * nominal_bits(precision.ceil() as usize);
+  let at = Big(Big::read(x, bits)?);
+  let value = piece_value(piece, &at, derivative)?;
+  if matches!(x, Expr::Real(_)) {
+    return Some(value.into_expr());
+  }
+  if value.0.is_zero() {
+    return Some(Expr::Integer(0));
+  }
+  let digits = wl_fraction_digits(&value.0, precision);
+  with_astro_consts(|cc| {
+    bigfloat_to_string(&value.0, Some(digits), RM, cc).ok()
+  })
+  .ok()
+  .flatten()
+  .map(|s| Expr::BigFloat(s, precision))
+}
+
 /// The rows the piece around `x` is built from (see the module docs).
 fn stencil(
   rows: &[Row],
@@ -227,7 +335,11 @@ fn piece_value<F: Field>(rows: &[Row], x: &F, derivative: usize) -> Option<F> {
   }
   let m = z.len();
   // factorial(j) as F
-  let fact = |j: usize| F::int((1..=j as i128).product::<i128>().max(1));
+  let fact = |j: usize| {
+    // 33! is the last factorial a machine integer holds.
+    let head = F::int((1..=j.min(33) as i128).product::<i128>());
+    (34..=j).fold(head, |f, k| f.mul(&F::int(k as i128)))
+  };
   let mut table: Vec<Vec<F>> = Vec::with_capacity(m);
   for i in 0..m {
     table.push(vec![F::from_expr(&rows[owner[i]].values[0])?]);
@@ -303,6 +415,11 @@ pub fn evaluate(
     if let Some(v) = piece_value(piece, &xe, derivative) {
       return Ok(Some(v.into_expr()));
     }
+  }
+  if let Some(precision) = piece_precision(piece)
+    && let Some(v) = big_piece_value(piece, precision, x_expr, derivative)
+  {
+    return Ok(Some(v));
   }
   Ok(piece_value(piece, &x, derivative).map(Field::into_expr))
 }
