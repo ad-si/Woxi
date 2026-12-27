@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- A `Column` used as the `PlotLabel` of a 3D picture (`Graphics3D`, `Plot3D`,
+    …) or a chart (`BarChart`, `Histogram`, `PieChart`, …) lines its rows up
+    at the left edge, or as its alignment asks, as it already did for `Plot`
+    and `Graphics`; every row used to be centered on its own.
 - Graphics stored in a notebook show their text labels (`PlotLabel`,
     `AxesLabel`, `FrameLabel`, tick labels) without quote marks or the
     `FormBox` they are saved in.
