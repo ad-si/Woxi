@@ -7718,6 +7718,7 @@ pub fn bar_chart_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         };
         all_triangles.push(Triangle {
           polygon: false,
+          explicit_opacity: false,
           boundary: [true; 3],
           edge_color: None,
           edge_opacity: 1.0,
@@ -7936,6 +7937,7 @@ pub fn histogram_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         };
         all_triangles.push(Triangle {
           polygon: false,
+          explicit_opacity: false,
           boundary: [true; 3],
           edge_color: None,
           edge_opacity: 1.0,
@@ -8440,6 +8442,36 @@ pub(crate) fn with_chart_legend_laid_out(
   bold: bool,
   row: bool,
 ) -> String {
+  with_chart_legend_decorated(
+    svg,
+    legends,
+    color,
+    bold,
+    row,
+    &LegendDecor::default(),
+  )
+}
+
+/// The title and border an `XLegend[…, LegendLabel -> title,
+/// LegendFunction -> Frame]` puts around a column of legend entries.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct LegendDecor {
+  /// `LegendLabel -> title`, as box text.
+  pub title: Option<String>,
+  /// `LegendFunction -> Frame`.
+  pub framed: bool,
+}
+
+/// [`with_chart_legend_laid_out`] with the column's `decor` (a row legend
+/// is set without it).
+pub(crate) fn with_chart_legend_decorated(
+  svg: String,
+  legends: &[String],
+  color: impl Fn(usize) -> (u8, u8, u8),
+  bold: bool,
+  row: bool,
+  decor: &LegendDecor,
+) -> String {
   if legends.is_empty() {
     return svg;
   }
@@ -8487,7 +8519,12 @@ pub(crate) fn with_chart_legend_laid_out(
     crate::functions::plot::chart_legend_row_width(legends, 1.0)
       * if bold { 1.1 } else { 1.0 }
   } else {
-    crate::functions::plot::chart_legend_column_width(legends, 1.0) + bold_room
+    crate::functions::plot::chart_legend_decorated_column_width(
+      legends,
+      decor.title.as_deref(),
+      decor.framed,
+      1.0,
+    ) + bold_room
   }
   .round();
   let new_w = w + legend_width * scale;
@@ -8550,13 +8587,15 @@ pub(crate) fn with_chart_legend_laid_out(
       bold,
     )
   } else {
-    crate::functions::plot::chart_legend_column_svg(
+    crate::functions::plot::chart_legend_column_decorated_svg(
       legends,
       color,
       w,
       h / 2.0,
       scale,
       bold,
+      decor.title.as_deref(),
+      decor.framed,
     )
   });
   let close = body.rfind("</svg>").unwrap_or(body.len());
@@ -8774,6 +8813,7 @@ fn build_cylindrical_sector(
       };
       all.push(Triangle {
         polygon: false,
+        explicit_opacity: false,
         boundary: [true; 3],
         edge_color: None,
         edge_opacity: 1.0,
@@ -8820,6 +8860,7 @@ fn build_cylindrical_sector(
       };
       all.push(Triangle {
         polygon: false,
+        explicit_opacity: false,
         boundary: [true; 3],
         edge_color: None,
         edge_opacity: 1.0,
@@ -8946,6 +8987,7 @@ fn build_torus_sector(
       };
       all.push(Triangle {
         polygon: false,
+        explicit_opacity: false,
         boundary: [true; 3],
         edge_color: None,
         edge_opacity: 1.0,
@@ -9544,6 +9586,10 @@ pub fn bubble_histogram_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Expr::List(items) = &data else {
     return Ok(invalid_dataset("BubbleHistogram", args));
   };
+  let is_pair = |e: &Expr| matches!(e, Expr::List(p) if p.len() == 2);
+  if !items.is_empty() && !items.iter().any(is_pair) {
+    return Ok(invalid_dataset("BubbleHistogram", args));
+  }
 
   // Parse the {x, y} pairs, silently skipping entries that aren't numeric
   // pairs (mirrors how the other charts treat unparseable points).

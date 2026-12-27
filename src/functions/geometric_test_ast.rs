@@ -588,11 +588,42 @@ fn mul_expr(a: &Expr, b: &Expr) -> Expr {
   times(vec![a.clone(), b.clone()])
 }
 
+/// The conditions for points of dimension `dim` with symbolic coordinates to
+/// lie in a common hyperplane: the volume of every `dim + 1` successive ones
+/// vanishes.
+fn dependence_conditions(
+  pts: &[Vec<Expr>],
+  dim: usize,
+) -> Option<Result<Expr, InterpreterError>> {
+  if pts[0].len() != dim {
+    return None;
+  }
+  let mut conditions = Vec::new();
+  for group in pts.windows(dim + 1) {
+    let rows = group[1..]
+      .iter()
+      .map(|p| {
+        Expr::List(
+          (0..dim)
+            .map(|j| sub_expr(&p[j], &group[0][j]))
+            .collect::<Vec<_>>()
+            .into(),
+        )
+      })
+      .collect::<Vec<_>>();
+    let volume = call1("Expand", call1("Det", Expr::List(rows.into())));
+    conditions.push(call("Equal", vec![volume, Expr::Integer(0)]));
+  }
+  Some(crate::evaluator::evaluate_expr_to_expr(&call1(
+    "Simplify",
+    call("And", conditions),
+  )))
+}
+
 /// CollinearPoints[{p1, p2, …}] — `True`/`False` when every coordinate is
 /// numeric. Points are collinear iff the matrix of difference vectors
 /// `pi - p1` has rank at most one, tested exactly via vanishing 2×2 minors.
-/// Symbolic coordinates (where Wolfram returns an algebraic condition) are
-/// left unevaluated.
+/// Symbolic coordinates in the plane give the conditions.
 pub fn collinear_points_ast(
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
@@ -617,9 +648,8 @@ pub fn collinear_points_ast(
   if n <= 2 {
     return Some(Ok(bool_expr(true)));
   }
-  // Only fully numeric inputs are handled here.
   if !pts.iter().flatten().all(coord_is_numeric) {
-    return None;
+    return dependence_conditions(&pts, 2);
   }
 
   let dim = pts[0].len();
@@ -668,8 +698,7 @@ pub fn collinear_points_ast(
 /// CoplanarPoints[{p1, p2, …}] — `True`/`False` when every coordinate is
 /// numeric. Points are coplanar iff the matrix of difference vectors
 /// `pi - p1` has rank at most two, tested exactly via vanishing 3×3 minors.
-/// Symbolic coordinates (where Wolfram returns an algebraic condition) are
-/// left unevaluated.
+/// Symbolic coordinates in space give the conditions.
 pub fn coplanar_points_ast(
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
@@ -683,7 +712,7 @@ pub fn coplanar_points_ast(
     return Some(Ok(bool_expr(true)));
   }
   if !pts.iter().flatten().all(coord_is_numeric) {
-    return None;
+    return dependence_conditions(&pts, 3);
   }
 
   let dim = pts[0].len();

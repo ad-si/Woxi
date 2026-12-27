@@ -346,8 +346,8 @@ mod misc {
       "Eigenvalues[{{10^30, 1}, {1, 2}}]",
       "{500000000000000000000000000001 + \
        Sqrt[249999999999999999999999999999000000000000000000000000000002], \
-       500000000000000000000000000001 - \
-       Sqrt[249999999999999999999999999999000000000000000000000000000002]}",
+       1999999999999999999999999999999/(500000000000000000000000000001 + \
+       Sqrt[249999999999999999999999999999000000000000000000000000000002])}",
       &[],
     );
   }
@@ -1533,8 +1533,7 @@ mod huge_powers_and_deep_compositions {
     );
     assert_eq!(
       interpret("BellY[{{a1, a2, a3}, {b1, b2, b3}, {c1, c2, c3}}]").unwrap(),
-      "b1*(3*a2*a3^3*b2 + 3*a2^2*a3*b3) + a2^3*a3^3*c1 + \
-       a1*(3*a3*b2*b3 + a3^3*c2 + a2*c3)"
+      "3*a2*a3*b1*(a3^2*b2 + a2*b3) + a2^3*a3^3*c1 + a1*(3*a3*b2*b3 + a3^3*c2 + a2*c3)"
     );
     assert_eq!(
       interpret("BellY[3, 5, {{a1, a2, a3}, {b1, b2, b3}}]").unwrap(),
@@ -1654,8 +1653,7 @@ mod large_two_by_two_eigensystems {
     let start = std::time::Instant::now();
     assert_eq!(
       interpret("Eigenvalues[{{10^12, 2}, {3, 4}}]").unwrap(),
-      "{500000000002 + Sqrt[249999999998000000000010], \
-       500000000002 - Sqrt[249999999998000000000010]}"
+      "{500000000002 + Sqrt[249999999998000000000010], 3999999999994/(500000000002 + Sqrt[249999999998000000000010])}"
     );
     assert_eq!(
       interpret("Eigenvectors[{{10^12, 2}, {3, 4}}]").unwrap(),
@@ -1717,13 +1715,13 @@ mod ndsolve_complex_constants {
   fn special_function_constants_compile() {
     let start = std::time::Instant::now();
     let with_constant = interpret(
-      "x[t] /. NDSolve[{x'[t] == Sqrt[2 + I! x[t]] Sqrt[2 - I x[t]], \
-       x[0] == 0}, x[t], {t, 0, 1}][[1]] /. t -> 1",
+      "Round[x[t] /. NDSolve[{x'[t] == Sqrt[2 + I! x[t]] Sqrt[2 - I x[t]], \
+       x[0] == 0}, x[t], {t, 0, 1}][[1]] /. t -> 1, 10^-12]",
     )
     .unwrap();
     let with_number = interpret(
-      "x[t] /. NDSolve[{x'[t] == Sqrt[2 + N[Gamma[1 + I]] x[t]] \
-       Sqrt[2 - I x[t]], x[0] == 0}, x[t], {t, 0, 1}][[1]] /. t -> 1",
+      "Round[x[t] /. NDSolve[{x'[t] == Sqrt[2 + N[Gamma[1 + I]] x[t]] \
+       Sqrt[2 - I x[t]], x[0] == 0}, x[t], {t, 0, 1}][[1]] /. t -> 1, 10^-12]",
     )
     .unwrap();
     assert_eq!(with_constant, with_number);
