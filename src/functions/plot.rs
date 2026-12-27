@@ -32,7 +32,7 @@ fn stacked_title_room(label: Option<&StyledLabel>, sf: f64) -> i32 {
 }
 
 /// Extra top room, in render pixels, a `PlotLabel` needs when a top
-/// `FrameLabel` or a y `AxesLabel` shares the top margin with it. The title
+/// `FrameLabel` shares the top margin with it. The title
 /// is drawn above whatever it stacks on, so with a tight explicit
 /// `ImagePadding` its baseline would land above the canvas; this is the
 /// shortfall between the padding and the room title and label need.
@@ -1256,6 +1256,9 @@ fn adaptive_sample(
     });
   }
 
+  if monitor.is_none() {
+    settle_isolated_samples(&mut points, &sample);
+  }
   if max_depth > 0 {
     points = resolve_domain_edges(points, (x_max - x_min) * 1e-8, &sample);
   }
@@ -1269,6 +1272,48 @@ fn adaptive_sample(
   }
 
   points
+}
+
+/// Give a sample that hits a removable singularity the value the curve has
+/// around it. A rounding error away from `x0`, `Sin[x - x0]/(x - x0)`-like
+/// differences of diverging terms cancel to noise of any size, which would
+/// draw a spike where the curve is smooth. Such a sample towers over both
+/// of its neighbors while the curve just left and right of it agrees with
+/// itself and not with the sample; at a pole or a narrow peak the values
+/// next to the sample follow it instead.
+fn settle_isolated_samples(
+  points: &mut [(f64, f64)],
+  sample: &dyn Fn(f64) -> f64,
+) {
+  let mut ys: Vec<f64> = points
+    .iter()
+    .map(|p| p.1)
+    .filter(|y| y.is_finite())
+    .collect();
+  if ys.len() < 3 {
+    return;
+  }
+  ys.sort_by(f64::total_cmp);
+  let height = sorted_quantile(&ys, 0.95) - sorted_quantile(&ys, 0.05);
+  for i in 1..points.len() - 1 {
+    let ((x0, y0), (x, y), (x1, y1)) =
+      (points[i - 1], points[i], points[i + 1]);
+    let (rise, fall) = (y - y0, y - y1);
+    let prominence = rise.abs().min(fall.abs());
+    // Written so that a non-finite neighbor fails the test.
+    if !(rise * fall > 0.0 && prominence.is_finite())
+      || prominence <= 0.05 * height
+    {
+      continue;
+    }
+    let reach = (x - x0).min(x1 - x) * 1e-3;
+    let (before, after) = (sample(x - reach), sample(x + reach));
+    let around = f64::midpoint(before, after);
+    let off = (y - around).abs();
+    if off > 0.5 * prominence && (before - after).abs() < 0.1 * off {
+      points[i].1 = around;
+    }
+  }
 }
 
 /// Extend a sampled curve to the points where it stops having real values.
@@ -7955,7 +8000,6 @@ fn generate_svg_with_options(
   let lone_title = if opts.image_padding.is_some()
     && !opts.image_size_explicit.1
     && !has_top_label
-    && axes_label_y.is_none()
     && plot_label_extra_lines(opts.plot_label.as_ref()) == 0
   {
     decorations.title
@@ -7967,8 +8011,9 @@ fn generate_svg_with_options(
   // costs the area its `AspectRatio`: a two-line `PlotLabel` over a square
   // plot in a fixed `ImageSize -> {w, h}` narrows the plot along with
   // shortening it instead of squashing it.
-  let stacked_below =
-    usize::from(has_top_label) + usize::from(axes_label_y.is_some());
+  // A y `AxesLabel` stands at the end of its axis, beside the title rather
+  // than below it, so it takes no room of its own here.
+  let stacked_below = usize::from(has_top_label);
   let title_room = {
     let stacked =
       lone_title + stacked_title_room(opts.plot_label.as_ref(), sf) as f64 / sf;
@@ -16612,11 +16657,11 @@ pub(crate) fn histogram_plot_source(
 /// Scaled[0.02]}, {Scaled[0.02], Scaled[0.05]}}`: the fractions of the
 /// padded span added below and above the x and the y range.
 const HISTOGRAM_X_PADDING: (f64, f64) = (0.02, 0.02);
-const HISTOGRAM_Y_PADDING: (f64, f64) = (0.02, 0.05);
+pub(crate) const HISTOGRAM_Y_PADDING: (f64, f64) = (0.02, 0.05);
 
 /// `(lo, hi)` widened by the `Scaled` fractions `(below, above)` of the
 /// padded span.
-fn histogram_padded_range(
+pub(crate) fn histogram_padded_range(
   (lo, hi): (f64, f64),
   (below, above): (f64, f64),
 ) -> (f64, f64) {
@@ -20351,6 +20396,16 @@ pub(crate) fn parse_explicit_tick_entries(
         // tick "-∞", not with the position.
         // A quotient (`{Pi/4, Pi/4}`) is set stacked, as TraditionalForm
         // typesets it.
+        // A picture (`Graphics[…]`, a `Graph`, an `Image`) is drawn at its
+        // own size at the tick, not printed as its source text.
+        if let Some(picture) = graphic_tick_label_svg(&label_expr) {
+          return Some(ExplicitTick {
+            pos,
+            label: picture,
+            len: pair.get(2).and_then(tick_len),
+            style: pair.get(3).and_then(parse_style_directives),
+          });
+        }
         let fraction = crate::functions::graphics::fraction_label_svg(
           &label_expr,
           plot_padding::TICK_FONT,
@@ -20401,6 +20456,32 @@ pub(crate) fn parse_explicit_tick_entries(
   // An empty list (`Ticks -> {{}, {}}`) is an explicit request for no ticks
   // on that axis, not a fall-back to the automatic ones.
   (!ticks.is_empty() || entries.is_empty()).then_some(ticks)
+}
+
+/// The picture a tick label that is a graphic draws: `Graphics[…]`,
+/// `Graphics3D[…]`, an `Image` or a `Graph`, rendered at its own size as a
+/// nested `<svg>` (which [`tick_label_picture_svg`] places and the padding
+/// measures). `None` for any other label.
+fn graphic_tick_label_svg(e: &Expr) -> Option<String> {
+  let is_picture = match e {
+    Expr::Graphics { .. } | Expr::Image { .. } => true,
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Graphics" | "Graphics3D" => !args.is_empty(),
+      "Graph" => {
+        args.len() >= 2
+          && matches!(args[0], Expr::List(_))
+          && matches!(args[1], Expr::List(_))
+      }
+      _ => false,
+    },
+    _ => false,
+  };
+  if !is_picture {
+    return None;
+  }
+  let svg = crate::evaluator::expr_to_svg(e);
+  let (w, h) = crate::functions::graphics::axes_label_picture_size(&svg)?;
+  (w > 0.0 && h > 0.0).then_some(svg)
 }
 
 /// A bare tick position that evaluates to a plain number (`rate - vac` with
