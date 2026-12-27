@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `LocatorPane` draws its locators on a picture inside a display wrapper
+    (`LocatorPane[pts, Labeled[Plot[…], "time", Bottom]]`), and
+    `ParametricPlot[…, PlotRange -> {min, max}]` keeps the default padding
+    of the horizontal axis.
 - Formulas in the text of a notebook keep the grouping of products written
     without a sign: `1/(2k)` and `x^(2n)` instead of `1/2k` and `x^2n`.
 - A line along the edge of a `Graphics`' explicit `PlotRange` is drawn at its
