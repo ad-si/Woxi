@@ -2,6 +2,14 @@
 
 # Unreleased
 
+- `ExpToTrig` rewrites a rational power of -1 as `Cos + I Sin`
+    (`ExpToTrig[(-1)^(1/3)]` is `1/2 + I/2*Sqrt[3]`).
+- `MatrixExp` of an exact matrix with complex eigenvalues keeps the
+    exponential in the entries only one eigenvalue reaches
+    (`E^(I*t)`, not `Cos[t] + I*Sin[t]`).
+- A `Manipulate` choice label written as a string with an inline radical or
+    fraction (`"\!\(\*RadicalBox[…]\)"`) is typeset as a picture instead of
+    being flattened to a power.
 - An `Arrow` along a finely sampled curve points its end heads along the
     chord to where the head's base meets the path, as Wolfram does, so a
     tiny loop at a cusp no longer turns a head around.

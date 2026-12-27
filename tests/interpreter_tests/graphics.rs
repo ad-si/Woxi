@@ -66864,6 +66864,37 @@ mod manipulate {
     assert_eq!(value_labels[3], "p+q");
   }
 
+  // A choice label string carrying inline box code that stacks (a radical)
+  // is typeset as a picture, not flattened to the power `gate^(1/n)`; one
+  // whose inline boxes stay on a line (a superscript) remains text.
+  #[test]
+  fn inline_radical_box_choice_label_is_typeset() {
+    let expr = interpret_to_expr(
+      r#"Manipulate[c, {c, {1 -> "\!\(\*RadicalBox[\(gate\), \(n\)]\)",
+        2 -> "\!\(\*SuperscriptBox[\(e\), \(x\)]\)"}}]"#,
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("well-formed manipulate");
+    let ManipulateControl::Discrete {
+      value_labels,
+      value_label_svgs,
+      ..
+    } = &spec.controls[0]
+    else {
+      panic!("expected a discrete control, got {:?}", spec.controls[0]);
+    };
+    let svg = value_label_svgs[0].as_deref().unwrap_or_default();
+    assert!(svg.starts_with("<svg"), "radical label: {svg:?}");
+    assert!(svg.contains("gate"), "{svg}");
+    assert!(!svg.contains('\u{207F}'), "no superscript n: {svg}");
+    assert!(
+      !value_labels[0].contains('\u{207B}'),
+      "{:?}",
+      value_labels[0]
+    );
+    assert!(value_label_svgs[1].is_none(), "a superscript stays text");
+  }
+
   #[test]
   fn bare_arithmetic_setter_choices_are_typeset_as_fractions() {
     let expr =

@@ -8354,6 +8354,16 @@ fn exp_to_trig_recursive(expr: &Expr) -> Expr {
       let z = exp_to_trig_recursive(&args[1]);
       exp_to_trig_expand(&z)
     }
+    // (-1)^(p/q) is E^(I Pi p/q): Cos[p Pi/q] + I Sin[p Pi/q], so a root of
+    // unity such as (-1)^(1/3) becomes 1/2 + (I Sqrt[3])/2.
+    _ if minus_one_rational_power(expr).is_some() => {
+      let q = minus_one_rational_power(expr).unwrap();
+      let angle = times(vec![q, Expr::Constant("Pi".to_string())]);
+      exp_to_trig_expand(&times(vec![
+        call("Complex", vec![Expr::Integer(0), Expr::Integer(1)]),
+        angle,
+      ]))
+    }
     // A product with an exponential factor: distribute the other factors
     // over the rewritten `Cos + I Sin` (or `Cosh + Sinh`) sum, so that
     // conjugate terms such as `a E^(I x) + a E^(-I x)` cancel to `2 a Cos[x]`
@@ -8415,6 +8425,25 @@ fn exp_to_trig_recursive(expr: &Expr) -> Expr {
     }
     _ => expr.clone(),
   }
+}
+
+/// The exponent `p/q` of `(-1)^(p/q)`, a power of -1 to a rational number.
+fn minus_one_rational_power(expr: &Expr) -> Option<Expr> {
+  let (base, exp) = match expr {
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      (&args[0], &args[1])
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } => (left.as_ref(), right.as_ref()),
+    _ => return None,
+  };
+  let is_minus_one = matches!(base, Expr::Integer(-1));
+  let is_rational = matches!(exp, Expr::FunctionCall { name, args }
+    if name == "Rational" && args.len() == 2);
+  (is_minus_one && is_rational).then(|| exp.clone())
 }
 
 /// Whether `expr` is a sum or a positive integer power of one.

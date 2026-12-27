@@ -297,7 +297,16 @@ pub(super) fn jordan_matrix_function(
       .iter()
       .any(|(value, _)| mentions_imaginary_unit(value));
   let mut rows = vec![vec![Vec::new(); n]; n];
+  // With circular functions, the entries a single eigenvalue reaches keep
+  // its plain exponential: `E^(I t)`, not `Cos[t] + I Sin[t]`.
+  let mut plain = vec![vec![Vec::new(); n]; n];
+  let mut reached = vec![vec![0usize; n]; n];
   for (value, blocks) in &groups {
+    let plain_factor = if circular {
+      Some(term(value, 0)?)
+    } else {
+      None
+    };
     let deepest = blocks.iter().map(|(_, size)| *size).max()?;
     // A defective eigenvalue of a symbolic matrix keeps its exponential
     // outside: `E^(2 t) (1 + t)`.
@@ -333,6 +342,11 @@ pub(super) fn jordan_matrix_function(
             .collect();
           let coefficient = tidy(plus(parts));
           if !is_zero_expr(&coefficient) {
+            if let Some(plain_factor) = &plain_factor {
+              plain[r][c]
+                .push(times(vec![coefficient.clone(), plain_factor.clone()]));
+              reached[r][c] += 1;
+            }
             let part = times(vec![coefficient, factor.clone()]);
             if outside {
               inside[r][c].push(part);
@@ -357,12 +371,17 @@ pub(super) fn jordan_matrix_function(
   let combined = exponential && is_triangular(matrix);
   let rows = rows
     .into_iter()
-    .map(|row| {
+    .zip(plain.into_iter().zip(reached))
+    .map(|(row, (plain_row, reached_row))| {
       row
         .into_iter()
-        .map(|terms| {
+        .zip(plain_row.into_iter().zip(reached_row))
+        .map(|(terms, (plain_terms, reached))| {
           if terms.is_empty() {
             return Expr::Integer(0);
+          }
+          if reached == 1 {
+            return ev("Plus", plain_terms);
           }
           let entry = ev("Plus", terms);
           if combined && symbolic {

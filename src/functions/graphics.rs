@@ -82861,6 +82861,18 @@ fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
       (layout.width > 0.0 && layout.height > 0.0)
         .then(|| layout_to_svg_on_text_axis(&layout, 14.0))
     }
+    // So is a string carrying inline box code that stacks
+    // (`"\!\(\*RadicalBox[\(gate\), \(n\)]\)"`): button text would flatten
+    // the radical to the power `gate^(1/n)`.
+    Expr::String(s)
+      if inline_box_string_to_box_expr(s)
+        .is_some_and(|boxes| contains_stacked_box(&boxes)) =>
+    {
+      let boxes = inline_box_string_to_box_expr(s)?;
+      let layout = layout_box(&boxes, 14.0);
+      (layout.width > 0.0 && layout.height > 0.0)
+        .then(|| layout_to_svg_on_text_axis(&layout, 14.0))
+    }
     // Text layout heads never become icons: `Column[{"…", "…"}]` has no
     // graphical meaning, and evaluating it only yields the typeset echo of
     // its own source — which would put the label's InputForm on the button.

@@ -13746,6 +13746,16 @@ mod generalized_eigen_singular_b {
       .unwrap(),
       "{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}"
     );
+    // An entry only one eigenvalue reaches keeps its exponential, while
+    // conjugate pairs combine to circular functions.
+    assert_eq!(
+      interpret("MatrixExp[I t {{1, 0, 0}, {0, 0, 1}, {0, 1, 0}}]").unwrap(),
+      "{{E^(I*t), 0, 0}, {0, Cos[t], I*Sin[t]}, {0, I*Sin[t], Cos[t]}}"
+    );
+    assert_eq!(
+      interpret("MatrixExp[I t {{0, 1}, {1, 0}}]").unwrap(),
+      "{{Cos[t], I*Sin[t]}, {I*Sin[t], Cos[t]}}"
+    );
     // A common factor of the entries does not change the eigenvectors.
     assert_eq!(
       interpret(

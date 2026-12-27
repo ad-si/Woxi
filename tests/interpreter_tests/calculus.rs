@@ -18520,6 +18520,24 @@ mod exp_to_trig {
     );
   }
 
+  // (-1)^(p/q) is E^(I p Pi/q), so a root of unity becomes Cos + I Sin.
+  #[test]
+  fn rational_power_of_minus_one() {
+    assert_eq!(
+      interpret("ExpToTrig[(-1)^(1/3)]").unwrap(),
+      "1/2 + I/2*Sqrt[3]"
+    );
+    assert_eq!(
+      interpret("ExpToTrig[x + (-1)^(1/7)]").unwrap(),
+      "x + Cos[Pi/7] + I*Sin[Pi/7]"
+    );
+    assert_eq!(
+      interpret("Simplify[ExpToTrig[MatrixPower[{{0, 1}, {1, 0}}, 1/3]]]")
+        .unwrap(),
+      "{{(3 + I*Sqrt[3])/4, (1 - I*Sqrt[3])/4}, {(1 - I*Sqrt[3])/4, (3 + I*Sqrt[3])/4}}"
+    );
+  }
+
   #[test]
   fn in_sum() {
     assert_eq!(
