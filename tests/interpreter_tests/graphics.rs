@@ -46402,6 +46402,19 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn array_plot_directive_list_cells() {
+      // Regression: a cell holding a list of color directives (`{Red}`,
+      // as `Prepend[column, {Red}]` produces) was not recognized as a
+      // color and drew in the dark red of a non-real cell.
+      let svg = export_svg("ArrayPlot[{{{Red}, 0}, {1, LightBlue}}]");
+      assert!(svg.contains("fill=\"#FF0000\""), "{svg}");
+      assert!(!svg.contains("fill=\"#800000\""), "{svg}");
+      // A list of three numbers stays a cell of RGB channels.
+      let svg = export_svg("ArrayPlot[{{{1, 0, 0}, 0}, {1, {0, 0, 1}}}]");
+      assert!(!svg.contains("fill=\"#800000\""), "{svg}");
+    }
+
+    #[test]
     fn array_plot_color_rules() {
       // ColorRules maps specific values to colors
       insta::assert_snapshot!(export_svg(
