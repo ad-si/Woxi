@@ -135,7 +135,12 @@ fn apply_ranges_and_aspect(
       let pad = curve_margin(hi - lo);
       (lo - pad, hi + pad)
     }
-    _ => pad(spec.map(|s| s.x), overrides.x, data_x, unpadded.map(|u| u.0)),
+    _ => pad(
+      spec.map(|s| s.x),
+      overrides.x,
+      data_x,
+      unpadded.map(|u| u.0),
+    ),
   };
   let y_range = pad(
     spec.map(|s| s.y),
