@@ -14,6 +14,9 @@
 - `Graphics3D` lights a flat face under a `"Point"` or `"Spot"` light spot by
     spot, instead of filling each of its triangles in one color, and shows no
     diagonal seams across such a face when it is translucent.
+- `ListPlot` and `ListLinePlot` draw values that are complex numbers with a
+    zero imaginary part (`1. + 0.*I`) at their real part instead of
+    dropping them.
 - `Subgraph[g, vertices, opts]` passes its trailing Graph options on to
     the induced subgraph instead of staying unevaluated.
 - Plot tick labels that are pictures (`Graphics[…]`, a `Graph`, an `Image`)

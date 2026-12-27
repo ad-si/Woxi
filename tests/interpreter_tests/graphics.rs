@@ -28747,6 +28747,30 @@ mod plot3d {
     }
 
     #[test]
+    fn list_plot_draws_complex_values_with_zero_imaginary_part() {
+      // Regression: points with coordinates like `1. + 0.*I` (left by real
+      // arithmetic through complex intermediates) were dropped.
+      let circles = |code: &str| export_svg(code).matches("<circle").count();
+      assert_eq!(
+        circles("ListPlot[{{1. + 0.*I, 2.}, {2., Sqrt[-2.]^2}}]"),
+        circles("ListPlot[{{1., 2.}, {2., -2.}}]")
+      );
+      assert_eq!(circles("ListPlot[{1. + 0.*I, 2., 3. + 0.*I}]"), 3);
+      // A nonzero imaginary part still leaves the point out.
+      assert_eq!(circles("ListPlot[{{1. + 0.5*I, 2.}, {2., 3.}}]"), 1);
+      let line = |code: &str| {
+        export_svg(code)
+          .lines()
+          .find(|l| l.contains("<polyline"))
+          .map(str::to_string)
+      };
+      assert_eq!(
+        line("ListLinePlot[{1. + 0.*I, 2., 3. + 0.*I}]"),
+        line("ListLinePlot[{1., 2., 3.}]")
+      );
+    }
+
+    #[test]
     fn plot_combined_options_with_background() {
       // All of these options must work together (regression: Background
       // used to be silently ignored by Plot).
