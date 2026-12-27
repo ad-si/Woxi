@@ -2,9 +2,13 @@
 
 # Unreleased
 
-- A `Grid` draws each picture in its cells once instead of about ten times.
-    The cost used to multiply with every level of nesting, so `Manipulate`s
-    showing pictures in nested grids and panes took seconds to update.
+- `ParametricPlot` and `PolarPlot` honor an explicit `PlotRangePadding`:
+    it widens an explicit `PlotRange` and replaces the default margin
+    around the curve, so primitives drawn just outside the range stay
+    visible.
+- `Fourier` of lists whose length is no power of two takes its roots of
+    unity from reduced angles, so the transform of real data is exactly
+    conjugate-symmetric and matches Wolfram to the last digit.
 - `NDSolve` and `RecurrenceTable` accept a range with a symbolic end
     (`{t, tmax}`) again, instead of reporting `::dvlen`.
 - `Graphics3D` lights a flat face under a `"Point"` or `"Spot"` light spot by
@@ -28,6 +32,9 @@
     (`Dividers -> {2 -> Red, 2 -> Red}`) restyle only some of them.
 - Woxi Studio restores a saved `Manipulate` value that is only among the
     choices of a list following another control (`{k, Range[n]}`).
+- A `Grid` draws each picture in its cells once instead of about ten times.
+    The cost used to multiply with every level of nesting, so `Manipulate`s
+    showing pictures in nested grids and panes took seconds to update.
 - The automatic range of a `ParametricPlot3D` curve drops outlying
     stretches axis by axis, as `Plot` does, so a trajectory whose transient
     shoots far out is framed where it settles.
