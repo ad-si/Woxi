@@ -922,6 +922,24 @@ fn distribute_args_to_params_impl(
         return Some(rest);
       }
     }
+    // An optional `x__ : d` slot that cannot take any argument falls back
+    // to its default, like an optional `x_ : d` slot.
+    if bt == 2 && param_defaults[param_idx].is_some() {
+      let mut next_assigned = assigned.to_vec();
+      next_assigned.push(vec![]);
+      if let Some(mut rest) = distribute_args_to_params(
+        args,
+        params,
+        blank_types,
+        param_heads,
+        param_defaults,
+        param_idx + 1,
+        &next_assigned,
+      ) {
+        rest.insert(0, vec![]);
+        return Some(rest);
+      }
+    }
     None
   } else {
     // Regular param: consume 0 or 1 args
@@ -17638,7 +17656,10 @@ fn apply_user_overloads(
             }
             let mut eff = Vec::with_capacity(params.len());
             for (i, param_args) in dist.iter().enumerate() {
-              if blank_types[i] >= 2 {
+              let omitted_optional_sequence = blank_types[i] == 2
+                && param_args.is_empty()
+                && param_defaults[i].is_some();
+              if blank_types[i] >= 2 && !omitted_optional_sequence {
                 if param_args.len() == 1 {
                   eff.push(param_args[0].clone());
                 } else {

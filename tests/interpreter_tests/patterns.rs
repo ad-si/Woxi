@@ -8528,3 +8528,68 @@ fn full_form_of_held_complex_numbers() {
     assert_eq!(interpret(code).unwrap(), expected, "{code}");
   }
 }
+
+// An optional sequence slot (`y__ : d`) takes one or more arguments, or
+// none, in which case its name stands for the default.
+mod optional_sequence_pattern {
+  use super::*;
+
+  #[test]
+  fn definition_uses_default_when_no_argument_is_left() {
+    clear_state();
+    assert_eq!(
+      interpret("f[x_, y__:0] := {x, y}; {f[a], f[a, b], f[a, b, c]}").unwrap(),
+      "{{a, 0}, {a, b}, {a, b, c}}"
+    );
+  }
+
+  #[test]
+  fn definition_with_only_an_optional_sequence() {
+    clear_state();
+    assert_eq!(
+      interpret("h[y__:5] := {y}; {h[], h[1], h[1, 2]}").unwrap(),
+      "{{5}, {1}, {1, 2}}"
+    );
+  }
+
+  #[test]
+  fn definition_default_tested_against_value() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "cp[x_, y__:0] := If[SameQ[y, 0], x, HoldForm[Plus[x, y]]]; \
+         {cp[w], cp[w, 0], cp[w, -2]}"
+      )
+      .unwrap(),
+      "{w, w, HoldForm[w - 2]}"
+    );
+  }
+
+  #[test]
+  fn replace_all_with_optional_sequence() {
+    assert_eq!(
+      interpret("{f[a], f[a, b], f[a, b, c]} /. f[x_, y__:0] :> {x, {y}}")
+        .unwrap(),
+      "{{a, {0}}, {a, {b}}, {a, {b, c}}}"
+    );
+  }
+
+  #[test]
+  fn optional_sequence_prefers_arguments_over_default() {
+    assert_eq!(
+      interpret("f[a, b] /. f[x__:0, y__] :> {{x}, {y}}").unwrap(),
+      "{{a}, {b}}"
+    );
+  }
+
+  #[test]
+  fn match_q_with_optional_sequence() {
+    assert_eq!(
+      interpret(
+        "{MatchQ[f[a], f[x_, y__:0]], MatchQ[f[a, b, c], f[x_, y__:0]]}"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+  }
+}
