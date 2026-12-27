@@ -6363,6 +6363,26 @@ pub fn box_source_to_graphics_expr(s: &str) -> String {
     return box_source_to_graphics_expr(first);
   }
 
+  // `TextBox[content, pos, …]` is how `ToBoxes` writes a `Text` primitive
+  // of a picture typeset among other boxes (a `Graphics` in a `Row`). Its
+  // content is still the expression the label shows (`Style[…]`), not box
+  // source, so it is kept as it stands; only the placement is converted.
+  // A label string of linear-syntax boxes (`"\!\(\*FractionBox[…]\)"`)
+  // reaches here already read as its boxes, which the label shows typeset.
+  if let Some(args) = box_call("TextBox")
+    && let Some(first) = args.first()
+  {
+    let content = match crate::syntax::string_to_expr(first) {
+      Ok(e) if !matches!(e, crate::syntax::Expr::Raw(_)) => {
+        crate::syntax::expr_to_input_form(&display_label_boxes(&e))
+      }
+      _ => first.clone(),
+    };
+    let mut parts = vec![content];
+    parts.extend(args[1..].iter().map(|a| box_source_to_graphics_expr(a)));
+    return format!("Text[{}]", parts.join(", "));
+  }
+
   // `InsetBox[content, pos, …]` places typeset boxes (e.g. an `Epilog`
   // label `BoxData[FormBox[StyleBox["\"↓\"", 24, Bold], …]]`) in the
   // picture. Its first argument is box content rather than graphics, so
@@ -6462,6 +6482,32 @@ pub fn box_source_to_graphics_expr(s: &str) -> String {
   }
 
   s.to_string()
+}
+
+/// A graphics label with the typeset boxes it shows (`RowBox[…]`,
+/// `FractionBox[…]`) wrapped in `DisplayForm`, so `Text` draws them as the
+/// formula they stand for rather than as their box source.
+fn display_label_boxes(expr: &crate::syntax::Expr) -> crate::syntax::Expr {
+  use crate::syntax::Expr;
+  match expr {
+    Expr::FunctionCall { name, .. } if name == "DisplayForm" => expr.clone(),
+    Expr::FunctionCall { name, .. }
+      if name.ends_with("Box") && name.len() > 3 =>
+    {
+      Expr::FunctionCall {
+        name: "DisplayForm".to_string(),
+        args: vec![expr.clone()].into(),
+      }
+    }
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: args.iter().map(display_label_boxes).collect(),
+    },
+    Expr::List(items) => {
+      Expr::List(items.iter().map(display_label_boxes).collect())
+    }
+    _ => expr.clone(),
+  }
 }
 
 /// The displayed expression an `InsetBox`'s box content typesets:

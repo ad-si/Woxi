@@ -18316,6 +18316,27 @@ mod plot3d {
       }
     }
 
+    /// A picture whose text labels make the surrounding row typeset (here a
+    /// label holding a formula) keeps drawing every `Text` label, styled
+    /// labels and formula labels alike, instead of only its other shapes.
+    #[test]
+    fn typeset_row_graphic_keeps_its_text_labels() {
+      for wrap in ["Style[#, 20]", "Text[#]", "Text@Style[Grid[{{#}}], Bold]"] {
+        let svg = export_svg(&format!(
+          "({wrap})&[Row[{{Graphics[{{Text[Style[\"ab\", Red], {{0, 0}}], \
+             Text[Style[\"cd\", 20], {{1, 0}}], \
+             Text[\"\\!\\(\\*FractionBox[\\(q\\), \\(7\\)]\\)\", \
+             {{2, 0}}], Line[{{{{0, 1}}, {{2, 1}}}}]}}, \
+             ImageSize -> {{100, 50}}], \"\\n\"}}]]"
+        ));
+        assert!(svg.contains(">ab<"), "{wrap}:\n{svg}");
+        assert!(svg.contains("rgb(255,0,0)"), "{wrap}:\n{svg}");
+        assert!(svg.contains(">cd<"), "{wrap}:\n{svg}");
+        assert!(svg.contains(">q<") && svg.contains(">7<"), "{wrap}:\n{svg}");
+        assert!(!svg.contains("FractionBox"), "{wrap}:\n{svg}");
+      }
+    }
+
     #[test]
     fn plot_label_inline_swatch_graphic_is_drawn_inline() {
       for (color, rgb) in [("Red", "rgb(255,0,0)"), ("Blue", "rgb(0,0,255)")] {
