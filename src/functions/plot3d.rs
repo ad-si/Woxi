@@ -417,9 +417,13 @@ fn triangles_overlap_by(
   true
 }
 
-/// Most facets the open translucent layers hold together, which bounds the
-/// overlap checks a facet joining them makes.
-const TRANSLUCENT_LAYERS_MAX_FACETS: usize = 4096;
+/// Most wide facets (see `FacetIndex`) the open translucent layers hold
+/// together: every facet joining the layers is compared with all of them.
+/// The small facets of a finely sampled surface are found by their place on
+/// screen, so any number of them may share the open layers. Closing the
+/// layers partway through a surface would cut it along a ragged ring of
+/// facets, whose anti-aliased edges show as a seam.
+const TRANSLUCENT_LAYERS_MAX_WIDE_FACETS: usize = 4096;
 
 /// Most translucent layers (and line entries between them) held open at
 /// once.
@@ -447,13 +451,12 @@ const TRANSLUCENT_LAYERS_MAX: usize = 16;
 #[derive(Default)]
 struct TranslucentLayers {
   entries: Vec<LayerEntry>,
-  facets: usize,
 }
 
 /// One entry of the open translucent layers, painted in order.
 enum LayerEntry {
   /// Facets painted opaque inside a group of this opacity.
-  Facets(f64, Vec<LayerFacet>),
+  Facets(f64, FacetIndex),
   /// Lines or dots (their SVG and on-screen traces) painted over the
   /// entries before them.
   Lines(String, Vec<LineMark>),
@@ -464,9 +467,7 @@ impl LayerEntry {
   /// `corners`.
   fn overlaps(&self, corners: &[(f64, f64); 3]) -> bool {
     match self {
-      LayerEntry::Facets(_, facets) => {
-        facets.iter().any(|f| facets_overlap(&f.corners, corners))
-      }
+      LayerEntry::Facets(_, facets) => facets.overlaps(corners),
       LayerEntry::Lines(_, marks) => marks
         .iter()
         .any(|m| segment_crosses_facet(&m.segment, m.reach, corners)),
@@ -506,6 +507,80 @@ impl LineMark {
 struct LayerFacet {
   corners: [(f64, f64); 3],
   paint: String,
+}
+
+/// The facets of one translucent layer in painting order, indexed by the
+/// square tiles of the screen their bounding boxes touch, so the ones a new
+/// facet overlaps are found without comparing it with the whole layer.
+#[derive(Default)]
+struct FacetIndex {
+  facets: Vec<LayerFacet>,
+  tiles: std::collections::HashMap<(i64, i64), Vec<usize>>,
+  /// The facets touching more than `MAX_TILES` tiles, kept out of `tiles`.
+  wide: Vec<usize>,
+}
+
+impl FacetIndex {
+  /// The side of a tile, in pixels: a few times the size of the facets of
+  /// a finely sampled surface.
+  const TILE_PX: f64 = 8.0;
+  const MAX_TILES: f64 = 64.0;
+
+  /// The tiles the bounding box of `corners` touches, as inclusive column
+  /// and row ranges; `None` when there are more than `MAX_TILES` of them.
+  fn tiles_of(corners: &[(f64, f64); 3]) -> Option<[(i64, i64); 2]> {
+    let range = |of: fn(&(f64, f64)) -> f64| {
+      let (lo, hi) = corners
+        .iter()
+        .map(of)
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+          (lo.min(v), hi.max(v))
+        });
+      ((lo / Self::TILE_PX).floor(), (hi / Self::TILE_PX).floor())
+    };
+    let (columns, rows) = (range(|c| c.0), range(|c| c.1));
+    let count = (columns.1 - columns.0 + 1.0) * (rows.1 - rows.0 + 1.0);
+    // Written so that a count that is not a number is wide as well.
+    (count <= Self::MAX_TILES)
+      .then(|| [columns, rows].map(|(lo, hi)| (lo as i64, hi as i64)))
+  }
+
+  fn push(&mut self, facet: LayerFacet) {
+    let id = self.facets.len();
+    match Self::tiles_of(&facet.corners) {
+      Some([(c0, c1), (r0, r1)]) => {
+        for column in c0..=c1 {
+          for row in r0..=r1 {
+            self.tiles.entry((column, row)).or_default().push(id);
+          }
+        }
+      }
+      None => self.wide.push(id),
+    }
+    self.facets.push(facet);
+  }
+
+  /// Whether a facet with on-screen `corners` overlaps one of the layer.
+  fn overlaps(&self, corners: &[(f64, f64); 3]) -> bool {
+    let hit = |id: &usize| facets_overlap(&self.facets[*id].corners, corners);
+    match Self::tiles_of(corners) {
+      Some([(c0, c1), (r0, r1)]) => {
+        self.wide.iter().any(hit)
+          || (c0..=c1).any(|column| {
+            (r0..=r1).any(|row| {
+              self
+                .tiles
+                .get(&(column, row))
+                .is_some_and(|ids| ids.iter().any(hit))
+            })
+          })
+      }
+      None => self
+        .facets
+        .iter()
+        .any(|f| facets_overlap(&f.corners, corners)),
+    }
+  }
 }
 
 /// The area a line from `a` to `b` (on screen, in pixels) covers up to
@@ -703,7 +778,9 @@ impl TranslucentLayers {
   fn close(&mut self, svg: &mut String) {
     for entry in self.entries.drain(..) {
       let (opacity, layer) = match entry {
-        LayerEntry::Facets(opacity, layer) => (opacity, layer),
+        LayerEntry::Facets(opacity, FacetIndex { facets: layer, .. }) => {
+          (opacity, layer)
+        }
         LayerEntry::Lines(lines, _) => {
           svg.push_str(&lines);
           continue;
@@ -713,13 +790,20 @@ impl TranslucentLayers {
       paint_facets(svg, &layer, false);
       svg.push_str("</g>\n");
     }
-    self.facets = 0;
   }
 
   /// Add a facet to a layer painted at `opacity`.
   fn admit(&mut self, svg: &mut String, opacity: f64, facet: LayerFacet) {
     let corners = facet.corners;
-    if self.facets >= TRANSLUCENT_LAYERS_MAX_FACETS {
+    let wide: usize = self
+      .entries
+      .iter()
+      .map(|entry| match entry {
+        LayerEntry::Facets(_, facets) => facets.wide.len(),
+        LayerEntry::Lines(..) => 0,
+      })
+      .sum();
+    if wide >= TRANSLUCENT_LAYERS_MAX_WIDE_FACETS {
       self.close(svg);
     }
     // After every entry the facet overlaps, the first layer of its
@@ -742,19 +826,20 @@ impl TranslucentLayers {
       None if self.entries.len() < TRANSLUCENT_LAYERS_MAX => {
         self
           .entries
-          .insert(after, LayerEntry::Facets(opacity, Vec::new()));
+          .insert(after, LayerEntry::Facets(opacity, FacetIndex::default()));
         after
       }
       None => {
         self.close(svg);
-        self.entries.push(LayerEntry::Facets(opacity, Vec::new()));
+        self
+          .entries
+          .push(LayerEntry::Facets(opacity, FacetIndex::default()));
         0
       }
     };
     if let LayerEntry::Facets(_, facets) = &mut self.entries[index] {
       facets.push(facet);
     }
-    self.facets += 1;
   }
 }
 
