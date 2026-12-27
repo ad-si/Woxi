@@ -2541,6 +2541,9 @@ pub(crate) fn combined_error_digits(
   Some(least - scaled.log10())
 }
 
+/// The tag of the termination a `$RecursionLimit` overrun starts.
+pub(crate) const RECURSION_LIMIT_TAG: &str = "RecursionLimit";
+
 /// Report a `$RecursionLimit` overrun the way wolframscript does and raise
 /// the signal that unwinds the evaluation.
 ///
@@ -2555,7 +2558,7 @@ pub(crate) fn recursion_limit_exceeded(limit: usize) -> InterpreterError {
   emit_message(&format!(
     "$RecursionLimit::reclim: Recursion depth of {limit} exceeded."
   ));
-  start_termination("RecursionLimit")
+  start_termination(RECURSION_LIMIT_TAG)
 }
 
 thread_local! {

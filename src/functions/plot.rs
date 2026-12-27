@@ -1022,6 +1022,27 @@ pub(crate) fn evaluate_with_bound_value(
   result
 }
 
+/// The value of a sample the plot probes at a point of its own choosing — a
+/// bisection midpoint of the adaptive refinement or of a jump search — or
+/// `None` where that evaluation ran past `$RecursionLimit` (and only
+/// there).
+///
+/// Such a point is a dyadic fraction of the initial grid, so it lands
+/// exactly on a jump of the curve that lies at one (`3/4`, say), a place
+/// WL's jittered samples never reach. A periodic extension `g[x_] :=
+/// If[Abs[x] < 1, …, g[x - 2 Sign[x]]]` recurses forever right there
+/// (`1. -> -1. -> 1.`), and that one point must not end the whole plot: it
+/// is left out, so the curve runs on through it as WL draws it. A body that
+/// recurses everywhere still fails on the initial grid, ending the plot as
+/// in WL.
+fn probe_value(value: Option<f64>) -> Option<f64> {
+  if crate::termination_in_flight() == Some(crate::RECURSION_LIMIT_TAG) {
+    crate::take_termination();
+    return None;
+  }
+  value
+}
+
 /// Adaptively sample a function, adding more points where the function changes rapidly.
 fn adaptive_sample(
   func_body: &Expr,
@@ -1053,6 +1074,10 @@ fn adaptive_sample(
     }
     .unwrap_or(f64::NAN)
   };
+  // A refinement sample sits where the bisection put it; see
+  // `probe_value`.
+  let refine_sample = |x: f64| -> Option<f64> { probe_value(Some(sample(x))) };
+  let edge_sample = |x: f64| refine_sample(x).unwrap_or(f64::NAN);
 
   // Initial uniform sampling
   let step = (x_max - x_min) / (initial_n - 1) as f64;
@@ -1241,7 +1266,9 @@ fn adaptive_sample(
 
       if needs_refine {
         let xm = f64::midpoint(x0, x1);
-        new_points.push((xm, sample(xm)));
+        if let Some(ym) = refine_sample(xm) {
+          new_points.push((xm, ym));
+        }
       }
     }
 
@@ -1257,7 +1284,7 @@ fn adaptive_sample(
   }
 
   if max_depth > 0 {
-    points = resolve_domain_edges(points, (x_max - x_min) * 1e-8, &sample);
+    points = resolve_domain_edges(points, (x_max - x_min) * 1e-8, &edge_sample);
   }
 
   if let Some((lo, hi)) = visible_y
@@ -1265,7 +1292,7 @@ fn adaptive_sample(
     && hi.is_finite()
     && lo < hi
   {
-    points = resolve_steep_crossings(points, lo, hi, &sample);
+    points = resolve_steep_crossings(points, lo, hi, &edge_sample);
   }
 
   points
@@ -1425,7 +1452,8 @@ fn break_at_exclusions(
       let y = if dx == 0.0 {
         f64::NAN
       } else {
-        evaluate_at_point(func_body, var_name, x + dx).unwrap_or(f64::NAN)
+        probe_value(evaluate_at_point(func_body, var_name, x + dx))
+          .unwrap_or(f64::NAN)
       };
       points.push((x + dx, y));
     }
@@ -1828,15 +1856,20 @@ fn jump_points(points: &[(f64, f64)], body: &Expr, var: &str) -> Vec<f64> {
     if !(ya.is_finite() && yb.is_finite()) || (yb - ya).abs() <= tolerance {
       continue;
     }
+    // A midpoint the body cannot be evaluated at (`probe_value`) says
+    // nothing about a jump there; the boundaries the conditions name are
+    // tested on either side below.
+    let mut undecided = false;
     for _ in 0..60 {
       let m = f64::midpoint(a, b);
       if m <= a || m >= b {
         break;
       }
-      let Some(ym) = sampler.at(m).filter(|v| v.is_finite()) else {
+      let Some(ym) = probe_value(sampler.at(m).or(Some(f64::NAN))) else {
+        undecided = true;
         break;
       };
-      if (yb - ya).abs() <= tolerance {
+      if !ym.is_finite() || (yb - ya).abs() <= tolerance {
         break;
       }
       if (ym - ya).abs() >= (yb - ym).abs() {
@@ -1847,7 +1880,7 @@ fn jump_points(points: &[(f64, f64)], body: &Expr, var: &str) -> Vec<f64> {
         ya = ym;
       }
     }
-    if (yb - ya).abs() > tolerance {
+    if !undecided && (yb - ya).abs() > tolerance {
       let x = f64::midpoint(a, b);
       if jumps
         .last()
@@ -1876,7 +1909,7 @@ fn jump_points(points: &[(f64, f64)], body: &Expr, var: &str) -> Vec<f64> {
       continue;
     }
     let delta = 1e-9 * c.abs().max(1.0);
-    let side = |x: f64| sampler.at(x).filter(|v| v.is_finite());
+    let side = |x: f64| probe_value(sampler.at(x)).filter(|v| v.is_finite());
     if let (Some(left), Some(right)) = (side(c - delta), side(c + delta))
       && (right - left).abs() > tolerance
     {
