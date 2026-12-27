@@ -105665,3 +105665,53 @@ mod derivative_prime_marks {
     );
   }
 }
+
+mod bigfloat_display_digits {
+  use super::*;
+
+  fn texts(svg: &str) -> Vec<String> {
+    svg
+      .split("<text")
+      .skip(1)
+      .filter_map(|t| {
+        let body = &t[t.find('>')? + 1..t.find("</text>")?];
+        Some(
+          body
+            .replace("<tspan baseline-shift=\"super\" font-size=\"70%\">", "^")
+            .replace("</tspan>", ""),
+        )
+      })
+      .collect()
+  }
+
+  /// A typeset arbitrary-precision number shows the figures its precision
+  /// covers at its magnitude, as `ToString` does: an accuracy of 3 is
+  /// `0.57` (precision 2.76), not `0.571`.
+  #[test]
+  fn fractional_precision_shows_whole_figures() {
+    let svg = export_svg(
+      "MatrixForm[{{SetAccuracy[0.5712, 3], SetAccuracy[1., 3], \
+       SetAccuracy[-0.31, 3]}}]",
+    );
+    let shown = texts(&svg);
+    for want in ["0.57", "1.00", "-0.31"] {
+      assert!(shown.iter().any(|t| t == want), "{want}: {shown:?}");
+    }
+    assert!(!shown.iter().any(|t| t == "0.571"), "{shown:?}");
+  }
+
+  /// Scientific notation rounds the mantissa (`3.142×10^7`, not `3.141`)
+  /// and carries into the exponent (`9.996×10^7` at 3 figures is
+  /// `1.00×10^8`).
+  #[test]
+  fn scientific_mantissa_is_rounded() {
+    let svg = export_svg(
+      "Row[{N[10^7 Pi, 4], \" \", N[Pi/10^7, 4], \" \", N[9996*10^4, 3], \
+       \" \", N[9996/10^9, 3]}]",
+    );
+    let shown = texts(&svg);
+    for want in ["3.142×10^7", "3.142×10^-7", "1.00×10^8", "1.00×10^-5"] {
+      assert!(shown.iter().any(|t| t == want), "{want}: {shown:?}");
+    }
+  }
+}

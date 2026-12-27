@@ -19690,20 +19690,46 @@ pub(crate) struct BigFloatDisplay {
   pub(crate) exponent: Option<i64>,
 }
 
+/// The scientific-notation mantissa `d.ddd` of the significant digits `sig`
+/// (first digit non-zero, worth `10^exp`) rounded to `shown` figures, with
+/// the exponent bumped when the rounding carries into a new place
+/// (`9.996×10^7` at 3 figures is `1.00×10^8`). A number shows at most the
+/// digits it has (`1.5×10^7`, not padded).
+fn rounded_scientific(sig: &str, exp: i64, shown: usize) -> (String, i64) {
+  let (first, rest) = sig.split_at(sig.len().min(1));
+  let figures = shown.min(sig.len()).max(1);
+  let rounded = crate::round_significant(&format!("{first}.{rest}"), figures);
+  let (int_part, frac_part) =
+    rounded.split_once('.').unwrap_or((rounded.as_str(), ""));
+  if int_part.len() > 1 {
+    // Carried (`10.0`): shift the point one place left.
+    let digits: String = format!("{int_part}{frac_part}")
+      .chars()
+      .take(figures)
+      .collect();
+    let (lead, tail) = digits.split_at(1);
+    return (format!("{lead}.{tail}"), exp + 1);
+  }
+  (rounded, exp)
+}
+
 /// Prepare BigFloat digits for graphical display, using scientific notation
 /// when the number is very large (>= 1e6) or very small (< 1e-5).
-/// Returns a struct with the truncated mantissa and optional exponent.
+/// Returns a struct with the rounded mantissa and optional exponent.
 fn bigfloat_display_parts(digits: &str, prec: f64) -> BigFloatDisplay {
   let negative = digits.starts_with('-');
   let d = if negative { &digits[1..] } else { digits };
   let prefix = if negative { "-" } else { "" };
+  // The figures Wolfram shows for this magnitude and precision (an accuracy
+  // of 3 shows `0.57`, not `0.571`), the same count `ToString` uses.
+  let shown = crate::bigfloat_shown_digits(d, prec);
 
   // Compact storage (`d.ddd…e<exponent>`) is already in scientific form.
   if let Some((mantissa, exponent)) =
     crate::functions::math_ast::numerical::split_compact_digits(d)
   {
-    let keep = (prec.ceil() as usize).max(1) + 1;
-    let mantissa: String = mantissa.chars().take(keep.max(2)).collect();
+    let sig: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let (mantissa, exponent) = rounded_scientific(&sig, exponent, shown);
     return BigFloatDisplay {
       mantissa: format!("{prefix}{mantissa}"),
       exponent: Some(exponent),
@@ -19732,17 +19758,9 @@ fn bigfloat_display_parts(digits: &str, prec: f64) -> BigFloatDisplay {
       };
     }
     let exp = int_part.len() as i64 - 1;
-    // Truncate to prec significant digits
-    let prec_usize = (prec.ceil() as usize).max(1);
-    let trunc_len = prec_usize.min(sig_digits.len());
-    let trunc = &sig_digits[..trunc_len];
-    let mantissa = if trunc.len() > 1 {
-      format!("{}{}.{}", prefix, &trunc[..1], &trunc[1..])
-    } else {
-      format!("{}{}.", prefix, &trunc[..1])
-    };
+    let (mantissa, exp) = rounded_scientific(sig_digits, exp, shown);
     return BigFloatDisplay {
-      mantissa,
+      mantissa: format!("{prefix}{mantissa}"),
       exponent: Some(exp),
     };
   }
@@ -19760,27 +19778,17 @@ fn bigfloat_display_parts(digits: &str, prec: f64) -> BigFloatDisplay {
         };
       }
       let exp = -(leading_zeros as i64 + 1);
-      let prec_usize = (prec.ceil() as usize).max(1);
-      let trunc_len = prec_usize.min(sig_digits.len());
-      let trunc = &sig_digits[..trunc_len];
-      let mantissa = if trunc.len() > 1 {
-        format!("{}{}.{}", prefix, &trunc[..1], &trunc[1..])
-      } else {
-        format!("{}{}.", prefix, &trunc[..1])
-      };
+      let (mantissa, exp) = rounded_scientific(sig_digits, exp, shown);
       return BigFloatDisplay {
-        mantissa,
+        mantissa: format!("{prefix}{mantissa}"),
         exponent: Some(exp),
       };
     }
   }
 
-  // Normal range — just truncate
+  // Normal range — rounded in place
   BigFloatDisplay {
-    mantissa: bigfloat_digits_at_precision(
-      digits,
-      (prec.ceil() as usize).max(1),
-    ),
+    mantissa: bigfloat_digits_at_precision(digits, shown),
     exponent: None,
   }
 }
