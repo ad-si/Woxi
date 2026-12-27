@@ -96,6 +96,14 @@ pub fn throw_failure(f: Expr) -> InterpreterError {
   )
 }
 
+/// Whether a held expression mentions one of the `Confirm*` functions.
+pub fn contains_confirmation(expr: &Expr) -> bool {
+  matches!(expr, Expr::FunctionCall { name, .. } if name.starts_with("Confirm"))
+    || crate::syntax::expr_children(expr)
+      .into_iter()
+      .any(contains_confirmation)
+}
+
 /// True when a caught `Throw` is one of ours.
 pub fn is_confirmation_throw(tag: &Option<Box<Expr>>) -> bool {
   matches!(tag.as_deref(), Some(Expr::Identifier(s)) if s == CONFIRMATION_TAG)
@@ -154,14 +162,25 @@ pub fn confirm_assert_failure(
   evaluated: &Expr,
   information: Expr,
 ) -> Expr {
-  confirmation_failure(
-    "ConfirmAssert",
-    "Assertion `` failed.",
-    vec![call1("HoldForm", held.clone())],
-    evaluated.clone(),
-    information,
+  let delayed = |key: &str, value: Expr| Expr::RuleDelayed {
+    pattern: Box::new(str_expr(key)),
+    replacement: Box::new(value),
+  };
+  failure(
+    "ConfirmationFailed",
     vec![
-      ("Test", evaluated.clone()),
+      ("MessageTemplate", str_expr("Assertion `` failed.")),
+      (
+        "MessageParameters",
+        delayed(
+          "MessageParameters",
+          Expr::List(vec![call1("HoldForm", held.clone())].into()),
+        ),
+      ),
+      ("ConfirmationType", str_expr("ConfirmAssert")),
+      ("Expression", delayed("Expression", evaluated.clone())),
+      ("Information", information),
+      ("Test", delayed("Test", evaluated.clone())),
       ("HeldTest", call1("Hold", held.clone())),
     ],
   )
