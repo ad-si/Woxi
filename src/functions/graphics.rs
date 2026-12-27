@@ -22510,17 +22510,13 @@ fn render_primitive_smoothing_as_given(
         // It is measured like the box the offset positions, with scripts
         // at their reduced size and their markers drawing nothing, so a
         // panel never reaches past that box over what the label points at.
-        let glyphs_w = styled_text_width(
-          text,
-          styled_ranges,
-          fs,
-          box_line_em,
-          |_| 1.0,
-        ) * if style.font_weight == "bold" {
-          crate::functions::plot_padding::BOLD_WIDTH_SCALE
-        } else {
-          1.0
-        };
+        let glyphs_w =
+          styled_text_width(text, styled_ranges, fs, box_line_em, |_| 1.0)
+            * if style.font_weight == "bold" {
+              crate::functions::plot_padding::BOLD_WIDTH_SCALE
+            } else {
+              1.0
+            };
         let (m_left, m_right, m_bottom, m_top) =
           frame.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |f| f.margins);
         let panel_w = glyphs_w + m_left + m_right;
