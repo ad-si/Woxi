@@ -14996,6 +14996,57 @@ mod plot3d {
     }
   }
 
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (a torque surface over
+  /// speed and frequency): a boxed `Plot3D` with a pinned z range at
+  /// `ImageSize -> {500, 425}` inside a `Manipulate`, seen from the default
+  /// camera. Its snapshots draw the box about 1.08× as large as Woxi did:
+  /// the automatic margin around the box sphere widens the view only, so a
+  /// picture wider than tall is filled top to bottom by the bare circle.
+  /// The example below is self-authored and only shares the constructs.
+  mod sphere_framing_margin {
+    use super::*;
+
+    fn slab(size: &str, extra: &str) -> String {
+      format!(
+        "Plot3D[x y, {{x, 0, 2}}, {{y, 0, 3}}, PlotRange -> {{0, 6}}, \
+         PlotPoints -> 6, MaxRecursion -> 0, Mesh -> False, Axes -> False, \
+         BoxRatios -> {{1.2, 1.7, 1}}, ImageSize -> {size}{extra}]"
+      )
+    }
+
+    #[test]
+    fn wide_picture_fits_the_bare_circle_to_its_height() {
+      clear_state();
+      for extra in ["", ", SphericalRegion -> True"] {
+        let draw = |size: &str| {
+          woxi::with_manipulate_frame(|| export_svg(&slab(size, extra)))
+        };
+        let wide = polygon_extent(&draw("{500, 425}")).0;
+        let square = polygon_extent(&draw("{425, 425}")).0;
+        let ratio = wide / square;
+        assert!(
+          (ratio - 1.1).abs() < 0.01,
+          "the wide picture should draw the box 1.1x as wide as the square \
+           one{extra} (got {wide} vs {square})"
+        );
+      }
+    }
+
+    /// A picture wider than tall by less than the margin is still limited
+    /// by its width less the margin.
+    #[test]
+    fn nearly_square_picture_keeps_the_margin() {
+      clear_state();
+      let draw = |size: &str| {
+        woxi::with_manipulate_frame(|| export_svg(&slab(size, "")))
+      };
+      let ratio = polygon_extent(&draw("{440, 425}")).0
+        / polygon_extent(&draw("{400, 425}")).0;
+      assert!((ratio - 1.1).abs() < 0.01, "{ratio}");
+    }
+  }
+
   mod errors {
     use super::*;
 

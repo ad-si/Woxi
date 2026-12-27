@@ -7525,24 +7525,33 @@ fn generate_svg(
       CONTENTS_SPHERE_PADDING * contents_sphere_radius(worlds, &[], center)
     })
     .filter(|r| *r > 0.0 && r.is_finite());
-  let sphere_span = (plot_spherical_region(options)
+  //
+  // The automatic margin only widens the view: the circle is fitted to the
+  // picture's width with the margin and to its height without it, so a
+  // picture wider than tall by more than the margin is filled top to
+  // bottom by the bare circle. Wolfram's snapshot of a Demonstration's
+  // boxed `Plot3D` with a pinned z range at `ImageSize -> {500, 425}` in a
+  // `Manipulate` draws its box about 1.08× as large as a margin on both
+  // sides gives, while the square snapshots above keep it.
+  let (sphere_span, sphere_margin) = (plot_spherical_region(options)
     && view_angle_option(options).is_none())
   .then(|| {
     let distance = camera.perspective.as_ref().map(|p| p.distance);
     let box_radius = box_ratios.iter().map(|r| r * r).sum::<f64>().sqrt();
     match contents_radius {
-      Some(r) if r < box_radius => spherical_region_span(r, distance),
+      Some(r) if r < box_radius => (spherical_region_span(r, distance), 1.0),
       _ => {
         let span = spherical_region_span(box_radius, distance);
         if image_padding.is_some() {
-          span
+          (span, 1.0)
         } else {
-          span * AUTO_PADDED_SPHERE_SPAN
+          (span, AUTO_PADDED_SPHERE_SPAN)
         }
       }
     }
   })
-  .filter(|span| *span > 0.0 && span.is_finite());
+  .filter(|(span, _)| *span > 0.0 && span.is_finite())
+  .map_or((None, 1.0), |(span, margin)| (Some(span), margin));
   // The box middle (the origin) projects to the sphere's center.
   let (sphere_cx, sphere_cy) = project(
     Point3D {
@@ -7553,8 +7562,8 @@ fn generate_svg(
     camera,
   );
   if let Some(span) = sphere_span {
-    px_min = px_min.min(sphere_cx - span / 2.0);
-    px_max = px_max.max(sphere_cx + span / 2.0);
+    px_min = px_min.min(sphere_cx - sphere_margin * span / 2.0);
+    px_max = px_max.max(sphere_cx + sphere_margin * span / 2.0);
     py_min = py_min.min(sphere_cy - span / 2.0);
     py_max = py_max.max(sphere_cy + span / 2.0);
   }
@@ -7708,7 +7717,8 @@ fn generate_svg(
       }
       _ => (scale, scale_y, p_cx, p_cy),
     };
-  // The sphere spans the shorter side of the picture, centered on the box.
+  // The sphere spans the shorter side of the picture (the width less the
+  // automatic margin), centered on the box.
   // Both directions share that scale (the box outline, which may reach
   // past a contents sphere, no longer sets either one) unless an explicit
   // `AspectRatio` stretches the picture.
@@ -7722,7 +7732,8 @@ fn generate_svg(
         .min((h as f64 - 2.0) / p_height)
         .max(1e-15);
       let label_share = (scale.min(scale_y) / unpadded).min(1.0);
-      let sphere_scale = inner_side / span * label_share;
+      let sphere_scale =
+        (w as f64 / (sphere_margin * span)).min(h as f64 / span) * label_share;
       let sphere_scale_y = if stretch { scale_y } else { sphere_scale };
       (sphere_scale, sphere_scale_y, sphere_cx, sphere_cy)
     }
@@ -21943,7 +21954,8 @@ fn primitives_extent(prims: &[Primitive3D]) -> [(f64, f64); 3] {
 /// snapshots of a `ParametricPlot3D` with `SphericalRegion -> True` at
 /// `ImageSize -> {400, 400}` (a bowl, a mushroom and a torus-like shape of
 /// one morphing surface) all draw it 0.90–0.91× as large as the bare circle
-/// fit, while one with `ImagePadding -> 20` fills the padded region.
+/// fit, while one with `ImagePadding -> 20` fills the padded region. The
+/// margin widens the view only: a surface plot's height fits the bare circle.
 const AUTO_PADDED_SPHERE_SPAN: f64 = 1.1;
 
 /// An unboxed scene whose shortest side is below this share of its longest

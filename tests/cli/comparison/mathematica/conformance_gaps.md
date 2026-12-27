@@ -7973,6 +7973,13 @@ all draw it 0.90–0.91× as large as the bare sphere circle fills the picture,
 so Woxi widens the sphere-framed view by 1.1 there. Whether that margin is
 proportional or a fixed band of about 18 px (as an automatic padding would
 be) can't be told from snapshots of one size; unverified with wolframscript.
+The margin widens the view only: the height fits the bare circle. A
+Demonstration's boxed `Plot3D` with a pinned z range at
+`ImageSize -> {500, 425}` inside a `Manipulate` is drawn about 1.08× as
+large as a margin on every side gives, which the width-only margin matches
+(the 425 px height, not the 500 px width less the margin, then sets the
+scale); a margin on the vertical too would need square snapshots to tell
+apart, and is unverified with wolframscript.
 As for `Graphics3D`, a `Manipulate` frame sphere-frames a surface plot by
 default only when its picture has a fixed width and height
 (`ImageSize -> {w, h}`); a plot given no height keeps the fit to its
