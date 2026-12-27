@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- Faces in `Graphics3D` are outlined in a black hairline by default, as
+    thin as the lines of the scene, instead of a dark gray line twice as
+    wide.
 - `ParametricPlot` and `PolarPlot` honor an explicit `PlotRangePadding`:
     it widens an explicit `PlotRange` and replaces the default margin
     around the curve, so primitives drawn just outside the range stay
