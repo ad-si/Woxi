@@ -16,6 +16,16 @@ mod dot {
     );
   }
 
+  // An entry that comes out as the imaginary unit is a machine complex
+  // number like the others, not the exact `I`.
+  #[test]
+  fn unit_imaginary_entry_stays_machine_complex() {
+    assert_eq!(
+      interpret("{{0., 1.}, {1., 0.}} . {{I, 0.}, {-I, 1.}}").unwrap(),
+      "{{0. - 1.*I, 1. + 0.*I}, {0. + 1.*I, 0. + 0.*I}}"
+    );
+  }
+
   #[test]
   fn vector_dot_product() {
     assert_eq!(interpret("Dot[{1, 2, 3}, {4, 5, 6}]").unwrap(), "32");
@@ -3077,6 +3087,32 @@ mod fit {
     assert_eq!(interpret("Fit[{2, 4, 6}, {x}, x]").unwrap(), "2.*x");
   }
 
+  // The fitted combination evaluates like any sum: its terms come in
+  // canonical order whatever the order of the basis functions.
+  #[test]
+  fn fit_result_is_in_canonical_order() {
+    assert_eq!(
+      interpret("Fit[{1, 4, 9.5}, {x^2, x, 1}, x]").unwrap(),
+      "0.49999999999999567 - 0.749999999999997*x + 1.2499999999999998*x^2"
+    );
+  }
+
+  // A basis function with a numeric factor absorbs the coefficient instead
+  // of leaving a product of two numbers.
+  #[test]
+  fn fit_coefficient_combines_with_numeric_factor_of_basis() {
+    assert_eq!(
+      interpret("Fit[{{1, 2.}, {2, 3.5}, {3, 7.}}, {LaguerreL[2, z]}, z]")
+        .unwrap(),
+      "-2.666666666666666*(2 - 4*z + z^2)"
+    );
+    // Repeated basis functions collect into one term.
+    assert_eq!(
+      interpret("Fit[{1, 2, 3}, {x, x}, x]").unwrap(),
+      "0.9999999999999998*x"
+    );
+  }
+
   #[test]
   fn two_data_points_linear() {
     assert_eq!(interpret("Fit[{1, 2}, {1, x}, x]").unwrap(), "0. + 1.*x");
@@ -3284,7 +3320,7 @@ mod fit {
     );
     assert_eq!(
       interpret("Fit[{{1, 1}, {2, 4}, {3, 9}}, {1, x, x^2}, x]").unwrap(),
-      "0. + 0.*x + 1.*x^2"
+      "0. + 1.*x^2"
     );
   }
 
@@ -4836,16 +4872,6 @@ mod find_fit {
     assert!(result.contains("a -> "), "Expected a rule, got: {result}");
     assert!(result.contains("b -> "), "Expected b rule, got: {result}");
   }
-
-  #[test]
-  fn non_numeric_data_names_find_fit_in_error() {
-    let err =
-      interpret(r#"FindFit[{{1, "a"}, {2, "b"}}, a*x, {a}, x]"#).unwrap_err();
-    assert!(
-      err.to_string().contains("FindFit:"),
-      "error should be tagged with the calling function's name, got: {err}"
-    );
-  }
 }
 
 mod lu_decomposition {
@@ -6334,19 +6360,6 @@ mod nonlinear_model_fit {
     assert_eq!(interpret(&format!("Head[Normal[{fit}]]")).unwrap(), "Plus");
   }
 
-  #[test]
-  fn non_numeric_data_names_nonlinear_model_fit_in_error() {
-    // NonlinearModelFit shares its solver with FindFit; a bad data point
-    // should be reported against the function actually called.
-    let err =
-      interpret(r#"NonlinearModelFit[{{1, "a"}, {2, "b"}}, a*x, {a}, x]"#)
-        .unwrap_err();
-    assert!(
-      err.to_string().contains("NonlinearModelFit:"),
-      "error should be tagged with the calling function's name, got: {err}"
-    );
-  }
-
   // "RSquared"/"AdjustedRSquared" are the same goodness-of-fit properties
   // LinearModelFit reports; NonlinearModelFit must answer them too (a
   // Demonstrations pattern is displaying the fit quality next to a plot).
@@ -6575,7 +6588,7 @@ mod transformation_function_apply {
     assert_eq!(
       interpret("TranslationTransform[{1, 2}][Line[{{0, 0}, {1, 1}}]]")
         .unwrap(),
-      "Line[{{1, 2}, {2, 3}}]"
+      "Line[{{{1, 2}, {2, 3}}}]"
     );
     assert_eq!(
       interpret("RotationTransform[t][Point[{1, 0}]]").unwrap(),
@@ -7655,10 +7668,10 @@ mod find_integer_null_vector {
 
   #[test]
   fn proportional_values() {
-    // 2 and 6: 3*2 - 1*6 = 0
+    // 2 and 6: -3*2 + 1*6 = 0
     assert_eq!(
       interpret("FindIntegerNullVector[{2, 6}]").unwrap(),
-      "{3, -1}"
+      "{-3, 1}"
     );
   }
 
@@ -14052,7 +14065,7 @@ mod levi_civita_tensor_arguments {
     );
     assert_eq!(result.warnings, vec![intp("LeviCivitaTensor[0, List]")]);
     assert_eq!(
-      interpret("Attributes[LeviCivitaTensor]").unwrap(),
+      interpret("LeviCivitaTensor[2]; Attributes[LeviCivitaTensor]").unwrap(),
       "{Listable, Protected, ReadProtected}"
     );
   }

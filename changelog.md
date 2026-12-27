@@ -302,6 +302,12 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Woxi Studio: a `Trigger` control draws the `"FasterSlowerButtons"` named
+    in its `AppearanceElements`, which double or halve the speed of the
+    animation. A `DefaultDuration` or a range that follows another control
+    (`{t, 0, tmax, 0.01, Trigger, DefaultDuration -> tmax}`) sets its pace
+    at any moment instead of being ignored, and an exactly stepped
+    `Trigger` binds only the values of its step grid at any pace.
 
 # 2026-12-07 - 0.5.0
 

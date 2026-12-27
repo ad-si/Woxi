@@ -496,6 +496,73 @@ fn replace_identifier_with_slot1(expr: &Expr, name: &str) -> Expr {
 /// Compute the minimal polynomial coefficients [c0, c1, ..., cn] where
 /// c0 + c1*x + c2*x^2 + ... + cn*x^n = 0 and the polynomial is irreducible.
 /// Returns coefficients in ascending degree order.
+/// The minimal polynomial of a trigonometric function at `p Pi/q`: a factor
+/// of `T_q(x) - (-1)^p` for the cosine, and of the imaginary part of
+/// `(1 + I x)^q` for the tangent. `None` beyond machine integers.
+fn trig_minpoly(name: &str, p: i128, q: i128) -> Option<Vec<i128>> {
+  let angle = std::f64::consts::PI * (p as f64) / (q as f64);
+  let (coeffs, value) = match name {
+    // Sin[a] is Cos[Pi/2 - a], and the reciprocals reverse the polynomial.
+    "Sin" | "Csc" => {
+      let (num, den) = (q - 2 * p, 2 * q);
+      let g = gcd_i128(num, den);
+      return trig_minpoly(
+        if name == "Sin" { "Cos" } else { "Sec" },
+        num / g,
+        den / g,
+      );
+    }
+    "Sec" | "Cot" => {
+      let mut c =
+        trig_minpoly(if name == "Sec" { "Cos" } else { "Tan" }, p, q)?;
+      if c.first() == Some(&0) {
+        return None;
+      }
+      c.reverse();
+      if c.last().is_some_and(|l| *l < 0) {
+        for x in &mut c {
+          *x = -*x;
+        }
+      }
+      return Some(c);
+    }
+    "Cos" => {
+      let (mut before, mut t) = (vec![1i128], vec![0i128, 1]);
+      for _ in 1..q {
+        let mut next = vec![0i128; t.len() + 1];
+        for (i, c) in t.iter().enumerate() {
+          next[i + 1] = c.checked_mul(2)?;
+        }
+        for (i, c) in before.iter().enumerate() {
+          next[i] = next[i].checked_sub(*c)?;
+        }
+        before = std::mem::replace(&mut t, next);
+      }
+      t[0] -= if p % 2 == 0 { 1 } else { -1 };
+      (t, angle.cos())
+    }
+    _ => {
+      let mut binomial = 1i128;
+      let mut c = Vec::new();
+      for k in 0..=q {
+        c.push(match k % 4 {
+          1 => binomial,
+          3 => -binomial,
+          _ => 0,
+        });
+        binomial = binomial.checked_mul(q - k)? / (k + 1);
+      }
+      while c.last() == Some(&0) {
+        c.pop();
+      }
+      (c, angle.tan())
+    }
+  };
+  let refined =
+    refine_minimal_coeffs(&Expr::Real(value), &make_square_free(&coeffs));
+  Some(refined)
+}
+
 fn compute_minpoly_coeffs(
   expr: &Expr,
 ) -> Result<Option<Vec<i128>>, InterpreterError> {
@@ -535,6 +602,24 @@ fn compute_minpoly_coeffs(
       "I" => Ok(Some(vec![1, 0, 1])),             // x^2 + 1
       _ => Ok(None),
     },
+
+    // Trigonometric functions of a rational multiple of Pi
+    Expr::FunctionCall { name, args }
+      if args.len() == 1
+        && matches!(
+          name.as_str(),
+          "Sin" | "Cos" | "Tan" | "Cot" | "Sec" | "Csc"
+        ) =>
+    {
+      let turns = crate::evaluator::evaluate_expr_to_expr(&div2(
+        args[0].clone(),
+        const_expr("Pi"),
+      ))?;
+      Ok(
+        crate::functions::math_ast::expr_to_rational(&turns)
+          .and_then(|(p, q)| trig_minpoly(name, p, q).filter(|c| c.len() > 1)),
+      )
+    }
 
     // Complex I → x^2 + 1
     Expr::FunctionCall { name, args }

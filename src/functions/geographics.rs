@@ -28,8 +28,8 @@ use std::sync::OnceLock;
 static COUNTRIES_BIN: &[u8] = woxi_data::NE_110M_COUNTRIES_BIN;
 
 /// A polygon is a list of rings; each ring is a list of (lon, lat) degrees.
-pub(crate) type Ring = Vec<(f32, f32)>;
-pub(crate) type Polygon = Vec<Ring>;
+pub type Ring = Vec<(f32, f32)>;
+type Polygon = Vec<Ring>;
 
 fn read_u32(buf: &[u8], i: &mut usize) -> u32 {
   let v = u32::from_le_bytes([buf[*i], buf[*i + 1], buf[*i + 2], buf[*i + 3]]);
@@ -101,15 +101,6 @@ fn world_polygons() -> impl Iterator<Item = &'static Polygon> {
   world_countries().iter().flat_map(|c| c.polygons.iter())
 }
 
-/// Every country on the map with its name (spelled out where Natural Earth
-/// abbreviates it) and its polygons, in the data set's order.
-pub(crate) fn world_country_polygons() -> Vec<(String, &'static [Polygon])> {
-  world_countries()
-    .iter()
-    .map(|c| (fixup_ne_name(&c.name).to_string(), c.polygons.as_slice()))
-    .collect()
-}
-
 /// Natural Earth uses abbreviated names for a few countries; map them to a form
 /// that `country_data`'s resolver recognizes so they can still be looked up.
 fn fixup_ne_name(ne: &str) -> &str {
@@ -131,7 +122,7 @@ fn fixup_ne_name(ne: &str) -> &str {
 /// Find the polygons of the country whose name resolves (via `country_data`) to
 /// the same canonical country as `query`. Returns `None` for unknown names or
 /// non-sovereign territories not in the knowledge base.
-pub(crate) fn country_polygons(query: &str) -> Option<&'static [Polygon]> {
+fn country_polygons(query: &str) -> Option<&'static [Polygon]> {
   // Natural Earth entries outside the sovereign-country list (Antarctica,
   // Greenland, Western Sahara) are matched by their own name, written the
   // Natural Earth way or as the knowledge base displays it.
@@ -252,6 +243,30 @@ pub fn country_outline_rings(
     Some(name) => country_polygons(name)?.iter().collect(),
     None => world_polygons().collect(),
   };
+  Some(polys.iter().filter_map(|p| p.first()).collect())
+}
+
+/// The name of every country on the map (Natural Earth abbreviations
+/// written out), in alphabetical order.
+pub fn world_country_names() -> Vec<&'static str> {
+  let mut names: Vec<&'static str> = world_countries()
+    .iter()
+    .map(|c| fixup_ne_name(&c.name))
+    .collect();
+  names.sort_unstable();
+  names.dedup();
+  names
+}
+
+/// The outer ring of every landmass of the country called `name` on the map
+/// (as `world_country_names` spells it) or of the country `name` resolves to,
+/// as `(lon, lat)` degrees.
+pub fn named_country_rings(name: &str) -> Option<Vec<&'static Ring>> {
+  let polys = world_countries()
+    .iter()
+    .find(|c| c.name == name || fixup_ne_name(&c.name) == name)
+    .map(|c| c.polygons.as_slice())
+    .or_else(|| country_polygons(name))?;
   Some(polys.iter().filter_map(|p| p.first()).collect())
 }
 
