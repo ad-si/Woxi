@@ -4994,6 +4994,34 @@ pub fn boolean_counting_function_ast(
   if args.len() < 2 || args.len() > 3 {
     return Ok(unevaluated("BooleanCountingFunction", args));
   }
+  // Any expressions but the truth values may stand for the variables.
+  // They are taken in canonical order.
+  if let Expr::List(given) = &args[1]
+    && let sorted = crate::evaluator::evaluate_function_call_ast(
+      "Sort",
+      std::slice::from_ref(&args[1]),
+    )?
+    && let Expr::List(items) = &sorted
+    && (given.iter().any(|i| !matches!(i, Expr::Identifier(_)))
+      || !crate::evaluator::expr_equal(&args[1], &sorted))
+  {
+    let names: Vec<String> = (0..items.len())
+      .map(|i| format!("woxi$count{i:04}"))
+      .collect();
+    let mut renamed = args.to_vec();
+    renamed[1] = Expr::List(names.iter().map(|n| id_expr(n)).collect());
+    let built = boolean_counting_function_ast(&renamed)?;
+    if crate::functions::dsolve_tools::mentions_head(
+      &built,
+      "BooleanCountingFunction",
+    ) {
+      return Ok(unevaluated("BooleanCountingFunction", args));
+    }
+    let back = names.iter().zip(items).fold(built, |e, (name, item)| {
+      crate::syntax::substitute_variable(&e, name, item)
+    });
+    return crate::evaluator::evaluate_expr_to_expr(&back);
+  }
   // A third argument names the form the expression is written in, exactly as
   // `BooleanConvert` writes it.
   if args.len() == 3 {

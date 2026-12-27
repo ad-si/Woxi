@@ -64,6 +64,16 @@ pub fn n_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let precision_f64 = match &args[1] {
       Expr::Integer(n) if *n > 0 => *n as f64,
       other => {
+        // Without a goal for the accuracy the precision stands alone.
+        let other = match other {
+          Expr::List(goals)
+            if goals.len() == 2
+              && matches!(&goals[1], Expr::Identifier(s) if s == "Infinity") =>
+          {
+            &goals[0]
+          }
+          _ => other,
+        };
         let (min_precision, _) = crate::precision_bounds();
         if let Some(v) = try_eval_to_f64(other)
           && v.is_finite()

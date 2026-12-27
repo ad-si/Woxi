@@ -1658,6 +1658,15 @@ fn unusable_sum_variable(
         Expr::String(_) | Expr::Rule { .. } | Expr::RuleDelayed { .. } => {
           Some((i, spec, None))
         }
+        // A function of the system takes no values either.
+        Expr::Function { .. } => Some((i, spec, None)),
+        Expr::FunctionCall { name, args }
+          if !args.is_empty()
+            && crate::evaluator::functions::is_builtin_symbol(name)
+            && !matches!(name.as_str(), "Subscript" | "Sequence") =>
+        {
+          Some((i, spec, None))
+        }
         other => arithmetic(other).then_some((i, other, None)),
       })?;
   // (An inner iterator fails on each attempt.)

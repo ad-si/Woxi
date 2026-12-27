@@ -21811,6 +21811,13 @@ pub fn savitzky_golay_matrix_exact_ast(
       };
       outer(sg_kernel_exact(r1, k1)?, sg_kernel_exact(r2, k2)?)
     }
+    // One order serves both directions.
+    (Expr::List(rs), Expr::Integer(_)) if rs.len() == 2 => {
+      savitzky_golay_matrix_exact_ast(&[
+        args[0].clone(),
+        Expr::List(vec![args[1].clone(); 2].into()),
+      ])
+    }
     (rexpr, kexpr) => {
       let (Some(r), Some(k)) = (as_int(rexpr), as_int(kexpr)) else {
         return unevaluated();

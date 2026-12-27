@@ -152,6 +152,7 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
         | Expr::BigFloat(..)
         | Expr::String(_)
     ) || matches!(e, Expr::Identifier(s) if not_symbol(s))
+      || crate::functions::predicate_ast::is_complex_number(e)
   };
   match rule {
     Rule::Positive | Rule::NonNegative => {

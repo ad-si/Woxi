@@ -141,7 +141,12 @@ fn reject_invalid_constraints(
   let other_domain = |e: &Expr| matches!(e, Expr::Identifier(d) if matches!(d.as_str(), "Rationals" | "Primes" | "Algebraics" | "Booleans"));
   if exact
     && let [_, _, .., last] = args
-    && (args.len() == 4 || args.len() == 3 && other_domain(last))
+    && (args.len() == 4
+      || args.len() == 3
+        && (other_domain(last)
+          || !is_domain(last)
+            && matches!(&args[1], Expr::List(_) | Expr::Identifier(_))
+            && matches!(&args[0], Expr::List(items) if items.len() == 2)))
     && !named_domain(last)
     && crate::functions::expr_form::rule_parts(last).is_none()
   {

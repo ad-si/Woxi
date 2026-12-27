@@ -17488,3 +17488,26 @@ Found with seed 1127:
   `FunctionRange::isvar`, `NumberFieldDiscriminant::nalg`,
   `BooleanFunction::argr`, `Solve::bdomv` and `Integrate::idiv` for
   `E^(-2 x^(-Pi))` are not reported.
+
+Found with seed 1128:
+
+- `Hold[Rational[-3, 5]]` shows the number instead of the call as written,
+  which `SortBy` of held numbers notices too.
+- `Integrate[1/((x + 1) (x + 2) (2 x + 3)), x]` keeps its logarithms apart;
+  `Integrate[Log[Sin[x]], {x, 2, Pi/2}]` stays; the constant of
+  `Integrate[Piecewise[{{x^2, x < 0}, {Sec[x], x > 0}}], x]` has the other
+  sign.
+- `Product[k + a, {k, 1, n, 2}]` and `Product[1/k, {k, 1, n, 2}]` are written
+  in other forms; `Sum[x^2, f[x]]` stays.
+- `SeriesCoefficient` at a symbolic order of `a Sech[x]`, `3 Tan[x]` and
+  `2/(Exp[x] + 1)`.
+- `SurvivalFunction[MultivariatePoissonDistribution[1, {2, 3}], {1, 2}]`.
+- `ExpToTrig` does not distribute `1/Sqrt[2]` over a sum;
+  `Derivative[2][#^2 + # &]` is `2 &` instead of `2*1 &`.
+- `Confirm` outside `Enclose` and the text of a failed `Confirm`.
+- `Interpolation[{{0}, {1, 1}, {2, 4}}]` is refused.
+- `RecurrenceTable` of a system with too few values gives the part it can.
+- `BooleanCountingFunction[{1, 2}, {c, b, a}]` selects other terms.
+- `AdjacencyList::inv` shows the graph instead of the list of edges;
+  `CyclicGroup::grep`, `Solve::ratnz` for rational equations and
+  `Infinity::indet` in `MatrixPower[m, Infinity]` are missing.

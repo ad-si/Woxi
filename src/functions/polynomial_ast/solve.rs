@@ -2356,12 +2356,36 @@ fn roots_of_equation(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Roots expects at least 2 arguments".into(),
     ));
   }
+  // Empty lists hold no options.
+  if args.len() > 2
+    && args[2..]
+      .iter()
+      .any(|a| matches!(a, Expr::List(items) if items.is_empty()))
+  {
+    let rest: Vec<Expr> = args
+      .iter()
+      .filter(|a| !matches!(a, Expr::List(items) if items.is_empty()))
+      .cloned()
+      .collect();
+    return roots_of_equation(&rest);
+  }
   // Nothing solves for what is no variable.
   if args.len() == 2
-    && crate::functions::calculus_ast::is_invalid_variable(&args[1])
+    && (crate::functions::calculus_ast::is_invalid_variable(&args[1])
+      || matches!(&args[1], Expr::Comparison { .. }))
   {
     crate::functions::calculus_ast::emit_invalid_variable("General", &args[1]);
-    let equation = matches!(&args[0], Expr::Comparison { .. });
+    // (Without a variable an equation holds nowhere, but for squares alone.)
+    let equation = match &args[0] {
+      _ if matches!(&args[1], Expr::Comparison { .. }) => true,
+      Expr::Comparison { operands, .. } => {
+        crate::functions::predicate_ast::is_numeric_q(&args[1])
+          && !crate::functions::symbolic_sums::as_power(&operands[0])
+            .is_some_and(|(_, exponent)| matches!(exponent, Expr::Integer(2)))
+      }
+      _ => false,
+    };
+    let equation = equation && matches!(&args[0], Expr::Comparison { .. });
     return Ok(if equation {
       bool_expr(false)
     } else {
@@ -27430,7 +27454,15 @@ pub fn find_minimum_ast(
   };
   let result = match find_minimum_in_domains(args, maximize)? {
     Some(result) => result,
-    None => find_minimum_inner(args, maximize)?,
+    None => match find_minimum_inner(args, maximize) {
+      // No real numbers to compare.
+      Err(InterpreterError::EvaluationError(text))
+        if text == "Cannot evaluate expression numerically" =>
+      {
+        return Ok(unevaluated(head, args));
+      }
+      other => other?,
+    },
   };
   // A call that stays unevaluated is shown as it was written: the variables
   // resolved from a symbol or renamed from indexed forms on the way are

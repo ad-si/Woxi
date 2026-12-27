@@ -1333,9 +1333,18 @@ fn starts_with_zero(args: &[Expr]) -> bool {
   let [body, Expr::List(spec)] = args else {
     return false;
   };
-  let [Expr::Identifier(k), start @ Expr::Integer(_), end] = &spec[..] else {
+  let [
+    Expr::Identifier(k),
+    start @ Expr::Integer(_),
+    end,
+    step @ ..,
+  ] = &spec[..]
+  else {
     return false;
   };
+  if !matches!(step, [] | [Expr::Integer(1..)]) {
+    return false;
+  }
   // (A power without end stays as it is.)
   if crate::functions::calculus_ast::is_infinity(end)
     && crate::functions::polynomial_ast::is_polynomial(body, k)
@@ -1975,6 +1984,43 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
             || matches!(max, Expr::Identifier(s) if s == "Infinity")
           {
             return Ok(unevaluated("Product", args));
+          }
+          // From a start that is no multiple of the step, the first factor
+          // stands apart and the others count from the step after it.
+          let last = crate::evaluator::evaluate_expr_to_expr(&call1(
+            "Floor",
+            div2(minus2(max.clone(), min.clone()), step.clone()),
+          ))?;
+          if let (Some(first), Some(width)) =
+            (expr_to_i128(min), expr_to_i128(step))
+            && first > 0
+            && width > 1
+            && first % width != 0
+            && crate::functions::polynomial_ast::is_polynomial(body, &var_name)
+          {
+            let at = |index: Expr| {
+              crate::evaluator::evaluate_expr_to_expr(
+                &crate::syntax::substitute_index_variable(
+                  body, &var_name, &index,
+                ),
+              )
+            };
+            let factor = at(crate::evaluator::evaluate_expr_to_expr(&plus2(
+              min.clone(),
+              times2(step.clone(), Expr::Identifier(var_name.clone())),
+            ))?)?;
+            let rest = product_ast(&[
+              factor,
+              Expr::List(vec![items[0].clone(), last].into()),
+            ])?;
+            if crate::functions::polynomial_ast::contains_var(&rest, &var_name)
+            {
+              return Ok(unevaluated("Product", args));
+            }
+            return crate::evaluator::evaluate_expr_to_expr(&times2(
+              at(min.clone())?,
+              rest,
+            ));
           }
           let count = crate::evaluator::evaluate_expr_to_expr(&call1(
             "Floor",
@@ -3282,6 +3328,9 @@ pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if is_list_over_nothing(args) {
     return Ok(Expr::Integer(0));
   }
+  if let Some(result) = partial_binomial_sum(args) {
+    return Ok(result);
+  }
   let depth = SUM_DEPTH.get();
   if depth == 0 {
     DIVERGENCE_REPORTED.set(false);
@@ -3290,6 +3339,101 @@ pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let result = sum_ast_nested(args);
   SUM_DEPTH.set(depth);
   result
+}
+
+/// `Sum[c x^k Binomial[m, k], {k, from, n}]` up to a symbolic `n` apart from
+/// `m`: the whole binomial series without its tail.
+fn partial_binomial_sum(args: &[Expr]) -> Option<Expr> {
+  use crate::functions::polynomial_ast::contains_var;
+  let [body, Expr::List(spec)] = args else {
+    return None;
+  };
+  let [
+    Expr::Identifier(k),
+    Expr::Integer(from),
+    n @ Expr::Identifier(end),
+  ] = &spec[..]
+  else {
+    return None;
+  };
+  if !(0..=20).contains(from)
+    || end == "Infinity"
+    || !crate::functions::dsolve_tools::mentions_head(body, "Binomial")
+  {
+    return None;
+  }
+  let is_index = |e: &Expr| matches!(e, Expr::Identifier(v) if v == k);
+  let ev = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let mut constant = Vec::new();
+  let mut base = Expr::Integer(1);
+  let mut order = None;
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(&ev(body)?)
+  {
+    match &factor {
+      Expr::FunctionCall { name, args }
+        if name == "Binomial"
+          && order.is_none()
+          && is_index(&args[1])
+          && !contains_var(&args[0], k) =>
+      {
+        order = Some(args[0].clone());
+      }
+      f if !contains_var(f, k) => constant.push(factor.clone()),
+      f => {
+        let (b, e) = crate::functions::symbolic_sums::as_power(f)?;
+        if !is_index(&e)
+          || !matches!(base, Expr::Integer(1))
+          || !matches!(b, Expr::Identifier(_) | Expr::Integer(-1))
+        {
+          return None;
+        }
+        base = b;
+      }
+    }
+  }
+  let order = order?;
+  if contains_var(&order, end) || contains_var(&base, end) {
+    return None;
+  }
+  if matches!(base, Expr::Integer(-1)) {
+    if *from != 0 {
+      return None;
+    }
+    constant.push(pow2(base, n.clone()));
+    constant.push(call(
+      "Binomial",
+      vec![plus2(Expr::Integer(-1), order), n.clone()],
+    ));
+    return ev(&times(constant));
+  }
+  let term = |k: Expr| {
+    times2(
+      pow2(base.clone(), k.clone()),
+      call("Binomial", vec![order.clone(), k]),
+    )
+  };
+  let tail = plus2(
+    Expr::Integer(-1),
+    call(
+      "Hypergeometric2F1",
+      vec![
+        Expr::Integer(1),
+        minus2(n.clone(), order.clone()),
+        plus2(Expr::Integer(1), n.clone()),
+        neg(base.clone()),
+      ],
+    ),
+  );
+  let mut terms = vec![
+    pow2(plus2(Expr::Integer(1), base.clone()), order.clone()),
+    times(vec![Expr::Integer(-1), term(n.clone()), tail]),
+  ];
+  for k in 0..*from {
+    terms.push(neg(term(Expr::Integer(k))));
+  }
+  constant.push(plus(terms));
+  ev(&times(constant))
 }
 
 /// Whether lists are added or multiplied over an empty range of numbers:

@@ -3960,6 +3960,27 @@ pub fn dispatch_list_operations(
         .collect();
       return Some(Ok(Expr::List(rewrapped.into())));
     }
+    "Partition"
+      if args.len() >= 2
+        && args.len() <= 5
+        && matches!(
+          &args[0],
+          Expr::BinaryOp {
+            op: crate::syntax::BinaryOperator::Power,
+            ..
+          }
+        ) =>
+    {
+      let Expr::BinaryOp { left, right, .. } = &args[0] else {
+        unreachable!()
+      };
+      let mut plain = args.to_vec();
+      plain[0] = Expr::FunctionCall {
+        name: "Power".to_string(),
+        args: vec![(**left).clone(), (**right).clone()].into(),
+      };
+      return dispatch_list_operations(name, &plain);
+    }
     "Partition" if args.len() >= 2 && args.len() <= 5 => {
       // The subject must be nonatomic; its head is kept on the result.
       let (items, subject_head): (&[Expr], Option<&str>) = match &args[0] {
@@ -4142,7 +4163,17 @@ pub fn dispatch_list_operations(
         {
           // Depth check: a {n1, ..., nk} size spec needs a depth-k
           // rectangular object, else Partition::pdep
-          let mut dims: Vec<usize> = Vec::new();
+          let mut dims: Vec<usize> = match &args[0] {
+            Expr::FunctionCall { name, args: parts }
+              if !parts.iter().any(|p| {
+                matches!(p, Expr::FunctionCall { name: inner, .. }
+                  if inner == name)
+              }) =>
+            {
+              vec![parts.len()]
+            }
+            _ => Vec::new(),
+          };
           let mut cursor = &args[0];
           while let Expr::List(rows) = cursor {
             dims.push(rows.len());
@@ -4771,6 +4802,32 @@ pub fn dispatch_list_operations(
              in an array with depth {depth}."
           ),
           &[bad, &args[0]],
+        ));
+        return Some(Ok(unevaluated("SparseArray", args)));
+      }
+      // A number that counts nothing has the rank of a position, though.
+      if let Expr::List(rules) = &args[0]
+        && let Some(
+          rule @ (Expr::Rule { pattern, .. }
+          | Expr::RuleDelayed { pattern, .. }),
+        ) = rules.first()
+        && crate::functions::predicate_ast::is_complex_number(pattern)
+        && let Some(place) = match args.get(1) {
+          None => Some("depth 1".to_string()),
+          Some(n @ Expr::Integer(_)) => {
+            Some(format!("dimensions {{{}}}", expr_to_string(n)))
+          }
+          _ => None,
+        }
+      {
+        let tag = if args.len() == 1 { "posr" } else { "posd" };
+        crate::emit_message(&crate::syntax::format_message_slots(
+          &format!(
+            "SparseArray::{tag}: The left-hand side of {{}} in {{}} is not a \
+             position or a pattern that will match the position of an element \
+             in an array with {place}."
+          ),
+          &[rule, &args[0]],
         ));
         return Some(Ok(unevaluated("SparseArray", args)));
       }

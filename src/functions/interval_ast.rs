@@ -24,9 +24,22 @@ pub fn is_interval(expr: &Expr) -> Option<Vec<(&Expr, &Expr)>> {
   None
 }
 
-/// Check if any expression in the slice is an Interval
+/// Check if any expression in the slice is an Interval to calculate with:
+/// one with a symbolic end among them leaves them all as they are.
 fn has_interval(args: &[Expr]) -> bool {
-  args.iter().any(|a| is_interval(a).is_some())
+  let known = |spans: &[(&Expr, &Expr)]| {
+    spans
+      .iter()
+      .all(|(a, b)| expr_to_f64(a).is_some() && expr_to_f64(b).is_some())
+  };
+  let mut found = false;
+  for spans in args.iter().filter_map(is_interval) {
+    if !known(&spans) {
+      return false;
+    }
+    found = true;
+  }
+  found
 }
 
 /// Apply a monotonic function (`Floor`, `Ceiling`, `Round`, `IntegerPart`,
@@ -524,6 +537,9 @@ pub fn sec_csc_interval(head: &str, expr: &Expr) -> Option<Expr> {
 /// own evaluation. Each delegates to the range rule its shape needs, so the
 /// radian and degree forms (and `Abs`/`RealAbs`) share one implementation.
 pub fn interval_function(name: &str, args: &[Expr]) -> Option<Expr> {
+  if let ("ArcTan", [x, y]) = (name, args) {
+    return angle_interval(x, y);
+  }
   let [x] = args else {
     return None;
   };
@@ -549,6 +565,69 @@ pub fn interval_function(name: &str, args: &[Expr]) -> Option<Expr> {
     "SecDegrees" | "CscDegrees" => sec_csc_interval(name, x),
     _ => None,
   }
+}
+
+/// `ArcTan[x, y]` with intervals: the directions of the points of the box,
+/// which lie between those of its corners unless it meets the negative real
+/// axis or the origin.
+fn angle_interval(x: &Expr, y: &Expr) -> Option<Expr> {
+  if !has_interval(&[x.clone(), y.clone()]) {
+    return None;
+  }
+  let spans = |e: &Expr| -> Option<Vec<(Expr, Expr)>> {
+    if let Some(spans) = is_interval(e) {
+      Some(
+        spans
+          .into_iter()
+          .map(|(a, b)| (a.clone(), b.clone()))
+          .collect(),
+      )
+    } else {
+      expr_to_f64(e)?;
+      Some(vec![(e.clone(), e.clone())])
+    }
+  };
+  let angle = |x: &Expr, y: &Expr| {
+    crate::evaluator::evaluate_function_call_ast(
+      "ArcTan",
+      &[x.clone(), y.clone()],
+    )
+    .ok()
+  };
+  let half_turn = |sign: i128| -> Option<Expr> {
+    angle(&Expr::Integer(-1), &Expr::Integer(0)).and_then(|pi| {
+      crate::functions::math_ast::times_ast(&[Expr::Integer(sign), pi]).ok()
+    })
+  };
+  let mut out = Vec::new();
+  for (x0, x1) in spans(x)? {
+    for (y0, y1) in spans(y)? {
+      let value = |e: &Expr| expr_to_f64(e).filter(|v| v.is_finite());
+      let (xl, yl, yh) = (value(&x0)?, value(&y0)?, value(&y1)?);
+      value(&x1)?;
+      let around_axis = yl <= 0.0 && yh >= 0.0 && xl <= 0.0;
+      if around_axis && (xl == 0.0 || value(&x1)? >= 0.0 || yl == 0.0) {
+        return None;
+      }
+      let mut low = Vec::new();
+      for corner_x in [&x0, &x1] {
+        for corner_y in [&y0, &y1] {
+          low.push(angle(corner_x, corner_y)?);
+        }
+      }
+      if around_axis {
+        // Up to a half turn from both sides.
+        out.push((half_turn(-1)?, numeric_max(&low[0], &low[2])));
+        out.push((numeric_min(&low[1], &low[3]), half_turn(1)?));
+      } else {
+        out.push((
+          min_of_four(&low[0], &low[1], &low[2], &low[3]),
+          max_of_four(&low[0], &low[1], &low[2], &low[3]),
+        ));
+      }
+    }
+  }
+  Some(make_interval(normalize_intervals(out)))
 }
 
 /// `Sign[Interval[...]]` of an interval lying on one side of 0 is that side's
@@ -1222,7 +1301,7 @@ pub fn try_interval_divide(
   let a_int = is_interval(a);
   let b_int = is_interval(b);
 
-  if a_int.is_none() && b_int.is_none() {
+  if !has_interval(&[a.clone(), b.clone()]) {
     return None;
   }
 
@@ -1301,6 +1380,9 @@ pub fn try_interval_power(
   exp: &Expr,
 ) -> Option<Result<Expr, InterpreterError>> {
   let spans = is_interval(base)?;
+  if !has_interval(&[base.clone(), exp.clone()]) {
+    return None;
+  }
 
   // Interval ^ Interval. For a non-negative base, x^y is monotonic in each
   // variable separately (∂/∂x = y x^(y-1) and ∂/∂y = x^y ln x each keep a

@@ -2932,6 +2932,11 @@ fn condition_as_sign(cond: &Expr, var: &str) -> Expr {
 }
 
 pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let [f, Expr::Identifier(var)] = args
+    && let Some(result) = integral_of_reciprocal_log(f, var)
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&result);
+  }
   let _nesting = crate::functions::integrate_refusals::Nesting::enter();
   if args.len() < 2 {
     return Err(InterpreterError::EvaluationError(
@@ -23924,6 +23929,32 @@ fn limit_value(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let [f @ Expr::Association(_), Expr::Rule { .. }] = args {
     return Ok(f.clone());
   }
+  // The variable takes its value as a head too: `x[a]` becomes `2[a]`.
+  if let [
+    f,
+    Expr::Rule {
+      pattern,
+      replacement,
+    },
+    ..,
+  ] = args
+    && let Expr::Identifier(var) = pattern.as_ref()
+    && crate::functions::predicate_ast::is_numeric_q(replacement)
+    && crate::functions::dsolve_tools::mentions_head(f, var)
+    && !crate::functions::polynomial_ast::expr_mentions_symbol(f, var)
+  {
+    fn at_head(e: &Expr, var: &str, point: &Expr) -> Expr {
+      let e = crate::syntax::map_children(e, &|c| at_head(c, var, point));
+      match &e {
+        Expr::FunctionCall { name, args } if name == var => Expr::CurriedCall {
+          func: Box::new(point.clone()),
+          args: args.to_vec(),
+        },
+        _ => e,
+      }
+    }
+    return Ok(at_head(f, var, replacement));
+  }
   // Rules have no limit, unless they do not change at all.
   if let [f, Expr::Rule { pattern, .. }, ..] = args
     && let Expr::Identifier(var) = pattern.as_ref()
@@ -28568,6 +28599,21 @@ fn series_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(unevaluated("Series", args));
     }
   };
+
+  // A sum that is left open is its own series, and a product has none.
+  fn open_iteration(e: &Expr, head: &str, var: &str) -> bool {
+    matches!(e, Expr::FunctionCall { name, args }
+      if name == head && args.first().is_some_and(|b| contains_var(b, var)))
+      || crate::syntax::expr_children(e)
+        .into_iter()
+        .any(|c| open_iteration(c, head, var))
+  }
+  if open_iteration(&args[0], "Product", &var_name) {
+    return Ok(unevaluated("Series", args));
+  }
+  if open_iteration(&args[0], "Sum", &var_name) {
+    return Ok(args[0].clone());
+  }
 
   // A Series in the same variable that stayed unevaluated inside the
   // expression (its own order was unusable, say) is expanded as the
@@ -37116,6 +37162,59 @@ pub fn asymptotic_integrate_ast(
   }
 
   Ok(unevaluated("AsymptoticIntegrate", args))
+}
+
+/// `∫ c/Log[u]^n` for a linear `u`: the logarithmic integral and quotients
+/// `u/Log[u]^k`.
+fn integral_of_reciprocal_log(f: &Expr, var: &str) -> Option<Expr> {
+  let mut constant = Vec::new();
+  let mut found = None;
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(f)
+  {
+    if is_constant_wrt(&factor, var) {
+      constant.push(factor);
+      continue;
+    }
+    let (base, exponent) = crate::functions::symbolic_sums::as_power(&factor)?;
+    match (&base, &exponent) {
+      (Expr::FunctionCall { name, args }, Expr::Integer(n @ -12..=-1))
+        if name == "Log" && args.len() == 1 && found.is_none() =>
+      {
+        found = Some((args[0].clone(), -n));
+      }
+      _ => return None,
+    }
+  }
+  let (u, n) = found?;
+  let (slope, offset) = crate::functions::symbolic_sums::linear(&u, var)?;
+  let plain = matches!(slope, Expr::Integer(1));
+  // `u` over its slope.
+  let above = if plain {
+    u.clone()
+  } else if matches!(offset, Expr::Integer(0)) {
+    id_expr(var)
+  } else {
+    return None;
+  };
+  let log = call1("Log", u.clone());
+  let mut terms = Vec::new();
+  let mut divisor = 1;
+  for k in (1..n).rev() {
+    divisor *= k;
+    terms.push(times(vec![
+      Expr::Integer(-1),
+      above.clone(),
+      pow2(log.clone(), Expr::Integer(-k)),
+      pow2(Expr::Integer(divisor), Expr::Integer(-1)),
+    ]));
+  }
+  terms.push(div2(
+    call1("LogIntegral", u),
+    times2(Expr::Integer(divisor), slope),
+  ));
+  constant.push(plus(terms));
+  Some(times(constant))
 }
 
 /// The curvature of `curve` at `var` from its square,

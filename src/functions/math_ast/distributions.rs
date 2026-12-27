@@ -1029,6 +1029,9 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Ok(unevaluated("SurvivalFunction", args))
     };
   }
+  if let Some(value) = joint_survival(&args[0], &args[1])? {
+    return Ok(value);
+  }
   // wolframscript has no survivors below the range of this one.
   if matches!(&args[0], Expr::FunctionCall { name, .. }
     if name == "HyperexponentialDistribution")
@@ -1535,8 +1538,24 @@ pub fn hazard_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => return Ok(unevaluated(args)),
   };
   let x = args[1].clone();
-  if components_at_point(&args[0], &x).is_some() {
-    let survival = survival_function_ast(args)?;
+  if components_at_point(&args[0], &x).is_some()
+    || dist_name == "NegativeMultinomialDistribution"
+      && joint_survival(&args[0], &x)?.is_some()
+  {
+    // (Of whole numbers, those from the point on survive.)
+    let survival = match &x {
+      Expr::List(xs) if joint_survival(&args[0], &x)?.is_some() => {
+        let before = xs
+          .iter()
+          .map(|x| minus2(x.clone(), int(1)))
+          .collect::<Vec<_>>();
+        survival_function_ast(&[
+          args[0].clone(),
+          eval(&Expr::List(before.into()))?,
+        ])?
+      }
+      _ => survival_function_ast(args)?,
+    };
     let density = crate::evaluator::evaluate_function_call_ast("PDF", args)?;
     let closed = |e: &Expr, head: &str| {
       !matches!(e, Expr::FunctionCall { name, .. }
@@ -3707,6 +3726,127 @@ fn uniform_box_value(
     vec![(value, call("And", conditions))],
     int(0),
   )))
+}
+
+/// The probability that every component of a multinomial or negative
+/// multinomial variable exceeds its bound, for numbers throughout.
+fn joint_survival(
+  dist: &Expr,
+  x: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let (Expr::FunctionCall { name, args }, Expr::List(xs)) = (dist, x) else {
+    return Ok(None);
+  };
+  let [n, Expr::List(probs)] = &args[..] else {
+    return Ok(None);
+  };
+  let numeric = |e: &Expr| crate::functions::predicate_ast::is_numeric_q(e);
+  if xs.len() != probs.len()
+    || xs.len() > 8
+    || !numeric(n)
+    || !probs.iter().chain(xs.iter()).all(numeric)
+  {
+    return Ok(None);
+  }
+  let Some(bounds) = xs
+    .iter()
+    .map(|x| try_eval_to_f64(x).map(f64::floor))
+    .collect::<Option<Vec<f64>>>()
+  else {
+    return Ok(None);
+  };
+  match (name.as_str(), n) {
+    (
+      "MultinomialDistribution" | "MultivariateHypergeometricDistribution",
+      Expr::Integer(total @ 0..=60),
+    ) => {
+      // Every way to share the trials with each count over its bound.
+      fn share(
+        left: i128,
+        lows: &[i128],
+        counts: &mut Vec<i128>,
+        out: &mut Vec<Vec<i128>>,
+      ) {
+        let Some((low, rest)) = lows.split_first() else {
+          return;
+        };
+        if rest.is_empty() {
+          if left >= *low {
+            counts.push(left);
+            out.push(counts.clone());
+            counts.pop();
+          }
+          return;
+        }
+        for k in *low..=left {
+          counts.push(k);
+          share(left - k, rest, counts, out);
+          counts.pop();
+        }
+      }
+      let lows: Vec<i128> =
+        bounds.iter().map(|b| (*b + 1.0).max(0.0) as i128).collect();
+      let mut points = Vec::new();
+      share(*total, &lows, &mut Vec::new(), &mut points);
+      let terms = points
+        .into_iter()
+        .map(|p| {
+          if name == "MultivariateHypergeometricDistribution" {
+            let choose =
+              |m: Expr, k: i128| call("Binomial", vec![m, Expr::Integer(k)]);
+            let ways = probs
+              .iter()
+              .zip(p)
+              .map(|(m, k)| choose(m.clone(), k))
+              .collect();
+            return eval(&div2(
+              times(ways),
+              choose(plus(probs.to_vec()), *total),
+            ));
+          }
+          let point = Expr::List(p.into_iter().map(Expr::Integer).collect());
+          crate::evaluator::evaluate_function_call_ast(
+            "PDF",
+            &[dist.clone(), point],
+          )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+      eval(&plus(terms)).map(Some)
+    }
+    ("NegativeMultinomialDistribution", _) => {
+      let bounded: Vec<usize> =
+        (0..xs.len()).filter(|&i| bounds[i] >= 0.0).collect();
+      // Inclusion and exclusion over the components below their bounds.
+      let mut terms = vec![int(1)];
+      for mask in 1u32..1 << bounded.len() {
+        let chosen: Vec<usize> = bounded
+          .iter()
+          .enumerate()
+          .filter(|(bit, _)| mask >> bit & 1 == 1)
+          .map(|(_, i)| *i)
+          .collect();
+        let others = (0..xs.len())
+          .filter(|i| !chosen.contains(i))
+          .map(|i| neg(probs[i].clone()));
+        let rest = plus(std::iter::once(int(1)).chain(others).collect());
+        let marginal = chosen
+          .iter()
+          .map(|&i| eval(&div2(probs[i].clone(), rest.clone())))
+          .collect::<Result<Vec<_>, _>>()?;
+        let value = cdf_negative_multinomial(
+          &[n.clone(), Expr::List(marginal.into())],
+          Expr::List(chosen.iter().map(|&i| xs[i].clone()).collect()),
+        )?;
+        terms.push(if chosen.len() % 2 == 1 {
+          neg(value)
+        } else {
+          value
+        });
+      }
+      eval(&plus(terms)).map(Some)
+    }
+    _ => Ok(None),
+  }
 }
 
 fn is_multivariate_distribution(name: &str) -> bool {

@@ -12641,20 +12641,29 @@ mod nsolve {
   // back-substituted root is a large canceling sum of radicals whose
   // machine value drifts by ~1e-12, which the exact check in `Equal` used
   // to take for a mismatch, so the only solution was dropped.
+  // (One test per system: each takes seconds in a debug build.)
+  fn radical_system_root(angle: &str, expected: &str) {
+    let code = format!(
+      "sols = NSolve[{{y == Sqrt[1 - x^2], \
+       y == Sqrt[2 - (x - (Sqrt[2] + Cos[{angle}]))^2] - Sin[{angle}]}}, \
+       {{x, y}}]; \
+       {{Length[sols], Chop[({{x, y}} /. First[sols]) - {expected}, 10^-10]}}"
+    );
+    assert_eq!(interpret(&code).unwrap(), "{1, {0, 0}}", "{angle}");
+  }
+
   #[test]
-  fn radical_system_with_small_exact_angle_keeps_its_root() {
-    for (angle, expected) in [
-      ("Pi/50", "{0.99994185663, 0.01078347615}"),
-      ("Pi/25", "{0.99976698683, 0.02158638546}"),
-    ] {
-      let code = format!(
-        "sols = NSolve[{{y == Sqrt[1 - x^2], \
-         y == Sqrt[2 - (x - (Sqrt[2] + Cos[{angle}]))^2] - Sin[{angle}]}}, \
-         {{x, y}}]; \
-         {{Length[sols], Chop[({{x, y}} /. First[sols]) - {expected}, 10^-10]}}"
-      );
-      assert_eq!(interpret(&code).unwrap(), "{1, {0, 0}}", "{angle}");
-    }
+  fn radical_system_with_angle_pi_50_keeps_its_root() {
+    radical_system_root("Pi/50", "{0.99994185663, 0.01078347615}");
+  }
+
+  #[test]
+  fn radical_system_with_angle_pi_25_keeps_its_root() {
+    radical_system_root("Pi/25", "{0.99976698683, 0.02158638546}");
+  }
+
+  #[test]
+  fn exact_radical_system_with_small_angle_keeps_its_root() {
     assert_eq!(
       interpret(
         "Length[Solve[{y == Sqrt[1 - x^2], \

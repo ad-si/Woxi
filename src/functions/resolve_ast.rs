@@ -1391,9 +1391,31 @@ pub fn evaluate_quantifier(
     .iter()
     .map(|s| crate::evaluator::symbol_values::take_symbol_values(s))
     .collect();
+  // The messages of a condition are summed up in one of the quantifier's.
   let evaluated: Result<Vec<Expr>, InterpreterError> = args[1..]
     .iter()
-    .map(crate::evaluator::evaluate_expr_to_expr)
+    .map(|condition| {
+      let mut names: Vec<String> = Vec::new();
+      let value = crate::quietly(|| {
+        let before = crate::message_list_names().len();
+        let value = crate::evaluator::evaluate_expr_to_expr(condition);
+        for name in crate::message_list_names().into_iter().skip(before) {
+          if !names.contains(&name) {
+            names.push(name);
+          }
+        }
+        value
+      });
+      if !names.is_empty() {
+        names.sort();
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{name}::msgs: Evaluation of "),
+          condition,
+          &format!(" generated message(s) {{{}}}.", names.join(", ")),
+        ));
+      }
+      value
+    })
     .collect();
   for values in saved.into_iter().rev() {
     crate::evaluator::symbol_values::restore_symbol_values(values);

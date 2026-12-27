@@ -284,6 +284,30 @@ fn foreign_equations_message(
   if listed.is_empty() {
     return None;
   }
+  // Values at single points alone make no equation.
+  fn varies(e: &Expr, head: &str, var: &str) -> bool {
+    match e {
+      Expr::Identifier(f) => f == head,
+      Expr::FunctionCall { name, args } => {
+        (name == head && args.iter().any(|a| contains_var(a, var)))
+          || args.iter().any(|a| varies(a, head, var))
+      }
+      Expr::CurriedCall { func, args } => {
+        (contains_var(func, head) && args.iter().any(|a| contains_var(a, var)))
+          || args.iter().any(|a| varies(a, head, var))
+      }
+      _ => crate::syntax::expr_children(e)
+        .into_iter()
+        .any(|c| varies(c, head, var)),
+    }
+  }
+  if name == "DSolve"
+    && !listed
+      .iter()
+      .any(|(equation, _)| varies(equation, head, var))
+  {
+    return foreign();
+  }
   listed
     .iter()
     .any(|(equation, _)| {
@@ -915,6 +939,23 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       Some(format_message_slots(
         "LinearProgramming::lprank1: {} is not a vector.",
         &[cost],
+      ))
+    }
+    (
+      "CholeskyDecomposition",
+      [
+        _,
+        ..,
+        Expr::Rule {
+          pattern: option, ..
+        },
+      ],
+    ) if matches!(option.as_ref(), Expr::Identifier(o)
+      if !crate::evaluator::functions::is_builtin_symbol(o)) =>
+    {
+      Some(format_message_slots(
+        "CholeskyDecomposition::optx: Unknown option {} in {}.",
+        &[option, &call()],
       ))
     }
     ("CholeskyDecomposition", [matrix @ Expr::List(rows), _, ..])

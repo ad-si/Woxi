@@ -889,6 +889,68 @@ fn map_at_rebuilt(
     return Ok(unevaluated());
   }
 
+  // Paths and numbers do not go together: the first part that does not
+  // exist is named, or else the whole specification.
+  if let Expr::List(paths) = pos_spec
+    && !matches!(list, Expr::Association(_))
+    && paths.iter().any(|p| matches!(p, Expr::List(_)))
+    && paths.iter().any(|p| matches!(p, Expr::Integer(_)))
+    && paths
+      .iter()
+      .all(|p| matches!(p, Expr::List(_) | Expr::Integer(_)))
+  {
+    let missing = |path: &Expr| {
+      let Expr::List(steps) = path else {
+        return false;
+      };
+      let mut at = list.clone();
+      for step in steps {
+        let children = match &at {
+          Expr::List(items) => items.to_vec(),
+          Expr::FunctionCall { args, .. } => args.to_vec(),
+          _ => return true,
+        };
+        let Expr::Integer(k) = step else {
+          return false;
+        };
+        let n = children.len() as i128;
+        let k = if *k < 0 { n + 1 + k } else { *k };
+        if k == 0 {
+          return false;
+        }
+        if k < 0 || k > n {
+          return true;
+        }
+        at = children[(k - 1) as usize].clone();
+      }
+      false
+    };
+    let absent = if matches!(paths[0], Expr::Integer(_)) {
+      Some(pos_spec)
+    } else {
+      paths.iter().find(|p| missing(p))
+    };
+    crate::emit_message(&if let Some(part) = absent {
+      crate::syntax::format_message_slots(
+        &format!("{caller}::partw: Part {{}} of {{}} does not exist."),
+        &[part, list],
+      )
+    } else {
+      let sorted = crate::evaluator::evaluate_function_call_ast(
+        "Sort",
+        std::slice::from_ref(pos_spec),
+      )?;
+      crate::syntax::format_message_slots(
+        &format!(
+          "{caller}::psl: Position specification {{}} in {{}} is not a \
+           machine-sized integer or a list of machine-sized integers."
+        ),
+        &[&sorted, &unevaluated()],
+      )
+    });
+    return Ok(unevaluated());
+  }
+
   // A path with a step that is no part specification, or that names a key
   // where there is no association.
   let unusable = |path: &[Expr]| {

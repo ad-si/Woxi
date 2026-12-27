@@ -726,7 +726,26 @@ pub fn dispatch_calculus_functions(
       return Some(crate::functions::calculus_ast::gauss_rule_data_ast(args));
     }
     "NIntegrate" if args.len() >= 2 => {
-      return Some(crate::functions::calculus_ast::nintegrate_ast(args));
+      let result = crate::functions::calculus_ast::nintegrate_ast(args);
+      // No number could be had of the integrand.
+      if let Err(InterpreterError::EvaluationError(text)) = &result
+        && text.starts_with("NIntegrate: failed to converge")
+        && let Expr::List(range) = &args[1]
+        && let [_, low, high, ..] = &range[..]
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "NIntegrate::inumr: The integrand {} has evaluated to non-numerical \
+           values for all sampling points in the region with boundaries {}.",
+          &[
+            &args[0],
+            &Expr::List(
+              vec![Expr::List(vec![low.clone(), high.clone()].into())].into(),
+            ),
+          ],
+        ));
+        return Some(Ok(unevaluated(name, args)));
+      }
+      return Some(result);
     }
     "Limit" if args.len() >= 2 => {
       return Some(crate::functions::calculus_ast::limit_call_ast(args));
@@ -3040,6 +3059,9 @@ fn inverse_laplace_transform(
   {
     return Ok(result);
   }
+  if let Some(result) = inverse_laplace_symbolic_power(&normalized, s, t) {
+    return crate::evaluator::evaluate_expr_to_expr(&result);
+  }
   if let Some(result) = inverse_laplace_fractional_pole(&normalized, s, t) {
     return crate::evaluator::evaluate_expr_to_expr(&result);
   }
@@ -3062,6 +3084,56 @@ fn inverse_laplace_transform(
   } else {
     Ok(unevaluated())
   }
+}
+
+/// `c/(s^n (s - r))` for a symbolic `n`: an incomplete gamma function,
+/// `c E^(r t) (Gamma[n] - Gamma[n, r t])/(r^n Gamma[n])`.
+fn inverse_laplace_symbolic_power(
+  expr: &Expr,
+  s: &str,
+  t: &str,
+) -> Option<Expr> {
+  let mut constant = Vec::new();
+  let mut order = None;
+  let mut pole = None;
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(expr)
+  {
+    if !depends_on(&factor, s) {
+      constant.push(factor);
+      continue;
+    }
+    let (base, exponent) = crate::functions::symbolic_sums::as_power(&factor)?;
+    if matches!(&base, Expr::Identifier(v) if v == s) {
+      let negated =
+        crate::evaluator::evaluate_expr_to_expr(&neg(exponent)).ok()?;
+      if order.is_some() || !matches!(negated, Expr::Identifier(_)) {
+        return None;
+      }
+      order = Some(negated);
+    } else {
+      let (slope, offset) = crate::functions::symbolic_sums::linear(&base, s)?;
+      if pole.is_some()
+        || !matches!(exponent, Expr::Integer(-1))
+        || !matches!(slope, Expr::Integer(1))
+      {
+        return None;
+      }
+      pole = Some(crate::evaluator::evaluate_expr_to_expr(&neg(offset)).ok()?);
+    }
+  }
+  let (n, r) = (order?, pole?);
+  let rt = times2(r.clone(), id_expr(t));
+  constant.extend([
+    pow2(id_expr("E"), rt.clone()),
+    minus2(
+      call1("Gamma", n.clone()),
+      call("Gamma", vec![n.clone(), rt]),
+    ),
+    pow2(r, neg(n.clone())),
+    pow2(call1("Gamma", n), Expr::Integer(-1)),
+  ]);
+  Some(times(constant))
 }
 
 /// `c/(k s^a + b)` for a positive `a` that is no integer transforms to
@@ -6970,6 +7042,106 @@ fn symbolic_series_coefficient(f: &Expr, spec: &Expr) -> Option<Expr> {
     let src = format!("Piecewise[{{{{{coeff_src}, {cond}}}}}, 0]");
     string_to_expr(&src).ok()
   };
+
+  // A numeric factor goes into the coefficient.
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(f);
+  if let [factor, function @ Expr::FunctionCall { args, .. }] = &factors[..]
+    && args.len() == 1
+    && crate::functions::predicate_ast::is_numeric_q(factor)
+    && let Some(plain) = symbolic_series_coefficient(function, spec)
+    && let Expr::FunctionCall { name, args } = &plain
+    && name == "Piecewise"
+    && let [Expr::List(cases), Expr::Integer(0)] = args.as_slice()
+    && let [Expr::List(case)] = cases.as_slice()
+    && let [value, condition] = case.as_slice()
+  {
+    return ev(call(
+      "Piecewise",
+      vec![
+        Expr::List(
+          vec![Expr::List(
+            vec![times2(factor.clone(), value.clone()), condition.clone()]
+              .into(),
+          )]
+          .into(),
+        ),
+        Expr::Integer(0),
+      ],
+    ));
+  }
+  // Series with the numbers of Euler and Bernoulli.
+  if let Expr::FunctionCall { name, args } = f
+    && let [argument] = args.as_slice()
+    && let Some(a) = linear(argument)
+    && !is_int(&a, 0)
+  {
+    let n = nvar;
+    let slope = format!("{}^{n}", paren(&a));
+    let odd = format!("Mod[{n}, 2] == 1");
+    let bernoulli = format!("(-1 + 2^(1 + {n}))*BernoulliB[1 + {n}]");
+    let unit = is_int(&a, 1);
+    let found = match name.as_str() {
+      "Sech" => {
+        Some((format!("{slope}*EulerE[{n}]/{n}!"), format!("{n} >= 0")))
+      }
+      "Sec" => Some((
+        format!("(I*{})^{n}*EulerE[{n}]/{n}!", paren(&a)),
+        format!("Mod[{n}, 2] == 0 && {n} >= 0"),
+      )),
+      "Tanh" => Some((
+        format!("2^(1 + {n})*{slope}*{bernoulli}/(1 + {n})!"),
+        format!("{odd} && {n} >= 1"),
+      )),
+      "Tan" => Some((
+        match &a {
+          Expr::Integer(k) => format!(
+            "I^(1 + {n})*({})^{n}*(-1 + (-1)^{n})*{bernoulli}/(1 + {n})!",
+            k.checked_mul(2)?
+          ),
+          _ => format!(
+            "I^(1 + {n})*2^{n}*{slope}*(-1 + (-1)^{n})*{bernoulli}/(1 + {n})!"
+          ),
+        },
+        format!("{n} >= 1"),
+      )),
+      "ArcSin" if unit => Some((
+        format!("Pochhammer[1/2, (-1 + {n})/2]/({n}*((-1 + {n})/2)!)"),
+        format!("{odd} && {n} >= 0"),
+      )),
+      "Erf" if unit => Some((
+        format!("(-2*I)*I^{n}/({n}*Sqrt[Pi]*((-1 + {n})/2)!)"),
+        format!("{odd} && {n} >= 0"),
+      )),
+      "Coth" if unit => {
+        return ev(
+          string_to_expr(&format!(
+            "Piecewise[{{{{1, {n} == -1}}, {{2^(1 + {n})*BernoulliB[1 + {n}]/\
+             (1 + {n})!, {n} >= 0 && {odd}}}}}, 0]"
+          ))
+          .ok()?,
+        );
+      }
+      _ => None,
+    };
+    if let Some((coefficient, condition)) = found {
+      return ev(build(coefficient, &condition)?);
+    }
+  }
+  // `1/(E^x - 1)` and `x/(E^x - 1)`.
+  let below = |e: &Expr| expr_to_string(e) == format!("(-1 + E^{x})^(-1)");
+  if below(f) {
+    return ev(build(
+      format!("BernoulliB[1 + {nvar}]/(1 + {nvar})!"),
+      &format!("{nvar} >= -1"),
+    )?);
+  }
+  if expr_to_string(f) == format!("{x}/(-1 + E^{x})") {
+    return ev(build(
+      format!("NorlundB[{nvar}, 1]/{nvar}!"),
+      &format!("{nvar} >= 0"),
+    )?);
+  }
 
   match f {
     // Exp[a x] = E^(a x): a^n / n!.

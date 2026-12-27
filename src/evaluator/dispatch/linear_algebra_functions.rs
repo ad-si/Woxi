@@ -512,6 +512,27 @@ pub fn dispatch_linear_algebra_functions(
   {
     return Some(Ok(x));
   }
+  // Machine numbers in a sparse matrix are factorized, which takes a square
+  // one.
+  if name == "LinearSolve"
+    && args.len() == 2
+    && let Expr::FunctionCall {
+      name: head,
+      args: parts,
+    } = &args[0]
+    && head == "SparseArray"
+    && let Some(Expr::List(sizes)) = parts.get(1)
+    && sizes.len() == 2
+    && !crate::evaluator::expr_equal(&sizes[0], &sizes[1])
+    && crate::syntax::contains_inexact(&args[0])
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "LinearSolve::sqmat: The matrix ",
+      &args[0],
+      " is not square. A square matrix is needed to compute a factorization.",
+    ));
+    return Some(Ok(unevaluated(name, args)));
+  }
   // Several matrix routines below only understand dense nested lists. When a
   // SparseArray is passed, densify it to its Normal form and retry, matching
   // Wolfram (compare the Dot handling in dot_ast).

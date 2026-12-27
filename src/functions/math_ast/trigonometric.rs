@@ -8239,6 +8239,49 @@ pub fn trig_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Ok(unevaluated("TrigReduce", args));
   }
+  if let Expr::List(items) = &args[0] {
+    return Ok(Expr::List(
+      items
+        .iter()
+        .map(|item| trig_reduce_ast(std::slice::from_ref(item)))
+        .collect::<Result<Vec<_>, _>>()?
+        .into(),
+    ));
+  }
+  // Without circular functions there is nothing to reduce, but a quotient
+  // still gets its usual signs.
+  if ![
+    "Sin",
+    "Cos",
+    "Tan",
+    "Cot",
+    "Sec",
+    "Csc",
+    "Sinh",
+    "Cosh",
+    "Tanh",
+    "Coth",
+    "Sech",
+    "Csch",
+    "Haversine",
+    "SinDegrees",
+    "CosDegrees",
+    "TanDegrees",
+    "CotDegrees",
+    "SecDegrees",
+    "CscDegrees",
+    "Sinc",
+  ]
+  .iter()
+  .any(|head| crate::functions::dsolve_tools::mentions_head(&args[0], head))
+    && crate::functions::polynomial_ast::collect_additive_terms(
+      &crate::functions::polynomial_ast::together::extract_num_den(&args[0]).1,
+    )
+    .len()
+      == 1
+  {
+    return Ok(args[0].clone());
+  }
   if let Some(result) = trig_reduce_hyperbolic_numbers(&args[0])? {
     return Ok(result);
   }
