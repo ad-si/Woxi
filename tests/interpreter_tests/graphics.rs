@@ -33649,7 +33649,8 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         (span(|p| p.0), span(|p| p.1))
       };
       let close = |(w, h): (f64, f64), expected: f64| {
-        (w - expected).abs() < 1.0 && (h - expected).abs() < 1.0
+        // The picture's edge keeps room for half of the outline's width.
+        (w - expected).abs() < 2.5 && (h - expected).abs() < 2.5
       };
       let automatic = extent("");
       assert!(close(automatic, 360.0), "{automatic:?}");
