@@ -32932,6 +32932,30 @@ pub fn estimate_display_width(expr: &Expr) -> f64 {
       "HoldForm" | "Defer" if args.len() == 1 => {
         estimate_display_width(&args[0])
       }
+      // Sum[body, {k, lo, hi}] is drawn as the operator followed by the
+      // iterator `k=lo` and the upper limit as 70% scripts, then the body
+      // (parenthesized when it is a sum), so it measures that — not the
+      // `Sum[body, {k, lo, hi}]` input spelling.
+      "Sum" | "Product"
+        if args.len() == 2
+          && matches!(&args[1], Expr::List(it) if it.len() == 3) =>
+      {
+        let Expr::List(it) = &args[1] else {
+          unreachable!()
+        };
+        let scripts = 0.7
+          * (estimate_display_width(&it[0])
+            + 1.0
+            + estimate_display_width(&it[1])
+            + estimate_display_width(&it[2]));
+        let body = estimate_display_width(&args[0]);
+        let body = if body > 0.0 {
+          1.0 + body + if is_additive_expr(&args[0]) { 2.0 } else { 0.0 }
+        } else {
+          0.0
+        };
+        1.0 + scripts + body
+      }
       "Factorial" | "Factorial2" if args.len() == 1 => {
         let bang = if name == "Factorial" { 1.0 } else { 2.0 };
         let parens = if factorial_operand_parenthesized(expr) {
@@ -79078,6 +79102,38 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
       "Integrate" if integral_label_runs(args, italic).is_some() => {
         integral_label_runs(args, italic).unwrap_or_default()
       }
+      // A held `Sum[body, {k, lo, hi}]` (or `Product`) sets its big operator
+      // with the iterator below and the upper limit above, then the body:
+      // `HoldForm[Sum["", {k, 1, r}]]` reads `∑ₖ₌₁ʳ`, not the input spelling.
+      "Sum" | "Product"
+        if args.len() == 2
+          && matches!(&args[1], Expr::List(it) if it.len() == 3) =>
+      {
+        let Expr::List(it) = &args[1] else {
+          unreachable!()
+        };
+        let sign = if name == "Sum" {
+          "\u{2211}"
+        } else {
+          "\u{220F}"
+        };
+        let lower = unevaluated(
+          "Row",
+          &[Expr::List(
+            vec![it[0].clone(), Expr::String("=".to_string()), it[1].clone()]
+              .into(),
+          )],
+        );
+        let mut runs = manipulate_label_runs(
+          &unevaluated(
+            "Subsuperscript",
+            &[Expr::String(sign.to_string()), lower, it[2].clone()],
+          ),
+          false,
+        );
+        runs.extend(grouped_label_runs(&args[0], italic));
+        runs
+      }
       // The evaluated shapes of the same arithmetic the `BinaryOp` arms
       // below handle: a quotient of typeset pieces reaches here as
       // `Times[a, b^-1]`. Only worth recursing into when there is something
@@ -79098,7 +79154,7 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
         }]
       }
       "Plus" if contains_presentation_head(expr) => {
-        joined_label_runs(args, " + ", false, italic)
+        sum_label_runs(args, italic)
       }
       // Evaluated arithmetic (`Times[15, Degree]`, a choice list
       // `Manipulate` evaluated) typesets like its held form below.
@@ -79477,10 +79533,18 @@ fn product_label_runs(factors: &[Expr], italic: bool) -> Vec<LabelRun> {
   // shows them; a product of plain symbols keeps its `*`.
   // A string factor is text too: `", " Style["D", Italic]` sets as
   // `, D`, never `, *D`.
+  // A numeric coefficient sits beside a typeset piece the same way:
+  // `3 Style["g", Red]` reads `3 g`.
   let separator = |pieces: &[Expr]| {
-    if pieces
-      .iter()
-      .all(|f| matches!(f, Expr::String(_)) || contains_presentation_head(f))
+    let is_number = |f: &Expr| {
+      matches!(f, Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_))
+        || matches!(f, Expr::FunctionCall { name, .. } if name == "Rational")
+    };
+    if (pieces.iter().all(|f| {
+      matches!(f, Expr::String(_))
+        || contains_presentation_head(f)
+        || is_number(f)
+    }) && pieces.iter().any(|f| !is_number(f)))
       || pieces.iter().any(has_script_head)
     {
       " "
@@ -79536,6 +79600,72 @@ fn product_label_runs(factors: &[Expr], italic: bool) -> Vec<LabelRun> {
     });
   }
   runs
+}
+
+/// Runs for the terms of a sum. A term after the first that carries a
+/// negative sign — `Times[-1, x]`, a negative coefficient, a negative
+/// number — is joined with a minus and written without its sign, so
+/// `Style[a, Blue] - Style[b, Blue]` reads `a - b`, not `a + -b`.
+fn sum_label_runs(terms: &[Expr], italic: bool) -> Vec<LabelRun> {
+  let mut runs = Vec::new();
+  for (i, term) in terms.iter().enumerate() {
+    let negated = if i > 0 { negated_sum_term(term) } else { None };
+    if i > 0 {
+      runs.push(LabelRun {
+        text: if negated.is_some() { " - " } else { " + " }.to_string(),
+        italic: false,
+        ..Default::default()
+      });
+    }
+    match &negated {
+      Some(positive) => runs.extend(manipulate_label_runs(positive, italic)),
+      None => runs.extend(manipulate_label_runs(term, italic)),
+    }
+  }
+  runs
+}
+
+/// The positive counterpart of a sum term written with a leading minus,
+/// or `None` when the term has no negative sign of its own.
+fn negated_sum_term(term: &Expr) -> Option<Expr> {
+  fn positive_number(e: &Expr) -> Option<Expr> {
+    match e {
+      Expr::Integer(n) if *n < 0 => n.checked_neg().map(Expr::Integer),
+      Expr::Real(f) if *f < 0.0 => Some(Expr::Real(-f)),
+      Expr::FunctionCall { name, args }
+        if name == "Rational" && args.len() == 2 =>
+      {
+        match &args[0] {
+          Expr::Integer(n) if *n < 0 => Some(unevaluated(
+            "Rational",
+            &[Expr::Integer(n.checked_neg()?), args[1].clone()],
+          )),
+          _ => None,
+        }
+      }
+      _ => None,
+    }
+  }
+  if let Some(positive) = positive_number(term) {
+    return Some(positive);
+  }
+  let Expr::FunctionCall { name, args } = term else {
+    return None;
+  };
+  if name != "Times" || args.len() < 2 {
+    return None;
+  }
+  let coefficient = positive_number(&args[0])?;
+  let mut factors: Vec<Expr> = Vec::with_capacity(args.len());
+  if !matches!(coefficient, Expr::Integer(1)) {
+    factors.push(coefficient);
+  }
+  factors.extend(args[1..].iter().cloned());
+  Some(if factors.len() == 1 {
+    factors.pop().unwrap()
+  } else {
+    unevaluated("Times", &factors)
+  })
 }
 
 /// Runs for a list of label pieces joined by an operator, each piece
@@ -89039,6 +89169,61 @@ mod manipulate_label_tests {
       graphics_text_content(&integral),
       "\u{222B}\u{208B}\u{2082}\u{00B3}f \u{2146}t"
     );
+  }
+
+  /// Evaluates `code` the way a `Manipulate` evaluates a label and
+  /// returns the label's flattened text.
+  fn evaluated_label_text(code: &str) -> String {
+    crate::clear_state();
+    let expr = crate::syntax::string_to_expr(code).unwrap();
+    let value = crate::evaluator::evaluate_expr_to_expr(&expr).unwrap();
+    flatten_label_runs(&runs(&value))
+  }
+
+  #[test]
+  fn styled_difference_label_reads_with_a_minus() {
+    // A difference of styled pieces evaluates to `a + Times[-1, b]`; the
+    // label sets it as `a - b`, not `a + -b`.
+    assert_eq!(
+      evaluated_label_text(r#"Style["f", Blue] - Text[Style["m", Blue]]"#),
+      "f - m"
+    );
+    assert_eq!(
+      evaluated_label_text(r#"Style["f", Blue] - 3 Style["g", Red]"#),
+      "f - 3 g"
+    );
+    assert_eq!(
+      evaluated_label_text(r#"Style["f", Blue] + Style["g", Red]"#),
+      "f + g"
+    );
+    assert_eq!(
+      evaluated_label_text(r#"(Style["f", Blue] - Style["m", Blue])/h"#),
+      "(f - m)/h"
+    );
+  }
+
+  #[test]
+  fn held_sum_label_is_typeset_with_limits() {
+    assert_eq!(
+      evaluated_label_text(r#"HoldForm[Sum["", {k, 1, r}]]"#),
+      "\u{2211}\u{2096}\u{208C}\u{2081}\u{02B3}"
+    );
+    assert_eq!(
+      evaluated_label_text("HoldForm[Product[a[i], {i, 1, 3}]]"),
+      "\u{220F}\u{1D62}\u{208C}\u{2081}\u{00B3}a[i]"
+    );
+  }
+
+  #[test]
+  fn held_sum_in_a_grid_is_measured_as_drawn() {
+    // The `Sum[…]` input spelling is far wider than the drawn `∑ₖ₌₁ʳ`, so
+    // measuring it would widen the column well past its numbers.
+    let sum = crate::syntax::string_to_expr(
+      r#"HoldForm[Sum["", {Style["k", Italic], 1, Style["r", Italic]}]]"#,
+    )
+    .unwrap();
+    let number = Expr::String("0.368620".to_string());
+    assert!(estimate_display_width(&sum) < estimate_display_width(&number));
   }
 
   #[test]
