@@ -2,6 +2,52 @@
 
 # Unreleased
 
+- `Row[…, Frame -> True]` honors `FrameMargins`, as a label in a picture and
+    on its own. The `Background` of a picture label covers its digits as
+    drawn, so a line under a distance label no longer runs through them.
+- A styled `PaneSelector` in a `Grid`, `Column` or `Row` draws its selected
+    pane instead of its source, and reserves the size of its largest pane.
+    `LineSpacing` sets the line pitch of multi-line strings, whose width is
+    now measured correctly when they hold symbols. `ElementData` knows the
+    `"Valence"` of the elements.
+- `Reduce[f[z] == 0 && Abs[z] < r, z]` solves transcendental equations of
+    entire functions (built from polynomials, `Exp`, `Sin`, `Cos`, `Sinh`,
+    `Cosh`) in a disk. It used to answer `False`. Zeros are exact where
+    simple and otherwise `Root[{f, z0}]` objects, and `N` evaluates those for
+    complex `z0` and multiple zeros. `Abs[z] < r` now bounds periodic `Solve`
+    families on both sides, and bounded trigonometric `Reduce` results are
+    in increasing order. (#4449)
+- `LocatorPane` draws its locators on a picture inside a display wrapper
+    (`LocatorPane[pts, Labeled[Plot[…], "time", Bottom]]`), and
+    `ParametricPlot[…, PlotRange -> {min, max}]` keeps the default padding
+    of the horizontal axis.
+- Formulas in the text of a notebook keep the grouping of products written
+    without a sign: `1/(2k)` and `x^(2n)` instead of `1/2k` and `x^2n`.
+- A line along the edge of a `Graphics`' explicit `PlotRange` is drawn at its
+    whole width instead of being cut in half.
+- Woxi Studio wraps long code without spaces inside its cell, where the end
+    of the line used to be cut off at the right edge.
+- Curves of a `Plot` keep their `Tooltip` labels when `Show` resizes the plot
+    or combines it with other graphics. In Woxi Studio, the tooltip of a
+    slanted or curved line shows only near the line, not anywhere in its
+    bounding box.
+- `GraphicsGrid` takes `ItemAspectRatio`, which gives every item a region of
+    that height-to-width ratio with its picture fitted inside. `Alignment`
+    places the pictures of `GraphicsGrid`, `GraphicsRow` and `GraphicsColumn`
+    in their regions. Both options used to be ignored.
+- `Rasterize`, and exports of graphics to bitmap formats, draw uncolored
+    primitives for the white page of the bitmap also in dark mode, where they
+    used to take the dark theme's light foreground and vanish.
+- A `Rotate[label, θ]` frame label or explicit tick label is drawn turned
+    by θ, with room for its turned box, instead of as unrotated text.
+- `Equal` decides exact complex numbers by their exact difference:
+    `(1 + Sqrt[2] I)^2 == -1 + 2 Sqrt[2] I` is `True` instead of staying
+    unevaluated, and an exact value whose machine evaluation carries a
+    rounding residue in its imaginary part no longer compares `False`.
+- `Solve` keeps both solutions of a conjugate pair that lies very close
+    together (a line all but tangent to a circle). The exact system used to
+    reject both, and with machine coefficients the pair was merged into
+    one solution.
 - A tall picture of automatic size leaves enough room for labels overhanging
     its sides; their outer letters used to be cut off at the picture's edge.
 - A framed `ListPlot` or `ListLinePlot` with a `PlotRange` for only one axis
@@ -444,6 +490,9 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Woxi Studio: a slider with an explicit step (`{w, 0, 180, 1}`) keeps it
+    when the body assigns a value between two steps, instead of switching to
+    a hundredth of its range.
 - Woxi Studio sizes the card of a stored checkbox output to its text; long
     captions were cut off at the right edge.
 - Woxi Studio: a slider whose variable the `Manipulate` body sets to
