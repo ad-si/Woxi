@@ -12520,38 +12520,6 @@ fn row_frame_as_framed(label: &Expr) -> Option<Expr> {
   })
 }
 
-/// The `FrameMargins` of a `Framed` label as `(left, right, bottom, top)`
-/// points: one number for all sides, or `{{l, r}, {b, t}}`. Sides left
-/// unsaid take `default_margin`.
-fn frame_margins(
-  frame_opts: &[Expr],
-  default_margin: f64,
-) -> (f64, f64, f64, f64) {
-  let margins = frame_opts.iter().find_map(|o| match option_kv(o) {
-    Some(("FrameMargins", v)) => Some(v),
-    _ => None,
-  });
-  let pair = |v: &Expr| -> Option<(f64, f64)> {
-    match v {
-      Expr::List(p) if p.len() == 2 => {
-        Some((expr_to_f64(&p[0])?, expr_to_f64(&p[1])?))
-      }
-      other => expr_to_f64(other).map(|m| (m, m)),
-    }
-  };
-  match margins {
-    Some(Expr::List(p)) if p.len() == 2 => {
-      let (l, r) = pair(&p[0]).unwrap_or((default_margin, default_margin));
-      let (b, t) = pair(&p[1]).unwrap_or((default_margin, default_margin));
-      (l, r, b, t)
-    }
-    other => {
-      let m = other.and_then(expr_to_f64).unwrap_or(default_margin);
-      (m, m, m, m)
-    }
-  }
-}
-
 /// Box a label already typeset as a picture — a string whose box notation
 /// stacks a fraction — the way `Framed` does: the `FrameMargins` around it,
 /// the optional `background` behind and, unless `FrameStyle -> None` left
@@ -12563,7 +12531,7 @@ fn frame_typeset_picture(
   background: Option<Color>,
   frame_opts: &[Expr],
 ) -> (String, f64, f64) {
-  let (left, right, bottom, top) = frame_margins(frame_opts, 5.0);
+  let (left, right, bottom, top) = framed_margins(frame_opts, 5.0);
   let w = (picture_w + left + right).ceil().max(1.0);
   let h = (picture_h + top + bottom).ceil().max(1.0);
   let (fill, fill_opacity) = match background {
@@ -12854,7 +12822,7 @@ fn framed_label_picture(
   let content_h = pane_size.1.map_or(content_h, |h| h.max(content_h));
 
   let (left, right, bottom, top) =
-    frame_margins(frame_opts, if frame_color.is_some() { 5.0 } else { 0.0 });
+    framed_margins(frame_opts, if frame_color.is_some() { 5.0 } else { 0.0 });
   let w = (content_w + left + right).ceil().max(1.0);
   let h = (content_h + top + bottom).ceil().max(1.0);
   let (fill, fill_opacity) = match background {
@@ -13737,7 +13705,7 @@ fn split_framed_column_label(
     }
     let pitch = crate::functions::plot_padding::line_pitch(fs);
     let margins = frame_opts.map_or(0.0, |opts| {
-      let (_, _, bottom, top) = frame_margins(opts, 5.0);
+      let (_, _, bottom, top) = framed_margins(opts, 5.0);
       bottom + top
     });
     if lines == 1 {
@@ -23324,6 +23292,10 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut plot_label: Option<Vec<String>> = None;
   // Whether the title's lines line up at the left (a `Column` title).
   let mut plot_label_alignment = ColumnAlignment::Center;
+  // The parsed form of such a title, which knows the lines each of its items
+  // breaks into.
+  let mut plot_label_column: Option<crate::functions::chart::StyledLabel> =
+    None;
   // A `PlotLabel` holding a two-dimensional layout (a matrix), typeset as
   // a picture with its natural width and height.
   let mut plot_label_picture: Option<(String, f64, f64)> = None;
@@ -23502,9 +23474,11 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               });
               if lines.iter().any(|l| !l.is_empty()) {
                 if lines.len() > 1 {
-                  plot_label_alignment =
-                    crate::functions::chart::parse_styled_label(other)
-                      .map_or_default(|sl| sl.line_alignment);
+                  plot_label_column =
+                    crate::functions::chart::parse_styled_label(other);
+                  plot_label_alignment = plot_label_column
+                    .as_ref()
+                    .map_or_default(|sl| sl.line_alignment);
                 }
                 plot_label = Some(lines);
               } else {
@@ -24976,6 +24950,23 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       plot_label_alignment.anchor_x(cx, title_width)
     };
+    // The lines of one item of a `Column` center on that item.
+    let line_xs: Vec<f64> = plot_label_column
+      .as_ref()
+      .map(|sl| {
+        let bold = if bold_title {
+          crate::functions::plot_padding::BOLD_WIDTH_SCALE
+        } else {
+          1.0
+        };
+        sl.line_group_shifts(plot_label_alignment, title_size, 1.0, bold)
+      })
+      .filter(|shifts| shifts.len() == lines.len())
+      .map_or_else(
+        || vec![tx; lines.len()],
+        |shifts| shifts.iter().map(|shift| tx + shift).collect(),
+      );
+    let tx = line_xs.first().copied().unwrap_or(tx);
     svg.push_str(&format!(
       "<text x=\"{tx:.1}\" y=\"{:.2}\" text-anchor=\"{anchor}\" \
        font-family=\"{title_family}\" font-size=\"{title_size}\"{title_attrs} \
@@ -24984,12 +24975,12 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       label_color
         .map_or_else(|| theme().plot_label_fill.to_string(), Color::to_svg_rgb),
     ));
-    for (i, line) in lines.iter().enumerate() {
+    for (i, (line, line_x)) in lines.iter().zip(&line_xs).enumerate() {
       if i == 0 {
         svg.push_str(line);
       } else {
         svg.push_str(&format!(
-          "<tspan x=\"{tx:.1}\" dy=\"{:.2}\">{}</tspan>",
+          "<tspan x=\"{line_x:.1}\" dy=\"{:.2}\">{}</tspan>",
           line_pitch(plot_label_line_size(line, title_size)),
           tspan_line(line)
         ));
@@ -34898,8 +34889,10 @@ fn plot_label_inline_frame_svg(expr: &Expr) -> Option<(String, f64, f64)> {
 /// Typeset a `PlotLabel` (see [`plot_label_inline_frame_svg`]) through the
 /// box layout in the graphic's sans-serif text face.
 fn inline_frame_layout(expr: &Expr) -> Option<(String, f64, f64)> {
+  // Strings keep their quotes, so a lone `"∑"` among them stays literal text
+  // at the size of the words around it instead of a display-size operator.
   let boxes =
-    crate::evaluator::dispatch::complex_and_special::expr_to_box_form_traditional(
+    crate::evaluator::dispatch::complex_and_special::expr_to_box_form_traditional_quoted(
       &nested_text_as_style(expr),
     );
   let boxes = crate::strip_number_precision_markers(&boxes);
@@ -60426,9 +60419,26 @@ fn pane_content_alignment(expr: &Expr) -> (f64, f64) {
 /// when no `FrameMargins` option is given.
 pub(crate) const FRAMED_DEFAULT_MARGIN: f64 = 5.0;
 
+/// A `FrameMargins` width in points: a number, or one of the named sizes.
+/// `Tiny` is measured from Wolfram's rendering; the larger names step up
+/// from it and are approximations.
+fn frame_margin_width(spec: &Expr) -> Option<f64> {
+  match spec {
+    Expr::Identifier(name) => match name.as_str() {
+      "Tiny" => Some(2.0),
+      "Small" => Some(4.0),
+      "Medium" => Some(8.0),
+      "Large" => Some(12.0),
+      _ => expr_to_f64(spec),
+    },
+    _ => expr_to_f64(spec),
+  }
+}
+
 /// The `{left, right, bottom, top}` margins, in points, a `FrameMargins`
-/// option among `opts` asks for: one number for every side, or
-/// `{{left, right}, {bottom, top}}`. Sides it leaves unset get `default`.
+/// option among `opts` asks for: one width for every side, or
+/// `{{left, right}, {bottom, top}}`, each a number or a named size (see
+/// [`frame_margin_width`]). Sides it leaves unset get `default`.
 pub(crate) fn framed_margins(
   opts: &[Expr],
   default: f64,
@@ -60441,9 +60451,9 @@ pub(crate) fn framed_margins(
   let pair = |v: &Expr| -> Option<(f64, f64)> {
     match v {
       Expr::List(p) if p.len() == 2 => {
-        Some((expr_to_f64(&p[0])?, expr_to_f64(&p[1])?))
+        Some((frame_margin_width(&p[0])?, frame_margin_width(&p[1])?))
       }
-      other => expr_to_f64(other).map(|m| (m, m)),
+      other => frame_margin_width(other).map(|m| (m, m)),
     }
   };
   match margins {
@@ -60453,7 +60463,7 @@ pub(crate) fn framed_margins(
       (l, r, b, t)
     }
     other => {
-      let m = other.and_then(expr_to_f64).unwrap_or(default);
+      let m = other.and_then(frame_margin_width).unwrap_or(default);
       (m, m, m, m)
     }
   }

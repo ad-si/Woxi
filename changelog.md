@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `FrameMargins` takes the named sizes `Tiny`, `Small`, `Medium` and `Large`,
+    the lines of one multi-line item of a `Column` title in `Graphics` center
+    on that item, and a literal `"∑"` in a typeset title keeps the text size.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
