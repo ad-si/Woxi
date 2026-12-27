@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- Plotting a `Piecewise[Table[{value, condition}, {k, …}]]` is much faster:
+    its cases are compiled instead of being tabulated anew at every sample.
+- Arbitrary-precision numbers in typeset output show as many figures as in
+    Wolfram (`SetAccuracy[420., 3]` in a `Grid` is `420.00`, not `420.000`),
+    and `Grid` plot labels no longer clip their outer cells.
 - `Show` ends each curve at the range of the plot it comes from, so poles
     stay cut when shown with a taller plot. `Rescale[a, {a, a}]` gives the
     lower end of the target range, and tiny ranges rescale. (#4342)
