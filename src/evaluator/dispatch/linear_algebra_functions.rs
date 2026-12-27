@@ -53,6 +53,39 @@ fn kernel_width_check(
   Ok(radii.iter().map(|r| (*r).min(MACHINE)).collect())
 }
 
+/// The radius `head[r, w]` works with: a negative one covers the width, or
+/// is 0 in a list of radii.
+fn radius_within(radius: &Expr, width: &Expr) -> Expr {
+  let negative = |e: &Expr| {
+    crate::functions::math_ast::try_eval_to_f64(e).is_some_and(|r| r < 0.0)
+  };
+  match radius {
+    Expr::List(items) if items.iter().any(negative) => Expr::List(
+      items
+        .iter()
+        .map(|r| {
+          if negative(r) {
+            Expr::Integer(0)
+          } else {
+            r.clone()
+          }
+        })
+        .collect::<Vec<_>>()
+        .into(),
+    ),
+    Expr::List(_) => radius.clone(),
+    one if negative(one) => {
+      let widths = match width {
+        Expr::List(items) => items.to_vec(),
+        w => vec![w.clone()],
+      };
+      let widest = widths.iter().filter_map(expr_to_i128).max().unwrap_or(0);
+      Expr::Integer(widest / 2)
+    }
+    _ => radius.clone(),
+  }
+}
+
 /// `BoxMatrix[r, w]` / `DiamondMatrix[r, w]`: the structuring element of
 /// radius `r` centered in a grid `w` wide along each dimension, zero
 /// elsewhere. Both radius and width may be given per dimension.
@@ -79,6 +112,7 @@ fn structuring_element_in_width(
     kernel_width_ilsmp(name, width);
     Some(Ok(unevaluated(name, args)))
   };
+  let radius = &radius_within(radius, width);
   let (Some(radii), Some(widths)) = (spec(radius), spec(width)) else {
     return ilsmp();
   };
@@ -157,6 +191,16 @@ fn structuring_element_in_width(
       idx.pop();
     }
     Expr::List(row.into())
+  }
+  // A cross with arms has none of them in a single cell.
+  if cross
+    && rank > 1
+    && dims.iter().all(|d| *d == 1)
+    && (0..rank).all(|i| at(&radii, i) >= 1)
+  {
+    return Some(Ok(
+      (0..rank).fold(Expr::Integer(0), |cell, _| Expr::List(vec![cell].into())),
+    ));
   }
   Some(Ok(build(
     &dims,
@@ -602,17 +646,17 @@ pub fn dispatch_linear_algebra_functions(
   }
 
   match name {
+    // The exponent is a single number.
+    "MatrixPower" if args.len() >= 2 && matches!(&args[1], Expr::List(_)) => {
+      return Some(Ok(unevaluated(name, args)));
+    }
     "Dot" if args.len() == 2 => {
       return Some(crate::functions::linear_algebra_ast::dot_ast(args));
     }
     // ObservabilityMatrix[ssm] stacks {c, c.a, ..., c.a^(n-1)};
     // ControllabilityMatrix[ssm] joins {b, a.b, ..., a^(n-1).b} columnwise.
     "ObservabilityMatrix" | "ControllabilityMatrix" if args.len() == 1 => {
-      return Some(control_structure_matrix(
-        name,
-        &args[0],
-        name == "ObservabilityMatrix",
-      ));
+      return Some(control_structure_matrix(name, &args[0]));
     }
     // Dot[x] returns its single argument unchanged; Dot[a, b, c, …] contracts
     // neighbors left-to-right, but only where a pair actually evaluates —
@@ -667,6 +711,14 @@ pub fn dispatch_linear_algebra_functions(
     }
     "Det" if args.len() == 1 => {
       return Some(crate::functions::linear_algebra_ast::det_ast(args));
+    }
+    "RowReduce"
+      if !args.is_empty()
+        && crate::functions::linear_algebra_ast::reports_no_matrix(
+          name, args,
+        ) =>
+    {
+      return Some(Ok(unevaluated(name, args)));
     }
     "RowReduce" | "MatrixRank" | "NullSpace"
       if args.len() == 2
@@ -756,6 +808,28 @@ pub fn dispatch_linear_algebra_functions(
         &args[1..],
         true,
       );
+      return Some(Ok(crate::helpers::unevaluated("LinearSolve", args)));
+    }
+    "LinearSolve"
+      if args.len() == 1
+        && match &args[0] {
+          Expr::List(rows) => {
+            let width = |r: &Expr| match r {
+              Expr::List(cells) => cells.len(),
+              _ => 0,
+            };
+            rows.iter().any(|r| {
+              !matches!(r, Expr::List(_)) || width(r) != width(&rows[0])
+            }) || rows.is_empty()
+          }
+          m => crate::functions::predicate_ast::is_numeric_q(m),
+        } =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "LinearSolve::matrix: Argument ",
+        &args[0],
+        " at position 1 is not a nonempty rectangular matrix.",
+      ));
       return Some(Ok(crate::helpers::unevaluated("LinearSolve", args)));
     }
     "LinearSolve" if args.len() == 2 => {
@@ -892,6 +966,11 @@ pub fn dispatch_linear_algebra_functions(
             Ok(d) => d,
             err => return Some(err),
           };
+        if matches!(&dense, Expr::FunctionCall { name, .. }
+          if name == "IdentityMatrix")
+        {
+          return Some(Ok(unevaluated(name, args)));
+        }
         return Some(crate::evaluator::evaluate_expr_to_expr(&call1(
           "SparseArray",
           dense,
@@ -1205,25 +1284,26 @@ pub fn dispatch_linear_algebra_functions(
     }
     // DiskMatrix[r, w]: the disk centered in a w×w (or w1×w2×…) array.
     "DiskMatrix" if args.len() == 2 => {
+      let radius = &radius_within(&args[0], &args[1]);
       let spec = |e: &Expr| -> Option<Vec<i128>> {
         match e {
           Expr::List(elems) => elems.iter().map(cross_radius).collect(),
           other => cross_radius(other).map(|r| vec![r]),
         }
       };
-      let real_radii: Option<Vec<f64>> = match &args[0] {
+      let real_radii: Option<Vec<f64>> = match radius {
         Expr::List(elems) => elems.iter().map(disk_radius).collect(),
         other => disk_radius(other).map(|r| vec![r]),
       };
       if let (Some(radii), Some(widths), Some(real_radii)) =
-        (spec(&args[0]), spec(&args[1]), real_radii)
+        (spec(radius), spec(&args[1]), real_radii)
       {
         let radii =
           match kernel_width_check(name, &args[1], &radii, &widths, args) {
             Ok(radii) => radii,
             Err(result) => return Some(result),
           };
-        let rank = match (&args[0], &args[1]) {
+        let rank = match (radius, &args[1]) {
           (Expr::List(_), _) | (_, Expr::List(_)) => {
             radii.len().max(widths.len())
           }
@@ -1310,11 +1390,17 @@ pub fn dispatch_linear_algebra_functions(
     // result is len(col) x len(row); the shared corner uses col[0].
     "ToeplitzMatrix" if args.len() == 2 => {
       // Both the column and the row must be nonempty vectors.
-      if let Some((pos, bad)) = args
-        .iter()
-        .enumerate()
-        .find(|(_, a)| !matches!(a, Expr::List(items) if !items.is_empty()))
+      if !matches!(&args[0], Expr::List(_))
+        && !crate::functions::predicate_ast::is_numeric_q(&args[0])
       {
+        return Some(Ok(unevaluated(name, args)));
+      }
+      if let Some((pos, bad)) = args.iter().enumerate().find(|(_, a)| match a {
+        Expr::List(items) => items.is_empty(),
+        // These may still become vectors.
+        Expr::Identifier(_) | Expr::Rule { .. } => false,
+        _ => true,
+      }) {
         crate::emit_message(&crate::syntax::format_message_pieces(&[
           crate::syntax::MessagePiece::Text(
             "ToeplitzMatrix::vector: Argument ".to_string(),
@@ -1582,48 +1668,14 @@ pub fn dispatch_linear_algebra_functions(
         )));
       }
     }
-    // ScalingMatrix[s, v] → matrix scaling by factor s along direction v:
-    // entry[i, j] = δ_ij + (s − 1) v_i v_j / (v · v). Together-combines each
-    // entry so the symbolic form matches wolframscript.
-    "ScalingMatrix" if args.len() == 2 => {
-      // The factor of ScalingMatrix[s, v] is a scalar.
-      if matches!(&args[0], Expr::List(_)) {
-        crate::emit_message(&crate::syntax::format_message_with_expr(
-          "ScalingMatrix::inps: ",
-          &args[0],
-          " is not a scalar.",
-        ));
-        return Some(Ok(unevaluated(name, args)));
-      }
-      if let Expr::List(v) = &args[1] {
-        let n = v.len();
-        if n > 0 {
-          let s = &args[0];
-          let dot_vv = call("Dot", vec![args[1].clone(), args[1].clone()]);
-          let s_minus_1 = minus2(s.clone(), Expr::Integer(1));
-          let mut rows = Vec::with_capacity(n);
-          for i in 0..n {
-            let mut row = Vec::with_capacity(n);
-            for j in 0..n {
-              let delta = if i == j {
-                Expr::Integer(1)
-              } else {
-                Expr::Integer(0)
-              };
-              let vi_vj = times2(v[i].clone(), v[j].clone());
-              let numer = times2(s_minus_1.clone(), vi_vj);
-              let frac = div2(numer, dot_vv.clone());
-              let sum = plus2(delta, frac);
-              // Together so e.g. 1 + (s − 1)/2 renders as (1 + s)/2.
-              row.push(call1("Together", sum));
-            }
-            rows.push(Expr::List(row.into()));
-          }
-          return Some(crate::evaluator::evaluate_expr_to_expr(&Expr::List(
-            rows.into(),
-          )));
-        }
-      }
+    // The factor of ScalingMatrix[s, v] is a scalar.
+    "ScalingMatrix" if args.len() == 2 && matches!(&args[0], Expr::List(_)) => {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ScalingMatrix::inps: ",
+        &args[0],
+        " is not a scalar.",
+      ));
+      return Some(Ok(unevaluated(name, args)));
     }
     // A list of ranks gives a list of tensors.
     "LeviCivitaTensor" if let Expr::List(ranks) = &args[0] => {
@@ -1792,7 +1844,9 @@ pub fn dispatch_linear_algebra_functions(
       ));
     }
     "Eigenvalues" if args.len() == 1 => {
-      return Some(crate::functions::linear_algebra_ast::eigenvalues_ast(args));
+      return Some(
+        crate::functions::linear_algebra_ast::eigenvalues_for_display(args),
+      );
     }
     "Eigenvalues" if args.len() == 2 => {
       return Some(
@@ -1954,10 +2008,28 @@ pub fn dispatch_linear_algebra_functions(
       let Expr::List(mv) = &args[0] else {
         return None;
       };
-      return Some(crate::evaluator::evaluate_function_call_ast(
-        "LeastSquares",
-        &[mv[0].clone(), mv[1].clone()],
-      ));
+      let numbers = |e: &Expr| {
+        matches!(e, Expr::List(row) if !row.is_empty()
+        && row.iter().all(|x| {
+          crate::functions::math_ast::try_eval_to_f64(x).is_some()
+        }))
+      };
+      if !(numbers(&mv[1])
+        && matches!(&mv[0], Expr::List(rows) if rows.iter().all(numbers)))
+      {
+        crate::emit_message(
+          "Fit::dmrv: If the number of argument to Fit is fewer than 3, the \
+           first argument should be a list {designMatrix, response}.",
+        );
+        return Some(Ok(unevaluated("Fit", args)));
+      }
+      return Some(
+        crate::evaluator::evaluate_function_call_ast(
+          "LeastSquares",
+          &[mv[0].clone(), mv[1].clone()],
+        )
+        .and_then(|x| crate::evaluator::evaluate_function_call_ast("N", &[x])),
+      );
     }
     "DesignMatrix" if args.len() == 3 => {
       return Some(crate::functions::linear_algebra_ast::design_matrix_ast(
@@ -2139,6 +2211,21 @@ pub fn dispatch_linear_algebra_functions(
     }
     "SolidAngle" if args.len() == 2 => {
       return Some(crate::functions::linear_algebra_ast::solid_angle_ast(args));
+    }
+    "CoordinateChartData" if matches!(args.len(), 2 | 3) => {
+      return Some(Ok(
+        match &args[1] {
+          Expr::String(property) => {
+            crate::functions::coordinate_charts::chart_data(
+              &args[0],
+              property,
+              args.get(2),
+            )
+          }
+          _ => None,
+        }
+        .unwrap_or_else(|| unevaluated("CoordinateChartData", args)),
+      ));
     }
     "CoordinateTransformData" if args.is_empty() => {
       if let Some(all) =
@@ -2854,10 +2941,28 @@ pub fn dispatch_linear_algebra_functions(
       ));
     }
     "LUDecomposition" if args.len() == 1 => {
+      if crate::functions::linear_algebra_ast::reports_no_matrix(name, args) {
+        return Some(Ok(unevaluated(name, args)));
+      }
       return Some(lu_decomposition_ast(&args[0]));
     }
     // TranslationTransform[{v1, v2, ...}] → TransformationFunction[augmented identity + translation]
     "TranslationTransform" if args.len() == 1 => {
+      let is_vector = match &args[0] {
+        Expr::List(v) => !v.iter().any(|x| matches!(x, Expr::List(_))),
+        e => {
+          !crate::functions::predicate_ast::is_numeric_q(e)
+            && !matches!(e, Expr::String(_))
+        }
+      };
+      if !is_vector {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "TranslationTransform::inpv: ",
+          &args[0],
+          " is not a vector.",
+        ));
+        return Some(Ok(unevaluated(name, args)));
+      }
       if let Expr::List(v) = &args[0] {
         let n = v.len();
         // Build (n+1)x(n+1) augmented identity matrix with translation in last column
@@ -3068,7 +3173,7 @@ pub fn dispatch_linear_algebra_functions(
         && pair.len() == 2
         && let (Expr::List(u), Expr::List(v)) = (&pair[0], &pair[1])
         && u.len() == v.len()
-        && u.len() >= 3
+        && (u.len() >= 3 || u.len() == 2 && args.len() == 2)
         && args.len() <= 2
       {
         let n = u.len();
@@ -3379,6 +3484,14 @@ pub fn dispatch_linear_algebra_functions(
         && matches!(&args[0], Expr::List(_)) =>
     {
       if let Expr::List(scales) = &args[0] {
+        if scales.iter().any(|s| matches!(s, Expr::List(_))) {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "ScalingTransform::inpv: ",
+            &args[0],
+            " is not a vector.",
+          ));
+          return Some(Ok(unevaluated("ScalingTransform", args)));
+        }
         let n = scales.len();
         let center = match args.get(1) {
           None => None,
@@ -3574,62 +3687,31 @@ pub fn dispatch_linear_algebra_functions(
         };
         let phi = &args[0];
         let d = e.len();
-        // Norm[v] = Sqrt[Plus @@ (v^2)]
-        let norm = |v: &[Expr]| -> Expr {
-          let squares: Vec<Expr> =
-            v.iter().map(|c| pow(c.clone(), Expr::Integer(2))).collect();
-          call1("Sqrt", plus(squares))
+        // The linear part is ShearingMatrix[phi, e, n].
+        let linear = match crate::evaluator::evaluate_function_call_ast(
+          "ShearingMatrix",
+          &[phi.clone(), args[1].clone(), args[2].clone()],
+        ) {
+          Ok(matrix) => matrix,
+          Err(e) => return Some(Err(e)),
         };
-        let recip = |x: Expr| pow(x, Expr::Integer(-1));
-        // nhat = n / Norm[n]
-        let norm_n = norm(n);
-        let nhat: Vec<Expr> = n
-          .iter()
-          .map(|c| times(vec![c.clone(), recip(norm_n.clone())]))
-          .collect();
-        // e·nhat
-        let e_dot_nhat = plus(
-          e.iter()
-            .zip(nhat.iter())
-            .map(|(ei, ni)| times(vec![ei.clone(), ni.clone()]))
-            .collect::<Vec<_>>(),
-        );
-        // eperp = e - (e·nhat) nhat ; ep = eperp / Norm[eperp]
-        let eperp: Vec<Expr> = e
-          .iter()
-          .zip(nhat.iter())
-          .map(|(ei, ni)| {
-            plus(vec![
-              ei.clone(),
-              times(vec![Expr::Integer(-1), e_dot_nhat.clone(), ni.clone()]),
-            ])
-          })
-          .collect();
-        let norm_eperp = norm(&eperp);
-        let ep: Vec<Expr> = eperp
-          .iter()
-          .map(|c| times(vec![c.clone(), recip(norm_eperp.clone())]))
-          .collect();
-        let tan_phi = call1("Tan", phi.clone());
-        // Build (d+1)x(d+1) homogeneous matrix.
-        let m_entry = |i: usize, j: usize| {
-          // off[i][j] = Tan[phi] * ep[i] * nhat[j]
-          let off =
-            times(vec![tan_phi.clone(), ep[i].clone(), nhat[j].clone()]);
-          if i == j {
-            plus(vec![Expr::Integer(1), off])
-          } else {
-            off
-          }
+        let entries: Vec<Vec<Expr>> = match &linear {
+          Expr::List(rows) => rows
+            .iter()
+            .filter_map(|r| match r {
+              Expr::List(cells) => Some(cells.to_vec()),
+              _ => None,
+            })
+            .collect(),
+          _ => return Some(Ok(unevaluated("ShearingTransform", args))),
         };
+        let m_entry = |i: usize, j: usize| entries[i][j].clone();
         let simplify = |e: Expr| call1("Simplify", e);
         let mut rows = Vec::with_capacity(d + 1);
         for i in 0..d {
           let mut row = Vec::with_capacity(d + 1);
           for j in 0..d {
-            // Simplify so that e.g. 1 + (-1/2) collapses to 1/2 (matching
-            // Wolfram), while symbolic forms like Sqrt[3/5] are preserved.
-            row.push(simplify(m_entry(i, j)));
+            row.push(m_entry(i, j));
           }
           // Translation column p - M·p, zero when there is no center.
           row.push(match &center {
@@ -4537,7 +4619,21 @@ pub fn dispatch_linear_algebra_functions(
       if let Expr::List(v) = &args[1]
         && !v.is_empty()
       {
-        let sq = |a: Expr| pow(a, Expr::Integer(2));
+        // (The squared length of a direction with other than real numbers
+        // takes the absolute values.)
+        let is_real =
+          |e: &Expr| crate::functions::math_ast::try_eval_to_f64(e).is_some();
+        let sq = |a: Expr| {
+          let base = if is_real(&a) { a } else { call1("Abs", a) };
+          pow(base, Expr::Integer(2))
+        };
+        let conjugate = |a: &Expr| {
+          if is_real(a) {
+            a.clone()
+          } else {
+            call1("Conjugate", a.clone())
+          }
+        };
         let vdotv = plus(v.iter().cloned().map(sq).collect());
         let s_minus_1 = plus(vec![args[0].clone(), Expr::Integer(-1)]);
         let inv = pow(vdotv, Expr::Integer(-1));
@@ -4550,14 +4646,20 @@ pub fn dispatch_linear_algebra_functions(
                 .map(|j| {
                   let delta = Expr::Integer(i128::from(i == j));
                   let off =
-                    times(vec![factor.clone(), v[i].clone(), v[j].clone()]);
+                    times(vec![factor.clone(), v[i].clone(), conjugate(&v[j])]);
                   plus(vec![delta, off])
                 })
                 .collect(),
             )
           })
           .collect();
-        return Some(evaluate_expr_to_expr(&Expr::List(rows.into())));
+        let matrix = Expr::List(rows.into());
+        // Along a numeric direction the entries are single fractions.
+        return Some(evaluate_expr_to_expr(&if v.iter().all(is_real) {
+          call1("Together", matrix)
+        } else {
+          matrix
+        }));
       }
     }
     // CrossMatrix[r] / CrossMatrix[{r1, …, rn}] — the n-dimensional "cross"
@@ -5578,6 +5680,9 @@ fn matrix_minimal_polynomial(
   matrix: &Expr,
   x: &Expr,
 ) -> Option<Result<Expr, InterpreterError>> {
+  if matches!(x, Expr::List(_)) {
+    return None;
+  }
   let Expr::List(rows) = matrix else {
     return None;
   };
@@ -6283,11 +6388,32 @@ fn rotation_matrix_plane(
     Expr::List(items) => items.len(),
     _ => return Ok(Expr::Integer(0)),
   };
+  let theta = &evaluate_expr_to_expr(theta)?;
   // Orthonormal frame {e1, e2} spanning the rotation plane.
   let e1 = evaluate_expr_to_expr(&call1("Normalize", u.clone()))?;
   let vdot = evaluate_expr_to_expr(&call("Dot", vec![v.clone(), e1.clone()]))?;
   let proj = times(vec![vdot, e1.clone()]);
   let w = evaluate_expr_to_expr(&call("Subtract", vec![v.clone(), proj]))?;
+  // Parallel vectors span no plane; the second direction is then the first
+  // one orthogonal to them.
+  let is_zero =
+    |e: &Expr| matches!(e, Expr::Integer(0)) || matches!(e, Expr::Real(0.0));
+  let parallel = matches!(&w, Expr::List(items) if items.iter().all(is_zero));
+  let w = if parallel {
+    if !matches!(theta, Expr::Integer(0)) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "RotationMatrix::spln: Vectors {} and {} do not define a plane.",
+        &[u, v],
+      ));
+    }
+    let row = Expr::List(vec![u.clone()].into());
+    match evaluate_expr_to_expr(&call1("NullSpace", row))? {
+      Expr::List(ref basis) if !basis.is_empty() => basis[0].clone(),
+      _ => w,
+    }
+  } else {
+    w
+  };
   let e2 = evaluate_expr_to_expr(&call1("Normalize", w))?;
 
   let outer = |a: &Expr, b: &Expr| {
@@ -6729,7 +6855,6 @@ fn discrete_lyapunov_solve_ast(
 fn control_structure_matrix(
   fname: &str,
   ssm: &Expr,
-  observability: bool,
 ) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(call1(fname, ssm.clone()));
   // What is no system model at all is named.
@@ -6748,107 +6873,10 @@ fn control_structure_matrix(
     ));
     return unevaluated();
   }
-  // Parse StateSpaceModel[{a, b, c, d}] (d optional for our purposes).
-  let Expr::FunctionCall { name, args } = ssm else {
-    return unevaluated();
-  };
-  if name != "StateSpaceModel" || args.len() != 1 {
-    return unevaluated();
-  }
-  let Expr::List(mats) = &args[0] else {
-    return unevaluated();
-  };
-  if mats.len() < 3 {
-    return unevaluated();
-  }
-  let rows_of = |m: &Expr| -> Option<Vec<Expr>> {
-    match m {
-      Expr::List(rows)
-        if !rows.is_empty()
-          && rows.iter().all(|r| matches!(r, Expr::List(_))) =>
-      {
-        Some(rows.iter().cloned().collect())
-      }
-      _ => None,
-    }
-  };
-  let (Some(a_rows), Some(b_rows), Some(c_rows)) =
-    (rows_of(&mats[0]), rows_of(&mats[1]), rows_of(&mats[2]))
-  else {
-    return unevaluated();
-  };
-  let n = a_rows.len();
-  // a must be square n x n; c must have n columns; b must have n rows.
-  if a_rows
-    .iter()
-    .any(|r| !matches!(r, Expr::List(c) if c.len() == n))
-  {
-    return unevaluated();
-  }
-  let dot = |x: &Expr, y: &Expr| -> Result<Expr, InterpreterError> {
-    crate::evaluator::evaluate_expr_to_expr(&call(
-      "Dot",
-      vec![x.clone(), y.clone()],
-    ))
-  };
-  let a = mats[0].clone();
-  if observability {
-    if c_rows
-      .iter()
-      .any(|r| !matches!(r, Expr::List(cols) if cols.len() == n))
-    {
-      return unevaluated();
-    }
-    // Stack the row blocks of c, c.a, c.a^2, ...
-    let mut block = mats[2].clone();
-    let mut out_rows: Vec<Expr> = Vec::with_capacity(n * c_rows.len());
-    for k in 0..n {
-      if k > 0 {
-        block = dot(&block, &a)?;
-      }
-      let Expr::List(rows) = &block else {
-        return unevaluated();
-      };
-      out_rows.extend(rows.iter().cloned());
-    }
-    Ok(Expr::List(out_rows.into()))
-  } else {
-    if b_rows.len() != n {
-      return unevaluated();
-    }
-    // Join the column blocks of b, a.b, a^2.b, ... — assemble per row.
-    let mut block = mats[1].clone();
-    let mut blocks: Vec<Vec<Expr>> = Vec::with_capacity(n);
-    for k in 0..n {
-      if k > 0 {
-        block = dot(&a, &block)?;
-      }
-      let Expr::List(rows) = &block else {
-        return unevaluated();
-      };
-      let mut block_rows = Vec::with_capacity(n);
-      for r in rows {
-        let Expr::List(cols) = r else {
-          return unevaluated();
-        };
-        block_rows
-          .push(Expr::List(cols.iter().cloned().collect::<Vec<_>>().into()));
-      }
-      blocks.push(block_rows.into_iter().collect());
-    }
-    let mut out_rows: Vec<Expr> = Vec::with_capacity(n);
-    for i in 0..n {
-      let mut row: Vec<Expr> = Vec::new();
-      for block_rows in &blocks {
-        let Expr::List(cols) = &block_rows[i] else {
-          return unevaluated();
-        };
-        row.extend(cols.iter().cloned());
-      }
-      out_rows.push(Expr::List(row.into()));
-    }
-    Ok(Expr::List(out_rows.into()))
-  }
+  Ok(
+    crate::functions::state_space::property(fname, ssm)
+      .unwrap_or_else(|| call1(fname, ssm.clone())),
+  )
 }
 
 /// A matrix of machine reals only (already numericized).
