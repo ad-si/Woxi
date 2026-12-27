@@ -4454,6 +4454,23 @@ mod frameless_tile_button_grid {
     assert!(!axes.contains("scale("), "{axes}");
   }
 
+  /// The clip of a picture with an explicit `PlotRange` is widened so a
+  /// line along its edge shows whole; such a picture is still closed up.
+  #[test]
+  fn zero_spacings_close_pictures_with_a_widened_clip() {
+    for range in ["", ", PlotRange -> {{-1, 1}, {-1, 1}}"] {
+      let picture = format!("Graphics[Disk[], ImageSize -> 40{range}]");
+      let svg = svg_of(&format!(
+        "Grid[{{{{{picture}}}, {{{picture}}}}}, Spacings -> {{0, 0}}]"
+      ));
+      assert_eq!(
+        svg.matches("<g transform=\"scale(1.02564 ").count(),
+        2,
+        "{range}: {svg}"
+      );
+    }
+  }
+
   /// Without `Spacings` a picture row keeps its usual padding.
   #[test]
   fn picture_rows_keep_their_padding_without_spacings() {
