@@ -100258,21 +100258,29 @@ mod styled_fraction_titles {
     }
   }
 
-  /// The styled size scales the typeset picture.
+  /// The styled size scales the typeset picture, which a chart sets as
+  /// wide as `Plot` sets the same title.
   #[test]
   fn styled_size_scales_title_picture() {
-    let width = |label: &str| -> f64 {
-      let svg =
-        export_svg(&format!("BarChart[{{1, 2}}, PlotLabel -> {label}]"));
+    let width = |head: &str, label: &str| -> f64 {
+      let svg = export_svg(&format!("{head}, PlotLabel -> {label}]"));
       let pic = &svg[svg.find("<g color=").unwrap()..];
       let w = pic.split("width=\"").nth(1).unwrap();
       w[..w.find('"').unwrap()].parse().unwrap()
     };
-    let plain = width("Row[{\"K = \", a/b}]");
-    let big = width("Style[Row[{\"K = \", a/b}], 28]");
-    // The typeset picture's fixed margins do not grow with the size, so
-    // twice the font size gives a little under twice the width.
-    assert!((1.8..2.05).contains(&(big / plain)), "{plain} -> {big}");
+    let chart = "BarChart[{1, 2}";
+    let plain = width(chart, "Row[{\"K = \", a/b}]");
+    let big = width(chart, "Style[Row[{\"K = \", a/b}], 28]");
+    // Above 14 pt the fraction's rule and the gaps around it grow with the
+    // size as well, so twice the font size gives about twice the width.
+    assert!((1.8..2.3).contains(&(big / plain)), "{plain} -> {big}");
+    for label in ["Row[{\"K = \", a/b}]", "Style[Row[{\"K = \", a/b}], 28]"] {
+      assert_eq!(
+        width(chart, label),
+        width("Plot[x, {x, 0, 1}", label),
+        "{label}"
+      );
+    }
   }
 }
 
