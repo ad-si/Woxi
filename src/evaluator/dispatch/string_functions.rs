@@ -175,6 +175,17 @@ fn dispatch_resolved(
     // ToExpression[input, InputForm, HoldComplete]: a string, or boxes read
     // as the source they typeset.
     "MakeExpression" if args.len() == 1 || args.len() == 2 => {
+      if let Some(form) = args.get(1)
+        && !matches!(form, Expr::Identifier(f)
+          if f == "StandardForm" || f == "TraditionalForm")
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "MakeExpression::boxfmt: {} in {} is not a box formatting type. A \
+           box formatting type is any member of $BoxForms.",
+          &[form, &unevaluated("MakeExpression", args)],
+        ));
+        return Some(Ok(unevaluated("MakeExpression", args)));
+      }
       // A list of boxes gives the list of their held expressions.
       if let Expr::List(items) = &args[0] {
         let mut out = Vec::with_capacity(items.len());
@@ -297,6 +308,9 @@ fn dispatch_resolved(
         ));
         return Some(Ok(unevaluated("FromCharacterCode", args)));
       }
+      if let Some(e) = args.get(1) {
+        crate::functions::string_ast::check_character_encoding(e);
+      }
       // With an encoding, codes below 256 are bytes in it (UTF-8 bytes,
       // say, or MacintoshRoman ones) and larger codes are characters
       // already; an encoding Woxi does not know passes the codes through.
@@ -339,6 +353,12 @@ fn dispatch_resolved(
     }
     "CharacterName" if args.len() == 1 => {
       return Some(crate::functions::string_ast::character_name_ast(args));
+    }
+    "CharacterName" if matches!(args.get(1), Some(Expr::String(k)) if k == "LongName") =>
+    {
+      return Some(crate::functions::string_ast::character_name_ast(
+        &args[..1],
+      ));
     }
     // A name type must be a string; another names nothing.
     "CharacterName"
@@ -683,46 +703,11 @@ fn dispatch_resolved(
     }
     "NumericalSort" if args.len() == 1 => {
       if let Expr::List(ref elems) = args[0] {
-        // The real value of an expression, evaluating constants and exact
-        // forms (Pi, Sqrt[2], 1/3, …) via N; None for non-numeric atoms.
-        fn num_val(e: &Expr) -> Option<f64> {
-          match e {
-            Expr::Identifier(i) if i == "Infinity" => {
-              return Some(f64::INFINITY);
-            }
-            _ if crate::functions::math_ast::is_neg_infinity(e) => {
-              return Some(f64::NEG_INFINITY);
-            }
-            _ => {}
-          }
-          if let Some(v) = crate::functions::math_ast::expr_to_f64(e) {
-            return Some(v);
-          }
-          let n =
-            crate::evaluator::evaluate_expr_to_expr(&call1("N", e.clone()))
-              .ok()?;
-          crate::functions::math_ast::expr_to_f64(&n)
-        }
-        // Compare by numeric value; vectors compare component-wise. Non-numeric
-        // elements (strings, free symbols) fall back to canonical order.
-        fn cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
-          use std::cmp::Ordering;
-          if let (Expr::List(la), Expr::List(lb)) = (a, b) {
-            for (x, y) in la.iter().zip(lb.iter()) {
-              let c = cmp(x, y);
-              if c != Ordering::Equal {
-                return c;
-              }
-            }
-            return la.len().cmp(&lb.len());
-          }
-          match (num_val(a), num_val(b)) {
-            (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
-            _ => expr_to_string(a).cmp(&expr_to_string(b)),
-          }
-        }
         let mut items: Vec<Expr> = elems.to_vec();
-        crate::functions::list_helpers_ast::sort_by_tolerant(&mut items, cmp);
+        crate::functions::list_helpers_ast::sort_by_tolerant(
+          &mut items,
+          crate::functions::list_helpers_ast::numerical_cmp,
+        );
         return Some(Ok(Expr::List(items.into())));
       }
     }
@@ -764,7 +749,20 @@ fn dispatch_resolved(
     "BinaryDeserialize" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::wxf_ast::binary_deserialize_ast(args));
     }
-    "BaseEncode" if args.len() == 1 => {
+    "SyntaxLength" if args.len() == 1 => {
+      if let Expr::String(source) = &args[0] {
+        let length = crate::functions::string_ast::syntax_length(source);
+        return Some(Ok(Expr::Integer(length as i128)));
+      }
+      let call = unevaluated("SyntaxLength", args);
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "SyntaxLength::string: String expected at position 1 in ",
+        &call,
+        ".",
+      ));
+      return Some(Ok(call));
+    }
+    "BaseEncode" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::string_ast::base_encode_ast(args));
     }
     "BaseDecode" if args.len() == 1 || args.len() == 2 => {

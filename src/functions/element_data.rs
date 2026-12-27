@@ -430,10 +430,6 @@ fn missing_not_applicable() -> Expr {
   call1("Missing", str_expr("NotApplicable"))
 }
 
-fn missing_not_found() -> Expr {
-  call1("Missing", str_expr("NotFound"))
-}
-
 static ELEMENTS: &[Element] = &[
   Element {
     atomic_number: 1,
@@ -2687,7 +2683,7 @@ fn find_element(identifier: &Expr) -> Option<&'static Element> {
 /// found element lacking that property, which reports `Missing`).
 pub fn element_property(name: &str, property: &str) -> Option<Expr> {
   let elem = find_element_by_string(name)?;
-  Some(get_property(elem, property))
+  get_property(elem, property)
 }
 
 /// All 118 elements as `Entity["Element", name]`, in atomic-number order —
@@ -2724,12 +2720,12 @@ fn find_element_by_string(s: &str) -> Option<&'static Element> {
     .map(|v| v as _)
 }
 
-fn get_property(elem: &Element, property: &str) -> Expr {
-  match property {
+fn get_property(elem: &Element, property: &str) -> Option<Expr> {
+  Some(match property {
     "Name" => Expr::String(elem.standard_name.to_lowercase()),
     "StandardName" => str_expr(elem.standard_name),
-    // `"AtomicSymbol"` and `"Symbol"` are older names of the same property.
-    "Abbreviation" | "AtomicSymbol" | "Symbol" => str_expr(elem.abbreviation),
+    // `"AtomicSymbol"` is an older name of the same property.
+    "Abbreviation" | "AtomicSymbol" => str_expr(elem.abbreviation),
     "AtomicNumber" => Expr::Integer(elem.atomic_number),
     // "AtomicMass" is accepted as another name for the atomic weight.
     "AtomicWeight" | "AtomicMass" => {
@@ -2893,8 +2889,8 @@ fn get_property(elem: &Element, property: &str) -> Expr {
       )
       .into(),
     ),
-    _ => missing_not_found(),
-  }
+    _ => return None,
+  })
 }
 
 /// `Quantity[value, unit]` from one of the per-element string tables, with
@@ -3348,6 +3344,16 @@ fn property_description(property: &str) -> Option<Expr> {
     .then(|| call("Missing", vec![str_expr("UnknownType"), str_expr(property)]))
 }
 
+/// `ElementData::notent` for a name that is no element.
+fn report_unknown_entity(entity: &Expr) {
+  if let Expr::String(name) = entity {
+    crate::emit_message(&format!(
+      "ElementData::notent: {name} is not a known entity, class or tag for \
+       ElementData. Use ElementData[] for a list of entities."
+    ));
+  }
+}
+
 pub fn element_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   match args.len() {
     0 => {
@@ -3385,12 +3391,14 @@ pub fn element_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
         identifier => {
           // ElementData[element] returns Entity[Element, name]
-          match find_element(identifier) {
-            Some(elem) => Ok(call(
+          if let Some(elem) = find_element(identifier) {
+            Ok(call(
               "Entity",
               vec![str_expr("Element"), str_expr(elem.standard_name)],
-            )),
-            None => Ok(missing_not_found()),
+            ))
+          } else {
+            report_unknown_entity(identifier);
+            Ok(unevaluated("ElementData", args))
           }
         }
       }
@@ -3398,10 +3406,22 @@ pub fn element_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     2 => {
       // ElementData[element, property]
       let Some(elem) = find_element(&args[0]) else {
+        report_unknown_entity(&args[0]);
         return Ok(unevaluated("ElementData", args));
       };
       match &args[1] {
-        Expr::String(prop) => Ok(get_property(elem, prop)),
+        Expr::String(prop) => {
+          Ok(get_property(elem, prop).unwrap_or_else(|| {
+            if property_description(prop).is_none() {
+              crate::emit_message(&format!(
+                "ElementData::notprop: {prop} is not a known property for \
+               ElementData. Use ElementData[\"Properties\"] for a list of \
+               properties."
+              ));
+            }
+            unevaluated("ElementData", args)
+          }))
+        }
         _ => Ok(unevaluated("ElementData", args)),
       }
     }
