@@ -845,10 +845,16 @@ pub fn flatten_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       };
       let spec_max = *groups.iter().flatten().max().unwrap();
       if spec_max > depth {
+        // The first level (as they are written) that is too deep.
+        let spec_shown = *groups
+          .iter()
+          .flatten()
+          .find(|&&l| l > depth)
+          .unwrap_or(&spec_max);
         let shown_depth = if depth == usize::MAX { spec_max } else { depth };
         crate::emit_message(&crate::syntax::format_message_slots(
           &format!(
-            "Flatten::fldep: Level {spec_max} specified in {{}} exceeds the levels, {shown_depth}, which can be flattened together in {{}}."
+            "Flatten::fldep: Level {spec_shown} specified in {{}} exceeds the levels, {shown_depth}, which can be flattened together in {{}}."
           ),
           &[&spec_display, subject],
         ));

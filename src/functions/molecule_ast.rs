@@ -1005,9 +1005,11 @@ pub fn molecule_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // argument is the (ignored) metadata list.
     [Expr::List(atoms), Expr::List(bonds)]
     | [Expr::List(atoms), Expr::List(bonds), Expr::List(_)] => {
-      match graph_from_lists(atoms, bonds) {
-        Some(graph) => Ok(graph_to_expr(&graph)),
-        None => Ok(unevaluated("Molecule", args)),
+      if let Some(graph) = graph_from_lists(atoms, bonds) {
+        Ok(graph_to_expr(&graph))
+      } else {
+        report_invalid_bond(atoms, bonds);
+        Ok(unevaluated("Molecule", args))
       }
     }
     // Nor does any other lone expression but an entity.
@@ -1015,6 +1017,38 @@ pub fn molecule_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Ok(not_interpretable(args))
     }
     _ => Ok(unevaluated("Molecule", args)),
+  }
+}
+
+/// The message about the first bond that is none or joins missing atoms.
+fn report_invalid_bond(atoms: &[Expr], bonds: &[Expr]) {
+  use crate::syntax::format_message_slots;
+  for bond in bonds {
+    let Expr::FunctionCall { name, args } = bond else {
+      return;
+    };
+    let (true, [Expr::List(ends), kind @ ..]) =
+      (name == "Bond", args.as_slice())
+    else {
+      return;
+    };
+    if kind.is_empty() {
+      crate::emit_message(&format_message_slots(
+        "Molecule::bond: {} is not a valid bond specification.",
+        &[bond],
+      ));
+      return;
+    }
+    let missing = ends
+      .iter()
+      .find(|end| matches!(end, Expr::Integer(k) if *k > atoms.len() as i128));
+    if let Some(end) = missing {
+      crate::emit_message(&format_message_slots(
+        "Molecule::noatom: Atom {} not found in atoms list.",
+        &[end],
+      ));
+      return;
+    }
   }
 }
 

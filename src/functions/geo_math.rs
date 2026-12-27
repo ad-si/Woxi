@@ -577,11 +577,28 @@ pub fn dms_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         prec = *n as u32;
       }
     }
-    Some(_) => {
+    Some(form) => {
+      let numeric = crate::functions::predicate_ast::is_numeric_q(form);
+      let (message, named, reason) = match &args[0] {
+        Expr::String(_) if numeric => (
+          "DMSString::str: ",
+          &args[0],
+          " cannot be interpreted as a degree-minute-second string \
+           specification.",
+        ),
+        Expr::String(_) => (
+          "DMSString::form: Invalid formatting specification ",
+          form,
+          ".",
+        ),
+        _ => (
+          "DMSString::num: ",
+          &args[0],
+          " cannot be interpreted as a numerical angle specification.",
+        ),
+      };
       crate::emit_message(&crate::syntax::format_message_with_expr(
-        "DMSString::num: ",
-        &args[0],
-        " cannot be interpreted as a numerical angle specification.",
+        message, named, reason,
       ));
       return unevaluated();
     }
