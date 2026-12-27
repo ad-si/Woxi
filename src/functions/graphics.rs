@@ -51554,15 +51554,18 @@ fn fill_bare_picture(svg: &str) -> String {
     let mut view_box = find_svg_attr(root, "viewBox")?.split_whitespace();
     let (w, h) = (number(view_box.nth(2))?, number(view_box.next())?);
     let area = &area[..area.find('>')?];
-    // The clip of an explicit range reaches a little past each edge of the
-    // drawing area; one that starts inside the area belongs to a picture
-    // narrower than its box, which is no bare one.
-    let extent = |start: &str, size: &str| -> Option<f64> {
-      let start = number(find_svg_attr(area, start))?;
-      let size = number(find_svg_attr(area, size))?;
-      (start <= 0.0).then_some(size + 2.0 * start)
-    };
-    let (area_w, area_h) = (extent(" x", " width")?, extent(" y", " height")?);
+    // A clip may reach past the drawing area by the same amount on both
+    // sides (room for the outer half of a line along an explicit range's
+    // edge); the drawing area is what lies between.
+    let (x, y) = (
+      number(find_svg_attr(area, " x"))?,
+      number(find_svg_attr(area, " y"))?,
+    );
+    if x > 0.0 || y > 0.0 {
+      return None;
+    }
+    let area_w = number(find_svg_attr(area, " width"))? + 2.0 * x;
+    let area_h = number(find_svg_attr(area, " height"))? + 2.0 * y;
     // The height of a picture is rounded to whole points, so its margin is
     // only one point up to that rounding.
     let is_bare =
