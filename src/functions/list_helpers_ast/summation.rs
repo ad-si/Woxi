@@ -5093,6 +5093,41 @@ fn try_symbolic_sum(
     .map(Some);
   }
 
+  // Sum[HarmonicNumber[k], {k, a, n}] for a number a: (n + 1) H(n + 1) -
+  // (n + 1) less the first a - 1 terms.
+  if let Some(from) = min_concrete
+    && (from == 0 || (2..=1000).contains(&from))
+    && let Expr::FunctionCall { name, args } = body
+    && name == "HarmonicNumber"
+    && matches!(args.as_slice(), [Expr::Identifier(v)] if v == var_name)
+  {
+    let int = Expr::Integer;
+    let top = max_expr.clone();
+    if from == 0 {
+      let harmonic = call1("HarmonicNumber", top.clone());
+      return crate::evaluator::evaluate_expr_to_expr(&plus(vec![
+        neg1(top.clone()),
+        harmonic.clone(),
+        times2(top, harmonic),
+      ]))
+      .map(Some);
+    }
+    let skipped =
+      plus((1..from).map(|k| call1("HarmonicNumber", int(k))).collect());
+    let next = plus2(top, int(1));
+    let harmonic = call1("HarmonicNumber", next.clone());
+    let sum = plus(vec![
+      times2(next.clone(), harmonic),
+      neg1(next),
+      neg1(skipped),
+    ]);
+    return crate::evaluator::evaluate_expr_to_expr(&call1(
+      "Together",
+      call1("Expand", sum),
+    ))
+    .map(Some);
+  }
+
   if let Some(1) = min_concrete {
     // Sum[HarmonicNumber[k], {k, 1, n}]      = HyperHarmonicNumber[2, n]
     // Sum[HarmonicNumber[k, r], {k, 1, n}]   = HyperHarmonicNumber[2, n, r]

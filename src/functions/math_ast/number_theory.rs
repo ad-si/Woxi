@@ -2455,6 +2455,9 @@ pub fn harmonic_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       } else if s >= 0.0 {
         return Ok(id_expr("Infinity"));
       }
+      if matches!(args[1], Expr::Integer(-1)) {
+        super::arithmetic::emit_power_indet("Infinity", "Infinity", "0");
+      }
       return Ok(id_expr("Indeterminate"));
     }
     // Symbolic order: stay unevaluated.
@@ -2660,10 +2663,12 @@ pub fn multiple_harmonic_number_ast(
 ) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("MultipleHarmonicNumber", args);
   if let Some(weights) = args.get(1) {
-    // A symbol may still become a list or an integer.
+    // A symbol may still become a list or an integer (a string is let be).
     let undecided = |e: &Expr| {
-      matches!(e, Expr::Identifier(_) | Expr::FunctionCall { .. })
-        && !crate::functions::predicate_ast::is_numeric_q(e)
+      matches!(
+        e,
+        Expr::Identifier(_) | Expr::String(_) | Expr::FunctionCall { .. }
+      ) && !crate::functions::predicate_ast::is_numeric_q(e)
     };
     let listed = matches!(weights, Expr::List(_));
     if !listed && !undecided(weights) {
@@ -7688,6 +7693,7 @@ pub fn prime_omega_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Nothing numeric (a symbol, a quantity) is waited on silently.
     || matches!(&args[0], Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_))
     || matches!(&args[0], Expr::FunctionCall { name, .. } if name != "Complex")
+    || crate::syntax::is_rule_expr(&args[0])
   {
     return Ok(unevaluated("PrimeOmega", args));
   }
@@ -7752,6 +7758,7 @@ pub fn prime_nu_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Nothing numeric (a symbol, a quantity) is waited on silently.
     || matches!(&args[0], Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_))
     || matches!(&args[0], Expr::FunctionCall { name, .. } if name != "Complex")
+    || crate::syntax::is_rule_expr(&args[0])
   {
     return Ok(unevaluated("PrimeNu", args));
   }
@@ -8188,6 +8195,24 @@ pub fn bell_y_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 pub fn bell_y_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if args.len() == 3
+    && let Some(position) = args[..2].iter().position(|a| {
+      crate::functions::predicate_ast::is_numeric_q(a)
+        && !matches!(a, Expr::Integer(n) if *n >= 0)
+    })
+  {
+    let held = unevaluated("BellY", args);
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!(
+        "BellY::intnm: Non-negative machine-sized integer expected at \
+         position {} in ",
+        position + 1
+      ),
+      &held,
+      ".",
+    ));
+    return Ok(held);
+  }
   // BellY[n, k, m] with a matrix m: the generalized partial polynomial.
   if args.len() == 3
     && let Some(cols) = matrix_columns(&args[2])

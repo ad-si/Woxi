@@ -11035,6 +11035,125 @@ fn try_integrate_collected_linear_arg(
   eval(&if sign < 0 { neg1(quotient) } else { quotient })
 }
 
+/// ∫ Tanh[a x]^n dx and ∫ Coth[a x]^n dx for n > 2: with `u = a x`, an even
+/// power leaves `ArcTanh[Tanh[u]]` less the odd powers below n, an odd one
+/// `Log[Cosh[u]]` (`Log[Sinh[u]]`) and powers of `Sech[u]` (`Csch[u]`).
+fn try_integrate_hyperbolic_tangent_power(
+  expr: &Expr,
+  var: &str,
+) -> Option<Expr> {
+  let (base, exponent) = crate::functions::symbolic_sums::as_power(expr)?;
+  let (Expr::FunctionCall { name, args }, &Expr::Integer(n)) =
+    (&base, &exponent)
+  else {
+    return None;
+  };
+  let coth = match name.as_str() {
+    "Tanh" => false,
+    "Coth" => true,
+    _ => return None,
+  };
+  let [u] = args.as_slice() else { return None };
+  if !(3..=100).contains(&n) {
+    return None;
+  }
+  let slope = try_match_linear_arg(u, var)?;
+  if !crate::evaluator::expr_equal(
+    &crate::evaluator::evaluate_expr_to_expr(&times2(
+      slope.clone(),
+      id_expr(var),
+    ))
+    .ok()?,
+    u,
+  ) {
+    return None;
+  }
+  let power =
+    |head: &str, k: i128| pow2(call1(head, u.clone()), Expr::Integer(k));
+  let unit_slope = matches!(slope, Expr::Integer(1));
+  if n % 2 == 0 {
+    let mut terms = vec![div2(
+      call1("ArcTanh", call1("Tanh", u.clone())),
+      slope.clone(),
+    )];
+    for k in (1..n).step_by(2) {
+      terms.push(neg1(div2(
+        power(name, k),
+        times2(Expr::Integer(k), slope.clone()),
+      )));
+    }
+    return crate::evaluator::evaluate_expr_to_expr(&plus(terms)).ok();
+  }
+  let half = (n - 1) / 2;
+  let (inner, reciprocal) = if coth {
+    ("Sinh", "Csch")
+  } else {
+    ("Cosh", "Sech")
+  };
+  let mut terms = vec![call1("Log", call1(inner, u.clone()))];
+  let mut binomial = 1i128;
+  for k in 1..=half {
+    binomial = binomial.checked_mul(half - k + 1)? / k;
+    let sign = if coth || k % 2 == 0 { -1 } else { 1 };
+    terms.push(times2(
+      crate::functions::math_ast::make_rational(sign * binomial, 2 * k),
+      power(reciprocal, 2 * k),
+    ));
+  }
+  let sum = plus(terms);
+  let result = if unit_slope {
+    sum
+  } else {
+    call1("Together", div2(sum, slope))
+  };
+  crate::evaluator::evaluate_expr_to_expr(&result).ok()
+}
+
+/// ∫ c (b - x)^n dx for numbers b and c and an integer n: written with
+/// `-b + x` (`(-1 + x)^5/5` for `(1 - x)^4`), but for the bare odd powers
+/// (`-(1 - x)^4/4` for `(1 - x)^3`).
+fn try_integrate_reversed_power(expr: &Expr, var: &str) -> Option<Expr> {
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(expr);
+  let (powers, constants): (Vec<Expr>, Vec<Expr>) =
+    factors.into_iter().partition(|f| contains_var(f, var));
+  let [power] = &powers[..] else { return None };
+  let (base, Expr::Integer(n)) =
+    crate::functions::symbolic_sums::as_power(power)?
+  else {
+    return None;
+  };
+  // (The square is multiplied out instead.)
+  if matches!(n, -1..=2) || constants.is_empty() && n % 2 != 0 {
+    return None;
+  }
+  if !matches!(extract_linear_coefficient(&base, var)?, Expr::Integer(-1)) {
+    return None;
+  }
+  let reversed =
+    crate::evaluator::evaluate_expr_to_expr(&call1("Expand", neg1(base)))
+      .ok()?;
+  let offset = crate::evaluator::evaluate_expr_to_expr(&minus2(
+    reversed.clone(),
+    id_expr(var),
+  ))
+  .ok()?;
+  if matches!(offset, Expr::Integer(0))
+    || !crate::functions::predicate_ast::is_numeric_q(&offset)
+  {
+    return None;
+  }
+  let sign = if n % 2 == 0 { 1 } else { -1 };
+  let mut product = constants;
+  product.push(Expr::Integer(sign));
+  product.push(pow2(reversed, Expr::Integer(n.checked_add(1)?)));
+  crate::evaluator::evaluate_expr_to_expr(&div2(
+    times(product),
+    Expr::Integer(n + 1),
+  ))
+  .ok()
+}
+
 /// ∫ (a·x + b)^p dx = (a·x + b)^(p+1)/(a (p+1)) for p ≠ -1, and
 /// Log[a·x + b]/a for p == -1, where `a` and `b` are constant in `var`, `b`
 /// is nonzero and `p` is a constant exponent that is not a non-negative
@@ -16201,6 +16320,12 @@ fn integrate_by_rules(expr: &Expr, var: &str) -> Option<Expr> {
     return Some(result);
   }
 
+  if let Some(result) = try_integrate_hyperbolic_tangent_power(expr, var)
+    .or_else(|| try_integrate_reversed_power(expr, var))
+  {
+    return Some(result);
+  }
+
   // ∫ (a·x + b)^p dx for a constant exponent p (non-integer, or negative).
   if let Some(result) = try_integrate_linear_power(expr, var) {
     return Some(result);
@@ -19940,14 +20065,14 @@ fn oscillation_extremum(
   let mut wave = None;
   for (i, factor) in amplitude.iter().enumerate() {
     if matches!(factor, Expr::FunctionCall { name, .. }
-      if name == "Sin" || name == "Cos")
-      && bounded_trig_extremum(factor, rule, "MaxLimit")?.is_some()
+      if matches!(name.as_str(), "Sin" | "Cos" | "Tan" | "Cot"))
+      && let Some(top) = bounded_trig_extremum(factor, rule, "MaxLimit")?
     {
-      wave = Some(i);
+      wave = Some((i, is_infinite_value(&top)));
       break;
     }
   }
-  let Some(i) = wave else {
+  let Some((i, unbounded)) = wave else {
     return Ok(None);
   };
   amplitude.remove(i);
@@ -19955,8 +20080,14 @@ fn oscillation_extremum(
     return Ok(None);
   };
   // The wave reaches both ends of [-1, 1], whatever sign its amplitude has.
-  let size = if is_infinite_value(&amplitude) {
+  let size = if is_infinite_value(&amplitude)
+    || (unbounded
+      && crate::functions::math_ast::try_eval_to_f64(&amplitude)
+        .is_some_and(|a| a != 0.0))
+  {
     id_expr("Infinity")
+  } else if unbounded {
+    return Ok(None);
   } else {
     call1("RealAbs", amplitude)
   };
@@ -20025,10 +20156,16 @@ pub(crate) fn bounded_trig_extremum(
     let inner = bounded_trig_extremum(&fargs[0], rule, "MaxLimit")?;
     return Ok(inner.map(|_| Expr::Integer(i128::from(fn_name == "MaxLimit"))));
   }
-  // Csc[g] and Sec[g] (the evaluated forms of 1/Sin[g] and 1/Cos[g]) are
-  // unbounded in both directions when their argument diverges.
-  if (name == "Csc" || name == "Sec") && fargs.len() == 1 {
-    let partner = if name == "Csc" { "Sin" } else { "Cos" };
+  // Csc[g] and Sec[g] (the evaluated forms of 1/Sin[g] and 1/Cos[g]), and
+  // Tan[g] and Cot[g], are unbounded in both directions when their argument
+  // diverges.
+  if matches!(name.as_str(), "Csc" | "Sec" | "Tan" | "Cot") && fargs.len() == 1
+  {
+    let partner = if matches!(name.as_str(), "Csc" | "Cot") {
+      "Sin"
+    } else {
+      "Cos"
+    };
     let base = call1(partner, fargs[0].clone());
     return Ok(bounded_trig_extremum(&base, rule, "MaxLimit")?.map(|_| {
       if fn_name == "MaxLimit" {

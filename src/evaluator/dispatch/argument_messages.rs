@@ -888,6 +888,23 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
     }
     (
       "SubresultantPolynomials" | "SubresultantPolynomialRemainders",
+      [_, _, _, option],
+    ) if let Some((Expr::Identifier(o), Expr::Integer(p), _)) =
+      crate::functions::expr_form::rule_parts(option)
+      && o == "Modulus"
+      && *p != 0
+      && !crate::functions::math_ast::is_prime_i128(p.abs()) =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "{name}::modp: The value of the option {{}} should be a prime \
+           number or zero."
+        ),
+        &[option],
+      ))
+    }
+    (
+      "SubresultantPolynomials" | "SubresultantPolynomialRemainders",
       [_, _, var, ..],
     ) if crate::functions::calculus_ast::is_invalid_variable(var) => {
       Some(format_message_slots(
@@ -1087,6 +1104,31 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
           "BooleanFunction::bspec: {} is not a valid BooleanFunction \
            specification.",
           &[&call()],
+        )
+      })
+    }
+    ("BSplineBasis", [Expr::List(spec), index, ..])
+      if spec.len() == 2 && {
+        let invalid = |e: &Expr| {
+          crate::functions::predicate_ast::is_numeric_q(e)
+            && !matches!(e, Expr::Integer(0..))
+        };
+        invalid(&spec[0]) || args.len() == 3 && invalid(index)
+      } =>
+    {
+      let bad_degree = crate::functions::predicate_ast::is_numeric_q(&spec[0])
+        && !matches!(spec[0], Expr::Integer(0..));
+      Some(if bad_degree {
+        format_message_slots(
+          "BSplineBasis::invdeg: Degree {} should be a non-negative \
+           machine-sized integer.",
+          &[&spec[0]],
+        )
+      } else {
+        format_message_slots(
+          "BSplineBasis::invidx: Index {} should be a non-negative \
+           machine-sized integer.",
+          &[index],
         )
       })
     }
@@ -1340,6 +1382,62 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         "AlphabeticOrder::nalph: The alphabet {} is not known or not \
          available.",
         &[language],
+      ))
+    }
+    ("BSplineBasis", [degree, _] | [degree, _, _])
+      if {
+        let degree = match degree {
+          Expr::List(spec) if spec.len() == 2 => &spec[0],
+          other => other,
+        };
+        crate::functions::predicate_ast::is_numeric_q(degree)
+          && !matches!(degree, Expr::Integer(d) if *d >= 0)
+      } =>
+    {
+      let degree = match degree {
+        Expr::List(spec) if spec.len() == 2 => &spec[0],
+        other => other,
+      };
+      Some(format_message_slots(
+        "BSplineBasis::invdeg: Degree {} should be a non-negative \
+         machine-sized integer.",
+        &[degree],
+      ))
+    }
+    (
+      "Commonest",
+      [
+        Expr::List(_),
+        limit @ Expr::FunctionCall { name: head, args },
+      ],
+    ) if head == "UpTo"
+      && !matches!(args.as_slice(), [Expr::Integer(n)] if *n >= 0)
+      && !matches!(args.as_slice(), [Expr::Identifier(s)] if s == "Infinity") =>
+    {
+      Some(format_message_slots(
+        "Commonest::arg2: The second argument {} is expected to be a \
+         non-negative integer.",
+        &[limit],
+      ))
+    }
+    (
+      "SavitzkyGolayMatrix",
+      [radius @ (Expr::Identifier(_) | Expr::String(_)), _, ..],
+    ) => Some(format_message_slots(
+      "SavitzkyGolayMatrix::bdrad: {} is not a valid neighborhood range \
+         specification.",
+      &[radius],
+    )),
+    ("RootApproximant", [number, degree])
+      if crate::functions::predicate_ast::is_numeric_q(number)
+        && crate::functions::expr_form::rule_parts(degree).is_none()
+        && !matches!(degree, Expr::List(_))
+        && !matches!(degree, Expr::Integer(d) if *d >= 1) =>
+    {
+      Some(format_message_slots(
+        "RootApproximant::bdeg: The degree {} should be an integer between 1 \
+         and $MaxRootDegree.",
+        &[degree],
       ))
     }
     ("BSplineBasis", [_, index, _])
@@ -1640,12 +1738,25 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[radix],
       ))
     }
+    ("MeanDegreeConnectivity", [graph, parameter])
+      if matches!(graph, Expr::FunctionCall { name, .. } if name == "Graph")
+        && !crate::syntax::is_rule_expr(parameter)
+        && !matches!(parameter, Expr::String(s) if s == "In" || s == "Out")
+        && !matches!(parameter, Expr::List(_)) =>
+    {
+      Some(format_message_slots(
+        "MeanDegreeConnectivity::inv: The argument {} in {} is not a valid \
+         parameter.",
+        &[parameter, &call()],
+      ))
+    }
     ("AngleBisector", [points])
       if matches!(points, Expr::Integer(_) | Expr::Real(_))
         || matches!(points, Expr::List(items)
           if items.len() != 3
             || items.iter().any(|p| {
-              !matches!(p, Expr::List(c) if c.len() == 2)
+              !matches!(p, Expr::List(c) if c.len() == 2
+                && !c.iter().any(is_not_real))
             })
             || crate::evaluator::expr_equal(&items[0], &items[1])
             || crate::evaluator::expr_equal(&items[1], &items[2])) =>
@@ -2851,13 +2962,18 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       "Root",
       [
         number @ (Expr::Integer(_) | Expr::Real(_)),
-        Expr::Function { .. },
-        ..,
+        polynomial,
+        rest @ ..,
       ],
-    ) => Some(format_message_slots(
-      "Root::nup: {} is not a univariate polynomial.",
-      &[number],
-    )),
+    ) if matches!(polynomial, Expr::Function { .. })
+      || rest.is_empty()
+        && !matches!(polynomial, Expr::Integer(_) | Expr::List(_)) =>
+    {
+      Some(format_message_slots(
+        "Root::nup: {} is not a univariate polynomial.",
+        &[number],
+      ))
+    }
     (
       "Root",
       [f @ Expr::Function { .. }, index @ Expr::Function { .. }, ..],
@@ -3398,10 +3514,21 @@ fn application_with_other_count<'a>(
 }
 
 /// Is `group` a named group whose degree is no integer?
+/// Whether `e` is a number that is not real.
+fn is_not_real(e: &Expr) -> bool {
+  crate::functions::predicate_ast::is_numeric_q(e)
+    && crate::functions::math_ast::try_eval_to_f64(e).is_none()
+    && crate::functions::math_ast::try_extract_complex_float(e)
+      .is_some_and(|(_, im)| im != 0.0)
+}
+
 fn is_invalid_named_group(group: &Expr) -> bool {
   let Expr::FunctionCall { name, args } = group else {
     return false;
   };
+  if name.starts_with("MathieuGroup") {
+    return !args.is_empty();
+  }
   if name == "AbelianGroup" {
     return !matches!(args.as_slice(), [Expr::List(orders)]
       if orders.iter().all(|n| matches!(n, Expr::Integer(0..))));

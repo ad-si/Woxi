@@ -21285,9 +21285,6 @@ pub fn linear_solve_modulus_ast(
   let Some(a) = la_int_matrix(&args[0]) else {
     return Ok(la_unevaluated("LinearSolve", args));
   };
-  if !la_is_prime(m) {
-    return Ok(la_unevaluated("LinearSolve", args));
-  }
   let (b_cols, matrix_rhs): (Vec<Vec<i128>>, bool) =
     if let Some(v) = la_int_vector(&args[1]) {
       (vec![v], false)
@@ -21322,14 +21319,21 @@ pub fn linear_solve_modulus_ast(
         r
       })
       .collect();
-    let pivots = la_rref(&mut aug, m).expect("prime modulus always reduces");
-    if pivots.contains(&cols) {
+    let pivots = la_rref(&mut aug, m);
+    if pivots.is_none() {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "RowReduce::nmod: ",
+        &la_matrix_expr(&aug),
+        &format!(" cannot be reduced in non-prime modulus {m}."),
+      ));
+    }
+    let Some(pivots) = pivots.filter(|pivots| !pivots.contains(&cols)) else {
       crate::emit_message(
         "LinearSolve::nosol: Linear equation encountered that has no \
          solution.",
       );
       return Ok(la_unevaluated("LinearSolve", args));
-    }
+    };
     let mut x = vec![0i128; cols];
     for (r, &pc) in pivots.iter().enumerate() {
       x[pc] = aug[r][cols];

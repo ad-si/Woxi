@@ -667,6 +667,16 @@ fn thread_over_associations(
   }
   let mut result = Vec::with_capacity(keys.len());
   for key in keys {
+    // The value of a delayed entry (`key :> value`).
+    let delayed = |value: &Expr| match value {
+      Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } if crate::syntax::assoc_marker_matches(key, pattern) => {
+        Some(replacement.as_ref().clone())
+      }
+      _ => None,
+    };
     let threaded: Vec<Expr> = args
       .iter()
       .map(|a| match a {
@@ -677,6 +687,21 @@ fn thread_over_associations(
         other => other.clone(),
       })
       .collect();
+    // A delayed entry stays delayed, with the call around its held value.
+    if threaded.iter().any(|v| delayed(v).is_some()) {
+      let held = threaded
+        .iter()
+        .map(|v| delayed(v).unwrap_or_else(|| v.clone()))
+        .collect::<Vec<_>>();
+      result.push((
+        key.clone(),
+        Expr::RuleDelayed {
+          pattern: Box::new(key.clone()),
+          replacement: Box::new(crate::helpers::call(name, held)),
+        },
+      ));
+      continue;
+    }
     result.push((key.clone(), evaluate_function_call_ast(name, &threaded)?));
   }
   Ok(Some(Expr::Association(result)))

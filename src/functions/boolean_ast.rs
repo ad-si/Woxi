@@ -908,9 +908,15 @@ fn exact_difference_vanishes(
     a.clone(),
     crate::helpers::times2(Expr::Integer(-1), b.clone()),
   );
-  if algebraic(&difference) {
+  // With other constants (`E - 1/E`), only values that nearly agree need it.
+  let is_algebraic = algebraic(&difference);
+  if is_algebraic || (fa - fb).abs() <= 1e-6 * fa.abs().max(fb.abs()).max(1.0) {
     use crate::functions::math_ast::{NumericSign, numeric_real_sign};
-    match quietly_sign(&difference) {
+    // (Nothing proves values of special functions equal.)
+    let provable = is_algebraic || is_elementary_number(&difference);
+    match quietly_sign(&difference).filter(|sign| {
+      provable || matches!(sign, NumericSign::Known(s) if *s != 0)
+    }) {
       Some(NumericSign::Known(s)) => return Some(s == 0),
       Some(NumericSign::Undecidable) => return Some(true),
       None => {}

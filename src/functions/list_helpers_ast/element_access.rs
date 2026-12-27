@@ -1625,9 +1625,14 @@ pub fn insert_ast(
             return Ok(unevaluated());
           }
           _ => {
+            // The positions before it are checked first.
+            if let Err(failing) = insert_paths(list, elem, &ps) {
+              insert_ins_message(&failing, list);
+              return Ok(unevaluated());
+            }
             crate::emit_message(&crate::syntax::format_message_pieces(&[
 crate::syntax::MessagePiece::Text("Insert::psl: Position specification ".to_string()),
-crate::syntax::MessagePiece::Expr(pos),
+crate::syntax::MessagePiece::Expr(sub),
 crate::syntax::MessagePiece::Text(" in ".to_string()),
 crate::syntax::MessagePiece::Expr(&unevaluated()),
 crate::syntax::MessagePiece::Text(" is not a machine-sized integer or a list of machine-sized integers.".to_string()),
@@ -1844,10 +1849,9 @@ pub fn extract_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
   let psl1 = || {
-    crate::emit_message(&format!(
+    crate::emit_message(&crate::syntax::format_message_slots(
       "Extract::psl1: Position specification {} in {} is not applicable.",
-      show(spec),
-      show(&original())
+      &[spec, &original()],
     ));
     Ok(original())
   };

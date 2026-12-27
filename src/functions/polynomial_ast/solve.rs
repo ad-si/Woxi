@@ -4231,6 +4231,85 @@ fn solve_enumerated_integers(args: &[Expr]) -> Option<Expr> {
 }
 
 pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if holds_undefined_function(args)
+    && ignores_equations(args, &crate::quietly(|| solve_ast_any(args))?)
+  {
+    report_unsolvable_by(solver_head());
+    return Ok(unevaluated("Solve", args));
+  }
+  solve_ast_any(args)
+}
+
+/// `::nsmet`: no method solves the system.
+pub(crate) fn report_unsolvable_by(head: &str) {
+  crate::emit_message(&format!(
+    "{head}::nsmet: This system cannot be solved with the methods available \
+     to {head}.{}",
+    if head == "Solve" {
+      " Try Reduce or FindInstance instead."
+    } else {
+      ""
+    }
+  ));
+}
+
+/// Whether `args` are a system of equations for several symbols with one of
+/// them inside an undefined function (`x - f[x] == 1`).
+fn holds_undefined_function(args: &[Expr]) -> bool {
+  let [Expr::List(equations), Expr::List(unknowns), ..] = args else {
+    return false;
+  };
+  if equations.len() < 2
+    || !equations.iter().all(|e| {
+      matches!(e, Expr::Comparison { operators, .. }
+        if matches!(operators[..], [ComparisonOp::Equal]))
+    })
+  {
+    return false;
+  }
+  let names: Option<Vec<&String>> = unknowns
+    .iter()
+    .map(|u| match u {
+      Expr::Identifier(name) => Some(name),
+      _ => None,
+    })
+    .collect();
+  let Some(names) = names else { return false };
+  fn holds_undefined(e: &Expr, names: &[&String]) -> bool {
+    matches!(e, Expr::FunctionCall { name, .. }
+      if !crate::evaluator::functions::is_builtin_symbol(name)
+        && names.iter().any(|v| contains_var(e, v)))
+      || crate::syntax::expr_children(e)
+        .into_iter()
+        .any(|child| holds_undefined(child, names))
+  }
+  equations.iter().any(|e| match e {
+    Expr::Comparison { operands, .. } => {
+      operands.iter().any(|side| holds_undefined(side, &names))
+    }
+    _ => false,
+  })
+}
+
+/// Whether an equation got lost in the elimination: the solutions give fewer
+/// rules than there are equations.
+fn ignores_equations(args: &[Expr], solved: &Expr) -> bool {
+  let [Expr::List(equations), Expr::List(unknowns), ..] = args else {
+    return false;
+  };
+  let Expr::List(solutions) = solved else {
+    return false;
+  };
+  let expected = equations.len().min(unknowns.len());
+  if solutions.is_empty() {
+    return equations.len() <= unknowns.len();
+  }
+  solutions
+    .iter()
+    .any(|s| matches!(s, Expr::List(rules) if rules.len() < expected))
+}
+
+fn solve_ast_any(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let [system, vars, domain @ Expr::Identifier(d)] = args
     && d == "Reals"
     && let Some(bounded) = without_infinite_bounds(system)

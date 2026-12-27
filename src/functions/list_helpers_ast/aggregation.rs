@@ -1550,6 +1550,7 @@ fn dimension_bins(
   head: &str,
   values: &[f64],
   spec: Option<&Expr>,
+  dimension: usize,
 ) -> Option<DimBins> {
   let covering = |dx: f64| -> (f64, f64, f64) {
     let data_min = values.iter().copied().fold(f64::INFINITY, f64::min);
@@ -1594,7 +1595,19 @@ fn dimension_bins(
           " is not a list containing real values, Infinity and -Infinity.",
         ));
       }
-      return values.map(DimBins::Edges);
+      let mut cutoffs = values?;
+      let given = cutoffs.len();
+      cutoffs.sort_by(f64::total_cmp);
+      cutoffs.dedup();
+      let repeated = given - cutoffs.len();
+      if repeated > 0 {
+        crate::emit_message(&format!(
+          "{head}::dpct: The number of unique cutoffs is {repeated} fewer than \
+           the number of cutoffs specified in dimension {dimension}. Binning \
+           will be done using the unique cutoffs."
+        ));
+      }
+      return Some(DimBins::Edges(cutoffs));
     }
     Some(Expr::List(spec))
       if (spec.len() == 2 || spec.len() == 3)
@@ -1671,7 +1684,7 @@ fn bin_points_nd(
   let mut bins_per_dim = Vec::with_capacity(specs.len());
   for (d, spec) in specs.iter().enumerate() {
     let column: Vec<f64> = points.iter().map(|(v, _)| v[d]).collect();
-    bins_per_dim.push(dimension_bins(head, &column, Some(spec))?);
+    bins_per_dim.push(dimension_bins(head, &column, Some(spec), d + 1)?);
   }
   let dims: Vec<usize> = bins_per_dim.iter().map(DimBins::len).collect();
   let total = dims
@@ -1779,7 +1792,7 @@ fn bin_lists_1d(
     return None;
   }
   let column: Vec<f64> = values.iter().map(|(v, _)| *v).collect();
-  let dim = dimension_bins(head, &column, spec)?;
+  let dim = dimension_bins(head, &column, spec, 1)?;
   let mut bins: Vec<Vec<Expr>> = vec![Vec::new(); dim.len()];
   for &(v, expr) in &values {
     if let Some(i) = dim.index(v) {

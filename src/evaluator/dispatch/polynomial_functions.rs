@@ -241,7 +241,28 @@ fn reject_invalid_constraints(
     return None;
   }
   let constraints = optimization_constraints(name, args);
-  let bad = constraints.iter().find(|c| !is_valid_constraint(c))?;
+  // The numerical optimizers accept none with a symbol but no variable.
+  let mut variables = std::collections::HashSet::new();
+  crate::functions::polynomial_ast::collect_variables(vars, &mut variables);
+  let foreign = |c: &Expr| {
+    let Expr::Comparison { operands, .. } = c else {
+      return false;
+    };
+    let mut found = std::collections::HashSet::new();
+    for side in operands {
+      crate::functions::polynomial_ast::collect_variables(side, &mut found);
+    }
+    numerical
+      && !variables.is_empty()
+      && !found.is_empty()
+      && found.is_disjoint(&variables)
+      && !found
+        .iter()
+        .any(|s| crate::evaluator::functions::is_builtin_symbol(s))
+  };
+  let bad = constraints
+    .iter()
+    .find(|c| !is_valid_constraint(c) || foreign(c))?;
   // The exact optimizers name all the constraints together
   // (`x^2 <= 4 && y`), not the part of them that is bad.
   let written = match args.first() {
@@ -495,6 +516,80 @@ fn warn_zero_start_gradient(name: &str, args: &[Expr]) {
   }
 }
 
+/// `::nsmet` for a transcendental equation or system over the complex numbers
+/// that stayed as it was without any message since `before`.
+fn report_if_unsolvable(args: &[Expr], solved: &Expr, before: usize) {
+  let [system, unknowns] = args else { return };
+  if !matches!(solved, Expr::FunctionCall { name, .. }
+    if name == "Solve" || name == "NSolve")
+    || crate::snapshot_warnings().messages.len() != before
+  {
+    return;
+  }
+  let equations = match system {
+    Expr::List(items) => items.to_vec(),
+    one => vec![one.clone()],
+  };
+  let unknowns = match unknowns {
+    Expr::List(items) => items.to_vec(),
+    one => vec![one.clone()],
+  };
+  let names: Vec<String> = unknowns
+    .iter()
+    .filter_map(|u| match u {
+      Expr::Identifier(name) => Some(name.clone()),
+      _ => None,
+    })
+    .collect();
+  if names.len() == unknowns.len()
+    && equations.iter().all(|e| {
+      matches!(e, Expr::Comparison { operators, .. }
+        if matches!(operators[..], [crate::syntax::ComparisonOp::Equal]))
+    })
+    && crate::functions::polynomial_ast::is_transcendental_system(
+      &equations, &names,
+    )
+  {
+    let head = if matches!(solved, Expr::FunctionCall { name, .. }
+      if name == "NSolve")
+    {
+      "NSolve"
+    } else {
+      "Solve"
+    };
+    crate::functions::polynomial_ast::solve::report_unsolvable_by(head);
+  }
+}
+
+/// The constraints of `FindMinimum[{f, cons…}, specs…]` that hold a symbol
+/// other than the variables.
+fn holds_foreign_constraint(args: &[Expr]) -> bool {
+  let (positional, _) = split_trailing_options(args);
+  let [Expr::List(problem), specs @ ..] = positional else {
+    return false;
+  };
+  if problem.len() < 2 || specs.is_empty() {
+    return false;
+  }
+  let mut variables = std::collections::HashSet::new();
+  for spec in specs {
+    crate::functions::polynomial_ast::collect_variables(spec, &mut variables);
+  }
+  let mut found = std::collections::HashSet::new();
+  for constraint in &problem[1..] {
+    let Expr::Comparison { operands, .. } = constraint else {
+      continue;
+    };
+    for side in operands {
+      crate::functions::polynomial_ast::collect_variables(side, &mut found);
+    }
+  }
+  found.iter().any(|symbol| {
+    !variables.contains(symbol)
+      && !crate::evaluator::functions::is_builtin_symbol(symbol)
+  })
+}
+
 pub(crate) fn reject_search_spec(name: &str, args: &[Expr]) -> Option<Expr> {
   let mut repeats = 1;
   let message = find_search_spec_message(name, args, &mut repeats)?;
@@ -648,7 +743,14 @@ fn find_search_spec_message(
             " is not a valid variable.",
           ));
         }
-        other => return Some(fdssnv(other)),
+        // (Counted by whether another specification has a variable.)
+        other => {
+          let listed = specs.iter().any(|s| {
+            matches!(s, Expr::List(items)
+              if items.first().is_some_and(is_var))
+          });
+          return Some(if listed { fdss(other) } else { fdssnv(other) });
+        }
       }
     }
     // One starting value or two: `{x, x0, x1}` and `{x, x0, x1, xmin,
@@ -768,7 +870,18 @@ fn find_search_spec_message(
         })
         .collect()
     }
-    _ => Vec::new(),
+    several => several
+      .iter()
+      .filter_map(|spec| match spec {
+        Expr::List(items)
+          if !items.is_empty()
+            && !items.iter().any(|i| matches!(i, Expr::List(_))) =>
+        {
+          Some(&items[..])
+        }
+        _ => None,
+      })
+      .collect(),
   };
   for items in spec_lists {
     let no_variable = !is_var(&items[0]) || (root && items.len() == 1);
@@ -1732,6 +1845,19 @@ pub fn dispatch_polynomial_functions(
     {
       return Some(Ok(unevaluated("Solve", args)));
     }
+    "NSolve"
+      if args.len() == 3
+        && !matches!(
+          args[2],
+          Expr::Identifier(_) | Expr::Rule { .. } | Expr::RuleDelayed { .. }
+        )
+        && !crate::functions::predicate_ast::is_numeric_q(&args[2])
+        && !matches!(&args[2], Expr::List(items)
+          if items.iter().any(crate::syntax::is_rule_expr))
+        && reports_invalid_elimination("NSolve", &args[2]) =>
+    {
+      return Some(Ok(unevaluated("NSolve", args)));
+    }
     // Without variables, a truth value over a domain has one or no solution.
     "Solve"
       if args.len() == 2
@@ -1900,6 +2026,7 @@ pub fn dispatch_polynomial_functions(
         ));
         return Some(Ok(unevaluated(name, args)));
       }
+      let before = crate::snapshot_warnings().messages.len();
       // 1-arg Solve[eqns] auto-detects the variables.
       let as_roots =
         crate::functions::polynomial_ast::solve::wants_root_objects(args);
@@ -1914,9 +2041,12 @@ pub fn dispatch_polynomial_functions(
           let solved = crate::functions::polynomial_ast::inverse_ranges::restrict_to_inverse_range(
             args, solved,
           );
-          crate::functions::polynomial_ast::solve::without_cancellation(
-            args, solved,
-          )
+          let solved =
+            crate::functions::polynomial_ast::solve::without_cancellation(
+              args, solved,
+            );
+          report_if_unsolvable(args, &solved, before);
+          solved
         },
       ));
     }
@@ -1948,7 +2078,10 @@ pub fn dispatch_polynomial_functions(
     }
     "NSolve" if !args.is_empty() && args.len() <= 3 => {
       // 1-arg NSolve[eqns] auto-detects the variables, as Solve does.
-      return Some(crate::functions::polynomial_ast::nsolve_ast(args));
+      let before = crate::snapshot_warnings().messages.len();
+      return Some(crate::functions::polynomial_ast::nsolve_ast(args).inspect(
+        |solved| report_if_unsolvable(args, solved, before),
+      ));
     }
     // A number is no variable, and leaves none.
     "NSolveValues"
@@ -2219,7 +2352,11 @@ pub fn dispatch_polynomial_functions(
     "FindRoot" | "FindMinimum" | "FindMaximum" | "FindMinValue"
     | "FindMaxValue" | "FindArgMin" | "FindArgMax"
       if args.len() >= 2
-        && let Some(rejected) = reject_search_spec(name, args) =>
+        && let Some(rejected) = reject_search_spec(name, args).or_else(|| {
+          (matches!(name, "FindMinimum" | "FindMaximum")
+            && holds_foreign_constraint(args))
+          .then(|| unevaluated(name, args))
+        }) =>
     {
       return Some(Ok(rejected));
     }
@@ -4546,6 +4683,10 @@ fn radical_borders_as_roots(args: &[Expr], reduced: Expr) -> Expr {
 /// `Solve::ivar` for the first item that is no variable. Is there one?
 fn eliminates_invalid_variable(eliminated: &Expr) -> bool {
   let head = crate::functions::polynomial_ast::solve::solver_head();
+  reports_invalid_elimination(head, eliminated)
+}
+
+fn reports_invalid_elimination(head: &str, eliminated: &Expr) -> bool {
   let items = match eliminated {
     Expr::List(items) => &items[..],
     other => {

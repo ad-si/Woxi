@@ -1135,7 +1135,7 @@ pub(super) fn solve_system_stepwise(
 
 /// Whether some equation holds an unknown in anything but arithmetic and
 /// numeric powers.
-pub(super) fn is_transcendental_system(
+pub(crate) fn is_transcendental_system(
   equations: &[Expr],
   unknowns: &[String],
 ) -> bool {

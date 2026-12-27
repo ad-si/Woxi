@@ -7396,6 +7396,8 @@ fn collect_variables(expr: &Expr, vars: &mut Vec<Expr>) {
             collect_variables(arg, vars);
           }
         }
+        // An interval or a quantity counts as a number.
+        "Interval" | "Quantity" => {}
         _ => {
           // Non-polynomial function (like Sin, Cos) — treat as variable
           vars.push(expr.clone());

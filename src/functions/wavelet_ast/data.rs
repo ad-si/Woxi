@@ -1095,9 +1095,9 @@ pub fn apply_dwd(func: &Expr, args: &[Expr]) -> Result<Expr, InterpreterError> {
         w
       } else {
         crate::emit_message(&crate::syntax::format_message_with_expr(
-          "DiscreteWaveletData::wind: ",
+          "DiscreteWaveletData::bdindex: The specified index pattern ",
           &args[0],
-          " is not a valid wavelet index specification.",
+          " is invalid.",
         ));
         return Ok(Expr::CurriedCall {
           func: Box::new(func.clone()),

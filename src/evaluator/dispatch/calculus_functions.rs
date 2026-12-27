@@ -1258,6 +1258,9 @@ pub fn dispatch_calculus_functions(
       // What does not depend on the variable, or on one that is a number, is
       // a constant.
       let (function, variable, frequency) = (&args[0], &args[1], &args[2]);
+      if matches!(function, Expr::Integer(0)) && args.len() == 3 {
+        return Some(Ok(Expr::Integer(0)));
+      }
       let constant = match variable {
         Expr::Identifier(t) => !depends_on(function, t),
         other => crate::functions::predicate_ast::is_numeric_q(other),

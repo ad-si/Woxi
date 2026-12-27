@@ -4609,7 +4609,7 @@ pub fn dispatch_list_operations(
       if args.len() == 1
         && let Expr::List(rules) = &args[0]
         && let depth = sparse_rules_rank(&rules.iter().collect::<Vec<_>>())
-        && let Some(bad) = rules.iter().find(|rule| {
+        && let Some((_, bad)) = rules.iter().enumerate().find(|(i, rule)| {
           let (Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }) =
             rule
           else {
@@ -4624,7 +4624,11 @@ pub fn dispatch_list_operations(
                   || matches!(i, Expr::Pattern { blank_type: 1, .. })
               }) && p.len() != depth
             }
-            number => is_number_literal(number),
+            number => {
+              is_number_literal(number)
+                || *i > 0
+                  && crate::functions::predicate_ast::is_numeric_q(number)
+            }
           }
         })
       {
@@ -4998,7 +5002,7 @@ pub fn dispatch_list_operations(
         // (`1 + x^(-1) + x`).
         // Nor is one with logarithms of the variable among its coefficients.
         if is_infinity
-          || (nmin < 0 && is_zero_center)
+          || nmin < 0
           || matches!(var, Expr::Identifier(v) if coeffs
             .iter()
             .any(|c| crate::functions::polynomial_ast::contains_var(c, v)))
@@ -6354,6 +6358,13 @@ pub fn dispatch_list_operations(
       // Leaf (children given as None) or any other spec: keep as-is.
       return Some(Ok(unevaluated("Tree", args)));
     }
+    // `Tree[{c1, c2, …}]` has no data at its root.
+    "Tree" if args.len() == 1 && matches!(args[0], Expr::List(_)) => {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        "Tree",
+        &[null_expr(), args[0].clone()],
+      ));
+    }
     // `Tree[x]` of a non-list stays unevaluated without a message.
     "Tree" if args.len() == 1 && !matches!(args[0], Expr::List(_)) => {
       return Some(Ok(unevaluated("Tree", args)));
@@ -7439,7 +7450,15 @@ pub fn dispatch_list_operations(
     // effects and returns Null, matching wolframscript.
     "Do" | "ParallelDo" if args.len() == 1 => {
       return Some(
-        crate::evaluator::evaluate_expr_to_expr(&args[0]).map(|_| null_expr()),
+        crate::evaluator::evaluate_expr_to_expr(&args[0]).map(|value| {
+          // `Do[Return[v]]` is `v`.
+          if matches!(&value, Expr::FunctionCall { name, .. } if name == "Return")
+          {
+            crate::evaluator::core_eval::take_return(value)
+          } else {
+            null_expr()
+          }
+        }),
       );
     }
     "Do" | "ParallelDo" if args.len() >= 2 => {

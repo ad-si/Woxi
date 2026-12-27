@@ -2088,6 +2088,23 @@ fn multivariate_square_free_q(
   Ok(Some(matches!(&free, Expr::Identifier(t) if t == "True")))
 }
 
+/// Whether a factor of a term of `e` is a negative power of something that
+/// is no number.
+fn has_symbolic_denominator(e: &Expr) -> bool {
+  use crate::functions::polynomial_ast::{
+    collect_additive_terms, collect_multiplicative_factors,
+  };
+  collect_additive_terms(e).iter().any(|term| {
+    collect_multiplicative_factors(term).iter().any(|factor| {
+      crate::functions::symbolic_sums::as_power(factor).is_some_and(
+        |(base, exponent)| {
+          matches!(exponent, Expr::Integer(n) if n < 0) && !is_numeric_q(&base)
+        },
+      )
+    })
+  })
+}
+
 pub fn square_free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(
@@ -2111,6 +2128,8 @@ pub fn square_free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::Real(_) => Ok(bool_expr(false)),
     // A string is an atom with no square factor, like a symbol.
     Expr::String(_) => Ok(bool_expr(true)),
+    // What has a variable in a denominator is no polynomial.
+    e if has_symbolic_denominator(e) => Ok(bool_expr(false)),
     Expr::BigInteger(n) => {
       use num_traits::Zero;
       let mut num = if n < &BigInt::from(0) {

@@ -16726,7 +16726,7 @@ pub fn inner_exp_abs_lt_one(exp: &Expr) -> bool {
 ///                                         0
 /// Power::indet: Indeterminate expression 0  encountered.
 /// ```
-fn emit_power_indet(tag: &str, base: &str, exp: &str) {
+pub(super) fn emit_power_indet(tag: &str, base: &str, exp: &str) {
   // A base that is not a single positive atom is parenthesized, the way it
   // would be typeset: `(-1)^Infinity`, not `-1^Infinity`.
   let needs_parens = !base.starts_with('(')
@@ -17571,6 +17571,50 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
         power_two(&Expr::Real(factor.abs()), exp)?,
         power_two(&rest, exp)?,
       ]);
+    }
+  }
+  // So does the positive rational content for an exact exponent that is
+  // numeric but not rational: `(x/2)^Pi` is `x^Pi/2^Pi`.
+  if matches!(
+    base,
+    Expr::FunctionCall { name, .. } if name == "Times"
+  ) || matches!(
+    base,
+    Expr::BinaryOp {
+      op: BinaryOperator::Times | BinaryOperator::Divide,
+      ..
+    } | Expr::UnaryOp { .. }
+  ) {
+    let irrational = !matches!(exp, Expr::Integer(_) | Expr::BigInteger(_))
+      && expr_to_rational(exp).is_none()
+      && !matches!(exp, Expr::FunctionCall { name, .. } if name == "Rational")
+      && !super::numeric_utils::contains_inexact_real(exp)
+      && crate::functions::predicate_ast::is_numeric_q(exp);
+    if irrational {
+      let (numbers, mut rest): (Vec<Expr>, Vec<Expr>) =
+        crate::functions::polynomial_ast::collect_multiplicative_factors(base)
+          .into_iter()
+          .partition(|f| try_eval_to_f64(f).is_some_and(|v| v != 0.0));
+      let mut content = times_ast(&numbers)?;
+      let negative = try_eval_to_f64(&content).is_some_and(|v| v < 0.0);
+      if negative {
+        content = times_ast(&[Expr::Integer(-1), content])?;
+      }
+      // A product of positive numbers alone stays as it is.
+      if rest.is_empty() && !negative {
+        return Ok(pow2(base.clone(), exp.clone()));
+      }
+      if !rest
+        .iter()
+        .all(crate::functions::predicate_ast::is_numeric_q)
+        && !matches!(content, Expr::Integer(1))
+      {
+        if negative {
+          rest.insert(0, Expr::Integer(-1));
+        }
+        let rest = times_ast(&rest)?;
+        return times_ast(&[power_two(&content, exp)?, power_two(&rest, exp)?]);
+      }
     }
   }
   // The machine complex zero, like any inexact zero, has no reciprocal and

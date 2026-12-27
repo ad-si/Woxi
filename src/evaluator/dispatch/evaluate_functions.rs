@@ -2625,12 +2625,16 @@ fn evaluate_function_call_ast_inner(
       return evaluate_blank_sequence_ast(name, args);
     }
     "Slot" if args.len() == 1 => {
-      if let Expr::Integer(n) = &args[0] {
+      if let Expr::Integer(n) = &args[0]
+        && *n >= 0
+      {
         return Ok(Expr::Slot(*n as usize));
       }
     }
     "SlotSequence" if args.len() == 1 => {
-      if let Expr::Integer(n) = &args[0] {
+      if let Expr::Integer(n) = &args[0]
+        && *n >= 0
+      {
         return Ok(Expr::SlotSequence(*n as usize));
       }
     }
@@ -5179,7 +5183,18 @@ fn evaluate_function_call_ast_inner(
     // returned as it is; with a head it goes through its permutation list.
     if matches!(&args[0], Expr::FunctionCall { name: h, .. } if h == "Cycles") {
       if args.len() == 1 {
-        return Ok(args[0].clone());
+        // (A call that repeats a point has been reported and is none.)
+        let repeats = matches!(&args[0], Expr::FunctionCall { args: c, .. }
+        if matches!(c.as_slice(), [Expr::List(cycles)] if {
+          let mut seen = std::collections::HashSet::new();
+          cycles.iter().any(|cycle| matches!(cycle, Expr::List(points)
+            if points.iter().any(|p| !seen.insert(expr_to_string(p)))))
+        }));
+        return Ok(if repeats {
+          unevaluated(name, args)
+        } else {
+          args[0].clone()
+        });
       }
       let list =
         evaluate_expr_to_expr(&call1("PermutationList", args[0].clone()))?;
@@ -7589,6 +7604,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
 
       // Get children based on expression type
       let children: Option<&[Expr]> = match expr {
+        // Exact fractions and complex numbers are atoms.
+        Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Rational" | "Complex") =>
+        {
+          None
+        }
         Expr::FunctionCall { args, .. } => Some(args),
         Expr::List(items) => Some(items),
         Expr::BinaryOp { .. } => None, // handled separately
@@ -8489,6 +8510,8 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       && gargs.len() >= 2
       && let Expr::List(vertices) = &gargs[0]
       && let Expr::List(edges) = &gargs[1]
+      // A number is no edge.
+      && !edges.iter().any(crate::functions::predicate_ast::is_numeric_q)
     {
       // A `Graph` pasted from a cached `NetworkGraphics` box (e.g. a
       // Demonstration embedding `GraphData[…]`'s output literally) stores
@@ -8501,6 +8524,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       return Ok(Expr::List(edges));
     }
     // Return unevaluated for non-graph input
+    if matches!(&args[0], Expr::FunctionCall { name: g, .. } if g == "Graph") {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "EdgeList::graph: A graph object is expected at position 1 in ",
+        &unevaluated(name, args),
+        ".",
+      ));
+    }
     return Ok(unevaluated(name, args));
   }
 
@@ -12082,6 +12112,22 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       ));
       return Ok(unevaluated(name, args));
     }
+  }
+  // Without a condition the function has to be continuous everywhere.
+  if name == "FunctionContinuous"
+    && let [Expr::List(pair), rest @ ..] = args
+    && let [function, Expr::Identifier(condition)] = pair.as_slice()
+    && condition == "True"
+    && !rest.is_empty()
+  {
+    let mut plain = args.to_vec();
+    plain[0] = function.clone();
+    let verdict = evaluate_function_call_ast(name, &plain)?;
+    return Ok(if matches!(verdict, Expr::Identifier(_)) {
+      verdict
+    } else {
+      unevaluated(name, args)
+    });
   }
   if name == "FunctionContinuous" && (args.len() == 2 || args.len() == 3) {
     if matches!(&args[0], Expr::Identifier(s) if s == "Indeterminate") {

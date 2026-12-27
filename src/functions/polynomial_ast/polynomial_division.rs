@@ -506,6 +506,38 @@ pub fn polynomial_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::List(items) => items.to_vec(),
     other => vec![other.clone()],
   };
+  // Divisors of a single term take precedence over the others.
+  let is_sum = |d: &Expr| {
+    let expanded =
+      crate::evaluator::evaluate_expr_to_expr(&call1("Expand", d.clone()))
+        .unwrap_or_else(|_| d.clone());
+    collect_additive_terms(&expanded).len() > 1
+  };
+  let (sums, monomials): (Vec<usize>, Vec<usize>) =
+    (0..divisors.len()).partition(|i| is_sum(&divisors[*i]));
+  let order: Vec<usize> = monomials.into_iter().chain(sums).collect();
+  if !order.is_sorted() {
+    let reordered: Vec<Expr> =
+      order.iter().map(|i| divisors[*i].clone()).collect();
+    let result = polynomial_reduce_ast(&[
+      args[0].clone(),
+      Expr::List(reordered.into()),
+      args[2].clone(),
+    ])?;
+    let Expr::List(parts) = &result else {
+      return Ok(unevaluated());
+    };
+    let [Expr::List(quotients), remainder] = parts.as_slice() else {
+      return Ok(unevaluated());
+    };
+    let mut in_order = vec![Expr::Integer(0); divisors.len()];
+    for (quotient, i) in quotients.iter().zip(&order) {
+      in_order[*i] = quotient.clone();
+    }
+    return Ok(Expr::List(
+      vec![Expr::List(in_order.into()), remainder.clone()].into(),
+    ));
+  }
   // Multivariate form: {x1, x2, …} with two or more variables uses
   // lexicographic multivariate division. A "variable" need not be a bare
   // identifier — `p[a]`, say, is just as valid an indeterminate to real

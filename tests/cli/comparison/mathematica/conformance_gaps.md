@@ -17225,3 +17225,49 @@ Found with seed 1118:
 - `RSolve` of order 12, and `Exception` as an operator.
 - `Apart[1/(n (1 + n)) + 1/n^Pi, n]` and `Apart[n^Pi/(n (1 + n)), n]` split
   the fractions.
+
+Found with seed 1119:
+
+- `DSolve` of linear systems with conditions at other points than 0 writes the
+  solution differently, and with too few conditions it keeps `C[2]` only.
+- `FindMinimum[(x - 1)^2, {x, a}]` reports `::fmgz`, `FindMinimum[{a x^2,
+  x > 1}, x]` `::nrnum`, and constrained minima are slightly off the border
+  (`1.000000013282579`).
+- `ArcTan[I, 2]` is `Pi - I*ArcTanh[2]`.
+- `Reduce[x > Pi, m, Integers]` takes the parameter for an integer, too.
+- `EdgeList` of an invalid `Graph` shows the call as it was written.
+- `AngleBisector` with symbolic coordinates uses `Sqrt[(1 - a)^2]`.
+- `Cancel[(x^2 - 2)/(x - Sqrt[3]), Extension -> Sqrt[2]]` stays unevaluated.
+- `Tabular[5]` and `Tabular[<|"x" -> {1, 2, 3}|>]` report `::ndata` and
+  `::rlist`.
+- `HarmonicNumber[Infinity, -2]` shows the sum of infinities it comes from.
+- `Sum[HarmonicNumber[k], {k, a, m}]` and `Sum[HarmonicNumber[k, 2], {k, 2,
+  m}]` have closed forms.
+- `Sum[1/n^2, {n, 0, Infinity}]` stays unevaluated after one `Power::infy`;
+  `Sum[1/(n - 3)^2, {n, 0, Infinity}]` is `ComplexInfinity`.
+- `GroupOrder[CyclicGroup[5, 5]]` also reports `CyclicGroup::grep`, which has
+  no text.
+- `MeanDegreeConnectivity[g, "In"]` and `"Out"`.
+- `TriangleCenter` and `Area` of a `Triangle` with lists for coordinates.
+- `Max[Abs[2, 2], Abs[1, 1]]` reports `Max::nord2`.
+- `Series[Sqrt[x^2 - 2 x + 1], {x, 1, 2}]` has the coefficient
+  `Sqrt[(-1 + x)^2]/(-1 + x)`.
+- `ToString[Subscript[x, 2, 1]]` and `ToString[OutputForm[f'''[x]]]` are
+  written over two lines.
+- `HazardFunction` of a `NegativeMultinomialDistribution`.
+- `MandelbrotSetIterationCount[3 + 4 I, x]` is 0 after
+  `CompiledFunction::cfsa`.
+- `Factor[x^(-1.5) + 3 x^2 + 3 x + 1]` takes the power out.
+- `Sqrt[2]/Sqrt[25 - 12 Sqrt[2]]` is `Sqrt[2/(25 - 12*Sqrt[2])]`.
+- `Integrate[Tanh[x + 1]^3, x]`, `Integrate[Tan[a x]^3, x]`,
+  `Integrate[2 (3 - 2 z)^3, z]`, `Integrate[(1 - z)^2/7, z]` and
+  `Integrate[3/(1 - z)^2, z]` are written differently.
+- `TrigFactor[Cosh[x]^2 - Sinh[y]^2]` is `(2 + Cosh[2*x] - Cosh[2*y])/2`.
+- `Solve[y == f[x], {x, y}]` reports `::ifun`, and `Solve[{y == f[x], x == 2},
+  {x, y}]` also `::incnst`.
+- `NSolve[{x + y == 2, x - Cos[x] == 1}, {x, y}]` finds complex solutions.
+- `Solve` writes `(-5*(-1 + E))/(E*(1 + E))` for `(-5*(-1 + E))/(E + E^2)`.
+- `PolynomialReduce` with a `MonomialOrder`.
+- `Simplify[(a + b)^2 == a^2 + b^2]`, `Dt` with respect to a number, messages
+  of `FindFit`, `EventSeries` and `KnotData`, `AsymptoticLess` in several
+  variables, and `CDF[BetaBinomialDistribution[a, b, n]]` as a pure function.

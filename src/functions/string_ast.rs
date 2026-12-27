@@ -218,9 +218,25 @@ fn emit_strse(fname: &str, args: &[Expr]) {
     &format!(
       "{fname}::strse: A string or list of strings is expected at position 1 in "
     ),
-    &unevaluated(fname, args),
+    &with_written_patterns(fname, args),
     ".",
   ));
+}
+
+/// The call as messages show it, with string patterns written `a~~_`.
+fn with_written_patterns(name: &str, args: &[Expr]) -> Expr {
+  unevaluated(
+    name,
+    &args
+      .iter()
+      .map(|a| match a {
+        Expr::FunctionCall { name, .. } if name == "StringExpression" => {
+          Expr::Raw(string_pattern_message_form(a))
+        }
+        other => other.clone(),
+      })
+      .collect::<Vec<_>>(),
+  )
 }
 
 /// Is `e` a valid string subject: a string, or a list whose elements are all
@@ -321,7 +337,7 @@ pub fn guard_string_subject(
   }
   crate::emit_message(&crate::syntax::format_message_with_expr(
     &format!("{name}::{message} in "),
-    &unevaluated(name, args),
+    &with_written_patterns(name, args),
     ".",
   ));
   Some(Ok(unevaluated(name, args)))

@@ -1308,6 +1308,30 @@ pub(crate) fn holds_only_empty_rows(rows: &[Expr]) -> bool {
     })
 }
 
+/// The variance of `JohnsonDistribution["SU", g, d, m, s]`.
+fn johnson_su_variance(g: &Expr, d: &Expr, s: &Expr) -> Expr {
+  let int = Expr::Integer;
+  let exp = |e: Expr| pow2(const_expr("E"), e);
+  let twice = div2(times2(int(2), g.clone()), d.clone());
+  let spread = pow2(d.clone(), int(-2));
+  let last = div2(
+    plus2(int(1), times(vec![int(4), d.clone(), g.clone()])),
+    pow2(d.clone(), int(2)),
+  );
+  div2(
+    times(vec![
+      plus2(int(-1), exp(spread.clone())),
+      plus(vec![
+        exp(spread),
+        times2(int(2), exp(twice.clone())),
+        exp(last),
+      ]),
+      pow2(s.clone(), int(2)),
+    ]),
+    times2(int(4), exp(twice)),
+  )
+}
+
 pub fn variance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let [dist] = args
     && let Some(value) =
@@ -1560,6 +1584,14 @@ pub fn variance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       name: dist_name,
       args: dargs,
     } if dist_name == "JohnsonDistribution" => {
+      if let [Expr::String(kind), g, d, _, s] = &dargs[..]
+        && kind == "SU"
+        && distribution_mean_variance(dist_name, dargs).is_ok()
+      {
+        return crate::evaluator::evaluate_expr_to_expr(&johnson_su_variance(
+          g, d, s,
+        ));
+      }
       match distribution_mean_variance(dist_name, dargs) {
         Ok((_, variance)) => crate::evaluator::evaluate_expr_to_expr(&variance),
         Err(_) => Ok(call1(

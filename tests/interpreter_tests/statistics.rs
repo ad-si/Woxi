@@ -7822,7 +7822,7 @@ mod johnson_distribution {
         r#"Variance[JohnsonDistribution["SU", gamma, delta, mu, sigma]]"#
       )
       .unwrap(),
-      "((-1 + E^delta^(-2))*sigma^2*(1 + E^delta^(-2)*Cosh[(2*gamma)/delta]))/2"
+      "((-1 + E^delta^(-2))*(E^delta^(-2) + 2*E^((2*gamma)/delta) + E^((1 + 4*delta*gamma)/delta^2))*sigma^2)/(4*E^((2*gamma)/delta))"
     );
   }
 
@@ -7830,7 +7830,7 @@ mod johnson_distribution {
   fn variance_su_numeric() {
     assert_eq!(
       interpret(r#"Variance[JohnsonDistribution["SU", 1, 2, 3, 4]]"#).unwrap(),
-      "8*(-1 + E^(1/4))*(1 + E^(1/4)*Cosh[1])"
+      "(4*(-1 + E^(1/4))*(E^(1/4) + 2*E + E^(9/4)))/E"
     );
   }
 

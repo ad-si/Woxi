@@ -4959,7 +4959,10 @@ pub fn arctan2_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Real(arctan2_f64(fx, fy)));
   }
   // A machine complex argument: ArcTan[x, y] = -I Log[(x + I y)/Sqrt[x^2 + y^2]].
-  if (machine_complex_parts(x).is_some() || machine_complex_parts(y).is_some())
+  if (machine_complex_parts(x).is_some()
+    || machine_complex_parts(y).is_some()
+    || has_real(x)
+    || has_real(y))
     && let (Some((xr, xi)), Some((yr, yi))) =
       (try_extract_complex_float(x), try_extract_complex_float(y))
   {

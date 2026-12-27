@@ -23593,6 +23593,13 @@ fn dsolve_linear_system(
       Expr::List(equations.into()),
       Expr::List(var_exprs.into()),
     ])?;
+    if matches!(&solve_result, Expr::List(outer) if outer.is_empty()) {
+      crate::emit_message(
+        "DSolve::bvnul: For some branches of the general solution, the given \
+         boundary conditions lead to an empty solution.",
+      );
+      return Ok(solve_result);
+    }
     if let Expr::List(outer) = &solve_result
       && let Some(Expr::List(rules)) = outer.first()
     {

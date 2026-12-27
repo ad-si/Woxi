@@ -4139,25 +4139,27 @@ body,
         // Key[k][assoc] — extract value for key k from association
         let key = &func_args[0];
         let key_str = expr_to_string(key);
-        match &args[0] {
-          Expr::Association(pairs) => {
-            for (k, v) in pairs {
-              if expr_to_string(k) == key_str {
-                return Ok(
-                  crate::functions::association_ast::assoc_entry_value(k, v),
-                );
-              }
+        if let Expr::Association(pairs) = &args[0] {
+          for (k, v) in pairs {
+            if expr_to_string(k) == key_str {
+              return Ok(
+                crate::functions::association_ast::assoc_entry_value(k, v),
+              );
             }
-            // Key not found: return Missing["KeyAbsent", k]
-            Ok(call("Missing", vec![str_expr("KeyAbsent"), key.clone()]))
           }
-          _ => {
-            // Not an association: return unevaluated
-            Ok(Expr::CurriedCall {
-              func: Box::new(func.clone()),
-              args: args.to_vec(),
-            })
-          }
+          // Key not found: return Missing["KeyAbsent", k]
+          Ok(call("Missing", vec![str_expr("KeyAbsent"), key.clone()]))
+        } else {
+          // Not an association: return unevaluated
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Key::invak: The argument ",
+            &args[0],
+            " is not a valid Association.",
+          ));
+          Ok(Expr::CurriedCall {
+            func: Box::new(func.clone()),
+            args: args.to_vec(),
+          })
         }
       } else if name == "Derivative"
         && let Some(result) = try_sub_value_curried_match(func, args)
