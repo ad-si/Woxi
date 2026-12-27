@@ -496,6 +496,73 @@ fn replace_identifier_with_slot1(expr: &Expr, name: &str) -> Expr {
 /// Compute the minimal polynomial coefficients [c0, c1, ..., cn] where
 /// c0 + c1*x + c2*x^2 + ... + cn*x^n = 0 and the polynomial is irreducible.
 /// Returns coefficients in ascending degree order.
+/// The minimal polynomial of a trigonometric function at `p Pi/q`: a factor
+/// of `T_q(x) - (-1)^p` for the cosine, and of the imaginary part of
+/// `(1 + I x)^q` for the tangent. `None` beyond machine integers.
+fn trig_minpoly(name: &str, p: i128, q: i128) -> Option<Vec<i128>> {
+  let angle = std::f64::consts::PI * (p as f64) / (q as f64);
+  let (coeffs, value) = match name {
+    // Sin[a] is Cos[Pi/2 - a], and the reciprocals reverse the polynomial.
+    "Sin" | "Csc" => {
+      let (num, den) = (q - 2 * p, 2 * q);
+      let g = gcd_i128(num, den);
+      return trig_minpoly(
+        if name == "Sin" { "Cos" } else { "Sec" },
+        num / g,
+        den / g,
+      );
+    }
+    "Sec" | "Cot" => {
+      let mut c =
+        trig_minpoly(if name == "Sec" { "Cos" } else { "Tan" }, p, q)?;
+      if c.first() == Some(&0) {
+        return None;
+      }
+      c.reverse();
+      if c.last().is_some_and(|l| *l < 0) {
+        for x in &mut c {
+          *x = -*x;
+        }
+      }
+      return Some(c);
+    }
+    "Cos" => {
+      let (mut before, mut t) = (vec![1i128], vec![0i128, 1]);
+      for _ in 1..q {
+        let mut next = vec![0i128; t.len() + 1];
+        for (i, c) in t.iter().enumerate() {
+          next[i + 1] = c.checked_mul(2)?;
+        }
+        for (i, c) in before.iter().enumerate() {
+          next[i] = next[i].checked_sub(*c)?;
+        }
+        before = std::mem::replace(&mut t, next);
+      }
+      t[0] -= if p % 2 == 0 { 1 } else { -1 };
+      (t, angle.cos())
+    }
+    _ => {
+      let mut binomial = 1i128;
+      let mut c = Vec::new();
+      for k in 0..=q {
+        c.push(match k % 4 {
+          1 => binomial,
+          3 => -binomial,
+          _ => 0,
+        });
+        binomial = binomial.checked_mul(q - k)? / (k + 1);
+      }
+      while c.last() == Some(&0) {
+        c.pop();
+      }
+      (c, angle.tan())
+    }
+  };
+  let refined =
+    refine_minimal_coeffs(&Expr::Real(value), &make_square_free(&coeffs));
+  Some(refined)
+}
+
 fn compute_minpoly_coeffs(
   expr: &Expr,
 ) -> Result<Option<Vec<i128>>, InterpreterError> {
@@ -535,6 +602,24 @@ fn compute_minpoly_coeffs(
       "I" => Ok(Some(vec![1, 0, 1])),             // x^2 + 1
       _ => Ok(None),
     },
+
+    // Trigonometric functions of a rational multiple of Pi
+    Expr::FunctionCall { name, args }
+      if args.len() == 1
+        && matches!(
+          name.as_str(),
+          "Sin" | "Cos" | "Tan" | "Cot" | "Sec" | "Csc"
+        ) =>
+    {
+      let turns = crate::evaluator::evaluate_expr_to_expr(&div2(
+        args[0].clone(),
+        const_expr("Pi"),
+      ))?;
+      Ok(
+        crate::functions::math_ast::expr_to_rational(&turns)
+          .and_then(|(p, q)| trig_minpoly(name, p, q).filter(|c| c.len() > 1)),
+      )
+    }
 
     // Complex I → x^2 + 1
     Expr::FunctionCall { name, args }
@@ -3395,6 +3480,109 @@ fn real_quadratic_fundamental_unit(
     }
   }
   Some(((p, one.clone()), (q, one)))
+}
+
+/// `AlgebraicNumber[θ, {c0, c1, …}]` in its normal form: θ is an algebraic
+/// integer, as `RootReduce` writes it, with as many coefficients as its
+/// degree. A rational number, one with coefficients that are not rational or
+/// a θ that is not algebraic is the plain value `c0 + c1 θ + …`.
+pub fn algebraic_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let unchanged = || Ok(unevaluated("AlgebraicNumber", args));
+  let (theta, Expr::List(coefficients)) = (&args[0], &args[1]) else {
+    return unchanged();
+  };
+  let ev = crate::evaluator::evaluate_expr_to_expr;
+  let value = || {
+    Ok(
+      algebraic_number_value(&unevaluated("AlgebraicNumber", args))
+        .unwrap_or_else(|| unevaluated("AlgebraicNumber", args)),
+    )
+  };
+  let rational = |e: &Expr| {
+    matches!(e, Expr::Integer(_) | Expr::BigInteger(_))
+      || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+  };
+  let golden = matches!(theta, Expr::Identifier(s) | Expr::Constant(s) if s == "GoldenRatio");
+  let theta = &if golden {
+    crate::functions::polynomial_ast::root_reduce_ast(&[ev(&call1(
+      "FunctionExpand",
+      theta.clone(),
+    ))?])?
+  } else {
+    theta.clone()
+  };
+  if !coefficients.iter().all(rational)
+    || rational(theta)
+    || !is_explicit_algebraic(theta)
+    || crate::functions::math_ast::contains_inexact_real(theta)
+  {
+    return value();
+  }
+  let x = id_expr("generator$0");
+  let minimal =
+    crate::quietly(|| minimal_polynomial_core(&[theta.clone(), x.clone()]))?;
+  let list = |e: Expr| -> Result<Vec<Expr>, InterpreterError> {
+    Ok(match ev(&call("CoefficientList", vec![e, x.clone()]))? {
+      Expr::List(ref items) => items.to_vec(),
+      _ => Vec::new(),
+    })
+  };
+  let minimal_list = list(minimal.clone())?;
+  let degree = minimal_list.len().saturating_sub(1);
+  let Some(leading) = minimal_list.last().filter(|c| rational(c)) else {
+    return unchanged();
+  };
+  if degree < 2 {
+    return unchanged();
+  }
+  let powers = coefficients
+    .iter()
+    .enumerate()
+    .map(|(i, c)| times2(c.clone(), pow2(x.clone(), Expr::Integer(i as i128))))
+    .collect();
+  let mut reduced = list(call(
+    "PolynomialRemainder",
+    vec![plus(powers), minimal, x.clone()],
+  ))?;
+  while reduced.len() > 1 && matches!(reduced.last(), Some(Expr::Integer(0))) {
+    reduced.pop();
+  }
+  if reduced.len() <= 1 {
+    return Ok(reduced.pop().unwrap_or(Expr::Integer(0)));
+  }
+  // The least multiple of θ that is an algebraic integer: k θ is a root of
+  // the monic polynomial with the coefficients c_i/c_n k^(n - i).
+  let leading = {
+    let integral = |k: i128| {
+      minimal_list.iter().enumerate().all(|(i, c)| {
+        ev(&div2(
+          times2(
+            c.clone(),
+            pow2(Expr::Integer(k), Expr::Integer((degree - i) as i128)),
+          ),
+          leading.clone(),
+        ))
+        .is_ok_and(|q| matches!(q, Expr::Integer(_) | Expr::BigInteger(_)))
+      })
+    };
+    match leading {
+      Expr::Integer(n) => (1..n.abs().min(1000))
+        .find(|k| n % k == 0 && integral(*k))
+        .map_or_else(|| leading.clone(), Expr::Integer),
+      _ => leading.clone(),
+    }
+  };
+  let theta = ev(&call1("RootReduce", times2(leading.clone(), theta.clone())))?;
+  let mut scaled = reduced
+    .into_iter()
+    .enumerate()
+    .map(|(i, c)| ev(&div2(c, pow2(leading.clone(), Expr::Integer(i as i128)))))
+    .collect::<Result<Vec<_>, _>>()?;
+  scaled.resize(degree, Expr::Integer(0));
+  Ok(call(
+    "AlgebraicNumber",
+    vec![theta, Expr::List(scaled.into())],
+  ))
 }
 
 /// The number `AlgebraicNumber[θ, {c0, c1, …}]` stands for, `c0 + c1 θ +

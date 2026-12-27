@@ -34,6 +34,38 @@ pub fn function_range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     |v: Expr| cmp(vec![y.clone(), v], vec![ComparisonOp::GreaterEqual]);
   let y_le = |v: Expr| cmp(vec![y.clone(), v], vec![ComparisonOp::LessEqual]);
 
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e);
+  let half_pi = |sign: i128| {
+    eval(div2(
+      times2(Expr::Integer(sign), id_expr("Pi")),
+      Expr::Integer(2),
+    ))
+  };
+  // low < y <= high
+  let half_open = |low: Expr, high: Expr| {
+    call(
+      "Inequality",
+      vec![low, id_expr("Less"), y.clone(), id_expr("LessEqual"), high],
+    )
+  };
+
+  // A constant is its only value.
+  if !crate::functions::polynomial_ast::contains_var(f, &x_var)
+    && !crate::functions::polynomial_ast::expr_mentions_symbol(
+      f,
+      &crate::syntax::expr_to_string(&y),
+    )
+  {
+    return eval(if crate::functions::predicate_ast::is_numeric_q(f) {
+      cmp(vec![y.clone(), f.clone()], vec![ComparisonOp::Equal])
+    } else {
+      cmp(
+        vec![minus2(y.clone(), f.clone()), Expr::Integer(0)],
+        vec![ComparisonOp::Equal],
+      )
+    });
+  }
+
   // Unary special functions of the bare variable
   if let Expr::FunctionCall { name, args: fargs } = f
     && fargs.len() == 1
@@ -45,7 +77,84 @@ pub fn function_range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         vec![Expr::Integer(-1), y.clone(), Expr::Integer(1)],
         vec![ComparisonOp::LessEqual, ComparisonOp::LessEqual],
       ),
-      "Tan" | "Log" | "Sinh" | "ArcSinh" => true_expr(),
+      "Tan" | "Cot" | "Log" | "Sinh" | "ArcSinh" | "ArcTanh" => true_expr(),
+      // y <= -1 || y >= 1
+      "Sec" | "Csc" => {
+        call("Or", vec![y_le(Expr::Integer(-1)), y_ge(Expr::Integer(1))])
+      }
+      "Coth" | "Csch" | "Gamma" => {
+        let gap = Expr::Integer(i128::from(name == "Coth"));
+        call(
+          "Or",
+          vec![
+            cmp(
+              vec![y.clone(), eval(neg(gap.clone()))?],
+              vec![ComparisonOp::Less],
+            ),
+            cmp(vec![y.clone(), gap], vec![ComparisonOp::Greater]),
+          ],
+        )
+      }
+      "Sech" => half_open(Expr::Integer(0), Expr::Integer(1)),
+      "ArcTan" => cmp(
+        vec![half_pi(-1)?, y.clone(), half_pi(1)?],
+        vec![ComparisonOp::Less, ComparisonOp::Less],
+      ),
+      "ArcSin" => cmp(
+        vec![half_pi(-1)?, y.clone(), half_pi(1)?],
+        vec![ComparisonOp::LessEqual, ComparisonOp::LessEqual],
+      ),
+      "ArcCos" => cmp(
+        vec![Expr::Integer(0), y.clone(), id_expr("Pi")],
+        vec![ComparisonOp::LessEqual, ComparisonOp::LessEqual],
+      ),
+      "ArcCosh" => y_ge(Expr::Integer(0)),
+      "ArcCot" => call(
+        "Or",
+        vec![
+          cmp(
+            vec![half_pi(-1)?, y.clone(), Expr::Integer(0)],
+            vec![ComparisonOp::Less, ComparisonOp::Less],
+          ),
+          half_open(Expr::Integer(0), half_pi(1)?),
+        ],
+      ),
+      "ArcSec" => call(
+        "Or",
+        vec![
+          call(
+            "Inequality",
+            vec![
+              Expr::Integer(0),
+              id_expr("LessEqual"),
+              y.clone(),
+              id_expr("Less"),
+              half_pi(1)?,
+            ],
+          ),
+          half_open(half_pi(1)?, id_expr("Pi")),
+        ],
+      ),
+      "Sign" => call(
+        "Or",
+        [-1, 0, 1]
+          .into_iter()
+          .map(|v| {
+            cmp(vec![y.clone(), Expr::Integer(v)], vec![ComparisonOp::Equal])
+          })
+          .collect(),
+      ),
+      "Floor" | "Ceiling" | "Round" | "IntegerPart" => {
+        call("Element", vec![y, id_expr("Integers")])
+      }
+      "Erf" => cmp(
+        vec![Expr::Integer(-1), y.clone(), Expr::Integer(1)],
+        vec![ComparisonOp::Less, ComparisonOp::Less],
+      ),
+      "LogisticSigmoid" => cmp(
+        vec![Expr::Integer(0), y.clone(), Expr::Integer(1)],
+        vec![ComparisonOp::Less, ComparisonOp::Less],
+      ),
       "Sqrt" | "Abs" => y_ge(Expr::Integer(0)),
       "Exp" => cmp(
         vec![y.clone(), Expr::Integer(0)],
@@ -68,13 +177,28 @@ pub fn function_range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // E^x (Power form)
   let is_x = |e: &Expr| matches!(e, Expr::Identifier(v) if *v == x_var);
   if let Some((base, exp)) = as_power(f) {
-    if matches!(&base, Expr::Identifier(n) | Expr::Constant(n) if n == "E")
-      && is_x(&exp)
+    if is_x(&exp)
+      && crate::functions::math_ast::try_eval_to_f64(&base)
+        .is_some_and(|b| b > 0.0 && b != 1.0)
     {
       return Ok(cmp(
         vec![y.clone(), Expr::Integer(0)],
         vec![ComparisonOp::Greater],
       ));
+    }
+    // x^-k misses 0, and the negative values for an even k.
+    if is_x(&base)
+      && let Expr::Integer(k @ ..=-1) = &exp
+    {
+      let against = |op| cmp(vec![y.clone(), Expr::Integer(0)], vec![op]);
+      return Ok(if k % 2 == 0 {
+        against(ComparisonOp::Greater)
+      } else {
+        call(
+          "Or",
+          vec![against(ComparisonOp::Less), against(ComparisonOp::Greater)],
+        )
+      });
     }
     // Sqrt[x] evaluates to Power[x, 1/2] before dispatch
     if is_x(&base)
