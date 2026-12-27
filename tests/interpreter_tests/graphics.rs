@@ -107984,3 +107984,135 @@ mod derivative_prime_marks {
     );
   }
 }
+
+/// Per-cell `Grid` rules may count positions from the end of an axis.
+mod grid_rules_with_negative_positions {
+  use super::*;
+
+  const CELLS: &str = "{{a, b, c}, {d, e, f}}";
+
+  fn grid(opts: &str) -> String {
+    export_svg(&format!("Grid[{CELLS}, {opts}]"))
+  }
+
+  fn outlines(svg: &str) -> usize {
+    svg.matches("fill=\"none\" stroke=").count()
+  }
+
+  /// `Frame -> {None, None, {{rows, cols} -> True, …}}` outlines each block,
+  /// with `{1, -1}` covering the whole axis.
+  #[test]
+  fn frame_blocks() {
+    let svg = grid(
+      "Frame -> {None, None, {{{1, 1}, {1, -1}} -> True, \
+       {{1, -1}, {1, 1}} -> True, {{1, -1}, {1, -1}} -> True}}",
+    );
+    assert_eq!(outlines(&svg), 3, "{svg}");
+    assert_eq!(
+      svg,
+      grid(
+        "Frame -> {None, None, {{{1, 1}, {1, 3}} -> True, \
+         {{1, 2}, {1, 1}} -> True, {{1, 2}, {1, 3}} -> True}}"
+      )
+    );
+  }
+
+  #[test]
+  fn background_cells() {
+    let svg = grid("Background -> {None, None, {{2, -1} -> Red}}");
+    assert!(svg.contains("fill=\"rgb(255,0,0)\""), "{svg}");
+    assert_eq!(svg, grid("Background -> {None, None, {{2, 3} -> Red}}"));
+  }
+
+  #[test]
+  fn item_style_and_alignment_cells() {
+    let svg = grid("ItemStyle -> {None, None, {{-1, -2} -> Bold}}");
+    assert!(svg.contains("bold"), "{svg}");
+    assert_eq!(svg, grid("ItemStyle -> {None, None, {{2, 2} -> Bold}}"));
+    assert_eq!(
+      grid("Alignment -> {Center, Center, {{-2, -3} -> Left}}"),
+      grid("Alignment -> {Center, Center, {{1, 1} -> Left}}")
+    );
+  }
+
+  /// A position before the first row names no cell.
+  #[test]
+  fn position_outside_the_grid_is_ignored() {
+    let svg =
+      grid("Background -> {None, None, {{-3, 1} -> Red, {0, 1} -> Red}}");
+    assert!(!svg.contains("rgb(255,0,0)"), "{svg}");
+  }
+}
+
+/// The font styles of the default stylesheet that only name a face.
+mod font_style_names {
+  use super::*;
+
+  #[test]
+  fn names_stand_for_their_font_directives() {
+    for (name, directives) in [
+      ("TR", "FontFamily -> \"Times\""),
+      ("TI", "FontFamily -> \"Times\", Italic"),
+      ("TB", "FontFamily -> \"Times\", Bold"),
+      ("TBI", "FontFamily -> \"Times\", Bold, Italic"),
+      ("MB", "FontFamily -> \"Courier\", Bold"),
+      ("SO", "FontFamily -> \"Helvetica\", Italic"),
+    ] {
+      for content in ["\"abc\"", "Column[{\"a\", x^2/3}]"] {
+        assert_eq!(
+          export_svg(&format!("Style[{content}, \"{name}\", 16]")),
+          export_svg(&format!("Style[{content}, {directives}, 16]")),
+          "{name} on {content}"
+        );
+      }
+    }
+  }
+
+  #[test]
+  fn roman_style_is_set_in_a_serif_face() {
+    let svg = export_svg("Style[Column[{\"a\", \"b\"}], \"TR\", 16]");
+    assert_eq!(
+      svg.matches("font-family=\"Times, serif\"").count(),
+      2,
+      "{svg}"
+    );
+  }
+
+  /// An explicit family overrides the named style on either side of it.
+  #[test]
+  fn explicit_family_wins() {
+    let want = export_svg("Style[\"abc\", FontFamily -> \"Courier\"]");
+    for style in [
+      "\"TR\", FontFamily -> \"Courier\"",
+      "FontFamily -> \"Courier\", \"TR\"",
+      "{FontFamily -> \"Courier\", \"TR\"}",
+    ] {
+      assert_eq!(export_svg(&format!("Style[\"abc\", {style}]")), want);
+    }
+  }
+
+  /// The expression itself keeps the name it was written with.
+  #[test]
+  fn expression_keeps_the_name() {
+    assert_eq!(
+      interpret("ToString[Style[x, \"TR\"], InputForm]").unwrap(),
+      "Style[x, \"TR\"]"
+    );
+  }
+}
+
+/// `Text[…]` resets the weight and slant around it, also for a `Row` laid
+/// out as a picture; the size still reaches it.
+#[test]
+fn style_around_text_row_keeps_its_plain_face() {
+  for wrap in ["{}", "Column[{ {} }]"] {
+    let show = |e: &str| export_svg(&wrap.replace("{}", e));
+    let text = "Text[Row[{\"end of \", \"part\"}]]";
+    let svg = show(&format!("Style[{text}, 20, Bold]"));
+    assert!(svg.contains("font-size=\"20\""), "{svg}");
+    assert!(!svg.contains("font-weight=\"bold\""), "{svg}");
+    // A weight set inside the `Text` still applies.
+    let svg = show("Text[Style[Row[{\"end of \", \"part\"}], Bold]]");
+    assert!(svg.contains("font-weight=\"bold\""), "{svg}");
+  }
+}

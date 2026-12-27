@@ -22512,17 +22512,13 @@ fn render_primitive_smoothing_as_given(
         // It is measured like the box the offset positions, with scripts
         // at their reduced size and their markers drawing nothing, so a
         // panel never reaches past that box over what the label points at.
-        let glyphs_w = styled_text_width(
-          text,
-          styled_ranges,
-          fs,
-          box_line_em,
-          |_| 1.0,
-        ) * if style.font_weight == "bold" {
-          crate::functions::plot_padding::BOLD_WIDTH_SCALE
-        } else {
-          1.0
-        };
+        let glyphs_w =
+          styled_text_width(text, styled_ranges, fs, box_line_em, |_| 1.0)
+            * if style.font_weight == "bold" {
+              crate::functions::plot_padding::BOLD_WIDTH_SCALE
+            } else {
+              1.0
+            };
         let (m_left, m_right, m_bottom, m_top) =
           frame.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |f| f.margins);
         let panel_w = glyphs_w + m_left + m_right;
@@ -43279,16 +43275,94 @@ fn is_traditional_form_with_extras(expr: &Expr) -> bool {
     if name == "TraditionalForm" && args.len() > 1)
 }
 
+/// The directives of the font styles in Wolfram's default stylesheet that
+/// name nothing but a face: `"TR"` is Times Roman, `"TI"` its italic, `"TB"`
+/// its bold and `"TBI"` both; `"M…"` and `"S…"` are the same faces of the
+/// monospaced and the sans-serif family, whose slanted ones end in `O`.
+fn font_style_directives(name: &str) -> Option<Vec<Expr>> {
+  let (family, bold, italic) = match name {
+    "TR" => ("Times", false, false),
+    "TI" => ("Times", false, true),
+    "TB" => ("Times", true, false),
+    "TBI" => ("Times", true, true),
+    "MR" => ("Courier", false, false),
+    "MO" => ("Courier", false, true),
+    "MB" => ("Courier", true, false),
+    "MBO" => ("Courier", true, true),
+    "SR" => ("Helvetica", false, false),
+    "SO" => ("Helvetica", false, true),
+    "SB" => ("Helvetica", true, false),
+    "SBO" => ("Helvetica", true, true),
+    _ => return None,
+  };
+  let mut directives = vec![rule_expr(id_expr("FontFamily"), str_expr(family))];
+  if bold {
+    directives.push(id_expr("Bold"));
+  }
+  if italic {
+    directives.push(id_expr("Italic"));
+  }
+  Some(directives)
+}
+
+/// Whether a `Style` directive is the name of a font style (see
+/// [`font_style_directives`]).
+fn is_font_style_name(d: &Expr) -> bool {
+  matches!(d, Expr::String(s) if font_style_directives(s).is_some())
+}
+
+/// The directives of `Style[content, directives…]` with the names of font
+/// styles written out as the font directives they stand for. Like every
+/// named style they are the base the explicit directives sit on, so they go
+/// first. `None` when there is none.
+fn font_style_names_written_out(directives: &[Expr]) -> Option<Vec<Expr>> {
+  let flat = splice_directives(directives);
+  if !flat.iter().any(|d| is_font_style_name(d)) {
+    return None;
+  }
+  let (named, rest): (Vec<&Expr>, Vec<&Expr>) =
+    flat.into_iter().partition(|d| is_font_style_name(d));
+  Some(
+    named
+      .into_iter()
+      .filter_map(|d| match d {
+        Expr::String(s) => font_style_directives(s),
+        _ => None,
+      })
+      .flatten()
+      .chain(rest.into_iter().cloned())
+      .collect(),
+  )
+}
+
+/// Whether `args` are those of a `Style[Text[e], …]` that asks for a weight
+/// or slant. `Text[…]` sets its content in its own text style, which resets
+/// both: Wolfram draws `Style[Text["a"], 14, Bold]` plain, at 14 points. (A
+/// `Pane` in the `Text` lays its content out on its own and keeps the face.)
+fn styles_face_of_text(args: &[Expr]) -> bool {
+  matches!(args.first(), Some(Expr::FunctionCall { name, args: text })
+    if name == "Text"
+      && text.len() == 1
+      && !matches!(&text[0], Expr::FunctionCall { name, .. } if name == "Pane"))
+    && args[1..].iter().any(is_font_face_directive)
+}
+
 /// Whether `expr` is a style wrapper the display paths do not handle as
 /// spelled: a `StyleForm`, a `Style` carrying a directive that selects
-/// traditional typesetting, or a `TraditionalForm` with extra arguments.
+/// traditional typesetting or names a font style, a `Style` giving a
+/// `Text[…]` a face it does not take, or a `TraditionalForm` with extra
+/// arguments.
 fn is_respelled_style(expr: &Expr) -> bool {
   is_traditional_form_with_extras(expr)
     || matches!(expr, Expr::FunctionCall { name, args }
       if !args.is_empty()
         && (name == "StyleForm"
           || (name == "Style"
-            && args[1..].iter().any(is_traditional_form_directive))))
+            && (args[1..].iter().any(is_traditional_form_directive)
+              || splice_directives(&args[1..])
+                .into_iter()
+                .any(is_font_style_name)
+              || styles_face_of_text(args)))))
 }
 
 /// Whether `expr` holds a style wrapper for [`style_forms_as_style`] to
@@ -43319,7 +43393,9 @@ fn holds_respelled_style(expr: &Expr) -> bool {
 /// the `Style[…]` it is an older spelling of, and a `Style` whose
 /// directives select traditional typesetting becomes a `Style` of
 /// `TraditionalForm[…]` (see [`style_form_name_as_wrapper`]), and a
-/// `TraditionalForm[e, extra…]` becomes `TraditionalForm[e]`. The display
+/// `TraditionalForm[e, extra…]` becomes `TraditionalForm[e]`. Font styles
+/// given by name (`"TR"`) are written out as their directives, and the
+/// weight and slant a `Text[…]` does not take are dropped. The display
 /// entry points run this once so that no layout path needs its own case
 /// for either.
 pub(crate) fn style_forms_as_style(expr: &Expr) -> Option<Expr> {
@@ -43336,10 +43412,17 @@ pub(crate) fn style_forms_as_style(expr: &Expr) -> Option<Expr> {
         crate::functions::string_ast::map_expr_tree(&args[0], &respell),
       ));
     }
+    let text_face = styles_face_of_text(args);
+    let directives = font_style_names_written_out(&args[1..])
+      .unwrap_or_else(|| args[1..].to_vec());
     let styled = Expr::FunctionCall {
       name: "Style".to_string(),
-      args: args
-        .iter()
+      args: std::iter::once(&args[0])
+        .chain(
+          directives
+            .iter()
+            .filter(|d| !(text_face && is_font_face_directive(d))),
+        )
         .map(|a| crate::functions::string_ast::map_expr_tree(a, &respell))
         .collect(),
     };
@@ -45825,34 +45908,41 @@ fn bg_spec_items(expr: &Expr) -> Option<Vec<Expr>> {
 }
 
 /// A 1-indexed row/column position from a `Background -> {…, {{i, j} ->
-/// color, ...}}` explicit cell rule.
-fn grid_bg_index(expr: &Expr) -> Option<usize> {
-  match expr {
-    Expr::Integer(n) if *n >= 1 => Some(*n as usize),
-    _ => None,
-  }
+/// color, ...}}` explicit cell rule. A negative position counts from the
+/// end of the axis, which holds `len` rows or columns: `-1` is the last one.
+fn grid_bg_index(expr: &Expr, len: usize) -> Option<usize> {
+  let Expr::Integer(n) = expr else {
+    return None;
+  };
+  let index = if *n < 0 { len as i128 + 1 + n } else { *n };
+  usize::try_from(index).ok().filter(|i| *i >= 1)
 }
 
 /// An inclusive 1-indexed span from a cell-rule position: a single index
 /// `i`, or a range `{from, to}` covering rows or columns `from` through `to`.
-fn grid_bg_range(expr: &Expr) -> Option<(usize, usize)> {
+fn grid_bg_range(expr: &Expr, len: usize) -> Option<(usize, usize)> {
   match expr {
     Expr::List(r) if r.len() == 2 => {
-      let (a, b) = (grid_bg_index(&r[0])?, grid_bg_index(&r[1])?);
+      let (a, b) = (grid_bg_index(&r[0], len)?, grid_bg_index(&r[1], len)?);
       (a <= b).then_some((a, b))
     }
-    other => grid_bg_index(other).map(|i| (i, i)),
+    other => grid_bg_index(other, len).map(|i| (i, i)),
   }
 }
 
 /// The `(rows, columns)` block named by the left side of a per-cell
 /// `{rows, columns} -> value` rule in a `Grid` `Background`, `Frame` or
-/// `ItemStyle` spec.
-fn grid_rule_block(pattern: &Expr) -> Option<((usize, usize), (usize, usize))> {
+/// `ItemStyle` spec of a grid of `n_rows` by `n_cols` cells.
+fn grid_rule_block(
+  pattern: &Expr,
+  n_rows: usize,
+  n_cols: usize,
+) -> Option<((usize, usize), (usize, usize))> {
   match pattern {
-    Expr::List(pos) if pos.len() == 2 => {
-      Some((grid_bg_range(&pos[0])?, grid_bg_range(&pos[1])?))
-    }
+    Expr::List(pos) if pos.len() == 2 => Some((
+      grid_bg_range(&pos[0], n_rows)?,
+      grid_bg_range(&pos[1], n_cols)?,
+    )),
     _ => None,
   }
 }
@@ -46075,7 +46165,8 @@ fn item_style_directives(
         pattern,
         replacement,
       } = rule
-        && let Some(((r0, r1), (c0, c1))) = grid_rule_block(pattern)
+        && let Some(((r0, r1), (c0, c1))) =
+          grid_rule_block(pattern, n_rows, n_cols)
         && (r0..=r1).contains(&i)
         && (c0..=c1).contains(&j)
       {
@@ -47861,6 +47952,8 @@ fn grid_svg_styled_internal_reporting(
   let mut col_align_chars_start: Vec<char> = Vec::new();
   let mut col_align_chars_repeating: Vec<char> = Vec::new();
   let char_of = |e: &Expr| alignment_char(e).unwrap_or('.');
+  let n_rows = rows.len();
+  let n_cols = rows.iter().map(Vec::len).max().unwrap_or(0);
   for raw_opt in &args[1..] {
     let mut opt =
       evaluate_expr_to_expr(raw_opt).unwrap_or_else(|_| raw_opt.clone());
@@ -47913,7 +48006,7 @@ fn grid_svg_styled_internal_reporting(
                   replacement: flag,
                 } = rule
                   && matches!(flag.as_ref(), Expr::Identifier(v) if v == "True")
-                  && let Some(block) = grid_rule_block(pattern)
+                  && let Some(block) = grid_rule_block(pattern, n_rows, n_cols)
                 {
                   cell_frames.push((block, None));
                 }
@@ -48137,7 +48230,8 @@ fn grid_svg_styled_internal_reporting(
                   pattern,
                   replacement: color_expr,
                 } = rule
-                  && let Some(((r0, r1), (c0, c1))) = grid_rule_block(pattern)
+                  && let Some(((r0, r1), (c0, c1))) =
+                    grid_rule_block(pattern, n_rows, n_cols)
                   && let Some(color) = parse_bg_color(color_expr)
                 {
                   for i in r0..=r1 {
@@ -48189,7 +48283,9 @@ fn grid_svg_styled_internal_reporting(
               else {
                 continue;
               };
-              let Some(((r0, r1), (c0, c1))) = grid_rule_block(pattern) else {
+              let Some(((r0, r1), (c0, c1))) =
+                grid_rule_block(pattern, n_rows, n_cols)
+              else {
                 continue;
               };
               let (h, v) = match align.as_ref() {
@@ -48438,8 +48534,6 @@ fn grid_svg_styled_internal_reporting(
   cell_frames.extend(item_frames);
 
   if let Some(specs) = &item_style_spec {
-    let n_rows = rows.len();
-    let n_cols = rows.iter().map(Vec::len).max().unwrap_or(0);
     for (i, row) in rows.iter_mut().enumerate() {
       for (j, cell) in row.iter_mut().enumerate() {
         // A span marker is no item of its own: styled, it would stop
@@ -51453,15 +51547,22 @@ fn fill_bare_picture(svg: &str) -> String {
     }
     let root = &head[head.rfind("<svg ")?..];
     let area = &svg[clip..];
-    let area = &area[area.find("<rect x=\"0\" y=\"0\" ")?..];
+    let area = &area[area.find("<rect ")?..];
     let number = |attr: Option<&str>| attr?.parse::<f64>().ok();
     // The clip is in the picture's own units, which a magnified one is not
     // shown at.
     let mut view_box = find_svg_attr(root, "viewBox")?.split_whitespace();
     let (w, h) = (number(view_box.nth(2))?, number(view_box.next())?);
     let area = &area[..area.find('>')?];
-    let area_w = number(find_svg_attr(area, " width"))?;
-    let area_h = number(find_svg_attr(area, " height"))?;
+    // The clip of an explicit range reaches a little past each edge of the
+    // drawing area; one that starts inside the area belongs to a picture
+    // narrower than its box, which is no bare one.
+    let extent = |start: &str, size: &str| -> Option<f64> {
+      let start = number(find_svg_attr(area, start))?;
+      let size = number(find_svg_attr(area, size))?;
+      (start <= 0.0).then_some(size + 2.0 * start)
+    };
+    let (area_w, area_h) = (extent(" x", " width")?, extent(" y", " height")?);
     // The height of a picture is rounded to whole points, so its margin is
     // only one point up to that rounding.
     let is_bare =
