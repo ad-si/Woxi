@@ -628,10 +628,19 @@ pub fn which_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// While[test, body] or While[test] - While loop
 /// Single-arg form: evaluates test repeatedly (do-while pattern with side effects)
 pub fn while_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  loop_with_test("While", args)
+}
+
+/// `Until[test, body]` evaluates `test` after each `body`, until it is `True`.
+pub fn until_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  loop_with_test("Until", args).map(crate::evaluator::take_return)
+}
+
+fn loop_with_test(name: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
-    return Err(InterpreterError::EvaluationError(
-      "While expects 1 or 2 arguments".into(),
-    ));
+    return Err(InterpreterError::EvaluationError(format!(
+      "{name} expects 1 or 2 arguments"
+    )));
   }
 
   // Safety cap to catch runaway loops in interactive use. Wolframscript
@@ -641,44 +650,43 @@ pub fn while_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // trips) aren't truncated, while a true infinite loop still terminates
   // eventually instead of hanging the host.
   const MAX_ITERATIONS: usize = 1_000_000_000;
+  let until = name == "Until";
   let mut iterations: usize = 0;
 
   loop {
-    let test = match evaluate_expr_to_expr(&args[0]) {
-      Err(InterpreterError::BreakSignal | InterpreterError::ContinueSignal) => {
+    // `While` runs the body only while the test is literally `True`. Any
+    // other result (`False`, a number, an unassigned symbol) ends the loop
+    // quietly; `Until` goes on with them, and runs its body first.
+    if !until || iterations > 0 {
+      let test = match evaluate_expr_to_expr(&args[0]) {
+        Err(
+          InterpreterError::BreakSignal | InterpreterError::ContinueSignal,
+        ) => {
+          break;
+        }
+        other => other?,
+      };
+      if (as_bool(&test) == Some(true)) == until {
         break;
       }
-      other => other?,
-    };
-    match as_bool(&test) {
-      Some(true) => {
-        if args.len() == 2 {
-          match evaluate_expr_to_expr(&args[1]) {
-            // A nested Block/Module/While/For already turned a `Return` into
-            // the literal `Return[val]`; pass it up instead of looping on.
-            Ok(val) if crate::evaluator::is_literal_return(&val) => {
-              return Ok(val);
-            }
-            Ok(_) => {}
-            Err(InterpreterError::BreakSignal) => break,
-            Err(InterpreterError::ContinueSignal) => {}
-            Err(InterpreterError::ReturnValue(val)) => {
-              return Ok(call1("Return", *val));
-            }
-            Err(e) => return Err(e),
-          }
+    }
+    if args.len() == 2 {
+      match evaluate_expr_to_expr(&args[1]) {
+        // A `Return` ends the loop and is passed up.
+        Ok(val) if crate::evaluator::is_literal_return(&val) => {
+          return Ok(val);
         }
-        iterations += 1;
-        if iterations >= MAX_ITERATIONS {
-          return Err(InterpreterError::EvaluationError(
-            "While: maximum iterations exceeded".into(),
-          ));
-        }
+        Ok(_) => {}
+        Err(InterpreterError::BreakSignal) => break,
+        Err(InterpreterError::ContinueSignal) => {}
+        Err(e) => return Err(e),
       }
-      // `While` runs the body only while the test is literally `True`.
-      // Any other result — `False`, a number, an unassigned symbol — ends
-      // the loop quietly, exactly as wolframscript does.
-      _ => break,
+    }
+    iterations += 1;
+    if iterations >= MAX_ITERATIONS {
+      return Err(InterpreterError::EvaluationError(format!(
+        "{name}: maximum iterations exceeded"
+      )));
     }
   }
 

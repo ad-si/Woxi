@@ -2398,6 +2398,18 @@ fn roots_of_equation(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Roots expects at least 2 arguments".into(),
     ));
   }
+  // Nothing solves for what is no variable.
+  if args.len() == 2
+    && crate::functions::calculus_ast::is_invalid_variable(&args[1])
+  {
+    crate::functions::calculus_ast::emit_invalid_variable("General", &args[1]);
+    let equation = matches!(&args[0], Expr::Comparison { .. });
+    return Ok(if equation {
+      bool_expr(false)
+    } else {
+      unevaluated("Roots", args)
+    });
+  }
   // Only an equation (or a disjunction of them) has roots.
   let is_equation = matches!(&args[0], Expr::Comparison { operators, .. }
       if operators.iter().all(|op| matches!(op, crate::syntax::ComparisonOp::Equal)))
@@ -4104,6 +4116,37 @@ pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .or_else(|| super::solve_periodic::solve_mixed_product(args))
   {
     return Ok(with_logarithms_of_primes(solutions, false));
+  }
+  // Several equations without any of the variables have no solutions.
+  if let [system, vars] = args {
+    let equations: Vec<Expr> = match system {
+      Expr::List(items) => items.to_vec(),
+      Expr::FunctionCall { name, args } if name == "And" => args.to_vec(),
+      _ => Vec::new(),
+    };
+    let vars: Vec<&Expr> = match vars {
+      Expr::List(items) => items.iter().collect(),
+      one => vec![one],
+    };
+    if equations.len() > 1
+      && !vars.is_empty()
+      && vars.iter().all(|v| matches!(v, Expr::Identifier(_)))
+      && equations.iter().all(|e| {
+        (matches!(e, Expr::Comparison { operators, .. }
+          if matches!(operators[..], [ComparisonOp::Equal]))
+          || matches!(e, Expr::Identifier(s) if s == "True"))
+          && !vars.iter().any(|v| {
+            matches!(v, Expr::Identifier(name)
+              if crate::functions::polynomial_ast::contains_var(e, name))
+          })
+      })
+      && equations.iter().any(|e| {
+        matches!(e, Expr::Comparison { operands, .. }
+          if !crate::evaluator::expr_equal(&operands[0], &operands[1]))
+      })
+    {
+      return Ok(Expr::List(Vec::new().into()));
+    }
   }
   let solved = solve_ast_unchecked(args)?;
   // With parameters, roots of an irreducible polynomial of degree 5 or more.

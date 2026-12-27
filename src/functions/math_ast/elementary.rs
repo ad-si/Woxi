@@ -2868,6 +2868,22 @@ pub fn round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       );
     }
 
+    // So does a step that only is a number of machine precision, whose
+    // zero parts stay.
+    if let Some((_, im)) = try_extract_complex_float(&eval_a)
+      && im != 0.0
+      && let Some((x, _)) = try_extract_complex_float(&eval_x)
+    {
+      let (re, im) = try_extract_complex_float(&eval_a).unwrap_or((0.0, im));
+      let size = re * re + im * im;
+      let (qr, qi) = (x * re / size, -x * im / size);
+      let (nr, ni) = (qr.round_ties_even(), qi.round_ties_even());
+      return Ok(super::numeric_utils::machine_complex_result(
+        re * nr - im * ni + 0.0,
+        re * ni + im * nr + 0.0,
+      ));
+    }
+
     // A Rational step: a * Round[x/a], exact like the step.
     if let Expr::FunctionCall { name, args: rargs } = &eval_a
       && name == "Rational"
@@ -4445,7 +4461,15 @@ pub fn cube_root_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(rejected) = reject_non_real_base("CubeRoot", args) {
     return Ok(rejected);
   }
-  surd_ast(&[args[0].clone(), Expr::Integer(3)])
+  let root = surd_ast(&[args[0].clone(), Expr::Integer(3)])?;
+  // A call that nothing came out of stays under its own name.
+  if matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Times")
+    && matches!(&root, Expr::FunctionCall { name, args: parts }
+      if name == "Surd" && crate::evaluator::expr_equal(&parts[0], &args[0]))
+  {
+    return Ok(unevaluated("CubeRoot", args));
+  }
+  Ok(root)
 }
 
 // ─── Subdivide ─────────────────────────────────────────────────────
@@ -4822,6 +4846,17 @@ pub fn find_divisions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return unevaluated();
   };
   let (min, max) = (rat_reduce(min.0, min.1), rat_reduce(max.0, max.1));
+  // The ends may come in either order, and a single point is its own division.
+  if min == max && matches!(range[0], Expr::Integer(_)) {
+    return Ok(Expr::List(vec![range[0].clone()].into()));
+  }
+  if rat_to_f64(min) > rat_to_f64(max) {
+    let mut swapped = args.to_vec();
+    let mut ends = range.to_vec();
+    ends.swap(0, 1);
+    swapped[0] = Expr::List(ends.into());
+    return find_divisions_ast(&swapped);
+  }
 
   // A symbolic spacing unit such as Pi: the divisions are integer multiples
   // of it, chosen in units of dx.

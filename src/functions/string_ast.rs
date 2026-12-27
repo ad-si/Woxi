@@ -6232,6 +6232,28 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::String(lines.join("\n")));
   }
 
+  // A base that is none is reported when it is displayed.
+  if let Expr::FunctionCall { name, args: parts } = &args[0]
+    && name == "BaseForm"
+    && !is_input_form
+    && let [_, base] = &parts[..]
+    && !matches!(base, Expr::Integer(2..=36))
+  {
+    crate::emit_message(&if matches!(base, Expr::Integer(1..)) {
+      crate::syntax::format_message_slots(
+        "BaseForm::basf: Requested base {} should be an integer between 2 \
+         and 36.",
+        &[base],
+      )
+    } else {
+      crate::syntax::format_message_slots(
+        "BaseForm::intpm: Positive machine-sized integer expected at \
+         position 2 in {}.",
+        &[&args[0]],
+      )
+    });
+  }
+
   // BaseForm[n, b] — render the integer n in base b with the base shown as a
   // subscript on the line below (e.g. `ff` over `  16`). Base 10 shows no
   // subscript. Negative numbers keep their sign on the digit line.
@@ -12223,6 +12245,12 @@ pub fn string_pad_left_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // StringPadLeft::stringnz and returns the call unevaluated for anything
   // else (empty string, a number, a list), even when the result would be a
   // pure truncation, so validate before threading or padding.
+  // (An invalid length is reported first.)
+  if args.len() == 3
+    && let Err(call) = string_pad_length("StringPadLeft", args)
+  {
+    return Ok(call);
+  }
   if args.len() == 3 && !matches!(&args[2], Expr::String(p) if !p.is_empty()) {
     let call = unevaluated("StringPadLeft", args);
     crate::emit_message(&crate::syntax::format_message_pieces(&[
@@ -12300,6 +12328,12 @@ pub fn string_pad_right_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // StringPadRight::stringnz and returns the call unevaluated for anything
   // else (empty string, a number, a list), even when the result would be a
   // pure truncation, so validate before threading or padding.
+  // (An invalid length is reported first.)
+  if args.len() == 3
+    && let Err(call) = string_pad_length("StringPadRight", args)
+  {
+    return Ok(call);
+  }
   if args.len() == 3 && !matches!(&args[2], Expr::String(p) if !p.is_empty()) {
     let call = unevaluated("StringPadRight", args);
     crate::emit_message(&crate::syntax::format_message_pieces(&[

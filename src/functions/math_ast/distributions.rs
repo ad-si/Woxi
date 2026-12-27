@@ -1348,6 +1348,26 @@ pub fn hazard_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       );
       return on(value, "GreaterEqual", m.clone());
     }
+    ("BenfordDistribution", [b]) => {
+      let log = |e: Expr| call1("Log", e);
+      let value = div2(
+        log(plus2(int(1), pow2(x.clone(), int(-1)))),
+        log(div2(b.clone(), x.clone())),
+      );
+      return eval(&piecewise(
+        vec![(
+          value,
+          Expr::Comparison {
+            operands: vec![int(1), x.clone(), b.clone()],
+            operators: vec![
+              crate::syntax::ComparisonOp::LessEqual,
+              crate::syntax::ComparisonOp::Less,
+            ],
+          },
+        )],
+        int(0),
+      ));
+    }
     ("GumbelDistribution", [a, b]) => {
       let phase = div2(minus2(x.clone(), a.clone()), b.clone());
       return eval(&div2(pow2(id_expr("E"), phase), b.clone()));
@@ -1395,6 +1415,16 @@ pub fn hazard_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && matches!(pdf_ast(args)?, Expr::Integer(0))
   {
     return Ok(int(0));
+  }
+  // At an inexact point the quotient is a number.
+  if matches!(x, Expr::Real(_)) && dist_name != "ReliabilityDistribution" {
+    let density = pdf_ast(args)?;
+    let survival = survival_function_ast(args)?;
+    if try_eval_to_f64(&density).is_some()
+      && try_eval_to_f64(&survival).is_some_and(|s| s != 0.0)
+    {
+      return eval(&div2(density, survival));
+    }
   }
 
   if !matches!(
@@ -15388,6 +15418,24 @@ fn data_distribution_pdf_cdf(
   x: &Expr,
   cumulative: bool,
 ) -> Option<Expr> {
+  // Up to a symbol: the weights of the values that turn out not to be above.
+  if cumulative
+    && !crate::functions::predicate_ast::is_numeric_q(x)
+    && !matches!(x, Expr::List(_))
+  {
+    let (weights, values) = empirical_points(dargs)?;
+    let terms = weights
+      .into_iter()
+      .zip(values)
+      .map(|(w, v)| {
+        times2(
+          w,
+          call1("Boole", comparison(v, ComparisonOp::LessEqual, x.clone())),
+        )
+      })
+      .collect();
+    return eval(&plus(terms)).ok();
+  }
   // Exact data gives an exact probability, also at a machine point.
   let Some((weights, values)) = data_distribution_parts(dargs) else {
     return data_distribution_pdf_cdf_numeric(dargs, x, cumulative);

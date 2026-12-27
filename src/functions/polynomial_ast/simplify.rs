@@ -5721,6 +5721,7 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   crate::evaluator::check_limits()?;
   let assumed = finishing_passes(assumed);
   let assumed = settle_quotient_form(&args[0], assumed);
+  let assumed = with_unit_denominator_inverted(&assumed).unwrap_or(assumed);
   let assumed = current_assumptions()
     .and_then(|a| merge_positive_logs(&assumed, &extract_assumption_info(&a)))
     .unwrap_or(assumed);
@@ -5732,6 +5733,64 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return crate::evaluator::evaluate_expr_to_expr(&assumed).or(Ok(assumed));
   }
   Ok(assumed)
+}
+
+/// `c/(p + q Sqrt[d])` as `c (p - q Sqrt[d])` or its negative when
+/// `p^2 - q^2 d` is 1 or -1 and the product is simpler:
+/// `a/(1 + Sqrt[2])` is `(-1 + Sqrt[2])*a`.
+fn with_unit_denominator_inverted(e: &Expr) -> Option<Expr> {
+  let (num, den) = super::together::extract_num_den(e);
+  let factors = super::together::flatten_times_args(std::slice::from_ref(&den));
+  let (at, conjugate) = factors.iter().enumerate().find_map(|(i, f)| {
+    let terms = super::coefficient::collect_additive_terms(f);
+    let [a, b] = &terms[..] else {
+      return None;
+    };
+    let (p, root) = match (a, b) {
+      (Expr::Integer(p), root) | (root, Expr::Integer(p)) => (*p, root),
+      _ => return None,
+    };
+    let square = crate::evaluator::evaluate_expr_to_expr(&pow2(
+      root.clone(),
+      Expr::Integer(2),
+    ))
+    .ok()?;
+    let Expr::Integer(square) = square else {
+      return None;
+    };
+    let norm = p.checked_mul(p)?.checked_sub(square)?;
+    if norm.abs() != 1 {
+      return None;
+    }
+    // norm (p - root)
+    Some((
+      i,
+      plus(vec![
+        Expr::Integer(norm * p),
+        times2(Expr::Integer(-norm), root.clone()),
+      ]),
+    ))
+  })?;
+  let conjugate = crate::evaluator::evaluate_expr_to_expr(&conjugate).ok()?;
+  let mut rest = factors;
+  rest.remove(at);
+  let quotient = |conjugate: Expr, sign: i128| {
+    let mut parts = vec![conjugate, num.clone()];
+    if sign < 0 {
+      parts.insert(0, Expr::Integer(-1));
+    }
+    parts.extend(rest.iter().map(|f| pow2(f.clone(), Expr::Integer(-1))));
+    crate::evaluator::evaluate_expr_to_expr(&times(parts)).ok()
+  };
+  let negated = crate::evaluator::evaluate_expr_to_expr(&call1(
+    "Expand",
+    times2(Expr::Integer(-1), conjugate.clone()),
+  ))
+  .ok()?;
+  [quotient(conjugate, 1)?, quotient(negated, -1)?]
+    .into_iter()
+    .min_by_key(wl_simplify_count)
+    .filter(|best| wl_simplify_count(best) < wl_simplify_count(e))
 }
 
 /// The form of the quotient `result` that `Simplify[input]` gives when the

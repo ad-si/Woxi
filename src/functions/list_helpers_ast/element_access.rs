@@ -2751,10 +2751,13 @@ pub fn delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let len = items.len() as i128;
       if pos != 0 && (pos > len || pos < -len) {
         crate::emit_message(&crate::syntax::format_message_with_expr(
-          &if matches!(args[0], Expr::List(_)) {
-            format!("Delete::partw: Part {{{pos}}} of ")
-          } else {
+          // (A graph is an atom to Delete.)
+          &if matches!(&args[0], Expr::FunctionCall { name, .. }
+            if name == "Graph")
+          {
             format!("Delete::partw: Part {pos} of ")
+          } else {
+            format!("Delete::partw: Part {{{pos}}} of ")
           },
           &args[0],
           " does not exist.",

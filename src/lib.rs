@@ -112,8 +112,10 @@ pub enum InterpreterError {
   EmptyInput,
   #[error("Evaluation error: {0}")]
   EvaluationError(String),
+  /// `Return[value, head]`, on its way out to the nearest enclosing `head`.
+  /// (`Return[value]` is no signal: see `evaluator::take_return`.)
   #[error("Return")]
-  ReturnValue(Box<syntax::Expr>),
+  ReturnFrom(Box<syntax::Expr>, String),
   #[error("Break")]
   BreakSignal,
   #[error("Continue")]
@@ -3996,15 +3998,13 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
         let mut result_expr = match evaluator::evaluate_expr_to_expr(
           expr_to_eval,
         ) {
-          Err(InterpreterError::ReturnValue(val)) => {
+          Err(InterpreterError::ReturnFrom(val, _)) => {
             return_short_circuit = true;
             *val
           }
-          Ok(syntax::Expr::FunctionCall { ref name, ref args })
-            if name == "Return" && args.len() == 1 =>
-          {
+          Ok(ref returned) if evaluator::is_literal_return(returned) => {
             return_short_circuit = true;
-            args[0].clone()
+            evaluator::take_return(returned.clone())
           }
           Err(InterpreterError::Abort) => {
             return Ok("$Aborted".to_string());

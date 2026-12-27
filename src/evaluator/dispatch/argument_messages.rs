@@ -999,6 +999,12 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[bad],
       ))
     }
+    ("PolynomialReduce", [_, _, _, bad @ Expr::Integer(_)]) => {
+      Some(format_message_slots(
+        "General::ivar: {} is not a valid variable.",
+        &[bad],
+      ))
+    }
     ("PolynomialReduce", [_, _, vars, ..])
       if !super::arg_count::is_option_arg(vars) =>
     {
@@ -1021,6 +1027,258 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       Some(format_message_slots(
         "General::ivar: {} is not a valid variable.",
         &[bad],
+      ))
+    }
+    ("Partition", [Expr::List(_), _, _, overhang, ..])
+      if {
+        let bad = |e: &Expr| !matches!(e, Expr::Integer(n) if *n != 0);
+        match overhang {
+          Expr::List(items) if items.len() == 2 => {
+            items.iter().any(|e| match e {
+              Expr::List(each) => each.iter().any(bad),
+              e => bad(e),
+            })
+          }
+          Expr::List(_) | Expr::Rule { .. } => false,
+          e => bad(e),
+        }
+      } =>
+    {
+      Some(format_message_slots(
+        "Partition::ohp: Overhang parameters in {} must be nonzero \
+         machine-sized integers or lists of nonzero machine-sized integers.",
+        &[overhang],
+      ))
+    }
+    ("ProductLog", [branch, _])
+      if crate::functions::predicate_ast::is_numeric_q(branch)
+        && !matches!(branch, Expr::Integer(_))
+        && !matches!(branch, Expr::Real(k) if k.fract() == 0.0) =>
+    {
+      Some(format_message_slots(
+        "ProductLog::intm: Machine-sized integer expected at position 1 in {}.",
+        &[&call()],
+      ))
+    }
+    ("ContinuedFraction", [x] | [x, Expr::Integer(1..)])
+      if crate::functions::math_ast::try_extract_complex_f64(x)
+        .is_some_and(|(_, im)| im != 0.0) =>
+    {
+      Some(format_message_slots(
+        "ContinuedFraction::realx: The value {} is not a real number.",
+        &[x],
+      ))
+    }
+    ("IntegerDigits", [Expr::Integer(_), base, _])
+      if crate::functions::math_ast::try_extract_complex_f64(base)
+        .is_some_and(|(_, im)| im != 0.0) =>
+    {
+      Some(format_message_slots(
+        "IntegerDigits::ibase: Base {} is not an integer greater than 1.",
+        &[base],
+      ))
+    }
+    ("PowersRepresentations", [n, _, _])
+      if crate::functions::predicate_ast::is_numeric_q(n)
+        && !matches!(n, Expr::Integer(_) | Expr::BigInteger(_)) =>
+    {
+      Some(format_message_slots(
+        "PowersRepresentations::nint: The value {} for argument 1 must be an \
+         integer.",
+        &[n],
+      ))
+    }
+    ("PowersRepresentations", [_, k, _])
+      if crate::functions::predicate_ast::is_numeric_q(k)
+        && !matches!(k, Expr::Integer(0..)) =>
+    {
+      Some(format_message_slots(
+        "PowersRepresentations::pint: The value {} for argument 2 must be a \
+         non-negative integer.",
+        &[k],
+      ))
+    }
+    ("PowersRepresentations", [_, _, p])
+      if crate::functions::predicate_ast::is_numeric_q(p)
+        && !matches!(p, Expr::Integer(1..)) =>
+    {
+      Some(format_message_slots(
+        "PowersRepresentations::ppnt: The value {} of argument 3 must be a \
+         positive integer.",
+        &[p],
+      ))
+    }
+    ("RotationTransform", [Expr::List(pair)])
+      if let [u @ Expr::List(us), v @ Expr::List(vs)] = &pair[..]
+        && us.len() != vs.len() =>
+    {
+      Some(format_message_slots(
+        "RotationTransform::idim: {} and {} must have the same length.",
+        &[u, v],
+      ))
+    }
+    ("SolveValues", [system]) if !super::arg_count::is_option_arg(system) => {
+      Some(
+        "SolveValues::novars: No variables specified in SolveValues."
+          .to_string(),
+      )
+    }
+    ("ScalingTransform", [scale])
+      if matches!(scale, Expr::Integer(_) | Expr::Real(_)) =>
+    {
+      Some(format_message_slots(
+        "ScalingTransform::inpv: {} is not a vector.",
+        &[scale],
+      ))
+    }
+    ("MorphologicalComponents", [Expr::List(_), threshold])
+      if matches!(threshold, Expr::List(_) | Expr::Identifier(_)) =>
+    {
+      Some(format_message_slots(
+        "MorphologicalComponents::rthres: The specified threshold value {} \
+         should represent a real number.",
+        &[threshold],
+      ))
+    }
+    ("Div" | "Grad" | "Laplacian", [array @ Expr::List(_), Expr::List(_)])
+      if crate::functions::calculus_ast::is_ragged(array) =>
+    {
+      Some(format!("{name}::rect: Nonrectangular array encountered."))
+    }
+    ("DivideSides", [side])
+      if !matches!(side, Expr::Comparison { .. } | Expr::List(_))
+        && !matches!(side, Expr::FunctionCall { name, .. }
+          if crate::evaluator::is_builtin_symbol(name)) =>
+    {
+      Some(format_message_slots(
+        "DivideSides::eqin: {} should be an equation or an inequality.",
+        &[side],
+      ))
+    }
+    ("CrossingDetect", [data @ Expr::List(_), ..])
+      if crate::functions::calculus_ast::is_ragged(data) =>
+    {
+      Some(format_message_slots(
+        "CrossingDetect::arg1: The specified argument {} should be either an \
+         image or an array of rank 1, 2 or 3 with machine-sized numbers.",
+        &[data],
+      ))
+    }
+    ("Circumsphere" | "Insphere", [points @ Expr::List(rows)])
+      if rows.iter().all(|r| matches!(r, Expr::List(_)))
+        && crate::functions::calculus_ast::is_ragged(points) =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::spec: {{}} is not a valid {name} specification."),
+        &[points],
+      ))
+    }
+    ("LyapunovSolve", [matrix @ Expr::List(_), _])
+      if crate::functions::calculus_ast::is_ragged(matrix) =>
+    {
+      Some(format_message_slots(
+        "LyapunovSolve::matsq: Argument {} at position 1 is not a nonempty \
+         square matrix.",
+        &[matrix],
+      ))
+    }
+    ("LyapunovSolve", [_, matrix @ Expr::List(_)])
+      if crate::functions::calculus_ast::is_ragged(matrix) =>
+    {
+      Some(format_message_slots(
+        "LyapunovSolve::matrix: Argument {} at position 1 is not a nonempty \
+         rectangular matrix.",
+        &[matrix],
+      ))
+    }
+    (
+      "EmpiricalDistribution",
+      [
+        Expr::Rule {
+          pattern,
+          replacement,
+        },
+      ],
+    ) if let (Expr::List(weights), Expr::List(data)) =
+      (pattern.as_ref(), replacement.as_ref())
+      && weights.len() != data.len() =>
+    {
+      Some(format_message_slots(
+        "EmpiricalDistribution::wtspc: The argument at position {1, 1} in {} \
+         should be a vector of non-negative values with length equal to the \
+         data.",
+        &[&call()],
+      ))
+    }
+    ("Nearest", [data @ Expr::List(items)])
+      if items.iter().any(|i| {
+        !matches!(
+          i,
+          Expr::List(_) | Expr::Rule { .. } | Expr::RuleDelayed { .. }
+        )
+      }) && items.iter().any(|i| matches!(i, Expr::List(_))) =>
+    {
+      Some(format_message_slots(
+        "Nearest::near1: {} is neither a list of real points nor a valid \
+         list of rules.",
+        &[data],
+      ))
+    }
+    ("BooleanFunction", [Expr::Integer(_), count, Expr::List(_)])
+      if !matches!(count, Expr::Integer(_)) =>
+    {
+      Some(format_message_slots(
+        "BooleanFunction::bspec: {} is not a valid BooleanFunction \
+         specification.",
+        &[&call()],
+      ))
+    }
+    (
+      "CoordinateTransform",
+      [
+        Expr::Rule {
+          pattern,
+          replacement,
+        },
+        Expr::List(point),
+      ],
+    ) if let (Expr::String(from), Expr::String(to)) =
+      (pattern.as_ref(), replacement.as_ref())
+      && !point.iter().any(|p| matches!(p, Expr::List(_)))
+      && {
+        // A chart that is not known maps nothing.
+        let fits = |chart: &str| match chart {
+          "Cartesian" => true,
+          "Polar" => point.len() == 2,
+          "Cylindrical" | "Spherical" => point.len() == 3,
+          chart => [
+            "Bipolar",
+            "BipolarCylindrical",
+            "Bispherical",
+            "CircularParabolic",
+            "Confocal",
+            "ConfocalEllipsoidal",
+            "ConfocalParaboloidal",
+            "Conical",
+            "Elliptic",
+            "EllipticCylindrical",
+            "Hyperspherical",
+            "OblateSpheroidal",
+            "PlanarParabolic",
+            "ParabolicCylindrical",
+            "ProlateSpheroidal",
+            "SixSphere",
+            "Toroidal",
+          ]
+          .contains(&chart),
+        };
+        !fits(from) || !fits(to)
+      } =>
+    {
+      Some(format!(
+        "CoordinateTransform::bdmap: {from} -> {to} does not define a \
+         coordinate mapping in {} dimensions.",
+        point.len()
       ))
     }
     ("ListConvolve" | "ListCorrelate", [_, _, overhang, ..])
@@ -1592,7 +1850,7 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       ))
     }
     ("RealDigits", [_, _, _, start])
-      if crate::functions::predicate_ast::is_numeric_q(start)
+      if crate::functions::math_ast::is_number_literal(start)
         && !matches!(start, Expr::Integer(_)) =>
     {
       Some(format_message_slots(

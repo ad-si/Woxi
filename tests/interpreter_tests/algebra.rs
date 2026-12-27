@@ -22821,10 +22821,14 @@ mod groebner_basis {
   }
 
   #[test]
-  fn unsupported_stays_unevaluated() {
+  fn functions_and_other_symbols_are_further_variables() {
     assert_eq!(
       interpret("GroebnerBasis[{Sin[x]}, {x}]").unwrap(),
-      "GroebnerBasis[{Sin[x]}, {x}]"
+      "{Sin[x]}"
+    );
+    assert_eq!(
+      interpret("GroebnerBasis[{x*y - a, x - b}, {x, y}]").unwrap(),
+      "{-a + b*y, -b + x}"
     );
   }
 

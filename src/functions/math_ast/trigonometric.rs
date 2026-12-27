@@ -4006,6 +4006,28 @@ pub fn log_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // Collapses to a rational exponent when both are exact powers of a common
       // primitive root (Log[2, 8] = 3, Log[2, 1/8] = -3, Log[4, 1/2] = -1/2).
       // Non-power arguments fall through to the Log[x]/Log[base] canonical form.
+      // No number but 1 is a power of 1: the quotient `Log[x]/0`.
+      if matches!(&args[0], Expr::Integer(1) | Expr::Real(1.0))
+        && args.iter().any(crate::syntax::contains_inexact)
+        && crate::functions::predicate_ast::is_numeric_q(&args[1])
+      {
+        let logarithms = [&args[1], &args[0]]
+          .into_iter()
+          .map(|e| {
+            crate::evaluator::evaluate_function_call_ast(
+              "Log",
+              std::slice::from_ref(e),
+            )
+          })
+          .collect::<Result<Vec<_>, _>>()?;
+        if matches!(&logarithms[0], Expr::Identifier(_)) {
+          return Ok(logarithms[0].clone());
+        }
+        return crate::evaluator::evaluate_function_call_ast(
+          "Divide",
+          &logarithms,
+        );
+      }
       if let (Some(base), Some((p, q))) =
         (expr_to_i128(&args[0]), expr_to_rational(&args[1]))
         && base > 1

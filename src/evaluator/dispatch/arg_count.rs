@@ -1695,7 +1695,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     // Which accepts any even count (Which[] -> Null); an odd count is reported
     // by which_ast itself with the Which::argct/argctu messages, so it is not
     // registered here.
-    "While" => Some((1, 2)),
+    "While" | "Until" => Some((1, 2)),
     "WignerD" => Some((2, 4)),
     "WinsorizedMean" => Some((1, 2)),
     "WinsorizedVariance" => Some((1, 2)),

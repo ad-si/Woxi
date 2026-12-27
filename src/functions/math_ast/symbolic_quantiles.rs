@@ -8,8 +8,26 @@ use crate::syntax::Expr;
 /// distribution function between 0 and 1, with its ends as a `Piecewise`,
 /// under the condition `0 <= q <= 1`.
 pub fn symbolic_quantile(name: &str, dargs: &[Expr], q: &Expr) -> Option<Expr> {
-  if try_eval_to_f64(q).is_some() || matches!(q, Expr::List(_)) {
+  if matches!(q, Expr::List(_)) {
     return None;
+  }
+  if let Some(at) = try_eval_to_f64(q) {
+    // At a probability the parameters may still be symbolic.
+    let symbolic = dargs
+      .iter()
+      .any(|d| !crate::functions::predicate_ast::is_numeric_q(d));
+    return match name {
+      _ if !symbolic || dargs.len() != 2 || !(at > 0.0 && at < 1.0) => None,
+      "FRatioDistribution" => Some(fill(
+        "(b$ (-1 + 1/InverseBetaRegularized[1, -q$, b$/2, a$/2]))/a$",
+        dargs,
+        q,
+      )),
+      "BetaDistribution" => {
+        Some(fill("InverseBetaRegularized[q$, a$, b$]", dargs, q))
+      }
+      _ => None,
+    };
   }
   let dargs: Vec<Expr> = match dargs {
     [Expr::List(range)] => range.to_vec(),
@@ -21,6 +39,16 @@ pub fn symbolic_quantile(name: &str, dargs: &[Expr], q: &Expr) -> Option<Expr> {
       return Some(fill(
         "ConditionalExpression[a$ - Sqrt[2] b$ InverseErfc[2 q$],
           0 <= q$ <= 1]",
+        &dargs,
+        q,
+      ));
+    }
+    ("FRatioDistribution", 2) => {
+      return Some(fill(
+        "ConditionalExpression[Piecewise[{
+          {(b$ (-1 + 1/InverseBetaRegularized[1, -q$, b$/2, a$/2]))/a$,
+            0 < q$ < 1},
+          {0, q$ <= 0}}, Infinity], 0 <= q$ <= 1]",
         &dargs,
         q,
       ));

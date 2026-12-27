@@ -1940,6 +1940,99 @@ fn integrate_iterated(args: &[Expr]) -> Result<Expr, InterpreterError> {
   integrate_ast(&[inner_result, args[1].clone()])
 }
 
+/// `PolyGamma[n, c x]` for a symbolic order `n` is the derivative of
+/// `PolyGamma[n - 1, c x]/c`.
+fn polygamma_antiderivative(f: &Expr, var: &str) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = f else {
+    return None;
+  };
+  let [order, at] = &args[..] else {
+    return None;
+  };
+  if name != "PolyGamma"
+    || crate::functions::predicate_ast::is_numeric_q(order)
+    || !is_constant_wrt(order, var)
+  {
+    return None;
+  }
+  let (slope, _) = crate::functions::symbolic_sums::linear(at, var)?;
+  let lower = plus2(Expr::Integer(-1), order.clone());
+  crate::evaluator::evaluate_expr_to_expr(&div2(
+    call("PolyGamma", vec![lower, at.clone()]),
+    slope,
+  ))
+  .ok()
+}
+
+/// The integral of `c/(b x^2 + d)` whose `d` has an odd power `a^k`: that of
+/// the function of `s = a^k`, with `s^(1/2)` as `a^(k/2)`.
+fn integrate_over_symbolic_power(
+  f: &Expr,
+  var: &str,
+) -> Option<Result<Expr, InterpreterError>> {
+  use crate::functions::symbolic_sums::{as_power, polynomial};
+  fn odd_power(e: &Expr) -> Option<(Expr, i128)> {
+    crate::functions::polynomial_ast::collect_multiplicative_factors(e)
+      .iter()
+      .find_map(|factor| match as_power(factor) {
+        Some((base @ Expr::Identifier(_), Expr::Integer(k)))
+          if k >= 3 && k % 2 == 1 =>
+        {
+          Some((base, k))
+        }
+        _ => None,
+      })
+  }
+  fn restore(e: &Expr, fresh: &str, base: &Expr, k: i128) -> Expr {
+    match as_power(e) {
+      Some((b, q)) if matches!(&b, Expr::Identifier(n) if n == fresh) => {
+        pow(base.clone(), times2(Expr::Integer(k), q))
+      }
+      _ if matches!(e, Expr::Identifier(n) if n == fresh) => {
+        pow(base.clone(), Expr::Integer(k))
+      }
+      _ => crate::syntax::map_children(e, &|c| restore(c, fresh, base, k)),
+    }
+  }
+  let ev = crate::evaluator::evaluate_expr_to_expr;
+  let denominator = ev(&call1("Denominator", f.clone())).ok()?;
+  let coefficients = polynomial(&denominator, var)?;
+  let [constant, Expr::Integer(0), square] = &coefficients[..] else {
+    return None;
+  };
+  let numerator = ev(&call1("Numerator", f.clone())).ok()?;
+  let (base, k) = odd_power(constant)?;
+  let Expr::Identifier(name) = &base else {
+    return None;
+  };
+  if name == var
+    || [&numerator, square]
+      .iter()
+      .any(|e| !is_constant_wrt(e, name))
+    || !is_constant_wrt(&numerator, var)
+  {
+    return None;
+  }
+  let fresh = "Integrate`power";
+  let d =
+    ev(&div2(constant.clone(), pow(base.clone(), Expr::Integer(k)))).ok()?;
+  if !is_constant_wrt(&d, name) {
+    return None;
+  }
+  let written = div2(
+    numerator,
+    plus2(
+      times2(d, id_expr(fresh)),
+      times2(square.clone(), pow(id_expr(var), Expr::Integer(2))),
+    ),
+  );
+  let result = integrate_ast(&[ev(&written).ok()?, id_expr(var)]).ok()?;
+  if crate::functions::dsolve_tools::mentions_head(&result, "Integrate") {
+    return None;
+  }
+  Some(ev(&restore(&result, fresh, &base, k)))
+}
+
 pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let _nesting = crate::functions::integrate_refusals::Nesting::enter();
   if args.len() < 2 {
@@ -2009,6 +2102,14 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ) {
       return Ok(result);
     }
+  }
+
+  if let [f, Expr::Identifier(var)] = args
+    && let Some(result) = polygamma_antiderivative(f, var)
+      .map(Ok)
+      .or_else(|| integrate_over_symbolic_power(f, var))
+  {
+    return result;
   }
 
   // `Integrate[f, {x, y} ∈ region]`, or `p ∈ region` for the whole point.
@@ -26031,6 +26132,14 @@ pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ));
     }
   }
+  // The direction does not matter for the leading term.
+  if let [f, spec @ Expr::Rule { .. }, option] = args
+    && let Some((Expr::Identifier(name), _, _)) =
+      crate::functions::expr_form::rule_parts(option)
+    && name == "Direction"
+  {
+    return series_ast(&[f.clone(), spec.clone()]);
+  }
   // Series[f, x -> x0] is the leading term of the expansion: the first
   // nonzero coefficient, with the order term right after it
   // (`Series[1 - Cos[y], y -> 0]` is `y^2/2 + O[y]^3`).
@@ -34218,7 +34327,10 @@ pub fn asymptotic_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let var = match pattern.as_ref() {
         Expr::Identifier(name) => name.clone(),
         // A point for something else than a variable changes nothing.
-        Expr::FunctionCall { .. } | Expr::BinaryOp { .. } => {
+        Expr::FunctionCall { .. }
+        | Expr::BinaryOp { .. }
+        | Expr::Integer(_)
+        | Expr::Real(_) => {
           return Ok(f.clone());
         }
         _ => return unevaluated(),
@@ -35367,6 +35479,8 @@ pub fn discrete_shift_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::Identifier(name) => {
         specs.push((name.clone(), Expr::Integer(1)));
       }
+      // (Neither does a string name anything in `f`.)
+      Expr::String(_) => {}
       // (A compound expression is no name that could occur in `f`.)
       Expr::FunctionCall { name, args: parts }
         if matches!(name.as_str(), "Plus" | "Times" | "Power")

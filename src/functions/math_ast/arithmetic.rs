@@ -1555,6 +1555,9 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Some(result) = try_around_plus(args) {
       return Ok(result);
     }
+    if let Some(result) = symbolic_around_plus(args) {
+      return result;
+    }
   }
 
   // Flatten nested Plus arguments (recursive to handle deeply nested Plus).
@@ -13296,6 +13299,9 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(result) = try_around_times(args) {
     return Ok(result);
   }
+  if let Some(result) = symbolic_around_times(args) {
+    return result;
+  }
 
   // A NESTED exact-times-constant product multiplying a machine Real does
   // not flatten into the outer coefficient pool: wolframscript computes
@@ -15414,7 +15420,7 @@ pub fn divide_head_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     if (is_machine_complex_zero(&args[1])
       && (num_is_number || complex(&args[0])))
-      || (denom_is_zero && is_machine_complex_zero(&args[0]))
+      || (denom_is_zero && !num_is_number && complex(&args[0]))
     {
       let zero = |e: &Expr| {
         matches!(e, Expr::Integer(0) | Expr::Real(0.0))
@@ -17205,6 +17211,39 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
       return power_two(&numeric, exp);
     }
   }
+  // The numeric factors of a product come out of a machine-number power:
+  // `(2 x)^2.` is `4.*x^2.` and `(-2 a)^2.` `4.*(-a)^2.`.
+  if matches!(exp, Expr::Real(e) if e.is_finite() && *e != 0.0)
+    && matches!(base, Expr::FunctionCall { name, .. } if name == "Times")
+    || matches!(exp, Expr::Real(e) if e.is_finite() && *e != 0.0)
+      && matches!(
+        base,
+        Expr::BinaryOp {
+          op: BinaryOperator::Times | BinaryOperator::Divide,
+          ..
+        }
+      )
+  {
+    let (numbers, mut rest): (Vec<Expr>, Vec<Expr>) =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(base)
+        .into_iter()
+        .partition(|f| try_eval_to_f64(f).is_some_and(|v| v != 0.0));
+    let factor: f64 = numbers.iter().filter_map(try_eval_to_f64).product();
+    if factor.is_finite()
+      && factor.abs() != 1.0
+      && factor != 0.0
+      && !rest.is_empty()
+    {
+      if factor < 0.0 {
+        rest.insert(0, Expr::Integer(-1));
+      }
+      let rest = times_ast(&rest)?;
+      return times_ast(&[
+        power_two(&Expr::Real(factor.abs()), exp)?,
+        power_two(&rest, exp)?,
+      ]);
+    }
+  }
   // The machine complex zero, like any inexact zero, has no reciprocal and
   // no zeroth power.
   if is_machine_complex_zero(base)
@@ -17553,6 +17592,29 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
   // Around[a, δ]^n error propagation.
   if let Some(result) = try_around_power(base, exp) {
     return Ok(result);
+  }
+  if let Some((value, sides)) = symbolic_around(base)
+    && let [side] = sides[..]
+    && around_literal(&value).is_none()
+    && around_literal(exp).is_some()
+  {
+    let slope = call1(
+      "Abs",
+      times2(
+        exp.clone(),
+        pow2(value.clone(), plus2(exp.clone(), Expr::Integer(-1))),
+      ),
+    );
+    return Ok(call(
+      "Around",
+      vec![
+        power_two(&value, exp)?,
+        crate::evaluator::evaluate_expr_to_expr(&times2(
+          Expr::Real(side),
+          slope,
+        ))?,
+      ],
+    ));
   }
 
   // x^1 -> x
@@ -19792,6 +19854,127 @@ fn try_around_times(args: &[Expr]) -> Option<Expr> {
     var_plus.sqrt(),
     asym,
   ))
+}
+
+/// The value and the sides of the uncertainty of `Around[value, δ]` or
+/// `Around[value, {δ₋, δ₊}]`, whose value may be symbolic.
+fn symbolic_around(e: &Expr) -> Option<(Expr, Vec<f64>)> {
+  let Expr::FunctionCall { name, args } = e else {
+    return None;
+  };
+  let [value, uncertainty] = &args[..] else {
+    return None;
+  };
+  if name != "Around" {
+    return None;
+  }
+  let sides = match uncertainty {
+    Expr::List(sides) if sides.len() == 2 => sides
+      .iter()
+      .map(around_literal)
+      .collect::<Option<Vec<f64>>>()?,
+    one => vec![around_literal(one)?],
+  };
+  Some((value.clone(), sides))
+}
+
+/// Whether any of `args` is an `Around` of a symbolic value.
+fn has_symbolic_around(args: &[Expr]) -> bool {
+  args.iter().any(|a| {
+    symbolic_around(a).is_some_and(|(v, _)| around_literal(&v).is_none())
+  })
+}
+
+/// A sum of numbers and `Around`s, some of symbolic values:
+/// `Around[a, 1.] + Around[3., 2.]` is `Around[3. + a, Sqrt[5.]]`.
+fn symbolic_around_plus(
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  if args.len() < 2 || !has_symbolic_around(args) {
+    return None;
+  }
+  let mut values = Vec::with_capacity(args.len());
+  let mut variances: Vec<Vec<f64>> = Vec::new();
+  for a in args {
+    if let Some((value, sides)) = symbolic_around(a) {
+      values.push(value);
+      variances.push(sides);
+    } else {
+      around_literal(a)?;
+      values.push(a.clone());
+    }
+  }
+  let sides = variances.iter().map(Vec::len).max()?;
+  let total: Vec<Expr> = (0..sides)
+    .map(|i| {
+      let side = |v: &Vec<f64>| v.get(i).copied().unwrap_or(v[0]);
+      Expr::Real(if let [only] = &variances[..] {
+        side(only)
+      } else {
+        variances
+          .iter()
+          .map(|v| side(v) * side(v))
+          .sum::<f64>()
+          .sqrt()
+      })
+    })
+    .collect();
+  let uncertainty = match &total[..] {
+    [one] => one.clone(),
+    _ => Expr::List(total.into()),
+  };
+  Some(plus_ast(&values).map(|value| call("Around", vec![value, uncertainty])))
+}
+
+/// A product of numbers and `Around`s, some of symbolic values:
+/// `2 Around[a, 1.]` is `Around[2*a, 2.]`.
+fn symbolic_around_times(
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  if args.len() < 2 || !has_symbolic_around(args) {
+    return None;
+  }
+  let mut factor = 1.0;
+  let mut numbers = Vec::new();
+  let mut arounds = Vec::new();
+  for a in args {
+    match symbolic_around(a) {
+      Some((value, sides)) if sides.len() == 1 => {
+        arounds.push((value, sides[0]));
+      }
+      Some(_) => return None,
+      None => {
+        factor *= around_literal(a)?;
+        numbers.push(a.clone());
+      }
+    }
+  }
+  let mut values = numbers;
+  values.extend(arounds.iter().map(|(v, _)| v.clone()));
+  let uncertainty = if let [(_, d)] = &arounds[..] {
+    Expr::Real((factor * d).abs())
+  } else {
+    let squares = arounds
+      .iter()
+      .enumerate()
+      .map(|(i, (_, d))| {
+        let mut factors = vec![Expr::Real((factor * d) * (factor * d))];
+        factors.extend(
+          arounds
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != i)
+            .map(|(_, (v, _))| pow2(v.clone(), Expr::Integer(2))),
+        );
+        times(factors)
+      })
+      .collect();
+    pow2(plus(squares), make_rational(1, 2))
+  };
+  Some(times_ast(&values).and_then(|value| {
+    let uncertainty = crate::evaluator::evaluate_expr_to_expr(&uncertainty)?;
+    Ok(call("Around", vec![value, uncertainty]))
+  }))
 }
 
 /// Around[a, δ]^n = Around[a^n, |n·a^(n-1)|·δ] for a literal exponent n.

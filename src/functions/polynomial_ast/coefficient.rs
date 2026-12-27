@@ -1344,6 +1344,42 @@ pub fn is_monomial_order(spec: &Expr) -> bool {
   }
 }
 
+/// The first power in the sums and products of `e` whose base has one of
+/// `vars` in it and whose exponent is no natural number.
+pub(super) fn improper_power(
+  e: &Expr,
+  vars: &[String],
+) -> Option<(Expr, Expr)> {
+  let depends = |e: &Expr| vars.iter().any(|v| super::contains_var(e, v));
+  if let Some((base, exponent)) = crate::functions::symbolic_sums::as_power(e) {
+    return (depends(&base) && !matches!(exponent, Expr::Integer(0..)))
+      .then_some((base, exponent));
+  }
+  match e {
+    Expr::BinaryOp {
+      op: BinaryOperator::Divide,
+      left,
+      right,
+    } => improper_power(left, vars).or_else(|| {
+      depends(right).then(|| ((**right).clone(), Expr::Integer(-1)))
+    }),
+    Expr::BinaryOp {
+      op: BinaryOperator::Plus | BinaryOperator::Minus | BinaryOperator::Times,
+      left,
+      right,
+    } => improper_power(left, vars).or_else(|| improper_power(right, vars)),
+    Expr::UnaryOp { operand, .. } => improper_power(operand, vars),
+    Expr::FunctionCall { name, args } if name == "Plus" || name == "Times" => {
+      args.iter().find_map(|a| improper_power(a, vars))
+    }
+    _ => None,
+  }
+}
+
+fn has_improper_power(e: &Expr, vars: &[String]) -> bool {
+  improper_power(e, vars).is_some()
+}
+
 /// MonomialList[poly, {x, y, ...}, order] — the monomials of poly, listed in
 /// the given monomial order (lexicographic by default).
 pub fn monomial_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -1397,6 +1433,11 @@ pub fn monomial_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let expanded = super::expand::expand_and_combine(&args[0]);
   let expanded =
     crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&expanded))?;
+
+  // What is no polynomial in the variables is one constant term.
+  if has_improper_power(&expanded, &vars) {
+    return Ok(Expr::List(vec![args[0].clone()].into()));
+  }
 
   // Collect additive terms
   let terms = collect_additive_terms(&expanded);
@@ -1646,6 +1687,14 @@ pub fn coefficient_rules_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Expand the polynomial
   let expanded = super::expand::expand_and_combine(&args[0]);
   let expanded = crate::evaluator::evaluate_expr_to_expr(&expanded)?;
+
+  // What is no polynomial in the variables is one constant term.
+  if has_improper_power(&expanded, &vars) {
+    let zeros = Expr::List(vec![Expr::Integer(0); vars.len()].into());
+    return Ok(Expr::List(
+      vec![crate::helpers::rule_expr(zeros, args[0].clone())].into(),
+    ));
+  }
 
   // Collect additive terms
   let terms = collect_additive_terms(&expanded);

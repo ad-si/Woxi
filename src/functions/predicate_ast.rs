@@ -1560,6 +1560,33 @@ pub fn free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(args) = with_graphic_form(args) {
     return free_q_ast(&args);
   }
+  // FreeQ[…, Heads -> False] does not look at the heads.
+  if let Some((Expr::Identifier(option), heads, _)) = args
+    .last()
+    .and_then(crate::functions::expr_form::rule_parts)
+    && option == "Heads"
+    && args.len() >= 3
+  {
+    let levels = if args.len() > 3 {
+      args[2].clone()
+    } else {
+      Expr::List(vec![Expr::Integer(0), id_expr("Infinity")].into())
+    };
+    let parts = crate::evaluator::evaluate_function_call_ast(
+      "Level",
+      &[
+        args[0].clone(),
+        levels,
+        crate::helpers::rule_expr(id_expr("Heads"), heads.clone()),
+      ],
+    )?;
+    let Expr::List(parts) = &parts else {
+      return Ok(unevaluated("FreeQ", args));
+    };
+    return Ok(bool_expr(!parts.iter().any(|p| {
+      crate::functions::list_helpers_ast::matches_pattern_ast(p, &args[1])
+    })));
+  }
   // FreeQ[expr, form, levelspec]: True when no part of expr at the
   // given levels matches form. Invalid specs emit ::level.
   if args.len() == 3 {

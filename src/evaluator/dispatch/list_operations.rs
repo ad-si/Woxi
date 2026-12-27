@@ -4597,6 +4597,15 @@ pub fn dispatch_list_operations(
         }
         return Some(evaluate_expr_to_expr(&call1("Normal", strip(&args[0]))));
       }
+      // An array that could not be made stays as written.
+      if let Expr::FunctionCall { name, args: array } = &args[0]
+        && name == "SparseArray"
+        && let [rules, dims] = &array[..]
+        && !matches!(rules, Expr::Identifier(_))
+        && sparse_array_misplaced_rule(rules, dims).is_some()
+      {
+        return Some(Ok(args[0].clone()));
+      }
       // Normal[RootSum[f, form]] writes the sum out over the roots.
       if let Expr::FunctionCall {
         name: head,
@@ -5886,6 +5895,23 @@ pub fn dispatch_list_operations(
           )
       {
         return Some(Ok(result));
+      }
+      if let Expr::FunctionCall {
+        name,
+        args: parameters,
+      } = &args[0]
+        && name == "FRatioDistribution"
+        && !parameters
+          .iter()
+          .all(crate::functions::predicate_ast::is_numeric_q)
+      {
+        return Some(crate::evaluator::evaluate_function_call_ast(
+          "Quantile",
+          &[
+            args[0].clone(),
+            crate::functions::math_ast::make_rational(1, 2),
+          ],
+        ));
       }
       return Some(list_helpers_ast::median_ast(&args[0]));
     }
@@ -9342,6 +9368,15 @@ pub fn dispatch_list_operations(
         && permutation_list_indices(name, &args[0], false).is_none() =>
     {
       emit_permlist(name, &args[0]);
+      return Some(Ok(unevaluated(name, args)));
+    }
+    // Neither have cycles with repeated points.
+    "PermutationLength" | "PermutationSupport" | "PermutationMax"
+    | "PermutationMin"
+      if args.len() == 1
+        && cycles_arg(&args[0]).is_some()
+        && valid_cycles(&args[0]).is_none() =>
+    {
       return Some(Ok(unevaluated(name, args)));
     }
     // PermutationLength[perm] — number of non-fixed points
@@ -13070,6 +13105,8 @@ fn sparse_array_misplaced_rule<'a>(
       {
         positions.iter().any(position_bad)
       }
+      // No positions at all.
+      Expr::List(positions) if positions.is_empty() => false,
       other => position_bad(other),
     }
   })

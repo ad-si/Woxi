@@ -72,7 +72,7 @@ pub fn select_ast(
       if limit.is_some_and(|lim| kept.len() >= lim) {
         break;
       }
-      let result = apply_func_value(pred, val)?;
+      let result = apply_func_ast(pred, val)?;
       if expr_to_bool(&result) == Some(true) {
         kept.push((key.clone(), val.clone()));
       }
@@ -133,7 +133,7 @@ pub fn select_ast(
     if limit.is_some_and(|lim| kept.len() >= lim) {
       break;
     }
-    let result = apply_func_value(pred, item)?;
+    let result = apply_func_ast(pred, item)?;
     if expr_to_bool(&result) == Some(true) {
       kept.push(item.clone());
     }

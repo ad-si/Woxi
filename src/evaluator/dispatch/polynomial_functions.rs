@@ -1267,6 +1267,14 @@ pub fn dispatch_polynomial_functions(
         variables,
       ]));
     }
+    // (Nothing is said about another symbol after the variables.)
+    "PolynomialReduce"
+      if args.len() == 4 && matches!(&args[3], Expr::Identifier(_)) =>
+    {
+      return Some(crate::functions::polynomial_ast::polynomial_reduce_ast(
+        &args[..3],
+      ));
+    }
     "PolynomialReduce" if args.len() == 3 => {
       return Some(crate::functions::polynomial_ast::polynomial_reduce_ast(
         args,
@@ -2088,6 +2096,21 @@ pub fn dispatch_polynomial_functions(
       return Some(crate::evaluator::evaluate_function_call_ast(
         "Reduce",
         &[args[0].clone(), Expr::Identifier(only), args[2].clone()],
+      ));
+    }
+    // Of several domains the last one counts.
+    "Reduce"
+      if args.len() == 4
+        && args[2..].iter().all(|d| {
+          matches!(d, Expr::Identifier(d) if matches!(
+            d.as_str(),
+            "Reals" | "Integers" | "Rationals" | "Complexes" | "Primes"
+          ))
+        }) =>
+    {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        "Reduce",
+        &[args[0].clone(), args[1].clone(), args[3].clone()],
       ));
     }
     "Reduce" if args.len() == 3 => {

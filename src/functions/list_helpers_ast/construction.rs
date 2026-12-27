@@ -636,7 +636,7 @@ pub fn table_ast(
         };
         let mut results = Vec::new();
         for _ in 0..n {
-          let val = crate::evaluator::evaluate_value(body)?;
+          let val = crate::evaluator::evaluate_expr_to_expr(body)?;
           crate::evaluator::listable::push_list_element(&mut results, val);
         }
         return Ok(Expr::List(results.into()));
@@ -700,10 +700,10 @@ fn table_over_iterator(
     if substitute {
       let substituted =
         crate::syntax::substitute_variable(body, var_name, current);
-      crate::evaluator::evaluate_value(&substituted)
+      crate::evaluator::evaluate_expr_to_expr(&substituted)
     } else {
       bind_loop_var(var_name, current.clone());
-      crate::evaluator::evaluate_value(body)
+      crate::evaluator::evaluate_expr_to_expr(body)
     }
   };
 
@@ -1754,11 +1754,11 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
       let mut done: i128 = 0;
       while n.is_none_or(|n| done < n) {
         done += 1;
-        match crate::evaluator::evaluate_expr_to_expr(body) {
-          Ok(_) => {}
+        match evaluate_do_body(body) {
+          Ok(None) => {}
           Err(InterpreterError::BreakSignal) => break,
           Err(InterpreterError::ContinueSignal) => {}
-          Err(InterpreterError::ReturnValue(val)) => return Ok(*val),
+          Ok(Some(val)) => return Ok(val),
           Err(e) => return Err(e),
         }
       }
@@ -1802,12 +1802,12 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
             for ch in s.chars() {
               let cs = ch.encode_utf8(&mut buf).to_string();
               bind_loop_var(&var_name, Expr::String(cs));
-              match crate::evaluator::evaluate_expr_to_expr(body) {
-                Ok(_) => {}
+              match evaluate_do_body(body) {
+                Ok(None) => {}
                 Err(InterpreterError::BreakSignal) => break,
                 Err(InterpreterError::ContinueSignal) => {}
-                Err(InterpreterError::ReturnValue(val)) => {
-                  early_return = Some(*val);
+                Ok(Some(val)) => {
+                  early_return = Some(val);
                   break;
                 }
                 Err(e) => {
@@ -1847,12 +1847,12 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
             let mut error: Option<InterpreterError> = None;
             for item in list_items {
               bind_loop_var(&var_name, item.clone());
-              match crate::evaluator::evaluate_expr_to_expr(body) {
-                Ok(_) => {}
+              match evaluate_do_body(body) {
+                Ok(None) => {}
                 Err(InterpreterError::BreakSignal) => break,
                 Err(InterpreterError::ContinueSignal) => {}
-                Err(InterpreterError::ReturnValue(val)) => {
-                  early_return = Some(*val);
+                Ok(Some(val)) => {
+                  early_return = Some(val);
                   break;
                 }
                 Err(e) => {
@@ -1874,11 +1874,11 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
           for item in list_items {
             let substituted =
               crate::syntax::substitute_variable(body, &var_name, item);
-            match crate::evaluator::evaluate_expr_to_expr(&substituted) {
-              Ok(_) => {}
+            match evaluate_do_body(&substituted) {
+              Ok(None) => {}
               Err(InterpreterError::BreakSignal) => break,
               Err(InterpreterError::ContinueSignal) => {}
-              Err(InterpreterError::ReturnValue(val)) => return Ok(*val),
+              Ok(Some(val)) => return Ok(val),
               Err(e) => return Err(e),
             }
           }
@@ -1914,12 +1914,12 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
           |current| {
             let substituted =
               crate::syntax::substitute_variable(body, &var_name, &current);
-            match crate::evaluator::evaluate_expr_to_expr(&substituted) {
-              Ok(_) => Ok(true),
+            match evaluate_do_body(&substituted) {
+              Ok(None) => Ok(true),
               Err(InterpreterError::BreakSignal) => Ok(false),
               Err(InterpreterError::ContinueSignal) => Ok(true),
-              Err(InterpreterError::ReturnValue(val)) => {
-                early_return = Some(*val);
+              Ok(Some(val)) => {
+                early_return = Some(val);
                 Ok(false)
               }
               Err(e) => Err(e),
@@ -1944,12 +1944,12 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
             e.borrow_mut_own_value(&var_name)
               .insert(var_name.clone(), crate::StoredValue::ExprVal(current));
           });
-          match crate::evaluator::evaluate_expr_to_expr(body) {
-            Ok(_) => Ok(true),
+          match evaluate_do_body(body) {
+            Ok(None) => Ok(true),
             Err(InterpreterError::BreakSignal) => Ok(false),
             Err(InterpreterError::ContinueSignal) => Ok(true),
-            Err(InterpreterError::ReturnValue(val)) => {
-              early_return = Some(*val);
+            Ok(Some(val)) => {
+              early_return = Some(val);
               Ok(false)
             }
             Err(e) => Err(e),
@@ -1976,14 +1976,22 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// One pass through the body of a `Do`: the value of a `Return` that ends it.
+fn evaluate_do_body(body: &Expr) -> Result<Option<Expr>, InterpreterError> {
+  let value = crate::evaluator::evaluate_expr_to_expr(body)?;
+  Ok(
+    crate::evaluator::is_literal_return(&value)
+      .then(|| crate::evaluator::take_return(value)),
+  )
+}
+
 /// Multi-iterator Do: `Do[body, iter1, iter2, ...]`.
 ///
 /// In Wolfram, a multi-iterator `Do` is a single construct: `Break[]` and
 /// `Return[]` exit the entire `Do`, not just the innermost iterator. We
 /// implement this by recursing over the iterator list, evaluating `body`
-/// at the innermost level. The recursion is performed on a special inner
-/// helper that does NOT catch `Break`/`Return`; only this outer wrapper
-/// catches them so they propagate through all levels.
+/// at the innermost level. The inner helper does not catch `Break` (which a
+/// `Return` ends the loops by as well); only this outer wrapper does.
 pub fn do_multi_ast(
   body: &Expr,
   iter_specs: &[Expr],
@@ -2009,10 +2017,11 @@ pub fn do_multi_ast(
       ));
     }
   }
-  match do_multi_inner(body, iter_specs) {
-    Ok(()) => Ok(null_expr()),
-    Err(InterpreterError::BreakSignal) => Ok(null_expr()),
-    Err(InterpreterError::ReturnValue(val)) => Ok(*val),
+  let mut returned = None;
+  match do_multi_inner(body, iter_specs, &mut returned) {
+    Ok(()) | Err(InterpreterError::BreakSignal) => {
+      Ok(returned.unwrap_or_else(null_expr))
+    }
     Err(e) => Err(e),
   }
 }
@@ -2020,18 +2029,22 @@ pub fn do_multi_ast(
 fn do_multi_inner(
   body: &Expr,
   iter_specs: &[Expr],
+  returned: &mut Option<Expr>,
 ) -> Result<(), InterpreterError> {
   if iter_specs.is_empty() {
-    // Evaluate body; let Break/Return/Continue propagate up.
-    match crate::evaluator::evaluate_expr_to_expr(body) {
-      Ok(_) => Ok(()),
+    match evaluate_do_body(body) {
+      Ok(None) => Ok(()),
+      Ok(value) => {
+        *returned = value;
+        Err(InterpreterError::BreakSignal)
+      }
       Err(InterpreterError::ContinueSignal) => Ok(()),
       Err(e) => Err(e),
     }
   } else {
     let iter_spec = &iter_specs[0];
     let rest = &iter_specs[1..];
-    iterate_spec(iter_spec, &mut |_| do_multi_inner(body, rest))
+    iterate_spec(iter_spec, &mut |_| do_multi_inner(body, rest, returned))
   }
 }
 

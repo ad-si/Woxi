@@ -1242,10 +1242,7 @@ fn evaluate_expr_to_expr_early_dispatch(
               // A `Return[val]` produced by Block/Module/While/For
               // short-circuits the remaining statements — matching
               // wolframscript's CompoundExpression behavior.
-              if let Expr::FunctionCall { name: n, args: a } = &val
-                && n == "Return"
-                && a.len() == 1
-              {
+              if is_literal_return(&val) {
                 return Ok(Some(val));
               }
               result = val;
@@ -1746,14 +1743,23 @@ fn is_valid_replace_rules(expr: &Expr) -> bool {
 /// wolframscript shows the offending argument as a list of rules, so a bare
 /// rule is displayed wrapped in braces while one that is already a list is
 /// shown as is.
-/// Whether `expr` is a literal `Return[val]` — what `Block`, `Module`, `While`
-/// and `For` hand back when a `Return` unwinds out of them. Wolfram lets such
-/// a `Return` keep traveling up through `CompoundExpression` and the loops
-/// until a definition body consumes it, so every one of those boundaries has
-/// to recognize it.
-pub(crate) fn is_literal_return(expr: &Expr) -> bool {
+/// Whether `expr` is `Return[]` or `Return[val]`. A `Return` is a value like
+/// any other (`{Return[1], 2}` stays) that `CompoundExpression` and the loops
+/// stop at and that definitions, `Do` and `Scan` take the value of.
+pub fn is_literal_return(expr: &Expr) -> bool {
   matches!(expr, Expr::FunctionCall { name, args }
-    if name == "Return" && args.len() == 1)
+    if name == "Return" && args.len() <= 1)
+}
+
+/// The value a `Return` that reaches a definition stands for, and anything
+/// else as it is.
+pub fn take_return(expr: Expr) -> Expr {
+  match &expr {
+    Expr::FunctionCall { args, .. } if is_literal_return(&expr) => {
+      args.first().cloned().unwrap_or_else(null_expr)
+    }
+    _ => expr,
+  }
 }
 
 pub(crate) fn reject_invalid_replace_rules(head: &str, rules: &Expr) -> bool {
@@ -1787,20 +1793,6 @@ pub(crate) fn reject_invalid_replace_rules(head: &str, rules: &Expr) -> bool {
   true
 }
 
-/// Evaluate `expr` for its value, at a boundary a `Return` does not cross.
-///
-/// Wolfram only lets a `Return` out of a definition body, `Do` and `Scan`;
-/// a `Table` body or a pure function applied to an argument keeps it, so
-/// `Table[Return[1], {2}]` is `{Return[1], Return[1]}` and not `1`. Woxi
-/// raises `Return` as a signal, so those boundaries turn it back into the
-/// expression it names — the same wrapping `Module` and `Block` already do.
-pub fn evaluate_value(expr: &Expr) -> Result<Expr, InterpreterError> {
-  match evaluate_expr_to_expr(expr) {
-    Err(InterpreterError::ReturnValue(val)) => Ok(call1("Return", *val)),
-    other => other,
-  }
-}
-
 /// Evaluate an Expr AST and return a new Expr (not a string).
 /// This is the core function for AST-based evaluation without string round-trips.
 pub fn evaluate_expr_to_expr(expr: &Expr) -> Result<Expr, InterpreterError> {
@@ -1812,6 +1804,108 @@ pub fn evaluate_expr_to_expr(expr: &Expr) -> Result<Expr, InterpreterError> {
   stacker::maybe_grow(2 * 1024 * 1024, 4 * 1024 * 1024, || {
     evaluate_expr_to_expr_impl(expr)
   })
+}
+
+/// The value of a symbol from what is stored for it.
+fn own_value(
+  name: &String,
+  stored: StoredValue,
+) -> Result<Expr, InterpreterError> {
+  match stored {
+    // Re-evaluate the stored value so that later changes to free
+    // symbols propagate, matching Wolfram's OwnValues semantics
+    // (`z = 1 + x; x = 2; z` returns 3). Only re-evaluate when the
+    // stored expression mentions a free Identifier that itself has
+    // a stored value — otherwise the stored value is already at
+    // fixpoint and re-evaluating is wasted work (plus risks
+    // quadratic blowup for growing lists like `k = {k, 1}`).
+    StoredValue::ExprVal(e) => {
+      // Several conditional own values: the first whose guard holds
+      // gives the value, else the unconditional one, else the symbol.
+      if let Some((rules, fallback)) =
+        crate::evaluator::assignment::conditional_own_values(&e)
+      {
+        for rule in &rules {
+          if let Expr::FunctionCall { args, .. } = rule
+            && args.len() == 2
+            && matches!(
+              evaluate_expr_to_expr(&args[1]),
+              Ok(Expr::Identifier(ref s)) if s == "True"
+            )
+          {
+            return evaluate_expr_to_expr(&args[0]);
+          }
+        }
+        return match fallback {
+          Some(v) => evaluate_expr_to_expr(&v),
+          None => Ok(Expr::Identifier(name.clone())),
+        };
+      }
+      // `a /; cond := body` stored the OwnValue as
+      // `Condition[body, cond]` so the guard can be re-checked at
+      // lookup time. Evaluate the test; if it isn't True the rule
+      // doesn't fire and the symbol returns as itself.
+      if let Expr::FunctionCall {
+        name: cond_name,
+        args: cond_args,
+      } = &e
+        && cond_name == "Condition"
+        && cond_args.len() == 2
+      {
+        let test_eval = evaluate_expr_to_expr(&cond_args[1]);
+        let passes = matches!(
+          test_eval,
+          Ok(Expr::Identifier(ref s)) if s == "True"
+        );
+        if !passes {
+          return Ok(Expr::Identifier(name.clone()));
+        }
+        return evaluate_expr_to_expr(&cond_args[0]);
+      }
+      if matches!(&e, Expr::Identifier(s) if s == name) {
+        return Ok(e);
+      }
+      if !needs_reevaluation(&e, name) {
+        return Ok(e);
+      }
+      let _settled = crate::SettledMessages::new(
+        crate::evaluator::assignment::own_value_messages(name),
+        || crate::syntax::expr_to_string(&e),
+      );
+      // A value that leads back to the symbol itself (`x = x + 1`
+      // with `x` unbound, `z = {z}`) recurses until $RecursionLimit
+      // terminates the evaluation, as in wolframscript.
+      evaluate_expr_to_expr(&e)
+    }
+    StoredValue::Raw(val) => {
+      // Parse the stored value back to Expr. If the parsed result is
+      // itself a free symbol bound to another value (e.g. `a = b;
+      // b = 4` stored a as Raw("b")), recursively evaluate so the
+      // chain resolves all the way through.
+      let parsed = string_to_expr(&val)?;
+      if matches!(&parsed, Expr::Identifier(s) if s == name) {
+        return Ok(parsed);
+      }
+      if !needs_reevaluation(&parsed, name) {
+        return Ok(parsed);
+      }
+      // A value that leads back to the symbol itself (`x = x + 1`
+      // with `x` unbound, `z = {z}`) recurses until $RecursionLimit
+      // terminates the evaluation, as in wolframscript.
+      evaluate_expr_to_expr(&parsed)
+    }
+    StoredValue::Association(items) => {
+      // Convert stored association back to Expr::Association
+      let expr_items: Vec<(Expr, Expr)> = items
+        .into_iter()
+        .map(|(k, v)| {
+          let key_expr = string_to_expr(&k).unwrap_or(Expr::String(k));
+          (key_expr, v)
+        })
+        .collect();
+      Ok(Expr::Association(expr_items))
+    }
+  }
 }
 
 fn evaluate_expr_to_expr_impl(expr: &Expr) -> Result<Expr, InterpreterError> {
@@ -1858,6 +1952,7 @@ fn evaluate_expr_to_expr_impl(expr: &Expr) -> Result<Expr, InterpreterError> {
   // up-front Expr::clone() and only allocate the owned `current` once a
   // TailCall is actually observed.
   let assign_seq = crate::epoch::own_value_seq();
+  let leaves = |expr: &Expr, head: &str| matches!(expr, Expr::FunctionCall { name, .. } if name == head);
   let result = match evaluate_expr_to_expr_inner(expr) {
     Err(InterpreterError::TailCall(next)) => {
       let mut current = *next;
@@ -1865,9 +1960,17 @@ fn evaluate_expr_to_expr_impl(expr: &Expr) -> Result<Expr, InterpreterError> {
         check_limits()?;
         match evaluate_expr_to_expr_inner(&current) {
           Err(InterpreterError::TailCall(next)) => current = *next,
+          Err(InterpreterError::ReturnFrom(value, head))
+            if leaves(&current, &head) || leaves(expr, &head) =>
+          {
+            break Ok(*value);
+          }
           result => break result,
         }
       }
+    }
+    Err(InterpreterError::ReturnFrom(value, head)) if leaves(expr, &head) => {
+      Ok(*value)
     }
     result => result,
   }?;
@@ -1925,6 +2028,7 @@ fn holds_arguments_by_name(name: &str) -> bool {
   || name == "Function"
   || name == "For"
   || name == "While"
+  || name == "Until"
   || name == "ClearAll"
   || name == "Clear"
   || name == "Hold"
@@ -2484,101 +2588,8 @@ fn evaluate_expr_to_expr_uncached(
       }
       // Look up in environment
       if let Some(stored) = stored_value_for_lookup(name) {
-        match stored {
-          // Re-evaluate the stored value so that later changes to free
-          // symbols propagate, matching Wolfram's OwnValues semantics
-          // (`z = 1 + x; x = 2; z` returns 3). Only re-evaluate when the
-          // stored expression mentions a free Identifier that itself has
-          // a stored value — otherwise the stored value is already at
-          // fixpoint and re-evaluating is wasted work (plus risks
-          // quadratic blowup for growing lists like `k = {k, 1}`).
-          StoredValue::ExprVal(e) => {
-            // Several conditional own values: the first whose guard holds
-            // gives the value, else the unconditional one, else the symbol.
-            if let Some((rules, fallback)) =
-              crate::evaluator::assignment::conditional_own_values(&e)
-            {
-              for rule in &rules {
-                if let Expr::FunctionCall { args, .. } = rule
-                  && args.len() == 2
-                  && matches!(
-                    evaluate_expr_to_expr(&args[1]),
-                    Ok(Expr::Identifier(ref s)) if s == "True"
-                  )
-                {
-                  return evaluate_expr_to_expr(&args[0]);
-                }
-              }
-              return match fallback {
-                Some(v) => evaluate_expr_to_expr(&v),
-                None => Ok(Expr::Identifier(name.clone())),
-              };
-            }
-            // `a /; cond := body` stored the OwnValue as
-            // `Condition[body, cond]` so the guard can be re-checked at
-            // lookup time. Evaluate the test; if it isn't True the rule
-            // doesn't fire and the symbol returns as itself.
-            if let Expr::FunctionCall {
-              name: cond_name,
-              args: cond_args,
-            } = &e
-              && cond_name == "Condition"
-              && cond_args.len() == 2
-            {
-              let test_eval = evaluate_expr_to_expr(&cond_args[1]);
-              let passes = matches!(
-                test_eval,
-                Ok(Expr::Identifier(ref s)) if s == "True"
-              );
-              if !passes {
-                return Ok(Expr::Identifier(name.clone()));
-              }
-              return evaluate_expr_to_expr(&cond_args[0]);
-            }
-            if matches!(&e, Expr::Identifier(s) if s == name) {
-              return Ok(e);
-            }
-            if !needs_reevaluation(&e, name) {
-              return Ok(e);
-            }
-            let _settled = crate::SettledMessages::new(
-              crate::evaluator::assignment::own_value_messages(name),
-              || crate::syntax::expr_to_string(&e),
-            );
-            // A value that leads back to the symbol itself (`x = x + 1`
-            // with `x` unbound, `z = {z}`) recurses until $RecursionLimit
-            // terminates the evaluation, as in wolframscript.
-            evaluate_expr_to_expr(&e)
-          }
-          StoredValue::Raw(val) => {
-            // Parse the stored value back to Expr. If the parsed result is
-            // itself a free symbol bound to another value (e.g. `a = b;
-            // b = 4` stored a as Raw("b")), recursively evaluate so the
-            // chain resolves all the way through.
-            let parsed = string_to_expr(&val)?;
-            if matches!(&parsed, Expr::Identifier(s) if s == name) {
-              return Ok(parsed);
-            }
-            if !needs_reevaluation(&parsed, name) {
-              return Ok(parsed);
-            }
-            // A value that leads back to the symbol itself (`x = x + 1`
-            // with `x` unbound, `z = {z}`) recurses until $RecursionLimit
-            // terminates the evaluation, as in wolframscript.
-            evaluate_expr_to_expr(&parsed)
-          }
-          StoredValue::Association(items) => {
-            // Convert stored association back to Expr::Association
-            let expr_items: Vec<(Expr, Expr)> = items
-              .into_iter()
-              .map(|(k, v)| {
-                let key_expr = string_to_expr(&k).unwrap_or(Expr::String(k));
-                (key_expr, v)
-              })
-              .collect();
-            Ok(Expr::Association(expr_items))
-          }
-        }
+        // (An own value is a definition: a `Return` ends it.)
+        own_value(name, stored).map(take_return)
       } else {
         #[cfg(not(target_arch = "wasm32"))]
         if name == "Now" {
@@ -4071,15 +4082,19 @@ fn evaluate_expr_to_expr_uncached(
           });
           return Ok(new_val);
         }
-        // Special handling for Return - raises ReturnValue to short-circuit
-        // evaluation (with too many arguments it stays, and says so).
+        // Return[val] is a value that the constructs around it look for;
+        // Return[val, head] leaves the nearest `head` at once.
         if name == "Return" && args.len() <= 2 {
-          let val = if args.is_empty() {
-            null_expr()
-          } else {
-            evaluate_expr_to_expr(&args[0])?
-          };
-          return Err(InterpreterError::ReturnValue(Box::new(val)));
+          let mut values = args
+            .iter()
+            .map(evaluate_expr_to_expr)
+            .collect::<Result<Vec<_>, _>>()?;
+          if let [_, Expr::Identifier(head)] = &values[..] {
+            let head = head.clone();
+            let value = values.swap_remove(0);
+            return Err(InterpreterError::ReturnFrom(Box::new(value), head));
+          }
+          return Ok(call("Return", values));
         }
         // Break[] and Continue[] raise their loop signals; Break[val] (or
         // Break[val, loop]) also makes `val` the value of the loop it
@@ -4087,7 +4102,7 @@ fn evaluate_expr_to_expr_uncached(
         if (name == "Break" || name == "Continue")
           && (args.len() < 2
             || matches!(&args[1], Expr::Identifier(h)
-              if matches!(h.as_str(), "Do" | "For" | "While")))
+              if matches!(h.as_str(), "Do" | "For" | "While" | "Until")))
         {
           let value = match args.first() {
             Some(a) => Some(evaluate_expr_to_expr(a)?),
@@ -4593,7 +4608,7 @@ fn evaluate_expr_to_expr_uncached(
             // it passes straight through, so `Catch[Check[Throw[1], "F"]]`
             // is `1` and not `"F"`.
             Err(
-              signal @ (InterpreterError::ReturnValue(_)
+              signal @ (InterpreterError::ReturnFrom(..)
               | InterpreterError::BreakSignal
               | InterpreterError::ContinueSignal
               | InterpreterError::ThrowValue(_, _)
@@ -5676,7 +5691,16 @@ fn evaluate_expr_to_expr_uncached(
       let base_val = if args_evaluated {
         base_expr.clone()
       } else {
-        eval_part_base(base_expr)?
+        let stored = eval_part_base(base_expr)?;
+        // A failure names the parts of a stored list by their present values.
+        if matches!(base_expr, Expr::Identifier(_))
+          && matches!(&stored, Expr::List(_))
+          && !part_extraction::integer_path_exists(&stored, &indices)
+        {
+          evaluate_expr_to_expr(&stored)?
+        } else {
+          stored
+        }
       };
       // Only the extraction counts as inside this Part: the base and the
       // indices are evaluations of their own, which report their own failed

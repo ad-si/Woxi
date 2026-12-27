@@ -6160,7 +6160,7 @@ UniqueElements,"Returns for each sublist of a list of lists the elements unique 
 UnitaryMatrix,"",,,14.0,
 UnlabeledTree,"",,,13.1,
 UnmanageObject,"",🚫,,13.1,
-Until,"",,,13.1,
+Until,"Evaluates an expression repeatedly until a condition is true",✅,pure,13.1,
 UpdatePacletSites,"",🚫,,12.1,
 UpdateSemanticSearchIndex,"",🚫,,14.1,
 UpperTriangularMatrix,"Structured upper-triangular matrix, built from a triangular matrix or returned by LUDecomposition",✅,pure,13.1,

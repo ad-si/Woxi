@@ -9644,7 +9644,7 @@ pub fn gaussian_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && radii.len() == 2
   {
     let radius = gaussian_matrix_radius;
-    let positive = |e: &Expr| expr_to_f64_opt(e).filter(|v| *v > 0.0);
+    let positive = |e: &Expr| expr_to_f64_opt(e).filter(|v| *v >= 0.0);
     let (Some(r1), Some(r2)) = (radius(&radii[0]), radius(&radii[1])) else {
       return Ok(symbolic_gaussian_matrix(args));
     };
@@ -9658,11 +9658,19 @@ pub fn gaussian_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       Some(s) => positive(s).map(|v| (v, v)),
     };
-    let Some((s1, s2)) = sigmas.filter(|(a, b)| *a > 0.0 && *b > 0.0) else {
+    let Some((s1, s2)) = sigmas.filter(|(a, b)| *a >= 0.0 && *b >= 0.0) else {
       return Ok(symbolic_gaussian_matrix(args));
     };
-    let rows = gaussian_filter_kernel(r1, s1);
-    let cols = gaussian_filter_kernel(r2, s2);
+    // (Without spread the kernel is the unit impulse at its center.)
+    let kernel = |r: usize, s: f64| {
+      if s == 0.0 {
+        (0..=2 * r).map(|i| f64::from(u8::from(i == r))).collect()
+      } else {
+        gaussian_filter_kernel(r, s)
+      }
+    };
+    let rows = kernel(r1, s1);
+    let cols = kernel(r2, s2);
     return Ok(Expr::List(
       rows
         .iter()

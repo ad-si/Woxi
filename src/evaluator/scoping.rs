@@ -78,30 +78,38 @@ impl LocalSpecError {
   /// Emit the message under `head` (`Module`, `Block` or `With`), quoting the
   /// whole specification the way Wolfram does.
   fn emit(&self, head: &str, spec: &Expr) {
-    let spec = expr_to_string(spec);
-    let body = match self {
-      Self::NotSymbol(item) => format!(
-        "lvsym: Local variable specification {spec} contains {}, which is \
-         not a symbol or an assignment to a symbol.",
-        expr_to_string(item)
+    use crate::syntax::format_message_slots as slots;
+    let message = match self {
+      Self::NotSymbol(item) => slots(
+        &format!(
+          "{head}::lvsym: Local variable specification {{}} contains {{}}, which is not \
+         a symbol or an assignment to a symbol."
+        ),
+        &[spec, item],
       ),
-      Self::NeedsValue(item) => format!(
-        "lvws: Variable {} in local variable specification {spec} requires \
-         a value.",
-        expr_to_string(item)
+      Self::NeedsValue(item) => slots(
+        &format!(
+          "{head}::lvws: Variable {{}} in local variable specification {{}} requires a \
+         value."
+        ),
+        &[item, spec],
       ),
-      Self::BadAssignment { item, target } => format!(
-        "lvset: Local variable specification {spec} contains {}, which is \
-         an assignment to {}; only assignments to symbols are allowed.",
-        expr_to_string(item),
-        expr_to_string(target)
+      Self::BadAssignment { item, target } => slots(
+        &format!(
+          "{head}::lvset: Local variable specification {{}} contains {{}}, which is an \
+         assignment to {{}}; only assignments to symbols are allowed."
+        ),
+        &[spec, item, target],
       ),
-      Self::Duplicate(name) => format!(
-        "dup: Duplicate local variable {name} found in local variable \
-         specification {spec}."
+      Self::Duplicate(name) => slots(
+        &format!(
+          "{head}::dup: Duplicate local variable {{}} found in local variable \
+         specification {{}}."
+        ),
+        &[&crate::helpers::id_expr(name), spec],
       ),
     };
-    crate::emit_message(&format!("{head}::{body}"));
+    crate::emit_message(&message);
   }
 }
 
@@ -251,14 +259,9 @@ pub fn module_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let body_owned = restore_shadowed_names(body_owned, &shadowed);
   let body_expr = &body_owned;
 
-  // Evaluate body. Wolfram leaves Return[val] symbolic at Module's
-  // boundary — wrap any ReturnValue exception into a literal `Return[val]`
-  // so e.g. `Module[{}, Return[1]]` evaluates to `Return[1]`. The top-level
-  // display path in interpret() unwraps it back to `1` for the REPL.
-  let result = match evaluate_expr_to_expr(body_expr) {
-    Err(InterpreterError::ReturnValue(val)) => Ok(call1("Return", *val)),
-    other => other,
-  };
+  // Evaluate body. (A `Return[val]` stands: the definition around takes its
+  // value, and so does the top level.)
+  let result = evaluate_expr_to_expr(body_expr);
 
   // Handle Condition in body: evaluate test while locals are still in scope
 
@@ -339,15 +342,9 @@ pub fn block_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
-  // Evaluate body. Block, like Module, wraps any escaping Return[val]
-  // into a literal `Return[val]` Expr so the symbolic value matches
-  // wolframscript: `Block[{}, Return[42]]` ⇒ `Return[42]`. The top-level
-  // display path unwraps it for the REPL.
+  // Evaluate body. (Like Module, Block leaves a `Return[val]` standing.)
   let _settled = crate::SettledMessages::since(shown, &initial_values);
-  let result = match evaluate_expr_to_expr(body_expr) {
-    Err(InterpreterError::ReturnValue(val)) => Ok(call1("Return", *val)),
-    other => other,
-  };
+  let result = evaluate_expr_to_expr(body_expr);
 
   // Handle Condition in body: evaluate test while locals are still in scope
   let result = match &result {
@@ -1371,17 +1368,12 @@ pub fn for_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // InputForm; interpret()'s top-level display unwraps it.
     if let Some(body) = body {
       match evaluate_expr_to_expr(body) {
-        // A nested Block/Module/While/For already turned a `Return` into the
-        // literal `Return[val]`; keep passing it up rather than iterating on.
         Ok(val) if crate::evaluator::is_literal_return(&val) => {
           return Ok(val);
         }
         Ok(_) => {}
         Err(InterpreterError::BreakSignal) => break,
         Err(InterpreterError::ContinueSignal) => {}
-        Err(InterpreterError::ReturnValue(val)) => {
-          return Ok(call1("Return", *val));
-        }
         Err(e) => return Err(e),
       }
     }
@@ -1475,9 +1467,8 @@ pub fn with_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::SettledMessages::since(shown, &values)
   });
 
-  // Evaluate the substituted body. Like Module and Block, With leaves a
-  // Return that reaches its boundary standing as `Return[val]`.
-  crate::evaluator::evaluate_value(&substituted)
+  // Evaluate the substituted body.
+  evaluate_expr_to_expr(&substituted)
 }
 
 /// Marker error from [`set_part_deep`] for a specification that reaches past

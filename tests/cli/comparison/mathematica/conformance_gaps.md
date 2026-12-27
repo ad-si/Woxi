@@ -16788,7 +16788,6 @@ Found with seed 1108:
 
 - `Minimize` and `Maximize` of unbounded functions with quadratic variables
   give a witness (`{x -> -12/5, y -> -Infinity}`), and not `Indeterminate`.
-- `CubeRoot[a b]` stays `CubeRoot[a*b]` in WL and becomes `Surd[a*b, 3]`.
 - `PowerMod[3, 1/4, 11]` is 7 in WL, and `PowerMod[3, 1/4, 11]` in Woxi.
 - `FrobeniusReduce` of matrices with symbolic or irrational entries.
 - `SubresultantPolynomials` with fractional coefficients modulo a prime.
@@ -16805,3 +16804,38 @@ Found with seed 1108:
 - `k = 2.5; k[1][2] := 2` is refused with `SetDelayed::write`.
 - `Collect[series, x]` keeps a series in another variable.
 - `ProductLog[-1., 2]` stays unevaluated.
+
+Found with seed 1109:
+
+- `Pi`, `E` and `I` as iterators (`Table[Pi, {Pi, 1, 3}]` is `{1, 2, 3}`).
+- `FactorList` gives a factor with an irrational constant term the sign that
+  makes the constant positive: `FactorList[x^3 - Sqrt[2]]` is
+  `{{-1, 1}, {Sqrt[2] - x^3, 1}}`.
+- `Product[(k - 3)/k, {k, 1, n}]` is `Pochhammer[-2, n]/Gamma[1 + n]`.
+- `CorrelationFunction` and `CovarianceFunction` of data with symbolic or
+  irrational values.
+- `Simplify[a/(b (1 + Sqrt[2]))]` is `((-1 + Sqrt[2])*a)/b`.
+- `Solve::ifun` is also reported for products with exponentials and for
+  equations of norms, and `Solve[Exp[x] == 3 n + 9, x]` shows
+  `Log[3*(3 + n)]`.
+- `Roots[x, x == 1]` reports `ivar` before `eqn`.
+- `Curl[{-2, 2.5}, {r, t}, "Polar"]` is `0. + 2.5/r`.
+- `MapAt` names the last of the positions that do not exist.
+- `Series[f, x -> x0]` of `Sqrt[x^2]` has the order 7, and `Series[Abs[x],
+  x -> 0]` is `Abs[x]`.
+- `Integrate[Piecewise[…], x]` with conditions on other variables writes
+  disjoint conditions, and stays for a malformed `Piecewise`.
+- `FindShortestTour` breaks ties differently (`{1, 5, 2, 4}`).
+- `BooleanConvert[z && a, "IF"]` takes the variables in order of appearance.
+- `Minimize::objc` and `Minimize::consc` for nonreal constants.
+- `RecurrenceTable` with too few initial conditions stays, and
+  `RecurrenceTable::piarg`.
+- `Table::iterb` is reported twice when the bounds changed by evaluation.
+- `FindRoot::streg` for a starting point outside of the region.
+- `Insphere` of triangles with irrational sides writes other radicals.
+- `EmpiricalDistribution[{1, a} -> {1, 3}]` with symbolic or negative weights.
+- `PadeApproximant[f, {x, a, n}]` around a symbolic point.
+- `FunctionContinuous[{Floor[x], 0 < x < 1}, x]` is `True`.
+- `Dimensions[PermutationCycles[{1}, h]]`, `Nearest[{a, 1}]`,
+  `DSolveValue[eq, y[x, 4], x]`.
+- `Compile[{x}, Do[If[i > x, Return[i]], {i, 5}]][3.]` is the integer 4.

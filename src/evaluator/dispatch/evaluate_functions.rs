@@ -3718,12 +3718,10 @@ fn evaluate_function_call_ast_inner(
     if let Some(Expr::Function { body }) = &parsed {
       let substituted = crate::syntax::substitute_slots(body, args);
       // Tail-call: return body for the trampoline to evaluate.
-      // Catch Return[] at the function call boundary via local trampoline.
       let mut body = substituted;
       loop {
         match evaluate_expr_to_expr_inner(&body) {
           Err(InterpreterError::TailCall(next)) => body = *next,
-          Err(InterpreterError::ReturnValue(val)) => return Ok(*val),
           result => return result,
         }
       }
@@ -12369,10 +12367,18 @@ crate::syntax::MessagePiece::Text(".".to_string()),
 
       let result = if is_positive_domain {
         is_continuous_on_positive(func_expr, &var_names)
-      } else if condition.is_none() {
-        is_continuous_on_reals(func_expr, &var_names)
+      } else if let Some(range) = condition {
+        match &var_names[..] {
+          [_]
+            if is_continuous_on_reals(func_expr, &var_names) == Some(true) =>
+          {
+            Some(true)
+          }
+          [var] => continuous_within(func_expr, var, range)?,
+          _ => None,
+        }
       } else {
-        None
+        is_continuous_on_reals(func_expr, &var_names)
       };
 
       if let Some(b) = result {
@@ -17331,7 +17337,7 @@ fn unwrap_condition_guards(
     }
     match evaluate_expr_to_expr(&args[1])? {
       Expr::Identifier(ref s) if s == "True" => {
-        value = evaluate_expr_to_expr(&args[0])?;
+        value = crate::evaluator::take_return(evaluate_expr_to_expr(&args[0])?);
       }
       _ => return Ok(None),
     }
@@ -17795,21 +17801,11 @@ fn apply_user_overloads(
         let result = loop {
           match evaluate_expr_to_expr_inner(&body) {
             Err(InterpreterError::TailCall(next)) => body = *next,
-            Err(InterpreterError::ReturnValue(val)) => break Ok(*val),
             result => break result,
           }
         };
-        // Block/Module/While/For inside the body wrap an internal
-        // Return[val] as a literal `Return[val]` Expr; unwrap that here
-        // so user-defined functions still short-circuit to `val`,
-        // matching wolframscript's `f[] := Block[{}, Return[42]]; f[]`.
-        let result = match result {
-          Ok(Expr::FunctionCall {
-            name: ref n,
-            args: ref a,
-          }) if n == "Return" && a.len() == 1 => Ok(a[0].clone()),
-          other => other,
-        };
+        // A `Return[val]` that reaches the definition gives it its value.
+        let result = result.map(crate::evaluator::take_return);
         // Pop option context
         if opt_bindings.is_some() {
           crate::OPTION_VALUE_CONTEXT.with(|ctx| {
@@ -18171,8 +18167,6 @@ fn apply_user_overloads(
             ctx.borrow_mut().push((name.to_string(), bindings.clone()));
           });
         }
-        // Tail-call: return body for the trampoline to evaluate.
-        // Catch Return[] at the function call boundary via local trampoline.
         if is_identity_rewrite(name, args, &substituted) {
           // The rule rewrites the call to itself (`g[x_] := g[x]`), which
           // only `$IterationLimit` stops.
@@ -18194,20 +18188,11 @@ fn apply_user_overloads(
         let result = loop {
           match evaluate_expr_to_expr_inner(&body) {
             Err(InterpreterError::TailCall(next)) => body = *next,
-            Err(InterpreterError::ReturnValue(val)) => break Ok(*val),
             result => break result,
           }
         };
-        // Unwrap a Block/Module/While/For-produced literal `Return[val]`
-        // when it surfaces as the body's result of a user-defined function,
-        // matching wolframscript: `f[] := Block[{}, Return[42]]; f[]` ⇒ 42.
-        let result = match result {
-          Ok(Expr::FunctionCall {
-            name: ref n,
-            args: ref a,
-          }) if n == "Return" && a.len() == 1 => Ok(a[0].clone()),
-          other => other,
-        };
+        // A `Return[val]` that reaches the definition gives it its value.
+        let result = result.map(crate::evaluator::take_return);
         // Pop option context
         if opt_bindings.is_some() {
           crate::OPTION_VALUE_CONTEXT.with(|ctx| {
@@ -20380,4 +20365,93 @@ fn is_plain_atom(e: &Expr) -> bool {
       | Expr::Identifier(_)
       | Expr::Constant(_)
   ) || crate::functions::predicate_ast::is_atomic_number(e)
+}
+
+/// Whether `f` has no pole at a real `var` within `range`; `None` when that
+/// cannot be told.
+fn continuous_within(
+  f: &Expr,
+  var: &str,
+  range: &Expr,
+) -> Result<Option<bool>, InterpreterError> {
+  // The functions whose zeros are the poles of `e`.
+  fn poles(e: &Expr, var: &str, out: &mut Vec<Expr>) -> bool {
+    if crate::functions::calculus_ast::is_constant_wrt(e, var) {
+      return true;
+    }
+    if let Some((base, exponent)) = crate::functions::symbolic_sums::as_power(e)
+    {
+      return match exponent {
+        Expr::Integer(n) => {
+          if n < 0 {
+            out.push(base.clone());
+          }
+          poles(&base, var, out)
+        }
+        exponent => {
+          crate::functions::math_ast::try_eval_to_f64(&base)
+            .is_some_and(|b| b > 0.0)
+            && poles(&exponent, var, out)
+        }
+      };
+    }
+    match e {
+      Expr::Identifier(_) => true,
+      Expr::BinaryOp {
+        op: BinaryOperator::Divide,
+        left,
+        right,
+      } => {
+        out.push((**right).clone());
+        poles(left, var, out) && poles(right, var, out)
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Plus | BinaryOperator::Minus | BinaryOperator::Times,
+        left,
+        right,
+      } => poles(left, var, out) && poles(right, var, out),
+      Expr::UnaryOp { operand, .. } => poles(operand, var, out),
+      Expr::FunctionCall { name, args } => {
+        let zeros_of = match name.as_str() {
+          "Tan" | "Sec" => Some("Cos"),
+          "Cot" | "Csc" => Some("Sin"),
+          "Coth" | "Csch" => Some("Sinh"),
+          "Plus" | "Times" | "Sin" | "Cos" | "Sinh" | "Cosh" | "Tanh"
+          | "Sech" | "ArcTan" | "ArcSinh" | "Erf" | "Erfc" | "Abs" => None,
+          _ => return false,
+        };
+        if let Some(function) = zeros_of {
+          out.push(call(function, args.to_vec()));
+        }
+        args.iter().all(|a| poles(a, var, out))
+      }
+      _ => false,
+    }
+  }
+  let mut denominators = Vec::new();
+  if !poles(f, var, &mut denominators) {
+    return Ok(None);
+  }
+  for denominator in denominators {
+    let zero = Expr::Comparison {
+      operands: vec![denominator, Expr::Integer(0)],
+      operators: vec![ComparisonOp::Equal],
+    };
+    let reduced = crate::quietly(|| {
+      evaluate_function_call_ast(
+        "Reduce",
+        &[
+          call("And", vec![zero, range.clone()]),
+          id_expr(var),
+          id_expr("Reals"),
+        ],
+      )
+    })?;
+    match &reduced {
+      Expr::Identifier(s) if s == "False" => {}
+      Expr::FunctionCall { name, .. } if name == "Reduce" => return Ok(None),
+      _ => return Ok(Some(false)),
+    }
+  }
+  Ok(Some(true))
 }

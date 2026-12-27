@@ -2706,18 +2706,9 @@ fn expr_references_identifier(expr: &Expr, name: &str) -> bool {
 }
 
 /// AST-based Set implementation to handle Part assignment on associations and lists
-/// `Symbol["x"]` on the left-hand side of an assignment denotes the symbol
-/// `x` itself, so rewrite it to a plain `Identifier` before storing. This
-/// lets `Set[Symbol["x"], v]` (and `Symbol["x"] = v`) bind the same `x` that a
-/// later bare `x` lookup resolves, matching wolframscript.
+/// The left-hand side of an assignment, evaluated as far as wolframscript
+/// does before it is stored. (`Symbol["x"]` is none: `Symbol` is protected.)
 fn normalize_symbol_lhs(lhs: &Expr) -> Expr {
-  if let Expr::FunctionCall { name, args } = lhs
-    && name == "Symbol"
-    && args.len() == 1
-    && let Expr::String(s) = &args[0]
-  {
-    return Expr::Identifier(s.clone());
-  }
   // `List[a, b]` built by a rewrite (`h[g] /. h -> List`) is the same
   // target list as a written `{a, b}`.
   if let Expr::FunctionCall { name, args } = lhs

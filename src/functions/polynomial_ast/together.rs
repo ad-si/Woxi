@@ -75,7 +75,78 @@ pub fn together_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     collect_additive_terms(&args[0]).len() > 1,
   ));
   let combined = multiplied_out(&combined).unwrap_or(combined);
+  let combined =
+    with_denominator_powers(&args[0], &combined).unwrap_or(combined);
   Ok(pull_common_exponential(&combined).unwrap_or(combined))
+}
+
+/// The powers of sums in the denominators of `input` that a cancellation
+/// multiplied out are written as powers again: `(x^2 - 1)/(x - 1)^8` is
+/// `(1 + x)/(-1 + x)^7`. `None` when there is nothing to factor.
+fn with_denominator_powers(input: &Expr, combined: &Expr) -> Option<Expr> {
+  fn has_denominator_power(e: &Expr) -> bool {
+    if let Some((base, Expr::Integer(n))) =
+      crate::functions::symbolic_sums::as_power(e).as_ref()
+      && *n <= -2
+      && is_sum(base)
+    {
+      return true;
+    }
+    match e {
+      Expr::BinaryOp {
+        op: BinaryOperator::Divide,
+        left,
+        right,
+      } => {
+        has_denominator_power(left)
+          || flatten_times_args(std::slice::from_ref(right))
+            .iter()
+            .any(|f| {
+              matches!(
+                crate::functions::symbolic_sums::as_power(f).as_ref(),
+                Some((base, Expr::Integer(2..))) if is_sum(base)
+              )
+            })
+      }
+      Expr::BinaryOp { left, right, .. } => {
+        has_denominator_power(left) || has_denominator_power(right)
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Plus" || name == "Times" =>
+      {
+        args.iter().any(has_denominator_power)
+      }
+      _ => false,
+    }
+  }
+  if !has_denominator_power(input) || contains_inexact_number(input) {
+    return None;
+  }
+  let (num, den) = extract_num_den(combined);
+  let mut changed = false;
+  let mut factors = Vec::new();
+  for factor in flatten_times_args(std::slice::from_ref(&den)) {
+    if !is_sum(&factor) {
+      factors.push(factor);
+      continue;
+    }
+    let factored =
+      super::factor::factor_ast(std::slice::from_ref(&factor)).ok()?;
+    let parts = flatten_times_args(std::slice::from_ref(&factored));
+    if parts.iter().any(|p| {
+      crate::functions::symbolic_sums::as_power(p)
+        .is_some_and(|(base, _)| is_sum(&base))
+    }) {
+      changed = true;
+      factors.extend(parts);
+    } else {
+      factors.push(factor);
+    }
+  }
+  if !changed {
+    return None;
+  }
+  crate::evaluator::evaluate_expr_to_expr(&div2(num, times(factors))).ok()
 }
 
 /// A sum without denominators is multiplied out: `x + 3*(2 - x)` is

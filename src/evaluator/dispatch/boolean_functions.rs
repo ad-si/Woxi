@@ -106,12 +106,7 @@ pub fn dispatch_boolean_functions(
       return Some(crate::functions::boolean_ast::tautology_q_ast(args));
     }
     "Return" if args.len() <= 2 => {
-      let val = if args.is_empty() {
-        null_expr()
-      } else {
-        args[0].clone()
-      };
-      return Some(Err(InterpreterError::ReturnValue(Box::new(val))));
+      return Some(Ok(unevaluated("Return", args)));
     }
     // ControlActive[activeform, normalform] displays as `activeform` only
     // while it appears inside a control that is being actively manipulated,
@@ -154,6 +149,11 @@ pub fn dispatch_boolean_functions(
     "While" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::evaluator::core_eval::loop_result(
         crate::functions::boolean_ast::while_ast(args),
+      ));
+    }
+    "Until" if args.len() == 1 || args.len() == 2 => {
+      return Some(crate::evaluator::core_eval::loop_result(
+        crate::functions::boolean_ast::until_ast(args),
       ));
     }
     "Equal" => {

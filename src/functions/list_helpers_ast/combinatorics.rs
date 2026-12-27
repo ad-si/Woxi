@@ -1021,6 +1021,9 @@ pub fn groupings_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let Some(ops) = parse_grouping_ops(&args[1]) else {
     let message = match &args[1] {
+      Expr::Identifier(_) | Expr::FunctionCall { .. } => {
+        "arity: Invalid arity specification {}."
+      }
       e if crate::functions::math_ast::is_number_literal(e) => {
         "arity: Invalid arity specification {}."
       }

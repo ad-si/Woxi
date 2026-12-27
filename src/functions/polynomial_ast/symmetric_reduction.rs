@@ -277,6 +277,36 @@ pub fn symmetric_reduction_ast(
   if n == 0 {
     return unevaluated();
   }
+  let reject = |v: &Expr| {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "SymmetricReduction::ivar: {} is not a valid variable.",
+      &[v],
+    ));
+    unevaluated()
+  };
+  if let Some(bad) = vars
+    .iter()
+    .find(|v| crate::functions::predicate_ast::is_numeric_q(v))
+  {
+    return reject(bad);
+  }
+  // Powers of a variable that are no natural numbers make no polynomial.
+  for v in &vars {
+    let Expr::Identifier(name) = v else {
+      continue;
+    };
+    match super::coefficient::improper_power(f, std::slice::from_ref(name)) {
+      Some((_, Expr::Integer(_))) => {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "SymmetricReduction::poly: {} is not a polynomial.",
+          &[f],
+        ));
+        return unevaluated();
+      }
+      Some(_) => return reject(v),
+      None => {}
+    }
+  }
 
   // Elementary symmetric polynomials e_1, ..., e_n in the variables (used both
   // for the subtraction step and, in the 2-arg form, as the symbolic names).

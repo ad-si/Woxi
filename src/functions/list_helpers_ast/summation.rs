@@ -1479,6 +1479,75 @@ fn iteration_terms(
   })
 }
 
+/// `Product[body, {var, min, max}]` for a symbolic `max`, where `body` is a
+/// polynomial with a root at one of `min`, …, 0, or `c/var^m` with `min < 0`.
+fn product_from_nonpositive(
+  body: &Expr,
+  var: &str,
+  min: i128,
+  max: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let ev = crate::evaluator::evaluate_expr_to_expr;
+  if crate::functions::polynomial_ast::is_polynomial(body, var) {
+    for at in min.max(-100)..=0 {
+      let value = ev(&crate::syntax::substitute_index_variable(
+        body,
+        var,
+        &Expr::Integer(at),
+      ))?;
+      if matches!(value, Expr::Integer(0)) {
+        return Ok(Some(Expr::Integer(0)));
+      }
+    }
+    return Ok(None);
+  }
+  if min >= 0 {
+    return Ok(None);
+  }
+  let mut constants = Vec::new();
+  let mut power = None;
+  // (A held body still has its quotients as written.)
+  let (numerator, denominator) =
+    crate::functions::polynomial_ast::together::extract_num_den(body);
+  let mut factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(
+      &numerator,
+    );
+  factors.retain(|f| !matches!(f, Expr::Integer(1)));
+  for factor in crate::functions::polynomial_ast::collect_multiplicative_factors(
+    &denominator,
+  ) {
+    let (base, exponent) = crate::functions::symbolic_sums::as_power(&factor)
+      .unwrap_or((factor, Expr::Integer(1)));
+    if !matches!(base, Expr::Integer(1)) {
+      factors.push(pow2(base, ev(&neg(exponent))?));
+    }
+  }
+  for factor in factors {
+    match crate::functions::symbolic_sums::as_power(&factor) {
+      Some((Expr::Identifier(ref v), Expr::Integer(m)))
+        if v == var && m < 0 =>
+      {
+        power = Some(m);
+      }
+      _ if crate::functions::polynomial_ast::contains_var(&factor, var) => {
+        return Ok(None);
+      }
+      _ => constants.push(factor),
+    }
+  }
+  let Some(power) = power else {
+    return Ok(None);
+  };
+  let count = plus2(max.clone(), Expr::Integer(1 - min));
+  let rising = call("Pochhammer", vec![Expr::Integer(min), count.clone()]);
+  let mut factors = vec![pow2(rising, Expr::Integer(power))];
+  if !constants.is_empty() {
+    factors.push(pow2(times(constants), count));
+  }
+  ev(&times(factors)).map(Some)
+}
+
 /// [`product_ast`] for a call whose factor already had its index-dependent
 /// symbols replaced (see [`sum_ast_expanded`]).
 fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -1726,6 +1795,17 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
             ]))?;
             let power = pow2(body.clone(), count);
             return crate::evaluator::evaluate_expr_to_expr(&power);
+          }
+
+          // Over 0 the powers of the variable vanish, and `c/k^m` from a
+          // negative bound is a rising factorial.
+          if let Some(min_val) = min_concrete.filter(|m| *m <= 1)
+            && !max_is_infinity
+            && max_concrete.is_none()
+            && let Some(value) =
+              product_from_nonpositive(body, &var_name, min_val, max_expr)?
+          {
+            return Ok(value);
           }
 
           // Body is the iteration variable itself: Product[k, {k, ...}]

@@ -2697,6 +2697,14 @@ pub fn from_digits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Some(10)
   };
 
+  // No digits in each of no bases are no numbers.
+  if let [Expr::List(digits), Expr::List(bases)] = args
+    && digits.is_empty()
+    && bases.is_empty()
+  {
+    return Ok(args[0].clone());
+  }
+
   // FromDigits["XVII", "Roman"] reads a Roman numeral.
   if args.len() == 2
     && matches!(&args[0], Expr::String(_))
