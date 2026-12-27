@@ -4412,3 +4412,28 @@ mod differential_sweep_letter_counts {
     );
   }
 }
+
+/// Regression: the domain `{t, tmax}` of `NDSolve` and `RecurrenceTable`
+/// with `tmax` set elsewhere was mistaken for a list of two independent
+/// variables, so the equations stayed unsolved.
+#[test]
+fn range_up_to_a_variable_is_no_list_of_variables() {
+  use woxi::interpret_with_stdout;
+  for (code, expected) in [
+    (
+      "end = 2; Round[y[2] /. NDSolve[{y'[t] == 3, y[0] == 1}, y, \
+       {t, end}], 0.001]",
+      "{7.}",
+    ),
+    (
+      "last = 4; RecurrenceTable[{a[n + 1] == 2 a[n], a[1] == 3}, a, \
+       {n, last}]",
+      "{3, 6, 12, 24}",
+    ),
+  ] {
+    woxi::clear_state();
+    let result = interpret_with_stdout(code).unwrap();
+    assert_eq!(result.result, expected, "{code}");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+  }
+}

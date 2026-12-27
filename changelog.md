@@ -2,6 +2,13 @@
 
 # Unreleased
 
+- `ParametricPlot` and `PolarPlot` honor an explicit `PlotRangePadding`:
+    it widens an explicit `PlotRange` and replaces the default margin
+    around the curve, so primitives drawn just outside the range stay
+    visible.
+- `Fourier` of lists whose length is no power of two takes its roots of
+    unity from reduced angles, so the transform of real data is exactly
+    conjugate-symmetric and matches Wolfram to the last digit.
 - `NDSolve` and `RecurrenceTable` accept a range with a symbolic end
     (`{t, tmax}`) again, instead of reporting `::dvlen`.
 - `Graphics3D` lights a flat face under a `"Point"` or `"Spot"` light spot by
