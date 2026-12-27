@@ -7764,7 +7764,7 @@ mod graphics {
 
     /// A `Column` label of `Framed` items sets each item as its own label:
     /// every framed row keeps its font size and gets a panel of its own,
-    /// one row high, while `Spacer` and `Null` rows only take up room.
+    /// one row and its margins high, while `Spacer` and `Null` rows only take up room.
     /// Regression: the column was flattened into one 14-point text block
     /// and the items' `Background` panels were dropped.
     #[test]
@@ -7775,25 +7775,45 @@ mod graphics {
           Framed[Style[\"bc\", 16], Background -> Yellow, \
           FrameStyle -> None], Null}, Center], {0, 0}]}, ImageSize -> 200]",
       );
-      let panels: Vec<&str> =
-        svg.lines().filter(|l| l.starts_with("<rect")).collect();
-      assert_eq!(panels.len(), 2, "one panel per framed item: {svg}");
-      assert!(panels[0].contains("fill=\"rgb(255,255,255)\""), "{svg}");
-      assert!(panels[0].contains("height=\"18.00\""), "{svg}");
-      assert!(panels[1].contains("fill=\"rgb(255,255,0)\""), "{svg}");
-      assert!(panels[1].contains("height=\"16.00\""), "{svg}");
-      let texts: Vec<&str> =
-        svg.lines().filter(|l| l.starts_with("<text")).collect();
-      assert_eq!(texts.len(), 2, "{svg}");
-      assert!(texts[0].contains("font-size=\"18\""), "{svg}");
-      assert!(texts[0].contains(">a = 1</text>"), "{svg}");
-      assert!(texts[1].contains("font-size=\"16\""), "{svg}");
-      // The rows stack downward from the first.
-      let y = |t: &str| -> f64 {
-        let i = t.find(" y=\"").unwrap() + 4;
-        t[i..].split('"').next().unwrap().parse().unwrap()
+      let attr = |markup: &str, key: &str| -> f64 {
+        let pat = format!(" {key}=\"");
+        let i = markup.find(&pat).unwrap() + pat.len();
+        markup[i..].split('"').next().unwrap().parse().unwrap()
       };
-      assert!(y(texts[0]) < y(texts[1]), "{svg}");
+      // Each boxed item is a picture of its own, inside the padding that
+      // moves it to its row.
+      let items: Vec<(&str, &str)> = svg
+        .lines()
+        .zip(svg.lines().skip(1))
+        .filter(|(_, l)| l.contains("data-text-label"))
+        .collect();
+      assert_eq!(items.len(), 2, "one panel per framed item: {svg}");
+      let mut bottom = f64::NEG_INFINITY;
+      for ((outer, item), (fill, size, text)) in items.iter().zip([
+        ("rgb(255,255,255)", 18.0, "a = 1"),
+        ("rgb(255,255,0)", 16.0, "bc"),
+      ]) {
+        let panel = &item[item.find("<rect").expect("a panel")..];
+        assert!(panel.contains(&format!("fill=\"{fill}\"")), "{svg}");
+        assert!(item.contains(&format!("font-size=\"{size}\"")), "{svg}");
+        assert!(item.contains(&format!(">{text}</text>")), "{svg}");
+        // One line of text between the default margins of 5 points.
+        let height = attr(panel, "height");
+        assert!(
+          height > size + 10.0 && height < 1.2 * size + 11.0,
+          "{height}: {svg}"
+        );
+        // The rows stack downward from the first without touching.
+        let shift: f64 = item
+          .split_once("translate(")
+          .and_then(|(_, r)| r.split_once(')'))
+          .and_then(|(t, _)| t.split_once(','))
+          .and_then(|(_, dy)| dy.parse().ok())
+          .expect("the item's place in its row");
+        let top = attr(outer, "y") + shift;
+        assert!(top > bottom, "{svg}");
+        bottom = top + height;
+      }
     }
 
     /// A framed item of several lines in a `Column` label takes the room of
@@ -9134,6 +9154,59 @@ mod graphics {
         rect.contains("fill=\"rgb(255,255,0)\"") && !rect.contains("stroke="),
         "FrameStyle -> None leaves only the panel: {rect}"
       );
+    }
+
+    /// The width and height of the box a `Framed["Hi", opts]` label draws.
+    fn framed_label_box(opts: &str) -> (f64, f64) {
+      let svg = export_svg(&format!(
+        "Graphics[{{Text[Framed[Style[\"Hi\", 20], Background -> Yellow{opts}], \
+         {{0, 0}}]}}]"
+      ));
+      let rect = svg
+        .split("<rect ")
+        .find(|r| r.contains("fill=\"rgb(255,255,0)\""))
+        .expect("the label's panel");
+      let attr = |key: &str| -> f64 {
+        rect
+          .split(&format!(" {key}=\""))
+          .nth(1)
+          .and_then(|r| r.split('"').next())
+          .and_then(|v| v.parse().ok())
+          .expect("a numeric attribute")
+      };
+      (attr("width"), attr("height"))
+    }
+
+    /// Regression: a named `FrameMargins` size was ignored, so a `Tiny` box
+    /// was as roomy as one with the default margins.
+    #[test]
+    fn framed_label_takes_named_frame_margins() {
+      let with = |m: &str| framed_label_box(&format!(", FrameMargins -> {m}"));
+      let boxes = ["None", "Tiny", "Small", "Medium", "Large"].map(with);
+      for pair in boxes.windows(2) {
+        assert!(
+          pair[0].0 < pair[1].0 && pair[0].1 < pair[1].1,
+          "each named size is roomier than the one before: {boxes:?}"
+        );
+      }
+      assert_eq!(with("None"), with("0"));
+      assert_eq!(with("Automatic"), framed_label_box(""));
+      // One line of text and nothing else.
+      assert!((with("None").1 - 22.0).abs() <= 1.0, "{:?}", with("None"));
+      // Named sizes also work side by side.
+      let sides = with("{{Large, Large}, {None, None}}");
+      assert_eq!(sides, (with("Large").0, with("None").1));
+    }
+
+    /// Regression: `FrameStyle -> None` dropped a label's margins together
+    /// with its border, so its panel fit tightly around the letters.
+    #[test]
+    fn borderless_framed_label_keeps_its_margins() {
+      let bare = framed_label_box(", FrameStyle -> None, FrameMargins -> 0");
+      let roomy = framed_label_box(", FrameStyle -> None, FrameMargins -> 6");
+      assert_eq!(roomy, (bare.0 + 12.0, bare.1 + 12.0));
+      let default = framed_label_box(", FrameStyle -> None");
+      assert_eq!(default, (bare.0 + 10.0, bare.1 + 10.0));
     }
 
     /// Regression: `Framed[x, {opts…}]` — the options given as one list —
