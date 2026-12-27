@@ -426,6 +426,123 @@ pub fn discrete_lit_index(
   })
 }
 
+/// A running `Animator` playing along with the control that drives a
+/// widget's animation, and the progress of its own sweep (the counterparts
+/// of [`ManipulateState`]'s `animation_backward` and `animation_position`).
+#[derive(Debug, Clone)]
+struct CoAnimationState {
+  spec: woxi::functions::graphics::CoAnimation,
+  backward: bool,
+  position: Option<f64>,
+}
+
+/// One animation tick of a continuous control sweeping its range: move it
+/// by `rate_increment` (one step when `None`) in `direction`, wrapping
+/// back to the start past the end, or turning around at either end for a
+/// bouncing direction. `backward_state` is whether a bouncing sweep is on
+/// its way back, and `position_state` the unrounded position of an exactly
+/// stepped range (see [`ManipulateState::advance_animation`]). Shared by
+/// the control driving the widget's animation and every further running
+/// `Animator` playing along with it.
+fn sweep_continuous(
+  control: &mut ControlState,
+  rate_increment: Option<f64>,
+  direction: woxi::functions::graphics::AnimationDirection,
+  backward_state: &mut bool,
+  position_state: &mut Option<f64>,
+) {
+  let ControlState::Continuous {
+    min,
+    max,
+    step,
+    current,
+    is_real,
+    ..
+  } = control
+  else {
+    return;
+  };
+  let increment = rate_increment.unwrap_or(*step);
+  let eps = *step * 1e-6;
+  // An exactly stepped range (`{i, 0, 119, 1}`) only ever binds the
+  // values on its step grid, also while an `AnimationRate` moves it
+  // by a fraction of a step per tick: the rate sets how long each
+  // grid value is shown. The fractional progress is kept aside and
+  // the variable rounded down onto the grid in the direction of
+  // travel.
+  let grid = (!*is_real && rate_increment.is_some() && *step > 0.0)
+    .then_some((*min, *step));
+  let on_grid = |v: f64, forward: bool| match grid {
+    Some((origin, dx)) if origin.is_finite() => {
+      let k = (v - origin) / dx;
+      let k = if forward {
+        (k + 1e-6).floor()
+      } else {
+        (k - 1e-6).ceil()
+      };
+      origin + k * dx
+    }
+    _ => v,
+  };
+  let back_now = if direction.bounces() {
+    *backward_state
+  } else {
+    direction.starts_backward()
+  };
+  let mut position = position_state
+    .filter(|p| grid.is_some() && on_grid(*p, !back_now) == *current)
+    .unwrap_or(*current);
+  if direction.bounces() {
+    // Run to one end, stop on it, and turn around from there.
+    let back = backward_state;
+    let mut v = if *back {
+      position - increment
+    } else {
+      position + increment
+    };
+    if !*back && max.is_finite() && v >= *max - eps {
+      v = *max;
+      *back = true;
+    } else if *back && min.is_finite() && v <= *min + eps {
+      v = *min;
+      *back = false;
+    }
+    position = v;
+  } else if direction.starts_backward() {
+    let mut v = position - increment;
+    // On a step grid the first value is held for a whole step, like
+    // every other one, before the sweep starts over.
+    let past_start = match grid {
+      Some((_, dx)) => v <= *min - dx + eps,
+      None => v < *min - eps,
+    };
+    if min.is_finite() && past_start {
+      v = if max.is_finite() { *max } else { *min };
+    }
+    position = v;
+  } else {
+    let mut v = position + increment;
+    // Loop back to the start once we step past the end (small
+    // epsilon so floating-point drift doesn't skip the final frame;
+    // on a step grid, once the last value was held for a whole step).
+    // An infinite end (`{time, 0, Infinity, 1}`) never wraps.
+    let past_end = match grid {
+      Some((_, dx)) => v >= *max + dx - eps,
+      None => v > *max + eps,
+    };
+    if max.is_finite() && past_end {
+      v = *min;
+    }
+    position = v;
+  }
+  *current = if grid.is_some() && min <= max {
+    on_grid(position, !back_now).clamp(*min, *max)
+  } else {
+    position
+  };
+  *position_state = grid.map(|_| position);
+}
+
 /// Whether two expressions are the same up to rounding in their machine
 /// reals: equal structure, with every pair of machine reals within a few
 /// units in the last place of each other. Everything else (exact numbers,
@@ -2180,6 +2297,9 @@ pub struct ManipulateState {
   /// progress in between. Ignored once it no longer rounds to the control's
   /// value (e.g. after the user dragged the slider).
   animation_position: Option<f64>,
+  /// The further running `Animator`s that sweep along with the animated
+  /// control, each with its own bounce and step-grid progress.
+  co_animations: Vec<CoAnimationState>,
   /// Per-control `TrackingFunction -> f` callback (InputForm code), as
   /// `(control name, function code)`. Run against the control's new value
   /// whenever the user moves it (see [`apply_tracking`]), so a Demonstration
@@ -2939,6 +3059,15 @@ impl ManipulateState {
       animation_direction: spec.animation_direction,
       animation_backward: spec.animation_direction.starts_backward(),
       animation_position: None,
+      co_animations: spec
+        .co_animations
+        .into_iter()
+        .map(|spec| CoAnimationState {
+          backward: spec.direction.starts_backward(),
+          position: None,
+          spec,
+        })
+        .collect(),
       module_locals: spec.module_locals,
       module_local_inits: Vec::new(),
       module_local_seen: Vec::new(),
@@ -4332,9 +4461,21 @@ impl ManipulateState {
   /// a positive number, else the spec's numeric `AnimationRate`. `None`
   /// steps once per tick.
   fn current_animation_rate(&self) -> Option<f64> {
-    self
-      .animation_rate_code
-      .as_ref()
+    self.animation_rate_for(
+      self.animation_rate_code.as_deref(),
+      self.animation_rate,
+    )
+  }
+
+  /// The units per second an animation with the `AnimationRate` code
+  /// `rate_code` (one reading other controls) and numeric `rate` moves at
+  /// (see [`Self::current_animation_rate`]).
+  fn animation_rate_for(
+    &self,
+    rate_code: Option<&str>,
+    rate: Option<f64>,
+  ) -> Option<f64> {
+    rate_code
       .and_then(|code| {
         let bindings = self.bindings();
         let to_f64 = |c: &str| {
@@ -4352,7 +4493,37 @@ impl ManipulateState {
         woxi::with_scoped_globals(&bindings, || to_f64(code))
       })
       .filter(|r| r.is_finite() && *r > 0.0)
-      .or(self.animation_rate)
+      .or(rate)
+  }
+
+  /// Move every further running `Animator` (see
+  /// [`woxi::functions::graphics::ManipulateSpec::co_animations`]) one tick
+  /// along its own range, together with the control driving the widget's
+  /// animation.
+  fn advance_co_animations(&mut self) {
+    for k in 0..self.co_animations.len() {
+      let (var, rate, rate_code, direction) = {
+        let co = &self.co_animations[k].spec;
+        (co.var.clone(), co.rate, co.rate_code.clone(), co.direction)
+      };
+      let Some(idx) = self.controls.iter().position(
+        |c| matches!(c, ControlState::Continuous { name, .. } if *name == var),
+      ) else {
+        continue;
+      };
+      let rate_increment = self
+        .animation_rate_for(rate_code.as_deref(), rate)
+        .map(|rate| rate * ANIM_INTERVAL_MS as f64 / 1000.0);
+      let co = &mut self.co_animations[k];
+      sweep_continuous(
+        &mut self.controls[idx],
+        rate_increment,
+        direction,
+        &mut co.backward,
+        &mut co.position,
+      );
+      self.sync_named_siblings(idx);
+    }
   }
 
   /// Advance the animated control by one step, wrapping back to the start
@@ -4414,95 +4585,13 @@ impl ManipulateState {
     let limit = self.trigger_repetition_limit(idx);
     let mut finished = false;
     match &mut self.controls[idx] {
-      ControlState::Continuous {
-        min,
-        max,
-        step,
-        current,
-        is_real,
-        ..
-      } => {
-        let increment = rate_increment.unwrap_or(*step);
-        let eps = *step * 1e-6;
-        // An exactly stepped range (`{i, 0, 119, 1}`) only ever binds the
-        // values on its step grid, also while an `AnimationRate` moves it
-        // by a fraction of a step per tick: the rate sets how long each
-        // grid value is shown. The fractional progress is kept aside and
-        // the variable rounded down onto the grid in the direction of
-        // travel.
-        let grid = (!*is_real && rate_increment.is_some() && *step > 0.0)
-          .then_some((*min, *step));
-        let on_grid = |v: f64, forward: bool| match grid {
-          Some((origin, dx)) if origin.is_finite() => {
-            let k = (v - origin) / dx;
-            let k = if forward {
-              (k + 1e-6).floor()
-            } else {
-              (k - 1e-6).ceil()
-            };
-            origin + k * dx
-          }
-          _ => v,
-        };
-        let back_now = if direction.bounces() {
-          self.animation_backward
-        } else {
-          direction.starts_backward()
-        };
-        let mut position = self
-          .animation_position
-          .filter(|p| grid.is_some() && on_grid(*p, !back_now) == *current)
-          .unwrap_or(*current);
-        if direction.bounces() {
-          // Run to one end, stop on it, and turn around from there.
-          let back = &mut self.animation_backward;
-          let mut v = if *back {
-            position - increment
-          } else {
-            position + increment
-          };
-          if !*back && max.is_finite() && v >= *max - eps {
-            v = *max;
-            *back = true;
-          } else if *back && min.is_finite() && v <= *min + eps {
-            v = *min;
-            *back = false;
-          }
-          position = v;
-        } else if direction.starts_backward() {
-          let mut v = position - increment;
-          // On a step grid the first value is held for a whole step, like
-          // every other one, before the sweep starts over.
-          let past_start = match grid {
-            Some((_, dx)) => v <= *min - dx + eps,
-            None => v < *min - eps,
-          };
-          if min.is_finite() && past_start {
-            v = if max.is_finite() { *max } else { *min };
-          }
-          position = v;
-        } else {
-          let mut v = position + increment;
-          // Loop back to the start once we step past the end (small
-          // epsilon so floating-point drift doesn't skip the final frame;
-          // on a step grid, once the last value was held for a whole step).
-          // An infinite end (`{time, 0, Infinity, 1}`) never wraps.
-          let past_end = match grid {
-            Some((_, dx)) => v >= *max + dx - eps,
-            None => v > *max + eps,
-          };
-          if max.is_finite() && past_end {
-            v = *min;
-          }
-          position = v;
-        }
-        *current = if grid.is_some() && min <= max {
-          on_grid(position, !back_now).clamp(*min, *max)
-        } else {
-          position
-        };
-        self.animation_position = grid.map(|_| position);
-      }
+      control @ ControlState::Continuous { .. } => sweep_continuous(
+        control,
+        rate_increment,
+        direction,
+        &mut self.animation_backward,
+        &mut self.animation_position,
+      ),
       ControlState::Trigger {
         min,
         max,
@@ -4554,6 +4643,7 @@ impl ManipulateState {
       _ => return,
     }
     self.sync_named_siblings(idx);
+    self.advance_co_animations();
     if finished {
       self.playing = false;
     }
@@ -6130,6 +6220,47 @@ fn holds_typeset_layout(expr: &woxi::syntax::Expr) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+  /// Every `Animator` that starts out running sweeps its own variable at
+  /// the same time, in a `Grid` of `Control[…]`s as much as among the
+  /// top-level specs, while a paused one stays where it is. Regression:
+  /// the last `Animator` spec drove the widget's animation alone, so a
+  /// paused one written after two running ones left the widget paused.
+  #[test]
+  fn running_animators_all_sweep_together() {
+    let spec = |v: &str, running: &str| {
+      format!(
+        "Control[{{{{{v}, 0, \"\"}}, 0, 1, Animator, \
+         AnimationRunning -> {running}}}]"
+      )
+    };
+    let code = format!(
+      "Manipulate[{{a, b, c, d}}, Grid[{{{{{}}}, {{{}}}, {{{}}}, {{{}}}}}]]",
+      spec("a", "False"),
+      spec("b", "True"),
+      spec("c", "True"),
+      spec("d", "False"),
+    );
+    let expr = woxi::interpret_to_expr(&code).expect("parse Manipulate");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert!(state.animated && state.playing, "{code}");
+    let values = |state: &ManipulateState| -> Vec<f64> {
+      state
+        .controls
+        .iter()
+        .filter_map(|c| match c {
+          ControlState::Continuous { current, .. } => Some(*current),
+          _ => None,
+        })
+        .collect()
+    };
+    assert_eq!(values(&state), vec![0.0, 0.0, 0.0, 0.0]);
+    state.advance_animation();
+    state.advance_animation();
+    assert_eq!(values(&state), vec![0.0, 0.02, 0.02, 0.0]);
+    assert_eq!(state.check_render().unwrap().result, "{0, 0.02, 0.02, 0}");
+  }
 
   /// A custom builder binding its slider through `Dynamic[t, {Automatic,
   /// Automatic, (t = #; r = #) &}]` keeps the hidden `r` in step with the
