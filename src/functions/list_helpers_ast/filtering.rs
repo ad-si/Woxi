@@ -72,7 +72,7 @@ pub fn select_ast(
       if limit.is_some_and(|lim| kept.len() >= lim) {
         break;
       }
-      let result = apply_func_value(pred, val)?;
+      let result = apply_func_ast(pred, val)?;
       if expr_to_bool(&result) == Some(true) {
         kept.push((key.clone(), val.clone()));
       }
@@ -133,7 +133,7 @@ pub fn select_ast(
     if limit.is_some_and(|lim| kept.len() >= lim) {
       break;
     }
-    let result = apply_func_value(pred, item)?;
+    let result = apply_func_ast(pred, item)?;
     if expr_to_bool(&result) == Some(true) {
       kept.push(item.clone());
     }
@@ -789,9 +789,10 @@ pub fn cases_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some(b) = parsed {
         b
       } else {
-        crate::emit_message(&format!(
-          "Cases::level: Level specification {} is not of the form n, {{n}} or {{m, n}}.",
-          show(spec)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Cases::level: Level specification ",
+          spec,
+          " is not of the form n, {n} or {m, n}.",
         ));
         return Ok(original());
       }
@@ -2180,22 +2181,24 @@ pub fn subset_position_ast(
     &mut index_combos,
   );
 
-  let mut results = Vec::new();
+  let mut results: Vec<Vec<usize>> = Vec::new();
   for indices in &index_combos {
     if let Some(perm) =
       find_matching_permutation(items, indices, pattern, is_list)
     {
       // Return 1-indexed positions in the matching permutation order
-      results.push(Expr::List(
-        perm
-          .iter()
-          .map(|&i| Expr::Integer((i + 1) as i128))
-          .collect(),
-      ));
+      results.push(perm.iter().map(|&i| i + 1).collect());
     }
   }
-
-  Ok(Expr::List(results.into()))
+  results.sort();
+  Ok(Expr::List(
+    results
+      .into_iter()
+      .map(|ps| {
+        Expr::List(ps.into_iter().map(|p| Expr::Integer(p as i128)).collect())
+      })
+      .collect(),
+  ))
 }
 
 /// SubsetCases[list, pattern] — find non-overlapping subsets matching pattern (greedy).

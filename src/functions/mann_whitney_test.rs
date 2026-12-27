@@ -241,26 +241,28 @@ impl MannWhitney {
   fn exact_p_value(&self) -> f64 {
     let counts = u_distribution(self.n1, self.n2);
     let total: u128 = counts.iter().sum();
-    let at_most = |bound: f64| -> u128 {
+    // A statistic halfway between two counts is that of the even one.
+    let whole = |u: f64| u.round_ties_even();
+    let below = |bound: f64| -> u128 {
       counts
         .iter()
         .enumerate()
-        .filter(|(u, _)| (*u as f64) <= bound)
+        .filter(|(u, _)| (*u as f64) < bound)
         .map(|(_, c)| c)
         .sum()
     };
-    let at_least = |bound: f64| -> u128 {
+    let above = |bound: f64| -> u128 {
       counts
         .iter()
         .enumerate()
-        .filter(|(u, _)| (*u as f64) >= bound)
+        .filter(|(u, _)| (*u as f64) > bound)
         .map(|(_, c)| c)
         .sum()
     };
     let favorable = match self.alternative {
-      Alternative::Less => at_most(self.u1 - 1.0),
-      Alternative::Greater => at_least(self.u1 + 1.0),
-      Alternative::Unequal => 2 * at_most(self.statistic() - 1.0),
+      Alternative::Less => below(whole(self.u1)),
+      Alternative::Greater => above(whole(self.u1)),
+      Alternative::Unequal => 2 * below(whole(self.statistic())),
     };
     (favorable as f64 / total as f64).min(1.0)
   }
