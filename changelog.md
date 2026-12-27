@@ -2,6 +2,13 @@
 
 # Unreleased
 
+- `Subgraph[g, vertices, opts]` passes its trailing Graph options on to
+    the induced subgraph instead of staying unevaluated.
+- Plot tick labels that are pictures (`Graphics[…]`, a `Graph`, an `Image`)
+    are drawn as those pictures below their ticks, and the image grows to
+    fit them.
+- `Rotate[text, θ]` in a `Grid` cell (and so in a `Labeled` caption laid out
+    through a grid) is drawn turned instead of upright.
 - The legacy `WorldPlot`` package loads: `WorldPlot` draws maps of the
     countries in a list (`World` holds all of them), shaded by a function of
     their names, under any projection, turned by `WorldRotation` and cut to
