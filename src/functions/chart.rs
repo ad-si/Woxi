@@ -7953,6 +7953,7 @@ pub fn bar_chart_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           opacity: 1.0,
           texture: None,
           vertex_colors: None,
+          face_light: None,
         });
       }
     }
@@ -8172,6 +8173,7 @@ pub fn histogram_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           opacity: 1.0,
           texture: None,
           vertex_colors: None,
+          face_light: None,
         });
       }
     }
@@ -9048,6 +9050,7 @@ fn build_cylindrical_sector(
         opacity: 1.0,
         texture: None,
         vertex_colors: None,
+        face_light: None,
       });
     };
 
@@ -9095,6 +9098,7 @@ fn build_cylindrical_sector(
         opacity: 1.0,
         texture: None,
         vertex_colors: Some(lit),
+        face_light: None,
       });
     };
 
@@ -9222,6 +9226,7 @@ fn build_torus_sector(
         opacity: 1.0,
         texture: None,
         vertex_colors: None,
+        face_light: None,
       });
     };
 
