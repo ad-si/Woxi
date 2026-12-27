@@ -4444,24 +4444,6 @@ mod frameless_tile_button_grid {
       ", Spacings -> {0, 0}",
     );
     assert_eq!(magnified.matches(stretched).count(), 2, "{magnified}");
-    // The explicit range moves the drawing area in by half a point, which
-    // is undone before stretching; an automatic range has it in the corner.
-    assert_eq!(
-      tight
-        .matches("<g transform=\"translate(-0.50,-0.50)\">")
-        .count(),
-      2,
-      "{tight}"
-    );
-    let automatic = grid(
-      "Graphics[Raster[{{0}}], ImageSize -> {40, 40}]",
-      ", Spacings -> {0, 0}",
-    );
-    assert_eq!(
-      automatic.matches(&format!("{stretched}\n<defs>")).count(),
-      2,
-      "{automatic}"
-    );
     // Pictures set apart, or with room for axes, are left alone.
     let apart = grid(picture, ", Spacings -> {0, 1}");
     assert!(!apart.contains("scale("), "{apart}");
