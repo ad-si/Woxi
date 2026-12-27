@@ -23699,29 +23699,42 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
 
     // Turning the blue opacity down to zero empties those cells without
     // erasing them: no blue face shows (a fully transparent face paints
-    // nothing at all), but every outline survives. Neighboring cells share
-    // faces, and an opaque face covered by an identical later one is left
-    // out, so the opaque sheet draws each shared edge once while the
-    // transparent one may draw it twice: compare the distinct edges, with
-    // each segment's ends taken in either order.
+    // nothing at all), but every outline survives. Opaque cells hide the
+    // parts of the outlines behind them, so the opaque sheet draws pieces
+    // of some edges that the transparent one draws whole: every piece the
+    // sheet draws must lie on the edges of the transparent cells.
     let outlines = |svg: &str| {
-      let attr = |l: &str, name: &str| -> String {
+      let attr = |l: &str, name: &str| -> f64 {
         l.split(&format!(" {name}=\""))
           .nth(1)
           .and_then(|r| r.split('"').next())
-          .unwrap_or("")
-          .to_string()
+          .and_then(|v| v.parse().ok())
+          .unwrap_or(f64::NAN)
       };
       svg
         .lines()
         .filter(|l| l.starts_with("<line"))
         .filter(|l| l.contains("stroke=\"rgb(64,64,64)\""))
         .map(|l| {
-          let a = (attr(l, "x1"), attr(l, "y1"));
-          let b = (attr(l, "x2"), attr(l, "y2"));
-          if a <= b { (a, b) } else { (b, a) }
+          (
+            (attr(l, "x1"), attr(l, "y1")),
+            (attr(l, "x2"), attr(l, "y2")),
+          )
         })
-        .collect::<std::collections::BTreeSet<_>>()
+        .collect::<Vec<_>>()
+    };
+    // Whether the point `p` lies on the segment `a`–`b`, up to the rounding
+    // of the coordinates to tenths of a pixel.
+    let on_segment = |p: (f64, f64), (a, b): ((f64, f64), (f64, f64))| {
+      let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+      let len2 = dx * dx + dy * dy;
+      let t = if len2 == 0.0 {
+        0.0
+      } else {
+        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0)
+      };
+      let (cx, cy) = (a.0 + t * dx, a.1 + t * dy);
+      (p.0 - cx).hypot(p.1 - cy) < 0.3
     };
     set(&mut widget, 4, 0.0);
     widget.reevaluate();
@@ -23732,12 +23745,20 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
       hidden.iter().all(|l| l.contains("opacity=\"0\"")),
       "no blue face may show through: {hidden:?}"
     );
-    assert!(!outlines(&sheet).is_empty(), "the cells are outlined");
-    assert_eq!(
-      outlines(&hollow),
-      outlines(&sheet),
-      "the transparent cells keep every edge they had"
-    );
+    let (sheet_edges, hollow_edges) = (outlines(&sheet), outlines(&hollow));
+    assert!(!sheet_edges.is_empty(), "the cells are outlined");
+    // A piece may span several edges meeting end to end, so points along
+    // it are checked one by one.
+    for &(a, b) in &sheet_edges {
+      for k in 0..=10 {
+        let t = f64::from(k) / 10.0;
+        let p = (a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1));
+        assert!(
+          hollow_edges.iter().any(|&edge| on_segment(p, edge)),
+          "the transparent cells keep every edge they had: {a:?}-{b:?}"
+        );
+      }
+    }
   }
 
   /// End-to-end regression for the "Constant Price Elasticity of Demand"

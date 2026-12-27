@@ -11339,6 +11339,30 @@ mod ndsolve {
   // times by a `Piecewise` or `UnitStep`, is not stepped over on a long
   // domain whose quiet start lets the adaptive steps grow far past the
   // pulse's width (HeartElectrophysiology).
+  // A range `{t, tmax}` whose end is a symbol is still one variable with
+  // its range, not the two variables `t` and `tmax` (which reported a
+  // false `NDSolve::dvlen` and left the call unevaluated).
+  #[test]
+  fn range_with_a_symbolic_end_is_one_variable() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "tmax = 2; Round[1000 y[1] /. First[NDSolve[{y'[t] == y[t], \
+         y[0] == 1}, y, {t, tmax}]]]"
+      )
+      .unwrap(),
+      "2718"
+    );
+    assert_eq!(
+      interpret(
+        "nmax = 4; RecurrenceTable[{a[n + 1] == 2 a[n], a[1] == 1}, a, \
+         {n, nmax}]"
+      )
+      .unwrap(),
+      "{1, 2, 4, 8}"
+    );
+  }
+
   #[test]
   fn short_time_pulse_is_not_stepped_over() {
     // Exactly (1 - E^-0.01) E^-0.01 / 0.01 = 0.98511... at t = 52.

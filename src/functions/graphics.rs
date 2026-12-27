@@ -14920,22 +14920,49 @@ fn locator_setter(args: &[Expr]) -> Option<(String, String)> {
   let Some(Expr::FunctionCall { name, args: dargs }) = args.first() else {
     return None;
   };
-  if name != "Dynamic" || dargs.len() < 2 {
+  if name != "Dynamic" || dargs.is_empty() {
     return None;
   }
-  let setter = match &dargs[1] {
+  let target = crate::syntax::expr_to_source_form(&dargs[0]);
+  // A `Dynamic[pos]` without a setter (or with `Automatic`) writes the
+  // dragged point back to `pos` itself, as the front end does — when `pos`
+  // can be assigned to: a variable, a part of one, or a list of those
+  // (`Dynamic[{x, y}]`).
+  let default_setter = || {
+    is_assignable(&dargs[0])
+      .then(|| (format!("({target} = #1) &"), target.clone()))
+  };
+  let Some(setter) = dargs.get(1) else {
+    return default_setter();
+  };
+  let setter = match setter {
     Expr::List(items) if items.len() == 2 => &items[0],
     Expr::List(items) if items.len() == 3 => &items[1],
     Expr::List(_) => return None,
+    // Options such as `TrackedSymbols :> {…}` name no setter.
+    Expr::Rule { .. } | Expr::RuleDelayed { .. } => return default_setter(),
     other => other,
   };
-  if matches!(setter, Expr::Identifier(s) if s == "None" || s == "Automatic") {
-    return None;
+  match setter {
+    Expr::Identifier(s) if s == "None" => None,
+    Expr::Identifier(s) if s == "Automatic" => default_setter(),
+    _ => Some((crate::syntax::expr_to_source_form(setter), target)),
   }
-  Some((
-    crate::syntax::expr_to_source_form(setter),
-    crate::syntax::expr_to_source_form(&dargs[0]),
-  ))
+}
+
+/// Whether `expr` can be the left-hand side of an assignment taking a
+/// point: a symbol, a `Part` of an assignable expression, or a list of
+/// assignable expressions.
+fn is_assignable(expr: &Expr) -> bool {
+  match expr {
+    Expr::Identifier(_) => true,
+    Expr::Part { expr, .. } => is_assignable(expr),
+    Expr::FunctionCall { name, args } if name == "Part" && !args.is_empty() => {
+      is_assignable(&args[0])
+    }
+    Expr::List(items) => !items.is_empty() && items.iter().all(is_assignable),
+    _ => false,
+  }
 }
 
 /// One marker a `Locator` draws (see [`locator_markers`]).

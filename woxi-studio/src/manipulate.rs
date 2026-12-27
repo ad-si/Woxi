@@ -14185,6 +14185,65 @@ mod tests {
     assert!(!state.handle_press());
   }
 
+  /// Locators without a setter, drawn by a helper the `Initialization`
+  /// defines (so the body names no `Locator` to promote), are dragged on
+  /// the picture: the point goes straight to the held position, whether it
+  /// is a variable or a list of parts (`Dynamic[{c[[1]], c[[2]]}]`).
+  #[test]
+  fn locators_without_a_setter_drag_their_position() {
+    let code = r#"Manipulate[
+      handles[src, ctr],
+      {{src, {1, 1}}, ControlType -> None},
+      {{ctr, {6, 3}}, ControlType -> None},
+      Initialization :> (
+        Attributes[handles] = {HoldAll};
+        handles[s_, c_] := Graphics[{
+          Line[{s, c}],
+          Locator[Dynamic[s]],
+          Locator[Dynamic[{c[[1]], c[[2]]}]]},
+          PlotRange -> {{0, 10}, {0, 6}}, ImageSize -> 300])
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    assert_eq!(state.handle_regions.len(), 2, "one handle per locator");
+    let var = |state: &ManipulateState, name: &str| {
+      state
+        .state
+        .iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default()
+    };
+    let svg_before = state.current_svg().unwrap().to_string();
+    for (k, target, name) in [(0, (3.0, 4.0), "src"), (1, (8.0, 2.0), "ctr")] {
+      let handle = state.handle_regions[k].clone();
+      state.mouse_moved(
+        handle.x + handle.width / 2.0,
+        handle.y + handle.height / 2.0,
+      );
+      assert!(state.handle_press(), "the press grabs handle {k}");
+      let (px, py) = handle.pixel_at(target.0, target.1).unwrap();
+      state.mouse_moved(px, py);
+      state.mouse_up();
+      assert!(state.error.is_none(), "drag failed: {:?}", state.error);
+      let got = var(&state, name);
+      let coords: Vec<f64> = got
+        .trim_matches(|c| c == '{' || c == '}')
+        .split(", ")
+        .map(|v| v.parse().unwrap())
+        .collect();
+      assert!(
+        coords.len() == 2
+          && (coords[0] - target.0).abs() < 1e-3
+          && (coords[1] - target.1).abs() < 1e-3,
+        "{name} after the drag: {got}"
+      );
+    }
+    assert_ne!(state.current_svg().unwrap(), svg_before, "redrawn");
+  }
+
   /// A Manipulate `Locator` control drawn on the body's graphic is dragged
   /// on the picture itself, and its `{xmin, ymin}`/`{xmax, ymax}` corners
   /// keep it inside their box: corners on the x axis let the point slide
@@ -17126,9 +17185,23 @@ mod repeated_option_tests {
          {{n, 40}, 1, 50, 1}, ContentSize -> {300, 200}]",
     );
     assert!(svg.contains(">Positions<"), "{svg}");
-    assert!(svg.contains("{{1, 2}, {2, 3},"), "{svg}");
-    assert!(svg.contains("{40, 41}}"), "{svg}");
-    let lines = svg.matches("<text").count();
+    // The list may be typeset token by token: compare its text with the
+    // tokens joined and the spaces dropped.
+    let text: String = svg
+      .split("<text")
+      .skip(1)
+      .filter_map(|t| t.split_once('>')?.1.split('<').next())
+      .collect::<String>()
+      .replace(' ', "");
+    assert!(text.contains("{{1,2},{2,3},"), "{text}");
+    assert!(text.contains("{40,41}}"), "{text}");
+    // Each line is placed at its own height.
+    let lines = svg
+      .split("<g transform=\"translate(0.0,")
+      .skip(1)
+      .filter_map(|t| t.split(')').next())
+      .collect::<std::collections::BTreeSet<_>>()
+      .len();
     assert!(lines > 3, "the list spans too few lines: {svg}");
   }
 
