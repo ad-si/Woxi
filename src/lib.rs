@@ -1752,14 +1752,26 @@ pub fn clear_captured_graphics() {
 /// Stores SVG graphics for capture by the Jupyter kernel
 pub fn capture_graphics(svg: &str) {
   CAPTURED_GRAPHICS.with(|buffer| {
-    buffer.borrow_mut().push(svg.to_string());
+    buffer
+      .borrow_mut()
+      .push(functions::graphics::pin_outlined_letter_colors(svg).into_owned());
   });
+}
+
+/// `svg` with its outlined letters in the color of their text (see
+/// `graphics::pin_outlined_letter_colors`).
+fn letters_in_text_color(svg: String) -> String {
+  match functions::graphics::pin_outlined_letter_colors(&svg) {
+    std::borrow::Cow::Borrowed(_) => svg,
+    std::borrow::Cow::Owned(s) => s,
+  }
 }
 
 /// A 2D graphic's SVG with every label that would run off the canvas in
 /// the exported face pulled back inside (see
 /// `plot_padding::keep_text_in_view`).
 fn text_in_view(svg: String) -> String {
+  let svg = letters_in_text_color(svg);
   match functions::plot_padding::keep_text_in_view(&svg) {
     std::borrow::Cow::Borrowed(_) => svg,
     std::borrow::Cow::Owned(s) => s,
@@ -1813,6 +1825,7 @@ pub fn graphics_result_with_source(
 
 /// Capture SVG and return an Expr::Graphics for 3D graphics.
 pub fn graphics3d_result(svg: String) -> syntax::Expr {
+  let svg = letters_in_text_color(svg);
   capture_graphics(&svg);
   syntax::Expr::Graphics {
     svg,
@@ -1848,6 +1861,7 @@ pub fn graphics3d_result_with_structure(
   svg: String,
   structure: syntax::Expr,
 ) -> syntax::Expr {
+  let svg = letters_in_text_color(svg);
   capture_graphics(&svg);
   syntax::Expr::Graphics {
     svg,
@@ -2296,7 +2310,8 @@ fn clear_captured_output_svg() {
 /// Stores an SVG rendering of the text output
 fn capture_output_svg(svg: &str) {
   CAPTURED_OUTPUT_SVG.with(|buffer| {
-    *buffer.borrow_mut() = Some(svg.to_string());
+    *buffer.borrow_mut() =
+      Some(functions::graphics::pin_outlined_letter_colors(svg).into_owned());
   });
 }
 
@@ -6452,7 +6467,7 @@ fn render_inline_display_wrapper_impl(expr: &syntax::Expr) -> syntax::Expr {
     // text of a layout inside (`Text[Row[{"Depth = ", x, " m"}]]`) is
     // proportional too.
     let in_face = functions::graphics::with_text_display_grids(|| {
-      render_inline_display_wrapper(&functions::graphics::in_text_face(
+      render_inline_display_wrapper(&functions::graphics::text_display_face(
         &args[0],
       ))
     });
@@ -7302,6 +7317,9 @@ fn column_svg_with_aligned_items(args: &[syntax::Expr]) -> Option<String> {
   {
     return column_svg_with_rendered_items(&styled);
   }
+  if let Some(shown) = functions::graphics::pane_selector_items_args(args) {
+    return column_svg_with_rendered_items(&shown);
+  }
   // A `Column` that is laid out as a one-column `Grid` (dividers, row
   // backgrounds, lines aligned on a character) leaves its items to the grid
   // renderer, which draws them itself and can still see what they show.
@@ -7418,13 +7436,13 @@ fn render_styled_layout_if_needed(expr: syntax::Expr) -> syntax::Expr {
   }
   // `Style[Text[Row[…]], 16]`: the `Text` adds the proportional text face
   // to the directives, nearest the layout.
-  if let Some((layout, family)) =
+  if let Some((layout, directives)) =
     functions::graphics::text_layout_face(&args[0])
     && !matches!(layout, syntax::Expr::String(_))
   {
     let mut styled = vec![layout.clone()];
     styled.extend(args[1..].iter().cloned());
-    styled.push(family);
+    styled.extend(directives);
     return render_styled_layout_if_needed(syntax::Expr::FunctionCall {
       name: name.clone(),
       args: styled.into(),
@@ -7566,6 +7584,9 @@ pub(crate) fn row_svg_with_rendered_items(
   if let Some(styled) = functions::graphics::base_style_pushed_args("Row", args)
   {
     return row_svg_with_rendered_items(&styled);
+  }
+  if let Some(shown) = functions::graphics::pane_selector_items_args(args) {
+    return row_svg_with_rendered_items(&shown);
   }
   // A `Row` is a container of its own: its automatically sized pictures
   // are drawn at the reduced size it gives them, also when it is an item

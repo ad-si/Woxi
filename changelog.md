@@ -2,6 +2,48 @@
 
 # Unreleased
 
+- `Subgraph[g, vertices, opts]` passes its trailing Graph options on to
+    the induced subgraph instead of staying unevaluated.
+- Plot tick labels that are pictures (`Graphics[…]`, a `Graph`, an `Image`)
+    are drawn as those pictures below their ticks, and the image grows to
+    fit them.
+- `Rotate[text, θ]` in a `Grid` cell (and so in a `Labeled` caption laid out
+    through a grid) is drawn turned instead of upright.
+- The legacy `WorldPlot`` package loads: `WorldPlot` draws maps of the
+    countries in a list (`World` holds all of them), shaded by a function of
+    their names, under any projection, turned by `WorldRotation` and cut to
+    `WorldRange`, with grid, frame and background.
+- `VectorPlot3D` draws all arrows equally long, so only their color shows the
+    magnitude, unless `VectorScaling -> Automatic` is given. The arrows have
+    Wolfram's sizes and the range is widened to make room for them.
+- A `Grid` with `Frame -> All` keeps all its lines when `Dividers` rules
+    (`Dividers -> {2 -> Red, 2 -> Red}`) restyle only some of them.
+- Woxi Studio restores a saved `Manipulate` value that is only among the
+    choices of a list following another control (`{k, Range[n]}`).
+- The automatic range of a `ParametricPlot3D` curve drops outlying
+    stretches axis by axis, as `Plot` does, so a trajectory whose transient
+    shoots far out is framed where it settles.
+- `Row[…, Frame -> True]` honors `FrameMargins`, as a label in a picture and
+    on its own. The `Background` of a picture label covers its digits as
+    drawn, so a line under a distance label no longer runs through them.
+- A styled `PaneSelector` in a `Grid`, `Column` or `Row` draws its selected
+    pane instead of its source, and reserves the size of its largest pane.
+    `LineSpacing` sets the line pitch of multi-line strings, whose width is
+    now measured correctly when they hold symbols. `ElementData` knows the
+    `"Valence"` of the elements.
+- `Reduce[f[z] == 0 && Abs[z] < r, z]` solves transcendental equations of
+    entire functions (built from polynomials, `Exp`, `Sin`, `Cos`, `Sinh`,
+    `Cosh`) in a disk. It used to answer `False`. Zeros are exact where
+    simple and otherwise `Root[{f, z0}]` objects, and `N` evaluates those for
+    complex `z0` and multiple zeros. `Abs[z] < r` now bounds periodic `Solve`
+    families on both sides, and bounded trigonometric `Reduce` results are
+    in increasing order. (#4449)
+- `LocatorPane` draws its locators on a picture inside a display wrapper
+    (`LocatorPane[pts, Labeled[Plot[…], "time", Bottom]]`), and
+    `ParametricPlot[…, PlotRange -> {min, max}]` keeps the default padding
+    of the horizontal axis.
+- Formulas in the text of a notebook keep the grouping of products written
+    without a sign: `1/(2k)` and `x^(2n)` instead of `1/2k` and `x^2n`.
 - A line along the edge of a `Graphics`' explicit `PlotRange` is drawn at its
     whole width instead of being cut in half.
 - Woxi Studio wraps long code without spaces inside its cell, where the end
@@ -469,6 +511,25 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- `GraphicsColumn` without an `ImageSize` keeps the widths its pictures set
+    themselves, also when a picture comes from an `If` or a variable, and
+    sizes cells of every plot function (`QuantilePlot`, `SmoothHistogram`,
+    `PairedHistogram`, `ReImPlot`, …) like those of `Plot`.
+- `Show[Histogram[…], …]` spans everything shown vertically, so a density
+    curve rising above the tallest bar is no longer cut off, and keeps the
+    histogram's bins as the horizontal range.
+- A compiled function called in a loop runs about ten times faster: its body
+    is translated once instead of on every call, and complex results are
+    built directly.
+- An entry of a machine complex `Dot` product that is the imaginary unit
+    stays a machine number (`0. + 1.*I`) instead of turning into the exact
+    `I`.
+- A `Grid` or `TableForm` cell with a number format around a styled value
+    (`NumberForm[Style[x, 10], 4]`) sizes its column by the style's font
+    size.
+- Woxi Studio: a `Manipulate` output larger than the `ContentSize` keeps its
+    size and scrolls inside that area, where it used to be scaled down to the
+    width of the cell.
 - Woxi Studio: a slider with an explicit step (`{w, 0, 180, 1}`) keeps it
     when the body assigns a value between two steps, instead of switching to
     a hundredth of its range.
