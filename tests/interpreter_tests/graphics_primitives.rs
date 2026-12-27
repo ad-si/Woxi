@@ -61,6 +61,40 @@ mod graphics_primitives {
   }
 
   #[test]
+  fn rectangle_with_a_non_real_corner_is_invalid() {
+    // A corner with a complex (or symbolic) coordinate is not a point: the
+    // rectangle is not drawn and the picture is flagged, as with the other
+    // primitives, instead of the coordinate silently reading as 0.
+    for corners in [
+      "{0.5 + 1.*^-17 I, 0}, {1, 1}",
+      "{0, 0}, {1, 2 I}",
+      "{a, 0}, {1, 1}",
+    ] {
+      let svg = svg_of(&format!(
+        "Graphics[{{Green, Rectangle[{corners}], Red, Disk[{{1.5, 1.5}}, 0.2]}}, \
+         PlotRange -> {{{{0, 2}}, {{0, 2}}}}]"
+      ));
+      assert!(svg.contains("should be a pair of numbers"), "{svg}");
+      assert!(!svg.contains("fill=\"rgb(0,255,0)\""), "{svg}");
+      // The valid primitives are still drawn.
+      assert!(svg.contains("fill=\"rgb(255,0,0)\""), "{svg}");
+    }
+  }
+
+  #[test]
+  fn rectangle_corner_with_options_is_the_unit_square_there() {
+    // `Rectangle[{x, y}, opts]` spans {x, y} to {x + 1, y + 1}, so with a
+    // point at the origin the picture is 3 units wide and 4 units tall.
+    let svg = svg_of(
+      "Graphics[{Point[{0, 0}], Rectangle[{2, 3}, RoundingRadius -> 0.2]}]",
+    );
+    assert!(!svg.contains("should be a pair of numbers"), "{svg}");
+    let w = attr_of(&svg, "svg", "width");
+    let h = attr_of(&svg, "svg", "height");
+    assert!(close(w / h, 0.75, 0.03), "{w} x {h}");
+  }
+
+  #[test]
   fn re_im_of_complex_valued_special_functions_are_numeric_coordinates() {
     // `Re`/`Im` of an exact expression whose value is complex (here through
     // `ExpIntegralEi` of a Riemann zeta zero, or `Gamma` off the real axis)
