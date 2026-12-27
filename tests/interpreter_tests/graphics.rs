@@ -3060,6 +3060,8 @@ mod graphics {
       for prim in [
         "Inset[Style[\"zzlabel\", 14], {0.5, 0.5}, Background -> Yellow]",
         "Text[\"zzlabel\", {0.5, 0.5}, Background -> Yellow]",
+        "Style[Text[\"zzlabel\", {0.5, 0.5}, {-1, 0}], 16, Red, \
+         Background -> Yellow]",
       ] {
         let svg =
           export_svg(&format!("Plot[t, {{t, 0, 1}}, Epilog -> {{{prim}}}]"));
@@ -3067,6 +3069,15 @@ mod graphics {
         let label = svg.find(">zzlabel</text>").expect(&svg);
         assert!(panel < label, "panel must sit under the label: {svg}");
       }
+      // A label's own background wins over the one of a `Style` around it,
+      // which ends with that `Style`.
+      let svg = export_svg(
+        "Plot[t, {t, 0, 1}, Epilog -> {Style[Text[\"zza\", {0.5, 0.5}, \
+         Background -> Green], Background -> Yellow], \
+         Text[\"zzb\", {0.5, 0.2}]}]",
+      );
+      assert!(!svg.contains("fill=\"rgb(255,255,0)\""), "{svg}");
+      assert_eq!(svg.matches("fill=\"rgb(0,255,0)\"").count(), 1, "{svg}");
     }
 
     /// `Inset[obj, pos, opos, size, {dx, dy}]` names only the direction of
@@ -32223,6 +32234,72 @@ mod plot3d {
       assert_eq!(svg.matches("r=\"32\"").count(), 3, "{svg}");
     }
 
+    // An asterisk marker is a star whose arms meet just below its point,
+    // whether the plot draws it alone or `Show` lays it over a picture. It
+    // used to be a text glyph, which fonts set well above the point.
+    #[test]
+    fn list_plot_asterisk_marker_is_centered_on_its_point() {
+      let plot = "ListPlot[{{1, 1}, {2, 2}}, PlotRange -> {{0, 3}, {0, 3}}, \
+                  PlotMarkers -> Style[\"*\", 20, Red]]";
+      for code in [
+        plot.to_string(),
+        format!("Show[{plot}, Graphics[{{}}], Axes -> False]"),
+      ] {
+        let svg = export_svg(&code);
+        assert!(!svg.contains(">*<") && !svg.contains("\n*\n"), "{svg}");
+        let stars: Vec<Vec<(f64, f64)>> = svg
+          .split("<polygon ")
+          .skip(1)
+          .filter_map(|tag| {
+            let points = tag.split("points=\"").nth(1)?.split('"').next()?;
+            let corners: Vec<(f64, f64)> = points
+              .split_whitespace()
+              .filter_map(|p| {
+                let (x, y) = p.split_once(',')?;
+                Some((x.parse().ok()?, y.parse().ok()?))
+              })
+              .collect();
+            (corners.len() == 15).then_some(corners)
+          })
+          .collect();
+        assert_eq!(stars.len(), 2, "one star per point: {svg}");
+        // The mean of the corners is the center where the arms meet. A `●`
+        // of the same size sits at the same height below its point.
+        let center = |s: &[(f64, f64)]| {
+          let n = s.len() as f64;
+          (
+            s.iter().map(|p| p.0).sum::<f64>() / n,
+            s.iter().map(|p| p.1).sum::<f64>() / n,
+          )
+        };
+        let disks = export_svg(&code.replace('*', "\u{25CF}"));
+        let attr = |tag: &str, name: &str| -> f64 {
+          tag
+            .split(&format!("{name}=\""))
+            .nth(1)
+            .and_then(|v| v.split('"').next())
+            .and_then(|v| v.parse().ok())
+            .expect(tag)
+        };
+        // Two points are 1/3 of the plot apart: allow a small part of that.
+        let (a, b) = (center(&stars[0]), center(&stars[1]));
+        let tolerance = (b.0 - a.0) / 100.0;
+        let disks: Vec<(f64, f64)> = disks
+          .split('<')
+          .filter(|t| t.starts_with("circle ") || t.starts_with("ellipse "))
+          .map(|t| (attr(t, " cx"), attr(t, " cy")))
+          .collect();
+        assert_eq!(disks.len(), 2, "one disk per point");
+        for (star, disk) in [a, b].iter().zip(&disks) {
+          assert!(
+            (star.0 - disk.0).abs() < tolerance
+              && (star.1 - disk.1).abs() < tolerance,
+            "star at {star:?}, disk at {disk:?}: {svg}"
+          );
+        }
+      }
+    }
+
     // Other text markers keep their font size (10 by default).
     #[test]
     fn list_plot_text_marker_font_size() {
@@ -34378,10 +34455,10 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         );
         let glyphs = export_svg(&format!(
           "Show[{{Plot[x 10^-{e}, {{x, 0, 1}}], \
-           ListPlot[{{{{1/2, 10^-{e}/2}}}}, PlotMarkers -> Text[Style[\"*\", 30]]]}}]"
+           ListPlot[{{{{1/2, 10^-{e}/2}}}}, PlotMarkers -> Text[Style[\"x\", 30]]]}}]"
         ));
         assert!(
-          glyphs.contains(">*</text>") || glyphs.contains("\n*\n"),
+          glyphs.contains(">x</text>") || glyphs.contains("\nx\n"),
           "marker at 10^-{e}: {glyphs}"
         );
       }

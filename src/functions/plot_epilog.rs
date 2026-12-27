@@ -89,6 +89,10 @@ struct EpilogStyle {
   bold: bool,
   italic: bool,
   font_size: Option<f64>,
+  /// `Background -> color` a `Style` around a `Text` primitive sets
+  /// (`Style[Text[…], Background -> White]`): the panel behind the label,
+  /// unless the label names its own. No other primitive reads it.
+  text_background: Option<Color>,
   /// Whether the overlay is clipped to the plotting rectangle, so a
   /// `Line` running far past the frame can be cut down to it beforehand.
   clipped: bool,
@@ -116,6 +120,7 @@ impl EpilogStyle {
       bold: false,
       italic: false,
       font_size: None,
+      text_background: None,
       clipped: false,
     }
   }
@@ -553,7 +558,7 @@ fn polyline_points(pts: &[(f64, f64)], area: &PlotArea) -> String {
 /// expression was a directive (and thus produces no visible output).
 /// Apply a font directive of a `Style[prim, …]` (`Bold`, `Italic`,
 /// `Plain`, a font size, or a `FontWeight`/`FontSlant`/`FontSize`/
-/// `FontColor` rule) to the text primitives it wraps.
+/// `FontColor`/`Background` rule) to the text primitives it wraps.
 fn apply_font_directive(expr: &Expr, style: &mut EpilogStyle) {
   fn word(e: &Expr) -> Option<&str> {
     match e {
@@ -605,6 +610,8 @@ fn apply_font_directive(expr: &Expr, style: &mut EpilogStyle) {
           style.color = c;
         }
       }
+      // `Background -> None` takes an outer `Style`'s panel away again.
+      Some("Background") => style.text_background = parse_color(replacement),
       _ => {}
     },
     _ => {}
@@ -1524,11 +1531,12 @@ fn render_item(
           // `Text[label, pos, …, Background -> color]` (or an `Inset`'s
           // `Background`, carried over onto its text) lays a borderless
           // panel behind the label, so a curve running under it is hidden.
-          // A `Style[…, Background -> color]` around the label asks for the
-          // same panel, as it does in `Graphics`.
+          // A `Style[…, Background -> color]` around the label or around the
+          // whole `Text` asks for the same panel, as it does in `Graphics`.
           let text_background = option_value(args, "Background")
             .and_then(parse_color)
             .or_else(|| style_wrapper_background(body))
+            .or(style.text_background)
             .filter(|_| !is_framed && direction.is_none());
           if let Some(color) = text_background {
             let text_w = styled.as_ref().map_or_else(
