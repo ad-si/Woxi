@@ -2954,6 +2954,36 @@ mod layout_display {
     let word = atoms.iter().find(|(_, _, t)| t == "mod").unwrap();
     assert!(word.0 - n.0 > 1.2 * 0.6 * n.1, "{atoms:?}");
   }
+
+  /// Regression: a fraction set a script level down (in a grid cell or
+  /// inside another fraction) kept the medium space around its binary
+  /// operators (`x − y`), while Wolfram sets them tight there (`x−y`),
+  /// as in a script. A displayed fraction keeps the spaces.
+  #[test]
+  fn operators_in_inline_fractions_are_set_tight() {
+    // The em distance from the operand `x` to the operator drawn after it.
+    let gap = |expr: &str, op: &str| {
+      let atoms = text_atoms(&svg_of(expr));
+      let i = atoms.iter().position(|(_, _, t)| t == "x");
+      match i.and_then(|i| atoms.get(i + 1)) {
+        Some(o) if o.2 == op => (o.0 - atoms[i.unwrap()].0) / o.1,
+        _ => panic!("{expr}: {atoms:?}"),
+      }
+    };
+    for op in ["-", "+"] {
+      let displayed = gap(&format!("TraditionalForm[(x {op} y)/b]"), op);
+      for expr in [
+        format!("Grid[{{{{TraditionalForm[(x {op} y)/b]}}}}]"),
+        format!("TraditionalForm[1/((x {op} y)/b + c)]"),
+      ] {
+        let inline = gap(&expr, op);
+        assert!(
+          inline < displayed - 0.2,
+          "{expr}: {inline} vs {displayed} displayed"
+        );
+      }
+    }
+  }
 }
 
 #[test]

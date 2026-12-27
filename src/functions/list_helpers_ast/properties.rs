@@ -250,6 +250,7 @@ pub fn tensor_rank_ast(expr: &Expr) -> Result<Expr, InterpreterError> {
     && args.len() == 2
     && let Expr::List(pairs) = &args[1]
     && !pairs.is_empty()
+    && !repeats_levels(&args[1])
     && pairs
       .iter()
       .all(|p| matches!(p, Expr::List(inner) if inner.len() == 2))
@@ -274,6 +275,20 @@ pub fn tensor_rank_ast(expr: &Expr) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// Whether contractions of a tensor name a level twice.
+pub fn repeats_levels(pairs: &Expr) -> bool {
+  let Expr::List(pairs) = pairs else {
+    return false;
+  };
+  let mut seen = std::collections::HashSet::new();
+  pairs.iter().any(|pair| {
+    matches!(pair, Expr::List(levels)
+    if levels.iter().any(|level| {
+      matches!(level, Expr::Integer(k) if !seen.insert(*k))
+    }))
+  })
+}
+
 /// TensorContract[T, {{i1, j1}, {i2, j2}, ...}] contracts pairs of indices
 /// of the tensor T. Each pair {i, j} of 1-indexed slots is summed over the
 /// matching dimension, leaving the free indices in their original order.
@@ -291,6 +306,7 @@ pub fn tensor_contract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // two-integer list is unambiguously one pair, since real pairs are lists.
   let single_pair = pairs_list.len() == 2
     && pairs_list.iter().all(|e| expr_as_pos_int(e).is_some());
+  let first_level = pairs_list[..].first().cloned();
   let owned_single = [Expr::List(pairs_list.clone())];
   let pairs_list: &[Expr] = if single_pair {
     &owned_single
@@ -319,18 +335,63 @@ pub fn tensor_contract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     let (Some(i), Some(j)) = (expr_as_pos_int(&ij[0]), expr_as_pos_int(&ij[1]))
     else {
+      let low = ij
+        .iter()
+        .find(|e| matches!(e, Expr::Integer(level) if *level <= 0));
+      crate::emit_message(&match low {
+        Some(level) => crate::syntax::format_message_slots(
+          "TensorContract::pcontr: Contraction level {} must be positive.",
+          &[level],
+        ),
+        None => crate::syntax::format_message_slots(
+          "TensorContract::contr: Invalid contraction {}.",
+          &[p],
+        ),
+      });
       return Ok(unevaluated());
     };
-    if i == j || i == 0 || j == 0 || i > rank || j > rank {
+    if single_pair
+      && (i > rank || j > rank || i == j)
+      && let Some(level) = &first_level
+    {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "TensorContract::contr: Invalid contraction {}.",
+        &[level],
+      ));
+      return Ok(unevaluated());
+    }
+    if i > rank || j > rank {
+      crate::emit_message(&format!(
+        "TensorContract::lvrank: Cannot contract level {} because rank is \
+         {rank}.",
+        if i > rank { i } else { j }
+      ));
+      return Ok(unevaluated());
+    }
+    if i == j {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "TensorContract::lvrep: Contraction {} contains repeated levels.",
+        &[p],
+      ));
       return Ok(unevaluated());
     }
     if used[i - 1] || used[j - 1] {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "TensorContract::lvreps: Contractions {} contain repeated levels.",
+        &[&args[1]],
+      ));
       return Ok(unevaluated());
     }
     used[i - 1] = true;
     used[j - 1] = true;
     let (a, b) = if i < j { (i, j) } else { (j, i) };
     if shape[a - 1] != shape[b - 1] {
+      crate::emit_message(&format!(
+        "TensorContract::ctdims: Contraction levels {{{i}, {j}}} have \
+         different dimensions {{{}, {}}}.",
+        shape[i - 1],
+        shape[j - 1]
+      ));
       return Ok(unevaluated());
     }
     pairs.push((a, b));
@@ -938,8 +999,24 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   };
 
   // A tree is an atom, so it has no dimensions.
-  if crate::functions::predicate_ast::is_fully_atomic_object(&args[0]) {
+  if crate::functions::predicate_ast::is_fully_atomic_object(&args[0])
+    || crate::functions::list_helpers_ast::sorting::is_atomic_arg(&args[0])
+      && crate::functions::predicate_ast::is_numeric_q(&args[0])
+  {
     return Ok(Expr::List(Vec::new().into()));
+  }
+  // Operators are calls of their heads: `1/x` is `Power[x, -1]`.
+  if let Expr::BinaryOp { .. }
+  | Expr::UnaryOp { .. }
+  | Expr::Comparison { .. }
+  | Expr::Rule { .. }
+  | Expr::RuleDelayed { .. }
+  | Expr::ReplaceAll { .. } = &args[0]
+    && let Some((parts, Some(head))) = super::parts_and_head(&args[0])
+  {
+    let mut call_args = args.to_vec();
+    call_args[0] = call(&head, parts);
+    return dimensions_ast(&call_args);
   }
 
   // A Dataset reports the dimensions of the data it wraps, and there an
@@ -1008,6 +1085,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           dims.extend(common_dimensions_prefix(&sub_dims));
         }
         dims
+      }
+      // Exact fractions and complex numbers are atoms.
+      Expr::FunctionCall { name, .. }
+        if name == "Rational" || name == "Complex" =>
+      {
+        vec![]
       }
       Expr::FunctionCall { name, args } => {
         let mut dims = vec![args.len() as i128];
