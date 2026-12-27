@@ -2954,6 +2954,36 @@ mod layout_display {
     let word = atoms.iter().find(|(_, _, t)| t == "mod").unwrap();
     assert!(word.0 - n.0 > 1.2 * 0.6 * n.1, "{atoms:?}");
   }
+
+  /// Regression: a fraction set a script level down (in a grid cell or
+  /// inside another fraction) kept the medium space around its binary
+  /// operators (`x − y`), while Wolfram sets them tight there (`x−y`),
+  /// as in a script. A displayed fraction keeps the spaces.
+  #[test]
+  fn operators_in_inline_fractions_are_set_tight() {
+    // The em distance from the operand `x` to the operator drawn after it.
+    let gap = |expr: &str, op: &str| {
+      let atoms = text_atoms(&svg_of(expr));
+      let i = atoms.iter().position(|(_, _, t)| t == "x");
+      match i.and_then(|i| atoms.get(i + 1)) {
+        Some(o) if o.2 == op => (o.0 - atoms[i.unwrap()].0) / o.1,
+        _ => panic!("{expr}: {atoms:?}"),
+      }
+    };
+    for op in ["-", "+"] {
+      let displayed = gap(&format!("TraditionalForm[(x {op} y)/b]"), op);
+      for expr in [
+        format!("Grid[{{{{TraditionalForm[(x {op} y)/b]}}}}]"),
+        format!("TraditionalForm[1/((x {op} y)/b + c)]"),
+      ] {
+        let inline = gap(&expr, op);
+        assert!(
+          inline < displayed - 0.2,
+          "{expr}: {inline} vs {displayed} displayed"
+        );
+      }
+    }
+  }
 }
 
 #[test]
@@ -4580,5 +4610,50 @@ mod text_row_paragraph_lines {
       )))
         > 10.0
     );
+  }
+}
+
+mod inert_infix_formulas {
+  use super::*;
+
+  fn svg(code: &str) -> String {
+    interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+  }
+
+  /// The x offset of the item whose text is `glyph` in a typeset row.
+  fn glyph_offset(svg: &str, glyph: &str) -> f64 {
+    let at = svg
+      .find(&format!(">{glyph}</text>"))
+      .unwrap_or_else(|| panic!("no {glyph} item in {svg}"));
+    let start = svg[..at].rfind("translate(").unwrap() + "translate(".len();
+    let end = start + svg[start..].find(',').unwrap();
+    svg[start..end].parse().unwrap()
+  }
+
+  // A quotient beside an operator-only head's character (`a ∼ 1/(1 + x)`,
+  // a formula set as a `Text` caption) is stacked, not flattened into one
+  // line of text.
+  #[test]
+  fn text_of_an_inert_infix_formula_stacks_its_fractions() {
+    for code in [
+      "Text[Tilde[a, HoldForm[1/(1 + x)]]]",
+      "Style[Tilde[a, HoldForm[1/(1 + x)]], 14]",
+      "Pane[Text[Tilde[a, 16/9 HoldForm[1/(1 + HoldForm[Rational[1, 4]/(1 + x)])]]], 250]",
+    ] {
+      let out = svg(code);
+      assert!(out.contains("<line"), "{code}: no fraction bar in {out}");
+      assert!(!out.contains("1/(1 + x)"), "{code}: flattened in {out}");
+      assert!(!out.contains(">Tilde<"), "{code}: bracketed call in {out}");
+    }
+  }
+
+  // The character is set off from its operands like a sum's sign.
+  #[test]
+  fn inert_infix_character_is_spaced() {
+    let tilde = svg("Tilde[a, b]");
+    let plus = svg("HoldForm[a + b]");
+    let gap = |s: &str, op: &str| glyph_offset(s, "b") - glyph_offset(s, op);
+    assert!(glyph_offset(&tilde, "\u{223C}") > glyph_offset(&plus, "a") + 9.0);
+    assert!((gap(&tilde, "\u{223C}") - gap(&plus, "+")).abs() < 0.5);
   }
 }
