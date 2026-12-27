@@ -464,6 +464,24 @@ pub fn linear_programming_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return call();
   };
 
+  let widths: Vec<Option<usize>> = m_rows
+    .iter()
+    .map(|row| match row {
+      Expr::List(entries) => Some(entries.len()),
+      _ => None,
+    })
+    .collect();
+  if widths.iter().any(Option::is_some)
+    && widths.iter().any(|width| *width != widths[0])
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "LinearProgramming::lprank2: ",
+      &args[1],
+      " is not a matrix.",
+    ));
+    return call();
+  }
+
   // `{{}}` with no right-hand sides is the empty constraint matrix.
   let no_constraints = m_rows.len() == 1
     && matches!(&m_rows[0], Expr::List(r) if r.is_empty())

@@ -74,6 +74,66 @@ mod plot_theme {
     ));
     assert!(single.contains(">sin(x)</text>"), "{single}");
   }
+
+  /// `"Classic"`: curves in hues stepped by the golden angle from
+  /// `Hue[0.67, 0.6, 0.6]`, solid `GrayLevel[0.5]` grid lines and a black
+  /// frame with serif labels.
+  #[test]
+  fn classic_uses_golden_angle_hues() {
+    let svg = svg_of(
+      r#"Plot[{x, 2 x}, {x, 0, 1}, PlotTheme -> "Classic", GridLines -> Automatic, Frame -> True]"#,
+    );
+    assert!(svg.contains("stroke=\"#3F3D99\""), "first curve: {svg}");
+    assert!(svg.contains("stroke=\"#993D71\""), "second curve: {svg}");
+    assert!(svg.contains("stroke=\"#808080\""), "gray grid: {svg}");
+    assert!(svg.contains("font-family=\"Times, serif\""), "{svg}");
+    assert!(!svg.contains("#3D99CC"), "no default palette color");
+  }
+
+  /// A style without a color of its own (`Thick`) is drawn over the
+  /// theme's style, so the curve keeps the theme's color; a style with a
+  /// color overrides it.
+  #[test]
+  fn colorless_plot_style_keeps_the_theme_color() {
+    let svg = svg_of(
+      r#"Plot[x, {x, 0, 1}, PlotTheme -> "Classic", PlotStyle -> Thick]"#,
+    );
+    assert!(svg.contains("stroke=\"#3F3D99\""), "{svg}");
+    let dark = svg_of(
+      r#"Plot[{x, 2 x}, {x, 0, 1}, PlotTheme -> "Dark", PlotStyle -> Dashed]"#,
+    );
+    assert!(dark.contains("rgb(230,92,14)"), "first theme color: {dark}");
+    assert!(
+      dark.contains("rgb(93,109,193)"),
+      "second theme color: {dark}"
+    );
+    let red =
+      svg_of(r#"Plot[x, {x, 0, 1}, PlotTheme -> "Classic", PlotStyle -> Red]"#);
+    assert!(red.contains("stroke=\"#FF0000\""), "{red}");
+    assert!(!red.contains("#3F3D99"), "{red}");
+  }
+}
+
+mod label_style {
+  use super::*;
+
+  /// `LabelStyle -> {FontFamily -> …}` sets the tick labels, frame labels
+  /// and plot label in that family.
+  #[test]
+  fn font_family_sets_the_label_text() {
+    let svg = svg_of(
+      r#"Plot[x, {x, 0, 1}, Frame -> True, FrameLabel -> {"a", "b"}, PlotLabel -> "t", LabelStyle -> {FontFamily -> "Courier"}]"#,
+    );
+    let texts = svg.matches("<text").count();
+    let courier = svg.matches("font-family=\"Courier").count();
+    assert!(texts > 0 && courier == texts, "{courier}/{texts}: {svg}");
+    let axes = svg_of(
+      r#"Plot[x, {x, 0, 1}, AxesLabel -> {"u", "v"}, LabelStyle -> {FontFamily -> "Courier"}]"#,
+    );
+    let texts = axes.matches("<text").count();
+    let courier = axes.matches("font-family=\"Courier").count();
+    assert!(texts > 0 && courier == texts, "{courier}/{texts}: {axes}");
+  }
 }
 
 mod legends {
@@ -1480,6 +1540,62 @@ mod surface_plot_legends {
        PlotStyle -> Green, PlotLegends -> {\"QQQ\"}]]",
     );
     assert_eq!(svg.matches(">QQQ</text>").count(), 1, "{svg}");
+  }
+
+  #[test]
+  fn spherical_plot_legend_names_each_surface_in_its_style() {
+    let plain = svg_of(
+      "SphericalPlot3D[{1, 2}, {t, 0, Pi}, {p, 0, 2 Pi}, PlotPoints -> 6]",
+    );
+    let svg = svg_of(
+      "SphericalPlot3D[{1, 2}, {t, 0, Pi}, {p, 0, 2 Pi}, PlotPoints -> 6, \
+       PlotStyle -> {Red, Blue}, PlotLegends -> {\"QQQ\", \"ZZZ\"}]",
+    );
+    assert!(root_attr(&svg, "width") > root_attr(&plain, "width"));
+    let swatch_before = |label: &str| {
+      let at = svg.find(&format!(">{label}</text>")).unwrap();
+      let rect = svg[..at].rfind("<rect ").unwrap();
+      svg[rect..at].to_string()
+    };
+    assert!(swatch_before("QQQ").contains("fill=\"rgb(255,0,0)\""));
+    assert!(swatch_before("ZZZ").contains("fill=\"rgb(0,0,255)\""));
+    assert!(label_y(&svg, "QQQ") < label_y(&svg, "ZZZ"));
+  }
+
+  #[test]
+  fn parametric_and_revolution_surface_plots_draw_their_legends() {
+    let svg = svg_of(
+      "ParametricPlot3D[{{u, v, 0}, {u, v, 1}}, {u, 0, 1}, {v, 0, 1}, \
+       PlotPoints -> 4, PlotLegends -> {\"QQQ\", \"ZZZ\"}]",
+    );
+    assert!(svg.contains(">QQQ</text>") && svg.contains(">ZZZ</text>"));
+    let svg = svg_of(
+      "RevolutionPlot3D[{{t, t}, {t, 2 t}}, {t, 0, 1}, PlotPoints -> 4, \
+       PlotLegends -> {\"QQQ\", \"ZZZ\"}]",
+    );
+    assert!(svg.contains(">QQQ</text>") && svg.contains(">ZZZ</text>"));
+  }
+
+  #[test]
+  fn swatch_legend_label_and_frame_head_a_surface_legend() {
+    let plain = svg_of(&format!(
+      "Plot3D[{SURFACE}, PlotLegends -> SwatchLegend[{{\"QQQ\"}}]]"
+    ));
+    assert!(!plain.contains("fill=\"none\" stroke=\"rgb(153,153,153)\""));
+    for frame in ["Frame", "\"Frame\""] {
+      let svg = svg_of(&format!(
+        "Plot3D[{SURFACE}, PlotLegends -> SwatchLegend[{{\"QQQ\"}}, \
+         LegendLabel -> \"TTT\", LegendFunction -> {frame}]]"
+      ));
+      // The title sits on a row of its own above the entries, and the
+      // column is framed and wider than the plain one.
+      assert!(label_y(&svg, "TTT") < label_y(&svg, "QQQ"), "{svg}");
+      assert!(
+        svg.contains("fill=\"none\" stroke=\"rgb(153,153,153)\""),
+        "{svg}"
+      );
+      assert!(root_attr(&svg, "width") > root_attr(&plain, "width"));
+    }
   }
 
   #[test]
