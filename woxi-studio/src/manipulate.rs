@@ -10235,6 +10235,62 @@ mod tests {
     assert_eq!(labels, vec!["A\u{2082}", "C\u{2083}\u{207A}", "B\u{00B2}"]);
   }
 
+  /// A setter label holding a bracket glyph with two written-out equations
+  /// as its scripts (`SubsuperscriptBox[\[LeftModified], …]`, the system
+  /// `x = a cos t`, `y = b sin t`) shows the bracket and the equations as
+  /// text. Regression: the bare private-use bracket left an empty box
+  /// argument (printing `Syntax::com` while the widget was built), and the
+  /// equations were read back as source, `y = b*sin*t` assignments.
+  #[test]
+  fn setter_label_keeps_written_out_equation_scripts() {
+    let code = r#"Manipulate[
+      k,
+      {{k, 1, ""}, {
+        1 -> "eq: \!\(\*SubsuperscriptBox[\(\[LeftModified]\), \(v\  = \ q\ tan\ s\), \(u\  = \ p\ cot\ s\)]\) ",
+        2 -> "plain"
+      }}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let before = woxi::get_captured_messages_raw().len();
+    let state = ManipulateState::from_expr_unrendered(&expr)
+      .expect("build Manipulate widget");
+    let new_messages: Vec<String> = woxi::get_captured_messages_raw()
+      .into_iter()
+      .skip(before)
+      .collect();
+    assert!(
+      new_messages.is_empty(),
+      "building the widget must not print messages, got {new_messages:?}"
+    );
+    let runs = state
+      .controls
+      .iter()
+      .find_map(|c| match c {
+        ControlState::Discrete {
+          value_label_runs, ..
+        } => Some(value_label_runs[0].clone()),
+        _ => None,
+      })
+      .expect("setter control");
+    let texts: Vec<(&str, bool)> = runs
+      .iter()
+      .map(|r| (r.text.as_str(), r.subscript))
+      .collect();
+    assert_eq!(
+      texts,
+      vec![
+        ("eq: ", false),
+        ("[", false),
+        ("v = q tan s", true),
+        (
+          "\u{1D58} \u{207C} \u{1D56} \u{1D9C}\u{1D52}\u{1D57} \u{02E2}",
+          false
+        ),
+        (" ", false),
+      ]
+    );
+  }
+
   /// A setter labeled with a script written inside parentheses — the order
   /// of a perturbation term, `E^(1)` — shows the parentheses. Regression:
   /// the box was read back as source, where they only group the script, so
