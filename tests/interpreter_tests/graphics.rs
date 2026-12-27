@@ -25039,6 +25039,40 @@ mod plot3d {
       }
     }
 
+    // `Show` hands its options to the combined graphic as given, where a
+    // flat `{b, l, t, r}` list sets each frame edge — an explicit list labels
+    // even the right edge, and a list naming no tick (`{Automatic}`) leaves
+    // its edge bare — unlike the same list given to the plot itself.
+    #[test]
+    fn show_flat_frame_ticks_set_each_edge() {
+      let flat = export_svg(
+        "Show[Plot[Sin[x], {x, 0, 3}], Frame -> True, FrameTicks -> \
+         {{{1, \"a\"}, {2, \"b\"}}, {0, 0.5}, {Automatic}, {0, 0.5}}]",
+      );
+      let nested = export_svg(
+        "Show[Plot[Sin[x], {x, 0, 3}], Frame -> True, FrameTicks -> \
+         {{{0, 0.5}, {0, 0.5}}, {{{1, \"a\"}, {2, \"b\"}}, None}}]",
+      );
+      assert_eq!(flat, nested);
+      assert!(flat.contains(">a</text>"), "{flat}");
+      assert_eq!(flat.matches(">0.5</text>").count(), 2, "{flat}");
+    }
+
+    // A tick label string whose box code holds a `FractionBox` is set as a
+    // stacked fraction, not as its linear `π/T` reading.
+    #[test]
+    fn tick_label_string_fraction_box_is_stacked() {
+      let svg = export_svg(
+        r#"Plot[x, {x, -1, 1}, Frame -> True, FrameTicks -> {{Automatic,
+          Automatic}, {{{1, "\!\(\*FractionBox[\(\[Pi]\), \(T\)]\)"}},
+          None}}]"#,
+      );
+      assert!(!svg.contains("π/T"), "{svg}");
+      let label = &svg[svg.find(">π</text>").expect("numerator")..];
+      assert!(label.contains("<line"), "{svg}");
+      assert!(label.contains(">T</text>"), "{svg}");
+    }
+
     // Bare tick positions in a plot's `FrameTicks` are evaluated, so a tick
     // set from variables is labeled with its value, not the expression.
     #[test]

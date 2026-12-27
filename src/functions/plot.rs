@@ -3856,7 +3856,12 @@ pub(crate) fn frame_ticks_svg(l: &FrameTicksLayout) -> String {
       if let Some(picture) =
         tick_label_picture_svg(label, placed.0, placed.1, l.font * sf, &fill)
       {
-        svg.push_str(&picture);
+        // A bold label style reaches the picture's text as well.
+        if l.bold {
+          svg.push_str(&format!("<g font-weight=\"bold\">{picture}</g>\n"));
+        } else {
+          svg.push_str(&picture);
+        }
         continue;
       }
       let lines = label.split('\n').count();
@@ -20351,10 +20356,18 @@ pub(crate) fn parse_explicit_tick_entries(
         // tick "-∞", not with the position.
         // A quotient (`{Pi/4, Pi/4}`) is set stacked, as TraditionalForm
         // typesets it.
+        // So is a string whose box code stacks a fraction
+        // (`"\!\(\*FractionBox[\(\[Pi]\), \(T\)]\)"`).
         let fraction = crate::functions::graphics::fraction_label_svg(
           &label_expr,
           plot_padding::TICK_FONT,
-        );
+        )
+        .or_else(|| {
+          crate::functions::graphics::tick_label_fraction_picture(
+            &label_expr,
+            plot_padding::TICK_FONT,
+          )
+        });
         let traditional =
           crate::functions::graphics::traditional_tick_label(&label_expr);
         let label = match crate::functions::chart::expr_to_label(&label_expr) {
