@@ -6,7 +6,6 @@ expression: "export_svg(r##\"BoxWhiskerChart[{{12, 15, 18, 22}, {8, 10, 14, 16}}
 <defs>
 <clipPath id="plotClip_326x202"><rect x="0" y="0" width="326.37" height="201.71"/></clipPath>
 </defs>
-<text x="195.3" y="10.86" text-anchor="middle" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="12" fill="#404040" xml:space="preserve"><tspan font-weight="bold">Test</tspan></text>
 <g transform="translate(32.13,13.91)">
 <g>
 <circle cx="16.32" cy="191.62" r="1.31" fill="rgb(0,0,0)" opacity="0"/>
@@ -73,4 +72,5 @@ expression: "export_svg(r##\"BoxWhiskerChart[{{12, 15, 18, 22}, {8, 10, 14, 16}}
 <text x="163.2" y="230.9" fill="#404040" font-size="10" font-family="Atkinson Hyperlegible Next, sans-serif" text-anchor="middle">X</text>
 <text x="-23.1" y="100.9" fill="#404040" font-size="10" font-family="Atkinson Hyperlegible Next, sans-serif" text-anchor="middle" transform="rotate(-90,-23.1,100.9)">Y</text>
 </g>
+<text x="195.3" y="10.86" text-anchor="middle" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="12" fill="#404040" xml:space="preserve"><tspan font-weight="bold">Test</tspan></text>
 </svg>
