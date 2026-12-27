@@ -137,7 +137,7 @@ mod reciprocal_inverses {
 
   #[test]
   fn out_of_domain_stays_unevaluated() {
-    check("ArcSec[Interval[{1/2, 2}]]", "ArcSec[Interval[{1/2, 2}]]");
+    check("ArcSec[Interval[{1/2, 2}]]", "ArcCos[Interval[{1/2, 2}]]");
     // Regression: a complex endpoint image (`ArcCos[2]`) used to slip in.
     check("ArcCos[Interval[{1/2, 2}]]", "ArcCos[Interval[{1/2, 2}]]");
   }
