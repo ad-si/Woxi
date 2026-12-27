@@ -54370,6 +54370,12 @@ fn resolve_layout_cell(item: &Expr) -> Expr {
       } => {
         matches!(inner.as_ref(), Expr::FunctionCall { name, .. } if name == "Graphics")
       }
+      // A finished plot picked by a call (`Which[k == 1, plot1, True,
+      // plot2]`) keeps its sampled data, so it is drawn again at the
+      // cell's size like the plot held in a variable.
+      Expr::Graphics {
+        source: Some(_), ..
+      } => true,
       _ => false,
     }
   {

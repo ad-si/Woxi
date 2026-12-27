@@ -3329,3 +3329,98 @@ mod plot_label_over_explicit_padding {
     assert!(size("\"\"").1 > size("None").1);
   }
 }
+
+mod chart_style_opacity {
+  use super::*;
+
+  /// The `fill-opacity` of every histogram bar `<rect>` (those with an edge).
+  fn bar_fill_opacities(svg: &str) -> Vec<String> {
+    svg
+      .split("<rect ")
+      .skip(1)
+      .filter(|tag| tag.contains("stroke-opacity"))
+      .map(|tag| {
+        let start = tag.find("fill-opacity=\"").map_or(0, |s| s + 14);
+        if start == 0 {
+          return "1".to_string();
+        }
+        let end = start + tag[start..].find('"').unwrap();
+        tag[start..end].to_string()
+      })
+      .collect()
+  }
+
+  #[test]
+  fn bare_opacity_makes_the_default_bars_translucent() {
+    let svg =
+      svg_of("Histogram[{1, 2, 2, 3, 3, 3, 4}, ChartStyle -> Opacity[0.5]]");
+    let opacities = bar_fill_opacities(&svg);
+    assert_eq!(opacities.len(), 4, "{svg}");
+    assert!(opacities.iter().all(|o| o == "0.5"), "{opacities:?}");
+    // The default color stays, and the edge keeps its own opacity.
+    assert!(
+      svg.contains(
+        "fill=\"#FFD540\" stroke=\"#000000\" stroke-opacity=\"0.66\""
+      )
+    );
+  }
+
+  #[test]
+  fn opacity_inside_a_directive() {
+    let svg = svg_of(
+      "Histogram[{1, 2, 2, 3}, ChartStyle -> Directive[Red, Opacity[0.3]]]",
+    );
+    let opacities = bar_fill_opacities(&svg);
+    assert!(!opacities.is_empty());
+    assert!(opacities.iter().all(|o| o == "0.3"), "{opacities:?}");
+    assert!(svg.contains("fill=\"#FF0000\""));
+  }
+
+  #[test]
+  fn opaque_without_opacity() {
+    let svg = svg_of("Histogram[{1, 2, 2, 3}, ChartStyle -> Red]");
+    let opacities = bar_fill_opacities(&svg);
+    assert!(opacities.iter().all(|o| o == "1"), "{opacities:?}");
+  }
+
+  #[test]
+  fn show_keeps_the_translucent_bars() {
+    let svg = svg_of(
+      "Show[Histogram[{1, 2, 2, 3, 3, 3, 4}, ChartStyle -> Opacity[0.5]], \
+       Plot[x, {x, 1, 4}]]",
+    );
+    assert!(
+      svg.contains("<polygon opacity=\"0.5\" fill=\"#FFD540\""),
+      "{svg}"
+    );
+  }
+}
+
+mod layout_cell_from_call {
+  use super::*;
+
+  /// A finished plot picked by a call (`Which`, `If`, `Identity`) takes up
+  /// its grid cell exactly as the same plot held in a variable does.
+  #[test]
+  fn plot_chosen_by_a_call_is_laid_out_like_the_variable() {
+    let setup = "h = Histogram[{1, 2, 2, 3, 3, 3}, PlotLabel -> \"a\", \
+                 Frame -> True, ImagePadding -> {{35, 25}, {25, 25}}]; \
+                 s = Show[{h, Plot[x/3, {x, 1, 4}]}, PlotLabel -> \"b\", \
+                 ImagePadding -> {{35, 25}, {25, 25}}];";
+    let grid = |cells: &str| {
+      svg_of(&format!(
+        "({setup} GraphicsGrid[{cells}, ImageSize -> 350])"
+      ))
+    };
+    let plain = grid("{{h}, {s}}");
+    for cells in [
+      "{{Which[False, 1, True, h]}, {s}}",
+      "{{If[True, h, 0]}, {s}}",
+      "{{h}, {Identity[s]}}",
+    ] {
+      let chosen = grid(cells);
+      assert_eq!(svg_size(&chosen), svg_size(&plain), "{cells}");
+      assert_eq!(chosen, plain, "{cells}");
+    }
+  }
+}

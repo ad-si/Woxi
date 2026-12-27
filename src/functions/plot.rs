@@ -16564,6 +16564,7 @@ pub(crate) fn histogram_plot_source(
   bin_spec: Option<&BinSpec>,
   height: HistogramHeight,
   colors: &[(u8, u8, u8)],
+  opacity: Option<f64>,
   image_size: (u32, u32),
 ) -> Option<crate::syntax::PlotSource> {
   let all_values: Vec<f64> =
@@ -16606,7 +16607,12 @@ pub(crate) fn histogram_plot_source(
       is_scatter: false,
       filling: crate::syntax::SeriesFilling::Axis,
       fill_color: Some(color),
-      fill_opacity: Some(if datasets.len() > 1 { 0.7 } else { 1.0 }),
+      // An explicit `ChartStyle -> Opacity[a]` replaces the default.
+      fill_opacity: Some(opacity.unwrap_or(if datasets.len() > 1 {
+        0.7
+      } else {
+        1.0
+      })),
       fill_below_color: None,
       marker: None,
       thickness: Some(0.5),
@@ -17021,7 +17027,11 @@ pub(crate) fn generate_histogram_svg(
       let ch = |x: f64| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
       ((ch(c.r), ch(c.g), ch(c.b)), 0.7)
     };
-    let opacity = if datasets.len() > 1 { opacity } else { 1.0 };
+    let opacity = opts.chart_opacity.unwrap_or(if datasets.len() > 1 {
+      opacity
+    } else {
+      1.0
+    });
     let (bg, _, _, _, _) = plot_theme();
     let mix = |c: u8, under: u8| {
       (c as f64 * opacity + under as f64 * (1.0 - opacity)).round() as u8
@@ -17160,7 +17170,9 @@ pub(crate) fn generate_histogram_svg(
         // Overlaid datasets are translucent: WL 15's first chart style is
         // `RGBColor[1, 0.8, 0]` at opacity 0.8, the others their color at
         // opacity 0.7 (stacked ones too).
-        let fill: ShapeStyle = if !multi {
+        let fill: ShapeStyle = if let Some(a) = opts.chart_opacity {
+          color.mix(a).filled()
+        } else if !multi {
           color.filled()
         } else if di == 0 && opts.chart_style.is_empty() {
           RGBColor(255, 204, 0).mix(0.8).filled()
@@ -17587,10 +17599,34 @@ fn add_bar_borders(buf: &mut String, stroke_width: u32) {
   // Skip the first occurrence (background rect)
   if let Some(first) = buf.find(marker) {
     let after_first = first + marker.len();
-    let rest = buf[after_first..].replace(marker, &replacement);
+    let rest = translucent_faces_only(&buf[after_first..], marker)
+      .replace(marker, &replacement);
     buf.truncate(after_first);
     buf.push_str(&rest);
   }
+}
+
+/// A translucent bar's `Opacity` applies to its face only: its edge keeps
+/// the opacity of its own `EdgeForm`. Turn the whole-element `opacity` of
+/// each unstroked `<rect>` (ending in `marker`) into a `fill-opacity`.
+fn translucent_faces_only(svg: &str, marker: &str) -> String {
+  let mut out = String::with_capacity(svg.len());
+  let mut rest = svg;
+  while let Some(start) = rest.find("<rect ") {
+    let Some(len) = rest[start..].find("/>") else {
+      break;
+    };
+    out.push_str(&rest[..start]);
+    let tag = &rest[start..start + len + 2];
+    rest = &rest[start + len + 2..];
+    if tag.ends_with(marker) && !tag.contains(" opacity=\"1\"") {
+      out.push_str(&tag.replacen(" opacity=\"", " fill-opacity=\"", 1));
+    } else {
+      out.push_str(tag);
+    }
+  }
+  out.push_str(rest);
+  out
 }
 
 /// Give the bar `<rect>`s (every one after the background, as left by

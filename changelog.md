@@ -2,6 +2,14 @@
 
 # Unreleased
 
+- `Histogram` honors an `Opacity` in `ChartStyle` (bare, in a `Directive` or
+    as a color's alpha): the bar faces are drawn translucent while their
+    edges keep their own opacity, also when `Show` combines the histogram
+    with other plots.
+- A plot picked by a call in a `GraphicsGrid` cell
+    (`Which[k == 1, plot1, True, plot2]`) is laid out at the cell's size like
+    the same plot held in a variable, instead of being scaled down and
+    shrinking the other rows.
 - `ParametricPlot` and `PolarPlot` honor an explicit `PlotRangePadding`:
     it widens an explicit `PlotRange` and replaces the default margin
     around the curve, so primitives drawn just outside the range stay

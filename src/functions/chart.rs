@@ -1697,6 +1697,9 @@ pub(crate) struct ChartOptions {
   /// Indexed color scheme number given via `ChartStyle -> n`: element `k`
   /// gets `ColorData[n][k]`, resolved once the element count is known.
   pub chart_style_indexed: Option<i128>,
+  /// An `Opacity[a]` given via `ChartStyle` (bare, in a `Directive` or as
+  /// the alpha of a color): the chart elements are drawn translucent.
+  pub chart_opacity: Option<f64>,
   pub chart_legends: Vec<String>,
   /// Set when the user passed `ChartLegends -> Automatic`. Callers that know
   /// how to derive default labels from the input (e.g. Association keys)
@@ -4109,6 +4112,7 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
     chart_style: Vec::new(),
     chart_style_scheme: None,
     chart_style_indexed: None,
+    chart_opacity: None,
     chart_legends: Vec::new(),
     chart_legends_auto: false,
     legend_layout: LegendLayout::Column,
@@ -4489,6 +4493,7 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
           if let Some(edge) = chart_edge_form(&val) {
             opts.bar_edge = Some(edge);
           }
+          opts.chart_opacity = chart_style_opacity(&val);
         }
         "ChartBaseStyle" => {
           let val = evaluate_expr_to_expr(replacement)
@@ -8908,6 +8913,23 @@ fn chart_style_color(style: &Expr) -> Option<Color> {
   })
 }
 
+/// The opacity a single `ChartStyle` value gives every chart element: an
+/// `Opacity[a]` on its own, inside a `Directive`, or the alpha of a color.
+pub(crate) fn chart_style_opacity(style: &Expr) -> Option<f64> {
+  match style {
+    Expr::FunctionCall { name, args } if name == "Opacity" => args
+      .first()
+      .and_then(try_eval_to_f64)
+      .map(|a| a.clamp(0.0, 1.0)),
+    Expr::FunctionCall { name, args } if name == "Directive" => {
+      args.iter().rev().find_map(chart_style_opacity)
+    }
+    _ => parse_color(style)
+      .filter(|c| c.a < 1.0)
+      .map(|c| c.a.max(0.0)),
+  }
+}
+
 /// Picks the color for sector/index `idx`, honoring `ChartStyle` the same
 /// way the other chart renderers do.
 fn sector_color(opts: &ChartOptions, idx: usize) -> (u8, u8, u8) {
@@ -9619,6 +9641,7 @@ pub fn histogram_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     bin_spec.as_ref(),
     height,
     &colors,
+    opts.chart_opacity,
     (opts.svg_width, opts.svg_height),
   ) {
     Some(mut src) => {
