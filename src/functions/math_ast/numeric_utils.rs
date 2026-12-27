@@ -868,7 +868,7 @@ fn try_eval_to_f64_machine(expr: &Expr) -> Option<f64> {
         try_eval_to_f64_machine(&args[0]).map(erf_f64)
       }
       "Erfc" if args.len() == 1 => {
-        try_eval_to_f64_machine(&args[0]).map(|v| 1.0 - erf_f64(v))
+        try_eval_to_f64_machine(&args[0]).map(erfc_f64)
       }
       "Erfi" if args.len() == 1 => {
         try_eval_to_f64_machine(&args[0]).map(erfi_f64)

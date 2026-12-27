@@ -147,9 +147,109 @@ pub fn polynomial_mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Integer(0));
   }
   if numeric_gcd > 1 {
+    match without_fractions(&result, numeric_gcd) {
+      Ok(whole) => result = whole,
+      Err(fraction) => {
+        if crate::functions::math_ast::is_prime_i128(numeric_gcd) {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "PolynomialMod::nmod: {} is not valid modulo {}.",
+            &[&fraction, &Expr::Integer(numeric_gcd)],
+          ));
+        }
+        let shown = unevaluated("PolynomialMod", args);
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "PolynomialMod::polyi: {} is not valid input for PolynomialMod.",
+          &[&shown],
+        ));
+        return Ok(shown);
+      }
+    }
     result = reduce_coefficients(&result, numeric_gcd)?;
   }
   evaluate_expr_to_expr(&result)
+}
+
+/// Whether a polynomial of `PolynomialGCD[…, Modulus -> m]` and the like has
+/// a fraction without a residue modulo `m`, which is reported.
+pub fn lacks_residues(name: &str, args: &[Expr]) -> bool {
+  let Some(m) = args.iter().find_map(|a| {
+    match crate::functions::expr_form::rule_parts(a) {
+      Some((Expr::Identifier(option), Expr::Integer(m @ 2..), false))
+        if option == "Modulus" =>
+      {
+        Some(*m)
+      }
+      _ => None,
+    }
+  }) else {
+    return false;
+  };
+  for polynomial in args
+    .iter()
+    .filter(|a| !crate::syntax::is_rule_expr(a))
+    // (Powers of whole polynomials can be long.)
+    .filter(|a| crate::functions::dsolve_tools::mentions_head(a, "Rational"))
+    .filter_map(|a| super::expand_ast(std::slice::from_ref(a)).ok())
+  {
+    let Err(fraction) = without_fractions(&polynomial, m) else {
+      continue;
+    };
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "PolynomialMod::nmod: {} is not valid modulo {}.",
+      &[&fraction, &Expr::Integer(m)],
+    ));
+    if !matches!(name, "PolynomialGCD" | "PolynomialLCM") {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "PolynomialMod::polyi: {} is not valid input for PolynomialMod.",
+        &[&call("PolynomialMod", vec![polynomial, Expr::Integer(m)])],
+      ));
+    }
+    return true;
+  }
+  false
+}
+
+/// `polynomial` with each fraction that is a coefficient replaced by its
+/// residue modulo `m`; the first one that has none otherwise.
+fn without_fractions(polynomial: &Expr, m: i128) -> Result<Expr, Expr> {
+  use crate::functions::math_ast::expr_to_rational;
+  let residue = |e: &Expr| -> Option<Result<Expr, Expr>> {
+    let (p, q) = expr_to_rational(e).filter(|(_, q)| *q != 1)?;
+    let inverse = (gcd_i128(q, m) == 1)
+      .then(|| {
+        crate::evaluator::evaluate_function_call_ast(
+          "PowerMod",
+          &[Expr::Integer(q), Expr::Integer(-1), Expr::Integer(m)],
+        )
+        .ok()
+      })
+      .flatten();
+    Some(match inverse {
+      Some(Expr::Integer(i)) => {
+        Ok(Expr::Integer(p.rem_euclid(m).checked_mul(i)?.rem_euclid(m)))
+      }
+      _ => Err(crate::functions::math_ast::make_rational(p.abs(), q)),
+    })
+  };
+  let mut terms = Vec::new();
+  let mut changed = false;
+  for term in super::collect_additive_terms(polynomial) {
+    let mut factors = Vec::new();
+    for factor in super::collect_multiplicative_factors(&term) {
+      match residue(&factor) {
+        Some(value) => {
+          changed = true;
+          factors.push(value?);
+        }
+        None => factors.push(factor),
+      }
+    }
+    terms.push(times(factors));
+  }
+  if !changed {
+    return Ok(polynomial.clone());
+  }
+  evaluate_expr_to_expr(&plus(terms)).map_err(|_| polynomial.clone())
 }
 
 /// `modulus` times the inverse of its leading coefficient in `var` modulo

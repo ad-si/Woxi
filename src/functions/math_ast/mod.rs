@@ -34,7 +34,7 @@ mod distribution_fit_test;
 pub(crate) mod distribution_forms;
 mod distribution_functions;
 pub(crate) mod distribution_parameters;
-mod distributions;
+pub(crate) mod distributions;
 mod elementary;
 mod elliptic;
 mod elliptic_bigfloat;

@@ -932,6 +932,17 @@ pub(crate) fn differentiate_function_body(
   let mut current = crate::syntax::substitute_slots(body, &dummy_exprs);
 
   for (i, &n_i) in orders.iter().enumerate() {
+    // A negative order integrates.
+    for _ in n_i..0 {
+      current = crate::evaluator::evaluate_function_call_ast(
+        "Integrate",
+        &[current, dummy_exprs[i].clone()],
+      )
+      .ok()?;
+      if crate::functions::dsolve_tools::mentions_head(&current, "Integrate") {
+        return None;
+      }
+    }
     if n_i <= 0 {
       continue;
     }
@@ -998,6 +1009,17 @@ fn differentiate_named_function_body(
   let mut current = body.clone();
 
   for (param, &n_i) in params.iter().zip(orders.iter()) {
+    // A negative order integrates.
+    for _ in n_i..0 {
+      current = crate::evaluator::evaluate_function_call_ast(
+        "Integrate",
+        &[current, Expr::Identifier(param.clone())],
+      )
+      .ok()?;
+      if crate::functions::dsolve_tools::mentions_head(&current, "Integrate") {
+        return None;
+      }
+    }
     if n_i <= 0 {
       continue;
     }

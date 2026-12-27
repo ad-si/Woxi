@@ -7948,6 +7948,28 @@ pub fn hyperfactorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn debruijn_sequence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let alphabet = match &args[0] {
     Expr::List(items) => items.clone(),
+    Expr::Integer(size @ 0..) => (0..*size).map(Expr::Integer).collect(),
+    // The sequence over the characters of a string is a string.
+    Expr::String(text) => {
+      let characters: Vec<Expr> =
+        text.chars().map(|c| Expr::String(c.to_string())).collect();
+      let sequence = debruijn_sequence_ast(&[
+        Expr::List(characters.into()),
+        args[1].clone(),
+      ])?;
+      return Ok(match &sequence {
+        Expr::List(items) => Expr::String(
+          items
+            .iter()
+            .filter_map(|c| match c {
+              Expr::String(c) => Some(c.as_str()),
+              _ => None,
+            })
+            .collect(),
+        ),
+        _ => unevaluated("DeBruijnSequence", args),
+      });
+    }
     _ => {
       return Ok(unevaluated("DeBruijnSequence", args));
     }

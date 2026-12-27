@@ -486,6 +486,15 @@ fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
     Expr::Function { body } => Ok(Expr::Function {
       body: Box::new(n_held_numbers(body)),
     }),
+    Expr::NamedFunction {
+      params,
+      body,
+      bracketed,
+    } => Ok(Expr::NamedFunction {
+      params: params.clone(),
+      body: Box::new(n_held_numbers(body)),
+      bracketed: *bracketed,
+    }),
     Expr::BigInteger(n) => Ok(Expr::Real(
       n.to_string().parse::<f64>().unwrap_or(f64::INFINITY),
     )),
@@ -3543,6 +3552,22 @@ fn n_eval_arbitrary_partial(
     || matches!(expr, Expr::BigInteger(n) if n.sign() == Sign::NoSign)
   {
     return Ok(Expr::Integer(0));
+  }
+  // The numbers in the body of a pure function are converted where they are.
+  if let Expr::Function { body } | Expr::NamedFunction { body, .. } = expr {
+    let body = Box::new(n_held_numbers_with(body, &|number| {
+      n_eval_arbitrary(number, precision)
+    }));
+    return Ok(match expr {
+      Expr::NamedFunction {
+        params, bracketed, ..
+      } => Expr::NamedFunction {
+        params: params.clone(),
+        body,
+        bracketed: *bracketed,
+      },
+      _ => Expr::Function { body },
+    });
   }
   // Lists are handled element-wise so nested lists (e.g. inside an
   // equation) pick up the precision tag too.

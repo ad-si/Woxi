@@ -38,7 +38,7 @@ mod polynomial_cells;
 mod polynomial_division;
 mod polynomial_extended_gcd;
 mod polynomial_gcd;
-mod polynomial_mod;
+pub mod polynomial_mod;
 mod polynomial_q;
 mod real_cells;
 mod reduce;

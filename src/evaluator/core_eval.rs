@@ -1604,7 +1604,15 @@ fn unusable_sum_variable(
           if items.len() >= 2 && !lh::is_iterator_variable(&items[0]) =>
         {
           let message = lh::iterator_variable_message(name, &items[0]);
-          Some((i, &items[0], Some(message)))
+          // (A protected head is only noted once the bounds are known.)
+          let known = !items[1..].iter().any(|bound| {
+            crate::evaluator::has_free_symbols(bound)
+              || crate::functions::expr_form::infinity_children(bound).is_some()
+              || matches!(bound, Expr::Identifier(s) if s == "Infinity")
+          });
+          let message =
+            Some(message).filter(|m| known || !m.contains("::write: "));
+          Some((i, &items[0], message))
         }
         Expr::List(_) => None,
         Expr::String(_) | Expr::Rule { .. } | Expr::RuleDelayed { .. } => {

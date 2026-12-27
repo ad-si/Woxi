@@ -2324,6 +2324,21 @@ pub fn associated_anger_weber_ast(
   {
     return Ok(Expr::Real(v));
   }
+  // At the origin only the power of the sine is left.
+  if let [nu, mu, Expr::Integer(0)] = args
+    && (!is_weber || matches!(nu, Expr::Integer(n) if n % 2 == 0))
+  {
+    // (The sine of the Weber function vanishes for even orders.)
+    if is_weber {
+      return Ok(Expr::Integer(0));
+    }
+    return crate::evaluator::evaluate_expr_to_expr(
+      &crate::functions::primitive_rules::form(
+        "(Cos[(n$ Pi)/2] m$!)/(Gamma[1 + (m$ - n$)/2] Gamma[1 + (m$ + n$)/2])",
+        &[("n$", nu), ("m$", mu)],
+      ),
+    );
+  }
   Ok(unevaluated(name, args))
 }
 

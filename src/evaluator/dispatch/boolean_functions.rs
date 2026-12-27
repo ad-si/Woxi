@@ -245,6 +245,19 @@ pub fn dispatch_boolean_functions(
       );
     }
     "BooleanConvert" if !args.is_empty() && args.len() <= 3 => {
+      if let Expr::List(items) = &args[0] {
+        return Some(
+          items
+            .iter()
+            .map(|item| {
+              let mut each = args.to_vec();
+              each[0] = item.clone();
+              crate::evaluator::evaluate_function_call_ast(name, &each)
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(|all| Expr::List(all.into())),
+        );
+      }
       return Some(crate::functions::boolean_ast::boolean_convert_ast(args));
     }
     "UnateQ" if !args.is_empty() && args.len() <= 2 => {

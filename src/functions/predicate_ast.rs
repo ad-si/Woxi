@@ -3796,6 +3796,21 @@ pub fn mandelbrot_set_member_q_ast(
     )
   };
 
+  // Lists of points and of iteration counts go together.
+  if let [Expr::List(points), Expr::List(counts)] = args
+    && points.len() == counts.len()
+    && !counts.iter().any(crate::syntax::is_rule_expr)
+  {
+    return points
+      .iter()
+      .zip(counts)
+      .map(|(point, count)| {
+        mandelbrot_set_member_q_ast(&[point.clone(), count.clone()])
+      })
+      .collect::<Result<Vec<_>, _>>()
+      .map(|all| Expr::List(all.into()));
+  }
+
   let mut max_iter: usize = 1000;
   let mut rest_start = 1;
   // Undocumented positional form MandelbrotSetMemberQ[c, n]. A non-integer
@@ -3808,6 +3823,9 @@ pub fn mandelbrot_set_member_q_ast(
         rest_start = 2;
       }
       Expr::Real(_) | Expr::BigInteger(_) | Expr::BigFloat(..) => {
+        rest_start = 2;
+      }
+      Expr::List(items) if !items.iter().all(crate::syntax::is_rule_expr) => {
         rest_start = 2;
       }
       _ => {}

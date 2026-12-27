@@ -6276,6 +6276,7 @@ ThrowException,"Creates and throws an Exception object to be caught by CatchExce
 EventSeriesAccumulate,"Gives the running count of events in an event series as a time series",✅,pure,15.0,
 EventSeriesLookup,"Gives the events of a series nearest to a specified time",✅,pure,15.0,
 EventSeriesQ,"Tests whether an expression is a valid EventSeries object",✅,pure,15.0,
+TimeSeriesQ,"Tests whether an expression is a valid TimeSeries object",✅,pure,15.0,
 TimeObservationWindow,"Option for EventSeries and TimeSeries setting the temporal region of interest",,pure,15.0,
 TimeSeriesEvents,"Identifies events such as zero crossings and extrema in a time series",,pure,15.0,
 TimeSeriesSummary,"Generates summary statistics and component info for time or event series",,pure,15.0,

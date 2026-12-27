@@ -966,6 +966,11 @@ pub fn dispatch_linear_algebra_functions(
             Ok(d) => d,
             err => return Some(err),
           };
+        if matches!(&dense, Expr::FunctionCall { name, .. }
+          if name == "IdentityMatrix")
+        {
+          return Some(Ok(unevaluated(name, args)));
+        }
         return Some(crate::evaluator::evaluate_expr_to_expr(&call1(
           "SparseArray",
           dense,

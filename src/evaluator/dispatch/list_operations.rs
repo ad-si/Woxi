@@ -4598,6 +4598,13 @@ pub fn dispatch_list_operations(
         }
         return Some(evaluate_expr_to_expr(&call1("Normal", strip(&args[0]))));
       }
+      // A series that could not be expanded is its function.
+      if let Expr::FunctionCall { name, args: series } = &args[0]
+        && name == "Series"
+        && series.len() >= 2
+      {
+        return Some(Ok(series[0].clone()));
+      }
       // An array that could not be made stays as written.
       if let Expr::FunctionCall { name, args: array } = &args[0]
         && name == "SparseArray"
@@ -8600,24 +8607,58 @@ pub fn dispatch_list_operations(
           continue;
         }
         let has_pat = rule.sub.iter().any(has_pattern_element);
+        // Literal elements are found one by one, wherever they stand.
+        if !has_pat {
+          let elements: Vec<String> = list.iter().map(expr_to_string).collect();
+          let wanted: Vec<String> =
+            rule.sub.iter().map(expr_to_string).collect();
+          while replacements_done < max_replacements {
+            let mut found: Vec<usize> = Vec::with_capacity(k);
+            for element in &wanted {
+              let Some(at) = (0..n).find(|i| {
+                !consumed[*i] && !found.contains(i) && elements[*i] == *element
+              }) else {
+                break;
+              };
+              found.push(at);
+            }
+            if found.len() < k {
+              break;
+            }
+            let values =
+              Expr::List(found.iter().map(|&i| list[i].clone()).collect());
+            let replaced = match rule.replacement {
+              Some(replacement) => {
+                match crate::evaluator::pattern_matching::instantiate_replacement(
+                  replacement,
+                  &[],
+                ) {
+                  Ok(None) => break,
+                  Ok(Some(r)) => evaluate_expr_to_expr(&r).unwrap_or(values),
+                  Err(_) => values,
+                }
+              }
+              None => values,
+            };
+            // (It stands where the first of them was.)
+            replacement_at[found[0]] = Some(replaced);
+            for i in found {
+              consumed[i] = true;
+            }
+            replacements_done += 1;
+          }
+          continue;
+        }
         // Enumerate k-combinations of 0..n in lexicographic order.
         let mut combo: Vec<usize> = (0..k).collect();
         loop {
           if !combo.iter().any(|&idx| consumed[idx]) {
             let values =
               Expr::List(combo.iter().map(|&idx| list[idx].clone()).collect());
-            let bindings = if has_pat {
-              crate::evaluator::pattern_matching::match_pattern(
-                &values,
-                rule.match_pat,
-              )
-            } else if combo.iter().enumerate().all(|(j, &idx)| {
-              expr_to_string(&list[idx]) == expr_to_string(&rule.sub[j])
-            }) {
-              Some(Vec::new())
-            } else {
-              None
-            };
+            let bindings = crate::evaluator::pattern_matching::match_pattern(
+              &values,
+              rule.match_pat,
+            );
             if let Some(bindings) = bindings {
               let replaced = match rule.replacement {
                 Some(repl) => {

@@ -280,6 +280,196 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
   let call = || unevaluated(name, args);
   let symbol = |e: &Expr| matches!(e, Expr::Identifier(_) | Expr::Constant(_));
   match (name, args) {
+    ("DeBruijnSequence", [alphabet, _])
+      if !matches!(
+        alphabet,
+        Expr::List(_) | Expr::String(_) | Expr::Integer(0..)
+      ) =>
+    {
+      Some(format_message_slots(
+        "DeBruijnSequence::lsim: Argument {} at position 1 should be a list, \
+         a string or a non-negative machine-sized integer.",
+        &[alphabet],
+      ))
+    }
+    ("DeBruijnSequence", [_, length])
+      if !matches!(length, Expr::Integer(1..)) =>
+    {
+      Some(format_message_slots(
+        "DeBruijnSequence::intpm: Positive machine-sized integer expected at \
+         position 2 in {}.",
+        &[&call()],
+      ))
+    }
+    ("Blend", [colors @ Expr::List(items), _])
+      if items.len() < 2
+        || items.iter().any(|item| {
+          matches!(item, Expr::List(pair)
+            if pair.len() != 2 || try_eval_to_f64(&pair[0]).is_none())
+        }) =>
+    {
+      Some(format_message_slots(
+        "Blend::arg: {} is not a valid list of colors or images, or pairs of \
+         a real number and a color or an image.",
+        &[colors],
+      ))
+    }
+    ("CaputoD", [_, Expr::List(items), ..])
+      if items.len() == 2
+        && crate::functions::calculus_ast::is_invalid_variable(&items[0]) =>
+    {
+      Some(format_message_slots(
+        "General::ivar: {} is not a valid variable.",
+        &[&items[0]],
+      ))
+    }
+    ("CoefficientRules" | "MonomialList", [_, variable, ..])
+      if matches!(variable, Expr::Rule { .. } | Expr::BinaryOp { .. })
+        && !matches!(variable, Expr::Rule { pattern, .. }
+          if matches!(pattern.as_ref(), Expr::Identifier(_)))
+        || matches!(variable, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(),
+            "Plus" | "Times" | "UndirectedEdge" | "DirectedEdge")) =>
+    {
+      Some(format_message_slots(
+        "General::ivar: {} is not a valid variable.",
+        &[variable],
+      ))
+    }
+    ("CrossingDetect", [Expr::List(_), tolerance, ..])
+      if !super::arg_count::is_option_arg(tolerance)
+        && !is_nonnegative(tolerance) =>
+    {
+      Some(format_message_slots(
+        "CrossingDetect::tolnn: Tolerance specification {} must be a \
+         non-negative number.",
+        &[tolerance],
+      ))
+    }
+    ("FindInstance", [condition, _, ..]) if is_no_statement(condition) => {
+      let shown = match condition {
+        Expr::List(items) => unevaluated("And", items),
+        other => other.clone(),
+      };
+      Some(format_message_slots(
+        "FindInstance::naqs: {} is not a quantified system of equations and \
+         inequalities.",
+        &[&shown],
+      ))
+    }
+    (
+      "ListConvolve" | "ListCorrelate",
+      [kernel @ Expr::List(_), _, Expr::List(overhang), ..],
+    ) if let rank = array_rank(kernel)
+      && overhang.len() > rank.max(2) =>
+    {
+      Some(format!(
+        "{name}::depth: The dimension {} of the overhang parameters exceeds \
+         the rectangular rank of the kernel, {}.",
+        overhang.len(),
+        array_rank(kernel)
+      ))
+    }
+    (
+      "FindHamiltonianPath",
+      [Expr::FunctionCall { name, args }, start, end],
+    ) if name == "Graph"
+      && matches!(args.first(), Some(Expr::List(vertices))
+      if [start, end].iter().any(|v| {
+        !vertices.iter().any(|w| crate::evaluator::expr_equal(v, w))
+      })) =>
+    {
+      Some(format_message_slots(
+        "FindHamiltonianPath::inv: The argument {} in {} is not a valid \
+         vertex.",
+        &[start, &call()],
+      ))
+    }
+    ("SparseArray", [_, _, implicit @ Expr::List(_)]) => {
+      Some(format_message_slots(
+        "SparseArray::ilist: The implicit value {} in {} cannot be a list.",
+        &[implicit, &call()],
+      ))
+    }
+    ("ColumnForm", [_, horizontal, ..])
+      if !matches!(horizontal, Expr::Identifier(s)
+        if matches!(s.as_str(), "Left" | "Center" | "Right")) =>
+    {
+      Some(format_message_slots(
+        "ColumnForm::colmh: Horizontal alignment specification {} is not \
+         Left, Center or Right.",
+        &[horizontal],
+      ))
+    }
+    ("ColumnForm", [_, _, vertical])
+      if !matches!(vertical, Expr::Identifier(s)
+        if matches!(s.as_str(), "Below" | "Center" | "Above")) =>
+    {
+      Some(format_message_slots(
+        "ColumnForm::colmv: Vertical alignment specification {} is not \
+         Below, Center or Above.",
+        &[vertical],
+      ))
+    }
+    ("Solve" | "Reduce", [_, _, options @ ..])
+      if let Some(modulus) = options.iter().find_map(|o| match o {
+        Expr::Rule {
+          pattern,
+          replacement,
+        } if matches!(pattern.as_ref(), Expr::Identifier(s)
+          if s == "Modulus") =>
+        {
+          Some(replacement.as_ref())
+        }
+        _ => None,
+      }) && !matches!(
+        modulus,
+        Expr::Integer(0 | 2..) | Expr::BigInteger(_)
+      ) && !matches!(modulus, Expr::Identifier(s) if s == "Automatic") =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "{name}::rmod: Modulus {{}} must be a non-negative integer other \
+           than 1."
+        ),
+        &[modulus],
+      ))
+    }
+    ("WeierstrassInvariants", [periods @ Expr::List(items)])
+      if items.len() == 2
+        && items.iter().all(|p| try_eval_to_f64(p).is_some()) =>
+    {
+      Some(format_message_slots(
+        "EllipticReducedHalfPeriods::nind: Half-periods {} are not \
+         independent.",
+        &[periods],
+      ))
+    }
+    ("BSplineFunction", [_, options @ ..])
+      if let Some((option, _)) = options.iter().find_map(|o| match o {
+        Expr::Rule {
+          pattern,
+          replacement,
+        } if matches!(pattern.as_ref(), Expr::Identifier(s)
+          if s == "SplineDegree")
+          && !matches!(
+            replacement.as_ref(),
+            Expr::Integer(1..) | Expr::List(_)
+          )
+          && !matches!(replacement.as_ref(), Expr::Identifier(s)
+            if s == "Automatic") =>
+        {
+          Some((o, replacement))
+        }
+        _ => None,
+      }) =>
+    {
+      Some(format_message_slots(
+        "BSplineFunction::invdeg: The value of the option {} should be a \
+         positive integer or a list of positive integers.",
+        &[option],
+      ))
+    }
     ("IntegerName", [number, kind])
       if crate::functions::predicate_ast::is_numeric_q(number)
         || matches!(number, Expr::List(_)) =>
@@ -2399,10 +2589,7 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         args: ends,
       } = span
         && head == "Span"
-        && ends.iter().any(|e| {
-          crate::functions::predicate_ast::is_numeric_q(e)
-            && !matches!(e, Expr::Integer(_))
-        }) =>
+        && ends.iter().any(is_no_span_end) =>
     {
       Some(format_message_slots(
         "StringTake::mseqs: Sequence specification (+n, -n, {+n}, {-n}, {m, \
@@ -2417,10 +2604,7 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         args: ends,
       } = span
         && head == "Span"
-        && ends.iter().any(|e| {
-          crate::functions::predicate_ast::is_numeric_q(e)
-            && !matches!(e, Expr::Integer(_))
-        }) =>
+        && ends.iter().any(is_no_span_end) =>
     {
       Some(format_message_slots(
         "StringDrop::seqs: Sequence specification (+n, -n, {+n}, {-n}, {m, \
@@ -2850,21 +3034,81 @@ fn is_invalid_named_group(group: &Expr) -> bool {
   ) && !matches!(args.as_slice(), [Expr::Integer(degree)] if *degree >= 0)
 }
 
+/// Whether `e` can't start or end a span: a symbol or a number that is no
+/// integer.
+fn is_no_span_end(e: &Expr) -> bool {
+  matches!(e, Expr::Identifier(s) if s != "All")
+    || crate::functions::predicate_ast::is_numeric_q(e)
+      && !matches!(e, Expr::Integer(_))
+}
+
+/// Whether `e` can't be true or false: a number, a string or arithmetic, or a
+/// system with one of those.
+fn is_no_statement(e: &Expr) -> bool {
+  match e {
+    Expr::List(items) => items.iter().any(is_no_statement),
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "And" | "Or" | "Not" => args.iter().any(is_no_statement),
+      _ => matches!(name.as_str(), "Plus" | "Times" | "Power" | "Rational"),
+    },
+    Expr::BinaryOp { op, left, right } => match op {
+      BinaryOperator::And | BinaryOperator::Or => {
+        is_no_statement(left) || is_no_statement(right)
+      }
+      _ => true,
+    },
+    Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_)
+    | Expr::BigFloat(..)
+    | Expr::String(_)
+    | Expr::Constant(_) => true,
+    _ => false,
+  }
+}
+
+/// The number of levels at which `e` is a rectangular array.
+fn array_rank(e: &Expr) -> usize {
+  let mut rank = 0;
+  let mut level = vec![e];
+  while let Some(Expr::List(first)) = level.first() {
+    let length = first.len();
+    if !level
+      .iter()
+      .all(|l| matches!(l, Expr::List(items) if items.len() == length))
+    {
+      break;
+    }
+    rank += 1;
+    level = level
+      .iter()
+      .flat_map(|l| match l {
+        Expr::List(items) => items.iter().collect::<Vec<_>>(),
+        _ => Vec::new(),
+      })
+      .collect();
+  }
+  rank
+}
+
 /// Whether `spec` is no sequence specification of the string functions: a
 /// symbol, a number that is no integer, or a list with one of those.
 fn string_part_expected(spec: &Expr) -> bool {
   let wrong = |e: &Expr| match e {
     Expr::Identifier(s) => !matches!(s.as_str(), "All" | "None"),
     Expr::Real(_) | Expr::Constant(_) => true,
-    Expr::FunctionCall { name, .. } => name == "Rational",
+    Expr::FunctionCall { name, .. } => {
+      matches!(name.as_str(), "Rational" | "Plus" | "Times" | "Power")
+    }
+    Expr::BinaryOp { .. } => true,
     _ => false,
   };
   match spec {
     Expr::List(items) => {
       !items.is_empty()
-        && items
-          .iter()
-          .all(|i| !matches!(i, Expr::List(_) | Expr::FunctionCall { .. }))
+        && items.iter().all(|i| {
+          !matches!(i, Expr::List(_) | Expr::FunctionCall { .. }) || wrong(i)
+        })
         && items.iter().any(wrong)
     }
     one => wrong(one),

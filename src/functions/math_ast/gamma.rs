@@ -1852,11 +1852,16 @@ pub fn inverse_beta_regularized_ast(
 
   // Boundary values for numeric a, b: s == 0 -> 0, s == 1 -> 1.
   if a_num.is_some() && b_num.is_some() {
-    if matches!(s, Expr::Integer(0)) {
-      return Ok(Expr::Integer(0));
+    let inexact = [a, b].iter().any(|e| matches!(e, Expr::Real(_)));
+    if let Expr::Integer(end @ (0 | 1)) = s {
+      return Ok(if inexact {
+        Expr::Real(*end as f64)
+      } else {
+        Expr::Integer(*end)
+      });
     }
-    if matches!(s, Expr::Integer(1)) {
-      return Ok(Expr::Integer(1));
+    if s_num.is_some_and(|s| !(0.0..=1.0).contains(&s)) {
+      return symbolic();
     }
   }
   if let Some(root) = inverse_beta_regularized_exact(s, a, b) {
@@ -2621,6 +2626,9 @@ pub fn inverse_gamma_regularized_ast(
         }));
       }
       let target = gamma_regularized_numeric(av, z0v) - qv;
+      if !(0.0..=1.0).contains(&target) {
+        return symbolic();
+      }
       return Ok(Expr::Real(inverse_gamma_regularized_numeric(av, target)));
     }
     return symbolic();

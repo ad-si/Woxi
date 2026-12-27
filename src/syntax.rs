@@ -23236,6 +23236,17 @@ fn render_box_form(expr: &Expr) -> String {
   }
 }
 
+/// Whether the alignments of a `ColumnForm` are ones it knows.
+pub(crate) fn has_column_alignments(args: &[Expr]) -> bool {
+  let known = |e: Option<&Expr>, names: [&str; 3]| {
+    e.is_none_or(
+      |e| matches!(e, Expr::Identifier(s) if names.contains(&s.as_str())),
+    )
+  };
+  known(args.get(1), ["Left", "Center", "Right"])
+    && known(args.get(2), ["Below", "Center", "Above"])
+}
+
 pub fn top_level_output(expr: &Expr) -> String {
   match expr {
     // ColumnForm[{e1, e2, ...}] is a legacy display directive that renders at
@@ -23244,6 +23255,7 @@ pub fn top_level_output(expr: &Expr) -> String {
     Expr::FunctionCall { name, args }
       if name == "ColumnForm"
         && !args.is_empty()
+        && has_column_alignments(args)
         && matches!(&args[0], Expr::List(_) | Expr::FunctionCall { .. }) =>
     {
       // (The elements under any head are stacked.)

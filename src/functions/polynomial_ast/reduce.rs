@@ -39,10 +39,73 @@ pub fn reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     vec![],
   );
   let previous = REDUCE_PRESENTATION.with(|f| f.replace(true));
+  let sorted;
+  let args = match args {
+    [condition, variables, rest @ ..]
+      if let Some(alternatives) = sorted_alternatives(condition, variables) =>
+    {
+      let mut all = vec![alternatives, variables.clone()];
+      all.extend(rest.iter().cloned());
+      sorted = all;
+      &sorted[..]
+    }
+    _ => args,
+  };
   let result = reduce_ast_unquieted(args);
   REDUCE_PRESENTATION.with(|f| f.set(previous));
   crate::pop_quiet_filter();
   result
+}
+
+/// `x == 12 || x == 2`, values of the unknowns alone, by unknown and value:
+/// real numbers in their order, then complex ones, then those with symbols.
+fn sorted_alternatives(condition: &Expr, variables: &Expr) -> Option<Expr> {
+  let names: Vec<&Expr> = match variables {
+    Expr::List(items) => items.iter().collect(),
+    single => vec![single],
+  };
+  let branches = collect_or_terms(condition);
+  if branches.len() < 2 {
+    return None;
+  }
+  let mut keyed: Vec<((usize, usize, f64, f64), Expr, Expr)> = Vec::new();
+  for branch in branches {
+    let (lhs, rhs, CompOp::Equal) = extract_comparison(&branch)? else {
+      return None;
+    };
+    let position = names
+      .iter()
+      .position(|v| crate::evaluator::expr_equal(v, &lhs))?;
+    if names
+      .iter()
+      .any(|v| matches!(v, Expr::Identifier(name) if contains_var(&rhs, name)))
+    {
+      return None;
+    }
+    let (kind, re, im) = if let Some(x) = try_eval_to_f64(&rhs) {
+      (0, x, 0.0)
+    } else if let Some((re, im)) =
+      crate::evaluator::evaluate_expr_to_expr(&call1("N", rhs.clone()))
+        .ok()
+        .and_then(|v| crate::functions::math_ast::try_extract_complex_float(&v))
+    {
+      (1, re, im)
+    } else {
+      (2, 0.0, 0.0)
+    };
+    keyed.push(((position, kind, re, im), rhs, branch));
+  }
+  keyed.sort_by(|(a, x, _), (b, y, _)| {
+    a.partial_cmp(b)
+      .unwrap_or(std::cmp::Ordering::Equal)
+      .then_with(|| {
+        crate::functions::list_helpers_ast::compare_exprs(y, x).cmp(&0)
+      })
+  });
+  Some(call(
+    "Or",
+    keyed.into_iter().map(|(_, _, branch)| branch).collect(),
+  ))
 }
 
 thread_local! {

@@ -1249,6 +1249,9 @@ fn outer_iteration_values(specs: &[Expr]) -> Option<(String, Vec<Expr>)> {
 }
 
 pub fn product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if is_list_over_nothing(args) {
+    return Ok(Expr::Integer(1));
+  }
   if let Some(result) = trivial_iteration(args, "Product")? {
     return Ok(result);
   }
@@ -3034,6 +3037,9 @@ pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(result);
   }
+  if is_list_over_nothing(args) {
+    return Ok(Expr::Integer(0));
+  }
   let depth = SUM_DEPTH.get();
   if depth == 0 {
     DIVERGENCE_REPORTED.set(false);
@@ -3042,6 +3048,21 @@ pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let result = sum_ast_nested(args);
   SUM_DEPTH.set(depth);
   result
+}
+
+/// Whether lists are added or multiplied over an empty range of numbers:
+/// there is no list to take the shape from.
+fn is_list_over_nothing(args: &[Expr]) -> bool {
+  use crate::functions::math_ast::try_eval_to_f64;
+  let [Expr::List(_), Expr::List(spec)] = args else {
+    return false;
+  };
+  let (low, high) = match &spec[..] {
+    [_, high] => (Some(1.0), try_eval_to_f64(high)),
+    [_, low, high] => (try_eval_to_f64(low), try_eval_to_f64(high)),
+    _ => return false,
+  };
+  low.zip(high).is_some_and(|(low, high)| high < low)
 }
 
 thread_local! {

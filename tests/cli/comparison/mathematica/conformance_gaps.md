@@ -16915,3 +16915,23 @@ Found with seed 1112:
 - `Integrate[x^9 Exp[-x^4], x]` is one fraction, and
   `Integrate[x Exp[-x^4], {x, 0, 1}]` is written with `Erfc`.
 - `FindSequenceFunction` factors some sums only (`(n + 3 n^2)/2` stays).
+
+Found with seed 1113:
+
+- `Together` of sums with imaginary terms: `1 + I Pi` is `I*(-I + Pi)`
+  in Wolfram.
+- `Reduce` puts the last variable first in alternatives of conjunctions:
+  `(x == 2 && y == 1) || (x == 1 && y == 2)` for `{x, y}` is
+  `(y == 1 && x == 2) || (y == 2 && x == 1)`.
+- `HornerForm[x^2.5]` keeps a unit coefficient, `1.*x^2.5`.
+- `Derivative[1, 0][ArcCos][2 x, y]` ignores the surplus argument.
+- `Integrate[ArcSec[2 x], x]` and the like with a numeric factor stay
+  unevaluated.
+- `Series[Exp[x], {x, 0, 3}] + Series[Sin[x], {x, 0, 3, 2}]` expands the
+  invalid series instead of leaving it.
+- `Factor[x^2/3 + 1, Modulus -> 5]` with fractions stays unevaluated.
+- `Im[Abs[x] Im[y]]` stays unevaluated in Wolfram; Woxi gives 0.
+- `TransitiveClosureGraph` names the graph instead of the edge list in its
+  messages about options.
+- `Sinh`, `Cosh` and `Sin` of `N[19, 0]` have no accurate digit and show
+  as `0``0` in Wolfram.

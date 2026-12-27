@@ -303,6 +303,14 @@ pub fn symmetric_reduction_ast(
         ));
         return unevaluated();
       }
+      // Nothing of what is no polynomial is reduced.
+      Some((_, exponent))
+        if crate::functions::predicate_ast::is_numeric_q(&exponent)
+          && crate::functions::math_ast::expr_to_rational(&exponent)
+            .is_none() =>
+      {
+        return Ok(Expr::List(vec![f.clone(), Expr::Integer(0)].into()));
+      }
       Some(_) => return reject(v),
       None => {}
     }

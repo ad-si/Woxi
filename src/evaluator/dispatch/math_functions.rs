@@ -2423,6 +2423,15 @@ crate::syntax::MessagePiece::Text(" should be a list of non-negative machine-siz
     "SurvivalFunction" if !args.is_empty() && args.len() <= 2 => {
       return Some(crate::functions::math_ast::survival_function_ast(args));
     }
+    "HazardFunction" | "InverseSurvivalFunction" | "InverseCDF"
+      if args.len() == 1 =>
+    {
+      return Some(
+        crate::functions::math_ast::distributions::distribution_operator_ast(
+          name, &args[0],
+        ),
+      );
+    }
     "HazardFunction" if args.len() == 2 => {
       return Some(crate::functions::math_ast::hazard_function_ast(args));
     }
@@ -4893,6 +4902,17 @@ crate::syntax::MessagePiece::Text("].".to_string()),
       // innermost list level: one whose elements are themselves not lists.
       let mut flat_points: Vec<Vec<Expr>> = Vec::new();
       flatten_coordinate_points(&args[0], &mut flat_points);
+      if matches!(&args[0], Expr::List(points) if points.is_empty()) {
+        return Some(Ok(args[0].clone()));
+      }
+      if flat_points.windows(2).any(|p| p[0].len() != p[1].len()) {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "CoordinateBounds::bdcoord: The coordinates given at position {} in \
+           1 are not a list of real-valued points in the same dimension.",
+          &[&unevaluated("CoordinateBounds", args)],
+        ));
+        return Some(Ok(unevaluated("CoordinateBounds", args)));
+      }
       if !flat_points.is_empty() {
         let dim = flat_points[0].len();
         let mut mins: Vec<Expr> = flat_points[0].clone();
@@ -4917,6 +4937,20 @@ crate::syntax::MessagePiece::Text("].".to_string()),
                 && s == "True"
               {
                 maxs[d] = coords[d].clone();
+              }
+            }
+          }
+        }
+        // What has no order stays inside `Min` and `Max`.
+        for d in 0..dim {
+          let column: Vec<Expr> =
+            flat_points.iter().map(|p| p[d].clone()).collect();
+          if column.iter().any(crate::evaluator::has_free_symbols) {
+            for (bound, head) in [(&mut mins, "Min"), (&mut maxs, "Max")] {
+              if let Ok(value) =
+                evaluate_expr_to_expr(&call(head, column.clone()))
+              {
+                bound[d] = value;
               }
             }
           }
@@ -5006,6 +5040,17 @@ crate::syntax::MessagePiece::Text("].".to_string()),
       // CoordinateBounds: {{xmin, ymin, ...}, {xmax, ymax, ...}}, i.e.
       // Transpose[CoordinateBounds[...]]. Delegating reuses all of
       // CoordinateBounds' padding handling (scalar / per-dim / pair / Scaled).
+      let mut points = Vec::new();
+      flatten_coordinate_points(&args[0], &mut points);
+      if points.windows(2).any(|p| p[0].len() != p[1].len()) {
+        let shown = unevaluated("CoordinateBoundingBox", args);
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "CoordinateBoundingBox::bdcoord: The coordinates given at position \
+           {} in 1 are not a list of real-valued points in the same dimension.",
+          &[&shown],
+        ));
+        return Some(Ok(shown));
+      }
       let bounds =
         evaluate_expr_to_expr(&unevaluated("CoordinateBounds", args));
       if let Ok(Expr::List(per_dim)) = &bounds

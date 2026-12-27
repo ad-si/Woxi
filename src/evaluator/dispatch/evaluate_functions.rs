@@ -2913,7 +2913,20 @@ fn evaluate_function_call_ast_inner(
   // The symbol of a definition query is checked before its count.
   if let Some(result) = arg_count::check_symbol_argument(name, args) {
     return result;
-  } // Check argument count for known built-in functions
+  }
+  if name == "Quantile"
+    && let [distribution @ Expr::FunctionCall { .. }] = args
+  {
+    let form =
+      crate::functions::math_ast::distributions::distribution_operator_ast(
+        name,
+        distribution,
+      )?;
+    if !matches!(&form, Expr::FunctionCall { name, .. } if name == "Quantile") {
+      return Ok(form);
+    }
+  }
+  // Check argument count for known built-in functions
   if let Some(result) = arg_count::check_arg_count(name, args) {
     return result;
   }
@@ -3211,6 +3224,18 @@ fn evaluate_function_call_ast_inner(
   ) && let Some(dist @ Expr::FunctionCall { .. }) = args.first()
   {
     if crate::functions::math_ast::distribution_parameters::reject_bad_distribution_params(dist) {
+      return Ok(crate::helpers::unevaluated(name, args));
+    }
+    // `UniformDistribution[{1, 2, 3}]` has no range.
+    if let Expr::FunctionCall {
+      name: family,
+      args: parameters,
+    } = dist
+      && family == "UniformDistribution"
+      && let [Expr::List(range)] = &parameters[..]
+      && range.len() != 2
+      && !range.iter().all(|r| matches!(r, Expr::List(_)))
+    {
       return Ok(crate::helpers::unevaluated(name, args));
     }
     if let Some(value) =

@@ -1082,6 +1082,18 @@ pub fn dispatch_polynomial_functions(
     "Distribute" if !args.is_empty() && args.len() <= 5 => {
       return Some(distribute_ast(args));
     }
+    // Fractions without a value modulo the number leave the call alone.
+    "PolynomialRemainder"
+    | "PolynomialQuotient"
+    | "PolynomialQuotientRemainder"
+    | "PolynomialGCD"
+    | "PolynomialLCM"
+      if crate::functions::polynomial_ast::polynomial_mod::lacks_residues(
+        name, args,
+      ) =>
+    {
+      return Some(Ok(unevaluated(name, args)));
+    }
     "PolynomialRemainder" if args.len() >= 3 => {
       return Some(crate::functions::polynomial_ast::polynomial_remainder_ast(
         args,
@@ -1699,6 +1711,21 @@ pub fn dispatch_polynomial_functions(
         vec![]
       };
       return Some(Ok(Expr::List(solutions.into())));
+    }
+    // Before a domain comes another domain, which says nothing, or a variable
+    // to eliminate, which need not occur.
+    "Solve"
+      if let [equations, variables, Expr::Identifier(other), domain] = args
+        && matches!(domain, Expr::Identifier(d) if solve_domain_name(d))
+        && (solve_domain_name(other)
+          || crate::functions::calculus_ast::is_constant_wrt(
+            equations, other,
+          )) =>
+    {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name,
+        &[equations.clone(), variables.clone(), domain.clone()],
+      ));
     }
     // Solve[eqns, vars, (dom,) opts…]: `WorkingPrecision -> p` solves
     // exactly and numericizes to p digits; a third argument that is no

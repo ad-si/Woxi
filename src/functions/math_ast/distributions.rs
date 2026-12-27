@@ -5324,15 +5324,58 @@ fn distribution_operator_form(
   f: fn(&[Expr]) -> Result<Expr, InterpreterError>,
 ) -> Result<Expr, InterpreterError> {
   let unevaluated_call = || Ok(unevaluated(head, std::slice::from_ref(dist)));
-  if distribution_kind(dist).is_none() {
+  if distribution_kind(dist).is_none()
+    && !matches!(dist, Expr::FunctionCall { name, .. }
+      if super::distribution_functions::FUNCTIONS
+        .iter()
+        .any(|row| row.0 == name))
+  {
     return unevaluated_call();
+  }
+  // The Cauchy distribution has a form with slots, the normal distribution
+  // one without the attribute.
+  let is = |family: &str| matches!(dist, Expr::FunctionCall { name, .. } if name == family);
+  if is("CauchyDistribution")
+    || is("NormalDistribution") && matches!(head, "Quantile" | "InverseCDF")
+  {
+    let slot = Expr::Slot(1);
+    let body = f(&[dist.clone(), slot])?;
+    return Ok(Expr::Function {
+      body: Box::new(body),
+    });
   }
   let formal_x = id_expr("\u{F817}");
   let body = f(&[dist.clone(), formal_x.clone()])?;
   if matches!(&body, Expr::FunctionCall { name, .. } if name == head) {
     return unevaluated_call();
   }
+  if is("NormalDistribution") {
+    return Ok(call("Function", vec![formal_x, body]));
+  }
   Ok(call("Function", vec![formal_x, body, id_expr("Listable")]))
+}
+
+/// `HazardFunction[dist]` and `InverseSurvivalFunction[dist]`.
+pub(crate) fn distribution_operator_ast(
+  head: &str,
+  dist: &Expr,
+) -> Result<Expr, InterpreterError> {
+  match head {
+    "HazardFunction" => distribution_operator_form(head, dist, |args| {
+      crate::evaluator::evaluate_function_call_ast("HazardFunction", args)
+    }),
+    "Quantile" | "InverseCDF" => {
+      distribution_operator_form(head, dist, |args| {
+        crate::evaluator::evaluate_function_call_ast("Quantile", args)
+      })
+    }
+    _ => distribution_operator_form(head, dist, |args| {
+      crate::evaluator::evaluate_function_call_ast(
+        "InverseSurvivalFunction",
+        args,
+      )
+    }),
+  }
 }
 
 /// Whether a univariate distribution head is continuous or discrete, for
@@ -20301,6 +20344,13 @@ fn truncated_normalization(
   hi: &Expr,
   base: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  // The tail of a distribution keeps its digits.
+  if is_infinite_bound(hi, true)
+    && matches!(base, Expr::FunctionCall { name, .. }
+      if name == "NormalDistribution")
+  {
+    return survival_function_ast(&[base.clone(), lo.clone()]);
+  }
   let at = |x: &Expr| -> Result<Expr, InterpreterError> {
     if is_infinite_bound(x, true) {
       return Ok(int(1));

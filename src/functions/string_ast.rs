@@ -6232,7 +6232,9 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     args: inner_args,
   } = &args[0]
     && ((name == "Column" && !is_input_form && !typesets)
-      || (name == "ColumnForm" && !typesets))
+      || (name == "ColumnForm"
+        && !typesets
+        && crate::syntax::has_column_alignments(inner_args)))
     && !inner_args.is_empty()
     && let Expr::List(items) = &inner_args[0]
   {

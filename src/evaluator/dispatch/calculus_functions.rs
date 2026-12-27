@@ -1239,6 +1239,41 @@ pub fn dispatch_calculus_functions(
     | "InverseFourierCosTransform"
       if args.len() >= 3 =>
     {
+      // What does not depend on the variable, or on one that is a number, is
+      // a constant.
+      let (function, variable, frequency) = (&args[0], &args[1], &args[2]);
+      let constant = match variable {
+        Expr::Identifier(t) => !depends_on(function, t),
+        other => crate::functions::predicate_ast::is_numeric_q(other),
+      };
+      if constant
+        && args.len() == 3
+        && matches!(frequency, Expr::Identifier(w) if !depends_on(function, w))
+        && !matches!(function, Expr::List(_))
+      {
+        let two_pi =
+          make_sqrt(make_times(vec![Expr::Integer(2), const_expr("Pi")]));
+        let value = match name {
+          "FourierSinTransform" if matches!(variable, Expr::Identifier(_)) => {
+            Some(vec![
+              function.clone(),
+              make_sqrt(div2(Expr::Integer(2), const_expr("Pi"))),
+              make_power(frequency.clone(), Expr::Integer(-1)),
+            ])
+          }
+          "FourierTransform" | "FourierCosTransform" => Some(vec![
+            function.clone(),
+            two_pi,
+            make_dirac_delta(frequency.clone()),
+          ]),
+          _ => None,
+        };
+        if let Some(factors) = value {
+          return Some(crate::evaluator::evaluate_expr_to_expr(&make_times(
+            factors,
+          )));
+        }
+      }
       return Some(fourier_family(name, args));
     }
     "FunctionDomain" if args.len() >= 2 && args.len() <= 3 => {
@@ -5018,6 +5053,12 @@ fn mellin_inner(expr: &Expr, x: &str, s: &Expr) -> Option<Expr> {
         let a = crate::evaluator::evaluate_expr_to_expr(&neg(coeff)).ok()?;
         if let Some(v) = crate::functions::math_ast::try_eval_to_f64(&a)
           && v <= 0.0
+        {
+          return None;
+        }
+        // An oscillating exponential has no transform here.
+        if crate::functions::predicate_ast::is_numeric_q(&a)
+          && crate::functions::math_ast::try_eval_to_f64(&a).is_none()
         {
           return None;
         }
