@@ -14610,11 +14610,14 @@ shades the cone in exactly the proportions of `Lighter[Brown, .5]`
 (`RGBColor[102, 90, 77]/255` on its dark side), which only white light
 gives. A third snapshot, of a tube extracted into a `Graphics3D` with white
 lights, shows a plain `PlotStyle -> Gray` still tinted brown and blue by the
-default lights. So Woxi leaves a `ParametricPlot3D` color without `Lighting`
-only when it was given in a `FaceForm` (and neither style nor plot names
-lights); a plain color carries the default lights. That `FaceForm` is what
-tells the two apart was not checked, nor whether `Plot3D` or `ContourPlot3D`
-do the same.
+default lights. A fourth snapshot shows a flat floor styled
+`PlotStyle -> {{Gray, Specularity[White, 128]}}` bluish and with a bright
+pool under the colored and `"Spot"` lights of an enclosing `Show`. So Woxi
+leaves a `ParametricPlot3D` color without `Lighting` when it was given in a
+`FaceForm` or together with a `Specularity` (and neither style nor plot
+names lights); a plain color carries the default lights. That `FaceForm` or
+`Specularity` is what tells them apart was not checked, nor whether `Plot3D`
+or `ContourPlot3D` do the same.
 
 ## Text outside the `PlotRange` of a `Graphics3D` (unverified)
 

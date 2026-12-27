@@ -105269,6 +105269,41 @@ mod parametric_plot3d_shapes_seams_and_lighting {
     );
     assert!(!own.contains("fill=\"rgb(255,238,204)\""));
   }
+
+  #[test]
+  fn plot_style_color_with_specularity_is_relit_by_the_lighting_of_show() {
+    // A color given together with a `Specularity` takes the lights of the
+    // enclosing `Show`: white ambient light draws gray as plain gray.
+    let shown = |style: &str| {
+      export_svg(&format!(
+        "Show[ParametricPlot3D[{{x, y, 0}}, {{x, 0, 1}}, {{y, 0, 1}}, \
+         Mesh -> None, PlotStyle -> {style}, PlotPoints -> 3, \
+         MaxRecursion -> 0], Lighting -> {{{{\"Ambient\", White}}}}, \
+         Axes -> False, Boxed -> False]"
+      ))
+    };
+    for style in [
+      "{{Gray, Specularity[White, 20]}}",
+      "Directive[Gray, Specularity[White, 20]]",
+    ] {
+      let svg = shown(style);
+      assert!(svg.contains("fill=\"rgb(128,128,128)\""), "{style}: {svg}");
+      assert!(!svg.contains("fill=\"rgb(133,110,85)\""), "{style}: {svg}");
+    }
+    // A plain color keeps the default lights.
+    let plain = shown("Gray");
+    assert!(plain.contains("fill=\"rgb(133,110,85)\""), "{plain}");
+    // The symbolic surface carries no lights of its own.
+    assert_eq!(
+      interpret(
+        "FreeQ[ParametricPlot3D[{x, y, 0}, {x, 0, 1}, {y, 0, 1}, \
+         PlotStyle -> {{Gray, Specularity[White, 20]}}, PlotPoints -> 3, \
+         MaxRecursion -> 0][[1]], Lighting]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
 }
 
 /// A `Row` drawn by a graphic's `Text` spaces an operator separator the
