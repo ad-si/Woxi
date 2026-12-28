@@ -1363,6 +1363,21 @@ pub struct TooltipRegion {
   pub text: String,
 }
 
+/// Parse `svg` with the embedded fonts, so its text has an extent.
+fn tree_with_text(svg: &str) -> Option<resvg::usvg::Tree> {
+  use resvg::usvg;
+  use std::sync::{Arc, OnceLock};
+  static FONTDB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
+  let fontdb = FONTDB.get_or_init(|| {
+    let mut db = usvg::fontdb::Database::new();
+    woxi::functions::image_ast::load_embedded_fonts(&mut db);
+    Arc::new(db)
+  });
+  let opts = woxi::functions::image_ast::svg_render_options(fontdb.clone());
+  let svg = woxi::functions::image_ast::prepare_svg_text(svg, fontdb);
+  usvg::Tree::from_str(&svg, &opts).ok()
+}
+
 /// Find the shapes of every `Tooltip` the renderer marked in `svg` (see
 /// `woxi::functions::graphics::TOOLTIP_HIT_ID_PREFIX`). The picture is laid
 /// out with the embedded fonts, so a tooltip on a `Text` gets the area of
@@ -1372,22 +1387,13 @@ pub struct TooltipRegion {
 /// the one on top.
 pub fn tooltip_regions_of(svg: &str) -> Vec<TooltipRegion> {
   use resvg::usvg;
-  use std::sync::{Arc, OnceLock};
   use woxi::functions::graphics::{
     TOOLTIP_HIT_ID_PREFIX, tooltip_text_from_hit_id,
   };
   if !svg.contains(TOOLTIP_HIT_ID_PREFIX) {
     return Vec::new();
   }
-  static FONTDB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
-  let fontdb = FONTDB.get_or_init(|| {
-    let mut db = usvg::fontdb::Database::new();
-    woxi::functions::image_ast::load_embedded_fonts(&mut db);
-    Arc::new(db)
-  });
-  let opts = woxi::functions::image_ast::svg_render_options(fontdb.clone());
-  let svg = woxi::functions::image_ast::prepare_svg_text(svg, fontdb);
-  let Ok(tree) = usvg::Tree::from_str(&svg, &opts) else {
+  let Some(tree) = tree_with_text(svg) else {
     return Vec::new();
   };
   fn walk(group: &usvg::Group, out: &mut Vec<TooltipRegion>) {
@@ -1422,6 +1428,79 @@ pub fn tooltip_regions_of(svg: &str) -> Vec<TooltipRegion> {
         }
         walk(g, out);
       }
+    }
+  }
+  let mut regions = Vec::new();
+  walk(tree.root(), &mut regions);
+  regions
+}
+
+/// An area of a picture that reacts to the pointer resting on it, in the
+/// picture's pixel coordinates.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HoverRegion {
+  pub x: f32,
+  pub y: f32,
+  pub width: f32,
+  pub height: f32,
+  pub effect: HoverEffect,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum HoverEffect {
+  /// The `Mouseover` of this index (in drawing order) shows its hover
+  /// appearance.
+  Mouseover(usize),
+  /// `MouseAnnotation[]` reports this data (Wolfram source).
+  Annotation(String),
+}
+
+/// Find the areas of every `Mouseover` and `Annotation[…, data, "Mouse"]`
+/// the renderer marked in `svg`, a nested one after the one around it.
+pub fn hover_regions_of(svg: &str) -> Vec<HoverRegion> {
+  use resvg::usvg;
+  use woxi::functions::graphics::{
+    MOUSE_ANNOTATION_ID_PREFIX, MOUSEOVER_TAG, mouse_annotation_from_hit_id,
+  };
+  if !svg.contains(MOUSE_ANNOTATION_ID_PREFIX) && !svg.contains(MOUSEOVER_TAG) {
+    return Vec::new();
+  }
+  // Number the `Mouseover`s, whose groups all carry the same id.
+  const NUMBERED: &str = "woxi-over-";
+  let mut numbered = String::with_capacity(svg.len());
+  for (i, part) in svg.split(MOUSEOVER_TAG).enumerate() {
+    if i > 0 {
+      numbered.push_str(&format!("<g id=\"{NUMBERED}{}\">", i - 1));
+    }
+    numbered.push_str(part);
+  }
+  let Some(tree) = tree_with_text(&numbered) else {
+    return Vec::new();
+  };
+  fn walk(group: &usvg::Group, out: &mut Vec<HoverRegion>) {
+    for node in group.children() {
+      let usvg::Node::Group(g) = node else {
+        continue;
+      };
+      let effect = g
+        .id()
+        .strip_prefix(NUMBERED)
+        .and_then(|i| i.parse().ok())
+        .map(HoverEffect::Mouseover)
+        .or_else(|| {
+          mouse_annotation_from_hit_id(g.id()).map(HoverEffect::Annotation)
+        });
+      if let Some(effect) = effect {
+        let r = g.abs_bounding_box();
+        out.push(HoverRegion {
+          x: r.x(),
+          y: r.y(),
+          width: r.width(),
+          height: r.height(),
+          effect,
+        });
+      }
+      walk(g, out);
     }
   }
   let mut regions = Vec::new();
@@ -2198,6 +2277,14 @@ pub struct ManipulateState {
   /// `Tooltip`-wrapped shapes drawn in the picture; the view shows a
   /// region's label while the pointer is over it.
   pub tooltip_regions: Vec<TooltipRegion>,
+  /// `Mouseover`s and mouse annotations drawn in the picture; the pointer
+  /// resting on one changes what is drawn.
+  pub hover_regions: Vec<HoverRegion>,
+  /// The `Mouseover` currently showing its hover appearance.
+  hovered_mouseover: Option<usize>,
+  /// The data `MouseAnnotation[]` reports: that of the annotation under the
+  /// pointer.
+  hovered_annotation: Option<String>,
   /// `ClickPane`s drawn in the picture; a click inside one runs its handler
   /// on the click position.
   pub click_regions: Vec<ClickRegion>,
@@ -3112,6 +3199,9 @@ impl ManipulateState {
       handle_regions: Vec::new(),
       handle_drag: None,
       tooltip_regions: Vec::new(),
+      hover_regions: Vec::new(),
+      hovered_mouseover: None,
+      hovered_annotation: None,
       click_regions: Vec::new(),
       slider_regions: Vec::new(),
       play_regions: Vec::new(),
@@ -3661,18 +3751,94 @@ impl ManipulateState {
         self.click_origin = None;
       }
       self.apply_mouse_events(&["MouseDragged"]);
-    } else if self
-      .mouse_region
-      .as_ref()
-      .is_some_and(|r| r.contains(px, py))
-    {
-      self.apply_mouse_events(&["MouseMoved"]);
+    } else {
+      if self
+        .mouse_region
+        .as_ref()
+        .is_some_and(|r| r.contains(px, py))
+      {
+        self.apply_mouse_events(&["MouseMoved"]);
+      }
+      self.update_hover();
     }
   }
 
   /// The pointer left the picture: `MousePosition` reports `None` again.
   pub fn mouse_left(&mut self) {
     self.pointer_over = false;
+    self.update_hover();
+  }
+
+  /// Take over the hover areas of a fresh rendering, which draws every
+  /// `Mouseover` at rest.
+  fn set_hover_regions(&mut self, svg: &str) {
+    self.hover_regions = hover_regions_of(svg);
+    self.hovered_mouseover = None;
+  }
+
+  /// Show what the pointer rests on: the hover appearance of the
+  /// `Mouseover` under it, and, in a body reading `MouseAnnotation[]`, the
+  /// data of the annotation under it.
+  fn update_hover(&mut self) {
+    if self.hover_regions.is_empty() && self.hovered_annotation.is_none() {
+      return;
+    }
+    let (px, py) = self.pointer;
+    let mut mouseover = None;
+    let mut annotation = None;
+    if self.pointer_over {
+      for r in &self.hover_regions {
+        if px >= r.x && px <= r.x + r.width && py >= r.y && py <= r.y + r.height
+        {
+          match &r.effect {
+            HoverEffect::Mouseover(i) => mouseover = Some(*i),
+            HoverEffect::Annotation(data) => annotation = Some(data.clone()),
+          }
+        }
+      }
+    }
+    if annotation != self.hovered_annotation
+      && self.body.contains("MouseAnnotation[")
+    {
+      self.hovered_annotation = annotation;
+      if !self.refresh_inner_dynamics() {
+        self.reevaluate();
+      }
+    }
+    if mouseover != self.hovered_mouseover {
+      self.hovered_mouseover = mouseover;
+      let shown = |svg: &str| match mouseover {
+        Some(i) => woxi::functions::graphics::with_mouseover_shown(svg, i)
+          .unwrap_or_else(|| svg.to_string()),
+        None => svg.to_string(),
+      };
+      let is_picture = self.graphics_handle.is_some();
+      let source = if is_picture {
+        self.shown_picture()
+      } else {
+        self.typeset_output.clone()
+      };
+      let Some(svg) = source.map(|svg| shown(&svg)) else {
+        return;
+      };
+      // A button in the hover appearance is pressable while it shows.
+      self.button_regions = button_regions_of(&svg);
+      if is_picture {
+        self.graphics_handle = Some(text_svg_handle(&svg));
+      } else {
+        self.typeset_handle = Some(svg::Handle::from_memory(svg.into_bytes()));
+      }
+    }
+  }
+
+  /// The picture `graphics_handle` shows: the current rendering, or the
+  /// whole content of a scrolling `Pane`.
+  fn shown_picture(&self) -> Option<String> {
+    let svg = self.current_svg()?;
+    Some(
+      woxi::scroll_pane_parts(svg)
+        .map_or_else(|| svg.to_string(), |pane| pane.content_svg),
+    )
   }
 
   /// `MousePosition["Graphics"]` for the cursor: its graphics coordinates
@@ -4922,8 +5088,10 @@ impl ManipulateState {
   pub fn reevaluate(&mut self) {
     let before = self.bindings();
     let stale_before = self.stale_read_values();
+    woxi::set_mouse_annotation(self.hovered_annotation.clone());
     self.reevaluate_inner(Self::MAX_SETTLE_PASSES);
     self.settle_inner_dynamics(before, stale_before);
+    woxi::set_mouse_annotation(None);
   }
 
   /// Re-render while the body's inner `Dynamic`s keep changing the
@@ -5607,6 +5775,7 @@ impl ManipulateState {
           self.button_regions = button_regions_of(&svg);
           self.handle_regions = locator_handle_regions_of(&svg);
           self.tooltip_regions = tooltip_regions_of(&svg);
+          self.set_hover_regions(&svg);
           self.click_regions = click_regions_of(&svg);
           (self.slider_regions, self.play_regions) = slider_regions_of(&svg);
           if !std::mem::replace(&mut self.picture_drawn, true) {
@@ -5623,15 +5792,19 @@ impl ManipulateState {
           // Blank the graphic and show the text (empty text => blank cell).
           self.graphics_handle = None;
           self.scroll_viewport = None;
-          self.button_regions.clear();
           self.handle_regions.clear();
-          self.tooltip_regions.clear();
           self.click_regions.clear();
           self.slider_regions.clear();
           self.play_regions.clear();
           self.mouse_region = None;
           self.typeset_output =
             result.output_svg.filter(|_| !cleaned.is_empty());
+          // A formula is pressed and hovered like a picture: the buttons,
+          // tooltips and mouseovers in it are marked the same way.
+          let svg = self.typeset_output.clone().unwrap_or_default();
+          self.button_regions = button_regions_of(&svg);
+          self.tooltip_regions = tooltip_regions_of(&svg);
+          self.set_hover_regions(&svg);
           self.typeset_handle = self
             .typeset_output
             .as_ref()
@@ -5652,6 +5825,7 @@ impl ManipulateState {
         self.button_regions.clear();
         self.handle_regions.clear();
         self.tooltip_regions.clear();
+        self.hover_regions.clear();
         self.click_regions.clear();
         self.slider_regions.clear();
         self.play_regions.clear();
@@ -18236,10 +18410,20 @@ mod repeated_option_tests {
          {{n, 40}, 1, 50, 1}, ContentSize -> {300, 200}]",
     );
     assert!(svg.contains(">Positions<"), "{svg}");
-    assert!(svg.contains("{{1, 2}, {2, 3},"), "{svg}");
-    assert!(svg.contains("{40, 41}}"), "{svg}");
-    let lines = svg.matches("<text").count();
-    assert!(lines > 3, "the list spans too few lines: {svg}");
+    // The list is typeset token by token.
+    let shown: String = svg
+      .split("<text")
+      .skip(1)
+      .filter_map(|t| t[t.find('>')? + 1..].split('<').next())
+      .filter(|t| *t != "Positions")
+      .flat_map(str::chars)
+      .filter(|c| !c.is_whitespace())
+      .collect();
+    let list: Vec<String> =
+      (1..=40).map(|k| format!("{{{k},{}}}", k + 1)).collect();
+    assert_eq!(shown, format!("{{{}}}", list.join(",")), "{svg}");
+    let (_, height) = woxi::functions::graphics::parse_svg_wh(&svg);
+    assert!(height > 80.0, "the list spans too few lines: {svg}");
   }
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a
@@ -21036,5 +21220,111 @@ mod module_button_variable_tests {
       "5",
       "re-rendering after the press must not re-run the module setup"
     );
+  }
+}
+
+#[cfg(test)]
+mod typeset_interaction_tests {
+  use super::*;
+
+  fn build(code: &str) -> ManipulateState {
+    woxi::clear_state();
+    let expr = woxi::interpret_to_expr(code).expect("evaluates");
+    ManipulateState::from_expr(&expr).expect("a Manipulate")
+  }
+
+  fn point_at(state: &mut ManipulateState, region: usize) {
+    let r = state.hover_regions[region].clone();
+    state.mouse_moved(r.x + r.width / 2.0, r.y + r.height / 2.0);
+  }
+
+  fn typeset_svg(state: &ManipulateState) -> String {
+    let handle = state.typeset_handle.as_ref().expect("typeset output");
+    let iced::advanced::svg::Data::Bytes(bytes) = handle.data() else {
+      panic!("the handle holds the SVG");
+    };
+    String::from_utf8(bytes.to_vec()).unwrap()
+  }
+
+  /// The buttons inside a formula are pressable where they are drawn, and a
+  /// pure function as the action gets the contents of the pressed button.
+  #[test]
+  fn buttons_in_a_formula_are_pressable() {
+    let mut state = build(
+      "Manipulate[n; Dynamic[1/(1 + Button[u, (picked = First[#]) &] + \
+       Button[v, (picked = First[#]) &])], {{n, 1}, 0, 3}, \
+       {{picked, None}, ControlType -> None}]",
+    );
+    assert!(state.typeset_handle.is_some(), "{:?}", state.text_output);
+    assert_eq!(state.button_regions.len(), 2);
+    let r = state.button_regions[1].clone();
+    state.mouse_moved(r.x + r.width / 2.0, r.y + r.height / 2.0);
+    assert!(state.press_picture_button());
+    let picked = |s: &ManipulateState| {
+      s.state
+        .iter()
+        .find(|(n, _)| n == "picked")
+        .unwrap()
+        .1
+        .clone()
+    };
+    assert_eq!(picked(&state), "\"v\"");
+    // Beside the buttons there is nothing to press.
+    state.mouse_moved(0.0, 0.0);
+    assert!(!state.press_picture_button());
+  }
+
+  #[test]
+  fn tooltips_in_a_formula_have_hover_areas() {
+    let state = build(
+      "Manipulate[1/(n + Tooltip[Framed[u], \"about u\"]), {{n, 1}, 0, 3}]",
+    );
+    assert_eq!(state.tooltip_regions.len(), 1);
+    assert_eq!(state.tooltip_regions[0].text, "about u");
+  }
+
+  /// Only the `Mouseover` under the pointer shows its hover appearance.
+  #[test]
+  fn mouseovers_in_a_formula_swap_under_the_pointer() {
+    let mut state = build(
+      "Manipulate[1/(n + Mouseover[Framed[u], Framed[12345]] + \
+       Mouseover[Framed[v], Framed[67890]]), {{n, 1}, 0, 3}]",
+    );
+    assert_eq!(state.hover_regions.len(), 2);
+    let at_rest = typeset_svg(&state);
+    let hidden = |svg: &str| {
+      svg
+        .match_indices("class=\"woxi-over-")
+        .map(|(i, _)| {
+          let tag = &svg[i..];
+          tag[..tag.find('>').unwrap()].contains("display=\"none\"")
+        })
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(hidden(&at_rest), [false, true, false, true]);
+    point_at(&mut state, 1);
+    assert_eq!(hidden(&typeset_svg(&state)), [false, true, true, false]);
+    state.mouse_left();
+    assert_eq!(typeset_svg(&state), at_rest);
+  }
+
+  /// `MouseAnnotation[]` follows the annotation under the pointer.
+  #[test]
+  fn mouse_annotation_reports_what_the_pointer_is_over() {
+    let mut state = build(
+      "Manipulate[Dynamic[Column[{1/(n + Annotation[Framed[u], \"the note\", \
+       \"Mouse\"]), MouseAnnotation[\"nothing\"]}, Dividers -> All]], \
+       {{n, 1}, 0, 3}]",
+    );
+    let shows = |s: &ManipulateState, text: &str| {
+      s.current_svg().expect("a picture").contains(text)
+    };
+    assert!(shows(&state, "nothing"));
+    assert_eq!(state.hover_regions.len(), 1);
+    point_at(&mut state, 0);
+    assert!(shows(&state, "the note"));
+    assert!(!shows(&state, "nothing"));
+    state.mouse_left();
+    assert!(shows(&state, "nothing"));
   }
 }

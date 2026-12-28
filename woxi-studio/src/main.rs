@@ -6545,7 +6545,14 @@ fn render_manipulate_widget<'a>(
       .padding(4)
       .width(Fill),
     );
-  } else if let Some(ref handle) = state.graphics_handle {
+  } else if let Some(handle) = state
+    .graphics_handle
+    .as_ref()
+    // A textual result is shown typeset, as an ordinary output cell shows
+    // it: `TraditionalForm` math keeps its subscripts and font size. The
+    // buttons and tooltips in it work as in a picture.
+    .or(state.typeset_handle.as_ref())
+  {
     // Render via the iced `svg` widget (not a pre-rasterized bitmap): its
     // vector cache uploads synchronously, so each re-evaluation's new handle
     // is drawn the same frame instead of flashing blank through iced's async
@@ -6630,6 +6637,7 @@ fn render_manipulate_widget<'a>(
     let picture: Element<'_, Message> = if state.click_regions.is_empty()
       && state.slider_regions.is_empty()
       && state.button_regions.is_empty()
+      && state.hover_regions.is_empty()
       && state.handle_regions.is_empty()
       && state.mouse_region.is_none()
     {
@@ -6648,16 +6656,12 @@ fn render_manipulate_widget<'a>(
       Some(viewport) => scroll_pane_element(picture, viewport),
       None => picture,
     };
-    output_col = output_col.push(container(picture).padding(4));
-  } else if let Some(ref handle) = state.typeset_handle {
-    // A textual result is shown typeset, as an ordinary output cell shows
-    // it: `TraditionalForm` math keeps its subscripts and font size.
-    let mut svg_widget =
-      svg::Svg::new(handle.clone()).width(iced::Length::Shrink);
-    if stale {
-      svg_widget = svg_widget.opacity(0.3_f32);
-    }
-    output_col = output_col.push(container(svg_widget).padding(6));
+    let padding = if state.graphics_handle.is_some() {
+      4
+    } else {
+      6
+    };
+    output_col = output_col.push(container(picture).padding(padding));
   } else if let Some(ref txt) = state.text_output {
     let mut output_text = text(txt.clone()).size(12).font(Font::MONOSPACE);
     if stale {
@@ -23730,26 +23734,30 @@ TrackedSymbols->Manipulate,\n ControlPlacement -> Left,SaveDefinitions->True,Aut
       state.graphics_handle.is_some(),
       "the initial render must produce the parametric curve"
     );
-    let labels: Vec<&str> = state
+    // A word subscript is a lowered run of its own (`x` with `min` below).
+    let labels: Vec<Vec<(&str, bool)>> = state
       .controls
       .iter()
       .map(|c| match c {
-        manipulate::ControlState::Continuous { label, .. } => label.as_str(),
-        manipulate::ControlState::Discrete { label, .. } => label.as_str(),
+        manipulate::ControlState::Continuous { label_runs, .. }
+        | manipulate::ControlState::Discrete { label_runs, .. } => label_runs
+          .iter()
+          .map(|r| (r.text.as_str(), r.subscript))
+          .collect(),
         other => panic!("unexpected control: {other:?}"),
       })
       .collect();
     assert_eq!(
       labels,
       [
-        "example",
-        "sum index",
-        "sample points",
-        "xₘᵢₙ",
-        "xₘₐₓ",
-        "yₘᵢₙ",
-        "yₘₐₓ",
-        "frame",
+        vec![("example", false)],
+        vec![("sum index", false)],
+        vec![("sample points", false)],
+        vec![("x", false), ("min", true)],
+        vec![("x", false), ("max", true)],
+        vec![("y", false), ("min", true)],
+        vec![("y", false), ("max", true)],
+        vec![("frame", false)],
       ]
     );
     match (&state.controls[0], &state.controls[1]) {
@@ -24287,8 +24295,8 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
     // nothing at all), but every outline survives. Neighboring cells share
     // faces, and an opaque face covered by an identical later one is left
     // out, so the opaque sheet draws each shared edge once while the
-    // transparent one may draw it twice: compare the distinct edges, with
-    // each segment's ends taken in either order.
+    // transparent one may draw it twice, and either may cut an edge into
+    // pieces at other points: compare the lines the edges cover.
     let outlines = |svg: &str| {
       let attr = |l: &str, name: &str| -> String {
         l.split(&format!(" {name}=\""))
@@ -24302,11 +24310,28 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
         .filter(|l| l.starts_with("<line"))
         .filter(|l| l.contains("stroke=\"rgb(0,0,0)\""))
         .map(|l| {
-          let a = (attr(l, "x1"), attr(l, "y1"));
-          let b = (attr(l, "x2"), attr(l, "y2"));
-          if a <= b { (a, b) } else { (b, a) }
+          ["x1", "y1", "x2", "y2"]
+            .map(|name| attr(l, name).parse::<f64>().expect("a coordinate"))
         })
-        .collect::<std::collections::BTreeSet<_>>()
+        .collect::<Vec<[f64; 4]>>()
+    };
+    // How far the point is from the segment.
+    let distance = |(px, py): (f64, f64), [x1, y1, x2, y2]: [f64; 4]| {
+      let (dx, dy) = (x2 - x1, y2 - y1);
+      let length_squared = (dx * dx + dy * dy).max(f64::MIN_POSITIVE);
+      let t =
+        (((px - x1) * dx + (py - y1) * dy) / length_squared).clamp(0.0, 1.0);
+      (px - x1 - t * dx).hypot(py - y1 - t * dy)
+    };
+    // Whether every point of the segments lies on one of the others.
+    let covered = |segments: &[[f64; 4]], by: &[[f64; 4]]| {
+      segments.iter().all(|[x1, y1, x2, y2]| {
+        (0..=20).all(|i| {
+          let t = f64::from(i) / 20.0;
+          let point = (x1 + t * (x2 - x1), y1 + t * (y2 - y1));
+          by.iter().any(|s| distance(point, *s) < 0.5)
+        })
+      })
     };
     set(&mut widget, 4, 0.0);
     widget.reevaluate();
@@ -24318,10 +24343,13 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
       "no blue face may show through: {hidden:?}"
     );
     assert!(!outlines(&sheet).is_empty(), "the cells are outlined");
-    assert_eq!(
-      outlines(&hollow),
-      outlines(&sheet),
+    assert!(
+      covered(&outlines(&sheet), &outlines(&hollow)),
       "the transparent cells keep every edge they had"
+    );
+    assert!(
+      covered(&outlines(&hollow), &outlines(&sheet)),
+      "the transparent cells gain no edge"
     );
   }
 
@@ -31829,8 +31857,16 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`view$$ = 1, $CellContext`k$$ = 0.2}
     .expect("body evaluates")
     .graphics
     .expect("body yields graphics");
-    let bars = svg.matches("<rect").count();
-    assert!(bars > 10, "expected histogram bars, found {bars} rects");
+    // A plot lined up with the others in its column draws all its bars as
+    // one polygon with (at least) four corners each.
+    let corners: usize = svg
+      .split("<polygon")
+      .skip(1)
+      .filter_map(|p| p.split("points=\"").nth(1)?.split('"').next())
+      .map(|points| points.split_whitespace().count())
+      .sum();
+    let bars = svg.matches("<rect").count() + corners / 4;
+    assert!(bars > 10, "expected histogram bars, found {bars}");
 
     let buttons: Vec<String> = state
       .controls

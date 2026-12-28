@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- Buttons, tooltips, `Mouseover`s and mouse `Annotation`s inside a typeset
+    formula react to the pointer in Woxi Studio, and a pure function as a
+    `Button` action is applied to the contents of the button.
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)

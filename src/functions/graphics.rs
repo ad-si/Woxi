@@ -5258,12 +5258,7 @@ fn collect_primitives(
         // (and so evaluated) while drawing.
         "Button" if !args.is_empty() => match args.get(1) {
           Some(action) => {
-            let action = crate::syntax::expr_to_source_form(action);
-            let hex: String = action.bytes().fold(String::new(), |mut s, b| {
-              use std::fmt::Write;
-              let _ = write!(s, "{b:02x}");
-              s
-            });
+            let hex = hex_encode(&button_press_source(&args[0], action));
             prims.push(Primitive::ClickGroupStart { hex });
             collect_primitives(&args[0], style, prims, errors);
             prims.push(Primitive::ClickGroupEnd);
@@ -28589,29 +28584,50 @@ fn auto_multiplication_symbol(font_size: f64) -> BoxLayout {
 /// pointer's state (`"MouseOver"`, `"MouseButtonTest"`) is `False` in a
 /// rendering, which has no pointer over it; `None` when no pane matches.
 fn pane_selector_choice(args: &[Expr]) -> Option<&Expr> {
-  let Expr::List(panes) = &args[0] else {
-    return None;
-  };
-  let selector = match &args[1] {
-    Expr::FunctionCall { name, args: d }
-      if name == "Dynamic" && !d.is_empty() =>
-    {
-      &d[0]
-    }
-    other => other,
-  };
+  if is_mouse_over_selector(&args[1]) {
+    return pane_for_key(args, "False");
+  }
+  let selector = pane_selector_value(&args[1]);
   let value = match selector {
     Expr::FunctionCall { name, args: c }
       if name == "CurrentValue"
         && c.len() == 1
-        && matches!(&c[0], Expr::String(s)
-          if s == "MouseOver" || s == "MouseButtonTest") =>
+        && matches!(&c[0], Expr::String(s) if s == "MouseButtonTest") =>
     {
       Expr::Identifier("False".to_string())
     }
     other => evaluate_expr_to_expr(other).ok()?,
   };
-  let shown = crate::syntax::expr_to_input_form(&value);
+  pane_for_key(args, &crate::syntax::expr_to_input_form(&value))
+}
+
+/// What a pane selector reads, looking through its `Dynamic`.
+fn pane_selector_value(selector: &Expr) -> &Expr {
+  match selector {
+    Expr::FunctionCall { name, args }
+      if name == "Dynamic" && !args.is_empty() =>
+    {
+      &args[0]
+    }
+    other => other,
+  }
+}
+
+/// Whether a pane selector is `Dynamic[CurrentValue["MouseOver"]]`, the one
+/// a `Mouseover` boxes with.
+fn is_mouse_over_selector(selector: &Expr) -> bool {
+  matches!(pane_selector_value(selector), Expr::FunctionCall { name, args }
+    if name == "CurrentValue"
+      && args.len() == 1
+      && matches!(&args[0], Expr::String(s) if s == "MouseOver"))
+}
+
+/// The pane of `PaneSelectorBox[{v1 -> box1, …}, …]` keyed by `key` (in
+/// InputForm).
+fn pane_for_key<'a>(args: &'a [Expr], key: &str) -> Option<&'a Expr> {
+  let Expr::List(panes) = &args[0] else {
+    return None;
+  };
   panes.iter().find_map(|p| match p {
     Expr::Rule {
       pattern,
@@ -28620,7 +28636,7 @@ fn pane_selector_choice(args: &[Expr]) -> Option<&Expr> {
     | Expr::RuleDelayed {
       pattern,
       replacement,
-    } if crate::syntax::expr_to_input_form(pattern) == shown => {
+    } if crate::syntax::expr_to_input_form(pattern) == key => {
       Some(replacement.as_ref())
     }
     _ => None,
@@ -28645,7 +28661,7 @@ fn button_box_layout(args: &[Expr], font_size: f64) -> BoxLayout {
       pattern,
       replacement,
     } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ButtonFunction") => {
-      Some(crate::syntax::expr_to_input_form(replacement))
+      Some(pressed_box_source(&args[0], replacement))
     }
     _ => None,
   });
@@ -29580,6 +29596,9 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
       // PaneSelectorBox[{v1 -> box1, …}, selector, …] — the pane the
       // selector picks.
       "PaneSelectorBox" if args.len() >= 2 => {
+        if let Some(layout) = mouseover_box_layout(args, font_size) {
+          return layout;
+        }
         match pane_selector_choice(args) {
           Some(pane) => layout_box(pane, font_size),
           None => BoxLayout::text("", font_size),
@@ -29589,7 +29608,11 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
       // TagBox, FormBox, InterpretationBox — delegate to content.
       // TagBox[boxes, tag, opts...] may carry trailing options such as
       // `Editable -> True` (e.g. from TraditionalForm), so accept 2+ args.
-      "TagBox" if args.len() >= 2 => layout_box(&args[0], font_size),
+      // The tag of a `Tooltip` or `Annotation` marks the area for a live
+      // widget.
+      "TagBox" if args.len() >= 2 => {
+        with_annotation_group(layout_box(&args[0], font_size), &args[1])
+      }
       // TooltipBox[boxes, label, opts...] — only the content is drawn in
       // place; the label appears on hover.
       "TooltipBox" if !args.is_empty() => layout_box(&args[0], font_size),
@@ -53463,9 +53486,166 @@ pub(crate) fn button_hit_rect(
   h: f64,
 ) -> String {
   format!(
-    "<rect id=\"{BUTTON_HIT_ID_PREFIX}{}\" x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" fill=\"#000\" fill-opacity=\"0.001\"/>",
+    "<rect id=\"{BUTTON_HIT_ID_PREFIX}{}\" x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" fill=\"#000\" fill-opacity=\"0.001\" stroke=\"none\"/>",
     hex_encode(action)
   )
+}
+
+/// The Wolfram source a press of `Button[label, action]` runs.
+pub(crate) fn button_press_source(label: &Expr, action: &Expr) -> String {
+  if is_pure_function(action) {
+    let boxes =
+      crate::evaluator::dispatch::complex_and_special::expr_to_box_form(label);
+    pressed_box_source(&boxes, action)
+  } else {
+    crate::syntax::expr_to_source_form(action)
+  }
+}
+
+/// [`button_press_source`] for a button whose label is already boxed. The
+/// front end hands a button's function the contents of the button as
+/// `BoxData` and its `ButtonData` (`Automatic` unless set), so
+/// `Button[x, (r = First[#]) &]` stores `"x"` in `r`.
+fn pressed_box_source(label_boxes: &Expr, action: &Expr) -> String {
+  let source = crate::syntax::expr_to_source_form(action);
+  if is_pure_function(action) {
+    let boxes = crate::syntax::expr_to_source_form(label_boxes);
+    format!("({source})[BoxData[{boxes}], Automatic]")
+  } else {
+    source
+  }
+}
+
+fn is_pure_function(expr: &Expr) -> bool {
+  matches!(expr, Expr::Function { .. } | Expr::NamedFunction { .. })
+    || matches!(expr, Expr::FunctionCall { name, args }
+      if name == "Function" && !args.is_empty())
+}
+
+/// Prefix of the `id` on the group holding what an
+/// `Annotation[expr, data, "Mouse"]` draws; the rest of the id is the
+/// hex-encoded source of `data`. While the pointer is over the group, a live
+/// widget (Woxi Studio) makes `data` what `MouseAnnotation[]` reports.
+pub const MOUSE_ANNOTATION_ID_PREFIX: &str = "woxi-ann-";
+
+/// Decode the data of a [`MOUSE_ANNOTATION_ID_PREFIX`] id.
+pub fn mouse_annotation_from_hit_id(id: &str) -> Option<String> {
+  decode_hit_id_hex(id.strip_prefix(MOUSE_ANNOTATION_ID_PREFIX)?)
+}
+
+/// Opening tag of the group a `Mouseover[expr, over]` draws. It holds an
+/// invisible rectangle covering the whole area, then the group of `expr`
+/// ([`MOUSEOVER_REST_TAG`]) and the hidden group of `over`
+/// ([`MOUSEOVER_OVER_TAG`]).
+pub const MOUSEOVER_TAG: &str = "<g id=\"woxi-over\">";
+const MOUSEOVER_REST_TAG: &str = "<g class=\"woxi-over-rest\">";
+const MOUSEOVER_OVER_TAG: &str =
+  "<g class=\"woxi-over-shown\" display=\"none\">";
+
+/// The picture `svg` with the `index`-th `Mouseover` in it (in drawing
+/// order) showing its hover appearance, as while the pointer is over it.
+pub fn with_mouseover_shown(svg: &str, index: usize) -> Option<String> {
+  let swap = |svg: &str, tag: &str, new: &str| {
+    let (at, _) = svg.match_indices(tag).nth(index)?;
+    Some(format!("{}{new}{}", &svg[..at], &svg[at + tag.len()..]))
+  };
+  let svg = swap(
+    svg,
+    MOUSEOVER_REST_TAG,
+    "<g class=\"woxi-over-rest\" display=\"none\">",
+  )?;
+  // Swapped in the original order, the hidden `expr` keeps its place.
+  swap(&svg, MOUSEOVER_OVER_TAG, "<g class=\"woxi-over-shown\">")
+}
+
+/// The layout of a `Mouseover`'s `PaneSelectorBox`: the pane shown at rest,
+/// with the one shown under the pointer drawn hidden for a live widget.
+/// `ImageSize -> All` reserves the room of the larger pane, so that nothing
+/// moves when they swap. `None` for any other `PaneSelectorBox`.
+fn mouseover_box_layout(args: &[Expr], font_size: f64) -> Option<BoxLayout> {
+  if !is_mouse_over_selector(&args[1]) {
+    return None;
+  }
+  let rest = layout_box(pane_for_key(args, "False")?, font_size);
+  let over = layout_box(pane_for_key(args, "True")?, font_size);
+  let keeps_room = args[2..].iter().any(|o| {
+    matches!(o, Expr::Rule { pattern, replacement }
+      if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ImageSize")
+        && matches!(replacement.as_ref(), Expr::Identifier(n) if n == "All"))
+  });
+  let (width, height, baseline) = if keeps_room {
+    let baseline = rest.baseline.max(over.baseline);
+    let below = (rest.height - rest.baseline).max(over.height - over.baseline);
+    (rest.width.max(over.width), baseline + below, baseline)
+  } else {
+    (rest.width, rest.height, rest.baseline)
+  };
+  // An exported picture has no pointer: it holds only what shows at rest.
+  if !crate::is_visual_mode() {
+    return Some(BoxLayout {
+      width,
+      height,
+      baseline,
+      elements: rest.translate(0.0, baseline - rest.baseline),
+    });
+  }
+  // Only the outermost of nested `Mouseover`s swaps.
+  let place = |pane: &BoxLayout| {
+    BoxLayout {
+      elements: pane
+        .elements
+        .replace(MOUSEOVER_TAG, "<g>")
+        .replace(MOUSEOVER_REST_TAG, "<g>")
+        .replace(MOUSEOVER_OVER_TAG, "<g display=\"none\">"),
+      ..pane.clone()
+    }
+    .translate(0.0, baseline - pane.baseline)
+  };
+  Some(BoxLayout {
+    width,
+    height,
+    baseline,
+    elements: format!(
+      "{MOUSEOVER_TAG}<rect width=\"{width:.1}\" height=\"{height:.1}\" fill=\"#000\" fill-opacity=\"0.001\" stroke=\"none\"/>{MOUSEOVER_REST_TAG}{}</g>{MOUSEOVER_OVER_TAG}{}</g></g>",
+      place(&rest),
+      place(&over),
+    ),
+  })
+}
+
+/// Put what a `TagBox[boxes, Annotation[#, data, type] &]` draws in the
+/// group a live widget reads its tooltip or mouse annotation from.
+fn with_annotation_group(layout: BoxLayout, tag: &Expr) -> BoxLayout {
+  let Expr::Function { body } = tag else {
+    return layout;
+  };
+  let Expr::FunctionCall { name, args } = body.as_ref() else {
+    return layout;
+  };
+  let [Expr::Slot(1), data, Expr::String(kind)] = &args[..] else {
+    return layout;
+  };
+  if name != "Annotation" {
+    return layout;
+  }
+  let id = match kind.as_str() {
+    "Tooltip" => {
+      let text = tooltip_label_text(data);
+      if text.trim().is_empty() {
+        return layout;
+      }
+      format!("{TOOLTIP_HIT_ID_PREFIX}{}", hex_encode(&text))
+    }
+    "Mouse" => format!(
+      "{MOUSE_ANNOTATION_ID_PREFIX}{}",
+      hex_encode(&crate::syntax::expr_to_source_form(data))
+    ),
+    _ => return layout,
+  };
+  BoxLayout {
+    elements: format!("<g id=\"{id}\">{}</g>", layout.elements),
+    ..layout
+  }
 }
 
 /// Prefix of the `id` on the group holding the shapes of a
@@ -53638,7 +53818,7 @@ fn with_button_cell_chrome(svg: String, button_args: &[Expr]) -> String {
   }
   out.push_str(&svg[open_end..]);
   if enabled {
-    with_hit_region(out, &crate::syntax::expr_to_source_form(&button_args[1]))
+    with_hit_region(out, &button_press_source(&button_args[0], &button_args[1]))
   } else {
     out
   }
@@ -69920,7 +70100,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           .map(|cond| crate::syntax::expr_to_source_form(&cond));
         let background = extract_button_background(&args[2..]);
         let label = flatten_label_runs(&label_runs);
-        let action = crate::syntax::expr_to_source_form(&args[1]);
+        let action = button_press_source(&args[0], &args[1]);
         // The same button repeated in several panes of one `PaneSelector`
         // (`PaneSelector[{1 -> Button["next", …], 2 -> Button["next", …]},
         // step]`) is one button that is on screen in each of those panes.
@@ -74824,7 +75004,7 @@ fn joined_line_buttons(items: &[Expr], out: &mut Vec<RowJoinedButton>) {
       {
         if let Some(beside) = after.take() {
           let label = flatten_label_runs(&manipulate_label_runs(&b[0], false));
-          let action = crate::syntax::expr_to_source_form(&b[1]);
+          let action = button_press_source(&b[0], &b[1]);
           out.push((label, action, beside));
         }
         after = Some(None);
@@ -75399,7 +75579,7 @@ fn column_stack_keys(
 /// arguments.
 fn stacked_button_key(args: &[Expr]) -> String {
   let label = flatten_label_runs(&manipulate_label_runs(&args[0], false));
-  let action = crate::syntax::expr_to_source_form(&args[1]);
+  let action = button_press_source(&args[0], &args[1]);
   column_button_key(&label, &action)
 }
 
@@ -84244,7 +84424,7 @@ fn parse_manipulate_control(
       control: ManipulateControl::Button {
         label: flatten_label_runs(&button_runs),
         label_runs: button_runs,
-        action: crate::syntax::expr_to_source_form(&built_args[1]),
+        action: button_press_source(&built_args[0], &built_args[1]),
         enabled: None,
         // Wolfram wraps a custom control in `Dynamic`, so a computed label
         // (`If[mode == 2, "new test", "add samples"]`) follows the other
@@ -88041,7 +88221,7 @@ fn display_expr_to_node(
       // taken verbatim and evaluated only when the button is pressed.
       "Button" if args.len() >= 2 => DisplayNode::Button {
         label: Box::new(display_expr_to_node(&args[0], bindings, probes, ons)),
-        action: crate::syntax::expr_to_source_form(&args[1]),
+        action: button_press_source(&args[0], &args[1]),
         background: display_button_background(&args[2..], bindings),
       },
       // `ButtonBar[{label :> action, …}]` written inside a display element
