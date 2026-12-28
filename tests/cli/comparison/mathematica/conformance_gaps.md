@@ -78,16 +78,17 @@ its left-hand side as `h[g_List, n_]` instead of `h[g:{__}, n_]`: the
 named list pattern is compiled into a `List` head plus an element condition,
 and the display rebuilds the pattern from the head alone.
 
-### `Show` of a 3D plot drops the default surface boundary
+### 3D plots carry their default surface boundary as `Line` primitives
 
-Plot3D and ContourPlot3D outline where a surface meets the plot box in their
-own picture, but that default outline is not part of the extracted
-`Graphics3D` primitives (wolframscript keeps it implicit too, through
-`Method -> {"DefaultBoundaryStyle" -> …}`). Woxi's `Graphics3D` renderer
-does not reconstruct it, so `Show[ContourPlot3D[…], …]` draws a clipped
-isosurface without the dark rim wolframscript shows at the box walls. An
-explicit `BoundaryStyle -> style` is kept as `Line` primitives and survives
-`Show`.
+Plot3D and ContourPlot3D outline where a surface meets the plot box. The
+wolframscript primitives keep that default outline implicit, through
+`Method -> {"DefaultBoundaryStyle" -> …}`, and the front end draws it. Woxi's
+`Graphics3D` renderer does not reconstruct it from there, so Woxi puts the
+outline in the primitives instead, as a `{AbsoluteThickness[0.75],
+GrayLevel[0], Line[…]}` group (or the given `BoundaryStyle`). That way
+`Show[ContourPlot3D[…], …]` still draws the dark rim at the box walls, but
+`InputForm` and `Cases[…, _Line, Infinity]` of the plot show lines that
+wolframscript leaves out.
 
 ### `Epilog` placement in an outline-fitted wide 3D picture
 

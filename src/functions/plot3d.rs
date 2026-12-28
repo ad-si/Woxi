@@ -33842,9 +33842,16 @@ fn contour3d_render(
       group.push(call1("Line", Expr::List(lines.into())));
       content.push(Expr::List(group.into()));
     }
-    if let Some(directive) = &boundary_directive
-      && !boundary_world.is_empty()
+    // A level surface's rim goes into the structure in its default black
+    // too (as in Plot3D), so that a `Show` of the surface outlines it as
+    // the standalone plot does. A `RegionPlot3D`'s closed surface keeps its
+    // default rim, which runs along its mesh, to its own picture.
+    if !boundary_world.is_empty()
+      && (boundary_directive.is_some() || region_box.is_none())
     {
+      let directive = boundary_directive
+        .clone()
+        .unwrap_or_else(|| call1("GrayLevel", Expr::Integer(0)));
       let point = |p: &[f64; 3]| Expr::List(p.map(Expr::Real).to_vec().into());
       let lines: Vec<Expr> = boundary_world
         .iter()
@@ -33853,7 +33860,7 @@ fn contour3d_render(
       // A list of directives (`BoundaryStyle -> {Black, Thick}`) would be
       // a scope of its own beside the `Line`, styling nothing; as a
       // `Directive` it applies to the outline.
-      let directive = match directive {
+      let directive = match &directive {
         Expr::List(items) => call("Directive", items.to_vec()),
         other => other.clone(),
       };
