@@ -31,8 +31,18 @@ fn finds_variables(name: &str) -> bool {
 }
 
 /// Whether `e` can stand for a variable without being a symbol: a call that
-/// is no arithmetic or, for `CoefficientList`, a power (`x^2`, `E^x`).
+/// is no arithmetic or, for `CoefficientList`, a power (`x^2`, `E^x`), a
+/// string, a constant or a comparison.
 fn is_composite_variable(name: &str, e: &Expr) -> bool {
+  if name == "CoefficientList"
+    && (is_arithmetic(e)
+      || matches!(
+        e,
+        Expr::String(_) | Expr::Constant(_) | Expr::Comparison { .. }
+      ))
+  {
+    return true;
+  }
   match e {
     Expr::CurriedCall { .. } => true,
     Expr::FunctionCall { name: head, .. } => {
@@ -69,6 +79,20 @@ fn is_composite_variable(name: &str, e: &Expr) -> bool {
   }
 }
 
+/// Whether `e` is a sum or a product, which an expanded polynomial does not
+/// contain as such: `CoefficientList[x + 1, x + 1]` is `{1 + x}`.
+fn is_arithmetic(e: &Expr) -> bool {
+  use crate::syntax::BinaryOperator::{Divide, Minus, Plus, Times};
+  match e {
+    Expr::FunctionCall { name, .. } => name == "Plus" || name == "Times",
+    Expr::BinaryOp { op, .. } => matches!(op, Plus | Minus | Times | Divide),
+    Expr::UnaryOp { op, .. } => {
+      matches!(op, crate::syntax::UnaryOperator::Minus)
+    }
+    _ => false,
+  }
+}
+
 /// Replace a variable by its symbol; the powers of a power `b^e` with a
 /// multiple of its exponent are powers of it.
 fn replace_variable(e: &Expr, variable: &Expr, symbol: &Expr) -> Expr {
@@ -85,6 +109,24 @@ fn replace_variable(e: &Expr, variable: &Expr, symbol: &Expr) -> Expr {
     }
   }
   fn walk(e: &Expr, base: &Expr, exponent: &Expr, symbol: &Expr) -> Expr {
+    // `4^x` is the square of `2^x`.
+    if let Some((Expr::Integer(b), k)) =
+      crate::functions::integrate_kernels::as_power(e)
+      && let Expr::Integer(root) = base
+      && *root > 1
+      && *b > *root
+      && crate::evaluator::expr_equal(&k, exponent)
+    {
+      let mut times = 1;
+      let mut value = *root;
+      while value < *b && value <= i128::MAX / root {
+        value *= root;
+        times += 1;
+      }
+      if value == *b {
+        return power(symbol, times);
+      }
+    }
     if let Some((b, k)) = crate::functions::integrate_kernels::as_power(e)
       && crate::evaluator::expr_equal(b, base)
       && let Ok(Expr::Integer(times)) =
@@ -170,6 +212,15 @@ pub(super) fn call_with_symbols(
   if composite.is_empty() {
     return None;
   }
+  if composite.iter().any(is_arithmetic) {
+    args[0] = match crate::evaluator::evaluate_function_call_ast(
+      "Expand",
+      &args[..1],
+    ) {
+      Ok(expanded) => expanded,
+      Err(e) => return Some(Err(e)),
+    };
+  }
   let pairs: Vec<(Expr, Expr)> = composite
     .into_iter()
     .enumerate()
@@ -185,9 +236,11 @@ pub(super) fn call_with_symbols(
     .collect();
   let plain: Vec<Expr> = args
     .iter()
-    .map(|a| {
+    .enumerate()
+    .map(|(i, a)| {
       pairs
         .iter()
+        .filter(|(v, _)| i == position || !is_arithmetic(v))
         .fold(a.clone(), |e, (v, symbol)| replace_variable(&e, v, symbol))
     })
     .collect();

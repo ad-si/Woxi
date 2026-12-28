@@ -394,3 +394,34 @@ mod infix_visual_mode {
     assert!(svg.contains(">3<"), "the subscripts are drawn: {svg}");
   }
 }
+
+/// StandardForm writes a membership infix, its domain as the FrontEnd's
+/// letter template, and reads the boxes back.
+#[test]
+fn membership_boxes_are_infix() {
+  for (code, expected) in [
+    (
+      "Element[x, Reals]",
+      r#"RowBox[{"x", "∈", TemplateBox[{}, "Reals"]}]"#,
+    ),
+    ("NotElement[x, dom]", r#"RowBox[{"x", "∉", "dom"}]"#),
+    (
+      "Element[a | b, Integers]",
+      r#"RowBox[{RowBox[{"(", RowBox[{"a", "|", "b"}], ")"}], "∈", TemplateBox[{}, "Integers"]}]"#,
+    ),
+    (
+      "c Element[x, dom]",
+      r#"RowBox[{"c", " ", RowBox[{"(", RowBox[{"x", "∈", "dom"}], ")"}]}]"#,
+    ),
+  ] {
+    assert_eq!(
+      interpret(&format!("ToString[ToBoxes[{code}], InputForm]")).unwrap(),
+      expected,
+      "{code}"
+    );
+  }
+  assert_eq!(
+    interpret("ToExpression[ToBoxes[Element[a | b, Reals]]]").unwrap(),
+    "Element[a | b, Reals]"
+  );
+}

@@ -21,7 +21,66 @@ pub(crate) fn fourier_pair(f: &Expr, t: &str, w: &Expr) -> Option<Expr> {
   let target = Target::new(w);
   exponential_pieces(f, t, &target)
     .or_else(|| gaussian(f, t, &target))
+    .or_else(|| band_limited(f, t, &target))
     .or_else(|| rational_function(f, t, &target))
+}
+
+/// `c Sin[a t]/t` and `c Sinc[a t]`, constant on `-a < w < a`, and the
+/// triangle `UnitTriangle[t]`, whose transform is a squared `Sinc`.
+fn band_limited(f: &Expr, t: &str, target: &Target) -> Option<Expr> {
+  let mut constant = Vec::new();
+  let mut wave = None;
+  let mut over_t = false;
+  for factor in factors(f) {
+    if !depends(&factor, t) {
+      constant.push(factor);
+      continue;
+    }
+    if let Some((base, Expr::Integer(-1))) =
+      crate::functions::symbolic_sums::as_power(&factor)
+      && matches!(&base, Expr::Identifier(v) if v == t)
+      && !over_t
+    {
+      over_t = true;
+      continue;
+    }
+    match &factor {
+      Expr::FunctionCall { name, args }
+        if args.len() == 1 && wave.is_none() =>
+      {
+        wave = Some((name.clone(), args[0].clone()));
+      }
+      _ => return None,
+    }
+  }
+  let (name, argument) = wave?;
+  let rate = ev("Divide", vec![argument, crate::helpers::id_expr(t)]);
+  if depends(&rate, t) {
+    return None;
+  }
+  let w = target.variable.clone();
+  let value = match (name.as_str(), over_t) {
+    ("UnitTriangle", false) if matches!(rate, Expr::Integer(1)) => div2(
+      power(call1("Sinc", div2(w, int(2))), 2),
+      sqrt(times2(int(2), const_expr("Pi"))),
+    ),
+    ("Sin", true) | ("Sinc", false) => {
+      if name == "Sinc" {
+        constant.push(power(rate.clone(), -1));
+      }
+      times(vec![
+        make_rational(1, 2),
+        sqrt(div2(const_expr("Pi"), int(2))),
+        plus2(
+          call1("Sign", minus2(rate.clone(), w.clone())),
+          call1("Sign", plus2(rate, w)),
+        ),
+      ])
+    }
+    _ => return None,
+  };
+  constant.push(value);
+  Some(eval(&times(constant)))
 }
 
 /// `DiracDelta[a + w]`, for `w == -v` turned around to `DiracDelta[v - a]`.

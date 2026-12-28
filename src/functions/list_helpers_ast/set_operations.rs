@@ -85,22 +85,9 @@ pub fn tally_with_test_ast(
 
   'outer: for item in items {
     for (i, rep) in reps.iter().enumerate() {
-      let result = apply_func_to_two_args(test, rep, item)?;
-      if matches!(result, Expr::Identifier(ref s) if s == "True") {
+      if passes_same_test("Tally", test, rep, item)? {
         counts[i] += 1;
         continue 'outer;
-      }
-      // A SameTest that does not reduce to True/False draws Tally::smtst from
-      // wolframscript (the pair is then treated as distinct). The standard
-      // General::stop suppression caps the repeats.
-      if !matches!(result, Expr::Identifier(ref s) if s == "False") {
-        let shown =
-          crate::syntax::format_expr(&result, crate::syntax::ExprForm::Output);
-        crate::emit_message(&format!(
-          "Tally::smtst: Application of the SameTest function yielded {shown}, \
-           which evaluates to {shown}. The SameTest function must evaluate to \
-           True or False at every pair of elements."
-        ));
       }
     }
     reps.push(item.clone());
@@ -456,6 +443,18 @@ fn pairs_contain(pairs: &[(Expr, Expr)], k: &Expr, v: &Expr) -> bool {
     .any(|(k2, v2)| expr_to_string(k2) == ks && expr_to_string(v2) == vs)
 }
 
+/// Whether a machine real occurs anywhere in `e`: only then can two
+/// differently spelled expressions still be `SameQ`.
+fn contains_machine_real(e: &Expr) -> bool {
+  match e {
+    Expr::Real(_) => true,
+    Expr::Integer(_) | Expr::String(_) | Expr::Identifier(_) => false,
+    _ => crate::syntax::expr_children(e)
+      .iter()
+      .any(|c| contains_machine_real(c)),
+  }
+}
+
 pub fn union_ast(lists: &[Expr]) -> Result<Expr, InterpreterError> {
   use std::collections::HashSet;
 
@@ -513,6 +512,18 @@ pub fn union_ast(lists: &[Expr]) -> Result<Expr, InterpreterError> {
   // Union sorts its result in Mathematica
   sort_canonical(&mut result);
 
+  // Distinct spellings can still be `SameQ`: machine reals one ulp apart
+  // (`Norm` of two vectors of the same length can land on neighboring
+  // floats) are one element. Sorting puts them side by side; each is
+  // compared with the last element kept.
+  if same_test.is_none() {
+    result.dedup_by(|item, kept| {
+      contains_machine_real(item)
+        && contains_machine_real(kept)
+        && crate::functions::boolean_ast::same_q_pair(kept, item)
+    });
+  }
+
   if let Some(test) = same_test {
     // Deduplicate by equivalence. Each sorted element is compared
     // against every already-kept representative; the first
@@ -524,9 +535,8 @@ pub fn union_ast(lists: &[Expr]) -> Result<Expr, InterpreterError> {
     // `Less[k, 1]` is False for every later `k`.
     let mut reps: Vec<Expr> = Vec::new();
     'outer: for item in result {
-      for rep in &reps {
-        let r = apply_func_to_two_args(test, &item, rep)?;
-        if matches!(r, Expr::Identifier(ref s) if s == "True") {
+      for rep in reps.iter().rev() {
+        if passes_same_test("Union", test, &item, rep)? {
           continue 'outer;
         }
       }
@@ -590,7 +600,7 @@ pub fn intersection_ast(lists: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   if let Some(test) = same_test {
-    return Ok(wrap(intersection_with_same_test(&slices, test)));
+    return Ok(wrap(intersection_with_same_test(&slices, test)?));
   }
 
   use std::collections::HashSet;
@@ -627,57 +637,46 @@ pub fn intersection_ast(lists: &[Expr]) -> Result<Expr, InterpreterError> {
 fn intersection_with_same_test(
   slices: &[&[Expr]],
   test: &Expr,
-) -> std::vec::Vec<Expr> {
+) -> Result<Vec<Expr>, InterpreterError> {
   // The result comes out in canonical order, as without a SameTest.
   let mut first_items: Vec<Expr> = match slices.first() {
     Some(items) => items.to_vec(),
-    None => return Vec::new(),
+    None => return Ok(Vec::new()),
   };
   sort_canonical(&mut first_items);
 
-  let test_eq = |a: &Expr, b: &Expr| -> bool {
-    let call = call(
-      "Apply",
-      vec![test.clone(), Expr::List(vec![a.clone(), b.clone()].into())],
-    );
-    matches!(
-      crate::evaluator::evaluate_expr_to_expr(&call).ok(),
-      Some(Expr::Identifier(ref s)) if s == "True"
-    )
-  };
-
-  // Filter first list down to elements that have a test-match in every
-  // subsequent list.
-  let mut filtered: Vec<Expr> = Vec::new();
-  for item in &first_items {
-    let keep = slices
-      .iter()
-      .skip(1)
-      .all(|other| other.iter().any(|o| test_eq(item, o)));
-    if keep {
-      filtered.push(item.clone());
-    }
-  }
-
-  // Pairwise dedup the result using the same test. Keep the LAST element
-  // of each equivalence class so `{1,2,3}` with `Less` collapses left to
-  // right and leaves `3` (Less[1,2] = True drops 1, Less[2,3] = True drops 2).
+  // The first list collapses before the others are looked at. Keep the LAST
+  // element of each equivalence class so `{1,2,3}` with `Less` collapses left
+  // to right and leaves `3` (Less[1,2] drops 1, Less[2,3] drops 2).
   let mut deduped: Vec<Expr> = Vec::new();
-  for item in &filtered {
-    let mut replaced = false;
+  'items: for item in &first_items {
     for existing in &mut deduped {
-      if test_eq(existing, item) {
+      if passes_same_test("Intersection", test, existing, item)? {
         *existing = item.clone();
-        replaced = true;
-        break;
+        continue 'items;
       }
     }
-    if !replaced {
-      deduped.push(item.clone());
-    }
+    deduped.push(item.clone());
   }
 
-  deduped
+  // Keep what has a test-match in every other list.
+  let mut kept: Vec<Expr> = Vec::new();
+  'kept: for item in deduped {
+    for other in slices.iter().skip(1) {
+      let mut found = false;
+      for o in *other {
+        if passes_same_test("Intersection", test, &item, o)? {
+          found = true;
+          break;
+        }
+      }
+      if !found {
+        continue 'kept;
+      }
+    }
+    kept.push(item);
+  }
+  Ok(kept)
 }
 
 /// AST-based Complement: elements in first list not in others.
@@ -747,9 +746,9 @@ pub fn complement_ast(lists: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
-/// Complement with a custom SameTest: keep the elements of the first list
-/// that have no test-match in any later list, sort canonically, and
-/// deduplicate with the candidate on the left of the test (like Union).
+/// Complement with a custom SameTest: sort the first list canonically,
+/// deduplicate it with the candidate on the left of the test (like Union),
+/// and keep the elements that have no test-match in any later list.
 fn complement_with_same_test(
   slices: &[&[Expr]],
   test: &Expr,
@@ -757,30 +756,29 @@ fn complement_with_same_test(
   let Some(first_items) = slices.first() else {
     return Ok(Vec::new());
   };
-  let mut kept: Vec<Expr> = Vec::new();
-  'items: for item in *first_items {
-    for other in slices.iter().skip(1) {
-      for o in *other {
-        let r = apply_func_to_two_args(test, item, o)?;
-        if matches!(r, Expr::Identifier(ref s) if s == "True") {
-          continue 'items;
-        }
-      }
-    }
-    kept.push(item.clone());
-  }
-  sort_canonical(&mut kept);
+  let mut sorted = first_items.to_vec();
+  sort_canonical(&mut sorted);
   let mut reps: Vec<Expr> = Vec::new();
-  'dedup: for item in kept {
+  'dedup: for item in sorted {
     for rep in &reps {
-      let r = apply_func_to_two_args(test, &item, rep)?;
-      if matches!(r, Expr::Identifier(ref s) if s == "True") {
+      if passes_same_test("Complement", test, &item, rep)? {
         continue 'dedup;
       }
     }
     reps.push(item);
   }
-  Ok(reps)
+  let mut kept: Vec<Expr> = Vec::new();
+  'items: for item in reps {
+    for other in slices.iter().skip(1) {
+      for o in *other {
+        if passes_same_test("Complement", test, &item, o)? {
+          continue 'items;
+        }
+      }
+    }
+    kept.push(item);
+  }
+  Ok(kept)
 }
 
 /// AST-based DeleteElements: multiset difference with multiplicity control.
@@ -911,30 +909,56 @@ pub fn delete_duplicates_by_ast(
   list: &Expr,
   func: &Expr,
 ) -> Result<Expr, InterpreterError> {
-  // Any normal expression keeps its head (`f[1, 1]` becomes `f[1]`).
-  let (head, items) = match list {
-    Expr::List(items) => (None, items.as_slice()),
-    Expr::FunctionCall { name, args } => (Some(name), args.as_slice()),
-    _ => {
-      return Ok(call("DeleteDuplicatesBy", vec![list.clone(), func.clone()]));
-    }
-  };
-
   use std::collections::HashSet;
   let mut seen: HashSet<String> = HashSet::new();
+  let mut is_new = |item: &Expr| -> Result<bool, InterpreterError> {
+    Ok(seen.insert(expr_to_string(&apply_func_ast(func, item)?)))
+  };
+  // An association is thinned by its values.
+  if let Expr::Association(pairs) = list {
+    let mut kept = Vec::new();
+    for (key, value) in pairs {
+      if is_new(value)? {
+        kept.push((key.clone(), value.clone()));
+      }
+    }
+    return Ok(Expr::Association(kept));
+  }
+  let Some(items) = expr_children(list) else {
+    let held = call("DeleteDuplicatesBy", vec![list.clone(), func.clone()]);
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DeleteDuplicatesBy::normal: Nonatomic expression expected at position \
+       1 in ",
+      &held,
+      ".",
+    ));
+    return Ok(held);
+  };
   let mut result = Vec::new();
-
-  for item in items {
-    let key = apply_func_ast(func, item)?;
-    let key_str = expr_to_string(&key);
-    if seen.insert(key_str) {
+  for item in &items {
+    if is_new(item)? {
       result.push(item.clone());
     }
   }
-
-  match head {
-    None => Ok(Expr::List(result.into())),
-    Some(h) => crate::evaluator::evaluate_function_call_ast(h, &result),
+  if matches!(list, Expr::List(_)) {
+    return Ok(Expr::List(result.into()));
+  }
+  // Any normal expression keeps its head (`f[1, 1]` becomes `f[1]`).
+  if result.len() == items.len() {
+    return Ok(list.clone());
+  }
+  let head = crate::evaluator::evaluate_function_call_ast(
+    "Head",
+    std::slice::from_ref(list),
+  )?;
+  match &head {
+    Expr::Identifier(h) => {
+      crate::evaluator::evaluate_function_call_ast(h, &result)
+    }
+    _ => crate::evaluator::evaluate_expr_to_expr(&Expr::CurriedCall {
+      func: Box::new(head.clone()),
+      args: result,
+    }),
   }
 }
 
@@ -1430,7 +1454,7 @@ pub fn symmetric_difference_ast(
     .collect();
 
   // Sort canonically (matching Complement/Union behavior)
-  result.sort_by_key(expr_to_string);
+  sort_canonical(&mut result);
 
   Ok(Expr::List(result.into()))
 }
