@@ -102969,6 +102969,87 @@ fn polygons_that_differ_or_do_not_touch_stay_separate() {
   }
 }
 
+/// The bands painted below shared polygon edges: (position in the SVG,
+/// color, number of edges).
+fn seam_bands(svg: &str) -> Vec<(usize, String, usize)> {
+  svg
+    .match_indices("<path d=\"")
+    .filter_map(|(at, _)| {
+      let tag = &svg[at..at + svg[at..].find("/>").unwrap()];
+      let (_, stroke) = tag.split_once("fill=\"none\" stroke=\"")?;
+      let color = stroke[..stroke.find('"').unwrap()].to_string();
+      Some((at, color, tag.matches('M').count()))
+    })
+    .collect()
+}
+
+#[test]
+fn touching_opaque_polygons_of_two_colors_have_no_light_seam() {
+  // Regression: the background showed through the anti-aliased edge two
+  // polygons share. A band of the first one's color lies below both.
+  let svg = export_svg(
+    "Graphics[{Red, Polygon[{{0, 0}, {1, 0}, {1, 1}, {0, 1}}], Blue, \
+     Polygon[{{1, 0}, {1, 1}, {2, 1}, {2, 0}}]}]",
+  );
+  let bands = seam_bands(&svg);
+  assert_eq!(bands.len(), 1, "{svg}");
+  assert_eq!(bands[0].1, "rgb(255,0,0)", "{svg}");
+  assert_eq!(bands[0].2, 1, "{svg}");
+  assert!(bands[0].0 < svg.find("<polygon").unwrap(), "{svg}");
+}
+
+#[test]
+fn touching_polygons_drawn_apart_have_no_light_seam() {
+  // Regression: two touching polygons of one color with a third polygon
+  // drawn between them are not joined into one path, which left a seam.
+  let svg = export_svg(
+    "Graphics[{Red, Rotate[Polygon[{{0, 0}, {1, 0}, {1, 1}, {0, 1}}], 0], \
+     Blue, Polygon[{{5, 0}, {6, 0}, {6, 1}}], Red, \
+     Polygon[{{1, 0}, {2, 0}, {2, 1}, {1, 1}}]}]",
+  );
+  assert_eq!(svg.matches("<polygon").count(), 3, "{svg}");
+  let bands = seam_bands(&svg);
+  assert_eq!(bands.len(), 1, "{svg}");
+  assert_eq!(bands[0].1, "rgb(255,0,0)", "{svg}");
+  assert!(bands[0].0 < svg.find("<polygon").unwrap(), "{svg}");
+}
+
+#[test]
+fn joined_polygons_still_close_the_seam_to_a_later_one() {
+  // The edge inside the joined path needs no band, the two edges it shares
+  // with the blue polygon do.
+  let svg = export_svg(
+    "Graphics[{Red, Polygon[{{0, 0}, {1, 0}, {1, 1}, {0, 1}}], \
+     Polygon[{{1, 0}, {2, 0}, {2, 1}, {1, 1}}], Blue, \
+     Polygon[{{0, 1}, {1, 1}, {2, 1}, {2, 2}, {0, 2}}]}]",
+  );
+  let bands = seam_bands(&svg);
+  assert_eq!(bands.iter().map(|b| b.2).sum::<usize>(), 2, "{svg}");
+  assert!(bands.iter().all(|b| b.1 == "rgb(255,0,0)"), "{svg}");
+}
+
+#[test]
+fn polygons_without_a_common_seam_get_no_band() {
+  for code in [
+    // Only a corner in common.
+    "Graphics[{Red, Polygon[{{0, 0}, {1, 0}, {1, 1}, {0, 1}}], Blue, \
+     Polygon[{{1, 1}, {2, 1}, {2, 2}, {1, 2}}]}]",
+    // On top of each other: the same edge, but from the same side.
+    "Graphics[{Red, Polygon[{{0, 0}, {1, 0}, {1, 1}, {0, 1}}], Blue, \
+     Polygon[{{1, 0}, {1, 1}, {0, 0}}]}]",
+    // A translucent polygon would let the band show through.
+    "Graphics[{Red, Polygon[{{0, 0}, {1, 0}, {1, 1}, {0, 1}}], \
+     Opacity[0.5], Blue, Polygon[{{1, 0}, {1, 1}, {2, 1}, {2, 0}}]}]",
+    // Outlined polygons cover the edge with their own stroke.
+    "Graphics[{EdgeForm[Black], Red, \
+     Polygon[{{0, 0}, {1, 0}, {1, 1}, {0, 1}}], Blue, \
+     Polygon[{{1, 0}, {1, 1}, {2, 1}, {2, 0}}]}]",
+  ] {
+    let svg = export_svg(code);
+    assert!(seam_bands(&svg).is_empty(), "{code}\n{svg}");
+  }
+}
+
 #[test]
 fn default_locator_marker_is_symmetric_about_its_point() {
   // Regression: the default Locator crosshair ran from 1 to the full
