@@ -148,6 +148,63 @@ impl Occupancy {
   }
 }
 
+/// The most the flow direction may turn over either half of an integration
+/// step (cosine of 10°) before the step is split into shorter ones.
+const COS_MAX_TURN: f64 = 0.985;
+
+/// How many times a step may be halved: past that, the flow turns too
+/// sharply to follow and the streamline ends there.
+const MAX_STEP_HALVINGS: u32 = 6;
+
+/// Advance `length` along the unit-speed flow `direction` from `start`
+/// (backwards for `sign` = -1) with midpoint steps, returning the point
+/// reached and the direction of the last step.
+///
+/// Where the direction swings sharply within a step, as it does across a
+/// strongly attracting curve (the slow manifold of a stiff field such as
+/// the van der Pol oscillator's), a fixed step overshoots the curve and
+/// zigzags from side to side of it; such a step is split into shorter ones
+/// until each turns gently, so the streamline settles onto the curve and
+/// follows it. A turn that is still too sharp at the shortest step (a sink,
+/// or a kink in the field) ends the streamline (`None`), as does a point
+/// where the flow stalls or that is outside the field.
+fn flow_step(
+  direction: &impl Fn(f64, f64) -> Option<(f64, f64)>,
+  start: (f64, f64),
+  sign: f64,
+  length: f64,
+) -> Option<((f64, f64), (f64, f64))> {
+  let min_h = length / f64::from(1u32 << MAX_STEP_HALVINGS);
+  let (mut u, mut v) = start;
+  let mut remaining = length;
+  let mut h = length;
+  let mut last = (0.0, 0.0);
+  while remaining > 1e-12 * length {
+    h = h.min(remaining);
+    let (du0, dv0) = direction(u, v)?;
+    let (mu, mv) = (u + sign * du0 * h / 2.0, v + sign * dv0 * h / 2.0);
+    let (du, dv) = direction(mu, mv)?;
+    let (nu, nv) = (u + sign * du * h, v + sign * dv * h);
+    // The direction where the step lands must agree too: one that has
+    // overshot an attracting curve points back across it.
+    let gentle = du0 * du + dv0 * dv >= COS_MAX_TURN
+      && direction(nu, nv)
+        .is_none_or(|(du1, dv1)| du * du1 + dv * dv1 >= COS_MAX_TURN);
+    if !gentle {
+      if h <= min_h * (1.0 + 1e-9) {
+        return None;
+      }
+      h /= 2.0;
+      continue;
+    }
+    (u, v) = (nu, nv);
+    remaining -= h;
+    last = (du, dv);
+    h *= 2.0;
+  }
+  Some(((u, v), last))
+}
+
 /// Evenly spaced streamlines of `field`, as point lists in data coordinates.
 ///
 /// Spacing is measured as Wolfram measures it, in the plot domain scaled
@@ -194,14 +251,11 @@ pub(crate) fn even_streamlines(
       let mut points = Vec::new();
       let (mut u, mut v) = seed;
       for k in 1..=max_steps {
-        let Some((du, dv)) = direction(u, v) else {
+        let Some(((nu, nv), (du, dv))) =
+          flow_step(&direction, (u, v), sign, step)
+        else {
           break;
         };
-        let (mu, mv) = (u + sign * du * step / 2.0, v + sign * dv * step / 2.0);
-        let Some((du, dv)) = direction(mu, mv) else {
-          break;
-        };
-        let (nu, nv) = (u + sign * du * step, v + sign * dv * step);
         let index = sign as i64 * k as i64;
         if k as i64 > skip
           && (nu - seed.0).hypot(nv - seed.1) < d_test
@@ -344,14 +398,11 @@ pub(crate) fn seeded_streamlines(
     let mut points = Vec::new();
     let (mut u, mut v) = seed;
     for k in 1..=max_steps {
-      let Some((du, dv)) = direction(u, v) else {
+      let Some(((nu, nv), (du, dv))) =
+        flow_step(&direction, (u, v), sign, step)
+      else {
         break;
       };
-      let (mu, mv) = (u + sign * du * step / 2.0, v + sign * dv * step / 2.0);
-      let Some((du, dv)) = direction(mu, mv) else {
-        break;
-      };
-      let (nu, nv) = (u + sign * du * step, v + sign * dv * step);
       if k > skip
         && (nu - seed.0).hypot(nv - seed.1) < step
         && (u - seed.0) * du * sign + (v - seed.1) * dv * sign < 0.0
@@ -409,5 +460,38 @@ mod tests {
       })
       .count();
     assert!(closed >= 5, "{closed} closed of {}", lines.len());
+  }
+
+  /// Whether the y coordinates of `line` never reverse direction by more
+  /// than a thousandth of the plot height (a fraction of a pixel).
+  fn y_monotone(line: &[(f64, f64)]) -> bool {
+    let steps: Vec<f64> = line.windows(2).map(|w| w[1].1 - w[0].1).collect();
+    steps.iter().all(|d| *d <= 2e-3) || steps.iter().all(|d| *d >= -2e-3)
+  }
+
+  /// A stiff field pulls every streamline sharply onto the x axis. The
+  /// flow never crosses the axis, so each streamline approaches it from
+  /// one side and then runs along it, instead of overshooting and
+  /// zigzagging from one side to the other.
+  #[test]
+  fn stiff_flow_does_not_zigzag() {
+    let field = SampledField::sample(
+      |_, y| Some((1.0, -200.0 * y)),
+      (-1.0, 1.0),
+      (-1.0, 1.0),
+      64,
+    );
+    let lines = even_streamlines(&field, 1.0 / 11.0);
+    assert!(!lines.is_empty());
+    for line in &lines {
+      assert!(y_monotone(line), "zigzag: {line:?}");
+    }
+    let seeded =
+      seeded_streamlines(&field, &[(-0.9, 0.5), (-0.9, -0.3)], 0.1 / 11.0);
+    for line in seeded.iter().flatten() {
+      assert!(y_monotone(line), "zigzag: {line:?}");
+      // It runs on along the axis to the right edge.
+      assert!(line.last().unwrap().0 > 0.95, "{line:?}");
+    }
   }
 }
