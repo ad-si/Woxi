@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
+    drawn as a clean stroke, where it used to be cut up by the facets of the
+    surface into short pieces with visible seams and notches. (#4371)
 - In `Graphics3D`, the outline edges of an opaque `Polygon` are drawn over a
     face in front of them only where it lies within about 1 % of the box
     diagonal, as in the Wolfram front end. They used to reach as far as a
