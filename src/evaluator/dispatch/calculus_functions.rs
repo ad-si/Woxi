@@ -1161,6 +1161,30 @@ pub fn dispatch_calculus_functions(
           .and_then(|result| transform_by_terms(name, args, result)),
       );
     }
+    // At a number or an expression, the sequence is found first.
+    "InverseZTransform"
+      if args.len() == 3
+        && matches!(args[1], Expr::Identifier(_))
+        && !matches!(args[2], Expr::Identifier(_) | Expr::List(_))
+        && !crate::syntax::is_rule_expr(&args[2]) =>
+    {
+      let index = Expr::Identifier("InverseZTransform$n".into());
+      let sequence = match evaluate_function_call_ast(
+        name,
+        &[args[0].clone(), args[1].clone(), index],
+      ) {
+        Ok(s) => s,
+        Err(e) => return Some(Err(e)),
+      };
+      if crate::functions::dsolve_tools::mentions_head(&sequence, name) {
+        return Some(Ok(unevaluated(name, args)));
+      }
+      return Some(evaluate_expr_to_expr(&crate::syntax::substitute_variable(
+        &sequence,
+        "InverseZTransform$n",
+        &args[2],
+      )));
+    }
     "InverseZTransform"
       if args.len() == 3 && !matches!(args[1], Expr::List(_)) =>
     {
@@ -9040,6 +9064,25 @@ fn invert_pure_function(body: &Expr) -> Option<Expr> {
   if contains_identifier(&rhs_slot, x_name) {
     return None;
   }
+  // The slot takes its place among the other symbols, and a number common
+  // to a linear inverse stands in front.
+  let rhs_slot = crate::evaluator::evaluate_expr_to_expr(&rhs_slot).ok()?;
+  let rhs_slot = match &rhs_slot {
+    Expr::FunctionCall { name, .. } if name == "Plus" => {
+      crate::functions::polynomial_ast::factor_terms_ast(std::slice::from_ref(
+        &rhs_slot,
+      ))
+      .unwrap_or(rhs_slot)
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Plus | BinaryOperator::Minus,
+      ..
+    } => crate::functions::polynomial_ast::factor_terms_ast(
+      std::slice::from_ref(&rhs_slot),
+    )
+    .unwrap_or(rhs_slot),
+    _ => rhs_slot,
+  };
   Some(Expr::Function {
     body: Box::new(rhs_slot),
   })

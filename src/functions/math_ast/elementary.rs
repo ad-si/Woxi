@@ -2831,6 +2831,9 @@ pub fn round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Round[x, a] - round x to nearest multiple of a
     let eval_a = crate::evaluator::evaluate_expr_to_expr(&args[1])?;
     let eval_x = crate::evaluator::evaluate_expr_to_expr(&args[0])?;
+    if let Some(rounded) = round_bigfloat(&eval_x, Some(&eval_a)) {
+      return Ok(rounded);
+    }
     // An exact multiple of the step stays.
     if crate::functions::predicate_ast::is_numeric_q(&eval_a)
       && !crate::syntax::contains_inexact(&eval_a)
@@ -3011,6 +3014,9 @@ pub fn round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       return Ok(f64_to_int_expr(bankers_round(n)));
     }
+    if let Some(r) = round_bigfloat(&args[0], None) {
+      return Ok(r);
+    }
     if let Some(r) = round_exact(&args[0])? {
       return Ok(r);
     }
@@ -3037,6 +3043,48 @@ pub fn round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     Ok(unevaluated("Round", args))
   }
+}
+
+/// `Round[x]` or `Round[x, a]` of an arbitrary-precision number, whose stored
+/// digits (guard digits included) are taken as they are.
+fn round_bigfloat(x: &Expr, step: Option<&Expr>) -> Option<Expr> {
+  use num_traits::{Signed, Zero};
+  let Expr::BigFloat(digits, _) = x else {
+    return None;
+  };
+  let (mut num, mut den) = super::complex::bigfloat_exact_ratio(digits)?;
+  let (step_num, step_den) = match step {
+    Some(a) => expr_to_big_rational(a)?,
+    None => (BigInt::from(1), BigInt::from(1)),
+  };
+  if step_num.is_zero() {
+    return None;
+  }
+  num *= &step_den;
+  den *= &step_num;
+  if den.is_negative() {
+    (num, den) = (-num, -den);
+  }
+  // Floor[(2 num + den)/(2 den)], back to the even neighbor on a tie.
+  let (top, bottom) = (&num * 2 + &den, &den * 2);
+  let mut n = &top / &bottom;
+  let rest: BigInt = &top - &n * &bottom;
+  if rest.is_negative() {
+    n -= 1;
+  }
+  if rest.is_zero() && (&n % 2) != BigInt::zero() {
+    n -= 1;
+  }
+  let (value, den): (BigInt, BigInt) = (n * step_num, step_den);
+  let left: BigInt = &value % &den;
+  if left.is_zero() {
+    return Some(bigint_to_expr(value / den));
+  }
+  crate::evaluator::evaluate_expr_to_expr(&div2(
+    bigint_to_expr(value),
+    bigint_to_expr(den),
+  ))
+  .ok()
 }
 
 /// `Round[x]` for a real `x` via the exact `Floor[x + 1/2]`, stepping back
@@ -3954,7 +4002,8 @@ pub fn integer_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // truncating each component toward zero. Covers numeric/Real components;
   // symbolic-constant components (Pi + E I) extract no float and fall through.
   if let Some((re, im)) = numeric_complex_value(&args[0])
-    && im != 0.0
+    && (im != 0.0
+      || crate::functions::predicate_ast::is_complex_number(&args[0]))
   {
     return build_complex_result(
       Expr::Integer(re.trunc() as i128),
@@ -4174,7 +4223,8 @@ pub fn fractional_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if contains_inexact_real(&args[0])
     && let Some((re, im)) = try_extract_complex_float(&args[0])
-    && im != 0.0
+    && (im != 0.0
+      || crate::functions::predicate_ast::is_complex_number(&args[0]))
   {
     return build_complex_result(
       Expr::Real(re - re.trunc()),
@@ -5495,12 +5545,19 @@ pub fn dirac_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Scaling law: DiracDelta[c g] = DiracDelta[g] / Abs[c] (single-argument
   // form). Pulls a nonzero real constant out of the argument, e.g.
   // DiracDelta[2 x] -> DiracDelta[x]/2 and DiracDelta[-x] -> DiracDelta[x].
-  if args.len() == 1
-    && let Some((abs_c, g)) = dirac_delta_scale(&args[0])
-  {
+  // With several arguments each gives its own constant.
+  let mut constants = Vec::new();
+  let mut reduced = args.to_vec();
+  for arg in &mut reduced {
+    if let Some((abs_c, g)) = dirac_delta_scale(arg) {
+      constants.push(abs_c);
+      *arg = g;
+    }
+  }
+  if !constants.is_empty() {
     return crate::evaluator::evaluate_expr_to_expr(&div2(
-      unevaluated("DiracDelta", std::slice::from_ref(&g)),
-      abs_c,
+      unevaluated("DiracDelta", &reduced),
+      times(constants),
     ));
   }
 

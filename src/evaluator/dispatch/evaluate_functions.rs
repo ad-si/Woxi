@@ -4605,7 +4605,7 @@ fn evaluate_function_call_ast_inner(
     if let Some(seconds) = interval {
       crate::request_timed_refresh(seconds.max(0.0));
     }
-    return Ok(args[0].clone());
+    return evaluate_expr_to_expr(&args[0]);
   }
 
   // DiffusionPDETerm[{u[x…], {x…}}, c] is the inactive operator

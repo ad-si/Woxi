@@ -2197,6 +2197,81 @@ fn machine_number_in_base(x: f64, base: i128) -> Option<(BigInt, BigInt)> {
   })
 }
 
+/// How many digits in `base` a number of `precision` decimal digits is known
+/// to: those in front of the point, and those after it that its error
+/// `10^-precision` of the value leaves.
+fn known_bigfloat_digits(digits: &str, precision: f64, base: i128) -> usize {
+  let log_base = (base as f64).log10();
+  let magnitude = super::numerical::log10_abs_of_digits(digits)
+    .filter(|m| m.is_finite())
+    .unwrap_or(0.0)
+    / log_base;
+  let in_front = (magnitude + 1e-13).floor() + 1.0;
+  let after = (precision / log_base - magnitude + 1e-13).floor();
+  ((in_front + after) as usize).max(1)
+}
+
+/// The digits in `base` of a stored digit string that its `precision` leaves,
+/// with the number of digits in front of the point: those of the value
+/// rounded to whole bits, or the rounded digits in a binary base.
+fn rounded_bigfloat_digits(
+  digits: &str,
+  precision: f64,
+  base: i128,
+) -> Option<(Vec<i128>, i128)> {
+  let (num, den) = super::complex::bigfloat_exact_ratio(digits)?;
+  let num = num.abs();
+  if num.is_zero() {
+    return None;
+  }
+  let count = known_bigfloat_digits(digits, precision, base);
+  let binary = (base as u128).is_power_of_two();
+  let bits = (precision * std::f64::consts::LOG2_10).floor().max(1.0) as i128;
+  let exponent_in = |num: &BigInt, den: &BigInt, base: i128| {
+    big_rational_exponent(&(num / den), &(num % den), den, base).0
+  };
+  let bits = if binary {
+    // (Past the digits asked for, which are rounded below.)
+    bits + 64
+  } else {
+    bits
+  };
+  // Round[num/den 2^shift] has `bits` binary digits.
+  let shift = bits - exponent_in(&num, &den, 2);
+  let scale = BigInt::from(2).pow(u32::try_from(shift.abs()).ok()?);
+  let (num, den): (BigInt, BigInt) = if shift >= 0 {
+    ((num * &scale * 2 + &den) / (den * 2), scale)
+  } else {
+    let den = den * &scale;
+    ((num * 2 + &den) / (den * 2) * scale, BigInt::from(1))
+  };
+  let exponent = exponent_in(&num, &den, base);
+  // Its digits up to base^(exponent - count)
+  let shift = count as i128 - exponent;
+  let scale = BigInt::from(base).pow(u32::try_from(shift.abs()).ok()?);
+  let (num, den) = if shift >= 0 {
+    (num * scale, den)
+  } else {
+    (num, den * scale)
+  };
+  let mut n: BigInt = if binary {
+    (num * 2 + &den) / (den * 2)
+  } else {
+    num / den
+  };
+  let mut out = Vec::with_capacity(count + 1);
+  let base = BigInt::from(base);
+  while !n.is_zero() {
+    out.push((&n % &base).to_i128()?);
+    n /= &base;
+  }
+  out.reverse();
+  // (All digits rounded up to the next power of the base.)
+  let carried = out.len() > count;
+  out.truncate(count);
+  Some((out, exponent + i128::from(carried)))
+}
+
 pub fn real_digits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 4 {
     return Err(InterpreterError::EvaluationError(
@@ -2276,11 +2351,11 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     // is used instead.
     let ratio = 53.0_f64 / (base as f64).log2();
     (ratio.ceil() as usize).max(1)
-  } else if let Expr::BigFloat(_, prec) = &args[0] {
+  } else if let Expr::BigFloat(digits, prec) = &args[0] {
     // An arbitrary-precision number returns as many digits as it carries,
     // in the target base: RealDigits[N[Pi, 20]] lists 20, and a 25-digit
     // number has 83 binary or 21 hexadecimal digits.
-    ((prec * 10f64.ln() / (base as f64).ln()).round() as usize).max(1)
+    known_bigfloat_digits(digits, *prec, base)
   } else {
     // Default: use machine-precision (~16 digits)
     16
@@ -2390,6 +2465,30 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       .collect();
     return Ok(Expr::List(
       vec![Expr::List(digits.into()), Expr::Integer(first + 1)].into(),
+    ));
+  }
+
+  // An arbitrary-precision number has the digits it is known to, the last one
+  // rounded; what an explicit length asks for beyond them is Indeterminate.
+  if let Expr::BigFloat(digits, prec) = expr
+    && let Some((digits, exponent)) =
+      rounded_bigfloat_digits(digits, *prec, base)
+  {
+    let first = start_pos.unwrap_or(exponent - 1);
+    let shown: Vec<Expr> = (0..num_digits as i128)
+      .map(|k| {
+        let index = exponent - 1 - first + k;
+        if index < 0 {
+          return Expr::Integer(0);
+        }
+        usize::try_from(index)
+          .ok()
+          .and_then(|i| digits.get(i))
+          .map_or_else(|| id_expr("Indeterminate"), |d| Expr::Integer(*d))
+      })
+      .collect();
+    return Ok(Expr::List(
+      vec![Expr::List(shown.into()), Expr::Integer(first + 1)].into(),
     ));
   }
 
@@ -4186,21 +4285,6 @@ pub fn number_digit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
     return Ok(unevaluated());
   }
-  // Base (default 10); integers below 2 emit ::rbase
-  let base: u32 = if args.len() == 3 {
-    match &args[2] {
-      Expr::Integer(b) if *b >= 2 && *b <= 1_000_000 => *b as u32,
-      Expr::Integer(b) => {
-        crate::emit_message(&format!(
-          "NumberDigit::rbase: Base {b} is not a real number greater than 1."
-        ));
-        return Ok(unevaluated());
-      }
-      _ => return Ok(unevaluated()),
-    }
-  } else {
-    10
-  };
   // Position: an integer or a list of integers
   let positions: Vec<i128> = match &args[1] {
     Expr::Integer(k) => vec![*k],
@@ -4217,8 +4301,8 @@ pub fn number_digit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         })
         .collect()
     }
-    // A symbol may still name one.
-    Expr::Identifier(_) => return Ok(unevaluated()),
+    // A symbol may still name one (the base is checked nevertheless).
+    Expr::Identifier(_) => Vec::new(),
     other => {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "NumberDigit::badspec: Argument ",
@@ -4228,7 +4312,23 @@ pub fn number_digit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(unevaluated());
     }
   };
-  if positions.iter().any(|k| k.unsigned_abs() > 10_000) {
+  // Base (default 10); integers below 2 emit ::rbase
+  let base: u32 = if args.len() == 3 {
+    match &args[2] {
+      Expr::Integer(b) if *b >= 2 && *b <= 1_000_000 => *b as u32,
+      Expr::Integer(b) => {
+        crate::emit_message(&format!(
+          "NumberDigit::rbase: Base {b} is not a real number greater than 1."
+        ));
+        return Ok(unevaluated());
+      }
+      _ => return Ok(unevaluated()),
+    }
+  } else {
+    10
+  };
+  if positions.is_empty() || positions.iter().any(|k| k.unsigned_abs() > 10_000)
+  {
     return Ok(unevaluated());
   }
 

@@ -51,6 +51,13 @@ fn listrp_invalid_atom(e: &Expr) -> bool {
     {
       true
     }
+    // The value of a numeric function (`Log[a]`) is a number, too.
+    Expr::FunctionCall { name, .. }
+      if !matches!(name.as_str(), "Plus" | "Times" | "Power")
+        && crate::functions::predicate_ast::is_numeric_function(name) =>
+    {
+      true
+    }
     _ => crate::functions::predicate_ast::is_numeric_q(e),
   }
 }
@@ -7947,13 +7954,6 @@ pub fn dispatch_list_operations(
       return Some(Ok(unevaluated("Indexed", args)));
     }
     "Indexed" if args.len() == 2 => {
-      let unevaluated_with_list_index = || {
-        let idx = match &args[1] {
-          Expr::List(_) => args[1].clone(),
-          other => Expr::List(vec![other.clone()].into()),
-        };
-        call("Indexed", vec![args[0].clone(), idx])
-      };
       // Collect the indices from the second arg. A non-list index is
       // treated as a single-element index list.
       let idx_specs: Vec<&Expr> = match &args[1] {
@@ -7983,17 +7983,31 @@ pub fn dispatch_list_operations(
             ));
             return Some(Ok(unevaluated("Indexed", args)));
           }
-          _ => {
-            return Some(Ok(unevaluated_with_list_index()));
-          }
+          // The numbers before a symbolic index still lead into the data.
+          _ => break,
         }
       }
       // Walk into the data one level per index. A non-List head means
       // we can't resolve concretely — fall back to canonical Indexed.
       let mut current = args[0].clone();
-      for n in &ints {
+      let rest_of = |current: &Expr, done: usize| {
+        call(
+          "Indexed",
+          vec![
+            current.clone(),
+            Expr::List(
+              idx_specs[done..]
+                .iter()
+                .map(|e| (*e).clone())
+                .collect::<Vec<_>>()
+                .into(),
+            ),
+          ],
+        )
+      };
+      for (done, n) in ints.iter().enumerate() {
         let Expr::List(items) = &current else {
-          return Some(Ok(unevaluated_with_list_index()));
+          return Some(Ok(rest_of(&current, done)));
         };
         let len = items.len() as i128;
         let pos: i128 = if *n > 0 { *n - 1 } else { len + *n };
@@ -8003,9 +8017,16 @@ pub fn dispatch_list_operations(
             &current,
             " does not exist.",
           ));
-          return Some(Ok(unevaluated("Indexed", args)));
+          return Some(Ok(if done == 0 {
+            unevaluated("Indexed", args)
+          } else {
+            rest_of(&current, done)
+          }));
         }
         current = items[pos as usize].clone();
+      }
+      if ints.len() < idx_specs.len() {
+        return Some(Ok(rest_of(&current, ints.len())));
       }
       return Some(Ok(current));
     }

@@ -17539,3 +17539,30 @@ Found with seed 1129:
 - `{1, 2} + Transpose[x] - Transpose[x]` keeps both calls.
 - `Maximize` and `Root::npoly` with infinite coefficients or negative
   machine-number exponents.
+
+Found with seed 1130:
+
+- `Factor[…, Trig -> True]` and `TrigFactor` do not factor sums such as
+  `Sin[2 x] + Sin[x]` or `Cos[x]^2 + 2 Cos[x] + 1`, and give
+  `Csc[x] Sin[2 x]` instead of `2 Cos[x]`.
+- `Interpolation` of pairs next to a longer item reads each item as a value
+  with its derivatives; Woxi leaves the call.
+- `CaputoD[t^a, {t, n}]` with a symbolic exponent stays.
+- `PolynomialExtendedGCD` gives reduced cofactors.
+- `Integrate[Cos[x]^2, {x, 0, 2}]` and `Integrate[x^2 E^-x^2, {x, 1,
+  Infinity}]` are written with other common factors, and the logarithms of
+  `Integrate[2 x/(3 - x^2), x]` have the opposite sign inside.
+- `Solve[x/a + 1 == y, x]` is `a (-1 + y)`, not `-a + a y`; solutions inside
+  of `ConditionalExpression` or with symbolic denominators do not get their
+  common number in front. `Reduce[x == 2 y + 4, x]` is `x == 4 + 2 y`.
+- `Reduce[0 < a < b, x]` and `Reduce[a > b, x]` (ranges of several
+  parameters), and inequalities between lists.
+- `Eigenvectors` with complex entries are not cleared of denominators.
+- `DiscreteAsymptotic` of trigonometric functions stays.
+- `Cancel[a + b, c]` does not thread over the sum before it reports `c`.
+- `GraphAssortativity[g, h]` of two graphs, `Accumulate` of ragged lists and
+  `-<|a -> 1|>` stay.
+- `InverseFunction[#^3 + 1 &]` misses `InverseFunction::ifun`, and
+  `Solve[Sqrt[x] == Sqrt[3 z - 2], x]` misses `Solve::ifun`.
+- `Round[N[Gamma[1507/10], 40], 10^-8]` shows decimal guard digits, WL binary
+  ones.

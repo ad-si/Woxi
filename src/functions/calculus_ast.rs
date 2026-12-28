@@ -1297,11 +1297,21 @@ fn invalid_integration_spec(spec: &Expr) -> bool {
       | Expr::BigFloat(..)
       | Expr::String(_)
       | Expr::Constant(_) => true,
-      Expr::BinaryOp { .. } | Expr::UnaryOp { .. } => true,
+      Expr::BinaryOp { .. }
+      | Expr::UnaryOp { .. }
+      | Expr::Comparison { .. } => true,
       Expr::FunctionCall { name, .. }
         if matches!(
           name.as_str(),
-          "Plus" | "Times" | "Power" | "Rational" | "Complex" | "SeriesData"
+          "Plus"
+            | "Times"
+            | "Power"
+            | "Rational"
+            | "Complex"
+            | "SeriesData"
+            | "And"
+            | "Or"
+            | "Not"
         ) =>
       {
         true
@@ -8986,10 +8996,19 @@ fn try_integrate_exp_trig_product(
       }
       _ => 1,
     };
-    let of_cos = eval(times(Expr::Integer(scale), of_cos))?;
-    let of_sin = eval(times(Expr::Integer(scale), of_sin))?;
+    let mut of_cos = eval(times(Expr::Integer(scale), of_cos))?;
+    let mut of_sin = eval(times(Expr::Integer(scale), of_sin))?;
+    // Their common divisor goes into the fraction in front.
+    let mut common = 1;
+    if let (Expr::Integer(p), Expr::Integer(q)) = (&of_cos, &of_sin) {
+      let g = crate::functions::math_ast::gcd_i128(*p, *q).abs().max(1);
+      (of_cos, of_sin) = (Expr::Integer(p / g), Expr::Integer(q / g));
+      common = g;
+    }
+    let scale_over_common = scale as f64 / common as f64;
     let value = |e: &Expr| {
-      crate::functions::math_ast::try_eval_to_f64(e).map(|v| v / scale as f64)
+      crate::functions::math_ast::try_eval_to_f64(e)
+        .map(|v| v / scale_over_common)
     };
     let negative = match (value(&of_cos), value(&of_sin)) {
       (Some(c), Some(s)) => c < 0.0 && (s < 0.0 || c == -1.0 && s != 1.0),
@@ -9018,7 +9037,10 @@ fn try_integrate_exp_trig_product(
     let combo = crate::evaluator::evaluate_expr_to_expr(&combo).ok()?;
     let result = sign(div2(
       times(ef.clone(), combo),
-      times(Expr::Integer(scale), denom),
+      eval(times(
+        crate::functions::math_ast::make_rational(scale, common),
+        denom,
+      ))?,
     ));
     return crate::evaluator::evaluate_expr_to_expr(&result).ok();
   }

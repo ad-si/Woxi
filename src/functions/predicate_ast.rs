@@ -2158,6 +2158,15 @@ pub fn square_free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Ok(unevaluated("SquareFreeQ", args))
       }
     }
+    // A complex number that is no Gaussian integer is not either.
+    e if is_complex_number(e)
+      && !matches!(
+        crate::functions::math_ast::try_extract_complex_exact(e),
+        Some(((_, 1), (_, 1)))
+      ) =>
+    {
+      Ok(bool_expr(false))
+    }
     // An explicit real number is never square-free (SquareFreeQ[5.0] -> False).
     Expr::Real(_) => Ok(bool_expr(false)),
     // A string is an atom with no square factor, like a symbol.
@@ -2973,6 +2982,14 @@ pub fn leaf_count_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
   fn count_leaves(expr: &Expr, heads: bool) -> i128 {
+    // (A `ByteArray` of something else than bytes is an ordinary call.)
+    if let Expr::FunctionCall { name, args } = expr
+      && name == "ByteArray"
+      && !matches!(args.first(), Some(Expr::List(_) | Expr::String(_)))
+    {
+      return heads as i128
+        + args.iter().map(|a| count_leaves(a, heads)).sum::<i128>();
+    }
     // A packed array object, a tree or a dataset is a single leaf.
     if is_atomic_traversal_object(expr) {
       return 1;

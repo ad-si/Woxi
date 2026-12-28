@@ -6730,10 +6730,19 @@ fn negate_negative_coeff(c: &Expr) -> Option<Expr> {
   }
 }
 
+/// [`negate_negative_coeff`] for a factor of a product, which may be a
+/// machine number.
+fn negate_negative_factor(c: &Expr) -> Option<Expr> {
+  match c {
+    Expr::Real(v) if *v < 0.0 => Some(Expr::Real(-v)),
+    _ => negate_negative_coeff(c),
+  }
+}
+
 /// If `e` is a negation of some subexpression — a negative number, `-x`,
 /// `Times[-1, x]`, or `Times[c, x]` with a negative numeric coefficient `c` —
 /// return the corresponding positive expression. Used for odd/even parity
-/// reductions `f[-x] = ±f[x]`. Machine reals are intentionally excluded (their
+/// reductions `f[-x] = ±f[x]`. Bare machine reals are excluded (their
 /// numeric paths are already sign-correct).
 pub fn strip_negation(e: &Expr) -> Option<Expr> {
   match e {
@@ -6749,7 +6758,7 @@ pub fn strip_negation(e: &Expr) -> Option<Expr> {
       if matches!(left.as_ref(), Expr::Integer(-1)) {
         return Some((**right).clone());
       }
-      let pos = negate_negative_coeff(left)?;
+      let pos = negate_negative_factor(left)?;
       Some(times2(pos, *right.clone()))
     }
     Expr::FunctionCall { name, args } if name == "Times" && args.len() >= 2 => {
@@ -6760,7 +6769,7 @@ pub fn strip_negation(e: &Expr) -> Option<Expr> {
           times(args[1..].to_vec())
         });
       }
-      let pos = negate_negative_coeff(&args[0])?;
+      let pos = negate_negative_factor(&args[0])?;
       let mut new_args = args.to_vec();
       new_args[0] = pos;
       Some(times(new_args))

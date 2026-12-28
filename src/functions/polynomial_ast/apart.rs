@@ -232,6 +232,11 @@ pub fn apart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .chain(args.iter().skip(1).cloned())
     .collect();
   let args = args.as_slice();
+  if let Some(split) =
+    super::machine_fractions::machine_linear_apart(&args[0], args.get(1))
+  {
+    return Ok(split);
+  }
 
   // Short-circuit: if the expression has no denominator, Apart is a no-op.
   if matches!(&den_check, Expr::Integer(1)) {

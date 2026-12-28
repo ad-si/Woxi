@@ -1992,7 +1992,7 @@ pub fn rationalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// The exact value of a stored arbitrary-precision digit string, `n/d`
 /// with `d > 0`.
-fn bigfloat_exact_ratio(digits: &str) -> Option<(BigInt, BigInt)> {
+pub(super) fn bigfloat_exact_ratio(digits: &str) -> Option<(BigInt, BigInt)> {
   let (mantissa, exponent) =
     crate::functions::math_ast::numerical::split_compact_digits(digits)
       .unwrap_or((digits, 0));

@@ -63,7 +63,11 @@ pub fn reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => args,
   };
-  let result = reduce_ast_unquieted(args).map(|result| {
+  let result = match reduce_parameter_range(args) {
+    Some(range) => range,
+    None => reduce_ast_unquieted(args),
+  };
+  let result = result.map(|result| {
     // A transcendental entire equation in a disk the solvers gave up on
     // (`False` or unevaluated) has finitely many zeros there, found
     // numerically.
@@ -101,6 +105,93 @@ fn single_complex_variable(args: &[Expr]) -> Option<String> {
     }
     _ => None,
   }
+}
+
+/// `0 < a < 5` for a parameter `a` alone, next to conditions on the unknowns:
+/// the parameter's range is reduced like that of an unknown.
+fn reduce_parameter_range(
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let (condition, variables) = match args {
+    [c, v] => (c, v),
+    [c, v, Expr::Identifier(d)] if d == "Reals" => (c, v),
+    _ => return None,
+  };
+  let unknowns: Vec<&Expr> = match variables {
+    Expr::List(items) => items.iter().collect(),
+    single => vec![single],
+  };
+  if !unknowns.iter().all(|v| matches!(v, Expr::Identifier(_))) {
+    return None;
+  }
+  let mut constraints = Vec::new();
+  match condition {
+    Expr::List(items) => {
+      for item in items {
+        collect_and_constraints(item, &mut constraints);
+      }
+    }
+    other => collect_and_constraints(other, &mut constraints),
+  }
+  let symbols = |e: &Expr| -> Vec<String> {
+    let mut names = crate::evaluator::contexts::symbols_in(e);
+    names.retain(|n| !crate::evaluator::functions::is_builtin_symbol(n));
+    names.sort();
+    names.dedup();
+    names
+  };
+  let is_unknown = |n: &String| {
+    unknowns
+      .iter()
+      .any(|v| matches!(v, Expr::Identifier(u) if u == n))
+  };
+  let (own, rest): (Vec<Expr>, Vec<Expr>) = constraints
+    .into_iter()
+    .partition(|c| !symbols(c).iter().any(is_unknown));
+  let bounds: usize = own
+    .iter()
+    .map(|c| match c {
+      Expr::Comparison { operators, .. }
+        if operators.iter().all(|o| {
+          matches!(
+            o,
+            ComparisonOp::Less
+              | ComparisonOp::LessEqual
+              | ComparisonOp::Greater
+              | ComparisonOp::GreaterEqual
+          )
+        }) =>
+      {
+        operators.len()
+      }
+      Expr::FunctionCall { name, args } if name == "Inequality" => {
+        args.len() / 2
+      }
+      _ => 0,
+    })
+    .sum();
+  let parameters = symbols(&plus(own.clone()));
+  let [parameter] = &parameters[..] else {
+    return None;
+  };
+  if bounds < 2 || rest.iter().any(|c| symbols(c).contains(parameter)) {
+    return None;
+  }
+  let mut reduced = args.to_vec();
+  reduced[0] = unevaluated("And", &own);
+  reduced[1] = Expr::Identifier(parameter.clone());
+  let range = reduce_ast_unquieted(&reduced);
+  if rest.is_empty() {
+    return Some(range);
+  }
+  let range = range.ok()?;
+  reduced[0] = unevaluated("And", &rest);
+  reduced[1] = variables.clone();
+  let values = reduce_ast_unquieted(&reduced).ok()?;
+  Some(crate::evaluator::evaluate_expr_to_expr(&unevaluated(
+    "And",
+    &[range, values],
+  )))
 }
 
 /// `x == 12 || x == 2`, values of the unknowns alone, by unknown and value:
@@ -5322,7 +5413,14 @@ pub(crate) fn nonreal_constant(condition: &Expr) -> Option<Expr> {
     return Some(number);
   }
   let mut constraints = Vec::new();
-  collect_and_constraints(condition, &mut constraints);
+  match condition {
+    Expr::List(items) => {
+      for item in items {
+        collect_and_constraints(item, &mut constraints);
+      }
+    }
+    _ => collect_and_constraints(condition, &mut constraints),
+  }
   constraints.iter().find_map(|constraint| {
     let (left, right, op) = extract_comparison(constraint)?;
     let difference = if matches!(op, CompOp::Greater | CompOp::GreaterEqual) {

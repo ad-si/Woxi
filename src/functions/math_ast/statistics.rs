@@ -42,6 +42,18 @@ pub(crate) fn array_dimensions(e: &Expr) -> Option<Vec<usize>> {
   }
 }
 
+/// Whether all `rows` are lists of one length.
+pub fn is_rectangular_rows(rows: &[Expr]) -> bool {
+  let length = |r: &Expr| match r {
+    Expr::List(items) => Some(items.len()),
+    _ => None,
+  };
+  rows
+    .first()
+    .and_then(length)
+    .is_some_and(|n| rows.iter().all(|r| length(r) == Some(n)))
+}
+
 /// Whether `e` is a rectangular array — a list whose elements all share the
 /// same dimensions (recursively). Scalars are trivially rectangular.
 fn is_rectangular_array(e: &Expr) -> bool {

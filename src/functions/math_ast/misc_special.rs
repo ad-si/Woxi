@@ -4080,6 +4080,14 @@ pub fn entropy_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
+  if let Some(base @ Expr::List(_)) = base {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Entropy::scalar: Argument ",
+      base,
+      " at position 1 is not a scalar.",
+    ));
+    return Ok(unevaluated("Entropy", args));
+  }
   let Expr::List(items) = list else {
     // A sparse array has the entropy of its elements, a string that of
     // its characters.

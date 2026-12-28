@@ -1487,6 +1487,10 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
     }
     ("SetAccuracy", [_, accuracy])
       if (symbol(accuracy)
+        || matches!(
+          accuracy,
+          Expr::FunctionCall { .. } | Expr::BinaryOp { .. }
+        ) && !crate::functions::predicate_ast::is_numeric_q(accuracy)
         || matches!(accuracy, Expr::List(_) | Expr::String(_))
         || crate::functions::predicate_ast::is_complex_number(accuracy))
         && !matches!(accuracy, Expr::Identifier(s) | Expr::Constant(s)
@@ -3816,6 +3820,37 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         "StringReplacePart::psl: Position specification {} in {} is not a \
          machine-sized integer or a list of machine-sized integers.",
         &[spec, &Expr::List(vec![spec.clone()].into())],
+      ))
+    }
+    ("Correlation" | "Covariance", [Expr::List(items)])
+      if items.len() > 1
+        && items.iter().any(|r| matches!(r, Expr::List(_)))
+        && !crate::functions::math_ast::is_rectangular_rows(items) =>
+    {
+      Some(format!(
+        "{name}::arg1: The first argument must be a vector, a matrix or a \
+         multivariate distribution."
+      ))
+    }
+    ("Correlation", [data])
+      if crate::functions::predicate_ast::is_numeric_q(data)
+        || matches!(data, Expr::String(_)) =>
+    {
+      Some(format_message_slots(
+        "Correlation::shlen: The argument {} should have at least two \
+         elements.",
+        &[data],
+      ))
+    }
+    ("AngleBisector", [_, kind])
+      if matches!(kind, Expr::List(_) | Expr::Integer(_) | Expr::Real(_))
+        || matches!(kind, Expr::String(k)
+          if k != "Interior" && k != "Exterior") =>
+    {
+      Some(format_message_slots(
+        "AngleBisector::spec: Specification {} in {} should be either \
+         \"Interior\" or \"Exterior\".",
+        &[kind, &unevaluated(name, args)],
       ))
     }
     ("Correlation", [data @ Expr::List(items)])

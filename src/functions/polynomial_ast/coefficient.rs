@@ -677,6 +677,7 @@ pub fn coefficient_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   if let Some(bad) = candidates.iter().find(|v| {
     crate::evaluator::pattern_matching::is_number(v)
+      || matches!(v, Expr::FunctionCall { name, .. } if name == "Rational")
       || crate::functions::predicate_ast::is_complex_number(v)
   }) {
     crate::emit_message(&format!(

@@ -5843,6 +5843,14 @@ fn linear_coeff_of_var(exp: &Expr, var_name: &str) -> Option<Expr> {
           collect_times(a, out);
         }
       }
+      Expr::BinaryOp {
+        op: BinaryOperator::Divide,
+        left,
+        right,
+      } => {
+        collect_times(left, out);
+        out.push(sum_ev(pow2(right.as_ref().clone(), Expr::Integer(-1))));
+      }
       other => out.push(other.clone()),
     }
   }
@@ -6051,6 +6059,18 @@ impl SummandFactors {
     let [power] = self.powers.as_slice() else {
       return None;
     };
+    // `(1/Pi)^k`
+    if let Some((base, Expr::Integer(n))) =
+      crate::functions::symbolic_sums::as_power(&sum_ev(power.base.clone()))
+      && n < 0
+      && matches!(power.slope, Expr::Integer(s) if s > 0)
+      && expr_to_rational(&base).is_none()
+    {
+      return Some(sum_ev(pow2(
+        base,
+        times2(Expr::Integer(-n), power.slope.clone()),
+      )));
+    }
     // (A rational ratio gives a number either way.)
     if expr_to_rational(&power.base).is_some()
       && crate::functions::math_ast::try_eval_to_f64(&power.slope).is_some()

@@ -179,7 +179,15 @@ fn parse_dim_spec(expr: &Expr) -> Option<DimSpec> {
 /// per-dimension list of (min, max). Returns None when the spec/offset
 /// arguments don't parse, which leaves the call silently unevaluated
 /// (wolframscript emits no message for e.g. a string step).
+fn is_zero(n: Num) -> bool {
+  match n {
+    Num::Exact(p, _) => p == 0,
+    Num::Real(x) => x == 0.0,
+  }
+}
+
 fn build_array(
+  name: &str,
   ranges: &[(Num, Num)],
   spec: Option<&Expr>,
   offsets: Option<&Expr>,
@@ -210,6 +218,18 @@ fn build_array(
       DimSpec::Into(n) => div_int(sub(hi, lo), *n),
     })
     .collect();
+
+  if steps
+    .iter()
+    .zip(ranges)
+    .any(|(step, &(lo, hi))| is_zero(*step) && !is_zero(sub(hi, lo)))
+  {
+    crate::emit_message(&format!(
+      "{name}::zstp: Found discretization step zero for an interval of \
+       nonzero length."
+    ));
+    return None;
+  }
 
   // Offsets shift each dimension by (offset mod step), relative to the
   // lower bound. Invalid offsets emit ::offs and stay unevaluated.
@@ -298,6 +318,9 @@ fn build_array(
           vals.push(v);
           v = add(v, step);
         }
+      } else if is_zero(step) {
+        // (The interval has no length either.)
+        vals.push(lo);
       }
       vals
     })
@@ -366,13 +389,21 @@ pub fn coordinate_bounds_array_ast(
     ));
     return unevaluated();
   };
-  match build_array(&ranges, args.get(1), args.get(2), args.get(3), &|off| {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      "CoordinateBoundsArray::offs: Invalid offset specification ",
-      off,
-      ".",
-    ));
-  }) {
+  let name = "CoordinateBoundsArray";
+  match build_array(
+    name,
+    &ranges,
+    args.get(1),
+    args.get(2),
+    args.get(3),
+    &|off| {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "CoordinateBoundsArray::offs: Invalid offset specification ",
+        off,
+        ".",
+      ));
+    },
+  ) {
     Some(result) => Ok(result),
     None => unevaluated(),
   }
@@ -411,13 +442,21 @@ pub fn coordinate_bounding_box_array_ast(
     ));
     return unevaluated();
   };
-  match build_array(&ranges, args.get(1), args.get(2), args.get(3), &|off| {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      "CoordinateBoundingBoxArray::offs: Invalid offset specification ",
-      off,
-      ".",
-    ));
-  }) {
+  let name = "CoordinateBoundingBoxArray";
+  match build_array(
+    name,
+    &ranges,
+    args.get(1),
+    args.get(2),
+    args.get(3),
+    &|off| {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "CoordinateBoundingBoxArray::offs: Invalid offset specification ",
+        off,
+        ".",
+      ));
+    },
+  ) {
     Some(result) => Ok(result),
     None => unevaluated(),
   }

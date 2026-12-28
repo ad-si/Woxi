@@ -367,6 +367,29 @@ impl Range<'_> {
       let bracket = eval(&plus2(neg(raise(before)), raise(n.clone())))?;
       return eval(&times(vec![lead, bracket, below]));
     }
+    // From a negative start, the powers alone go over the lowest of them and
+    // the others split off what comes before zero.
+    if let Some(first) = self.min_int().filter(|m| (-8..0).contains(m)) {
+      if is_int(c, 1) {
+        let top = eval(&plus2(self.above(), int(-first)))?;
+        return eval(&times(vec![
+          plus2(int(-1), raise(top)),
+          below,
+          raise(int(first)),
+        ]));
+      }
+      if expr_to_rational(c).is_none() {
+        let before = (first..0)
+          .map(|j| eval(&times2(c.clone(), raise(int(j)))))
+          .collect::<Option<Vec<_>>>()?;
+        let rest = eval(&times(vec![
+          c.clone(),
+          plus2(int(-1), raise(eval(&self.above())?)),
+          below,
+        ]))?;
+        return eval(&plus2(plus(before), rest));
+      }
+    }
     let bracket =
       eval(&plus2(neg(raise(m.clone())), raise(eval(&self.above())?)))?;
     let whole = eval(&times(vec![c.clone(), bracket.clone(), below]))?;

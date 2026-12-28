@@ -1534,12 +1534,16 @@ pub fn dispatch_polynomial_functions(
         && let Some(constant) =
           crate::functions::polynomial_ast::nonreal_constant(&args[0]) =>
     {
+      let system = match &args[0] {
+        Expr::List(items) => unevaluated("And", items),
+        other => other.clone(),
+      };
       crate::emit_message(&crate::syntax::format_message_slots(
         &format!(
           "{name}::nddc: The system {{}} contains a nonreal constant {{}}. \
            With the domain {domain} specified, all constants should be real."
         ),
-        &[&args[0], &constant],
+        &[&system, &constant],
       ));
       return Some(Ok(unevaluated(name, args)));
     }
@@ -2103,7 +2107,12 @@ pub fn dispatch_polynomial_functions(
           Expr::List(items) if items.len() == 1 => items[0].clone(),
           Expr::List(items) => Expr::FunctionCall {
             name: "And".into(),
-            args: items.clone(),
+            args: items
+              .iter()
+              .filter(|e| !matches!(e, Expr::Identifier(s) if s == "True"))
+              .cloned()
+              .collect::<Vec<_>>()
+              .into(),
           },
           other => other.clone(),
         };
@@ -2143,7 +2152,9 @@ pub fn dispatch_polynomial_functions(
               args, solved,
             );
           report_if_unsolvable(args, &solved, before);
-          solved
+          crate::functions::polynomial_ast::solve::with_content_in_front(
+            args, solved,
+          )
         },
       ));
     }
@@ -2160,7 +2171,9 @@ pub fn dispatch_polynomial_functions(
           {
             return Expr::List(roots.to_vec().into());
           }
-          solved
+          crate::functions::polynomial_ast::solve::with_content_in_front(
+            args, solved,
+          )
         },
       ));
     }
@@ -2223,6 +2236,14 @@ pub fn dispatch_polynomial_functions(
         )),
       };
       return Some(crate::functions::polynomial_ast::root_ast(&new_args));
+    }
+    // The third argument only tells how to evaluate the root.
+    "Root"
+      if args.len() == 3
+        && matches!(args[0], Expr::Function { .. })
+        && !matches!(args[2], Expr::Integer(0 | 1)) =>
+    {
+      return Some(crate::functions::polynomial_ast::root_ast(&args[..2]));
     }
     "Root" if (1..=3).contains(&args.len()) => {
       return Some(crate::functions::polynomial_ast::root_ast(args));

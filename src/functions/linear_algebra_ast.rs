@@ -12876,7 +12876,10 @@ pub fn find_fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 4 {
     return Ok(unevaluated("FindFit", args));
   }
-  if !matches!(args[0], Expr::List(_)) {
+  let ragged = matches!(&args[0], Expr::List(rows)
+    if rows.iter().any(|r| matches!(r, Expr::List(_)))
+      && !crate::functions::math_ast::is_rectangular_rows(rows));
+  if ragged || !matches!(args[0], Expr::List(_)) {
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       crate::syntax::MessagePiece::Text(
         "FindFit::fitd: The first argument ".to_string(),

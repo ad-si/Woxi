@@ -4649,6 +4649,78 @@ pub(crate) fn stable_quadratic_roots(
   Some(roots)
 }
 
+/// The values `Solve` found with the numbers common to all terms in front,
+/// over a common denominator: `4 + 2 y` is `2 (2 + y)`, `4 - a/3` is
+/// `(12 - a)/3`. Solutions within a domain stay as they are.
+pub(crate) fn with_content_in_front(args: &[Expr], solved: Expr) -> Expr {
+  if args.len() < 2
+    || matches!(args.get(2), Some(Expr::Identifier(d)) if d != "Complexes")
+  {
+    return solved;
+  }
+  fn value_form(e: &Expr) -> Option<Expr> {
+    // (Roots of sums, complex numbers and symbols below keep their forms.)
+    fn plain(e: &Expr) -> bool {
+      if matches!(e, Expr::Identifier(s) | Expr::Constant(s) if s == "I")
+        || matches!(e, Expr::Real(_) | Expr::BigFloat(..))
+      {
+        return false;
+      }
+      if let Some((base, exponent)) =
+        crate::functions::symbolic_sums::as_power(e)
+      {
+        let negative = try_eval_to_f64(&exponent).is_some_and(|v| v < 0.0);
+        let root_of_sum = collect_additive_terms(&base).len() > 1
+          && !matches!(exponent, Expr::Integer(_));
+        if negative || root_of_sum {
+          return false;
+        }
+      }
+      !matches!(e, Expr::Comparison { .. })
+        && !matches!(e, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Root" | "ConditionalExpression" | "Complex"))
+        && crate::syntax::expr_children(e).into_iter().all(plain)
+    }
+    if collect_additive_terms(e).len() < 2 || !plain(e) {
+      return None;
+    }
+    // (A sum of content 1 stays as it is.)
+    crate::functions::polynomial_ast::factor_terms_ast(std::slice::from_ref(e))
+      .ok()
+      .filter(|f| collect_additive_terms(f).len() < 2)
+  }
+  fn formed(e: &Expr) -> Expr {
+    match e {
+      Expr::List(items) => {
+        Expr::List(items.iter().map(formed).collect::<Vec<_>>().into())
+      }
+      Expr::Rule {
+        pattern,
+        replacement,
+      } => crate::helpers::rule_expr(
+        pattern.as_ref().clone(),
+        value_form(replacement).unwrap_or_else(|| (**replacement).clone()),
+      ),
+      _ => value_form(e).unwrap_or_else(|| e.clone()),
+    }
+  }
+  // A solution for some of the variables in terms of the others stays.
+  let wanted = match args.get(1) {
+    Some(Expr::List(vars)) => vars.len(),
+    _ => 1,
+  };
+  match &solved {
+    Expr::List(solutions)
+      if solutions
+        .iter()
+        .all(|s| !matches!(s, Expr::List(rules) if rules.len() < wanted)) =>
+    {
+      formed(&solved)
+    }
+    _ => solved,
+  }
+}
+
 /// `Solve[quadratic, x]` as the user reads it: see
 /// [`stable_quadratic_roots`].
 pub(crate) fn without_cancellation(args: &[Expr], solved: Expr) -> Expr {

@@ -667,12 +667,7 @@ fn pattern_specificity_score(
   // literal among blanks (`f[l_, None, o___]`) only counts as one more
   // constraint below, or it would tie with `f[{}, None, o___]` and leave
   // the order to the definitions'.
-  let is_literal = !conditions.is_empty()
-    && conditions.iter().all(|c| {
-      c.as_ref()
-        .is_some_and(|c| condition_is_literal_arg(params, c))
-    });
-  if is_literal {
+  if has_only_literals(params, conditions) {
     return 0;
   }
   // Use the maximum blank_type as primary score (higher = less specific),
@@ -782,6 +777,15 @@ fn pattern_specificity_score(
     .count() as u32;
   // Score: higher blank_type dominates, head/condition constraints reduce score
   level.saturating_sub(head_bonus + cond_bonus + rule_cond_bonus + repeat_bonus)
+}
+
+/// Whether every argument of a rule is a literal (`f[0, "a"]`).
+fn has_only_literals(params: &[String], conditions: &[Option<Expr>]) -> bool {
+  !conditions.is_empty()
+    && conditions.iter().all(|c| {
+      c.as_ref()
+        .is_some_and(|c| condition_is_literal_arg(params, c))
+    })
 }
 
 /// Whether a rule carries a user-written `/;` guard, as opposed to only the
@@ -1491,7 +1495,21 @@ pub fn rule_dominates(
     {
       return false;
     }
-    return pattern_specificity_score(a_params, a_bt, a_heads, a_conds, a_body)
+    let a_score =
+      pattern_specificity_score(a_params, a_bt, a_heads, a_conds, a_body);
+    // Definitions for different numbers of arguments have nothing in common;
+    // only one without any pattern still goes ahead.
+    let fixed = |bt: &[u8], defaults: &[Option<Expr>]| {
+      bt.iter().all(|b| *b <= 1) && defaults.iter().all(Option::is_none)
+    };
+    if !has_only_literals(a_params, a_conds)
+      && a_params.len() != b_params.len()
+      && fixed(a_bt, a_defaults)
+      && fixed(b_bt, b_defaults)
+    {
+      return false;
+    }
+    return a_score
       < pattern_specificity_score(b_params, b_bt, b_heads, b_conds, b_body);
   }
   if !positions_cover(&b_pos, &a_pos) {

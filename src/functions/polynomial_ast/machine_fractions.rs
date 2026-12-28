@@ -292,3 +292,85 @@ pub(super) fn machine_monic(e: &Expr) -> Option<Expr> {
   let (taken, sum) = machine_sum(e, true, true)?;
   Some(unevaluated("Times", &[Expr::Real(taken?), sum]))
 }
+
+/// The partial fractions of a machine-number polynomial in one variable over
+/// a linear one: `(x + 1.5)/(3 - 2 x)` is `-0.5 - 1.5/(-1.5 + 1.*x)`.
+pub(crate) fn machine_linear_apart(
+  e: &Expr,
+  variable: Option<&Expr>,
+) -> Option<Expr> {
+  if !contains_inexact(e) {
+    return None;
+  }
+  let (num, den) = super::together::extract_num_den(e);
+  let var = super::find_single_variable(&den)?;
+  if variable.is_some_and(|v| !matches!(v, Expr::Identifier(n) if *n == var)) {
+    return None;
+  }
+  let coefficients = |p: &Expr| -> Option<Vec<f64>> {
+    if !is_polynomial(p, &var) {
+      return None;
+    }
+    let list = crate::evaluator::evaluate_function_call_ast(
+      "CoefficientList",
+      &[p.clone(), Expr::Identifier(var.clone())],
+    )
+    .ok()?;
+    match &list {
+      Expr::List(items) => items.iter().map(value).collect(),
+      _ => None,
+    }
+  };
+  let below = coefficients(&den)?;
+  let [offset, slope] = below[..] else {
+    return None;
+  };
+  let mut rest = coefficients(&num)?;
+  // The denominator is monic, and synthetic division by it gives the
+  // polynomial part.
+  let shift = offset / slope;
+  let mut quotient = vec![0.0; rest.len().saturating_sub(1)];
+  for c in &mut rest {
+    *c /= slope;
+  }
+  for i in (1..rest.len()).rev() {
+    quotient[i - 1] = rest[i];
+    rest[i - 1] -= shift * rest[i];
+  }
+  let x = Expr::Identifier(var);
+  let mut terms: Vec<Expr> = quotient
+    .into_iter()
+    .enumerate()
+    .filter(|(_, c)| *c != 0.0)
+    .map(|(i, c)| match i {
+      0 => Expr::Real(c),
+      1 => unevaluated("Times", &[Expr::Real(c), x.clone()]),
+      _ => unevaluated(
+        "Times",
+        &[Expr::Real(c), pow2(x.clone(), Expr::Integer(i as i128))],
+      ),
+    })
+    .collect();
+  let remainder = *rest.first()?;
+  if remainder != 0.0 {
+    let monic = unevaluated(
+      "Plus",
+      &[
+        Expr::Real(shift),
+        unevaluated("Times", &[Expr::Real(1.0), x]),
+      ],
+    );
+    terms.push(unevaluated(
+      "Times",
+      &[
+        Expr::Real(remainder),
+        unevaluated("Power", &[monic, Expr::Integer(-1)]),
+      ],
+    ));
+  }
+  Some(match terms.len() {
+    0 => Expr::Real(0.0),
+    1 => terms.remove(0),
+    _ => unevaluated("Plus", &terms),
+  })
+}

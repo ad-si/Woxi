@@ -4680,7 +4680,15 @@ fn cdf_log_series(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
     "Beta",
     vec![t, plus2(int(1), call1("Floor", x.clone())), int(0)],
   );
-  let value = plus2(int(1), div2(beta, log_1mt));
+  // At a number everything is over the common logarithm.
+  let value = if crate::functions::predicate_ast::is_numeric_q(&x)
+    && crate::functions::predicate_ast::is_numeric_q(&dargs[0])
+  {
+    let log = eval(&neg(log_1mt))?;
+    div2(plus2(neg(beta), log.clone()), log)
+  } else {
+    plus2(int(1), div2(beta, log_1mt))
+  };
   let cond = comparison(x, ComparisonOp::GreaterEqual, int(1));
   eval(&piecewise(vec![(value, cond)], int(0)))
 }
@@ -17882,8 +17890,7 @@ pub fn rice_mean_variance(
       }
     };
     let sum = plus(vec![sum_term(qd + pn, 0), sum_term(pn, 1)]);
-    // Mean = (b/q) Sqrt[Pi/2] sum / e^(k/2), assembled raw so the
-    // factored sum is not re-canonicalized
+    // Mean = (b/q) Sqrt[Pi/2] sum / e^(k/2)
     let r = eval(&div2(b.clone(), int(qd)))?;
     let (rn, rd) = match &r {
       Expr::Integer(v) => (*v, 1i128),
@@ -17908,27 +17915,17 @@ pub fn rice_mean_variance(
     } else {
       eval(&times2(int(rd), e_half))?
     };
-    // Single-factor denominators print without parentheses
-    let den_str = expr_to_string(&denominator);
-    let den_str = if den_str.contains('*') {
-      format!("({den_str})")
-    } else {
-      den_str
-    };
-    let mean =
-      Expr::Raw(format!("({})/{}", expr_to_string(&numerator), den_str));
+    let mean = eval(&div2(numerator, denominator))?;
     // Var = base - Pi sum^2 / (q^2 2 e^k / b^2)
     let base = eval(&plus2(square(a), times2(int(2), square(b))))?;
     let denom = eval(&div2(
       times2(int(2 * qd * qd), pow2(e(), k.clone())),
       square(b),
     ))?;
-    let var = Expr::Raw(format!(
-      "{} - (Pi*({})^2)/({})",
-      expr_to_string(&base),
-      expr_to_string(&sum),
-      expr_to_string(&denom)
-    ));
+    let var = eval(&minus2(
+      base,
+      div2(times2(const_expr("Pi"), pow2(sum, int(2))), denom),
+    ))?;
     return Ok((mean, var));
   }
   // Symbolic: LaguerreL[1/2, -a^2/(2 b^2)]

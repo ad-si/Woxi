@@ -18604,6 +18604,13 @@ pub fn interpolation_ast(
   let is_pair_format = matches!(first, Expr::List(items) if items.len() == 2);
 
   if is_pair_format {
+    // (A longer item among the pairs has no meaning here.)
+    if data_list
+      .iter()
+      .any(|item| !matches!(item, Expr::List(pair) if pair.len() == 2))
+    {
+      return Ok(unevaluated(head, args));
+    }
     // {{x1, y1}, {x2, y2}, ...}
     for item in data_list {
       let (x, y) = extract_point(item)?;

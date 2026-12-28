@@ -139,6 +139,15 @@ crate::syntax::MessagePiece::Text(" instead. $MaxPrecision = Infinity specifies 
 /// a zero whose accuracy is -Log10 of its absolute value (`N[Pi, 0]` is
 /// ``0``-0.497…``). An exact zero stays exact.
 fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
+  // The magnitudes are read off a value of a few more digits than a
+  // machine number has.
+  let value = n_eval_arbitrary_precision_form(expr, 20.0)?;
+  Ok(only_magnitudes(value))
+}
+
+/// Every arbitrary-precision number of `e` as a zero with the accuracy of its
+/// magnitude.
+fn only_magnitudes(e: Expr) -> Expr {
   fn zero(e: Expr) -> Expr {
     match &e {
       Expr::BigFloat(..) | Expr::Real(_) => {
@@ -179,10 +188,7 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
       _ => e,
     }
   }
-  // The magnitudes are read off a value of a few more digits than a
-  // machine number has.
-  let value = n_eval_arbitrary_precision_form(expr, 20.0)?;
-  Ok(zero(value))
+  zero(e)
 }
 
 /// `Log10` of the absolute value of a stored digit string, rounded once
@@ -190,7 +196,7 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
 /// themselves: the machine number nearest the value and then the platform's
 /// `log10` round twice, which leaves the last digit off on some systems
 /// (`N[1/3, 0]`). `None` for a zero.
-fn log10_abs_of_digits(digits: &str) -> Option<f64> {
+pub(super) fn log10_abs_of_digits(digits: &str) -> Option<f64> {
   use astro_float::RoundingMode;
   let abs_digits = digits.strip_prefix('-').unwrap_or(digits);
   let mantissa = split_compact_digits(abs_digits)
@@ -2213,6 +2219,22 @@ pub fn set_precision_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && v > 0.0
       {
         v
+      } else if try_eval_to_f64(other).is_some() {
+        // No precision at all leaves the magnitude of each number.
+        if !matches!(other, Expr::Integer(0) | Expr::Real(0.0)) {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "SetPrecision::precsm: Requested precision ",
+            other,
+            " is smaller than $MinPrecision. Using $MinPrecision instead.",
+          ));
+        }
+        let digits = crate::evaluator::evaluate_function_call_ast(
+          "SetPrecision",
+          &[expr.clone(), Expr::Integer(20)],
+        )?;
+        return crate::evaluator::evaluate_expr_to_expr(&only_magnitudes(
+          digits,
+        ));
       } else {
         return Ok(unevaluated("SetPrecision", args));
       }
