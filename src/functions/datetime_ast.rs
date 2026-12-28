@@ -166,9 +166,13 @@ pub fn day_count_weekday_ast(
   d2: &Expr,
   weekday: &Expr,
 ) -> Option<Expr> {
-  let target = match weekday {
-    Expr::Identifier(s) | Expr::String(s) => weekday_index(s)?,
-    _ => return None,
+  let targets = match weekday {
+    Expr::List(_) => None,
+    _ => day_type_indices(weekday),
+  };
+  let Some(targets) = targets else {
+    unknown_day_type("DayCount", weekday);
+    return None;
   };
   let ymd = |e: &Expr| -> Option<(i64, i64, i64)> {
     let c = extract_date_components(e)?;
@@ -191,14 +195,19 @@ pub fn day_count_weekday_ast(
   };
   let n = hi - lo; // number of days in (lo, hi]
   // Count k in [1, n] with (lo_dow + k) ≡ target (mod 7), i.e. k ≡ r (mod 7).
-  let r = ((target - lo_dow) % 7 + 7) % 7;
-  let count = if r == 0 {
-    n / 7
-  } else if r <= n {
-    (n - r) / 7 + 1
-  } else {
-    0
-  };
+  let count: i64 = targets
+    .iter()
+    .map(|target| {
+      let r = (target - lo_dow).rem_euclid(7);
+      if r == 0 {
+        n / 7
+      } else if r <= n {
+        (n - r) / 7 + 1
+      } else {
+        0
+      }
+    })
+    .sum();
   Some(Expr::Integer(count as i128))
 }
 
@@ -514,6 +523,10 @@ pub(crate) fn extract_date_components(expr: &Expr) -> Option<Vec<f64>> {
       for item in items {
         let evaluated = crate::evaluator::evaluate_expr_to_expr(item).ok()?;
         match &evaluated {
+          // Only a day and the parts after it can be fractions.
+          Expr::Real(f) if components.len() < 2 && f.fract() != 0.0 => {
+            return None;
+          }
           // Components travel as f64; one beyond 2^53 would silently lose
           // digits (and a year that large saturates the day arithmetic), so
           // such a date is not read at all.
@@ -1095,6 +1108,12 @@ fn local_time_zone_hours() -> Option<f64> {
 /// DateList[{y,m,d,...}] — normalize a date list
 /// DateList["string"] — parse a date string
 pub fn date_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  date_list(args, true)
+}
+
+/// [`date_list_ast`] for a call of `DateList` itself, which reports what it
+/// cannot read (unless `quiet`).
+pub fn date_list(args: &[Expr], quiet: bool) -> Result<Expr, InterpreterError> {
   // `TimeZone -> tz` expresses the date (read in $TimeZone) in zone `tz`.
   if let Some((last, rest)) = args.split_last()
     && let Expr::Rule {
@@ -1103,7 +1122,7 @@ pub fn date_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } = last
     && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "TimeZone")
   {
-    let date = date_list_ast(rest)?;
+    let date = date_list(rest, quiet)?;
     let target = crate::evaluator::evaluate_expr_to_expr(replacement)?;
     let Some(local) = local_time_zone_hours() else {
       return Ok(unevaluated("DateList", args));
@@ -1141,7 +1160,24 @@ pub fn date_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return absolute_time_ast(&[]).and_then(|t| date_list_ast(&[t]));
   }
 
+  let unreadable = || {
+    if quiet {
+      return Ok(call1("DateList", arg.clone()));
+    }
+    crate::emit_message(&crate::syntax::format_message_slots(
+      if matches!(&arg, Expr::String(_)) {
+        "DateList::str: String {} cannot be interpreted as a date in format \
+         Automatic."
+      } else {
+        "DateList::arg: Argument {} cannot be interpreted as a date or time \
+         input."
+      },
+      &[&arg],
+    ));
+    Ok(call1("DateList", arg.clone()))
+  };
   match &arg {
+    Expr::List(items) if items.len() > 6 => unreadable(),
     Expr::Integer(n) => {
       let (y, m, d, h, min, sec) = absolute_seconds_to_date(*n as f64);
       Ok(make_date_list(y, m, d, h, min, sec))
@@ -1174,8 +1210,9 @@ pub fn date_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           if let Some((y, m, d)) = parse_date_with_format(date_str, &format) {
             return Ok(make_date_list(y, m, d, 0, 0, 0.0));
           }
+          return Ok(call1("DateList", arg));
         }
-        Ok(call1("DateList", arg))
+        unreadable()
       }
     }
     Expr::String(s) => {
@@ -1201,7 +1238,7 @@ pub fn date_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some((y, m, d)) = parse_date_string(s) {
         Ok(make_date_list(y, m, d, 0, 0, 0.0))
       } else {
-        Ok(call1("DateList", arg))
+        unreadable()
       }
     }
     Expr::FunctionCall {
@@ -1214,7 +1251,7 @@ pub fn date_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Ok(call1("DateList", arg))
       }
     }
-    _ => Ok(call1("DateList", arg)),
+    _ => unreadable(),
   }
 }
 
@@ -2047,10 +2084,7 @@ pub fn date_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         std::slice::from_ref(e),
       )
     };
-    let start = crate::evaluator::evaluate_function_call_ast(
-      "DateList",
-      std::slice::from_ref(&whole),
-    )?;
+    let start = date_list_ast(std::slice::from_ref(&whole))?;
     let moved = date_plus_ast(&[start, delta_arg.clone()])?;
     if !matches!(moved, Expr::List(_)) {
       return Ok(call("DatePlus", vec![date_arg, delta_arg]));
@@ -2515,7 +2549,14 @@ fn is_uninterpretable_date_spec(e: &Expr) -> bool {
     | Expr::Function { .. }
     | Expr::NamedFunction { .. } => true,
     // A date list names at least its year.
-    Expr::List(items) => items.is_empty(),
+    Expr::List(items) => {
+      items.is_empty()
+        || items.iter().any(|i| {
+          crate::functions::predicate_ast::is_numeric_q(i)
+            && !crate::syntax::contains_inexact(i)
+            && crate::functions::math_ast::expr_to_rational(i).is_none()
+        })
+    }
     Expr::Identifier(name) => {
       !matches!(name.as_str(), "Today" | "Now" | "Yesterday" | "Tomorrow")
     }
@@ -3517,7 +3558,7 @@ pub fn date_value_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // A number is an absolute time.
   let resolved = if matches!(&args[0], Expr::Integer(_) | Expr::Real(_)) {
-    crate::evaluator::evaluate_function_call_ast("DateList", &args[..1])
+    date_list_ast(&args[..1])
       .ok()
       .filter(|d| matches!(d, Expr::List(_)))
   } else {
@@ -3736,10 +3777,7 @@ pub fn day_round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ) && let Some(secs) =
       crate::functions::math_ast::try_eval_to_f64(&args[0])
     {
-      crate::evaluator::evaluate_function_call_ast(
-        "DateList",
-        &[Expr::Real(secs)],
-      )?
+      date_list_ast(&[Expr::Real(secs)])?
     } else {
       args[0].clone()
     };
@@ -4219,6 +4257,32 @@ pub fn day_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// "BusinessDay"), which cannot be reproduced without that data. Producing a
 /// non-holiday-aware result would diverge from wolframscript.
 /// Map a weekday symbol name to `day_of_week`'s index (0=Monday … 6=Sunday).
+/// The days of the week of a day type, `Monday` being 0: a day, or the
+/// strings `"Weekday"` and `"Weekend"`.
+fn day_type_indices(kind: &Expr) -> Option<Vec<i64>> {
+  match kind {
+    Expr::String(s) if s == "Weekday" => Some((0..5).collect()),
+    Expr::String(s) if s == "Weekend" => Some(vec![5, 6]),
+    Expr::Identifier(s) | Expr::Constant(s) | Expr::String(s) => {
+      weekday_index(s).map(|i| vec![i])
+    }
+    Expr::List(items) => {
+      let days: Option<Vec<Vec<i64>>> =
+        items.iter().map(day_type_indices).collect();
+      Some(days?.concat())
+    }
+    _ => None,
+  }
+}
+
+fn unknown_day_type(head: &str, kind: &Expr) {
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{head}::dtype: Unrecognized day type specification "),
+    kind,
+    ".",
+  ));
+}
+
 pub(crate) fn weekday_index(name: &str) -> Option<i64> {
   match name {
     "Monday" => Some(0),
@@ -4241,25 +4305,11 @@ pub fn day_range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `DayRange[start, end, Sunday]`.
   let weekday_filter: Option<Vec<i64>> = if args.len() == 3 {
     let spec = crate::evaluator::evaluate_expr_to_expr(&args[2])?;
-    let names: Vec<&Expr> = match &spec {
-      Expr::List(items) => items.iter().collect(),
-      other => vec![other],
+    let Some(days) = day_type_indices(&spec) else {
+      unknown_day_type("DayRange", &spec);
+      return Ok(unevaluated("DayRange", args));
     };
-    let mut idxs = Vec::new();
-    for e in names {
-      match e {
-        Expr::Identifier(n) | Expr::Constant(n) => match weekday_index(n) {
-          Some(i) => idxs.push(i),
-          None => {
-            return Ok(unevaluated("DayRange", args));
-          }
-        },
-        _ => {
-          return Ok(unevaluated("DayRange", args));
-        }
-      }
-    }
-    Some(idxs)
+    Some(days)
   } else {
     None
   };
@@ -4669,6 +4719,18 @@ pub fn julian_date_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ]));
   };
 
+  if let Some(option) = args.iter().skip(1).find(|a| {
+    matches!(a, Expr::Rule { pattern, .. }
+      if matches!(pattern.as_ref(), Expr::Identifier(_)))
+  }) && let Expr::Rule { pattern, .. } = option
+  {
+    crate::emit_message(&format!(
+      "JulianDate::optx: Unknown option {} in {}.",
+      crate::syntax::expr_to_output(pattern),
+      crate::syntax::expr_to_output(&unevaluated(args))
+    ));
+    return Ok(unevaluated(args));
+  }
   // JulianDate["variant", date]: the Julian date less the variant's epoch;
   // an unknown variant holds the call silently.
   if let [Expr::String(variant), date] = args {
@@ -4689,10 +4751,7 @@ pub fn julian_date_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         _ => unevaluated(args),
       });
     }
-    let list = crate::evaluator::evaluate_function_call_ast(
-      "DateList",
-      std::slice::from_ref(&args[0]),
-    )?;
+    let list = date_list_ast(std::slice::from_ref(&args[0]))?;
     if matches!(list, Expr::List(_)) {
       return julian_date_ast(&[list]);
     }
@@ -5924,6 +5983,10 @@ pub fn from_julian_date_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// period — by default `tmax - tmin` — has to be a finite positive number,
 /// else `Clock::period` is reported (the value is still `tmin`). An iterator
 /// of the wrong length reports `Clock::vals` and stays unevaluated.
+///
+/// While a live widget runs its body it says how long the clock has been
+/// going ([`crate::set_clock_time`]); the clock then shows where it has got
+/// to in its cycle, and asks to be shown again.
 pub fn clock_ast(args: &[Expr]) -> Option<Expr> {
   let (tmin, tmax) = match args.first() {
     None => (Expr::Integer(0), Expr::Integer(1)),
@@ -5943,7 +6006,7 @@ pub fn clock_ast(args: &[Expr]) -> Option<Expr> {
   let period = match args.get(1) {
     Some(p) => p.clone(),
     None => crate::functions::math_ast::plus_ast(&[
-      tmax,
+      tmax.clone(),
       crate::functions::math_ast::times_ast(&[Expr::Integer(-1), tmin.clone()])
         .ok()?,
     ])
@@ -5959,6 +6022,23 @@ pub fn clock_ast(args: &[Expr]) -> Option<Expr> {
       &numeric,
       " is not a finite positive number.",
     ));
+  } else if let Some(elapsed) = crate::clock_time() {
+    let number = crate::functions::math_ast::try_eval_to_f64;
+    let step = match args.first() {
+      Some(Expr::List(items)) => items.get(2).and_then(number),
+      _ => None,
+    };
+    if let (Some(lo), Some(hi), Some(period)) =
+      (number(&tmin), number(&tmax), number(&numeric))
+    {
+      crate::request_timed_refresh(0.0);
+      let along = (hi - lo) * (elapsed / period).rem_euclid(1.0);
+      let along = match step {
+        Some(dt) if dt != 0.0 => (along / dt).floor() * dt,
+        _ => along,
+      };
+      return Some(Expr::Real(lo + along));
+    }
   }
   Some(tmin)
 }
