@@ -14008,6 +14008,21 @@ mod tests {
     );
   }
 
+  /// A bare `{var, ControlType -> None}` listed before a visible control for
+  /// the same variable only declares it: the control still starts at its
+  /// first choice, so a part assignment indexed by it works. Regression: the
+  /// hidden spec seeded the control with `Null`.
+  #[test]
+  fn bare_hidden_spec_before_visible_control_keeps_its_default() {
+    let code = r#"Manipulate[
+      list = Table[0, {3}]; list[[k]] = 5; {k, list},
+      {k, ControlType -> None}, {k, {2, 3}}]"#;
+    let expr =
+      woxi::interpret_to_expr(code).expect("Manipulate should parse and hold");
+    let state = ManipulateState::from_expr(&expr).expect("state should build");
+    assert_eq!(state.check_render().unwrap().result, "{2, {0, 5, 0}}");
+  }
+
   /// A two-player board game laid out as a `GraphicsGrid` of
   /// A `ClickPane` as the whole Manipulate body (a board painted by
   /// clicking it): the picture must offer a click region whose coordinates

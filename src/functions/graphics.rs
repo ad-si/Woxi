@@ -70407,10 +70407,13 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           renames.push((orig_form.clone(), synth.clone()));
         }
         // A bare `{var, ControlType -> None}` (no initial value, no domain)
-        // after a visible control for the same variable only declares that
-        // the variable exists; it must not reset the control's value to
-        // `Null`.
-        if controls.iter().any(|prev| prev.name() == name)
+        // next to a visible control for the same variable — before or after
+        // it — only declares that the variable exists; it must neither reset
+        // the control's value to `Null` nor seed a later control with it.
+        if (controls.iter().any(|prev| prev.name() == name)
+          || arg_items
+            .iter()
+            .any(|other| declares_visible_control(other, &name)))
           && let Expr::List(items) = &spec
           && matches!(items.first(), Some(Expr::Identifier(_)))
           && items[1..].iter().all(|it| {
@@ -71512,6 +71515,22 @@ fn seed_bare_control_from_hidden_state(
   let mut seeded: Vec<Expr> = items.iter().cloned().collect();
   seeded[0] = Expr::List(vec![Expr::Identifier(name.clone()), init].into());
   Expr::List(seeded.into())
+}
+
+/// Whether `spec` is a control spec that draws a widget for `name`:
+/// `{name, …}` or `{{name, …}, …}` without `ControlType -> None`.
+fn declares_visible_control(spec: &Expr, name: &str) -> bool {
+  let Expr::List(items) = spec else {
+    return false;
+  };
+  let names_it = match items.first() {
+    Some(Expr::Identifier(n)) => n == name,
+    Some(Expr::List(head)) => {
+      matches!(head.first(), Some(Expr::Identifier(n)) if n == name)
+    }
+    _ => false,
+  };
+  names_it && items.len() > 1 && !spec_hides_control(items)
 }
 
 fn is_control_type_marker(item: &Expr) -> bool {

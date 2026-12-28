@@ -12987,9 +12987,12 @@ pub(crate) fn generate_bar_svg(
     };
     let total = (data_hi - data_lo) / (1.0 - pad_lo - pad_hi);
     (data_lo - pad_lo * total, data_hi + pad_hi * total)
+  } else if data_hi <= 0.0 {
+    // Every bar has height 0: like any degenerate value range, it is
+    // widened to -1 .. 1 around the axis.
+    (-1.0, 1.0)
   } else {
     let y_max_auto = data_hi * (1.0 + 0.05 / 0.93);
-    let y_max_auto = if y_max_auto <= 0.0 { 1.0 } else { y_max_auto };
     // Under an explicit bottom `ImagePadding` the range's lower
     // `Scaled[0.02]` is part of the plotting area, which the padding
     // surrounds: the value axis runs on below the bars' baseline.

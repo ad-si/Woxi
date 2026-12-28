@@ -4563,6 +4563,10 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
   if let Some(formatted) = user_format(expr, "StandardForm") {
     return expr_to_box_form(&formatted);
   }
+  if let Some(shown) = crate::functions::combinatorica_graph::display_form(expr)
+  {
+    return expr_to_box_form(&shown);
+  }
   user_boxes(expr, "StandardForm").unwrap_or_else(|| default_box_form(expr))
 }
 

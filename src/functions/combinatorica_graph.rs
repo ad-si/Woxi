@@ -1266,6 +1266,92 @@ pub fn to_system_graph(expr: &Expr) -> Option<Expr> {
   })
 }
 
+/// How the package displays a graph outside `InputForm`/`FullForm`:
+/// `⁃Graph:<edges, vertices, Undirected>⁃` (or `Directed` for a graph with
+/// `EdgeDirection -> True`), as the text `SequenceForm` would make of it.
+/// `None` for anything that is not a `Graph[edges, vertices, opts…]`.
+pub fn display_form(expr: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = expr else {
+    return None;
+  };
+  if name != GRAPH || args.len() < 2 {
+    return None;
+  }
+  let (Expr::List(edges), Expr::List(vertices)) = (&args[0], &args[1]) else {
+    return None;
+  };
+  let directed = option(&args[2..], "EdgeDirection")
+    .is_some_and(|d| matches!(d, Expr::Identifier(t) if t == "True"));
+  Some(Expr::Raw(format!(
+    "\u{2043}Graph:<{}, {}, {}>\u{2043}",
+    edges.len(),
+    vertices.len(),
+    if directed { "Directed" } else { "Undirected" }
+  )))
+}
+
+/// `expr` with every graph in it replaced by its [`display_form`], or `None`
+/// when it holds no graph.
+pub fn with_display_forms(expr: &Expr) -> Option<Expr> {
+  if let Some(shown) = display_form(expr) {
+    return Some(shown);
+  }
+  let map_all = |items: &[Expr]| -> Option<Vec<Expr>> {
+    let mapped: Vec<Option<Expr>> =
+      items.iter().map(with_display_forms).collect();
+    mapped.iter().any(Option::is_some).then(|| {
+      mapped
+        .into_iter()
+        .zip(items)
+        .map(|(m, orig)| m.unwrap_or_else(|| orig.clone()))
+        .collect()
+    })
+  };
+  match expr {
+    Expr::List(items) => map_all(items).map(|v| Expr::List(v.into())),
+    // These show the expression itself.
+    Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "InputForm" | "FullForm" | "TreeForm") =>
+    {
+      None
+    }
+    Expr::FunctionCall { name, args } => {
+      map_all(args).map(|args| Expr::FunctionCall {
+        name: name.clone(),
+        args: args.into(),
+      })
+    }
+    Expr::Rule {
+      pattern,
+      replacement,
+    } => {
+      let p = with_display_forms(pattern);
+      let r = with_display_forms(replacement);
+      (p.is_some() || r.is_some()).then(|| Expr::Rule {
+        pattern: Box::new(p.unwrap_or_else(|| (**pattern).clone())),
+        replacement: Box::new(r.unwrap_or_else(|| (**replacement).clone())),
+      })
+    }
+    _ => None,
+  }
+}
+
+/// Whether `expr` mentions the package's `Graph` head anywhere: a cheap
+/// test before [`with_display_forms`] rebuilds it.
+pub fn mentions_graph(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, args } => {
+      name == GRAPH || args.iter().any(mentions_graph)
+    }
+    Expr::List(items) => items.iter().any(mentions_graph),
+    Expr::Rule {
+      pattern,
+      replacement,
+    } => mentions_graph(pattern) || mentions_graph(replacement),
+    _ => false,
+  }
+}
+
 pub fn combinatorica_graph_ast(
   name: &str,
   args: &[Expr],
