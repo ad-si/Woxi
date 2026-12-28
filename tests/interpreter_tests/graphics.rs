@@ -47319,6 +47319,37 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn graphics_text_draws_the_content_of_nested_hover_wrappers() {
+      // A `Mouseover` or `StatusArea` nested inside a label's `Style`,
+      // `Framed` or `Row` shows only its content, as a `Tooltip` does:
+      // the label read `Mouseover[3, hovered]` instead of `3`.
+      for (label, shown) in [
+        ("Style[Mouseover[3, \"hovered\"], 18]", ">3</text>"),
+        ("Framed[Mouseover[3, \"hovered\"]]", ">3</text>"),
+        (
+          "Framed[Style[Row[{\" \", Mouseover[3, \"hovered\"], \" \"}], 18], \
+           RoundingRadius -> 20]",
+          "> 3 </text>",
+        ),
+        ("Row[{\"p\", StatusArea[3, \"hovered\"]}]", ">p3</text>"),
+      ] {
+        let svg = export_svg(&format!("Graphics[Text[{label}, {{0, 0}}]]"));
+        assert!(!svg.contains("Mouseover"), "{label}: {svg}");
+        assert!(!svg.contains("StatusArea"), "{label}: {svg}");
+        assert!(!svg.contains("hovered"), "{label}: {svg}");
+        assert!(svg.contains(shown), "{label}: {svg}");
+      }
+      // A `Row` item's styled hover wrapper keeps its style.
+      let svg = export_svg(
+        "Graphics[Text[Row[{\"a\", Style[Mouseover[1, \"x\"], Red]}], {0, 0}]]",
+      );
+      assert!(
+        svg.contains(">a<tspan fill=\"rgb(255,0,0)\">1</tspan></text>"),
+        "{svg}"
+      );
+    }
+
+    #[test]
     fn array_plot_embeds_a_large_grid_as_one_image() {
       // Regression: every cell of a large grid became its own `<rect>`, so
       // a 291x580 cellular automaton evolution exported a 15 MB SVG of 169k
