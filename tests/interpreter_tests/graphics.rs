@@ -33172,6 +33172,43 @@ mod plot3d {
       assert!(width > 250.0 && width < 400.0, "{width}");
     }
 
+    // A `Graphics` marker's own absolute widths (`Thick`, `Thickness[…]`
+    // of a named size, `AbsoluteThickness`, `AbsolutePointSize`) stay that
+    // many points however far the inset is scaled down, like the 2 pt
+    // default line (they used to shrink with the picture).
+    #[test]
+    fn list_plot_graphics_marker_keeps_absolute_widths() {
+      let marker_width = |marker: &str| -> f64 {
+        let svg = export_svg(&format!(
+          "ListPlot[{{1, 2}}, PlotMarkers -> Graphics[{{{marker}}}]]"
+        ));
+        let inset = svg.split("<svg x=").nth(1).expect("inset marker");
+        inset
+          .split("stroke-width=\"")
+          .nth(1)
+          .and_then(|s| s.split('"').next())
+          .and_then(|s| s.parse().ok())
+          .unwrap_or_else(|| panic!("{svg}"))
+      };
+      let line = "Line[{{-1, 0}, {1, 0}}]";
+      let default = marker_width(line);
+      let ratio = |directive: &str| {
+        marker_width(&format!("{directive}, {line}")) / default
+      };
+      // `Thick` is a 2 pt line, the inset's default width.
+      assert!((ratio("Thick") - 1.0).abs() < 1e-6);
+      assert!((ratio("Thickness[Large]") - 1.0).abs() < 1e-6);
+      assert!((ratio("Thickness[Small]") - 0.25).abs() < 1e-6);
+      assert!((ratio("AbsoluteThickness[5]") - 2.5).abs() < 1e-6);
+      assert!(
+        (marker_width(&format!("Style[{line}, AbsoluteThickness[4]]"))
+          / default
+          - 2.0)
+          .abs()
+          < 1e-6
+      );
+    }
+
     // Geometric glyph markers are drawn as WL's font draws them: `●` at the
     // default size 10 is a 3.17 pt disk just below the point (it used to
     // be a small sans-serif glyph above it).
@@ -57998,6 +58035,53 @@ mod graphics_grid {
     assert_eq!(cells.len(), 2, "{svg}");
     assert!((cells[0][2] - 300.0).abs() <= 1.0, "{svg}");
     assert!((cells[1][2] - 300.0).abs() <= 1.0, "{svg}");
+  }
+
+  /// The plotting areas of the plots of a `GraphicsColumn` line up even
+  /// when their tick labels and `AxesLabel`s need different room: every
+  /// plot gets the widest left and right padding of the column.
+  #[test]
+  fn graphics_column_lines_up_plotting_areas() {
+    // The x position and length of the y axis (the longest vertical line)
+    // of every cell, and its width.
+    fn y_axes(svg: &str) -> Vec<(f64, f64)> {
+      let attr = |tag: &str, name: &str| -> f64 {
+        let key = format!(" {name}=\"");
+        let start = tag.find(&key).unwrap() + key.len();
+        let end = start + tag[start..].find('"').unwrap();
+        tag[start..end].parse().unwrap()
+      };
+      svg
+        .split("<svg x=")
+        .skip(1)
+        .map(|cell| {
+          cell
+            .split("<line")
+            .skip(1)
+            .map(|l| &l[..l.find('>').unwrap()])
+            .filter(|l| attr(l, "x1") == attr(l, "x2"))
+            .map(|l| (attr(l, "x1"), (attr(l, "y2") - attr(l, "y1")).abs()))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap()
+        })
+        .collect()
+    }
+    for column in [
+      "GraphicsColumn[{Plot[10^6 x, {x, 0, 1}], Plot[x, {x, 0, 1}]}]",
+      "GraphicsColumn[{Plot[x, {x, 1, 2}, AxesLabel -> {\"a\", \"b\"}], \
+       Plot[x, {x, 1, 2}, AxesLabel -> {\"a much longer label\", \
+       \"a long label\"}]}, ImageSize -> 300]",
+      "GraphicsColumn[{Plot[x, {x, 0, 1}], Plot[x, {x, 0, 1}, \
+       AxesLabel -> {\"x\", \"y\"}], Plot[10^9 x, {x, 0, 1}]}]",
+    ] {
+      let svg = export_svg(column);
+      let axes = y_axes(&svg);
+      assert!(axes.len() >= 2, "{column}: {svg}");
+      for (x, len) in &axes[1..] {
+        assert!((x - axes[0].0).abs() < 1.0, "{column}: {axes:?}");
+        assert!((len - axes[0].1).abs() < 15.0, "{column}: {axes:?}");
+      }
+    }
   }
 
   /// Every plot head sizes its cell like `Plot` does. Regression: the

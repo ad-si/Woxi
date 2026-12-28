@@ -2,8 +2,9 @@
 
 # Unreleased
 
-- A script listing charges (the `2+/4+` of a tin ion) is drawn without gaps
-    around its signs, in pictures and in the labels of `Manipulate` controls.
+- A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
+    drawn as a clean stroke, where it used to be cut up by the facets of the
+    surface into short pieces with visible seams and notches. (#4371)
 - In `Graphics3D`, the outline edges of an opaque `Polygon` are drawn over a
     face in front of them only where it lies within about 1 % of the box
     diagonal, as in the Wolfram front end. They used to reach as far as a
@@ -97,6 +98,8 @@
     `r0` in the middle, turning the pie into a ring. Its chart labels keep
     the color and size of a `Style[label, color, size]` wrapper instead of
     always being drawn in the default gray at 12pt.
+- A script listing charges (the `2+/4+` of a tin ion) is drawn without gaps
+    around its signs, in pictures and in the labels of `Manipulate` controls.
 - A `Manipulate` with many state variables opens faster: the source of
     each variable is parsed once and reused, instead of being parsed again
     every time the variables are bound while the controls are inspected.

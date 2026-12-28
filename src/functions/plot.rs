@@ -7260,10 +7260,14 @@ fn inject_graphics_markers(
             Expr::Real(f64::from(b) / 255.0),
           ],
         )];
+        let mut primitives = args[0].clone();
         if let Some(t) = thickness {
           content.push(call1("AbsoluteThickness", Expr::Real(t)));
+          // The marker's own absolute widths (`Thick`, `AbsoluteThickness`,
+          // `AbsolutePointSize`, …) stay that many points as well.
+          primitives = unscale_absolute_sizes(&primitives, t / 2.0);
         }
-        content.push(args[0].clone());
+        content.push(primitives);
         args[0] = Expr::List(content.into());
         Expr::FunctionCall {
           name: name.clone(),
@@ -7306,6 +7310,76 @@ fn inject_graphics_markers(
     && let Some(pos) = buf.rfind("</svg>")
   {
     buf.insert_str(pos, &out);
+  }
+}
+
+/// Multiply every absolute width in a graphic's primitives by `factor`:
+/// `AbsoluteThickness[t]`, `AbsolutePointSize[p]` and the named sizes
+/// (`Thick`, `Thickness[Large]`, `PointSize[Small]`, …, which are absolute
+/// widths too) become `AbsoluteThickness[t factor]` and
+/// `AbsolutePointSize[p factor]`. Insetting the graphic scaled by
+/// `1 / factor` then draws them at their nominal size.
+fn unscale_absolute_sizes(expr: &Expr, factor: f64) -> Expr {
+  use crate::functions::graphics::{symbolic_point_size, symbolic_thickness};
+  let thickness = |t: f64| call1("AbsoluteThickness", Expr::Real(t * factor));
+  let point_size = |p: f64| call1("AbsolutePointSize", Expr::Real(p * factor));
+  match expr {
+    Expr::Identifier(name) if name == "Thick" || name == "Thin" => {
+      symbolic_thickness(name).map_or_else(|| expr.clone(), |t| thickness(-t))
+    }
+    Expr::List(items) => Expr::List(
+      items
+        .iter()
+        .map(|e| unscale_absolute_sizes(e, factor))
+        .collect::<Vec<_>>()
+        .into(),
+    ),
+    Expr::FunctionCall { name, args } if args.len() == 1 => {
+      let named = match &args[0] {
+        Expr::Identifier(size) => Some(size.as_str()),
+        _ => None,
+      };
+      match name.as_str() {
+        "Thickness" | "AbsoluteThickness" if named.is_some() => {
+          match named.and_then(symbolic_thickness) {
+            Some(t) => thickness(-t),
+            None => expr.clone(),
+          }
+        }
+        "AbsoluteThickness" => match try_eval_to_f64(&args[0]) {
+          Some(t) => thickness(t),
+          None => expr.clone(),
+        },
+        "PointSize" | "AbsolutePointSize" if named.is_some() => {
+          match symbolic_point_size(&args[0]) {
+            Some(p) => point_size(-p),
+            None => expr.clone(),
+          }
+        }
+        "AbsolutePointSize" => match try_eval_to_f64(&args[0]) {
+          Some(p) => point_size(p),
+          None => expr.clone(),
+        },
+        "Style" | "Directive" => Expr::FunctionCall {
+          name: name.clone(),
+          args: vec![unscale_absolute_sizes(&args[0], factor)].into(),
+        },
+        _ => expr.clone(),
+      }
+    }
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Style" | "Directive") =>
+    {
+      Expr::FunctionCall {
+        name: name.clone(),
+        args: args
+          .iter()
+          .map(|e| unscale_absolute_sizes(e, factor))
+          .collect::<Vec<_>>()
+          .into(),
+      }
+    }
+    _ => expr.clone(),
   }
 }
 
@@ -8037,6 +8111,13 @@ fn generate_svg_with_options(
     }
     _ => opts,
   };
+  RESOLVED_IMAGE_PADDING.with(|r| {
+    r.set(
+      opts
+        .image_padding
+        .or(auto_padding.map(|p| [p.left, p.right, p.bottom, p.top])),
+    );
+  });
   let to_render = |v: f64| (v * sf).round().max(0.0) as u32;
   let pad = auto_padding.unwrap_or_default();
   let top_margin = to_render(pad.above()) as i32;
@@ -11782,6 +11863,24 @@ pub(crate) fn plot_source_mesh_marks(
     return Vec::new();
   }
   marks.unwrap_or_default()
+}
+
+thread_local! {
+  /// The `ImagePadding` (left, right, bottom, top, in points) the plot
+  /// rendered last was laid out with, automatic sides resolved.
+  static RESOLVED_IMAGE_PADDING: std::cell::Cell<Option<[f64; 4]>> =
+    const { std::cell::Cell::new(None) };
+}
+
+/// The `ImagePadding` (left, right, bottom, top, in points) the finished
+/// plot `source` is drawn with, its automatic sides resolved to the room
+/// its axes, frame and labels take. `None` when it cannot be drawn.
+pub(crate) fn plot_source_image_padding(
+  source: &crate::syntax::PlotSource,
+) -> Option<[f64; 4]> {
+  RESOLVED_IMAGE_PADDING.with(|r| r.set(None));
+  render_merged_plot_source(source).ok()?;
+  RESOLVED_IMAGE_PADDING.with(std::cell::Cell::take)
 }
 
 /// Render a merged `PlotSource` (from `Show`).
@@ -23219,6 +23318,15 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .plot_legends
         .push(crate::functions::graphics::traditional_legend_label(b));
     }
+  }
+  // Plain labels beyond the plotted curves are dropped: the legend has one
+  // entry per curve. An explicit `LineLegend[…]` (or other legend function)
+  // is drawn as given.
+  if !bodies.is_empty()
+    && plot_opts.legend_marker_kind == LegendMarkerKind::Automatic
+    && plot_opts.plot_legends.len() > bodies.len()
+  {
+    plot_opts.plot_legends.truncate(bodies.len());
   }
   if labels_expressions && plot_opts.plot_labels.is_empty() {
     plot_opts.plot_labels = bodies
