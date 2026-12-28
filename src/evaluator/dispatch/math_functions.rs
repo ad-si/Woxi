@@ -2269,6 +2269,26 @@ pub fn dispatch_math_functions(
     "RiemannR" if args.len() == 1 => {
       return Some(crate::functions::math_ast::riemann_r_ast(args));
     }
+    // A list of points gives a list of values.
+    "HypergeometricPFQ" | "HypergeometricPFQRegularized"
+      if args.len() == 3 && matches!(&args[2], Expr::List(_)) =>
+    {
+      let Expr::List(points) = &args[2] else {
+        unreachable!()
+      };
+      return Some(
+        points
+          .iter()
+          .map(|z| {
+            crate::evaluator::evaluate_function_call_ast(
+              name,
+              &[args[0].clone(), args[1].clone(), z.clone()],
+            )
+          })
+          .collect::<Result<Vec<_>, _>>()
+          .map(|values| Expr::List(values.into())),
+      );
+    }
     "HypergeometricPFQ" if args.len() == 3 => {
       return Some(crate::functions::math_ast::hypergeometric_pfq_ast(args));
     }

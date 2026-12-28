@@ -46,6 +46,10 @@ pub fn resultant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(unevaluated("Resultant", args));
       }
       let base = resultant_ast(&pos)?;
+      if matches!(&base, Expr::FunctionCall { name, .. } if name == "Resultant")
+      {
+        return Ok(unevaluated("Resultant", args));
+      }
       return reduce_coeffs_modulus(&base, p);
     }
   }

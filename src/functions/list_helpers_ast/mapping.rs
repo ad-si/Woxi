@@ -889,6 +889,32 @@ fn map_at_rebuilt(
     return Ok(unevaluated());
   }
 
+  // An atom has no parts.
+  if let Expr::List(steps) = pos_spec
+    && let Some(first) = steps.first()
+    && matches!(
+      list,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::Identifier(_)
+        | Expr::Constant(_)
+    )
+  {
+    let path = if matches!(first, Expr::List(_)) {
+      first
+    } else {
+      pos_spec
+    };
+    if !matches!(path, Expr::List(p) if p.is_empty()) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!("{caller}::partw: Part {{}} of {{}} does not exist."),
+        &[path, list],
+      ));
+      return Ok(unevaluated());
+    }
+  }
+
   // Paths and numbers do not go together: the first part that does not
   // exist is named, or else the whole specification.
   if let Expr::List(paths) = pos_spec

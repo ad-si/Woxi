@@ -339,6 +339,25 @@ pub fn fold_scalar_numbers(
   ))
 }
 
+/// Whether `e` is a call that may be a matrix or a vector itself, or a
+/// Listable function of one.
+pub(crate) fn is_nonthreadable(e: &Expr) -> bool {
+  use crate::evaluator::attributes::{Attributes, get_builtin_attributes};
+  match e {
+    Expr::FunctionCall { name, args } if name != "NumericArray" => {
+      let attributes = get_builtin_attributes(name);
+      attributes.contains(Attributes::NonThreadable)
+        || attributes.contains(Attributes::Listable)
+          && args.iter().any(is_nonthreadable)
+    }
+    Expr::BinaryOp { left, right, .. } => {
+      is_nonthreadable(left) || is_nonthreadable(right)
+    }
+    Expr::UnaryOp { operand, .. } => is_nonthreadable(operand),
+    _ => false,
+  }
+}
+
 /// Thread a Listable function over list arguments.
 /// Returns Some(result) if threading was applied, None otherwise.
 pub fn thread_listable(
@@ -388,6 +407,30 @@ pub fn thread_listable(
   }
   let folded = fold_scalar_numbers(name, args)?;
   let args = folded.as_deref().unwrap_or(args);
+
+  // Lists do not thread over what may be a matrix or a vector itself:
+  // `{1, 2} + Transpose[x]` stays, `{1, 2} + {3, 4} + Transpose[x]` is
+  // `{4, 6} + Transpose[x]`.
+  if args.iter().any(is_nonthreadable) {
+    if !matches!(name, "Plus" | "Times") {
+      return Ok(Some(crate::helpers::unevaluated(name, args)));
+    }
+    let (mut whole, rest): (Vec<Expr>, Vec<Expr>) =
+      args.iter().cloned().partition(is_nonthreadable);
+    whole.push(if rest.len() == 1 {
+      rest[0].clone()
+    } else {
+      crate::evaluator::evaluate_function_call_ast(name, &rest)?
+    });
+    let sorted = crate::evaluator::evaluate_function_call_ast(
+      "Sort",
+      &[Expr::List(whole.into())],
+    )?;
+    let Expr::List(operands) = &sorted else {
+      return Ok(None);
+    };
+    return Ok(Some(crate::helpers::unevaluated(name, operands)));
+  }
 
   // A `Threaded[…]` operand broadcasts right-aligned, which Plus and Times
   // implement themselves (`try_threaded_op`); splitting the lists apart here

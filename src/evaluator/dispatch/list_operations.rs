@@ -7554,6 +7554,12 @@ pub fn dispatch_list_operations(
       };
       return Some(list_helpers_ast::maximal_by_ast(&args[0], &args[1], n));
     }
+    "ArrayDepth"
+      if args.len() == 2
+        && matches!(&args[1], Expr::List(options) if options.is_empty()) =>
+    {
+      return dispatch_list_operations(name, &args[..1]);
+    }
     "ArrayDepth" if args.len() == 1 => {
       let target = numeric_array_payload(&args[0]).unwrap_or(&args[0]);
       return Some(list_helpers_ast::array_depth_ast(target));
@@ -10174,10 +10180,9 @@ pub fn dispatch_list_operations(
               name: name.clone(),
               args: vec![acc.clone(), item.clone()].into(),
             },
-            Expr::Function { body } => crate::syntax::substitute_slots(
-              body,
-              &[acc.clone(), item.clone()],
-            ),
+            Expr::Function { body } => {
+              crate::syntax::apply_slots(f, body, &[acc.clone(), item.clone()])
+            }
             _ => Expr::FunctionCall {
               name: expr_to_string(f),
               args: vec![acc.clone(), item.clone()].into(),
@@ -13869,7 +13874,7 @@ fn gather_take_list_blocks(
 /// match a position of an array with dimensions `dims`: a position list of
 /// the wrong length, or an integer index outside `-d … -1, 1 … d`. Pattern
 /// components (`_`, `i_`) and whole-position patterns are accepted.
-fn sparse_array_misplaced_rule<'a>(
+pub(crate) fn sparse_array_misplaced_rule<'a>(
   rules: &'a Expr,
   dims: &Expr,
 ) -> Option<&'a Expr> {

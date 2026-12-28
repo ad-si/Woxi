@@ -4777,7 +4777,7 @@ fn apply_pattern_test(test: &Expr, elem: &Expr) -> bool {
     }
     Expr::Function { body } => {
       let substituted =
-        crate::syntax::substitute_slots(body, std::slice::from_ref(elem));
+        crate::syntax::apply_slots(test, body, std::slice::from_ref(elem));
       evaluate_expr_to_expr(&substituted).ok()
     }
     _ => {
@@ -6383,7 +6383,7 @@ fn match_pattern_impl(
         Expr::Function { body } => {
           // Anonymous function: substitute slots in the body (not the Function wrapper)
           let substituted =
-            crate::syntax::substitute_slots(body, std::slice::from_ref(expr));
+            crate::syntax::apply_slots(test, body, std::slice::from_ref(expr));
           evaluate_expr_to_expr(&substituted).ok()
         }
         _ => {

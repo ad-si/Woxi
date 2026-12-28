@@ -5992,9 +5992,12 @@ pub fn check_argument_kind(
       (!matches!(&args[0], Expr::String(_) | Expr::List(_)))
         .then(|| args[0].clone())
     }
-    // The two words compared are strings.
+    // The two words compared are strings (or Null, which equals itself).
     "AlphabeticOrder"
       if args.len() >= 2
+        && !args[..2]
+          .iter()
+          .all(|a| matches!(a, Expr::Identifier(s) if s == "Null"))
         && let Some(word) =
           args[..2].iter().find(|a| !matches!(a, Expr::String(_))) =>
     {

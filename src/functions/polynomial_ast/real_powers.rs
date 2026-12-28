@@ -63,8 +63,23 @@ pub(super) fn with_real_powers_as_symbols(
   if !powers.iter().any(|(_, x)| *x < 0.0) {
     return None;
   }
+  evaluate_with_symbols(e, &powers, f)
+}
+
+/// Whether `e` has powers of machine numbers.
+pub(super) fn has_real_powers(e: &Expr) -> bool {
+  let mut powers = Vec::new();
+  collect(e, &mut powers);
+  !powers.is_empty()
+}
+
+fn evaluate_with_symbols(
+  e: &Expr,
+  powers: &[(Expr, f64)],
+  f: impl FnOnce(&Expr) -> Result<Expr, InterpreterError>,
+) -> Option<Result<Expr, InterpreterError>> {
   let replaced =
-    crate::evaluator::evaluate_expr_to_expr(&replace(e, &powers)).ok()?;
+    crate::evaluator::evaluate_expr_to_expr(&replace(e, powers)).ok()?;
   Some(f(&replaced).and_then(|result| {
     let restored =
       powers

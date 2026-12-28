@@ -16905,6 +16905,15 @@ pub fn cholesky_decomposition_ast(
     if let Some(v) = try_eval_to_f64(&radicand)
       && v <= 0.0
     {
+      if crate::syntax::contains_inexact(&args[0]) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "CholeskyDecomposition::posdef: The matrix ",
+          &crate::functions::math_ast::n_ast(&args[..1])?,
+          " is not sufficiently positive definite to complete the Cholesky \
+           decomposition to reasonable accuracy.",
+        ));
+        return Ok(unevaluated());
+      }
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "CholeskyDecomposition::npdef: The matrix ",
         &args[0],
@@ -20203,6 +20212,19 @@ pub fn ldl_decomposition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             Expr::String(s) if s == "Structured" => Target::Structured,
             Expr::Identifier(a) if a == "Automatic" => Target::Structured,
             other => {
+              // (The matrix is looked at first.)
+              if let Expr::List(rows) = &args[0]
+                && rows.iter().any(|r| {
+                  !matches!(r, Expr::List(cells) if cells.len() == rows.len())
+                })
+              {
+                crate::emit_message(&crate::syntax::format_message_with_expr(
+                  "LDLDecomposition::matsq: Argument ",
+                  &args[0],
+                  " at position 1 is not a nonempty square matrix.",
+                ));
+                return Ok(unevaluated());
+              }
               let shown = match other {
                 Expr::String(s) => s.clone(),
                 e => expr_to_string(e),

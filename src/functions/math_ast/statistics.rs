@@ -347,6 +347,10 @@ pub fn total_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       new_args[0] = dense;
       return total_ast(&new_args);
     }
+    // One that could not be made is totaled as any other call.
+    if args.len() == 1 {
+      return crate::evaluator::evaluate_function_call_ast("Plus", sa);
+    }
   }
 
   // The number of nested list levels of `e` — the maximum valid Total level.
@@ -387,6 +391,14 @@ pub fn total_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         args[0].clone()
       },
     );
+  }
+  // Nor are there levels down to one above it.
+  if let Some(Expr::Integer(n)) = args.get(1)
+    && *n < 0
+    && *n + i128::from(depth) + 1 < 0
+    && matches!(&args[0], Expr::List(_))
+  {
+    return Ok(args[0].clone());
   }
   let resolve_level = |e: &Expr| -> Option<usize> {
     if matches!(e, Expr::Identifier(s) if s == "Infinity") {

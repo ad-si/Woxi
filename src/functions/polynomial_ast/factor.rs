@@ -50,6 +50,14 @@ pub fn factor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return factored;
   }
+  if let [e] = args
+    && let Some(product) =
+      super::machine_fractions::machine_factors(e, |base| {
+        factor_ast(std::slice::from_ref(base))
+      })?
+  {
+    return Ok(product);
+  }
   canonical_factored_result(factor_ast_impl(args)?)
 }
 
@@ -2808,6 +2816,13 @@ pub fn irreducible_polynomial_q_ast(
     ));
   }
 
+  // Sums of powers with machine numbers do not factor.
+  if super::real_powers::has_real_powers(&args[0])
+    && collect_additive_terms(&args[0]).len() > 1
+  {
+    return Ok(bool_expr(true));
+  }
+
   if has_non_polynomial_power(&args[0]) {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "IrreduciblePolynomialQ::poly: ",
@@ -4208,6 +4223,30 @@ pub fn factor_square_free_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       factor_square_free_ast(&[numerator])?,
       factor_square_free_ast(&[denominator])?,
     ));
+  }
+  // With machine numbers it is Factor's own numerical factorization where
+  // roots repeat; other polynomials only lose their leading coefficient.
+  if let [e] = args
+    && !matches!(e, Expr::List(_))
+    && crate::syntax::contains_inexact(e)
+  {
+    if let Some(product) =
+      super::machine_fractions::machine_factors(e, |base| {
+        factor_square_free_ast(std::slice::from_ref(base))
+      })?
+    {
+      return Ok(product);
+    }
+    let factored = factor_ast(args)?;
+    let repeats = collect_multiplicative_factors(&factored).iter().any(|f| {
+      crate::functions::symbolic_sums::as_power(f).is_some()
+        || matches!(f, Expr::Identifier(_))
+    });
+    return Ok(if repeats {
+      factored
+    } else {
+      super::machine_fractions::machine_monic(e).unwrap_or(factored)
+    });
   }
   // Monomial factors take their canonical position against sum factors
   // (x*(-5 + 3*x), not (-5 + 3*x)*x), exactly like factor_ast.

@@ -1965,10 +1965,14 @@ pub fn dispatch_polynomial_functions(
             if !solve_domain_name(d))
           || args.get(2).is_some_and(crate::functions::predicate_ast::is_numeric_q)) =>
     {
+      let no_variable = |e: &Expr| {
+        crate::functions::predicate_ast::is_numeric_q(e)
+          || crate::functions::calculus_ast::is_infinity(e)
+      };
       // A number is no domain and no variable to eliminate either: after
       // bdomv, the first number among the variables is ivar.
       if let Some(d) = args.get(2)
-        && crate::functions::predicate_ast::is_numeric_q(d)
+        && no_variable(d)
       {
         let head = crate::functions::polynomial_ast::solve::solver_head();
         crate::emit_message(&crate::syntax::format_message_with_expr(
@@ -1983,7 +1987,7 @@ pub fn dispatch_polynomial_functions(
         if let Some(bad) = vars
           .into_iter()
           .chain(std::iter::once(d))
-          .find(|v| crate::functions::predicate_ast::is_numeric_q(v))
+          .find(|v| no_variable(v))
         {
           crate::emit_message(&crate::syntax::format_message_with_expr(
             &format!("{head}::ivar: "),
@@ -2096,6 +2100,7 @@ pub fn dispatch_polynomial_functions(
       });
       if !numeric_variable && !is_logical_system(&args[0]) {
         let shown = match &args[0] {
+          Expr::List(items) if items.len() == 1 => items[0].clone(),
           Expr::List(items) => Expr::FunctionCall {
             name: "And".into(),
             args: items.clone(),
@@ -2407,6 +2412,46 @@ pub fn dispatch_polynomial_functions(
         "Reduce",
         &[args[0].clone(), args[1].clone(), args[3].clone()],
       ));
+    }
+    // Without variables to solve for an absolute value stays.
+    "Reduce"
+      if (args.len() == 1
+        || args.len() == 2
+          && matches!(&args[1], Expr::Identifier(d) if solve_domain_name(d)))
+        && matches!(&args[0], Expr::Comparison { operands, operators }
+          if operators.len() == 1
+            && !matches!(operators[0], crate::syntax::ComparisonOp::Equal)
+            && matches!(&operands[0], Expr::FunctionCall { name, args }
+              if name == "Abs" && matches!(&args[..], [Expr::Identifier(_)]))
+            && crate::functions::predicate_ast::is_numeric_q(&operands[1])) =>
+    {
+      return Some(Ok(args[0].clone()));
+    }
+    // Alternatives about different variables are reduced one by one.
+    "Reduce"
+      if args.len() <= 2
+        && let Some(reduced) = reduce_separate_alternatives(args) =>
+    {
+      return Some(reduced);
+    }
+    // A quantified statement without free variables is true or false.
+    "Reduce"
+      if matches!(args, [Expr::FunctionCall { name: q, .. }, ..]
+        if q == "Exists" || q == "ForAll")
+        && args.len() <= 3
+        && let Some(value) = {
+          let mut statement = vec![args[0].clone()];
+          statement.extend(args.get(2).cloned());
+          crate::quietly(|| {
+            crate::evaluator::evaluate_function_call_ast("Resolve", &statement)
+          })
+          .ok()
+          .filter(|v| {
+            matches!(v, Expr::Identifier(t) if t == "True" || t == "False")
+          })
+        } =>
+    {
+      return Some(Ok(value));
     }
     "Reduce" if args.len() == 3 => {
       // Reduce[expr, vars, Modulus -> n]: brute-force enumerate
@@ -2758,7 +2803,20 @@ pub fn dispatch_polynomial_functions(
     }
     "Cancel" if args.len() == 1 => {
       return Some(crate::functions::polynomial_ast::cancel_ast(args).map(
-        |r| with_content_taken_out(name, &args[0], r),
+        |r| {
+          let r = with_content_taken_out(name, &args[0], r);
+          // (A reciprocal is canceled as it is.)
+          if matches!(
+            crate::functions::polynomial_ast::together::extract_num_den(&r).0,
+            Expr::Integer(1)
+          ) {
+            return r;
+          }
+          crate::functions::polynomial_ast::machine_fractions::machine_fraction(
+            &r,
+          )
+          .unwrap_or(r)
+        },
       ));
     }
     "Collect" if args.len() == 2 || args.len() == 3 => {
@@ -2786,6 +2844,10 @@ pub fn dispatch_polynomial_functions(
       return Some(if args.len() == 1 {
         result
           .map(|r| with_content_taken_out(name, &args[0], r))
+          .map(|r| {
+            crate::functions::polynomial_ast::machine_fractions::machine_fraction(&r)
+              .unwrap_or(r)
+          })
           .and_then(|r| {
             // Over a large integer the quotient is a multiple of its sum.
             let large = matches!(&r, Expr::BinaryOp {
@@ -4874,4 +4936,85 @@ fn nonreal_subexpression(expr: &Expr) -> Option<Expr> {
   crate::syntax::expr_children(expr)
     .into_iter()
     .find_map(nonreal_subexpression)
+}
+
+/// `Reduce[p || q, vars]` where every alternative is about one variable and
+/// not all about the same: `a^2 < 4 || x > 1` is `-2 < a < 2 || x > 1`.
+fn reduce_separate_alternatives(
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let Expr::FunctionCall { name, args: parts } = &args[0] else {
+    return None;
+  };
+  if name != "Or" {
+    return None;
+  }
+  let mut groups: Vec<(String, Vec<Expr>)> = Vec::new();
+  for part in parts {
+    let Ok(Expr::List(variables)) =
+      &crate::evaluator::evaluate_function_call_ast(
+        "Variables",
+        &[Expr::List(
+          crate::syntax::expr_children(part)
+            .into_iter()
+            .cloned()
+            .collect(),
+        )],
+      )
+    else {
+      return None;
+    };
+    let [Expr::Identifier(variable)] = &variables[..] else {
+      return None;
+    };
+    match groups.iter_mut().find(|(v, _)| v == variable) {
+      Some((_, group)) => group.push(part.clone()),
+      None => groups.push((variable.clone(), vec![part.clone()])),
+    }
+  }
+  if groups.len() < 2 {
+    return None;
+  }
+  let order: Vec<String> = match args.get(1) {
+    Some(Expr::List(items)) => items
+      .iter()
+      .map(|v| match v {
+        Expr::Identifier(v) => Some(v.clone()),
+        _ => None,
+      })
+      .collect::<Option<_>>()?,
+    Some(_) => return None,
+    None => {
+      let mut names: Vec<String> =
+        groups.iter().map(|(v, _)| v.clone()).collect();
+      names.sort();
+      names
+    }
+  };
+  if groups.iter().any(|(v, _)| !order.contains(v)) {
+    return None;
+  }
+  let mut reduced = Vec::new();
+  for variable in &order {
+    let Some((_, group)) = groups.iter().find(|(v, _)| v == variable) else {
+      continue;
+    };
+    let statement = if group.len() == 1 {
+      group[0].clone()
+    } else {
+      unevaluated("Or", group)
+    };
+    let part = crate::quietly(|| {
+      crate::evaluator::evaluate_function_call_ast(
+        "Reduce",
+        &[statement, id_expr(variable)],
+      )
+    })
+    .ok()?;
+    if crate::functions::dsolve_tools::mentions_head(&part, "Reduce") {
+      return None;
+    }
+    reduced.push(part);
+  }
+  Some(crate::evaluator::evaluate_function_call_ast("Or", &reduced))
 }

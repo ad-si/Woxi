@@ -3791,6 +3791,15 @@ pub fn sparse_array_normalize_ast(
   if args.is_empty() || args.len() > 3 {
     return Ok(unevaluated("SparseArray", args));
   }
+  // Values outside of the array make no array.
+  if args.len() >= 2
+    && crate::evaluator::dispatch::list_operations::sparse_array_misplaced_rule(
+      &args[0], &args[1],
+    )
+    .is_some()
+  {
+    return Ok(unevaluated("SparseArray", args));
+  }
 
   // No rules with explicit dimensions: the empty array is built directly,
   // never as a dense list (`SparseArray[{}, {8192, 8192}]`).

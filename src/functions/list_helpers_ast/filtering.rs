@@ -70,6 +70,9 @@ pub fn select_properties_ast(
   else {
     return Ok(unevaluated(name, args));
   };
+  if let Err(call) = filter_count_limit(name, &args[0], &args[1], args.get(2)) {
+    return Ok(call);
+  }
   const PROPERTIES: [&str; 3] = ["Element", "Index", "BitVectorMask"];
   let property =
     |e: &Expr| matches!(e, Expr::String(p) if PROPERTIES.contains(&p.as_str()));

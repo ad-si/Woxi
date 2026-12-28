@@ -992,6 +992,17 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       &format!("{name}::ivar: {{}} is not a valid variable."),
       &[var],
     )),
+    ("LinearProgramming", [_, matrix @ Expr::List(rows), _, ..])
+      if let Some(Expr::List(first)) = rows.first()
+        && rows.iter().any(
+          |r| !matches!(r, Expr::List(cells) if cells.len() == first.len()),
+        ) =>
+    {
+      Some(format_message_slots(
+        "LinearProgramming::lprank2: {} is not a matrix.",
+        &[matrix],
+      ))
+    }
     ("LinearProgramming", [_, _, bounds @ Expr::List(rows), ..])
       if rows.iter().any(|row| {
         matches!(row, Expr::List(pair) if pair.len() == 2
@@ -2257,9 +2268,38 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[data],
       ))
     }
+    ("Graph", [Expr::List(_), Expr::List(_), .., option])
+      if args.len() > 2
+        && let Some(rule) = crate::syntax::invalid_graph_option(option)
+        && let Some((left, _, _)) =
+          crate::functions::expr_form::rule_parts(rule) =>
+    {
+      if matches!(left, Expr::Identifier(_) | Expr::String(_)) {
+        return Some(format_message_slots(
+          "Graph::optx: Unknown option {} in {}.",
+          &[&left.clone(), &call()],
+        ));
+      }
+      Some(format_message_slots(
+        "Graph::optrs: Option specification {} in {} is not a rule for a \
+         symbol or string.",
+        &[rule, &call()],
+      ))
+    }
+    ("Partition", [Expr::List(_), _, Expr::Integer(..=0), _, ..]) => {
+      Some(format_message_slots(
+        "Partition::ilsmp: Single or list of positive machine-sized integers \
+         expected at position 3 of {}.",
+        &[&call()],
+      ))
+    }
     ("IntegerDigits" | "IntegerLength", [_, radix, ..])
       if matches!(radix, Expr::FunctionCall { name, args }
-        if name == "MixedRadix" && !matches!(&args[..], [Expr::List(_)])) =>
+        if name == "MixedRadix"
+          && !matches!(&args[..], [Expr::List(bases)]
+            if bases
+              .iter()
+              .all(|b| matches!(b, Expr::Integer(n) if *n > 0)))) =>
     {
       Some(format_message_slots(
         &format!(
@@ -2855,6 +2895,22 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         ),
       })
     }
+    ("Curl", [vector @ Expr::List(components), Expr::List(vars), metric])
+      if components.len() != vars.len()
+        && !components.iter().any(|c| matches!(c, Expr::List(_)))
+        && !vars.is_empty()
+        && no_metric(metric, vars.len()) =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "Curl::ndimv: There is no {}-dimensional curl for the \
+           {}-dimensional vector {{}}.",
+          vars.len(),
+          components.len()
+        ),
+        &[vector],
+      ))
+    }
     ("Grad" | "Laplacian" | "Div" | "Curl", [_, Expr::List(vars), metric])
       if !vars.is_empty() && no_metric(metric, vars.len()) =>
     {
@@ -3046,8 +3102,7 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       }
     }
     ("RotationMatrix", [_, axis @ Expr::List(pair)])
-      if pair.len() == 2
-        && pair.iter().any(|v| matches!(v, Expr::List(_)))
+      if pair.iter().any(|v| matches!(v, Expr::List(_)))
         && !pair.iter().all(|v| matches!(v, Expr::List(_))) =>
     {
       Some(format_message_slots(

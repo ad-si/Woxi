@@ -1141,7 +1141,7 @@ pub fn apply_apply_ast(
         apply_function_to_arg(func, &items[0])
       } else {
         // Multiple args - substitute each slot
-        let substituted = crate::syntax::substitute_slots(body, &items);
+        let substituted = crate::syntax::apply_slots(func, body, &items);
         evaluate_expr_to_expr(&substituted)
       }
     }
@@ -4678,7 +4678,7 @@ body,
         }
         let body = &func_args[1];
         if params.is_empty() {
-          let substituted = crate::syntax::substitute_slots(body, args);
+          let substituted = crate::syntax::apply_slots(func, body, args);
           evaluate_expr_to_expr(&substituted)
         } else {
           let bindings: Vec<(&str, &Expr)> = params
@@ -4777,7 +4777,7 @@ body,
       if let Some(name) = func_str.strip_suffix('&') {
         // It's an anonymous function like "#^2&"
         let body = string_to_expr(name)?;
-        let substituted = crate::syntax::substitute_slots(&body, args);
+        let substituted = crate::syntax::apply_slots(func, &body, args);
         evaluate_expr_to_expr(&substituted)
       } else if args.len() == 1 {
         // Treat as a function name with single arg

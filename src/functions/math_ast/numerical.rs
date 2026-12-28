@@ -12097,6 +12097,10 @@ pub fn bandstop_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let Some(o2) = try_eval_to_f64(&freqs[1]) else {
         return Ok(unevaluated("BandstopFilter", args));
       };
+      // An empty band stops nothing.
+      if o1 > o2 {
+        return n_ast(&args[..1]);
+      }
       (o1, o2)
     }
     _ => {

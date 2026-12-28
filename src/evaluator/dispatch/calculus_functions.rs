@@ -360,6 +360,101 @@ fn maps_over_first_list(name: &str, count: usize) -> bool {
   }
 }
 
+/// Whether a function without a definition of its own occurs in `e`.
+fn has_unknown_function(e: &Expr) -> bool {
+  matches!(e, Expr::FunctionCall { name, .. }
+    if !crate::evaluator::functions::is_builtin_symbol(name))
+    || crate::syntax::expr_children(e)
+      .into_iter()
+      .any(has_unknown_function)
+}
+
+/// A transform of a sequence without a value of its own is still linear:
+/// the sum of the transforms of its terms, constants in front.
+fn transform_by_terms(
+  name: &str,
+  args: &[Expr],
+  result: Expr,
+) -> Result<Expr, InterpreterError> {
+  let [sequence, Expr::Identifier(index), point] = args else {
+    return Ok(result);
+  };
+  if !matches!(&result, Expr::FunctionCall { name: head, .. } if head == name)
+    || !matches!(point, Expr::Identifier(_))
+    || (!has_unknown_function(sequence) && has_infinite_term(sequence, index))
+  {
+    return Ok(result);
+  }
+  let transform = |e: Expr| {
+    crate::evaluator::evaluate_function_call_ast(
+      name,
+      &[e, args[1].clone(), point.clone()],
+    )
+  };
+  let terms =
+    crate::functions::polynomial_ast::collect_additive_terms(sequence);
+  if terms.len() > 1 {
+    let parts = terms
+      .into_iter()
+      .map(transform)
+      .collect::<Result<Vec<_>, _>>()?;
+    return crate::evaluator::evaluate_expr_to_expr(&plus(parts));
+  }
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(sequence);
+  // `a^n f[n]` scales the argument.
+  if name != "ExponentialGeneratingFunction"
+    && factors.len() > 1
+    && let Some((i, base)) = factors.iter().enumerate().find_map(|(i, f)| {
+      crate::functions::symbolic_sums::as_power(f)
+        .filter(|(base, exponent)| {
+          !depends_on(base, index)
+            && matches!(exponent, Expr::Identifier(n) if n == index)
+        })
+        .map(|(base, _)| (i, base))
+    })
+  {
+    let mut rest = factors.clone();
+    rest.remove(i);
+    let of_rest =
+      transform(crate::evaluator::evaluate_expr_to_expr(&times(rest))?)?;
+    let Expr::Identifier(at) = point else {
+      return Ok(result);
+    };
+    let scaled = if name == "ZTransform" {
+      div2(point.clone(), base)
+    } else {
+      times2(base, point.clone())
+    };
+    return crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::substitute_variable(&of_rest, at, &scaled),
+    );
+  }
+  let (constant, moving): (Vec<Expr>, Vec<Expr>) = factors
+    .into_iter()
+    .partition(|factor| !depends_on(factor, index));
+  if constant.is_empty() || moving.is_empty() {
+    return Ok(result);
+  }
+  let rest =
+    transform(crate::evaluator::evaluate_expr_to_expr(&times(moving))?)?;
+  crate::evaluator::evaluate_expr_to_expr(&times2(times(constant), rest))
+}
+
+/// Whether one of the first terms of `sequence` is infinite.
+fn has_infinite_term(sequence: &Expr, index: &str) -> bool {
+  (0..=100).any(|n| {
+    let term =
+      crate::syntax::substitute_variable(sequence, index, &Expr::Integer(n));
+    crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&term)).is_ok_and(
+      |value| {
+        crate::functions::calculus_ast::is_nonfinite_result(&value)
+          && !matches!(&value, Expr::Identifier(s) if s == "Indeterminate")
+      },
+    )
+  })
+}
+
 /// A transform of a sequence that is left as it is because one of its terms
 /// is infinite reports that (`name::infy`).
 fn report_infinite_term(name: &str, args: &[Expr], result: &Expr) {
@@ -372,17 +467,7 @@ fn report_infinite_term(name: &str, args: &[Expr], result: &Expr) {
   {
     return;
   }
-  let infinite = (0..=100).any(|n| {
-    let term =
-      crate::syntax::substitute_variable(sequence, index, &Expr::Integer(n));
-    crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&term)).is_ok_and(
-      |value| {
-        crate::functions::calculus_ast::is_nonfinite_result(&value)
-          && !matches!(&value, Expr::Identifier(s) if s == "Indeterminate")
-      },
-    )
-  });
-  if infinite {
+  if has_infinite_term(sequence, index) {
     crate::emit_message(&crate::syntax::format_message_slots(
       &format!("{name}::infy: Infinite expression {{}} encountered."),
       &[&div2(Expr::Integer(1), Expr::Integer(0))],
@@ -1052,12 +1137,28 @@ pub fn dispatch_calculus_functions(
     "RSolveValue" if args.len() == 3 => {
       return Some(crate::functions::rsolve_ast::rsolve_value_ast(args));
     }
+    // The first term of `0^n` is no number.
+    "GeneratingFunction" | "ExponentialGeneratingFunction"
+      if args.len() == 3
+        && crate::functions::symbolic_sums::as_power(&args[0]).is_some_and(
+          |(base, exponent)| {
+            matches!(base, Expr::Integer(0))
+              && crate::evaluator::expr_equal(&exponent, &args[1])
+          },
+        ) =>
+    {
+      return Some(crate::evaluator::evaluate_expr_to_expr(&pow2(
+        Expr::Integer(0),
+        Expr::Integer(0),
+      )));
+    }
     "ZTransform"
       if args.len() == 3 && !matches!(args[1], Expr::List(_)) =>
     {
       return Some(
         crate::functions::ztransform_ast::z_transform_ast(args)
-          .inspect(|result| report_infinite_term(name, args, result)),
+          .inspect(|result| report_infinite_term(name, args, result))
+          .and_then(|result| transform_by_terms(name, args, result)),
       );
     }
     "InverseZTransform"
@@ -1335,7 +1436,16 @@ pub fn dispatch_calculus_functions(
         && let Some(result) =
           transform_of_several_variables(name, &args[0], from, to) =>
     {
-      return Some(result);
+      // (What one of the variables leaves open stays as a whole.)
+      return Some(result.map(|value| {
+        if name == "ZTransform"
+          && crate::functions::dsolve_tools::mentions_head(&value, name)
+        {
+          unevaluated(name, args)
+        } else {
+          value
+        }
+      }));
     }
     "LaplaceTransform" if args.len() == 3 => {
       return Some(laplace_transform(&args[0], &args[1], &args[2]));
@@ -1538,13 +1648,15 @@ pub fn dispatch_calculus_functions(
       }
       return Some(
         generating_function(&args[0], &args[1], &args[2])
-          .inspect(|result| report_infinite_term(name, args, result)),
+          .inspect(|result| report_infinite_term(name, args, result))
+          .and_then(|result| transform_by_terms(name, args, result)),
       );
     }
     "ExponentialGeneratingFunction" if args.len() == 3 => {
       return Some(
         exponential_generating_function(&args[0], &args[1], &args[2])
-          .inspect(|result| report_infinite_term(name, args, result)),
+          .inspect(|result| report_infinite_term(name, args, result))
+          .and_then(|result| transform_by_terms(name, args, result)),
       );
     }
     // InverseFunction[f] — returns the inverse of known functions

@@ -17511,3 +17511,31 @@ Found with seed 1128:
 - `AdjacencyList::inv` shows the graph instead of the list of edges;
   `CyclicGroup::grep`, `Solve::ratnz` for rational equations and
   `Infinity::indet` in `MatrixPower[m, Infinity]` are missing.
+
+Found with seed 1129:
+
+- `Reduce` of inequalities with `Sin` over the reals (families with `C[1]`),
+  of `Exists[x, a x == 1]` for `a` and of `Exists[{x, y}, x y > 1]`.
+- Higher derivatives of Bessel functions (`D[BesselI[0, x], {x, 2}]` is
+  `BesselI[0, x] - BesselI[1, x]/x`), and the series of `HankelH1` and
+  `BesselJ[-1, x]` away from 0, are written with other orders.
+- `GeneratingFunction[n f[n], n, x]` and `ZTransform[n f[n], n, z]` stay
+  instead of becoming derivatives.
+- `PadeApproximant` of unknown functions and
+  `RotationMatrix[t, {1, 0, x}]` stay.
+- `Product[1 + 1/n^2, {n, 1, Infinity, 2}]` stays.
+- `Factor[2. x y + x]` and `FactorSquareFree` of several variables with
+  machine numbers do not take the content out.
+- `NSolve` of systems gives the solutions in another order.
+- `Integrate[Log[2 x + 4], x]` writes `Log[4 + 2*x]`, not `Log[2*(2 + x)]`;
+  `ArcCurvature[{t, t^n}, t]` and `SolveAlways` have other forms.
+- `Exp[2.*^9]` is past the largest arbitrary-precision number.
+- `Rationalize[0.3, 0.3]` is `1/2` instead of `1/3`.
+- `Refine[ArcTan[Tan[x]], 0 < Re[x] < Pi/2]` stays.
+- `Depth[LUDecomposition[m]]` looks into the structured matrices.
+- `I < b <= c` does not report `Less::nord`; `Play::write`-like errors of
+  `Play[Sin[x], {f[x], 0, 1}]` and `MandelbrotSetMemberQ[I, I]` are missing;
+  `MeanGraphDistance[g, 3]` reports `nonopt` instead of `argx`.
+- `{1, 2} + Transpose[x] - Transpose[x]` keeps both calls.
+- `Maximize` and `Root::npoly` with infinite coefficients or negative
+  machine-number exponents.

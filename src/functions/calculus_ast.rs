@@ -3376,6 +3376,25 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           };
           let before = reported();
           let value = definite_integral(args, &var_name, lo, hi)?;
+          // An infinite value with a factor of unknown sign is none.
+          let boundless = matches!(&value, Expr::FunctionCall { name, .. }
+              if name == "Times")
+            || matches!(&value, Expr::BinaryOp { op, .. } if matches!(
+              op,
+              BinaryOperator::Times | BinaryOperator::Divide
+            ));
+          if boundless
+            && crate::functions::polynomial_ast::collect_multiplicative_factors(
+              &value,
+            )
+            .iter()
+            .any(is_infinity)
+            && crate::evaluator::has_free_symbols(&value)
+            && reported() == before
+          {
+            crate::functions::integrate_singular::emit_idiv(&args[0], lo, hi);
+            return Ok(unevaluated("Integrate", args));
+          }
           if matches!(&value, Expr::FunctionCall { name, args: left }
             if name == "Integrate" && left.len() == args.len())
             && !crate::functions::integrate_poles::options().principal_value
@@ -23925,6 +23944,58 @@ pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(if mentions(&expanded) { value } else { expanded })
 }
 
+/// The least and the greatest value of a polynomial with numeric
+/// coefficients in one wave `Sin[a x + b]` or `Cos[a x + b]`.
+fn swing_of_wave(f: &Expr, var: &str) -> Option<(f64, f64)> {
+  fn wave<'a>(e: &'a Expr, var: &str) -> Option<&'a Expr> {
+    if let Expr::FunctionCall { name, args } = e
+      && matches!(name.as_str(), "Sin" | "Cos")
+      && args.len() == 1
+      && !is_constant_wrt(e, var)
+    {
+      return Some(e);
+    }
+    crate::syntax::expr_children(e)
+      .into_iter()
+      .find_map(|c| wave(c, var))
+  }
+  fn replace(e: &Expr, wave: &Expr, by: &Expr) -> Expr {
+    if crate::evaluator::expr_equal(e, wave) {
+      return by.clone();
+    }
+    crate::syntax::map_children(e, &|c| replace(c, wave, by))
+  }
+  let found = wave(f, var)?;
+  let Expr::FunctionCall { args, .. } = found else {
+    return None;
+  };
+  let (slope, offset) = crate::functions::symbolic_sums::linear(&args[0], var)?;
+  let number = |e: &Expr| crate::functions::math_ast::try_eval_to_f64(e);
+  if number(&slope)? == 0.0 {
+    return None;
+  }
+  number(&offset)?;
+  let symbol = "$wave";
+  let polynomial = replace(f, found, &id_expr(symbol));
+  if !is_constant_wrt(&polynomial, var)
+    || !crate::functions::polynomial_ast::is_polynomial(&polynomial, symbol)
+  {
+    return None;
+  }
+  let mut range = (f64::INFINITY, f64::NEG_INFINITY);
+  for i in 0..=8 {
+    let at = Expr::Real(f64::from(i) / 4.0 - 1.0);
+    let v = number(
+      &crate::evaluator::evaluate_expr_to_expr(
+        &crate::syntax::substitute_variable(&polynomial, symbol, &at),
+      )
+      .ok()?,
+    )?;
+    range = (range.0.min(v), range.1.max(v));
+  }
+  Some(range)
+}
+
 fn limit_value(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let [f @ Expr::Association(_), Expr::Rule { .. }] = args {
     return Ok(f.clone());
@@ -23954,6 +24025,54 @@ fn limit_value(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
     return Ok(at_head(f, var, replacement));
+  }
+  // A function that keeps swinging between two values has no limit.
+  if let [
+    f,
+    Expr::Rule {
+      pattern,
+      replacement,
+    },
+  ] = args
+    && let Expr::Identifier(var) = pattern.as_ref()
+    && (is_infinity(replacement) || is_negative_infinity(replacement))
+    && ["Sin", "Cos"]
+      .iter()
+      .any(|head| crate::functions::math_ast::expr_contains_head(f, head))
+    && !is_constant_wrt(f, var)
+    && let Some((low, high)) = swing_of_wave(f, var)
+    && low < high
+  {
+    return Ok(id_expr("Indeterminate"));
+  }
+  // Constants do not settle a sum that goes on swinging.
+  if let [
+    f,
+    Expr::Rule {
+      pattern,
+      replacement,
+    },
+  ] = args
+    && let Expr::Identifier(var) = pattern.as_ref()
+    && is_infinity(replacement)
+    && ["Sin", "Cos"]
+      .iter()
+      .any(|head| crate::functions::math_ast::expr_contains_head(f, head))
+  {
+    let (constant, moving): (Vec<Expr>, Vec<Expr>) =
+      crate::functions::polynomial_ast::collect_additive_terms(f)
+        .into_iter()
+        .partition(|term| is_constant_wrt(term, var));
+    if !constant.is_empty()
+      && !moving.is_empty()
+      && !constant.iter().any(is_nonfinite_result)
+      && matches!(
+        crate::quietly(|| limit_value(&[plus(moving), args[1].clone()])),
+        Ok(Expr::Identifier(ref s)) if s == "Indeterminate"
+      )
+    {
+      return Ok(id_expr("Indeterminate"));
+    }
   }
   // Rules have no limit, unless they do not change at all.
   if let [f, Expr::Rule { pattern, .. }, ..] = args
@@ -28282,6 +28401,104 @@ fn mentions_non_finite(e: &Expr) -> bool {
 /// powers `var^(p/2)` become `t^p` and `var` itself `t^2`. Returns the series
 /// in `var` when `expr` contains a half power of `var` and its expansion in
 /// `t` holds only even powers (so it is an ordinary power series in `var`).
+/// The Taylor series of `F[n, g]`, `F` one of BesselJ, BesselY, BesselI and
+/// BesselK and `g` a polynomial, in terms of `F[n, g(x0)]` and
+/// `F[n + 1, g(x0)]`: `F[n, z]' == n/z F[n, z] - F[n + 1, z]`.
+fn bessel_taylor_series(
+  f: &Expr,
+  var: &str,
+  x0: &Expr,
+  order: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  let Expr::FunctionCall { name, args } = f else {
+    return Ok(None);
+  };
+  let [n, z] = &args[..] else {
+    return Ok(None);
+  };
+  // (The signs of F[n + 1] in F[n]' and of F[n] in F[n + 1]'.)
+  let (up, down) = match name.as_str() {
+    "BesselJ" | "BesselY" => (-1, 1),
+    "BesselI" => (1, 1),
+    "BesselK" => (-1, -1),
+    _ => return Ok(None),
+  };
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e);
+  let whole_order = matches!(n, Expr::Integer(_));
+  if order > 12
+    || is_constant_wrt(z, var)
+    || !is_constant_wrt(n, var)
+    || !(whole_order || matches!(n, Expr::Identifier(_)))
+    || !crate::functions::polynomial_ast::is_polynomial(z, var)
+    || is_infinity(x0)
+    || is_negative_infinity(x0)
+    || crate::syntax::contains_inexact(x0)
+    || crate::syntax::contains_inexact(z)
+    || !is_constant_wrt(x0, var)
+  {
+    return Ok(None);
+  }
+  let at = |e: &Expr| eval(&crate::syntax::substitute_variable(e, var, x0));
+  let point = at(z)?;
+  if matches!(point, Expr::Integer(0)) {
+    return Ok(None);
+  }
+  let next = eval(&plus2(Expr::Integer(1), n.clone()))?;
+  let slope = differentiate_expr(z, var)?;
+  let mut same = Expr::Integer(1);
+  let mut above = Expr::Integer(0);
+  let base = eval(&call(name, vec![n.clone(), point.clone()]))?;
+  let neighbor = eval(&call(name, vec![next.clone(), point.clone()]))?;
+  let symbolic = !crate::functions::predicate_ast::is_numeric_q(x0);
+  let mut coefficients = vec![base.clone()];
+  let mut factorial = 1i128;
+  for k in 1..=order {
+    let per = |a: Expr| times(vec![slope.clone(), a]);
+    let new_same = plus(vec![
+      differentiate_expr(&same, var)?,
+      per(div2(times2(n.clone(), same.clone()), z.clone())),
+      per(times2(Expr::Integer(down), above.clone())),
+    ]);
+    let new_above = plus(vec![
+      differentiate_expr(&above, var)?,
+      per(times2(Expr::Integer(up), same.clone())),
+      neg(per(div2(times2(next.clone(), above.clone()), z.clone()))),
+    ]);
+    same = eval(&new_same)?;
+    above = eval(&new_above)?;
+    factorial *= k;
+    let coefficient = eval(&div2(
+      plus2(
+        times2(at(&same)?, base.clone()),
+        times2(at(&above)?, neighbor.clone()),
+      ),
+      Expr::Integer(factorial),
+    ))?;
+    coefficients.push(if symbolic && k == 1 {
+      coefficient
+    } else {
+      let together = eval(&call1("Together", coefficient))?;
+      if whole_order {
+        together
+      } else {
+        eval(&call1("ExpandNumerator", together))?
+      }
+    });
+  }
+  eval(&call(
+    "SeriesData",
+    vec![
+      id_expr(var),
+      x0.clone(),
+      Expr::List(coefficients.into()),
+      Expr::Integer(0),
+      Expr::Integer(order + 1),
+      Expr::Integer(1),
+    ],
+  ))
+  .map(Some)
+}
+
 /// The series of `BesselJ[n, c var]` or `BesselI[n, c var]` (n a
 /// nonnegative integer, c free of var) about 0 through `var^order`.
 fn bessel_linear_series(
@@ -28615,6 +28832,34 @@ fn series_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(args[0].clone());
   }
 
+  // A series in the same variable at the same point is only cut off.
+  if let Expr::FunctionCall { name, args: series } = &args[0]
+    && name == "SeriesData"
+    && let [
+      Expr::Identifier(variable),
+      point,
+      Expr::List(coefficients),
+      Expr::Integer(first),
+      Expr::Integer(end),
+      Expr::Integer(den),
+    ] = &series[..]
+    && *variable == var_name
+    && crate::evaluator::expr_equal(point, &x0)
+    && !coefficients.iter().any(|c| contains_var(c, &var_name))
+    && let Some(cut) = order.checked_mul(*den).and_then(|o| o.checked_add(1))
+    && cut > *first
+  {
+    let end = cut.min(*end);
+    let kept = usize::try_from(end - first).unwrap_or(0);
+    let mut shorter = series.to_vec();
+    shorter[2] = Expr::List(coefficients.iter().take(kept).cloned().collect());
+    shorter[4] = Expr::Integer(end);
+    return crate::evaluator::evaluate_function_call_ast(
+      "SeriesData",
+      &shorter,
+    );
+  }
+
   // A Series in the same variable that stayed unevaluated inside the
   // expression (its own order was unusable, say) is expanded as the
   // function it is a series of, as wolframscript does — rather than as an
@@ -28671,6 +28916,14 @@ fn series_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let mut inner = args.to_vec();
     inner[0] = desinced;
     return series_ast(&inner);
+  }
+
+  // Away from 0 the derivatives of a cylinder function are combinations
+  // of two of them.
+  if order >= 1
+    && let Some(result) = bessel_taylor_series(&args[0], &var_name, &x0, order)?
+  {
+    return Ok(result);
   }
 
   // BesselJ/BesselI[n, c x] of a nonnegative integer order about 0 have
@@ -36557,6 +36810,12 @@ pub fn discrete_convolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let sift = |other: &Expr, d: &Expr| -> Option<Expr> {
     if discrete_convolve_has_opaque_fn(other, &n_var) {
       return None;
+    }
+    // No whole number is a fraction away from another.
+    if matches!(d, Expr::Real(_))
+      || matches!(d, Expr::FunctionCall { name, .. } if name == "Rational")
+    {
+      return Some(Expr::Integer(0));
     }
     let point = plus2(Expr::Identifier(m_var.clone()), d.clone());
     let point = crate::evaluator::evaluate_expr_to_expr(&point).ok()?;

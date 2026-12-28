@@ -1288,6 +1288,35 @@ pub fn product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(value) = doubling_product(args) {
     return Ok(value);
   }
+  // Steps are counted.
+  if let [body, Expr::List(spec)] = args
+    && let [
+      Expr::Identifier(k),
+      Expr::Integer(first),
+      end,
+      Expr::Integer(step @ 2..),
+    ] = &spec[..]
+    && crate::functions::calculus_ast::is_infinity(end)
+  {
+    let index = plus2(
+      Expr::Integer(*first),
+      times2(Expr::Integer(*step), id_expr(k)),
+    );
+    let every = crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::substitute_index_variable(body, k, &index),
+    )?;
+    let product = product_ast(&[
+      every,
+      Expr::List(vec![id_expr(k), Expr::Integer(0), end.clone()].into()),
+    ])?;
+    return Ok(
+      if crate::functions::dsolve_tools::mentions_head(&product, "Product") {
+        unevaluated("Product", args)
+      } else {
+        product
+      },
+    );
+  }
   // Without end, a factor of zero leaves zero, and a product that vanishes
   // is a machine number where its factors are.
   if let [body, Expr::List(spec)] = args
@@ -3328,6 +3357,17 @@ pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if is_list_over_nothing(args) {
     return Ok(Expr::Integer(0));
   }
+  // Nothing adds up to nothing, however often.
+  if let [body, Expr::List(spec)] = args
+    && let [Expr::Identifier(_), _, end] = &spec[..]
+    && crate::functions::calculus_ast::is_infinity(end)
+    && matches!(
+      crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(body)),
+      Ok(Expr::Integer(0))
+    )
+  {
+    return Ok(Expr::Integer(0));
+  }
   if let Some(result) = partial_binomial_sum(args) {
     return Ok(result);
   }
@@ -3337,6 +3377,9 @@ pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   SUM_DEPTH.set(depth + 1);
   let result = sum_ast_nested(args);
+  if matches!(&result, Ok(Expr::FunctionCall { name, .. }) if name == "Sum") {
+    report_term_at_zero(args);
+  }
   SUM_DEPTH.set(depth);
   result
 }
@@ -3434,6 +3477,29 @@ fn partial_binomial_sum(args: &[Expr]) -> Option<Expr> {
   }
   constant.push(plus(terms));
   ev(&times(constant))
+}
+
+/// A sum from a negative number to a symbolic end that runs over a pole at 0
+/// says so.
+fn report_term_at_zero(args: &[Expr]) {
+  if let [body, Expr::List(spec)] = args
+    && let [
+      Expr::Identifier(k),
+      Expr::Integer(..0),
+      end @ Expr::Identifier(_),
+    ] = &spec[..]
+    && !crate::functions::calculus_ast::is_infinity(end)
+    && crate::functions::polynomial_ast::contains_var(body, k)
+  {
+    let at_zero =
+      crate::syntax::substitute_index_variable(body, k, &Expr::Integer(0));
+    let value = || crate::evaluator::evaluate_expr_to_expr(&at_zero);
+    if matches!(crate::quietly(value), Ok(Expr::Identifier(ref s))
+      if s == "ComplexInfinity")
+    {
+      let _ = value();
+    }
+  }
 }
 
 /// Whether lists are added or multiplied over an empty range of numbers:

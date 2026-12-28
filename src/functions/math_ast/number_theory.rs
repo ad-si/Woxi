@@ -4552,6 +4552,80 @@ pub fn integer_partitions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       parts.iter().skip(skip).cloned().collect::<Vec<_>>().into(),
     ));
   }
+  let not_rational = |e: &Expr| expr_to_rational(e).is_none();
+  if let Some(parts) = args.get(2)
+    && !matches!(parts, Expr::Identifier(s) if s == "All")
+    && !not_rational(&args[0])
+    && match parts {
+      Expr::List(items) => items.iter().any(not_rational),
+      single => not_rational(single),
+    }
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "IntegerPartitions::rseq: Position 3 of ",
+      &unevaluated("IntegerPartitions", args),
+      " must be All, a rational number or a list of rational numbers.",
+    ));
+    return Ok(unevaluated("IntegerPartitions", args));
+  }
+  // A single number is the largest part.
+  if let Some(part) = args.get(2)
+    && !matches!(part, Expr::List(_) | Expr::Identifier(_))
+  {
+    let mut listed = args.to_vec();
+    listed[2] = crate::evaluator::evaluate_function_call_ast(
+      "Range",
+      std::slice::from_ref(part),
+    )?;
+    let sums = integer_partitions_ast(&listed)?;
+    return Ok(if matches!(sums, Expr::List(_)) {
+      sums
+    } else {
+      unevaluated("IntegerPartitions", args)
+    });
+  }
+  // Parts that cancel out can be repeated forever.
+  if let Some(Expr::List(parts)) = args.get(2)
+    && let Some(length) = args.get(1)
+    && {
+      let endless = |e: &Expr| matches!(e, Expr::Identifier(s) if s == "All" || s == "Infinity");
+      endless(length)
+        || matches!(length, Expr::List(l) if l.get(1).is_some_and(endless))
+    }
+  {
+    let signs: Vec<i128> = parts
+      .iter()
+      .filter_map(expr_to_rational)
+      .map(|(n, _)| n.signum())
+      .collect();
+    if signs.contains(&0) || signs.contains(&1) && signs.contains(&-1) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "IntegerPartitions::undef: ",
+        &unevaluated("IntegerPartitions", args),
+        " contains partitions that are undefined because they are infinitely \
+         large.",
+      ));
+      return Ok(unevaluated("IntegerPartitions", args));
+    }
+  }
+  // A negative number is a sum of negative parts.
+  if let (Some((..0, _)), Some(Expr::List(parts))) =
+    (expr_to_rational(&args[0]), args.get(2))
+    && parts
+      .iter()
+      .all(|p| expr_to_rational(p).is_some_and(|(n, _)| n < 0))
+  {
+    let mut opposite = args.to_vec();
+    opposite[0] =
+      crate::evaluator::evaluate_expr_to_expr(&neg(args[0].clone()))?;
+    opposite[2] =
+      crate::evaluator::evaluate_expr_to_expr(&neg(args[2].clone()))?;
+    let sums = integer_partitions_ast(&opposite)?;
+    if !matches!(sums, Expr::List(_)) {
+      return Ok(unevaluated("IntegerPartitions", args));
+    }
+    return crate::evaluator::evaluate_expr_to_expr(&neg(sums));
+  }
   // Parse n
   let fraction = |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "Rational");
   let whole = expr_to_i128(&args[0]).filter(|_| {

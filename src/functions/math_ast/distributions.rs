@@ -3868,6 +3868,13 @@ pub fn cdf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 fn cdf_ast_at_point(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // (A ratio of squares is never negative.)
+  if let [Expr::FunctionCall { name, .. }, x] = args
+    && name == "NoncentralFRatioDistribution"
+    && try_eval_to_f64(x).is_some_and(|x| x <= 0.0)
+  {
+    return Ok(int(0));
+  }
   if let [dist, x] = args
     && let Some(value) =
       crate::functions::math_ast::process_slices::probability(dist, x, true)
@@ -6712,6 +6719,7 @@ pub fn probability_family_arguments(head: &str, args: &[Expr]) -> Option<Expr> {
         !items.is_empty() && items.iter().all(|i| spec(i, head))
       }
       Expr::FunctionCall { name, args } => match name.as_str() {
+        "Distributed" if args.len() > 2 && head == "Expectation" => true,
         "Distributed" if args.len() == 2 => match head {
           "NProbability" => {
             names_distribution(&args[1]) || matches!(&args[1], Expr::List(_))
@@ -19785,6 +19793,13 @@ fn cdf_moyal(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
     _ => return Ok(unevaluated(dargs, x)),
   };
   let body = |at: &Expr| -> Result<Expr, InterpreterError> {
+    if !matches!(&m, Expr::Integer(0)) && try_eval_to_f64(&s).is_some() {
+      let fall = div2(
+        minus2(m.clone(), at.clone()),
+        eval(&times2(int(2), s.clone()))?,
+      );
+      return Ok(call1("Erfc", div2(pow2(e(), fall), call1("Sqrt", int(2)))));
+    }
     let diff = if matches!(&m, Expr::Integer(0)) {
       at.clone()
     } else {

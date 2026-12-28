@@ -613,6 +613,8 @@ pub fn guard_string_pattern(
             | "StringEndsQ"
         ) {
         (pattern, pattern)
+      } else if name == "StringCount" && crate::syntax::is_rule_expr(top) {
+        (top, top)
       } else {
         (bad, top)
       };
@@ -6605,10 +6607,23 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
         _ => None,
       },
-      Some(Expr::Integer(n)) => {
+      Some(Expr::Integer(n @ 1..)) => {
         number_form_to_string(&inner_args[0], *n as i64)
       }
-      _ => None,
+      // Without digits asked for in any sense they are the usual ones.
+      Some(specification) => {
+        if !matches!(specification, Expr::Integer(0)) {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "DecimalForm::iprf: Formatting specification ",
+            specification,
+            " should be a positive integer or a pair of positive integers.",
+          ));
+        }
+        match &inner_args[0] {
+          Expr::Real(f) => Some(decimal_form_default(*f)),
+          other => Some(crate::syntax::expr_to_output(other)),
+        }
+      }
     };
     if let Some(rendered) = rendered {
       // DecimalForm drops a trailing decimal point when there is no

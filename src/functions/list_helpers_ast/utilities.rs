@@ -78,7 +78,7 @@ pub fn apply_func_to_args(
       crate::evaluator::evaluate_function_call_ast(name, call_args)
     }
     Expr::Function { body } => {
-      let substituted = crate::syntax::substitute_slots(body, call_args);
+      let substituted = crate::syntax::apply_slots(func, body, call_args);
       crate::evaluator::evaluate_expr_to_expr(&substituted)
     }
     Expr::NamedFunction { params, body, .. } => {

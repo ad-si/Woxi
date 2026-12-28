@@ -1387,6 +1387,15 @@ pub fn log_gamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let z = &args[0];
+  if crate::functions::calculus_ast::is_infinity(z) {
+    return Ok(z.clone());
+  }
+  if matches!(z, Expr::FunctionCall { name, args } if name == "DirectedInfinity"
+    && matches!(&args[..], [Expr::Integer(-1)]))
+    || expr_to_string(z) == "-Infinity"
+  {
+    return Ok(id_expr("Indeterminate"));
+  }
 
   // Handle exact integer cases
   if let Some(n) = expr_to_i128(z) {

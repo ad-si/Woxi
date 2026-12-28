@@ -958,6 +958,11 @@ fn conjugate_one(expr: &Expr) -> Result<Expr, InterpreterError> {
     match name.as_str() {
       "Conjugate" => return Ok(args[0].clone()),
       "Re" | "Im" | "Abs" | "Arg" => return Ok(expr.clone()),
+      // Meromorphic functions that are real on the real line.
+      "Zeta" | "Gamma" | "Erf" | "Erfc" | "Erfi" => {
+        let inner = conjugate_one(&args[0])?;
+        return crate::evaluator::evaluate_function_call_ast(name, &[inner]);
+      }
       _ => {}
     }
   }

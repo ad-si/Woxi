@@ -1388,7 +1388,7 @@ pub fn apply_ast(func: &Expr, list: &Expr) -> Result<Expr, InterpreterError> {
       })
     }
     Expr::Function { body } => {
-      let substituted = crate::syntax::substitute_slots(body, &items);
+      let substituted = crate::syntax::apply_slots(func, body, &items);
       crate::evaluator::evaluate_expr_to_expr(&substituted)
     }
     // Too few arguments (`Function::fpct`) are left to the general call.
@@ -1687,7 +1687,7 @@ fn apply_func_as_head(
       crate::evaluator::evaluate_function_call_ast(name, items)
     }
     Expr::Function { body } => {
-      let substituted = crate::syntax::substitute_slots(body, items);
+      let substituted = crate::syntax::apply_slots(func, body, items);
       crate::evaluator::evaluate_expr_to_expr(&substituted)
     }
     // Too few arguments (`Function::fpct`) are left to the general call.

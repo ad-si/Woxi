@@ -9229,11 +9229,15 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     && let Expr::List(edges) = &gargs[1]
   {
     let start: i128 = if args.len() == 2 {
-      match &args[1] {
-        Expr::Integer(n) => *n,
-        _ => {
-          return Ok(unevaluated(name, args));
-        }
+      if let Expr::Integer(n) = &args[1] {
+        *n
+      } else {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "IndexGraph::int: Integer expected at position 2 in ",
+          &unevaluated(name, args),
+          ".",
+        ));
+        return Ok(unevaluated(name, args));
       }
     } else {
       1
@@ -15129,6 +15133,19 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       ));
       return Ok(unevaluated(name, args));
     }
+  }
+  if name == "Play"
+    && let Some(Expr::List(range)) = args.get(1)
+    && let Some(variable) = range.first()
+    && range.len() == 3
+    && crate::functions::predicate_ast::is_numeric_q(variable)
+  {
+    crate::emit_message(
+      &crate::functions::list_helpers_ast::iterator_variable_message(
+        name, variable,
+      ),
+    );
+    return Ok(unevaluated(name, args));
   }
   if name == "Play"
     && args.len() >= 2

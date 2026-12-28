@@ -21867,6 +21867,12 @@ where
       "Binary operation expects 2 arguments".into(),
     ));
   }
+  if args
+    .iter()
+    .any(crate::evaluator::listable::is_nonthreadable)
+  {
+    return Ok(unevaluated("Power", args));
+  }
 
   match (&args[0], &args[1]) {
     (Expr::List(left), Expr::List(right)) => {

@@ -1735,6 +1735,25 @@ pub(crate) fn graph_weights_mismatch(options: &[Expr], edges: usize) -> bool {
   })
 }
 
+/// What of an option of `Graph` is none: something else than a rule, a rule
+/// for no symbol or string, or one for an unknown name.
+pub(crate) fn invalid_graph_option(option: &Expr) -> Option<&Expr> {
+  match option {
+    Expr::List(items) => items.iter().find_map(invalid_graph_option),
+    Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+      match pattern.as_ref() {
+        Expr::Identifier(name)
+          if crate::evaluator::functions::is_builtin_symbol(name) =>
+        {
+          None
+        }
+        _ => Some(option),
+      }
+    }
+    _ => Some(option),
+  }
+}
+
 /// Immutable children of an expression node, for generic traversals.
 pub(crate) fn expr_children(expr: &Expr) -> Vec<&Expr> {
   match expr {
@@ -11959,6 +11978,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
         && let (Expr::List(verts), Expr::List(edges)) = (&args[0], &args[1])
         && !edges.iter().any(|e| matches!(e, Expr::List(_)))
         && !graph_weights_mismatch(&args[2..], edges.len())
+        && args[2..].iter().all(|o| invalid_graph_option(o).is_none())
         && !(verts.is_empty()
           && edges.is_empty()
           && crate::context_path_contains("Combinatorica`"))
@@ -19039,6 +19059,16 @@ fn curried_head_needs_parens(func: &Expr) -> bool {
 
 pub fn substitute_slots(expr: &Expr, values: &[Expr]) -> Expr {
   substitute_slots_impl(expr, values)
+}
+
+/// The body of the pure function `func` applied to `values`: `#0` in it is
+/// the function itself.
+pub fn apply_slots(func: &Expr, body: &Expr, values: &[Expr]) -> Expr {
+  if contains_slot_zero(body) {
+    substitute_slots(&substitute_slot_zero_with_self(body, func), values)
+  } else {
+    substitute_slots(body, values)
+  }
 }
 
 /// Returns `true` if `expr` contains a `Slot(0)` / `Slot[0]` reference

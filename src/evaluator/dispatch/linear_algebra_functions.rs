@@ -7050,6 +7050,8 @@ fn arnoldi_refusal(name: &str, args: &[Expr]) -> bool {
   }
   let requested = match args.len() {
     3 => match &args[1] {
+      // (Too many are too many for any method.)
+      Expr::Integer(k) if k.unsigned_abs() as usize > n => return false,
       Expr::Integer(k) => k.unsigned_abs() as usize,
       _ => return false,
     },

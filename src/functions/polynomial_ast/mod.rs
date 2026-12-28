@@ -31,6 +31,7 @@ mod integer_program;
 mod interpolating_polynomial;
 pub mod inverse_ranges;
 mod linear_programming;
+pub(crate) mod machine_fractions;
 mod mfactor;
 mod minimal_polynomial;
 mod nonlinear_program;

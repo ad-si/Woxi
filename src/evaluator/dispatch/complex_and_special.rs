@@ -14153,6 +14153,13 @@ fn compute_find_shortest_curve(
     ));
     return unevaluated();
   }
+  // From a point to itself there is only the point.
+  if name == "Line"
+    && matches!(s, Expr::List(_))
+    && crate::evaluator::expr_equal(s, t)
+  {
+    return Ok(call("Point", vec![s.clone()]));
+  }
 
   match name.as_str() {
     "Circle" => {
