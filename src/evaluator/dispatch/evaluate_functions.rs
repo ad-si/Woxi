@@ -2440,6 +2440,34 @@ fn evaluate_function_call_ast_inner(
     "WeightedAdjacencyMatrix",
     "WeightedGraphQ",
   ];
+  // Those that answer with a changed graph, which keeps the annotations.
+  const GRAPH_TRANSFORMS: &[&str] = &[
+    "ConnectedGraphComponents",
+    "EdgeAdd",
+    "EdgeContract",
+    "EdgeDelete",
+    "FindSpanningTree",
+    "GraphComplement",
+    "GraphDisjointUnion",
+    "GraphPower",
+    "IndexGraph",
+    "VertexAdd",
+    "VertexContract",
+    "VertexDelete",
+    "VertexReplace",
+  ];
+  // `Labeled`, `Style` and `Tooltip` around a graph's vertices and edges
+  // only say how they are shown: a query sees the bare ones.
+  if GRAPH_ARG_FUNCTIONS.contains(&name)
+    && !GRAPH_TRANSFORMS.contains(&name)
+    && let Some(bare) = args
+      .first()
+      .and_then(crate::functions::graph::without_annotations)
+  {
+    let mut bare_args = args.to_vec();
+    bare_args[0] = bare;
+    return evaluate_function_call_ast(name, &bare_args);
+  }
   // (An empty list is the null graph.)
   if GRAPH_ARG_FUNCTIONS.contains(&name)
     && let Some(Expr::List(_)) = args.first()
@@ -7643,8 +7671,8 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   if name == "Graph" {
     // Normalize TwoWayRule[a, b] (produced by the `<->` operator) to
     // UndirectedEdge[a, b] inside edge lists so all downstream edge
-    // handling stays uniform. Recursively rewrites through Lists and
-    // Labeled wrappers.
+    // handling stays uniform. Recursively rewrites through Lists and the
+    // `Labeled` / `Style` / `Tooltip` wrappers.
     fn rewrite_two_way_rules(e: &Expr) -> Expr {
       match e {
         Expr::FunctionCall { name, args } if name == "TwoWayRule" => {
@@ -7653,16 +7681,11 @@ crate::syntax::MessagePiece::Text(".".to_string()),
             args: args.clone(),
           }
         }
-        Expr::FunctionCall { name, args }
-          if name == "Labeled" && args.len() == 2 =>
-        {
-          call(
-            "Labeled",
-            vec![rewrite_two_way_rules(&args[0]), args[1].clone()],
-          )
-        }
         Expr::List(items) => {
           Expr::List(items.iter().map(rewrite_two_way_rules).collect())
+        }
+        _ if crate::functions::graph::wrapped_edge(e).is_some() => {
+          crate::functions::graph::map_wrapped_edge(e, &rewrite_two_way_rules)
         }
         other => other.clone(),
       }
@@ -7814,38 +7837,44 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     }
 
     // Helper: check if expr is a graph edge (DirectedEdge/UndirectedEdge,
-    // possibly wrapped in Labeled)
+    // possibly wrapped in Labeled, Style or Tooltip)
     fn is_graph_edge(e: &Expr) -> bool {
-      let inner = match e {
+      matches!(crate::functions::graph::unwrap_edge_wrappers(e).0,
         Expr::FunctionCall { name, args }
-          if name == "Labeled" && args.len() == 2 =>
-        {
-          &args[0]
-        }
-        _ => e,
-      };
-      matches!(inner, Expr::FunctionCall { name, args }
-        if (name == "UndirectedEdge" || name == "DirectedEdge") && args.len() == 2)
+          if (name == "UndirectedEdge" || name == "DirectedEdge")
+            && args.len() == 2)
     }
 
-    // Helper: extract vertices from an edge (possibly Labeled)
+    // Helper: extract vertices from a (possibly wrapped) edge
     fn edge_vertices(e: &Expr) -> Option<(&Expr, &Expr)> {
-      let inner = match e {
-        Expr::FunctionCall { name, args }
-          if name == "Labeled" && args.len() == 2 =>
-        {
-          &args[0]
+      match crate::functions::graph::unwrap_edge_wrappers(e).0 {
+        Expr::FunctionCall { args, .. } if args.len() == 2 => {
+          Some((&args[0], &args[1]))
         }
-        _ => e,
-      };
-      if let Expr::FunctionCall { args: eargs, .. } = inner
-        && eargs.len() == 2
-      {
-        Some((&eargs[0], &eargs[1]))
-      } else {
-        None
+        _ => None,
       }
     }
+
+    // A rule edge `a -> b`, possibly wrapped, is stored as
+    // `DirectedEdge[a, b]` inside the same wrappers.
+    fn rule_to_directed(e: &Expr) -> Expr {
+      crate::functions::graph::map_wrapped_edge(e, &|edge| match edge {
+        Expr::Rule {
+          pattern,
+          replacement,
+        } => call(
+          "DirectedEdge",
+          vec![(**pattern).clone(), (**replacement).clone()],
+        ),
+        other => other.clone(),
+      })
+    }
+    let is_rule_edge = |e: &Expr| {
+      matches!(
+        crate::functions::graph::unwrap_edge_wrappers(e).0,
+        Expr::Rule { .. }
+      )
+    };
 
     // Collect options (Rule expressions) from args after the edge/vertex lists
     let options_start = if args.len() >= 2
@@ -7887,17 +7916,8 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     {
       // Graph[{item1, item2, ...}, opts...] where each item is either
       // a Rule (a -> b, becomes DirectedEdge), a DirectedEdge, or an
-      // UndirectedEdge (possibly wrapped in Labeled). Mixed lists are
+      // UndirectedEdge (possibly wrapped, e.g. in Labeled). Mixed lists are
       // supported — Wolfram accepts them too.
-      let is_rule_edge = |e: &Expr| match e {
-        Expr::Rule { .. } => true,
-        Expr::FunctionCall { name, args } => {
-          name == "Labeled"
-            && args.len() == 2
-            && matches!(&args[0], Expr::Rule { .. })
-        }
-        _ => false,
-      };
       let all_edge_like =
         edges.iter().all(|e| is_rule_edge(e) || is_graph_edge(e));
       if all_edge_like && !edges.is_empty() {
@@ -7911,39 +7931,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           }
         };
         for e in edges {
-          if let Expr::Rule {
-            pattern,
-            replacement,
-          } = e
-          {
-            let src = (**pattern).clone();
-            let dst = (**replacement).clone();
-            push_vertex(&src, &mut vertex_set);
-            push_vertex(&dst, &mut vertex_set);
-            out_edges.push(call("DirectedEdge", vec![src, dst]));
-          } else if let Expr::FunctionCall { name, args } = e
-            && name == "Labeled"
-            && let Expr::Rule {
-              pattern,
-              replacement,
-            } = &args[0]
-          {
-            // `Labeled[a -> b, label]`: a labeled directed edge.
-            let src = (**pattern).clone();
-            let dst = (**replacement).clone();
-            push_vertex(&src, &mut vertex_set);
-            push_vertex(&dst, &mut vertex_set);
-            out_edges.push(call(
-              "Labeled",
-              vec![call("DirectedEdge", vec![src, dst]), args[1].clone()],
-            ));
-          } else {
-            if let Some((src, dst)) = edge_vertices(e) {
-              push_vertex(src, &mut vertex_set);
-              push_vertex(dst, &mut vertex_set);
-            }
-            out_edges.push(e.clone());
+          let edge = rule_to_directed(e);
+          if let Some((src, dst)) = edge_vertices(&edge) {
+            push_vertex(src, &mut vertex_set);
+            push_vertex(dst, &mut vertex_set);
           }
+          out_edges.push(edge);
         }
         // Vertices are kept in first-appearance order (matching
         // wolframscript's VertexList), not sorted.
@@ -7960,32 +7953,8 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       && matches!(&args[0], Expr::List(_))
       && let Expr::List(edges) = &args[1]
     {
-      // A rule edge `a -> b` in the explicit edge list is stored as
-      // `DirectedEdge[a, b]`, exactly as in the vertex-less form above.
-      fn rule_to_directed(e: &Expr) -> Expr {
-        match e {
-          Expr::Rule {
-            pattern,
-            replacement,
-          } => call(
-            "DirectedEdge",
-            vec![(**pattern).clone(), (**replacement).clone()],
-          ),
-          Expr::FunctionCall { name, args }
-            if name == "Labeled" && args.len() == 2 =>
-          {
-            call("Labeled", vec![rule_to_directed(&args[0]), args[1].clone()])
-          }
-          other => other.clone(),
-        }
-      }
       let mut new_args = args.to_vec();
-      if edges.iter().any(|e| {
-        matches!(e, Expr::Rule { .. })
-          || matches!(e, Expr::FunctionCall { name, args }
-            if name == "Labeled" && args.len() == 2
-              && matches!(&args[0], Expr::Rule { .. }))
-      }) {
+      if edges.iter().any(is_rule_edge) {
         new_args[1] = Expr::List(edges.iter().map(rule_to_directed).collect());
       }
       // Edge endpoints missing from the vertex list become vertices too,

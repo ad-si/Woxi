@@ -2729,6 +2729,142 @@ mod graph_rendering {
     }
   }
 
+  /// `Labeled`, `Style` and `Tooltip` around an edge only annotate it: the
+  /// list still makes a graph, whichever way the edge itself is written.
+  #[test]
+  fn graph_from_annotated_edges() {
+    for edge in ["1 -> 2", "1 <-> 2", "1 \\[UndirectedEdge] 2"] {
+      for wrapped in [
+        format!("Tooltip[{edge}, \"tip\"]"),
+        format!("Style[{edge}, Red]"),
+        format!("Labeled[{edge}, \"x\"]"),
+        format!("Tooltip[Style[{edge}, Red], \"tip\"]"),
+      ] {
+        assert_eq!(
+          interpret(&format!(
+            "g = Graph[{{{wrapped}, 2 -> 3}}]; \
+             {{VertexList[g], EdgeCount[g], EdgeQ[g, First[EdgeList[g]]], \
+             EdgeList[g] === EdgeList[Graph[{{{edge}, 2 -> 3}}]], \
+             VertexDegree[g], ConnectedGraphQ[UndirectedGraph[g]]}}"
+          ))
+          .unwrap(),
+          "{{1, 2, 3}, 2, True, True, {1, 2, 1}, True}",
+          "{wrapped}"
+        );
+      }
+    }
+  }
+
+  #[test]
+  fn graph_queries_see_through_annotations() {
+    assert_eq!(
+      interpret(
+        "g = Graph[{Tooltip[1, \"a\"], 2, Style[3, Red]}, \
+         {Tooltip[1 -> 2, \"q\"], Labeled[2 -> 3, \"z\"]}]; \
+         {EdgeList[g], Normal[AdjacencyMatrix[g]], VertexInDegree[g], \
+         EdgeQ[g, DirectedEdge[1, 2]], VertexQ[g, 1], GraphDistance[g, 1, 3]}"
+      )
+      .unwrap(),
+      interpret(
+        "g = Graph[{1, 2, 3}, {1 -> 2, 2 -> 3}]; \
+         {EdgeList[g], Normal[AdjacencyMatrix[g]], VertexInDegree[g], \
+         EdgeQ[g, DirectedEdge[1, 2]], VertexQ[g, 1], GraphDistance[g, 1, 3]}"
+      )
+      .unwrap()
+    );
+  }
+
+  /// The tip of a `Tooltip[edge, tip]` marks the drawn edge for hovering,
+  /// and an `EdgeStyle` rule still finds the edge inside the wrapper.
+  #[test]
+  fn graph_edge_tooltip_is_drawn_on_the_edge() {
+    let svg = interpret(
+      "ExportString[Graph[{Tooltip[1 <-> 2, \"tip\"], 2 <-> 3}, \
+       EdgeStyle -> {1 <-> 2 -> Red}], \"SVG\"]",
+    )
+    .unwrap();
+    // "tip" in hexadecimal.
+    let (_, group) = svg.split_once("id=\"woxi-tip-746970\"").unwrap();
+    let (group, rest) = group.split_once("</g>").unwrap();
+    assert!(group.contains("rgb(255,0,0)"), "{group}");
+    assert_eq!(group.matches("<polyline").count(), 1, "{group}");
+    assert!(!rest.contains("woxi-tip-"), "{rest}");
+    assert!(!svg.contains(">tip<"), "{svg}");
+  }
+
+  /// The outline of the only polygon drawn for a single vertex.
+  fn vertex_outline(shape: &str) -> Vec<(f64, f64)> {
+    let svg = interpret(&format!(
+      "ExportString[Graph[{{1}}, {{}}, \
+       VertexShapeFunction -> \"{shape}\"], \"SVG\"]"
+    ))
+    .unwrap();
+    let (_, points) = svg
+      .split_once("<polygon points=\"")
+      .unwrap_or_else(|| panic!("{shape}: {svg}"));
+    points
+      .split_once('"')
+      .unwrap()
+      .0
+      .split_whitespace()
+      .map(|p| {
+        let (x, y) = p.split_once(',').unwrap();
+        (x.parse().unwrap(), y.parse().unwrap())
+      })
+      .collect()
+  }
+
+  /// Every concave shape has as many tips as its name says, drawn in by
+  /// smooth curves in between.
+  #[test]
+  fn graph_concave_vertex_shapes() {
+    for (shape, tips) in [
+      ("ConcaveTriangle", 3),
+      ("ConcaveDiamond", 4),
+      ("ConcaveSquare", 4),
+      ("ConcavePentagon", 5),
+      ("ConcaveHexagon", 6),
+    ] {
+      let outline = vertex_outline(shape);
+      let n = outline.len() as f64;
+      let (cx, cy) = outline
+        .iter()
+        .fold((0.0, 0.0), |(a, b), p| (a + p.0 / n, b + p.1 / n));
+      let radii: Vec<f64> =
+        outline.iter().map(|p| (p.0 - cx).hypot(p.1 - cy)).collect();
+      let max = radii.iter().copied().fold(0.0, f64::max);
+      let min = radii.iter().copied().fold(f64::INFINITY, f64::min);
+      let middle = f64::midpoint(min, max);
+      let outward = (0..radii.len())
+        .filter(|&i| {
+          radii[i] <= middle && radii[(i + 1) % radii.len()] > middle
+        })
+        .count();
+      assert_eq!(outward, tips, "{shape}: {radii:?}");
+      assert!(min < 0.75 * max, "{shape}: {min} {max}");
+    }
+  }
+
+  #[test]
+  fn graph_polygonal_and_rounded_vertex_shapes() {
+    for (shape, corners) in [
+      ("Triangle", 3),
+      ("Diamond", 4),
+      ("Parallelogram", 4),
+      ("UpTrapezoid", 4),
+      ("DownTrapezoid", 4),
+      ("Pentagon", 5),
+      ("FiveDown", 5),
+      ("Hexagon", 6),
+    ] {
+      let plain = vertex_outline(shape);
+      let rounded = vertex_outline(&format!("Rounded{shape}"));
+      assert_eq!(plain.len(), corners, "{shape}");
+      assert!(rounded.len() > 2 * corners, "Rounded{shape}: {rounded:?}");
+    }
+    assert_eq!(vertex_outline("Octagon").len(), 8);
+  }
+
   #[test]
   fn graph_with_capsule_vertex_shape() {
     let result = interpret(

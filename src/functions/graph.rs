@@ -105,6 +105,8 @@ struct RenderEdgeData {
   label_at: EdgeLabelPlace,
   /// Every directive of the edge's `Style[…]` wrappers.
   directives: Vec<Expr>,
+  /// The tip of the edge's `Tooltip[…]` wrapper, shown on hovering it.
+  tooltip: Option<Expr>,
 }
 
 /// Build a petgraph DiGraph for rendering (preserves edge labels and direction info).
@@ -150,6 +152,7 @@ fn build_render_graph(
             label: label.clone(),
             label_at: edge_label_place_of(e),
             directives: style_directives(e),
+            tooltip: edge_tooltip(e).cloned(),
           },
         );
       }
@@ -1914,6 +1917,11 @@ fn graph_render(
       scoped.extend(primitives.drain(edge_start + 1..));
       primitives.push(Expr::List(scoped.into()));
     }
+    if let Some(tip) = &edge_data.tooltip {
+      let drawn: Vec<Expr> = primitives.drain(edge_start + 1..).collect();
+      primitives
+        .push(call("Tooltip", vec![Expr::List(drawn.into()), tip.clone()]));
+    }
   }
 
   // --- Draw vertices ---
@@ -2931,6 +2939,90 @@ fn fixed_vertex_primitive(
   }
 }
 
+/// The outline of a polygon with its corners rounded off: each corner is
+/// given with the distance its curve starts before it and ends after it.
+fn rounded_outline(corners: &[((f64, f64), f64)]) -> Vec<(f64, f64)> {
+  const SEGMENTS: usize = 6;
+  let n = corners.len();
+  let mut outline = Vec::with_capacity(n * (SEGMENTS + 1));
+  for i in 0..n {
+    let ((cx, cy), cut) = corners[i];
+    // The point `cut` away from the corner toward a neighboring one.
+    let toward = |(px, py): (f64, f64)| {
+      let k = cut / (px - cx).hypot(py - cy).max(1e-12);
+      (cx + (px - cx) * k, cy + (py - cy) * k)
+    };
+    let from = toward(corners[(i + n - 1) % n].0);
+    let to = toward(corners[(i + 1) % n].0);
+    for step in 0..=SEGMENTS {
+      let t = step as f64 / SEGMENTS as f64;
+      let (a, b, c) = ((1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t);
+      outline.push((
+        a * from.0 + b * cx + c * to.0,
+        a * from.1 + b * cy + c * to.1,
+      ));
+    }
+  }
+  outline
+}
+
+/// The outline of a `"Concave…"` vertex shape: a star of `n` points, the
+/// first at `angle`, with its points at radius `tip` and the notches between
+/// them at `notch`, before both are rounded off. The callers' radii are
+/// fitted to Wolfram's drawings.
+fn concave_outline(
+  n: u32,
+  angle: f64,
+  tip: f64,
+  notch: f64,
+) -> Vec<(f64, f64)> {
+  let half_turn = PI / f64::from(n);
+  let at = |r: f64, a: f64| (r * a.cos(), r * a.sin());
+  let side = (tip - notch * half_turn.cos()).hypot(notch * half_turn.sin());
+  let corners: Vec<((f64, f64), f64)> = (0..n)
+    .flat_map(|k| {
+      let a = angle + f64::from(2 * k) * half_turn;
+      [(at(tip, a), 0.2), (at(notch, a + half_turn), 0.3 * side)]
+    })
+    .collect();
+  rounded_outline(&corners)
+}
+
+/// The corners of a named polygonal vertex shape, in units of the default
+/// disk's radius, for the names that also have a `"Rounded…"` variant.
+fn vertex_shape_corners(name: &str) -> Option<Vec<(f64, f64)>> {
+  let regular = |n: u32, r: f64, rotation: f64| {
+    regular_polygon_points(0.0, 0.0, r, n, rotation)
+  };
+  Some(match name {
+    "Diamond" => {
+      let d = 19.0 / 17.0;
+      vec![(0.0, -d), (d, 0.0), (0.0, d), (-d, 0.0)]
+    }
+    "Triangle" => vec![
+      (0.0, 1.12291),
+      (-19.0 / 17.0, -0.81292),
+      (19.0 / 17.0, -0.81292),
+    ],
+    "Hexagon" => vec![
+      (19.0 / 17.0, 0.0),
+      (0.55882, 0.96791),
+      (-0.55882, 0.96791),
+      (-19.0 / 17.0, 0.0),
+      (-0.55882, -0.96791),
+      (0.55882, -0.96791),
+    ],
+    "Pentagon" => regular(5, 1.1, 0.0),
+    "FiveDown" => regular(5, 1.1, PI),
+    "Parallelogram" => vec![(-0.5, 0.8), (1.5, 0.8), (0.5, -0.8), (-1.5, -0.8)],
+    "UpTrapezoid" => vec![(-0.66, 0.8), (0.66, 0.8), (1.1, -0.8), (-1.1, -0.8)],
+    "DownTrapezoid" => {
+      vec![(-1.1, 0.8), (1.1, 0.8), (0.66, -0.8), (-0.66, -0.8)]
+    }
+    _ => return None,
+  })
+}
+
 /// A vertex drawn as one of `VertexShapeFunction`'s named shapes, of
 /// radius `r` (the radius of the default disk). The proportions are
 /// Wolfram's.
@@ -2950,26 +3042,27 @@ fn vertex_shape_primitive(name: Option<&str>, x: f64, y: f64, r: f64) -> Expr {
       ),
     )
   };
+  // A rectangle of the given half sides, in units of `r`.
+  let rectangle = |half_w: f64, half_h: f64, rounding: f64| {
+    let (hw, hh) = (half_w * r, half_h * r);
+    let mut args = vec![pt(x - hw, y - hh), pt(x + hw, y + hh)];
+    if rounding > 0.0 {
+      args.push(rule_expr(
+        id_expr("RoundingRadius"),
+        Expr::Real(rounding * r),
+      ));
+    }
+    call("Rectangle", args)
+  };
+  const SQUARE: f64 = 15.0 / 17.0;
+  const WIDE: f64 = 20.0 / 17.0;
+  let up = PI / 2.0;
   match name {
-    Some("Square") => {
-      let h = r * 15.0 / 17.0;
-      call("Rectangle", vec![pt(x - h, y - h), pt(x + h, y + h)])
-    }
-    Some("RoundedSquare") => {
-      let h = r * 15.0 / 17.0;
-      call(
-        "Rectangle",
-        vec![
-          pt(x - h, y - h),
-          pt(x + h, y + h),
-          rule_expr(id_expr("RoundingRadius"), Expr::Real(h * 0.4)),
-        ],
-      )
-    }
-    Some("Diamond") => {
-      let d = 19.0 / 17.0;
-      polygon(&[(0.0, -d), (d, 0.0), (0.0, d), (-d, 0.0)])
-    }
+    Some("Square") => rectangle(SQUARE, SQUARE, 0.0),
+    Some("RoundedSquare") => rectangle(SQUARE, SQUARE, SQUARE * 0.4),
+    Some("Rectangle") => rectangle(WIDE, WIDE / 2.0, 0.0),
+    Some("RoundedRectangle") => rectangle(WIDE, WIDE / 2.0, WIDE * 0.2),
+    Some("Capsule") => rectangle(WIDE, WIDE / 2.0, WIDE / 2.0),
     Some("Star") => polygon(&[
       (0.0, 1.17647),
       (-0.29085, 0.29670),
@@ -2982,54 +3075,25 @@ fn vertex_shape_primitive(name: Option<&str>, x: f64, y: f64, r: f64) -> Expr {
       (1.17647, 0.27772),
       (0.29085, 0.29670),
     ]),
-    Some("Triangle") => polygon(&[
-      (0.0, 1.12291),
-      (-19.0 / 17.0, -0.81292),
-      (19.0 / 17.0, -0.81292),
-    ]),
-    Some("Hexagon") => polygon(&[
-      (19.0 / 17.0, 0.0),
-      (0.55882, 0.96791),
-      (-0.55882, 0.96791),
-      (-19.0 / 17.0, 0.0),
-      (-0.55882, -0.96791),
-      (0.55882, -0.96791),
-    ]),
-    Some("Capsule") => {
-      let (hw, hh) = (r * 1.4, r * 0.7);
-      call(
-        "Rectangle",
-        vec![
-          pt(x - hw, y - hh),
-          pt(x + hw, y + hh),
-          rule_expr(id_expr("RoundingRadius"), Expr::Real(hh)),
-        ],
-      )
+    Some("Octagon") => {
+      polygon(&regular_polygon_points(0.0, 0.0, 1.1, 8, PI / 8.0))
     }
-    Some("FiveDown") => call1(
-      "Polygon",
-      Expr::List(
-        regular_polygon_points(x, y, r * 1.1, 5, PI)
-          .into_iter()
-          .map(|(px, py)| pt(px, py))
-          .collect(),
-      ),
-    ),
-    Some("ConcaveHexagon") => {
-      let pts: Vec<(f64, f64)> = (0..6)
-        .map(|k| {
-          let ang = std::f64::consts::FRAC_PI_2 + f64::from(k) * PI / 3.0;
-          let rr = if k % 2 == 0 { 1.2 } else { 0.72 };
-          (rr * ang.cos(), rr * ang.sin())
-        })
-        .collect();
-      polygon(&pts)
+    Some("ConcaveTriangle") => polygon(&concave_outline(3, up, 1.3, 0.35)),
+    Some("ConcaveDiamond") => polygon(&concave_outline(4, up, 1.14, 0.43)),
+    Some("ConcaveSquare") => {
+      polygon(&concave_outline(4, up / 2.0, 1.36, 0.505))
     }
-    Some("Parallelogram") => {
-      polygon(&[(-0.5, 0.8), (1.5, 0.8), (0.5, -0.8), (-1.5, -0.8)])
+    Some("ConcavePentagon") => polygon(&concave_outline(5, up, 1.23, 0.675)),
+    Some("ConcaveHexagon") => polygon(&concave_outline(6, 0.0, 1.17, 0.765)),
+    Some(name) if let Some(corners) = vertex_shape_corners(name) => {
+      polygon(&corners)
     }
-    Some("RoundedUpTrapezoid") => {
-      polygon(&[(-0.66, 0.8), (0.66, 0.8), (1.1, -0.8), (-1.1, -0.8)])
+    Some(name)
+      if let Some(corners) =
+        name.strip_prefix("Rounded").and_then(vertex_shape_corners) =>
+    {
+      let corners: Vec<_> = corners.into_iter().map(|c| (c, 0.3)).collect();
+      polygon(&rounded_outline(&corners))
     }
     // `"Circle"` and anything unrecognized: the default disk.
     _ => call("Disk", vec![pt(x, y), Expr::Real(r)]),
@@ -6066,44 +6130,109 @@ fn edge_label_text(label: &Expr) -> String {
 
 /// Where the label of a `Labeled[edge, label]` edge sits.
 fn edge_label_place_of(mut e: &Expr) -> EdgeLabelPlace {
-  while let Expr::FunctionCall { name, args } = e {
-    match name.as_str() {
-      "Labeled" if args.len() == 2 => return placed_edge_label(&args[1]).1,
-      "Style" if args.len() >= 2 => e = &args[0],
-      _ => break,
+  while let Some(inner) = wrapped_edge(e) {
+    if let Expr::FunctionCall { name, args } = e
+      && name == "Labeled"
+    {
+      return placed_edge_label(&args[1]).1;
     }
+    e = inner;
   }
   EdgeLabelPlace::MIDDLE
 }
 
-/// Peel off `Labeled[..., label]` and `Style[..., directives...]` wrappers,
-/// in any nesting order, returning the innermost expression along with the
-/// first label and first color directive encountered.
+/// The edge (or further wrapped edge) inside one annotation wrapper —
+/// `Labeled[e, label]`, `Style[e, directives…]` or `Tooltip[e, tip]` — of a
+/// graph's edge list; `None` for anything else.
+pub(crate) fn wrapped_edge(expr: &Expr) -> Option<&Expr> {
+  match expr {
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Labeled" | "Tooltip" if args.len() == 2 => args.first(),
+      "Style" if args.len() >= 2 => args.first(),
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// Apply `f` to the edge inside any annotation wrappers (see
+/// [`wrapped_edge`]), keeping the wrappers around the result.
+pub(crate) fn map_wrapped_edge(
+  expr: &Expr,
+  f: &impl Fn(&Expr) -> Expr,
+) -> Expr {
+  match (expr, wrapped_edge(expr)) {
+    (Expr::FunctionCall { name, args }, Some(inner)) => {
+      let mut args = args.to_vec();
+      args[0] = map_wrapped_edge(inner, f);
+      call(name, args)
+    }
+    _ => f(expr),
+  }
+}
+
+/// The graph with the annotation wrappers around its vertices and edges
+/// peeled off, as every structural query (`EdgeList`, `VertexDegree`, …)
+/// sees it; `None` when the expression is no `Graph` or nothing in it is
+/// wrapped.
+pub(crate) fn without_annotations(graph: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = graph else {
+    return None;
+  };
+  let [Expr::List(vertices), Expr::List(edges), options @ ..] = args.as_slice()
+  else {
+    return None;
+  };
+  if name != "Graph"
+    || !(edges.iter().any(|e| wrapped_edge(e).is_some())
+      || vertices.iter().any(|v| !std::ptr::eq(bare_vertex(v), v)))
+  {
+    return None;
+  }
+  let mut bare = vec![
+    Expr::List(vertices.iter().map(|v| bare_vertex(v).clone()).collect()),
+    Expr::List(
+      edges
+        .iter()
+        .map(|e| unwrap_edge_wrappers(e).0.clone())
+        .collect(),
+    ),
+  ];
+  bare.extend_from_slice(options);
+  Some(call("Graph", bare))
+}
+
+/// The tip of the outermost `Tooltip[e, tip]` around an edge.
+fn edge_tooltip(mut expr: &Expr) -> Option<&Expr> {
+  while let Some(inner) = wrapped_edge(expr) {
+    if let Expr::FunctionCall { name, args } = expr
+      && name == "Tooltip"
+    {
+      return args.get(1);
+    }
+    expr = inner;
+  }
+  None
+}
+
+/// Peel off the `Labeled[..., label]`, `Style[..., directives...]` and
+/// `Tooltip[..., tip]` wrappers of an edge, in any nesting order, returning
+/// the innermost expression along with the first label and first color
+/// directive encountered.
 pub(crate) fn unwrap_edge_wrappers(
   mut expr: &Expr,
 ) -> (&Expr, Option<String>, Option<Color>) {
   let mut label: Option<String> = None;
   let mut color: Option<Color> = None;
-  loop {
-    match expr {
-      Expr::FunctionCall { name, args }
-        if name == "Labeled" && args.len() == 2 =>
-      {
-        if label.is_none() {
-          label = Some(edge_label_text(&args[1]));
-        }
-        expr = &args[0];
+  while let Some(inner) = wrapped_edge(expr) {
+    if let Expr::FunctionCall { name, args } = expr {
+      if name == "Labeled" && label.is_none() {
+        label = Some(edge_label_text(&args[1]));
+      } else if name == "Style" && color.is_none() {
+        color = args[1..].iter().find_map(parse_color);
       }
-      Expr::FunctionCall { name, args }
-        if name == "Style" && args.len() >= 2 =>
-      {
-        if color.is_none() {
-          color = args[1..].iter().find_map(parse_color);
-        }
-        expr = &args[0];
-      }
-      _ => break,
     }
+    expr = inner;
   }
   (expr, label, color)
 }
