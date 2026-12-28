@@ -101,15 +101,17 @@ about 141 px from the left edge for a 5.75 × 1.5 × 1.5 box and about 169 px
 for a 5.75 × 1 × 1 one, where Woxi puts it at 74 px. The rule behind these
 positions is not recovered yet.
 
-### The minimum script size is only honored in a graphics `Text`
+### The minimum script size is not honored in every label
 
 The front end never sets a sub- or superscript below 9 points
 (`ScriptMinSize` in its working environment): a script of 10-point text is
 drawn at 9 points, and a script of that script stays at 9 points. Woxi
 holds the scripts of a graphics `Text` primitive to that minimum
 (`Graphics[Text[Subscript["F", "net"], {0, 0}]]` sets `net` at 90 % of
-`F`), but tick labels (`10^5`), plot and axes labels, legends and control
-labels still set every script at 70 % of its base, and a digit script
+`F`), and those of the `PlotLabel`, `FrameLabel` and `AxesLabel` of
+plots and of a `Graphics` (whose tick labels too), but the tick labels of
+plots (`10^5`), `Graphics3D` labels, legends and control labels still set
+every script at 70 % of its base, and a digit script
 folded into a Unicode glyph (`x₂`) keeps that glyph's own size, unless the
 base or the script has a size of its own. The widths
 used to place an offset `Text` also still count a script at 70 %.
@@ -7656,14 +7658,16 @@ one-parameter curve plot keeps a small padding around the same explicit
 range, and Wolfram frames both alike, so the region version comes out a
 little tighter than WL.
 
-### 2D field plots ignore `PlotPoints` and `MaxRecursion`
+### 2D field plots mostly ignore `PlotPoints` and `MaxRecursion`
 
-`DensityPlot`, `ContourPlot`, `RegionPlot` and the other field plots sample a
-fixed 100×100 grid, whatever the options say. Wolfram starts from a
+`ContourPlot`, `RegionPlot` and the other field plots sample a fixed 100×100
+grid, whatever the options say (`MaxRecursion -> 0` aside). `DensityPlot`
+does so too unless its `PlotPoints` asks for a finer grid along some axis,
+which it then samples evenly, not adaptively. Wolfram starts from a
 `PlotPoints` grid and refines it adaptively. Counting body evaluations of
 `Sin[u v]` on `{u, 3, 4}, {v, 3, 4}`, wolframscript makes 973 by default, 210
 with `PlotPoints -> 5`, and 27 with `PlotPoints -> 5, MaxRecursion -> 0`.
-Woxi makes 10000 every time. The pictures look alike, but an expensive body
+Woxi makes 10000 for the first two. The pictures look alike, but an expensive body
 (a compiled iteration, say) runs about 10–50 times longer than in Wolfram.
 
 ### `Plot`: jumps of a tabled `Piecewise` that Wolfram joins
@@ -15975,9 +15979,8 @@ Unevaluated in Woxi:
 ## Series of special functions about a singular point
 
 Verified 2026-12-24. Woxi's coefficients contain `Indeterminate` or
-unevaluated derivatives (`BesselY` and `BesselK` run very long).
+unevaluated derivatives.
 
-- `Series[BesselY[0, x], {x, 0, 4}]`, `Series[BesselK[0, x], {x, 0, 4}]`
 - `Series[Gamma[1/2, x], {x, 0, 4}]`, `Series[LogIntegral[1 + x], {x, 0, 4}]`
 - `Series[ArcSec[1 + x], {x, 0, 4}]`, `Series[Zeta[x], {x, 0, 4}]`,
   `Series[Binomial[2, x], {x, 0, 4}]`
