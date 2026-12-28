@@ -310,6 +310,8 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Woxi Studio: the card behind a stored checkbox output is as wide as its
+    text. Long labels used to run past the right edge and were cut off.
 - Woxi Studio: a `Trigger` control draws the `"FasterSlowerButtons"` named
     in its `AppearanceElements`, which double or halve the speed of the
     animation. A `DefaultDuration` or a range that follows another control
