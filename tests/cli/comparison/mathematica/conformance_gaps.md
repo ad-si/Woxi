@@ -619,6 +619,24 @@ message (`Plus[x] &`, `Hold[Plus[x]]`) both engines print `Plus[x]`.
 
 ## Canonical ordering of Plus and Times
 
+### Factors whose sums have a machine complex constant term
+
+```sh
+# (from a Demonstration's stored TraditionalForm snapshots)
+# WL:   (z - 1)^2 (z + 0.5)^2 (z - (0.7 - 0.7 i))^2
+# Woxi: (z - 1)^2 (z - (0.7 - 0.7 i))^2 (z + 0.5)^2
+woxi eval '(z - 1)^2 (z + 0.5)^2 (z + Complex[-0.7, 0.7])^2'
+# WL:   (z + 0.5) (z - (0.1 + 0.4 i))^2 (z - (0. + 0.2 i))^3
+# Woxi: (z - (0. + 0.2 i))^3 (z - (0.1 + 0.4 i))^2 (z + 0.5)
+woxi eval '(z + 0.5) (z + Complex[-0.1, -0.4])^2 (z + Complex[0., -0.2])^3'
+```
+
+WL puts the factors whose sum has a real constant term (`0.5 + z`) before
+those with a complex one, and these by the complex number's real part.
+Woxi orders them by the constant's real part alone (and, for the powers,
+does not even agree with its own `Sort` of the same factors). Not yet
+checked against `wolframscript` directly, so the general rule is unknown.
+
 ### Times does not fold a real coefficient into an imaginary one
 
 ```sh

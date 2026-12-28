@@ -10440,6 +10440,40 @@ mod cases {
     );
   }
 
+  /// A machine complex number keeps its `0.` real part, so in a larger sum
+  /// it is one parenthesized term too, subtracted when its imaginary part
+  /// is negative: `z - (0. + 0.2 i)`, not `z + 0. - 0.2 i`. A negated one
+  /// with a nonzero real part stays parenthesized as well. (Seen in a
+  /// Demonstration's stored TraditionalForm snapshots.)
+  #[test]
+  fn traditional_form_sum_with_machine_complex_zero_real_part() {
+    assert_case(
+      "ToString[z + Complex[0., -0.2], TraditionalForm]",
+      "DisplayForm[FormBox[RowBox[{z, -, RowBox[{(, RowBox[{0.`, +, RowBox[{0.2`,  , \u{F74E}}]}], )}]}], TraditionalForm]]",
+    );
+    assert_case(
+      "ToString[z + Complex[0., 0.2], TraditionalForm]",
+      "DisplayForm[FormBox[RowBox[{z, +, RowBox[{(, RowBox[{0.`, +, RowBox[{0.2`,  , \u{F74E}}]}], )}]}], TraditionalForm]]",
+    );
+    assert_case(
+      "ToString[z + Complex[-0.04, -0.1], TraditionalForm]",
+      "DisplayForm[FormBox[RowBox[{z, -, RowBox[{(, RowBox[{0.04`, +, RowBox[{0.1`,  , \u{F74E}}]}], )}]}], TraditionalForm]]",
+    );
+    assert_case(
+      "ToString[z + Complex[0.04, 0.], TraditionalForm]",
+      "DisplayForm[FormBox[RowBox[{z, +, RowBox[{(, RowBox[{0.04`, +, RowBox[{0.`,  , \u{F74E}}]}], )}]}], TraditionalForm]]",
+    );
+    assert_case(
+      "ToString[(z - Complex[0., 0.2])^3, TraditionalForm]",
+      "DisplayForm[FormBox[SuperscriptBox[RowBox[{(, RowBox[{z, -, RowBox[{(, RowBox[{0.`, +, RowBox[{0.2`,  , \u{F74E}}]}], )}]}], )}], 3], TraditionalForm]]",
+    );
+    // A lone machine complex number is not parenthesized.
+    assert_case(
+      "ToString[Complex[0., -0.2], TraditionalForm]",
+      "DisplayForm[FormBox[RowBox[{0.`, -, RowBox[{0.2`,  , \u{F74E}}]}], TraditionalForm]]",
+    );
+  }
+
   // A balanced `(...)` group inside box-notation is taken as a
   // single unit by the surrounding operator. wolframscript:
   // `\(x \/ (y + z)\)` → `FractionBox["x", RowBox[{"(", RowBox[{"y",
