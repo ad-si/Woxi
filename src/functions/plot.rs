@@ -878,6 +878,25 @@ impl Drop for WorkingPrecisionGuard {
 }
 
 pub(crate) fn evaluate_at_point(body: &Expr, var: &str, x: f64) -> Option<f64> {
+  skip_sample_past_recursion_limit(evaluate_at_point_unguarded(body, var, x))
+}
+
+/// A sample whose evaluation ran past `$RecursionLimit` (a recursive
+/// periodic extension `g[x_] := If[Abs[x] < 1, …, g[x - 2 Sign[x]]]` sampled
+/// exactly where it never terminates, `Abs[x] == 1`) is a point the curve has
+/// no value at, like any other non-numeric sample: the `reclim` message is
+/// reported, but the termination it raised is settled here so the rest of
+/// the curve is still sampled and drawn rather than the whole plot giving way
+/// to `TerminatedEvaluation`.
+fn skip_sample_past_recursion_limit(value: Option<f64>) -> Option<f64> {
+  if crate::termination_in_flight() == Some("RecursionLimit") {
+    crate::take_termination();
+    return None;
+  }
+  value
+}
+
+fn evaluate_at_point_unguarded(body: &Expr, var: &str, x: f64) -> Option<f64> {
   if let Some(value) = evaluate_at_working_precision(body, var, x) {
     return value;
   }
@@ -936,6 +955,10 @@ impl<'a> PointSampler<'a> {
 
   /// The body's value at `x`, as [`evaluate_at_point`] gives it.
   pub(crate) fn at(&self, x: f64) -> Option<f64> {
+    skip_sample_past_recursion_limit(self.at_unguarded(x))
+  }
+
+  fn at_unguarded(&self, x: f64) -> Option<f64> {
     if let Some(value) = evaluate_at_working_precision(self.body, self.var, x) {
       return value;
     }
