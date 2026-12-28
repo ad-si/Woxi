@@ -44,6 +44,20 @@ pub fn polylog_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(polylog_fractional_order(sf, zf));
   }
 
+  // A non-real numeric order with an inexact order or argument evaluates
+  // numerically.
+  // So does a numeric order with a non-real inexact argument (an exact
+  // order at most 1 has closed forms, handled below).
+  if (contains_inexact_real(s_expr) || contains_inexact_real(z_expr))
+    && !matches!(s_expr, Expr::Integer(n) if *n <= 1)
+    && let Some(s) = try_extract_complex_float(s_expr)
+    && let Some(z) = try_extract_complex_float(z_expr)
+    && (s.1 != 0.0 || z.1 != 0.0)
+    && let Some((re, im)) = polylog_complex_any(s, z)
+  {
+    return Ok(build_complex_float_expr(re, im));
+  }
+
   match s_expr {
     Expr::Integer(s) => {
       return polylog_integer_s(*s, z_expr, args);
@@ -699,6 +713,280 @@ pub(crate) fn polylog_complex(s: f64, z: (f64, f64)) -> Option<(f64, f64)> {
     }
   }
   Some(sum)
+}
+
+/// Li_s(z) for any complex machine order `s` and argument `z`, as (re, im).
+pub(crate) fn polylog_complex_any(
+  s: (f64, f64),
+  z: (f64, f64),
+) -> Option<(f64, f64)> {
+  if s.1 != 0.0 {
+    return polylog_complex_order(s, z);
+  }
+  if s.0.fract() != 0.0 {
+    return polylog_complex(s.0, z).or_else(|| polylog_complex_order(s, z));
+  }
+  if s.0 > 1.0 {
+    return polylog_integer_complex(s.0 as usize, z);
+  }
+  if s.0 < i32::MIN as f64 {
+    return None;
+  }
+  polylog_integer_at_most_one(-(s.0 as i64) as usize, z)
+}
+
+/// Li_(-n)(z) for n >= 0: -Log[1 - z] at n = -1 is handled as `n` wrapping
+/// to `usize::MAX`, otherwise Σ A(n, k) z^(k+1) / (1 - z)^(n+1).
+fn polylog_integer_at_most_one(n: usize, z: (f64, f64)) -> Option<(f64, f64)> {
+  use super::zeta_functions::cmul;
+  use num_traits::ToPrimitive;
+  type C = (f64, f64);
+  let cdiv = |a: C, b: C| {
+    let d = b.0 * b.0 + b.1 * b.1;
+    ((a.0 * b.0 + a.1 * b.1) / d, (a.1 * b.0 - a.0 * b.1) / d)
+  };
+  let one_minus_z = (1.0 - z.0, -z.1);
+  if one_minus_z == (0.0, 0.0) {
+    return None;
+  }
+  if n == usize::MAX {
+    // Li_1(z) = -Log[1 - z]
+    let l = (
+      one_minus_z.0.hypot(one_minus_z.1).ln(),
+      one_minus_z.1.atan2(one_minus_z.0),
+    );
+    return Some((-l.0, -l.1));
+  }
+  if n == 0 {
+    return Some(cdiv(z, one_minus_z));
+  }
+  let mut numerator = (0.0, 0.0);
+  let mut zk = z;
+  for a in eulerian_numbers(n) {
+    let a = a.to_f64()?;
+    numerator = (numerator.0 + a * zk.0, numerator.1 + a * zk.1);
+    zk = cmul(zk, z);
+  }
+  let mut denominator = (1.0, 0.0);
+  for _ in 0..=n {
+    denominator = cmul(denominator, one_minus_z);
+  }
+  let result = cdiv(numerator, denominator);
+  (result.0.is_finite() && result.1.is_finite()).then_some(result)
+}
+
+/// Li_n(z) for an integer order n >= 2 and a complex `z`:
+/// - |z| <= 1/2: the defining series Σ z^k/k^n.
+/// - |z| <= 1: the series in μ = Log[z],
+///   Li_n(e^μ) = μ^(n-1)/(n-1)! (H_(n-1) - Log[-μ]) + Σ_(k != n-1) ζ(n-k) μ^k/k!.
+/// - |z| > 1: the inversion formula
+///   Li_n(z) = -(-1)^n Li_n(1/z) - (2πi)^n/n! BernoulliB[n, 1/2 + Log[-z]/(2πi)].
+fn polylog_integer_complex(n: usize, z: (f64, f64)) -> Option<(f64, f64)> {
+  use super::zeta_functions::cmul;
+  use num_traits::ToPrimitive;
+  use std::f64::consts::PI;
+  type C = (f64, f64);
+  let add = |a: C, b: C| (a.0 + b.0, a.1 + b.1);
+  let cln = |w: C| (w.0.hypot(w.1).ln(), w.1.atan2(w.0));
+  if n > 200 {
+    return None;
+  }
+  let r = z.0.hypot(z.1);
+  if r == 0.0 {
+    return Some((0.0, 0.0));
+  }
+  if r <= 0.5 {
+    let mut sum = (0.0, 0.0);
+    let mut zk = z;
+    for k in 1..=200 {
+      let term = cmul(zk, ((k as f64).powi(-(n as i32)), 0.0));
+      sum = add(sum, term);
+      if term.0.hypot(term.1) <= 1e-17 * sum.0.hypot(sum.1).max(1e-300) {
+        break;
+      }
+      zk = cmul(zk, z);
+    }
+    return Some(sum);
+  }
+  if r <= 1.0 {
+    if z == (1.0, 0.0) {
+      return Some((super::zeta_functions::zeta_real_f64(n as f64), 0.0));
+    }
+    let mu = cln(z);
+    let mut sum = (0.0, 0.0);
+    let mut mu_k: C = (1.0, 0.0);
+    let mut factorial = 1.0;
+    let mut small = 0;
+    for k in 0..400 {
+      if k > 0 {
+        mu_k = cmul(mu_k, mu);
+        factorial *= k as f64;
+      }
+      let term = if k == n - 1 {
+        let harmonic: f64 = (1..n).map(|j| 1.0 / j as f64).sum();
+        let log_neg_mu = cln((-mu.0, -mu.1 + 0.0));
+        let c = (harmonic - log_neg_mu.0, -log_neg_mu.1);
+        let t = cmul(mu_k, c);
+        (t.0 / factorial, t.1 / factorial)
+      } else {
+        let zeta = super::zeta_functions::zeta_real_f64(n as f64 - k as f64);
+        (zeta * mu_k.0 / factorial, zeta * mu_k.1 / factorial)
+      };
+      sum = add(sum, term);
+      if k >= n
+        && term.0.hypot(term.1) <= 1e-17 * sum.0.hypot(sum.1).max(1e-300)
+      {
+        small += 1;
+        if small >= 4 {
+          break;
+        }
+      } else {
+        small = 0;
+      }
+    }
+    return Some(sum);
+  }
+  // |z| > 1: the inversion formula, with t = 1/2 + Log[-z]/(2πi).
+  let d = z.0 * z.0 + z.1 * z.1;
+  let inverse = polylog_integer_complex(n, (z.0 / d, -z.1 / d))?;
+  let log_neg_z = cln((-z.0, -z.1));
+  let t: C = (0.5 + log_neg_z.1 / (2.0 * PI), -log_neg_z.0 / (2.0 * PI));
+  // BernoulliB[n, t] = Σ_k Binomial[n, k] B_k t^(n-k), by Horner in t.
+  let mut bern: C = (0.0, 0.0);
+  let mut binom = 1.0;
+  for k in 0..=n {
+    let (num, den) = super::number_theory::bernoulli_big(k);
+    let bk = num.to_f64()? / den.to_f64()?;
+    bern = cmul(bern, t);
+    bern.0 += binom * bk;
+    binom = binom * (n - k) as f64 / (k + 1) as f64;
+  }
+  // (2πi)^n / n!
+  let mut factor: C = (1.0, 0.0);
+  for k in 1..=n {
+    factor = cmul(factor, (0.0, 2.0 * PI / k as f64));
+  }
+  let tail = cmul(factor, bern);
+  let sign = if n.is_multiple_of(2) { -1.0 } else { 1.0 };
+  let result = (sign * inverse.0 - tail.0, sign * inverse.1 - tail.1);
+  (result.0.is_finite() && result.1.is_finite()).then_some(result)
+}
+
+/// Li_s(z) for a non-real complex order `s` and a complex `z`:
+/// - |z| <= 1/2: the defining series Σ z^k/k^s.
+/// - z off the positive real axis: Jonquière's formula
+///   Li_s(z) = Γ(1-s)/(2π)^(1-s) [i^(1-s) ζ(1-s, 1/2 + Log[-z]/(2πi))
+///                              + i^(s-1) ζ(1-s, 1/2 - Log[-z]/(2πi))],
+///   whose Hurwitz parameters both have real part in (0, 1).
+/// - positive real z > 1/2: the expansion in μ = Log[z],
+///   Li_s(e^μ) = Γ(1-s) (-μ)^(s-1) + Σ_k ζ(s-k) μ^k / k!.
+pub(crate) fn polylog_complex_order(
+  s: (f64, f64),
+  z: (f64, f64),
+) -> Option<(f64, f64)> {
+  use super::zeta_functions::{
+    cmul, gamma_complex, hurwitz_zeta_complex, log_gamma_complex,
+  };
+  use std::f64::consts::PI;
+  type C = (f64, f64);
+  let cexp = |w: C| {
+    let m = w.0.exp();
+    (m * w.1.cos(), m * w.1.sin())
+  };
+  let cln = |w: C| (w.0.hypot(w.1).ln(), w.1.atan2(w.0));
+  let add = |a: C, b: C| (a.0 + b.0, a.1 + b.1);
+  let r = z.0.hypot(z.1);
+  if r == 0.0 {
+    return Some((0.0, 0.0));
+  }
+  let off_positive_axis = z.1 != 0.0 || z.0 < 0.0;
+  // The series converges like |z|^k k^(-Re s). For Re(s) > 2 Jonquière's
+  // Hurwitz zetas need extra precision, so the series is used further out.
+  let series_radius = if s.0 > 2.0 { 0.9 } else { 0.5 };
+  if r <= series_radius && (s.0 >= -1.0 || !off_positive_axis) {
+    let mut sum = (0.0, 0.0);
+    let mut zk = z;
+    for k in 1..=2000 {
+      // k^-s = Exp[-s Log[k]]
+      let lk = (k as f64).ln();
+      let term = cmul(zk, cexp((-s.0 * lk, -s.1 * lk)));
+      sum = add(sum, term);
+      if term.0.hypot(term.1) <= 1e-17 * sum.0.hypot(sum.1).max(1e-300) {
+        break;
+      }
+      zk = cmul(zk, z);
+    }
+    return Some(sum);
+  }
+  let one_minus_s = (1.0 - s.0, -s.1);
+  if off_positive_axis {
+    // Log[-z]/(2πi) = (Arg[-z] - i Log|z|)/(2π)
+    let log_neg_z = cln((-z.0, -z.1));
+    let q = (log_neg_z.1 / (2.0 * PI), -log_neg_z.0 / (2.0 * PI));
+    // The factors i^(±(1-s)) differ in size by e^(π |Im s|): far off the real
+    // axis the smaller term is below machine precision and is skipped.
+    let negligible = PI * s.1.abs() > 60.0;
+    let zeta_plus = if negligible && s.1 < 0.0 {
+      (0.0, 0.0)
+    } else {
+      hurwitz_zeta_complex(one_minus_s, (0.5 + q.0, q.1))?
+    };
+    let zeta_minus = if negligible && s.1 > 0.0 {
+      (0.0, 0.0)
+    } else {
+      hurwitz_zeta_complex(one_minus_s, (0.5 - q.0, -q.1))?
+    };
+    // Combine Log[Γ(1-s)/(2π)^(1-s)] with the logarithms of i^(±(1-s)) before
+    // exponentiating: far off the real axis the factors overflow separately.
+    let lg = log_gamma_complex(one_minus_s.0, one_minus_s.1);
+    let l2pi = (2.0 * PI).ln();
+    let base = (lg.0 - one_minus_s.0 * l2pi, lg.1 - one_minus_s.1 * l2pi);
+    // Log[i^(1-s)] = (1-s) iπ/2
+    let half_pi_i = (-one_minus_s.1 * PI / 2.0, one_minus_s.0 * PI / 2.0);
+    let f_plus = cexp(add(base, half_pi_i));
+    let f_minus = cexp((base.0 - half_pi_i.0, base.1 - half_pi_i.1));
+    let result = add(cmul(f_plus, zeta_plus), cmul(f_minus, zeta_minus));
+    return (result.0.is_finite() && result.1.is_finite()).then_some(result);
+  }
+  // Positive real z > 1/2, approached from below on the cut z > 1.
+  let mu: C = (r.ln(), 0.0);
+  if mu.0.abs() > 5.0 {
+    return None;
+  }
+  let neg_mu = (-mu.0, 0.0);
+  let gamma = gamma_complex(one_minus_s.0, one_minus_s.1);
+  let lead = if neg_mu.0 > 0.0 {
+    let l = neg_mu.0.ln();
+    cexp(((s.0 - 1.0) * l, s.1 * l))
+  } else if neg_mu.0 < 0.0 {
+    // (-μ)^(s-1) with Arg[-μ] = π
+    let l: C = ((-neg_mu.0).ln(), PI);
+    cexp(cmul((s.0 - 1.0, s.1), l))
+  } else {
+    return None;
+  };
+  let mut sum = cmul(gamma, lead);
+  let mut mu_k = 1.0;
+  let mut factorial = 1.0;
+  let mut small = 0;
+  for k in 0..400 {
+    if k > 0 {
+      mu_k *= mu.0;
+      factorial *= k as f64;
+    }
+    let zeta = super::zeta_functions::zeta_complex_f64(s.0 - k as f64, s.1);
+    let term = (zeta.0 * mu_k / factorial, zeta.1 * mu_k / factorial);
+    sum = add(sum, term);
+    if term.0.hypot(term.1) <= 1e-17 * sum.0.hypot(sum.1).max(1e-300) {
+      small += 1;
+      if small >= 4 {
+        break;
+      }
+    } else {
+      small = 0;
+    }
+  }
+  (sum.0.is_finite() && sum.1.is_finite()).then_some(sum)
 }
 
 /// Li_n(x) for an integer order `n >= 2` and a real `x`, accurate to about
