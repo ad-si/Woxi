@@ -4958,6 +4958,10 @@ pub(crate) struct PlotOptions {
   /// `LegendLabel -> title` of an `XLegend[…]`: the legend's title,
   /// centered above a column of entries.
   pub legend_label: Option<String>,
+  /// The `LabelStyle -> …` given inside the legend itself
+  /// (`LineLegend[labels, LabelStyle -> 20]`): it styles the legend's
+  /// labels over the plot's own `LabelStyle`.
+  pub legend_label_style: Option<LabelStyleSpec>,
   /// `BaselinePosition -> Axis`: a list or row of pictures lines this one
   /// up on its horizontal axis rather than its center.
   pub baseline_axis: bool,
@@ -5539,6 +5543,7 @@ impl Default for PlotOptions {
       legend_placeholders: false,
       legend_frame: false,
       legend_label: None,
+      legend_label_style: None,
       baseline_axis: false,
       grid_lines_y: false,
       grid_lines_x: false,
@@ -16176,16 +16181,24 @@ fn inject_legend(
   let sf = RESOLUTION_SCALE as f64;
   // Legend labels are black (the title color in dark mode), not the gray
   // of the tick labels.
-  let label_fill = if crate::is_dark_mode() {
-    plot_theme().4
-  } else {
-    "#000000"
+  let own_fill = opts
+    .legend_label_style
+    .and_then(|s| s.color)
+    .map(super::graphics::Color::to_svg_rgb);
+  let label_fill: &str = match &own_fill {
+    Some(fill) => fill,
+    None if crate::is_dark_mode() => plot_theme().4,
+    None => "#000000",
   };
 
   // `LabelStyle -> {FontSize -> n}` sizes the legend text along with the
-  // plot's other labels.
-  let font_size =
-    sf * opts.label_style.and_then(|s| s.font_size).unwrap_or(14.0);
+  // plot's other labels; the legend's own `LabelStyle` overrides it.
+  let font_size = sf
+    * opts
+      .legend_label_style
+      .and_then(|s| s.font_size)
+      .or_else(|| opts.label_style.and_then(|s| s.font_size))
+      .unwrap_or(14.0);
   let line_height = opts
     .plot_legends
     .iter()
@@ -21551,6 +21564,41 @@ fn parse_legend_line_styles(value: &Expr) -> Vec<Option<SeriesStyle>> {
   }
 }
 
+/// The `LabelStyle -> spec` of a `LineLegend` / `SwatchLegend` /
+/// `PointLegend` (possibly `Placed`): `LabelStyle -> 20` sets its labels'
+/// font size, `LabelStyle -> Directive[Red, 12]` their color and size.
+fn legend_own_label_style(value: &Expr) -> Option<LabelStyleSpec> {
+  let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
+  match &val {
+    Expr::FunctionCall { name, args }
+      if name == "Placed" && !args.is_empty() =>
+    {
+      legend_own_label_style(&args[0])
+    }
+    Expr::FunctionCall { name, args }
+      if matches!(
+        name.as_str(),
+        "LineLegend" | "SwatchLegend" | "PointLegend"
+      ) =>
+    {
+      args.iter().rev().find_map(|a| match a {
+        Expr::Rule {
+          pattern,
+          replacement,
+        }
+        | Expr::RuleDelayed {
+          pattern,
+          replacement,
+        } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "LabelStyle") => {
+          LabelStyleSpec::parse(replacement)
+        }
+        _ => None,
+      })
+    }
+    _ => None,
+  }
+}
+
 /// The marker length a legend's `LegendMarkerSize -> w | {w, h}` option
 /// asks for (possibly inside `Placed`).
 fn legend_marker_width(value: &Expr) -> Option<f64> {
@@ -22074,6 +22122,7 @@ pub(crate) fn apply_common_plot_option(
       plot_opts.legend_automatic = automatic;
       plot_opts.legend_frame = frame;
       plot_opts.legend_label = legend_label(replacement);
+      plot_opts.legend_label_style = legend_own_label_style(replacement);
     }
     "AxesStyle" => {
       plot_opts.axes_style = parse_axis_pair_styles(replacement);

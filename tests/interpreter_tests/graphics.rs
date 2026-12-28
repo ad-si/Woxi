@@ -29568,6 +29568,46 @@ mod plot3d {
       assert!((bare - wide).abs() < 1.0, "{bare} {wide}");
     }
 
+    /// A `LabelStyle` given inside the legend (`LineLegend[labels,
+    /// LabelStyle -> 20]`) styles the legend's labels: a bare number sets
+    /// their font size, a color their fill.
+    #[test]
+    fn legend_own_label_style_sets_label_size_and_color() {
+      let label_tag = |legend: &str| {
+        let svg = export_svg(&format!(
+          "Plot[{{Sin[x], Cos[x]}}, {{x, 0, 3}}, PlotLegends -> {legend}]"
+        ));
+        let at = svg.find(">first<").expect(&svg);
+        let start = svg[..at].rfind("<text").unwrap();
+        svg[start..at].to_string()
+      };
+      let font_size = |tag: &str| {
+        let key = "font-size=\"";
+        let s = tag.find(key).unwrap() + key.len();
+        tag[s..s + tag[s..].find('"').unwrap()]
+          .parse::<f64>()
+          .unwrap()
+      };
+      let default =
+        label_tag(r#"Placed[LineLegend[{"first", "second"}], Top]"#);
+      let bare = label_tag(
+        r#"Placed[LineLegend[{"first", "second"}, LabelStyle -> 20], Top]"#,
+      );
+      assert!(
+        (font_size(&bare) - font_size(&default) * 20.0 / 14.0).abs() < 1.0,
+        "{bare} {default}"
+      );
+      let listed = label_tag(
+        r#"LineLegend[{"first", "second"}, LabelStyle -> {FontSize -> 20}]"#,
+      );
+      assert_eq!(font_size(&listed), font_size(&bare), "{listed}");
+      let red = label_tag(
+        r#"LineLegend[{"first", "second"}, LabelStyle -> Directive[Red, 20]]"#,
+      );
+      assert_eq!(font_size(&red), font_size(&bare), "{red}");
+      assert!(red.contains("fill=\"rgb(255,0,0)\""), "{red}");
+    }
+
     #[test]
     fn show_of_a_plot_with_graphics_keeps_its_legend() {
       // The merged picture keeps the first graphic's options, `PlotLegends`
