@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `PadeApproximant` evaluates at orders where several approximants coincide
+    (`PadeApproximant[Cos[x], {x, 0, {3, 3}}]`), for symbolic coefficients
+    and about logarithmic singularities. `Series` expands `BesselY` and
+    `BesselK` of integer order about 0, which used to run very long.
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)
@@ -302,6 +306,12 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Woxi Studio: a `Trigger` control draws the `"FasterSlowerButtons"` named
+    in its `AppearanceElements`, which double or halve the speed of the
+    animation. A `DefaultDuration` or a range that follows another control
+    (`{t, 0, tmax, 0.01, Trigger, DefaultDuration -> tmax}`) sets its pace
+    at any moment instead of being ignored, and an exactly stepped
+    `Trigger` binds only the values of its step grid at any pace.
 
 # 2026-12-07 - 0.5.0
 

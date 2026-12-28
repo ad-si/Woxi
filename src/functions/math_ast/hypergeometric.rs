@@ -1,5 +1,6 @@
-#[allow(unused_imports)]
 use super::*;
+#[allow(unused_imports)]
+use crate::functions::generating_sums::elementary_hypergeometric;
 
 /// Collect the factors of a product into `out`, descending through nested
 /// `Times` (both spellings) so that factors from separately evaluated parts
@@ -60,6 +61,14 @@ pub fn hypergeometric_0f1_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Real(hypergeometric_0f1_f64(a, z)));
   }
 
+  // The half-integer ones are elementary; a number keeps the call.
+  if z_val.is_none()
+    && matches!(expr_to_rational(a_expr), Some((1 | 3, 2)))
+    && let Some(form) =
+      elementary_hypergeometric(&[], std::slice::from_ref(a_expr), z_expr)
+  {
+    return Ok(form);
+  }
   Ok(unevaluated("Hypergeometric0F1", args))
 }
 
@@ -96,19 +105,38 @@ pub fn hypergeometric_0f1_regularized_ast(
   let a_expr = &args[0];
   let z_expr = &args[1];
 
-  // Hypergeometric0F1Regularized[a, 0] = 1/Gamma(a)
-  // For non-negative integer a=0: 1/Gamma(0) = 0
-  // For positive integer a: 1/Gamma(a) is well-defined
-  if is_expr_zero(z_expr)
-    && let Some(a_val) = try_eval_to_f64(a_expr)
-  {
-    let ga = gamma_fn(a_val);
-    if ga.is_infinite() || ga == 0.0 {
+  // The first term alone is left at 0: 1/Gamma[a].
+  if is_expr_zero(z_expr) {
+    if matches!(a_expr, Expr::Integer(n) if *n <= 0) {
       return Ok(Expr::Integer(0));
     }
-    if a_val == a_val.floor() && a_val > 0.0 {
-      // 1/Gamma(a) for positive integer a — return exact integer if possible
-      return Ok(Expr::Integer(1));
+    return crate::evaluator::evaluate_expr_to_expr(&div2(
+      Expr::Integer(1),
+      call1("Gamma", a_expr.clone()),
+    ));
+  }
+  if !matches!(z_expr, Expr::Real(_)) {
+    // The first terms vanish at a non-positive integer a = 1 - m, leaving
+    // z^m times the function of 1 + m.
+    if let Expr::Integer(a) = a_expr
+      && *a <= 0
+    {
+      let m = 1 - a;
+      return crate::evaluator::evaluate_expr_to_expr(&times2(
+        pow2(z_expr.clone(), Expr::Integer(m)),
+        call(
+          "Hypergeometric0F1Regularized",
+          vec![Expr::Integer(m + 1), z_expr.clone()],
+        ),
+      ));
+    }
+    if try_eval_to_f64(z_expr).is_none()
+      && matches!(expr_to_rational(a_expr), Some((1 | 3, 2)))
+    {
+      return crate::evaluator::evaluate_expr_to_expr(&div2(
+        call("Hypergeometric0F1", args.to_vec()),
+        call1("Gamma", a_expr.clone()),
+      ));
     }
   }
 
@@ -173,6 +201,17 @@ pub fn hypergeometric_pfq_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let z = &args[2];
 
+  // Without a series left, only its precision matters.
+  if a_list.iter().any(|a| matches!(a, Expr::Integer(0)))
+    && a_list
+      .iter()
+      .chain(b_list.iter())
+      .chain(std::iter::once(z))
+      .any(|e| matches!(e, Expr::Real(_)))
+  {
+    return Ok(Expr::Real(1.0));
+  }
+
   // HypergeometricPFQ[{a...}, {b...}, 0] = 1
   match z {
     Expr::Integer(0) => return Ok(Expr::Integer(1)),
@@ -204,10 +243,60 @@ pub fn hypergeometric_pfq_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       return Ok(unevaluated("HypergeometricPFQ", args));
     }
+    if matches!(z, Expr::Integer(1))
+      && try_eval_to_f64(&a_list[0]).is_some_and(|a| a > 0.0)
+    {
+      return Ok(id_expr("ComplexInfinity"));
+    }
     let one_minus_z = plus(vec![Expr::Integer(1), neg(z.clone())]);
     let neg_a = neg(a_list[0].clone());
     let pow = pow(one_minus_z, neg_a);
     return crate::evaluator::evaluate_expr_to_expr(&pow);
+  }
+
+  // With at least two more upper than lower parameters the series diverges
+  // everywhere but at 0, unless a nonpositive integer parameter ends it.
+  // wolframscript gives every numeric case as ComplexInfinity.
+  if a_list.len() >= b_list.len() + 2
+    && crate::functions::predicate_ast::is_numeric_q(z)
+    && a_list.iter().chain(b_list.iter()).all(|p| {
+      crate::functions::predicate_ast::is_numeric_q(p)
+        && !matches!(try_eval_to_f64(p), Some(v) if v <= 0.0 && v.fract() == 0.0)
+    })
+  {
+    return Ok(id_expr("ComplexInfinity"));
+  }
+
+  // 1F2[1; 3/2, 2; z] = (Cosh[2 Sqrt[z]] - 1)/(2 z), as (3/2)_n (2)_n is
+  // (2 n + 2)!/(2 4^n).
+  if let ([Expr::Integer(1)], [b1, b2]) = (&a_list[..], &b_list[..])
+    && !contains_inexact_real(z)
+  {
+    let half = |e: &Expr| expr_to_rational(e) == Some((3, 2));
+    let two = |e: &Expr| matches!(e, Expr::Integer(2));
+    if (half(b1) && two(b2)) || (two(b1) && half(b2)) {
+      // With a negated argument the waves are circular.
+      let form = |template: &str, z: &Expr| {
+        let root = crate::functions::dsolve_tools::ev(
+          "PowerExpand",
+          vec![call1("Sqrt", z.clone())],
+        );
+        Ok(crate::functions::primitive_rules::form(
+          template,
+          &[("r$", &root), ("z$", z)],
+        ))
+      };
+      return match try_extract_negated(z) {
+        Some(positive)
+          if try_eval_to_f64(&positive).is_none()
+            && crate::functions::predicate_ast::is_numeric_q(&positive) =>
+        {
+          form("(-1 + Cos[2 r$])/(-2 z$)", &positive)
+        }
+        Some(positive) => form("(1 - Cos[2 r$])/(2 z$)", &positive),
+        None => form("(-1 + Cosh[2 r$])/(2 z$)", z),
+      };
+    }
   }
 
   // HypergeometricPFQ[{}, {b}, z] = Gamma[b] z^(1/2 - b/2) BesselI[b-1, 2 Sqrt[z]]
@@ -421,14 +510,41 @@ pub fn hypergeometric_pfq_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return crate::evaluator::evaluate_expr_to_expr(&poly);
   }
 
+  // An upper parameter cancels an equal lower one.
+  if a_list.len() + b_list.len() > 2
+    && let Some((i, j)) = a_list.iter().enumerate().find_map(|(i, a)| {
+      let j = b_list
+        .iter()
+        .position(|b| crate::evaluator::expr_equal(a, b))?;
+      Some((i, j))
+    })
+  {
+    let without = |list: &[Expr], at: usize| {
+      let mut list = list.to_vec();
+      list.remove(at);
+      Expr::List(list.into())
+    };
+    return hypergeometric_pfq_ast(&[
+      without(&a_list, i),
+      without(&b_list, j),
+      z.clone(),
+    ]);
+  }
+
   // p=q=1 form is just Hypergeometric1F1, which has its own closed-form
   // simplifications. Delegate so e.g. `HypergeometricPFQ[{6},{1},2]` →
   // `(719*E^2)/15` rather than the unsimplified series.
   if a_list.len() == 1 && b_list.len() == 1 {
-    return hypergeometric1f1_impl(
+    let reduced = hypergeometric1f1_impl(
       &[a_list[0].clone(), b_list[0].clone(), z.clone()],
       true,
-    );
+    )?;
+    if matches!(&reduced, Expr::FunctionCall { name, .. }
+      if name == "Hypergeometric1F1")
+    {
+      return Ok(unevaluated("HypergeometricPFQ", args));
+    }
+    return Ok(reduced);
   }
 
   // p=2, q=1 form is exactly Hypergeometric2F1, which carries its own
@@ -534,6 +650,17 @@ pub fn hypergeometric_pfq_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Expr::Integer(-1),
       ),
     ]));
+  }
+
+  // Exact arguments have a closed form or stay as they are.
+  if !contains_inexact_real(&args[0])
+    && !contains_inexact_real(&args[1])
+    && !contains_inexact_real(z)
+  {
+    return Ok(
+      elementary_hypergeometric(&a_list, &b_list, z)
+        .unwrap_or_else(|| unevaluated("HypergeometricPFQ", args)),
+    );
   }
 
   // Numeric evaluation: all parameters and z must be numeric
@@ -923,6 +1050,78 @@ fn try_pfq_regularized_with_b_poles(
 
 /// HypergeometricPFQRegularized[{a1,...,ap}, {b1,...,bq}, z]
 /// = HypergeometricPFQ[{a1,...,ap}, {b1,...,bq}, z] / (Gamma[b1] * ... * Gamma[bq])
+/// The regularized series with lower parameters among 0, -1, …: its first
+/// `n = 1 - Min[b]` terms vanish, and what is left is
+/// `z^n (a)_n` times the regularized series of `{a + n, 1}` over
+/// `{b + n, n + 1}`.
+fn regularized_past_poles(
+  upper: &Expr,
+  lower: &[Expr],
+  z: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let Expr::List(upper) = upper else {
+    return Ok(None);
+  };
+  let Some(n) = lower
+    .iter()
+    .filter_map(|b| match b {
+      Expr::Integer(b @ -200..=0) => Some(1 - b),
+      _ => None,
+    })
+    .max()
+  else {
+    return Ok(None);
+  };
+  let ev = crate::evaluator::evaluate_expr_to_expr;
+  let shift = |e: &Expr| ev(&plus2(e.clone(), Expr::Integer(n)));
+  let mut factors = vec![pow2(z.clone(), Expr::Integer(n))];
+  for a in upper {
+    factors.extend((0..n).map(|k| plus2(a.clone(), Expr::Integer(k))));
+  }
+  let mut above = upper.iter().map(shift).collect::<Result<Vec<_>, _>>()?;
+  let mut below = lower.iter().map(shift).collect::<Result<Vec<_>, _>>()?;
+  below.push(Expr::Integer(n + 1));
+  // The 1 above cancels one below (the pole that gave `n`).
+  match below.iter().position(|b| matches!(b, Expr::Integer(1))) {
+    Some(k) => {
+      below.remove(k);
+    }
+    None => above.push(Expr::Integer(1)),
+  }
+  if above.is_empty()
+    && let [b] = &below[..]
+  {
+    let head = if n == 1 {
+      "Hypergeometric0F1"
+    } else {
+      "Hypergeometric0F1Regularized"
+    };
+    factors.push(call(head, vec![b.clone(), z.clone()]));
+    return ev(&times(factors)).map(Some);
+  }
+  let named = |head: &str| {
+    call(
+      head,
+      vec![
+        Expr::List(above.clone().into()),
+        Expr::List(below.clone().into()),
+        z.clone(),
+      ],
+    )
+  };
+  if below.iter().all(|b| matches!(b, Expr::Integer(_))) {
+    factors.push(named("HypergeometricPFQ"));
+    factors.extend(
+      below
+        .iter()
+        .map(|b| pow2(call1("Gamma", b.clone()), Expr::Integer(-1))),
+    );
+  } else {
+    factors.push(named("HypergeometricPFQRegularized"));
+  }
+  ev(&times(factors)).map(Some)
+}
+
 pub fn hypergeometric_pfq_regularized_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -939,9 +1138,8 @@ pub fn hypergeometric_pfq_regularized_ast(
     }
   };
 
-  // If b_list is empty, this is the same as HypergeometricPFQ
-  if b_list.is_empty() {
-    return hypergeometric_pfq_ast(args);
+  if let Some(value) = regularized_past_poles(&args[0], &b_list, &args[2])? {
+    return Ok(value);
   }
 
   // Try to evaluate the underlying HypergeometricPFQ first
@@ -1793,6 +1991,11 @@ fn hypergeometric1f1_impl(
     }
   }
 
+  if let Some(form) =
+    elementary_hypergeometric(&args[..1], &args[1..2], &args[2])
+  {
+    return Ok(form);
+  }
   Ok(unevaluated("Hypergeometric1F1", args))
 }
 
@@ -2560,6 +2763,11 @@ pub fn hypergeometric2f1_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(value);
   }
 
+  if let Some(form) =
+    elementary_hypergeometric(&args[..2], &args[2..3], &args[3])
+  {
+    return Ok(form);
+  }
   // Return unevaluated
   Ok(unevaluated("Hypergeometric2F1", args))
 }
@@ -3054,6 +3262,15 @@ pub fn hypergeometric_1f1_regularized_ast(
     || matches!(args[1], Expr::Real(_))
     || matches!(args[2], Expr::Real(_));
 
+  if let Expr::Integer(..=0) = &args[1]
+    && let Some(value) = regularized_past_poles(
+      &Expr::List(vec![args[0].clone()].into()),
+      &args[1..2],
+      &args[2],
+    )?
+  {
+    return Ok(value);
+  }
   if has_real && b_val.is_some_and(|b| b <= 0.0 && b.fract() == 0.0) {
     let result = hypergeometric_pfq_regularized_ast(&[
       Expr::List(vec![args[0].clone()].into()),
