@@ -41204,6 +41204,22 @@ mod mutated_test_snippets {
         "5",
       ),
       ("Block[{}, Return[1, Block]] + 1", "2"),
+      // The body of the definition is itself the construct to leave.
+      (
+        "f1[x_] := Module[{}, Return[1, Module]; 2]; {f1[1], 3}",
+        "{1, 3}",
+      ),
+      ("f1[x_] := Block[{}, Return[1, Block]; 2]; f1[1] + 1", "2"),
+      ("f1[x_] := Do[Return[x, Do], {3}]; f1 /@ {1, 2}", "{1, 2}"),
+      (
+        "f1[x_] := Module[{}, f2[x]; 9]; f2[x_] := Return[5, Module]; \
+         {f1[1]}",
+        "{5}",
+      ),
+      (
+        "g1 = Module[{}, Return[#, Module]; 2] &; {g1[1], 3}",
+        "{1, 3}",
+      ),
       ("g1 = Return[4] &; (g1[]; 3)", "4"),
       ("g1 = Return[4] &; g1[] + 1", "1 + Return[4]"),
       ("g1 = Return[4] &; {g1[], g1[]}", "{Return[4], Return[4]}"),

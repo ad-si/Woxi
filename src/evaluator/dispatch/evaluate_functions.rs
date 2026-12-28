@@ -3785,14 +3785,7 @@ fn evaluate_function_call_ast_inner(
     }
     if let Some(Expr::Function { body }) = &parsed {
       let substituted = crate::syntax::substitute_slots(body, args);
-      // Tail-call: return body for the trampoline to evaluate.
-      let mut body = substituted;
-      loop {
-        match evaluate_expr_to_expr_inner(&body) {
-          Err(InterpreterError::TailCall(next)) => body = *next,
-          result => return result,
-        }
-      }
+      return crate::evaluator::evaluate_tail_calls(&substituted);
     }
   }
 
@@ -17860,15 +17853,9 @@ fn apply_user_overloads(
             iteration_limit_exceeded()
           }));
         }
-        let mut body = substituted;
-        let result = loop {
-          match evaluate_expr_to_expr_inner(&body) {
-            Err(InterpreterError::TailCall(next)) => body = *next,
-            result => break result,
-          }
-        };
         // A `Return[val]` that reaches the definition gives it its value.
-        let result = result.map(crate::evaluator::take_return);
+        let result = crate::evaluator::evaluate_tail_calls(&substituted)
+          .map(crate::evaluator::take_return);
         // Pop option context
         if opt_bindings.is_some() {
           crate::OPTION_VALUE_CONTEXT.with(|ctx| {
@@ -18247,15 +18234,9 @@ fn apply_user_overloads(
             iteration_limit_exceeded()
           }));
         }
-        let mut body = substituted;
-        let result = loop {
-          match evaluate_expr_to_expr_inner(&body) {
-            Err(InterpreterError::TailCall(next)) => body = *next,
-            result => break result,
-          }
-        };
         // A `Return[val]` that reaches the definition gives it its value.
-        let result = result.map(crate::evaluator::take_return);
+        let result = crate::evaluator::evaluate_tail_calls(&substituted)
+          .map(crate::evaluator::take_return);
         // Pop option context
         if opt_bindings.is_some() {
           crate::OPTION_VALUE_CONTEXT.with(|ctx| {
