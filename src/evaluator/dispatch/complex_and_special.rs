@@ -1174,9 +1174,15 @@ pub fn dispatch_complex_and_special(
           Some((elems, pats, replacement))
         }
         (
-          Expr::FunctionCall { name: head, args: elems },
+          Expr::FunctionCall {
+            name: head,
+            args: elems,
+          },
           Some((
-            Expr::FunctionCall { name: pat_head, args: pats },
+            Expr::FunctionCall {
+              name: pat_head,
+              args: pats,
+            },
             replacement,
           )),
         ) if head == pat_head
@@ -19399,8 +19405,7 @@ fn compute_arc_length(expr: &Expr) -> Result<Expr, InterpreterError> {
         {
           // Circle[center, r, {θ1, θ2}] (a circular arc) -> r*(θ2 - θ1),
           // whichever way round the angles are.
-          let angle =
-            plus(vec![spec[1].clone(), neg(spec[0].clone())]);
+          let angle = plus(vec![spec[1].clone(), neg(spec[0].clone())]);
           let angle = crate::evaluator::evaluate_expr_to_expr(&angle)?;
           let angle = if crate::functions::math_ast::try_eval_to_f64(&angle)
             .is_some_and(|a| a < 0.0)

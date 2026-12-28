@@ -10146,10 +10146,7 @@ fn with_algebraic_numbers_spelled_out(e: &Expr) -> Expr {
         .iter()
         .enumerate()
         .map(|(k, c)| {
-          times2(
-            c.clone(),
-            pow2(generator.clone(), Expr::Integer(k as i128)),
-          )
+          times2(c.clone(), pow2(generator.clone(), Expr::Integer(k as i128)))
         })
         .collect(),
     );
@@ -10199,6 +10196,10 @@ fn simplify_expr(e: &Expr) -> Expr {
         .unwrap_or(evaluated)
     }
     _ => match evaluate_expr_to_expr(&call1("Simplify", evaluated.clone())) {
+      // Radicals can cancel without `Simplify` seeing it.
+      Ok(r) if crate::functions::polynomial_ast::is_exact_numeric_zero(&r) => {
+        Expr::Integer(0)
+      }
       Ok(r) => r,
       Err(_) => evaluated,
     },

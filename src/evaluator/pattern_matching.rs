@@ -13,9 +13,7 @@ thread_local! {
 }
 
 thread_local! {
-  /// The bindings the enclosing patterns already made, each level with the
-  /// evaluation depth it belongs to.
-  static MATCH_CONTEXT: RefCell<Vec<(usize, Vec<(String, Expr)>)>> = const { RefCell::new(Vec::new()) };
+  static MATCH_CONTEXT: RefCell<Vec<Vec<(String, Expr)>>> = const { RefCell::new(Vec::new()) };
   /// A `Throw`, `Abort[]`, … raised by a pattern's test or condition. The
   /// matcher only answers whether a pattern matches, so the signal waits here
   /// for the evaluation that asked (see `take_match_signal`).
@@ -142,8 +140,7 @@ fn condition_known_true(cond: &Expr, relevant: &[(String, Expr)]) -> bool {
 }
 
 pub fn push_match_context(bindings: &[(String, Expr)]) {
-  let depth = crate::RECURSION_DEPTH.with(std::cell::Cell::get);
-  MATCH_CONTEXT.with(|ctx| ctx.borrow_mut().push((depth, bindings.to_vec())));
+  MATCH_CONTEXT.with(|ctx| ctx.borrow_mut().push(bindings.to_vec()));
 }
 
 /// Keeps a control signal (`Throw`, `Abort[]`, …) that ended the evaluation
@@ -175,21 +172,10 @@ pub fn take_match_signal() -> Option<InterpreterError> {
   MATCH_SIGNAL.with(|s| s.borrow_mut().take())
 }
 
-/// Whether `condition` holds with a pattern's own `bindings` and those of the
-/// patterns before it: in `f[x_, y_ /; y > x]` the condition sees `x`.
+/// Whether `condition` holds with its pattern's own `bindings`. It sees no
+/// others: in `f[x_, y_ /; y > x]` the `x` of the condition is the symbol.
 fn condition_holds(condition: &Expr, bindings: &[(String, Expr)]) -> bool {
-  let depth = crate::RECURSION_DEPTH.with(std::cell::Cell::get);
-  let mut visible = bindings.to_vec();
-  MATCH_CONTEXT.with(|ctx| {
-    for (_, level) in ctx.borrow().iter().rev().filter(|(d, _)| *d == depth) {
-      for (name, value) in level {
-        if !name.is_empty() && !visible.iter().any(|(n, _)| n == name) {
-          visible.push((name.clone(), value.clone()));
-        }
-      }
-    }
-  });
-  match apply_bindings(condition, &visible) {
+  match apply_bindings(condition, bindings) {
     Ok(Expr::Identifier(ref s)) => s == "True",
     Ok(_) => false,
     Err(e) => {
@@ -197,15 +183,6 @@ fn condition_holds(condition: &Expr, bindings: &[(String, Expr)]) -> bool {
       false
     }
   }
-}
-
-/// Whether `pattern` has a condition inside it.
-fn contains_condition(pattern: &Expr) -> bool {
-  matches!(pattern, Expr::FunctionCall { name, args }
-    if name == "Condition" && args.len() == 2)
-    || crate::syntax::expr_children(pattern)
-      .into_iter()
-      .any(contains_condition)
 }
 
 pub fn pop_match_context() {
@@ -216,7 +193,7 @@ pub fn pop_match_context() {
 fn bindings_compatible_with_context(bindings: &[(String, Expr)]) -> bool {
   MATCH_CONTEXT.with(|ctx| {
     let stack = ctx.borrow();
-    for (_, level) in stack.iter() {
+    for level in stack.iter() {
       for (name, val) in bindings {
         if name.is_empty() {
           continue;
@@ -5187,28 +5164,6 @@ fn conflicts_with_prior(
   false
 }
 
-/// `match_pattern` for one argument, whose conditions see the `prior`
-/// bindings of the arguments before it.
-fn match_after(
-  expr: &Expr,
-  pattern: &Expr,
-  prior: Option<&PriorBindings>,
-) -> Option<Vec<(String, Expr)>> {
-  if prior.is_none() || !contains_condition(pattern) {
-    return match_pattern(expr, pattern);
-  }
-  let mut before = Vec::new();
-  let mut frame = prior;
-  while let Some(f) = frame {
-    before.extend(f.bindings.iter().cloned());
-    frame = f.parent;
-  }
-  push_match_context(&before);
-  let bindings = match_pattern(expr, pattern);
-  pop_match_context();
-  bindings
-}
-
 /// `match_args_with_sequences` for the arguments right of a position whose
 /// patterns already bound `prior`. A candidate split that contradicts those
 /// bindings is rejected here, so the matcher backtracks to the next split
@@ -5535,7 +5490,7 @@ fn match_args_with_prior(
     if expr_args.is_empty() {
       return None;
     }
-    if let Some(mut bindings) = match_after(&expr_args[0], pat, prior)
+    if let Some(mut bindings) = match_pattern(&expr_args[0], pat)
       && !conflicts_with_prior(prior, &bindings)
       && let Some(rest_bindings) = match_args_with_prior(
         &expr_args[1..],
@@ -6582,12 +6537,7 @@ fn match_pattern_impl(
           }
           let mut bindings = Vec::new();
           for (p, e) in pat_items.iter().zip(expr_items.iter()) {
-            let prior = PriorBindings {
-              bindings: &bindings,
-              parent: None,
-            };
-            let found = match_after(e, p, Some(&prior))?;
-            if !merge_bindings(&mut bindings, found) {
+            if !merge_bindings(&mut bindings, match_pattern(e, p)?) {
               return None;
             }
           }
@@ -7023,14 +6973,7 @@ fn match_pattern_impl(
             None
           } else {
             let mut bindings = Vec::new();
-            // A condition sees what the patterns before it bound, so those
-            // have to be matched first.
-            let order = if pat_args.iter().any(contains_condition) {
-              (0..pat_args.len()).collect()
-            } else {
-              constrained_first_order(pat_args)
-            };
-            for i in order {
+            for i in constrained_first_order(pat_args) {
               let (p, e) = (&pat_args[i], &expr_args[i]);
               push_match_context(&bindings);
               let result = match_pattern(e, p);
@@ -7269,9 +7212,6 @@ fn directed_infinity_canonical(expr: &Expr) -> Option<Expr> {
   }
 }
 
-/// Rewrite a complex number to its `Complex[re, im]` FunctionCall form, the
-/// shape a structural `Complex[…]` pattern matches against. Returns None for
-/// anything without a nonzero imaginary part.
 /// The head of a pattern spelled as a call or with an operator.
 fn pattern_operator_head(pattern: &Expr) -> Option<&str> {
   match pattern {
@@ -7281,6 +7221,9 @@ fn pattern_operator_head(pattern: &Expr) -> Option<&str> {
   }
 }
 
+/// Rewrite a complex number to its `Complex[re, im]` FunctionCall form, the
+/// shape a structural `Complex[…]` pattern matches against. Returns None for
+/// anything without a nonzero imaginary part.
 fn complex_atom_canonical(expr: &Expr) -> Option<Expr> {
   if !crate::functions::predicate_ast::is_complex_number(expr) {
     return None;

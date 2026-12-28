@@ -2387,7 +2387,6 @@ fn evaluate_function_call_ast_inner(
     "EdgeCount",
     "EdgeDelete",
     "EdgeList",
-    "EdgeQ",
     "EdgeRules",
     "EdgeTags",
     "EigenvectorCentrality",

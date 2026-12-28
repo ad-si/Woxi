@@ -202,6 +202,10 @@ fn is_zero(e: &Expr) -> bool {
       && matches!(evaluate(&call1("PossibleZeroQ", e.clone())),
         Expr::Identifier(ref t) if t == "True");
   }
+  // `1 - (-1)^(1/3) + (-1)^(2/3)`
+  if crate::functions::polynomial_ast::is_exact_numeric_zero(e) {
+    return true;
+  }
   matches!(
     evaluate(&call1(
       "Expand",
@@ -1649,7 +1653,10 @@ pub fn limit_by_growth_at(
     let near = moved_to_infinity(f, var, point, *side, &far);
     match limit_by_growth(&near, &far, conditional) {
       GrowthLimit::Value(v) => match &result {
-        Some(r) if expr_to_string(r) != expr_to_string(&v) => {
+        Some(r)
+          if expr_to_string(r) != expr_to_string(&v)
+            && !is_zero(&evaluate(&minus2(r.clone(), v.clone()))) =>
+        {
           return GrowthLimit::Value(id_expr("Indeterminate"));
         }
         _ => result = Some(v),

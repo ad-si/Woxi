@@ -303,17 +303,36 @@ pub fn is_exact_numeric_zero(e: &Expr) -> bool {
   {
     return false;
   }
-  let n = crate::helpers::call("N", vec![e.clone(), Expr::Integer(50)]);
-  crate::evaluator::evaluate_expr_to_expr(&n)
-    .ok()
-    .and_then(|v| {
-      crate::functions::math_ast::try_extract_complex_float(&v)
-        .or_else(|| {
-          crate::functions::list_helpers_ast::expr_to_complex_parts(&v)
-        })
-        .or_else(|| {
-          crate::functions::math_ast::try_eval_to_f64(&v).map(|r| (r, 0.0))
-        })
-    })
-    .is_some_and(|(re, im)| re.abs() + im.abs() < 1e-30)
+  /// The magnitude of a numeric expression, from its value at 50 digits.
+  fn size(e: &Expr) -> Option<f64> {
+    let n = crate::helpers::call("N", vec![e.clone(), Expr::Integer(50)]);
+    let v = crate::evaluator::evaluate_expr_to_expr(&n).ok()?;
+    let (re, im) = crate::functions::math_ast::try_extract_complex_float(&v)
+      .or_else(|| crate::functions::list_helpers_ast::expr_to_complex_parts(&v))
+      .or_else(|| {
+        crate::functions::math_ast::try_eval_to_f64(&v).map(|r| (r, 0.0))
+      })?;
+    Some(re.abs() + im.abs())
+  }
+  // Only a sum can cancel, and it does when its value is nothing against its
+  // terms: `10^-40` and `E^-100` are small, not zero.
+  let terms = collect_additive_terms(e);
+  if terms.len() < 2 {
+    let factors = collect_multiplicative_factors(e);
+    if factors.len() > 1 {
+      return factors.iter().any(is_exact_numeric_zero);
+    }
+    return match crate::functions::math_ast::extract_base_exponent(e) {
+      (base, Expr::Integer(k)) if k > 1 => is_exact_numeric_zero(&base),
+      _ => size(e).is_some_and(|v| v < 1e-60),
+    };
+  }
+  size(e).is_some_and(|v| {
+    v < 1e-30
+      && terms
+        .iter()
+        .filter_map(size)
+        .reduce(f64::max)
+        .is_some_and(|largest| v <= 1e-40 * largest)
+  })
 }

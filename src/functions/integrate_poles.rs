@@ -667,6 +667,7 @@ fn principal_value_by_logarithms(
   let primitive = eval(&plus(primitive));
   let at = |end: &Expr| -> Option<Expr> {
     let real = with_real_logarithms(&primitive, var, end, facts)?;
+    let real = with_real_cosine_integrals(&real, var, end, facts);
     let value = if is_infinity(end) || is_negative_infinity(end) {
       ev("Limit", vec![real, rule_expr(id_expr(var), end.clone())])
     } else {
@@ -684,6 +685,28 @@ fn principal_value_by_logarithms(
   } else {
     simplify(short)
   })
+}
+
+/// `e` with each `CosIntegral` and `CoshIntegral` of an argument negative at
+/// `end` taken of the opposite argument: both are even up to the constant
+/// `I Pi` of the logarithm in them, which a principal value has none of.
+fn with_real_cosine_integrals(
+  e: &Expr,
+  var: &str,
+  end: &Expr,
+  facts: &AssumedSigns,
+) -> Expr {
+  if let Expr::FunctionCall { name, args } = e
+    && matches!(name.as_str(), "CosIntegral" | "CoshIntegral")
+    && args.len() == 1
+  {
+    let at_end = eval(&substitute_variable(&args[0], var, end));
+    if facts.sign(&at_end).is_some_and(|s| s < 0) {
+      return call1(name, eval(&neg(args[0].clone())));
+    }
+    return e.clone();
+  }
+  map_children(e, &|c| with_real_cosine_integrals(c, var, end, facts))
 }
 
 /// `∫_{-∞}^{∞} R(x) E^(I k x) dx` for rational `R` that vanishes at infinity,

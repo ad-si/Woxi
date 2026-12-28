@@ -2132,7 +2132,9 @@ fn is_nonnegative_number(expr: &Expr) -> Option<bool> {
   match numeric_real_sign(expr) {
     Some(NumericSign::Known(sign)) => Some(sign >= 0),
     Some(NumericSign::Undecidable) => None,
-    None => try_eval_to_f64(expr).filter(|v| !v.is_nan()).map(|v| v >= 0.0),
+    None => try_eval_to_f64(expr)
+      .filter(|v| !v.is_nan())
+      .map(|v| v >= 0.0),
   }
 }
 

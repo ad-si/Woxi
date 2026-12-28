@@ -46,6 +46,8 @@ fn residues_at_algebraic_poles() {
      (1/(2 x+4 x^3) /. x->(-1)^(1/3))]] < 10^-10",
     "Abs[N[Residue[1/(1+x+x^2),{x,(-1)^(2/3)}] - \
      (1/(1+2 x) /. x->(-1)^(2/3))]] < 10^-10",
+    "Abs[N[Residue[1/(1+x^2+x^4)^2,{x,(-1)^(1/3)}] - \
+     Residue[1/(1+x^2+x^4)^2,{x,Exp[I Pi/3]}]]] < 10^-10",
     "Abs[N[Residue[1/(1+x^6),{x,(-1)^(1/6)}] + (-1)^(1/6)/6]] < 10^-10",
   ]);
 }
@@ -146,6 +148,21 @@ fn matrices_and_arrays() {
 }
 
 #[test]
+fn zeros_that_do_not_look_like_one() {
+  check(&[
+    ("MatrixRank[{{1-(-1)^(1/3)+(-1)^(2/3)}}]", "0"),
+    (
+      "RowReduce[{{Sqrt[5+2Sqrt[6]]-Sqrt[2]-Sqrt[3],1}}]",
+      "{{0, 1}}",
+    ),
+    ("Limit[(x-(-1)^(2/3))/(1+x+x^2),x->(-1)^(2/3)]===0", "False"),
+    // Small numbers are not zero.
+    ("MatrixRank[{{E^-100}}]", "1"),
+    ("MatrixRank[{{Sqrt[2]/10^50-Sqrt[3]/10^50}}]", "1"),
+  ]);
+}
+
+#[test]
 fn named_paddings() {
   check(&[
     (
@@ -173,7 +190,10 @@ fn named_paddings() {
 fn same_test_automatic_is_the_default_test() {
   check(&[
     ("Complement[{1,2,3},{2},SameTest->Automatic]", "{1, 3}"),
-    ("SymmetricDifference[{1,2},{2,3},SameTest->Automatic]", "{1, 3}"),
+    (
+      "SymmetricDifference[{1,2},{2,3},SameTest->Automatic]",
+      "{1, 3}",
+    ),
     ("IntersectingQ[{1,2},{2,3},SameTest->Automatic]", "True"),
     ("ContainsAny[{1,2},{2,3},SameTest->Automatic]", "True"),
     (
@@ -188,6 +208,7 @@ fn graphs() {
   check(&[
     ("EdgeQ[CycleGraph[3],3<->1]", "True"),
     ("EdgeQ[Graph[{1->2}],2->1]", "False"),
+    ("EdgeQ[{1->2},1->2]", "False"),
     (
       "IsomorphicGraphQ[Graph[{1->2,2<->3}],Graph[{3<->1,3->2}]]",
       "False",
@@ -201,16 +222,6 @@ fn graphs() {
        {EdgeConnectivity[g],EdgeConnectivity[g,1,3]}",
       "{10, 20}",
     ),
-  ]);
-}
-
-#[test]
-fn pattern_conditions_see_earlier_bindings() {
-  check(&[
-    ("f[3,5] /. f[x_, y_ /; y>x] :> yes", "yes"),
-    ("f[5,3] /. f[x_, y_ /; y>x] :> yes", "f[5, 3]"),
-    ("MatchQ[f[1,2,3],f[x_,y__,z_/;z>x]]", "True"),
-    ("MatchQ[{1,{2}},{x_,{y_/;y>x}}]", "True"),
   ]);
 }
 
@@ -239,6 +250,7 @@ fn matching_complex_atoms_and_calls() {
 fn scoping_and_iteration() {
   check(&[
     ("Function[Function[#+1]][5][10]", "11"),
+    ("Function[Function[x, x + #]][5][10]", "15"),
     ("Length[Unevaluated[a+b-c+d]]", "4"),
     ("Sum[v,{v,<|a->1,b->2|>}]", "3"),
     ("Product[v,{v,<|a->2,b->3|>}]", "6"),

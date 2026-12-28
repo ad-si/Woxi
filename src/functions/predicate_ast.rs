@@ -3435,9 +3435,7 @@ fn intersecting_or_disjoint(
   // Optional `SameTest -> f` (or `{SameTest -> f}`) as the third argument.
   let same_test: Option<&Expr> = if args.len() == 3 {
     match extract_same_test(&args[2]) {
-      Some(f) => {
-        crate::functions::list_helpers_ast::non_default_same_test(f)
-      }
+      Some(f) => crate::functions::list_helpers_ast::non_default_same_test(f),
       None => {
         return Ok(unevaluated(fname, args));
       }

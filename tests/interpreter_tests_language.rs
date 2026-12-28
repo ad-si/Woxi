@@ -67,8 +67,8 @@ mod interpreter_tests {
   mod option_sweep5_special;
   mod patterns;
   mod rosetta_script_fixes;
-  mod sockets;
   mod silently_wrong_results;
+  mod sockets;
   mod syntax;
   mod zmq_sockets;
 }

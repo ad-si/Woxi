@@ -1629,11 +1629,8 @@ fn definite_by_antiderivative(
       && is_infinity(hi)
       && expr_contains_head(&antideriv, "RootSum")
     {
-      let mirrored = crate::syntax::substitute_variable(
-        &args[0],
-        var,
-        &neg(id_expr(var)),
-      );
+      let mirrored =
+        crate::syntax::substitute_variable(&args[0], var, &neg(id_expr(var)));
       let folded = crate::evaluator::evaluate_function_call_ast(
         "Together",
         &[plus2(args[0].clone(), mirrored)],
@@ -1642,9 +1639,7 @@ fn definite_by_antiderivative(
         "Integrate",
         vec![
           folded,
-          Expr::List(
-            vec![id_expr(var), Expr::Integer(0), hi.clone()].into(),
-          ),
+          Expr::List(vec![id_expr(var), Expr::Integer(0), hi.clone()].into()),
         ],
       ))?;
       return Ok(if expr_contains_head(&value, "Integrate") {
@@ -1667,11 +1662,8 @@ fn definite_by_antiderivative(
         Expr::Integer(0)
       )
     {
-      let mirrored = crate::syntax::substitute_variable(
-        &args[0],
-        var,
-        &neg(id_expr(var)),
-      );
+      let mirrored =
+        crate::syntax::substitute_variable(&args[0], var, &neg(id_expr(var)));
       let folded = crate::evaluator::evaluate_expr_to_expr(&call1(
         "Simplify",
         plus2(args[0].clone(), mirrored),
@@ -1683,9 +1675,7 @@ fn definite_by_antiderivative(
         "Integrate",
         vec![
           folded,
-          Expr::List(
-            vec![id_expr(var), Expr::Integer(0), hi.clone()].into(),
-          ),
+          Expr::List(vec![id_expr(var), Expr::Integer(0), hi.clone()].into()),
         ],
       ))?;
       return Ok(if expr_contains_head(&value, "Integrate") {
@@ -21965,6 +21955,8 @@ fn limit_pulling_out_continuous_factors(
       && let Some(value) = value_at(factor)
       && crate::functions::math_ast::try_eval_to_f64(&value)
         .is_some_and(|v| v != 0.0 && v.is_finite())
+      && !denominator_vanishes_unseen(factor, var, point)
+      && !crate::functions::polynomial_ast::is_exact_numeric_zero(&value)
     {
       values.push(value);
     } else {
@@ -23544,8 +23536,8 @@ fn limit_strategies(
   // In that case we fall through to numerical evaluation which correctly
   // approaches from the specified direction.
   // Nor is there a value where a denominator vanishes without showing it.
-  let skip_direct_sub = contains_piecewise(&args[0])
-    || denominator_vanishes_unseen(&args[0], &var_name, &point);
+  let unseen_pole = denominator_vanishes_unseen(&args[0], &var_name, &point);
+  let skip_direct_sub = contains_piecewise(&args[0]) || unseen_pole;
 
   // Strategy: try direct substitution first.
   // Suppress messages during trial substitution (e.g. Power::infy for Sin[x]/x at x=0)
@@ -23733,7 +23725,17 @@ fn limit_strategies(
   {
     Some((*num.clone(), *den.clone()))
   } else {
-    extract_quotient_from_times(&args[0])
+    extract_quotient_from_times(&args[0]).or_else(|| {
+      // (`1/(1 + x + x^2)` is a power, not a product.)
+      unseen_pole
+        .then(|| {
+          extract_quotient_from_times(&times2(
+            Expr::Integer(1),
+            args[0].clone(),
+          ))
+        })
+        .flatten()
+    })
   };
 
   if let Some((numerator, denominator)) = num_den {
@@ -23748,10 +23750,32 @@ fn limit_strategies(
     crate::pop_quiet();
     crate::restore_warnings(saved2);
 
-    let num_is_zero = matches!(&num_val, Ok(Expr::Integer(0)))
+    let hidden_zero = |v: &Result<Expr, InterpreterError>| {
+      v.as_ref()
+        .is_ok_and(crate::functions::polynomial_ast::is_exact_numeric_zero)
+    };
+    let num_is_zero = hidden_zero(&num_val)
+      || matches!(&num_val, Ok(Expr::Integer(0)))
       || matches!(&num_val, Ok(Expr::Real(f)) if *f == 0.0);
-    let den_is_zero = matches!(&den_val, Ok(Expr::Integer(0)))
+    let den_is_zero = hidden_zero(&den_val)
+      || matches!(&den_val, Ok(Expr::Integer(0)))
       || matches!(&den_val, Ok(Expr::Real(f)) if *f == 0.0);
+
+    // A pole whose denominator does not show its zero. The values close to
+    // it only tell its sign where they are real.
+    if hidden_zero(&den_val)
+      && !num_is_zero
+      && crate::functions::math_ast::try_eval_to_f64(
+        &crate::syntax::substitute_variable(
+          &args[0],
+          &var_name,
+          &plus2(point.clone(), make_rational(1, 1000)),
+        ),
+      )
+      .is_none()
+    {
+      return Ok(id_expr("Indeterminate"));
+    }
 
     if num_is_zero && den_is_zero {
       // A common factor that vanishes at the point cancels first:
@@ -28584,7 +28608,7 @@ fn gaussian_closed_form_integral(
 /// value there being written as 0, as `1 + x^2 + x^4` at `(-1)^(1/3)`.
 /// Substituting the point then gives a value for a function that has none.
 fn denominator_vanishes_unseen(expr: &Expr, var: &str, point: &Expr) -> bool {
-  if matches!(point, Expr::Integer(_) | Expr::Real(_) | Expr::Identifier(_))
+  if matches!(point, Expr::Real(_) | Expr::Identifier(_))
     || !crate::functions::predicate_ast::is_numeric_q(point)
   {
     return false;

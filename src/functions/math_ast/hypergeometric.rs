@@ -949,7 +949,7 @@ fn pfq_on_unit_circle(a: &[f64], b: &[f64], z: f64) -> Option<f64> {
       term *= ratio(n);
     }
     while sums.len() > 1 {
-      sums = sums.windows(2).map(|w| 0.5 * (w[0] + w[1])).collect();
+      sums = sums.windows(2).map(|w| f64::midpoint(w[0], w[1])).collect();
     }
     return Some(sums[0]).filter(|v| v.is_finite());
   }

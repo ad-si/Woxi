@@ -19361,9 +19361,12 @@ fn substitute_slots_impl(expr: &Expr, values: &[Expr]) -> Expr {
         expr.clone()
       }
     }
-    // `Function[body]` written out binds its slots like `body &`.
+    // `Function[body]` written out binds its slots like `body &`; one with
+    // named parameters leaves them to the function around it.
     Expr::FunctionCall { name, args }
-      if name == "Function" && !args.is_empty() =>
+      if name == "Function"
+        && (args.len() == 1
+          || matches!(args.first(), Some(Expr::Identifier(s)) if s == "Null")) =>
     {
       expr.clone()
     }

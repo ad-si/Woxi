@@ -10988,11 +10988,7 @@ pub fn nearest_neighbor_graph_ast(
 
 fn bfs_max_flow<T>(cap: &mut [Vec<T>], s: usize, t: usize) -> T
 where
-  T: Copy
-    + Default
-    + PartialOrd
-    + std::ops::AddAssign
-    + std::ops::SubAssign,
+  T: Copy + Default + PartialOrd + std::ops::AddAssign + std::ops::SubAssign,
 {
   let n = cap.len();
   let zero = T::default();
@@ -11131,11 +11127,7 @@ fn weighted_edge_cut(
     ends: Option<(usize, usize)>,
   ) -> Option<T>
   where
-    T: Copy
-      + Default
-      + PartialOrd
-      + std::ops::AddAssign
-      + std::ops::SubAssign,
+    T: Copy + Default + PartialOrd + std::ops::AddAssign + std::ops::SubAssign,
   {
     if weights.iter().any(|w| *w < T::default()) {
       return None;

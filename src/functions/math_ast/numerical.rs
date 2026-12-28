@@ -10396,11 +10396,8 @@ fn exp_integral_ei_asymptotic(
   let work = bits + 64 + size as usize;
   let one = BigFloat::from_i32(1, work);
   let zero = BigFloat::from_i32(0, work);
-  let norm = a
-    .mul(a, work, rm)
-    .add(&b.mul(b, work, rm), work, rm);
-  let inverse =
-    (a.div(&norm, work, rm), b.div(&norm, work, rm).neg());
+  let norm = a.mul(a, work, rm).add(&b.mul(b, work, rm), work, rm);
+  let inverse = (a.div(&norm, work, rm), b.div(&norm, work, rm).neg());
   let times = |x: &(BigFloat, BigFloat), y: &(BigFloat, BigFloat)| {
     (
       x.0
@@ -10417,10 +10414,7 @@ fn exp_integral_ei_asymptotic(
     let k = BigFloat::from_i32(k as i32, work);
     term = times(&term, &inverse);
     term = (term.0.mul(&k, work, rm), term.1.mul(&k, work, rm));
-    sum = (
-      sum.0.add(&term.0, work, rm),
-      sum.1.add(&term.1, work, rm),
-    );
+    sum = (sum.0.add(&term.0, work, rm), sum.1.add(&term.1, work, rm));
     let small = |v: &BigFloat| {
       v.is_zero() || v.exponent().is_none_or(|e| e < -(bits as i32 + 32))
     };

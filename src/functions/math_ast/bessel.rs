@@ -378,19 +378,23 @@ pub fn bessel_j_zero_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let n_val = match &args[0] {
     Expr::Integer(n) => Some(*n as f64),
     Expr::Real(f) => Some(*f),
-    Expr::BigFloat(digits, _) => digits.parse::<f64>().ok(),
+    Expr::BigFloat(digits, _) => {
+      crate::functions::math_ast::bigfloat_digits_to_f64(digits)
+    }
     _ => None,
   };
   let k_val = match &args[1] {
     Expr::Integer(k) => Some(*k),
     Expr::Real(f) if *f == f.floor() && *f > 0.0 => Some(*f as i128),
-    Expr::BigFloat(digits, _) => digits.parse::<f64>().ok().and_then(|f| {
-      if f == f.floor() && f > 0.0 {
-        Some(f as i128)
-      } else {
-        None
-      }
-    }),
+    Expr::BigFloat(digits, _) => {
+      crate::functions::math_ast::bigfloat_digits_to_f64(digits).and_then(|f| {
+        if f == f.floor() && f > 0.0 {
+          Some(f as i128)
+        } else {
+          None
+        }
+      })
+    }
     _ => None,
   };
 
@@ -442,19 +446,23 @@ pub fn bessel_y_zero_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let n_val = match &args[0] {
     Expr::Integer(n) => Some(*n as f64),
     Expr::Real(f) => Some(*f),
-    Expr::BigFloat(digits, _) => digits.parse::<f64>().ok(),
+    Expr::BigFloat(digits, _) => {
+      crate::functions::math_ast::bigfloat_digits_to_f64(digits)
+    }
     _ => None,
   };
   let k_val = match &args[1] {
     Expr::Integer(k) => Some(*k),
     Expr::Real(f) if *f == f.floor() && *f > 0.0 => Some(*f as i128),
-    Expr::BigFloat(digits, _) => digits.parse::<f64>().ok().and_then(|f| {
-      if f == f.floor() && f > 0.0 {
-        Some(f as i128)
-      } else {
-        None
-      }
-    }),
+    Expr::BigFloat(digits, _) => {
+      crate::functions::math_ast::bigfloat_digits_to_f64(digits).and_then(|f| {
+        if f == f.floor() && f > 0.0 {
+          Some(f as i128)
+        } else {
+          None
+        }
+      })
+    }
     _ => None,
   };
   let has_numeric = matches!(&args[0], Expr::Real(_) | Expr::BigFloat(_, _))

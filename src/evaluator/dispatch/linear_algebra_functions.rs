@@ -1482,7 +1482,8 @@ pub fn dispatch_linear_algebra_functions(
     {
       let test = option_rule_value(&args[1], "SameTest")?;
       if crate::functions::list_helpers_ast::non_default_same_test(test)
-        .is_none() {
+        .is_none()
+      {
         return Some(crate::evaluator::evaluate_function_call_ast(
           name,
           &args[..1],

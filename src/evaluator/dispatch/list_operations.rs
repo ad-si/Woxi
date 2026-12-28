@@ -10218,9 +10218,7 @@ fn array_pad_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // twice what it rises from end to end.)
         let (period, mirror) = match scheme {
           "ReversedNegation" | "ReversedDifferences" => (2 * len, 2 * len - 1),
-          "ReflectedDifferences" if len > 1 => {
-            (2 * (len - 1), 2 * (len - 1))
-          }
+          "ReflectedDifferences" if len > 1 => (2 * (len - 1), 2 * (len - 1)),
           "ReflectedDifferences" => return Some(first.clone()),
           _ => return Some(inner[index(v) as usize].clone()),
         };
@@ -11459,8 +11457,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   if let Some(scheme @ Expr::String(s)) = args.get(2)
     && is_padding_scheme(s)
     && !flat.is_empty()
-    && let Some(total) =
-      dims.iter().try_fold(1usize, |n, d| n.checked_mul(*d))
+    && let Some(total) = dims.iter().try_fold(1usize, |n, d| n.checked_mul(*d))
     && total > flat.len()
   {
     let missing = Expr::Integer((total - flat.len()) as i128);
