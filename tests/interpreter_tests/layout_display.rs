@@ -1440,6 +1440,58 @@ mod layout_display {
     }
   }
 
+  /// Regression: a list cell (`{-0.68975, 0.717, -0.10082}`) wider than
+  /// its fixed `ItemSize` column was never broken, so its text ran past the
+  /// column's dividers over the next cell. It now breaks after a comma,
+  /// also when `ItemStyle` wraps the cell in a `Style`.
+  #[test]
+  fn grid_item_size_wraps_list_cells_after_a_comma() {
+    let lines = |svg: &str| -> Vec<String> {
+      svg
+        .match_indices("<tspan")
+        .map(|(i, _)| {
+          let start = i + svg[i..].find('>').unwrap() + 1;
+          svg[start..start + svg[start..].find('<').unwrap()].to_string()
+        })
+        .collect()
+    };
+    for code in [
+      "Text[Grid[{{\"a\", {-0.68975, 0.717, -0.10082}, \"b\"}}, \
+       ItemSize -> {{2, 14, 2}}, ItemStyle -> Directive[FontSize -> 13]]]",
+      "Text[Grid[{{\"a\", {-0.68975, 0.717, -0.10082}, \"b\"}}, \
+       ItemSize -> {{2, 10, 2}}]]",
+      "Grid[{{\"a\", {-0.68975, 0.717, -0.10082}, \"b\"}}, \
+       ItemSize -> {{2, 10, 2}}]",
+    ] {
+      let svg = svg_of(code);
+      let got = lines(&svg);
+      assert!(got.len() >= 2, "{code}: {svg}");
+      // No line starts with a comma, and the lines hold the whole list.
+      assert!(got.iter().all(|l| !l.starts_with(',')), "{code}: {got:?}");
+      assert_eq!(
+        got.join(" ").replace("  ", " "),
+        "{-0.68975, 0.717, -0.10082}",
+        "{code}"
+      );
+    }
+    // A machine real keeps the six significant figures it is drawn with.
+    let svg = svg_of(
+      "Text[Grid[{{\"a\", {-0.68975, 0.1 + 0.2, -0.10082}, \"b\"}}, \
+       ItemSize -> {{2, 10, 2}}]]",
+    );
+    assert_eq!(
+      lines(&svg).join(" ").replace("  ", " "),
+      "{-0.68975, 0.3, -0.10082}",
+      "{svg}"
+    );
+    // A list that fits its column is left whole.
+    let svg = svg_of(
+      "Text[Grid[{{\"a\", {1, 2, 3}, \"b\"}}, ItemSize -> {{2, 14, 2}}]]",
+    );
+    assert!(lines(&svg).is_empty(), "{svg}");
+    assert!(svg.contains(">{1, 2, 3}<"), "{svg}");
+  }
+
   /// Regression: a picture (here a nested `Grid`) wider than its fixed
   /// `ItemSize` column was squeezed into the column, so the outer grid was
   /// narrower than its content and the picture's right side was cut off.
