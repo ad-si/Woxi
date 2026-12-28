@@ -16467,6 +16467,22 @@ fn try_nsolve_numeric_system(args: &[Expr]) -> Option<Expr> {
       .chain((0..40).map(|_| (0..k).map(|_| next()).collect()))
       .collect()
   };
+  // Jacobian by central differences.
+  let jacobian_at = |x: &[f64]| -> Option<Vec<Vec<f64>>> {
+    let mut jac = vec![vec![0.0; k]; k];
+    for j in 0..k {
+      let h = 1e-6 * x[j].abs().max(1.0);
+      let mut up = x.to_vec();
+      up[j] += h;
+      let mut down = x.to_vec();
+      down[j] -= h;
+      let (fu, fd) = (eval_at(&up)?, eval_at(&down)?);
+      for i in 0..k {
+        jac[i][j] = (fu[i] - fd[i]) / (2.0 * h);
+      }
+    }
+    Some(jac)
+  };
   let mut found: Vec<Vec<f64>> = Vec::new();
   for start in starts {
     let mut x = start;
@@ -16476,26 +16492,9 @@ fn try_nsolve_numeric_system(args: &[Expr]) -> Option<Expr> {
         if size < 1e-12 {
           break;
         }
-        // Jacobian by central differences.
-        let mut jac = vec![vec![0.0; k]; k];
-        let mut ok = true;
-        for j in 0..k {
-          let h = 1e-6 * x[j].abs().max(1.0);
-          let mut up = x.clone();
-          up[j] += h;
-          let mut down = x.clone();
-          down[j] -= h;
-          let (Some(fu), Some(fd)) = (eval_at(&up), eval_at(&down)) else {
-            ok = false;
-            break;
-          };
-          for i in 0..k {
-            jac[i][j] = (fu[i] - fd[i]) / (2.0 * h);
-          }
-        }
-        if !ok {
+        let Some(jac) = jacobian_at(&x) else {
           break;
-        }
+        };
         let Some(step) = solve_mass_like(&jac, &fx) else {
           break;
         };
@@ -16517,7 +16516,17 @@ fn try_nsolve_numeric_system(args: &[Expr]) -> Option<Expr> {
         fx = nf;
       }
       let scale = 1.0 + x.iter().map(|v| v.abs()).fold(0.0, f64::max);
-      if norm(&fx) < 1e-9 * scale
+      // The residual is judged against the size of the equations' terms
+      // near the point (|J|·|x|), not against |x| alone: far out, where
+      // the equations flatten (`x Exp[y]` once `Exp[y]` underflows), a
+      // residual of 1 is no root however large the coordinates are.
+      let magnitude = jacobian_at(&x).map_or(0.0, |jac| {
+        jac
+          .iter()
+          .flat_map(|row| row.iter().zip(&x).map(|(d, v)| (d * v).abs()))
+          .fold(0.0, f64::max)
+      });
+      if norm(&fx) < 1e-9 * (1.0 + magnitude)
         && !found
           .iter()
           .any(|y| y.iter().zip(&x).all(|(a, b)| (a - b).abs() < 1e-6 * scale))
@@ -16527,6 +16536,17 @@ fn try_nsolve_numeric_system(args: &[Expr]) -> Option<Expr> {
     }
   }
   if found.is_empty() {
+    return None;
+  }
+  // A root on a curve or surface of solutions (dependent equations, e.g.
+  // `{y == x, 2 y == 2 x}`) is not isolated: every start on that set
+  // "converges" on the spot, and listing those starts would present
+  // arbitrary samples as the solutions. Such a system has no finite list of
+  // solutions to find numerically, so the search gives up.
+  if found
+    .iter()
+    .any(|x| lies_on_solution_continuum(x, &eval_at, &jacobian_at))
+  {
     return None;
   }
   Some(Expr::List(
@@ -16543,6 +16563,102 @@ fn try_nsolve_numeric_system(args: &[Expr]) -> Option<Expr> {
       })
       .collect(),
   ))
+}
+
+/// Whether the root `x` of a square system lies on a positive-dimensional
+/// set of solutions rather than being isolated.
+///
+/// An isolated simple root has a regular Jacobian. When the Jacobian is
+/// singular, the root is either a multiple root (a tangency) or part of a
+/// continuum; to tell them apart the point is nudged along the Jacobian's
+/// null direction `v` and pulled back onto the equations by Gauss–Newton
+/// least squares, keeping the step orthogonal to `v`. On a continuum that
+/// lands on another root; near a multiple root the residual stays away from
+/// zero.
+fn lies_on_solution_continuum(
+  x: &[f64],
+  eval_at: &dyn Fn(&[f64]) -> Option<Vec<f64>>,
+  jacobian_at: &dyn Fn(&[f64]) -> Option<Vec<Vec<f64>>>,
+) -> bool {
+  let k = x.len();
+  let norm = |f: &[f64]| f.iter().map(|v| v * v).sum::<f64>().sqrt();
+  let Some(jac) = jacobian_at(x) else {
+    return false;
+  };
+  let jtj = |a: &[Vec<f64>]| -> Vec<Vec<f64>> {
+    (0..k)
+      .map(|i| {
+        (0..k)
+          .map(|j| a.iter().map(|row| row[i] * row[j]).sum())
+          .collect()
+      })
+      .collect()
+  };
+  let gram = jtj(&jac);
+  let size = gram.iter().map(|r| r.iter().map(|v| v.abs()).sum::<f64>());
+  let size = size.fold(0.0, f64::max);
+  if size == 0.0 {
+    return false;
+  }
+  // Inverse iteration on the regularized Gram matrix converges to the
+  // direction of the smallest singular value.
+  let mut shifted = gram.clone();
+  for (i, row) in shifted.iter_mut().enumerate() {
+    row[i] += 1e-12 * size;
+  }
+  let mut v: Vec<f64> = (0..k).map(|i| 1.0 + 0.37 * i as f64).collect();
+  for _ in 0..8 {
+    let Some(w) = solve_mass_like(&shifted, &v) else {
+      return false;
+    };
+    let n = norm(&w);
+    if !n.is_finite() || n == 0.0 {
+      return false;
+    }
+    v = w.iter().map(|c| c / n).collect();
+  }
+  let gv: Vec<f64> = gram
+    .iter()
+    .map(|row| row.iter().zip(&v).map(|(a, b)| a * b).sum())
+    .collect();
+  if norm(&gv) > 1e-10 * size {
+    return false;
+  }
+  let scale = 1.0 + x.iter().map(|c| c.abs()).fold(0.0, f64::max);
+  let delta = 1e-3 * scale;
+  let start: Vec<f64> = x.iter().zip(&v).map(|(a, b)| a + delta * b).collect();
+  let mut y = start.clone();
+  for _ in 0..30 {
+    let Some(fy) = eval_at(&y) else {
+      return false;
+    };
+    if norm(&fy) < 1e-12 * scale {
+      break;
+    }
+    let Some(mut a) = jacobian_at(&y) else {
+      return false;
+    };
+    // The constraint row `v·(y − start) = 0` keeps the correction from
+    // sliding back along the null direction.
+    a.push(v.clone());
+    let mut r = fy;
+    r.push(
+      y.iter()
+        .zip(&start)
+        .zip(&v)
+        .map(|((p, q), c)| (p - q) * c)
+        .sum(),
+    );
+    let normal = jtj(&a);
+    let rhs: Vec<f64> = (0..k)
+      .map(|i| a.iter().zip(&r).map(|(row, ri)| row[i] * ri).sum())
+      .collect();
+    let Some(step) = solve_mass_like(&normal, &rhs) else {
+      return false;
+    };
+    y = y.iter().zip(&step).map(|(p, d)| p - d).collect();
+  }
+  eval_at(&y).is_some_and(|fy| norm(&fy) < 1e-9 * scale)
 }
 
 /// Solve the small dense system `a·d = b` by Gaussian elimination.
