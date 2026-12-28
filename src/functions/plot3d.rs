@@ -6517,6 +6517,32 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     let (names_axes, names_ratios, names_padding) =
       (names("Axes"), names("BoxRatios"), names("PlotRangePadding"));
+    // Without a `PlotRange` of its own the plot holds the sampled range,
+    // as Wolfram's does, so a `Show` that takes its options from the plot
+    // keeps the plotted domain: a `Line` reaching past it is cut off at the
+    // box instead of widening it.
+    if !names("PlotRange") {
+      let (z0, z1) = if (z_hi - z_lo).abs() < 1e-15 {
+        let half = if z_lo == 0.0 { 1.0 } else { z_lo.abs() };
+        (z_lo - half, z_hi + half)
+      } else {
+        (z_lo, z_hi)
+      };
+      let span = |lo: f64, hi: f64| {
+        Expr::List(vec![Expr::Real(lo), Expr::Real(hi)].into())
+      };
+      if [x_min, x_max, y_min, y_max, z0, z1]
+        .iter()
+        .all(|v| v.is_finite())
+      {
+        structure_args.push(rule_expr(
+          id_expr("PlotRange"),
+          Expr::List(
+            vec![span(x_min, x_max), span(y_min, y_max), span(z0, z1)].into(),
+          ),
+        ));
+      }
+    }
     if !names_axes {
       structure_args.push(rule_expr(id_expr("Axes"), bool_expr(true)));
     }
