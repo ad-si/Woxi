@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- A `Text` label that mixes text with a matrix (`Row[{"v = ",
+    MatrixForm[v]}]`, or a `StringForm` with a matrix among its values)
+    draws the vector arrows over its letters, takes the color and type size
+    in effect around it, and is set in the graphic's text face.
 - `Graphics3D` scenes built from stacks of touching `Cylinder` disks render
     several times faster: end disks pressed against another opaque cylinder
     are no longer drawn, and facets that only touch a cylinder are no longer

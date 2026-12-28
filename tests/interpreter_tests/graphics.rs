@@ -108846,3 +108846,88 @@ fn raster_cells_share_their_rounded_edges() {
     assert!((x0 + w0 - x1).abs() < 1e-6, "gap at {x0} + {w0} vs {x1}");
   }
 }
+
+mod labels_mixing_text_and_matrices {
+  use super::*;
+
+  const VECTOR: &str = r#""\!\(\*OverscriptBox[\(PQ\), \(\[RightVector]\)]\)""#;
+
+  /// A string that sets a vector arrow over its letters draws the arrow
+  /// beside a matrix too. Regression: once such a row (or `StringForm`)
+  /// held a matrix and wore a `Style`, the arrow became a combining
+  /// character, which the embedded faces have no glyph for.
+  #[test]
+  fn vector_arrow_is_drawn_beside_a_matrix() {
+    let template =
+      r#""\!\(\*OverscriptBox[\(PQ\), \(\[RightVector]\)]\) = ``""#;
+    let single = r#""\!\(\*OverscriptBox[\(p\), \(\[RightVector]\)]\)""#;
+    for label in [
+      format!("Style[StringForm[{template}, MatrixForm[{{1, 2}}]], 11, Red]"),
+      format!("Style[Row[{{{VECTOR}, \" = \", MatrixForm[{{1, 2}}]}}], 11]"),
+      format!("Row[{{Style[{VECTOR}, Red], MatrixForm[{{1, 2}}]}}]"),
+      format!("Style[Row[{{{single}, MatrixForm[{{1, 2}}]}}], 11]"),
+    ] {
+      let svg = export_svg(&format!("Graphics[Text[{label}, {{0, 0}}]]"));
+      assert!(!svg.contains('\u{20D7}'), "{label}: {svg}");
+      assert!(
+        svg.contains("stroke-linejoin=\"miter\""),
+        "no arrow in {label}: {svg}"
+      );
+      assert!(!svg.contains("monospace"), "{label}: {svg}");
+    }
+  }
+
+  /// The color directive in effect and the graphic's text face reach a
+  /// row that wears a `Style` of its own. Regression: only the inner of two
+  /// nested styles was applied to a row's items.
+  #[test]
+  fn nested_styles_of_a_row_all_apply() {
+    let svg = export_svg(
+      "Graphics[{Red, Text[Style[Row[{\"v = \", MatrixForm[{1, 2}]}], 11], \
+       {0, 0}]}]",
+    );
+    let start = svg.find(">v = </text>").expect(&svg);
+    let tag = &svg[svg[..start].rfind("<text").unwrap()..start];
+    assert!(tag.contains("fill=\"rgb(255,0,0)\""), "{tag}");
+    assert!(tag.contains("font-size=\"11\""), "{tag}");
+    assert!(!tag.contains("monospace"), "{tag}");
+
+    let svg = export_svg(
+      "Style[Style[Row[{\"a\", MatrixForm[{1, 2}]}], Red], 20, Blue]",
+    );
+    let start = svg.find(">a</text>").expect(&svg);
+    let tag = &svg[svg[..start].rfind("<text").unwrap()..start];
+    assert!(tag.contains("fill=\"rgb(255,0,0)\""), "{tag}");
+    assert!(tag.contains("font-size=\"20\""), "{tag}");
+  }
+
+  /// A label holding a matrix is set at the type size of the graphic's
+  /// other labels unless it sets one. Regression: it took the size of an
+  /// output cell.
+  #[test]
+  fn unsized_matrix_label_takes_the_graphics_type_size() {
+    let sizes = |body: &str| -> Vec<String> {
+      let svg = export_svg(&format!("Graphics[{{{body}}}]"));
+      svg
+        .match_indices(" font-size=\"")
+        .map(|(i, m)| {
+          let rest = &svg[i + m.len()..];
+          rest[..rest.find('"').unwrap()].to_string()
+        })
+        .collect()
+    };
+    for label in [
+      "MatrixForm[{1, 2}]",
+      "Row[{\"v = \", MatrixForm[{1, 2}]}]",
+      "StringForm[\"`` = ``\", MatrixForm[{1, 2}], 5]",
+    ] {
+      let plain = sizes(&format!("Text[{label}, {{0, 0}}]"));
+      assert_eq!(plain.first().map(String::as_str), Some("10"), "{label}");
+      assert!(plain.iter().all(|s| s == "10"), "{label}: {plain:?}");
+      let styled = sizes(&format!("Style[Text[{label}, {{0, 0}}], 18]"));
+      assert!(styled.iter().all(|s| s == "18"), "{label}: {styled:?}");
+      let own = sizes(&format!("Text[Style[{label}, 12], {{0, 0}}]"));
+      assert!(own.iter().all(|s| s == "12"), "{label}: {own:?}");
+    }
+  }
+}
