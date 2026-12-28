@@ -1717,6 +1717,14 @@ fn line_draw_bounds(
           continue;
         }
         let mut hidden = false;
+        // A point of an opaque lifted line that an opaque face covers does
+        // not show, so the faces behind it need not be drawn before the
+        // line. Next to a seam between two facets hiding the line, one of
+        // those faces can come after one of the facets, and lifting the
+        // line over it painted a stub of it on that facet.
+        let covers = floor.is_none() && !is_dot && opaque_line && lift > 0.0;
+        let mut covered = false;
+        let (mut sample_slot, mut sample_end_slot) = (0, 0);
         let (c, r) = cell(pm.0, pm.1);
         // Each cell lists its faces in draw order.
         let near = &grid[r * cells + c];
@@ -1725,10 +1733,16 @@ fn line_draw_bounds(
           // A face drawn before the slot found so far can only matter
           // as the first one in front, and only when that is looked for.
           let reached = if ring { slot.max(ring_slot) } else { slot };
-          if k < reached && (floor.is_none_or(|f| k < f) || k >= first_front) {
+          if !covers
+            && k < reached
+            && (floor.is_none_or(|f| k < f) || k >= first_front)
+          {
             continue;
           }
           let inset = depth_inside(&tris[k].projected, pm);
+          if covers && inset < -margin {
+            continue;
+          }
           let v = &verts[k];
           let mut n = triangle_normal(v[0], v[1], v[2]);
           let view = toward_viewer(v[0]);
@@ -1818,6 +1832,7 @@ fn line_draw_bounds(
             if inset >= -margin * 1e-3 {
               cap = cap.min(k);
               hidden = true;
+              covered |= covers && tris[k].opacity >= 1.0;
             }
             if inset > margin && floor.is_some() {
               // Only a face that really covers the piece hides it: the
@@ -1827,10 +1842,17 @@ fn line_draw_bounds(
               first_front = first_front.min(k);
             }
           } else if at_end {
-            end_slot = end_slot.max(k + 1);
+            sample_end_slot = sample_end_slot.max(k + 1);
           } else {
-            slot = slot.max(k + 1);
+            sample_slot = sample_slot.max(k + 1);
+            if !covers {
+              slot = slot.max(k + 1);
+            }
           }
+        }
+        if !covered {
+          end_slot = end_slot.max(sample_end_slot);
+          slot = slot.max(sample_slot);
         }
         any_hidden |= hidden;
         any_clear |= !hidden && !at_end;
@@ -22474,6 +22496,50 @@ fn line_bounding_box_corners(
   Some(std::array::from_fn(corner))
 }
 
+/// How far a surface may move when `coarsen_oversized_surfaces` thins its
+/// grid, as a fraction of the scene's longest side: a small part of a pixel.
+const COARSENING_TOLERANCE: f64 = 2.5e-4;
+
+/// Thins the sampled grids of a scene whose surfaces together hold more
+/// triangles than the depth ordering cuts up (`SPLIT_MAX_TRIANGLES`): past
+/// that, edges and facets near each other are drawn in the wrong order, and
+/// the markup runs to tens of megabytes.
+fn coarsen_oversized_surfaces(prims: &mut [Primitive3D]) {
+  let total: usize = prims
+    .iter()
+    .map(|p| match p {
+      Primitive3D::Surface3D { tris, .. } => tris.len(),
+      _ => 0,
+    })
+    .sum();
+  if total <= SPLIT_MAX_TRIANGLES {
+    return;
+  }
+  let side = primitives_bounds(prims)
+    .iter()
+    .map(|(lo, hi)| hi - lo)
+    .fold(0.0, f64::max);
+  for prim in prims {
+    if let Primitive3D::Surface3D {
+      tris,
+      style,
+      smooth: true,
+      ..
+    } = prim
+      && style.texture.is_none()
+      // Normals given per triangle belong to the grid as it is.
+      && style.vertex_normals.is_none()
+      && let Some(coarse) =
+        crate::functions::surface_coarsening::coarsen_grid(
+          tris,
+          COARSENING_TOLERANCE * side,
+        )
+    {
+      *tris = coarse;
+    }
+  }
+}
+
 /// The bounding box of a set of 3D primitives as the contents span it: an
 /// axis they do not extend along keeps its zero-width range.
 fn primitives_extent(prims: &[Primitive3D]) -> [(f64, f64); 3] {
@@ -23421,6 +23487,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   resolve_scaled_sphere_radii(&mut prims, plot_range);
+  coarsen_oversized_surfaces(&mut prims);
 
   // Arrow setbacks are applied against the box the arrows' own end points
   // helped fix, so an arrow lengthened by a negative setback does not
@@ -41855,6 +41922,41 @@ mod painter_order_tests {
     let slots =
       line_draw_slots(&verts, &tris, &[seg], &[], &camera, None, None);
     assert_eq!(slots, vec![0]);
+  }
+
+  /// A line behind a wall of two facets, crossing the seam between them,
+  /// stays hidden though a facet of the wall's far side is drawn between
+  /// the two. Regression: the line was lifted over that far facet, and so
+  /// over the first near one, where a stub of it showed.
+  #[test]
+  fn hidden_line_across_a_facet_seam_leaves_no_stub() {
+    let camera = Camera {
+      azimuth: 0.0,
+      elevation: std::f64::consts::FRAC_PI_2,
+      perspective: None,
+      ..Camera::default()
+    };
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let half = |side: f64, z: f64| {
+      [p(0.0, -3.0, z), p(0.0, 3.0, z), p(3.0 * side, 0.0, z)]
+    };
+    let verts = vec![
+      half(-1.0, 0.0),
+      half(-1.0, 1.0),
+      half(1.0, 0.0),
+      half(1.0, 1.0),
+    ];
+    let tris: Vec<Triangle> =
+      verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
+    let slot = |z: f64| {
+      let seg = [p(-0.2, 0.0, z), p(0.2, 0.0, z)];
+      let lifts = [(0.01, true)];
+      line_draw_slots(&verts, &tris, &[seg], &[], &camera, None, Some(&lifts))
+        [0]
+    };
+    assert!(slot(0.5) <= 1, "{}", slot(0.5));
+    // In front of the wall it is drawn over all of it.
+    assert_eq!(slot(1.5), 4);
   }
 
   /// A hidden outline edge ending in a corner of a face in front of it

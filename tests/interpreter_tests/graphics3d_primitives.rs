@@ -8889,3 +8889,28 @@ mod directional_light_target {
     assert!(down.contains("0,0,0"), "{down:?}");
   }
 }
+
+mod oversized_surface_scenes {
+  use super::*;
+
+  /// A round fence of `n` upright boards, each a sampled patch of its own.
+  fn fence(n: usize) -> String {
+    svg(&format!(
+      "Graphics3D[Table[ParametricPlot3D[{{Cos[a], Sin[a], z}}, \
+       {{a, 2 Pi k/{n}, 2 Pi (k + 1)/{n}}}, {{z, 0, 1}}, Mesh -> None, \
+       BoundaryStyle -> Black][[1]], {{k, 0, {n} - 1}}], Boxed -> False]"
+    ))
+  }
+
+  /// A scene put together from many plots draws each surface with no more
+  /// cells than its shape needs. Regression: every patch kept its full
+  /// sampling grid, so the scene outgrew the depth ordering (stray bits of
+  /// hidden edges showed) and its markup ran to tens of megabytes.
+  #[test]
+  fn many_plots_in_one_scene_stay_small() {
+    let s = fence(24);
+    let polygons = polygon_count(&s);
+    assert!((24..20_000).contains(&polygons), "{polygons} polygons");
+    assert!(s.len() < 4_000_000, "{} bytes", s.len());
+  }
+}

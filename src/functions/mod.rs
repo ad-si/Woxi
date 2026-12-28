@@ -203,6 +203,7 @@ pub(crate) mod state_space;
 pub mod streamlines;
 pub mod string_ast;
 pub mod sum_convergence_ast;
+pub mod surface_coarsening;
 pub mod survival_ast;
 pub mod symbolic_sums;
 pub mod tabular_ast;

@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `Graphics3D` scenes assembled from many surface plots (the staves of a
+    barrel, each cut from a `RevolutionPlot3D`) draw each surface with only
+    as many cells as its shape needs. They used to come out as SVGs of tens
+    of megabytes, with bits of hidden edges showing through.
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)
