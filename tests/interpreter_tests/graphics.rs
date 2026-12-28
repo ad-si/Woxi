@@ -119,6 +119,86 @@ mod huge_coordinates {
     }
   }
 
+  /// An arc of a huge circle whose center lies far outside the view keeps
+  /// its ends on the true curve, whichever way its angles wrap around.
+  /// Regression: the center was clamped toward the picture while the arc's
+  /// ends were measured from it, so the arc was drawn hundreds of thousands
+  /// of pixels from its place, or as a stray stroke along the view's edge.
+  #[test]
+  fn arc_of_a_huge_circle_with_a_far_center_stays_in_place() {
+    for (center, angles) in [
+      ("{-5000, 0}", "{-0.01, 0.01}"),
+      ("{-5000, 0}", "{0.01, -0.01}"),
+      ("{5002, 0}", "{Pi - 0.01, Pi + 0.01}"),
+      ("{5002, 0}", "{-Pi - 0.01, -Pi + 0.01}"),
+      ("{1, -5000}", "{Pi/2 - 0.01, Pi/2 + 0.01}"),
+    ] {
+      let input = format!(
+        "Graphics[{{Circle[{center}, 5001, {angles}]}}, \
+         PlotRange -> {{{{-1, 1}}, {{-1, 1}}}}, ImageSize -> 100]"
+      );
+      let svg = export_svg(&input);
+      assert!(!svg.contains("<path"), "{input}: {svg}");
+      let lines = point_lists(&svg, "polyline");
+      assert_eq!(lines.len(), 1, "{input}: {svg}");
+      let pts = &lines[0];
+      // The arc runs along the view's right edge, or its top edge, and
+      // across the whole picture.
+      let vertical = center.starts_with("{-") || center.starts_with("{5");
+      let (along, across): (Vec<f64>, Vec<f64>) = pts
+        .iter()
+        .map(|&(x, y)| if vertical { (x, y) } else { (y, x) })
+        .unzip();
+      for a in &along {
+        assert!(
+          (a - if vertical { 99.0 } else { 0.0 }).abs() < 0.6,
+          "{input}: {svg}"
+        );
+      }
+      let lo = across.iter().copied().fold(f64::INFINITY, f64::min);
+      let hi = across.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+      assert!(lo <= 0.0 && hi >= 99.0, "{input}: {svg}");
+      assert!(lo > -1000.0 && hi < 1100.0, "{input}: {svg}");
+    }
+  }
+
+  /// An arc of a huge circle that turns away from the view draws nothing in
+  /// it.
+  #[test]
+  fn arc_of_a_huge_circle_away_from_the_view() {
+    let svg = export_svg(
+      "Graphics[{Circle[{-5000, 0}, 5001, {0.5, 1}], Point[{0, 0}]}, \
+       PlotRange -> {{-1, 1}, {-1, 1}}, ImageSize -> 100]",
+    );
+    for (x, y) in point_lists(&svg, "polyline").concat() {
+      assert!(
+        !((0.0..=99.0).contains(&x) && (0.0..=99.0).contains(&y)),
+        "{svg}"
+      );
+    }
+  }
+
+  /// A sector of a huge disk whose center lies far outside the view fills
+  /// the view up to the sector's arc.
+  /// Regression: the sector was filled far past its arc.
+  #[test]
+  fn sector_of_a_huge_disk_with_a_far_center_stays_in_place() {
+    let svg = export_svg(
+      "Graphics[{Disk[{-5000, 0}, 5001, {-0.01, 0.01}]}, \
+       PlotRange -> {{-1, 1}, {-1, 1}}, ImageSize -> 100]",
+    );
+    assert!(!svg.contains("<path"), "{svg}");
+    let polys = point_lists(&svg, "polygon");
+    assert_eq!(polys.len(), 1, "{svg}");
+    let pts = &polys[0];
+    let max_x = pts.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+    let min_x = pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+    let min_y = pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+    let max_y = pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
+    assert!((max_x - 99.0).abs() < 0.6, "{svg}");
+    assert!(min_x <= 0.0 && min_y <= 0.0 && max_y >= 99.0, "{svg}");
+  }
+
   /// A full-turn disk sector is the same disk.
   #[test]
   fn huge_full_turn_disk_sector_matches_disk() {
@@ -5304,9 +5384,12 @@ mod graphics {
       let arc_cap = |prims: &str| -> String {
         let svg =
           export_svg(&format!("Graphics[{{Thickness[0.05], {prims}}}]"));
+        // An arc whose radius dwarfs the picture is drawn sampled, as a
+        // polyline with the same caps.
         let path = svg
           .split("<path ")
           .find(|s| s.contains(" A "))
+          .or_else(|| svg.split("<polyline ").nth(1))
           .unwrap_or_else(|| panic!("no arc path: {svg}"));
         path
           .split("stroke-linecap=\"")
