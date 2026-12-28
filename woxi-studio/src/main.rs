@@ -7871,7 +7871,8 @@ fn stored_output_editor(cell: &Cell) -> Option<CellEditor> {
 /// themes.
 fn plain_text_svg(text: &str) -> String {
   let lines: Vec<&str> = text.lines().collect();
-  let char_w = 14.0 * woxi::functions::graphics::MONO_ADVANCE;
+  let font_size = 14.0_f64;
+  let char_w = font_size * woxi::functions::graphics::MONO_ADVANCE;
   let line_h = 20.0_f64;
   let width = (lines.iter().map(|l| l.chars().count()).max().unwrap_or(0)
     as f64
@@ -7892,7 +7893,7 @@ fn plain_text_svg(text: &str) -> String {
     let y = 6.0 + i as f64 * line_h + 14.0;
     svg.push_str(&format!(
       "<text x=\"8\" y=\"{y:.0}\" font-family=\"monospace\" \
-       font-size=\"14\" fill=\"#333\">{escaped}</text>\n"
+       font-size=\"{font_size}\" fill=\"#333\">{escaped}</text>\n"
     ));
   }
   svg.push_str("</svg>");
@@ -23609,6 +23610,40 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
     );
   }
 
+  /// Regression: the card behind a stored checkbox output was sized for
+  /// narrower glyphs than the bundled Mono face has, so long labels ran past
+  /// its right edge and were cut off.
+  #[test]
+  fn plain_text_card_is_wide_enough_for_its_text() {
+    let mut db = resvg::usvg::fontdb::Database::new();
+    db.load_font_data(woxi_data::ATKINSON_MONO_REGULAR_TTF.to_vec());
+    db.set_monospace_family("Atkinson Hyperlegible Mono");
+    let options = woxi::functions::image_ast::svg_render_options(Arc::new(db));
+    for len in [1, 20, 45, 120] {
+      let text = format!("[x] short\n[ ] {}", "M".repeat(len));
+      let tree =
+        resvg::usvg::Tree::from_str(&plain_text_svg(&text), &options).unwrap();
+      let right_edges: Vec<f32> = tree
+        .root()
+        .children()
+        .iter()
+        .filter_map(|node| match node {
+          resvg::usvg::Node::Text(t) => Some(t.abs_bounding_box().right()),
+          _ => None,
+        })
+        .collect();
+      assert_eq!(right_edges.len(), 2);
+      // The card keeps its 8px margin on the right as on the left.
+      for right in right_edges {
+        assert!(
+          right <= tree.size().width() - 7.0,
+          "{len}-letter label ends at {right} on a card {} wide",
+          tree.size().width()
+        );
+      }
+    }
+  }
+
   #[test]
   fn output_dark_flag_tracks_eval_theme() {
     // The dark-mode flag records the theme at evaluation time so the view can
@@ -31822,8 +31857,16 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`view$$ = 1, $CellContext`k$$ = 0.2}
     .expect("body evaluates")
     .graphics
     .expect("body yields graphics");
-    let bars = svg.matches("<rect").count();
-    assert!(bars > 10, "expected histogram bars, found {bars} rects");
+    // A plot lined up with the others in its column draws all its bars as
+    // one polygon with (at least) four corners each.
+    let corners: usize = svg
+      .split("<polygon")
+      .skip(1)
+      .filter_map(|p| p.split("points=\"").nth(1)?.split('"').next())
+      .map(|points| points.split_whitespace().count())
+      .sum();
+    let bars = svg.matches("<rect").count() + corners / 4;
+    assert!(bars > 10, "expected histogram bars, found {bars}");
 
     let buttons: Vec<String> = state
       .controls
@@ -41500,6 +41543,50 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`rate$$ = 4}, DynamicBox[\[Ellipsis]
       render(7.0),
       "moving the rate slider must re-solve curveT and change the plot"
     );
+  }
+
+  /// A widget whose curves are Padé approximants of a chosen function: the
+  /// approximant must draw at every order, also where its linear system is
+  /// singular (odd orders of an even function), and for a function with a
+  /// logarithmic singularity (`BesselY`), whose series used to run forever.
+  #[test]
+  fn pade_approximant_manipulate_draws_at_singular_orders() {
+    let code = r#"Manipulate[
+      With[{approx = PadeApproximant[g, {t, 0, {p, q}}]},
+        Plot[{approx, g}, {t, -5, 5}, Filling -> {1 -> {2}},
+          PlotRange -> All]],
+      {{p, 3, "top"}, 1, 4, 1},
+      {{q, 3, "bottom"}, 1, 4, 1},
+      {{g, Cos[t], "curve"}, {Cos[t], BesselY[0, t]}}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      manipulate::ManipulateState::from_expr(&expr).expect("build widget");
+    assert!(state.error.is_none(), "body error: {:?}", state.error);
+    assert!(state.graphics_handle.is_some(), "the default must draw");
+
+    let render = |g: &str, p: u32, q: u32| {
+      woxi::with_scoped_globals(
+        &[
+          ("g".to_string(), g.to_string()),
+          ("p".to_string(), p.to_string()),
+          ("q".to_string(), q.to_string()),
+        ],
+        || woxi::interpret_with_stdout(&state.body),
+      )
+      .expect("body evaluates")
+      .graphics
+      .expect("the curves must render")
+    };
+    for g in ["Cos[t]", "BesselY[0, t]"] {
+      let singular = render(g, 3, 3);
+      assert!(
+        singular.matches("<polyline").count() >= 2,
+        "both the approximant and {g} must be drawn"
+      );
+      assert_eq!(singular, render(g, 2, 2), "orders of one block coincide");
+      assert_ne!(singular, render(g, 4, 4));
+    }
   }
 
   /// Regression: a display `Checkbox[Dynamic[flag]]` bound to a variable that
