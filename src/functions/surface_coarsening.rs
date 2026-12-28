@@ -65,7 +65,9 @@ impl Grid {
     }
     let flipped = same(tris[0].1, tris[1].2);
     let cells: Vec<[Point3D; 4]> = tris
-      .chunks_exact(2)
+      .as_chunks::<2>()
+      .0
+      .iter()
       .map(|pair| {
         let wind = |t: Triangle| if flipped { (t.0, t.2, t.1) } else { t };
         let ((a, b, c), (d, e, f)) = (wind(pair[0]), wind(pair[1]));
