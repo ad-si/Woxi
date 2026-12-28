@@ -19495,7 +19495,8 @@ fn plot_theme_options(
     ),
     // `"Classic"`: the look of version 6 to 9 plots, with curves in hues
     // spaced by the golden angle from `Hue[0.67, 0.6, 0.6]`, solid gray
-    // grid lines and black serif labels on a black frame.
+    // grid lines and serif labels; the axes and frame, and with them their
+    // labels, are black, while the title keeps its usual gray.
     "Classic" => {
       let styles: Vec<String> = (0..15)
         .map(|k| {
@@ -19508,7 +19509,7 @@ fn plot_theme_options(
           "AxesStyle -> GrayLevel[0]".into(),
           "FrameStyle -> GrayLevel[0]".into(),
           "GridLinesStyle -> GrayLevel[0.5]".into(),
-          "LabelStyle -> {FontFamily -> \"Times\", GrayLevel[0]}".into(),
+          "LabelStyle -> {FontFamily -> \"Times\"}".into(),
           format!("PlotStyle -> {{{}}}", styles.join(", ")),
         ],
         false,

@@ -13280,6 +13280,14 @@ rule. Still open:
   and serif labels; the hues after the first (stepped by the golden angle),
   the default curve thickness and the grid line thickness were not checked
   against `Charting`ResolvePlotTheme["Classic", Plot]`.
+  The title keeps its usual gray (`#404040`) under the theme, as a WL
+  14.1 notebook snapshot shows. In `Plot3D` the theme is drawn as a white
+  surface under `Lighting -> "Classic"` with black `Times` axis and tick
+  labels; the snapshot's surface is a lighter sky blue on faces turned up
+  (`RGB 165,213,255` against Woxi's `197,255,255`) and redder on walls
+  turned toward the viewer, and its title and axis labels are no larger
+  than the tick labels; the theme's exact surface style and font sizes
+  were not checked against `Charting`ResolvePlotTheme["Classic", Plot3D]`.
 - Label-driven range widening is still missing: `LabelingFunction` /
   `Callout` labels of `ListPlot` do not widen the range (WL makes room so
   the top label is inside), `LabelingFunction -> Above` does not pad the

@@ -112,6 +112,60 @@ mod plot_theme {
     assert!(red.contains("stroke=\"#FF0000\""), "{red}");
     assert!(!red.contains("#3F3D99"), "{red}");
   }
+
+  /// Under `"Classic"` the axes and their labels are black, while the
+  /// title keeps its usual gray.
+  #[test]
+  fn classic_keeps_the_title_gray() {
+    let svg = svg_of(
+      r#"Plot[x, {x, 0, 1}, PlotTheme -> "Classic", AxesLabel -> {"u", "v"}, PlotLabel -> "t"]"#,
+    );
+    assert!(svg.contains("fill=\"#404040\">t</text>"), "{svg}");
+    assert!(svg.contains("fill=\"rgb(0,0,0)\">u</text>"), "{svg}");
+    assert!(svg.contains("fill=\"rgb(0,0,0)\">0.4</text>"), "{svg}");
+  }
+
+  /// A surface under `"Classic"`: white under the red, green and blue
+  /// `"Classic"` lights (a face turned up shades to a light blue), with
+  /// black serif axis and tick labels and a gray serif title.
+  #[test]
+  fn classic_surface_plot() {
+    let svg = svg_of(
+      r#"Plot3D[0, {x, 0, 1}, {y, 0, 1}, PlotTheme -> "Classic", Mesh -> None, AxesLabel -> {"a", "b", "c"}, PlotLabel -> "t"]"#,
+    );
+    let plain = svg_of(
+      r#"Plot3D[0, {x, 0, 1}, {y, 0, 1}, Lighting -> "Classic", PlotStyle -> White, Mesh -> None]"#,
+    );
+    let fill = |s: &str| {
+      let at = s.find("<polygon").unwrap();
+      let tag = &s[at..at + s[at..].find('>').unwrap()];
+      let start = tag.find("fill=\"").unwrap() + 6;
+      tag[start..start + tag[start..].find('"').unwrap()].to_string()
+    };
+    assert_eq!(fill(&svg), fill(&plain));
+    for label in ["a", "b", "c"] {
+      assert!(
+        svg.contains(&format!(
+          "fill=\"rgb(0,0,0)\" text-anchor=\"middle\" \
+           dominant-baseline=\"middle\" font-family=\"Times, serif\">{label}</text>"
+        )),
+        "{label}: {svg}"
+      );
+    }
+    assert!(
+      svg.contains("font-family=\"Times, serif\" font-size=\"16\" fill=\"#404040\">t</text>"),
+      "{svg}"
+    );
+    // An explicit option wins over the theme's.
+    let lit = svg_of(
+      r#"Plot3D[0, {x, 0, 1}, {y, 0, 1}, PlotTheme -> "Classic", Lighting -> "Neutral", Mesh -> None]"#,
+    );
+    let neutral = svg_of(
+      r#"Plot3D[0, {x, 0, 1}, {y, 0, 1}, Lighting -> "Neutral", PlotStyle -> White, Mesh -> None]"#,
+    );
+    assert_eq!(fill(&lit), fill(&neutral));
+    assert_ne!(fill(&lit), fill(&svg));
+  }
 }
 
 mod label_style {
@@ -133,6 +187,33 @@ mod label_style {
     let texts = axes.matches("<text").count();
     let courier = axes.matches("font-family=\"Courier").count();
     assert!(texts > 0 && courier == texts, "{courier}/{texts}: {axes}");
+  }
+
+  /// In a surface plot, `LabelStyle` sets the family and color of the axis
+  /// labels, tick labels and title family; the axis lines keep their gray.
+  #[test]
+  fn surface_plot_label_style() {
+    let svg = svg_of(
+      r#"Plot3D[x y, {x, 0, 1}, {y, 0, 1}, AxesLabel -> {"u", "v", "w"}, PlotLabel -> "t", LabelStyle -> {FontFamily -> "Courier", Red}]"#,
+    );
+    let texts = svg.matches("<text").count();
+    let courier = svg.matches("font-family=\"Courier").count();
+    assert!(texts > 0 && courier == texts, "{courier}/{texts}: {svg}");
+    let red = svg.matches("fill=\"rgb(255,0,0)\"").count();
+    // Every axis and tick label is red: all text but the title.
+    assert_eq!(red, texts - 1, "{svg}");
+    assert!(svg.contains("stroke=\"rgb(102,102,102)\""), "{svg}");
+    // `TicksStyle` and `AxesStyle` colors still win over it.
+    let ticks = svg_of(
+      r#"Plot3D[x y, {x, 0, 1}, {y, 0, 1}, AxesLabel -> {"u", "v", "w"}, LabelStyle -> Red, TicksStyle -> Blue]"#,
+    );
+    let count = |color: &str| {
+      ticks
+        .matches(&format!("fill=\"rgb({color})\" text-anchor"))
+        .count()
+    };
+    assert_eq!(count("0,0,255"), 9, "tick labels: {ticks}");
+    assert_eq!(count("255,0,0"), 3, "axis labels: {ticks}");
   }
 }
 
