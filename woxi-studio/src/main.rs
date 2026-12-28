@@ -31829,8 +31829,14 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`view$$ = 1, $CellContext`k$$ = 0.2}
     .expect("body evaluates")
     .graphics
     .expect("body yields graphics");
-    let bars = svg.matches("<rect").count();
-    assert!(bars > 10, "expected histogram bars, found {bars} rects");
+    // A plot re-rendered to line up with its column neighbor draws its bars
+    // as the histogram's one `Polygon` rather than as separate rectangles.
+    let rects = svg.matches("<rect").count();
+    let polygons = svg.matches("<polygon").count();
+    assert!(
+      rects > 10 || polygons >= 2,
+      "expected histogram bars, found {rects} rects and {polygons} polygons"
+    );
 
     let buttons: Vec<String> = state
       .controls
