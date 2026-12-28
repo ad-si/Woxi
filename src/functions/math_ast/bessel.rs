@@ -2563,6 +2563,48 @@ fn bessel_negative_real(kind: char, nu: f64, x: f64) -> Option<Cx> {
   })
 }
 
+/// A Bessel function of a real order on the positive real axis when an
+/// argument is an arbitrary-precision number (`BesselJ[12.5`30, 80.`30]`):
+/// the value at the lowest precision among them, or a machine value when a
+/// machine number is among them. `None` (the call stays unevaluated) when
+/// the order is not a real number or the numeric core has no value there.
+fn bessel_real_arbitrary_precision(
+  kind: char,
+  n_expr: &Expr,
+  z_expr: &Expr,
+) -> Option<Expr> {
+  use crate::functions::math_ast::bessel_bigfloat::{BesselKind, bessel_f64};
+  if ![n_expr, z_expr]
+    .iter()
+    .any(|e| matches!(e, Expr::BigFloat(..)))
+  {
+    return None;
+  }
+  let (nu, nu_im) = try_extract_complex_float(n_expr)?;
+  let (x, _) = try_extract_complex_float(z_expr)?;
+  if nu_im != 0.0 || !nu.is_finite() || !x.is_finite() {
+    return None;
+  }
+  if let Some(precision) = arbitrary_precision_of(&[n_expr, z_expr]) {
+    let exact = call(
+      bessel_name(kind),
+      vec![
+        super::numerical::set_precision_exact(n_expr),
+        super::numerical::set_precision_exact(z_expr),
+      ],
+    );
+    super::numerical::n_eval_arbitrary_direct(&exact, precision)
+  } else {
+    let real_kind = match kind {
+      'J' => BesselKind::J,
+      'I' => BesselKind::I,
+      'Y' => BesselKind::Y,
+      _ => BesselKind::K,
+    };
+    bessel_f64(real_kind, nu, x).map(Expr::Real)
+  }
+}
+
 /// `BesselJ` for `'J'`, and so on.
 fn bessel_name(kind: char) -> &'static str {
   match kind {
@@ -2625,7 +2667,6 @@ fn bessel_complex_numeric(
   if let Some(value) = bessel_complex_order(kind, n_expr, z_expr) {
     return Some(value);
   }
-  let nu = expr_to_f64(n_expr)?;
   let (re, im) = try_extract_complex_float(z_expr)?;
   if !(contains_inexact_real(z_expr) || contains_inexact_real(n_expr)) {
     return None;
@@ -2633,10 +2674,18 @@ fn bessel_complex_numeric(
   if re == 0.0 && im == 0.0 {
     return None;
   }
-  let negative_real = im == 0.0 && re < 0.0;
   // `3. + 0.*I` is a complex number with a zero imaginary part, unlike `3.`.
   let complex_arg =
     crate::functions::math_ast::arithmetic::contains_imaginary_unit(z_expr);
+  if im == 0.0
+    && re > 0.0
+    && !complex_arg
+    && let Some(value) = bessel_real_arbitrary_precision(kind, n_expr, z_expr)
+  {
+    return Some(value);
+  }
+  let nu = expr_to_f64(n_expr)?;
+  let negative_real = im == 0.0 && re < 0.0;
   let needs_branch = matches!(kind, 'Y' | 'K') || nu != nu.floor();
   if im == 0.0 && !complex_arg && !(negative_real && needs_branch) {
     return None;

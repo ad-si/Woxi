@@ -14,6 +14,112 @@ fn assert_rel_close(code: &str, expected: f64, tol: f64) {
   );
 }
 
+// Machine BesselJ and BesselY of an order below a large argument climb the
+// three-term recurrence from Hankel's expansion at the order's fractional
+// part instead of summing a power series near e^x at hundreds of bits, so
+// plotting `BesselJ[50.001, 50.001 x]` over a wide range stays fast. The
+// references are the extended-precision power-series values.
+mod bessel_large_argument_recurrence {
+  use super::*;
+
+  #[test]
+  fn matches_the_power_series() {
+    for (code, expected) in [
+      ("BesselJ[50.001, 500.]", -0.021102107316859135),
+      ("BesselY[50.001, 500.]", 0.028885195686776402),
+      ("BesselJ[50.001, 51.]", 0.1499846164258214),
+      ("BesselJ[99.5, 100.]", 0.10593179970824661),
+      ("BesselJ[200.7, 1000.]", 0.02298107574266494),
+      ("BesselY[7.3, 33.]", 0.05949582793463753),
+      ("BesselY[10, 45.]", -0.11739339009322175),
+      ("BesselJ[20, 300.]", -0.006481151688762769),
+      ("BesselJ[3, 40.]", -0.1261448155058208),
+    ] {
+      assert_rel_close(code, expected, 1e-14);
+    }
+  }
+
+  #[test]
+  fn negative_argument_of_a_non_integer_order() {
+    assert_rel_close("Re[BesselJ[50.001, -300.]]", 0.010370876416917835, 1e-13);
+    assert_rel_close(
+      "Im[BesselJ[50.001, -300.]]",
+      0.00003258117635040027,
+      1e-10,
+    );
+  }
+
+  #[test]
+  fn arbitrary_precision_keeps_its_digits() {
+    assert_eq!(
+      interpret("N[BesselJ[50, 400], 40]").unwrap(),
+      "-0.0390905454082221142399599804414420541014569864856999281161`40."
+    );
+  }
+
+  #[test]
+  fn a_dense_table_evaluates() {
+    assert_eq!(
+      interpret(
+        "Length[Select[Table[BesselJ[50.001, 50.001 (x + 1)], \
+         {x, -10., 10., 0.05}], Im[#] == 0 &]]"
+      )
+      .unwrap(),
+      "221"
+    );
+  }
+}
+
+// Arbitrary-precision arguments of the Bessel functions on the real axis
+// evaluate at their precision (a machine number among them gives a machine
+// value); before, a real `12.`30` order or `80.`30` argument stayed
+// unevaluated.
+mod bessel_arbitrary_precision_real_arguments {
+  use super::*;
+
+  #[test]
+  fn arbitrary_precision_order_and_argument() {
+    assert_eq!(
+      interpret("BesselJ[12.5`30, 80.`30]").unwrap(),
+      "-0.058131600857257373726948506393025027452917934211849904774`30."
+    );
+    assert_eq!(
+      interpret("BesselJ[12.`30, 80]").unwrap(),
+      "0.0003631026257761440369450304294352678804471217426414064668`30."
+    );
+    assert!(
+      interpret("BesselY[12.`30, 80.`30]")
+        .unwrap()
+        .starts_with("-0.08971341147551782683452019431713")
+    );
+    assert!(
+      interpret("BesselK[2.5`20, 3.`20]")
+        .unwrap()
+        .starts_with("0.08406063197411738265")
+    );
+  }
+
+  #[test]
+  fn mixed_with_a_machine_number_gives_a_machine_value() {
+    assert_eq!(
+      interpret("BesselJ[12.`30, 80.]").unwrap(),
+      interpret("BesselJ[12., 80.]").unwrap()
+    );
+  }
+
+  #[test]
+  fn symbolic_order_stays_unevaluated() {
+    assert_eq!(
+      interpret("BesselJ[x, 2.`20]").unwrap(),
+      "BesselJ[x, 2.`20.]"
+    );
+    assert_eq!(
+      interpret("BesselY[n, 3.`20]").unwrap(),
+      "BesselY[n, 3.`20.]"
+    );
+  }
+}
+
 // Bessel and Airy functions at large complex arguments are evaluated at
 // extended precision past the cancellation of their series and reflection
 // formulas (issue #3558). The references are wolframscript's
