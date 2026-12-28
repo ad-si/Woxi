@@ -4291,6 +4291,62 @@ mod pane_fitting_and_label_faces {
       .collect()
   }
 
+  /// What a widget reacts to is marked in a typeset formula: the action of
+  /// a `Button`, the label of a `Tooltip`, the data of a mouse `Annotation`
+  /// and the hover appearance of a `Mouseover`.
+  #[test]
+  fn interactive_parts_of_a_formula_are_marked() {
+    use woxi::functions::graphics::{
+      MOUSEOVER_TAG, button_action_from_hit_id, mouse_annotation_from_hit_id,
+      tooltip_text_from_hit_id, with_mouseover_shown,
+    };
+    fn marked(svg: &str, read: fn(&str) -> Option<String>) -> Vec<String> {
+      svg
+        .split("id=\"")
+        .skip(1)
+        .filter_map(|t| read(&t[..t.find('"')?]))
+        .collect()
+    }
+    let svg = svg_of("1/(2 + Tooltip[Framed[x], \"about x\"])");
+    assert_eq!(marked(&svg, tooltip_text_from_hit_id), ["about x"]);
+    let svg = svg_of("1/(2 + Annotation[Framed[x], {1, 2}, \"Mouse\"])");
+    assert_eq!(marked(&svg, mouse_annotation_from_hit_id), ["{1, 2}"]);
+    let svg = svg_of("1/(2 + Button[x, r = 1])");
+    assert_eq!(marked(&svg, button_action_from_hit_id), ["r = 1"]);
+    // The invisible area has no outline of its own.
+    let area = &svg[svg.find("<rect id=\"woxi-btn-").unwrap()..];
+    assert!(area[..area.find('>').unwrap()].contains("stroke=\"none\""));
+
+    // The hover appearance is there for a widget to show, but not exported.
+    let code = "1/(2 + Mouseover[x, Framed[12345]])";
+    assert!(!svg_of(code).contains(MOUSEOVER_TAG));
+    let svg = interpret_with_stdout(code).unwrap().output_svg.unwrap();
+    assert_eq!(svg.matches(MOUSEOVER_TAG).count(), 1);
+    assert_eq!(svg.matches("display=\"none\"").count(), 1);
+    assert!(with_mouseover_shown(&svg, 0).is_some_and(|s| s != svg));
+    assert!(with_mouseover_shown(&svg, 1).is_none());
+  }
+
+  /// A pure function as a `Button`'s action is applied to the contents of
+  /// the button, whatever the button is drawn in.
+  #[test]
+  fn button_function_gets_the_button_contents() {
+    for (code, contents) in [
+      ("1/(2 + Button[x, (r = First[#]) &])", "x"),
+      ("Grid[{{Button[x, (r = First[#]) &]}}]", "x"),
+      ("Graphics[{Button[Text[x], (r = #[[0]]) &]}]", "BoxData"),
+      ("1/(2 + Button[x, Function[b, r = First[b]]])", "x"),
+      ("1/(2 + Button[x, (r = #2) &])", "Automatic"),
+    ] {
+      let svg = svg_of(code);
+      let start = svg.find("woxi-btn-").expect("a pressable button");
+      let id = &svg[start..start + svg[start..].find('"').unwrap()];
+      let action =
+        woxi::functions::graphics::button_action_from_hit_id(id).unwrap();
+      assert_eq!(interpret(&action).unwrap(), contents, "{code}: {action}");
+    }
+  }
+
   /// A `Button` nested in a list item of a `Column` (or a `Grid` cell, as a
   /// `Column` with `Dividers` becomes) is drawn as a pressable button inside
   /// the list's braces, also under a `Style`, rather than as its `Button[…]`

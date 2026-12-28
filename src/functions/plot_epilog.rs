@@ -1872,7 +1872,8 @@ fn render_item(
       // evaluated while drawing.
       "Button" if !args.is_empty() => match args.get(1) {
         Some(action) => {
-          let action = crate::syntax::expr_to_source_form(action);
+          let action =
+            crate::functions::graphics::button_press_source(&args[0], action);
           out.push_str(&format!(
             "<g id=\"{}{}\">\n",
             crate::functions::graphics::BUTTON_HIT_ID_PREFIX,

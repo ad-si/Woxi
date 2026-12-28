@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- Buttons, tooltips, `Mouseover`s and mouse `Annotation`s inside a typeset
+    formula react to the pointer in Woxi Studio, and a pure function as a
+    `Button` action is applied to the contents of the button.
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)

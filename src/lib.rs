@@ -358,6 +358,23 @@ pub fn mouse_position() -> Option<(f64, f64)> {
 }
 
 thread_local! {
+    static MOUSE_ANNOTATION: RefCell<Option<String>> =
+      const { RefCell::new(None) };
+}
+
+/// Set (or clear) the source of the annotation under the pointer, which
+/// `MouseAnnotation[]` reports in visual mode. A live widget sets it while
+/// drawing with the pointer over an `Annotation[…, data, "Mouse"]`.
+pub fn set_mouse_annotation(data: Option<String>) {
+  MOUSE_ANNOTATION.with(|m| *m.borrow_mut() = data);
+}
+
+/// The annotation set by [`set_mouse_annotation`].
+pub fn mouse_annotation() -> Option<String> {
+  MOUSE_ANNOTATION.with(|m| m.borrow().clone())
+}
+
+thread_local! {
     static CLOCK_TIME: std::cell::Cell<Option<f64>> =
       const { std::cell::Cell::new(None) };
 }

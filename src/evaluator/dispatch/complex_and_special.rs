@@ -566,10 +566,15 @@ pub fn dispatch_complex_and_special(
     }
     // `MouseAnnotation[]` / `MouseAnnotation[default]` is the annotation of
     // the `Annotation[…, data, "Mouse"]` under the pointer, `Null` (or
-    // `default`) when there is none — as in a rendered widget, which has no
-    // pointer over it.
+    // `default`) when there is none — as in a rendering, which has no
+    // pointer over it unless a live widget reports one.
     "MouseAnnotation" if args.len() <= 1 => {
       if crate::is_visual_mode() {
+        if let Some(data) = crate::mouse_annotation()
+          && let Ok(data) = crate::syntax::string_to_expr(&data)
+        {
+          return Some(crate::evaluator::evaluate_expr_to_expr(&data));
+        }
         return Some(match args.first() {
           Some(default) => crate::evaluator::evaluate_expr_to_expr(default),
           None => Ok(id_expr("Null")),

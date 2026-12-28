@@ -39,6 +39,9 @@
 //! counts the buttons as they are drawn after the previous press); the
 //! variables (and, with `svg-out-dir`, the picture as
 //! `widget-<n>-press.svg`) are dumped after each press.
+//! Set `HOVER=k` to rest the pointer on the k-th `Mouseover` or mouse
+//! annotation drawn in the picture; with `svg-out-dir`, the picture is then
+//! written as `widget-<n>-hover.svg`.
 //! Set `TOGGLE_OPENERS=1` to click every `OpenerView` section heading of
 //! the control panel once (opening the closed sections) before dumping.
 //! Set `PRESS_BUTTONS=1` to press every control-panel button in turn, or
@@ -447,6 +450,29 @@ fn main() {
           println!("wrote {}", out.display());
         }
       }
+      if let Some(k) = std::env::var("HOVER")
+        .ok()
+        .and_then(|k| k.trim().parse::<usize>().ok())
+      {
+        if let Some(r) = state.hover_regions.get(k).cloned() {
+          println!("hover {k}: {:?}", r.effect);
+          state.mouse_moved(r.x + r.width / 2.0, r.y + r.height / 2.0);
+          if let Some(dir) = &svg_out_dir
+            && let Some(handle) = state
+              .graphics_handle
+              .as_ref()
+              .or(state.typeset_handle.as_ref())
+            && let iced::advanced::svg::Data::Bytes(bytes) = handle.data()
+          {
+            std::fs::create_dir_all(dir).expect("create svg out dir");
+            let out = dir.join(format!("widget-{widget_count}-hover.svg"));
+            std::fs::write(&out, bytes).expect("write svg");
+            println!("wrote {}", out.display());
+          }
+        } else {
+          println!("hover {k}: no such area");
+        }
+      }
       for k in std::env::var("PRESS_PICTURE")
         .unwrap_or_default()
         .split(',')
@@ -464,7 +490,10 @@ fn main() {
           println!("  {n} = {v}");
         }
         if let Some(dir) = &svg_out_dir
-          && let Some(handle) = &state.graphics_handle
+          && let Some(handle) = state
+            .graphics_handle
+            .as_ref()
+            .or(state.typeset_handle.as_ref())
           && let iced::advanced::svg::Data::Bytes(bytes) = handle.data()
         {
           std::fs::create_dir_all(dir).expect("create svg out dir");

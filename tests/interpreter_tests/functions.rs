@@ -7591,6 +7591,15 @@ mod mouse_annotation {
     let r = interpret_with_stdout("MouseAnnotation[1 + 2]").unwrap();
     assert_eq!(r.result, "3");
   }
+
+  /// A live widget reports the annotation under its pointer.
+  #[test]
+  fn in_a_widget_it_is_the_annotation_under_the_pointer() {
+    woxi::set_mouse_annotation(Some("{\"n\", 1 + 1}".to_string()));
+    let r = interpret_with_stdout("MouseAnnotation[0] === {\"n\", 2}").unwrap();
+    woxi::set_mouse_annotation(None);
+    assert_eq!(r.result, "True");
+  }
 }
 
 mod mouse_position {
