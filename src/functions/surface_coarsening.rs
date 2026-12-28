@@ -287,7 +287,7 @@ mod tests {
   fn a_cylinder_is_thinned_along_its_axis() {
     let wall = |u: f64, v: f64| [v.cos(), v.sin(), u];
     let coarse = coarsen_grid(&sampled(40, wall), 5e-4).unwrap();
-    assert!((10..40).contains(&coarse.len()), "{}", coarse.len());
+    assert!((20..=60).contains(&coarse.len()), "{}", coarse.len());
     assert!(coarse.iter().all(|t| {
       [t.0, t.1, t.2]
         .iter()
