@@ -8020,39 +8020,29 @@ fn tf_power(base: &Expr, exp: &Expr) -> Expr {
   tf_box("SuperscriptBox", vec![base_box, tf_exponent(exp)])
 }
 
-/// The box of an exponent. A quotient is written on one line there, `x^(a/b)`
-/// as `xᵃᐟᵇ`, rather than as a fraction stacked in script size.
+/// The box of an exponent. A rational number is written on one line there,
+/// `x^(3/2)` as `x³ᐟ²`, while a symbolic quotient keeps its stacked
+/// fraction, `E^(I Pi/5)` as `ⅇ` raised to `ⅈπ` over `5` and `x^(1/p)` as
+/// `x` raised to `1` over `p`, as Wolfram sets them.
 fn tf_exponent(exp: &Expr) -> Expr {
-  let is_quotient = matches!(exp, Expr::FunctionCall { name, args }
-      if name == "Rational" && args.len() == 2)
-    || tf_is_product_node(exp);
-  if !is_quotient {
+  let Expr::FunctionCall { name, args } = exp else {
     return tf(exp);
-  }
-  let mut product = TfProduct::default();
-  product.collect(exp);
-  if product.denominators.is_empty() {
-    return tf(exp);
-  }
-  let group =
-    |parts: Vec<Expr>| tf_group_item(parts).unwrap_or(Expr::Integer(1));
-  let num = group(product.numerators);
-  let den = group(product.denominators);
-  let num_box = if tf_is_additive(&num) {
-    tf_parens(tf(&num))
-  } else {
-    tf(&num)
   };
-  let den_box = if tf_is_additive(&den) || tf_is_product_node(&den) {
-    tf_parens(tf(&den))
-  } else {
-    tf(&den)
+  if name != "Rational" || args.len() != 2 {
+    return tf(exp);
+  }
+  let (negative, num) = match &args[0] {
+    Expr::Integer(n) if *n < 0 => (true, Expr::Integer(-n)),
+    Expr::BigInteger(n) if n.sign() == num_bigint::Sign::Minus => {
+      (true, Expr::BigInteger(-n))
+    }
+    other => (false, other.clone()),
   };
   let mut items = Vec::new();
-  if product.negative {
+  if negative {
     items.push(tf_string("-"));
   }
-  items.extend([num_box, tf_string("/"), den_box]);
+  items.extend([tf(&num), tf_string("/"), tf(&args[1])]);
   tf_row(items)
 }
 

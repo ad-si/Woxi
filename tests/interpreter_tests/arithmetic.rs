@@ -9191,6 +9191,33 @@ mod cases {
     );
   }
 
+  /// In TraditionalForm a symbolic quotient in an exponent keeps its stacked
+  /// fraction (with a negative sign in front of it), while a rational
+  /// exponent is written on one line.
+  #[test]
+  fn traditional_form_quotient_exponent_is_stacked() {
+    assert_case(
+      r#"ToString[ToBoxes[TraditionalForm[E^(I Pi/5)]], InputForm]"#,
+      "TagBox[FormBox[SuperscriptBox[\"\u{f74d}\", FractionBox[RowBox[{\"\u{f74e}\", \" \", \"π\"}], \"5\"]], TraditionalForm], TraditionalForm, Editable -> True]",
+    );
+    assert_case(
+      r#"ToString[ToBoxes[TraditionalForm[x^(-2 a/b)]], InputForm]"#,
+      r#"TagBox[FormBox[SuperscriptBox["x", RowBox[{"-", FractionBox[RowBox[{"2", " ", "a"}], "b"]}]], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToString[ToBoxes[TraditionalForm[x^((a + b)/c)]], InputForm]"#,
+      r#"TagBox[FormBox[SuperscriptBox["x", FractionBox[RowBox[{"a", "+", "b"}], "c"]], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToString[ToBoxes[TraditionalForm[x^(3/2)]], InputForm]"#,
+      r#"TagBox[FormBox[SuperscriptBox["x", RowBox[{"3", "/", "2"}]], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToString[ToBoxes[TraditionalForm[x^(1/(a + b))]], InputForm]"#,
+      r#"TagBox[FormBox[SuperscriptBox["x", FractionBox["1", RowBox[{"a", "+", "b"}]]], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+  }
+
   /// Only the exact exponent `1/2` sets as a radical: a machine-real
   /// exponent such as `0.5` stays a superscript (with a parenthesized sum
   /// as its base), and `-0.5` keeps it in the denominator.
