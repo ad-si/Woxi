@@ -27976,6 +27976,27 @@ mod plot3d {
       assert!(width(&svg) < width(&mono), "{svg}\n{mono}");
     }
 
+    /// `Framed[EventHandler[content, events], opts]` frames `content`, as a
+    /// grid of clickable framed cells shows, instead of printing the
+    /// handler call as source text.
+    #[test]
+    fn framed_event_handler_frames_its_content() {
+      let handled = export_svg(
+        "Framed[EventHandler[Text[Style[7, Red]], {\"MouseClicked\" :> \
+         Print[1]}], FrameStyle -> Blue]",
+      );
+      assert!(!handled.contains("EventHandler"), "{handled}");
+      let plain = export_svg("Framed[Text[Style[7, Red]], FrameStyle -> Blue]");
+      assert_eq!(handled, plain);
+      // Laid out in a grid cell, the same.
+      let grid = export_svg(
+        "Grid[{{Framed[EventHandler[\"ab\", \"MouseClicked\" :> x = 1]], \
+         Framed[\"cd\"]}}]",
+      );
+      assert!(!grid.contains("EventHandler"), "{grid}");
+      assert!(grid.contains(">ab<"), "{grid}");
+    }
+
     /// A stored box expression typesets rather than printing itself: the
     /// balanced-ternary digit `UnderscriptBox["1", "_"]` is an underlined
     /// 1, not the text `UnderscriptBox[1, _]`.
