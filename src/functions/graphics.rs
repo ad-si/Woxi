@@ -18979,6 +18979,34 @@ fn resolve_frame_tick_functions(
 /// Parse `FrameTicks -> None | All | {b, l, t, r} | {{l, r}, {b, t}}`: per
 /// edge, `None`/`False` bares it, `Automatic` keeps Wolfram's default and
 /// anything else (`All`, `True`, explicit tick lists) labels it.
+/// A flat `FrameTicks -> {b, l, t, r}` list rewritten as the equivalent
+/// `{{l, r}, {b, t}}` edge pairs; `None` for any other setting. An edge
+/// given as a list naming no tick (`{Automatic}`) is bare.
+pub(crate) fn flat_frame_ticks_as_edge_pairs(value: &Expr) -> Option<Expr> {
+  let Expr::List(items) = value else {
+    return None;
+  };
+  if items.len() != 4 {
+    return None;
+  }
+  let edge = |e: &Expr| match e {
+    Expr::List(_)
+      if crate::functions::plot::parse_explicit_tick_entries(e)
+        .is_none_or(|ticks| ticks.is_empty()) =>
+    {
+      id_expr("None")
+    }
+    other => other.clone(),
+  };
+  Some(Expr::List(
+    vec![
+      Expr::List(vec![edge(&items[1]), edge(&items[3])].into()),
+      Expr::List(vec![edge(&items[0]), edge(&items[2])].into()),
+    ]
+    .into(),
+  ))
+}
+
 fn parse_frame_tick_modes(value: &Expr) -> [EdgeTicks; 4] {
   let one = |e: &Expr, default: EdgeTicks| match e {
     Expr::Identifier(v) if v == "None" || v == "False" => EdgeTicks::None,
@@ -42109,6 +42137,20 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(graphic.clone());
   }
 
+  // A plot normalizes its own `FrameTicks` and drops a flat `{b, l, t, r}`
+  // list, but `Show` hands its options to the combined graphic as given,
+  // where the flat list sets each edge. Write it in the `{{l, r}, {b, t}}`
+  // form the plot is redrawn with.
+  if !plot_sources.is_empty() {
+    for opt in &mut merged_options {
+      if let Some(("FrameTicks", value)) = option_name_value(opt)
+        && let Some(nested) = flat_frame_ticks_as_edge_pairs(&value)
+      {
+        *opt = rule_expr(id_expr("FrameTicks"), nested);
+      }
+    }
+  }
+
   // Options of the shown graphics fill in whatever `Show` was not told
   // explicitly.
   for opt in inherited_options {
@@ -57900,6 +57942,36 @@ pub(crate) fn axes_label_fraction_picture(expr: &Expr) -> Option<String> {
     inline_fraction_string_svg_at(expr, LABEL_FONT)
       .or_else(|| fraction_label_svg(expr, LABEL_FONT))
   })
+}
+
+/// A tick label string holding a stacked inline fraction
+/// (`"-\!\(\*FractionBox[\(\[Pi]\), \(T\)]\)"`) as a picture at `size`, in
+/// the plot's label face. Tick labels are set in `TraditionalForm`, so the
+/// one-letter symbols of its box code are italic. `None` for any other
+/// label.
+pub(crate) fn tick_label_fraction_picture(
+  expr: &Expr,
+  size: f64,
+) -> Option<String> {
+  let Expr::String(s) = expr else {
+    return None;
+  };
+  let boxes = inline_box_string_to_box_expr(s)?;
+  if !box_has_fraction_frame_or_grid(&boxes) {
+    return None;
+  }
+  // A label string sets its math one script level down, so even its
+  // outermost fraction is drawn at the reduced size of a nested one.
+  let boxes = box_text_runs_tokenized(&boxes);
+  let layout = with_box_font_family(Some("sans-serif"), || {
+    with_inline_text_math_set(true, || {
+      with_single_letter_italics(|| layout_string_boxes(&boxes, size))
+    })
+  });
+  if layout.width <= 0.0 || layout.height <= 0.0 {
+    return None;
+  }
+  Some(layout_to_svg(&layout, theme().text_primary))
 }
 
 /// An axis label expression that TraditionalForm typesets as a stacked
