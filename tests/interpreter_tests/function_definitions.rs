@@ -1307,6 +1307,43 @@ mod compile {
     assert!(r.warnings.is_empty(), "{:?}", r.warnings);
   }
 
+  // A compiled function is the body a `Return[value]` returns from, so a
+  // `Return` reached in its uncompiled fallback must not leak out as a
+  // `Return[…]` value (e.g. into a `Table` of calls).
+  #[test]
+  fn compiled_function_fallback_consumes_return() {
+    clear_state();
+    // Serialized form, fallback evaluated outside the machine evaluator.
+    assert_eq!(
+      interpret(
+        "fb = CompiledFunction[{14, 1, 0}, {_Integer}, {{2, 0, 0}, {3, 0, 1}}, {}, {0, 1, 0, 0, 0}, {{1}}, \
+         Function[{a}, Module[{}, If[a > 1, Return[StringLength[ToString[10 a]]]]; 7]], Evaluate]; \
+         Table[fb[i], {i, 3}]"
+      )
+      .unwrap(),
+      "{7, 2, 2}"
+    );
+    // Older dump that starts with the argument patterns, `Return` leaving
+    // a `While` loop.
+    assert_eq!(
+      interpret(
+        "old = CompiledFunction[{_Integer}, {{2, 0, 0}, {3, 0, 1}}, {0, 1, 0, 0, 0}, {{1, 5}}, {}, {}, \
+         Function[{a}, Module[{g}, g = a; While[True, If[g > 2, Return[g]]; g++]; 0]], Evaluate]; \
+         Table[old[i], {i, 4}]"
+      )
+      .unwrap(),
+      "{3, 3, 3, 4}"
+    );
+    // Woxi's own `Compile` form whose body the machine evaluator rejects.
+    assert_eq!(
+      interpret(
+        "Table[Compile[{{x, _Integer}}, Module[{}, If[x > 1, Return[StringLength[ToString[10 x]]]]; 7]][i], {i, 3}]"
+      )
+      .unwrap(),
+      "{7, 2, 2}"
+    );
+  }
+
   // Woxi's own `CompiledFunction[specs, body]` re-evaluates when a stored
   // compiled function is called, and must not be reported as a call with
   // the wrong number of arguments either.

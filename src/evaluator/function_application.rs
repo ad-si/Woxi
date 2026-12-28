@@ -276,7 +276,16 @@ fn serialized_vm_run(
 ) -> Option<Expr> {
   let (params, body, real_arg) = serialized_vm_signature(func_args, pure_fn)?;
   let result = crate::functions::compile_vm::run(&params, body, args)?;
-  Some(if real_arg {
+  // A real argument makes the result real unless the body is integer-typed
+  // throughout (an index list built with `Round` stays integer).
+  let ints: Vec<String> = params
+    .iter()
+    .filter(|(_, ty, _)| {
+      matches!(ty, crate::functions::compile_vm::Ty::Integer)
+    })
+    .map(|(n, _, _)| n.clone())
+    .collect();
+  Some(if real_arg && !compiled_expr_is_integer(body, &ints) {
     coerce_to_real(&result)
   } else {
     result
@@ -312,12 +321,6 @@ fn serialized_vm_signature<'a>(
       .collect::<Option<_>>()?,
     _ => return None,
   };
-  let Some(Expr::List(patterns)) = func_args.get(1) else {
-    return None;
-  };
-  if patterns.len() != names.len() {
-    return None;
-  }
   let blank = |e: &Expr| -> Option<String> {
     match e {
       Expr::FunctionCall { name, args } if name == "Blank" => {
@@ -340,6 +343,18 @@ fn serialized_vm_signature<'a>(
       _ => None,
     }
   };
+  // The argument patterns are the first list made only of `Blank[type]` /
+  // `{Blank[type], rank}` entries: the 2nd argument after a version tuple
+  // in newer dumps, the 1st in older ones that start with the patterns.
+  let patterns = func_args.iter().take(2).find_map(|a| match a {
+    Expr::List(items) if items.iter().all(|i| blank(i).is_some()) => {
+      Some(items)
+    }
+    _ => None,
+  })?;
+  if patterns.len() != names.len() {
+    return None;
+  }
   let mut params = Vec::with_capacity(names.len());
   let mut real_arg = false;
   for (n, p) in names.into_iter().zip(patterns.iter()) {
@@ -666,6 +681,7 @@ fn compiled_expr_is_integer(expr: &Expr, ints: &[String]) -> bool {
       "Floor" | "Ceiling" | "Round" | "IntegerPart" | "Boole" => {
         args.len() == 1
       }
+      "Count" => args.len() == 2,
       "If" => args.len() == 3 && int(&args[1]) && int(&args[2]),
       "Which" => args.len() % 2 == 0 && args.iter().skip(1).step_by(2).all(int),
       "Total" | "Reverse" | "First" | "Last" | "Rest" | "Most" => {
@@ -3847,7 +3863,8 @@ body,
       let bindings: Vec<(&str, &Expr)> =
         bound.iter().map(|(p, a)| (p.as_str(), a)).collect();
       let substituted = crate::syntax::substitute_variables(body, &bindings);
-      let result = evaluate_expr_to_expr(&substituted)?;
+      // A `Return[value]` returns from the compiled function itself.
+      let result = take_return(evaluate_expr_to_expr(&substituted)?);
       // A compiled function whose arguments include a real works in machine
       // reals throughout, so exact numbers that leaked in from literals come
       // back inexact: `Compile[{{x, _Real, 0}}, Clip[x, {-4, 4}]][-5.]` is
@@ -3978,14 +3995,18 @@ body,
                 return Ok(result);
               }
               let plain = evaluate_expr_to_expr(&plain)?;
-              apply_curried_call(&plain, args).map(finish)
+              apply_curried_call(&plain, args).map(take_return).map(finish)
             };
           }
           if let Some(result) = serialized_vm_run(func_args, pure_fn, args) {
             return Ok(result);
           }
+          // The compiled function is the body a `Return[value]` in the
+          // uncompiled fallback returns from, as in the bytecode.
           let pure_fn = evaluate_expr_to_expr(pure_fn)?;
-          apply_curried_call(&pure_fn, args).map(finish)
+          apply_curried_call(&pure_fn, args)
+            .map(take_return)
+            .map(finish)
         }
         None => Ok(Expr::CurriedCall {
           func: Box::new(func.clone()),
