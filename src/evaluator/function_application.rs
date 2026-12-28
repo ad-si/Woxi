@@ -813,7 +813,7 @@ pub(crate) fn max_slot_index(expr: &Expr) -> usize {
 /// it needs at least n - 1 of them; `({##3} &)[1]` stays `{##3}` with
 /// `Function::slots`. Each occurrence gets its own message, repeated slots
 /// included, until `General::stop` cuts them off.
-fn emit_unfilled_slot_message(body: &Expr, args: &[Expr]) {
+fn emit_unfilled_slot_message(func: &Expr, body: &Expr, args: &[Expr]) {
   enum Unfilled {
     Slot(usize),
     Sequence(usize),
@@ -862,11 +862,8 @@ fn emit_unfilled_slot_message(body: &Expr, args: &[Expr]) {
   if unfilled.is_empty() {
     return;
   }
-  let function = Expr::Function {
-    body: Box::new(body.clone()),
-  };
   let application = Expr::CurriedCall {
-    func: Box::new(function.clone()),
+    func: Box::new(func.clone()),
     args: args.to_vec(),
   };
   use crate::syntax::MessagePiece;
@@ -878,7 +875,7 @@ fn emit_unfilled_slot_message(body: &Expr, args: &[Expr]) {
           format!("Function::slots: SlotSequence[{n}] in ")
         }
       }),
-      MessagePiece::Expr(&function),
+      MessagePiece::Expr(func),
       MessagePiece::Text(" cannot be filled from ".to_string()),
       MessagePiece::Expr(&application),
       MessagePiece::Text(".".to_string()),
@@ -886,14 +883,20 @@ fn emit_unfilled_slot_message(body: &Expr, args: &[Expr]) {
   }
 }
 
-fn emit_named_slot_messages(body: &Expr, args: &[Expr]) {
-  emit_unfilled_slot_message(body, args);
+fn emit_named_slot_messages(func: &Expr, body: &Expr, args: &[Expr]) {
+  emit_unfilled_slot_message(func, body, args);
   let mut keys = Vec::new();
   crate::syntax::collect_named_slot_keys(body, &mut keys);
   if keys.is_empty() {
     return;
   }
-  let body_str = crate::syntax::expr_to_message_form(body);
+  let (function, head) = if matches!(func, Expr::Function { .. }) {
+    let body = crate::syntax::expr_to_message_form(body);
+    (format!("{body} & "), format!("({body} & )"))
+  } else {
+    let function = crate::syntax::expr_to_message_form(func);
+    (function.clone(), function)
+  };
   if let Some(Expr::Association(items)) = args.first() {
     let assoc_str = crate::syntax::format_expr(
       args.first().unwrap(),
@@ -905,7 +908,7 @@ fn emit_named_slot_messages(body: &Expr, args: &[Expr]) {
         .any(|(k, _)| matches!(k, Expr::String(s) if s == &key));
       if !filled {
         crate::emit_message(&format!(
-          "Function::slota: Named slot {key} in {body_str} &  cannot be filled from {assoc_str}."
+          "Function::slota: Named slot {key} in {function} cannot be filled from {assoc_str}."
         ));
       }
     }
@@ -916,12 +919,33 @@ fn emit_named_slot_messages(body: &Expr, args: &[Expr]) {
       .collect();
     for _ in keys {
       crate::emit_message(&format!(
-        "Function::slot1: ({} & )[{}] is expected to have an Association as the first argument.",
-        body_str,
+        "Function::slot1: {}[{}] is expected to have an Association as the first argument.",
+        head,
         args_str.join(", ")
       ));
     }
   }
+}
+
+/// Evaluate the `body` of the pure function `func` with its slots filled:
+/// first `#0` with the function itself (to support recursion like
+/// `If[#1 <= 1, 1, #1 #0[#1 - 1]] &`), then the others with `args`. The pass
+/// for `#0` is skipped when it is absent, which avoids a full tree clone per
+/// call.
+fn apply_slot_function(
+  func: &Expr,
+  body: &Expr,
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  emit_named_slot_messages(func, body, args);
+  let substituted = if crate::syntax::contains_slot_zero(body) {
+    let self_substituted =
+      crate::syntax::substitute_slot_zero_with_self(body, func);
+    crate::syntax::substitute_slots(&self_substituted, args)
+  } else {
+    crate::syntax::substitute_slots(body, args)
+  };
+  evaluate_expr_to_expr(&substituted)
 }
 
 /// Apply `Derivative[n1, …, nk]` to a pure function body symbolically.
@@ -1292,22 +1316,7 @@ pub fn apply_function_to_arg(
       evaluate_function_call_ast(name, std::slice::from_ref(arg))
     }
     Expr::Function { body } => {
-      // Anonymous function: first substitute #0 with the whole function (to
-      // support recursion like If[#1<=1, 1, #1 #0[#1-1]]&), then substitute
-      // the remaining numeric slots with arg. Skip the self-substitution
-      // pass when #0 is absent — avoids a full tree clone per call.
-      emit_named_slot_messages(body, std::slice::from_ref(arg));
-      let substituted = if crate::syntax::contains_slot_zero(body) {
-        let self_substituted =
-          crate::syntax::substitute_slot_zero_with_self(body, func);
-        crate::syntax::substitute_slots(
-          &self_substituted,
-          std::slice::from_ref(arg),
-        )
-      } else {
-        crate::syntax::substitute_slots(body, std::slice::from_ref(arg))
-      };
-      evaluate_expr_to_expr(&substituted)
+      apply_slot_function(func, body, std::slice::from_ref(arg))
     }
     Expr::NamedFunction { params, body, .. } => {
       // Named-parameter function: substitute params with arg
@@ -2458,7 +2467,8 @@ pub fn apply_curried_call(
 ) -> Result<Expr, InterpreterError> {
   // A pure function's arguments are spliced like any call's:
   // `f[0, Sequence @@ {1, 2, 3}]` fills four parameters.
-  if matches!(func, Expr::Function { .. } | Expr::NamedFunction { .. })
+  if (matches!(func, Expr::Function { .. } | Expr::NamedFunction { .. })
+    || matches!(func, Expr::FunctionCall { name, .. } if name == "Function"))
     && args.iter().any(is_sequence_call)
   {
     let spliced = splice_sequence_args(args);
@@ -2583,19 +2593,7 @@ pub fn apply_curried_call(
       evaluate_function_call_ast(name, args)
     }
     Expr::Function { body } => {
-      // Anonymous function: substitute #0 with the whole function first,
-      // then # with args and evaluate. Skip the self-substitution pass
-      // when #0 is absent — avoids a full tree clone per call.
-      let args = &strip_unevaluated_args(args);
-      emit_named_slot_messages(body, args);
-      let substituted = if crate::syntax::contains_slot_zero(body) {
-        let self_substituted =
-          crate::syntax::substitute_slot_zero_with_self(body, func);
-        crate::syntax::substitute_slots(&self_substituted, args)
-      } else {
-        crate::syntax::substitute_slots(body, args)
-      };
-      evaluate_expr_to_expr(&substituted)
+      apply_slot_function(func, body, &strip_unevaluated_args(args))
     }
     Expr::NamedFunction { params, body, .. } => {
       // Named-parameter function: substitute each param with corresponding arg
@@ -4619,7 +4617,7 @@ body,
         // Function[{params...}, body, attrs?][args...] — substitute params
         // with args in body and evaluate. Hold attributes on the 3rd arg
         // are honored by the caller (see function_hold_attributes); here
-        // we just bind and evaluate.
+        // we just bind and evaluate. `Function[Null, …]` fills slots.
         let params: Vec<String> = match &func_args[0] {
           Expr::List(items) => items
             .iter()
@@ -4642,9 +4640,8 @@ body,
           }
         }
         let body = &func_args[1];
-        if params.is_empty() {
-          let substituted = crate::syntax::substitute_slots(body, args);
-          evaluate_expr_to_expr(&substituted)
+        if crate::syntax::is_slot_function(name, func_args) {
+          apply_slot_function(func, body, &strip_unevaluated_args(args))
         } else {
           let bindings: Vec<(&str, &Expr)> = params
             .iter()

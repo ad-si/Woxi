@@ -54,17 +54,11 @@ pub fn dispatch_structural(
           return Some(Ok(unevaluated("Function", args)));
         }
         let (params, bracketed) = match &args[0] {
-          // `Function[Null, body]` is the idiom the front end (and
-          // hand-written Button/Manipulate action code) uses for a
-          // niladic function: `Null` in the parameter-spec position
-          // means "bind nothing", not "a parameter literally named
-          // Null" — the resulting function accepts any number of
-          // arguments (typically called as `f[]`) and always just
-          // evaluates `body`, closing over its enclosing scope. Treating
-          // it as a one-name parameter list would make a zero-argument
-          // call raise a spurious Function::fpct ("too many
-          // parameters").
-          Expr::Identifier(name) if name == "Null" => (vec![], true),
+          // `Function[Null, body]` has no parameters and fills the slots
+          // of `body`, like `body &`. It stays as written.
+          Expr::Identifier(name) if name == "Null" => {
+            return Some(Ok(unevaluated("Function", args)));
+          }
           Expr::Identifier(name) => (vec![name.clone()], false),
           Expr::List(items) => (
             items

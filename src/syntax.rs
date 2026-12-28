@@ -18990,6 +18990,15 @@ fn curried_head_needs_parens(func: &Expr) -> bool {
     )
 }
 
+/// Whether a written-out `Function[…]` fills the slots in its body itself, as
+/// `Function[body]` and `Function[Null, body, …]` do. The slots of one with
+/// parameters belong to the function around it.
+pub fn is_slot_function(name: &str, args: &[Expr]) -> bool {
+  name == "Function"
+    && (args.len() == 1
+      || matches!(args.first(), Some(Expr::Identifier(n)) if n == "Null"))
+}
+
 pub fn substitute_slots(expr: &Expr, values: &[Expr]) -> Expr {
   substitute_slots_impl(expr, values)
 }
@@ -19005,7 +19014,9 @@ pub fn contains_slot_zero(expr: &Expr) -> bool {
     Expr::FunctionCall { name, args } if name == "Slot" && args.len() == 1 => {
       matches!(&args[0], Expr::Integer(0))
     }
-    Expr::FunctionCall { args, .. } => args.iter().any(contains_slot_zero),
+    Expr::FunctionCall { name, args } => {
+      !is_slot_function(name, args) && args.iter().any(contains_slot_zero)
+    }
     Expr::CurriedCall { func, args } => {
       contains_slot_zero(func) || args.iter().any(contains_slot_zero)
     }
@@ -19147,6 +19158,9 @@ pub fn substitute_slot_zero_with_self(expr: &Expr, self_fn: &Expr) -> Expr {
       } else {
         expr.clone()
       }
+    }
+    Expr::FunctionCall { name, args } if is_slot_function(name, args) => {
+      expr.clone()
     }
     Expr::FunctionCall { name, args } => Expr::FunctionCall {
       name: name.clone(),
@@ -19318,6 +19332,9 @@ fn substitute_slots_impl(expr: &Expr, values: &[Expr]) -> Expr {
     }
     Expr::List(items) => {
       Expr::List(substitute_slots_expand(items, values).into())
+    }
+    Expr::FunctionCall { name, args } if is_slot_function(name, args) => {
+      expr.clone()
     }
     Expr::FunctionCall { name, args } if name == "Slot" && args.len() == 1 => {
       if let Expr::Integer(n) = &args[0] {
