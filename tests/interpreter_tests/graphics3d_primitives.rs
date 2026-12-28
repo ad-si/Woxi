@@ -8889,3 +8889,134 @@ mod directional_light_target {
     assert!(down.contains("0,0,0"), "{down:?}");
   }
 }
+
+mod hidden_outline_edges {
+  use super::*;
+
+  /// The screen triangles an SVG fills in `color`, and the index of the
+  /// last element that fills one.
+  fn filled_triangles(
+    svg: &str,
+    color: &str,
+  ) -> (Vec<[(f64, f64); 3]>, Option<usize>) {
+    let mut tris = Vec::new();
+    let mut last = None;
+    for (i, line) in svg.lines().enumerate() {
+      if !line.contains(&format!("fill=\"{color}\"")) {
+        continue;
+      }
+      let Some((_, rest)) = line
+        .split_once("points=\"")
+        .or_else(|| line.split_once(" d=\""))
+      else {
+        continue;
+      };
+      last = Some(i);
+      for ring in rest.split('"').next().unwrap().split('Z') {
+        let p: Vec<(f64, f64)> = ring
+          .split_whitespace()
+          .filter_map(|t| {
+            let (x, y) = t.trim_start_matches(['M', 'L']).split_once(',')?;
+            Some((x.parse().ok()?, y.parse().ok()?))
+          })
+          .collect();
+        for k in 1..p.len().saturating_sub(1) {
+          tris.push([p[0], p[k], p[k + 1]]);
+        }
+      }
+    }
+    (tris, last)
+  }
+
+  /// The `<line>` elements drawn after the last face filled in `color`
+  /// whose midpoint lies well inside that face: lines it should hide.
+  fn lines_over(svg: &str, color: &str) -> Vec<String> {
+    let (tris, last) = filled_triangles(svg, color);
+    let last = last.expect("the face is drawn");
+    let inside = |(x, y): (f64, f64), t: &[(f64, f64); 3]| {
+      let side = |a: (f64, f64), b: (f64, f64)| {
+        let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+        ((b.0 - a.0) * (y - a.1) - (b.1 - a.1) * (x - a.0)) / len
+      };
+      let s = [side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0])];
+      s.iter().all(|&v| v > 2.0) || s.iter().all(|&v| v < -2.0)
+    };
+    // A point well inside the face even where two of its triangles meet.
+    let covered = |p: (f64, f64)| {
+      tris.iter().any(|t| inside(p, t))
+        || [(2.5, 0.0), (-2.5, 0.0), (0.0, 2.5), (0.0, -2.5)]
+          .iter()
+          .all(|(dx, dy)| tris.iter().any(|t| inside((p.0 + dx, p.1 + dy), t)))
+    };
+    svg
+      .lines()
+      .skip(last + 1)
+      .filter(|l| l.starts_with("<line"))
+      .filter(|l| {
+        let attr = |name: &str| -> f64 {
+          l.split(&format!(" {name}=\""))
+            .nth(1)
+            .and_then(|r| r.split('"').next())
+            .and_then(|v| v.parse().ok())
+            .unwrap()
+        };
+        let mid = (
+          (attr("x1") + attr("x2")) / 2.0,
+          (attr("y1") + attr("y2")) / 2.0,
+        );
+        covered(mid)
+      })
+      .map(str::to_string)
+      .collect()
+  }
+
+  /// A face of a translucent solid that lies under a later translucent
+  /// face in its plane is hidden, but it is no part of that face's
+  /// surface. Regression: the hidden bottom of a cube standing on a
+  /// translucent floor was joined to the floor along the floor's diagonal,
+  /// so the cube counted as part of an open sheet, every one of its edges
+  /// as a visible rim, and its far edges were drawn over its front.
+  #[test]
+  fn solid_on_a_coincident_translucent_floor_hides_its_far_edges() {
+    let s = svg(
+      "Graphics3D[{Opacity[0.99], Black, \
+       {Glow[Yellow], Polygon[{{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}}, \
+       {{0, 0, 0}, {1, 0, 0}, {1, 0, 1}, {0, 0, 1}}, \
+       {{0, 1, 0}, {1, 1, 0}, {1, 1, 1}, {0, 1, 1}}, \
+       {{0, 0, 0}, {0, 1, 0}, {0, 1, 1}, {0, 0, 1}}}]}, \
+       {Glow[Blue], Polygon[{{{0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}}, \
+       {{1, 0, 0}, {1, 1, 0}, {1, 1, 1}, {1, 0, 1}}}]}, \
+       {Glow[Green], Polygon[{{-1, -1, 0}, {2, -1, 0}, {2, 2, 0}, {-1, 2, 0}}]}}, \
+       ViewPoint -> {3, 1, 1}, Boxed -> False, Lighting -> None]",
+    );
+    let stray = lines_over(&s, "rgb(0,0,255)");
+    assert!(stray.is_empty(), "{stray:?}\n{s}");
+  }
+
+  /// An outline edge behind a face, seen right along the diagonal the
+  /// face is triangulated by, stays behind it. Regression: the two halves
+  /// of the face each only touched the edge on screen, so one counted as a
+  /// face beside it whose widened fill must not cover it, and the hidden
+  /// edge, running up to the corner of the face, was drawn over the face.
+  #[test]
+  fn edge_behind_a_face_diagonal_stays_hidden() {
+    // Two faces of a golden rhombic solid on a cube's face, the front
+    // rhombus of its far side (blue), and a translucent sheet below.
+    let (p, q) = ("GoldenRatio", "GoldenRatio^2");
+    for opacity in ["0.99", "1"] {
+      let s = svg(&format!(
+        "Graphics3D[{{Opacity[{opacity}], Black, Glow[Yellow], \
+         Polygon[{{{{{{0, {q}, -1}}, {{-1, 1, -1}}, {{-{q}, 1, 0}}, {{-{p}, {q}, 0}}}}, \
+         {{{{0, {q}, 1}}, {{-{p}, {q}, 0}}, {{-{q}, 1, 0}}, {{-1, 1, 1}}}}}}], \
+         Glow[Blue], \
+         Polygon[{{{{{q}, 1, 0}}, {{1, 1, -1}}, {{0, {q}, -1}}, {{{p}, {q}, 0}}}}], \
+         Glow[Cyan], \
+         Polygon[{{{{0, -{q}, -1}}, {{1, -1, -1}}, {{1, 1, -1}}, {{0, {q}, -1}}, \
+         {{-1, 1, -1}}, {{-1, -1, -1}}}}]}}, \
+         ViewPoint -> {{4, 1, 1}}, Boxed -> False, Lighting -> None]"
+      ));
+      let stray = lines_over(&s, "rgb(0,0,255)");
+      assert!(stray.is_empty(), "{opacity}: {stray:?}\n{s}");
+    }
+  }
+}

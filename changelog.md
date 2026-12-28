@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- In `Graphics3D`, the hidden far edges of translucent polyhedra no longer
+    show over their front faces: a face hidden under a translucent face in
+    its plane no longer merges its solid with that face, and an edge behind
+    a face seen right along the face's triangulation diagonal stays behind
+    it.
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)
