@@ -22699,16 +22699,6 @@ const PINNED_BOX_MAX_SIDE_RATIO: f64 = 3.5;
 /// limit sits halfway between the two closer distances.
 const DISTANT_VIEW_POINT: f64 = 3.56;
 
-/// Distance of an explicit `ViewPoint` from the box center, in units of
-/// the box's longest side, from which an unboxed scene pinned by an
-/// explicit `PlotRange` keeps the outline fit in a picture of fixed size
-/// (see `distant_pinned_unboxed_view` in `graphics3d_ast`). Such a scene
-/// seen from the default camera's distance (3.38) is sphere-framed, while
-/// Wolfram's snapshots outline-fit one seen from `ViewPoint -> {4, 3, 1}`
-/// (5.1 away) and one from `ViewPoint -> {0, -5, 5}` (7.07 away); the limit
-/// sits halfway between the default distance and 5.1.
-const PINNED_DISTANT_VIEW_POINT: f64 = 4.24;
-
 /// Width, in scene units at the depth of the box center, that
 /// `SphericalRegion -> True` maps onto the shorter side of the picture.
 ///
@@ -23051,6 +23041,9 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Whether an explicit `ViewPoint` option was given (a camera the scene's
   // author picked, rather than the default one).
   let mut explicit_view_point = false;
+  // Whether that `ViewPoint` is the default one, `{1.3, -2.4, 2}`, given
+  // outright: Wolfram cannot tell it from no `ViewPoint` at all.
+  let mut default_view_point = false;
   // Whether that `ViewPoint` looks straight down a coordinate axis (two of
   // its components are zero).
   let mut axis_view_point = false;
@@ -23158,6 +23151,10 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           view_point_at_infinity = at_infinity;
           explicit_view_point = true;
           if let Some(vp) = view_point {
+            default_view_point = vp
+              .iter()
+              .zip(Camera::DEFAULT_VIEW_POINT)
+              .all(|(a, b)| (a - b).abs() < 1e-9);
             axis_view_point = vp.iter().filter(|c| **c == 0.0).count() == 2;
             camera.azimuth = vp[1].atan2(vp[0]);
             camera.elevation = vp[2].atan2(vp[0].hypot(vp[1]));
@@ -23743,9 +23740,9 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   });
   let elongated_pinned_range = !explicit_view_point && long_pinned_box;
   // An unboxed scene pinned by an explicit `PlotRange` and seen from an
-  // explicit, finite `ViewPoint` farther away than the default camera (see
-  // `PINNED_DISTANT_VIEW_POINT`) keeps the outline fit, also in a
-  // `Manipulate` frame. Wolfram's snapshot of a Demonstration's unboxed radiation
+  // explicit, finite, skew `ViewPoint` other than the default one keeps
+  // the outline fit, also in a
+  // `Manipulate` frame, however close the camera is. Wolfram's snapshot of a Demonstration's unboxed radiation
   // pattern pinned to a 5.2 × 5.2 × 5.2 `PlotRange` at
   // `ImageSize -> {450, 400}`, seen from `ViewPoint -> {0, -5, 5}`
   // (7.07 away), draws the pinned cube's outline 400 px tall, as the
@@ -23754,7 +23751,14 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // to a 6 × 3 × 5.1 `PlotRange` at `ImageSize -> {400, 400}` inside a
   // `Manipulate`, seen from the much closer `ViewPoint -> {4, 3, 1}`
   // (5.1 away), draws it 1.33× the sphere-framed size, as the outline fit
-  // does.
+  // does. So do its snapshots of a Demonstration's unboxed `Show` of a
+  // `ParametricPlot3D` unit sphere and an orbiting point, pinned to a
+  // 3.1 × 2.9 × 2.9 `PlotRange` at `ImageSize -> {450, 400}` inside a
+  // `Manipulate` and seen from `ViewPoint -> {1.3, -2.4, 0.8}` (2.84 away,
+  // closer than the default camera): the sphere is about 180 px wide, as
+  // the outline fit draws it (178 px; sphere framing would draw 130 px).
+  // Only pinned scenes seen from the default camera (also when its
+  // `ViewPoint -> {1.3, -2.4, 2}` is given outright) stay sphere-framed.
   // An automatic range seen from afar keeps the rules above.
   // A view straight down a coordinate axis is sphere-framed nonetheless:
   // Wolfram's snapshot of a Demonstration's unboxed folding prism pinned to
@@ -23765,14 +23769,14 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Every snapshot behind this rule had a fixed width and height; a
   // `Manipulate` picture given only a width is sphere-framed instead (see
   // `pinned_frame_at_default_size`).
-  let distant_pinned_unboxed_view = explicit_view_point
+  let aimed_pinned_unboxed_view = explicit_view_point
+    && !default_view_point
     && explicit_height
     && !axis_view_point
     && plot_range.is_some()
     && !view_point_at_infinity
     && !show_box
-    && view_distance.is_finite()
-    && view_distance >= PINNED_DISTANT_VIEW_POINT;
+    && view_distance.is_finite();
   // A `Manipulate` frame's scene pinned by an explicit `PlotRange` and seen
   // from the default camera is sphere-framed even at the default size (no
   // `ImageSize -> {w, h}`), which makes the picture square: Wolfram's
@@ -23794,7 +23798,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && plot_range.is_some()
     && (!explicit_view_point
       || (!show_box && !axis_view_point && !long_pinned_box));
-  let explicitly_framed = !distant_pinned_unboxed_view
+  let explicitly_framed = !aimed_pinned_unboxed_view
     && ((plot_range.is_some() && !elongated_pinned_range)
       || (explicit_view_point && !elongated_automatic_range));
   // A `Manipulate` frame's boxed scene with an automatic range, seen from

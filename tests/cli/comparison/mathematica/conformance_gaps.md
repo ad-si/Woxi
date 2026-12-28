@@ -8183,8 +8183,9 @@ it is thick and aimed from a skew `ViewPoint`, however far away: a
 Demonstration's three polyhedra in a row, pinned to a 25 × 10 × 10
 `PlotRange` at `ImageSize -> 550` from `ViewPoint -> {3, 5, 1}` (5.9 box
 sides away), are drawn in a 550 × 550 picture where the sphere framing puts
-them (to within 2 px). Why the fixed-size snapshots of scenes seen from 5.1
-and 7.07 away (see `PINNED_DISTANT_VIEW_POINT`) fit their outlines instead
+them (to within 2 px). Why the fixed-size snapshots of unboxed pinned
+scenes seen from a skew `ViewPoint` other than the default one (5.1 and
+7.07 away, and `{1.3, -2.4, 0.8}`, 2.84 away) fit their outlines instead
 is unverified with wolframscript.
 
 Without a `PlotRange` or `ViewPoint` the outline fit stays, inside a
