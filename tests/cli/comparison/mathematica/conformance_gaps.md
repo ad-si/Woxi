@@ -32,6 +32,17 @@ it prints every element. On a large array, such as a 512×512 matrix passed to
 `Fourier` with a string inside, that makes messages megabytes long, and laying
 them out in Woxi Studio takes minutes.
 
+### `Text` just past an explicit 3D `PlotRange` inside `Show`
+
+A Demonstration snapshot (Mathematica 14.1) of
+`Show[Graphics3D[{…, Text[label, {-1.3, y, z}]}], …, PlotRange -> {{-1.2, 1.2}, …}]`
+does not show the label, although its anchor lies only 4 % past the range
+and would project well inside the canvas. Woxi draws it. Woxi never clips 3D
+`Text` to the range, because another case (axis names at `{3, 0, 0}` with
+`PlotRange -> {{0, 2.5}, …}` in a plain `Graphics3D`) shows that Wolfram draws
+text past the range. The rule that tells the two cases apart has not been
+found.
+
 ### `ListPlot3D` of a height array with a three-range `DataRange`
 
 `ListPlot3D[matrix, DataRange -> {{x0, x1}, {y0, y1}, {z0, z1}}]` reports

@@ -704,18 +704,15 @@ enum Clipping {
   /// `Automatic`: the color of the end of the range it is beyond.
   Saturate,
   /// A color (or `{below, above}` colors); `None` leaves that side blank.
-  Colors(Option<(u8, u8, u8)>, Option<(u8, u8, u8)>),
+  Colors(Option<(u8, u8, u8, u8)>, Option<(u8, u8, u8, u8)>),
 }
 
 impl Clipping {
   fn parse(value: &Expr) -> Self {
     let rgb = |e: &Expr| {
       parse_color(e).map(|c| {
-        (
-          (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
-          (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
-          (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
-        )
+        let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        (byte(c.r), byte(c.g), byte(c.b), byte(c.a))
       })
     };
     match value {
@@ -2975,8 +2972,22 @@ fn scaled_color(
   color_function: Option<&str>,
   color_function_expr: Option<(&Expr, bool)>,
 ) -> (u8, u8, u8) {
+  let (r, g, b, _) =
+    scaled_color_rgba(t, raw, color_function, color_function_expr);
+  (r, g, b)
+}
+
+/// As [`scaled_color`], with the alpha channel a color function's
+/// `Opacity` gives (`ColorFunction -> ({Hue[#], Opacity[0.7]} &)`).
+fn scaled_color_rgba(
+  t: f64,
+  raw: f64,
+  color_function: Option<&str>,
+  color_function_expr: Option<(&Expr, bool)>,
+) -> (u8, u8, u8, u8) {
+  let opaque = |(r, g, b): (u8, u8, u8)| (r, g, b, 255);
   if let Some(name) = color_function {
-    return apply_named_color_function(name, t);
+    return opaque(apply_named_color_function(name, t));
   }
   if let Some((cf_expr, scaling)) = color_function_expr {
     let arg = if scaling { t } else { raw };
@@ -2988,16 +2999,13 @@ fn scaled_color(
       .ok()
       .and_then(|r| crate::functions::graphics::parse_color_function_result(&r))
     {
-      return (
-        (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
-        (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
-        (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
-      );
+      let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+      return (byte(c.r), byte(c.g), byte(c.b), byte(c.a));
     }
     let gray = ((1.0 - t) * 255.0).round() as u8;
-    return (gray, gray, gray);
+    return (gray, gray, gray, 255);
   }
-  density_gradient(t)
+  opaque(density_gradient(t))
 }
 
 /// Robust value range over a set of function samples — an IQR fence
@@ -3100,9 +3108,9 @@ fn cell_colors(
   color_function: Option<&str>,
   color_function_expr: Option<(&Expr, bool)>,
   clipping: Clipping,
-) -> Vec<Vec<Option<(u8, u8, u8)>>> {
+) -> Vec<Vec<Option<(u8, u8, u8, u8)>>> {
   let color = |v: f64| {
-    scaled_color(
+    scaled_color_rgba(
       scale_value(v, v_min, v_max),
       v,
       color_function,
@@ -3146,7 +3154,7 @@ fn cell_colors(
 /// `None` transparent) as an image filling the given plot rectangle.
 fn embed_color_image(
   svg: &mut String,
-  colors: &[Vec<Option<(u8, u8, u8)>>],
+  colors: &[Vec<Option<(u8, u8, u8, u8)>>],
   x0: f64,
   y0: f64,
   w: f64,
@@ -3162,7 +3170,7 @@ fn embed_color_image(
   for (i, col) in colors.iter().enumerate() {
     for (j, cell) in col.iter().enumerate() {
       let px = match cell {
-        Some((r, g, b)) => image::Rgba([*r, *g, *b, 255]),
+        Some((r, g, b, a)) => image::Rgba([*r, *g, *b, *a]),
         None => image::Rgba([0, 0, 0, 0]),
       };
       img.put_pixel(i as u32, (rows - 1 - j) as u32, px);
@@ -5052,7 +5060,7 @@ fn field_plot_structure(
 /// it. Cells without a color stay transparent. `smooth` shades linearly
 /// between the cells instead of drawing them as flat blocks.
 fn color_raster(
-  colors: &[Vec<Option<(u8, u8, u8)>>],
+  colors: &[Vec<Option<(u8, u8, u8, u8)>>],
   (x_min, x_max): (f64, f64),
   (y_min, y_max): (f64, f64),
   smooth: bool,
@@ -5064,9 +5072,9 @@ fn color_raster(
       let row: Vec<Expr> = colors
         .iter()
         .map(|col| {
-          let ((r, g, b), alpha) = match col[j] {
-            Some(rgb) => (rgb, 1.0),
-            None => ((0, 0, 0), 0.0),
+          let (r, g, b, alpha) = match col[j] {
+            Some((r, g, b, a)) => (r, g, b, f64::from(a) / 255.0),
+            None => (0, 0, 0, 0.0),
           };
           Expr::List(
             vec![channel(r), channel(g), channel(b), Expr::Real(alpha)].into(),
@@ -10502,7 +10510,7 @@ pub fn relief_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             .round()
             .clamp(0.0, 255.0) as u8
           };
-          *c = (shade(c.0), shade(c.1), shade(c.2));
+          *c = (shade(c.0), shade(c.1), shade(c.2), c.3);
         }
       }
     }
@@ -10525,7 +10533,7 @@ pub fn relief_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Upscale by pixel repetition so a viewer's image smoothing cannot blur
   // the cell edges of a small matrix.
   let factor = 256usize.div_ceil(colors.len().min(colors[0].len()).max(1));
-  let colors: Vec<Vec<Option<(u8, u8, u8)>>> = if factor > 1 {
+  let colors: Vec<Vec<Option<(u8, u8, u8, u8)>>> = if factor > 1 {
     colors
       .iter()
       .flat_map(|col| {
@@ -12551,8 +12559,10 @@ fn array_plot_ast_inset(
               } else {
                 return None;
               };
-              let to_rgb = |c: Option<(u8, u8, u8)>| {
-                c.unwrap_or((bg_color.0, bg_color.1, bg_color.2))
+              let to_rgb = |c: Option<(u8, u8, u8, u8)>| {
+                c.map_or((bg_color.0, bg_color.1, bg_color.2), |c| {
+                  (c.0, c.1, c.2)
+                })
               };
               match clipping {
                 Clipping::Saturate => None,
