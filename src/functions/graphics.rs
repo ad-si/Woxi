@@ -15347,7 +15347,8 @@ pub(crate) fn locator_markers(args: &[Expr]) -> Vec<LocatorMark> {
         ],
       )),
       None => {
-        let (svg, size) = default_locator_marker_svg();
+        let (svg, size) =
+          default_locator_marker_svg(display_option_enabled(&args[1..]));
         LocatorMark::Picture {
           x,
           y,
@@ -15364,11 +15365,15 @@ pub(crate) fn locator_markers(args: &[Expr]) -> Vec<LocatorMark> {
 /// The width and height of the default Locator marker, in pixels.
 const DEFAULT_LOCATOR_MARKER_SIZE: f64 = 16.0;
 
+/// How opaque a locator that cannot be dragged (`Enabled -> False`) is drawn.
+pub(crate) const DISABLED_LOCATOR_OPACITY: f64 = 0.3;
+
 /// Wolfram's default Locator appearance: a dark ring with a translucent
 /// gray face, crossed by hairline ticks that reach past the ring on all
 /// four sides and stop short of the center, leaving the point itself
 /// visible. The glyph is symmetric about its center, which marks the point.
-fn default_locator_marker_svg() -> (String, f64) {
+/// A disabled locator is faded.
+fn default_locator_marker_svg(enabled: bool) -> (String, f64) {
   let size = DEFAULT_LOCATOR_MARKER_SIZE;
   let c = size / 2.0;
   let gap = 1.5;
@@ -15377,11 +15382,19 @@ fn default_locator_marker_svg() -> (String, f64) {
     a = c - gap,
     b = c + gap,
   );
+  let (fade, end_fade) = if enabled {
+    (String::new(), "")
+  } else {
+    (
+      format!("<g opacity=\"{DISABLED_LOCATOR_OPACITY}\">"),
+      "</g>",
+    )
+  };
   let svg = format!(
-    "<svg width=\"{size}\" height=\"{size}\" viewBox=\"0 0 {size} {size}\" xmlns=\"http://www.w3.org/2000/svg\">\
+    "<svg width=\"{size}\" height=\"{size}\" viewBox=\"0 0 {size} {size}\" xmlns=\"http://www.w3.org/2000/svg\">{fade}\
      <circle cx=\"{c}\" cy=\"{c}\" r=\"{r:.1}\" fill=\"rgba(180,180,180,0.35)\" stroke=\"#000000\" stroke-width=\"1.2\"/>\
      <path d=\"{ticks}\" fill=\"none\" stroke=\"#000000\" stroke-width=\"1\"/>\
-     </svg>",
+     {end_fade}</svg>",
     r = c - 3.0,
   );
   (svg, size)
@@ -70529,7 +70542,22 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
                   && !matches!(it, Expr::Rule { .. } | Expr::RuleDelayed { .. })
               })
               .collect();
-            if !has_pane_corners
+            let dragged_over = (!has_pane_corners)
+              .then(|| {
+                body_locator_pane_picture_range(
+                  &args[0],
+                  &name,
+                  &initial_bindings,
+                )
+              })
+              .flatten()
+              .filter(|range| control_points_within(&c, *range));
+            if let Some(range) = dragged_over {
+              // A `LocatorPane[Dynamic[var], graphic]` without a range
+              // drags over its whole picture, whatever corners the hidden
+              // spec states.
+              set_pad_range(&mut c, range);
+            } else if !has_pane_corners
               && (domain.is_empty()
                 || matches!(domain.as_slice(), [Expr::Integer(0)]))
             {
@@ -79228,6 +79256,15 @@ fn bound_bare_locator_to_picture(
   }) else {
     return;
   };
+  set_pad_range(control, ((x0, y0), (x1, y1)));
+}
+
+/// Let a 2D control's points move between the corners `(xmin, ymin)` and
+/// `(xmax, ymax)`.
+fn set_pad_range(
+  control: &mut ManipulateControl,
+  ((x0, y0), (x1, y1)): ((f64, f64), (f64, f64)),
+) {
   match control {
     ManipulateControl::Slider2D {
       x_min,
@@ -79247,6 +79284,52 @@ fn bound_bare_locator_to_picture(
     }
     _ => {}
   }
+}
+
+/// Whether every current point of a 2D control lies between the corners
+/// `(xmin, ymin)` and `(xmax, ymax)`.
+fn control_points_within(
+  control: &ManipulateControl,
+  ((x0, y0), (x1, y1)): ((f64, f64), (f64, f64)),
+) -> bool {
+  let within =
+    |x: f64, y: f64| (x0..=x1).contains(&x) && (y0..=y1).contains(&y);
+  match control {
+    ManipulateControl::Slider2D {
+      x_initial,
+      y_initial,
+      ..
+    } => within(*x_initial, *y_initial),
+    ManipulateControl::Locator { points, .. } => {
+      points.iter().all(|&(x, y)| within(x, y))
+    }
+    _ => false,
+  }
+}
+
+/// The corners of the picture shown by the body's `LocatorPane[Dynamic[var],
+/// graphic]`: the `PlotRange` it states, or else the range it is drawn with
+/// at the controls' initial values. `None` for a pane with a range of its
+/// own, or one whose picture cannot be drawn apart from the body.
+fn body_locator_pane_picture_range(
+  body: &Expr,
+  var: &str,
+  bindings: &[(String, String)],
+) -> Option<((f64, f64), (f64, f64))> {
+  let (_, range, graphic) = collect_body_locator_pane_vars(body)
+    .into_iter()
+    .find(|(n, _, _)| n == var)?;
+  if range.is_some_and(|r| {
+    !matches!(r, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+      && !matches!(&r, Expr::Identifier(s) if s == "Automatic")
+  }) {
+    return None;
+  }
+  find_plot_range(&graphic).or_else(|| {
+    // `Dynamic` holds the picture it shows.
+    let picture = unwrap_dynamic_control(&graphic);
+    crate::quietly(|| drawn_plot_range(picture, bindings))
+  })
 }
 
 /// The innermost `Graphics[…]` inside `expr` that draws a `Locator` bound
@@ -92318,6 +92401,62 @@ mod manipulate_dynamic_control_list_tests {
       }) => {
         assert_eq!((*x_min, *x_max, *y_min, *y_max), (0.0, 1.0, 0.0, 1.0));
         assert!(write_callback.is_some());
+      }
+      other => panic!("expected a Slider2D control, got {other:?}"),
+    }
+  }
+
+  /// Without a range of its own, a body `LocatorPane[Dynamic[p], picture]`
+  /// drags its point over the whole picture — its stated `PlotRange`, or the
+  /// range it is drawn with — and not just between the hidden spec's corners.
+  /// A list after the picture inside its `Dynamic` is no range of the pane.
+  #[test]
+  fn rangeless_body_locator_pane_drags_over_its_picture() {
+    for (pane_args, want) in [
+      (
+        "Graphics[Point[p], PlotRange -> {{-1, 3}, {0, 2}}]",
+        (-1.0, 3.0, 0.0, 2.0),
+      ),
+      (
+        "Dynamic[Show[Graphics[Point[p], PlotRange -> {{-1, 3}, {0, 2}}]], \
+         {{0, 0}, {1, 1}}]",
+        (-1.0, 3.0, 0.0, 2.0),
+      ),
+      (
+        "Dynamic[Graphics[Point[p], PlotRange -> {{-1, 3}, {0, 2}}]], \
+         Appearance -> Automatic",
+        (-1.0, 3.0, 0.0, 2.0),
+      ),
+      // The spec's corners stay when the picture has no range to offer.
+      ("undrawable[p]", (0.0, 0.5, 0.0, 0.5)),
+    ] {
+      let s = spec(&format!(
+        "Manipulate[DynamicModule[{{q}}, q = 1; \
+         Dynamic[LocatorPane[Dynamic[p, (p = #) &], {pane_args}]]], \
+         {{{{p, {{0.2, 0.2}}}}, {{0, 0}}, {{0.5, 0.5}}, None}}]"
+      ));
+      match s.controls.iter().find(|c| c.name() == "p") {
+        Some(ManipulateControl::Slider2D {
+          x_min,
+          x_max,
+          y_min,
+          y_max,
+          ..
+        }) => {
+          assert_eq!((*x_min, *x_max, *y_min, *y_max), want, "{pane_args}");
+        }
+        other => panic!("expected a Slider2D control, got {other:?}"),
+      }
+    }
+
+    // A picture stating no `PlotRange` is dragged over as it is drawn.
+    let s = spec(
+      "Manipulate[LocatorPane[Dynamic[p], Dynamic[Plot[4 x, {x, 0, 2}, \
+       Epilog -> Point[p]]]], {{p, {0.2, 0.2}}, {0, 0}, {0.5, 0.5}, None}]",
+    );
+    match s.controls.iter().find(|c| c.name() == "p") {
+      Some(ManipulateControl::Slider2D { x_max, y_max, .. }) => {
+        assert!(*x_max >= 1.9 && *y_max >= 7.9, "{x_max}, {y_max}");
       }
       other => panic!("expected a Slider2D control, got {other:?}"),
     }
