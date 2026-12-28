@@ -9818,6 +9818,22 @@ fn gaussian_derivative_matrix(
   n1: u32,
   n2: u32,
 ) -> Expr {
+  Expr::List(
+    gaussian_derivative_values(radius, sigma, n1, n2)
+      .into_iter()
+      .map(|row| Expr::List(row.into_iter().map(Expr::Real).collect()))
+      .collect(),
+  )
+}
+
+/// The entries of `GaussianMatrix[{radius, sigma}, {n1, n2}]`, row by row
+/// (see `gaussian_derivative_matrix`).
+fn gaussian_derivative_values(
+  radius: usize,
+  sigma: f64,
+  n1: u32,
+  n2: u32,
+) -> Vec<Vec<f64>> {
   let rows = gaussian_derivative_factor(radius, sigma, n1);
   let cols = gaussian_derivative_factor(radius, sigma, n2);
   let mut m: Vec<Vec<f64>> = rows
@@ -9850,11 +9866,177 @@ fn gaussian_derivative_matrix(
       *v *= scale;
     }
   }
-  Expr::List(
-    m.into_iter()
-      .map(|row| Expr::List(row.into_iter().map(Expr::Real).collect()))
-      .collect(),
-  )
+  m
+}
+
+/// The 1-D second-derivative Gaussian kernel: the order-2 factor
+/// (`gaussian_derivative_factor`) less its mean, scaled so that
+/// `sum K[k] k^2 = 2` over the offsets `k` from the center — the 1-D
+/// counterpart of `GaussianMatrix[{r, sigma}, {2, 0}]`.
+fn gaussian_second_derivative_kernel(radius: usize, sigma: f64) -> Vec<f64> {
+  let mut kernel = gaussian_derivative_factor(radius, sigma, 2);
+  let mean = kernel.iter().sum::<f64>() / kernel.len() as f64;
+  let mut moment = 0.0;
+  for (i, v) in kernel.iter_mut().enumerate() {
+    *v -= mean;
+    let k = i as f64 - radius as f64;
+    moment += *v * k * k;
+  }
+  if moment != 0.0 {
+    for v in &mut kernel {
+      *v *= 2.0 / moment;
+    }
+  }
+  kernel
+}
+
+/// Correlate a `w`×`h` plane with a square `kernel` of odd side, repeating
+/// the edge pixels beyond the border.
+fn convolve_plane_edge_padded(
+  plane: &[f64],
+  w: usize,
+  h: usize,
+  kernel: &[Vec<f64>],
+) -> Vec<f64> {
+  let radius = (kernel.len() / 2) as isize;
+  let clamp = |v: isize, n: usize| v.clamp(0, n as isize - 1) as usize;
+  let mut out = vec![0.0; w * h];
+  for y in 0..h {
+    for x in 0..w {
+      let mut sum = 0.0;
+      for (i, row) in kernel.iter().enumerate() {
+        let yy = clamp(y as isize + i as isize - radius, h);
+        for (j, k) in row.iter().enumerate() {
+          let xx = clamp(x as isize + j as isize - radius, w);
+          sum += k * plane[yy * w + xx];
+        }
+      }
+      out[y * w + x] = sum;
+    }
+  }
+  out
+}
+
+/// LaplacianGaussianFilter[data, r] / LaplacianGaussianFilter[data, {r, σ}]
+/// — convolve with the Laplacian of a Gaussian of pixel radius `r`
+/// (standard deviation `r/2` unless given):
+/// `GaussianMatrix[{r, σ}, {2, 0}] + GaussianMatrix[{r, σ}, {0, 2}]` for
+/// images and matrices, and the second-derivative Gaussian kernel for a
+/// vector. Padding repeats the edge values; integer images come back as
+/// `"Real32"`, like `GaussianFilter`.
+pub fn laplacian_gaussian_filter_ast(
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let unevaluated = || Ok(unevaluated("LaplacianGaussianFilter", args));
+  if args.len() != 2 {
+    return unevaluated();
+  }
+  let number = |e: &Expr| {
+    crate::functions::math_ast::try_eval_to_f64(e).filter(|v| v.is_finite())
+  };
+  let axis = match &args[1] {
+    Expr::List(spec) if spec.len() == 2 => {
+      match (number(&spec[0]), number(&spec[1])) {
+        (Some(r), Some(sigma)) if r > 0.0 && sigma > 0.0 => GaussianAxis {
+          radius: kernel_half_width(r),
+          sigma,
+        },
+        _ => return unevaluated(),
+      }
+    }
+    other => match number(other) {
+      Some(r) if r > 0.0 => gaussian_axis_from_radius(r),
+      _ => return unevaluated(),
+    },
+  };
+  if axis.radius == 0 || axis.sigma <= 0.0 {
+    return unevaluated();
+  }
+  let (radius, sigma) = (axis.radius, axis.sigma);
+  crate::evaluator::reserve_memory((2 * radius as u128 + 1).pow(2) * 8)?;
+  let kernel_2d = || {
+    let dyy = gaussian_derivative_values(radius, sigma, 2, 0);
+    let dxx = gaussian_derivative_values(radius, sigma, 0, 2);
+    dyy
+      .iter()
+      .zip(&dxx)
+      .map(|(a, b)| a.iter().zip(b).map(|(p, q)| p + q).collect())
+      .collect::<Vec<Vec<f64>>>()
+  };
+
+  match &args[0] {
+    Expr::Image {
+      width,
+      height,
+      channels,
+      data,
+      image_type,
+      ..
+    } => {
+      let (w, h, ch) = (*width as usize, *height as usize, *channels as usize);
+      let image_type = if *image_type == ImageType::Real64 {
+        ImageType::Real64
+      } else {
+        ImageType::Real32
+      };
+      let mut out = vec![0.0; data.len()];
+      if w > 0 && h > 0 {
+        let kernel = kernel_2d();
+        for c in 0..ch {
+          let plane: Vec<f64> = (0..w * h).map(|i| data[i * ch + c]).collect();
+          let filtered = convolve_plane_edge_padded(&plane, w, h, &kernel);
+          for (i, v) in filtered.into_iter().enumerate() {
+            out[i * ch + c] = v;
+          }
+        }
+      }
+      Ok(Expr::Image {
+        color_space: None,
+        display_size: None,
+        width: *width,
+        height: *height,
+        channels: *channels,
+        data: Arc::new(out),
+        image_type,
+      })
+    }
+    Expr::List(items) if !items.is_empty() => {
+      let numbers =
+        |row: &[Expr]| row.iter().map(&number).collect::<Option<Vec<f64>>>();
+      let reals = |values: Vec<f64>| {
+        Expr::List(values.into_iter().map(Expr::Real).collect())
+      };
+      // A vector.
+      if let Some(values) = numbers(items) {
+        let kernel = gaussian_second_derivative_kernel(radius, sigma);
+        return Ok(reals(crate::functions::math_ast::convolve_edge_padded(
+          &values, &kernel,
+        )));
+      }
+      // A rectangular matrix.
+      let rows: Option<Vec<Vec<f64>>> = items
+        .iter()
+        .map(|row| match row {
+          Expr::List(r) => numbers(r),
+          _ => None,
+        })
+        .collect();
+      let Some(rows) = rows else {
+        return unevaluated();
+      };
+      let w = rows[0].len();
+      if w == 0 || rows.iter().any(|r| r.len() != w) {
+        return unevaluated();
+      }
+      let h = rows.len();
+      let plane: Vec<f64> = rows.into_iter().flatten().collect();
+      let filtered = convolve_plane_edge_padded(&plane, w, h, &kernel_2d());
+      Ok(Expr::List(
+        filtered.chunks(w).map(|row| reals(row.to_vec())).collect(),
+      ))
+    }
+    _ => unevaluated(),
+  }
 }
 
 /// Best-effort numeric extraction shared by GaussianMatrix's argument

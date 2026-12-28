@@ -20119,6 +20119,7 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
     (
       "GradientFilter"
       | "LaplacianFilter"
+      | "LaplacianGaussianFilter"
       | "GaussianFilter"
       | "GeometricMeanFilter"
       | "HarmonicMeanFilter",

@@ -2428,7 +2428,7 @@ ByteOrdering,"binary data option",🚫,None,5.2,2421
 ChartElements,"Draws BarChart bars as tiled copies of given pictures (Graphics or Image), cycled over the bars",✅,none,7.0,2421
 DeleteObject,"Delete a socket listener or other session object",✅,effectful,11.2,2421
 GeoDestination,"Geodesic destination point given distance and azimuth",✅,pure,7.0,2421
-LaplacianGaussianFilter,"image filtering",🚫,None,7.0,2421
+LaplacianGaussianFilter,"Convolves an image, matrix or vector with a Laplacian-of-Gaussian kernel of pixel radius r",✅,pure,7.0,2421
 Restricted,"domain restriction",🚫,None,10.0,2421
 ScheduledTask,"task scheduling",🚫,None,10.0,2421
 FractionalBrownianMotionProcess,"stochastic process",🚫,None,9.0,2425
