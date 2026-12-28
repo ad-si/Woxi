@@ -7102,8 +7102,31 @@ fn simplify_expr_with_together(expr: &Expr) -> Expr {
       constant_quotient && contains_fractional_power(&expanded);
     let ec = leaf_count(&expanded);
     if !splits_fraction && ec < best_c {
-      best = expanded;
+      best = expanded.clone();
       best_c = ec;
+    }
+    // Candidate 3b: a polynomial expanded over its common numeric
+    // denominator. Expand distributes a rational content over the terms,
+    // so the plain candidate above never sees (-429*x^7 + …)/2048; that
+    // form is cheaper than Factor's -1/2048*(x*(429*x^6 - …)) and
+    // wolframscript keeps it. Costed with SimplifyCount; on a tie the form
+    // with fewer negative numbers wins (Factor's pulled-out minus keeps
+    // (17920 x - 20160 x^3 + 5544 x^5 - 429 x^7)/2048 expanded), while
+    // (x*(x^2 + y))/2 still beats (x^3 + x*y)/2 outright.
+    if polynomial_like(&best) {
+      let combined = super::together::together_expr(&expanded);
+      let cc = leaf_count(&combined);
+      // Only a quotient over a number: a bare product such as
+      // (-2 + x)*(-1 + x) keeps its factors on a tie.
+      let over_number = matches!(
+        super::together::extract_num_den(&combined).1,
+        Expr::Integer(d) if d > 1
+      );
+      let key = |e: &Expr| (wl_simplify_count(e), negative_ints(e));
+      if over_number && key(&combined) < key(&best) {
+        best = combined;
+        best_c = cc;
+      }
     }
   }
 
@@ -7176,7 +7199,13 @@ fn simplify_expr_with_together(expr: &Expr) -> Expr {
       super::factor::factor_ast(&[best.clone()])
     };
     if let Ok(factored) = factored {
+      // A minus absorbed into a cofactor is not a form Factor itself
+      // offers, so it only replaces `best` when strictly cheaper:
+      // Simplify[(-429 x^7 + 2772 x^5 y - 5040 x^3 y^2 + 2240 x y^3)/2048]
+      // stays expanded instead of tying with x*(-429 x^6 + …)/2048.
+      let factor_output = factored.clone();
       let factored = absorb_cheaper_polynomial_minus(factored);
+      let absorbed_minus = !exprs_equal(&factored, &factor_output);
       // A univariate integer-polynomial quotient keeps Factor's
       // CANCELLATION but not its display — wolframscript shows the
       // reduced parts in FactorSquareFree form (squarefree numerators
@@ -7199,7 +7228,9 @@ fn simplify_expr_with_together(expr: &Expr) -> Expr {
       // wolframscript-verified.
       let accept = !reciprocal_inside_sum_factor(&factored)
         && if is_sum {
-          simplify_cost_key(&factored) <= simplify_cost_key(&best)
+          let (fk, bk) =
+            (simplify_cost_key(&factored), simplify_cost_key(&best));
+          fk < bk || (fk == bk && !absorbed_minus)
         } else {
           // Wolfram never factors a quotient's DENOMINATOR into a product
           // of distinct factors: Simplify[1/(4x+3x^2)] stays
@@ -8934,21 +8965,25 @@ pub(super) fn polynomial_like(e: &Expr) -> bool {
 }
 
 fn simplify_cost_key(e: &Expr) -> (usize, usize) {
-  fn negative_ints(e: &Expr) -> usize {
-    match e {
-      Expr::Integer(n) => usize::from(*n < 0),
-      Expr::BigInteger(n) => usize::from(n < &BigInt::from(0)),
-      Expr::BinaryOp { left, right, .. } => {
-        negative_ints(left) + negative_ints(right)
-      }
-      Expr::UnaryOp { operand, .. } => 1 + negative_ints(operand),
-      Expr::FunctionCall { args, .. } | Expr::List(args) => {
-        args.iter().map(negative_ints).sum()
-      }
-      _ => 0,
-    }
-  }
   (complexity_digits(e), negative_ints(e))
+}
+
+/// How many negative integers (and unary minuses) `e` holds: the
+/// tie-break between forms of equal complexity, which keeps `3 - 3x`
+/// over `-3*(-1 + x)`.
+fn negative_ints(e: &Expr) -> usize {
+  match e {
+    Expr::Integer(n) => usize::from(*n < 0),
+    Expr::BigInteger(n) => usize::from(n < &BigInt::from(0)),
+    Expr::BinaryOp { left, right, .. } => {
+      negative_ints(left) + negative_ints(right)
+    }
+    Expr::UnaryOp { operand, .. } => 1 + negative_ints(operand),
+    Expr::FunctionCall { args, .. } | Expr::List(args) => {
+      args.iter().map(negative_ints).sum()
+    }
+    _ => 0,
+  }
 }
 
 fn exprs_equal(a: &Expr, b: &Expr) -> bool {
