@@ -1173,6 +1173,52 @@ mod graphics {
       );
     }
 
+    /// `AspectRatio -> Full` stretches a list plot's frame over the whole
+    /// `ImageSize -> {w, h}`, as it does for `Plot`, instead of keeping the
+    /// default 1/GoldenRatio area centered in a short, wide image.
+    #[test]
+    fn list_plot_full_aspect_fills_image_size() {
+      clear_state();
+      // The horizontal extent of everything drawn as a polyline (frame,
+      // ticks and data), as a fraction of the picture's width.
+      let spread = |svg: &str| -> f64 {
+        let width: f64 = {
+          let i = svg.find("viewBox=\"0 0 ").unwrap() + 13;
+          svg[i..].split(' ').next().unwrap().parse().unwrap()
+        };
+        let xs: Vec<f64> = svg
+          .split("points=\"")
+          .skip(1)
+          .flat_map(|rest| {
+            rest[..rest.find('"').unwrap()]
+              .split_whitespace()
+              .filter_map(|p| p.split(',').next()?.parse::<f64>().ok())
+              .collect::<Vec<_>>()
+          })
+          .collect();
+        let lo = xs.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        (hi - lo) / width
+      };
+      for plot in [
+        "ListLinePlot[{1, 3, 2, 4}",
+        "ListPlot[{1, 3, 2, 4}",
+        "ListLinePlot[{1, 3, 2, 4}, PlotTheme -> \"Scientific\", \
+         FrameTicks -> None, FrameLabel -> {{\"a\", None}, {\"t\", \"p\"}}",
+      ] {
+        let svg = export_svg(&format!(
+          "{plot}, Frame -> True, ImageSize -> {{500, 250/3}}, \
+           AspectRatio -> Full]"
+        ));
+        assert!(
+          svg.starts_with("<svg width=\"500\" height=\"83\""),
+          "{plot}"
+        );
+        let s = spread(&svg);
+        assert!(s > 0.85, "{plot}: frame spans only {s} of the width");
+      }
+    }
+
     #[test]
     fn show_pads_explicit_range_by_parametric_plot_padding() {
       // A parametric curve is padded by `Scaled[0.05]` on every side, and
