@@ -15541,7 +15541,7 @@ pub(crate) fn parse_view_point(value: &Expr) -> (Option<[f64; 3]>, bool) {
 
 /// A `BoxRatios -> {rx, ry, rz}` setting with all sides positive; a lone
 /// number `r` asks for equal sides, like `{r, r, r}`.
-fn parse_box_ratios(value: &Expr) -> Option<[f64; 3]> {
+pub(crate) fn parse_box_ratios(value: &Expr) -> Option<[f64; 3]> {
   let value = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
   eval_vec3(&value)
     .or_else(|| try_eval_to_f64(&value).map(|r| [r; 3]))

@@ -15085,6 +15085,88 @@ mod tests {
     assert_eq!(segments(&state), "{{{1, 1}, {1, 1}}}");
   }
 
+  /// `Framed[Magnify[Dynamic[EventHandler[…]], 2]]` draws the enlarged
+  /// picture and follows the pointer over it. Regression: the frame boxed
+  /// the typeset `Magnify[…]` call, and no hover reached the action.
+  #[test]
+  fn framed_magnified_event_handler_follows_the_pointer() {
+    let code = r#"Manipulate[
+      Framed[Magnify[Dynamic[EventHandler[
+        Graphics[Point[trail], PlotRange -> 1, ImageSize -> {100, 100}],
+        "MouseMoved" :> {AppendTo[trail,
+          Round[MousePosition["Graphics"], 1/2]]}]], 2],
+        FrameMargins -> 0],
+      {{trail, {{0, 0}}}, ControlType -> None}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    let region = state.mouse_region.clone().expect("a mouse region");
+    assert!(region.frames[0].width > 150.0, "not magnified: {region:?}");
+    let (px, py) = pixel_of(&region, 0.5, -0.5);
+    state.mouse_moved(px, py);
+    let trail = state.state.iter().find(|(n, _)| n == "trail").unwrap();
+    assert_eq!(trail.1, "{{0, 0}, {1/2, -1/2}}");
+  }
+
+  /// Setup written right before the `Dynamic` it feeds, inside the display a
+  /// `DynamicModule` selects, runs when the module's body does: once per
+  /// value of the controls read there, not after every mouse action.
+  /// Regression: each hover re-ran it and reset what the action wrote.
+  #[test]
+  fn nested_module_setup_does_not_undo_mouse_actions() {
+    let code = r#"Manipulate[
+      DynamicModule[{start, shown},
+        start = {{seed, 0}};
+        If[mode == "pad",
+          shown = Framed[(trail = start; Dynamic[EventHandler[
+            Graphics[Point[trail], PlotRange -> 3, ImageSize -> {200, 200}],
+            "MouseMoved" :> {AppendTo[trail,
+              Round[MousePosition["Graphics"]]]}]])],
+          shown = Framed[Dynamic[Length[trail]]]]],
+      {mode, {"pad", "count"}}, {seed, {0, 1}},
+      {{trail, {}}, ControlType -> None}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    let trail = |state: &ManipulateState| {
+      let found = state.state.iter().find(|(n, _)| n == "trail");
+      found.map(|(_, v)| v.clone()).unwrap_or_default()
+    };
+    let select = |state: &mut ManipulateState, name: &str, value: &str| {
+      for control in &mut state.controls {
+        if let ControlState::Discrete {
+          name: n,
+          values,
+          current_index,
+          ..
+        } = control
+          && n == name
+        {
+          *current_index = values.iter().position(|v| v == value).unwrap();
+        }
+      }
+      state.reevaluate();
+      assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    };
+    assert_eq!(trail(&state), "{{0, 0}}");
+    let region = state.mouse_region.clone().expect("a mouse region");
+    for (x, y) in [(1.0, 1.0), (2.0, 1.0)] {
+      let (px, py) = pixel_of(&region, x, y);
+      state.mouse_moved(px, py);
+    }
+    assert_eq!(trail(&state), "{{0, 0}, {1, 1}, {2, 1}}");
+
+    // The other display shows what was gathered; coming back starts afresh.
+    select(&mut state, "mode", "\"count\"");
+    assert_eq!(trail(&state), "{{0, 0}, {1, 1}, {2, 1}}");
+    select(&mut state, "mode", "\"pad\"");
+    assert_eq!(trail(&state), "{{0, 0}}");
+    // So does another value of a control the setup reads.
+    select(&mut state, "seed", "1");
+    assert_eq!(trail(&state), "{{1, 0}}");
+  }
+
   /// A sketch pad boxed as `Pane[Framed[EventHandler[…]], {w, h}]` draws
   /// its picture and takes presses. Regression: the frame boxed the typeset
   /// `EventHandler[…]` call, and no press reached the actions.

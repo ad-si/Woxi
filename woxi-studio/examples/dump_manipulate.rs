@@ -22,6 +22,10 @@
 //! `MOUSE="1.5,2.5>9.5,2.5"` to drag it from the first point to the second; the
 //! variables (and, with `svg-out-dir`, the picture as
 //! `widget-<n>-mouse-<k>.svg`) are dumped after each press.
+//! Set `HOVER="1.5,2.5;9.5,2.5"` to move the pointer over the picture's mouse
+//! `EventHandler` through those graphics coordinates without pressing it; the
+//! variables (and, with `svg-out-dir`, the picture as
+//! `widget-<n>-hover-<k>.svg`) are dumped after each move.
 //! Set `DRAG="p=1.5,2.5;q=9.5,2.5"` to drag the 2D control (e.g. a
 //! promoted `Locator`) bound to `p` to that point and release it, then `q`;
 //! the variables (and, with `svg-out-dir`, the picture as
@@ -408,7 +412,22 @@ fn main() {
         click_pane(&mut state, &clicks, widget_count, svg_out_dir.as_deref());
       }
       if let Ok(presses) = std::env::var("MOUSE") {
-        press_mouse(&mut state, &presses, widget_count, svg_out_dir.as_deref());
+        press_mouse(
+          &mut state,
+          &presses,
+          widget_count,
+          svg_out_dir.as_deref(),
+          false,
+        );
+      }
+      if let Ok(moves) = std::env::var("HOVER") {
+        press_mouse(
+          &mut state,
+          &moves,
+          widget_count,
+          svg_out_dir.as_deref(),
+          true,
+        );
       }
       if let Ok(drags) = std::env::var("HANDLE") {
         drag_handles(&mut state, &drags, widget_count, svg_out_dir.as_deref());
@@ -745,11 +764,14 @@ fn drag_locators(
   }
 }
 
+/// Press (or, with `hover`, only move) the pointer at each of `presses` over
+/// the picture's mouse `EventHandler`.
 fn press_mouse(
   state: &mut manipulate::ManipulateState,
   presses: &str,
   widget: usize,
   svg_out_dir: Option<&std::path::Path>,
+  hover: bool,
 ) {
   for (k, press) in presses.split(';').enumerate() {
     let Some(frame) = state
@@ -776,18 +798,24 @@ fn press_mouse(
       continue;
     };
     state.mouse_moved(path[0].0, path[0].1);
-    state.mouse_down();
+    if !hover {
+      state.mouse_down();
+    }
     for (px, py) in &path[1..] {
       state.mouse_moved(*px, *py);
     }
-    state.mouse_up();
-    println!("after press {} at {press}: error={:?}", k + 1, state.error);
+    if !hover {
+      state.mouse_up();
+    }
+    let kind = if hover { "hover" } else { "press" };
+    println!("after {kind} {} at {press}: error={:?}", k + 1, state.error);
     for (n, v) in &state.state {
       let snippet: String = v.chars().take(200).collect();
       println!("  {n} = {snippet}");
     }
     if let (Some(dir), Some(svg)) = (svg_out_dir, state.current_svg()) {
-      let out = dir.join(format!("widget-{widget}-mouse-{}.svg", k + 1));
+      let kind = if hover { "hover" } else { "mouse" };
+      let out = dir.join(format!("widget-{widget}-{kind}-{}.svg", k + 1));
       std::fs::write(&out, svg).expect("write svg");
       println!("wrote {}", out.display());
     }

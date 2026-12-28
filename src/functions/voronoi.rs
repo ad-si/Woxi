@@ -7,8 +7,11 @@ pub fn voronoi_mesh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // Optional second argument: the region to clip to, {{xmin, xmax}, {ymin, ymax}}.
+  // A pair of plain numbers clips to the bounding box of the points instead.
+  let clip_to_sites = args.get(1).is_some_and(is_number_pair);
   let bounds = match args.get(1) {
     None => None,
+    Some(_) if clip_to_sites => None,
     Some(spec) => match parse_bounds(spec) {
       Some(b) => Some(b),
       None => return Ok(unevaluated("VoronoiMesh", args)),
@@ -45,6 +48,12 @@ pub fn voronoi_mesh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if n < 2 {
     return Ok(call1("EmptyRegion", Expr::Integer(2)));
   }
+
+  let bounds = if clip_to_sites {
+    site_bounds(&sites)
+  } else {
+    bounds
+  };
 
   // Special case: 2 points — split bounding box by the perpendicular bisector
   if n == 2 {
@@ -868,6 +877,31 @@ fn clip_polygon_to_bbox(
 }
 
 /// Parse `{{xmin, xmax}, {ymin, ymax}}` into `[xmin, xmax, ymin, ymax]`.
+fn is_number_pair(spec: &Expr) -> bool {
+  matches!(spec, Expr::List(items) if items.len() == 2
+  && items.iter().all(|e| {
+    crate::functions::math_ast::try_eval_to_f64(e).is_some()
+  }))
+}
+
+/// The bounding box `[xmin, xmax, ymin, ymax]` of the sites, or `None` when
+/// they span no area (sites on one horizontal or vertical line).
+fn site_bounds(sites: &[(f64, f64)]) -> Option<[f64; 4]> {
+  let mut b = [
+    f64::INFINITY,
+    f64::NEG_INFINITY,
+    f64::INFINITY,
+    f64::NEG_INFINITY,
+  ];
+  for &(x, y) in sites {
+    b[0] = b[0].min(x);
+    b[1] = b[1].max(x);
+    b[2] = b[2].min(y);
+    b[3] = b[3].max(y);
+  }
+  (b[0] < b[1] && b[2] < b[3]).then_some(b)
+}
+
 fn parse_bounds(spec: &Expr) -> Option<[f64; 4]> {
   let Expr::List(ranges) = spec else {
     return None;
