@@ -57849,7 +57849,7 @@ mod graphics_grid {
     let svg = export_svg(
       "Grid[{{Graphics[Disk[], ImageSize -> {300, 100}], SpanFromLeft}, \
        {Graphics[Disk[], ImageSize -> {120, 120}], \"label\"}}, \
-       Spacings -> -4]",
+       Spacings -> {-4, -4}]",
     );
     let (width, height) = picture_size(&svg);
     let cells = layout_cells(&svg);
