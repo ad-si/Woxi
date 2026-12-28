@@ -8889,3 +8889,79 @@ mod directional_light_target {
     assert!(down.contains("0,0,0"), "{down:?}");
   }
 }
+
+mod nested_round_solids {
+  use super::*;
+
+  /// The fill of the polygon drawn last over the point `(x, y)`.
+  fn top_fill(svg: &str, (x, y): (f64, f64)) -> Option<&str> {
+    svg.lines().rev().find_map(|line| {
+      let points = line
+        .strip_prefix("<polygon points=\"")?
+        .split('"')
+        .next()?
+        .split_whitespace()
+        .filter_map(|p| {
+          let (a, b) = p.split_once(',')?;
+          Some((a.parse::<f64>().ok()?, b.parse::<f64>().ok()?))
+        })
+        .collect::<Vec<_>>();
+      let mut inside = false;
+      for (k, &(x0, y0)) in points.iter().enumerate() {
+        let (x1, y1) = points[(k + 1) % points.len()];
+        if (y0 > y) != (y1 > y) && x < x0 + (y - y0) / (y1 - y0) * (x1 - x0) {
+          inside = !inside;
+        }
+      }
+      if !inside {
+        return None;
+      }
+      line.split("fill=\"").nth(1)?.split('"').next()
+    })
+  }
+
+  /// A solid just inside a round one, 0.05 % of the scene's width away,
+  /// stays hidden although it is given later. Regression: the two surfaces
+  /// were taken to lie in one plane, where the later face is drawn on top.
+  #[test]
+  fn a_tube_hides_the_cylinder_just_inside_it() {
+    let s = svg(
+      "Graphics3D[{EdgeForm[], CapForm[None], Black, Glow[Green], \
+       Tube[{{0, 0, 0.1}, {0, 0, 1.4}}, 0.4], Glow[Red], \
+       Cylinder[{{0, 0, 0.2}, {0, 0, 1.2}}, 0.399]}, Boxed -> False, \
+       PlotRange -> {{-1, 1}, {-1, 1}, {0, 1.6}}, ViewPoint -> {0, -10, 0}]",
+    );
+    let (mut green, mut red) = (0, 0);
+    for i in 0..60 {
+      for j in 0..60 {
+        let at = (6.03 * i as f64 + 0.41, 6.03 * j as f64 + 0.37);
+        match top_fill(&s, at) {
+          Some("rgb(0,255,0)") => green += 1,
+          Some("rgb(255,0,0)") => red += 1,
+          _ => {}
+        }
+      }
+    }
+    assert!(green > 200, "{green}");
+    // Anti-aliasing bands of a fraction of a pixel may remain.
+    assert!(
+      red * 50 < green,
+      "{red} of {green} points show the cylinder"
+    );
+  }
+
+  /// `CapForm[None]` leaves a `Cylinder` closed, so it still hides a solid
+  /// lying wholly inside it. Regression: it was taken for an open pipe and
+  /// facets of the inner cylinder showed through.
+  #[test]
+  fn a_cylinder_under_cap_form_none_hides_what_is_inside() {
+    let s = svg(
+      "Graphics3D[{EdgeForm[], CapForm[None], Black, Glow[Green], \
+       Cylinder[{{-0.6, 0, 0.4}, {0.6, 0, 1}}, 0.31], Glow[Red], \
+       Cylinder[{{-0.5, 0, 0.45}, {0.5, 0, 0.95}}, 0.3]}, Boxed -> False]",
+    );
+    let fills = fills(&s);
+    assert!(fills.iter().any(|f| f.contains("0,255,0")), "{fills:?}");
+    assert!(!fills.iter().any(|f| f.contains("255,0,0")), "{fills:?}");
+  }
+}

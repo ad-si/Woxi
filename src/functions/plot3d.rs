@@ -2052,6 +2052,35 @@ fn near_coplanar_tolerance(verts: &[[Point3D; 3]]) -> f64 {
   NEAR_COPLANAR_TOLERANCE * size
 }
 
+/// The `near_coplanar_tolerance` between two facets of curved surfaces, as a
+/// fraction of the one between flat faces.
+const CURVED_COPLANAR_FRACTION: f64 = 0.1;
+
+/// The `near_coplanar_tolerance` of each of the `triangles` with corners
+/// `verts`; a pair takes the larger of its two. Facets of curved surfaces
+/// (a `Cylinder`, a `Tube`, a `Sphere`) get a much smaller one than flat
+/// faces: they are parallel to the facets of any other surface nested in
+/// theirs, which a depth buffer keeps apart. Regression: a glass of radius
+/// 0.2 holding water of radius 0.199, in a scene 2 units wide, was taken to
+/// lie in one plane with the water, which was given later and so drawn over
+/// the glass.
+fn near_coplanar_tolerances(
+  verts: &[[Point3D; 3]],
+  triangles: &[Triangle],
+) -> Vec<f64> {
+  let flat = near_coplanar_tolerance(verts);
+  triangles
+    .iter()
+    .map(|t| {
+      if t.vertex_colors.is_some() && !t.polygon {
+        CURVED_COPLANAR_FRACTION * flat
+      } else {
+        flat
+      }
+    })
+    .collect()
+}
+
 /// Whether two triangles lie in one plane: each one's corners lie within
 /// rounding of the other's plane, or the two are parallel to within
 /// `NEAR_COPLANAR_MAX_ANGLE` and each one's corners lie within `tolerance`
@@ -2590,9 +2619,10 @@ fn split_interpenetrating(
     .iter()
     .map(|t| projected_triangle_area(t) < speck_area)
     .collect();
-  let tolerance = near_coplanar_tolerance(verts);
+  let tolerances = near_coplanar_tolerances(verts, triangles);
   let mut planes: Vec<Vec<usize>> = vec![Vec::new(); n];
   for_each_overlapping_pair(&projected, |i, j| {
+    let tolerance = tolerances[i].max(tolerances[j]);
     // Two triangles that each straddle the other's plane without touching
     // (facets of two rods crossing on screen) keep one depth order over
     // all their shared screen area, so they need no cut. Cutting them anyway
@@ -2901,14 +2931,21 @@ fn split_depth_cycles(
     }
     let projected: Vec<_> = triangles.iter().map(|t| t.projected).collect();
     let opacities: Vec<_> = triangles.iter().map(|t| t.opacity).collect();
-    let after = depth_order_edges(verts, &projected, &opacities, camera, false);
+    let tolerances = near_coplanar_tolerances(verts, triangles);
+    let after = depth_order_edges(
+      verts,
+      &projected,
+      &opacities,
+      &tolerances,
+      camera,
+      false,
+    );
     // No cut fits into a scene already at its split budget (see
     // `apply_split_planes`), so the cycles are not looked for.
     if n >= limit {
       return Some(after);
     }
     let (component, count) = strongly_connected_components(&after);
-    let tolerance = near_coplanar_tolerance(verts);
     let mut size = vec![0usize; count];
     for &c in &component {
       size[c] += 1;
@@ -2919,6 +2956,7 @@ fn split_depth_cycles(
         continue;
       }
       for &j in next {
+        let tolerance = tolerances[i].max(tolerances[j]);
         if component[j] != component[i]
           || coplanar(&verts[i], &verts[j], tolerance)
         {
@@ -2974,11 +3012,13 @@ fn painter_sorted(
   let depths: Vec<_> = triangles.iter().map(|t| t.depth).collect();
   let opacities: Vec<_> = triangles.iter().map(|t| t.opacity).collect();
   let faces = translucent_faces(&triangles, &worlds);
+  let tolerances = near_coplanar_tolerances(&worlds, &triangles);
   let order = painter_order(
     &worlds,
     &projected,
     &depths,
     &opacities,
+    &tolerances,
     camera,
     edges,
     Some(&faces),
@@ -3146,12 +3186,14 @@ fn order_keeping_faces_together(
 /// polyhedron pokes through its faces), so every overlapping pair is first
 /// ordered by which one lies wholly behind the other's plane; the centroid
 /// depth only breaks the remaining ties and cycles. `opacities` gives each
-/// triangle's opacity (`1.0` is opaque).
+/// triangle's opacity (`1.0` is opaque), `tolerances` its
+/// `near_coplanar_tolerances`.
 fn painter_order(
   verts: &[[Point3D; 3]],
   projected: &[[(f64, f64); 3]],
   depths: &[f64],
   opacities: &[f64],
+  tolerances: &[f64],
   camera: &Camera,
   edges: Option<Vec<Vec<usize>>>,
   faces: Option<&[usize]>,
@@ -3179,7 +3221,14 @@ fn painter_order(
   // large faces against what they overlap.
   let large_faces_only = n > PAINTER_ORDER_MAX_TRIANGLES;
   let after = edges.unwrap_or_else(|| {
-    depth_order_edges(verts, projected, opacities, camera, large_faces_only)
+    depth_order_edges(
+      verts,
+      projected,
+      opacities,
+      tolerances,
+      camera,
+      large_faces_only,
+    )
   });
   let mut rank = vec![0usize; n];
   for (r, &k) in by_depth.iter().enumerate() {
@@ -3197,14 +3246,15 @@ fn depth_order_edges(
   verts: &[[Point3D; 3]],
   projected: &[[(f64, f64); 3]],
   opacities: &[f64],
+  tolerances: &[f64],
   camera: &Camera,
   large_faces_only: bool,
 ) -> Vec<Vec<usize>> {
   let n = verts.len();
   // `after[i]` lists the triangles that must be drawn after `i`.
   let mut after: Vec<Vec<usize>> = vec![Vec::new(); n];
-  let tolerance = near_coplanar_tolerance(verts);
   let order_pair = |i: usize, j: usize| {
+    let tolerance = tolerances[i].max(tolerances[j]);
     // Faces lying in one plane (two boxes sharing a face) have no depth
     // order; the one given later is drawn on top, as in Wolfram. Wolfram
     // draws the opaque faces first and a translucent face only where it is
@@ -19875,8 +19925,9 @@ fn drop_covered_duplicate_polygons(prims: &mut Vec<Primitive3D>) {
   });
 }
 
-/// The opaque, closed spheres and capped cylinders of a scene, which hide
-/// facets of other solids lying wholly inside them.
+/// The opaque spheres and cylinders of a scene, which hide facets of other
+/// solids lying wholly inside them. `CapForm[None]` leaves a `Cylinder`
+/// closed (see `tessellate_cylinder`), so it hides them all the same.
 fn solid_occluders(prims: &[Primitive3D]) -> Vec<SolidOccluder<'_>> {
   prims
     .iter()
@@ -19896,16 +19947,11 @@ fn solid_occluders(prims: &[Primitive3D]) -> Vec<SolidOccluder<'_>> {
           p2,
           radius,
           style,
-        } if style.opacity >= 1.0
-          && style.faces
-          && style.caps != TubeCaps::Open =>
-        {
-          OccluderShape::Cylinder {
-            p1: *p1,
-            p2: *p2,
-            radius: *radius,
-          }
-        }
+        } if style.opacity >= 1.0 && style.faces => OccluderShape::Cylinder {
+          p1: *p1,
+          p2: *p2,
+          radius: *radius,
+        },
         _ => return None,
       };
       let (center, reach) = solid_bounding_sphere(prim)?;
@@ -20011,7 +20057,6 @@ fn hidden_cylinder_caps(
     } = prim
       && style.opacity >= 1.0
       && style.faces
-      && style.caps != TubeCaps::Open
       && radius.is_finite()
       && *radius > 0.0
     {
@@ -41963,8 +42008,18 @@ mod painter_order_tests {
       verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
     let projected: Vec<_> = tris.iter().map(|t| t.projected).collect();
     let opacities = vec![1.0; verts.len()];
-    let after =
-      depth_order_edges(&verts, &projected, &opacities, &camera, true);
+    let tolerances = near_coplanar_tolerances(&verts, &tris);
+    let order = |large_only: bool| {
+      depth_order_edges(
+        &verts,
+        &projected,
+        &opacities,
+        &tolerances,
+        &camera,
+        large_only,
+      )
+    };
+    let after = order(true);
     let mut big_before = after[0].clone();
     big_before.sort_unstable();
     assert_eq!(
@@ -41975,7 +42030,7 @@ mod painter_order_tests {
     assert!(after[1].is_empty() && after[2].is_empty());
 
     // Refining every pair orders the two specks as well.
-    let all = depth_order_edges(&verts, &projected, &opacities, &camera, false);
+    let all = order(false);
     assert_eq!(all[1], vec![2]);
   }
 
@@ -42016,7 +42071,15 @@ mod painter_order_tests {
     let order_graph = |verts: &[[Point3D; 3]], tris: &[Triangle]| {
       let projected: Vec<_> = tris.iter().map(|t| t.projected).collect();
       let opacities: Vec<_> = tris.iter().map(|t| t.opacity).collect();
-      depth_order_edges(verts, &projected, &opacities, &camera, false)
+      let tolerances = near_coplanar_tolerances(verts, tris);
+      depth_order_edges(
+        verts,
+        &projected,
+        &opacities,
+        &tolerances,
+        &camera,
+        false,
+      )
     };
     let (_, components) =
       strongly_connected_components(&order_graph(&verts, &tris));
@@ -42036,8 +42099,16 @@ mod painter_order_tests {
       .collect();
     let projected: Vec<_> = tris.iter().map(|t| t.projected).collect();
     let opacities: Vec<_> = tris.iter().map(|t| t.opacity).collect();
+    let tolerances = near_coplanar_tolerances(&verts, &tris);
     let order = painter_order(
-      &verts, &projected, &depths, &opacities, &camera, None, None,
+      &verts,
+      &projected,
+      &depths,
+      &opacities,
+      &tolerances,
+      &camera,
+      None,
+      None,
     );
     let covers = |t: &[Point3D; 3], (x, y): (f64, f64)| {
       let side = |a: Point3D, b: Point3D| {
@@ -42532,6 +42603,7 @@ mod painter_order_tests {
       &projected,
       &depths,
       &vec![1.0; verts.len()],
+      &vec![near_coplanar_tolerance(&verts); verts.len()],
       &camera,
       None,
       None,
