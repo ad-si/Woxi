@@ -40932,6 +40932,50 @@ fn show_layout_at_size(
   }
 }
 
+/// `Graphics[scene]` around a finished three-dimensional scene (a
+/// `ParametricPlot3D` value, say) with the scene spelled out as its symbolic
+/// `Graphics3D[…]`, so `Show` merges it as a primitive the way it merges a
+/// scene still in that form. Without this, a scene kept only as a rendering
+/// (an empty curve plot) would be drawn as a flat two-dimensional inset, and
+/// `Show[{Graphics3D[…], Graphics[scene]}]` would lose its `Graphics3D` head
+/// depending on whether the plot happened to draw anything. Anything else,
+/// including an argument held as a symbol, comes back as it is.
+fn graphics_with_symbolic_3d_scene(arg: &Expr) -> Expr {
+  let Expr::FunctionCall { name, args } = arg else {
+    return arg.clone();
+  };
+  if name != "Graphics" || args.is_empty() {
+    return arg.clone();
+  }
+  let scene = match &args[0] {
+    rendered @ Expr::Graphics { .. } => rendered.clone(),
+    // (A call is evaluated only to see whether it is such a scene.)
+    call_expr @ Expr::FunctionCall { name: inner, .. }
+      if inner != "Graphics" && inner != "Graphics3D" =>
+    {
+      match crate::quietly(|| evaluate_expr_to_expr(call_expr)) {
+        Ok(value @ Expr::Graphics { .. }) => value,
+        _ => return arg.clone(),
+      }
+    }
+    _ => return arg.clone(),
+  };
+  match &scene {
+    Expr::Graphics {
+      is_3d: true,
+      structure: Some(structure),
+      ..
+    } if matches!(structure.as_ref(),
+      Expr::FunctionCall { name: s, .. } if s == "Graphics3D") =>
+    {
+      let mut parts = args.to_vec();
+      parts[0] = structure.as_ref().clone();
+      call(name, parts)
+    }
+    _ => arg.clone(),
+  }
+}
+
 pub fn show_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(shown) = show_layout_at_size(args)? {
     return Ok(shown);
@@ -41816,7 +41860,7 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut pending: Vec<Expr> = args.to_vec();
   let mut idx = 0;
   while idx < pending.len() {
-    let arg = pending[idx].clone();
+    let arg = graphics_with_symbolic_3d_scene(&pending[idx]);
     // If the arg is not already a Graphics/Graphics3D expression,
     // try evaluating it (e.g. it could be a variable or function call)
     let expr_owned = match &arg {
