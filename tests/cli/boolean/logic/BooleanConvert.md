@@ -75,6 +75,13 @@ $ wo 'BooleanConvert[Nand[a, b], "BFF"]'
 BooleanFunction[BDD -> {-2, 0, 2, -1, 1, 1, -1}][a, b]
 ```
 
+`"BooleanFunction"` is a longer name for the same form:
+
+```scrut
+$ wo 'BooleanConvert[Nand[a, b], "BooleanFunction"]'
+BooleanFunction[BDD -> {-2, 0, 2, -1, 1, 1, -1}][a, b]
+```
+
 `Majority` holds when more than half its arguments do:
 
 ```scrut

@@ -5139,6 +5139,8 @@ DNF from the right with `x || y` as `Implies[!x, y]` and `x && y` as
 `!Implies[x, !y]`, and `"BFF"` applies the `BooleanFunction["BDD" -> …]`
 object to the variables. All three give the right function; WL may nest or
 order them differently.
+The undocumented long name `"BooleanFunction"` is accepted as `"BFF"` (and
+`"ITE"` as `"IF"`), as published Demonstrations rely on it; also unverified.
 
 `BooleanFunction[k, n]` and `BooleanMinterms`/`BooleanMaxterms` with an integer
 variable count normalize to the opaque `BooleanFunction["BDD" -> …]` object —

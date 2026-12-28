@@ -5702,6 +5702,33 @@ mod boolean_convert_tree_and_implies_forms {
     );
   }
 
+  // "BooleanFunction" is the long name of "BFF" and "ITE" a synonym of "IF";
+  // like every form name they are case-insensitive.
+  #[test]
+  fn long_form_names_are_synonyms() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{BooleanConvert[a && !b || c, \"BooleanFunction\"] === \
+         BooleanConvert[a && !b || c, \"BFF\"], \
+         BooleanConvert[Xor[a, b], \"ite\"] === \
+         BooleanConvert[Xor[a, b], \"IF\"]}"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+    // The applied object evaluates like the expression it came from, in
+    // whatever order the variables are listed.
+    assert_eq!(
+      interpret(
+        "f = BooleanConvert[Implies[a, b] && c, \"BooleanFunction\"]; \
+         BooleanTable[f, {c, b, a}] === BooleanTable[Implies[a, b] && c, {c, b, a}]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
   // "IMPLIES" uses only Implies and Not: `x || y` is `Implies[!x, y]` and
   // `x && y` is `!Implies[x, !y]`.
   #[test]
