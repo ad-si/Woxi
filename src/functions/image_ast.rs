@@ -12161,6 +12161,145 @@ pub fn component_measurements_ast(
   Ok(Expr::List(rules.into()))
 }
 
+/// SelectComponents[m, prop, crit] keeps the components of the label matrix
+/// `m` whose measurement `prop` satisfies `crit` (a list of properties
+/// passes their values as separate arguments); every other component is set
+/// to 0 and the kept components keep their labels.
+/// SelectComponents[m, crit] applies `crit` to an association of the
+/// component's measurements, as in `#Count > 10 &`.
+/// An image is selected through its morphological components: the pixels of
+/// dropped components become 0.
+pub fn select_components_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let unevaluated = || Ok(unevaluated("SelectComponents", args));
+  if args.len() != 2 && args.len() != 3 {
+    return unevaluated();
+  }
+  if let Expr::Image {
+    width,
+    height,
+    channels,
+    data,
+    image_type,
+    color_space,
+    display_size,
+  } = &args[0]
+  {
+    let labels = crate::evaluator::evaluate_expr_to_expr(&call(
+      "MorphologicalComponents",
+      vec![args[0].clone()],
+    ))?;
+    if !matches!(labels, Expr::List(_)) {
+      return unevaluated();
+    }
+    let mut rest = vec![labels];
+    rest.extend_from_slice(&args[1..]);
+    let selected = select_components_ast(&rest)?;
+    let Expr::List(rows) = &selected else {
+      return unevaluated();
+    };
+    let ch = *channels as usize;
+    let mut out = data.as_ref().clone();
+    for (y, row) in rows.iter().enumerate() {
+      let Expr::List(cells) = row else {
+        return unevaluated();
+      };
+      for (x, c) in cells.iter().enumerate() {
+        if matches!(c, Expr::Integer(0)) {
+          let i = (y * *width as usize + x) * ch;
+          if i + ch <= out.len() {
+            out[i..i + ch].iter_mut().for_each(|v| *v = 0.0);
+          }
+        }
+      }
+    }
+    return Ok(Expr::Image {
+      width: *width,
+      height: *height,
+      channels: *channels,
+      data: std::sync::Arc::new(out),
+      image_type: *image_type,
+      color_space: *color_space,
+      display_size: *display_size,
+    });
+  }
+  let Expr::List(rows) = &args[0] else {
+    return unevaluated();
+  };
+  if !rows.iter().all(|r| matches!(r, Expr::List(_))) {
+    return unevaluated();
+  }
+  const ASSOC_PROPS: [&str; 5] =
+    ["Label", "Count", "Area", "EquivalentDiskRadius", "Centroid"];
+  let (props, crit) = if args.len() == 3 {
+    (args[1].clone(), &args[2])
+  } else {
+    let names = ASSOC_PROPS
+      .iter()
+      .map(|p| Expr::String(p.to_string()))
+      .collect::<Vec<_>>();
+    (Expr::List(names.into()), &args[1])
+  };
+  let measured = component_measurements_ast(&[args[0].clone(), props.clone()])?;
+  let Expr::List(rules) = &measured else {
+    return unevaluated();
+  };
+  let mut keep: std::collections::HashSet<i128> =
+    std::collections::HashSet::new();
+  for rule in rules {
+    let Expr::Rule {
+      pattern,
+      replacement,
+    } = rule
+    else {
+      return unevaluated();
+    };
+    let Expr::Integer(label) = pattern.as_ref() else {
+      return unevaluated();
+    };
+    let verdict = if args.len() == 2 {
+      let Expr::List(values) = replacement.as_ref() else {
+        return unevaluated();
+      };
+      let assoc = ASSOC_PROPS
+        .iter()
+        .zip(values.iter())
+        .map(|(p, v)| (Expr::String(p.to_string()), v.clone()))
+        .collect();
+      crate::functions::list_helpers_ast::apply_func_ast(
+        crit,
+        &Expr::Association(assoc),
+      )?
+    } else if let (Expr::List(_), Expr::List(values)) =
+      (&props, replacement.as_ref())
+    {
+      crate::functions::list_helpers_ast::apply_func_to_args(crit, values)?
+    } else {
+      crate::functions::list_helpers_ast::apply_func_ast(crit, replacement)?
+    };
+    if matches!(verdict, Expr::Identifier(ref s) if s == "True") {
+      keep.insert(*label);
+    }
+  }
+  let out: Vec<Expr> = rows
+    .iter()
+    .map(|row| {
+      let Expr::List(cells) = row else {
+        unreachable!()
+      };
+      let kept = cells
+        .iter()
+        .map(|c| match crate::functions::math_ast::try_eval_to_f64(c) {
+          Some(v) if v != 0.0 && keep.contains(&(v as i128)) => {
+            Expr::Integer(v as i128)
+          }
+          _ => Expr::Integer(0),
+        })
+        .collect::<Vec<_>>();
+      Expr::List(kept.into())
+    })
+    .collect();
+  Ok(Expr::List(out.into()))
+}
 /// Gray levels of an image as rows of pixels (top row first); color
 /// images use the channel mean. `None` for anything that is not an image.
 fn image_gray_matrix(e: &Expr) -> Option<Vec<Vec<f64>>> {
