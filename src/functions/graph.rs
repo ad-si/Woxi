@@ -2263,6 +2263,28 @@ fn graph_render(
       ),
     ))
   });
+  // A layout with all its vertices on one point (a lone vertex, such as
+  // the Cayley graph of a trivial group) has no extent to frame, so the
+  // automatic range would blow its marker up to fill the picture. Its
+  // markers are sized for a layout one unit across (see `auto_radius`),
+  // so the window is that unit around the point.
+  let shown_range = shown_range.or_else(|| {
+    if layout_extent > 1e-12
+      || positions.is_empty()
+      || !self_loop_pts.is_empty()
+      || matches!(vertex_render, Some(VertexRender::Func(_)))
+    {
+      return None;
+    }
+    let (cx, cy) = to_caller(positions[0]);
+    let half = (0.5 + 2.0 * vertex_radius) / coord_scale;
+    Some(rule_expr(
+      id_expr("PlotRange"),
+      Expr::List(
+        vec![pair(cx - half, cx + half), pair(cy - half, cy + half)].into(),
+      ),
+    ))
+  });
   // That window is exact, so the vertex labels — set up and to the right
   // of their markers at a fixed size — get their room as padding there.
   if let Some(padding) = image_padding {

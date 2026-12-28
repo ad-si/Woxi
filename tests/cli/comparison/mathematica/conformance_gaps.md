@@ -17126,3 +17126,16 @@ Found with seed 1115:
 - `FourierCoefficient` and `FourierSeries` are linear in what they leave
   unevaluated.
 - `Likelihood` with symbolic data is a single `Piecewise`.
+
+## Plot range of a one-point graph layout (unverified)
+
+```wolfram
+Graph[{1}, {}]
+```
+
+A layout whose vertices all coincide (a lone vertex, such as
+`CayleyGraph[AlternatingGroup[2]]`) has no extent, so Woxi frames it with a
+window one layout unit across around the point, in which the marker keeps its
+default size for a unit-wide layout (a small dot rather than a disk filling the
+picture). The exact `PlotRange` Wolfram picks for such a graph was not measured,
+as no wolframscript was available.
