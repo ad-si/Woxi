@@ -109000,3 +109000,32 @@ fn raster_cells_share_their_rounded_edges() {
     assert!((x0 + w0 - x1).abs() < 1e-6, "gap at {x0} + {w0} vs {x1}");
   }
 }
+
+mod lone_vertex_graph {
+  use super::*;
+
+  fn ellipse_rx(svg: &str) -> f64 {
+    let start = svg.find("<ellipse").expect("vertex marker");
+    let rest = &svg[start..];
+    let rx = rest.find("rx=\"").unwrap() + 4;
+    let end = rest[rx..].find('"').unwrap();
+    rest[rx..rx + end].parse().unwrap()
+  }
+
+  // A graph whose vertices all sit on one point has no extent to frame:
+  // its marker stays a small dot in the middle of the picture instead of
+  // swelling to fill it.
+  #[test]
+  fn marker_stays_small() {
+    for code in [
+      r#"ExportString[Graph[{1}, {}], "SVG"]"#,
+      r#"ExportString[CayleyGraph[AlternatingGroup[2], VertexLabels -> Placed["Name", Center]], "SVG"]"#,
+      r#"ExportString[Graph[{a}, {}, VertexCoordinates -> {{3, 7}}], "SVG"]"#,
+    ] {
+      let svg = interpret(code).unwrap();
+      let rx = ellipse_rx(&svg);
+      assert!(rx > 1.0 && rx < 20.0, "{code}: rx = {rx}");
+      assert!(svg.contains("cx=\"179.50\""), "{code}: not centered");
+    }
+  }
+}
