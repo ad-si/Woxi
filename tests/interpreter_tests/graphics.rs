@@ -78734,6 +78734,15 @@ mod cases {
     );
   }
   #[test]
+  fn transformation_function_of_empty_point_list() {
+    assert_case(r#"TranslationTransform[{1, 2}][{}]"#, r#"{}"#);
+    assert_case(r#"RotationTransform[Pi/3, {0, 0, 1}][{}]"#, r#"{}"#);
+    assert_case(
+      r#"ScalingTransform[{2, 3}] /@ {{}, {{1, 1}}}"#,
+      r#"{{}, {{2, 3}}}"#,
+    );
+  }
+  #[test]
   fn set_1() {
     assert_case(
       r#"t = TranslationTransform[{x0, y0}]"#,

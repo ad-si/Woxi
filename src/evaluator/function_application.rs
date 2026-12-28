@@ -5271,7 +5271,11 @@ fn apply_transformation_function(
   let fits = |c: &Expr| matches!(c, Expr::List(v) if v.len() == dim);
   let is_point =
     coords.len() == dim && !coords.iter().any(|c| matches!(c, Expr::List(_)));
-  if !is_point && (coords.is_empty() || !coords.iter().all(fits)) {
+  // An empty list is an empty list of points, so its image is empty too.
+  if coords.is_empty() {
+    return Ok(Expr::List(Vec::new().into()));
+  }
+  if !is_point && !coords.iter().all(fits) {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "TransformationFunction::fdim: ",
       point,
