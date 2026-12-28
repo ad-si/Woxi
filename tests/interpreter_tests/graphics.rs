@@ -10025,11 +10025,11 @@ mod graphics {
       );
     }
 
-    /// Axes crossing at an `AxesOrigin` carry their labels at the end
-    /// farther from the viewer instead of at the middle of the axis (where
-    /// all three would pile up on the crossing point).
+    /// Axes crossing at an `AxesOrigin` carry their labels at their low
+    /// end, whichever way the viewer looks, instead of at the middle of the
+    /// axis (where all three would pile up on the crossing point).
     #[test]
-    fn graphics3d_crossing_axes_are_labeled_at_their_far_ends() {
+    fn graphics3d_crossing_axes_are_labeled_at_their_low_ends() {
       let attr = |l: &str, name: &str| -> f64 {
         let key = format!("{name}=\"");
         let rest = &l[l.find(&key).unwrap() + key.len()..];
@@ -10079,19 +10079,24 @@ mod graphics {
         assert!(to_end < 25.0, "{above:?}");
         assert!(dist(*label, mx, my) > 50.0, "{above:?}");
       }
-      // Seen from above, the far end of the vertical axis is its lower
-      // one; seen from below, its upper one.
+      // The low end of the vertical axis is its lower one, seen from
+      // above as well as from below.
       let (z_axis, z_label) = above[2];
       assert!(z_label.1 > mid(z_axis).1, "{above:?}");
       let below = scene("{1.3, -2.4, -2}", ", AxesOrigin -> {0, 0, 0}");
       let (z_axis, z_label) = below[2];
-      assert!(z_label.1 < mid(z_axis).1, "{below:?}");
-      // The far end of the first axis is the one away from the viewer's
-      // side of it.
-      let right = scene("{1.3, -2.4, 2}", ", AxesOrigin -> {0, 0, 0}")[0];
-      let left = scene("{-1.3, -2.4, 2}", ", AxesOrigin -> {0, 0, 0}")[0];
-      assert!(right.1.0 < mid(right.0).0, "{right:?}");
-      assert!(left.1.0 > mid(left.0).0, "{left:?}");
+      assert!(z_label.1 > mid(z_axis).1, "{below:?}");
+      // From the default view the low end of the y axis is the one nearer
+      // the viewer, at the lower left, not its far end.
+      let (y_axis, y_label) = above[1];
+      assert!(y_label.0 < mid(y_axis).0, "{above:?}");
+      assert!(y_label.1 > mid(y_axis).1, "{above:?}");
+      // The low end of the x axis is on the left seen from the default
+      // side and on the right seen from the opposite one.
+      let front = scene("{1.3, -2.4, 2}", ", AxesOrigin -> {0, 0, 0}")[0];
+      let back = scene("{-1.3, 2.4, 2}", ", AxesOrigin -> {0, 0, 0}")[0];
+      assert!(front.1.0 < mid(front.0).0, "{front:?}");
+      assert!(back.1.0 > mid(back.0).0, "{back:?}");
       // Axes on the box edges keep their labels at the middle.
       for (s, label) in scene("{1.3, -2.4, 2}", "") {
         let to_end = dist(label, s[0], s[1]).min(dist(label, s[2], s[3]));

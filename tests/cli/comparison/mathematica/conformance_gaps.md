@@ -14128,12 +14128,15 @@ in the session).
 ### Label position of 3D axes crossing at an `AxesOrigin`
 
 With an explicit `AxesOrigin` in a `Graphics3D` (or a 3D plot), Woxi puts
-each `AxesLabel` at the end of its axis farther from the viewer, a fixed
-distance off the axis on the side of the tick marks. A saved Wolfram
-snapshot (default `ViewPoint`, `AxesOrigin -> {0, 0, 0}`) shows the labels
-at those ends and on that side, but the rule choosing the end (it could
-also be the end farther from the crossing point) and the exact offset were
-not checked against `wolframscript` (none was available in the session).
+each `AxesLabel` at the low end of its axis, a fixed distance off the axis
+on the side of the tick marks. A saved Wolfram snapshot (default
+`ViewPoint`, `AxesOrigin -> {0, 0, 0}`, `PlotRange -> 20`) shows the y label
+at the -y end, the end nearer the viewer, with the x and z labels past the
+image edges at the -x and -z ends. That rules out an earlier "end farther
+from the viewer" rule. It has not been checked
+against `wolframscript` (none was available in the session) whether views
+from other sides also keep the labels at the low ends, or what the exact
+offset is.
 
 ### `NDSolve`StateData` prints its registry index
 
