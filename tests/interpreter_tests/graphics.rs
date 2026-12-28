@@ -68849,6 +68849,34 @@ mod manipulate {
     assert_eq!(value_labels[3], "p+q");
   }
 
+  // A choice that is itself a `Setter[value, label, opts]` (a list of
+  // frameless setters) or a `Button[label, action]` shows the button's face
+  // — the setter's label, or its value when it has none — not its source,
+  // while the bound value stays the whole expression.
+  #[test]
+  fn setter_and_button_choices_show_their_faces() {
+    let expr = interpret_to_expr(
+      r#"Manipulate[First[c], {c, {Setter["a", "first\nchoice", ImageSize -> {9, 3}],
+        Setter["b", Style["second", Red]], Setter["c", Appearance -> "Frameless"],
+        Setter["d"], Button["press", Null]}}]"#,
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("well-formed manipulate");
+    let ManipulateControl::Discrete {
+      values,
+      value_labels,
+      ..
+    } = &spec.controls[0]
+    else {
+      panic!("expected a discrete control, got {:?}", spec.controls[0]);
+    };
+    assert_eq!(
+      value_labels,
+      &["first\nchoice", "second", "c", "d", "press"].map(String::from)
+    );
+    assert!(values[0].starts_with("Setter[\"a\""), "{:?}", values[0]);
+  }
+
   #[test]
   fn bare_arithmetic_setter_choices_are_typeset_as_fractions() {
     let expr =
