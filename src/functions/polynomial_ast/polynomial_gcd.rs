@@ -121,6 +121,20 @@ pub fn polynomial_gcd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return polynomial_gcd_mod(&polys, var, p);
   }
 
+  // Complex coefficients: the gcd over the Gaussian rationals
+  // (`PolynomialGCD[x^2 + 1, x + I]` is `I + x`).
+  if polys.iter().any(has_imaginary_unit) {
+    let expanded: Vec<Expr> = polys
+      .iter()
+      .map(|p| {
+        crate::evaluator::evaluate_expr_to_expr(p)
+          .map(|e| expand_and_combine(&e))
+      })
+      .collect::<Result<_, _>>()?;
+    if let Some(g) = super::mfactor::gaussian_gcd_polys(&expanded) {
+      return Ok(g);
+    }
+  }
   // Several variables: the gcd over all of them at once.
   if var_list.len() > 1 {
     let expanded: Vec<Expr> = polys

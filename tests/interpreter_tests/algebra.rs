@@ -3217,6 +3217,36 @@ mod factor_list {
 mod cancel {
   use super::*;
 
+  // A common factor with complex coefficients is a factor over the
+  // Gaussian rationals and cancels like any other.
+  #[test]
+  fn gaussian_common_factor() {
+    assert_eq!(
+      interpret("Cancel[(x^2 + y^2)/(x + I y)]").unwrap(),
+      "x - I*y"
+    );
+    assert_eq!(interpret("Cancel[(x^2 + 1)/(x + I)]").unwrap(), "-I + x");
+    assert_eq!(
+      interpret("Cancel[(a^2 + b^2) c/((a - I b) d)]").unwrap(),
+      "((a + I*b)*c)/d"
+    );
+    assert_eq!(
+      interpret(
+        "Exponent[Denominator[Together[(r + I x)/(r^2 + 2 I r x - x^2)]], r]"
+      )
+      .unwrap(),
+      "1"
+    );
+    assert_eq!(
+      interpret(
+        "Together[(u w (r + I x + z))/((-r - I x - z) (w (-r - I x - z) + \
+         (r + I x) z))]"
+      )
+      .unwrap(),
+      "(u*w)/(r*w + I*w*x - r*z + w*z - I*x*z)"
+    );
+  }
+
   // A Cancel result is evaluated, so the products in it are flat; a
   // later Cancel of an expression built from it keeps its value (the
   // rational factor nested in `Times[-1, Times[-1/432, …]]` was lost).
@@ -9065,6 +9095,36 @@ mod solve_ratnz_only_for_polynomial_systems {
 
 mod solve_parametric_system_back_substitution {
   use super::*;
+
+  // A value found by putting the others into a definition is one fraction.
+  #[test]
+  fn substituted_definition_is_combined() {
+    assert_eq!(
+      input_form("Solve[{x == a + y, y == b - x, z == x + y}, {x, y, z}]"),
+      "{{x -> (a + b)/2, y -> (-a + b)/2, z -> b}}"
+    );
+    assert_eq!(
+      input_form("Solve[{u == e - z i, u == w i, e == c}, {i, e, u}]"),
+      "{{i -> c/(w + z), e -> c, u -> (c*w)/(w + z)}}"
+    );
+  }
+
+  // The values of a linear system with complex coefficients keep no
+  // factor that cancels only formally, so parameters making it vanish
+  // give finite values instead of 0/0.
+  #[test]
+  fn complex_linear_system_values_are_cancelled() {
+    assert_eq!(
+      input_form(
+        "{i1, u2} /. First[Solve[{u1 == -e1 + (r1 + I x1) i1, \
+         u2 == e2 - (r2 + I x2) i2, i1 == i0 - i2/k, e1/e2 == k, \
+         e1 == -zm i0, u2 == zl i2}, {i0, i1, i2, e1, e2, u2}, Complexes]] \
+         /. {r1 -> 0, x1 -> 0, r2 -> 0, x2 -> 0, u1 -> 1, k -> 2, zm -> 1, \
+         zl -> 1}"
+      ),
+      "{5/4, -1/2}"
+    );
+  }
 
   fn input_form(code: &str) -> String {
     interpret(&format!("ToString[{code}, InputForm]")).unwrap()
@@ -28638,6 +28698,30 @@ mod difference_root_invalid {
 // A radical coefficient is a generator of its own, as in wolframscript
 // without `Extension`; the Euclidean steps used to compute over Q(Sqrt[5])
 // (giving x - Sqrt[5] for x^2 - 5) and swelled until Together hung.
+mod polynomial_gcd_gaussian_coefficients {
+  use super::*;
+
+  // Complex coefficients: the gcd over the Gaussian rationals, with its
+  // leading coefficient in the first quadrant.
+  #[test]
+  fn gcd_over_gaussian_rationals() {
+    assert_eq!(
+      interpret("PolynomialGCD[x^2 + y^2, x + I y]").unwrap(),
+      "x + I*y"
+    );
+    assert_eq!(
+      interpret("PolynomialGCD[x^2 + y^2, I x - y]").unwrap(),
+      "x + I*y"
+    );
+    assert_eq!(interpret("PolynomialGCD[x^2 + 1, x + I]").unwrap(), "I + x");
+    assert_eq!(
+      interpret("PolynomialGCD[x^2 + 1, x - I, x^3 + I x^2 + x + I]").unwrap(),
+      "-I + x"
+    );
+    assert_eq!(interpret("PolynomialGCD[x + I, x + 2]").unwrap(), "1");
+  }
+}
+
 mod polynomial_gcd_radical_coefficients {
   use super::*;
 

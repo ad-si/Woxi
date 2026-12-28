@@ -9544,6 +9544,15 @@ fn solve_by_substituting_definition(args: &[Expr]) -> Option<Expr> {
       rules: Box::new(sol.clone()),
     })
     .ok()?;
+    // The back-substituted definition is one rational expression, as the
+    // other solutions are (`x -> (a + b)/2`, not `a + (-a + b)/2`). Left as
+    // a sum of fractions it can also keep a factor cancelled only formally,
+    // so a parameter value making that factor vanish gives 0/0.
+    let v = if is_plain_rational_value(&v) {
+      together_expr(&v)
+    } else {
+      v
+    };
     let mut rules: Vec<Expr> = rules.to_vec();
     // The rules list the variables in the order they were asked for.
     let at = rules
@@ -9564,6 +9573,44 @@ fn solve_by_substituting_definition(args: &[Expr]) -> Option<Expr> {
     completed.push(Expr::List(rules.into()));
   }
   Some(Expr::List(completed.into()))
+}
+
+/// Whether `e` is exact and built by arithmetic with integer exponents
+/// only (any other subexpression, such as `Subscript[R, 1]`, counts as an
+/// atom), so combining it over a common denominator is a pure rewrite.
+fn is_plain_rational_value(e: &Expr) -> bool {
+  match e {
+    Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Identifier(_)
+    | Expr::Constant(_) => true,
+    Expr::Real(_) | Expr::BigFloat(..) => false,
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } => {
+      matches!(right.as_ref(), Expr::Integer(_) | Expr::BigInteger(_))
+        && is_plain_rational_value(left)
+    }
+    Expr::BinaryOp { left, right, .. } => {
+      is_plain_rational_value(left) && is_plain_rational_value(right)
+    }
+    Expr::UnaryOp { operand, .. } => is_plain_rational_value(operand),
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Plus" | "Times" | "Rational" | "Complex" => {
+        args.iter().all(is_plain_rational_value)
+      }
+      "Power" => {
+        args.len() == 2
+          && matches!(&args[1], Expr::Integer(_) | Expr::BigInteger(_))
+          && is_plain_rational_value(&args[0])
+      }
+      "Sqrt" | "Root" | "Surd" | "CubeRoot" => false,
+      _ => !crate::functions::math_ast::contains_inexact_real(e),
+    },
+    _ => false,
+  }
 }
 
 fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {

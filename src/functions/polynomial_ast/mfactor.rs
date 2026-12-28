@@ -1528,6 +1528,9 @@ pub(super) fn cancel_polynomial_gcd(
   num: &Expr,
   den: &Expr,
 ) -> Option<(Expr, Expr)> {
+  if has_imaginary_unit(num) || has_imaginary_unit(den) {
+    return cancel_gaussian_gcd(num, den);
+  }
   let (polys, gens) = exprs_to_polys(&[num.clone(), den.clone()])?;
   let [n, d] = polys.as_slice() else {
     return None;
@@ -1602,4 +1605,331 @@ pub(super) fn factor_multivariate_poly(
       .map(|(f, k)| (poly_to_expr(f, &gens), *k))
       .collect(),
   ))
+}
+
+// ─── Gaussian rational coefficients ──────────────────────────────────
+//
+// A polynomial with complex coefficients is a polynomial over Q in its
+// symbols and one more generator `j` standing for `I`, kept reduced by
+// `j^2 = -1` (so `j` appears at most to the first power). The gcd over the
+// Gaussian rationals Q(i) is a primitive remainder sequence whose divisions
+// by contents go through the conjugate: `a/c = (a conj(c))/(c conj(c))`,
+// where the norm `c conj(c)` has rational coefficients.
+
+/// The symbol standing for `I` while a polynomial is read over Q.
+const GAUSSIAN_UNIT: &str = "Woxi$GaussianI";
+
+/// Whether `e` holds an exact complex number.
+fn has_imaginary_unit(e: &Expr) -> bool {
+  match e {
+    Expr::Constant(c) | Expr::Identifier(c) => c == "I",
+    Expr::FunctionCall { name, .. } if name == "Complex" => true,
+    _ => crate::syntax::expr_children(e)
+      .into_iter()
+      .any(has_imaginary_unit),
+  }
+}
+
+/// `e` with `I` replaced by the generator `GAUSSIAN_UNIT`, or None when it
+/// has an inexact complex number.
+fn with_gaussian_generator(e: &Expr) -> Option<Expr> {
+  let j = || Expr::Identifier(GAUSSIAN_UNIT.into());
+  Some(match e {
+    Expr::Constant(c) | Expr::Identifier(c) if c == "I" => j(),
+    Expr::FunctionCall { name, args }
+      if name == "Complex" && args.len() == 2 =>
+    {
+      coeff_to_q(&args[0])?;
+      coeff_to_q(&args[1])?;
+      call(
+        "Plus",
+        vec![args[0].clone(), call("Times", vec![args[1].clone(), j()])],
+      )
+    }
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: args
+        .iter()
+        .map(with_gaussian_generator)
+        .collect::<Option<Vec<_>>>()?
+        .into(),
+    },
+    Expr::BinaryOp { op, left, right } => Expr::BinaryOp {
+      op: *op,
+      left: Box::new(with_gaussian_generator(left)?),
+      right: Box::new(with_gaussian_generator(right)?),
+    },
+    Expr::UnaryOp { op, operand } => Expr::UnaryOp {
+      op: *op,
+      operand: Box::new(with_gaussian_generator(operand)?),
+    },
+    Expr::Real(_) | Expr::BigFloat(..) => return None,
+    other => other.clone(),
+  })
+}
+
+/// The expression of a polynomial read with `with_gaussian_generator`.
+fn gaussian_poly_to_expr(p: &Poly, gens: &[Expr]) -> Option<Expr> {
+  let e = crate::syntax::substitute_variable(
+    &poly_to_expr(p, gens),
+    GAUSSIAN_UNIT,
+    &Expr::Identifier("I".into()),
+  );
+  crate::evaluator::evaluate_expr_to_expr(&e).ok()
+}
+
+/// `p` with every `j^k` rewritten as `±1` or `±j`.
+fn g_reduce(p: &Poly, j: usize) -> Poly {
+  if p.t.keys().all(|m| m[j] <= 1) {
+    return p.clone();
+  }
+  let mut r = Poly::zero(p.nv);
+  for (m, c) in &p.t {
+    let k = m[j];
+    let mut m2 = m.clone();
+    m2[j] = k % 2;
+    r.add_term(m2, if (k / 2) % 2 == 1 { c.neg() } else { c.clone() });
+  }
+  r
+}
+
+/// The complex conjugate (`j -> -j`).
+fn g_conj(p: &Poly, j: usize) -> Poly {
+  Poly {
+    nv: p.nv,
+    t: p
+      .t
+      .iter()
+      .map(|(m, c)| {
+        (m.clone(), if m[j] % 2 == 1 { c.neg() } else { c.clone() })
+      })
+      .collect(),
+  }
+}
+
+fn g_mul(a: &Poly, b: &Poly, j: usize) -> Poly {
+  g_reduce(&a.mul(b), j)
+}
+
+/// Exact division over Q(i); None when `b` does not divide `a`.
+fn g_div_exact(a: &Poly, b: &Poly, j: usize) -> Option<Poly> {
+  if b.deg(j) == 0 {
+    return a.div_exact(b);
+  }
+  let conj = g_conj(b, j);
+  g_mul(a, &conj, j).div_exact(&g_mul(b, &conj, j))
+}
+
+/// Whether `p` is a number of Q(i), free of every other generator.
+fn g_is_const(p: &Poly, j: usize) -> bool {
+  p.t
+    .keys()
+    .all(|m| m.iter().enumerate().all(|(i, &e)| i == j || e == 0))
+}
+
+/// The exponents of the one monomial (`j` aside) all terms of `p` share.
+fn g_monomial(p: &Poly, j: usize) -> Option<Mono> {
+  let mut keys = p.t.keys().map(|m| {
+    let mut m = m.clone();
+    m[j] = 0;
+    m
+  });
+  let first = keys.next()?;
+  keys.all(|m| m == first).then_some(first)
+}
+
+/// Pseudo-remainder over Q(i) with respect to `var`.
+fn g_prem(a: &Poly, b: &Poly, var: usize, j: usize) -> Poly {
+  let db = b.deg(var);
+  let lb = b.lc(var);
+  let mut r = a.clone();
+  while !r.is_zero() && r.deg(var) >= db {
+    let dr = r.deg(var);
+    let t = r.lc(var).mul(&Poly::var_pow(r.nv, var, dr - db));
+    r = g_reduce(&r.mul(&lb).sub(&t.mul(b)), j).prim();
+  }
+  r
+}
+
+/// Content over Q(i) with respect to `var`.
+fn g_content(p: &Poly, var: usize, j: usize) -> Option<Poly> {
+  let mut coeffs: Vec<Poly> = (0..=p.deg(var))
+    .map(|k| p.coeff(var, k))
+    .filter(|c| !c.is_zero())
+    .collect();
+  coeffs.sort_by_key(|c| c.t.len());
+  let mut g = Poly::zero(p.nv);
+  for c in &coeffs {
+    g = g_gcd(&g, c, j)?;
+    if g_is_const(&g, j) {
+      return Some(Poly::one(p.nv));
+    }
+  }
+  Some(g)
+}
+
+/// Greatest common divisor over the Gaussian rationals, up to a unit.
+fn g_gcd(a: &Poly, b: &Poly, j: usize) -> Option<Poly> {
+  if a.is_zero() {
+    return Some(b.prim());
+  }
+  if b.is_zero() {
+    return Some(a.prim());
+  }
+  if a.deg(j) == 0 && b.deg(j) == 0 {
+    return Some(gcd(a, b));
+  }
+  if g_is_const(a, j) || g_is_const(b, j) {
+    return Some(Poly::one(a.nv));
+  }
+  // A monomial (times a Gaussian number) shares with the other polynomial
+  // only each variable's lowest power among its terms.
+  for (mono, other) in [(a, b), (b, a)] {
+    if let Some(mut m) = g_monomial(mono, j) {
+      for om in other.t.keys() {
+        for (i, (e, &o)) in m.iter_mut().zip(om).enumerate() {
+          if i != j {
+            *e = (*e).min(o);
+          }
+        }
+      }
+      let mut g = Poly::zero(a.nv);
+      g.t.insert(m, Q::one());
+      return Some(g);
+    }
+  }
+  let var = (0..a.nv).find(|&v| v != j && (a.deg(v) > 0 || b.deg(v) > 0))?;
+  if a.deg(var) == 0 {
+    return g_gcd(a, &g_content(b, var, j)?, j);
+  }
+  if b.deg(var) == 0 {
+    return g_gcd(&g_content(a, var, j)?, b, j);
+  }
+  let (ca, cb) = (g_content(a, var, j)?, g_content(b, var, j)?);
+  let c = g_gcd(&ca, &cb, j)?;
+  let mut pa = g_div_exact(a, &ca, j)?;
+  let mut pb = g_div_exact(b, &cb, j)?;
+  if pa.deg(var) < pb.deg(var) {
+    std::mem::swap(&mut pa, &mut pb);
+  }
+  loop {
+    let r = g_prem(&pa, &pb, var, j);
+    if r.is_zero() {
+      break;
+    }
+    if r.deg(var) == 0 {
+      return Some(c);
+    }
+    pa = pb;
+    pb = g_div_exact(&r, &g_content(&r, var, j)?, j)?.prim();
+  }
+  let primitive = g_div_exact(&pb, &g_content(&pb, var, j)?, j)?;
+  Some(g_mul(&c, &primitive, j).prim())
+}
+
+/// Expanded expressions with complex coefficients → polynomials over Q in
+/// their generators and `j`, with the index of `j`.
+fn gaussian_polys(exprs: &[Expr]) -> Option<(Vec<Poly>, Vec<Expr>, usize)> {
+  let read: Vec<Expr> = exprs
+    .iter()
+    .map(|e| {
+      with_gaussian_generator(e).map(|e| super::expand::expand_and_combine(&e))
+    })
+    .collect::<Option<_>>()?;
+  let (polys, gens) = exprs_to_polys(&read)?;
+  let j = gens
+    .iter()
+    .position(|g| matches!(g, Expr::Identifier(s) if s == GAUSSIAN_UNIT))?;
+  let polys = polys.iter().map(|p| g_reduce(p, j)).collect();
+  Some((polys, gens, j))
+}
+
+/// `cancel_polynomial_gcd` for polynomials with complex coefficients: the
+/// gcd over the Gaussian rationals is divided out, as wolframscript does
+/// (`Cancel[(x^2 + y^2)/(x + I y)]` is `x - I y`).
+fn cancel_gaussian_gcd(num: &Expr, den: &Expr) -> Option<(Expr, Expr)> {
+  let (polys, gens, j) = gaussian_polys(&[num.clone(), den.clone()])?;
+  let [n, d] = polys.as_slice() else {
+    return None;
+  };
+  if n.is_zero() || d.is_zero() {
+    return None;
+  }
+  let g = g_gcd(n, d, j)?;
+  if g_is_const(&g, j) {
+    return None;
+  }
+  Some((
+    gaussian_poly_to_expr(&g_div_exact(n, &g, j)?, &gens)?,
+    gaussian_poly_to_expr(&g_div_exact(d, &g, j)?, &gens)?,
+  ))
+}
+
+/// `p` times the unit (`±1`, `±I`) that puts the coefficient of its leading
+/// monomial (`j` aside) in the first quadrant: `-I x + y` becomes `x + I y`.
+fn g_normalize_unit(p: &Poly, j: usize) -> Poly {
+  let Some(lead) = p
+    .t
+    .keys()
+    .map(|m| {
+      let mut m = m.clone();
+      m[j] = 0;
+      m
+    })
+    .max()
+  else {
+    return p.clone();
+  };
+  let part = |k: u32| {
+    let mut m = lead.clone();
+    m[j] = k;
+    p.t.get(&m).cloned().unwrap_or_else(Q::zero)
+  };
+  let (re, im) = (part(0), part(1));
+  let positive = |q: &Q| q.n.is_positive();
+  let nonnegative = |q: &Q| !q.n.is_negative();
+  let i = Poly::var_pow(p.nv, j, 1);
+  let unit = if positive(&re) && nonnegative(&im) {
+    return p.clone();
+  } else if positive(&re.neg()) && nonnegative(&im.neg()) {
+    Poly::constant(p.nv, Q::one().neg())
+  } else if positive(&im) && nonnegative(&re.neg()) {
+    // (re + im i)(-i) = im - re i
+    i.scale(&Q::one().neg())
+  } else {
+    // (re + im i) i = -im + re i
+    i
+  };
+  g_mul(p, &unit, j)
+}
+
+/// The gcd over the Gaussian rationals of expanded polynomials with complex
+/// coefficients, its leading coefficient in the first quadrant
+/// (`PolynomialGCD[x^2 + y^2, x + I y]` is `x + I y`). None when they have
+/// no complex coefficient or one is not exact.
+pub(super) fn gaussian_gcd_polys(exprs: &[Expr]) -> Option<Expr> {
+  if !exprs.iter().any(has_imaginary_unit) {
+    return None;
+  }
+  let (polys, gens, j) = gaussian_polys(exprs)?;
+  // The gcd of the rational contents times that of the primitive parts.
+  let mut content: Option<Q> = None;
+  let mut g = Poly::zero(gens.len());
+  for p in polys.iter().filter(|p| !p.is_zero()) {
+    let (unit, prim) = p.normalize();
+    let unit = Q::new(unit.n.abs(), unit.d);
+    content = Some(match content {
+      None => unit,
+      Some(c) => Q::new(
+        big_gcd(&c.n, &unit.n),
+        &c.d / big_gcd(&c.d, &unit.d) * &unit.d,
+      ),
+    });
+    g = g_gcd(&g, &prim, j)?;
+  }
+  let content = content?;
+  if g_is_const(&g, j) {
+    return Some(q_to_expr(&content));
+  }
+  gaussian_poly_to_expr(&g_normalize_unit(&g, j).scale(&content), &gens)
 }
