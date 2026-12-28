@@ -647,12 +647,19 @@ fn quadratic_spline_peaks(vals: &[f64]) -> Vec<(f64, f64)> {
 }
 
 pub fn accumulate_ast(list: &Expr) -> Result<Expr, InterpreterError> {
+  // (`Infinity` is `DirectedInfinity[1]`, an expression with one part.)
+  if matches!(list, Expr::Identifier(s) if s == "Infinity") {
+    return Ok(list.clone());
+  }
   // Determine the head to wrap the result in and the items to accumulate over.
   let (items, head): (&[Expr], Option<String>) = match list {
     Expr::List(items) => (items.as_slice(), None),
     // Rational/Complex are atoms — their internal args must not accumulate.
     Expr::FunctionCall { name, args }
-      if !crate::functions::list_helpers_ast::sorting::is_atomic_arg(list) =>
+      if name != "NumericArray"
+        && !crate::functions::list_helpers_ast::sorting::is_atomic_arg(
+          list,
+        ) =>
     {
       (args.as_slice(), Some(name.clone()))
     }
@@ -811,13 +818,27 @@ pub fn successive_ast(
   }
 }
 
+/// Applies the function of a `Scan`: the value of a `Return` that ends it.
+fn scan_step(
+  func: &Expr,
+  item: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let value = apply_func_ast(func, item)?;
+  Ok(
+    crate::evaluator::is_literal_return(&value)
+      .then(|| crate::evaluator::take_return(value)),
+  )
+}
+
 /// AST-based Scan: apply function to each element for side effects.
 /// Returns Null but evaluates function on each element.
 pub fn scan_ast(func: &Expr, list: &Expr) -> Result<Expr, InterpreterError> {
   match list {
     Expr::List(items) => {
       for item in items {
-        apply_func_ast(func, item)?;
+        if let Some(value) = scan_step(func, item)? {
+          return Ok(value);
+        }
       }
     }
     // Rational / Complex are atoms — no parts to scan over.
@@ -830,7 +851,9 @@ pub fn scan_ast(func: &Expr, list: &Expr) -> Result<Expr, InterpreterError> {
       match decompose_expr(list) {
         ExprForm::Composite { children, .. } => {
           for child in &children {
-            apply_func_ast(func, child)?;
+            if let Some(value) = scan_step(func, child)? {
+              return Ok(value);
+            }
           }
         }
         ExprForm::Atom(_) => {
@@ -857,7 +880,9 @@ pub fn scan_levelspec_ast(
   match parts {
     Expr::List(ref items) => {
       for item in items {
-        apply_func_ast(func, item)?;
+        if let Some(value) = scan_step(func, item)? {
+          return Ok(value);
+        }
       }
       Ok(null_expr())
     }
@@ -2533,6 +2558,14 @@ pub fn find_repeat_ast(all_args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("FindRepeat", all_args));
   }
   let arg = &args[0];
+  if let Some(Expr::List(counts)) = args.get(1) {
+    if counts.is_empty() {
+      return find_repeat_ast(&[arg.clone(), Expr::Integer(1)]);
+    }
+    if counts.len() > 1 {
+      return find_repeat_in_levels(all_args, arg, counts);
+    }
+  }
   let min_reps: i128 = if args.len() >= 2 {
     // `{n}` is the one-level form of `n`: the elements at level 1 (whole
     // rows of a matrix) repeat at least n times.
@@ -2570,6 +2603,79 @@ pub fn find_repeat_ast(all_args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::Association(pairs) => Expr::Association(pairs[..p].to_vec()),
     _ => unreachable!(),
   })
+}
+
+/// `FindRepeat[array, {n1, n2, …}]`: the block that tiles the array with at
+/// least `ni` repetitions along its level i.
+fn find_repeat_in_levels(
+  all_args: &[Expr],
+  array: &Expr,
+  counts: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let refused = || Ok(unevaluated("FindRepeat", all_args));
+  let spec = Expr::List(counts.to_vec().into());
+  if matches!(array, Expr::String(_)) {
+    use crate::syntax::MessagePiece;
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text(
+        "FindRepeat::inclstr: The repetition specification ".to_string(),
+      ),
+      MessagePiece::Expr(&spec),
+      MessagePiece::Text(
+        " should be a positive integer or a list of one positive integer for \
+         the string "
+          .to_string(),
+      ),
+      MessagePiece::Expr(array),
+      MessagePiece::Text(".".to_string()),
+    ]));
+    return refused();
+  }
+  let depth = match dimensions_ast(std::slice::from_ref(array)) {
+    Ok(Expr::List(ref dimensions)) if matches!(array, Expr::List(_)) => {
+      dimensions.len()
+    }
+    _ => 1,
+  };
+  if depth < counts.len() {
+    use crate::syntax::MessagePiece;
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text(
+        "FindRepeat::incl: The length of the repetition specification "
+          .to_string(),
+      ),
+      MessagePiece::Expr(&spec),
+      MessagePiece::Text(
+        " should be less than or equal to the array depth of ".to_string(),
+      ),
+      MessagePiece::Expr(array),
+      MessagePiece::Text(".".to_string()),
+    ]));
+    return refused();
+  }
+  // Each level in turn becomes the first one.
+  let levels = counts.len() as i128;
+  let cycle: Expr = Expr::List(
+    std::iter::once(levels)
+      .chain(1..levels)
+      .map(Expr::Integer)
+      .collect(),
+  );
+  let mut block = array.clone();
+  for count in counts {
+    let mut step = all_args.to_vec();
+    step[0] = block;
+    step[1] = count.clone();
+    block = find_repeat_ast(&step)?;
+    if matches!(&block, Expr::List(items) if items.is_empty()) {
+      return Ok(block);
+    }
+    block = crate::evaluator::evaluate_function_call_ast(
+      "Transpose",
+      &[block, cycle.clone()],
+    )?;
+  }
+  Ok(block)
 }
 
 /// Split the sequence into `(transient_len, period)` for FindTransientRepeat:

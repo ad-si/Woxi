@@ -128,16 +128,16 @@ mod element_data_tests {
     );
   }
 
-  // `"Symbol"` and `"AtomicSymbol"` are older names of `"Abbreviation"`.
+  // `"Symbol"` and `"AtomicSymbol"` are not properties.
   #[test]
-  fn element_data_symbol_is_the_abbreviation() {
+  fn element_data_unknown_property_stays_unevaluated() {
     clear_state();
     assert_eq!(
       interpret(
         r#"ElementData[#, "Symbol"] & /@ {"Osmium", 26, "Copernicium"}"#
       )
       .unwrap(),
-      "{Os, Fe, Cn}"
+      "{ElementData[Osmium, Symbol], ElementData[26, Symbol], ElementData[Copernicium, Symbol]}"
     );
     assert_eq!(
       interpret(r#"ElementData["Gold", "AtomicSymbol"]"#).unwrap(),
@@ -618,7 +618,6 @@ mod element_data_tests {
       "CriticalTemperature",
       "CriticalPressure",
       "ElectricalConductivity",
-      "Valence",
       "HalfLife",
       "NeutronCrossSection",
       "NeutronMassAbsorption",
@@ -631,6 +630,30 @@ mod element_data_tests {
         );
       }
     }
+  }
+}
+
+mod valence {
+  use super::*;
+
+  #[test]
+  fn element_data_valence() {
+    assert_eq!(
+      interpret(
+        r#"ElementData[#, "Valence"] & /@ {1, 2, 6, 26, 45, "Gold", 107}"#
+      )
+      .unwrap(),
+      "{1, 0, 4, 3, 6, 5, 7}"
+    );
+  }
+
+  // The heaviest elements have no valence on record.
+  #[test]
+  fn element_data_valence_unknown() {
+    assert_eq!(
+      interpret(r#"ElementData[#, "Valence"] & /@ {108, 118}"#).unwrap(),
+      "{Missing[NotAvailable], Missing[NotAvailable]}"
+    );
   }
 }
 

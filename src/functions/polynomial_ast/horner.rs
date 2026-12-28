@@ -18,13 +18,16 @@ pub fn horner_form_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       single => vec![single.clone()],
     })
   };
-  let numbers_only = specifications.iter().any(|spec| {
-    !matches!(spec, Expr::List(_))
-      && crate::functions::predicate_ast::is_numeric_q(spec)
-  });
+  // Numbers are no variables: nothing to nest.
+  if !matches!(f, Expr::List(_))
+    && specifications
+      .iter()
+      .any(crate::functions::predicate_ast::is_numeric_q)
+  {
+    return Ok(f.clone());
+  }
   let vars = given(0);
   if matches!(f, Expr::List(_))
-    || numbers_only
     || vars
       .as_ref()
       .is_some_and(|vars| vars.iter().any(|var| has_symbolic_power(f, var)))
