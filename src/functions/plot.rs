@@ -21833,6 +21833,35 @@ pub(crate) fn parse_background_option(expr: &Expr) -> Option<RGBColor> {
   })
 }
 
+/// A parsed `AspectRatio` setting of a 2D plot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum AspectRatioSpec {
+  /// A positive height/width ratio of the plotting area.
+  Ratio(f64),
+  /// `Automatic`: one unit spans the same length on both axes.
+  Automatic,
+  /// `Full`: the plotting area stretches over the whole `ImageSize`.
+  Full,
+}
+
+/// Read an `AspectRatio` option value, shared by `Plot` and the list plots
+/// so they cannot drift apart. `None` for a setting that is not understood.
+pub(crate) fn parse_aspect_ratio_option(
+  value: &Expr,
+) -> Option<AspectRatioSpec> {
+  let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
+  if let Some(r) = try_eval_to_f64(&val)
+    && r > 0.0
+  {
+    return Some(AspectRatioSpec::Ratio(r));
+  }
+  match &val {
+    Expr::Identifier(s) if s == "Automatic" => Some(AspectRatioSpec::Automatic),
+    Expr::Identifier(s) if s == "Full" => Some(AspectRatioSpec::Full),
+    _ => None,
+  }
+}
+
 /// Range/aspect overrides parsed from options and applied after all options
 /// (and the data) are known.
 #[derive(Default)]
@@ -22007,19 +22036,12 @@ pub(crate) fn apply_common_plot_option(
     "AxesOrigin" => {
       plot_opts.axes_origin = parse_axes_origin(replacement);
     }
-    "AspectRatio" => {
-      let val = evaluate_expr_to_expr(replacement)
-        .unwrap_or_else(|_| replacement.clone());
-      if let Some(r) = try_eval_to_f64(&val)
-        && r > 0.0
-      {
-        overrides.aspect_ratio = Some(r);
-      } else if matches!(&val, Expr::Identifier(s) if s == "Automatic") {
-        overrides.aspect_automatic = true;
-      } else if matches!(&val, Expr::Identifier(s) if s == "Full") {
-        plot_opts.aspect_full = true;
-      }
-    }
+    "AspectRatio" => match parse_aspect_ratio_option(replacement) {
+      Some(AspectRatioSpec::Ratio(r)) => overrides.aspect_ratio = Some(r),
+      Some(AspectRatioSpec::Automatic) => overrides.aspect_automatic = true,
+      Some(AspectRatioSpec::Full) => plot_opts.aspect_full = true,
+      None => {}
+    },
     "MaxRecursion" => {
       let val = evaluate_expr_to_expr(replacement)
         .unwrap_or_else(|_| replacement.clone());
