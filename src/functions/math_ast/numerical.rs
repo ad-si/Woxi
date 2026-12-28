@@ -4433,6 +4433,9 @@ pub fn expr_to_bigfloat(
               )
             })
         }
+        "GammaRegularized" if args.len() == 2 || args.len() == 3 => {
+          gamma_regularized_bigfloat(args, bits, rm, cc)
+        }
         // The real-valued cases of the exponential-integral family; a
         // complex value (negative argument) goes through the complex path.
         "ExpIntegralE" | "LogIntegral" | "Gamma" | "PolyLog" => {
@@ -10276,6 +10279,106 @@ fn bigfloat_erfi(
   let result = sum.mul(&factor, bits, rm);
 
   if is_negative { result.neg() } else { result }
+}
+
+/// The regularized incomplete gamma functions (P, Q) = (γ(a, z), Γ(a, z)) / Γ(a)
+/// for real a > 0 and z ≥ 0. Below the bulk (z < a + 1) P is summed from its
+/// series z^a e^−z / Γ(a + 1) · Σ z^n / ((a + 1)⋯(a + n)) and Q = 1 − P,
+/// above it Q comes from the upper incomplete gamma and P = 1 − Q, so the
+/// small one of the two never suffers from cancellation.
+fn gamma_regularized_pq_bigfloat(
+  a: &astro_float::BigFloat,
+  z: &astro_float::BigFloat,
+  bits: usize,
+  rm: astro_float::RoundingMode,
+  cc: &mut astro_float::Consts,
+) -> Option<(astro_float::BigFloat, astro_float::BigFloat)> {
+  use astro_float::BigFloat;
+  let w = bits + 64;
+  let one = BigFloat::from_i32(1, w);
+  if !a.is_positive() || z.is_negative() {
+    return None;
+  }
+  if z.is_zero() {
+    return Some((BigFloat::from_i32(0, w), one));
+  }
+  let a_plus_1 = a.add(&one, w, rm);
+  if z.cmp(&a_plus_1).is_some_and(|o| o < 0) {
+    let mut term = one.clone();
+    let mut sum = one.clone();
+    let mut denom = a_plus_1.clone();
+    for _ in 0..(20 * w) {
+      term = term.mul(z, w, rm).div(&denom, w, rm);
+      sum = sum.add(&term, w, rm);
+      if term.is_zero()
+        || matches!((sum.exponent(), term.exponent()),
+          (Some(s), Some(t)) if s - t > w as i32)
+      {
+        break;
+      }
+      denom = denom.add(&one, w, rm);
+    }
+    // z^a e^−z / Γ(a + 1), formed through its logarithm.
+    let log_prefix = z.ln(w, rm, cc).mul(a, w, rm).sub(z, w, rm);
+    let p = log_prefix
+      .exp(w, rm, cc)
+      .div(&gamma_bigfloat(&a_plus_1, w, rm, cc), w, rm)
+      .mul(&sum, w, rm);
+    let q = one.sub(&p, w, rm);
+    Some((p, q))
+  } else {
+    let (upper, im) =
+      crate::functions::math_ast::upper_incomplete_gamma_bigfloat(
+        a, z, w, rm, cc,
+      )?;
+    if !im.is_zero() {
+      return None;
+    }
+    let q = upper.div(&gamma_bigfloat(a, w, rm, cc), w, rm);
+    let p = one.sub(&q, w, rm);
+    Some((p, q))
+  }
+}
+
+/// `GammaRegularized[a, z]` = Q(a, z) and `GammaRegularized[a, z0, z1]` =
+/// Q(a, z0) − Q(a, z1) to arbitrary precision for real a > 0 and z ≥ 0. The
+/// difference is taken from the tail that keeps its accuracy.
+fn gamma_regularized_bigfloat(
+  args: &[Expr],
+  bits: usize,
+  rm: astro_float::RoundingMode,
+  cc: &mut astro_float::Consts,
+) -> Result<astro_float::BigFloat, InterpreterError> {
+  let fail = || {
+    InterpreterError::EvaluationError(
+      "N: cannot evaluate GammaRegularized[...] to arbitrary precision".into(),
+    )
+  };
+  let w = bits + 64;
+  let a = expr_to_bigfloat(&args[0], w, rm, cc)?;
+  let z0 = expr_to_bigfloat(&args[1], w, rm, cc)?;
+  let (p0, q0) =
+    gamma_regularized_pq_bigfloat(&a, &z0, bits, rm, cc).ok_or_else(fail)?;
+  let Some(z1) = args.get(2) else {
+    return Ok(q0);
+  };
+  let z1 = expr_to_bigfloat(z1, w, rm, cc)?;
+  let (p1, q1) =
+    gamma_regularized_pq_bigfloat(&a, &z1, bits, rm, cc).ok_or_else(fail)?;
+  let top = if z0.cmp(&z1).is_some_and(|o| o > 0) {
+    &z0
+  } else {
+    &z1
+  };
+  let lower = top
+    .cmp(&a.add(&astro_float::BigFloat::from_i32(1, w), w, rm))
+    .is_some_and(|o| o < 0);
+  let diff = if lower {
+    p1.sub(&p0, w, rm)
+  } else {
+    q0.sub(&q1, w, rm)
+  };
+  Ok(diff)
 }
 
 /// `ExpIntegralE[ν, z]` and `Gamma[a, z]` for real or complex arguments and
