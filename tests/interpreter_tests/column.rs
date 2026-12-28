@@ -1517,6 +1517,56 @@ mod column_visual_mode {
       .collect()
   }
 
+  /// A line in the proportional text face has no padded box to take out of
+  /// an explicit spacing: at `Spacings -> 0` the lines used to be drawn 0.64
+  /// em apart, over each other, instead of one line height.
+  #[test]
+  fn column_spacing_of_text_face_lines_does_not_overlap_them() {
+    let pitch = |code: &str| {
+      let ys = text_ys(code);
+      assert!(ys.len() >= 2, "{code}: {ys:?}");
+      ys[1] - ys[0]
+    };
+    let close = |a: f64, b: f64| (a - b).abs() < 0.15;
+    for (code, expected) in [
+      ("Column[{Text[\"a\"], Text[\"b\"]}, Center, 0]", 1.12 * 14.0),
+      (
+        "Column[{Text[\"a\"], Text[\"b\"]}, Spacings -> 0]",
+        1.12 * 14.0,
+      ),
+      ("Text[Column[{\"a\", \"b\"}, Spacings -> 0]]", 1.12 * 14.0),
+      (
+        "Column[{Text[\"a\"], Text[\"b\"]}, Spacings -> 1]",
+        2.12 * 14.0,
+      ),
+      // The leading follows each line's own size.
+      (
+        "Column[{Text[Style[\"a\", 30]], Text[Style[\"b\", 10]]}, \
+         Spacings -> 0]",
+        1.12 * 20.0,
+      ),
+    ] {
+      let p = pitch(code);
+      assert!(close(p, expected), "{code}: {p} vs {expected}");
+    }
+    // One-line text rows stack like the strings they show.
+    assert_eq!(
+      column_svg_height(
+        "Column[{Text[Row[{\"a\", \"b\"}]], Text[Row[{\"c\", \"d\"}]]}, \
+         Spacings -> 0]"
+      ),
+      column_svg_height("Column[{Text[\"ab\"], Text[\"cd\"]}, Spacings -> 0]")
+    );
+    // A nested column of text keeps clear of the line above it.
+    let flat = column_svg_height(
+      "Column[{Text[\"a\"], Text[\"b\"], Text[\"c\"]}, Spacings -> 0]",
+    );
+    let nested = column_svg_height(
+      "Column[{Text[\"a\"], Text[Column[{\"b\", \"c\"}]]}, Spacings -> 0]",
+    );
+    assert!(nested >= flat, "{nested} vs {flat}");
+  }
+
   #[test]
   fn column_spacings_pair_sets_the_vertical_gap() {
     // `Spacings -> {h, v}`: `v` is the gap between the items.

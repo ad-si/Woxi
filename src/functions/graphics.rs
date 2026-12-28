@@ -26540,6 +26540,11 @@ pub(crate) fn text_face_family() -> Expr {
 /// proportional text face, as a multiple of the font size.
 const TEXT_FACE_LINE_PITCH: f64 = 1.28;
 
+/// The height of a line of the proportional text face itself, as a multiple
+/// of the font size: `Column[{Text[a], Text[b]}, Spacings -> 0]` sets its
+/// 13 pt lines about 14.6 pt apart in the front end.
+const TEXT_FACE_LINE_HEIGHT: f64 = 1.12;
+
 /// Whether `family` names the proportional text face that
 /// [`text_face_family`] sets.
 fn is_text_face_family(family: &str) -> bool {
@@ -59147,6 +59152,7 @@ fn stacked_boxes_svg(items: Vec<Expr>, align: &str) -> Option<String> {
       text: false,
       text_line: None,
       inset_column: false,
+      text_face: false,
     };
     items.len()
   ];
@@ -59805,6 +59811,9 @@ pub struct ColumnItemKind {
   /// The item was a nested `Column` of text that insets its own lines
   /// (see [`is_inset_text_column`]).
   pub inset_column: bool,
+  /// The item was set in the proportional text face (see
+  /// [`is_in_text_face`]).
+  pub text_face: bool,
 }
 
 /// Whether `expr` (under any `Style`/`Text` wrappers) is a `Row` of plain text
@@ -59888,6 +59897,16 @@ pub(crate) fn one_line_text_row(expr: &Expr) -> Option<bool> {
       && matches!(args.first(), Some(Expr::List(items))
         if !items.is_empty() && items.iter().all(is_text_atom))
   }
+  let (core, text_face) = unwrap_text_display(expr);
+  let Expr::FunctionCall { name, args } = core else {
+    return None;
+  };
+  (name == "Row" && is_text_row(args)).then_some(text_face)
+}
+
+/// The content of `expr` under its `Style`, `Text` and form wrappers, and
+/// whether one of them sets it in the proportional text face.
+fn unwrap_text_display(expr: &Expr) -> (&Expr, bool) {
   let mut core = expr;
   let mut text_face = false;
   // A form wrapper (`TraditionalForm[Row[{…}]]`) typesets the same line of
@@ -59910,10 +59929,13 @@ pub(crate) fn one_line_text_row(expr: &Expr) -> Option<bool> {
     });
     core = first;
   }
-  let Expr::FunctionCall { name, args } = core else {
-    return None;
-  };
-  (name == "Row" && is_text_row(args)).then_some(text_face)
+  (core, text_face)
+}
+
+/// Whether the wrappers of a `Column` item set it in the proportional text
+/// face (see [`text_face_family`]).
+pub(crate) fn is_in_text_face(item: &Expr) -> bool {
+  unwrap_text_display(item).1
 }
 
 /// Whether `item` (under any `Style`/`Text` wrappers) is a `Column` that
@@ -60240,6 +60262,10 @@ fn column_layout_svg(
     })
     .collect();
   let own_inset = |i: usize| inset_columns[i];
+  let in_text_face = |i: usize| match text_items {
+    Some(kinds) => kinds.get(i).is_some_and(|k| k.text_face),
+    None => items.get(i).is_some_and(is_in_text_face),
+  };
   let col_width: f64 = cells
     .iter()
     .enumerate()
@@ -60448,12 +60474,42 @@ fn column_layout_svg(
   // Wolfram, which sets a line of text 0.93 em tall: the blank margin a
   // text box carries beyond that is taken out of the gap, so
   // `Column[{"a", "b"}, Left, 3]` has its lines 3.93 em apart.
+  // A line in the proportional text face has no padded box, only the
+  // leading of its line pitch, so just that much is taken out: with a
+  // spacing of 0 its lines are one line height apart and do not overlap.
   let text_margin = pad_y + (1.0 - 0.93) * font_size;
+  let text_face_margin =
+    |fs: f64| (TEXT_FACE_LINE_PITCH - TEXT_FACE_LINE_HEIGHT) * fs;
   let margin = |i: usize| {
     let text = text_items
       .and_then(|t| t.get(i).map(|k| k.text))
       .unwrap_or(!matches!(cells[i], Cell::Svg { picture: true, .. }));
-    if text { text_margin } else { 0.0 }
+    if !text {
+      return 0.0;
+    }
+    match &cells[i] {
+      Cell::Text(e, plain) => {
+        let (style, fs) = text_style(e, font_size);
+        let in_text_face = style
+          .font_family
+          .as_deref()
+          .map_or(*plain, is_text_face_family);
+        if in_text_face {
+          text_face_margin(fs)
+        } else {
+          pad_y + (1.0 - 0.93) * fs
+        }
+      }
+      Cell::Svg {
+        height,
+        text_line: Some(true),
+        ..
+      } => text_face_margin((*height - pad_y).max(0.0)),
+      // A nested `Column` in the text face keeps the leading of its first
+      // and last lines.
+      Cell::Svg { .. } if own_inset(i) && in_text_face(i) => 0.0,
+      Cell::Svg { .. } => text_margin,
+    }
   };
   let n = cells.len();
   // Without a stated spacing, two pictures stacked one on the other are

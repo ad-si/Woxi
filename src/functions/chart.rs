@@ -7017,8 +7017,9 @@ pub fn pie_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let w = svg_width as f64;
   let h = opts.svg_height as f64;
-  // An explicit `ImagePadding` leaves that margin around the pie, which
-  // fills the rest of the frame (automatic sides keep the default margin).
+  // An explicit `ImagePadding` leaves that margin around the plot range,
+  // which is itself wider than the pie: `ImagePadding -> None` draws the pie
+  // as large as the default does (164 of 200 pt in the front end).
   let padding = args[1..]
     .iter()
     .find_map(|o| {
@@ -7026,7 +7027,17 @@ pub fn pie_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       (name == "ImagePadding").then_some(value)
     })
     .and_then(|v| crate::functions::plot::parse_image_padding_sides(&v));
-  let default_margin = (w.min(h) / 2.0) * (33.0 / 180.0);
+  // Labels placed `"RadialOutside"` fill the room around the pie: without
+  // an `ImagePadding` that reserves it, the pie shrinks to make it, and with
+  // one the pie takes all of the rest.
+  let labels_outside = decor_label_positions
+    .iter()
+    .any(|p| p.as_deref() == Some("RadialOutside"));
+  let default_margin = if labels_outside {
+    (w.min(h) / 2.0) * (33.0 / 180.0)
+  } else {
+    0.0
+  };
   let [pad_l, pad_r, pad_b, pad_t] = padding
     .unwrap_or([None; 4])
     .map(|p| p.unwrap_or(default_margin).max(0.0));
@@ -7080,19 +7091,14 @@ pub fn pie_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       && !opts.chart_labels.is_empty());
   // wolframscript leaves a margin of ~1/6 of the half-frame around the pie,
   // so the radius is ~0.82 of the half-frame (147 on a 360x360 frame).
-  // Labels placed `"RadialOutside"` also need room around the pie, unless
-  // an explicit `ImagePadding` already reserves it.
-  let has_outside_label = padding.is_none()
-    && decor_label_positions
-      .iter()
-      .any(|p| p.as_deref() == Some("RadialOutside"));
-  let base_radius = if padding.is_some() {
-    ((w - pad_l - pad_r).min(h - pad_t - pad_b) / 2.0).max(1.0)
+  let inner = (w - pad_l - pad_r).min(h - pad_t - pad_b).max(2.0);
+  let base_radius = if padding.is_some() && labels_outside {
+    inner / 2.0
   } else {
-    (w.min(h) / 2.0) * (147.0 / 180.0)
+    (if padding.is_some() { inner } else { w.min(h) }) / 2.0 * (147.0 / 180.0)
   };
   let radius = base_radius
-    * if has_callout || has_outside_label {
+    * if has_callout || (labels_outside && padding.is_none()) {
       0.72
     } else {
       1.0

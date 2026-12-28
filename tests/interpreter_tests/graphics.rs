@@ -101953,11 +101953,38 @@ fn pie_chart_duplicate_option_first_wins() {
   assert_eq!(first, both);
 }
 
-/// An explicit `ImagePadding` leaves exactly that margin around the pie.
+/// An explicit `ImagePadding` leaves that margin around the plot range, of
+/// which the pie takes the same share as by default.
 #[test]
 fn pie_chart_image_padding_sets_radius() {
-  let svg =
-    export_svg("PieChart[{1, 2}, ImageSize -> 130, ImagePadding -> 20]");
+  let radius = |opts: &str| {
+    let svg = export_svg(&format!("PieChart[{{1, 2}}, {opts}]"));
+    let start = svg.find(" A").expect("an arc") + 2;
+    svg[start..start + svg[start..].find(',').unwrap()]
+      .parse::<f64>()
+      .unwrap()
+  };
+  let close = |a: f64, b: f64| (a - b).abs() < 0.02;
+  let share = 147.0 / 180.0;
+  let default = radius("ImageSize -> 200");
+  assert!(close(default, 100.0 * share), "{default}");
+  for none in ["None", "0", "{{0, 0}, {0, 0}}"] {
+    let r = radius(&format!("ImageSize -> 200, ImagePadding -> {none}"));
+    assert!(close(r, default), "{none}: {r}");
+  }
+  let r = radius("ImageSize -> 130, ImagePadding -> 20");
+  assert!(close(r, 45.0 * share), "{r}");
+}
+
+/// Labels outside the slices use the room an explicit `ImagePadding` leaves,
+/// so the pie fills the rest of the frame.
+#[test]
+fn pie_chart_image_padding_with_outside_labels() {
+  let svg = export_svg(
+    "PieChart[{Labeled[1, \"a\", \"RadialOutside\"], \
+     Labeled[2, \"b\", \"RadialOutside\"]}, ImageSize -> 130, \
+     ImagePadding -> 20]",
+  );
   assert!(svg.contains("A45.00,45.00"), "{svg}");
 }
 
