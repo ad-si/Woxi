@@ -1196,8 +1196,8 @@ mod graphics {
               .collect::<Vec<_>>()
           })
           .collect();
-        let lo = xs.iter().cloned().fold(f64::INFINITY, f64::min);
-        let hi = xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        let lo = xs.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         (hi - lo) / width
       };
       for plot in [
