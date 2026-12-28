@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- The points of a `Prolog` or `Epilog` on the edge of a `Graphics` plot range
+    are cut off there under `PlotRangeClipping -> True`, where they used to
+    be drawn as whole disks spilling over the frame.
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)

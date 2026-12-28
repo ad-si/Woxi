@@ -24893,9 +24893,12 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // The plot range is settled, so the Prolog's and Epilog's own primitives
   // can join now — under and over the content respectively — without
-  // having stretched the range they are placed against.
+  // having stretched the range they are placed against. Gives the indices
+  // the content's own primitives end up at, between the two layers.
   let collect_layers = |primitives: &mut Vec<Primitive>,
-                        errors: &mut Vec<String>| {
+                        errors: &mut Vec<String>|
+   -> std::ops::Range<usize> {
+    let mut content = 0..primitives.len();
     if let Some(under) = &prolog {
       let mut under_prims = Vec::new();
       collect_primitives(
@@ -24904,16 +24907,19 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         &mut under_prims,
         errors,
       );
+      content = under_prims.len()..under_prims.len() + content.end;
       under_prims.append(primitives);
       *primitives = under_prims;
     }
     if let Some(over) = &epilog {
       collect_primitives(over, &mut StyleState::default(), primitives, errors);
     }
+    content
   };
-  let ((), layers_need_frame) = with_coord_mode(CoordMode::Pending, || {
-    collect_layers(&mut primitives, &mut errors);
-  });
+  let (mut content_range, layers_need_frame) =
+    with_coord_mode(CoordMode::Pending, || {
+      collect_layers(&mut primitives, &mut errors)
+    });
   needs_frame |= layers_need_frame;
 
   // The data's own shape, before the drawing size rounds it.
@@ -25372,7 +25378,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     with_coord_mode(CoordMode::Known(frame), || {
       let mut style = base_collect_style.clone();
       collect_primitives(&content, &mut style, &mut primitives, &mut errors);
-      collect_layers(&mut primitives, &mut errors);
+      content_range = collect_layers(&mut primitives, &mut errors);
     });
   }
 
@@ -25758,8 +25764,12 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     // A point is drawn whole wherever its center lies in the clipped
     // area: the disk of one sitting on the edge of the plot range reaches
-    // past the frame instead of being cut in half there.
-    let edge_points = if clip_primitives {
+    // past the frame instead of being cut in half there. The points of a
+    // `Prolog` or `Epilog` are cut off at the edge like the layer's other
+    // primitives; only a front-end marker (a `Locator`) stays whole there.
+    let whole_at_edge = content_range.contains(&prim_index)
+      || matches!(prim, Primitive::MarkerPrim { .. });
+    let edge_points = if clip_primitives && whole_at_edge {
       split_edge_points(
         prim,
         &bb,

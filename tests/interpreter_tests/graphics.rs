@@ -653,6 +653,37 @@ mod graphics {
       assert_eq!(whole.matches("<circle").count(), 1, "{svg}");
     }
 
+    /// The points of a `Prolog` or `Epilog` are cut off at the edge of a
+    /// clipped plot range, while the content's own point there stays whole
+    /// and so does a `Locator` marker in the `Epilog`.
+    #[test]
+    fn prolog_and_epilog_points_on_the_plot_range_edge_are_clipped() {
+      let picture = |layers: &str| {
+        export_svg(&format!(
+          "Graphics[{{PointSize[0.1], Point[{{2, 1}}]}}, Frame -> True, \
+           PlotRange -> {{{{0, 2}}, {{0, 2}}}}, {layers}, \
+           PlotRangeClipping -> True]"
+        ))
+      };
+      let layer = "{PointSize[0.1], Point[{0, 0}], Point[{{2, 2}, {1, 1}}]}";
+      for layers in [
+        format!("Epilog -> {layer}"),
+        format!("Prolog -> {layer}"),
+        // `Scaled` coordinates have the primitives collected a second time.
+        format!("Prolog -> {layer}, Epilog -> Point[Scaled[{{0, 1}}]]"),
+      ] {
+        let svg = picture(&layers);
+        let (clipped, whole) = clipped_and_whole(&svg);
+        let expected = if layers.contains("Scaled") { 4 } else { 3 };
+        assert_eq!(clipped.matches("<circle").count(), expected, "{svg}");
+        assert_eq!(whole.matches("<circle").count(), 1, "{svg}");
+      }
+
+      let svg = picture("Epilog -> Locator[{0, 1}]");
+      let (clipped, _) = clipped_and_whole(&svg);
+      assert!(!clipped.contains("<circle"), "{svg}");
+    }
+
     /// A `Locator` sitting on the edge of an explicit plot range shows its
     /// whole marker, while one well inside and one centered past the range
     /// stay in the clipped group.
