@@ -87,7 +87,8 @@ pub fn register_entity_expr_label(
 }
 
 /// The `(label, type description)` a notebook displayed `entity` under, if
-/// it is an `Entity["type", name]` some parsed notebook showed as an icon.
+/// it is an `Entity["type", name]` some parsed notebook showed as an icon;
+/// otherwise, for a country of the bundled knowledge base, its common name.
 pub fn entity_label(entity: &Expr) -> Option<(String, String)> {
   let Expr::FunctionCall { name, args } = entity else {
     return None;
