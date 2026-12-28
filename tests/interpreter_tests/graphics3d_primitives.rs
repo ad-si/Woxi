@@ -1640,6 +1640,25 @@ mod line_depth_offset {
     assert_eq!(covered, total, "{s}");
   }
 
+  /// The offset shrinks with the depth the scene takes up along the line
+  /// of sight: in a flat scene seen face-on, a thin rod lying across a line
+  /// hides it, however large the `PlotRange` around them. Regression: the
+  /// offset was a fixed fraction of the plot box diagonal, so a large box
+  /// lifted the line over every rod of a flat ring seen from above.
+  #[test]
+  fn line_under_a_thin_rod_of_a_flat_scene_stays_hidden() {
+    let s = svg(
+      "Graphics3D[{Red, Line[{{-2, 0, 0}, {2, 0, 0}}], \
+       White, Cylinder[{{0, -2, 0}, {0, 2, 0}}, 0.1]}, \
+       ViewPoint -> {0, 0, 4}, ViewAngle -> Pi/12, \
+       PlotRange -> {{-6, 6}, {-6, 6}, {-6, 6}}, Boxed -> False]",
+    );
+    let (covered, total) = red_pieces_covered(&s);
+    assert!(total > 0, "{s}");
+    assert!(covered > 0, "{s}");
+    assert!(covered < total, "{s}");
+  }
+
   /// A profile curve along the edge of its surface of revolution, cut
   /// through by a disk it dips into, is drawn over both.
   #[test]

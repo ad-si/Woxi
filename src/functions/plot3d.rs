@@ -1497,6 +1497,42 @@ const OUTLINE_HALO_PX: f64 = 0.75;
 /// disks, and hidden where it lies deeper.
 const LINE_DEPTH_OFFSET: f64 = 1.5e-2;
 
+/// The most a line is lifted toward the viewer, as a fraction of the depth
+/// the contents of the scene take up along the line of sight (see
+/// `line_depth_offset`).
+const LINE_CONTENT_DEPTH_OFFSET: f64 = 0.1;
+
+/// How far toward the viewer `line_draw_slots` lifts the lines of a scene
+/// whose displayed box spans `box_ranges` and whose contents span
+/// `content`, seen from the direction `toward`: `LINE_DEPTH_OFFSET` of the
+/// box diagonal, but no more than `LINE_CONTENT_DEPTH_OFFSET` of the depth
+/// the contents (inside the box) take up along the line of sight. The
+/// Wolfram front end fits its depth range to the scene, so the offset
+/// shrinks with a shallow scene: a flat ring of thin rods seen face-on in a
+/// large `PlotRange` hides the lines running under its rods, while the edge
+/// of a panel sunk a little into a rod along it still shows over the rod.
+fn line_depth_offset(
+  box_ranges: [(f64, f64); 3],
+  content: [(f64, f64); 3],
+  toward: [f64; 3],
+) -> f64 {
+  let box_sides = box_ranges.map(|(lo, hi)| (hi - lo).max(0.0));
+  let diagonal = v_len(box_sides);
+  let sides: [f64; 3] = std::array::from_fn(|i| {
+    let (lo, hi) = content[i];
+    let (blo, bhi) = box_ranges[i];
+    let (lo, hi) = (lo.max(blo), hi.min(bhi));
+    if lo.is_finite() && hi.is_finite() {
+      (hi - lo).max(0.0)
+    } else {
+      box_sides[i]
+    }
+  });
+  let len = v_len(toward).max(1e-300);
+  let depth: f64 = (0..3).map(|i| sides[i] * (toward[i] / len).abs()).sum();
+  (LINE_DEPTH_OFFSET * diagonal).min(LINE_CONTENT_DEPTH_OFFSET * depth)
+}
+
 /// The most a line is lifted (see `line_draw_slots`) over a translucent
 /// face, or a translucent line over any face, as a fraction of the face's
 /// shortest edge: enough for a curve on a finely faceted translucent
@@ -25585,6 +25621,13 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     + (z3_max - z3_min).powi(2))
   .sqrt()
     * 1e-3;
+  // The depth offset toward the viewer lines (and the outlines of opaque
+  // polygons) are drawn with (see `line_draw_slots`).
+  let line_depth_lift = line_depth_offset(
+    [(x3_min, x3_max), (y3_min, y3_max), (z3_min, z3_max)],
+    primitives_extent(&prims),
+    camera.view_frame().toward,
+  );
   {
     // Lines sit exactly on the surfaces they outline, so nudge them
     // toward the viewer by a fraction of the scene size: a face's own
@@ -25594,7 +25637,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // viewer of about this fraction of the scene: a curve dipping a
     // little under the surfaces around it (by up to about a hundredth of
     // the box diagonal) is still drawn over them.
-    let line_lift = depth_quantum * 1e3 * LINE_DEPTH_OFFSET;
+    let line_lift = line_depth_lift;
     const LINE_SUBDIVISIONS: usize = 8;
     // The on-screen length (px) a segment's pieces are cut to (shorter
     // segments are not cut), and the most pieces one segment is cut into.
@@ -26073,7 +26116,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         owners,
         &camera,
         OUTLINE_HALO_PX / scale.abs().max(1e-300),
-        depth_quantum * 1e3 * LINE_DEPTH_OFFSET,
+        line_depth_lift,
       )
     };
     let placed = place_outlines(&outline_segs, &outline_owners);

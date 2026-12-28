@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- A `Line` in a shallow `Graphics3D` scene is lifted toward the viewer by
+    no more than a tenth of the scene's depth along the line of sight, so
+    lines running under thin rods of a flat scene seen face-on stay hidden
+    under them, as in Wolfram, even inside a large `PlotRange`.
 - `PadeApproximant` evaluates at orders where several approximants coincide
     (`PadeApproximant[Cos[x], {x, 0, {3, 3}}]`), for symbolic coefficients
     and about logarithmic singularities. `Series` expands `BesselY` and
