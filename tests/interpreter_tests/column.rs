@@ -1187,6 +1187,54 @@ mod column_visual_mode {
     }
   }
 
+  /// Regression: a `Column` item that is one word wider than its sized
+  /// `Pane` (a long base sequence) ran past the pane's edge and was cut
+  /// off; it breaks at the edge, as the FrontEnd does, while items that
+  /// fit and prose with spaces keep breaking at word boundaries.
+  #[test]
+  fn sized_pane_breaks_overlong_word_of_column_item() {
+    clear_state();
+    for pane in [
+      "Pane[Column[{\"in\", StringJoin[Table[\"ACGT\", 16]]}, \
+       Alignment -> Center], {200, 100}, Alignment -> Center]",
+      "Pane[Column[{\"in\", StringJoin[Table[\"0123456789\", 7]]}], \
+       {150, 100}]",
+    ] {
+      let svg = interpret(&format!("ExportString[{pane}, \"SVG\"]")).unwrap();
+      let texts: Vec<&str> = svg
+        .split("<text")
+        .skip(1)
+        .map(|t| &t[t.find('>').unwrap() + 1..t.find("</text>").unwrap()])
+        .collect();
+      assert_eq!(texts[0], "in", "{svg}");
+      let pieces = &texts[1..];
+      assert!(pieces.len() > 1, "{svg}");
+      // Every line fits the pane at the 14 pt monospace advance.
+      let mono = 14.0 * 0.6;
+      let width: f64 = if pane.contains("200") { 200.0 } else { 150.0 };
+      assert!(
+        pieces
+          .iter()
+          .all(|p| p.chars().count() as f64 * mono <= width),
+        "{pieces:?}"
+      );
+      // Nothing of the word is lost.
+      let joined: String = pieces.concat();
+      let expected = if pane.contains("ACGT") {
+        "ACGT".repeat(16)
+      } else {
+        "0123456789".repeat(7)
+      };
+      assert_eq!(joined, expected, "{svg}");
+    }
+    // A short item still keeps its line.
+    let svg = interpret(
+      "ExportString[Pane[Column[{\"a b\", \"c\"}], {150, 100}], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains(">a b</text>"), "{svg}");
+  }
+
   /// Regression: the lines a `Pane` broke its text into were inset from its
   /// left edge, while text fitting on one line starts at the edge.
   #[test]
