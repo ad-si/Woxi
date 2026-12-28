@@ -7535,6 +7535,69 @@ mod grid_item_style_tests {
   }
 
   #[test]
+  fn test_font_fallback_skips_unflagged_monospace_faces() {
+    // A bold sans label with a character the embedded face lacks ("∴ side
+    // length = …") must not fall back to a typewriter face whose font
+    // doesn't flag itself fixed-pitch (FreeMono): usvg then redraws the
+    // whole run in it, wider than the layout measured.
+    use resvg::usvg::FontFamily;
+    use resvg::usvg::fontdb::{Database, Style};
+    use woxi::functions::image_ast::generic_family_of;
+    let mut db = Database::new();
+    db.load_system_fonts();
+    woxi::functions::image_ast::load_embedded_fonts(&mut db);
+    let is_mono_name = |face: &resvg::usvg::fontdb::FaceInfo| {
+      face
+        .families
+        .iter()
+        .any(|(n, _)| generic_family_of(n) == FontFamily::Monospace)
+    };
+    let has_char = |face: &resvg::usvg::fontdb::FaceInfo, c: char| {
+      db.with_face_data(face.id, |data, index| {
+        ttf_parser::Face::parse(data, index)
+          .ok()
+          .and_then(|f| f.glyph_index(c))
+          .is_some()
+      })
+      .unwrap_or(false)
+    };
+    let base = db
+      .faces()
+      .find(|f| {
+        f.families
+          .iter()
+          .any(|(n, _)| n == "Atkinson Hyperlegible Next")
+          && f.weight.0 == 700
+          && f.style == Style::Normal
+      })
+      .expect("embedded bold sans face")
+      .id;
+    for c in ['\u{2234}', '\u{2248}', 'ρ'] {
+      // Only meaningful where a proportional face could serve instead.
+      let proportional_exists = db.faces().any(|f| {
+        f.style == Style::Normal
+          && !f.monospaced
+          && !is_mono_name(f)
+          && f.id != base
+          && has_char(f, c)
+      });
+      if !proportional_exists {
+        continue;
+      }
+      let mut shared = std::sync::Arc::new(db.clone());
+      let resolver = woxi::functions::image_ast::font_resolver();
+      let chosen = (resolver.select_fallback)(c, &[base], &mut shared)
+        .expect("a fallback face");
+      let face = shared.face(chosen).unwrap();
+      assert!(
+        !face.monospaced && !is_mono_name(face),
+        "{c:?} fell back to a monospace face: {:?}",
+        face.families
+      );
+    }
+  }
+
+  #[test]
   fn test_generic_family_of_named_fonts() {
     use resvg::usvg::FontFamily;
     use woxi::functions::image_ast::generic_family_of;
