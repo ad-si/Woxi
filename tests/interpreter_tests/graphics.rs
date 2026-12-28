@@ -100994,15 +100994,15 @@ fn polygon_extent(svg: &str) -> (f64, f64) {
   (x1 - x0, y1 - y0)
 }
 
-/// Inside a `Manipulate` frame, a surface left to its automatic range
-/// (`PlotRange -> All` included) is framed by the sphere that just encloses
-/// the surface — as `Graphics3D` frames such a scene — not by the sphere
-/// through the corners of its box. Regression: a Demonstration's flat
-/// spiral shell at `ImageSize -> {450, 350}` was drawn 197 px wide where
-/// Wolfram's snapshot has it 327 px wide (now 315 px), and once the box
-/// outline reached past the sphere the picture was squashed vertically.
+/// Inside a `Manipulate` frame, a surface asked for `PlotRange -> All` is
+/// framed by the sphere that just encloses the surface — as `Graphics3D`
+/// frames such a scene — not by the sphere through the corners of its box.
+/// Regression: a Demonstration's flat spiral shell at
+/// `ImageSize -> {450, 350}` was drawn 197 px wide where Wolfram's snapshot
+/// has it 327 px wide (now 315 px), and once the box outline reached past
+/// the sphere the picture was squashed vertically.
 #[test]
-fn manipulate_frame_fits_an_automatic_range_surface_by_its_contents() {
+fn manipulate_frame_fits_an_all_range_surface_by_its_contents() {
   // A flat ring: a 6 × 6 × 2 box whose corners lie far outside the ring.
   let plot = |opts: &str| {
     format!(
@@ -101014,9 +101014,8 @@ fn manipulate_frame_fits_an_automatic_range_surface_by_its_contents() {
   };
   let framed =
     |opts: &str| woxi::with_manipulate_frame(|| export_svg(&plot(opts)));
-  let automatic = framed("");
-  assert_eq!(framed(", PlotRange -> All"), automatic);
-  assert_eq!(framed(", PlotRange -> Automatic"), automatic);
+  let automatic = framed(", PlotRange -> All");
+  assert_eq!(framed(", PlotRange -> Full"), automatic);
   // A pinned range and an explicit `SphericalRegion -> True` keep the
   // sphere around the box, which draws the ring distinctly smaller.
   let (width, height) = polygon_extent(&automatic);
@@ -101038,6 +101037,53 @@ fn manipulate_frame_fits_an_automatic_range_surface_by_its_contents() {
   );
   // `SphericalRegion -> False` still turns the sphere framing off.
   assert_eq!(framed(", SphericalRegion -> False"), export_svg(&plot("")));
+}
+
+/// Inside a `Manipulate` frame, a surface left to the default `PlotRange`
+/// is framed by the sphere through the corners of its box, which fills the
+/// whole picture: without the margin an explicit `SphericalRegion -> True`
+/// leaves (see `AUTO_PADDED_SPHERE_SPAN`) and without shrinking to the
+/// sphere around the surface that `PlotRange -> All` asks for. Regression:
+/// Wolfram's snapshots of a Demonstration's unboxed twisted bands at
+/// `ImageSize -> {400, 400}` draw them 225–239 px wide, where Woxi drew
+/// them 320–373 px wide.
+#[test]
+fn manipulate_frame_fits_a_default_range_surface_by_its_box_sphere() {
+  let plot = |r: &str, a: &str, opts: &str| {
+    format!(
+      "ParametricPlot3D[{{({r} + s Cos[{a} t]) Cos[t], ({r} + s Cos[{a} t]) \
+       Sin[t], s Sin[{a} t]}}, {{s, -1, 1}}, {{t, 0, 2 Pi}}, Mesh -> False, \
+       PlotPoints -> 32, ImageSize -> {{400, 400}}, Boxed -> False, \
+       Axes -> False{opts}]"
+    )
+  };
+  let framed = |r: &str, a: &str, opts: &str| {
+    woxi::with_manipulate_frame(|| {
+      polygon_extent(&export_svg(&plot(r, a, opts)))
+    })
+  };
+  for (r, a, wolfram_width, wolfram_height) in [
+    ("0.95", "1/2", 225.0, 217.0),
+    ("1.08", "4", 227.0, 185.0),
+    ("-1.84", "3.3", 239.0, 181.0),
+    ("1.52", "3.17", 236.0, 176.0),
+  ] {
+    let (width, height) = framed(r, a, "");
+    assert!(
+      (width / wolfram_width - 1.0).abs() < 0.03
+        && (height / wolfram_height - 1.0).abs() < 0.03,
+      "R = {r}, a = {a}: {width} x {height}"
+    );
+    // `PlotRange -> Automatic` is the default.
+    assert_eq!(framed(r, a, ", PlotRange -> Automatic"), (width, height));
+    // An explicit `SphericalRegion -> True` keeps a margin around the
+    // same sphere.
+    let (sphere_width, _) = framed(r, a, ", SphericalRegion -> True");
+    assert!(
+      (width / sphere_width - 1.1).abs() < 0.02,
+      "R = {r}, a = {a}: {width} vs {sphere_width}"
+    );
+  }
 }
 
 /// `ImagePadding` keeps a surface plot's scene out of a band around the
