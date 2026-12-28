@@ -618,6 +618,31 @@ mod sampling {
       evaluations("Plot[Sqrt[x], {x, -10, 1}, EvaluationMonitor :> Sow[x]]");
     assert!(n < 150, "{n} evaluations");
   }
+
+  // A recursive periodic extension never terminates exactly where it
+  // reaches the edge of its base interval (`Abs[x] == 1`); the sampler
+  // lands there while bisecting the jump. That one sample is skipped,
+  // instead of the whole plot giving way to `TerminatedEvaluation`.
+  #[test]
+  fn sample_past_recursion_limit_is_skipped() {
+    let lines = interpret(
+      "h[x_] := If[Abs[x] < 1, x, h[x - 2 Sign[x]]]; \
+       g = Plot[{h[x - 0.25] + h[x + 0.25], h[x + 0.5]}, {x, 0, 1}]; \
+       {Head[g], Length[Cases[g, _Line, Infinity]] >= 2, \
+        Min[Length /@ Cases[g, Line[p_] :> p, Infinity]] > 5}",
+    )
+    .unwrap();
+    assert_eq!(lines, "{Graphics, True, True}");
+    // The evaluation goes on afterwards.
+    assert_eq!(
+      interpret(
+        "h[x_] := If[Abs[x] < 1, x, h[x - 2 Sign[x]]]; \
+         Plot[h[x + 0.25], {x, 0, 1}]; 1 + 1"
+      )
+      .unwrap(),
+      "2"
+    );
+  }
 }
 
 // WL 15 draws the axes of a framed plot as hairlines through the origin,

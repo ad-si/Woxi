@@ -16163,6 +16163,28 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     assert!(state.graphics_handle.is_some(), "re-render at the limit");
   }
 
+  /// `LocatorAutoCreate -> {All, {min, max}}` bounds the count the same way.
+  #[test]
+  fn locator_auto_create_all_with_range_bounds_the_count() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[Graphics[{Point[pts]}, PlotRange -> {{0, 1}, {-2, 2}}], \
+       {{pts, {{1/2, 1}}}, {0, -2}, {1, 2}, Locator, \
+       LocatorAutoCreate -> {All, {1, 10}}}]",
+    )
+    .unwrap();
+    let mut state = manipulate::ManipulateState::from_expr(&expr).unwrap();
+    assert!(matches!(
+      &state.controls[0],
+      manipulate::ControlState::Locator {
+        auto_create: true,
+        point_limits: (1, 10),
+        ..
+      }
+    ));
+    // The lone point is the lower limit.
+    assert!(!state.controls[0].remove_locator_point(0));
+  }
+
   /// A `LocatorAutoCreate` locator that starts with no points is a list
   /// the user grows point by point, not a single point waiting to be
   /// placed: adding twice binds two points, and removing them all binds

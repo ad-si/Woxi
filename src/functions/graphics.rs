@@ -66836,7 +66836,8 @@ const UNBOUNDED_POINT_LIMITS: (usize, usize) = (0, usize::MAX);
 /// disables it.
 ///
 /// `True`, `Automatic` and `All` leave the count unbounded, `{min, max}`
-/// keeps it within that range, and a bare positive integer caps it.
+/// keeps it within that range (so does `{All, {min, max}}`), and a bare
+/// positive integer caps it.
 fn locator_auto_create_limits(option: &Expr) -> Option<(usize, usize)> {
   let (Expr::Rule {
     pattern,
@@ -66870,6 +66871,18 @@ fn locator_auto_create_limits(option: &Expr) -> Option<(usize, usize)> {
     }
     Expr::List(bounds) => match bounds.as_slice() {
       [] => None,
+      // `{All, {min, max}}`: create and delete freely, within the bounds.
+      [Expr::Identifier(mode), Expr::List(range)]
+        if matches!(mode.as_str(), "True" | "Automatic" | "All") =>
+      {
+        match range.as_slice() {
+          [lo, hi] => match (bound(lo), bound(hi)) {
+            (Some(lo), Some(hi)) if lo <= hi => Some((lo, hi)),
+            _ => Some(UNBOUNDED_POINT_LIMITS),
+          },
+          _ => Some(UNBOUNDED_POINT_LIMITS),
+        }
+      }
       [lo, hi] => match (bound(lo), bound(hi)) {
         (Some(lo), Some(hi)) if lo <= hi => Some((lo, hi)),
         _ => Some(UNBOUNDED_POINT_LIMITS),
