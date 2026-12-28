@@ -23692,14 +23692,11 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `ViewPoint -> {0, 0, 1}`, spans about 110 units of the picture, as the
   // outline fit does (sphere framing would span 204).
   // A scene that is one cell of a `Grid`, `Row`, `Column` or list rather
-  // than a picture of its own keeps the outline fit: Wolfram's snapshot of
-  // a Demonstration's `Grid` of two unboxed scenes pinned to a 24 × 24 × 10
-  // `PlotRange` at `ImageSize -> {290, 290}`, seen from `ViewPoint ->
-  // {0, 0, 6}`, draws the 24 units about 250 px wide, as the outline fit
-  // below their `PlotLabel` does (sphere framing would span 180). The
-  // layout draws such a cell again (see `outline_fitted_cell_svg`),
-  // unless it is a `Manipulate` frame's pinned scene seen from the default
-  // camera (see `pinned_frame_at_default_size`), which keeps its sphere.
+  // than a picture of its own keeps the outline fit. The layout draws such
+  // a cell again (see `outline_fitted_cell_svg`), unless it is a
+  // `Manipulate` frame's pinned scene seen from the default camera (see
+  // `pinned_frame_at_default_size`) or a pinned scene seen straight down a
+  // coordinate axis (see `axis_pinned_view`), which keep their sphere.
   // An elongated box around an automatic range keeps the outline fit when
   // it is seen from an explicit but distant `ViewPoint` (see
   // `DISTANT_VIEW_POINT`), as it does under the default camera (see
@@ -23794,6 +23791,17 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && plot_range.is_some()
     && (!explicit_view_point
       || (!show_box && !axis_view_point && !long_pinned_box));
+  // A pinned scene seen from a finite point straight down a coordinate
+  // axis keeps its sphere framing as a cell of a layout too: Wolfram's
+  // four snapshots of a Demonstration's `Grid` of two unboxed scenes
+  // pinned to a 24 × 24 × 10 `PlotRange` at `ImageSize -> {290, 290}`,
+  // seen from `ViewPoint -> {0, 0, 6}`, draw the 24 units about 180 px
+  // wide below their `PlotLabel`, as the sphere framing does (the outline
+  // fit spans 253 px), like the folding prism above on its own.
+  let axis_pinned_view = axis_view_point
+    && !view_point_at_infinity
+    && plot_range.is_some()
+    && !long_pinned_box;
   let explicitly_framed = !distant_pinned_unboxed_view
     && ((plot_range.is_some() && !elongated_pinned_range)
       || (explicit_view_point && !elongated_automatic_range));
@@ -27045,9 +27053,11 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `ImageSize -> {250, 300}` next to two plots draw the box about 185 px
   // wide, as the sphere framing does (the outline fit would draw it 242 px
   // wide). The layout cells that keep the outline fit are aimed from an
-  // explicit `ViewPoint`.
+  // explicit `ViewPoint` that does not look straight down an axis (see
+  // `axis_pinned_view`).
   if automatic_sphere
     && !pinned_frame_at_default_size
+    && !axis_pinned_view
     && let Expr::Graphics { svg, .. } = &result
   {
     AUTOMATIC_SPHERE_FRAMED.with_borrow_mut(|keys| {

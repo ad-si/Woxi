@@ -100167,17 +100167,15 @@ fn elongated_pinned_3d_range_under_the_default_camera_fits_its_outline() {
   assert_eq!(scene(compact, ""), scene(compact, on));
 }
 
-/// Regression: an unboxed scene of fixed size with a pinned `PlotRange` or
-/// an explicit `ViewPoint` that is a cell of a `Grid`, `Row`, `Column` or
-/// list keeps the outline fit, also inside a `Manipulate` frame. Wolfram's
-/// snapshot of a Demonstration's `Grid` of two such scenes (a 24 × 24 × 10
-/// range seen from `{0, 0, 6}` at `ImageSize -> {290, 290}`) draws them
-/// about 1.4× as large as the sphere framing Woxi gave them.
+/// Regression: an unboxed scene of fixed size with a pinned `PlotRange`,
+/// aimed from a skew `ViewPoint`, that is a cell of a `Grid`, `Row`,
+/// `Column` or list keeps the outline fit, also inside a `Manipulate`
+/// frame, while the same scene on its own is framed by its sphere.
 #[test]
 fn pinned_3d_scene_in_a_layout_cell_fits_its_outline() {
   let scene = |extra: &str| {
     format!(
-      "Graphics3D[{{Line[{{{{-12, 0, 0}}, {{12, 0, 0}}}}],        Line[{{{{0, -12, 0}}, {{0, 12, 0}}}}]}}, Boxed -> False,        PlotRange -> {{{{-12, 12}}, {{-12, 12}}, {{-5, 5}}}},        ViewPoint -> {{0, 0, 6}}, ImageSize -> {{290, 290}}{extra}]"
+      "Graphics3D[{{Line[{{{{-12, 0, 0}}, {{12, 0, 0}}}}],        Line[{{{{0, -12, 0}}, {{0, 12, 0}}}}]}}, Boxed -> False,        PlotRange -> {{{{-12, 12}}, {{-12, 12}}, {{-5, 5}}}},        ViewPoint -> {{1, -2, 3}}, ImageSize -> {{290, 290}}{extra}]"
     )
   };
   // On its own the scene is still framed by its sphere.
@@ -100218,6 +100216,48 @@ fn pinned_3d_scene_in_a_layout_cell_fits_its_outline() {
   };
   assert_eq!(held(""), held(", SphericalRegion -> False"));
   assert_ne!(held(""), held(", SphericalRegion -> True"));
+}
+
+/// Regression: an unboxed scene of fixed size pinned by a `PlotRange` and
+/// seen from a finite point straight down a coordinate axis keeps its
+/// sphere framing as a cell of a layout. Wolfram's four snapshots of a
+/// Demonstration's `Grid` of two such scenes (a 24 × 24 × 10 range seen
+/// from `{0, 0, 6}` at `ImageSize -> {290, 290}`, in a `Framed[Labeled[…]]`)
+/// draw the 24 units about 180 px wide, as the sphere framing does; Woxi
+/// redrew the cells by their box outline, 253 px wide.
+#[test]
+fn axis_aimed_pinned_3d_scene_in_a_layout_cell_keeps_its_sphere() {
+  let scene = |view_point: &str, extra: &str| {
+    format!(
+      "Graphics3D[{{Line[{{{{-12, 0, 0}}, {{12, 0, 0}}}}]}}, Boxed -> False, \
+       PlotRange -> {{{{-12, 12}}, {{-12, 12}}, {{-5, 5}}}}, \
+       ViewPoint -> {view_point}, ImageSize -> {{290, 290}}, \
+       PlotLabel -> \"knot\"{extra}]"
+    )
+  };
+  for view_point in ["{0, 0, 6}", "{0, -3, 0}", "{0, 0, -2}"] {
+    for layout in [
+      "Grid[{{#, #}}]",
+      "Row[{#, #}]",
+      "Column[{#, #}]",
+      "{#, #}",
+      "Framed[Labeled[Grid[{{#}}], \"label\", Bottom]]",
+    ] {
+      let cell = |extra: &str| {
+        export_svg(&layout.replace('#', &scene(view_point, extra)))
+      };
+      let automatic = cell("");
+      let sphere = cell(", SphericalRegion -> True");
+      let outline = cell(", SphericalRegion -> False");
+      assert_ne!(sphere, outline, "{view_point} {layout}");
+      assert_eq!(automatic, sphere, "{view_point} {layout}");
+      assert_eq!(
+        woxi::with_manipulate_frame(|| cell("")),
+        woxi::with_manipulate_frame(|| cell(", SphericalRegion -> True")),
+        "{view_point} {layout} in a Manipulate frame"
+      );
+    }
+  }
 }
 
 /// Regression: a `Manipulate` frame's boxed scene pinned by an explicit
