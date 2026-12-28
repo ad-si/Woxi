@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `LaplacianFilter` uses the taps Wolfram does: the band-limited second
+    derivative along each axis, less the mean of the window. Edges come out
+    2 to 3 times stronger at radius 1 and stay sharp at larger radii, where
+    they used to be blurred away. Images of an integer type give `"Real32"`
+    results.
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)
