@@ -87977,7 +87977,17 @@ fn pane_shrink_to_fit_scales_oversized_text_instead_of_clipping() {
      ImageSizeAction -> \"ShrinkToFit\"]"
   ));
   assert!(!shrunk.contains("paneClip"), "{shrunk}");
-  assert!(shrunk.contains("<svg width=\"300.0\""), "{shrunk}");
+  // The overlong words break at the pane's width first, as text in a
+  // sized pane does; the lines, taller than the box, are then scaled
+  // down into the declared 300 x 200 box.
+  assert!(
+    shrunk.starts_with("<svg width=\"300\" height=\"200\""),
+    "{shrunk}"
+  );
+  assert!(
+    shrunk.contains("<svg width=\"216.4\" height=\"200.0\""),
+    "{shrunk}"
+  );
   let clipped = export_svg(&format!(
     "Pane[Style[Column[{{{long}}}], 20], {{300, 200}}]"
   ));

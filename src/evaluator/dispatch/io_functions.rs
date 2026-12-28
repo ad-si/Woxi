@@ -8145,8 +8145,9 @@ fn wrap_pane_text_at(
     )),
     // A `Column` of prose re-flows item by item: each line of text (a
     // `Row` of strings, or one string under `Style`) breaks at the width
-    // on its own, at spaces only, and items that are no text (or hold a
-    // word wider than the pane) are kept as they are.
+    // on its own, at its spaces, and items that are no text are kept as
+    // they are. A word wider than the pane (a long base sequence or
+    // digit string) is broken at the pane's edge, as the FrontEnd does.
     "Column" if !args.is_empty() => {
       let Expr::List(items) = &args[0] else {
         return None;
@@ -8161,7 +8162,7 @@ fn wrap_pane_text_at(
               width,
               font_size,
               family,
-              true,
+              whole_words,
               proportional,
             )
           } else {
@@ -8170,7 +8171,7 @@ fn wrap_pane_text_at(
               width,
               font_size,
               family,
-              true,
+              whole_words,
               proportional,
             )
           };
