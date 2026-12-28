@@ -5469,6 +5469,48 @@ mod nested_scope_renaming {
     assert!(out.contains("f[y$_ /; y$ > h$"), "{out}");
   }
 
+  // A condition scopes only the names its own pattern binds: in
+  // `g[n_, i_ /; i < n]` the test's `n` is not the sibling `n_` but the
+  // enclosing variable, so renaming the rule's pattern variables leaves
+  // it alone and an enclosing local still reaches it.
+  #[test]
+  fn condition_sees_enclosing_variable_not_sibling_pattern() {
+    assert_eq!(
+      interpret("With[{n = 3}, Hold[g[n_, i_ /; i <= n - 1] := n]]").unwrap(),
+      "Hold[g[n$_, i$_ /; i$ <= 3 - 1] := n$]"
+    );
+    assert_eq!(
+      interpret("With[{a = 1}, Hold[f[x_, y_ /; y > x + a] := x]]").unwrap(),
+      "Hold[f[x$_, y$_ /; y$ > x + 1] := x$]"
+    );
+    // The condition's own pattern variable is still renamed with it.
+    assert_eq!(
+      interpret("With[{n = 3}, Hold[g[n_ /; n < 2] := n]]").unwrap(),
+      "Hold[g[n_ /; n < 2] := n]"
+    );
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Module[{n = 3, g}, g[n_, i_ /; i <= n - 1] := n + i; \
+         {g[5, 2], Head[g[5, 4]] === g, g[1, 2]}]"
+      )
+      .unwrap(),
+      "{7, True, 3}"
+    );
+    clear_state();
+    // A definition inside a Module that names a global in a condition:
+    // the global keeps its own value while the definition's `n_` matches.
+    assert_eq!(
+      interpret(
+        "Block[{n = 3}, Module[{F, i}, \
+         F[x_Integer, n_Integer, i_Integer /; i <= n - 1] := {x, n, i}; \
+         {F[1, 5, 2], Head[F[1, 5, 3]] =!= List, F[1, 1, 2]}]]"
+      )
+      .unwrap(),
+      "{{1, 5, 2}, True, {1, 1, 2}}"
+    );
+  }
+
   #[test]
   fn inner_with_initializer_is_not_renamed() {
     // `With[{i = i}, …]`: the initializer's `i` is the Table iterator.

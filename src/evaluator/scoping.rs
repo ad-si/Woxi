@@ -1978,7 +1978,7 @@ fn shield_rules_rebinding_rec(
     Some(pats) if !pats.is_empty() => {
       let mut e = expr.clone();
       for p in &pats {
-        e = crate::syntax::rename_symbol(&e, p, &format!("{p}$"));
+        e = rename_scoped_symbol(&e, p, &format!("{p}$"));
       }
       changed.set(true);
       renamed = e;
@@ -2027,10 +2027,25 @@ fn shield_nested_scopes_rec(
   };
   // Locals the construct rebinds are shadowed inside it: they neither
   // reach it nor get substituted there.
+  // A condition in a rule's pattern scopes only the names its own pattern
+  // binds: in `g[n_, i_ /; i < n] := …` the test's `n` is not the rule's
+  // `n_` but the enclosing local, which therefore still reaches it.
+  let leaked: Vec<String> = match rule_lhs(expr) {
+    Some(lhs) => {
+      let candidates: Vec<String> = bound
+        .iter()
+        .flatten()
+        .filter(|n| all_locals.contains(n))
+        .cloned()
+        .collect();
+      condition_free_names(lhs, &candidates)
+    }
+    None => Vec::new(),
+  };
   let shadowing: Vec<String> = bound
     .iter()
     .flatten()
-    .filter(|n| all_locals.contains(n))
+    .filter(|n| all_locals.contains(n) && !leaked.contains(n))
     .cloned()
     .collect();
   let narrowed: Vec<String>;
@@ -2081,7 +2096,7 @@ fn shield_nested_scopes_rec(
       replacement,
     } => rule_reached(pattern, replacement),
     _ => mentions_any_symbol(expr, locals),
-  };
+  } || !leaked.is_empty();
   if !reached && !shadowing.is_empty() {
     // Only shadowed: leave the construct as written, hiding the shadowing
     // names from the substitution that follows.
@@ -2138,7 +2153,7 @@ fn shield_nested_scopes_rec(
         // …unless it is itself one of the locals being substituted: an
         // inner binding of the same name must still shadow it.
         if !name.ends_with('$') || all_locals.contains(name) {
-          e = crate::syntax::rename_symbol(&e, name, &format!("{name}$"));
+          e = rename_scoped_symbol(&e, name, &format!("{name}$"));
         }
       }
       e
@@ -2188,6 +2203,132 @@ fn shield_nested_scopes_rec(
   });
   *shadowed = shadowed_cell.into_inner();
   out
+}
+
+/// The left-hand side of a rule or assignment, or None for anything else.
+fn rule_lhs(expr: &Expr) -> Option<&Expr> {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if matches!(
+        name.as_str(),
+        "Set"
+          | "SetDelayed"
+          | "UpSet"
+          | "UpSetDelayed"
+          | "Rule"
+          | "RuleDelayed"
+      ) && args.len() == 2 =>
+    {
+      Some(&args[0])
+    }
+    Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+      Some(pattern.as_ref())
+    }
+    _ => None,
+  }
+}
+
+/// Those of `candidates` that a condition (`/;`) inside the pattern `lhs`
+/// mentions without its own pattern binding them. A condition scopes only
+/// the names of the pattern it guards, so in `f[n_, i_ /; i < n]` the
+/// test's `n` is free: it is not the sibling `n_`.
+fn condition_free_names(lhs: &Expr, candidates: &[String]) -> Vec<String> {
+  fn walk(e: &Expr, candidates: &[String], out: &mut Vec<String>) {
+    if let Expr::FunctionCall { name, args } = e
+      && name == "Condition"
+      && args.len() == 2
+    {
+      let own = pattern_variable_names(&args[0]);
+      for c in candidates {
+        if !own.contains(c)
+          && !out.contains(c)
+          && mentions_any_symbol(&args[1], std::slice::from_ref(c))
+        {
+          out.push(c.clone());
+        }
+      }
+      walk(&args[0], candidates, out);
+      return;
+    }
+    for child in crate::syntax::expr_children(e) {
+      walk(child, candidates, out);
+    }
+  }
+  let mut out = Vec::new();
+  if !candidates.is_empty() {
+    walk(lhs, candidates, &mut out);
+  }
+  out
+}
+
+/// Rename the variable `old` to `new` in `expr` the way a scoping
+/// construct renames the variables of a rule or assignment it reaches:
+/// everywhere, except inside a condition in the rule's pattern whose own
+/// pattern does not bind `old` (there `old` is free, see
+/// [`condition_free_names`]). Anything that is not a rule is renamed
+/// throughout.
+fn rename_scoped_symbol(expr: &Expr, old: &str, new: &str) -> Expr {
+  fn rename_lhs(e: &Expr, old: &str, new: &str) -> Expr {
+    if let Expr::FunctionCall { name, args } = e
+      && name == "Condition"
+      && args.len() == 2
+    {
+      let binds = pattern_variable_names(&args[0]).iter().any(|n| n == old);
+      let test = if binds {
+        crate::syntax::rename_symbol(&args[1], old, new)
+      } else {
+        args[1].clone()
+      };
+      return Expr::FunctionCall {
+        name: name.clone(),
+        args: vec![rename_lhs(&args[0], old, new), test].into(),
+      };
+    }
+    let target = [old.to_string()];
+    if condition_free_names(e, &target).is_empty() {
+      return crate::syntax::rename_symbol(e, old, new);
+    }
+    // A node holding such a condition: rename the node's own head, then
+    // its children one by one.
+    let mapped = crate::syntax::map_children(e, &|c| rename_lhs(c, old, new));
+    match &mapped {
+      Expr::FunctionCall { name, args } if name == old => Expr::FunctionCall {
+        name: new.to_string(),
+        args: args.clone(),
+      },
+      _ => mapped,
+    }
+  }
+  let Some(lhs) = rule_lhs(expr) else {
+    return crate::syntax::rename_symbol(expr, old, new);
+  };
+  if condition_free_names(lhs, &[old.to_string()]).is_empty() {
+    return crate::syntax::rename_symbol(expr, old, new);
+  }
+  let lhs = rename_lhs(lhs, old, new);
+  match expr {
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: vec![lhs, crate::syntax::rename_symbol(&args[1], old, new)].into(),
+    },
+    Expr::Rule { replacement, .. } => Expr::Rule {
+      pattern: Box::new(lhs),
+      replacement: Box::new(crate::syntax::rename_symbol(
+        replacement,
+        old,
+        new,
+      )),
+    },
+    Expr::RuleDelayed { replacement, .. } => Expr::RuleDelayed {
+      pattern: Box::new(lhs),
+      replacement: Box::new(crate::syntax::rename_symbol(
+        replacement,
+        old,
+        new,
+      )),
+    },
+    _ => crate::syntax::rename_symbol(expr, old, new),
+  }
 }
 
 /// The variables a scoping construct binds, or None for anything else.
