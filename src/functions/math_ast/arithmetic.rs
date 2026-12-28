@@ -927,9 +927,9 @@ pub fn try_threaded_op(
   }
   // A list with parts of different depths or lengths takes no threading.
   if args.iter().any(|a| {
-    as_threaded(a).is_none()
-      && matches!(a, Expr::List(_))
-      && crate::functions::calculus_ast::is_ragged(a)
+    let array = as_threaded(a).unwrap_or(a);
+    matches!(array, Expr::List(_))
+      && crate::functions::calculus_ast::is_ragged(array)
   }) {
     let name = match op {
       ThreadedOp::Plus => "Plus",

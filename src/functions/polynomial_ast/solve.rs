@@ -12151,6 +12151,8 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
           .unwrap_or_else(|_| make_sqrt(discriminant.clone()));
       let sqrt_disc = crate::evaluator::evaluate_expr_to_expr(&sqrt_disc_raw)
         .unwrap_or(sqrt_disc_raw);
+      let sqrt_disc =
+        root_in_quadratic_field(&discriminant).unwrap_or(sqrt_disc);
       // Evaluate numerators first so complex arithmetic simplifies before dividing
       let eval_expr = |e: Expr| -> Expr {
         let evaled =
@@ -34678,6 +34680,41 @@ fn symbolic_cubic_roots(coeffs: &[Expr]) -> Option<Vec<Expr>> {
   .iter()
   .map(|t| fill(t, &values))
   .collect()
+}
+
+thread_local! {
+  /// Whether nested square roots stay, as they do in inequalities.
+  static KEEP_NESTED_ROOTS: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` with the nested square roots of quadratic equations as they are.
+pub(super) fn keeping_nested_roots<T>(f: impl FnOnce() -> T) -> T {
+  let before = KEEP_NESTED_ROOTS.with(|keep| keep.replace(true));
+  let value = f();
+  KEEP_NESTED_ROOTS.with(|keep| keep.set(before));
+  value
+}
+
+/// `Sqrt[p + q Sqrt[c]]` where that is a number `r + s Sqrt[c]` itself:
+/// `Sqrt[9 - 4 Sqrt[2]]` is `-1 + 2 Sqrt[2]`, while `Sqrt[5 - 2 Sqrt[6]]`,
+/// `Sqrt[3] - Sqrt[2]`, stays.
+fn root_in_quadratic_field(square: &Expr) -> Option<Expr> {
+  if KEEP_NESTED_ROOTS.with(std::cell::Cell::get) {
+    return None;
+  }
+  let expanded = crate::evaluator::evaluate_function_call_ast(
+    "Expand",
+    std::slice::from_ref(square),
+  )
+  .ok()?;
+  let half = crate::functions::math_ast::make_rational(1, 2);
+  let root =
+    super::simplify::denest_one_sqrt(&call("Power", vec![expanded, half]))?;
+  super::collect_additive_terms(&root)
+    .iter()
+    .any(|term| matches!(term, Expr::Integer(_)))
+    .then_some(root)
 }
 
 #[cfg(test)]

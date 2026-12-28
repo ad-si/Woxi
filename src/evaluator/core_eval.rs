@@ -4525,6 +4525,8 @@ fn evaluate_expr_to_expr_uncached(
           };
           return match failure {
             Some(f) => Err(confirm_ast::throw_failure(f)),
+            // An assertion that holds has no value.
+            None if name == "ConfirmAssert" => Ok(null_expr()),
             None => Ok(value),
           };
         }

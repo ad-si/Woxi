@@ -5041,7 +5041,7 @@ pub fn check_argument_kind(
     // Positions are an index, a list of them, a span or All.
     "SubsetMap"
       if args.len() == 3
-        && !matches!(&args[2], Expr::Integer(_) | Expr::List(_))
+        && !matches!(&args[2], Expr::List(_))
         && !matches!(&args[2], Expr::Identifier(s) if s == "All")
         && !matches!(&args[2], Expr::FunctionCall { name, .. } if name == "Span")
         || args.len() == 3

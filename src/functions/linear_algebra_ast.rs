@@ -4170,7 +4170,10 @@ pub fn companion_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if matches!(&args[0], Expr::Integer(0)) {
         return unevaluated();
       }
-      if crate::functions::calculus_ast::is_invalid_variable(var) {
+      if crate::functions::calculus_ast::is_invalid_variable(var)
+        || matches!(var, Expr::Identifier(name)
+          if !crate::functions::polynomial_ast::is_polynomial(&args[0], name))
+      {
         clorpoly();
         return unevaluated();
       }

@@ -3082,6 +3082,17 @@ pub fn dispatch_list_operations(
       {
         return Some(Ok(invalid_moving_window(&args[2])));
       }
+      if matches!(
+        &args[1],
+        Expr::Identifier(_)
+          | Expr::Integer(_)
+          | Expr::Real(_)
+          | Expr::BigInteger(_)
+          | Expr::Constant(_)
+          | Expr::String(_)
+      ) {
+        return Some(Ok(no_time_series(&args[1])));
+      }
       if args.len() == 3
         && let Expr::List(items) = &args[1]
         && let Some(w) = size.filter(|w| w.is_finite() && *w > 0.0)
@@ -12174,14 +12185,36 @@ fn build_reshaped(
   }
 }
 
-/// The windows `MovingMap[f, items, n, padding]` applies `f` to: one per input
-/// position, each of length `n + 1`, taken from `items` extended `n` elements
-/// to the left by `padding`.
-///
-/// `"Fixed"` repeats the first element, `"Periodic"` wraps around from the end,
-/// `"Reflected"` mirrors about the first element, `None` leaves the leading
-/// windows short, and anything else is used as a constant fill. Returns `None`
-/// for an empty list, so the caller leaves the call unevaluated.
+/// `MovingMap::tsdata` and the failure that `MovingMap` returns for it.
+fn no_time_series(data: &Expr) -> Expr {
+  crate::emit_message(&crate::syntax::format_message_slots(
+    "MovingMap::tsdata: The data {} could not be converted to a TimeSeries \
+     object.",
+    &[data],
+  ));
+  let template = call(
+    "MessageName",
+    vec![id_expr("MovingMap"), str_expr("tsdata")],
+  );
+  let pairs = vec![
+    (
+      str_expr("MessageTemplate"),
+      Expr::RuleDelayed {
+        pattern: Box::new(str_expr("MessageTemplate")),
+        replacement: Box::new(template),
+      },
+    ),
+    (
+      str_expr("MessageParameters"),
+      Expr::List(vec![data.clone()].into()),
+    ),
+  ];
+  call(
+    "Failure",
+    vec![str_expr("TimeSeriesData"), Expr::Association(pairs)],
+  )
+}
+
 /// `MovingMap::wsizen` and the failure that `MovingMap` returns for it.
 fn invalid_moving_window(window: &Expr) -> Expr {
   crate::emit_message(&crate::syntax::format_message_with_expr(
@@ -12210,6 +12243,14 @@ fn invalid_moving_window(window: &Expr) -> Expr {
   )
 }
 
+/// The windows `MovingMap[f, items, n, padding]` applies `f` to: one per input
+/// position, each of length `n + 1`, taken from `items` extended `n` elements
+/// to the left by `padding`.
+///
+/// `"Fixed"` repeats the first element, `"Periodic"` wraps around from the end,
+/// `"Reflected"` mirrors about the first element, `None` leaves the leading
+/// windows short, and anything else is used as a constant fill. Returns `None`
+/// for an empty list, so the caller leaves the call unevaluated.
 fn moving_map_padded_windows(
   items: &[Expr],
   n: usize,

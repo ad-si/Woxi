@@ -41,6 +41,10 @@ fn frac_to_expr(f: Frac) -> Expr {
 /// `Convolve[f, g, x, y]`; what has no closed form of its own is taken apart
 /// term by term.
 pub fn convolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if args.len() >= 4 && args[..2].iter().any(|f| matches!(f, Expr::Integer(0)))
+  {
+    return Ok(Expr::Integer(0));
+  }
   // At a point or an expression, the function is found first.
   if args.len() >= 4
     && matches!(args[2], Expr::Identifier(_))

@@ -1122,6 +1122,14 @@ fn incomplete_beta_ast(
     }
     return Ok(id_expr("ComplexInfinity"));
   }
+  // So it does for these parameters as machine numbers, at 0 only.
+  if (matches!(z, Expr::Integer(0)) || matches!(z, Expr::Real(f) if *f == 0.0))
+    && matches!(a, Expr::Integer(_) | Expr::Real(_))
+    && try_eval_to_f64(a).is_some_and(|a| a <= 0.0 && a.fract() == 0.0)
+    && try_eval_to_f64(b).is_some()
+  {
+    return Ok(id_expr("ComplexInfinity"));
+  }
   // Special case: Beta[1, a, b] = Beta[a, b] (complete). wolframscript only
   // performs this reduction when both parameters are numeric; for a symbolic a
   // or b it keeps the three-argument form (e.g. Beta[1, 2, b] stays held).

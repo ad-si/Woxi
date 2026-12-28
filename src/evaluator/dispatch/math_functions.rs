@@ -2501,7 +2501,7 @@ crate::syntax::MessagePiece::Text(" should be a list of non-negative machine-siz
       return Some(crate::functions::math_ast::cdf_ast(args));
     }
     "SurvivalFunction" if !args.is_empty() && args.len() <= 2 => {
-      return Some(crate::functions::math_ast::survival_function_ast(args));
+      return Some(crate::functions::math_ast::survival_function_call(args));
     }
     "HazardFunction" | "InverseSurvivalFunction" | "InverseCDF"
       if args.len() == 1 =>

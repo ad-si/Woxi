@@ -10528,7 +10528,7 @@ fn classify_radical_term(t: &Expr) -> Option<(i128, Option<i128>)> {
 /// Denest a single `Sqrt[a + b Sqrt[c]]` into `Sqrt[d] +/- Sqrt[e]` when the
 /// discriminant `a^2 - b^2 c` is a perfect square and the radicands `d, e` are
 /// non-negative integers. Returns None when `e` is not of this form.
-fn denest_one_sqrt(e: &Expr) -> Option<Expr> {
+pub(super) fn denest_one_sqrt(e: &Expr) -> Option<Expr> {
   let radicand = as_sqrt(e)?;
   let terms = collect_additive_terms(radicand);
   if terms.len() != 2 {

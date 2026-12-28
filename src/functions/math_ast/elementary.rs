@@ -3266,6 +3266,30 @@ pub fn mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return infinite_mod_quotient(false, &args[0], &args[1])
         .unwrap_or_else(|| Ok(unevaluated("Mod", args)));
     }
+    // An infinite modulus takes nothing off, and an infinite offset is all
+    // there is.
+    let endless = crate::functions::calculus_ast::is_infinity(&args[1])
+      || crate::functions::calculus_ast::is_negative_infinity(&args[1]);
+    let finite = |e: &Expr| try_eval_to_f64(e).is_some_and(f64::is_finite);
+    if endless && finite(&args[0]) && finite(&args[2]) {
+      return Ok(args[0].clone());
+    }
+    if endless
+      && finite(&args[0])
+      && crate::functions::calculus_ast::is_infinity(&args[2])
+    {
+      crate::emit_message(
+        "Infinity::indet: Indeterminate expression 0 (-Infinity) encountered.",
+      );
+      return Ok(id_expr("Indeterminate"));
+    }
+    if matches!(&args[2], Expr::Identifier(s) if s == "Infinity")
+      && args[..2]
+        .iter()
+        .all(|e| try_eval_to_f64(e).is_some_and(f64::is_finite))
+    {
+      return Ok(args[2].clone());
+    }
     return mod3_ast(&args[0], &args[1], &args[2]);
   }
 

@@ -17639,3 +17639,46 @@ Found with seed 1132:
   `Integrate[Csc[3 x - 1]^p, x]` stay or are hypergeometric.
 - `Convolve` of normal densities with a symbolic deviation stays.
 - `EmpiricalDistribution` with symbolic or negative weights stays.
+
+Found with seed 1133:
+
+- `Integrate[1/(b + x^n), x]` with a symbolic `b` and `n = 3`, `5`, `6`, `8`
+  stays, and `Integrate[1/(1 + x^8), x]` is a `RootSum`.
+- `Integrate` of rational functions with machine numbers keeps other
+  logarithms or exact parts in some cases (three linear factors, `1/(x^3 - x)`,
+  numerators with the variable, a symbolic factor in front).
+- `EdgeAdd` puts new edges last (WL: by their first vertex).
+- `HazardFunction[FRatioDistribution[2, 4], x]` has the complementary
+  `Piecewise` condition.
+- `ReverseSortBy[list, f, p]` with an invalid ordering function reverses.
+- `Accumulate` of `_Integer` or `x_` reports (WL: works on the pattern).
+- `FrobeniusReduce` with `Pi` stays.
+- `DSolve[y'[-1] == Sin[x y[x]], y[x], x]` stays.
+- `FunctionRange` with `FromLetterNumber`, and `RSolve` with a condition at a
+  non-integer point, differ.
+- `PolygonAngle` of a self-intersecting polygon and the choice of
+  `FindClique[g, 2]` differ.
+- `Sum[a/(n (n + 1)), {n, 2, Infinity, 2}]` is `a - a Log[2]` (WL: with
+  `Log[4]`).
+- `Solve[a + 11 x == 9 && 0 < x <= 10 && Arg[a] < 80, {x, a}, Integers]` stays.
+- `ParametricNDSolveValue` has no `ParametricNDSolveValue::dvlen`.
+- `D[f'[x, x], x]` differentiates the `Derivative` operator itself.
+- `FourierTransform` of `Coth[2 t]`, `Sech[t - 1]`, `Log[t]`, `Sinc[t]^2`,
+  `BesselJ[n, t]`, `Sin[a t^2]`, `E^(a t^3)`, `ArcTan[a t]` and `Erf[2 t]` with
+  symbolic or other scales stays or has another form.
+- `Limit[Zeta[n, n], n -> Infinity]` is 0 (WL: stays), and
+  `Limit[HarmonicNumber[n, k], n -> Infinity]` stays (WL: a
+  `ConditionalExpression`).
+- `FunctionContinuous` of `Floor` stays, and `FunctionExpand` of
+  `Cos[ArcTan[x]/2]` does too.
+- `Reduce[Sin[t] == Sin[t + 3 Pi/5] && 0 <= t < 12 Pi, t, Reals]` differs.
+- `5 += f[x]` reports without evaluating the right side.
+- `TakeSmallest` with a list as its second argument reports as
+  `TakeSmallestBy`.
+- `Series[f, x -> 1]` keeps one more order.
+- `NIntegrate::maxp` for a two-dimensional integral with few points is
+  `NIntegrate::ncvb`.
+- `SeriesData` with a list as its variable, or with seven arguments, is still
+  taken as a series by `Normal` and `SeriesCoefficient`.
+- `Reduce[x^2 - 3 x + Sqrt[2] < 0, x]` has its bounds over a common
+  denominator (WL: `3/2 - Sqrt[9 - 4 Sqrt[2]]/2`).

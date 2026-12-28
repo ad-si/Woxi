@@ -182,7 +182,10 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
     Rule::PositiveOrList => {
       let valid = |e: &Expr| machine(e).is_some_and(|n| n >= 1);
       let bad = match size {
-        Expr::List(items) => items.iter().any(|e| numeric(e) && !valid(e)),
+        Expr::List(items) => items.iter().any(|e| {
+          (numeric(e) || crate::functions::predicate_ast::is_numeric_q(e))
+            && !valid(e)
+        }),
         // CompleteGraph[0] is the graph without vertices.
         Expr::Integer(0) if name == "CompleteGraph" => false,
         // (A call is no size either: `CompleteGraph[f[x]]`.)
@@ -5122,6 +5125,16 @@ fn evaluate_function_call_ast_inner(
         }
         return rebuild(result);
       }
+    }
+    if head_and_items.is_some()
+      && matches!(&args[1], Expr::FunctionCall { name, args }
+        if name == "Cycles" && args.len() != 1)
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Permute::perm: ",
+        &args[1],
+        " is not a valid permutation.",
+      ));
     }
     if is_plain_atom(&args[0]) || matches!(&args[0], Expr::Association(_)) {
       crate::emit_message(&crate::syntax::format_message_with_expr(
@@ -20921,8 +20934,14 @@ fn continuous_within(
   var: &str,
   range: &Expr,
 ) -> Result<Option<bool>, InterpreterError> {
-  // The functions whose zeros are the poles of `e`.
-  fn poles(e: &Expr, var: &str, out: &mut Vec<Expr>) -> bool {
+  // The functions whose zeros are the poles of `e`; what has to be positive
+  // or at least 0 for it to be real joins `real`.
+  fn poles(
+    e: &Expr,
+    var: &str,
+    out: &mut Vec<Expr>,
+    real: &mut Vec<(Expr, ComparisonOp)>,
+  ) -> bool {
     if crate::functions::calculus_ast::is_constant_wrt(e, var) {
       return true;
     }
@@ -20933,12 +20952,26 @@ fn continuous_within(
           if n < 0 {
             out.push(base.clone());
           }
-          poles(&base, var, out)
+          poles(&base, var, out, real)
+        }
+        exponent
+          if crate::functions::math_ast::expr_to_rational(&exponent)
+            .is_some() =>
+        {
+          let least = if crate::functions::math_ast::try_eval_to_f64(&exponent)
+            .is_some_and(|p| p < 0.0)
+          {
+            ComparisonOp::Greater
+          } else {
+            ComparisonOp::GreaterEqual
+          };
+          real.push((base.clone(), least));
+          poles(&base, var, out, real)
         }
         exponent => {
           crate::functions::math_ast::try_eval_to_f64(&base)
             .is_some_and(|b| b > 0.0)
-            && poles(&exponent, var, out)
+            && poles(&exponent, var, out, real)
         }
       };
     }
@@ -20950,14 +20983,14 @@ fn continuous_within(
         right,
       } => {
         out.push((**right).clone());
-        poles(left, var, out) && poles(right, var, out)
+        poles(left, var, out, real) && poles(right, var, out, real)
       }
       Expr::BinaryOp {
         op: BinaryOperator::Plus | BinaryOperator::Minus | BinaryOperator::Times,
         left,
         right,
-      } => poles(left, var, out) && poles(right, var, out),
-      Expr::UnaryOp { operand, .. } => poles(operand, var, out),
+      } => poles(left, var, out, real) && poles(right, var, out, real),
+      Expr::UnaryOp { operand, .. } => poles(operand, var, out, real),
       Expr::FunctionCall { name, args } => {
         let zeros_of = match name.as_str() {
           "Tan" | "Sec" => Some("Cos"),
@@ -20965,24 +20998,51 @@ fn continuous_within(
           "Coth" | "Csch" => Some("Sinh"),
           "Plus" | "Times" | "Sin" | "Cos" | "Sinh" | "Cosh" | "Tanh"
           | "Sech" | "ArcTan" | "ArcSinh" | "Erf" | "Erfc" | "Abs" => None,
+          "Log" | "Sqrt" | "ArcSin" | "ArcCos" if args.len() == 1 => None,
           _ => return false,
         };
         if let Some(function) = zeros_of {
           out.push(call(function, args.to_vec()));
         }
-        args.iter().all(|a| poles(a, var, out))
+        if let [one] = args.as_slice() {
+          match name.as_str() {
+            "Log" => real.push((one.clone(), ComparisonOp::Greater)),
+            "Sqrt" => real.push((one.clone(), ComparisonOp::GreaterEqual)),
+            "ArcSin" | "ArcCos" => real.push((
+              crate::helpers::minus2(
+                Expr::Integer(1),
+                crate::helpers::pow2(one.clone(), Expr::Integer(2)),
+              ),
+              ComparisonOp::GreaterEqual,
+            )),
+            _ => {}
+          }
+        }
+        args.iter().all(|a| poles(a, var, out, real))
       }
       _ => false,
     }
   }
   let mut denominators = Vec::new();
-  if !poles(f, var, &mut denominators) {
+  let mut real = Vec::new();
+  if !poles(f, var, &mut denominators, &mut real) {
     return Ok(None);
   }
-  for denominator in denominators {
+  let broken = denominators
+    .into_iter()
+    .map(|denominator| (denominator, ComparisonOp::Equal))
+    .chain(real.into_iter().map(|(e, least)| {
+      let below = if least == ComparisonOp::Greater {
+        ComparisonOp::LessEqual
+      } else {
+        ComparisonOp::Less
+      };
+      (e, below)
+    }));
+  for (value, relation) in broken {
     let zero = Expr::Comparison {
-      operands: vec![denominator, Expr::Integer(0)],
-      operators: vec![ComparisonOp::Equal],
+      operands: vec![value, Expr::Integer(0)],
+      operators: vec![relation],
     };
     let reduced = crate::quietly(|| {
       evaluate_function_call_ast(

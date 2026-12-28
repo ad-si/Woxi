@@ -18723,8 +18723,20 @@ fn contains_explosive_of_var(expr: &Expr, var: &str) -> bool {
     Expr::FunctionCall { name, args } => {
       (matches!(
         name.as_str(),
-        "Factorial" | "Factorial2" | "Gamma" | "Hyperfactorial" | "BarnesG"
+        "Factorial"
+          | "Factorial2"
+          | "Gamma"
+          | "Hyperfactorial"
+          | "BarnesG"
+          | "Subfactorial"
+          | "CatalanNumber"
+          | "BernoulliB"
+          | "EulerE"
+          | "BellB"
       ) && args.iter().any(|a| !is_constant_wrt(a, var)))
+        // … and the second argument of these is an exponent or a count.
+        || (matches!(name.as_str(), "Pochhammer" | "HarmonicNumber")
+          && args.get(1).is_some_and(|a| !is_constant_wrt(a, var)))
         || args.iter().any(|a| contains_explosive_of_var(a, var))
     }
     Expr::BinaryOp { left, right, .. } => {
@@ -19256,9 +19268,20 @@ fn diverges_pos_infinity(expr: &Expr, var: &str) -> Option<i32> {
   // also lets the Log[g] case above resolve Log[n!] -> Infinity.)
   if let Expr::FunctionCall { name, args } = expr
     && args.len() == 1
-    && (name == "Factorial" || name == "Factorial2" || name == "Gamma")
+    && matches!(
+      name.as_str(),
+      "Factorial" | "Factorial2" | "Gamma" | "CatalanNumber" | "Subfactorial"
+    )
   {
     return (diverges_pos_infinity(&args[0], var) == Some(1)).then_some(1);
+  }
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "Pochhammer"
+    && let [base, count] = args.as_slice()
+  {
+    return (diverges_pos_infinity(base, var) == Some(1)
+      && diverges_pos_infinity(count, var) == Some(1))
+    .then_some(1);
   }
 
   // base ^ exp, with a positive constant exponent.
@@ -23494,10 +23517,12 @@ pub fn limit_call_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if !valid_limit_specification("Limit", &args[1])
     || !args[2..].iter().all(|a| {
-      matches!(
-        a,
-        Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::List(_)
-      )
+      matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+        || matches!(a, Expr::List(options)
+        if options.iter().all(crate::syntax::is_rule_expr)
+          // (It is ignored for several variables.)
+          || matches!(&args[1], Expr::Rule { pattern, .. }
+            if matches!(pattern.as_ref(), Expr::List(_))))
     })
   {
     return Ok(unevaluated("Limit", args));

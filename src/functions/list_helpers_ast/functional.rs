@@ -423,6 +423,15 @@ pub fn find_peaks_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Ok(unevaluated())
   };
 
+  if !matches!(list, Expr::List(_)) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "FindPeaks::arg: The argument ",
+      list,
+      " at position 1 is not a consistent list of real values.",
+    ));
+    return Ok(unevaluated());
+  }
+
   // The smoothing scale, and the sharpness / threshold cut-offs together with
   // the scale each is measured at. A bare sharpness inherits the smoothing
   // scale; a bare threshold is measured on the original values.

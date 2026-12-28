@@ -1228,6 +1228,13 @@ fn resolve_duration_value(spec: &Expr) -> Option<Expr> {
   }
 }
 
+/// [`resolve_duration_object`] for a rest, which cannot be negative.
+pub(crate) fn resolve_rest_duration(spec: &Expr) -> Option<Expr> {
+  let negative =
+    crate::functions::math_ast::try_eval_to_f64(spec).is_some_and(|d| d < 0.0);
+  resolve_duration_object(spec).filter(|_| !negative)
+}
+
 /// The canonical `MusicDuration[<|…|>]` object for any duration specification:
 /// a bare number, a named duration string, or a `MusicDuration[…]` object in
 /// any of those forms. A named duration keeps its spelled `"Name"` alongside
@@ -1954,7 +1961,16 @@ pub fn music_rest(args: &[Expr]) -> Option<Expr> {
   match args {
     [] => Some(music_assoc("MusicRest", vec![])),
     [spec] => {
-      let duration = resolve_duration_object(spec)?;
+      let Some(duration) = resolve_rest_duration(spec) else {
+        if !matches!(spec, Expr::Association(_)) {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "MusicRest::pvinv2: {} is not a valid value for the \"Duration\" \
+             property.",
+            &[spec],
+          ));
+        }
+        return None;
+      };
       Some(music_assoc("MusicRest", vec![("Duration", duration)]))
     }
     _ => None,

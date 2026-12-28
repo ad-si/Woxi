@@ -17361,7 +17361,27 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
       } else {
         lhs_str
       };
-      let rules_str = expr_to_input_form(rules);
+      let rules_str = match rules.as_ref() {
+        Expr::FunctionCall { name, args }
+          if name == "Span"
+            && (args.len() == 2 || args.len() == 3)
+            && !in_full_form() =>
+        {
+          args
+            .iter()
+            .map(|a| {
+              let text = expr_to_input_form(a);
+              if span_operand_bracketed(a) || prints_as_not(a) {
+                format!("({text})")
+              } else {
+                text
+              }
+            })
+            .collect::<Vec<_>>()
+            .join(" ;; ")
+        }
+        other => expr_to_input_form(other),
+      };
       let rules_str = if looser(rules)
         || matches!(
           rules.as_ref(),

@@ -3766,6 +3766,18 @@ pub fn dispatch_linear_algebra_functions(
     "Adjugate" if args.len() == 1 => {
       if let Expr::List(rows) = &args[0] {
         let n = rows.len();
+        if n == 0
+          || !rows
+            .iter()
+            .all(|r| matches!(r, Expr::List(cols) if cols.len() == n))
+        {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "Adjugate::matsq: Argument {} at position 1 is not a nonempty \
+             square matrix.",
+            &[&args[0]],
+          ));
+          return Some(Ok(unevaluated("Adjugate", args)));
+        }
         let matrix: Vec<Vec<Expr>> = rows
           .iter()
           .filter_map(|r| match r {

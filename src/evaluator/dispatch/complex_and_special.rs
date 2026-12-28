@@ -2054,6 +2054,13 @@ pub fn dispatch_complex_and_special(
       if let (Expr::Integer(n), Expr::Integer(k)) = (&args[0], &args[1]) {
         let n = *n;
         let k = *k;
+        // (Below the diagonal it takes a number for `q` to see the zero.)
+        if k > n
+          && n >= 0
+          && !crate::functions::predicate_ast::is_numeric_q(&args[2])
+        {
+          return Some(Ok(unevaluated("QBinomial", args)));
+        }
         if k < 0 || k > n || n < 0 {
           return Some(Ok(Expr::Integer(0)));
         }

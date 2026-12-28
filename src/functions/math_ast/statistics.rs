@@ -2480,7 +2480,9 @@ pub fn absolute_correlation_ast(
   let ys_is_matrix =
     !ys.is_empty() && ys.iter().all(|e| matches!(e, Expr::List(_)));
   if xs_is_matrix && ys_is_matrix {
-    if xs.len() != ys.len() {
+    if xs.len() != ys.len()
+      || args.iter().any(crate::functions::calculus_ast::is_ragged)
+    {
       crate::emit_message(
         "AbsoluteCorrelation::vctmat: The arguments to AbsoluteCorrelation are not a pair of vectors or a pair of matrices of equal length.",
       );
@@ -7772,12 +7774,15 @@ pub fn group_orbits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated());
   };
   let mut seeds: Vec<i128> = Vec::with_capacity(points.len());
+  // What is no integer is moved by nothing.
+  let mut fixed: Vec<Expr> = Vec::new();
   for p in points {
-    let Expr::Integer(v) = p else {
-      return Ok(unevaluated());
-    };
-    seeds.push(*v);
+    match p {
+      Expr::Integer(v) => seeds.push(*v),
+      other => fixed.push(other.clone()),
+    }
   }
+  fixed.sort_by(crate::functions::list_helpers_ast::canonical_cmp);
   // Group elements as a list of Cycles; anything else leaves the call
   // unevaluated (e.g. groups GroupElements does not expand).
   let elems = group_elements_ast(std::slice::from_ref(&args[0]))?;
@@ -7810,6 +7815,7 @@ pub fn group_orbits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .map(|o| {
       Expr::List(o.into_iter().map(Expr::Integer).collect::<Vec<_>>().into())
     })
+    .chain(fixed.into_iter().map(|p| Expr::List(vec![p].into())))
     .collect();
   Ok(Expr::List(result.into()))
 }

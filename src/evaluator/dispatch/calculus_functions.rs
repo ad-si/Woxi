@@ -858,7 +858,8 @@ pub fn dispatch_calculus_functions(
     "Integrate" if args.len() >= 2 => {
       return Some(
         crate::functions::calculus_ast::integrate_ast(args)
-          .and_then(without_constant_factors),
+          .and_then(without_constant_factors)
+          .and_then(|value| inexact_logarithms(args, value)),
       );
     }
     "NIntegrate`GaussRuleData" if args.len() == 2 => {
@@ -6225,7 +6226,11 @@ fn fourier_family(head: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Evaluation can re-introduce BinaryOp/Divide shapes; flatten again so
     // the table matchers see one representation.
     let f = normalize_to_func_calls(&f);
-    return match fourier_sin_cos_transform_inner(&f, t, &point, is_sin) {
+    let value =
+      fourier_sin_cos_transform_inner(&f, t, &point, is_sin).or_else(|| {
+        crate::functions::fourier_pairs::half_line_wave(&f, t, &point, is_sin)
+      });
+    return match value {
       Some(result) => {
         Ok(scale.scaled(crate::evaluator::evaluate_expr_to_expr(&result)?))
       }
@@ -9555,6 +9560,279 @@ fn dsolve_unknowns(
     Expr::List(vars.into())
   };
   Ok(Some((funcs, vars)))
+}
+
+/// `k Log[x - c]` for a machine number `k`, whatever the sign of the
+/// denominator, and `k p` for a polynomial `p` worked out where the integrand
+/// has fractions.
+fn inexact_single_term(
+  integrand: &Expr,
+  factors: &[Expr],
+  var: &str,
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::functions::math_ast::try_eval_to_f64;
+  let (front, body) = match factors {
+    [body] => (Expr::Integer(1), body),
+    [front, body] if try_eval_to_f64(front).is_some() => (front.clone(), body),
+    _ => return Ok(None),
+  };
+  if let Expr::FunctionCall { name, args } = body
+    && name == "Log"
+    && let [line] = args.as_slice()
+    && let Some((slope, offset)) =
+      crate::functions::symbolic_sums::linear(line, var)
+    && let (Some(m), Some(c)) =
+      (try_eval_to_f64(&slope), try_eval_to_f64(&offset))
+    && matches!(offset, Expr::Integer(_) | Expr::Real(_))
+    && c != 0.0
+    && (m.abs() == 1.0 && c != m || matches!(slope, Expr::Real(_)))
+  {
+    let (slope, offset) = if m.abs() == 1.0 {
+      (Expr::Integer(1), c * m)
+    } else {
+      (Expr::Real(m), c)
+    };
+    let front = match front {
+      Expr::Integer(-1) => Expr::Real(-1.0),
+      other => other,
+    };
+    let log = call1(
+      "Log",
+      plus2(Expr::Real(offset), times2(slope, id_expr(var))),
+    );
+    // (`1.` in front would stay.)
+    let integral = if try_eval_to_f64(&front) == Some(1.0) {
+      log
+    } else {
+      times2(front, log)
+    };
+    return crate::evaluator::evaluate_expr_to_expr(&integral).map(Some);
+  }
+  if matches!(front, Expr::Real(_))
+    && crate::functions::polynomial_ast::is_polynomial(integrand, var)
+    && crate::functions::polynomial_ast::collect_multiplicative_factors(
+      integrand,
+    )
+    .iter()
+    .flat_map(crate::functions::polynomial_ast::collect_additive_terms)
+    .any(|term| {
+      crate::functions::polynomial_ast::collect_multiplicative_factors(&term)
+        .iter()
+        .any(|f| matches!(f, Expr::FunctionCall { name, .. } if name == "Rational"))
+    })
+  {
+    return crate::evaluator::evaluate_function_call_ast(
+      "Expand",
+      &[times(factors.to_vec())],
+    )
+    .map(Some);
+  }
+  Ok(None)
+}
+
+/// What [`inexact_reciprocal_quadratic`] makes of an integrand.
+enum ReciprocalQuadratic {
+  Integral(Expr),
+  /// The exact integral is the one to give.
+  StaysExact,
+  Other,
+}
+
+/// The integral of `c/(x^2 + b x - a)` or `c/(a - b x - x^2)` with machine
+/// numbers, `a > 0`: `c (h Log[p - 1. x] - h Log[n + 1. x])` with the roots
+/// `p` and `-n`.
+fn inexact_reciprocal_quadratic(
+  integrand: &Expr,
+  var: &str,
+) -> Result<ReciprocalQuadratic, InterpreterError> {
+  use crate::functions::math_ast::{expr_to_rational, try_eval_to_f64};
+  let other = Ok(ReciprocalQuadratic::Other);
+  let (num, den) =
+    crate::functions::polynomial_ast::together::extract_num_den(integrand);
+  if try_eval_to_f64(&num).is_none()
+    || !crate::functions::polynomial_ast::is_polynomial(&den, var)
+  {
+    return other;
+  }
+  let list = crate::evaluator::evaluate_function_call_ast(
+    "CoefficientList",
+    &[den.clone(), id_expr(var)],
+  )?;
+  let Expr::List(coefficients) = &list else {
+    return other;
+  };
+  let [free, middle, lead] = &coefficients[..] else {
+    return other;
+  };
+  let (Some(q0), Some(q1), Some(q2)) = (
+    try_eval_to_f64(free),
+    try_eval_to_f64(middle),
+    try_eval_to_f64(lead),
+  ) else {
+    return other;
+  };
+  if q2.abs() != 1.0 || q0 * q2 >= 0.0 {
+    return other;
+  }
+  let (b, a) = (q1 * q2, -q0 * q2);
+  let root = (b * b + 4.0 * a).sqrt();
+  // A sum with rational roots is taken apart exactly.
+  let sum =
+    crate::functions::polynomial_ast::collect_additive_terms(&den).len() > 1;
+  if sum
+    && b != 0.0
+    && [free, middle, lead]
+      .iter()
+      .all(|c| expr_to_rational(c).is_some())
+    && root.fract() == 0.0
+  {
+    return Ok(ReciprocalQuadratic::StaysExact);
+  }
+  // (Without a middle term the roots are one number.)
+  let (p, n) = if b == 0.0 {
+    (a.sqrt(), a.sqrt())
+  } else {
+    let p = (root - b) / 2.0;
+    (p, a / p)
+  };
+  let x = id_expr(var);
+  let height = 1.0 / (p + n);
+  let falling = call1(
+    "Log",
+    plus2(Expr::Real(p), times2(Expr::Real(-1.0), x.clone())),
+  );
+  let rising = call1("Log", plus2(Expr::Real(n), x));
+  let logarithms = with_machine_ones(
+    &plus2(
+      times2(Expr::Real(height), falling),
+      times2(Expr::Real(-height), rising),
+    ),
+    var,
+  );
+  let front = crate::evaluator::evaluate_function_call_ast(
+    "Times",
+    &[num, lead.clone()],
+  )?;
+  Ok(ReciprocalQuadratic::Integral(
+    if matches!(front, Expr::Integer(1)) {
+      crate::evaluator::evaluate_expr_to_expr(&logarithms)?
+    } else {
+      let front = if matches!(front, Expr::Integer(-1)) {
+        Expr::Real(-1.0)
+      } else {
+        front
+      };
+      crate::evaluator::evaluate_expr_to_expr(&times2(front, logarithms))?
+    },
+  ))
+}
+
+/// `e` with the ones that machine arithmetic leaves: `Log[2. + 1. x]` and
+/// `1. Log[2. - 1. x]`, but `Log[1. + x]`.
+fn with_machine_ones(e: &Expr, var: &str) -> Expr {
+  // The offset and slope of a logarithm that does not start with a 1.
+  let line = |e: &Expr| match e {
+    Expr::FunctionCall { name, args } if name == "Log" => {
+      let (slope, offset) =
+        crate::functions::symbolic_sums::linear(args.first()?, var)?;
+      crate::functions::math_ast::try_eval_to_f64(&offset)
+        .is_some_and(|c| c != 0.0 && c != 1.0)
+        .then_some((slope, offset))
+    }
+    _ => None,
+  };
+  if matches!(e, Expr::FunctionCall { name, .. } if name == "Log") {
+    return match line(e) {
+      Some((slope, offset))
+        if crate::functions::math_ast::try_eval_to_f64(&slope) == Some(1.0) =>
+      {
+        call1("Log", plus2(offset, times2(Expr::Real(1.0), id_expr(var))))
+      }
+      _ => e.clone(),
+    };
+  }
+  let terms = crate::functions::polynomial_ast::collect_additive_terms(e);
+  if terms.len() > 1 {
+    return plus(
+      terms
+        .iter()
+        .map(|term| {
+          let written = with_machine_ones(term, var);
+          if matches!(term, Expr::Identifier(_)) || line(term).is_some() {
+            times2(Expr::Real(1.0), written)
+          } else {
+            written
+          }
+        })
+        .collect(),
+    );
+  }
+  crate::syntax::map_children(e, &|child| {
+    if matches!(child, Expr::Identifier(_)) {
+      child.clone()
+    } else {
+      with_machine_ones(child, var)
+    }
+  })
+}
+
+/// The indefinite integral of a rational function with machine numbers. Where
+/// a sum of logarithms has one of `c - x`, `c > 0`, all its numbers are
+/// machine numbers: `1.5 (0.5 Log[1. - 1. x] - 0.5 Log[1. + x])`.
+fn inexact_logarithms(
+  args: &[Expr],
+  value: Expr,
+) -> Result<Expr, InterpreterError> {
+  let [integrand, Expr::Identifier(var)] = args else {
+    return Ok(value);
+  };
+  if !crate::syntax::contains_inexact(integrand) {
+    return Ok(value);
+  }
+  match inexact_reciprocal_quadratic(integrand, var)? {
+    ReciprocalQuadratic::Integral(integral) => return Ok(integral),
+    ReciprocalQuadratic::StaysExact => return Ok(value),
+    ReciprocalQuadratic::Other => {}
+  }
+  let falls = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, args } if name == "Log"
+    && matches!(args.as_slice(), [line]
+      if crate::functions::symbolic_sums::linear(line, var)
+        .is_some_and(|(slope, offset)| {
+          let number = crate::functions::math_ast::try_eval_to_f64;
+          number(&slope).is_some_and(|s| s < 0.0)
+            && number(&offset).is_some_and(|c| c > 0.0)
+        })))
+  };
+  let mut factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(&value);
+  if let Some(integral) = inexact_single_term(integrand, &factors, var)? {
+    return Ok(integral);
+  }
+  let mut changed = false;
+  for factor in &mut factors {
+    let terms =
+      crate::functions::polynomial_ast::collect_additive_terms(factor);
+    let logarithmic = terms.len() > 1
+      && terms.iter().any(|term| {
+        crate::functions::polynomial_ast::collect_multiplicative_factors(term)
+          .iter()
+          .any(falls)
+      });
+    if !logarithmic {
+      continue;
+    }
+    let numbers = crate::evaluator::evaluate_function_call_ast(
+      "N",
+      std::slice::from_ref(factor),
+    )?;
+    *factor = with_machine_ones(&numbers, var);
+    changed = true;
+  }
+  if !changed {
+    return Ok(value);
+  }
+  crate::evaluator::evaluate_expr_to_expr(&times(factors))
 }
 
 /// An indefinite integral that stays, with the constant factors of its

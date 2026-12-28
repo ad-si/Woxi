@@ -1770,6 +1770,10 @@ fn apply_operator_form(
   name: &str,
   call_args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
+  // (`SubsetMap` leaves the ordinary call, and names it in its messages.)
+  if name == "SubsetMap" {
+    return evaluate_function_call_ast(name, call_args);
+  }
   let _messages = crate::OperatorFormMessages::new(
     call(name, call_args.to_vec()),
     curried_call(func, args),
@@ -3658,7 +3662,10 @@ body,
           args: args.to_vec(),
         });
       }
-      Ok(evaluate_bezier_function(&func_args[..1], args))
+      Ok(
+        evaluate_bezier_function(&func_args[0], args)
+          .unwrap_or_else(|| curried_call(func, args)),
+      )
     }
     Expr::FunctionCall {
       name,
@@ -3676,8 +3683,10 @@ body,
       if let Expr::List(slot) = &func_args[3]
         && !slot.is_empty()
       {
-        let pts = vec![slot[0].clone()];
-        Ok(evaluate_bezier_function(&pts, args))
+        Ok(
+          evaluate_bezier_function(&slot[0], args)
+            .unwrap_or_else(|| curried_call(func, args)),
+        )
       } else {
         Err(InterpreterError::EvaluationError(
           "BezierFunction: invalid structured form".into(),
@@ -4798,84 +4807,41 @@ fn bezier_parameter_is_numeric(args: &[Expr]) -> bool {
     || matches!(args, [Expr::FunctionCall { name, .. }] if name == "Rational")
 }
 
-fn evaluate_bezier_function(func_args: &[Expr], args: &[Expr]) -> Expr {
-  if args.len() != 1 {
-    return unevaluated("BezierFunction", func_args);
-  }
-
-  // Extract the parameter t as f64
-  let t = match &args[0] {
-    Expr::Real(f) => *f,
-    Expr::Integer(n) => *n as f64,
-    Expr::FunctionCall { name: rn, args: ra }
-      if rn == "Rational" && ra.len() == 2 =>
-    {
-      if let (Expr::Integer(n), Expr::Integer(d)) = (&ra[0], &ra[1]) {
-        *n as f64 / *d as f64
-      } else {
-        return unevaluated("BezierFunction", func_args);
-      }
-    }
-    _ => {
-      // Symbolic t: return unevaluated
-      return unevaluated("BezierFunction", func_args);
-    }
+/// The point of the Bezier curve of the control points `points` at `args`;
+/// `None` when these are no points of one dimension or no numbers.
+fn evaluate_bezier_function(points: &Expr, args: &[Expr]) -> Option<Expr> {
+  let number = crate::functions::math_ast::try_eval_to_f64;
+  let ([t], Expr::List(points)) = (args, points) else {
+    return None;
   };
-
-  // Extract control points from func_args[0] which should be a list of points
-  let Expr::List(points) = &func_args[0] else {
-    return unevaluated("BezierFunction", func_args);
-  };
-
-  if points.is_empty() {
-    return unevaluated("BezierFunction", func_args);
+  let t = number(t)?;
+  // (Plain numbers are points on a line.)
+  let plain = points.iter().all(|p| !matches!(p, Expr::List(_)));
+  let mut work: Vec<Vec<f64>> = points
+    .iter()
+    .map(|point| match point {
+      Expr::List(coordinates) => coordinates.iter().map(number).collect(),
+      one if plain => number(one).map(|x| vec![x]),
+      _ => None,
+    })
+    .collect::<Option<_>>()?;
+  let dimension = work.first()?.len();
+  if work.iter().any(|p| p.len() != dimension) {
+    return None;
   }
-
-  // Convert control points to Vec<Vec<f64>>
-  let mut ctrl_pts: Vec<Vec<f64>> = Vec::new();
-  for pt in points {
-    match pt {
-      Expr::List(coords) => {
-        let mut fcoords = Vec::new();
-        for c in coords {
-          match c {
-            Expr::Real(f) => fcoords.push(*f),
-            Expr::Integer(n) => fcoords.push(*n as f64),
-            Expr::FunctionCall { name: rn, args: ra }
-              if rn == "Rational" && ra.len() == 2 =>
-            {
-              if let (Expr::Integer(n), Expr::Integer(d)) = (&ra[0], &ra[1]) {
-                fcoords.push(*n as f64 / *d as f64);
-              } else {
-                return unevaluated("BezierFunction", func_args);
-              }
-            }
-            _ => {
-              return unevaluated("BezierFunction", func_args);
-            }
-          }
-        }
-        ctrl_pts.push(fcoords);
-      }
-      _ => {
-        return unevaluated("BezierFunction", func_args);
-      }
-    }
-  }
-
   // De Casteljau's algorithm
-  let n = ctrl_pts.len();
-  let dim = ctrl_pts[0].len();
-  let mut work = ctrl_pts;
+  let n = work.len();
   for r in 1..n {
     for i in 0..n - r {
-      for d in 0..dim {
+      for d in 0..dimension {
         work[i][d] = (1.0 - t) * work[i][d] + t * work[i + 1][d];
       }
     }
   }
-
-  Expr::List(work[0].iter().map(|&v| Expr::Real(v)).collect())
+  if plain {
+    return work[0].first().copied().map(Expr::Real);
+  }
+  Some(Expr::List(work[0].iter().map(|&v| Expr::Real(v)).collect()))
 }
 
 /// Knot span index `k` with `knots[k] <= u < knots[k+1]` (clamped at the

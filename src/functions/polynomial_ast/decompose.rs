@@ -133,7 +133,13 @@ fn decompose_with_coefficients(
   });
   let distinct = |p: i128| terms.iter().any(|(power, _)| *power != p);
   if common < 2 || !distinct(terms[0].0) {
-    return Ok(Expr::List(vec![args[0].clone()].into()));
+    // (A single power stays.)
+    if terms.len() > 1
+      && let Some(parts) = decompose_symbolic(expanded, var)?
+    {
+      return Ok(Expr::List(parts.into()));
+    }
+    return Ok(Expr::List(vec![expanded.clone()].into()));
   }
   let outer = plus(
     terms
@@ -150,6 +156,101 @@ fn decompose_with_coefficients(
   Ok(Expr::List(
     vec![outer, pow2(variable, Expr::Integer(common))].into(),
   ))
+}
+
+/// `poly` as a composition of polynomials in `var` with symbolic
+/// coefficients: `(x^2 + a x)^2 + 3 (x^2 + a x)` is `{3 x + x^2, a x + x^2}`.
+/// The leading coefficients of `poly` determine the inner polynomial (Kozen
+/// and Landau); it is one where all digits of `poly` to that base are
+/// constants.
+fn decompose_symbolic(
+  poly: &Expr,
+  var: &str,
+) -> Result<Option<Vec<Expr>>, InterpreterError> {
+  let run = |name: &str, args: &[Expr]| {
+    crate::evaluator::evaluate_expr_to_expr(&call(name, args.to_vec()))
+  };
+  let variable = id_expr(var);
+  let together = |e: Expr| run("Together", &[e]);
+  let Expr::List(ref coefficients) =
+    run("CoefficientList", &[poly.clone(), variable.clone()])?
+  else {
+    return Ok(None);
+  };
+  let degree = coefficients.len().saturating_sub(1);
+  let lead = &coefficients[degree];
+  for inner_degree in 2..degree {
+    if !degree.is_multiple_of(inner_degree) {
+      continue;
+    }
+    let outer_degree = degree / inner_degree;
+    // The inner polynomial, with leading coefficient 1 and no constant.
+    let mut inner = pow2(variable.clone(), Expr::Integer(inner_degree as i128));
+    for k in 1..inner_degree {
+      let power = pow2(inner.clone(), Expr::Integer(outer_degree as i128));
+      let have = run(
+        "Coefficient",
+        &[power, variable.clone(), Expr::Integer((degree - k) as i128)],
+      )?;
+      let wanted = div2(coefficients[degree - k].clone(), lead.clone());
+      let next = together(div2(
+        minus2(wanted, have),
+        Expr::Integer(outer_degree as i128),
+      ))?;
+      inner = crate::evaluator::evaluate_expr_to_expr(&plus2(
+        inner,
+        times2(
+          next,
+          pow2(variable.clone(), Expr::Integer((inner_degree - k) as i128)),
+        ),
+      ))?;
+    }
+    // … and without denominators.
+    let inner = run(
+      "Collect",
+      &[run("Numerator", &[together(inner)?])?, variable.clone()],
+    )?;
+    let mut rest = poly.clone();
+    let mut digits = Vec::new();
+    while digits.len() <= outer_degree {
+      let split = run(
+        "PolynomialQuotientRemainder",
+        &[rest.clone(), inner.clone(), variable.clone()],
+      )?;
+      let Expr::List(ref pair) = split else {
+        break;
+      };
+      let [quotient, remainder] = &pair[..] else {
+        break;
+      };
+      let digit = together(remainder.clone())?;
+      if super::contains_var(&digit, var) {
+        break;
+      }
+      digits.push(digit);
+      rest = quotient.clone();
+    }
+    if digits.len() != outer_degree + 1 {
+      continue;
+    }
+    let outer = plus(
+      digits
+        .into_iter()
+        .enumerate()
+        .map(|(k, digit)| {
+          times2(digit, pow2(variable.clone(), Expr::Integer(k as i128)))
+        })
+        .collect(),
+    );
+    let outer = run("Expand", &[outer])?;
+    let mut parts = match decompose_ast(&[outer.clone(), variable.clone()])? {
+      Expr::List(ref parts) => parts.to_vec(),
+      _ => vec![outer],
+    };
+    parts.push(inner);
+    return Ok(Some(parts));
+  }
+  Ok(None)
 }
 
 /// Decompose[poly, x, Modulus -> p] for a prime `p`: the same search as over

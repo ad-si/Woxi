@@ -2511,7 +2511,9 @@ fn reduce_single_var(
       | CompOp::LessEqual
       | CompOp::Greater
       | CompOp::GreaterEqual => {
-        return reduce_inequality(&lhs, &rhs, op, var, domain);
+        return super::solve::keeping_nested_roots(|| {
+          reduce_inequality(&lhs, &rhs, op, var, domain)
+        });
       }
     }
   }

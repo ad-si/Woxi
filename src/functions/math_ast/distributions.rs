@@ -870,6 +870,17 @@ fn pdf_ast_direct(args: &[Expr]) -> Result<Expr, InterpreterError> {
     "PoissonConsulDistribution" => pdf_poisson_consul(dargs, &x),
     "MeixnerDistribution" => pdf_meixner(dargs, x),
     "LogGammaDistribution" => pdf_loggamma(dargs, x),
+    "ExpGammaDistribution" if dargs.len() == 3 => {
+      Ok(crate::functions::primitive_rules::form(
+        "E^(-E^((x$ - m$)/t$) + k$ (x$ - m$)/t$)/(t$ Gamma[k$])",
+        &[
+          ("k$", &dargs[0]),
+          ("t$", &dargs[1]),
+          ("m$", &dargs[2]),
+          ("x$", &x),
+        ],
+      ))
+    }
     "SkellamDistribution" => pdf_skellam(dargs, x),
     "HypoexponentialDistribution" => pdf_hypoexponential(dargs, x),
     "CoxianDistribution" => pdf_coxian(dargs, x),
@@ -1244,6 +1255,25 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   complement_cdf_value(&cdf)
+}
+
+/// `SurvivalFunction[dist, x]` as it is asked for: at an exact number the
+/// complement of a normal distribution is not worked out,
+/// `1 - Erfc[-(1/Sqrt[2])]/2`.
+pub fn survival_function_call(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let [dist, x] = args
+    && matches!(dist, Expr::FunctionCall { name, .. }
+      if name == "NormalDistribution")
+    && crate::functions::predicate_ast::is_numeric_q(x)
+    && !contains_inexact_real(x)
+    && !contains_inexact_real(dist)
+  {
+    let cdf = cdf_ast(args)?;
+    if match_erfc_half(&cdf).is_some() {
+      return eval(&minus2(int(1), cdf));
+    }
+  }
+  survival_function_ast(args)
 }
 
 /// The survival function of a distribution on a bounded range. Its CDF ends

@@ -6025,6 +6025,28 @@ fn report_form_arguments(e: &Expr) {
           args.len()
         ));
       }
+      "NumberForm" | "ScientificForm" | "EngineeringForm"
+      | "AccountingForm" | "PaddedForm"
+        if args.iter().skip(2).any(|a| !crate::syntax::is_rule_expr(a)) =>
+      {
+        crate::emit_message(&format!(
+          "{name}::argct: {name} called with {} arguments.",
+          args.len()
+        ));
+      }
+      "BaseForm" if args.len() == 1 => {
+        crate::emit_message(
+          "BaseForm::argr: BaseForm called with 1 argument; 2 arguments are \
+           expected.",
+        );
+      }
+      "BaseForm" if args.len() > 2 => {
+        crate::emit_message(&format!(
+          "BaseForm::argrx: BaseForm called with {} arguments; 2 arguments \
+           are expected.",
+          args.len()
+        ));
+      }
       _ => args.iter().for_each(report_form_arguments),
     }
   } else if let Expr::List(items) = e {
@@ -21505,6 +21527,7 @@ pub(crate) fn with_valid_digit_spec(
     Expr::List(items) => match &items[..] {
       [] => (None, false),
       [n] => (positive(n).then(|| n.clone()), true),
+      items if items.iter().any(|i| matches!(i, Expr::List(_))) => (None, true),
       [n, f] if positive(n) && natural(f) => return None,
       [Expr::Identifier(n), f]
         if n == "Infinity" && natural(f) && head != "PaddedForm" =>

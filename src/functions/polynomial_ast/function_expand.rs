@@ -270,6 +270,73 @@ fn is_multiple_of_inverse_trig(arg: &Expr) -> bool {
   }
 }
 
+/// `Sin`, `Cos` and so on of `n ArcTan[z]` or `n ArcCot[z]`, from the real
+/// and the imaginary part of `(1 + I z)^n/(1 + z^2)^(n/2)`. An odd multiple
+/// of `ArcCot[z]` would need the sign of `z`.
+fn trig_of_multiple_arctan(name: &str, arg: &Expr) -> Option<Expr> {
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(arg);
+  let (n, inverse) = match factors.as_slice() {
+    [Expr::Integer(n), inverse] if (2..=64).contains(n) => (*n, inverse),
+    _ => return None,
+  };
+  let Expr::FunctionCall {
+    name: head,
+    args: point,
+  } = inverse
+  else {
+    return None;
+  };
+  let run = |head: &str, e: Expr| {
+    crate::evaluator::evaluate_function_call_ast(head, &[e]).ok()
+  };
+  let z = match (head.as_str(), point.as_slice()) {
+    ("ArcTan", [z]) => z.clone(),
+    ("ArcCot", [z]) if n % 2 == 0 => mk_div(mk_int(1), z.clone()),
+    ("ArcSec", [z]) if n % 2 == 0 && name == "Cos" => {
+      let polynomial = crate::evaluator::evaluate_function_call_ast(
+        "ChebyshevT",
+        &[mk_int(n), mk_div(mk_int(1), z.clone())],
+      )
+      .ok()?;
+      return run("Together", polynomial);
+    }
+    _ => return None,
+  };
+  // The binomial terms of even and odd powers of `I z`.
+  let part = |odd: i128| {
+    let mut terms = Vec::new();
+    let mut binomial: i128 = 1;
+    for k in 0..=n {
+      if k % 2 == odd {
+        let sign = if (k / 2) % 2 == 0 { 1 } else { -1 };
+        terms
+          .push(mk_times(mk_int(sign * binomial), pow(z.clone(), mk_int(k))));
+      }
+      binomial = binomial.checked_mul(n - k)? / (k + 1);
+    }
+    Some(plus(terms))
+  };
+  let (re, im) = (part(0)?, part(1)?);
+  let square = plus(vec![mk_int(1), pow(z.clone(), mk_int(2))]);
+  let norm = pow(square.clone(), mk_ratio(n, 2));
+  let quotient = match name {
+    "Sin" => (im, norm),
+    "Cos" => (re, norm),
+    "Tan" => (im, re),
+    "Cot" => (re, im),
+    "Sec" => (norm, re),
+    _ => (norm, im),
+  };
+  if n % 2 == 0 || matches!(name, "Tan" | "Cot") {
+    return run("Together", mk_div(quotient.0, quotient.1));
+  }
+  if !matches!(name, "Sin" | "Cos") || !is_clean_polynomial(&z) {
+    return None;
+  }
+  crate::evaluator::evaluate_expr_to_expr(&mk_div(quotient.0, quotient.1)).ok()
+}
+
 /// Whether `e` is a polynomial with non-negative integer powers and numeric
 /// coefficients — i.e. free of Sqrt, negative/fractional powers, division, and
 /// any residual (inverse-)trig heads.
@@ -670,6 +737,9 @@ fn try_expand_function(name: &str, args: &[Expr]) -> Option<Expr> {
     && args.len() == 1
     && is_multiple_of_inverse_trig(&args[0])
   {
+    if let Some(value) = trig_of_multiple_arctan(name, &args[0]) {
+      return Some(value);
+    }
     let trig = call1("TrigExpand", call1(name, args[0].clone()));
     let expanded = call1("Expand", trig);
     if let Ok(mut result) = crate::evaluator::evaluate_expr_to_expr(&expanded) {
