@@ -8855,6 +8855,11 @@ Still different:
   WL's is scaled (`{0.008, 0}`) and varies with the chart.
 - `PieChart` of several datasets keeps the plain pie's outer radius; WL's
   rings fill a little more of the frame.
+- `PieChart[…, ImagePadding -> p]`: only `None` was measured, off a stored
+  front-end rendering (the pie is as large as with the default padding, about
+  164 of 200 pt). For other `p` Woxi keeps the pie's share (0.82) of what
+  the padding leaves, but lets it fill all of it when the slices carry
+  `"RadialOutside"` labels. Neither is verified with wolframscript.
 - `PieChart` ring labels (`Labeled[dataset, label, {{θ, r}, {ox, oy}}]`):
   Woxi applies `{ox, oy}` as a `Text` offset in both directions. A stored
   Demonstration output (Hill's apportionment) shows WL lifting the labels by

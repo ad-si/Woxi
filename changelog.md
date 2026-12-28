@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `Column[…, Spacings -> 0]` (and other explicit spacings) sets `Text` lines
+    one line height apart, where they used to be drawn over each other.
+- `PieChart` with `ImagePadding -> None` keeps the room around the pie that
+    belongs to its plot range, instead of filling the whole frame.
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)
