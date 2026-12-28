@@ -4841,6 +4841,11 @@ pub(crate) struct PlotOptions {
   /// The `Show` layer of each series (see `PlotSeriesData::layer`); empty
   /// when every series belongs to one plot.
   pub series_layers: Vec<usize>,
+  /// Primitives in data coordinates drawn as a `Show` layer of their own:
+  /// over the curves of the layers up to the given one, under those of the
+  /// later layers. The points of a `ListPlot` shown before a `Plot`.
+  /// Sorted by layer.
+  pub layer_overlays: Vec<(usize, Vec<Expr>)>,
   /// `Filling -> True`: with several curves, each one is filled to the
   /// next and the last stays unfilled; a lone curve fills to the axis.
   /// Resolved into `filling_rules` by `resolve_successive_filling` once
@@ -5510,6 +5515,7 @@ impl Default for PlotOptions {
       filling: Filling::None,
       filling_rules: Vec::new(),
       series_layers: Vec::new(),
+      layer_overlays: Vec::new(),
       filling_successive: false,
       filling_bare_rules: Vec::new(),
       filling_style: None,
@@ -6134,11 +6140,20 @@ fn dash_overlay_sentinel(k: usize) -> (u8, u8, u8) {
   (0x02, ((k >> 8) & 0xff) as u8, (k & 0xff) as u8)
 }
 
-/// Swap the placeholder element of the `k`-th deferred dashed line for its
-/// rendered `svg`, or add `svg` on top of the plot content when no
-/// placeholder was written.
-fn replace_dash_overlay_sentinel(buf: &mut String, k: usize, svg: &str) {
-  let (r, g, b) = dash_overlay_sentinel(k);
+/// Placeholder stroke color marking where the `k`-th entry of
+/// `PlotOptions::layer_overlays` belongs in the drawing order.
+fn layer_overlay_sentinel(k: usize) -> (u8, u8, u8) {
+  (0x03, ((k >> 8) & 0xff) as u8, (k & 0xff) as u8)
+}
+
+/// Swap the placeholder element stroked in the `sentinel` color for the
+/// rendered `svg` it stands for, or add `svg` on top of the plot content
+/// when no placeholder was written.
+fn replace_overlay_sentinel(
+  buf: &mut String,
+  (r, g, b): (u8, u8, u8),
+  svg: &str,
+) {
   let needle = format!("stroke=\"#{r:02X}{g:02X}{b:02X}\"");
   if let Some(at) = buf.find(&needle)
     && let Some(start) = buf[..at].rfind('<')
@@ -7383,17 +7398,16 @@ fn unscale_absolute_sizes(expr: &Expr, factor: f64) -> Expr {
   }
 }
 
-fn inject_epilog(
-  buf: &mut String,
+/// Render graphics primitives given in data coordinates for the plotting
+/// rectangle `area` spanning the data `ranges`.
+fn data_overlay_svg(
+  prims: &[Expr],
+  kind: &str,
   opts: &PlotOptions,
-  area: (f64, f64, f64, f64),
+  (x0, y0, w, h): (f64, f64, f64, f64),
   ranges: (f64, f64, f64, f64),
   scale: f64,
-) {
-  if opts.epilog.is_empty() {
-    return;
-  }
-  let (x0, y0, w, h) = area;
+) -> String {
   let (x_min, x_max, y_min, y_max) = log_overlay_ranges(opts, ranges);
   let area = crate::functions::plot_epilog::PlotArea {
     x0,
@@ -7407,12 +7421,26 @@ fn inject_epilog(
     scale,
     image_w: f64::from(opts.svg_width) * scale,
   };
-  let epilog_svg = crate::functions::plot_epilog::render_overlay_svg(
-    &opts.epilog,
+  crate::functions::plot_epilog::render_overlay_svg(
+    prims,
     &area,
-    "epilog",
+    kind,
     opts.clip_overlays,
-  );
+  )
+}
+
+fn inject_epilog(
+  buf: &mut String,
+  opts: &PlotOptions,
+  area: (f64, f64, f64, f64),
+  ranges: (f64, f64, f64, f64),
+  scale: f64,
+) {
+  if opts.epilog.is_empty() {
+    return;
+  }
+  let epilog_svg =
+    data_overlay_svg(&opts.epilog, "epilog", opts, area, ranges, scale);
   if let Some(pos) = buf.rfind("</svg>") {
     buf.insert_str(pos, &epilog_svg);
   }
@@ -7434,26 +7462,8 @@ fn inject_prolog(
   if opts.prolog.is_empty() {
     return;
   }
-  let (x0, y0, w, h) = area;
-  let (x_min, x_max, y_min, y_max) = log_overlay_ranges(opts, ranges);
-  let area = crate::functions::plot_epilog::PlotArea {
-    x0,
-    y0,
-    w,
-    h,
-    x_min,
-    x_max,
-    y_min,
-    y_max,
-    scale,
-    image_w: f64::from(opts.svg_width) * scale,
-  };
-  let prolog_svg = crate::functions::plot_epilog::render_overlay_svg(
-    &opts.prolog,
-    &area,
-    "prolog",
-    opts.clip_overlays,
-  );
+  let prolog_svg =
+    data_overlay_svg(&opts.prolog, "prolog", opts, area, ranges, scale);
   splice_after_background(buf, &prolog_svg);
 }
 
@@ -8792,7 +8802,24 @@ fn generate_svg_with_options(
         if layers.is_empty() {
           layers.push(0);
         }
+        let mut layer_overlays =
+          opts.layer_overlays.iter().enumerate().peekable();
         for layer in layers {
+          // The points of the plots shown before this one lie beneath it;
+          // a placeholder holds their place until they are rendered.
+          while let Some((k, _)) =
+            layer_overlays.next_if(|(_, (below, _))| *below < layer)
+          {
+            let (sr, sg, sb) = layer_overlay_sentinel(k);
+            chart
+              .draw_series(std::iter::once(PathElement::new(
+                vec![(x_min, y_min), (x_max, y_max)],
+                RGBColor(sr, sg, sb).stroke_width(1),
+              )))
+              .map_err(|e| {
+                InterpreterError::EvaluationError(format!("Plot: {e}"))
+              })?;
+          }
           // Fills lie beneath every curve, whichever series they belong to:
           // a `Filling -> {2 -> Bottom}` area must not paint over the lines
           // of the series drawn before it.
@@ -9621,7 +9648,7 @@ fn generate_svg_with_options(
       opts.log_y,
     );
     for (k, series_svg) in rendered.iter().enumerate() {
-      replace_dash_overlay_sentinel(&mut buf, k, series_svg);
+      replace_overlay_sentinel(&mut buf, dash_overlay_sentinel(k), series_svg);
     }
   }
 
@@ -9920,6 +9947,17 @@ fn generate_svg_with_options(
       - margin_bottom as f64
       - x_label_area as f64,
   );
+  for (k, (_, prims)) in opts.layer_overlays.iter().enumerate() {
+    let overlay_svg = data_overlay_svg(
+      prims,
+      &format!("layer{k}"),
+      opts,
+      plot_area,
+      (x_min, x_max, y_min, y_max),
+      sf,
+    );
+    replace_overlay_sentinel(&mut buf, layer_overlay_sentinel(k), &overlay_svg);
+  }
   inject_prolog(&mut buf, opts, plot_area, (x_min, x_max, y_min, y_max), sf);
   inject_graphics_markers(
     &mut buf,
@@ -11586,7 +11624,7 @@ fn merged_plot_source_options(
   let all_scatter =
     !source.series.is_empty() && source.series.iter().all(|s| s.is_scatter);
   // The series that make up the chart itself; scatter series overlaid on
-  // lines are drawn as epilog primitives instead.
+  // lines are drawn as primitives instead.
   let drawn: Vec<&crate::syntax::PlotSeriesData> = source
     .series
     .iter()
@@ -11889,7 +11927,7 @@ pub(crate) fn plot_source_image_padding(
 /// graphic goes back through the ordinary plot renderers rather than a
 /// second implementation that would drift from them: line series render as
 /// a line plot, scatter series as points (as the plot itself, when every
-/// series is one, otherwise drawn over the lines as epilog primitives).
+/// series is one, otherwise as primitives stacked in the order of the plots).
 pub(crate) fn render_merged_plot_source(
   source: &crate::syntax::PlotSource,
 ) -> Result<String, InterpreterError> {
@@ -12097,15 +12135,28 @@ pub(crate) fn render_merged_plot_source(
   } else {
     y_range
   };
-  let overlay: Vec<Expr> = overlay_source
-    .series
-    .iter()
-    .enumerate()
-    .filter(|(_, s)| s.is_scatter != all_scatter)
-    .flat_map(|(i, _)| {
-      scatter_overlay_primitives(&overlay_source.series, i, overlay_y_range)
-    })
-    .collect();
+  // The points of a plot shown before the last curve lie beneath the curves
+  // of the plots after it, as `Show` stacks its graphics in order.
+  let top_layer = drawn.iter().map(|s| s.layer).max().unwrap_or(0);
+  let mut overlay: Vec<Expr> = Vec::new();
+  let mut layer_overlays: std::collections::BTreeMap<usize, Vec<Expr>> =
+    std::collections::BTreeMap::new();
+  for (i, s) in overlay_source.series.iter().enumerate() {
+    if s.is_scatter == all_scatter {
+      continue;
+    }
+    let prims =
+      scatter_overlay_primitives(&overlay_source.series, i, overlay_y_range);
+    if prims.is_empty() {
+      continue;
+    }
+    if s.layer < top_layer {
+      layer_overlays.entry(s.layer).or_default().extend(prims);
+    } else {
+      overlay.extend(prims);
+    }
+  }
+  opts.layer_overlays = layer_overlays.into_iter().collect();
   if !overlay.is_empty() {
     opts.epilog.insert(0, Expr::List(overlay.into()));
   }
@@ -12308,7 +12359,7 @@ pub(crate) fn scatter_stem_primitives(
     .collect()
 }
 
-/// A scatter series shown on top of line series: its points (and the stems
+/// A scatter series shown together with line series: its points (and the stems
 /// of a filled scatter) as graphics primitives in data coordinates.
 fn scatter_overlay_primitives(
   all: &[crate::syntax::PlotSeriesData],

@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `Show` stacks list plots and curves in the order given: the points of a
+    `ListPlot` shown before a `Plot` lie beneath its curve, where they used
+    to be drawn over every curve.
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)
