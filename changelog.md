@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- A `Locator[Dynamic[pos, setter]]` wrapped in `Tooltip` (or another
+    drawn wrapper) inside `Graphics` can be dragged in Woxi Studio. The
+    wrapper used to read the locator's position as a plain value, so its
+    marker was drawn but could not be moved.
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)

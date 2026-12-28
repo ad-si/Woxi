@@ -9719,7 +9719,8 @@ pub(crate) fn dynamic_current_value(expr: &Expr) -> Expr {
 /// `None` when no argument holds one, for `Dynamic`/`Style`/`EventHandler`
 /// themselves, and for user functions: those match on `Dynamic[…]`
 /// arguments as they are (`f[Dynamic[{p_ - q_, …}]]`), only built-in
-/// primitives draw values. A `Locator`'s position stays as written.
+/// primitives draw values. A `Locator`'s position stays as written, also
+/// where the primitive wraps the `Locator` (`Tooltip[Locator[…], label]`).
 /// Shared by the 2D and 3D primitive collectors.
 pub(crate) fn release_primitive_dynamics(
   name: &str,
@@ -9727,7 +9728,10 @@ pub(crate) fn release_primitive_dynamics(
 ) -> Option<Expr> {
   // A `Locator`'s position stays as written (see below).
   let skip = usize::from(name == "Locator");
-  if !args.iter().skip(skip).any(contains_dynamic)
+  if !args
+    .iter()
+    .skip(skip)
+    .any(contains_dynamic_outside_locators)
     || matches!(name, "Dynamic" | "Style" | "EventHandler")
     || !crate::evaluator::functions::is_builtin_symbol(name)
   {
@@ -9746,8 +9750,8 @@ pub(crate) fn release_primitive_dynamics(
         crate::evaluator::evaluate_expr_to_expr(&inner[0])
           .unwrap_or_else(|_| a.clone())
       }
-      other if contains_dynamic(other) => {
-        let value = release_dynamics(other);
+      other if contains_dynamic_outside_locators(other) => {
+        let value = release_dynamics_keeping_locators(other);
         crate::evaluator::evaluate_expr_to_expr(&value).unwrap_or(value)
       }
       other => other.clone(),
@@ -9775,6 +9779,51 @@ pub(crate) fn release_dynamics(expr: &Expr) -> Expr {
       dynamic_current_value(expr)
     }
     other => crate::syntax::map_children(other, &release_dynamics),
+  }
+}
+
+/// Whether `expr` holds a `Dynamic[…]` other than the position of a
+/// `Locator` (see [`release_dynamics_keeping_locators`]).
+fn contains_dynamic_outside_locators(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if name == "Dynamic" && !args.is_empty() =>
+    {
+      true
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Locator" && !args.is_empty() =>
+    {
+      args[1..].iter().any(contains_dynamic_outside_locators)
+    }
+    other => crate::syntax::expr_children(other)
+      .into_iter()
+      .any(contains_dynamic_outside_locators),
+  }
+}
+
+/// [`release_dynamics`] for the content of a drawn primitive: a `Locator`
+/// nested inside it (`Tooltip[Locator[Dynamic[pos, f], …], label]`) keeps
+/// its `Dynamic[pos, f]` position, which makes its marker a live handle,
+/// while every other `Dynamic` (the tooltip label's, say) is read.
+fn release_dynamics_keeping_locators(expr: &Expr) -> Expr {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if name == "Dynamic" && !args.is_empty() =>
+    {
+      dynamic_current_value(expr)
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Locator" && !args.is_empty() =>
+    {
+      let mut kept = Vec::with_capacity(args.len());
+      kept.push(args[0].clone());
+      kept.extend(args[1..].iter().map(release_dynamics_keeping_locators));
+      call(name, kept)
+    }
+    other => {
+      crate::syntax::map_children(other, &release_dynamics_keeping_locators)
+    }
   }
 }
 
