@@ -25643,6 +25643,10 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     /// [`arrow3d_head_axis`]). It takes the same draw order as a line
     /// piece, so an opaque surface in front of it hides it.
     arrow_head: bool,
+    /// For an `arrow_head` of a named size (`Arrowheads[Medium]`, …): its
+    /// length on screen in pixels (printer's points), however near the
+    /// camera it is. `None` sizes the head by its 3D length.
+    head_px: Option<f64>,
     /// The part of the piece away from the ends of the segment it was cut
     /// from (see `line_draw_slots`); `[0, 1]` for a whole edge.
     end_zone: [f64; 2],
@@ -25727,6 +25731,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           dot_radius: None,
           piece_of: None,
           arrow_head: false,
+          head_px: None,
           end_zone: [0.0, 1.0],
           lift: 0.0,
         });
@@ -25767,6 +25772,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           dot_radius: None,
           piece_of: None,
           arrow_head: false,
+          head_px: None,
           end_zone: [0.0, 1.0],
           lift: 0.0,
         });
@@ -25823,17 +25829,28 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Primitive3D::Arrow3D { points, .. } = prim {
         // Arrowhead: the outline of Wolfram's cone-shaped head.
         // `Arrowheads[s]` (default a twentieth) is its length as a
-        // fraction of the diagonal of the scene's box.
-        for (segment, size) in arrow3d_head_anchors(
-          points,
-          arrowhead_fractions(
-            style.arrowheads.as_deref(),
-            Some(svg_width as f64),
-          )
-          .as_deref(),
-        ) {
+        // fraction of the diagonal of the scene's box; a named size
+        // (`Medium`, …) is a length on screen, in printer's points.
+        let default_head = [(ArrowheadSize3D::DEFAULT_FRACTION, false, 1.0)];
+        let heads = style
+          .arrowheads
+          .as_deref()
+          .map_or(&default_head[..], |h| &h[..]);
+        for &(size, absolute, pos) in heads {
+          let Some((segment, _)) =
+            arrow3d_head_anchors(points, Some(&[(size, pos)][..]))
+              .into_iter()
+              .next()
+          else {
+            continue;
+          };
+          let fraction = if absolute {
+            size.abs() / (svg_width as f64).max(1.0)
+          } else {
+            size.abs()
+          };
           let Some([back, tip]) =
-            arrow3d_head_axis(&segment, size * scene_diag)
+            arrow3d_head_axis(&segment, fraction * scene_diag)
           else {
             continue;
           };
@@ -25853,6 +25870,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             dot_radius: None,
             piece_of: None,
             arrow_head: true,
+            head_px: absolute.then_some(size.abs()),
             end_zone: [0.0, 1.0],
             lift: line_lift,
           });
@@ -25907,6 +25925,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               dot_radius: None,
               piece_of: Some((polyline_id, piece_index)),
               arrow_head: false,
+              head_px: None,
               end_zone: [
                 (LINE_END_REACH - t0) / (t1 - t0),
                 (1.0 - LINE_END_REACH - t0) / (t1 - t0),
@@ -25960,6 +25979,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             dot_radius: None,
             piece_of: Some((polyline_id, s)),
             arrow_head: false,
+            head_px: None,
             end_zone: [0.0, 1.0],
             lift: 0.0,
           });
@@ -25987,6 +26007,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           dot_radius: Some(radius),
           piece_of: None,
           arrow_head: false,
+          head_px: None,
           end_zone: [0.0, 1.0],
           lift: 0.0,
         });
@@ -26065,7 +26086,8 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if edge.arrow_head {
         let [back, tip] = edge.endpoints;
         let len3 = v_len([tip.x - back.x, tip.y - back.y, tip.z - back.z]);
-        let head_len = len3 * screen_scale_at(tip, &camera, &to_svg, len3);
+        let scaled_len = len3 * screen_scale_at(tip, &camera, &to_svg, len3);
+        let head_len = edge.head_px.unwrap_or(scaled_len);
         let (dx, dy) = (ex1 - ex0, ey1 - ey0);
         let d = dx.hypot(dy);
         // An arrow pointing straight at the viewer has no direction on
@@ -26074,6 +26096,12 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           (dx / d, dy / d)
         } else {
           (0.0, -1.0)
+        };
+        // The projected axis of a head `head_len` pixels long.
+        let d = if scaled_len > 0.0 {
+          d * head_len / scaled_len
+        } else {
+          d
         };
         if head_len.is_finite() && head_len > 0.0 {
           let pts: Vec<String> =

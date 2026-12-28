@@ -4902,6 +4902,31 @@ mod arrows_and_box {
     assert!(r > 0.2 && r < 0.4, "{r}");
   }
 
+  // A named `Arrowheads` size (`Medium`, …) is a length on screen in
+  // printer's points, so a camera close to the arrow (a `ViewVector`) does
+  // not blow the head up. Regression: the size was turned into a fraction
+  // of the scene, so a zoomed-in view drew `Medium` heads about three
+  // times too large.
+  #[test]
+  fn arrow3d_named_head_size_is_fixed_on_screen() {
+    let reach = |view: &str| {
+      let pts = head_points(&svg(&format!(
+        "Graphics3D[{{Arrowheads[Medium], Arrow[{{{{0, 0, 0}}, {{1, 0, 0}}}}]}}{view}]"
+      )));
+      let tip = pts[0];
+      pts
+        .iter()
+        .map(|p| (p.0 - tip.0).hypot(p.1 - tip.1))
+        .fold(0.0, f64::max)
+    };
+    let default = reach("");
+    let near = reach(", ViewVector -> {{0.5, -2, 0.3}, {0.5, 0, 0}}");
+    let small = reach(", ImageSize -> 200");
+    for r in [default, near, small] {
+      assert!((r - 12.5).abs() < 1.5, "{default} {near} {small}");
+    }
+  }
+
   // A head keeps its size on an arrow shorter than the head itself (up to
   // the perspective of its slightly different place in the scene).
   #[test]
