@@ -45745,18 +45745,36 @@ fn plain_text_row(cell: &Expr) -> Option<String> {
     .collect()
 }
 
-fn decimal_split_width(cell: &Expr, ch: char) -> Option<(f64, f64)> {
+fn decimal_split_width(
+  cell: &Expr,
+  ch: char,
+  font_size: f64,
+) -> Option<(f64, f64)> {
   // A `Style[number, color…]` wrapper colors the number without changing
-  // where its decimal point is. (Any other directive may change the glyph
+  // where its decimal point is, and one setting its size (`13`,
+  // `FontSize -> 13`, a named style such as `"Label"`, as `ItemStyle`
+  // wraps every item) scales its widths on either side of the point by
+  // that size over the grid's. (Any other directive may change the glyph
   // widths, so such a cell keeps the centered fallback.)
   let mut cell = cell;
+  let mut size: Option<f64> = None;
   while let Expr::FunctionCall { name, args } = cell
     && name == "Style"
     && !args.is_empty()
-    && args[1..].iter().all(|d| parse_color(d).is_some())
+    && args[1..].iter().all(|d| {
+      parse_color(d).is_some()
+        || style_directive_font_size(std::iter::once(d)).is_some()
+    })
   {
+    if let Some(s) = style_directive_font_size(args[1..].iter()) {
+      size = Some(s);
+    }
     cell = &args[0];
   }
+  let scale = match size {
+    Some(s) if font_size > 0.0 => s / font_size,
+    _ => 1.0,
+  };
   // A picture (graphic, image, nested grid) or a `Spacer` is not a line of
   // text: it has no characters to line up and keeps its own width, even
   // when the markup standing in for it has no tags.
@@ -45770,7 +45788,8 @@ fn decimal_split_width(cell: &Expr, ch: char) -> Option<(f64, f64)> {
   if s.contains('<') {
     return None;
   }
-  Some(split_decimal_str(&s, ch))
+  let (int_w, frac_w) = split_decimal_str(&s, ch);
+  Some((int_w * scale, frac_w * scale))
 }
 
 /// Parse a divider entry: a color expression means "draw with this color",
@@ -49082,7 +49101,8 @@ fn grid_svg_styled_internal_reporting(
       let mut any_split = false;
       for row in &rows {
         if let Some(cell) = row.get(j)
-          && let Some((iw, fw)) = decimal_split_width(cell, col_char(j))
+          && let Some((iw, fw)) =
+            decimal_split_width(cell, col_char(j), font_size)
         {
           any_split = true;
           max_int = max_int.max(iw);
@@ -49103,7 +49123,7 @@ fn grid_svg_styled_internal_reporting(
         .enumerate()
         .filter(|(_, row)| {
           row.get(j).is_some_and(|cell| {
-            decimal_split_width(cell, col_char(j)).is_none()
+            decimal_split_width(cell, col_char(j), font_size).is_none()
           })
         })
         .filter_map(|(i, _)| cell_widths.get(&(i, j)).copied())
@@ -49671,7 +49691,7 @@ fn grid_svg_styled_internal_reporting(
         } else {
           x_offset + col_w - col_pad_right[j]
         };
-        match decimal_split_width(cell, col_char(j)) {
+        match decimal_split_width(cell, col_char(j), font_size) {
           Some((_, 0.0)) => ("end", dot_x),
           Some((iw, _)) => ("start", dot_x - iw * char_width),
           None => ("middle", x_offset + col_w / 2.0),
