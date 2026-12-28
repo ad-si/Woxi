@@ -5489,6 +5489,9 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(scaled) = scale_vertical_axis(args) {
     return plot3d_ast(&scaled);
   }
+  if let Some(themed) = expand_plot3d_theme(args) {
+    return plot3d_ast(&themed);
+  }
   let body = &args[0];
 
   // Parse iterators
@@ -7424,6 +7427,69 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let svg = with_surface_plot_legend(svg, &args[3..], &bodies);
 
   Ok(crate::plot3d_result_with_structure(svg, structure))
+}
+
+/// The options a surface plot's `PlotTheme -> "name"` stands for, as
+/// `name -> value` source; `None` for a theme without a table here.
+fn plot3d_theme_options(theme: &str) -> Option<&'static [&'static str]> {
+  match theme {
+    // `"Classic"`: the look of version 6 to 9 surfaces, a white surface
+    // under the red, green and blue `"Classic"` lights, with black serif
+    // axis and tick labels (the title keeps its usual gray).
+    "Classic" => Some(&[
+      "Lighting -> \"Classic\"",
+      "PlotStyle -> White",
+      "LabelStyle -> {FontFamily -> \"Times\", GrayLevel[0]}",
+    ]),
+    _ => None,
+  }
+}
+
+/// A `Plot3D` call with its `PlotTheme` expanded into the options the
+/// theme stands for (see [`plot3d_theme_options`]), after the explicit
+/// options, leaving out those an explicit option already sets. `None`
+/// when there is no theme with a table.
+fn expand_plot3d_theme(args: &[Expr]) -> Option<Vec<Expr>> {
+  let option_name = |opt: &Expr| match opt {
+    Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+      match pattern.as_ref() {
+        Expr::Identifier(n) | Expr::String(n) => Some(n.clone()),
+        _ => None,
+      }
+    }
+    _ => None,
+  };
+  let opts = args.get(3..)?;
+  let theme_at = opts
+    .iter()
+    .position(|o| option_name(o).as_deref() == Some("PlotTheme"))?;
+  let (Expr::Rule { replacement, .. } | Expr::RuleDelayed { replacement, .. }) =
+    &opts[theme_at]
+  else {
+    return None;
+  };
+  let theme = match &evaluate_expr_to_expr(replacement).ok()? {
+    Expr::String(t) => t.clone(),
+    _ => return None,
+  };
+  let table = plot3d_theme_options(&theme)?;
+  let given: std::collections::HashSet<String> =
+    opts.iter().filter_map(option_name).collect();
+  let mut out: Vec<Expr> = args[..3].to_vec();
+  out.extend(
+    opts
+      .iter()
+      .enumerate()
+      .filter(|&(i, _)| i != theme_at)
+      .map(|(_, o)| o.clone()),
+  );
+  out.extend(
+    table
+      .iter()
+      .filter_map(|o| crate::syntax::string_to_expr(o).ok())
+      .filter(|o| option_name(o).is_none_or(|n| !given.contains(&n))),
+  );
+  Some(out)
 }
 
 /// The swatch legend a surface plot's `PlotLegends` option asks for: the
@@ -9417,6 +9483,14 @@ fn draw_axes_on_box_with_ticks(
     let axis_color = look.axis_colors[ai].as_deref().unwrap_or(&axis_color);
     let font_size = look.axis_sizes[ai].map_or(font_size, |s| s.round() as i32);
     let tick_color = look.tick_colors[ai].as_deref().unwrap_or(axis_color);
+    // A `LabelStyle` color sets the axis label and tick labels the axis
+    // and tick styles leave uncolored.
+    let label_color = look.axis_colors[ai]
+      .as_deref()
+      .or(look.label_color.as_deref())
+      .unwrap_or(axis_color);
+    let tick_label_color =
+      look.tick_colors[ai].as_deref().unwrap_or(label_color);
     // A translucent `AxesStyle` color fades the axis line and, unless
     // `TicksStyle` recolors them, its tick marks.
     let axis_opacity = match look.axis_opacities[ai] {
@@ -9527,7 +9601,7 @@ fn draw_axes_on_box_with_ticks(
             (lx, ly),
             (0.5, 0.5),
             f64::from(font_size),
-            axis_color,
+            label_color,
           ) {
             svg.push_str(&markup);
             extent.add(lx - w / 2.0, ly - h / 2.0);
@@ -9550,8 +9624,9 @@ fn draw_axes_on_box_with_ticks(
             out
           };
           svg.push_str(&format!(
-          "<text x=\"{lx:.1}\" y=\"{ly:.1}\" font-size=\"{font_size}\" fill=\"{axis_color}\" text-anchor=\"middle\" dominant-baseline=\"middle\"{}>{content}</text>\n",
+          "<text x=\"{lx:.1}\" y=\"{ly:.1}\" font-size=\"{font_size}\" fill=\"{label_color}\" text-anchor=\"middle\" dominant-baseline=\"middle\"{}{}>{content}</text>\n",
           font_face_attrs(look.label_faces[ai]),
+          font_family_attr(look.label_family),
         ));
           for (i, line) in lines.iter().enumerate() {
             let line_y = ly - block_shift + i as f64 * pitch;
@@ -9685,7 +9760,7 @@ fn draw_axes_on_box_with_ticks(
           (lx, ly),
           (ax, 0.5),
           f64::from(tick_font_size),
-          tick_color,
+          tick_label_color,
         ) {
           svg.push_str(&picture);
           if let Some((w, h)) =
@@ -9701,8 +9776,9 @@ fn draw_axes_on_box_with_ticks(
         }
         svg.push_str(&format!(
                     "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"{}\" fill=\"{}\" text-anchor=\"{}\" dominant-baseline=\"middle\"{}>{}</text>\n",
-                    lx, ly, tick_font_size, tick_color, anchor,
-                    font_face_attrs(look.tick_faces[ai]), label
+                    lx, ly, tick_font_size, tick_label_color, anchor,
+                    font_face_attrs(look.tick_faces[ai])
+                      + &font_family_attr(look.label_family), label
                 ));
         extent.add_text(
           tx + ux * reach,
@@ -9747,6 +9823,12 @@ pub(crate) struct AxesLook {
   /// The axis lines are drawn among the scene's other lines (depth-sorted
   /// against its surfaces), so only their ticks and labels are drawn here.
   pub lines_in_scene: bool,
+  /// The color `BaseStyle` / `LabelStyle` give the axis and tick labels
+  /// (under any `AxesStyle` / `TicksStyle` color); the lines keep theirs.
+  pub label_color: Option<String>,
+  /// The `FontFamily` `BaseStyle` / `LabelStyle` set the axis and tick
+  /// labels in.
+  pub label_family: Option<&'static str>,
 }
 
 impl Default for AxesLook {
@@ -9762,6 +9844,8 @@ impl Default for AxesLook {
       label_faces: [(false, false); 3],
       tick_faces: [(false, false); 3],
       lines_in_scene: false,
+      label_color: None,
+      label_family: None,
     }
   }
 }
@@ -9792,10 +9876,15 @@ impl AxesLook {
       crate::functions::plot::LabelStyleSpec::parse(e)
         .and_then(|spec| spec.font_size)
     };
+    let text_style = label_text_style_3d(opts);
     AxesLook {
       tick_colors,
       tick_sizes,
       label_size: label_font_size(opts),
+      label_color: text_style
+        .and_then(|s| s.color)
+        .map(super::graphics::Color::to_svg_rgb),
+      label_family: text_style.and_then(|s| s.font_family),
       axis_colors: axes.each_ref().map(|s| s.as_ref().and_then(color)),
       axis_opacities: axes.each_ref().map(|s| s.as_ref().map_or(1.0, opacity)),
       axis_sizes: axes.each_ref().map(|s| s.as_ref().and_then(size)),
@@ -9804,6 +9893,43 @@ impl AxesLook {
       ..AxesLook::default()
     }
   }
+}
+
+/// The text style `BaseStyle` and then `LabelStyle` give a 3D plot's
+/// labels: each property the later option sets wins.
+pub(crate) fn label_text_style_3d(
+  opts: &[Expr],
+) -> Option<crate::functions::plot::LabelStyleSpec> {
+  let spec = |key: &str| {
+    opts.iter().rev().find_map(|opt| match opt {
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == key) => {
+        crate::functions::plot::LabelStyleSpec::parse(replacement)
+      }
+      _ => None,
+    })
+  };
+  crate::functions::plot::LabelStyleSpec::layered(
+    spec("BaseStyle"),
+    spec("LabelStyle"),
+  )
+}
+
+/// The ` font-family` attribute of a label set in `family` (empty for the
+/// default face).
+fn font_family_attr(family: Option<&str>) -> String {
+  family.map_or_else(String::new, |f| {
+    format!(
+      " font-family=\"{}\"",
+      crate::functions::graphics::svg_escape(f)
+    )
+  })
 }
 
 /// The value of the per-axis style option `key` (`AxesStyle`,
@@ -21952,10 +22078,17 @@ fn perspective_axes(
       .as_deref()
       .and_then(parse_svg_rgb)
       .unwrap_or(axis_rgb);
-    let tick_color = look.tick_colors[k]
+    // A `LabelStyle` color sets the labels the axis and tick styles leave
+    // uncolored; the lines keep their own color.
+    let label_color = look.axis_colors[k]
+      .as_deref()
+      .or(look.label_color.as_deref())
+      .and_then(parse_svg_rgb)
+      .unwrap_or(axis_rgb);
+    let tick_label_color = look.tick_colors[k]
       .as_deref()
       .and_then(parse_svg_rgb)
-      .unwrap_or(color);
+      .unwrap_or(label_color);
     let line_style = StyleState3D {
       color: Some(color),
       opacity: look.axis_opacities[k],
@@ -22021,7 +22154,7 @@ fn perspective_axes(
           label,
           label_at(v, 1.0),
           tick_size,
-          tick_color,
+          tick_label_color,
           look.tick_faces[k],
         ));
       }
@@ -22032,7 +22165,7 @@ fn perspective_axes(
         label.to_string(),
         label_at(f64::midpoint(lo[k], hi[k]), 2.5),
         size,
-        color,
+        label_color,
         look.label_faces[k],
       ));
     }
@@ -27727,6 +27860,12 @@ fn with_plot_label_framed(
   if styled.italic {
     style_attrs.push_str(" font-style=\"italic\"");
   }
+  // A `BaseStyle` / `LabelStyle` font family sets the title too.
+  let title_family = crate::functions::graphics::svg_escape(
+    label_text_style_3d(opts)
+      .and_then(|s| s.font_family)
+      .unwrap_or("sans-serif"),
+  );
   let label = if let Some((picture, w, h)) = &picture {
     format!(
       "<g fill=\"{fill}\" color=\"{fill}\">{}</g>\n",
@@ -27747,7 +27886,7 @@ fn with_plot_label_framed(
       let _ = writeln!(
         out,
         "{}<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"{}\" \
-           font-family=\"sans-serif\" font-size=\"{font_size:.0}\" \
+           font-family=\"{title_family}\" font-size=\"{font_size:.0}\" \
            fill=\"{fill}\"{style_attrs}{keep}>{}</text>",
         line.frame_rect, line.x, line.baseline, line.anchor, line.markup
       );
@@ -27763,7 +27902,7 @@ fn with_plot_label_framed(
     let keep = crate::functions::plot::preserve_blanks_attr(&label);
     format!(
       "<text x=\"{x:.1}\" y=\"17\" text-anchor=\"{anchor}\" \
-         font-family=\"sans-serif\" font-size=\"{font_size:.0}\" \
+         font-family=\"{title_family}\" font-size=\"{font_size:.0}\" \
          fill=\"{fill}\"{style_attrs}{keep}>{label}</text>\n"
     )
   };
