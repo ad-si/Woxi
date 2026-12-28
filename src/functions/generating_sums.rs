@@ -492,6 +492,26 @@ fn harmonic_sum(series: &Series, var: &str, min: i128) -> Option<Expr> {
       let form = if q % 2 == 0 { "Expand" } else { "Together" };
       return by(form, times2(series.scale.clone(), plus(terms)));
     }
+    // `Σ (-1)^k H_k/k^q` for an even `q`.
+    [(h, 1)]
+      if harmonic(h)
+        && min == 1
+        && is_int(z, -1)
+        && (2..40).contains(&q)
+        && q % 2 == 0 =>
+    {
+      let zeta = |s: i128| call1("Zeta", int(s));
+      let eta =
+        |s: i128| times2(minus2(int(1), pow(int(2), int(1 - s))), zeta(s));
+      let mut terms = vec![
+        times2(ratio(1, 2), zeta(q + 1)),
+        times2(ratio(-(q + 1), 2), eta(q + 1)),
+      ];
+      for j in 1..q / 2 {
+        terms.push(times2(eta(2 * j), zeta(q + 1 - 2 * j)));
+      }
+      return by("Expand", times2(series.scale.clone(), plus(terms)));
+    }
     [(a, i), (b, j)] if q == 0 => {
       let (h, factorial) = if harmonic(a) { (a, b) } else { (b, a) };
       if !harmonic(h)

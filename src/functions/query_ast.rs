@@ -74,12 +74,37 @@ fn apply_query_inner(
   let op = &key_extractor_strings(op);
   match op {
     Expr::Identifier(s) if s == "All" => map_rest(rest, data),
-    Expr::Integer(_) => {
+    // A part or key that is not there ends the query.
+    Expr::Integer(n) => {
+      let len = match data {
+        Expr::List(items) => items.len(),
+        Expr::Association(pairs) => pairs.len(),
+        _ => return Ok(missing("PartInvalid", op)),
+      };
+      if *n != 0 && resolve_index(*n, len).is_none() {
+        return Ok(missing("PartAbsent", op));
+      }
       let part = eval(&call("Part", vec![data.clone(), op.clone()]))?;
       apply_query_inner(rest, &part)
     }
     Expr::String(_) => {
+      if !holds_keys(data) {
+        return Ok(missing("PartInvalid", op));
+      }
       let value = eval(&call("Lookup", vec![data.clone(), op.clone()]))?;
+      if exprs_equal(&value, &missing("KeyAbsent", op)) {
+        return Ok(value);
+      }
+      apply_query_inner(rest, &value)
+    }
+    Expr::FunctionCall { name, args } if name == "Key" && args.len() == 1 => {
+      if !holds_keys(data) {
+        return Ok(missing("PartInvalid", op));
+      }
+      let value = eval(&call("Lookup", vec![data.clone(), args[0].clone()]))?;
+      if exprs_equal(&value, &missing("KeyAbsent", &args[0])) {
+        return Ok(missing("KeyAbsent", op));
+      }
       apply_query_inner(rest, &value)
     }
     // `Query[{s1, s2, …}]` picks several parts at this level, keeping the
@@ -132,6 +157,25 @@ fn apply_query_inner(
       })
     }
   }
+}
+
+/// Whether keys can be looked up in `data`: an association or a nonempty
+/// list of rules.
+fn holds_keys(data: &Expr) -> bool {
+  match data {
+    Expr::Association(_) => true,
+    Expr::List(items) => {
+      !items.is_empty()
+        && items
+          .iter()
+          .all(|i| matches!(i, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+    }
+    _ => false,
+  }
+}
+
+fn exprs_equal(a: &Expr, b: &Expr) -> bool {
+  crate::evaluator::pattern_matching::expr_equal(a, b)
 }
 
 /// `Missing[tag, detail]`.

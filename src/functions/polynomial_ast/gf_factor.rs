@@ -665,8 +665,12 @@ pub fn polynomial_lcm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       None => Ok(unevaluated()),
     };
   }
-  if pos.len() < 2 {
+  if pos.is_empty() {
     return Ok(unevaluated());
+  }
+  // Nothing but 0 is a multiple of 0.
+  if pos.iter().any(|p| matches!(p, Expr::Integer(0))) {
+    return Ok(Expr::Integer(0));
   }
   // LCM(p1, p2) = (p1 / gcd) * p2, kept as an unexpanded product to match
   // Wolfram's factored display (e.g. (-1 + x)*(1 + x), not -1 + x^2).
@@ -674,8 +678,16 @@ pub fn polynomial_lcm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut result = pos[0].clone();
   for arg in &pos[1..] {
     let gcd = call("PolynomialGCD", vec![result.clone(), arg.clone()]);
+    let gcd = crate::evaluator::evaluate_expr_to_expr(&gcd)?;
+    // (A numeric divisor leaves the terms of the first polynomial.)
+    let simplifier =
+      if crate::functions::math_ast::expr_to_rational(&gcd).is_some() {
+        "Expand"
+      } else {
+        "Cancel"
+      };
     let quotient = call(
-      "Cancel",
+      simplifier,
       vec![times(vec![result, pow(gcd, Expr::Integer(-1))])],
     );
     let quotient = crate::evaluator::evaluate_expr_to_expr(&quotient)
@@ -745,8 +757,73 @@ pub fn together_modulus(
     Expr::FunctionCall { name, args } if name == "Plus" && args.len() >= 2 => {
       together_modulus_sum(args, p)
     }
-    _ => together_modulus_fraction(expr, p),
+    _ => match reduced_factors(expr, p)? {
+      Some(reduced) => Ok(Some(reduced)),
+      None => together_modulus_fraction(expr, p),
+    },
   }
+}
+
+/// A product of powers with each sum in it reduced mod `p` on its own
+/// (`(4 + a)^2` is `(1 + a)^2` mod 3), where nothing cancels: `None` for a
+/// fraction whose parts may share a factor.
+fn reduced_factors(
+  expr: &Expr,
+  p: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  let eval = crate::evaluator::evaluate_expr_to_expr;
+  let factors = super::collect_multiplicative_factors(expr);
+  let powers: Vec<(Expr, Expr)> = factors
+    .iter()
+    .map(|f| match crate::functions::integrate_kernels::as_power(f) {
+      Some((b, e)) => (b.clone(), e.clone()),
+      None => (f.clone(), Expr::Integer(1)),
+    })
+    .collect();
+  let is_sum = |e: &Expr| super::collect_additive_terms(e).len() > 1;
+  if !powers.iter().any(|(b, _)| is_sum(b))
+    || powers.iter().any(|(b, e)| {
+      !matches!(e, Expr::Integer(_))
+        || !is_sum(b) && !matches!(b, Expr::Identifier(_))
+    })
+  {
+    return Ok(None);
+  }
+  let modulus = || rule_expr(id_expr("Modulus"), Expr::Integer(p));
+  let mut parts = [Vec::new(), Vec::new()];
+  for (base, exponent) in &powers {
+    let base =
+      eval(&call("PolynomialMod", vec![base.clone(), Expr::Integer(p)]))?;
+    // (A number in the sum is shown in front of it.)
+    let content = eval(&call1("FactorTermsList", base.clone()))?;
+    if matches!(base, Expr::Integer(_))
+      || !matches!(content, Expr::List(ref parts)
+        if matches!(parts.first(), Some(Expr::Integer(1))))
+    {
+      return Ok(None);
+    }
+    let below = matches!(exponent, Expr::Integer(n) if *n < 0);
+    parts[usize::from(below)].push((base, exponent.clone()));
+  }
+  for (above, _) in &parts[0] {
+    for (below, _) in &parts[1] {
+      let shared = eval(&call(
+        "PolynomialGCD",
+        vec![above.clone(), below.clone(), modulus()],
+      ))?;
+      if !matches!(shared, Expr::Integer(1)) {
+        return Ok(None);
+      }
+    }
+  }
+  eval(&times(
+    parts
+      .into_iter()
+      .flatten()
+      .map(|(b, e)| pow2(b, e))
+      .collect(),
+  ))
+  .map(Some)
 }
 
 /// A term's numerator and denominator after Together over Q, as

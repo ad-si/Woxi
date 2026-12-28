@@ -284,17 +284,8 @@ impl QuadNum {
 }
 
 /// Extract `k` and square-free `m` from `n = k^2 * m` for a positive integer.
-fn qi_square_free(mut n: i128) -> (i128, i128) {
-  let mut k = 1i128;
-  let mut f = 2i128;
-  while f * f <= n {
-    while n % (f * f) == 0 {
-      n /= f * f;
-      k *= f;
-    }
-    f += 1;
-  }
-  (k, n)
+fn qi_square_free(n: i128) -> (i128, i128) {
+  crate::functions::math_ast::numeric_utils::extract_square_factor_i128(n)
 }
 
 /// Check if an expression is Rational[-1, 2].
@@ -1569,6 +1560,33 @@ pub fn free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(args) = with_graphic_form(args) {
     return free_q_ast(&args);
   }
+  // FreeQ[…, Heads -> False] does not look at the heads.
+  if let Some((Expr::Identifier(option), heads, _)) = args
+    .last()
+    .and_then(crate::functions::expr_form::rule_parts)
+    && option == "Heads"
+    && args.len() >= 3
+  {
+    let levels = if args.len() > 3 {
+      args[2].clone()
+    } else {
+      Expr::List(vec![Expr::Integer(0), id_expr("Infinity")].into())
+    };
+    let parts = crate::evaluator::evaluate_function_call_ast(
+      "Level",
+      &[
+        args[0].clone(),
+        levels,
+        crate::helpers::rule_expr(id_expr("Heads"), heads.clone()),
+      ],
+    )?;
+    let Expr::List(parts) = &parts else {
+      return Ok(unevaluated("FreeQ", args));
+    };
+    return Ok(bool_expr(!parts.iter().any(|p| {
+      crate::functions::list_helpers_ast::matches_pattern_ast(p, &args[1])
+    })));
+  }
   // FreeQ[expr, form, levelspec]: True when no part of expr at the
   // given levels matches form. Invalid specs emit ::level.
   if args.len() == 3 {
@@ -2319,7 +2337,23 @@ pub fn divisible_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Exact::Rational(n, d) => bool_expr((n % d).is_zero()),
       _ => match crate::functions::math_ast::try_eval_to_f64(&quotient) {
         Some(q) if (q - q.round()).abs() > 1e-8 => bool_expr(false),
-        _ => unevaluated(),
+        Some(_) => unevaluated(),
+        None => match crate::evaluator::evaluate_function_call_ast(
+          "N",
+          std::slice::from_ref(&quotient),
+        )
+        .ok()
+        .as_ref()
+        .and_then(crate::functions::math_ast::try_extract_complex_float)
+        {
+          Some((re, im))
+            if (re - re.round()).abs() > 1e-8
+              || (im - im.round()).abs() > 1e-8 =>
+          {
+            bool_expr(false)
+          }
+          _ => unevaluated(),
+        },
       },
     });
   }
@@ -2393,6 +2427,11 @@ pub fn is_complex_number(expr: &Expr) -> bool {
     }
   }
   if !shaped_like_number(expr, 0) {
+    return false;
+  }
+  // A real rational has no imaginary part to look for; the extraction below
+  // would reduce it again, which is slow for huge numerators.
+  if super::math_ast::is_exact_rational(expr) {
     return false;
   }
   // Check exact complex extraction (integer/rational components)
@@ -2742,6 +2781,7 @@ pub fn depth_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Depth[expr, Heads -> True] also counts the depth of compound heads.
   let heads = match args.get(1) {
     None => false,
+    Some(Expr::List(options)) if options.is_empty() => false,
     Some(opt) => match crate::functions::expr_form::rule_parts(opt) {
       Some((Expr::Identifier(lhs), rhs, _)) if lhs == "Heads" => match rhs {
         Expr::Identifier(s) if s == "True" => true,
@@ -2990,6 +3030,8 @@ pub fn byte_count_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::BigFloat(s, _) => 16 + s.len() as i128,
       // Strings: 32-byte header + 8 bytes per 8 characters of content
       Expr::String(s) => 32 + ((s.len() / 8) * 8) as i128,
+      // Infinity is DirectedInfinity[1].
+      Expr::Identifier(s) if s == "Infinity" => 64,
       // Symbols and constants are shared, so 0 bytes
       Expr::Identifier(_) => 0,
       Expr::Constant(_) => 0,
@@ -3089,6 +3131,10 @@ pub fn construct_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn leap_year_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A bare symbol or arbitrary function call cannot be interpreted as a date;
   // Wolfram emits LeapYearQ::date and leaves the call unevaluated.
+  // Neither is a fraction a date, but it is only no leap year.
+  if matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational") {
+    return Ok(bool_expr(false));
+  }
   if let Some(unevaluated) =
     crate::functions::datetime_ast::date_spec_error("LeapYearQ", args, args)
   {
@@ -3110,10 +3156,18 @@ pub fn leap_year_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(bool_expr(false));
     }
     // Accept list format: LeapYearQ[{year}] or LeapYearQ[{year, month, day}]
-    Expr::List(items) if !items.is_empty() => match extract_year(&items[0]) {
-      Some(y) => y,
-      None => return Ok(bool_expr(false)),
-    },
+    Expr::List(items) if !items.is_empty() => {
+      if let Some(y) = extract_year(&items[0]) {
+        y
+      } else {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "LeapYearQ::date: Expression ",
+          &args[0],
+          " cannot be interpreted as a date specification.",
+        ));
+        return Ok(unevaluated("LeapYearQ", args));
+      }
+    }
     // Accept DateObject: LeapYearQ[DateObject[{year, ...}]]
     Expr::FunctionCall { name, args: dargs }
       if name == "DateObject" && !dargs.is_empty() =>
@@ -3747,6 +3801,21 @@ pub fn mandelbrot_set_member_q_ast(
     )
   };
 
+  // Lists of points and of iteration counts go together.
+  if let [Expr::List(points), Expr::List(counts)] = args
+    && points.len() == counts.len()
+    && !counts.iter().any(crate::syntax::is_rule_expr)
+  {
+    return points
+      .iter()
+      .zip(counts)
+      .map(|(point, count)| {
+        mandelbrot_set_member_q_ast(&[point.clone(), count.clone()])
+      })
+      .collect::<Result<Vec<_>, _>>()
+      .map(|all| Expr::List(all.into()));
+  }
+
   let mut max_iter: usize = 1000;
   let mut rest_start = 1;
   // Undocumented positional form MandelbrotSetMemberQ[c, n]. A non-integer
@@ -3759,6 +3828,9 @@ pub fn mandelbrot_set_member_q_ast(
         rest_start = 2;
       }
       Expr::Real(_) | Expr::BigInteger(_) | Expr::BigFloat(..) => {
+        rest_start = 2;
+      }
+      Expr::List(items) if !items.iter().all(crate::syntax::is_rule_expr) => {
         rest_start = 2;
       }
       _ => {}
