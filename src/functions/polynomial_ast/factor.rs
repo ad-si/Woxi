@@ -67,7 +67,40 @@ pub fn factor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(product);
   }
-  canonical_factored_result(factor_ast_impl(args)?)
+  canonical_factored_result(without_leading_sign(factor_ast_impl(args)?))
+}
+
+/// `-(I - 2 x) (x - y)` as `(-I + 2 x) (x - y)`: a sum that is a complex
+/// number less other terms takes the sign in front of the product.
+fn without_leading_sign(product: Expr) -> Expr {
+  let mut factors = collect_multiplicative_factors(&product);
+  let Some(sign) = factors.iter().position(|f| matches!(f, Expr::Integer(-1)))
+  else {
+    return product;
+  };
+  let less = |f: &Expr| {
+    let terms = collect_additive_terms(f);
+    let (numbers, others): (Vec<&Expr>, Vec<&Expr>) = terms
+      .iter()
+      .partition(|t| crate::functions::math_ast::has_nonreal_numeric_value(t));
+    numbers.len() == 1
+      && !others.is_empty()
+      && others
+        .iter()
+        .all(|t| crate::functions::math_ast::strip_negation(t).is_some())
+  };
+  let Some(sum) = factors.iter().position(less) else {
+    return product;
+  };
+  factors[sum] = crate::helpers::plus(
+    collect_additive_terms(&factors[sum])
+      .iter()
+      .map(|t| crate::helpers::neg(t.clone()))
+      .collect(),
+  );
+  factors.remove(sign);
+  crate::evaluator::evaluate_expr_to_expr(&crate::helpers::times(factors))
+    .unwrap_or(product)
 }
 
 /// A polynomial in named constants alone, such as `E + E^2` or

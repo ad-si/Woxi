@@ -827,6 +827,14 @@ pub fn tensor_symmetry_ast(expr: &Expr) -> Result<Expr, InterpreterError> {
   if let Some(array) = Symmetrized::parse(expr) {
     return Ok(array.symmetry.tag());
   }
+  if matches!(expr, Expr::FunctionCall { name, args }
+    if name == "IdentityMatrix" && args.len() == 1)
+  {
+    return Ok(call1(
+      "Symmetric",
+      Expr::List(vec![Expr::Integer(1), Expr::Integer(2)].into()),
+    ));
+  }
   let nothing = || Expr::List(Vec::new().into());
   let dense = if matches!(expr, Expr::FunctionCall { name, .. }
     if name == "SparseArray")

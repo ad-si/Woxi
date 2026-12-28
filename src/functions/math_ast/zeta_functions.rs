@@ -29,6 +29,11 @@ pub fn zeta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if matches!(&args[0], Expr::Real(s) if *s == 1.0) {
       return Ok(id_expr("ComplexInfinity"));
     }
+    if matches!(&args[0], Expr::Real(s) if *s == 0.0)
+      && matches!(try_eval_to_f64(&args[1]), Some(a) if a == 0.0)
+    {
+      return Ok(Expr::Real(0.5));
+    }
     // Zeta[-n, a] = -BernoulliB[n + 1, a]/(n + 1)
     if let Expr::Integer(s @ -20..=0) = &args[0]
       && matches!(&args[1], Expr::Real(_))

@@ -11463,10 +11463,14 @@ pub fn tukey_window_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let inexact = contains_real(x) || contains_real(&alpha);
 
+  // (The constant pieces are exact unless both arguments are not.)
+  let constant_inexact =
+    contains_real(x) && (args.len() == 1 || contains_real(&alpha));
+
   let ax = xf.abs();
   // Outside the window.
   if ax > 0.5 {
-    return Ok(if inexact {
+    return Ok(if constant_inexact {
       Expr::Real(0.0)
     } else {
       Expr::Integer(0)
@@ -11474,7 +11478,7 @@ pub fn tukey_window_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // Flat top.
   if ax <= (1.0 - af) / 2.0 {
-    return Ok(if inexact {
+    return Ok(if constant_inexact {
       Expr::Real(1.0)
     } else {
       Expr::Integer(1)

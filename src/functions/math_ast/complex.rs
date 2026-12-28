@@ -394,6 +394,14 @@ pub fn re_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(part);
   }
 
+  // The zeros of the zeta function lie on the critical line.
+  if matches!(&args[0], Expr::FunctionCall { name, args: k }
+    if name == "ZetaZero"
+      && matches!(&k[..], [Expr::Integer(k)] if *k != 0))
+  {
+    return Ok(make_rational(1, 2));
+  }
+
   // Re[Conjugate[x]] = Re[x]
   if let Expr::FunctionCall { name, args: ca } = &args[0]
     && name == "Conjugate"
@@ -1657,6 +1665,8 @@ pub fn arg_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::evaluator::evaluate_function_call_ast("Im", &[args[0].clone()]),
   ) && is_real_valued(&re)
     && is_real_valued(&im)
+    && !crate::functions::dsolve_tools::mentions_head(&re, "Re")
+    && !crate::functions::dsolve_tools::mentions_head(&im, "Im")
     && try_eval_to_f64(&im).is_some_and(|v| v != 0.0)
   {
     return crate::evaluator::evaluate_function_call_ast("ArcTan", &[re, im]);

@@ -18127,6 +18127,7 @@ pub fn interpolation_ast(
     }
   }
   if head == "Interpolation"
+    && matches!(data_arg, Expr::List(_))
     && let Some((option, order)) = args[1..].iter().find_map(|o| match o {
       Expr::Rule {
         pattern,

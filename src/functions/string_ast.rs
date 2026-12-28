@@ -1972,6 +1972,21 @@ pub fn string_replace_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     emit_strse("StringReplace", args);
     return Ok(unevaluated("StringReplace", args));
   }
+  // A rule in the place of the limit is one only if it is the option.
+  if args.get(2).is_some_and(|a| {
+    matches!(a, Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
+      if !matches!(pattern.as_ref(), Expr::Identifier(o)
+        if matches!(o.as_str(), "IgnoreCase" | "MetaCharacters")))
+  }) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "StringReplace::innf: Non-negative integer or Infinity expected at \
+       position 3 in ",
+      &unevaluated("StringReplace", args),
+      ".",
+    ));
+    return Ok(unevaluated("StringReplace", args));
+  }
+
   // Every rule must be a rule: `StringReplace::srep` names the first that
   // is not, and the call stays unevaluated.
   let is_rule =
@@ -1985,21 +2000,6 @@ pub fn string_replace_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "StringReplace::srep: ",
       bad,
       " is not a valid string replacement rule.",
-    ));
-    return Ok(unevaluated("StringReplace", args));
-  }
-
-  // A rule in the place of the limit is one only if it is the option.
-  if args.get(2).is_some_and(|a| {
-    matches!(a, Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
-      if !matches!(pattern.as_ref(), Expr::Identifier(o)
-        if matches!(o.as_str(), "IgnoreCase" | "MetaCharacters")))
-  }) {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      "StringReplace::innf: Non-negative integer or Infinity expected at \
-       position 3 in ",
-      &unevaluated("StringReplace", args),
-      ".",
     ));
     return Ok(unevaluated("StringReplace", args));
   }
@@ -15732,6 +15732,45 @@ pub fn word_frequency_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let ignore_case = extract_ignore_case(&args[2..]);
   let words = text_word_tokens(&s);
   let total = words.len();
+  // The third argument asks for each spelling of the words on its own.
+  match args.get(2) {
+    None => {}
+    Some(e) if crate::syntax::is_rule_expr(e) => {}
+    Some(Expr::String(kind)) if kind == "CaseVariants" => {
+      let targets: Vec<&Expr> = match &args[1] {
+        Expr::List(items) => items.iter().collect(),
+        one => vec![one],
+      };
+      let mut spellings: Vec<(String, usize)> = Vec::new();
+      for target in targets {
+        let Expr::String(target) = target else {
+          return unevaluated();
+        };
+        for w in &words {
+          if w.to_lowercase() != target.to_lowercase() {
+            continue;
+          }
+          match spellings.iter_mut().find(|(s, _)| s == w) {
+            Some(found) => found.1 += 1,
+            None => spellings.push((w.clone(), 1)),
+          }
+        }
+      }
+      return Ok(Expr::Association(
+        spellings
+          .into_iter()
+          .map(|(w, n)| (Expr::String(w), Expr::Real(n as f64 / total as f64)))
+          .collect(),
+      ));
+    }
+    Some(_) => {
+      crate::emit_message(
+        "WordFrequency::arg3: The third argument is expected to be a \
+         string: \"CaseVariants\".",
+      );
+      return unevaluated();
+    }
+  }
 
   let frequency = |target: &str| -> f64 {
     if total == 0 {
@@ -18727,9 +18766,32 @@ pub fn string_partition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // call unevaluated — matching wolframscript, rather than raising an error.
   // `UpTo[n]` takes blocks of n characters, or the fewer that remain at
   // the end (`StringPartition["abcdefg", UpTo[3]]` is `{abc, def, g}`).
+  // With an offset, the block need only not be negative, and is looked at
+  // first.
+  let count = match &args[1] {
+    Expr::FunctionCall { name, args: up }
+      if name == "UpTo" && up.len() == 1 =>
+    {
+      &up[0]
+    }
+    n => n,
+  };
   let bad_offset = args
     .get(2)
     .is_some_and(|d| !matches!(d, Expr::Integer(d) if *d > 0));
+  if args.len() >= 3
+    && !matches!(count, Expr::Integer(n) if *n > 0 || *n == 0 && bad_offset)
+  {
+    if !matches!(count, Expr::Integer(0)) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "StringPartition::intnm: Non-negative machine-sized integer expected \
+         at position 2 in ",
+        &unevaluated(),
+        ".",
+      ));
+    }
+    return Ok(unevaluated());
+  }
   let (n, up_to) = match &args[1] {
     // (An offset out of place is reported first.)
     _ if bad_offset => (1, false),

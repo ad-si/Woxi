@@ -197,8 +197,20 @@ fn apply_query_inner(
       map_rest(rest, &transformed)
     }
     _ => {
-      // Ascending: deeper levels first, then apply the operator
-      let deeper = map_rest(rest, data)?;
+      // Ascending: deeper levels first, then apply the operator. (What has
+      // no parts gives none.)
+      let mut deeper = map_rest(rest, data)?;
+      if matches!(rest.first(), Some(Expr::Integer(_)))
+        && let Expr::List(items) = &deeper
+        && let kept = items
+          .iter()
+          .filter(|i| !exprs_equal(i, &missing("PartInvalid", &rest[0])))
+          .cloned()
+          .collect::<Vec<_>>()
+        && kept.len() < items.len()
+      {
+        deeper = Expr::List(kept.into());
+      }
       eval(&Expr::CurriedCall {
         func: Box::new(op.clone()),
         args: vec![deeper],

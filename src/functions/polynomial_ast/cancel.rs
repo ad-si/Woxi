@@ -70,7 +70,13 @@ pub fn cancel_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           "Together",
           std::slice::from_ref(&base),
         )?;
-        if expr_to_string(&whole) != expr_to_string(&base) {
+        // (`x^4/(x^(-2))^(1/2) + 1/x` keeps a fraction inside of a root: what
+        // still holds one is not combined over and over.)
+        if expr_to_string(&whole) != expr_to_string(&base)
+          && !contains_inner_fraction(
+            &super::together::extract_num_den(&whole).0,
+          )
+        {
           changed = true;
           combined.push(match power {
             Some(p) => pow2(whole, p),

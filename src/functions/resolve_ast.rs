@@ -121,6 +121,32 @@ pub fn resolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if !has_quantifier(&args[0]) {
     return Ok(args[0].clone());
   }
+  // A condition on the variables is part of the statement.
+  if let Expr::FunctionCall { name, args: parts } = &args[0]
+    && matches!(name.as_str(), "Exists" | "ForAll")
+    && let [variables, condition, statement] = &parts[..]
+  {
+    let whole = if name == "Exists" {
+      call("And", vec![condition.clone(), statement.clone()])
+    } else {
+      call(
+        "Or",
+        vec![call1("Not", condition.clone()), statement.clone()],
+      )
+    };
+    let whole = crate::evaluator::evaluate_expr_to_expr(&whole)?;
+    let mut simpler = args.to_vec();
+    simpler[0] = call(name, vec![variables.clone(), whole]);
+    let resolved = resolve_ast(&simpler)?;
+    return Ok(
+      if matches!(&resolved, Expr::FunctionCall { name, .. } if name == "Resolve")
+      {
+        unevaluated(args)
+      } else {
+        resolved
+      },
+    );
+  }
   // Quantifiers over variables used only as truth values (no domain, or the
   // domain `Booleans`) are eliminated by expanding them over True and False.
   if (args.len() == 1
@@ -1422,6 +1448,13 @@ pub fn evaluate_quantifier(
   }
   let mut new_args = vec![args[0].clone()];
   new_args.extend(evaluated?);
+  // Several conditions on the variables hold together.
+  if new_args.len() == 3
+    && let Expr::List(conditions) = &new_args[1]
+  {
+    new_args[1] =
+      crate::evaluator::evaluate_function_call_ast("And", conditions)?;
+  }
   Ok(
     quantifier_ast(name, &new_args).unwrap_or(Expr::FunctionCall {
       name: name.to_string(),

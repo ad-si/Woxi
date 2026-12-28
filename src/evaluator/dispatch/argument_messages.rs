@@ -629,7 +629,11 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       ))
     }
     ("EventData", [Expr::List(events), censoring @ Expr::List(flags)])
-      if events.len() != flags.len() =>
+      if events.len() != flags.len()
+        || flags.iter().any(|f| {
+          !matches!(f, Expr::Integer(-1..=1))
+            && !matches!(f, Expr::List(_) | Expr::String(_))
+        }) =>
     {
       Some(format_message_slots(
         "EventData::cnsmsg: The argument {} is not a valid censoring \

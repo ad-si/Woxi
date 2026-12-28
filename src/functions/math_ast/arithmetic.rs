@@ -18669,8 +18669,8 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     return Ok(result);
   }
   if let Some((value, sides)) = symbolic_around(base)
-    && let [side] = sides[..]
-    && around_literal(&value).is_none()
+    && let [side] = &sides[..]
+    && (around_literal(&value).is_none() || around_literal(side).is_none())
     && around_literal(exp).is_some()
   {
     let slope = call1(
@@ -18685,7 +18685,11 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
       vec![
         power_two(&value, exp)?,
         crate::evaluator::evaluate_expr_to_expr(&times2(
-          Expr::Real(side),
+          if around_literal(side).is_some() {
+            side.clone()
+          } else {
+            call1("Abs", side.clone())
+          },
           slope,
         ))?,
       ],
@@ -20885,8 +20889,8 @@ fn try_around_times(args: &[Expr]) -> Option<Expr> {
 }
 
 /// The value and the sides of the uncertainty of `Around[value, δ]` or
-/// `Around[value, {δ₋, δ₊}]`, whose value may be symbolic.
-fn symbolic_around(e: &Expr) -> Option<(Expr, Vec<f64>)> {
+/// `Around[value, {δ₋, δ₊}]`, each of which may be symbolic.
+fn symbolic_around(e: &Expr) -> Option<(Expr, Vec<Expr>)> {
   let Expr::FunctionCall { name, args } = e else {
     return None;
   };
@@ -20897,19 +20901,20 @@ fn symbolic_around(e: &Expr) -> Option<(Expr, Vec<f64>)> {
     return None;
   }
   let sides = match uncertainty {
-    Expr::List(sides) if sides.len() == 2 => sides
-      .iter()
-      .map(around_literal)
-      .collect::<Option<Vec<f64>>>()?,
-    one => vec![around_literal(one)?],
+    Expr::List(sides) if sides.len() == 2 => sides.to_vec(),
+    Expr::List(_) | Expr::String(_) => return None,
+    one => vec![one.clone()],
   };
   Some((value.clone(), sides))
 }
 
-/// Whether any of `args` is an `Around` of a symbolic value.
+/// Whether any of `args` is an `Around` with a symbolic value or uncertainty.
 fn has_symbolic_around(args: &[Expr]) -> bool {
   args.iter().any(|a| {
-    symbolic_around(a).is_some_and(|(v, _)| around_literal(&v).is_none())
+    symbolic_around(a).is_some_and(|(v, sides)| {
+      around_literal(&v).is_none()
+        || sides.iter().any(|s| around_literal(s).is_none())
+    })
   })
 }
 
@@ -20922,7 +20927,7 @@ fn symbolic_around_plus(
     return None;
   }
   let mut values = Vec::with_capacity(args.len());
-  let mut variances: Vec<Vec<f64>> = Vec::new();
+  let mut variances: Vec<Vec<Expr>> = Vec::new();
   for a in args {
     if let Some((value, sides)) = symbolic_around(a) {
       values.push(value);
@@ -20935,18 +20940,18 @@ fn symbolic_around_plus(
   let sides = variances.iter().map(Vec::len).max()?;
   let total: Vec<Expr> = (0..sides)
     .map(|i| {
-      let side = |v: &Vec<f64>| v.get(i).copied().unwrap_or(v[0]);
-      Expr::Real(if let [only] = &variances[..] {
-        side(only)
-      } else {
-        variances
-          .iter()
-          .map(|v| side(v) * side(v))
-          .sum::<f64>()
-          .sqrt()
-      })
+      let side = |v: &Vec<Expr>| v.get(i).unwrap_or(&v[0]).clone();
+      if let [only] = &variances[..] {
+        return Ok(side(only));
+      }
+      let squares = variances
+        .iter()
+        .map(|v| pow2(side(v), Expr::Integer(2)))
+        .collect();
+      crate::evaluator::evaluate_expr_to_expr(&call1("Sqrt", plus(squares)))
     })
-    .collect();
+    .collect::<Result<_, InterpreterError>>()
+    .ok()?;
   let uncertainty = match &total[..] {
     [one] => one.clone(),
     _ => Expr::List(total.into()),
@@ -20962,31 +20967,32 @@ fn symbolic_around_times(
   if args.len() < 2 || !has_symbolic_around(args) {
     return None;
   }
-  let mut factor = 1.0;
   let mut numbers = Vec::new();
-  let mut arounds = Vec::new();
+  let mut arounds: Vec<(Expr, Expr)> = Vec::new();
   for a in args {
     match symbolic_around(a) {
       Some((value, sides)) if sides.len() == 1 => {
-        arounds.push((value, sides[0]));
+        arounds.push((value, sides[0].clone()));
       }
       Some(_) => return None,
       None => {
-        factor *= around_literal(a)?;
+        around_literal(a)?;
         numbers.push(a.clone());
       }
     }
   }
+  let factor = times_ast(&numbers).ok()?;
   let mut values = numbers;
   values.extend(arounds.iter().map(|(v, _)| v.clone()));
   let uncertainty = if let [(_, d)] = &arounds[..] {
-    Expr::Real((factor * d).abs())
+    times2(call1("Abs", factor), d.clone())
   } else {
     let squares = arounds
       .iter()
       .enumerate()
       .map(|(i, (_, d))| {
-        let mut factors = vec![Expr::Real((factor * d) * (factor * d))];
+        let square = |e: &Expr| pow2(e.clone(), Expr::Integer(2));
+        let mut factors = vec![square(&factor), square(d)];
         factors.extend(
           arounds
             .iter()

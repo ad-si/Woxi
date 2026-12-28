@@ -415,12 +415,33 @@ fn solve_symbolic_const_coeff_linear(
     return None;
   };
   let mut roots: Vec<(Expr, i128)> = Vec::new();
+  let inner = coefficients.len() - 1;
+  let binomial = coefficients[1..inner]
+    .iter()
+    .all(crate::functions::dsolve_tools::is_zero)
+    .then(|| crate::functions::dsolve_constant::symbolic_roots(&coefficients))
+    .flatten();
+  if let Some(found) = &binomial {
+    roots.extend(found.iter().map(|root| (root.clone(), 1)));
+  }
+  let factors = if binomial.is_some() {
+    &[][..]
+  } else {
+    &factors[..]
+  };
   for f in factors.iter().rev() {
     let Expr::List(pair) = f else { return None };
     let [factor, Expr::Integer(m)] = pair.as_slice() else {
       return None;
     };
     if !crate::functions::polynomial_ast::contains_var(factor, "r$RSolve") {
+      continue;
+    }
+    if let Some(found) =
+      crate::functions::dsolve_tools::coefficients(factor, "r$RSolve")
+        .and_then(|c| crate::functions::dsolve_constant::symbolic_roots(&c))
+    {
+      roots.extend(found.into_iter().map(|root| (root, *m)));
       continue;
     }
     let solved = crate::functions::polynomial_ast::solve_ast(&[
@@ -731,12 +752,54 @@ fn solve_logistic_map(
     return None; // only first-order maps a[n+1] = f(a[n])
   }
 
+  let n_var = id_expr(var_name);
+  let cos = |arg: Expr| call1("Cos", arg);
+  let eval = crate::functions::dsolve_tools::eval;
+  // Only the inverse of the cosine at the start is not unique.
+  let inverted = || {
+    crate::emit_message(
+      "Solve::ifun: Inverse functions are being used by Solve, so some \
+       solutions may not be found; use Reduce for complete solution \
+       information.",
+    );
+  };
+  // `2^(n - k0) ArcCos[start]`
+  let turned = |k0: i128, start: Expr| {
+    let exponent = plus2(Expr::Integer(-k0), n_var.clone());
+    eval(&cos(times2(
+      pow2(Expr::Integer(2), exponent),
+      call1("ArcCos", start),
+    )))
+  };
+
+  // `a[n + 1] == 2 a[n]^2 - 1` doubles the angle of a cosine.
+  let here = call1(func_name, n_var.clone());
+  let doubled = plus2(
+    times2(Expr::Integer(2), pow2(here, Expr::Integer(2))),
+    Expr::Integer(-1),
+  );
+  if crate::functions::dsolve_tools::is_zero(
+    &crate::functions::dsolve_tools::ev(
+      "Expand",
+      vec![minus2(poly_side.clone(), doubled)],
+    ),
+  ) {
+    return match ics {
+      [] => Some(eval(&cos(times2(
+        pow2(Expr::Integer(2), n_var.clone()),
+        call1("C", Expr::Integer(1)),
+      )))),
+      [(k0, c)] => {
+        inverted();
+        Some(turned(*k0, c.clone()))
+      }
+      _ => None,
+    };
+  }
+
   if logistic_parameter(poly_side, func_name, var_name)? != 4 {
     return None;
   }
-
-  let n_var = id_expr(var_name);
-  let cos = |arg: Expr| call1("Cos", arg);
 
   match ics.len() {
     0 => {
@@ -751,25 +814,18 @@ fn solve_logistic_map(
     }
     1 => {
       let (k0, c) = &ics[0];
-      // theta = ArcCos[1 - 2 c], evaluated so e.g. 1 - 2*(1/10) -> 4/5.
-      let inner = crate::evaluator::evaluate_expr_to_expr(&plus2(
+      inverted();
+      // (1 - Cos[2^(n-k0)*ArcCos[1 - 2 c]]) / 2
+      let start = eval(&plus2(
         Expr::Integer(1),
         times2(Expr::Integer(-2), c.clone()),
-      ))
-      .ok()?;
-      let theta =
-        crate::evaluator::evaluate_expr_to_expr(&call1("ArcCos", inner))
-          .ok()?;
-      // Exponent n (k0 == 0) or `-k0 + n` (constant first, matching display).
-      let exponent = if *k0 == 0 {
-        n_var.clone()
+      ));
+      let numerator = eval(&plus2(Expr::Integer(1), neg1(turned(*k0, start))));
+      Some(if matches!(numerator, Expr::Integer(0)) {
+        numerator
       } else {
-        plus2(Expr::Integer(-k0), n_var.clone())
-      };
-      let exp2 = pow2(Expr::Integer(2), exponent);
-      // (1 - Cos[2^(n-k0)*theta]) / 2
-      let numerator = plus2(Expr::Integer(1), neg1(cos(times2(exp2, theta))));
-      Some(div2(numerator, Expr::Integer(2)))
+        div2(numerator, Expr::Integer(2))
+      })
     }
     _ => None, // over-determined
   }

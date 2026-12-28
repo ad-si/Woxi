@@ -6117,7 +6117,17 @@ fn evaluate_expr_to_expr_uncached(
             fn spans_as_text(e: &Expr) -> Expr {
               match e {
                 Expr::Part { expr, index } => Expr::Part {
-                  expr: Box::new(spans_as_text(expr)),
+                  expr: Box::new(match expr.as_ref() {
+                    span @ Expr::FunctionCall { name, .. }
+                      if name == "Span" =>
+                    {
+                      Expr::Identifier(format!(
+                        "({})",
+                        crate::syntax::expr_to_input_form(span)
+                      ))
+                    }
+                    other => spans_as_text(other),
+                  }),
                   index: Box::new(match index.as_ref() {
                     span @ Expr::FunctionCall { name, .. }
                       if name == "Span" =>

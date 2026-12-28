@@ -17682,3 +17682,32 @@ Found with seed 1133:
   taken as a series by `Normal` and `SeriesCoefficient`.
 - `Reduce[x^2 - 3 x + Sqrt[2] < 0, x]` has its bounds over a common
   denominator (WL: `3/2 - Sqrt[9 - 4 Sqrt[2]]/2`).
+
+Found with seed 1134:
+
+- `Reduce` over `Integers` with a parameter treats it as a constant:
+  `x^2 - y^2 == a`, `x y == a`, `2^x == a` and `x^a == 15` are not
+  parametrized, and `a^x == 5` or `x^a - y == 15` lacks `Reduce::nsmet`.
+- `Reduce[x + y > 1 && n < 2, {x, y}]` is solved for `x` rather than `y`.
+- `Table` with inner bounds that turn out bad only for some values of an outer
+  variable (`Table[a, {b, 2, 6}, {a, 1, b - 2 I}]`) keeps the good rows instead
+  of staying as a whole. `Sum` reports nothing there.
+- `FindMinimum` with `MaxIterations` takes other steps and lacks
+  `FindMinimum::cvmit`.
+- `Integrate` of `Sin[1/x]` and `Cos[1/x]` times higher powers (three or more
+  reduction steps), `Sinh[1/x]`, `Sin[1/(x + 1)]`, `(a/(2 x + 1))^n`,
+  `Hypergeometric1F1[2, b, x]`, `Hypergeometric1F1[a, b, x^2]` and of
+  `Log[a (b + x)^a]` over `b` stays; some others have another form.
+- `Solve[(1/2 + y)^3 == c, y]` puts its first root over a common denominator.
+- `Series` of `Max`, `Abs` or a `Piecewise` with a symbolic boundary has no
+  cases, and a side that vanishes to the requested order is an empty series.
+- `Limit[Sin[x, x], x -> 1]` puts the value in instead of staying.
+- `DSolve[{y'[x] == y[x]^3, y[0] == a}, y[x], x]` stays, and `DSolve::bvnul`
+  is missing where a branch has no solution. `y'[x] == Sqrt[y[x]]` with a
+  starting value reports a `Solve::nongen` too many.
+- `Solve[f[x, x] == 2.5, x]` reports `Solve::nsmet` rather than `Solve::inex`,
+  and `Solve[Re[x] == 2.5, x]` lacks `Solve::ratnz`.
+- `Dataset[{1, 2, 3}][5]` is `Missing` rather than a failure.
+- `Factor[Expand[(x - I) (y + 2 I)]]` does not find the factors.
+- `Mean` of a `StandbyDistribution` with a symbolic uniform bound lacks its
+  case distinction, and `MeijerG[{{0}, {}}, {{I, 1}, {}}, 1.5]` stays.

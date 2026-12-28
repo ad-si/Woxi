@@ -3289,6 +3289,18 @@ fn evaluate_function_call_ast_inner(
     && let Some((rewritten, renamed)) =
       crate::evaluator::rename_compound_iterators(args)
   {
+    // The message shows the iterator as it was written.
+    if name == "Table" {
+      use crate::functions::list_helpers_ast as lh;
+      let iterators =
+        crate::quietly(|| lh::table_evaluate_iterators(&args[1..]));
+      if let Some((message, 0)) = lh::table_iterator_failure(name, &iterators)
+        && message.contains("::iterb: ")
+      {
+        crate::emit_message(&message);
+        return Ok(crate::helpers::unevaluated(name, args));
+      }
+    }
     return crate::evaluator::evaluate_with_compound_iterators(
       &renamed,
       || evaluate_function_call_ast(name, &rewritten),
@@ -7792,7 +7804,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   }
 
   // PlanarGraph[...] is treated as Graph[...] with GraphLayout -> "TutteEmbedding"
-  if name == "PlanarGraph" {
+  if name == "PlanarGraph"
+    && let [_, options @ ..] = args
+    && options
+      .iter()
+      .all(|o| crate::syntax::is_rule_expr(o) || matches!(o, Expr::List(_)))
+  {
     let mut graph = evaluate_function_call_ast("Graph", args)?;
     // Append {GraphLayout -> "TutteEmbedding"} option to the Graph args
     if let Expr::FunctionCall {
@@ -10495,6 +10512,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   {
     let k = &args[1];
     let n = vertices.len();
+    // A vertex next to itself has no color.
+    if edges.iter().any(|edge| {
+      matches!(edge, Expr::FunctionCall { args, .. }
+        if args.len() >= 2 && expr_equal(&args[0], &args[1]))
+    }) {
+      return Ok(Expr::Integer(0));
+    }
 
     // Build edge set as pairs of vertex indices
     let vertex_index: std::collections::HashMap<String, usize> = vertices

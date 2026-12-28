@@ -1933,10 +1933,36 @@ pub fn dispatch_polynomial_functions(
     }
     "NSolve"
       if args.len() == 3
+        && crate::functions::math_ast::has_nonreal_numeric_value(&args[2]) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "NSolve::precbd: Requested precision ",
+        &args[2],
+        " is not a machine-sized real number between $MinPrecision and \
+         $MaxPrecision.",
+      ));
+      return Some(Ok(unevaluated("NSolve", args)));
+    }
+    "NSolve"
+      if args.len() == 3
         && !matches!(
           args[2],
-          Expr::Identifier(_) | Expr::Rule { .. } | Expr::RuleDelayed { .. }
+          Expr::Rule { .. } | Expr::RuleDelayed { .. }
         )
+        && !matches!(&args[2], Expr::Identifier(domain)
+          if matches!(
+            domain.as_str(),
+            "Reals"
+              | "Complexes"
+              | "Integers"
+              | "Rationals"
+              | "Algebraics"
+              | "Primes"
+              | "Booleans"
+              | "Automatic"
+              | "MachinePrecision"
+              | "Infinity"
+          ))
         && !crate::functions::predicate_ast::is_numeric_q(&args[2])
         && !matches!(&args[2], Expr::List(items)
           if items.iter().any(crate::syntax::is_rule_expr))

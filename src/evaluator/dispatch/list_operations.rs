@@ -2615,6 +2615,21 @@ pub fn dispatch_list_operations(
         &args[0], &args[1], &levels, heads,
       ));
     }
+    // A graph has no parts.
+    "MapAt" if args.len() == 3 && is_graph_object(&args[1]) => {
+      let position = match &args[2] {
+        list @ Expr::List(_) => list.clone(),
+        one => Expr::List(vec![one.clone()].into()),
+      };
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "MapAt::partw: Part {} of {} does not exist.",
+        &[&position, &args[1]],
+      ));
+      return Some(Ok(unevaluated("MapAt", args)));
+    }
+    "ReplacePart" if args.len() == 2 && is_graph_object(&args[0]) => {
+      return Some(Ok(args[0].clone()));
+    }
     "MapAt" if args.len() == 3 => {
       return Some(list_helpers_ast::map_at_ast(&args[0], &args[1], &args[2]));
     }
@@ -4895,6 +4910,14 @@ pub fn dispatch_list_operations(
         ));
         return Some(Ok(unevaluated("SparseArray", args)));
       }
+      // Nothing fits into no places.
+      if args.len() == 2
+        && matches!(args[1], Expr::Integer(0))
+        && matches!(&args[0], Expr::List(rules)
+          if rules.iter().all(crate::syntax::is_rule_expr))
+      {
+        return Some(Ok(Expr::List(Vec::new().into())));
+      }
       // What is neither a position nor a pattern gives no rank either.
       if (args.len() == 1 || matches!(&args[1], Expr::Integer(_)))
         && let Expr::List(rules) = &args[0]
@@ -6763,9 +6786,9 @@ pub fn dispatch_list_operations(
         crate::syntax::format_expr(e, crate::syntax::ExprForm::Output)
       };
       crate::emit_message(&format!(
-        "Tree::nonopt: Options expected (instead of {}) beyond position 2 in {}. An option must be a rule or a list of rules.",
+        "Tree::nonopt: Options expected (instead of {}) beyond position 2 in Tree[{}]. An option must be a rule or a list of rules.",
         show(args.last().unwrap()),
-        show(&call)
+        args.iter().map(show).collect::<Vec<_>>().join(", ")
       ));
       return Some(Ok(call));
     }
@@ -14204,6 +14227,12 @@ fn sparse_rules_rank(rules: &[&Expr]) -> usize {
       _ => None,
     })
     .unwrap_or(1)
+}
+
+fn is_graph_object(e: &Expr) -> bool {
+  matches!(e, Expr::FunctionCall { name, args }
+    if name == "Graph"
+      && matches!(&args[..], [Expr::List(_), Expr::List(_), ..]))
 }
 
 /// The dimensions `SparseArray::posd` reports: a scalar dimension is

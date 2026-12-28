@@ -3177,7 +3177,8 @@ fn infinite_mod_quotient(
   if m_inf {
     // An infinite divisor as well leaves nothing determined either way.
     if n_inf || !quotient {
-      crate::emit_message(&if quotient {
+      let endless = crate::functions::calculus_ast::is_infinity(n);
+      crate::emit_message(&if quotient || endless {
         "Infinity::indet: Indeterminate expression 0 Infinity encountered."
           .to_string()
       } else {
@@ -3283,7 +3284,8 @@ pub fn mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       );
       return Ok(id_expr("Indeterminate"));
     }
-    if matches!(&args[2], Expr::Identifier(s) if s == "Infinity")
+    if (crate::functions::calculus_ast::is_infinity(&args[2])
+      || crate::functions::calculus_ast::is_negative_infinity(&args[2]))
       && args[..2]
         .iter()
         .all(|e| try_eval_to_f64(e).is_some_and(f64::is_finite))

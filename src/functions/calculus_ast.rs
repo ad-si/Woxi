@@ -24110,8 +24110,258 @@ fn has_poles_towards_infinity(e: &Expr, var: &str) -> bool {
   singular_terms == 1
 }
 
+/// The value a `Piecewise` has where its variable is `at`, `None` when a
+/// condition stays open there. For a point at infinity, `at` is a large
+/// number and the other symbols of comparisons with `var` stand for finite
+/// ones.
+fn piece_at(
+  pieces: &[Expr],
+  var: &str,
+  at: &Expr,
+  at_infinity: bool,
+) -> Option<Expr> {
+  fn finite(e: &Expr, var: &str) -> Option<Expr> {
+    let bound = |e: &Expr| {
+      if matches!(e, Expr::Identifier(v) if v == var) {
+        Some(e.clone())
+      } else if !is_constant_wrt(e, var) {
+        None
+      } else if crate::functions::predicate_ast::is_numeric_q(e)
+        || matches!(e, Expr::Identifier(o)
+          if o.ends_with("Equal") || o.starts_with("Less") || o.starts_with("Greater"))
+      {
+        Some(e.clone())
+      } else {
+        Some(Expr::Integer(0))
+      }
+    };
+    match e {
+      _ if is_constant_wrt(e, var) => Some(e.clone()),
+      Expr::Comparison {
+        operands,
+        operators,
+      } => Some(Expr::Comparison {
+        operands: operands.iter().map(bound).collect::<Option<_>>()?,
+        operators: operators.clone(),
+      }),
+      Expr::FunctionCall { name, args } => Some(Expr::FunctionCall {
+        name: name.clone(),
+        args: match name.as_str() {
+          "And" | "Or" | "Not" => args
+            .iter()
+            .map(|a| finite(a, var))
+            .collect::<Option<Vec<_>>>()?
+            .into(),
+          "Inequality" => {
+            args.iter().map(bound).collect::<Option<Vec<_>>>()?.into()
+          }
+          _ => return None,
+        },
+      }),
+      Expr::BinaryOp {
+        op: op @ (BinaryOperator::And | BinaryOperator::Or),
+        left,
+        right,
+      } => Some(Expr::BinaryOp {
+        op: *op,
+        left: Box::new(finite(left, var)?),
+        right: Box::new(finite(right, var)?),
+      }),
+      _ => None,
+    }
+  }
+  if let Some(Expr::List(cases)) = pieces.first() {
+    for case in cases {
+      let Expr::List(case) = case else { return None };
+      let [value, condition] = &case[..] else {
+        return None;
+      };
+      let condition = if at_infinity {
+        finite(condition, var)?
+      } else {
+        condition.clone()
+      };
+      let holds = crate::quietly(|| {
+        crate::evaluator::evaluate_expr_to_expr(
+          &crate::syntax::substitute_variable(&condition, var, at),
+        )
+      })
+      .ok()?;
+      match holds {
+        Expr::Identifier(ref t) if t == "True" => return Some(value.clone()),
+        Expr::Identifier(ref t) if t == "False" => {}
+        _ => return None,
+      }
+    }
+  } else {
+    return None;
+  }
+  Some(pieces.get(1).cloned().unwrap_or(Expr::Integer(0)))
+}
+
+/// `e` with each `Piecewise` that switches with `var` replaced by the piece
+/// it has at `at`.
+fn with_pieces_at(
+  e: &Expr,
+  var: &str,
+  at: &Expr,
+  at_infinity: bool,
+) -> Option<Expr> {
+  let open = std::cell::Cell::new(false);
+  fn replaced(
+    e: &Expr,
+    var: &str,
+    at: &Expr,
+    at_infinity: bool,
+    open: &std::cell::Cell<bool>,
+  ) -> Expr {
+    if let Expr::FunctionCall { name, args } = e
+      && name == "Piecewise"
+      && !is_constant_wrt(e, var)
+    {
+      return piece_at(args, var, at, at_infinity).map_or_else(
+        || {
+          open.set(true);
+          e.clone()
+        },
+        |piece| replaced(&piece, var, at, at_infinity, open),
+      );
+    }
+    crate::syntax::map_children(e, &|c| replaced(c, var, at, at_infinity, open))
+  }
+  let result = replaced(e, var, at, at_infinity, &open);
+  if open.get() {
+    return None;
+  }
+  crate::evaluator::evaluate_expr_to_expr(&result).ok()
+}
+
+/// `Series` at a point where the pieces of `f` change: one series for each
+/// side in a `Piecewise`. The simpler one is listed; the point itself goes
+/// with the left side when the pieces meet there.
+fn series_of_pieces(
+  f: &Expr,
+  spec: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  let (var, point) = match spec {
+    Expr::List(items) => match &items[..] {
+      [Expr::Identifier(var), point, _] => (var, point),
+      _ => return None,
+    },
+    Expr::Rule {
+      pattern,
+      replacement,
+    } => match pattern.as_ref() {
+      Expr::Identifier(var) => (var, replacement.as_ref()),
+      _ => return None,
+    },
+    _ => return None,
+  };
+  if !crate::functions::dsolve_tools::mentions_head(f, "Piecewise") {
+    return None;
+  }
+  crate::functions::math_ast::expr_to_rational(point)?;
+  let beside = |sign: i128| {
+    let distance = crate::functions::math_ast::make_rational(sign, 1 << 40);
+    let at =
+      crate::evaluator::evaluate_expr_to_expr(&plus2(point.clone(), distance))
+        .ok()?;
+    with_pieces_at(f, var, &at, false)
+  };
+  let (left, right) = (beside(-1)?, beside(1)?);
+  let there = with_pieces_at(f, var, point, false)?;
+  let same = crate::evaluator::expr_equal;
+  let series = |e: &Expr| {
+    if is_constant_wrt(e, var) {
+      Ok(e.clone())
+    } else {
+      series_ast(&[e.clone(), spec.clone()])
+    }
+  };
+  if same(&left, &right) {
+    return (same(&left, &there) && !is_constant_wrt(&left, var))
+      .then(|| series(&left));
+  }
+  let value = |e: &Expr| {
+    crate::quietly(|| {
+      crate::evaluator::evaluate_expr_to_expr(
+        &crate::syntax::substitute_variable(e, var, point),
+      )
+    })
+    .ok()
+  };
+  let meet = match (value(&left), value(&right)) {
+    (Some(a), Some(b)) => same(&a, &b),
+    _ => false,
+  };
+  let left_owns = meet || same(&there, &left);
+  let (left, right) = match (series(&left), series(&right)) {
+    (Ok(left), Ok(right)) => (left, right),
+    (Err(e), _) | (_, Err(e)) => return Some(Err(e)),
+  };
+  if same(&left, &right) {
+    return Some(Ok(left));
+  }
+  let zero = |e: &Expr| matches!(e, Expr::Integer(0));
+  let left_listed = !zero(&left)
+    && (zero(&right)
+      || crate::functions::list_helpers_ast::canonical_cmp(&left, &right)
+        == std::cmp::Ordering::Less);
+  let (listed, other, operator) = if left_listed {
+    let operator = if left_owns {
+      ComparisonOp::LessEqual
+    } else {
+      ComparisonOp::Less
+    };
+    (left, right, operator)
+  } else {
+    let operator = if left_owns {
+      ComparisonOp::Greater
+    } else {
+      ComparisonOp::GreaterEqual
+    };
+    (right, left, operator)
+  };
+  let condition = Expr::Comparison {
+    operands: vec![id_expr(var), point.clone()],
+    operators: vec![operator],
+  };
+  Some(Ok(piecewise_of(vec![(listed, condition)], other)))
+}
+
 pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let value = limit_value(args)?;
+  // Far out only one piece is left.
+  if matches!(&value, Expr::FunctionCall { name, .. } if name == "Limit")
+    && let [
+      f,
+      Expr::Rule {
+        pattern,
+        replacement,
+      },
+    ] = args
+    && let Expr::Identifier(var) = pattern.as_ref()
+    && crate::functions::dsolve_tools::mentions_head(f, "Piecewise")
+    && let Some(sign) = if is_infinity(replacement) {
+      Some(1)
+    } else {
+      is_negative_infinity(replacement).then_some(-1)
+    }
+    && let Some(piece) =
+      with_pieces_at(f, var, &Expr::Integer(sign * (1 << 100)), true)
+  {
+    let there = crate::evaluator::evaluate_function_call_ast(
+      "Limit",
+      &[piece, args[1].clone()],
+    )?;
+    return Ok(
+      if matches!(&there, Expr::FunctionCall { name, .. } if name == "Limit") {
+        value
+      } else {
+        there
+      },
+    );
+  }
   // Laurent coefficients leave constants that cancel once expanded.
   let mentions = |e: &Expr| {
     crate::functions::polynomial_ast::expr_mentions_symbol(e, "EulerGamma")
@@ -28432,6 +28682,11 @@ pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ));
       return Ok(unevaluated("Series", args));
     }
+  }
+  if let [f, spec] = args
+    && let Some(result) = series_of_pieces(f, spec)
+  {
+    return result;
   }
   // A non-symbol variable (`f[x]`, `Sin[x]`, `x[1]`) stands for an atom:
   // expand in a fresh symbol put in its place, then put it back
@@ -35671,7 +35926,18 @@ fn grad_field(
       times(vec![deriv, pow(h.clone(), Expr::Integer(-1))])
     };
     let evald = crate::evaluator::evaluate_expr_to_expr(&comp)?;
-    components.push(evald);
+    // A chart's metric leaves the inexactness of the field in the zeros.
+    let curved = scales.iter().any(|h| !matches!(h, Expr::Integer(1)));
+    components.push(
+      if curved
+        && matches!(evald, Expr::Integer(0))
+        && crate::syntax::contains_inexact(field)
+      {
+        Expr::Real(0.0)
+      } else {
+        evald
+      },
+    );
   }
   Ok(Expr::List(components.into()))
 }

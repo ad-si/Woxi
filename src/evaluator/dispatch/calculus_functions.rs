@@ -998,6 +998,15 @@ pub fn dispatch_calculus_functions(
       }
       return Some(Ok(f));
     }
+    // A series that could not be expanded has no coefficients.
+    "SeriesCoefficient"
+      if matches!(args.first(), Some(Expr::FunctionCall { name, args: series })
+        if name == "Series"
+          && series.len() == 2
+          && !matches!(series[1], Expr::List(_) | Expr::Rule { .. })) =>
+    {
+      return Some(Ok(unevaluated("SeriesCoefficient", args)));
+    }
     // Anything but a series is its own zeroth coefficient
     // (`SeriesCoefficient[f[x], 0]` is `f[x]`).
     "SeriesCoefficient"

@@ -874,6 +874,55 @@ impl Parameters {
   }
 }
 
+/// Whether `dist` cannot be the lifetime of a component, under the message of
+/// `StandbyDistribution`.
+fn rejects_as_lifetime(dist: &Expr) -> bool {
+  let negative = match dist {
+    Expr::FunctionCall { name, args } if is_distribution_name(name) => {
+      if crate::functions::math_ast::is_discrete_distribution(dist) {
+        None
+      } else {
+        let start = match (name.as_str(), &args[..]) {
+          ("CauchyDistribution", _) => {
+            Some(crate::helpers::neg(id_expr("Infinity")))
+          }
+          ("UniformDistribution", [Expr::List(range)]) => {
+            range.first().cloned()
+          }
+          _ => super::exact_expectation::continuous_support(name, args)
+            .map(|(start, _)| start),
+        };
+        let Some(start) =
+          start.and_then(|s| crate::evaluator::evaluate_expr_to_expr(&s).ok())
+        else {
+          return false;
+        };
+        if crate::functions::calculus_ast::is_negative_infinity(&start)
+          || try_eval_to_f64(&start).is_some_and(|s| s < 0.0)
+        {
+          Some(start)
+        } else {
+          return false;
+        }
+      }
+    }
+    _ => None,
+  };
+  crate::emit_message(&match &negative {
+    Some(start) => crate::syntax::format_message_slots(
+      "StandbyDistribution::negdom: The lower domain boundary {} of {} is \
+       negative.",
+      &[start, dist],
+    ),
+    None => crate::syntax::format_message_with_expr(
+      "StandbyDistribution::noncont: ",
+      dist,
+      " is not a continuous univariate lifetime distribution.",
+    ),
+  });
+  true
+}
+
 /// Report the first parameter of `dist` that is out of range, the way
 /// wolframscript does. Returns `true` when there is one, in which case the
 /// call that would have used the distribution stays unevaluated. A mixture
@@ -960,12 +1009,52 @@ pub(crate) fn reject_bad_distribution_params(dist: &Expr) -> bool {
     ));
     return true;
   }
+  use crate::functions::math_ast::has_nonreal_numeric_value as nonreal;
+  if name == "MultinormalDistribution"
+    && let [means @ Expr::List(m), _] = args.as_slice()
+    && m.iter().any(nonreal)
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "MultinormalDistribution::vrprm: The value {} at position 1 in {} is \
+       expected to be a list of real numbers.",
+      &[means, dist],
+    ));
+    return true;
+  }
+  // One bound that is a list of its own is no range.
+  if matches!(
+    name.as_str(),
+    "UniformDistribution" | "DiscreteUniformDistribution"
+  ) && let [Expr::List(bounds)] = args.as_slice()
+    && let [low, high] = &bounds[..]
+    && matches!(low, Expr::List(_)) != matches!(high, Expr::List(_))
+  {
+    return true;
+  }
+  // The parametrization is the first or the second one.
+  if name == "StableDistribution"
+    && let [kind, _, _, _, _] = args.as_slice()
+    && !matches!(try_eval_to_f64(kind), Some(k) if k == 0.0 || k == 1.0)
+  {
+    return true;
+  }
+  if name == "StandbyDistribution"
+    && let [first, Expr::List(spares)] = args.as_slice()
+    && std::iter::once(first)
+      .chain(spares)
+      .any(rejects_as_lifetime)
+  {
+    return true;
+  }
   // A covariance that is no matrix.
   if name == "MultinormalDistribution"
     && let [Expr::List(_), covariance] = args.as_slice()
     && (matches!(covariance, Expr::Identifier(_))
       || matches!(covariance, Expr::List(rows)
-        if rows.iter().any(|r| !matches!(r, Expr::List(_)))))
+      if rows.iter().any(|r| match r {
+        Expr::List(row) => row.iter().any(nonreal),
+        _ => true,
+      })))
   {
     crate::emit_message(&crate::syntax::format_message_slots(
       "MultinormalDistribution::posdefprm: The value {} at position 2 in {} \

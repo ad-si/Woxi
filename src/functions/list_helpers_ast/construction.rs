@@ -393,7 +393,14 @@ fn table_iterator_failure_message(
         }
         // A number or string in the variable's place.
         if matches!(name, "Table" | "Do") && !is_iterator_variable(&items[0]) {
-          return Some(iterator_variable_message(name, &items[0]));
+          let message = iterator_variable_message(name, &items[0]);
+          // (A protected head only counts once the bounds are known.)
+          let known = matches!(items[1], Expr::List(_))
+            || items[1..].iter().all(|b| resolves(b, &bound_vars));
+          if message.contains("::write: ") && !known {
+            return iterb(iter);
+          }
+          return Some(message);
         }
         // `{i, ...}`: items[0] is the iterator variable (introduced for later
         // iterators). The remaining entries must be a single list, or all

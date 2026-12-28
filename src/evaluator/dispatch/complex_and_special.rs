@@ -12365,6 +12365,10 @@ fn inactivate_expr(expr: &Expr, filter: Option<&Expr>) -> Expr {
             vec![inact(right), Expr::Integer(-1)],
             wants("Power"),
           );
+          // `1/b` is the power alone.
+          if !wants("Times") && matches!(left.as_ref(), Expr::Integer(1)) {
+            return inv_b;
+          }
           make_inactive_head("Times", vec![inact(left), inv_b], wants("Times"))
         }
         B::Power => make_inactive_head(
@@ -17234,7 +17238,18 @@ fn is_flat_triangle(points: &Expr) -> bool {
   uu.mul_add(vv, -(uv * uv)) <= 1e-24 * (uu * vv).max(f64::MIN_POSITIVE)
 }
 
+/// Whether `expr` is a `Circle` or `Disk` around a point that is not one of
+/// the plane.
+fn is_misplaced_circle(expr: &Expr) -> bool {
+  matches!(expr, Expr::FunctionCall { name, args }
+    if matches!(name.as_str(), "Circle" | "Disk")
+      && matches!(args.first(), Some(Expr::List(c)) if c.len() != 2))
+}
+
 fn compute_area(expr: &Expr) -> Result<Expr, InterpreterError> {
+  if is_misplaced_circle(expr) {
+    return Ok(call1("Area", expr.clone()));
+  }
   let is_complex_point = |center: &Expr| {
     matches!(center, Expr::List(c)
       if c.iter().any(crate::functions::predicate_ast::is_complex_number))
@@ -19458,6 +19473,9 @@ fn compute_parametric_measure(
 
 fn compute_arc_length(expr: &Expr) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(call1("ArcLength", expr.clone()));
+  if is_misplaced_circle(expr) {
+    return unevaluated();
+  }
   match expr {
     Expr::FunctionCall { name, args } => match name.as_str() {
       // Circle[{x, y}, r] -> 2*Pi*r, Circle[] -> 2*Pi

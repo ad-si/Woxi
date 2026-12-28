@@ -6749,6 +6749,92 @@ fn try_double_angle_product(expr: &Expr) -> Option<Expr> {
   (leaf_count(&candidate) < leaf_count(expr)).then_some(candidate)
 }
 
+/// The squares of a cosine or sine of a number next to minus half of their
+/// coefficient as the doubled angle: `x - 1/2 + Cos[4]^2` is
+/// `x + Cos[8]/2`; and `Cos[u]^2 - Sin[u]^2` as `Cos[2 u]` for any `u`.
+fn doubled_angle_of_squares(expr: &Expr) -> Option<Expr> {
+  use crate::functions::symbolic_sums::as_power;
+  let mut terms = collect_additive_terms(expr);
+  if terms.len() < 3 {
+    return None;
+  }
+  // `(coefficient, is it a cosine, angle)`
+  let square = |t: &Expr| -> Option<(Expr, bool, Expr)> {
+    let mut rest = Vec::new();
+    let mut found = None;
+    for f in collect_multiplicative_factors(t) {
+      if found.is_none()
+        && let Some((
+          Expr::FunctionCall { ref name, ref args },
+          Expr::Integer(2),
+        )) = as_power(&f)
+        && matches!(name.as_str(), "Cos" | "Sin")
+        && let [angle] = &args[..]
+      {
+        found = Some((name == "Cos", angle.clone()));
+      } else {
+        rest.push(f);
+      }
+    }
+    let (cosine, angle) = found?;
+    let c = crate::evaluator::evaluate_expr_to_expr(&times(rest)).ok()?;
+    Some((c, cosine, angle))
+  };
+  let opposite = |a: &Expr, b: &Expr| {
+    crate::evaluator::evaluate_expr_to_expr(&plus2(a.clone(), b.clone()))
+      .is_ok_and(|sum| matches!(sum, Expr::Integer(0)))
+  };
+  for i in 0..terms.len() {
+    let Some((c, cosine, angle)) = square(&terms[i]) else {
+      continue;
+    };
+    let half = times2(make_rational(1, 2), c.clone());
+    let number = crate::functions::predicate_ast::is_numeric_q(&angle);
+    let partner = (0..terms.len()).filter(|&j| j != i).find_map(|j| {
+      if number && opposite(&terms[j], &half) {
+        return Some((j, half.clone()));
+      }
+      let (d, other, same) = square(&terms[j])?;
+      (cosine
+        && !other
+        && opposite(&c, &d)
+        && crate::evaluator::expr_equal(&angle, &same))
+      .then(|| (j, c.clone()))
+    });
+    let Some((j, factor)) = partner else {
+      continue;
+    };
+    // (Other terms in the angle go with the single one.)
+    if !number
+      && (0..terms.len()).any(|k| {
+        k != i
+          && k != j
+          && ["Sin", "Cos"].iter().any(|name| {
+            let wave = call1(name, angle.clone());
+            !crate::evaluator::expr_equal(
+              &crate::functions::calculus_ast::replace_subexpr_simple(
+                &terms[k],
+                &wave,
+                &Expr::Integer(0),
+              ),
+              &terms[k],
+            )
+          })
+      })
+    {
+      continue;
+    }
+    terms[i] = times(vec![
+      Expr::Integer(if cosine { 1 } else { -1 }),
+      factor,
+      call1("Cos", times2(Expr::Integer(2), angle)),
+    ]);
+    terms.remove(j);
+    return crate::evaluator::evaluate_expr_to_expr(&plus(terms)).ok();
+  }
+  None
+}
+
 /// Apply `try_double_angle_product` to every product inside `expr`, not just
 /// a top-level one: `a - 2 Cos[x] Sin[x]` → `a - Sin[2 x]`, and
 /// `2 Pi/7 - 2 Cos[Pi/7] Sin[Pi/7]` → `2 Pi/7 - Cos[3 Pi/14]`. The result is
@@ -6781,7 +6867,9 @@ fn try_double_angles(expr: &Expr) -> Option<Expr> {
       }
       other => other.clone(),
     };
-    match try_double_angle_product(&rebuilt) {
+    match try_double_angle_product(&rebuilt)
+      .or_else(|| doubled_angle_of_squares(&rebuilt))
+    {
       Some(folded) => {
         *changed = true;
         folded

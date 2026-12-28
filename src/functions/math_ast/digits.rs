@@ -2814,6 +2814,26 @@ pub fn from_digits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Some(10)
   };
 
+  // The digits and the exponent `RealDigits` gives.
+  if let [Expr::List(form)] = args
+    && let [Expr::List(digits), exponent] = &form[..]
+    && !digits.is_empty()
+    && !digits.iter().any(|d| matches!(d, Expr::List(_)))
+    && !matches!(
+      exponent,
+      Expr::Integer(_) | Expr::BigInteger(_) | Expr::List(_)
+    )
+  {
+    let number = from_digits_ast(&form[..1])?;
+    return crate::evaluator::evaluate_expr_to_expr(&times2(
+      number,
+      pow2(
+        Expr::Integer(10),
+        plus2(exponent.clone(), Expr::Integer(-(digits.len() as i128))),
+      ),
+    ));
+  }
+
   // No digits in each of no bases are no numbers.
   if let [Expr::List(digits), Expr::List(bases)] = args
     && digits.is_empty()

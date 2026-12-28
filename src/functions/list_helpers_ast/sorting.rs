@@ -1186,9 +1186,24 @@ pub fn sort_by_with_ordering_ast(
       .iter()
       .map(|i| sort_key(func, key_of(i)))
       .collect::<Result<_, InterpreterError>>()?;
+    // Elements with the same place come in reversed canonical order when `p`
+    // is `False` both ways, and in canonical order when it is no truth value.
+    let is_false = |e: &Expr| matches!(e, Expr::Identifier(s) if s == "False");
     let mut idx: Vec<usize> = (0..items.len()).collect();
     crate::functions::list_helpers_ast::stable_sort_by(&mut idx, |&a, &b| {
-      comparator_cmp(p, &keys[a], &keys[b])
+      comparator_cmp(p, &keys[a], &keys[b]).then_with(|| {
+        let order = crate::functions::list_helpers_ast::canonical_cmp(
+          key_of(&items[a]),
+          key_of(&items[b]),
+        );
+        if matches!(apply_func_to_two_args(p, &keys[a], &keys[b]),
+          Ok(ref r) if is_false(r))
+        {
+          order.reverse()
+        } else {
+          order
+        }
+      })
     });
     Ok(idx)
   };

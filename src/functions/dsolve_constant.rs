@@ -103,6 +103,113 @@ impl Mode {
   }
 }
 
+/// The roots of an irreducible polynomial of degree three or more with
+/// symbolic `coefficients`, in the order in which the differential and the
+/// recurrence equations number their constants. `None` for numbers and for
+/// polynomials in a power of the variable of another form.
+pub(crate) fn symbolic_roots(coefficients: &[Expr]) -> Option<Vec<Expr>> {
+  let degree = coefficients.len() - 1;
+  if degree < 3 || coefficients.iter().all(|c| try_eval_to_f64(c).is_some()) {
+    return None;
+  }
+  let inner: Vec<usize> = (1..degree)
+    .filter(|&k| !is_zero(&coefficients[k]))
+    .collect();
+  let order = degree as i128;
+  if inner.is_empty() {
+    // `r^n == c`: the turns by `2 Pi/n` of the real root, or of `(-1)^(1/n)`
+    // times the root of `-c`.
+    let c = eval(&neg(div2(
+      coefficients[0].clone(),
+      coefficients[degree].clone(),
+    )));
+    let negated = crate::functions::math_ast::strip_negation(&c);
+    let ratio = crate::functions::math_ast::make_rational;
+    let size = ev(
+      "PowerExpand",
+      vec![pow(negated.clone().unwrap_or(c), ratio(1, order))],
+    );
+    let start = match (&negated, order % 2) {
+      (None, _) => 0,
+      (Some(_), 1) => order,
+      (Some(_), _) => 1,
+    };
+    return Some(
+      (1..=order)
+        .map(|j| {
+          let turns = (start + 2 * j) % (2 * order);
+          let (sign, turns) = if turns >= order {
+            (-1, turns - order)
+          } else {
+            (1, turns)
+          };
+          eval(&times(vec![
+            int(sign),
+            pow(int(-1), ratio(turns, order)),
+            size.clone(),
+          ]))
+        })
+        .collect(),
+    );
+  }
+  let sign =
+    if crate::functions::math_ast::strip_negation(&coefficients[degree])
+      .is_some()
+    {
+      -1
+    } else {
+      1
+    };
+  let polynomial = |r: Expr| {
+    eval(&plus(
+      coefficients
+        .iter()
+        .enumerate()
+        .map(|(k, c)| {
+          let c = ev("Expand", vec![times2(int(sign), c.clone())]);
+          times2(c, pow(r.clone(), int(k as i128)))
+        })
+        .collect(),
+    ))
+  };
+  if degree == 4 && inner == [2] {
+    let r = "System`Private`r";
+    let equation = call("Equal", vec![polynomial(id_expr(r)), int(0)]);
+    let solved = ev("Solve", vec![equation, id_expr(r)]);
+    let Expr::List(ref solutions) = solved else {
+      return None;
+    };
+    let mut roots = Vec::new();
+    for solution in solutions {
+      let Expr::List(rules) = solution else {
+        return None;
+      };
+      let [Expr::Rule { replacement, .. }] = &rules[..] else {
+        return None;
+      };
+      roots.push((**replacement).clone());
+    }
+    let [a, b, c, d] = &roots[..] else {
+      return None;
+    };
+    return Some([b, a, d, c].into_iter().cloned().collect());
+  }
+  if inner.iter().chain([&degree]).fold(0, |g, &k| {
+    crate::functions::math_ast::gcd_i128(g, k as i128)
+  }) != 1
+  {
+    return None;
+  }
+  let function = Expr::Function {
+    body: Box::new(polynomial(Expr::Slot(1))),
+  };
+  Some(
+    (1..=order)
+      .map(|k| call("Root", vec![function.clone(), int(k)]))
+      .collect(),
+  )
+}
+
 /// The modes of a polynomial with a nonzero constant coefficient.
 fn modes(coefficients: &[Expr]) -> Option<Vec<Mode>> {
   let degree = coefficients.len() - 1;
@@ -111,14 +218,25 @@ fn modes(coefficients: &[Expr]) -> Option<Vec<Mode>> {
   }
   let lead = &coefficients[degree];
   let numeric = coefficients.iter().all(|c| expr_to_rational(c).is_some());
-  if (numeric || degree == 4)
+  let binomial = eval(&neg(div2(coefficients[0].clone(), lead.clone())));
+  if (numeric
+    || degree == 4
+      && crate::functions::math_ast::strip_negation(&binomial).is_none())
     && degree >= 3
     && coefficients[1..degree].iter().all(is_zero)
   {
-    return Some(binomial_modes(
-      &eval(&neg(div2(coefficients[0].clone(), lead.clone()))),
-      degree as i128,
-    ));
+    return Some(binomial_modes(&binomial, degree as i128));
+  }
+  if !numeric
+    && coefficients[1..degree].iter().all(is_zero)
+    && let Some(roots) = symbolic_roots(coefficients)
+  {
+    return Some(
+      roots
+        .into_iter()
+        .map(|rate| Mode::Real { rate, power: 0 })
+        .collect(),
+    );
   }
   let r = "System`Private`r";
   let polynomial = eval(&plus(
@@ -175,6 +293,10 @@ fn modes(coefficients: &[Expr]) -> Option<Vec<Mode>> {
         ));
         continue;
       }
+    }
+    if let Some(roots) = symbolic_roots(&c) {
+      others.extend(roots.into_iter().map(|root| (root, multiplicity)));
+      continue;
     }
     // Exact roots; those of higher degree stay `Root` objects.
     let solved =
@@ -262,7 +384,6 @@ fn binomial_modes(c: &Expr, n: i128) -> Vec<Mode> {
     Some(value) => value > 0.0,
     None => crate::functions::math_ast::strip_negation(c).is_none(),
   };
-  let numeric = try_eval_to_f64(c).is_some();
   let size = ev(
     "PowerExpand",
     vec![pow(
@@ -272,7 +393,7 @@ fn binomial_modes(c: &Expr, n: i128) -> Vec<Mode> {
   );
   // Angles in units of Pi/n.
   let start = match (positive, n % 2) {
-    (true, _) if !numeric || expr_to_rational(&size).is_some() => 0,
+    (true, _) if expr_to_rational(&size).is_some() => 0,
     (true, _) => -2,
     (false, 1) => n,
     (false, _) => -1,

@@ -1148,7 +1148,16 @@ pub fn apply_dwd(func: &Expr, args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // String properties.
   if let Expr::String(prop) = &args[0] {
-    return Ok(dwd_property(&dwd, prop));
+    return Ok(dwd_property(&dwd, prop).unwrap_or_else(|| {
+      crate::emit_message(&format!(
+        "DiscreteWaveletData::idxprop: {prop} should be one of valid wavelet \
+         index, index pattern, property name or a list of these."
+      ));
+      Expr::CurriedCall {
+        func: Box::new(func.clone()),
+        args: args.to_vec(),
+      }
+    }));
   }
 
   let winds: Vec<Vec<u8>> = match &args[0] {
@@ -1219,8 +1228,8 @@ pub fn apply_dwd(func: &Expr, args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(Expr::List(out.into()))
 }
 
-fn dwd_property(dwd: &Dwd, prop: &str) -> Expr {
-  match prop {
+fn dwd_property(dwd: &Dwd, prop: &str) -> Option<Expr> {
+  Some(match prop {
     "Properties" => Expr::List(
       [
         "BasisIndex",
@@ -1279,7 +1288,7 @@ fn dwd_property(dwd: &Dwd, prop: &str) -> Expr {
         .map(|a| a.energy())
         .sum();
       if total <= 0.0 {
-        return Expr::List(vec![].into());
+        return Some(Expr::List(vec![].into()));
       }
       Expr::List(
         dwd
@@ -1298,13 +1307,8 @@ fn dwd_property(dwd: &Dwd, prop: &str) -> Expr {
       .threshold_values
       .clone()
       .unwrap_or_else(|| Expr::List(vec![].into())),
-    _ => {
-      crate::emit_message(&format!(
-        "DiscreteWaveletData::prop: {prop} is not a valid property."
-      ));
-      call1("Missing", str_expr("NotAvailable"))
-    }
-  }
+    _ => return None,
+  })
 }
 
 // ---------------------------------------------------------------------------

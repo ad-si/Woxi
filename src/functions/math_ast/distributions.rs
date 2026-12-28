@@ -6755,7 +6755,12 @@ pub fn probability_family_arguments(head: &str, args: &[Expr]) -> Option<Expr> {
     "Expectation" | "Probability" | "NProbability" | "NExpectation"
   ) && !spec(&args[1], head)
   {
-    input();
+    // (`Distributed` has reported a missing argument itself.)
+    if !matches!(&args[1], Expr::FunctionCall { name, args }
+      if name == "Distributed" && args.len() == 1)
+    {
+      input();
+    }
     return Some(held);
   }
   if let Some(culprit) = args[2..].iter().find(|a| !is_option(a)) {

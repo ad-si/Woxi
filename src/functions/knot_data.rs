@@ -1320,7 +1320,7 @@ pub fn knot_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let spec = &args[0];
   let Some(knot) = resolve(spec) else {
-    if matches!(spec, Expr::String(_) | Expr::List(_)) {
+    if matches!(spec, Expr::String(_) | Expr::List(_) | Expr::Integer(_)) {
       let shown =
         crate::syntax::format_expr(spec, crate::syntax::ExprForm::Output);
       crate::emit_message(&format!(

@@ -32,6 +32,31 @@ fn split_monomial_sqrt(arg: &Expr) -> Option<Expr> {
   crate::evaluator::evaluate_expr_to_expr(&times2(id_expr("I"), root)).ok()
 }
 
+/// `-c (a + b)` as `c (-a - b)`.
+fn positive_content(product: Expr) -> Expr {
+  use crate::functions::polynomial_ast::{
+    collect_additive_terms, collect_multiplicative_factors,
+  };
+  let mut factors = collect_multiplicative_factors(&product);
+  let negative = factors
+    .iter()
+    .position(|f| try_eval_to_f64(f).is_some_and(|v| v < 0.0));
+  let sums: Vec<usize> = (0..factors.len())
+    .filter(|&i| collect_additive_terms(&factors[i]).len() > 1)
+    .collect();
+  let (Some(number), [sum]) = (negative, &sums[..]) else {
+    return product;
+  };
+  factors[number] = negate_expr(&factors[number]);
+  factors[*sum] = plus(
+    collect_additive_terms(&factors[*sum])
+      .iter()
+      .map(negate_expr)
+      .collect(),
+  );
+  crate::evaluator::evaluate_expr_to_expr(&times(factors)).unwrap_or(product)
+}
+
 /// The `n`th-root counterpart of [`split_monomial_sqrt`]
 /// (`(a^3 b)^(1/3) → a b^(1/3)`), of the magnitude of the coefficient, and
 /// whether that is negative. For a higher root than the second the factors
@@ -12324,6 +12349,7 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
               )
               .ok()
               .filter(|factored| !is_sum(factored))
+              .map(positive_content)
               .and_then(|factored| split_monomial_root(&factored, n))
             } else {
               split_monomial_root(&val, n)

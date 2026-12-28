@@ -65,7 +65,12 @@ pub fn q_pochhammer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // (a; q)_0 = 1, and (a; q)_1 = 1 - a, as is every count when q = 0.
   if n == 0 {
-    return Ok(Expr::Integer(1));
+    let inexact = args.iter().any(crate::syntax::contains_inexact);
+    return Ok(if inexact {
+      Expr::Real(1.0)
+    } else {
+      Expr::Integer(1)
+    });
   }
   if n > 0 && is_zero(a) {
     return eval(plus(vec![
@@ -1100,6 +1105,38 @@ fn meijer_g_closed_form(
   Ok(Some(eval(&result)?))
 }
 
+/// The value of `G^{1,0}_{0,1}` and `G^{1,1}_{1,1}` at a machine number, from
+/// their closed forms: the residue series diverges for `|z| >= 1`.
+fn meijer_g_machine_closed_form(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let sizes = |e: &Expr| match e {
+    Expr::List(v) => match &v[..] {
+      [Expr::List(x), Expr::List(y)] => Some((x.len(), y.len())),
+      _ => None,
+    },
+    _ => None,
+  };
+  let one_or_none = matches!(sizes(&args[0]), Some((0 | 1, 0)))
+    && sizes(&args[1]) == Some((1, 0));
+  if !one_or_none || !matches!(&args[2], Expr::Real(z) if *z > 0.0) {
+    return Ok(None);
+  }
+  let z = "MeijerG$z";
+  let Some(closed) =
+    meijer_g_closed_form(&args[0], &args[1], &id_expr(z), (1, 1))?
+  else {
+    return Ok(None);
+  };
+  let value = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call1(
+      "N",
+      crate::syntax::substitute_variable(&closed, z, &args[2]),
+    ))
+  })?;
+  Ok(try_extract_complex_float(&value).map(|_| value))
+}
+
 pub fn meijer_g_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() == 4 {
     return meijer_g_scaled(args);
@@ -1127,6 +1164,9 @@ pub fn meijer_g_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     meijer_g_closed_form(&args[0], &args[1], &args[2], (1, 1))?
   {
     return Ok(closed);
+  }
+  if let Some(value) = meijer_g_machine_closed_form(args)? {
+    return Ok(value);
   }
   // wolframscript emits `MeijerG::hdiv` when the upper/lower parameter
   // arguments aren't both nested length-2 lists. Trigger the same warning

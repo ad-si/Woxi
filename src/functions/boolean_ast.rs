@@ -4994,6 +4994,22 @@ pub fn boolean_counting_function_ast(
   if args.len() < 2 || args.len() > 3 {
     return Ok(unevaluated("BooleanCountingFunction", args));
   }
+  // A spec read against a count of variables or an explicit variable list
+  // must be well-formed. Whether it is does not depend on how many variables
+  // there are (counts past them simply never match), so it is checked
+  // against none: a count like `10^20` must not be enumerated.
+  let has_width = matches!(&args[1], Expr::Integer(n) if *n >= 0)
+    || matches!(&args[1], Expr::List(_));
+  if has_width && parse_counting_spec(&args[0], 0).is_none() {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BooleanCountingFunction::bspec: ",
+      &unevaluated("BooleanCountingFunction", args),
+      " is not a valid \
+       BooleanCountingFunction specification.",
+    ));
+    return Ok(unevaluated("BooleanCountingFunction", args));
+  }
+
   // Any expressions but the truth values may stand for the variables.
   // They are taken in canonical order.
   if let Expr::List(given) = &args[1]
@@ -5033,22 +5049,6 @@ pub fn boolean_counting_function_ast(
     }
     return boolean_convert_ast(&[built, args[2].clone()]);
   }
-  // A spec read against a count of variables or an explicit variable list
-  // must be well-formed. Whether it is does not depend on how many variables
-  // there are (counts past them simply never match), so it is checked
-  // against none: a count like `10^20` must not be enumerated.
-  let has_width = matches!(&args[1], Expr::Integer(n) if *n >= 0)
-    || matches!(&args[1], Expr::List(_));
-  if has_width && parse_counting_spec(&args[0], 0).is_none() {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      "BooleanCountingFunction::bspec: ",
-      &unevaluated("BooleanCountingFunction", args),
-      " is not a valid \
-       BooleanCountingFunction specification.",
-    ));
-    return Ok(unevaluated("BooleanCountingFunction", args));
-  }
-
   let vars: Vec<String> = match &args[1] {
     Expr::List(items) => {
       let mut out = Vec::with_capacity(items.len());

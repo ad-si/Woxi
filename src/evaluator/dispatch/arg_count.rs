@@ -3262,7 +3262,14 @@ pub(crate) fn check_arg_count_with_message(
       )),
       MessagePiece::Expr(culprit),
       MessagePiece::Text(format!(") beyond position {max} in ")),
-      MessagePiece::Expr(&held),
+      // (A tree would show as its drawing.)
+      if name == "Tree" {
+        let shown: Vec<String> =
+          args.iter().map(crate::syntax::expr_to_output).collect();
+        MessagePiece::Text(format!("Tree[{}]", shown.join(", ")))
+      } else {
+        MessagePiece::Expr(&held)
+      },
       MessagePiece::Text(
         ". An option must be a rule or a list of rules.".to_string(),
       ),
@@ -6125,6 +6132,7 @@ pub fn check_argument_kind(
     // An arity is a count or a list of counts.
     // An arity is a count or a list of positions.
     "Curry" if args.len() == 2 => (!matches!(&args[1], Expr::Integer(_))
+      && !crate::functions::calculus_ast::is_infinity(&args[1])
       && !matches!(&args[1], Expr::List(items)
         if items.iter().all(|i| matches!(i, Expr::Integer(n) if *n > 0))))
     .then(|| args[1].clone()),

@@ -172,8 +172,16 @@ pub(crate) fn primitive_by_family(f: &Expr, var: &str) -> Option<Expr> {
   if let Some(found) = wave_of_reciprocal_power(f, var) {
     return Some(eval(&found));
   }
+  if let Some(found) = homogeneous_power(f, var) {
+    return Some(found);
+  }
   let parts = Parts::of(f, var);
   if let Some(found) = reciprocal_inverse_function(&parts, var) {
+    return Some(eval(&times2(parts.constant, found)));
+  }
+  if let Some(found) = wave_of_reciprocal_in_two_steps(&parts, var)
+    .or_else(|| confluent_or_gauss_function(&parts, var))
+  {
     return Some(eval(&times2(parts.constant, found)));
   }
   let found = crate::quietly(|| {
@@ -187,6 +195,176 @@ pub(crate) fn primitive_by_family(f: &Expr, var: &str) -> Option<Expr> {
     }
   })?;
   Some(eval(&times2(parts.constant, found)))
+}
+
+/// A product of powers of `x` whose roots cannot be taken apart, like
+/// `(a/x)^n`: it is homogeneous of some degree `d`, so that its
+/// antiderivative is `x f/(d + 1)`. The same for `x + c`.
+fn homogeneous_power(f: &Expr, var: &str) -> Option<Expr> {
+  use crate::functions::symbolic_sums::as_power;
+  // The degree of `e` in the shared linear base.
+  fn degree(e: &Expr, var: &str, base: &mut Option<Expr>) -> Option<Expr> {
+    let mut total = Vec::new();
+    for factor in
+      crate::functions::polynomial_ast::collect_multiplicative_factors(e)
+    {
+      if is_constant_wrt(&factor, var) {
+        continue;
+      }
+      if let Some((slope, _)) = linear(&factor, var) {
+        if !matches!(slope, Expr::Integer(1)) {
+          return None;
+        }
+        match base {
+          Some(b) if !crate::evaluator::expr_equal(b, &factor) => return None,
+          Some(_) => {}
+          None => *base = Some(factor),
+        }
+        total.push(int(1));
+        continue;
+      }
+      let (inner, exponent) = as_power(&factor)?;
+      if !is_constant_wrt(&exponent, var) {
+        return None;
+      }
+      total.push(times2(exponent, degree(&inner, var, base)?));
+    }
+    Some(eval(&plus(total)))
+  }
+  let stuck = |e: &Expr| {
+    as_power(e).is_some_and(|(inner, exponent)| {
+      as_int(&exponent).is_none()
+        && !is_constant_wrt(&inner, var)
+        && linear(&inner, var).is_none()
+        && !matches!(as_power(&inner), Some((Expr::Identifier(_), _)))
+        && {
+          let mut base = None;
+          degree(&inner, var, &mut base)
+            .is_some_and(|d| as_int(&d).is_some_and(|d| d < 0))
+        }
+    })
+  };
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(f);
+  if !factors.iter().any(stuck) {
+    return None;
+  }
+  let mut base = None;
+  let d = eval(&plus2(degree(f, var, &mut base)?, int(1)));
+  if is_zero(&d) {
+    return None;
+  }
+  Some(eval(&div2(times2(f.clone(), base?), d)))
+}
+
+/// `x^(2 p - 1) Sin[c x^(-p)]` and with `Cos`: two steps by parts lead to
+/// the sine or cosine integral.
+fn wave_of_reciprocal_in_two_steps(parts: &Parts, var: &str) -> Option<Expr> {
+  use crate::functions::symbolic_sums::as_power;
+  let [(wave, Expr::Integer(1))] = &parts.rest[..] else {
+    return None;
+  };
+  if !parts.polynomial.is_empty() {
+    return None;
+  }
+  let (head @ ("Sin" | "Cos"), argument) = applied(wave)? else {
+    return None;
+  };
+  let mut constant = Vec::new();
+  let mut power = None;
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(argument)
+  {
+    if is_constant_wrt(&factor, var) {
+      constant.push(factor);
+      continue;
+    }
+    let (Expr::Identifier(ref x), exponent) = as_power(&factor)? else {
+      return None;
+    };
+    if x != var || power.is_some() {
+      return None;
+    }
+    power = expr_to_rational(&exponent);
+  }
+  let (n, d) = power?;
+  if n >= 0 {
+    return None;
+  }
+  // 2 p, which is m + 1.
+  let twice = make_rational(-2 * n, d);
+  if !is_zero(&eval(&minus2(
+    plus2(parts.m.clone(), int(1)),
+    twice.clone(),
+  ))) {
+    return None;
+  }
+  let c = eval(&times(constant));
+  let x = || id_expr(var);
+  let (other, integral, sign) = if head == "Sin" {
+    ("Cos", "SinIntegral", 1)
+  } else {
+    ("Sin", "CosIntegral", -1)
+  };
+  let over = |e: Expr| div2(e, twice.clone());
+  Some(plus(vec![
+    over(times2(pow2(x(), twice.clone()), wave.clone())),
+    over(times(vec![
+      int(sign),
+      c.clone(),
+      pow2(x(), make_rational(-n, d)),
+      call1(other, argument.clone()),
+    ])),
+    over(times2(pow2(c, int(2)), call1(integral, argument.clone()))),
+  ]))
+}
+
+/// `Hypergeometric1F1[a, b, k x + d]` and `Hypergeometric2F1` with symbolic
+/// parameters.
+fn confluent_or_gauss_function(parts: &Parts, var: &str) -> Option<Expr> {
+  let [(Expr::FunctionCall { name, args }, Expr::Integer(1))] = &parts.rest[..]
+  else {
+    return None;
+  };
+  if !parts.polynomial.is_empty() || !is_zero(&parts.m) {
+    return None;
+  }
+  let (upper, lower, argument) = match (name.as_str(), &args[..]) {
+    ("Hypergeometric1F1", [a, b, z]) => (vec![a], b, z),
+    ("Hypergeometric2F1", [a, b, c, z]) => (vec![a, b], c, z),
+    _ => return None,
+  };
+  let symbolic = |e: &Expr| {
+    is_constant_wrt(e, var) && !crate::functions::predicate_ast::is_numeric_q(e)
+  };
+  if !upper.iter().all(|a| symbolic(a)) || !symbolic(lower) {
+    return None;
+  }
+  let (slope, _) = linear(argument, var)?;
+  if is_zero(&slope) {
+    return None;
+  }
+  let less = |e: &Expr| eval(&plus2(int(-1), e.clone()));
+  let gamma = |e: Expr| call1("Gamma", e);
+  let one_less: Vec<Expr> = upper.into_iter().map(less).collect();
+  let regularized = call(
+    "HypergeometricPFQRegularized",
+    vec![
+      Expr::List(one_less.clone().into()),
+      Expr::List(vec![less(lower)].into()),
+      argument.clone(),
+    ],
+  );
+  let mut below = one_less;
+  below.push(gamma(less(lower)));
+  below.push(slope);
+  Some(div2(
+    times2(
+      gamma(lower.clone()),
+      plus2(int(-1), times2(gamma(less(lower)), regularized)),
+    ),
+    times(below),
+  ))
 }
 
 /// `Sin`, `Cos` and the exponential of `c/x` and `c/x^2`, and the exponential
