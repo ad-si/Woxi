@@ -23745,13 +23745,25 @@ TrackedSymbols->Manipulate,\n ControlPlacement -> Left,SaveDefinitions->True,Aut
         "example",
         "sum index",
         "sample points",
-        "xₘᵢₙ",
-        "xₘₐₓ",
-        "yₘᵢₙ",
-        "yₘₐₓ",
+        "xmin",
+        "xmax",
+        "ymin",
+        "ymax",
         "frame",
       ]
     );
+    // The plain label drops the script level; the typeset runs keep it.
+    for (control, script) in state.controls[3..7]
+      .iter()
+      .zip(["min", "max", "min", "max"])
+    {
+      let manipulate::ControlState::Continuous { label_runs, .. } = control
+      else {
+        panic!("expected a slider: {control:?}");
+      };
+      let last = label_runs.last().expect("a typeset caption");
+      assert_eq!((last.text.as_str(), last.subscript), (script, true));
+    }
     match (&state.controls[0], &state.controls[1]) {
       (
         manipulate::ControlState::Discrete {
