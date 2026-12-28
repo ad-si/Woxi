@@ -12286,6 +12286,13 @@ Found comparing the graphics-tests renders (2026-11):
   about 0.04 plot units for 2–50 boxes (WL's `x` range for 3 boxes is
   `{0.4756, 3.5244}`, Woxi's `{0.4809, 3.5191}`). `DistributionChart`'s
   plain violins keep their own 0.4 half-width.
+- `DistributionChart`'s `"DensityQuantile"`, `"LineDensity"`,
+  `"PointDensity"`, `"FadingQuantile"` and `"GlassQuantile"` elements draw
+  the same kind of shape as WL (a violin with quantile lines, a violin of
+  horizontal lines, data points spread inside the violin, a column fading
+  away from the median, a glassy quantile column), but their exact
+  primitives (line count, point spread, gradient stops) are not matched to
+  wolframscript. `"DistributionRectangle"` falls back to the plain violin.
 - `BoxWhiskerChart[…, "Diamond"]` draws no mean-confidence diamond (the
   diamond's half-height, `2.674` for `{1, 2, 2, 3, 3, 3, 4, 4, 5, 9, 15}`,
   matches no obvious `StudentTDistribution` quantile), and the element
