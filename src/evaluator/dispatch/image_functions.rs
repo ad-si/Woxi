@@ -1232,6 +1232,9 @@ pub fn dispatch_image_functions(
         args,
       ));
     }
+    "SelectComponents" if args.len() == 2 || args.len() == 3 => {
+      return Some(crate::functions::image_ast::select_components_ast(args));
+    }
     "DeleteSmallComponents" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::image_ast::delete_small_components_ast(
         args,

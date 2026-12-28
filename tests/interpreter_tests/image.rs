@@ -12944,3 +12944,78 @@ mod combining_marks_in_text_runs {
     }
   }
 }
+
+mod select_components {
+  use super::*;
+
+  const LABELS: &str = "{{1,1,0,2},{0,0,0,2},{3,0,0,2}}";
+
+  // Components whose property passes the criterion keep their labels; all
+  // other components become background 0.
+  #[test]
+  fn by_property() {
+    assert_eq!(
+      interpret(&format!("SelectComponents[{LABELS}, \"Count\", # > 1 &]"))
+        .unwrap(),
+      "{{1, 1, 0, 2}, {0, 0, 0, 2}, {0, 0, 0, 2}}"
+    );
+    assert_eq!(
+      interpret(&format!("SelectComponents[{LABELS}, \"Label\", # === 3 &]"))
+        .unwrap(),
+      "{{0, 0, 0, 0}, {0, 0, 0, 0}, {3, 0, 0, 0}}"
+    );
+  }
+
+  // A list of properties passes their values as separate arguments.
+  #[test]
+  fn by_property_list() {
+    assert_eq!(
+      interpret(&format!(
+        "SelectComponents[{LABELS}, {{\"Label\", \"Count\"}}, #1 == 3 || #2 == 3 &]"
+      ))
+      .unwrap(),
+      "{{0, 0, 0, 2}, {0, 0, 0, 2}, {3, 0, 0, 2}}"
+    );
+  }
+
+  // Without a property, the criterion gets an association of measurements.
+  #[test]
+  fn by_association_criterion() {
+    assert_eq!(
+      interpret(&format!("SelectComponents[{LABELS}, #Count >= 3 &]")).unwrap(),
+      "{{0, 0, 0, 2}, {0, 0, 0, 2}, {0, 0, 0, 2}}"
+    );
+  }
+
+  // Selected components can be renumbered with ArrayComponents.
+  #[test]
+  fn renumber_with_array_components() {
+    assert_eq!(
+      interpret(&format!(
+        "ArrayComponents[SelectComponents[{LABELS}, \"Count\", # > 1 &]]"
+      ))
+      .unwrap(),
+      "{{1, 1, 0, 2}, {0, 0, 0, 2}, {0, 0, 0, 2}}"
+    );
+    assert_eq!(
+      interpret(&format!(
+        "ArrayComponents[SelectComponents[{LABELS}, \"Label\", # > 1 &]]"
+      ))
+      .unwrap(),
+      "{{0, 0, 0, 1}, {0, 0, 0, 1}, {2, 0, 0, 1}}"
+    );
+  }
+
+  // An image is selected through its morphological components.
+  #[test]
+  fn image_components() {
+    assert_eq!(
+      interpret(
+        "ImageData[SelectComponents[Image[{{0,1,1,0},{0,0,0,0},{1,0,0,0}}], \
+         \"Count\", # > 1 &]]"
+      )
+      .unwrap(),
+      "{{0., 1., 1., 0.}, {0., 0., 0., 0.}, {0., 0., 0., 0.}}"
+    );
+  }
+}
