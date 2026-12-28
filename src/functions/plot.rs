@@ -6437,8 +6437,33 @@ pub(crate) fn sized_tick_label(label: &str, sf: f64) -> String {
 /// and the placement rules are the same for all of them.
 /// `area` is the plotting rectangle `(x0, y0, w, h)` and `range` the data
 /// range `(x_min, x_max, y_min, y_max)` it maps, both in render units.
+///
+/// Like the front end, no sub- or superscript of these labels is set below
+/// the minimum script size, however deeply it is nested.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn plot_labels_svg(
+  opts: &PlotOptions,
+  area: (f64, f64, f64, f64),
+  range: (f64, f64, f64, f64),
+  layout: &plot_padding::LabelLayout,
+  sf: f64,
+  label_fill: &str,
+  canvas_width: f64,
+) -> String {
+  let svg = plot_labels_unfloored_svg(
+    opts,
+    area,
+    range,
+    layout,
+    sf,
+    label_fill,
+    canvas_width,
+  );
+  crate::functions::graphics::floor_script_sizes(&svg, None, sf)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plot_labels_unfloored_svg(
   opts: &PlotOptions,
   (plot_x0, margin_top, plot_w, plot_h): (f64, f64, f64, f64),
   (x_min, x_max, y_min, y_max): (f64, f64, f64, f64),
@@ -8012,6 +8037,13 @@ fn generate_svg_with_options(
     }
     _ => opts,
   };
+  RESOLVED_IMAGE_PADDING.with(|r| {
+    r.set(
+      opts
+        .image_padding
+        .or(auto_padding.map(|p| [p.left, p.right, p.bottom, p.top])),
+    );
+  });
   let to_render = |v: f64| (v * sf).round().max(0.0) as u32;
   let pad = auto_padding.unwrap_or_default();
   let top_margin = to_render(pad.above()) as i32;
@@ -11757,6 +11789,24 @@ pub(crate) fn plot_source_mesh_marks(
     return Vec::new();
   }
   marks.unwrap_or_default()
+}
+
+thread_local! {
+  /// The `ImagePadding` (left, right, bottom, top, in points) the plot
+  /// rendered last was laid out with, automatic sides resolved.
+  static RESOLVED_IMAGE_PADDING: std::cell::Cell<Option<[f64; 4]>> =
+    const { std::cell::Cell::new(None) };
+}
+
+/// The `ImagePadding` (left, right, bottom, top, in points) the finished
+/// plot `source` is drawn with, its automatic sides resolved to the room
+/// its axes, frame and labels take. `None` when it cannot be drawn.
+pub(crate) fn plot_source_image_padding(
+  source: &crate::syntax::PlotSource,
+) -> Option<[f64; 4]> {
+  RESOLVED_IMAGE_PADDING.with(|r| r.set(None));
+  render_merged_plot_source(source).ok()?;
+  RESOLVED_IMAGE_PADDING.with(std::cell::Cell::take)
 }
 
 /// Render a merged `PlotSource` (from `Show`).

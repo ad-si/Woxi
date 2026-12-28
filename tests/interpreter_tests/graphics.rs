@@ -3046,6 +3046,39 @@ mod graphics {
       assert!((ratio - 3.0).abs() < 0.2, "{ratio}");
     }
 
+    /// Regression: a paragraph in an `Inset[Row[…, ImageSize -> w], …]`
+    /// whose text embeds inline box notation (`\!\(\*SubscriptBox[…]\)`)
+    /// was flowed by the width of the box markup, breaking a line after
+    /// every subscript. Each box segment is as wide as the glyphs it draws.
+    #[test]
+    fn an_inset_row_paragraph_flows_inline_subscripts_by_drawn_width() {
+      let svg = export_svg(
+        "Graphics[{Inset[Row[{Style[\"the last words of a caption here, \
+         and then \\!\\(\\*SubscriptBox[\\(V\\), \\(1\\)]\\) and \
+         \\!\\(\\*SubscriptBox[\\(V\\), \\(2\\)]\\), and also \
+         \\!\\(\\*SubscriptBox[\\(F\\), \\(1\\)]\\) and \
+         \\!\\(\\*SubscriptBox[\\(F\\), \\(2\\)]\\).\", \
+         SingleLetterItalics -> False]}, ImageSize -> 300], {0, 0}, \
+         BaseStyle -> 12]}, ImageSize -> 450]",
+      );
+      let lines: Vec<&str> = svg
+        .split("<tspan")
+        .skip(1)
+        .map(|t| {
+          let start = t.find('>').unwrap() + 1;
+          &t[start..start + t[start..].find('<').unwrap()]
+        })
+        .collect();
+      assert_eq!(
+        lines,
+        vec![
+          "the last words of a caption here, and then V₁ and V₂,",
+          "and also F₁ and F₂."
+        ],
+        "{svg}"
+      );
+    }
+
     /// A string or scripted-string `Inset` in a plot's `Epilog` is a text
     /// label like `Text`: no quote marks around the strings.
     #[test]
@@ -7265,17 +7298,24 @@ mod graphics {
     #[test]
     fn single_letter_italics_false_keeps_labels_upright() {
       let unit = "c (\\[Mu]g/\\!\\(\\*SuperscriptBox[\\(m\\), \\(3\\)]\\))";
-      let superscript =
-        "<tspan baseline-shift=\"super\" font-size=\"70%\">3</tspan>";
-      let upright = format!("c (μg/m{superscript})");
-      let italic =
-        format!("c (μg/<tspan font-style=\"italic\">m</tspan>{superscript})");
+      // The script of a 10-point axis label is held at 9 points (90 %), that
+      // of the 12-point title at 75 %.
+      let superscript = |size: &str| {
+        format!(
+          "<tspan baseline-shift=\"super\" font-size=\"{size}\">3</tspan>"
+        )
+      };
+      let upright = |size: &str| format!("c (μg/m{})", superscript(size));
+      let italic = format!(
+        "c (μg/<tspan font-style=\"italic\">m</tspan>{})",
+        superscript("90%")
+      );
 
       let styled = export_svg(&format!(
         "Plot[x, {{x, 0, 1}}, AxesLabel -> {{\"t\", \
          Style[\"{unit}\", SingleLetterItalics -> False]}}]"
       ));
-      assert!(styled.contains(&upright), "{styled}");
+      assert!(styled.contains(&upright("90%")), "{styled}");
 
       // Without the option the box code is set in italics as before.
       let plain = export_svg(&format!(
@@ -7288,7 +7328,10 @@ mod graphics {
          Style[\"{unit}\", Red, SingleLetterItalics -> False]]"
       ));
       assert!(
-        title.contains(&format!("fill=\"rgb(255,0,0)\">{upright}</text>")),
+        title.contains(&format!(
+          "fill=\"rgb(255,0,0)\">{}</text>",
+          upright("75%")
+        )),
         "{title}"
       );
 
@@ -7298,7 +7341,7 @@ mod graphics {
       );
       assert!(
         expr_title.contains(
-          ">x<tspan baseline-shift=\"super\" font-size=\"70%\">2</tspan></text>"
+          ">x<tspan baseline-shift=\"super\" font-size=\"75%\">2</tspan></text>"
         ),
         "{expr_title}"
       );
@@ -8675,7 +8718,7 @@ mod graphics {
       assert!(!svg.contains("NumberForm"), "{svg}");
       assert!(
         svg.contains(
-          "-2.0000 × 10<tspan baseline-shift=\"super\" font-size=\"70%\">0</tspan>"
+          "-2.0000 × 10<tspan baseline-shift=\"super\" font-size=\"75%\">0</tspan>"
         ),
         "{svg}"
       );
@@ -9737,8 +9780,8 @@ mod graphics {
     use super::*;
 
     /// `TraditionalForm` around a `Framed` row typesets the framed items in
-    /// conventional notation (`cos(t)`), and the frame is wide enough for
-    /// the last item (`t/2`) instead of clipping it.
+    /// conventional notation (`cos(t)`, `t/2` as a stacked fraction), and
+    /// the frame is wide enough for the last item instead of clipping it.
     #[test]
     fn traditional_form_framed_row_is_typeset_and_not_clipped() {
       let svg = export_svg(
@@ -9747,7 +9790,8 @@ mod graphics {
       );
       let svg = without_italics(&svg);
       assert!(svg.contains("cos(t)"), "{svg}");
-      assert!(svg.contains("t/2"), "{svg}");
+      assert!(!svg.contains("t/2"), "{svg}");
+      assert!(svg.contains("<line"), "fraction bar: {svg}");
       let rect_w = |s: &str| -> f64 {
         let i = s.find("<rect").unwrap();
         let r = &s[i..];
@@ -13163,6 +13207,57 @@ mod plot3d {
     .unwrap()
   }
 
+  /// `MeshFunctions` draw each function's contours (given `x, y, z, u, v`)
+  /// at the levels of its own `Mesh` entry, in its own `MeshStyle`, with a
+  /// `{value, style}` level in its own style. The symbolic surface a
+  /// `Show` redraws keeps them, a list style spliced in so its directives
+  /// reach the lines.
+  #[test]
+  fn parametric_plot3d_mesh_functions_draw_contours() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g = ParametricPlot3D[{s, t, s t}, {s, 0, 1}, {t, 0, 2}, \
+         MeshFunctions -> {#3 &, Function[{x, y, z, u, v}, v]}, \
+         Mesh -> {{0.5}, {{1.5, Green}}}, MeshStyle -> {Red, {Blue, Thick}}, \
+         PlotPoints -> 5, MaxRecursion -> 0]; \
+         gc = First[g]; pts = First[gc]; \
+         at[style__] := Union[Flatten[\
+           Cases[gc, {___, style, Line[l_]} :> l, Infinity]]]; \
+         red = at[RGBColor[1, 0, 0]]; \
+         green = at[RGBColor[0, 0, 1], Thick, RGBColor[0, 1, 0]]; \
+         {Length[red] > 0, Max[Abs[pts[[red, 3]] - 0.5]] < 10^-9, \
+          Length[green] > 0, Max[Abs[pts[[green, 2]] - 1.5]] < 10^-9}"
+      )
+      .unwrap(),
+      "{True, True, True, True}"
+    );
+  }
+
+  /// With explicit `MeshFunctions` the rendered mesh is their contours
+  /// (plus the edges), not the lines of constant parameter.
+  #[test]
+  fn parametric_plot3d_mesh_functions_replace_parameter_lines() {
+    let red = |opts: &str| count_in_flat_patch("rgb(255,0,0)", opts);
+    let contour = red(
+      "MeshFunctions -> {#3 &}, Mesh -> {{0.5}}, MeshStyle -> Red, \
+       PlotPoints -> 15, MaxRecursion -> 0",
+    );
+    let grid = red(
+      "Mesh -> 3, MeshStyle -> Red, PlotPoints -> 15, \
+                    MaxRecursion -> 0",
+    );
+    assert!(contour > 0);
+    assert!(contour < grid, "{contour} vs {grid}");
+    // `Mesh -> n` spaces `n` levels across the function's range.
+    assert!(
+      red(
+        "MeshFunctions -> {#3 &}, Mesh -> 3, MeshStyle -> Red, \
+           PlotPoints -> 15, MaxRecursion -> 0"
+      ) > contour
+    );
+  }
+
   /// `MaxRecursion -> r` without `PlotPoints` starts from Wolfram's 15
   /// samples per direction and refines at most `r` times, instead of
   /// always using the dense default grid.
@@ -14575,19 +14670,35 @@ mod plot3d {
     // label exactly like the held `n + 1`).
     #[test]
     fn subscript_axes_labels_typeset_their_parts_in_traditional_form() {
-      let expected = "<tspan font-style=\"italic\">x</tspan>\
-        <tspan baseline-shift=\"sub\" font-size=\"70%\">\
-        <tspan font-style=\"italic\">n</tspan> + 1</tspan>";
-      for code in [
-        "Graphics3D[Point[{0, 0, 0}], Axes -> True, \
-         AxesLabel -> {Subscript[x, n + 1], None, None}]",
-        "Plot[t, {t, 0, 1}, AxesLabel -> {Subscript[x, n + 1], None}]",
-        "Plot[t, {t, 0, 1}, Frame -> True, \
-         FrameLabel -> {Subscript[x, n + 1], None}]",
-        "ListPlot[{1, 2, 3}, PlotLabel -> Subscript[x, n + 1]]",
+      // The script is held at 9 points on a 2-D plot: 90 % of a 10-point
+      // axis or frame label, 75 % of the 12-point title.
+      for (code, size) in [
+        (
+          "Graphics3D[Point[{0, 0, 0}], Axes -> True, \
+           AxesLabel -> {Subscript[x, n + 1], None, None}]",
+          "70%",
+        ),
+        (
+          "Plot[t, {t, 0, 1}, AxesLabel -> {Subscript[x, n + 1], None}]",
+          "90%",
+        ),
+        (
+          "Plot[t, {t, 0, 1}, Frame -> True, \
+           FrameLabel -> {Subscript[x, n + 1], None}]",
+          "90%",
+        ),
+        (
+          "ListPlot[{1, 2, 3}, PlotLabel -> Subscript[x, n + 1]]",
+          "75%",
+        ),
       ] {
+        let expected = format!(
+          "<tspan font-style=\"italic\">x</tspan>\
+           <tspan baseline-shift=\"sub\" font-size=\"{size}\">\
+           <tspan font-style=\"italic\">n</tspan> + 1</tspan>"
+        );
         let svg = export_svg(code);
-        assert!(svg.contains(expected), "{code}: {svg}");
+        assert!(svg.contains(&expected), "{code}: {svg}");
         assert!(!svg.contains("1 + n"), "{code}: {svg}");
       }
       // So are an exponent and a bare sum.
@@ -14596,7 +14707,7 @@ mod plot3d {
       );
       assert!(
         svg.contains(
-          "<tspan baseline-shift=\"super\" font-size=\"70%\">\
+          "<tspan baseline-shift=\"super\" font-size=\"90%\">\
            <tspan font-style=\"italic\">n</tspan> + 1</tspan>"
         ),
         "{svg}"
@@ -25583,7 +25694,7 @@ mod plot3d {
         .unwrap()
       };
       assert_eq!(count("PlotPoints -> 5, PerformanceGoal -> \"Speed\""), "25");
-      assert_eq!(count("PlotPoints -> {7, 3}, MaxRecursion -> 0"), "49");
+      assert_eq!(count("PlotPoints -> {7, 3}, MaxRecursion -> 0"), "21");
       assert_eq!(count("MaxRecursion -> 0"), "225");
       let refined: usize = count("PlotPoints -> 5").parse().unwrap();
       assert!(refined > 25, "{refined}");
@@ -26053,7 +26164,7 @@ mod plot3d {
         svg.contains(
           "<tspan font-style=\"italic\">α</tspan> = K(<tspan \
            font-style=\"italic\">p</tspan><tspan \
-           baseline-shift=\"sub\" font-size=\"70%\">0</tspan>) = 0.376953"
+           baseline-shift=\"sub\" font-size=\"75%\">0</tspan>) = 0.376953"
         ),
         "PlotLabel not typeset: {svg}"
       );
@@ -26440,7 +26551,7 @@ mod plot3d {
       assert!(
         svg.contains(
           "<tspan font-style=\"italic\">q</tspan><tspan baseline-shift=\"sub\" \
-           font-size=\"70%\"><tspan font-style=\"italic\">i</tspan></tspan>\
+           font-size=\"90%\"><tspan font-style=\"italic\">i</tspan></tspan>\
            (<tspan font-style=\"italic\">t</tspan>)</text>"
         ),
         "{svg}"
@@ -28336,19 +28447,35 @@ mod plot3d {
     fn subscripted_labels_set_single_letters_in_italics() {
       let italic =
         |s: &str| format!("<tspan font-style=\"italic\">{s}</tspan>");
-      let sub = |s: &str| {
-        format!("<tspan baseline-shift=\"sub\" font-size=\"70%\">{s}</tspan>")
+      // The script of a 10-point label is held at 9 points (90 %); one of
+      // a 14-point label keeps the 70 % step.
+      let sub = |s: &str, size: &str| {
+        format!(
+          "<tspan baseline-shift=\"sub\" font-size=\"{size}\">{s}</tspan>"
+        )
       };
-      let r_x = format!("{}{}", italic("R"), sub(&italic("x")));
-      for code in [
-        "Plot[s, {s, 0, 1}, AxesLabel -> {Subscript[R, x], None}]",
-        "Plot[s, {s, 0, 1}, Frame -> True, \
-         FrameLabel -> {Subscript[R, x], None}]",
-        "Plot[s, {s, 0, 1}, AxesLabel -> \
-         {Style[Row[{Subscript[R, x], \" (m)\"}], 14], None}]",
-        "Plot[s, {s, 0, 1}, Frame -> True, \
-         FrameLabel -> {Style[Row[{Subscript[R, x], \" (m)\"}], 14], None}]",
+      for (code, size) in [
+        (
+          "Plot[s, {s, 0, 1}, AxesLabel -> {Subscript[R, x], None}]",
+          "90%",
+        ),
+        (
+          "Plot[s, {s, 0, 1}, Frame -> True, \
+           FrameLabel -> {Subscript[R, x], None}]",
+          "90%",
+        ),
+        (
+          "Plot[s, {s, 0, 1}, AxesLabel -> \
+           {Style[Row[{Subscript[R, x], \" (m)\"}], 14], None}]",
+          "70%",
+        ),
+        (
+          "Plot[s, {s, 0, 1}, Frame -> True, \
+           FrameLabel -> {Style[Row[{Subscript[R, x], \" (m)\"}], 14], None}]",
+          "70%",
+        ),
       ] {
+        let r_x = format!("{}{}", italic("R"), sub(&italic("x"), size));
         let svg = export_svg(code);
         assert!(svg.contains(&r_x), "{code}: {svg}");
       }
@@ -28358,7 +28485,7 @@ mod plot3d {
          FrameLabel -> {Style[Row[{Subscript[R, AB], \" (m)\"}], 14], None}]",
       );
       assert!(
-        svg.contains(&format!("{}{} (m)", italic("R"), sub("AB"))),
+        svg.contains(&format!("{}{} (m)", italic("R"), sub("AB", "70%"))),
         "{svg}"
       );
       // An explicitly styled script base keeps its own styling.
@@ -28422,19 +28549,27 @@ mod plot3d {
     fn subscripted_symbol_labels_set_letters_in_italics() {
       let italic =
         |s: &str| format!("<tspan font-style=\"italic\">{s}</tspan>");
-      let sub = |s: &str| {
-        format!("<tspan baseline-shift=\"sub\" font-size=\"70%\">{s}</tspan>")
+      // Each script is held at 9 points: 90 % of the 10-point axis label,
+      // 75 % of the 12-point title.
+      let sub = |s: &str, size: &str| {
+        format!(
+          "<tspan baseline-shift=\"sub\" font-size=\"{size}\">{s}</tspan>"
+        )
       };
       let svg = export_svg(
         "Plot[s, {s, 0, 1}, AxesLabel -> {Subscript[u, peak], None}, \
          PlotLabel -> Subscript[W, total]]",
       );
       assert!(
-        svg.contains(&format!(">{}{}</text>", italic("u"), sub("peak"))),
+        svg.contains(&format!(">{}{}</text>", italic("u"), sub("peak", "90%"))),
         "{svg}"
       );
       assert!(
-        svg.contains(&format!(">{}{}</text>", italic("W"), sub("total"))),
+        svg.contains(&format!(
+          ">{}{}</text>",
+          italic("W"),
+          sub("total", "75%")
+        )),
         "{svg}"
       );
       // Plain symbols and applications in a plot title follow suit.
@@ -28447,7 +28582,10 @@ mod plot3d {
       // rendering.
       let svg =
         export_svg("Plot[s, {s, 0, 1}, PlotLabel -> Subscript[\"c\", \"A\"]]");
-      assert!(svg.contains(&format!(">c{}</text>", sub("A"))), "{svg}");
+      assert!(
+        svg.contains(&format!(">c{}</text>", sub("A", "75%"))),
+        "{svg}"
+      );
       let svg = export_svg(
         "Plot[s, {s, 0, 1}, PlotLabel -> Subscript[Style[\"c\", Red], A]]",
       );
@@ -29938,7 +30076,7 @@ mod plot3d {
         (
           "Re[ArcCos[x + I y]]",
           format!(
-            "Re(cos<tspan baseline-shift=\"super\" font-size=\"70%\">-1</tspan>({}",
+            "Re(cos<tspan baseline-shift=\"super\" font-size=\"75%\">-1</tspan>({}",
             italic("x")
           ),
         ),
@@ -30149,7 +30287,7 @@ mod plot3d {
         <tspan baseline-shift=\"sub\" font-size=\"70%\">r</tspan>";
       assert!(svg.contains(legend), "legend keeps italic base + subscript");
       let label = "<tspan font-style=\"italic\">Q</tspan>\
-        <tspan baseline-shift=\"sub\" font-size=\"70%\">c</tspan> (kJ/h)";
+        <tspan baseline-shift=\"sub\" font-size=\"90%\">c</tspan> (kJ/h)";
       assert!(
         svg.contains(label),
         "frame label keeps italic base + subscript"
@@ -30580,7 +30718,7 @@ mod plot3d {
       );
       assert!(
         svg.contains(
-          "P<tspan baseline-shift=\"sub\" font-size=\"70%\">inj</tspan>(t)</text>"
+          "P<tspan baseline-shift=\"sub\" font-size=\"90%\">inj</tspan>(t)</text>"
         ),
         "the subscript letters must be lowered: {svg}"
       );
@@ -30600,7 +30738,7 @@ mod plot3d {
       assert!(
         svg.contains(
           "<tspan font-style=\"italic\">P</tspan><tspan baseline-shift=\"sub\" \
-           font-size=\"70%\"><tspan font-style=\"italic\">B</tspan>, \
+           font-size=\"90%\"><tspan font-style=\"italic\">B</tspan>, \
            <tspan font-style=\"italic\">D</tspan></tspan>\
            (<tspan font-style=\"italic\">t</tspan>)</text>"
         ),
@@ -30613,7 +30751,7 @@ mod plot3d {
       assert!(
         svg.contains(
           "<tspan font-style=\"italic\">x</tspan><tspan baseline-shift=\"sub\" \
-           font-size=\"70%\">1, 2</tspan></text>"
+           font-size=\"90%\">1, 2</tspan></text>"
         ),
         "several subscripts read comma-separated: {svg}"
       );
@@ -33277,6 +33415,30 @@ mod plot3d {
         "ListLogLinearPlot[{{10, 1}, {1000, 5}}, Frame -> True, Axes -> False]",
       );
       assert!(xonly.contains(">50</text>") && xonly.contains(">1000</text>"));
+    }
+
+    // Regression: a log axis over several dozen decades was labeled only at
+    // every 10th decade; WL labels every 6th one over 47 decades.
+    #[test]
+    fn log_axis_over_many_decades_labels_every_sixth() {
+      for options in ["", ", Frame -> True, ImageSize -> {295, 200}"] {
+        let svg = export_svg(&format!(
+          "LogLogPlot[x^4, {{x, 1/1000, 1/10}}, \
+           PlotRange -> {{{{0.001, 0.1}}, {{10^-45, 100}}}}{options}]"
+        ));
+        for exponent in [-42, -36, -30, -24, -18, -12, -6] {
+          assert!(
+            svg.contains(&format!(">{exponent}</tspan>")),
+            "10^{exponent} must be labeled with options {options:?}"
+          );
+        }
+        for exponent in [-40, -20, -10] {
+          assert!(
+            !svg.contains(&format!(">{exponent}</tspan>")),
+            "10^{exponent} must not be labeled with options {options:?}"
+          );
+        }
+      }
     }
 
     #[test]
@@ -39903,7 +40065,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
       assert!(
         svg.contains(
-          "<tspan font-style=\"italic\">π</tspan><tspan baseline-shift=\"super\" font-size=\"70%\">-</tspan>"
+          "<tspan font-style=\"italic\">π</tspan><tspan baseline-shift=\"super\" font-size=\"75%\">-</tspan>"
         ),
         "PlotLabel superscript not rendered: {svg}"
       );
@@ -40199,7 +40361,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
       assert!(
         svg.contains(
-          "<tspan font-style=\"italic\">π</tspan><tspan baseline-shift=\"super\" font-size=\"70%\">-</tspan>"
+          "<tspan font-style=\"italic\">π</tspan><tspan baseline-shift=\"super\" font-size=\"75%\">-</tspan>"
         ),
         "PlotLabel superscript not rendered: {svg}"
       );
@@ -48398,6 +48560,39 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn matrix_plot_frame_ticks_automatic_edge_next_to_explicit_ticks() {
+      // `Automatic` in one edge slot gives that edge the cell indices while
+      // the other slots keep their explicit ticks or none.
+      let labels = svg_text_labels(&export_svg(
+        "MatrixPlot[{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, \
+         FrameTicks -> {{Automatic, None}, {{{1, 0}, {2, 1}, {3, 2}}, None}}]",
+      ));
+      let texts: Vec<_> = labels.iter().map(|(_, _, t)| t.as_str()).collect();
+      assert_eq!(texts, ["1", "2", "3", "0", "1", "2"]);
+      // The rows on the left edge, at one x and from the top down.
+      assert!(
+        labels[..3]
+          .windows(2)
+          .all(|w| w[0].0 == w[1].0 && w[0].1 < w[1].1)
+      );
+      // The columns along the bottom, below the rows.
+      assert!(
+        labels[3..]
+          .windows(2)
+          .all(|w| w[0].1 == w[1].1 && w[0].0 < w[1].0)
+      );
+      assert!(labels[3].1 > labels[2].1);
+      // `Automatic` on every edge of the pair form labels the left and
+      // bottom edges only.
+      let labels = svg_text_labels(&export_svg(
+        "ArrayPlot[{{1, 0}, {0, 1}}, \
+         FrameTicks -> {{Automatic, None}, {Automatic, None}}]",
+      ));
+      let texts: Vec<_> = labels.iter().map(|(_, _, t)| t.as_str()).collect();
+      assert_eq!(texts, ["1", "2", "1", "2"]);
+    }
+
+    #[test]
     fn array_plot_frame_style_colors_and_sizes_tick_labels() {
       let svg = export_svg(
         "ArrayPlot[{{1, 0}, {0, 1}}, FrameStyle -> Directive[Red, 15], \
@@ -50619,7 +50814,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(
         boxed.ends_with(
           "<tspan font-style=\"italic\">q</tspan><tspan \
-           baseline-shift=\"sub\" font-size=\"70%\">1</tspan>"
+           baseline-shift=\"sub\" font-size=\"75%\">1</tspan>"
         ),
         "{boxed}"
       );
@@ -51139,8 +51334,8 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
       for part in [
         "<tspan font-style=\"italic\">Y</tspan>",
-        "baseline-shift=\"sub\" font-size=\"70%\">3</tspan>",
-        "baseline-shift=\"super\" font-size=\"70%\">-1</tspan>",
+        "baseline-shift=\"sub\" font-size=\"75%\">3</tspan>",
+        "baseline-shift=\"super\" font-size=\"75%\">-1</tspan>",
         "</tspan>(<tspan font-style=\"italic\">θ</tspan>, \
          <tspan font-style=\"italic\">ϕ</tspan>)",
       ] {
@@ -57670,6 +57865,52 @@ mod graphics_grid {
     }
   }
 
+  /// Regression: a negative `Spacings` of a `Grid` mixing pictures and
+  /// text pulled its outer margins negative as well, so a picture spanning
+  /// the first row (`SpanFromLeft`) was drawn partly above and left of the
+  /// grid, and the picture of the last row hung below it. The overlap only
+  /// applies between neighboring rows and columns; every cell stays inside
+  /// the grid, which is at least as wide as its spanning picture.
+  #[test]
+  fn grid_negative_spacing_keeps_cells_inside() {
+    let svg = export_svg(
+      "Grid[{{Graphics[Disk[], ImageSize -> {300, 100}], SpanFromLeft}, \
+       {Graphics[Disk[], ImageSize -> {120, 120}], \"label\"}}, \
+       Spacings -> -4]",
+    );
+    let (width, height) = picture_size(&svg);
+    let cells = layout_cells(&svg);
+    assert_eq!(cells.len(), 2, "{svg}");
+    assert!(width >= 300.0, "grid narrower than its span: {svg}");
+    for [x, y, w, h] in &cells {
+      assert!(*x >= 0.0 && *y >= 0.0, "cell above or left of grid: {svg}");
+      assert!(
+        x + w <= width + 0.5 && y + h <= height + 0.5,
+        "cell past the grid's edge: {svg}"
+      );
+    }
+    // The rows still overlap: the grid is shorter than its two pictures.
+    assert!(height < 220.0, "rows not pulled together: {svg}");
+  }
+
+  /// A cell spanning several columns is fitted between the outer gaps of
+  /// its first and last column, not both gaps of its first column: with
+  /// `Spacings -> {{0, 0, 2}, 0}` the grid leaves the two-em trailing gap
+  /// beside the picture instead of squeezing it to the left of the grid.
+  #[test]
+  fn grid_span_fits_between_outer_gaps() {
+    let svg = export_svg(
+      "Grid[{{Graphics[Disk[], ImageSize -> {300, 100}], SpanFromLeft}, \
+       {\"a\", \"b\"}}, Spacings -> {{0, 0, 2}, 0}]",
+    );
+    let (width, _) = picture_size(&svg);
+    let cells = layout_cells(&svg);
+    assert_eq!(cells.len(), 1, "{svg}");
+    let [x, _, w, _] = cells[0];
+    assert!(x >= 0.0, "span pushed left of the grid: {svg}");
+    assert!(width - (x + w) >= 16.0, "trailing gap lost: {svg}");
+  }
+
   /// However negative the spacing, the cells keep their order.
   #[test]
   fn graphics_row_extreme_negative_spacing_keeps_cell_order() {
@@ -57889,6 +58130,53 @@ mod graphics_grid {
     assert_eq!(cells.len(), 2, "{svg}");
     assert!((cells[0][2] - 300.0).abs() <= 1.0, "{svg}");
     assert!((cells[1][2] - 300.0).abs() <= 1.0, "{svg}");
+  }
+
+  /// The plotting areas of the plots of a `GraphicsColumn` line up even
+  /// when their tick labels and `AxesLabel`s need different room: every
+  /// plot gets the widest left and right padding of the column.
+  #[test]
+  fn graphics_column_lines_up_plotting_areas() {
+    // The x position and length of the y axis (the longest vertical line)
+    // of every cell, and its width.
+    fn y_axes(svg: &str) -> Vec<(f64, f64)> {
+      let attr = |tag: &str, name: &str| -> f64 {
+        let key = format!(" {name}=\"");
+        let start = tag.find(&key).unwrap() + key.len();
+        let end = start + tag[start..].find('"').unwrap();
+        tag[start..end].parse().unwrap()
+      };
+      svg
+        .split("<svg x=")
+        .skip(1)
+        .map(|cell| {
+          cell
+            .split("<line")
+            .skip(1)
+            .map(|l| &l[..l.find('>').unwrap()])
+            .filter(|l| attr(l, "x1") == attr(l, "x2"))
+            .map(|l| (attr(l, "x1"), (attr(l, "y2") - attr(l, "y1")).abs()))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap()
+        })
+        .collect()
+    }
+    for column in [
+      "GraphicsColumn[{Plot[10^6 x, {x, 0, 1}], Plot[x, {x, 0, 1}]}]",
+      "GraphicsColumn[{Plot[x, {x, 1, 2}, AxesLabel -> {\"a\", \"b\"}], \
+       Plot[x, {x, 1, 2}, AxesLabel -> {\"a much longer label\", \
+       \"a long label\"}]}, ImageSize -> 300]",
+      "GraphicsColumn[{Plot[x, {x, 0, 1}], Plot[x, {x, 0, 1}, \
+       AxesLabel -> {\"x\", \"y\"}], Plot[10^9 x, {x, 0, 1}]}]",
+    ] {
+      let svg = export_svg(column);
+      let axes = y_axes(&svg);
+      assert!(axes.len() >= 2, "{column}: {svg}");
+      for (x, len) in &axes[1..] {
+        assert!((x - axes[0].0).abs() < 1.0, "{column}: {axes:?}");
+        assert!((len - axes[0].1).abs() < 15.0, "{column}: {axes:?}");
+      }
+    }
   }
 
   /// Every plot head sizes its cell like `Plot` does. Regression: the
@@ -84804,13 +85092,16 @@ mod grid_text_in_graphics {
   /// arbitrary-precision real, rather than printed as the literal call.
   #[test]
   fn base_form_in_row_plot_label_shows_its_digits() {
-    for (item, digits, base) in [
-      ("BaseForm[255, 16]", "ff", "16"),
-      ("BaseForm[N[Pi, 15], 7]", "3.06636514320361341", "7"),
+    // The base is a script held at 9 points: 75 % of the 12-point title,
+    // and its full size once the long title is shrunk to 9 points to fit.
+    for (item, digits, base, size) in [
+      ("BaseForm[255, 16]", "ff", "16", "75%"),
+      ("BaseForm[N[Pi, 15], 7]", "3.06636514320361341", "7", "75%"),
       (
         "BaseForm[N[E, 20], 2]",
         "10.1011011111100001010100010110001010001010111011010010101001101011",
         "2",
+        "100%",
       ),
     ] {
       let svg = interpret(&format!(
@@ -84821,7 +85112,7 @@ mod grid_text_in_graphics {
       assert!(!svg.contains("BaseForm"), "{svg}");
       assert!(
         svg.contains(&format!(
-          "{digits}<tspan baseline-shift=\"sub\" font-size=\"70%\">{base}</tspan>"
+          "{digits}<tspan baseline-shift=\"sub\" font-size=\"{size}\">{base}</tspan>"
         )),
         "{svg}"
       );
@@ -85754,7 +86045,9 @@ fn string_form_label_with_linear_syntax_template_typesets_its_boxes() {
   // as the typeset formula with the slots filled. Regression: the template
   // was only escaped, so the label showed the raw `\!\(\*SuperscriptBox[`
   // markup.
-  for wrap in ["``", "Style[``, 14]"] {
+  // The script of the 12-point title is held at 9 points (75 %); one of a
+  // 14-point title keeps the 70 % step.
+  for (wrap, size) in [("``", "75%"), ("Style[``, 14]", "70%")] {
     let label = wrap.replace(
       "``",
       r#"StringForm["\!\(\*SuperscriptBox[\(z\), \(``\)]\) + ``", 3, y]"#,
@@ -85763,10 +86056,10 @@ fn string_form_label_with_linear_syntax_template_typesets_its_boxes() {
     assert!(!svg.contains("SuperscriptBox"), "{label}: {svg}");
     assert!(!svg.contains("``"), "{label}: {svg}");
     assert!(
-      svg.contains(
+      svg.contains(&format!(
         "<tspan font-style=\"italic\">z</tspan><tspan \
-         baseline-shift=\"super\" font-size=\"70%\">3</tspan> + y"
-      ),
+         baseline-shift=\"super\" font-size=\"{size}\">3</tspan> + y"
+      )),
       "{label}: {svg}"
     );
   }
@@ -91027,6 +91320,41 @@ mod legacy_bar_chart {
       "Graphics"
     );
   }
+
+  // A list of bar styles is applied to the bars in turn, cyclically.
+  #[test]
+  fn bar_style_list_cycles_over_the_bars() {
+    assert_eq!(
+      interpret(
+        "Needs[\"BarCharts`\"]; Cases[BarCharts`BarChart[{1, 2, 3, 4, 5}, BarCharts`BarStyle -> {Red, Green, Blue}], {c_, _EdgeForm, _Rectangle} :> c, Infinity]"
+      )
+      .unwrap(),
+      "{RGBColor[1, 0, 0], RGBColor[0, 1, 0], RGBColor[0, 0, 1], RGBColor[1, 0, 0], RGBColor[0, 1, 0]}"
+    );
+    assert_eq!(
+      interpret(
+        "Needs[\"BarCharts`\"]; Cases[BarCharts`GeneralizedBarChart[{{1, 2, 0.5}, {2, 1, 0.5}, {3, 4, 0.5}}, BarCharts`BarStyle -> {Gray, Orange}], {c_, _EdgeForm, _Rectangle} :> c, Infinity]"
+      )
+      .unwrap(),
+      "{GrayLevel[0.5], RGBColor[1, 0.5, 0], GrayLevel[0.5]}"
+    );
+  }
+
+  // The package exports a `BarSpacing` of its own, which the chart reads.
+  #[test]
+  fn package_exports_its_own_bar_spacing() {
+    assert_eq!(
+      interpret("Needs[\"BarCharts`\"];\nContext[BarSpacing]").unwrap(),
+      "BarCharts`"
+    );
+    assert_eq!(
+      interpret(
+        "Needs[\"BarCharts`\"]; Cases[BarCharts`BarChart[{1, 2}, BarCharts`BarSpacing -> 0.5], _Rectangle, Infinity]"
+      )
+      .unwrap(),
+      "{Rectangle[{0.75, 0}, {1.25, 1}], Rectangle[{1.75, 0}, {2.25, 2}]}"
+    );
+  }
 }
 
 mod generalized_bar_chart {
@@ -91432,7 +91760,7 @@ mod generalized_bar_chart {
   #[test]
   fn label_draws_transpose_and_conjugate_as_postfix_marks() {
     let mark = |m: &str| {
-      format!("<tspan baseline-shift=\"super\" font-size=\"70%\">{m}</tspan>")
+      format!("<tspan baseline-shift=\"super\" font-size=\"75%\">{m}</tspan>")
     };
     // The title is set in `TraditionalForm`: the function is applied in
     // round brackets and one-letter symbols are italic.
@@ -95558,6 +95886,94 @@ mod field_plot_conformance {
         assert!(svg.contains(">p"), "{head} {label}: {svg}");
       }
     }
+  }
+
+  /// The rows and columns of the color cells a `DensityPlot` of `body` over
+  /// the unit square draws.
+  fn density_plot_cells(body: &str, options: &str) -> String {
+    interpret(&format!(
+      "Dimensions[First[Cases[DensityPlot[{body}, {{x, 0, 1}}, {{y, 0, 1}}\
+       {options}], Raster[c_, ___] :> c, Infinity]]][[;; 2]]"
+    ))
+    .unwrap()
+  }
+
+  // `PlotPoints` finer than the default grid is honored along each axis
+  // (it used to be ignored, so narrow stripes showed up as broad aliases),
+  // and refined by `MaxRecursion` while that costs no more samples than the
+  // default grid.
+  #[test]
+  fn density_plot_fine_plot_points_refine_each_axis() {
+    for (options, cells) in [
+      ("", "{100, 100}"),
+      (", PlotPoints -> Automatic", "{100, 100}"),
+      (", PlotPoints -> 5", "{100, 100}"),
+      (", PlotPoints -> 150", "{149, 149}"),
+      (", PlotPoints -> {150, 2}", "{100, 596}"),
+      (", PlotPoints -> {2, 150}", "{596, 100}"),
+      (", PlotPoints -> {150, 2}, MaxRecursion -> 1", "{100, 298}"),
+      (", PlotPoints -> {150, 2}, MaxRecursion -> 0", "{100, 149}"),
+      // Bounded, however many points are asked for.
+      (", PlotPoints -> {10^9, 2}", "{100, 1999}"),
+      (
+        ", PlotPoints -> {150, 2}, RegionFunction -> (#1 > 1/2 &)",
+        "{100, 596}",
+      ),
+    ] {
+      assert_eq!(density_plot_cells("x + y", options), cells, "{options}");
+    }
+  }
+
+  #[test]
+  fn density_plot_fine_plot_points_resolve_narrow_stripes() {
+    // 100 stripes across the plot: one per default color cell, which then
+    // all see the same phase.
+    let crossings = |options: &str| -> usize {
+      interpret(&format!(
+        "Module[{{row = First[Cases[DensityPlot[Sin[200 Pi x], {{x, 0, 1}}, \
+         {{y, 0, 1}}, ColorFunction -> GrayLevel{options}], \
+         Raster[c_, ___] :> c, Infinity]][[50, All, 1]]}}, \
+         Length[Split[UnitStep[row - 1/2]]]]"
+      ))
+      .unwrap()
+      .parse()
+      .unwrap()
+    };
+    let fine = crossings(", PlotPoints -> {300, 2}");
+    assert!((195..=205).contains(&fine), "{fine}");
+  }
+
+  // Each count of `PlotPoints -> {nx, ny}` samples its own axis: two
+  // samples across y miss the bump between them, which nine show.
+  #[test]
+  fn density_plot_unrefined_pair_samples_each_axis() {
+    let varies = |points: &str| {
+      interpret(&format!(
+        "Module[{{c = First[Cases[DensityPlot[x + 4 y (1 - y), {{x, 0, 1}}, \
+         {{y, 0, 1}}, ColorFunction -> GrayLevel, PlotPoints -> {points}, \
+         MaxRecursion -> 0], Raster[c_, ___] :> c, Infinity]]}}, \
+         Max[Abs[c[[50, All, 1]] - c[[1, All, 1]]]] > 0.1]"
+      ))
+      .unwrap()
+    };
+    assert_eq!(varies("{9, 2}"), "False");
+    assert_eq!(varies("{2, 9}"), "True");
+  }
+
+  // The edge of a body's domain stays at the color cell it falls in, not at
+  // the next node of a coarse axis.
+  #[test]
+  fn density_plot_fine_plot_points_keep_the_domain_edge() {
+    assert_eq!(
+      interpret(
+        "Count[First[Cases[DensityPlot[If[y < 7/10, x, Indeterminate], \
+         {x, 0, 1}, {y, 0, 1}, PlotPoints -> {150, 2}, \
+         PlotRange -> All], Raster[c_, ___] :> c, Infinity]][[All, 50, 4]], \
+         1.]"
+      )
+      .unwrap(),
+      "70"
+    );
   }
 
   #[test]
@@ -101501,7 +101917,7 @@ fn frame_label_arithmetic_with_letter_subscripts() {
   );
   let it = |v: &str| format!("<tspan font-style=\"italic\">{v}</tspan>");
   let sub = format!(
-    "<tspan baseline-shift=\"sub\" font-size=\"70%\">{}</tspan>",
+    "<tspan baseline-shift=\"sub\" font-size=\"90%\">{}</tspan>",
     it("σ")
   );
   assert!(
@@ -104593,7 +105009,7 @@ fn plot_label_strings_italicize_single_letter_box_symbols() {
   assert!(
     svg.contains(
       "<tspan font-style=\"italic\">y</tspan>\
-       <tspan baseline-shift=\"sub\" font-size=\"70%\">max</tspan>"
+       <tspan baseline-shift=\"sub\" font-size=\"90%\">max</tspan>"
     ),
     "{svg}"
   );
@@ -104620,7 +105036,7 @@ fn plot_label_box_string_literal_stays_upright() {
     assert!(
       svg.contains(&format!(
         "<tspan font-style=\"italic\">T</tspan>\
-         <tspan baseline-shift=\"sub\" font-size=\"70%\">{markup}</tspan>"
+         <tspan baseline-shift=\"sub\" font-size=\"90%\">{markup}</tspan>"
       )),
       "{script}: {svg}"
     );
@@ -104635,7 +105051,7 @@ fn plot_label_box_string_literal_stays_upright() {
 #[test]
 fn graphics_label_box_code_sets_single_letters_italic() {
   let italic = "<tspan font-style=\"italic\">V</tspan>\
-     <tspan baseline-shift=\"sub\" font-size=\"70%\">\
+     <tspan baseline-shift=\"sub\" font-size=\"90%\">\
      <tspan font-style=\"italic\">I</tspan></tspan> /mL";
   let label = r#""\!\(\*SubscriptBox[\(V\), \(I\)]\) /mL""#;
   for code in [
@@ -105125,10 +105541,11 @@ mod traditional_form_plot_labels {
     export_svg(&format!("Plot[x, {{x, 0, 1}}, PlotLabel -> {label}]"))
   }
 
-  fn indexed(letter: &str) -> String {
+  /// `letter` subscripted by an italic n, the script at `size` of its base.
+  fn indexed(letter: &str, size: &str) -> String {
     format!(
       "<tspan font-style=\"italic\">{letter}</tspan><tspan \
-       baseline-shift=\"sub\" font-size=\"70%\">{ITALIC_N}</tspan>"
+       baseline-shift=\"sub\" font-size=\"{size}\">{ITALIC_N}</tspan>"
     )
   }
 
@@ -105151,22 +105568,28 @@ mod traditional_form_plot_labels {
   /// written.
   #[test]
   fn graphics_row_title_typesets_its_items() {
-    for (item, shown) in [
-      ("Log[n]", format!("log({ITALIC_N})")),
-      ("Prime[n]", indexed("p")),
-      ("Fibonacci[n]", indexed("F")),
-      ("n!", format!("{ITALIC_N}!")),
-      (
-        "2^n",
+    // A script of the 12-point title is held at 9 points (75 %); one of a
+    // 16-point title keeps the 70 % step.
+    let items: [(&str, fn(&str) -> String); 5] = [
+      ("Log[n]", |_| format!("log({ITALIC_N})")),
+      ("Prime[n]", |size| indexed("p", size)),
+      ("Fibonacci[n]", |size| indexed("F", size)),
+      ("n!", |_| format!("{ITALIC_N}!")),
+      ("2^n", |size| {
         format!(
-          "2<tspan baseline-shift=\"super\" font-size=\"70%\">{ITALIC_N}</tspan>"
+          "2<tspan baseline-shift=\"super\" font-size=\"{size}\">{ITALIC_N}</tspan>"
+        )
+      }),
+    ];
+    for (item, shown_at) in items {
+      for (label, size) in [
+        (format!("Row[{{{item}, \"  (base \", 13, \")\"}}]"), "75%"),
+        (
+          format!("Style[Row[{{{item}, \"  (base \", 13, \")\"}}], 16]"),
+          "70%",
         ),
-      ),
-    ] {
-      for label in [
-        format!("Row[{{{item}, \"  (base \", 13, \")\"}}]"),
-        format!("Style[Row[{{{item}, \"  (base \", 13, \")\"}}], 16]"),
       ] {
+        let shown = shown_at(size);
         let svg = graphics_label(&label);
         assert!(
           svg.contains(&format!("{shown}  (base 13)")),
@@ -105185,10 +105608,10 @@ mod traditional_form_plot_labels {
   fn lone_title_uses_the_notation_of_its_head() {
     for label_of in [graphics_label as fn(&str) -> String, plot_label] {
       for (label, shown) in [
-        ("Prime[n]", indexed("p")),
-        ("Fibonacci[n]", indexed("F")),
-        ("Style[Prime[n], 16]", indexed("p")),
-        ("Style[Fibonacci[n], 16]", indexed("F")),
+        ("Prime[n]", indexed("p", "75%")),
+        ("Fibonacci[n]", indexed("F", "75%")),
+        ("Style[Prime[n], 16]", indexed("p", "70%")),
+        ("Style[Fibonacci[n], 16]", indexed("F", "70%")),
         (
           "Floor[x]",
           "⌊<tspan font-style=\"italic\">x</tspan>⌋".to_string(),
@@ -105196,7 +105619,7 @@ mod traditional_form_plot_labels {
         (
           "BesselJ[2, x]",
           "<tspan font-style=\"italic\">J</tspan><tspan \
-           baseline-shift=\"sub\" font-size=\"70%\">2</tspan>(<tspan \
+           baseline-shift=\"sub\" font-size=\"75%\">2</tspan>(<tspan \
            font-style=\"italic\">x</tspan>)"
             .to_string(),
         ),
@@ -105221,7 +105644,7 @@ mod traditional_form_plot_labels {
       assert!(
         svg.contains(
           "E = -2.0000 × 10<tspan baseline-shift=\"super\" \
-           font-size=\"70%\">0</tspan>"
+           font-size=\"75%\">0</tspan>"
         ),
         "{svg}"
       );
@@ -105238,8 +105661,8 @@ mod traditional_form_plot_labels {
       "Plot[x, {x, 0, 1}, Frame -> True, \
        FrameLabel -> {Prime[n], Fibonacci[n]}]",
     );
-    assert!(svg.contains(&indexed("p")), "{svg}");
-    assert!(svg.contains(&indexed("F")), "{svg}");
+    assert!(svg.contains(&indexed("p", "90%")), "{svg}");
+    assert!(svg.contains(&indexed("F", "90%")), "{svg}");
     assert!(!svg.contains("Prime("), "{svg}");
   }
 
@@ -106681,7 +107104,7 @@ fn plot_label_negates_a_product_led_by_a_sum_as_a_whole() {
   assert!(svg.contains(&format!("y = -(({x} - 4)")), "{svg}");
   assert!(
     svg.contains(&format!(
-      "{x} - 1)<tspan baseline-shift=\"super\" font-size=\"70%\">2</tspan>)<"
+      "{x} - 1)<tspan baseline-shift=\"super\" font-size=\"75%\">2</tspan>)<"
     )),
     "{svg}"
   );
@@ -108508,13 +108931,124 @@ mod derivative_prime_marks {
     assert!(!svg.contains("baseline-shift=\"super\""), "{svg}");
   }
 
-  /// A number's exponent in the same kind of label is still raised.
+  /// A number's exponent in the same kind of label is still raised, held
+  /// to the 9-point minimum script size (75 % of the 12-point label).
   #[test]
   fn plot_label_powers_stay_raised() {
     let svg = export_svg("Graphics[{}, PlotLabel -> x^2]");
     assert!(
-      svg.contains("<tspan baseline-shift=\"super\" font-size=\"70%\">2"),
+      svg.contains("<tspan baseline-shift=\"super\" font-size=\"75%\">2"),
       "{svg}"
     );
+  }
+}
+
+mod label_script_min_size {
+  use super::*;
+
+  /// The scripts of a plot's `PlotLabel` and `FrameLabel` stop shrinking at
+  /// the minimum script size of 9 points: a script of the 12-point title is
+  /// set at 75 %, one of the 10-point frame label at 90 %, and a script of
+  /// either script stays at 9 points, instead of each level shrinking to
+  /// 70 % of the one around it.
+  #[test]
+  fn plot_label_scripts_are_held_at_the_minimum() {
+    for plot in [
+      "Plot[x, {x, 0, 1}, Frame -> True",
+      "ListPlot[{{0, 1}, {1, 2}}, Frame -> True",
+    ] {
+      let svg = export_svg(&format!(
+        "{plot}, PlotLabel -> Superscript[\"e\", Superscript[\"t\", \
+         Subscript[\"m\", \"1\"]]], FrameLabel -> {{Subscript[\"x\", \
+         Subscript[\"a\", \"b\"]], \"y\"}}]"
+      ));
+      assert!(
+        svg.contains(
+          "e<tspan baseline-shift=\"super\" font-size=\"75%\">t<tspan \
+           baseline-shift=\"super\" font-size=\"100%\">m<tspan \
+           baseline-shift=\"sub\" font-size=\"100%\">1</tspan>"
+        ),
+        "{plot}: {svg}"
+      );
+      assert!(
+        svg.contains(
+          "x<tspan baseline-shift=\"sub\" font-size=\"90%\">a<tspan \
+           baseline-shift=\"sub\" font-size=\"100%\">b</tspan>"
+        ),
+        "{plot}: {svg}"
+      );
+      assert!(!svg.contains("font-size=\"70%\""), "{plot}: {svg}");
+    }
+  }
+
+  /// The same holds for the labels of a plain `Graphics`.
+  #[test]
+  fn graphics_label_scripts_are_held_at_the_minimum() {
+    let svg = export_svg(
+      "Graphics[Circle[], Frame -> True, PlotLabel -> \
+       Superscript[\"e\", Superscript[\"t\", \"m\"]], \
+       FrameLabel -> {Subscript[\"x\", Subscript[\"a\", \"b\"]]}]",
+    );
+    assert!(
+      svg.contains(
+        "e<tspan baseline-shift=\"super\" font-size=\"75%\">t<tspan \
+         baseline-shift=\"super\" font-size=\"100%\">m</tspan>"
+      ),
+      "{svg}"
+    );
+    assert!(
+      svg.contains(
+        "x<tspan baseline-shift=\"sub\" font-size=\"90%\">a<tspan \
+         baseline-shift=\"sub\" font-size=\"100%\">b</tspan>"
+      ),
+      "{svg}"
+    );
+  }
+
+  /// A label large enough for 70 % to clear the minimum keeps its scripts
+  /// at 70 % of their base.
+  #[test]
+  fn large_label_scripts_keep_seventy_percent() {
+    let svg = export_svg(
+      "Plot[x, {x, 0, 1}, PlotLabel -> Style[Superscript[\"e\", \"t\"], 20]]",
+    );
+    assert!(
+      svg.contains("e<tspan baseline-shift=\"super\" font-size=\"70%\">t"),
+      "{svg}"
+    );
+  }
+}
+
+#[test]
+fn raster_cells_share_their_rounded_edges() {
+  // Regression: a long one-row `Raster` of fractional-width cells showed
+  // white seams, since each cell's width was rounded on its own (a
+  // 0.575-wide cell written as 0.57) and the gaps added up.
+  let svg = export_svg(
+    "Graphics[Raster[{Table[i/6., {i, 1., 5.99, 0.01}]}, \
+     {{1, 0}, {6, 0.5}}, ColorFunction -> Hue], ImageSize -> {300, 50}]",
+  );
+  let attr = |tag: &str, name: &str| -> f64 {
+    let tag = format!(" {tag}");
+    let key = format!(" {name}=\"");
+    let start = tag.find(&key).unwrap() + key.len();
+    let end = start + tag[start..].find('"').unwrap();
+    tag[start..end].parse().unwrap()
+  };
+  let group = svg
+    .split("<g shape-rendering=\"crispEdges\">")
+    .nth(1)
+    .and_then(|rest| rest.split("</g>").next())
+    .expect("raster cell group");
+  let cells: Vec<(f64, f64)> = group
+    .split("<rect ")
+    .skip(1)
+    .map(|tag| (attr(tag, "x"), attr(tag, "width")))
+    .collect();
+  assert_eq!(cells.len(), 500, "{svg}");
+  for pair in cells.windows(2) {
+    let (x0, w0) = pair[0];
+    let (x1, _) = pair[1];
+    assert!((x0 + w0 - x1).abs() < 1e-6, "gap at {x0} + {w0} vs {x1}");
   }
 }
