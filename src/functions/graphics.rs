@@ -66007,14 +66007,13 @@ pub fn manipulate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// left unbound.
 fn run_manipulate_initialization(init: &Expr, specs: &[Expr]) {
   let pattern_names = crate::evaluator::scoping::pattern_variable_names(init);
-  let code = crate::syntax::expr_to_source_form(init);
   let bindings: Vec<(String, String)> =
     manipulate_initial_value_bindings(specs)
       .into_iter()
       .filter(|(name, _)| {
         !pattern_names.contains(name)
-          && code_mentions_any_symbol(
-            &code,
+          && expr_mentions_any_symbol(
+            init,
             std::slice::from_ref(name),
             &pattern_names,
           )
@@ -67926,11 +67925,13 @@ fn initialization_ran(init: &Expr) -> bool {
   RAN_INITIALIZATIONS.with(|ran| ran.borrow().contains(&code))
 }
 
-/// Whether the code `code` names any of the symbols `names` other than as
-/// one of `except` (e.g. its own pattern variables): an `Initialization`
-/// that reads no control variable does the same whatever the controls hold.
-pub fn code_mentions_any_symbol(
-  code: &str,
+/// Whether `expr` names any of the symbols `names` other than as one of
+/// `except` (e.g. its own pattern variables): an `Initialization` that reads
+/// no control variable does the same whatever the controls hold. Takes the
+/// parsed code, so a caller asking about several symbols parses it once — an
+/// `Initialization` can run to hundreds of kilobytes.
+pub fn expr_mentions_any_symbol(
+  expr: &Expr,
   names: &[String],
   except: &[String],
 ) -> bool {
@@ -67944,11 +67945,7 @@ pub fn code_mentions_any_symbol(
         .any(|c| walk(c, names, except)),
     }
   }
-  match crate::syntax::string_to_expr(code) {
-    Ok(e) => walk(&e, names, except),
-    // Unparsable code is assumed to read the controls.
-    Err(_) => true,
-  }
+  walk(expr, names, except)
 }
 
 /// Whether a `Manipulate[…]`/`Animate[…]` call carries its own

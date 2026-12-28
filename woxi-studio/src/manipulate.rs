@@ -3236,8 +3236,12 @@ impl ManipulateState {
       // (`rate[t_] = D[dist[t], t]`) is a different, local `t` there, so it
       // is left unbound (Wolfram's DynamicModule renames only the free
       // occurrences).
-      let pattern_names = woxi::syntax::string_to_expr(&init)
-        .map(|e| woxi::evaluator::scoping::pattern_variable_names(&e))
+      // Parsed once for every inspection below: the code can run to
+      // hundreds of kilobytes.
+      let parsed_init = woxi::syntax::string_to_expr(&init).ok();
+      let pattern_names = parsed_init
+        .as_ref()
+        .map(woxi::evaluator::scoping::pattern_variable_names)
         .unwrap_or_default();
       let bindings: Vec<(String, String)> = state
         .bindings()
@@ -3253,11 +3257,14 @@ impl ManipulateState {
       let loaded_init = load_leading_packages(&init);
       let run_init = !state.initialization_already_ran
         || loaded_init != init
-        || woxi::functions::graphics::code_mentions_any_symbol(
-          &init,
-          &names,
-          &pattern_names,
-        );
+        // Unparsable code is assumed to read the controls.
+        || parsed_init.as_ref().is_none_or(|parsed| {
+          woxi::functions::graphics::expr_mentions_any_symbol(
+            parsed,
+            &names,
+            &pattern_names,
+          )
+        });
       // Only what the Initialization itself assigns is kept: a hidden
       // variable whose initializer depends on a control (a `DynamicModule`
       // local sized by one) stays code, so it follows saved control
@@ -5069,15 +5076,19 @@ impl ManipulateState {
       if !self.module_locals.contains(name) {
         continue;
       }
+      let parsed = woxi::syntax::string_to_expr(code).ok();
       let reads: Vec<String> = control_names
         .iter()
         .filter(|c| {
           *c != name
-            && woxi::functions::graphics::code_mentions_any_symbol(
-              code,
-              std::slice::from_ref(*c),
-              &[],
-            )
+            // Unparsable code is assumed to read the controls.
+            && parsed.as_ref().is_none_or(|parsed| {
+              woxi::functions::graphics::expr_mentions_any_symbol(
+                parsed,
+                std::slice::from_ref(*c),
+                &[],
+              )
+            })
         })
         .cloned()
         .collect();

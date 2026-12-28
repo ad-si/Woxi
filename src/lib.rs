@@ -10143,6 +10143,15 @@ pub fn interpret_to_expr(
   evaluate_statements(&parse_statements_with_lines(input)?)
 }
 
+/// Evaluate the expression [`parse_to_expr`] read, as [`interpret_to_expr`]
+/// evaluates its source. For a host that inspects the source before running
+/// it: parsing a large cell a second time takes as long as the first.
+pub fn evaluate_parsed_expr(
+  parsed: syntax::Expr,
+) -> Result<syntax::Expr, InterpreterError> {
+  evaluate_statements(&[(1, parsed)])
+}
+
 /// Evaluate parsed statements in order and return the last value.
 ///
 /// Names are resolved as `interpret` resolves them: a whole source line at

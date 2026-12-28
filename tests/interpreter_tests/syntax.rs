@@ -16470,3 +16470,62 @@ mod implicit_times_power_tower {
     );
   }
 }
+
+/// The zero-width scans the grammar guards every bracket group with
+/// (`NestedContent`, `HasSemicolon`, `HasRuleOperator`, …).
+mod balanced_scans {
+  use super::*;
+
+  /// Each enclosing group scans its whole contents again, so a scan has to
+  /// pass over ordinary characters without trying the grammar's
+  /// alternatives at every one of them: that made a 650 kB notebook cell
+  /// take seconds to parse. 24 nested calls around 3.7 kB of code used to
+  /// need 2.1 million rule calls and now need 0.6 million.
+  #[test]
+  fn nested_groups_scan_plain_text_cheaply() {
+    use pest::Parser;
+    let sum = (0..100)
+      .map(|i| format!("coefficientNumber{i}*parameterValue"))
+      .collect::<Vec<_>>()
+      .join(" + ");
+    let code = format!("{}{{{sum}}}{}", "g[".repeat(24), "]".repeat(24));
+    pest::set_call_limit(std::num::NonZeroUsize::new(1_000_000));
+    let parsed = woxi::WolframParser::parse(woxi::Rule::Program, &code).is_ok();
+    pest::set_call_limit(None);
+    assert!(parsed, "parsing took more than 1,000,000 rule calls");
+  }
+
+  /// Brackets, separators and rule arrows inside comments, strings and
+  /// inner groups do not end or satisfy a scan.
+  #[test]
+  fn scans_step_over_comments_strings_and_groups() {
+    for (code, expected) in [
+      // Comments, nested ones included.
+      ("{1, (* ] } (* ; -> *) \" *) 2}", "{1, 2}"),
+      ("(3 (* ; *))", "3"),
+      ("Hold[a (**) + (* ) *) b]", "Hold[a + b]"),
+      // Strings with escaped quotes and backslashes.
+      (r#"StringLength[("}]\"(*")]"#, "5"),
+      (r#"{"\\", "; -> ]"}"#, r#"{\, ; -> ]}"#),
+      // A separator or arrow in an inner group is not the outer group's.
+      ("Hold[({a; b})]", "Hold[{a; b}]"),
+      ("{f[x -> 1], 2}", "{f[x -> 1], 2}"),
+      ("{x /. x -> 1, .5/.25}", "{1, 2.}"),
+      ("{<|\"a\" -> {1; 2}|>[\"a\"], (1; 3)}", "{{2}, 3}"),
+      ("Hold[a <-> b]", "Hold[a <-> b]"),
+      ("{4, 5, 6}\u{27E6}(1; 2)\u{27E7}", "5"),
+      ("{4, 5, 6}[[1 ;; 2]]", "{4, 5}"),
+      // Characters longer than one byte between the brackets.
+      ("{(\"é→∞\"), {\"ß\"}}", "{é→∞, {ß}}"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn unbalanced_groups_are_rejected() {
+    for code in ["{1, (2}", "f[(* ]", "{\"a}", "(1; 2]", "f[{1, 2]"] {
+      assert!(interpret(code).is_err(), "{code}");
+    }
+  }
+}
