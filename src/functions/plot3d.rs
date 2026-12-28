@@ -40214,14 +40214,19 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           // with no `Lighting` option, is lit by whatever lights the
           // enclosing graphics has: under `Show[…, Lighting -> "Neutral"]` a
           // Demonstration snapshot shows `FaceForm[{Lighter[Brown, .5]}]` in
-          // exactly those proportions. Standalone, that is the default lights
-          // anyway. A plain color keeps the default lights: a gray tube
-          // extracted into a `Graphics3D` with white lights is still tinted
-          // brown and blue in another snapshot.
+          // exactly those proportions. So is a color given together with a
+          // `Specularity`: another snapshot shows a `{Gray, Specularity[White,
+          // 128]}` floor bluish and bright under the spot light of the
+          // enclosing `Show`. Standalone, that is the default lights anyway.
+          // A plain color keeps the default lights: a gray tube extracted
+          // into a `Graphics3D` with white lights is still tinted brown and
+          // blue in a third snapshot.
           let relightable = !colored
             && scene.lighting.is_none()
             && style.is_some_and(|s| {
-              s.color.is_some() && s.lighting.is_none() && s.face_form.is_some()
+              s.color.is_some()
+                && s.lighting.is_none()
+                && (s.face_form.is_some() || s.specular.is_some())
             });
           if relightable {
             directives.retain(|d| {
