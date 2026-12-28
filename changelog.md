@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `LaplacianFilter` uses the taps Wolfram does: the band-limited second
+    derivative along each axis, less the mean of the window. Edges come out
+    2 to 3 times stronger at radius 1 and stay sharp at larger radii, where
+    they used to be blurred away. Images of an integer type give `"Real32"`
+    results.
 - `Graphics3D` scenes built from stacks of touching `Cylinder` disks render
     several times faster: end disks pressed against another opaque cylinder
     are no longer drawn, and facets that only touch a cylinder are no longer

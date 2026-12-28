@@ -6749,6 +6749,54 @@ mod batch_unevaluated_wrappers_2 {
       "{True, True, True, 0}"
     );
   }
+  /// `10^4` times the impulse response in the lower right quadrant, center
+  /// first. The taps follow the band-limited second derivative (`-Pi^2/3`
+  /// and `-2 (-1)^k/k^2` per axis) less their mean over the window.
+  fn laplacian_impulse_response(radius: usize) -> String {
+    let n = 2 * radius + 1;
+    let c = radius + 1;
+    interpret(&format!(
+      "Round[10^4 ImageData[LaplacianFilter[Image[SparseArray[{{{c}, {c}}} -> 1., {{{n}, {n}}}] // Normal], {radius}]][[{c} ;;, {c} ;;]]]"
+    ))
+    .unwrap()
+  }
+  #[test]
+  fn laplacian_filter_radius_1_taps() {
+    assert_eq!(
+      laplacian_impulse_response(1),
+      "{{-67375, 18422}, {18422, -1578}}"
+    );
+  }
+  #[test]
+  fn laplacian_filter_wider_taps_alternate() {
+    assert_eq!(
+      laplacian_impulse_response(3),
+      "{{-65860, 19937, -5063, 2159}, {19937, -63, -63, -63}, \
+       {-5063, -63, -63, -63}, {2159, -63, -63, -63}}"
+    );
+  }
+  #[test]
+  fn laplacian_filter_repeats_the_edge_pixel() {
+    // The step's response is the same wherever the border lies.
+    assert_eq!(
+      interpret(
+        "f[n_] := Round[10^4 ImageData[LaplacianFilter[Image[Table[If[j > 3, 1., 0.], {n}, {j, 6}]], 2]]]; SameQ[f[1][[1]], f[7][[1]], f[7][[4]]]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+  #[test]
+  fn laplacian_filter_of_byte_image_is_real() {
+    // The signed response does not fit an integer pixel type.
+    assert_eq!(
+      interpret(
+        "ImageType[LaplacianFilter[Image[{{0, 255}, {0, 0}}, #], 1]] & /@ {\"Byte\", \"Bit16\", \"Real32\", \"Real64\"}"
+      )
+      .unwrap(),
+      "{Real32, Real32, Real32, Real64}"
+    );
+  }
   #[test]
   fn laplacian_filter_non_image_unevaluated() {
     assert_eq!(

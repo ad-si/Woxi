@@ -8057,11 +8057,28 @@ fn gradient_filter_derivative_kernel(smooth: &[f64]) -> Vec<f64> {
   d
 }
 
-/// LaplacianFilter[image, r] — sum of the second derivatives of the
-/// image smoothed by the discrete Gaussian of half-width `r` and
-/// standard deviation `r/2`: `L ⊛_x (T ⊛_y I) + L ⊛_y (T ⊛_x I)`, where
-/// `T` is `gaussian_filter_kernel` and `L[k] = T[k-1] - 2·T[k] + T[k+1]`
-/// (so a unit parabola `k²` yields 2). Padding repeats the edge pixel.
+/// The taps of the second derivative that `LaplacianFilter` applies along
+/// each axis: the band-limited (sinc-interpolated) one, `-Pi^2/3` at the
+/// center and `-2 (-1)^k / k^2` at offset `k`, cut off at `radius`.
+fn band_limited_second_derivative(radius: usize) -> Vec<f64> {
+  let radius = radius as i64;
+  (-radius..=radius)
+    .map(|k| {
+      if k == 0 {
+        -std::f64::consts::PI.powi(2) / 3.0
+      } else {
+        let sign = if k % 2 == 0 { -1.0 } else { 1.0 };
+        2.0 * sign / (k * k) as f64
+      }
+    })
+    .collect()
+}
+
+/// LaplacianFilter[image, r] — sum of the band-limited second derivatives
+/// along both axes. Cutting the taps off at `r` leaves the two-dimensional
+/// kernel with a nonzero total, so its mean over the whole
+/// `(2r+1) x (2r+1)` window is subtracted; a constant image yields 0.
+/// Padding repeats the edge pixel.
 pub fn laplacian_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("LaplacianFilter", args);
   let Expr::Image {
@@ -8075,7 +8092,7 @@ pub fn laplacian_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   else {
     return Ok(unevaluated());
   };
-  let axis = match expr_to_f64_opt(&args[1]) {
+  let radius = match expr_to_f64_opt(&args[1]) {
     // The range is a whole number of pixels.
     Some(r) if r > 0.0 && r.fract() != 0.0 => {
       crate::emit_message(&crate::syntax::format_message_pieces(&[
@@ -8089,7 +8106,7 @@ pub fn laplacian_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ]));
       return Ok(unevaluated());
     }
-    Some(r) if r >= 1.0 => gaussian_axis_from_radius(r),
+    Some(r) if r >= 1.0 => kernel_half_width(r),
     _ => return Ok(unevaluated()),
   };
   let w = *width as usize;
@@ -8098,21 +8115,10 @@ pub fn laplacian_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if w == 0 || h == 0 {
     return Ok(args[0].clone());
   }
-  let smooth = gaussian_filter_kernel(axis.radius, axis.sigma);
-  let wide = gaussian_filter_kernel(axis.radius + 1, axis.sigma);
-  let mut second: Vec<f64> = (1..wide.len() - 1)
-    .map(|i| wide[i - 1] - 2.0 * wide[i] + wide[i + 1])
-    .collect();
-  // Truncating the kernel must not leak a constant response, so the
-  // center tap absorbs the truncation error and the taps sum to zero.
-  let center = axis.radius;
-  let others: f64 = second
-    .iter()
-    .enumerate()
-    .filter(|(i, _)| *i != center)
-    .map(|(_, v)| v)
-    .sum();
-  second[center] = -others;
+  let second = band_limited_second_derivative(radius);
+  let side = second.len() as f64;
+  let mean = 2.0 * second.iter().sum::<f64>() / (side * side);
+  let ones = vec![1.0; second.len()];
   let convolve = crate::functions::math_ast::convolve_edge_padded;
   let along_rows = |source: &[f64], kernel: &[f64]| {
     let mut out = vec![0.0; w * h];
@@ -8135,13 +8141,24 @@ pub fn laplacian_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let mut out: Vec<f64> = vec![0.0; data.len()];
   for c_idx in 0..ch {
-    let plane: Vec<f64> = (0..w * h).map(|i| data[i * ch + c_idx]).collect();
-    let dxx = along_rows(&along_columns(&plane, &smooth), &second);
-    let dyy = along_columns(&along_rows(&plane, &smooth), &second);
+    // The taps sum to zero, so the plane can be shifted freely; measuring it
+    // from one of its own pixels makes a constant plane yield exactly 0.
+    let base = data[c_idx];
+    let plane: Vec<f64> =
+      (0..w * h).map(|i| data[i * ch + c_idx] - base).collect();
+    let dxx = along_rows(&plane, &second);
+    let dyy = along_columns(&plane, &second);
+    let window_sum = along_rows(&along_columns(&plane, &ones), &ones);
     for i in 0..w * h {
-      out[i * ch + c_idx] = dxx[i] + dyy[i];
+      out[i * ch + c_idx] = dxx[i] + dyy[i] - mean * window_sum[i];
     }
   }
+  // The response is signed and off the grid of an integer type, so, as for
+  // `GaussianFilter`, only `"Real64"` pixels keep their type.
+  let image_type = match image_type {
+    ImageType::Real64 => ImageType::Real64,
+    _ => ImageType::Real32,
+  };
   Ok(Expr::Image {
     color_space: None,
     display_size: None,
@@ -8149,7 +8166,7 @@ pub fn laplacian_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     height: *height,
     channels: *channels,
     data: Arc::new(out),
-    image_type: *image_type,
+    image_type,
   })
 }
 
