@@ -482,7 +482,7 @@ mod tests {
       64,
     );
     let lines = even_streamlines(&field, 1.0 / 11.0);
-    assert!(!lines.is_empty());
+    assert!(lines.len() > 1, "too few streamlines: {lines:?}");
     for line in &lines {
       assert!(y_monotone(line), "zigzag: {line:?}");
     }
