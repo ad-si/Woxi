@@ -13798,8 +13798,19 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
   // An unframed `Grid` of two or more columns is laid out the same way, just
   // without the border, so its columns line up across the rows instead of
   // each row running together as one line.
+  //
+  // A `Framed` label with `FrameStyle -> None` and a `Background` that
+  // asks for `FrameMargins` or `RoundingRadius` is boxed the same way,
+  // borderless, so those still shape its panel (without them the panel
+  // below hugs the glyphs).
   let frame_color = frame.as_ref().map(|f| f.color);
-  if (frame_color.is_some() || is_multi_column_grid(content))
+  let shaped_borderless_panel = is_framed
+    && background.is_some()
+    && (option_value(frame_opts, "FrameMargins").is_some()
+      || option_value(frame_opts, "RoundingRadius").is_some());
+  if (frame_color.is_some()
+    || shaped_borderless_panel
+    || is_multi_column_grid(content))
     && direction.is_none()
     && fraction_label_parts(&text).is_none()
     && stacked_label_rows(&text).is_none()

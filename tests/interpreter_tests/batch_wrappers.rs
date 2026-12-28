@@ -3276,6 +3276,87 @@ mod batch_unevaluated_wrappers_2 {
     assert!(y_of(bottom, "warmth") > y_of(bottom, "0"));
   }
 
+  /// Regression: `ThermometerGauge[v, range, GaugeLabels -> "Value"]`
+  /// printed the raw value above the gauge. WL tags the top of the column
+  /// with the value rounded to the scale's minor ticks, white on a gray
+  /// box right of the tube.
+  #[test]
+  fn thermometer_gauge_value_tag() {
+    clear_state();
+    let svg = |code: &str| {
+      interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+    };
+    let attr = |line: &str, key: &str| -> f64 {
+      let v = line.split(&format!(" {key}=\"")).nth(1).unwrap();
+      v.split('"').next().unwrap().parse().unwrap()
+    };
+    let line_of = |s: &str, text: &str| -> String {
+      s.lines()
+        .find(|l| l.contains(&format!(">{text}<")))
+        .unwrap_or_else(|| panic!("no {text} in {s}"))
+        .to_string()
+    };
+    let tagged =
+      svg("ThermometerGauge[4.06133, {0, 10}, GaugeLabels -> \"Value\"]");
+    assert!(!tagged.contains(">4.06133<"), "{tagged}");
+    let tag = line_of(&tagged, "4.1");
+    assert!(tag.contains("fill=\"rgb(255,255,255)\""), "{tag}");
+    assert!(tag.contains("fill=\"rgb(153,153,153)\""), "{tag}");
+    // The boxed tag is an inset picture placed by the `<svg x=… y=…>` line
+    // before it: right of the scale, between the ticks labeled 4 and 6
+    // (nearer 4).
+    let lines: Vec<&str> = tagged.lines().collect();
+    let at = lines.iter().position(|l| l.contains(">4.1<")).unwrap();
+    let inset: &str = lines[..at]
+      .iter()
+      .rev()
+      .find(|l| l.starts_with("<svg x="))
+      .unwrap();
+    let center_y = attr(inset, "y") + attr(inset, "height") / 2.0;
+    let (four, six) = (line_of(&tagged, "4"), line_of(&tagged, "6"));
+    assert!(attr(inset, "x") > attr(&four, "x"), "{inset}");
+    assert!(center_y < attr(&four, "y"), "{inset}");
+    assert!(
+      center_y > f64::midpoint(attr(&four, "y"), attr(&six, "y")),
+      "{inset}"
+    );
+    // Whole values keep the scale's decimal; coarse scales round to units.
+    let whole = svg("ThermometerGauge[5, {0, 10}, GaugeLabels -> \"Value\"]");
+    assert!(whole.contains(">5.0<"), "{whole}");
+    let coarse =
+      svg("ThermometerGauge[41.3, {0, 100}, GaugeLabels -> \"Value\"]");
+    assert!(coarse.contains(">41<"), "{coarse}");
+  }
+
+  /// Regression: a `Framed` graphics label with `FrameStyle -> None` and a
+  /// `Background` dropped its `FrameMargins` and `RoundingRadius`, so its
+  /// panel hugged the glyphs with square corners.
+  #[test]
+  fn borderless_framed_label_keeps_margins_and_rounding() {
+    let svg = interpret(
+      "ExportString[Graphics[{Text[Framed[\"abc\", Background -> Gray, \
+       FrameStyle -> None, FrameMargins -> 6, RoundingRadius -> 3], \
+       {0, 0}], Point[{1, 1}]}], \"SVG\"]",
+    )
+    .unwrap();
+    let panel = svg
+      .split("<rect")
+      .find(|r| r.contains("fill=\"rgb(128,128,128)\""))
+      .unwrap_or_else(|| panic!("no panel in {svg}"));
+    assert!(panel.contains("rx=\"3.00\""), "{panel}");
+    assert!(!panel.contains("stroke="), "{panel}");
+    let height: f64 = panel
+      .split(" height=\"")
+      .nth(1)
+      .unwrap()
+      .split('"')
+      .next()
+      .unwrap()
+      .parse()
+      .unwrap();
+    assert!(height >= 24.0, "{panel}");
+  }
+
   /// Regression: `AngularGauge` ignored `GaugeLabels`. WL writes the
   /// label across the dial below the hub, and `"Value"` shows the value.
   #[test]

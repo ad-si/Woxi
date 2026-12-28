@@ -92,6 +92,8 @@ fn decimals(step: f64) -> usize {
 struct Scale {
   major: Vec<(f64, String)>,
   minor: Vec<f64>,
+  /// The gap between neighboring minor ticks, in value units.
+  resolution: f64,
 }
 
 fn find_divisions(lo: &Expr, hi: &Expr, n: i128) -> Vec<Expr> {
@@ -147,6 +149,7 @@ fn scale(lo: &Expr, hi: &Expr, divisions: Option<(i128, i128)>) -> Scale {
     .next()
     .unwrap_or(1.0);
   let d = decimals(step).max(1);
+  let resolution = step / minor_per.max(1) as f64;
   let major = major
     .iter()
     .zip(&major_f)
@@ -159,7 +162,11 @@ fn scale(lo: &Expr, hi: &Expr, divisions: Option<(i128, i128)>) -> Scale {
       ((v - lo_f) / span, label)
     })
     .collect();
-  Scale { major, minor }
+  Scale {
+    major,
+    minor,
+    resolution,
+  }
 }
 
 /// The values of a gauge's first argument: one or a list.
@@ -1022,6 +1029,7 @@ pub fn linear_gauge_ast(
       &Scale {
         major: Vec::new(),
         minor: Vec::new(),
+        resolution: 1.0,
       },
       true,
     )),
@@ -1211,6 +1219,30 @@ fn thermometer_label_text(label: &str, side: LabelSide) -> String {
   )
 }
 
+/// A thermometer's value tag: `value` with as many decimals as the scale's
+/// minor tick gap `resolution` (`4.06133` on a `{0, 10}` scale is `4.1`,
+/// `5` is `5.0`), white on a gray box just right of the tube at height `t`.
+fn thermometer_value_tag(
+  value: f64,
+  t: f64,
+  tube_right: f64,
+  resolution: f64,
+) -> String {
+  let d = decimals(resolution);
+  let shown = if d == 0 {
+    format!("{}", value.round() as i64)
+  } else {
+    format!("NumberForm[{}, {{Infinity, {d}}}]", num(value))
+  };
+  format!(
+    "{{Opacity[0], Point[{}]}}, Text[Framed[Style[{shown}, GrayLevel[1], {LINEAR_FONT}], \
+     Background -> GrayLevel[0.6], FrameStyle -> None, \
+     FrameMargins -> {{{{2, 2}}, {{0, 0}}}}, RoundingRadius -> 2], {}, {{-1, 0}}]",
+    pt(tube_right + 0.17, t),
+    pt(tube_right + 0.012, t)
+  )
+}
+
 /// `ThermometerGauge[value, {min, max}, opts]`: a scale on the left of a
 /// glass tube whose red column rises from the bulb to the value.
 pub fn thermometer_gauge_ast(
@@ -1239,8 +1271,10 @@ pub fn thermometer_gauge_ast(
     label_offset: (-3.0, 0.0),
     align: (1.0, 0.0),
   };
-  if let Ok(divisions) = scale_divisions(args) {
-    parts.push(scale_spec.render(&scale(&lo, &hi, divisions), false));
+  let divisions = scale_divisions(args);
+  let sc = scale(&lo, &hi, divisions.unwrap_or(None));
+  if divisions.is_ok() {
+    parts.push(scale_spec.render(&sc, false));
   }
   // The column's hue and saturation follow `GaugeStyle`.
   let (hue, sat) = option(args, "GaugeStyle")
@@ -1314,9 +1348,22 @@ pub fn thermometer_gauge_ast(
     h = num(hue),
     s = num(sat),
   ));
-  let label = gauge_label(args, &values_of(&args[0]), LabelSide::Top);
-  if let Some((label, side)) = label {
-    parts.push(thermometer_label_text(&label, side));
+  // A bare `GaugeLabels -> "Value"` tags the top of the column with its
+  // value, rounded to the scale's minor ticks, in a gray box right of the
+  // tube; any other label is a text beside the gauge.
+  let value_tag = matches!(
+    option(args, "GaugeLabels"),
+    Some(Expr::String(ref s)) if s == "Value"
+  );
+  if value_tag {
+    if let Some(v) = value {
+      parts.push(thermometer_value_tag(v, t, x1, sc.resolution));
+    }
+  } else {
+    let label = gauge_label(args, &values_of(&args[0]), LabelSide::Top);
+    if let Some((label, side)) = label {
+      parts.push(thermometer_label_text(&label, side));
+    }
   }
   Ok(Some(graphics(&parts.join(", "), args, false, "{}")?))
 }
