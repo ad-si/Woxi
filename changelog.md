@@ -7,6 +7,14 @@
     2 to 3 times stronger at radius 1 and stay sharp at larger radii, where
     they used to be blurred away. Images of an integer type give `"Real32"`
     results.
+- A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
+    drawn as a clean stroke, where it used to be cut up by the facets of the
+    surface into short pieces with visible seams and notches. (#4371)
+- In `Graphics3D`, the outline edges of an opaque `Polygon` are drawn over a
+    face in front of them only where it lies within about 1 % of the box
+    diagonal, as in the Wolfram front end. They used to reach as far as a
+    `Line` does (1.5 %), so dashes of the far sheet's edges showed through
+    the near sheet of a thin shell.
 - `Graphics3D` scenes built from stacks of touching `Cylinder` disks render
     several times faster: end disks pressed against another opaque cylinder
     are no longer drawn, and facets that only touch a cylinder are no longer

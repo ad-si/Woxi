@@ -1185,9 +1185,8 @@ fn line_draw_slots(
 /// lie beside it within that reach.
 ///
 /// `lift` is the depth offset toward the viewer the edges of opaque
-/// polygons (see `Triangle::polygon`) are drawn with, as `line_draw_slots`
-/// lifts a line: the Wolfram front end draws the outline of a `Polygon`
-/// like a `Line`, so an edge lying just behind a thin solid in front of it
+/// polygons (see `Triangle::polygon`) are drawn with (see
+/// `OUTLINE_DEPTH_OFFSET`), as `line_draw_slots` lifts a line: an edge lying just behind a thin solid in front of it
 /// (the rim of a panel sunk a little into the rod laid along it) is still
 /// drawn over it. The outlines of solids (the rim of a roller tucked just
 /// under a table top) and of translucent faces are not lifted.
@@ -1214,13 +1213,14 @@ fn outline_draw_slots(
       (if opaque && polygon { lift } else { 0.0 }, opaque)
     })
     .collect();
+  let floors: Vec<usize> = owners.iter().map(|&k| k + 1).collect();
   line_draw_bounds(
     verts,
     tris,
     segs,
     &[],
     camera,
-    Some(owners),
+    Some(&floors),
     None,
     Some(&lifts),
     halo,
@@ -1485,6 +1485,31 @@ fn join_outline_pieces(
   runs
 }
 
+/// Whether a line piece is stroked wide and translucent, so that cutting
+/// its line into separate strokes shows: the joints between them read as
+/// seams, and the faces drawn between two of them bite into the stroke's
+/// width.
+fn shows_line_cuts(width: f64, opacity: f64) -> bool {
+  width > WIDE_LINE_PX && opacity > 0.0 && opacity < 1.0
+}
+
+/// The width in pixels from which a line drawn among the facets of a
+/// translucent surface closes the layers they are painted in.
+const WIDE_LINE_PX: f64 = 2.0;
+
+/// Whether the screen boxes of two strokes, `[from, to]` in pixels and half
+/// their width, overlap.
+fn stroke_boxes_overlap(
+  (a, ra): ([(f64, f64); 2], f64),
+  (b, rb): ([(f64, f64); 2], f64),
+) -> bool {
+  let apart = |a0: f64, a1: f64, b0: f64, b1: f64| {
+    a0.min(a1) - ra > b0.max(b1) + rb || b0.min(b1) - rb > a0.max(a1) + ra
+  };
+  !apart(a[0].0, a[1].0, b[0].0, b[1].0)
+    && !apart(a[0].1, a[1].1, b[0].1, b[1].1)
+}
+
 /// How far, in pixels, the fill of a face reaches past its outline: the
 /// band it is widened by plus half the hairline it is stroked with.
 const OUTLINE_HALO_PX: f64 = 0.75;
@@ -1496,6 +1521,17 @@ const OUTLINE_HALO_PX: f64 = 0.75;
 /// Wolfram front end wherever it lies less than about this far inside the
 /// disks, and hidden where it lies deeper.
 const LINE_DEPTH_OFFSET: f64 = 1.5e-2;
+
+/// The depth offset toward the viewer that the outline edges of opaque
+/// polygons are drawn with, as a fraction of the diagonal of the plot box
+/// (see `outline_draw_slots`). Wolfram's snapshots of a thin shell of
+/// polygons, two sheets a small gap apart, bound it: the edges of the far
+/// sheet are hidden where the near one lies 1.3 % of the diagonal or more
+/// in front of them along the line of sight, and drawn over it where it
+/// lies 0.3 % to 0.6 % in front. Among the values between, 1 % reproduces
+/// best where the edges disappear as the gap widens; 1.2 % still leaves
+/// stray dashes of the far sheet's edges.
+const OUTLINE_DEPTH_OFFSET: f64 = 1e-2;
 
 /// The most a line is lifted (see `line_draw_slots`) over a translucent
 /// face, or a translucent line over any face, as a fraction of the face's
@@ -1522,16 +1558,16 @@ struct DrawBounds {
 
 /// For each piece `segs[k]`: the slot `line_draw_slots` describes, and the
 /// index of the first triangle that covers the piece on screen and lies in
-/// front of it. That first face is only looked for when `owners` gives
-/// the face each piece belongs to, and only among the faces drawn after
-/// it; otherwise it is `usize::MAX`. See `DrawBounds`.
+/// front of it. That first face is only looked for when `floors` gives
+/// the earliest slot each piece may take, and only among the faces drawn
+/// from that slot on; otherwise it is `usize::MAX`. See `DrawBounds`.
 fn line_draw_bounds(
   verts: &[[Point3D; 3]],
   tris: &[Triangle],
   segs: &[[Point3D; 2]],
   dots: &[Option<f64>],
   camera: &Camera,
-  owners: Option<&[usize]>,
+  floors: Option<&[usize]>,
   end_zones: Option<&[[f64; 2]]>,
   lifts: Option<&[(f64, bool)]>,
   halo: f64,
@@ -1606,7 +1642,7 @@ fn line_draw_bounds(
     .map(|(n, seg)| {
       // A piece can cross several small faces: it is sampled along its
       // length.
-      let floor = owners.map(|o| o[n] + 1);
+      let floor = floors.map(|f| f[n]);
       let dot_radius = dots.get(n).copied().flatten();
       let is_dot = dot_radius.is_some();
       let mut slot = floor.unwrap_or(0);
@@ -26232,7 +26268,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         owners,
         &camera,
         OUTLINE_HALO_PX / scale.abs().max(1e-300),
-        depth_quantum * 1e3 * LINE_DEPTH_OFFSET,
+        depth_quantum * 1e3 * OUTLINE_DEPTH_OFFSET,
       )
     };
     let placed = place_outlines(&outline_segs, &outline_owners);
@@ -26327,6 +26363,112 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       &outline_segs,
       &run_slots,
     );
+    // The pieces of a wide translucent line share as few slots as the
+    // faces hiding parts of it allow, so it is drawn in as few strokes as
+    // possible (see `shows_line_cuts`). A piece is not moved past anything
+    // else of the scene that crosses it nearer to the viewer; a box edge
+    // crossing in front of it moves along with it.
+    let mut joined: Vec<usize> = (0..sorted_edges.len())
+      .filter(|&k| {
+        let e = &sorted_edges[k];
+        e.piece_of.is_some() && shows_line_cuts(e.width, e.opacity)
+      })
+      .collect();
+    if !joined.is_empty() {
+      joined.sort_by_key(|&k| sorted_edges[k].piece_of);
+      let line_of = |k: usize| sorted_edges[k].piece_of.map(|(id, _)| id);
+      let is_box_edge = |e: &SceneEdge| {
+        e.piece_of.is_none() && e.dot_radius.is_none() && !e.arrow_head
+      };
+      // The first face hiding part of each of the given pieces.
+      let hidden_from = |pieces: &[usize]| -> Vec<usize> {
+        let edges: Vec<&SceneEdge> =
+          pieces.iter().map(|&k| &sorted_edges[k]).collect();
+        line_draw_bounds(
+          &triangle_vertices,
+          &all_triangles,
+          &edges.iter().map(|e| e.endpoints).collect::<Vec<_>>(),
+          &[],
+          &camera,
+          Some(&pieces.iter().map(|&k| edge_slots[k]).collect::<Vec<_>>()),
+          Some(&edges.iter().map(|e| e.end_zone).collect::<Vec<_>>()),
+          Some(
+            &edges
+              .iter()
+              .map(|e| (e.lift, e.opacity >= 1.0))
+              .collect::<Vec<_>>(),
+          ),
+          0.0,
+        )
+        .into_iter()
+        .map(|bounds| bounds.first_front)
+        .collect()
+      };
+      let strokes: Vec<_> = sorted_edges
+        .iter()
+        .map(|e| {
+          let ends = e.endpoints.map(|p| {
+            let (px, py) = project(p, &camera);
+            to_svg(px, py)
+          });
+          (ends, e.dot_radius.unwrap_or(e.width / 2.0))
+        })
+        .collect();
+      let nearer: Vec<Vec<usize>> = joined
+        .iter()
+        .map(|&k| {
+          let edge = &sorted_edges[k];
+          (0..sorted_edges.len())
+            .filter(|&j| {
+              sorted_edges[j].depth < edge.depth - edge.lift
+                && line_of(j) != line_of(k)
+                && stroke_boxes_overlap(strokes[k], strokes[j])
+            })
+            .collect()
+        })
+        .collect();
+      // The latest slot each nearer piece can be drawn at.
+      let mut latest = edge_slots.clone();
+      let mut box_edges: Vec<usize> = nearer
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|&j| is_box_edge(&sorted_edges[j]))
+        .collect();
+      box_edges.sort_unstable();
+      box_edges.dedup();
+      for (&j, slot) in box_edges.iter().zip(hidden_from(&box_edges)) {
+        latest[j] = latest[j].max(slot);
+      }
+      let ranges: Vec<(usize, usize)> = joined
+        .iter()
+        .zip(hidden_from(&joined))
+        .zip(&nearer)
+        .map(|((&k, first_front), nearer)| {
+          let last = nearer
+            .iter()
+            .map(|&j| latest[j])
+            .fold(first_front, usize::min);
+          (edge_slots[k], last.max(edge_slots[k]))
+        })
+        .collect();
+      let mut start = 0;
+      for line in joined.chunk_by(|&a, &b| line_of(a) == line_of(b)) {
+        for (from, to, slot) in
+          join_outline_pieces(&ranges[start..start + line.len()])
+        {
+          for i in from..to {
+            edge_slots[line[i]] = slot;
+            for &j in &nearer[start + i] {
+              if is_box_edge(&sorted_edges[j]) {
+                edge_slots[j] = edge_slots[j].max(slot);
+              }
+            }
+          }
+        }
+        start += line.len();
+      }
+    }
     let mut by_slot: Vec<usize> = (0..sorted_edges.len()).collect();
     by_slot.sort_by_key(|&k| edge_slots[k]);
     let sorted_edges: Vec<&SceneEdge> =
@@ -26426,7 +26568,9 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // Anything else (face outlines, arrowheads, wide strokes) closes
       // them first.
       if outlines_flushed
-        || run.iter().any(|edge| edge.arrow_head || edge.width > 2.0)
+        || run
+          .iter()
+          .any(|edge| edge.arrow_head || edge.width > WIDE_LINE_PX)
       {
         layer.close(&mut svg);
         svg.push_str(&behind);
