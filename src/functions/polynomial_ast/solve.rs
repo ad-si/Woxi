@@ -21346,8 +21346,10 @@ fn find_root_multivariate(
     // the merit instead of reaching the root wolframscript finds.
     const MAX_RELATIVE_STEP_SIZE: f64 = 10.0;
     let merit = |fv: &[f64]| 0.5 * fv.iter().map(|v| v * v).sum::<f64>();
+    let mut settled = false;
     for _ in 0..max_iter {
       if resid < tol {
+        settled = true;
         break;
       }
       let reals: Vec<Expr> = x.iter().map(|&v| Expr::Real(v)).collect();
@@ -21356,6 +21358,7 @@ fn find_root_multivariate(
       let jm = eval_jacobian_at(&x, &bindings, &no_hint)?;
       let neg_f: Vec<f64> = fv.iter().map(|v| -v).collect();
       let Some(mut delta) = find_root_solve_linear(jm, neg_f) else {
+        settled = true;
         break;
       };
       let x_norm = x.iter().map(|v| v * v).sum::<f64>().sqrt().max(1.0);
@@ -21400,6 +21403,7 @@ fn find_root_multivariate(
         _ => None,
       };
       let Some((x_new, fv_new, resid_new, shrink)) = accepted else {
+        settled = true;
         break;
       };
       let max_d = delta.iter().fold(0.0f64, |a, &d| a.max((d * shrink).abs()));
@@ -21412,8 +21416,15 @@ fn find_root_multivariate(
         best_x.clone_from(&x);
       }
       if max_d < tol {
+        settled = true;
         break;
       }
+    }
+    if !settled && resid >= tol {
+      crate::emit_message(&format!(
+        "FindRoot::cvmit: Failed to converge to the requested accuracy or \
+         precision within {max_iter} iterations."
+      ));
     }
   }
   x = best_x;

@@ -5920,6 +5920,17 @@ fn with_unit_denominator_inverted(e: &Expr) -> Option<Expr> {
 /// expanded denominator, and of the numerator and the denominator as they were
 /// written, the one with the smallest `SimplifyCount`.
 fn settle_quotient_form(input: &Expr, result: Expr) -> Expr {
+  // A result that differs in nothing but exact fractions turned into machine
+  // numbers is no simplification.
+  if crate::syntax::contains_inexact(input)
+    && !crate::evaluator::expr_equal(input, &result)
+    && let Ok(numeric) =
+      crate::functions::math_ast::n_ast(std::slice::from_ref(input))
+    && crate::functions::math_ast::n_ast(std::slice::from_ref(&result))
+      .is_ok_and(|n| crate::evaluator::expr_equal(&n, &numeric))
+  {
+    return input.clone();
+  }
   use super::coefficient::collect_additive_terms;
   use super::factor::factor_ast;
   use super::together::{extract_num_den, flatten_times_args};
@@ -5962,6 +5973,19 @@ fn settle_quotient_form(input: &Expr, result: Expr) -> Expr {
 
   let (input_num, input_den) = extract_num_den(input);
   let (num, den) = extract_num_den(&result);
+  // Factors with roots stay factors where that is shorter.
+  if !is_polynomial(&input_den)
+    && non_numeric(&input_den) > 1
+    && non_numeric(&den) == 1
+    && same(&den, &input_den)
+    && same(&num, &input_num)
+    && count(&num, &input_den) < count(&num, &den)
+    && let Ok(written) = crate::evaluator::evaluate_expr_to_expr(
+      &crate::helpers::div2(num.clone(), input_den.clone()),
+    )
+  {
+    return written;
+  }
   if !is_polynomial(&den)
     || !is_polynomial(&input_den)
     || collect_additive_terms(&expand_and_combine(&den)).len() < 2
@@ -9278,10 +9302,11 @@ pub fn full_simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let results: Vec<Expr> = items
       .iter()
       .map(|e| {
-        with_square_radical(finishing_passes(
+        let simplified = finishing_passes(
           e,
           apply_active_assumptions(&full_simplify_expr_with_together(e)),
-        ))
+        );
+        with_square_radical(roots_in_factors(e, simplified))
       })
       .map(|e| factorials_as_gamma(&e))
       .collect();
@@ -9302,10 +9327,30 @@ pub fn full_simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     return Ok(apply_active_assumptions(&simplify_expr(&args[0])));
   }
-  Ok(factorials_as_gamma(&with_square_radical(finishing_passes(
+  let simplified = finishing_passes(
     &args[0],
     flatten_nested_sum(apply_active_assumptions(&simplified)),
+  );
+  Ok(factorials_as_gamma(&with_square_radical(roots_in_factors(
+    &args[0], simplified,
   ))))
+}
+
+/// [`settle_quotient_form`] for a denominator with roots, or for machine
+/// numbers.
+fn roots_in_factors(input: &Expr, result: Expr) -> Expr {
+  let (_, den) = super::together::extract_num_den(input);
+  let mut variables = std::collections::HashSet::new();
+  collect_variables(&den, &mut variables);
+  if crate::syntax::contains_inexact(input)
+    || variables
+      .iter()
+      .any(|v| !super::polynomial_q::is_polynomial(&den, v))
+  {
+    settle_quotient_form(input, result)
+  } else {
+    result
+  }
 }
 
 /// `(n + 5)!` as `Gamma[6 + n]`: the factorial of a sum with a number in it

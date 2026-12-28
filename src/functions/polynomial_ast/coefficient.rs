@@ -625,6 +625,17 @@ pub fn coefficient_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .map(|n| vec![n]),
     };
     let Some(dims) = dims else {
+      let template = if matches!(args[2], Expr::List(_)) {
+        "CoefficientList::padlist: Padding {} for CoefficientList is not a \
+         list of non-negative machine integers."
+      } else {
+        "CoefficientList::pad1: Padding {} for CoefficientList is not a \
+         non-negative machine integer."
+      };
+      crate::emit_message(&crate::syntax::format_message_slots(
+        template,
+        &[&args[2]],
+      ));
       return Ok(unevaluated("CoefficientList", args));
     };
     if let Expr::List(polys) = &args[0] {

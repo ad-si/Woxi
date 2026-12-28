@@ -37,6 +37,19 @@ pub fn together_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return combined;
   }
+  if !matches!(args[0], Expr::List(_))
+    && let Some(combined) =
+      super::reciprocal_functions::with_reciprocals_as_powers(&args[0], |e| {
+        together_ast(std::slice::from_ref(e))
+      })
+  {
+    return combined;
+  }
+  if let Some(product) =
+    super::machine_fractions::machine_sum_of_fractions(&args[0])
+  {
+    return Ok(product);
+  }
   if let Some(threaded) = super::through_statements(&args[0], &|e| {
     together_ast(std::slice::from_ref(e))
   }) {

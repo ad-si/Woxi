@@ -46,6 +46,7 @@ pub mod polynomial_mod;
 mod polynomial_q;
 mod real_cells;
 mod real_powers;
+mod reciprocal_functions;
 mod reduce;
 mod reduce_backend;
 mod reduce_integer_box;

@@ -1211,6 +1211,22 @@ pub fn dispatch_polynomial_functions(
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
   let args = &*strip_default_domain(name, args);
+  // A variable named twice is one.
+  if matches!(name, "Minimize" | "Maximize")
+    && let [f, Expr::List(variables), rest @ ..] = args
+  {
+    let mut distinct: Vec<Expr> = Vec::new();
+    for v in variables {
+      if !distinct.iter().any(|d| crate::evaluator::expr_equal(d, v)) {
+        distinct.push(v.clone());
+      }
+    }
+    if distinct.len() < variables.len() {
+      let mut single = vec![f.clone(), Expr::List(distinct.into())];
+      single.extend(rest.iter().cloned());
+      return dispatch_polynomial_functions(name, &single);
+    }
+  }
   // `Minimize[f, Element[{x, y}, reg]]` names the variables by their domain.
   if matches!(
     name,

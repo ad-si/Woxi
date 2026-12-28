@@ -392,6 +392,17 @@ pub fn try_apply_part_indices(
   }
   // A SparseArray, likewise, indexes the dense array it stands for — `All`
   // included — and an array part of it is a SparseArray again.
+  // (Its heads are those of the array, except for its own.)
+  if let Expr::FunctionCall { name, args: sa } = expr
+    && name == "SparseArray"
+    && sa.len() == 4
+    && indices.len() > 1
+    && indices[1..].iter().any(|i| matches!(i, Expr::Integer(0)))
+    && let dense = crate::functions::list_helpers_ast::sparse_array_ast(sa)?
+    && matches!(dense, Expr::List(_))
+  {
+    return try_apply_part_indices(&dense, indices);
+  }
   if let Expr::FunctionCall { name, args: sa } = expr
     && name == "SparseArray"
     && sa.len() == 4
@@ -1578,6 +1589,13 @@ fn extract_part_ast_rest(
   // a higher-rank SparseArray would be treated as an ordinary expression and
   // Part would wrongly index into its stored {Automatic, dims, default, data}
   // arguments (e.g. [[2, 2]] returning the second dimension).
+  if let Expr::FunctionCall { name, args: sa } = expr
+    && name == "SparseArray"
+    && sa.len() == 4
+    && matches!(index, Expr::Integer(0))
+  {
+    return Ok(Expr::Identifier(name.clone()));
+  }
   if let Expr::FunctionCall { name, args: sa } = expr
     && name == "SparseArray"
     && sa.len() == 4

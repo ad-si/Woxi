@@ -3385,7 +3385,31 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             )
           };
           let before = reported();
-          let value = definite_integral(args, &var_name, lo, hi)?;
+          let mut value = definite_integral(args, &var_name, lo, hi)?;
+          // Backwards, what stays open is taken forwards.
+          if is_unevaluated_operation(&value)
+            && let (Some(a), Some(b)) = (
+              crate::functions::math_ast::try_eval_to_f64(lo),
+              crate::functions::math_ast::try_eval_to_f64(hi),
+            )
+            && a > b
+            && reported() == before
+          {
+            let forwards = definite_integral(
+              &[
+                args[0].clone(),
+                Expr::List(
+                  vec![id_expr(&var_name), hi.clone(), lo.clone()].into(),
+                ),
+              ],
+              &var_name,
+              hi,
+              lo,
+            )?;
+            if !expr_contains_head(&forwards, "Integrate") {
+              value = crate::evaluator::evaluate_expr_to_expr(&neg(forwards))?;
+            }
+          }
           // An infinite value with a factor of unknown sign is none.
           let boundless = matches!(&value, Expr::FunctionCall { name, .. }
               if name == "Times")
@@ -4717,6 +4741,18 @@ fn try_definite_integral(
         if let Some(inner) = try_definite_integral(&rest, var, lo, hi) {
           consts.push(inner);
           let product = times(consts);
+          // (`3 Pi Log[2]` is written `Pi Log[8]`.)
+          if matches!(&rest, Expr::FunctionCall { name, args }
+            if name == "Log"
+              && matches!(args.first(), Some(Expr::FunctionCall { name, .. })
+                if matches!(name.as_str(), "Sin" | "Cos")))
+          {
+            return crate::evaluator::evaluate_function_call_ast(
+              "Simplify",
+              &[product],
+            )
+            .ok();
+          }
           return Some(
             crate::evaluator::evaluate_expr_to_expr(&product)
               .unwrap_or(product),
@@ -6558,6 +6594,25 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
         ) =>
     {
       result
+    }
+
+    // A limit in the variable itself does not depend on it; one that is not
+    // well-formed is no function of anything.
+    Expr::FunctionCall { name, args }
+      if name == "Limit"
+        && args.len() >= 2
+        && matches!(&args[1], Expr::Rule { pattern, replacement }
+          if matches!(pattern.as_ref(), Expr::Identifier(x) if x == var)
+            && is_constant_wrt(replacement, var)) =>
+    {
+      Ok(Expr::Integer(0))
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Limit"
+        && matches!(args.get(1), Some(Expr::List(spec))
+          if spec.iter().any(|s| !crate::syntax::is_rule_expr(s))) =>
+    {
+      Ok(call("D", vec![expr.clone(), id_expr(var)]))
     }
 
     // Slots are independent variables of a pure function. When the

@@ -791,7 +791,16 @@ pub fn flatten_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       } else {
         None
       };
-      let valid = groups.filter(|gs| gs.iter().flatten().all(|l| *l >= 1));
+      // (A level past the depth in front of an invalid one comes first.)
+      let depth = head.map_or(0, |h| flatten_together_depth(subject, h));
+      let too_deep_first = groups.as_ref().is_some_and(|gs| {
+        gs.iter()
+          .flatten()
+          .find(|l| **l < 1 || **l > depth as i128)
+          .is_some_and(|l| *l > depth as i128)
+      });
+      let valid = groups
+        .filter(|gs| too_deep_first || gs.iter().flatten().all(|l| *l >= 1));
       let Some(groups) = valid else {
         crate::emit_message(&crate::syntax::format_message_slots(
           "Flatten::flpi: Levels to be flattened together in {} should be lists of positive integers.",
@@ -801,10 +810,9 @@ pub fn flatten_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       };
       let groups: Vec<Vec<usize>> = groups
         .into_iter()
-        .map(|g| g.into_iter().map(|l| l as usize).collect())
+        .map(|g| g.into_iter().map(|l| l.max(0) as usize).collect())
         .collect();
       // A level that is too deep is reported first, repeated ones after.
-      let depth = head.map_or(0, |h| flatten_together_depth(subject, h));
       let too_deep = groups.iter().flatten().any(|l| *l > depth);
       let mut seen = std::collections::HashSet::new();
       for level in groups.iter().flatten() {

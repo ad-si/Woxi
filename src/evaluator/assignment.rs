@@ -4804,6 +4804,25 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     return Ok(rhs_value);
   }
 
+  // `DownValues[sym, 8] = rules` defines nothing.
+  if let Expr::FunctionCall {
+    name: func_name,
+    args: lhs_args,
+  } = lhs
+    && matches!(
+      func_name.as_str(),
+      "DownValues" | "OwnValues" | "UpValues" | "SubValues"
+    )
+    && lhs_args.len() > 1
+  {
+    crate::emit_message(&format!(
+      "{func_name}::argx: {func_name} called with {} arguments; 1 argument is \
+       expected.",
+      lhs_args.len()
+    ));
+    return evaluate_expr_to_expr(rhs);
+  }
+
   // Handle OwnValues[sym] = rules — the value the single rule carries
   // becomes the symbol's value.
   if let Expr::FunctionCall {

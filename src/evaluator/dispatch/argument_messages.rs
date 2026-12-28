@@ -1950,6 +1950,26 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[degree],
       ))
     }
+    ("PowerMod", [Expr::Identifier(s), _, Expr::Integer(0)])
+      if s == "Infinity" =>
+    {
+      Some(format_message_slots(
+        "PowerMod::divz: The argument 0 in {} should be nonzero.",
+        &[&crate::helpers::unevaluated(name, args)],
+      ))
+    }
+    ("CoordinateTransform", [_, Expr::List(points)])
+      if points.iter().all(|p| matches!(p, Expr::List(_)))
+        && points.windows(2).any(
+          |w| matches!(w, [Expr::List(a), Expr::List(b)] if a.len() != b.len()),
+        ) =>
+    {
+      Some(format_message_slots(
+        "CoordinateTransform::rectt: Rectangular array expected at position \
+         2 in {}.",
+        &[&crate::helpers::unevaluated(name, args)],
+      ))
+    }
     ("BSplineBasis", [_, index, _])
       if crate::functions::predicate_ast::is_numeric_q(index)
         && !matches!(index, Expr::Integer(i) if *i >= 0) =>

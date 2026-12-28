@@ -2337,9 +2337,16 @@ fn rounded_to_infinite_step(
       )
       .map(Some)
     }
+    // An unknown step leaves the infinite value open.
+    [x, step]
+      if infinite(x)
+        && !crate::functions::predicate_ast::is_numeric_q(step) =>
+    {
+      Ok(None)
+    }
     // `x/0` is infinite and `0 ComplexInfinity` indeterminate.
     [x, step]
-      if crate::functions::predicate_ast::is_numeric_q(x)
+      if (crate::functions::predicate_ast::is_numeric_q(x) || infinite(x))
         && matches!(try_eval_to_f64(step), Some(s) if s == 0.0) =>
     {
       let quotient = crate::evaluator::evaluate_function_call_ast(
@@ -2368,7 +2375,11 @@ pub fn floor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(indeterminate) = rounded_to_infinite_step(args)? {
     return Ok(indeterminate);
   }
-  if let Some(inf) = infinity_passthrough(&args[0]) {
+  if args
+    .get(1)
+    .is_none_or(crate::functions::predicate_ast::is_numeric_q)
+    && let Some(inf) = infinity_passthrough(&args[0])
+  {
     return Ok(inf);
   }
   if args.len() == 1
@@ -2459,7 +2470,11 @@ pub fn ceiling_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(indeterminate) = rounded_to_infinite_step(args)? {
     return Ok(indeterminate);
   }
-  if let Some(inf) = infinity_passthrough(&args[0]) {
+  if args
+    .get(1)
+    .is_none_or(crate::functions::predicate_ast::is_numeric_q)
+    && let Some(inf) = infinity_passthrough(&args[0])
+  {
     return Ok(inf);
   }
   if args.len() == 1
@@ -2818,7 +2833,11 @@ pub fn round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(indeterminate) = rounded_to_infinite_step(args)? {
     return Ok(indeterminate);
   }
-  if let Some(inf) = infinity_passthrough(&args[0]) {
+  if args
+    .get(1)
+    .is_none_or(crate::functions::predicate_ast::is_numeric_q)
+    && let Some(inf) = infinity_passthrough(&args[0])
+  {
     return Ok(inf);
   }
   if args.len() == 1
@@ -3995,7 +4014,11 @@ pub fn integer_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if is_integer_valued_rounding(&args[0]) {
     return Ok(args[0].clone());
   }
-  if let Some(inf) = infinity_passthrough(&args[0]) {
+  if args
+    .get(1)
+    .is_none_or(crate::functions::predicate_ast::is_numeric_q)
+    && let Some(inf) = infinity_passthrough(&args[0])
+  {
     return Ok(inf);
   }
   // Complex number: IntegerPart[a + b I] = IntegerPart[a] + IntegerPart[b] I,

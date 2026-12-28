@@ -17566,3 +17566,32 @@ Found with seed 1130:
   `Solve[Sqrt[x] == Sqrt[3 z - 2], x]` misses `Solve::ifun`.
 - `Round[N[Gamma[1507/10], 40], 10^-8]` shows decimal guard digits, WL binary
   ones.
+
+Found with seed 1131:
+
+- `Simplify` does not turn `Sec[x] - Cos[x]` into `Sin[x]*Tan[x]` or
+  `Tan[x] + Cot[x]` into `Csc[x]*Sec[x]`.
+- `Integrate[x^m Sin[x^a], x]` and the cosine with a symbolic `a` (incomplete
+  gamma functions) stay.
+- `Together[4 Sqrt[2] Sqrt[Pi]]` is `4*Sqrt[2*Pi]`, and the constant of
+  `SphericalHarmonicY[2, -2, t, 2]` is written with `Sqrt[15/Pi]/Sqrt[2]`.
+- `Solve[x^4 - 2 x^(1/2) == 0, x]` gives the complex solutions, which hold but
+  which WL leaves out.
+- `Series` of `BesselI[9, 2 Sqrt[x]]` around 0 has an order more, and
+  `Series[Sqrt[x] x^3, {x, 0, 2}]` is empty in WL.
+- `Derivative[1, 1][Log]` stays; `Derivative[4, 4][Sin]` misses `Sin::argx`.
+- `Exp[1.5*^9]` and powers past `10^646456993` overflow (WL goes to
+  `10^1355718576299609`).
+- `HarmonicNumber[m] + (-10 - HarmonicNumber[m])/3` and
+  `Sin[x] + (1 + Sin[x])/3` are ordered the other way round.
+- Logarithms of arbitrary-precision ones (`Log[N[1, 20], 2]`) show the zero
+  without its accuracy in `Power::infy`.
+- A finite `Product` past a pole goes on multiplying: the messages name all
+  factors.
+- `PageRankCentrality[g, 2]` accepts damping factors past 1.
+- `LinearSolve` of a rectangular matrix alone stays, `FindDistribution` is not
+  implemented.
+- `SolveValues[eqn, Reals, x]` (a domain as the variable) stays.
+- `MinLimit[Conjugate[Csc[x]], x -> Infinity]` stays.
+- `BooleanMinterms[{{0, 1, 1}, {1, 0, 1}}]` without variables stays (WL gives
+  a `BooleanFunction[BDD -> …]`).

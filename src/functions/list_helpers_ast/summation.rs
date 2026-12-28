@@ -463,10 +463,20 @@ fn telescope_linear_pair(
   // stay positive over [k0, n] so nothing vanishes (and no division by zero);
   // i.e. k0 + lo + 1 ≥ 1. For the classic k0 = 1 case this reduces to the old
   // `a, b ≥ 0` guard.
-  let (lo, hi) = (a.min(b), a.max(b));
-  if k0 + lo + 1 < 1 {
+  if k0 + a.min(b) + 1 < 1 {
     return None;
   }
+  telescoped_ratio(a, b, max_expr, k0)
+}
+
+/// `Π_{k=k0}^{n} (k + a)/(k + b)` without a look at vanishing factors.
+fn telescoped_ratio(
+  a: i128,
+  b: i128,
+  max_expr: &Expr,
+  k0: i128,
+) -> Option<Expr> {
+  let (lo, hi) = (a.min(b), a.max(b));
   // Build Π_{j=lo+1}^{hi} (n + j) and the constant Π_{j=lo+1}^{hi} (k0 + j - 1).
   let mut factors: Vec<Expr> = Vec::new();
   let mut konst: i128 = 1;
@@ -547,13 +557,57 @@ fn rational_telescoping_product(
   ) else {
     return Ok(None);
   };
-  if num_shifts.len() != den_shifts.len() {
+  if num_shifts.is_empty() || den_shifts.is_empty() {
     return Ok(None);
   }
   // Pair the factors in a deterministic (sorted) order and telescope each pair.
   num_shifts.sort_unstable();
   den_shifts.sort_unstable();
+  // From a negative start the factors may pass zero: a single quotient of
+  // neighbors is telescoped all the same.
+  if k0 < 0
+    && let ([a], [b]) = (&num_shifts[..], &den_shifts[..])
+    && a < b
+    && (b - a == 1 || k0 + a > -100)
+    && k0 + b <= 0
+  {
+    return telescoped_ratio(*a, *b, max_expr, k0)
+      .map(|r| eval(&r))
+      .transpose();
+  }
+  if k0 < 0
+    && let ([a], [b]) = (&num_shifts[..], &den_shifts[..])
+    && a - b == 1
+    && k0 + b < 0
+  {
+    return telescoped_ratio(*a, *b, max_expr, k0)
+      .map(|r| eval(&r))
+      .transpose();
+  }
   let mut factors: Vec<Expr> = Vec::new();
+  // The smallest shifts of the longer side stay without a partner: each is a
+  // factorial, `(n + c)!/(k0 + c - 1)!`.
+  let paired = num_shifts.len().min(den_shifts.len());
+  for (shifts, exponent) in [(&mut num_shifts, 1), (&mut den_shifts, -1)] {
+    let single = shifts.len() - paired;
+    for c in shifts.drain(..single) {
+      if k0 + c < 1 {
+        return Ok(None);
+      }
+      let rising = |upper: Expr, at_zero: bool| {
+        if at_zero {
+          call1("Factorial", upper)
+        } else {
+          call1("Gamma", plus2(upper, Expr::Integer(c + 1)))
+        }
+      };
+      let product = div2(
+        rising(max_expr.clone(), c == 0),
+        call1("Gamma", Expr::Integer(k0 + c)),
+      );
+      factors.push(pow2(product, Expr::Integer(exponent)));
+    }
+  }
   for (a, b) in num_shifts.into_iter().zip(den_shifts) {
     let Some(pair) = telescope_linear_pair(a, b, max_expr, k0) else {
       return Ok(None);
@@ -1347,6 +1401,9 @@ pub fn product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(value) = product_from_symbolic_start(args) {
     return Ok(value);
   }
+  if let Some(value) = telescoping_symbolic_product(args)? {
+    return Ok(value);
+  }
   let product = product_ast_expanded(args)?;
   if matches!(product, Expr::FunctionCall { ref name, .. } if name == "Product")
     && starts_with_zero(args)
@@ -1354,6 +1411,63 @@ pub fn product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Integer(0));
   }
   Ok(product)
+}
+
+/// `Product[(k + a + d)/(k + a), {k, k0, n}]` for a symbolic `a` and a whole
+/// number `d`: all but `d` factors at either end cancel.
+fn telescoping_symbolic_product(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let [body, Expr::List(spec)] = args else {
+    return Ok(None);
+  };
+  let [Expr::Identifier(k), Expr::Integer(k0), end] = &spec[..] else {
+    return Ok(None);
+  };
+  if crate::functions::predicate_ast::is_numeric_q(end)
+    || crate::functions::calculus_ast::is_infinity(end)
+  {
+    return Ok(None);
+  }
+  let (num, den) =
+    crate::functions::polynomial_ast::together::extract_num_den(body);
+  let shift = |e: &Expr| {
+    crate::functions::symbolic_sums::linear(e, k)
+      .filter(|(slope, _)| matches!(slope, Expr::Integer(1)))
+      .map(|(_, offset)| offset)
+  };
+  let (Some(above), Some(below)) = (shift(&num), shift(&den)) else {
+    return Ok(None);
+  };
+  let eval = crate::evaluator::evaluate_expr_to_expr;
+  if crate::functions::predicate_ast::is_numeric_q(&below) {
+    return Ok(None);
+  }
+  let Expr::Integer(d) =
+    eval(&call1("Expand", minus2(above.clone(), below.clone())))?
+  else {
+    return Ok(None);
+  };
+  if d == 0 || d.abs() > 20 {
+    return Ok(None);
+  }
+  let low = if d > 0 { below } else { above };
+  let ends = |from: &Expr, first: i128| {
+    times(
+      (0..d.abs())
+        .map(|j| {
+          plus(vec![from.clone(), low.clone(), Expr::Integer(first + j)])
+        })
+        .collect(),
+    )
+  };
+  let ratio = div2(ends(end, 1), ends(&Expr::Integer(*k0), 0));
+  eval(&if d > 0 {
+    ratio
+  } else {
+    pow2(ratio, Expr::Integer(-1))
+  })
+  .map(Some)
 }
 
 /// Whether the first factor of a product from a whole number to something

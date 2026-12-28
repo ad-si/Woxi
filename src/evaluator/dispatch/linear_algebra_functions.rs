@@ -525,6 +525,7 @@ pub fn dispatch_linear_algebra_functions(
     && sizes.len() == 2
     && !crate::evaluator::expr_equal(&sizes[0], &sizes[1])
     && crate::syntax::contains_inexact(&args[0])
+    && !matches!(args[1], Expr::Identifier(_))
   {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "LinearSolve::sqmat: The matrix ",
@@ -987,8 +988,9 @@ pub fn dispatch_linear_algebra_functions(
             Ok(d) => d,
             err => return Some(err),
           };
-        if matches!(&dense, Expr::FunctionCall { name, .. }
-          if name == "IdentityMatrix")
+        if !matches!(&dense, Expr::List(rows) if rows
+          .iter()
+          .all(|r| matches!(r, Expr::List(row) if !row.is_empty())))
         {
           return Some(Ok(unevaluated(name, args)));
         }
@@ -1038,7 +1040,13 @@ pub fn dispatch_linear_algebra_functions(
         && option_rule_value(&args[1], "TargetStructure").is_none() =>
     {
       if matches!(&args[1], Expr::Identifier(s) if s == "List") {
-        return Some(evaluate_function_call_ast(name, &args[..1]));
+        return Some(evaluate_function_call_ast(name, &args[..1]).map(|m| {
+          if matches!(m, Expr::List(_)) {
+            m
+          } else {
+            unevaluated(name, args)
+          }
+        }));
       }
       let call = unevaluated("IdentityMatrix", args);
       // A symbolic size holds the call silently.

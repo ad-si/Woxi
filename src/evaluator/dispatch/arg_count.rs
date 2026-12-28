@@ -3486,7 +3486,7 @@ fn machine_int_position(
     ("HankelMatrix", 1) => (1, Positive),
     ("DiagonalMatrix" | "BitShiftLeft" | "BitShiftRight", 2) => (2, Machine),
     ("PadLeft" | "PadRight", 2..=4) => (2, MachineList),
-    ("HilbertMatrix" | "IdentityMatrix", 1) => (1, Dims),
+    ("HilbertMatrix", 1) | ("IdentityMatrix", 1 | 2) => (1, Dims),
     ("FourierDCTMatrix" | "FourierDSTMatrix", 1 | 2) => (1, Arg1),
     ("HighpassFilter" | "LowpassFilter", 3) => (3, Length),
     ("ArrayPad", 2 | 3) => (2, PadAmount),

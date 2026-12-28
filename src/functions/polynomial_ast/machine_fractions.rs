@@ -156,6 +156,58 @@ fn machine_product(e: &Expr, lead: bool, everywhere: bool) -> Option<Product> {
   Some(product)
 }
 
+/// A polynomial with machine numbers and exact fractions, combined: every
+/// number is inexact and the leading coefficient in front, `3/2 + 0.4*x` is
+/// `0.4*(3.75 + 1.*x)`. `None` without either.
+pub(super) fn machine_sum_of_fractions(e: &Expr) -> Option<Expr> {
+  let terms = collect_additive_terms(e);
+  if terms.len() < 2
+    || !contains_inexact(e)
+    || super::real_powers::has_real_powers(e)
+  {
+    return None;
+  }
+  let numbered = terms
+    .iter()
+    .map(number_and_rest)
+    .collect::<Option<Vec<_>>>()?;
+  if !numbered.iter().any(
+    |(n, _)| matches!(n, Expr::FunctionCall { name, .. } if name == "Rational"),
+  ) || numbered
+    .iter()
+    .any(|(_, rest)| !is_one(&super::together::extract_num_den(rest).1))
+  {
+    return None;
+  }
+  let (taken, sum) = machine_sum(e, true, false)?;
+  if let Some(c) = taken {
+    return Some(held_product(vec![Expr::Real(c), sum]));
+  }
+  // In several variables the first coefficient is in front.
+  let (first, _) = numbered.iter().find(|(_, rest)| !is_one(rest))?;
+  let lead = value(first)?;
+  let written = numbered
+    .iter()
+    .map(|(n, rest)| {
+      let quotient = value(n)? / lead;
+      let exact = quotient == 1.0
+        && !matches!(n, Expr::Real(_))
+        && !matches!(first, Expr::Real(_));
+      Some(if is_one(rest) {
+        Expr::Real(quotient)
+      } else if exact {
+        rest.clone()
+      } else {
+        unevaluated("Times", &[Expr::Real(quotient), rest.clone()])
+      })
+    })
+    .collect::<Option<Vec<_>>>()?;
+  Some(held_product(vec![
+    Expr::Real(lead),
+    unevaluated("Plus", &written),
+  ]))
+}
+
 /// A combined fraction with machine numbers, or `None` when it has none or
 /// no sum: `(1.5 + 2*x)/(1 + x)` is `(2.*(0.75 + x))/(1. + x)`, and
 /// `x/(1.5 + 3*x)` is `(0.3333333333333333*x)/(0.5 + x)`.

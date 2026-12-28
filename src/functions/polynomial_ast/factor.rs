@@ -51,6 +51,15 @@ pub fn factor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return factored;
   }
   if let [e] = args
+    && !matches!(e, Expr::List(_))
+    && let Some(factored) =
+      super::reciprocal_functions::with_reciprocals_as_powers(e, |e| {
+        factor_ast(std::slice::from_ref(e))
+      })
+  {
+    return factored;
+  }
+  if let [e] = args
     && let Some(product) =
       super::machine_fractions::machine_factors(e, |base| {
         factor_ast(std::slice::from_ref(base))

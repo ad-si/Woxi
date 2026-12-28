@@ -41,6 +41,23 @@ fn frac_to_expr(f: Frac) -> Expr {
 /// `Convolve[f, g, x, y]`; what has no closed form of its own is taken apart
 /// term by term.
 pub fn convolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // At a point or an expression, the function is found first.
+  if args.len() >= 4
+    && matches!(args[2], Expr::Identifier(_))
+    && !matches!(args[3], Expr::Identifier(_) | Expr::List(_))
+    && !crate::syntax::is_rule_expr(&args[3])
+  {
+    const POINT: &str = "Convolve$y";
+    let mut general = args.to_vec();
+    general[3] = Expr::Identifier(POINT.into());
+    let value = convolve_ast(&general)?;
+    if crate::functions::dsolve_tools::mentions_head(&value, "Convolve") {
+      return Ok(unevaluated("Convolve", args));
+    }
+    return crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::substitute_variable(&value, POINT, &args[3]),
+    );
+  }
   let result = convolve_whole(args)?;
   if args.len() < 4
     || !matches!(&result, Expr::FunctionCall { name, .. } if name == "Convolve")

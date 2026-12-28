@@ -5996,7 +5996,15 @@ fn evaluate_expr_to_expr_uncached(
               hit_atom_mid = true;
               break;
             }
-            let taken = extract_part_ast(&result, idx)?;
+            // (The rows of a sparse array are lists.)
+            let taken = if matches!(idx, Expr::Integer(0))
+              && matches!(&result, Expr::FunctionCall { name, .. }
+                if name == "SparseArray")
+            {
+              Expr::Identifier("List".to_string())
+            } else {
+              extract_part_ast(&result, idx)?
+            };
             if part_extraction::part_failed(&result, &taken, idx) {
               part_too_deep = true;
             } else if head_holds_arguments(&result) {

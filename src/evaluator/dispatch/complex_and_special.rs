@@ -211,6 +211,12 @@ pub fn dispatch_complex_and_special(
       if matches!(imag, Expr::Integer(0)) {
         return Some(Ok(real.clone()));
       }
+      if contains_i(real) {
+        return Some(evaluate_expr_to_expr(&plus2(
+          real.clone(),
+          times2(imag.clone(), id_expr("I")),
+        )));
+      }
       // If real part is 0 and imaginary is 1, return I
       if matches!(real, Expr::Integer(0)) && matches!(imag, Expr::Integer(1)) {
         return Some(Ok(id_expr("I")));
@@ -297,35 +303,7 @@ pub fn dispatch_complex_and_special(
           times2(imag.clone(), id_expr("I")),
         )));
       }
-      // Imaginary part contains I (iterated Complex), evaluate algebraically
-      // Complex[a, b] where b has form (re_b + im_b*I):
-      // a + (re_b + im_b*I)*I = a + re_b*I + im_b*I^2 = (a - im_b) + re_b*I
-      // Try to extract complex components from imag
-      if let Some((re_b, im_b)) =
-        crate::functions::math_ast::try_extract_complex_float(imag)
-      {
-        // Both a and components are numeric
-        if let Some(a) = crate::functions::math_ast::try_eval_to_f64(real) {
-          let new_re = a - im_b;
-          let new_im = re_b;
-          // Reconstruct as Complex[new_re, new_im]
-          let re_expr = if new_re == (new_re as i128 as f64) {
-            Expr::Integer(new_re as i128)
-          } else {
-            Expr::Real(new_re)
-          };
-          let im_expr = if new_im == (new_im as i128 as f64) {
-            Expr::Integer(new_im as i128)
-          } else {
-            Expr::Real(new_im)
-          };
-          return Some(evaluate_function_call_ast(
-            "Complex",
-            &[re_expr, im_expr],
-          ));
-        }
-      }
-      // Fallback: build a + b*I expression and evaluate
+      // The imaginary part is complex itself: `a + b I` is exact.
       let bi = match evaluate_function_call_ast(
         "Times",
         &[imag.clone(), id_expr("I")],
@@ -16670,6 +16648,7 @@ fn compute_surface_area(expr: &Expr) -> Result<Expr, InterpreterError> {
     "Cube" | "Hexahedron" | "Octahedron" | "Dodecahedron" | "Icosahedron"
     | "Tetrahedron" => {
       if let Some((_, edge)) = platonic_center_edge(args)
+        && !crate::functions::predicate_ast::is_complex_number(&edge)
         && let Some(unit) =
           crate::functions::polyhedron_data::unit_surface_area_src(name)
       {
@@ -17440,7 +17419,13 @@ fn compute_area(expr: &Expr) -> Result<Expr, InterpreterError> {
           for path in &holes {
             terms.push(neg(polygon_path_area_expr(path)));
           }
-          return sum(terms);
+          // (Several paths over a common denominator.)
+          let area = sum(terms)?;
+          return if outer.len() > 1 {
+            crate::evaluator::evaluate_function_call_ast("Together", &[area])
+          } else {
+            Ok(area)
+          };
         }
         Ok(call1("Area", expr.clone()))
       }

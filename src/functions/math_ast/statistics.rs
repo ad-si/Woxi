@@ -3516,16 +3516,21 @@ pub fn blomqvist_beta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         0
       }
     };
-    let mut num: i128 = 0;
-    let mut a: i128 = 0;
-    let mut b: i128 = 0;
+    // The correlation of the signs, which need not add up to zero.
+    let count = xf.len() as i128;
+    let [mut xy, mut xx, mut yy, mut x_sum, mut y_sum] = [0i128; 5];
     for i in 0..xf.len() {
       let sx = sgn(xf[i] - mx);
       let sy = sgn(yf[i] - my);
-      num += sx * sy;
-      a += sx * sx;
-      b += sy * sy;
+      xy += sx * sy;
+      xx += sx * sx;
+      yy += sy * sy;
+      x_sum += sx;
+      y_sum += sy;
     }
+    let num = count * xy - x_sum * y_sum;
+    let a = count * xx - x_sum * x_sum;
+    let b = count * yy - y_sum * y_sum;
     // Constant data divides 0 by Sqrt[0]; evaluating that through the
     // infix-division path reproduces wolframscript's Power::infy /
     // Infinity::indet messages and Indeterminate (the Divide head would
