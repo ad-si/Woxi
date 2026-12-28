@@ -464,6 +464,49 @@ mod column_visual_mode {
     );
   }
 
+  /// The text pieces of an exported SVG, whether set as whole `<text>`
+  /// elements or as the `<tspan>` lines of one.
+  fn svg_text_pieces(svg: &str) -> Vec<String> {
+    svg
+      .split(['<'])
+      .filter(|chunk| chunk.starts_with("text ") || chunk.starts_with("tspan "))
+      .filter_map(|chunk| chunk.split_once('>').map(|(_, t)| t.to_string()))
+      .filter(|t| !t.trim().is_empty())
+      .collect()
+  }
+
+  // Regression: a word too wide for a fixed-width `Grid` column of a
+  // `Text[…]` display was broken between its characters with nothing
+  // marking the break ("nam" / "e"); the "Text" style hyphenates, so each
+  // broken piece ends in a hyphen that still fits the column ("nam-" / "e",
+  // "numb-" / "er"). Output text outside `Text[…]` breaks without one.
+  #[test]
+  fn text_display_fixed_width_grid_column_hyphenates_a_broken_word() {
+    clear_state();
+    let pieces = |code: &str| svg_text_pieces(&export_svg(code));
+    assert_eq!(
+      pieces("Text[Grid[{{\"name\", \"number\"}}, ItemSize -> {{3, 4}}]]"),
+      ["nam-", "e", "numb-", "er"]
+    );
+    assert_eq!(
+      pieces(
+        "Text[Style[Grid[{{\"name\", \"set\", \"number\"}}, Frame -> All, \
+         ItemSize -> {{3, 32, 4}, Automatic}], 16]]"
+      ),
+      ["nam-", "e", "set", "numb-", "er"]
+    );
+    assert_eq!(
+      pieces("Grid[{{Text[\"name\"]}}, ItemSize -> {{3}}]"),
+      ["nam-", "e"]
+    );
+    // Without the "Text" style, no piece ends in a hyphen.
+    assert!(
+      pieces("Grid[{{\"information\"}}, ItemSize -> {{3}}]")
+        .iter()
+        .all(|p| !p.ends_with('-'))
+    );
+  }
+
   // Regression: the lines a fixed-width `Grid` column broke a `Row` cell
   // into were always flush left, though the front end lines them up the
   // way the cell is aligned (centered by default), as it does the lines
