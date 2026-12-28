@@ -3874,6 +3874,36 @@ mod image_processing {
     );
   }
 
+  // The edge-extension paddings "Periodic", "Reflected" and "Reversed"
+  // continue the image past its border instead of filling it with 0,
+  // horizontally as well as vertically.
+  #[test]
+  fn image_transformation_extension_padding() {
+    clear_state();
+    let run = |map: &str, padding: &str| {
+      interpret(&format!(
+        "ImageData[ImageTransformation[Image[{{{{0, 64, 128}}, \
+         {{192, 255, 32}}}}, \"Byte\"], {map}, \
+         DataRange -> {{{{0, 3}}, {{0, 2}}}}, Padding -> \"{padding}\"], \
+         \"Byte\"]"
+      ))
+      .unwrap()
+    };
+    let shift_x = "{#[[1]] + 1, #[[2]]} &";
+    assert_eq!(run(shift_x, "Periodic"), "{{64, 128, 0}, {255, 32, 192}}");
+    assert_eq!(run(shift_x, "Reflected"), "{{64, 128, 64}, {255, 32, 255}}");
+    assert_eq!(run(shift_x, "Reversed"), "{{64, 128, 128}, {255, 32, 32}}");
+    assert_eq!(
+      run("{#[[1]], #[[2]] - 1} &", "Periodic"),
+      "{{192, 255, 32}, {0, 64, 128}}"
+    );
+    // Many periods away from the image still wraps around to it.
+    assert_eq!(
+      run("{#[[1]] + 30, #[[2]] - 20} &", "Periodic"),
+      "{{0, 64, 128}, {192, 255, 32}}"
+    );
+  }
+
   // A numeric coordinate map (here a complex quadratic, as in Julia set
   // iterations) is compiled once instead of evaluated per pixel; its
   // result must equal the per-pixel evaluation of a map restricted to

@@ -18482,11 +18482,29 @@ pub fn image_transformation_ast(
     return echo();
   }
 
-  // `None` clamps to the nearest edge pixel; otherwise the fill value.
-  let padding: Option<Vec<f64>> = match option_value(rest, "Padding") {
-    Some(Expr::String(s)) if s == "Fixed" => None,
+  // An edge-extension mode ("Fixed", "Periodic", "Reflected",
+  // "Reversed") gives the pixel outside the image from the pixels inside
+  // it; otherwise points outside take the fill value (0 by default).
+  enum Pad {
+    Mode(&'static str),
+    Fill(Vec<f64>),
+  }
+  let padding = match option_value(rest, "Padding") {
+    Some(Expr::String(s))
+      if matches!(
+        s.as_str(),
+        "Fixed" | "Periodic" | "Reflected" | "Reversed"
+      ) =>
+    {
+      Pad::Mode(match s.as_str() {
+        "Fixed" => "Fixed",
+        "Periodic" => "Periodic",
+        "Reflected" => "Reflected",
+        _ => "Reversed",
+      })
+    }
     Some(value) => {
-      Some(if let Some((r, g, b, a)) = color_directive_to_rgb(value) {
+      Pad::Fill(if let Some((r, g, b, a)) = color_directive_to_rgb(value) {
         match ch {
           1 => vec![(r + g + b) / 3.0],
           2 => vec![(r + g + b) / 3.0, a.unwrap_or(1.0)],
@@ -18499,7 +18517,7 @@ pub fn image_transformation_ast(
         vec![v; ch]
       })
     }
-    None => Some(vec![0.0; ch]),
+    None => Pad::Fill(vec![0.0; ch]),
   };
 
   // The source point of output point (x, y): the mapping compiled to
@@ -18527,17 +18545,17 @@ pub fn image_transformation_ast(
           (data_range[3] - sy) / dh * sh as f64,
         )
       });
-      // The value of source pixel (x, y), or the padding outside the image
-      // ("Fixed" padding repeats the nearest edge pixel).
+      // The value of source pixel (x, y), or the padding outside the image.
       let pixel = |x: i64, y: i64, c: usize| -> f64 {
         let inside = (0..sw as i64).contains(&x) && (0..sh as i64).contains(&y);
         match (&padding, inside) {
-          (_, true) | (None, false) => {
-            let x = x.clamp(0, sw as i64 - 1) as usize;
-            let y = y.clamp(0, sh as i64 - 1) as usize;
+          (_, true) => data[(y as usize * sw + x as usize) * ch + c],
+          (Pad::Mode(mode), false) => {
+            let x = image_pad_source(mode, x, sw as i64).unwrap_or(0) as usize;
+            let y = image_pad_source(mode, y, sh as i64).unwrap_or(0) as usize;
             data[(y * sw + x) * ch + c]
           }
-          (Some(fill), false) => fill[c],
+          (Pad::Fill(fill), false) => fill[c],
         }
       };
       match uv {
@@ -18562,8 +18580,8 @@ pub fn image_transformation_ast(
           }
         }
         None => match &padding {
-          Some(fill) => out.extend_from_slice(fill),
-          None => out.extend(std::iter::repeat_n(0.0, ch)),
+          Pad::Fill(fill) => out.extend_from_slice(fill),
+          Pad::Mode(_) => out.extend(std::iter::repeat_n(0.0, ch)),
         },
       }
     }
