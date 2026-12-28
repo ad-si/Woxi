@@ -24,6 +24,14 @@ recorded so they are not investigated twice.
 form depends on which count is too large. Woxi leaves the call unevaluated
 without a message.
 
+### Long message arguments are not abbreviated
+
+Wolfram prints the expressions inside a message in `Short` form, so a long
+list reads `{1, 2, 3, 4, 5, …, <<990>>}`. Woxi does not implement `Short`, so
+it prints every element. On a large array, such as a 512×512 matrix passed to
+`Fourier` with a string inside, that makes messages megabytes long, and laying
+them out in Woxi Studio takes minutes.
+
 ### `ListPlot3D` of a height array with a three-range `DataRange`
 
 `ListPlot3D[matrix, DataRange -> {{x0, x1}, {y0, y1}, {z0, z1}}]` reports
@@ -31,6 +39,18 @@ without a message.
 a flat surface at height 0 over the unit square, inside a unit box, whatever
 the data is. Woxi draws the data as usual, over its default index ranges.
 The rule behind Mathematica's degenerate surface is unknown.
+
+### StandardForm boxes of `Column` with a spacing, options or `Frame`
+
+`ToBoxes[Column[{a, b}]]` and `ToBoxes[Column[{a, b}, Center]]` give the
+`TagBox[GridBox[{{a}, {b}}, GridBoxAlignment -> …, DefaultBaseStyle ->
+"Column", GridBoxItemSize -> …], "Column"]` that notebooks store. The forms
+Woxi gives for a spacing (`GridBoxSpacings -> {"Columns" -> {{Automatic}},
+"Rows" -> {{s}}}`) and an `ItemStyle` (`GridBoxItemStyle -> {"Columns" ->
+{{s}}, "Rows" -> {{s}}}`), and their position among the options, are not
+verified against wolframscript. Any other option (`Frame`, `Background`,
+`Dividers`, …) leaves the boxes as the plain call `RowBox[{"Column", "[",
+…, "]"}]`.
 
 ### StandardForm boxes of `Piecewise` are its plain call
 
@@ -81,16 +101,19 @@ about 141 px from the left edge for a 5.75 × 1.5 × 1.5 box and about 169 px
 for a 5.75 × 1 × 1 one, where Woxi puts it at 74 px. The rule behind these
 positions is not recovered yet.
 
-### The minimum script size is only honored in a graphics `Text`
+### The minimum script size is not honored in every label
 
 The front end never sets a sub- or superscript below 9 points
 (`ScriptMinSize` in its working environment): a script of 10-point text is
 drawn at 9 points, and a script of that script stays at 9 points. Woxi
 holds the scripts of a graphics `Text` primitive to that minimum
 (`Graphics[Text[Subscript["F", "net"], {0, 0}]]` sets `net` at 90 % of
-`F`), but tick labels (`10^5`), plot and axes labels, legends and control
-labels still set every script at 70 % of its base, and a digit script
-folded into a Unicode glyph (`x₂`) keeps that glyph's own size. The widths
+`F`), and those of the `PlotLabel`, `FrameLabel` and `AxesLabel` of
+plots and of a `Graphics` (whose tick labels too), but the tick labels of
+plots (`10^5`), `Graphics3D` labels, legends and control labels still set
+every script at 70 % of its base, and a digit script
+folded into a Unicode glyph (`x₂`) keeps that glyph's own size, unless the
+base or the script has a size of its own. The widths
 used to place an offset `Text` also still count a script at 70 %.
 
 ### Inline box code in a graphics `Text` is never italic
@@ -536,11 +559,9 @@ The TraditionalForm builder keeps a held `TagBox`; the StandardForm one does
 not. (`ToBoxes[Style[x, Red]]` is `StyleBox["x", RGBColor[1, 0, 0],
 StripOnInput -> False]` in both, as in wolframscript.)
 
-### StandardForm boxes: `I`, logical operands of a sum
+### StandardForm boxes: complex numbers, logical operands of a sum
 
-The imaginary unit boxes as `"I"`
-rather than `\[ImaginaryI]` (`U+F74E`), and the odd shape WL gives an
-inexact complex coefficient's parts (a trailing `" "` token after the real
+The odd shape WL gives an inexact complex coefficient's parts (a trailing `" "` token after the real
 part) is not reproduced. A logical operand of a sum is
 not parenthesized: `ToBoxes[x + (a && b)]` gives `RowBox[{x, +, RowBox[{a,
 &&, b}]}]`, WL wraps the `&&` in parentheses (the infix `&&`/`||`/`|`/`!`
@@ -645,28 +666,6 @@ Plus puts a multiple of a sum of calls ahead of a call, and orders two
 quotients over the same denominator by their coefficient before their
 numerator. `Sort` agrees with wolframscript on the stripped terms. It shows
 in `ComplexExpand` (`I*(Sin[x] + Sin[2*x]) + Cos[x]`).
-
-### `WaveletPsi[MexicanHatWavelet[1], t]` keeps the polynomial factor's sign
-
-```sh
-wolframscript -code 'WaveletPsi[MexicanHatWavelet[1], t]'  # (-2*(-1 + t^2))/(Sqrt[3]*E^(t^2/2)*Pi^(1/4))
-woxi eval 'WaveletPsi[MexicanHatWavelet[1], t]'            # (2*(1 - t^2))/(Sqrt[3]*E^(t^2/2)*Pi^(1/4))
-```
-
-The values are equal, and Woxi's form is what both engines print for the
-product typed in directly. WL builds it from the second derivative of a
-Gaussian, which leaves `-2 (-1 + t^2)` unexpanded.
-
-Woxi has three independent canonical-order comparators (one for `Sort`, one for
-`Order`, one for `Plus` terms) and they drift from each other as well as from
-Wolfram. Diagnose an ordering divergence by testing `Sort[…]`, `Order[a, b]`
-and the bare `a + b` separately.
-
-The `Plus` comparator follows Wolfram for every term led by a function call
-(`plus_call_led_ordering` in `tests/interpreter_tests/arithmetic.rs`): calls
-sort after the symbols, powers and products, by head name, then from the
-last factor of a product by that call's arguments, its exponent and the
-remaining factors. What is left are the entries below.
 
 ### A symbol sorts before `1/(E^x*(1 + E^x))` in `Plus`
 
@@ -1585,6 +1584,13 @@ OS. glibc rounds `Cos[2.0943951023931953]` (`N[2 Pi/3]`) correctly to
 `-0.4999999999999998010…`). Combinatorica's `CircularEmbedding` coordinates
 (`CompleteGraph[3]`, …) show it on Linux. Matching Wolfram everywhere would
 need its own trigonometric kernel.
+
+`N[ArcTanh[Sin[1]] - Log[Sec[1] + Tan[1]]]` is `2.220446049250313*^-16` in
+wolframscript and `0.` on Linux, where glibc gives both machine values as
+`1.2261911708835171`.
+
+The uncertainty of `Around[CauchyDistribution[0, 1]]` is
+`1.8373372014715832` in wolframscript and `1.837337201471583` on Linux.
 
 `Sin[4.]` is another case: glibc gives the correctly rounded
 `-0.7568024953079282`, wolframscript `-0.7568024953079283`. It carries into
@@ -4641,6 +4647,11 @@ echo path.
   `27^5 + 84^5 + 110^5 + 133^5 == 144^5` stays unevaluated where wolframscript
   finds it.
 
+- `Solve[…, Integers]` of a nonlinear equation whose integer points are not
+  confined to a finite box (`x^2 - y^2 == 0`, `x^2 + y^3 == 100`) stays
+  unevaluated, where wolframscript gives parametric families in `C[1]` or the
+  finite list. Bounded ones (`x^2 + y^2 == 25`) are enumerated.
+
 ### `Reduce` over `Rationals` omits the `Element` conjunct
 
 Only a discrete solution set stands on its own over the rationals; an interval
@@ -5787,17 +5798,20 @@ Sqrt[b]`. Woxi gives `500000000000000000000000000001 - Sqrt[2499…0002]`, the
 form both use for small entries (`{6 + Sqrt[17], 6 - Sqrt[17]}`). Where
 wolframscript switches forms was not determined.
 
-### Eigenvalues of arbitrary-precision matrices come back at machine precision
+### Eigensystems of asymmetric arbitrary-precision matrices
 
 ```sh
-wolframscript -code 'Eigenvalues[{{2.6`6, -0.7`6, 0.2`6}, {-0.7`6, 0.3`6, -0.1`6}, {0.2`6, -0.1`6, 0.1`6}}]'  # arbitrary-precision reals (not measured)
-woxi eval 'Eigenvalues[{{2.6`6, -0.7`6, 0.2`6}, {-0.7`6, 0.3`6, -0.1`6}, {0.2`6, -0.1`6, 0.1`6}}]'            # {2.8140592879545916, 0.13646374447733417, 0.04947696756807616}
+woxi eval 'Eigenvalues[{{1.`20, 2}, {3, 4}}]'    # {5.372281323269014, -0.3722813232690143}
+woxi eval 'Eigenvectors[{{1.`20, 2}, {3, 4}}]'   # stays unevaluated
 ```
 
-Woxi computes the eigenvalues of a matrix with arbitrary-precision entries
-(and so `Norm` of such a matrix) in machine arithmetic. Wolfram keeps
-arbitrary precision and tags the result with a precision derived from the
-input's, which was not measured.
+A real symmetric matrix with arbitrary-precision entries has an eigensystem
+of arbitrary-precision numbers in Woxi, tagged with the lowest precision of its
+entries (the precision Wolfram derives for them was not measured). Any other
+arbitrary-precision matrix still has its eigenvalues computed in machine
+arithmetic, and its eigenvectors stay unevaluated. `Fourier` of
+arbitrary-precision data likewise tags every element with the lowest input
+precision; Wolfram's per-element precision was not measured.
 
 ### `SchurDecomposition` and `SmithDecomposition` factors are non-unique
 
@@ -6400,6 +6414,10 @@ against wolframscript: the drawing follows the package's 14.1 snapshots
 `Get` finds a shipped package named in another letter case
 (`Get["Barcharts`"]`) as on macOS and Windows; on Linux wolframscript reports
 `Get::noopen`.
+Bars are `1 - BarSpacing` wide, so `BarSpacing -> 1` draws zero-width bars
+(only their edges show). A 14.1 snapshot of a chart with `BarSpacing -> 1`
+shows filled bars about `0.2` wide instead; the rule behind that width has
+not been verified against wolframscript.
 
 `PolyhedronOperations`Truncate` of a closed solid appends one cap face per
 cut-off vertex after the corner-cut faces (as `{cutFaces, {caps…}}`); the
@@ -7585,6 +7603,20 @@ the caller's options and appends only `AspectRatio -> Automatic` and
 notebooks take apart with `[[1, 3]]` — are identical; only
 `InputForm[plot]`'s option tail differs.
 
+### Legacy `WorldPlot`` maps use other outlines (unverified)
+
+Woxi draws ``WorldPlot`WorldPlot`` from the Natural Earth 1:110m country
+outlines it also uses for `GeoGraphics`, so the list in `World`, the country
+names and every coordinate differ from the package's own `WorldData`
+database, and holes (Lesotho inside South Africa) are not cut out. The
+structure follows the package: `Graphics[{grid, {Tooltip[{shading[name],
+{landmass…}}, name]…}, frame}, AspectRatio -> Automatic]`. Not checked against
+wolframscript: how `WorldRotation -> {lat, lon, rot}` turns the globe (Woxi
+brings `{lat, lon}` to the center, then turns `rot` degrees about it), the
+default `WorldGrid` (Woxi: every 30 degrees, plain lines), the default
+`WorldFrame` (Woxi: the outline of `WorldRange`), how unshaded countries look
+(Woxi: outlines), and which projections besides `Equirectangular` exist.
+
 ### `Graphics` with `Axes` clips its edge tick labels
 
 `Graphics[…, Axes -> True, ImageSize -> {400, 400}]` lays its plotting area out
@@ -7638,15 +7670,30 @@ one-parameter curve plot keeps a small padding around the same explicit
 range, and Wolfram frames both alike, so the region version comes out a
 little tighter than WL.
 
-### 2D field plots ignore `PlotPoints` and `MaxRecursion`
+### 2D field plots mostly ignore `PlotPoints` and `MaxRecursion`
 
-`DensityPlot`, `ContourPlot`, `RegionPlot` and the other field plots sample a
-fixed 100×100 grid, whatever the options say. Wolfram starts from a
+`ContourPlot`, `RegionPlot` and the other field plots sample a fixed 100×100
+grid, whatever the options say (`MaxRecursion -> 0` aside). `DensityPlot`
+does so too unless its `PlotPoints` asks for a finer grid along some axis,
+which it then samples evenly, not adaptively. Wolfram starts from a
 `PlotPoints` grid and refines it adaptively. Counting body evaluations of
 `Sin[u v]` on `{u, 3, 4}, {v, 3, 4}`, wolframscript makes 973 by default, 210
 with `PlotPoints -> 5`, and 27 with `PlotPoints -> 5, MaxRecursion -> 0`.
-Woxi makes 10000 every time. The pictures look alike, but an expensive body
+Woxi makes 10000 for the first two. The pictures look alike, but an expensive body
 (a compiled iteration, say) runs about 10–50 times longer than in Wolfram.
+
+### `Plot`: jumps of a tabled `Piecewise` that Wolfram joins
+
+Seen in the AnInventoryControlModel Demonstration, compared with its stored
+snapshots (made with Mathematica 14.1, not yet checked with wolframscript):
+
+- A curve written in the plot as `Piecewise[Table[{v, a <= x < b}, {k, n}]]`
+  is joined by a vertical line at each jump, for 2 cases as for 12.
+- A symbol holding the list `{Max[0, Piecewise[…]], Min[0, Piecewise[…]]}`
+  is broken at the one jump of 2 cases, but joined at the 11 jumps of 12.
+
+Woxi breaks the curves at every jump. The rule by which Wolfram gives up on
+the automatic exclusions is unknown.
 
 ### `DensityPlot`: automatic exclusions and the edge of clipped peaks
 
@@ -7863,6 +7910,19 @@ it crosses the range's edge. Woxi starts the leader at the range's right
 edge. Seen in a Demonstration snapshot; WL's leader optimizer has not been
 measured.
 
+### A framed axis or grid line at the very edge of the data range
+
+`Show[Plot[c, …, Frame -> True, GridLines -> Automatic, PlotRange -> All],
+…, Plot[f, {x, -2, 2}, …]]` where the highest value of `f` is a hair above
+0 (`32 - 32 Tanh[8]`, about `7.2*^-6`, with the data reaching down to
+`-8`): a Demonstration snapshot (Mathematica 14.1) draws neither the
+x-axis hairline at `y = 0` nor the grid line there, though it keeps the
+grid lines at `-2` and `-4` and the y-axis at `x = 0`. Woxi draws both,
+because 0 lies inside the unpadded range by more than its `1e-9` relative
+tolerance. Whether WL uses a wider tolerance, or takes the unpadded
+range of a `Show` from somewhere else, is not yet checked with
+wolframscript.
+
 ### A legend placed at a named corner is aligned to the whole image
 
 `PlotLegends -> Placed[legend, {Right, Top}]` (and the other named
@@ -7906,6 +7966,8 @@ With the same scene both engines place every primitive identically, but:
   - Woxi shades each facet flat with its face normal; WL interpolates vertex
     normals per pixel, so curved surfaces read smooth there and faceted here,
     and a highlight smaller than a facet is lost or smeared.
+    (The flat faces of a `Graphics3D` primitive under a `"Point"` or
+    `"Spot"` light are lit spot by spot, to within a few levels of 255.)
   - WL's camera is perspective, so its specular half vector varies across a
     face (local viewer); Woxi's is the same everywhere. A highlight on a large
     flat face can sit a little off (up to a few levels of 255).
@@ -8261,6 +8323,15 @@ grid would match it, but it takes about 10× as long to draw (25,000 facets
 cut and depth-ordered). That is too slow for a `Manipulate` frame. Matching
 Wolfram needs adaptive refinement of the surface's cells.
 
+A flat scene fits no rule either. A Demonstration's unboxed shell of polygons
+at `ImageSize -> {500, 400}`, from the default view in a `Manipulate`, is
+sphere-framed in the two snapshots where its box is compact (3.7 × 4.1 × 2.9
+and 14.3 × 14.9 × 9.8; Woxi matches both to within a point). In a third, with
+a 1.27 × 1.30 × 0.34 box (3.9 times as long as thick), Wolfram draws it about
+413 × 321 pt and nearly centered. Woxi, whose limit for a compact box is a
+ratio of 3, fits the contents to the picture (499 × 387 pt). The contents
+sphere would give 392 × 303 pt, and the padded box outline 356 × 276 pt.
+
 ### `PointSize` in `Graphics3D` draws larger than Wolfram
 
 ### Base length of relative `Thickness` / `PointSize` in `Graphics3D`
@@ -8561,13 +8632,30 @@ woxi eval 'GraphPlot[Table[If[PrimeQ[n/m], 1, 0], {m, 51}, {n, 51}],
   DirectedEdges -> True]'
 ```
 
-Woxi lays out connected directed acyclic graphs in layers whatever their size.
-Wolfram's front end (from a notebook's stored renderings) does so for the
-graph above up to 34 vertices but switches to a spring-electrical embedding
-at 51 vertices; the exact cutoff was not determined. Within a layer Wolfram
+Woxi lays out connected directed acyclic graphs of up to 50 vertices in
+layers and larger ones with a spring-electrical embedding. Wolfram's front end
+(from notebooks' stored renderings) layers such graphs of 34 and 42 vertices
+and spring embeds ones of 51 and 140; the exact cutoff in between was not
+determined. Within a layer Wolfram
 also orders the vertices differently (vertices without successors tend to
 come first), by a crossing-reduction heuristic that is internal. **Not
 reproducible** from the available output.
+
+### Arrowheads of a tall, labeled layered drawing under `ImageSize -> {w, h}`
+
+```sh
+woxi eval 'ExportString[GraphPlot[Flatten[Table[Rule @@@ Partition[
+  NestWhileList[If[EvenQ[#], #/2, 3 # + 1] &, i, # > 1 &], 2, 1], {i, 2, 17}]],
+  DirectedEdges -> True, VertexLabels -> All, ImageSize -> {500, 500}], "SVG"]'
+```
+
+A graph of more than 20 vertices gets arrowheads 2.5 vertex radii long as a
+fraction of the layout's width. Under an explicit `ImageSize` the vertex
+labels widen the automatic plot range those fractions are measured against,
+so in a narrow layered drawing (a few columns, many layers) the heads come out
+about twice as long as in Wolfram's rendering of the same plot, where they
+stay about 2.5 vertex radii long. Not fixed: how Wolfram's front end sizes the
+plot range around such labels was not determined.
 
 ### GraphPlot's legacy `EdgeRenderingFunction` arguments
 
@@ -8605,17 +8693,28 @@ cylinder (`{x, -3, 3}, {y, -2, 2}`) has 17 at its upstream edge. Its seeding
 algorithm is not recoverable from the output, so Woxi's default sits between
 the two, and `StreamPoints` settings keep Wolfram's proportions to it.
 
+### `StreamScale` arrowhead ratio (unverified)
+
+For `StreamScale -> {length, points, Scaled[r]}` Woxi sizes each arrowhead
+`r / 2` of its arrow. That factor is measured on stored Mathematica 14.3
+pictures of plots with `Scaled[0.9]` (heads 0.45 of the arrow), not checked
+against `wolframscript`. Where Wolfram picks shorter automatic segments (about
+half of Woxi's fixed 0.08 of the plot range), its heads keep their size and so
+take up a larger part of the arrow. The `points` element is ignored.
+
 ### `VectorPlot3D` lays its arrows out differently
 
 Woxi centers one arrow in each cell of an `n`×`n`×`n` grid
-(`VectorPoints -> n`), the longest `0.7 / n` of the box side. wolframscript
+(`VectorPoints -> n`). wolframscript
 samples a staggered lattice with spacing `1 / (2 (n - 1))` of the side and
 drops some of its points (4, 18, 49, 100, 221 arrows for `n = 2 … 6` of a
-uniform field), its longest arrow `0.225, 0.18, 0.164, 0.155, 0.15` of the
-side for `n = 2 … 6` and `0.9 / n` from there on, and widens the range (to
-`±1.222` for `{x, -1, 1}` at `n = 4`). Both size the heads
-(`Arrowheads[{{0.3 L, 1.}}]`) and tubes (`L / 20`) by the longest arrow `L`,
-so only the layout and `L` differ.
+uniform field). Both make the longest arrow `L` `0.225, 0.18, 0.164, 0.155,
+0.15` of the side for `n = 2 … 6` and `0.9 / n` from there on, draw all
+arrows equally long by default, size the heads (`Arrowheads[{{0.3 L, 1.}}]`)
+and tubes (`L / 20`) by `L` and widen the range (to `±1.222` for `{x, -1, 1}`
+at `n = 4`, `±1.2` at `n = 6`), so only the layout differs. The widening for
+other `n` (`1 / (0.9 / L - 1)` half sides) is fitted to those two values, the
+second read off a Mathematica 14.1 rendering.
 
 ### `VectorPlot3D` `VectorScale` arrow lengths (unverified)
 
@@ -8751,6 +8850,12 @@ Still different:
   WL's is scaled (`{0.008, 0}`) and varies with the chart.
 - `PieChart` of several datasets keeps the plain pie's outer radius; WL's
   rings fill a little more of the frame.
+- `PieChart` ring labels (`Labeled[dataset, label, {{θ, r}, {ox, oy}}]`):
+  Woxi applies `{ox, oy}` as a `Text` offset in both directions. A stored
+  Demonstration output (Hill's apportionment) shows WL lifting the labels by
+  `oy` but keeping them centered on `θ` for `ox` from 0.15 to -1.8. Where WL
+  puts a ring label without a position (Woxi: centered in the ring at the
+  top) is unverified.
 - A log x axis (`Histogram[…, {"Log", n}]`) is labeled `0.05, 0.1, 0.5, …`
   where WL writes `0.010, 0.100, 1, 10`.
 - `DiscretePlot`: `ExtentSize`.
@@ -8814,6 +8919,13 @@ point positions, counts, colors and radii, except for:
   half as wide while keeping the absolute dot and line sizes. Woxi draws the
   plots full size, so the mesh points look much smaller when the picture is
   scaled down.
+
+### Mesh points of a `ParametricPlot3D` curve lie over the line
+
+A Demonstration's snapshots of a `ParametricPlot3D` curve with
+`PlotStyle -> Thick, Mesh -> 20` and `MeshShading` show the black mesh points
+mostly hidden by the line, only their edges sticking out beside it. Woxi draws
+the points over the line, so they stand out more.
 
 ### Side-by-side comparison with wolframscript: remaining differences
 
@@ -8980,7 +9092,10 @@ Found comparing `Export[…, "SVG"]` of both engines:
   but a `Grid` without `Spacings` adds nothing in Woxi, so the two do not
   meet at Wolfram's default `v`. (Measured off a stored front-end
   rendering of a `Text@Grid` table, not re-verified against
-  wolframscript.)
+  wolframscript.) A lone `Spacings -> h` is `{h, Automatic}` in both
+  engines: a snapshot of `Grid[…, ItemSize -> {{6, 2}}, Spacings -> 1]`
+  of 18 pt rows has a row pitch of about 21 pt, the same as without
+  `Spacings`.
 - A `TableHeadings` rule adds 1 pt to the gap it sits in only in Wolfram.
 - Table and typeset text is 14 pt in Woxi, 13 pt in Wolfram, so every
   table is about 8% larger (the row pitch, 1.33 em, and the column gaps
@@ -9067,16 +9182,13 @@ picture resembles but does not match Wolfram's; `ColorFunction` and
 `Boxed -> True` are ignored. The CLI still prints the `Image3D[…]`
 expression.
 
-### `ImageEffect[img, {"Comics", {t1, t2}}]` dither pattern and `ListDeconvolve`
+### `ImageEffect[img, {"Comics", {t1, t2}}]` draws edges, and `ListDeconvolve`
 
-Both are undecoded: "Comics" is a two-threshold binarization whose middle
-band is dithered by a position-dependent pattern that also depends on the
-image size. Woxi turns luminance below `t1` black and above `t2` white,
-like Wolfram, but dithers the middle band with a 4×4 Bayer matrix, so the
-individual pixels there differ (the bare-`"Comics"` default thresholds
-`{1/3, 2/3}` are also unverified). `ListDeconvolve` is unimplemented: its
-`"DampedLS"` damping does not match a plain Tikhonov solve with either
-cyclic or zero padding.
+Wolfram also draws the edges of the picture in black, by a filter that is not
+decoded: it is not `EdgeDetect`, whose result differs in place and number of
+pixels. Thresholds, their default and the dots of the middle band agree, so a
+picture without edges is the same. Regularized `ListDeconvolve` finds another
+solution than Wolfram's `"DampedLS"` and `"TotalVariation"` methods.
 
 ### `HistogramTransform` equalizes on the bands, not on a spline
 
@@ -9657,7 +9769,9 @@ internal hash order. Woxi keeps input order.
   coordinates, orientation and choice between symmetry-equivalent vertex
   placements are not reproduced. Small graphs with several cycles now use
   this layout too, including `HypercubeGraph[3]` and the reviewed six-vertex
-  `GraphPlot`; they no longer fall back to a circle. `GraphPlot3D` also uses
+  `GraphPlot`; they no longer fall back to a circle. `HypercubeGraph[2]` is
+  drawn as a diamond (a square standing on a corner), where WL draws an
+  axis-aligned square. `GraphPlot3D` also uses
   its own deterministic force layout, scaled like the 2D spring layouts so
   its edges are 1 long on average (the 3D scale itself is not verified
   against wolframscript), and turned onto its principal axes (widest
@@ -9735,6 +9849,12 @@ internal hash order. Woxi keeps input order.
   notebook pictures show; only `VertexRenderingFunction -> f` is applied.
   Whether the other legacy rendering options behave the same when delayed
   is not verified.
+- **`GraphPlot[…, VertexLabeling -> True, VertexRenderingFunction -> f]`**:
+  the name labels are set up and to the right of each vertex next to what
+  `f` draws, as stored notebook pictures show. That the labels stay with
+  `VertexRenderingFunction -> None` is taken over from `GraphPlot3D`
+  (verified there), not verified for `GraphPlot`. The exact color WL gives
+  a `Text` that `f` draws without a color of its own is not verified.
 - **`GraphPlot` `PlotStyle`**: Woxi applies `PlotStyle -> s` to the edges
   only (unless `EdgeStyle` is given); how WL combines it with the default
   vertex style is not verified.
@@ -10177,9 +10297,10 @@ Star names, positions and magnitudes are built from Hipparcos, the Yale Bright
 Star Catalogue and the IAU star-name list (`scripts/gen_star_data.py`), not
 from Wolfram's curated star data, and were not diffed against wolframscript:
 
-- Properties use the classic (pre-Entity) convention of plain numbers
-  (right ascension in hours, declination in degrees). Current wolframscript
-  wraps them in `Quantity` objects.
+- Names known only to the IAU list (`"Tabit"`, `"Schedar"`, `"Copernicus"`,
+  `"Pipirima"`) stay unevaluated in wolframscript, which names those stars by
+  their Bayer designation (`π 3 Orionis`).
+- The right ascension of Polaris differs in its last digits.
 - `AstronomicalData["NakedEyeStar"]` lists the Hipparcos stars brighter than
   V = 6.5, brightest first. Wolfram's list may have a different cutoff and
   order, and an unnamed star is called `"HIPn"` here.
@@ -11578,6 +11699,13 @@ fallback. Woxi does not record whether a symbol's value came from `=` or
   (`2/2^t + 2/3^t == 1` gives `-2 - 2*E^(Log[2]*#1 - Log[3]*#1) +
   E^(-(Log[3]*#1) + (Log[2] + Log[3])*#1) &`); Woxi uses `lhs - rhs`
   (`-1 + 2^(1 - #1) + 2/3^#1 &`). The roots agree.
+- `Reduce[f[z] == 0 && Abs[z] < r, z]` for a transcendental entire `f`
+  lists the zeros in the disk (found by the argument principle) as
+  `Root[{f, z0}]` with a complex machine `z0`, ordered by real, then
+  imaginary part. The function `f` is `lhs - rhs` as evaluated, and the
+  order of the disjuncts has not been checked against wolframscript.
+- A lower bound (`Exp[z] == 1 && 7 < Abs[z]`) leaves infinitely many zeros;
+  Woxi answers `False` instead of the periodic family outside the disk.
 - `Root::invrt` is reported when the refined root is more than 10^-6
   (relative) away from `x0`; wolframscript's exact threshold is somewhere
   between 1.6*10^-7 and 4.8*10^-6 for the cases probed.
@@ -11692,9 +11820,6 @@ images), so they are not implemented yet:
   Abel's identity the answer is `C Exp[-∫ p]`, and the reference page says the
   result agrees with the explicit-basis Wronskian only "except for a
   constant", but which constant wolframscript picks is unconfirmed.
-- `AsymptoticSolve[eqn, y, {x, x0, n}]` and its `Reals` 4-argument form: the
-  3-argument series-in-`x` form is not implemented, so neither is the `Reals`
-  filter on top of it.
 - `CircleThrough[pts, q]` / `CircleThrough[pts, q, r]` with points that are not
   all at distance `r` from `q` stay unevaluated; wolframscript's behavior
   there is unverified.
@@ -11941,8 +12066,7 @@ These reference-page examples still time out or diverge in Woxi:
   OverwriteTarget -> False]`) fails as documented ("file2 must not exist");
   the message text (`RenameFile::eexist` / `RenameFile::filex`) is inferred
   from `CopyFile`'s and unverified.
-- `Trace[expr, form, TraceAbove -> …]`: `Trace` only records the input and the
-  result, so patterns and `TraceAbove` are not implemented.
+- The options of `Trace` (`TraceAbove`, `TraceDepth`, …) are not implemented.
 - `FindMinimumCostFlow` (and its `EdgeCost` / `EdgeCapacity` options) is not
   implemented.
 ## Wavelets (parameter sweep, round 5)
@@ -12482,6 +12606,9 @@ The linear gauges' `GaugeMarkers -> "BarMarker"` (parallel bars from the
 start of the scale, one strip per value) and `GaugeLabels` placement (a
 text beside the scale, `Placed[label, side]` picking the side) approximate
 WL's look rather than reproduce its geometry.
+`AngularGauge` takes only one marker other than its needle, `GaugeMarkers ->
+Placed[ChartElementData["Sector"], "DivisionInterval"]`, always as a ring of
+20 sectors.
 `AngularGauge` draws its `GaugeLabels` across the dial below the hub, but
 ignores `ScaleOrigin`: WL turns the scale for it (`ScaleOrigin -> Left`
 starts the scale at the right and runs it clockwise around the whole
@@ -12521,6 +12648,13 @@ so its wording can differ from WL's older curated text, and territories the
 Factbook does not describe (French overseas departments, the Gaza Strip, the
 West Bank, Western Sahara, the Aland Islands) give `Missing["NotAvailable",
 "FlagDescription"]`.
+`"InternationalOrganizations"` lists the memberships of the current CIA World
+Factbook "International organization participation" entry (see
+`scripts/gen_country_organizations.py`), named with WL's organization names.
+Only organizations WL has a name for are listed, observers, partners and
+candidates are left out, and memberships that changed since WL's curated data
+differ; territories the Factbook has no entry for give
+`Missing["NotAvailable", "InternationalOrganizations"]`.
 
 ### CityData beyond the verified cities
 
@@ -12676,15 +12810,29 @@ sorts the distinct roots.
 `FindInstance[x < -1000, x]` is `{{x -> -1075}}` in wolframscript (an
 internal heuristic); Woxi gives the nearest integers `1001` and `-1001`.
 
-## `CylindricalDecomposition` cell boundaries (unverified against wolframscript)
+## `CylindricalDecomposition` and `Reduce` of polynomial inequalities
 
 Linear formulas are decomposed exactly, but where two bounds of a variable
 tie (`y > x && y > -x` at `x == 0`) the tie goes to the cell of the bound
 listed later (`(x < 0 && y > -x) || (x >= 0 && y > x)`), and cells from
 different disjuncts are merged only when they are adjacent pieces of the
-same cell. Wolfram may attach the boundary to the other side, split it
+same cell. A closed interval whose ends meet somewhere stays one closed
+cell (`x >= 0 && 0 <= y <= x`, as `Reduce` writes it), and is a point only
+where its ends meet everywhere. Wolfram may attach the boundary to the other side, split it
 into a cell of its own, or merge cells differently. Nonlinear formulas go
 through `Reduce` over the reals and stay unevaluated where it does.
+Polynomial inequalities in two to four real variables are decomposed when
+every later variable enters with degree one or two or as `a y^n + b` with an
+even `n`. A boundary point goes to the cell on its left whose description
+covers it, else to the one on its right, and inward when the formula holds
+the first variable only in even powers. wolframscript keeps some points
+apart where different borders cross (`Reduce[x^2 + 4 y^2 <= 4 && y > x,
+{x, y}, Reals]` at `x == -2/Sqrt[5]`, `Reduce[(x^2 + y^2 - 1) (x - y) < 0,
+{x, y}, Reals]`), and splits `x^2 + y^2 + z^2 >= 1` at `x == 0`.
+Not covered: odd roots (`y^3 < x`, a `Root`), radicals, `Min` and `Max`, two
+or more parameters (`Reduce[x^2 + b x + c > 0, x, Reals]`), equations without
+an inequality (`y^2 == x^3 - x` lacks the conditions on `x`), and the product
+form of `x != 0 && y != 0`.
 
 ## `NDSolve` accuracy and step control
 
@@ -12947,11 +13095,13 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
   space before each comma, uses non-stretchy braces and tighter boxes.
 - `Inset` of a nested `Graphics` with `Text`: the inner text does not scale
   with the inset.
-- `Inset[Graphics[{PointSize[0.1], Point[{1, 0}]}]]` with no size draws the
-  inset picture at the default 360-point width, so its point is about 1.7×
-  the diameter of the one in a wolframscript snapshot of the same picture
-  inside a 300-point-wide `PolarPlot`. WL's natural size for a sizeless
-  inset `Graphics` is not decoded.
+- `Inset[g]` with no size, where `g` is a `Graphics` of automatic
+  `ImageSize`, is laid out at `ImageSize -> Small` (180 points), decoded
+  from the label spacing of `Inset[Graphics[Text[…, ImageScaled[…]]]]`
+  epilogs in a snapshot of 300-point-wide plots. A snapshot of
+  `Inset[Graphics[{PointSize[0.1], Point[{1, 0}]}]]` inside a
+  300-point-wide `PolarPlot` suggests a slightly larger picture (about
+  210 points), so the size may still depend on the enclosing graphic.
 - `GraphicsGrid[{{g, plot}}]` where `g = Graphics[{Inset[photo, c], …},
   PlotRange -> {{1, 34}, {-32, 1}}, ImageSize -> 250]` and `photo` is a
   250 x 250 `Graphics[Raster[…], ImageSize -> 250]`: the notebook front end
@@ -13134,8 +13284,11 @@ rule. Still open:
   sine). With an explicit `GridLinesStyle`, WL draws those outermost lines
   in it but the interior ones in a darker default, so the automatic grid
   lines carry two styles; not decoded.
-- `Show[Histogram[…, PlotRange -> All], Plot[…]]`: the combined x range is
-  the union (0..80); WL ends at the histogram's 75.
+- `PlotTheme -> "Classic"` matches a WL rendering in curve color
+  (`Hue[0.67, 0.6, 0.6]`), solid `GrayLevel[0.5]` grid lines, a black frame
+  and serif labels; the hues after the first (stepped by the golden angle),
+  the default curve thickness and the grid line thickness were not checked
+  against `Charting`ResolvePlotTheme["Classic", Plot]`.
 - Label-driven range widening is still missing: `LabelingFunction` /
   `Callout` labels of `ListPlot` do not widen the range (WL makes room so
   the top label is inside), `LabelingFunction -> Above` does not pad the
@@ -13910,6 +14063,18 @@ picture's top and bottom edges. With an explicit `ViewAngle` the scale comes
 from the view volume alone (calibrated without `SphericalRegion`); how
 wolframscript combines the two has not been measured.
 
+### Which 3D scenes an explicit `AspectRatio` stretches
+
+Woxi stretches a scene to an explicit `AspectRatio -> r` only when its box is
+not drawn (`Boxed -> False`). The rule is inferred from snapshots: every
+stretched one is unboxed, while four of a boxed `SphericalPlot3D` at
+`AspectRatio -> 1`, `ImageSize -> {325, 325}` (bodies from flat to three times
+as tall as wide) keep the data's proportions. The web page of the same
+Demonstration, drawn by the Wolfram Cloud's own renderer, does stretch the
+boxed scene to a square. None of this has been checked with `wolframscript`,
+nor has a boxed scene with `AspectRatio -> Full` or an explicit `ViewAngle`,
+which Woxi still stretches.
+
 ### `ViewAngle` with an explicit `AspectRatio`
 
 With an explicit `ViewAngle`, Woxi stretches the square view volume to the
@@ -14013,6 +14178,15 @@ of a graphics `Text` stays upright. Not verified against `wolframscript`:
 it is open whether the front end does the same for strings outside
 `Text`, for other graphics `Text` labels, and whether
 `SingleLetterItalics -> False` turns it off.
+
+### A lone hyphen as a graphics label is a minus sign
+
+Saved snapshots of a labeled diagram holding `Text[Style["-", 24], pt]` and
+`Text[Style["+", 24], pt]` draw the first as a minus sign exactly as wide as
+the plus, and Woxi now does so for a graphics `Text` whose whole string is
+`"-"`. Not verified against `wolframscript`: it is open whether hyphens
+inside a longer string (`"2024-09"`) and a lone `"-"` outside a graphics
+`Text` are widened too; Woxi keeps the hyphen there.
 
 ### A one-letter string subscripted in a graphics label is drawn upright
 
@@ -14123,15 +14297,6 @@ rule, so it draws the line under the last row. A saved snapshot shows
 Wolfram leaving the bottom open and drawing the far-right column line
 (position 5) instead, over the first three rows only. How Wolfram maps the
 extra entries has not been checked against wolframscript.
-
-### Default 3D edge color of thick outlines
-
-Woxi draws the default `Graphics3D` face outline in a flat dark gray
-(`rgb(64,64,64)`), whatever its width. In a saved snapshot of a white
-`Cuboid` under `EdgeForm[AbsoluteThickness[6]]` (no edge color given), the
-core of Wolfram's outline is pure black, so the dark gray of thin default
-edges may come from anti-aliasing a black hairline rather than from the
-edge color itself. Not yet checked against wolframscript.
 
 ### Filling stems of `ListPlot` points beyond the plot range
 
@@ -14563,11 +14728,27 @@ Show[ParametricPlot3D[{(1 - v) Cos[t], (1 - v) Sin[t], v}, {t, 0, 2 Pi},
 
 shades the cone in exactly the proportions of `Lighter[Brown, .5]`
 (`RGBColor[102, 90, 77]/255` on its dark side), which only white light
-gives. So a `ParametricPlot3D` `PlotStyle` color with no lights of its own,
-in a plot with no `Lighting` option, carries no `Lighting` in Woxi and is
-relit by an enclosing `Show`. Whether `Plot3D` or `ContourPlot3D` differ
-from `ParametricPlot3D` here, or the first snapshot has another cause, was
-not checked.
+gives. A third snapshot, of a tube extracted into a `Graphics3D` with white
+lights, shows a plain `PlotStyle -> Gray` still tinted brown and blue by the
+default lights. So Woxi leaves a `ParametricPlot3D` color without `Lighting`
+only when it was given in a `FaceForm` (and neither style nor plot names
+lights); a plain color carries the default lights. That `FaceForm` is what
+tells the two apart was not checked, nor whether `Plot3D` or `ContourPlot3D`
+do the same.
+
+## Text outside the `PlotRange` of a `Graphics3D` (unverified)
+
+```wolfram
+Graphics3D[{Sphere[{0, 0, 0}, .3], Text["below", {0, 0, -.75}]},
+ PlotRange -> {{-2.5, 2.5}, {-.5, 2.5}, {-.5, .5}}, ViewPoint -> {1, -2, 2}]
+```
+
+In a published Demonstration's snapshots a label placed like this one, a
+quarter unit below the box, is missing, while one lying on the box's lower
+edge is drawn. Snapshots of another, unboxed (`Boxed -> False`) scene do show
+axis names just past the ends of the range. Woxi draws text wherever it is
+anchored. Which condition decides was not checked, since no wolframscript was
+available.
 
 ## Highlight of a `PlotStyle` color under a plot's `Lighting` option (unverified)
 
@@ -15107,6 +15288,25 @@ pictures of a framed grid 9 pixels apart and 4.5 pixels inside the frame
 (the spacing its top-level framed picture grids use). Whether the front
 end's smaller gap comes from the Manipulate pane's base style (grid
 spacings counted in ems of a smaller font) is not yet verified.
+
+### Studio: buttons and tooltips inside a typeset widget body
+
+A Manipulate body that is typeset math, not a picture, draws a `Button`
+inside it as a button plate, and an `Annotation`, `Tooltip` or `Mouseover`
+as its content. Woxi Studio only presses buttons and shows tooltips drawn
+inside a picture, so these stay inert in a typeset body. When pressed in
+Wolfram, a button whose action is a pure function (`Button[s, (r = First[#1]) &]`)
+gets arguments from the front end (its `ButtonSource`, which seems to be
+the label's boxes). Which arguments those are is not yet verified, so
+Woxi does not emulate the call.
+
+The box forms Woxi now gives `Button` (`ButtonBox[…, ButtonFunction :> …]`)
+and `Mouseover` (`PaneSelectorBox[{False -> …, True -> …},
+Dynamic[CurrentValue["MouseOver"]], ImageSize -> All]`) follow the front
+end's documented structure. Their exact option lists have not been checked
+against `wolframscript`. In a kernel without a front end, `MouseAnnotation[]`
+answers like `MousePosition` (`FrontEndObject::notavail`, `$Failed`), which
+is not yet verified either.
 
 ### Grazing intersections of coarsely sampled 3D surfaces
 
@@ -15706,6 +15906,12 @@ The principal value does not exist. Both report `NIntegrate::ncvb`, but the
 meaningless estimate returned with it differs (Wolfram about `2.29*^158`,
 Woxi about `2490`).
 
+## Escaped spaces beside operators in inline box notation
+
+Not verified against `wolframscript`. In a string, Woxi reads the escaped
+space of `"\!\(a\ +\ b\)"` as a plain space, so the box renderer cannot tell
+it from the insignificant space of `"\!\(a + b\)"` and drops both. The front
+end is expected to keep the escaped one as extra room.
 ## Hypergeometric2F1 with large machine parameters
 
 Verified 2026-12-24 against mpmath at 60 digits. Wolfram's machine values
@@ -15794,9 +16000,8 @@ Unevaluated in Woxi:
 ## Series of special functions about a singular point
 
 Verified 2026-12-24. Woxi's coefficients contain `Indeterminate` or
-unevaluated derivatives (`BesselY` and `BesselK` run very long).
+unevaluated derivatives.
 
-- `Series[BesselY[0, x], {x, 0, 4}]`, `Series[BesselK[0, x], {x, 0, 4}]`
 - `Series[Gamma[1/2, x], {x, 0, 4}]`, `Series[LogIntegral[1 + x], {x, 0, 4}]`
 - `Series[ArcSec[1 + x], {x, 0, 4}]`, `Series[Zeta[x], {x, 0, 4}]`,
   `Series[Binomial[2, x], {x, 0, 4}]`
@@ -15928,3 +16133,991 @@ within its unit scale) both return an arbitrary point of the search.
 - `LinearSolve[m]` stays unevaluated instead of making a `LinearSolveFunction`.
 - `GaussianWindow[1, x]` and `KaiserWindow[2, x]` stay unevaluated;
   wolframscript gives 0 outside the window whatever the parameter is.
+
+## RootSum and square-free factors
+
+- A summand with a logarithm of the root and other terms
+  (`RootSum[#^3 - # - 1 &, Log[#]/2 + 1/# &]`) is summed term by term;
+  wolframscript keeps a `RootSum` of the whole summand.
+- `RootSum[#^3 - 1 &, 1/(# - 1) &]` is `ComplexInfinity`, in wolframscript -1.
+- Derivatives keep powers of the root as they are; wolframscript reduces them
+  by the polynomial (`#^4` becomes `# + #^2` for `#^3 - # - 1`).
+- `ToRadicals` of a `RootSum` over a cubic writes Cardano's formula in another
+  form.
+- `FactorSquareFree[x^2 y - y^3]` is `-(y*(-x^2 + y^2))`, in wolframscript
+  `y*(x^2 - y^2)`; `FactorSquareFreeList[x^3 - Sqrt[2]]` differs in sign too.
+- `FactorSquareFree` of a polynomial with inexact coefficients only expands.
+
+## Recurrences and transforms
+
+The values agree; wolframscript writes them in another form:
+
+- `RSolve` with a sum over a shifted polynomial: `RSolve[a[n] == a[n-1] + n,
+  a[n], n]` is `-1/2*((-1 - n)*n) + C[1]`, `RSolve[a[n+1] == a[n] + n^3, …]` is
+  `((-1 + n)*n*(-n + n^2))/4 + C[1]`, `RSolve[a[n+1] == 3 a[n] + n^2, …]` is in
+  terms of `HarmonicNumber[n, -2, 1/3]`.
+- `LaplaceTransform[Sinh[t]^2, t, s]` is `Beta[-1 + s/2, 3]/8`,
+  `LaplaceTransform[E^t Cos[t]^2, t, s]` is in Horner form.
+- `InverseLaplaceTransform` of quadratics to a power that are shifted, and of
+  `1/(s^4 + 4)`, is in terms of `E^((1 + I) t)`.
+- `InverseZTransform` of functions with complex poles is in terms of
+  `E^((I/2) n Pi)`; `InverseZTransform[1/((z - 1) (z - 2)), z, n]` is
+  `((-2 + 2^n)*(1 - UnitStep[-n]))/2`.
+
+Values that are wrong in wolframscript:
+
+- `LaplaceTransform[Sin[t] Cos[t]/t, t, s]` is `Pi/8` there, in Woxi
+  `ArcTan[2/s]/2`.
+- `InverseZTransform[z/(z - 1) + z/(z - 2), z, n]` is `2^(1 + n)` there, in Woxi
+  `1 + 2^n`.
+
+Unevaluated in Woxi:
+
+- Systems of recurrences (`RSolve[{a[n+1] == b[n], b[n+1] == a[n]}, …]`),
+  `RSolve[a[2 n] == a[n] + 1, …]`, `RSolve[{a[n+1] == a[n]^2, a[0] == 2}, …]`,
+  `RSolve[{a[n+1] == a[n]/(1 + a[n]), a[0] == 1}, …]`,
+  `RSolve[a[n+1] == n a[n] + 1, …]`.
+- `LaplaceTransform` of `1/(a + t)`, `1/(1 + t^2)`, `Tanh[t]`, `Sech[t]`,
+  `FresnelS[t]`, `BesselI[0, t]`, `SquareWave[t]` and `Abs[Sin[t]]`.
+- `InverseZTransform[(z + 1)/(z - 1), z, n]` and
+  `ZTransform[If[n < 3, 1, 0], n, z]`.
+
+`Infinity/s - Infinity/s` is 0 in Woxi, in wolframscript it stays.
+
+## Antiderivatives of special functions and roots
+
+The derivatives agree; wolframscript writes these in another form:
+
+- `Integrate[1/(1 + E^x), x]` and the like by `ArcTanh[1 + 2*E^x]`,
+  `Integrate[1/(a + b E^x), x]` by `Log[E^x]`.
+- `Integrate[1/(1 + x^2)^2, x]` over the common denominator,
+  `Integrate[1/(x^n + 1), x]` for `n` of 5, 6 and 8 without `RootSum`,
+  `Integrate[x^2/(x^6 + 1), x]` as `ArcTan[x^3]/3`.
+- `Integrate[x Sqrt[a x + b], x]`, `Integrate[x/(a x + b), x]` and
+  `Integrate[x^n Log[x], x]` over a common denominator.
+- `Integrate[Sqrt[Tan[x]], x]` and `Integrate[Tan[x]^(1/3), x]` by powers of
+  `-1`, `Integrate[1/(1 + Tan[x]), x]` by complex logarithms.
+- `Integrate[(1 + x^2)^(-4/3), x]` and `Integrate[x^4/Sqrt[1 - x^4], x]` with
+  the power reduced first.
+
+Unevaluated in Woxi:
+
+- `Integrate[Sqrt[(1 - x)/(1 + x)], x]` and other roots of linear fractions,
+  `ArcSec[x]`, `x^2/(1 + x^2) ArcTan[x]`, `x^n Log[x]^2`, `Sqrt[Cot[x]]`,
+  `Sqrt[Sinh[x]]`, `Sqrt[Cosh[x]]`, `(1 + Cos[x])^(3/2)`,
+  `Sqrt[1 - k^2 x^2]/Sqrt[1 - x^2]`, `1/(1 + E^(a x))`, `1/(1 + 2^x)`,
+  `x/(1 + E^x)^2`, `Log[1 + x]/(1 + x^2)`, `Log[1 + x]/(2 + x)`.
+- Over a range: `Log[Sin[x]]` over `{x, 0, 1}`, `x Cot[x]` and `x Csc[x]` over
+  a quarter period, `ArcTan[x]^2` over `{x, 0, 1}`, `Erfc[x]^2` over the half
+  line.
+
+`Integrate[Sin[x]^(4/3), {x, 0, Pi/2}]` has other arguments of `Gamma` in
+wolframscript, `Integrate[x^2 E^(-x^2), {x, 0, 1}]` has `Erfc[1]` for `Erf[1]`.
+
+`Series[BarnesG[x], {x, 0, 3}]` has an unevaluated third derivative in Woxi.
+
+## Definite integrals
+
+Without assumptions on the parameters wolframscript gives a `Piecewise` or
+`ConditionalExpression` where Woxi stays unevaluated or leaves a condition out:
+
+- `Integrate[1/(a + Cos[x]), {x, 0, 2 Pi}]`,
+  `Integrate[Cos[a x]/(b^2 + x^2), {x, 0, Infinity}]`,
+  `Integrate[1/(a^2 + x^2), {x, 0, Infinity}]`,
+  `Integrate[Tan[a x], {x, 0, 1}]`, `Integrate[Sin[a x]/x, {x, 0, Infinity}]`.
+
+The values agree numerically; wolframscript writes them in another form:
+
+- `Integrate[Cos[x]/(x^2 + x + 1), {x, -Infinity, Infinity}]` and
+  `Integrate[x^3 Sin[x]/(1 + x^4), {x, 0, Infinity}]` by powers of `-1`.
+- `Integrate[Cos[x]^2/(1 + x^2), {x, -Infinity, Infinity}]` is
+  `Pi - (Pi*Sinh[1])/E` and
+  `Integrate[Sin[a x]/(x (1 + x^2)), {x, 0, Infinity}, Assumptions -> a > 0]`
+  is `(Pi*(1 - Cosh[a] + Sinh[a]))/2`.
+- `Integrate[1/(a + Tan[x]^2), {x, 0, Pi/2}, Assumptions -> a > 0]` is
+  `Pi/(2*(Sqrt[a] + a))`, and an `ArcTanh` of an imaginary argument is an
+  `ArcTan` (`Integrate[1/(a + Cos[x]), {x, 0, 1}, Assumptions -> a > 1]`).
+
+- `Integrate[Log[x]/(1 + x^3), {x, 0, 1}]` and other denominators with complex
+  roots are `PolyLog`s at powers of `-1`, in Woxi `Zeta[2, p/q]`;
+  `Integrate[Log[x]^2/(1 + x^2), {x, 0, 1}]` is
+  `I*(PolyLog[3, -I] - PolyLog[3, I])`, in Woxi `Pi^3/16`.
+- `Integrate[Sqrt[1 - x^4], {x, 0, 1}]` is `(2*EllipticK[-1])/3`, in Woxi a
+  quotient of `Gamma`s, and `Integrate[Cot[x]^(1/4), {x, 0, Pi/2}]` is
+  `Sqrt[1 - 1/Sqrt[2]]*Pi`, in Woxi `(Pi*Sec[Pi/8])/2`.
+- `Integrate[Sqrt[x]/(E^x + 1), {x, 0, Infinity}]` is
+  `-1/4*((-2 + Sqrt[2])*Sqrt[Pi]*Zeta[3/2])`.
+- `Integrate[Log[1 + x]/x^2, {x, 1, Infinity}]` is `Log[4]`, in Woxi
+  `2*Log[2]`; `Integrate[x Log[1 + x], {x, 0, 1}]` is `1/4`, where Woxi leaves
+  the logarithms uncanceled.
+
+Unevaluated in Woxi:
+
+- Logarithms of waves up to `Pi/4` or times powers of `x`
+  (`Integrate[Log[Tan[x]], {x, 0, Pi/4}]`), and powers of `x` over waves
+  (`Integrate[x/Sin[x], {x, 0, Pi/2}]`).
+- `Integrate[ArcSin[x]/x, {x, 0, 1}]`, `Integrate[ArcTan[x]^2, {x, 0, 1}]`,
+  `Integrate[Log[1 + x]/(1 + x^2), {x, 0, 1}]` and
+  `Integrate[Log[1 + x^2]/(1 + x^2), {x, 0, Infinity}]`.
+- `AiryAi`, `Gamma[0, x]`, `Erfc[x]^2` and products of Bessel functions over
+  the half-line.
+- `Integrate[Cos[x]/(1 + x^6), {x, -Infinity, Infinity}]` (the roots are nested
+  radicals), `Integrate[1/(1 + Sin[x]^4), {x, 0, 2 Pi}]` and
+  `Integrate[Sin[x]/(1 + x^2), {x, 0, Infinity}]` (exponential integrals).
+
+## Infinite sums
+
+The values agree numerically; wolframscript writes them in another form:
+
+- `2*Log[2]` where wolframscript keeps `Log[4]` (`Sum[1/(n (4 n^2 - 1)),
+  {n, 1, Infinity}]`), and fifths as `PolyGamma[0, 1/5]` instead of radicals.
+- `Sum[1/(n^4 - 1), {n, 2, Infinity}]` is `(7 - 2*Pi*Coth[Pi])/8`, in
+  wolframscript `7/8 - (Pi*Coth[Pi])/4`; `Sum[1/(n^2 - 3), {n, 1, Infinity}]`
+  and `Sum[1/((n^2 + 1) (n^2 + 4)), {n, 1, Infinity}]` are simpler in Woxi.
+- `Sum[1/(n^4 + 5 n^2 + 7), {n, 1, Infinity}]` is a `RootSum` of `PolyGamma`,
+  in wolframscript cotangents at the square roots.
+
+These stay unevaluated:
+
+- repeated quadratic poles above the second order or with a linear numerator
+  (`Sum[n/(n^2 + 1)^2, {n, 1, Infinity}]`), and repeated cubic ones;
+- alternating sums with quadratic denominators and a linear numerator, or with
+  poles at fifths and sixths;
+- cosines and sines over the odd numbers (`Sum[Sin[(2 n + 1) x]/(2 n + 1),
+  {n, 0, Infinity}]`) and `Sum[Sin[n]^2/n^2, {n, 1, Infinity}]`;
+- `Fibonacci[n]/n!`, `Fibonacci[n]^2`, `HarmonicNumber[n]^2/n^2`, `Zeta[n]/n`,
+  `(-1)^n Log[n]/n`, and `ArcTan[1/n^2]`;
+- `QPolyGamma` sums (`Sum[1/(E^n - 1), {n, 1, Infinity}]`) and `EllipticTheta`
+  ones (`Sum[E^(-n^2), {n, -Infinity, Infinity}]`);
+- the finite `Sum[1/(n^2 + 1), {n, 1, m}]`.
+
+`Apart` writes `-((-1 + Sin[x])/(1 + x))` where wolframscript writes
+`(1 - Sin[x])/(1 + x)`.
+
+`Sum[Sqrt[n + 1] - Sqrt[n], {n, 1, Infinity}]` diverges, as Woxi says;
+wolframscript gives the regularized `-1`.
+
+Power series agree numerically but differ in form: `(1 - x)^(-1 - k)` for
+`-(1/((1 - x)^k*(-1 + x)))`, `E^Cos[x]*Cos[Sin[x]]` where wolframscript may
+write `Cosh[Cos[x]] + Sinh[Cos[x]]`, `ArcTanh[1/3]` for `Log[2]/2`, and
+`EllipticK[1/2]`, which wolframscript turns into gamma functions.
+
+## Optimization, units and probabilities
+
+- `KnapsackSolve` has several best answers when payoffs per cost agree;
+  `KnapsackSolve[{4, 6}, 7]` is `{0, 1}` in wolframscript (Woxi `{1, 0}`), and
+  `KnapsackSolve[{{2, 2}, {3, 3}}, 6]` is `{0, 2}` (Woxi `{3, 0}`). The same
+  holds for `FindVertexCover[WheelGraph[5]]` and for
+  `LinearOptimization[x + y, {1 <= x <= 3, x + y == 4}, {x, y}]`.
+- `LinearOptimization` does not support vector inequalities, irrational data
+  (`x >= Pi`) and the property `"DualMaximizer"`; wolframscript reads `y != 2`
+  as an equation.
+- `UnitSimplify` gives square meters for products of imperial lengths, where
+  wolframscript picks square centimeters or hectares, and newtons and pascals
+  where it picks ponds and decibars; `5 Amperes Hours` is `18 Kilocoulombs`.
+- `BooleanFunction[110, {a, b, c}]` is another minimal disjunction.
+- `Quantile` at a symbolic probability is missing for `FRatioDistribution`,
+  `TriangularDistribution` and discrete distributions.
+- `Probability[a < x < b, x \[Distributed] NormalDistribution[0, 1]]` is a
+  `Piecewise` over `a < b`; chi-square, Student t and Maxwell tails stay in
+  regularized functions or in another form.
+- `LineGraph[PathGraph[Range[4]]]` writes its edges as `2 <-> 1`, and
+  `ConnectedComponents` lists the vertices of a component as they are found
+  (`{{2, 1}, {4, 3}}`); Woxi keeps the order of the vertex list.
+- `AsymptoticSolve` leaves equations whose unperturbed roots are `Root`
+  objects unevaluated, and systems without a point; complex cube roots of
+  unity keep other forms in the coefficients.
+- `AsymptoticIntegrate` has no oscillating kernels (`Cos[x t]`, `E^(I x t)`),
+  no contributions of several end points, no `t^x` kernels, and only the
+  leading term of Laplace's method; for `E^(-x t^2)` over `{t, 0, 1}`
+  wolframscript's order 2 has the wrong sign, Woxi gives the leading term.
+- `NumberExpand` of a real is implemented for base 10 at machine precision;
+  for `0.0012` wolframscript shows rounding artifacts (`9/100000, …`).
+
+## Exact `Expectation` and `HazardFunction`
+
+- `Expectation[Exp[x], x \[Distributed] ExponentialDistribution[1]]` diverges.
+  wolframscript reports `0`, and `-1` for `Exp[2 x]` (the continued
+  moment-generating function); Woxi leaves the first unevaluated.
+- `Expectation[1/x, …]` over `GammaDistribution[a, b]` and
+  `BetaDistribution[a, b]` stays unevaluated in wolframscript, Woxi gives the
+  value for `a > 1`.
+- Still unevaluated: `1/(x + 1)` and `x (x - 1)` over
+  `BinomialDistribution[n, p]`, `Mod[x, 2]` over `PoissonDistribution[m]`,
+  `1/(1 + x^2)` over `CauchyDistribution[0, 1]`, and `HazardFunction` of
+  Maxwell, Laplace, uniform, Gamma and log-normal distributions.
+- Exact expectations that cannot be found stay unevaluated; `NExpectation`
+  integrates numerically and differs in the last digits.
+- `HistogramList` picks other automatic bins for some small lists
+  (`{1, 2, 2, 3, 5}` gives width 2 in wolframscript, `{1, 2, 3}` width 1).
+
+## Probabilities and derived distributions
+
+- Equivalent forms that differ:
+  `Probability[x + y < 1, …]` over exponentials with rates `a` and `b`;
+  `x < y` over geometric variables with symbolic parameters; `x <= 3` and
+  `1 <= x <= 3` over geometric, binomial and negative binomial variables;
+  tails of binomial variables with a symbolic number of trials; `x > a` over
+  Poisson, Weibull, Gamma, Beta, Laplace, logistic and Cauchy variables;
+  `a < x < b` over `UniformDistribution[]`.
+- `Probability[x > a, x \[Distributed] LogNormalDistribution[0, 1]]` is `0`
+  for `a <= 0` in wolframscript, where the probability is 1.
+- Still unevaluated: `Probability[Mod[x, 2] == 0, …]` over
+  `PoissonDistribution[m]`; `PDF` and `CDF` of
+  `TransformedDistribution[Exp[x], …]` and other transformations that are no
+  powers; `StationaryDistribution` of a `DiscreteMarkovProcess`;
+  `Mean[TruncatedDistribution[{a, b}, UniformDistribution[{0, 1}]]]`.
+- Moments of truncated and censored normal distributions, and
+  `Kurtosis[BetaDistribution[a, b]]`, are not brought to wolframscript's form.
+
+## Integrals over regions, arc length and curvature
+
+- `Integrate[f, p \[Element] reg]` works for the basic solids, polygons in
+  the plane, lines, points, `ImplicitRegion` with polynomial inequalities and
+  `ParametricRegion` with constant ranges. Unions and other Boolean regions,
+  cylinders and cones about a slanted axis, and ellipsoid surfaces stay
+  unevaluated. `x \[Element] Line[{{0}, {1}}]` gives a list in wolframscript.
+- `NIntegrate` over a region evaluates the exact integral and differs in the
+  last digits.
+- `RegionMember[reg, {x, y}]` with symbolic coordinates: unevaluated for
+  regions with symbolic parameters, `Line`, `Cylinder`, `HalfPlane` and
+  `InfiniteLine`; a partly numeric point is not simplified further
+  (`RegionMember[Disk[], {x, 2}]` is `False` in wolframscript). The operator
+  form `RegionMember[reg]` stays unevaluated.
+- `ArcCurvature` of curves with exponentials and of the astroid
+  (`Sqrt[Csc[t]^2 + Sec[t]^2]/3`) has another form, and
+  `FrenetSerretSystem` is not simplified the same way.
+- `ArcLength[{t, t^2}, {t, 0, 1}]` and other lengths are not written over one
+  denominator.
+- Definite integrals in another form: `1/(1 + E^t)^2`,
+  `Sin[x] Sin[2 x] Sin[3 x]`, `1/(1 + Sqrt[x])`, `1/(x + Sqrt[x])`,
+  `Tan[x]^3`, `Sec[x]^3`, `Sqrt[Tan[x]]`, `Log[x]^2/x^2`.
+- `Integrate[Sqrt[1 + 1/x^2], x]` and `Integrate[Sqrt[1 - 1/x^2], x]` stay
+  unevaluated.
+- `Eigensystem` of a matrix with nested or complex radicals as eigenvalues
+  (the path graph on four vertices, a circulant) is not denested.
+- `IsolatingInterval` and `RootIntervals` choose other or no intervals.
+
+## Integral transforms, convolutions, Green's functions, eigenvalues
+
+- `HankelTransform`: powers, exponentials and Gaussians with a numeric rate,
+  a unit step and `1/Sqrt[c + r^2]` only. Symbolic rates stay unevaluated
+  (wolframscript: `1/(a^2*(1 + s^2/a^2)^(3/2))`), as do results that need
+  `MeijerG`; `r Exp[-r]` and `r^2 Exp[-r^2]` differ in form.
+- `Convolve`: `Exp[-Abs[x]]` with itself, `UnitBox` or `UnitTriangle` with a
+  step or a triangle and a numeric point stay unevaluated. Products of causal
+  exponentials and sines have another form (`Sinh[y]/E^(2*y)`,
+  `1 - Cosh[y] + Sinh[y]`).
+- `DiscreteConvolve[n UnitStep[n], 2^n UnitStep[n], n, m]` stays unevaluated;
+  `a^n` with `b^n`, and `(1/2)^n` with `(1/4)^n`, have another form.
+- `GreenFunction` handles constant coefficients: initial value problems on
+  `{x, 0, Infinity}` and two-point conditions without a first derivative. With
+  exponential solutions (`u'' - u`) the branches are not factored.
+- `DEigenvalues` and `DEigensystem` handle constant coefficients on intervals
+  and boxes with Dirichlet or Neumann conditions, and the oscillator.
+- `SeriesCoefficient` at a symbolic index: no closed form for denominators
+  with irrational roots except `x/(1 - x - x^2)` and `1/(1 - p x + x^2)`, for
+  `Exp[x]/(1 - x)`, `BesselJ[0, x]`, `(1 - Sqrt[1 - 4 x])/(2 x)` and
+  `-Log[1 - x]/(1 - x)`; `1/(1 + x^2)`, `Sin[2 x]` and `Exp[x] + 1/(1 - x)`
+  differ in form.
+- `FourierTransform[Sin[t]^2/t^2, t, w]` stays unevaluated.
+- `InverseLaplaceTransform` at complex poles is written with sines and
+  cosines, by wolframscript with complex exponentials
+  (`1/(s^2 + 2 s + 5)`); `LaplaceTransform[UnitStep[t - 2] t, t, s]` is over
+  one denominator.
+- `Product[1 + x^(-2^k), {k, 0, n}]` has another form, and
+  `Product[1 + 1/2^(2^k), {k, 0, Infinity}]` stays unevaluated.
+- `Sum[1/(k^2 2^k), {k, 1, Infinity}]` and the cube are written over one
+  denominator.
+
+## Exact optimization: which of several optimal points is named
+
+- On a flat stretch of an objective with `Abs`, `Max` or `Min`, the point is
+  the middle of the first cell between breakpoints (0 being one) or one beyond
+  an unbounded cell. wolframscript does the same for `Abs`, but names other
+  points for `Max[x, 0]`, `Min[x, 1]`, `UnitStep[x]` and `Ramp[x - 1]`, for
+  `Abs[x^2 - 1]` (`1`, not `-1`) and with constraints
+  (`Minimize[{Abs[x - 1] + Abs[x - 3], x >= 2}, x]` at `5/2`).
+- `Minimize[Sin[x], x]` names `(-97*Pi)/2`; `Maximize[Sin[x] + Cos[x], x]` and
+  `Maximize[Sin[x] Cos[x], x]` are answered through `ArcTan[1 - Sqrt[2]]`.
+- Unbounded objectives in several variables give `Indeterminate` for every
+  variable; wolframscript names a direction (`Minimize[x y, {x, y}]` with
+  `{x -> -Infinity, y -> 27}`).
+- `Maximize[{x^3 - x, -1 <= x <= 1}, x]` at `-(Sqrt[3]/3)` instead of
+  `-(1/Sqrt[3])`.
+- `NMinimize` and `FindMinimum` return the exact optimum where wolframscript's
+  iterations stop short of it.
+
+## Control systems, random processes and wavelets
+
+- `CovarianceFunction[ARProcess[{1/2}, 1], 2]` is `7/12` and
+  `CorrelationFunction[ARProcess[{1/2}, 1], 1]` is `7/8` in wolframscript,
+  which contradicts its own symbolic formula (`1/3` and `1/2`, as in Woxi).
+- `RiccatiSolve` and `LQRegulatorGains` (written with unreduced `Root`
+  objects), `SystemsModelSeriesConnect` and `SystemsModelFeedbackConnect`
+  stay unevaluated.
+- `OutputResponse[TransferFunctionModel[1/(s + 1), s], Sin[t], t]` has its
+  sign pulled out: `-1/2*(-1 + E^t*Cos[t] - E^t*Sin[t])/E^t`.
+- `MarkovProcessProperties`: `"Reversible"`, `"InitialProbabilities"` (a
+  `SparseArray`), `"ReachabilityProbability"`, limits with several closed
+  classes, and the message `invmprop` with its two-dimensional matrix.
+- `QueueingProcess` with infinitely many servers or a finite capacity;
+  `StationaryDistribution` shown as `QueueingProcess[...][Infinity]`.
+- `Probability[x[2] == 0, x \[Distributed] RandomWalkProcess[1/2]]`.
+- `BusinessDayQ` stays unevaluated. (wolframscript calls Saturday,
+  2024-03-02, a business day.)
+- `SpectrogramArray` stays unevaluated; `TotalVariationFilter`,
+  `FourierDCT`, `FourierDST` and the wavelet filter coefficients differ in
+  the last digits or in the stopping point of the iteration.
+
+## Radicals of numeric values
+
+- A negative numeric value does not join a radical: `Sqrt[2] Sqrt[Cos[2]]`
+  is `Sqrt[2*Cos[2]]` in wolframscript.
+- `Solve[E^(x^2) == 4, x, Reals]` has `Sqrt[2*Log[2]]`, Woxi `Sqrt[Log[4]]`.
+
+## Exponentials of a constant base and equations with irrational roots
+
+- wolframscript's antiderivatives fold multiples of logarithms:
+  `2^(1 + 3*x)/Log[8]`, `(-1 + Log[4])/Log[2]^2`,
+  `(2^x*(2 + x^2*Log[2]^2 - x*Log[4]))/Log[2]^3`, where Woxi has `3*Log[2]`,
+  `2*Log[2]`.
+- `Integrate[1/(1 + E^x), x]` is `-2*ArcTanh[1 + 2*E^x]`;
+  `Integrate[1/(1 + E^(k x)), x]` and `Integrate[1/(1 + a^x), x]` stay
+  unevaluated.
+- `Integrate[2^(-x) Sin[x], x]` and `Integrate[(2/3)^x x, x]` have the sign
+  pulled out of the numerator.
+- `Integrate[1/(x Log[2]), x]` is `Log[x]/Log[2]`, not `Log[x*Log[2]]/Log[2]`.
+- `DSolve[y''[x] + Log[2]^2 y[x] == 0, y[x], x]` is
+  `2^(I*x)*C[1] + C[2]/2^(I*x)`; an inexact coefficient leaves `1.*C[1]`.
+
+## Exact matrices and lists of numeric constants
+
+- `SingularValueDecomposition`, `PseudoInverse`, `Covariance[m]` and
+  `Correlation[u, v]` stay unevaluated for exact irrational entries
+  (`{{Pi, 0}, {0, 1}}`).
+- `Interpolation[…, InterpolationOrder -> 1]` and `ListInterpolation` give
+  machine numbers for exact irrational data; wolframscript gives
+  `E + (-E + Pi)/2`.
+- `BezierFunction[{{0, 0}, {1, Pi}}][1/2]` stays unevaluated.
+- `SchurDecomposition` of an exact matrix reports `matsq` instead of
+  `schurf`; `HermiteDecomposition[{{Pi, 1}, {0, 1}}]` lacks its `latm`
+  message.
+- Written differently: `Eigenvalues[{{1, Pi}, {-Pi, 1}}]`,
+  `Eigenvalues[{{Cos[1], -Sin[1]}, {Sin[1], Cos[1]}}]`,
+  `MatrixExp[{{1, 1}, {1, 0}}]`, `Insphere[{{0, 0}, {2, 0}, {0, 2}}]`,
+  `Variance[{Pi, E, 1}]`, `Standardize[{Pi, E, 1}]`,
+  `Rescale[{1, Pi, E}]`, `LeastSquares` with a constant on the right.
+- `DSolve[y''[x] + 3 y[x] == Sin[x], y[x], x]` keeps
+  `Cos[Sqrt[3]*x]^2 + Sin[Sqrt[3]*x]^2` in wolframscript, and initial
+  conditions leave the exponents as `(-1/2 - Sqrt[5]/2)*x`.
+
+## Remaining differences of the 2026-12-25 conformance run
+
+Verified 2026-12-25. The unit tests concerned are skipped or compared to
+within 1e-8 in `tests/wolframscript/verify_unit_tests.ts`.
+
+### Plot and graphics internals
+
+The pictures agree, their expressions do not:
+
+- `RegionPlot` traces simple regions exactly as polygons in a
+  `GraphicsComplex`; WL returns sampled polygons in a list.
+- `ParametricPlot3D`, `SphericalPlot3D`, `RevolutionPlot3D`,
+  `RegionPlot3D` and `Plot3D` differ in the place of the point list, in the
+  number of sample points and in where boundary lines, mesh lines, vertex
+  colors and `Directive`s sit. The `PlotRange` option of a `Plot3D` holds the
+  sampled range (`{0., 3.14159…}`) in WL, the given one in Woxi.
+- `VectorPlot3D` draws a tube with a separate head in WL, so counts of
+  `Arrow` and their colors differ.
+- `ListDensityPlot3D`, `ListSliceDensityPlot3D` and
+  `ListSliceContourPlot3D` give `Raster3D` or polygons in one, a
+  `GraphicsComplex` in the other.
+- Empty `ListPointPlot3D[{}]` and `ListLinePlot3D[{}]` carry the full option
+  list in WL. `SphericalPlot3D[1, 5, 6]` is a nest of `Show[$Failed, …]`.
+- `ContourPlot` line counts, `Filling` with two colors, `AxesOrigin` of
+  logarithmic plots, `AbsoluteOptions[…, PlotRange]` with a clipped range,
+  `DiscretePlot` markers, `ListPointPlot3D` with `Filling`.
+- `GraphPlot3D` draws undirected edges as `Tube`s and passes
+  `UndirectedEdge[a, b]` to `EdgeRenderingFunction`; `GraphPlot` with
+  `MultiedgeStyle -> False` has no `Line`.
+- The bars of ``BarCharts`BarChart`` are 3% narrower on each side in WL, and
+  its options repeat the defaults behind the given ones.
+
+### Last digits
+
+- `NSolve` and `FindMinimum` stop in other places. `N[Gamma[401/2]/Gamma[200.5]]`
+  is `1.` in Woxi and `0.9999999999999755` in WL.
+- The accuracy that arbitrary-precision numbers record
+  (`(1.`20 + 1.`20 I)^2`, `Cos[0.5`20 Pi]`) differs in the 14th digit.
+- `1/3.*^-310`, `10.^400`, `1.3^3000`, `2.5*^200^3`, `Exp[1000.]` and
+  `3 2.^1024`: the last digits of results past the machine range.
+
+### Equations under `Simplify`
+
+- `x^2 + x - 1 == 0` is `x + x^2 == 1` in WL, `x*(1 + x) == 1` in Woxi.
+- Inequalities keep their terms where they are: WL turns `x - 1 < y` into
+  `x < 1 + y` and `2 x > 4` into `x > 2`.
+- Equations inside `&&` and chains such as `2 x == 2 y == 2 z` stay as they
+  are.
+
+### Integrals, series and convolutions
+
+- `Integrate[x E^x Erf[x], x]` stays unevaluated and definite integrals of
+  `E^x Erf[x]` are written differently.
+- `Series[q ExpIntegralEi[x], {x, Infinity, 2}]` is a `SeriesData` with the
+  exponential split off in WL. `Series[Erfc[x]/x, {x, Infinity, 3}]` writes
+  the exponential differently.
+- `Sum[k PolyGamma[0, k], {k, 2, n}]` has a closed form in WL.
+- `Convolve` of `UnitBox` with `Sign` or `Abs` stays unevaluated; that with
+  `E^-x` has another form.
+- `HypergeometricPFQ[{1}, {3/2, 2}, 1/4]` is written differently.
+
+### Other
+
+- Strings, patterns and `Pi` are sorted differently among the terms of a sum
+  (`2 + Pi + "a" + Hold["a"] + …`).
+- `UnitConvert` and sums of different angle units (`Quantity[1, "Radians"] +
+  Quantity[1, "AngularDegrees"]`) are not done.
+- `Hold[(-I)*x]`: an evaluated coefficient spliced into held code prints as
+  a power or product of its parts in WL.
+- `Compile` with a real and an integer branch returns the real
+  (`25250.`) in WL.
+- `BoundaryDiscretizeRegion` starts the second and later loops at another
+  vertex and keeps some vertices inside the straight sides of a union (60
+  instead of 40 for a 10×10 tiling).
+- `FindArgMin` from a saddle, `NSum[Sin[0.3 n]/n, {n, 1, Infinity}]` to 12
+  digits, `NSolve[x^(10^20 + 2) == 2, x, Reals]`: the methods end elsewhere.
+- `MathieuC` and `MathieuS` lack the `0.*I` of a complex argument on the real
+  axis, and near-integer characteristic exponents jump in WL.
+- `ParametricNDSolve` with two functions answers with
+  `ParametricFunction::argr` in the reference kernel.
+- `Manipulate[…, Initialization :> …]` defines its functions only when it is
+  displayed in WL.
+- ``ToExpression[GraphicsBox[TagBox[RasterBox[…], BoxForm`ImageTag[…]]]]`` is
+  a symbol in a kernel without a front end.
+- `FindIndependentEdgeSet` picks another matching of the same size, and
+  `BellY` of a 2×4 matrix differs.
+- `FactorialPower[5, 2^63]` exhausts the memory of the reference kernel.
+- `Speak` returns `Null` only where speech can be played.
+
+## Mutated test snippets
+
+Found by replacing one part of a test snippet by another value.
+
+- `FindDivisions[{x1, x2}, n, k]` for a base `k` other than 10 picks finer
+  steps than WL: `FindDivisions[{0, 7}, 5, 2]` has step 1 instead of 2, and
+  `FindDivisions[{0, 10}, 10, 3]` step 1 instead of 3/2. WL also divides
+  powers of the base by 2, 4 and 5 (6/5 in base 6, 16/5 in base 16).
+- Messages about a wrong number of parameters of a distribution come once per
+  internal use (`Skewness[UniformDistribution[{a, b}, {a, b}]]`), and WL
+  repeats some about their values (`CDF[NormalDistribution[0, 0], x]`).
+- `HazardFunction` of `HypergeometricDistribution` and higher central moments
+  of `HypergeometricDistribution`, `TsallisQGaussianDistribution` and
+  `GompertzMakehamDistribution` with symbolic parameters stay unevaluated.
+- `ErlangC[c, a]` with a symbolic number of servers stays unevaluated.
+- `Sign` and `Arg` of an `Around` stay unevaluated.
+- `FindInstance` names other instances over the integers and none on a circle
+  over the rationals (`x^2 + y^2 == 1 && x > 0 && y > 0`).
+- Inverse Jacobi functions of real arguments outside their real range, such
+  as `InverseJacobiNS[0.5, -1]`, are the conjugate value or a period away.
+- `Variables[x Sin[1] + x Cos[1] + y]` is `{y, x}`: terms with a constant
+  function value come after a plain symbol.
+- Convergent geometric sums over square roots are not split:
+  `Sum[2^(-n/2), {n, 0, Infinity}]` is `2 + Sqrt[2]` in WL and
+  `Sum[E^(-n/2), {n, 0, Infinity}]` is `1 + (-1 + Sqrt[E])^(-1)`.
+- `Sum::div` is missing for `Prime[n]`, `Tan[n]`, `1/Prime[n]` and
+  `1/(n Log[n])`; `Sum[Sqrt[n + 1] - Sqrt[n], {n, 1, Infinity}]` is reported
+  as divergent where WL gives -1. Sums to infinity with a factor `Boole[n < 3]`
+  stay unevaluated.
+- `Product[Sin[n], {n, 1, Infinity}]` and that of `Cos[n]` are 0 in WL.
+- `FunctionExpand` of `Sin`, `Cos` and `Tan` of a multiple of `ArcTan[x]`
+  stays unevaluated.
+- `Integrate` of a power of `x` times `Sec`, `Csc`, … of `a x + b` stays
+  unevaluated, and `x^2 Csc[2 x]` keeps a common factor of 2.
+- `PseudoInverse` of a symbolic matrix that is neither a row nor a column
+  stays unevaluated.
+- `Decompose[x^2 + y]` with other symbols in the coefficients stays
+  unevaluated.
+- `D[UnitTriangle[x], x]` stays a `Derivative`.
+- `SetPrecision[1.5, -2]` is a number without precision in WL.
+- `Floor[z, z]` of an inexact complex `z` falls one step short in WL
+  (`4.2 + 1.2 I` for `1.5 + 2.7 I`).
+- A pure function with an invalid parameter (`Function[{x, 7}, x + y][1, 2]`)
+  is still applied.
+- Contradictions between `Element` and an order (`Element[x, Integers] &&
+  1 < x < 2`) are not reported.
+- `Reduce` of `a x y == b` and of `y/(x - 1) == 8` for `y` leaves out the
+  conditions on the other symbols.
+- `Sum[n a^n, {n, 1/2, Infinity}]` stays unevaluated, and
+  `Sum[x^(2 n), {n, 1/2, Infinity}]` is written `x/(1 - x^2)`.
+- `Integrate[E^(a x^3), {x, 0, 1}]` stays unevaluated.
+- `Apart[1/((x - Sqrt[2]) (x + Sqrt[2]))]` is not split over the radicals.
+- `Series[f, x -> x0]` cuts off right after a leading term left by a
+  cancellation (`Sinh[x] - x`, `Cot[x] - 1/x`) where WL names the next one.
+- `Product[E^(-1/n), {n, 1, Infinity}]` is 0 in WL.
+- An unknown attribute in `Function[x, x, foo]` is not reported.
+- `FourierTransform[E^(-t^2), t, 2]` at a number stays unevaluated in WL.
+- `Between[x, CenteredInterval[c, r]]` of a symbol `x` stays unevaluated; WL
+  compares with the ends of the interval, rounded outward to dyadic numbers.
+- `Series` at a branch point ignores assumptions: `Series[Log[x], {x, 0, 3},
+  Assumptions -> x < 0]` reports `Power::infy`, and `Series[ExpIntegralEi[x],
+  {x, 0, 3}]` lacks the term `-I Pi Floor[(Pi + Arg[x])/(2 Pi)]`.
+- `Solve[Abs[x + 1]^3 == 8, x]` stays unevaluated,
+  `Solve[Abs[x]^3 == 4, x, Reals]` gives radicals instead of `Root` objects,
+  and `Solve[Sin[x] > 0, x, Reals]` reports `Solve::naqs`.
+- `SmithDecomposition[{{1, 1/2}, {2, 3}}]` differs in the signs of the
+  transformation matrices.
+- `Mean[UniformSumDistribution[3, {{1, 2}, {3, 4}}]]` and
+  `Integrate[Tan[x], {x, 0, 1}, Tan[x]]` do not report their arguments.
+- `Quantile[SinghMaddalaDistribution[q, a, b], p]` of a symbolic `p` stays
+  unevaluated.
+- `Simplify[-1/2 + 1/(2 x)]` is `(-1 + x^(-1))/2` in WL, and
+  `FullSimplify[(-2 - 4 x)/(1 + 5 x)]` is `-((2 + 4 x)/(1 + 5 x))`.
+- `Together[x/b^2 + x^2/b]` is `(x*(1 + b*x))/b^2` where WL keeps
+  `x + b*x^2`.
+- `E^(I Pi + I Log[2])` is `-2^I`; WL keeps the exponential.
+- `DiscreteRatio[n^2, n + 1]` is 1 in WL.
+- `Expand` of sums of lists of unequal length repeats `Thread::tdlen` a
+  different number of times.
+- The third and fourth moments of `SinghMaddalaDistribution` stay unevaluated.
+- `Simplify[1/x > 0]` is `x > 0` and `Simplify[1/x - 1 > 0]` is `x > x^2` in
+  WL. A conjunction of bounds is not joined to one chain
+  (`-7 < x < 1`), and the branches of a `Piecewise` keep their order.
+- `Simplify[2 Sqrt[2] - 4 Sqrt[3]]` takes out the 2 in WL, but
+  `FullSimplify[4 Sqrt[2] - 8 Sqrt[30]]` does not take out the 4.
+- `Abs[2^x a]` is `2^Re[x] Abs[a]` in WL.
+- `Roots[x^2 - 3 x + 2 == 0, x, 3]` lists the roots in the reverse order after
+  the complaint about its third argument.
+- `CharacterName[c, "UnicodeName"]`, `"TeXName"` and `"HTMLName"` stay
+  unevaluated.
+- `Nearest[{1, x, 3}, 2]` ignores the symbol instead of reporting
+  `Nearest::neard`.
+- An option given twice is not accepted by `Det` (`Modulus -> 47,
+  Modulus -> 47`).
+- `Solve[1/x == 16., x]` does not report `Solve::ratnz`.
+- Missing messages: `Tabular::ndata` and `Tabular::rlist`,
+  `FunctionMonotonicity::bcond`, `FunctionSign::bcond`,
+  `FunctionMeromorphic::nonopt`, `TopologicalSort::optrs`,
+  `CycleIndexPolynomial::permlist`, `CompleteGraph::ilsmp`,
+  `Cycles::intpoint`, and `CellularAutomaton::offts` for a list of steps.
+- `StringSplit["a1b2", {"1", Sqrt[2]}]` accepts the invalid pattern.
+- `AsymptoticLess[Sin[x], 1, a -> Infinity]` is `Sin[x] == 0` in WL.
+- `BooleanConvert`, `BooleanMinterms` and `BooleanMinimize` choose another of
+  the minimal forms for some functions of four or more variables
+  (`BooleanConvert[BooleanFunction[51569, 4][a, b, c, d]]`).
+- `SatisfiabilityInstances[If[a, b, c], {a, b, c}]` finds another instance.
+- `Divisible[6, 2, 2]` is `True` and `Divisible[7, 2, 1]` is `False` in WL,
+  which accepts more than two arguments.
+- `GegenbauerC[1/2, 2, x]` and other half-integer degrees stay unevaluated.
+- `FindFit` and `NonlinearModelFit` with symbolic data stay unevaluated where
+  WL solves for the parameters; the property argument of `FindFit` is ignored.
+- `RomanNumeral[5000]` stays unevaluated.
+- `Integrate[Sin[x^3], x]`, `Integrate[x LogIntegral[x], x]` and
+  `ContinuedFractionK[k, {k, a}]` stay unevaluated.
+- `FourierCoefficient[t^4, t, n]` stays unevaluated for degrees above 3
+  unless `n` is 0.
+- `Sum[n, {n, Infinity, 3}]` is `-Infinity` and stays unevaluated in WL, as
+  does `Sum[n, {n, Sqrt[-2], 4}]`.
+- `ExpandAll` does not report unknown options.
+- `Integrate[Log[2 x + 1]^2, x]` and `Integrate[ArcTan[2 x + 1], x]` are
+  grouped differently.
+- `Exp[1.*^10]` and other results past about `10^(6 10^8)` are `Infinity` or
+  `Overflow[]`; WL has arbitrary-precision numbers up to `$MaxNumber`.
+- A negative string term does not sort by its string (`"e" - "c"` is
+  `-"c" + "e"` in WL).
+- `ContinuedFractionK[n, {n, 1, Infinity}]` and other infinite continued
+  fractions with polynomial terms, and symbolic lengths, stay unevaluated.
+- `MittagLefflerE` of negative orders, of order `3/2` and with three
+  arguments has no closed forms.
+- `Reduce[E^x <= c, x]` and `Reduce[Abs[x]^3 <= 2, x]` treat `x` as real.
+- `Series[Sign[x + 1], {x, 0, 2}]` differentiates `Sign`.
+- `GaussianMatrix[{3, 0.7}, {3, 3, 1}]` (derivatives of higher rank) stays
+  unevaluated.
+- `Sum[KroneckerDelta[n - m], {n, 0, Infinity}]` is `UnitStep[m]` in WL.
+- `Solve[x^2 == 2, Modulus -> 7]` needs its variables named.
+- `Reduce[x^3 + x == y && y > 0, x]` gives the radicals instead of `Root`
+  objects of the real and imaginary parts, and `Reduce[x^6 + x^3 == y, x]`
+  stays unevaluated.
+- `Reduce[x^4 - y^2 == 0, x]` has roots of `y^2` instead of `Sqrt[y]`, and
+  `Reduce[E^b > 12, b]` treats `b` as real.
+- `Solve[E^b == 12 a, b, Reals]` does not state the condition `a > 0`.
+- `Series[EllipticE[m], {m, 1, 1}]` (logarithmic terms) stays unevaluated.
+- `Integrate[x^2 Cot[2 x], x]` keeps its factors apart, and
+  `Integrate[x^3 Tanh[2 x + 1], x]` stays unevaluated.
+- `Sum[1/2^k, {k, 1, Infinity}, {k, 1, Infinity}]` (an index given twice) is 1
+  in WL and diverges here.
+- `FourierCosTransform[Exp[-t^3], t, w]` stays unevaluated.
+- `AdjacencyMatrix` of a graph with loops gives a list, not a `SparseArray`.
+- `NIntegrate` complains once about symbolic limits or integrands, WL three
+  times.
+- Messages about numbers as arguments (`Clip::rtwo`) are laid out in one line.
+
+Found with seed 10:
+
+- Calls that WL leaves unevaluated because an option does not fit, such as
+  `Graph[{1->2,2->3},EdgeWeight->{1}]`, still make a graph in Woxi.
+- `Series[Sec[x+1],{x,0,3}]` (and `Csc`, `Tan`, `Sech`): WL factors the
+  coefficients, `Sec[1]*(1/2+Tan[1]^2)`.
+- `Integrate[Exp[-x^3],{x,-Infinity,Infinity}]` lacks `Integrate::idiv`.
+- `Minimize[x^2,z,Integers]` is `{x^2,{z->-24}}` in WL.
+- `Roots` of a disjunction with a part that is no polynomial prints
+  `Roots::neq` twice.
+- `FactorSquareFreeList` with inexact or fractional powers, and
+  `MittagLefflerE` of orders above 2.
+- `Simplify` under assumptions that are `False`, and `Simplify[Sqrt[1/x],x>0]`.
+- Not verified against `wolframscript`: `DistributionParameterAssumptions`
+  writes each real or integer parameter in its own `Element` and spells
+  bounds as separate comparisons (`HyperbolicDistribution[a, b, d, m]` gives
+  `a > 0 && Element[b, Reals] && -a < b < a && …`). Wolfram may group them
+  (`Element[n | k | t, Integers]`, `Abs[b] < a`); the recorded
+  `TriangularDistribution` output keeps them apart.
+- `Fourier` of a list whose length is not a power of two can differ from
+  wolframscript's FFTW result in the last bit: `Fourier[{1,2,3,4,5},{2}]` is
+  `{-1.1180339887498951 - 1.5388417685876266*I}`, wolframscript
+  `{-1.118033988749895 - 1.5388417685876266*I}`. FFTW is not correctly
+  rounded either (the exact imaginary part rounds to `-1.5388417685876268`),
+  so no general algorithm matches it bit for bit.
+- `InverseFourier[{1.,2.,3.},{2}]` is an element of the forward transform in
+  WL.
+
+Found with seeds 1101 and 1102:
+
+- `TrigReduce[(1 - y)/(1 + x - 2 x^2)]` is `(-1 + y)/(-1 - x + 2 x^2)` in WL,
+  and `TrigReduce[1/(1 - x^2)]` keeps its form.
+- Text of sums, products and powers of `VectorLess[{x, y}]` and its relatives
+  lacks the parentheses around the comparison, and an invalid cone lacks
+  `::pconef`.
+- `CDF[MarchenkoPasturDistribution[l], x]` with a symbolic `l` stays
+  unevaluated.
+- `SurvivalFunction` of `ArcSinDistribution`, `HypergeometricDistribution`,
+  `EmpiricalDistribution`, `BatesDistribution`, `UniformSumDistribution` and
+  `BetaBinomialDistribution` in WL's form; that of `ZipfDistribution` uses
+  `x` instead of `Floor[x]`.
+- `DSolve` lacks `::bvnul` for branches without a solution.
+- `DigitBlock` with an invalid value lacks `NumberForm::dblk`, and
+  `PaddedForm[x, 7, y]` lacks `::argct`.
+- `Volume[Pyramid[…]]` with a base whose vertices cross.
+- `Resultant[x, 1/x, x]` is `ComplexInfinity` and `Resultant[x, 1/(x+1), x]`
+  is `1` in WL.
+- `LaguerreL[-1/2, 2, 1/4]` in terms of `BesselI`; the series of `x!!`.
+- `FunctionRange` with a variable of the function in the place of the value.
+- `Abs[a, a]` and `Sqrt[2, 2]` print their `::argx` twice in WL.
+- `GatherBy[g][3]` lacks `::outlen`.
+- `DirichletConvolve[f[n], g[n], 4, n]`.
+- An assignment to a missing part such as `w[[3]] += 5` prints `Part::partw`
+  once in WL.
+- `ToBoxes[TraditionalForm[NumberForm[7, x]]]` prints `NumberForm::iprf` once
+  in WL.
+- `NumberForm[12345.678, Infinity]` shows all digits in WL.
+
+Found with seed 1103:
+
+- Radicals of general cubics and quartics (`Roots`, `ToRadicals`,
+  `Solve[…, Cubics -> True]`) in WL's form, and `Simplify` of sums of `Root`
+  objects.
+- Series at `-Infinity` of functions such as `Log[-x]`, `Log[x^2 + 1]` and
+  `Sqrt[x^2 + 1]`.
+- `DifferenceDelta` with a symbolic step of polynomials, of `x 2^x` and of
+  `1/x!`.
+- `Apart[1/(x + 0.5)]` and `Apart[1/(x + Sqrt[2]/2)]` keep the factor in WL.
+- `Sum[0^n, {n, 0, Infinity}]` and `Sum[0^n/n, {n, 1, Infinity}]`.
+- `Decompose` with symbolic coefficients of an inner polynomial that is no
+  power.
+- `Reduce` over the integers with a parameter, an inequality or two
+  different transcendental numbers as coefficients, such as
+  `Sqrt[2] x == a`, and `Solve` of an underdetermined system or an equation
+  with a symbolic coefficient modulo a prime.
+- `Element[2 x, PositiveReals]` is `Element[x, Reals] && 2 x > 0` in WL.
+- `ToString` of held `~~`, `<>` and `>>`, and of a vector comparison.
+- `Circumsphere` of points with complex coordinates lacks `::spec`.
+- `Quantile[ExponentialPowerDistribution[…], q]` with a symbolic `q` and
+  `InverseCDF[BetaDistribution[2, 3], 1/2]` stay unevaluated.
+- `Groupings` with functions of one argument in WL's order.
+- `a =. b` and `a /. x =.` do not parse, `Hold[2 I y/3]` and
+  `Hold[(2 I) y]` in text, and `E^(x^2/3)` in text raises the exponent of the
+  exponent.
+- `Set::altno`, and `<>` and associations in the text of `Set::write`.
+- `Reduce[Abs[x + I] < 1, x]` is wrongly `False`, `Reduce[Re[x + I] < 1, x]`
+  stays unevaluated, and `x^I > 1` reports `Power::indet`.
+- `NSum` with few `NSumTerms` (`::emcon`), `NSum::itfn` for a number as the
+  iterator, and the last digits of `NIntegrate` with `MaxRecursion`.
+- `PolyhedronData` lacks the canonical pyramids, dipyramids and wedges, and
+  the data of many listed properties.
+- `DSolve::dsmsm`, `NDSolve::ndnco`, `FindMaximum::srect`,
+  `DayRange::date` and `DayCount::date` for a fractional month, and
+  `VertexList::graph` for a graph with `Labeled` edges between two labels.
+- `FiniteGroupData[]`, its classes and the groups of an order.
+
+Found with seeds 1104 and 1105:
+
+- `Simplify` of `1/(4 x + 4 y)^2`, `1 + 1/(4 x + 4 y)`,
+  `1 + x/((x + 1) (x + 3))`, `y (x^2 - 3 x + 2)` and `3/(4 x (1 + x))`.
+- The order of definitions for `x_Plus` against `a_ + b_.`, and for `x_g?h`
+  against `g[1]?h`.
+- `Hold[a - 2 c] === Hold[a + -2 c]` is `False` in WL.
+- `Limit` at infinity of `1/(2 + Tan[x])`, `ArcTan[Tan[x]]`,
+  `Sin[x] Cos[x^2]`, `Tan[a x]` and `Tan[x] Sin[x^2]/x`.
+- `Apart` with machine numbers normalizes the denominators in WL.
+- `Minimize` and `Maximize` of a quadratic or linear polynomial whose leading
+  coefficient has an unknown sign are `Piecewise` in WL, and
+  `Minimize[x^4 + a, x]` is `{a, {x -> 0}}`. `Maximize[a + x^2, x]` stays
+  unevaluated.
+- `SolveAlways[Sin[a] x == 0, x]` is `{{Sin[a] -> 0}}` in WL.
+- `InverseZTransform[E^(1/z^2), z, n]`, and
+  `FourierSinTransform[1/(t^2 - 1), t, w]`.
+- `CDF[BetaNegativeBinomialDistribution[a, b, n], k]` with symbols.
+- `GroebnerBasis` of polynomials in `Tan[x]`, `FactorSquareFree` with machine
+  numbers or irrational exponents, and `Round[0.5, 2.6 + 3.4 I]`.
+- `HarmonicNumber[3, -Infinity]` is `Indeterminate` in WL.
+- `SquareFreeQ[x^3 - x, x^3 - x]`, `PolynomialMod[1/x + 5, 3]`.
+- `FindRoot::nlnum1`, `ShortestCurveDistance::realnl`, `Lookup::luarg`,
+  `DiscreteWaveletTransform::maxl`, `CellularAutomaton::offtg` and
+  `MaxDetect::invh`.
+- The block order of `JordanReduce`.
+
+Found with seed 1106:
+
+- `Trace` leaves out the steps inside of `Table`, `Module` and other scoping
+  constructs, and those of numbers like `1/2` and `2 + 3 I`.
+- `FindInstance` picks other solutions of systems and of equations with
+  `Abs`; an equation like `Tan[x] == 1` or `E^x == 3` gives a parametric
+  solution instead of a number.
+- `Integrate` of a rational function over the square of a linear polynomial
+  is written with other constants and denominators;
+  `ArcCos[x]/x^2`, `Cos[x^2.5]/x` and `Log[Cos[x]]` over an interval.
+- `Sum[(1/2)^k/k, {k, 2, Infinity}]` and similar logarithmic series are not
+  brought over a common denominator, and `2 Log[2]` is `Log[4]` in WL.
+- `AsymptoticLess` and its relatives with symbolic exponents or bounded
+  oscillations such as `Sin[x]` against 2.
+- `FunctionContinuous` with steps of parameters (`Floor[y]`, conditional in
+  WL), products like `Sin[Pi x] Floor[x]`, `UnitStep[x^2]`, `Boole`,
+  `BesselJ` and conditions other than `x > 0`.
+- `Exponent` of `x^x`, `1/(1 + x)` and `(1 + x)^a`.
+- `PolyGamma` of fractional order, `GroebnerBasis` with complex coefficients,
+  `SmithWatermanSimilarity` and `NeedlemanWunschSimilarity` with a negative
+  `GapPenalty`.
+- `PolygonAngle` of self-intersecting polygons.
+- `SurvivalFunction[StudentTDistribution[3], x]` in closed form, and
+  `PDF[NoncentralChiSquareDistribution[3, 2], 4]`.
+- `NSolve` drops the multiplicity of the solutions of a system.
+- `-Sequence[1, 2]` is `Times[-1, 1, 2]` in WL.
+- `Normal` of an invalid `SparseArray` still expands it, and
+  `(a*b*c)[[{2}]]` keeps the head `Times`.
+- `BesselJZero[-2, x]` with a symbolic index stays as it is in WL.
+- Messages: `TakeList::seqs`, `Volume::reg`,
+  `EdgeList::graph` of an invalid graph, `MovingMap::wsizen`,
+  `CrossingDetect::arg1`, and `Reduce::bdomv` before
+  `Reduce::disj`.
+
+Found with seed 1107:
+
+- `Together[E^(-2 - y) + 1]` takes out `E^(-2 - y)` in WL.
+- `Exp[1.*^11]` is a big number in WL, and `Infinity` in Woxi.
+- `Partition[{a, b, c, d}, 0, 1, {1, -1}]` gives empty blocks.
+- `Arg[ZetaZero[1]]` stays unevaluated in WL.
+- `Ceiling` with a complex step is off by one unit in the last place.
+- `Sum[0^n/n, {n, 1, Infinity}]` stays unevaluated with `Power::indet`.
+- `FunctionExpand[FactorialPower[x, 3, h]]` is written over powers of `h`.
+- `RotationMatrix[Pi/5]` and `EulerMatrix` with other nested radicals.
+- `Delete::pkspec` and `Delete::psl` for positions that are no integers.
+
+Found with seed 1108:
+
+- `Minimize` and `Maximize` of unbounded functions with quadratic variables
+  give a witness (`{x -> -12/5, y -> -Infinity}`), and not `Indeterminate`.
+- `PowerMod[3, 1/4, 11]` is 7 in WL, and `PowerMod[3, 1/4, 11]` in Woxi.
+- `FrobeniusReduce` of matrices with symbolic or irrational entries.
+- `SubresultantPolynomials` with fractional coefficients modulo a prime.
+- `CenteredInterval` prints its internal mantissas and exponents.
+- `HazardFunction[UniformSumDistribution[3], x]` stays unevaluated.
+- `ConfirmBy` with one argument gives a `Failure`.
+- `FindDistributionParameters` with functions of parameters (`Log[z]`, `s^2`)
+  does not solve for the parameter.
+- `FunctionDomain[Sqrt[a - x^2], x]` includes the condition `a >= 0`.
+- `AsymptoticLess[x^a, x^9, x -> Infinity]` with a symbolic exponent.
+- `NSolve` and `Reduce` report `bdomv` before `ivar`.
+- `RSolve::dvnoarg`, `DSolve::deqx`, `FactorList::bmod`, `Tabular::ndata` and
+  `AdjacencyGraph::matsq`.
+- `k = 2.5; k[1][2] := 2` is refused with `SetDelayed::write`.
+- `Collect[series, x]` keeps a series in another variable.
+- `ProductLog[-1., 2]` stays unevaluated.
+
+Found with seed 1109:
+
+- `Pi`, `E` and `I` as iterators (`Table[Pi, {Pi, 1, 3}]` is `{1, 2, 3}`).
+- `FactorList` gives a factor with an irrational constant term the sign that
+  makes the constant positive: `FactorList[x^3 - Sqrt[2]]` is
+  `{{-1, 1}, {Sqrt[2] - x^3, 1}}`.
+- `Product[(k - 3)/k, {k, 1, n}]` is `Pochhammer[-2, n]/Gamma[1 + n]`.
+- `CorrelationFunction` and `CovarianceFunction` of data with symbolic or
+  irrational values.
+- `Simplify[a/(b (1 + Sqrt[2]))]` is `((-1 + Sqrt[2])*a)/b`.
+- `Solve::ifun` is also reported for products with exponentials and for
+  equations of norms, and `Solve[Exp[x] == 3 n + 9, x]` shows
+  `Log[3*(3 + n)]`.
+- `Roots[x, x == 1]` reports `ivar` before `eqn`.
+- `Curl[{-2, 2.5}, {r, t}, "Polar"]` is `0. + 2.5/r`.
+- `MapAt` names the last of the positions that do not exist.
+- `Series[f, x -> x0]` of `Sqrt[x^2]` has the order 7, and `Series[Abs[x],
+  x -> 0]` is `Abs[x]`.
+- `Integrate[Piecewise[…], x]` with conditions on other variables writes
+  disjoint conditions, and stays for a malformed `Piecewise`.
+- `FindShortestTour` breaks ties differently (`{1, 5, 2, 4}`).
+- `BooleanConvert[z && a, "IF"]` takes the variables in order of appearance.
+- `Minimize::objc` and `Minimize::consc` for nonreal constants.
+- `RecurrenceTable` with too few initial conditions stays, and
+  `RecurrenceTable::piarg`.
+- `Table::iterb` is reported twice when the bounds changed by evaluation.
+- `FindRoot::streg` for a starting point outside of the region.
+- `Insphere` of triangles with irrational sides writes other radicals.
+- `EmpiricalDistribution[{1, a} -> {1, 3}]` with symbolic or negative weights.
+- `PadeApproximant[f, {x, a, n}]` around a symbolic point.
+- `FunctionContinuous[{Floor[x], 0 < x < 1}, x]` is `True`.
+- `Dimensions[PermutationCycles[{1}, h]]`, `Nearest[{a, 1}]`,
+  `DSolveValue[eq, y[x, 4], x]`.
+- `Compile[{x}, Do[If[i > x, Return[i]], {i, 5}]][3.]` is the integer 4.
+
+Found with seed 1110:
+
+- `DiscreteAsymptotic[Pochhammer[n, n], n -> Infinity]`.
+- `Integrate` places contents and signs differently for denominators such as
+  `x (x^2 - 2/3)`, and writes partial fractions over a common denominator
+  (`Integrate[x/((x^3 + 1) (x^2 - 12)), x]`).
+- `Integrate[Sec[x] Sin[Sin[x]], x]` stays, and
+  `Integrate[Sec[x] Log[Sin[x]], x]` uses `PolyLog[2, 1 - Sin[x]]`.
+- `Together[…, Extension -> Automatic]` with several variables.
+- `SubresultantPolynomials` with fractional powers.
+- `Factor[2. x^a + 2. x]` is `2.*(1.*x + 1.*x^a)`.
+- `PowerExpand` of the CDF of `BernoulliDistribution` rearranges the
+  `Piecewise`.
+- `NSum::istep` and `NSum::nsnum` for nested sums.
+- `NIntegrate::ilim` returns the integrand as written (`1/x`).
+- `Blend` between exact colors gives reals at the inner positions.
+- `TrigFactor` of sums of two numeric sines, of `Sinh` and `Cosh` with
+  numbers, and `TrigFactor[Sin[1] + Cos[y]]`.
+- `Reduce[x^10 == 4]` lists the roots in another order.
+- `Range::range` is reported again when a part of the call is taken.
+- `ConnectedGraphQ` and `VertexList` accept graphs with invalid vertices.
+- `Mean` of `TruncatedDistribution` and `CensoredDistribution` with symbolic
+  bounds.
+- `TimeSeries::numdate`, `TimeSeries::tsconv` and `EventSeries::numdate`.
+- An unknown name of a character encoding is reported as `Get::noopen`.
+- `Volume::reg` for typeset wrappers such as `Mouseover` and `Button`.
+- `Simplify` multiplies out `-2 (a - b)`, `(1 - x) y` and
+  `-2 (-1 + 2 x) y` (`-2*a + 2*b`, `y - x*y`, `(2 - 4*x)*y`).
+- `FourierSeries[t^3 + t, t, 2]` writes the coefficient at `-2` as
+  `I/4*(1 - 2*Pi^2)`.
+- `AppendTo[a[[2/3]], 9]` sets the part of the part.
+- `Insert` into an association at a list of keys.
+- `Limit[{f[x], g[x]}, x -> 0]` stays as one `Limit`.
+- `SeriesCoefficient[(1 + x)^Pi, {x, 4, n}]` and `JordanReduce` with roots.
+- `Integrate[Log[Sin[x]], {x, 2, Pi}]`.
+
+Found with seed 1111:
+
+- `Reduce` over the integers with parameters: equations such as
+  `x^2 == 2 a`, `2 x == a b`, `a x == b` and `x == a^2 + a` stay, and strict
+  inequalities and `!=` are not parametrized.
+- `FourierCoefficient` of waves with frequencies that are no integers
+  (`Cos[a x]`, `E^x`), of `Abs[x]`, and of `x + Cos[x]`.
+- `FourierCosCoefficient[Cos[x]^2, x, n]` is 0.
+- `NumberFieldDiscriminant` where the powers of the generator are no integral
+  basis (`5^(1/4)`).
+- `N[EllipticK[3], 20]` and `N[EllipticE[3], 20]` have machine precision.
+- `Quantile` of `TruncatedDistribution` and `CensoredDistribution` at a
+  symbolic probability.
+- `HazardFunction` of `TsallisQGaussianDistribution` and of
+  `StudentTDistribution` with a number of degrees of freedom.
+- `Default::notfound`.
+- `MaxLimit` and `MinLimit` of `2/Abs[Sin[x]]` at infinity.
+- `ComplexExpand[Abs[x + I y]^3]` splits the power.
+
+Found with seed 1112:
+
+- `Reduce` of linear systems with parameters: `{x y == a, x z == b}` for
+  `{y, z}` misses the branches for `a == 0`, and
+  `{a x + b y == 1, x - y == 2}` misses `a + b != 0`.
+- `Solve[{x^2 == a, x > 0}, x, Reals]` lists both roots without a condition,
+  and `Solve[x^3 == Pi && x > 0, x]` isn't a `Root` object.
+- `Quantile`, `Median`, `InterquartileRange` and `InverseSurvivalFunction`
+  of `BetaDistribution` and `PERTDistribution` with numbers are `Root`
+  objects.
+- `SurvivalFunction` and `HazardFunction` of `BetaBinomialDistribution`,
+  `HypergeometricDistribution` and `StudentTDistribution` with numbers, and
+  the moments of `BenfordDistribution`, `RiceDistribution` and
+  `UniformSumDistribution` with numbers.
+- `CoxianDistribution`, `HypoexponentialDistribution` and
+  `HyperexponentialDistribution` with equal rates or three and more stages.
+- `CDF[SkewNormalDistribution[0, 1, 1], x]` is written with `Erfc` alone.
+- `Integrate[x^9 Exp[-x^4], x]` is one fraction, and
+  `Integrate[x Exp[-x^4], {x, 0, 1}]` is written with `Erfc`.
+- `FindSequenceFunction` factors some sums only (`(n + 3 n^2)/2` stays).
+
+Found with seed 1113:
+
+- `Reduce` puts the last variable first in alternatives of conjunctions:
+  `(x == 2 && y == 1) || (x == 1 && y == 2)` for `{x, y}` is
+  `(y == 1 && x == 2) || (y == 2 && x == 1)`.
+- `HornerForm[x^2.5]` keeps a unit coefficient, `1.*x^2.5`.
+- `Derivative[1, 0][ArcCos][2 x, y]` ignores the surplus argument.
+- `Integrate[ArcSec[2 x], x]` and the like with a numeric factor stay
+  unevaluated.
+- `Series[Exp[x], {x, 0, 3}] + Series[Sin[x], {x, 0, 3, 2}]` expands the
+  invalid series instead of leaving it.
+- `Factor[x^2/3 + 1, Modulus -> 5]` with fractions stays unevaluated.
+- `Im[Abs[x] Im[y]]` stays unevaluated in Wolfram; Woxi gives 0.
+- `TransitiveClosureGraph` names the graph instead of the edge list in its
+  messages about options.
+- `Sinh`, `Cosh` and `Sin` of `N[19, 0]` have no accurate digit and show
+  as `0``0` in Wolfram.
+
+Found with seed 1114:
+
+- `Factor` over the Gaussian integers: `x^2 + 2 I x - 1` is `(I + x)^2` and
+  `Apart[1/(I x^2 + I)]` splits at `I` and `-I`.
+- `Product[(2 k)!, {k, 1, n}]`, `Product[Gamma[k + 1/2], {k, 1, n}]` and
+  `Product[Binomial[2 k, k], {k, 1, n}]` in terms of `Glaisher`.
+- `Solve` lists repeated roots of systems modulo a prime.
+- `Around` of distributions with symbolic parameters.
+- `Exp[DirectedInfinity[I]]` reports `Infinity::indet`.
+- `HazardFunction` of `MultinomialDistribution` and
+  `NegativeMultinomialDistribution`.
+- `Simplify[2^(2 x + 2)]` is `4^(1 + x)` and `Simplify[Abs[2 x + 2]]` is
+  `2*Abs[1 + x]`.
+- `ApartSquareFree` with a modulus.
+- `Format` as a head inside other expressions: `Length[Format[f[x, y]]]` is 1.
+- `DivideSides` by an inequality reports `DivideSides::ineq`.
+- `2*Sign[12 - 4 I]` is `(3 - I)*Sqrt[2/5]`.
+- `PolynomialExtendedGCD` leaves the coefficients unreduced.
+- `N[TransformationFunction[...], 20]` keeps the function.
+
+Found with seed 1115:
+
+- `Simplify` clears fractions inside a quotient with a numerator or with more
+  terms: `y/(x + 1/x)` is `(x*y)/(1 + x^2)`.
+- `FullSimplify[1. + 3. x + 2. x^2]` is in Horner form, and
+  `FullSimplify[(n + 9)!/n!]` keeps the factorials.
+- `Orthogonalize` and `Normalize` with symbols write the norm with `Abs`.
+- `Inverse[{{1, a}, {3, 4}}]` has `-4 + 3*a` in its denominators, and
+  `Together[(Sqrt[26] - Sqrt[28]) Sqrt[63]]` a minus sign in front.
+- Elements of a product of sparse arrays are stored in the order they are
+  computed in, and parts out of range name the sparse array.
+- `s matrix` with a `SparseArray` `s` of other dimensions reports
+  `Thread::tdlen`.
+- `TrigReduce` of sums with `Tan`, `Cot`, `Sec` or `Csc` puts the powers of
+  the reciprocal function into every term.
+- `Limit` with a complex value rationalizes the denominator:
+  `Limit[1/(1 + Sqrt[x]), x -> -3]` is `(1 - I*Sqrt[3])/4`.
+- `Integrate[Abs[x], {x, -6, Infinity}]` is `Infinity`, and
+  `Integrate[x Sin[x^5], x]` and the like are written with `Gamma`.
+- `CDF` of `TsallisQGaussianDistribution` beyond `q = 1`.
+- `Solve[x^2.5 == 1, x]` reports `Solve::ifun`, and
+  `Solve[Sqrt[2] 6^x == 3, x]` gives the real solution alone.
+- `Reduce[0 < x < 5, y, x]` eliminates `x`.
+- `VectorLess` with the cone `"NonNegativeCone"` compares elements.
+- `E^a 6^a 2^b` is `2^(a + b)*(3*E)^a`: bases with `E` share their numbers.
+- `Series[Sqrt[2] 6^x, {x, 0, 2}]` combines the logarithms.
+- `FourierCoefficient` and `FourierSeries` are linear in what they leave
+  unevaluated.
+- `Likelihood` with symbolic data is a single `Piecewise`.

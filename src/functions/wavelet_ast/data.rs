@@ -579,10 +579,12 @@ pub fn wavelet_transform_ast(
     None => default_wavelet,
   };
   let Some(spec) = parse_discrete_wavelet(&wavelet_expr) else {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      &format!("{fname}::invw: "),
-      &wavelet_expr,
-      " is not a valid wavelet.",
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "{fname}::bdwave: The wavelet specification {{}} cannot be used to \
+         perform {fname}."
+      ),
+      &[&wavelet_expr],
     ));
     return Ok(unevaluated(fname, args));
   };
@@ -719,10 +721,12 @@ pub fn inverse_wavelet_transform_ast(
     Some(w) => (*w).clone(),
   };
   let Some(spec) = parse_discrete_wavelet(&wavelet_expr) else {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      &format!("{fname}::invw: "),
-      &wavelet_expr,
-      " is not a valid wavelet.",
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "{fname}::bdwave: The wavelet specification {{}} cannot be used to \
+         perform {fname}."
+      ),
+      &[&wavelet_expr],
     ));
     return Ok(unevaluated(fname, args));
   };
