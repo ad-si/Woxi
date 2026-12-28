@@ -113,3 +113,93 @@ fn histogram_density_element() {
      {0.2, 2.5, 3.5}, {0.2, 8.5, 9.5}, {0.8, 4.5, 5.5}, {0.4, 5.5, 6.5}}}"
   );
 }
+
+// ChartElementFunction -> "DensityQuantile": the violin polygon crossed by
+// three darkened lines at the quartiles and the median, each no wider
+// than the violin.
+#[test]
+fn density_quantile_element() {
+  assert_eq!(
+    interpret(
+      "g = DistributionChart[{{1, 2, 2, 3, 3, 3, 4, 4, 5, 9}}, \
+       ChartStyle -> RGBColor[1, 0, 0], ChartElementFunction -> \"DensityQuantile\"]; \
+       ls = Cases[g, {RGBColor[r_, _, _], Line[{{x0_, y_}, {x1_, y_}}]} :> {r, y, x1 - x0}, Infinity]; \
+       {Length[Cases[g, _Polygon, Infinity]], ls[[All, ;; 2]], \
+        And @@ Thread[0 < ls[[All, 3]] <= 0.8]}"
+    )
+    .unwrap(),
+    "{1, {{0.7, 2.}, {0.7, 3.}, {0.7, 4.}}, True}"
+  );
+}
+
+// ChartElementFunction -> "LineDensity": the violin drawn as horizontal
+// lines in the fill, symmetric about the dataset's position.
+#[test]
+fn line_density_element() {
+  assert_eq!(
+    interpret(
+      "g = DistributionChart[{{1, 2, 2, 3, 3, 3, 4, 4, 5, 9}, {2, 3, 4}}, \
+       ChartElementFunction -> \"LineDensity\"]; \
+       segs = Cases[g, Line[s_] :> s, Infinity]; \
+       {Length[segs], Length[Cases[g, _Polygon, Infinity]], \
+        Union[Round[Flatten[Map[Mean[#[[All, 1]]] &, segs, {2}]], 0.001] /. x_ /; x == 0 -> 0], \
+        Max[Flatten[Map[#[[2, 1]] - #[[1, 1]] &, segs, {2}]]] == 0.8}"
+    )
+    .unwrap(),
+    "{2, 0, {1., 2.}, True}"
+  );
+}
+
+// ChartElementFunction -> "PointDensity": one point per datum at its
+// value, spread sideways inside the violin.
+#[test]
+fn point_density_element() {
+  assert_eq!(
+    interpret(
+      "g = DistributionChart[{{1, 2, 2, 3, 3, 3, 4, 4, 5, 9}}, \
+       ChartElementFunction -> \"PointDensity\"]; \
+       pts = First[Cases[g, Point[p_] :> p, Infinity]]; \
+       {Length[pts], pts[[All, 2]], Max[Abs[pts[[All, 1]] - 1]] <= 0.4}"
+    )
+    .unwrap(),
+    "{10, {1., 2., 2., 3., 3., 3., 4., 4., 5., 9.}, True}"
+  );
+}
+
+// ChartElementFunction -> "FadingQuantile": a column over the data range
+// shaded fully at the median and fading to white at the ends, with the
+// median marked.
+#[test]
+fn fading_quantile_element() {
+  assert_eq!(
+    interpret(
+      "g = DistributionChart[{{1, 2, 2, 3, 3, 3, 4, 4, 5, 9}}, \
+       ChartStyle -> RGBColor[1, 0, 0], ChartElementFunction -> \"FadingQuantile\"]; \
+       vc = First[Cases[g /. LightDarkSwitched[light_, ___] :> light, \
+         (VertexColors -> c_) :> c, Infinity]]; \
+       {MinMax[Cases[g, Rectangle[{_, a_}, {_, b_}] :> {a, b}, Infinity]], \
+        Min[vc[[All, 2]]] == 0., Max[vc[[All, 2]]] > 0.9, \
+        Cases[g, {RGBColor[r_, _, _], Line[{{_, y_}, _}]} :> {r, y}, Infinity]}"
+    )
+    .unwrap(),
+    "{{1., 9.}, True, True, {{0.7, 3.}}}"
+  );
+}
+
+// ChartElementFunction -> "GlassQuantile": the quantile column with a
+// sheen across its width and the quartile and median lines on top.
+#[test]
+fn glass_quantile_element() {
+  assert_eq!(
+    interpret(
+      "g = DistributionChart[{{1, 2, 2, 3, 3, 3, 4, 4, 5, 9}}, \
+       ChartStyle -> RGBColor[1, 0, 0], ChartElementFunction -> \"GlassQuantile\"]; \
+       vc = First[Cases[g, (VertexColors -> c_) :> c, Infinity]]; \
+       {MinMax[Cases[g, Rectangle[{_, a_}, {_, b_}] :> {a, b}, Infinity]], \
+        Length[vc], Max[vc[[All, 2]]] > 0.5, \
+        Cases[g, {RGBColor[r_, _, _], Line[{{_, y_}, _}]} :> {r, y}, Infinity]}"
+    )
+    .unwrap(),
+    "{{1., 9.}, 8, True, {{0.7, 2.}, {0.7, 3.}, {0.7, 4.}}}"
+  );
+}

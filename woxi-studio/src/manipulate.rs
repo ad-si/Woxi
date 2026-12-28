@@ -7281,6 +7281,50 @@ mod tests {
     assert_eq!(value("s").as_deref(), Some("0"));
   }
 
+  /// A slider and a popup menu fed by `ChartElementData[…]` sit in one
+  /// `Row`; every listed chart element draws its `DistributionChart`.
+  #[test]
+  fn chart_element_popup_drives_distribution_chart() {
+    let code = r#"Manipulate[
+      DistributionChart[{First[RealDigits[N[Sqrt[2], n]]],
+          First[RealDigits[N[1/7, n]]]},
+        ChartElementFunction -> el, ChartStyle -> "Rainbow",
+        ChartLegends -> {"a", "b"}],
+      Row[{Control[{n, 20, 200, 1, Appearance -> "Labeled"}], Spacer[8],
+        Control[{{el, "Density"},
+          ChartElementData["DistributionChart"]}]}],
+      SaveDefinitions -> True]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let el = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "el")
+      .expect("popup control for el");
+    for element in [
+      "Density",
+      "DensityQuantile",
+      "FadingQuantile",
+      "GlassQuantile",
+      "HistogramDensity",
+      "LineDensity",
+      "PointDensity",
+      "Quantile",
+      "SmoothDensity",
+    ] {
+      state.controls[el].set_current_from_code(&format!("\"{element}\""));
+      assert_eq!(state.controls[el].current_code(), format!("\"{element}\""));
+      state.reevaluate();
+      assert_eq!(state.error, None, "{element}");
+      assert!(
+        state.graphics_handle.is_some(),
+        "{element} must render, got text {:?}",
+        state.text_output
+      );
+    }
+  }
+
   /// A control name that the Initialization uses as a pattern variable of
   /// an immediate definition inside a `{…}` list (`fz[x_, z_] = D[…, z]`)
   /// stays a local symbol there: binding it to the control's value made
