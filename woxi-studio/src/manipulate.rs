@@ -18236,10 +18236,25 @@ mod repeated_option_tests {
          {{n, 40}, 1, 50, 1}, ContentSize -> {300, 200}]",
     );
     assert!(svg.contains(">Positions<"), "{svg}");
-    assert!(svg.contains("{{1, 2}, {2, 3},"), "{svg}");
-    assert!(svg.contains("{40, 41}}"), "{svg}");
-    let lines = svg.matches("<text").count();
-    assert!(lines > 3, "the list spans too few lines: {svg}");
+    // The list is typeset token by token, each in its own text element.
+    let drawn: String = svg
+      .split("<text")
+      .skip(1)
+      .filter_map(|t| t.split_once('>')?.1.split_once("</text>"))
+      .map(|(token, _)| token.trim())
+      .collect();
+    assert!(drawn.contains("{{1,2},{2,3},"), "{drawn}");
+    assert!(drawn.contains("{40,41}}"), "{drawn}");
+    // A 14-point line is under 20 px high, so the list's own box shows how
+    // many lines it was broken into.
+    let height: f64 = svg
+      .split("<svg")
+      .nth(2)
+      .and_then(|list| list.split(" height=\"").nth(1))
+      .and_then(|h| h.split('"').next())
+      .and_then(|h| h.parse().ok())
+      .expect("the list has a box of its own");
+    assert!(height > 60.0, "the list spans too few lines: {svg}");
   }
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a
