@@ -92813,6 +92813,28 @@ mod wl_table_layout {
   }
 
   #[test]
+  fn traditional_form_parentheses_stay_plain_around_stacked_scripts() {
+    // A base carrying both a subscript and a superscript (`S_w^2`) is no
+    // reason to stretch the parentheses around it, alone or inside a
+    // fraction set in text; the plain glyphs stay.
+    for code in [
+      "ExportString[TraditionalForm[HoldForm[2 (S^2 + Subscript[S, w]^2)]], \"SVG\"]",
+      "ExportString[TraditionalForm[HoldForm[(Subscript[x, 1]^2 + Subscript[y, 2]^3) (a + Subscript[b, c]^2)]], \"SVG\"]",
+      "ExportString[Text[Grid[{{TraditionalForm[a/(2 (S^2 + Subscript[S, w]^2))]}}]], \"SVG\"]",
+    ] {
+      let svg = interpret(code).unwrap();
+      assert!(svg.contains(">(<") && svg.contains(">)<"), "{code}: {svg}");
+      assert!(!svg.contains("<path d=\"M "), "{code}: {svg}");
+    }
+    // A fraction under a superscript still stretches them.
+    let svg = interpret(
+      "ExportString[TraditionalForm[HoldForm[(a/b + 1)^2]], \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(svg.matches("<path d=\"M ").count(), 2, "{svg}");
+  }
+
+  #[test]
   fn traditional_form_exponential_e_and_imaginary_i_are_double_struck() {
     // Wolfram draws `ⅇ` and `ⅈ` double-struck; the letters are outlined in
     // the heavy weight, upright.
