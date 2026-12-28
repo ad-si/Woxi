@@ -81260,6 +81260,34 @@ mod color_data_indexed {
     );
   }
 
+  // A `Locator[Dynamic[p, setter]]` wrapped in a `Tooltip` (whose label is
+  // itself `Dynamic`) stays a live handle: the label's `Dynamic` is read,
+  // the locator's position is not, so its setter still reaches the widget.
+  #[test]
+  fn locator_inside_tooltip_keeps_its_handle() {
+    clear_state();
+    interpret("p = {1, 2}").unwrap();
+    for locator in [
+      "Locator[Dynamic[p, (p = #1) &]]",
+      "Locator[Dynamic[Null; p, (p = #1) &], \
+       Graphics[Disk[], ImageSize -> 10]]",
+    ] {
+      let svg = export_svg(&format!(
+        "Graphics[{{Point[{{0, 0}}], Tooltip[{locator}, \
+         Dynamic[\"p = \" <> ToString[p]]]}}, PlotRange -> 5]"
+      ));
+      assert!(
+        svg.contains("<g id=\"woxi-loc-"),
+        "a handle group for {locator}: {svg}"
+      );
+      // The label shows the current value: "p = {1, 2}" hex-encoded.
+      assert!(
+        svg.contains("<g id=\"woxi-tip-70203d207b312c20327d\""),
+        "a tooltip with the current label for {locator}: {svg}"
+      );
+    }
+  }
+
   // A ranged Manipulate Locator (`{{p, init}, pmin, pmax, Locator}`) is
   // drawn as a draggable `Locator[Dynamic[p, setter]]` whose setter keeps
   // the point inside the corners' box — a range with equal y corners only
