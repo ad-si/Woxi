@@ -2,6 +2,13 @@
 
 # Unreleased
 
+- `Graph` accepts edges annotated with `Tooltip` or `Style`
+    (`Graph[{Tooltip[1 -> 2, "tip"]}]`) as it does `Labeled` ones, shows the
+    tip on hovering the edge, and `EdgeList`, `VertexDegree`,
+    `AdjacencyMatrix` and the other graph queries see the bare edges.
+- `VertexShapeFunction` draws the `"Concave…"`, `"Rounded…"`, trapezoid,
+    `"Pentagon"`, `"Octagon"` and `"Rectangle"` shapes, which used to fall
+    back to a disk.
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)
