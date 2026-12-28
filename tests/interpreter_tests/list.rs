@@ -27055,6 +27055,37 @@ mod combinatorica_random_graph {
   }
 
   #[test]
+  fn combinatorica_rooted_embedding_hangs_the_tree_from_its_root() {
+    // The root's interval [-3, 3] (3 = Ceiling[Sqrt[6]]) is split evenly
+    // among its children, each placed at the middle of its share one
+    // level further down.
+    assert_eq!(
+      interpret(
+        "Needs[\"Combinatorica`\"]; t = CodeToLabeledTree[{3, 3, 4, 1}]; \
+         {Vertices[RootedEmbedding[t, 1]], Vertices[RootedEmbedding[t]], \
+          Vertices[RootedEmbedding[t, 3]], Edges[RootedEmbedding[t, 3]] == Edges[t]}"
+      )
+      .unwrap(),
+      "{{{0, 0}, {-9/4, -3}, {-3/2, -2}, {-3/2, -1}, {-3/4, -3}, {3/2, -1}}, \
+       {{0, 0}, {-9/4, -3}, {-3/2, -2}, {-3/2, -1}, {-3/4, -3}, {3/2, -1}}, \
+       {{0, -2}, {-2, -1}, {0, 0}, {0, -1}, {2, -1}, {0, -3}}, True}"
+    );
+  }
+
+  #[test]
+  fn combinatorica_rooted_embedding_keeps_unreachable_vertices_at_the_root() {
+    assert_eq!(
+      interpret(
+        "Needs[\"Combinatorica`\"]; \
+         {Vertices[RootedEmbedding[FromUnorderedPairs[{{1, 2}, {3, 4}}], 2]], \
+          Head[RootedEmbedding[CodeToLabeledTree[{1}], 4]]}"
+      )
+      .unwrap(),
+      "{{{0, -1}, {0, 0}, {0, 0}, {0, 0}}, RootedEmbedding}"
+    );
+  }
+
+  #[test]
   fn combinatorica_random_tree_is_a_radially_embedded_tree() {
     // Every size gives a connected graph on n vertices with n - 1 edges,
     // laid out radially around vertex 1 at the origin.

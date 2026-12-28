@@ -11233,6 +11233,14 @@ symbol exists, a bare `RandomTree` read with the package on `$ContextPath`
 names it, as for any package symbol shadowing a built-in; Woxi prints no
 `RandomTree::shdw` when it is created.
 
+`Combinatorica`RootedEmbedding[g, v]` hangs the graph from `v` breadth first:
+the root owns the interval `[-Ceiling[Sqrt[n]], Ceiling[Sqrt[n]]]`, each vertex
+splits its interval evenly among its unvisited neighbors (in increasing order),
+and a vertex at depth `d` sits at its interval's middle with `y = -d`, in exact
+rationals. Vertices the root cannot reach stay at `{0, 0}`. The split rule,
+exactness and handling of unreachable vertices are reconstructed, not checked
+against the package.
+
 The coordinates of `PolyhedronData[{"Dodecahedron", "C3"}, …]` are
 wolframscript's own exact forms (verified). Its `"Name"`, `"StandardName"` and other non-geometric properties are
 those of the plain `"Dodecahedron"`, and orientations of other solids are not

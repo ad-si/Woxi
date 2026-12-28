@@ -2276,8 +2276,8 @@ fn evaluate_function_call_ast_inner(
     // Only `Combinatorica`RandomTree` spelled out — after which the bare
     // name reads as the package's symbol — is the package's tree.)
     "CompleteGraph" | "EmptyGraph" | "GridGraph" | "InduceSubgraph"
-    | "ListGraphs" | "CodeToLabeledTree" | "RadialEmbedding" | "ConnectedQ"
-    | "BooleanAlgebra" | "Cycle"
+    | "ListGraphs" | "CodeToLabeledTree" | "RadialEmbedding"
+    | "RootedEmbedding" | "ConnectedQ" | "BooleanAlgebra" | "Cycle"
       if combinatorica_active() =>
     {
       match name {
@@ -2289,6 +2289,7 @@ fn evaluate_function_call_ast_inner(
         "ListGraphs" => "Combinatorica`ListGraphs",
         "CodeToLabeledTree" => "Combinatorica`CodeToLabeledTree",
         "RadialEmbedding" => "Combinatorica`RadialEmbedding",
+        "RootedEmbedding" => "Combinatorica`RootedEmbedding",
         "BooleanAlgebra" => "Combinatorica`BooleanAlgebra",
         _ => "Combinatorica`ConnectedQ",
       }

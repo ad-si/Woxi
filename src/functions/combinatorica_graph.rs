@@ -1185,6 +1185,85 @@ fn radial_embedding(args: &[Expr]) -> Option<Expr> {
   Some(crate::helpers::call(GRAPH, parts))
 }
 
+/// `RootedEmbedding[g, v]`: the graph drawn as a tree hanging from `v`.
+/// Breadth first from the root, every vertex owns a horizontal interval
+/// (the root `[-c, c]` with `c = Ceiling[Sqrt[n]]`) that is split evenly
+/// among its unvisited neighbors in increasing order; a vertex sits at
+/// the middle of its interval, `d` units below the root at depth `d`.
+/// Vertices the root cannot reach keep the root's interval at depth 0.
+fn rooted_points(g: &CGraph, root: usize) -> Vec<(Expr, Expr)> {
+  use crate::functions::math_ast::make_rational;
+  let adj = g.adjacency();
+  let c = (g.n as f64).sqrt().ceil() as i128;
+  // Intervals as exact rationals: (left numerator, width numerator, den).
+  let mut interval = vec![(-c, 2 * c, 1i128); g.n];
+  let mut depth = vec![0i128; g.n];
+  let mut placed = vec![false; g.n];
+  placed[root] = true;
+  let mut queue = std::collections::VecDeque::from([root]);
+  while let Some(v) = queue.pop_front() {
+    let new: Vec<usize> =
+      adj[v].iter().copied().filter(|&w| !placed[w]).collect();
+    let k = new.len() as i128;
+    let (left, width, den) = interval[v];
+    for (i, &w) in new.iter().enumerate() {
+      let i = i as i128;
+      let (l, wd, d) = (left * k + width * i, width, den * k);
+      let gc = gcd(gcd(l.abs(), wd.abs()), d).max(1);
+      interval[w] = (l / gc, wd / gc, d / gc);
+      depth[w] = depth[v] + 1;
+      placed[w] = true;
+    }
+    queue.extend(new);
+  }
+  interval
+    .iter()
+    .zip(&depth)
+    .map(|(&(l, wd, d), &dep)| {
+      (make_rational(2 * l + wd, 2 * d), Expr::Integer(-dep))
+    })
+    .collect()
+}
+
+fn rooted_embedding(args: &[Expr]) -> Option<Expr> {
+  let (graph, root) = match args {
+    [g] => (g, 0),
+    [g, Expr::Integer(v)] if *v >= 1 => (g, (*v - 1) as usize),
+    _ => return None,
+  };
+  let g = CGraph::parse(graph)?;
+  if root >= g.n {
+    return None;
+  }
+  let Expr::FunctionCall { args: gargs, .. } = graph else {
+    return None;
+  };
+  let Expr::List(old) = &gargs[1] else {
+    return None;
+  };
+  let mut parts = gargs.to_vec();
+  parts[1] = Expr::List(
+    rooted_points(&g, root)
+      .into_iter()
+      .enumerate()
+      .map(|(i, (x, y))| {
+        let point = Expr::List(vec![x, y].into());
+        // Keep each vertex's own options after its new coordinates.
+        match old.get(i) {
+          Some(Expr::List(entry)) if !entry.is_empty() => {
+            let mut entry = entry.to_vec();
+            entry[0] = point;
+            Expr::List(entry.into())
+          }
+          _ => Expr::List(vec![point].into()),
+        }
+      })
+      .collect::<Vec<_>>()
+      .into(),
+  );
+  Some(crate::helpers::call(GRAPH, parts))
+}
+
 /// Radial coordinates keep the center's exact `{0, 0}`; every other vertex
 /// is a machine pair.
 fn radial_vertices(points: &[(f64, f64)], center: usize) -> Expr {
@@ -1324,6 +1403,9 @@ fn evaluate(name: &str, args: &[Expr]) -> Option<Expr> {
   }
   if name == "Combinatorica`RadialEmbedding" {
     return radial_embedding(args);
+  }
+  if name == "Combinatorica`RootedEmbedding" {
+    return rooted_embedding(args);
   }
   if name == "Combinatorica`RandomTree" {
     return random_tree(args);

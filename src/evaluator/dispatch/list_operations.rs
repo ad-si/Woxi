@@ -4173,6 +4173,7 @@ pub fn dispatch_list_operations(
     | "Combinatorica`CodeToLabeledTree"
     | "Combinatorica`RandomTree"
     | "Combinatorica`RadialEmbedding"
+    | "Combinatorica`RootedEmbedding"
     | "Combinatorica`ConnectedQ"
     | "Combinatorica`Vertices"
     | "Combinatorica`AllPairsShortestPath"
