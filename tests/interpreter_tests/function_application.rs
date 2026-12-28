@@ -1320,8 +1320,96 @@ mod named_function_arity_check {
       interpret("x = 1; f = Function[Null, x = x + 1]; f[]; x").unwrap(),
       "2"
     );
-    // Extra arguments are ignored, same as `Function[{}, body][args...]`.
+    // Arguments without a slot are ignored.
     assert_eq!(interpret("Function[Null, 42][1, 2, 3]").unwrap(), "42");
+  }
+
+  /// `Function[Null, body, attrs]` fills the slots of `body` like `body &`.
+  #[test]
+  fn function_with_null_params_fills_slots() {
+    for (input, expected) in [
+      ("Function[Null, # + 1][2]", "3"),
+      ("Function[Null, Hold[##]][1 + 1, 2, 3]", "Hold[2, 2, 3]"),
+      (
+        "Function[Null, Hold[##], HoldAll][1 + 1, 2, 3]",
+        "Hold[1 + 1, 2, 3]",
+      ),
+      (
+        "Function[Null, Hold[#2], HoldAll][1 + 1, 2 + 2]",
+        "Hold[2 + 2]",
+      ),
+      (
+        "Function[Null, Hold[#1, #2], HoldFirst][1 + 1, 2 + 2]",
+        "Hold[1 + 1, 4]",
+      ),
+      (
+        "Function[Null, Hold[#1, #2], HoldRest][1 + 1, 2 + 2]",
+        "Hold[2, 2 + 2]",
+      ),
+      (
+        "Function[Null, Hold[##2], {HoldAll}][1 + 1, 2 + 2, 3 + 3]",
+        "Hold[2 + 2, 3 + 3]",
+      ),
+      ("Function[Null, Hold[##], HoldAll][]", "Hold[]"),
+      (
+        "Function[Null, Hold[##], Listable][{1, 2}, {3, 4}]",
+        "{Hold[1, 3], Hold[2, 4]}",
+      ),
+      (
+        "Function[Null, Hold[##], HoldAll][1 + 1, Sequence[2, 3]]",
+        "Hold[1 + 1, 2, 3]",
+      ),
+      (
+        "Function[Null, Hold[##], HoldAll] @@ Hold[1 + 1, 2 + 2]",
+        "Hold[1 + 1, 2 + 2]",
+      ),
+      (
+        "Function[Null, Hold[#], HoldAll] /@ {1 + 1, 2}",
+        "{Hold[2], Hold[2]}",
+      ),
+      ("Function[Null, If[# < 1, 1, # #0[# - 1]]][4]", "24"),
+      (
+        "Function[Null, If[# < 1, 1, # #0[# - 1]], HoldFirst][4]",
+        "24",
+      ),
+      ("Function[Null, #a][<|\"a\" -> 1|>]", "1"),
+      ("Select[{1, 2, 3}, Function[Null, # > 1]]", "{2, 3}"),
+      ("Fold[Function[Null, #1 + #2], 0, {1, 2, 3}]", "6"),
+      (
+        "Function[Null, Hold[#], HoldAll][Unevaluated[1 + 1]]",
+        "Hold[1 + 1]",
+      ),
+      ("Array[Function[Null, #1 + #2], {2, 2}]", "{{2, 3}, {3, 4}}"),
+      // `{}` is no parameters, and leaves the slots alone.
+      ("Function[{}, # + 1][2]", "1 + #1"),
+      ("Function[{}, Hold[##], HoldAll][1, 2]", "Hold[##1]"),
+      ("Function[Null, #] === Function[{}, #]", "False"),
+      ("Function[Null, #] === (# &)", "False"),
+      ("{Function[Null, #][[1]]}", "{Null}"),
+      ("Function[Null, # + 1]", "Function[Null, #1 + 1]"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  /// The slots of a nested `Function[body]` or `Function[Null, body]` are its
+  /// own; those of one with parameters belong to the function around it.
+  #[test]
+  fn nested_slot_functions_keep_their_slots() {
+    for (input, expected) in [
+      ("(Function[# + 1][5] + #) &[1]", "7"),
+      ("(Function[Null, # + 1][5] + #) &[1]", "7"),
+      ("(Function[Null, # + 1, HoldAll][5] + #) &[1]", "7"),
+      ("Function[Null, #^2 & /@ {##}, HoldAll][2, 3]", "{4, 9}"),
+      (
+        "Function[Null, Function[x, Hold[x, #], HoldAll][3 + 3], HoldAll]\
+         [1 + 1]",
+        "Hold[3 + 3, 1 + 1]",
+      ),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
   }
 
   /// A Command-pattern factory returning an Association of `Function[Null,
