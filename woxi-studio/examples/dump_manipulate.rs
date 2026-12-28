@@ -43,7 +43,8 @@
 //! the control panel once (opening the closed sections) before dumping.
 //! Set `PRESS_BUTTONS=1` to press every control-panel button in turn, or
 //! `PRESS_BUTTONS="Solve,Reset"` to press only the buttons with those labels;
-//! the variables are dumped after each press.
+//! the variables (and, with `svg-out-dir`, the picture as
+//! `widget-<n>-button-<k>.svg`) are dumped after each press.
 //! Set `REFRESH_TICKS=40` alongside `PRESS_BUTTONS` to then fire the app's
 //! timer that many times, re-running a body that keeps itself going; the
 //! variables (and, with `svg-out-dir`, the picture as
@@ -540,8 +541,8 @@ fn main() {
             })
             .collect()
         };
-        for a in actions {
-          st.apply_button_action(&a);
+        for (k, a) in actions.iter().enumerate() {
+          st.apply_button_action(a);
           println!(
             "after `{a}`: graphics={} text={:?} error={:?}",
             st.graphics_handle.is_some(),
@@ -550,6 +551,14 @@ fn main() {
           );
           for (n, v) in &st.state {
             println!("  {n} = {v}");
+          }
+          if let Some(dir) = &svg_out_dir
+            && let Some(handle) = &st.graphics_handle
+            && let iced::advanced::svg::Data::Bytes(bytes) = handle.data()
+          {
+            let out = dir.join(format!("widget-{widget_count}-button-{k}.svg"));
+            std::fs::write(&out, bytes).expect("write svg");
+            println!("wrote {}", out.display());
           }
           // An action that paused shows its remaining steps on the timer;
           // fast-forward through them, dumping the variables of each.
