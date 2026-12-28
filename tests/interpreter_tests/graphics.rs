@@ -54450,6 +54450,51 @@ mod graphics_list {
     }
   }
 
+  // `ToString[ScientificForm[x, n], TraditionalForm]` is a string of
+  // TraditionalForm boxes too, so a label joined from it sets the exponent
+  // inline. Regression: it was the two-line OutputForm text, which put the
+  // exponent on a line of its own above the mantissa.
+  #[test]
+  fn traditional_form_boxes_of_exponent_forms() {
+    clear_state();
+    for (form, x, mantissa, exponent) in [
+      ("ScientificForm", "0.00144123", "1.44", "-3"),
+      ("EngineeringForm", "12345.6", "12.3", "3"),
+    ] {
+      assert_eq!(
+        interpret(&format!(
+          "ToString[{form}[{x}, 3], TraditionalForm] === \
+           ToString[TraditionalForm[{form}[{x}, 3]]]"
+        ))
+        .unwrap(),
+        "True",
+        "{form}"
+      );
+      assert_eq!(
+        interpret(&format!("ToString[{form}[{x}, 3], TraditionalForm]"))
+          .unwrap(),
+        format!(
+          "DisplayForm[FormBox[TagBox[InterpretationBox[StyleBox[RowBox[{{\
+           \"{mantissa}\", \u{d7}, SuperscriptBox[10, \"{exponent}\"]}}], \
+           ShowStringCharacters -> False], {x}, AutoDelete -> True], \
+           {form}[#1, 3] & ], TraditionalForm]]"
+        )
+      );
+      let svg = interpret(&format!(
+        "ExportString[Graphics[{{}}, PlotLabel -> \"m = \" <> \
+         ToString[{form}[{x}, 3], TraditionalForm]], \"SVG\"]"
+      ))
+      .unwrap();
+      assert!(
+        svg.contains(&format!(
+          "m = {mantissa}\u{d7}10<tspan baseline-shift=\"super\" \
+           font-size=\"70%\">{exponent}</tspan></text>"
+        )),
+        "{form}: {svg}"
+      );
+    }
+  }
+
   // `OpenerView[{label, content}]` in a layout draws its disclosure
   // triangle and label, with the content below only while it is open.
   // Regression: it was printed as its source text.
