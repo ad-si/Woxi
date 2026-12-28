@@ -1591,7 +1591,8 @@ pub fn contains_only_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       } = r
         && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "SameTest")
       {
-        return Some((**replacement).clone());
+        return super::set_operations::non_default_same_test(replacement)
+          .cloned();
       }
     }
     None

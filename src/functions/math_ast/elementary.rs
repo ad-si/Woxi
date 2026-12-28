@@ -2106,6 +2106,36 @@ pub enum NumericSign {
   Undecidable,
 }
 
+/// Sign of an integer or a fraction, read off its numerator.
+fn exact_number_sign(expr: &Expr) -> Option<i8> {
+  use num_traits::Signed;
+  match expr {
+    Expr::Integer(n) => Some(n.signum() as i8),
+    Expr::BigInteger(n) => Some(if n.is_negative() {
+      -1
+    } else {
+      i8::from(n.is_positive())
+    }),
+    Expr::FunctionCall { name, args }
+      if name == "Rational" && args.len() == 2 =>
+    {
+      let den = exact_number_sign(&args[1])?;
+      Some(exact_number_sign(&args[0])? * den)
+    }
+    _ => None,
+  }
+}
+
+/// Whether a real number is at least zero; `None` for what is no real number
+/// or cannot be told from zero.
+fn is_nonnegative_number(expr: &Expr) -> Option<bool> {
+  match numeric_real_sign(expr) {
+    Some(NumericSign::Known(sign)) => Some(sign >= 0),
+    Some(NumericSign::Undecidable) => None,
+    None => try_eval_to_f64(expr).filter(|v| !v.is_nan()).map(|v| v >= 0.0),
+  }
+}
+
 /// Sign of a real numeric expression, or `None` when it has no machine value.
 ///
 /// An exact expression whose machine value is tiny next to its terms
@@ -2130,6 +2160,10 @@ pub fn numeric_real_sign(expr: &Expr) -> Option<NumericSign> {
       },
     ));
   }
+  // So is an exact number's (`-1/10^400`).
+  if let Some(sign) = exact_number_sign(expr) {
+    return Some(NumericSign::Known(sign));
+  }
   let approx = try_eval_to_f64(expr)?;
   if !approx.is_finite() {
     return None;
@@ -2138,6 +2172,15 @@ pub fn numeric_real_sign(expr: &Expr) -> Option<NumericSign> {
     |v: f64| NumericSign::Known(v.partial_cmp(&0.0).map_or(0, |o| o as i8));
   if crate::functions::predicate_ast::contains_real_literal(expr) {
     return Some(sign_of(approx));
+  }
+  // An exact value too small for a machine number (`-E^-1000`).
+  if approx == 0.0
+    && let Ok(mut cc) = crate::functions::math_ast::numerical::astro_consts()
+    && let Ok(v) = expr_to_bigfloat(expr, 128, RoundingMode::ToEven, &mut cc)
+    && !v.is_zero()
+    && v.exponent().is_some_and(|e| e < -1000)
+  {
+    return Some(NumericSign::Known(if v.is_negative() { -1 } else { 1 }));
   }
   let scale = cancellation_scale(expr).max(approx.abs());
   // Every term exactly 0, or nothing cancels.
@@ -5162,9 +5205,9 @@ pub fn unit_step_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() > 1 {
     let mut remaining: Vec<Expr> = Vec::new();
     for arg in args {
-      match try_eval_to_f64(arg) {
-        Some(v) if v < 0.0 => return Ok(Expr::Integer(0)),
-        Some(_) => {} // >= 0: contributes 1, drop it
+      match is_nonnegative_number(arg) {
+        Some(false) => return Ok(Expr::Integer(0)),
+        Some(true) => {} // contributes 1, drop it
         None => {
           let s = expr_to_string(arg);
           if !remaining.iter().any(|e| expr_to_string(e) == s) {
@@ -5236,9 +5279,8 @@ pub fn unit_step_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     // Exact rationals and real-valued symbolic numerics (Sqrt[2] - 2, …):
     // UnitStep[x] = 1 for x >= 0, else 0.
-    other => match try_eval_to_f64(other) {
-      Some(v) if v >= 0.0 => Ok(Expr::Integer(1)),
-      Some(_) => Ok(Expr::Integer(0)),
+    other => match is_nonnegative_number(other) {
+      Some(nonnegative) => Ok(Expr::Integer(i128::from(nonnegative))),
       None => Ok(unevaluated("UnitStep", args)),
     },
   }
@@ -5330,9 +5372,11 @@ pub fn heaviside_theta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::Identifier(name) if name == "Infinity" => Ok(Expr::Integer(1)),
     // Exact rationals and real-valued symbolic numerics (Sqrt[2] - 2, …):
     // HeavisideTheta[x] = 1 for x > 0, 0 for x < 0, and stays unevaluated at 0.
-    other => match try_eval_to_f64(other) {
-      Some(v) if v > 0.0 => Ok(Expr::Integer(1)),
-      Some(v) if v < 0.0 => Ok(Expr::Integer(0)),
+    other => match (numeric_real_sign(other), try_eval_to_f64(other)) {
+      (Some(NumericSign::Known(1)), _) => Ok(Expr::Integer(1)),
+      (Some(NumericSign::Known(-1)), _) => Ok(Expr::Integer(0)),
+      (None, Some(v)) if v > 0.0 => Ok(Expr::Integer(1)),
+      (None, Some(v)) if v < 0.0 => Ok(Expr::Integer(0)),
       _ => Ok(unevaluated("HeavisideTheta", args)),
     },
   }

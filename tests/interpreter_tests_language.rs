@@ -68,6 +68,7 @@ mod interpreter_tests {
   mod patterns;
   mod rosetta_script_fixes;
   mod sockets;
+  mod silently_wrong_results;
   mod syntax;
   mod zmq_sockets;
 }

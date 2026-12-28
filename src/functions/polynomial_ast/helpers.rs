@@ -307,9 +307,13 @@ pub fn is_exact_numeric_zero(e: &Expr) -> bool {
   crate::evaluator::evaluate_expr_to_expr(&n)
     .ok()
     .and_then(|v| {
-      crate::functions::math_ast::try_extract_complex_float(&v).or_else(|| {
-        crate::functions::math_ast::try_eval_to_f64(&v).map(|r| (r, 0.0))
-      })
+      crate::functions::math_ast::try_extract_complex_float(&v)
+        .or_else(|| {
+          crate::functions::list_helpers_ast::expr_to_complex_parts(&v)
+        })
+        .or_else(|| {
+          crate::functions::math_ast::try_eval_to_f64(&v).map(|r| (r, 0.0))
+        })
     })
     .is_some_and(|(re, im)| re.abs() + im.abs() < 1e-30)
 }

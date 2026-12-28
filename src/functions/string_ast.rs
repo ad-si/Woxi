@@ -11824,7 +11824,10 @@ pub fn to_expression_ast_as(
           Ok(value) => last = value,
           Err(InterpreterError::GotoSignal(tag)) => {
             match crate::evaluator::find_label_index(&statements, &tag) {
-              Some(label) => index = label + 1,
+              Some(label) => {
+                last = null_expr();
+                index = label + 1;
+              }
               None => return Err(InterpreterError::GotoSignal(tag)),
             }
           }

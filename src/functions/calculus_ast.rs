@@ -1622,6 +1622,78 @@ fn definite_by_antiderivative(
     if antiderivative_is_contradicted(&args[0], &antideriv, var) {
       return Ok(unevaluated("Integrate", args));
     }
+    // Along the whole line each logarithm of a `RootSum` turns by half a
+    // circle, which its limits at the ends do not show. Folded onto the
+    // positive half none of them crosses its cut.
+    if is_negative_infinity(lo)
+      && is_infinity(hi)
+      && expr_contains_head(&antideriv, "RootSum")
+    {
+      let mirrored = crate::syntax::substitute_variable(
+        &args[0],
+        var,
+        &neg(id_expr(var)),
+      );
+      let folded = crate::evaluator::evaluate_function_call_ast(
+        "Together",
+        &[plus2(args[0].clone(), mirrored)],
+      )?;
+      let value = crate::evaluator::evaluate_expr_to_expr(&call(
+        "Integrate",
+        vec![
+          folded,
+          Expr::List(
+            vec![id_expr(var), Expr::Integer(0), hi.clone()].into(),
+          ),
+        ],
+      ))?;
+      return Ok(if expr_contains_head(&value, "Integrate") {
+        unevaluated("Integrate", args)
+      } else {
+        value
+      });
+    }
+    // Between symbolic ends `-a` and `a` a pole at 0 cannot be seen in the
+    // antiderivative; the two sides are taken together instead.
+    if crate::functions::integrate_poles::options().principal_value
+      && bound_to_f64(hi).is_none()
+      && !is_infinity(hi)
+      && !is_negative_infinity(hi)
+      && matches!(
+        crate::evaluator::evaluate_expr_to_expr(&plus2(
+          lo.clone(),
+          hi.clone(),
+        ))?,
+        Expr::Integer(0)
+      )
+    {
+      let mirrored = crate::syntax::substitute_variable(
+        &args[0],
+        var,
+        &neg(id_expr(var)),
+      );
+      let folded = crate::evaluator::evaluate_expr_to_expr(&call1(
+        "Simplify",
+        plus2(args[0].clone(), mirrored),
+      ))?;
+      if matches!(folded, Expr::Integer(0)) {
+        return Ok(folded);
+      }
+      let value = crate::evaluator::evaluate_expr_to_expr(&call(
+        "Integrate",
+        vec![
+          folded,
+          Expr::List(
+            vec![id_expr(var), Expr::Integer(0), hi.clone()].into(),
+          ),
+        ],
+      ))?;
+      return Ok(if expr_contains_head(&value, "Integrate") {
+        unevaluated("Integrate", args)
+      } else {
+        value
+      });
+    }
     // A pole or a jump of the antiderivative inside the range: the
     // integral diverges, or F(hi) - F(lo) misses the jumps.
     use crate::functions::integrate_singular::{
@@ -2767,7 +2839,13 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             )
           };
           let before = reported();
-          let value = definite_integral(args, &var_name, lo, hi)?;
+          let value = along_complex_segment(
+            definite_integral(args, &var_name, lo, hi)?,
+            args,
+            &var_name,
+            lo,
+            hi,
+          );
           if matches!(&value, Expr::FunctionCall { name, args: left }
             if name == "Integrate" && left.len() == args.len())
             && !crate::functions::integrate_poles::options().principal_value
@@ -23465,7 +23543,9 @@ fn limit_strategies(
   // select the wrong branch (e.g. the >= branch instead of the < branch).
   // In that case we fall through to numerical evaluation which correctly
   // approaches from the specified direction.
-  let skip_direct_sub = contains_piecewise(&args[0]);
+  // Nor is there a value where a denominator vanishes without showing it.
+  let skip_direct_sub = contains_piecewise(&args[0])
+    || denominator_vanishes_unseen(&args[0], &var_name, &point);
 
   // Strategy: try direct substitution first.
   // Suppress messages during trial substitution (e.g. Power::infy for Sin[x]/x at x=0)
@@ -28455,7 +28535,7 @@ fn detect_gaussian_coefficient(
   crate::evaluator::evaluate_expr_to_expr(&alpha).ok()
 }
 
-/// Build `Sqrt[π/(-α)] · (Erf[hi·Sqrt[-α]] − Erf[lo·Sqrt[-α]]) / 2` as
+/// Build `Sqrt[π]/Sqrt[-α] · (Erf[hi·Sqrt[-α]] − Erf[lo·Sqrt[-α]]) / 2` as
 /// a fully evaluated `Expr`. When `precision` is `Some(p)`, wraps the
 /// result in `N[..., p]` so the output is a `p`-digit BigFloat.
 fn gaussian_closed_form_integral(
@@ -28468,9 +28548,11 @@ fn gaussian_closed_form_integral(
   // evaluation later doesn't suffer f64-to-Real downcasting.
   let neg_alpha = neg(alpha.clone());
   let neg_alpha_eval = crate::evaluator::evaluate_expr_to_expr(&neg_alpha)?;
-  let sqrt_neg_alpha = call1("Sqrt", neg_alpha_eval.clone());
-  let pi_over_neg_alpha = div2(const_expr("Pi"), neg_alpha_eval.clone());
-  let sqrt_pi_over = call1("Sqrt", pi_over_neg_alpha);
+  let sqrt_neg_alpha = call1("Sqrt", neg_alpha_eval);
+  // The same root as in the arguments: `Sqrt[Pi/(-α)]` is on the other
+  // branch for a growing exponential.
+  let sqrt_pi_over =
+    div2(call1("Sqrt", const_expr("Pi")), sqrt_neg_alpha.clone());
 
   let bound_expr = |v: f64| -> Expr {
     // Bounds come in as f64; turn integer-valued ones back into exact
@@ -28496,6 +28578,180 @@ fn gaussian_closed_form_integral(
   // No WorkingPrecision: f64.
   let n_call = call1("N", result_symbolic);
   crate::evaluator::evaluate_expr_to_expr(&n_call)
+}
+
+/// Whether a denominator of `expr` in `var` vanishes at `point` without its
+/// value there being written as 0, as `1 + x^2 + x^4` at `(-1)^(1/3)`.
+/// Substituting the point then gives a value for a function that has none.
+fn denominator_vanishes_unseen(expr: &Expr, var: &str, point: &Expr) -> bool {
+  if matches!(point, Expr::Integer(_) | Expr::Real(_) | Expr::Identifier(_))
+    || !crate::functions::predicate_ast::is_numeric_q(point)
+  {
+    return false;
+  }
+  fn scan(e: &Expr, var: &str, point: &Expr) -> bool {
+    let (base, exponent) = extract_base_exponent(e);
+    let below = match e {
+      Expr::BinaryOp {
+        op: BinaryOperator::Divide,
+        right,
+        ..
+      } => Some(right.as_ref()),
+      _ if crate::functions::math_ast::try_eval_to_f64(&exponent)
+        .is_some_and(|p| p < 0.0) =>
+      {
+        Some(&base)
+      }
+      _ => None,
+    };
+    if let Some(below) = below
+      && !is_constant_wrt(below, var)
+      && crate::evaluator::evaluate_expr_to_expr(
+        &crate::syntax::substitute_variable(below, var, point),
+      )
+      .is_ok_and(|v| {
+        crate::functions::polynomial_ast::is_exact_numeric_zero(&v)
+      })
+    {
+      return true;
+    }
+    crate::syntax::expr_children(e)
+      .into_iter()
+      .any(|c| scan(c, var, point))
+  }
+  scan(expr, var, point)
+}
+
+/// The value of an integral between two complex numbers. An antiderivative
+/// with logarithms jumps where the path crosses (or starts on) the cut of
+/// one; the difference of its values at the ends then misses a multiple of
+/// `2 Pi I`. A value that the quadrature along the path contradicts is
+/// replaced by the one that follows each logarithm continuously.
+fn along_complex_segment(
+  value: Expr,
+  args: &[Expr],
+  var: &str,
+  lo: &Expr,
+  hi: &Expr,
+) -> Expr {
+  let point = |e: &Expr| {
+    crate::functions::list_helpers_ast::expr_to_complex_parts(e).or_else(|| {
+      let n = crate::evaluator::evaluate_expr_to_expr(&call1("N", e.clone()));
+      crate::functions::math_ast::try_extract_complex_float(&n.ok()?)
+    })
+  };
+  let finite = |e: &Expr| {
+    crate::functions::predicate_ast::is_numeric_q(e)
+      .then(|| point(e))
+      .flatten()
+      .filter(|(re, im)| re.is_finite() && im.is_finite())
+  };
+  if expr_contains_head(&value, "Integrate") {
+    return value;
+  }
+  let (Some(a), Some(b)) = (finite(lo), finite(hi)) else {
+    return value;
+  };
+  if a.1 == 0.0 && b.1 == 0.0 {
+    return value;
+  }
+  let as_complex = |e: &Expr| {
+    let n =
+      crate::evaluator::evaluate_expr_to_expr(&call1("N", e.clone())).ok()?;
+    crate::functions::math_ast::try_eval_to_f64(&n)
+      .map(|r| (r, 0.0))
+      .or_else(|| crate::functions::math_ast::try_extract_complex_float(&n))
+      .filter(|(re, im)| re.is_finite() && im.is_finite())
+  };
+  crate::quietly(|| {
+    let ends = |from: (f64, f64), to: (f64, f64)| {
+      let complex = |p: (f64, f64)| {
+        crate::functions::math_ast::build_complex_float_expr(p.0, p.1)
+      };
+      Expr::List(vec![id_expr(var), complex(from), complex(to)].into())
+    };
+    let numeric = nintegrate_ast(&[args[0].clone(), ends(a, b)]);
+    let Some(numeric) = numeric.ok().as_ref().and_then(as_complex) else {
+      return value;
+    };
+    let agrees = |e: &Expr| {
+      as_complex(e).is_none_or(|v| {
+        (v.0 - numeric.0).hypot(v.1 - numeric.1)
+          <= 1e-5 * numeric.0.hypot(numeric.1).max(1.0)
+      })
+    };
+    if agrees(&value) {
+      return value;
+    }
+    let primitive = crate::evaluator::evaluate_expr_to_expr(&call(
+      "Integrate",
+      vec![args[0].clone(), id_expr(var)],
+    ))
+    .ok()
+    .filter(|p| !expr_contains_head(p, "Integrate"));
+    let continued = primitive.and_then(|p| {
+      let at_hi = crate::syntax::substitute_variable(
+        &with_logarithms_followed(&p, var, a, b),
+        var,
+        hi,
+      );
+      let at_lo = crate::syntax::substitute_variable(&p, var, lo);
+      crate::evaluator::evaluate_expr_to_expr(&minus2(at_hi, at_lo)).ok()
+    });
+    continued
+      .filter(|v| as_complex(v).is_some() && agrees(v))
+      .unwrap_or_else(|| unevaluated("Integrate", args))
+  })
+}
+
+/// `primitive` with `2 Pi I n` added to each logarithm in `var`, for the
+/// number `n` of times its argument winds past the cut from `a` to `b`.
+fn with_logarithms_followed(
+  primitive: &Expr,
+  var: &str,
+  a: (f64, f64),
+  b: (f64, f64),
+) -> Expr {
+  use crate::functions::polynomial_ast::complex_numeric::{
+    C, compile_complex_vars,
+  };
+  const STEPS: u32 = 2000;
+  if let Expr::FunctionCall { name, args } = primitive
+    && name == "Log"
+    && args.len() == 1
+    && !is_constant_wrt(&args[0], var)
+    && let Some(argument) = compile_complex_vars(&args[0], &[var.to_string()])
+  {
+    let angle = |k: u32| {
+      let t = f64::from(k) / f64::from(STEPS);
+      let z = C::new(a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1));
+      let u = argument.eval_c(&[z]);
+      // (A negative zero would put a point of the cut below it.)
+      (u.im + 0.0).atan2(u.re)
+    };
+    let turn = 2.0 * std::f64::consts::PI;
+    let mut winding = 0i128;
+    let mut last = angle(0);
+    for k in 1..=STEPS {
+      let next = angle(k);
+      winding -= ((next - last) / turn).round() as i128;
+      last = next;
+    }
+    if winding != 0 {
+      return plus2(
+        primitive.clone(),
+        times(vec![
+          Expr::Integer(2 * winding),
+          id_expr("I"),
+          const_expr("Pi"),
+        ]),
+      );
+    }
+    return primitive.clone();
+  }
+  crate::syntax::map_children(primitive, &|c| {
+    with_logarithms_followed(c, var, a, b)
+  })
 }
 
 /// `` NIntegrate`GaussRuleData[n, MachinePrecision] ``: the `n`-point

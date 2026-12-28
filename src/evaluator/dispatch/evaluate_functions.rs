@@ -9209,8 +9209,36 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     && gargs.len() >= 2
     && let Expr::List(edges) = &gargs[1]
   {
+    // `a <-> b` is the same edge as `b <-> a`, and both kinds of edges have
+    // a shorter spelling (`a -> b` and the two-way rule).
+    let ends = |e: &Expr| -> Option<(bool, String, String)> {
+      let (directed, a, b) = match e {
+        Expr::Rule {
+          pattern,
+          replacement,
+        } => (true, pattern.as_ref(), replacement.as_ref()),
+        Expr::FunctionCall { name, args } if args.len() == 2 => {
+          let directed = match name.as_str() {
+            "DirectedEdge" | "Rule" => true,
+            "UndirectedEdge" | "TwoWayRule" => false,
+            _ => return None,
+          };
+          (directed, &args[0], &args[1])
+        }
+        _ => return None,
+      };
+      let (a, b) = (expr_to_string(a), expr_to_string(b));
+      Some(if directed || a <= b {
+        (directed, a, b)
+      } else {
+        (directed, b, a)
+      })
+    };
     let edge_str = expr_to_string(&args[1]);
-    let found = edges.iter().any(|e| expr_to_string(e) == edge_str);
+    let edge = ends(&args[1]);
+    let found = edges.iter().any(|e| {
+      expr_to_string(e) == edge_str || (edge.is_some() && ends(e) == edge)
+    });
     return Ok(bool_expr(found));
   }
   // What is no graph has no edges.
@@ -16504,72 +16532,33 @@ fn find_graph_isomorphism_impl(
     1
   };
 
-  // Build petgraph graphs (use DiGraph to handle both directed and undirected)
-  let (pg1, _) = crate::functions::graph::build_digraph(verts1, edges1);
-  let (pg2, _) = crate::functions::graph::build_digraph(verts2, edges2);
-
-  // Check if graphs have undirected edges — if so, add reverse edges
-  let has_undirected1 = edges1.iter().any(|e| {
-    matches!(e, Expr::FunctionCall { name, .. } if name == "UndirectedEdge")
-  });
-  let has_undirected2 = edges2.iter().any(|e| {
-    matches!(e, Expr::FunctionCall { name, .. } if name == "UndirectedEdge")
-  });
-
-  // For undirected graphs, we need symmetric adjacency
-  let mut g1 = pg1;
-  let mut g2 = pg2;
-  if has_undirected1 {
-    let existing: Vec<_> = g1
-      .edge_references()
-      .map(|e| {
-        use petgraph::visit::EdgeRef;
-        (e.source(), e.target())
-      })
-      .collect();
-    for (s, t) in existing {
-      if !g1.contains_edge(t, s) {
-        g1.add_edge(t, s, false);
+  // How many edges run from each vertex to each other one: the undirected
+  // ones (which run both ways) are counted apart from the directed ones, so
+  // that `1 <-> 2` is no image of `1 -> 2`.
+  let adjacency = |verts: &[Expr], edges: &[Expr]| -> Vec<Vec<(u32, u32)>> {
+    use petgraph::visit::EdgeRef;
+    let (graph, _) = crate::functions::graph::build_digraph(verts, edges);
+    let mut adj = vec![vec![(0, 0); n]; n];
+    for edge in graph.edge_references() {
+      let (a, b) = (edge.source().index(), edge.target().index());
+      if *edge.weight() {
+        adj[a][b].0 += 1;
+      } else {
+        adj[a][b].1 += 1;
+        adj[b][a].1 += 1;
       }
     }
-  }
-  if has_undirected2 {
-    let existing: Vec<_> = g2
-      .edge_references()
-      .map(|e| {
-        use petgraph::visit::EdgeRef;
-        (e.source(), e.target())
-      })
-      .collect();
-    for (s, t) in existing {
-      if !g2.contains_edge(t, s) {
-        g2.add_edge(t, s, false);
-      }
-    }
-  }
-
-  // Use petgraph's is_isomorphic for simple check, fall back to manual
-  // backtracking for mapping extraction since subgraph_isomorphisms_iter
-  // has complex lifetime requirements
+    adj
+  };
+  let adj1 = adjacency(verts1, edges1);
+  let adj2 = adjacency(verts2, edges2);
   let mut results: Vec<Vec<usize>> = Vec::new();
 
-  // Build adjacency matrices for backtracking search
-  let mut adj1 = vec![vec![false; n]; n];
-  let mut adj2 = vec![vec![false; n]; n];
-  for edge_ref in g1.edge_references() {
-    use petgraph::visit::EdgeRef;
-    adj1[edge_ref.source().index()][edge_ref.target().index()] = true;
-  }
-  for edge_ref in g2.edge_references() {
-    use petgraph::visit::EdgeRef;
-    adj2[edge_ref.source().index()][edge_ref.target().index()] = true;
-  }
-
   let deg1: Vec<usize> = (0..n)
-    .map(|i| adj1[i].iter().filter(|&&b| b).count())
+    .map(|i| adj1[i].iter().map(|&(d, u)| (d + u) as usize).sum())
     .collect();
   let deg2: Vec<usize> = (0..n)
-    .map(|i| adj2[i].iter().filter(|&&b| b).count())
+    .map(|i| adj2[i].iter().map(|&(d, u)| (d + u) as usize).sum())
     .collect();
 
   let mut mapping = vec![usize::MAX; n];
@@ -16578,8 +16567,8 @@ fn find_graph_isomorphism_impl(
   fn backtrack(
     depth: usize,
     n: usize,
-    adj1: &[Vec<bool>],
-    adj2: &[Vec<bool>],
+    adj1: &[Vec<(u32, u32)>],
+    adj2: &[Vec<(u32, u32)>],
     deg1: &[usize],
     deg2: &[usize],
     mapping: &mut Vec<usize>,
@@ -16598,7 +16587,7 @@ fn find_graph_isomorphism_impl(
       if used[j] || deg1[depth] != deg2[j] {
         continue;
       }
-      let mut consistent = true;
+      let mut consistent = adj1[depth][depth] == adj2[j][j];
       for k in 0..depth {
         if adj1[depth][k] != adj2[j][mapping[k]]
           || adj1[k][depth] != adj2[mapping[k]][j]

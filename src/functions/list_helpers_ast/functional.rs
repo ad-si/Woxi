@@ -2497,7 +2497,10 @@ fn split_same_test(args: &[Expr]) -> Result<(&[Expr], Option<&Expr>), ()> {
   {
     return match lhs {
       Expr::Identifier(n) if n == "SameTest" => {
-        Ok((&args[..args.len() - 1], Some(rhs)))
+        Ok((
+          &args[..args.len() - 1],
+          super::set_operations::non_default_same_test(rhs),
+        ))
       }
       _ => Err(()),
     };

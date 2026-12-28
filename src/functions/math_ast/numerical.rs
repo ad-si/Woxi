@@ -4946,7 +4946,22 @@ fn expr_to_complex_bigfloat(
         product_log_bigfloat(args, bits, rm, cc)
       }
       "ExpIntegralEi" if args.len() == 1 => {
-        let (a, b) = expr_to_complex_bigfloat(&args[0], bits, rm, cc)?;
+        let (mut a, mut b) = expr_to_complex_bigfloat(&args[0], bits, rm, cc)?;
+        // The phase of e^z is only as good as z is after the point.
+        let size = [&a, &b]
+          .iter()
+          .filter(|v| !v.is_zero())
+          .filter_map(|v| v.exponent())
+          .max()
+          .unwrap_or(0);
+        if (8..100_000).contains(&size) {
+          (a, b) = expr_to_complex_bigfloat(
+            &args[0],
+            bits + 64 + size as usize,
+            rm,
+            cc,
+          )?;
+        }
         Ok(complex_exp_integral_ei(&a, &b, bits, rm, cc))
       }
       "Gamma" | "Factorial" if args.len() == 1 => {
@@ -6027,6 +6042,14 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(Expr::Real(m * sum.sqrt()));
       }
       let sum: f64 = vals.iter().map(|x| x.abs().powf(p)).sum();
+      // Powers beyond the machine range are taken of the scaled entries.
+      if !sum.is_normal() {
+        let m = vals.iter().fold(0.0f64, |acc, x| acc.max(x.abs()));
+        if m > 0.0 && m.is_finite() {
+          let sum: f64 = vals.iter().map(|x| (x.abs() / m).powf(p)).sum();
+          return Ok(Expr::Real(m * sum.powf(1.0 / p)));
+        }
+      }
       return Ok(Expr::Real(sum.powf(1.0 / p)));
     }
 
@@ -6248,7 +6271,17 @@ pub fn normalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
       }
     }
-    let norm_sq: f64 = vals.iter().map(|x| x * x).sum();
+    let mut norm_sq: f64 = vals.iter().map(|x| x * x).sum();
+    // Squares beyond the machine range are taken of the scaled entries.
+    if !all_int && !norm_sq.is_normal() {
+      let m = vals.iter().fold(0.0f64, |acc, x| acc.max(x.abs()));
+      if m > 0.0 && m.is_finite() {
+        for x in &mut vals {
+          *x /= m;
+        }
+        norm_sq = vals.iter().map(|x| x * x).sum();
+      }
+    }
     if norm_sq == 0.0 {
       return Ok(args[0].clone());
     }
@@ -10339,6 +10372,87 @@ fn exp_integral_family_bigfloat(
   }
 }
 
+/// `Ei(z)` for `z = a + b i` so large that `e^z/z (1 + 1!/z + 2!/z^2 + ...)`
+/// reaches `bits` bits before its terms grow again; `None` for smaller `z`.
+fn exp_integral_ei_asymptotic(
+  a: &astro_float::BigFloat,
+  b: &astro_float::BigFloat,
+  bits: usize,
+  rm: astro_float::RoundingMode,
+  cc: &mut astro_float::Consts,
+) -> Option<(astro_float::BigFloat, astro_float::BigFloat)> {
+  use super::complex_bigfloat::Cbf;
+  use astro_float::BigFloat;
+  // |z| >= 2^(size - 1), and the smallest term is about e^-|z|.
+  let size = [a, b]
+    .iter()
+    .filter(|v| !v.is_zero())
+    .filter_map(|v| v.exponent())
+    .max()?;
+  if size < 1 || (size < 40 && (1u64 << (size - 1)) < bits as u64 + 64) {
+    return None;
+  }
+  // The exponential needs z to `bits` bits after the point.
+  let work = bits + 64 + size as usize;
+  let one = BigFloat::from_i32(1, work);
+  let zero = BigFloat::from_i32(0, work);
+  let norm = a
+    .mul(a, work, rm)
+    .add(&b.mul(b, work, rm), work, rm);
+  let inverse =
+    (a.div(&norm, work, rm), b.div(&norm, work, rm).neg());
+  let times = |x: &(BigFloat, BigFloat), y: &(BigFloat, BigFloat)| {
+    (
+      x.0
+        .mul(&y.0, work, rm)
+        .sub(&x.1.mul(&y.1, work, rm), work, rm),
+      x.0
+        .mul(&y.1, work, rm)
+        .add(&x.1.mul(&y.0, work, rm), work, rm),
+    )
+  };
+  let mut term = (one.clone(), zero.clone());
+  let mut sum = term.clone();
+  for k in 1..=(bits + 64) {
+    let k = BigFloat::from_i32(k as i32, work);
+    term = times(&term, &inverse);
+    term = (term.0.mul(&k, work, rm), term.1.mul(&k, work, rm));
+    sum = (
+      sum.0.add(&term.0, work, rm),
+      sum.1.add(&term.1, work, rm),
+    );
+    let small = |v: &BigFloat| {
+      v.is_zero() || v.exponent().is_none_or(|e| e < -(bits as i32 + 32))
+    };
+    if small(&term.0) && small(&term.1) {
+      break;
+    }
+  }
+  let modulus = a.exp(work, rm, cc);
+  let exponential = (
+    modulus.mul(&b.cos(work, rm, cc), work, rm),
+    modulus.mul(&b.sin(work, rm, cc), work, rm),
+  );
+  let mut value = times(&times(&exponential, &inverse), &sum);
+  if !b.is_zero() {
+    let pi = cc.pi(work, rm);
+    value.1 = if b.is_negative() {
+      value.1.sub(&pi, work, rm)
+    } else {
+      value.1.add(&pi, work, rm)
+    };
+  }
+  let value = Cbf::new(value.0, value.1);
+  if !value.is_finite() {
+    return None;
+  }
+  let round = BigFloat::from_i32(0, bits);
+  Some((
+    value.re.add(&round, bits, rm),
+    value.im.add(&round, bits, rm),
+  ))
+}
+
 /// Compute the complex exponential integral Ei(z) using BigFloat arithmetic.
 /// For complex z = a + bi: Ei(z) = γ + Log(z) + Σ_{n=1}^{∞} z^n / (n * n!)
 /// where γ is the Euler-Mascheroni constant and Log is the complex logarithm.
@@ -10351,8 +10465,14 @@ pub(crate) fn complex_exp_integral_ei(
 ) -> (astro_float::BigFloat, astro_float::BigFloat) {
   use astro_float::BigFloat;
 
-  // Use many extra guard bits to ensure the rounding to `bits` is correct
-  let work_bits = bits + 256;
+  if let Some(value) = exp_integral_ei_asymptotic(a, b, bits, rm, cc) {
+    return value;
+  }
+
+  // Use many extra guard bits to ensure the rounding to `bits` is correct:
+  // the terms grow to about e^|z| before they fall, and |z| stays below the
+  // size where the asymptotic series takes over.
+  let work_bits = 4 * bits + 512;
 
   // γ (Euler-Mascheroni constant) - purely real
   let euler_gamma = compute_euler_gamma(work_bits, rm, cc);
@@ -10398,7 +10518,7 @@ pub(crate) fn complex_exp_integral_ei(
   let mut pow_im = b.clone();
   let mut factorial = BigFloat::from_i32(1, work_bits); // n!
 
-  let max_iterations = bits * 2 + 100;
+  let max_iterations = work_bits * 4 + 100;
   for n in 1..max_iterations {
     let n_bf = BigFloat::from_i32(n as i32, work_bits);
     if n > 1 {

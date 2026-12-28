@@ -704,6 +704,36 @@ pub fn dispatch_predicate_functions(
       ));
       return Some(Ok(held));
     }
+    // `Modulus -> m`: no factor repeats modulo m.
+    "SquareFreeQ"
+      if args.len() >= 2
+        && let Some((Expr::Identifier(option), modulus, _)) =
+          crate::functions::expr_form::rule_parts(&args[args.len() - 1])
+        && option == "Modulus" =>
+    {
+      if matches!(modulus, Expr::Integer(0)) {
+        return Some(crate::evaluator::evaluate_function_call_ast(
+          "SquareFreeQ",
+          &args[..args.len() - 1],
+        ));
+      }
+      let factors = match crate::evaluator::evaluate_function_call_ast(
+        "FactorSquareFreeList",
+        &[args[0].clone(), args[args.len() - 1].clone()],
+      ) {
+        Ok(factors) => factors,
+        Err(e) => return Some(Err(e)),
+      };
+      let Expr::List(factors) = &factors else {
+        return Some(Ok(unevaluated("SquareFreeQ", args)));
+      };
+      let square_free = factors.iter().all(|pair| {
+        matches!(pair, Expr::List(fe) if !matches!(fe[0], Expr::Integer(0))
+          && (matches!(fe[0], Expr::Integer(_))
+            || matches!(fe[1], Expr::Integer(1))))
+      });
+      return Some(Ok(bool_expr(square_free)));
+    }
     "SquareFreeQ" if args.len() == 2 => {
       let vars: Vec<Expr> = match &args[1] {
         Expr::List(vs) if vs.is_empty() => {

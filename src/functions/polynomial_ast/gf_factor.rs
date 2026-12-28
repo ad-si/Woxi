@@ -327,6 +327,18 @@ fn univariate_int_coeffs(
   let Expr::List(ref vars) = vars else {
     return Ok(None);
   };
+  // (A quotient has coefficients to read off as well, but not only them.)
+  if let [Expr::Identifier(_)] = &vars[..]
+    && !matches!(
+      crate::evaluator::evaluate_function_call_ast(
+        "PolynomialQ",
+        &[expanded.clone(), vars[0].clone()],
+      )?,
+      Expr::Identifier(ref t) if t == "True"
+    )
+  {
+    return Ok(None);
+  }
   let var = match vars.len() {
     0 => {
       // A constant: report it under a dummy variable.
@@ -411,12 +423,55 @@ pub fn factor_modulus(
     return Ok(None);
   }
   let Some((var, coeffs)) = univariate_int_coeffs(expr)? else {
-    return Ok(None);
+    return factor_quotient_modulus(expr, p);
   };
   let Some((constant, factors)) = gf_factor_coeffs(&coeffs, p) else {
     return Ok(Some(Expr::Integer(0)));
   };
   Ok(Some(gf_factored_expr(constant, &factors, &var)?))
+}
+
+/// A quotient factored modulo `p` above and below its fraction bar.
+fn factor_quotient_modulus(
+  expr: &Expr,
+  p: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  let part = |head: &str| {
+    crate::evaluator::evaluate_expr_to_expr(&call1(
+      head,
+      call1("Together", expr.clone()),
+    ))
+  };
+  let (num, den) = (part("Numerator")?, part("Denominator")?);
+  if matches!(den, Expr::Integer(1)) {
+    return Ok(None);
+  }
+  if let Some(d) = crate::functions::math_ast::expr_to_i128(&den) {
+    // A number below the bar is a factor modulo p.
+    let Expr::Integer(inverse) = crate::quietly(|| {
+      crate::evaluator::evaluate_function_call_ast(
+        "PowerMod",
+        &[Expr::Integer(d), Expr::Integer(-1), Expr::Integer(p)],
+      )
+    })?
+    else {
+      return Ok(None);
+    };
+    let scaled = crate::evaluator::evaluate_expr_to_expr(&call1(
+      "Expand",
+      times2(Expr::Integer(inverse), num),
+    ))?;
+    return factor_modulus(&scaled, p);
+  }
+  let (Some(num), Some(den)) =
+    (factor_modulus(&num, p)?, factor_modulus(&den, p)?)
+  else {
+    return Ok(None);
+  };
+  if matches!(den, Expr::Integer(0)) {
+    return Ok(None);
+  }
+  crate::evaluator::evaluate_expr_to_expr(&div2(num, den)).map(Some)
 }
 
 /// FactorSquareFree[poly, Modulus -> p]: the square-free decomposition

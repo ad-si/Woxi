@@ -10134,6 +10134,29 @@ fn contains_root_object(e: &Expr) -> bool {
   }
 }
 
+/// `e` with each `AlgebraicNumber[t, {c0, c1, ...}]` written as the
+/// polynomial `c0 + c1 t + ...` it stands for.
+fn with_algebraic_numbers_spelled_out(e: &Expr) -> Expr {
+  if let Expr::FunctionCall { name, args } = e
+    && name == "AlgebraicNumber"
+    && let [generator, Expr::List(coefficients)] = args.as_slice()
+  {
+    return plus(
+      coefficients
+        .iter()
+        .enumerate()
+        .map(|(k, c)| {
+          times2(
+            c.clone(),
+            pow2(generator.clone(), Expr::Integer(k as i128)),
+          )
+        })
+        .collect(),
+    );
+  }
+  crate::syntax::map_children(e, &with_algebraic_numbers_spelled_out)
+}
+
 fn simplify_expr(e: &Expr) -> Expr {
   let Ok(evaluated) = evaluate_expr_to_expr(e) else {
     return e.clone();
@@ -10148,6 +10171,17 @@ fn simplify_expr(e: &Expr) -> Expr {
     // matrix with no radical roots) is zero when it vanishes to 50 digits
     // (a nonzero one this small would need an enormous minimal polynomial),
     // and otherwise canonicalized by RootReduce.
+    // An AlgebraicNumber object stays one, unless it is zero.
+    _ if crate::syntax::contains_head(&evaluated, "AlgebraicNumber") => {
+      let vanishes = crate::evaluator::evaluate_function_call_ast(
+        "RootReduce",
+        &[with_algebraic_numbers_spelled_out(&evaluated)],
+      );
+      if matches!(vanishes, Ok(Expr::Integer(0))) {
+        return Expr::Integer(0);
+      }
+      evaluated
+    }
     _ if contains_root_object(&evaluated)
       && crate::functions::predicate_ast::is_numeric_q(&evaluated) =>
     {

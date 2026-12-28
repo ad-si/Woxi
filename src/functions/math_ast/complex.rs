@@ -1414,6 +1414,19 @@ pub fn arg_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return arg_ast(&[inner[0].clone()]);
   }
 
+  // The sign of an exact number is that of its numerator, however small it is.
+  if matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational")
+    && let Some(crate::functions::math_ast::NumericSign::Known(sign)) =
+      crate::functions::math_ast::numeric_real_sign(&args[0])
+    && sign != 0
+  {
+    return Ok(if sign < 0 {
+      const_expr("Pi")
+    } else {
+      Expr::Integer(0)
+    });
+  }
+
   // Arg[E^z] = Im[z] reduced into (-Pi, Pi], when Re[z] and Im[z] are concrete
   // reals (then E^z = E^Re[z] · E^(I·Im[z]) has positive real modulus, so the
   // argument is just the imaginary part of the exponent). Mirrors the
@@ -2357,28 +2370,28 @@ fn find_rational_smallest_denom(x: f64, tolerance: f64) -> (i64, i64) {
 /// is the LCM of the part denominators. Returns None if the expression
 /// isn't a pure exact complex rational.
 fn exact_complex_rational_numden(expr: &Expr) -> Option<(Expr, Expr)> {
-  let ((rn, rd), (in_, id)) = try_extract_complex_exact(expr)?;
-  let (rn, rd) = rat_reduce(rn, rd);
-  let (in_, id) = rat_reduce(in_, id);
-  if rd == 0 || id == 0 {
+  use num_traits::{Signed, Zero};
+  let ((rn, rd), (in_, id)) = try_extract_complex_exact_big(expr)?;
+  if rd.is_zero() || id.is_zero() {
     return None;
   }
-  let lcm_d = (rd / gcd_i128(rd, id)) * id;
-  let re_num = rn * (lcm_d / rd);
-  let im_num = in_ * (lcm_d / id);
-  let num_expr = if im_num == 0 {
-    Expr::Integer(re_num)
-  } else {
-    // Build re + im*I so Woxi's Plus/Times simplification formats it as
-    // `33 + 7*I` instead of `Complex[33, 7]`.
-    plus(vec![
-      Expr::Integer(re_num),
-      times(vec![Expr::Integer(im_num), id_expr("I")]),
-    ])
+  let reduced = |n: BigInt, d: BigInt| {
+    let g = gcd_bigint(&n, &d) * d.signum();
+    (n / &g, d / &g)
   };
-  let num_evaluated =
-    crate::evaluator::evaluate_expr_to_expr(&num_expr).ok()?;
-  Some((num_evaluated, Expr::Integer(lcm_d)))
+  let (rn, rd) = reduced(rn, rd);
+  let (in_, id) = reduced(in_, id);
+  let den = &rd / gcd_bigint(&rd, &id) * &id;
+  let re_num = rn * (&den / &rd);
+  let im_num = in_ * (&den / &id);
+  // Build re + im*I so Woxi's Plus/Times simplification formats it as
+  // `33 + 7*I` instead of `Complex[33, 7]`.
+  let num = plus2(
+    bigint_to_expr(re_num),
+    times2(bigint_to_expr(im_num), id_expr("I")),
+  );
+  let num = crate::evaluator::evaluate_expr_to_expr(&num).ok()?;
+  Some((num, bigint_to_expr(den)))
 }
 
 /// A product holding a raw quotient node (`-(E^z/(-1 + 2*z))` as Together
@@ -2459,8 +2472,14 @@ pub fn numerator_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // integer (or Complex integer) numerator, e.g. 3/7 + I/11 → 33 + 7 I.
   // Only matches pure Plus of rationals/I — a single Rational is handled
   // below, and non-rational Plus falls through.
-  if let Expr::FunctionCall { name, .. } = &args[0]
-    && name == "Plus"
+  if (matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Plus")
+    || matches!(
+      &args[0],
+      Expr::BinaryOp {
+        op: BinaryOperator::Plus | BinaryOperator::Minus,
+        ..
+      }
+    ))
     && let Some((num, _den)) = exact_complex_rational_numden(&args[0])
   {
     return Ok(num);
@@ -2552,8 +2571,14 @@ pub fn denominator_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(d);
   }
   // Pure exact complex rational: 3/7 + I/11 → Denominator 77 (LCM).
-  if let Expr::FunctionCall { name, .. } = &args[0]
-    && name == "Plus"
+  if (matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Plus")
+    || matches!(
+      &args[0],
+      Expr::BinaryOp {
+        op: BinaryOperator::Plus | BinaryOperator::Minus,
+        ..
+      }
+    ))
     && let Some((_num, den)) = exact_complex_rational_numden(&args[0])
   {
     return Ok(den);

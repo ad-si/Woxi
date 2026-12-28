@@ -16880,7 +16880,7 @@ fn full_form_wrapper_inner(expr: &Expr) -> String {
   expr_to_output(expr)
 }
 
-fn contains_head(expr: &Expr, head: &str) -> bool {
+pub(crate) fn contains_head(expr: &Expr, head: &str) -> bool {
   match expr {
     Expr::FunctionCall { name, .. } if name == head => true,
     _ => expr_children(expr)
@@ -19360,6 +19360,12 @@ fn substitute_slots_impl(expr: &Expr, values: &[Expr]) -> Expr {
       } else {
         expr.clone()
       }
+    }
+    // `Function[body]` written out binds its slots like `body &`.
+    Expr::FunctionCall { name, args }
+      if name == "Function" && !args.is_empty() =>
+    {
+      expr.clone()
     }
     // `Unevaluated`, `Hold`, `HoldComplete` and other SequenceHold /
     // HoldAllComplete heads must keep a `Sequence[...]` produced by slot

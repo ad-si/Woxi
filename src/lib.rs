@@ -4107,6 +4107,7 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
                 if matches!(s, ProgramStmt::Expr(_)) {
                   if expr_count == label_idx {
                     stmt_idx = si + 1; // resume after the Label
+                    last_result = Some(StmtOutcome::Display(helpers::null_expr()));
                     continue 'goto_loop;
                   }
                   expr_count += 1;

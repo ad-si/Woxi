@@ -277,6 +277,13 @@ pub fn delete_duplicates_ast(
 /// slices, their common head and an optional SameTest function. Atomic
 /// subjects emit ::normal and mismatched heads emit ::heads; in both
 /// cases the unevaluated call is returned as the Err value.
+/// The test a `SameTest` setting names, `None` for `Automatic`, which asks for
+/// the comparison made without the option.
+pub fn non_default_same_test(setting: &Expr) -> Option<&Expr> {
+  (!matches!(setting, Expr::Identifier(s) if s == "Automatic"))
+    .then_some(setting)
+}
+
 #[allow(clippy::type_complexity)]
 fn collect_set_subjects<'a>(
   fname: &str,
@@ -349,7 +356,7 @@ fn collect_set_subjects<'a>(
         replacement,
       } if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "SameTest") =>
       {
-        same_test = Some(replacement.as_ref());
+        same_test = non_default_same_test(replacement);
       }
       Expr::List(items) => {
         slices.push(items.as_slice());
@@ -1379,6 +1386,9 @@ pub fn symmetric_difference_ast(
   {
     let test = replacement.as_ref();
     let lists = &lists[..lists.len() - 1];
+    if non_default_same_test(test).is_none() {
+      return symmetric_difference_ast(lists);
+    }
     let mut slices: Vec<&[Expr]> = Vec::with_capacity(lists.len());
     for l in lists {
       let Expr::List(items) = l else {

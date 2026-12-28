@@ -3255,7 +3255,7 @@ fn is_sparse_array(expr: &Expr) -> bool {
 
 /// `sa[[i, j]] = v` on a `SparseArray`: densify, assign, and re-sparsify
 /// against the same background so the value stays a `SparseArray`.
-fn set_part_sparse(
+pub fn set_part_sparse(
   expr: &mut Expr,
   indices: &[Expr],
   value: &Expr,
@@ -3268,7 +3268,9 @@ fn set_part_sparse(
   let (Some(mut dense), Some(background)) =
     (densify_sparse_array(expr), sparse_array_background(expr))
   else {
-    return set_part_deep(expr, indices, value);
+    return Err(InterpreterError::EvaluationError(
+      crate::evaluator::scoping::PART_SET_TOO_DEEP.to_string(),
+    ));
   };
   set_part_deep(&mut dense, indices, value)?;
   if let Some(sparse) =

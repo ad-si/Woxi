@@ -421,7 +421,10 @@ fn split_same_test_option(args: &[Expr]) -> (Vec<Expr>, Option<Expr>) {
     None
   };
   match args.last().and_then(same_test_value) {
-    Some(test) => (args[..args.len() - 1].to_vec(), Some(test)),
+    Some(test) => (
+      args[..args.len() - 1].to_vec(),
+      list_helpers_ast::non_default_same_test(&test).cloned(),
+    ),
     None => (args.to_vec(), None),
   }
 }
@@ -557,6 +560,8 @@ fn flatten_at_children(expr: &Expr) -> Option<Vec<Expr>> {
   use crate::functions::expr_form::{ExprForm, decompose_expr};
   match expr {
     Expr::List(items) => Some(items.to_vec()),
+    // A fraction or a complex number is an atom however it is stored.
+    _ if crate::functions::predicate_ast::is_atomic_number(expr) => None,
     Expr::FunctionCall { args, .. } => Some(args.to_vec()),
     Expr::CurriedCall { args, .. } => Some(args.clone()),
     Expr::Association(_) => None,
@@ -7186,6 +7191,12 @@ pub fn dispatch_list_operations(
           let Some(test) = same_test_option(opt) else {
             return Some(Ok(unevaluated("ContainsAny", args)));
           };
+          if list_helpers_ast::non_default_same_test(test).is_none() {
+            return Some(crate::evaluator::evaluate_function_call_ast(
+              name,
+              &args[..2],
+            ));
+          }
           let result = list2
             .iter()
             .any(|y| list1.iter().any(|x| same_test_true(test, x, y)));
@@ -7204,6 +7215,12 @@ pub fn dispatch_list_operations(
           let Some(test) = same_test_option(opt) else {
             return Some(Ok(unevaluated("ContainsAll", args)));
           };
+          if list_helpers_ast::non_default_same_test(test).is_none() {
+            return Some(crate::evaluator::evaluate_function_call_ast(
+              name,
+              &args[..2],
+            ));
+          }
           let result = list2
             .iter()
             .all(|y| list1.iter().any(|x| same_test_true(test, x, y)));
@@ -7222,6 +7239,12 @@ pub fn dispatch_list_operations(
           let Some(test) = same_test_option(opt) else {
             return Some(Ok(unevaluated("ContainsNone", args)));
           };
+          if list_helpers_ast::non_default_same_test(test).is_none() {
+            return Some(crate::evaluator::evaluate_function_call_ast(
+              name,
+              &args[..2],
+            ));
+          }
           let result = !list2
             .iter()
             .any(|y| list1.iter().any(|x| same_test_true(test, x, y)));
@@ -7242,6 +7265,12 @@ pub fn dispatch_list_operations(
           let Some(test) = same_test_option(opt) else {
             return Some(Ok(unevaluated("ContainsExactly", args)));
           };
+          if list_helpers_ast::non_default_same_test(test).is_none() {
+            return Some(crate::evaluator::evaluate_function_call_ast(
+              name,
+              &args[..2],
+            ));
+          }
           let all = list2
             .iter()
             .all(|y| list1.iter().any(|x| same_test_true(test, x, y)));
@@ -10108,12 +10137,11 @@ fn array_pad_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Named padding schemes: the array is extended along each padded
   // dimension by indexing back into it — "Periodic" (or "Cyclic") wraps
   // around, "Reflected" mirrors about the edge element, "Reversed" mirrors
-  // including it, "Fixed" repeats the edge element.
+  // including it, "Fixed" repeats the edge element. "ReversedNegation"
+  // negates the mirrored elements, and the "Differences" schemes mirror the
+  // differences to the edge element, going on where the array ends.
   if let Expr::String(scheme) = &pad_val
-    && matches!(
-      scheme.as_str(),
-      "Periodic" | "Cyclic" | "Reflected" | "Reversed" | "Fixed"
-    )
+    && is_padding_scheme(scheme)
   {
     let rank = match crate::evaluator::evaluate_function_call_ast(
       "ArrayDepth",
@@ -10182,9 +10210,43 @@ fn array_pad_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }
         }
       };
+      let item = |v: i128| -> Option<Expr> {
+        let eval = |e: Expr| evaluate_expr_to_expr(&e).ok();
+        let combine = |k: i128, e: &Expr| times2(Expr::Integer(k), e.clone());
+        let (first, last) = (&inner[0], &inner[(len - 1) as usize]);
+        // (Mirrored twice, the array is back where it was, or further on by
+        // twice what it rises from end to end.)
+        let (period, mirror) = match scheme {
+          "ReversedNegation" | "ReversedDifferences" => (2 * len, 2 * len - 1),
+          "ReflectedDifferences" if len > 1 => {
+            (2 * (len - 1), 2 * (len - 1))
+          }
+          "ReflectedDifferences" => return Some(first.clone()),
+          _ => return Some(inner[index(v) as usize].clone()),
+        };
+        let (turns, j) = (v.div_euclid(period), v.rem_euclid(period));
+        if turns == 0 && j < len {
+          return Some(inner[j as usize].clone());
+        }
+        let negated = scheme == "ReversedNegation";
+        let mut terms = Vec::new();
+        if j < len {
+          terms.push(inner[j as usize].clone());
+        } else {
+          terms.push(combine(-1, &inner[(mirror - j) as usize]));
+          if !negated {
+            terms.push(combine(2, last));
+          }
+        }
+        if !negated && turns != 0 {
+          terms.push(combine(2 * turns, last));
+          terms.push(combine(-2 * turns, first));
+        }
+        eval(plus(terms))
+      };
       let out: Vec<Expr> = (0..left + len + right)
-        .map(|p| inner[index(p - left) as usize].clone())
-        .collect();
+        .map(|p| item(p - left))
+        .collect::<Option<_>>()?;
       Some(Expr::List(out.into()))
     }
     return Ok(pad(arr, &specs, scheme).unwrap_or_else(unevaluated));
@@ -11334,6 +11396,21 @@ fn nearest_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// Try to convert an Expr to f64 for distance computation
 use crate::functions::math_ast::expr_to_f64;
 
+/// Whether `name` is one of the ways ArrayPad continues an array by itself.
+fn is_padding_scheme(name: &str) -> bool {
+  matches!(
+    name,
+    "Periodic"
+      | "Cyclic"
+      | "Reflected"
+      | "Reversed"
+      | "Fixed"
+      | "ReversedNegation"
+      | "ReflectedDifferences"
+      | "ReversedDifferences"
+  )
+}
+
 fn array_reshape_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A SparseArray input is reshaped by its dense elements, not its internal
   // representation, so densify it via Normal first. The reshaped result is
@@ -11377,7 +11454,25 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     args[0].clone()
   };
   // Flatten the input list
-  let flat = flatten_to_vec(&source);
+  let mut flat = flatten_to_vec(&source);
+  // A named padding continues the elements the way ArrayPad does.
+  if let Some(scheme @ Expr::String(s)) = args.get(2)
+    && is_padding_scheme(s)
+    && !flat.is_empty()
+    && let Some(total) =
+      dims.iter().try_fold(1usize, |n, d| n.checked_mul(*d))
+    && total > flat.len()
+  {
+    let missing = Expr::Integer((total - flat.len()) as i128);
+    let padded = array_pad_ast(&[
+      Expr::List(flat.clone().into()),
+      Expr::List(vec![Expr::Integer(0), missing].into()),
+      scheme.clone(),
+    ])?;
+    if let Expr::List(items) = &padded {
+      flat = items.to_vec();
+    }
+  }
 
   // Optional padding: a scalar or a list of elements to cycle through.
   // `ArrayReshape[list, dims, pad]` fills trailing slots with the padding

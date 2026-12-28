@@ -1481,6 +1481,13 @@ pub fn dispatch_linear_algebra_functions(
         && option_rule_value(&args[1], "SameTest").is_some() =>
     {
       let test = option_rule_value(&args[1], "SameTest")?;
+      if crate::functions::list_helpers_ast::non_default_same_test(test)
+        .is_none() {
+        return Some(crate::evaluator::evaluate_function_call_ast(
+          name,
+          &args[..1],
+        ));
+      }
       return Some(matrix_q_with_same_test(name, &args[0], test));
     }
     // `Tolerance -> t`: entries within t of zero count as zero.
@@ -4385,14 +4392,9 @@ pub fn dispatch_linear_algebra_functions(
             _ => {}
           }
           for (j, entry) in row.iter().enumerate() {
-            if (j as i64 - i as i64) != k && !matches!(entry, Expr::Integer(0))
-            {
-              let evaluated =
-                evaluate_expr_to_expr(entry).unwrap_or(entry.clone());
-              if !matches!(evaluated, Expr::Integer(0)) {
-                is_diag = false;
-                break 'diag;
-              }
+            if (j as i64 - i as i64) != k && !is_zero_entry(entry) {
+              is_diag = false;
+              break 'diag;
             }
           }
         }
@@ -4424,12 +4426,8 @@ pub fn dispatch_linear_algebra_functions(
         for (j, entry) in row.iter().enumerate() {
           let d = j as i64 - i as i64;
           let must_vanish = if upper { d < k } else { d > k };
-          if must_vanish && !matches!(entry, Expr::Integer(0)) {
-            let evaluated =
-              evaluate_expr_to_expr(entry).unwrap_or(entry.clone());
-            if !matches!(evaluated, Expr::Integer(0)) {
-              return Some(Ok(bool_expr(false)));
-            }
+          if must_vanish && !is_zero_entry(entry) {
+            return Some(Ok(bool_expr(false)));
           }
         }
       }
@@ -5457,6 +5455,21 @@ fn is_square_matrix_expr(expr: &Expr) -> bool {
   }
 }
 
+/// Whether a matrix entry is zero, exactly or as an inexact number.
+fn is_zero_entry(entry: &Expr) -> bool {
+  fn zero(e: &Expr) -> bool {
+    match e {
+      Expr::Integer(0) => true,
+      Expr::Real(r) => *r == 0.0,
+      Expr::BigFloat(digits, _) => {
+        !digits.chars().any(|c| ('1'..='9').contains(&c))
+      }
+      _ => false,
+    }
+  }
+  zero(entry) || evaluate_expr_to_expr(entry).is_ok_and(|e| zero(&e))
+}
+
 /// Classification of a KroneckerProduct operand by tensor rank.
 enum KronArg<'a> {
   /// Rank-1 tensor (vector of scalars).
@@ -5569,10 +5582,63 @@ fn kronecker_product_pair(
   Ok(Expr::List(result.into()))
 }
 
+/// The product of arrays of the same depth, three or more: the dimensions
+/// multiply level by level, as they do for matrices. `None` for other
+/// operands.
+fn kronecker_product_of_arrays(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  fn blocks(
+    a: &Expr,
+    b: &Expr,
+    depth: usize,
+  ) -> Result<Expr, InterpreterError> {
+    if depth == 0 {
+      return kron_times(a, b);
+    }
+    let (Expr::List(a), Expr::List(b)) = (a, b) else {
+      return kron_times(a, b);
+    };
+    let mut out = Vec::with_capacity(a.len() * b.len());
+    for x in a {
+      for y in b {
+        out.push(blocks(x, y, depth - 1)?);
+      }
+    }
+    Ok(Expr::List(out.into()))
+  }
+  let mut depth = None;
+  for arg in args {
+    let Expr::Integer(d) = crate::evaluator::evaluate_function_call_ast(
+      "ArrayDepth",
+      std::slice::from_ref(arg),
+    )?
+    else {
+      return Ok(None);
+    };
+    if d < 3 || depth.is_some_and(|other| other != d) {
+      return Ok(None);
+    }
+    depth = Some(d);
+  }
+  let depth = depth.unwrap_or(0) as usize;
+  let mut product = args[0].clone();
+  for arg in &args[1..] {
+    product = blocks(&product, arg, depth)?;
+  }
+  Ok(Some(product))
+}
+
 /// KroneckerProduct[a, b, ...] — generalized tensor (Kronecker) product.
 /// Supports vectors and matrices and folds left over any number of args.
 fn kronecker_product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("KroneckerProduct", args);
+
+  if args.len() > 1
+    && let Some(product) = kronecker_product_of_arrays(args)?
+  {
+    return Ok(product);
+  }
 
   // Classify the first operand.
   let mut acc_owned = args[0].clone();
