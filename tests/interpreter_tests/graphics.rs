@@ -62891,6 +62891,50 @@ mod show_function {
     );
   }
 
+  /// `Show` stacks the plots in the order given: points shown before a
+  /// curve lie beneath it, points shown after it lie on top.
+  #[test]
+  fn show_stacks_points_and_curves_in_argument_order() {
+    let order = |code: &str, marks: &[&str]| -> Vec<usize> {
+      let svg = export_svg(code);
+      marks
+        .iter()
+        .map(|m| svg.find(m).unwrap_or_else(|| panic!("no {m}: {svg}")))
+        .collect()
+    };
+    let points = "ListPlot[{1, 3, 2}, PlotStyle -> Red]";
+    let late = "ListPlot[{2, 2, 2}, PlotStyle -> Green]";
+    let line = "Plot[2, {x, 0, 3}, PlotStyle -> Blue]";
+    let dashed = "Plot[x, {x, 0, 3}, PlotStyle -> {Blue, Dashed}]";
+    let (red, green) = ("fill=\"rgb(255,0,0)\"", "fill=\"rgb(0,255,0)\"");
+    let blue = "stroke=\"#0000FF\"";
+    let sorted = |v: Vec<usize>| v.is_sorted();
+    assert!(sorted(order(
+      &format!("Show[{points}, {line}]"),
+      &[red, blue]
+    )));
+    assert!(sorted(order(
+      &format!("Show[{line}, {points}]"),
+      &[blue, red]
+    )));
+    assert!(sorted(order(
+      &format!("Show[{points}, {line}, {late}]"),
+      &[red, blue, green]
+    )));
+    // A `Show` of a `Show` keeps the order of the layers inside it.
+    assert!(sorted(order(
+      &format!("Show[Show[{points}, {line}], {late}]"),
+      &[red, blue, green]
+    )));
+    let svg = export_svg(&format!("Show[{points}, {dashed}]"));
+    assert!(
+      svg.find(red).unwrap() < svg.find("stroke-dasharray").unwrap(),
+      "{svg}"
+    );
+    // No placeholder of the stacking is left in the picture.
+    assert!(!svg.contains("#0300"), "{svg}");
+  }
+
   #[test]
   fn show_list_polar_plot_and_polar_plot_merges_into_one_svg() {
     // Regression: ListPolarPlot carried no plot source, so Show stacked its
