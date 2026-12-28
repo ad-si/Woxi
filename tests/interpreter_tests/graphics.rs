@@ -64386,6 +64386,48 @@ mod graphics_complex_normal {
     );
   }
 
+  // The colors are looked up by vertex index, so a list longer than the
+  // points still colors them and its surplus entries are ignored.
+  #[test]
+  fn surplus_vertex_colors_are_ignored() {
+    assert_eq!(
+      interpret(
+        "Normal[GraphicsComplex[{{0, 0}, {1, 0}, {0, 1}}, Polygon[{3, 1, 2}], \
+         VertexColors -> {Red, Green, Blue, Yellow, Black}]]"
+      )
+      .unwrap(),
+      "{Polygon[{{0, 1}, {0, 0}, {1, 0}}, VertexColors -> \
+       {RGBColor[0, 0, 1], RGBColor[1, 0, 0], RGBColor[0, 1, 0]}]}"
+    );
+  }
+
+  // Too few colors to cover every point leave the polygon uncolored.
+  #[test]
+  fn too_few_vertex_colors_are_dropped() {
+    assert_eq!(
+      interpret(
+        "Normal[GraphicsComplex[{{0, 0}, {1, 0}, {0, 1}}, Polygon[{1, 2, 3}], \
+         VertexColors -> {Red, Green}]]"
+      )
+      .unwrap(),
+      "{Polygon[{{0, 0}, {1, 0}, {0, 1}}]}"
+    );
+  }
+
+  // A picture drawn from such a complex blends the corner colors instead
+  // of filling the polygon with the default black.
+  #[test]
+  fn surplus_vertex_colors_render_blended() {
+    let svg = interpret(
+      "ExportString[Graphics[GraphicsComplex[{{0, 0}, {1, 0}, {0, 1}}, \
+       Polygon[{1, 2, 3}], VertexColors -> {Red, Green, Blue, Yellow}]], \
+       \"SVG\"]",
+    )
+    .unwrap();
+    assert!(!svg.contains("fill=\"rgb(0,0,0)\""));
+    assert!(svg.contains("fill=\"rgb(251,2,2)\""));
+  }
+
   #[test]
   fn polyhedron_data_net_faces_unfolds_every_face_flat() {
     // A net is a GraphicsComplex over 2D points with one polygon per face,
