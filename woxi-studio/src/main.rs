@@ -4414,13 +4414,31 @@ fn handle_event(
 /// [`LabelRun`]: woxi::functions::graphics::LabelRun
 const SUBSCRIPT_SPAN_SIZE: f32 = 9.0;
 
+/// An invisible, zero-width character that allows no line break.
+const WORD_JOINER: char = '\u{2060}';
+
+/// Whether an ASCII word runs from `run` into `next` and changes its slant
+/// or weight there. The text shaper sets a word of only ASCII characters in
+/// the style of its first letter, so the script of `Subscript[Style["t",
+/// Italic], final1]` would be slanted too; a [`WORD_JOINER`] between the two
+/// makes it look at every letter's own style.
+fn style_changes_in_word(
+  run: &woxi::functions::graphics::LabelRun,
+  next: &woxi::functions::graphics::LabelRun,
+) -> bool {
+  (run.italic, run.bold) != (next.italic, next.bold)
+    && run.text.ends_with(|c: char| c.is_ascii_graphic())
+    && next.text.starts_with(|c: char| c.is_ascii_graphic())
+}
+
 fn label_run_spans<'a, L>(
   runs: &[woxi::functions::graphics::LabelRun],
   base_font: Font,
 ) -> Vec<text::Span<'a, L>> {
   runs
     .iter()
-    .map(|r| {
+    .enumerate()
+    .map(|(i, r)| {
       let mut font = base_font;
       if r.italic {
         font.style = iced::font::Style::Italic;
@@ -4428,7 +4446,14 @@ fn label_run_spans<'a, L>(
       if r.bold {
         font.weight = iced::font::Weight::Bold;
       }
-      let mut span = iced::widget::span(r.text.clone()).font(font);
+      let mut content = r.text.clone();
+      if runs
+        .get(i + 1)
+        .is_some_and(|next| style_changes_in_word(r, next))
+      {
+        content.push(WORD_JOINER);
+      }
+      let mut span = iced::widget::span(content).font(font);
       // A subscript Unicode has no glyphs for (`Subscript["V", "y"]`) is set
       // smaller than the text around it, as Wolfram typesets a script.
       if r.subscript || r.superscript {
@@ -4449,6 +4474,14 @@ fn label_run_spans<'a, L>(
       span
     })
     .collect()
+}
+
+/// The spans of a Manipulate's static text row. Plain text stays regular:
+/// only a `Style[…, Bold]` in the source makes a heading bold.
+fn heading_spans<'a>(
+  runs: &[woxi::functions::graphics::LabelRun],
+) -> Vec<text::Span<'a, Message>> {
+  label_run_spans(runs, Font::MONOSPACE)
 }
 
 /// How far (px) a superscript run without Unicode glyphs is raised.
@@ -6420,18 +6453,12 @@ fn render_manipulate_widget<'a>(
         opener: None,
       } => {
         // A static heading row (a string or `Style[…]` Manipulate argument,
-        // e.g. "signal 1"). Rendered bold across the full row, plus any
-        // italic/color the source `Style[…]` directive gave it (e.g. a
-        // `Style["elsewhere", Red]` decorative item), matching the Wolfram
-        // FrontEnd's colored static text.
-        let mut base_font = Font::MONOSPACE;
-        base_font.weight = iced::font::Weight::Bold;
-        let spans: Vec<iced::widget::text::Span<Message>> =
-          label_run_spans(label_runs, base_font);
+        // e.g. "signal 1"). Like Wolfram's static text it is plain unless
+        // the source `Style[…]` directive makes it bold, italic or colored
+        // (e.g. a `Style["elsewhere", Red]` decorative item).
+        let spans = heading_spans(label_runs);
         let heading: Element<Message> = if spans.is_empty() {
-          let mut font = Font::MONOSPACE;
-          font.weight = iced::font::Weight::Bold;
-          text(label.clone()).size(12).font(font).into()
+          text(label.clone()).size(12).font(Font::MONOSPACE).into()
         } else {
           label_text(label_runs, spans, 12.0)
         };
@@ -7684,8 +7711,9 @@ fn hyperlink_button_style(status: button::Status, alpha: f32) -> button::Style {
 }
 
 /// Format a slider value for the inline readout. Integers render
-/// without a trailing zero, fractional values get 3 decimal digits of
-/// precision (with trailing zeros trimmed).
+/// without a trailing zero; fractional values show in full when they are
+/// short decimals (see [`short_decimal`]) and with 3 decimal digits
+/// (trailing zeros trimmed) otherwise.
 /// The value shown beside a `Continuous` slider. A machine-real binding
 /// keeps Wolfram's trailing dot on a whole number (`-10.`, `2260.`), so the
 /// label tells it apart from the exact integer a slider starts at.
@@ -7726,6 +7754,9 @@ fn format_manipulate_number(v: f64) -> String {
   if v.fract() == 0.0 && v.abs() < 1e15 {
     return group_integer_digits(&format!("{}", v as i64));
   }
+  if let Some(s) = short_decimal(v) {
+    return group_integer_digits(&s);
+  }
   if v.abs() < 0.01 {
     return format_small_manipulate_number(v);
   }
@@ -7737,6 +7768,19 @@ fn format_manipulate_number(v: f64) -> String {
   } else {
     group_integer_digits(trimmed)
   }
+}
+
+/// `v` written out in full when six significant digits — the precision
+/// Wolfram prints a machine real with — state it exactly, up to rounding
+/// noise: a slider starting at `0.7611` or stepped by `0.0125` must not
+/// lose its last digit. `None` for a longer value (`1.5707…`) and for one
+/// Wolfram prints in scientific notation.
+fn short_decimal(v: f64) -> Option<String> {
+  if v.abs() < 1e-5 || v.abs() >= 1e6 {
+    return None;
+  }
+  let rounded: f64 = format!("{v:.5e}").parse().ok()?;
+  ((rounded - v).abs() <= v.abs() * 1e-12).then(|| rounded.to_string())
 }
 
 /// A readout for a nonzero value too small for three decimals to show
@@ -10744,12 +10788,103 @@ mod tests {
     assert_eq!(format_manipulate_number(9.99996e-7), "1×10⁻⁶");
     // Small, but still written out, with four significant digits.
     assert_eq!(format_manipulate_number(0.00001), "0.00001");
-    assert_eq!(format_manipulate_number(0.000123456), "0.0001235");
+    assert_eq!(format_manipulate_number(0.000123456789), "0.0001235");
     assert_eq!(format_manipulate_number(0.00712), "0.00712");
     assert_eq!(format_manipulate_number(-0.007), "-0.007");
-    // Larger values keep their three decimals; zero stays zero.
-    assert_eq!(format_manipulate_number(0.0125), "0.013");
+    // Larger values keep three decimals; zero stays zero.
+    assert_eq!(format_manipulate_number(0.01254321), "0.013");
     assert_eq!(format_manipulate_number(0.0), "0");
+  }
+
+  /// A value that is a short decimal shows all its digits, as Wolfram's
+  /// labeled slider does (`0.7611`, not `0.761`); a longer one is rounded.
+  #[test]
+  fn slider_value_readout_shows_short_decimals_in_full() {
+    use super::format_slider_value;
+    assert_eq!(format_slider_value(0.7611, true), "0.7611");
+    assert_eq!(format_slider_value(-0.3973, true), "-0.3973");
+    assert_eq!(format_slider_value(0.0125, true), "0.0125");
+    assert_eq!(format_slider_value(0.0012345, true), "0.0012345");
+    assert_eq!(format_slider_value(12.3456, false), "12.3456");
+    // Rounding noise of a stepped value is not shown.
+    assert_eq!(format_slider_value(0.1 + 0.2, true), "0.3");
+    assert_eq!(format_slider_value(1.0 / 3.0, true), "0.333");
+    assert_eq!(format_slider_value(0.123456789, true), "0.123");
+  }
+
+  /// Static text in a Manipulate panel is plain unless a `Style` makes it
+  /// bold, and a script of an italic base symbol stays upright.
+  #[test]
+  fn manipulate_static_text_is_bold_only_when_styled() {
+    let code = r#"Manipulate[u, Style["section", Bold, 9],
+      Row[{"enable the option", Control[{{on, False, ""}, {True, False}}]}],
+      {{u, 1., Subscript[Style["q", Italic], end2]}, 0., 2.}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("Manipulate must hold");
+    let state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("the Manipulate must instantiate");
+    let weights: Vec<(String, bool)> = state
+      .controls
+      .iter()
+      .filter_map(|c| match c {
+        manipulate::ControlState::Heading { label_runs, .. } => {
+          Some(label_runs)
+        }
+        _ => None,
+      })
+      .flat_map(|runs| super::heading_spans(runs))
+      .map(|s| {
+        let bold = s.font.is_some_and(|f| f.weight == iced::font::Weight::Bold);
+        (s.text.to_string(), bold)
+      })
+      .collect();
+    assert_eq!(
+      weights,
+      vec![
+        ("section".to_string(), true),
+        ("enable the option".to_string(), false)
+      ]
+    );
+    let slants: Vec<(String, bool)> = state
+      .controls
+      .iter()
+      .filter_map(|c| match c {
+        manipulate::ControlState::Continuous { label_runs, .. } => {
+          Some(label_runs)
+        }
+        _ => None,
+      })
+      .flatten()
+      .map(|r| (r.text.clone(), r.italic))
+      .collect();
+    assert_eq!(
+      slants,
+      vec![("q".to_string(), true), ("end2".to_string(), false)]
+    );
+  }
+
+  /// The text shaper sets an all-ASCII word in the style of its first
+  /// letter, so a style change inside one is marked with a word joiner.
+  #[test]
+  fn label_spans_keep_a_style_change_inside_a_word() {
+    use woxi::functions::graphics::LabelRun;
+    let run = |text: &str, italic: bool| LabelRun {
+      text: text.to_string(),
+      italic,
+      ..Default::default()
+    };
+    let texts = |runs: &[LabelRun]| -> Vec<String> {
+      super::label_run_spans::<()>(runs, super::Font::MONOSPACE)
+        .iter()
+        .map(|s| s.text.to_string())
+        .collect()
+    };
+    assert_eq!(
+      texts(&[run("q", true), run("end2", false)]),
+      ["q\u{2060}", "end2"]
+    );
+    // One style throughout, or a space between the words: left as it is.
+    assert_eq!(texts(&[run("q", true), run("end2", true)]), ["q", "end2"]);
+    assert_eq!(texts(&[run("q", true), run(" = 2", false)]), ["q", " = 2"]);
   }
 
   #[test]
@@ -23745,13 +23880,28 @@ TrackedSymbols->Manipulate,\n ControlPlacement -> Left,SaveDefinitions->True,Aut
         "example",
         "sum index",
         "sample points",
-        "xₘᵢₙ",
-        "xₘₐₓ",
-        "yₘᵢₙ",
-        "yₘₐₓ",
+        "xmin",
+        "xmax",
+        "ymin",
+        "ymax",
         "frame",
       ]
     );
+    // The words `min` and `max` are set as real lowered scripts.
+    let scripts: Vec<&str> = state
+      .controls
+      .iter()
+      .filter_map(|c| match c {
+        manipulate::ControlState::Continuous { label_runs, .. } => {
+          Some(label_runs)
+        }
+        _ => None,
+      })
+      .flatten()
+      .filter(|r| r.subscript)
+      .map(|r| r.text.as_str())
+      .collect();
+    assert_eq!(scripts, ["min", "max", "min", "max"]);
     match (&state.controls[0], &state.controls[1]) {
       (
         manipulate::ControlState::Discrete {
@@ -24285,28 +24435,39 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
     // Turning the blue opacity down to zero empties those cells without
     // erasing them: no blue face shows (a fully transparent face paints
     // nothing at all), but every outline survives. Neighboring cells share
-    // faces, and an opaque face covered by an identical later one is left
-    // out, so the opaque sheet draws each shared edge once while the
-    // transparent one may draw it twice: compare the distinct edges, with
-    // each segment's ends taken in either order.
-    let outlines = |svg: &str| {
-      let attr = |l: &str, name: &str| -> String {
+    // faces, and an edge is split wherever another drawn face meets it, so
+    // the two sheets cut the same edges into different pieces: compare the
+    // ground the segments cover, not the segments themselves.
+    let outlines = |svg: &str| -> Vec<[f64; 4]> {
+      let attr = |l: &str, name: &str| -> f64 {
         l.split(&format!(" {name}=\""))
           .nth(1)
           .and_then(|r| r.split('"').next())
-          .unwrap_or("")
-          .to_string()
+          .and_then(|v| v.parse().ok())
+          .expect("a line has numeric ends")
       };
       svg
         .lines()
         .filter(|l| l.starts_with("<line"))
         .filter(|l| l.contains("stroke=\"rgb(0,0,0)\""))
-        .map(|l| {
-          let a = (attr(l, "x1"), attr(l, "y1"));
-          let b = (attr(l, "x2"), attr(l, "y2"));
-          if a <= b { (a, b) } else { (b, a) }
+        .map(|l| ["x1", "y1", "x2", "y2"].map(|name| attr(l, name)))
+        .collect()
+    };
+    // Whether every point of `segments` lies on one of `cover`, within the
+    // rounding of the printed coordinates.
+    let covered = |segments: &[[f64; 4]], cover: &[[f64; 4]]| {
+      segments.iter().all(|[x1, y1, x2, y2]| {
+        (0..=8).all(|k| {
+          let t = f64::from(k) / 8.0;
+          let (px, py) = (x1 + t * (x2 - x1), y1 + t * (y2 - y1));
+          cover.iter().any(|[ax, ay, bx, by]| {
+            let (dx, dy) = (bx - ax, by - ay);
+            let len2 = (dx * dx + dy * dy).max(1e-12);
+            let u = (((px - ax) * dx + (py - ay) * dy) / len2).clamp(0.0, 1.0);
+            (px - ax - u * dx).hypot(py - ay - u * dy) < 0.2
+          })
         })
-        .collect::<std::collections::BTreeSet<_>>()
+      })
     };
     set(&mut widget, 4, 0.0);
     widget.reevaluate();
@@ -24317,11 +24478,15 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
       hidden.iter().all(|l| l.contains("opacity=\"0\"")),
       "no blue face may show through: {hidden:?}"
     );
-    assert!(!outlines(&sheet).is_empty(), "the cells are outlined");
-    assert_eq!(
-      outlines(&hollow),
-      outlines(&sheet),
+    let (hollow, sheet) = (outlines(&hollow), outlines(&sheet));
+    assert!(!sheet.is_empty(), "the cells are outlined");
+    assert!(
+      covered(&sheet, &hollow),
       "the transparent cells keep every edge they had"
+    );
+    assert!(
+      covered(&hollow, &sheet),
+      "the transparent cells gain no new edge"
     );
   }
 
