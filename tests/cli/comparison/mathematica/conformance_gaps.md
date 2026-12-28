@@ -17126,3 +17126,11 @@ Found with seed 1115:
 - `FourierCoefficient` and `FourierSeries` are linear in what they leave
   unevaluated.
 - `Likelihood` with symbolic data is a single `Piecewise`.
+
+## Text grids inside a Manipulate pane
+
+- A `Text@Grid[…, Frame -> All]` of numbers shown in a `Manipulate` is set
+  at Woxi's 14 px output size with roomy cell padding. A Demonstration's
+  stored snapshot shows the same grid at about 11–12 px with tight cells, so
+  two such grids side by side fit a 400 px `Pane` there but overflow it in
+  Woxi Studio.
