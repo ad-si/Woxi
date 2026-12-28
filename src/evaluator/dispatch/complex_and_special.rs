@@ -1294,21 +1294,25 @@ pub fn dispatch_complex_and_special(
         _ => None,
       };
       if let Some((pattern, replacement)) = rule_top {
-        match crate::evaluator::pattern_matching::match_pattern(
-          &args[0], &pattern,
-        ) {
-          Some(bindings) => {
-            // A failing `/;` guard on the replacement is no match.
-            return Some(
-              crate::evaluator::pattern_matching::instantiate_replacement(
-                &replacement,
-                &bindings,
-              )
-              .map(|r| Expr::List(r.into_iter().collect::<Vec<_>>().into())),
-            );
+        // `f[{x__, y___}]` matches `f[{1, 2}]` in two ways.
+        let mut results: Vec<Expr> = Vec::new();
+        for bindings in enumerate_single_matches(&args[0], &pattern) {
+          // A failing `/;` guard on the replacement is no match.
+          match crate::evaluator::pattern_matching::instantiate_replacement(
+            &replacement,
+            &bindings,
+          ) {
+            Ok(Some(r)) => results.push(r),
+            Ok(None) => continue,
+            Err(e) => return Some(Err(e)),
           }
-          None => return Some(Ok(Expr::List(vec![].into()))),
+          if let Some(n) = max_matches
+            && results.len() as i128 >= n
+          {
+            break;
+          }
         }
+        return Some(Ok(Expr::List(results.into())));
       }
       // Second argument is not a rule — leave unevaluated.
       return Some(Ok(unevaluated("ReplaceList", args)));
@@ -2915,13 +2919,22 @@ fn enumerate_list_sequence_matches(
         continue;
       }
       if let Some(pattern) = slot.single {
-        match crate::evaluator::pattern_matching::match_pattern(
-          &expr_elems[pos],
-          pattern,
-        ) {
-          Some(b) => single_bindings[idx] = b,
-          None => continue,
+        // Every way the structural element matches, not just the first:
+        // `{x__, y___}` against `{1, 2}` splits the list in two ways.
+        counts[idx] = take;
+        for b in enumerate_single_matches(&expr_elems[pos], pattern) {
+          single_bindings[idx] = b;
+          recurse(
+            idx + 1,
+            pos + take,
+            counts,
+            single_bindings,
+            slots,
+            expr_elems,
+            results,
+          );
         }
+        continue;
       }
       counts[idx] = take;
       recurse(
@@ -2946,6 +2959,45 @@ fn enumerate_list_sequence_matches(
     &mut results,
   );
   Some(results)
+}
+
+/// All the ways `expr` matches the structural pattern `pattern`, in the
+/// order `ReplaceList` reports them. A list pattern, or a call pattern whose
+/// head has neither `Flat` nor `Orderless`, is matched element by element, so
+/// sequence patterns nested inside it (`{x__, y___}`) contribute every split
+/// of the corresponding subexpression. Anything else is matched once by the
+/// general pattern matcher.
+fn enumerate_single_matches(
+  expr: &Expr,
+  pattern: &Expr,
+) -> Vec<Vec<(String, Expr)>> {
+  let nested = match (expr, pattern) {
+    (Expr::List(items), Expr::List(pats)) => {
+      enumerate_list_sequence_matches(items, pats)
+    }
+    (
+      Expr::FunctionCall { name, args },
+      Expr::FunctionCall {
+        name: pname,
+        args: pargs,
+      },
+    ) if name == pname
+      && is_single_element_pattern(pattern)
+      && !crate::evaluator::listable::is_builtin_flat(name)
+      && !crate::evaluator::listable::is_builtin_orderless(name)
+      && !crate::func_attrs_contains(name, Attributes::Flat)
+      && !crate::func_attrs_contains(name, Attributes::Orderless) =>
+    {
+      enumerate_list_sequence_matches(args, pargs)
+    }
+    _ => None,
+  };
+  match nested {
+    Some(all) => all,
+    None => crate::evaluator::pattern_matching::match_pattern(expr, pattern)
+      .into_iter()
+      .collect(),
+  }
 }
 
 /// Whether a list-pattern element always matches exactly one element of

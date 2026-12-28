@@ -2574,9 +2574,7 @@ mod replace_at_all_levels {
   }
 }
 
-// Minimal ReplaceList implementation — returns `{result}` when the first
-// rule fires at the top level and `{}` otherwise. Does not yet enumerate
-// all possible pattern matchings the way Mathematica does.
+// ReplaceList enumerates every match of the rule at the top level.
 mod replace_list {
   use super::*;
 
@@ -2761,6 +2759,65 @@ mod replace_list {
        {a + b, c + d}, {a + c, b + d}, {a + d, b + c}, {b + c, a + d}, \
        {b + d, a + c}, {c + d, a + b}, {a + b + c, d}, {a + b + d, c}, \
        {a + c + d, b}, {b + c + d, a}}"
+    );
+  }
+
+  // Sequence patterns nested inside a list element contribute every split
+  // of that element, not only the first one.
+  #[test]
+  fn nested_sequence_in_list_element() {
+    assert_eq!(
+      interpret("ReplaceList[{{1, 2}}, {{x__, y___}} -> {{x}, {y}}]").unwrap(),
+      "{{{1}, {2}}, {{1, 2}, {}}}"
+    );
+  }
+
+  #[test]
+  fn nested_sequence_between_outer_sequences() {
+    assert_eq!(
+      interpret(
+        "ReplaceList[{{1, 2}, {3}}, {b___, {x__, y___}, a___} -> {x, 0, y}]"
+      )
+      .unwrap(),
+      "{{1, 0, 2}, {1, 2, 0}, {3, 0}}"
+    );
+  }
+
+  #[test]
+  fn nested_sequence_at_top_level_call() {
+    assert_eq!(
+      interpret(
+        "ReplaceList[f[g[1, 2], 3], f[g[x__, y___], z_] -> {{x}, {y}, z}]"
+      )
+      .unwrap(),
+      "{{{1}, {2}, 3}, {{1, 2}, {}, 3}}"
+    );
+  }
+
+  #[test]
+  fn nested_sequence_respects_max_count() {
+    assert_eq!(
+      interpret("ReplaceList[f[{1, 2, 3}], f[{x__, y__}] -> {x}, 1]").unwrap(),
+      "{{1}}"
+    );
+  }
+
+  // Inserting a new element at every inner position of every cycle builds
+  // all permutations with a given number of cycles; their count is the
+  // unsigned Stirling number of the first kind.
+  #[test]
+  fn insertion_into_every_cycle_counts_stirling_numbers() {
+    assert_eq!(
+      interpret(
+        "c[1] = {{{1}}}; \
+         c[n_] := c[n] = Join[Append[#, {n}] & /@ c[n - 1], \
+           Flatten[ReplaceList[#, {b___, {u__, v___}, a___} :> {b, {u, n, v}, a}] & \
+             /@ c[n - 1], 1]]; \
+         Table[Count[c[5], p_ /; Length[p] == k], {k, 5}] == \
+           Table[Abs[StirlingS1[5, k]], {k, 5}]"
+      )
+      .unwrap(),
+      "True"
     );
   }
 }
