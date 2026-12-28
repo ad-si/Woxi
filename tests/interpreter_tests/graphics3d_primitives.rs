@@ -150,6 +150,36 @@ mod solids {
     );
   }
 
+  /// The end disks two opaque cylinders press against each other are not
+  /// drawn: a rod cut in two touching halves draws as the whole rod.
+  /// Regression: an orbital lobe drawn as a stack of ~80 thin disks kept
+  /// every pair of touching ends, invisible facets that made each picture
+  /// take seconds to sort.
+  #[test]
+  fn touching_cylinder_ends_are_not_drawn() {
+    let scene = |prims: &str| {
+      svg(&format!(
+        "Graphics3D[{{EdgeForm[], {prims}}}, Boxed -> False, \
+         ViewPoint -> {{1.3, -2.4, -2}}]"
+      ))
+    };
+    let whole = polygon_count(&scene("Cylinder[{{0, 0, 0}, {0, 0, 2}}, 0.4]"));
+    assert_eq!(
+      polygon_count(&scene(
+        "Cylinder[{{0, 0, 0}, {0, 0, 1}}, 0.4], \
+         Cylinder[{{0, 0, 1}, {0, 0, 2}}, 0.4]"
+      )),
+      whole
+    );
+    // Apart, the ends facing each other are drawn.
+    assert!(
+      polygon_count(&scene(
+        "Cylinder[{{0, 0, 0}, {0, 0, 1}}, 0.4], \
+         Cylinder[{{0, 0, 1.001}, {0, 0, 2}}, 0.4]"
+      )) > whole
+    );
+  }
+
   /// Of several translucent faces lying exactly on one another, only the
   /// last one drawn is seen, as in Wolfram's depth peeling: a wall shared by
   /// two translucent cells is not a blend of both cells' colors. The part
@@ -683,15 +713,17 @@ mod solids {
     (lines, last_rod)
   }
 
-  /// The outline of a polygon is drawn with the same depth offset toward
-  /// the viewer as a `Line`, so the edge of a panel sunk a little into a
+  /// The outline of a polygon is drawn with a depth offset toward the
+  /// viewer, so the edge of a panel sunk a little into a
   /// thin rod laid along it shows over the rod, as in Wolfram (the edges of
   /// an umbrella's panels run down the middle of its ribs). Regression: the
   /// edge lay a hair behind the rod's front and was painted over by it.
+  /// (The rod's front lies 0.8 % of the box diagonal before the edge, within
+  /// the outline's depth offset of 1 %.)
   #[test]
   fn polygon_outline_is_drawn_over_a_thin_rod_along_it() {
     let s = svg(
-      "Graphics3D[{{Yellow, Cylinder[{{0, 0, 0.03}, {4, 0, 0.03}}, 0.05]}, \
+      "Graphics3D[{{Yellow, Cylinder[{{0, 0, 0.02}, {4, 0, 0.02}}, 0.03]}, \
        Polygon[{{0, 0, 0}, {4, 0, 0}, {4, 4, 0}, {2, 5, 0}, {0, 4, 0}}]}, \
        Boxed -> False, ViewPoint -> {0.3, -1, 3}, ImageSize -> 300]",
     );
@@ -722,6 +754,59 @@ mod solids {
       lines.iter().all(|&i| i > last_rod),
       "crease at {lines:?} drawn before the rod's last facet at {last_rod}"
     );
+  }
+
+  /// How many of the red outline pieces of a tiled sheet lying `gap` box
+  /// diagonals (along the line of sight) behind a white one of the same
+  /// size are drawn over it, and how many there are.
+  fn far_sheet_edges_showing(gap: f64) -> (usize, usize) {
+    // Seen from straight above, so the gap is the distance between the
+    // sheets. The box is so thin that its diagonal is that of its base.
+    let depth = gap * 32f64.sqrt();
+    let tiles = |z: f64| {
+      format!(
+        "Table[Polygon[{{{{i, j, {z}}}, {{i + 1, j, {z}}}, \
+         {{i + 1, j + 1, {z}}}, {{i, j + 1, {z}}}}}], {{i, 0, 3}}, {{j, 0, 3}}]"
+      )
+    };
+    let s = svg(&format!(
+      "Graphics3D[{{EdgeForm[Red], {}, EdgeForm[None], {}}}, \
+       Boxed -> False, ViewPoint -> {{0, 0, Infinity}}, ImageSize -> 300]",
+      tiles(0.0),
+      tiles(depth)
+    ));
+    let elements: Vec<&str> = s.lines().collect();
+    let last_face = elements
+      .iter()
+      .rposition(|el| el.starts_with("<polygon"))
+      .expect("faces");
+    let red: Vec<usize> = elements
+      .iter()
+      .enumerate()
+      .filter(|(_, el)| el.starts_with("<line") && el.contains("rgb(255,0,0)"))
+      .map(|(i, _)| i)
+      .collect();
+    (red.iter().filter(|&&i| i > last_face).count(), red.len())
+  }
+
+  /// Polygon outlines are lifted toward the viewer by about a hundredth of
+  /// the box diagonal, less than a `Line` is. Regression: they were lifted
+  /// as far as a `Line`, so stretches of the far sheet's edges showed
+  /// through the near sheet of a thin shell.
+  #[test]
+  fn edges_of_the_far_sheet_of_a_shell_stay_hidden() {
+    for gap in [0.013, 0.02, 0.05] {
+      let (showing, total) = far_sheet_edges_showing(gap);
+      assert!(total > 0, "gap {gap}: the far sheet's edges are drawn");
+      assert_eq!(showing, 0, "gap {gap}: of {total}");
+    }
+  }
+
+  /// Two sheets closer together than the offset show the edges of both.
+  #[test]
+  fn edges_of_a_sheet_just_behind_another_show_over_it() {
+    let (showing, total) = far_sheet_edges_showing(0.004);
+    assert!(showing > 0, "{showing} of {total}");
   }
 
   /// `Axes -> Automatic` draws the three labeled axes of a 3D scene, the
@@ -3133,6 +3218,56 @@ mod outlines {
        Line[{{0, 1, 1}, {1, 1, 1}}]}, Boxed -> False]",
     );
     assert_eq!(s.matches("<polyline ").count(), 2, "{s}");
+  }
+
+  /// A curve lying on a curved translucent surface, drawn with the given
+  /// style, seen with whatever `extra` primitives the scene has.
+  fn curve_on_a_surface(style: &str, extra: &str) -> String {
+    svg(&format!(
+      "Show[{{Plot3D[1 - x^2/4 + y/5, {{x, -1, 1}}, {{y, -1, 1}}, \
+         PlotStyle -> Opacity[0.7], Mesh -> None], \
+       ParametricPlot3D[{{x, x/2, 1 - x^2/4 + x/10}}, {{x, -1, 1}}, \
+         PlotStyle -> {{{style}}}], Graphics3D[{{{extra}}}]}}, \
+       PlotRange -> {{{{-1, 1}}, {{-1, 1}}, {{0, 2}}}}]"
+    ))
+  }
+
+  // A wide translucent curve lying on a surface is one stroke, not one per
+  // facet it runs across: the cuts show as seams, and the facets drawn
+  // between two pieces bite notches out of the stroke.
+  #[test]
+  fn wide_translucent_curve_on_a_surface_is_not_cut_up() {
+    let s = curve_on_a_surface("Opacity[0.75], Red, Thickness[0.015]", "");
+    assert_eq!(s.matches("stroke=\"rgb(255,0,0)\"").count(), 1, "{s}");
+  }
+
+  // Joining the pieces of such a curve does not lift it over a line that
+  // crosses in front of it.
+  #[test]
+  fn wide_translucent_curve_stays_beneath_a_nearer_line() {
+    let s = curve_on_a_surface(
+      "Opacity[0.75], Red, Thickness[0.015]",
+      "Blue, Thickness[0.01], Line[{{0, -1, 1.6}, {0, 1, 1.6}}]",
+    );
+    let last_red = s.rfind("stroke=\"rgb(255,0,0)\"").expect("curve");
+    let last_blue = s.rfind("stroke=\"rgb(0,0,255)\"").expect("line");
+    assert!(last_red < last_blue, "{s}");
+  }
+
+  // The part of a wide translucent line behind an opaque face stays hidden
+  // when its pieces are joined.
+  #[test]
+  fn wide_translucent_line_through_an_opaque_face_is_partly_hidden() {
+    let s = svg(
+      "Graphics3D[{{Opacity[0.5], Red, Thickness[0.02], \
+       Line[{{0, 0, -1}, {0, 0, 1}}]}, \
+       {Green, Polygon[{{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}}]}}, \
+       Boxed -> False, Lighting -> None]",
+    );
+    let face = s.find("<polygon").expect("face");
+    let red = "stroke=\"rgb(255,0,0)\"";
+    assert!(s[..face].contains(red), "{s}");
+    assert!(s[face..].contains(red), "{s}");
   }
 
   // An opaque line is joined back into one stroke as well: drawn as many
