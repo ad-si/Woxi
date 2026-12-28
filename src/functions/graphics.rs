@@ -20508,9 +20508,42 @@ fn traditional_text_runs(content: &Expr) -> Option<Vec<LabelRun>> {
         {
           runs.push(plain(sep.clone()));
         }
+        // A part that is one lowercase Greek letter (`Row[{"θ", θ}, "="]`)
+        // is a single-letter variable in the graphic's `TraditionalForm`,
+        // set in italics like a `Text["θ"]` label of its own.
+        if lone_greek_letter_label(item)
+          && !SINGLE_LETTER_ITALICS_OFF.with(std::cell::Cell::get)
+          && let Expr::String(s) = item
+        {
+          runs.push(LabelRun {
+            italic: true,
+            ..plain(s.clone())
+          });
+          continue;
+        }
         runs.extend(traditional_text_runs(item)?);
       }
       Some(runs)
+    }
+    // A `Column` of such labels (`Column[{Row[{"θ", θ}, "="], …}]`) sets
+    // each line traditionally, the lines kept apart as the plain text lays
+    // them out. Any column whose lines read otherwise there (options that
+    // space or frame its items) keeps its plain reading.
+    Expr::FunctionCall { name, args }
+      if name == "Column" && args.len() == 1 =>
+    {
+      let Expr::List(items) = &args[0] else {
+        return None;
+      };
+      let mut runs = Vec::new();
+      for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+          runs.push(plain("\n".to_string()));
+        }
+        runs.extend(traditional_text_runs(item)?);
+      }
+      (flatten_label_runs(&runs) == graphics_text_content(content))
+        .then_some(runs)
     }
     Expr::FunctionCall { name, args }
       if name == "TraditionalForm" && args.len() == 1 =>
