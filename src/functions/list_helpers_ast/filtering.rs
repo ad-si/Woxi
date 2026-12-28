@@ -510,13 +510,21 @@ fn position_level_match(len: usize, depth: i64, min: i64, max: i64) -> bool {
   lower_ok && upper_ok
 }
 
+/// The pattern `Position` searches for, with the quick test that spares
+/// the matcher every subexpression a literal pattern cannot be (finding one
+/// `x[5]` among thousands of `x[i]` ran the matcher on each part of each).
+struct PositionPattern<'p> {
+  pattern: &'p Expr,
+  literal: Option<crate::evaluator::pattern_matching::PlainLiteral<'p>>,
+}
+
 /// Visit `expr` in Position's canonical order — head (when enabled),
 /// children left to right, then the expression itself — recording the
 /// paths of pattern matches. Returns false once the match limit is hit.
 #[allow(clippy::too_many_arguments)]
 fn position_visit(
   expr: &Expr,
-  pattern: &Expr,
+  pattern: &PositionPattern,
   path: &mut Vec<Expr>,
   out: &mut Vec<Expr>,
   min: i64,
@@ -580,7 +588,11 @@ fn position_visit(
     0
   };
   if position_level_match(path.len(), depth, min, max)
-    && crate::evaluator::pattern_matching::match_pattern(expr, pattern)
+    && !pattern
+      .literal
+      .as_ref()
+      .is_some_and(|literal| literal.cannot_match(expr))
+    && crate::evaluator::pattern_matching::match_pattern(expr, pattern.pattern)
       .is_some()
   {
     out.push(Expr::List(path.clone().into()));
@@ -1456,8 +1468,12 @@ pub fn position_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let mut out: Vec<Expr> = Vec::new();
   let mut path: Vec<Expr> = Vec::new();
+  let pattern = PositionPattern {
+    pattern,
+    literal: crate::evaluator::pattern_matching::PlainLiteral::of(pattern),
+  };
   position_visit(
-    subject, pattern, &mut path, &mut out, min_level, max_level, heads, limit,
+    subject, &pattern, &mut path, &mut out, min_level, max_level, heads, limit,
   );
   Ok(Expr::List(out.into()))
 }
