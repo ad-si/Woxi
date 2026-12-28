@@ -2329,6 +2329,22 @@ mod show_framed_plot_axes {
       )),
       plain + 2
     );
+    // `PlotRange -> All` spans all the content shown, so its unpadded range
+    // is that of the merged data: a disk left of the plot puts x = 0 inside
+    // it, and the y axis and the grid line there are drawn.
+    let left_disk = "Graphics[Disk[{-3, 0}, 0.3]]";
+    assert_eq!(
+      count(&format!("Show[{framed}, {left_disk}, PlotRange -> All]")),
+      plain + 1
+    );
+    // Grid lines at x = -2, 0, …, 8 but not at the merged range's end 10.
+    assert_eq!(
+      count(&format!(
+        "Show[{framed}, {left_disk}, PlotRange -> All, \
+         GridLines -> Automatic]"
+      )),
+      plain + 7
+    );
     // Without a frame the axes are drawn as ever.
     let unframed = "Plot[Sin[x], {x, 0, 10}]";
     assert_eq!(

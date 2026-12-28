@@ -24320,6 +24320,20 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
   }
 
+  // On an axis whose range the content itself sets (a `Show` of a plot
+  // with `PlotRange -> All`), the plot's unpadded range is that of all the
+  // content shown, not of the leading plot alone: an axis or grid line
+  // running inside the merged data is drawn even where it lies at or past
+  // the end of the first plot's own range.
+  if let Some((ix, iy)) = plot_interior.as_mut() {
+    if plot_range_x.is_none() && half_open_range[0].is_none() {
+      *ix = (bb.x_min, bb.x_max);
+    }
+    if plot_range_y.is_none() && half_open_range[1].is_none() {
+      *iy = (bb.y_min, bb.y_max);
+    }
+  }
+
   // A half-open axis pins one end and lets the data choose the other —
   // padded as an automatic range would be on that open side only.
   if half_open_range.iter().any(Option::is_some) {
