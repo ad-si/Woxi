@@ -4177,21 +4177,6 @@ Gaussian option: its sign convention over `Q(Sqrt[d])` is unverified. `Irreducib
 `PolynomialLCM` and composite-modulus `GroebnerBasis` are also left
 unevaluated (prime moduli work).
 
-### `PolynomialGCD` is wrong for multivariate input
-
-```sh
-wolframscript -code 'PolynomialGCD[x*y, y]'   # y
-woxi eval 'PolynomialGCD[x*y, y]'             # 1
-
-wolframscript -code 'PolynomialGCD[2 x y, x^2]'  # x
-woxi eval 'PolynomialGCD[2 x y, x^2]'            # 2*x*y
-```
-
-The third argument of the 3-argument form is effectively ignored. Multivariate
-GCD needs a real algorithm (subresultant PRS over a polynomial ring, or a
-modular method); the current implementation is univariate only. This blocks
-multivariate `SquareFreeQ`, which stays unevaluated for the same reason.
-
 ### `Apart` residues
 
 Two shapes remain: a missing polynomial division when the leading denominator
