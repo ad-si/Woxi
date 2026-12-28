@@ -3862,6 +3862,7 @@ fn image_histogram_chart_options() -> crate::functions::chart::ChartOptions {
     chart_labels: Vec::new(),
     chart_labels_group_level: false,
     chart_label_position: crate::functions::chart::LabelPosition::Below,
+    chart_label_levels: None,
     plot_label: None,
     axes_label: None,
     frame_label: None,
