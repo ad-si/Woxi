@@ -10972,28 +10972,48 @@ pub(crate) fn text_row_inset_object(
 /// the line becomes a line break. A word longer than the line stays whole,
 /// and existing line breaks are kept. Breaks may fall in any run, so a
 /// run's trailing space can end the line before a differently styled run.
+/// An inline box segment (`\!\(\*SubscriptBox[\(V\), \(1\)]\)`) is one
+/// unbreakable piece as wide as the glyphs it typesets to (`V₁`), not as
+/// its markup.
 fn flow_text_runs(runs: &[String], width: f64, size: f64) -> Vec<String> {
+  use crate::functions::string_ast::{BOX_OPEN, BOX_START, matching_box_close};
   let mut chars: Vec<Vec<char>> =
     runs.iter().map(|r| r.chars().collect()).collect();
-  let char_width =
-    |c: char| crate::functions::plot_padding::text_width(&c.to_string(), size);
+  let text_width =
+    |s: &str| crate::functions::plot_padding::text_width(s, size);
   let mut line_width = 0.0;
   // The last space on the current line and the width set after it.
   let mut last_space: Option<(usize, usize)> = None;
   let mut since_space = 0.0;
   for r in 0..chars.len() {
-    for i in 0..chars[r].len() {
+    let mut i = 0;
+    while i < chars[r].len() {
       let c = chars[r][i];
       if c == '\n' {
         line_width = 0.0;
         since_space = 0.0;
         last_space = None;
+        i += 1;
         continue;
       }
-      let w = char_width(c);
+      let w = if let Some(end) = (c == BOX_START
+        && chars[r].get(i + 1) == Some(&BOX_OPEN))
+      .then(|| matching_box_close(&chars[r], i + 1))
+      .flatten()
+      {
+        let segment: String = chars[r][i..=end].iter().collect();
+        let cs: Vec<char> = normalize_box_markers(&segment).chars().collect();
+        let drawn: String =
+          parse_box_units(&cs).iter().map(box_expr_to_plain).collect();
+        i = end + 1;
+        text_width(&drawn)
+      } else {
+        i += 1;
+        text_width(&c.to_string())
+      };
       line_width += w;
       if c == ' ' {
-        last_space = Some((r, i));
+        last_space = Some((r, i - 1));
         since_space = 0.0;
         continue;
       }
@@ -23080,15 +23100,22 @@ fn render_primitive_smoothing_as_given(
       // pixelated `<image>` of a large raster does.
       out.push_str("<g shape-rendering=\"crispEdges\">\n");
       // Row 0 in Wolfram is at the bottom (y_min), so iterate bottom-to-top
+      //
+      // Each cell spans from its own rounded edge to its neighbor's, so
+      // the rounding of the written coordinates cannot open a gap between
+      // them either: rounding the width on its own (a 0.575-wide cell
+      // written as 0.57) leaves the gaps adding up to visible seams.
+      let round2 = |v: f64| (v * 100.0).round() / 100.0;
       for (ri, row) in data.iter().enumerate() {
         let y = y_min + ri as f64 * cell_h;
+        // The top edge in SVG is the cell's upper data-space edge.
+        let sy = round2(coord_y(y + cell_h, bb, svg_h));
+        let sh = round2(coord_y(y, bb, svg_h)) - sy;
         for (ci, color) in row.iter().enumerate() {
           let x = x_min + ci as f64 * cell_w;
 
-          let sx = coord_x(x, bb, svg_w);
-          let sy = coord_y(y + cell_h, bb, svg_h); // top edge in SVG
-          let sw = cell_w / bb.width() * svg_w;
-          let sh = cell_h / bb.height() * svg_h;
+          let sx = round2(coord_x(x, bb, svg_w));
+          let sw = round2(coord_x(x + cell_w, bb, svg_w)) - sx;
 
           let opacity_attr = if color.a < 1.0 {
             format!(" fill-opacity=\"{}\"", color.a)
@@ -44896,6 +44923,9 @@ fn row_holds_stacked_formula(row: &Expr) -> bool {
     Expr::FunctionCall { name, args } if name == "Row" => {
       matches!(args.first(), Some(Expr::List(items)) if items.iter().any(|item| {
         standard_fraction_cell_svg(item, 14.0).is_some()
+          // A formula in `TraditionalForm` (`TraditionalForm[Sin[t]/t]`)
+          // laid out in two dimensions stacks the same way.
+          || traditional_form_two_dimensional_boxes(item).is_some()
           || row_holds_stacked_formula(item)
       }))
     }
@@ -63612,7 +63642,24 @@ fn wrap_wide_layout_text(
       let mut changed = false;
       let flowed: Vec<Expr> = items
         .iter()
-        .map(|item| {
+        .map(|cell| {
+          // An `Item[content, opts]` only places its content: the content
+          // breaks into lines, and the options stay on the item around it.
+          let (item, item_opts) = match cell {
+            Expr::FunctionCall { name, args }
+              if name == "Item" && !args.is_empty() =>
+            {
+              (&args[0], Some(&args[1..]))
+            }
+            _ => (cell, None),
+          };
+          let rewrapped = |lines: Expr| match item_opts {
+            Some(opts) => call(
+              "Item",
+              std::iter::once(lines).chain(opts.iter().cloned()).collect(),
+            ),
+            None => lines,
+          };
           let styled = if styles.is_empty() {
             item.clone()
           } else {
@@ -63673,9 +63720,9 @@ fn wrap_wide_layout_text(
                 })
           {
             changed = true;
-            lines
+            rewrapped(lines)
           } else {
-            item.clone()
+            cell.clone()
           }
         })
         .collect();

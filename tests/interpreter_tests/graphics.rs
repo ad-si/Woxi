@@ -3046,6 +3046,39 @@ mod graphics {
       assert!((ratio - 3.0).abs() < 0.2, "{ratio}");
     }
 
+    /// Regression: a paragraph in an `Inset[Row[…, ImageSize -> w], …]`
+    /// whose text embeds inline box notation (`\!\(\*SubscriptBox[…]\)`)
+    /// was flowed by the width of the box markup, breaking a line after
+    /// every subscript. Each box segment is as wide as the glyphs it draws.
+    #[test]
+    fn an_inset_row_paragraph_flows_inline_subscripts_by_drawn_width() {
+      let svg = export_svg(
+        "Graphics[{Inset[Row[{Style[\"the last words of a caption here, \
+         and then \\!\\(\\*SubscriptBox[\\(V\\), \\(1\\)]\\) and \
+         \\!\\(\\*SubscriptBox[\\(V\\), \\(2\\)]\\), and also \
+         \\!\\(\\*SubscriptBox[\\(F\\), \\(1\\)]\\) and \
+         \\!\\(\\*SubscriptBox[\\(F\\), \\(2\\)]\\).\", \
+         SingleLetterItalics -> False]}, ImageSize -> 300], {0, 0}, \
+         BaseStyle -> 12]}, ImageSize -> 450]",
+      );
+      let lines: Vec<&str> = svg
+        .split("<tspan")
+        .skip(1)
+        .map(|t| {
+          let start = t.find('>').unwrap() + 1;
+          &t[start..start + t[start..].find('<').unwrap()]
+        })
+        .collect();
+      assert_eq!(
+        lines,
+        vec![
+          "the last words of a caption here, and then V₁ and V₂,",
+          "and also F₁ and F₂."
+        ],
+        "{svg}"
+      );
+    }
+
     /// A string or scripted-string `Inset` in a plot's `Epilog` is a text
     /// label like `Text`: no quote marks around the strings.
     #[test]
@@ -9747,8 +9780,8 @@ mod graphics {
     use super::*;
 
     /// `TraditionalForm` around a `Framed` row typesets the framed items in
-    /// conventional notation (`cos(t)`), and the frame is wide enough for
-    /// the last item (`t/2`) instead of clipping it.
+    /// conventional notation (`cos(t)`, `t/2` as a stacked fraction), and
+    /// the frame is wide enough for the last item instead of clipping it.
     #[test]
     fn traditional_form_framed_row_is_typeset_and_not_clipped() {
       let svg = export_svg(
@@ -9757,7 +9790,8 @@ mod graphics {
       );
       let svg = without_italics(&svg);
       assert!(svg.contains("cos(t)"), "{svg}");
-      assert!(svg.contains("t/2"), "{svg}");
+      assert!(!svg.contains("t/2"), "{svg}");
+      assert!(svg.contains("<line"), "fraction bar: {svg}");
       let rect_w = |s: &str| -> f64 {
         let i = s.find("<rect").unwrap();
         let r = &s[i..];
@@ -13171,6 +13205,57 @@ mod plot3d {
     .unwrap()
     .parse::<usize>()
     .unwrap()
+  }
+
+  /// `MeshFunctions` draw each function's contours (given `x, y, z, u, v`)
+  /// at the levels of its own `Mesh` entry, in its own `MeshStyle`, with a
+  /// `{value, style}` level in its own style. The symbolic surface a
+  /// `Show` redraws keeps them, a list style spliced in so its directives
+  /// reach the lines.
+  #[test]
+  fn parametric_plot3d_mesh_functions_draw_contours() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g = ParametricPlot3D[{s, t, s t}, {s, 0, 1}, {t, 0, 2}, \
+         MeshFunctions -> {#3 &, Function[{x, y, z, u, v}, v]}, \
+         Mesh -> {{0.5}, {{1.5, Green}}}, MeshStyle -> {Red, {Blue, Thick}}, \
+         PlotPoints -> 5, MaxRecursion -> 0]; \
+         gc = First[g]; pts = First[gc]; \
+         at[style__] := Union[Flatten[\
+           Cases[gc, {___, style, Line[l_]} :> l, Infinity]]]; \
+         red = at[RGBColor[1, 0, 0]]; \
+         green = at[RGBColor[0, 0, 1], Thick, RGBColor[0, 1, 0]]; \
+         {Length[red] > 0, Max[Abs[pts[[red, 3]] - 0.5]] < 10^-9, \
+          Length[green] > 0, Max[Abs[pts[[green, 2]] - 1.5]] < 10^-9}"
+      )
+      .unwrap(),
+      "{True, True, True, True}"
+    );
+  }
+
+  /// With explicit `MeshFunctions` the rendered mesh is their contours
+  /// (plus the edges), not the lines of constant parameter.
+  #[test]
+  fn parametric_plot3d_mesh_functions_replace_parameter_lines() {
+    let red = |opts: &str| count_in_flat_patch("rgb(255,0,0)", opts);
+    let contour = red(
+      "MeshFunctions -> {#3 &}, Mesh -> {{0.5}}, MeshStyle -> Red, \
+       PlotPoints -> 15, MaxRecursion -> 0",
+    );
+    let grid = red(
+      "Mesh -> 3, MeshStyle -> Red, PlotPoints -> 15, \
+                    MaxRecursion -> 0",
+    );
+    assert!(contour > 0);
+    assert!(contour < grid, "{contour} vs {grid}");
+    // `Mesh -> n` spaces `n` levels across the function's range.
+    assert!(
+      red(
+        "MeshFunctions -> {#3 &}, Mesh -> 3, MeshStyle -> Red, \
+           PlotPoints -> 15, MaxRecursion -> 0"
+      ) > contour
+    );
   }
 
   /// `MaxRecursion -> r` without `PlotPoints` starts from Wolfram's 15
@@ -48338,6 +48423,39 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       let texts: Vec<_> = labels.iter().map(|(_, _, t)| t.as_str()).collect();
       assert_eq!(texts, ["a", "b"]);
       assert_eq!(labels[0].0, labels[1].0, "both on the left edge");
+    }
+
+    #[test]
+    fn matrix_plot_frame_ticks_automatic_edge_next_to_explicit_ticks() {
+      // `Automatic` in one edge slot gives that edge the cell indices while
+      // the other slots keep their explicit ticks or none.
+      let labels = svg_text_labels(&export_svg(
+        "MatrixPlot[{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, \
+         FrameTicks -> {{Automatic, None}, {{{1, 0}, {2, 1}, {3, 2}}, None}}]",
+      ));
+      let texts: Vec<_> = labels.iter().map(|(_, _, t)| t.as_str()).collect();
+      assert_eq!(texts, ["1", "2", "3", "0", "1", "2"]);
+      // The rows on the left edge, at one x and from the top down.
+      assert!(
+        labels[..3]
+          .windows(2)
+          .all(|w| w[0].0 == w[1].0 && w[0].1 < w[1].1)
+      );
+      // The columns along the bottom, below the rows.
+      assert!(
+        labels[3..]
+          .windows(2)
+          .all(|w| w[0].1 == w[1].1 && w[0].0 < w[1].0)
+      );
+      assert!(labels[3].1 > labels[2].1);
+      // `Automatic` on every edge of the pair form labels the left and
+      // bottom edges only.
+      let labels = svg_text_labels(&export_svg(
+        "ArrayPlot[{{1, 0}, {0, 1}}, \
+         FrameTicks -> {{Automatic, None}, {Automatic, None}}]",
+      ));
+      let texts: Vec<_> = labels.iter().map(|(_, _, t)| t.as_str()).collect();
+      assert_eq!(texts, ["1", "2", "1", "2"]);
     }
 
     #[test]
@@ -91021,6 +91139,41 @@ mod legacy_bar_chart {
       "Graphics"
     );
   }
+
+  // A list of bar styles is applied to the bars in turn, cyclically.
+  #[test]
+  fn bar_style_list_cycles_over_the_bars() {
+    assert_eq!(
+      interpret(
+        "Needs[\"BarCharts`\"]; Cases[BarCharts`BarChart[{1, 2, 3, 4, 5}, BarCharts`BarStyle -> {Red, Green, Blue}], {c_, _EdgeForm, _Rectangle} :> c, Infinity]"
+      )
+      .unwrap(),
+      "{RGBColor[1, 0, 0], RGBColor[0, 1, 0], RGBColor[0, 0, 1], RGBColor[1, 0, 0], RGBColor[0, 1, 0]}"
+    );
+    assert_eq!(
+      interpret(
+        "Needs[\"BarCharts`\"]; Cases[BarCharts`GeneralizedBarChart[{{1, 2, 0.5}, {2, 1, 0.5}, {3, 4, 0.5}}, BarCharts`BarStyle -> {Gray, Orange}], {c_, _EdgeForm, _Rectangle} :> c, Infinity]"
+      )
+      .unwrap(),
+      "{GrayLevel[0.5], RGBColor[1, 0.5, 0], GrayLevel[0.5]}"
+    );
+  }
+
+  // The package exports a `BarSpacing` of its own, which the chart reads.
+  #[test]
+  fn package_exports_its_own_bar_spacing() {
+    assert_eq!(
+      interpret("Needs[\"BarCharts`\"];\nContext[BarSpacing]").unwrap(),
+      "BarCharts`"
+    );
+    assert_eq!(
+      interpret(
+        "Needs[\"BarCharts`\"]; Cases[BarCharts`BarChart[{1, 2}, BarCharts`BarSpacing -> 0.5], _Rectangle, Infinity]"
+      )
+      .unwrap(),
+      "{Rectangle[{0.75, 0}, {1.25, 1}], Rectangle[{1.75, 0}, {2.25, 2}]}"
+    );
+  }
 }
 
 mod generalized_bar_chart {
@@ -108657,5 +108810,39 @@ mod label_script_min_size {
       svg.contains("e<tspan baseline-shift=\"super\" font-size=\"70%\">t"),
       "{svg}"
     );
+  }
+}
+
+#[test]
+fn raster_cells_share_their_rounded_edges() {
+  // Regression: a long one-row `Raster` of fractional-width cells showed
+  // white seams, since each cell's width was rounded on its own (a
+  // 0.575-wide cell written as 0.57) and the gaps added up.
+  let svg = export_svg(
+    "Graphics[Raster[{Table[i/6., {i, 1., 5.99, 0.01}]}, \
+     {{1, 0}, {6, 0.5}}, ColorFunction -> Hue], ImageSize -> {300, 50}]",
+  );
+  let attr = |tag: &str, name: &str| -> f64 {
+    let tag = format!(" {tag}");
+    let key = format!(" {name}=\"");
+    let start = tag.find(&key).unwrap() + key.len();
+    let end = start + tag[start..].find('"').unwrap();
+    tag[start..end].parse().unwrap()
+  };
+  let group = svg
+    .split("<g shape-rendering=\"crispEdges\">")
+    .nth(1)
+    .and_then(|rest| rest.split("</g>").next())
+    .expect("raster cell group");
+  let cells: Vec<(f64, f64)> = group
+    .split("<rect ")
+    .skip(1)
+    .map(|tag| (attr(tag, "x"), attr(tag, "width")))
+    .collect();
+  assert_eq!(cells.len(), 500, "{svg}");
+  for pair in cells.windows(2) {
+    let (x0, w0) = pair[0];
+    let (x1, _) = pair[1];
+    assert!((x0 + w0 - x1).abs() < 1e-6, "gap at {x0} + {w0} vs {x1}");
   }
 }

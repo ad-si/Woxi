@@ -4647,6 +4647,11 @@ echo path.
   `27^5 + 84^5 + 110^5 + 133^5 == 144^5` stays unevaluated where wolframscript
   finds it.
 
+- `Solve[…, Integers]` of a nonlinear equation whose integer points are not
+  confined to a finite box (`x^2 - y^2 == 0`, `x^2 + y^3 == 100`) stays
+  unevaluated, where wolframscript gives parametric families in `C[1]` or the
+  finite list. Bounded ones (`x^2 + y^2 == 25`) are enumerated.
+
 ### `Reduce` over `Rationals` omits the `Element` conjunct
 
 Only a discrete solution set stands on its own over the rationals; an interval
@@ -5793,17 +5798,20 @@ Sqrt[b]`. Woxi gives `500000000000000000000000000001 - Sqrt[2499…0002]`, the
 form both use for small entries (`{6 + Sqrt[17], 6 - Sqrt[17]}`). Where
 wolframscript switches forms was not determined.
 
-### Eigenvalues of arbitrary-precision matrices come back at machine precision
+### Eigensystems of asymmetric arbitrary-precision matrices
 
 ```sh
-wolframscript -code 'Eigenvalues[{{2.6`6, -0.7`6, 0.2`6}, {-0.7`6, 0.3`6, -0.1`6}, {0.2`6, -0.1`6, 0.1`6}}]'  # arbitrary-precision reals (not measured)
-woxi eval 'Eigenvalues[{{2.6`6, -0.7`6, 0.2`6}, {-0.7`6, 0.3`6, -0.1`6}, {0.2`6, -0.1`6, 0.1`6}}]'            # {2.8140592879545916, 0.13646374447733417, 0.04947696756807616}
+woxi eval 'Eigenvalues[{{1.`20, 2}, {3, 4}}]'    # {5.372281323269014, -0.3722813232690143}
+woxi eval 'Eigenvectors[{{1.`20, 2}, {3, 4}}]'   # stays unevaluated
 ```
 
-Woxi computes the eigenvalues of a matrix with arbitrary-precision entries
-(and so `Norm` of such a matrix) in machine arithmetic. Wolfram keeps
-arbitrary precision and tags the result with a precision derived from the
-input's, which was not measured.
+A real symmetric matrix with arbitrary-precision entries has an eigensystem
+of arbitrary-precision numbers in Woxi, tagged with the lowest precision of its
+entries (the precision Wolfram derives for them was not measured). Any other
+arbitrary-precision matrix still has its eigenvalues computed in machine
+arithmetic, and its eigenvectors stay unevaluated. `Fourier` of
+arbitrary-precision data likewise tags every element with the lowest input
+precision; Wolfram's per-element precision was not measured.
 
 ### `SchurDecomposition` and `SmithDecomposition` factors are non-unique
 
@@ -6406,6 +6414,10 @@ against wolframscript: the drawing follows the package's 14.1 snapshots
 `Get` finds a shipped package named in another letter case
 (`Get["Barcharts`"]`) as on macOS and Windows; on Linux wolframscript reports
 `Get::noopen`.
+Bars are `1 - BarSpacing` wide, so `BarSpacing -> 1` draws zero-width bars
+(only their edges show). A 14.1 snapshot of a chart with `BarSpacing -> 1`
+shows filled bars about `0.2` wide instead; the rule behind that width has
+not been verified against wolframscript.
 
 `PolyhedronOperations`Truncate` of a closed solid appends one cap face per
 cut-off vertex after the corner-cut faces (as `{cutFaces, {caps…}}`); the
@@ -8310,6 +8322,15 @@ sawteeth, where Wolfram's snapshot shows them smooth. A uniform 112 × 112
 grid would match it, but it takes about 10× as long to draw (25,000 facets
 cut and depth-ordered). That is too slow for a `Manipulate` frame. Matching
 Wolfram needs adaptive refinement of the surface's cells.
+
+A flat scene fits no rule either. A Demonstration's unboxed shell of polygons
+at `ImageSize -> {500, 400}`, from the default view in a `Manipulate`, is
+sphere-framed in the two snapshots where its box is compact (3.7 × 4.1 × 2.9
+and 14.3 × 14.9 × 9.8; Woxi matches both to within a point). In a third, with
+a 1.27 × 1.30 × 0.34 box (3.9 times as long as thick), Wolfram draws it about
+413 × 321 pt and nearly centered. Woxi, whose limit for a compact box is a
+ratio of 3, fits the contents to the picture (499 × 387 pt). The contents
+sphere would give 392 × 303 pt, and the padded box outline 356 × 276 pt.
 
 ### `PointSize` in `Graphics3D` draws larger than Wolfram
 
