@@ -22474,6 +22474,50 @@ fn line_bounding_box_corners(
   Some(std::array::from_fn(corner))
 }
 
+/// How far a surface may move when `coarsen_oversized_surfaces` thins its
+/// grid, as a fraction of the scene's longest side: a small part of a pixel.
+const COARSENING_TOLERANCE: f64 = 2.5e-4;
+
+/// Thins the sampled grids of a scene whose surfaces together hold more
+/// triangles than the depth ordering cuts up (`SPLIT_MAX_TRIANGLES`): past
+/// that, edges and facets near each other are drawn in the wrong order, and
+/// the markup runs to tens of megabytes.
+fn coarsen_oversized_surfaces(prims: &mut [Primitive3D]) {
+  let total: usize = prims
+    .iter()
+    .map(|p| match p {
+      Primitive3D::Surface3D { tris, .. } => tris.len(),
+      _ => 0,
+    })
+    .sum();
+  if total <= SPLIT_MAX_TRIANGLES {
+    return;
+  }
+  let side = primitives_bounds(prims)
+    .iter()
+    .map(|(lo, hi)| hi - lo)
+    .fold(0.0, f64::max);
+  for prim in prims {
+    if let Primitive3D::Surface3D {
+      tris,
+      style,
+      smooth: true,
+      ..
+    } = prim
+      && style.texture.is_none()
+      // Normals given per triangle belong to the grid as it is.
+      && style.vertex_normals.is_none()
+      && let Some(coarse) =
+        crate::functions::surface_coarsening::coarsen_grid(
+          tris,
+          COARSENING_TOLERANCE * side,
+        )
+    {
+      *tris = coarse;
+    }
+  }
+}
+
 /// The bounding box of a set of 3D primitives as the contents span it: an
 /// axis they do not extend along keeps its zero-width range.
 fn primitives_extent(prims: &[Primitive3D]) -> [(f64, f64); 3] {
@@ -23421,6 +23465,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   resolve_scaled_sphere_radii(&mut prims, plot_range);
+  coarsen_oversized_surfaces(&mut prims);
 
   // Arrow setbacks are applied against the box the arrows' own end points
   // helped fix, so an arrow lengthened by a negative setback does not
