@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- A `Slider2D` inside `Control[…]` whose corner points are computed
+    (`2 {-1, -1}, 2 {1, 1}`) shows up in the `Manipulate` panel instead of
+    being dropped from it.
 - `Graphics3D` scenes built from stacks of touching `Cylinder` disks render
     several times faster: end disks pressed against another opaque cylinder
     are no longer drawn, and facets that only touch a cylinder are no longer

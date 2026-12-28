@@ -69291,6 +69291,72 @@ mod manipulate {
     }
   }
 
+  // A held `Control[…]` leaves its spec unevaluated, so corner points, step
+  // and initial point given as computed lists must still make a 2D control
+  // rather than drop it from the panel.
+  #[test]
+  fn spec_control_wrapped_slider2d_computed_points() {
+    for (control, corners, initial, exact, stepped) in [
+      (
+        "Control[{{p, {0.5, 1}, \"pt\"}, 3 {-1, -2}, 3 {1, 2}, \
+         {1, 1}/4, Slider2D, ImageSize -> Small}]",
+        (-3.0, 3.0, -6.0, 6.0),
+        (0.5, 1.0),
+        [false, true],
+        true,
+      ),
+      // Two corner points alone select the 2D control.
+      (
+        "Control[{{p, 2 {1, 0}}, -{4, 5}, {1, 2} + 3}]",
+        (-4.0, 4.0, -5.0, 5.0),
+        (2.0, 0.0),
+        [true, true],
+        false,
+      ),
+      // The initial point defaults to the computed minimum corner.
+      (
+        "Control[{p, 2 {-1, -3}, 2 {1, 3}}]",
+        (-2.0, 2.0, -6.0, 6.0),
+        (-2.0, -6.0),
+        [true, true],
+        false,
+      ),
+      // One computed range for both axes.
+      (
+        "Control[{p, 2 {-1, 3}, ControlType -> Slider2D}]",
+        (-2.0, 6.0, -2.0, 6.0),
+        (-2.0, -2.0),
+        [true, true],
+        false,
+      ),
+    ] {
+      let expr =
+        interpret_to_expr(&format!("Manipulate[p, {control}]")).unwrap();
+      let spec = extract_manipulate_spec(&expr).expect("well-formed");
+      match &spec.controls[..] {
+        [
+          ManipulateControl::Slider2D {
+            x_min,
+            x_max,
+            y_min,
+            y_max,
+            x_initial,
+            y_initial,
+            exact_initial,
+            write_callback,
+            ..
+          },
+        ] => {
+          assert_eq!((*x_min, *x_max, *y_min, *y_max), corners, "{control}");
+          assert_eq!((*x_initial, *y_initial), initial, "{control}");
+          assert_eq!(*exact_initial, exact, "{control}");
+          assert_eq!(write_callback.is_some(), stepped, "{control}");
+        }
+        other => panic!("{control}: expected one Slider2D, got {other:?}"),
+      }
+    }
+  }
+
   // A `Locator[Dynamic[p, cb]]` inside a `Dynamic[Graphics[…]]` display
   // element placed among the controls (a 2D "controller" picture) drags the
   // hidden `ControlType -> None` point, so the point becomes a 2D control
