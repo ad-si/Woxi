@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `Graphics3D` scenes built from stacks of touching `Cylinder` disks render
+    several times faster: end disks pressed against another opaque cylinder
+    are no longer drawn, and facets that only touch a cylinder are no longer
+    clipped against it.
 - `PadeApproximant` evaluates at orders where several approximants coincide
     (`PadeApproximant[Cos[x], {x, 0, {3, 3}}]`), for symbolic coefficients
     and about logarithmic singularities. `Series` expands `BesselY` and
