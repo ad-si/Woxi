@@ -3390,6 +3390,35 @@ mod graphics {
       assert!(svg.contains(">zzlabel</text>"), "{svg}");
     }
 
+    /// Regression: a `Rotate[…]` label of a `Text` in a plot's `Epilog`
+    /// was drawn upright (with stray blank lines below it); it is turned
+    /// about the anchor, as in `Graphics`.
+    #[test]
+    fn a_plot_epilog_text_with_a_rotated_label_is_turned() {
+      let svg = export_svg(
+        "Plot[x, {x, 0, 1}, Epilog -> {Text[Rotate[\"zzup\", Pi/2], \
+         {0.5, 0.5}]}]",
+      );
+      let text = &svg[svg.find("zzup").expect(&svg).saturating_sub(400)..];
+      assert!(text.contains("transform=\"rotate(-90.000"), "{svg}");
+      assert!(!svg.contains("&#160;"), "{svg}");
+    }
+
+    /// The `Rotate` may sit inside the label's `Style`, and the `Style`'s
+    /// size still reaches the text.
+    #[test]
+    fn a_plot_epilog_text_rotated_inside_its_style_is_turned() {
+      let svg = export_svg(
+        "Plot[x, {x, 0, 1}, Epilog -> {Text[Style[Rotate[\"zzside\", \
+         -Pi/2], 20, Red], {0.5, 0.5}]}]",
+      );
+      let start = svg.find("zzside").expect(&svg);
+      let tag = &svg[svg[..start].rfind("<text").expect(&svg)..start];
+      assert!(tag.contains("transform=\"rotate(90.000"), "{svg}");
+      assert!(tag.contains("font-size=\"200\""), "{tag}");
+      assert!(tag.contains("rgb(255,0,0)"), "{tag}");
+    }
+
     /// Regression: `ListPlot` ignored `Prolog` entirely (only `Epilog` was
     /// forwarded to the shared plot-option reader), so orbit ellipses drawn
     /// as a rotated prolog never showed up. The prolog is drawn under the

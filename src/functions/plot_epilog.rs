@@ -1296,6 +1296,14 @@ fn render_item(
         } else {
           args
         };
+        // `Text[Rotate[label, θ], pos]` (the `Rotate` possibly inside the
+        // label's `Style`) turns the label by `θ` counterclockwise about
+        // `pos`: it is the label drawn with its baseline along
+        // `{Cos[θ], Sin[θ]}`, as in `Graphics`.
+        if let Some(rotated) = text_with_rotated_label(args) {
+          render_item(&rotated, style, area, out);
+          return;
+        }
         // `Text[label]` sits at the origin, as in `Graphics`;
         // `Offset[{dx, dy}, pos]` moves it `dx`, `dy` points from `pos`.
         let (anchor, shift) = match args.get(1) {
@@ -1900,6 +1908,70 @@ fn render_item(
     },
     _ => {}
   }
+}
+
+/// `label` with the `Rotate[…, θ]` wrappers around it (or directly inside
+/// its `Style`s) peeled off, and their total angle θ; `None` when the label
+/// is not rotated.
+fn peel_rotated_label(label: &Expr) -> Option<(Expr, f64)> {
+  let Expr::FunctionCall { name, args } = label else {
+    return None;
+  };
+  match name.as_str() {
+    "Rotate" if args.len() == 2 => {
+      let angle = crate::functions::graphics::rotation_angle(&args[1])
+        .or_else(|| try_eval_to_f64(&args[1]))?;
+      Some(match peel_rotated_label(&args[0]) {
+        Some((inner, more)) => (inner, angle + more),
+        None => (args[0].clone(), angle),
+      })
+    }
+    "Style" if !args.is_empty() => {
+      let (inner, angle) = peel_rotated_label(&args[0])?;
+      let mut styled = args.clone();
+      styled[0] = inner;
+      Some((
+        Expr::FunctionCall {
+          name: name.clone(),
+          args: styled,
+        },
+        angle,
+      ))
+    }
+    _ => None,
+  }
+}
+
+/// `Text[label, pos, offset]` whose label is `Rotate[l, θ]` rewritten as
+/// `Text[l, pos, offset, {Cos[θ], Sin[θ]}]`, the label set along the turned
+/// baseline. `None` when the label is not rotated or the `Text` already
+/// gives its own baseline direction.
+fn text_with_rotated_label(args: &[Expr]) -> Option<Expr> {
+  let positional = args
+    .iter()
+    .take_while(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+    .count();
+  if positional == 0 || positional > 3 {
+    return None;
+  }
+  let (label, angle) = peel_rotated_label(&args[0])?;
+  let origin = || Expr::List(vec![Expr::Integer(0), Expr::Integer(0)].into());
+  let mut rewritten = vec![
+    label,
+    args
+      .get(1)
+      .filter(|_| positional > 1)
+      .cloned()
+      .unwrap_or_else(origin),
+    args
+      .get(2)
+      .filter(|_| positional > 2)
+      .cloned()
+      .unwrap_or_else(origin),
+    Expr::List(vec![Expr::Real(angle.cos()), Expr::Real(angle.sin())].into()),
+  ];
+  rewritten.extend(args[positional..].iter().cloned());
+  Some(call("Text", rewritten))
 }
 
 /// The picture of a `Text` label that stacks material (a built-up
