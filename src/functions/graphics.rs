@@ -7470,34 +7470,52 @@ fn inline_typeset_number_text(text: &str) -> Option<String> {
 /// Break `text` into lines of at most `width` characters at word
 /// boundaries (a longer word keeps its own line); existing line breaks stay.
 fn wrap_text_to_width(text: &str, width: usize) -> String {
-  wrap_text_to_measure(text, width as f64, |s| s.chars().count() as f64)
+  wrap_text_to_measure(
+    text,
+    width as f64,
+    |s| s.chars().count() as f64,
+    WordBreak::Split,
+  )
+}
+
+/// How a word too wide for a line of its own is set.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WordBreak {
+  /// The word keeps a line of its own, running past the width.
+  Keep,
+  /// The word is broken between its characters.
+  Split,
+  /// The word is broken between its characters, each broken piece ending
+  /// in a hyphen, as the front end hyphenates the "Text" style (`Text[…]`
+  /// sets `nam-`/`e` in a column three ems wide).
+  Hyphenate,
 }
 
 /// Break `text` into lines no longer than `width` at word boundaries,
 /// `measure` giving a string's length in the unit of `width`; existing line
 /// breaks stay. A run of digits too long for a line of its own is broken
 /// across lines, each broken piece ending in a hyphen, as the front end
-/// breaks a long number; any other word too long for a line is broken
-/// between its characters.
+/// breaks a long number; any other word too long for a line is set as
+/// `word_break` says.
 fn wrap_text_to_measure(
   text: &str,
   width: f64,
   measure: impl Fn(&str) -> f64,
+  word_break: WordBreak,
 ) -> String {
-  wrap_text_to_measures(text, width, &measure, &measure, true)
+  wrap_text_to_measures(text, width, &measure, &measure, word_break)
 }
 
 /// [`wrap_text_to_measure`], a run of digits broken into pieces that fit
 /// `width` by `digit_measure` (the text face draws digits wider than the
 /// metrics the lines are laid out in, so a piece must fit as drawn). Any
-/// other word too wide for a line is broken between its characters only
-/// when `break_words` is set; otherwise it keeps a line of its own.
+/// other word too wide for a line is set as `word_break` says.
 fn wrap_text_to_measures(
   text: &str,
   width: f64,
   measure: &impl Fn(&str) -> f64,
   digit_measure: &impl Fn(&str) -> f64,
-  break_words: bool,
+  word_break: WordBreak,
 ) -> String {
   text
     .split('\n')
@@ -7529,19 +7547,30 @@ fn wrap_text_to_measures(
         }
         // A word too wide for a line of its own is broken between its
         // characters, as the front end does; the rest starts a new line.
+        // A hyphen ending a broken piece must fit on the line with it.
+        let mark = if word_break == WordBreak::Hyphenate {
+          "-"
+        } else {
+          ""
+        };
         let mut word: Vec<char> = word.chars().collect();
-        while break_words
+        while word_break != WordBreak::Keep
           && !started
           && word.len() > 1
           && measure(&word.iter().collect::<String>()) > width
         {
           let mut n = 1;
           while n + 1 < word.len()
-            && measure(&word[..=n].iter().collect::<String>()) <= width
+            && measure(&format!(
+              "{}{mark}",
+              word[..=n].iter().collect::<String>()
+            )) <= width
           {
             n += 1;
           }
-          lines.push(word.drain(..n).collect());
+          let mut piece: String = word.drain(..n).collect();
+          piece.push_str(mark);
+          lines.push(piece);
         }
         current.extend(word);
         started = true;
@@ -7657,7 +7686,7 @@ fn wrap_text_to_points(text: &str, width: f64, font_size: f64) -> String {
     width,
     &|s: &str| proportional_text_width(s, font_size),
     &|s: &str| drawn_text_width(s, font_size),
-    false,
+    WordBreak::Keep,
   )
 }
 
@@ -28345,9 +28374,12 @@ fn wrap_grid_box_cell(cell: &Expr, width: f64, font_size: f64) -> Expr {
         };
       Expr::String(format!(
         "{open}{}{close}",
-        wrap_text_to_measure(body, width, |line| {
-          BoxLayout::text(line, font_size).width
-        })
+        wrap_text_to_measure(
+          body,
+          width,
+          |line| BoxLayout::text(line, font_size).width,
+          WordBreak::Split,
+        )
       ))
     }
     Expr::FunctionCall { name, args }
@@ -48952,6 +48984,14 @@ fn grid_svg_styled_internal_reporting(
             text,
             w * item_em * font_size,
             text_face_px,
+            // Only the "Text" style of a `Text[…]` display hyphenates.
+            if TEXT_DISPLAY_GRID.with(std::cell::Cell::get)
+              || text_face_cells.contains(&(i, j))
+            {
+              WordBreak::Hyphenate
+            } else {
+              WordBreak::Split
+            },
           ));
         } else if let Some(w) = span_w
           && let Expr::String(text) = &*cell
@@ -59467,7 +59507,20 @@ fn wrap_styled_text_cell(
     let number_measure = |s: &str| {
       crate::functions::plot_padding::text_width(&svg_escape(s), size)
     };
-    wrap_text_to_measures(&text, ems * unit, &measure, &number_measure, true)
+    wrap_text_to_measures(
+      &text,
+      ems * unit,
+      &measure,
+      &number_measure,
+      // Only the "Text" style of a `Text[…]` display hyphenates.
+      if TEXT_DISPLAY_GRID.with(std::cell::Cell::get)
+        || layers.iter().any(|(name, _)| *name == "Text")
+      {
+        WordBreak::Hyphenate
+      } else {
+        WordBreak::Split
+      },
+    )
   } else {
     // An average character is about half an em of its own size wide.
     let max_chars = (ems * 2.0 * font_size / size).round().max(1.0) as usize;
@@ -59596,7 +59649,13 @@ pub(crate) fn wrap_fixed_width_column_text(args: &[Expr]) -> Option<Vec<Expr>> {
           }
           changed = true;
           rewrap_column_item(
-            str_expr(&wrap_text_to_measures(&text, max_px, &px, &drawn, true)),
+            str_expr(&wrap_text_to_measures(
+              &text,
+              max_px,
+              &px,
+              &drawn,
+              WordBreak::Split,
+            )),
             &layers,
           )
         }

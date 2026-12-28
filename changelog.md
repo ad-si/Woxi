@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- A word too wide for a fixed-width `Grid` column of a `Text[…]` display is
+    hyphenated as in the Wolfram front end: each broken piece ends in a
+    hyphen that still fits the column (`nam-` / `e`). It used to be broken
+    between its characters with nothing marking the break.
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)
