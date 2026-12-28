@@ -27132,6 +27132,53 @@ fn stretchy_delim_kind(s: &str) -> Option<char> {
   }
 }
 
+/// The ascent and descent of the row item `item` (laid out as `child`) that
+/// count toward stretching the delimiters around it: a sub-, super- or
+/// subsuperscript whose scripts are not themselves tall counts only as its
+/// base, since Wolfram sets such scripts within the reach of plain
+/// parentheses, and a nested row counts as its tallest item by that measure.
+fn delim_stretch_extent(
+  item: &Expr,
+  child: &BoxLayout,
+  font_size: f64,
+  natural: f64,
+) -> (f64, f64) {
+  let own = (child.baseline, child.height - child.baseline);
+  let Expr::FunctionCall { name, args } = item else {
+    return own;
+  };
+  match name.as_str() {
+    "SuperscriptBox" | "SubscriptBox" | "SubsuperscriptBox"
+      if args.len() >= 2 =>
+    {
+      let scripts_are_short = args[1..].iter().all(|script| {
+        matches!(script, Expr::Rule { .. })
+          || layout_box(script, font_size).height <= natural * 1.5
+      });
+      if !scripts_are_short {
+        return own;
+      }
+      let base = layout_box(&args[0], font_size);
+      delim_stretch_extent(&args[0], &base, font_size, natural)
+    }
+    "RowBox" if args.len() == 1 => {
+      let Expr::List(items) = &args[0] else {
+        return own;
+      };
+      items
+        .iter()
+        .map(|it| {
+          let laid = layout_box(it, font_size);
+          delim_stretch_extent(it, &laid, font_size, natural)
+        })
+        .fold((0.0_f64, 0.0_f64), |(a, d), (ia, id)| {
+          (a.max(ia), d.max(id))
+        })
+    }
+    _ => own,
+  }
+}
+
 /// Whether `open`/`close` form a matching stretchy-delimiter pair. Braces
 /// are intentionally excluded: lists keep ordinary `{`/`}` glyphs.
 fn delim_pair_matches(open: char, close: char) -> bool {
@@ -28910,9 +28957,19 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             .fold(0.0_f64, f64::max);
           let natural = BoxLayout::text("(", font_size).height;
           // Only stretch for genuinely tall content (fractions, grids,
-          // nested radicals) — a lone superscript (~1.3×) stays with plain
-          // glyphs so ordinary parenthesized expressions are unaffected.
-          if inner_ascent + inner_descent > natural * 1.5 {
+          // nested radicals): sub- and superscripts (even both stacked on
+          // one base, `S_ω²`) stay within plain glyphs, so ordinary
+          // parenthesized expressions are unaffected.
+          let (tall_ascent, tall_descent) = items[o_idx + 1..c_idx]
+            .iter()
+            .zip(inner)
+            .map(|(item, child)| {
+              delim_stretch_extent(item, child, font_size, natural)
+            })
+            .fold((0.0_f64, 0.0_f64), |(a, d), (ia, id)| {
+              (a.max(ia), d.max(id))
+            });
+          if tall_ascent + tall_descent > natural * 1.5 {
             // A grid may come tagged (`TagBox[GridBox[…], #1 &]`).
             let around_grid = items[o_idx + 1..c_idx].iter().any(|it| {
               matches!(it, Expr::FunctionCall { name, args }
