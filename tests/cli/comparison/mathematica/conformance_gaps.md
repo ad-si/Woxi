@@ -24,6 +24,18 @@ recorded so they are not investigated twice.
 form depends on which count is too large. Woxi leaves the call unevaluated
 without a message.
 
+### `InputForm` and `FullForm` of an evaluated `Graphics` print `-Graphics-`
+
+```sh
+wolframscript -code 'InputForm[Graphics[Point[{0, 0}]]]'   # Graphics[Point[{0, 0}]]
+woxi eval 'InputForm[Graphics[Point[{0, 0}]]]'             # InputForm[-Graphics-]
+```
+
+An evaluated `Graphics[…]` becomes Woxi's opaque `-Graphics-` placeholder,
+so the printing wrappers can no longer see its primitives and stay
+unevaluated around the placeholder (`FullForm` likewise).
+`ToString[Graphics[…], InputForm]` and `Part` do see the expression.
+
 ### Long message arguments are not abbreviated
 
 Wolfram prints the expressions inside a message in `Short` form, so a long

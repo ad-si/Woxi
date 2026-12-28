@@ -412,6 +412,35 @@ Cell[BoxData["f[21]"], "Input"]
 }
 
 #[test]
+fn run_notebook_keeps_integer_compressed_data_inside_graphics_box() {
+  // A typeset `ArrayPlot` of a `SparseArray` pasted into an input cell
+  // stores its row pointers, column indices and values as
+  // `CompressedData` integer arrays inside the `RasterBox`. Those must
+  // still evaluate to the data instead of turning into `Null`, so that
+  // e.g. `ArrayRules` on the plot's array recovers its rules.
+  let nb = r#"Notebook[{
+Cell[BoxData[RowBox[{"g", "=", GraphicsBox[RasterBox[SparseArray[Automatic, {2, 3}, 1, {1, {CompressedData["
+1:eJxeJyrNtBRMNRRMK4FAAq4AiU=
+"], CompressedData["
+1:eJxeJyrrjaq1VGoNgQRxrW1AChyBQ8=
+"]}, CompressedData["
+1:eJxeJyrNtBRAKFaAAqtAiE=
+"]}], {{0, 0}, {3, 2}}, {0, 1}], Frame->Automatic]}]], "Input"],
+Cell[BoxData[RowBox[{"ArrayRules", "[", RowBox[{"g", "[", RowBox[{"[", RowBox[{"1", ",", "1"}], "]"}], "]"}], "]"}]], "Input"]
+}]
+"#;
+  let path = std::env::temp_dir().join("woxi_cli_test_sparse_raster.nb");
+  std::fs::write(&path, nb).expect("write temp notebook");
+  let (stdout, stderr, ok) = run_file(&path);
+  let _ = std::fs::remove_file(&path);
+  assert!(ok, "woxi run notebook failed: stderr={stderr}");
+  assert_eq!(
+    stdout,
+    "-Graphics-\n{{1, 2} -> 0, {2, 1} -> 0, {2, 3} -> 0, {_, _} -> 1}\n"
+  );
+}
+
+#[test]
 fn run_notebook_manipulate_epilog_label_has_no_precision_marker() {
   // Regression for a Wolfram Demonstrations Project notebook pattern: a
   // Manipulate body computes a value with `NIntegrate`, then builds a
