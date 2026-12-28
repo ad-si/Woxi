@@ -3635,6 +3635,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
             break;
           }
         }
+        if ok && !targets.is_empty() && gcd_i128(*k, *n) != 1 {
+          return Some(Ok(unevaluated("MultiplicativeOrder", args)));
+        }
         if ok && !targets.is_empty() {
           let k_mod = ((*k % *n) + *n) % *n;
           let mut power = k_mod;

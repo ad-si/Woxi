@@ -63,6 +63,13 @@ pub fn reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => args,
   };
+  if let Some(known) =
+    whole_domain(args).or_else(|| reduce_extremum_with_parameter(args))
+  {
+    REDUCE_PRESENTATION.with(|f| f.set(previous));
+    crate::pop_quiet_filter();
+    return Ok(known);
+  }
   let result = match reduce_parameter_range(args) {
     Some(range) => range,
     None => reduce_ast_unquieted(args),
@@ -105,6 +112,182 @@ fn single_complex_variable(args: &[Expr]) -> Option<String> {
     }
     _ => None,
   }
+}
+
+/// What always holds, over the integers: the variables are any integers.
+fn whole_domain(args: &[Expr]) -> Option<Expr> {
+  let [condition, variables, domain @ Expr::Identifier(d)] = args else {
+    return None;
+  };
+  if !matches!(d.as_str(), "Integers" | "Primes") {
+    return None;
+  }
+  let variables: Vec<Expr> = match variables {
+    Expr::List(vs) => vs.to_vec(),
+    one => vec![one.clone()],
+  };
+  if variables.is_empty()
+    || !variables.iter().all(|v| matches!(v, Expr::Identifier(_)))
+  {
+    return None;
+  }
+  let members: Vec<Expr> = variables
+    .into_iter()
+    .map(|v| call("Element", vec![v, domain.clone()]))
+    .collect();
+  let always = matches!(condition, Expr::Identifier(t) if t == "True")
+    || members.len() == 1
+      && crate::evaluator::expr_equal(condition, &members[0]);
+  if d == "Primes" {
+    let ([Expr::FunctionCall { args: member, .. }], true) =
+      (&members[..], always)
+    else {
+      return None;
+    };
+    let at_least = Expr::Comparison {
+      operands: vec![member[0].clone(), Expr::Integer(2)],
+      operators: vec![ComparisonOp::GreaterEqual],
+    };
+    return Some(call("And", vec![members[0].clone(), at_least]));
+  }
+  always.then(|| {
+    if let [one] = &members[..] {
+      one.clone()
+    } else {
+      call("And", members)
+    }
+  })
+}
+
+/// `Max[x, a] == 1` for a parameter `a`: either is 1, and the other one no
+/// more (no less for `Min`).
+fn reduce_extremum_with_parameter(args: &[Expr]) -> Option<Expr> {
+  let [
+    Expr::Comparison {
+      operands,
+      operators,
+    },
+    Expr::Identifier(x),
+    rest @ ..,
+  ] = args
+  else {
+    return None;
+  };
+  if !matches!(rest, [])
+    && !matches!(rest, [Expr::Identifier(d)] if d == "Reals")
+  {
+    return None;
+  }
+  let ([Expr::FunctionCall { name, args: ends }, value], [operator]) =
+    (&operands[..], &operators[..])
+  else {
+    return None;
+  };
+  let is_max = match name.as_str() {
+    "Max" => true,
+    "Min" => false,
+    _ => return None,
+  };
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let compare = |a: &Expr, op: ComparisonOp, b: &Expr| Expr::Comparison {
+    operands: vec![a.clone(), b.clone()],
+    operators: vec![op],
+  };
+  let number = crate::functions::math_ast::expr_to_rational;
+  // `x` or a multiple of it, one parameter, and numbers that do not decide.
+  let mut unknown = None;
+  let mut parameter = None;
+  for end in ends {
+    if let Some((n, d)) = number(end) {
+      let (p, q) = number(value)?;
+      let above = (n * q).cmp(&(p * d));
+      if above.is_eq() || above.is_gt() == is_max {
+        return None;
+      }
+    } else if !crate::functions::calculus_ast::is_constant_wrt(end, x) {
+      let (slope, offset) = crate::functions::symbolic_sums::linear(end, x)?;
+      if !matches!(offset, Expr::Integer(0))
+        || number(&slope)?.0 <= 0
+        || unknown.replace(slope).is_some()
+      {
+        return None;
+      }
+    } else if !matches!(end, Expr::Identifier(_))
+      || parameter.replace(end.clone()).is_some()
+    {
+      return None;
+    }
+  }
+  let (slope, parameter) = (unknown?, parameter?);
+  let x = id_expr(x);
+  let both = |a: Expr, b: Expr| call("And", vec![a, b]);
+  // A bound for all of them is one for each.
+  let bound = matches!(
+    (is_max, operator),
+    (true, ComparisonOp::Less | ComparisonOp::LessEqual)
+      | (false, ComparisonOp::Greater | ComparisonOp::GreaterEqual)
+  );
+  if bound {
+    number(value)?;
+    let limit = eval(div2(value.clone(), slope))?;
+    return Some(both(
+      compare(&parameter, *operator, value),
+      compare(&x, *operator, &limit),
+    ));
+  }
+  if *operator != ComparisonOp::Equal {
+    return None;
+  }
+  let (inner, outer) = if is_max {
+    (ComparisonOp::Less, ComparisonOp::LessEqual)
+  } else {
+    (ComparisonOp::Greater, ComparisonOp::GreaterEqual)
+  };
+  if matches!(value, Expr::Identifier(_)) && rest.is_empty() && is_max {
+    // The value has to be real.
+    let real = call1("Re", value.clone());
+    let no_imaginary = compare(
+      &call1("Im", value.clone()),
+      ComparisonOp::Equal,
+      &Expr::Integer(0),
+    );
+    let limit = eval(div2(real.clone(), slope))?;
+    let part = |on_parameter: ComparisonOp, on_x: ComparisonOp| {
+      call(
+        "And",
+        vec![
+          compare(&parameter, on_parameter, &real),
+          no_imaginary.clone(),
+          compare(&x, on_x, &limit),
+        ],
+      )
+    };
+    return Some(call(
+      "Or",
+      vec![
+        part(inner, ComparisonOp::Equal),
+        part(ComparisonOp::Equal, outer),
+      ],
+    ));
+  }
+  number(value)?;
+  let limit = eval(div2(value.clone(), slope))?;
+  let at_x = both(
+    compare(&parameter, inner, value),
+    compare(&x, ComparisonOp::Equal, &limit),
+  );
+  let at_parameter = both(
+    compare(&parameter, ComparisonOp::Equal, value),
+    compare(&x, outer, &limit),
+  );
+  eval(call(
+    "Or",
+    if is_max {
+      vec![at_x, at_parameter]
+    } else {
+      vec![at_parameter, at_x]
+    },
+  ))
 }
 
 /// `0 < a < 5` for a parameter `a` alone, next to conditions on the unknowns:
@@ -2489,7 +2672,8 @@ fn try_reduce_linear_parametric(
   }
   // A numeric leading coefficient has a unique, non-degenerate solution — the
   // ordinary Solve path already handles it.
-  if is_reduce_number(&c1) {
+  if is_reduce_number(&c1) || crate::functions::predicate_ast::is_numeric_q(&c1)
+  {
     return Ok(None);
   }
   // The condition `c1 == 0` reduces to `s == 0` when c1 is a numeric multiple of
@@ -2644,6 +2828,16 @@ fn linear_numeric_solution(
     crate::functions::polynomial_ast::collect_multiplicative_factors(&den)
       .into_iter()
       .filter(|f| !crate::functions::predicate_ast::is_numeric_q(f))
+      // (`x^3` vanishes where `x` does.)
+      .map(|f| match crate::functions::symbolic_sums::as_power(&f) {
+        Some((base, exponent))
+          if crate::functions::math_ast::expr_to_rational(&exponent)
+            .is_some_and(|(n, _)| n > 0) =>
+        {
+          base
+        }
+        _ => f,
+      })
       .collect();
   let equality = make_equality(&id_expr(var), &value);
   if symbolic.is_empty() {
@@ -2715,7 +2909,11 @@ fn is_reduce_number(e: &Expr) -> bool {
 /// `a/2`), return `s` — the symbol whose vanishing is equivalent to `c1 == 0`.
 /// Returns None for a bare number or a product of several symbols.
 fn primitive_condition_var(c1: &Expr) -> Option<Expr> {
+  let number = |e: &Expr| {
+    is_reduce_number(e) || crate::functions::predicate_ast::is_numeric_q(e)
+  };
   match c1 {
+    _ if number(c1) => None,
     Expr::Identifier(_) => Some(c1.clone()),
     Expr::UnaryOp {
       op: UnaryOperator::Minus,
@@ -2725,14 +2923,14 @@ fn primitive_condition_var(c1: &Expr) -> Option<Expr> {
       op: BinaryOperator::Times,
       left,
       right,
-    } => match (is_reduce_number(left), is_reduce_number(right)) {
+    } => match (number(left), number(right)) {
       (true, false) => primitive_condition_var(right),
       (false, true) => primitive_condition_var(left),
       _ => None,
     },
     Expr::FunctionCall { name, args } if name == "Times" => {
       let non_numeric: Vec<&Expr> =
-        args.iter().filter(|a| !is_reduce_number(a)).collect();
+        args.iter().filter(|a| !number(a)).collect();
       match non_numeric.as_slice() {
         [only] => primitive_condition_var(only),
         _ => None,

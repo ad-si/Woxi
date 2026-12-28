@@ -3539,6 +3539,18 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
         func: Box::new(call("Derivative", vec![Expr::Integer(order as i128)])),
         args: vec![positive_value],
       };
+      // `1'[3]` applies the derivative of the constant.
+      let curried = inner_pairs[2..].iter().fold(curried, |head, brackets| {
+        Expr::CurriedCall {
+          func: Box::new(head),
+          args: brackets
+            .clone()
+            .into_inner()
+            .filter(|p| p.as_str() != ",")
+            .map(pair_to_expr)
+            .collect(),
+        }
+      });
       if negative { neg1(curried) } else { curried }
     }
     Rule::Slot => {

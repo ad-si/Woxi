@@ -2782,6 +2782,16 @@ pub fn delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }
         }
       }
+      Expr::FunctionCall { name, args: key }
+        if name == "Key" && key.len() != 1 =>
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "Delete::pkspec: The expression {} cannot be used as a part \
+           specification. Use {} instead.",
+          &[&args[1], &call1("Key", args[1].clone())],
+        ));
+        return Ok(unevaluated("Delete", args));
+      }
       other => {
         if let Some(i) = assoc_position_index(other, pairs) {
           indices.push(i);

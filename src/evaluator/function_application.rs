@@ -2547,7 +2547,7 @@ pub fn apply_curried_call(
       crate::functions::string_ast::emit_operator_options(name, func_args);
       return Ok(curried_call(func, args));
     }
-    if matches!(name.as_str(), "Append" | "Prepend") {
+    if matches!(name.as_str(), "Append" | "Prepend" | "Delete") {
       crate::emit_message(&format!(
         "{name}::argx: {name} called with 2 arguments; 1 argument is expected."
       ));

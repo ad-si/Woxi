@@ -6440,6 +6440,63 @@ pub fn eigenvalues_for_display(
   Ok(Expr::List(items.into()))
 }
 
+/// The eigenvalues of a machine matrix with complex entries by decreasing
+/// absolute value: Hessenberg reduction and shifted complex QR.
+fn complex_machine_eigenvalues(matrix: &[Vec<Expr>]) -> Option<Expr> {
+  let n = matrix.len();
+  if matrix.iter().flatten().any(|c| {
+    crate::functions::math_ast::try_extract_complex_float(c)
+      .is_some_and(|(_, im)| im != 0.0)
+  }) && matrix
+    .iter()
+    .flatten()
+    .any(crate::functions::math_ast::contains_inexact_real)
+    && let Some(entries) = matrix
+      .iter()
+      .map(|row| {
+        row
+          .iter()
+          .map(|c| {
+            crate::functions::math_ast::try_extract_complex_float(c)
+              .or_else(|| try_eval_to_f64(c).map(|re| (re, 0.0)))
+          })
+          .collect::<Option<Vec<_>>>()
+      })
+      .collect::<Option<Vec<_>>>()
+    && let hermitian = (0..n).all(|i| {
+      (0..n).all(|j| entries[i][j] == (entries[j][i].0, -entries[j][i].1))
+    })
+    && let Some(mut values) = complex_matrix_eigenvalues(entries)
+  {
+    let modulus = |v: &(f64, f64)| v.0.hypot(v.1);
+    values.sort_by(|a, b| {
+      let (x, y) = (modulus(a), modulus(b));
+      if n == 2 && (x - y).abs() <= 1e-14 * x.max(y) {
+        a.1.total_cmp(&b.1)
+      } else {
+        y.total_cmp(&x)
+      }
+    });
+    return Some(Expr::List(
+      values
+        .into_iter()
+        .map(|(re, im)| {
+          // A Hermitian matrix has real eigenvalues.
+          if hermitian {
+            Expr::Real(re)
+          } else {
+            crate::functions::math_ast::build_complex_float_expr_keep_real(
+              re, im,
+            )
+          }
+        })
+        .collect::<Vec<_>>()
+        .into(),
+    ));
+  }
+  None
+}
+
 pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(inner) = unwrap_single_matrix_list(args) {
     return eigenvalues_ast(&inner);
@@ -6569,6 +6626,10 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(Expr::List(diag.into()));
     }
     return Ok(Expr::List(sort_with_canonical(diag).into()));
+  }
+
+  if let Some(values) = complex_machine_eigenvalues(&matrix) {
+    return Ok(values);
   }
 
   // Symbolic 2×2 rotation-matrix shortcut: `[[a, b], [-b, a]]` has
@@ -6715,53 +6776,6 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       sort_eigenvalues(&mut values);
       return Ok(Expr::List(values.into()));
     }
-  }
-
-  // A machine matrix with complex entries (n ≥ 3): Hessenberg reduction and
-  // shifted complex QR, the eigenvalues by decreasing absolute value.
-  if n >= 3
-    && matrix.iter().flatten().any(|c| {
-      crate::functions::math_ast::try_extract_complex_float(c)
-        .is_some_and(|(_, im)| im != 0.0)
-    })
-    && matrix
-      .iter()
-      .flatten()
-      .any(crate::functions::math_ast::contains_inexact_real)
-    && let Some(entries) = matrix
-      .iter()
-      .map(|row| {
-        row
-          .iter()
-          .map(|c| {
-            crate::functions::math_ast::try_extract_complex_float(c)
-              .or_else(|| try_eval_to_f64(c).map(|re| (re, 0.0)))
-          })
-          .collect::<Option<Vec<_>>>()
-      })
-      .collect::<Option<Vec<_>>>()
-    && let hermitian = (0..n).all(|i| {
-      (0..n).all(|j| entries[i][j] == (entries[j][i].0, -entries[j][i].1))
-    })
-    && let Some(mut values) = complex_matrix_eigenvalues(entries)
-  {
-    values.sort_by(|a, b| b.0.hypot(b.1).total_cmp(&a.0.hypot(a.1)));
-    return Ok(Expr::List(
-      values
-        .into_iter()
-        .map(|(re, im)| {
-          // A Hermitian matrix has real eigenvalues.
-          if hermitian {
-            Expr::Real(re)
-          } else {
-            crate::functions::math_ast::build_complex_float_expr_keep_real(
-              re, im,
-            )
-          }
-        })
-        .collect::<Vec<_>>()
-        .into(),
-    ));
   }
 
   // Float-valued n×n matrix (n ≥ 3): compute eigenvalues numerically
@@ -12577,7 +12591,7 @@ fn contains_inexact(e: &Expr) -> bool {
 }
 
 pub fn root_approximant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.is_empty() || args.len() > 2 {
+  if args.is_empty() || args.len() > 3 {
     return Ok(unevaluated("RootApproximant", args));
   }
 
@@ -12672,6 +12686,9 @@ pub fn root_approximant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Some(result) = build_root_from_coeffs(&coeffs, x) {
       return Ok(result);
     }
+  }
+  if args.len() == 3 {
+    return Ok(unevaluated("RootApproximant", args));
   }
 
   // No algebraic relation within the degree budget: fall back to the exact

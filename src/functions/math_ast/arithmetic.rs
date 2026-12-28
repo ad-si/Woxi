@@ -1651,10 +1651,17 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           Ok(Expr::Integer(0))
         );
       if complex_inf || opposite {
-        crate::emit_message(
+        let unit = opposite
+          && directions
+            .iter()
+            .all(crate::functions::predicate_ast::is_complex_number);
+        crate::emit_message(if unit {
+          "Infinity::indet: Indeterminate expression -I Infinity + I Infinity \
+           encountered."
+        } else {
           "Infinity::indet: Indeterminate expression -Infinity + Infinity \
-           encountered.",
-        );
+           encountered."
+        });
         return Ok(id_expr("Indeterminate"));
       }
       if directions.len() == 1 {
@@ -1664,8 +1671,20 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ));
       }
       // Several unrelated directions: leave the sum alone.
+      // (Finite terms are gone all the same.)
       if directions.len() > 1 {
-        return Ok(unevaluated("Plus", &flat_args));
+        directions
+          .sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+        let terms = directions
+          .into_iter()
+          .map(|d| {
+            crate::evaluator::evaluate_expr_to_expr(&call1(
+              "DirectedInfinity",
+              d,
+            ))
+          })
+          .collect::<Result<Vec<_>, _>>()?;
+        return Ok(unevaluated("Plus", &terms));
       }
     }
   }
@@ -12464,7 +12483,10 @@ fn combine_like_bases_depth(
       // `2^(3/2)` and spin forever.
       let merged_factors = product_factors_of(&merged);
       if merged_factors.len() > 1
-        && product_factors_of(&base).len() > 1
+        && (product_factors_of(&base).len() > 1
+          // (`E^(-Log[2] - Log[Pi])` is `1/(2 Pi)`.)
+          || matches!(&base, Expr::Constant(e) | Expr::Identifier(e)
+            if e == "E"))
         && depth < COMBINE_LIKE_BASES_MAX_ROUNDS
       {
         split_into_factors = true;

@@ -2394,7 +2394,7 @@ pub fn dispatch_linear_algebra_functions(
         ),
       );
     }
-    "RootApproximant" if !args.is_empty() && args.len() <= 2 => {
+    "RootApproximant" if !args.is_empty() && args.len() <= 3 => {
       return Some(crate::functions::linear_algebra_ast::root_approximant_ast(
         args,
       ));

@@ -2663,6 +2663,51 @@ pub fn dispatch_list_operations(
       return Some(Ok(unevaluated("TakeList", args)));
     }
     "TakeList" if args.len() > 2 => {
+      // What is no sequence specification at all is seen first, then whether
+      // the elements can be cut, then the list itself.
+      for (at, specs) in args[1..].iter().enumerate() {
+        if let Expr::List(items) = specs
+          && at > 0
+          && let Some(bad) = items.iter().position(|s| {
+            matches!(s, Expr::Identifier(n) if n != "All")
+              || matches!(s, Expr::Real(_) | Expr::String(_))
+          })
+        {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            &format!(
+              "TakeList::seqs: Sequence specification (+n, -n, {{+n}}, \
+               {{-n}}, {{m, n}} or {{m, n, s}}) expected at position {} in \
+               {{}}.",
+              bad + 1
+            ),
+            &[specs],
+          ));
+          return Some(Ok(unevaluated("TakeList", args)));
+        }
+      }
+      if let (
+        Expr::List(rows) | Expr::FunctionCall { args: rows, .. },
+        [_, _, inner],
+      ) = (&args[0], args)
+        && matches!(inner, Expr::List(_))
+        && rows.iter().any(|row| {
+          !matches!(row, Expr::List(_) | Expr::FunctionCall { .. })
+            || matches!(
+              crate::quietly(|| evaluate_function_call_ast(
+                "TakeList",
+                &[row.clone(), inner.clone()],
+              )),
+              Ok(Expr::FunctionCall { ref name, .. }) if name == "TakeList"
+            )
+        })
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "TakeList::iseqs: Cannot take list {} of sequence specifications \
+           at level 2 of {}.",
+          &[inner, &args[0]],
+        ));
+        return Some(Ok(unevaluated("TakeList", args)));
+      }
       let outer = match evaluate_function_call_ast(
         "TakeList",
         &[args[0].clone(), args[1].clone()],
@@ -4786,8 +4831,9 @@ pub fn dispatch_list_operations(
             return false;
           };
           match pattern.as_ref() {
-            Expr::Integer(_) => depth != 1,
+            Expr::Integer(p) => depth != 1 || *p == 0,
             Expr::List(p) => {
+              p.iter().any(|i| matches!(i, Expr::Integer(0))) ||
               // (A sequence pattern may stand for any number of indices.)
               p.iter().all(|i| {
                 matches!(i, Expr::Integer(_) | Expr::Real(_))
@@ -5659,6 +5705,7 @@ pub fn dispatch_list_operations(
     // power that equals b exactly (PowerRange[a, a^10, a] is {a, …, a^10}).
     "PowerRange"
       if args.len() == 3
+        && !crate::functions::calculus_ast::is_infinity(&args[2])
         && args
           .iter()
           .any(|a| !crate::functions::predicate_ast::is_numeric_q(a)) =>
@@ -6852,6 +6899,24 @@ pub fn dispatch_list_operations(
     }
     // Structural recursions over a canonical Tree. Each emits ::tree and stays
     // unevaluated when given a non-tree (matching TreeData/TreeChildren).
+    // The deepest level with a matching node.
+    "TreeDepth" if args.len() == 2 => {
+      fn deepest(e: &Expr, pattern: &Expr, level: i128) -> Option<i128> {
+        let (data, children) = tree_node(e)?;
+        let here =
+          crate::evaluator::pattern_matching::match_pattern(data, pattern)
+            .map(|_| level);
+        children
+          .into_iter()
+          .filter_map(|c| deepest(c, pattern, level + 1))
+          .max()
+          .max(here)
+      }
+      return Some(Ok(match deepest(&args[0], &args[1], 0) {
+        Some(level) => Expr::Integer(level),
+        None => neg(id_expr("Infinity")),
+      }));
+    }
     "TreeDepth" | "TreeLeafCount" | "TreeSize" if args.len() == 1 => {
       let result = match name {
         "TreeDepth" => tree_depth(&args[0]),

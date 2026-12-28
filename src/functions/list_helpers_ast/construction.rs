@@ -1465,6 +1465,9 @@ pub fn power_range_ast(
   let (Some(lo), Some(hi)) = (real_value(min), real_value(max)) else {
     return range_message();
   };
+  if crate::functions::calculus_ast::is_infinity(&factor) && lo * hi > 0.0 {
+    return Ok(Expr::List(vec![min.clone()].into()));
+  }
   if !is_numeric_q(&factor)
     || lo == 0.0
     || hi == 0.0
@@ -2818,6 +2821,27 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           }
           _ => None,
         };
+      if let Some(vals) = per_position_value
+        && vals.len() > steps_possible
+      {
+        let ints = |v: &[usize]| {
+          Expr::List(v.iter().map(|&x| Expr::Integer(x as i128)).collect())
+        };
+        let band = call(
+          "Band",
+          vec![ints(&start), ints(&end), ints(&vec![1; start.len()])],
+        );
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "SparseArray::bndtr: There are insufficient positions available in \
+           the {} to fit all the values {} so some of the values will be \
+           omitted in the specification {}.",
+          &[
+            &band,
+            replacement,
+            &rule_expr(band.clone(), replacement.as_ref().clone()),
+          ],
+        ));
+      }
       let steps_possible = match per_position_value {
         Some(vals) => steps_possible.min(vals.len()),
         None => steps_possible,

@@ -17197,6 +17197,36 @@ fn has_complex_radii(region: &Expr) -> bool {
       })))
 }
 
+/// Whether the three points, all numbers, lie on one line.
+fn is_flat_triangle(points: &Expr) -> bool {
+  let Expr::List(points) = points else {
+    return false;
+  };
+  let coordinates: Option<Vec<Vec<f64>>> = points
+    .iter()
+    .map(|p| match p {
+      Expr::List(c) => c
+        .iter()
+        .map(crate::functions::math_ast::try_eval_to_f64)
+        .collect(),
+      _ => None,
+    })
+    .collect();
+  let Some([a, b, c]) = coordinates.as_deref() else {
+    return false;
+  };
+  if a.len() < 2 || a.len() != b.len() || a.len() != c.len() {
+    return false;
+  }
+  let side =
+    |p: &[f64]| -> Vec<f64> { p.iter().zip(a).map(|(x, y)| x - y).collect() };
+  let dot =
+    |p: &[f64], q: &[f64]| -> f64 { p.iter().zip(q).map(|(x, y)| x * y).sum() };
+  let (u, v) = (side(b), side(c));
+  let (uu, vv, uv) = (dot(&u, &u), dot(&v, &v), dot(&u, &v));
+  uu.mul_add(vv, -(uv * uv)) <= 1e-24 * (uu * vv).max(f64::MIN_POSITIVE)
+}
+
 fn compute_area(expr: &Expr) -> Result<Expr, InterpreterError> {
   let is_complex_point = |center: &Expr| {
     matches!(center, Expr::List(c)
@@ -17210,6 +17240,9 @@ fn compute_area(expr: &Expr) -> Result<Expr, InterpreterError> {
   }
   match expr {
     Expr::FunctionCall { name, args } => match name.as_str() {
+      "Triangle" if matches!(&args[..], [points] if is_flat_triangle(points)) => {
+        Ok(id_expr("Undefined"))
+      }
       "StadiumShape" if stadium_parts(args).is_some() => {
         let (p1, p2, r) = stadium_parts(args).unwrap();
         stadium_area(&p1, &p2, &r, true)
@@ -19468,6 +19501,13 @@ fn compute_arc_length(expr: &Expr) -> Result<Expr, InterpreterError> {
           && let Expr::List(pts) = &args[0]
           && pts.len() >= 2
         {
+          // (All in one point, it is no curve.)
+          if pts.iter().all(|p| {
+            crate::functions::math_ast::try_eval_to_f64(p).is_none()
+              && crate::evaluator::expr_equal(p, &pts[0])
+          }) {
+            return Ok(id_expr("Undefined"));
+          }
           return compute_polyline_length(pts, "ArcLength");
         }
         unevaluated()
@@ -19514,6 +19554,9 @@ fn compute_perimeter(expr: &Expr) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(call1("Perimeter", expr.clone()));
   match expr {
     Expr::FunctionCall { name, args } => match name.as_str() {
+      "Triangle" | "Polygon" if matches!(&args[..], [points] if is_flat_triangle(points)) => {
+        Ok(id_expr("Undefined"))
+      }
       // Stadium boundary: two straight sides plus the full circle,
       // 2 L + 2 Pi r.
       "StadiumShape" if stadium_parts(args).is_some() => {
@@ -19529,9 +19572,12 @@ fn compute_perimeter(expr: &Expr) -> Result<Expr, InterpreterError> {
         let Some((_, rx, ry, th1, th2, d)) = disk_segment_parts(args) else {
           return unevaluated();
         };
-        if d < 0.0 {
-          return unevaluated();
-        }
+        // (The ends in either order.)
+        let (th1, th2, d) = if d < 0.0 {
+          (th2, th1, -d)
+        } else {
+          (th1, th2, d)
+        };
         // Elliptical case (the radius argument is a list): the elliptic arc
         // and, as wolframscript has it, the distances of its ends from the
         // center in place of the chord.
@@ -19558,6 +19604,13 @@ fn compute_perimeter(expr: &Expr) -> Result<Expr, InterpreterError> {
           ]));
         }
         let dt = disk_segment_dtheta(&th1, &th2)?;
+        if d >= std::f64::consts::TAU {
+          return crate::evaluator::evaluate_expr_to_expr(&times(vec![
+            Expr::Integer(2),
+            const_expr("Pi"),
+            rx,
+          ]));
+        }
         let half_dt = div2(dt.clone(), Expr::Integer(2));
         let chord =
           times(vec![Expr::Integer(2), rx.clone(), call1("Sin", half_dt)]);

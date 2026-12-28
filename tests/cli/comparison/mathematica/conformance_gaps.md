@@ -17559,11 +17559,9 @@ Found with seed 1130:
   parameters), and inequalities between lists.
 - `Eigenvectors` with complex entries are not cleared of denominators.
 - `DiscreteAsymptotic` of trigonometric functions stays.
-- `Cancel[a + b, c]` does not thread over the sum before it reports `c`.
 - `GraphAssortativity[g, h]` of two graphs, `Accumulate` of ragged lists and
   `-<|a -> 1|>` stay.
-- `InverseFunction[#^3 + 1 &]` misses `InverseFunction::ifun`, and
-  `Solve[Sqrt[x] == Sqrt[3 z - 2], x]` misses `Solve::ifun`.
+- `Solve[Sqrt[x] == Sqrt[3 z - 2], x]` misses `Solve::ifun`.
 - `Round[N[Gamma[1507/10], 40], 10^-8]` shows decimal guard digits, WL binary
   ones.
 
@@ -17595,3 +17593,49 @@ Found with seed 1131:
 - `MinLimit[Conjugate[Csc[x]], x -> Infinity]` stays.
 - `BooleanMinterms[{{0, 1, 1}, {1, 0, 1}}]` without variables stays (WL gives
   a `BooleanFunction[BDD -> …]`).
+
+Found with seed 1132:
+
+- `BooleanFunction[7, 2, {a}]` (fewer arguments than variables) stays without
+  `BooleanFunction::argr`.
+- `TrigFactor` of sums of multiple angles (`Sin[2 x] + Sin[4 x]`) and of
+  `Sin[4 x]` stays.
+- `Sum[k Binomial[n, k], {k, 9, n}]` has another form.
+- `AsymptoticLess` of several variables and `AnglePath3D` with an initial
+  state stay.
+- `CDF` of Dirichlet distributions with three and more parameters stays.
+- `JordanReduce` orders its blocks differently, and machine eigenvectors of
+  complex matrices can differ by a phase.
+- `Max` of nested lists with complex entries names the lists in `Max::nord`.
+- `Reduce` with machine numbers solves the system without `Reduce::ratnz` and
+  without its rationalized form (`Reduce[y == 1/x + 1.5, y]`).
+- `FullSimplify[2 Log[100]]` is `Log[10000]` (WL: `4*Log[10]`).
+- `Tabular` of an association of columns gives a `Failure` instead of
+  `Tabular::rlist`.
+- `MandelbrotSetMemberQ[c, n]` with an `n` that is no integer stays.
+- `EdgeAdd` puts a new edge of a generated graph at the end.
+- `Factor` of sums with inexact exponents (`(1 + x^0.5) (1 + x)`) expands,
+  and `Factor[2 I y + 1.]` has another constant.
+- `RotationMatrix[t, {a, 1, 0}]` with a symbolic axis stays.
+- `N[Pi - 3, 0]` has another precision.
+- `Limit[(a 0.5 + 2)/(x + 1), x -> Infinity]` is `0.` (WL: `0`).
+- `DSolve` with machine numbers writes the constants differently.
+- `PolynomialReduce` by `Infinity` or `0` stays or differs.
+- `RegionMeasure` of a degenerate triangle is `Undefined` (WL: the length).
+- `Apart` without a variable keeps the sign of an irreducible denominator
+  (`Apart[1/(x - y^2)]` is `-(-x + y^2)^(-1)` in WL).
+- `O[a]^(-2)` stays a power (WL: `SeriesData[a, 0, {}, -2, -2, 1]` with
+  `Series::sbyc`).
+- `Together` does not take a complex content out of the numerator
+  (`Together[a/(1 - 2 I) + a/(a - 1)]`), so `LinearSolve` leaves common
+  factors.
+- `TreeLeaves` of a tree with a tree as data stays.
+- `RootApproximant[x, n, digits]` without an exact relation stays.
+- `Solve[E^(x^2) == E^x, x]` stays, and `Solve[3^x == 2^x, x]` misses
+  `Solve::ifun`.
+- `Solve[Abs[x] + Min[x, a] == 1, x]` (an extremum of a parameter next to
+  other functions) stays.
+- `Integrate[Tanh[x]^(1/3), x]`, `Integrate[Sqrt[Cos[x + 1]], x]` and
+  `Integrate[Csc[3 x - 1]^p, x]` stay or are hypergeometric.
+- `Convolve` of normal densities with a symbolic deviation stays.
+- `EmpiricalDistribution` with symbolic or negative weights stays.

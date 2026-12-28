@@ -991,6 +991,30 @@ pub(crate) fn tabulated(property: &str, args: &[Expr]) -> Option<Expr> {
     return None;
   };
   let number = |e: &Expr| crate::functions::predicate_ast::is_numeric_q(e);
+  use crate::helpers::{plus, plus2, pow2, times2};
+  // The cumulants of a sum of exponential variables add up.
+  if head == "HypoexponentialDistribution"
+    && let [Expr::List(rates)] = &written[..]
+    && rates.len() != 2
+    && !rates.is_empty()
+    && rest.is_empty()
+    && matches!(property, "Skewness" | "Kurtosis")
+  {
+    let sum = |factor: i128, k: i128| {
+      let term = |r: &Expr| {
+        times2(Expr::Integer(factor), pow2(r.clone(), Expr::Integer(-k)))
+      };
+      plus(rates.iter().map(term).collect())
+    };
+    let whole = |n: i128| Expr::Integer(n);
+    let value = if property == "Skewness" {
+      let power = crate::functions::math_ast::make_rational(-3, 2);
+      times2(sum(2, 3), pow2(sum(1, 2), power))
+    } else {
+      plus2(whole(3), times2(sum(6, 4), pow2(sum(1, 2), whole(-2))))
+    };
+    return crate::evaluator::evaluate_expr_to_expr(&value).ok();
+  }
   if head == "TriangularDistribution" {
     // The default peak has forms of its own, and at a number the pieces
     // depend on the bounds alone.

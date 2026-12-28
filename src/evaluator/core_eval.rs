@@ -5932,6 +5932,12 @@ fn evaluate_expr_to_expr_uncached(
           index: Box::new(idx),
         }));
       }
+      if indices.len() > 1
+        && let Some(call) =
+          part_extraction::sparse_part_missing(&base_val, &indices)
+      {
+        return Ok(call);
+      }
       let mut lifted_piece = false;
       // A piece taken out of a held part of the object (`{Hold[1 + 1]}[[1,
       // 1]]`) leaves the wrapper that kept it unevaluated.

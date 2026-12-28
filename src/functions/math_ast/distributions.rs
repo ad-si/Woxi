@@ -1029,6 +1029,9 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Ok(unevaluated("SurvivalFunction", args))
     };
   }
+  if let Some(beta) = one_component_dirichlet(args) {
+    return survival_function_ast(&beta);
+  }
   if let Some(value) = joint_survival(&args[0], &args[1])? {
     return Ok(value);
   }
@@ -1218,6 +1221,10 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         if name == "HyperexponentialDistribution")
       {
         int(0)
+      } else if matches!(&args[0], Expr::FunctionCall { name, .. }
+        if name == "CoxianDistribution")
+      {
+        int(1)
       } else {
         complement_cdf_value(&default)?
       };
@@ -3728,6 +3735,20 @@ fn uniform_box_value(
   )))
 }
 
+/// A Dirichlet distribution with two parameters at `{x}` is a beta
+/// distribution at `x`.
+fn one_component_dirichlet(args: &[Expr]) -> Option<[Expr; 2]> {
+  let [Expr::FunctionCall { name, args: params }, Expr::List(point)] = args
+  else {
+    return None;
+  };
+  let ([Expr::List(shapes)], [x]) = (&params[..], &point[..]) else {
+    return None;
+  };
+  (name == "DirichletDistribution" && shapes.len() == 2)
+    .then(|| [call("BetaDistribution", shapes.to_vec()), x.clone()])
+}
+
 /// The probability that every component of a multinomial or negative
 /// multinomial variable exceeds its bound, for numbers throughout.
 fn joint_survival(
@@ -3891,6 +3912,9 @@ fn cdf_ast_at_point(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return distribution_operator_form("CDF", &args[0], cdf_ast);
   }
 
+  if let Some(beta) = one_component_dirichlet(args) {
+    return cdf_ast(&beta);
+  }
   let dist = &args[0];
   if let Expr::FunctionCall { name, args: params } = dist
     && let Some(found) =

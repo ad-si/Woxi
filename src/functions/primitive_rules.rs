@@ -1759,7 +1759,7 @@ fn power_of_wave(m: &Expr, base: &Expr, p: &Expr, var: &str) -> Option<Expr> {
   if !is_zero(m) || as_int(p).is_some() || !is_constant_wrt(p, var) {
     return None;
   }
-  let c = multiple(u, var)?;
+  let (c, offset) = linear(u, var)?;
   let parts = [("p$", p), ("c$", &c), ("u$", u)];
   let elliptic = match (head, expr_to_rational(p)) {
     ("Cos", Some((3, 2))) => {
@@ -1787,6 +1787,19 @@ fn power_of_wave(m: &Expr, base: &Expr, p: &Expr, var: &str) -> Option<Expr> {
     _ => "",
   };
   if !elliptic.is_empty() {
+    // Next to an offset the quarter turn is taken off the argument, both
+    // elliptic integrals being odd.
+    if head == "Sin" && !is_zero(&offset) {
+      let turned = form("Expand[(2 u$ - Pi)/4]", &[("u$", u)]);
+      let mut parts = parts.to_vec();
+      parts.push(("h$", &turned));
+      let elliptic = elliptic
+        .replace("EllipticF[(Pi - 2 u$)/4", "-EllipticF[h$")
+        .replace("EllipticE[(Pi - 2 u$)/4", "-EllipticE[h$")
+        .replace("3 -Elliptic", "-3 Elliptic")
+        .replace("2 -Elliptic", "-2 Elliptic");
+      return with_cuts(form(&elliptic, &parts));
+    }
     return with_cuts(form(elliptic, &parts));
   }
   let template = match head {
@@ -1805,6 +1818,34 @@ fn power_of_wave(m: &Expr, base: &Expr, p: &Expr, var: &str) -> Option<Expr> {
     "Sinh" => {
       "Sqrt[Cosh[u$]^2] Hypergeometric2F1[1/2, (1 + p$)/2, (3 + p$)/2,
         -Sinh[u$]^2] Sech[u$] Sinh[u$]^(1 + p$)/(c$ (1 + p$))"
+    }
+    "Coth" => {
+      "Coth[u$]^(1 + p$) Hypergeometric2F1[1, (1 + p$)/2, (3 + p$)/2,
+        Coth[u$]^2]/(c$ (1 + p$))"
+    }
+    "Csch" => {
+      "-(2^p$ (E^u$/(-1 + E^(2 u$)))^p$ (-1 + E^(2 u$))
+        Hypergeometric2F1[1, 1 - p$/2, 1 + p$/2, E^(2 u$)])/(c$ p$)"
+    }
+    "Csc" => {
+      "-Cos[u$] Csc[u$]^(-1 + p$) Hypergeometric2F1[1/2, (1 + p$)/2, 3/2,
+        Cos[u$]^2] (Sin[u$]^2)^((-1 + p$)/2)/c$"
+    }
+    "Cot" => {
+      "-Cot[u$]^(1 + p$) Hypergeometric2F1[1, (1 + p$)/2, (3 + p$)/2,
+        -Cot[u$]^2]/(c$ (1 + p$))"
+    }
+    "Cosh" => {
+      "Cosh[u$]^(1 + p$) Csch[u$] Hypergeometric2F1[1/2, (1 + p$)/2,
+        (3 + p$)/2, Cosh[u$]^2] Sqrt[-Sinh[u$]^2]/(c$ (1 + p$))"
+    }
+    "Tanh" => {
+      "Hypergeometric2F1[1, (1 + p$)/2, (3 + p$)/2, Tanh[u$]^2]
+        Tanh[u$]^(1 + p$)/(c$ (1 + p$))"
+    }
+    "Sech" => {
+      "-Csch[u$] Hypergeometric2F1[1/2, p$/2, (2 + p$)/2, Sech[u$]^2]
+        Sech[u$]^(-1 + p$) Sqrt[Tanh[u$]^2]/(c$ p$)"
     }
     "Sec" => {
       "Csc[u$] Hypergeometric2F1[1/2, p$/2, (2 + p$)/2, Sec[u$]^2]

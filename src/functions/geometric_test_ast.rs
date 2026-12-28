@@ -878,6 +878,10 @@ pub fn convex_polygon_q_ast(
       if (name == "Polygon" || name == "Triangle") && !pargs.is_empty() =>
     {
       match classify_polygon_points(&pargs[0]) {
+        // (A second triangle is no option of the first.)
+        PolyPoints::TwoD(_) if name == "Triangle" && pargs.len() > 1 => {
+          Some(Ok(bool_expr(false)))
+        }
         PolyPoints::TwoD(pts) => Some(Ok(bool_expr(convex_polygon(&pts)))),
         PolyPoints::HigherDim => None, // unevaluated — 3D not handled here
         PolyPoints::Invalid => Some(Ok(bool_expr(false))),

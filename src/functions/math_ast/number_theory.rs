@@ -8947,6 +8947,23 @@ fn three_j_vanishes(two_j: [i128; 3], two_m: [i128; 3]) -> bool {
   true
 }
 
+/// 0 with a message when a projection is a fraction other than a half-integer.
+fn unphysical_projection(pairs: &[Expr]) -> Option<Expr> {
+  let fine = pairs.iter().all(|p| {
+    matches!(p, Expr::List(items) if items.len() == 2
+      && two_half_int(&items[0]).is_some()
+      && try_eval_to_f64(&items[1]).is_some())
+  });
+  if !fine {
+    return None;
+  }
+  crate::emit_message(&crate::syntax::format_message_slots(
+    "ClebschGordan::phy: {} is not physical.",
+    &[&call("ThreeJSymbol", pairs.to_vec())],
+  ));
+  Some(Expr::Integer(0))
+}
+
 pub fn three_j_symbol_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return Err(InterpreterError::EvaluationError(
@@ -8966,6 +8983,9 @@ pub fn three_j_symbol_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let (Some(j2), Some(m2)) =
       (two_half_int(&items[0]), two_half_int_signed(&items[1]))
     else {
+      if let Some(zero) = unphysical_projection(args) {
+        return Ok(zero);
+      }
       return Ok(unchanged());
     };
     two_j[i] = j2;
@@ -9496,6 +9516,16 @@ pub fn clebsch_gordan_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       symbolic_m = Some((i, name.clone()));
       // Placeholder until we solve the constraint below.
       two_m[i] = i128::MIN;
+    } else if let [a, b, Expr::List(last)] = args
+      && let [j, m] = &last[..]
+      && let Ok(m) = crate::evaluator::evaluate_expr_to_expr(&neg1(m.clone()))
+      && let Some(zero) = unphysical_projection(&[
+        a.clone(),
+        b.clone(),
+        Expr::List(vec![j.clone(), m].into()),
+      ])
+    {
+      return Ok(zero);
     } else {
       return Ok(unchanged());
     }

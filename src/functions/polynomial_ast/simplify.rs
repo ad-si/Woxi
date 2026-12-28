@@ -52,7 +52,9 @@ pub fn refine_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         )));
       }
     }
-    return Ok(args[0].clone());
+    return Ok(
+      log_of_small_powers(&args[0]).unwrap_or_else(|| args[0].clone()),
+    );
   }
 
   let expr = &args[0];
@@ -1108,12 +1110,105 @@ fn compare_operands(a: &Expr, b: &Expr, info: &AssumptionInfo) -> Option<i32> {
   None
 }
 
+/// `expr` with each `Log[x^p]` for a rational `p` between -1 and 1 as
+/// `p Log[x]`; `None` without one.
+fn log_of_small_powers(expr: &Expr) -> Option<Expr> {
+  fn rewrite(e: &Expr, found: &std::cell::Cell<bool>) -> Expr {
+    if let Expr::FunctionCall { name, args } = e
+      && name == "Log"
+      && args.len() == 1
+      && let Some((base, exponent)) =
+        crate::functions::symbolic_sums::as_power(&args[0])
+      && !crate::functions::predicate_ast::is_numeric_q(&base)
+      && crate::functions::math_ast::expr_to_rational(&exponent)
+        .is_some_and(|(n, d)| n.abs() < d)
+    {
+      found.set(true);
+      return times2(exponent, call1("Log", base));
+    }
+    crate::syntax::map_children(e, &|c| rewrite(c, found))
+  }
+  if !crate::functions::math_ast::expr_contains_head(expr, "Log") {
+    return None;
+  }
+  let found = std::cell::Cell::new(false);
+  let rewritten = rewrite(expr, &found);
+  found
+    .get()
+    .then(|| crate::evaluator::evaluate_expr_to_expr(&rewritten).ok())
+    .flatten()
+}
+
+/// Whether `0 <= e <= 1` is a rational number or among the assumptions: a
+/// power with such an exponent keeps the branch of its logarithm.
+fn is_between_zero_and_one(e: &Expr, assumption: &Expr) -> bool {
+  exponent_keeps_branch(e, assumption, 0.0)
+}
+
+/// Whether `e` is a rational number between `-1` and 1, or assumed to lie
+/// between `lowest` and 1.
+fn exponent_keeps_branch(e: &Expr, assumption: &Expr, lowest: f64) -> bool {
+  let value = |e: &Expr| crate::functions::math_ast::try_eval_to_f64(e);
+  if let Some((n, d)) = crate::functions::math_ast::expr_to_rational(e) {
+    return n != 0 && n.abs() < d;
+  }
+  match assumption {
+    Expr::Comparison {
+      operands,
+      operators,
+    } => {
+      let below = |op: &ComparisonOp| {
+        matches!(op, ComparisonOp::Less | ComparisonOp::LessEqual)
+      };
+      let above = |op: &ComparisonOp| {
+        matches!(op, ComparisonOp::Greater | ComparisonOp::GreaterEqual)
+      };
+      let [low, middle, high] = &operands[..] else {
+        return false;
+      };
+      crate::evaluator::expr_equal(middle, e)
+        && if operators.iter().all(below) {
+          value(low).is_some_and(|v| v >= lowest)
+            && value(high).is_some_and(|v| v <= 1.0)
+        } else {
+          operators.iter().all(above)
+            && value(low).is_some_and(|v| v <= 1.0)
+            && value(high).is_some_and(|v| v >= lowest)
+        }
+    }
+    Expr::FunctionCall { name, args } if name == "And" => {
+      args.iter().any(|a| exponent_keeps_branch(e, a, lowest))
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::And,
+      left,
+      right,
+    } => {
+      exponent_keeps_branch(e, left, lowest)
+        || exponent_keeps_branch(e, right, lowest)
+    }
+    _ => false,
+  }
+}
+
 fn refine_expr(expr: &Expr, info: &AssumptionInfo, assumption: &Expr) -> Expr {
   if let Some(power) = refine_power_of_exp(expr, info) {
     return power;
   }
   if let Some(rooted) = refine_reciprocal_root(expr, info, assumption) {
     return rooted;
+  }
+  if let Some((base, outer)) = crate::functions::symbolic_sums::as_power(expr)
+    && let Some((base, inner)) =
+      crate::functions::symbolic_sums::as_power(&base)
+    && !crate::functions::predicate_ast::is_numeric_q(&inner)
+    && is_between_zero_and_one(&inner, assumption)
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&pow2(
+      refine_expr(&base, info, assumption),
+      times2(inner, outer),
+    ))
+    .unwrap_or_else(|_| expr.clone());
   }
   if let Some(rooted) = refine_positive_base_root(expr, info) {
     return rooted;
@@ -1684,6 +1779,15 @@ fn refine_expr(expr: &Expr, info: &AssumptionInfo, assumption: &Expr) -> Expr {
     // Log[x] with x < 0 → I*Pi + Log[-x]
     // Log[x^p] with -1 < p < 1 → p*Log[x]
     Expr::FunctionCall { name, args } if name == "Log" && args.len() == 1 => {
+      if let Some((base, exponent)) =
+        crate::functions::symbolic_sums::as_power(&args[0])
+        && exponent_keeps_branch(&exponent, assumption, -1.0)
+      {
+        return times2(
+          exponent,
+          call1("Log", refine_expr(&base, info, assumption)),
+        );
+      }
       if let Some(result) = refine_log(&args[0], info, assumption) {
         return result;
       }
@@ -5739,6 +5843,9 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(radical) = root_as_radical(&args[0]) {
     return Ok(radical);
   }
+  if let Some(rewritten) = log_of_small_powers(&args[0]) {
+    return simplify_ast(&[rewritten]);
+  }
   if let Expr::Rule {
     pattern,
     replacement,
@@ -9296,6 +9403,9 @@ pub fn full_simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(factorials_as_gamma(&simplify_with_assumptions(
       &args[0], &combined, true,
     )));
+  }
+  if let Some(rewritten) = log_of_small_powers(&args[0]) {
+    return full_simplify_ast(&[rewritten]);
   }
   // Thread over Lists
   if let Expr::List(items) = &args[0] {

@@ -9267,6 +9267,73 @@ fn iteration_from_one(args: &[Expr]) -> Option<Vec<Expr>> {
   Some(written)
 }
 
+/// The messages about a term that is no number: at the start of a sum, and
+/// at the end of the first 15 factors of a product.
+fn report_symbolic_terms(head: &str, args: &[Expr]) {
+  let [body, Expr::List(range)] = args else {
+    return;
+  };
+  let Some((var @ Expr::Identifier(name), lo)) =
+    range.first().zip(range.get(1))
+  else {
+    return;
+  };
+  // (A sum over other steps reports with its own points.)
+  if name == "NumericIterationStep$" {
+    return;
+  }
+  let Some(start) = try_eval_to_f64(lo) else {
+    return;
+  };
+  let step = range.get(3).map_or(Some(1.0), try_eval_to_f64);
+  let (Some(step), Some(hi)) = (step, range.get(2)) else {
+    return;
+  };
+  let point = if head == "NSum" {
+    start
+  } else {
+    let last = if is_infinite_upper(hi) {
+      f64::INFINITY
+    } else {
+      match try_eval_to_f64(hi) {
+        Some(hi) => ((hi - start) / step).floor(),
+        None => return,
+      }
+    };
+    step.mul_add(last.min(14.0), start)
+  };
+  if point.fract() != 0.0 {
+    return;
+  }
+  let point = Expr::Integer(point as i128);
+  let term = substitute_variable(body, name, &point);
+  let symbolic = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call1("N", term))
+  })
+  .is_ok_and(|v| {
+    !crate::functions::predicate_ast::is_numeric_q(&v)
+      && infinity_direction(&v).is_none()
+      && !matches!(&v, Expr::Identifier(s) if s == "Indeterminate")
+      && !matches!(&v, Expr::List(items)
+        if items.iter().all(crate::functions::predicate_ast::is_numeric_q))
+  });
+  if !symbolic {
+    return;
+  }
+  let text = if head == "NSum" {
+    "NSum::nsnum: Summand (or its derivative) {} is not numerical at point \
+     {} = {}."
+  } else {
+    "NProduct::npnum: Multiplicand {} is not numerical at point {} = {}."
+  };
+  for _ in 0..4 {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      text,
+      &[body, var, &point],
+    ));
+  }
+}
+
 fn unit_step_iteration(args: &[Expr]) -> Option<Vec<Expr>> {
   let Expr::List(items) = &args[1] else {
     return None;
@@ -9519,6 +9586,16 @@ const NSUM_MAX_TERMS: usize = 64_000;
 const NSUM_MAX_OUTER_TERMS: usize = 1_000;
 
 pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let value = nsum_value(args)?;
+  // What cannot be found is given back as it was written.
+  if matches!(&value, Expr::FunctionCall { name, .. } if name == "NSum") {
+    report_symbolic_terms("NSum", args);
+    return Ok(unevaluated("NSum", args));
+  }
+  Ok(value)
+}
+
+fn nsum_value(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Machine underflow in the evaluated function is silent here.
   let _silent_underflow = crate::SilentMachineUnderflow::new();
   if args.len() < 2 {
@@ -9833,6 +9910,16 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// NProduct[f, {i, imin, imax}] - Numerical product
 pub fn nproduct_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let value = nproduct_value(args)?;
+  // What cannot be found is given back as it was written.
+  if matches!(&value, Expr::FunctionCall { name, .. } if name == "NProduct") {
+    report_symbolic_terms("NProduct", args);
+    return Ok(unevaluated("NProduct", args));
+  }
+  Ok(value)
+}
+
+fn nproduct_value(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Machine underflow in the evaluated function is silent here.
   let _silent_underflow = crate::SilentMachineUnderflow::new();
   if args.len() < 2 {

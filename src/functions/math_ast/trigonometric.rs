@@ -3665,6 +3665,13 @@ pub fn log_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(id_expr("Indeterminate"));
   }
+  // Nothing inexact has a base 0.
+  if let [Expr::Integer(0), value] = args
+    && crate::syntax::contains_inexact(value)
+    && crate::functions::predicate_ast::is_numeric_q(value)
+  {
+    return Ok(id_expr("Indeterminate"));
+  }
   // Log is monotonic increasing on (0, ∞): map it over each interval span.
   if args.len() == 1
     && let Some(r) =

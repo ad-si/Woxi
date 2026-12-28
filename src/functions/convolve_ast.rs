@@ -162,7 +162,19 @@ fn convolve_whole(args: &[Expr]) -> Result<Expr, InterpreterError> {
     });
     constants.extend(free);
   }
+  // (The constants of two normal densities join the root of the result.)
+  let of_densities = !constants.is_empty() && {
+    let mut scaled = constants.clone();
+    scaled.push(const_expr("Pi"));
+    let scaled = crate::evaluator::evaluate_expr_to_expr(&times(scaled))?;
+    crate::functions::math_ast::expr_to_rational(&scaled)
+      .is_some_and(|(n, _)| n > 0)
+      && args[..2]
+        .iter()
+        .all(|f| gaussian_shape(f, &x_var).is_some())
+  };
   if !constants.is_empty()
+    && !of_densities
     && !kept
       .iter()
       .any(|f| crate::functions::calculus_ast::is_constant_wrt(f, &x_var))
@@ -235,6 +247,29 @@ fn convolve_whole(args: &[Expr]) -> Result<Expr, InterpreterError> {
       (p, 1) => times(vec![Expr::Integer(p), y_sq]),
       (p, r) => div2(times(vec![Expr::Integer(p), y_sq]), Expr::Integer(r)),
     };
+    // Normalized densities have the common root below: `1/Sqrt[52 Pi]`.
+    let constant = crate::evaluator::evaluate_expr_to_expr(&times(vec![
+      k_f.clone(),
+      k_g.clone(),
+      const_expr("Pi"),
+    ]))?;
+    if let Some((n, d)) =
+      crate::functions::math_ast::expr_to_rational(&constant)
+      && n > 0
+    {
+      let square = frac(n * n * s.1, d * d * s.0);
+      let root = call1(
+        "Sqrt",
+        times(vec![
+          frac_to_expr(frac(square.1, square.0)),
+          const_expr("Pi"),
+        ]),
+      );
+      return crate::evaluator::evaluate_expr_to_expr(&div2(
+        Expr::Integer(1),
+        times2(pow2(e_sym(), exponent), root),
+      ));
+    }
     let gaussian_part = div2(sqrt_part, pow2(e_sym(), exponent));
     let result = times(vec![k_f, k_g, gaussian_part]);
     return crate::evaluator::evaluate_expr_to_expr(&result);

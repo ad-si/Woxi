@@ -187,6 +187,7 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
         Expr::Integer(0) if name == "CompleteGraph" => false,
         // (A call is no size either: `CompleteGraph[f[x]]`.)
         e @ Expr::FunctionCall { .. } if name == "CompleteGraph" => !valid(e),
+        Expr::Function { .. } => name == "CompleteGraph",
         e => numeric(e) && !valid(e),
       };
       bad.then(|| {
@@ -5396,6 +5397,14 @@ fn evaluate_function_call_ast_inner(
           .unwrap_or_else(|_| args[0].clone())
         })
         .collect();
+      // (One that is no permutation keeps the whole call.)
+      let stuck = |e: &Expr| {
+        matches!(e, Expr::FunctionCall { name: h, .. }
+          if h == "PermutationReplace")
+      };
+      if !stuck(&args[0]) && results.iter().any(stuck) {
+        return Ok(unevaluated(name, args));
+      }
       return Ok(Expr::List(results.into()));
     }
     // Build the image map: point -> image. Points absent from the map are fixed.
@@ -5450,6 +5459,11 @@ fn evaluate_function_call_ast_inner(
           })
           .collect();
         points.sort_unstable();
+        if perm.iter().any(
+          |p| matches!(p, Expr::FunctionCall { name, .. } if name == "Cycles"),
+        ) {
+          return Ok(unevaluated(name, args));
+        }
         if !perm.is_empty() && !points.into_iter().eq(1..=perm.len() as i128) {
           crate::emit_message(&crate::syntax::format_message_slots(
             "PermutationReplace::permlist: Invalid permutation list {}.",

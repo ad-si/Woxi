@@ -141,7 +141,85 @@ fn logical_parts(e: &Expr) -> Option<(&'static str, Vec<Expr>)> {
   }
 }
 
+/// The derivative of the body of a pure function, which stays held: in a
+/// product the derivative follows the other factors, `x #` gives `#1*1`.
+fn derivative_of_held_body(body: &Expr, var: &str) -> Option<Expr> {
+  let whole = |e: &Expr| {
+    let value = crate::functions::dsolve_tools::ev(
+      "D",
+      vec![e.clone(), Expr::Identifier(var.to_string())],
+    );
+    (!expr_contains_head(&value, "D")).then_some(value)
+  };
+  if is_constant_wrt(body, var) {
+    return Some(Expr::Integer(0));
+  }
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(body);
+  if factors.len() > 1 {
+    let (moving, mut product): (Vec<Expr>, Vec<Expr>) =
+      factors.into_iter().partition(|f| !is_constant_wrt(f, var));
+    let [moving] = &moving[..] else {
+      return None;
+    };
+    product.push(whole(moving)?);
+    return Some(call("Times", product));
+  }
+  if let Expr::FunctionCall { name, args } = body
+    && let [argument] = &args[..]
+    && !is_constant_wrt(argument, var)
+  {
+    let slot = "$held";
+    let outer = crate::functions::dsolve_tools::ev(
+      "D",
+      vec![
+        call1(name, Expr::Identifier(slot.into())),
+        Expr::Identifier(slot.into()),
+      ],
+    );
+    if expr_contains_head(&outer, "D") {
+      return None;
+    }
+    let outer = crate::syntax::substitute_variable(&outer, slot, argument);
+    let inner = whole(argument)?;
+    return Some(if matches!(inner, Expr::Integer(1)) {
+      outer
+    } else {
+      call("Times", vec![outer, inner])
+    });
+  }
+  let sum = crate::functions::polynomial_ast::collect_additive_terms(body);
+  (sum.len() > 1 || matches!(body, Expr::Identifier(_)))
+    .then(|| whole(body))
+    .flatten()
+}
+
 pub fn d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // A pure function is differentiated in its body.
+  if let [Expr::Function { body }, Expr::Identifier(var)] = args
+    && let Some(derivative) = derivative_of_held_body(body, var)
+  {
+    return Ok(Expr::Function {
+      body: Box::new(derivative),
+    });
+  }
+  if let [
+    Expr::NamedFunction {
+      params,
+      body,
+      bracketed,
+    },
+    Expr::Identifier(var),
+  ] = args
+    && !params.contains(var)
+    && let Some(derivative) = derivative_of_held_body(body, var)
+  {
+    return Ok(Expr::NamedFunction {
+      params: params.clone(),
+      body: Box::new(derivative),
+      bracketed: *bracketed,
+    });
+  }
   if args.len() < 2 {
     return Err(InterpreterError::EvaluationError(
       "D expects at least 2 arguments".into(),
@@ -24021,6 +24099,110 @@ pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(if mentions(&expanded) { value } else { expanded })
 }
 
+/// The limit at an infinity of an expression with one rounding function of
+/// the variable, whose fractional part takes all values again and again:
+/// `Indeterminate`, or an interval next to hyperbolic functions. `None` when
+/// the fractional part makes no difference.
+fn limit_of_sawtooth(f: &Expr, var: &str, point: &Expr) -> Option<Expr> {
+  let number = crate::functions::math_ast::try_eval_to_f64;
+  let ratio =
+    |n: i128, d: i128| crate::functions::math_ast::make_rational(n, d);
+  fn collect<'a>(e: &'a Expr, var: &str, out: &mut Vec<&'a Expr>) {
+    if let Expr::FunctionCall { name, args } = e
+      && args.first().is_some_and(|a| !is_constant_wrt(a, var))
+      && match name.as_str() {
+        "Floor" | "Ceiling" | "Round" | "IntegerPart" | "FractionalPart" => {
+          args.len() == 1
+        }
+        "Mod" => {
+          args.len() == 2
+            && crate::functions::math_ast::try_eval_to_f64(&args[1])
+              .is_some_and(|m| m > 0.0)
+        }
+        _ => false,
+      }
+    {
+      if !out.iter().any(|o| crate::evaluator::expr_equal(o, e)) {
+        out.push(e);
+      }
+      return;
+    }
+    for child in crate::syntax::expr_children(e) {
+      collect(child, var, out);
+    }
+  }
+  let mut nodes = Vec::new();
+  collect(f, var, &mut nodes);
+  let argument = match nodes.first()? {
+    Expr::FunctionCall { args, .. } => &args[0],
+    _ => return None,
+  };
+  let (slope, _) = crate::functions::symbolic_sums::linear(argument, var)?;
+  let upwards = matches!(point, Expr::Rule { replacement, .. }
+    if is_infinity(replacement))
+    == (number(&slope)? > 0.0);
+  // Several of them go together when they round the same argument.
+  let together = nodes.len() > 1;
+  if together
+    && nodes.iter().any(|n| {
+      !matches!(n, Expr::FunctionCall { name, args }
+        if name != "Mod" && name != "Round"
+          && crate::evaluator::expr_equal(&args[0], argument))
+    })
+  {
+    return None;
+  }
+  // The value for the share `n/4` of the way through a step.
+  let at_share = |n: i128| {
+    let share = ratio(n, 4);
+    let rest = ratio(4 - n, 4);
+    let mut there = f.clone();
+    for node in &nodes {
+      let Expr::FunctionCall { name, args } = node else {
+        return None;
+      };
+      let x = &args[0];
+      let by = match name.as_str() {
+        "Floor" => minus2(x.clone(), share.clone()),
+        "Ceiling" => plus2(x.clone(), rest.clone()),
+        "Round" => minus2(x.clone(), ratio(n - 2, 4)),
+        "IntegerPart" if upwards => minus2(x.clone(), share.clone()),
+        "IntegerPart" => plus2(x.clone(), rest.clone()),
+        "FractionalPart" if upwards => share.clone(),
+        "FractionalPart" => ratio(n - 4, 4),
+        _ => times2(args[1].clone(), share.clone()),
+      };
+      there = replace_subexpr_simple(&there, node, &by);
+    }
+    let there = crate::evaluator::evaluate_expr_to_expr(&there).ok()?;
+    let value = crate::quietly(|| limit_ast(&[there, point.clone()])).ok()?;
+    (crate::functions::predicate_ast::is_numeric_q(&value)
+      || is_infinity(&value)
+      || is_negative_infinity(&value))
+    .then_some(value)
+  };
+  let (low, high) = (at_share(0)?, at_share(4)?);
+  let (Some(a), Some(b)) = (number(&low), number(&high)) else {
+    return (!crate::evaluator::expr_equal(&low, &high))
+      .then(|| id_expr("Indeterminate"));
+  };
+  if (a - b).abs() <= 1e-12 * a.abs().max(1.0) {
+    return together.then_some(low);
+  }
+  let hyperbolic = ["Sinh", "Cosh"]
+    .iter()
+    .any(|h| crate::functions::math_ast::expr_contains_head(f, h));
+  if !hyperbolic {
+    return Some(id_expr("Indeterminate"));
+  }
+  let ends = if a < b {
+    vec![low, high]
+  } else {
+    vec![high, low]
+  };
+  Some(call1("Interval", Expr::List(ends.into())))
+}
+
 /// The least and the greatest value of a polynomial with numeric
 /// coefficients in one wave `Sin[a x + b]` or `Cos[a x + b]`.
 fn swing_of_wave(f: &Expr, var: &str) -> Option<(f64, f64)> {
@@ -24102,6 +24284,19 @@ fn limit_value(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
     return Ok(at_head(f, var, replacement));
+  }
+  if let [
+    f,
+    Expr::Rule {
+      pattern,
+      replacement,
+    },
+  ] = args
+    && let Expr::Identifier(var) = pattern.as_ref()
+    && (is_infinity(replacement) || is_negative_infinity(replacement))
+    && let Some(value) = limit_of_sawtooth(f, var, &args[1])
+  {
+    return Ok(value);
   }
   // A function that keeps swinging between two values has no limit.
   if let [

@@ -12871,6 +12871,13 @@ pub fn from_character_code_ast(
     ]));
   };
 
+  if let Expr::List(codes) = &args[0]
+    && !codes.iter().any(|c| matches!(c, Expr::List(_)))
+    && let Some(at) = codes.iter().position(|c| char_of(c).is_err())
+  {
+    not_unicode(at + 1, &args[0]);
+    return Ok(crate::helpers::unevaluated("FromCharacterCode", args));
+  }
   match &args[0] {
     single @ (Expr::Integer(_) | Expr::BigInteger(_)) => {
       if let Ok(c) = char_of(single) {

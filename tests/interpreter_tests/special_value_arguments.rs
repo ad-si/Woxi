@@ -1533,12 +1533,11 @@ mod hard_errors_as_messages {
          FromCharacterCode[1000000000000000000000000000000].",
       ],
     );
-    // A flat list with a code that is no integer stays silent; a sublist
-    // reports it.
+    // A code that is no integer is reported, in a flat list and a sublist.
     check(
       "FromCharacterCode[{65, x}]",
       "FromCharacterCode[{65, x}]",
-      &[],
+      &[&notunicode(2, "{65, x}")],
     );
     check(
       "FromCharacterCode[{{65}, {x}}]",

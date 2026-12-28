@@ -747,7 +747,7 @@ CompoundPostfixSuffix = { ("//" ~ PostfixFunction)+ }
 CompoundExpression = { CompoundStatement ~ (";" ~ CompoundStatement?)+ ~ ((CompoundAnonSuffix | CompoundPostfixSuffix) ~ (";" ~ CompoundStatement?)*)? }
 
 // DerivativeNumeric: numeric literal followed by '...' (e.g. 1', (-1.4)', I via Constant)
-DerivativeNumeric = { (PrecisionReal | Real | IntegerScientific | Integer | Constant) ~ DerivativePrime }
+DerivativeNumeric = { (PrecisionReal | Real | IntegerScientific | Integer | Constant) ~ DerivativePrime ~ BracketArgs* }
 // DerivativePrime: one or more ' characters after a function name (e.g. f', f'', f''')
 // Transforms f'[x] → Derivative[1][f][x], f''[x] → Derivative[2][f][x], etc.
 DerivativePrime = @{ "'"+ }

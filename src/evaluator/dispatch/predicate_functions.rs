@@ -579,6 +579,12 @@ pub fn dispatch_predicate_functions(
     "Accuracy" if args.len() == 1 => {
       return Some(crate::functions::math_ast::accuracy_ast(args));
     }
+    "O"
+      if (args.len() == 1 || args.len() == 2)
+        && crate::functions::predicate_ast::is_numeric_q(&args[0]) =>
+    {
+      return Some(Ok(unevaluated("O", args)));
+    }
     "O" if args.len() == 1 || args.len() == 2 => {
       // O[x] -> SeriesData[x, 0, {}, 1, 1, 1]
       // O[x, x0] -> SeriesData[x, x0, {}, 1, 1, 1]

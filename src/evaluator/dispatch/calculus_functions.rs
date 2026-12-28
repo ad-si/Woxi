@@ -371,6 +371,60 @@ fn has_unknown_function(e: &Expr) -> bool {
 
 /// A transform of a sequence without a value of its own is still linear:
 /// the sum of the transforms of its terms, constants in front.
+fn with_machine_numbers(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  if !crate::syntax::contains_inexact(&args[0])
+    || crate::functions::predicate_ast::is_complex_number(&args[0])
+  {
+    return None;
+  }
+  let eval = |head: &str, a: Vec<Expr>| {
+    crate::evaluator::evaluate_function_call_ast(head, &a)
+  };
+  let exact =
+    eval("Rationalize", vec![args[0].clone(), Expr::Integer(0)]).ok()?;
+  if crate::syntax::contains_inexact(&exact) {
+    return None;
+  }
+  let value = eval(name, vec![exact, args[1].clone(), args[2].clone()]).ok()?;
+  (!crate::functions::dsolve_tools::mentions_head(&value, name)).then(|| {
+    let value = crate::evaluator::evaluate_expr_to_expr(&value)?;
+    eval("N", vec![value])
+  })
+}
+
+/// The transform of a polynomial, a sum with fractions, as one fraction:
+/// `(E^x (1 + 2 x))/2`.
+fn over_common_denominator(args: &[Expr], value: Expr) -> Expr {
+  let of_polynomial = matches!(&args[1], Expr::Identifier(n)
+    if crate::functions::polynomial_ast::is_polynomial(&args[0], n));
+  if !of_polynomial {
+    return value;
+  }
+  fn has_fraction(e: &Expr, inside: bool) -> bool {
+    match e {
+      Expr::FunctionCall { name, .. } if name == "Rational" => inside,
+      Expr::FunctionCall { name, args } if name == "Plus" => {
+        args.iter().any(|a| has_fraction(a, true))
+      }
+      Expr::FunctionCall { name, args } if name == "Times" => {
+        args.iter().any(|a| has_fraction(a, inside))
+      }
+      _ => false,
+    }
+  }
+  if !has_fraction(&value, false) {
+    return value;
+  }
+  crate::evaluator::evaluate_function_call_ast(
+    "Together",
+    std::slice::from_ref(&value),
+  )
+  .unwrap_or(value)
+}
+
 fn transform_by_terms(
   name: &str,
   args: &[Expr],
@@ -1156,9 +1210,11 @@ pub fn dispatch_calculus_functions(
       if args.len() == 3 && !matches!(args[1], Expr::List(_)) =>
     {
       return Some(
-        crate::functions::ztransform_ast::z_transform_ast(args)
-          .inspect(|result| report_infinite_term(name, args, result))
-          .and_then(|result| transform_by_terms(name, args, result)),
+        with_machine_numbers(name, args).unwrap_or_else(|| {
+          crate::functions::ztransform_ast::z_transform_ast(args)
+            .inspect(|result| report_infinite_term(name, args, result))
+            .and_then(|result| transform_by_terms(name, args, result))
+        }),
       );
     }
     // At a number or an expression, the sequence is found first.
@@ -1671,24 +1727,67 @@ pub fn dispatch_calculus_functions(
         return Some(Ok(sum));
       }
       return Some(
-        generating_function(&args[0], &args[1], &args[2])
-          .inspect(|result| report_infinite_term(name, args, result))
-          .and_then(|result| transform_by_terms(name, args, result)),
+        with_machine_numbers(name, args).unwrap_or_else(|| {
+          generating_function(&args[0], &args[1], &args[2])
+            .inspect(|result| report_infinite_term(name, args, result))
+            .and_then(|result| transform_by_terms(name, args, result))
+            .map(|value| over_common_denominator(args, value))
+        }),
       );
     }
     "ExponentialGeneratingFunction" if args.len() == 3 => {
       return Some(
-        exponential_generating_function(&args[0], &args[1], &args[2])
-          .inspect(|result| report_infinite_term(name, args, result))
-          .and_then(|result| transform_by_terms(name, args, result)),
+        with_machine_numbers(name, args).unwrap_or_else(|| {
+          exponential_generating_function(&args[0], &args[1], &args[2])
+            .inspect(|result| report_infinite_term(name, args, result))
+            .and_then(|result| transform_by_terms(name, args, result))
+            .map(|value| over_common_denominator(args, value))
+        }),
       );
     }
     // InverseFunction[f] — returns the inverse of known functions
     "InverseFunction" if args.len() == 1 => {
+      // `Abs` takes its negative branch.
+      if matches!(&args[0], Expr::Identifier(s) if s == "Abs") {
+        report_multivalued_inverse();
+        return Some(Ok(Expr::Function {
+          body: Box::new(neg(Expr::Slot(1))),
+        }));
+      }
+      // `Sin[#] &` is the function itself.
+      if let Expr::Function { body } = &args[0]
+        && let Expr::FunctionCall { name: head, args: at } = body.as_ref()
+        && matches!(&at[..], [Expr::Slot(1)])
+        && !matches!(head.as_str(), "Abs" | "Sqrt")
+        && let Some(Ok(inverse)) =
+          dispatch_calculus_functions("InverseFunction", &[id_expr(head)])
+        && let Expr::Identifier(inverse) = &inverse
+      {
+        return Some(Ok(Expr::Function {
+          body: Box::new(call1(inverse, Expr::Slot(1))),
+        }));
+      }
       // InverseFunction[Function[body]] — invert algebraically via Solve.
       if let Expr::Function { body } = &args[0]
         && let Some(inverted) = invert_pure_function(body)
       {
+        // (Only quotients of linear functions have one inverse.)
+        let linear = |e: &Expr| {
+          let of_t = crate::syntax::substitute_slots(e, &[id_expr("$t")]);
+          crate::functions::symbolic_sums::linear(&of_t, "$t").is_some()
+        };
+        let evaluated = crate::evaluator::evaluate_expr_to_expr(
+          &crate::syntax::substitute_slots(body, &[id_expr("$t")]),
+        );
+        let single = evaluated.as_ref().is_ok_and(|b| {
+          let (above, below) =
+            crate::functions::polynomial_ast::together::extract_num_den(b);
+          linear(&above) && linear(&below)
+        }) || matches!(body.as_ref(), Expr::FunctionCall { name, .. }
+          if name == "Sqrt");
+        if !single {
+          report_multivalued_inverse();
+        }
         return Some(Ok(inverted));
       }
 
@@ -6298,6 +6397,20 @@ fn fourier_transform_multi(
     crate::evaluator::evaluate_expr_to_expr(&normalized).unwrap_or(normalized);
 
   // Match 1 / Sqrt[t1² + t2²] in various equivalent forms.
+  let (constants, rest): (Vec<Expr>, Vec<Expr>) =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(
+      &normalized,
+    )
+    .into_iter()
+    .partition(|f| !depends_on(f, t1) && !depends_on(f, t2));
+  if !constants.is_empty() && !rest.is_empty() {
+    let of_rest = fourier_transform_multi(&times(rest), ts, ws)?;
+    return crate::evaluator::evaluate_expr_to_expr(&times2(
+      times(constants),
+      of_rest,
+    ))
+    .ok();
+  }
   let is_radial_inv_sqrt = is_inv_sqrt_sum_of_squares(&normalized, t1, t2);
   if is_radial_inv_sqrt {
     // 1 / Sqrt[w1² + w2²]
@@ -9024,6 +9137,13 @@ fn is_exp_of(expr: &Expr) -> Option<&Expr> {
 /// Strategy: substitute `Slot[1]` with a fresh variable `x`, solve
 /// `body == y` for `x`, then rewrite the solution rhs by replacing `y` with
 /// `Slot[1]` and wrap the result in `Function[…]`.
+fn report_multivalued_inverse() {
+  crate::emit_message(
+    "InverseFunction::ifun: Inverse functions are being used. Values may be \
+     lost for multivalued inverses.",
+  );
+}
+
 fn invert_pure_function(body: &Expr) -> Option<Expr> {
   // Substitute Slot[1] in the body with a sentinel identifier `$inv_x$`.
   let x_name = "$inv_x$";
@@ -9038,8 +9158,10 @@ fn invert_pure_function(body: &Expr) -> Option<Expr> {
   // parameter set outside the function) take part as their values.
   let body_x = crate::evaluator::evaluate_expr_to_expr(&body_x).ok()?;
   let eq = call("Equal", vec![body_x, y_expr.clone()]);
-  let solve_result =
-    crate::functions::polynomial_ast::solve_ast(&[eq, x_expr.clone()]).ok()?;
+  let solve_result = crate::quietly(|| {
+    crate::functions::polynomial_ast::solve_ast(&[eq, x_expr.clone()])
+  })
+  .ok()?;
 
   // Expect `{{x -> rhs}}` or `{{x -> rhs1}, ...}`. Take the first rule's rhs.
   let Expr::List(solutions) = &solve_result else {
@@ -9056,6 +9178,22 @@ fn invert_pure_function(body: &Expr) -> Option<Expr> {
   }
   // Rule form: x -> rhs, encoded as `Rule` or `Expr::Rule`.
   let rhs = extract_rule_rhs(&first[0], x_name)?;
+  // The principal branch of a periodic function.
+  let rhs = match &rhs {
+    Expr::FunctionCall { name, args }
+      if name == "ConditionalExpression" && args.len() == 2 =>
+    {
+      crate::evaluator::evaluate_expr_to_expr(
+        &crate::functions::calculus_ast::replace_subexpr_simple(
+          &args[0],
+          &call1("C", Expr::Integer(1)),
+          &Expr::Integer(0),
+        ),
+      )
+      .ok()?
+    }
+    _ => rhs.clone(),
+  };
 
   // Substitute the sentinel y with Slot[1].
   let rhs_slot = substitute_identifier(&rhs, y_name, &Expr::Slot(1));

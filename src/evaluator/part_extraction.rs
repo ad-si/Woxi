@@ -411,6 +411,9 @@ pub fn try_apply_part_indices(
   {
     return part.map(Ok);
   }
+  if let Some(call) = sparse_part_missing(expr, indices) {
+    return Ok(Ok(call));
+  }
   if let Expr::FunctionCall { name, args: sa } = expr
     && name == "SparseArray"
     && sa.len() == 4
@@ -1577,6 +1580,65 @@ fn sparse_array_part(
   ))
 }
 
+/// Reports a position outside the dimensions of a sparse array, for the
+/// array and for the lists it stands for.
+pub(crate) fn sparse_part_missing(
+  array: &Expr,
+  indices: &[Expr],
+) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = array else {
+    return None;
+  };
+  let [_, Expr::List(dimensions), ..] = &args[..] else {
+    return None;
+  };
+  if name != "SparseArray" || args.len() != 4 {
+    return None;
+  }
+  let missing = indices.iter().zip(dimensions).find_map(|(i, d)| {
+    let Expr::Integer(d) = d else {
+      return None;
+    };
+    let is_missing = |i: &Expr| matches!(i, Expr::Integer(i) if i.abs() > *d);
+    match i {
+      Expr::List(positions) => positions
+        .iter()
+        .find(|p| is_missing(p))
+        .map(expr_to_string)
+        .map(Ok),
+      Expr::FunctionCall { name, args } if name == "Span" => {
+        match (args.first(), args.get(1)) {
+          (Some(Expr::Integer(from)), Some(Expr::Integer(to)))
+            if args.len() == 2 && (from.abs() > *d || to.abs() > *d) =>
+          {
+            Some(Err((*from as i64, *to as i64)))
+          }
+          _ => None,
+        }
+      }
+      _ => is_missing(i).then(|| Ok(expr_to_string(i))),
+    }
+  })?;
+  let whole = Expr::Part {
+    expr: Box::new(array.clone()),
+    index: Box::new(indices[0].clone()),
+  };
+  let whole = indices[1..].iter().fold(whole, |inner, i| Expr::Part {
+    expr: Box::new(inner),
+    index: Box::new(i.clone()),
+  });
+  let warn = |e: &Expr| match &missing {
+    Ok(position) => part_missing_warn(position, e),
+    Err((from, to)) => part_take_warn(e, *from, *to),
+  };
+  warn(&whole);
+  if let Ok(dense) = crate::functions::list_helpers_ast::sparse_array_ast(args)
+  {
+    warn(&dense);
+  }
+  Some(whole)
+}
+
 /// The rest of `extract_part_ast`, after the graphics and Tree atoms have
 /// been handled.
 fn extract_part_ast_rest(
@@ -1602,6 +1664,9 @@ fn extract_part_ast_rest(
     && let Some(part) = sparse_array_part(sa, std::slice::from_ref(index))
   {
     return part;
+  }
+  if let Some(call) = sparse_part_missing(expr, std::slice::from_ref(index)) {
+    return Ok(call);
   }
   if let Expr::FunctionCall { name, args: sa } = expr
     && name == "SparseArray"

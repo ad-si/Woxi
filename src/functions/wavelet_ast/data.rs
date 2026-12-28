@@ -626,6 +626,15 @@ pub fn wavelet_transform_ast(
   };
   let Some(spec) = parse_discrete_wavelet(&wavelet_expr) else {
     report_wavelet_order(&wavelet_expr);
+    if matches!(wavelet_expr, Expr::List(_)) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!(
+          "{fname}::bbdwave: The specification {{}} is not a valid wavelet \
+           specification recognized by the system."
+        ),
+        &[&wavelet_expr],
+      ));
+    }
     crate::emit_message(&crate::syntax::format_message_slots(
       &format!(
         "{fname}::bdwave: The wavelet specification {{}} cannot be used to \
@@ -769,6 +778,15 @@ pub fn inverse_wavelet_transform_ast(
   };
   let Some(spec) = parse_discrete_wavelet(&wavelet_expr) else {
     report_wavelet_order(&wavelet_expr);
+    if matches!(wavelet_expr, Expr::List(_)) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!(
+          "{fname}::bbdwave: The specification {{}} is not a valid wavelet \
+           specification recognized by the system."
+        ),
+        &[&wavelet_expr],
+      ));
+    }
     crate::emit_message(&crate::syntax::format_message_slots(
       &format!(
         "{fname}::bdwave: The wavelet specification {{}} cannot be used to \

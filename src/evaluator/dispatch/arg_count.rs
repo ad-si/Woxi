@@ -2481,6 +2481,7 @@ static FUNCTIONS_WITH_OPTIONS: std::sync::LazyLock<
 /// Functions without options that still read a surplus argument as a
 /// malformed option (`nonopt`), as wolframscript does.
 const NONOPT_WITHOUT_OPTIONS: &[&str] = &[
+  "MovingMap",
   "SmoothHistogram3D",
   "SubsetPosition",
   "UnixTime",
@@ -3229,6 +3230,31 @@ pub(crate) fn check_arg_count_with_message(
           " at position 1 is not a nonempty square matrix.".to_string(),
         ),
       ]));
+    }
+    // Cancel goes to the terms and the bases before it looks at options.
+    if name == "Cancel" {
+      let with = |e: Expr| {
+        let mut inner = args.to_vec();
+        inner[0] = e;
+        call(name, inner)
+      };
+      if let Some((base, exponent)) =
+        crate::functions::symbolic_sums::as_power(&args[0])
+        && !crate::functions::predicate_ast::is_numeric_q(&args[0])
+      {
+        return Some(crate::evaluator::evaluate_expr_to_expr(&call(
+          "Power",
+          vec![with(base), exponent],
+        )));
+      }
+      let terms =
+        crate::functions::polynomial_ast::collect_additive_terms(&args[0]);
+      if terms.len() > 1 {
+        return Some(crate::evaluator::evaluate_expr_to_expr(&call(
+          "Plus",
+          terms.into_iter().map(with).collect(),
+        )));
+      }
     }
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       MessagePiece::Text(format!(
@@ -5026,7 +5052,15 @@ pub fn check_argument_kind(
         || args.len() == 3
           && matches!(&args[1], Expr::List(_))
           && matches!(&args[2], Expr::List(positions) if positions.iter().any(
-            |p| !matches!(p, Expr::Integer(_) | Expr::List(_))
+            |p| !matches!(p, Expr::Integer(_))
+              && !matches!((p, &args[1]), (Expr::List(place), Expr::List(items))
+                if place.iter().enumerate().all(|(level, i)| match i {
+                  Expr::Integer(i) if level == 0 => {
+                    i.unsigned_abs() <= items.len() as u128
+                  }
+                  Expr::Real(_) => false,
+                  _ => true,
+                }))
               && !matches!(p, Expr::Identifier(s) if s == "All")
               && !matches!(p, Expr::FunctionCall { name, .. }
                 if name == "Span" || name == "Key"),

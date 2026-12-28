@@ -1322,7 +1322,9 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       ))
     }
     ("PadeApproximant", [_, Expr::List(spec)]) if spec.len() == 3 => {
-      if crate::functions::calculus_ast::is_invalid_variable(&spec[0]) {
+      if matches!(&spec[0], Expr::List(_))
+        || crate::functions::calculus_ast::is_invalid_variable(&spec[0])
+      {
         return Some(format_message_slots(
           "PadeApproximant::ivar: {} is not a valid variable.",
           &[&spec[0]],
@@ -2433,7 +2435,10 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       ],
     ) if let (Expr::List(weights), Expr::List(data)) =
       (pattern.as_ref(), replacement.as_ref())
-      && weights.len() != data.len() =>
+      && (weights.len() != data.len()
+        || weights
+          .iter()
+          .any(crate::functions::predicate_ast::is_complex_number)) =>
     {
       Some(format_message_slots(
         "EmpiricalDistribution::wtspc: The argument at position {1, 1} in {} \
@@ -3556,6 +3561,70 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[&call()],
       ))
     }
+    ("ShearingMatrix", [angle @ Expr::List(_), _, _]) => {
+      Some(format_message_slots(
+        "ShearingMatrix::inps: {} is not a scalar.",
+        &[angle],
+      ))
+    }
+    ("ShearingMatrix", [_, first @ Expr::List(_), second])
+      if crate::functions::predicate_ast::is_numeric_q(second) =>
+    {
+      Some(format_message_slots(
+        "ShearingMatrix::idim: {} and {} must have the same length.",
+        &[first, second],
+      ))
+    }
+    ("O", [variable, ..])
+      if crate::functions::predicate_ast::is_numeric_q(variable) =>
+    {
+      Some(format_message_slots(
+        "Series::ivar: {} is not a valid variable.",
+        &[variable],
+      ))
+    }
+    ("Vectors", [dimension @ Expr::Identifier(domain), _])
+      if matches!(domain.as_str(), "Reals" | "Complexes" | "Integers") =>
+    {
+      Some(format_message_slots(
+        "Vectors::nodim: Invalid dimension specification {}.",
+        &[dimension],
+      ))
+    }
+    ("Vectors", [Expr::Integer(1..) | Expr::Identifier(_), domain])
+      if crate::functions::predicate_ast::is_numeric_q(domain) =>
+    {
+      Some(format_message_slots(
+        "Vectors::nodom: Invalid domain specification {}.",
+        &[domain],
+      ))
+    }
+    ("NMinimize" | "NMaximize", [_, Expr::Identifier(b)])
+      if matches!(b.as_str(), "True" | "False") =>
+    {
+      Some(format!("{name}::ivar: {b} is not a valid variable."))
+    }
+    ("Alphabet", [Expr::String(_), property])
+      if crate::functions::predicate_ast::is_numeric_q(property) =>
+    {
+      Some(format_message_slots(
+        "Alphabet::noprop: The property {} is not known or not available.",
+        &[property],
+      ))
+    }
+    ("Alphabet", [Expr::List(items)])
+      if let Some((option, ..)) = items.iter().find_map(|i| match i {
+        Expr::List(inner) => inner
+          .first()
+          .and_then(crate::functions::expr_form::rule_parts),
+        _ => None,
+      }) =>
+    {
+      Some(format_message_slots(
+        "Alphabet::optx: Unknown option {} in {}.",
+        &[option, &call()],
+      ))
+    }
     ("ShearingTransform" | "ShearingMatrix", [_, first, second, ..])
       if let (Expr::List(a), Expr::List(b)) = (first, second)
         && a.len() != b.len() =>
@@ -4369,7 +4438,7 @@ fn string_part_expected(spec: &Expr) -> bool {
     Expr::Identifier(s) => !matches!(s.as_str(), "All" | "None"),
     Expr::Real(_) | Expr::Constant(_) => true,
     Expr::FunctionCall { name, .. } => {
-      matches!(name.as_str(), "Rational" | "Plus" | "Times" | "Power")
+      !matches!(name.as_str(), "UpTo" | "Span" | "Key")
     }
     Expr::BinaryOp { .. } => true,
     _ => false,
