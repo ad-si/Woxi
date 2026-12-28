@@ -3379,6 +3379,37 @@ mod graphics {
       }
     }
 
+    /// A `Column` of `Row` labels (`θ = 0.5` over `v_f = 2.5`) sets each
+    /// line in the graphic's `TraditionalForm`: a part that is one lowercase
+    /// Greek letter and the letter of an inline `SubscriptBox` are italic,
+    /// the numbers and `=` stay upright. Regression: a column dropped the
+    /// italics a lone `Row` already had.
+    #[test]
+    fn column_of_row_labels_italicizes_lone_letters() {
+      let svg = export_svg(
+        "Graphics[Text[Column[{Row[{\"θ\", 0.5}, \"=\"], \
+         Row[{\"\\!\\(\\*SubscriptBox[\\(v\\), \\(f\\)]\\)\", 2.5}, \"=\"]}], \
+         {0, 0}]]",
+      );
+      assert!(
+        svg.contains("<tspan font-style=\"italic\">θ</tspan> = 0.5"),
+        "{svg}"
+      );
+      assert!(
+        svg.contains("<tspan font-style=\"italic\">v</tspan>"),
+        "{svg}"
+      );
+      // Both lines are still stacked.
+      assert_eq!(
+        svg.matches("dominant-baseline=\"central\">").count(),
+        2,
+        "{svg}"
+      );
+      // A Greek letter inside a longer part stays upright.
+      let svg = export_svg("Graphics[Text[Row[{\"θ1\", 0.5}, \"=\"], {0, 0}]]");
+      assert!(!svg.contains("font-style=\"italic\""), "{svg}");
+    }
+
     /// A positionless `Text[label]` in a plot's `Epilog` sits at the origin,
     /// as it does in `Graphics`, instead of being dropped.
     #[test]
