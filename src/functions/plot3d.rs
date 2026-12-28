@@ -9507,17 +9507,12 @@ fn draw_axes_on_box_with_ticks(
           + font_size as f64 * 0.5;
         let offset = (perpx * sign).abs() * side + (perpy * sign).abs() * below;
         let (lx, ly) = if crossing.is_some() {
-          // Axes crossing at an `AxesOrigin` are labeled at their end
-          // farther from the viewer, on the side of the tick marks —
-          // across the axis from the tick labels.
-          let (far_x, far_y) =
-            if depth(end, camera) > depth(axis_origin, camera) {
-              (sx1, sy1)
-            } else {
-              (sx0, sy0)
-            };
+          // Axes crossing at an `AxesOrigin` are labeled at their low end
+          // (where `axes_crossing_at` starts them), whichever way the
+          // viewer looks, on the side of the tick marks — across the axis
+          // from the tick labels.
           let reach = font_size as f64 * 1.2 + block_shift;
-          (far_x - perpx * reach * sign, far_y - perpy * reach * sign)
+          (sx0 - perpx * reach * sign, sy0 - perpy * reach * sign)
         } else {
           (mid_x + perpx * offset * sign, mid_y + perpy * offset * sign)
         };
