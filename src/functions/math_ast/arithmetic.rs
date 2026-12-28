@@ -2888,7 +2888,7 @@ fn collect_like_terms(terms: &[Expr]) -> Vec<Expr> {
     .all(|(_, base)| product_factors(base).iter().all(is_canonical_tree))
     && !crate::evaluator::contexts::contexts_active()
   {
-    // Evaluated bases built only from calls and exact atoms print alike
+    // Evaluated bases built only from calls and plain atoms print alike
     // exactly when they are structurally equal too, so they group by a
     // structural hash: printing every base of a large sum at every level
     // of a nested one cost far more than adding it up.
@@ -3214,14 +3214,16 @@ fn factors_hash(factors: &[Expr]) -> u64 {
 }
 
 /// An evaluated expression built only from calls of canonical heads, the
-/// operator nodes `+`, `*`, `/`, `^` and unary `-`, and exact atoms (no
-/// machine numbers, context-qualified symbols or `I`): two of them that
+/// operator nodes `+`, `*`, `/`, `^` and unary `-`, and exact atoms or
+/// finite machine numbers, which print all their digits (no
+/// context-qualified symbols or `I`): two of them that
 /// print alike are equal as trees once a product or sum is read flat and
 /// `a/b` as `a*b^-1`, `-a` as `-1*a` (see `TreeView`). Heads with a second
 /// spelling of the same printed form (`Sqrt` for `Power[_, 1/2]`,
 /// `Complex`, `Minus`, …) are excluded.
 fn is_canonical_tree(e: &Expr) -> bool {
   match e {
+    Expr::Real(x) => x.is_finite(),
     Expr::Integer(_) | Expr::BigInteger(_) | Expr::Constant(_) => true,
     Expr::Identifier(name) => !name.contains('`') && name != "I",
     Expr::FunctionCall { name, args } => {
@@ -3438,6 +3440,10 @@ impl<'a> TreeView<'a> {
         (Some(n), _) => (0u8, n).hash(h),
         (_, Some(Expr::BigInteger(n))) => (0u8, n.to_string()).hash(h),
         (_, Some(Expr::Identifier(s) | Expr::Constant(s))) => (1u8, s).hash(h),
+        // (-0. prints as 0.)
+        (_, Some(Expr::Real(x))) => {
+          (4u8, if *x == 0.0 { 0 } else { x.to_bits() }).hash(h);
+        }
         _ => 3u8.hash(h),
       },
     }
@@ -3454,6 +3460,7 @@ impl<'a> TreeView<'a> {
         (Some(a), Some(b)) => a == b,
         (None, None) => match (self.atom(), other.atom()) {
           (Some(Expr::BigInteger(a)), Some(Expr::BigInteger(b))) => a == b,
+          (Some(Expr::Real(a)), Some(Expr::Real(b))) => a == b,
           (
             Some(Expr::Identifier(a) | Expr::Constant(a)),
             Some(Expr::Identifier(b) | Expr::Constant(b)),
@@ -11924,7 +11931,10 @@ fn combine_like_bases_depth(
       && !crate::functions::predicate_ast::is_numeric_q(&exp_i)
     {
       let exp_i = exp_i.into_owned();
-      let neg_exp_i = times_ast(&[Expr::Integer(-1), exp_i.clone()])?;
+      // Negated only once another numeric base turns up: for the lone
+      // `E^(…)` of a product, negating a large exponent was most of the
+      // cost of the product.
+      let mut neg_exp_i: Option<Expr> = None;
       let mut negative_bases =
         usize::from(negative_number_magnitude(&base_i).is_some());
       let mut bases = vec![base_i.into_owned()];
@@ -11939,10 +11949,16 @@ fn combine_like_bases_depth(
         }
         let same =
           crate::evaluator::pattern_matching::expr_equal(&exp_j, &exp_i);
-        if !same
-          && !crate::evaluator::pattern_matching::expr_equal(&exp_j, &neg_exp_i)
-        {
-          continue;
+        if !same {
+          let negated = match &mut neg_exp_i {
+            Some(negated) => negated,
+            unset => {
+              unset.insert(times_ast(&[Expr::Integer(-1), exp_i.clone()])?)
+            }
+          };
+          if !crate::evaluator::pattern_matching::expr_equal(&exp_j, negated) {
+            continue;
+          }
         }
         if negative_number_magnitude(&base_j).is_some() {
           if negative_bases > 0 {
@@ -18126,12 +18142,14 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
         };
         factors.push(power_two(&e, &rest_sum)?);
       }
-      let result = if factors.len() == 1 {
-        factors.into_iter().next().unwrap()
+      // The factors are powers of evaluated terms, so only their product is
+      // left to normalize: evaluating it all from the leaves up again
+      // doubled the cost of an `Exp` of a large expression.
+      return if factors.len() == 1 {
+        Ok(factors.into_iter().next().unwrap())
       } else {
-        times(factors)
+        times_ast(&factors)
       };
-      return crate::evaluator::evaluate_expr_to_expr(&result);
     }
   }
 

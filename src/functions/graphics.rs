@@ -35232,11 +35232,11 @@ fn linear_text_tokens(s: &str) -> Vec<String> {
         i += 1;
       }
     } else if c.is_alphabetic() || c == '$' {
-      // An invisible space (`d\[InvisibleSpace]M`) takes no room and
-      // keeps the letters around it one word.
+      // An invisible space takes no room but separates symbols like any
+      // other space: `i\[InvisibleSpace]j` is an italic `i` and an italic
+      // `j`, not the upright word `ij`.
       while i < cs.len()
-        && (cs[i].is_alphanumeric()
-          || matches!(cs[i], '$' | '`' | '\u{200B}' | '\u{F360}'))
+        && (cs[i].is_alphanumeric() || matches!(cs[i], '$' | '`'))
       {
         i += 1;
       }

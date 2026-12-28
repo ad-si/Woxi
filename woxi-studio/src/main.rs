@@ -23745,13 +23745,29 @@ TrackedSymbols->Manipulate,\n ControlPlacement -> Left,SaveDefinitions->True,Aut
         "example",
         "sum index",
         "sample points",
-        "xₘᵢₙ",
-        "xₘₐₓ",
-        "yₘᵢₙ",
-        "yₘₐₓ",
+        "xmin",
+        "xmax",
+        "ymin",
+        "ymax",
         "frame",
       ]
     );
+    // The bounds' captions are typeset: `min` and `max` are subscripts.
+    for (control, subscript) in state.controls[3..7]
+      .iter()
+      .zip(["min", "max", "min", "max"])
+    {
+      let manipulate::ControlState::Continuous { label_runs, .. } = control
+      else {
+        panic!("unexpected control: {control:?}");
+      };
+      let lowered: String = label_runs
+        .iter()
+        .filter(|r| r.subscript)
+        .map(|r| r.text.as_str())
+        .collect();
+      assert_eq!(lowered, subscript, "{label_runs:?}");
+    }
     match (&state.controls[0], &state.controls[1]) {
       (
         manipulate::ControlState::Discrete {
@@ -24287,26 +24303,35 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
     // nothing at all), but every outline survives. Neighboring cells share
     // faces, and an opaque face covered by an identical later one is left
     // out, so the opaque sheet draws each shared edge once while the
-    // transparent one may draw it twice: compare the distinct edges, with
-    // each segment's ends taken in either order.
+    // transparent one may draw it twice, and an edge partly hidden by an
+    // opaque face is drawn in pieces: every piece the opaque sheet shows
+    // must lie along an edge of the transparent one.
     let outlines = |svg: &str| {
-      let attr = |l: &str, name: &str| -> String {
+      let attr = |l: &str, name: &str| -> f64 {
         l.split(&format!(" {name}=\""))
           .nth(1)
           .and_then(|r| r.split('"').next())
-          .unwrap_or("")
-          .to_string()
+          .and_then(|v| v.parse().ok())
+          .expect("a numeric coordinate")
       };
       svg
         .lines()
         .filter(|l| l.starts_with("<line"))
         .filter(|l| l.contains("stroke=\"rgb(0,0,0)\""))
         .map(|l| {
-          let a = (attr(l, "x1"), attr(l, "y1"));
-          let b = (attr(l, "x2"), attr(l, "y2"));
-          if a <= b { (a, b) } else { (b, a) }
+          [
+            (attr(l, "x1"), attr(l, "y1")),
+            (attr(l, "x2"), attr(l, "y2")),
+          ]
         })
-        .collect::<std::collections::BTreeSet<_>>()
+        .collect::<Vec<_>>()
+    };
+    let distance = |(px, py): (f64, f64), [a, b]: [(f64, f64); 2]| {
+      let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+      let along = ((px - a.0) * dx + (py - a.1) * dy)
+        / (dx * dx + dy * dy).max(f64::MIN_POSITIVE);
+      let t = along.clamp(0.0, 1.0);
+      (px - a.0 - t * dx).hypot(py - a.1 - t * dy)
     };
     set(&mut widget, 4, 0.0);
     widget.reevaluate();
@@ -24318,11 +24343,15 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
       "no blue face may show through: {hidden:?}"
     );
     assert!(!outlines(&sheet).is_empty(), "the cells are outlined");
-    assert_eq!(
-      outlines(&hollow),
-      outlines(&sheet),
-      "the transparent cells keep every edge they had"
-    );
+    let kept = outlines(&hollow);
+    for edge in outlines(&sheet) {
+      assert!(
+        kept
+          .iter()
+          .any(|k| edge.iter().all(|&end| distance(end, *k) < 0.2)),
+        "the transparent cells keep every edge they had: {edge:?} is gone"
+      );
+    }
   }
 
   /// End-to-end regression for the "Constant Price Elasticity of Demand"

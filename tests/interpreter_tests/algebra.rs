@@ -14636,6 +14636,68 @@ mod find_root {
       "FindRoot[f[x] == 0, {x, 0}]"
     );
   }
+  /// Residuals of size 10^2 to 10^6 never get below the absolute goal of the
+  /// Newton loop: it ends at their rounding floor, where the line search
+  /// tries steps too short to move the point.
+  #[test]
+  fn find_root_system_at_the_rounding_floor() {
+    let close = |code: &str| {
+      assert_eq!(interpret(code).unwrap(), "True", "{code}");
+    };
+    close(
+      "With[{s = FindRoot[{10^6 Sin[a] b == 3*10^5, a + b^2 == 2}, \
+       {{a, 0.5}, {b, 1}}]}, Abs[10^6 Sin[a] b - 3*10^5 /. s] < 10^-8 && \
+       Abs[a + b^2 - 2 /. s] < 10^-14]",
+    );
+    close(
+      "Module[{p1, p2, t, y, z, s}, p1 = Exp[70. - 6000./t - 8.3 Log[t]]; \
+       p2 = Exp[78. - 6900./t - 9.4 Log[t]]; \
+       s = FindRoot[{0.4 p1 + 0.6 p2 == 300, y == 0.4 p1/300, \
+       z^3 - z^2 + 0.08 z == 0.001 y}, \
+       {{z, 0.8, 0.99}, {y, 0.1, 0.9}, {t, 370, 420}}]; \
+       Abs[0.4 p1 + 0.6 p2 - 300 /. s] < 10^-10 && \
+       Abs[y - 0.4 p1/300 /. s] < 10^-12]",
+    );
+  }
+
+  /// Terms of a sum whose bases hold machine numbers are grouped by their
+  /// structure, exactly as by their printed form.
+  #[test]
+  fn like_terms_with_machine_numbers_combine() {
+    assert_eq!(
+      interpret(
+        "0.5 g[1.5 + u] - 2.25 g[1.5 + u] + h[0.1] u^0.5 + 2 u^0.5 h[0.1]"
+      )
+      .unwrap(),
+      "-1.75*g[1.5 + u] + 3*u^0.5*h[0.1]"
+    );
+    // `-0.` prints as `0.`; `0.1 + 0.2` differs from `0.3` in the last digit.
+    assert_eq!(
+      interpret("g[0.] + g[-0.] + g[0.1 + 0.2] + g[0.3]").unwrap(),
+      "2*g[0.] + g[0.3] + g[0.30000000000000004]"
+    );
+  }
+
+  /// `Exp` of a sum with logarithms comes out in normal form, and so does a
+  /// product with powers of numeric bases under one symbolic exponent.
+  #[test]
+  fn exp_of_sums_and_products_of_powers_are_normal_forms() {
+    for (code, expected) in [
+      (
+        "Exp[0.5 u - Log[w - 0.25 u] + 2 Log[v] - w/(1.5 + u)]",
+        "(E^(0.5*u - w/(1.5 + u))*v^2)/(-0.25*u + w)",
+      ),
+      ("Exp[Log[u] + Log[v]]", "u*v"),
+      ("Exp[u - Log[2]]", "E^u/2"),
+      ("u Exp[a + b u + c] v Exp[-w]", "E^(a + c + b*u - w)*u*v"),
+      ("2^u 3^u 5^(-u)", "(6/5)^u"),
+      ("7^u E^(-u) k", "(7/E)^u*k"),
+      ("Exp[u + v] Exp[-u - v] w", "w"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
   #[test]
   fn find_root_complex_starting_point() {
     // Complex starting points must drive Newton iteration in C, not abort

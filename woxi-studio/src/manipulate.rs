@@ -18236,8 +18236,15 @@ mod repeated_option_tests {
          {{n, 40}, 1, 50, 1}, ContentSize -> {300, 200}]",
     );
     assert!(svg.contains(">Positions<"), "{svg}");
-    assert!(svg.contains("{{1, 2}, {2, 3},"), "{svg}");
-    assert!(svg.contains("{40, 41}}"), "{svg}");
+    // The list may be drawn token by token: read its text back in order.
+    let text: String = svg
+      .split("<text")
+      .skip(1)
+      .filter_map(|t| t.split_once('>')?.1.split_once("</text>"))
+      .flat_map(|(t, _)| t.chars().filter(|c| !c.is_whitespace()))
+      .collect();
+    assert!(text.contains("{{1,2},{2,3},"), "{text}");
+    assert!(text.contains("{40,41}}"), "{text}");
     let lines = svg.matches("<text").count();
     assert!(lines > 3, "the list spans too few lines: {svg}");
   }
