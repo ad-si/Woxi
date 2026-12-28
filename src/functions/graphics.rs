@@ -62596,9 +62596,31 @@ fn pane_content_alignment(expr: &Expr) -> (f64, f64) {
 /// when no `FrameMargins` option is given.
 pub(crate) const FRAMED_DEFAULT_MARGIN: f64 = 5.0;
 
+/// The margin, in points, a named `FrameMargins` size stands for. `Tiny`
+/// hugs the content (measured from a FrontEnd rendering of a `Framed`
+/// label with `FrameMargins -> Tiny`); the larger names grow from there.
+pub(crate) fn named_frame_margin(name: &str) -> Option<f64> {
+  match name {
+    "Tiny" => Some(1.0),
+    "Small" => Some(3.0),
+    "Medium" => Some(6.0),
+    "Large" => Some(12.0),
+    _ => None,
+  }
+}
+
+/// One side's margin: a number of points or a named size.
+fn frame_margin_to_f64(v: &Expr) -> Option<f64> {
+  match v {
+    Expr::Identifier(name) => named_frame_margin(name),
+    other => expr_to_f64(other),
+  }
+}
+
 /// The `{left, right, bottom, top}` margins, in points, a `FrameMargins`
-/// option among `opts` asks for: one number for every side, or
-/// `{{left, right}, {bottom, top}}`. Sides it leaves unset get `default`.
+/// option among `opts` asks for: one number (or named size such as
+/// `Tiny`) for every side, or `{{left, right}, {bottom, top}}`. Sides it
+/// leaves unset get `default`.
 pub(crate) fn framed_margins(
   opts: &[Expr],
   default: f64,
@@ -62611,9 +62633,9 @@ pub(crate) fn framed_margins(
   let pair = |v: &Expr| -> Option<(f64, f64)> {
     match v {
       Expr::List(p) if p.len() == 2 => {
-        Some((expr_to_f64(&p[0])?, expr_to_f64(&p[1])?))
+        Some((frame_margin_to_f64(&p[0])?, frame_margin_to_f64(&p[1])?))
       }
-      other => expr_to_f64(other).map(|m| (m, m)),
+      other => frame_margin_to_f64(other).map(|m| (m, m)),
     }
   };
   match margins {
@@ -62623,7 +62645,7 @@ pub(crate) fn framed_margins(
       (l, r, b, t)
     }
     other => {
-      let m = other.and_then(expr_to_f64).unwrap_or(default);
+      let m = other.and_then(frame_margin_to_f64).unwrap_or(default);
       (m, m, m, m)
     }
   }

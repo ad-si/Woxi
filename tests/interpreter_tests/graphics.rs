@@ -8173,6 +8173,30 @@ mod graphics {
       }
     }
 
+    /// A named `FrameMargins` size (`Tiny`, `Small`, …) sets the margins
+    /// like the points it stands for, instead of falling back to the
+    /// default margins: `Tiny` hugs the label by one point a side.
+    #[test]
+    fn framed_label_honors_named_frame_margins() {
+      let label = |margins: &str| {
+        export_svg(&format!(
+          "Graphics[{{Text[Framed[Style[\"0.42\", 17], \
+           FrameMargins -> {margins}], {{0, 0}}]}}]"
+        ))
+      };
+      assert_eq!(label("Tiny"), label("1"));
+      assert_eq!(label("Small"), label("3"));
+      assert_eq!(label("Medium"), label("6"));
+      assert_eq!(label("Large"), label("12"));
+      assert_eq!(label("{{Tiny, 2}, {0, Large}}"), label("{{1, 2}, {0, 12}}"));
+      assert_ne!(label("Tiny"), label("Automatic"));
+      // Outside a graphic, a framed expression honors them as well.
+      let framed = |margins: &str| {
+        export_svg(&format!("Framed[\"ab\", FrameMargins -> {margins}]"))
+      };
+      assert_eq!(framed("Tiny"), framed("1"));
+    }
+
     /// A `Column` label of `Framed` items sets each item as its own label:
     /// every framed row keeps its font size and gets a panel of its own,
     /// one row high, while `Spacer` and `Null` rows only take up room.

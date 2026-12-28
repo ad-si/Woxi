@@ -9170,6 +9170,14 @@ wolframscript also outlines the bottom edge of the region, and draws it at
 outline follows the boundary of its padded sampling mesh. Its arc points
 lie on the circle only to about `5e-5` for the same reason.
 
+### Named `FrameMargins` sizes other than `Tiny`
+
+`Framed[expr, FrameMargins -> Tiny]` leaves one point between the content and
+the border, measured from a FrontEnd rendering. Woxi gives `Small`, `Medium`
+and `Large` 3, 6 and 12 points, which are not yet verified against the
+FrontEnd.
+
+
 ## Images
 
 ### `Image3D` volume rendering is an approximation
