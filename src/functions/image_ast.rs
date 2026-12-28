@@ -15895,9 +15895,17 @@ pub fn same_style_fallback_selector()
         .iter()
         .any(|(name, _)| name.contains("Serif") && !name.contains("Sans"))
     };
+    // Nor do all fixed-pitch faces set their `post` table flag (FreeMono
+    // doesn't), so a typewriter family name counts as monospaced too.
+    let is_monospaced = |face: &resvg::usvg::fontdb::FaceInfo| {
+      face.monospaced
+        || face.families.iter().any(|(name, _)| {
+          generic_family_of(name) == resvg::usvg::FontFamily::Monospace
+        })
+    };
     let base = fontdb.face(*exclude_fonts.first()?)?;
     let (style, weight, stretch) = (base.style, base.weight, base.stretch);
-    let (monospaced, serif) = (base.monospaced, is_serif(base));
+    let (monospaced, serif) = (is_monospaced(base), is_serif(base));
     let mut candidates: Vec<_> = fontdb
       .faces()
       .filter(|face| !exclude_fonts.contains(&face.id))
@@ -15909,7 +15917,7 @@ pub fn same_style_fallback_selector()
         let rank = (
           slant,
           weight_diff,
-          face.monospaced != monospaced,
+          is_monospaced(face) != monospaced,
           is_serif(face) != serif,
           stretch_diff,
         );
