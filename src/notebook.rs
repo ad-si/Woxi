@@ -3123,8 +3123,13 @@ fn reads_as_one_unit(s: &str) -> bool {
 /// (`RowBox[{"2", "k"}]`, `RowBox[{"2", RowBox[{"(", …, ")"}]}]`), given its
 /// flattened `text`. Nothing marks the multiplication, so the text looks like
 /// one token, yet `1/2k` and `x^2n` read as `(1/2) k` and `x^2 n`. A single
-/// string token (`"2n"`) is a name of its own and no product.
+/// string token (`"2n"`) is a name of its own and no product. A factor in
+/// front of a parenthesized group (`s(1+s)`) counts as well, see
+/// [`multiplies_a_group`].
 fn is_implied_product(boxes: &str, text: &str) -> bool {
+  if multiplies_a_group(boxes) {
+    return true;
+  }
   let text = text.trim();
   let body = text.strip_prefix(['-', '+', '\u{2212}']).unwrap_or(text);
   let factor =
@@ -3132,6 +3137,59 @@ fn is_implied_product(boxes: &str, text: &str) -> bool {
   boxes.contains("RowBox[")
     && factor.len() < body.len()
     && factor.starts_with(|c: char| c.is_alphabetic() || "(√".contains(c))
+}
+
+/// The items of a `RowBox[{…}]`, looking through boxes that only style or
+/// annotate the row and through rows holding nothing but another row.
+fn row_box_items(boxes: &str) -> Option<Vec<String>> {
+  for head in ["FormBox", "StyleBox", "TagBox"] {
+    if let Some(args) = positional_box_args(head, boxes) {
+      return row_box_items(args.first()?);
+    }
+  }
+  let args = positional_box_args("RowBox", boxes)?;
+  let list = args.first()?.strip_prefix('{')?.strip_suffix('}')?;
+  let items: Vec<String> = split_top_level_commas(list)
+    .into_iter()
+    .map(|item| item.trim().to_string())
+    .collect();
+  match items.as_slice() {
+    [only] => row_box_items(only),
+    _ => Some(items),
+  }
+}
+
+/// Whether a row sets a factor directly in front of a parenthesized group:
+/// `s(1+s)` or `(a+b)(c+d)`. The `FrontEnd` boxes the group of a product as a
+/// row of its own (`RowBox[{"s", RowBox[{"(", …, ")"}]}]`), while a function
+/// application keeps its parentheses in the row of the function name
+/// (`RowBox[{"f", "(", "k", ")"}]`). A name of several letters in front of a
+/// group (`sin(x)`) is a function however it is boxed.
+fn multiplies_a_group(boxes: &str) -> bool {
+  let is_group = |item: &str| {
+    row_box_items(item).is_some_and(|items| {
+      items.first().is_some_and(|i| is_bare_char(i, '('))
+        && items.last().is_some_and(|i| is_bare_char(i, ')'))
+    })
+  };
+  let is_factor = |item: &str| {
+    let text = render_boxes_text(item);
+    let text = text.trim();
+    let is_name =
+      text.chars().count() > 1 && text.chars().all(char::is_alphabetic);
+    !is_name
+      && text
+        .ends_with(|c: char| c.is_alphanumeric() || ")]}'\u{2032}".contains(c))
+  };
+  let Some(mut items) = row_box_items(boxes) else {
+    return false;
+  };
+  // An `\[InvisibleTimes]` between the factors draws nothing.
+  items
+    .retain(|item| !render_boxes_text(item).chars().all(|c| c == '\u{2062}'));
+  items
+    .windows(2)
+    .any(|pair| is_group(&pair[1]) && is_factor(&pair[0]))
 }
 
 /// The denominator of a flattened fraction: grouped like any fraction part,
@@ -7294,6 +7352,29 @@ Cell[TextData[{
       (
         r#"FractionBox["a", RowBox[{"f", "(", "k", ")"}]]"#.to_string(),
         "a/f(k)",
+      ),
+      // A symbol or a group in front of a parenthesized group is a factor:
+      // the group is a row of its own, unlike a function's argument list.
+      (
+        r#"FractionBox["7", RowBox[{"t", RowBox[{"(", RowBox[{"t", "-", "1"}], ")"}]}]]"#
+          .to_string(),
+        "7/(t(t-1))",
+      ),
+      (
+        r#"FractionBox["7", RowBox[{SuperscriptBox["t", "2"], "\[InvisibleTimes]", RowBox[{"(", RowBox[{"t", "-", "1"}], ")"}]}]]"#
+          .to_string(),
+        "7/(t²\u{2062}(t-1))",
+      ),
+      (
+        r#"FractionBox["7", StyleBox[RowBox[{RowBox[{"(", RowBox[{"p", "+", "q"}], ")"}], RowBox[{"(", RowBox[{"p", "-", "q"}], ")"}]}], FontSize->12]]"#
+          .to_string(),
+        "7/((p+q)(p-q))",
+      ),
+      // A function name of several letters applies to its group.
+      (
+        r#"FractionBox["7", RowBox[{"sin", RowBox[{"(", "t", ")"}]}]]"#
+          .to_string(),
+        "7/sin(t)",
       ),
     ] {
       assert_eq!(render_boxes_text(&boxes), expected, "{boxes}");
