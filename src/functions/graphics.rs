@@ -48994,6 +48994,10 @@ fn grid_svg_styled_internal_reporting(
   // wraps to a fixed `ItemSize` width, but a picture cannot, so such a
   // column still grows to hold it.
   let mut rigid_widths: Vec<f64> = vec![0.0; num_cols];
+  // Pictures spanning several columns, as `(first column, columns, width)`:
+  // like a single-column picture they cannot wrap, so they widen the fixed
+  // `ItemSize` columns they span once those are set.
+  let mut rigid_spans: Vec<(usize, usize, f64)> = Vec::new();
   // Each single-column cell's measured width, by position, so a column
   // aligned on a character still holds the items that have no characters
   // to align (pictures, spacers), which keep their own width.
@@ -49015,10 +49019,11 @@ fn grid_svg_styled_internal_reporting(
       let rigid_w = grid_cell_graphic(cell)
         .map(|(_, nat_w, _)| nat_w)
         .or_else(|| grid_image_shown_size(cell).map(|(img_w, _)| img_w));
-      if let Some(w) = rigid_w
-        && span_width(row, j) == 1
-      {
-        rigid_widths[j] = rigid_widths[j].max(w + col_pad(j));
+      if let Some(w) = rigid_w {
+        match span_width(row, j) {
+          1 => rigid_widths[j] = rigid_widths[j].max(w + col_pad(j)),
+          cols => rigid_spans.push((j, cols, w + col_pad(j))),
+        }
       }
       let w = if let Some(w) = rigid_w {
         w + col_pad(j)
@@ -49153,6 +49158,18 @@ fn grid_svg_styled_internal_reporting(
       || fixed_col_w(j).is_some()
     {
       *width = base_w[j] + extra_w[j] * share;
+    }
+  }
+  // A picture spanning fixed columns that are together narrower than it
+  // widens the last of them, the way a spanning cell widens automatic
+  // columns above, instead of overhanging the grid and being cut off.
+  for (j, cols, w) in rigid_spans {
+    let end = (j + cols).min(num_cols);
+    if end > j && (j..end).any(|c| fixed_col_w(c).is_some()) {
+      let have: f64 = col_widths[j..end].iter().sum();
+      if w > have {
+        col_widths[end - 1] += (w - have) * share;
+      }
     }
   }
   // A graphic wider than the column its `ItemSize` fixes is shrunk to the

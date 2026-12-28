@@ -84847,6 +84847,36 @@ mod grid_text_in_graphics {
     assert!(!svg.contains("stroke=\"rgb(0,0,0)\""), "{svg}");
   }
 
+  /// A picture spanning fixed `ItemSize` columns (`SpanFromLeft`) widens
+  /// them to hold it, as one in a single fixed column does. Regression:
+  /// the columns kept their `ItemSize` width and the picture overhung the
+  /// grid, cut off on both sides.
+  #[test]
+  fn spanned_picture_widens_fixed_item_size_columns() {
+    let width = |grid: &str| -> f64 {
+      let svg = interpret(&format!("ExportString[{grid}, \"SVG\"]")).unwrap();
+      let rest = &svg[svg.find("width=\"").unwrap() + 7..];
+      rest[..rest.find('"').unwrap()].parse().unwrap()
+    };
+    for cols in [2, 3] {
+      let spans = ", SpanFromLeft".repeat(cols - 1);
+      let w = width(&format!(
+        "Grid[{{{{Graphics[Disk[], ImageSize -> 400]{spans}}}}}, \
+         ItemSize -> 5]"
+      ));
+      assert!((400.0..=410.0).contains(&w), "{cols} columns: {w}");
+    }
+    // A narrower spanned picture leaves the fixed columns as they are.
+    let narrow = |size: u32| {
+      width(&format!(
+        "Grid[{{{{Graphics[Disk[], ImageSize -> {size}], SpanFromLeft}}}}, \
+         ItemSize -> 16]"
+      ))
+    };
+    assert_eq!(narrow(20), narrow(60));
+    assert!(narrow(20) > 60.0, "{}", narrow(20));
+  }
+
   /// A `Grid` of composite pictures (a `Column` of two icons per cell) with
   /// a styled frame is laid out like the same grid with a plain frame.
   #[test]
