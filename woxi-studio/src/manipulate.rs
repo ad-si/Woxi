@@ -2015,6 +2015,12 @@ struct DynamicFeedback {
   /// left behind, and the front end refreshes the `Dynamic` again when
   /// its own assignment changed it, until the value settles.
   stale_reads: Vec<String>,
+  /// The symbols of `vars` that the body also assigns outside every
+  /// `Dynamic` (`{x, v} = init[n]` before a `Dynamic` stepping `{x, v}`).
+  /// Each run of the whole body starts them afresh, so whether the
+  /// `Dynamic` moved them shows only against the value they had right
+  /// before it ran, not against the previous run's.
+  outer_resets: Vec<String>,
 }
 
 /// The symbols the statement sequence `content` reads before a later
@@ -2051,6 +2057,113 @@ fn stale_reads_of(content: &woxi::syntax::Expr, out: &mut Vec<String>) {
     }
     written.extend(writes);
   }
+}
+
+/// The symbol under which a probed `Dynamic` records the values of its
+/// [`DynamicFeedback::outer_resets`] right before it steps them (see
+/// [`feedback_probe_body`]): `sym["x"]` holds `x` as the `Dynamic` found it.
+const FEEDBACK_PROBE_SYMBOL: &str = "$WoxiStudioFeedbackStart";
+
+/// `body` with each outermost `Dynamic[…]` that both reads and assigns one
+/// of `resets` first recording those symbols' values under
+/// [`FEEDBACK_PROBE_SYMBOL`], or `None` when no `Dynamic` needs it. The
+/// recording lets a run of the whole body tell whether the `Dynamic`
+/// changed a variable the body around it had just reset.
+fn feedback_probe_body(body: &str, resets: &[String]) -> Option<String> {
+  use woxi::syntax::Expr;
+  fn probe(expr: &mut Expr, resets: &[String], probed: &mut bool) {
+    if let Some(content) = dynamic_content(expr) {
+      let (mut reads, mut writes) = (Vec::new(), Vec::new());
+      collect_reads_and_writes(content, &mut reads, &mut writes);
+      let stepped: Vec<&String> = resets
+        .iter()
+        .filter(|v| reads.contains(v) && writes.contains(v))
+        .collect();
+      if stepped.is_empty() {
+        return;
+      }
+      let mut statements: Vec<Expr> = stepped
+        .into_iter()
+        .map(|v| Expr::FunctionCall {
+          name: "Set".to_string(),
+          args: vec![
+            Expr::FunctionCall {
+              name: FEEDBACK_PROBE_SYMBOL.to_string(),
+              args: vec![Expr::String(v.clone())].into_iter().collect(),
+            },
+            Expr::Identifier(v.clone()),
+          ]
+          .into_iter()
+          .collect(),
+        })
+        .collect();
+      let slot = match expr {
+        Expr::FunctionCall { args, .. } => args.iter_mut().next(),
+        Expr::PrefixApply { arg, .. } => Some(arg.as_mut()),
+        _ => None,
+      };
+      if let Some(slot) = slot {
+        statements
+          .push(std::mem::replace(slot, Expr::Identifier("Null".into())));
+        *slot = Expr::CompoundExpr(statements);
+        *probed = true;
+      }
+      return;
+    }
+    match expr {
+      Expr::List(items) | Expr::FunctionCall { args: items, .. } => {
+        for item in items.iter_mut() {
+          probe(item, resets, probed);
+        }
+      }
+      Expr::CompoundExpr(items) | Expr::CurriedCall { args: items, .. } => {
+        for item in items.iter_mut() {
+          probe(item, resets, probed);
+        }
+      }
+      Expr::BinaryOp { left, right, .. } => {
+        probe(left, resets, probed);
+        probe(right, resets, probed);
+      }
+      Expr::UnaryOp { operand, .. } => probe(operand, resets, probed),
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } => {
+        probe(pattern, resets, probed);
+        probe(replacement, resets, probed);
+      }
+      Expr::Map { func, list }
+      | Expr::Apply { func, list }
+      | Expr::MapApply { func, list } => {
+        probe(func, resets, probed);
+        probe(list, resets, probed);
+      }
+      Expr::PrefixApply { func, arg } => {
+        probe(func, resets, probed);
+        probe(arg, resets, probed);
+      }
+      Expr::Postfix { expr, func } => {
+        probe(expr, resets, probed);
+        probe(func, resets, probed);
+      }
+      Expr::Function { body } | Expr::NamedFunction { body, .. } => {
+        probe(body, resets, probed);
+      }
+      _ => {}
+    }
+  }
+  if resets.is_empty() {
+    return None;
+  }
+  let mut parsed = woxi::syntax::string_to_expr(body).ok()?;
+  let mut probed = false;
+  probe(&mut parsed, resets, &mut probed);
+  probed.then(|| woxi::syntax::expr_to_source_form(&parsed))
 }
 
 /// The feedback of the `Dynamic[…]`s inside `body`. With `whole_body`, the
@@ -2092,7 +2205,13 @@ fn dynamic_feedback(body: &str, whole_body: bool) -> DynamicFeedback {
     return out;
   };
   let mut dynamics = Vec::new();
-  collect_accesses(&parsed, &mut out.outer_reads, &mut Vec::new(), !whole_body);
+  let mut outer_writes = Vec::new();
+  collect_accesses(
+    &parsed,
+    &mut out.outer_reads,
+    &mut outer_writes,
+    !whole_body,
+  );
   out.outer_reads.sort();
   out.outer_reads.dedup();
   if whole_body {
@@ -2105,6 +2224,13 @@ fn dynamic_feedback(body: &str, whole_body: bool) -> DynamicFeedback {
     outermost(&parsed, &mut dynamics);
   }
   walk_vars(&parsed, &mut out.vars, &mut out.stale_reads);
+  if !whole_body {
+    for v in &out.vars {
+      if outer_writes.contains(v) && !out.outer_resets.contains(v) {
+        out.outer_resets.push(v.clone());
+      }
+    }
+  }
   let accesses: Vec<_> = dynamics.into_iter().map(reads_and_writes).collect();
   for (i, (reads, writes)) in accesses.iter().enumerate() {
     if !writes.iter().any(|w| reads.contains(w)) {
@@ -2304,6 +2430,13 @@ pub struct ManipulateState {
   /// them (see [`DynamicFeedback::stale_reads`]). The widget settles while
   /// a re-evaluation keeps changing one of them.
   dynamic_stale_reads: Vec<String>,
+  /// The feedback variables the body resets outside its `Dynamic`s (see
+  /// [`DynamicFeedback::outer_resets`]).
+  dynamic_outer_resets: Vec<String>,
+  /// The body with its self-feeding `Dynamic`s recording the values of
+  /// `dynamic_outer_resets` before they step them (see
+  /// [`feedback_probe_body`]); evaluated in place of `body`.
+  feedback_probe: Option<String>,
   /// Whether the change behind `self_refreshing` only concerns the body's
   /// inner `Dynamic[…]`s: one of them rewrote a variable that the body
   /// around them never reads. The front end then refreshes just those
@@ -3092,10 +3225,12 @@ impl ManipulateState {
       own_writes: dynamic_feedback_writes,
       outer_reads: dynamic_outer_reads,
       stale_reads: dynamic_stale_reads,
+      outer_resets: dynamic_outer_resets,
     } = dynamic_feedback(
       &body,
       spec.body_wrapper == woxi::functions::graphics::BodyWrapper::Dynamic,
     );
+    let feedback_probe = feedback_probe_body(&body, &dynamic_outer_resets);
     let mut state = ManipulateState {
       body,
       initialization: spec.initialization,
@@ -3165,6 +3300,8 @@ impl ManipulateState {
       dynamic_feedback_writes,
       dynamic_outer_reads,
       dynamic_stale_reads,
+      dynamic_outer_resets,
+      feedback_probe,
       refresh_inner_only: false,
       refresh_interval: spec.refresh_interval,
       timed_refresh: None,
@@ -4460,8 +4597,11 @@ impl ManipulateState {
     if refreshed {
       let code = woxi::syntax::expr_to_source_form(&value);
       let body = std::mem::replace(&mut self.body, code);
+      // The value's `Dynamic`s already carry their probes, if any.
+      let probe = self.feedback_probe.take();
       self.reevaluate();
       self.body = body;
+      self.feedback_probe = probe;
     }
     // Later refreshes start from the body's own value again, with its
     // `Dynamic`s still in place.
@@ -5170,7 +5310,16 @@ impl ManipulateState {
     let content_width = self.content_width;
     let refresh_interval = self.refresh_interval.clone();
     let content_height = self.content_height;
-    let marked_code = self.display_code(&code);
+    // Self-feeding `Dynamic`s record what they found before stepping the
+    // state the body around them resets (see `feedback_probe_body`).
+    let marked_code =
+      self.display_code(self.feedback_probe.as_deref().unwrap_or(&code));
+    let probed_resets: Vec<String> = if self.feedback_probe.is_some() {
+      self.dynamic_outer_resets.clone()
+    } else {
+      Vec::new()
+    };
+    let mut probe_starts: Vec<(String, String)> = Vec::new();
     // Every bound name (visible controls + hidden state), so a body that
     // reassigns one of its own controls — a common "preset" idiom, e.g.
     // `If[given > 0, {a, b, c} = presets[[given]]]` — moves that control's
@@ -5198,8 +5347,21 @@ impl ManipulateState {
       trace_evaluation(&woxi::functions::graphics::manipulate_block_code(
         &code, &bindings,
       ));
+      if !probed_resets.is_empty() {
+        let _ = woxi::interpret(&format!("Clear[{FEEDBACK_PROBE_SYMBOL}]"));
+      }
       // The Locator controls show as markers on the body's graphic.
       let mut render = woxi::interpret_with_stdout(&marked_code);
+      for name in &probed_resets {
+        let probe = format!("{FEEDBACK_PROBE_SYMBOL}[\"{name}\"]");
+        if let Ok(value) = woxi::interpret_to_expr(&probe)
+          && !matches!(&value, woxi::syntax::Expr::FunctionCall { name: head, .. }
+            if head == FEEDBACK_PROBE_SYMBOL)
+        {
+          probe_starts
+            .push((name.clone(), woxi::syntax::expr_to_source_form(&value)));
+        }
+      }
       let raw_render = match &render {
         Ok(r) => Ok(r.clone()),
         Err(e) => Err(e.to_string()),
@@ -5456,7 +5618,14 @@ impl ManipulateState {
           && self.dynamic_outer_reads.contains(&name)
           && !self.module_locals.contains(&name)
           && !self.dynamic_feedback_vars.contains(&name);
-        if slot.1 != value
+        // A variable the body resets before its `Dynamic` steps it moved
+        // when the `Dynamic` changed it from what it found, whatever the
+        // previous run left behind.
+        let changed = match probe_starts.iter().find(|(n, _)| *n == name) {
+          Some((_, start)) => *start != value,
+          None => slot.1 != value,
+        };
+        if changed
           && (explicitly_tracked
             || default_tracked_state
             || self.module_locals.contains(&name)
@@ -19519,6 +19688,63 @@ mod dynamic_feedback_tests {
     state.reevaluate();
     assert_eq!(var(&state, "at"), "32");
     assert!(!state.wants_tick(), "a stopped simulation needs no timer");
+  }
+
+  /// A body that resets the state its inner `Dynamic` steps, run as a
+  /// whole twice in a row, ends both runs at the same state. The `Dynamic`
+  /// still changed that state from what the body reset it to, so the front
+  /// end keeps refreshing it. Regression: the Studio compared the state
+  /// with the previous run's only, saw no change after the second run (a
+  /// variable starting out unset forces one), and the simulation froze on
+  /// its first frame.
+  #[test]
+  fn self_feeding_dynamic_keeps_stepping_after_identical_body_runs() {
+    let code = r#"Manipulate[
+      at = start;
+      Dynamic[Graphics[{If[go, at = at + 1]; Point[{at, 0}]},
+        PlotRange -> {{0, 100}, {-1, 1}}]],
+      {{go, True}, {False, True}},
+      {{start, 10}, 0, 50, 10},
+      {{at, 0}, ControlType -> None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    state.reevaluate();
+    assert_eq!(var(&state, "at"), "11", "each run is reset, then one step");
+    assert!(state.wants_tick(), "the running Dynamic keeps refreshing");
+    state.tick();
+    state.tick();
+    assert_eq!(var(&state, "at"), "13", "refreshes step the Dynamic on");
+    assert!(
+      state.graphics_handle.is_some(),
+      "the picture is still drawn"
+    );
+
+    // Stopped, the `Dynamic` leaves the reset state alone.
+    assert!(state.select_discrete_index(0, 0));
+    state.reevaluate();
+    assert_eq!(var(&state, "at"), "10");
+    assert!(!state.wants_tick(), "a stopped simulation needs no timer");
+  }
+
+  /// The feedback variables the body also assigns outside its `Dynamic`s
+  /// are found, and only the `Dynamic`s stepping them record their values.
+  #[test]
+  fn dynamic_feedback_finds_state_reset_outside_dynamics() {
+    let body = "If[!keep, {x, v} = init[n]; t = 0]; \
+      Row[{Dynamic[{x, v} = step[x, v]; t = t + 1; draw[x]], Dynamic[c = c + 1]}]";
+    let feedback = dynamic_feedback(body, false);
+    assert_eq!(feedback.outer_resets, ["x", "v", "t"]);
+    assert!(dynamic_feedback(body, true).outer_resets.is_empty());
+
+    let probed = feedback_probe_body(body, &feedback.outer_resets)
+      .expect("the stepping Dynamic is probed");
+    assert_eq!(probed.matches(FEEDBACK_PROBE_SYMBOL).count(), 3);
+    assert!(probed.contains("Dynamic[c = c + 1]"), "{probed}");
+    assert!(feedback_probe_body(body, &[]).is_none());
+    assert!(feedback_probe_body("Dynamic[c = c + 1]", &["x".into()]).is_none());
   }
 
   /// A `Dynamic` that rewrites a variable the body around it reads makes
