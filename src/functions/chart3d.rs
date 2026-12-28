@@ -157,7 +157,8 @@ pub(crate) fn bar_chart_backdrop(c: (f64, f64, f64)) -> Expr {
 
 /// What Wolfram lays under the blocks of a 3D bar or rectangle chart whose
 /// blocks span `x_extent` along x (from 0) and `y_extent` deep: the
-/// backdrop (see [`bar_chart_backdrop`]) in color `c`, and an invisible
+/// backdrop (see [`bar_chart_backdrop`]) in the color `backdrop` (none with
+/// `Method -> {"Canvas" -> None}`), and an invisible
 /// slab from `-0.05` to `1.05` of `x_extent`, `-0.25` to `1.25` of
 /// `y_extent` and `0` to `0.024` high (from `-0.02` when a block hangs
 /// below the floor), whatever the values. The slab sets the scene's range
@@ -167,9 +168,15 @@ pub(crate) fn chart3d_base(
   x_extent: f64,
   y_extent: f64,
   below_floor: bool,
-  c: (f64, f64, f64),
+  backdrop: Option<(f64, f64, f64)>,
 ) -> Vec<Expr> {
-  chart3d_base_over((0.0, x_extent), (0.0, y_extent), 0.25, below_floor, c)
+  chart3d_base_over(
+    (0.0, x_extent),
+    (0.0, y_extent),
+    0.25,
+    below_floor,
+    backdrop,
+  )
 }
 
 /// [`chart3d_base`] for blocks spanning `x` and `y` (each a `(lo, hi)`
@@ -180,7 +187,7 @@ pub(crate) fn chart3d_base_over(
   y: (f64, f64),
   y_pad: f64,
   below_floor: bool,
-  c: (f64, f64, f64),
+  backdrop: Option<(f64, f64, f64)>,
 ) -> Vec<Expr> {
   let v3 = |p: [f64; 3]| list(p.iter().map(|&v| real(v)).collect());
   let z0 = if below_floor {
@@ -196,25 +203,70 @@ pub(crate) fn chart3d_base_over(
       v3([x.1 + 0.05 * dx, y.1 + y_pad * dy, 0.024]),
     ],
   );
-  vec![
-    bar_chart_backdrop(c),
-    list(vec![
-      call("Opacity", vec![Expr::Integer(0)]),
-      call("EdgeForm", vec![]),
-      slab,
-    ]),
-  ]
+  let mut base: Vec<Expr> =
+    backdrop.map(bar_chart_backdrop).into_iter().collect();
+  base.push(list(vec![
+    call("Opacity", vec![Expr::Integer(0)]),
+    call("EdgeForm", vec![]),
+    slab,
+  ]));
+  base
+}
+
+/// How the blocks of one series of a 3D bar or rectangle chart are drawn.
+#[derive(Clone, Copy)]
+pub(crate) struct Chart3dLook {
+  pub color: (f64, f64, f64),
+  pub opacity: f64,
+  /// `ChartElementFunction -> "Cube"`: a plain `Cuboid` in the scene's own
+  /// light instead of the gradient-shaded default block.
+  pub cube: bool,
+}
+
+impl From<(f64, f64, f64)> for Chart3dLook {
+  fn from(color: (f64, f64, f64)) -> Self {
+    Self {
+      color,
+      opacity: 1.0,
+      cube: false,
+    }
+  }
 }
 
 /// A bar of a 3D bar or rectangle chart from corner `lo` to corner `hi`, as
-/// Wolfram draws one: unlit faces in color `c` blending toward a light
-/// tint (`c` four fifths of the way to white) on one side and a dark shade
-/// (`c / 2`) on the other, with faint edges.
+/// Wolfram draws one: unlit faces in the look's color `c` blending toward a
+/// light tint (`c` four fifths of the way to white) on one side and a dark
+/// shade (`c / 2`) on the other, with faint edges. A `"Cube"` is a plain
+/// `Cuboid` with the same edges.
 pub(crate) fn chart3d_block(
   lo: [f64; 3],
   hi: [f64; 3],
-  c: (f64, f64, f64),
+  look: impl Into<Chart3dLook>,
 ) -> Expr {
+  let look = look.into();
+  let c = look.color;
+  let mut block = vec![
+    call(
+      "EdgeForm",
+      vec![call(
+        "Directive",
+        vec![
+          call("GrayLevel", vec![Expr::Integer(0)]),
+          call("Opacity", vec![real(0.1)]),
+        ],
+      )],
+    ),
+    rgb(c),
+  ];
+  if look.opacity < 1.0 {
+    block.push(call("Opacity", vec![real(look.opacity)]));
+  }
+  if look.cube {
+    let corner =
+      |p: [f64; 3]| list(p.iter().map(|&v| real(v)).collect::<Vec<_>>());
+    block.push(call("Cuboid", vec![corner(lo), corner(hi)]));
+    return list(block);
+  }
   let light = (
     c.0 + (1.0 - c.0) * 0.8,
     c.1 + (1.0 - c.1) * 0.8,
@@ -281,32 +333,20 @@ pub(crate) fn chart3d_block(
       list(polygons),
     ],
   );
-  list(vec![
-    call(
-      "EdgeForm",
-      vec![call(
-        "Directive",
-        vec![
-          call("GrayLevel", vec![Expr::Integer(0)]),
-          call("Opacity", vec![real(0.1)]),
-        ],
-      )],
-    ),
-    rgb(c),
-    call(
-      "Style",
-      vec![
-        complex,
-        rule(
-          "Lighting",
-          list(vec![list(vec![
-            Expr::String("Ambient".to_string()),
-            call("GrayLevel", vec![Expr::Integer(1)]),
-          ])]),
-        ),
-      ],
-    ),
-  ])
+  block.push(call(
+    "Style",
+    vec![
+      complex,
+      rule(
+        "Lighting",
+        list(vec![list(vec![
+          Expr::String("Ambient".to_string()),
+          call("GrayLevel", vec![Expr::Integer(1)]),
+        ])]),
+      ),
+    ],
+  ));
+  list(block)
 }
 
 /// The options a chart passes on to the `Graphics3D` it draws: the ones a
@@ -497,17 +537,28 @@ pub(crate) fn bar_ticks(xs: &[f64], group_of: &[usize]) -> Vec<(f64, f64)> {
   ticks
 }
 
+/// The space `BarSpacing -> Automatic` leaves between neighboring bars of a
+/// 3D bar chart of `n` bars, in bar widths.
+pub(crate) fn automatic_bar_gap(n: usize) -> f64 {
+  (0.1 - n as f64 / 1000.0).max(0.0)
+}
+
 /// Where Wolfram puts `n` unit-wide bars along x: each one wide, separated
 /// by a gap of `0.1 - n / 1000`; `group_of[i]` starts a new group (an
 /// extra `0.2` gap) when it differs from the bar before.
-pub(crate) fn bar_positions(group_of: &[usize]) -> Vec<f64> {
+pub(crate) fn bar_positions(
+  group_of: &[usize],
+  within: Option<f64>,
+  between: Option<f64>,
+) -> Vec<f64> {
   let n = group_of.len();
-  let gap = 0.1 - n as f64 / 1000.0;
+  let gap = within.unwrap_or_else(|| automatic_bar_gap(n));
+  let group_gap = between.unwrap_or(0.2);
   let mut x = 0.0;
   let mut out = Vec::with_capacity(n);
   for (i, &g) in group_of.iter().enumerate() {
     if i > 0 {
-      x += 1.0 + if g == group_of[i - 1] { gap } else { 0.2 };
+      x += 1.0 + if g == group_of[i - 1] { gap } else { group_gap };
     }
     out.push(x);
   }

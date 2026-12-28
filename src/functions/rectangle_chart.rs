@@ -421,7 +421,7 @@ pub fn rectangle_chart_ast(
       end,
       max_depth,
       false,
-      first_color,
+      Some(first_color),
     ));
   }
   if let Some(b) = base_style {
