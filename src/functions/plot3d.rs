@@ -1717,6 +1717,14 @@ fn line_draw_bounds(
           continue;
         }
         let mut hidden = false;
+        // A point of an opaque lifted line that an opaque face covers does
+        // not show, so the faces behind it need not be drawn before the
+        // line. Next to a seam between two facets hiding the line, one of
+        // those faces can come after one of the facets, and lifting the
+        // line over it painted a stub of it on that facet.
+        let covers = floor.is_none() && !is_dot && opaque_line && lift > 0.0;
+        let mut covered = false;
+        let (mut sample_slot, mut sample_end_slot) = (0, 0);
         let (c, r) = cell(pm.0, pm.1);
         // Each cell lists its faces in draw order.
         let near = &grid[r * cells + c];
@@ -1725,10 +1733,16 @@ fn line_draw_bounds(
           // A face drawn before the slot found so far can only matter
           // as the first one in front, and only when that is looked for.
           let reached = if ring { slot.max(ring_slot) } else { slot };
-          if k < reached && (floor.is_none_or(|f| k < f) || k >= first_front) {
+          if !covers
+            && k < reached
+            && (floor.is_none_or(|f| k < f) || k >= first_front)
+          {
             continue;
           }
           let inset = depth_inside(&tris[k].projected, pm);
+          if covers && inset < -margin {
+            continue;
+          }
           let v = &verts[k];
           let mut n = triangle_normal(v[0], v[1], v[2]);
           let view = toward_viewer(v[0]);
@@ -1818,6 +1832,7 @@ fn line_draw_bounds(
             if inset >= -margin * 1e-3 {
               cap = cap.min(k);
               hidden = true;
+              covered |= covers && tris[k].opacity >= 1.0;
             }
             if inset > margin && floor.is_some() {
               // Only a face that really covers the piece hides it: the
@@ -1827,10 +1842,17 @@ fn line_draw_bounds(
               first_front = first_front.min(k);
             }
           } else if at_end {
-            end_slot = end_slot.max(k + 1);
+            sample_end_slot = sample_end_slot.max(k + 1);
           } else {
-            slot = slot.max(k + 1);
+            sample_slot = sample_slot.max(k + 1);
+            if !covers {
+              slot = slot.max(k + 1);
+            }
           }
+        }
+        if !covered {
+          end_slot = end_slot.max(sample_end_slot);
+          slot = slot.max(sample_slot);
         }
         any_hidden |= hidden;
         any_clear |= !hidden && !at_end;
@@ -41900,6 +41922,41 @@ mod painter_order_tests {
     let slots =
       line_draw_slots(&verts, &tris, &[seg], &[], &camera, None, None);
     assert_eq!(slots, vec![0]);
+  }
+
+  /// A line behind a wall of two facets, crossing the seam between them,
+  /// stays hidden though a facet of the wall's far side is drawn between
+  /// the two. Regression: the line was lifted over that far facet, and so
+  /// over the first near one, where a stub of it showed.
+  #[test]
+  fn hidden_line_across_a_facet_seam_leaves_no_stub() {
+    let camera = Camera {
+      azimuth: 0.0,
+      elevation: std::f64::consts::FRAC_PI_2,
+      perspective: None,
+      ..Camera::default()
+    };
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let half = |side: f64, z: f64| {
+      [p(0.0, -3.0, z), p(0.0, 3.0, z), p(3.0 * side, 0.0, z)]
+    };
+    let verts = vec![
+      half(-1.0, 0.0),
+      half(-1.0, 1.0),
+      half(1.0, 0.0),
+      half(1.0, 1.0),
+    ];
+    let tris: Vec<Triangle> =
+      verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
+    let slot = |z: f64| {
+      let seg = [p(-0.2, 0.0, z), p(0.2, 0.0, z)];
+      let lifts = [(0.01, true)];
+      line_draw_slots(&verts, &tris, &[seg], &[], &camera, None, Some(&lifts))
+        [0]
+    };
+    assert!(slot(0.5) <= 1, "{}", slot(0.5));
+    // In front of the wall it is drawn over all of it.
+    assert_eq!(slot(1.5), 4);
   }
 
   /// A hidden outline edge ending in a corner of a face in front of it
