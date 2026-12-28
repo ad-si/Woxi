@@ -12279,6 +12279,13 @@ fn array_plot_ast_inset(
           // Try as color first
           if let Some(color) = parse_color(&v) {
             ArrayCell::Color(color)
+          } else if matches!(v, Expr::List(_))
+            && let Some(color) =
+              crate::functions::graphics::parse_style_color(&v)
+          {
+            // A list of directives such as `{Red}` sets the color of its
+            // last color directive, as in `ColorRules`.
+            ArrayCell::Color(color)
           } else if let Expr::List(channels) = &v
             && (3..=4).contains(&channels.len())
             && let Some(channels) = channels
