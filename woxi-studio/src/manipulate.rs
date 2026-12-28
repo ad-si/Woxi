@@ -14046,6 +14046,56 @@ mod tests {
     assert!(region.click_action(0.0, 100.0).contains(", 0}]"));
   }
 
+  /// A `ClickPane` chosen by an `If` in one cell of a `Grid` whose other
+  /// cell is a rotated picture (a manual editor of a board beside a turned
+  /// plot of its evolution): every cell is a picture, so the grid is drawn
+  /// by the picture compositor, and the pane must still offer its click
+  /// region there. Clicking toggles the clicked cell in and out of the
+  /// board.
+  #[test]
+  fn click_pane_in_grid_beside_rotated_picture_runs_its_handler() {
+    let code = r#"Manipulate[
+      Grid[{{
+        If[auto, Graphics[Disk[]],
+          ClickPane[Dynamic[Graphics[{Rectangle[#, # + 1] & /@ cells},
+              PlotRange -> {{0, 6}, {0, 6}}, ImageSize -> {120, 120}]],
+            (cells = If[MemberQ[cells, Floor[#]],
+               DeleteCases[cells, Floor[#]], Append[cells, Floor[#]]]) &]],
+        Rotate[ArrayPlot[{{1, 0}, {0, 1}}, ImageSize -> 80], 90 Degree]}}],
+      {{auto, False}, {True, False}},
+      {{cells, {{1, 1}}}, ControlType -> None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    let cells = |state: &ManipulateState| {
+      state
+        .state
+        .iter()
+        .find(|(n, _)| n == "cells")
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default()
+    };
+    let click_at = |state: &mut ManipulateState, gx: f64, gy: f64| {
+      assert_eq!(state.click_regions.len(), 1, "one click region");
+      let region = state.click_regions[0].clone();
+      let h = &region.hit;
+      let fx = ((gx - h.x_min) / (h.x_max - h.x_min)) as f32;
+      let fy = ((h.y_max - gy) / (h.y_max - h.y_min)) as f32;
+      state.pointer =
+        (region.x + region.width * fx, region.y + region.height * fy);
+      state.apply_pane_click();
+      assert!(state.error.is_none(), "click failed: {:?}", state.error);
+    };
+    click_at(&mut state, 3.5, 4.5);
+    assert_eq!(cells(&state), "{{1, 1}, {3, 4}}");
+    // The redrawn picture is still clickable: a second click on the first
+    // cell takes it off the board.
+    click_at(&mut state, 1.5, 1.5);
+    assert_eq!(cells(&state), "{{3, 4}}");
+  }
+
   /// A `ClickPane` laid out as a `Grid` cell, showing a picture held in a
   /// state variable (`ClickPane[Dynamic[pic], handler]`, so no `PlotRange`
   /// is visible in the call). The click handler only records the spot; a
@@ -18236,10 +18286,28 @@ mod repeated_option_tests {
          {{n, 40}, 1, 50, 1}, ContentSize -> {300, 200}]",
     );
     assert!(svg.contains(">Positions<"), "{svg}");
-    assert!(svg.contains("{{1, 2}, {2, 3},"), "{svg}");
-    assert!(svg.contains("{40, 41}}"), "{svg}");
-    let lines = svg.matches("<text").count();
-    assert!(lines > 3, "the list spans too few lines: {svg}");
+    // The list may be typeset token by token, so compare the text of all
+    // its `<text>` elements read in order, without the spaces.
+    let text: String = svg
+      .split("<text")
+      .skip(1)
+      .filter_map(|t| {
+        let body = &t[t.find('>')? + 1..];
+        Some(&body[..body.find("</text>")?])
+      })
+      .collect::<String>()
+      .chars()
+      .filter(|c| !c.is_whitespace())
+      .collect();
+    assert!(text.contains("{{1,2},{2,3},"), "{svg}");
+    assert!(text.contains("{40,41}}"), "{svg}");
+    // The rows the list is broken into, each set at its own height.
+    let rows: std::collections::BTreeSet<&str> = svg
+      .split("<g transform=\"translate(0.0,")
+      .skip(1)
+      .filter_map(|t| t.split(')').next())
+      .collect();
+    assert!(rows.len() > 3, "the list spans too few lines: {svg}");
   }
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a
