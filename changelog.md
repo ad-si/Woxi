@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `FindRoot` on systems with large residuals, `Exp` of a large sum and sums
+    and products with machine-number coefficients evaluate faster: a loop of
+    a hundred phase-equilibrium solves takes about 40 % of the time it did.
+- An `\[InvisibleSpace]` between two one-letter symbols in the box code of a
+    label (`\(i\[InvisibleSpace]j\)`) keeps both of them italic.
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)

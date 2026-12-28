@@ -27750,9 +27750,51 @@ mod plot3d {
             Large]}}]"#
         ))
       };
+      let layout = |svg: &str| {
+        // The label's size, its fraction bar and the group after the space.
+        let start = svg.find("scale(10.000)\"><svg").expect("label picture");
+        let label = &svg[start..];
+        let bar = label.find("<line ").expect("fraction bar");
+        let paren = label.find(">(<").expect("parenthesis");
+        let group = label[..paren]
+          .rfind("<g transform=\"translate(0.0")
+          .unwrap();
+        let group = label[..group].rfind("<g transform").unwrap();
+        (
+          label[..label.find("><g ").unwrap()].to_string(),
+          label[bar..bar + label[bar..].find("/>").unwrap()].to_string(),
+          label[group..group + label[group..].find('>').unwrap()].to_string(),
+        )
+      };
       let plain = label("dM", "dx");
       assert!(plain.contains(">dM<"), "{plain}");
-      assert_eq!(label(r"d\[InvisibleSpace]M", r"d\[InvisibleSpace]x"), plain);
+      let spaced = label(r"d\[InvisibleSpace]M", r"d\[InvisibleSpace]x");
+      assert_eq!(layout(&spaced), layout(&plain));
+    }
+
+    /// An `\[InvisibleSpace]` separates two symbols like a visible space:
+    /// both letters of `i\[InvisibleSpace]j` are one-letter symbols, set in
+    /// italics, where the word `ij` is upright.
+    #[test]
+    fn invisible_space_separates_italic_symbols() {
+      let subscript = |code: &str| {
+        export_svg(&format!(
+          r#"Graphics[Text[Style[
+            "\!\(\*SubscriptBox[\(b\), \({code}\)]\) = 1", 16]]]"#
+        ))
+      };
+      let italic = |letter: &str| {
+        format!(
+          "<tspan font-style=\"italic\" baseline-shift=\"sub\" \
+           font-size=\"70%\">{letter}</tspan>"
+        )
+      };
+      let spaced = subscript(r"i\[InvisibleSpace]j");
+      assert!(spaced.contains(&italic("i")), "{spaced}");
+      assert!(spaced.contains(&italic("j")), "{spaced}");
+      let word = subscript("ij");
+      assert!(!word.contains(&italic("ij")), "{word}");
+      assert!(word.contains(">ij</tspan>"), "{word}");
     }
 
     /// An `AxesLabel` written as a stacked fraction (`FractionBox`) is drawn

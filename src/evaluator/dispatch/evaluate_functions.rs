@@ -550,12 +550,20 @@ fn in_normal_form(name: &str, result: Expr) -> Result<Expr, InterpreterError> {
     }
     _ => false,
   };
-  // The arithmetic functions build normal forms themselves.
+  // The arithmetic functions build normal forms themselves (`Exp[x]` is the
+  // power `E^x`).
   if !is_arithmetic
     || ACTIVE.get()
     || matches!(
       name,
-      "Plus" | "Times" | "Power" | "Divide" | "Subtract" | "Minus" | "Sqrt"
+      "Plus"
+        | "Times"
+        | "Power"
+        | "Divide"
+        | "Subtract"
+        | "Minus"
+        | "Sqrt"
+        | "Exp"
     )
     || !crate::evaluator::attributes::get_builtin_attributes(name)
       .contains(crate::evaluator::attributes::Attributes::NumericFunction)

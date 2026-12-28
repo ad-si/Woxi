@@ -20860,19 +20860,36 @@ fn find_root_multivariate(
           x.iter().zip(&delta).map(|(&xj, &dj)| xj + dj * t).collect(),
         )
       };
-      let mut last_trial = None;
+      let mut last_trial: Option<(f64, Vec<f64>, f64)> = None;
+      // At the rounding floor of the residual the search keeps shortening a
+      // step already below the last place of the point: such trials land on
+      // the point itself or on the trial before, whose residuals are known.
+      let mut last_point = x.clone();
+      let mut last_value = (fv.clone(), resid);
       let (shrink, ok) = find_root_backtrack(base_merit, slope, |t| {
+        let point = trial_at(t);
+        if point == x || point == last_point {
+          let (fv_known, resid_known) = if point == x {
+            (&fv, resid)
+          } else {
+            (&last_value.0, last_value.1)
+          };
+          last_trial = Some((t, fv_known.clone(), resid_known));
+          return Some(merit(fv_known));
+        }
         // A trial whose residual overflows machine numbers (an `Exp` of a
         // far-off point) is an arbitrarily bad merit, not a hole in the
         // domain: wolframscript's interpolation then shrinks by the
         // minimum factor.
-        let Ok((fv_trial, resid_trial)) = eval_residual(&trial_at(t)) else {
+        let Ok((fv_trial, resid_trial)) = eval_residual(&point) else {
           return Some(f64::INFINITY);
         };
         let m = merit(&fv_trial);
         if !m.is_finite() {
           return Some(f64::INFINITY);
         }
+        last_point = point;
+        last_value = (fv_trial.clone(), resid_trial);
         last_trial = Some((t, fv_trial, resid_trial));
         Some(m)
       });
