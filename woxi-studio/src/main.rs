@@ -20421,9 +20421,11 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
     assert!((continuous[2].3 - std::f64::consts::PI).abs() < 1e-9);
     assert_eq!(continuous[2].4, 1.0);
 
-    // The locator marker (a circle) and the animated disk are both drawn.
+    // The locator marker (the gray-faced crosshair icon) and the animated
+    // disk are both drawn.
     let svg = state.check_render().unwrap().graphics.unwrap();
-    assert!(svg.matches("<ellipse").count() >= 2, "{svg}");
+    assert!(svg.contains("rgba(180,180,180,0.35)"), "{svg}");
+    assert!(svg.contains("<ellipse"), "{svg}");
 
     // Advancing the animation moves only the time.
     state.advance_animation();
@@ -23745,13 +23747,31 @@ TrackedSymbols->Manipulate,\n ControlPlacement -> Left,SaveDefinitions->True,Aut
         "example",
         "sum index",
         "sample points",
-        "xₘᵢₙ",
-        "xₘₐₓ",
-        "yₘᵢₙ",
-        "yₘₐₓ",
+        "xmin",
+        "xmax",
+        "ymin",
+        "ymax",
         "frame",
       ]
     );
+    // The limits' indices are set as subscripts.
+    for (control, base, index) in [
+      (3, "x", "min"),
+      (4, "x", "max"),
+      (5, "y", "min"),
+      (6, "y", "max"),
+    ] {
+      let manipulate::ControlState::Continuous { label_runs, .. } =
+        &state.controls[control]
+      else {
+        panic!("a slider: {:?}", state.controls[control]);
+      };
+      let runs: Vec<(&str, bool)> = label_runs
+        .iter()
+        .map(|r| (r.text.as_str(), r.subscript))
+        .collect();
+      assert_eq!(runs, [(base, false), (index, true)]);
+    }
     match (&state.controls[0], &state.controls[1]) {
       (
         manipulate::ControlState::Discrete {
@@ -24287,8 +24307,9 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
     // nothing at all), but every outline survives. Neighboring cells share
     // faces, and an opaque face covered by an identical later one is left
     // out, so the opaque sheet draws each shared edge once while the
-    // transparent one may draw it twice: compare the distinct edges, with
-    // each segment's ends taken in either order.
+    // transparent one may draw it twice, and an opaque face may cut an edge
+    // it touches into pieces: every edge of the one must lie along an edge
+    // of the other, with each segment's ends taken in either order.
     let outlines = |svg: &str| {
       let attr = |l: &str, name: &str| -> String {
         l.split(&format!(" {name}=\""))
@@ -24318,10 +24339,39 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
       "no blue face may show through: {hidden:?}"
     );
     assert!(!outlines(&sheet).is_empty(), "the cells are outlined");
-    assert_eq!(
-      outlines(&hollow),
-      outlines(&sheet),
-      "the transparent cells keep every edge they had"
+    let segment =
+      |((x1, y1), (x2, y2)): &((String, String), (String, String))| {
+        [x1, y1, x2, y2].map(|v| v.parse::<f64>().expect("a coordinate"))
+      };
+    // Whether both ends of `piece` lie on `edge`, up to the rounding of the
+    // written coordinates.
+    let lies_on = |piece: [f64; 4], edge: [f64; 4]| {
+      let [x1, y1, x2, y2] = edge;
+      let (dx, dy) = (x2 - x1, y2 - y1);
+      let len2 = (dx * dx + dy * dy).max(1e-9);
+      [(piece[0], piece[1]), (piece[2], piece[3])]
+        .iter()
+        .all(|&(x, y)| {
+          let t = (((x - x1) * dx + (y - y1) * dy) / len2).clamp(0.0, 1.0);
+          (x - x1 - t * dx).hypot(y - y1 - t * dy) < 0.2
+        })
+    };
+    let (kept, drawn) = (outlines(&hollow), outlines(&sheet));
+    for piece in &drawn {
+      assert!(
+        kept
+          .iter()
+          .any(|edge| lies_on(segment(piece), segment(edge))),
+        "the transparent cells keep every edge they had: {piece:?}"
+      );
+    }
+    let corners: std::collections::BTreeSet<_> =
+      drawn.iter().flat_map(|(a, b)| [a, b]).collect();
+    assert!(
+      kept
+        .iter()
+        .all(|(a, b)| corners.contains(a) && corners.contains(b)),
+      "the transparent cells gain no edges: {kept:?}"
     );
   }
 

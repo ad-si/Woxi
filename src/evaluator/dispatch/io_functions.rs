@@ -6685,9 +6685,10 @@ fn holds_color_item(items: &Expr) -> bool {
 /// about the origin, so the marker is that picture translated onto the
 /// point — this is how a Demonstration labels the vertices of a shape it
 /// lets you drag. A single picture is used for every locator, `None` draws
-/// nothing, and with no `Appearance` at all the Wolfram default is a small
-/// circle with a crosshair through it, sized here as a fraction of the plot
-/// range so it keeps its proportions whatever the scale.
+/// nothing, and with no `Appearance` at all the marker is that of a plain
+/// `Locator[point]`, a fixed-size crosshair icon.
+///
+/// A marker of a disabled pane (`enabled` is `false`) is drawn faded.
 ///
 /// `units` are the x and y data extents that cover the same on-screen
 /// length (see [`locator_marker_units`]), so a marker stays round in a pane
@@ -6698,6 +6699,7 @@ fn locator_marker(
   index: usize,
   point: &Expr,
   units: (f64, f64),
+  enabled: bool,
 ) -> Option<Expr> {
   let (ux, uy) = units;
   let translate =
@@ -6796,34 +6798,22 @@ fn locator_marker(
   };
   match appearance {
     Some(Expr::Identifier(n)) if n == "None" => None,
-    Some(Expr::List(items)) if !items.is_empty() => {
-      Some(marker(&items[index % items.len()]))
-    }
-    Some(single) => Some(marker(single)),
-    None => {
-      let offset = |dx: f64, dy: f64| Expr::List(vec![num(dx), num(dy)].into());
-      let radius = if ux == uy {
-        num(ux * 0.015)
-      } else {
-        offset(ux * 0.015, uy * 0.015)
-      };
-      let (arm_x, arm_y) = (ux * 0.03, uy * 0.03);
-      let line =
-        |a: Expr, b: Expr| call("Line", vec![Expr::List(vec![a, b].into())]);
-      Some(translate(&Expr::List(
-        vec![
-          call("Circle", vec![offset(0.0, 0.0), radius]),
-          line(offset(-arm_x, 0.0), offset(arm_x, 0.0)),
-          line(offset(0.0, -arm_y), offset(0.0, arm_y)),
-        ]
-        .into(),
-      )))
-    }
+    Some(Expr::List(items)) if !items.is_empty() => Some(faded_unless_enabled(
+      marker(&items[index % items.len()]),
+      enabled,
+    )),
+    Some(single) => Some(faded_unless_enabled(marker(single), enabled)),
+    // The default marker is the one a `Locator` draws; a disabled one is
+    // faded by its own `Enabled` option (see `locator_markers`).
+    None => Some(call(
+      "Locator",
+      vec![
+        point.clone(),
+        rule_expr(id_expr("Enabled"), bool_expr(enabled)),
+      ],
+    )),
   }
 }
-
-/// How opaque the locators of a disabled `LocatorPane` are drawn.
-const DISABLED_LOCATOR_OPACITY: f64 = 0.3;
 
 /// A locator marker as drawn on its pane: as is when the pane is enabled,
 /// faded when its `Enabled` option is `False` (it cannot be dragged).
@@ -6832,7 +6822,14 @@ fn faded_unless_enabled(marker: Expr, enabled: bool) -> Expr {
     return marker;
   }
   Expr::List(
-    vec![call("Opacity", vec![num(DISABLED_LOCATOR_OPACITY)]), marker].into(),
+    vec![
+      call(
+        "Opacity",
+        vec![num(crate::functions::graphics::DISABLED_LOCATOR_OPACITY)],
+      ),
+      marker,
+    ]
+    .into(),
   )
 }
 
@@ -7021,8 +7018,10 @@ fn locator_pane_graphic(args: &[Expr]) -> Option<Expr> {
 
   let mut prims = vec![body_prims];
   for (i, point) in points.iter().enumerate() {
-    if let Some(marker) = locator_marker(appearance.as_ref(), i, point, units) {
-      prims.push(faded_unless_enabled(marker, enabled));
+    if let Some(marker) =
+      locator_marker(appearance.as_ref(), i, point, units, enabled)
+    {
+      prims.push(marker);
     }
   }
   let mut graphics_args = vec![Expr::List(prims.into())];
@@ -7398,8 +7397,7 @@ fn locator_pane_graphic_via_epilog(
   let markers: Vec<Expr> = points
     .iter()
     .enumerate()
-    .filter_map(|(i, p)| locator_marker(appearance, i, p, units))
-    .map(|m| faded_unless_enabled(m, enabled))
+    .filter_map(|(i, p)| locator_marker(appearance, i, p, units, enabled))
     .collect();
   if markers.is_empty() {
     return Some(body.clone());

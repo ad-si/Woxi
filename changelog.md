@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- A `LocatorPane` marks its points with the same crosshair icon as `Locator`,
+    and one without a range lets a hidden `Manipulate` point be dragged over
+    its whole picture instead of only between the hidden control's corners.
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)

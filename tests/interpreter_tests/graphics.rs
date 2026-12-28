@@ -51101,7 +51101,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
           "p = {{0.5, 0.5}}; LocatorPane[{locators}, {body}]"
         ));
         assert!(
-          svg.contains("<ellipse"),
+          !default_locator_sizes(&svg).is_empty(),
           "{locators} must place a marker: {svg}"
         );
       }
@@ -51109,7 +51109,10 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       let svg = export_svg(&format!(
         "p = {{0.5, 0.5}}; LocatorPane[Dynamic[p], Dynamic@{body}]"
       ));
-      assert!(svg.contains("<ellipse"), "dynamic body must draw: {svg}");
+      assert!(
+        !default_locator_sizes(&svg).is_empty(),
+        "dynamic body must draw: {svg}"
+      );
     }
 
     // A `LocatorPane` over `Show[plot, other]` keeps the `Epilog` that `Show`
@@ -52128,10 +52131,8 @@ ParametricPlot[f[t], {t, 0, 1}]]",
          Graphics[{Line[{{0.3, 0.3}, {0.7, 0.7}}]}, \
          PlotRange -> {{0, 1}, {0, 1}}, ImageSize -> 200]]",
       );
-      // One circle per locator (drawn as an `<ellipse>`), plus its two
-      // crosshair arms.
       assert_eq!(
-        svg.matches("<ellipse").count(),
+        default_locator_sizes(&svg).len(),
         2,
         "one marker circle per locator: {svg}"
       );
@@ -52171,6 +52172,59 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       }
     }
 
+    /// The drawn `(width, height)` of every default locator marker (the
+    /// gray-faced crosshair icon) in an SVG.
+    fn default_locator_sizes(svg: &str) -> Vec<(f64, f64)> {
+      svg
+        .match_indices("rgba(180,180,180,0.35)")
+        .map(|(at, _)| {
+          let icon = &svg[svg[..at].rfind("<svg").expect("the icon")..];
+          let attr = |name: &str| -> f64 {
+            let start =
+              icon.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+            let rest = &icon[start..];
+            rest[..rest.find('"').unwrap()].parse().unwrap()
+          };
+          (attr("width"), attr("height"))
+        })
+        .collect()
+    }
+
+    /// The size of the first default locator marker in an SVG.
+    fn first_locator_size(svg: &str) -> (f64, f64) {
+      *default_locator_sizes(svg)
+        .first()
+        .unwrap_or_else(|| panic!("a default locator marker: {svg}"))
+    }
+
+    // A `LocatorPane` marks its points with the very icon a `Locator` at
+    // the same place draws, over a drawing and over a plot alike.
+    #[test]
+    fn locator_pane_default_marker_is_the_locator_icon() {
+      for (head, tail) in [
+        ("Graphics[{Disk[]", "}, PlotRange -> 2, ImageSize -> 200]"),
+        ("Plot[x, {x, 0, 1}", ", ImageSize -> 200]"),
+      ] {
+        let marked = if head.starts_with("Plot") {
+          format!("{head}, Epilog -> {{Locator[{{0.4, 0.5}}]}}{tail}")
+        } else {
+          format!("{head}, Locator[{{0.4, 0.5}}]{tail}")
+        };
+        let icon = |svg: &str| {
+          let at = svg.find("rgba(180,180,180,0.35)").expect("an icon");
+          let start = svg[..at].rfind("<svg").unwrap();
+          let end = at + svg[at..].find("</svg>").unwrap();
+          svg[start..end].to_string()
+        };
+        assert_eq!(
+          icon(&export_svg(&format!(
+            "LocatorPane[{{0.4, 0.5}}, {head}{tail}]"
+          ))),
+          icon(&export_svg(&marked)),
+        );
+      }
+    }
+
     /// `(rx, ry)` of the first `<ellipse>` in an SVG.
     fn first_ellipse_radii(svg: &str) -> (f64, f64) {
       let tag = &svg[svg.find("<ellipse").expect("an ellipse")..];
@@ -52197,7 +52251,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
          AspectRatio -> 1/2, ImageSize -> 270]",
       ] {
         let svg = export_svg(&format!("LocatorPane[{{10, 0}}, {body}]"));
-        let (rx, ry) = first_ellipse_radii(&svg);
+        let (rx, ry) = first_locator_size(&svg);
         assert!(
           rx > 0.0 && (rx - ry).abs() / rx < 0.05,
           "marker must be round, got rx={rx} ry={ry} for {body}"
@@ -52219,8 +52273,8 @@ ParametricPlot[f[t], {t, 0, 1}]]",
            LocatorPane[Dynamic[{{a, b}}], Dynamic[{body}], \
            {{{{0, 0}}, {{0, 5}}}}]"
         ));
-        assert_eq!(svg.matches("<ellipse").count(), 2, "{body}: {svg}");
-        first_ellipse_radii(&svg).0
+        assert_eq!(default_locator_sizes(&svg).len(), 2, "{body}: {svg}");
+        first_locator_size(&svg).0
       };
       let plot = "Plot[x, {x, 0, 4}, PlotRange -> {0, 5}]";
       let drawing = "Graphics[Line[{{0, 0}, {4, 4}}], \
@@ -52235,7 +52289,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
           let wrapped = draw(&body);
           assert!(
             (wrapped - bare).abs() / bare < 0.1,
-            "{body}: radius {wrapped}, bare {bare}"
+            "{body}: size {wrapped}, bare {bare}"
           );
         }
       }
@@ -52254,7 +52308,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
          PlotRange -> {{-5, 5}, {-1, 1}}, ImageSize -> 270]";
       let radii = |body: &str| {
         clear_state();
-        first_ellipse_radii(&export_svg(&format!(
+        first_locator_size(&export_svg(&format!(
           "LocatorPane[{{1, 0.5}}, {body}]"
         )))
       };
@@ -52291,7 +52345,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
           .unwrap()
           .parse()
           .unwrap();
-        first_ellipse_radii(&svg).0 / width
+        first_locator_size(&svg).0 / width
       };
       let alone = share(plot);
       assert!(alone > 0.01, "plot alone: {alone}");
@@ -52388,13 +52442,14 @@ ParametricPlot[f[t], {t, 0, 1}]]",
            Epilog -> {Disk[{1, 0.2}, 0.05]}]; \
          LocatorPane[{1.5, 0.3}, helperPic[1]]",
       );
-      // The plot's own disk plus the locator's marker circle.
-      assert_eq!(svg.matches("<ellipse").count(), 2, "{svg}");
+      // The plot's own disk plus the locator's marker.
+      assert_eq!(svg.matches("<ellipse").count(), 1, "{svg}");
+      assert_eq!(default_locator_sizes(&svg).len(), 1, "{svg}");
       let svg = export_svg(
         "storedPic = Plot[x, {x, 0, 1}]; \
          LocatorPane[Dynamic[{0.5, 0.5}], storedPic]",
       );
-      assert_eq!(svg.matches("<ellipse").count(), 1, "{svg}");
+      assert_eq!(default_locator_sizes(&svg).len(), 1, "{svg}");
     }
 
     // `Appearance -> {g1, g2, …}` gives one picture per locator, drawn about
@@ -52415,7 +52470,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         );
       }
       assert!(
-        !svg.contains("<ellipse"),
+        default_locator_sizes(&svg).is_empty(),
         "a custom appearance replaces the default crosshair: {svg}"
       );
       assert_eq!(
@@ -52541,7 +52596,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         "the wrapped picture must still be drawn: {svg}"
       );
       assert_eq!(
-        svg.matches("<ellipse").count(),
+        default_locator_sizes(&svg).len(),
         1,
         "the locator marker must still be drawn on top: {svg}"
       );
@@ -52573,8 +52628,11 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         "not the source: {circle_svg}"
       );
       assert_eq!(
-        circle_svg.matches("<ellipse").count(),
-        2,
+        (
+          circle_svg.matches("<ellipse").count(),
+          default_locator_sizes(&circle_svg).len()
+        ),
+        (1, 1),
         "the selected disk plus the locator marker: {circle_svg}"
       );
       assert!(
@@ -52596,7 +52654,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         "the selected square: {square_svg}"
       );
       assert_eq!(
-        square_svg.matches("<ellipse").count(),
+        default_locator_sizes(&square_svg).len(),
         1,
         "just the locator marker this time: {square_svg}"
       );
