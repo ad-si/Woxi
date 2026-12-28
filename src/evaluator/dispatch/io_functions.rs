@@ -8151,39 +8151,79 @@ fn wrap_pane_text_at(
       let Expr::List(items) = &args[0] else {
         return None;
       };
-      let mut changed = false;
-      let wrapped: Vec<Expr> = items
-        .iter()
-        .map(|item| {
-          let flowed = if pane_row_piece(item).is_some() {
-            wrap_pane_text_at(
-              &call1("Row", Expr::List(vec![item.clone()].into())),
-              width,
-              font_size,
-              family,
-              true,
-              proportional,
-            )
-          } else {
-            wrap_pane_text_at(
-              item,
-              width,
-              font_size,
-              family,
-              true,
-              proportional,
-            )
-          };
-          changed |= flowed.is_some();
-          flowed.unwrap_or_else(|| item.clone())
-        })
-        .collect();
-      if !changed {
-        return None;
+      let flow_items = |line_width: f64| -> Option<Expr> {
+        let mut changed = false;
+        let wrapped: Vec<Expr> = items
+          .iter()
+          .map(|item| {
+            let flowed = if pane_row_piece(item).is_some() {
+              wrap_pane_text_at(
+                &call1("Row", Expr::List(vec![item.clone()].into())),
+                line_width,
+                font_size,
+                family,
+                true,
+                proportional,
+              )
+            } else {
+              wrap_pane_text_at(
+                item,
+                line_width,
+                font_size,
+                family,
+                true,
+                proportional,
+              )
+            };
+            changed |= flowed.is_some();
+            flowed.unwrap_or_else(|| item.clone())
+          })
+          .collect();
+        if !changed {
+          return None;
+        }
+        let mut new_args = vec![Expr::List(wrapped.into())];
+        new_args.extend(args[1..].iter().cloned());
+        Some(call("Column", new_args))
+      };
+      let mut column = flow_items(width)?;
+      // The column sets its items in from either side, so lines that fill
+      // the width can leave the column wider than the pane (and the pane
+      // then cuts them off): they break again in the room that is left.
+      // A narrowing that leaves the lines as they were (their measure is
+      // narrower than they are drawn) is followed by a larger one.
+      let mut line_width = width;
+      let mut step_factor = 1.0;
+      for _ in 0..6 {
+        let drawn = if proportional {
+          drawn_width(&call1("Text", column.clone()))
+        } else {
+          drawn_width(&column)
+        };
+        let Some(overflow) = drawn.map(|d| d - width).filter(|o| *o > 0.5)
+        else {
+          break;
+        };
+        line_width -= overflow * step_factor;
+        if line_width <= 0.0 {
+          break;
+        }
+        match flow_items(line_width) {
+          Some(narrower)
+            if crate::evaluator::pattern_matching::expr_equal(
+              &narrower, &column,
+            ) =>
+          {
+            step_factor *= 2.0;
+          }
+          Some(narrower) => {
+            column = narrower;
+            step_factor = 1.0;
+          }
+          None => break,
+        }
       }
-      let mut new_args = vec![Expr::List(wrapped.into())];
-      new_args.extend(args[1..].iter().cloned());
-      Some(call("Column", new_args))
+      Some(column)
     }
     // An inner size-less `Pane` (e.g. a `Switch` branch under a sized outer
     // `Pane[Text[…], {w, h}]`) is looked through; its options are kept.
