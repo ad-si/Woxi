@@ -53994,6 +53994,20 @@ fn decode_hit_id_hex(hex: &str) -> Option<String> {
   String::from_utf8(bytes?).ok()
 }
 
+/// The picture a `ClickPane[content, …]` shows, drawn the way a pane laid
+/// out in a `Row` or `Column` is: with the invisible click marker (see
+/// [`with_click_pane_marker`]) that lets a live widget turn a click on it
+/// into a call of the handler. `None` when the content does not come out
+/// as a 2D picture.
+pub fn click_pane_svg(pane: &Expr) -> Option<String> {
+  match &resolve_display_item_content(pane).0 {
+    Expr::Graphics {
+      svg, is_3d: false, ..
+    } if svg.starts_with("<svg") => Some(svg.clone()),
+    _ => None,
+  }
+}
+
 /// Cover the picture `svg` that a `ClickPane[content, handler]` (or
 /// `ClickPane[content, {{xmin, ymin}, {xmax, ymax}}, handler]`) displays with
 /// an invisible rectangle recording the handler and the pane's coordinate

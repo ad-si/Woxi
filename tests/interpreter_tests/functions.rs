@@ -7820,6 +7820,30 @@ mod click_pane_markers {
     assert_eq!(hit.handler, "f");
   }
 
+  /// A `ClickPane` laid out as a cell of a `Grid` whose other cells are
+  /// pictures too (drawn by the picture compositor, cell by cell) keeps its
+  /// click marker, with the coordinates of its own graphic. Any picture
+  /// beside it, rotated or not, used to drop the marker.
+  #[test]
+  fn kept_in_a_grid_of_pictures() {
+    for other in [
+      "Graphics[Disk[]]",
+      "Rotate[Graphics[Disk[]], 90 Degree]",
+      "Magnify[Graphics[Disk[]], 2]",
+    ] {
+      let hit = click_hit(&format!(
+        "Grid[{{{{ClickPane[Graphics[Point[{{1, 1}}], \
+         PlotRange -> {{{{0, 5}}, {{0, 5}}}}, ImageSize -> 100], g], {other}}}}}]"
+      ));
+      assert_eq!(hit.handler, "g", "beside {other}");
+      assert!(
+        (hit.x_max - hit.x_min - 5.0).abs() < 0.1
+          && (hit.y_max - hit.y_min - 5.0).abs() < 0.1,
+        "beside {other}: {hit:?}"
+      );
+    }
+  }
+
   /// A graphic drawn letterboxed (its `ImageSize` has another shape than
   /// its `PlotRange`) widens the reported range to the picture's edges.
   #[test]

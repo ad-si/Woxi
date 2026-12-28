@@ -9749,10 +9749,15 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     }
     // `ClickPane[expr, …]` displays `expr`. What it adds is a click
     // handler, which the picture itself does not carry — this is how a
-    // Demonstration lets you draw on a grid.
+    // Demonstration lets you draw on a grid. The picture keeps the marker
+    // a live widget turns into that handler wherever the pane is laid out
+    // (a `Grid` of pictures draws each cell here).
     Expr::FunctionCall { name, args }
       if name == "ClickPane" && args.len() >= 2 =>
     {
+      if let Some(svg) = crate::functions::graphics::click_pane_svg(expr) {
+        return svg;
+      }
       expr_to_svg(
         &crate::evaluator::evaluate_expr_to_expr(&args[0])
           .unwrap_or_else(|_| args[0].clone()),
