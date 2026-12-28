@@ -270,7 +270,7 @@ fn rational_sum(split: &Summand, var: &str, min: i128) -> Option<Expr> {
     };
   }
   if split.alternating {
-    return None;
+    return alternating_quadratic_sum(&numerator, &denominator);
   }
   // Cube roots of unity among the poles: wolframscript sums over all roots.
   if denominator.len() > 3
@@ -564,6 +564,80 @@ fn alternating_zeta(order: i128, shift: &Expr) -> Option<Expr> {
 
 fn gcd(a: i128, b: i128) -> i128 {
   if b == 0 { a } else { gcd(b, a % b) }
+}
+
+/// `Σ (-1)^k (a k + b)/(k^2 + p k + q)` for a numerator that is even about an
+/// integer center `-p/2` or odd about one of half an integer.
+fn alternating_quadratic_sum(
+  numerator: &[Expr],
+  denominator: &[Expr],
+) -> Option<Expr> {
+  let [c, b, a] = denominator else {
+    return None;
+  };
+  let scale = |e: &Expr| by("Together", div2(e.clone(), a.clone()));
+  let p = as_int(&scale(b)?).filter(|p| p.abs() <= 2 * MAX_HEAD)?;
+  let square = by("Together", minus2(scale(c)?, ratio(p * p, 4)))?;
+  let (constant, slope) = match numerator {
+    [b] => (scale(b)?, int(0)),
+    [b, a] => (scale(b)?, scale(a)?),
+    _ => return None,
+  };
+  // `slope k + constant == slope (k + p/2) + rest`
+  let rest = by(
+    "Together",
+    minus2(constant, times2(slope.clone(), ratio(p, 2))),
+  )?;
+  let odd = p % 2 != 0;
+  if !is_int(if odd { &rest } else { &slope }, 0) {
+    return None;
+  }
+  let negative = try_eval_to_f64(&square).map_or_else(
+    || crate::functions::math_ast::strip_negation(&square).is_some(),
+    |x| x < 0.0,
+  );
+  let size = if negative {
+    eval(&neg(square.clone()))?
+  } else {
+    square.clone()
+  };
+  let root = by("PowerExpand", crate::functions::math_ast::make_sqrt(size))?;
+  let pi = || const_expr("Pi");
+  let head = match (odd, negative) {
+    (true, false) => "Sech",
+    (true, true) => "Sec",
+    (false, false) => "Csch",
+    (false, true) => "Csc",
+  };
+  let wave = call1(head, times2(pi(), root.clone()));
+  // The term at the place `t/2` from the center.
+  let at = |twice: i128| {
+    let place = ratio(twice, 2);
+    let square = plus2(times2(place.clone(), place.clone()), square.clone());
+    div2(if odd { place } else { int(1) }, square)
+  };
+  let turned = |steps: i128, e: Expr| if steps % 2 == 0 { e } else { neg(e) };
+  // From the center on: half of the sum over all places.
+  let (start, half) = if odd {
+    (1, times(vec![ratio(1, 2), pi(), wave]))
+  } else {
+    let all = times(vec![
+      int(if negative { -1 } else { 1 }),
+      pi(),
+      wave,
+      pow(root, int(-1)),
+    ]);
+    (0, times2(ratio(1, 2), plus2(all, at(0))))
+  };
+  let mut terms = vec![half];
+  for t in (start..p).step_by(2) {
+    terms.push(turned((t - start) / 2 + 1, at(t)));
+  }
+  for t in (p..start).step_by(2) {
+    terms.push(turned((t - start) / 2, at(t)));
+  }
+  let sum = turned((p - start) / 2, plus(terms));
+  by("Together", times2(if odd { slope } else { rest }, sum))
 }
 
 /// Linear and quadratic denominators: `Σ (a k + b)/(k^2 + p k + q)^j`.

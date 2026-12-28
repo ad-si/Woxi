@@ -117,7 +117,7 @@ const SOLE_RULE_IS_OPTION: &[&str] = &[
 
 /// `f::optx` and the unevaluated call when a trailing option of `f[args]`
 /// (one past the arguments `f` needs) is none of `f`'s options.
-pub(super) fn check_unknown_options(
+pub(crate) fn check_unknown_options(
   name: &str,
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {

@@ -142,6 +142,9 @@ fn parse_field_plot_label(
       size,
       framed,
       alignment,
+      color: None,
+      bold: false,
+      italic: false,
     }))
   })?
 }
@@ -155,9 +158,68 @@ struct FieldPlotLabel {
   size: Option<f64>,
   framed: bool,
   alignment: crate::functions::graphics::ColumnAlignment,
+  /// The color, weight and slant the plot's `LabelStyle` gives the label;
+  /// a `Style` of its own inside the markup overrides them.
+  color: Option<crate::functions::graphics::Color>,
+  bold: bool,
+  italic: bool,
 }
 
 impl FieldPlotLabel {
+  /// The label under the plot's `LabelStyle`, which styles the `PlotLabel`
+  /// as it does the frame and tick labels. A size of the label's own wins.
+  fn with_label_style(
+    mut self,
+    style: Option<crate::functions::plot::LabelStyleSpec>,
+  ) -> Self {
+    if let Some(style) = style {
+      self.size = self.size.or(style.font_size);
+      self.color = style.color;
+      self.bold = style.bold;
+      self.italic = style.italic;
+    }
+    self
+  }
+
+  /// The `fill` (and weight and slant) attributes of the label's lines.
+  fn text_attributes(&self) -> String {
+    let fill = self.color.map_or_else(
+      || {
+        crate::functions::graphics::theme()
+          .plot_label_fill
+          .to_string()
+      },
+      crate::functions::graphics::Color::to_svg_rgb,
+    );
+    let weight = if self.bold {
+      " font-weight=\"bold\""
+    } else {
+      ""
+    };
+    let slant = if self.italic {
+      " font-style=\"italic\""
+    } else {
+      ""
+    };
+    format!("fill=\"{fill}\"{weight}{slant}")
+  }
+
+  /// The point size the label is set at: that of an outermost `Style`,
+  /// else the default 14 points.
+  fn font_pt(&self) -> f64 {
+    self.size.unwrap_or(14.0)
+  }
+
+  /// The point size the label's lines need room for: its own size, or
+  /// that of a larger part (`Row[{Style["a", 20], "b"}]`).
+  fn line_pt(&self) -> f64 {
+    self
+      .lines
+      .iter()
+      .filter_map(|l| crate::functions::plot_padding::markup_font_size(l))
+      .fold(self.font_pt(), f64::max)
+  }
+
   /// The `text-anchor` and `x` each line of the label is drawn at, for a
   /// label centered on `cx` whose lines are set at `font_pt` points, with
   /// `scale` drawing units per point.
@@ -237,25 +299,61 @@ fn field_plot_label_is_blank(lines: &[String]) -> bool {
 }
 
 /// Split `Style[expr, …, n, …]` into its content and the font size `n`.
-/// The other directives (a color, `Bold`, …) stay on the content.
+/// The size may be a number, `FontSize -> n` or a named size (`Small`,
+/// `Large`, …). The other directives (a color, `Bold`, …) stay on the
+/// content.
+///
+/// A named style (`"Label"`) sizes the label too, but an explicit size
+/// wins wherever it is written: `Style[t, 14, "Label"]` is 14-point text in
+/// the "Label" color. Since the size is applied to the label as a whole,
+/// the named style left on the content is told to inherit it rather than
+/// set its own stylesheet size again.
 fn peel_label_font_size(value: &Expr) -> (Expr, Option<f64>) {
+  use crate::functions::graphics::{
+    named_font_size, named_style_appearance,
+    style_directives_in_application_order,
+  };
   let Expr::FunctionCall { name, args } = value else {
     return (value.clone(), None);
   };
   if !crate::functions::graphics::is_style_wrapper(name) || args.is_empty() {
     return (value.clone(), None);
   }
-  let is_size = |d: &Expr| matches!(d, Expr::Integer(_) | Expr::Real(_));
-  let size = args[1..].iter().find_map(|d| match d {
+  let number = |d: &Expr| match d {
     Expr::Integer(n) => Some(*n as f64),
     Expr::Real(f) => Some(*f),
+    Expr::Identifier(n) => named_font_size(n, 12.0),
     _ => None,
+  };
+  let explicit_size = |d: &Expr| match d {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "FontSize") => {
+      number(replacement)
+    }
+    d => number(d),
+  };
+  let is_named = |d: &Expr| matches!(d, Expr::String(s) if named_style_appearance(s).is_some());
+  let ordered = style_directives_in_application_order(&args[1..]);
+  let size = ordered.iter().rev().find_map(|d| match d {
+    Expr::String(s) => named_style_appearance(s).map(|(size, _)| size),
+    d => explicit_size(d),
   });
   if size.is_none() {
     return (value.clone(), None);
   }
-  let rest: Vec<Expr> =
-    args[1..].iter().filter(|d| !is_size(d)).cloned().collect();
+  let mut rest: Vec<Expr> = ordered
+    .iter()
+    .filter(|d| explicit_size(d).is_none())
+    .map(|d| (*d).clone())
+    .collect();
+  if rest.iter().any(is_named) {
+    rest.push(Expr::Rule {
+      pattern: Box::new(Expr::Identifier("FontSize".to_string())),
+      replacement: Box::new(Expr::Identifier("Inherited".to_string())),
+    });
+  }
   if rest.is_empty() {
     return (args[0].clone(), size);
   }
@@ -281,9 +379,11 @@ fn inject_field_plot_label(
     return;
   }
   let sf = f64::from(crate::functions::plot::RESOLUTION_SCALE);
-  let pt = label.size.unwrap_or(14.0);
+  let pt = label.font_pt();
   let font = pt * sf;
   let line_h = font * 1.35;
+  // The first line's tallest glyphs must stay inside the image.
+  let tallest = label.line_pt() * sf;
   let cx = area.plot_x0 + area.plot_w / 2.0;
   // The last line sits just above the frame; earlier lines stack upward.
   // A boxed title keeps its border (one margin below the descenders)
@@ -296,7 +396,7 @@ fn inject_field_plot_label(
   };
   let descent = if label.framed { font * 0.3 } else { 0.0 };
   let y_last = (area.plot_y0 - sf * 8.0 - margin - descent)
-    .max(font + first * line_h + margin);
+    .max(tallest + first * line_h + margin);
   if label.framed {
     let widest = lines
       .iter()
@@ -315,12 +415,15 @@ fn inject_field_plot_label(
     ));
   }
   let (anchor, x) = label.line_anchor(cx, pt, sf);
+  let attributes = label.text_attributes();
   for (i, label) in lines.iter().enumerate() {
     let y = y_last - (first - i as f64) * line_h;
+    // Sizes the markup sets itself (`Row[{Style["a", 20], …}]`, a named
+    // style) are in points, and the picture is drawn at render resolution.
+    let label = crate::functions::chart::scale_markup_lengths(label, sf);
     svg.push_str(&format!(
       "<text x=\"{x:.1}\" y=\"{y:.1}\" text-anchor=\"{anchor}\" \
-       font-family=\"sans-serif\" font-size=\"{font:.0}\" fill=\"{fill}\">{label}</text>\n",
-      fill = crate::functions::graphics::theme().plot_label_fill,
+       font-family=\"sans-serif\" font-size=\"{font:.0}\" {attributes}>{label}</text>\n",
     ));
   }
 }
@@ -477,6 +580,9 @@ struct DensityContourOptions {
   color_function_scaling: bool,
   contours: ContourSpec,
   contour_shading: bool,
+  /// The opacity of contour lines whose style names neither a color nor an
+  /// opacity: translucent, but solid under `ContourShading -> None`.
+  contour_line_opacity: f64,
   /// `ContourShading -> {c1, c2, …}`: the colors of the bands from the
   /// bottom up (cycled); empty for the color function's.
   contour_shading_colors: Vec<(u8, u8, u8)>,
@@ -714,7 +820,7 @@ impl DensityContourOptions {
   /// The parts of the default contour line look that a contour `style`
   /// leaves unset, spelled out ahead of it in the plot's primitives so the
   /// lines keep that look once `plot[[1]]` is drawn in another `Graphics`:
-  /// black, translucent over shading, unless the style gives a color.
+  /// black at `contour_line_opacity`, unless the style gives a color.
   fn contour_default_directives(
     &self,
     style: Option<&crate::functions::plot::SeriesStyle>,
@@ -723,8 +829,10 @@ impl DensityContourOptions {
       return Vec::new();
     }
     let mut defaults = vec![call1("GrayLevel", Expr::Integer(0))];
-    if self.contour_shading && style.is_none_or(|s| s.opacity.is_none()) {
-      defaults.push(call1("Opacity", Expr::Real(CONTOUR_LINE_OPACITY)));
+    if self.contour_line_opacity < 1.0
+      && style.is_none_or(|s| s.opacity.is_none())
+    {
+      defaults.push(call1("Opacity", Expr::Real(self.contour_line_opacity)));
     }
     defaults
   }
@@ -824,6 +932,7 @@ fn parse_density_contour_options(
   let mut color_function = None;
   let mut contours = ContourSpec::Automatic;
   let mut contour_shading = true;
+  let mut contour_line_opacity = CONTOUR_LINE_OPACITY;
   let mut contour_shading_colors = Vec::new();
   let mut mesh: Option<usize> = None;
   let mut mesh_per_function: Vec<MeshLines> = Vec::new();
@@ -883,6 +992,14 @@ fn parse_density_contour_options(
         v @ (Expr::Integer(_) | Expr::Real(_) | Expr::List(_)) => v.clone(),
         other => evaluate_expr_to_expr(other).unwrap_or_else(|_| other.clone()),
       };
+      // `ColorFunction -> {f}`: a function wrapped in a one-element list
+      // colors the plot as `f` itself does.
+      let resolved = match &resolved {
+        Expr::List(items) if name == "ColorFunction" && items.len() == 1 => {
+          items[0].clone()
+        }
+        _ => resolved,
+      };
       let replacement = &resolved;
       match name.as_str() {
         "ColorFunction" => {
@@ -937,11 +1054,18 @@ fn parse_density_contour_options(
         },
         // `ContourShading -> None` is the documented way to ask for
         // contour lines with nothing filled in between; `False` is the
-        // older spelling.
+        // older spelling, whose lines stay translucent as over shading
+        // (Wolfram's snapshots of a Demonstration's isoquants).
         "ContourShading" => {
           if matches!(replacement, Expr::Identifier(v) if v == "False" || v == "None")
           {
             contour_shading = false;
+            contour_line_opacity = if matches!(replacement, Expr::Identifier(v) if v == "None")
+            {
+              1.0
+            } else {
+              CONTOUR_LINE_OPACITY
+            };
           } else if let Expr::List(items) = replacement {
             contour_shading_colors = items
               .iter()
@@ -1126,6 +1250,12 @@ fn parse_density_contour_options(
   if !frame {
     frame_ticks = crate::functions::plot::FrameEdgeTicks::none();
   }
+  let label_style = crate::functions::plot::LabelStyleSpec::layered(
+    label_style_sources[1],
+    label_style_sources[0],
+  );
+  let plot_label = parse_field_plot_label(args, start)
+    .map(|label| label.with_label_style(label_style));
   DensityContourOptions {
     svg_width,
     svg_height,
@@ -1139,6 +1269,7 @@ fn parse_density_contour_options(
     color_function_scaling,
     contours,
     contour_shading,
+    contour_line_opacity,
     contour_shading_colors,
     mesh,
     mesh_per_function,
@@ -1156,10 +1287,7 @@ fn parse_density_contour_options(
       crate::functions::plot::FrameLabels::default()
     },
     rotate_label,
-    label_style: crate::functions::plot::LabelStyleSpec::layered(
-      label_style_sources[1],
-      label_style_sources[0],
-    ),
+    label_style,
     frame_ticks,
     frame_styles,
     frame_ticks_styles,
@@ -1168,7 +1296,7 @@ fn parse_density_contour_options(
     axes,
     epilog,
     prolog: parse_overlay_primitives(args, start, "Prolog"),
-    plot_label: parse_field_plot_label(args, start),
+    plot_label,
     region_function,
     contour_labels,
     contour_label_function,
@@ -1353,7 +1481,7 @@ impl DensityContourOptions {
   /// The stroke color, weight and extra SVG attributes (its opacity) of
   /// the contour lines: whatever `ContourStyle` asked for, otherwise WL's
   /// default `Directive[GrayLevel[0], Opacity[0.5]]` at 1 point (opaque
-  /// without shading).
+  /// under `ContourShading -> None`).
   ///
   /// `render_contour_lines_styled` scales its weight by
   /// `render_width / 1000`, so a thickness given in display pixels
@@ -1448,18 +1576,11 @@ impl DensityContourOptions {
         String::new()
       }
     };
-    // Over shading the default line is translucent; on a blank plot
-    // (`ContourShading -> False`) it is solid black.
-    let default_opacity = if self.contour_shading {
-      CONTOUR_LINE_OPACITY
-    } else {
-      1.0
-    };
     let Some(style) = style else {
       return (
         CONTOUR_LINE_COLOR.to_string(),
         points(CONTOUR_LINE_WEIGHT),
-        opacity_attr(default_opacity),
+        opacity_attr(self.contour_line_opacity),
       );
     };
     let color = style.color.map_or_else(
@@ -1471,7 +1592,7 @@ impl DensityContourOptions {
     let opacity = style.opacity.unwrap_or(if style.color.is_some() {
       1.0
     } else {
-      default_opacity
+      self.contour_line_opacity
     });
     // `Dashed`/`Dashing[…]` in the style dashes the lines.
     let dashes = contour_dash_attr(
@@ -1777,8 +1898,7 @@ fn field_frame_layout(
   // A plot label sits in its own strip above the padding (drawn at 14
   // points by `inject_field_plot_label`).
   let title = opts.plot_label.as_ref().map_or(0.0, |label| {
-    let text =
-      label.size.unwrap_or(14.0) * 1.35 * label.lines.len().max(1) as f64;
+    let text = label.line_pt() * 1.35 * label.lines.len().max(1) as f64;
     // A boxed title adds Framed's margin above and below its lines.
     if label.framed {
       text + 2.0 * FRAMED_LABEL_MARGIN
@@ -4986,44 +5106,48 @@ pub fn density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   opts.unpadded_axes =
     field_plot_unpadded_axes(args, 3, (x_min, x_max), (y_min, y_max));
 
-  // Sample grid
-  let mut grid = vec![vec![f64::NAN; FIELD_GRID]; FIELD_GRID];
-  let mut samples = Vec::with_capacity(FIELD_GRID * FIELD_GRID);
-
   // Without refinement (`MaxRecursion -> 0`, or `PerformanceGoal ->
   // "Speed"` with explicit `PlotPoints`) only the initial `PlotPoints` grid
   // is evaluated and its values are interpolated across each cell, as
   // Wolfram blends the vertex colors of its unrefined mesh: detail finer
-  // than that grid is smoothed away rather than resolved.
-  let coarse = if opts.region_function.is_none() {
-    initial_grid_without_recursion(args, 3).map(|m| {
-      let mut coarse_grid = vec![vec![f64::NAN; m]; m];
-      for (i, column) in coarse_grid.iter_mut().enumerate() {
-        let x = x_min + i as f64 / (m - 1) as f64 * (x_max - x_min);
-        for (j, cell) in column.iter_mut().enumerate() {
-          let y = y_min + j as f64 / (m - 1) as f64 * (y_max - y_min);
-          if let Some(v) = evaluate_at_xy(body, &xvar, &yvar, x, y)
-            && v.is_finite()
-          {
-            *cell = v;
-          }
-        }
-      }
-      coarse_grid
-    })
+  // than that grid is smoothed away rather than resolved. An explicit
+  // `PlotPoints` finer than the color cells is sampled the same way, and
+  // the cells are made as fine as its nodes.
+  let unrefined = opts
+    .region_function
+    .is_none()
+    .then(|| initial_grid_without_recursion(args, 3))
+    .flatten();
+  let refined = if unrefined.is_none() {
+    refined_plot_points_grid(args, 3)
   } else {
     None
   };
+  let nodes = unrefined.or(refined).map(|counts| {
+    sample_node_grid(body, (&xvar, x_min, x_max), (&yvar, y_min, y_max), counts)
+  });
+  let [cols, rows] = unrefined
+    .or(refined)
+    .map_or([FIELD_GRID; 2], |ns| ns.map(|n| FIELD_GRID.max(n - 1)));
 
-  for i in 0..FIELD_GRID {
-    let fx = (i as f64 + 0.5) / FIELD_GRID as f64;
+  // Sample grid
+  let mut grid = vec![vec![f64::NAN; rows]; cols];
+  let mut samples = Vec::with_capacity(cols * rows);
+
+  for i in 0..cols {
+    let fx = (i as f64 + 0.5) / cols as f64;
     let x = x_min + fx * (x_max - x_min);
-    for j in 0..FIELD_GRID {
-      let fy = (j as f64 + 0.5) / FIELD_GRID as f64;
+    for j in 0..rows {
+      let fy = (j as f64 + 0.5) / rows as f64;
       let y = y_min + fy * (y_max - y_min);
-      let value = match &coarse {
-        Some(coarse_grid) => Some(bilinear_grid_value(coarse_grid, fx, fy)),
-        None => evaluate_at_xy(body, &xvar, &yvar, x, y),
+      let interpolated = nodes
+        .as_ref()
+        .map(|nodes| bilinear_grid_value(nodes, fx, fy));
+      let value = match interpolated {
+        // Beside a node without a value, a refining plot looks at the cell
+        // itself, so the edge of the body's domain stays sharp.
+        Some(v) if v.is_finite() || unrefined.is_some() => Some(v),
+        _ => evaluate_at_xy(body, &xvar, &yvar, x, y),
       };
       if let Some(v) = value
         && v.is_finite()
@@ -5424,51 +5548,122 @@ pub fn with_evaluated_options(
   result.map(|()| out)
 }
 
+/// The value of the option `key` among `args[start..]`, evaluated (the last
+/// one wins).
+fn evaluated_option(args: &[Expr], start: usize, key: &str) -> Option<Expr> {
+  args.get(start..)?.iter().rev().find_map(|o| match o {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == key) => Some(
+      evaluate_expr_to_expr(replacement)
+        .unwrap_or_else(|_| replacement.as_ref().clone()),
+    ),
+    _ => None,
+  })
+}
+
+/// The samples per axis an explicit `PlotPoints -> n` or `{nx, ny}` asks
+/// for (at least 2 each). `None` for `Automatic` and other values.
+fn explicit_plot_points(args: &[Expr], start: usize) -> Option<[usize; 2]> {
+  let count = |e: &Expr| match e {
+    Expr::Integer(k) if *k >= 2 => usize::try_from(*k).ok(),
+    _ => None,
+  };
+  match evaluated_option(args, start, "PlotPoints")? {
+    Expr::List(ref ks) => {
+      let nx = count(ks.first()?)?;
+      Some([nx, ks.get(1).map_or(Some(nx), count)?])
+    }
+    ref other => count(other).map(|n| [n, n]),
+  }
+}
+
 /// The number of samples per axis of the initial grid when the options
 /// among `args[start..]` ask for no refinement beyond it: `MaxRecursion ->
-/// 0` samples the explicit `PlotPoints -> n` (or the first of `{nx, ny}`,
-/// at least 2), else 15; `PerformanceGoal -> "Speed"` without an explicit
-/// `MaxRecursion` skips refinement when `PlotPoints` is given. `None` when
-/// the plot refines.
+/// 0` samples the explicit `PlotPoints` (`n` or `{nx, ny}`), else 15;
+/// `PerformanceGoal -> "Speed"` without an explicit `MaxRecursion` skips
+/// refinement when `PlotPoints` is given. `None` when the plot refines.
 fn initial_grid_without_recursion(
   args: &[Expr],
   start: usize,
-) -> Option<usize> {
-  let option = |key: &str| {
-    args.get(start..)?.iter().rev().find_map(|o| match o {
-      Expr::Rule {
-        pattern,
-        replacement,
-      }
-      | Expr::RuleDelayed {
-        pattern,
-        replacement,
-      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == key) => Some(
-        evaluate_expr_to_expr(replacement)
-          .unwrap_or_else(|_| replacement.as_ref().clone()),
-      ),
-      _ => None,
-    })
-  };
-  // A `{nx, ny}` pair samples the grid at its first count.
-  let points = match option("PlotPoints") {
-    Some(Expr::List(ref ks)) => ks.first().cloned(),
-    other => other,
-  };
-  match option("MaxRecursion") {
+) -> Option<[usize; 2]> {
+  let points = explicit_plot_points(args, start);
+  match evaluated_option(args, start, "MaxRecursion") {
     Some(Expr::Integer(0)) => {}
     None
-      if matches!(&points, Some(Expr::Integer(_)))
+      if points.is_some()
         && matches!(
-          option("PerformanceGoal"),
+          evaluated_option(args, start, "PerformanceGoal"),
           Some(Expr::String(ref g)) if g == "Speed"
         ) => {}
     _ => return None,
   }
-  match points {
-    Some(Expr::Integer(k)) if k >= 2 => usize::try_from(k.min(400)).ok(),
-    _ => Some(15),
+  Some(points.map_or([15, 15], |ns| ns.map(|n| n.min(400))))
+}
+
+/// The most samples along one axis of an explicit `PlotPoints` grid, and
+/// over the whole grid.
+const MAX_PLOT_POINTS_PER_AXIS: usize = 2000;
+const MAX_PLOT_POINTS_TOTAL: usize = 400 * 400;
+
+/// The number of samples per axis of a refining plot whose explicit
+/// `PlotPoints` resolves finer detail along some axis than the default
+/// `FIELD_GRID` cells do, as `PlotPoints -> {300, 2}` does for a field that
+/// only varies along x. Each of the `MaxRecursion` levels (2 by default)
+/// halves the cells, as long as the grid takes no more samples than the
+/// default one. `None` when the default grid is at least as fine.
+fn refined_plot_points_grid(args: &[Expr], start: usize) -> Option<[usize; 2]> {
+  let points =
+    explicit_plot_points(args, start)?.map(|n| n.min(MAX_PLOT_POINTS_PER_AXIS));
+  let total = points[0] * points[1];
+  let mut nodes = if total > MAX_PLOT_POINTS_TOTAL {
+    let shrink = (MAX_PLOT_POINTS_TOTAL as f64 / total as f64).sqrt();
+    points.map(|n| ((n as f64 * shrink) as usize).max(2))
+  } else {
+    points
+  };
+  let levels = match evaluated_option(args, start, "MaxRecursion") {
+    Some(Expr::Integer(r)) => r.clamp(0, 15),
+    _ => 2,
+  };
+  for _ in 0..levels {
+    let finer = nodes.map(|n| 2 * n - 1);
+    if finer[0] * finer[1] > FIELD_GRID * FIELD_GRID {
+      break;
+    }
+    nodes = finer;
   }
+  nodes.iter().any(|&n| n > FIELD_GRID + 1).then_some(nodes)
+}
+
+/// The body's values on a `nx` by `ny` grid of nodes (`grid[col][row]`)
+/// spanning the plot, NaN where it has none.
+fn sample_node_grid(
+  body: &Expr,
+  (xvar, x_min, x_max): (&str, f64, f64),
+  (yvar, y_min, y_max): (&str, f64, f64),
+  [nx, ny]: [usize; 2],
+) -> Vec<Vec<f64>> {
+  let at = |i: usize, n: usize, lo: f64, hi: f64| {
+    lo + i as f64 / (n - 1) as f64 * (hi - lo)
+  };
+  (0..nx)
+    .map(|i| {
+      let x = at(i, nx, x_min, x_max);
+      (0..ny)
+        .map(|j| {
+          evaluate_at_xy(body, xvar, yvar, x, at(j, ny, y_min, y_max))
+            .filter(|v| v.is_finite())
+            .unwrap_or(f64::NAN)
+        })
+        .collect()
+    })
+    .collect()
 }
 
 /// The value at fractional position `(u, v)` (each in [0, 1]) of a grid
@@ -5635,18 +5830,8 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     None
   };
   if let Some(m) = coarse {
-    let mut coarse_grid = vec![vec![f64::NAN; m]; m];
-    for (i, column) in coarse_grid.iter_mut().enumerate() {
-      let x = x_min + i as f64 / (m - 1) as f64 * (x_max - x_min);
-      for (j, cell) in column.iter_mut().enumerate() {
-        let y = y_min + j as f64 / (m - 1) as f64 * (y_max - y_min);
-        if let Some(v) = evaluate_at_xy(body, &xvar, &yvar, x, y)
-          && v.is_finite()
-        {
-          *cell = v;
-        }
-      }
-    }
+    let coarse_grid =
+      sample_node_grid(body, (&xvar, x_min, x_max), (&yvar, y_min, y_max), m);
     for (i, column) in grid.iter_mut().enumerate() {
       for (j, cell) in column.iter_mut().enumerate() {
         let v = bilinear_grid_value(
@@ -5721,16 +5906,20 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
   // `Contours -> n` spaces its levels, and the band colors between them,
-  // over every sampled value: the outlier fence of the automatic range
-  // would drop a genuine minority of values (the inlet ramp of a field
-  // saturated over most of the domain), leaving it without levels or
-  // shading.
+  // over the automatic range Wolfram gives the sampled values (see
+  // `outlier_clipped_extent`): a far outlying tail is cut off, while the
+  // values of a field saturated over most of the domain (whose quantiles
+  // coincide) all count.
   // An explicit `PlotRange -> {zmin, zmax}` fixes the range instead: the
   // levels and band colors span it, and the values beyond it are left
   // blank (the default `ClippingStyle -> None`).
   let range_of = |values: &[f64]| match (opts.value_range, &opts.contours) {
     (Some(range), _) => range,
-    (None, ContourSpec::Count(_)) => full_value_range(values),
+    (None, ContourSpec::Count(_)) => crate::functions::plot::list_value_extent(
+      values.iter().copied(),
+      opts.full_value_range,
+    )
+    .unwrap_or((f64::INFINITY, f64::NEG_INFINITY)),
     (None, _) => opts.sampled_range(values),
   };
   let (v_min, v_max) = range_of(&samples);
@@ -6303,6 +6492,7 @@ fn contour_plot_equations(
           dashing: style.and_then(|s| s.dashing.clone()),
           opacity: style.and_then(|s| s.opacity).filter(|o| *o < 1.0),
           labels: Vec::new(),
+          tooltip: None,
           mesh_full_points: Vec::new(),
           extra_fills: Vec::new(),
           own_y_range: None,
@@ -7532,6 +7722,13 @@ pub(crate) fn region_plot_polygons(loops: &[Vec<(f64, f64)>]) -> Vec<Expr> {
   polygons
 }
 
+/// `VectorScaling -> Automatic` maps the magnitude rescaled to `[0, 1]`, `s`,
+/// to `1/3 + 2/3 (√(1 + 80 s) - 1) / 8` of the full arrow length, as Wolfram
+/// does.
+pub(crate) fn automatic_vector_scaling(s: f64) -> f64 {
+  1.0 / 3.0 + 2.0 / 3.0 * ((1.0 + 80.0 * s).sqrt() - 1.0) / 8.0
+}
+
 /// How `VectorPlot` colors and shapes its vectors, from
 /// `VectorColorFunction`, `VectorColorFunctionScaling`, `VectorStyle` and
 /// `VectorScaling`.
@@ -7611,6 +7808,32 @@ enum VectorColoring {
   Function(Expr),
 }
 
+/// Whether `d` is a directive on how an arrow's line is stroked: its
+/// thickness, dashing, caps or joins.
+fn is_line_directive(d: &Expr) -> bool {
+  match d {
+    Expr::FunctionCall { name, .. } => matches!(
+      name.as_str(),
+      "Thickness"
+        | "AbsoluteThickness"
+        | "Dashing"
+        | "AbsoluteDashing"
+        | "Dashed"
+        | "Dotted"
+        | "DotDashed"
+        | "Thick"
+        | "Thin"
+        | "CapForm"
+        | "JoinForm"
+    ),
+    Expr::Identifier(name) => matches!(
+      name.as_str(),
+      "Thick" | "Thin" | "Dashed" | "Dotted" | "DotDashed"
+    ),
+    _ => false,
+  }
+}
+
 /// The vector options among `args[start..]`.
 fn parse_vector_arrow_style(args: &[Expr], start: usize) -> VectorArrowStyle {
   let mut style = VectorArrowStyle {
@@ -7669,21 +7892,9 @@ fn parse_vector_arrow_style(args: &[Expr], start: usize) -> VectorArrowStyle {
           (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
           (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
         ));
-      } else if matches!(
-        d,
-        Expr::FunctionCall { name, .. } if matches!(
-          name.as_str(),
-          "Thickness" | "AbsoluteThickness" | "Dashing" | "AbsoluteDashing"
-            | "Dashed" | "Dotted" | "DotDashed" | "Thick" | "Thin"
-            | "Opacity" | "CapForm" | "JoinForm"
-        )
-      ) || matches!(
-        d,
-        Expr::Identifier(name) if matches!(
-          name.as_str(),
-          "Thick" | "Thin" | "Dashed" | "Dotted" | "DotDashed"
-        )
-      ) {
+      } else if is_line_directive(d)
+        || matches!(d, Expr::FunctionCall { name, .. } if name == "Opacity")
+      {
         style.directives.push(d.clone());
       }
     }
@@ -7999,12 +8210,8 @@ fn vector_arrow_primitives(
     {
       continue;
     }
-    // `VectorScaling -> Automatic` maps the rescaled magnitude `s` to
-    // `1/3 + 2/3 (√(1 + 80 s) - 1) / 8` of the full length, as Wolfram does.
     let len = if style.scaled_lengths {
-      let s = rescale(mag, ranges[4]);
-      arrow_len
-        * (1.0 / 3.0 + 2.0 / 3.0 * ((1.0 + 80.0 * s).sqrt() - 1.0) / 8.0)
+      arrow_len * automatic_vector_scaling(rescale(mag, ranges[4]))
     } else {
       arrow_len
     };
@@ -8323,8 +8530,13 @@ fn render_sampled_vector_plot(
   if option_rule(opts_tail, "StreamPoints").is_some_and(
     |p| !matches!(p, Expr::Identifier(s) if s == "None" || s == "False"),
   ) {
-    let streams =
-      stream_primitives(field_at, (x_min, x_max), (y_min, y_max), opts_tail);
+    let streams = stream_primitives(
+      field_at,
+      (x_min, x_max),
+      (y_min, y_max),
+      opts_tail,
+      None,
+    );
     push_field_primitives_svg(&mut svg, &streams, &area, "streams");
     primitives.extend(streams);
   }
@@ -8602,9 +8814,13 @@ pub fn list_stream_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let samples = parse_vector_field_data(&data);
   let (x_range, y_range) = vector_data_ranges(&samples);
   let field = ScatteredVectorField::new(&samples);
-  render_stream_plot(args, 1, x_range, y_range, &|x, y| {
-    field.as_ref().and_then(|f| f.at(x, y))
-  })
+  render_stream_plot(
+    args,
+    1,
+    x_range,
+    y_range,
+    &[&|x, y| field.as_ref().and_then(|f| f.at(x, y))],
+  )
 }
 
 /// StreamPlot[{vx, vy}, {x, xmin, xmax}, {y, ymin, ymax}]
@@ -8620,9 +8836,95 @@ pub fn stream_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     &[xvar.as_str(), yvar.as_str()],
   );
   let body = resolved.as_ref().unwrap_or(&args[0]);
-  render_stream_plot(args, 3, (x_min, x_max), (y_min, y_max), &|x, y| {
-    evaluate_vector(body, &xvar, &yvar, x, y)
-  })
+  // `{{vx, vy}, {wx, wy}, …}` plots several fields together.
+  let count =
+    stream_field_count(body, &xvar, &yvar, (x_min, x_max), (y_min, y_max));
+  if count > 1 {
+    let fields: Vec<Box<dyn Fn(f64, f64) -> Option<(f64, f64)>>> = (0..count)
+      .map(|i| {
+        let body = body.clone();
+        let (xvar, yvar) = (xvar.clone(), yvar.clone());
+        Box::new(move |x, y| evaluate_field_of(&body, &xvar, &yvar, x, y, i))
+          as Box<dyn Fn(f64, f64) -> Option<(f64, f64)>>
+      })
+      .collect();
+    let fields: Vec<&dyn Fn(f64, f64) -> Option<(f64, f64)>> =
+      fields.iter().map(|f| &**f).collect();
+    return render_stream_plot(
+      args,
+      3,
+      (x_min, x_max),
+      (y_min, y_max),
+      &fields,
+    );
+  }
+  render_stream_plot(
+    args,
+    3,
+    (x_min, x_max),
+    (y_min, y_max),
+    &[&|x, y| evaluate_vector(body, &xvar, &yvar, x, y)],
+  )
+}
+
+/// How many vector fields the `StreamPlot` body `body` holds: 1 for a
+/// field `{vx, vy}`, `n` for a list `{{vx, vy}, {wx, wy}, …}` of `n`
+/// fields, told apart by evaluating the body at a few points of the plot.
+fn stream_field_count(
+  body: &Expr,
+  xvar: &str,
+  yvar: &str,
+  (x_min, x_max): (f64, f64),
+  (y_min, y_max): (f64, f64),
+) -> usize {
+  for (s, t) in [(0.5, 0.5), (0.31, 0.47), (0.73, 0.21), (0.17, 0.83)] {
+    let x = x_min + s * (x_max - x_min);
+    let y = y_min + t * (y_max - y_min);
+    let sub = substitute_var(body, xvar, &Expr::Real(x));
+    let sub = substitute_var(&sub, yvar, &Expr::Real(y));
+    let Ok(result) = evaluate_expr_to_expr(&sub) else {
+      continue;
+    };
+    let Expr::List(items) = &result else {
+      continue;
+    };
+    if items
+      .iter()
+      .all(|item| matches!(item, Expr::List(v) if v.len() == 2))
+    {
+      return items.len().max(1);
+    }
+    if items.len() == 2
+      && items.iter().all(|item| try_eval_to_f64(item).is_some())
+    {
+      return 1;
+    }
+  }
+  1
+}
+
+/// The `index`-th of the fields `{{vx, vy}, {wx, wy}, …}` at (x, y).
+fn evaluate_field_of(
+  body: &Expr,
+  xvar: &str,
+  yvar: &str,
+  xval: f64,
+  yval: f64,
+  index: usize,
+) -> Option<(f64, f64)> {
+  let sub = substitute_var(body, xvar, &Expr::Real(xval));
+  let sub = substitute_var(&sub, yvar, &Expr::Real(yval));
+  let result = evaluate_expr_to_expr(&sub).ok()?;
+  let Expr::List(fields) = &result else {
+    return None;
+  };
+  let Expr::List(items) = fields.get(index)? else {
+    return None;
+  };
+  if items.len() != 2 {
+    return None;
+  }
+  Some((try_eval_to_f64(&items[0])?, try_eval_to_f64(&items[1])?))
 }
 
 /// The stream plot of the field `field_at` over the given ranges, with the
@@ -8634,10 +8936,13 @@ fn render_stream_plot(
   start: usize,
   (x_min, x_max): (f64, f64),
   (y_min, y_max): (f64, f64),
-  field_at: &dyn Fn(f64, f64) -> Option<(f64, f64)>,
+  fields: &[&dyn Fn(f64, f64) -> Option<(f64, f64)>],
 ) -> Result<Expr, InterpreterError> {
+  let field_at = fields[0];
   let mut opts = parse_density_contour_options(args, start);
   opts.range_padding = 0.05;
+  opts.unpadded_axes =
+    field_plot_unpadded_axes(args, start, (x_min, x_max), (y_min, y_max));
   let mut area = field_plot_axes((x_min, x_max), (y_min, y_max), &mut opts);
   let mut svg = std::mem::take(&mut area.svg);
   if let Some(pos) = svg.rfind("</svg>") {
@@ -8650,8 +8955,33 @@ fn render_stream_plot(
   // The axes go under the streamlines, which are drawn over them.
   push_field_origin_axes(&mut svg, &area, &opts);
 
-  let mut primitives =
-    stream_primitives(field_at, (x_min, x_max), (y_min, y_max), &args[start..]);
+  // Several fields are told apart by color, each in the next plot color.
+  let mut primitives: Vec<Expr> = if fields.len() > 1 {
+    fields
+      .iter()
+      .enumerate()
+      .flat_map(|(i, field)| {
+        stream_primitives(
+          *field,
+          (x_min, x_max),
+          (y_min, y_max),
+          &args[start..],
+          Some(
+            crate::functions::plot::PLOT_COLORS
+              [i % crate::functions::plot::PLOT_COLORS.len()],
+          ),
+        )
+      })
+      .collect()
+  } else {
+    stream_primitives(
+      field_at,
+      (x_min, x_max),
+      (y_min, y_max),
+      &args[start..],
+      None,
+    )
+  };
   if opts.boundary_style.is_some()
     && let Some(style) = option_rule(&args[start..], "BoundaryStyle")
   {
@@ -8892,6 +9222,7 @@ fn stream_primitives(
   (x_min, x_max): (f64, f64),
   (y_min, y_max): (f64, f64),
   options: &[Expr],
+  field_color: Option<(u8, u8, u8)>,
 ) -> Vec<Expr> {
   // `StreamStyle -> color` paints every streamline alike; the default
   // cycles through the plot colors. An `Opacity[a]` in it makes every
@@ -8918,6 +9249,22 @@ fn stream_primitives(
     .and_then(|style| style.opacity)
     .filter(|a| *a < 1.0)
     .map(|a| call1("Opacity", Expr::Real(a.max(0.0))));
+  // Its line directives (`Thick`, `Dashed`, …) and `Arrowheads` apply
+  // whatever colors the streamlines.
+  let stream_directives: Vec<Expr> = option_rule(options, "StreamStyle")
+    .map(|value| evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone()))
+    .map_or_else(Vec::new, |value| style_directive_list(&value));
+  let line_directives: Vec<Expr> = stream_directives
+    .iter()
+    .filter(|d| is_line_directive(d))
+    .cloned()
+    .collect();
+  let arrowheads = stream_directives
+    .iter()
+    .rfind(
+      |d| matches!(d, Expr::FunctionCall { name, .. } if name == "Arrowheads"),
+    )
+    .cloned();
 
   // `RegionFunction -> f` confines the streamlines: `f[x, y]` must hold at
   // every point drawn.
@@ -8962,8 +9309,31 @@ fn stream_primitives(
     (y_min, y_max),
     64,
   );
-  let lines =
-    crate::functions::streamlines::even_streamlines(&field, 1.0 / lines_across);
+  // `StreamPoints -> {pt1, {pt2, style2}, …}` draws just the streamlines
+  // through those points, each in its own style if it has one; any other
+  // setting fills the plot with evenly spaced ones.
+  let (lines, line_styles): (Vec<Vec<(f64, f64)>>, Vec<Option<Expr>>) =
+    if let Some(seeds) =
+      option_rule(options, "StreamPoints").and_then(explicit_stream_seeds)
+    {
+      let points: Vec<(f64, f64)> = seeds.iter().map(|(p, _)| *p).collect();
+      crate::functions::streamlines::seeded_streamlines(
+        &field,
+        &points,
+        0.1 / lines_across,
+      )
+      .into_iter()
+      .zip(seeds)
+      .filter_map(|(line, (_, style))| Some((line?, style)))
+      .unzip()
+    } else {
+      let lines = crate::functions::streamlines::even_streamlines(
+        &field,
+        1.0 / lines_across,
+      );
+      let styles = vec![None; lines.len()];
+      (lines, styles)
+    };
 
   // By default the speed picks a color on WL12DefaultVectorGradient, which
   // overrides a `StreamStyle` color as in Wolfram. `StreamColorFunction ->
@@ -8973,8 +9343,9 @@ fn stream_primitives(
   // drawn streamlines unless `StreamColorFunctionScaling -> False`).
   let color_function = option_rule(options, "StreamColorFunction")
     .filter(|f| !matches!(f, Expr::Identifier(s) if s == "Automatic"));
-  let uniform_color =
-    matches!(color_function, Some(Expr::Identifier(s)) if s == "None");
+  // One of several fields is drawn all in its own color.
+  let uniform_color = field_color.is_some()
+    || matches!(color_function, Some(Expr::Identifier(s)) if s == "None");
   let scaling = !matches!(
     option_rule(options, "StreamColorFunctionScaling"),
     Some(Expr::Identifier(s)) if s == "False"
@@ -8989,37 +9360,46 @@ fn stream_primitives(
   // so the color can follow the flow along them.
   let scale = option_rule(options, "StreamScale");
   let headless = matches!(scale, Some(Expr::Identifier(s)) if s == "None");
+  // `StreamScale -> Full` draws each streamline as one arrow.
+  let full = matches!(scale, Some(Expr::Identifier(s)) if s == "Full");
   let segment = match (headless, uniform_color) {
+    (false, _) if full => f64::INFINITY,
     (false, _) => stream_segment_length(scale),
     (true, false) => 0.02,
     (true, true) => f64::INFINITY,
   };
+  let head_size = StreamHeadSize::parse(scale);
   let normalized_len = |a: (f64, f64), b: (f64, f64)| {
     let du = (b.0 - a.0) / (x_max - x_min);
     let dv = (b.1 - a.1) / (y_max - y_min);
     (du * du + dv * dv).sqrt()
   };
-  let mut segments: Vec<(Vec<(f64, f64)>, f64)> = Vec::new();
-  for line in &lines {
+  // Each piece of a streamline with the index of its streamline.
+  let mut segments: Vec<(Vec<(f64, f64)>, f64, usize)> = Vec::new();
+  for (index, line) in lines.iter().enumerate() {
     let mut current = vec![line[0]];
     let mut length = 0.0;
     for pair in line.windows(2) {
       current.push(pair[1]);
       length += normalized_len(pair[0], pair[1]);
       if length >= segment {
-        segments.push((std::mem::replace(&mut current, vec![pair[1]]), length));
+        segments.push((
+          std::mem::replace(&mut current, vec![pair[1]]),
+          length,
+          index,
+        ));
         length = 0.0;
       }
     }
     if current.len() > 1 {
-      segments.push((current, length));
+      segments.push((current, length, index));
     }
   }
 
   // The color arguments `x, y, vx, vy, |v|` of each piece, at its middle.
   let samples: Vec<[f64; 5]> = segments
     .iter()
-    .map(|(points, _)| {
+    .map(|(points, _, _)| {
       let (x, y) = points[points.len() / 2];
       let (vx, vy) = field.at(x, y).unwrap_or((0.0, 0.0));
       [x, y, vx, vy, vx.hypot(vy)]
@@ -9036,6 +9416,9 @@ fn stream_primitives(
   };
   let color_of = |sample: &[f64; 5]| -> (u8, u8, u8) {
     let t = rescale(sample[4], ranges[4]);
+    if let Some(color) = field_color {
+      return color;
+    }
     match color_function {
       None => crate::functions::plot::wl_default_vector_gradient(t),
       Some(Expr::Identifier(s)) if s == "None" => {
@@ -9073,7 +9456,7 @@ fn stream_primitives(
   segments
     .into_iter()
     .zip(&samples)
-    .map(|((points, length), sample)| {
+    .map(|((points, length, index), sample)| {
       let coords = Expr::List(
         points
           .into_iter()
@@ -9081,8 +9464,13 @@ fn stream_primitives(
           .collect(),
       );
       let color = rgb_color(color_of(sample));
-      let style: Vec<Expr> = std::iter::once(color)
+      // A seed's own style comes last, so it overrides the others.
+      let style: Vec<Expr> = line_directives
+        .iter()
+        .cloned()
+        .chain(std::iter::once(color))
         .chain(stream_opacity.clone())
+        .chain(line_styles[index].clone())
         .collect();
       if headless {
         return Expr::List(
@@ -9092,24 +9480,124 @@ fn stream_primitives(
             .collect(),
         );
       }
-      // The head is a quarter of the full arrow length, so it grows and
+      // By default the head is a quarter of the full arrow length, so it grows and
       // shrinks with `StreamScale` (0.02 of the plot width by default).
-      let head = 0.25 * length.min(segment);
-      Expr::List(
-        vec![call1(
+      // A whole streamline (`StreamScale -> Full`) keeps the default head.
+      let head_basis = if full {
+        stream_segment_length(None)
+      } else {
+        segment
+      };
+      let head = head_size.of(length.min(head_basis), head_basis);
+      let arrowheads = arrowheads.clone().unwrap_or_else(|| {
+        call1(
           "Arrowheads",
           Expr::List(
             vec![Expr::List(vec![Expr::Real(head), Expr::Real(1.0)].into())]
               .into(),
           ),
-        )]
-        .into_iter()
-        .chain(style)
-        .chain(std::iter::once(call1("Arrow", coords)))
-        .collect(),
+        )
+      });
+      Expr::List(
+        std::iter::once(arrowheads)
+          .chain(style)
+          .chain(std::iter::once(call1("Arrow", coords)))
+          .collect(),
       )
     })
     .collect()
+}
+
+/// The directives of a style option's value: the elements of a list or a
+/// `Directive`, or the one directive given.
+fn style_directive_list(value: &Expr) -> Vec<Expr> {
+  match value {
+    Expr::List(items) => items.iter().flat_map(style_directive_list).collect(),
+    Expr::FunctionCall { name, args } if name == "Directive" => {
+      args.iter().flat_map(style_directive_list).collect()
+    }
+    other => vec![other.clone()],
+  }
+}
+
+/// How large the head of a streamline arrow is, as the third element of
+/// `StreamScale -> {length, points, ratio}` sets it.
+#[derive(Clone, Copy)]
+enum StreamHeadSize {
+  /// `r`: the head of a full-length arrow is `r` of the plot width.
+  Absolute(f64),
+  /// A fraction of the arrow's own length.
+  OfArrow(f64),
+}
+
+impl StreamHeadSize {
+  /// `Automatic` heads are a quarter of the arrow (0.02 of the plot width
+  /// at the default length); `Scaled[r]` ones are `r / 2` of it, as
+  /// measured on Wolfram's pictures.
+  fn parse(scale: Option<&Expr>) -> Self {
+    let size =
+      |e: &Expr| try_eval_to_f64(e).filter(|v| v.is_finite() && *v >= 0.0);
+    let explicit = match scale {
+      Some(Expr::List(items)) => items.get(2).and_then(|ratio| match ratio {
+        Expr::FunctionCall { name, args }
+          if name == "Scaled" && args.len() == 1 =>
+        {
+          size(&args[0]).map(|r| Self::OfArrow(r / 2.0))
+        }
+        other => size(other).map(Self::Absolute),
+      }),
+      _ => None,
+    };
+    explicit.unwrap_or(Self::OfArrow(0.25))
+  }
+
+  /// The head size of an arrow `length` long where a full one is `full`;
+  /// a shorter arrow at a streamline's end has a proportionally smaller
+  /// head.
+  fn of(self, length: f64, full: f64) -> f64 {
+    match self {
+      Self::Absolute(size) if full.is_finite() => size * length / full,
+      Self::Absolute(size) => size,
+      Self::OfArrow(ratio) => ratio * length,
+    }
+  }
+}
+
+/// The seeds of an explicit `StreamPoints` setting, in data coordinates
+/// with their styles: `{pt1, pt2, …}`, `{{pt1, style1}, …}` (the two may
+/// be mixed), or either of those as the first element of `{seeds, dmin,
+/// maxlen}`. `None` for a count, a named density or `Automatic`.
+fn explicit_stream_seeds(
+  spec: &Expr,
+) -> Option<Vec<((f64, f64), Option<Expr>)>> {
+  let spec = evaluate_expr_to_expr(spec).unwrap_or_else(|_| spec.clone());
+  let point = |e: &Expr| match e {
+    Expr::List(items) if items.len() == 2 => {
+      Some((try_eval_to_f64(&items[0])?, try_eval_to_f64(&items[1])?))
+    }
+    _ => None,
+  };
+  let seed = |e: &Expr| {
+    if let Some(p) = point(e) {
+      return Some((p, None));
+    }
+    match e {
+      Expr::List(items) if items.len() == 2 => {
+        Some((point(&items[0])?, Some(items[1].clone())))
+      }
+      _ => None,
+    }
+  };
+  let seeds = |e: &Expr| match e {
+    Expr::List(items) if !items.is_empty() => {
+      items.iter().map(seed).collect::<Option<Vec<_>>>()
+    }
+    _ => None,
+  };
+  seeds(&spec).or_else(|| match &spec {
+    Expr::List(items) => seeds(items.first()?),
+    _ => None,
+  })
 }
 
 /// The length of each streamline arrow, as a fraction of the plot range,
@@ -9185,6 +9673,8 @@ pub fn stream_density_plot_ast(
   // Framed like StreamPlot, with `Scaled[0.05]` padding on every side.
   let mut density_opts = parse_density_contour_options(args, 3);
   density_opts.range_padding = 0.05;
+  density_opts.unpadded_axes =
+    field_plot_unpadded_axes(args, 3, (x_min, x_max), (y_min, y_max));
   let mut area =
     field_plot_axes((x_min, x_max), (y_min, y_max), &mut density_opts);
   let mut svg = std::mem::take(&mut area.svg);
@@ -9230,6 +9720,7 @@ pub fn stream_density_plot_ast(
     (x_min, x_max),
     (y_min, y_max),
     &args[3..],
+    None,
   );
   push_field_primitives_svg(&mut svg, &primitives, &area, "streams");
   push_field_frame(&mut svg, &area, &density_opts);
@@ -9402,6 +9893,17 @@ pub fn list_density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // sharp bands of the triangle interpolation survive the image's scaling.
   // `InterpolationOrder -> 0` keeps the data's cells as flat blocks, at
   // any grid size.
+  // The colors span `PlotRange -> {zmin, zmax}` when given, else the data's
+  // values with WL's automatic outlier rule (all of them under
+  // `PlotRange -> All`), as in `ListContourPlot`. Values beyond the range
+  // follow `ClippingStyle`, blank by default.
+  let (v_min, v_max) = opts.value_range.unwrap_or_else(|| {
+    crate::functions::plot::list_value_extent(
+      grid.iter().flatten().copied(),
+      opts.full_value_range,
+    )
+    .unwrap_or((v_min, v_max))
+  });
   let grid = if nearest {
     lower_node_cell_grid(&grid, 256)
   } else if grid.len() < 64 || grid[0].len() < 64 {
@@ -9412,17 +9914,20 @@ pub fn list_density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     grid
   };
 
-  embed_grid_image(
-    &mut svg,
+  let colors = cell_colors(
     &grid,
-    v_min,
-    v_max,
+    (v_min, v_max),
+    opts.color_function.as_deref(),
+    opts.cf_expr(),
+    opts.clipping,
+  );
+  embed_color_image(
+    &mut svg,
+    &colors,
     area.plot_x0,
     area.plot_y0,
     area.plot_w,
     area.plot_h,
-    opts.color_function.as_deref(),
-    opts.cf_expr(),
   );
   match opts.data_mesh {
     Some(kind) if !triples => {
@@ -9463,11 +9968,18 @@ fn nearest_sample_density_svg(
         (lo.min(v), hi.max(v))
       })
   };
-  let (x_range, y_range, (v_min, v_max)) =
-    (bounds(|p| p.0), bounds(|p| p.1), bounds(|p| p.2));
+  let (x_range, y_range) = (bounds(|p| p.0), bounds(|p| p.1));
   if samples.is_empty() {
     return "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_string();
   }
+  // The same automatic (or explicit) value range as the interpolated plot.
+  let (v_min, v_max) = opts.value_range.unwrap_or_else(|| {
+    crate::functions::plot::list_value_extent(
+      samples.iter().map(|p| p.2),
+      opts.full_value_range,
+    )
+    .unwrap_or((f64::INFINITY, f64::NEG_INFINITY))
+  });
   let mut area = field_plot_axes(x_range, y_range, opts);
   let mut svg = std::mem::take(&mut area.svg);
   if let Some(pos) = svg.rfind("</svg>") {
@@ -9480,12 +9992,13 @@ fn nearest_sample_density_svg(
   )
   .all();
   push_voronoi_cells(&mut svg, samples, &cells, &area, |v| {
-    scaled_color(
-      scale_value(v, v_min, v_max),
-      v,
+    cell_colors(
+      &[vec![v]],
+      (v_min, v_max),
       opts.color_function.as_deref(),
       opts.cf_expr(),
-    )
+      opts.clipping,
+    )[0][0]
   });
   if let Some(DataMesh::All) = opts.data_mesh {
     push_voronoi_mesh(&mut svg, &cells, &area, opts);
@@ -10630,18 +11143,18 @@ fn render_voronoi_bands(
       .iter()
       .position(|&l| value < l)
       .unwrap_or(levels.len());
-    band_color(band, levels, v_min, v_max, coloring)
+    Some(band_color(band, levels, v_min, v_max, coloring))
   });
 }
 
 /// Fill each of the Voronoi `cells` of `samples` in the color `color`
-/// gives its sample's value.
+/// gives its sample's value; a cell without a color is left blank.
 fn push_voronoi_cells(
   svg: &mut String,
   samples: &[(f64, f64, f64)],
   cells: &[LabeledPolygon],
   area: &crate::functions::plot::PlotArea,
-  color: impl Fn(f64) -> (u8, u8, u8),
+  color: impl Fn(f64) -> Option<(u8, u8, u8)>,
 ) {
   let device = plot_device(area);
   // A stroke in the fill color hides antialiasing seams between cells.
@@ -10650,7 +11163,9 @@ fn push_voronoi_cells(
     if cell.len() < 3 {
       continue;
     }
-    let (r, g, b) = color(value);
+    let Some((r, g, b)) = color(value) else {
+      continue;
+    };
     let fill = format!("rgb({r},{g},{b})");
     let mut d = String::new();
     for (k, &(pt, _)) in cell.iter().enumerate() {
@@ -12299,16 +12814,37 @@ fn array_plot_ast_inset(
     full_width,
   );
 
-  if auto_frame_ticks && !frame_hidden {
-    if let Some(((x0, x1), (y0, y1))) = data_range {
-      frame_ticks.bottom = automatic_array_ticks(x0, x1, n_cols, false, 0.0);
-      frame_ticks.left =
-        automatic_array_ticks(y0, y1, n_rows, !data_reversed, 0.0);
+  // `FrameTicks -> True`/`Automatic`/`All` asks for automatic ticks on
+  // the bottom and left edges with a `DataRange`, else on all four.
+  if auto_frame_ticks {
+    frame_ticks.automatic = if data_range.is_some() {
+      [Some(ticks_with_ends), None, Some(ticks_with_ends), None]
     } else {
-      // Without a `DataRange` the axes count cells, labeled on all four
-      // edges (rows from the top unless `DataReversed`).
-      let axis = |n: usize, reversed: bool| -> Vec<FrameTickLabel> {
-        array_index_ticks(n, ticks_with_ends)
+      [Some(ticks_with_ends); 4]
+    };
+  }
+  if frame_ticks.automatic.iter().any(Option::is_some) && !frame_hidden {
+    let [left, right, bottom, top] = frame_ticks.automatic;
+    if let Some(((x0, x1), (y0, y1))) = data_range {
+      let columns = || automatic_array_ticks(x0, x1, n_cols, false, 0.0);
+      let rows = || automatic_array_ticks(y0, y1, n_rows, !data_reversed, 0.0);
+      if bottom.is_some() {
+        frame_ticks.bottom = columns();
+      }
+      if top.is_some() {
+        frame_ticks.top = columns();
+      }
+      if left.is_some() {
+        frame_ticks.left = rows();
+      }
+      if right.is_some() {
+        frame_ticks.right = rows();
+      }
+    } else {
+      // Without a `DataRange` the axes count cells (rows from the top
+      // unless `DataReversed`).
+      let axis = |n: usize, reversed: bool, with_ends: bool| {
+        array_index_ticks(n, with_ends)
           .into_iter()
           .map(|i| FrameTickLabel {
             pos: if reversed {
@@ -12321,12 +12857,20 @@ fn array_plot_ast_inset(
             style: TickStyle::default(),
             framed: None,
           })
-          .collect()
+          .collect::<Vec<FrameTickLabel>>()
       };
-      frame_ticks.bottom = axis(n_cols, false);
-      frame_ticks.top = axis(n_cols, false);
-      frame_ticks.left = axis(n_rows, data_reversed);
-      frame_ticks.right = axis(n_rows, data_reversed);
+      if let Some(ends) = bottom {
+        frame_ticks.bottom = axis(n_cols, false, ends);
+      }
+      if let Some(ends) = top {
+        frame_ticks.top = axis(n_cols, false, ends);
+      }
+      if let Some(ends) = left {
+        frame_ticks.left = axis(n_rows, data_reversed, ends);
+      }
+      if let Some(ends) = right {
+        frame_ticks.right = axis(n_rows, data_reversed, ends);
+      }
     }
   }
   let cells_size = (svg_width, svg_height);
@@ -12852,6 +13396,10 @@ struct FrameTickLabels {
   right: Vec<FrameTickLabel>,
   bottom: Vec<FrameTickLabel>,
   top: Vec<FrameTickLabel>,
+  /// Edges whose spec is `Automatic`/`True` (`Some(false)`) or `All`
+  /// (`Some(true)`, marking the first and last cell too), in the order
+  /// left, right, bottom, top: they get the automatic ticks.
+  automatic: [Option<bool>; 4],
 }
 
 /// Fold a number (font size) and color directives into `base`.
@@ -13011,19 +13559,30 @@ fn parse_frame_tick_labels(value: &Expr) -> FrameTickLabels {
     }
     _ => None,
   };
-  match pair(&items[0]) {
-    Some((l, r)) => {
-      out.left = parse_edge_tick_labels(&l);
-      out.right = parse_edge_tick_labels(&r);
+  let automatic = |e: &Expr| match e {
+    Expr::Identifier(name) if name == "Automatic" || name == "True" => {
+      Some(false)
     }
-    None => out.left = parse_edge_tick_labels(&items[0]),
+    Expr::Identifier(name) if name == "All" => Some(true),
+    _ => None,
+  };
+  if let Some((l, r)) = pair(&items[0]) {
+    out.left = parse_edge_tick_labels(&l);
+    out.right = parse_edge_tick_labels(&r);
+    out.automatic[0] = automatic(&l);
+    out.automatic[1] = automatic(&r);
+  } else {
+    out.left = parse_edge_tick_labels(&items[0]);
+    out.automatic[0] = automatic(&items[0]);
   }
-  match pair(&items[1]) {
-    Some((b, t)) => {
-      out.bottom = parse_edge_tick_labels(&b);
-      out.top = parse_edge_tick_labels(&t);
-    }
-    None => out.bottom = parse_edge_tick_labels(&items[1]),
+  if let Some((b, t)) = pair(&items[1]) {
+    out.bottom = parse_edge_tick_labels(&b);
+    out.top = parse_edge_tick_labels(&t);
+    out.automatic[2] = automatic(&b);
+    out.automatic[3] = automatic(&t);
+  } else {
+    out.bottom = parse_edge_tick_labels(&items[1]);
+    out.automatic[2] = automatic(&items[1]);
   }
   out
 }

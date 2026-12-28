@@ -262,12 +262,6 @@ pub fn record_display_name(name: &str) -> Option<&'static str> {
   record(name).map(|r| r.name)
 }
 
-/// The display name (`"United Kingdom"`) of the country whose entity name
-/// is exactly `entity` (`"UnitedKingdom"`), the name its entity icon shows.
-pub fn entity_display_name(entity: &str) -> Option<&'static str> {
-  RECORDS.iter().find(|r| r.entity == entity).map(|r| r.name)
-}
-
 /// All countries as `Entity["Country", canonical]` — the built-in "Country"
 /// `EntityList`/`EntityValue["Entities"]` knowledge base.
 pub fn country_entities() -> Vec<Expr> {
@@ -566,6 +560,17 @@ fn record_property(
       Some(text) => str_expr(text),
       None => missing("NotAvailable", property),
     },
+    "InternationalOrganizations" => match ORGANIZATIONS.get(r.entity) {
+      Some(names) => Expr::List(
+        names
+          .split('|')
+          .filter(|n| !n.is_empty())
+          .map(str_expr)
+          .collect::<Vec<_>>()
+          .into(),
+      ),
+      None => missing("NotAvailable", property),
+    },
     _ => match indicator_unit(property) {
       Some(unit) => match indicator_value(r.entity, property) {
         Some(v) => indicator_quantity(unit, v)?,
@@ -756,6 +761,27 @@ static FLAG_DESCRIPTIONS: std::sync::LazyLock<
   GzDecoder::new(compressed)
     .read_to_string(&mut text)
     .expect("country_flag_descriptions.tsv.gz is valid gzip");
+  let text: &'static str = Box::leak(text.into_boxed_str());
+  text
+    .lines()
+    .filter(|l| !l.starts_with('#'))
+    .filter_map(|l| l.split_once('\t'))
+    .collect()
+});
+
+/// The international organizations each country belongs to, keyed by
+/// entity name and separated by `|`, from
+/// `crates/woxi-data/resources/country_organizations.tsv.gz` (the CIA World
+/// Factbook, see `scripts/gen_country_organizations.py`).
+static ORGANIZATIONS: std::sync::LazyLock<
+  std::collections::HashMap<&'static str, &'static str>,
+> = std::sync::LazyLock::new(|| {
+  use flate2::read::GzDecoder;
+  use std::io::Read;
+  let mut text = String::new();
+  GzDecoder::new(woxi_data::COUNTRY_ORGANIZATIONS_TSV_GZ)
+    .read_to_string(&mut text)
+    .expect("country_organizations.tsv.gz is valid gzip");
   let text: &'static str = Box::leak(text.into_boxed_str());
   text
     .lines()

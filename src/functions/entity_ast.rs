@@ -104,13 +104,24 @@ pub fn entity_label(entity: &Expr) -> Option<(String, String)> {
     .ok()?
     .get(&(type_name.clone(), entity_name_key(&args[1])))
     .cloned();
-  registered.or_else(|| match (type_name.as_str(), &args[1]) {
-    ("Country", Expr::String(entity_name)) => {
-      crate::functions::country_data::entity_display_name(entity_name)
-        .map(|label| (label.to_string(), "country".to_string()))
-    }
+  registered.or_else(|| builtin_entity_label(type_name, &args[1]))
+}
+
+/// The label of an entity of a type Woxi has built-in data for: a country
+/// (`Entity["Country", "UnitedStates"]`) is displayed under its common name
+/// ("United States"), as the FrontEnd does.
+fn builtin_entity_label(
+  type_name: &str,
+  name: &Expr,
+) -> Option<(String, String)> {
+  let Expr::String(name) = name else {
+    return None;
+  };
+  match type_name {
+    "Country" => crate::functions::country_data::record_display_name(name)
+      .map(|label| (label.to_string(), "country".to_string())),
     _ => None,
-  })
+  }
 }
 
 /// Parse an EntityStore expression and return the internal representation.
