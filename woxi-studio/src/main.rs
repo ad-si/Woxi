@@ -8237,7 +8237,7 @@ fn instantiate_stored_manipulate_after(
     }
   }
   manipulate::trace_evaluation(&statements[0]);
-  let expr = woxi::interpret_to_expr(&statements[0]).ok()?;
+  let expr = woxi::evaluate_parsed_expr(parsed_source?).ok()?;
   // A spec the live source cannot resolve — a control bounded by symbols
   // the notebook never defines (`{{x, 70}, minx, maxx}`) — is rebuilt from
   // the dump, whose "Specifications" hold the values the widget had.

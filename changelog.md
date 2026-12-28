@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- Large source text parses about four times faster, and Woxi Studio no longer
+    parses a stored `Manipulate` and its `Initialization` repeatedly while
+    opening a notebook: one with 650 kB of code opens in seconds instead of
+    half a minute.
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)

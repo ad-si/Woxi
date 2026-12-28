@@ -1208,13 +1208,13 @@ RuleReplaceSuffix = { ("//." | "/.") ~ (&HasRuleOperator ~ ReplacementRule | Lis
 // semicolon — e.g. `f[a (* end of For[ *); b]` — would otherwise derail the
 // scan and make the whole expression unparseable.  Listed first in every
 // alternation so `(*` is never mistaken for a parenthesis group.
-ScanComment = @{ "(*" ~ (ScanComment | (!"(*" ~ !"*)" ~ ANY))* ~ "*)" }
+ScanComment = @{ "(*" ~ (!("(*" | "*)") ~ ANY)* ~ (ScanComment ~ (!("(*" | "*)") ~ ANY)*)* ~ "*)" }
 // String literals must be skipped by the balanced scans for the same reason:
 // a quoted `"]"` or `"(*"` is data, not structure.  The escape branch matters
 // because `"\""` is a two-character escape whose second character would
 // otherwise close the literal early and leave the rest of the scan reading
 // code as string content.
-ScanString = @{ "\"" ~ ("\\" ~ ANY | !"\"" ~ ANY)* ~ "\"" }
+ScanString = @{ "\"" ~ (!("\"" | "\\") ~ ANY)* ~ ("\\" ~ ANY ~ (!("\"" | "\\") ~ ANY)*)* ~ "\"" }
 // The Term chain used after an infix Operator: an optional leading sign,
 // a Term, then the usual postfix suffixes. Shared by ListItemRule and
 // FunctionArgRule below so `(pattern -> replacement) &` can chain a
@@ -1233,7 +1233,12 @@ RuleOperatorTerm = _{
 // COMMENT rules between every two characters, which made the repeated scans
 // of a nested data literal the bulk of its parse time. They are only ever
 // used as lookaheads, so the tokens an atomic rule produces are discarded.
-NestedContent = @{ (
+// Each scan alternates between a run of ordinary characters and one group,
+// comment, string or special character. pest compiles a run written exactly as
+// `(!("a" | "b") ~ ANY)*` in an atomic rule to one `skip_until` loop, which is
+// far cheaper than trying every alternative at every character — and these
+// scans read the same text once per enclosing group.
+NestedContent = @{ (!("<|" | "|>" | "{" | "}" | "[" | "]" | "(" | ")" | "\u{27E6}" | "\u{27E7}" | "\u{301A}" | "\u{301B}" | "\"") ~ ANY)* ~ ((
     ScanComment
   | BalancedAssociation
   | BalancedBraces
@@ -1244,8 +1249,7 @@ NestedContent = @{ (
   | "\u{27E6}" ~ NestedContent ~ "\u{27E7}"
   | "\u{301A}" ~ NestedContent ~ "\u{301B}"
   | ScanString
-  | !("<|" | "|>" | "{" | "}" | "[" | "]" | "(" | ")" | "\u{27E6}" | "\u{27E7}" | "\u{301A}" | "\u{301B}" | "\"") ~ ANY
-)* }
+) ~ (!("<|" | "|>" | "{" | "}" | "[" | "]" | "(" | ")" | "\u{27E6}" | "\u{27E7}" | "\u{301A}" | "\u{301B}" | "\"") ~ ANY)*)* }
 // A whole balanced group, as a zero-width, linear scan.  Used as a positive
 // guard in front of every rule that parses a group's contents: a PEG has no
 // way to remember that the group turned out to be unclosed, so without the
@@ -1259,7 +1263,7 @@ BalancedParens      = _{ "(" ~ NestedContent ~ ")" }
 // first: in `x /. a -> b` the rule is the replacement's right operand, so the
 // argument is an ordinary expression and trying it as a rule first only
 // parses `x` twice.
-HasLeadingRuleOperator = @{ (
+HasLeadingRuleOperator = @{ (!("->" | ":>" | "\\[Rule]" | "\u{F522}" | "\\[RuleDelayed]" | "\u{F51F}" | "<->" | "/" | "<|" | "|>" | "{" | "}" | "," | "[" | "]" | "(" | ")" | "\u{27E6}" | "\u{27E7}" | "\u{301A}" | "\u{301B}" | "\"") ~ ANY)* ~ ((
     ScanComment
   | BalancedAssociation
   | BalancedBraces
@@ -1270,8 +1274,8 @@ HasLeadingRuleOperator = @{ (
   | ScanString
   | "<->"
   | !("->" | ":>" | "\\[Rule]" | "\u{F522}" | "\\[RuleDelayed]" | "\u{F51F}" | "//." | "/." ~ !ASCII_DIGIT | "<|" | "|>" | "}" | "," | "]" | ")" | "\u{27E7}" | "\u{301B}" | "\"") ~ ANY
-)* ~ ("->" | ":>" | "\\[Rule]" | "\u{F522}" | "\\[RuleDelayed]" | "\u{F51F}") }
-HasRuleOperator = @{ (
+) ~ (!("->" | ":>" | "\\[Rule]" | "\u{F522}" | "\\[RuleDelayed]" | "\u{F51F}" | "<->" | "/" | "<|" | "|>" | "{" | "}" | "," | "[" | "]" | "(" | ")" | "\u{27E6}" | "\u{27E7}" | "\u{301A}" | "\u{301B}" | "\"") ~ ANY)*)* ~ ("->" | ":>" | "\\[Rule]" | "\u{F522}" | "\\[RuleDelayed]" | "\u{F51F}") }
+HasRuleOperator = @{ (!("->" | ":>" | "\\[Rule]" | "\u{F522}" | "\\[RuleDelayed]" | "\u{F51F}" | "<->" | "<|" | "|>" | "{" | "}" | "," | "[" | "]" | "(" | ")" | "\u{27E6}" | "\u{27E7}" | "\u{301A}" | "\u{301B}" | "\"") ~ ANY)* ~ ((
     ScanComment
   | BalancedAssociation
   | BalancedBraces
@@ -1282,10 +1286,10 @@ HasRuleOperator = @{ (
   | ScanString
   | "<->"                       // skip TwoWayRule (don't match its "->" substring as a rule operator)
   | !("->" | ":>" | "\\[Rule]" | "\u{F522}" | "\\[RuleDelayed]" | "\u{F51F}" | "<|" | "|>" | "}" | "," | "]" | ")" | "\u{27E7}" | "\u{301B}" | "\"") ~ ANY
-)* ~ ("->" | ":>" | "\\[Rule]" | "\u{F522}" | "\\[RuleDelayed]" | "\u{F51F}") }
+) ~ (!("->" | ":>" | "\\[Rule]" | "\u{F522}" | "\\[RuleDelayed]" | "\u{F51F}" | "<->" | "<|" | "|>" | "{" | "}" | "," | "[" | "]" | "(" | ")" | "\u{27E6}" | "\u{27E7}" | "\u{301A}" | "\u{301B}" | "\"") ~ ANY)*)* ~ ("->" | ":>" | "\\[Rule]" | "\u{F522}" | "\\[RuleDelayed]" | "\u{F51F}") }
 // Scan forward looking for ; (compound separator, not ;;) at the current nesting depth.
 // Used as a zero-width lookahead to avoid expensive CompoundExpression backtracking.
-HasSemicolon = @{ (
+HasSemicolon = @{ (!(";" | "<|" | "|>" | "{" | "}" | "," | "[" | "]" | "(" | ")" | "\u{27E6}" | "\u{27E7}" | "\u{301A}" | "\u{301B}" | "\"") ~ ANY)* ~ ((
     ScanComment
   | ";;" ~ !(";" | "=")         // skip ;; span separators
   | BalancedAssociation
@@ -1296,7 +1300,7 @@ HasSemicolon = @{ (
   | "\u{301A}" ~ NestedContent ~ "\u{301B}"
   | ScanString
   | !(";" | "<|" | "|>" | "}" | "," | "]" | ")" | "\u{27E7}" | "\u{301B}" | "\"") ~ ANY
-)* ~ ";" ~ !";" }
+) ~ (!(";" | "<|" | "|>" | "{" | "}" | "," | "[" | "]" | "(" | ")" | "\u{27E6}" | "\u{27E7}" | "\u{301A}" | "\u{301B}" | "\"") ~ ANY)*)* ~ ";" ~ !";" }
 // A bare number that ends its item is read directly: data literals (an
 // `Image[…]`, a table of coordinates) are long runs of them, and going
 // through `Expression` tries every operand form and lookahead first.

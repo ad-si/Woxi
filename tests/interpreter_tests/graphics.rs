@@ -68600,6 +68600,33 @@ mod manipulate {
     assert_eq!(result, "x^2");
   }
 
+  /// Regression: which controls an `Initialization` reads is looked up in
+  /// the code as already parsed. It used to be formatted and parsed again
+  /// for every control, so opening a notebook with several sliders and a
+  /// large Initialization took half a minute.
+  #[test]
+  fn initialization_is_not_reparsed_for_every_control() {
+    let table = (0..3000)
+      .map(|i| format!("{{q[{i}] u, {i}.5 (u + 1)}}"))
+      .collect::<Vec<_>>()
+      .join(", ");
+    let run = |controls: usize| {
+      let specs = (0..controls)
+        .map(|i| format!("{{{{c{i}, {i}}}, 0, 50}}, "))
+        .collect::<Vec<_>>()
+        .concat();
+      let code = format!(
+        "Manipulate[c0, {specs}Initialization :> \
+         (rows[u_] := {{{table}}}; seen = c0 + 7)]; seen"
+      );
+      let start = std::time::Instant::now();
+      assert_eq!(interpret(&code).unwrap(), "7");
+      start.elapsed()
+    };
+    let (one, many) = (run(1), run(30));
+    assert!(many < one * 5, "1 control: {one:?}, 30 controls: {many:?}");
+  }
+
   /// Regression: a variable spec's bound (`Length[func]`) that references a
   /// symbol only `Initialization :> …` defines must still resolve, even
   /// though the spec appears earlier in the argument list than the
