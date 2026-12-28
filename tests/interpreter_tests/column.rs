@@ -2355,6 +2355,51 @@ mod text_display_face {
     assert!(!out.contains("Hyperlegible Mono"), "{out}");
   }
 
+  /// Regression: a `Column` item broken to the full width of a sized
+  /// `Pane` left the column (which sets its items in from either side)
+  /// wider than the pane, so it was shifted past the pane's left edge and
+  /// its longest line cut off at the right one.
+  #[test]
+  fn sized_pane_breaks_column_items_to_fit_the_column_inset() {
+    clear_state();
+    let prose = "\"One small spoon holds about as much as a few drops from \
+                 an eyedropper would hold.\"";
+    let picture = "Graphics[Disk[], ImageSize -> {112., 75.}]";
+    for item in [
+      format!("Text[{prose}]"),
+      format!("Style[{prose}, 20]"),
+      format!("Text[Style[{prose}, 16]]"),
+    ] {
+      for heads in [String::new(), format!("{picture}, ")] {
+        for width in [200, 300] {
+          let pane = format!(
+            "Pane[Column[{{Text[\"a\"], {heads}{item}}}], {{{width}, 300}}, \
+             Alignment -> {{Center, Center}}]"
+          );
+          let exported =
+            interpret(&format!("ExportString[{pane}, \"SVG\"]")).unwrap();
+          let shown = interpret_with_stdout(&pane).unwrap().graphics.unwrap();
+          for svg in [exported, shown] {
+            let at = svg.find("<g transform=\"translate(").unwrap();
+            let x: f64 = svg[at + 24..]
+              .split([' ', ','])
+              .next()
+              .unwrap()
+              .parse()
+              .unwrap();
+            assert!(x >= 0.0, "{pane}: shifted to {x}\n{svg}");
+            // No item is wider than the pane.
+            for inner in svg.split("<svg x=\"").skip(1) {
+              let w = &inner[inner.find(" width=\"").unwrap() + 8..];
+              let w: f64 = w[..w.find('"').unwrap()].parse().unwrap();
+              assert!(w <= f64::from(width), "{pane}: {w}\n{svg}");
+            }
+          }
+        }
+      }
+    }
+  }
+
   /// An arbitrary-precision real in a `Text` row is measured by the digits
   /// of its precision, not by the longer mantissa and backtick marker of
   /// its OutputForm: a label that runs past a sized `Pane` moves the number

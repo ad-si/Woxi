@@ -59962,17 +59962,24 @@ pub fn flush_layout_cell_svg(item: &Expr, svg: String) -> String {
   if !is_inset_text_column(core) || layout_has_option(core, "Background") {
     return svg;
   }
-  let (w, h) = parse_svg_wh(&svg);
+  without_column_side_margins(&svg).unwrap_or(svg)
+}
+
+/// `svg`, the picture of a `Column` of text drawn on its own, with the
+/// blank margin it leaves at each side of its lines cut off; `None` when
+/// it is no picture wider than those margins.
+fn without_column_side_margins(svg: &str) -> Option<String> {
+  let (w, h) = parse_svg_wh(svg);
   let m = COLUMN_TEXT_SIDE_MARGIN;
   if !svg.starts_with("<svg") || w <= 2.0 * m || h <= 0.0 {
-    return svg;
+    return None;
   }
   let inner_w = w - 2.0 * m;
-  format!(
+  Some(format!(
     "<svg width=\"{inner_w}\" height=\"{h}\" viewBox=\"0 0 {inner_w} {h}\" \
      xmlns=\"http://www.w3.org/2000/svg\" overflow=\"visible\">\
      <g transform=\"translate(-{m},0)\">{svg}</g></svg>"
-  )
+  ))
 }
 
 /// Whether the layout call under the style wrappers of `item` carries the
@@ -60113,7 +60120,7 @@ fn column_layout_svg(
     Text(Expr, bool),
   }
 
-  let cells: Vec<Cell> = items
+  let mut cells: Vec<Cell> = items
     .iter()
     .enumerate()
     .map(|(i, item)| {
@@ -60240,6 +60247,25 @@ fn column_layout_svg(
     })
     .collect();
   let own_inset = |i: usize| inset_columns[i];
+  // A column that also stacks a picture sets its text flush with the
+  // picture's edge (see `stretched_width`): a nested `Column` of text then
+  // drops the margins it keeps beside its lines on its own too, as it does
+  // among the pictures of a `Grid` (see `flush_layout_cell_svg`).
+  let stacks_picture = cells
+    .iter()
+    .enumerate()
+    .any(|(i, c)| matches!(c, Cell::Svg { .. }) && !text_layout(i));
+  if stacks_picture {
+    for (i, cell) in cells.iter_mut().enumerate() {
+      if own_inset(i)
+        && let Cell::Svg { svg, width, .. } = cell
+        && let Some(flush) = without_column_side_margins(svg)
+      {
+        *svg = flush;
+        *width -= 2.0 * COLUMN_TEXT_SIDE_MARGIN;
+      }
+    }
+  }
   let col_width: f64 = cells
     .iter()
     .enumerate()
@@ -60310,10 +60336,6 @@ fn column_layout_svg(
   // An item drawn with the blank margin of a text line (see `text_layouts`)
   // fills the column between those margins, not over them.
   // (A column that also stacks a picture drops those margins.)
-  let stacks_picture = cells
-    .iter()
-    .enumerate()
-    .any(|(i, c)| matches!(c, Cell::Svg { .. }) && !text_layout(i));
   let stretched_width = |i: usize| {
     if text_layout(i) && !stacks_picture {
       col_width - 2.0 * edge_pad

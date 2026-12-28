@@ -6452,10 +6452,21 @@ baseline-shift=\"sub\" font-size=\"70%\">max</tspan>"
         r#"ExportString[Pane[TraditionalForm[Column[{Style["one two three four five six seven eight nine ten", 12], x^2}]], {100, 200}], "SVG"]"#,
       )
       .unwrap();
-      for line in ["one two three", "four five six", "seven eight", "nine ten"]
-      {
+      // The column sets its lines in from either side, so they break in
+      // what room that leaves inside the pane, and the column fits it.
+      for line in [
+        "one two",
+        "three four",
+        "five six",
+        "seven eight",
+        "nine ten",
+      ] {
         assert!(svg.contains(&format!(">{line}</text>")), "{line}: {svg}");
       }
+      let inner = &svg[svg.find("<svg x=\"").unwrap()..];
+      let w = &inner[inner.find(" width=\"").unwrap() + 8..];
+      let w: f64 = w[..w.find('"').unwrap()].parse().unwrap();
+      assert!(w <= 100.0, "the column fits the pane: {svg}");
       assert!(svg.contains(">x</text>"), "the formula is kept: {svg}");
     }
 

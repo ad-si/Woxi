@@ -14956,6 +14956,15 @@ lines whole inside the Pane, which points to a smaller text size or tighter
 row spacing for `Text` output. Not measured against `wolframscript` yet
 (e.g. with `Rasterize[Text[Column[{"a", "b"}]], "RasterSize"]`).
 
+## Indent of the continuation lines of a wrapped `Text` string (unverified)
+
+When a long `Text["…"]` item of a `Column` breaks at the width of a sized
+`Pane`, published Wolfram front-end snapshots set the second and later lines
+about 10 points further right than the first. Woxi starts every line at the
+same left edge. Not measured against `wolframscript` yet, so the exact indent
+(an em of the text? a fixed number of points?) and whether a bare string or a
+`Row` gets it too are unknown.
+
 ## Machine values whose last digits differ
 
 Woxi computes these to (or within an ulp of) the correctly rounded value,
