@@ -14379,6 +14379,40 @@ mod tests {
     assert!(shown.contains("text: \"1\""), "{shown}");
   }
 
+  /// A label written as a `Column` of text after a checkbox in one `Row`
+  /// stays on the checkbox's line, like a plain string or `Style` would.
+  #[test]
+  fn text_column_after_a_control_joins_its_row() {
+    let code = r#"Manipulate[
+      If[a, x, y],
+      Row[{Control[{{a, False, ""}, {True, False}}], Spacer[5],
+        Column[{"two\nlines"}, ItemSize -> 13]}],
+      Row[{Control[{{b, False, ""}, {True, False}}], Spacer[5],
+        Column[{Style["red", Red], "text"}]}],
+      Row[{Control[{{c, False, ""}, {True, False}}], Spacer[5],
+        Style["plain", Blue]}]
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    let headings: Vec<usize> = state
+      .controls
+      .iter()
+      .enumerate()
+      .filter(|(_, c)| matches!(c, ControlState::Heading { .. }))
+      .map(|(i, _)| i)
+      .collect();
+    assert_eq!(headings.len(), 3, "{:?}", state.controls);
+    for i in headings {
+      assert!(
+        state.joins_previous_control(i),
+        "heading {i} should join its checkbox: {:?}",
+        state.controls[i]
+      );
+    }
+  }
+
   /// A control a `Grid` row places after a `SpanFromAbove` cell is drawn
   /// in the grid's second column: it starts a line of its own, but skips
   /// the first column (leaving room as wide as the control above it there)
