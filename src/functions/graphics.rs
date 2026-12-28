@@ -59869,6 +59869,15 @@ pub(crate) fn one_line_text_row(expr: &Expr) -> Option<bool> {
       }
       // A list of text atoms is written out in braces on the same line.
       Expr::List(items) => items.iter().all(is_text_atom),
+      // An inert call of text atoms (`P[A]`, `f[x, 2]`), whose head is no
+      // built-in that could stack, box or draw its arguments, is written
+      // out as its head and bracketed arguments on the same line.
+      Expr::FunctionCall { name, args }
+        if !args.is_empty()
+          && !crate::evaluator::functions::is_builtin_symbol(name) =>
+      {
+        args.iter().all(is_text_atom)
+      }
       // A `Row` of text atoms set among the others (`Row[{n, " = ",
       // Row[parts, " + "]}]`) runs on in the same line.
       Expr::FunctionCall { name, args } if name == "Row" => is_text_row(args),

@@ -2873,6 +2873,33 @@ mod typeset_row_items_in_text_face {
     }
   }
 
+  /// Regression: an inert call of text atoms (`P[A]`, `f[x, 2]`) typesets
+  /// on one line like its head and arguments written out, so a framed
+  /// column of `Text[TraditionalForm[Row[…]]]` items holding one gives that
+  /// row the text line pitch of the plain rows instead of a taller padded
+  /// picture box.
+  #[test]
+  fn rows_with_inert_calls_stack_like_plain_text_rows() {
+    clear_state();
+    for (call, plain) in [("P[A]", "\"PA\""), ("f[x, 2]", "\"fx2\"")] {
+      for frame in ["", ", Frame -> All"] {
+        let with_call = interpret(&format!(
+          r#"ExportString[Column[{{Text[TraditionalForm[Row[{{{call}, " = ", 0.7}}]]], Text[TraditionalForm[Row[{{"cells: ", 12}}]]]}}{frame}], "SVG"]"#
+        ))
+        .unwrap();
+        let bare = interpret(&format!(
+          r#"ExportString[Column[{{Text[TraditionalForm[Row[{{{plain}, " = ", 0.7}}]]], Text[TraditionalForm[Row[{{"cells: ", 12}}]]]}}{frame}], "SVG"]"#
+        ))
+        .unwrap();
+        assert_eq!(
+          root_height(&with_call),
+          root_height(&bare),
+          "{call}{frame}: {with_call}"
+        );
+      }
+    }
+  }
+
   /// Regression: `TraditionalForm[Column[{Row[…], …}]]` pushes the form
   /// onto each row item (`Row[{"x: ", TraditionalForm[12]}]`). Such a row
   /// is still one line of text, so the column stacks it at the pitch of the
