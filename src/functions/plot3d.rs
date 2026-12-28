@@ -1316,7 +1316,10 @@ fn front_outline_edges(
           break;
         }
         let (ki, kj) = (ei / 3, ej / 3);
-        if ki == kj || t1.min(s1) - t0.max(s0) <= tol {
+        if ki == kj
+          || t1.min(s1) - t0.max(s0) <= tol
+          || hidden_under(&verts[ki], &tris[ki], &verts[kj], &tris[kj])
+        {
           continue;
         }
         shared[ei] = true;
@@ -1378,6 +1381,26 @@ fn front_outline_edges(
     front[index] = inward * toward < 0.0;
   }
   front
+}
+
+/// Whether one of two faces meeting along a line is a face that was left
+/// fully transparent because it lies under a translucent face in its
+/// plane (see `hide_covered_coincident_faces`), and the other is a visible
+/// face in that plane. The hidden face is no part of the surface the
+/// visible one belongs to: joined across the diagonal of the face on top,
+/// the solid it belongs to would be merged with that face, and a rim of
+/// the face would make every edge of the solid count as a visible rim,
+/// drawn over the solid's own front.
+fn hidden_under(
+  a: &[Point3D; 3],
+  ta: &Triangle,
+  b: &[Point3D; 3],
+  tb: &Triangle,
+) -> bool {
+  if (ta.opacity > 0.0) == (tb.opacity > 0.0) {
+    return false;
+  }
+  coplanar(a, b, 0.0)
 }
 
 /// Longest stretch, in pixels, of a face's outline edge that is placed in
@@ -1626,7 +1649,15 @@ fn line_draw_bounds(
   let margin = 0.002 * (hi.0 - lo.0).max(hi.1 - lo.1);
   let scene_extent = scene_extent(verts);
   // How far inside the triangle a point lies on screen (negative outside).
-  let depth_inside = |t: &[(f64, f64); 3], (x, y): (f64, f64)| {
+  // A point just across an internal cut of a polygon's triangulation lies
+  // inside the polygon, in the triangle on the other side of the cut: the
+  // cut is no rim, so only the polygon's outline sides measure it there.
+  // Otherwise a line seen right along the diagonal of a face in front of
+  // it would find one half of the face beside it rather than over it, and
+  // be lifted over the whole face.
+  let near_cut = halo.max(margin);
+  let depth_inside = |k: usize, (x, y): (f64, f64)| {
+    let t = &tris[k].projected;
     let side = |a: (f64, f64), b: (f64, f64)| {
       let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
       ((b.0 - a.0) * (y - a.1) - (b.1 - a.1) * (x - a.0)) / len.max(1e-300)
@@ -1634,7 +1665,32 @@ fn line_draw_bounds(
     let s = [side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0])];
     let lo = s.iter().copied().fold(f64::MAX, f64::min);
     let hi = s.iter().copied().fold(f64::MIN, f64::max);
-    lo.max(-hi)
+    let inset = lo.max(-hi);
+    if !tris[k].polygon || tris[k].boundary == [true; 3] || inset >= 0.0 {
+      return inset;
+    }
+    // Orient the sides so that inside is positive on each.
+    let area = (t[1].0 - t[0].0) * (t[2].1 - t[0].1)
+      - (t[2].0 - t[0].0) * (t[1].1 - t[0].1);
+    let sign = if area < 0.0 { -1.0 } else { 1.0 };
+    let mut across_cut = false;
+    let mut rim = f64::MAX;
+    for (e, &v) in s.iter().enumerate() {
+      let v = sign * v;
+      if !tris[k].boundary[e] && v < 0.0 {
+        if v < -near_cut {
+          return inset;
+        }
+        across_cut = true;
+      } else {
+        rim = rim.min(v);
+      }
+    }
+    if across_cut && rim < f64::MAX {
+      rim
+    } else {
+      inset
+    }
   };
   segs
     .iter()
@@ -1728,7 +1784,7 @@ fn line_draw_bounds(
           if k < reached && (floor.is_none_or(|f| k < f) || k >= first_front) {
             continue;
           }
-          let inset = depth_inside(&tris[k].projected, pm);
+          let inset = depth_inside(k, pm);
           let v = &verts[k];
           let mut n = triangle_normal(v[0], v[1], v[2]);
           let view = toward_viewer(v[0]);
