@@ -2,53 +2,53 @@
 source: tests/interpreter_tests/graphics.rs
 expression: "export_svg(r#\"BarChart[{5, 9, 24}, ChartLabels -> Placed[{\"Anna\", \"Ben\", \"Carl\"}, Above]]\"#)"
 ---
-<svg width="360" height="217" viewBox="0 0 3600 2170" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
-<rect x="0" y="0" width="3600" height="2170" opacity="1" fill="#FFFFFF" stroke="none"/>
-<rect x="207" y="1681" width="1029" height="413" opacity="1" fill="#FFD540" stroke="#000000" stroke-opacity="0.66" stroke-width="7.5"><title>5</title></rect>
-<rect x="1347" y="1351" width="1029" height="743" opacity="1" fill="#FFD540" stroke="#000000" stroke-opacity="0.66" stroke-width="7.5"><title>9</title></rect>
-<rect x="2487" y="112" width="1030" height="1982" opacity="1" fill="#FFD540" stroke="#000000" stroke-opacity="0.66" stroke-width="7.5"><title>24</title></rect>
-<line x1="141.0" y1="2095.0" x2="3518.0" y2="2095.0" stroke="#666666" stroke-width="2"/>
-<line x1="141.0" y1="5.0" x2="141.0" y2="2095.0" stroke="#666666" stroke-width="2"/>
-<line x1="141.0" y1="2012.4" x2="165.0" y2="2012.4" stroke="#666666" stroke-width="2"/>
-<line x1="141.0" y1="1929.7" x2="165.0" y2="1929.7" stroke="#666666" stroke-width="2"/>
-<line x1="141.0" y1="1847.1" x2="165.0" y2="1847.1" stroke="#666666" stroke-width="2"/>
-<line x1="141.0" y1="1764.4" x2="165.0" y2="1764.4" stroke="#666666" stroke-width="2"/>
-<line x1="141.0" y1="1599.2" x2="165.0" y2="1599.2" stroke="#666666" stroke-width="2"/>
-<line x1="141.0" y1="1516.5" x2="165.0" y2="1516.5" stroke="#666666" stroke-width="2"/>
-<line x1="141.0" y1="1433.9" x2="165.0" y2="1433.9" stroke="#666666" stroke-width="2"/>
-<line x1="141.0" y1="1351.2" x2="165.0" y2="1351.2" stroke="#666666" stroke-width="2"/>
-<line x1="141.0" y1="1186.0" x2="165.0" y2="1186.0" stroke="#666666" stroke-width="2"/>
-<line x1="141.0" y1="1103.3" x2="165.0" y2="1103.3" stroke="#666666" stroke-width="2"/>
-<line x1="141.0" y1="1020.7" x2="165.0" y2="1020.7" stroke="#666666" stroke-width="2"/>
-<line x1="141.0" y1="938.0" x2="165.0" y2="938.0" stroke="#666666" stroke-width="2"/>
-<line x1="141.0" y1="772.8" x2="165.0" y2="772.8" stroke="#666666" stroke-width="2"/>
-<line x1="141.0" y1="690.1" x2="165.0" y2="690.1" stroke="#666666" stroke-width="2"/>
-<line x1="141.0" y1="607.5" x2="165.0" y2="607.5" stroke="#666666" stroke-width="2"/>
-<line x1="141.0" y1="524.8" x2="165.0" y2="524.8" stroke="#666666" stroke-width="2"/>
-<line x1="141.0" y1="359.6" x2="165.0" y2="359.6" stroke="#666666" stroke-width="2"/>
-<line x1="141.0" y1="276.9" x2="165.0" y2="276.9" stroke="#666666" stroke-width="2"/>
-<line x1="141.0" y1="194.3" x2="165.0" y2="194.3" stroke="#666666" stroke-width="2"/>
-<line x1="141.0" y1="111.6" x2="165.0" y2="111.6" stroke="#666666" stroke-width="2"/>
-<line x1="141.0" y1="2095.0" x2="181.0" y2="2095.0" stroke="#666666" stroke-width="2"/>
-<text x="116.7" y="2129.7" text-anchor="end" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">0</text>
-<line x1="141.0" y1="1681.8" x2="181.0" y2="1681.8" stroke="#666666" stroke-width="2"/>
-<text x="116.7" y="1716.5" text-anchor="end" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">5</text>
-<line x1="141.0" y1="1268.6" x2="181.0" y2="1268.6" stroke="#666666" stroke-width="2"/>
-<text x="116.7" y="1303.3" text-anchor="end" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">10</text>
-<line x1="141.0" y1="855.4" x2="181.0" y2="855.4" stroke="#666666" stroke-width="2"/>
-<text x="116.7" y="890.1" text-anchor="end" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">15</text>
-<line x1="141.0" y1="442.2" x2="181.0" y2="442.2" stroke="#666666" stroke-width="2"/>
-<text x="116.7" y="476.9" text-anchor="end" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">20</text>
-<line x1="141.0" y1="29.0" x2="181.0" y2="29.0" stroke="#666666" stroke-width="2"/>
-<text x="116.7" y="63.7" text-anchor="end" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">25</text>
-<line x1="3518.0" y1="2095.0" x2="3585.5" y2="2095.0" stroke="#666666" stroke-width="5"/>
-<line x1="207.2" y1="2095.0" x2="207.2" y2="2155.0" stroke="#666666" stroke-width="5"/>
-<line x1="3518.0" y1="2095.0" x2="3518.0" y2="2155.0" stroke="#666666" stroke-width="5"/>
-<line x1="1347.9" y1="2095.0" x2="1347.9" y2="2135.0" stroke="#666666" stroke-width="5"/>
-<line x1="1236.6" y1="2095.0" x2="1236.6" y2="2135.0" stroke="#666666" stroke-width="5"/>
-<line x1="2488.6" y1="2095.0" x2="2488.6" y2="2135.0" stroke="#666666" stroke-width="5"/>
-<line x1="2377.3" y1="2095.0" x2="2377.3" y2="2135.0" stroke="#666666" stroke-width="5"/>
-<text x="721.9" y="1631.8" text-anchor="middle" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#333">Anna</text>
-<text x="1862.6" y="1301.2" text-anchor="middle" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#333">Ben</text>
-<text x="3003.3" y="61.6" text-anchor="middle" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#333">Carl</text>
+<svg width="360" height="219" viewBox="0 0 3600 2190" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
+<rect x="0" y="0" width="3600" height="2190" opacity="1" fill="#FFFFFF" stroke="none"/>
+<rect x="207" y="1701" width="1029" height="413" opacity="1" fill="#FFD540" stroke="#000000" stroke-opacity="0.66" stroke-width="7.5"><title>5</title></rect>
+<rect x="1347" y="1371" width="1029" height="743" opacity="1" fill="#FFD540" stroke="#000000" stroke-opacity="0.66" stroke-width="7.5"><title>9</title></rect>
+<rect x="2487" y="131" width="1030" height="1983" opacity="1" fill="#FFD540" stroke="#000000" stroke-opacity="0.66" stroke-width="7.5"><title>24</title></rect>
+<line x1="141.0" y1="2115.0" x2="3518.0" y2="2115.0" stroke="#666666" stroke-width="2"/>
+<line x1="141.0" y1="24.0" x2="141.0" y2="2115.0" stroke="#666666" stroke-width="2"/>
+<line x1="141.0" y1="2032.3" x2="165.0" y2="2032.3" stroke="#666666" stroke-width="2"/>
+<line x1="141.0" y1="1949.6" x2="165.0" y2="1949.6" stroke="#666666" stroke-width="2"/>
+<line x1="141.0" y1="1867.0" x2="165.0" y2="1867.0" stroke="#666666" stroke-width="2"/>
+<line x1="141.0" y1="1784.3" x2="165.0" y2="1784.3" stroke="#666666" stroke-width="2"/>
+<line x1="141.0" y1="1618.9" x2="165.0" y2="1618.9" stroke="#666666" stroke-width="2"/>
+<line x1="141.0" y1="1536.2" x2="165.0" y2="1536.2" stroke="#666666" stroke-width="2"/>
+<line x1="141.0" y1="1453.6" x2="165.0" y2="1453.6" stroke="#666666" stroke-width="2"/>
+<line x1="141.0" y1="1370.9" x2="165.0" y2="1370.9" stroke="#666666" stroke-width="2"/>
+<line x1="141.0" y1="1205.5" x2="165.0" y2="1205.5" stroke="#666666" stroke-width="2"/>
+<line x1="141.0" y1="1122.8" x2="165.0" y2="1122.8" stroke="#666666" stroke-width="2"/>
+<line x1="141.0" y1="1040.2" x2="165.0" y2="1040.2" stroke="#666666" stroke-width="2"/>
+<line x1="141.0" y1="957.5" x2="165.0" y2="957.5" stroke="#666666" stroke-width="2"/>
+<line x1="141.0" y1="792.1" x2="165.0" y2="792.1" stroke="#666666" stroke-width="2"/>
+<line x1="141.0" y1="709.4" x2="165.0" y2="709.4" stroke="#666666" stroke-width="2"/>
+<line x1="141.0" y1="626.8" x2="165.0" y2="626.8" stroke="#666666" stroke-width="2"/>
+<line x1="141.0" y1="544.1" x2="165.0" y2="544.1" stroke="#666666" stroke-width="2"/>
+<line x1="141.0" y1="378.7" x2="165.0" y2="378.7" stroke="#666666" stroke-width="2"/>
+<line x1="141.0" y1="296.0" x2="165.0" y2="296.0" stroke="#666666" stroke-width="2"/>
+<line x1="141.0" y1="213.4" x2="165.0" y2="213.4" stroke="#666666" stroke-width="2"/>
+<line x1="141.0" y1="130.7" x2="165.0" y2="130.7" stroke="#666666" stroke-width="2"/>
+<line x1="141.0" y1="2115.0" x2="181.0" y2="2115.0" stroke="#666666" stroke-width="2"/>
+<text x="116.7" y="2149.7" text-anchor="end" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">0</text>
+<line x1="141.0" y1="1701.6" x2="181.0" y2="1701.6" stroke="#666666" stroke-width="2"/>
+<text x="116.7" y="1736.3" text-anchor="end" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">5</text>
+<line x1="141.0" y1="1288.2" x2="181.0" y2="1288.2" stroke="#666666" stroke-width="2"/>
+<text x="116.7" y="1322.9" text-anchor="end" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">10</text>
+<line x1="141.0" y1="874.8" x2="181.0" y2="874.8" stroke="#666666" stroke-width="2"/>
+<text x="116.7" y="909.5" text-anchor="end" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">15</text>
+<line x1="141.0" y1="461.4" x2="181.0" y2="461.4" stroke="#666666" stroke-width="2"/>
+<text x="116.7" y="496.1" text-anchor="end" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">20</text>
+<line x1="141.0" y1="48.0" x2="181.0" y2="48.0" stroke="#666666" stroke-width="2"/>
+<text x="116.7" y="82.7" text-anchor="end" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">25</text>
+<line x1="3518.0" y1="2115.0" x2="3585.5" y2="2115.0" stroke="#666666" stroke-width="5"/>
+<line x1="207.2" y1="2115.0" x2="207.2" y2="2175.0" stroke="#666666" stroke-width="5"/>
+<line x1="3518.0" y1="2115.0" x2="3518.0" y2="2175.0" stroke="#666666" stroke-width="5"/>
+<line x1="1347.9" y1="2115.0" x2="1347.9" y2="2155.0" stroke="#666666" stroke-width="5"/>
+<line x1="1236.6" y1="2115.0" x2="1236.6" y2="2155.0" stroke="#666666" stroke-width="5"/>
+<line x1="2488.6" y1="2115.0" x2="2488.6" y2="2155.0" stroke="#666666" stroke-width="5"/>
+<line x1="2377.3" y1="2115.0" x2="2377.3" y2="2155.0" stroke="#666666" stroke-width="5"/>
+<text x="721.9" y="1651.6" text-anchor="middle" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#333">Anna</text>
+<text x="1862.6" y="1320.9" text-anchor="middle" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#333">Ben</text>
+<text x="3003.3" y="80.7" text-anchor="middle" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#333">Carl</text>
 </svg>
