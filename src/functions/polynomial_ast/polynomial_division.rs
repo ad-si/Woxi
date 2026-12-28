@@ -245,7 +245,10 @@ pub(super) fn is_polynomial_in(
 
 /// Whether the rational function `e` keeps a denominator in `var`. Only one
 /// written with a reciprocal is put over a common denominator to see.
-fn has_denominator_in(e: &Expr, var: &str) -> Result<bool, InterpreterError> {
+pub(super) fn has_denominator_in(
+  e: &Expr,
+  var: &str,
+) -> Result<bool, InterpreterError> {
   fn has_reciprocal(e: &Expr, var: &str) -> bool {
     let reciprocal = match e {
       Expr::BinaryOp {

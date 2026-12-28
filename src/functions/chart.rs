@@ -526,6 +526,14 @@ fn inline_graphic_segments(expr: &Expr) -> Option<Vec<LabelSegment>> {
   walk(expr, None, &mut out).then_some(out)
 }
 
+/// The lines of a title laid out by [`StyledLabel::aligned_title`]: the
+/// `text-anchor` and `x` of the `<text>` element and the markup it holds.
+pub(crate) struct AlignedTitle {
+  pub anchor: &'static str,
+  pub x: f64,
+  pub body: String,
+}
+
 impl StyledLabel {
   /// The label as SVG `<text>` content.
   pub(crate) fn svg(&self) -> String {
@@ -615,6 +623,51 @@ impl StyledLabel {
       ));
     }
     out
+  }
+
+  /// The lines of a title whose block is centered on `cx`, each lined up the
+  /// way [`Self::line_alignment`] asks: a `Column` title sets its rows at
+  /// one edge (the left one unless it asks otherwise), every other title
+  /// centers each line on its own. `fs` is the font size and `line_height`
+  /// the line pitch in render units, of which `unit` make one point; sizes
+  /// the markup sets itself are further multiplied by `fit`.
+  pub(crate) fn aligned_title(
+    &self,
+    cx: f64,
+    fs: f64,
+    unit: f64,
+    fit: f64,
+    bold: bool,
+    line_height: f64,
+  ) -> AlignedTitle {
+    let alignment = if self.extra_lines.is_empty() || !self.segments.is_empty()
+    {
+      ColumnAlignment::Center
+    } else {
+      self.line_alignment
+    };
+    let bold = if bold {
+      crate::functions::plot_padding::BOLD_WIDTH_SCALE
+    } else {
+      1.0
+    };
+    let x = if alignment == ColumnAlignment::Center {
+      cx
+    } else {
+      let w = self.widest_line_width(fs / unit, fit) * unit * bold;
+      alignment.anchor_x(cx, w)
+    };
+    // The lines of one item of a `Column` center on that item.
+    let line_xs: Vec<f64> = self
+      .line_group_shifts(alignment, fs / unit, fit, unit * bold)
+      .iter()
+      .map(|shift| x + shift)
+      .collect();
+    AlignedTitle {
+      anchor: alignment.text_anchor(),
+      x: line_xs.first().copied().unwrap_or(x),
+      body: self.svg_scaled_stacked_at(unit * fit, &line_xs, line_height),
+    }
   }
 
   /// The horizontal shift of each line that centers it on the widest line
@@ -1127,6 +1180,14 @@ pub(crate) fn column_line_alignment(expr: &Expr) -> ColumnAlignment {
 /// larger legend size, and so is a title holding a `Piecewise`, whose cases
 /// stack behind a brace; any other title as `parse_styled_label` reads it.
 pub(crate) fn parse_plot_title_label(expr: &Expr) -> Option<StyledLabel> {
+  // `PlotLabel -> Null` (what `If[cond, title]` leaves when `cond` fails) is
+  // a blank title: nothing is drawn, but its band above the plot is kept.
+  let blank = Expr::String(" ".to_string());
+  let expr = if matches!(expr, Expr::Identifier(s) if s == "Null") {
+    &blank
+  } else {
+    expr
+  };
   // A plot title is set inline, as Wolfram sets text in a graphic: `∑`,
   // `∏` and `lim` carry their limits as scripts beside the sign.
   crate::functions::graphics::with_box_inline_limits(|| {
@@ -6813,11 +6874,12 @@ fn pie_plot_label_svg(opts: &ChartOptions, cx: f64, top_margin: f64) -> String {
   if sl.italic {
     style_attrs.push_str(" font-style=\"italic\"");
   }
+  let AlignedTitle { anchor, x, body } =
+    sl.aligned_title(cx, fs, 1.0, 1.0, sl.bold, fs * 1.2);
   format!(
-    "<text x=\"{cx:.1}\" y=\"{ty:.1}\" text-anchor=\"middle\" \
+    "<text x=\"{x:.1}\" y=\"{ty:.1}\" text-anchor=\"{anchor}\" \
      font-family=\"sans-serif\" font-size=\"{fs:.0}\" \
-     fill=\"{fill}\"{style_attrs}>{}</text>\n",
-    sl.svg_scaled_stacked(1.0, cx, fs * 1.2)
+     fill=\"{fill}\"{style_attrs}>{body}</text>\n",
   )
 }
 
@@ -6849,6 +6911,10 @@ pub fn pie_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     new_args[0] = inner[0].clone();
     return pie_chart_ast(&new_args);
   }
+  // `Labeled[dataset, label, position]` names a whole ring: chart the bare
+  // datasets and put the labels on their rings afterwards.
+  let (stripped_args, ring_labels) = split_pie_ring_labels(args);
+  let args: &[Expr] = stripped_args.as_deref().unwrap_or(args);
   let Ok(rows) = extract_pie_rows(&args[0]) else {
     return Ok(invalid_dataset("PieChart", args));
   };
@@ -7047,7 +7113,8 @@ pub fn pie_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       match &*value {
         Expr::List(items) if items.len() == 2 => try_eval_to_f64(&items[1]),
-        _ => None,
+        // A single number is the space between the rings.
+        other => try_eval_to_f64(other),
       }
     })
     .filter(|g| g.is_finite() && *g >= 0.0)
@@ -7287,6 +7354,20 @@ pub fn pie_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // The labels of `Labeled` datasets, each on its own ring.
+  for (ring_idx, ring_label) in ring_labels.iter().enumerate() {
+    if let Some(ring_label) = ring_label
+      && ring_idx < n_rings
+    {
+      let r_in = hole_radius + ring_idx as f64 * (ring_width + ring_gap);
+      labels_svg.push_str(&pie_ring_label_svg(
+        ring_label,
+        (cx, cy),
+        r_in + ring_label.radius * ring_width,
+      ));
+    }
+  }
+
   // PlotLabel: centered above the pie, in the headroom reserved above.
   labels_svg.push_str(&pie_plot_label_svg(&opts, cx, top_margin));
 
@@ -7297,6 +7378,144 @@ pub fn pie_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let structure = call1("Graphics", Expr::List(slice_prims.into()));
   Ok(crate::plot_result_with_structure(svg, structure))
+}
+
+/// The label of a whole `PieChart` dataset, `Labeled[{v1, v2, …}, label,
+/// position]`.
+#[derive(Clone)]
+struct PieRingLabel {
+  label: ChartLabel,
+  /// The polar angle (counterclockwise from the positive x axis) of the
+  /// point the label is attached to.
+  angle: f64,
+  /// How far across its ring the point lies: 0 at the inner edge, 1 at
+  /// the outer one.
+  radius: f64,
+  /// Which point of the label sits on that point, in the label's scaled
+  /// coordinates as for `Text` (`{0, 0}` its center, `{0, -1}` the middle
+  /// of its bottom edge).
+  offset: (f64, f64),
+}
+
+/// The position spec of a ring label, `{θ, r}` or `{{θ, r}, {ox, oy}}`:
+/// angle, scaled radius within the ring and the label's offset. Without
+/// one the label is centered in its ring at the top.
+fn pie_ring_label_position(pos: Option<&Expr>) -> (f64, f64, (f64, f64)) {
+  let pair = |e: &Expr| match e {
+    Expr::List(items) if items.len() == 2 => {
+      Some((try_eval_to_f64(&items[0])?, try_eval_to_f64(&items[1])?))
+    }
+    _ => None,
+  };
+  let default = (std::f64::consts::FRAC_PI_2, 0.5, (0.0, 0.0));
+  match pos {
+    Some(Expr::List(items)) if items.len() == 2 => {
+      if let (Some(point), Some(offset)) = (pair(&items[0]), pair(&items[1])) {
+        (point.0, point.1, offset)
+      } else if let Some(point) = pair(&Expr::List(items.clone())) {
+        (point.0, point.1, (0.0, 0.0))
+      } else {
+        default
+      }
+    }
+    _ => default,
+  }
+}
+
+/// Splits the `Labeled` wrappers off the datasets of a several-ring
+/// `PieChart`: the arguments with bare datasets (`None` when no dataset is
+/// labeled) and one label (or `None`) per ring.
+fn split_pie_ring_labels(
+  args: &[Expr],
+) -> (Option<Vec<Expr>>, Vec<Option<PieRingLabel>>) {
+  let Some(data) = args
+    .first()
+    .and_then(|a| crate::quietly(|| evaluate_expr_to_expr(a).ok()))
+  else {
+    return (None, Vec::new());
+  };
+  let Expr::List(items) = &data else {
+    return (None, Vec::new());
+  };
+  let labeled_dataset = |e: &Expr| match e {
+    Expr::FunctionCall { name, args: largs }
+      if name == "Labeled"
+        && (2..=3).contains(&largs.len())
+        && matches!(&largs[0], Expr::List(_)) =>
+    {
+      Some(largs.clone())
+    }
+    _ => None,
+  };
+  let rings_only = items
+    .iter()
+    .all(|e| matches!(e, Expr::List(_)) || labeled_dataset(e).is_some());
+  if !rings_only || !items.iter().any(|e| labeled_dataset(e).is_some()) {
+    return (None, Vec::new());
+  }
+  let mut datasets = Vec::with_capacity(items.len());
+  let mut labels = Vec::with_capacity(items.len());
+  for item in items {
+    if let Some(largs) = labeled_dataset(item) {
+      let label = expr_to_chart_label(&largs[1]).unwrap_or_else(|| {
+        ChartLabel::plain(expr_to_label(&largs[1]).unwrap_or_default())
+      });
+      let (angle, radius, offset) = pie_ring_label_position(largs.get(2));
+      datasets.push(largs[0].clone());
+      labels.push(Some(PieRingLabel {
+        label,
+        angle,
+        radius,
+        offset,
+      }));
+    } else {
+      datasets.push(item.clone());
+      labels.push(None);
+    }
+  }
+  let mut new_args = args.to_vec();
+  new_args[0] = Expr::List(datasets.into());
+  (Some(new_args), labels)
+}
+
+/// SVG for the label of a pie ring, placed with its offset point at
+/// `radius` from the center on the label's angle.
+fn pie_ring_label_svg(
+  ring_label: &PieRingLabel,
+  (cx, cy): (f64, f64),
+  radius: f64,
+) -> String {
+  let label = &ring_label.label;
+  let font_size = label.font_size.unwrap_or(12.0);
+  let text = crate::functions::graphics::box_string_to_svg(&label.text);
+  let width = crate::functions::plot_padding::text_width(&text, font_size);
+  let height = 1.2 * font_size;
+  let (ox, oy) = ring_label.offset;
+  // Screen y grows downward, the label's own y upward.
+  let lx = cx + radius * ring_label.angle.cos() - ox * width / 2.0;
+  let ly = cy - radius * ring_label.angle.sin() + oy * height / 2.0;
+  let weight = if label.bold {
+    " font-weight=\"bold\""
+  } else {
+    ""
+  };
+  let style = if label.italic {
+    " font-style=\"italic\""
+  } else {
+    ""
+  };
+  let fill = label.color.as_ref().map_or_else(
+    || "black".to_string(),
+    |c| {
+      let ch = |x: f64| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
+      format!("rgb({},{},{})", ch(c.r), ch(c.g), ch(c.b))
+    },
+  );
+  format!(
+    "<text x=\"{lx:.2}\" y=\"{ly:.2}\" text-anchor=\"middle\" \
+     dominant-baseline=\"central\" font-family=\"sans-serif\" \
+     font-size=\"{font_size}\"{weight}{style} fill=\"{fill}\">{text}</text>\n"
+  )
 }
 
 /// SVG for a `"RadialOutside"` pie-slice label: just past the slice's outer
@@ -7718,6 +7937,7 @@ pub fn bar_chart_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         };
         all_triangles.push(Triangle {
           polygon: false,
+          explicit_opacity: false,
           boundary: [true; 3],
           edge_color: None,
           edge_opacity: 1.0,
@@ -7733,6 +7953,7 @@ pub fn bar_chart_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           opacity: 1.0,
           texture: None,
           vertex_colors: None,
+          face_light: None,
         });
       }
     }
@@ -7936,6 +8157,7 @@ pub fn histogram_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         };
         all_triangles.push(Triangle {
           polygon: false,
+          explicit_opacity: false,
           boundary: [true; 3],
           edge_color: None,
           edge_opacity: 1.0,
@@ -7951,6 +8173,7 @@ pub fn histogram_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           opacity: 1.0,
           texture: None,
           vertex_colors: None,
+          face_light: None,
         });
       }
     }
@@ -8440,6 +8663,36 @@ pub(crate) fn with_chart_legend_laid_out(
   bold: bool,
   row: bool,
 ) -> String {
+  with_chart_legend_decorated(
+    svg,
+    legends,
+    color,
+    bold,
+    row,
+    &LegendDecor::default(),
+  )
+}
+
+/// The title and border an `XLegend[…, LegendLabel -> title,
+/// LegendFunction -> Frame]` puts around a column of legend entries.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct LegendDecor {
+  /// `LegendLabel -> title`, as box text.
+  pub title: Option<String>,
+  /// `LegendFunction -> Frame`.
+  pub framed: bool,
+}
+
+/// [`with_chart_legend_laid_out`] with the column's `decor` (a row legend
+/// is set without it).
+pub(crate) fn with_chart_legend_decorated(
+  svg: String,
+  legends: &[String],
+  color: impl Fn(usize) -> (u8, u8, u8),
+  bold: bool,
+  row: bool,
+  decor: &LegendDecor,
+) -> String {
   if legends.is_empty() {
     return svg;
   }
@@ -8487,7 +8740,12 @@ pub(crate) fn with_chart_legend_laid_out(
     crate::functions::plot::chart_legend_row_width(legends, 1.0)
       * if bold { 1.1 } else { 1.0 }
   } else {
-    crate::functions::plot::chart_legend_column_width(legends, 1.0) + bold_room
+    crate::functions::plot::chart_legend_decorated_column_width(
+      legends,
+      decor.title.as_deref(),
+      decor.framed,
+      1.0,
+    ) + bold_room
   }
   .round();
   let new_w = w + legend_width * scale;
@@ -8550,13 +8808,15 @@ pub(crate) fn with_chart_legend_laid_out(
       bold,
     )
   } else {
-    crate::functions::plot::chart_legend_column_svg(
+    crate::functions::plot::chart_legend_column_decorated_svg(
       legends,
       color,
       w,
       h / 2.0,
       scale,
       bold,
+      decor.title.as_deref(),
+      decor.framed,
     )
   });
   let close = body.rfind("</svg>").unwrap_or(body.len());
@@ -8774,6 +9034,7 @@ fn build_cylindrical_sector(
       };
       all.push(Triangle {
         polygon: false,
+        explicit_opacity: false,
         boundary: [true; 3],
         edge_color: None,
         edge_opacity: 1.0,
@@ -8789,6 +9050,7 @@ fn build_cylindrical_sector(
         opacity: 1.0,
         texture: None,
         vertex_colors: None,
+        face_light: None,
       });
     };
 
@@ -8820,6 +9082,7 @@ fn build_cylindrical_sector(
       };
       all.push(Triangle {
         polygon: false,
+        explicit_opacity: false,
         boundary: [true; 3],
         edge_color: None,
         edge_opacity: 1.0,
@@ -8835,6 +9098,7 @@ fn build_cylindrical_sector(
         opacity: 1.0,
         texture: None,
         vertex_colors: Some(lit),
+        face_light: None,
       });
     };
 
@@ -8946,6 +9210,7 @@ fn build_torus_sector(
       };
       all.push(Triangle {
         polygon: false,
+        explicit_opacity: false,
         boundary: [true; 3],
         edge_color: None,
         edge_opacity: 1.0,
@@ -8961,6 +9226,7 @@ fn build_torus_sector(
         opacity: 1.0,
         texture: None,
         vertex_colors: None,
+        face_light: None,
       });
     };
 
@@ -10362,7 +10628,8 @@ fn date_list_plot_ast_impl(
         if let (Some(x), Some(y)) = (x, y)
           && (!log_y || y > 0.0)
         {
-          points.push((x, y));
+          // The value as given, which a `Tooltip` on the point shows.
+          points.push((x, value.clone()));
         }
       }
     }
@@ -10385,9 +10652,7 @@ fn date_list_plot_ast_impl(
         let points = Expr::List(
           series
             .iter()
-            .map(|&(x, y)| {
-              Expr::List(vec![Expr::Real(x), Expr::Real(y)].into())
-            })
+            .map(|(x, y)| Expr::List(vec![Expr::Real(*x), y.clone()].into()))
             .collect(),
         );
         // Put the dataset back into its display wrappers, innermost first.

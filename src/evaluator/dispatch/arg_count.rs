@@ -31,6 +31,33 @@ pub fn get_arg_count_range(name: &str) -> Option<(usize, usize)> {
   range
 }
 
+/// The parameters of a distribution written with its defaults left out:
+/// location 0 and scale 1 for a lone shape, the unit interval for a range.
+/// (Those with a built-in default of their own fill it in themselves.)
+pub fn distribution_defaults(name: &str, args: &[Expr]) -> Option<Vec<Expr>> {
+  let unit = || Expr::List(vec![Expr::Integer(0), Expr::Integer(1)].into());
+  match (name, args) {
+    ("TsallisQGaussianDistribution" | "SkewNormalDistribution", [shape])
+      if !is_option_arg(shape) =>
+    {
+      Some(vec![Expr::Integer(0), Expr::Integer(1), shape.clone()])
+    }
+    ("TriangularDistribution", []) => Some(vec![unit()]),
+    // (A count that is none is left as it is.)
+    ("UniformSumDistribution", [n])
+      if matches!(n, Expr::Integer(1..))
+        || !crate::functions::predicate_ast::is_numeric_q(n) =>
+    {
+      Some(vec![n.clone(), unit()])
+    }
+    // A dimension stands for the unit cube.
+    ("UniformDistribution", [Expr::Integer(n)]) if (1..=1000).contains(n) => {
+      Some(vec![Expr::List(vec![unit(); *n as usize].into())])
+    }
+    _ => None,
+  }
+}
+
 /// The default parameters of a wavelet family, as wolframscript fills
 /// them in (`BattleLemarieWavelet[]` is `BattleLemarieWavelet[3, 10]`);
 /// a wavelet takes exactly that many.
@@ -883,6 +910,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Overflow" | "Underflow" => Some((0, 0)),
     "FormulaLookup" => Some((1, 2)),
     "LinearOptimization" => Some((2, 4)),
+    "KnapsackSolve" => Some((2, 2)),
+    "UnitSimplify" => Some((1, 2)),
     "LinearRecurrence" => Some((3, 3)),
     "LinearSolve" => Some((1, 2)),
     "ListDeconvolve" => Some((2, usize::MAX)),
@@ -1163,6 +1192,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "PolynomialMod" => Some((2, 2)),
     "PolygonalNumber" => Some((1, 2)),
     "PolynomialQ" => Some((1, 2)),
+    "RationalExpressionQ" => Some((2, 2)),
     "PolynomialQuotient" => Some((3, 3)),
     "PolynomialQuotientRemainder" => Some((3, 3)),
     "PolynomialRemainder" => Some((3, 3)),
@@ -1283,7 +1313,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Rest" => Some((1, 1)),
     "Resultant" => Some((3, 3)),
     "Reverse" => Some((1, 2)),
-    "ReverseGraph" => Some((1, 2)),
+    "ReverseGraph" => Some((1, 1)),
     "DirectedGraph" => Some((1, usize::MAX)),
     "UndirectedGraph" => Some((1, usize::MAX)),
     "FindHamiltonianPath" => Some((1, 3)),
@@ -1560,7 +1590,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Surd" => Some((2, 2)),
     "Symbol" => Some((1, 1)),
     "SymbolName" => Some((1, 1)),
-    "SymbolQ" => Some((1, 1)),
     "SymmetricMatrixQ" => Some((1, 1)),
     "SymmetricPolynomial" => Some((2, 2)),
     "SymmetricReduction" => Some((2, 3)),
@@ -1672,7 +1701,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     // Which accepts any even count (Which[] -> Null); an odd count is reported
     // by which_ast itself with the Which::argct/argctu messages, so it is not
     // registered here.
-    "While" => Some((1, 2)),
+    "While" | "Until" => Some((1, 2)),
     "WignerD" => Some((2, 4)),
     "WinsorizedMean" => Some((1, 2)),
     "WinsorizedVariance" => Some((1, 2)),
@@ -2406,7 +2435,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "DrazinInverse" => Some((1, 1)),
     "EffectiveInterest" => Some((1, 2)),
     "ExpandNumerator" => Some((1, 2)),
-    "ExtendedGCD" => Some((2, usize::MAX)),
+    "ExtendedGCD" => Some((1, usize::MAX)),
     "FinancialDerivative" => Some((3, 4)),
     "FortranForm" => Some((1, 1)),
     "FromContinuedFraction" => Some((1, 1)),
@@ -2558,6 +2587,8 @@ fn reads_options(name: &str) -> bool {
 /// (found by calling every option-taking function in the table above with
 /// one argument too many in wolframscript).
 const COUNT_BEFORE_OPTIONS: &[&str] = &[
+  "VertexContract",
+  "ReverseGraph",
   "Cells",
   "DelaunayMesh",
   "SunPosition",
@@ -2695,6 +2726,17 @@ pub fn is_option_arg(e: &Expr) -> bool {
 
 /// Functions whose valid argument counts are not one range: a region's
 /// measure takes the region alone, or a parametrization and its iterators.
+pub fn takes_arg_count(name: &str, count: usize) -> bool {
+  if let Some(counts) = discrete_arg_counts(name) {
+    return counts.contains(&count);
+  }
+  if ZERO_OR_TWO_PARAMETERS.contains(&name) {
+    return matches!(count, 0 | 2);
+  }
+  get_arg_count_range(name)
+    .is_none_or(|(min, max)| (min..=max).contains(&count))
+}
+
 fn discrete_arg_counts(name: &str) -> Option<&'static [usize]> {
   match name {
     "Area" => Some(&[1, 3, 4]),
@@ -2704,7 +2746,7 @@ fn discrete_arg_counts(name: &str) -> Option<&'static [usize]> {
     "Volume" => Some(&[1, 4, 5]),
     "BellY" | "TukeyLambdaDistribution" => Some(&[1, 3]),
     "JohnsonDistribution" => Some(&[3, 5]),
-    // (None is fine too, but the message does not say so.)
+    // (Its form without arguments has been filled in by now.)
     "TriangularDistribution" => Some(&[1, 2]),
     "InverseGammaDistribution" | "GompertzMakehamDistribution" => Some(&[2, 4]),
     _ => None,
@@ -2722,6 +2764,7 @@ const KIND_BEFORE_COUNT: &[&str] = &[
 ];
 
 const MAP_FIRST_LIST_BEFORE_COUNT: &[&str] = &[
+  "PolynomialMod",
   "ExponentialGeneratingFunction",
   "FourierTransform",
   "GeneratingFunction",
@@ -2766,6 +2809,7 @@ const ARGRX_ALWAYS: &[&str] = &[
   "NotElement",
   "PowerModList",
   "PrimitivePolynomialQ",
+  "RootSum",
   "WriteLine",
 ];
 
@@ -2930,7 +2974,7 @@ pub fn check_arg_count(
     && let Some(Expr::List(items)) = args.first()
     && let Some((min, max)) = get_arg_count_range(name)
     && (args.len() < min || args.len() > max)
-    && (args.len() > 1 || name == "FourierTransform")
+    && (args.len() > 1 || matches!(name, "FourierTransform" | "PolynomialMod"))
   {
     if name == "FourierTransform" {
       check_arg_count_with_message(name, args);
@@ -3155,6 +3199,7 @@ pub(crate) fn check_arg_count_with_message(
   // `Total::argt`. A few functions check their count first instead.
   if n > max
     && reads_options(name)
+    && name != "PrimePowerQ"
     && (!COUNT_BEFORE_OPTIONS.contains(&name) || (name == "Replace" && n == 4))
     && let Some(culprit) = args.iter().rev().find(|a| !is_option_arg(a))
   {
@@ -3189,6 +3234,13 @@ pub(crate) fn check_arg_count_with_message(
         ". An option must be a rule or a list of rules.".to_string(),
       ),
     ]));
+    // Roots goes on without what it has complained about.
+    if name == "Roots" {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name,
+        &args[..max],
+      ));
+    }
     return Some(Ok(unevaluated(name, args)));
   }
 
@@ -3356,7 +3408,10 @@ pub(crate) fn check_arg_count_with_message(
   }
 
   // GraphEmbedding, ParallelCases and NetGraph fail outright.
-  if matches!(name, "GraphEmbedding" | "ParallelCases" | "NetGraph") {
+  if matches!(
+    name,
+    "GraphEmbedding" | "ParallelCases" | "NetGraph" | "StringToStream"
+  ) {
     return Some(Ok(Expr::Identifier("$Failed".to_string())));
   }
   Some(Ok(unevaluated(called, args)))
@@ -3788,6 +3843,14 @@ pub fn check_machine_int_args(
   name: &str,
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
+  // A Stirling number waits for its second argument before it judges the
+  // first.
+  if matches!(name, "StirlingS1" | "StirlingS2")
+    && let [_, k] = args
+    && !matches!(k, Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_))
+  {
+    return None;
+  }
   use MachineIntMessage::{
     Arg1, ArrayDimension, Dims, DownsampleFactor, Group, GroupingsSpec, Length,
     Machine, MachineList, NonNegative, PadAmount, Positive, ReshapeDims,
@@ -3828,7 +3891,10 @@ pub fn check_machine_int_args(
     };
   // A matrix order or a vector length counts from 1.
   let below_one = matches!(name, "ToeplitzMatrix" | "UnitVector")
-    && matches!(arg, Expr::Integer(n) if *n < 1);
+    && matches!(arg, Expr::Integer(n) if *n < 1)
+    || matches!(name, "ToeplitzMatrix" | "HankelMatrix")
+      && !positive(arg)
+      && numeric(arg);
   // A transform matrix size is a positive integer, never a symbol.
   let not_positive = matches!(name, "FourierDCTMatrix" | "FourierDSTMatrix")
     && !matches!(arg, Expr::Integer(n) if *n >= 1);
@@ -3999,6 +4065,13 @@ pub fn check_argument_kind(
       ))
   };
   let call = || unevaluated(name, args);
+  if name == "PrimePowerQ" && args.len() == 3 {
+    crate::emit_message(
+      "PrimePowerQ::argt: PrimePowerQ called with 3 arguments; 1 or 2 \
+       arguments are expected.",
+    );
+    return Some(Ok(call()));
+  }
   // The offending argument, if any.
   let bad: Option<Expr> = match name {
     "PrimeNu" | "PrimeOmega" | "LiouvilleLambda" | "PrimePowerQ"
@@ -4048,8 +4121,11 @@ pub fn check_argument_kind(
       if args.len() == 2 =>
     {
       let a = &args[1];
-      (matches!(a, Expr::Identifier(s) if s != "Automatic") || real_number(a))
-        .then(|| a.clone())
+      (matches!(a, Expr::Identifier(s) if s != "Automatic")
+        || real_number(a)
+        || matches!(a, Expr::List(items) if items.len() != 2
+          && !items.iter().all(is_option_arg)))
+      .then(|| a.clone())
     }
     // The neighbor count is a number, or a pair with a radius.
     "NearestNeighborGraph"
@@ -4102,9 +4178,14 @@ pub fn check_argument_kind(
       (!ok).then(|| a.clone())
     }
     "IntegerName" if !args.is_empty() => {
+      fn nested_numbers(e: &Expr, number: &dyn Fn(&Expr) -> bool) -> bool {
+        match e {
+          Expr::List(l) => l.iter().all(|i| nested_numbers(i, number)),
+          _ => number(e),
+        }
+      }
       let a = &args[0];
-      let ok = real_number(a)
-        || matches!(a, Expr::List(l) if l.iter().all(real_number));
+      let ok = nested_numbers(a, &real_number);
       (!ok).then(|| a.clone())
     }
     "RemoveDiacritics" | "WordFrequency" if !args.is_empty() => {
@@ -4125,10 +4206,16 @@ pub fn check_argument_kind(
     // An equation, an inequality, or a list of them (each checked).
     "AddSides" | "SubtractSides" | "MultiplySides" | "DivideSides"
     | "ApplySides"
-      if args.len() == 2 =>
+      if args.len() == 2
+        || args.len() == 3 && name != "ApplySides" && is_option_arg(&args[2]) =>
     {
       let pos = if name == "ApplySides" { 2 } else { 1 };
       let a = &args[pos - 1];
+      // (A truth value stays what it is.)
+      if matches!(a, Expr::Identifier(t) if t == "True" || t == "False")
+      {
+        return None;
+      }
 
       match a {
         Expr::List(items) => items.iter().find(|e| !is_relation(e)).cloned(),
@@ -4841,9 +4928,10 @@ pub fn check_argument_kind(
         Some(Ok(call()))
       };
     }
-    // A permutation list is a list.
+    // A permutation list is a list of integers.
     "PermutationList" if !args.is_empty() => {
-      if matches!(&args[0], Expr::List(_))
+      if matches!(&args[0], Expr::List(items)
+        if items.iter().all(|e| matches!(e, Expr::Integer(_))))
         || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Cycles")
       {
         None
@@ -5372,6 +5460,17 @@ pub fn check_argument_kind(
         Expr::Identifier(_) | Expr::Constant(_) | Expr::Pattern { .. } => true,
         // An option (`Heads -> True`).
         Expr::Rule { .. } | Expr::RuleDelayed { .. } => true,
+        Expr::FunctionCall { name, args }
+          if name == "Alternatives"
+            && args.iter().any(|a| {
+              matches!(
+                a,
+                Expr::Integer(_) | Expr::Real(_) | Expr::String(_)
+              )
+            }) =>
+        {
+          false
+        }
         Expr::FunctionCall { name, .. } => matches!(
           name.as_str(),
           "Alternatives"
@@ -5777,11 +5876,6 @@ pub fn check_argument_kind(
       Expr::List(items) => items.iter().find(|i| !is_string(i)).cloned(),
       other => Some(other.clone()),
     },
-    "DeleteDuplicatesBy" if args.len() == 2 => (!matches!(
-      &args[0],
-      Expr::List(_) | Expr::FunctionCall { .. } | Expr::Association(_)
-    ))
-    .then(|| args[0].clone()),
     "HistogramDistribution" if !args.is_empty() => (!matches!(
       &args[0],
       Expr::List(_)
@@ -5968,9 +6062,53 @@ pub fn check_argument_kind(
       || is_string(&args[0])
       || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "SparseArray"))
     .then(|| args[0].clone()),
-    // A number is no square matrix.
-    "LyapunovSolve" if !args.is_empty() => {
-      (real_number(&args[0]) || is_string(&args[0])).then(|| args[0].clone())
+    // A number or a vector is no square matrix.
+    "LyapunovSolve" if !args.is_empty() => (real_number(&args[0])
+      || is_string(&args[0])
+      || matches!(&args[0], Expr::List(items)
+        if !items.iter().any(|row| matches!(row, Expr::List(_)))))
+    .then(|| args[0].clone()),
+    "CircularArcThrough" if args.len() == 1 => {
+      let points = |e: &Expr| {
+        matches!(e, Expr::List(items) if !items.is_empty()
+          && items.iter().all(is_list))
+      };
+      (!points(&args[0])).then(|| args[0].clone())
+    }
+    "TreeExpression" if args.len() == 1 => (!matches!(
+      &args[0],
+      Expr::FunctionCall { name, .. } if name == "Tree"
+    ))
+    .then(|| args[0].clone()),
+    "FindThreshold" if args.len() == 1 => (matches!(
+      &args[0],
+      Expr::Identifier(_) | Expr::Constant(_)
+    ) || real_number(&args[0])
+      || is_string(&args[0])
+      || matches!(&args[0], Expr::List(items) if items.is_empty()))
+    .then(|| args[0].clone()),
+    "EmpiricalDistribution" | "SmoothKernelDistribution"
+      if !args.is_empty() =>
+    {
+      let data = match &args[0] {
+        Expr::List(items) => {
+          name == "EmpiricalDistribution" || !items.is_empty()
+        }
+        // (Weighted data, time series and the like.)
+        Expr::FunctionCall { name, .. } => {
+          crate::evaluator::functions::is_builtin_symbol(name)
+        }
+        Expr::Rule { .. } | Expr::Association(_) => true,
+        _ => false,
+      };
+      (!data).then(|| args[0].clone())
+    }
+    "DiscretizeRegion" | "BoundaryDiscretizeRegion" if !args.is_empty() => {
+      crate::evaluator::dispatch::evaluate_functions::non_region_argument(
+        "Area",
+        &args[..1],
+      )
+      .cloned()
     }
     // The bounds come as a list of two.
     "TriangularDistribution" if !args.is_empty() => {
@@ -7057,7 +7195,7 @@ pub fn check_argument_kind(
         " is not a recognized date string specification.".to_string(),
       ),
     ],
-    "DeleteDuplicatesBy" | "TakeList" => vec![
+    "TakeList" => vec![
       MessagePiece::Text(format!(
         "{name}::normal: Nonatomic expression expected at position 1 in "
       )),
@@ -7235,6 +7373,61 @@ pub fn check_argument_kind(
          object expected at position 1 of "
           .to_string(),
       ),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "CircularArcThrough" => vec![
+      MessagePiece::Text("CircularArcThrough::spec: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " is not a valid CircularArcThrough specification.".to_string(),
+      ),
+    ],
+    "TreeExpression" => vec![
+      MessagePiece::Text(
+        "TreeExpression::tree: Tree expected at position 1 in ".to_string(),
+      ),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "FindThreshold" => vec![
+      MessagePiece::Text(
+        "FindThreshold::arg1: The specified argument ".to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " should be either an image or an array of machine-sized numbers."
+          .to_string(),
+      ),
+    ],
+    "EmpiricalDistribution" => vec![
+      MessagePiece::Text(
+        "EmpiricalDistribution::invldgd: The input data ".to_string(),
+      ),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(
+        " should be a vector, a matrix or a valid TemporalData object."
+          .to_string(),
+      ),
+    ],
+    "SmoothKernelDistribution" => vec![
+      MessagePiece::Text(
+        "SmoothKernelDistribution::invldd: The input data \
+         SmoothKernelDistribution["
+          .to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        "] should be a vector or a matrix of real numbers or a valid \
+         TemporalData object."
+          .to_string(),
+      ),
+    ],
+    "DiscretizeRegion" | "BoundaryDiscretizeRegion" => vec![
+      MessagePiece::Text(format!(
+        "{name}::regp: A correctly specified region expected at position 1 \
+         of "
+      )),
       MessagePiece::Expr(&held),
       MessagePiece::Text(".".to_string()),
     ],

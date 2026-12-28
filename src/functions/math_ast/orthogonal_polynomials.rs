@@ -636,6 +636,14 @@ pub fn legendre_p_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let n = match &args[0] {
     Expr::Integer(n) if *n >= 0 => *n as usize,
     _ => {
+      // P_n(1) = 1 for every degree.
+      if matches!(&args[1], Expr::Integer(1)) || is_real_one(&args[1]) {
+        return Ok(if crate::syntax::contains_inexact(&args[0]) {
+          Expr::Real(1.0)
+        } else {
+          args[1].clone()
+        });
+      }
       if let Some(v) = legendre_p_singular(&args[0], None, &args[1])? {
         return Ok(v);
       }
@@ -2198,8 +2206,10 @@ pub fn gegenbauer_c_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // λ = 1/2 and λ = 1 are the Legendre and second-kind Chebyshev
-  // polynomials, which a symbolic degree is rewritten to.
-  if !crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+  // polynomials, which a symbolic or fractional degree is rewritten to.
+  if !crate::functions::predicate_ast::is_numeric_q(&args[0])
+    || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational")
+  {
     let target = match &args[1] {
       Expr::Integer(1) => Some("ChebyshevU"),
       Expr::FunctionCall { name, args: r }
@@ -2581,6 +2591,14 @@ pub fn laguerre_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(Expr::Integer(1));
     }
     return Ok(unevaluated("LaguerreL", args));
+  }
+
+  // L_n(0) = 1 whatever number the degree is.
+  if args.len() == 2
+    && matches!(args[1], Expr::Integer(0))
+    && crate::functions::predicate_ast::is_numeric_q(&args[0])
+  {
+    return Ok(Expr::Integer(1));
   }
 
   // 3-argument form: LaguerreL[n, a, x] — generalized Laguerre polynomial
@@ -2984,6 +3002,27 @@ fn laguerre_scaled_coefficients(n: usize) -> (BigInt, Vec<BigInt>) {
   (n_fact, coeffs)
 }
 
+fn is_real_one(e: &Expr) -> bool {
+  matches!(e, Expr::Real(x) if *x == 1.0)
+}
+
+/// A polynomial whose degree is an inexact integer (`3.`) at a symbolic
+/// argument: the polynomial with inexact coefficients.
+pub fn inexact_degree(name: &str, args: &[Expr]) -> Option<Expr> {
+  let [Expr::Real(n), x] = args else {
+    return None;
+  };
+  if n.fract() != 0.0
+    || !(0.0..=1000.0).contains(n)
+    || try_eval_to_f64(x).is_some()
+    || crate::functions::predicate_ast::is_numeric_q(x)
+  {
+    return None;
+  }
+  let exact = call(name, vec![Expr::Integer(*n as i128), x.clone()]);
+  crate::evaluator::evaluate_expr_to_expr(&call1("N", exact)).ok()
+}
+
 /// HermiteH[n, x] - Hermite polynomial (physicist's convention)
 /// H_0(x) = 1, H_1(x) = 2x, H_{n+1}(x) = 2x*H_n(x) - 2n*H_{n-1}(x)
 pub fn hermite_h_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -2998,6 +3037,24 @@ pub fn hermite_h_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Any other degree (non-integer, or an inexact integer like `3.`) with
     // real inexact arguments: H_ν(x) through its Kummer 1F1 form.
     _ => {
+      // H_ν(0) = 2^ν Sqrt[Pi]/Gamma[(1 - ν)/2]
+      let at_zero = match &args[1] {
+        Expr::Integer(0) => true,
+        Expr::Real(x) => *x == 0.0 && try_eval_to_f64(&args[0]).is_none(),
+        _ => false,
+      };
+      if at_zero {
+        return crate::evaluator::evaluate_expr_to_expr(&div2(
+          times2(
+            pow2(Expr::Integer(2), args[0].clone()),
+            call1("Sqrt", const_expr("Pi")),
+          ),
+          call1(
+            "Gamma",
+            div2(minus2(Expr::Integer(1), args[0].clone()), Expr::Integer(2)),
+          ),
+        ));
+      }
       if let Some(v) =
         crate::functions::math_ast::orthogonal_bigfloat::inexact_orthogonal_value(
           "HermiteH",
