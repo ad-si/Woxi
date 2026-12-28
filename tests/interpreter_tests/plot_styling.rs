@@ -1679,3 +1679,38 @@ mod graphics_of_an_image {
     assert!(svg.starts_with("<svg width=\"200\" "), "{svg}");
   }
 }
+
+/// The frame is drawn over the plot's content: a curve running along the
+/// edge of the plot range must not hide the frame line there.
+#[test]
+fn frame_is_drawn_over_a_curve_on_its_edge() {
+  for (code, frame) in [
+    (
+      "Plot[-1, {x, 0, 10}, PlotRange -> {{0, 10}, {-1, 5}}, \
+       PlotStyle -> Red, Frame -> True]",
+      "#666666",
+    ),
+    // A frame whose edges are drawn one by one.
+    (
+      "Plot[-1, {x, 0, 10}, PlotRange -> {{0, 10}, {-1, 5}}, \
+       PlotStyle -> Red, Frame -> {{True, False}, {True, False}}, \
+       FrameStyle -> Blue]",
+      "#0000FF",
+    ),
+    (
+      "ListLinePlot[{{0, -1}, {10, -1}}, \
+       PlotRange -> {{0, 10}, {-1, 5}}, PlotStyle -> Red, Frame -> True]",
+      "#666666",
+    ),
+  ] {
+    let svg = svg_of(code);
+    let line = |color: &str| {
+      svg
+        .find(&format!(
+          "<polyline fill=\"none\" opacity=\"1\" stroke=\"{color}\""
+        ))
+        .unwrap_or_else(|| panic!("no {color} line for {code}: {svg}"))
+    };
+    assert!(line("#FF0000") < line(frame), "{code}: {svg}");
+  }
+}

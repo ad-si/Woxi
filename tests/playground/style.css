@@ -489,10 +489,10 @@ pre.output-box {
 }
 
 /* A static heading row between controls (a string or Style[…] Manipulate
-   argument, e.g. "signal 1"). Spans the whole control grid. */
+   argument, e.g. "signal 1"). Spans the whole control grid. Plain unless its
+   Style[…] sets it bold. */
 .manipulate-heading {
   grid-column: 1 / -1;
-  font-weight: 700;
   color: var(--text);
 }
 

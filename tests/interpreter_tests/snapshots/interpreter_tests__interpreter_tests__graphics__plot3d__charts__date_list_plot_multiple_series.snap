@@ -134,9 +134,9 @@ expression: "export_svg(\"DateListPlot[{{{{2000, 1, 1}, 1}, {{2010, 1, 1}, 3}}, 
 </text>
 <polyline fill="none" opacity="1" stroke="#FFFFFF" stroke-width="0" points="153,45 168,45 "/>
 <polyline fill="none" opacity="1" stroke="#FFFFFF" stroke-width="0" points="169,2092 3545,2092 "/>
-<polyline fill="none" opacity="1" stroke="#666666" stroke-width="5" points="169,2091 3545,2091 3545,5 169,5 169,2091 "/>
 <polyline fill="none" opacity="1" stroke="#3D99CC" stroke-width="20" points="236,1403 3477,110 "/>
 <polyline fill="none" opacity="1" stroke="#F2A024" stroke-width="20" points="236,756 3477,1403 "/>
+<polyline fill="none" opacity="1" stroke="#666666" stroke-width="5" points="169,2091 3545,2091 3545,5 169,5 169,2091 "/>
 <line x1="236.5" y1="2092.0" x2="236.5" y2="2052.2" stroke="rgb(102,102,102)" stroke-width="5"/>
 <text x="236.5" y="2212.5" text-anchor="middle" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="rgb(64,64,64)">2000</text>
 <line x1="885.3" y1="2092.0" x2="885.3" y2="2052.2" stroke="rgb(102,102,102)" stroke-width="5"/>

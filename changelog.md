@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- The frame of a 2D plot is drawn over its curves, so a curve running along
+    the edge of the plot range no longer hides it. In `Manipulate` panels, a
+    slider readout shows short decimals in full (`0.7611`, not `0.761`), text
+    between the controls is bold only when a `Style` makes it so, and a
+    subscript of an italic symbol stays upright in Woxi Studio.
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)

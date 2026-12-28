@@ -516,10 +516,20 @@ function renderManipulate(item) {
     animatables: [],
   }
 
-  // Format a continuous value for display (strip trailing zeros).
+  // Format a continuous value for display: in full when six significant
+  // digits state it exactly (0.7611), else with three decimals. Trailing
+  // zeros are stripped.
   function fmt(v) {
     const n = Number(v)
     if (!Number.isFinite(n)) return String(v)
+    const short = Number(n.toPrecision(6))
+    if (
+      Math.abs(n) >= 1e-5 &&
+      Math.abs(n) < 1e6 &&
+      Math.abs(short - n) <= Math.abs(n) * 1e-12
+    ) {
+      return String(short)
+    }
     return Number.isInteger(n) ? String(n) : n.toFixed(3).replace(/0+$/, "").replace(/\.$/, "")
   }
 
@@ -940,6 +950,8 @@ function renderManipulate(item) {
           const part = document.createElement("span")
           part.textContent = run.text
           if (run.italic) part.style.fontStyle = "italic"
+          if (run.bold) part.style.fontWeight = "700"
+          if (run.color) part.style.color = run.color
           heading.appendChild(part)
         }
       } else {

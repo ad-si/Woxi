@@ -8692,61 +8692,6 @@ fn generate_svg_with_options(
           }
         }
 
-        // Draw the frame's borders (all four unless `Frame` names edges),
-        // each in its own `FrameStyle`.
-        if opts.frame {
-          let style_of = |p: &FrameEdgePaint| p.line.stroke_width(p.line_width);
-          let edges = opts.frame_edges.without(opts.frame_hidden_edges);
-          let uniform = frame_paints
-            .iter()
-            .all(|p| (p.line, p.line_width) == (frame_paints[0].line, frame_paints[0].line_width));
-          let closed = edges == FrameEdges::ALL && uniform;
-          if closed {
-            chart
-              .draw_series(std::iter::once(PathElement::new(
-                vec![
-                  (x_min, y_min),
-                  (x_max, y_min),
-                  (x_max, y_max),
-                  (x_min, y_max),
-                  (x_min, y_min),
-                ],
-                style_of(&frame_paints[0]),
-              )))
-              .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
-          }
-          for (on, paint, from, to) in [
-            (edges.bottom, &frame_paints[0], (x_min, y_min), (x_max, y_min)),
-            (edges.right, &frame_paints[3], (x_max, y_min), (x_max, y_max)),
-            (edges.top, &frame_paints[2], (x_max, y_max), (x_min, y_max)),
-            (edges.left, &frame_paints[1], (x_min, y_max), (x_min, y_min)),
-          ] {
-            if on && !closed {
-              chart
-                .draw_series(std::iter::once(PathElement::new(
-                  vec![from, to],
-                  style_of(paint),
-                )))
-                .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
-            }
-          }
-          for &(edge, a, b, color) in &opts.frame_edge_segments {
-            let (r, g, bl) = color_to_rgb8(color);
-            let at = |f: f64| match edge {
-              1 => (x_min, y_min + f * (y_max - y_min)),
-              3 => (x_max, y_min + f * (y_max - y_min)),
-              0 => (x_min + f * (x_max - x_min), y_min),
-              _ => (x_min + f * (x_max - x_min), y_max),
-            };
-            chart
-              .draw_series(std::iter::once(PathElement::new(
-                vec![at(a), at(b)],
-                RGBColor(r, g, bl).stroke_width(frame_paints[edge].line_width),
-              )))
-              .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
-          }
-        }
-
         // The mesh values, from the range the mesh functions take over all
         // the drawn (clipped) curves.
         let mesh_levels = crate::functions::plot_mesh::mesh_levels(
@@ -9450,6 +9395,63 @@ fn generate_svg_with_options(
             Circle::new(m.pos, radius, RGBColor(r, g, b).mix(m.opacity).filled())
           }))
           .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
+
+        // Draw the frame's borders (all four unless `Frame` names edges),
+        // each in its own `FrameStyle`. Wolfram draws them over the plot's
+        // content, so a curve running along the edge of the plot range does
+        // not hide the frame.
+        if opts.frame {
+          let style_of = |p: &FrameEdgePaint| p.line.stroke_width(p.line_width);
+          let edges = opts.frame_edges.without(opts.frame_hidden_edges);
+          let uniform = frame_paints
+            .iter()
+            .all(|p| (p.line, p.line_width) == (frame_paints[0].line, frame_paints[0].line_width));
+          let closed = edges == FrameEdges::ALL && uniform;
+          if closed {
+            chart
+              .draw_series(std::iter::once(PathElement::new(
+                vec![
+                  (x_min, y_min),
+                  (x_max, y_min),
+                  (x_max, y_max),
+                  (x_min, y_max),
+                  (x_min, y_min),
+                ],
+                style_of(&frame_paints[0]),
+              )))
+              .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
+          }
+          for (on, paint, from, to) in [
+            (edges.bottom, &frame_paints[0], (x_min, y_min), (x_max, y_min)),
+            (edges.right, &frame_paints[3], (x_max, y_min), (x_max, y_max)),
+            (edges.top, &frame_paints[2], (x_max, y_max), (x_min, y_max)),
+            (edges.left, &frame_paints[1], (x_min, y_max), (x_min, y_min)),
+          ] {
+            if on && !closed {
+              chart
+                .draw_series(std::iter::once(PathElement::new(
+                  vec![from, to],
+                  style_of(paint),
+                )))
+                .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
+            }
+          }
+          for &(edge, a, b, color) in &opts.frame_edge_segments {
+            let (r, g, bl) = color_to_rgb8(color);
+            let at = |f: f64| match edge {
+              1 => (x_min, y_min + f * (y_max - y_min)),
+              3 => (x_max, y_min + f * (y_max - y_min)),
+              0 => (x_min + f * (x_max - x_min), y_min),
+              _ => (x_min + f * (x_max - x_min), y_max),
+            };
+            chart
+              .draw_series(std::iter::once(PathElement::new(
+                vec![at(a), at(b)],
+                RGBColor(r, g, bl).stroke_width(frame_paints[edge].line_width),
+              )))
+              .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
+          }
+        }
 
         // WL 15 keeps the axes of a framed plot: a hairline (0.2 pt) through
         // the origin, drawn where the origin lies strictly inside the
