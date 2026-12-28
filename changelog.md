@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- A `Slider2D` inside `Control[…]` whose corner points are computed
+    (`2 {-1, -1}, 2 {1, 1}`) shows up in the `Manipulate` panel instead of
+    being dropped from it.
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)

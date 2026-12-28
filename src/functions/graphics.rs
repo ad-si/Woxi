@@ -4,6 +4,7 @@ use crate::functions::math_ast::try_eval_to_f64;
 use crate::functions::plot::{
   DEFAULT_HEIGHT, DEFAULT_WIDTH, ExplicitTick, parse_image_size,
 };
+use std::borrow::Cow;
 
 /// Dash length for the "Small" named size in Dashing directives.
 /// This is the default dash segment length used by Dashed, Dotted, etc.
@@ -79788,6 +79789,19 @@ fn numeric_vector(e: &Expr) -> Option<Vec<f64>> {
   read(e).or_else(|| read(&crate::evaluator::evaluate_expr_to_expr(e).ok()?))
 }
 
+/// A control bound with an expression that computes a list (`2 {-1, -1}`)
+/// replaced by that list; any other bound is returned as written.
+fn list_valued_bound(e: &Expr) -> Cow<'_, Expr> {
+  let (inner, _) = manipulate_bound_expr(e);
+  if matches!(inner, Expr::List(_)) {
+    return Cow::Borrowed(e);
+  }
+  match crate::evaluator::evaluate_expr_to_expr(inner) {
+    Ok(list @ Expr::List(_)) => Cow::Owned(list),
+    _ => Cow::Borrowed(e),
+  }
+}
+
 fn list2_f64(e: &Expr) -> Option<(f64, f64)> {
   let (e, _) = manipulate_bound_expr(e);
   match e {
@@ -83668,16 +83682,26 @@ fn parse_manipulate_control(
 
   // 2D control: either an explicit `ControlType -> Slider2D`, or a range
   // given as two corner points `{u, {xmin, ymin}, {xmax, ymax}}`.
-  let is_2d_range = bounds.len() >= 2
-    && list2_f64(bounds[0]).is_some()
-    && list2_f64(bounds[1]).is_some();
+  // Inside a held `Control[…]` the points may still be unevaluated
+  // expressions (`2 {-1, -1}`), so resolve those to lists first.
+  // A lone bound of any other control is its list of choices, not a point.
+  let has_points =
+    bounds.len() >= 2 || control_type.as_deref() == Some("Slider2D");
+  let points: Vec<Cow<Expr>> = bounds
+    .iter()
+    .filter(|_| has_points)
+    .map(|b| list_valued_bound(b))
+    .collect();
+  let is_2d_range = points.len() >= 2
+    && list2_f64(&points[0]).is_some()
+    && list2_f64(&points[1]).is_some();
   // With `ControlType -> Slider2D` the range may also be a single argument,
   // as `Slider2D[pt, range]` itself takes it: `{min, max}` for both axes
   // (`{{p, {0, 0}}, {-r, r}, ControlType -> Slider2D}`) or the corner pair
   // `{{xmin, ymin}, {xmax, ymax}}`.
   let single_range = (control_type.as_deref() == Some("Slider2D")
-    && bounds.len() == 1)
-    .then(|| match manipulate_bound_expr(bounds[0]).0 {
+    && points.len() == 1)
+    .then(|| match manipulate_bound_expr(&points[0]).0 {
       Expr::List(l) if l.len() == 2 => Some(l),
       _ => None,
     })
@@ -83694,8 +83718,8 @@ fn parse_manipulate_control(
       Some((mn, mx, mn, mx))
     });
     let (x_min, x_max, y_min, y_max) = if is_2d_range {
-      let (x0, y0) = list2_f64(bounds[0])?;
-      let (x1, y1) = list2_f64(bounds[1])?;
+      let (x0, y0) = list2_f64(&points[0])?;
+      let (x1, y1) = list2_f64(&points[1])?;
       (x0, x1, y0, y1)
     } else if let Some(range) = single_corners.or(single_scalars) {
       range
@@ -83708,22 +83732,22 @@ fn parse_manipulate_control(
         .map_or(mn + 1.0, |(v, _)| v);
       (mn, mx, mn, mx)
     };
-    let (x_initial, y_initial) =
-      match explicit_initial.as_ref().and_then(list2_f64) {
-        Some((a, b)) => (a, b),
-        None => (x_min, y_min),
-      };
+    let initial_point = explicit_initial.as_ref().map(list_valued_bound);
+    let (x_initial, y_initial) = initial_point
+      .as_deref()
+      .and_then(list2_f64)
+      .unwrap_or((x_min, y_min));
     // Dragging a 2D slider yields machine reals (`{3.5, 18.}`), as with a
     // vector control; only the initial point binds as written, so its exact
     // coordinates (or those of the minimum corner it defaults to) stay
     // exact until the point is first moved.
-    let exact_initial = match explicit_initial.as_ref() {
+    let exact_initial = match initial_point.as_deref() {
       Some(init) if list2_f64(init).is_some() => {
         let evaluated = crate::evaluator::evaluate_expr_to_expr(init)
           .unwrap_or_else(|_| init.clone());
         exact_pair_components(&evaluated)
       }
-      _ if is_2d_range => exact_pair_components(bounds[0]),
+      _ if is_2d_range => exact_pair_components(&points[0]),
       // The default initial point is the minimum corner of the range.
       _ if single_corners.is_some() => exact_pair_components(&single_range?[0]),
       _ if single_scalars.is_some() => {
@@ -83738,7 +83762,7 @@ fn parse_manipulate_control(
     // A third bound is the step (`{{u, …}, {3, 2}, {1000, 1000}, {1, 1}}`):
     // a dragged point snaps to the grid it spans from the minimum corner,
     // so a unit step binds an integer pair, as in Wolfram.
-    let step = bounds.get(2).and_then(|b| {
+    let step = points.get(2).and_then(|b| {
       list2_f64(b).or_else(|| eval_manipulate_bound(b).map(|(v, _)| (v, v)))
     });
     let write_callback = step
