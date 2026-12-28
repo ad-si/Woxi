@@ -631,6 +631,28 @@ pub(crate) fn tspan_shift_em(line: &str) -> f64 {
         .map_or(1.0, |pct| pct / 100.0);
       Some(shift * scale)
     })
+    .sum::<f64>()
+    + tspan_tracking_em(line)
+}
+
+/// The extra advance, in ems, of `<tspan letter-spacing="…em">` runs in a
+/// line of markup (the tracked-out space that carries a radical's bar):
+/// the tracking is added after each of the run's characters. Tracking in
+/// points (the fixed gaps of [`SPACER_GAP_OPEN`]) is measured apart.
+fn tspan_tracking_em(line: &str) -> f64 {
+  const OPEN: &str = "<tspan letter-spacing=\"";
+  line
+    .match_indices(OPEN)
+    .filter_map(|(i, _)| {
+      let rest = &line[i + OPEN.len()..];
+      let spacing = rest[..rest.find('"')?]
+        .strip_suffix("em")?
+        .parse::<f64>()
+        .ok()?;
+      let body = &rest[rest.find('>')? + 1..];
+      let body = &body[..body.find('<').unwrap_or(body.len())];
+      Some(spacing * visible_chars(body).len() as f64)
+    })
     .sum()
 }
 

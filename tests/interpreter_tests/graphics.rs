@@ -3121,6 +3121,50 @@ mod graphics {
       assert!(!svg.contains("SubscriptBox"), "{svg}");
     }
 
+    /// A radicand holding superscripts (`√(a² + b²)`) is set under one
+    /// vinculum: a single overlined, tracked-out space the radicand then
+    /// steps back under, rather than an overline per script run that
+    /// breaks the bar into steps at different heights.
+    #[test]
+    fn radical_over_scripts_draws_one_continuous_bar() {
+      let svg = export_svg(
+        "Grid[{{Row[{DisplayForm@SqrtBox[RowBox[{SuperscriptBox[\
+         Style[\"a\", Italic], 2], \" + \", SuperscriptBox[\"b\", 2]}]], \
+         \" = 5\"}]}}]",
+      );
+      let text = &svg[svg.find('\u{221A}').expect("radical sign")..];
+      let text = &text[..text.find("</text>").unwrap()];
+      assert_eq!(text.matches("text-decoration=\"overline\"").count(), 1);
+      let bar_open = "<tspan letter-spacing=\"";
+      assert!(text.starts_with(&format!("\u{221A}{bar_open}")), "{text}");
+      let em = |s: &str| s[..s.find("em\"").unwrap()].parse::<f64>().unwrap();
+      let tracking = em(&text[bar_open.len() + 3..]);
+      assert!(
+        text.contains("overline\">\u{00A0}</tspan>"),
+        "the bar is carried by one no-break space: {text}"
+      );
+      // The radicand's first character, nested in an italic span, takes
+      // the step back: the pen returns over the bar's whole advance.
+      let back_open = "<tspan font-style=\"italic\" dx=\"";
+      let back =
+        em(&text[text.find(back_open).expect(text) + back_open.len()..]);
+      let space = 569.0 / 2048.0;
+      assert!((tracking + space + back).abs() < 0.01, "{text}");
+      assert!(back < -2.0, "{text}");
+      assert!(text.ends_with(" = 5"), "{text}");
+    }
+
+    /// A plain radicand keeps its simple overline.
+    #[test]
+    fn radical_over_plain_text_is_overlined() {
+      let svg =
+        export_svg("Grid[{{Row[{DisplayForm@SqrtBox[\"ab\"], \" = c\"}]}}]");
+      assert!(
+        svg.contains("\u{221A}<tspan text-decoration=\"overline\">ab</tspan>"),
+        "{svg}"
+      );
+    }
+
     /// Linear box syntax `\(base\)\&_` (an overscript, as
     /// `IntegerString[n, "Roman"]` writes the vinculum of numbers from 5000
     /// up) inside a styled `Grid` item draws the base with an overline

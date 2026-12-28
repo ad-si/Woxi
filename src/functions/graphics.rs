@@ -21051,6 +21051,31 @@ fn render_math_letterlike_glyphs(s: &str) -> String {
   out
 }
 
+/// A radical sign followed by its radicand under one vinculum, in inline
+/// SVG markup. A plain radicand is simply overlined. A radicand with a
+/// raised or lowered script (`√(x² + y²)`) cannot be: each script is its
+/// own run with its own baseline and size, and renderers draw a run's
+/// overline at that run's ascent, so the bar breaks into steps. There the
+/// bar is one overlined no-break space tracked out to the radicand's
+/// estimated width, after which the pen steps back over it to set the
+/// radicand underneath. Tracking (unlike `dx`) widens the space's own
+/// decoration, and the space never ends the line, where renderers drop it.
+fn radical_svg(content: &str) -> String {
+  if !content.contains("baseline-shift=") {
+    return format!(
+      "\u{221A}<tspan text-decoration=\"overline\">{content}</tspan>"
+    );
+  }
+  let width =
+    crate::functions::plot_padding::sized_text_width(content, 1.0, 1.0);
+  let space = crate::functions::plot_padding::char_width_em(' ');
+  format!(
+    "\u{221A}<tspan letter-spacing=\"{:.3}em\" text-decoration=\"overline\">\u{00A0}</tspan><tspan dx=\"{:.3}em\">{content}</tspan>",
+    (width - space).max(0.0),
+    -width
+  )
+}
+
 /// Draw the characters a combining overline (U+0305) bars — an accent
 /// `Overscript[x, "_"]` or `OverBar[x]` in a label — under one rule, as a
 /// `<tspan>` with an overline decoration. The embedded fonts lack the
@@ -32023,10 +32048,7 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
   if let Some((base, exp)) = as_power(expr)
     && unit_fraction_root_index(exp) == Some(2)
   {
-    let content = expr_to_svg_markup(base);
-    return format!(
-      "\u{221A}<tspan text-decoration=\"overline\">{content}</tspan>"
-    );
+    return radical_svg(&expr_to_svg_markup(base));
   }
 
   // A negative power is a reciprocal fraction, not a superscripted negative
@@ -34392,17 +34414,15 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
       }
 
       // SqrtBox[expr] → √content with overline
-      "SqrtBox" if args.len() == 1 => {
-        let content = boxes_to_svg(&args[0]);
-        format!("\u{221A}<tspan text-decoration=\"overline\">{content}</tspan>")
-      }
+      "SqrtBox" if args.len() == 1 => radical_svg(&boxes_to_svg(&args[0])),
 
       // RadicalBox[expr, n] → index√content with overline
       "RadicalBox" if args.len() == 2 => {
         let content = boxes_to_svg(&args[0]);
         let index = boxes_to_svg(&args[1]);
         format!(
-          "<tspan baseline-shift=\"super\" font-size=\"70%\">{index}</tspan>\u{221A}<tspan text-decoration=\"overline\">{content}</tspan>"
+          "<tspan baseline-shift=\"super\" font-size=\"70%\">{index}</tspan>{}",
+          radical_svg(&content)
         )
       }
 
@@ -61025,6 +61045,7 @@ pub(crate) fn flatten_nested_shift_tspans(markup: &str) -> String {
           .iter()
           .find(|(k, _)| *k == "baseline-shift")
           .map(|(_, v)| *v);
+        let own_dx = attrs.iter().any(|(k, _)| *k == "dx");
         let mut merged: Vec<(String, String)> = parent.map_or_default(|top| {
           // `baseline-shift` is not inherited: a child sits on its
           // parent's shifted line, so a nested script's shift is
@@ -61097,6 +61118,23 @@ pub(crate) fn flatten_nested_shift_tspans(markup: &str) -> String {
           {
             slot.1 = format!("{em:.3}em");
           }
+        }
+        // A parent's `dx` not yet spent on text of its own (its first
+        // character is in this child) moves onto the child, rescaled to the
+        // child's ems.
+        if !own_dx
+          && let Some(top) = stack.last_mut()
+          && let Some(at) = top.attrs.iter().position(|(k, _)| k == "dx")
+        {
+          let (_, dx) = top.attrs.remove(at);
+          let dx = match (dx.strip_suffix("em"), parent_size, size) {
+            (Some(em), Some(p), Some(s)) if s > 0.0 => em
+              .trim()
+              .parse::<f64>()
+              .map_or(dx.clone(), |v| format!("{:.3}em", v * p / s)),
+            _ => dx,
+          };
+          merged.push(("dx".to_string(), dx));
         }
         stack.push(Entry {
           attrs: merged,
