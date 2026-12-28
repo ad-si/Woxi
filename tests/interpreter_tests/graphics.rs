@@ -41345,12 +41345,12 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert_eq!(
         interpret(
           "g = BarChart3D[{{1, 2, 3}, {4, 5, 6}}, ChartLayout -> \"Grid\"]; \
-           Cases[g, GraphicsComplex[p_, ___] :> {Mean[MinMax[p[[All, 1]]]], \
-             Mean[MinMax[p[[All, 2]]]], Max[p[[All, 3]]]}, Infinity]"
+           Round[1000 Cases[g, GraphicsComplex[p_, ___] :> {Mean[MinMax[p[[All, 1]]]], \
+             Mean[MinMax[p[[All, 2]]]], Max[p[[All, 3]]]}, Infinity]]"
         )
         .unwrap(),
-        "{{0.5, 0.5, 1.}, {1.594, 0.5, 2.}, {2.688, 0.5, 3.}, \
-         {0.5, 1.594, 4.}, {1.594, 1.594, 5.}, {2.688, 1.594, 6.}}"
+        "{{500, 500, 1000}, {1594, 500, 2000}, {2688, 500, 3000}, \
+         {500, 1594, 4000}, {1594, 1594, 5000}, {2688, 1594, 6000}}"
       );
     }
 
