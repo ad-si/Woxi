@@ -3134,6 +3134,15 @@ fn is_implied_product(boxes: &str, text: &str) -> bool {
     && factor.starts_with(|c: char| c.is_alphabetic() || "(√".contains(c))
 }
 
+/// Whether flattened display text ends in a bare script, radicand or
+/// denominator (`min_c`, `x^n`, `√b`, `a/b`). In two dimensions its position
+/// tells it apart from the factor after it; on one line only a space does, as
+/// `min_c` directly followed by `c` reads as `min` with the script `cc`.
+fn ends_in_open_script(text: &str) -> bool {
+  let head = text.trim_end_matches(|c: char| c.is_alphanumeric() || c == '.');
+  head.len() < text.len() && head.ends_with(['_', '^', '√', '/'])
+}
+
 /// The denominator of a flattened fraction: grouped like any fraction part,
 /// and also when it is a product written without a sign, `1/(2k)`.
 fn group_denominator(boxes: &str) -> String {
@@ -3447,6 +3456,9 @@ pub(crate) fn render_boxes_text(s: &str) -> String {
       .map(str::trim)
       .collect();
     let mut out = String::new();
+    // Whether the last piece ends in a script, root or denominator that a
+    // following letter or digit would extend.
+    let mut open_ended = false;
     let mut i = 0;
     while i < items.len() {
       // `( GridBox[{{n}, {k}}] )` is the stacked binomial coefficient. On
@@ -3462,10 +3474,20 @@ pub(crate) fn render_boxes_text(s: &str) -> String {
           render_boxes_text(&top),
           render_boxes_text(&bottom)
         ));
+        open_ended = false;
         i += 3;
         continue;
       }
-      out.push_str(&render_boxes_text(items[i]));
+      let piece = render_boxes_text(items[i]);
+      if open_ended && piece.starts_with(char::is_alphanumeric) {
+        out.push(' ');
+      }
+      if !piece.is_empty() {
+        // A string token spells out its own text (`"x_"`, `"Integer"`), so
+        // only a box can leave a flattened script open.
+        open_ended = !items[i].starts_with('"') && ends_in_open_script(&piece);
+      }
+      out.push_str(&piece);
       // A `TraditionalForm` readout sets a separating comma with a space
       // after it (`{1, 2}`), unless the boxes already spell one out.
       if SPACE_AFTER_COMMAS.get()
@@ -7297,6 +7319,52 @@ Cell[TextData[{
       ),
     ] {
       assert_eq!(render_boxes_text(&boxes), expected, "{boxes}");
+    }
+  }
+
+  /// Regression: a script, root or denominator flattened onto one line ran
+  /// into the factor after it, so a minimum over `t` of `t f(t)` read as
+  /// `min_tt f(t)`.
+  #[test]
+  fn flattened_scripts_stay_apart_from_the_next_factor() {
+    for (boxes, expected) in [
+      (
+        r#"RowBox[{UnderscriptBox["min", "t"], "t", " ", RowBox[{"f", "(", "t", ")"}]}]"#,
+        "min_t t f(t)",
+      ),
+      (r#"RowBox[{SubscriptBox["a", "1"], "b"}]"#, "a_1 b"),
+      (r#"RowBox[{SuperscriptBox["x", "n"], "y"}]"#, "x^n y"),
+      (
+        r#"RowBox[{SubsuperscriptBox["x", "i", "n"], "y"}]"#,
+        "x_i^n y",
+      ),
+      (r#"RowBox[{SqrtBox["b"], "c"}]"#, "√b c"),
+      (r#"RowBox[{FractionBox["a", "b"], "c"}]"#, "a/b c"),
+      // The script may close a nested row, and the factor open one.
+      (
+        r#"RowBox[{RowBox[{"2", SubscriptBox["a", "i"]}], RowBox[{"b", "+", "1"}]}]"#,
+        "2a_i b+1",
+      ),
+      (
+        r#"RowBox[{SubscriptBox["a", "i"], SubscriptBox["b", "j"]}]"#,
+        "a_i b_j",
+      ),
+      // Nothing to separate: a space is already there, the script is
+      // delimited, or an operator or argument list follows.
+      (r#"RowBox[{SubscriptBox["a", "i"], " ", "b"}]"#, "a_i b"),
+      (
+        r#"RowBox[{SubscriptBox["a", RowBox[{"i", "+", "1"}]], "b"}]"#,
+        "a_(i+1)b",
+      ),
+      (r#"RowBox[{SuperscriptBox["x", "2"], "y"}]"#, "x²y"),
+      (r#"RowBox[{SubscriptBox["a", "i"], "+", "b"}]"#, "a_i+b"),
+      (
+        r#"RowBox[{SubscriptBox["f", "i"], "(", "x", ")"}]"#,
+        "f_i(x)",
+      ),
+      (r#"RowBox[{"x_", "Integer"}]"#, "x_Integer"),
+    ] {
+      assert_eq!(render_boxes_text(boxes), expected, "{boxes}");
     }
   }
 

@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- Inline formulas in notebook text cells keep a space between a flattened
+    script, root or denominator and the factor after it (`min_c c`, `x^n y`,
+    `a/b c`), where the two used to run together as `min_cc`.
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)
