@@ -13723,7 +13723,11 @@ fn apply_3d_directive(expr: &Expr, style: &mut StyleState3D) -> bool {
         // outline of a 3D chart's bars) is blended with the faces behind
         // it rather than drawn opaque.
         style.edge_opacity = edge.opacity.clamp(0.0, 1.0);
-        style.edge_color = edge.color;
+        // A width or dashing without a color strokes black, as in 2D; only
+        // the default edge is dark gray.
+        let styled = edge.thickness.is_some() || edge.dashing.is_some();
+        style.edge_color =
+          edge.color.or((style.edges && styled).then_some((0, 0, 0)));
         style.edge_width = edge.thickness;
         style.edge_dashing = edge.dashing;
         return true;
@@ -16956,24 +16960,7 @@ fn collect_3d_primitives_styled(
             style.vertex_normals = parse_vertex_normals3d(&args[1..])
               .filter(|n| n.len() == pts.len())
               .map(std::sync::Arc::new);
-            let (points, holes) = if style.texture_coords.is_some()
-              || style.vertex_normals.is_some()
-            {
-              (pts, Vec::new())
-            } else {
-              let (points, holes, filled) = split_nested_loops(pts);
-              // Loops that retrace each other cancel under the even-odd
-              // rule: only their outline is left.
-              if !filled {
-                style.faces = false;
-              }
-              (points, holes)
-            };
-            prims.push(Primitive3D::Polygon3D {
-              points,
-              holes,
-              style,
-            });
+            prims.push(polygon3d_from_outline(pts, style));
           } else if let Some(faces) =
             crate::functions::polygon_holes::split_holes(
               &args[0],
@@ -17014,11 +17001,7 @@ fn collect_3d_primitives_styled(
             }
             for poly in poly_exprs {
               if let Some(pts) = parse_point3d_list(poly) {
-                prims.push(Primitive3D::Polygon3D {
-                  points: pts,
-                  holes: Vec::new(),
-                  style: style.clone(),
-                });
+                prims.push(polygon3d_from_outline(pts, style.clone()));
               } else if let Some(faces) =
                 crate::functions::polygon_holes::split_holes(
                   poly,
@@ -18871,11 +18854,47 @@ fn resolve_named_gradients(expr: &Expr) -> Expr {
   crate::syntax::map_children(expr, &resolve_named_gradients)
 }
 
+/// The face a `Polygon` draws for one list of corners, with the loops nested
+/// in it cut out as holes (see [`split_nested_loops`]).
+fn polygon3d_from_outline(
+  points: Vec<Point3D>,
+  mut style: StyleState3D,
+) -> Primitive3D {
+  // Texture coordinates and normals belong to the corners as given.
+  if style.texture_coords.is_some() || style.vertex_normals.is_some() {
+    return Primitive3D::Polygon3D {
+      points,
+      holes: Vec::new(),
+      style,
+    };
+  }
+  // Vertex colors are only blended across a face without holes, so such a
+  // face keeps its whole outline.
+  let colored = style.vertex_colors.as_ref().map(|_| points.clone());
+  let (points, holes, filled) = split_nested_loops(points);
+  // Loops that retrace each other cancel under the even-odd rule: only
+  // their outline is left.
+  if !filled {
+    style.faces = false;
+  }
+  let (points, holes) = match colored {
+    Some(all) if !holes.is_empty() => (all, Vec::new()),
+    _ => (points, holes),
+  };
+  Primitive3D::Polygon3D {
+    points,
+    holes,
+    style,
+  }
+}
+
 /// Split a polygon whose point list revisits a vertex into its closed
 /// loops (`{a, b, c, a, d, e, f, d}` is the loops `a b c` and `d e f`).
-/// Wolfram fills such a polygon with the even-odd rule, so a loop lying
-/// inside the first one is a hole; any loop that does not is kept as part
-/// of the outline, leaving the polygon untouched.
+/// Wolfram fills such a polygon with the even-odd rule, so the loops lying
+/// inside the largest one are holes; when some loop does not, the polygon
+/// is left untouched. The outer loop need not close first: a "keyhole"
+/// outline that detours into the hole on its way around
+/// (`{a, b, c, d, e, f, d, c}`) closes the hole before itself.
 ///
 /// The even-odd rule also decides the degenerate cases a "perforated
 /// face" (`Join[pts, {p1}, inner, {q1}]` with `inner` shrunk toward the
@@ -18969,17 +18988,22 @@ fn split_nested_loops(
       (ring, Vec::new(), true)
     };
   }
+  // The outer loop is the one enclosing the most area (the first of equals).
+  let mut loops = loops;
+  let area = |ring: &[Point3D]| {
+    let [x, y, z] = newell_normal(ring);
+    x * x + y * y + z * z
+  };
+  let mut largest = 0;
+  for i in 1..loops.len() {
+    if area(&loops[i]) > area(&loops[largest]) {
+      largest = i;
+    }
+  }
+  loops[..=largest].rotate_right(1);
   // Drop the axis the outer loop's normal points along; containment is
   // then a 2D ray cast.
-  let outer = &loops[0];
-  let mut n = [0.0f64; 3];
-  for i in 0..outer.len() {
-    let a = outer[i];
-    let b = outer[(i + 1) % outer.len()];
-    n[0] += (a.y - b.y) * (a.z + b.z);
-    n[1] += (a.z - b.z) * (a.x + b.x);
-    n[2] += (a.x - b.x) * (a.y + b.y);
-  }
+  let n = newell_normal(&loops[0]);
   let drop = (0..3)
     .max_by(|&i, &j| n[i].abs().total_cmp(&n[j].abs()))
     .unwrap_or(2);

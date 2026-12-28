@@ -2160,6 +2160,85 @@ mod graphics {
       assert_ne!(bridged, solid);
     }
 
+    /// The outline may also detour into the hole on its way around, so
+    /// that the hole's loop closes before the outer one. The bridge to the
+    /// hole is not stroked in that form either, whichever corner it starts
+    /// from, and a list of polygons treats each one alike.
+    #[test]
+    fn polygon3d_keyhole_outline_is_a_hole_without_a_bridge() {
+      let hole = "{-1, 1, 0}, {1, 1, 0}, {1, -1, 0}, {-1, -1, 0}, {-1, 1, 0}";
+      let keyhole = format!(
+        "{{{{-3, -2, 0}}, {{3, -2, 0}}, {{3, 2, 0}}, {{-3, 2, 0}}, {hole}, \
+         {{-3, 2, 0}}}}"
+      );
+      let holed = export_svg(
+        "Graphics3D[Polygon[{{-3, -2, 0}, {3, -2, 0}, {3, 2, 0}, {-3, 2, 0}} \
+         -> {{-1, 1, 0}, {1, 1, 0}, {1, -1, 0}, {-1, -1, 0}}]]",
+      );
+      assert_eq!(
+        export_svg(&format!("Graphics3D[Polygon[{keyhole}]]")),
+        holed
+      );
+      assert_eq!(
+        export_svg(&format!("Graphics3D[Polygon[{{{keyhole}}}]]")),
+        holed
+      );
+      // Entering the hole from the middle of the outline.
+      let midway = format!(
+        "{{{{-3, 2, 0}}, {{-3, -2, 0}}, {{3, -2, 0}}, {hole}, {{3, -2, 0}}, \
+         {{3, 2, 0}}}}"
+      );
+      let svg = export_svg(&format!(
+        "Graphics3D[{{EdgeForm[Red], Polygon[{midway}]}}, Boxed -> False]"
+      ));
+      let plain = export_svg(
+        "Graphics3D[{EdgeForm[Red], Polygon[{{-3, 2, 0}, {-3, -2, 0}, \
+         {3, -2, 0}, {3, 2, 0}} -> {{-1, 1, 0}, {1, 1, 0}, {1, -1, 0}, \
+         {-1, -1, 0}}]}, Boxed -> False]",
+      );
+      assert_eq!(svg, plain);
+    }
+
+    /// `EdgeForm` with a width or dashing but no color strokes black, as in
+    /// 2D graphics; a color given anywhere wins, and the default edge stays
+    /// dark gray.
+    #[test]
+    fn graphics3d_edge_form_without_a_color_strokes_black() {
+      let strokes = |directive: &str| {
+        let svg = export_svg(&format!(
+          "Graphics3D[{{{directive} Orange, Cuboid[]}}, Boxed -> False]"
+        ));
+        let mut colors: Vec<String> = svg
+          .lines()
+          .filter(|l| l.starts_with("<line"))
+          .filter_map(|l| {
+            let rest = &l[l.find("stroke=\"")? + 8..];
+            Some(rest[..rest.find('"')?].to_string())
+          })
+          .collect();
+        colors.sort();
+        colors.dedup();
+        colors
+      };
+      assert_eq!(strokes(""), ["rgb(64,64,64)"]);
+      for width in [
+        "Thin",
+        "Thick",
+        "AbsoluteThickness[3]",
+        "Dashed",
+        "{Thick, Opacity[0.5]}",
+      ] {
+        assert_eq!(
+          strokes(&format!("EdgeForm[{width}],")),
+          ["rgb(0,0,0)"],
+          "{width}"
+        );
+      }
+      assert_eq!(strokes("EdgeForm[{Thick, Red}],"), ["rgb(255,0,0)"]);
+      assert_eq!(strokes("EdgeForm[Thick], EdgeForm[Red],"), ["rgb(255,0,0)"]);
+      assert_eq!(strokes("EdgeForm[None],"), Vec::<String>::new());
+    }
+
     /// `Polygon[{outer1, outer2, …} -> {holes1, holes2, …}]` pairs each
     /// outer boundary with its holes by position; each holes entry may be a
     /// single ring or a list of rings. It used to draw nothing at all.
