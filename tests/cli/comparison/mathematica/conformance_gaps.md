@@ -16531,8 +16531,9 @@ The pictures agree, their expressions do not:
 - `ParametricPlot3D`, `SphericalPlot3D`, `RevolutionPlot3D`,
   `RegionPlot3D` and `Plot3D` differ in the place of the point list, in the
   number of sample points and in where boundary lines, mesh lines, vertex
-  colors and `Directive`s sit. The `PlotRange` option of a `Plot3D` holds the
-  sampled range (`{0., 3.14159…}`) in WL, the given one in Woxi.
+  colors and `Directive`s sit. Given a range, the `PlotRange` option of a
+  `Plot3D` holds the sampled range (`{0., 3.14159…}`) in WL, the given one in
+  Woxi.
 - `VectorPlot3D` draws a tube with a separate head in WL, so counts of
   `Arrow` and their colors differ.
 - `ListDensityPlot3D`, `ListSliceDensityPlot3D` and

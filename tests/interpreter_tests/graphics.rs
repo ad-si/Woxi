@@ -19080,6 +19080,26 @@ mod plot3d {
       );
     }
 
+    /// Without a `PlotRange` of its own, a `Plot3D` still holds the sampled
+    /// range, so a `Show` with a `Line` reaching past the plotted domain
+    /// keeps the plot's box (ticks -1 … 1) and cuts the line off at it,
+    /// instead of widening the box to the line's ends at ±3.
+    #[test]
+    fn show_keeps_plot3d_sampled_domain_past_a_longer_line() {
+      let shown = export_svg(
+        "Show[Plot3D[x y, {x, -1, 1}, {y, -1, 1}, Mesh -> None], \
+         Graphics3D[Line[{{-3, -3, 0}, {3, 3, 0}}]]]",
+      );
+      assert!(shown.contains(">0.5</text>"), "x/y ticks follow the domain");
+      assert!(!shown.contains(">2</text>"), "box widened to the line");
+      let range = interpret(
+        "Round[PlotRange /. Options[Plot3D[x y, {x, -1, 1}, {y, 0, 2}], \
+         PlotRange]]",
+      )
+      .unwrap();
+      assert!(range.starts_with("{{-1, 1}, {0, 2}, "), "got {range}");
+    }
+
     /// A `Show` of a `Plot3D` whose `RegionFunction` leaves part of the
     /// domain empty still spans the whole domain: the x axis runs to 800
     /// rather than shrinking to the drawn part of the surface.
