@@ -7056,33 +7056,40 @@ fn resolve_scaled_anchors(prims: &mut [Primitive]) {
 /// The point a fraction `t` of the way along a polyline, measured by arc
 /// length. `t` outside `[0, 1]` clamps to the ends.
 fn point_along_path(pts: &[(f64, f64)], t: f64) -> (f64, f64) {
-  if pts.is_empty() {
-    return (0.0, 0.0);
+  match segment_along_path(pts, t) {
+    Some((i, f)) => (
+      pts[i].0 + f * (pts[i + 1].0 - pts[i].0),
+      pts[i].1 + f * (pts[i + 1].1 - pts[i].1),
+    ),
+    None => pts.first().copied().unwrap_or((0.0, 0.0)),
   }
+}
+
+/// The segment `i` (from `pts[i]` to `pts[i + 1]`, of nonzero length) and
+/// the fraction `f` along it at which a point a fraction `t` of the way
+/// along the polyline sits, measured by arc length in the coordinates of
+/// `pts`. Wolfram places the heads of `Arrowheads[{s1, s2, …}]` this way in
+/// the graphic's own coordinates, not on screen, so on a plot whose axes
+/// are scaled differently the heads are spread evenly by the data's arc
+/// length. `None` when the polyline has no length.
+fn segment_along_path(pts: &[(f64, f64)], t: f64) -> Option<(usize, f64)> {
   let seg_len: Vec<f64> = pts
     .windows(2)
     .map(|w| ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt())
     .collect();
   let total: f64 = seg_len.iter().sum();
-  if total <= 0.0 {
-    return pts[0];
+  if total <= 0.0 || !total.is_finite() {
+    return None;
   }
+  let last = seg_len.iter().rposition(|&len| len > 0.0)?;
   let mut want = t.clamp(0.0, 1.0) * total;
   for (i, &len) in seg_len.iter().enumerate() {
-    if want <= len || i + 1 == seg_len.len() {
-      let f = if len > 0.0 {
-        (want / len).clamp(0.0, 1.0)
-      } else {
-        0.0
-      };
-      return (
-        pts[i].0 + f * (pts[i + 1].0 - pts[i].0),
-        pts[i].1 + f * (pts[i + 1].1 - pts[i].1),
-      );
+    if len > 0.0 && (want <= len || i == last) {
+      return Some((i, (want / len).clamp(0.0, 1.0)));
     }
     want -= len;
   }
-  pts[pts.len() - 1]
+  None
 }
 
 /// Render the text content of a `Text`/`Inset` label. Inside a graphic the
@@ -22287,20 +22294,20 @@ fn render_primitive_smoothing_as_given(
         if total_len_px <= 0.0 {
           return None;
         }
-        let mut want = t.clamp(0.0, 1.0) * total_len_px;
-        for (i, &len) in seg_len.iter().enumerate() {
-          if (want <= len || i + 1 == seg_len.len()) && len > 0.0 {
-            let f = (want / len).clamp(0.0, 1.0);
-            let (ax, ay) = screen[i];
-            let (bx, by) = screen[i + 1];
-            return Some((
-              (ax + f * (bx - ax), ay + f * (by - ay)),
-              ((bx - ax) / len, (by - ay) / len),
-            ));
-          }
-          want -= len;
+        // The position is measured along the arrow in its own
+        // coordinates; a segment maps to the screen linearly, so the
+        // fraction along it carries over.
+        let (i, f) = segment_along_path(&trimmed, t)?;
+        let len = seg_len[i];
+        if len <= 0.0 {
+          return None;
         }
-        None
+        let (ax, ay) = screen[i];
+        let (bx, by) = screen[i + 1];
+        Some((
+          (ax + f * (bx - ax), ay + f * (by - ay)),
+          ((bx - ax) / len, (by - ay) / len),
+        ))
       };
 
       // The size of a head in pixels. A size is a fraction of the plot
