@@ -25511,6 +25511,10 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let labels_start = svg.len();
   // PlotLabel: centered above the drawing area, in the reserved strip. It
   // arrives already typeset as SVG markup (sub/superscript tspans included).
+  // It is drawn last, over the primitives: with the default
+  // `PlotRangeClipping -> False` a primitive running past the plot range
+  // reaches into the label's strip, and the label stays readable on top.
+  let mut title_svg = String::new();
   if let (Some(_), Some((picture, w, h))) = (&plot_label, &plot_label_picture) {
     let cx = margin_left + svg_w / 2.0;
     let title_top = match image_padding {
@@ -25523,7 +25527,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let band = decorations.title;
     let fill = label_color
       .map_or_else(|| theme().plot_label_fill.to_string(), Color::to_svg_rgb);
-    svg.push_str(&format!(
+    title_svg.push_str(&format!(
       "<g fill=\"{fill}\" color=\"{fill}\">{}</g>\n",
       embed_svg_centered(picture, cx, title_top + band / 2.0, w, h)
     ));
@@ -25592,7 +25596,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       plot_label_alignment.anchor_x(cx, title_width)
     };
-    svg.push_str(&format!(
+    title_svg.push_str(&format!(
       "<text x=\"{tx:.1}\" y=\"{:.2}\" text-anchor=\"{anchor}\" \
        font-family=\"{title_family}\" font-size=\"{title_size}\"{title_attrs} \
        fill=\"{}\" xml:space=\"preserve\">",
@@ -25602,16 +25606,16 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
     for (i, line) in lines.iter().enumerate() {
       if i == 0 {
-        svg.push_str(line);
+        title_svg.push_str(line);
       } else {
-        svg.push_str(&format!(
+        title_svg.push_str(&format!(
           "<tspan x=\"{tx:.1}\" dy=\"{:.2}\">{}</tspan>",
           line_pitch(plot_label_line_size(line, title_size)),
           tspan_line(line)
         ));
       }
     }
-    svg.push_str("</text>\n");
+    title_svg.push_str("</text>\n");
   }
 
   // Offset the drawing area so axes/frame labels fit in the margins
@@ -26080,6 +26084,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if has_margin {
     svg.push_str("</g>\n");
   }
+  svg.push_str(&title_svg);
 
   svg.push_str(&plot_frame_marker(
     &bb,
@@ -75186,8 +75191,7 @@ fn joined_line_controls(
       // of the line: its first row joins the line like a lone control
       // would, and the others stack below it inside that block.
       Expr::FunctionCall { name, args: c }
-        if name == "Column"
-          && let Some(vars) = column_control_variables(c, place_map) =>
+        if let Some(vars) = stacked_block_variables(name, c, place_map) =>
       {
         for (i, var) in vars.into_iter().enumerate() {
           if i > 0 {
@@ -75264,6 +75268,34 @@ fn joined_line_controls(
     }
   }
   record_joined_caption(&caption, caption_joins, out);
+}
+
+/// The variables `column_control_variables` stacks for a block of a
+/// panel line: a `Column[{…}]` of controls, or a `Grid[{{a}, {b}, …}]`
+/// whose every row holds a single cell, which lays its cells out in one
+/// column just the same.
+fn stacked_block_variables(
+  head: &str,
+  args: &[Expr],
+  place_map: &[Vec<String>],
+) -> Option<Vec<String>> {
+  match head {
+    "Column" => column_control_variables(args, place_map),
+    "Grid" => {
+      let Some(Expr::List(rows)) = args.first() else {
+        return None;
+      };
+      let cells = rows
+        .iter()
+        .map(|row| match row {
+          Expr::List(cells) if cells.len() == 1 => Some(cells[0].clone()),
+          _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+      column_control_variables(&[Expr::List(cells.into())], place_map)
+    }
+    _ => None,
+  }
 }
 
 /// File the heading row a `Row`'s caption pieces become (see
