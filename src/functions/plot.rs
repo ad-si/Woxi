@@ -7407,11 +7407,12 @@ fn inject_epilog(
     scale,
     image_w: f64::from(opts.svg_width) * scale,
   };
-  let epilog_svg = crate::functions::plot_epilog::render_overlay_svg(
+  let epilog_svg = crate::functions::plot_epilog::render_overlay_svg_styled(
     &opts.epilog,
     &area,
     "epilog",
     opts.clip_overlays,
+    opts.label_style_sources[1].as_ref(),
   );
   if let Some(pos) = buf.rfind("</svg>") {
     buf.insert_str(pos, &epilog_svg);
@@ -7448,11 +7449,12 @@ fn inject_prolog(
     scale,
     image_w: f64::from(opts.svg_width) * scale,
   };
-  let prolog_svg = crate::functions::plot_epilog::render_overlay_svg(
+  let prolog_svg = crate::functions::plot_epilog::render_overlay_svg_styled(
     &opts.prolog,
     &area,
     "prolog",
     opts.clip_overlays,
+    opts.label_style_sources[1].as_ref(),
   );
   splice_after_background(buf, &prolog_svg);
 }
