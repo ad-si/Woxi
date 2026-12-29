@@ -98943,9 +98943,16 @@ mod pane_layout {
   #[test]
   fn grid_spacings_between_pictures_are_ems() {
     let g = "Graphics[Disk[], ImageSize -> 50]";
-    for (spacings, w, h) in
-      [("0", 100, 100), ("1", 114, 114), ("{2, 0}", 128, 100)]
-    {
+    for (spacings, w, h) in [
+      ("{0, 0}", 100, 100),
+      ("{1, 1}", 114, 114),
+      ("{2, 0}", 128, 100),
+      // A lone `Spacings -> h` is `{h, Automatic}`: the rows keep the
+      // gap they have without `Spacings`.
+      ("0", 100, 106),
+      ("1", 114, 106),
+      ("{1, Automatic}", 114, 106),
+    ] {
       let svg = studio_svg(&format!(
         "Grid[{{{{{g}, {g}}}, {{{g}, {g}}}}}, Spacings -> {spacings}]"
       ));
@@ -98954,6 +98961,24 @@ mod pane_layout {
         "Spacings -> {spacings}: {svg}"
       );
     }
+  }
+
+  /// A two-by-two `Grid` of framed plots of `ImageSize -> {200, 200}`
+  /// with `Spacings -> 2` sets the columns 2 em apart but stacks the rows
+  /// only the default gap apart, as the front end draws it. Regression:
+  /// the lone value spaced the rows 2 em apart too.
+  #[test]
+  fn grid_lone_spacings_keeps_default_row_gap_for_plots() {
+    let p = "Plot[Sin[t], {t, 0, 5}, Frame -> True, \
+             ImageSize -> {200, 200}]";
+    let svg = studio_svg(&format!(
+      "Grid[{{{{{p}, {p}}}, {{{p}, {p}}}}}, Spacings -> 2]"
+    ));
+    assert!(
+      svg.starts_with("<svg width=\"428\" height=\"406\""),
+      "{}",
+      &svg[..svg.len().min(120)]
+    );
   }
 }
 

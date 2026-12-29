@@ -51576,30 +51576,37 @@ pub fn combine_layout_svgs(
     SpacingSpec::Points(s) => SpacingSpec::Points(s * GRID_EM_POINTS * 0.75),
     scaled @ SpacingSpec::Scaled(_) => scaled,
   };
+  // `Points` counts printer's points at 96 dpi; the layout works in the
+  // pictures' own units, which are points already.
+  let gap = gap * 0.75;
   if opts.spacings_explicit {
     opts.h_spacing = ems(opts.h_spacing);
     for gap in opts.h_gaps.iter_mut().flatten() {
       *gap = ems(*gap);
     }
-    opts.v_spacing = ems(opts.v_spacing);
-  } else {
-    // `Points` counts printer's points at 96 dpi; the layout works in the
-    // pictures' own units, which are points already.
-    let gap = gap * 0.75;
-    if opts.frame == FrameSetting::None {
-      opts.h_spacing = SpacingSpec::Points(gap);
-      opts.v_spacing = SpacingSpec::Points(gap);
+    // A lone `Spacings -> h` (like `{h, Automatic}`) is the horizontal
+    // spec only: the rows keep the gap they have without `Spacings`, as a
+    // `Grid` of text cells keeps its row spacing.
+    opts.v_spacing = if let Some(v) = opts.v_spacing_given {
+      ems(v)
+    } else if opts.frame == FrameSetting::None {
+      SpacingSpec::Points(gap)
     } else {
-      // A framed `Grid` pads every cell by three quarters of that gap
-      // (4.5 pixels) on each side, so the frame lines run between the
-      // cells instead of touching them: a 250 × 300 plot sits in a
-      // 259 × 309 framed cell.
-      opts.h_spacing = SpacingSpec::Points(FRAMED_GRID_GAP_FACTOR * gap);
-      opts.v_spacing = SpacingSpec::Points(FRAMED_GRID_GAP_FACTOR * gap);
-      opts.outer_margin = true;
-      opts.image_size_fit = ImageSizeFit::Exact;
-      opts.spacings_explicit = true;
-    }
+      SpacingSpec::Points(FRAMED_GRID_GAP_FACTOR * gap)
+    };
+  } else if opts.frame == FrameSetting::None {
+    opts.h_spacing = SpacingSpec::Points(gap);
+    opts.v_spacing = SpacingSpec::Points(gap);
+  } else {
+    // A framed `Grid` pads every cell by three quarters of that gap
+    // (4.5 pixels) on each side, so the frame lines run between the
+    // cells instead of touching them: a 250 × 300 plot sits in a
+    // 259 × 309 framed cell.
+    opts.h_spacing = SpacingSpec::Points(FRAMED_GRID_GAP_FACTOR * gap);
+    opts.v_spacing = SpacingSpec::Points(FRAMED_GRID_GAP_FACTOR * gap);
+    opts.outer_margin = true;
+    opts.image_size_fit = ImageSizeFit::Exact;
+    opts.spacings_explicit = true;
   }
   // Without a gap the pictures touch: none keeps the empty point on its
   // right and bottom, which would show as a seam between them.
@@ -51874,6 +51881,10 @@ struct LayoutOptions {
   /// True if Spacings was explicitly given (so Frame -> All shouldn't
   /// override the user's choice).
   spacings_explicit: bool,
+  /// The vertical gap when `Spacings` names it itself (`{h, v}` with a
+  /// number or `Scaled` for `v`); `None` for only a horizontal one or one
+  /// value for both.
+  v_spacing_given: Option<SpacingSpec>,
   /// `Background -> color`: painted behind the whole layout, the gaps
   /// between cells included.
   background: Option<Color>,
@@ -52073,6 +52084,7 @@ fn parse_layout_options(args: &[Expr]) -> LayoutOptions {
               }
               if let Some(v) = parse_spacing_expr(&pair[1]) {
                 opts.v_spacing = v;
+                opts.v_spacing_given = Some(v);
               }
             }
             // Single value → both directions
@@ -52954,6 +52966,7 @@ fn default_layout_options() -> LayoutOptions {
     target_height: None,
     frame: FrameSetting::None,
     spacings_explicit: false,
+    v_spacing_given: None,
     background: None,
     aspect_full: false,
     outer_margin: false,
