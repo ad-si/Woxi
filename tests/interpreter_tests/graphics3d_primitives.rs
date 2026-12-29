@@ -8889,3 +8889,40 @@ mod directional_light_target {
     assert!(down.contains("0,0,0"), "{down:?}");
   }
 }
+
+mod depth_peeling {
+  use super::*;
+
+  fn circle_count(svg: &str) -> usize {
+    svg.matches("<circle").count()
+  }
+
+  /// The front end draws translucent 3D geometry by depth peeling with 8
+  /// layers, so a pixel shows at most the 8 nearest translucent dots: a
+  /// stack of 20 `Opacity[0.1]` dots at one spot is drawn as 8, and a dense
+  /// cloud of faint dots saturates at a mid gray instead of turning black.
+  #[test]
+  fn at_most_eight_translucent_dots_are_drawn_over_one_spot() {
+    let stack = |directives: &str| {
+      svg(&format!(
+        "Graphics3D[{{{directives}, PointSize[0.05], \
+         Point[Table[{{0.5, 0.5, 0.5}}, 20]]}}, \
+         PlotRange -> {{{{0, 1}}, {{0, 1}}, {{0, 1}}}}]"
+      ))
+    };
+    assert_eq!(circle_count(&stack("Opacity[0.1]")), 8);
+    assert_eq!(circle_count(&stack("Black, Opacity[0.3]")), 8);
+    // Opaque dots are not peeled: each later one is drawn over the last.
+    assert_eq!(circle_count(&stack("Black")), 20);
+  }
+
+  /// Dots that do not cover one another are all drawn, however many.
+  #[test]
+  fn separate_translucent_dots_are_all_drawn() {
+    let s = svg(
+      "Graphics3D[{Opacity[0.1], PointSize[0.005], \
+       Point[Table[{i, 0, 0}, {i, 1, 30}]]}]",
+    );
+    assert_eq!(circle_count(&s), 30);
+  }
+}
