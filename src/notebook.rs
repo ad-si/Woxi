@@ -1736,10 +1736,18 @@ fn extract_typeset_box(s: &str) -> Option<String> {
               .into_iter()
               .map(|cell| {
                 let cell = cell.trim();
-                if cell.starts_with('"') {
+                let source = if cell.starts_with('"') {
                   box_part_source(cell)
                 } else {
                   extract_cell_content(cell)
+                };
+                // A blank entry (`" "`, the FrontEnd's placeholder in a
+                // typed matrix) reads back as `Null`, without the
+                // `Syntax::com` warning a bare `, ,` would raise.
+                if source.trim().is_empty() {
+                  "Null".to_string()
+                } else {
+                  source
                 }
               })
               .collect();
@@ -11513,6 +11521,26 @@ Cell[BoxData[RowBox[{"With", "[", RowBox[{RowBox[{"{", RowBox[{"\[ScriptM]", "="
           "With[{\u{f6be}=2},Transpose[{{1-\u{f6be}, \u{f6be}}}]]"
         );
         assert_eq!(crate::interpret(&cell.content).unwrap(), "{{-1}, {2}}");
+      }
+      CellEntry::Group(_) => panic!("Expected single cell"),
+    }
+  }
+
+  #[test]
+  fn test_gridbox_blank_entries_read_back_as_null() {
+    // A typed matrix whose empty slots hold the FrontEnd's `" "`
+    // placeholder: each blank entry is `Null`, not an empty slot between
+    // two commas (which would raise `Syntax::com` warnings on evaluation).
+    let nb = r#"Notebook[{
+Cell[BoxData[RowBox[{RowBox[{"m", "=", RowBox[{GridBox[{{"1", " ", "2"}, {" ", "3", ""}}], "/.", RowBox[{"Null", "\[Rule]", "0"}]}]}], ";"}]], "Input"]
+}]"#;
+    let parsed = parse_notebook(nb).unwrap();
+    match &parsed.cells[0] {
+      CellEntry::Single(cell) => {
+        assert_eq!(cell.content, "m={{1, Null, 2}, {Null, 3, Null}}/.Null->0;");
+        crate::clear_state();
+        crate::interpret(&cell.content).unwrap();
+        assert_eq!(crate::interpret("m").unwrap(), "{{1, 0, 2}, {0, 3, 0}}");
       }
       CellEntry::Group(_) => panic!("Expected single cell"),
     }
