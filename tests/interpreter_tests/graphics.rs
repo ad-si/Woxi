@@ -41605,21 +41605,92 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
-    /// `ChartLayout -> "Grid"` stands the `k`-th value of row `i` on the
-    /// floor cell centered at `{i, k}` instead of side by side in groups.
+    /// `ChartLayout -> "Grid"` stands the bars of a row side by side along
+    /// x and the rows one behind another along y, instead of all bars side
+    /// by side in groups. The first bar starts at 0 along both.
     #[test]
     fn bar_chart_3d_grid_layout_places_bars_on_a_grid() {
       clear_state();
       assert_eq!(
         interpret(
           "g = BarChart3D[{{1, 2, 3}, {4, 5, 6}}, ChartLayout -> \"Grid\"]; \
-           Cases[g, GraphicsComplex[p_, ___] :> {Mean[MinMax[p[[All, 1]]]], \
-             Mean[MinMax[p[[All, 2]]]], Max[p[[All, 3]]]}, Infinity]"
+           Round[1000 Cases[g, GraphicsComplex[p_, ___] :> {Mean[MinMax[p[[All, 1]]]], \
+             Mean[MinMax[p[[All, 2]]]], Max[p[[All, 3]]]}, Infinity]]"
         )
         .unwrap(),
-        "{{1., 1., 1.}, {1., 2., 2.}, {1., 3., 3.}, \
-         {2., 1., 4.}, {2., 2., 5.}, {2., 3., 6.}}"
+        "{{500, 500, 1000}, {1594, 500, 2000}, {2688, 500, 3000}, \
+         {500, 1594, 4000}, {1594, 1594, 5000}, {2688, 1594, 6000}}"
       );
+    }
+
+    /// `BarSpacing` parts the bars of a 3D bar chart, in bar widths:
+    /// `{s, sg}` the bars within a group (along x of a grid) and the groups
+    /// (along y), a scalar both directions of a grid.
+    #[test]
+    fn bar_chart_3d_bar_spacing() {
+      clear_state();
+      let corners = |options: &str| {
+        interpret(&format!(
+          "Cases[BarChart3D[{{{{1, 2}}, {{3, 4}}}}, {options}], \
+             GraphicsComplex[p_, ___] :> Min /@ Transpose[p][[;; 2]], \
+             Infinity]"
+        ))
+        .unwrap()
+      };
+      assert_eq!(
+        corners("ChartLayout -> \"Grid\", BarSpacing -> {0, 0}"),
+        "{{0., 0.}, {1., 0.}, {0., 1.}, {1., 1.}}"
+      );
+      assert_eq!(
+        corners("ChartLayout -> \"Grid\", BarSpacing -> {0.5, 1}"),
+        "{{0., 0.}, {1.5, 0.}, {0., 2.}, {1.5, 2.}}"
+      );
+      assert_eq!(
+        corners("ChartLayout -> \"Grid\", BarSpacing -> 0.5"),
+        "{{0., 0.}, {1.5, 0.}, {0., 1.5}, {1.5, 1.5}}"
+      );
+      assert_eq!(
+        corners("BarSpacing -> {0, 1}"),
+        "{{0., 0.}, {1., 0.}, {3., 0.}, {4., 0.}}"
+      );
+    }
+
+    /// `ChartElementFunction -> "Cube"` draws plain blocks lit by the scene,
+    /// a `Directive` in `ChartStyle` gives a series its opacity, and a
+    /// value wrapped in `Tooltip` stands for itself.
+    #[test]
+    fn bar_chart_3d_cubes_take_the_opacity_of_their_style() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "g = BarChart3D[{{Tooltip[1, \"a\"], 2}}, \
+             ChartElementFunction -> \"Cube\", BarSpacing -> {0, 0}, \
+             ChartLayout -> \"Grid\", ChartStyle -> \
+             {Directive[Opacity[0.6], Red], Blue}]; \
+           {Cases[g, {_EdgeForm, c_RGBColor, o___Opacity, b_Cuboid} :> \
+             {c, o, b}, Infinity], Count[g, _GraphicsComplex, Infinity]}"
+        )
+        .unwrap(),
+        "{{{RGBColor[1., 0., 0.], Opacity[0.6], \
+         Cuboid[{0., 0., 0.}, {1., 1., 1.}]}, \
+         {RGBColor[0., 0., 1.], Cuboid[{1., 0., 0.}, {2., 1., 2.}]}}, 0}"
+      );
+    }
+
+    /// `Method -> {"Canvas" -> None}` leaves out the backdrop panels.
+    #[test]
+    fn bar_chart_3d_without_canvas_has_no_backdrop() {
+      clear_state();
+      for data in ["{1, 2}", "{{1, 2}, {3, 4}}, ChartLayout -> \"Grid\""] {
+        let panels = |method: &str| {
+          interpret(&format!(
+            "Count[BarChart3D[{data}{method}], _Scaled, Infinity]"
+          ))
+          .unwrap()
+        };
+        assert_eq!(panels(""), "48", "{data}");
+        assert_eq!(panels(", Method -> {\"Canvas\" -> None}"), "0", "{data}");
+      }
     }
 
     /// A grid's vertical axis stands on the back-right edge, so the front
@@ -41637,22 +41708,85 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
-    /// A grid's rows each take their own series color, and its floor axes
-    /// are ticked at the integer row and column positions.
+    /// The bars of a grid are colored by their place in the row, as in the
+    /// other layouts, and its floor axes number the bars at their middles.
     #[test]
-    fn bar_chart_3d_grid_layout_colors_rows_and_ticks_cells() {
+    fn bar_chart_3d_grid_layout_colors_places_and_ticks_cells() {
       clear_state();
       assert_eq!(
         interpret(
-          "g = BarChart3D[{{1, 2}, {3, 4}, {5, 6}}, ChartLayout -> \"Grid\"]; \
+          "g = BarChart3D[{{1, 2}, {3, 4}, {5, 6}}, \
+             ChartLayout -> \"Grid\", BarSpacing -> 0]; \
            {Cases[g, {EdgeForm[_], c_RGBColor, Style[_GraphicsComplex, ___]} \
              :> c, Infinity], (Ticks /. Options[g])[[;; 2]]}"
         )
         .unwrap(),
-        "{{RGBColor[0.95, 0.7125, 0.], RGBColor[0.95, 0.7125, 0.], \
-         RGBColor[0., 0.595, 0.85], RGBColor[0., 0.595, 0.85], \
-         RGBColor[0.325, 0.65, 0.], RGBColor[0.325, 0.65, 0.]}, \
-         {{{1, 1}, {2, 2}, {3, 3}}, {{1, 1}, {2, 2}}}}"
+        "{{RGBColor[0.95, 0.7125, 0.], RGBColor[0., 0.595, 0.85], \
+         RGBColor[0.95, 0.7125, 0.], RGBColor[0., 0.595, 0.85], \
+         RGBColor[0.95, 0.7125, 0.], RGBColor[0., 0.595, 0.85]}, \
+         {{{0.5, 1}, {1.5, 2}}, {{0.5, 1}, {1.5, 2}, {2.5, 3}}}}"
+      );
+    }
+
+    /// The outline of a translucent surface keeps its full strength when
+    /// the surface's primitives are placed in another `Graphics3D`.
+    #[test]
+    fn extracted_translucent_surface_keeps_an_opaque_outline() {
+      clear_state();
+      for plot in [
+        "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, PlotPoints -> 5, ",
+        "ParametricPlot3D[{x, y, x y}, {x, 0, 1}, {y, 0, 1}, \
+           PlotPoints -> 5, BoundaryStyle -> Black, ",
+      ] {
+        let svg = export_svg(&format!(
+          "Graphics3D[{plot}Mesh -> None, \
+             PlotStyle -> Directive[Opacity[0.1], Red]][[1]]]"
+        ));
+        let outline: Vec<&str> = svg
+          .lines()
+          .filter(|l| {
+            (l.starts_with("<line ") || l.starts_with("<polyline "))
+              && l.contains("stroke=\"rgb(0,0,0)\"")
+          })
+          .collect();
+        assert!(!outline.is_empty(), "{plot}");
+        assert!(
+          outline.iter().all(|l| !l.contains("opacity=\"0.1\"")),
+          "{plot}"
+        );
+      }
+    }
+
+    /// A cuboid thinner than rounding is a sheet: one face and its four
+    /// edges, like one of zero thickness.
+    #[test]
+    fn cuboid_of_negligible_height_draws_as_a_sheet() {
+      clear_state();
+      let draw = |height: &str| {
+        export_svg(&format!(
+          "Graphics3D[{{Opacity[0.5], Red, \
+             Cuboid[{{0, 0, 0}}, {{1, 1, {height}}}]}}, Boxed -> False, \
+             PlotRange -> {{{{0, 1}}, {{0, 1}}, {{0, 1}}}}]"
+        ))
+      };
+      assert_eq!(draw("3.*^-15"), draw("0"));
+    }
+
+    /// The horizontal part of a `Plot3D`'s `PlotRange` crops the picture,
+    /// not the surface: its primitives placed in another `Graphics3D` cover
+    /// the iterators' whole domain.
+    #[test]
+    fn plot3d_primitives_are_not_cropped_by_the_horizontal_range() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "p = Plot3D[x + y/20, {x, 0, 1}, {y, 0, 20}, Mesh -> None, \
+             PlotRange -> {{0, 1}, {0, 1.1}, {0, 3}}]; \
+           {MinMax[p[[1, 1]][[All, 1]]], MinMax[p[[1, 1]][[All, 2]]], \
+            PlotRange /. Options[p]}"
+        )
+        .unwrap(),
+        "{{0., 1.}, {0., 20.}, {{0, 1}, {0, 1.1}, {0, 3}}}"
       );
     }
 
@@ -57844,6 +57978,8 @@ mod graphics_grid {
   /// grid, and the picture of the last row hung below it. The overlap only
   /// applies between neighboring rows and columns; every cell stays inside
   /// the grid, which is at least as wide as its spanning picture.
+  /// Both directions are given, as a lone `Spacings -> h` leaves the rows at
+  /// their default gap.
   #[test]
   fn grid_negative_spacing_keeps_cells_inside() {
     let svg = export_svg(
@@ -107350,6 +107486,31 @@ fn unboxed_pinned_scene_from_a_distant_view_point_fits_its_outline() {
     svg("{0, -5, 5}", ", SphericalRegion -> True")
   });
   assert_eq!(boxed, boxed_sphere);
+}
+
+/// An unboxed, pinned scene seen from afar that shows its axes is framed by
+/// the sphere around its box in a `Manipulate`, with the axes on the fixed
+/// edges, unlike one without axes: Wolfram's snapshots of a Demonstration's
+/// 3D bars seen from `ViewPoint -> {8, -7, 6}` run the y axis along the top.
+#[test]
+fn unboxed_pinned_distant_scene_with_axes_is_sphere_framed_in_a_manipulate() {
+  let svg = |extra: &str| {
+    woxi::with_manipulate_frame(|| {
+      woxi::interpret(&format!(
+        "ExportString[Graphics3D[{{Cuboid[]}}, Boxed -> False, \
+         PlotRange -> {{{{0, 4}}, {{0, 20}}, {{0, 1}}}}, \
+         BoxRatios -> {{1, 2, 1}}, ViewPoint -> {{8, -7, 6}}, \
+         ImageSize -> {{400, 325}}{extra}], \"SVG\"]"
+      ))
+      .unwrap()
+    })
+  };
+  let sphere = ", SphericalRegion -> True";
+  assert_eq!(
+    svg(", Axes -> True"),
+    svg(&format!(", Axes -> True{sphere}"))
+  );
+  assert_ne!(svg(""), svg(sphere));
 }
 
 /// Regression: an unboxed `Graphics3D` pinned to a 6 × 3 × 5.1 `PlotRange`

@@ -3575,6 +3575,29 @@ fn boundary_thickness_expr() -> Expr {
   call1("AbsoluteThickness", Expr::Real(SURFACE_BOUNDARY_THICKNESS))
 }
 
+/// The extracted outline `line` of a surface, drawn in `style`. A surface
+/// with a `PlotStyle` opacity (`translucent`) shares its directives with the
+/// outline listed after it, which Wolfram draws at full strength
+/// nonetheless (unless `style` has an opacity of its own).
+fn outline_group(translucent: bool, style: Expr, line: Expr) -> Expr {
+  let mut group = Vec::with_capacity(4);
+  if translucent {
+    group.push(call1("Opacity", Expr::Integer(1)));
+  }
+  group.extend([boundary_thickness_expr(), style, line]);
+  Expr::List(group.into())
+}
+
+/// Whether one of the directives in `content` makes what follows it
+/// translucent.
+fn has_opacity_directive(content: &[Expr]) -> bool {
+  content.iter().any(|e| {
+    matches!(e, Expr::FunctionCall { name, args }
+      if name == "Opacity"
+        || (name == "Directive" && has_opacity_directive(args)))
+  })
+}
+
 fn styled_mesh_segment(
   p0: Point3D,
   p1: Point3D,
@@ -5511,6 +5534,8 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `PlotRange -> {{x0, x1}, {y0, y1}, {z0, z1}}` fixes the horizontal
   // range too, which is then not padded.
   let mut xy_range_explicit = false;
+  // Whether that horizontal range leaves out part of the iterators' domain.
+  let mut domain_cropped = false;
   // `PlotRangePadding -> spec`; `None` is `Automatic`.
   let mut range_padding: Option<[(RangePad, RangePad); 3]> = None;
   // `PlotRange -> All` (or `{_, _, All}`) keeps every sampled height; the
@@ -5685,6 +5710,8 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             if x_min.max(xr.0) < x_max.min(xr.1)
               && y_min.max(yr.0) < y_max.min(yr.1)
             {
+              domain_cropped =
+                x_min < xr.0 || x_max > xr.1 || y_min < yr.0 || y_max > yr.1;
               x_min = x_min.max(xr.0);
               x_max = x_max.min(xr.1);
               y_min = y_min.max(yr.0);
@@ -7378,15 +7405,12 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       && let Expr::FunctionCall { args: sargs, .. } = &mut structure
       && let Some(content) = sargs.first_mut()
     {
-      let outline = Expr::List(
-        vec![
-          boundary_thickness_expr(),
-          boundary_style_expr
-            .clone()
-            .unwrap_or_else(|| call1("GrayLevel", Expr::Integer(0))),
-          call1("Line", Expr::List(lines.into())),
-        ]
-        .into(),
+      let outline = outline_group(
+        plot_styles.iter().any(|s| s.opacity < 1.0),
+        boundary_style_expr
+          .clone()
+          .unwrap_or_else(|| call1("GrayLevel", Expr::Integer(0))),
+        call1("Line", Expr::List(lines.into())),
       );
       push_into_last_complex(content, outline);
     }
@@ -7423,7 +7447,48 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `PlotLegends` sets a swatch per surface beside the picture.
   let svg = with_surface_plot_legend(svg, &args[3..], &bodies);
 
+  if domain_cropped
+    && let Some(whole) = uncropped_surface_content(args)
+    && let Expr::FunctionCall { args: sargs, .. } = &mut structure
+    && let Some(content) = sargs.first_mut()
+  {
+    *content = whole;
+  }
+
   Ok(crate::plot3d_result_with_structure(svg, structure))
+}
+
+/// The primitives of a `Plot3D` over the iterators' whole domain, for a plot
+/// whose `PlotRange -> {{x0, x1}, {y0, y1}, {z0, z1}}` shows only part of it:
+/// in Wolfram the horizontal range crops the picture, not the surface, so
+/// `Plot3D[…][[1]]` placed in another `Graphics3D` appears in full (cut off
+/// only at the heights).
+fn uncropped_surface_content(args: &[Expr]) -> Option<Expr> {
+  let mut whole = args.to_vec();
+  for opt in &mut whole[3..] {
+    if let Expr::Rule {
+      pattern,
+      replacement,
+    } = opt
+      && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PlotRange")
+    {
+      let heights = parse_axis_ranges(replacement)?[2];
+      **replacement =
+        Expr::List(vec![Expr::Real(heights.0), Expr::Real(heights.1)].into());
+    }
+  }
+  let plot = plot3d_ast(&whole).ok()?;
+  let Expr::Graphics {
+    structure: Some(structure),
+    ..
+  } = &plot
+  else {
+    return None;
+  };
+  match structure.as_ref() {
+    Expr::FunctionCall { args, .. } => args.first().cloned(),
+    _ => None,
+  }
 }
 
 /// The swatch legend a surface plot's `PlotLegends` option asks for: the
@@ -19919,7 +19984,8 @@ fn solid_occluders(prims: &[Primitive3D]) -> Vec<SolidOccluder<'_>> {
     .collect()
 }
 
-/// For a box of zero thickness along exactly one axis, the index (in
+/// For a box of zero thickness (or one lost in rounding, like a bar of
+/// height `$MachineEpsilon`) along exactly one axis, the index (in
 /// `tessellate_cuboid`'s face order) of the one face to draw: of the two
 /// faces lying in the same plane, the one turned toward the viewer, so the
 /// sheet shows its front color from either side. The other four faces
@@ -19931,7 +19997,10 @@ fn flat_cuboid_visible_face(
 ) -> Option<usize> {
   let lo = [p_min.x, p_min.y, p_min.z];
   let hi = [p_max.x, p_max.y, p_max.z];
-  let flat: Vec<usize> = (0..3).filter(|&i| lo[i] == hi[i]).collect();
+  let side = |i: usize| (hi[i] - lo[i]).abs();
+  let longest = side(0).max(side(1)).max(side(2));
+  let flat: Vec<usize> =
+    (0..3).filter(|&i| side(i) <= 1e-12 * longest).collect();
   let &[axis] = &flat[..] else {
     return None;
   };
@@ -23755,6 +23824,12 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `Manipulate`, seen from the much closer `ViewPoint -> {4, 3, 1}`
   // (5.1 away), draws it 1.33× the sphere-framed size, as the outline fit
   // does.
+  // One that shows its axes in a `Manipulate` frame is sphere-framed all the
+  // same: Wolfram's five snapshots of a Demonstration's 3D bars pinned to a
+  // 4 × 21 × 1 `PlotRange` with `BoxRatios -> {1, 2, 1}`, `Axes -> True` and
+  // `ImageSize -> {400, 325}`, seen from `ViewPoint -> {8, -7, 6}` (12.2 box
+  // sides away), draw the z axis 116 px tall and the y axis along the top
+  // edge at x low, exactly as the sphere framing does.
   // An automatic range seen from afar keeps the rules above.
   // A view straight down a coordinate axis is sphere-framed nonetheless:
   // Wolfram's snapshot of a Demonstration's unboxed folding prism pinned to
@@ -23771,6 +23846,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && plot_range.is_some()
     && !view_point_at_infinity
     && !show_box
+    && !(manipulate_frame && show_axes)
     && view_distance.is_finite()
     && view_distance >= PINNED_DISTANT_VIEW_POINT;
   // A `Manipulate` frame's scene pinned by an explicit `PlotRange` and seen
@@ -30571,14 +30647,12 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           })
           .collect();
         if !segments.is_empty() {
-          content.push(Expr::List(
-            vec![
-              boundary_thickness_expr(),
-              style_expr.clone(),
-              call1("Line", Expr::List(segments.into())),
-            ]
-            .into(),
-          ));
+          let outline = outline_group(
+            has_opacity_directive(&content),
+            style_expr.clone(),
+            call1("Line", Expr::List(segments.into())),
+          );
+          content.push(outline);
         }
       }
       // The mesh, every `MESH_STEP`-th line of constant t and of
@@ -33857,14 +33931,12 @@ fn contour3d_render(
         Expr::List(items) => call("Directive", items.to_vec()),
         other => other.clone(),
       };
-      content.push(Expr::List(
-        vec![
-          boundary_thickness_expr(),
-          directive,
-          call1("Line", Expr::List(lines.into())),
-        ]
-        .into(),
-      ));
+      let outline = outline_group(
+        has_opacity_directive(&content),
+        directive,
+        call1("Line", Expr::List(lines.into())),
+      );
+      content.push(outline);
     }
     let complex = call(
       "GraphicsComplex",
@@ -35888,9 +35960,12 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               .into(),
           ),
         );
-        gc_content.push(Expr::List(
-          vec![boundary_thickness_expr(), style_expr.clone(), line_expr].into(),
-        ));
+        let outline = outline_group(
+          has_opacity_directive(&gc_content),
+          style_expr.clone(),
+          line_expr,
+        );
+        gc_content.push(outline);
       }
       // The mesh: thin dark gray lines (the edges drawn alike).
       let (edges, interior) = &surface_mesh[surface_idx];
@@ -40398,14 +40473,12 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             segments.push(indices(&[ka, kb]));
           }
           if !segments.is_empty() {
-            content.push(Expr::List(
-              vec![
-                boundary_thickness_expr(),
-                style_expr.clone(),
-                call1("Line", Expr::List(segments.into())),
-              ]
-              .into(),
-            ));
+            let outline = outline_group(
+            has_opacity_directive(&content),
+            style_expr.clone(),
+            call1("Line", Expr::List(segments.into())),
+          );
+          content.push(outline);
           }
         }
         // The same mesh the standalone render draws (the default 15 × 15

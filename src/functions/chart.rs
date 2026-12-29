@@ -1756,8 +1756,15 @@ pub(crate) struct ChartOptions {
   /// `"Stepped"`: how the bars of each group share its slot.
   pub layout: crate::functions::plot::BarLayout,
   /// `ChartLayout -> "Grid"` (3D charts only): each dataset is a row of
-  /// bars along x, its elements standing one behind another along y.
+  /// bars along x, the datasets standing one behind another along y.
   pub grid_layout: bool,
+  /// `BarSpacing`, as the 3D bar charts read it.
+  pub bar_spacing: crate::functions::plot::BarSpacing,
+  /// `ChartElementFunction -> "Cube"` (3D bar charts): plain lit blocks
+  /// instead of the default ones shaded by a gradient.
+  pub cube_element: bool,
+  /// `Method -> {"Canvas" -> None}` (3D charts): no backdrop panels.
+  pub hide_canvas: bool,
   /// `BarOrigin -> Top`: bars hang down from the top.
   pub bar_origin_top: bool,
   /// A logarithmic value (`x`) axis — a `Histogram`'s `{"Log", …}` bins,
@@ -4144,6 +4151,9 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
     frame: false,
     layout: crate::functions::plot::BarLayout::Grouped,
     grid_layout: false,
+    bar_spacing: crate::functions::plot::BarSpacing::default(),
+    cube_element: false,
+    hide_canvas: false,
     bar_origin_top: false,
     log_x: false,
     log_y: false,
@@ -4473,7 +4483,10 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
               };
               for item in items {
                 if let Some(c) = chart_style_color(item) {
-                  opts.chart_style.push(c);
+                  opts.chart_style.push(match chart_style_opacity(item) {
+                    Some(a) => c.with_alpha(a),
+                    None => c,
+                  });
                 }
               }
             }
@@ -4497,7 +4510,10 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
               // A `Directive[color, EdgeForm[…], …]` colors the elements
               // with its color (and edges them, see `bar_edge`).
               if let Some(c) = chart_style_color(&val) {
-                opts.chart_style.push(c);
+                opts.chart_style.push(match chart_style_opacity(&val) {
+                  Some(a) => c.with_alpha(a),
+                  None => c,
+                });
               }
             }
           }
@@ -4512,8 +4528,14 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
             opts.bar_edge = chart_edge_form(&val);
           }
         }
+        "BarSpacing" => {
+          let val = evaluate_expr_to_expr(replacement)
+            .unwrap_or_else(|_| replacement.clone());
+          opts.bar_spacing = parse_bar_spacing(&val);
+        }
         "ChartElementFunction" => {
           if let Expr::String(name) = replacement {
+            opts.cube_element = name == "Cube";
             opts.bar_element =
               crate::functions::plot::BarElement::from_name(name)
                 .unwrap_or_default();
@@ -4562,6 +4584,16 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
             {
               opts.grid_lines_in_front =
                 matches!(v.as_ref(), Expr::Identifier(b) if b == "True");
+            }
+            if let Expr::Rule {
+              pattern,
+              replacement: v,
+            } = entry
+              && matches!(pattern.as_ref(),
+                Expr::String(k) if k == "Canvas")
+            {
+              opts.hide_canvas =
+                matches!(v.as_ref(), Expr::Identifier(b) if b == "None");
             }
           }
         }
@@ -5216,6 +5248,37 @@ fn chart_elements_spec(value: &Expr) -> Vec<Expr> {
   }
 }
 
+/// Reads a `BarSpacing` value: `{s, sg}` spaces bars within a group by `s`
+/// and groups by `sg`; a scalar is `s`. The named sizes are fractions of a
+/// bar width (`Large` leaves half a bar between neighbors).
+fn parse_bar_spacing(value: &Expr) -> crate::functions::plot::BarSpacing {
+  let amount = |e: &Expr| match e {
+    Expr::Identifier(v) => match v.as_str() {
+      "None" => Some(0.0),
+      "Tiny" => Some(0.05),
+      "Small" => Some(0.1),
+      "Medium" => Some(0.25),
+      "Large" => Some(0.5),
+      _ => try_eval_to_f64(e),
+    },
+    other => try_eval_to_f64(other),
+  };
+  match value {
+    Expr::List(items) if items.len() == 2 => {
+      crate::functions::plot::BarSpacing {
+        within: amount(&items[0]),
+        between: amount(&items[1]),
+        pair: true,
+      }
+    }
+    other => crate::functions::plot::BarSpacing {
+      within: amount(other),
+      between: None,
+      pair: false,
+    },
+  }
+}
+
 /// The `Axes`, `AxesStyle`, `Frame`, `FrameStyle`, `BarSpacing` and
 /// `AspectRatio` options of a `BarChart` call.
 fn bar_chart_look(args: &[Expr]) -> crate::functions::plot::BarChartLook {
@@ -5319,35 +5382,7 @@ fn bar_chart_look(args: &[Expr]) -> crate::functions::plot::BarChartLook {
         }
       }
       "BarSpacing" => {
-        // `{s, sg}` spaces bars within a group by `s` and groups by `sg`;
-        // a scalar is `s`.
-        // The named sizes are fractions of a bar width (`Large` leaves half
-        // a bar between neighbors).
-        let amount = |e: &Expr| match e {
-          Expr::Identifier(v) => match v.as_str() {
-            "None" => Some(0.0),
-            "Tiny" => Some(0.05),
-            "Small" => Some(0.1),
-            "Medium" => Some(0.25),
-            "Large" => Some(0.5),
-            _ => try_eval_to_f64(e),
-          },
-          other => try_eval_to_f64(other),
-        };
-        look.bar_spacing = match &value {
-          Expr::List(items) if items.len() == 2 => {
-            crate::functions::plot::BarSpacing {
-              within: amount(&items[0]),
-              between: amount(&items[1]),
-              pair: true,
-            }
-          }
-          other => crate::functions::plot::BarSpacing {
-            within: amount(other),
-            between: None,
-            pair: false,
-          },
-        };
+        look.bar_spacing = parse_bar_spacing(&value);
       }
       "AspectRatio" => {
         look.aspect_ratio = try_eval_to_f64(&value).filter(|r| *r > 0.0);
@@ -7654,71 +7689,98 @@ fn pie_slice_label_svg(
   out
 }
 
-/// BarChart3D[{v1, v2, ...}] or BarChart3D[{{v1, v2}, {v3, v4}, ...}]
-/// Renders a 3D bar chart with each bar drawn as a colored cuboid.
-/// `BarChart3D` as Wolfram draws it: a unit-wide, unit-deep block per
-/// value, side by side in their groups (`ChartLayout -> "Stacked"` piles a
-/// group's values into one column), colored by their place in the group —
-/// or, for a flat list, all in the first color unless `ChartStyle` names
-/// one per bar.
-/// `BarChart3D[{row1, row2, …}, ChartLayout -> "Grid"]`: the `k`-th value
-/// of row `i` is a bar centered at `{i, k}` on the floor (so the integer
-/// ticks of both floor axes name the rows and the positions in a row),
-/// each row in its own series color.
+/// The [`Chart3dLook`](crate::functions::chart3d::Chart3dLook) of the
+/// `i`-th series of a 3D bar chart: its `ChartStyle` color and opacity, or
+/// the default color `default`.
+fn bar_chart_3d_look(
+  opts: &ChartOptions,
+  i: usize,
+  default: usize,
+) -> crate::functions::chart3d::Chart3dLook {
+  let (color, opacity) = if opts.chart_style.is_empty() {
+    (crate::functions::chart3d::chart3d_color(default), 1.0)
+  } else {
+    let c = &opts.chart_style[i % opts.chart_style.len()];
+    ((c.r, c.g, c.b), c.a)
+  };
+  crate::functions::chart3d::Chart3dLook {
+    color,
+    opacity,
+    cube: opts.cube_element,
+  }
+}
+
+/// `BarChart3D[{row1, row2, …}, ChartLayout -> "Grid"]`: the bars of a row
+/// stand side by side along x, each in the color of its place in the row
+/// (as in the other layouts), and the rows one behind another along y. The
+/// first bar starts at 0 along both, the next one a bar width and the
+/// `BarSpacing` further on: `{s, sg}` parts the bars of a row by `s` and
+/// the rows by `sg`, in bar widths, and a scalar parts both.
 fn bar_chart_3d_grid(
   groups: &[Vec<f64>],
   opts: &mut ChartOptions,
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   use crate::functions::chart3d::{
-    bar_chart3d_options, chart3d_base_over, chart3d_block, chart3d_color,
-  };
-  const HALF: f64 = 0.45;
-  apply_color_scheme(opts, groups.len());
-  let color = |i: usize| {
-    if opts.chart_style.is_empty() {
-      chart3d_color(i)
-    } else {
-      let c = &opts.chart_style[i % opts.chart_style.len()];
-      (c.r, c.g, c.b)
-    }
+    automatic_bar_gap, bar_chart3d_options, chart3d_base_over, chart3d_block,
   };
   let rows = groups.len();
   let cols = groups.iter().map(Vec::len).max().unwrap_or(1).max(1);
+  apply_color_scheme(opts, cols);
+  let spacing = opts.bar_spacing;
+  let automatic = automatic_bar_gap(groups.iter().map(Vec::len).sum());
+  let gap_x = spacing.within.unwrap_or(automatic);
+  let gap_y = if spacing.pair {
+    spacing.between
+  } else {
+    spacing.within
+  }
+  .unwrap_or(automatic);
+  let start = |k: usize, gap: f64| k as f64 * (1.0 + gap);
   let mut bars = Vec::new();
   let mut below_floor = false;
   for (i, row) in groups.iter().enumerate() {
-    let x = (i + 1) as f64;
+    let y = start(i, gap_y);
     for (k, &v) in row.iter().enumerate() {
-      let y = (k + 1) as f64;
+      let x = start(k, gap_x);
       below_floor |= v < 0.0;
       bars.push(chart3d_block(
-        [x - HALF, y - HALF, v.min(0.0)],
-        [x + HALF, y + HALF, v.max(0.0)],
-        color(i),
+        [x, y, v.min(0.0)],
+        [x + 1.0, y + 1.0, v.max(0.0)],
+        bar_chart_3d_look(opts, k, k),
       ));
     }
   }
+  let x_extent = start(cols - 1, gap_x) + 1.0;
+  let y_extent = start(rows - 1, gap_y) + 1.0;
   let mut content = chart3d_base_over(
-    (1.0 - HALF, rows as f64 + HALF),
-    (1.0 - HALF, cols as f64 + HALF),
+    (0.0, x_extent),
+    (0.0, y_extent),
     0.05,
     below_floor,
-    color(0),
+    (!opts.hide_canvas).then(|| bar_chart_3d_look(opts, 0, 0).color),
   );
   content.extend(bars);
-  let integer_ticks = |n: usize| {
+  // The integer ticks of both floor axes number the bars at their middles.
+  let numbered_ticks = |n: usize, gap: f64| {
     Expr::List(
-      (1..=n as i128)
-        .map(|k| Expr::List(vec![Expr::Integer(k), Expr::Integer(k)].into()))
+      (0..n)
+        .map(|k| {
+          Expr::List(
+            vec![
+              Expr::Real(start(k, gap) + 0.5),
+              Expr::Integer(k as i128 + 1),
+            ]
+            .into(),
+          )
+        })
         .collect::<Vec<_>>()
         .into(),
     )
   };
   // Unlike the side-by-side layout, Wolfram stands a grid's vertical axis
   // on the back-right edge, where the front rows of bars cannot hide it.
-  let mut defaults =
-    bar_chart3d_options(&[], rows as f64, cols as f64, true, false);
+  let mut defaults = bar_chart3d_options(&[], x_extent, y_extent, true, false);
   for d in &mut defaults {
     if let Expr::Rule { pattern, .. } = d
       && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Ticks")
@@ -7727,8 +7789,8 @@ fn bar_chart_3d_grid(
         pattern: Box::new(Expr::Identifier("Ticks".to_string())),
         replacement: Box::new(Expr::List(
           vec![
-            integer_ticks(rows),
-            integer_ticks(cols),
+            numbered_ticks(cols, gap_x),
+            numbered_ticks(rows, gap_y),
             Expr::Identifier("Automatic".to_string()),
           ]
           .into(),
@@ -7739,6 +7801,11 @@ fn bar_chart_3d_grid(
   crate::functions::chart3d::render_chart3d(content, defaults, &args[1..])
 }
 
+/// `BarChart3D` as Wolfram draws it: a unit-wide, unit-deep block per
+/// value, side by side in their groups (`ChartLayout -> "Stacked"` piles a
+/// group's values into one column), colored by their place in the group —
+/// or, for a flat list, all in the first color unless `ChartStyle` names
+/// one per bar.
 fn bar_chart_3d_graphics(
   groups: &[Vec<f64>],
   flat: bool,
@@ -7749,7 +7816,7 @@ fn bar_chart_3d_graphics(
     return bar_chart_3d_grid(groups, opts, args);
   }
   use crate::functions::chart3d::{
-    bar_chart3d_options, bar_positions, bar_ticks, chart3d_block, chart3d_color,
+    bar_chart3d_options, bar_positions, bar_ticks, chart3d_block,
   };
   use crate::functions::plot::BarLayout;
   let stacked = matches!(opts.layout, BarLayout::Stacked);
@@ -7766,16 +7833,19 @@ fn bar_chart_3d_graphics(
     }
   }
   apply_color_scheme(opts, if flat { bars.len() } else { 1 });
-  let color = |gi: usize, bi: usize| {
+  let look = |gi: usize, bi: usize| {
     let k = if flat { gi } else { bi };
-    if opts.chart_style.is_empty() {
-      chart3d_color(if flat { 0 } else { k })
-    } else {
-      let c = &opts.chart_style[k % opts.chart_style.len()];
-      (c.r, c.g, c.b)
-    }
+    bar_chart_3d_look(opts, k, if flat { 0 } else { k })
   };
-  let xs = bar_positions(&column_group);
+  // The columns of a stacked chart are its groups; a scalar `BarSpacing`
+  // parts them too.
+  let spacing = opts.bar_spacing;
+  let between = if stacked && !spacing.pair {
+    spacing.within
+  } else {
+    spacing.between
+  };
+  let xs = bar_positions(&column_group, spacing.within, between);
   let mut content = Vec::new();
   let mut column = 0;
   let (mut base_up, mut base_down) = (0.0, 0.0);
@@ -7801,7 +7871,7 @@ fn bar_chart_3d_graphics(
     content.push(chart3d_block(
       [x, 0.0, z0],
       [x + 1.0, 1.0, z1],
-      color(gi, bi),
+      look(gi, bi),
     ));
   }
   let x_extent = xs.last().map_or(1.0, |x| x + 1.0);
@@ -7810,7 +7880,7 @@ fn bar_chart_3d_graphics(
     x_extent,
     1.0,
     below_floor,
-    color(0, 0),
+    (!opts.hide_canvas).then(|| look(0, 0).color),
   );
   scene.extend(content);
   let content = scene;
@@ -8933,6 +9003,20 @@ fn chart_style_color(style: &Expr) -> Option<Color> {
     }
     _ => None,
   })
+}
+
+/// The opacity a single `ChartStyle` entry gives its chart element: that of
+/// an `Opacity[a]` or `Opacity[a, color]`, on its own or in a `Directive`.
+fn chart_style_opacity(style: &Expr) -> Option<f64> {
+  match style {
+    Expr::FunctionCall { name, args } if name == "Opacity" => {
+      try_eval_to_f64(args.first()?).map(|a| a.clamp(0.0, 1.0))
+    }
+    Expr::FunctionCall { name, args } if name == "Directive" => {
+      args.iter().find_map(chart_style_opacity)
+    }
+    _ => None,
+  }
 }
 
 /// Picks the color for sector/index `idx`, honoring `ChartStyle` the same

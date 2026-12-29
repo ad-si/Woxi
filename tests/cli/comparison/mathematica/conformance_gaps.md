@@ -14598,7 +14598,6 @@ where only the last digit differs).
 - **Plot primitives** (structure only, the drawings agree): `Plot`'s mesh
   points and `ColorFunction` lines live in a `GraphicsComplex`
   (`Point[{78}]`, `VertexColors -> Automatic`); `BubbleChart`,
-  `BarChart3D` with `ChartLayout -> "Grid"` (bars at 0.5, 1.594, 2.688 …),
   `VectorPlot` with explicit `VectorPoints`, `RegionPlot3D` normals and
   `Plot3D` mesh styles are laid out differently; `ArrayPlot`'s `Raster`
   holds a `SparseArray`; `DiscretePlot3D`, like `GraphPlot3D`, returns its
