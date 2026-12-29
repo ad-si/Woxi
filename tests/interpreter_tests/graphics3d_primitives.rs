@@ -8889,3 +8889,65 @@ mod directional_light_target {
     assert!(down.contains("0,0,0"), "{down:?}");
   }
 }
+
+mod axis_label_side_of_tall_box {
+  use super::*;
+
+  /// The `<text …>` elements of an SVG as (x, text-anchor, content).
+  fn texts(svg: &str) -> Vec<(f64, String, String)> {
+    svg
+      .split("<text ")
+      .skip(1)
+      .map(|chunk| {
+        let attr = |name: &str| {
+          let key = format!(" {name}=\"");
+          let start = format!(" {chunk}").find(&key).unwrap() + key.len() - 1;
+          let end = chunk[start..].find('"').unwrap() + start;
+          chunk[start..end].to_string()
+        };
+        let body = &chunk[chunk.find('>').unwrap() + 1..];
+        let body = &body[..body.find("</text>").unwrap()];
+        let content: String = body
+          .split('<')
+          .map(|s| s.rsplit('>').next().unwrap_or(s))
+          .collect();
+        (
+          attr("x").parse().unwrap(),
+          attr("text-anchor"),
+          content.trim().to_string(),
+        )
+      })
+      .collect()
+  }
+
+  /// A y axis on the back floor edge of a box much taller than wide keeps
+  /// its tick labels and its label on the side facing away from the two
+  /// faces meeting at that edge (left of the axis in the default view), as
+  /// Wolfram does. Regression: the side was taken from the box's projected
+  /// center, which the tall z side pulled far below the axis, so the labels
+  /// were drawn on the box, the axis label hidden behind its contents.
+  #[test]
+  fn y_labels_stay_left_of_the_axis() {
+    let out = svg(
+      "Graphics3D[Point[{0, 0, 0}], \
+       PlotRange -> {{-3, 3}, {-3, 3}, {-5, 5}}, BoxRatios -> Automatic, \
+       Axes -> True, Boxed -> False, \
+       AxesEdge -> {{-1, -1}, {-1, -1}, {-1, -1}}, \
+       AxesLabel -> {\"x\", \"y\", \"z\"}]",
+    );
+    let texts = texts(&out);
+    let y_at = texts.iter().position(|t| t.2 == "y").unwrap();
+    // The y axis's tick labels follow its label.
+    let ticks = &texts[y_at + 1..y_at + 4];
+    assert_eq!(
+      ticks.iter().map(|t| t.2.as_str()).collect::<Vec<_>>(),
+      ["-2", "0", "2"]
+    );
+    for tick in ticks {
+      assert_eq!(tick.1, "end", "tick label {tick:?} left of the axis");
+    }
+    // The label sits left of the middle of the axis line.
+    let mid_tick_x = ticks[1].0;
+    assert!(texts[y_at].0 < mid_tick_x, "{texts:?}");
+  }
+}
