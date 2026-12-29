@@ -128,6 +128,26 @@ mod graphics_primitives {
     assert!(close(pts[1].1, pts[0].1, 0.01), "{pts:?}");
   }
 
+  /// As a position, `Offset[{dx, dy}]` lies `{dx, dy}` printer's points
+  /// from the origin, so a line between two such points draws a cross
+  /// centered on `{0, 0}` at a fixed size.
+  #[test]
+  fn lone_offset_is_measured_from_the_origin() {
+    let svg = svg_of(
+      "Graphics[{Line[{{Offset[{-5, 0}], Offset[{5, 0}]}, \
+       {Offset[{0, -5}], Offset[{0, 5}]}}]}, \
+       PlotRange -> {{-1, 1}, {-1, 1}}, ImageSize -> 100]",
+    );
+    assert!(!svg.contains("should be a pair of numbers"), "{svg}");
+    let pts = polyline_points(&svg);
+    assert!(close(pts[1].0 - pts[0].0, 10.0, 0.05), "{pts:?}");
+    assert!(close(pts[1].1, pts[0].1, 0.01), "{pts:?}");
+    assert!(
+      close(f64::midpoint(pts[0].0, pts[1].0), 50.0, 0.6),
+      "{pts:?}"
+    );
+  }
+
   #[test]
   fn image_scaled_coordinates_resolve_against_the_whole_image() {
     let svg = svg_of(
