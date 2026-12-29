@@ -13159,6 +13159,12 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
   only one inline `\!\(\*FractionBox[…]\)` is set at full size, as a
   Demonstration's snapshot shows; the 0.75 reduction of an inline fraction in
   a string with running text around it is not verified.
+- A `TraditionalForm` formula embedded in a string (`"x " <> ToString[2/3,
+  TraditionalForm]`) keeps its outermost fraction at full size as a
+  graphics label, but inside a `Text[…]` display it is set one script level
+  down (fraction at 0.75), as a Demonstration's snapshot shows. A
+  `TraditionalForm["\!\(\*FractionBox[…]\)"]` wrapper shown inside
+  `Text[…]` stays full size; neither case is verified with wolframscript.
 - A held `Sum`/`Product`/`Integrate` in StandardForm (`ToBoxes[HoldForm[
   Product[f[n], {n, 1, 4}]]]`, a notebook output, a bare `Column` item) is
   typeset as the call `Product[…]`; wolframscript makes the `∏` boxes
