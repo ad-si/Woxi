@@ -12240,15 +12240,23 @@ fn is_framed_layout(e: &Expr) -> bool {
 /// family its style names, or else the graphic's proportional text face —
 /// the one a one-line label beside it uses — rather than the monospace face
 /// of typeset output, whose wider advances would spread the label's text
-/// away from the grid it captions.
-fn in_label_face(body: &Expr, style: &StyleState) -> Expr {
+/// away from the grid it captions. `ambient_size` is the type size in effect
+/// around the label, which its parts without a size of their own take.
+fn in_label_face(body: &Expr, style: &StyleState, ambient_size: f64) -> Expr {
+  let sized = call(
+    "Style",
+    vec![
+      body.clone(),
+      rule_expr(id_expr("FontSize"), Expr::Real(ambient_size)),
+    ],
+  );
   if style.font_family.is_empty() {
-    return in_text_face(body);
+    return in_text_face(&sized);
   }
   call(
     "Style",
     vec![
-      body.clone(),
+      sized,
       Expr::Rule {
         pattern: Box::new(Expr::Identifier("FontFamily".to_string())),
         replacement: Box::new(Expr::String(style.font_family.clone())),
@@ -13446,8 +13454,11 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
   if frame_opts.is_empty()
     && let Some(offset) = picture_offset
     && layout_holds_grid(&colored_body)
-    && let Some((svg, w, h)) =
-      layout_grid_picture(&in_label_face(&colored_body, &local_style))
+    && let Some((svg, w, h)) = layout_grid_picture(&in_label_face(
+      &colored_body,
+      &local_style,
+      style.font_size,
+    ))
     && let Some((x, y, scaled)) = match args.get(1) {
       Some(pos) => expr_to_anchor(pos),
       None => Some((0.0, 0.0, false)),
@@ -13569,7 +13580,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
     // A column's plain lines are set in the graphic's text face, like the
     // one-line labels around it.
     let body = if column_holds_typeset_fraction(content) {
-      in_label_face(&colored_body, &local_style)
+      in_label_face(&colored_body, &local_style, style.font_size)
     } else {
       colored_body.clone()
     };
@@ -58215,6 +58226,53 @@ fn inline_box_svg_where(
   default_size: f64,
   needs_layout: fn(&Expr) -> bool,
 ) -> Option<String> {
+  let (layout, fill, _) =
+    inline_box_layout_where(expr, default_size, needs_layout)?;
+  Some(layout_to_svg(&layout, &fill))
+}
+
+/// A (possibly `Style`d) string whose inline box notation sets a vector
+/// arrow over its base (the `AB` of a
+/// `Row[{"\!\(\*OverscriptBox[…]\)", " = ", …}]`), as an item of a row: it
+/// records its text axis, so its letters stay on the line of the text beside
+/// it instead of sinking by half the height of the arrow. `None` for any
+/// other item.
+fn vector_arrow_item_svg(expr: &Expr) -> Option<String> {
+  let (layout, fill, size) =
+    inline_box_layout_where(expr, 14.0, box_has_vector_arrow)?;
+  let mut svg = layout_to_svg(&layout, &fill);
+  crate::functions::container_layout::set_baseline_attr(
+    &mut svg,
+    (layout.baseline - size * 0.3).max(0.0),
+  );
+  Some(svg)
+}
+
+/// Whether a box tree sets a vector arrow over a base, of any length: the
+/// arrow is drawn, as the combining arrow a line of text would need is
+/// missing from the embedded faces.
+fn box_has_vector_arrow(boxes: &Expr) -> bool {
+  match boxes {
+    Expr::FunctionCall { name, args } => {
+      (name == "OverscriptBox"
+        && args.len() >= 2
+        && matches!(
+          combining_accent(box_expr_to_plain_in(&args[1], false).trim(), true),
+          Some(('\u{20D7}', _))
+        ))
+        || args.iter().any(box_has_vector_arrow)
+    }
+    Expr::List(items) => items.iter().any(box_has_vector_arrow),
+    _ => false,
+  }
+}
+
+/// The layout [`inline_box_svg_where`] draws, with its fill and type size.
+fn inline_box_layout_where(
+  expr: &Expr,
+  default_size: f64,
+  needs_layout: fn(&Expr) -> bool,
+) -> Option<(BoxLayout, String, f64)> {
   let (content, size, color, family, bold, italic) = match expr {
     Expr::FunctionCall { name, .. } if is_style_wrapper(name) => {
       let style = extract_cell_style(expr);
@@ -58314,7 +58372,7 @@ fn inline_box_svg_where(
   // A `Style[…, color]` wrapper paints the whole fraction, bar included.
   let fill =
     color.map_or_else(|| theme().text_primary.to_string(), Color::to_svg_rgb);
-  Some(layout_to_svg(&layout, &fill))
+  Some((layout, fill, size))
 }
 
 /// Whether `expr` — a label, possibly a `Row`/`Column` layout under `Style`
@@ -58620,6 +58678,10 @@ fn nested_layout_svg(expr: &Expr) -> Option<String> {
   // fraction instead of flattening it to `a/b` text; a `Style[…]` around it
   // sets the type size.
   if let Some(svg) = inline_fraction_string_svg(expr) {
+    return Some(svg);
+  }
+  // Likewise a string that sets a vector arrow over its base.
+  if let Some(svg) = vector_arrow_item_svg(expr) {
     return Some(svg);
   }
   if let Some(svg) = typeset_script_svg(expr) {
@@ -59943,6 +60005,30 @@ pub(crate) fn is_inset_text_column(item: &Expr) -> bool {
 /// The blank margin a `Column` of text leaves at each side of its lines
 /// when it is drawn on its own (half of `column_layout_svg`'s `pad_x`).
 const COLUMN_TEXT_SIDE_MARGIN: f64 = 6.0;
+
+/// `svg` padded so that the text axis it records is its middle: a layout
+/// that centers its cells on a line then sets the cell's text on it, however
+/// far a script or a raised exponent makes the cell rise above its text. A
+/// picture without an axis is returned as it is.
+pub fn centered_on_text_axis(svg: String) -> String {
+  let (w, h) = parse_svg_wh(&svg);
+  let Some(axis) = crate::functions::container_layout::baseline_attr(&svg)
+    .filter(|a| a.is_finite() && (0.0..=h).contains(a))
+  else {
+    return svg;
+  };
+  let half = axis.max(h - axis);
+  let full = 2.0 * half;
+  if !svg.starts_with("<svg") || full - h < 0.05 {
+    return svg;
+  }
+  let top = half - axis;
+  format!(
+    "<svg width=\"{w}\" height=\"{full:.2}\" viewBox=\"0 0 {w} {full:.2}\" \
+     xmlns=\"http://www.w3.org/2000/svg\" overflow=\"visible\">\
+     <g transform=\"translate(0,{top:.2})\">{svg}</g></svg>"
+  )
+}
 
 /// `svg`, the picture of `item` drawn on its own, as a cell placed among
 /// pictures in a `Grid`, `Row` or `Column`. A nested `Column` of text is

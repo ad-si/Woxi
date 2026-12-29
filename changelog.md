@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- A `Text` label that mixes text with a matrix (`Row[{"v = ",
+    MatrixForm[v]}]`, or a `StringForm` with a matrix among its values)
+    draws the vector arrows over its letters, takes the color and type size
+    in effect around it, and is set in the graphic's text face.
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)

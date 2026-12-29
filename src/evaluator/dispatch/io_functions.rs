@@ -9187,7 +9187,8 @@ fn traditional_style_merged(expr: &Expr) -> Option<Expr> {
 /// or `TextGrid` as the one `Style[layout, outer…, inner…]` it amounts to,
 /// the nearer directives last so they win: the layout then typesets its
 /// items (a stacked fraction in a row) as it does under a single `Style`.
-/// `None` for any other expression, and when the inner `Style` names a
+/// Any number of nested `Style`s merges this way.
+/// `None` for any other expression, and when an inner `Style` names a
 /// style (`Style[…, "Section"]`), which must stay its first directive.
 fn nested_layout_style_merged(expr: &Expr) -> Option<Expr> {
   let Expr::FunctionCall { name, args } = expr else {
@@ -9196,10 +9197,11 @@ fn nested_layout_style_merged(expr: &Expr) -> Option<Expr> {
   if name != "Style" || args.len() < 2 {
     return None;
   }
+  let merged_inner = nested_layout_style_merged(&args[0]);
   let Expr::FunctionCall {
     name: style,
     args: inner,
-  } = &args[0]
+  } = merged_inner.as_ref().unwrap_or(&args[0])
   else {
     return None;
   };
@@ -10346,10 +10348,19 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
                   )),
                 )
               }
-              None => crate::functions::graphics::flush_layout_cell_svg(
-                c,
-                expr_to_svg(&unquoted_display_string(c)),
-              ),
+              None => {
+                let svg = crate::functions::graphics::flush_layout_cell_svg(
+                  c,
+                  expr_to_svg(&unquoted_display_string(c)),
+                );
+                // The items of a row share one line, which runs through
+                // the text of each.
+                if name == "Row" {
+                  crate::functions::graphics::centered_on_text_axis(svg)
+                } else {
+                  svg
+                }
+              }
             })
             .collect()
         })
