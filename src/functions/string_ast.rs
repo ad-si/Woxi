@@ -10817,6 +10817,65 @@ fn group_items_as_row(inner: &[char]) -> Vec<char> {
     .collect()
 }
 
+/// The text of a script that lists charges, spelled without its blanks:
+/// `2 + /4 +`, the two oxidation states of `Sn^(2+/4+)`, is `2+/4+`. The
+/// blanks of linear syntax mean nothing, and a sign with no operand on its
+/// right is no infix operator, so nothing sets it off from its number.
+/// `None` for anything else, and for a lone charge that has no blanks.
+pub(crate) fn charge_script_text(script: &str) -> Option<String> {
+  let text: String = script.chars().filter(|c| !c.is_whitespace()).collect();
+  if text.len() == script.len() && !text.contains('/') {
+    return None;
+  }
+  let mut signed = false;
+  for state in text.split('/') {
+    let amount = state.strip_suffix(['+', '-', '\u{2212}']);
+    signed |= amount.is_some();
+    let amount = amount.unwrap_or(state);
+    if amount.is_empty() || !amount.chars().all(char::is_alphanumeric) {
+      return None;
+    }
+  }
+  // Blanks between two words are a product (`\(m n +\)`), not one amount.
+  let split_amount = script
+    .split(['/', '+', '-', '\u{2212}'])
+    .any(|part| part.trim().contains(char::is_whitespace));
+  (signed && !split_amount).then_some(text)
+}
+
+/// `s` with every `\(…\)` group that lists charges (see
+/// [`charge_script_text`]) written without blanks and nested groups.
+pub(crate) fn tighten_charge_scripts(s: &str) -> String {
+  fn rewrite(chars: &[char], out: &mut String) {
+    let mut i = 0;
+    while i < chars.len() {
+      if chars[i] == BOX_OPEN
+        && let Some(close) = matching_box_close(chars, i)
+      {
+        let inner = &chars[i + 1..close];
+        let text: String = inner
+          .iter()
+          .filter(|c| !matches!(**c, BOX_OPEN | BOX_CLOSE))
+          .collect();
+        out.push(BOX_OPEN);
+        match charge_script_text(&text) {
+          Some(tight) => out.push_str(&tight),
+          None => rewrite(inner, out),
+        }
+        out.push(BOX_CLOSE);
+        i = close + 1;
+      } else {
+        out.push(chars[i]);
+        i += 1;
+      }
+    }
+  }
+  let chars: Vec<char> = s.chars().collect();
+  let mut out = String::with_capacity(s.len());
+  rewrite(&chars, &mut out);
+  out
+}
+
 /// Index of the `BOX_CLOSE` that balances the `BOX_OPEN` at `open`, or None
 /// when the segment is unterminated.
 pub(crate) fn matching_box_close(chars: &[char], open: usize) -> Option<usize> {

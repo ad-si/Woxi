@@ -98,6 +98,8 @@
     `r0` in the middle, turning the pie into a ring. Its chart labels keep
     the color and size of a `Style[label, color, size]` wrapper instead of
     always being drawn in the default gray at 12pt.
+- A script listing charges (the `2+/4+` of a tin ion) is drawn without gaps
+    around its signs, in pictures and in the labels of `Manipulate` controls.
 - A `Manipulate` with many state variables opens faster: the source of
     each variable is parsed once and reused, instead of being parsed again
     every time the variables are bound while the controls are inspected.

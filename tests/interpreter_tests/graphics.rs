@@ -57844,6 +57844,8 @@ mod graphics_grid {
   /// grid, and the picture of the last row hung below it. The overlap only
   /// applies between neighboring rows and columns; every cell stays inside
   /// the grid, which is at least as wide as its spanning picture.
+  /// Both directions are given, as a lone `Spacings -> h` leaves the rows at
+  /// their default gap.
   #[test]
   fn grid_negative_spacing_keeps_cells_inside() {
     let svg = export_svg(
