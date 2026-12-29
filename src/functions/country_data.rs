@@ -599,6 +599,10 @@ enum IndicatorUnit {
   Dollars,
   /// `Quantity[x, "Kilometers"]`
   Kilometers,
+  /// `Quantity[x, "Kilometers"^2]`
+  SquareKilometers,
+  /// `Quantity[x, "Hours"*"Kilowatts"/"Years"]` — yearly energy.
+  KilowattHoursPerYear,
   /// A plain integer count.
   Count,
   /// A plain real number (fractions, indices, fertility rates).
@@ -609,8 +613,8 @@ enum IndicatorUnit {
 /// for properties the table does not cover.
 fn indicator_unit(property: &str) -> Option<IndicatorUnit> {
   use IndicatorUnit::{
-    Count, Dollars, DollarsPerYear, Kilometers, Number, People, PeoplePerYear,
-    PerYear, Years,
+    Count, Dollars, DollarsPerYear, Kilometers, KilowattHoursPerYear, Number,
+    People, PeoplePerYear, PerYear, SquareKilometers, Years,
   };
   Some(match property {
     "ChildPopulation"
@@ -625,7 +629,8 @@ fn indicator_unit(property: &str) -> Option<IndicatorUnit> {
     | "MaleAdultPopulation"
     | "MaleElderlyPopulation"
     | "LaborForce"
-    | "InternetUsers" => People,
+    | "InternetUsers"
+    | "HIVAIDSPopulation" => People,
     "AnnualBirths" | "AnnualDeaths" => PeoplePerYear,
     "PopulationGrowth"
     | "BirthRateFraction"
@@ -649,9 +654,17 @@ fn indicator_unit(property: &str) -> Option<IndicatorUnit> {
     | "FixedInvestment"
     | "ExportValue"
     | "ImportValue"
-    | "InventoryChange" => DollarsPerYear,
-    "ExternalDebt" | "ForeignExchangeReserves" => Dollars,
+    | "InventoryChange"
+    | "MilitaryExpenditures"
+    | "GovernmentExpenditures"
+    | "GovernmentReceipts"
+    | "GovernmentSurplus" => DollarsPerYear,
+    "ExternalDebt" | "ForeignExchangeReserves" | "GovernmentDebt" => Dollars,
     "RailwayLength" => Kilometers,
+    "ArableLandArea" | "CropsLandArea" | "IrrigatedLandArea" | "WaterArea" => {
+      SquareKilometers
+    }
+    "ElectricityConsumption" => KilowattHoursPerYear,
     "PhoneLines" | "CellularPhones" => Count,
     "TotalFertilityRate"
     | "InfantMortalityFraction"
@@ -663,7 +676,11 @@ fn indicator_unit(property: &str) -> Option<IndicatorUnit> {
     | "MaleLiteracyFraction"
     | "UnemploymentFraction"
     | "PovertyFraction"
-    | "GiniIndex" => Number,
+    | "GiniIndex"
+    | "MilitaryExpenditureFraction"
+    | "ArableLandFraction"
+    | "CropsLandFraction"
+    | "IrrigatedLandFraction" => Number,
     _ => return None,
   })
 }
@@ -673,8 +690,8 @@ fn indicator_quantity(
   v: f64,
 ) -> Result<Expr, InterpreterError> {
   use IndicatorUnit::{
-    Count, Dollars, DollarsPerYear, Kilometers, Number, People, PeoplePerYear,
-    PerYear, Years,
+    Count, Dollars, DollarsPerYear, Kilometers, KilowattHoursPerYear, Number,
+    People, PeoplePerYear, PerYear, SquareKilometers, Years,
   };
   let int = || Expr::Integer(v.round() as i128);
   Ok(match unit {
@@ -685,6 +702,10 @@ fn indicator_quantity(
     DollarsPerYear => quantity_in(Expr::Real(v), "\"USDollars\"/\"Years\"")?,
     Dollars => make_quantity(Expr::Real(v), "USDollars"),
     Kilometers => make_quantity(Expr::Real(v), "Kilometers"),
+    SquareKilometers => quantity_in(Expr::Real(v), "\"Kilometers\"^2")?,
+    KilowattHoursPerYear => {
+      quantity_in(Expr::Real(v), "\"Kilowatts\"*\"Hours\"/\"Years\"")?
+    }
     Count => int(),
     Number => Expr::Real(v),
   })

@@ -87,14 +87,40 @@ DIRECT = [
     ("RailwayLength", "IS.RRS.TOTL.KM", 1),
     ("PhoneLines", "IT.MLT.MAIN", 1),
     ("CellularPhones", "IT.CEL.SETS", 1),
+    ("HIVAIDSPopulation", "SH.HIV.TOTL", 1),
+    ("MilitaryExpenditures", "MS.MIL.XPND.CD", 1),
+    ("MilitaryExpenditureFraction", "MS.MIL.XPND.GD.ZS", 0.01),
+    ("ArableLandArea", "AG.LND.ARBL.HA", 0.01),  # hectares to km^2
+    ("ArableLandFraction", "AG.LND.ARBL.ZS", 0.01),
+    ("CropsLandFraction", "AG.LND.CROP.ZS", 0.01),
 ]
 
-# (property, indicator, factor): value = indicator * factor * population
-# of the same year
-PER_POPULATION = [
-    ("AnnualBirths", "SP.DYN.CBRT.IN", 0.001),
-    ("AnnualDeaths", "SP.DYN.CDRT.IN", 0.001),
-    ("InternetUsers", "IT.NET.USER.ZS", 0.01),
+POPULATION, GDP, LAND = "SP.POP.TOTL", "NY.GDP.MKTP.CD", "AG.LND.TOTL.K2"
+
+# (property, indicator, factor, base): value = indicator * factor * base,
+# both of the latest year they share
+PRODUCT = [
+    ("AnnualBirths", "SP.DYN.CBRT.IN", 0.001, POPULATION),
+    ("AnnualDeaths", "SP.DYN.CDRT.IN", 0.001, POPULATION),
+    ("InternetUsers", "IT.NET.USER.ZS", 0.01, POPULATION),
+    ("ElectricityConsumption", "EG.USE.ELEC.KH.PC", 1, POPULATION),
+    ("GovernmentExpenditures", "GC.XPN.TOTL.GD.ZS", 0.01, GDP),
+    ("GovernmentReceipts", "GC.REV.XGRT.GD.ZS", 0.01, GDP),
+    ("GovernmentSurplus", "GC.NLD.TOTL.GD.ZS", 0.01, GDP),
+    ("GovernmentDebt", "GC.DOD.TOTL.GD.ZS", 0.01, GDP),
+    ("CropsLandArea", "AG.LND.CROP.ZS", 0.01, LAND),
+    # Irrigation is given as a percentage of the agricultural land.
+    ("IrrigatedLandArea", "AG.LND.IRIG.AG.ZS", 0.01, "AG.LND.AGRI.K2"),
+    ("IrrigatedLandFraction", "AG.LND.IRIG.AG.ZS", 0.0001, "AG.LND.AGRI.ZS"),
+]
+
+# Properties of PRODUCT that count people, stored as whole numbers
+COUNTS = {"AnnualBirths", "AnnualDeaths", "InternetUsers"}
+
+# (property, indicator, subtrahend): value = indicator - subtrahend, both
+# of the latest year they share
+DIFFERENCE = [
+    ("WaterArea", "AG.SRF.TOTL.K2", LAND),
 ]
 
 # (property, indicator): value = indicator / population of the same year
@@ -127,6 +153,17 @@ def latest(series):
     return series[max(series)] if series else None
 
 
+def combine(data, base, f):
+    """{iso3: f(value, base value)} at the latest year both series share."""
+    col = {}
+    for iso3, s in data.items():
+        years = [y for y in s if y in base.get(iso3, {})]
+        if years:
+            y = max(years)
+            col[iso3] = f(s[y], base[iso3][y])
+    return col
+
+
 def num(v):
     if v is None:
         return ""
@@ -138,26 +175,26 @@ def num(v):
 
 def main():
     # The API answers slowly, so fetch every indicator at once.
-    codes = {"SP.POP.TOTL"} | {c for _, c, *_ in
-                               DIRECT + PER_POPULATION + OVER_POPULATION}
+    codes = {POPULATION} | {c for _, c, *_ in DIRECT + OVER_POPULATION} | {
+        c for _, a, *rest in PRODUCT + DIFFERENCE
+        for c in (a, rest[-1])}
     with ThreadPoolExecutor(max_workers=16) as pool:
         fetched = dict(zip(codes, pool.map(indicator, codes)))
-    pop = fetched["SP.POP.TOTL"]
+    pop = fetched[POPULATION]
     columns = []  # (property, {iso3: value})
     for prop, code, factor in DIRECT:
         data = fetched[code]
         columns.append((prop, {
             iso3: latest(s) * factor for iso3, s in data.items() if s
         }))
-    for prop, code, factor in PER_POPULATION:
-        data = fetched[code]
-        col = {}
-        for iso3, s in data.items():
-            years = [y for y in s if y in pop.get(iso3, {})]
-            if years:
-                y = max(years)
-                col[iso3] = round(s[y] * factor * pop[iso3][y])
+    for prop, code, factor, base in PRODUCT:
+        col = combine(fetched[code], fetched[base], lambda v, b: v * factor * b)
+        if prop in COUNTS:
+            col = {iso3: round(v) for iso3, v in col.items()}
         columns.append((prop, col))
+    for prop, code, subtrahend in DIFFERENCE:
+        columns.append((prop, combine(
+            fetched[code], fetched[subtrahend], lambda v, b: v - b)))
     for prop, code in OVER_POPULATION:
         data = fetched[code]
         col = {}
