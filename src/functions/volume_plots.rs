@@ -176,11 +176,18 @@ impl Volume {
     let mut hi = [0.0; 3];
     for (k, label) in ["first", "second", "third"].iter().enumerate() {
       let (v, a, b) = parse_iterator_generic(&iterators[k], head, label)?;
-      if a.partial_cmp(&b) != Some(std::cmp::Ordering::Less) {
-        return Err(InterpreterError::EvaluationError(format!(
-          "{head}: the {label} iterator range must be increasing"
-        )));
-      }
+      // Like the other plotting functions, a range given from high to low
+      // (`{z, 3, -3}`) spans the same box as `{z, -3, 3}`; only an empty
+      // range is rejected.
+      let (a, b) = match a.partial_cmp(&b) {
+        Some(std::cmp::Ordering::Less) => (a, b),
+        Some(std::cmp::Ordering::Greater) => (b, a),
+        _ => {
+          return Err(InterpreterError::EvaluationError(format!(
+            "{head}: the {label} iterator range must not be empty"
+          )));
+        }
+      };
       vars[k] = v;
       lo[k] = a;
       hi[k] = b;
