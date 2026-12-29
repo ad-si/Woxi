@@ -8453,7 +8453,7 @@ fn tf_times(expr: &Expr) -> Expr {
 /// their boxes show (see `tf_times_order`): `x Subscript[k, 1]` is set as
 /// `k₁ x`, `Sin[x] Subscript[k, 2]` as `k₂ sin(x)`, `"m" f[1]` as `f(1) m`
 /// and `"m" NumberForm[9., 2]` as `9. m`. A held product keeps the order it
-/// was written in (apart from the numbers).
+/// was written in.
 pub(crate) fn tf_order_factors(factors: &mut Vec<Expr>) {
   tf_order_factors_tracking(factors);
 }
@@ -8462,8 +8462,13 @@ pub(crate) fn tf_order_factors(factors: &mut Vec<Expr>) {
 /// before the letter order (the one a lone minus sign is written on) ends
 /// up at.
 fn tf_order_factors_tracking(factors: &mut Vec<Expr>) -> usize {
+  // A held product keeps the order it was written in, numbers included:
+  // `HoldForm[4 n^2 Pi^2]` is set as `4 n² π²`.
+  if TF_HELD.get() {
+    return 0;
+  }
   factors.sort_by_key(|f| !tf_is_numeric_constant(f));
-  if TF_HELD.get() || factors.len() < 2 {
+  if factors.len() < 2 {
     return 0;
   }
   let boxes: Vec<Expr> = factors.iter().map(tf_factor_boxed).collect();

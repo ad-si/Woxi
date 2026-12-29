@@ -85358,10 +85358,12 @@ fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
     }
     // `Style[TraditionalForm[expr], size, …]` (a typeset formula set at a
     // chosen size or color) is the same typeset math with the style kept
-    // around it, not a text label showing the formula's InputForm.
+    // around it, not a text label showing the formula's InputForm. A bare
+    // `Style[TraditionalForm[expr]]` with no directive at all is that same
+    // typeset formula.
     Expr::FunctionCall { name, args }
       if name == "Style"
-        && args.len() >= 2
+        && !args.is_empty()
         && matches!(&args[0], Expr::FunctionCall { name, args }
           if name == "TraditionalForm" && args.len() == 1) =>
     {
@@ -94706,6 +94708,41 @@ mod manipulate_traditional_form_choice_svg_tests {
   /// expressions here, not copied from any specific one) must render as a
   /// typeset icon rather than falling back to flattened InputForm-ish text,
   /// exactly like a `Graphics[…]` rule label already does.
+  /// A choice label written `Style[TraditionalForm[expr]]` with no style
+  /// directive is the same typeset formula as a bare `TraditionalForm`
+  /// label. It used to fall back to text, which showed a formula holding a
+  /// styled letter (`Sec[Style["w", Italic]]`) in source form as `Sec[w]`.
+  #[test]
+  fn directive_free_style_traditional_form_labels_render_as_svg_icons() {
+    let control = discrete_control(
+      "Manipulate[k, \
+       {{k, 1, \"formula\"}, \
+        {1 -> Style[TraditionalForm[Sec[Style[\"w\", Italic]]]], \
+         2 -> Style[TraditionalForm[Gamma[1 + w] Gamma[2 - w]]], \
+         3 -> Style[TraditionalForm[Sinh[w]], Red]}, \
+        ControlType -> PopupMenu}]",
+    );
+    match &control {
+      ManipulateControl::Discrete {
+        value_labels,
+        value_label_svgs,
+        ..
+      } => {
+        assert_eq!(value_labels, &["1", "2", "3"]);
+        let svgs: Vec<&str> = value_label_svgs
+          .iter()
+          .map(|s| s.as_deref().expect("typeset label picture"))
+          .collect();
+        assert!(svgs[0].contains("sec"), "{}", svgs[0]);
+        assert!(!svgs[0].contains("Sec"), "{}", svgs[0]);
+        assert!(svgs[1].contains("\u{0393}"), "{}", svgs[1]);
+        assert!(!svgs[1].contains("Gamma"), "{}", svgs[1]);
+        assert!(svgs[2].contains("sinh"), "{}", svgs[2]);
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
+    }
+  }
+
   #[test]
   fn traditional_form_labels_render_as_distinct_svg_icons() {
     let control = discrete_control(
