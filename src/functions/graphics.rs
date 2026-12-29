@@ -4614,7 +4614,14 @@ fn collect_primitives(
           }
         }
         "Rectangle" => {
-          parse_rectangle(args, style, prims);
+          if !parse_rectangle(args, style, prims) {
+            let bad = args
+              .iter()
+              .take_while(|a| option_kv(a).is_none())
+              .find(|a| expr_to_point(a).is_none())
+              .map_or_else(String::new, expr_to_string);
+            errors.push(format!("Coordinate {bad} should be a pair of numbers, or a list of pairs of numbers."));
+          }
         }
         "Polygon" | "Triangle" if !args.is_empty() => {
           let before = prims.len();
@@ -6212,20 +6219,32 @@ fn rectangle_picture(args: &[Expr]) -> Option<Expr> {
   ))
 }
 
+/// Adds the rectangle `args` describe to `prims`. Returns `false`, drawing
+/// nothing, when a corner is not a pair of real numbers (e.g. one with a
+/// complex coordinate): like the other primitives, such a rectangle is
+/// invalid rather than drawn from a made-up corner.
 fn parse_rectangle(
   args: &[Expr],
   style: &StyleState,
   prims: &mut Vec<Primitive>,
-) {
-  let (x_min, y_min) = if args.is_empty() {
-    (0.0, 0.0)
-  } else {
-    expr_to_point(&args[0]).unwrap_or((0.0, 0.0))
+) -> bool {
+  // The corners come before any options (`Rectangle[{0, 0},
+  // RoundingRadius -> r]` is the unit square at the origin).
+  let corners: Vec<&Expr> =
+    args.iter().take_while(|a| option_kv(a).is_none()).collect();
+  let (x_min, y_min) = match corners.first() {
+    None => (0.0, 0.0),
+    Some(c) => match expr_to_point(c) {
+      Some(p) => p,
+      None => return false,
+    },
   };
-  let (x_max, y_max) = if args.len() >= 2 {
-    expr_to_point(&args[1]).unwrap_or((1.0, 1.0))
-  } else {
-    (x_min + 1.0, y_min + 1.0)
+  let (x_max, y_max) = match corners.get(1) {
+    None => (x_min + 1.0, y_min + 1.0),
+    Some(c) => match expr_to_point(c) {
+      Some(p) => p,
+      None => return false,
+    },
   };
   // `RoundingRadius -> r` rounds every corner with radius `r`;
   // `RoundingRadius -> {rx, ry}` uses elliptical corners. Either can be
@@ -6262,6 +6281,7 @@ fn parse_rectangle(
     rounding,
     style: style.clone(),
   });
+  true
 }
 
 /// A polygon's `VertexColors` matched to its `n` points: a list with too
