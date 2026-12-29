@@ -7054,6 +7054,25 @@ mod grid_item_style_tests {
   }
 
   #[test]
+  fn test_grid_row_cell_with_radical_draws_the_radical_sign() {
+    // A `Row` cell holding a radical, bare or in `TraditionalForm`, is
+    // typeset 2-D (a drawn radical sign over the whole radicand), not as
+    // inline text whose overline runs break at every superscript.
+    for item in ["Sqrt[4 R^2 - a^2]", "TraditionalForm[Sqrt[4 R^2 - a^2]]"] {
+      let svg = woxi::interpret(&format!(
+        r#"ExportString[Grid[{{{{Row[{{{item}, " = ", 1.5}}]}}}}], "SVG"]"#
+      ))
+      .unwrap();
+      assert!(svg.contains("<path"), "no radical sign for {item}: {svg}");
+      assert!(
+        !svg.contains("text-decoration=\"overline\""),
+        "radicand barred with overline runs for {item}: {svg}"
+      );
+      assert!(svg.contains(" = "), "missing row text for {item}: {svg}");
+    }
+  }
+
+  #[test]
   fn test_grid_row_cell_with_inline_fraction_box_string_stacks_it() {
     // A `Row` item that is a string of inline `\!\(\*FractionBox[…]\)`
     // notation is typeset as its boxes (a fraction bar), whatever items sit
