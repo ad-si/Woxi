@@ -7188,7 +7188,7 @@ fn tf_display(expr: &Expr) -> Expr {
 /// only the named mathematical constants need translating here.
 /// Symbols TraditionalForm writes as a glyph, paired with that glyph. The
 /// first symbol listed for a glyph is the one it reads back as.
-const TF_SYMBOL_GLYPHS: &[(&str, &str)] = &[
+pub(super) const TF_SYMBOL_GLYPHS: &[(&str, &str)] = &[
   ("Pi", "\u{03C0}"),       // π
   ("Infinity", "\u{221E}"), // ∞
   ("E", "\u{2147}"),        // ⅇ
@@ -7204,7 +7204,7 @@ const TF_SYMBOL_GLYPHS: &[(&str, &str)] = &[
 /// The private-use characters wolframscript spells `ⅆ`/`ⅇ`/`ⅈ` with in box
 /// text (`\[DifferentialD]`, `\[ExponentialE]`, `\[ImaginaryI]`), paired
 /// with the Unicode letters Woxi's own renderers draw.
-const TF_TEXT_GLYPHS: &[(&str, &str)] = &[
+pub(super) const TF_TEXT_GLYPHS: &[(&str, &str)] = &[
   ("\u{2146}", "\u{F74C}"), // ⅆ
   ("\u{2147}", "\u{F74D}"), // ⅇ
   ("\u{2148}", "\u{F74E}"), // ⅈ
@@ -7246,7 +7246,7 @@ fn tf_render_symbol(name: &str) -> String {
 /// Well-known functions TraditionalForm writes under a (roman) display
 /// name, paired with that name. The first function listed for a
 /// name is the one it reads back as.
-const TF_FUNCTION_NAMES: &[(&str, &str)] = &[
+pub(super) const TF_FUNCTION_NAMES: &[(&str, &str)] = &[
   ("Sin", "sin"),
   ("Cos", "cos"),
   ("Tan", "tan"),
@@ -7392,161 +7392,6 @@ pub(crate) fn tf_applies_head_in_parens(expr: &Expr) -> bool {
         if matches!(items.get(1), Some(Expr::String(open)) if open == "(")))
 }
 
-/// Read TraditionalForm boxes back into the StandardForm boxes of the same
-/// expression — what wolframscript does with a `FormBox[…, TraditionalForm]`
-/// escape: a symbol applied in round brackets, `RowBox[{"f", "(", "t",
-/// ")"}]`, is the call `f[t]`, a display name is its function (`sin(x)` is
-/// `Sin[x]`) and a constant's glyph is the constant (`π` is `Pi`).
-pub fn traditional_boxes_to_standard(boxes: &Expr) -> Expr {
-  match boxes {
-    Expr::String(s) => {
-      let glyph = TF_TEXT_GLYPHS
-        .iter()
-        .find(|(_, text)| text == s)
-        .map_or(s.as_str(), |(glyph, _)| glyph);
-      match TF_SYMBOL_GLYPHS.iter().find(|(_, g)| *g == glyph) {
-        Some((symbol, _)) => str_expr(symbol),
-        None => boxes.clone(),
-      }
-    }
-    Expr::List(items) => {
-      Expr::List(items.iter().map(traditional_boxes_to_standard).collect())
-    }
-    // `TemplateBox[{m, n}, "Mod"]` reads as the row `m mod n` below.
-    Expr::FunctionCall { name, args }
-      if name == "TemplateBox"
-        && matches!(args.get(1), Some(Expr::String(t)) if t == "Mod")
-        && let Some(row) =
-          crate::functions::graphics::script_template_box(boxes) =>
-    {
-      traditional_boxes_to_standard(&row)
-    }
-    Expr::FunctionCall { name, args } => {
-      let args: Vec<Expr> =
-        args.iter().map(traditional_boxes_to_standard).collect();
-      if name == "RowBox"
-        && let [Expr::List(items)] = &args[..]
-        && let [
-          Expr::String(head),
-          Expr::String(open),
-          arg,
-          Expr::String(close),
-        ] = &items[..]
-        && open == "("
-        && close == ")"
-        && tf_is_symbol_token(head)
-      {
-        let head = TF_FUNCTION_NAMES
-          .iter()
-          .find(|(_, display)| display == head)
-          .map_or(head.as_str(), |(function, _)| function);
-        return row_box(vec![
-          str_expr(head),
-          tf_string("["),
-          arg.clone(),
-          tf_string("]"),
-        ]);
-      }
-      // `tan⁻¹(x)` is the inverse function applied: `ArcTan[x]`.
-      if name == "RowBox"
-        && let [Expr::List(items)] = &args[..]
-        && let [
-          Expr::FunctionCall {
-            name: script,
-            args: script_args,
-          },
-          Expr::String(open),
-          arg,
-          Expr::String(close),
-        ] = &items[..]
-        && script == "SuperscriptBox"
-        && open == "("
-        && close == ")"
-        && let [Expr::String(base), exponent] = &script_args[..]
-        && matches!(exponent, Expr::FunctionCall { name: r, args: ra }
-          if r == "RowBox" && matches!(&ra[..], [Expr::List(e)]
-            if matches!(&e[..], [Expr::String(m), Expr::String(one)]
-              if m == "-" && one == "1")))
-        && matches!(
-          base.as_str(),
-          "sin"
-            | "cos"
-            | "tan"
-            | "cot"
-            | "sec"
-            | "csc"
-            | "sinh"
-            | "cosh"
-            | "tanh"
-            | "coth"
-            | "sech"
-            | "csch"
-        )
-      {
-        let mut chars = base.chars();
-        let head = match chars.next() {
-          Some(first) => {
-            format!("Arc{}{}", first.to_ascii_uppercase(), chars.as_str())
-          }
-          None => String::new(),
-        };
-        return row_box(vec![
-          str_expr(&head),
-          tf_string("["),
-          arg.clone(),
-          tf_string("]"),
-        ]);
-      }
-      // The infix `m mod n` is the call `Mod[m, n]`; parentheses around an
-      // operand only grouped it.
-      if name == "RowBox"
-        && let [Expr::List(items)] = &args[..]
-        && let [m, Expr::String(op), n] = &items[..]
-        && op == "mod"
-      {
-        let ungroup = |e: &Expr| match e {
-          Expr::FunctionCall { name, args } if name == "RowBox" => {
-            match &args[..] {
-              [Expr::List(inner)] => match &inner[..] {
-                [Expr::String(open), body, Expr::String(close)]
-                  if open == "(" && close == ")" =>
-                {
-                  body.clone()
-                }
-                _ => e.clone(),
-              },
-              _ => e.clone(),
-            }
-          }
-          _ => e.clone(),
-        };
-        return row_box(vec![
-          str_expr("Mod"),
-          tf_string("["),
-          row_box(vec![ungroup(m), tf_string(","), ungroup(n)]),
-          tf_string("]"),
-        ]);
-      }
-      // TraditionalForm writes an equation with a bare `=`, and reads that
-      // token back as `==` (a `Set` would assign instead of typeset).
-      if name == "RowBox"
-        && let [Expr::List(items)] = &args[..]
-      {
-        let items: Vec<Expr> = items
-          .iter()
-          .map(|item| match item {
-            Expr::String(s) if s == "=" => str_expr("=="),
-            other => other.clone(),
-          })
-          .collect();
-        return row_box(items);
-      }
-      call(name, args)
-    }
-    _ => boxes.clone(),
-  }
-}
-
 /// `StripOnInput -> …`, as a rule node or a `Rule[…]` call.
 fn is_strip_on_input_rule(e: &Expr) -> bool {
   match e {
@@ -7617,11 +7462,41 @@ pub fn unstripped_style_boxes_to_standard(boxes: &Expr) -> Expr {
 }
 
 /// Is this box token a symbol name (`f`, `ψ`, `` a`b ``, `$x`)?
-fn tf_is_symbol_token(token: &str) -> bool {
+pub(super) fn tf_is_symbol_token(token: &str) -> bool {
   let mut chars = token.chars();
   chars.next().is_some_and(|c| c.is_alphabetic() || c == '$')
     && chars.all(|c| c.is_alphanumeric() || matches!(c, '$' | '`'))
 }
+
+/// The functions `tf_indexed_special` knows. The first one listed for a
+/// notation is the one it reads back as.
+pub(super) const TF_INDEXED_FUNCTIONS: &[&str] = &[
+  "BesselJ",
+  "BesselY",
+  "BesselI",
+  "BesselK",
+  "HankelH1",
+  "HankelH2",
+  "SphericalBesselJ",
+  "SphericalBesselY",
+  "SphericalHankelH1",
+  "SphericalHankelH2",
+  "SphericalHarmonicY",
+  "LegendreP",
+  "LegendreQ",
+  "LaguerreL",
+  "HermiteH",
+  "ChebyshevT",
+  "ChebyshevU",
+  "GegenbauerC",
+  "ZernikeR",
+  "JacobiP",
+  "BernoulliB",
+  "BellB",
+  "EulerE",
+  "Fibonacci",
+  "LucasL",
+];
 
 /// TraditionalForm data for a special function that is written with its
 /// order as a subscript and its remaining indices as a superscript:
@@ -7633,7 +7508,7 @@ fn tf_is_symbol_token(token: &str) -> bool {
 /// superscript, and the number of trailing arguments that are the
 /// function's variables (every earlier one is an index). `arity` is the
 /// full argument count.
-fn tf_indexed_special(
+pub(super) fn tf_indexed_special(
   name: &str,
   arity: usize,
 ) -> Option<(&'static str, Option<&'static str>, usize)> {
@@ -7707,7 +7582,7 @@ fn tf_indexed_call(
 
 /// True for a trig/hyperbolic function whose power is written on the name
 /// (`sin²(x)`) rather than around the whole call.
-fn tf_is_trig(name: &str) -> bool {
+pub(super) fn tf_is_trig(name: &str) -> bool {
   matches!(
     name,
     "Sin" | "Cos" | "Tan" | "Cot" | "Sec" | "Csc" | "Sinh" | "Cosh" | "Tanh"
@@ -10825,21 +10700,24 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
       tf_row(items)
     }
     // The binomial coefficient is its two arguments stacked in
-    // parentheses: (n over k).
-    "Binomial" if args.len() == 2 => tf_row(vec![
-      tf_string("("),
-      tf_box(
-        "GridBox",
-        vec![Expr::List(
-          vec![
-            Expr::List(vec![tf(&args[0])].into()),
-            Expr::List(vec![tf(&args[1])].into()),
-          ]
-          .into(),
-        )],
-      ),
-      tf_string(")"),
-    ]),
+    // parentheses. Box text sets it through the FrontEnd's template, as the
+    // plain boxes are also those of the column matrix `{{n}, {k}}`; Woxi's
+    // own renderers draw the boxes the template stands for.
+    "Binomial" if args.len() == 2 => {
+      let template = tf_box(
+        "TemplateBox",
+        vec![
+          Expr::List(vec![tf(&args[0]), tf(&args[1])].into()),
+          tf_string("Binomial"),
+        ],
+      );
+      if TF_BOX_TEXT.get() {
+        template
+      } else {
+        crate::functions::graphics::script_template_box(&template)
+          .unwrap_or(template)
+      }
+    }
     // The Stirling numbers are their letter (an upright `S` for the first
     // kind, a script `𝒮` for the second) with the first argument as a
     // subscript and the parenthesized second one as a superscript.

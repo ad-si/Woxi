@@ -1951,6 +1951,15 @@ fn braced_list_items(s: &str) -> Option<Vec<&str>> {
   )
 }
 
+/// Is this box the brace of a typeset `Piecewise`, written as the named
+/// character or as the character itself?
+fn is_piecewise_brace(part: &str) -> bool {
+  matches!(
+    part.trim().trim_matches('"').trim(),
+    r"\[Piecewise]" | "\u{F361}"
+  )
+}
+
 /// `Piecewise[{{v1, c1}, …}]` from the rows of the `GridBox` a piecewise
 /// function is typeset as: one row holding the `\[Piecewise]` brace beside
 /// an inner `GridBox` of value/condition pairs. The pair tagged
@@ -1964,7 +1973,7 @@ fn piecewise_from_grid(rows_text: &str) -> Option<String> {
   let [brace, grid] = braced_list_items(row)?[..] else {
     return None;
   };
-  if brace.trim().trim_matches('"').trim() != r"\[Piecewise]" {
+  if !is_piecewise_brace(brace) {
     return None;
   }
   piecewise_from_grid_box(grid)
@@ -2593,7 +2602,7 @@ fn extract_row(s: &str, newline_ends_statement: bool) -> String {
     // directly in a row (`f[z_] = \[Piecewise]GridBox[{…}]`), rather than
     // wrapped in an outer `GridBox` as `piecewise_from_grid` expects.
     if i + 1 < parts.len()
-      && is_bare_named_char(part, "Piecewise")
+      && is_piecewise_brace(part)
       && parts[i + 1].trim().starts_with("GridBox")
       && let Some(piecewise) = piecewise_from_grid_box(parts[i + 1].trim())
     {

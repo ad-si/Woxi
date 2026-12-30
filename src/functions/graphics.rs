@@ -28088,6 +28088,8 @@ pub(crate) fn script_template_box(e: &Expr) -> Option<Expr> {
     Expr::String(t) if t == "Subsuperscript" => ("SubsuperscriptBox", 3),
     // `TemplateBox[{m, n}, "Mod"]` is the row `m mod n`.
     Expr::String(t) if t == "Mod" => ("RowBox", 2),
+    // `TemplateBox[{n, k}, "Binomial"]` stacks the two in parentheses.
+    Expr::String(t) if t == "Binomial" => ("GridBox", 2),
     // The postfix templates set their mark as a superscript of the operand:
     // `mᵀ`, `m†`, `z*` (a `Transpose2` permutation is not drawn).
     Expr::String(t) => {
@@ -28112,6 +28114,23 @@ pub(crate) fn script_template_box(e: &Expr) -> Option<Expr> {
   let items = template_box_items(&args[0])?;
   if items.len() != arity {
     return None;
+  }
+  if head == "GridBox" {
+    let rows = items
+      .iter()
+      .map(|item| Expr::List(vec![item.clone()].into()))
+      .collect();
+    return Some(call1(
+      "RowBox",
+      Expr::List(
+        vec![
+          str_expr("("),
+          call1("GridBox", Expr::List(rows)),
+          str_expr(")"),
+        ]
+        .into(),
+      ),
+    ));
   }
   if head == "RowBox" {
     return Some(call1(
