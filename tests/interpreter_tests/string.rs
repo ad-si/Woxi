@@ -4099,7 +4099,8 @@ mod hash {
 
   #[test]
   fn an_unknown_algorithm_is_reported() {
-    let result = interpret_with_stdout(r#"Hash["abc", "Bogus"]"#).unwrap();
+    let result =
+      woxi::interpret_with_stdout(r#"Hash["abc", "Bogus"]"#).unwrap();
     assert_eq!(result.result, "Hash[abc, Bogus]");
     assert!(
       result.warnings.iter().any(|w| w
@@ -5266,6 +5267,165 @@ mod string_form {
         .unwrap()
         .contains("Fresnel")
     );
+  }
+
+  /// Reads the TraditionalForm boxes of `expr` back, unevaluated.
+  fn traditional_round_trip(expr: &str) -> String {
+    clear_state();
+    interpret(&format!(
+      "ToString[ToExpression[MakeBoxes[{expr}, TraditionalForm], \
+       TraditionalForm, HoldComplete], InputForm]"
+    ))
+    .unwrap()
+  }
+
+  /// Regression (#4732): `f(x)` was read as the product `f*x`, matrices came
+  /// back as boxes and integrals as `$Failed`.
+  #[test]
+  fn to_expression_reads_back_traditional_form_boxes() {
+    for expr in [
+      "f[x]",
+      "f[x, y]",
+      "f[]",
+      "f[x][y]",
+      "Gamma[x]",
+      "PrimePi[x]",
+      "Sin[x]^2",
+      "ArcTan[x]",
+      "Log[2, x]",
+      "2*f[x]*g[y]",
+      "a*(b + c)",
+      "(a + b)*(c + d)",
+      "f[a*(b + c)]",
+      "BesselJ[n, x]",
+      "HankelH1[n, x]",
+      "LegendreP[n, m, x]",
+      "JacobiP[n, a, b, x]",
+      "SphericalHarmonicY[l, m, t, p]",
+      "Subscript[f, 1][x]",
+      "Hypergeometric2F1[a, b, c, x]",
+      "Limit[f[x], x -> 0]",
+      "Sum[k, {k, 1, n}]",
+      "Sum[k^2, {k, n}] + 1",
+      "Product[k, {k, 1, n}]",
+      "Integrate[x, {x, 0, 1}]",
+      "Integrate[x*y, {x, 0, a}, {y, 0, 2}]",
+      "Integrate[Sin[x], x]",
+      "Abs[x]^2",
+      "Norm[x]",
+      "Norm[x, p]",
+      "Det[{{a, b}, {c, d}}]",
+      "{{a, b}, {c, d}}",
+      "{{n}, {k}}",
+      "{a, b}",
+      "Binomial[n, k]",
+      "Conjugate[x]",
+      "Mod[a, b]",
+      "StirlingS1[n, m]",
+      "Derivative[1][f][x]",
+      "Derivative[3][f][x]",
+      "Derivative[1, 0][f][x, y]",
+      "Dt[x]",
+      "Piecewise[{{x, x > 0}, {y, x < 0}}, z]",
+      "x -> y",
+      "a == b && c < d",
+    ] {
+      assert_eq!(
+        traditional_round_trip(expr),
+        format!("HoldComplete[{expr}]")
+      );
+    }
+    // A derivative reads back with its variable in a list, as in
+    // wolframscript.
+    assert_eq!(
+      traditional_round_trip("D[f[x], x]"),
+      "HoldComplete[D[f[x], {x}]]"
+    );
+    assert_eq!(
+      traditional_round_trip("D[f[x], {x, 2}]"),
+      "HoldComplete[D[f[x], {x, 2}]]"
+    );
+    assert_eq!(
+      traditional_round_trip("Limit[1/x, x -> 0, Direction -> \"FromAbove\"]"),
+      "HoldComplete[Limit[1/x, x -> 0, Direction -> \"FromAbove\"]]"
+    );
+  }
+
+  #[test]
+  fn to_expression_evaluates_traditional_form_boxes() {
+    assert_eq!(
+      interpret(
+        "ToExpression[MakeBoxes[Sin[Pi/2], TraditionalForm], TraditionalForm]"
+      )
+      .unwrap(),
+      "1"
+    );
+    // γ and ϕ are variables, not `EulerGamma` and `GoldenRatio`.
+    assert_eq!(
+      interpret("ToExpression[SuperscriptBox[\"γ\", \"2\"], TraditionalForm]")
+        .unwrap(),
+      "γ^2"
+    );
+    // The form named by a `FormBox` or by `MakeExpression` counts.
+    let call = r#"RowBox[{"f", "(", "x", ")"}]"#;
+    assert_eq!(
+      interpret(&format!("ToExpression[FormBox[{call}, TraditionalForm]]"))
+        .unwrap(),
+      "f[x]"
+    );
+    assert_eq!(
+      interpret(&format!("MakeExpression[{call}, TraditionalForm]")).unwrap(),
+      "HoldComplete[f[x]]"
+    );
+    // In StandardForm round brackets only group.
+    assert_eq!(
+      interpret(&format!("ToExpression[{call}, StandardForm]")).unwrap(),
+      "f*x"
+    );
+  }
+
+  /// Boxes that cannot be read must not come back as if they had been.
+  #[test]
+  fn to_expression_fails_on_unreadable_traditional_form_boxes() {
+    let result =
+      interpret_with_stdout("ToExpression[FrameBox[\"x\"], TraditionalForm]")
+        .unwrap();
+    assert_eq!(result.result, "$Failed");
+    assert!(
+      result
+        .warnings
+        .iter()
+        .any(|w| w.contains("ToExpression::esntx")),
+      "{:?}",
+      result.warnings
+    );
+  }
+
+  #[test]
+  fn to_expression_reads_standard_form_notation_boxes() {
+    for (boxes, expected) in [
+      (
+        r#"RowBox[{"(", GridBox[{{"a", "b"}, {"c", "d"}}], ")"}]"#,
+        "{{a, b}, {c, d}}",
+      ),
+      (r#"GridBox[{{"a", "b"}, {"c", "d"}}]"#, "{{a, b}, {c, d}}"),
+      (
+        r#"RowBox[{UnderoverscriptBox["∑", RowBox[{"k", "=", "1"}], "n"], RowBox[{"g", "[", "k", "]"}]}]"#,
+        "Sum[g[k], {k, 1, n}]",
+      ),
+      (
+        r#"RowBox[{SubsuperscriptBox["∫", "0", "a"], RowBox[{RowBox[{"g", "[", "x", "]"}], RowBox[{"\[DifferentialD]", "x"}]}]}]"#,
+        "Integrate[g[x], {x, 0, a}]",
+      ),
+    ] {
+      assert_eq!(
+        interpret(&format!(
+          "ToString[ToExpression[{boxes}, StandardForm, HoldComplete], InputForm]"
+        ))
+        .unwrap(),
+        format!("HoldComplete[{expected}]")
+      );
+    }
   }
 
   #[test]

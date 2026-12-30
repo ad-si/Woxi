@@ -2182,7 +2182,7 @@ fn box_escape_to_expr(box_src: &str) -> Option<Expr> {
       // StandardForm boxes of the same expression first.
       "TraditionalForm" => match string_to_expr(boxes.trim()) {
         Ok(parsed) => crate::functions::string_ast::linear_syntax_box_text(
-          &crate::evaluator::dispatch::complex_and_special::traditional_boxes_to_standard(&parsed),
+          &crate::evaluator::dispatch::traditional_input::traditional_boxes_to_standard(&parsed),
         ),
         Err(_) => boxes.to_string(),
       },

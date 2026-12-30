@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- `ToExpression[boxes, TraditionalForm]` reads the notation
+    `MakeBoxes[…, TraditionalForm]` writes: `f(x)` is the call `f[x]`,
+    `sin²(x)` is `Sin[x]^2`, and matrices, integrals, sums, limits and
+    derivatives read back as themselves. Boxes it cannot read give `$Failed`
+    and a message. Grids and typeset `∑`/`∫` are read in StandardForm as
+    well. (#4732)
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)

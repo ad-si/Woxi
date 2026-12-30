@@ -205,11 +205,12 @@ fn dispatch_resolved(
       if matches!(&args[0], Expr::String(_))
         || matches!(&args[0], Expr::FunctionCall { name, .. } if name.ends_with("Box"))
       {
-        // Boxes are read in StandardForm: only a string is InputForm.
-        let form = if matches!(&args[0], Expr::String(_)) {
-          "InputForm"
-        } else {
-          "StandardForm"
+        // Boxes are read in the given form, StandardForm by default: only
+        // a string is InputForm.
+        let form = match (&args[0], args.get(1)) {
+          (Expr::String(_), _) => "InputForm",
+          (_, Some(Expr::Identifier(form))) => form.as_str(),
+          _ => "StandardForm",
         };
         let te_args =
           vec![args[0].clone(), id_expr(form), id_expr("HoldComplete")];

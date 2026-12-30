@@ -516,8 +516,13 @@ Smaller TraditionalForm typesetter differences, all in representation:
   `RowBox`, the `U+2147`/`U+2148` letters and the `U+2009` gap Woxi's own
   renderers draw, where WL writes the template, `\[ExponentialE]` and `" "`.
 
-The same goes for `Binomial[n, k]` (WL: `TemplateBox[{n, k}, "Binomial"]`,
-Woxi: `RowBox[{"(", GridBox[{{n}, {k}}], ")"}]`), the hypergeometric family
+Because of these shared layouts, `ToExpression[…, TraditionalForm]` cannot
+tell some functions apart from others once Woxi has typeset them:
+`UnitStep[x]` and `HeavisideTheta[x]` read back as `θ[x]`, `DiracDelta[x]` as
+`δ[x]`, `EllipticK[m]` as `K[m]`, `PolyGamma[1, z]` as `ψ'[z]`, `Det[m]` of a
+symbol as `Abs[m]`, and `RightArrow[x, y]` as `x -> y`.
+
+The same goes for the hypergeometric family
 (WL: a nest of `TagBox`es with `InterpretTemplate`, Woxi: the
 `SubscriptBox["", p]`/`SubscriptBox["F", q]` row with `;`-separated
 parameters, and `F̃` with a combining tilde for the regularized ones) and `Grad`/`Div`/`Curl`/`Laplacian` with a coordinate list (WL:

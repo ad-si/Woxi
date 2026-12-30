@@ -11671,11 +11671,46 @@ pub fn to_expression_ast_as(
     ));
     return Ok(unevaluated("ToExpression", args));
   }
+  // `FormBox[b, form]` reads `b` in the form it names, whichever form the
+  // call asks for.
+  if let Expr::FunctionCall { name, args: inner } = &args[0]
+    && name == "FormBox"
+    && let [boxes, Expr::Identifier(form)] = &inner[..]
+    && matches!(form.as_str(), "StandardForm" | "TraditionalForm")
+  {
+    let mut unwrapped = vec![boxes.clone(), inner[1].clone()];
+    unwrapped.extend(args.get(2).cloned());
+    return to_expression_ast_as(&unwrapped, message_symbol);
+  }
+  // TraditionalForm notation (`f(x)`, `sin(x)`, `π`) reads as the
+  // StandardForm boxes of the same expression.
+  if matches!(args.get(1), Some(Expr::Identifier(f)) if f == "TraditionalForm")
+    && matches!(&args[0], Expr::FunctionCall { name, .. }
+      if name.ends_with("Box")
+        && !matches!(name.as_str(), "StyleBox" | "InterpretationBox"
+          | "GraphicsBox" | "Graphics3DBox"))
+  {
+    use crate::evaluator::dispatch::traditional_input;
+    let mut standard = args.to_vec();
+    standard[0] = traditional_input::traditional_boxes_to_standard(&args[0]);
+    standard[1] = Expr::Identifier("StandardForm".to_string());
+    if !matches!(standard[0], Expr::String(_))
+      && !is_wrapper_box(&standard[0])
+      && boxes_to_input(&standard[0]).is_none()
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{message_symbol}::esntx: Could not parse "),
+        &args[0],
+        " as input.",
+      ));
+      return Ok(fail_expr());
+    }
+    return to_expression_ast_as(&standard, message_symbol);
+  }
   // Wrappers around boxes read as the boxes they hold: `BoxData[b]` and
   // `StyleBox[b, …]` as `b`, `TagBox[b, f]` as `f[b]`.
-  if let Expr::FunctionCall { name, args: inner } = &args[0]
-    && !inner.is_empty()
-    && matches!(name.as_str(), "BoxData" | "StyleBox" | "TagBox")
+  if is_wrapper_box(&args[0])
+    && let Expr::FunctionCall { name, args: inner } = &args[0]
   {
     let mut unwrapped = args.to_vec();
     unwrapped[0] = inner[0].clone();
@@ -11837,6 +11872,44 @@ pub fn to_expression_ast_as(
   }
 }
 
+/// Is `e` a wrapper that reads as the boxes it holds? A `TagBox` with a
+/// string tag (`"Piecewise"`) is a notation of its own instead.
+fn is_wrapper_box(e: &Expr) -> bool {
+  match e {
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "BoxData" | "StyleBox" => !args.is_empty(),
+      "TagBox" => {
+        !args.is_empty() && !matches!(args.get(1), Some(Expr::String(_)))
+      }
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// Does `e` hold a notation only the notebook's box reader knows: a grid, a
+/// template, a large operator or a primed function?
+fn holds_notebook_notation(e: &Expr) -> bool {
+  match e {
+    Expr::String(s) => matches!(
+      s.as_str(),
+      "\u{2211}"
+        | "\u{220F}"
+        | "\u{222B}"
+        | "\u{2202}"
+        | "\u{2207}"
+        | "\u{2032}"
+        | "\u{2032}\u{2032}"
+    ),
+    Expr::List(items) => items.iter().any(holds_notebook_notation),
+    Expr::FunctionCall { name, args } => {
+      matches!(name.as_str(), "GridBox" | "TemplateBox")
+        || args.iter().any(holds_notebook_notation)
+    }
+    _ => false,
+  }
+}
+
 /// Box heads `boxes_to_input` reads.
 pub(crate) fn box_input_head(name: &str) -> bool {
   matches!(
@@ -11851,6 +11924,9 @@ pub(crate) fn box_input_head(name: &str) -> bool {
       | "OverscriptBox"
       | "UnderscriptBox"
       | "UnderoverscriptBox"
+      | "GridBox"
+      | "TemplateBox"
+      | "TagBox"
   )
 }
 
@@ -12011,6 +12087,14 @@ pub(crate) fn boxes_to_input(e: &Expr) -> Option<String> {
       _ => None,
     };
   };
+  // Grids, templates and large operators are read by the notebook reader,
+  // which knows how far the operand of a `∑` or `∫` extends.
+  if box_input_head(name) && holds_notebook_notation(e) {
+    let source = crate::syntax::expr_to_input_form(e);
+    let text = crate::notebook::box_source_to_expression(&source)?;
+    // A box it does not know comes back as its own source.
+    return (!text.contains("Box[")).then_some(text);
+  }
   let parts: Vec<String> = match name.as_str() {
     "RowBox" => {
       let [Expr::List(items)] = args.as_slice() else {
@@ -12025,6 +12109,12 @@ pub(crate) fn boxes_to_input(e: &Expr) -> Option<String> {
     // Styling inside a row (a bold word, a comment set in a plain font)
     // reads as the boxes it styles; the style options are no input.
     "StyleBox" => return boxes_to_input(args.first()?),
+    "TagBox" => {
+      let [inner, Expr::Identifier(tag), ..] = args.as_slice() else {
+        return None;
+      };
+      return Some(format!("{tag}[{}]", boxes_to_input(inner)?));
+    }
     // `TemplateBox[{}, "Reals"]` is the domain ℝ stands for.
     "TemplateBox"
       if let [Expr::List(slots), Expr::String(domain), ..] =
@@ -12035,8 +12125,10 @@ pub(crate) fn boxes_to_input(e: &Expr) -> Option<String> {
     {
       return Some(domain.clone());
     }
+    // Options (`MultilineFunction -> None`) only style the box.
     _ => args
       .iter()
+      .filter(|arg| !crate::syntax::is_rule_expr(arg))
       .map(boxes_to_input)
       .collect::<Option<Vec<_>>>()?,
   };

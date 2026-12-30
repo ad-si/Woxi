@@ -10215,7 +10215,7 @@ mod cases {
   fn traditional_form_special_function_notation() {
     assert_eq!(
       held_traditional_boxes("Binomial[n, k]"),
-      r#"RowBox[{"(", GridBox[{{"n"}, {"k"}}], ")"}]"#
+      r#"TemplateBox[{"n", "k"}, "Binomial"]"#
     );
     assert_eq!(
       held_traditional_boxes("HypergeometricPFQ[{a, b}, {c, d}, x]"),
