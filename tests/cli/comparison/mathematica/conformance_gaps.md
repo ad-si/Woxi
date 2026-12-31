@@ -17759,6 +17759,43 @@ Found with seed 1137:
 - `Limit[Sqrt[x] Log[x], x -> -2]` keeps its factor `I` in front.
 - `Mean` of `JohnsonDistribution["SU", …]` has another form.
 - `InterpolatingFunctionDomain` evaluates without its package.
+
+Found with seed 1138:
+
+- `TopologicalSort` picks another of the valid orders when several vertices
+  are free to come next.
+- `GraphEmbedding` puts the two vertices of `CompleteGraph[2]`,
+  `PathGraph[{1, 2}]` and similar graphs elsewhere than at `{1, 0}` and
+  `{-1, 0}`, and differs in the last digits for cycles.
+- `KatzCentrality[g, 0.5, x]` drops the symbolic weight `x`.
+- `Product` from a symbolic start stays for `x^k`, `x^(2 k + 1)`, `x^(k^2)` and
+  `k^2 + 1`, and has another form for `a^k k` and for
+  `(k + 1)^2/(k (k + 2))` without end.
+- `PiecewiseExpand` does not solve conditions on one variable (`x^2 > x`),
+  keeps `>=` where an earlier case rules out equality (`Min[x, y, z]`), writes
+  the cases of a nested `Piecewise` apart, keeps the order of `Or`, and takes a
+  second argument `Element[x, Reals]` as the domain.
+- `NumberFieldSignature[I, I]`, `NumberFieldDiscriminant[I, I]` and
+  `NumberFieldRootsOfUnity[I, I]` stay.
+- `Element[E^(I Pi/4), Algebraics]` stays.
+- `Minimize[f, Tree[1, None]]` takes the tree for a variable.
+- `Expectation[x, Distributed[y, foo[4]]]` is `x` although `foo[4]` is no
+  distribution, and `NExpectation[x, Distributed[2, dist]]` stays without
+  messages.
+- `SurvivalFunction[ZipfDistribution[n, r], x]` has `Floor[x]` for `x`.
+- `ToString[HoldForm[1 x]]` drops the factor 1.
+- `Coefficient[(x - 1)^2^63, x]` and `Roots[(x - 1)^2^63 == 0, x]` run out of
+  memory instead of staying.
+- `Probability[x > 1, Distributed[y, dist]]` stays rather than giving
+  `Piecewise[{{1, x > 1}}, 0]`.
+- `Limit`, `MaxLimit` and `MinLimit` of a call with a wrong number of arguments
+  (`Cos[x, x]`), `Series[EllipticK[x + x^2, 3], {x, 0, 3}]`, `CDF` with three
+  arguments and `N[Mean[NormalDistribution[1, 2, 3]]]` repeat the message
+  another number of times.
+- `JacobiSN[0, 0.5 + I]` is exact, and `WeierstrassP[1, {0, 0.5}]` is off in
+  the last digit.
+- `Tabular` reports no `rlist` or `ndata`, and `ServiceConnect` no `invs`.
+- Messages write `VectorLessEqual[{a, b}]` as a call rather than infix.
 - `ToCharacterCode["A", "foo"]` ignores an unknown encoding.
 - `Reverse[x[[1]]]` and `Sort[x[[1]]]` lack the message about the new part,
   and `f[a, b][[0, All]]` lacks `Symbol::argx`.

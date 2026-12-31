@@ -50,9 +50,43 @@ fn around_infinities(
   }))
 }
 
+/// Whether a factor or term of `e` is a sum to a power of 2^20 or more, which
+/// wolframscript's `Expand` refuses.
+pub(crate) fn has_boundless_power(e: &Expr) -> bool {
+  let boundless = |n: &Expr| match n {
+    Expr::Integer(n) => *n >= 1 << 20,
+    Expr::BigInteger(n) => n.sign() == num_bigint::Sign::Plus,
+    _ => false,
+  };
+  let terms = super::collect_additive_terms(e);
+  if terms.len() > 1 {
+    return terms.iter().any(has_boundless_power);
+  }
+  let factors = super::collect_multiplicative_factors(e);
+  let sum = |e: &Expr| super::collect_additive_terms(e).len() > 1;
+  factors.iter().any(|factor| {
+    match crate::functions::symbolic_sums::as_power(factor) {
+      Some((base, exponent)) => boundless(&exponent) && sum(&base),
+      None => factors.len() > 1 && sum(factor) && has_boundless_power(factor),
+    }
+  })
+}
+
+pub(crate) fn report_boundless_power() {
+  crate::emit_message(
+    "Expand::lrgexp: Exponent is out of bounds for function Expand.",
+  );
+}
+
 /// Expand[expr] - Expands products and positive integer powers
 /// Expand[expr, Modulus -> n] - Expands and reduces coefficients modulo n
 pub fn expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(e) = args.first()
+    && has_boundless_power(e)
+  {
+    report_boundless_power();
+    return Ok(unevaluated("Expand", args));
+  }
   if let Some(expanded) = around_infinities(args, expand_ast) {
     return expanded;
   }

@@ -1371,6 +1371,9 @@ pub fn product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       },
     );
   }
+  if let Some(value) = telescoping_from_symbolic_start(args) {
+    return Ok(value);
+  }
   // Without end, a factor of zero leaves zero, and a product that vanishes
   // is a machine number where its factors are.
   if let [body, Expr::List(spec)] = args
@@ -1410,7 +1413,149 @@ pub fn product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(Expr::Integer(0));
   }
+  // The factors of a sum may have a product where the sum has none.
+  if matches!(product, Expr::FunctionCall { ref name, .. } if name == "Product")
+    && let [body, Expr::List(spec)] = args
+    && let [Expr::Identifier(k), start, end] = &spec[..]
+    && !crate::functions::predicate_ast::is_numeric_q(start)
+    && !crate::functions::predicate_ast::is_numeric_q(end)
+  {
+    let factored = crate::evaluator::evaluate_function_call_ast(
+      "Factor",
+      std::slice::from_ref(body),
+    )?;
+    let (num, den) =
+      crate::functions::polynomial_ast::together::extract_num_den(&factored);
+    let linear = |e: &Expr| {
+      crate::functions::polynomial_ast::collect_multiplicative_factors(e)
+        .iter()
+        .all(|f| {
+          !crate::functions::polynomial_ast::contains_var(f, k)
+            || crate::functions::symbolic_sums::linear(f, k).is_some()
+        })
+    };
+    if !crate::evaluator::expr_equal(&factored, body)
+      && linear(&num)
+      && linear(&den)
+    {
+      let value = product_ast_expanded(&[factored, args[1].clone()])?;
+      if !crate::functions::dsolve_tools::mentions_head(&value, "Product") {
+        return Ok(value);
+      }
+    }
+  }
   Ok(product)
+}
+
+/// `Product` of a rational function of `k` from a symbolic start, whose
+/// linear factors cancel along the way: the factors `k + a` with offsets in
+/// whole steps from each other and exponents that add up to zero are
+/// `g(k)/g(k + 1)`, so that the product is `g(start)/g(end + 1)`.
+fn telescoping_from_symbolic_start(args: &[Expr]) -> Option<Expr> {
+  use crate::functions::predicate_ast::is_numeric_q;
+  let [body, Expr::List(spec)] = args else {
+    return None;
+  };
+  let [Expr::Identifier(k), start, end] = &spec[..] else {
+    return None;
+  };
+  let varies = |e: &Expr| crate::functions::polynomial_ast::contains_var(e, k);
+  let endless = crate::functions::calculus_ast::is_infinity(end);
+  if is_numeric_q(start)
+    || varies(start)
+    || varies(end)
+    || !varies(body)
+    || !endless && is_numeric_q(end) && !matches!(end, Expr::Integer(_))
+  {
+    return None;
+  }
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let factored = eval(&call1("Factor", body.clone()))?;
+  let (num, den) =
+    crate::functions::polynomial_ast::together::extract_num_den(&factored);
+  // Offsets of one kind from their first, with the exponents.
+  let mut kinds: Vec<(Expr, std::collections::BTreeMap<i128, i128>)> =
+    Vec::new();
+  let mut constants = Vec::new();
+  for (side, sign) in [(num, 1), (den, -1)] {
+    for factor in
+      crate::functions::polynomial_ast::collect_multiplicative_factors(&side)
+    {
+      let (base, exponent) =
+        match crate::functions::symbolic_sums::as_power(&factor) {
+          Some((base, Expr::Integer(e))) => (base, e),
+          _ => (factor.clone(), 1),
+        };
+      let exponent = exponent.checked_mul(sign)?;
+      if !varies(&base) {
+        constants.push(pow2(base, Expr::Integer(exponent)));
+        continue;
+      }
+      let (slope, offset) = crate::functions::symbolic_sums::linear(&base, k)?;
+      constants.push(pow2(slope.clone(), Expr::Integer(exponent)));
+      let offset = eval(&div2(offset, slope))?;
+      let mut found = false;
+      for (first, steps) in &mut kinds {
+        if let Expr::Integer(step) =
+          eval(&call1("Expand", minus2(offset.clone(), first.clone())))?
+        {
+          *steps.entry(step).or_insert(0) += exponent;
+          found = true;
+          break;
+        }
+      }
+      if !found {
+        kinds.push((offset, [(0, exponent)].into()));
+      }
+    }
+  }
+  let constant = eval(&times(constants))?;
+  let plain = matches!(constant, Expr::Integer(1));
+  if endless && !plain {
+    return None;
+  }
+  // `g`, as the base points with the exponents of the factors above them.
+  let mut parts: Vec<(Expr, i128)> = Vec::new();
+  let mut degree = 0;
+  for (first, steps) in kinds {
+    let (low, high) = (*steps.keys().next()?, *steps.keys().next_back()?);
+    if steps.values().sum::<i128>() != 0 || high - low > 20 {
+      return None;
+    }
+    let mut exponent = 0;
+    for step in low..high {
+      exponent += steps.get(&step).copied().unwrap_or(0);
+      if exponent != 0 {
+        parts.push((plus2(first.clone(), Expr::Integer(step)), exponent));
+        degree += exponent;
+      }
+    }
+  }
+  if parts.is_empty() || endless && degree != 0 {
+    return None;
+  }
+  let g = |at: &Expr, sign: i128| {
+    times(
+      parts
+        .iter()
+        .map(|(offset, e)| {
+          pow2(plus2(at.clone(), offset.clone()), Expr::Integer(sign * e))
+        })
+        .collect(),
+    )
+  };
+  if endless {
+    return eval(&g(start, 1));
+  }
+  let last = g(&plus2(end.clone(), Expr::Integer(1)), -1);
+  let count = plus(vec![Expr::Integer(1), end.clone(), neg1(start.clone())]);
+  let result = eval(&times(vec![pow2(constant, count), g(start, 1), last]))?;
+  let (num, _) =
+    crate::functions::polynomial_ast::together::extract_num_den(&result);
+  if plain && is_numeric_q(&num) {
+    return eval(&call1("ExpandDenominator", result));
+  }
+  Some(result)
 }
 
 /// `Product[(k + a + d)/(k + a), {k, k0, n}]` for a symbolic `a` and a whole

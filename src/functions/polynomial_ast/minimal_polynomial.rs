@@ -2479,9 +2479,15 @@ pub fn algebraic_number_trace_norm_in_field(
   args: &[Expr],
   theta: &Expr,
 ) -> Result<Expr, InterpreterError> {
-  let (Some(ca), Some(ct)) =
-    (algebraic_minpoly(&args[0])?, algebraic_minpoly(theta)?)
-  else {
+  let (ca, ct) = (algebraic_minpoly(&args[0])?, algebraic_minpoly(theta)?);
+  if ct.is_none() {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::nalg: "),
+      theta,
+      " is not an explicit algebraic number.",
+    ));
+  }
+  let (Some(ca), Some(ct)) = (ca, ct) else {
     return Ok(unevaluated(head, args));
   };
   let (deg_a, deg_k) = (ca.len() - 1, ct.len() - 1);

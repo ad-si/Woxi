@@ -22499,7 +22499,9 @@ pub(crate) fn minimize_first_invalid_var(expr: &Expr) -> Option<&Expr> {
 /// optimizers also refuse a call of a numeric function (`Sin[x]`,
 /// `Gamma[x]`, `Max[x, y]`) and an `Interval`; all wolframscript-verified.
 fn is_valid_optimization_var(item: &Expr, numerical: bool) -> bool {
-  if crate::functions::predicate_ast::is_numeric_q(item) {
+  if crate::functions::predicate_ast::is_numeric_q(item)
+    || crate::functions::calculus_ast::is_invalid_calculus_variable(item)
+  {
     return false;
   }
   match item {

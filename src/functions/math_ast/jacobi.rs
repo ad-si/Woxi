@@ -322,8 +322,8 @@ pub fn jacobi_dn_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let m = &args[1];
 
   // JacobiDN[0, m] = 1
-  if is_expr_zero(u) {
-    return Ok(Expr::Integer(1));
+  if let Some(value) = value_at_zero(u, m, 1) {
+    return Ok(value);
   }
 
   // JacobiDN[u, 0] = 1
@@ -360,6 +360,18 @@ pub fn jacobi_dn_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 /// JacobiSN[u, m] - Jacobi elliptic function sn
+/// The value `v` at zero: a machine number next to one, and none at a machine
+/// zero with a symbolic parameter.
+fn value_at_zero(u: &Expr, m: &Expr, v: i128) -> Option<Expr> {
+  if !is_expr_zero(u) {
+    return None;
+  }
+  if !has_real_arg(u, m) {
+    return Some(Expr::Integer(v));
+  }
+  expr_to_f64(m).map(|_| Expr::Real(v as f64))
+}
+
 pub fn jacobi_sn_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return Err(InterpreterError::EvaluationError(
@@ -371,8 +383,8 @@ pub fn jacobi_sn_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let m = &args[1];
 
   // JacobiSN[0, m] = 0
-  if is_expr_zero(u) {
-    return Ok(Expr::Integer(0));
+  if let Some(value) = value_at_zero(u, m, 0) {
+    return Ok(value);
   }
 
   // JacobiSN[u, 0] = Sin[u]
@@ -423,8 +435,8 @@ pub fn jacobi_cn_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let m = &args[1];
 
   // JacobiCN[0, m] = 1
-  if is_expr_zero(u) {
-    return Ok(Expr::Integer(1));
+  if let Some(value) = value_at_zero(u, m, 1) {
+    return Ok(value);
   }
 
   // JacobiCN[u, 0] = Cos[u]

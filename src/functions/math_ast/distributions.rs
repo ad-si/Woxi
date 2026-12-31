@@ -1676,6 +1676,16 @@ pub fn hazard_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ("GeometricDistribution", [p]) => {
       return on(p.clone(), "GreaterEqual", int(0));
     }
+    ("ZipfDistribution", [n, r]) => {
+      let order = eval(&plus2(int(1), r.clone()))?;
+      let sum = |to: Expr| call("HarmonicNumber", vec![to, order.clone()]);
+      let value = div2(
+        pow2(x.clone(), neg(order.clone())),
+        minus2(sum(n.clone()), sum(minus2(x.clone(), int(1)))),
+      );
+      let support = call("LessEqual", vec![int(1), x.clone(), n.clone()]);
+      return eval(&piecewise(vec![(value, support)], int(0)));
+    }
     ("LogGammaDistribution", [a, b, m]) => {
       let value = crate::functions::primitive_rules::form(
         "(1 - m$ + x$)^(-1 - 1/b$) Log[1 - m$ + x$]^(a$ - 1)
@@ -5302,6 +5312,11 @@ fn probability_value(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return unevaluated();
   }
 
+  if let Some(result) = through_plain_variable("Probability", event, dist_spec)?
+  {
+    return Ok(result);
+  }
+
   // Parse Distributed[var, dist] from the second argument
   let (var_name, dist) = match dist_spec {
     Expr::FunctionCall { name, args: dargs }
@@ -6081,6 +6096,62 @@ fn extract_bound(
 
 /// Expectation[f(x), x \[Distributed] dist]
 /// Computes E[f(x)] for known distributions.
+/// `head[e, v \[Distributed] dist]` for a `v` that is no symbol: with a
+/// symbol in its place, or without any variable where `v` is a number, a
+/// string or a sum.
+fn through_plain_variable(
+  head: &str,
+  e: &Expr,
+  dist_spec: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let Expr::FunctionCall { name, args } = dist_spec else {
+    return Ok(None);
+  };
+  let (true, [v, dist]) = (name == "Distributed", args.as_slice()) else {
+    return Ok(None);
+  };
+  if matches!(v, Expr::Identifier(_) | Expr::List(_))
+    || !names_distribution(dist)
+  {
+    return Ok(None);
+  }
+  let none = crate::functions::predicate_ast::is_numeric_q(v)
+    || matches!(v, Expr::String(_))
+    || matches!(v, Expr::FunctionCall { name, .. } if name == "Plus");
+  if none {
+    let without =
+      crate::functions::string_ast::map_expr_tree(e, &|part: &Expr| {
+        crate::evaluator::expr_equal(part, v).then(|| id_expr("Null"))
+      });
+    if !matches!(v, Expr::FunctionCall { .. })
+      && !crate::evaluator::expr_equal(&without, e)
+    {
+      return Ok(None);
+    }
+    return Ok(match head {
+      "Expectation" => Some(e.clone()),
+      _ => Some(eval(&call1("Boole", e.clone()))?),
+    });
+  }
+  let symbol = id_expr("System`Private`variate");
+  let within = |from: &Expr, to: &Expr, e: Expr| {
+    crate::functions::string_ast::map_expr_tree(&e, &|part: &Expr| {
+      crate::evaluator::expr_equal(part, from).then(|| to.clone())
+    })
+  };
+  let result = eval(&call(
+    head,
+    vec![
+      within(v, &symbol, e.clone()),
+      call("Distributed", vec![symbol.clone(), dist.clone()]),
+    ],
+  ))?;
+  if expr_contains_head(&result, head) {
+    return Ok(None);
+  }
+  Ok(Some(eval(&within(&symbol, v, result))?))
+}
+
 pub fn expectation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return Err(InterpreterError::EvaluationError(
@@ -6128,6 +6199,13 @@ pub fn expectation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return unevaluated();
       }
     }
+    return Ok(result);
+  }
+
+  // A variable such as `x[1]` or `f[y]` is one like any other, and a number
+  // or a sum is none that could occur.
+  if let Some(result) = through_plain_variable("Expectation", expr, dist_spec)?
+  {
     return Ok(result);
   }
 
@@ -6811,7 +6889,15 @@ pub fn probability_family_arguments(head: &str, args: &[Expr]) -> Option<Expr> {
 /// Numerical wrapper for `Expectation` — returns `N[Expectation[…]]`.
 pub fn n_expectation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let exp = expectation_ast(args)?;
-  if matches!(&exp, Expr::FunctionCall { name, .. } if name == "Expectation") {
+  // (No random variable leaves nothing to integrate over.)
+  let fixed = matches!(args, [_, Expr::FunctionCall { name, args: spec }]
+    if name == "Distributed"
+      && spec
+        .first()
+        .is_some_and(crate::functions::predicate_ast::is_numeric_q));
+  if fixed
+    || matches!(&exp, Expr::FunctionCall { name, .. } if name == "Expectation")
+  {
     if let [expr, Expr::FunctionCall { name, args: spec }] = args
       && name == "Distributed"
       && let [

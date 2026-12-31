@@ -1564,6 +1564,7 @@ fn parse_curry_form(func: &Expr) -> Option<(Expr, Vec<usize>, Vec<Expr>)> {
         let perm = match &cargs[1] {
           Expr::Integer(n) if *n >= 1 => (1..=*n as usize).collect(),
           Expr::List(items) if !items.is_empty() => {
+            // (None of `OperatorApplied` is empty: that is `f[]` already.)
             let mut p = Vec::with_capacity(items.len());
             for it in items {
               match it {

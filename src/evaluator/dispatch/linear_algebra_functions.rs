@@ -6002,23 +6002,8 @@ fn euler_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return held();
     }
   };
-  // A numeric angle must be real.
-  for angle in angles {
-    if crate::functions::predicate_ast::is_numeric_q(angle)
-      && let Ok(im) = crate::evaluator::evaluate_function_call_ast(
-        "Im",
-        std::slice::from_ref(angle),
-      )
-      && !matches!(im, Expr::Integer(0))
-      && !matches!(im, Expr::Real(v) if v == 0.0)
-    {
-      say(&[
-        MessagePiece::Text("EulerMatrix::real: The angle measure ".to_string()),
-        MessagePiece::Expr(angle),
-        MessagePiece::Text(" should be real-valued.".to_string()),
-      ]);
-      return held();
-    }
+  if reports_nonreal_angle("EulerMatrix", angles) {
+    return held();
   }
 
   let axes: [i128; 3] = if args.len() == 2 {
@@ -6068,6 +6053,30 @@ fn euler_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   evaluate_expr_to_expr(&r123)
 }
 
+/// Whether one of `angles` is a number that is not real, which is reported.
+fn reports_nonreal_angle(name: &str, angles: &[Expr]) -> bool {
+  let nonreal = |angle: &&Expr| {
+    crate::functions::predicate_ast::is_numeric_q(angle)
+      && crate::evaluator::evaluate_function_call_ast(
+        "Im",
+        std::slice::from_ref(*angle),
+      )
+      .is_ok_and(|im| {
+        !matches!(im, Expr::Integer(0))
+          && !matches!(im, Expr::Real(v) if v == 0.0)
+      })
+  };
+  let Some(angle) = angles.iter().find(nonreal) else {
+    return false;
+  };
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{name}::real: The angle measure "),
+    angle,
+    " should be real-valued.",
+  ));
+  true
+}
+
 /// RollPitchYawMatrix[{α, β, γ}] — the rotation matrix R_x(γ).R_y(β).R_z(α)
 /// (wolframscript's default {3, 2, 1} roll-pitch-yaw convention), with an
 /// optional explicit axis sequence. The rotations apply in reverse order of
@@ -6086,6 +6095,9 @@ fn roll_pitch_yaw_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(unevaluated("RollPitchYawMatrix", args));
     }
   };
+  if reports_nonreal_angle("RollPitchYawMatrix", angles) {
+    return Ok(unevaluated("RollPitchYawMatrix", args));
+  }
   let reversed_angles = Expr::List(
     vec![angles[2].clone(), angles[1].clone(), angles[0].clone()].into(),
   );

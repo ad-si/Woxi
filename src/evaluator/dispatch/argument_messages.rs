@@ -425,6 +425,69 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[colors],
       ))
     }
+    // An arity is a number of arguments or a list of their positions.
+    ("OperatorApplied", [_, arity])
+      if !matches!(arity, Expr::Integer(n) if *n >= 0)
+        && !matches!(arity, Expr::Rule { .. })
+        && !matches!(arity, Expr::List(slots) if slots
+          .iter()
+          .all(|s| matches!(s, Expr::Integer(n) if *n >= 1))) =>
+    {
+      Some(format_message_slots(
+        "OperatorApplied::cst: Invalid OperatorApplied arity structure {}.",
+        &[arity],
+      ))
+    }
+    ("PolynomialReduce", [_, _, Expr::List(variables), ..])
+    | ("GroebnerBasis", [_, Expr::List(variables), ..])
+      if let Some(bad) =
+        variables.iter().find(|v| matches!(v, Expr::List(_))) =>
+    {
+      Some(format_message_slots(
+        "General::ivar: {} is not a valid variable.",
+        &[bad],
+      ))
+    }
+    // The starting values are those of the parameters.
+    (
+      "FindDistributionParameters",
+      [
+        _,
+        distribution @ Expr::FunctionCall { args: own, .. },
+        starts,
+        ..,
+      ],
+    ) if !super::arg_count::is_option_arg(starts) && {
+      let parameters: Vec<&Expr> = own
+        .iter()
+        .filter(|p| !crate::functions::predicate_ast::is_numeric_q(p))
+        .collect();
+      let named: Option<Vec<&Expr>> = match starts {
+        Expr::List(specs) => specs
+          .iter()
+          .map(|s| match s {
+            Expr::List(pair) if pair.len() == 2 => Some(&pair[0]),
+            _ => None,
+          })
+          .collect(),
+        _ => None,
+      };
+      named.is_none_or(|named| {
+        let within = |a: &[&Expr], b: &[&Expr]| {
+          a.iter()
+            .all(|x| b.iter().any(|y| crate::evaluator::expr_equal(x, y)))
+        };
+        parameters.iter().all(|p| matches!(p, Expr::Identifier(_)))
+          && !(within(&named, &parameters) && within(&parameters, &named))
+      })
+    } =>
+    {
+      Some(format_message_slots(
+        "FindDistributionParameters::prms: The parameters to be estimated in \
+         {} are not the same as the parameters in {}.",
+        &[distribution, starts],
+      ))
+    }
     ("CaputoD", [_, Expr::List(items), ..])
       if items.len() == 2
         && crate::functions::calculus_ast::is_invalid_variable(&items[0]) =>
@@ -1879,6 +1942,60 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       Some(format_message_slots(
         &format!("{name}::nalg: {{}} is not an explicit algebraic number."),
         &[root],
+      ))
+    }
+    (
+      "NumberFieldSignature"
+      | "NumberFieldDiscriminant"
+      | "NumberFieldRootsOfUnity",
+      [Expr::Function { .. }, number],
+    ) if !matches!(number, Expr::Integer(_)) => Some(format_message_slots(
+      &format!("{name}::rnum: {{}} is not a valid root number."),
+      &[number],
+    )),
+    // `NumberFieldSignature[f, k]` is about the `k`-th root of `f`.
+    (
+      "NumberFieldSignature"
+      | "NumberFieldDiscriminant"
+      | "NumberFieldRootsOfUnity",
+      [polynomial, number],
+    ) if crate::functions::predicate_ast::is_numeric_q(polynomial)
+      && !crate::evaluator::expr_equal(polynomial, number)
+      && !(name == "NumberFieldSignature"
+        && matches!(number, Expr::Integer(_))) =>
+    {
+      Some(if matches!(number, Expr::Integer(_)) {
+        format_message_slots(
+          &format!(
+            "{name}::nalg: Root[{{}}, {{}}] is not an explicit algebraic \
+             number."
+          ),
+          &[polynomial, number],
+        )
+      } else {
+        format_message_slots(
+          &format!(
+            "{name}::niupf: {{}} &  is not an irreducible univariate \
+             polynomial function with rational coefficients."
+          ),
+          &[polynomial],
+        )
+      })
+    }
+    (
+      "KatzCentrality",
+      [
+        graph @ Expr::FunctionCall { args: own, .. },
+        _,
+        weights @ Expr::List(items),
+      ],
+    ) if matches!(graph, Expr::FunctionCall { name, .. } if name == "Graph")
+      && matches!(own.first(), Some(Expr::List(vertices))
+          if vertices.len() != items.len()) =>
+    {
+      Some(format_message_slots(
+        "KatzCentrality::inv: The argument {} in {} is not a valid parameter.",
+        &[weights, &call()],
       ))
     }
     ("DSolve" | "RSolve", [equations, target, Expr::Identifier(var)])

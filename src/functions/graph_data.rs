@@ -1197,15 +1197,36 @@ pub fn graph_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some(result) = answer {
         result
       } else {
-        crate::emit_message(&format!(
-          "GraphData::notprop: {} is not a known property or size specification for GraphData. Use GraphData[\"Properties\"] for a list of properties.",
-          crate::syntax::expr_to_input_form(property)
-        ));
+        report_unknown_property(property);
         unevaluated_call()
       }
     }
+    // A property with an annotation, of which there is only its value.
+    [entity, property @ Expr::String(prop), annotation]
+      if let Some(spec) = resolve(entity) =>
+    {
+      let Some(value) = graph_property(&spec, prop) else {
+        report_unknown_property(property);
+        return unevaluated_call();
+      };
+      if matches!(annotation, Expr::String(a) if a == "Value") {
+        return value;
+      }
+      crate::emit_message(&format!(
+        "GraphData::notsubprop: {} is not a known subproperty of GraphData. Use subproperty \"Properties\" for a list of subproperties.",
+        crate::syntax::expr_to_input_form(annotation)
+      ));
+      unevaluated_call()
+    }
     _ => unevaluated_call(),
   }
+}
+
+fn report_unknown_property(property: &Expr) {
+  crate::emit_message(&format!(
+    "GraphData::notprop: {} is not a known property or size specification for GraphData. Use GraphData[\"Properties\"] for a list of properties.",
+    crate::syntax::expr_to_input_form(property)
+  ));
 }
 
 /// The order of a simple graph's automorphism group, found by walking a

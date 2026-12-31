@@ -1516,16 +1516,23 @@ mod huge_powers_and_deep_compositions {
   }
 
   #[test]
-  fn expanding_an_impossible_power_runs_out_of_memory() {
+  fn expanding_an_impossible_power_is_refused() {
     for input in [
       "Expand[(x - 1)^2^63]",
       "Expand[(x - 1)^2^40]",
+      "Expand[(x + 1)^(2^20)]",
       "Expand[(x + y + z)^(2^35)]",
-      "Roots[(x - 1)^2^63 == 0, x]",
+      "Expand[((x - 1)^2^40 + 1) y]",
     ] {
       let (_, w) = eval(input);
-      assert_eq!(w, [NOMEM_MSG, SYSEXC_MSG], "messages of {input}");
+      assert_eq!(
+        w,
+        ["Expand::lrgexp: Exponent is out of bounds for function Expand."],
+        "messages of {input}"
+      );
     }
+    let (_, w) = eval("Roots[(x - 1)^2^63 == 0, x]");
+    assert_eq!(w, [NOMEM_MSG, SYSEXC_MSG]);
   }
 
   #[test]

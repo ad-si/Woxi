@@ -162,6 +162,9 @@ fn product_exponent(
 }
 
 pub fn exponent_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if args.first().is_some_and(super::expand::has_boundless_power) {
+    super::expand::report_boundless_power();
+  }
   if args.len() < 2 || args.len() > 3 {
     return Err(InterpreterError::EvaluationError(
       "Exponent expects 2 or 3 arguments".into(),

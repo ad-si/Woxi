@@ -660,7 +660,10 @@ fn quadratic_spline_peaks(vals: &[f64]) -> Vec<(f64, f64)> {
 
 pub fn accumulate_ast(list: &Expr) -> Result<Expr, InterpreterError> {
   // (`Infinity` is `DirectedInfinity[1]`, an expression with one part.)
-  if matches!(list, Expr::Identifier(s) if s == "Infinity") {
+  if matches!(list, Expr::Identifier(s)
+    if s == "Infinity" || s == "ComplexInfinity")
+    || crate::functions::calculus_ast::is_negative_infinity(list)
+  {
     return Ok(list.clone());
   }
   // The two sides of a rule are its elements.

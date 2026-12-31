@@ -23,6 +23,24 @@ fn strip_default_domain<'a>(
   std::borrow::Cow::Borrowed(args)
 }
 
+/// `a <= b <= c` as `a <= b` and `b <= c`, any other constraint as it is.
+fn single_relations(constraint: &Expr) -> Vec<Expr> {
+  match constraint {
+    Expr::Comparison {
+      operands,
+      operators,
+    } if operands.len() > 2 => operands
+      .windows(2)
+      .zip(operators)
+      .map(|(pair, op)| Expr::Comparison {
+        operands: pair.to_vec(),
+        operators: vec![*op],
+      })
+      .collect(),
+    other => vec![other.clone()],
+  }
+}
+
 /// The constraints of an optimization call — the rest of an `{f, cons…}`
 /// objective list, or the middle argument of `NMinValue[f, cons, x]` — split
 /// at `And`, with `True` dropped.
@@ -278,7 +296,18 @@ fn reject_invalid_constraints(
   } else {
     crate::functions::polynomial_ast::solve::minimize_first_invalid_var(vars)
   };
-  if invalid.is_some() {
+  if let Some(bad) = invalid {
+    if exact
+      && matches!(bad, Expr::FunctionCall { name, .. }
+        if name == "Tree" || name == "Graph")
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::ivar: "),
+        bad,
+        " is not a valid variable.",
+      ));
+      return Some(Ok(unevaluated(name, args)));
+    }
     return None;
   }
   let constraints = optimization_constraints(name, args);
@@ -292,6 +321,14 @@ fn reject_invalid_constraints(
     let mut found = std::collections::HashSet::new();
     for side in operands {
       crate::functions::polynomial_ast::collect_variables(side, &mut found);
+    }
+    // (A relation between numbers that is neither true nor false.)
+    if numerical
+      && operands
+        .iter()
+        .all(crate::functions::predicate_ast::is_numeric_q)
+    {
+      return true;
     }
     numerical
       && !variables.is_empty()
@@ -326,7 +363,9 @@ fn reject_invalid_constraints(
     };
     let sorted = crate::evaluator::evaluate_function_call_ast(
       "Sort",
-      &[Expr::List(constraints.clone().into())],
+      &[Expr::List(
+        constraints.iter().flat_map(single_relations).collect(),
+      )],
     )
     .unwrap_or_else(|_| Expr::List(constraints.clone().into()));
     crate::emit_message(&crate::syntax::format_message_with_expr(
@@ -2340,10 +2379,9 @@ pub fn dispatch_polynomial_functions(
           replacement,
         } = &args[1]
         && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Extension")
-        && !matches!(
-          replacement.as_ref(),
-          Expr::List(_) | Expr::Identifier(_)
-        ) =>
+        && !matches!(replacement.as_ref(), Expr::List(_))
+        && !matches!(replacement.as_ref(), Expr::Identifier(field)
+          if field == "Automatic" || field == "None") =>
     {
       return Some(
         crate::functions::polynomial_ast::algebraic_number_trace_norm_in_field(

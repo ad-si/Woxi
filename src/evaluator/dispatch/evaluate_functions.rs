@@ -11131,6 +11131,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       && let (Expr::List(vertices), Expr::List(edges)) = (&gargs[0], &gargs[1])
     {
       let n = vertices.len();
+      if edges.is_empty() {
+        return Ok(gargs[0].clone());
+      }
       let (pg_digraph, _) =
         crate::functions::graph::build_digraph(vertices, edges);
       // TopologicalSort is only defined for a DAG. An undirected edge
@@ -13518,373 +13521,20 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     }
   }
 
+  // `OperatorApplied[f, 0]` waits for no arguments.
+  if name == "OperatorApplied"
+    && let [f, arity] = args
+    && (matches!(arity, Expr::Integer(0))
+      || matches!(arity, Expr::List(slots) if slots.is_empty()))
+  {
+    return crate::evaluator::function_application::apply_curried_call(f, &[]);
+  }
+
   // PiecewiseExpand — expand certain functions into Piecewise form
   if name == "PiecewiseExpand" && (1..=3).contains(&args.len()) {
-    // The optional second/third arguments are assumptions and a domain. Any
-    // of them (other than Complexes) puts the expansion over the reals, which
-    // is what unlocks Abs and Sign; the assumption then refines the result.
-    let over_reals = args.len() > 1
-      && !args[1..]
-        .iter()
-        .any(|a| matches!(a, Expr::Identifier(d) if d == "Complexes"));
-    let refined = |expanded: Expr| -> Result<Expr, InterpreterError> {
-      match args.get(1) {
-        Some(assumption)
-          if !matches!(assumption, Expr::Identifier(d)
-            if d == "Reals" || d == "Complexes" || d == "True") =>
-        {
-          // (An assumption that is no condition is ignored without a word.)
-          crate::quietly(|| {
-            evaluate_expr_to_expr(&call(
-              "Refine",
-              vec![expanded, assumption.clone()],
-            ))
-          })
-        }
-        _ => Ok(expanded),
-      }
-    };
-
-    // Rounding functions and waves of a linear argument over a bounded
-    // interval take finitely many values; UnitBox and UnitTriangle expand
-    // with or without one.
-    if let Some(assum) = args.get(1)
-      && let Some(pw) =
-        crate::functions::piecewise_rounding::expand_rounding(&args[0], assum)?
-    {
-      return Ok(pw);
-    }
-    if args.len() == 1
-      && let Some(pw) =
-        crate::functions::piecewise_rounding::expand_unit_shape_plain(&args[0])?
-    {
-      return Ok(pw);
-    }
-    // A Piecewise itself takes its canonical form: disjoint conditions, the
-    // greatest value (or 0) as the default.
-    if args.len() == 1
-      && let Expr::FunctionCall {
-        name: pw,
-        args: pargs,
-      } = &args[0]
-      && pw == "Piecewise"
-      && (1..=2).contains(&pargs.len())
-      && let Expr::List(pieces) = &pargs[0]
-      && let Some(pairs) = pieces
-        .iter()
-        .map(|p| match p {
-          Expr::List(pv) if pv.len() == 2 => {
-            Some((pv[0].clone(), pv[1].clone()))
-          }
-          _ => None,
-        })
-        .collect::<Option<Vec<_>>>()
-      && let Some(canonical) =
-        crate::functions::calculus_ast::canonical_piecewise(
-          &pairs,
-          pargs.get(1).unwrap_or(&Expr::Integer(0)),
-        )?
-    {
-      return Ok(canonical);
-    }
-
-    // A Piecewise nested inside another collapses into a single one.
-    if let Some(flat) = flatten_nested_piecewise(&args[0])? {
-      return refined(flat);
-    }
-
-    if let Expr::FunctionCall {
-      name: fname,
-      args: fargs,
-    } = &args[0]
-    {
-      match fname.as_str() {
-        // Parts of complex numbers have no pieces.
-        "Re" | "Im" if fargs.len() == 1 => return Ok(args[0].clone()),
-        // Abs and Sign only split over the reals.
-        "Abs" if over_reals && fargs.len() == 1 => {
-          let x = fargs[0].clone();
-          let negative = Expr::Comparison {
-            operands: vec![x.clone(), Expr::Integer(0)],
-            operators: vec![ComparisonOp::Less],
-          };
-          let pw = call(
-            "Piecewise",
-            vec![
-              Expr::List(
-                vec![Expr::List(vec![neg1(x.clone()), negative].into())].into(),
-              ),
-              x,
-            ],
-          );
-          return refined(evaluate_expr_to_expr(&pw)?);
-        }
-        "Sign" if over_reals && fargs.len() == 1 => {
-          let x = fargs[0].clone();
-          let cmp = |op: ComparisonOp| Expr::Comparison {
-            operands: vec![x.clone(), Expr::Integer(0)],
-            operators: vec![op],
-          };
-          let pw = call(
-            "Piecewise",
-            vec![
-              Expr::List(
-                vec![
-                  Expr::List(
-                    vec![Expr::Integer(-1), cmp(ComparisonOp::Less)].into(),
-                  ),
-                  Expr::List(
-                    vec![Expr::Integer(1), cmp(ComparisonOp::Greater)].into(),
-                  ),
-                ]
-                .into(),
-              ),
-              Expr::Integer(0),
-            ],
-          );
-          return refined(evaluate_expr_to_expr(&pw)?);
-        }
-        "Min" if fargs.len() >= 2 => {
-          let n = fargs.len();
-          let mut cases = Vec::new();
-          for i in 0..n - 1 {
-            let mut conds = Vec::new();
-            for j in 0..n {
-              if i != j {
-                conds.push(Expr::Comparison {
-                  operands: vec![
-                    minus2(fargs[i].clone(), fargs[j].clone()),
-                    Expr::Integer(0),
-                  ],
-                  operators: vec![ComparisonOp::LessEqual],
-                });
-              }
-            }
-            let cond = if conds.len() == 1 {
-              conds.pop().unwrap()
-            } else {
-              call("And", conds)
-            };
-            cases.push((fargs[i].clone(), cond));
-          }
-          let default = fargs[n - 1].clone();
-          let pw_cases = Expr::List(
-            cases
-              .into_iter()
-              .map(|(val, cond)| Expr::List(vec![val, cond].into()))
-              .collect(),
-          );
-          let pw = call("Piecewise", vec![pw_cases, default]);
-          return evaluate_expr_to_expr(&pw);
-        }
-        "Max" if fargs.len() >= 2 => {
-          let n = fargs.len();
-          let mut cases = Vec::new();
-          for i in 0..n - 1 {
-            let mut conds = Vec::new();
-            for j in 0..n {
-              if i != j {
-                conds.push(Expr::Comparison {
-                  operands: vec![
-                    minus2(fargs[i].clone(), fargs[j].clone()),
-                    Expr::Integer(0),
-                  ],
-                  operators: vec![ComparisonOp::GreaterEqual],
-                });
-              }
-            }
-            let cond = if conds.len() == 1 {
-              conds.pop().unwrap()
-            } else {
-              call("And", conds)
-            };
-            cases.push((fargs[i].clone(), cond));
-          }
-          let default = fargs[n - 1].clone();
-          let pw_cases = Expr::List(
-            cases
-              .into_iter()
-              .map(|(val, cond)| Expr::List(vec![val, cond].into()))
-              .collect(),
-          );
-          let pw = call("Piecewise", vec![pw_cases, default]);
-          return evaluate_expr_to_expr(&pw);
-        }
-        // KroneckerDelta[x, y] is 1 exactly when x - y == 0.
-        "KroneckerDelta" if fargs.len() == 2 => {
-          let cond = Expr::Comparison {
-            operands: vec![
-              minus2(fargs[0].clone(), fargs[1].clone()),
-              Expr::Integer(0),
-            ],
-            operators: vec![ComparisonOp::Equal],
-          };
-          let pw = call(
-            "Piecewise",
-            vec![
-              Expr::List(
-                vec![Expr::List(vec![Expr::Integer(1), cond].into())].into(),
-              ),
-              Expr::Integer(0),
-            ],
-          );
-          return evaluate_expr_to_expr(&pw);
-        }
-        "UnitStep" if fargs.len() == 1 => {
-          let cond = Expr::Comparison {
-            operands: vec![fargs[0].clone(), Expr::Integer(0)],
-            operators: vec![ComparisonOp::GreaterEqual],
-          };
-          let pw = call(
-            "Piecewise",
-            vec![
-              Expr::List(
-                vec![Expr::List(vec![Expr::Integer(1), cond].into())].into(),
-              ),
-              Expr::Integer(0),
-            ],
-          );
-          return evaluate_expr_to_expr(&pw);
-        }
-        // Ramp[x] = x for x >= 0, else 0.
-        "Ramp" if fargs.len() == 1 => {
-          let cond = Expr::Comparison {
-            operands: vec![fargs[0].clone(), Expr::Integer(0)],
-            operators: vec![ComparisonOp::GreaterEqual],
-          };
-          let pw = call(
-            "Piecewise",
-            vec![
-              Expr::List(
-                vec![Expr::List(vec![fargs[0].clone(), cond].into())].into(),
-              ),
-              Expr::Integer(0),
-            ],
-          );
-          return evaluate_expr_to_expr(&pw);
-        }
-        // Boole[cond] = 1 when cond is True, else 0.
-        "Boole" if fargs.len() == 1 => {
-          let pw = call(
-            "Piecewise",
-            vec![
-              Expr::List(
-                vec![Expr::List(
-                  vec![Expr::Integer(1), fargs[0].clone()].into(),
-                )]
-                .into(),
-              ),
-              Expr::Integer(0),
-            ],
-          );
-          return evaluate_expr_to_expr(&pw);
-        }
-        "Clip" if !fargs.is_empty() => {
-          let x = fargs[0].clone();
-          let (lo, hi) = if fargs.len() >= 2 {
-            if let Expr::List(bounds) = &fargs[1] {
-              if bounds.len() == 2 {
-                (bounds[0].clone(), bounds[1].clone())
-              } else {
-                (Expr::Integer(-1), Expr::Integer(1))
-              }
-            } else {
-              (Expr::Integer(-1), Expr::Integer(1))
-            }
-          } else {
-            (Expr::Integer(-1), Expr::Integer(1))
-          };
-          let compare = |a: Expr, op: ComparisonOp, b: Expr| Expr::Comparison {
-            operands: vec![a, b],
-            operators: vec![op],
-          };
-          let zero = Expr::Integer(0);
-          let number = crate::functions::predicate_ast::is_numeric_q;
-          let mut cond_lo = compare(x.clone(), ComparisonOp::Less, lo.clone());
-          let mut cond_hi =
-            compare(x.clone(), ComparisonOp::Greater, hi.clone());
-          // Below and above the bounds there may be other values.
-          let (below, above) = match fargs.get(2) {
-            Some(Expr::List(values)) if values.len() == 2 => {
-              (values[0].clone(), values[1].clone())
-            }
-            _ => (lo.clone(), hi.clone()),
-          };
-          // A piece that is 0 joins what is left over.
-          let is_zero = |e: &Expr| matches!(e, Expr::Integer(0));
-          if number(&lo) && number(&hi) && is_zero(&below) != is_zero(&above) {
-            let inside = Expr::Comparison {
-              operands: vec![lo, x.clone(), hi],
-              operators: vec![ComparisonOp::LessEqual, ComparisonOp::LessEqual],
-            };
-            let (value, condition) = if is_zero(&below) {
-              (above, cond_hi)
-            } else {
-              (below, cond_lo)
-            };
-            let outer =
-              (value, evaluate_expr_to_expr(&call1("Simplify", condition))?);
-            let pairs = [outer, (x, inside)];
-            if let Some(result) =
-              crate::functions::calculus_ast::canonical_piecewise(
-                &pairs, &zero,
-              )?
-            {
-              return Ok(result);
-            }
-            let cases: Vec<Expr> = pairs
-              .into_iter()
-              .map(|(v, c)| Expr::List(vec![v, c].into()))
-              .collect();
-            return evaluate_expr_to_expr(&call(
-              "Piecewise",
-              vec![Expr::List(cases.into()), zero],
-            ));
-          }
-          if !number(&lo) && !number(&hi) {
-            let left = minus2(lo, x.clone());
-            cond_lo =
-              compare(left.clone(), ComparisonOp::Greater, zero.clone());
-            cond_hi = call(
-              "And",
-              vec![
-                compare(
-                  minus2(hi, x.clone()),
-                  ComparisonOp::Less,
-                  zero.clone(),
-                ),
-                compare(left, ComparisonOp::LessEqual, zero),
-              ],
-            );
-          }
-          let (lo, hi) = (below, above);
-          let pw = call(
-            "Piecewise",
-            vec![
-              Expr::List(
-                vec![
-                  Expr::List(vec![lo, cond_lo].into()),
-                  Expr::List(vec![hi, cond_hi].into()),
-                ]
-                .into(),
-              ),
-              x,
-            ],
-          );
-          return evaluate_expr_to_expr(&pw);
-        }
-        _ => {}
-      }
-    }
-    // Arithmetic over interval Piecewise parts folds into one Piecewise.
-    if let Some(folded) =
-      crate::functions::piecewise_combine::fold_piecewise(&args[0])?
-    {
-      return refined(folded);
-    }
-    // For functions that can't be expanded into Piecewise form,
-    // return the argument unchanged (not wrapped in PiecewiseExpand).
-    return refined(args[0].clone());
+    return piecewise_expand(args).map(|e| {
+      crate::functions::calculus_ast::normalize_piecewise_conditions(&e)
+    });
   }
 
   // AdjacencyGraph[matrix, opts...] or AdjacencyGraph[vertices, matrix, opts...] — create graph from adjacency matrix
@@ -21254,4 +20904,376 @@ fn parameter_conditions(
   } else {
     call("Alternatives", names)
   })
+}
+
+/// `PiecewiseExpand` of `args[0]`, given the assumptions and the domain that
+/// follow it, with the conditions as they come.
+fn piecewise_expand(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // The optional second/third arguments are assumptions and a domain. Any
+  // of them (other than Complexes) puts the expansion over the reals, which
+  // is what unlocks Abs and Sign; the assumption then refines the result.
+  let over_reals = args.len() > 1
+    && !args[1..]
+      .iter()
+      .any(|a| matches!(a, Expr::Identifier(d) if d == "Complexes"));
+  let refined = |expanded: Expr| -> Result<Expr, InterpreterError> {
+    match args.get(1) {
+      Some(assumption)
+        if !matches!(assumption, Expr::Identifier(d)
+            if d == "Reals" || d == "Complexes" || d == "True") =>
+      {
+        // (An assumption that is no condition is ignored without a word.)
+        crate::quietly(|| {
+          evaluate_expr_to_expr(&call(
+            "Refine",
+            vec![expanded, assumption.clone()],
+          ))
+        })
+      }
+      _ => Ok(expanded),
+    }
+  };
+
+  // Rounding functions and waves of a linear argument over a bounded
+  // interval take finitely many values; UnitBox and UnitTriangle expand
+  // with or without one.
+  if let Some(assum) = args.get(1)
+    && let Some(pw) =
+      crate::functions::piecewise_rounding::expand_rounding(&args[0], assum)?
+  {
+    return Ok(pw);
+  }
+  if args.len() == 1
+    && let Some(pw) =
+      crate::functions::piecewise_rounding::expand_unit_shape_plain(&args[0])?
+  {
+    return Ok(pw);
+  }
+  // A Piecewise itself takes its canonical form: disjoint conditions, the
+  // greatest value (or 0) as the default.
+  if args.len() == 1
+    && let Expr::FunctionCall {
+      name: pw,
+      args: pargs,
+    } = &args[0]
+    && pw == "Piecewise"
+    && (1..=2).contains(&pargs.len())
+    && let Expr::List(pieces) = &pargs[0]
+    && let Some(pairs) = pieces
+      .iter()
+      .map(|p| match p {
+        Expr::List(pv) if pv.len() == 2 => Some((pv[0].clone(), pv[1].clone())),
+        _ => None,
+      })
+      .collect::<Option<Vec<_>>>()
+    && let Some(canonical) =
+      crate::functions::calculus_ast::canonical_piecewise(
+        &pairs,
+        pargs.get(1).unwrap_or(&Expr::Integer(0)),
+      )?
+  {
+    return Ok(canonical);
+  }
+
+  // A Piecewise nested inside another collapses into a single one.
+  if let Some(flat) = flatten_nested_piecewise(&args[0])? {
+    return refined(flat);
+  }
+
+  if let Expr::FunctionCall {
+    name: fname,
+    args: fargs,
+  } = &args[0]
+  {
+    match fname.as_str() {
+      "If" if fargs.len() == 3 => {
+        let mut own = args.to_vec();
+        own[0] = call(
+          "Piecewise",
+          vec![
+            Expr::List(
+              vec![Expr::List(vec![fargs[1].clone(), fargs[0].clone()].into())]
+                .into(),
+            ),
+            fargs[2].clone(),
+          ],
+        );
+        return piecewise_expand(&own);
+      }
+      // Parts of complex numbers have no pieces.
+      "Re" | "Im" if fargs.len() == 1 => return Ok(args[0].clone()),
+      // Abs and Sign only split over the reals.
+      "Abs" if over_reals && fargs.len() == 1 => {
+        let x = fargs[0].clone();
+        let negative = Expr::Comparison {
+          operands: vec![x.clone(), Expr::Integer(0)],
+          operators: vec![ComparisonOp::Less],
+        };
+        let pw = call(
+          "Piecewise",
+          vec![
+            Expr::List(
+              vec![Expr::List(vec![neg1(x.clone()), negative].into())].into(),
+            ),
+            x,
+          ],
+        );
+        return refined(evaluate_expr_to_expr(&pw)?);
+      }
+      "Sign" if over_reals && fargs.len() == 1 => {
+        let x = fargs[0].clone();
+        let cmp = |op: ComparisonOp| Expr::Comparison {
+          operands: vec![x.clone(), Expr::Integer(0)],
+          operators: vec![op],
+        };
+        let pw = call(
+          "Piecewise",
+          vec![
+            Expr::List(
+              vec![
+                Expr::List(
+                  vec![Expr::Integer(-1), cmp(ComparisonOp::Less)].into(),
+                ),
+                Expr::List(
+                  vec![Expr::Integer(1), cmp(ComparisonOp::Greater)].into(),
+                ),
+              ]
+              .into(),
+            ),
+            Expr::Integer(0),
+          ],
+        );
+        return refined(evaluate_expr_to_expr(&pw)?);
+      }
+      "Min" if fargs.len() >= 2 => {
+        let n = fargs.len();
+        let mut cases = Vec::new();
+        for i in 0..n - 1 {
+          let mut conds = Vec::new();
+          for j in 0..n {
+            if i != j {
+              conds.push(Expr::Comparison {
+                operands: vec![
+                  minus2(fargs[i].clone(), fargs[j].clone()),
+                  Expr::Integer(0),
+                ],
+                operators: vec![ComparisonOp::LessEqual],
+              });
+            }
+          }
+          let cond = if conds.len() == 1 {
+            conds.pop().unwrap()
+          } else {
+            call("And", conds)
+          };
+          cases.push((fargs[i].clone(), cond));
+        }
+        let default = fargs[n - 1].clone();
+        let pw_cases = Expr::List(
+          cases
+            .into_iter()
+            .map(|(val, cond)| Expr::List(vec![val, cond].into()))
+            .collect(),
+        );
+        let pw = call("Piecewise", vec![pw_cases, default]);
+        return evaluate_expr_to_expr(&pw);
+      }
+      "Max" if fargs.len() >= 2 => {
+        let n = fargs.len();
+        let mut cases = Vec::new();
+        for i in 0..n - 1 {
+          let mut conds = Vec::new();
+          for j in 0..n {
+            if i != j {
+              conds.push(Expr::Comparison {
+                operands: vec![
+                  minus2(fargs[i].clone(), fargs[j].clone()),
+                  Expr::Integer(0),
+                ],
+                operators: vec![ComparisonOp::GreaterEqual],
+              });
+            }
+          }
+          let cond = if conds.len() == 1 {
+            conds.pop().unwrap()
+          } else {
+            call("And", conds)
+          };
+          cases.push((fargs[i].clone(), cond));
+        }
+        let default = fargs[n - 1].clone();
+        let pw_cases = Expr::List(
+          cases
+            .into_iter()
+            .map(|(val, cond)| Expr::List(vec![val, cond].into()))
+            .collect(),
+        );
+        let pw = call("Piecewise", vec![pw_cases, default]);
+        return evaluate_expr_to_expr(&pw);
+      }
+      // KroneckerDelta[x, y] is 1 exactly when x - y == 0.
+      "KroneckerDelta" if fargs.len() == 2 => {
+        let cond = Expr::Comparison {
+          operands: vec![
+            minus2(fargs[0].clone(), fargs[1].clone()),
+            Expr::Integer(0),
+          ],
+          operators: vec![ComparisonOp::Equal],
+        };
+        let pw = call(
+          "Piecewise",
+          vec![
+            Expr::List(
+              vec![Expr::List(vec![Expr::Integer(1), cond].into())].into(),
+            ),
+            Expr::Integer(0),
+          ],
+        );
+        return evaluate_expr_to_expr(&pw);
+      }
+      "UnitStep" if fargs.len() == 1 => {
+        let cond = Expr::Comparison {
+          operands: vec![fargs[0].clone(), Expr::Integer(0)],
+          operators: vec![ComparisonOp::GreaterEqual],
+        };
+        let pw = call(
+          "Piecewise",
+          vec![
+            Expr::List(
+              vec![Expr::List(vec![Expr::Integer(1), cond].into())].into(),
+            ),
+            Expr::Integer(0),
+          ],
+        );
+        return evaluate_expr_to_expr(&pw);
+      }
+      // Ramp[x] = x for x >= 0, else 0.
+      "Ramp" if fargs.len() == 1 => {
+        let cond = Expr::Comparison {
+          operands: vec![fargs[0].clone(), Expr::Integer(0)],
+          operators: vec![ComparisonOp::GreaterEqual],
+        };
+        let pw = call(
+          "Piecewise",
+          vec![
+            Expr::List(
+              vec![Expr::List(vec![fargs[0].clone(), cond].into())].into(),
+            ),
+            Expr::Integer(0),
+          ],
+        );
+        return evaluate_expr_to_expr(&pw);
+      }
+      // Boole[cond] = 1 when cond is True, else 0.
+      "Boole" if fargs.len() == 1 => {
+        let pw = call(
+          "Piecewise",
+          vec![
+            Expr::List(
+              vec![Expr::List(vec![Expr::Integer(1), fargs[0].clone()].into())]
+                .into(),
+            ),
+            Expr::Integer(0),
+          ],
+        );
+        return evaluate_expr_to_expr(&pw);
+      }
+      "Clip" if !fargs.is_empty() => {
+        let x = fargs[0].clone();
+        let (lo, hi) = if fargs.len() >= 2 {
+          if let Expr::List(bounds) = &fargs[1] {
+            if bounds.len() == 2 {
+              (bounds[0].clone(), bounds[1].clone())
+            } else {
+              (Expr::Integer(-1), Expr::Integer(1))
+            }
+          } else {
+            (Expr::Integer(-1), Expr::Integer(1))
+          }
+        } else {
+          (Expr::Integer(-1), Expr::Integer(1))
+        };
+        let compare = |a: Expr, op: ComparisonOp, b: Expr| Expr::Comparison {
+          operands: vec![a, b],
+          operators: vec![op],
+        };
+        let zero = Expr::Integer(0);
+        let number = crate::functions::predicate_ast::is_numeric_q;
+        let mut cond_lo = compare(x.clone(), ComparisonOp::Less, lo.clone());
+        let mut cond_hi = compare(x.clone(), ComparisonOp::Greater, hi.clone());
+        // Below and above the bounds there may be other values.
+        let (below, above) = match fargs.get(2) {
+          Some(Expr::List(values)) if values.len() == 2 => {
+            (values[0].clone(), values[1].clone())
+          }
+          _ => (lo.clone(), hi.clone()),
+        };
+        // A piece that is 0 joins what is left over.
+        let is_zero = |e: &Expr| matches!(e, Expr::Integer(0));
+        if number(&lo) && number(&hi) && is_zero(&below) != is_zero(&above) {
+          let inside = Expr::Comparison {
+            operands: vec![lo, x.clone(), hi],
+            operators: vec![ComparisonOp::LessEqual, ComparisonOp::LessEqual],
+          };
+          let (value, condition) = if is_zero(&below) {
+            (above, cond_hi)
+          } else {
+            (below, cond_lo)
+          };
+          let outer =
+            (value, evaluate_expr_to_expr(&call1("Simplify", condition))?);
+          let pairs = [outer, (x, inside)];
+          if let Some(result) =
+            crate::functions::calculus_ast::canonical_piecewise(&pairs, &zero)?
+          {
+            return Ok(result);
+          }
+          let cases: Vec<Expr> = pairs
+            .into_iter()
+            .map(|(v, c)| Expr::List(vec![v, c].into()))
+            .collect();
+          return evaluate_expr_to_expr(&call(
+            "Piecewise",
+            vec![Expr::List(cases.into()), zero],
+          ));
+        }
+        if !number(&lo) && !number(&hi) {
+          let left = minus2(lo, x.clone());
+          cond_lo = compare(left.clone(), ComparisonOp::Greater, zero.clone());
+          cond_hi = call(
+            "And",
+            vec![
+              compare(minus2(hi, x.clone()), ComparisonOp::Less, zero.clone()),
+              compare(left, ComparisonOp::LessEqual, zero),
+            ],
+          );
+        }
+        let (lo, hi) = (below, above);
+        let pw = call(
+          "Piecewise",
+          vec![
+            Expr::List(
+              vec![
+                Expr::List(vec![lo, cond_lo].into()),
+                Expr::List(vec![hi, cond_hi].into()),
+              ]
+              .into(),
+            ),
+            x,
+          ],
+        );
+        return evaluate_expr_to_expr(&pw);
+      }
+      _ => {}
+    }
+  }
+  // Arithmetic over interval Piecewise parts folds into one Piecewise.
+  if let Some(folded) =
+    crate::functions::piecewise_combine::fold_piecewise(&args[0])?
+  {
+    return refined(folded);
+  }
+  // For functions that can't be expanded into Piecewise form,
+  // return the argument unchanged (not wrapped in PiecewiseExpand).
+  refined(args[0].clone())
 }

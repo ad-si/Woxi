@@ -340,6 +340,16 @@ pub fn total_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(uneval());
   }
 
+  // Trees and graphs are atoms.
+  if let Expr::FunctionCall { name, .. } = &args[0]
+    && matches!(name.as_str(), "Tree" | "Graph")
+  {
+    crate::functions::list_helpers_ast::sorting::emit_nonatomic_normal_message(
+      "Total", args,
+    );
+    return Ok(uneval());
+  }
+
   // Associations add up key by key, as in `Plus`.
   if let [Expr::List(items)] = args
     && items.iter().any(|i| matches!(i, Expr::Association(_)))

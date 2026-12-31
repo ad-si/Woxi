@@ -1881,7 +1881,7 @@ pub fn inverse_beta_regularized_ast(
   let b_num = expr_to_f64(b);
 
   // Boundary values for numeric a, b: s == 0 -> 0, s == 1 -> 1.
-  if a_num.is_some() && b_num.is_some() {
+  if a_num.is_some_and(|a| a > 0.0) && b_num.is_some_and(|b| b > 0.0) {
     let inexact = [a, b].iter().any(|e| matches!(e, Expr::Real(_)));
     if let Expr::Integer(end @ (0 | 1)) = s {
       return Ok(if inexact {

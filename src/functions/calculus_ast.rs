@@ -195,6 +195,13 @@ fn derivative_of_held_body(body: &Expr, var: &str) -> Option<Expr> {
 }
 
 pub fn d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // (A `Piecewise` that is none has no derivative.)
+  if let Some(Expr::FunctionCall { name, args: own }) = args.first()
+    && name == "Piecewise"
+    && own.len() > 2
+  {
+    return Ok(unevaluated("D", args));
+  }
   // A pure function is differentiated in its body.
   if let [Expr::Function { body }, Expr::Identifier(var)] = args
     && let Some(derivative) = derivative_of_held_body(body, var)
@@ -6368,6 +6375,152 @@ fn derivative_at_boundary(
   Ok(smooth.then_some(slope))
 }
 
+/// A Taylor coefficient with derivatives of an unknown function in it: a sum
+/// with a term of no more than one factor is written term by term, any other
+/// one over a common denominator with the shared factors in front.
+fn unknown_derivative_terms(e: Expr) -> Expr {
+  use crate::functions::polynomial_ast::collect_additive_terms;
+  if !crate::functions::dsolve_tools::mentions_head(&e, "Derivative") {
+    return e;
+  }
+  let of = |head: &str, e: &Expr| {
+    crate::evaluator::evaluate_function_call_ast(head, std::slice::from_ref(e))
+      .ok()
+  };
+  let (Some(expanded), Some(factored)) = (of("Expand", &e), of("Factor", &e))
+  else {
+    return e;
+  };
+  let terms = collect_additive_terms(&expanded);
+  if terms.len() < 2 {
+    return e;
+  }
+  let single = |term: &Expr| {
+    crate::functions::polynomial_ast::collect_multiplicative_factors(term)
+      .iter()
+      .filter(|f| !crate::functions::predicate_ast::is_numeric_q(f))
+      .count()
+      <= 1
+  };
+  if terms.iter().any(single) {
+    expanded
+  } else {
+    of("Cancel", &factored).unwrap_or(factored)
+  }
+}
+
+/// A condition on several variables with its comparisons against zero, led
+/// by a positive term. One on a single variable stays.
+fn against_zero(cond: &Expr) -> Expr {
+  let several = |sides: &[Expr]| {
+    matches!(
+      crate::evaluator::evaluate_function_call_ast(
+        "Variables",
+        &[Expr::List(sides.to_vec().into())],
+      ),
+      Ok(Expr::List(ref vars)) if vars.len() > 1
+    )
+  };
+  match cond {
+    Expr::Comparison {
+      operands,
+      operators,
+    } if operands.len() > 2 && several(operands) => call(
+      "And",
+      operands
+        .windows(2)
+        .zip(operators)
+        .map(|(pair, op)| {
+          against_zero(&Expr::Comparison {
+            operands: pair.to_vec(),
+            operators: vec![*op],
+          })
+        })
+        .collect(),
+    ),
+    Expr::Comparison {
+      operands,
+      operators,
+    } if operands.len() == 2 && several(operands) => {
+      let compared = difference_against_zero(cond, operands, operators[0]);
+      constant_to_the_right(&compared).unwrap_or(compared)
+    }
+    Expr::FunctionCall { name, args } if name == "And" || name == "Or" => {
+      call(name, args.iter().map(against_zero).collect())
+    }
+    _ => cond.clone(),
+  }
+}
+
+/// `1 + a - x < 0` as `a - x < -1`.
+fn constant_to_the_right(compared: &Expr) -> Option<Expr> {
+  let Expr::Comparison {
+    operands,
+    operators,
+  } = compared
+  else {
+    return None;
+  };
+  let [difference, zero] = operands.as_slice() else {
+    return None;
+  };
+  let (numbers, rest): (Vec<Expr>, Vec<Expr>) =
+    crate::functions::polynomial_ast::collect_additive_terms(difference)
+      .into_iter()
+      .partition(crate::functions::predicate_ast::is_numeric_q);
+  if numbers.is_empty() || rest.is_empty() {
+    return None;
+  }
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let left = eval(&plus(rest))?;
+  let right = eval(&minus2(zero.clone(), plus(numbers)))?;
+  let turned = difference_against_zero(
+    compared,
+    &[left.clone(), Expr::Integer(0)],
+    operators[0],
+  );
+  let Expr::Comparison {
+    operands: ref sides,
+    operators: ref own,
+  } = turned
+  else {
+    return None;
+  };
+  let right = if expr_str_eq(&sides[0], &left) {
+    right
+  } else {
+    eval(&neg1(right))?
+  };
+  Some(Expr::Comparison {
+    operands: vec![sides[0].clone(), right],
+    operators: own.clone(),
+  })
+}
+
+/// The conditions of the `Piecewise` `e` in that form.
+pub(crate) fn normalize_piecewise_conditions(e: &Expr) -> Expr {
+  let Expr::FunctionCall { name, args } = e else {
+    return e.clone();
+  };
+  let (true, Some(Expr::List(pieces))) = (name == "Piecewise", args.first())
+  else {
+    return e.clone();
+  };
+  let mut args = args.to_vec();
+  args[0] = Expr::List(
+    pieces
+      .iter()
+      .map(|piece| match piece {
+        Expr::List(pair) if pair.len() == 2 => {
+          Expr::List(vec![pair[0].clone(), against_zero(&pair[1])].into())
+        }
+        other => other.clone(),
+      })
+      .collect(),
+  );
+  call("Piecewise", args)
+}
+
 /// A kept `Piecewise` condition in the form wolframscript gives it after
 /// differentiation: a comparison of two non-numeric sides becomes their
 /// difference against 0, negated so that it leads with a positive term
@@ -6383,66 +6536,76 @@ fn normalize_piecewise_condition(cond: &Expr) -> Expr {
       if numeric(&operands[1]) || numeric(&operands[0]) {
         return cond.clone();
       }
-      let Ok(diff) = crate::evaluator::evaluate_expr_to_expr(&call(
-        "Plus",
-        vec![
-          operands[0].clone(),
-          call("Times", vec![Expr::Integer(-1), operands[1].clone()]),
-        ],
-      )) else {
-        return cond.clone();
-      };
-      let leads_negative = {
-        let first = match &diff {
-          Expr::FunctionCall { name, args }
-            if name == "Plus" && !args.is_empty() =>
-          {
-            &args[0]
-          }
-          other => other,
-        };
-        match first {
-          Expr::Integer(n) => *n < 0,
-          Expr::Real(f) => *f < 0.0,
-          Expr::FunctionCall { name, args } if name == "Times" => {
-            matches!(args.first(), Some(Expr::Integer(n)) if *n < 0)
-              || matches!(args.first(), Some(Expr::Real(f)) if *f < 0.0)
-          }
-          Expr::FunctionCall { name, args } if name == "Rational" => {
-            matches!(args.first(), Some(Expr::Integer(n)) if *n < 0)
-          }
-          _ => false,
-        }
-      };
-      let flip = |op: ComparisonOp| match op {
-        ComparisonOp::Less => ComparisonOp::Greater,
-        ComparisonOp::LessEqual => ComparisonOp::GreaterEqual,
-        ComparisonOp::Greater => ComparisonOp::Less,
-        ComparisonOp::GreaterEqual => ComparisonOp::LessEqual,
-        other => other,
-      };
-      let (diff, op) = if leads_negative {
-        (
-          crate::evaluator::evaluate_expr_to_expr(&call(
-            "Times",
-            vec![Expr::Integer(-1), diff.clone()],
-          ))
-          .unwrap_or(diff),
-          flip(operators[0]),
-        )
-      } else {
-        (diff, operators[0])
-      };
-      Expr::Comparison {
-        operands: vec![diff, Expr::Integer(0)],
-        operators: vec![op],
-      }
+      difference_against_zero(cond, operands, operators[0])
     }
     Expr::FunctionCall { name, args } if name == "And" || name == "Or" => call(
       name,
       args.iter().map(normalize_piecewise_condition).collect(),
     ),
     _ => cond.clone(),
+  }
+}
+
+/// The comparison `cond` of two operands as their difference against 0, which
+/// leads with a positive term.
+fn difference_against_zero(
+  cond: &Expr,
+  operands: &[Expr],
+  operator: ComparisonOp,
+) -> Expr {
+  let Ok(diff) = crate::evaluator::evaluate_expr_to_expr(&call(
+    "Plus",
+    vec![
+      operands[0].clone(),
+      call("Times", vec![Expr::Integer(-1), operands[1].clone()]),
+    ],
+  )) else {
+    return cond.clone();
+  };
+  let leads_negative = {
+    let first = match &diff {
+      Expr::FunctionCall { name, args }
+        if name == "Plus" && !args.is_empty() =>
+      {
+        &args[0]
+      }
+      other => other,
+    };
+    match first {
+      Expr::Integer(n) => *n < 0,
+      Expr::Real(f) => *f < 0.0,
+      Expr::FunctionCall { name, args } if name == "Times" => {
+        matches!(args.first(), Some(Expr::Integer(n)) if *n < 0)
+          || matches!(args.first(), Some(Expr::Real(f)) if *f < 0.0)
+      }
+      Expr::FunctionCall { name, args } if name == "Rational" => {
+        matches!(args.first(), Some(Expr::Integer(n)) if *n < 0)
+      }
+      _ => false,
+    }
+  };
+  let flip = |op: ComparisonOp| match op {
+    ComparisonOp::Less => ComparisonOp::Greater,
+    ComparisonOp::LessEqual => ComparisonOp::GreaterEqual,
+    ComparisonOp::Greater => ComparisonOp::Less,
+    ComparisonOp::GreaterEqual => ComparisonOp::LessEqual,
+    other => other,
+  };
+  let (diff, op) = if leads_negative {
+    (
+      crate::evaluator::evaluate_expr_to_expr(&call(
+        "Times",
+        vec![Expr::Integer(-1), diff.clone()],
+      ))
+      .unwrap_or(diff),
+      flip(operator),
+    )
+  } else {
+    (diff, operator)
+  };
+  Expr::Comparison {
+    operands: vec![diff, Expr::Integer(0)],
+    operators: vec![op],
   }
 }
 
@@ -28683,6 +28846,21 @@ fn numeric_polynomial_series(
 }
 
 pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let series = series_of(args)?;
+  // A series at infinity up to a negative order that finds nothing to leave
+  // out is the expression.
+  if let [f, Expr::List(spec)] = args
+    && let [_, point, Expr::Integer(order)] = spec.as_slice()
+    && *order < 0
+    && (is_infinity(point) || is_negative_infinity(point))
+    && matches!(&series, Expr::FunctionCall { name, .. } if name == "Series")
+  {
+    return Ok(f.clone());
+  }
+  Ok(series)
+}
+
+fn series_of(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Every spec is `{x, x0, n}` or `x -> x0`; the first that is neither is
   // reported (Series::sspec) and the call stays.
   if let Some(bad) = args.iter().skip(1).find(|spec| {
@@ -30521,7 +30699,7 @@ fn series_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // `Series[LucasL[3/2, x], {x, 0, 5}]` doesn't match wolframscript.
     let coeff_simplified =
       crate::evaluator::evaluate_expr_to_expr(&coeff).unwrap_or(coeff);
-    coefficients.push(coeff_simplified);
+    coefficients.push(unknown_derivative_terms(coeff_simplified));
 
     // Differentiate for the next iteration (unless this is the last)
     if k < order {
