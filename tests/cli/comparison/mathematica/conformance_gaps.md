@@ -3741,6 +3741,14 @@ these. It matters wherever a TraditionalForm string is used as a key (a
 control value saved as `ToString[f, TraditionalForm]`, as in the Newton's
 Method Demonstration).
 
+A plot's labels do not move the positive term first: a Demonstration
+snapshot draws `Plot[…, FrameLabel -> {x, y - x}]` with the vertical label
+`-x + y`, while `ToBoxes[-x + y, TraditionalForm]` is `y - x`. Woxi sets the
+sums of graphic labels by descending power with numbers last (`1 + n` reads
+`n + 1`, `ω - Subscript[ω, σ]` stays) but leaves terms of the same power in
+canonical order, without the `ordplus` reordering or moving a positive term
+first. Labels mixing other kinds of terms are not probed.
+
 ### `CirclePoints[n.]` differs in last digits
 
 ```sh

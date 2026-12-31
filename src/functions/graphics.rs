@@ -35476,6 +35476,12 @@ pub const STYLED_LABEL_MARKER: char = '\u{E000}';
 /// a string as it is, any other expression typeset in `TraditionalForm`
 /// (`PartitionsQ[n]` reads q(n), `n^Sin[n]` as n with sin(n) raised).
 pub fn traditional_label(e: &Expr) -> String {
+  crate::evaluator::dispatch::complex_and_special::with_graphic_label_typesetting(
+    || traditional_label_typeset(e),
+  )
+}
+
+fn traditional_label_typeset(e: &Expr) -> String {
   match e {
     Expr::String(s) => s.clone(),
     // A `Dynamic[x]` label reads as the value `x` currently has.
