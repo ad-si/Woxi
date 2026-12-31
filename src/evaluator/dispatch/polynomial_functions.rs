@@ -804,9 +804,12 @@ fn find_search_spec_message(
           return Some(if root { fdss(spec) } else { fdssnv(spec) });
         }
         Expr::List(items)
-          if !root
-            && names_variable
-            && (!is_var(&items[0]) || system_call(&items[0])) =>
+          if names_variable
+            && if root {
+              crate::functions::predicate_ast::is_numeric_q(&items[0])
+            } else {
+              !is_var(&items[0]) || system_call(&items[0])
+            } =>
         {
           return Some(crate::syntax::format_message_with_expr(
             &format!("{name}::ivar: "),
@@ -2224,6 +2227,11 @@ pub fn dispatch_polynomial_functions(
       // 1-arg Solve[eqns] auto-detects the variables.
       let as_roots =
         crate::functions::polynomial_ast::solve::wants_root_objects(args);
+      if let Some(solutions) =
+        crate::functions::polynomial_ast::solve::solve_equal_powers(args)
+      {
+        return Some(Ok(solutions));
+      }
       // (Not for the equations other solvers build up.)
       let solved = match crate::functions::polynomial_ast::solve::solve_inexact_parametric_polynomial(args) {
         Ok(Some(solved)) => Ok(solved),

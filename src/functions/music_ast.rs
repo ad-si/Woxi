@@ -1194,6 +1194,29 @@ fn chord_tone_object(spec: &Expr) -> Option<Expr> {
   Some(tone)
 }
 
+/// The MIDI number of a pitch object.
+fn tone_height(tone: &Expr) -> Option<i128> {
+  let Expr::FunctionCall { args, .. } = tone else {
+    return None;
+  };
+  let Some(Expr::Association(pairs)) = args.first() else {
+    return None;
+  };
+  if let Some(Expr::Integer(number)) = assoc_get(pairs, "MIDINumber") {
+    return Some(*number);
+  }
+  let Some(Expr::String(key)) = assoc_get(pairs, "Key") else {
+    return None;
+  };
+  let letter = "CDEFGAB".find(key.chars().next()?)?;
+  let whole = |name: &str| match assoc_get(pairs, name) {
+    Some(Expr::Integer(n)) => Some(*n),
+    None => Some(0),
+    _ => None,
+  };
+  Some(letter_natural_midi(letter, whole("Octave")?) + whole("Accidental")?)
+}
+
 /// The rhythmic value of one of the named note durations, or `None` for an
 /// unknown name.
 fn named_duration_value(name: &str) -> Option<Expr> {
@@ -1548,8 +1571,13 @@ pub fn music_chord(args: &[Expr]) -> Option<Expr> {
     }
     // An explicit pitch list: every tone becomes its canonical pitch object.
     [Expr::List(items)] => {
-      let tones: Vec<Expr> =
+      let mut tones: Vec<Expr> =
         items.iter().map(chord_tone_object).collect::<Option<_>>()?;
+      // (From the lowest tone to the highest one.)
+      let heights: Option<Vec<i128>> = tones.iter().map(tone_height).collect();
+      if heights.is_some() {
+        tones.sort_by_key(|t| tone_height(t).unwrap_or(0));
+      }
       Some(music_assoc(
         "MusicChord",
         vec![("PitchList", Expr::List(tones.into()))],

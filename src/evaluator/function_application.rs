@@ -1606,6 +1606,21 @@ fn try_apply_curry(
   func: &Expr,
   new_args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
+  // The arity alone waits for the function: `CurryApplied[2][f]`.
+  if let Expr::FunctionCall { name, args } = func
+    && name == "CurryApplied"
+    && let [arity @ (Expr::Integer(_) | Expr::List(_))] = args.as_slice()
+    && let [target, rest @ ..] = new_args
+  {
+    let curried = evaluate_expr_to_expr(&call(
+      "CurryApplied",
+      vec![target.clone(), arity.clone()],
+    ));
+    return Some(match curried {
+      Ok(curried) if !rest.is_empty() => apply_curried_call(&curried, rest),
+      other => other,
+    });
+  }
   let (f, perm, acc) = parse_curry_form(func)?;
   // As many arguments as the highest slot, which may appear repeatedly.
   let n = perm.iter().copied().max()?;

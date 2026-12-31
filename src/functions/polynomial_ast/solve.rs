@@ -4471,6 +4471,79 @@ fn solve_conjugated(args: &[Expr]) -> Option<Result<Expr, InterpreterError>> {
   }
 }
 
+/// `x^a == x^b` for positive numbers `a` and `b` of which one is no exact
+/// rational: 1 and, unless both are irrational, 0.
+pub(crate) fn solve_equal_powers(args: &[Expr]) -> Option<Expr> {
+  let [
+    Expr::Comparison {
+      operands,
+      operators,
+    },
+    unknown,
+  ] = args
+  else {
+    return None;
+  };
+  let var = match unknown {
+    Expr::List(items) if items.len() == 1 => &items[0],
+    other => other,
+  };
+  let Expr::Identifier(x) = var else {
+    return None;
+  };
+  if !matches!(operators[..], [ComparisonOp::Equal]) {
+    return None;
+  }
+  let difference = crate::evaluator::evaluate_expr_to_expr(&minus2(
+    operands[0].clone(),
+    operands[1].clone(),
+  ))
+  .ok()?;
+  let terms = collect_additive_terms(&difference);
+  let [first, second] = &terms[..] else {
+    return None;
+  };
+  let exponent = |e: &Expr| -> Option<Expr> {
+    if matches!(e, Expr::Identifier(v) if v == x) {
+      return Some(Expr::Integer(1));
+    }
+    let (base, exponent) = crate::functions::symbolic_sums::as_power(e)?;
+    (matches!(&base, Expr::Identifier(v) if v == x)
+      && try_eval_to_f64(&exponent).is_some_and(|v| v > 0.0))
+    .then_some(exponent)
+  };
+  let negated = |e: &Expr| {
+    crate::evaluator::evaluate_expr_to_expr(&crate::helpers::neg1(e.clone()))
+      .ok()
+  };
+  let (a, b) = match (exponent(first), exponent(second)) {
+    (Some(a), None) => (a, exponent(&negated(second)?)?),
+    (None, Some(b)) => (exponent(&negated(first)?)?, b),
+    _ => return None,
+  };
+  let rational =
+    |e: &Expr| crate::functions::math_ast::expr_to_rational(e).is_some();
+  if rational(&a) && rational(&b) {
+    return None;
+  }
+  let inexact =
+    crate::syntax::contains_inexact(&a) || crate::syntax::contains_inexact(&b);
+  let solution = |n: i128| {
+    let value = if inexact {
+      Expr::Real(n as f64)
+    } else {
+      Expr::Integer(n)
+    };
+    Expr::List(vec![rule_expr(var.clone(), value)].into())
+  };
+  let mut solutions = vec![solution(1)];
+  if inexact || rational(&a) || rational(&b) {
+    report_inverse_function_use();
+    solutions.insert(0, solution(0));
+  }
+  Some(Expr::List(solutions.into()))
+}
+
 /// `::nsmet`: no method solves the system.
 pub(crate) fn report_unsolvable_by(head: &str) {
   crate::emit_message(&format!(

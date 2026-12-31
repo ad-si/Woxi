@@ -13,6 +13,7 @@
 use crate::InterpreterError;
 use crate::evaluator::evaluate_expr_to_expr;
 use crate::functions::math_ast::try_eval_to_f64;
+use crate::helpers::{minus2, plus2};
 use crate::syntax::{ComparisonOp, Expr};
 
 /// Largest number of integer points the box may hold.
@@ -667,7 +668,25 @@ pub(super) fn bounded_integer_points(
     }
     let bound = (c / content).unsigned_abs() as i128;
     linear_factor_box(&polynomial_factors, bound as f64, vars, &mut boxes);
-    for f in polynomial_factors {
+    // The sum and the difference of two factors are bounded as well.
+    let combinations: Vec<Expr> = polynomial_factors
+      .iter()
+      .enumerate()
+      .flat_map(|(i, f)| {
+        polynomial_factors[..i].iter().flat_map(move |g| {
+          [plus2(f.clone(), g.clone()), minus2(f.clone(), g.clone())]
+        })
+      })
+      .filter_map(|e| {
+        evaluate_expr_to_expr(&crate::helpers::call1("Expand", e)).ok()
+      })
+      .collect();
+    let twice = bound.saturating_mul(2);
+    let bounded = polynomial_factors
+      .into_iter()
+      .map(|f| (f, bound))
+      .chain(combinations.into_iter().map(|f| (f, twice)));
+    for (f, bound) in bounded {
       for (op, side) in [
         (ComparisonOp::GreaterEqual, -bound),
         (ComparisonOp::LessEqual, bound),

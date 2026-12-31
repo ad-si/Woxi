@@ -5451,6 +5451,19 @@ pub fn moebius_mu_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(Expr::Integer(if prime_count % 2 == 0 { 1 } else { -1 }))
 }
 
+/// Whether `e` is numeric without being an exact (complex) rational.
+fn is_no_exact_number(e: &Expr) -> bool {
+  crate::functions::predicate_ast::is_numeric_q(e)
+    && (super::numeric_utils::contains_inexact_real(e)
+      || !matches!(
+        crate::evaluator::evaluate_function_call_ast(
+          "NumberQ",
+          std::slice::from_ref(e),
+        ),
+        Ok(Expr::Identifier(ref t)) if t == "True"
+      ))
+}
+
 /// EulerPhi[n] - Returns Euler's totient function
 pub fn euler_phi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
@@ -5488,7 +5501,7 @@ pub fn euler_phi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let call = unevaluated("EulerPhi", args);
   // A concrete non-integer number emits ::int like wolframscript
   // (EulerPhi[1/2], EulerPhi[2.5]); symbolic arguments stay silent.
-  if is_concrete_number(&args[0]) {
+  if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
     crate::emit_message(&format!(
       "EulerPhi::int: Integer expected at position 1 in {}.",
       crate::syntax::expr_to_message_form(&call)
@@ -8022,17 +8035,15 @@ pub fn prime_omega_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // wolframscript leaves PrimeOmega[0] unevaluated (0 has no prime
   // factorization); without this guard FactorInteger[0] = {{0, 1}} would
   // be miscounted as one prime factor.
-  if matches!(&args[0], Expr::Integer(0))
-    || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational")
-    // Nothing numeric (a symbol, a quantity) is waited on silently.
-    || matches!(&args[0], Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_))
-    || matches!(&args[0], Expr::FunctionCall { name, .. } if name != "Complex")
-    || crate::syntax::is_rule_expr(&args[0])
+  // A number that is no exact rational (a machine number, `Pi`) has none.
+  let inexact = is_no_exact_number(&args[0]);
+  if !inexact
+    && !matches!(&args[0], Expr::Integer(n) if *n != 0)
+    && !matches!(&args[0], Expr::BigInteger(_))
   {
     return Ok(unevaluated("PrimeOmega", args));
   }
-  // A machine number is no exact integer to factor.
-  if matches!(&args[0], Expr::Real(_) | Expr::BigFloat(..)) {
+  if inexact {
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       crate::syntax::MessagePiece::Text(
         "PrimeOmega::exact: Argument ".to_string(),
@@ -8087,17 +8098,15 @@ pub fn prime_nu_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // wolframscript leaves PrimeNu[0] unevaluated (0 has no prime
   // factorization); without this guard FactorInteger[0] = {{0, 1}} would
   // be miscounted as one distinct prime.
-  if matches!(&args[0], Expr::Integer(0))
-    || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational")
-    // Nothing numeric (a symbol, a quantity) is waited on silently.
-    || matches!(&args[0], Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_))
-    || matches!(&args[0], Expr::FunctionCall { name, .. } if name != "Complex")
-    || crate::syntax::is_rule_expr(&args[0])
+  // A number that is no exact rational (a machine number, `Pi`) has none.
+  let inexact = is_no_exact_number(&args[0]);
+  if !inexact
+    && !matches!(&args[0], Expr::Integer(n) if *n != 0)
+    && !matches!(&args[0], Expr::BigInteger(_))
   {
     return Ok(unevaluated("PrimeNu", args));
   }
-  // A machine number is no exact integer to factor.
-  if matches!(&args[0], Expr::Real(_) | Expr::BigFloat(..)) {
+  if inexact {
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       crate::syntax::MessagePiece::Text(
         "PrimeNu::exact: Argument ".to_string(),

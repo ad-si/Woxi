@@ -17850,3 +17850,37 @@ Found with seed 1139:
 - `HITSCentrality` is not implemented. In wolframscript the authorities add up
   to 1 and the hubs are the adjacency matrix times them, but graphs such as
   `{1 -> 2}` and `{1 -> 1, 1 -> 2}` have only zeros.
+
+Found with seed 1140:
+
+- `Factor` does not factor over a root (`Extension -> 2^(1/4)`).
+- `Cancel` and `Together` with `Trig -> True` keep double angles apart
+  (`Csc[2 x] Sec[2 x]`), and `(1 - Cos[x]^2)/Sin[x]` does not become `Sin[x]`.
+- `Integrate` writes `1/(1 + x^8)`, `1/(1 + x^12)`, `1/(2 + x^6)` and
+  `f'[x]/(1 + f[x]^6)` as a `RootSum`, leaves `1/(a^6 + x^6)`, and has
+  `1/(1 - x^6)`, `x/(1 + x^6)`, `x^3/(1 + x^6)`, `ArcTan[x^2]`, `ArcTanh[x^3]`
+  and `Cos[x]/(1 + Sin[x]^4)` as separate terms rather than over a common
+  denominator.
+- `Sum[x^n/n!, {n, 0, Infinity, s}]` is written over another denominator for
+  `s` = 3 and stays a `HypergeometricPFQ` for 5.
+- `D[x DiracDelta[x^2 - 4], x]` keeps the delta of a square, and a call of `D`
+  that fails shows the factors beside a `DiracDelta` as they were.
+- `Reduce` over the integers does not parametrize `y^2 == x^2`,
+  `x^2 == 4 y^4` and `x^10 == y^2`, nor `y == x^5 && x > 2`;
+  `Solve[y == x^5, {x, y}, Integers]` stays.
+- `Reduce[x^2.5 == x, x]` lacks `ratnz`, and
+  `Solve[x^Sqrt[2] == x^2, x, Reals]` lists the root 0 once.
+- `FullSimplify[a + g[1] g[2] + g[1] g[3]]` does not take out `g[1]`
+  (`Simplify` does).
+- `LogitModelFit`, `ProbitModelFit` and `LinearModelFit` with a scaled constant
+  in the basis agree to about six digits only: wolframscript stops its
+  iteration earlier.
+- `NSolve` of an equation with radicals lists the roots in another order.
+- `FindRoot[x == 1, {0.1, 0.2}]` names the equation instead of the difference in
+  `nlnum1`, and `FindMaximum` of a list reports no `nrnum`.
+- `WaveletPhi[BiorthogonalSplineWavelet[2, 2], 0.5, "Dual"]` has another value.
+- `Tabular` with columns that are no rows gives the `Failure` without `rlist`.
+- `Together[(a - a^2)/(1 - a^2)^2/36 q + q^3 a/(1 - a^2)]` multiplies out the
+  numerator.
+- `ToString[Derivative[1, 0][f][x, y]]` is not set with raised orders.
+- `Series[QPochhammer[a, q, 2], {q, 0, 2}]` expands its coefficients.

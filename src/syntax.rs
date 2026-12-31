@@ -21156,7 +21156,7 @@ impl std::fmt::Display for TextBox {
   }
 }
 
-/// Render `Derivative[n][f][args]` / `Derivative[n][f]` as prime-shorthand
+/// `Derivative[n][f][args]` / `Derivative[n][f]` written in prime-shorthand
 /// (`f'[args]`, `f'''[args]`, `f^(4)[args]`, `f'`, ...). Returns None if the
 /// expression isn't in the expected derivative-application shape.
 ///
@@ -21164,7 +21164,7 @@ impl std::fmt::Display for TextBox {
 /// unevaluated (as `D` returns it), so both spellings are read:
 ///   `Derivative[1, f, x]` and `Derivative[1][f][x]` → `f'[x]`
 ///   `Derivative[1, f]` and `Derivative[1][f]` → `f'`
-fn derivative_shorthand(expr: &Expr) -> Option<String> {
+fn derivative_shorthand(expr: &Expr) -> Option<Expr> {
   let args = derivative_call_args(expr)?;
   if args.len() < 2 {
     return None;
@@ -21185,11 +21185,11 @@ fn derivative_shorthand(expr: &Expr) -> Option<String> {
   } else {
     format!("^({n})")
   };
+  let primed = format!("{func}{primes}");
   if args.len() == 2 {
-    return Some(format!("{func}{primes}"));
+    return Some(Expr::Identifier(primed));
   }
-  let call_args: Vec<String> = args[2..].iter().map(expr_to_string).collect();
-  Some(format!("{}{}[{}]", func, primes, call_args.join(", ")))
+  Some(crate::helpers::call(&primed, args[2..].to_vec()))
 }
 
 /// `[n, f, args…]` for a one-order derivative in either spelling: the
@@ -21287,7 +21287,10 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
   }
   // Derivative[n][f][args] → f'[args], f''[args], ... in OutputForm.
   if let Some(short) = derivative_shorthand(expr) {
-    return TextBox::atom(&short);
+    return match &short {
+      Expr::Identifier(name) => TextBox::atom(name),
+      _ => expr_to_textbox(&short),
+    };
   }
   // Infix comparisons, rules and assignments lay their operands out in 2D
   // too: `ToString[z == 2 x]` is `z == 2 x` (not the 1D `2*x`), and a

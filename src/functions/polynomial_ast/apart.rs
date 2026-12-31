@@ -2484,6 +2484,63 @@ pub fn apart_square_free_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if groups.is_empty() {
     return unchanged();
   }
+  // Factors in common are split off until no two groups share one:
+  // `(x^2 - 1) (x - 1)^2` is `(x + 1) (x - 1)^3`.
+  'refine: loop {
+    for i in 0..groups.len() {
+      for j in 0..i {
+        let Some(mut common) =
+          super::cancel::poly_gcd(&groups[i].0, &groups[j].0)
+        else {
+          return unchanged();
+        };
+        while common.last() == Some(&0) {
+          common.pop();
+        }
+        if common.len() < 2 {
+          continue;
+        }
+        let content = common.iter().fold(0i128, |g, &c| gcd_i128(g, c));
+        let sign = common.last().map_or(1, |c| c.signum());
+        for c in &mut common {
+          *c /= content * sign;
+        }
+        let mut refined: Vec<(Vec<i128>, usize)> = Vec::new();
+        let mut add = |f: Vec<i128>, m: usize| {
+          if let Some(g) = refined.iter_mut().find(|(g, _)| *g == f) {
+            g.1 += m;
+          } else {
+            refined.push((f, m));
+          }
+        };
+        for (index, (f, m)) in groups.iter().enumerate() {
+          if index != i && index != j {
+            add(f.clone(), *m);
+            continue;
+          }
+          let Some(rest) =
+            crate::functions::polynomial_ast::poly_exact_divide(f, &common)
+          else {
+            return unchanged();
+          };
+          add(common.clone(), *m);
+          if rest.len() > 1 {
+            add(rest, *m);
+          } else {
+            for _ in 0..*m {
+              let Some(s) = scale.checked_mul(rest[0]) else {
+                return unchanged();
+              };
+              scale = s;
+            }
+          }
+        }
+        groups = refined;
+        continue 'refine;
+      }
+    }
+    break;
+  }
   let Some(num_coeffs) = extract_poly_coeffs(&expand_and_combine(&num), &var)
   else {
     return unchanged();

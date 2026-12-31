@@ -2181,6 +2181,13 @@ fn block_map_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   apply(&args[0], &blocks, levels)
 }
 
+/// `head::lenarg`: a length is missing.
+fn report_missing_length(head: &str) {
+  crate::emit_message(&format!(
+    "{head}::lenarg: {head} requires a length specification."
+  ));
+}
+
 pub fn dispatch_list_operations(
   name: &str,
   args: &[Expr],
@@ -7528,6 +7535,19 @@ pub fn dispatch_list_operations(
       // reduces: Operate[D[#, x] &, f[x]] -> (D[f, x])[x] -> 0[x].
       let wrapped = wrap_head_at_depth(expr, p, n);
       return Some(crate::evaluator::evaluate_expr_to_expr(&wrapped));
+    }
+    // Without a length an operator remains, which is no operator for a list.
+    "TakeLargest" | "TakeSmallest"
+      if args.len() == 1 && matches!(args[0], Expr::List(_)) =>
+    {
+      report_missing_length(name);
+      return Some(Ok(unevaluated(name, args)));
+    }
+    "TakeLargestBy" | "TakeSmallestBy"
+      if args.len() == 2 && matches!(args[0], Expr::List(_)) =>
+    {
+      report_missing_length(name);
+      return Some(Ok(unevaluated(name, args)));
     }
     "TakeLargest" if args.len() == 2 => {
       match validate_take_extreme("TakeLargest", args) {

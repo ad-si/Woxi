@@ -249,6 +249,11 @@ pub fn dispatch_predicate_functions(
           _ => None,
         }
       };
+      let comparable = |e: &Expr| {
+        crate::functions::math_ast::try_eval_to_f64(e).is_some()
+          || crate::functions::calculus_ast::is_infinity(e)
+          || crate::functions::calculus_ast::is_negative_infinity(e)
+      };
       // A chain of numbers is decided by the comparison evaluator, which
       // owns the exact and machine-tolerance rules.
       let mut operands: Vec<Expr> = Vec::new();
@@ -256,7 +261,7 @@ pub fn dispatch_predicate_functions(
       let all_numeric = args.iter().enumerate().all(|(idx, arg)| {
         if idx % 2 == 0 {
           operands.push(arg.clone());
-          crate::functions::math_ast::try_eval_to_f64(arg).is_some()
+          comparable(arg)
         } else if let Expr::Identifier(op_name) = arg
           && let Some(op) = comparison_op(op_name)
         {
@@ -285,9 +290,7 @@ pub fn dispatch_predicate_functions(
             return None;
           };
           let op = comparison_op(op_name)?;
-          if crate::functions::math_ast::try_eval_to_f64(l).is_none()
-            || crate::functions::math_ast::try_eval_to_f64(r).is_none()
-          {
+          if !comparable(l) || !comparable(r) {
             return None;
           }
           match &crate::evaluator::evaluate_expr_to_expr(&Expr::Comparison {

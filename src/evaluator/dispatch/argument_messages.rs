@@ -499,7 +499,7 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
     }
     ("CoefficientRules" | "MonomialList", [_, variable, ..])
       if matches!(variable, Expr::Rule { .. } | Expr::BinaryOp { .. })
-        && !(name == "CoefficientRules"
+        && !(matches!(name, "CoefficientRules" | "MonomialList")
           && matches!(
             variable,
             Expr::BinaryOp {
@@ -1817,6 +1817,8 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[spec],
       ))
     }
+    // A list is no number to compare, whatever the bounds are.
+    ("Between", [Expr::List(_), Expr::Identifier(_)]) => None,
     ("Between", [_, bounds]) => {
       let pair = |e: &Expr| matches!(e, Expr::List(p) if p.len() == 2);
       let valid = match bounds {
@@ -2899,7 +2901,7 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
           | "Nand" | "Nor" | "Implies" | "Equivalent" | "Xnor"
           | "Element" | "Inequality"
       )) || matches!(data, Expr::FunctionCall { name, .. }
-          if name == "Interval") =>
+          if name == "Interval" || name == "SeriesData") =>
     {
       Some(format_message_slots(
         &format!(
@@ -3887,6 +3889,15 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       Some(format_message_slots(
         "Vectors::nodom: Invalid domain specification {}.",
         &[domain],
+      ))
+    }
+    ("Minimize" | "Maximize", [Expr::List(problem), _, ..])
+      if problem.len() > 1 && matches!(problem[0], Expr::List(_)) =>
+    {
+      Some(crate::syntax::format_message_with_expr(
+        &format!("{name}::objfs: The objective function "),
+        &problem[0],
+        " should be scalar valued.",
       ))
     }
     ("NMinimize" | "NMaximize", [_, Expr::Identifier(b)])

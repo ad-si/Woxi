@@ -3679,6 +3679,33 @@ pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(result) = partial_binomial_sum(args) {
     return Ok(result);
   }
+  // From 0 on, the powers `n^s` have a term that is no number.
+  if let [body, Expr::List(spec)] = args
+    && let [Expr::Identifier(var), Expr::Integer(..=0), end] = &spec[..]
+    && crate::functions::calculus_ast::is_infinity(end)
+    && let written = crate::evaluator::evaluate_expr_to_expr(body)?
+    && let start = &spec[1]
+    && (match_symbolic_p_series_exponent(&written, var)?.is_some()
+      || match_reciprocal_power(&written, var).is_some())
+  {
+    // From -1 on that term is all that is left of a symbolic power.
+    if matches!(start, Expr::Integer(..=-1)) {
+      return crate::evaluator::evaluate_expr_to_expr(
+        &crate::syntax::substitute_index_variable(
+          &written,
+          var,
+          &Expr::Integer(0),
+        ),
+      );
+    }
+    let singular = crate::syntax::substitute_index_variable(
+      &written,
+      var,
+      &Expr::Integer(0),
+    );
+    crate::evaluator::evaluate_expr_to_expr(&singular)?;
+    return Ok(unevaluated("Sum", &[written, args[1].clone()]));
+  }
   if is_open_sum_from_fraction(args) {
     return Ok(unevaluated("Sum", args));
   }
@@ -5965,6 +5992,44 @@ fn try_stepped_power_series(
   {
     return Ok(Some(result));
   }
+  // `Sum[x^n/n!, {n, 5, Infinity, 7}]`: the ratios of the terms are those of
+  // a hypergeometric function of `(x/s)^s`.
+  if (6..=64).contains(&step)
+    && min >= 0
+    && let Some(base) = match_exponential_series(&evaluated, var_name)?
+  {
+    let residue = min % step;
+    let parameters: Vec<Expr> = (1..=step)
+      .filter(|i| residue + i != step)
+      .map(|i| crate::functions::math_ast::make_rational(residue + i, step))
+      .collect();
+    let argument = ev(&div2(
+      pow2(base.clone(), Expr::Integer(step)),
+      pow2(Expr::Integer(step), Expr::Integer(step)),
+    ))?;
+    let value = call(
+      "HypergeometricPFQ",
+      vec![
+        Expr::List(Vec::new().into()),
+        Expr::List(parameters.into()),
+        argument,
+      ],
+    );
+    let term = |n: i128| {
+      div2(
+        pow2(base.clone(), Expr::Integer(n)),
+        call1("Factorial", Expr::Integer(n)),
+      )
+    };
+    // The terms before the first one are taken off again: all of them but
+    // for the factor of the first.
+    let missing: Vec<Expr> = (0..min / step)
+      .map(|j| neg(div2(term(residue + j * step), term(residue))))
+      .collect();
+    let mut series = missing;
+    series.push(value);
+    return Ok(Some(ev(&times2(term(residue), ev(&plus(series))?))?));
+  }
   if step == 2
     && min >= 0
     && let Some((coeff, base)) = match_bessel_series(&evaluated, var_name)?
@@ -5993,6 +6058,27 @@ fn try_stepped_power_series(
     return Ok(Some(ev(&times(vec![coeff, plus(terms)]))?));
   }
   Ok(None)
+}
+
+/// The `x` of a body `x^var/var!` (free of `var`).
+fn match_exponential_series(
+  body: &Expr,
+  var_name: &str,
+) -> Result<Option<Expr>, InterpreterError> {
+  let var = Expr::Identifier(var_name.to_string());
+  let power = crate::evaluator::evaluate_expr_to_expr(&times2(
+    body.clone(),
+    call1("Factorial", var.clone()),
+  ))?;
+  Ok(match crate::functions::symbolic_sums::as_power(&power) {
+    Some((base, exponent))
+      if crate::evaluator::expr_equal(&exponent, &var)
+        && !summand_contains_var(&base, var_name) =>
+    {
+      Some(base)
+    }
+    _ => None,
+  })
 }
 
 /// Match a geometric body `c * base^(slope var + offset) …`, returning the

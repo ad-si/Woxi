@@ -4643,10 +4643,10 @@ fn get_sequence_info(pattern: &Expr) -> Option<SeqInfo> {
       args: pat_args,
     } if pat_name == "Pattern"
       && pat_args.len() == 2
-      && matches!(&pat_args[0], Expr::Identifier(_)) =>
+      && matches!(&pat_args[0], Expr::Identifier(_) | Expr::Constant(_)) =>
     {
       let bind_name = match &pat_args[0] {
-        Expr::Identifier(n) => n.clone(),
+        Expr::Identifier(n) | Expr::Constant(n) => n.clone(),
         _ => unreachable!(),
       };
       let mut inner = get_sequence_info(&pat_args[1])?;
@@ -5496,7 +5496,7 @@ pub fn long_form_blanks_to_patterns(expr: &Expr) -> Expr {
   if let Expr::FunctionCall { name, args } = expr
     && name == "Pattern"
     && args.len() == 2
-    && let Expr::Identifier(var) = &args[0]
+    && let Expr::Identifier(var) | Expr::Constant(var) = &args[0]
     && let Some((head, blank_type)) = blank(&args[1])
   {
     return Expr::Pattern {
@@ -6431,11 +6431,12 @@ fn match_pattern_impl(
     Expr::FunctionCall { name, args }
       if name == "Pattern" && args.len() == 2 =>
     {
-      let pattern_name = if let Expr::Identifier(n) = &args[0] {
-        n.clone()
-      } else {
-        return None;
-      };
+      let pattern_name =
+        if let Expr::Identifier(n) | Expr::Constant(n) = &args[0] {
+          n.clone()
+        } else {
+          return None;
+        };
       if let Some(mut bindings) = match_pattern(expr, &args[1]) {
         bindings.push((pattern_name, expr.clone()));
         Some(bindings)

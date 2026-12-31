@@ -1480,6 +1480,16 @@ pub fn monomial_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::List(items) => items.as_slice(),
     single => std::slice::from_ref(single),
   };
+  // Nothing is a polynomial in a power: all of it is one term.
+  if let [power] = given
+    && crate::functions::symbolic_sums::as_power(power)
+      .is_some_and(|(_, e)| matches!(e, Expr::Integer(2..)))
+  {
+    let expanded = super::expand::expand_and_combine(&args[0]);
+    let expanded =
+      crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&expanded))?;
+    return Ok(Expr::List(vec![expanded].into()));
+  }
   if let Some(bad) = given.iter().find(|v| is_no_variable(v)) {
     return Ok(invalid_variable("MonomialList", bad, args));
   }

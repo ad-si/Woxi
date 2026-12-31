@@ -2068,6 +2068,12 @@ pub fn dispatch_complex_and_special(
           return Some(Ok(Expr::Integer(1)));
         }
         let q = &args[2];
+        if matches!(q, Expr::Integer(1)) {
+          return Some(crate::evaluator::evaluate_function_call_ast(
+            "Binomial",
+            &args[..2],
+          ));
+        }
         // Only evaluate for numeric q
         let is_numeric = matches!(q, Expr::Integer(_) | Expr::Real(_))
           || matches!(q, Expr::FunctionCall { name, .. } if name == "Rational");

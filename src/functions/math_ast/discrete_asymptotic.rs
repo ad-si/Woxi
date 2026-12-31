@@ -1009,6 +1009,20 @@ pub fn discrete_asymptotic_ast(
     Expr::Integer(m) if *m >= 1 => Some(*m as usize),
     _ => None,
   };
+  // Nor does a goal for something else than a variable, beyond expanding.
+  if args.len() == 2
+    && let Some((target, _, false)) =
+      crate::functions::expr_form::rule_parts(&args[1])
+    && crate::functions::predicate_ast::is_numeric_q(target)
+  {
+    return crate::evaluator::evaluate_function_call_ast(
+      "FunctionExpand",
+      &args[..1],
+    )
+    .and_then(|e| {
+      crate::evaluator::evaluate_function_call_ast("Expand", &[e])
+    });
+  }
   // Neither does what is no limit at all.
   if args.len() == 2
     && !matches!(

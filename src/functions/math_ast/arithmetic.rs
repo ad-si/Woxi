@@ -11217,6 +11217,61 @@ fn small_prime_factors(mut n: u128) -> Option<Vec<(u128, i128)>> {
   Some(out)
 }
 
+/// A root of a negative integer next to a radical that shares a prime with
+/// it: the powers of the shared primes are taken out, so that they combine
+/// with the other radical. `(-10)^(2/3) 2^(1/3)` is `2 (-5)^(2/3)`.
+fn split_negative_radicals(
+  args: Vec<Expr>,
+) -> Result<Vec<Expr>, InterpreterError> {
+  let negative = |f: &Expr| {
+    let (base, exponent) = extract_base_exponent_ref(f);
+    match (base.as_ref(), exponent.as_ref()) {
+      (Expr::Integer(n), Expr::FunctionCall { name, args })
+        if *n < -1 && name == "Rational" && args.len() == 2 =>
+      {
+        Some((n.unsigned_abs(), exponent.clone().into_owned()))
+      }
+      _ => None,
+    }
+  };
+  if args.len() < 2 || !args.iter().any(|f| negative(f).is_some()) {
+    return Ok(args);
+  }
+  let mut out = Vec::with_capacity(args.len() + 2);
+  for (i, factor) in args.iter().enumerate() {
+    let Some((n, exponent)) = negative(factor) else {
+      out.push(factor.clone());
+      continue;
+    };
+    let Some(primes) = small_prime_factors(n) else {
+      out.push(factor.clone());
+      continue;
+    };
+    let shared = |p: u128| {
+      args.iter().enumerate().any(|(j, other)| {
+        j != i
+          && (numeric_radical_parts(other).is_some_and(|(m, d, _)| {
+            m.is_multiple_of(p) || d.is_multiple_of(p)
+          }) || negative(other).is_some_and(|(m, _)| m.is_multiple_of(p)))
+      })
+    };
+    let mut rest = n;
+    for (p, k) in primes {
+      if shared(p) {
+        rest /= p.pow(k as u32);
+        let e = multiply_exponents(&exponent, &Expr::Integer(k));
+        out.push(power_two(&Expr::Integer(p as i128), &e)?);
+      }
+    }
+    out.push(if rest == n {
+      factor.clone()
+    } else {
+      power_two(&Expr::Integer(-(rest as i128)), &exponent)?
+    });
+  }
+  Ok(out)
+}
+
 /// Numeric radicals of different exponents that share a prime split into
 /// prime powers so the shared prime's exponents add up, as wolframscript
 /// does: `Sqrt[7/3] 3^(-1/5)` is `Sqrt[7]/3^(7/10)`, `Sqrt[6] 2^(1/3)` is
@@ -12345,7 +12400,7 @@ fn combine_like_bases_depth(
   }
   let args = if depth == 0 {
     split_radicals_sharing_a_constant(split_scaled_powers_sharing_a_prime(
-      split_shared_prime_radicals(args)?,
+      split_shared_prime_radicals(split_negative_radicals(args)?)?,
     )?)?
   } else {
     args

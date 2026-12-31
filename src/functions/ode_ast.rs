@@ -216,6 +216,48 @@ fn freeze_unknown_values(
     Expr::List(items) => items.to_vec(),
     one => vec![one.clone()],
   };
+  // A value elsewhere, as `y'[2 x]` or `y[x - 1]`, is ambiguous.
+  fn shifted(e: &Expr, names: &[String], x: &str) -> bool {
+    let elsewhere = |point: &Expr| {
+      !is_constant_wrt(point, x)
+        && !matches!(point, Expr::Identifier(v) if v == x)
+    };
+    let here = match e {
+      Expr::FunctionCall { name, args } => match args.as_slice() {
+        [point] => names.contains(name) && elsewhere(point),
+        [_, Expr::Identifier(f), point] => {
+          name == "Derivative" && names.contains(f) && elsewhere(point)
+        }
+        _ => false,
+      },
+      Expr::CurriedCall { func, args } => {
+        let of_unknown = match func.as_ref() {
+          Expr::FunctionCall { name, args } => {
+            name == "Derivative"
+              && matches!(args.as_slice(), [_, Expr::Identifier(f)]
+                if names.contains(f))
+          }
+          Expr::CurriedCall { func, args } => {
+            matches!(func.as_ref(), Expr::FunctionCall { name, .. }
+              if name == "Derivative")
+              && matches!(args.as_slice(), [Expr::Identifier(f)]
+                if names.contains(f))
+          }
+          _ => false,
+        };
+        of_unknown && matches!(args.as_slice(), [point] if elsewhere(point))
+      }
+      _ => false,
+    };
+    here || expr_children(e).iter().any(|c| shifted(c, names, x))
+  }
+  if list
+    .iter()
+    .any(|e| crate::functions::dsolve_tools::mentions_head(e, "Derivative"))
+    && list.iter().any(|e| shifted(e, &names, x))
+  {
+    return Some(Err(equations.clone()));
+  }
   let mut values = Vec::new();
   let is_equation = |e: &Expr| {
     !is_constant_wrt(e, x)
@@ -17481,6 +17523,26 @@ fn find_particular_solution(
 
 /// Apply initial conditions to determine constants C[1], C[2], ...
 fn apply_initial_conditions(
+  general_solution: &Expr,
+  ics: &[Expr],
+  y_name: &str,
+  x_name: &str,
+  max_order: usize,
+) -> Result<Expr, InterpreterError> {
+  let solution =
+    with_initial_conditions(general_solution, ics, y_name, x_name, max_order)?;
+  // Exact zeros leave an exact zero, whatever the coefficients are.
+  let vanishes = |ic: &Expr| {
+    matches!(ic, Expr::Comparison { operands, .. }
+      if matches!(operands.last(), Some(Expr::Integer(0))))
+  };
+  Ok(match solution {
+    Expr::Real(0.0) if ics.iter().all(vanishes) => Expr::Integer(0),
+    other => other,
+  })
+}
+
+fn with_initial_conditions(
   general_solution: &Expr,
   ics: &[Expr],
   y_name: &str,

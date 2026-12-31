@@ -117,6 +117,72 @@ fn is_statement(e: &Expr) -> bool {
   }
 }
 
+/// A q-factorial or q-binomial of whole numbers as a product of cyclotomic
+/// polynomials, or a finite q-Pochhammer symbol as the product it stands for.
+fn q_product(name: &str, args: &[Expr]) -> Option<Expr> {
+  const LONGEST: i128 = 200;
+  let (count, q): (Box<dyn Fn(i128) -> i128>, &Expr) = match (name, args) {
+    ("QFactorial", [Expr::Integer(n @ 2..=LONGEST), q]) => {
+      let n = *n;
+      (Box::new(move |d| n / d), q)
+    }
+    ("QBinomial", [Expr::Integer(n @ 2..=LONGEST), Expr::Integer(k), q])
+      if (1..*n).contains(k) =>
+    {
+      let (n, k) = (*n, *k);
+      (Box::new(move |d| n / d - k / d - (n - k) / d), q)
+    }
+    ("QPochhammer", [a, q, Expr::Integer(n @ 1..=LONGEST)]) => {
+      let factors = (0..*n)
+        .map(|k| {
+          minus2(
+            Expr::Integer(1),
+            times2(a.clone(), pow2(q.clone(), Expr::Integer(k))),
+          )
+        })
+        .collect();
+      return crate::evaluator::evaluate_expr_to_expr(&times(factors)).ok();
+    }
+    _ => return None,
+  };
+  let Expr::Integer(n) = &args[0] else {
+    return None;
+  };
+  let factors = (2..=*n)
+    .filter(|d| count(*d) > 0)
+    .map(|d| {
+      let cyclotomic = call("Cyclotomic", vec![Expr::Integer(d), q.clone()]);
+      pow2(cyclotomic, Expr::Integer(count(d)))
+    })
+    .collect();
+  crate::evaluator::evaluate_expr_to_expr(&times(factors)).ok()
+}
+
+/// The finite q-products in `expr` multiplied out, or `None` without any.
+pub(crate) fn expand_q_products(expr: &Expr) -> Option<Expr> {
+  if !["QFactorial", "QBinomial", "QPochhammer"]
+    .iter()
+    .any(|h| crate::functions::dsolve_tools::mentions_head(expr, h))
+  {
+    return None;
+  }
+  let found = std::cell::Cell::new(false);
+  fn visit(e: &Expr, found: &std::cell::Cell<bool>) -> Expr {
+    if let Expr::FunctionCall { name, args } = e
+      && let Some(product) = q_product(name, args)
+    {
+      found.set(true);
+      return call1("Expand", product);
+    }
+    crate::syntax::map_children(e, &|c| visit(c, found))
+  }
+  let written = visit(expr, &found);
+  found
+    .get()
+    .then(|| crate::evaluator::evaluate_expr_to_expr(&written).ok())
+    .flatten()
+}
+
 fn function_expand_inner(expr: &Expr) -> Result<Expr, InterpreterError> {
   match expr {
     Expr::FunctionCall { name, args } => {
@@ -705,6 +771,9 @@ fn as_sqrt_radicand(e: &Expr) -> Option<&Expr> {
 
 /// Try to expand a specific function call. Returns None if no expansion applies.
 fn try_expand_function(name: &str, args: &[Expr]) -> Option<Expr> {
+  if let Some(product) = q_product(name, args) {
+    return Some(product);
+  }
   // A Bessel function of half-integer order is elementary. It evaluates to
   // that form by itself unless its argument is a number.
   if matches!(name, "BesselJ" | "BesselY" | "BesselI" | "BesselK")

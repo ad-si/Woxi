@@ -19429,8 +19429,14 @@ fn call_with_graphs(
   name: &str,
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
-  // FindShortestTour visits the elements of its list.
-  if !GRAPH_MESSAGE_FUNCTIONS.contains(&name) || name == "FindShortestTour" {
+  // FindShortestTour visits the elements of its list, and the components
+  // read their edges themselves.
+  if !GRAPH_MESSAGE_FUNCTIONS.contains(&name)
+    || matches!(
+      name,
+      "FindShortestTour" | "VertexInComponent" | "VertexOutComponent"
+    )
+  {
     return None;
   }
   // Lists of pairs are points or a matrix to these.
@@ -19513,6 +19519,8 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "FindSpanningTree",
   "HighlightGraph",
   "NeighborhoodGraph",
+  "VertexInComponent",
+  "VertexOutComponent",
   "TransitiveReductionGraph",
   "AdjacencyList",
   "AdjacencyMatrix",

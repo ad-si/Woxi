@@ -14707,7 +14707,8 @@ fn linear_model_fit_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Vec::new()
   };
   for b in user_basis {
-    if !(include_constant && matches!(b, Expr::Integer(1))) {
+    if !(include_constant && crate::functions::predicate_ast::is_numeric_q(&b))
+    {
       basis.push(b);
     }
   }
@@ -22852,7 +22853,7 @@ fn generalized_linear_model_fit(
     Vec::new()
   };
   for b in user_basis {
-    if include_constant && matches!(b, Expr::Integer(1)) {
+    if include_constant && crate::functions::predicate_ast::is_numeric_q(&b) {
       continue;
     }
     let nominal_index = vars.iter().position(|v| {

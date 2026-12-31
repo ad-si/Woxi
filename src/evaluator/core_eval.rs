@@ -3908,16 +3908,67 @@ fn evaluate_expr_to_expr_uncached(
           ]));
           return Ok(new_val);
         }
+        if (name == "AppendTo" || name == "PrependTo")
+          && args.len() == 2
+          && matches!(&args[0], Expr::BinaryOp { .. })
+          && let target = evaluate_expr_to_expr(&args[0])?
+          && expr_to_string(&target) != expr_to_string(&args[0])
+          && let Expr::String(ref head) = evaluate_function_call_ast(
+            "SymbolName",
+            &[evaluate_function_call_ast(
+              "Head",
+              std::slice::from_ref(&target),
+            )?],
+          )?
+          && matches!(head.as_str(), "Plus" | "Times" | "Power")
+        {
+          let extended = evaluate_function_call_ast(
+            if name == "AppendTo" {
+              "Append"
+            } else {
+              "Prepend"
+            },
+            &[target.clone(), args[1].clone()],
+          )?;
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            &format!("Set::write: Tag {head} in "),
+            &target,
+            " is Protected.",
+          ));
+          return evaluate_expr_to_expr(&extended);
+        }
+        // Arithmetic is evaluated: a number has no elements, and a sum or
+        // product with one more cannot be stored.
+        if (name == "AppendTo" || name == "PrependTo")
+          && args.len() == 2
+          && matches!(&args[0], Expr::BinaryOp { .. })
+          && crate::functions::predicate_ast::is_numeric_q(
+            &evaluate_expr_to_expr(&args[0])?,
+          )
+        {
+          let call = unevaluated(
+            name,
+            &[args[0].clone(), evaluate_expr_to_expr(&args[1])?],
+          );
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            &format!(
+              "{name}::normal: Nonatomic expression expected at position 1 in "
+            ),
+            &call,
+            ".",
+          ));
+          return Ok(call);
+        }
         // A target that is neither a symbol nor a Part cannot hold a value.
         if (name == "AppendTo" || name == "PrependTo")
           && args.len() == 2
           && !matches!(&args[0], Expr::Identifier(_) | Expr::Part { .. })
         {
           emit_rvalue(name, &args[0]);
-          return Ok(Expr::FunctionCall {
-            name: name.clone(),
-            args: args.clone(),
-          });
+          return Ok(unevaluated(
+            name,
+            &[args[0].clone(), evaluate_expr_to_expr(&args[1])?],
+          ));
         }
         // Special handling for AppendTo, PrependTo - x = Append[x, elem]
         if (name == "AppendTo" || name == "PrependTo")

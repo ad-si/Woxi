@@ -848,6 +848,19 @@ fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Some(result) = reduce_integer_graph(&args[0], &vars)? {
       return Ok(result);
     }
+    // Of alternatives that are such graphs, each one.
+    if let Expr::FunctionCall { name, args: cases } = &args[0]
+      && name == "Or"
+    {
+      let graphs: Option<Vec<Expr>> = cases
+        .iter()
+        .map(|case| reduce_integer_graph(case, &vars))
+        .collect::<Result<_, _>>()?;
+      if let Some(mut graphs) = graphs {
+        graphs.sort_by(compare_exprs);
+        return Ok(call("Or", graphs));
+      }
+    }
     // One polynomial equation in one variable: its integer roots, found
     // from the divisors of the lowest coefficient (see `sparse_roots`).
     if let [var] = vars.as_slice()
@@ -1335,16 +1348,24 @@ fn reduce_integer_graph(
       .iter()
       .all(|t| !contains_var(t, base) || max_power_int(t, base) == Some(k));
     let base_is_last = index == 0;
-    if !pure || !(k == 2 || k == 3 && base_is_last) {
+    if k < 2 {
       return Ok(None);
+    }
+    // A graph over the first variable needs no parameter.
+    if k > 2 && !base_is_last {
+      return Ok(Some(and_results(
+        &element(Expr::Identifier((*base).clone())),
+        &equal(&solved, &value)?,
+      )));
     }
     let scale = coefficient_ast(&[
       value.clone(),
       Expr::Identifier((*base).clone()),
       Expr::Integer(k),
     ])?;
-    let negative =
-      k == 2 && (base_is_last || matches!(scale, Expr::Integer(c) if c < 0));
+    let negative = pure
+      && k == 2
+      && (base_is_last || matches!(scale, Expr::Integer(c) if c < 0));
     let parameter = call1("C", Expr::Integer(1));
     let base_value = if negative {
       neg(parameter.clone())

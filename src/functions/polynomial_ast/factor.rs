@@ -2605,7 +2605,22 @@ pub fn factor_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
-  factored_expr_to_list(&factor_ast(args)?, true)
+  factored_expr_to_list(
+    &factor_ast(&[without_common_factors(&args[0])?])?,
+    true,
+  )
+}
+
+/// A fraction in lowest terms, and anything else as it is.
+fn without_common_factors(e: &Expr) -> Result<Expr, InterpreterError> {
+  let (_, denominator) = super::together::extract_num_den(e);
+  if matches!(denominator, Expr::Integer(_)) {
+    return Ok(e.clone());
+  }
+  crate::evaluator::evaluate_function_call_ast(
+    "Cancel",
+    std::slice::from_ref(e),
+  )
 }
 
 /// Turn a factored expression into wolframscript's `{{factor, exponent}, …}`
@@ -4607,6 +4622,7 @@ pub fn factor_square_free_list_ast(
       "FactorSquareFreeList expects exactly 1 argument".into(),
     ));
   }
+  let args = &[without_common_factors(&args[0])?];
   if crate::functions::predicate_ast::is_complex_number(&args[0]) {
     let factor = vec![args[0].clone(), Expr::Integer(1)];
     return Ok(Expr::List(vec![Expr::List(factor.into())].into()));

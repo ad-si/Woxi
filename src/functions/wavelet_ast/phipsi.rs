@@ -91,6 +91,27 @@ fn wavelet_phi_psi_ast(args: &[Expr], phi: bool) -> Expr {
     return unevaluated(fname, args);
   };
   let dual = matches!(positional.get(2), Some(Expr::String(s)) if s == "Dual");
+  if let Some(property) = positional.get(2)
+    && !matches!(property, Expr::String(s) if s == "Dual" || s == "Primal")
+  {
+    crate::emit_message(&format!(
+      "{fname}::wprop: The third argument must be one of Dual or Primal."
+    ));
+    return unevaluated(fname, args);
+  }
+  if dual
+    && parse_discrete_wavelet(wave).is_some()
+    && !matches!(wave, Expr::FunctionCall { name, .. }
+      if name.contains("Biorthogonal") || name == "CDFWavelet"
+        || name.contains("ReverseBiorthogonal"))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{fname}::invpro: Property Dual is not applicable to "),
+      wave,
+      ".",
+    ));
+    return unevaluated(fname, args);
+  }
 
   // Continuous families: explicit psi, no phi.
   if let Some(cspec) = parse_continuous_wavelet(wave) {
@@ -118,7 +139,8 @@ fn wavelet_phi_psi_ast(args: &[Expr], phi: bool) -> Expr {
 
   let Some(spec) = parse_discrete_wavelet(wave) else {
     // A symbol may still name a wavelet later.
-    if !matches!(wave, Expr::Identifier(_))
+    if !matches!(wave, Expr::Identifier(_) | Expr::String(_))
+      && !crate::functions::predicate_ast::is_numeric_q(wave)
       && !super::data::report_wavelet_order(wave)
     {
       crate::emit_message(&crate::syntax::format_message_with_expr(
