@@ -40045,7 +40045,12 @@ pub fn plot_source_primitives(ps: &crate::syntax::PlotSource) -> Vec<Expr> {
       && let Some(marker) = &sd.marker
     {
       // `PlotMarkers` glyphs replace the round dots.
-      push_marker_primitives(&mut series_prims, marker, &sd.points);
+      push_marker_primitives(
+        &mut series_prims,
+        marker,
+        &sd.points,
+        &crate::functions::plot::series_color_expr(sd),
+      );
     } else if sd.is_scatter {
       series_prims.push(sd.point_size_expr.clone().unwrap_or_else(|| {
         match sd.point_size {
@@ -40196,7 +40201,12 @@ pub fn plot_source_primitives(ps: &crate::syntax::PlotSource) -> Vec<Expr> {
           .copied()
           .filter(|&(_, y)| y >= y_lo && y <= y_hi)
           .collect();
-        push_marker_primitives(&mut series_prims, marker, &in_range);
+        push_marker_primitives(
+          &mut series_prims,
+          marker,
+          &in_range,
+          &crate::functions::plot::series_color_expr(sd),
+        );
       }
     }
     wrap_series_tooltip(&mut series_prims, series_start, sd);
@@ -40355,11 +40365,25 @@ fn is_triangle_polygon(polygon: &Expr) -> bool {
 
 /// Draw the `PlotMarkers` glyph `marker` at each finite point of `points`:
 /// each is centered on its data point, in the marker's own color and size.
+/// `series_color` is the color directive of the series, the default style
+/// of a `Graphics[…]` marker inset at the points.
 pub(crate) fn push_marker_primitives(
   prims: &mut Vec<Expr>,
   marker: &crate::syntax::PlotMarker,
   points: &[(f64, f64)],
+  series_color: &Expr,
 ) {
+  // A `Graphics[…]` marker is inset at every point, as WL's
+  // `Inset[g, pt, Automatic, Scaled[s]]` (see `graphics_marker_inset`).
+  if let Some(graphic) = marker.graphics.as_deref() {
+    prims.extend(
+      points
+        .iter()
+        .filter(|(x, y)| x.is_finite() && y.is_finite())
+        .map(|&pt| graphics_marker_inset(graphic, marker, pt, series_color)),
+    );
+    return;
+  }
   // `PlotMarkers` glyphs replace the round dots: each is text centered
   // on its data point, in the marker's own color and size.
   if let Some((r, g, b)) = marker.color {
@@ -40441,6 +40465,59 @@ pub(crate) fn push_marker_primitives(
       ],
     ));
   }
+}
+
+/// The `Inset` that draws the `PlotMarkers -> Graphics[…]` marker `graphic`
+/// at `(x, y)`: in the series color with 2 pt lines (or the marker's own
+/// color), a numeric marker size a fraction of the plot area (`Scaled[s]`),
+/// a named size that many points wide, and no size the inset's natural one.
+fn graphics_marker_inset(
+  graphic: &Expr,
+  marker: &crate::syntax::PlotMarker,
+  (x, y): (f64, f64),
+  series_color: &Expr,
+) -> Expr {
+  let color = match marker.color {
+    Some((r, g, b)) => call(
+      "RGBColor",
+      vec![
+        Expr::Real(f64::from(r) / 255.0),
+        Expr::Real(f64::from(g) / 255.0),
+        Expr::Real(f64::from(b) / 255.0),
+      ],
+    ),
+    None => series_color.clone(),
+  };
+  let styled = match graphic {
+    Expr::FunctionCall { name, args } if !args.is_empty() => {
+      let mut args = args.clone();
+      args[0] = Expr::List(
+        vec![
+          color,
+          call1("AbsoluteThickness", Expr::Real(2.0)),
+          args[0].clone(),
+        ]
+        .into(),
+      );
+      if marker.size < 0.0 {
+        args.push(rule_expr(id_expr("ImageSize"), Expr::Real(-marker.size)));
+      }
+      Expr::FunctionCall {
+        name: name.clone(),
+        args,
+      }
+    }
+    other => other.clone(),
+  };
+  let mut inset_args = vec![
+    styled,
+    Expr::List(vec![Expr::Real(x), Expr::Real(y)].into()),
+  ];
+  if marker.size > 0.0 {
+    inset_args.push(id_expr("Automatic"));
+    inset_args.push(call1("Scaled", Expr::Real(marker.size)));
+  }
+  call("Inset", inset_args)
 }
 
 /// The `Line` primitives of a chain of runs that continue one another (see

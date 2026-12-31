@@ -33172,6 +33172,36 @@ mod plot3d {
       assert!(width > 250.0 && width < 400.0, "{width}");
     }
 
+    // A plot with `Graphics[…]` markers shown together with other graphics
+    // keeps insetting its marker at every point (it used to become an empty
+    // `Text[]`, so nothing was drawn), in the series color, and a sized
+    // marker keeps its `Scaled` size.
+    #[test]
+    fn show_keeps_graphics_markers_of_list_plot() {
+      let plot = "ListPlot[{{0., 0.5}, {1., 1.5}}, PlotMarkers -> \
+                  {Graphics[{Red, Line[{{-1, 0}, {1, 0}}]}]}]";
+      let shown = format!("Show[{plot}, Graphics[Circle[]]]");
+      assert_eq!(
+        interpret(&format!("Cases[{shown}, _Inset, Infinity][[All, 2]]"))
+          .unwrap(),
+        "{{0., 0.5}, {1., 1.5}}"
+      );
+      assert_eq!(
+        interpret(&format!("Count[{shown}, _Text, Infinity]")).unwrap(),
+        "0"
+      );
+      let svg = export_svg(&shown);
+      assert_eq!(svg.matches("stroke=\"rgb(255,0,0)\"").count(), 2, "{svg}");
+      assert_eq!(
+        interpret(
+          "Cases[Show[ListPlot[{1, 2}, PlotMarkers -> {Graphics[Disk[]], \
+           0.1}], Graphics[Circle[]]], _Inset, Infinity][[1, 3 ;;]]"
+        )
+        .unwrap(),
+        "Inset[Automatic, Scaled[0.1]]"
+      );
+    }
+
     // A `Graphics` marker's own absolute widths (`Thick`, `Thickness[…]`
     // of a named size, `AbsoluteThickness`, `AbsolutePointSize`) stay that
     // many points however far the inset is scaled down, like the 2 pt
