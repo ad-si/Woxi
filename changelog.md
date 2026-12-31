@@ -2,6 +2,14 @@
 
 # Unreleased
 
+- `Graph` draws its edges with `EdgeShapeFunction -> GraphElementData[…]`
+    (also in the stored `{GraphElementData[…]}` form) as the named shape,
+    where it used to draw no edges at all, and `VertexShapeFunction` takes
+    `GraphElementData[name]` too. The `"ArrowSize"` setting of an arrow edge
+    shape sizes its head. A `VertexShape` picture wrapped in `Tooltip` is
+    drawn in place of the vertex's disk, and `HighlightGraph` lays the
+    highlight over an edge's own `EdgeStyle` (keeping its thickness) instead
+    of being overridden by it.
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)
