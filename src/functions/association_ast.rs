@@ -643,12 +643,16 @@ pub fn key_sort_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::Association(items) => {
       let mut sorted = items.clone();
       match args.get(1) {
-        Some(p) => crate::functions::list_helpers_ast::stable_sort_by(
-          &mut sorted,
-          |a, b| {
-            crate::functions::list_helpers_ast::comparator_cmp(p, &a.0, &b.0)
-          },
-        ),
+        Some(p) => {
+          sorted = crate::functions::list_helpers_ast::wl_ordering_sort(
+            &sorted,
+            &mut |a: &(Expr, Expr), b: &(Expr, Expr)| {
+              crate::functions::list_helpers_ast::comparator_keeps_order(
+                p, &a.0, &b.0,
+              )
+            },
+          )?;
+        }
         // Keys in canonical order, as Sort orders them: numbers before
         // strings before symbols, letters case-insensitively.
         None => crate::functions::list_helpers_ast::stable_sort_by(

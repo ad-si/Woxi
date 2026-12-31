@@ -834,9 +834,19 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[domain],
       ))
     }
-    ("Solve", [_, variable, Expr::Identifier(_)])
-      if crate::syntax::is_rule_expr(variable) =>
+    ("Solve", [_, variables, eliminated @ Expr::Identifier(domain), ..])
+      if let Some(variable) = elements(variables)
+        .iter()
+        .find(|v| crate::syntax::is_rule_expr(v)) =>
     {
+      // What is no domain is reported first.
+      if !super::polynomial_functions::solve_domain_name(domain) {
+        crate::emit_message(&format_message_slots(
+          "Solve::bdomv: Warning: {} is not a valid domain specification. \
+           Assuming it is a variable to eliminate.",
+          &[eliminated],
+        ));
+      }
       Some(format_message_slots(
         "Solve::ivar: {} is not a valid variable.",
         &[variable],
@@ -1648,6 +1658,33 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       Some(format_message_slots(
         &format!("{name}::perm: {{}} is not a valid permutation."),
         &[bad],
+      ))
+    }
+    ("BitLength", [number])
+      if crate::functions::predicate_ast::is_complex_number(number)
+        || matches!(number, Expr::FunctionCall { name, .. }
+          if name == "Rational") =>
+    {
+      Some(format_message_slots(
+        "BitLength::int: Integer expected at position 1 in {}.",
+        &[&call()],
+      ))
+    }
+    ("NIntegrate", _) if let Some(message) = repeated_iterator(name, args) => {
+      Some(message)
+    }
+    ("DSolve" | "RSolve", [equations, unknown, Expr::Identifier(_)])
+      if elements(equations).iter().all(|e| {
+        matches!(e, Expr::Comparison { operators, .. }
+          if operators.iter().all(|o| *o == crate::syntax::ComparisonOp::Equal))
+      }) && let Some(function) = match unknown {
+        Expr::Identifier(f) => Some(f),
+        Expr::FunctionCall { name, .. } => Some(name),
+        _ => None,
+      } && stands_alone(equations, function) =>
+    {
+      Some(format!(
+        "{name}::dvnoarg: The function {function} appears with no arguments."
       ))
     }
     ("BooleanFunction", [spec, count]) if !matches!(count, Expr::List(_)) => {
@@ -4354,6 +4391,53 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
     }
     _ => None,
   }
+}
+
+/// The message about a variable that two of the ranges have.
+pub(crate) fn repeated_iterator(name: &str, args: &[Expr]) -> Option<String> {
+  let variables: Vec<&Expr> = args
+    .iter()
+    .skip(1)
+    .filter_map(|range| match range {
+      Expr::List(items) if items.len() > 2 => items.first(),
+      _ => None,
+    })
+    .collect();
+  let twice = variables.iter().enumerate().find_map(|(i, v)| {
+    variables[..i]
+      .iter()
+      .any(|before| crate::evaluator::expr_equal(before, v))
+      .then_some(*v)
+  })?;
+  Some(format_message_slots(
+    &format!("{name}::dupv: Duplicate variable {{}} found in {{}}."),
+    &[twice, &unevaluated(name, args)],
+  ))
+}
+
+/// Whether the symbol `function` occurs in `e` other than as the head of a
+/// call or of its derivatives.
+fn stands_alone(e: &Expr, function: &str) -> bool {
+  let found = std::cell::Cell::new(false);
+  fn visit(e: &Expr, function: &str, found: &std::cell::Cell<bool>) {
+    match e {
+      Expr::Identifier(s) if s == function => found.set(true),
+      Expr::CurriedCall { args, .. } => {
+        for a in args {
+          visit(a, function, found);
+        }
+      }
+      Expr::Identifier(_) => {}
+      other => {
+        crate::syntax::map_children(other, &|c| {
+          visit(c, function, found);
+          c.clone()
+        });
+      }
+    }
+  }
+  visit(e, function, &found);
+  found.get()
 }
 
 /// The elements of a list, or the one thing given instead.

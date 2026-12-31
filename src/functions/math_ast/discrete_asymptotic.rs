@@ -1009,7 +1009,20 @@ pub fn discrete_asymptotic_ast(
     Expr::Integer(m) if *m >= 1 => Some(*m as usize),
     _ => None,
   };
+  // Neither does what is no limit at all.
+  if args.len() == 2
+    && !matches!(
+      &args[1],
+      Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::List(_)
+    )
+    && !matches!(&args[1], Expr::Identifier(n)
+      if crate::functions::polynomial_ast::contains_var(&args[0], n))
+  {
+    return Ok(args[0].clone());
+  }
   let (var, mut goal) = match &args[1] {
+    // A bare variable goes to infinity.
+    Expr::Identifier(s) => (s.clone(), 1),
     Expr::Rule {
       pattern,
       replacement,

@@ -522,7 +522,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "InverseErfc" => Some((1, 1)),
     "EuclideanDistance" => Some((2, 2)),
     "DistanceMatrix" => Some((1, 2)),
-    "EulerAngles" => Some((1, 2)),
+    "EulerAngles" | "RollPitchYawAngles" => Some((1, 2)),
     "EulerE" => Some((1, 2)),
     "EulerMatrix" => Some((1, 2)),
     "RollPitchYawMatrix" => Some((1, 2)),

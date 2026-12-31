@@ -3065,6 +3065,11 @@ fn condition_as_sign(cond: &Expr, var: &str) -> Expr {
 
 pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let [f, Expr::Identifier(var)] = args
+    && let Some(result) = integral_with_complex_constant(f, var)
+  {
+    return result;
+  }
+  if let [f, Expr::Identifier(var)] = args
     && let Some(result) = integral_of_reciprocal_log(f, var)
   {
     return crate::evaluator::evaluate_expr_to_expr(&result);
@@ -6495,6 +6500,69 @@ fn constant_to_the_right(compared: &Expr) -> Option<Expr> {
     operands: vec![sides[0].clone(), right],
     operators: own.clone(),
   })
+}
+
+/// `∫ (c + g) dx` and `∫ c g dx` for a machine complex number `c`, which is a
+/// sum of its parts and must not be taken apart as one: `2. + 0. I`.
+fn integral_with_complex_constant(
+  f: &Expr,
+  var: &str,
+) -> Option<Result<Expr, InterpreterError>> {
+  use crate::functions::polynomial_ast::{
+    collect_additive_terms, collect_multiplicative_factors,
+  };
+  use crate::functions::predicate_ast::is_numeric_q;
+  let machine_complex = |e: &Expr| {
+    crate::syntax::contains_inexact(e)
+      && is_numeric_q(e)
+      && crate::functions::linear_algebra_ast::contains_imaginary_unit(e)
+  };
+  let eval = crate::evaluator::evaluate_expr_to_expr;
+  // (A vanishing constant stays as it is.)
+  let constant = |c: Expr| {
+    if crate::functions::math_ast::try_extract_complex_float(&c)
+      == Some((0.0, 0.0))
+    {
+      Ok(c)
+    } else {
+      eval(&times2(c, id_expr(var)))
+    }
+  };
+  if machine_complex(f) {
+    return Some(constant(f.clone()));
+  }
+  let integral =
+    |rest: Expr| eval(&call("Integrate", vec![eval(&rest)?, id_expr(var)]));
+  let (numbers, rest): (Vec<Expr>, Vec<Expr>) = collect_additive_terms(f)
+    .into_iter()
+    .partition(is_numeric_q);
+  if !numbers.is_empty() && !rest.is_empty() {
+    let number = plus(numbers);
+    if !machine_complex(&number) {
+      return None;
+    }
+    return Some((|| {
+      eval(&plus2(constant(eval(&number)?)?, integral(plus(rest))?))
+    })());
+  }
+  let (numbers, rest): (Vec<Expr>, Vec<Expr>) =
+    collect_multiplicative_factors(f)
+      .into_iter()
+      .partition(is_numeric_q);
+  if numbers.is_empty() || rest.is_empty() {
+    return None;
+  }
+  let number = times(numbers);
+  if !machine_complex(&number) {
+    return None;
+  }
+  Some((|| {
+    let value = integral(times(rest))?;
+    if expr_contains_head(&value, "Integrate") {
+      return Ok(unevaluated("Integrate", &[f.clone(), id_expr(var)]));
+    }
+    eval(&times2(number, value))
+  })())
 }
 
 /// The conditions of the `Piecewise` `e` in that form.

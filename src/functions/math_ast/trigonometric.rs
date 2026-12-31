@@ -4848,6 +4848,12 @@ fn arccos_special_value(v: f64) -> Option<Expr> {
     (-0.8660254037844386, 5, 6),              // ArcCos[-Sqrt[3]/2] = 5*Pi/6
     (0.9659258262890682, 1, 12), // ArcCos[(1+Sqrt[3])/(2*Sqrt[2])] = Pi/12
     (-0.9659258262890682, 11, 12), // ArcCos[-(1+Sqrt[3])/(2*Sqrt[2])] = 11*Pi/12
+    (0.25881904510252074, 5, 12),
+    (-0.25881904510252074, 7, 12),
+    (0.9510565162951535, 1, 10), // ArcCos[Sqrt[5/8 + Sqrt[5]/8]] = Pi/10
+    (-0.9510565162951535, 9, 10),
+    (0.5877852522924731, 3, 10), // ArcCos[Sqrt[5/8 - Sqrt[5]/8]] = 3*Pi/10
+    (-0.5877852522924731, 7, 10),
   ];
 
   for &(val, num, den) in table {
@@ -4863,10 +4869,24 @@ fn arcsin_special_value(v: f64) -> Option<Expr> {
   let eps = 1e-12;
 
   // ArcSin special values (|value| -> Pi/d)
+  let twice: &[(f64, i128, i128)] = &[
+    (0.9510565162951535, 2, 5), // ArcSin[Sqrt[5/8 + Sqrt[5]/8]] = 2*Pi/5
+    (0.9659258262890682, 5, 12), // ArcSin[(1+Sqrt[3])/(2*Sqrt[2])] = 5*Pi/12
+  ];
+  for &(value, numerator, denominator) in twice {
+    if (v.abs() - value).abs() < eps {
+      return Some(angle_fraction(
+        if v < 0.0 { -numerator } else { numerator },
+        denominator,
+      ));
+    }
+  }
   let table: &[(f64, i128)] = &[
-    (0.5, 6),                             // ArcSin[1/2] = Pi/6
+    (0.5877852522924731, 5), // ArcSin[Sqrt[5/8 - Sqrt[5]/8]] = Pi/5
+    (0.25881904510252074, 12), // ArcSin[(-1+Sqrt[3])/(2*Sqrt[2])] = Pi/12
+    (0.5, 6),                // ArcSin[1/2] = Pi/6
     (std::f64::consts::FRAC_1_SQRT_2, 4), // ArcSin[Sqrt[2]/2] = Pi/4
-    (0.8660254037844386, 3),              // ArcSin[Sqrt[3]/2] = Pi/3
+    (0.8660254037844386, 3), // ArcSin[Sqrt[3]/2] = Pi/3
   ];
 
   for &(val, den) in table {
@@ -4884,6 +4904,44 @@ fn arcsin_special_value(v: f64) -> Option<Expr> {
     }
   }
   None
+}
+
+/// `numerator Pi/denominator`.
+fn angle_fraction(numerator: i128, denominator: i128) -> Expr {
+  times2(
+    crate::functions::math_ast::make_rational(numerator, denominator),
+    const_expr("Pi"),
+  )
+}
+
+/// That in lowest terms.
+fn evaluate_angle_fraction(
+  numerator: i128,
+  denominator: i128,
+) -> Result<Expr, InterpreterError> {
+  crate::evaluator::evaluate_expr_to_expr(&angle_fraction(
+    numerator,
+    denominator,
+  ))
+}
+
+/// The multiple of `Pi` that is `ArcSec[x]` for `x = 1 + Sqrt[5]` and its
+/// relatives, whose reciprocals `ArcCos` and `ArcSin` keep.
+fn golden_arcsec(x: &Expr) -> Option<(i128, i128)> {
+  if contains_inexact_real(x) {
+    return None;
+  }
+  let v = try_eval_to_f64(x)?;
+  let root = 5.0_f64.sqrt();
+  [
+    (root - 1.0, 1),
+    (1.0 + root, 2),
+    (-1.0 - root, 3),
+    (1.0 - root, 4),
+  ]
+  .into_iter()
+  .find(|(value, _)| (v - value).abs() < 1e-12)
+  .map(|(_, fifths)| (fifths, 5))
 }
 
 /// ArcTan[x] - Inverse tangent (symbolic)
@@ -4994,6 +5052,22 @@ pub fn arctan_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ])
       }
     };
+    // The tenths: `Tan[Pi/5] = Sqrt[5 - 2 Sqrt[5]]` and its relatives.
+    if !contains_inexact_real(&args[0]) {
+      let root = 5.0_f64.sqrt();
+      let tenths = [
+        ((1.0 - 2.0 / root).sqrt(), 1),
+        ((5.0 - 2.0 * root).sqrt(), 2),
+        ((1.0 + 2.0 / root).sqrt(), 3),
+        ((5.0 + 2.0 * root).sqrt(), 4),
+      ];
+      if let Some((_, k)) = tenths
+        .into_iter()
+        .find(|(value, _)| (val.abs() - value).abs() < eps)
+      {
+        return evaluate_angle_fraction(if val < 0.0 { -k } else { k }, 10);
+      }
+    }
     let two_minus = 2.0 - sqrt3;
     let two_plus = 2.0 + sqrt3;
     if (val - two_minus).abs() < eps {
@@ -6384,7 +6458,41 @@ pub fn arcsech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(r) = inexact_complex_via_reciprocal("ArcCosh", &args[0]) {
     return r;
   }
+  if let Some((numerator, denominator)) = golden_arcsec(&args[0]) {
+    return crate::evaluator::evaluate_expr_to_expr(&times2(
+      id_expr("I"),
+      angle_fraction(numerator, denominator),
+    ));
+  }
+  // An exact number has the value of ArcCosh at its reciprocal, where that
+  // has one.
+  let infinite = is_neg_infinity(&args[0])
+    || matches!(&args[0], Expr::Identifier(s) if s == "Infinity");
+  if infinite
+    || !matches!(&args[0], Expr::Integer(0))
+      && !contains_inexact_real(&args[0])
+      && crate::functions::predicate_ast::is_numeric_q(&args[0])
+  {
+    let reciprocal = crate::evaluator::evaluate_expr_to_expr(&call(
+      "RootReduce",
+      vec![pow2(args[0].clone(), Expr::Integer(-1))],
+    ))?;
+    let value = crate::evaluator::evaluate_function_call_ast(
+      "ArcCosh",
+      &[if infinite {
+        Expr::Integer(0)
+      } else {
+        reciprocal
+      }],
+    )?;
+    if !crate::functions::dsolve_tools::mentions_head(&value, "ArcCosh") {
+      return Ok(value);
+    }
+  }
   match &args[0] {
+    Expr::Identifier(s) if s == "ComplexInfinity" => {
+      return Ok(id_expr("Indeterminate"));
+    }
     Expr::Integer(0) => return Ok(id_expr("Infinity")),
     Expr::Integer(1) => return Ok(Expr::Integer(0)),
     Expr::Real(f) => {
@@ -6496,6 +6604,9 @@ pub fn arccsc_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(folded) = fold_inverse_of_forward("ArcCsc", &args[0]) {
     return Ok(folded);
   }
+  if let Some((fifths, _)) = golden_arcsec(&args[0]) {
+    return evaluate_angle_fraction(5 - 2 * fifths, 10);
+  }
   // ArcCsc is odd: ArcCsc[-x] → -ArcCsc[x] (ArcCsc[-5] is -ArcCsc[5],
   // ArcCsc[-2] is -Pi/6). Inexact arguments evaluate numerically below.
   if !matches!(&args[0], Expr::Real(_) | Expr::BigFloat(_, _))
@@ -6561,6 +6672,9 @@ pub fn arcsec_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some(folded) = fold_inverse_of_forward("ArcSec", &args[0]) {
     return Ok(folded);
+  }
+  if let Some((numerator, denominator)) = golden_arcsec(&args[0]) {
+    return evaluate_angle_fraction(numerator, denominator);
   }
   match &args[0] {
     // ArcSec[0] = ArcCos[1/0] = ComplexInfinity.

@@ -1156,21 +1156,6 @@ fn sort_key(func: &Expr, item: &Expr) -> Result<Expr, InterpreterError> {
   }
 }
 
-/// Ordering induced by a user-supplied comparison function. `p[a, b]` giving
-/// True puts `a` first and `p[b, a]` giving True puts `b` first; anything else
-/// (a symbolic, non-Boolean result — `c < a` say) leaves the pair
-/// incomparable, so a stable sort keeps them in their original order.
-pub fn comparator_cmp(p: &Expr, a: &Expr, b: &Expr) -> std::cmp::Ordering {
-  let is_true = |e: &Expr| matches!(e, Expr::Identifier(s) if s == "True");
-  if matches!(apply_func_to_two_args(p, a, b), Ok(ref r) if is_true(r)) {
-    return std::cmp::Ordering::Less;
-  }
-  if matches!(apply_func_to_two_args(p, b, a), Ok(ref r) if is_true(r)) {
-    return std::cmp::Ordering::Greater;
-  }
-  std::cmp::Ordering::Equal
-}
-
 /// `SortBy[list, f, p]` — like [`sort_by_ast`], but the keys `f` produces are
 /// ordered by the comparison function `p` instead of canonically.
 pub fn sort_by_with_ordering_ast(
@@ -1186,25 +1171,17 @@ pub fn sort_by_with_ordering_ast(
       .iter()
       .map(|i| sort_key(func, key_of(i)))
       .collect::<Result<_, InterpreterError>>()?;
-    // Elements with the same place come in reversed canonical order when `p`
-    // is `False` both ways, and in canonical order when it is no truth value.
-    let is_false = |e: &Expr| matches!(e, Expr::Identifier(s) if s == "False");
+    // (The elements are in canonical order to begin with.)
     let mut idx: Vec<usize> = (0..items.len()).collect();
     crate::functions::list_helpers_ast::stable_sort_by(&mut idx, |&a, &b| {
-      comparator_cmp(p, &keys[a], &keys[b]).then_with(|| {
-        let order = crate::functions::list_helpers_ast::canonical_cmp(
-          key_of(&items[a]),
-          key_of(&items[b]),
-        );
-        if matches!(apply_func_to_two_args(p, &keys[a], &keys[b]),
-          Ok(ref r) if is_false(r))
-        {
-          order.reverse()
-        } else {
-          order
-        }
-      })
+      crate::functions::list_helpers_ast::canonical_cmp(
+        key_of(&items[a]),
+        key_of(&items[b]),
+      )
     });
+    let idx = wl_ordering_sort(&idx, &mut |&a: &usize, &b: &usize| {
+      comparator_keeps_order(p, &keys[a], &keys[b])
+    })?;
     Ok(idx)
   };
   match list {
@@ -1666,7 +1643,8 @@ fn limit_ordering(
 
 /// Sort with an explicit ordering function the way wolframscript does: a merge
 /// sort whose merge step takes from the left run unless `p[left, right]`
-/// evaluates to exactly `False`.
+/// evaluates to exactly `False`. Three elements are sorted by insertion, and
+/// two runs whose ends are in order already are joined without a merge.
 ///
 /// A definite `False` therefore *swaps* a pair the comparison cannot separate —
 /// `Sort[{1, 2}, #1 === #2 &]` is `{2, 1}` and `Sort[Range[5],
@@ -1681,15 +1659,45 @@ pub fn wl_ordering_sort<T: Clone>(
   if items.len() <= 1 {
     return Ok(items.to_vec());
   }
+  if items.len() == 3 {
+    let mut out: Vec<T> = Vec::with_capacity(3);
+    for item in items {
+      let mut at = out.len();
+      while at > 0 {
+        if take_left(&out[at - 1], item)? {
+          break;
+        }
+        at -= 1;
+      }
+      out.insert(at, item.clone());
+    }
+    return Ok(out);
+  }
   let mid = items.len() / 2;
   let left = wl_ordering_sort(&items[..mid], take_left)?;
   let right = wl_ordering_sort(&items[mid..], take_left)?;
   let mut out = Vec::with_capacity(items.len());
+  if items.len() > 2 && take_left(&left[left.len() - 1], &right[0])? {
+    out.extend(left);
+    out.extend(right);
+    return Ok(out);
+  }
   let (mut i, mut j) = (0usize, 0usize);
+  // That the last on the left comes after the first on the right is known by
+  // now, and is not asked again.
+  let known =
+    |i: usize, j: usize| items.len() > 2 && i + 1 == left.len() && j == 0;
   while i < left.len() && j < right.len() {
-    if take_left(&left[i], &right[j])? {
+    if !known(i, j) && take_left(&left[i], &right[j])? {
       out.push(left[i].clone());
       i += 1;
+      // Of two runs of three with the first one before the last of the right
+      // run only, the second one is compared to the middle one again: an
+      // inconsistent order may put it first now, and what is left is joined.
+      if items.len() == 6 && i == 1 && j == 2 && take_left(&left[1], &right[1])?
+      {
+        break;
+      }
     } else {
       out.push(right[j].clone());
       j += 1;

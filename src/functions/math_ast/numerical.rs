@@ -7669,6 +7669,18 @@ pub fn linear_recurrence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
+  // (An infinite initial value has no part in the elimination.)
+  let infinite = |e: &Expr| {
+    crate::functions::calculus_ast::is_infinity(e)
+      || crate::functions::calculus_ast::is_negative_infinity(e)
+      || matches!(e, Expr::Identifier(s) if s == "ComplexInfinity")
+  };
+  if total_n > init.len() && init.iter().any(infinite) {
+    crate::emit_message(
+      "RowReduce::inf: Input matrix contains an infinite entry.",
+    );
+    return Ok(unevaluated("LinearRecurrence", args));
+  }
   let mut seq = init.clone();
 
   // Extend sequence to total_n elements

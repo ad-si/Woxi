@@ -20163,6 +20163,26 @@ fn compute_polygon_angle(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     Some(sum)
   })();
+  // Vertices on one line have no inside, and a vertex has numbers for
+  // coordinates.
+  let nested = |v: &Expr| {
+    matches!(v, Expr::List(coordinates)
+      if coordinates.iter().any(|c| matches!(c, Expr::List(_))))
+  };
+  let flat = (|| {
+    let (x0, y0) = polygon_point_2d(&verts[0])?;
+    let (x1, y1) = polygon_point_2d(&verts[1])?;
+    for vertex in &verts[2..] {
+      let (x, y) = polygon_point_2d(vertex)?;
+      if ((x1 - x0) * (y - y0) - (x - x0) * (y1 - y0)).abs() > 1e-14 {
+        return Some(false);
+      }
+    }
+    Some(true)
+  })();
+  if flat == Some(true) || verts.iter().any(nested) {
+    return unevaluated();
+  }
 
   let interior_angle = |i: usize| -> Result<Expr, InterpreterError> {
     let prev = &verts[(i + n - 1) % n];

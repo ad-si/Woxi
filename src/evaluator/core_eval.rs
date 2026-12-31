@@ -1417,6 +1417,15 @@ fn evaluate_expr_to_expr_early_dispatch(
       )?));
     }
     "NSum" | "NProduct"
+      if let Some(message) =
+        crate::evaluator::dispatch::argument_messages::repeated_iterator(
+          name, args,
+        ) =>
+    {
+      crate::emit_message(&message);
+      return Ok(Some(crate::helpers::unevaluated(name, args)));
+    }
+    "NSum" | "NProduct"
       if let Some(Expr::List(spec)) = args.get(1)
         && let Some(var) = spec.first()
         && crate::functions::calculus_ast::is_invalid_calculus_variable(

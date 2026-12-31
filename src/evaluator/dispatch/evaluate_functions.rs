@@ -19733,7 +19733,9 @@ fn is_graph_argument(e: &Expr) -> bool {
       };
       let edges = lists > 1
         || matches!(&args[0], Expr::List(items)
-          if !items.iter().any(|e| is_atom(e) || is_other_call(e)));
+        if !items.iter().any(|e| {
+          is_atom(e) || is_other_call(e) || matches!(e, Expr::List(_))
+        }));
       // A list of weights has one for each edge.
       let edge_count = match &args[lists.max(1) - 1] {
         Expr::List(items) => items.len(),

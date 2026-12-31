@@ -5681,8 +5681,40 @@ pub fn dispatch_list_operations(
       if let Some(call) = sort_atom_normal("ReverseSort", args) {
         return Some(Ok(call));
       }
+      // An ordering function sorts by the opposite of its verdict.
+      if let [subject, p] = args {
+        let mut keeps = |a: &Expr, b: &Expr| {
+          crate::functions::list_helpers_ast::apply_func_to_two_args(p, a, b)
+            .map(|verdict| {
+              !matches!(&verdict, Expr::Identifier(s) if s == "True")
+                && !matches!(&verdict, Expr::Integer(1))
+            })
+        };
+        let sorted = match subject {
+          Expr::Association(pairs) => {
+            crate::functions::list_helpers_ast::wl_ordering_sort(
+              pairs,
+              &mut |a: &(Expr, Expr), b: &(Expr, Expr)| keeps(&a.1, &b.1),
+            )
+            .map(Expr::Association)
+          }
+          Expr::List(items) => {
+            crate::functions::list_helpers_ast::wl_ordering_sort(
+              items, &mut keeps,
+            )
+            .map(|items| Expr::List(items.into()))
+          }
+          Expr::FunctionCall { name, args: items } => {
+            crate::functions::list_helpers_ast::wl_ordering_sort(
+              items, &mut keeps,
+            )
+            .and_then(|items| evaluate_expr_to_expr(&call(name, items)))
+          }
+          _ => Ok(unevaluated("ReverseSort", args)),
+        };
+        return Some(sorted);
+      }
       // ReverseSort[list] sorts then reverses
-      // ReverseSort[list, p] sorts by p then reverses
       // (The arguments are evaluated already; evaluating them again would
       // repeat their messages.)
       // (Equal values of an association keep their order.)
@@ -8668,6 +8700,15 @@ pub fn dispatch_list_operations(
         };
       let n = match &args[4] {
         Expr::Integer(n) if *n >= 1 && (*n as usize) <= rank => *n as usize,
+        level if !matches!(level, Expr::Integer(n) if *n >= 1) => {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Inner::intpm: Positive machine-sized integer expected at \
+             position 5 in ",
+            &unevaluated("Inner", args),
+            ".",
+          ));
+          return Some(Ok(unevaluated("Inner", args)));
+        }
         level => {
           if let Ok(dims) = crate::evaluator::evaluate_function_call_ast(
             "Dimensions",
@@ -10487,7 +10528,13 @@ pub fn dispatch_list_operations(
           {
             let mut result = subject.clone();
             let mut head = None;
-            for (path, val) in paths.iter().zip(mapped_items.iter()) {
+            // (A repeated position takes the first of its values.)
+            for (i, (path, val)) in
+              paths.iter().zip(mapped_items.iter()).enumerate()
+            {
+              if paths[..i].contains(path) {
+                continue;
+              }
               if path[..] == [0] {
                 head = Some(val);
               } else if let Some(updated) = set_at_path(&result, path, val) {
@@ -10578,9 +10625,10 @@ fn subset_map_association(
   match &mapped {
     Expr::List(values) if values.len() == places.len() => {
       let mut result = pairs.clone();
-      for (place, value) in places.iter().zip(values.iter()) {
-        match place {
-          Ok(i) => result[*i].1 = value.clone(),
+      // (A repeated key takes the first of its values, as a position does.)
+      for at in (0..places.len()).rev() {
+        match &places[at] {
+          Ok(i) => result[*i].1 = values[at].clone(),
           Err(_) => return Some(Ok(stays)),
         }
       }

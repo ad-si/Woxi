@@ -4671,7 +4671,7 @@ NearestNeighborG,"",,,12.2,4809
 NumberFieldRegulator,"",,,6.0,4809
 PartOfSpeech,"",,,10.3,4809
 Processes,"",🚫,,10.0,4809
-RollPitchYawAngles,"",,,10.2,4809
+RollPitchYawAngles,"Roll-pitch-yaw angles of a rotation matrix (default {3 2 1} axes; optional axis sequence)",✅,none,10.2,4809
 ScrollingOptions,"",🚫,,4.0,4809
 SecuredAuthenticationKey,"",🚫,,11.2,4809
 SquareIntersection,"Operator without built-in meaning displayed infix",✅,pure,3.0,4809

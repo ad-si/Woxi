@@ -1222,6 +1222,9 @@ pub fn lucas_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Two-argument form: Lucas polynomial in x.
     // Negative index uses the reflection LucasL[-n, x] = (-1)^n LucasL[n, x].
     let Some(n_raw) = expr_to_i128(&args[0]) else {
+      if let Some(form) = inexact_degree_form("LucasL", &args[0], &args[1])? {
+        return Ok(form);
+      }
       return Ok(
         super::orthogonal_bigfloat::inexact_orthogonal_value("LucasL", args)
           .unwrap_or_else(|| unevaluated("LucasL", args)),
@@ -3428,6 +3431,55 @@ pub fn fibonacci_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// `Fibonacci[ν, x]` or `LucasL[ν, x]` with a machine number for `ν` and a
+/// symbolic `x`, written out with `u = x + Sqrt[x^2 + 4]`:
+/// `2^-ν u^ν ∓ Cos[ν Pi] 2^ν u^-ν`, over the root for `Fibonacci`.
+fn inexact_degree_form(
+  head: &str,
+  degree: &Expr,
+  x: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let machine =
+    super::try_extract_complex_float(degree).is_some() && contains_real(degree);
+  if !machine || crate::functions::predicate_ast::is_numeric_q(x) {
+    return Ok(None);
+  }
+  let eval = crate::evaluator::evaluate_expr_to_expr;
+  let fibonacci = head == "Fibonacci";
+  if matches!(degree, Expr::Real(v) if *v == 0.0) {
+    return Ok(Some(Expr::Real(if fibonacci { 0.0 } else { 2.0 })));
+  }
+  let root = eval(&call1(
+    "Sqrt",
+    plus2(Expr::Integer(4), pow2(x.clone(), Expr::Integer(2))),
+  ))?;
+  let base = plus2(x.clone(), root.clone());
+  let minus_degree = eval(&neg1(degree.clone()))?;
+  let two = |e: &Expr| pow2(Expr::Integer(2), e.clone());
+  let inverse_two = pow2(two(&minus_degree), Expr::Integer(-1));
+  let cosine = call1("Cos", times2(degree.clone(), const_expr("Pi")));
+  let sign = Expr::Integer(if fibonacci { -1 } else { 1 });
+  let falling = eval(&times(vec![sign, cosine, inverse_two]))?;
+  let sum = plus2(
+    times2(falling, pow2(base.clone(), minus_degree.clone())),
+    times2(eval(&two(&minus_degree))?, pow2(base, degree.clone())),
+  );
+  eval(&if fibonacci { div2(sum, root) } else { sum }).map(Some)
+}
+
+/// Whether `e` has a machine number in it.
+fn contains_real(e: &Expr) -> bool {
+  match e {
+    Expr::Real(_) => true,
+    Expr::FunctionCall { args, .. } => args.iter().any(contains_real),
+    Expr::BinaryOp { left, right, .. } => {
+      contains_real(left) || contains_real(right)
+    }
+    Expr::UnaryOp { operand, .. } => contains_real(operand),
+    _ => false,
+  }
+}
+
 /// Fibonacci[n, x] - the n-th Fibonacci polynomial evaluated at `x`.
 fn fibonacci_polynomial_ast(
   n_arg: &Expr,
@@ -3444,6 +3496,9 @@ fn fibonacci_polynomial_ast(
       )
     {
       return Ok(v);
+    }
+    if let Some(form) = inexact_degree_form("Fibonacci", n_arg, x)? {
+      return Ok(form);
     }
     return Ok(call("Fibonacci", args.to_vec()));
   };

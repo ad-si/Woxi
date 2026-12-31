@@ -984,6 +984,19 @@ fn find_search_spec_message(
         // (Any non-numeric symbol counts, `Infinity` included.)
         && (!matches!(items[1], Expr::Identifier(_))
           || crate::functions::predicate_ast::is_numeric_q(&items[1])));
+    if !root
+      && matches!(specs, [Expr::List(only)] if only.len() == 2)
+      && let [number, start] = items
+      && numeric(number)
+      && !numeric(start)
+    {
+      *repeats = 1;
+      return Some(crate::syntax::format_message_with_expr(
+        &format!("{name}::ivar: "),
+        number,
+        " is not a valid variable.",
+      ));
+    }
     if checked && let Some(bad) = starts.iter().find(|v| !numeric(v)) {
       *repeats = if no_variable { 1 } else { 4 };
       return Some(crate::syntax::format_message_pieces(&[
@@ -2478,6 +2491,12 @@ pub fn dispatch_polynomial_functions(
         }
         other => other,
       });
+    }
+    "Reduce"
+      if let Some(reduced) =
+        crate::functions::polynomial_ast::reduce_beside_parameters(args) =>
+    {
+      return Some(reduced);
     }
     // A condition on a single other symbol is reduced for that one.
     "Reduce"

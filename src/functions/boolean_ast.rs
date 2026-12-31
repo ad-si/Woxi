@@ -4414,6 +4414,14 @@ pub fn expand_boolean_function_objects(expr: &Expr) -> Expr {
 /// longer than `n` keeps only its first `n` entries, matching wolframscript.
 pub fn boolean_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("BooleanFunction", args));
+  // `BooleanFunction[k]` has as few variables as the digits of `k` need.
+  if let [Expr::Integer(k)] = args
+    && *k != 0
+  {
+    let bits = k.unsigned_abs().bit_width();
+    let count = i128::from(bits.next_power_of_two().trailing_zeros());
+    return boolean_function_ast(&[args[0].clone(), Expr::Integer(count)]);
+  }
   if args.len() != 2 && args.len() != 3 {
     return unevaluated();
   }
@@ -4461,6 +4469,11 @@ pub fn boolean_function_of_ast(
     ));
     Ok(unevaluated("BooleanFunction", args))
   };
+  if let [_, _, _, form] = args
+    && crate::functions::predicate_ast::is_numeric_q(form)
+  {
+    return bad();
+  }
   let (written, format) = if args.len() == 4 {
     (boolean_function_ast(&args[..3])?, Some(&args[3]))
   } else {

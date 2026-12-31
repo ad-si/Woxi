@@ -982,6 +982,12 @@ pub(crate) fn closed_form(dist: &Expr, property: &Property) -> Option<Expr> {
 /// quantiles and moments.
 pub(crate) fn tabulated(property: &str, args: &[Expr]) -> Option<Expr> {
   use super::distribution_functions::FUNCTIONS;
+  // (The inverse of a continuous distribution is its quantile.)
+  let property = if property == "InverseCDF" {
+    "Quantile"
+  } else {
+    property
+  };
   let (dist, rest) = args.split_first()?;
   let Expr::FunctionCall {
     name: head,

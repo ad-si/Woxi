@@ -5473,6 +5473,31 @@ crate::syntax::MessagePiece::Text("].".to_string()),
     }
     // EulerAngles[m] / EulerAngles[m, {a, b, c}]: angles {α, β, γ} with
     // m == EulerMatrix[{α, β, γ}, {a, b, c}] (default {3, 2, 3}).
+    // RollPitchYawAngles[m, {a, b, c}] is that with the axes and the angles
+    // in the opposite order (default {3, 2, 1}).
+    "RollPitchYawAngles" if args.len() == 1 || args.len() == 2 => {
+      let mut turned = args.to_vec();
+      match turned.get_mut(1) {
+        Some(Expr::List(axes)) => *axes = axes.iter().rev().cloned().collect(),
+        Some(_) => return Some(Ok(unevaluated(name, args))),
+        None => turned.push(Expr::List(
+          vec![Expr::Integer(1), Expr::Integer(2), Expr::Integer(3)].into(),
+        )),
+      }
+      if let Some(bad) = no_rotation_matrix(name, &args[0]) {
+        crate::emit_message(&bad);
+        return Some(Ok(unevaluated(name, args)));
+      }
+      return Some(
+        crate::evaluator::evaluate_function_call_ast("EulerAngles", &turned)
+          .map(|angles| match &angles {
+            Expr::List(items) => {
+              Expr::List(items.iter().rev().cloned().collect())
+            }
+            _ => unevaluated(name, args),
+          }),
+      );
+    }
     "EulerAngles" if args.len() == 1 || args.len() == 2 => {
       let is_axes = |e: &Expr| {
         matches!(e, Expr::List(axes) if axes.len() == 3
@@ -5480,17 +5505,8 @@ crate::syntax::MessagePiece::Text("].".to_string()),
           && !crate::evaluator::expr_equal(&axes[0], &axes[1])
           && !crate::evaluator::expr_equal(&axes[1], &axes[2]))
       };
-      if let Expr::List(rows) = &args[0]
-        && rows.iter().all(|r| matches!(r, Expr::List(_)))
-        && (rows.len() != 3
-          || !rows
-            .iter()
-            .all(|r| matches!(r, Expr::List(cells) if cells.len() == 3)))
-      {
-        crate::emit_message(&crate::syntax::format_message_slots(
-          "EulerAngles::rotm: {} is not a 3 x 3 rotation matrix.",
-          &[&args[0]],
-        ));
+      if let Some(bad) = no_rotation_matrix("EulerAngles", &args[0]) {
+        crate::emit_message(&bad);
         return Some(Ok(unevaluated("EulerAngles", args)));
       }
       let numeric = matches!(&args[0], Expr::List(rows)
@@ -5550,18 +5566,38 @@ crate::syntax::MessagePiece::Text("].".to_string()),
           };
         }
       }
-      let (alpha, beta, gamma) = euler_angles_from_matrix(&r, seq);
-      // Values that vanish come back as an exact 0.
-      let to_expr = |v: f64| -> Expr {
-        if v.abs() < 1e-14 {
-          Expr::Integer(0)
-        } else {
-          Expr::Real(v)
-        }
+      let exact = !crate::syntax::contains_inexact(&args[0]);
+      let entry = |(sign, i, j): SignedEntry| {
+        let cell = match &rows[i] {
+          Expr::List(cells) => cells[j].clone(),
+          other => other.clone(),
+        };
+        times2(Expr::Integer(if sign < 0.0 { -1 } else { 1 }), cell)
       };
-      return Some(Ok(Expr::List(
-        vec![to_expr(alpha), to_expr(beta), to_expr(gamma)].into(),
-      )));
+      let angles: Result<Vec<Expr>, InterpreterError> =
+        euler_angles_from_matrix(&r, seq)
+          .into_iter()
+          .map(|angle| {
+            if exact {
+              return evaluate_expr_to_expr(&match angle {
+                EulerAngle::Zero => Expr::Integer(0),
+                EulerAngle::ArcCos(c) => call1("ArcCos", entry(c)),
+                EulerAngle::ArcSin(s) => call1("ArcSin", entry(s)),
+                EulerAngle::ArcTan(y, x) => {
+                  call("ArcTan", vec![entry(x), entry(y)])
+                }
+              });
+            }
+            // Values that vanish come back as an exact 0.
+            let v = angle.value(&r);
+            Ok(if v.abs() < 1e-14 {
+              Expr::Integer(0)
+            } else {
+              Expr::Real(v)
+            })
+          })
+          .collect();
+      return Some(angles.map(|angles| Expr::List(angles.into())));
     }
     // KroneckerSymbol[a, n] — generalized Jacobi symbol
     "KroneckerSymbol" if args.len() == 2 => {
@@ -10155,6 +10191,75 @@ fn modulus_option(opt: &Expr) -> Option<i128> {
   }
 }
 
+/// The entry `r[i][j]` of a matrix, with a sign.
+type SignedEntry = (f64, usize, usize);
+
+/// An angle read off from the entries of a rotation matrix.
+#[derive(Clone, Copy)]
+enum EulerAngle {
+  Zero,
+  ArcCos(SignedEntry),
+  ArcSin(SignedEntry),
+  /// The angle with this sine and cosine, up to a common factor.
+  ArcTan(SignedEntry, SignedEntry),
+}
+
+impl EulerAngle {
+  fn value(self, r: &[[f64; 3]; 3]) -> f64 {
+    let entry = |(sign, i, j): SignedEntry| sign * r[i][j];
+    match self {
+      Self::Zero => 0.0,
+      Self::ArcCos(c) => entry(c).clamp(-1.0, 1.0).acos(),
+      Self::ArcSin(s) => entry(s).clamp(-1.0, 1.0).asin(),
+      Self::ArcTan(y, x) => entry(y).atan2(entry(x)),
+    }
+  }
+}
+
+/// The message about a matrix of numbers that is no rotation matrix.
+fn no_rotation_matrix(name: &str, matrix: &Expr) -> Option<String> {
+  let Expr::List(rows) = matrix else {
+    return None;
+  };
+  let mut cells: Vec<&Expr> = Vec::new();
+  for row in rows {
+    let Expr::List(items) = row else {
+      return None;
+    };
+    cells.extend(items.iter());
+  }
+  let shaped = rows.len() == 3
+    && rows
+      .iter()
+      .all(|r| matches!(r, Expr::List(items) if items.len() == 3));
+  if shaped {
+    let values: Vec<f64> = cells
+      .iter()
+      .map(|c| crate::functions::math_ast::try_eval_to_f64(c))
+      .collect::<Option<_>>()?;
+    let at = |i: usize, j: usize| values[3 * i + j];
+    let orthogonal = (0..3).all(|i| {
+      (0..3).all(|j| {
+        let dot: f64 = (0..3).map(|k| at(i, k) * at(j, k)).sum();
+        (dot - f64::from(u8::from(i == j))).abs() < 1e-12
+      })
+    });
+    let determinant: f64 = (0..3)
+      .map(|j| {
+        let (k, l) = ((j + 1) % 3, (j + 2) % 3);
+        at(0, j) * (at(1, k) * at(2, l) - at(1, l) * at(2, k))
+      })
+      .sum();
+    if orthogonal && determinant > 0.0 {
+      return None;
+    }
+  }
+  Some(crate::syntax::format_message_slots(
+    &format!("{name}::rotm: {{}} is not a 3 x 3 rotation matrix."),
+    &[matrix],
+  ))
+}
+
 /// Angles (α, β, γ) with R = R_a(α).R_b(β).R_c(γ) for the axis sequence
 /// {a, b, c} (1-based), where R_k(θ) is the rotation by θ about axis k.
 /// Proper sequences (a == c) give β in [0, π]; Tait–Bryan sequences give β
@@ -10162,7 +10267,8 @@ fn modulus_option(opt: &Expr) -> Option<i128> {
 fn euler_angles_from_matrix(
   r: &[[f64; 3]; 3],
   seq: [usize; 3],
-) -> (f64, f64, f64) {
+) -> [EulerAngle; 3] {
+  use EulerAngle::{ArcCos, ArcSin, ArcTan, Zero};
   let (a, b, c) = (seq[0] - 1, seq[1] - 1, seq[2] - 1);
   // The index of the axis other than i and j, and the sign of e_i × e_j
   // relative to it.
@@ -10172,39 +10278,34 @@ fn euler_angles_from_matrix(
   };
   const EPS: f64 = 1e-10;
   if a == c {
-    // d = e_b × e_a = sd e_k; e_a × d = sd (e_a × e_k).
-    let k = other(a, b);
+    // d = e_b × e_a = sd e_w; e_a × d = sd (e_a × e_w) = sq e_b.
+    let w = other(a, b);
     let sd = cross_sign(b, a);
-    let w = k; // d axis
-    let q = b; // e_a × e_k is ±e_b
-    let sq = sd * cross_sign(a, k);
-    // R e_a components along d and e_a × d.
-    let col_d = sd * r[w][a];
-    let col_q = sq * r[q][a];
-    let beta = r[a][a].clamp(-1.0, 1.0).acos();
-    if beta.sin().abs() < EPS {
+    let sq = sd * cross_sign(a, w);
+    let beta = ArcCos((1.0, a, a));
+    if beta.value(r).sin().abs() < EPS {
       // R d = cos α d + sin α (e_a × d), negated when β = π.
       let flip = if r[a][a] < 0.0 { -1.0 } else { 1.0 };
-      let rd_d = sd * sd * r[w][w];
-      let rd_q = sq * sd * r[q][w];
-      return ((flip * rd_q).atan2(flip * rd_d), beta, 0.0);
+      return [ArcTan((flip * sq * sd, b, w), (flip, w, w)), beta, Zero];
     }
-    let alpha = col_q.atan2(col_d);
-    // Row a: R^T e_a = cos β e_a − sin β cos γ d + sin β sin γ (e_a × d).
-    let row_d = sd * r[a][w];
-    let row_q = sq * r[a][q];
-    let gamma = row_q.atan2(-row_d);
-    (alpha, beta, gamma)
+    // R e_a has the components along d and e_a × d; row a is
+    // R^T e_a = cos β e_a − sin β cos γ d + sin β sin γ (e_a × d).
+    [
+      ArcTan((sq, b, a), (sd, w, a)),
+      beta,
+      ArcTan((sq, a, b), (-sd, a, w)),
+    ]
   } else {
     let s = cross_sign(b, c); // e_b × e_c = s e_a
-    let beta = (s * r[a][c]).clamp(-1.0, 1.0).asin();
-    if beta.cos().abs() < EPS {
-      let alpha = (s * r[c][b]).atan2(r[b][b]);
-      return (alpha, beta, 0.0);
+    let beta = ArcSin((s, a, c));
+    if beta.value(r).cos().abs() < EPS {
+      return [ArcTan((s, c, b), (1.0, b, b)), beta, Zero];
     }
-    let alpha = (-s * r[b][c]).atan2(r[c][c]);
-    let gamma = (-s * r[a][b]).atan2(r[a][a]);
-    (alpha, beta, gamma)
+    [
+      ArcTan((-s, b, c), (1.0, c, c)),
+      beta,
+      ArcTan((-s, a, b), (1.0, a, a)),
+    ]
   }
 }
 

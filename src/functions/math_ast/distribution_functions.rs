@@ -16,6 +16,62 @@ type Row = (
 
 pub(crate) const FUNCTIONS: &[Row] = &[
   (
+    "HotellingTSquareDistribution",
+    "",
+    2,
+    "SurvivalFunction",
+    "Piecewise[{{1 - BetaRegularized[((1 + par2$ - par1$)*var$)/(par2$*(1 + par2$ - par1$ + ((1 + par2$ - par1$)*var$)/par2$)), par1$/2, (1 + par2$ - par1$)/2], var$ > 0}}, 1]",
+  ),
+  (
+    "HotellingTSquareDistribution",
+    "",
+    2,
+    "HazardFunction",
+    "Piecewise[{{-(((var$/par2$)^(par1$/2)*(par2$/(par2$ + var$))^((1 + par2$)/2))/(var$*Beta[par1$/2, (1 + par2$ - par1$)/2]*(-1 + BetaRegularized[var$/(par2$ + var$), par1$/2, (1 + par2$ - par1$)/2]))), var$ > 0}}, 0]",
+  ),
+  (
+    "HotellingTSquareDistribution",
+    "",
+    2,
+    "MomentGeneratingFunction",
+    "Indeterminate",
+  ),
+  (
+    "HotellingTSquareDistribution",
+    "",
+    2,
+    "CharacteristicFunction",
+    "(Gamma[(1 + par2$)/2]*HypergeometricU[par1$/2, (1 - par2$ + par1$)/2, -I*par2$*var$])/Gamma[(1 + par2$ - par1$)/2]",
+  ),
+  (
+    "HotellingTSquareDistribution",
+    "",
+    2,
+    "InterquartileRange",
+    "par2$*(InverseBetaRegularized[1, -3/4, (1 + par2$ - par1$)/2, par1$/2]^(-1) - InverseBetaRegularized[1, -1/4, (1 + par2$ - par1$)/2, par1$/2]^(-1))",
+  ),
+  (
+    "HotellingTSquareDistribution",
+    "",
+    2,
+    "Median",
+    "par2$*(-1 + InverseBetaRegularized[1, -1/2, (1 + par2$ - par1$)/2, par1$/2]^(-1))",
+  ),
+  (
+    "HotellingTSquareDistribution",
+    "",
+    2,
+    "Quantile",
+    "ConditionalExpression[Piecewise[{{par2$*(-1 + InverseBetaRegularized[1, -var$, (1 + par2$ - par1$)/2, par1$/2]^(-1)), 0 < var$ < 1}, {0, var$ <= 0}}, Infinity], 0 <= var$ <= 1]",
+  ),
+  (
+    "HotellingTSquareDistribution",
+    "",
+    2,
+    "InverseSurvivalFunction",
+    "ConditionalExpression[Piecewise[{{par2$*(-1 + InverseBetaRegularized[var$, (1 + par2$ - par1$)/2, par1$/2]^(-1)), 0 < var$ < 1}, {Infinity, var$ <= 0}}, 0], 0 <= var$ <= 1]",
+  ),
+  (
     "PascalDistribution",
     "",
     2,

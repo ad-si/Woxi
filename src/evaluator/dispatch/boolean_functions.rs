@@ -242,9 +242,14 @@ pub fn dispatch_boolean_functions(
         args,
       ));
     }
-    // A symbol specifies no Boolean function.
+    "BooleanFunction" if matches!(args, [Expr::Integer(k)] if *k != 0) => {
+      return Some(crate::functions::boolean_ast::boolean_function_ast(args));
+    }
+    // A symbol specifies no Boolean function, nor does any other number.
     "BooleanFunction"
-      if args.len() == 1 && matches!(&args[0], Expr::Identifier(_)) =>
+      if args.len() == 1
+        && (matches!(&args[0], Expr::Identifier(_) | Expr::String(_))
+          || crate::functions::predicate_ast::is_numeric_q(&args[0])) =>
     {
       let call = unevaluated("BooleanFunction", args);
       crate::emit_message(&crate::syntax::format_message_with_expr(

@@ -3894,6 +3894,32 @@ fn sum_of_powers_of_zero(
   })
 }
 
+/// Whether `body` is `c r^k`, which grows without bound on one side of a sum
+/// over all integers whatever `r` is.
+fn is_geometric(body: &Expr, var: &str) -> bool {
+  use crate::functions::symbolic_sums::{as_power, linear};
+  let Ok(term) =
+    crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(body))
+  else {
+    return false;
+  };
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(&term);
+  let mut powers = 0;
+  for factor in factors.iter().filter(|f| summand_contains_var(f, var)) {
+    match as_power(factor) {
+      Some((base, exponent))
+        if !summand_contains_var(&base, var)
+          && linear(&exponent, var).is_some() =>
+      {
+        powers += 1;
+      }
+      _ => return false,
+    }
+  }
+  powers > 0
+}
+
 /// Says that a sum diverges, once for all the sums it is worked out through.
 fn report_divergent_sum() {
   if !DIVERGENCE_REPORTED.replace(true) {
@@ -4597,7 +4623,9 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // these divergent and says so before leaving the sum unevaluated.
         // (A term that is switched off somewhere may leave a finite sum.)
         if !crate::functions::dsolve_tools::mentions_head(body, "Boole")
-          && sum_term_provably_divergent(body, &var_name)
+          && (sum_term_provably_divergent(body, &var_name)
+            || crate::functions::math_ast::is_neg_infinity(&items[1])
+              && is_geometric(body, &var_name))
         {
           report_divergent_sum();
         }

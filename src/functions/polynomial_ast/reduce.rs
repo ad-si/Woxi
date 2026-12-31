@@ -18,6 +18,134 @@ pub fn or2(a: Expr, b: Expr) -> Expr {
 
 // ─── Reduce ──────────────────────────────────────────────────────────
 
+/// A function of parameters alone, as `f[a]` or `E^a` in
+/// `Reduce[f[a] < 4, x]`, stands for a parameter of its own: the condition is
+/// not solved for `a`.
+pub fn reduce_beside_parameters(
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let ([condition, variables] | [condition, variables, Expr::Identifier(_)]) =
+    args
+  else {
+    return None;
+  };
+  if matches!(args.get(2), Some(Expr::Identifier(d)) if d != "Reals") {
+    return None;
+  }
+  let variables = extract_reduce_vars(variables);
+  if variables.is_empty() {
+    return None;
+  }
+  // The largest parts that are functions of parameters, and whether a
+  // parameter also stands elsewhere.
+  fn kernels(e: &Expr, out: &mut Vec<Expr>, rest: &mut Vec<String>) {
+    let mut own = Vec::new();
+    match e {
+      Expr::Identifier(name) if !is_known_symbol(name) => {
+        rest.push(name.clone());
+        return;
+      }
+      Expr::FunctionCall { name, args }
+        if !matches!(
+          name.as_str(),
+          "Plus" | "Times" | "Power" | "Rational" | "Complex" | "Sqrt"
+        ) && !is_logical(name)
+          && args.len() == 1
+          && !matches!(name.as_str(), "Root" | "ConditionalExpression") =>
+      {
+        constraint_variables(e, &mut own);
+      }
+      _ => {
+        if let Some((_, exponent)) =
+          crate::functions::symbolic_sums::as_power(e)
+        {
+          constraint_variables(&exponent, &mut own);
+          if !own.is_empty() {
+            constraint_variables(e, &mut own);
+          }
+        }
+      }
+    }
+    if own.is_empty() {
+      for child in children(e) {
+        kernels(&child, out, rest);
+      }
+    } else if !out.iter().any(|k| crate::evaluator::expr_equal(k, e)) {
+      out.push(e.clone());
+    }
+  }
+  fn is_known_symbol(name: &str) -> bool {
+    matches!(
+      name,
+      "True" | "False" | "I" | "Infinity" | "ComplexInfinity"
+    )
+  }
+  fn is_logical(name: &str) -> bool {
+    matches!(
+      name,
+      "And"
+        | "Or"
+        | "Not"
+        | "Xor"
+        | "Implies"
+        | "Equal"
+        | "Unequal"
+        | "Less"
+        | "LessEqual"
+        | "Greater"
+        | "GreaterEqual"
+        | "Inequality"
+        | "Element"
+        | "NotElement"
+        | "Exists"
+        | "ForAll"
+        | "Mod"
+        | "Divisible"
+    )
+  }
+  fn children(e: &Expr) -> Vec<Expr> {
+    let found = std::cell::RefCell::new(Vec::new());
+    crate::syntax::map_children(e, &|c| {
+      found.borrow_mut().push(c.clone());
+      c.clone()
+    });
+    found.into_inner()
+  }
+  let (mut found, mut rest) = (Vec::new(), Vec::new());
+  kernels(condition, &mut found, &mut rest);
+  if found.is_empty() {
+    return None;
+  }
+  for kernel in &found {
+    let mut inside = Vec::new();
+    constraint_variables(kernel, &mut inside);
+    if inside
+      .iter()
+      .any(|v| variables.contains(v) || rest.contains(v))
+    {
+      return None;
+    }
+  }
+  let symbol = |i: usize| id_expr(&format!("parameter{}$", i + 1));
+  let mut plain = args.to_vec();
+  for (i, kernel) in found.iter().enumerate() {
+    plain[0] = super::solve::substitute_expr(&plain[0], kernel, &symbol(i));
+  }
+  let reduced = crate::evaluator::evaluate_function_call_ast("Reduce", &plain);
+  let reduced = match reduced {
+    Ok(reduced) => reduced,
+    Err(e) => return Some(Err(e)),
+  };
+  if crate::functions::dsolve_tools::mentions_head(&reduced, "Reduce") {
+    return Some(Ok(unevaluated("Reduce", args)));
+  }
+  let mut written = reduced;
+  for (i, kernel) in found.iter().enumerate() {
+    written = super::solve::substitute_expr(&written, &symbol(i), kernel);
+  }
+  Some(crate::evaluator::evaluate_expr_to_expr(&written))
+}
+
 /// Reduce[expr, var] or Reduce[expr, {vars}] or Reduce[expr, vars, domain]
 ///
 /// Reduces equations and inequalities to a canonical disjunctive form.
@@ -3532,6 +3660,86 @@ fn try_reduce_arc_degrees(
     _ => return Ok(None),
   };
 
+  // Beyond the range of the function a bound holds everywhere or nowhere.
+  let (low, high) = match lname.as_str() {
+    "ArcCosDegrees" => (0.0, 180.0),
+    "ArcSinDegrees" | "ArcTanDegrees" => (-90.0, 90.0),
+    _ => (f64::NEG_INFINITY, f64::INFINITY),
+  };
+  if let Some(bound) = crate::functions::math_ast::try_eval_to_f64(rhs)
+    && low.is_finite()
+  {
+    let open = lname == "ArcTanDegrees";
+    let one = |n: i128| Expr::Integer(n);
+    let increasing = lname != "ArcCosDegrees";
+    let everywhere = || {
+      if open {
+        call("Element", vec![id_expr(var), id_expr("Reals")])
+      } else {
+        make_compound_inequality(
+          &one(-1),
+          CompOp::LessEqual,
+          var,
+          CompOp::LessEqual,
+          &one(1),
+        )
+      }
+    };
+    let (upwards, strict) = match op {
+      CompOp::Greater => (true, true),
+      CompOp::GreaterEqual => (true, false),
+      CompOp::Less => (false, true),
+      CompOp::LessEqual => (false, false),
+      _ => return Ok(None),
+    };
+    // How far the bound is inside, seen from the end that satisfies it last
+    // and from the one that satisfies it first.
+    let (to_far, to_near) = if upwards {
+      (high - bound, bound - low)
+    } else {
+      (bound - low, high - bound)
+    };
+    if to_far < 0.0 || to_far == 0.0 && (strict || open) {
+      return Ok(Some(bool_expr(false)));
+    }
+    if to_near < 0.0 || to_near == 0.0 && (!strict || open) {
+      return Ok(Some(everywhere()));
+    }
+    // The end of the domain where the function is largest or smallest.
+    let end = if upwards == increasing { 1 } else { -1 };
+    if to_far == 0.0 {
+      return Ok(Some(make_comparison(
+        &id_expr(var),
+        &one(end),
+        CompOp::Equal,
+      )));
+    }
+    let inner = if strict {
+      CompOp::Less
+    } else {
+      CompOp::LessEqual
+    };
+    return Ok(Some(if open {
+      make_comparison(&id_expr(var), &threshold, op)
+    } else if end == 1 {
+      make_compound_inequality(
+        &threshold,
+        inner,
+        var,
+        CompOp::LessEqual,
+        &one(1),
+      )
+    } else {
+      make_compound_inequality(
+        &one(-1),
+        CompOp::LessEqual,
+        var,
+        inner,
+        &threshold,
+      )
+    }));
+  }
+
   // Helper: build a 3-way bounded interval `low op1 var op2 high`.
   let bounded = |low: Expr, op1: CompOp, op2: CompOp, high: Expr| -> Expr {
     make_compound_inequality(&low, op1, var, op2, &high)
@@ -3547,22 +3755,6 @@ fn try_reduce_arc_degrees(
   }
 
   let result = match lname.as_str() {
-    // ArcCosDegrees is strictly decreasing on [-1, 1] → [0, 180].
-    // arccos(x) > k iff -1 ≤ x < cos(k°).
-    "ArcCosDegrees" => bounded(
-      Expr::Integer(-1),
-      CompOp::LessEqual,
-      CompOp::Less,
-      threshold,
-    ),
-    // ArcSinDegrees is strictly increasing on [-1, 1] → [-90, 90].
-    // arcsin(x) > k iff sin(k°) < x ≤ 1.
-    "ArcSinDegrees" => {
-      bounded(threshold, CompOp::Less, CompOp::LessEqual, Expr::Integer(1))
-    }
-    // ArcTanDegrees is strictly increasing on R → (-90, 90).
-    // arctan(x) > k iff x > tan(k°).
-    "ArcTanDegrees" => simple(CompOp::Greater, threshold),
     // ArcCotDegrees principal branch is strictly decreasing on [0, ∞) → (0, 90].
     // arccot(x) > k iff 0 ≤ x < cot(k°)  (for 0 < k < 90).
     "ArcCotDegrees" => {
@@ -3599,6 +3791,22 @@ fn reduce_inequality(
   // need transcendental inversion, not polynomial reduction.
   if let Some(result) = try_reduce_arc_degrees(lhs, rhs, op, var)? {
     return Ok(result);
+  }
+
+  // An `ArcTan` stays between -Pi/2 and Pi/2.
+  if domain.is_none()
+    && matches!(lhs, Expr::FunctionCall { name, args }
+      if name == "ArcTan"
+        && matches!(&args[..], [Expr::Identifier(x)] if x == var))
+    && let Some(bound) = crate::functions::math_ast::try_eval_to_f64(rhs)
+    && bound.abs() >= std::f64::consts::FRAC_PI_2
+  {
+    let upwards = matches!(op, CompOp::Greater | CompOp::GreaterEqual);
+    return Ok(if upwards == (bound < 0.0) {
+      call("Element", vec![id_expr(var), id_expr("Reals")])
+    } else {
+      bool_expr(false)
+    });
   }
 
   // `Abs[f] op c` over the reals splits into a two-interval / two-sided

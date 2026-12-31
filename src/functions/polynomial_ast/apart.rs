@@ -152,19 +152,36 @@ pub fn apart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::UnaryOp { .. } => heads.contains(&"Times"),
       _ => false,
     };
+    // Without the variable the fraction is only factored.
+    let factored = || {
+      if crate::syntax::contains_inexact(&args[0]) {
+        return Ok(args[0].clone());
+      }
+      let (_, den) = super::together::extract_num_den(&args[0]);
+      if matches!(den, Expr::Integer(1)) {
+        return Ok(args[0].clone());
+      }
+      crate::evaluator::evaluate_function_call_ast("Factor", &args[..1])
+    };
     let base = match var {
       Expr::BinaryOp {
         op: BinaryOperator::Power,
         left,
         ..
-      } => Some(left.as_ref()),
+      } if !arithmetic(left, &["Plus", "Times"]) => Some(left.as_ref()),
       Expr::BinaryOp {
         op: BinaryOperator::Divide,
         left,
         right,
-      } if matches!(left.as_ref(), Expr::Integer(1)) => Some(right.as_ref()),
+      } if matches!(left.as_ref(), Expr::Integer(1))
+        && !arithmetic(right, &["Plus", "Times"]) =>
+      {
+        Some(right.as_ref())
+      }
       Expr::FunctionCall { name, args }
-        if name == "Power" && args.len() == 2 =>
+        if name == "Power"
+          && args.len() == 2
+          && !arithmetic(&args[0], &["Plus", "Times"]) =>
       {
         Some(&args[0])
       }
@@ -180,7 +197,7 @@ pub fn apart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         | Expr::Real(_)
         | Expr::BigFloat(..)
     ) || arithmetic(var, &["Rational", "Complex"]);
-    if number || arithmetic(var, &["Plus", "Times"]) {
+    if number || arithmetic(var, &["Plus", "Times", "Power"]) {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "General::ivar: ",
         var,
@@ -189,13 +206,13 @@ pub fn apart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(crate::helpers::unevaluated("Apart", args));
     }
     if matches!(var, Expr::Constant(_) | Expr::String(_)) {
-      return Ok(args[0].clone());
+      return factored();
     }
     if matches!(var, Expr::FunctionCall { .. } | Expr::CurriedCall { .. }) {
       let symbol = crate::helpers::id_expr("variable$0");
       let written = super::solve::substitute_expr(&args[0], var, &symbol);
       if crate::evaluator::expr_equal(&written, &args[0]) {
-        return Ok(args[0].clone());
+        return factored();
       }
       let apart = apart_ast(&[written, symbol.clone()])?;
       return crate::evaluator::evaluate_expr_to_expr(

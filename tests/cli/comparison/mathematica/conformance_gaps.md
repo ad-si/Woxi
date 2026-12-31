@@ -17802,3 +17802,51 @@ Found with seed 1138:
 - `ToString[{NumberForm[1.5, {1.5, 2.5}]}]` keeps the wrapper in the list.
 - `Molecule[{"D"}]` reports an invalid atom.
 - `MeanGraphDistance[g, a -> b]` treats the option differently.
+
+Found with seed 1139:
+
+- `Reduce` over the complexes decides bounds beyond the range of `Sin`, `Cos`,
+  `Tanh` and `E^x` as if the variable were real (`Reduce[Sin[x] < 2, x]` stays
+  in wolframscript), and `Reduce[ArcTan[x] < 2, x]` is `True` rather than
+  `Element[x, Reals]`.
+- `Reduce` keeps conditions on parameters in front of the alternatives
+  (`b == 4 && x^2 == 1`), solves `f[a] + g[a] == 4` for the other call, writes
+  `f[a] != 4` without `-4 + f[a] != 0`, and stays for `Sin[a] + a < 4`,
+  `f[a] > 0 || a < 3` and `Reduce[a^a < 4, x, Integers]`.
+- `Refine[2 I > 0]` reports `nord` another number of times.
+- `ChebyshevT`, `ChebyshevU`, `LegendreP`, `HermiteH` and `LaguerreL` of an
+  `Interval` give exact bounds where wolframscript has wider ones.
+- `MoleculeValue[m, "MolecularFormula"]` orders the elements of compounds
+  without carbon differently.
+- `FindRoot` and `FindMinimum` show a start `-1/2` as `-2^(-1)` when they stay.
+- `Cos[(h + Pi)/2 + x]` at `h == -1` and `Sin[Pi/2 + (x - 1)/2]` keep the
+  argument with the other sign.
+- `FullSimplify` factors `(4 - x^2)/(5 - 5 x)` and nests
+  `1/(5 - 5 x + 5 x^2 - 5 x^12)` differently.
+- `Fibonacci[1.5, 2.]` and `Fibonacci[1.5, Pi]` are off in the last digit;
+  `Fibonacci[1.5, I]` and ``Fibonacci[1.5`20, x]`` stay, and a power with the
+  exponent `-1. - 1. I` is not written as a denominator.
+- `NIntegrate[1/Sqrt[x], {x, -1, 1}]` finds the value without `slwcon`.
+- `NonlinearModelFit` reports no `nrlnum` for a model without numbers.
+- `Sum` with an iterator that occurs twice reports `div` for the inner sum,
+  and `Sum[1/2^Abs[k], {k, -Infinity, Infinity}]` stays.
+- `Integrate[Sin[x] + 2. + 0. I, x]` and `Integrate[(2. + 0. I) Sin[x], x]` keep
+  `0. I`, and the product `x^2 (1. + 0.5 I)` has the power first.
+- `PolygonAngle` stays for polygons that cross themselves, takes a repeated
+  vertex for one, and assumes the other orientation for symbolic vertices.
+- `Dot` with a `PermutationMatrix`, `Drop` beyond a `SparseArray` and
+  `DiscreteWaveletTransform` show their structured arguments expanded.
+- `Exception[{"a", "b", I}]` reports no `untagged`.
+- `LinearRecurrence` with an infinite kernel lacks `RecurrenceTable::excptn`.
+- `NSolve` lists a root of a system once where wolframscript repeats it.
+- `Exp[I, I]` and `Sqrt[2, 2]` within other calls report `argx` another number
+  of times.
+- `Solve[x^3 == 1, y, x]` lacks `fulldim`.
+- `Quantile[HotellingTSquareDistribution[2, 5], 1/3]` keeps
+  `InverseBetaRegularized` with whole parameters.
+- `BooleanFunction[7, 2, {a, b}, "foo"]` stays with the converted form.
+- `Resolve[ForAll[p, q, p || {a, b}]]` drops the list.
+- `RollPitchYawAngles` of a machine matrix is off in the last digit.
+- `HITSCentrality` is not implemented. In wolframscript the authorities add up
+  to 1 and the hubs are the adjacency matrix times them, but graphs such as
+  `{1 -> 2}` and `{1 -> 1, 1 -> 2}` have only zeros.

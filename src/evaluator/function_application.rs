@@ -4629,6 +4629,17 @@ body,
             args: args.to_vec(),
           });
         }
+        // Away from 0 there is nothing of a `DiracDelta`.
+        if name == "Derivative"
+          && let [Expr::Integer(1..), Expr::Identifier(delta)] =
+            func_args.as_slice()
+          && delta == "DiracDelta"
+          && let [at] = args
+          && crate::functions::math_ast::try_eval_to_f64(at)
+            .is_some_and(|v| v.abs() > 1e-12)
+        {
+          return Ok(Expr::Integer(0));
+        }
         // Known operator-form functions: flatten curried call
         let mut new_args = func_args.clone();
         new_args.extend(args.iter().cloned());

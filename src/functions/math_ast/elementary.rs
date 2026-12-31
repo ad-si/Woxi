@@ -5582,9 +5582,7 @@ pub fn dirac_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::Identifier(name) if name == "Infinity" => {
         return Ok(Expr::Integer(0));
       }
-      _ if args.len() > 1
-        && try_eval_to_f64(arg).is_some_and(|v| v.abs() > 1e-12) =>
-      {
+      _ if try_eval_to_f64(arg).is_some_and(|v| v.abs() > 1e-12) => {
         return Ok(Expr::Integer(0));
       }
       _ => {}
