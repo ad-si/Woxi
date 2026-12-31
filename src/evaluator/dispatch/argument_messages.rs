@@ -357,12 +357,67 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[&call()],
       ))
     }
-    ("Blend", [colors @ Expr::List(items), _])
-      if items.len() < 2
-        || items.iter().any(|item| {
-          matches!(item, Expr::List(pair)
+    ("Blend", [image @ Expr::Image { .. }]) => Some(format_message_slots(
+      "Blend::arg: {} is not a valid list of colors or images, or pairs of a \
+       real number and a color or an image.",
+      &[image],
+    )),
+    ("RecurrenceFilter", [filter @ Expr::List(parts), ..])
+      if !matches!(&parts[..], [Expr::List(a), Expr::List(b)]
+      if !b.is_empty()
+        && a.first().is_some_and(|first| {
+          try_eval_to_f64(first).is_none_or(|first| first != 0.0)
+        })) =>
+    {
+      Some(format_message_slots(
+        "RecurrenceFilter::coeff: Expecting a pair of nonempty vectors with \
+         the first element of the first vector being nonzero or a discrete \
+         TransferFunctionModel object instead of {}.",
+        &[filter],
+      ))
+    }
+    ("RecurrenceFilter", [Expr::List(_), data, ..])
+      if !matches!(data, Expr::List(_) | Expr::Image { .. })
+        && !matches!(data, Expr::FunctionCall { name, .. }
+        if matches!(
+          name.as_str(),
+          "Sound" | "Audio" | "SparseArray" | "TimeSeries" | "EventSeries"
+            | "TemporalData"
+        )) =>
+    {
+      Some(format_message_slots(
+        "RecurrenceFilter::data: Expecting an image, a sound, audio or a \
+         nonempty array instead of {}.",
+        &[data],
+      ))
+    }
+    ("Blend", [color @ Expr::FunctionCall { name, .. }])
+      if matches!(
+        name.as_str(),
+        "RGBColor"
+          | "Hue"
+          | "GrayLevel"
+          | "CMYKColor"
+          | "LABColor"
+          | "LCHColor"
+          | "LUVColor"
+          | "XYZColor"
+      ) =>
+    {
+      Some(format_message_slots(
+        "Blend::arg: {} is not a valid list of colors or images, or pairs of \
+         a real number and a color or an image.",
+        &[color],
+      ))
+    }
+    (
+      "Blend",
+      [colors @ Expr::List(items)] | [colors @ Expr::List(items), _],
+    ) if items.len() < 2
+      || items.iter().any(|item| {
+        matches!(item, Expr::List(pair)
             if pair.len() != 2 || try_eval_to_f64(&pair[0]).is_none())
-        }) =>
+      }) =>
     {
       Some(format_message_slots(
         "Blend::arg: {} is not a valid list of colors or images, or pairs of \
@@ -2904,7 +2959,7 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       let compound = |v: &&Expr| {
         matches!(v, Expr::BinaryOp { .. })
           || matches!(v, Expr::FunctionCall { name, .. }
-            if matches!(name.as_str(), "Plus" | "Times" | "Power"))
+            if matches!(name.as_str(), "Plus" | "Times" | "Power" | "Graph"))
       };
       if let Some(bad) = variables.iter().find(compound) {
         return match name {
@@ -3265,6 +3320,41 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       Some(format_message_slots(
         "DigitSum::ibase: Base {} is not an integer greater than 1.",
         &[base],
+      ))
+    }
+    // Two vectors to turn into each other, and a fixed point.
+    ("RotationTransform", [angle @ Expr::List(pair), point])
+      if pair.len() == 2
+        && pair.iter().all(|v| matches!(v, Expr::List(_)))
+        && matches!(point, Expr::List(p)
+          if p.iter().any(|v| matches!(v, Expr::List(_))) && p.len() == 2) =>
+    {
+      Some(format_message_slots(
+        "RotationTransform::inpf12: For the given first argument {}, the \
+         second argument {} must be a vector.",
+        &[angle, point],
+      ))
+    }
+    ("RotationTransform", [_, axes @ Expr::List(items)])
+      if items.len() != 2
+        && items.iter().any(|v| matches!(v, Expr::List(_))) =>
+    {
+      Some(format_message_slots(
+        "RotationTransform::inpf2: {} is not a vector or a list of two \
+         vectors.",
+        &[axes],
+      ))
+    }
+    ("RotationTransform", [Expr::List(pair), point @ Expr::List(p)])
+      if pair.len() == 2
+        && let [Expr::List(u), Expr::List(v)] = &pair[..]
+        && (u.len() != v.len() || u.len() != p.len()) =>
+    {
+      let other = if u.len() == p.len() { &pair[1] } else { point };
+      let (first, second) = (&pair[0], other);
+      Some(format_message_slots(
+        "RotationTransform::idim: {} and {} must have the same length.",
+        &[first, second],
       ))
     }
     ("RotationTransform", [Expr::List(pair)] | [Expr::List(pair), _])

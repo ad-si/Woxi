@@ -2588,6 +2588,7 @@ fn reads_options(name: &str) -> bool {
 /// (found by calling every option-taking function in the table above with
 /// one argument too many in wolframscript).
 const COUNT_BEFORE_OPTIONS: &[&str] = &[
+  "MeanGraphDistance",
   "TransitiveClosureGraph",
   "GraphPower",
   "VertexContract",

@@ -6393,7 +6393,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   // TransferFunctionModel n(z)/d(z): the recurrence of its coefficients in
   // powers of z^-1, {{a0, …, an}, {b0, …, bn}} from the highest power down.
   if name == "RecurrenceFilter"
-    && args.len() == 2
+    && matches!(args.len(), 2 | 3)
     && let Expr::FunctionCall {
       name: model,
       args: margs,
@@ -6424,19 +6424,20 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       let a: Vec<Expr> = d_coeffs.into_iter().rev().collect();
       let mut b: Vec<Expr> = vec![Expr::Integer(0); order - n_coeffs.len()];
       b.extend(n_coeffs.into_iter().rev());
+      let mut filter = args.to_vec();
+      filter[0] =
+        Expr::List(vec![Expr::List(a.into()), Expr::List(b.into())].into());
       return crate::evaluator::evaluate_function_call_ast(
         "RecurrenceFilter",
-        &[
-          Expr::List(vec![Expr::List(a.into()), Expr::List(b.into())].into()),
-          args[1].clone(),
-        ],
+        &filter,
       );
     }
   }
 
-  // RecurrenceFilter[{{a0, a1, ...}, {b0, b1, ...}}, data] → IIR filter
+  // RecurrenceFilter[{{a0, a1, ...}, {b0, b1, ...}}, data] → IIR filter; a
+  // third argument lists the outputs before the first one, latest first.
   if name == "RecurrenceFilter"
-    && args.len() == 2
+    && (args.len() == 2 || args.len() == 3 && matches!(args[1], Expr::List(_)))
     && let Expr::List(coeffs) = &args[0]
     && coeffs.len() == 2
     && let (Expr::List(a_coeffs), Expr::List(b_coeffs)) =
@@ -6540,6 +6541,18 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     let Expr::List(data) = &args[1] else {
       return Ok(unevaluated("RecurrenceFilter", args));
     };
+    let earlier: &[Expr] = match args.get(2) {
+      None => &[],
+      Some(Expr::List(values)) => values,
+      Some(other) => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "RecurrenceFilter::init: Expecting a real number instead of ",
+          other,
+          ".",
+        ));
+        return Ok(unevaluated("RecurrenceFilter", args));
+      }
+    };
     // y[n] = (sum_j b[j]*x[n-j] - sum_i(i>0) a[i]*y[n-i]) / a[0]
     let n = data.len();
     let mut output: Vec<Expr> = Vec::with_capacity(n);
@@ -6552,9 +6565,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         }
       }
       for (k, ak) in a_coeffs.iter().enumerate().skip(1) {
-        if i >= k {
-          let term = times2(ak.clone(), output[i - k].clone());
-          sum = minus2(sum, term);
+        let before = if i >= k {
+          Some(&output[i - k])
+        } else {
+          earlier.get(k - i - 1)
+        };
+        if let Some(value) = before {
+          sum = minus2(sum, times2(ak.clone(), value.clone()));
         }
       }
       let result = div2(sum, a_coeffs[0].clone());

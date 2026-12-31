@@ -6142,18 +6142,36 @@ pub fn to_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     let valid = matches!(&args[1], Expr::Identifier(f) if FORMAT_TYPES.contains(&f.as_str()));
     if !valid {
-      crate::emit_message(&crate::syntax::format_message_with_expr(
-        "ToString::fmtval: ",
-        match &args[1] {
-          Expr::FunctionCall { name, args }
-            if name == "InputForm" && args.len() == 1 =>
-          {
-            &args[0]
+      // An expression in a format is shown in it.
+      let formatted = match &args[1] {
+        Expr::FunctionCall { name, args: shown }
+          if shown.len() == 1
+            && matches!(
+              name.as_str(),
+              "InputForm" | "FullForm" | "CForm" | "FortranForm" | "TeXForm"
+            ) =>
+        {
+          if name == "FullForm" {
+            Some(crate::functions::expr_form::render_full_form(&shown[0]))
+          } else {
+            match to_string_ast(&[shown[0].clone(), id_expr(name)])? {
+              Expr::String(ref text) => Some(text.clone()),
+              _ => None,
+            }
           }
-          other => other,
-        },
-        " is not a valid format type.",
-      ));
+        }
+        _ => None,
+      };
+      crate::emit_message(&match formatted {
+        Some(text) => {
+          format!("ToString::fmtval: {text} is not a valid format type.")
+        }
+        None => crate::syntax::format_message_with_expr(
+          "ToString::fmtval: ",
+          &args[1],
+          " is not a valid format type.",
+        ),
+      });
       return Ok(unevaluated("ToString", args));
     }
   }
@@ -21613,6 +21631,7 @@ pub(crate) fn with_valid_digit_spec(
         )
       }
       [n, _] if positive(n) => (Some(n.clone()), true),
+      [_, _] => (None, true),
       _ => return None,
     },
     _ => (None, true),

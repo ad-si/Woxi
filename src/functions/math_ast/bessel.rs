@@ -70,10 +70,16 @@ fn exprs_equal_simple(a: &Expr, b: &Expr) -> bool {
 /// `J` and `I` vanish or have a pole by the sign of the order, `Y` and `K`
 /// always have one.
 fn half_order_at_zero(kind: char, order: &Expr, z: &Expr) -> Option<Expr> {
-  if !matches!(z, Expr::Integer(0)) || matches!(order, Expr::Integer(_)) {
-    return None;
-  }
-  if !crate::functions::math_ast::is_concrete_number(order) {
+  // (An irrational order such as `Pi` waits for a machine zero.)
+  let machine = matches!(z, Expr::Real(r) if *r == 0.0);
+  let usable = if machine {
+    crate::functions::predicate_ast::is_numeric_q(order)
+      && !crate::syntax::contains_inexact(order)
+  } else {
+    matches!(z, Expr::Integer(0))
+      && crate::functions::math_ast::is_concrete_number(order)
+  };
+  if !usable || matches!(order, Expr::Integer(_)) {
     return None;
   }
   let order = try_eval_to_f64(order)?;
@@ -81,7 +87,11 @@ fn half_order_at_zero(kind: char, order: &Expr, z: &Expr) -> Option<Expr> {
     return None;
   }
   Some(if matches!(kind, 'J' | 'I') && order > 0.0 {
-    Expr::Integer(0)
+    if machine {
+      Expr::Real(0.0)
+    } else {
+      Expr::Integer(0)
+    }
   } else {
     id_expr("ComplexInfinity")
   })

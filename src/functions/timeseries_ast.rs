@@ -1958,6 +1958,18 @@ fn window_bound(e: &Expr) -> Option<f64> {
   to_time(e)
 }
 
+/// The values of a time or event series, or of all paths of a `TemporalData`
+/// one after the other, as one list.
+pub fn pooled_values(expr: &Expr) -> Option<Expr> {
+  if let Some(pairs) = series_pairs_of(expr) {
+    return Some(Expr::List(pairs.into_iter().map(|(_, v)| v).collect()));
+  }
+  let paths = temporal_paths(expr)?;
+  Some(Expr::List(
+    paths.into_iter().flatten().map(|(_, v)| v).collect(),
+  ))
+}
+
 /// If `expr` is a `TimeSeries`, return the list of its values (the value path),
 /// for descriptive statistics such as `Mean`, `Total`, `Min`, `Max`.
 pub fn time_series_values(expr: &Expr) -> Option<Expr> {

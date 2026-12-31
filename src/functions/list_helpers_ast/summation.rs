@@ -3462,6 +3462,55 @@ fn with_distinct_indices(
   )
 }
 
+/// The index, the first value and the end of the only range of a sum that
+/// starts at an exact fraction such as 1/2.
+fn range_from_fraction(args: &[Expr]) -> Option<(&Expr, &Expr, Expr)> {
+  let [_, Expr::List(spec)] = args else {
+    return None;
+  };
+  let [index @ Expr::Identifier(_), start, end] = &spec[..] else {
+    return None;
+  };
+  let (_, denominator) = crate::functions::math_ast::expr_to_rational(start)?;
+  if denominator == 1 || crate::syntax::contains_inexact(start) {
+    return None;
+  }
+  let end = crate::evaluator::evaluate_expr_to_expr(end).ok()?;
+  Some((index, start, end))
+}
+
+/// A sum from a fraction to a symbol has no closed form.
+fn is_open_sum_from_fraction(args: &[Expr]) -> bool {
+  range_from_fraction(args).is_some_and(|(index, _, end)| {
+    !crate::functions::calculus_ast::is_infinity(&end)
+      && crate::functions::math_ast::try_eval_to_f64(&end).is_none()
+      && matches!(index, Expr::Identifier(name)
+        if !crate::functions::calculus_ast::is_constant_wrt(&args[0], name))
+  })
+}
+
+/// An infinite sum from a fraction on as one over the integers from 0.
+fn sum_from_fraction(args: &[Expr]) -> Option<Expr> {
+  let (index, start, end) = range_from_fraction(args)?;
+  if !crate::functions::calculus_ast::is_infinity(&end) {
+    return None;
+  }
+  let Expr::Identifier(name) = index else {
+    return None;
+  };
+  let shifted = crate::syntax::substitute_index_variable(
+    &args[0],
+    name,
+    &plus2(index.clone(), start.clone()),
+  );
+  let range = Expr::List(vec![index.clone(), Expr::Integer(0), end].into());
+  let whole = call1("Together", call("Sum", vec![shifted, range]));
+  let value =
+    crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&whole)).ok()?;
+  (!crate::functions::dsolve_tools::mentions_head(&value, "Sum"))
+    .then_some(value)
+}
+
 pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let [body, range @ Expr::List(_)] = args
     && let Some(result) = sum_of_powers_of_zero(body, range, args)
@@ -3485,6 +3534,9 @@ pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(result) = partial_binomial_sum(args) {
     return Ok(result);
   }
+  if is_open_sum_from_fraction(args) {
+    return Ok(unevaluated("Sum", args));
+  }
   let depth = SUM_DEPTH.get();
   if depth == 0 {
     DIVERGENCE_REPORTED.set(false);
@@ -3492,6 +3544,10 @@ pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   SUM_DEPTH.set(depth + 1);
   let result = sum_ast_nested(args);
   if matches!(&result, Ok(Expr::FunctionCall { name, .. }) if name == "Sum") {
+    if let Some(shifted) = sum_from_fraction(args) {
+      SUM_DEPTH.set(depth);
+      return Ok(shifted);
+    }
     report_term_at_zero(args);
   }
   SUM_DEPTH.set(depth);

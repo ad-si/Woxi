@@ -17,6 +17,11 @@ use crate::functions::math_ast::{
 };
 use crate::{ENV, StoredValue};
 
+/// Reported when machine numbers were made exact to solve a system.
+const SOLVE_RATNZ: &str = "Solve::ratnz: Solve was unable to solve the system with inexact \
+           coefficients. The answer was obtained by solving a corresponding \
+           exact system and numericizing the result.";
+
 /// In Solve context, simplify Sqrt[expr^(2n)] → expr^n since ± handles the sign.
 /// Also simplifies products containing such terms.
 /// `Sqrt[c s1^e1 s2^e2 …]` of a monomial taken apart the way Solve
@@ -3988,11 +3993,7 @@ fn solve_piecewise_max_min(
     let result = solve_piecewise_max_min(&exact_args)?;
     return Some(result.and_then(|sols| {
       if !in_nsolve() {
-        crate::emit_message(
-          "Solve::ratnz: Solve was unable to solve the system with inexact \
-           coefficients. The answer was obtained by solving a corresponding \
-           exact system and numericizing the result.",
-        );
+        crate::emit_message(SOLVE_RATNZ);
       }
       crate::evaluator::evaluate_expr_to_expr(&call1("N", sols))
     }));
@@ -6716,9 +6717,7 @@ fn solve_ast_exact_parts(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // A machine-number exponent (`a^0.5`) is no coefficient: wolframscript
     // solves such an equation as it stands and says nothing.
     if !has_inexact_exponent(eq) {
-      crate::emit_message(
-        "Solve::ratnz: Solve was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.",
-      );
+      crate::emit_message(SOLVE_RATNZ);
     }
     return numericize_exact_solutions(exact_result);
   }
@@ -6794,9 +6793,7 @@ pub(crate) fn solve_inexact_parametric_polynomial(
         )
       });
   if !linear {
-    crate::emit_message(
-      "Solve::ratnz: Solve was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.",
-    );
+    crate::emit_message(SOLVE_RATNZ);
   }
   // (Rounded once, from more digits.)
   let precise = ev("N", &[solved, Expr::Integer(40)])?;
@@ -6987,9 +6984,7 @@ impl InexactSystem {
     // neither does Solve for equations with radicals of the unknowns
     // (`Norm[{x, y} - c] == r`), which Wolfram solves another way.
     if !in_nsolve() && self.polynomial && !self.univariate {
-      crate::emit_message(
-        "Solve::ratnz: Solve was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.",
-      );
+      crate::emit_message(SOLVE_RATNZ);
     }
     solutions
   }
@@ -7519,9 +7514,7 @@ fn solve_real_exp_log_inexact(args: &[Expr]) -> Option<Expr> {
     ));
   }
   if !in_nsolve() {
-    crate::emit_message(
-      "Solve::ratnz: Solve was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.",
-    );
+    crate::emit_message(SOLVE_RATNZ);
   }
   Some(Expr::List(rules.into()))
 }
@@ -7568,9 +7561,7 @@ fn solve_bounded_inexact_transcendental(args: &[Expr]) -> Option<Expr> {
   let roots =
     try_nsolve_bracketed(&[Expr::List(parts.into()), args[1].clone()])?;
   if matches!(&roots, Expr::List(r) if !r.is_empty()) {
-    crate::emit_message(
-      "Solve::ratnz: Solve was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.",
-    );
+    crate::emit_message(SOLVE_RATNZ);
   }
   Some(roots)
 }
@@ -10742,6 +10733,23 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Expr::List(vars) if vars.len() == 1 => &vars[0],
         spec => spec,
       }
+      && let Some(exact) = super::solve_periodic::rationalized_periodic_equation(
+        &args[0], var, true,
+      )
+    {
+      let mut exact_args = args.to_vec();
+      exact_args[0] = exact;
+      let solved = solve_ast(&exact_args)?;
+      if !matches!(&solved, Expr::List(found) if found.is_empty()) {
+        crate::emit_message(SOLVE_RATNZ);
+      }
+      return crate::evaluator::evaluate_expr_to_expr(&call1("N", solved));
+    }
+    if dom == "Reals"
+      && let Expr::Identifier(var) = match &args[1] {
+        Expr::List(vars) if vars.len() == 1 => &vars[0],
+        spec => spec,
+      }
       && let Some(found) =
         super::solve_periodic::real_periodic_solutions(&args[0], var)
     {
@@ -10761,7 +10769,8 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
         };
         Expr::List(vec![rule_expr(id_expr(var), value)].into())
       });
-      return Ok(Expr::List(solutions.collect()));
+      let solutions = solutions.collect();
+      return Ok(Expr::List(super::solve_periodic::sorted(solutions).into()));
     }
     // Over the reals the solutions found are all there are: wolframscript
     // reports no use of inverse functions.

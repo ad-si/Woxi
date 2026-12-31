@@ -1008,9 +1008,19 @@ pub fn molecule_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some(graph) = graph_from_lists(atoms, bonds) {
         Ok(graph_to_expr(&graph))
       } else {
-        report_invalid_bond(atoms, bonds);
+        if !report_invalid_atom(atoms) {
+          report_invalid_bond(atoms, bonds);
+        }
         Ok(unevaluated("Molecule", args))
       }
+    }
+    // Atoms alone are written with no bonds.
+    [Expr::List(atoms)] => {
+      let none = Expr::List(Vec::new().into());
+      if report_invalid_atom(atoms) {
+        return Ok(unevaluated("Molecule", args));
+      }
+      Ok(call("Molecule", vec![args[0].clone(), none.clone(), none]))
     }
     // Nor does any other lone expression but an entity.
     [spec] if !matches!(spec, Expr::FunctionCall { name, .. } if name == "Entity") => {
@@ -1018,6 +1028,24 @@ pub fn molecule_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => Ok(unevaluated("Molecule", args)),
   }
+}
+
+/// The message about the first of `atoms` that is none; whether there is one.
+fn report_invalid_atom(atoms: &[Expr]) -> bool {
+  let invalid = |e: &&Expr| match e {
+    Expr::Integer(_) => false,
+    Expr::String(symbol) => !is_element_abbreviation(symbol),
+    Expr::FunctionCall { name, .. } => name != "Atom",
+    _ => true,
+  };
+  let Some(bad) = atoms.iter().find(invalid) else {
+    return false;
+  };
+  crate::emit_message(&crate::syntax::format_message_slots(
+    "Molecule::atom: {} is not a valid atom specification.",
+    &[bad],
+  ));
+  true
 }
 
 /// The message about the first bond that is none or joins missing atoms.

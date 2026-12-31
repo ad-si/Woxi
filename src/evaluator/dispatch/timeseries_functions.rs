@@ -46,10 +46,23 @@ pub(super) fn dispatch_timeseries_functions(
     | "StandardDeviation" | "Commonest"
       if args.len() == 1 =>
     {
-      let values = timeseries_ast::time_series_values(&args[0])?;
+      let values = timeseries_ast::time_series_values(&args[0])
+        .or_else(|| timeseries_ast::pooled_values(&args[0]))?;
       Some(crate::evaluator::evaluate_expr_to_expr(&call1(
         name, values,
       )))
+    }
+    "Skewness" | "Kurtosis" | "CentralMoment" | "Moment" | "Cumulant"
+    | "FactorialMoment" | "Quantile" | "Quartiles" | "InterquartileRange"
+    | "MeanDeviation" | "MedianDeviation" | "RootMeanSquare"
+    | "GeometricMean" | "HarmonicMean" | "TrimmedMean"
+      if !args.is_empty() =>
+    {
+      let mut of_values = args.to_vec();
+      of_values[0] = timeseries_ast::pooled_values(&args[0])?;
+      Some(crate::evaluator::evaluate_function_call_ast(
+        name, &of_values,
+      ))
     }
     // EventSeries[{{t, v}, …}] stays inert like TimeSeries; its property
     // queries are answered by the shared path handler.

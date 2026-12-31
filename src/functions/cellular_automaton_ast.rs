@@ -120,6 +120,15 @@ fn offset_blocks_init(init: &Expr) -> Option<Expr> {
 /// The legacy `CellularAutomaton[rule, init, t, {offt, offx, ...}]` form is
 /// rewritten to the three-argument one (see `legacy_offset_form`).
 pub fn cellular_automaton_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  cellular_automaton_with(args, None)
+}
+
+/// `CellularAutomaton` of `args`, whose initial condition stands for `given`,
+/// the one that messages name.
+fn cellular_automaton_with(
+  args: &[Expr],
+  given: Option<&Expr>,
+) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("CellularAutomaton", args));
 
   // A SparseArray init stands for the dense list of its cells, also as the
@@ -161,7 +170,14 @@ pub fn cellular_automaton_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     let mut new_args = args.to_vec();
     new_args[1] = init;
-    return cellular_automaton_ast(&new_args);
+    let result = cellular_automaton_with(&new_args, Some(&args[1]))?;
+    return if matches!(&result, Expr::FunctionCall { name, .. }
+      if name == "CellularAutomaton")
+    {
+      unevaluated()
+    } else {
+      Ok(result)
+    };
   }
 
   if args.len() == 3
@@ -244,7 +260,7 @@ pub fn cellular_automaton_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
-  if let Some(message) = init_message(&args[1], rule.colors, rule.two_d)
+  if let Some(message) = init_message(&args[1], given, rule.colors, rule.two_d)
     .or_else(|| steps_message(&args[2], if rule.two_d { 2 } else { 1 }))
   {
     crate::emit_message(&message);
@@ -667,7 +683,9 @@ fn legacy_offset_form(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     match parse_rule(&args[0]) {
       Ok(rule) => {
-        if let Some(message) = init_message(&args[1], rule.colors, rule.two_d) {
+        if let Some(message) =
+          init_message(&args[1], None, rule.colors, rule.two_d)
+        {
           crate::emit_message(&message);
           return unevaluated();
         }
@@ -771,7 +789,12 @@ struct RuleSpec {
 
 /// The message about an initial condition whose cells are not colors
 /// `0, …, k - 1`, or whose background is not made of them.
-fn init_message(init: &Expr, k: u128, two_d: bool) -> Option<String> {
+fn init_message(
+  init: &Expr,
+  given: Option<&Expr>,
+  k: u128,
+  two_d: bool,
+) -> Option<String> {
   let rank = if two_d { 2 } else { 1 };
   let largest = k.saturating_sub(1);
   let color = |e: &Expr| as_nonneg_int(e).is_some_and(|c| c <= largest);
@@ -810,7 +833,7 @@ fn init_message(init: &Expr, k: u128, two_d: bool) -> Option<String> {
       "CellularAutomaton::initn: The initial condition specification "
         .to_string(),
     ),
-    crate::syntax::MessagePiece::Expr(init),
+    crate::syntax::MessagePiece::Expr(given.unwrap_or(init)),
     crate::syntax::MessagePiece::Text(format!(
       " should be of the form aspec, {{aspec, bspec}} or {{{{{{aspec1, \
        off1}}, {{aspec2, off2}},... {{aspecn, offn}}}}, bspec}} (n > 0). Each \

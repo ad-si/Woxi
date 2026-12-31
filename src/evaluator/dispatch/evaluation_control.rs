@@ -1119,7 +1119,19 @@ pub fn dispatch_evaluation_control(
         .unwrap_or_else(|_| args[1].clone());
       let bounds = crate::evaluator::evaluate_expr_to_expr(&args[0])
         .unwrap_or_else(|_| args[0].clone());
-      return Some(Ok(call("CensoredDistribution", vec![bounds, dist])));
+      return Some(
+        crate::functions::math_ast::clipped_distribution(name, &bounds, &dist)
+          .unwrap_or_else(|| {
+            Ok(call("CensoredDistribution", vec![bounds, dist]))
+          }),
+      );
+    }
+    "TruncatedDistribution" if args.len() == 2 => {
+      if let Some(result) = crate::functions::math_ast::clipped_distribution(
+        name, &args[0], &args[1],
+      ) {
+        return Some(result);
+      }
     }
     // Names["pattern", opts] with IgnoreCase -> True | False and
     // ResolveContextAliases -> True | False.

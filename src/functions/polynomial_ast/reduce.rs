@@ -3039,6 +3039,20 @@ fn reduce_equation(
     operands: vec![lhs.clone(), rhs.clone()],
     operators: vec![ComparisonOp::Equal],
   };
+  if matches!(domain, None | Some("Reals"))
+    && let Some(exact) = super::solve_periodic::rationalized_periodic_equation(
+      &eq_expr,
+      var,
+      domain.is_some(),
+    )
+    && let Some((lhs, rhs)) = super::solve_periodic::sides(&exact)
+  {
+    let reduced = reduce_equation(&lhs, &rhs, var, domain)?;
+    if let Some(numeric) = numericized(reduced) {
+      crate::emit_message(RATNZ);
+      return Ok(numeric);
+    }
+  }
   let periodic = match domain {
     None => super::solve_periodic::periodic_solutions(&eq_expr, var),
     Some("Reals") => {

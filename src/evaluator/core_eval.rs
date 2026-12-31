@@ -5553,6 +5553,7 @@ fn evaluate_expr_to_expr_uncached(
       Ok(rule_delayed_expr(p, *replacement.clone()))
     }
     Expr::ReplaceAll { expr: e, rules } => {
+      let shown = crate::shown_message_count();
       let evaluated_expr = evaluate_expr_to_expr(e)?;
       let evaluated_rules = evaluate_expr_to_expr(rules)?;
       // Unwrap Dispatch[rules] → use inner rules
@@ -5589,11 +5590,25 @@ fn evaluate_expr_to_expr_uncached(
         Some(result) => result?,
         None => apply_replace_all_ast(&evaluated_expr, unwrapped)?,
       };
+      // What the expression has reported is not reported again by the parts
+      // that no rule changed.
+      if crate::shown_message_count() > shown {
+        let _settled = crate::SettledMessages::since(
+          shown,
+          &[evaluated_expr, evaluated_rules.clone()],
+        );
+        return evaluate_expr_to_expr(&result);
+      }
       Err(InterpreterError::TailCall(Box::new(result)))
     }
     Expr::ReplaceRepeated { expr: e, rules } => {
+      let shown = crate::shown_message_count();
       let evaluated_expr = evaluate_expr_to_expr(e)?;
       let evaluated_rules = evaluate_expr_to_expr(rules)?;
+      let _settled = crate::SettledMessages::since(
+        shown,
+        std::slice::from_ref(&evaluated_expr),
+      );
       // Unwrap Dispatch[rules] → use inner rules
       let unwrapped =
         if let Expr::FunctionCall { name, args } = &evaluated_rules {
@@ -5997,7 +6012,11 @@ fn evaluate_expr_to_expr_uncached(
             }
             // An atom has no parts — except part 0, its head:
             // `{k}[[1, 0]]` is `Symbol`.
+            // A span of one is reported by the extraction (`Part::take`).
+            let span_of_atom = part_extraction::is_part_atom(&result)
+              && matches!(idx, Expr::FunctionCall { name, .. } if name == "Span");
             if part_extraction::is_part_atom(&result)
+              && !span_of_atom
               && !matches!(idx, Expr::Integer(0))
             {
               part_too_deep = true;
@@ -6015,6 +6034,7 @@ fn evaluate_expr_to_expr_uncached(
             };
             if part_extraction::part_failed(&result, &taken, idx) {
               part_too_deep = true;
+              failure_reported |= span_of_atom;
             } else if head_holds_arguments(&result) {
               lifted_from_held = true;
             }

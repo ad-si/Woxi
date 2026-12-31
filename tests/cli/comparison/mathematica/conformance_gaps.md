@@ -17727,3 +17727,41 @@ Found with seed 1136:
 - `D` of an invalid `SeriesData` differentiates its arguments.
 - `PolyhedronData::notdef` is missing for an invalid annotation, and
   `MultinormalDistribution::vrprm` for parameters that are no lists.
+
+Found with seed 1137:
+
+- Statistics (`Mean`, `Variance`, `Skewness`, …) of a `TimeSeries` or
+  `EventSeries` of integers are exact rather than machine numbers. The same
+  goes for `TemporalData[{1, 2, 5}, {0, 1, 2}]`, which reports
+  `TemporalData::tpspc` in Wolfram.
+- `Skewness` of a constant series is not `Missing[ArithmeticException]`.
+- `Reduce` and `Solve` over `Reals` give `Tan[x] == c` with period `Pi` rather
+  than `2 Pi`, `Sin[x]^2 == a` lacks its conditions, and
+  `Sin[x] Cos[x] == 0` states `Element[C[1], Integers]` twice.
+- `Solve[Sin[x]^2 == 0.5, x]` is off in the last digit.
+- `6 : x_` and `f[x] : 2` are accepted, a syntax error in Wolfram, where a
+  pattern name or a pattern is needed on the left.
+- `Series[0^t, {t, 0, 2}]` and `Blend["Rainbow"]` differ.
+- `FourierCosCoefficient` and `FourierSinCoefficient` of `Sqrt[t]`, `Log[t]`,
+  `1/(1 + t)`, and of `Abs[t]` or `E^t` with a symbolic order have another form
+  or stay, and so does `FourierCoefficient[Abs[t], t, n]`.
+- `Integrate[x^m Cos[a/x + b], x]` stays for `m < -2` and for fractions as in
+  `Cos[1/(2 x)]`, and has another form for shifts such as `Pi/3` or a sum
+  for `a`. The definite integral keeps no common factor.
+- `Integrate[Cos[3/x + 1]/x^2, x]` keeps `1 + 3/x` rather than `(3 + x)/x`.
+- `Sum[k^2 x^k, {k, 1/2, Infinity}]`, `Sum[(1/x)^n/n!, {n, 6, Infinity, 2}]`
+  and `Product[k, {k, 1/2, n}]` have another form.
+- `SingularValueDecomposition` of a complex machine matrix stays.
+- `SmithDecomposition` chooses other unimodular matrices.
+- `FindMinimum[x, y]` and its relatives report `nrnum` twice rather than three
+  times, and `NMinimize[x, y]` reports `nnum` once.
+- `Query[Mean, Mean][{1, 2, 3}]` is not `Mean[{}]`.
+- `Limit[Sqrt[x] Log[x], x -> -2]` keeps its factor `I` in front.
+- `Mean` of `JohnsonDistribution["SU", …]` has another form.
+- `InterpolatingFunctionDomain` evaluates without its package.
+- `ToCharacterCode["A", "foo"]` ignores an unknown encoding.
+- `Reverse[x[[1]]]` and `Sort[x[[1]]]` lack the message about the new part,
+  and `f[a, b][[0, All]]` lacks `Symbol::argx`.
+- `ToString[{NumberForm[1.5, {1.5, 2.5}]}]` keeps the wrapper in the list.
+- `Molecule[{"D"}]` reports an invalid atom.
+- `MeanGraphDistance[g, a -> b]` treats the option differently.

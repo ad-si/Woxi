@@ -62,7 +62,11 @@ pub fn find_shortest_tour_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let positional = &args[..max_positional];
   let options = &args[max_positional..];
-  if let Some(result) = graph_tour(&positional[0], positional.len() == 1) {
+  let ends = match positional {
+    [_, from, to] => Some((from, to)),
+    _ => None,
+  };
+  if let Some(result) = graph_tour(&positional[0], ends, &call_expr) {
     return Ok(result);
   }
   let Expr::List(points) = &positional[0] else {
@@ -151,11 +155,15 @@ const GRAPH_TOUR_NODE_LIMIT: u64 = 20_000_000;
 /// graph's edges and visits every vertex once, as `{cost, {v1, …, v1}}`
 /// (edge weights from `EdgeWeight`, default 1), or `{}` when the graph has
 /// no such tour. Returns `None` when `graph` is not a graph.
-fn graph_tour(graph: &Expr, single: bool) -> Option<Expr> {
+fn graph_tour(
+  graph: &Expr,
+  ends: Option<(&Expr, &Expr)>,
+  held: &Expr,
+) -> Option<Expr> {
   let Expr::FunctionCall { name, args: gargs } = graph else {
     return None;
   };
-  if !single || (name != "Graph" && name != "Graph3D") {
+  if name != "Graph" && name != "Graph3D" {
     return None;
   }
   // Graph3D[Graph[…]] wraps a plain graph; Graph3D[vertices, edges, …] has
@@ -164,7 +172,7 @@ fn graph_tour(graph: &Expr, single: bool) -> Option<Expr> {
     && let [inner @ Expr::FunctionCall { name: n, .. }] = gargs.as_slice()
     && n == "Graph"
   {
-    return graph_tour(inner, true);
+    return graph_tour(inner, ends, held);
   }
   let (vertices, edges) = crate::functions::graph::fc_parse_input(graph)?;
   let n = vertices.len();
@@ -228,13 +236,60 @@ fn graph_tour(graph: &Expr, single: bool) -> Option<Expr> {
     }
   }
 
+  if edges.iter().any(|e| {
+    crate::functions::graph::edge_endpoints(e).is_some_and(|(_, _, d)| d)
+  }) {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "FindShortestTour::ngen: The generalized {} is not implemented.",
+      &[held],
+    ));
+    return Some(held.clone());
+  }
+  // A path through all vertices, which are given by their positions.
+  if let Some((from, to)) = ends {
+    let (Some(&s), Some(&t)) = (rank.get(&key(from)), rank.get(&key(to)))
+    else {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "FindShortestTour::inv: The argument {} in {} is not a valid vertex.",
+        &[from, held],
+      ));
+      return Some(held.clone());
+    };
+    if s != t {
+      let none = || Some(Expr::List(Vec::new().into()));
+      if n > EXACT_MAX {
+        return None;
+      }
+      // (Read from its end, the path found has the lowest vertices first.)
+      let mut order = open_path(&cost, t, s);
+      order.reverse();
+      let mut legs = Vec::with_capacity(n);
+      for step in order.windows(2) {
+        match &exact[step[0]][step[1]] {
+          Some(leg) => legs.push(leg.clone()),
+          None => return none(),
+        }
+      }
+      if order.len() < n {
+        return none();
+      }
+      let total = evaluate_expr_to_expr(&crate::helpers::plus(legs)).ok()?;
+      let path = order
+        .iter()
+        .map(|&i| Expr::Integer(i as i128 + 1))
+        .collect();
+      return Some(Expr::List(vec![total, Expr::List(path)].into()));
+    }
+  }
+
   let order = min_cost_cycle(&cost);
   let Some(mut order) = order else {
     return Some(Expr::List(Vec::new().into()));
   };
   // Of the two directions the one whose second stop has the higher index is
   // reported, as for point sets.
-  if n > 2 && order[1] < order[n - 1] {
+  // (A tour from a given vertex runs the other way.)
+  if n > 2 && (order[1] < order[n - 1]) != ends.is_some() {
     let rev_ok = (1..n).all(|k| {
       let (a, b) = (order[(n - k) % n], order[n - k - 1]);
       cost[a][b].is_finite()
@@ -242,6 +297,11 @@ fn graph_tour(graph: &Expr, single: bool) -> Option<Expr> {
     if rev_ok {
       order[1..].reverse();
     }
+  }
+  if let Some(&start) = ends.and_then(|(from, _)| rank.get(&key(from)))
+    && let Some(at) = order.iter().position(|&v| v == start)
+  {
+    order.rotate_left(at);
   }
   let mut legs = Vec::with_capacity(n);
   for k in 0..n {

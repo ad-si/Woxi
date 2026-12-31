@@ -18431,12 +18431,10 @@ pub fn singular_value_list_with_tolerance(
       _ => return Ok(unevaluated(args)),
     };
     for entry in cols {
-      if try_eval_to_f64(entry).is_none() {
+      if !crate::functions::predicate_ast::is_numeric_q(entry) {
         return Ok(unevaluated(args));
       }
-      if matches!(entry, Expr::Real(_)) {
-        has_real = true;
-      }
+      has_real |= crate::syntax::contains_inexact(entry);
     }
   }
   let nrows = rows.len();
@@ -18510,6 +18508,48 @@ pub fn singular_value_list_with_tolerance(
       _ => None,
     })
     .collect();
+  // A complex machine matrix `a + b I` has those of `{{a, -b}, {b, a}}`, each
+  // of which appears twice there.
+  let complex = matrix.as_deref().filter(|_| has_real).and_then(|m| {
+    m.iter()
+      .map(|row| {
+        row
+          .iter()
+          .map(crate::functions::math_ast::try_extract_complex_f64)
+          .collect::<Option<Vec<(f64, f64)>>>()
+      })
+      .collect::<Option<Vec<_>>>()
+      .filter(|m| m.iter().flatten().any(|(_, im)| *im != 0.0))
+  });
+  if let Some(m) = complex {
+    let half = |first: fn(&(f64, f64)) -> f64,
+                second: fn(&(f64, f64)) -> f64| {
+      m.iter()
+        .map(|row| row.iter().map(first).chain(row.iter().map(second)))
+        .map(Iterator::collect::<Vec<f64>>)
+        .collect::<Vec<_>>()
+    };
+    let mut doubled = half(|z| z.0, |z| -z.1);
+    doubled.extend(half(|z| z.1, |z| z.0));
+    if let Some((_, sigma, _)) = jacobi_svd_with_tolerance(
+      &doubled,
+      rel_tol.unwrap_or(100.0 * f64::EPSILON),
+    ) {
+      let mut values: Vec<f64> =
+        (0..2 * nrows.min(ncols)).map(|i| sigma[i][i]).collect();
+      values.sort_by(|a, b| b.total_cmp(a));
+      let cutoff = rel_tol.map_or(0.0, |t| t * values[0]);
+      let values = values
+        .into_iter()
+        .step_by(2)
+        .map(|s| {
+          let zero = s <= 0.0 || s < cutoff;
+          (Expr::Real(if zero { 0.0 } else { s }), zero)
+        })
+        .collect();
+      return Ok(take_values(values).unwrap_or_else(|| unevaluated(args)));
+    }
+  }
   if has_real
     && let Some(a) = matrix.as_deref().and_then(machine_real_matrix)
     && let Some((_, sigma, _)) =

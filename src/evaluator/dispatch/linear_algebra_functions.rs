@@ -3048,6 +3048,17 @@ pub fn dispatch_linear_algebra_functions(
           },
           None => (Expr::Integer(0), Expr::Integer(1)),
         };
+        let number = crate::functions::math_ast::try_eval_to_f64;
+        if crate::evaluator::expr_equal(&min_i, &max_i)
+          || number(&min_i).is_some() && number(&min_i) == number(&max_i)
+        {
+          let target = Expr::List(vec![ymin_i, ymax_i].into());
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "RescalingTransform::smap: Cannot map zero range {} to {}.",
+            &[&src[i], &target],
+          ));
+          return Some(Ok(unevaluated("RescalingTransform", args)));
+        }
         // scale = (ymax - ymin)/(max - min)
         let num = call("Subtract", vec![ymax_i.clone(), ymin_i.clone()]);
         let den = call("Subtract", vec![max_i.clone(), min_i.clone()]);

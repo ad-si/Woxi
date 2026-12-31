@@ -107,6 +107,7 @@ pub(crate) mod integrate_constant_base;
 pub mod integrate_exponential_integrals;
 pub mod integrate_kernels;
 pub mod integrate_poles;
+mod integrate_reciprocal_waves;
 pub mod integrate_refusals;
 pub mod integrate_singular;
 pub mod integrate_special;

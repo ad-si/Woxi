@@ -251,7 +251,7 @@ fn inverse_values(
 }
 
 /// Sort `values` canonically and drop repeated ones.
-fn sorted(values: Vec<Expr>) -> Vec<Expr> {
+pub(super) fn sorted(values: Vec<Expr>) -> Vec<Expr> {
   let sorted = crate::evaluator::evaluate_function_call_ast(
     "Sort",
     &[Expr::List(values.clone().into())],
@@ -417,6 +417,44 @@ fn roots_of(polynomial: &Expr, unknown: &Expr) -> Option<Vec<Expr>> {
     }
   }
   Some(roots)
+}
+
+/// The roots of a polynomial, the rational ones first and in order, then
+/// those of its other factors, factor by factor.
+fn roots_by_factor(polynomial: &Expr, unknown: &Expr) -> Option<Vec<Expr>> {
+  let roots = roots_of(polynomial, unknown)?;
+  let Expr::List(ref factors) =
+    eval(&call("FactorList", vec![polynomial.clone()]))?
+  else {
+    return Some(roots);
+  };
+  let mut ordered = Vec::new();
+  let mut others = Vec::new();
+  for factor in factors {
+    let Expr::List(pair) = factor else {
+      return Some(roots);
+    };
+    let base = pair.first()?;
+    if !contains_var(base, &expr_to_string(unknown)) {
+      continue;
+    }
+    match roots_of(base, unknown)?.as_slice() {
+      [root] => ordered.push(root.clone()),
+      own => others.extend(own.to_vec()),
+    }
+  }
+  if ordered.iter().any(|r| try_eval_to_f64(r).is_none())
+    || ordered.len() + others.len() != roots.len()
+  {
+    return Some(roots);
+  }
+  ordered.sort_by(|a, b| {
+    try_eval_to_f64(a)
+      .partial_cmp(&try_eval_to_f64(b))
+      .unwrap_or(std::cmp::Ordering::Equal)
+  });
+  ordered.extend(others);
+  Some(ordered)
 }
 
 /// How a factor depends on the unknown: on the functions `heads` of one
@@ -806,6 +844,87 @@ pub(super) fn periodic_solutions(
   })
 }
 
+/// The real solutions of an equation in one sine or cosine that holds for
+/// some numbers as its values, in the order of these numbers as the roots of
+/// a polynomial; those beyond -1 and 1 are none.
+fn real_values_of_waves(equation: &Expr, var: &str) -> Option<Vec<Expr>> {
+  let mut wave: Option<(String, Expr, FunctionPolynomial)> = None;
+  let mut product = Vec::new();
+  for factor in factors_of(equation, var)? {
+    let function = FunctionPolynomial::of(&factor, var)?;
+    let (head, symbol, polynomial) = function.in_one_function()?;
+    if !matches!(head.as_str(), "Sin" | "Cos")
+      || !contains_var(&polynomial, &expr_to_string(&symbol))
+      || wave.as_ref().is_some_and(|(h, _, f)| {
+        *h != head || !same(&f.argument, &function.argument)
+      })
+    {
+      return None;
+    }
+    product.push(polynomial);
+    wave.get_or_insert((head, symbol, function));
+  }
+  let (head, symbol, function) = wave?;
+  let roots = roots_by_factor(&eval(&times(product))?, &symbol)?;
+  if roots.len() < 2
+    || !roots
+      .iter()
+      .all(crate::functions::predicate_ast::is_numeric_q)
+  {
+    return None;
+  }
+  let mut values: Vec<Expr> = Vec::new();
+  for root in roots {
+    // (A complex number is no value of a real sine either.)
+    match try_eval_to_f64(&root) {
+      Some(value) if value.abs() <= 1.0 => {}
+      Some(_) => continue,
+      None => {
+        crate::functions::math_ast::try_extract_complex_f64(&root)?;
+        continue;
+      }
+    }
+    let (at, period) = inverse_values(&head, &root, &mut Vec::new())?;
+    values.extend(solve_argument(
+      &function.argument,
+      with_period(at, &period),
+      var,
+    )?);
+  }
+  Some(values)
+}
+
+/// An equation in circular functions of `var` with machine numbers, with
+/// these made exact: wolframscript solves that one and turns the solutions
+/// into numbers (`ratnz`).
+pub(super) fn rationalized_periodic_equation(
+  equation: &Expr,
+  var: &str,
+  over_reals: bool,
+) -> Option<Expr> {
+  if !contains_inexact_real(equation) {
+    return None;
+  }
+  let exact = eval(&call(
+    "Rationalize",
+    vec![equation.clone(), Expr::Integer(0)],
+  ))?;
+  if contains_inexact_real(&exact) {
+    return None;
+  }
+  let circular = factors_of(&exact, var)?.iter().all(|f| {
+    FunctionPolynomial::of(f, var).is_some_and(|p| {
+      !p.heads.is_empty() && !p.heads.iter().any(|h| h.ends_with('h'))
+    })
+  });
+  let found = if over_reals {
+    real_periodic_solutions(&exact, var)
+  } else {
+    periodic_solutions(&exact, var)
+  };
+  (circular && found.is_some()).then_some(exact)
+}
+
 /// The solutions over the reals of an equation linear in one circular or
 /// hyperbolic function, with the bounds the parameters have to keep:
 /// `-1 <= c <= 1` for `Sin[x] == c`. The hyperbolic functions have no real
@@ -816,6 +935,13 @@ pub(super) fn real_periodic_solutions(
 ) -> Option<PeriodicSolutions> {
   if contains_inexact_real(equation) {
     return None;
+  }
+  if let Some(values) = real_values_of_waves(equation, var) {
+    return Some(PeriodicSolutions {
+      values,
+      conditions: Vec::new(),
+      identity: None,
+    });
   }
   let [factor] = &factors_of(equation, var)?[..] else {
     return None;

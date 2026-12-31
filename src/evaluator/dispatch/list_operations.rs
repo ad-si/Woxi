@@ -7680,7 +7680,13 @@ pub fn dispatch_list_operations(
     "ArrayComponents" if !args.is_empty() && args.len() <= 3 => {
       return Some(list_helpers_ast::array_components_ast(args));
     }
-    "TensorRank" if args.len() == 1 => {
+    // (The second argument holds assumptions about symbols.)
+    "TensorRank"
+      if args.len() == 1
+        || args.len() == 2
+          && (matches!(&args[1], Expr::List(a) if a.is_empty())
+            || super::split_trailing_options(args).1.len() == 1) =>
+    {
       report_ragged_array(name, &args[0]);
       return Some(list_helpers_ast::tensor_rank_ast(&args[0]));
     }
@@ -9946,13 +9952,15 @@ pub fn dispatch_list_operations(
         && let Expr::List(items) = &args[0]
         && items.iter().all(|item| {
           use crate::evaluator::pattern_matching::is_number;
+          let is_point = |p: &Expr| {
+            is_number(p)
+              || crate::functions::math_ast::expr_to_rational(p).is_some()
+              || crate::functions::math_ast::try_extract_complex_exact(p)
+                .is_some()
+          };
           match item {
-            Expr::List(points) => points.iter().all(|p| {
-              is_number(p)
-                || matches!(p, Expr::Identifier(i) if i == "I")
-                || crate::functions::math_ast::expr_to_rational(p).is_some()
-            }),
-            point => is_number(point),
+            Expr::List(points) => points.iter().all(is_point),
+            point => is_point(point),
           }
         })
       {

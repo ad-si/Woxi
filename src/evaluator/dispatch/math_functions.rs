@@ -1976,6 +1976,46 @@ pub fn dispatch_math_functions(
     }
     // 1/Gamma[a] vanishes at the poles of Gamma, and an empty range has no
     // mass.
+    // The tail from the pole at 0 of a negative order is infinite.
+    "GammaRegularized"
+      if args.len() == 2
+        && matches!(&args[1], Expr::Integer(0))
+        && !matches!(&args[0], Expr::Integer(0))
+        && crate::functions::math_ast::is_concrete_number(&args[0])
+        && crate::functions::math_ast::try_eval_to_f64(&args[0])
+          .is_some_and(|a| a < 0.0) =>
+    {
+      return Some(Ok(id_expr("ComplexInfinity")));
+    }
+    // All of a negative integer order lies at 0.
+    "GammaRegularized"
+      if args.len() == 3
+        && matches!(&args[0], Expr::Integer(a) if *a < 0)
+        && crate::functions::math_ast::try_eval_to_f64(&args[1])
+          .is_some_and(|z| z == 0.0)
+        && !crate::functions::math_ast::try_eval_to_f64(&args[2])
+          .is_some_and(|z| z == 0.0) =>
+    {
+      return Some(Ok(
+        if matches!(&args[2], Expr::Identifier(s) if s == "Infinity") {
+          id_expr("ComplexInfinity")
+        } else if args[1..].iter().any(crate::syntax::contains_inexact) {
+          Expr::Real(1.0)
+        } else {
+          Expr::Integer(1)
+        },
+      ));
+    }
+    "GammaRegularized"
+      if args.len() == 3
+        && matches!(&args[1], Expr::Integer(0))
+        && matches!(&args[2], Expr::Identifier(s) if s == "Infinity")
+        && crate::functions::math_ast::is_concrete_number(&args[0])
+        && crate::functions::math_ast::try_eval_to_f64(&args[0])
+          .is_some_and(|a| a > 0.0) =>
+    {
+      return Some(Ok(Expr::Integer(1)));
+    }
     "GammaRegularized"
       if (args.len() == 3 || args.len() == 2)
         && matches!(&args[0], Expr::Integer(a) if *a <= 0)
@@ -5434,6 +5474,41 @@ crate::syntax::MessagePiece::Text("].".to_string()),
     // EulerAngles[m] / EulerAngles[m, {a, b, c}]: angles {α, β, γ} with
     // m == EulerMatrix[{α, β, γ}, {a, b, c}] (default {3, 2, 3}).
     "EulerAngles" if args.len() == 1 || args.len() == 2 => {
+      let is_axes = |e: &Expr| {
+        matches!(e, Expr::List(axes) if axes.len() == 3
+          && axes.iter().all(|a| matches!(a, Expr::Integer(1..=3)))
+          && !crate::evaluator::expr_equal(&axes[0], &axes[1])
+          && !crate::evaluator::expr_equal(&axes[1], &axes[2]))
+      };
+      if let Expr::List(rows) = &args[0]
+        && rows.iter().all(|r| matches!(r, Expr::List(_)))
+        && (rows.len() != 3
+          || !rows
+            .iter()
+            .all(|r| matches!(r, Expr::List(cells) if cells.len() == 3)))
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "EulerAngles::rotm: {} is not a 3 x 3 rotation matrix.",
+          &[&args[0]],
+        ));
+        return Some(Ok(unevaluated("EulerAngles", args)));
+      }
+      let numeric = matches!(&args[0], Expr::List(rows)
+        if rows.iter().all(|r| matches!(r, Expr::List(cells)
+          if cells.iter().all(crate::functions::predicate_ast::is_numeric_q))));
+      if numeric
+        && let Some(axes) = args.get(1)
+        && !is_axes(axes)
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "EulerAngles::rind: The rotation axis indices {} should be one of \
+           {1, 2, 1}, {1, 3, 1}, {2, 1, 2}, {2, 3, 2}, {3, 1, 3}, {3, 2, 3}, \
+           {1, 2, 3}, {1, 3, 2}, {2, 1, 3}, {2, 3, 1}, {3, 1, 2} or \
+           {3, 2, 1}.",
+          &[axes],
+        ));
+        return Some(Ok(unevaluated("EulerAngles", args)));
+      }
       let seq = match args.get(1) {
         None => [3usize, 2, 3],
         Some(Expr::List(axes)) if axes.len() == 3 => {

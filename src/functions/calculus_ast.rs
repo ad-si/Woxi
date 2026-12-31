@@ -788,8 +788,19 @@ pub(crate) fn is_invalid_calculus_variable(e: &Expr) -> bool {
     ),
     Expr::FunctionCall { name, .. } => matches!(
       name.as_str(),
-      "Plus" | "Minus" | "Times" | "Divide" | "Power" | "Rational"
+      "Plus"
+        | "Minus"
+        | "Times"
+        | "Divide"
+        | "Power"
+        | "Rational"
+        | "Graph"
+        | "Tree"
+        | "SparseArray"
+        | "NumericArray"
+        | "Quantity"
     ),
+    Expr::Image { .. } | Expr::Association(_) => true,
     _ => false,
   }
 }
@@ -1390,6 +1401,8 @@ fn invalid_integration_spec(spec: &Expr) -> bool {
             | "And"
             | "Or"
             | "Not"
+            | "Graph"
+            | "Tree"
         ) =>
       {
         true
@@ -3048,6 +3061,14 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Some(result) = integral_of_reciprocal_log(f, var)
   {
     return crate::evaluator::evaluate_expr_to_expr(&result);
+  }
+  if let [f, Expr::Identifier(var)] = args
+    && let Some(result) =
+      crate::functions::integrate_reciprocal_waves::integrate_reciprocal_wave(
+        f, var,
+      )
+  {
+    return Ok(result);
   }
   let _nesting = crate::functions::integrate_refusals::Nesting::enter();
   if args.len() < 2 {

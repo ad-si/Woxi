@@ -223,6 +223,9 @@ fn peak_parameter(
 ) -> Option<(f64, f64)> {
   let value = |e: &Expr| {
     if value_must_be_non_negative {
+      if matches!(e, Expr::Identifier(s) if s == "Infinity") {
+        return Some(f64::INFINITY);
+      }
       non_negative_real(e)
     } else {
       crate::functions::math_ast::try_eval_to_f64(e)
