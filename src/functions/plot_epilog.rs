@@ -650,6 +650,16 @@ fn apply_directive(expr: &Expr, style: &mut EpilogStyle) -> bool {
           style,
         );
       }
+      // A font option in a primitive list (`{FontSize -> 15, Text[…]}`)
+      // styles the text primitives after it, as in a plain `Graphics`.
+      Expr::Identifier(k)
+        if matches!(
+          k.as_str(),
+          "FontSize" | "FontWeight" | "FontSlant" | "FontColor"
+        ) =>
+      {
+        apply_font_directive(expr, style);
+      }
       _ => return false,
     },
     Expr::FunctionCall { name, args } => match name.as_str() {

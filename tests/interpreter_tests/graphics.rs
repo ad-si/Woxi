@@ -83513,6 +83513,31 @@ mod list_plot_markers_and_epilog {
     assert!(cc.contains("font-size=\"100\""), "{cc}");
   }
 
+  /// A font option given as a bare rule in the epilog's primitive list
+  /// (`{FontSize -> 15, Text[…]}`) styles the texts after it within that
+  /// list, as in a plain `Graphics`, but not the texts before it or
+  /// outside the list.
+  #[test]
+  fn epilog_font_rules_in_primitive_list_style_later_texts() {
+    clear_state();
+    let svg = export_svg(
+      "Plot[x, {x, 0, 1}, Epilog -> {\
+       Text[\"aa\", {0.2, 0.5}], \
+       {FontSize -> 15, FontWeight -> Bold, \
+        Text[Style[\"bb\", Italic], {0.5, 0.5}]}, \
+       Text[\"cc\", {0.8, 0.5}]}]",
+    );
+    let aa = epilog_text_tag(&svg, "aa");
+    assert!(aa.contains("font-size=\"100\""), "{aa}");
+    let bb = epilog_text_tag(&svg, "bb");
+    assert!(bb.contains("font-size=\"150\""), "{bb}");
+    assert!(bb.contains("font-weight=\"bold\""), "{bb}");
+    assert!(bb.contains("font-style=\"italic\""), "{bb}");
+    let cc = epilog_text_tag(&svg, "cc");
+    assert!(cc.contains("font-size=\"100\""), "{cc}");
+    assert!(!cc.contains("font-weight"), "{cc}");
+  }
+
   /// An unstyled epilog `Text` is set at the same 10 points as the tick
   /// labels and as a `Text` in plain `Graphics`, also in a parametric plot
   /// with an explicit image size and padding, and when its label is placed
