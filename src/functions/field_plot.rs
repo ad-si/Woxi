@@ -6499,6 +6499,7 @@ fn contour_plot_equations(
           layer: 0,
           continues_previous: false,
           arrowheads: None,
+          edge_form: None,
           color_function: None,
         });
       }

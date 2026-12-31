@@ -349,6 +349,10 @@ pub struct PlotSeriesData {
   /// a directive of the curve, so `plot /. Line -> Arrow` draws the heads
   /// it asks for (several evenly spaced ones for a list of sizes).
   pub arrowheads: Option<Expr>,
+  /// `EdgeForm[…]` from `PlotStyle`: the plot expression keeps it as a
+  /// directive of the curve, so `plot /. Line -> Polygon` outlines the
+  /// filled shape with it.
+  pub edge_form: Option<Expr>,
   /// The y range of the plot that sampled this series, set once `Show` has
   /// merged the series into another plot's source (`None` = the range of
   /// the source it sits in). A curve is cut at the range of its own plot,

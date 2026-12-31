@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `EdgeForm[…]` in a plot's `PlotStyle` is kept as a directive of the curve,
+    so a curve turned into a filled shape with `plot /. Line -> Polygon` is
+    outlined by it. It used to be dropped, leaving the shape without an edge.
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)

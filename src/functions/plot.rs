@@ -4725,6 +4725,9 @@ pub(crate) struct SeriesStyle {
   /// `Arrowheads[spec]`'s argument: the heads an axis styled by it
   /// (`AxesStyle -> Arrowheads[…]`) carries.
   pub arrowheads: Option<Expr>,
+  /// `EdgeForm[…]`: the edge style a curve turned into a polygon
+  /// (`plot /. Line -> Polygon`) is outlined with.
+  pub edge_form: Option<Expr>,
   /// The series continues the line of the series before it (a later
   /// `ColorFunction` run of the same curve; see
   /// `PlotSeriesData::continues_previous`).
@@ -4750,6 +4753,9 @@ impl SeriesStyle {
     }
     if self.opacity.is_some() {
       style.opacity = self.opacity;
+    }
+    if self.edge_form.is_some() {
+      style.edge_form.clone_from(&self.edge_form);
     }
     style
   }
@@ -10855,6 +10861,9 @@ pub(crate) fn build_plot_source(
         arrowheads: plot_style
           .get(i % plot_style.len().max(1))
           .and_then(|s| s.arrowheads.clone()),
+        edge_form: plot_style
+          .get(i % plot_style.len().max(1))
+          .and_then(|s| s.edge_form.clone()),
       }
     })
     .collect();
@@ -11025,6 +11034,12 @@ pub(crate) fn collapse_style_for_single_series(
     }
     if style.opacity.is_some() {
       merged.opacity = style.opacity;
+    }
+    if style.arrowheads.is_some() {
+      merged.arrowheads.clone_from(&style.arrowheads);
+    }
+    if style.edge_form.is_some() {
+      merged.edge_form.clone_from(&style.edge_form);
     }
   }
   vec![merged]
@@ -11652,6 +11667,7 @@ fn merged_plot_source_options(
       opacity: s.opacity,
       continues_previous: s.continues_previous,
       arrowheads: s.arrowheads.clone(),
+      edge_form: s.edge_form.clone(),
       ..SeriesStyle::default()
     })
     .collect();
@@ -11793,6 +11809,7 @@ pub(crate) fn line_legend_plot_source(
         continues_previous: false,
         color_function: None,
         arrowheads: None,
+        edge_form: None,
       }
     })
     .collect();
@@ -16812,6 +16829,7 @@ pub(crate) fn histogram_plot_source(
       continues_previous: false,
       color_function: None,
       arrowheads: None,
+      edge_form: None,
     });
   }
 
@@ -18335,6 +18353,12 @@ pub(crate) fn apply_style_directive(expr: &Expr, style: &mut SeriesStyle) {
       "Arrowheads" if args.len() == 1 => {
         style.arrowheads = Some(args[0].clone());
       }
+      "EdgeForm" => {
+        style.edge_form = Some(
+          crate::evaluator::evaluate_expr_to_expr(expr)
+            .unwrap_or_else(|_| expr.clone()),
+        );
+      }
       // `Opacity[a]` fades the curve; `Opacity[a, color]` also sets its color.
       "Opacity" if !args.is_empty() => {
         if let Some(a) = try_eval_to_f64(&args[0]) {
@@ -19314,6 +19338,7 @@ pub(crate) fn parse_plot_style(replacement: &Expr) -> Vec<SeriesStyle> {
       || style.dashing.is_some()
       || style.shadow.is_some()
       || style.opacity.is_some()
+      || style.edge_form.is_some()
     {
       vec![style]
     } else {

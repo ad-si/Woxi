@@ -1097,6 +1097,9 @@ pub fn graphics_symbolic_form(expr: &Expr) -> Option<Expr> {
           if let Some(spec) = &s.arrowheads {
             style.push(call1("Arrowheads", spec.clone()));
           }
+          if let Some(edge) = &s.edge_form {
+            style.push(edge.clone());
+          }
         }
         // One `Directive`, as in Wolfram's plot primitives, so the line
         // stays the second element of its group.
