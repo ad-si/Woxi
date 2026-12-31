@@ -12339,7 +12339,10 @@ fn scatter_overlay_primitives(
   // A `PlotMarkers` series draws its glyph at every point instead of a dot.
   if let Some(marker) = &series.marker {
     crate::functions::graphics::push_marker_primitives(
-      &mut prims, marker, &finite,
+      &mut prims,
+      marker,
+      &finite,
+      &series_color_expr(series),
     );
     if series.opacity.is_some() {
       prims.push(call1("Opacity", Expr::Real(1.0)));

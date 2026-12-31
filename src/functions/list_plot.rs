@@ -4560,6 +4560,7 @@ pub fn discrete_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                 &mut marker_prims,
                 marker,
                 &[p],
+                &rgb_expr(c),
               );
             }
           }
@@ -4567,6 +4568,7 @@ pub fn discrete_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             &mut marker_prims,
             marker,
             points,
+            &color,
           ),
         }
         items.push(Expr::List(marker_prims.into()));
