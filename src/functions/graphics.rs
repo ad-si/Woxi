@@ -4443,6 +4443,58 @@ fn filled_curve_segment_paths(
   Some(paths)
 }
 
+/// Whether every segment of a compact curve spec is one
+/// `filled_curve_segment_paths` draws: a polyline, or a single Bezier curve
+/// of degree 1 to 3 (which counts its start point in the first segment of a
+/// component only).
+pub(crate) fn curve_segments_are_supported(segments: &Expr) -> bool {
+  let Expr::List(components) = segments else {
+    return false;
+  };
+  !components.is_empty()
+    && components.iter().all(|component| {
+      let Expr::List(specs) = component else {
+        return false;
+      };
+      !specs.is_empty()
+        && specs.iter().enumerate().all(|(i, spec)| {
+          let Expr::List(parts) = spec else {
+            return false;
+          };
+          let first = i128::from(i == 0);
+          match parts.as_slice() {
+            [Expr::Integer(0), Expr::Integer(n), ..]
+            | [Expr::Integer(1), Expr::Integer(n), Expr::Integer(1)] => {
+              *n > first
+            }
+            [Expr::Integer(1), Expr::Integer(n), Expr::Integer(d @ 2..=3)] => {
+              *n == *d + first
+            }
+            _ => false,
+          }
+        })
+    })
+}
+
+/// Whether `CurveClosed` closes component `index` of a curve: `True` (or
+/// `1`, as the box form writes it) for all of them, a list for each its own.
+fn curve_is_closed(options: &[Expr], index: usize) -> bool {
+  let on = |e: &Expr| match e {
+    Expr::Identifier(b) => b == "True",
+    Expr::Integer(n) => *n == 1,
+    _ => false,
+  };
+  options.iter().any(|o| {
+    option_name_value(o).is_some_and(|(name, value)| {
+      name == "CurveClosed"
+        && match value.as_ref() {
+          Expr::List(each) => each.get(index).is_some_and(on),
+          all => on(all),
+        }
+    })
+  })
+}
+
 /// The box forms the FrontEnd writes for graphics primitives, with the
 /// primitive each one typesets. A `Graphics[…]` built from these (an
 /// appearance written as `Graphics[{LineBox[…], CircleBox[…]}]`) draws
@@ -4967,13 +5019,33 @@ fn collect_primitives(
         // JoinedCurve[{c1, c2, …}] draws its curve components as one path
         // (closed back to its start by `CurveClosed -> True`); a list of
         // such lists is several paths.
+        //
+        // The compact form `JoinedCurve[{{seg, …}, …}, {pt, …}]` takes the
+        // same segments as `FilledCurve`'s.
+        "JoinedCurve" if args.len() >= 2 && option_kv(&args[1]).is_none() => {
+          if let Some(paths) = filled_curve_segment_paths(&args[0], &args[1]) {
+            for (i, mut points) in paths.into_iter().enumerate() {
+              if curve_is_closed(&args[2..], i)
+                && let (Some(&start), Some(&end)) =
+                  (points.first(), points.last())
+                && start != end
+              {
+                points.extend([end, start, start]);
+              }
+              prims.push(Primitive::BezierCurvePrim {
+                points,
+                filled: false,
+                style: style.clone(),
+              });
+            }
+          } else {
+            errors.push(format!(
+              "JoinedCurve segment specification {} is not valid.",
+              expr_to_string(&args[0])
+            ));
+          }
+        }
         "JoinedCurve" if !args.is_empty() => {
-          let closed = args[1..].iter().any(|o| {
-            option_name_value(o).is_some_and(|(n, v)| {
-              n == "CurveClosed"
-                && matches!(v.as_ref(), Expr::Identifier(b) if b == "True")
-            })
-          });
           let components: Vec<&[Expr]> = match &args[0] {
             Expr::List(items)
               if !items.is_empty()
@@ -4990,10 +5062,12 @@ fn collect_primitives(
             Expr::List(items) => vec![&items[..]],
             other => vec![std::slice::from_ref(other)],
           };
-          for curves in components {
+          for (i, curves) in components.into_iter().enumerate() {
             match joined_curve_points(curves, style) {
               Some(mut points) => {
-                if closed && points.first() != points.last() {
+                if curve_is_closed(&args[1..], i)
+                  && points.first() != points.last()
+                {
                   points.push(points[0]);
                 }
                 prims.push(Primitive::Line {
@@ -51877,6 +51951,9 @@ struct LayoutOptions {
   /// `Background -> color`: painted behind the whole layout, the gaps
   /// between cells included.
   background: Option<Color>,
+  /// `Background -> {columns, rows, items}`: the colors behind individual
+  /// columns, rows and cells.
+  band_background: Option<Expr>,
   /// `AspectRatio -> Full`: together with an `ImageSize -> {w, h}` the
   /// layout fills that whole rectangle instead of keeping the cells' own
   /// proportions.
@@ -51991,7 +52068,10 @@ fn parse_graphics_layout_options(args: &[Expr]) -> LayoutOptions {
     let Expr::Identifier(name) = pattern.as_ref() else {
       continue;
     };
-    if !matches!(name.as_str(), "Dividers" | "ItemAspectRatio" | "Alignment") {
+    if !matches!(
+      name.as_str(),
+      "Dividers" | "ItemAspectRatio" | "Alignment" | "Background"
+    ) {
       continue;
     }
     let spec = evaluate_expr_to_expr(replacement)
@@ -52003,6 +52083,9 @@ fn parse_graphics_layout_options(args: &[Expr]) -> LayoutOptions {
         opts.dividers = Some((pair[0].clone(), pair[1].clone()));
       }
       ("Dividers", _) => opts.dividers = Some((spec.clone(), spec)),
+      ("Background", Expr::List(_)) => opts.band_background = Some(spec),
+      // One color behind everything is `parse_layout_options`' business.
+      ("Background", _) => {}
       ("ItemAspectRatio", _) => {
         opts.item_aspect =
           try_eval_to_f64(&spec).filter(|r| r.is_finite() && *r > 0.0);
@@ -52787,16 +52870,22 @@ fn combine_svgs_grid(
   let mut row_y_starts: Vec<f64> = Vec::with_capacity(layout.rows.len());
   let mut y = layout.top_pad;
   for row in &layout.rows {
+    row_y_starts.push(y);
+    if row.row_h > 0.0 {
+      y += row.row_h + layout.v_gap;
+    }
+  }
+  if let Some(Expr::List(spec)) = &opts.band_background {
+    draw_band_backgrounds(&mut svg, &layout, &row_y_starts, spec);
+  }
+  for (row, y) in layout.rows.iter().zip(&row_y_starts) {
     if row.row_h <= 0.0 {
-      row_y_starts.push(y);
       continue;
     }
-    row_y_starts.push(y);
     // A span placeholder or an empty cell has nothing to draw.
     for cell in row.cells.iter().filter(|c| !c.inner.trim().is_empty()) {
-      write_cell_svg(&mut svg, cell, y);
+      write_cell_svg(&mut svg, cell, *y);
     }
-    y += row.row_h + layout.v_gap;
   }
 
   // The frame outlines the cells (`Frame -> All` and its one-direction
@@ -52844,6 +52933,105 @@ fn combine_svgs_grid(
   Some(svg)
 }
 
+impl GridLayout {
+  /// Where the boundary before column `k` runs: the outline at the ends, the
+  /// middle of the gap between two columns otherwise.
+  fn col_edge(&self, k: usize) -> f64 {
+    if k == 0 {
+      self.frame_rect[0]
+    } else if k >= self.col_x.len() {
+      self.frame_rect[2]
+    } else {
+      self.col_x[k] - self.h_gap / 2.0
+    }
+  }
+
+  /// The same for the boundary above row `p`.
+  fn row_edge(&self, p: usize, row_y_starts: &[f64]) -> f64 {
+    if p == 0 {
+      self.frame_rect[1]
+    } else if p >= self.rows.len() {
+      self.frame_rect[3]
+    } else {
+      row_y_starts[p] - self.v_gap / 2.0
+    }
+  }
+}
+
+/// The color of each of `n` columns (or rows) named by one direction of a
+/// `Background -> {columns, rows}` spec: a color for all of them, a list by
+/// position (possibly cycling an inner list), or `index -> color` rules.
+fn background_band_colors(spec: &Expr, n: usize) -> Vec<Option<Color>> {
+  let Some(items) = bg_spec_items(spec) else {
+    return vec![parse_bg_color(spec); n];
+  };
+  if items.iter().any(|item| matches!(item, Expr::List(_))) {
+    return (1..=n)
+      .map(|pos| grid_spec_entry_at(&items, pos, n).and_then(parse_bg_color))
+      .collect();
+  }
+  let (mut colors, _) = parse_bg_spec_list(&items);
+  colors.resize(n, None);
+  colors
+}
+
+/// Paint the columns, then the rows, then the individual cells a
+/// `Background -> {columns, rows, {{i, j} -> color, …}}` names. Each band
+/// reaches to the lines `Frame -> All` would draw around it.
+fn draw_band_backgrounds(
+  out: &mut String,
+  layout: &GridLayout,
+  row_y_starts: &[f64],
+  spec: &[Expr],
+) {
+  let (n_cols, n_rows) = (layout.col_x.len(), layout.rows.len());
+  let mut paint = |rows: (usize, usize), cols: (usize, usize), color: Color| {
+    let (x0, x1) = (layout.col_edge(cols.0), layout.col_edge(cols.1));
+    let (y0, y1) = (
+      layout.row_edge(rows.0, row_y_starts),
+      layout.row_edge(rows.1, row_y_starts),
+    );
+    out.push_str(&format!(
+      "<rect x=\"{x0:.2}\" y=\"{y0:.2}\" width=\"{:.2}\" height=\"{:.2}\" fill=\"{}\"{}/>\n",
+      x1 - x0,
+      y1 - y0,
+      color.to_svg_rgb(),
+      color.opacity_attr(),
+    ));
+  };
+  if let Some(cols) = spec.first() {
+    let colors = background_band_colors(cols, n_cols);
+    for (j, color) in colors.into_iter().enumerate() {
+      if let Some(color) = color {
+        paint((0, n_rows), (j, j + 1), color);
+      }
+    }
+  }
+  if let Some(rows) = spec.get(1) {
+    let colors = background_band_colors(rows, n_rows);
+    for (i, color) in colors.into_iter().enumerate() {
+      if let Some(color) = color {
+        paint((i, i + 1), (0, n_cols), color);
+      }
+    }
+  }
+  if let Some(Expr::List(rules)) = spec.get(2) {
+    for rule in rules {
+      if let Expr::Rule {
+        pattern,
+        replacement,
+      } = rule
+        && let Some(((r0, r1), (c0, c1))) = grid_rule_block(pattern)
+        && r0 <= n_rows
+        && c0 <= n_cols
+        && let Some(color) = parse_bg_color(replacement)
+      {
+        paint((r0 - 1, r1.min(n_rows)), (c0 - 1, c1.min(n_cols)), color);
+      }
+    }
+  }
+}
+
 /// Draw the frame and divider lines of a GraphicsRow/Column/Grid.
 /// `col_lines` says for each of the `columns + 1` vertical line positions
 /// (the left edge first) whether a line is drawn there, `row_lines` the
@@ -52858,7 +53046,6 @@ fn draw_frame_lines(
   row_lines: &[bool],
   color: Option<&Color>,
 ) {
-  let [x0, y0, x1, y1] = layout.frame_rect;
   let stroke =
     color.map_or_else(|| "rgb(0,0,0)".to_string(), |c| c.to_svg_rgb());
   let sw = 1.0_f64;
@@ -52873,24 +53060,8 @@ fn draw_frame_lines(
   let n_cols = layout.col_x.len();
   let n_rows = layout.rows.len();
   // Where vertical line `k` and horizontal line `p` run.
-  let col_edge = |k: usize| -> f64 {
-    if k == 0 {
-      x0
-    } else if k >= n_cols {
-      x1
-    } else {
-      layout.col_x[k] - layout.h_gap / 2.0
-    }
-  };
-  let row_edge = |p: usize| -> f64 {
-    if p == 0 {
-      y0
-    } else if p >= n_rows {
-      y1
-    } else {
-      row_y_starts[p] - layout.v_gap / 2.0
-    }
-  };
+  let col_edge = |k: usize| layout.col_edge(k);
+  let row_edge = |p: usize| layout.row_edge(p, row_y_starts);
   let owner = |i: usize, j: usize| layout.owners.get(i)?.get(j).copied();
   // Whether the line between positions `a` and `b` crosses one cell.
   let inside = |a: Option<(usize, usize)>, b: Option<(usize, usize)>| matches!((a, b), (Some(a), Some(b)) if a == b);
@@ -52955,6 +53126,7 @@ fn default_layout_options() -> LayoutOptions {
     frame: FrameSetting::None,
     spacings_explicit: false,
     background: None,
+    band_background: None,
     aspect_full: false,
     outer_margin: false,
     row_align: Vec::new(),

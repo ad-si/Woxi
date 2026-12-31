@@ -1227,6 +1227,10 @@ RuleOperatorTerm = _{
   | LeadingMinus ~ Term ~ FactorialSuffix? ~ TermSuffix* ~ (RepeatedNullSuffix | RepeatedSuffix)?
   | Term ~ FactorialSuffix? ~ TermSuffix* ~ (RepeatedNullSuffix | RepeatedSuffix)?
 }
+// Characters none of the balanced scans gives a meaning to. Trying them first
+// spares each digit of a data literal the whole list of alternatives, which
+// is most of the time a large nested one takes to parse.
+PlainScanChar = _{ ASCII_ALPHANUMERIC | " " | "." }
 // Scan forward looking for -> or :> at the current nesting depth
 // The scans are atomic (`ANY` steps over whitespace and `ScanComment` over
 // comments): in a non-atomic rule pest tries the implicit WHITESPACE and
@@ -1234,7 +1238,8 @@ RuleOperatorTerm = _{
 // of a nested data literal the bulk of its parse time. They are only ever
 // used as lookaheads, so the tokens an atomic rule produces are discarded.
 NestedContent = @{ (
-    ScanComment
+    PlainScanChar
+  | ScanComment
   | BalancedAssociation
   | BalancedBraces
   | BalancedBrackets
@@ -1260,7 +1265,8 @@ BalancedParens      = _{ "(" ~ NestedContent ~ ")" }
 // argument is an ordinary expression and trying it as a rule first only
 // parses `x` twice.
 HasLeadingRuleOperator = @{ (
-    ScanComment
+    PlainScanChar
+  | ScanComment
   | BalancedAssociation
   | BalancedBraces
   | BalancedBrackets
@@ -1272,7 +1278,8 @@ HasLeadingRuleOperator = @{ (
   | !("->" | ":>" | "\\[Rule]" | "\u{F522}" | "\\[RuleDelayed]" | "\u{F51F}" | "//." | "/." ~ !ASCII_DIGIT | "<|" | "|>" | "}" | "," | "]" | ")" | "\u{27E7}" | "\u{301B}" | "\"") ~ ANY
 )* ~ ("->" | ":>" | "\\[Rule]" | "\u{F522}" | "\\[RuleDelayed]" | "\u{F51F}") }
 HasRuleOperator = @{ (
-    ScanComment
+    PlainScanChar
+  | ScanComment
   | BalancedAssociation
   | BalancedBraces
   | BalancedBrackets
@@ -1286,7 +1293,8 @@ HasRuleOperator = @{ (
 // Scan forward looking for ; (compound separator, not ;;) at the current nesting depth.
 // Used as a zero-width lookahead to avoid expensive CompoundExpression backtracking.
 HasSemicolon = @{ (
-    ScanComment
+    PlainScanChar
+  | ScanComment
   | ";;" ~ !(";" | "=")         // skip ;; span separators
   | BalancedAssociation
   | BalancedBraces

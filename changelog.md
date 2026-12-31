@@ -2,6 +2,13 @@
 
 # Unreleased
 
+- `GraphicsGrid` (and `GraphicsRow`, `GraphicsColumn`) draw
+    `Background -> {columns, rows, cells}`, shading single columns, rows and
+    cells, where only one color for the whole layout used to work.
+- `JoinedCurve[segments, points]` is drawn, and curves saved as boxes in a
+    notebook keep their Bezier pieces instead of becoming polygons.
+- Large nested data literals, such as pictures stored in a notebook, parse
+    faster.
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)

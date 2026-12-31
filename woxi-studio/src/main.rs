@@ -40649,6 +40649,47 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`timeElapsed$$ = 0.5, $CellContext`k
     );
   }
 
+  /// A level diagram as a framed `GraphicsGrid` of saved glyph pictures
+  /// (typeset `FilledCurveBox`es), the row picked by a setter bar shaded
+  /// through `Background -> {None, row -> color}`. The glyphs used to lose
+  /// their curves and the picked row was not marked at all.
+  #[test]
+  fn level_diagram_notebook_shades_the_picked_row() {
+    let nb_src = r##"Notebook[{
+Cell[BoxData[RowBox[{RowBox[{"glyph", "=", GraphicsBox[{RGBColor[0, 0, 1], FilledCurveBox[{{{1, 4, 3}, {1, 3, 3}}}, {{{0, 0}, {2, 0}, {2, 4}, {0, 4}, {-2, 4}, {-2, 0}, {0, 0}}}]}, ImageSize->20]}], ";"}]], "Input", InitializationCell->True],
+Cell[CellGroupData[{
+Cell[BoxData["Manipulate[\nGraphicsGrid[Table[{glyph, glyph}, {3}], Frame -> All, Background -> {None, 4 - level -> RGBColor[1, 0, 0]}],\n{{level, 1}, {1, 2, 3}, SetterBar}, SaveDefinitions -> True]"], "Input"],
+Cell[BoxData["DynamicModuleBox[{$CellContext`level$$ = 1}, \"\\[Ellipsis]\"]"], "Output"]
+}, Open]]
+}]"##;
+    let nb = woxi::notebook::parse_notebook(nb_src).unwrap();
+    let editors = WoxiStudio::editors_from_notebook(&nb);
+    let widget = editors
+      .iter()
+      .find_map(|e| e.manipulate_state.as_ref())
+      .expect("the stored Manipulate must instantiate on load");
+    assert!(widget.error.is_none(), "{:?}", widget.error);
+    let render = |level: i32| {
+      woxi::interpret_with_stdout(&format!("level = {level};\n{}", widget.body))
+        .expect("the body must render")
+        .graphics
+        .expect("the body must produce a graphic")
+    };
+    let shaded_y = |svg: &str| -> f64 {
+      let rows: Vec<&str> = svg
+        .lines()
+        .filter(|l| l.starts_with("<rect") && l.contains("rgb(255,0,0)"))
+        .collect();
+      assert_eq!(rows.len(), 1, "one row must be shaded: {svg}");
+      let start = rows[0].find(" y=\"").unwrap() + 4;
+      rows[0][start..].split('"').next().unwrap().parse().unwrap()
+    };
+    let ys = [1, 2, 3].map(|level| shaded_y(&render(level)));
+    assert!(ys[0] > ys[1] && ys[1] > ys[2], "{ys:?}");
+    let svg = render(1);
+    assert_eq!(svg.matches(" C").count(), 12, "curved glyphs: {svg}");
+  }
+
   /// End-to-end regression for "The Riemann Zeta Function in Four
   /// Dimensions" Demonstration: a `Graphics3D` traces the real axis and,
   /// next to it, the curve `s -> Re[Zeta[s + I tau]], Im[Zeta[s + I tau]]`
