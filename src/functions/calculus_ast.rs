@@ -319,6 +319,12 @@ pub fn d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() > 2 {
     // First differentiate with respect to the last variable
     let inner = d_ast(&[args[0].clone(), args[1].clone()])?;
+    // What is no variable is noticed once more after a derivative was taken.
+    if !matches!(&inner, Expr::FunctionCall { name, .. } if name == "D")
+      && let Some(bad) = invalid_derivative_variable(&args[2])
+    {
+      emit_invalid_variable("D", bad);
+    }
     // A variable D rejected (`D[x^2, 2, x]`, D::ivar) stops the chain: the
     // whole call stays unevaluated rather than differentiating its own
     // unevaluated form against the remaining variables.
@@ -334,15 +340,7 @@ pub fn d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A number, numeric constant, infinity, string or arithmetic compound is
   // no variable, also as the variable of `{x, n}` or one of
   // `{{x1, x2, …}}`: one D::ivar for the whole call, before any threading.
-  let spec_vars: Vec<&Expr> = match &args[1] {
-    Expr::List(spec) => match spec.first() {
-      Some(Expr::List(vars)) if spec.len() == 1 => vars.iter().collect(),
-      Some(Expr::List(_)) | None => vec![],
-      Some(v) => vec![v],
-    },
-    v => vec![v],
-  };
-  if let Some(bad) = spec_vars.into_iter().find(|v| is_invalid_variable(v)) {
+  if let Some(bad) = invalid_derivative_variable(&args[1]) {
     emit_invalid_variable("D", bad);
     return Ok(unevaluated("D", args));
   }
@@ -854,6 +852,19 @@ pub(crate) fn is_invalid_variable(e: &Expr) -> bool {
     || matches!(e, Expr::Identifier(s)
       if matches!(s.as_str(), "Infinity" | "ComplexInfinity" | "Indeterminate"))
     || crate::functions::predicate_ast::is_numeric_q(e)
+}
+
+/// What of the variables a derivative is to be taken by is none.
+fn invalid_derivative_variable(spec: &Expr) -> Option<&Expr> {
+  let variables: Vec<&Expr> = match spec {
+    Expr::List(spec) => match spec.first() {
+      Some(Expr::List(vars)) if spec.len() == 1 => vars.iter().collect(),
+      Some(Expr::List(_)) | None => vec![],
+      Some(v) => vec![v],
+    },
+    v => vec![v],
+  };
+  variables.into_iter().find(|v| is_invalid_variable(v))
 }
 
 /// `{head}::ivar` (as `General::ivar` when `head` is `General`) for a
@@ -13521,7 +13532,12 @@ fn cancel_constant_over_polynomial(
   // A negative numerator over a non-monic linear term with an offset moves
   // its sign into the denominator: `-1/(3 + 2 x)` integrates to
   // `-Log[-3 - 2 x]/2`, not `-Log[3 + 2 x]/2`.
-  let flip = c < 0 && reduced[0] != 0 && reduced[1].abs() != 1;
+  // (With a common factor of the two coefficients, only for the variable to
+  // come out positive.)
+  let flip = c < 0
+    && reduced[0] != 0
+    && reduced[1].abs() != 1
+    && (reduced[1] < 0 || gcd_i128(reduced[0], reduced[1]) == 1);
   if flip {
     c = -c;
     reduced = reduced.iter().map(|k| -k).collect();
@@ -24203,6 +24219,40 @@ fn limit_under_options(
   args: &[Expr],
   limit: impl Fn(&[Expr], bool) -> Result<Expr, InterpreterError>,
 ) -> Result<Expr, InterpreterError> {
+  // Only options come after the point.
+  if matches!(head, "MinLimit" | "MaxLimit") {
+    let mut options = Vec::new();
+    for extra in &args[2..] {
+      match extra {
+        Expr::List(items) => options.extend(items.iter()),
+        one => options.push(one),
+      }
+    }
+    for option in options {
+      let Some((name, _, _)) = crate::functions::expr_form::rule_parts(option)
+      else {
+        return Ok(unevaluated(head, args));
+      };
+      let shown = match name {
+        Expr::Identifier(n) | Expr::String(n) => n.as_str(),
+        _ => "",
+      };
+      if !matches!(
+        shown,
+        "Direction"
+          | "Assumptions"
+          | "GenerateConditions"
+          | "Method"
+          | "PerformanceGoal"
+      ) {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          &format!("{head}::optx: Unknown option {{}} in {{}}."),
+          &[name, &unevaluated(head, args)],
+        ));
+        return Ok(unevaluated(head, args));
+      }
+    }
+  }
   let option = |name: &str| {
     args[2..].iter().find_map(|a| match a {
       Expr::Rule {

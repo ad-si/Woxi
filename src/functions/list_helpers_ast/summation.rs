@@ -976,6 +976,22 @@ fn has_numeric_power_product(body: &Expr, var: &str) -> bool {
   let (numbers, powers): (Vec<_>, Vec<_>) = factors
     .iter()
     .partition(|f| crate::functions::predicate_ast::is_numeric_q(f));
+  // `2^n` grows by itself, whatever stays constant beside it.
+  let grows = factors.iter().any(|f| {
+    crate::functions::symbolic_sums::as_power(f).is_some_and(|(b, e)| {
+      matches!(&e, Expr::Identifier(i) if i == var)
+        && crate::functions::predicate_ast::is_numeric_q(&b)
+        && crate::functions::math_ast::try_eval_to_f64(&b)
+          .is_some_and(|v| v.abs() > 1.0)
+    })
+  });
+  if grows {
+    return factors.iter().all(|f| {
+      !crate::functions::polynomial_ast::contains_var(f, var)
+        || crate::functions::symbolic_sums::as_power(f)
+          .is_some_and(|(_, e)| matches!(&e, Expr::Identifier(i) if i == var))
+    });
+  }
   !powers.is_empty()
     && numbers.iter().any(|n| {
       crate::functions::math_ast::try_eval_to_f64(n)
@@ -2085,6 +2101,83 @@ fn product_of_factorials(
   crate::evaluator::evaluate_expr_to_expr(&times(done)).map(Some)
 }
 
+/// The Dirichlet regularization of the infinite product of `c n^k` or of
+/// `a n + b` from `first` on: `c^Zeta[0, q] E^(-k Zeta'[0, q])` with the
+/// derivative by the exponent.
+fn regularized_product(
+  body: &Expr,
+  var: &str,
+  first: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::evaluator::evaluate_expr_to_expr as ev;
+  use crate::functions::polynomial_ast::contains_var;
+  let Some(first) = expr_to_i128(first).filter(|n| *n >= 1) else {
+    return Ok(None);
+  };
+  let body = ev(body)?;
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(&body);
+  let (constants, varying): (Vec<Expr>, Vec<Expr>) =
+    factors.into_iter().partition(|f| !contains_var(f, var));
+  let [factor] = varying.as_slice() else {
+    return Ok(None);
+  };
+  let (base, power) = match crate::functions::symbolic_sums::as_power(factor) {
+    Some((b, Expr::Integer(k))) if k > 0 => (b, k),
+    Some(_) => return Ok(None),
+    None => (factor.clone(), 1),
+  };
+  let Some((slope, offset)) =
+    crate::functions::symbolic_sums::linear(&base, var)
+  else {
+    return Ok(None);
+  };
+  let shift = ev(&div2(offset, slope.clone()))?;
+  if constants.iter().chain([&slope]).any(|c| {
+    !crate::functions::math_ast::try_eval_to_f64(c).is_some_and(|v| v > 0.0)
+  }) || crate::functions::math_ast::expr_to_rational(&shift).is_none()
+    || ((power > 1 || !constants.is_empty())
+      && !matches!(shift, Expr::Integer(0)))
+  {
+    return Ok(None);
+  }
+  // The factors are `c (n + q)^k` for `n` from 0 on.
+  let start = ev(&plus2(Expr::Integer(first), shift))?;
+  let mut scale = constants;
+  scale.push(pow2(slope, Expr::Integer(power)));
+  let scale = pow2(
+    times(scale),
+    minus2(div2(Expr::Integer(1), Expr::Integer(2)), start.clone()),
+  );
+  // `E^(-Zeta'[0, q])` is `Sqrt[2 Pi]/Gamma[q]`, kept as it is from 3 on
+  // and between the halves.
+  let known = match crate::functions::math_ast::expr_to_rational(&start) {
+    Some((q, 1)) => q <= 2,
+    Some((_, d)) => d == 2,
+    None => false,
+  };
+  let tail = match &start {
+    _ if !known => pow2(
+      const_expr("E"),
+      neg(Expr::CurriedCall {
+        func: Box::new(Expr::CurriedCall {
+          func: Box::new(call(
+            "Derivative",
+            vec![Expr::Integer(1), Expr::Integer(0)],
+          )),
+          args: vec![id_expr("Zeta")],
+        }),
+        args: vec![Expr::Integer(0), start.clone()],
+      }),
+    ),
+    _ => div2(
+      call1("Sqrt", times2(Expr::Integer(2), const_expr("Pi"))),
+      call1("Gamma", start.clone()),
+    ),
+  };
+  ev(&times2(scale, pow2(tail, Expr::Integer(power)))).map(Some)
+}
+
 /// [`product_ast`] for a call whose factor already had its index-dependent
 /// symbols replaced (see [`sum_ast_expanded`]).
 fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -2095,6 +2188,26 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if !options.is_empty() {
       if positional.len() < 2 {
         return Ok(unevaluated("Product", args));
+      }
+      if regularization_option(&options).as_deref() == Some("Dirichlet")
+        && let [body, Expr::List(spec)] = positional.as_slice()
+        && let [Expr::Identifier(var), first, last] = spec.as_slice()
+        && crate::functions::calculus_ast::is_infinity(last)
+      {
+        if let Some(value) = regularized_product(body, var, first)? {
+          return Ok(value);
+        }
+        // (A product that converges has its value.)
+        let value = crate::quietly(|| product_ast(&positional))?;
+        if !crate::functions::dsolve_tools::mentions_head(&value, "Product") {
+          return Ok(value);
+        }
+        let mut kept = vec![
+          crate::evaluator::evaluate_expr_to_expr(body)?,
+          positional[1].clone(),
+        ];
+        kept.extend(options.iter().cloned());
+        return Ok(unevaluated("Product", &kept));
       }
       return product_ast(&positional);
     }
@@ -4287,6 +4400,28 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(unevaluated("Sum", args));
     }
     return sum_ast(&positional);
+  }
+
+  // `0^n` has no first term to start an infinite sum with.
+  if let [body, Expr::List(spec)] = args
+    && let [Expr::Identifier(var), Expr::Integer(0), last] = spec.as_slice()
+    && crate::functions::calculus_ast::is_infinity(last)
+    && crate::functions::polynomial_ast::collect_multiplicative_factors(
+      &crate::functions::polynomial_ast::together::extract_num_den(body).0,
+    )
+    .iter()
+    .any(|f| {
+      crate::functions::symbolic_sums::as_power(f).is_some_and(|(b, e)| {
+        matches!(b, Expr::Integer(0))
+          && matches!(&e, Expr::Identifier(i) if i == var)
+      })
+    })
+  {
+    crate::evaluator::evaluate_expr_to_expr(&pow2(
+      Expr::Integer(0),
+      Expr::Integer(0),
+    ))?;
+    return Ok(unevaluated("Sum", args));
   }
 
   if is_endless_step(args) {

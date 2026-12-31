@@ -2114,6 +2114,73 @@ fn neville_theta_numeric(kind: char, z: f64, m: f64) -> Option<f64> {
   })
 }
 
+/// Neville theta for complex z, or a parameter outside [0, 1].
+fn neville_theta_complex(kind: char, z: C64, m: f64) -> Option<C64> {
+  let pi = std::f64::consts::PI;
+  let k = elliptic_k_c64((m, 0.0));
+  // (Beyond 1 the quarter period below the cut is the one in use.)
+  let k = if m > 1.0 { (k.0, -k.1.abs()) } else { k };
+  let other = elliptic_k_c64((1.0 - m, 0.0));
+  let other = if m < 0.0 {
+    (other.0, -other.1.abs())
+  } else {
+    other
+  };
+  let quotient = |a: C64, b: C64| -> C64 {
+    let size = b.0 * b.0 + b.1 * b.1;
+    (
+      (a.0 * b.0 + a.1 * b.1) / size,
+      (a.1 * b.0 - a.0 * b.1) / size,
+    )
+  };
+  let exponential =
+    |a: C64| -> C64 { (a.0.exp() * a.1.cos(), a.0.exp() * a.1.sin()) };
+  let ratio = quotient(other, k);
+  let log_nome = (-pi * ratio.0, -pi * ratio.1);
+  if log_nome.0 >= 0.0 {
+    return None;
+  }
+  let v = quotient((pi * z.0 / 2.0, pi * z.1 / 2.0), k);
+  // The powers of the nome in front of the waves, relative to the first.
+  let sum = |first: i32, shift: f64, term: &dyn Fn(i32) -> C64| -> C64 {
+    let mut total = (0.0, 0.0);
+    for n in first..40 {
+      let e = f64::from(n) + shift;
+      let e = e * e - shift * shift;
+      let weight = exponential((log_nome.0 * e, log_nome.1 * e));
+      let part = c_mul(weight, term(n));
+      total = (total.0 + part.0, total.1 + part.1);
+    }
+    total
+  };
+  let sign = |n: i32| if n % 2 == 0 { 1.0 } else { -1.0 };
+  let scaled = |a: C64, s: f64| (a.0 * s, a.1 * s);
+  let result = match kind {
+    's' => {
+      let above = sum(0, 0.5, &|n| {
+        scaled(c_sin(scaled(v, f64::from(2 * n + 1))), sign(n))
+      });
+      let below = sum(0, 0.5, &|n| (f64::from(2 * n + 1) * sign(n), 0.0));
+      c_mul(scaled(k, 2.0 / pi), quotient(above, below))
+    }
+    'c' => quotient(
+      sum(0, 0.5, &|n| c_cos(scaled(v, f64::from(2 * n + 1)))),
+      sum(0, 0.5, &|_| (1.0, 0.0)),
+    ),
+    _ => {
+      let series = |v: C64| {
+        let waves = sum(1, 0.0, &|n| {
+          let s = if kind == 'd' { 2.0 } else { 2.0 * sign(n) };
+          scaled(c_cos(scaled(v, f64::from(2 * n))), s)
+        });
+        (1.0 + waves.0, waves.1)
+      };
+      quotient(series(v), series((0.0, 0.0)))
+    }
+  };
+  (result.0.is_finite() && result.1.is_finite()).then_some(result)
+}
+
 /// NevilleThetaS/C/D/N[z, m]: exact special values at z == 0, m == 0,
 /// m == 1; odd/even parity extraction on literal negative arguments;
 /// machine evaluation for real z and m in [0, 1]; everything else stays
@@ -2195,6 +2262,18 @@ pub fn neville_theta_ast(
     && let Some(v) = neville_theta_numeric(kind, zv, mv)
   {
     return Ok(Expr::Real(v));
+  }
+  if (crate::syntax::contains_inexact(z) || crate::syntax::contains_inexact(m))
+    && let Some(zv) = try_extract_complex_float(z)
+    && let Some(mv) = try_eval_to_f64(m)
+    && let Some((re, im)) = neville_theta_complex(kind, zv, mv)
+  {
+    // (Real arguments below 1 give real values.)
+    return Ok(if zv.1 == 0.0 && mv <= 1.0 {
+      Expr::Real(re)
+    } else {
+      crate::functions::math_ast::machine_complex_expr(re, im)
+    });
   }
   unevaluated()
 }

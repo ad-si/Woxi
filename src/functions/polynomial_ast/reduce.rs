@@ -146,6 +146,145 @@ pub fn reduce_beside_parameters(
   Some(crate::evaluator::evaluate_expr_to_expr(&written))
 }
 
+/// `Reduce[expr]` without variables takes the values of transcendental and
+/// undefined functions for its unknowns: `Sin[z] == 3` stays that. With a
+/// variable named inside an undefined function there is no way to solve.
+fn reduce_values_of_functions(
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  use crate::evaluator::functions::is_builtin_symbol;
+  fn is_exponential(e: &Expr) -> bool {
+    crate::functions::symbolic_sums::as_power(e).is_some_and(|(base, power)| {
+      crate::functions::predicate_ast::is_numeric_q(&base)
+        && !crate::functions::predicate_ast::is_numeric_q(&power)
+    })
+  }
+  fn is_function_value(e: &Expr) -> bool {
+    match e {
+      Expr::FunctionCall { name, args } if !args.is_empty() => {
+        !is_builtin_symbol(name)
+          || matches!(
+            name.as_str(),
+            "Sin"
+              | "Cos"
+              | "Tan"
+              | "Cot"
+              | "Sec"
+              | "Csc"
+              | "Sinh"
+              | "Cosh"
+              | "Tanh"
+              | "Coth"
+              | "Sech"
+              | "Csch"
+              | "ArcSin"
+              | "ArcCos"
+              | "ArcTan"
+              | "ArcSinh"
+              | "ArcCosh"
+              | "ArcTanh"
+              | "Exp"
+              | "Log"
+              | "Abs"
+          )
+          || is_exponential(e)
+      }
+      Expr::BinaryOp { .. } => is_exponential(e),
+      _ => false,
+    }
+  }
+  fn collect(e: &Expr, found: &mut Vec<Expr>) {
+    if is_function_value(e) {
+      if !found.iter().any(|f| crate::evaluator::expr_equal(f, e)) {
+        found.push(e.clone());
+      }
+      return;
+    }
+    for child in crate::syntax::expr_children(e) {
+      collect(child, found);
+    }
+  }
+  if let [condition, Expr::Identifier(var)] = args {
+    let sides = match condition {
+      Expr::Comparison {
+        operands,
+        operators,
+      } if matches!(operators[..], [ComparisonOp::Equal]) => operands,
+      _ => return None,
+    };
+    let mut found = Vec::new();
+    for side in sides {
+      collect(side, &mut found);
+    }
+    let hidden = found.iter().any(|f| {
+      matches!(f, Expr::FunctionCall { name, .. } if !is_builtin_symbol(name))
+        && contains_var(f, var)
+    });
+    if hidden {
+      crate::emit_message(
+        "Reduce::nsmet: This system cannot be solved with the methods \
+         available to Reduce.",
+      );
+      return Some(Ok(unevaluated("Reduce", args)));
+    }
+    return None;
+  }
+  let [condition] = args else { return None };
+  let mut found = Vec::new();
+  collect(condition, &mut found);
+  if found.is_empty() {
+    return None;
+  }
+  crate::functions::list_helpers_ast::stable_sort_by(
+    &mut found,
+    crate::functions::list_helpers_ast::sorting::canonical_cmp,
+  );
+  // (The first is given by the others.)
+  found.reverse();
+  let names: Vec<String> = (0..found.len())
+    .map(|i| format!("Reduce`value{i}"))
+    .collect();
+  let mut replaced = condition.clone();
+  for (value, name) in found.iter().zip(&names) {
+    replaced = super::solve::substitute_expr(&replaced, value, &id_expr(name));
+  }
+  // The unknowns must not occur outside of the functions as well.
+  let mut inner = std::collections::HashSet::new();
+  for value in &found {
+    inner.extend(
+      crate::evaluator::contexts::symbols_in(value)
+        .into_iter()
+        .filter(|s| !is_builtin_symbol(s)),
+    );
+  }
+  if inner.iter().any(|s| contains_var(&replaced, s)) {
+    return None;
+  }
+  let mut variables: Vec<Expr> = names.iter().map(|n| id_expr(n)).collect();
+  for symbol in crate::evaluator::contexts::symbols_in(&replaced) {
+    if !is_builtin_symbol(&symbol)
+      && !variables
+        .iter()
+        .any(|v| matches!(v, Expr::Identifier(n) if *n == symbol))
+    {
+      variables.push(id_expr(&symbol));
+    }
+  }
+  let reduced =
+    match reduce_ast_unquieted(&[replaced, Expr::List(variables.into())]) {
+      Ok(reduced) => reduced,
+      Err(e) => return Some(Err(e)),
+    };
+  if matches!(&reduced, Expr::FunctionCall { name, .. } if name == "Reduce") {
+    return None;
+  }
+  let mut result = reduced;
+  for (value, name) in found.iter().zip(&names) {
+    result = crate::syntax::substitute_variable(&result, name, value);
+  }
+  Some(Ok(result))
+}
+
 /// Reduce[expr, var] or Reduce[expr, {vars}] or Reduce[expr, vars, domain]
 ///
 /// Reduces equations and inequalities to a canonical disjunctive form.
@@ -167,6 +306,11 @@ pub fn reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     vec![],
   );
   let previous = REDUCE_PRESENTATION.with(|f| f.replace(true));
+  if let Some(result) = reduce_values_of_functions(args) {
+    REDUCE_PRESENTATION.with(|f| f.set(previous));
+    crate::pop_quiet_filter();
+    return result;
+  }
   let without_roundings;
   let args = match args {
     [system, variables, domain @ Expr::Identifier(d)]

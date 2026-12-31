@@ -1610,7 +1610,10 @@ pub fn constant_array_ast(
       // A concrete but invalid dimension (negative, non-integer, too large)
       // makes wolframscript emit `::ilsmn` and leave the call unevaluated; a
       // symbolic dimension yields a SymbolicZeros/OnesArray placeholder.
-      if crate::functions::predicate_ast::is_numeric_q(d) {
+      // (Nor is there a symbolic array of lists.)
+      if crate::functions::predicate_ast::is_numeric_q(d)
+        || matches!(elem, Expr::List(_))
+      {
         crate::emit_message(&crate::syntax::format_message_with_expr(
           "ConstantArray::ilsmn: Single or list of non-negative machine-sized integers expected at position 2 of ",
           &call("ConstantArray", vec![elem.clone(), dims.clone()]),

@@ -1747,8 +1747,35 @@ fn is_no_graph_edge(e: &Expr) -> bool {
     | Expr::Identifier(_)
     | Expr::Constant(_)
     | Expr::List(_) => true,
-    Expr::FunctionCall { name, .. } => {
-      !crate::evaluator::is_builtin_symbol(name)
+    _ => is_other_call_than_edge(e),
+  }
+}
+
+/// Whether `e` is a call of something else than what makes an edge or wraps
+/// one.
+pub(crate) fn is_other_call_than_edge(e: &Expr) -> bool {
+  match e {
+    Expr::FunctionCall { name, .. } => !matches!(
+      name.as_str(),
+      "DirectedEdge"
+        | "UndirectedEdge"
+        | "TwoWayRule"
+        | "Rule"
+        | "Labeled"
+        | "Style"
+        | "Property"
+        | "Annotation"
+        | "Tooltip"
+        | "Button"
+        | "EventHandler"
+        | "Hyperlink"
+        | "Mouseover"
+        | "PopupWindow"
+        | "StatusArea"
+        | "Legended"
+    ),
+    Expr::BinaryOp { .. } | Expr::UnaryOp { .. } | Expr::Comparison { .. } => {
+      true
     }
     _ => false,
   }

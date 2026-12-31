@@ -2279,6 +2279,31 @@ pub fn dispatch_polynomial_functions(
         },
       ));
     }
+    // A precision below zero is replaced by zero, with which no solution
+    // over the complex numbers has a correct digit.
+    "NSolve"
+      if args.len() <= 4
+        && let [front @ .., precision] = args
+        && crate::functions::math_ast::try_eval_to_f64(precision).is_some_and(
+          |p| p < 0.0 || (p == 0.0 && args.len() > 1),
+        ) =>
+    {
+      if crate::functions::math_ast::try_eval_to_f64(precision)
+        .is_some_and(|p| p < 0.0)
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "NSolve::precsm: Requested precision {} is smaller than \
+           $MinPrecision. Using $MinPrecision instead.",
+          &[precision],
+        ));
+      }
+      if let [_, _, Expr::Identifier(domain)] = front
+        && domain == "Reals"
+      {
+        return Some(crate::functions::polynomial_ast::nsolve_ast(front));
+      }
+      return Some(Ok(Expr::List(vec![].into())));
+    }
     // NSolve at a working precision: `WorkingPrecision -> p`, or a number
     // as the last positional argument (`NSolve[eqns, vars, p]`,
     // `NSolve[eqns, vars, dom, p]`, `NSolve[eqns, p]`).

@@ -2562,6 +2562,14 @@ fn refuses_rule_list(head: &str, sym: &str, value: &Expr) -> bool {
   true
 }
 
+/// A key on the way to the entry to set that the association lacks.
+fn report_missing_key(head: &str, key: &Expr) {
+  crate::emit_message(&crate::syntax::format_message_slots(
+    &format!("{head}::kval: The value for the key {{}} does not exist."),
+    &[key],
+  ));
+}
+
 fn set_ownvalues_from_rules(
   sym: &str,
   value: &Expr,
@@ -2573,10 +2581,25 @@ fn set_ownvalues_from_rules(
   // The assignment names the whole list, so an empty one leaves the symbol
   // with no own value at all.
   crate::ENV.with(|e| e.borrow_mut().remove(sym));
+  // Only a rule for the symbol itself says anything about its value.
+  let names_symbol = |pattern: &Expr| match pattern {
+    Expr::FunctionCall { name, args } if name == "HoldPattern" => {
+      matches!(args.as_slice(), [Expr::Identifier(s)] if s == sym)
+    }
+    Expr::Identifier(s) => s == sym,
+    // (A rule given evaluated holds the value the symbol had.)
+    _ => false,
+  };
   for rule in &rules {
     let replacement = match rule {
-      Expr::Rule { replacement, .. }
-      | Expr::RuleDelayed { replacement, .. } => (**replacement).clone(),
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } if names_symbol(pattern) => (**replacement).clone(),
       _ => continue,
     };
     set_ast(&id_expr(sym), &replacement)?;
@@ -4463,14 +4486,23 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     name: head_name,
     args: head_args,
   } = lhs
-    && head_args.len() == 1
+    && !head_args.is_empty()
   {
     seed_system_variable(head_name);
     if crate::symbol_holds_association(head_name) {
-      let key_expr = evaluate_expr_to_expr(&head_args[0])?;
+      let keys = head_args
+        .iter()
+        .map(evaluate_expr_to_expr)
+        .collect::<Result<Vec<_>, _>>()?;
       let rhs_value = evaluate_expr_to_expr(rhs)?;
-      crate::set_association_entry(head_name, &key_expr, rhs_value.clone());
-      return Ok(rhs_value);
+      match crate::set_association_path(head_name, &keys, rhs_value.clone()) {
+        crate::KeyPath::Set => return Ok(rhs_value),
+        crate::KeyPath::Missing(key) => {
+          report_missing_key("Set", &key);
+          return Ok(rhs_value);
+        }
+        crate::KeyPath::NoAssociation => {}
+      }
     }
   }
 
@@ -5560,16 +5592,26 @@ fn store_definition(
     name: head_name,
     args: head_args,
   } = lhs
-    && head_args.len() == 1
+    && let [.., last] = head_args.as_slice()
   {
     seed_system_variable(head_name);
     if crate::symbol_holds_association(head_name) {
-      let key_expr = evaluate_expr_to_expr(&head_args[0])?;
+      let keys = head_args
+        .iter()
+        .map(evaluate_expr_to_expr)
+        .collect::<Result<Vec<_>, _>>()?;
       // The value carries the `key :> value` marker so every lookup
       // evaluates it afresh, the way a delayed entry is meant to.
-      let entry = rule_delayed_expr(key_expr.clone(), body.clone());
-      crate::set_association_entry(head_name, &key_expr, entry);
-      return Ok(null_expr());
+      let entry =
+        rule_delayed_expr(keys.last().unwrap_or(last).clone(), body.clone());
+      match crate::set_association_path(head_name, &keys, entry) {
+        crate::KeyPath::Set => return Ok(null_expr()),
+        crate::KeyPath::Missing(key) => {
+          report_missing_key("SetDelayed", &key);
+          return Ok(fail_expr());
+        }
+        crate::KeyPath::NoAssociation => {}
+      }
     }
   }
 

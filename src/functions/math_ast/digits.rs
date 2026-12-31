@@ -4271,6 +4271,65 @@ fn make_rational_expr(num: i128, den: i128) -> Expr {
   }
 }
 
+/// The digits of a number at the given positions in a base that is no
+/// integer: as many of its largest power as fit into the number, of the next
+/// into the rest, and so on, as far as a machine number tells them.
+fn digits_in_real_base(
+  x: &Expr,
+  spec: &Expr,
+  positions: &[i128],
+  base: &Expr,
+) -> Option<Expr> {
+  let b = crate::functions::math_ast::try_eval_to_f64(base)?;
+  let mut rest = crate::functions::math_ast::try_eval_to_f64(x)?.abs();
+  if b <= 1.0
+    || !rest.is_finite()
+    || positions.is_empty()
+    || matches!(base, Expr::Integer(_))
+  {
+    return None;
+  }
+  let known = (53.0 * std::f64::consts::LN_2 / b.ln()).round() as i128;
+  let mut top = if rest == 0.0 {
+    0
+  } else {
+    (rest.ln() / b.ln()).floor() as i128
+  };
+  while rest >= b.powi(top as i32 + 1) {
+    top += 1;
+  }
+  while rest > 0.0 && rest < b.powi(top as i32) {
+    top -= 1;
+  }
+  let digits: Vec<i128> = (0..known)
+    .map(|i| {
+      let power = b.powi((top - i) as i32);
+      let digit = (rest / power).floor();
+      rest -= digit * power;
+      digit as i128
+    })
+    .collect();
+  let at = |position: i128| {
+    if position > top {
+      Expr::Integer(0)
+    } else {
+      match usize::try_from(top - position)
+        .ok()
+        .and_then(|i| digits.get(i))
+      {
+        Some(d) => Expr::Integer(*d),
+        None => id_expr("Indeterminate"),
+      }
+    }
+  };
+  Some(match spec {
+    Expr::List(_) => {
+      Expr::List(positions.iter().map(|&p| at(p)).collect::<Vec<_>>().into())
+    }
+    _ => at(positions[0]),
+  })
+}
+
 /// NumberDigit[x, n] — returns the digit at position n of a real number x.
 /// Position 0 is the ones digit, positive n goes left (tens, hundreds, ...),
 /// negative n goes right (tenths, hundredths, ...).
@@ -4342,7 +4401,26 @@ pub fn number_digit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ));
         return Ok(unevaluated());
       }
-      _ => return Ok(unevaluated()),
+      base => {
+        let size = crate::functions::math_ast::try_eval_to_f64(base);
+        if size.is_some_and(|b| b <= 1.0) {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "NumberDigit::rbase: Base {} is not a real number greater than 1.",
+            &[base],
+          ));
+          return Ok(unevaluated());
+        }
+        if size.is_some() && matches!(&args[0], Expr::Integer(0)) {
+          crate::emit_message(
+            "NumberDigit::realx: The value 0 is not a real number.",
+          );
+          return Ok(unevaluated());
+        }
+        return Ok(
+          digits_in_real_base(&args[0], &args[1], &positions, base)
+            .unwrap_or_else(unevaluated),
+        );
+      }
     }
   } else {
     10

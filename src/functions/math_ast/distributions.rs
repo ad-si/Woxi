@@ -13118,7 +13118,17 @@ fn hypoexponential_coefficients(
         _ => times(fs),
       }
     };
-    coeffs.push(eval(&div2(product(num), product(den)))?);
+    // (The numbers among the differences go into the numerator, so that
+    // their sign turns none of the others around.)
+    let den = den
+      .iter()
+      .map(eval)
+      .collect::<Result<Vec<Expr>, InterpreterError>>()?;
+    let (numbers, differences): (Vec<Expr>, Vec<Expr>) = den
+      .into_iter()
+      .partition(crate::functions::predicate_ast::is_numeric_q);
+    let above = eval(&div2(product(num), product(numbers)))?;
+    coeffs.push(eval(&div2(above, product(differences)))?);
   }
   Ok(coeffs)
 }

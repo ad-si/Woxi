@@ -6236,6 +6236,7 @@ fn finishing_passes(input: &Expr, expr: Expr) -> Expr {
   // a == 1. Only collapses when every operand of a connective is identical,
   // where the surviving order is unambiguous.
   let expr = collapse_duplicate_boolean(&expr);
+  let expr = super::condition_sets::combine_conditions(&expr).unwrap_or(expr);
   let expr =
     crate::functions::math_ast::trig_powers::trig_sum_as_powers(&expr, true)
       .filter(|powers| wl_simplify_count(powers) <= wl_simplify_count(&expr))
@@ -6245,7 +6246,12 @@ fn finishing_passes(input: &Expr, expr: Expr) -> Expr {
   // the same cost model wolframscript uses: Simplify[a && a] -> a,
   // Simplify[(a || b) && (a || !b)] -> a, but Xor/Implies stay because their
   // minimized (DNF) form is larger.
-  try_boolean_minimize(&expr).unwrap_or(expr)
+  match try_boolean_minimize(&expr) {
+    Some(minimized) => {
+      super::condition_sets::combine_conditions(&minimized).unwrap_or(minimized)
+    }
+    None => expr,
+  }
 }
 
 /// A polynomial or a fraction in constants such as `Pi` in factored form,

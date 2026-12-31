@@ -13,6 +13,7 @@ mod cancel;
 pub mod coefficient;
 mod collect;
 pub(crate) mod complex_numeric;
+mod condition_sets;
 pub(crate) mod cyclotomic;
 mod decompose;
 mod discriminant;

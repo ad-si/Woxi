@@ -849,6 +849,10 @@ fn nsolve_ast_unpolished(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && !matches!(&args[0], Expr::Identifier(s) if s == "True" || s == "False")
     && let Some(vars) = auto_detect_solve_vars(&args[0])
   {
+    if has_nested_unknowns(&vars, &args[0]) {
+      report_unsolvable_by("NSolve");
+      return Ok(unevaluated("NSolve", args));
+    }
     return nsolve_ast(&[args[0].clone(), vars]);
   }
   // With no unknown to solve for (`NSolve[{0. == 0}]`, `NSolve[True]`) the
@@ -3521,6 +3525,63 @@ fn auto_detect_solve_vars(eqns: &Expr) -> Option<Expr> {
   }
 }
 
+/// Whether a call of a built-in function that stayed as it is stands for an
+/// unknown of its own: one that is no function of numbers and gives an
+/// equation no structure either.
+fn is_opaque_call(name: &str) -> bool {
+  matches!(
+    name,
+    "Array"
+      | "Range"
+      | "Table"
+      | "Total"
+      | "StringLength"
+      | "First"
+      | "Last"
+      | "Part"
+      | "Tr"
+      | "Det"
+      | "Norm"
+      | "Dot"
+      | "Map"
+      | "Fold"
+      | "Nest"
+      | "Extract"
+      | "Take"
+      | "Drop"
+      | "Flatten"
+      | "Join"
+      | "StringJoin"
+      | "ToExpression"
+      | "Lookup"
+      | "ConstantArray"
+      | "Partition"
+      | "Reverse"
+      | "Sort"
+  )
+}
+
+/// Whether one of the unknowns is a call that holds another one, which no
+/// equation can be solved for.
+fn has_nested_unknowns(vars: &Expr, eqns: &Expr) -> bool {
+  let one;
+  let items = match vars {
+    Expr::List(items) => items.as_slice(),
+    single => {
+      one = [single.clone()];
+      &one[..]
+    }
+  };
+  matches!(eqns, Expr::Comparison { operators, .. }
+    if matches!(operators[..], [ComparisonOp::Equal]))
+    && items.iter().any(|call| {
+      matches!(call, Expr::FunctionCall { .. })
+        && items.iter().any(
+          |v| matches!(v, Expr::Identifier(name) if contains_var(call, name)),
+        )
+    })
+}
+
 /// The unknowns of `Solve[eqns]`: the free symbols, except that a
 /// `Subscript[β, 0]` or a call of a head with no built-in meaning (`a[1]`,
 /// `f[x]`) is one unknown of its own, as in Wolfram
@@ -3541,7 +3602,8 @@ fn collect_solve_var_exprs(expr: &Expr, out: &mut Vec<Expr>) {
     Expr::FunctionCall { name, args }
       if !args.is_empty()
         && (name == "Subscript" && matches!(&args[0], Expr::Identifier(_))
-          || !crate::evaluator::functions::is_builtin_symbol(name)) =>
+          || !crate::evaluator::functions::is_builtin_symbol(name)
+          || is_opaque_call(name)) =>
     {
       push(expr.clone(), out);
     }
@@ -10459,6 +10521,10 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
     return match auto_detect_solve_vars(&args[0]) {
+      Some(va) if has_nested_unknowns(&va, &args[0]) => {
+        report_unsolvable_by(solver_head());
+        Ok(unevaluated("Solve", args))
+      }
       Some(va) => solve_ast(&[args[0].clone(), va]),
       None => Ok(unevaluated("Solve", args)),
     };
@@ -16113,13 +16179,23 @@ fn try_solve_through_undefined_function(
   else {
     return None;
   };
-  let is_polynomial = crate::evaluator::evaluate_expr_to_expr(&call(
-    "PolynomialQ",
-    vec![minus2(lhs, rhs), placeholder.clone()],
-  ))
-  .ok()?;
-  if !matches!(is_polynomial, Expr::Identifier(ref t) if t == "True") {
-    return None;
+  // (Or a quotient of polynomials.)
+  let difference = minus2(lhs, rhs);
+  let is_polynomial = |part: &Expr| {
+    crate::evaluator::evaluate_expr_to_expr(&call(
+      "PolynomialQ",
+      vec![part.clone(), placeholder.clone()],
+    ))
+    .is_ok_and(|q| matches!(q, Expr::Identifier(ref t) if t == "True"))
+  };
+  if !is_polynomial(&difference) {
+    let together =
+      crate::evaluator::evaluate_expr_to_expr(&call1("Together", difference))
+        .ok()?;
+    let (above, below) = super::together::extract_num_den(&together);
+    if !is_polynomial(&above) || !is_polynomial(&below) {
+      return None;
+    }
   }
   let values =
     crate::quietly(|| solve_ast(&[substituted, placeholder.clone()])).ok()?;

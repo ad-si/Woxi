@@ -17907,3 +17907,41 @@ Found with seed 1141:
 - `Solve[(x + 1)^2. == 3, x]` differs in the last digit.
 - `Map` over a call with a wrong number of arguments reports the count once,
   wolframscript twice (`Map[f, InverseCDF[{1, 2}, 1/5, {1}]]`).
+
+Found with seed 1142:
+
+- `Integrate`, `Limit`, `MinLimit`, `MaxLimit` and `Arg` of calls with a wrong
+  number of arguments repeat the message another number of times, and
+  wolframscript integrates some of them as if the last arguments were absent
+  (`Integrate[Sin[x, x] Cos[x], x]` is `Sin[x]^2/2`).
+- `Solve[(a + y)^5 == v, y]` is written with `Root` objects in wolframscript,
+  and `Solve[(a + y)^6 == v, y]` with nested radicals.
+- `Derivative[-n]` of `Log`, `ArcSin` and `ArcTan` has another form.
+- `Fit` differs in the last digits for exact fits (`Fit[{1, 2}, {1, x}, x]`),
+  as do `NevilleThetaC` and its kin for parameters outside of 0 to 1 and
+  `WhittakerW` of negative numbers (from the tenth digit on).
+- `Part` of a `CauchyMatrix` beyond its end shows the entries in the message.
+- `Solve` without variables does not solve for the argument of `Gamma`,
+  `Prime` and `Zeta`, nor report `::nsmet` for `Mod[z, 3] == 1`;
+  `Solve[f[z] == 3 && z == 2]` lacks `::incnst`, and `Reduce` of it does not
+  insert `z`.
+- `Solve[f[x]^(-1/2) == a, x]` reports `::nongen` too, and
+  `Solve[1/f[x]^2 + 1 == a, x]` has another form.
+- `InverseLaplaceTransform` over polynomials of degree 3 and more is a sum over
+  the roots, with waves for conjugate ones, where wolframscript puts all terms
+  over a common denominator (`InverseLaplaceTransform[1/(s^3 + 2), s, t]`).
+- `SavitzkyGolayMatrix` with an order beyond the window has noise instead of
+  zeros, and `SavitzkyGolayMatrix[{2}, 2, 5]` stays.
+- `Format[expr]` is no object that holds its argument (`Head[Format[x^2]]`).
+- `DSolveValue[y[x]^2 == 4, y[x, x], x]` and
+  `NDSolve[y'[x] == 4, y[x, x], {x, 0, 1}]` lack their messages.
+- `FactorialMoment[LaplaceDistribution[m, s], 4]` has other groups of terms.
+- `Simplify` keeps the order of repeated conditions
+  (`Simplify[x > 0 && x > 0 && y < 1]`), and does not compare bounds that are
+  no numbers (`Simplify[a > b || a > b + 1]`).
+- `Apart` with a `Modulus` and repeated factors reduces some numerators over
+  powers altogether (`Apart[1/((x + 1)^2 (x + 3)^2), Modulus -> 7]` starts with
+  `2/(1 + x)^2`, Woxi has `1/(4*(1 + x)^2)`).
+- `ConstantArray[<|1 -> 2|>, a]` does not multiply the values.
+- `Part` with several positions, of which the first does not exist, repeats
+  `::partw`.

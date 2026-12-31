@@ -8816,6 +8816,30 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     ));
   }
 
+  // Options after the changes to a graph belong to the graph.
+  if matches!(name, "VertexDelete" | "VertexAdd" | "EdgeAdd")
+    && args.len() > 2
+    && args[2..].iter().all(|o| match o {
+      Expr::List(items) => items.iter().all(crate::syntax::is_rule_expr),
+      one => crate::syntax::is_rule_expr(one),
+    })
+    && let changed = evaluate_function_call_ast(name, &args[..2])?
+    && let Expr::FunctionCall {
+      name: ref head,
+      args: ref parts,
+    } = changed
+    && head == "Graph"
+  {
+    let mut parts = parts.to_vec();
+    for option in &args[2..] {
+      match option {
+        Expr::List(items) => parts.extend(items.iter().cloned()),
+        one => parts.push(one.clone()),
+      }
+    }
+    return Ok(call("Graph", parts));
+  }
+
   // VertexDelete[Graph[vertices, edges], v | {v1, v2, ...}] →
   //   remove the given vertices and every edge incident to them.
   if name == "VertexDelete" && args.len() == 2 {
@@ -9828,7 +9852,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     {
       let n = vertices.len();
       if n == 0 || edges.is_empty() {
-        return Ok(bool_expr(true));
+        return Ok(bool_expr(n > 0));
       }
 
       let is_directed = edges.iter().any(|e| {
@@ -19766,27 +19790,7 @@ fn is_graph_argument(e: &Expr) -> bool {
         )
       };
       // Nor does it hold any other call than edges and what wraps them.
-      let is_other_call = |e: &Expr| {
-        matches!(e, Expr::FunctionCall { name, .. } if !matches!(
-          name.as_str(),
-          "DirectedEdge"
-            | "UndirectedEdge"
-            | "TwoWayRule"
-            | "Rule"
-            | "Labeled"
-            | "Style"
-            | "Property"
-            | "Annotation"
-            | "Tooltip"
-            | "Button"
-            | "EventHandler"
-            | "Hyperlink"
-            | "Mouseover"
-            | "PopupWindow"
-            | "StatusArea"
-            | "Legended"
-        ))
-      };
+      let is_other_call = crate::syntax::is_other_call_than_edge;
       let edges = lists > 1
         || matches!(&args[0], Expr::List(items)
         if !items.iter().any(|e| {

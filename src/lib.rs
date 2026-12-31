@@ -2875,6 +2875,76 @@ pub fn symbol_holds_association(name: &str) -> bool {
   })
 }
 
+/// What became of an entry to set under a path of keys.
+pub enum KeyPath {
+  Set,
+  /// The key that has no value on the way.
+  Missing(syntax::Expr),
+  /// The symbol, or a value on the way, is no association.
+  NoAssociation,
+}
+
+/// Set the entry of the association `name` holds that `keys` lead to through
+/// the associations inside it. Only the last key may be a new one.
+pub fn set_association_path(
+  name: &str,
+  keys: &[syntax::Expr],
+  value: syntax::Expr,
+) -> KeyPath {
+  let Some((first, rest)) = keys.split_first() else {
+    return KeyPath::NoAssociation;
+  };
+  if rest.is_empty() {
+    return if set_association_entry(name, first, value) {
+      KeyPath::Set
+    } else {
+      KeyPath::NoAssociation
+    };
+  }
+  fn set_below(
+    at: &mut syntax::Expr,
+    keys: &[syntax::Expr],
+    value: syntax::Expr,
+  ) -> KeyPath {
+    let syntax::Expr::Association(pairs) = at else {
+      return KeyPath::NoAssociation;
+    };
+    let Some((key, rest)) = keys.split_first() else {
+      return KeyPath::NoAssociation;
+    };
+    let shown = syntax::expr_to_string(key);
+    let entry = pairs
+      .iter_mut()
+      .find(|(k, _)| syntax::expr_to_string(k) == shown);
+    match entry {
+      Some((_, old)) if rest.is_empty() => *old = value,
+      Some((_, inner)) => return set_below(inner, rest, value),
+      None if rest.is_empty() => pairs.push((key.clone(), value)),
+      None => return KeyPath::Missing(key.clone()),
+    }
+    KeyPath::Set
+  }
+  let key_string = syntax::expr_to_string(first);
+  ENV.with(|e| {
+    let mut env = e.borrow_mut();
+    let inner = match env.get_mut(name) {
+      Some(StoredValue::Association(pairs)) => pairs
+        .iter_mut()
+        .find(|(k, _)| *k == key_string)
+        .map(|(_, v)| v),
+      Some(StoredValue::ExprVal(syntax::Expr::Association(pairs))) => pairs
+        .iter_mut()
+        .find(|(k, _)| syntax::expr_to_string(k) == key_string)
+        .map(|(_, v)| v),
+      _ => return KeyPath::NoAssociation,
+    };
+    match inner {
+      Some(inner) => set_below(inner, rest, value),
+      None => KeyPath::Missing(first.clone()),
+    }
+  })
+}
+
 /// Set one entry of the Association bound to `name`, appending it when the
 /// key is new. Returns false when `name` holds no Association.
 pub fn set_association_entry(

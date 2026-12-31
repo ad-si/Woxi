@@ -6151,6 +6151,7 @@ pub fn to_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let valid = matches!(&args[1], Expr::Identifier(f) if FORMAT_TYPES.contains(&f.as_str()));
     if !valid {
       // An expression in a format is shown in it.
+      let mut inner = None;
       let formatted = match &args[1] {
         Expr::FunctionCall { name, args: shown }
           if shown.len() == 1
@@ -6161,10 +6162,67 @@ pub fn to_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         {
           if name == "FullForm" {
             Some(crate::functions::expr_form::render_full_form(&shown[0]))
+          } else if matches!(name.as_str(), "OutputForm") {
+            None
           } else {
             match to_string_ast(&[shown[0].clone(), id_expr(name)])? {
               Expr::String(ref text) => Some(text.clone()),
               _ => None,
+            }
+          }
+        }
+        // So is a number in one of the forms for numbers.
+        Expr::FunctionCall { name, args: shown }
+          if matches!(
+            name.as_str(),
+            "NumberForm"
+              | "DecimalForm"
+              | "ScientificForm"
+              | "EngineeringForm"
+              | "AccountingForm"
+              | "PaddedForm"
+              | "PercentForm"
+              | "BaseForm"
+              | "StandardForm"
+              | "TraditionalForm"
+              | "OutputForm"
+              | "TreeForm"
+          ) =>
+        {
+          match (name.as_str(), shown.len()) {
+            ("BaseForm", 0 | 1) => {
+              crate::emit_message(&format!(
+                "BaseForm::argr: BaseForm called with {} argument{}; 2 \
+                 arguments are expected.",
+                shown.len(),
+                if shown.len() == 1 { "" } else { "s" },
+              ));
+              None
+            }
+            (_, 0) => {
+              crate::emit_message(&format!(
+                "{name}::argm: {name} called with 0 arguments; 1 or more \
+                 arguments are expected."
+              ));
+              None
+            }
+            ("BaseForm", _) => None,
+            _ => {
+              inner = Some(&shown[0]);
+              let printed = if matches!(
+                name.as_str(),
+                "StandardForm" | "TraditionalForm" | "TreeForm" | "OutputForm"
+              ) {
+                &shown[0]
+              } else {
+                &args[1]
+              };
+              match to_string_ast(std::slice::from_ref(printed))? {
+                Expr::String(ref text) if !text.contains('\n') => {
+                  Some(text.clone())
+                }
+                _ => None,
+              }
             }
           }
         }
@@ -6176,7 +6234,7 @@ pub fn to_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
         None => crate::syntax::format_message_with_expr(
           "ToString::fmtval: ",
-          &args[1],
+          inner.unwrap_or(&args[1]),
           " is not a valid format type.",
         ),
       });
@@ -22202,6 +22260,22 @@ pub fn string_extract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(apply_steps(&Expr::String(s), &steps, &split, &pick))
 }
 
+/// A template with the values given to names in place of their slots.
+fn with_named_slots(body: &Expr, named: &[(Expr, Expr)]) -> Expr {
+  match body {
+    Expr::FunctionCall { name, args }
+      if name == "TemplateSlot"
+        && let [key] = args.as_slice()
+        && let Some((_, value)) = named
+          .iter()
+          .find(|(k, _)| crate::evaluator::expr_equal(k, key)) =>
+    {
+      call1("TemplateExpression", value.clone())
+    }
+    _ => crate::syntax::map_children(body, &|c| with_named_slots(c, named)),
+  }
+}
+
 /// Expand one node of an expression template into the pieces it contributes.
 /// Most nodes give exactly one piece; `TemplateIf` with a false condition
 /// gives none and `TemplateSequence` gives one per element, which is what lets
@@ -22240,8 +22314,11 @@ fn expand_template_parts(
       // TemplateSlot[key, InsertionFunction -> f, DefaultValue -> d]
       "TemplateSlot" => {
         let (positional, opts) = split_template_options(parts);
-        let [key] = positional else {
-          return Ok(Err(expr.clone()));
+        let first = Expr::Integer(1);
+        let key = match positional {
+          [] => &first,
+          [key] => key,
+          _ => return Ok(Err(expr.clone())),
         };
         if !matches!(
           key,
@@ -22325,6 +22402,30 @@ fn expand_template_parts(
         }
         Ok(Ok(out))
       }
+      // The slots of the body named by the rules are filled first.
+      "TemplateWith" if parts.len() == 2 => {
+        let rules = match &parts[0] {
+          Expr::List(rules) => rules.to_vec(),
+          one => vec![one.clone()],
+        };
+        let mut named = Vec::new();
+        for rule in &rules {
+          if let Some((key, value, _)) =
+            crate::functions::expr_form::rule_parts(rule)
+          {
+            let filled = template_pieces!(expand_template_parts(value, &raw));
+            if let Some(value) = filled.into_iter().next() {
+              named.push((
+                key.clone(),
+                crate::evaluator::evaluate_expr_to_expr(&value)?,
+              ));
+            }
+          }
+        }
+        expand_template_parts(&with_named_slots(&parts[1], &named), args)
+      }
+      "TemplateIf" | "TemplateSequence" | "TemplateExpression"
+      | "TemplateWith" => Ok(Err(expr.clone())),
       _ => one(Expr::FunctionCall {
         name: name.clone(),
         args: template_pieces!(all(parts)).into(),

@@ -5771,6 +5771,86 @@ fn factorial_moment_via_expectation(
   Ok(Some(result))
 }
 
+/// The factorial moment of a Laplace distribution, the falling factorial
+/// at its mean and its even derivatives times the central moments, or of a
+/// uniform one, a sum of the moments as quotients.
+fn symmetric_factorial_moment(
+  name: &str,
+  parameters: &[Expr],
+  r: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::evaluator::evaluate_expr_to_expr as ev;
+  if !(1..=12).contains(&r) {
+    return Ok(None);
+  }
+  let falling = |x: &Expr| -> Expr {
+    times(
+      (0..r)
+        .map(|i| {
+          if i == 0 {
+            x.clone()
+          } else {
+            plus2(x.clone(), Expr::Integer(-i))
+          }
+        })
+        .collect(),
+    )
+  };
+  match (name, parameters) {
+    ("LaplaceDistribution", [mean @ Expr::Identifier(mu), scale]) => {
+      let mut terms = vec![falling(mean)];
+      for k in 1..=r / 2 {
+        let derivative = ev(&call(
+          "Expand",
+          vec![call(
+            "D",
+            vec![
+              ev(&call1("Expand", falling(mean)))?,
+              Expr::List(vec![id_expr(mu), Expr::Integer(2 * k)].into()),
+            ],
+          )],
+        ))?;
+        terms.push(ev(&call1(
+          "Expand",
+          times2(derivative, pow2(scale.clone(), Expr::Integer(2 * k))),
+        ))?);
+      }
+      ev(&plus(terms)).map(Some)
+    }
+    ("UniformDistribution", [Expr::List(ends)])
+      if ends.len() == 2
+        && !ends
+          .iter()
+          .any(crate::functions::predicate_ast::is_numeric_q) =>
+    {
+      let (a, b) = (&ends[0], &ends[1]);
+      let x = id_expr("Woxi`moment");
+      let coefficients =
+        ev(&call("CoefficientList", vec![falling(&x), x.clone()]))?;
+      let Expr::List(ref coefficients) = coefficients else {
+        return Ok(None);
+      };
+      let width = plus2(neg(a.clone()), b.clone());
+      let mut terms = Vec::new();
+      for (k, c) in coefficients.iter().enumerate().skip(1) {
+        let n = k as i128 + 1;
+        let moment = if k == 1 {
+          div2(plus2(a.clone(), b.clone()), Expr::Integer(2))
+        } else {
+          let power = |e: &Expr| pow2(e.clone(), Expr::Integer(n));
+          div2(
+            plus2(neg(power(a)), power(b)),
+            times2(Expr::Integer(n), width.clone()),
+          )
+        };
+        terms.push(ev(&times2(c.clone(), moment))?);
+      }
+      ev(&plus(terms)).map(Some)
+    }
+    _ => Ok(None),
+  }
+}
+
 pub fn factorial_moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let uneval = || unevaluated("FactorialMoment", args);
   if args.len() != 2 {
@@ -5794,6 +5874,9 @@ pub fn factorial_moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Without one of the moments there is no factorial moment either.
     if *r > 0 && (has_no_moments(&args[0]) || dist_name == "LevyDistribution") {
       return Ok(id_expr("Indeterminate"));
+    }
+    if let Some(result) = symmetric_factorial_moment(dist_name, dargs, *r)? {
+      return Ok(result);
     }
     // General fallback for any other distribution (continuous or discrete):
     // E[X(X-1)...(X-r+1)] = Expectation[FallingFactorial(x, r), x ~ dist].

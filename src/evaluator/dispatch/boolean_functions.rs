@@ -78,19 +78,18 @@ pub fn dispatch_boolean_functions(
         )),
       }));
     }
-    // A bare BooleanMinterms[spec] / BooleanMaxterms[spec] is the inert
-    // representation of a Boolean function; its spec is a list.
+    // Rows of truth values give a function of unnamed variables.
     "BooleanMinterms" | "BooleanMaxterms" if args.len() == 1 => {
-      // (Vectors of exponents may still get their variables.)
-      if !matches!(&args[0], Expr::List(rows) if !rows.is_empty()
-        && rows.iter().all(|r| matches!(r, Expr::List(_))))
+      if let Some(object) =
+        crate::functions::boolean_ast::boolean_rows_object(name, &args[0])
       {
-        crate::emit_message(&crate::syntax::format_message_with_expr(
-          &format!("{name}::bspec: "),
-          &unevaluated(name, args),
-          &format!(" is not a valid {name} specification."),
-        ));
+        return Some(object);
       }
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::bspec: "),
+        &unevaluated(name, args),
+        &format!(" is not a valid {name} specification."),
+      ));
       return Some(Ok(unevaluated(name, args)));
     }
     "BooleanVariables" if args.len() == 1 => {

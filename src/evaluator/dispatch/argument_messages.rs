@@ -2037,6 +2037,21 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[weights, &call()],
       ))
     }
+    (
+      "DSolve",
+      [_, target @ Expr::FunctionCall { args: own, .. }, variables],
+    ) if let Some(twice) = elements(variables).iter().find(|v| {
+      matches!(v, Expr::Identifier(name) if own.iter().filter(|a| {
+          crate::functions::polynomial_ast::contains_var(a, name)
+        }).count() > 1)
+    }) =>
+    {
+      Some(format_message_slots(
+        "DSolve::ivar2: The independent variable {} should not appear in two \
+         different arguments of the dependent variable {}.",
+        &[twice, target],
+      ))
+    }
     ("DSolve" | "RSolve", [equations, target, Expr::Identifier(var)])
       if let Some(message) =
         foreign_equations_message(name, equations, target, var) =>
@@ -2087,9 +2102,10 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         Expr::List(items) => &items[..],
         one => std::slice::from_ref(one),
       };
-      let bad = listed
-        .iter()
-        .find(|v| crate::functions::calculus_ast::is_invalid_variable(v))?;
+      let bad = listed.iter().find(|v| {
+        matches!(v, Expr::List(_))
+          || crate::functions::calculus_ast::is_invalid_variable(v)
+      })?;
       Some(format_message_slots(
         "FindInstance::ivar: {} is not a valid variable.",
         &[bad],
@@ -2149,12 +2165,38 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
     }
     (
       "SavitzkyGolayMatrix",
-      [radius @ (Expr::Identifier(_) | Expr::String(_)), _, ..],
+      [
+        radius @ (Expr::Identifier(_)
+        | Expr::String(_)
+        | Expr::Rule { .. }
+        | Expr::RuleDelayed { .. }),
+        _,
+        ..,
+      ],
     ) => Some(format_message_slots(
       "SavitzkyGolayMatrix::bdrad: {} is not a valid neighborhood range \
          specification.",
       &[radius],
     )),
+    ("SavitzkyGolayMatrix", [_, given @ ..])
+      if let Some(at) = given.iter().take(2).position(|k| {
+        let count = |e: &Expr| matches!(e, Expr::Integer(0..));
+        !super::arg_count::is_option_arg(k)
+          && !match k {
+            Expr::List(items) => items.iter().all(count),
+            one => count(one),
+          }
+      }) =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "SavitzkyGolayMatrix::ilsmn: Single or list of non-negative \
+           machine-sized integers expected at position {} of {{}}.",
+          at + 2
+        ),
+        &[&crate::helpers::unevaluated(name, args)],
+      ))
+    }
     ("RootApproximant", [number, degree])
       if crate::functions::predicate_ast::is_numeric_q(number)
         && crate::functions::expr_form::rule_parts(degree).is_none()
@@ -4356,6 +4398,18 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         "Solve::bddom: Value {} of the domain argument should be Complexes, \
          Reals, Algebraics, Rationals, Integers, Primes or Automatic.",
         &[domain],
+      ))
+    }
+    // A list of numbers is no variable either.
+    ("Solve", [_, Expr::List(items), ..])
+      if let Some(bad) = items.iter().find(|v| {
+        matches!(v, Expr::List(inner) if !inner.is_empty()
+          && inner.iter().all(crate::functions::predicate_ast::is_numeric_q))
+      }) =>
+    {
+      Some(format_message_slots(
+        "Solve::ivar: {} is not a valid variable.",
+        &[bad],
       ))
     }
     ("Solve" | "NSolve", [_, vars, ..])

@@ -6066,6 +6066,48 @@ fn listed_terms(args: &[Expr]) -> Vec<Expr> {
   out
 }
 
+/// `BooleanMinterms[{{b1, b2, …}, …}]` and `BooleanMaxterms[…]`: the function
+/// of as many unnamed variables as the rows have entries. (Of a number only
+/// matters whether it is odd.)
+pub fn boolean_rows_object(
+  head: &str,
+  rows: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  let Expr::List(rows) = rows else { return None };
+  if rows.is_empty() {
+    return Some(Ok(Expr::Function {
+      body: Box::new(bool_expr(head != "BooleanMinterms")),
+    }));
+  }
+  let mut width = None;
+  let mut indices = Vec::new();
+  for row in rows {
+    let Expr::List(row) = row else { return None };
+    if row.is_empty()
+      || row.len() > 24
+      || *width.get_or_insert(row.len()) != row.len()
+    {
+      return None;
+    }
+    let mut index = 0i128;
+    for entry in row {
+      let bit = match entry {
+        Expr::Integer(n) => n.rem_euclid(2),
+        Expr::Identifier(t) if t == "True" => 1,
+        Expr::Identifier(t) if t == "False" => 0,
+        _ => return None,
+      };
+      index = 2 * index + bit;
+    }
+    indices.push(Expr::Integer(index));
+  }
+  boolean_terms_object(
+    head,
+    &[Expr::List(indices.into()), Expr::Integer(width? as i128)],
+    head == "BooleanMinterms",
+  )
+}
+
 /// `BooleanMinterms[spec, n]` / `BooleanMaxterms[spec, n]` — the same
 /// function as the variable-list form, but of an unnamed `n` variables, so
 /// wolframscript hands back the opaque `BooleanFunction["BDD" -> …]`

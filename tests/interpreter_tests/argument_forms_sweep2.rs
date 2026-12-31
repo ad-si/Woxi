@@ -218,14 +218,17 @@ mod boolean_terms {
   }
 
   #[test]
-  fn exponent_vector_form_is_inert() {
+  fn rows_of_truth_values_give_a_boolean_function() {
     let r =
       interpret_with_stdout("BooleanMinterms[{{0, 1, 1}, {1, 0, 1}}]").unwrap();
-    assert_eq!(r.result, "BooleanMinterms[{{0, 1, 1}, {1, 0, 1}}]");
+    assert_eq!(
+      r.result,
+      "BooleanFunction[BDD -> {-3, 0, 2, -4, 1, 1, -3, 2, 1, -1, 1, 3, -1}]"
+    );
     assert!(r.warnings.is_empty(), "{:?}", r.warnings);
     assert_eq!(
       interpret("BooleanMaxterms[{{0, 1, 1}}]").unwrap(),
-      "BooleanMaxterms[{{0, 1, 1}}]"
+      "BooleanFunction[BDD -> {3, 0, 2, 1, 1, 1, 3, 2, 1, -1}]"
     );
   }
 }

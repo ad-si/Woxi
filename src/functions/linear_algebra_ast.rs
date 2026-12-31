@@ -20238,6 +20238,25 @@ pub fn ldl_decomposition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Sparse,
   }
   let mut target = Target::Structured;
+  // A matrix that is none to decompose is reported before the options.
+  if args.len() > 1
+    && let Some(matrix) = expr_to_matrix(&args[0])
+    && is_nonempty_square(&matrix)
+    && !matches!(
+      crate::evaluator::evaluate_function_call_ast(
+        "HermitianMatrixQ",
+        std::slice::from_ref(&args[0]),
+      )?,
+      Expr::Identifier(ref t) if t == "True"
+    )
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "LDLDecomposition::herm: The matrix ",
+      &args[0],
+      " is not Hermitian or real and symmetric.",
+    ));
+    return Ok(unevaluated());
+  }
   for extra in &args[1..] {
     let rules: Vec<&Expr> = match extra {
       Expr::List(items) => items.iter().collect(),

@@ -923,7 +923,10 @@ pub fn dispatch_calculus_functions(
     "DiscreteLimit" if args.len() == 2 => {
       return Some(
         crate::functions::limit_discrete::discrete_limit_ast(args).map(|l| {
-          crate::functions::calculus_ast::numeric_like_input(l, args)
+          // (A quotient's limit is that of its leading coefficients.)
+          crate::functions::limit_discrete::leading_quotient(args).unwrap_or_else(
+            || crate::functions::calculus_ast::numeric_like_input(l, args),
+          )
         }),
       );
     }
@@ -4374,6 +4377,14 @@ fn inverse_laplace_inner(expr: &Expr, s: &str, t: &str) -> Option<Expr> {
     return Some(result);
   }
 
+  // Exact coefficients keep the result exact, with the roots of the
+  // denominator as radicals or `Root` objects.
+  if !crate::syntax::contains_inexact(expr)
+    && let Some(result) = inverse_laplace_by_roots(expr, s, t)
+  {
+    return Some(result);
+  }
+
   // Last resort: a general partial-fraction inversion for a proper
   // rational function with purely numeric coefficients, e.g. a
   // Demonstrations transfer function whose denominator is a cubic or
@@ -4813,6 +4824,165 @@ fn is_exact_number(expr: &Expr) -> bool {
     }
     _ => false,
   }
+}
+
+/// The inverse transform of a proper quotient of polynomials with distinct
+/// roots `r` of the denominator `q`, `Σ p(r)/q'(r) E^(r t)`. The terms of two
+/// conjugate roots are written with a cosine and a sine. Of the denominators
+/// with symbols only `c s^n - a` is inverted.
+fn inverse_laplace_by_roots(expr: &Expr, s: &str, t: &str) -> Option<Expr> {
+  use crate::functions::math_ast::try_extract_complex_float;
+  let ev = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let combined =
+    crate::functions::together_ast(std::slice::from_ref(expr)).ok()?;
+  let above =
+    crate::functions::numerator_ast(std::slice::from_ref(&combined)).ok()?;
+  let below = crate::functions::denominator_ast(&[combined]).ok()?;
+  let variable = id_expr(s);
+  let coefficients = |poly: &Expr| -> Option<Vec<Expr>> {
+    match crate::functions::coefficient_list_quiet(&[
+      poly.clone(),
+      variable.clone(),
+    ])
+    .ok()?
+    {
+      Expr::List(ref items) => Some(items.to_vec()),
+      _ => None,
+    }
+  };
+  let (p, q) = (coefficients(&above)?, coefficients(&below)?);
+  if q.len() < 4 || p.len() >= q.len() {
+    return None;
+  }
+  let numeric = p
+    .iter()
+    .chain(&q)
+    .all(crate::functions::predicate_ast::is_numeric_q);
+  let binomial = q[1..q.len() - 1]
+    .iter()
+    .all(|c| matches!(c, Expr::Integer(0)));
+  if (!numeric && !(binomial && q.len() <= 7))
+    || p
+      .iter()
+      .chain(&q)
+      .any(|c| crate::functions::polynomial_ast::contains_var(c, t))
+  {
+    return None;
+  }
+  let time = id_expr(t);
+  // `1/(s^4 - k^4)`.
+  if binomial && q.len() == 5 && p.len() == 1 {
+    let fourth = ev(neg(div2(q[0].clone(), q[4].clone())))?;
+    let positive = !crate::functions::predicate_ast::is_numeric_q(&fourth)
+      || crate::functions::math_ast::try_eval_to_f64(&fourth)
+        .is_some_and(|v| v > 0.0);
+    if positive {
+      let k = ev(call1(
+        "PowerExpand",
+        pow2(fourth, div2(Expr::Integer(1), Expr::Integer(4))),
+      ))?;
+      let growth = |n: i128| {
+        pow2(
+          const_expr("E"),
+          times(vec![Expr::Integer(n), k.clone(), time.clone()]),
+        )
+      };
+      return ev(div2(
+        times2(
+          p[0].clone(),
+          plus(vec![
+            Expr::Integer(-1),
+            growth(2),
+            times(vec![
+              Expr::Integer(-2),
+              growth(1),
+              call1("Sin", times2(k.clone(), time.clone())),
+            ]),
+          ]),
+        ),
+        times(vec![
+          Expr::Integer(4),
+          q[4].clone(),
+          pow2(k.clone(), Expr::Integer(3)),
+          growth(1),
+        ]),
+      ));
+    }
+  }
+  let equation = Expr::Comparison {
+    operands: vec![below.clone(), Expr::Integer(0)],
+    operators: vec![crate::syntax::ComparisonOp::Equal],
+  };
+  let solutions = crate::quietly(|| {
+    crate::functions::polynomial_ast::solve_ast(&[equation, variable.clone()])
+  })
+  .ok()?;
+  let Expr::List(ref solutions) = solutions else {
+    return None;
+  };
+  let mut roots: Vec<Expr> = Vec::new();
+  for solution in solutions {
+    let Expr::List(rules) = solution else {
+      return None;
+    };
+    let [Expr::Rule { replacement, .. }] = rules.as_slice() else {
+      return None;
+    };
+    if roots
+      .iter()
+      .any(|r| crate::evaluator::expr_equal(r, replacement))
+    {
+      return None;
+    }
+    roots.push(replacement.as_ref().clone());
+  }
+  if roots.len() != q.len() - 1 {
+    return None;
+  }
+  let slope = ev(call("D", vec![below, variable]))?;
+  let residue = |root: &Expr| {
+    ev(div2(
+      crate::syntax::substitute_variable(&above, s, root),
+      crate::syntax::substitute_variable(&slope, s, root),
+    ))
+  };
+  let wave = |rate: Expr| pow2(const_expr("E"), times2(rate, time.clone()));
+  if !numeric {
+    let terms = roots
+      .iter()
+      .map(|root| Some(times2(residue(root)?, wave(root.clone()))))
+      .collect::<Option<Vec<_>>>()?;
+    return Some(plus(terms));
+  }
+  let mut terms = Vec::new();
+  for root in &roots {
+    let (_, im) = try_extract_complex_float(&ev(call1("N", root.clone()))?)?;
+    let c = residue(root)?;
+    if im.abs() < 1e-12 {
+      terms.push(times2(c, wave(root.clone())));
+    } else if im > 0.0 {
+      let part = |name: &str, e: &Expr| {
+        ev(call1("ComplexExpand", call1(name, e.clone())))
+      };
+      let angle = times2(part("Im", root)?, time.clone());
+      terms.push(times2(
+        wave(part("Re", root)?),
+        plus2(
+          times(vec![
+            Expr::Integer(2),
+            part("Re", &c)?,
+            call1("Cos", angle.clone()),
+          ]),
+          times(vec![
+            Expr::Integer(-2),
+            part("Im", &c)?,
+            call1("Sin", angle),
+          ]),
+        ),
+      ));
+    }
+  }
+  Some(plus(terms))
 }
 
 /// General numeric partial-fraction inversion for a proper rational

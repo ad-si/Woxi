@@ -788,6 +788,16 @@ fn flatten_plus(args: &[Expr]) -> Vec<Expr> {
 /// pitches — so ordinary `Plus` evaluation proceeds unchanged.
 pub fn try_music_pitch_plus(args: &[Expr]) -> Option<Expr> {
   let flat = flatten_plus(args);
+  // What is no music is added to the result.
+  let (flat, others): (Vec<_>, Vec<_>) = flat
+    .into_iter()
+    .partition(|term| music_summand_axes(term).is_some());
+  if !others.is_empty() {
+    let combined = try_music_pitch_plus(&flat)?;
+    let mut terms: Vec<Expr> = others.into_iter().collect();
+    terms.push(combined);
+    return Some(call("Plus", terms));
+  }
 
   let mut total = (0i128, 0i128);
   let mut count = 0;

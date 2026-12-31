@@ -4679,7 +4679,7 @@ StatusCentrality,"",,,9.0,4809
 SubsetReplace,"Replaces every non-overlapping subset matching a pattern in a list",✅,pure,12.1,4809
 SystemsModelLinearity,"",🚫,,10.0,4809
 TaskExecute,"",🚫,,11.2,4809
-TemplateWith,"",,,10.0,4809
+TemplateWith,"Template element giving names to values for the slots of its body",✅,pure,10.0,4809
 TransitionDirection,"",🚫,,9.0,4809
 TransitionDuration,"",🚫,,9.0,4809
 TranslationOptions,"",,,10.2,4809

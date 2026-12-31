@@ -5647,9 +5647,14 @@ pub fn dispatch_list_operations(
     }
     // LexicographicSort[list, p] is Sort[list, LexicographicOrder[p]]: the
     // elements are compared position by position with the ordering p.
-    "LexicographicSort"
-      if args.len() == 2 && !list_helpers_ast::is_atomic_arg(&args[0]) =>
-    {
+    "LexicographicSort" if args.len() == 2 => {
+      if list_helpers_ast::is_atomic_arg(&args[0]) {
+        list_helpers_ast::emit_nonatomic_normal_message(
+          "LexicographicSort",
+          args,
+        );
+        return Some(Ok(unevaluated("LexicographicSort", args)));
+      }
       let order = Expr::Function {
         body: Box::new(call(
           "LexicographicOrder",
