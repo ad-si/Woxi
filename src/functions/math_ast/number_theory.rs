@@ -2795,6 +2795,18 @@ pub fn multiple_harmonic_number_ast(
       ));
     }
     let n = &args[0];
+    if listed
+      && let Some(factors) = args.get(2)
+      && !matches!(factors, Expr::List(_))
+      && !undecided(factors)
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "MultipleHarmonicNumber::list: List expected at position 3 in ",
+        &unevaluated(),
+        ".",
+      ));
+      return Ok(unevaluated());
+    }
     let single = matches!(weights, Expr::List(w) if w.len() == 1);
     if !single && expr_to_i128(n).is_none() && !undecided(n) {
       crate::emit_message(&crate::syntax::format_message_slots(
@@ -2856,6 +2868,24 @@ pub fn multiple_harmonic_number_ast(
           Ok(s) => v.push(s),
           Err(_) => return Ok(unevaluated()),
         },
+        // Of one weight that is no integer it is a harmonic number, whose
+        // first ones are written out.
+        None if items.len() == 1 && args.len() == 2 => {
+          let number = crate::functions::predicate_ast::is_numeric_q(it);
+          return if n < 5 || number {
+            let terms = (1..=n)
+              .map(|k| {
+                div2(Expr::Integer(1), pow2(Expr::Integer(k), it.clone()))
+              })
+              .collect();
+            crate::evaluator::evaluate_expr_to_expr(&plus(terms))
+          } else {
+            crate::evaluator::evaluate_function_call_ast(
+              "HarmonicNumber",
+              &[args[0].clone(), it.clone()],
+            )
+          };
+        }
         None => return Ok(unevaluated()),
       }
     }
@@ -5452,7 +5482,7 @@ pub fn moebius_mu_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 /// Whether `e` is numeric without being an exact (complex) rational.
-fn is_no_exact_number(e: &Expr) -> bool {
+pub(crate) fn is_no_exact_number(e: &Expr) -> bool {
   crate::functions::predicate_ast::is_numeric_q(e)
     && (super::numeric_utils::contains_inexact_real(e)
       || !matches!(
@@ -6353,18 +6383,35 @@ pub fn power_mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Numbers other than Gaussian integers have no residues.
   let is_number = crate::functions::predicate_ast::is_numeric_q;
   let is_fraction = |e: &Expr| {
-    matches!(e, Expr::Real(_) | Expr::BigFloat(..))
+    is_no_exact_number(e)
       || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
   };
   if args.iter().all(is_number)
     && (is_fraction(&args[0])
       || is_fraction(&args[2])
-      || matches!(args[1], Expr::Real(_) | Expr::BigFloat(..)))
+      || is_no_exact_number(&args[1])
+      || expr_to_bigint(&args[1]).is_none()
+        && expr_to_rational(&args[1]).is_none())
   {
     crate::emit_message(&crate::syntax::format_message_slots(
       "PowerMod::pmod: The base and modulus arguments in {} must be Gaussian \
        integers, and the power must be an integer or rational.",
       &[&unevaluated("PowerMod", args)],
+    ));
+    return Ok(unevaluated("PowerMod", args));
+  }
+  // No roots of Gaussian integers are looked for.
+  if let Some((_, degree)) = expr_to_rational(&args[1])
+    && degree > 1
+    && args.iter().all(is_number)
+    && crate::functions::predicate_ast::is_complex_number(&args[0])
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "PowerMod::root: The equation x^{degree} = {{}} (mod {{}}) has no \
+         integer solutions."
+      ),
+      &[&args[0], &args[2]],
     ));
     return Ok(unevaluated("PowerMod", args));
   }
@@ -6454,7 +6501,9 @@ fn gaussian_power_mod(args: &[Expr]) -> Result<Option<Expr>, InterpreterError> {
   use num_traits::{Signed, Zero};
   let gaussian =
     |e: &Expr| -> Result<Option<(BigInt, BigInt)>, InterpreterError> {
-      if !matches!(e, Expr::FunctionCall { .. } | Expr::BinaryOp { .. }) {
+      if !matches!(e, Expr::FunctionCall { .. } | Expr::BinaryOp { .. })
+        && !matches!(e, Expr::Identifier(i) if i == "I")
+      {
         return Ok(None);
       }
       let re = expr_to_bigint(&eval_call("Re", std::slice::from_ref(e))?);
@@ -6473,11 +6522,36 @@ fn gaussian_power_mod(args: &[Expr]) -> Result<Option<Expr>, InterpreterError> {
   let (Some(a), Some(m)) = (parts(&args[0])?, parts(&args[2])?) else {
     return Ok(None);
   };
-  if (a.1.is_zero() && m.1.is_zero())
-    || exp.is_negative()
-    || (m.0.is_zero() && m.1.is_zero())
-  {
+  if (a.1.is_zero() && m.1.is_zero()) || (m.0.is_zero() && m.1.is_zero()) {
     return Ok(None);
+  }
+  if exp.is_negative() {
+    use num_traits::ToPrimitive;
+    let small = |z: &(BigInt, BigInt)| z.0.to_i128().zip(z.1.to_i128());
+    let (Some(a), Some(m)) = (small(&a), small(&m)) else {
+      return Ok(None);
+    };
+    let Some((re, im)) = gaussian_inverse(a, m) else {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "PowerMod::ninv: {} is not invertible modulo {}.",
+        &[&args[0], &args[2]],
+      ));
+      return Ok(Some(unevaluated("PowerMod", args)));
+    };
+    // Modulo an integer both parts of the inverse itself are reduced.
+    if m.1 == 0 && exp == BigInt::from(-1) {
+      return gaussian_to_expr(
+        re.rem_euclid(m.0.abs()),
+        im.rem_euclid(m.0.abs()),
+      )
+      .map(Some);
+    }
+    return power_mod_ast(&[
+      gaussian_to_expr(re, im)?,
+      bigint_to_expr(-exp),
+      args[2].clone(),
+    ])
+    .map(Some);
   }
   let modulus = &args[2];
   let reduce = |x: Expr| eval_call("Mod", &[x, modulus.clone()]);

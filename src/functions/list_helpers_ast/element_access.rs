@@ -1283,6 +1283,75 @@ fn position_path(pos: &Expr) -> Expr {
   }
 }
 
+/// Why nothing can be inserted at a path through an association.
+enum InsertFailure {
+  MissingKey,
+  OutOfRange,
+}
+
+/// The failure of inserting at `path` in `subject`, when the path leads
+/// through an association or ends in one.
+fn insert_path_failure(subject: &Expr, path: &[Expr]) -> Option<InsertFailure> {
+  let mut current = subject;
+  let mut associated = false;
+  for (at, component) in path.iter().enumerate() {
+    let last = at + 1 == path.len();
+    let key = match component {
+      Expr::String(_) => Some(component),
+      Expr::FunctionCall { name, args } if name == "Key" && args.len() == 1 => {
+        Some(&args[0])
+      }
+      _ => None,
+    };
+    associated |= matches!(current, Expr::Association(_));
+    let part = match (current, key) {
+      (Expr::Association(pairs), Some(key)) => {
+        let written = expr_to_string(key);
+        let Some((_, value)) =
+          pairs.iter().find(|(k, _)| expr_to_string(k) == written)
+        else {
+          return Some(InsertFailure::MissingKey);
+        };
+        Some(value)
+      }
+      (_, Some(_)) => return None,
+      (subject, None) => {
+        let n = expr_to_i128(component)?;
+        let parts: Vec<&Expr> = match subject {
+          Expr::Association(pairs) => pairs.iter().map(|(_, v)| v).collect(),
+          Expr::List(items) => items.iter().collect(),
+          Expr::FunctionCall { args, .. } => args.iter().collect(),
+          Expr::Integer(_)
+          | Expr::Real(_)
+          | Expr::String(_)
+          | Expr::Identifier(_)
+          | Expr::Constant(_) => {
+            return associated.then_some(InsertFailure::OutOfRange);
+          }
+          _ => return None,
+        };
+        let len = parts.len() as i128;
+        // One can insert after the last part as well.
+        let reach = len + i128::from(last);
+        if n == 0 || n.abs() > reach {
+          return associated.then_some(InsertFailure::OutOfRange);
+        }
+        if last {
+          None
+        } else {
+          let i = if n > 0 { n - 1 } else { len + n };
+          Some(parts[i as usize])
+        }
+      }
+    };
+    match part {
+      Some(part) if !last => current = part,
+      _ => return None,
+    }
+  }
+  None
+}
+
 /// Insert[list, elem, n] - Insert element at position n (1-indexed).
 /// Threads through any non-atomic head, so e.g. Insert[f[a,b], x, 2] returns
 /// f[a, x, b].
@@ -1412,11 +1481,46 @@ pub fn insert_ast(
       || matches!(c, Expr::FunctionCall { name, args }
         if name == "Key" && args.len() == 1)
   };
+  // Every path that names a key or leads through an association is checked
+  // against the subject as given, before anything is inserted.
+  let paths: Vec<Vec<Expr>> = match pos {
+    Expr::List(items)
+      if !items.is_empty()
+        && items.iter().all(|p| matches!(p, Expr::List(_))) =>
+    {
+      items
+        .iter()
+        .map(|p| match p {
+          Expr::List(c) => c.to_vec(),
+          _ => Vec::new(),
+        })
+        .collect()
+    }
+    Expr::List(items) => vec![items.to_vec()],
+    other => vec![vec![other.clone()]],
+  };
+  for path in &paths {
+    let Some(failure) = insert_path_failure(list, path) else {
+      continue;
+    };
+    let shown = Expr::List(path.clone().into());
+    crate::emit_message(&match failure {
+      InsertFailure::MissingKey => crate::syntax::format_message_slots(
+        "Insert::psl1: Position specification {} in {} is not applicable.",
+        &[&shown, &unevaluated()],
+      ),
+      InsertFailure::OutOfRange => crate::syntax::format_message_slots(
+        "Insert::ins: Cannot insert at position {} in {}",
+        &[&shown, list],
+      ),
+    });
+    return Ok(unevaluated());
+  }
   // Several paths, some through associations (`{{1}, {3, Key[a], 1}}`):
   // insert at each one, later positions first so that earlier ones still
   // address the original parts.
   if let Expr::List(paths) = pos
-    && paths.len() > 1
+    && !paths.is_empty()
     && paths
       .iter()
       .all(|p| matches!(p, Expr::List(c) if !c.is_empty()))
@@ -1457,12 +1561,24 @@ pub fn insert_ast(
   // time, inserting at the last one.
   if let Expr::List(path) = pos
     && !path.is_empty()
+    && (path.len() > 1 || !matches!(list, Expr::List(_)))
     && !path.iter().all(|c| matches!(c, Expr::List(_)))
     && (path.iter().any(is_key_comp)
       || (path.len() > 1 && matches!(list, Expr::Association(_))))
   {
-    if path.len() == 1 {
-      return insert_ast(list, elem, &path[0]);
+    if let [only] = path.as_slice() {
+      let inserted = insert_ast(list, elem, only)?;
+      // (What fails is shown as it was given.)
+      return Ok(match inserted {
+        Expr::FunctionCall { ref name, .. }
+          if name == "Insert"
+            && !matches!(list, Expr::FunctionCall { name, .. }
+              if name == "Insert") =>
+        {
+          unevaluated()
+        }
+        inserted => inserted,
+      });
     }
     let rest = if path.len() == 2 {
       path[1].clone()
@@ -1685,7 +1801,11 @@ crate::syntax::MessagePiece::Text(" is not a machine-sized integer or a list of 
       } else {
         crate::emit_message(&crate::syntax::format_message_pieces(&[
 crate::syntax::MessagePiece::Text("Insert::psl: Position specification ".to_string()),
-crate::syntax::MessagePiece::Expr(pos),
+crate::syntax::MessagePiece::Expr(&if is_key_comp(pos) {
+  position_path(pos)
+} else {
+  pos.clone()
+}),
 crate::syntax::MessagePiece::Text(" in ".to_string()),
 crate::syntax::MessagePiece::Expr(&unevaluated()),
 crate::syntax::MessagePiece::Text(" is not a machine-sized integer or a list of machine-sized integers.".to_string()),
@@ -1696,7 +1816,11 @@ crate::syntax::MessagePiece::Text(" is not a machine-sized integer or a list of 
     _ => {
       crate::emit_message(&crate::syntax::format_message_pieces(&[
 crate::syntax::MessagePiece::Text("Insert::psl: Position specification ".to_string()),
-crate::syntax::MessagePiece::Expr(pos),
+crate::syntax::MessagePiece::Expr(&if is_key_comp(pos) {
+  position_path(pos)
+} else {
+  pos.clone()
+}),
 crate::syntax::MessagePiece::Text(" in ".to_string()),
 crate::syntax::MessagePiece::Expr(&unevaluated()),
 crate::syntax::MessagePiece::Text(" is not a machine-sized integer or a list of machine-sized integers.".to_string()),

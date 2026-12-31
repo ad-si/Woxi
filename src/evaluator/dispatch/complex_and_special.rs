@@ -1915,6 +1915,22 @@ pub fn dispatch_complex_and_special(
     "RegionCentroid" if args.len() == 1 => {
       return Some(compute_region_centroid(strip_region_wrapper(&args[0])));
     }
+    // Three points of one dimension make a triangle.
+    "ArcLength"
+      if let [
+        Expr::FunctionCall {
+          name: head,
+          args: own,
+        },
+      ] = args
+        && head == "Triangle"
+        && let [points] = own.as_slice()
+        && !matches!(points, Expr::List(p) if p.len() == 3
+          && p.iter().all(|q| matches!((q, &p[0]),
+            (Expr::List(a), Expr::List(b)) if a.len() == b.len()))) =>
+    {
+      return Some(Ok(unevaluated(name, args)));
+    }
     "ArcLength" if args.len() == 1 => {
       return Some(
         compute_arc_length(strip_region_wrapper(&args[0]))

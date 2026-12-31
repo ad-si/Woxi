@@ -1030,9 +1030,22 @@ fn conjugate_one(expr: &Expr) -> Result<Expr, InterpreterError> {
   //   Conjugate[2 a + b + c]  -> 2 Conjugate[a] + Conjugate[b + c]
   if let Some(terms) = collect_plus_terms(expr) {
     let conj_wrap = |t: &Expr| call1("Conjugate", t.clone());
+    // A product of several symbolic factors is bare as well, whatever its
+    // coefficient is: `Conjugate[a + 2 x y]` stays.
+    let is_product = |t: &Expr| {
+      crate::functions::polynomial_ast::collect_multiplicative_factors(t)
+        .iter()
+        .filter(|f| !crate::functions::predicate_ast::is_numeric_q(f))
+        .count()
+        > 1
+    };
     let mut simplified: Vec<Expr> = Vec::new();
     let mut bare: Vec<Expr> = Vec::new();
     for t in &terms {
+      if is_product(t) {
+        bare.push(t.clone());
+        continue;
+      }
       let c = conjugate_one(t)?;
       if expr_to_string(&c) == expr_to_string(&conj_wrap(t)) {
         bare.push(t.clone());
@@ -1045,13 +1058,10 @@ fn conjugate_one(expr: &Expr) -> Result<Expr, InterpreterError> {
       return Ok(conj_wrap(expr));
     }
     let mut result = simplified;
-    if !bare.is_empty() {
-      let bare_sum = if bare.len() == 1 {
-        bare.into_iter().next().unwrap()
-      } else {
-        plus_ast(&bare)?
-      };
-      result.push(conj_wrap(&bare_sum));
+    if let [alone] = bare.as_slice() {
+      result.push(conjugate_one(alone)?);
+    } else if !bare.is_empty() {
+      result.push(conj_wrap(&plus_ast(&bare)?));
     }
     return plus_ast(&result);
   }

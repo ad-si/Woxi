@@ -3365,7 +3365,10 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         && let Expr::Identifier(flag) = replacement.as_ref()
         && (flag == "True" || flag == "False") =>
     {
-      if matches!(&args[0], Expr::Integer(0) | Expr::Identifier(_)) {
+      if matches!(&args[0], Expr::Integer(0) | Expr::Identifier(_))
+        || !matches!(args[0], Expr::List(_))
+          && !crate::functions::predicate_ast::is_numeric_q(&args[0])
+      {
         return Some(Ok(unevaluated(name, args)));
       }
       if flag == "False" {

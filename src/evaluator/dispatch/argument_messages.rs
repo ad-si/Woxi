@@ -2198,7 +2198,7 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       ))
     }
     ("PrimeOmega" | "PrimeNu", [number, _])
-      if matches!(number, Expr::Real(_) | Expr::BigFloat(..)) =>
+      if crate::functions::math_ast::is_no_exact_number(number) =>
     {
       Some(format_message_slots(
         &format!(
@@ -4175,8 +4175,7 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         name: head,
         args: ends,
       } = span
-        && head == "Span"
-        && ends.iter().any(is_no_span_end) =>
+        && is_no_string_position(head, ends) =>
     {
       Some(format_message_slots(
         "StringTake::mseqs: Sequence specification (+n, -n, {+n}, {-n}, {m, \
@@ -4190,8 +4189,7 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         name: head,
         args: ends,
       } = span
-        && head == "Span"
-        && ends.iter().any(is_no_span_end) =>
+        && is_no_string_position(head, ends) =>
     {
       Some(format_message_slots(
         "StringDrop::seqs: Sequence specification (+n, -n, {+n}, {-n}, {m, \
@@ -4720,6 +4718,19 @@ fn is_invalid_named_group(group: &Expr) -> bool {
     name.as_str(),
     "SymmetricGroup" | "AlternatingGroup" | "CyclicGroup" | "DihedralGroup"
   ) && !matches!(args.as_slice(), [Expr::Integer(degree)] if *degree >= 0)
+}
+
+/// Whether a call of `head` in place of a string position is a span with
+/// other ends than numbers, or an `UpTo` without one length.
+fn is_no_string_position(head: &str, args: &[Expr]) -> bool {
+  match head {
+    "Span" => args.iter().any(is_no_span_end),
+    "UpTo" => {
+      !matches!(args, [Expr::Integer(0..)])
+        && !matches!(args, [Expr::Identifier(n)] if n == "Infinity")
+    }
+    _ => false,
+  }
 }
 
 /// Whether `e` can't start or end a span: a symbol or a number that is no

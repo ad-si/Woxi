@@ -182,8 +182,11 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
     Rule::PositiveOrList => {
       let valid = |e: &Expr| machine(e).is_some_and(|n| n >= 1);
       let bad = match size {
+        // (A constant such as `Pi` is a symbol here.)
         Expr::List(items) => items.iter().any(|e| {
-          (numeric(e) || crate::functions::predicate_ast::is_numeric_q(e))
+          let symbol = matches!(e, Expr::Identifier(_) | Expr::Constant(_));
+          (numeric(e)
+            || !symbol && crate::functions::predicate_ast::is_numeric_q(e))
             && !valid(e)
         }),
         // CompleteGraph[0] is the graph without vertices.
@@ -191,7 +194,12 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
         // (A call is no size either: `CompleteGraph[f[x]]`.)
         e @ Expr::FunctionCall { .. } if name == "CompleteGraph" => !valid(e),
         Expr::Function { .. } => name == "CompleteGraph",
-        e => numeric(e) && !valid(e),
+        e => {
+          let number = name == "CompleteGraph"
+            && !matches!(e, Expr::Identifier(_) | Expr::Constant(_))
+            && crate::functions::predicate_ast::is_numeric_q(e);
+          (numeric(e) || number) && !valid(e)
+        }
       };
       bad.then(|| {
         crate::syntax::format_message_pieces(&[
@@ -3752,6 +3760,38 @@ fn evaluate_function_call_ast_inner(
     }
     "BondQ" if args.len() == 2 => {
       return crate::functions::molecule_ast::bond_q_ast(args);
+    }
+    // A string stands for the molecule it names or describes.
+    "AtomList" | "BondList" | "AtomCount" | "BondCount" | "MoleculeValue"
+      if matches!(args.first(), Some(Expr::String(_))) =>
+    {
+      let mut call_args = args.to_vec();
+      call_args[0] = crate::quietly(|| {
+        crate::functions::molecule_ast::molecule_ast(&args[..1])
+      })?;
+      if crate::functions::molecule_ast::is_uninterpreted(&call_args[0]) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{name}::mol: Argument "),
+          &args[0],
+          " is not a valid molecule.",
+        ));
+        if name == "MoleculeValue" && args.len() == 1 {
+          crate::emit_message(
+            "MoleculeValue::argtu: MoleculeValue called with 1 argument; 2 \
+             or 3 arguments are expected.",
+          );
+        } else if name == "MoleculeValue" {
+          crate::functions::molecule_ast::report_no_property(args);
+        }
+        return Ok(unevaluated(name, args));
+      }
+      let value = evaluate_function_call_ast(name, &call_args)?;
+      return Ok(match value {
+        Expr::FunctionCall { name: ref head, .. } if head == name => {
+          unevaluated(name, args)
+        }
+        value => value,
+      });
     }
     // A subject that is neither a molecule nor a name or SMILES string
     // of one is mol.
@@ -7864,6 +7904,14 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       "Graph",
       vec![Expr::List(vec![].into()), Expr::List(vec![].into())],
     ));
+  }
+  // After the vertices come edges and nothing else.
+  if name == "Graph"
+    && let [Expr::List(_), Expr::List(edges), ..] = args
+    && crate::syntax::has_other_than_graph_edges(edges)
+    && !edges.iter().all(|e| matches!(e, Expr::List(_)))
+  {
+    return Ok(unevaluated(name, args));
   }
   if name == "Graph" {
     // Normalize TwoWayRule[a, b] (produced by the `<->` operator) to
@@ -19751,8 +19799,12 @@ fn is_graph_argument(e: &Expr) -> bool {
       };
       let weighted =
         !crate::syntax::graph_weights_mismatch(&args[lists..], edge_count);
+      let connected = lists < 2
+        || matches!(&args[1], Expr::List(items)
+          if !crate::syntax::has_other_than_graph_edges(items));
       lists > 0
         && edges
+        && connected
         && weighted
         && args[lists..].iter().all(is_graph_option)
     }

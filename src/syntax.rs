@@ -1723,6 +1723,37 @@ pub enum UnaryOperator {
   Not,
 }
 
+/// Whether something among `edges` is no edge. (`{directed, undirected}`
+/// adjacency data, with `Null` for none, is another way to give the edges.)
+pub fn has_other_than_graph_edges(edges: &[Expr]) -> bool {
+  let adjacency = edges.len() == 2
+    && edges.iter().all(|e| {
+      matches!(e, Expr::Identifier(n) if n == "Null")
+        || matches!(e, Expr::List(_))
+        || matches!(e, Expr::FunctionCall { name, .. }
+          if name == "SparseArray")
+    })
+    && !edges.iter().all(|e| matches!(e, Expr::List(_)));
+  !adjacency && edges.iter().any(is_no_graph_edge)
+}
+
+/// Whether `e` is no edge of a graph: an atom, a list, or a call of a head
+/// that is not defined by the system.
+fn is_no_graph_edge(e: &Expr) -> bool {
+  match e {
+    Expr::Integer(_)
+    | Expr::Real(_)
+    | Expr::String(_)
+    | Expr::Identifier(_)
+    | Expr::Constant(_)
+    | Expr::List(_) => true,
+    Expr::FunctionCall { name, .. } => {
+      !crate::evaluator::is_builtin_symbol(name)
+    }
+    _ => false,
+  }
+}
+
 /// Whether a list of edge weights does not have one for each of the edges,
 /// which makes the graph an invalid one.
 pub(crate) fn graph_weights_mismatch(options: &[Expr], edges: usize) -> bool {
@@ -11988,7 +12019,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       if name == "Graph"
         && args.len() >= 2
         && let (Expr::List(verts), Expr::List(edges)) = (&args[0], &args[1])
-        && !edges.iter().any(|e| matches!(e, Expr::List(_)))
+        && !has_other_than_graph_edges(edges)
         && !graph_weights_mismatch(&args[2..], edges.len())
         && args[2..].iter().all(|o| invalid_graph_option(o).is_none())
         && !(verts.is_empty()

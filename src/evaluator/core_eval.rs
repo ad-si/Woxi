@@ -1463,6 +1463,15 @@ fn parallel_inner_iterator_failure(args: &[Expr]) -> Option<Vec<String>> {
     return None;
   }
   let reports = lh::iterator_failure_reports(&iters, idx, &msg)?;
+  // Each attempt at an infinite range in infinite steps fails on its own.
+  if lh::is_endless_range(&iters[idx]) {
+    let mut messages = vec![msg.clone()];
+    for _ in 1..reports {
+      messages.push(lh::ENDLESS_STEP.to_string());
+      messages.push(msg.clone());
+    }
+    return Some(messages);
+  }
   Some(vec![msg; reports])
 }
 
@@ -1736,6 +1745,22 @@ pub fn rename_compound_iterators(
   Some((rewritten, renamed))
 }
 
+thread_local! {
+  /// The compound iterators in use: their fresh names and what was written.
+  static WRITTEN_ITERATORS: std::cell::RefCell<Vec<(Expr, Expr)>> =
+    const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// `e` as it was written, with the compound iterators in place of the fresh
+/// names that stand for them.
+pub fn with_written_iterators(e: &Expr) -> Expr {
+  WRITTEN_ITERATORS.with(|w| {
+    w.borrow().iter().fold(e.clone(), |acc, (fresh, var)| {
+      crate::functions::polynomial_ast::solve::substitute_expr(&acc, fresh, var)
+    })
+  })
+}
+
 /// Run the iteration `run` of a call whose compound iterators
 /// [`rename_compound_iterators`] renamed.
 ///
@@ -1771,7 +1796,13 @@ pub fn evaluate_with_compound_iterators(
       vec![var.clone(), fresh.clone()],
     ))?;
   }
+  let depth = WRITTEN_ITERATORS.with(|w| {
+    let mut written = w.borrow_mut();
+    written.extend(renamed.iter().cloned());
+    written.len() - renamed.len()
+  });
   let result = run();
+  WRITTEN_ITERATORS.with(|w| w.borrow_mut().truncate(depth));
   for (head, values) in saved.into_iter().rev() {
     evaluate_expr_to_expr(&call(
       "Set",

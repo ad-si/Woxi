@@ -5874,7 +5874,8 @@ pub fn check_argument_kind(
       let a = &args[0];
       let rectangular = matches!(a, Expr::List(rows) if !rows.is_empty()
         && rows.iter().all(|r| matches!((r, &rows[0]),
-          (Expr::List(c), Expr::List(first)) if c.len() == first.len())));
+          (Expr::List(c), Expr::List(first)) if c.len() == first.len()
+            && !c.iter().any(|e| matches!(e, Expr::List(_))))));
       (!rectangular
         && !matches!(a, Expr::FunctionCall { name, .. }
           if name == "SparseArray" || name == "StructuredArray"))
@@ -6186,10 +6187,31 @@ pub fn check_argument_kind(
           name == "EmpiricalDistribution" || !items.is_empty()
         }
         // (Weighted data, time series and the like.)
+        Expr::FunctionCall { name: head, .. }
+          if name == "EmpiricalDistribution" =>
+        {
+          matches!(
+            head.as_str(),
+            "WeightedData"
+              | "EventData"
+              | "TemporalData"
+              | "TimeSeries"
+              | "EventSeries"
+              | "SparseArray"
+              | "StructuredArray"
+              | "SymmetrizedArray"
+              | "QuantityArray"
+              | "NumericArray"
+              | "ByteArray"
+              | "Dataset"
+              | "Tabular"
+          )
+        }
         Expr::FunctionCall { name, .. } => {
           crate::evaluator::functions::is_builtin_symbol(name)
         }
-        Expr::Rule { .. } | Expr::Association(_) => true,
+        Expr::Association(_) => name != "EmpiricalDistribution",
+        Expr::Rule { .. } => true,
         _ => false,
       };
       (!data).then(|| args[0].clone())

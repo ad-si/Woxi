@@ -9350,10 +9350,12 @@ fn report_symbolic_terms(head: &str, args: &[Expr]) {
   } else {
     "NProduct::npnum: Multiplicand {} is not numerical at point {} = {}."
   };
+  let written = crate::evaluator::with_written_iterators;
+  let (body, var) = (written(body), written(var));
   for _ in 0..4 {
     crate::emit_message(&crate::syntax::format_message_slots(
       text,
-      &[body, var, &point],
+      &[&body, &var, &point],
     ));
   }
 }
@@ -9610,6 +9612,19 @@ const NSUM_MAX_TERMS: usize = 64_000;
 const NSUM_MAX_OUTER_TERMS: usize = 1_000;
 
 pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // A call of a built-in function takes no values.
+  if let [_, Expr::List(spec), ..] = args
+    && let [var @ Expr::FunctionCall { name, .. }, _, _, ..] = &spec[..]
+    && crate::evaluator::pattern_matching::is_symbol_protected(name)
+    && !matches!(name.as_str(), "Plus" | "Times" | "Power" | "Rational")
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("NSum::write: Tag {name} in "),
+      var,
+      " is Protected.",
+    ));
+    return Ok(unevaluated("NSum", args));
+  }
   let value = nsum_value(args)?;
   // What cannot be found is given back as it was written.
   if matches!(&value, Expr::FunctionCall { name, .. } if name == "NSum") {
@@ -9934,6 +9949,19 @@ fn nsum_value(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// NProduct[f, {i, imin, imax}] - Numerical product
 pub fn nproduct_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // A call of a built-in function takes no values.
+  if let [_, Expr::List(spec), ..] = args
+    && let [var @ Expr::FunctionCall { name, .. }, _, _, ..] = &spec[..]
+    && crate::evaluator::pattern_matching::is_symbol_protected(name)
+    && !matches!(name.as_str(), "Plus" | "Times" | "Power" | "Rational")
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("NProduct::write: Tag {name} in "),
+      var,
+      " is Protected.",
+    ));
+    return Ok(unevaluated("NProduct", args));
+  }
   let value = nproduct_value(args)?;
   // What cannot be found is given back as it was written.
   if matches!(&value, Expr::FunctionCall { name, .. } if name == "NProduct") {

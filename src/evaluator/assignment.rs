@@ -7306,6 +7306,57 @@ pub fn tag_unset_ast(tag: &Expr, lhs: &Expr) -> Result<Expr, InterpreterError> {
     ));
   };
 
+  let failed = |message: String| {
+    crate::emit_message(&message);
+    Ok(id_expr("$Failed"))
+  };
+  if matches!(
+    lhs,
+    Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::BigFloat(..)
+      | Expr::String(_)
+  ) {
+    return failed(crate::syntax::format_message_with_expr(
+      "TagUnset::usraw: Cannot unset raw object ",
+      lhs,
+      ".",
+    ));
+  }
+  if !crate::syntax::mentions_symbol(lhs, &tag_name)
+    && !crate::functions::dsolve_tools::mentions_head(lhs, &tag_name)
+  {
+    return failed(crate::syntax::format_message_slots(
+      "TagUnset::tagnf: Tag {} not found in {}.",
+      &[tag, lhs],
+    ));
+  }
+  // Of a curried call only the head itself and the last arguments are
+  // looked at for a rule.
+  if let Expr::CurriedCall { func, args } = lhs {
+    let mut head = func.as_ref();
+    while let Expr::CurriedCall { func, .. } = head {
+      head = func.as_ref();
+    }
+    let carries = |e: &Expr| {
+      matches!(e, Expr::FunctionCall { name, .. } if *name == tag_name)
+        || matches!(e, Expr::Identifier(name) if *name == tag_name)
+    };
+    if !carries(head) && !args.iter().any(carries) {
+      return failed(crate::syntax::format_message_slots(
+        "TagUnset::tagpos: Tag {} in {} is too deep for an assigned rule to \
+         be found.",
+        &[tag, lhs],
+      ));
+    }
+  }
+  // The tag of its own call: an ordinary definition.
+  if matches!(lhs, Expr::FunctionCall { name, .. } if *name == tag_name)
+    && crate::FUNC_DEFS.with(|m| m.borrow().contains_key(&tag_name))
+  {
+    return evaluate_expr_to_expr(&call("Unset", vec![lhs.clone()]));
+  }
   let outer_func = match lhs {
     Expr::FunctionCall { name, .. } => name.clone(),
     Expr::CurriedCall { func, .. } => {
@@ -7355,6 +7406,11 @@ pub fn tag_unset_ast(tag: &Expr, lhs: &Expr) -> Result<Expr, InterpreterError> {
         }
       }
     });
+  } else if matches!(lhs, Expr::FunctionCall { .. }) {
+    return failed(crate::syntax::format_message_slots(
+      "TagUnset::norep: Assignment on {} for {} not found.",
+      &[tag, lhs],
+    ));
   }
 
   Ok(null_expr())

@@ -8833,7 +8833,53 @@ fn solve_linear_with_huge_powers(args: &[Expr]) -> Option<Expr> {
   ))
 }
 
+/// The equation with every exponent like `2.` written as the integer it is,
+/// `None` without such exponents. The equation is inexact all the same.
+fn with_integer_exponents(eq: &Expr) -> Option<Expr> {
+  fn walk(e: &Expr, found: &std::cell::Cell<bool>) -> Expr {
+    if let Some((base, Expr::Real(k))) =
+      crate::functions::symbolic_sums::as_power(e)
+      && k.fract() == 0.0
+      && k.abs() < 1e6
+      && k != 0.0
+    {
+      found.set(true);
+      return pow2(walk(&base, found), Expr::Integer(k as i128));
+    }
+    crate::syntax::map_children(e, &|c| walk(c, found))
+  }
+  let found = std::cell::Cell::new(false);
+  let plain = walk(eq, &found);
+  found.get().then_some(plain)
+}
+
 fn solve_ast_entry(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let [eq @ Expr::Comparison { operands, .. }, var, ..] = args
+    && let Some(plain) = with_integer_exponents(eq)
+  {
+    let mut call_args = args.to_vec();
+    let ev = crate::evaluator::evaluate_expr_to_expr;
+    // A power of the unknown alone has the exact roots of the number.
+    let bare = matches!(
+      crate::functions::symbolic_sums::as_power(
+        &operands[0]
+      ),
+      Some((base, _)) if crate::evaluator::expr_equal(&base, var)
+    );
+    call_args[0] = if bare { plain } else { ev(&call1("N", plain))? };
+    let solved = solve_ast_entry(&call_args)?;
+    return if matches!(solved, Expr::List(_)) {
+      let mut solved = ev(&call1("N", solved))?;
+      if let Expr::List(solutions) = &mut solved {
+        let mut sorted = solutions.to_vec();
+        sort_solutions(&mut sorted);
+        *solutions = sorted.into();
+      }
+      Ok(solved)
+    } else {
+      Ok(unevaluated("Solve", args))
+    };
+  }
   if let Some(result) = solve_piecewise_max_min(args) {
     return result;
   }
@@ -8880,6 +8926,9 @@ crate::syntax::MessagePiece::Text(" of the MaxRoots option is not a positive int
       _ => positional.push(arg.clone()),
     }
   }
+
+  // (Asked for a number of roots, it says nothing about others.)
+  let _silent = SuppressIfun::new(max_roots.is_some());
 
   // `Solve[eqns, vars, elims]` solves for `vars` with the `elims`
   // eliminated, `Solve[eqns, vars, elims, dom]` over a domain.
@@ -15732,12 +15781,16 @@ fn try_solve_inverse_function(
         operands: vec![base, simplified_rhs],
         operators: vec![ComparisonOp::Equal],
       };
-      let solved = solve_ast(&[new_eq, id_expr(var)]);
-      if rational_parts(&exp).is_none()
-        && crate::functions::math_ast::expr_to_rational(&exp).is_none()
-        && !contains_inexact_real(&exp)
-        && matches!(solved, Ok(Expr::List(_)))
-      {
+      // One report covers this inverse and those of the base.
+      let reports = rational_parts(&exp).is_none();
+      let solved = {
+        let _silent = SuppressIfun::new(reports);
+        solve_ast(&[new_eq, id_expr(var)])
+      };
+      // (0 has a single root.)
+      let vanishes =
+        matches!(val, Expr::Integer(0)) && contains_inexact_real(&exp);
+      if reports && !vanishes && matches!(solved, Ok(Expr::List(_))) {
         report_inverse_function_use();
       }
       // An even root takes only its principal value, so undoing it can

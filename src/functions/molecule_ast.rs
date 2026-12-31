@@ -1276,8 +1276,72 @@ pub fn bond_count_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(unevaluated("BondCount", args))
 }
 
+/// Whether `e` names no property of a molecule. (The names of properties
+/// begin with a capital letter.)
+fn is_no_property(e: &Expr) -> bool {
+  match e {
+    Expr::Integer(_) | Expr::Real(_) | Expr::Constant(_) => true,
+    Expr::Identifier(s) => s != "All" && s != "Automatic",
+    Expr::String(s) => !s.starts_with(|c: char| c.is_ascii_uppercase()),
+    _ => false,
+  }
+}
+
+/// Report a modifier or a property that `MoleculeValue` does not have.
+pub(crate) fn report_no_property(args: &[Expr]) -> bool {
+  let quoted = |e: &Expr| match e {
+    Expr::String(s) => format!("\"{s}\""),
+    _ => crate::syntax::expr_to_string(e),
+  };
+  if let [_, _, modifier] = args
+    && (is_no_property(modifier)
+      || matches!(modifier, Expr::String(s) if !matches!(s.as_str(),
+        "PropertyAssociation" | "Dataset" | "MoleculePropertyAssociation")))
+  {
+    crate::emit_message(&format!(
+      "MoleculeValue::elmntavl: {} is not an available modifier. Possible \
+       modifiers include \"PropertyAssociation\", \"Dataset\", and \
+       \"MoleculePropertyAssociation\".",
+      quoted(modifier)
+    ));
+    return true;
+  }
+  let properties = match args {
+    [_, Expr::List(items)] => items.as_slice(),
+    [_, property] => std::slice::from_ref(property),
+    _ => return false,
+  };
+  let mut reported = false;
+  for bad in properties.iter().filter(|p| is_no_property(p)) {
+    crate::emit_message(&format!(
+      "MoleculeValue::elmntav: {} is not an available property.",
+      quoted(bad)
+    ));
+    reported = true;
+  }
+  reported
+}
+
 /// MoleculeValue[mol, "prop"] / MoleculeValue[mol, {props…}].
 pub fn molecule_value_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if report_no_property(args) {
+    return Ok(match args {
+      // Of several properties the others are still found.
+      [mol, Expr::List(properties)] => Expr::List(
+        properties
+          .iter()
+          .map(|p| {
+            if is_no_property(p) {
+              Ok(id_expr("$Failed"))
+            } else {
+              molecule_value_ast(&[mol.clone(), p.clone()])
+            }
+          })
+          .collect::<Result<_, _>>()?,
+      ),
+      _ => unevaluated("MoleculeValue", args),
+    });
+  }
   if args.len() == 2 {
     match &args[1] {
       Expr::String(prop) => {

@@ -2181,6 +2181,45 @@ fn block_map_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   apply(&args[0], &blocks, levels)
 }
 
+/// The overhang parameter of `Partition` for blocks of size `size` in its
+/// plain form: `k` for `{k}` and `{{k}}`, `{kL, kR}` for `{{kL}, {kR}}`. `Err`
+/// with the dimensions of the parameter and of the block when they differ,
+/// `None` when there is nothing to rewrite.
+fn partition_overhang(
+  size: &Expr,
+  overhang: &Expr,
+) -> Option<Result<Expr, (usize, usize)>> {
+  let rank = match size {
+    Expr::List(sizes) => sizes.len(),
+    _ => 1,
+  };
+  let Expr::List(sides) = overhang else {
+    return None;
+  };
+  if !(1..=2).contains(&sides.len()) {
+    return Some(Err((sides.len(), rank)));
+  }
+  let mut plain = Vec::with_capacity(sides.len());
+  for side in sides {
+    match side {
+      Expr::List(each) if each.len() != rank => {
+        return Some(Err((each.len(), rank)));
+      }
+      Expr::List(each) if rank == 1 => plain.push(each[0].clone()),
+      other => plain.push(other.clone()),
+    }
+  }
+  if let [both] = plain.as_slice() {
+    return Some(Ok(if matches!(both, Expr::List(_)) {
+      Expr::List(vec![both.clone(), both.clone()].into())
+    } else {
+      both.clone()
+    }));
+  }
+  let plain = Expr::List(plain.into());
+  (!crate::evaluator::expr_equal(&plain, overhang)).then_some(Ok(plain))
+}
+
 /// `head::lenarg`: a length is missing.
 fn report_missing_length(head: &str) {
   crate::emit_message(&format!(
@@ -2683,6 +2722,10 @@ pub fn dispatch_list_operations(
         " is not a list of sequence specifications.",
       ));
       return Some(Ok(unevaluated("TakeList", args)));
+    }
+    // Without specifications nothing is taken apart.
+    "TakeList" if args.len() == 1 => {
+      return Some(Ok(args[0].clone()));
     }
     "TakeList" if args.len() > 2 => {
       // What is no sequence specification at all is seen first, then whether
@@ -3868,6 +3911,9 @@ pub fn dispatch_list_operations(
         }
         crate::emit_message(&msg);
         if twice {
+          if list_helpers_ast::is_endless_range(&iters[idx]) {
+            crate::emit_message(list_helpers_ast::ENDLESS_STEP);
+          }
           crate::emit_message(&msg);
         }
         // The outermost iterator comes back evaluated, the inner ones as
@@ -4025,6 +4071,25 @@ pub fn dispatch_list_operations(
     }
     // Partition[list, n, d, {kL, kR}, padding, h] wraps every output block in
     // the head h instead of List.
+    "Partition"
+      if args.len() >= 4
+        && let Some(overhang) = partition_overhang(&args[1], &args[3]) =>
+    {
+      return match overhang {
+        Ok(plain) => {
+          let mut call = args.to_vec();
+          call[3] = plain;
+          dispatch_list_operations("Partition", &call)
+        }
+        Err((given, wanted)) => {
+          crate::emit_message(&format!(
+            "Partition::ohpdm: The {given}-dimensional overhang parameter \
+             cannot indicate position in the {wanted}-dimensional block."
+          ));
+          Some(Ok(unevaluated("Partition", args)))
+        }
+      };
+    }
     "Partition" if args.len() == 6 => {
       let Expr::Identifier(head) = &args[5] else {
         return Some(Ok(unevaluated("Partition", args)));
@@ -5297,8 +5362,10 @@ pub fn dispatch_list_operations(
         // A Laurent series is not: the constant leads the negative powers
         // (`1 + x^(-1) + x`).
         // Nor is one with logarithms of the variable among its coefficients.
+        // (Numbers such as `Log[3]` follow the powers of a sum.)
         if is_infinity
           || nmin < 0
+          || (!is_zero_center && terms.len() > 1)
           || matches!(var, Expr::Identifier(v) if coeffs
             .iter()
             .any(|c| crate::functions::polynomial_ast::contains_var(c, v)))

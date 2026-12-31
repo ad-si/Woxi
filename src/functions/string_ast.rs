@@ -606,7 +606,8 @@ pub fn guard_string_pattern(
       let (bad, top) = if matches!(pattern, Expr::List(_))
         && matches!(
           name,
-          "StringMatchQ"
+          "StringDelete"
+            | "StringMatchQ"
             | "StringFreeQ"
             | "StringContainsQ"
             | "StringStartsQ"
@@ -624,20 +625,27 @@ pub fn guard_string_pattern(
           || matches!(e, Expr::FunctionCall { name, .. }
             if matches!(name.as_str(), "Plus" | "Times" | "Power"))
       };
-      crate::emit_message(&if plain(bad) && plain(top) {
-        crate::syntax::format_message_slots(
-          "StringExpression::invld: Element {} is not a valid string or \
+      crate::emit_message(
+        &if plain(bad) && plain(top) && name != "StringDelete" {
+          crate::syntax::format_message_slots(
+            "StringExpression::invld: Element {} is not a valid string or \
            pattern element in {}.",
-          &[bad, top],
-        )
-      } else {
-        format!(
-          "StringExpression::invld: Element {} is not a valid string or \
+            &[bad, top],
+          )
+        } else {
+          format!(
+            "StringExpression::invld: Element {} is not a valid string or \
            pattern element in {}.",
-          show(bad),
-          show(top)
-        )
-      });
+            show(bad),
+            // (Deleting is replacing by an empty string.)
+            if name == "StringDelete" {
+              format!("{} -> ", show(top))
+            } else {
+              show(top)
+            }
+          )
+        },
+      );
       return Some(Ok(unevaluated(name, args)));
     }
   }

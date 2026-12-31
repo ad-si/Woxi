@@ -4644,11 +4644,41 @@ fn is_no_condition(e: &Expr) -> bool {
       | "Equivalent" => args.iter().any(is_no_condition),
       "Plus" | "Times" | "Power" | "Rational" => true,
       _ if name.ends_with("Distribution") => true,
+      // Relations, quantifiers and tests may hold; no other call does.
       _ => {
-        !crate::evaluator::is_builtin_symbol(name)
-          || crate::func_attrs_contains(
-            name,
-            crate::evaluator::Attributes::NumericFunction,
+        !name.ends_with('Q')
+          && !matches!(
+            name.as_str(),
+            "Equal"
+              | "Unequal"
+              | "SameQ"
+              | "Less"
+              | "LessEqual"
+              | "Greater"
+              | "GreaterEqual"
+              | "Inequality"
+              | "VectorLess"
+              | "VectorLessEqual"
+              | "VectorGreater"
+              | "VectorGreaterEqual"
+              | "Element"
+              | "NotElement"
+              | "Exists"
+              | "ForAll"
+              | "Divisible"
+              | "RegionMember"
+              | "ConditionalExpression"
+              | "Piecewise"
+              | "If"
+              | "Which"
+              | "Boole"
+              | "Majority"
+              | "BooleanFunction"
+              | "BooleanCountingFunction"
+              | "Positive"
+              | "Negative"
+              | "NonPositive"
+              | "NonNegative"
           )
       }
     },

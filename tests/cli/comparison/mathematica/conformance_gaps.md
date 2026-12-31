@@ -17884,3 +17884,26 @@ Found with seed 1140:
   numerator.
 - `ToString[Derivative[1, 0][f][x, y]]` is not set with raised orders.
 - `Series[QPochhammer[a, q, 2], {q, 0, 2}]` expands its coefficients.
+
+Found with seed 1141:
+
+- `RealDigits` of arbitrary-precision numbers in bases other than 10 differs
+  in the last digit or the number of digits (`RealDigits[N[1/3, 20], 3]` has
+  one digit less in wolframscript).
+- `FindMinimum`, `FindArgMin` and `FindMinValue` of functions that decrease
+  forever stop earlier and without `::cvmit` (`FindMinimum[1/x, {x, 1}]`).
+- `Round` and `Floor` of a call with a wrong number of arguments and numeric
+  arguments report `::meprec` in wolframscript (`Round[Gamma[1, 2, 3, 4]]`).
+- `TrigFactor` leaves sums of a function and a reciprocal or quotient in
+  different variables alone (`TrigFactor[Sinh[x] + Tanh[y]]`).
+- `Eigenvalues` of 3x3 matrices with square roots are not given as `Root`
+  objects (`Eigenvalues[{{Sqrt[2], 1, 0}, {1, 0, 1}, {0, 1, 1}}]`).
+- `Solve` with `MaxRoots -> n` does not pick members of a periodic family
+  (`Solve[E^x == 2, x, MaxRoots -> 1]`), nor report `::mrpar` for symbolic
+  parameters.
+- `Solve[x^2.5 + x == 3, x]` stays unevaluated, `NSolve[x^2.5 == 3, x]` finds
+  the real root only, and `Solve[x^2.5 == a, x]` shows the exponent `0.4`
+  instead of an arbitrary-precision number.
+- `Solve[(x + 1)^2. == 3, x]` differs in the last digit.
+- `Map` over a call with a wrong number of arguments reports the count once,
+  wolframscript twice (`Map[f, InverseCDF[{1, 2}, 1/5, {1}]]`).

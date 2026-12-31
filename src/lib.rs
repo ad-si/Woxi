@@ -4237,8 +4237,11 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
         any_nonempty = true;
       }
       ProgramStmt::TagUnset(node) => {
-        execute_tag_unset(node.clone());
-        last_result = Some(StmtOutcome::Text("\0".to_string()));
+        let _read =
+          evaluator::contexts::ReadContext::install(&line_read_context);
+        last_result = Some(StmtOutcome::Text(
+          execute_tag_unset(node.clone())?.unwrap_or_else(|| "\0".to_string()),
+        ));
         any_nonempty = true;
       }
       ProgramStmt::TrailingSemicolon => {
@@ -10773,70 +10776,17 @@ fn store_tag_set_delayed(
 }
 
 /// Handle TagUnset: tag /: f[args...] =.  (removes an upvalue)
-fn execute_tag_unset(pair: Pair<Rule>) {
+fn execute_tag_unset(
+  pair: Pair<Rule>,
+) -> Result<Option<String>, InterpreterError> {
   let mut inner = pair.into_inner();
-
-  // First child: tag identifier
-  let tag_name = inner.next().unwrap().as_str().to_owned();
-
-  // Next child: BaseFunctionCall (the LHS pattern)
-  let func_call_pair = inner.next().unwrap();
-  let func_call_expr = syntax::pair_to_expr(func_call_pair);
-
-  // Extract outer function name from the LHS
-  let outer_func = match &func_call_expr {
-    syntax::Expr::FunctionCall { name, .. } => name.clone(),
-    syntax::Expr::CurriedCall { func, .. } => {
-      if let syntax::Expr::FunctionCall { name, .. } = func.as_ref() {
-        name.clone()
-      } else {
-        return;
-      }
-    }
-    _ => return,
-  };
-
-  let lhs_str = syntax::expr_to_string(&func_call_expr);
-
-  // Remove matching entries from UPVALUES
-  let removed = UPVALUES.with(|m| {
-    let mut defs = m.borrow_mut();
-    let mut removed_entries = Vec::new();
-    let mut should_remove_key = false;
-    if let Some(entry) = defs.get_mut(&tag_name) {
-      entry.retain(
-        |(_of, rule_params, _conds, _defaults, _heads, body, orig_lhs, ..)| {
-          let orig_lhs_str = syntax::expr_to_string(orig_lhs);
-          if orig_lhs_str == lhs_str {
-            removed_entries
-              .push((rule_params.clone(), syntax::expr_to_string(body)));
-            false
-          } else {
-            true
-          }
-        },
-      );
-      if entry.is_empty() {
-        should_remove_key = true;
-      }
-    }
-    if should_remove_key {
-      defs.remove(&tag_name);
-    }
-    removed_entries
-  });
-
-  // Also remove from FUNC_DEFS
-  if !removed.is_empty() {
-    FUNC_DEFS.with(|m| {
-      if let Some(entry) = m.borrow_mut().get_mut(&outer_func) {
-        for (params, body_str) in &removed {
-          entry.retain(|rule| {
-            let (p, _, _, _, _, b) = rule.parts();
-            !(p == params && syntax::expr_to_string(b) == *body_str)
-          });
-        }
-      }
-    });
-  }
+  let tag = syntax::Expr::Identifier(inner.next().unwrap().as_str().to_owned());
+  let lhs = syntax::pair_to_expr(inner.next().unwrap());
+  let rewrite = evaluator::contexts::rewrite;
+  let result =
+    evaluator::assignment::tag_unset_ast(&rewrite(&tag), &rewrite(&lhs))?;
+  Ok(
+    (!matches!(&result, syntax::Expr::Identifier(s) if s == "Null"))
+      .then(|| syntax::expr_to_string(&result)),
+  )
 }

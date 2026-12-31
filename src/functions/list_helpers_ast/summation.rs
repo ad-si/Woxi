@@ -2099,6 +2099,9 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return product_ast(&positional);
     }
   }
+  if is_endless_step(args) {
+    return Ok(unevaluated("Product", args));
+  }
   if let Some(result) = zero_step_iteration("Product", args)? {
     return Ok(result);
   }
@@ -4286,6 +4289,9 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return sum_ast(&positional);
   }
 
+  if is_endless_step(args) {
+    return Ok(unevaluated("Sum", args));
+  }
   if let Some(result) = zero_step_iteration("Sum", args)? {
     return Ok(result);
   }
@@ -6079,6 +6085,30 @@ fn match_exponential_series(
     }
     _ => None,
   })
+}
+
+/// What multiplying the infinite step by 0 reports.
+pub(crate) const ENDLESS_STEP: &str =
+  "Infinity::indet: Indeterminate expression 0 Infinity encountered.";
+
+/// Whether `spec` is an infinite range in infinite steps,
+/// `{n, 1, Infinity, Infinity}`.
+pub(crate) fn is_endless_range(spec: &Expr) -> bool {
+  use crate::functions::calculus_ast::{is_infinity, is_negative_infinity};
+  matches!(spec, Expr::List(items) if matches!(&items[..], [_, _, end, step]
+    if is_infinity(end) && (is_infinity(step) || is_negative_infinity(step))))
+}
+
+/// Report an iterator over an endless range: the position of each value is
+/// `0 Infinity`. Whether it is one.
+fn is_endless_step(args: &[Expr]) -> bool {
+  let endless = matches!(args, [_, spec] if is_endless_range(spec));
+  if endless {
+    for _ in 0..4 {
+      crate::emit_message(ENDLESS_STEP);
+    }
+  }
+  endless
 }
 
 /// Match a geometric body `c * base^(slope var + offset) …`, returning the
