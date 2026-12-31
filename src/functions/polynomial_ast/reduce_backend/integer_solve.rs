@@ -185,43 +185,41 @@ fn solve_conjunction(atoms: &[Atom], targets: &[Variable]) -> BranchSolve {
     .map(|variable| (variable, Bounds::default()))
     .collect::<BTreeMap<_, _>>();
 
-  // Interval propagation is monotone: each successful update tightens a
-  // bound. Iterate until a full pass makes no progress.
-  loop {
-    let mut changed = false;
-    for atom in atoms {
-      let Atom::Relation(Relation::LessEqual, term) = atom else {
+  match propagate_bounds(atoms, targets, &mut bounds) {
+    Propagation::Unsupported => return BranchSolve::Unsupported,
+    Propagation::Infeasible => return BranchSolve::Infeasible,
+    Propagation::Done => {}
+  }
+
+  // Variables bounded only jointly (e.g. by `-3 < 2 m + n < 3 && -3 < m - n
+  // < 3`) escape interval propagation. Their bounds come from projecting
+  // the rational relaxation of the linear constraints onto each variable.
+  if bounds
+    .values()
+    .any(|bound| bound.lower.is_none() || bound.upper.is_none())
+  {
+    for target in targets {
+      if bounds[target].lower.is_some() && bounds[target].upper.is_some() {
         continue;
-      };
-      if !term.constant.is_integer()
-        || term
-          .coefficients
-          .values()
-          .any(|coefficient| !coefficient.is_integer())
-      {
-        return BranchSolve::Unsupported;
       }
-      for target in targets {
-        let coefficient = term.coefficient(target).numerator;
-        if coefficient.is_zero() {
-          continue;
+      match projected_bounds(atoms, target) {
+        Projection::Infeasible => return BranchSolve::Infeasible,
+        Projection::Unknown => {}
+        Projection::Bounds(lower, upper) => {
+          let bound = bounds.get_mut(target).unwrap();
+          if let Some(lower) = lower {
+            update_bound(bound, BoundCandidate::Lower(lower));
+          }
+          if let Some(upper) = upper {
+            update_bound(bound, BoundCandidate::Upper(upper));
+          }
         }
-        let Some(minimum_rest) = minimum_rest(term, target, &bounds) else {
-          continue;
-        };
-        let candidate = if coefficient.sign() == Sign::Plus {
-          BoundCandidate::Upper(floor_div(&(-minimum_rest), &coefficient))
-        } else {
-          BoundCandidate::Lower(ceil_div(&(-minimum_rest), &coefficient))
-        };
-        changed |= update_bound(bounds.get_mut(target).unwrap(), candidate);
       }
     }
-    if bounds.values().any(bounds_are_empty) {
-      return BranchSolve::Infeasible;
-    }
-    if !changed {
-      break;
+    match propagate_bounds(atoms, targets, &mut bounds) {
+      Propagation::Unsupported => return BranchSolve::Unsupported,
+      Propagation::Infeasible => return BranchSolve::Infeasible,
+      Propagation::Done => {}
     }
   }
 
@@ -254,6 +252,210 @@ fn solve_conjunction(atoms: &[Atom], targets: &[Variable]) -> BranchSolve {
   } else {
     BranchSolve::Solved(solutions)
   }
+}
+
+enum Propagation {
+  Unsupported,
+  Infeasible,
+  Done,
+}
+
+fn propagate_bounds(
+  atoms: &[Atom],
+  targets: &[Variable],
+  bounds: &mut BTreeMap<Variable, Bounds>,
+) -> Propagation {
+  // Interval propagation is monotone: each successful update tightens a
+  // bound. Iterate until a full pass makes no progress.
+  loop {
+    let mut changed = false;
+    for atom in atoms {
+      let Atom::Relation(Relation::LessEqual, term) = atom else {
+        continue;
+      };
+      if !term.constant.is_integer()
+        || term
+          .coefficients
+          .values()
+          .any(|coefficient| !coefficient.is_integer())
+      {
+        return Propagation::Unsupported;
+      }
+      for target in targets {
+        let coefficient = term.coefficient(target).numerator;
+        if coefficient.is_zero() {
+          continue;
+        }
+        let Some(minimum_rest) = minimum_rest(term, target, bounds) else {
+          continue;
+        };
+        let candidate = if coefficient.sign() == Sign::Plus {
+          BoundCandidate::Upper(floor_div(&(-minimum_rest), &coefficient))
+        } else {
+          BoundCandidate::Lower(ceil_div(&(-minimum_rest), &coefficient))
+        };
+        changed |= update_bound(bounds.get_mut(target).unwrap(), candidate);
+      }
+    }
+    if bounds.values().any(bounds_are_empty) {
+      return Propagation::Infeasible;
+    }
+    if !changed {
+      break;
+    }
+  }
+
+  Propagation::Done
+}
+
+/// Upper limit on the inequalities Fourier–Motzkin elimination may produce.
+const MAX_PROJECTION_ROWS: usize = 4096;
+
+enum Projection {
+  /// The rational relaxation has no points, so neither has the branch.
+  Infeasible,
+  /// The projection is too large to compute.
+  Unknown,
+  /// Integer bounds implied by the projection onto one variable.
+  Bounds(Option<BigInt>, Option<BigInt>),
+}
+
+/// A linear inequality `Σ coefficients·x + constant <= 0` with integer
+/// coefficients, divided by their content so duplicates coincide.
+type Row = (BTreeMap<Variable, BigInt>, BigInt);
+
+fn normalized_row(
+  coefficients: BTreeMap<Variable, BigInt>,
+  constant: BigInt,
+) -> Row {
+  let coefficients = coefficients
+    .into_iter()
+    .filter(|(_, c)| !c.is_zero())
+    .collect::<BTreeMap<_, _>>();
+  let content = coefficients
+    .values()
+    .fold(BigInt::zero(), |acc, c| gcd(acc, c.clone()));
+  if content.is_zero() || content.is_one() {
+    return (coefficients, constant);
+  }
+  let content = if content.sign() == Sign::Minus {
+    -content
+  } else {
+    content
+  };
+  // Tightening the constant to the next multiple keeps every integer
+  // point and only removes non-integral ones.
+  let constant = ceil_div(&constant, &content);
+  (
+    coefficients
+      .into_iter()
+      .map(|(v, c)| (v, c / &content))
+      .collect(),
+    constant,
+  )
+}
+
+/// Projects the linear inequalities of a conjunction onto `target` by
+/// Fourier–Motzkin elimination of every other variable. Divisibility atoms
+/// are left out, which only widens the projection, so the bounds are sound.
+fn projected_bounds(atoms: &[Atom], target: &Variable) -> Projection {
+  let mut rows = BTreeSet::new();
+  for atom in atoms {
+    let Atom::Relation(Relation::LessEqual, term) = atom else {
+      continue;
+    };
+    if !term.constant.is_integer()
+      || term.coefficients.values().any(|c| !c.is_integer())
+    {
+      return Projection::Unknown;
+    }
+    rows.insert(normalized_row(
+      term
+        .coefficients
+        .iter()
+        .map(|(v, c)| (v.clone(), c.numerator.clone()))
+        .collect(),
+      term.constant.numerator.clone(),
+    ));
+  }
+
+  loop {
+    let Some(eliminated) = rows
+      .iter()
+      .flat_map(|(coefficients, _)| coefficients.keys())
+      .find(|variable| *variable != target)
+      .cloned()
+    else {
+      break;
+    };
+    let mut positive = Vec::new();
+    let mut negative = Vec::new();
+    let mut next = BTreeSet::new();
+    for row in rows {
+      match row.0.get(&eliminated).map(BigInt::sign) {
+        Some(Sign::Plus) => positive.push(row),
+        Some(Sign::Minus) => negative.push(row),
+        _ => {
+          next.insert(row);
+        }
+      }
+    }
+    if positive.len().saturating_mul(negative.len()) + next.len()
+      > MAX_PROJECTION_ROWS
+    {
+      return Projection::Unknown;
+    }
+    for (up_coefficients, up_constant) in &positive {
+      let a = &up_coefficients[&eliminated];
+      for (down_coefficients, down_constant) in &negative {
+        let b = -&down_coefficients[&eliminated];
+        // b·(up) + a·(down) cancels the eliminated variable.
+        let mut combined = BTreeMap::new();
+        for (v, c) in up_coefficients {
+          *combined.entry(v.clone()).or_insert_with(BigInt::zero) += &b * c;
+        }
+        for (v, c) in down_coefficients {
+          *combined.entry(v.clone()).or_insert_with(BigInt::zero) += a * c;
+        }
+        combined.remove(&eliminated);
+        next.insert(normalized_row(
+          combined,
+          &b * up_constant + a * down_constant,
+        ));
+      }
+    }
+    rows = next;
+  }
+
+  let mut lower: Option<BigInt> = None;
+  let mut upper: Option<BigInt> = None;
+  for (coefficients, constant) in rows {
+    match coefficients.get(target) {
+      None => {
+        if constant.sign() == Sign::Plus {
+          return Projection::Infeasible;
+        }
+      }
+      Some(c) if c.sign() == Sign::Plus => {
+        let value = floor_div(&(-constant), c);
+        if upper.as_ref().is_none_or(|old| value < *old) {
+          upper = Some(value);
+        }
+      }
+      Some(c) => {
+        let value = ceil_div(&(-constant), c);
+        if lower.as_ref().is_none_or(|old| value > *old) {
+          lower = Some(value);
+        }
+      }
+    }
+  }
+  if let (Some(l), Some(u)) = (&lower, &upper)
+    && l > u
+  {
+    return Projection::Infeasible;
+  }
+  Projection::Bounds(lower, upper)
 }
 
 enum BoundCandidate {
