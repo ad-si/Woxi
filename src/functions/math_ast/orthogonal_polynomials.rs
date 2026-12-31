@@ -3184,6 +3184,16 @@ pub fn hermite_h_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       );
       Ok(make_rational_expr(&value, &num_traits::pow::pow(x.1, n)))
     }
+    // (An expanded polynomial would lose the digits to cancellation.)
+    Expr::BigFloat(..)
+      if let Some(v) =
+        crate::functions::math_ast::orthogonal_bigfloat::inexact_orthogonal_value(
+          "HermiteH",
+          args,
+        ) =>
+    {
+      Ok(v)
+    }
     Expr::Real(f) => Ok(Expr::Real(hermite_eval_f64(n, *f))),
     _ => {
       let expr = hermite_polynomial_symbolic(n, &args[1]);

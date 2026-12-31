@@ -324,7 +324,16 @@ pub fn block_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // keeps its right-hand side unevaluated.
     let init = match &var.init {
       Some(expr) if var.delayed => Some(expr.clone()),
-      Some(expr) => Some(evaluate_expr_to_expr(expr)?),
+      Some(expr) => match evaluate_expr_to_expr(expr) {
+        Ok(value) => Some(value),
+        Err(e) => {
+          // The locals already set up get their old values back.
+          for saved in prev.into_iter().rev() {
+            crate::evaluator::symbol_values::restore_symbol_values(saved);
+          }
+          return Err(e);
+        }
+      },
       None => None,
     };
     prev.push(crate::evaluator::symbol_values::take_symbol_values(
@@ -1504,6 +1513,12 @@ pub fn set_part_deep(
   if indices.is_empty() {
     *expr = value.clone();
     return Ok(());
+  }
+
+  // A sparse array inside another expression is assigned into by position,
+  // not into the parts it is stored as.
+  if crate::functions::list_helpers_ast::is_sparse_array_object(expr) {
+    return crate::evaluator::assignment::set_part_sparse(expr, indices, value);
   }
 
   // An atom has no parts to assign into. A rational and a complex number

@@ -719,7 +719,7 @@ pub fn hypergeometric_pfq_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // (the 2F1-like balanced case): the series converges there iff
     // Re(Σb − Σa) > 0. For p ≤ q the series has infinite convergence radius,
     // so values at |z|=1 are finite (e.g. HypergeometricPFQ[{3},{2},1] = 3e/2).
-    if z_val.abs() == 1.0 && a_vals.len() == b_vals.len() + 1 {
+    if z_val == 1.0 && a_vals.len() == b_vals.len() + 1 {
       let sum_a: f64 = a_vals.iter().sum();
       let sum_b: f64 = b_vals.iter().sum();
       if sum_b - sum_a <= 0.0 {
@@ -911,9 +911,97 @@ fn pfq_continued(a: &[f64], b: &[f64], z: f64) -> Option<f64> {
   Some(norm * sum * h)
 }
 
+/// `{p+1}Fp` at `z = 1` or `z = -1`, where the terms only fall off like a
+/// power of their index and the partial sums have to be extrapolated. `None`
+/// where the series diverges or the extrapolation does not settle.
+fn pfq_on_unit_circle(a: &[f64], b: &[f64], z: f64) -> Option<f64> {
+  if a.iter().any(|v| *v <= 0.0 && v.fract() == 0.0)
+    || b.iter().any(|v| *v <= 0.0 && v.fract() == 0.0)
+  {
+    return None;
+  }
+  let ratio = |n: usize| {
+    let n = n as f64;
+    let num: f64 = a.iter().map(|v| v + n).product();
+    let den: f64 = b.iter().map(|v| v + n).product();
+    z * num / (den * (n + 1.0))
+  };
+  // (The asymptotic form of the terms sets in beyond the parameters.)
+  let size = a.iter().chain(b).fold(1.0f64, |m, v| m.max(v.abs()));
+  if size > 1e4 {
+    return None;
+  }
+  let start = (32.0 + 4.0 * size) as usize;
+  let (mut sum, mut comp, mut term) = (0.0f64, 0.0f64, 1.0f64);
+  let mut add = |term: f64| {
+    let y = term - comp;
+    let t = sum + y;
+    comp = (t - sum) - y;
+    sum = t;
+    sum
+  };
+  if z < 0.0 {
+    // Repeated means of the partial sums of an alternating series.
+    const MEANS: usize = 48;
+    let mut sums = Vec::with_capacity(MEANS + 1);
+    for n in 0..=start + MEANS {
+      let partial = add(term);
+      if n >= start {
+        sums.push(partial);
+      }
+      term *= ratio(n);
+    }
+    while sums.len() > 1 {
+      sums = sums.windows(2).map(|w| f64::midpoint(w[0], w[1])).collect();
+    }
+    return Some(sums[0]).filter(|v| v.is_finite());
+  }
+  let excess = b.iter().sum::<f64>() - a.iter().sum::<f64>();
+  if excess <= 0.0 {
+    return None;
+  }
+  // The sum of the first N terms misses N^-excess (c0 + c1/N + ...): each
+  // doubling of N takes one of these powers out (Richardson).
+  const DOUBLINGS: usize = 12;
+  let mut row: Vec<f64> = Vec::with_capacity(DOUBLINGS);
+  let mut best: Option<(f64, f64)> = None;
+  let mut n = 0;
+  for k in 0..DOUBLINGS {
+    let mut partial = 0.0;
+    while n < start << k {
+      partial = add(term);
+      term *= ratio(n);
+      n += 1;
+    }
+    let mut next = vec![partial];
+    for (j, previous) in row.iter().enumerate() {
+      let factor = 2f64.powf(excess + j as f64);
+      let refined = next[j] + (next[j] - previous) / (factor - 1.0);
+      next.push(refined);
+    }
+    if let (Some(new), Some(old)) = (next.last(), row.last()) {
+      let change = (new - old).abs();
+      if best.is_none_or(|(_, c)| change < c) {
+        best = Some((*new, change));
+      }
+    }
+    row = next;
+  }
+  best
+    .filter(|(v, change)| v.is_finite() && *change <= 1e-9 * v.abs())
+    .map(|(v, _)| v)
+}
+
 /// Compute generalized hypergeometric function pFq numerically via series
 /// Uses Kahan compensated summation for improved precision.
 fn hypergeometric_pfq_numeric(a: &[f64], b: &[f64], z: f64) -> f64 {
+  let balanced = a.len() == b.len() + 1;
+  if balanced
+    && z.abs() == 1.0
+    && let Some(v) = pfq_on_unit_circle(a, b, z)
+  {
+    return v;
+  }
   if let Some(v) = pfq_f64_if_cancelling(a, b, z) {
     return v;
   }
@@ -921,7 +1009,14 @@ fn hypergeometric_pfq_numeric(a: &[f64], b: &[f64], z: f64) -> f64 {
   let mut comp = 0.0_f64; // Kahan compensation
   let mut term = 1.0_f64;
 
-  for n in 0..1000 {
+  // Close to the unit circle the terms fall off slowly, and what is left out
+  // is 1/(1 - |z|) times the last of them.
+  let (max_terms, negligible) = if balanced && z.abs() < 1.0 {
+    (20_000_000, 1e-16 * (1.0 - z.abs()).max(1e-6))
+  } else {
+    (1000, 1e-16)
+  };
+  for n in 0..max_terms {
     // Multiply by (a1+n)(a2+n)...(ap+n) * z / ((b1+n)(b2+n)...(bq+n) * (n+1))
     let mut num = z;
     for &ai in a {
@@ -941,10 +1036,10 @@ fn hypergeometric_pfq_numeric(a: &[f64], b: &[f64], z: f64) -> f64 {
     let t = sum + y;
     comp = (t - sum) - y;
     sum = t;
-    if term.abs() < 1e-16 * sum.abs() {
+    if term.abs() < negligible * sum.abs() {
       break;
     }
-    if !sum.is_finite() {
+    if term == 0.0 || !sum.is_finite() {
       break;
     }
   }

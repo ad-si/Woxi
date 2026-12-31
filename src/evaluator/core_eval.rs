@@ -1289,6 +1289,8 @@ fn evaluate_expr_to_expr_early_dispatch(
             }
             Err(InterpreterError::GotoSignal(tag)) => {
               if let Some(label_idx) = find_label_index(args, &tag) {
+                // (What comes after the label gives the value.)
+                result = null_expr();
                 start_index = label_idx + 1;
                 continue 'goto_loop;
               }
@@ -1894,7 +1896,12 @@ pub fn evaluate_expr_to_expr(expr: &Expr) -> Result<Expr, InterpreterError> {
   // growth so that even deep user-defined recursion (e.g. naive Fibonacci,
   // n-queens) succeeds regardless of the initial thread stack size.
   stacker::maybe_grow(2 * 1024 * 1024, 4 * 1024 * 1024, || {
-    evaluate_expr_to_expr_impl(expr)
+    let result = evaluate_expr_to_expr_impl(expr);
+    // A `Throw` or `Abort[]` in a pattern's test ends the evaluation too.
+    match crate::evaluator::pattern_matching::take_match_signal() {
+      Some(signal) => Err(signal),
+      None => result,
+    }
   })
 }
 
@@ -2112,6 +2119,7 @@ fn holds_arguments_by_name(name: &str) -> bool {
   // ParallelDo holds its body like Do so side-effecting expressions
   // (e.g. Print[i]) aren't evaluated once before iteration begins.
   || name == "ParallelDo"
+  || name == "ParallelTable"
   || name == "With"
   || name == "Block"
   // BlockRandom is deliberately absent: it is HoldFirst, not HoldAll,
@@ -5497,6 +5505,7 @@ fn evaluate_expr_to_expr_uncached(
             }
             Err(InterpreterError::GotoSignal(tag)) => {
               if let Some(label_idx) = find_label_index(exprs, &tag) {
+                result = null_expr();
                 start_index = label_idx + 1;
                 continue 'goto_loop;
               }

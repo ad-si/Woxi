@@ -513,7 +513,10 @@ pub fn same_q_real_bigfloat(a: &Expr, b: &Expr) -> bool {
     // (value, precision_digits, is_machine_real)
     match e {
       Expr::Real(f) => Some((*f, MACHINE_PRECISION, true)),
-      Expr::BigFloat(s, p) => s.parse::<f64>().ok().map(|f| (f, *p, false)),
+      Expr::BigFloat(s, p) => {
+        crate::functions::math_ast::bigfloat_digits_to_f64(s)
+          .map(|f| (f, *p, false))
+      }
       _ => None,
     }
   }

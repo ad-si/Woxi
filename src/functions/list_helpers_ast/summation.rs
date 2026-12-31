@@ -1324,6 +1324,9 @@ fn outer_iteration_values(specs: &[Expr]) -> Option<(String, Vec<Expr>)> {
 }
 
 pub fn product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(args) = over_association_values(args) {
+    return product_ast(&args);
+  }
   if is_list_over_nothing(args) {
     return Ok(Expr::Integer(1));
   }
@@ -3463,6 +3466,9 @@ fn with_distinct_indices(
 }
 
 pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(args) = over_association_values(args) {
+    return sum_ast(&args);
+  }
   if let [body, range @ Expr::List(_)] = args
     && let Some(result) = sum_of_powers_of_zero(body, range, args)
   {
@@ -3496,6 +3502,31 @@ pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   SUM_DEPTH.set(depth);
   result
+}
+
+/// The arguments of `Sum` or `Product` with an association to iterate over
+/// (`{v, <|a -> 1, b -> 2|>}`) replaced by the list of its values.
+fn over_association_values(args: &[Expr]) -> Option<Vec<Expr>> {
+  let over = |spec: &Expr| match spec {
+    Expr::List(items) => match &items[..] {
+      [var, Expr::Association(pairs)] => Some(Expr::List(
+        vec![
+          var.clone(),
+          Expr::List(pairs.iter().map(|(_, v)| v.clone()).collect()),
+        ]
+        .into(),
+      )),
+      _ => None,
+    },
+    _ => None,
+  };
+  let (body, specs) = args.split_first()?;
+  if !specs.iter().any(|s| over(s).is_some()) {
+    return None;
+  }
+  let mut out = vec![body.clone()];
+  out.extend(specs.iter().map(|s| over(s).unwrap_or_else(|| s.clone())));
+  Some(out)
 }
 
 /// `Sum[c x^k Binomial[m, k], {k, from, n}]` up to a symbolic `n` apart from

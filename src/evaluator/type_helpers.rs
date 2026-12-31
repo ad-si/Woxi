@@ -10,7 +10,9 @@ pub fn expr_to_number(expr: &Expr) -> Option<f64> {
       n.to_f64()
     }
     Expr::Real(f) => Some(*f),
-    Expr::BigFloat(digits, _) => digits.parse::<f64>().ok(),
+    Expr::BigFloat(digits, _) => {
+      crate::functions::math_ast::bigfloat_digits_to_f64(digits)
+    }
     Expr::Constant(name) => constant_to_f64(name),
     _ => None,
   }

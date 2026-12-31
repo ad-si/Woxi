@@ -4689,7 +4689,9 @@ pub fn integer_partitions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if n < 0 {
     return Ok(Expr::List(vec![].into()));
   }
-  let n = n as u64;
+  let n = n as u128;
+  // (No partition has more parts than fit into memory.)
+  let most = u64::try_from(n.max(1)).unwrap_or(u64::MAX);
 
   // Positive infinity, either the symbol Infinity or DirectedInfinity[1].
   let is_pos_inf = |e: &Expr| {
@@ -4715,8 +4717,8 @@ pub fn integer_partitions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     match &args[1] {
       // IntegerPartitions[n, All] / [n, Infinity] — no bounds (0..n parts, so
       // the empty partition of 0 is included).
-      Expr::Identifier(s) if s == "All" => (0, n.max(1), 1),
-      e if is_pos_inf(e) => (0, n.max(1), 1),
+      Expr::Identifier(s) if s == "All" => (0, most, 1),
+      e if is_pos_inf(e) => (0, most, 1),
       // IntegerPartitions[n, k] — at most k parts (0..k, so 0 parts qualify).
       e if expr_to_i128(e).is_some() => match expr_to_i128(e).unwrap() {
         k if k >= 0 => (0, k as u64, 1),
@@ -4759,7 +4761,7 @@ pub fn integer_partitions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => return nninfseq(),
     }
   } else {
-    (1, n.max(1), 1)
+    (1, most, 1)
   };
   // At least as many partitions as there are of n into exactly
   // k = min(max_len, n) parts, about n^(k-1) / (k! (k-1)!) while k is
@@ -4767,7 +4769,7 @@ pub fn integer_partitions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // each is one list at least.
   if args.len() <= 2 && min_len <= max_len && n > 0 {
     let nf = n as f64;
-    let k = (max_len.min(n) as f64).max(1.0);
+    let k = (max_len.min(most) as f64).max(1.0);
     let ln_fact =
       |x: f64| crate::functions::math_ast::numeric_utils::ln_gamma(x + 1.0);
     let ln_fixed = if k * k <= nf {
@@ -4824,8 +4826,8 @@ pub fn integer_partitions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // filtering by step, so let the generators run unbounded in that case.
   let gen_max = if len_step == 1 { max_results } else { None };
   // Keep only partitions whose length matches the step, then truncate.
-  let apply_step = |lens: Vec<Vec<u64>>| -> Vec<Vec<u64>> {
-    let mut kept: Vec<Vec<u64>> = if len_step == 1 {
+  let apply_step = |lens: Vec<Vec<u128>>| -> Vec<Vec<u128>> {
+    let mut kept: Vec<Vec<u128>> = if len_step == 1 {
       lens
     } else {
       lens
@@ -4896,12 +4898,12 @@ pub fn integer_partitions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// Generate all partitions of `remaining` where each part <= `max_part`,
 /// with total number of parts between `min_len` and `max_len`.
 fn generate_partitions(
-  remaining: u64,
-  max_part: u64,
+  remaining: u128,
+  max_part: u128,
   max_len: u64,
   min_len: u64,
-  current: &mut Vec<u64>,
-  result: &mut Vec<Vec<u64>>,
+  current: &mut Vec<u128>,
+  result: &mut Vec<Vec<u128>>,
   max_results: Option<usize>,
 ) {
   if max_results.is_some_and(|m| result.len() >= m) {

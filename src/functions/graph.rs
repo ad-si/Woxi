@@ -11052,9 +11052,13 @@ pub fn nearest_neighbor_graph_ast(
 //   all replicating wolframscript's observed behavior
 // - invalid vertices emit `inv` messages naming the argument position
 
-fn bfs_max_flow(cap: &mut [Vec<i64>], s: usize, t: usize) -> i64 {
+fn bfs_max_flow<T>(cap: &mut [Vec<T>], s: usize, t: usize) -> T
+where
+  T: Copy + Default + PartialOrd + std::ops::AddAssign + std::ops::SubAssign,
+{
   let n = cap.len();
-  let mut flow = 0;
+  let zero = T::default();
+  let mut flow = zero;
   loop {
     let mut parent = vec![usize::MAX; n];
     parent[s] = s;
@@ -11065,7 +11069,7 @@ fn bfs_max_flow(cap: &mut [Vec<i64>], s: usize, t: usize) -> i64 {
         break;
       }
       for v in 0..n {
-        if parent[v] == usize::MAX && cap[u][v] > 0 {
+        if parent[v] == usize::MAX && cap[u][v] > zero {
           parent[v] = u;
           queue.push_back(v);
         }
@@ -11074,11 +11078,13 @@ fn bfs_max_flow(cap: &mut [Vec<i64>], s: usize, t: usize) -> i64 {
     if parent[t] == usize::MAX {
       return flow;
     }
-    let mut bottleneck = i64::MAX;
+    let mut bottleneck = cap[parent[t]][t];
     let mut v = t;
     while v != s {
       let u = parent[v];
-      bottleneck = bottleneck.min(cap[u][v]);
+      if cap[u][v] < bottleneck {
+        bottleneck = cap[u][v];
+      }
       v = u;
     }
     let mut v = t;
@@ -11147,6 +11153,105 @@ fn directed_vertex_maxflow(
   bfs_max_flow(&mut cap, s + n, t)
 }
 
+/// The weights a graph's `EdgeWeight` option gives its `edges` edges.
+fn graph_edge_weights(graph: &Expr, edges: usize) -> Option<Vec<Expr>> {
+  let Expr::FunctionCall { args, .. } = graph else {
+    return None;
+  };
+  args.iter().find_map(|a| match a {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "EdgeWeight") => {
+      match replacement.as_ref() {
+        Expr::List(weights) if weights.len() == edges => {
+          Some(weights.to_vec())
+        }
+        _ => None,
+      }
+    }
+    _ => None,
+  })
+}
+
+/// The smallest total weight of edges that separates the vertices `ends`, or
+/// any two vertices. Exact for exact weights; `None` for weights that are no
+/// non-negative numbers.
+fn weighted_edge_cut(
+  n: usize,
+  pairs: &[(usize, usize)],
+  one_way: &[bool],
+  weights: &[Expr],
+  ends: Option<(usize, usize)>,
+) -> Option<Expr> {
+  use crate::functions::math_ast::{expr_to_rational, try_eval_to_f64};
+  fn smallest<T>(
+    n: usize,
+    pairs: &[(usize, usize)],
+    one_way: &[bool],
+    weights: &[T],
+    ends: Option<(usize, usize)>,
+  ) -> Option<T>
+  where
+    T: Copy + Default + PartialOrd + std::ops::AddAssign + std::ops::SubAssign,
+  {
+    if weights.iter().any(|w| *w < T::default()) {
+      return None;
+    }
+    let cut = |s: usize, t: usize| {
+      let mut cap = vec![vec![T::default(); n]; n];
+      for ((&(a, b), &one_way), &w) in pairs.iter().zip(one_way).zip(weights) {
+        if a != b {
+          cap[a][b] += w;
+          if !one_way {
+            cap[b][a] += w;
+          }
+        }
+      }
+      bfs_max_flow(&mut cap, s, t)
+    };
+    if let Some((s, t)) = ends {
+      return Some(cut(s, t));
+    }
+    // Some cut separates vertex 0 from another one, in one of the directions.
+    let directed = one_way.contains(&true);
+    let mut best: Option<T> = None;
+    for v in 1..n {
+      let mut cuts = vec![cut(0, v)];
+      if directed {
+        cuts.push(cut(v, 0));
+      }
+      for c in cuts {
+        if best.is_none_or(|b| c < b) {
+          best = Some(c);
+        }
+      }
+    }
+    best
+  }
+  let exact: Option<Vec<(i128, i128)>> =
+    weights.iter().map(expr_to_rational).collect();
+  if let Some(exact) = exact
+    && let Some(scale) = exact.iter().try_fold(1i128, |lcm, (_, d)| {
+      (lcm / crate::functions::math_ast::gcd_i128(lcm, *d)).checked_mul(*d)
+    })
+    && let Some(scaled) = exact
+      .iter()
+      .map(|(p, q)| p.checked_mul(scale / q))
+      .collect::<Option<Vec<i128>>>()
+    && scaled
+      .iter()
+      .try_fold(0i128, |sum, w| sum.checked_add(*w))
+      .is_some()
+  {
+    return smallest(n, pairs, one_way, &scaled, ends)
+      .map(|w| crate::functions::math_ast::make_rational(w, scale));
+  }
+  let inexact: Vec<f64> =
+    weights.iter().map(try_eval_to_f64).collect::<Option<_>>()?;
+  smallest(n, pairs, one_way, &inexact, ends).map(Expr::Real)
+}
+
 pub fn connectivity_ast(
   name: &str,
   args: &[Expr],
@@ -11195,6 +11300,36 @@ pub fn connectivity_ast(
         }
       }
       _ => return Ok(unevaluated()),
+    }
+  }
+
+  // With weights an edge cut counts the weights of its edges.
+  if name == "EdgeConnectivity"
+    && let Some(weights) = graph_edge_weights(&args[0], edge_exprs.len())
+  {
+    if n <= 1 || args.len() == 2 {
+      return Ok(unevaluated());
+    }
+    let ends = if args.len() == 3 {
+      let find = |e: &Expr| vkeys.iter().position(|k| *k == expr_to_string(e));
+      match (find(&args[1]), find(&args[2])) {
+        (Some(s), Some(t)) if s != t => Some((s, t)),
+        _ => None,
+      }
+    } else {
+      None
+    };
+    if args.len() == 1 || ends.is_some() {
+      let one_way: Vec<bool> = edge_exprs
+        .iter()
+        .map(|e| {
+          matches!(e, Expr::FunctionCall { name, .. } if name == "DirectedEdge")
+        })
+        .collect();
+      return Ok(
+        weighted_edge_cut(n, &pairs, &one_way, &weights, ends)
+          .unwrap_or_else(unevaluated),
+      );
     }
   }
 

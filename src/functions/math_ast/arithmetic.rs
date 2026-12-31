@@ -17657,7 +17657,9 @@ fn literal_real_f64(expr: &Expr) -> Option<f64> {
     Expr::Integer(n) => Some(*n as f64),
     Expr::BigInteger(n) => n.to_string().parse::<f64>().ok(),
     Expr::Real(f) => Some(*f),
-    Expr::BigFloat(digits, _) => digits.parse::<f64>().ok(),
+    Expr::BigFloat(digits, _) => {
+      crate::functions::math_ast::bigfloat_digits_to_f64(digits)
+    }
     Expr::FunctionCall { name, args }
       if name == "Rational" && args.len() == 2 =>
     {
@@ -22930,7 +22932,9 @@ fn exponent_f64(exp: &Expr) -> Option<f64> {
     Expr::Integer(n) => Some(*n as f64),
     Expr::BigInteger(n) => n.to_string().parse::<f64>().ok(),
     Expr::Real(f) => Some(*f),
-    Expr::BigFloat(s, _) => s.parse::<f64>().ok(),
+    Expr::BigFloat(s, _) => {
+      crate::functions::math_ast::bigfloat_digits_to_f64(s)
+    }
     Expr::FunctionCall { name, args }
       if name == "Rational" && args.len() == 2 =>
     {
@@ -22964,7 +22968,9 @@ fn try_bigfloat_power(
   | (Expr::Real(_), Expr::BigFloat(b, _)) = (base, exp)
   {
     let machine = |e: &Expr| match e {
-      Expr::BigFloat(..) => b.parse::<f64>().ok().map(Expr::Real),
+      Expr::BigFloat(..) => {
+        crate::functions::math_ast::bigfloat_digits_to_f64(b).map(Expr::Real)
+      }
       other => Some(other.clone()),
     };
     return Some(power_two(&machine(base)?, &machine(exp)?));

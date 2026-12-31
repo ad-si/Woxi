@@ -510,16 +510,27 @@ pub fn real_constant_f64(expr: &Expr) -> Option<f64> {
   }
 }
 
+fn is_e_constant(e: &Expr) -> bool {
+  matches!(e, Expr::Constant(name) | Expr::Identifier(name) if name == "E")
+}
+
+/// The machine value of a `BigFloat`'s digits. One written with a positive
+/// exponent has none: it stands for an integer part of many digits, which
+/// callers that round it need all of. Nor has one below the machine range.
+pub fn bigfloat_digits_to_f64(digits: &str) -> Option<f64> {
+  if !digits.contains("*^-") {
+    return digits.parse().ok();
+  }
+  let value: f64 = digits.replace("*^", "e").parse().ok()?;
+  (value != 0.0 || bigfloat_digits_are_zero(digits)).then_some(value)
+}
+
 /// The machine value of a numeric expression, or None.
 ///
 /// Exact numbers beyond the machine range (the radicals of huge integers a
 /// rationalized system's exact solution is made of) overflow or underflow
 /// in machine arithmetic even when their value is moderate; such an
 /// expression is evaluated at higher precision instead.
-fn is_e_constant(e: &Expr) -> bool {
-  matches!(e, Expr::Constant(name) | Expr::Identifier(name) if name == "E")
-}
-
 pub fn try_eval_to_f64(expr: &Expr) -> Option<f64> {
   // A bare integer rounds directly (to an infinity beyond the machine
   // range); `N` could not say more about it, only take longer.
@@ -541,7 +552,9 @@ pub fn try_eval_to_f64(expr: &Expr) -> Option<f64> {
   )
   .ok()?;
   match &precise {
-    Expr::BigFloat(digits, _) => digits.parse::<f64>().ok(),
+    Expr::BigFloat(digits, _) => {
+      crate::functions::math_ast::bigfloat_digits_to_f64(digits)
+    }
     Expr::Real(v) => Some(*v),
     Expr::Integer(n) => Some(*n as f64),
     _ => machine,
@@ -570,7 +583,9 @@ fn try_eval_to_f64_machine(expr: &Expr) -> Option<f64> {
       n.to_f64()
     }
     Expr::Real(f) => Some(*f),
-    Expr::BigFloat(digits, _) => digits.parse::<f64>().ok(),
+    Expr::BigFloat(digits, _) => {
+      crate::functions::math_ast::bigfloat_digits_to_f64(digits)
+    }
     Expr::Constant(name) => match name.as_str() {
       "Pi" => Some(std::f64::consts::PI),
       "-Pi" => Some(-std::f64::consts::PI),
@@ -1021,7 +1036,9 @@ fn try_eval_to_f64_machine(expr: &Expr) -> Option<f64> {
             use num_traits::ToPrimitive;
             n.to_f64()
           }
-          Ok(Expr::BigFloat(ref digits, _)) => digits.parse::<f64>().ok(),
+          Ok(Expr::BigFloat(ref digits, _)) => {
+            crate::functions::math_ast::bigfloat_digits_to_f64(digits)
+          }
           _ => None,
         }
       }
@@ -2005,7 +2022,10 @@ pub fn try_extract_complex_float(expr: &Expr) -> Option<(f64, f64)> {
       Some((big_rational_to_f64(n, &BigInt::from(1))?, 0.0))
     }
     Expr::Real(f) => Some((*f, 0.0)),
-    Expr::BigFloat(digits, _) => Some((digits.parse::<f64>().ok()?, 0.0)),
+    Expr::BigFloat(digits, _) => Some((
+      crate::functions::math_ast::bigfloat_digits_to_f64(digits)?,
+      0.0,
+    )),
     // `Pi`/`E` surface as `Expr::Constant` when built directly but as a
     // plain `Expr::Identifier` when they arrive via a symbolic reciprocal
     // like `Power[Pi, -1]` from dividing by `2 Pi I` — both must extract

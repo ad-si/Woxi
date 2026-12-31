@@ -1151,9 +1151,36 @@ pub fn dispatch_complex_and_special(
         } => Some(move_pattern_condition(pattern, replacement)),
         _ => None,
       };
-      if let Expr::List(expr_elems) = &args[0]
-        && let Some((pattern, replacement)) = &rule_parts
-        && let Expr::List(pat_elems) = pattern
+      // The arguments of a call are such a sequence as well, unless its head
+      // is Flat or Orderless (those are enumerated below).
+      let sequences = match (&args[0], &rule_parts) {
+        (Expr::List(elems), Some((Expr::List(pats), replacement))) => {
+          Some((elems, pats, replacement))
+        }
+        (
+          Expr::FunctionCall {
+            name: head,
+            args: elems,
+          },
+          Some((
+            Expr::FunctionCall {
+              name: pat_head,
+              args: pats,
+            },
+            replacement,
+          )),
+        ) if head == pat_head
+          && !crate::evaluator::listable::is_builtin_flat(head)
+          && !crate::evaluator::listable::is_builtin_orderless(head)
+          && !crate::func_attrs_contains(head, Attributes::Flat)
+          && !crate::func_attrs_contains(head, Attributes::Orderless)
+          && !crate::functions::predicate_ast::is_atomic_number(&args[0]) =>
+        {
+          Some((elems, pats, replacement))
+        }
+        _ => None,
+      };
+      if let Some((expr_elems, pat_elems, replacement)) = sequences
         && let Some(all_bindings) =
           enumerate_list_sequence_matches(expr_elems, pat_elems)
       {
@@ -18158,6 +18185,48 @@ fn compute_region_centroid(expr: &Expr) -> Result<Expr, InterpreterError> {
         Expr::List(_) => Ok(args[0].clone()),
         _ => unevaluated(),
       },
+      // An arc or a sector: the center moved by the mean direction. (Every
+      // point of a sector lies two thirds as far out as the arc, on average.)
+      "Circle" | "Disk" if args.len() == 3 => {
+        let (Expr::List(center), Expr::List(angles)) = (&args[0], &args[2])
+        else {
+          return unevaluated();
+        };
+        if center.len() != 2 || angles.len() != 2 {
+          return unevaluated();
+        }
+        let (rx, ry) = match &args[1] {
+          // The arc of an ellipse has no such closed form.
+          Expr::List(radii) if radii.len() == 2 && name == "Disk" => {
+            (&radii[0], &radii[1])
+          }
+          Expr::List(_) => return unevaluated(),
+          r => (r, r),
+        };
+        let share = if name == "Disk" {
+          call("Rational", vec![Expr::Integer(2), Expr::Integer(3)])
+        } else {
+          Expr::Integer(1)
+        };
+        let (from, to) = (&angles[0], &angles[1]);
+        let mean = |radius: &Expr, f: &str, a: &Expr, b: &Expr| {
+          div2(
+            times(vec![
+              share.clone(),
+              radius.clone(),
+              minus2(call1(f, b.clone()), call1(f, a.clone())),
+            ]),
+            minus2(to.clone(), from.clone()),
+          )
+        };
+        crate::evaluator::evaluate_expr_to_expr(&Expr::List(
+          vec![
+            plus2(center[0].clone(), mean(rx, "Sin", from, to)),
+            plus2(center[1].clone(), mean(ry, "Cos", to, from)),
+          ]
+          .into(),
+        ))
+      }
       // Disk[{x, y}, r] or Disk[] — centroid is the center
       "Disk" => {
         if args.is_empty() {
@@ -19494,11 +19563,18 @@ fn compute_arc_length(expr: &Expr) -> Result<Expr, InterpreterError> {
           && let Expr::List(spec) = &args[2]
           && spec.len() == 2
         {
-          // Circle[center, r, {θ1, θ2}] (a circular arc) -> r*(θ2 - θ1)
-          let result = times(vec![
-            args[1].clone(),
-            plus(vec![spec[1].clone(), neg(spec[0].clone())]),
-          ]);
+          // Circle[center, r, {θ1, θ2}] (a circular arc) -> r*(θ2 - θ1),
+          // whichever way round the angles are.
+          let angle = plus(vec![spec[1].clone(), neg(spec[0].clone())]);
+          let angle = crate::evaluator::evaluate_expr_to_expr(&angle)?;
+          let angle = if crate::functions::math_ast::try_eval_to_f64(&angle)
+            .is_some_and(|a| a < 0.0)
+          {
+            neg(angle)
+          } else {
+            angle
+          };
+          let result = times(vec![args[1].clone(), angle]);
           crate::evaluator::evaluate_expr_to_expr(&result)
         } else {
           unevaluated()

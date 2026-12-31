@@ -2,6 +2,16 @@
 
 # Unreleased
 
+- Many calls that silently gave a wrong value are right now: integrals of
+    `Exp[x^2]`, over the whole line and around closed contours, symmetric
+    principal values, residues and limits at algebraic points such as
+    `(-1)^(1/3)`, `HypergeometricPFQ` on the unit circle, the Appell functions
+    outside their series' range, `ProductLog` far left of 0, signs of exact
+    numbers below the machine range, centroids of arcs and sectors,
+    `KroneckerProduct` of deeper arrays, weighted `EdgeConnectivity`, named
+    paddings, `SameTest -> Automatic`, `Modulus` in `Factor` and
+    `SquareFreeQ`, and assignments into nested sparse arrays. `Throw` and
+    `Abort` leave a pattern's test or condition.
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)

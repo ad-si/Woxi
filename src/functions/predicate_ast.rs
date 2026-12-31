@@ -2808,6 +2808,24 @@ pub fn length_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
     Expr::FunctionCall { args, .. } => args.len() as i128,
+    // A held chain of additions and subtractions is one sum.
+    Expr::BinaryOp {
+      op: BinaryOperator::Plus | BinaryOperator::Minus,
+      ..
+    } => {
+      let mut terms = 1;
+      let mut rest = stripped;
+      while let Expr::BinaryOp {
+        op: BinaryOperator::Plus | BinaryOperator::Minus,
+        left,
+        ..
+      } = rest
+      {
+        terms += 1;
+        rest = left;
+      }
+      terms
+    }
     Expr::BinaryOp { .. } | Expr::UnaryOp { .. } => {
       if let Some((_head, ha_args)) =
         crate::functions::list_helpers_ast::expr_to_head_args(stripped)
@@ -3496,7 +3514,7 @@ fn intersecting_or_disjoint(
   // Optional `SameTest -> f` (or `{SameTest -> f}`) as the third argument.
   let same_test: Option<&Expr> = if args.len() == 3 {
     match extract_same_test(&args[2]) {
-      Some(f) => Some(f),
+      Some(f) => crate::functions::list_helpers_ast::non_default_same_test(f),
       None => {
         return Ok(unevaluated(fname, args));
       }

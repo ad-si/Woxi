@@ -14,6 +14,11 @@ thread_local! {
 
 thread_local! {
   static MATCH_CONTEXT: RefCell<Vec<Vec<(String, Expr)>>> = const { RefCell::new(Vec::new()) };
+  /// A `Throw`, `Abort[]`, … raised by a pattern's test or condition. The
+  /// matcher only answers whether a pattern matches, so the signal waits here
+  /// for the evaluation that asked (see `take_match_signal`).
+  static MATCH_SIGNAL: RefCell<Option<InterpreterError>> = const { RefCell::new(None) };
+  static MATCH_SIGNAL_PENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
   /// Stack of LHS Condition expressions active during pattern matching.
   /// When the top of the stack is `Some`, `match_args_with_sequences`
   /// substitutes the current candidate bindings into the condition and
@@ -96,8 +101,12 @@ fn lhs_condition_definitely_fails(bindings: &[(String, Expr)]) -> bool {
   if condition_known_true(&cond, &relevant) {
     return false;
   }
-  let Ok(evaluated) = apply_bindings(&cond, bindings) else {
-    return false;
+  let evaluated = match apply_bindings(&cond, bindings) {
+    Ok(evaluated) => evaluated,
+    Err(e) => {
+      note_match_signal(e);
+      return false;
+    }
   };
   if matches!(evaluated, Expr::Identifier(ref s) if s == "True") {
     CONDITION_TRUE_CACHE.with(|c| *c.borrow_mut() = Some((cond, relevant)));
@@ -132,6 +141,48 @@ fn condition_known_true(cond: &Expr, relevant: &[(String, Expr)]) -> bool {
 
 pub fn push_match_context(bindings: &[(String, Expr)]) {
   MATCH_CONTEXT.with(|ctx| ctx.borrow_mut().push(bindings.to_vec()));
+}
+
+/// Keeps a control signal (`Throw`, `Abort[]`, …) that ended the evaluation
+/// of a pattern's test for `take_match_signal`; other errors only mean that
+/// the test did not hold.
+fn note_match_signal(error: InterpreterError) {
+  if matches!(
+    error,
+    InterpreterError::ReturnFrom(..)
+      | InterpreterError::BreakSignal
+      | InterpreterError::ContinueSignal
+      | InterpreterError::ThrowValue(..)
+      | InterpreterError::Abort
+      | InterpreterError::Terminated(_)
+      | InterpreterError::GotoSignal(_)
+  ) {
+    MATCH_SIGNAL.with(|s| *s.borrow_mut() = Some(error));
+    MATCH_SIGNAL_PENDING.set(true);
+  }
+}
+
+/// The control signal a pattern's test raised since the last call, which ends
+/// the evaluation the match was for.
+pub fn take_match_signal() -> Option<InterpreterError> {
+  if !MATCH_SIGNAL_PENDING.get() {
+    return None;
+  }
+  MATCH_SIGNAL_PENDING.set(false);
+  MATCH_SIGNAL.with(|s| s.borrow_mut().take())
+}
+
+/// Whether `condition` holds with its pattern's own `bindings`. It sees no
+/// others: in `f[x_, y_ /; y > x]` the `x` of the condition is the symbol.
+fn condition_holds(condition: &Expr, bindings: &[(String, Expr)]) -> bool {
+  match apply_bindings(condition, bindings) {
+    Ok(Expr::Identifier(ref s)) => s == "True",
+    Ok(_) => false,
+    Err(e) => {
+      note_match_signal(e);
+      false
+    }
+  }
 }
 
 pub fn pop_match_context() {
@@ -4773,26 +4824,27 @@ fn apply_pattern_test(test: &Expr, elem: &Expr) -> bool {
         name: func_name.clone(),
         args: vec![elem.clone()].into(),
       };
-      evaluate_expr_to_expr(&call).ok()
+      evaluate_expr_to_expr(&call)
     }
     Expr::Function { body } => {
       let substituted =
         crate::syntax::apply_slots(test, body, std::slice::from_ref(elem));
-      evaluate_expr_to_expr(&substituted).ok()
+      evaluate_expr_to_expr(&substituted)
     }
     _ => {
       let call_str =
         format!("({})[{}]", expr_to_string(test), expr_to_string(elem));
-      interpret(&call_str).ok().map(|r| {
-        if r == "True" {
-          bool_expr(true)
-        } else {
-          bool_expr(false)
-        }
-      })
+      interpret(&call_str).map(|r| bool_expr(r == "True"))
     }
   };
-  matches!(test_result, Some(Expr::Identifier(ref s)) if s == "True")
+  match test_result {
+    Ok(Expr::Identifier(ref s)) => s == "True",
+    Ok(_) => false,
+    Err(e) => {
+      note_match_signal(e);
+      false
+    }
+  }
 }
 
 /// Compute the minimum number of expression args required by a slice of patterns.
@@ -6276,6 +6328,27 @@ fn match_pattern_impl(
   {
     return match_pattern_impl(&canon, pattern);
   }
+  // For the same reason a sum or product pattern must not take the atom
+  // apart (`3 + 4 I` is no `x_ + y_`), only match all of it with its
+  // optional slots left out.
+  if matches!(pattern_operator_head(pattern), Some("Plus" | "Times"))
+    && contains_pattern(pattern)
+    && let Some(canon) = complex_atom_canonical(expr)
+  {
+    let canon_text = expr_to_string(&canon);
+    return match_pattern_impl(&canon, pattern).map(|bindings| {
+      bindings
+        .into_iter()
+        .map(|(name, value)| {
+          if expr_to_string(&value) == canon_text {
+            (name, expr.clone())
+          } else {
+            (name, value)
+          }
+        })
+        .collect()
+    });
+  }
   // Rule/RuleDelayed have dedicated AST variants; canonicalize both sides
   // to FunctionCall form so structural patterns like `_ -> _` match rule
   // expressions.
@@ -6372,42 +6445,12 @@ fn match_pattern_impl(
           return None;
         }
       }
-      let test_result = match test.as_ref() {
-        Expr::Identifier(func_name) => {
-          let call = Expr::FunctionCall {
-            name: func_name.clone(),
-            args: vec![expr.clone()].into(),
-          };
-          evaluate_expr_to_expr(&call).ok()
-        }
-        Expr::Function { body } => {
-          // Anonymous function: substitute slots in the body (not the Function wrapper)
-          let substituted =
-            crate::syntax::apply_slots(test, body, std::slice::from_ref(expr));
-          evaluate_expr_to_expr(&substituted).ok()
-        }
-        _ => {
-          // General expression used as function: call (test)[expr]
-          let call_str =
-            format!("({})[{}]", expr_to_string(test), expr_to_string(expr));
-          interpret(&call_str).ok().map(|r| {
-            if r == "True" {
-              bool_expr(true)
-            } else {
-              bool_expr(false)
-            }
-          })
-        }
-      };
-      match test_result {
-        Some(Expr::Identifier(ref s)) if s == "True" => {
-          if name.is_empty() {
-            Some(vec![])
-          } else {
-            Some(vec![(name.clone(), expr.clone())])
-          }
-        }
-        _ => None,
+      if !apply_pattern_test(test, expr) {
+        None
+      } else if name.is_empty() {
+        Some(vec![])
+      } else {
+        Some(vec![(name.clone(), expr.clone())])
       }
     }
     // Blank[] or Blank[h] as FunctionCall
@@ -6755,10 +6798,7 @@ fn match_pattern_impl(
         if known {
           return Some(bindings);
         }
-        match apply_bindings(&pat_args[1], &bindings) {
-          Ok(Expr::Identifier(ref s)) if s == "True" => Some(bindings),
-          _ => None,
-        }
+        condition_holds(&pat_args[1], &bindings).then_some(bindings)
       } else {
         None
       }
@@ -7193,6 +7233,15 @@ fn directed_infinity_canonical(expr: &Expr) -> Option<Expr> {
     {
       Some(di(vec![Expr::Integer(-1)]))
     }
+    _ => None,
+  }
+}
+
+/// The head of a pattern spelled as a call or with an operator.
+fn pattern_operator_head(pattern: &Expr) -> Option<&str> {
+  match pattern {
+    Expr::FunctionCall { name, .. } => Some(name),
+    Expr::BinaryOp { op, .. } => Some(binary_op_to_func_name(*op)),
     _ => None,
   }
 }

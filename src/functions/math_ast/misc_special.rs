@@ -847,6 +847,12 @@ pub fn product_log_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Halley.
     Expr::Real(f) if !f.is_nan() && f.is_finite() => {
       let x = *f;
+      // (Far from the branch point that guess leads nowhere.)
+      if x < -1.0
+        && let Some((wr, wi)) = lambert_w_complex(0, x, 0.0)
+      {
+        return Ok(build_complex_float_expr(wr, wi));
+      }
       let one_plus_ex = 1.0 + std::f64::consts::E * x;
       // p = i·sqrt(|2·(1+e·x)|) for x < -1/E.
       let p_im = (2.0 * one_plus_ex.abs()).sqrt();
@@ -3262,7 +3268,10 @@ pub fn appell_f1_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let c = vals[3].unwrap();
     let x = vals[4].unwrap();
     let y = vals[5].unwrap();
-    return Ok(Expr::Real(appell_f1_numeric(a, b1, b2, c, x, y)));
+    return Ok(
+      appell_f1_numeric(a, b1, b2, c, x, y)
+        .map_or_else(|| unevaluated("AppellF1", args), Expr::Real),
+    );
   }
 
   let zero = |e: &Expr| matches!(e, Expr::Integer(0));
@@ -3329,52 +3338,93 @@ fn exprs_structurally_equal(a: &Expr, b: &Expr) -> bool {
   expr_to_string(a) == expr_to_string(b)
 }
 
-/// Compute F1(a, b1, b2; c; x, y) using double series
-fn appell_f1_numeric(a: f64, b1: f64, b2: f64, c: f64, x: f64, y: f64) -> f64 {
-  // F1 = Σ_{m=0}^∞ Σ_{n=0}^∞ (a)_{m+n} (b1)_m (b2)_n / ((c)_{m+n} m! n!) x^m y^n
-  // We sum the outer m-loop, for each m summing over n
-  let mut total = 0.0;
-
-  // Pochhammer ratio terms for outer loop (m)
-  // Let's use a different approach: compute each term incrementally
-  // term(m, n) = (a)_{m+n} (b1)_m (b2)_n / ((c)_{m+n} m! n!) x^m y^n
-  // term(m, n+1) / term(m, n) = (a+m+n)(b2+n) / ((c+m+n)(n+1)) * y
-  // term(m+1, n) / term(m, n) = (a+m+n)(b1+m) / ((c+m+n)(m+1)) * x
-
-  // For each m, sum over n
-  let mut coeff_m = 1.0; // (a)_m * (b1)_m / ((c)_m * m!) * x^m for the m-th outer term at n=0
-  // But (a)_{m+n} = (a)_m * (a+m)_n, and (c)_{m+n} = (c)_m * (c+m)_n
-
-  for m in 0..200 {
-    // Inner sum over n for this m
-    // term(m, n) = coeff_m * (a+m)_n * (b2)_n / ((c+m)_n * n!) * y^n
-    let mut inner_sum = 1.0; // n=0 term is 1
-    let mut coeff_n = 1.0;
-
-    for n in 1..200 {
-      coeff_n *= (a + m as f64 + n as f64 - 1.0) * (b2 + n as f64 - 1.0)
-        / ((c + m as f64 + n as f64 - 1.0) * n as f64)
-        * y;
-      inner_sum += coeff_n;
-      if coeff_n.abs() < 1e-16 * inner_sum.abs().max(1e-300) {
+/// A double hypergeometric series from the ratios of its neighboring terms:
+/// `outer(m)` leads from the term (m, 0) to (m + 1, 0), and `inner(m, n)`
+/// from (m, n) to (m, n + 1). `convergent` tells whether the variables lie
+/// where the series converges; elsewhere it only has a value when it ends.
+/// `None` when it has none, or takes too many terms.
+fn appell_double_series(
+  convergent: bool,
+  outer: impl Fn(f64) -> f64,
+  inner: impl Fn(f64, f64) -> f64,
+) -> Option<f64> {
+  const MAX_TERMS: usize = 50_000_000;
+  let mut used = 0;
+  let mut total = 0.0f64;
+  let mut first = 1.0f64;
+  let mut negligible = 0;
+  for m in 0.. {
+    let m = m as f64;
+    let mut row = 0.0f64;
+    let mut term = first;
+    let mut small = 0;
+    for n in 0.. {
+      row += term;
+      used += 1;
+      if used > MAX_TERMS || !row.is_finite() {
+        return None;
+      }
+      if term == 0.0 {
         break;
       }
-    }
-
-    total += coeff_m * inner_sum;
-
-    // Update coeff_m for m+1
-    if m < 199 {
-      coeff_m *= (a + m as f64) * (b1 + m as f64)
-        / ((c + m as f64) * (m as f64 + 1.0))
-        * x;
-      if coeff_m.abs() < 1e-16 * total.abs().max(1e-300) {
-        break;
+      if term.abs() < 1e-17 * row.abs().max(total.abs()) {
+        small += 1;
+        if small > 3 && convergent {
+          break;
+        }
+      } else {
+        small = 0;
       }
+      term *= inner(m, n as f64);
     }
+    total += row;
+    if first == 0.0 {
+      return Some(total);
+    }
+    if row.abs() < 1e-17 * total.abs() {
+      negligible += 1;
+      if negligible > 3 && convergent {
+        return Some(total);
+      }
+    } else {
+      negligible = 0;
+    }
+    first *= outer(m);
   }
+  None
+}
 
-  total
+/// Compute F1(a, b1, b2; c; x, y) using double series
+fn appell_f1_numeric(
+  a: f64,
+  b1: f64,
+  b2: f64,
+  c: f64,
+  x: f64,
+  y: f64,
+) -> Option<f64> {
+  // Below -1/2 the series is slow or diverges: turn the smaller variable `x`
+  // into `x/(x - 1)`, which puts both between 0 and 1 (DLMF 16.16.2).
+  let (low, high) = (x.min(y), x.max(y));
+  if low < -0.5 && high < 1.0 {
+    if y < x {
+      return appell_f1_numeric(a, b2, b1, c, y, x);
+    }
+    let turned = appell_f1_numeric(
+      a,
+      c - b1 - b2,
+      b2,
+      c,
+      x / (x - 1.0),
+      (y - x) / (1.0 - x),
+    )?;
+    return Some((1.0 - x).powf(-a) * turned).filter(|v| v.is_finite());
+  }
+  appell_double_series(
+    x.abs() < 1.0 && y.abs() < 1.0,
+    |m| (a + m) * (b1 + m) / ((c + m) * (m + 1.0)) * x,
+    |m, n| (a + m + n) * (b2 + n) / ((c + m + n) * (n + 1.0)) * y,
+  )
 }
 
 /// AppellF2[a, b1, b2, c1, c2, x, y] - Appell hypergeometric function F2
@@ -3442,7 +3492,10 @@ pub fn appell_f2_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let c2 = vals[4].unwrap();
     let x = vals[5].unwrap();
     let y = vals[6].unwrap();
-    return Ok(Expr::Real(appell_f2_numeric(a, b1, b2, c1, c2, x, y)));
+    return Ok(
+      appell_f2_numeric(a, b1, b2, c1, c2, x, y)
+        .map_or_else(|| unevaluated("AppellF2", args), Expr::Real),
+    );
   }
 
   // Unevaluated
@@ -3458,47 +3511,12 @@ fn appell_f2_numeric(
   c2: f64,
   x: f64,
   y: f64,
-) -> f64 {
-  // F2 = Σ_{m=0}^∞ Σ_{n=0}^∞ (a)_{m+n} (b1)_m (b2)_n / ((c1)_m (c2)_n m! n!) x^m y^n
-  // term(m, n+1) / term(m, n) = (a+m+n)(b2+n) / ((c2+n)(n+1)) * y
-  // For each m, the n=0 base term relative to (m-1, 0):
-  //   coeff_m *= (a+m-1)(b1+m-1) / ((c1+m-1) * m) * x
-  // But (a)_{m+n} = (a)_m * prod_{k=0..n-1}(a+m+k), so splitting:
-  //   base_m = (a)_m (b1)_m / ((c1)_m m!) x^m
-  //   inner_n = (a+m)_n (b2)_n / ((c2)_n n!) y^n
-
-  let mut total = 0.0;
-  let mut coeff_m = 1.0; // (a)_m (b1)_m / ((c1)_m m!) x^m
-
-  for m in 0..200 {
-    // Inner sum over n
-    let mut inner_sum = 1.0; // n=0 term
-    let mut coeff_n = 1.0;
-
-    for n in 1..200 {
-      coeff_n *= (a + m as f64 + n as f64 - 1.0) * (b2 + n as f64 - 1.0)
-        / ((c2 + n as f64 - 1.0) * n as f64)
-        * y;
-      inner_sum += coeff_n;
-      if coeff_n.abs() < 1e-16 * inner_sum.abs().max(1e-300) {
-        break;
-      }
-    }
-
-    total += coeff_m * inner_sum;
-
-    // Update coeff_m for m+1
-    if m < 199 {
-      coeff_m *= (a + m as f64) * (b1 + m as f64)
-        / ((c1 + m as f64) * (m as f64 + 1.0))
-        * x;
-      if coeff_m.abs() < 1e-16 * total.abs().max(1e-300) {
-        break;
-      }
-    }
-  }
-
-  total
+) -> Option<f64> {
+  appell_double_series(
+    x.abs() + y.abs() < 1.0,
+    |m| (a + m) * (b1 + m) / ((c1 + m) * (m + 1.0)) * x,
+    |m, n| (a + m + n) * (b2 + n) / ((c2 + n) * (n + 1.0)) * y,
+  )
 }
 
 /// AppellF3[a1, a2, b1, b2, c, x, y] - Appell hypergeometric function F3
@@ -3558,7 +3576,10 @@ pub fn appell_f3_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let c = vals[4].unwrap();
     let x = vals[5].unwrap();
     let y = vals[6].unwrap();
-    return Ok(Expr::Real(appell_f3_numeric(a1, a2, b1, b2, c, x, y)));
+    return Ok(
+      appell_f3_numeric(a1, a2, b1, b2, c, x, y)
+        .map_or_else(|| unevaluated("AppellF3", args), Expr::Real),
+    );
   }
 
   // Unevaluated
@@ -3574,43 +3595,12 @@ fn appell_f3_numeric(
   c: f64,
   x: f64,
   y: f64,
-) -> f64 {
-  // F3 = Σ_{m=0}^∞ Σ_{n=0}^∞ (a1)_m (a2)_n (b1)_m (b2)_n / ((c)_{m+n} m! n!) x^m y^n
-  // The m-loop base (n=0): (a1)_m (b1)_m / ((c)_m m!) x^m
-  // For each m, inner n: ratio = (a2+n-1)(b2+n-1) / ((c+m+n-1) n) * y
-
-  let mut total = 0.0;
-  let mut coeff_m = 1.0; // (a1)_m (b1)_m / ((c)_m m!) x^m
-
-  for m in 0..200 {
-    // Inner sum over n
-    let mut inner_sum = 1.0;
-    let mut coeff_n = 1.0;
-
-    for n in 1..200 {
-      coeff_n *= (a2 + n as f64 - 1.0) * (b2 + n as f64 - 1.0)
-        / ((c + m as f64 + n as f64 - 1.0) * n as f64)
-        * y;
-      inner_sum += coeff_n;
-      if coeff_n.abs() < 1e-16 * inner_sum.abs().max(1e-300) {
-        break;
-      }
-    }
-
-    total += coeff_m * inner_sum;
-
-    // Update coeff_m for m+1
-    if m < 199 {
-      coeff_m *= (a1 + m as f64) * (b1 + m as f64)
-        / ((c + m as f64) * (m as f64 + 1.0))
-        * x;
-      if coeff_m.abs() < 1e-16 * total.abs().max(1e-300) {
-        break;
-      }
-    }
-  }
-
-  total
+) -> Option<f64> {
+  appell_double_series(
+    x.abs() < 1.0 && y.abs() < 1.0,
+    |m| (a1 + m) * (b1 + m) / ((c + m) * (m + 1.0)) * x,
+    |m, n| (a2 + n) * (b2 + n) / ((c + m + n) * (n + 1.0)) * y,
+  )
 }
 
 /// AppellF4[a, b, c1, c2, x, y] - Appell hypergeometric function F4
@@ -3673,7 +3663,10 @@ pub fn appell_f4_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let c2 = vals[3].unwrap();
     let x = vals[4].unwrap();
     let y = vals[5].unwrap();
-    return Ok(Expr::Real(appell_f4_numeric(a, b, c1, c2, x, y)));
+    return Ok(
+      appell_f4_numeric(a, b, c1, c2, x, y)
+        .map_or_else(|| unevaluated("AppellF4", args), Expr::Real),
+    );
   }
 
   // Unevaluated
@@ -3681,42 +3674,19 @@ pub fn appell_f4_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 /// Compute F4(a, b; c1, c2; x, y) using double series
-fn appell_f4_numeric(a: f64, b: f64, c1: f64, c2: f64, x: f64, y: f64) -> f64 {
-  // F4 = Σ_{m=0}^∞ Σ_{n=0}^∞ (a)_{m+n} (b)_{m+n} / ((c1)_m (c2)_n m! n!) x^m y^n
-  // Base at n=0: (a)_m (b)_m / ((c1)_m m!) x^m
-  // Inner ratio n→n+1: (a+m+n)(b+m+n) / ((c2+n)(n+1)) * y
-
-  let mut total = 0.0;
-  let mut coeff_m = 1.0;
-
-  for m in 0..200 {
-    let mut inner_sum = 1.0;
-    let mut coeff_n = 1.0;
-
-    for n in 1..200 {
-      coeff_n *= (a + m as f64 + n as f64 - 1.0)
-        * (b + m as f64 + n as f64 - 1.0)
-        / ((c2 + n as f64 - 1.0) * n as f64)
-        * y;
-      inner_sum += coeff_n;
-      if coeff_n.abs() < 1e-16 * inner_sum.abs().max(1e-300) {
-        break;
-      }
-    }
-
-    total += coeff_m * inner_sum;
-
-    if m < 199 {
-      coeff_m *= (a + m as f64) * (b + m as f64)
-        / ((c1 + m as f64) * (m as f64 + 1.0))
-        * x;
-      if coeff_m.abs() < 1e-16 * total.abs().max(1e-300) {
-        break;
-      }
-    }
-  }
-
-  total
+fn appell_f4_numeric(
+  a: f64,
+  b: f64,
+  c1: f64,
+  c2: f64,
+  x: f64,
+  y: f64,
+) -> Option<f64> {
+  appell_double_series(
+    x.abs().sqrt() + y.abs().sqrt() < 1.0,
+    |m| (a + m) * (b + m) / ((c1 + m) * (m + 1.0)) * x,
+    |m, n| (a + m + n) * (b + m + n) / ((c2 + n) * (n + 1.0)) * y,
+  )
 }
 
 /// PolygonalNumber[n] - nth triangular number = n*(n+1)/2

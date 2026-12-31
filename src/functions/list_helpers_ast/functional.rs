@@ -2558,9 +2558,10 @@ fn split_same_test(args: &[Expr]) -> Result<(&[Expr], Option<&Expr>), ()> {
     && let Some((lhs, rhs, _)) = crate::functions::expr_form::rule_parts(last)
   {
     return match lhs {
-      Expr::Identifier(n) if n == "SameTest" => {
-        Ok((&args[..args.len() - 1], Some(rhs)))
-      }
+      Expr::Identifier(n) if n == "SameTest" => Ok((
+        &args[..args.len() - 1],
+        super::set_operations::non_default_same_test(rhs),
+      )),
       _ => Err(()),
     };
   }
