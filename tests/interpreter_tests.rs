@@ -1874,6 +1874,53 @@ mod interpreter_tests {
     );
   }
 
+  /// `EdgeForm[…]` in `PlotStyle` stays a directive of the curve, so a
+  /// curve turned into a filled shape with `/. Line -> Polygon` is outlined
+  /// by it, in a `Directive`, a directive list or bare.
+  #[test]
+  fn test_plot_style_edge_form_outlines_polygon() {
+    clear_state();
+    for style in [
+      "Directive[{EdgeForm[Black], LightOrange}]",
+      "Directive[EdgeForm[Black], LightOrange]",
+      "{EdgeForm[Black], LightOrange}",
+      "EdgeForm[Black]",
+    ] {
+      let code = format!(
+        "Cases[First[PolarPlot[1 + Cos[t]^2, {{t, 0, 2 Pi}}, \
+         PlotStyle -> {style}] /. Line -> Polygon], _EdgeForm, Infinity]"
+      );
+      assert_eq!(interpret(&code).unwrap(), "{EdgeForm[GrayLevel[0]]}");
+      let svg = interpret(&format!(
+        "ExportString[Plot[x^2, {{x, -1, 1}}, PlotStyle -> {style}] \
+         /. Line -> Polygon, \"SVG\"]"
+      ))
+      .unwrap();
+      let polygon = svg.split("<polygon").nth(1).expect("expected a polygon");
+      let polygon = &polygon[..polygon.find('>').unwrap()];
+      assert!(
+        polygon.contains("stroke=\"rgb(0,0,0)\""),
+        "{style}: polygon not outlined: {polygon}"
+      );
+    }
+  }
+
+  /// Each curve keeps its own `EdgeForm`; one without resets an earlier
+  /// curve's, so the edge does not carry over to it.
+  #[test]
+  fn test_plot_style_edge_form_per_curve() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Cases[First[Plot[{x, 2 x}, {x, 0, 1}, \
+         PlotStyle -> {EdgeForm[Blue], Red}] /. Line -> Polygon], \
+         _EdgeForm, Infinity]"
+      )
+      .unwrap(),
+      "{EdgeForm[RGBColor[0, 0, 1]], EdgeForm[]}"
+    );
+  }
+
   /// `PlotLabels` draws each label after its curve's right-hand end and
   /// widens the picture to make room; `None` leaves a curve unlabeled.
   #[test]

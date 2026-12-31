@@ -40098,6 +40098,17 @@ pub fn plot_source_primitives(ps: &crate::syntax::PlotSource) -> Vec<Expr> {
         series_prims
           .push(call1("Arrowheads", Expr::Identifier("Automatic".into())));
       }
+      // `EdgeForm[…]` from `PlotStyle` outlines the curve once it is
+      // turned into a polygon (`plot /. Line -> Polygon`); a curve without
+      // one resets it when an earlier one set its own.
+      if let Some(edge) = &sd.edge_form {
+        series_prims.push(edge.clone());
+      } else if ps.series[..si].iter().any(|s| s.edge_form.is_some()) {
+        series_prims.push(Expr::FunctionCall {
+          name: "EdgeForm".to_string(),
+          args: Vec::new().into(),
+        });
+      }
       // Like the opacity above: once any series is dashed, a solid one
       // says so, or the previous series' dashes would carry over to it.
       if let Some(dashing) = series_dashing_expr(sd, ps.image_size.0) {

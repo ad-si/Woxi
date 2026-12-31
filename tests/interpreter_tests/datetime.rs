@@ -1377,11 +1377,12 @@ mod tomorrow {
     let today_parts = parse_date_object_ymd(&interpret("Today").unwrap());
     let tomorrow_parts = parse_date_object_ymd(&interpret("Tomorrow").unwrap());
 
-    let today_days =
-      today_parts[0] * 366 + today_parts[1] * 31 + today_parts[2];
-    let tomorrow_days =
-      tomorrow_parts[0] * 366 + tomorrow_parts[1] * 31 + tomorrow_parts[2];
-    assert!(tomorrow_days > today_days, "Tomorrow should be after Today");
+    // Compared as (year, month, day), so that the step from Dec 31 to
+    // Jan 1 of the next year counts as later too.
+    assert!(
+      tomorrow_parts[..3] > today_parts[..3],
+      "Tomorrow should be after Today: {tomorrow_parts:?} vs {today_parts:?}"
+    );
   }
 }
 
@@ -1418,13 +1419,11 @@ mod yesterday {
     let yesterday_parts =
       parse_date_object_ymd(&interpret("Yesterday").unwrap());
 
-    let today_days =
-      today_parts[0] * 366 + today_parts[1] * 31 + today_parts[2];
-    let yesterday_days =
-      yesterday_parts[0] * 366 + yesterday_parts[1] * 31 + yesterday_parts[2];
+    // Compared as (year, month, day), so that the step from Jan 1 back to
+    // Dec 31 of the year before counts as earlier too.
     assert!(
-      yesterday_days < today_days,
-      "Yesterday should be before Today"
+      yesterday_parts[..3] < today_parts[..3],
+      "Yesterday should be before Today: {yesterday_parts:?} vs {today_parts:?}"
     );
   }
 }
