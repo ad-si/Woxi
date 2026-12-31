@@ -418,7 +418,7 @@ fn serialized_spec_rank(spec: &Expr) -> usize {
 }
 
 /// Reports what is no attribute in the third argument of a `Function`.
-fn report_unknown_attributes(attrs: &Expr) -> bool {
+pub(crate) fn report_unknown_attributes(attrs: &Expr) -> bool {
   let all = match attrs {
     Expr::List(items) => &items[..],
     one => std::slice::from_ref(one),
@@ -431,14 +431,11 @@ fn report_unknown_attributes(attrs: &Expr) -> bool {
           != crate::evaluator::attributes::Attributes::None)
     })
     .collect();
-  // (The attributes are looked at twice, for the arguments and the body.)
-  for _ in 0..2 {
-    for a in &unknown {
-      crate::emit_message(&format!(
-        "Attributes::attnf: {} is not a known attribute.",
-        crate::syntax::expr_to_output(a)
-      ));
-    }
+  for a in &unknown {
+    crate::emit_message(&format!(
+      "Attributes::attnf: {} is not a known attribute.",
+      crate::syntax::expr_to_output(a)
+    ));
   }
   !unknown.is_empty()
 }
@@ -4715,7 +4712,11 @@ body,
           && crate::evaluator::dispatch::structural::report_invalid_parameters(
             func_args,
           )
-          || func_args.len() == 3 && report_unknown_attributes(&func_args[2]))
+          || func_args.len() == 3
+            // (A list is taken apart first.)
+            && !(function_attrs_listable(&func_args[2])
+              && args.iter().any(|a| matches!(a, Expr::List(_))))
+            && report_unknown_attributes(&func_args[2]))
       {
         Ok(Expr::CurriedCall {
           func: Box::new(func.clone()),

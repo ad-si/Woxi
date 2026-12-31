@@ -1627,6 +1627,24 @@ pub fn dispatch_io_functions(
         let resolved = crate::evaluator::evaluate_expr_to_expr(&args[0]);
         let text = if let Ok(Expr::String(s)) = &resolved {
           s.clone()
+        } else if let Some(general) =
+          super::evaluate_functions::builtin_message_text(
+            &id_expr("General"),
+            &mn_args[1],
+          )
+        {
+          // (A message of every symbol; the slots of it beyond the arguments
+          // are reported.)
+          let slots =
+            (1..=9).take_while(|i| general.contains(&format!("`{i}`")));
+          for i in slots.filter(|i| *i >= args.len()) {
+            crate::emit_message(&format!(
+              "StringForm::sfr: Item {i} requested in \"{general}\" out of \
+               range; {} items available.",
+              args.len() - 1
+            ));
+          }
+          general.to_string()
         } else {
           // The arguments are listed after it.
           let slots: Vec<String> =

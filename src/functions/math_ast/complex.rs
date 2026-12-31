@@ -572,6 +572,10 @@ pub fn im_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(part);
   }
 
+  if let Some((_, im)) = super::elementary::number_and_numeric_call(&args[0])? {
+    return crate::evaluator::evaluate_expr_to_expr(&im);
+  }
+
   // Im[Conjugate[x]] = -Im[x]
   if let Expr::FunctionCall { name, args: ca } = &args[0]
     && name == "Conjugate"
@@ -1438,6 +1442,13 @@ pub fn arg_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ]
         .into(),
       )],
+    ));
+  }
+  if let Some((re, im)) = super::elementary::number_and_numeric_call(&args[0])?
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&call(
+      "ArcTan",
+      vec![re, im],
     ));
   }
   // Arg[DirectedInfinity[z]] = Arg[z]

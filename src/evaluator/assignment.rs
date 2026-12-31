@@ -3090,7 +3090,8 @@ fn protected_operator_tag(lhs: &Expr) -> Option<String> {
         "Plus" | "Times" | "Power" | "Rational" | "Complex" | "List"
       ) =>
     {
-      return None;
+      // (Definitions for a protected symbol, unless it was unprotected.)
+      return is_symbol_protected(name).then(|| name.clone());
     }
     _ => {}
   }
@@ -4105,6 +4106,26 @@ fn chained_key_target(lhs: &Expr) -> Option<(&str, Vec<&Expr>)> {
   Some((name.as_str(), keys))
 }
 
+/// What an assignment to `a[k1]…[kn]` of an association `a` is about when
+/// `a[k1]…` is no association: that value applied to the last key.
+fn target_in_value(lhs: &Expr) -> Result<Option<Expr>, InterpreterError> {
+  let Expr::CurriedCall { func, args } = lhs else {
+    return Ok(None);
+  };
+  let value = evaluate_expr_to_expr(func)?;
+  Ok(match value {
+    Expr::Association(_) => None,
+    Expr::Identifier(ref name) => Some(Expr::FunctionCall {
+      name: name.clone(),
+      args: args.clone().into(),
+    }),
+    other => Some(Expr::CurriedCall {
+      func: Box::new(other),
+      args: args.clone(),
+    }),
+  })
+}
+
 fn assign_part(
   lhs: &Expr,
   rhs: &Expr,
@@ -4512,6 +4533,9 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
   if let Some((root, keys)) = chained_key_target(lhs)
     && crate::symbol_holds_association(root)
   {
+    if let Some(target) = target_in_value(lhs)? {
+      return set_ast(&target, rhs);
+    }
     let mut part_args = vec![Expr::Identifier(root.to_string())];
     part_args.extend(keys.into_iter().map(|k| call("Key", vec![k.clone()])));
     return assign_part(&call("Part", part_args), rhs, false);
@@ -5580,6 +5604,13 @@ fn store_definition(
   {
     store_n_value(lhs_args, body.clone(), delayed)?;
     return Ok(null_expr());
+  }
+
+  if let Some((root, _)) = chained_key_target(lhs)
+    && crate::symbol_holds_association(root)
+    && let Some(target) = target_in_value(lhs)?
+  {
+    return set_delayed_ast(&target, body);
   }
 
   // Single-bracket part assignment on an existing Association:

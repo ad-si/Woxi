@@ -4379,6 +4379,9 @@ pub fn central_moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(call) = moment_data_refusal("CentralMoment", args) {
     return Ok(call);
   }
+  if let Some(one) = zeroth_machine_moment(args) {
+    return Ok(one);
+  }
   // A matrix reduces column-wise: the r-th central moment of each column.
   // (This also fixes Kurtosis/Skewness of a matrix, which build on it.)
   if let Expr::List(rows) = &args[0]
@@ -5631,6 +5634,9 @@ pub fn moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  if let Some(one) = zeroth_machine_moment(args) {
+    return Ok(one);
+  }
   // Raise each element to power r and evaluate, then compute mean
   let mut powered = Vec::with_capacity(items.len());
   for x in items {
@@ -5641,6 +5647,35 @@ pub fn moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let powered_list = Expr::List(powered.into());
   mean_ast(&[powered_list])
+}
+
+/// The moment of order 0 of data with machine numbers, `1.` (one for each
+/// column of a matrix).
+fn zeroth_machine_moment(args: &[Expr]) -> Option<Expr> {
+  let [Expr::List(data), order] = args else {
+    return None;
+  };
+  if data.is_empty()
+    || !data
+      .iter()
+      .any(crate::functions::math_ast::contains_inexact_real)
+    || crate::syntax::any_child(&args[0], |e| matches!(e, Expr::BigFloat(..)))
+  {
+    return None;
+  }
+  let zero = |e: &Expr| matches!(e, Expr::Integer(0));
+  match (order, &data[0]) {
+    (Expr::List(orders), Expr::List(first))
+      if orders.len() == first.len() && orders.iter().all(zero) =>
+    {
+      Some(Expr::Real(1.0))
+    }
+    (order, Expr::List(first)) if zero(order) => {
+      Some(Expr::List(vec![Expr::Real(1.0); first.len()].into()))
+    }
+    (order, _) if zero(order) => Some(Expr::Real(1.0)),
+    _ => None,
+  }
 }
 
 /// FactorialMoment[data, r] — the r-th factorial moment:
@@ -5895,6 +5930,9 @@ pub fn factorial_moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => return Ok(uneval()),
   };
 
+  if let Some(one) = zeroth_machine_moment(args) {
+    return Ok(one);
+  }
   // The falling factorial x(x-1)...(x-r+1). Built explicitly as a product so a
   // symbolic base expands (e.g. FactorialPower[a, 2] -> (-1 + a)*a), matching
   // wolframscript's FactorialMoment output; a plain FactorialPower[a, 2] call

@@ -6893,13 +6893,10 @@ pub fn dispatch_list_operations(
       } =>
     {
       let call = unevaluated("Tree", args);
-      let show = |e: &Expr| {
-        crate::syntax::format_expr(e, crate::syntax::ExprForm::Output)
-      };
-      crate::emit_message(&format!(
-        "Tree::nonopt: Options expected (instead of {}) beyond position 2 in Tree[{}]. An option must be a rule or a list of rules.",
-        show(args.last().unwrap()),
-        args.iter().map(show).collect::<Vec<_>>().join(", ")
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Tree::nonopt: Options expected (instead of {}) beyond position 2 in \
+         {}. An option must be a rule or a list of rules.",
+        &[&args[args.len() - 1], &call],
       ));
       return Some(Ok(call));
     }

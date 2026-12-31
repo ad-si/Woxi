@@ -11434,7 +11434,20 @@ pub fn window_function_ast(
 
   if !is_real {
     return match window_expr(name, &args[0]) {
-      Some(e) => crate::evaluator::evaluate_expr_to_expr(&e),
+      Some(e) => {
+        let coefficients: Option<(&[i128], i128)> = match name {
+          "BlackmanWindow" => Some((&[21, 25, 4], 50)),
+          "ExactBlackmanWindow" => Some((&[3969, 4620, 715], 9304)),
+          _ => None,
+        };
+        let sum = crate::evaluator::evaluate_expr_to_expr(&e)?;
+        match coefficients {
+          Some((numerators, denominator)) => {
+            cosine_sum_over_denominator(numerators, denominator, &args[0])
+          }
+          None => Ok(sum),
+        }
+      }
       None => Ok(unevaluated(name, args)),
     };
   }
@@ -13841,7 +13854,33 @@ pub fn cosine_sum_window_ast(
       }
     })
     .collect();
-  crate::evaluator::evaluate_expr_to_expr(&plus(terms))
+  drop(terms);
+  cosine_sum_over_denominator(numerators, denom, &args[0])
+}
+
+/// The value of `Σ nₖ Cos[2 Pi k x]/d` with the denominator kept outside.
+fn cosine_sum_over_denominator(
+  numerators: &[i128],
+  denominator: i128,
+  x: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let terms = numerators
+    .iter()
+    .enumerate()
+    .map(|(k, &n)| {
+      times2(
+        Expr::Integer(n),
+        call1(
+          "Cos",
+          times(vec![Expr::Integer(2 * k as i128), id_expr("Pi"), x.clone()]),
+        ),
+      )
+    })
+    .collect();
+  crate::evaluator::evaluate_expr_to_expr(&div2(
+    plus(terms),
+    Expr::Integer(denominator),
+  ))
 }
 
 /// ListZTransform[{a0, a1, …}, z] — the finite Z transform

@@ -6362,7 +6362,7 @@ mod find_shortest_curve {
   fn circle_antipodal_points() {
     assert_eq!(
       interpret("FindShortestCurve[Circle[], {1, 0}, {-1, 0}]").unwrap(),
-      "Circle[{0, 0}, 1, {0, Pi}]"
+      "Circle[{0, 0}, 1, {Pi, 2*Pi}]"
     );
   }
 

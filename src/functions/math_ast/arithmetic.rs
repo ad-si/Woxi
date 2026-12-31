@@ -4660,6 +4660,35 @@ fn scaled_string(e: &Expr) -> Option<&Expr> {
   }
 }
 
+/// The last string of `"s"`, `"s"^n` or a product of strings, with its
+/// exponent.
+fn last_string(e: &Expr) -> Option<(&Expr, i128)> {
+  if let Some(string) = scaled_string(e).or_else(|| string_product_end(e)) {
+    return Some((string, 1));
+  }
+  match wl_base_exp(e) {
+    (base @ Expr::String(_), exp) => match exp.as_ref() {
+      Expr::Integer(n) => Some((base, *n)),
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// The last factor of a product of strings.
+fn string_product_end(e: &Expr) -> Option<&Expr> {
+  match e {
+    Expr::FunctionCall { name, args } if name == "Times" => {
+      let strings =
+        args.iter().filter(|a| matches!(a, Expr::String(_))).count();
+      (strings > 1 && strings == args.len())
+        .then(|| args.last())
+        .flatten()
+    }
+    _ => None,
+  }
+}
+
 /// `Infinity`, `-Infinity` or `ComplexInfinity` as the `DirectedInfinity[…]`
 /// call it orders as.
 fn infinity_call(e: &Expr) -> Option<Expr> {
@@ -4757,7 +4786,38 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   }
   // A string comes after the numbers but before every symbolic term, as in
   // `Sort`: `1 + "s"`, `"s" + x`, `"s" + 2*x`, `"s" + f[x]`.
-  let numeric = |e: &Expr| crate::functions::predicate_ast::is_numeric_q(e);
+  // (`Pi` and the like are symbols here: `"s" + Pi^2`.)
+  let numeric = |e: &Expr| {
+    crate::functions::predicate_ast::is_numeric_q(e)
+      && !crate::syntax::contains_constant(e)
+  };
+  // Powers and products of strings among each other and next to strings go
+  // by their last string and then its exponent: `"a"^(-1) + "a" + "a"^2`.
+  if let (Some((x, p)), Some((y, q))) = (last_string(a), last_string(b)) {
+    let order = crate::functions::list_helpers_ast::sorting::canonical_cmp;
+    let same = order(x, y).then_with(|| p.cmp(&q));
+    if same.is_ne() {
+      return same;
+    }
+    match (string_product_end(a), string_product_end(b)) {
+      (Some(_), None) => return std::cmp::Ordering::Greater,
+      (None, Some(_)) => return std::cmp::Ordering::Less,
+      _ => {}
+    }
+  }
+  match (string_product_end(a), string_product_end(b)) {
+    (Some(_), None)
+      if !contains_string(b) && !matches!(b, Expr::Integer(_)) =>
+    {
+      return std::cmp::Ordering::Less;
+    }
+    (None, Some(_))
+      if !contains_string(a) && !matches!(a, Expr::Integer(_)) =>
+    {
+      return std::cmp::Ordering::Greater;
+    }
+    _ => {}
+  }
   match (scaled_string(a), scaled_string(b)) {
     (Some(x), Some(y)) => {
       return crate::functions::list_helpers_ast::sorting::canonical_cmp(x, y);
@@ -18287,6 +18347,38 @@ fn inexact_or_constant_factor(base: &Expr, exp: &Expr) -> Option<(Expr, Expr)> {
   Some((times_ast(&numbers).ok()?, times_ast(&rest).ok()?))
 }
 
+/// The numerator and denominator of `p` in `-(-1)^p` with `0 < p < 1`.
+pub(crate) fn negated_root_of_unity(e: &Expr) -> Option<(i128, i128)> {
+  let inner = match e {
+    Expr::FunctionCall { name, args } if name == "Times" => {
+      match args.as_slice() {
+        [Expr::Integer(-1), power] => power,
+        _ => return None,
+      }
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Times,
+      left,
+      right,
+    } if matches!(left.as_ref(), Expr::Integer(-1)) => right,
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => operand,
+    _ => return None,
+  };
+  root_of_unity_exponent(inner)
+}
+
+/// The numerator and denominator of `p` in `(-1)^p` with `0 < p < 1`.
+pub(crate) fn root_of_unity_exponent(e: &Expr) -> Option<(i128, i128)> {
+  let (Expr::Integer(-1), exp) = wl_base_exp(e) else {
+    return None;
+  };
+  let (n, d) = expr_to_rational(exp.as_ref())?;
+  (0 < n && n < d).then_some((n, d))
+}
+
 pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
   crate::evaluator::check_limits()?;
   if is_undefined(base) || is_undefined(exp) {
@@ -18298,6 +18390,15 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     } else {
       "Undefined"
     }));
+  }
+  // `-(-1)^p` is `(-1)^(p - 1)`: `Sqrt[-(-1)^(2/3)]` is `-(-1)^(5/6)`.
+  if let (Some((n, d)), Some((p, q))) =
+    (negated_root_of_unity(base), expr_to_rational(exp))
+    && q > 1
+    && let (Some(top), Some(bottom)) =
+      ((n - d).checked_mul(p), d.checked_mul(q))
+  {
+    return power_two(&Expr::Integer(-1), &make_rational(top, bottom));
   }
   // An inexact real base makes an exact numeric exponent inexact at its
   // precision: `2.^Pi` is `8.824977827076287`, `2.``30^Pi` keeps 30 digits'

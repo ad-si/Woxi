@@ -1988,13 +1988,16 @@ pub fn peak_detect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .iter()
     .take_while(|a| !matches!(a, Expr::Rule { .. }))
     .count();
-  if positional < args.len() || positional > 2 {
+  if (positional < args.len() || positional > 2)
+    && !matches!(args.first(), Some(Expr::List(items))
+      if items.iter().any(|e| matches!(e, Expr::Identifier(_))))
+  {
     return Ok(
       peak_detect_unsmoothed(args, positional)
         .unwrap_or_else(|| unevaluated("PeakDetect", args)),
     );
   }
-  if args.is_empty() || args.len() > 2 {
+  if args.is_empty() {
     return Err(InterpreterError::EvaluationError(
       "PeakDetect expects 1 or 2 arguments".into(),
     ));

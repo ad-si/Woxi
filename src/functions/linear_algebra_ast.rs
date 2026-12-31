@@ -6679,6 +6679,17 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(sort_with_canonical(roots).into()));
   }
 
+  if n == 2
+    && !inexact
+    && !matrix
+      .iter()
+      .flatten()
+      .all(crate::functions::predicate_ast::is_numeric_q)
+    && let Some(roots) = eigenvalues_over_common_denominator(&matrix)?
+  {
+    return Ok(Expr::List(roots.into()));
+  }
+
   // Generic symbolic 2×2: characteristic polynomial λ^2 − (a+d)λ + (ad−bc)
   // gives λ = (a + d ± Sqrt[a² − 2 a d + d² + 4 b c]) / 2. wolframscript
   // returns the minus-branch first, then plus.
@@ -6981,6 +6992,95 @@ fn discriminant_root(disc: &Expr) -> Result<(Expr, bool), InterpreterError> {
     ));
   }
   Ok((call1("Sqrt", disc), false))
+}
+
+/// The eigenvalues of a symbolic 2×2 matrix with fractions in its entries:
+/// those of its multiple without fractions, over the common denominator.
+fn eigenvalues_over_common_denominator(
+  matrix: &[Vec<Expr>],
+) -> Result<Option<Vec<Expr>>, InterpreterError> {
+  use crate::functions::math_ast::gcd_i128;
+  use crate::functions::polynomial_ast::together::extract_num_den;
+  let mut common = 1i128;
+  for entry in matrix.iter().flatten() {
+    let together = evaluate_expr_to_expr(&call1("Together", entry.clone()))?;
+    let Expr::Integer(d) = extract_num_den(&together).1 else {
+      return Ok(None);
+    };
+    if d < 1 {
+      return Ok(None);
+    }
+    let Some(next) = (common / gcd_i128(common, d)).checked_mul(d) else {
+      return Ok(None);
+    };
+    common = next;
+  }
+  if common == 1 {
+    return Ok(None);
+  }
+  let whole = |i: usize, j: usize| {
+    evaluate_expr_to_expr(&call1(
+      "Expand",
+      times2(Expr::Integer(common), matrix[i][j].clone()),
+    ))
+  };
+  let (a, b, c, d) = (whole(0, 0)?, whole(0, 1)?, whole(1, 0)?, whole(1, 1)?);
+  let disc = evaluate_expr_to_expr(&call1(
+    "Expand",
+    plus2(
+      pow2(minus2(a.clone(), d.clone()), Expr::Integer(2)),
+      times(vec![Expr::Integer(4), b, c]),
+    ),
+  ))?;
+  let Expr::List(ref parts) =
+    evaluate_expr_to_expr(&call1("FactorTermsList", disc))?
+  else {
+    return Ok(None);
+  };
+  let [Expr::Integer(content), rest] = parts.as_slice() else {
+    return Ok(None);
+  };
+  if *content <= 0 {
+    return Ok(None);
+  }
+  // The square in the content comes out of the root.
+  let (mut square, mut free) = (1i128, *content);
+  let mut k = 2i128;
+  while k * k <= free {
+    while free % (k * k) == 0 {
+      free /= k * k;
+      square *= k;
+    }
+    k += 1;
+  }
+  let trace = evaluate_expr_to_expr(&call1("Expand", plus2(a, d)))?;
+  let Expr::List(ref parts) =
+    evaluate_expr_to_expr(&call1("FactorTermsList", trace))?
+  else {
+    return Ok(None);
+  };
+  let [Expr::Integer(of_trace), trace] = parts.as_slice() else {
+    return Ok(None);
+  };
+  let reduced = gcd_i128(gcd_i128(*of_trace, square), 2 * common).max(1);
+  let root = times(vec![
+    Expr::Integer(square / reduced),
+    call1("Sqrt", Expr::Integer(free)),
+    call1("PowerExpand", call1("Sqrt", rest.clone())),
+  ]);
+  let of_sign = |root: Expr| {
+    evaluate_expr_to_expr(&div2(
+      plus2(
+        call1(
+          "Expand",
+          times2(Expr::Integer(of_trace / reduced), trace.clone()),
+        ),
+        root,
+      ),
+      Expr::Integer(2 * common / reduced),
+    ))
+  };
+  Ok(Some(vec![of_sign(neg(root.clone()))?, of_sign(root)?]))
 }
 
 /// The eigenvalues of a symbolic square matrix when its characteristic

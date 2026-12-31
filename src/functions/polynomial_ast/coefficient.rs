@@ -690,6 +690,27 @@ pub fn coefficient_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // Without variables only the modulus is applied.
+  if crate::syntax::is_rule_expr(&args[1]) {
+    if let Some((Expr::Identifier(option), Expr::Integer(modulus), _)) =
+      crate::functions::expr_form::rule_parts(&args[1])
+      && option == "Modulus"
+      && *modulus >= 0
+    {
+      let expanded = call1("Expand", args[0].clone());
+      return crate::evaluator::evaluate_expr_to_expr(&if *modulus == 0 {
+        expanded
+      } else {
+        call("PolynomialMod", vec![expanded, Expr::Integer(*modulus)])
+      });
+    }
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "CoefficientList::poly: {} is not a polynomial.",
+      &[&args[0]],
+    ));
+    return Ok(unevaluated("CoefficientList", args));
+  }
+
   // A bare number in the variable slot (CoefficientList[x^2, 5]) is not a
   // valid variable: wolframscript emits CoefficientList::ivar and returns the
   // call unevaluated. Symbolic variables and forms stay valid.

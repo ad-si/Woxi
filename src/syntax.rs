@@ -1751,6 +1751,27 @@ fn is_no_graph_edge(e: &Expr) -> bool {
   }
 }
 
+/// Whether a named constant such as `Pi` is anywhere in `e`.
+pub(crate) fn contains_constant(e: &Expr) -> bool {
+  match e {
+    Expr::Constant(_) => true,
+    Expr::Identifier(name) => matches!(
+      name.as_str(),
+      "Pi"
+        | "E"
+        | "Degree"
+        | "EulerGamma"
+        | "GoldenRatio"
+        | "GoldenAngle"
+        | "Catalan"
+        | "Khinchin"
+        | "Glaisher"
+        | "MachinePrecision"
+    ),
+    _ => any_child(e, contains_constant),
+  }
+}
+
 /// Whether `e` is a call of something else than what makes an edge or wraps
 /// one.
 pub(crate) fn is_other_call_than_edge(e: &Expr) -> bool {

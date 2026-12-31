@@ -2637,6 +2637,19 @@ pub fn dispatch_plotting(
         )
       }))
     }
+    "BulletGauge"
+      if let Some(bad) = args
+        .iter()
+        .skip(3)
+        .find(|a| !super::arg_count::is_option_arg(a)) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "BulletGauge::nonopt: Options expected (instead of {}) beyond position \
+         3 in {}. An option must be a rule or a list of rules.",
+        &[bad, &unevaluated(name, args)],
+      ));
+      Some(Ok(unevaluated(name, args)))
+    }
     "BulletGauge" if args.len() >= 3 => Some(
       crate::functions::bullet_gauge::bullet_gauge_ast(args)
         .map(|g| g.unwrap_or_else(|| unevaluated(name, args))),

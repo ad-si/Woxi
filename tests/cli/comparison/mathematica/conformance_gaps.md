@@ -17945,3 +17945,27 @@ Found with seed 1142:
 - `ConstantArray[<|1 -> 2|>, a]` does not multiply the values.
 - `Part` with several positions, of which the first does not exist, repeats
   `::partw`.
+
+Found with seed 1143:
+
+- A pattern after a colon that follows anything but a symbol (`2 : _`,
+  `f[x] : _`, `(a) : _ : 2`) is a syntax error in `wolframscript` and an
+  `Optional` in Woxi.
+- The parts in `Abs[1 + I Sin[1, 2]]` and `Arg[2 + 3 Sin[1, 2]]` stay
+  `Re[I*Sin[1, 2]]` and `Re[3*Sin[1, 2]]`; Woxi takes out the factors.
+- `Convolve` of `1/(1 + x^2)` with `1/(4 + x^2)`, and of `1/(4 + x^2)` with
+  itself, is mathematically wrong in `wolframscript` (`Pi/(32 + 2*y^2)` for the
+  second); Woxi gives the right `Pi/(16 + y^2)`. Irrational widths, `x/(1 + x^2)`
+  and symbolic centers stay calls in Woxi.
+- `Solve[x^10 + x^5 + 1 == 0, x]` gives powers of -1; Woxi factors the
+  polynomial first and returns `Root` objects.
+- `Roots` of a quadratic in `x^3` lists the roots in another order than `Solve`.
+- `Map` of a `Function` with an unknown attribute reports it for every element.
+- `FindShortestCurve` on an arc of a circle stays a call.
+- `InverseZTransform` of expressions with `Infinity` gives `Indeterminate`.
+- `Moment[data, 0]` of numbers with a precision is `1.` with that precision; it
+  is `1` in Woxi.
+- In sums, `__` comes before calls such as `Hold["q"]`, and `2^x` before a
+  string.
+- `Unset` of a call of a protected symbol applied again (`Missing["a"][2] =.`)
+  is not reported.

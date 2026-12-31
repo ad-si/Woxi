@@ -49,6 +49,11 @@ pub fn dispatch_structural(
           body: Box::new(args[0].clone()),
         }));
       }
+      3 => {
+        crate::evaluator::function_application::report_unknown_attributes(
+          &args[2],
+        );
+      }
       2 => {
         if report_invalid_parameters(args) {
           return Some(Ok(unevaluated("Function", args)));

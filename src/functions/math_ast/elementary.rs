@@ -38,6 +38,46 @@ fn is_known_non_negative(expr: &Expr) -> bool {
 }
 
 /// Abs[x] - Absolute value
+/// The parts of a number plus numeric functions that have no value, such as
+/// `1 + Sin[1, 2]`: `1 + Re[Sin[1, 2]]` and `Im[Sin[1, 2]]`.
+pub(crate) fn number_and_numeric_call(
+  e: &Expr,
+) -> Result<Option<(Expr, Expr)>, InterpreterError> {
+  if !matches!(e, Expr::FunctionCall { name, args } if name == "Plus" && args.iter().any(|a| {
+    // (Only calls with more than one argument may have none.)
+    crate::syntax::any_child(a, |c| matches!(c, Expr::FunctionCall { .. }))
+      || matches!(a, Expr::FunctionCall { .. })
+  }))
+    || !crate::functions::predicate_ast::is_numeric_q(e)
+  {
+    return Ok(None);
+  }
+  let has_value =
+    |e: &Expr| super::numeric_utils::try_extract_complex_float(e).is_some();
+  let (numbers, calls): (Vec<Expr>, Vec<Expr>) =
+    crate::functions::polynomial_ast::collect_additive_terms(e)
+      .into_iter()
+      .partition(has_value);
+  if numbers.is_empty() || calls.is_empty() {
+    return Ok(None);
+  }
+  // (A number that is only slow to compute has a value.)
+  let value = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call1("N", e.clone()))
+  })?;
+  if has_value(&value) || contains_infinity(&value) {
+    return Ok(None);
+  }
+  let rest = plus(calls);
+  let part = |head: &str| {
+    plus2(
+      call1(head, plus(numbers.clone())),
+      call1(head, rest.clone()),
+    )
+  };
+  Ok(Some((part("Re"), part("Im"))))
+}
+
 pub fn abs_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(
@@ -62,6 +102,12 @@ pub fn abs_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     })
   {
     return Ok(value);
+  }
+  if let Some((re, im)) = number_and_numeric_call(&args[0])? {
+    return crate::evaluator::evaluate_expr_to_expr(&call1(
+      "Sqrt",
+      plus2(pow2(im, Expr::Integer(2)), pow2(re, Expr::Integer(2))),
+    ));
   }
   // Handle any expression containing Infinity → Infinity
   if contains_infinity(&args[0]) {
@@ -1000,6 +1046,10 @@ pub fn sqrt_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::functions::math_ast::negative_content_into_sum(&args[0])?
   {
     return sqrt_ast(&[flipped]);
+  }
+  // `Sqrt[-(-1)^(2/3)]` is a power of -1.
+  if super::arithmetic::negated_root_of_unity(&args[0]).is_some() {
+    return power_two(&args[0], &make_rational(1, 2));
   }
   // A symbolic product with a negative number is Power's: the negated rest
   // stays whole under the root (`Sqrt[-4 x y]` is `2 Sqrt[-(x y)]`).

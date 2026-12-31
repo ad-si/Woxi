@@ -7905,6 +7905,24 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       vec![Expr::List(vec![].into()), Expr::List(vec![].into())],
     ));
   }
+  // Three lists are none of the forms of a graph.
+  if name == "Graph"
+    && let [Expr::List(_), Expr::List(_), rest @ ..] = args
+    && let Some(option) = rest.iter().find(|a| !is_graph_option(a))
+  {
+    // (The call is no graph and shows its arguments.)
+    crate::emit_message(&format!(
+      "Graph::nonopt: Options expected (instead of {}) beyond position 2 in \
+       {name}[{}]. An option must be a rule or a list of rules.",
+      expr_to_string(option),
+      args
+        .iter()
+        .map(expr_to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+    ));
+    return Ok(unevaluated(name, args));
+  }
   // After the vertices come edges and nothing else.
   if name == "Graph"
     && let [Expr::List(_), Expr::List(edges), ..] = args
@@ -8129,24 +8147,11 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     } else {
       1
     };
-    if let Some(option) = args[options_start.min(args.len())..]
+    if args[options_start.min(args.len())..]
       .iter()
-      .find(|a| !is_graph_option(a))
+      .any(|a| !is_graph_option(a))
       && matches!(args.first(), Some(Expr::List(_)))
     {
-      if options_start == 2 {
-        // (The call is no graph and shows its arguments.)
-        crate::emit_message(&format!(
-          "Graph::nonopt: Options expected (instead of {}) beyond position 2 \
-           in {name}[{}]. An option must be a rule or a list of rules.",
-          expr_to_string(option),
-          args
-            .iter()
-            .map(expr_to_string)
-            .collect::<Vec<_>>()
-            .join(", ")
-        ));
-      }
       return Ok(unevaluated(name, args));
     }
     let trailing_options: Vec<Expr> = args[options_start..]
@@ -11086,6 +11091,34 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   // ConnectedComponents[Graph[{vertices}, {edges}]]
   // For undirected graphs: finds connected components (union-find)
   // For directed graphs: finds strongly connected components (Tarjan's)
+  // With a second argument, those of vertices that match it or, for a list,
+  // one of its elements.
+  if matches!(name, "ConnectedComponents" | "WeaklyConnectedComponents")
+    && let [graph, chosen] = args
+  {
+    let all = evaluate_function_call_ast(name, std::slice::from_ref(graph))?;
+    let Expr::List(components) = &all else {
+      return Ok(unevaluated(name, args));
+    };
+    let patterns = match chosen {
+      Expr::List(items) => &items[..],
+      one => std::slice::from_ref(one),
+    };
+    return Ok(Expr::List(
+      components
+        .iter()
+        .filter(|component| match component {
+          Expr::List(vertices) => vertices.iter().any(|v| {
+            patterns.iter().any(|p| {
+              crate::evaluator::pattern_matching::match_pattern(v, p).is_some()
+            })
+          }),
+          _ => false,
+        })
+        .cloned()
+        .collect(),
+    ));
+  }
   if name == "ConnectedComponents" && args.len() == 1 {
     if let Expr::FunctionCall {
       name: gname,
@@ -17018,7 +17051,10 @@ fn compose_cycles_args(args: &[Expr]) -> Option<Expr> {
   Some(map_to_cycles_expr(&result))
 }
 
-fn builtin_message_text(sym: &Expr, tag: &Expr) -> Option<&'static str> {
+pub(crate) fn builtin_message_text(
+  sym: &Expr,
+  tag: &Expr,
+) -> Option<&'static str> {
   let sym_name = match sym {
     Expr::Identifier(s) => s.as_str(),
     _ => return None,
@@ -17031,6 +17067,13 @@ fn builtin_message_text(sym: &Expr, tag: &Expr) -> Option<&'static str> {
   match (sym_name, tag_str) {
     ("General", "argr") => {
       Some("`1` called with 1 argument; `2` arguments are expected.")
+    }
+    ("General", "argx") => {
+      Some("`1` called with `2` arguments; 1 argument is expected.")
+    }
+    ("General", "write") => Some("Tag `1` in `2` is Protected."),
+    ("General", "tag") => {
+      Some("Rule for `1` of `2` can only be attached to `3`.")
     }
     _ => None,
   }
@@ -19701,6 +19744,33 @@ const SYMBOL_GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
 /// for a few functions; the others wait for it to be defined), as in
 /// wolframscript. A list is a graph when all of it are edges.
 fn graph_argument_message(name: &str, args: &[Expr]) -> Option<Expr> {
+  // The numbers of a Harary graph are known without its edges.
+  if matches!(name, "EdgeCount" | "VertexCount")
+    && let [
+      Expr::FunctionCall {
+        name: family,
+        args: size,
+      },
+    ] = args
+    && family == "HararyGraph"
+    && let [k, n] = size.as_slice()
+    && [(k, 2), (n, 1)].iter().all(|(e, least)| match e {
+      Expr::Integer(v) => v >= least,
+      Expr::Identifier(_) => true,
+      _ => false,
+    })
+  {
+    return Some(if name == "VertexCount" {
+      n.clone()
+    } else {
+      crate::evaluator::evaluate_expr_to_expr(&call1(
+        "Ceiling",
+        div2(times2(k.clone(), n.clone()), Expr::Integer(2)),
+      ))
+      .ok()?
+    });
+  }
+
   if GRAPH_MESSAGE_FUNCTIONS.contains(&name)
     && let Some(first) = args.first()
     && !is_graph_argument(first)

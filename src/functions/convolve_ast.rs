@@ -316,6 +316,10 @@ fn convolve_whole(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  if let Some(value) = reciprocal_quadratics(&args[0], &args[1], &x_var, &y) {
+    return Ok(value);
+  }
+
   // UnitBox[x] ⊛ g → ∫_{-1/2}^{1/2} g(y - x) dx for a smooth g.
   for (f, g) in [(&args[0], &args[1]), (&args[1], &args[0])] {
     if !is_call_on_x(f, "UnitBox") {
@@ -365,6 +369,56 @@ fn convolve_whole(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   Ok(unevaluated(full_args))
+}
+
+/// `1/(k ((x - p)^2 + a^2)) ⊛ 1/(l ((x - q)^2 + b^2))` is
+/// `Pi (a + b)/(k l a b ((y - p - q)^2 + (a + b)^2))`.
+fn reciprocal_quadratics(
+  f: &Expr,
+  g: &Expr,
+  x: &str,
+  y: &Expr,
+) -> Option<Expr> {
+  let ev = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let parts = |e: &Expr| -> Option<(Expr, Expr, Expr)> {
+    let below = ev(call1("Expand", pow2(e.clone(), Expr::Integer(-1))))?;
+    let coefficients =
+      crate::functions::coefficient_list_quiet(&[below, id_expr(x)]).ok()?;
+    let Expr::List(ref c) = coefficients else {
+      return None;
+    };
+    let [c0, c1, c2] = c.as_slice() else {
+      return None;
+    };
+    let rational = crate::functions::math_ast::expr_to_rational;
+    (rational(c2)?.0 > 0).then_some(())?;
+    rational(c1)?;
+    rational(c0)?;
+    let center = ev(div2(c1.clone(), times2(Expr::Integer(-2), c2.clone())))?;
+    let square = ev(minus2(
+      div2(c0.clone(), c2.clone()),
+      pow2(center.clone(), Expr::Integer(2)),
+    ))?;
+    let width = ev(call1("Sqrt", square))?;
+    (rational(&width)?.0 > 0).then_some(())?;
+    Some((c2.clone(), center, width))
+  };
+  let ((k, p, a), (l, q, b)) = (parts(f)?, parts(g)?);
+  let width = ev(plus2(a.clone(), b.clone()))?;
+  let below = ev(call1(
+    "Expand",
+    plus2(
+      pow2(minus2(y.clone(), plus2(p, q)), Expr::Integer(2)),
+      pow2(width.clone(), Expr::Integer(2)),
+    ),
+  ))?;
+  ev(call1(
+    "Together",
+    div2(
+      times2(const_expr("Pi"), width),
+      times(vec![k, l, a, b, below]),
+    ),
+  ))
 }
 
 /// `c UnitBox[m x + s] ⊛ h(x) UnitStep[x - a]` for a smooth `h`: while the

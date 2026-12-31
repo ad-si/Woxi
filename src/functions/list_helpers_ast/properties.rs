@@ -270,19 +270,19 @@ pub fn tensor_contract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated());
   }
 
-  // Parse contraction pairs. Each must be a 2-element list of 1-indexed ints.
-  let mut pairs: Vec<(usize, usize)> = Vec::with_capacity(pairs_list.len());
+  // Parse the contractions, lists of any number of 1-indexed levels.
+  let mut groups: Vec<Vec<usize>> = Vec::with_capacity(pairs_list.len());
   let mut used = vec![false; rank];
   for p in pairs_list {
-    let Expr::List(ij) = p else {
+    let Expr::List(levels) = p else {
       return Ok(unevaluated());
     };
-    if ij.len() != 2 {
-      return Ok(unevaluated());
-    }
-    let (Some(i), Some(j)) = (expr_as_pos_int(&ij[0]), expr_as_pos_int(&ij[1]))
+    let Some(group) = levels
+      .iter()
+      .map(expr_as_pos_int)
+      .collect::<Option<Vec<usize>>>()
     else {
-      let low = ij
+      let low = levels
         .iter()
         .find(|e| matches!(e, Expr::Integer(level) if *level <= 0));
       crate::emit_message(&match low {
@@ -297,8 +297,9 @@ pub fn tensor_contract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       });
       return Ok(unevaluated());
     };
+    let repeated = (1..group.len()).any(|i| group[..i].contains(&group[i]));
     if single_pair
-      && (i > rank || j > rank || i == j)
+      && (repeated || group.iter().any(|&level| level > rank))
       && let Some(level) = &first_level
     {
       crate::emit_message(&crate::syntax::format_message_slots(
@@ -307,57 +308,63 @@ pub fn tensor_contract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ));
       return Ok(unevaluated());
     }
-    if i > rank || j > rank {
+    if let Some(level) = group.iter().find(|&&level| level > rank) {
       crate::emit_message(&format!(
-        "TensorContract::lvrank: Cannot contract level {} because rank is \
-         {rank}.",
-        if i > rank { i } else { j }
+        "TensorContract::lvrank: Cannot contract level {level} because rank is \
+         {rank}."
       ));
       return Ok(unevaluated());
     }
-    if i == j {
+    if repeated {
       crate::emit_message(&crate::syntax::format_message_slots(
         "TensorContract::lvrep: Contraction {} contains repeated levels.",
         &[p],
       ));
       return Ok(unevaluated());
     }
-    if used[i - 1] || used[j - 1] {
+    if group.iter().any(|&level| used[level - 1]) {
       crate::emit_message(&crate::syntax::format_message_slots(
         "TensorContract::lvreps: Contractions {} contain repeated levels.",
         &[&args[1]],
       ));
       return Ok(unevaluated());
     }
-    used[i - 1] = true;
-    used[j - 1] = true;
-    let (a, b) = if i < j { (i, j) } else { (j, i) };
-    if shape[a - 1] != shape[b - 1] {
+    for &level in &group {
+      used[level - 1] = true;
+    }
+    let sizes: Vec<usize> = group.iter().map(|&l| shape[l - 1]).collect();
+    if sizes.windows(2).any(|w| w[0] != w[1]) {
+      let shown = |values: &[usize]| {
+        values
+          .iter()
+          .map(ToString::to_string)
+          .collect::<Vec<_>>()
+          .join(", ")
+      };
       crate::emit_message(&format!(
-        "TensorContract::ctdims: Contraction levels {{{i}, {j}}} have \
-         different dimensions {{{}, {}}}.",
-        shape[i - 1],
-        shape[j - 1]
+        "TensorContract::ctdims: Contraction levels {{{}}} have different \
+         dimensions {{{}}}.",
+        shown(&group),
+        shown(&sizes)
       ));
       return Ok(unevaluated());
     }
-    pairs.push((a, b));
+    if !group.is_empty() {
+      groups.push(group.into_iter().map(|level| level - 1).collect());
+    }
   }
 
-  // Index slots are 1-indexed; convert to 0-indexed.
-  let pair_slots: Vec<(usize, usize)> =
-    pairs.iter().map(|(a, b)| (a - 1, b - 1)).collect();
   let free_slots: Vec<usize> = (0..rank).filter(|i| !used[*i]).collect();
 
   // Build the result by iterating over all free-index combinations.
   let free_dims: Vec<usize> = free_slots.iter().map(|&s| shape[s]).collect();
   let contracted_dims: Vec<usize> =
-    pair_slots.iter().map(|&(a, _)| shape[a]).collect();
+    groups.iter().map(|group| shape[group[0]]).collect();
 
   let result = build_contracted(
     &args[0],
     &shape,
-    &pair_slots,
+    &groups,
     &free_slots,
     &free_dims,
     &contracted_dims,
@@ -370,7 +377,7 @@ pub fn tensor_contract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 fn build_contracted(
   tensor: &Expr,
   shape: &[usize],
-  pair_slots: &[(usize, usize)],
+  groups: &[Vec<usize>],
   free_slots: &[usize],
   free_dims: &[usize],
   contracted_dims: &[usize],
@@ -403,9 +410,10 @@ fn build_contracted(
       for (k, &s) in free_slots.iter().enumerate() {
         full[s] = free_idx[k];
       }
-      for (k, &(a, b)) in pair_slots.iter().enumerate() {
-        full[a] = c_idx[k];
-        full[b] = c_idx[k];
+      for (k, group) in groups.iter().enumerate() {
+        for &slot in group {
+          full[slot] = c_idx[k];
+        }
       }
       let elem = index_tensor(tensor, &full, shape)?;
       terms.push(elem);

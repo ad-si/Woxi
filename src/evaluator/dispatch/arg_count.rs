@@ -4159,7 +4159,9 @@ pub fn check_argument_kind(
     }
     "AngularGauge" | "HorizontalGauge" | "ThermometerGauge"
     | "VerticalGauge"
-      if args.len() == 2 =>
+      if args.len() == 2
+        || args.len() > 2
+          && args[2..].iter().all(is_option_arg) =>
     {
       let a = &args[1];
       (matches!(a, Expr::Identifier(s) if s != "Automatic")

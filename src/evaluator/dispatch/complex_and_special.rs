@@ -14215,7 +14215,9 @@ fn compute_find_shortest_curve(
       } else {
         ((theta_t, nt), (theta_s, ns))
       };
-      let spec = if nhi - nlo <= std::f64::consts::PI + 1e-12 {
+      // (Of two halves of the circle, the one that starts at the larger angle
+      // unless that is negative.)
+      let spec = if nhi - nlo < std::f64::consts::PI - 1e-12 {
         vec![lo, hi]
       } else {
         // The short way crosses the ±π branch cut of ArcTan: start at the

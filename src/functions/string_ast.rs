@@ -21029,6 +21029,14 @@ pub(crate) fn number_form_options(
         {
           opts.neg_sign = neg;
           opts.pos_sign = pos;
+        } else {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            &format!(
+              "{head}::nsgn: The value for option NumberSigns -> {{}} should be \
+               a pair of strings or two pairs of strings."
+            ),
+            &[replacement.as_ref()],
+          ));
         }
       }
       "SignPadding" => {
@@ -22472,6 +22480,31 @@ fn split_template_options(parts: &[Expr]) -> (&[Expr], &[Expr]) {
   parts.split_at(parts.len() - options.len())
 }
 
+/// `Snippet[text, "words"]`: the words of the text in a row, with those asked
+/// for highlighted; nothing without any of them.
+fn snippet_of_words(text: &str, words: &str) -> Expr {
+  let wanted: Vec<String> =
+    words.split_whitespace().map(str::to_lowercase).collect();
+  let mut row = Vec::new();
+  let mut found = false;
+  for word in text.split_whitespace() {
+    if !row.is_empty() {
+      row.push(str_expr(" "));
+    }
+    row.push(if wanted.contains(&word.to_lowercase()) {
+      found = true;
+      call1("Highlighted", str_expr(word))
+    } else {
+      str_expr(word)
+    });
+  }
+  Expr::List(if found {
+    vec![call1("Row", Expr::List(row.into()))].into()
+  } else {
+    vec![].into()
+  })
+}
+
 /// `Snippet[text]` / `Snippet[text, spec]` — the opening lines of a text, each
 /// cut to 80 characters. The spec selects lines the way `Take` selects
 /// elements: a count from the front, a negative count from the end, or a span.
@@ -22525,8 +22558,14 @@ pub fn snippet_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         };
         (start, end.max(start))
       } else {
-        if matches!(spec, Expr::Identifier(s) if s == "All") {
+        if matches!(spec, Expr::Identifier(s) if s == "All")
+          || matches!(spec, Expr::List(items) if !items.is_empty()
+            && items.iter().all(|w| matches!(w, Expr::String(_))))
+        {
           return Ok(original());
+        }
+        if let Expr::String(words) = spec {
+          return Ok(snippet_of_words(text, words));
         }
         crate::emit_message(&crate::syntax::format_message_with_expr(
           "Snippet::invspec: Specification ",

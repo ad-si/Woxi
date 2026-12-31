@@ -10986,7 +10986,7 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
               && !has_numerically_nonreal_value(sol)
           })
           .collect();
-        return Ok(Expr::List(filtered.into()));
+        return Ok(Expr::List(in_order_of_nested_radicals(filtered).into()));
       }
     }
     if dom == "Integers" {
@@ -12827,31 +12827,39 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
               _ => None,
             })
             .collect();
-          // The roots with real square roots (u >= 0) come first, each
-          // group by the value of u.
-          let keys: Vec<Option<(bool, f64, f64)>> = values
+          // Of irrational roots `p ± q` those with a square root that is
+          // subtracted come first, then the smaller `p`, both of what is
+          // under the square roots.
+          let numbers: Option<Vec<(f64, f64)>> = values
             .iter()
             .map(|v| {
-              let (re, im) = try_extract_complex_f64(
+              try_extract_complex_f64(
                 &crate::evaluator::evaluate_expr_to_expr(&call(
                   "N",
                   vec![v.clone()],
                 ))
                 .ok()?,
-              )?;
-              Some((!(im.abs() < 1e-12 && re >= 0.0), re, im))
+              )
             })
             .collect();
-          if keys.iter().all(Option::is_some) {
-            let mut order: Vec<usize> = (0..values.len()).collect();
-            order.sort_by(|&a, &b| {
-              let (ka, kb) = (keys[a].unwrap(), keys[b].unwrap());
-              ka.0
-                .cmp(&kb.0)
-                .then(ka.1.total_cmp(&kb.1))
-                .then(ka.2.total_cmp(&kb.2))
-            });
-            values = order.into_iter().map(|i| values[i].clone()).collect();
+          if let Some(numbers) = numbers
+            && let [(re, im), (re2, im2)] = numbers[..]
+          {
+            let real = im.abs() < 1e-12 && im2.abs() < 1e-12;
+            let middle = f64::midpoint(re, re2);
+            let key = |(x, y): (f64, f64)| {
+              if real {
+                let sign = if x < 0.0 { -1.0 } else { 1.0 };
+                ((x - middle) * sign, middle * sign)
+              } else {
+                (y, x)
+              }
+            };
+            let ((s1, p1), (s2, p2)) = (key((re, im)), key((re2, im2)));
+            let side = |s: f64| s > 0.0;
+            if side(s1).cmp(&side(s2)).then(p1.total_cmp(&p2)).is_gt() {
+              values.reverse();
+            }
           }
           let mut solutions = Vec::with_capacity(4);
           for replacement in &values {
@@ -12864,13 +12872,20 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
                 Expr::Integer(-1),
                 sqrt.clone(),
               ]))?;
-            solutions.push(make_rule(negated));
-            solutions.push(make_rule(sqrt));
+            solutions.push(negated);
+            solutions.push(sqrt);
           }
           if solutions.len() == 4 {
-            return Ok(Expr::List(solutions.into()));
+            sort_roots_of_unity(&mut solutions);
+            return Ok(Expr::List(
+              solutions.into_iter().map(make_rule).collect(),
+            ));
           }
         }
+      }
+      if let Some(mut roots) = roots_of_quadratic_in_power(&coeffs) {
+        sort_roots_of_unity(&mut roots);
+        return Ok(Expr::List(roots.into_iter().map(make_rule).collect()));
       }
       // Last resort for irreducible polynomials of degree ≥ 3 with
       // integer/rational coefficients: emit the wolframscript-style
@@ -12881,6 +12896,245 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Ok(unevaluated("Solve", args))
     }
   }
+}
+
+/// Real solutions for one variable in ascending order when roots of roots are
+/// among them, which come back as `Root` objects.
+fn in_order_of_nested_radicals(solutions: Vec<Expr>) -> Vec<Expr> {
+  let value = |sol: &Expr| match sol {
+    Expr::List(rules) => match rules.as_slice() {
+      [Expr::Rule { replacement, .. }] => Some((**replacement).clone()),
+      _ => None,
+    },
+    _ => None,
+  };
+  let radical = |e: &Expr| {
+    matches!(super::expand::extract_base_and_exp(e), (_, Expr::FunctionCall { ref name, .. })
+      if name == "Rational")
+  };
+  fn any(e: &Expr, test: &dyn Fn(&Expr) -> bool) -> bool {
+    test(e) || crate::syntax::any_child(e, |c| any(c, test))
+  }
+  let nested = |e: &Expr| {
+    any(e, &|e| {
+      radical(e) && any(&super::expand::extract_base_and_exp(e).0, &radical)
+    })
+  };
+  let numbers: Option<Vec<f64>> = solutions
+    .iter()
+    .map(|sol| {
+      crate::functions::math_ast::try_eval_to_f64(&value(sol)?)
+        .filter(|v| v.is_finite())
+    })
+    .collect();
+  let Some(numbers) = numbers else {
+    return solutions;
+  };
+  if !solutions
+    .iter()
+    .any(|sol| value(sol).is_some_and(|v| nested(&v)))
+  {
+    return solutions;
+  }
+  let mut keyed: Vec<(f64, Expr)> =
+    numbers.into_iter().zip(solutions).collect();
+  keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
+  keyed.into_iter().map(|(_, sol)| sol).collect()
+}
+
+/// Puts roots that are all `±(-1)^p` in the order of `p`.
+fn sort_roots_of_unity(roots: &mut [Expr]) {
+  use crate::functions::math_ast::{
+    negated_root_of_unity, root_of_unity_exponent,
+  };
+  let key = |root: &Expr| {
+    negated_root_of_unity(root)
+      .map(|(n, d)| (n as f64 / d as f64, false))
+      .or_else(|| {
+        root_of_unity_exponent(root).map(|(n, d)| (n as f64 / d as f64, true))
+      })
+  };
+  if roots.iter().all(|root| key(root).is_some()) {
+    roots.sort_by(|a, b| {
+      let (Some((p, s)), Some((q, t))) = (key(a), key(b)) else {
+        return std::cmp::Ordering::Equal;
+      };
+      p.total_cmp(&q).then(s.cmp(&t))
+    });
+  }
+}
+
+/// The roots of `a x^(2 n) + b x^n + c` for `n` from 3 on: the `n`-th roots of
+/// the two values of `x^n`.
+fn roots_of_quadratic_in_power(coeffs: &[Expr]) -> Option<Vec<Expr>> {
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let degree = coeffs.len() - 1;
+  let n = degree / 2;
+  if degree < 6
+    || degree % 2 == 1
+    || coeffs
+      .iter()
+      .enumerate()
+      .any(|(k, c)| k % n != 0 && !matches!(c, Expr::Integer(0)))
+    || [0, n]
+      .iter()
+      .any(|&k| matches!(coeffs[k], Expr::Integer(0)))
+  {
+    return None;
+  }
+  let (a, b, c) = (&coeffs[degree], &coeffs[n], &coeffs[0]);
+  let u = "Solve$u";
+  let quadratic = Expr::Comparison {
+    operands: vec![
+      plus(vec![
+        c.clone(),
+        times2(b.clone(), id_expr(u)),
+        times2(a.clone(), pow2(id_expr(u), Expr::Integer(2))),
+      ]),
+      Expr::Integer(0),
+    ],
+    operators: vec![ComparisonOp::Equal],
+  };
+  let solved = crate::quietly(|| solve_ast(&[quadratic, id_expr(u)])).ok()?;
+  let values = super::solve_periodic::rule_values(&solved)?;
+  let [low, high] = &values[..] else {
+    return None;
+  };
+  let exponent =
+    |k: usize| div2(Expr::Integer(k as i128), Expr::Integer(n as i128));
+  let minus_one = |k: usize| pow2(Expr::Integer(-1), exponent(k));
+  // `±(-1)^(k/n) value^(1/n)` with the sign that makes it a root of `value`.
+  let member = |value: &Expr, k: usize, negative: bool| {
+    let mut factors = vec![pow2(value.clone(), exponent(1))];
+    if k > 0 {
+      factors.insert(0, minus_one(k));
+    }
+    if negative {
+      factors.insert(0, Expr::Integer(-1));
+    }
+    eval(times(factors))
+  };
+  let numeric = coeffs
+    .iter()
+    .all(crate::functions::predicate_ast::is_numeric_q);
+  let complex = |v: &Expr| {
+    eval(call1("N", v.clone()))
+      .and_then(|v| try_extract_complex_f64(&v))
+      .is_some_and(|(_, im)| im.abs() > 1e-12)
+  };
+  // (Complex values are written as sums.)
+  let sums = if numeric && (complex(low) || complex(high)) {
+    Some((
+      eval(call1("Expand", low.clone()))?,
+      eval(call1("Expand", high.clone()))?,
+    ))
+  } else {
+    None
+  };
+  let (low, high) = match &sums {
+    Some((low, high)) => (low, high),
+    None => (low, high),
+  };
+  if n.is_multiple_of(2) {
+    let mut roots = Vec::with_capacity(degree);
+    for value in [low, high] {
+      if n == 4 {
+        // `-r, -I r, I r, r`
+        for (k, negative) in [(0, true), (2, true), (2, false), (0, false)] {
+          roots.push(member(value, k, negative)?);
+        }
+      } else {
+        for k in 0..n / 2 {
+          roots.push(member(value, 2 * k, true)?);
+          roots.push(member(value, 2 * k, false)?);
+        }
+      }
+    }
+    return Some(roots);
+  }
+  if !numeric {
+    // `-(-1/2)^(1/3) r, r/2^(1/3), (-1)^(2/3) r/2^(1/3)` for a value `r^3/2`,
+    // without a denominator the first two the other way round.
+    let mut roots = Vec::with_capacity(degree);
+    for value in [low, high] {
+      let expanded = eval(call1("Expand", value.clone()))?;
+      let Expr::List(ref parts) = eval(call1("FactorTermsList", expanded))?
+      else {
+        return None;
+      };
+      let [content, inner] = parts.as_slice() else {
+        return None;
+      };
+      let (mut content, mut inner) = (content.clone(), inner.clone());
+      if crate::functions::math_ast::expr_to_rational(&content)?.0 < 0 {
+        content = eval(neg(content))?;
+        inner = eval(call1("Expand", neg(inner)))?;
+      }
+      let (content, inner) = (&content, &inner);
+      let fraction =
+        crate::functions::math_ast::expr_to_rational(content)?.1 > 1;
+      let whole = eval(times2(content.clone(), inner.clone()))?;
+      let order: Vec<usize> = if fraction { [1, 0] } else { [0, 1] }
+        .into_iter()
+        .chain(2..n)
+        .collect();
+      for k in order {
+        roots.push(if fraction && k == 1 {
+          eval(times(vec![
+            Expr::Integer(-1),
+            pow2(neg(content.clone()), exponent(1)),
+            pow2(inner.clone(), exponent(1)),
+          ]))?
+        } else {
+          member(&whole, k, k % 2 == 1)?
+        });
+      }
+    }
+    return Some(roots);
+  }
+  let number =
+    |v: &Expr| try_extract_complex_f64(&eval(call1("N", v.clone()))?);
+  let ((re, im), (re2, im2)) = (number(low)?, number(high)?);
+  if im.abs() > 1e-12 || im2.abs() > 1e-12 {
+    let mut roots = Vec::with_capacity(degree);
+    for value in [low, high] {
+      for k in 0..n {
+        roots.push(member(value, k, k % 2 == 1)?);
+      }
+    }
+    return Some(roots);
+  }
+  // Of a real value the root that is no multiple of the real one is written
+  // with the opposite of the value.
+  let middle = f64::midpoint(re, re2);
+  let mut groups: Vec<(bool, f64, Vec<Expr>)> = Vec::new();
+  for (value, x) in [(low, re), (high, re2)] {
+    let positive = x > 0.0;
+    let opposite = eval(call1("Expand", neg(value.clone())))?;
+    let opposite = if matches!(&opposite, Expr::FunctionCall { name, .. } if name == "Plus")
+    {
+      eval(call1("Together", opposite))?
+    } else {
+      opposite
+    };
+    let (above, below) = if positive {
+      (value, &opposite)
+    } else {
+      (&opposite, value)
+    };
+    // (Where the square root and the rest of `value` stand in the order.)
+    let place = |sign: f64| ((x - middle) * sign > 0.0, middle * sign);
+    let of_below = place(if positive { -1.0 } else { 1.0 });
+    let of_above = place(if positive { 1.0 } else { -1.0 });
+    groups.push((of_below.0, of_below.1, vec![member(below, 0, positive)?]));
+    let mut rest = Vec::with_capacity(n - 1);
+    for k in (0..n).filter(|k| *k != 1) {
+      rest.push(member(above, k, (k % 2 == 1) == positive)?);
+    }
+    groups.push((of_above.0, of_above.1, rest));
+  }
+  groups.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+  Some(groups.into_iter().flat_map(|g| g.2).collect())
 }
 
 /// Solve a system of polynomial equations by eliminating one variable at a
@@ -19011,6 +19265,31 @@ fn root_degree_message(args: &[Expr], var: &Expr) -> Expr {
     other => other.clone(),
   };
   let body = crate::evaluator::evaluate_expr_to_expr(&body).unwrap_or(body);
+  // (A denominator is cleared first.)
+  let variable = "Root$x";
+  let cleared = crate::evaluator::evaluate_expr_to_expr(&call1(
+    "Expand",
+    call1(
+      "Numerator",
+      call1(
+        "Together",
+        crate::syntax::substitute_slots(&body, &[id_expr(variable)]),
+      ),
+    ),
+  ));
+  let body = match (&body, cleared) {
+    // (Only the body of a function has a slot.)
+    (body, Ok(cleared)) if matches!(var, Expr::Slot(1)) => {
+      let shown =
+        crate::syntax::substitute_variable(&cleared, variable, &Expr::Slot(1));
+      if contains_var(&cleared, variable) {
+        shown
+      } else {
+        body.clone()
+      }
+    }
+    _ => body,
+  };
   crate::emit_message(&crate::syntax::message_with_expr_2d(
     "Root::deg: ",
     &body,
@@ -19350,7 +19629,21 @@ pub(crate) fn parse_max_iterations(
 /// search retries the point, so it is reported until `General::stop`.
 pub(crate) fn emit_find_root_nlnum(args: &[Expr]) {
   use crate::syntax::MessagePiece::{Expr as E, Text as T};
-  let Some(spec) = args.get(1) else { return };
+  // {x, x0, …}, {y, y0, …}, …
+  let several = Expr::List(
+    args[1..]
+      .iter()
+      .take_while(|a| matches!(a, Expr::List(_)))
+      .cloned()
+      .collect(),
+  );
+  let spec = match &several {
+    Expr::List(specs) if specs.len() > 1 => &several,
+    _ => {
+      let Some(spec) = args.get(1) else { return };
+      spec
+    }
+  };
   // {x, x0, …} or {{x, x0, …}, {y, y0, …}}.
   let specs: Vec<&[Expr]> = match spec {
     Expr::List(items) if items.iter().all(|i| matches!(i, Expr::List(_))) => {
