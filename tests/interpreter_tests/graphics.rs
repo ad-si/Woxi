@@ -62201,17 +62201,93 @@ mod grid_rasterize {
   #[test]
   fn image_of_graphics_rasterizes() {
     clear_state();
-    // ImageSize only affects display, not the pixel data.
+    // The graphic is laid out at the ImageSize given to Image.
     assert_eq!(
       interpret(
         "ImageDimensions[Image[Graphics[{Rectangle[]}], ImageSize -> 260]]"
       )
       .unwrap(),
-      interpret("ImageDimensions[Rasterize[Graphics[{Rectangle[]}]]]").unwrap()
+      "{260, 260}"
     );
     assert_eq!(
       interpret("ImageQ[Image[Graphics[{Disk[]}]]]").unwrap(),
       "True"
+    );
+  }
+
+  #[test]
+  fn image_of_graphics_lays_out_at_its_image_size() {
+    clear_state();
+    // A banner whose labels are sized for 500 points is a 500-pixel raster,
+    // whichever way the size is given.
+    assert_eq!(
+      interpret(
+        "First[ImageDimensions[Image[Graphics[{Rectangle[{0, 0}, {24, 2}], \
+         Text[\"label\", {12, 1}]}], ImageSize -> 500]]]"
+      )
+      .unwrap(),
+      "500"
+    );
+    assert_eq!(
+      interpret(
+        "First[ImageDimensions[Image[Graphics[Disk[]], \
+         ImageSize -> {120, Automatic}]]]"
+      )
+      .unwrap(),
+      "120"
+    );
+    assert_eq!(
+      interpret("Options[Image[Graphics[Disk[]], ImageSize -> 80], ImageSize]")
+        .unwrap(),
+      "{ImageSize -> 80}"
+    );
+  }
+
+  #[test]
+  fn image_of_graphics_on_transparent_background_has_alpha() {
+    clear_state();
+    // The uncovered corners stay clear; the covered middle is opaque.
+    assert_eq!(
+      interpret(
+        "i = Image[Graphics[{Red, Disk[]}, Background -> Transparent]]; \
+         {ImageChannels[i], PixelValue[i, {1, 1}], PixelValue[i, {180, 180}]}"
+      )
+      .unwrap(),
+      "{4, {0., 0., 0., 0.}, {1., 0., 0., 1.}}"
+    );
+    // A graphic on the default or an opaque background stays RGB.
+    assert_eq!(
+      interpret(
+        "{ImageChannels[Image[Graphics[Disk[]]]], \
+         ImageChannels[Image[Graphics[Disk[], Background -> Green]]]}"
+      )
+      .unwrap(),
+      "{3, 3}"
+    );
+  }
+
+  #[test]
+  fn rasterize_without_background_has_alpha() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "i = Rasterize[Graphics[{Blue, Disk[]}], Background -> None]; \
+         {ImageChannels[i], PixelValue[i, {1, 1}][[4]], \
+          PixelValue[i, {180, 180}]}"
+      )
+      .unwrap(),
+      "{4, 0., {0., 0., 1., 1.}}"
+    );
+    assert_eq!(
+      interpret(
+        "ImageChannels[Rasterize[Graphics[Disk[]], Background -> Transparent]]"
+      )
+      .unwrap(),
+      "4"
+    );
+    assert_eq!(
+      interpret("ImageChannels[Rasterize[Graphics[Disk[]]]]").unwrap(),
+      "3"
     );
   }
 
