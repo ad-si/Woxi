@@ -38898,6 +38898,33 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`count$$ = 3, $CellContext`offset$$ 
     assert_eq!(editors[0].content.text().trim_end(), "José Muñoz");
   }
 
+  /// The imaginary unit and `E` typeset in an Input cell are private-use
+  /// characters, which the editor drew as blank boxes. The cell shows their
+  /// `\[Name]` escapes, still evaluates, and survives a save and reload.
+  #[test]
+  fn input_cell_shows_typeset_constants_without_private_use_glyphs() {
+    let nb_src = r#"Notebook[{
+Cell[BoxData[RowBox[{"5", " ", "\[ImaginaryI]", " ", FractionBox[RowBox[{"(", RowBox[{"7", "-", "3"}], ")"}], RowBox[{"Abs", "[", RowBox[{"7", "-", "3"}], "]"}]]}]], "Input"],
+Cell[BoxData[RowBox[{"Log", "[", SuperscriptBox["\[ExponentialE]", "3"], "]"}]], "Input"]
+}]"#;
+    let mut nb = woxi::notebook::parse_notebook(nb_src).unwrap();
+    for _ in 0..2 {
+      let editors = WoxiStudio::editors_from_notebook(&nb);
+      let cells: Vec<String> =
+        editors.iter().map(|e| e.content.text()).collect();
+      assert_eq!(cells.len(), 2);
+      for (code, name, value) in [
+        (&cells[0], "\\[ImaginaryI]", "5*I"),
+        (&cells[1], "\\[ExponentialE]", "3"),
+      ] {
+        assert!(!woxi::syntax::has_private_use_char(code), "{code:?}");
+        assert!(code.contains(name), "{code:?}");
+        assert_eq!(woxi::interpret(code).unwrap(), value);
+      }
+      nb = woxi::notebook::parse_notebook(&nb.to_string()).unwrap();
+    }
+  }
+
   /// A caption's inline math (`TraditionalForm[...]`) routinely states set
   /// membership in one of the double-struck letter sets (`\[Element]`,
   /// `\[DoubleStruckCapitalR]`/`N`/`Z`/…). Regression: unlike the sibling

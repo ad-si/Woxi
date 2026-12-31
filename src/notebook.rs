@@ -3842,6 +3842,16 @@ fn named_char_to_code_op(name: &str) -> Option<&'static str> {
     "Transpose" => "\\[Transpose]",
     "Conjugate" => "\\[Conjugate]",
     "ConjugateTranspose" => "\\[ConjugateTranspose]",
+    // The typeset constants and differentials live in the private use area
+    // too (U+F74B–U+F74F) and would draw as blank boxes in the cell. The
+    // standard Unicode letters (`ⅈ`, U+2148) are different characters to
+    // Wolfram, so saving those would change the code; the escape is both
+    // readable and lossless.
+    "ExponentialE" => "\\[ExponentialE]",
+    "ImaginaryI" => "\\[ImaginaryI]",
+    "ImaginaryJ" => "\\[ImaginaryJ]",
+    "DifferentialD" => "\\[DifferentialD]",
+    "CapitalDifferentialD" => "\\[CapitalDifferentialD]",
     "NoBreak"
     | "InvisibleSpace"
     | "ImplicitPlus"
@@ -8323,6 +8333,33 @@ Cell["Chapter 2", "Chapter"]
     assert_eq!(extract_cell_content(s), "a>=b");
   }
 
+  /// The typeset constants and differentials have private-use code points no
+  /// ordinary font draws, so an Input cell showed `v=R \[ImaginaryI]` with a
+  /// blank box for the unit. Code keeps the readable escape, which evaluates
+  /// and saves unchanged; prose still draws the Unicode letter.
+  #[test]
+  fn test_typeset_constants_in_code_stay_readable_escapes() {
+    for name in [
+      "ExponentialE",
+      "ImaginaryI",
+      "ImaginaryJ",
+      "DifferentialD",
+      "CapitalDifferentialD",
+    ] {
+      let s =
+        format!(r#"BoxData[RowBox[{{"r", " ", "\[{name}]", " ", "y"}}]]"#);
+      let code = extract_cell_content(&s);
+      assert_eq!(code, format!("r \\[{name}] y"));
+      let prose = extract_cell_content(&format!(r#"TextData["a \[{name}]"]"#));
+      assert!(!crate::syntax::has_private_use_char(&prose), "{prose:?}");
+      assert!(!prose.contains(name), "{prose:?}");
+    }
+    let s = r#"BoxData[RowBox[{SuperscriptBox["\[ExponentialE]", "2"], "+", RowBox[{"3", " ", "\[ImaginaryI]", " ", FractionBox["\[ImaginaryJ]", "2"]}]}]]"#;
+    let code = extract_cell_content(s);
+    assert!(!crate::syntax::has_private_use_char(&code), "{code:?}");
+    assert_eq!(crate::interpret(&code).unwrap(), "-3/2 + E^2");
+  }
+
   /// `\[CenterDot]` is the dot product a Demonstration's prose writes its
   /// matrix formulas with (`T' = a · T · a^T`). It was the one named
   /// character the operator lexer knew but the character table did not, so a
@@ -10166,7 +10203,7 @@ Cell[BoxData[
       panic!("expected a single cell");
     };
     assert!(
-      cell.content.matches('\u{F74C}').count() == 2,
+      cell.content.matches("\\[DifferentialD]").count() == 2,
       "both differentials must survive: {}",
       cell.content
     );
