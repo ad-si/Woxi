@@ -500,9 +500,15 @@ fn map_at_depth_held(
 /// Atoms have depth 1, compound expressions have depth 1 + max child depth.
 fn expr_depth(expr: &Expr) -> i64 {
   match map_decompose(expr) {
-    None => 1,
+    None => match expr {
+      Expr::Association(pairs) => {
+        1 + pairs.iter().map(|(_, v)| expr_depth(v)).max().unwrap_or(1)
+      }
+      _ => 1,
+    },
+    // (`{}` and `f[]` have depth 2 like `{a}`.)
     Some((_, children)) => {
-      1 + children.iter().map(expr_depth).max().unwrap_or(0)
+      1 + children.iter().map(expr_depth).max().unwrap_or(1)
     }
   }
 }
@@ -524,8 +530,9 @@ fn map_at_depth_negative(
     at(min_level) >= min_level && at(max_level) <= max_level
   };
 
-  // Atoms (incl. Rational/Complex) and Associations are not descended into;
-  // operator/special forms are decomposed to their canonical FullForm.
+  // Atoms (incl. Rational/Complex) are not descended into, and of an
+  // association only the values; operator/special forms are decomposed to
+  // their canonical FullForm.
   let result = if let Some((head, kids)) = map_decompose(expr) {
     let mapped: Result<Vec<Expr>, _> = kids
       .iter()
@@ -549,6 +556,23 @@ fn map_at_depth_negative(
     } else {
       rewrap(&head, mapped?)
     }
+  } else if let Expr::Association(pairs) = expr {
+    Expr::Association(
+      pairs
+        .iter()
+        .map(|(k, v)| {
+          map_at_depth_negative(
+            func,
+            v,
+            current_depth + 1,
+            min_level,
+            max_level,
+            heads,
+          )
+          .map(|v| (k.clone(), v))
+        })
+        .collect::<Result<_, _>>()?,
+    )
   } else {
     expr.clone()
   };
@@ -1640,7 +1664,7 @@ pub fn map_indexed_with_level_ast(
 ) -> Result<Expr, InterpreterError> {
   // 'Heads -> True' as the 3rd arg ⇒ default level {1}, with heads.
   if is_heads_true_option(level_spec) {
-    return map_indexed_at_depth_heads(func, expr, 0, 1, 1, &[]);
+    return map_indexed_at_depth(func, expr, (1, 1), true, &[]);
   }
   let Some((min_level, max_level)) = parse_map_indexed_levels(level_spec)
   else {
@@ -1649,7 +1673,7 @@ pub fn map_indexed_with_level_ast(
       vec![func.clone(), expr.clone(), level_spec.clone()],
     ));
   };
-  map_indexed_at_depth(func, expr, 0, min_level, max_level, &[])
+  map_indexed_at_depth(func, expr, (min_level, max_level), false, &[])
 }
 
 /// Parse a MapIndexed level specification: `n` = `{1, n}`, `{n}` = exactly
@@ -1685,25 +1709,6 @@ fn parse_map_indexed_levels(level_spec: &Expr) -> Option<(i64, i64)> {
   }
 }
 
-/// The depth of an expression in the sense of `Depth`: 1 for an atom, and
-/// one more than its deepest part otherwise. A negative level `-k` names
-/// the parts whose own depth is `k`, so this is what those bounds are
-/// compared against.
-fn expression_depth(expr: &Expr) -> i64 {
-  match expr {
-    Expr::List(items) => {
-      1 + items.iter().map(expression_depth).max().unwrap_or(0)
-    }
-    Expr::FunctionCall { args, .. } => {
-      1 + args.iter().map(expression_depth).max().unwrap_or(0)
-    }
-    Expr::CurriedCall { args, .. } => {
-      1 + args.iter().map(expression_depth).max().unwrap_or(0)
-    }
-    _ => 1,
-  }
-}
-
 /// Whether a part sitting `level` steps below the root, with its own
 /// depth `depth`, falls inside the level specification. A non-negative
 /// bound constrains the level from the root; a negative bound `-k`
@@ -1726,83 +1731,6 @@ fn level_in_range(
     level <= max_level
   };
   above_min && below_max
-}
-
-/// Detect the special `{-1}` levelspec (atomic leaves). Negative levels in
-/// general count "depth from leaves", but `{-1}` is by far the common
-/// case in the mathics doctest suite, so we special-case it without a
-/// full depth-from-leaves traversal.
-fn is_neg_one_levelspec(level_spec: &Expr) -> bool {
-  match level_spec {
-    Expr::List(items) if items.len() == 1 => {
-      matches!(&items[0], Expr::Integer(n) if *n == -1)
-    }
-    _ => false,
-  }
-}
-
-/// Apply `func` to every atomic leaf, threading the position index list.
-/// When `with_heads` is true the head of every compound node is also
-/// visited, with `0` appended to its position — matching `Heads -> True`.
-fn map_indexed_atoms(
-  func: &Expr,
-  expr: &Expr,
-  position: &[i128],
-  with_heads: bool,
-) -> Result<Expr, InterpreterError> {
-  let (children, head_name_opt): (Option<&[Expr]>, Option<String>) = match expr
-  {
-    Expr::List(items) => (Some(items.as_slice()), Some("List".to_string())),
-    Expr::FunctionCall { name, args } => {
-      (Some(args.as_slice()), Some(name.clone()))
-    }
-    _ => (None, None),
-  };
-  if let (Some(items), Some(head_name)) = (children, head_name_opt) {
-    let mut mapped: Vec<Expr> = Vec::with_capacity(items.len());
-    for (i, item) in items.iter().enumerate() {
-      let mut child_pos = position.to_vec();
-      child_pos.push((i + 1) as i128);
-      mapped.push(map_indexed_atoms(func, item, &child_pos, with_heads)?);
-    }
-    if !with_heads {
-      return Ok(if head_name == "List" {
-        Expr::List(mapped.into())
-      } else {
-        Expr::FunctionCall {
-          name: head_name,
-          args: mapped.into(),
-        }
-      });
-    }
-    // Heads-True: rewrite the head as `func[head, append(position, 0)]`.
-    let mut head_pos = position.to_vec();
-    head_pos.push(0);
-    let head_index =
-      Expr::List(head_pos.iter().map(|&i| Expr::Integer(i)).collect());
-    let head_expr = apply_func_to_two_args(
-      func,
-      &Expr::Identifier(head_name.clone()),
-      &head_index,
-    )?;
-    // If the rewritten head reduced to a bare Identifier, splice it as
-    // the function head; otherwise wrap as `head_expr[mapped...]` so
-    // the head expression is still visible in the result.
-    return Ok(match &head_expr {
-      Expr::Identifier(n) if n == "List" => Expr::List(mapped.into()),
-      Expr::Identifier(n) => Expr::FunctionCall {
-        name: n.clone(),
-        args: mapped.into(),
-      },
-      _ => Expr::CurriedCall {
-        func: Box::new(head_expr),
-        args: mapped,
-      },
-    });
-  }
-  // Atomic leaf — apply `func` with the position index list.
-  let index = Expr::List(position.iter().map(|&i| Expr::Integer(i)).collect());
-  apply_func_to_two_args(func, expr, &index)
 }
 
 /// MapIndexed[f, expr, levelspec, Heads -> True | False].
@@ -1829,16 +1757,11 @@ pub fn map_indexed_with_level_heads_ast(
     }
     return uneval();
   }
-  // `{-1}` selects every atomic leaf; with `Heads -> True` each compound
-  // node's head is also rewritten with `0` appended to its position.
-  if is_neg_one_levelspec(level_spec) {
-    return map_indexed_atoms(func, expr, &[], true);
-  }
   let Some((min_level, max_level)) = parse_map_indexed_levels(level_spec)
   else {
     return uneval();
   };
-  map_indexed_at_depth_heads(func, expr, 0, min_level, max_level, &[])
+  map_indexed_at_depth(func, expr, (min_level, max_level), true, &[])
 }
 
 fn is_heads_false_option(e: &Expr) -> bool {
@@ -1854,166 +1777,64 @@ fn is_heads_false_option(e: &Expr) -> bool {
   }
 }
 
-/// Recursively apply MapIndexed at specified depth levels, tracking position indices.
+/// MapIndexed at the levels from `levels.0` to `levels.1` (counted from the
+/// root, or from the leaves when negative) of a part at `position`: below
+/// the parts and, `with_heads`, the heads at position 0. `position` holds
+/// numbers and the `Key[k]` of associations.
 fn map_indexed_at_depth(
   func: &Expr,
   expr: &Expr,
-  current_depth: i64,
-  min_level: i64,
-  max_level: i64,
-  position: &[i128],
+  levels: (i64, i64),
+  with_heads: bool,
+  position: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  // The infinities are DirectedInfinity calls.
-  if let Some(children) = crate::functions::expr_form::infinity_children(expr) {
-    return map_indexed_at_depth(
-      func,
-      &directed_infinity(children),
-      current_depth,
-      min_level,
-      max_level,
-      position,
-    );
-  }
-  let children = match expr {
-    Expr::List(items) => Some((items.as_slice(), true)),
-    // A Rational or Complex number and the other atomic objects are atoms.
-    _ if is_atom_for_mapping(expr) => None,
-    Expr::FunctionCall { name: _, args } => Some((args.as_slice(), false)),
-    _ => None,
+  let (min_level, max_level) = levels;
+  let level = position.len() as i64;
+  let child = |part: &Expr, at: Expr| {
+    let mut child_position = position.to_vec();
+    child_position.push(at);
+    map_indexed_at_depth(func, part, levels, with_heads, &child_position)
   };
-
-  if let Some((items, is_list)) = children {
-    // Recurse into children
-    let mapped: Result<Vec<Expr>, _> = items
+  // Nothing changes below the deepest level.
+  let deepest = max_level >= 0 && level >= max_level;
+  let result = if deepest || is_atom_for_mapping(expr) {
+    expr.clone()
+  } else if let Expr::Association(pairs) = expr {
+    Expr::Association(
+      pairs
+        .iter()
+        .map(|(k, v)| child(v, call1("Key", k.clone())).map(|v| (k.clone(), v)))
+        .collect::<Result<_, _>>()?,
+    )
+  } else if let Some((head, children)) = map_decompose(expr) {
+    let new_head = if with_heads {
+      child(&head, Expr::Integer(0))?
+    } else {
+      head
+    };
+    let mapped = children
       .iter()
       .enumerate()
-      .map(|(i, item)| {
-        let mut child_pos = position.to_vec();
-        child_pos.push((i + 1) as i128);
-        map_indexed_at_depth(
-          func,
-          item,
-          current_depth + 1,
-          min_level,
-          max_level,
-          &child_pos,
-        )
-      })
-      .collect();
-    let mapped = mapped?;
-    let result = if is_list {
+      .map(|(i, part)| child(part, Expr::Integer(i as i128 + 1)))
+      .collect::<Result<Vec<_>, _>>()?;
+    if matches!(expr, Expr::List(_)) && !with_heads {
       Expr::List(splice_mapped_results(func, mapped)?.into())
-    } else if let Expr::FunctionCall { name, .. } = expr {
-      Expr::FunctionCall {
-        name: name.clone(),
-        args: mapped.into(),
-      }
     } else {
-      unreachable!()
-    };
-    // Apply at this level if within range
-    if level_in_range(
-      current_depth,
-      expression_depth(expr),
-      min_level,
-      max_level,
-    ) {
-      let index =
-        Expr::List(position.iter().map(|&i| Expr::Integer(i)).collect());
-      apply_func_to_two_args(func, &result, &index)
-    } else {
-      Ok(result)
+      rewrap(&new_head, mapped)
     }
   } else {
-    // Atom — apply if at the right level
-    if level_in_range(current_depth, 1, min_level, max_level) {
-      let index =
-        Expr::List(position.iter().map(|&i| Expr::Integer(i)).collect());
-      apply_func_to_two_args(func, expr, &index)
-    } else {
-      Ok(expr.clone())
-    }
-  }
-}
-
-/// MapIndexed variant that also applies f to heads, with index position 0 appended.
-/// Each compound node first has its head rewritten as f[head, {position..., 0}]
-/// (if within the level range), then its children are recursed with their own
-/// position suffixes. The resulting head is the transformed head expression itself
-/// (Mathematica style: f[List, {0}] becomes the head of the outer list).
-fn map_indexed_at_depth_heads(
-  func: &Expr,
-  expr: &Expr,
-  current_depth: i64,
-  min_level: i64,
-  max_level: i64,
-  position: &[i128],
-) -> Result<Expr, InterpreterError> {
-  let index_of = |pos: &[i128]| -> Expr {
-    Expr::List(pos.iter().map(|&i| Expr::Integer(i)).collect())
+    expr.clone()
   };
-  // Split a compound node into its head (an expression in its own right,
-  // compound for curried calls like `p[x][a, b]`) and its arguments.
-  let (head, items): (Expr, &[Expr]) = match expr {
-    Expr::List(items) => (Expr::Identifier("List".to_string()), items),
-    Expr::FunctionCall { name, args } if !is_atom_for_mapping(expr) => {
-      (Expr::Identifier(name.clone()), args)
-    }
-    Expr::CurriedCall { func: h, args } => ((**h).clone(), args),
-    _ => {
-      // Atom: apply f if the current level is in range.
-      if level_in_range(current_depth, 1, min_level, max_level) {
-        return apply_func_to_two_args(func, expr, &index_of(position));
-      }
-      return Ok(expr.clone());
-    }
-  };
-
-  // The head sits at position {..., 0}, one level below the node, and is
-  // itself mapped over (recursively, when it is compound).
-  let mut head_pos = position.to_vec();
-  head_pos.push(0);
-  let head_expr = map_indexed_at_depth_heads(
-    func,
-    &head,
-    current_depth + 1,
-    min_level,
-    max_level,
-    &head_pos,
-  )?;
-
-  // Recurse into the arguments (bottom-up).
-  let mut mapped: Vec<Expr> = Vec::with_capacity(items.len());
-  for (i, item) in items.iter().enumerate() {
-    let mut child_pos = position.to_vec();
-    child_pos.push((i + 1) as i128);
-    mapped.push(map_indexed_at_depth_heads(
-      func,
-      item,
-      current_depth + 1,
-      min_level,
-      max_level,
-      &child_pos,
-    )?);
-  }
-
-  let inner_expr = match &head_expr {
-    Expr::Identifier(n) if n == "List" => Expr::List(mapped.into()),
-    Expr::Identifier(n) => Expr::FunctionCall {
-      name: n.clone(),
-      args: mapped.into(),
-    },
-    _ => Expr::CurriedCall {
-      func: Box::new(head_expr),
-      args: mapped,
-    },
-  };
-
-  if level_in_range(current_depth, expression_depth(expr), min_level, max_level)
-  {
-    apply_func_to_two_args(func, &inner_expr, &index_of(position))
+  let depth = if min_level < 0 || max_level < 0 {
+    expr_depth(expr)
   } else {
-    Ok(inner_expr)
+    1
+  };
+  if level_in_range(level, depth, min_level, max_level) {
+    let index = Expr::List(position.to_vec().into());
+    apply_func_to_two_args(func, &result, &index)
+  } else {
+    Ok(result)
   }
 }
 

@@ -6,65 +6,12 @@ use super::*;
 /// AST-based ArrayDepth: compute depth of nested lists.
 /// Returns the depth to which the expression forms a rectangular array.
 /// At each level, all elements must be lists of the same length.
-pub fn array_depth_ast(list: &Expr) -> Result<Expr, InterpreterError> {
-  // A SparseArray is a rectangular array; its depth is the length of its
-  // dimension list (Dimensions handles the internal representation).
-  if matches!(list, Expr::FunctionCall { name, .. } if name == "SparseArray")
-    && let Ok(Expr::List(ref dims)) =
-      crate::functions::list_helpers_ast::dimensions_ast(std::slice::from_ref(
-        list,
-      ))
-  {
-    return Ok(Expr::Integer(dims.len() as i128));
-  }
-  fn compute_depth(expr: &Expr) -> i128 {
-    match expr {
-      Expr::List(items) => {
-        // Start with depth 1 (the outermost list counts)
-        let mut depth: i128 = 1;
-        // Collect the current "frontier" of elements to check
-        let mut current_level: Vec<&Expr> = items.iter().collect();
-        loop {
-          if current_level.is_empty() {
-            break;
-          }
-          // Check if all elements at this level are lists
-          let first_len = match current_level[0] {
-            Expr::List(sub) => Some(sub.len()),
-            _ => break, // Not all lists — stop
-          };
-          if let Some(len) = first_len {
-            // All must be lists with the same length
-            let all_same = current_level
-              .iter()
-              .all(|item| matches!(item, Expr::List(sub) if sub.len() == len));
-            if !all_same {
-              break;
-            }
-            // Move to the next level
-            depth += 1;
-            let next_level: Vec<&Expr> = current_level
-              .iter()
-              .flat_map(|item| {
-                if let Expr::List(sub) = item {
-                  sub.iter().collect::<Vec<_>>()
-                } else {
-                  vec![]
-                }
-              })
-              .collect();
-            current_level = next_level;
-          } else {
-            break;
-          }
-        }
-        depth
-      }
-      _ => 0,
-    }
-  }
-
-  Ok(Expr::Integer(compute_depth(list)))
+pub fn array_depth_ast(array: &Expr) -> Result<Expr, InterpreterError> {
+  // The depth of an array is its number of dimensions.
+  Ok(match dimensions_ast(std::slice::from_ref(array))? {
+    Expr::List(ref dims) => Expr::Integer(dims.len() as i128),
+    _ => unevaluated("ArrayDepth", std::slice::from_ref(array)),
+  })
 }
 
 /// ArrayComponents[array] / [array, level] / [array, level, rules]
@@ -1099,6 +1046,23 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           && args.iter().all(
             |a| matches!(a, Expr::FunctionCall { name: n, .. } if n == name),
           )
+        {
+          let sub_dims: Vec<Vec<i128>> = args
+            .iter()
+            .map(|it| get_dimensions(it, child_max))
+            .collect();
+          dims.extend(common_dimensions_prefix(&sub_dims));
+        }
+        dims
+      }
+      Expr::CurriedCall { func, args } => {
+        let mut dims = vec![args.len() as i128];
+        if !args.is_empty()
+          && child_max.is_none_or(|m| m > 0)
+          && args.iter().all(|a| {
+            matches!(a, Expr::CurriedCall { func: f, .. }
+            if crate::evaluator::pattern_matching::expr_equal(f, func))
+          })
         {
           let sub_dims: Vec<Vec<i128>> = args
             .iter()

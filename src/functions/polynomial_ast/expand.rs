@@ -3,9 +3,59 @@ use crate::functions::calculus_ast::simplify;
 
 // ─── Expand ─────────────────────────────────────────────────────────
 
+/// `expand` of an expression with infinities in it, which are single factors:
+/// `(1 + x) (-Infinity)` is `-Infinity + x (-Infinity)`. `None` without any.
+fn around_infinities(
+  args: &[Expr],
+  expand: fn(&[Expr]) -> Result<Expr, InterpreterError>,
+) -> Option<Result<Expr, InterpreterError>> {
+  fn named(e: &Expr, infinities: &std::cell::RefCell<Vec<Expr>>) -> Expr {
+    if crate::functions::math_ast::infinity_direction(e).is_none() {
+      return crate::syntax::map_children(e, &|c| named(c, infinities));
+    }
+    let mut known = infinities.borrow_mut();
+    let at = known
+      .iter()
+      .position(|k| expr_to_string(k) == expr_to_string(e))
+      .unwrap_or_else(|| {
+        known.push(e.clone());
+        known.len() - 1
+      });
+    id_expr(&format!("Expand`infinity{at}"))
+  }
+  let (first, rest) = args.split_first()?;
+  if !["Infinity", "ComplexInfinity"].iter().any(|infinity| {
+    crate::functions::polynomial_ast::expr_mentions_symbol(first, infinity)
+  }) && !crate::functions::math_ast::expr_contains_head(
+    first,
+    "DirectedInfinity",
+  ) {
+    return None;
+  }
+  let infinities = std::cell::RefCell::default();
+  let mut inner = vec![named(first, &infinities)];
+  inner.extend(rest.iter().cloned());
+  Some(expand(&inner).and_then(|expanded| {
+    let back = infinities.borrow().iter().enumerate().fold(
+      expanded,
+      |e, (at, infinity)| {
+        crate::syntax::substitute_variable(
+          &e,
+          &format!("Expand`infinity{at}"),
+          infinity,
+        )
+      },
+    );
+    crate::evaluator::evaluate_expr_to_expr(&back)
+  }))
+}
+
 /// Expand[expr] - Expands products and positive integer powers
 /// Expand[expr, Modulus -> n] - Expands and reduces coefficients modulo n
 pub fn expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(expanded) = around_infinities(args, expand_ast) {
+    return expanded;
+  }
   if let [e] = args
     && !matches!(e, Expr::Rule { .. })
     && let Some(threaded) =
@@ -1752,6 +1802,9 @@ pub fn build_product(factors: Vec<Expr>) -> Expr {
 /// ExpandAll[expr, Modulus -> n] - Expands and reduces integer coefficients
 /// modulo n, like Expand's Modulus option.
 pub fn expand_all_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(expanded) = around_infinities(args, expand_all_ast) {
+    return expanded;
+  }
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
       "ExpandAll expects 1 or 2 arguments".into(),
@@ -1794,6 +1847,9 @@ fn expand_all_recursive(expr: &Expr, pat: Option<&Expr>) -> Expr {
   if let Some(p) = pat
     && !contains_pattern(expr, p)
   {
+    return expr.clone();
+  }
+  if crate::functions::math_ast::is_neg_infinity(expr) {
     return expr.clone();
   }
   match expr {

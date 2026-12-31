@@ -2199,6 +2199,38 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[&call()],
       ))
     }
+    ("MantissaExponent", [x] | [x, _])
+      if crate::functions::math_ast::try_extract_complex_f64(x)
+        .is_some_and(|(_, im)| im != 0.0) =>
+    {
+      Some(format_message_slots(
+        "MantissaExponent::realx: The value {} is not a real number.",
+        &[x],
+      ))
+    }
+    ("TriangularDistribution", [Expr::List(bounds), mode @ Expr::List(_)])
+      if bounds.len() == 2 =>
+    {
+      Some(format_message_slots(
+        "TriangularDistribution::arg2: The second argument {} is expected to \
+         be a number or symbol.",
+        &[mode],
+      ))
+    }
+    ("CharacteristicPolynomial", [_, var])
+      if matches!(
+        var,
+        Expr::List(_)
+          | Expr::Rule { .. }
+          | Expr::RuleDelayed { .. }
+          | Expr::Comparison { .. }
+      ) || crate::functions::calculus_ast::is_invalid_variable(var) =>
+    {
+      Some(format_message_slots(
+        "General::ivar: {} is not a valid variable.",
+        &[var],
+      ))
+    }
     ("ContinuedFraction", [x] | [x, Expr::Integer(1..)])
       if crate::functions::math_ast::try_extract_complex_f64(x)
         .is_some_and(|(_, im)| im != 0.0) =>
@@ -2643,11 +2675,21 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       ))
     }
     ("Differences" | "Ratios", [data, ..])
-      if name == "Differences"
-        && (matches!(data, Expr::BinaryOp { .. })
-          || matches!(data, Expr::FunctionCall { name, .. }
-          if matches!(name.as_str(), "Plus" | "Times" | "Power")))
-        || matches!(data, Expr::FunctionCall { name, .. }
+      if matches!(
+        data,
+        Expr::BinaryOp { .. }
+          | Expr::Comparison { .. }
+          | Expr::UnaryOp {
+            op: crate::syntax::UnaryOperator::Not,
+            ..
+          }
+      ) || matches!(data, Expr::FunctionCall { name, .. }
+      if matches!(
+        name.as_str(),
+        "Plus" | "Times" | "Power" | "And" | "Or" | "Not" | "Xor"
+          | "Nand" | "Nor" | "Implies" | "Equivalent" | "Xnor"
+          | "Element" | "Inequality"
+      )) || matches!(data, Expr::FunctionCall { name, .. }
           if name == "Interval") =>
     {
       Some(format_message_slots(

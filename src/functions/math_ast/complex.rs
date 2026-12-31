@@ -958,6 +958,17 @@ fn conjugate_one(expr: &Expr) -> Result<Expr, InterpreterError> {
     return Ok(expr.clone());
   }
 
+  // The conjugate of an infinity has the conjugate direction.
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "DirectedInfinity"
+    && let [direction] = args.as_slice()
+  {
+    return crate::evaluator::evaluate_function_call_ast(
+      "DirectedInfinity",
+      &[conjugate_one(direction)?],
+    );
+  }
+
   // Conjugate is an involution, and Re/Im/Abs/Arg are real-valued for any
   // argument, so Conjugate of them is themselves.
   if let Expr::FunctionCall { name, args } = expr

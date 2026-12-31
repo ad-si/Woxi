@@ -17711,3 +17711,19 @@ Found with seed 1134:
 - `Factor[Expand[(x - I) (y + 2 I)]]` does not find the factors.
 - `Mean` of a `StandbyDistribution` with a symbolic uniform bound lacks its
   case distinction, and `MeijerG[{{0}, {}}, {{I, 1}, {}}, 1.5]` stays.
+
+Found with seed 1136:
+
+- `Integrate` of negative powers of a quadratic with an irrational constant
+  (`1/(t^2 - Sqrt[2])^2`, `1/(t^2 - Pi)^2`) stays.
+- `Simplify[1 + 1/(1 + 5/x)]` is not put over one denominator.
+- `FactorTermsList[x/2 - Sqrt[x]/2, x]` has the sum in the last place rather
+  than the middle, and products there list `Sqrt[x]` before `a`.
+- `Log[(2/3)^Pi]` is `Pi*Log[2/3]` rather than `-(Pi*Log[3/2])`.
+- `Conjugate[Sqrt[DirectedInfinity[I]]]` keeps its direction as a power of -1.
+- `MapIndexed[f, a < b <= c, {-1}]` stays one `Inequality`.
+- `Append[a /. b, c]` and `Select[a /. b, True &]` lack a second message, and
+  `Expand` and `Simplify` of an invalid `SeriesData` have one too many.
+- `D` of an invalid `SeriesData` differentiates its arguments.
+- `PolyhedronData::notdef` is missing for an invalid annotation, and
+  `MultinormalDistribution::vrprm` for parameters that are no lists.

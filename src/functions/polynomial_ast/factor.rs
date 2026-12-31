@@ -5235,7 +5235,33 @@ pub fn factor_terms_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               && collect_additive_terms(f).len() == 1
           }
         };
-        for f in factors {
+        // Nor is a sum with a fractional power, or with the variable only in
+        // functions: it is a constant factor as a whole.
+        let fractional_power = |g: &Expr| {
+          extract_power(g).is_some_and(|(base, e)| {
+            contains_var(&base, &var)
+              && matches!(&e, Expr::FunctionCall { name, .. }
+                if name == "Rational")
+          })
+        };
+        let is_constant_sum = |f: &Expr| {
+          let factors: Vec<Expr> = collect_additive_terms(f)
+            .iter()
+            .flat_map(collect_times_factors)
+            .collect();
+          factors.iter().any(fractional_power)
+            || !factors
+              .iter()
+              .any(|g| contains_var(g, &var) && !is_kernel(g))
+        };
+        let (constant, var_dependent): (Vec<Expr>, Vec<Expr>) =
+          factors.into_iter().partition(|f| {
+            contains_var(f, &var)
+              && collect_additive_terms(f).len() > 1
+              && is_constant_sum(f)
+          });
+        non_var_factors.extend(constant);
+        for f in var_dependent {
           if contains_var(&f, &var) && !is_kernel(&f) {
             var_factors.push(f);
           } else {

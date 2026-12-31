@@ -1990,19 +1990,43 @@ fn over_one_denominator(value: Expr, has_angle: bool) -> Expr {
   }
 }
 
-/// The limit of `c Log[x] + …` at 0 from above for a coefficient `c` with
-/// parameters, where the rest is a polynomial: `-c Infinity`.
-fn unbounded_logarithm(e: &Expr, var: &str) -> Option<Expr> {
-  use crate::functions::dsolve_tools::{coefficients, is_zero, simplify};
+/// `(p, q)` of `e = p + q Log[var]`.
+fn around_logarithm(e: &Expr, var: &str) -> Option<(Expr, Expr)> {
   const LOG: &str = "Limit`log";
   let marked = crate::functions::polynomial_ast::solve::substitute_expr(
     e,
     &call1("Log", id_expr(var)),
     &id_expr(LOG),
   );
-  let c = coefficients(&marked, LOG)?;
-  let [_, c] = &c[..] else { return None };
-  let c = coefficients(c, var)?;
+  let mut c = crate::functions::dsolve_tools::coefficients(&marked, LOG)?;
+  if c.len() != 2 {
+    return None;
+  }
+  let q = c.pop()?;
+  Some((c.pop()?, q))
+}
+
+/// `e` near `var = 0` without its logarithm of `var`, when that comes with a
+/// factor that vanishes there: `(1 - E^(-s t)) Log[t]` tends to 0. (At the
+/// point itself the parts of the factor are infinities of opposite signs.)
+fn without_vanishing_logarithm(e: &Expr, var: &str) -> Option<Expr> {
+  use crate::functions::dsolve_tools::{is_zero, simplify};
+  let (rest, factor) = around_logarithm(e, var)?;
+  let at_zero = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::substitute_variable(&factor, var, &Expr::Integer(0)),
+    )
+  })
+  .ok()?;
+  is_zero(&simplify(at_zero)).then_some(rest)
+}
+
+/// The limit of `c Log[x] + …` at 0 from above for a coefficient `c` with
+/// parameters, where the rest is a polynomial: `-c Infinity`.
+fn unbounded_logarithm(e: &Expr, var: &str) -> Option<Expr> {
+  use crate::functions::dsolve_tools::{coefficients, is_zero, simplify};
+  let (_, c) = around_logarithm(e, var)?;
+  let c = coefficients(&c, var)?;
   let first = simplify(c.first()?.clone());
   if is_zero(&first)
     || crate::functions::math_ast::try_eval_to_f64(&first).is_some()
@@ -24366,7 +24390,10 @@ pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mentions = |e: &Expr| {
     crate::functions::polynomial_ast::expr_mentions_symbol(e, "EulerGamma")
   };
-  if !mentions(&value) {
+  // (Expanding a limit that stays would take it again.)
+  if !mentions(&value)
+    || matches!(&value, Expr::FunctionCall { name, .. } if name == "Limit")
+  {
     return Ok(value);
   }
   let expanded =
@@ -24883,6 +24910,7 @@ fn limit_value(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Some(infinite) = unbounded_logarithm(&near, var) {
       return Ok(infinite);
     }
+    let near = without_vanishing_logarithm(&near, var).unwrap_or(near);
     return limit_ast(&[
       near,
       rule_expr(id_expr(var), Expr::Integer(0)),
@@ -41483,6 +41511,7 @@ fn limit_result_unresolved(result: &Expr, f: &Expr, var: &str) -> bool {
         crate::functions::predicate_ast::is_numeric_q(a)
           || !infinite(a)
           || matches!(a, Expr::Identifier(_) | Expr::Constant(_))
+          || is_negative_infinity(a)
       })
     }
     Expr::UnaryOp { operand, .. } => {

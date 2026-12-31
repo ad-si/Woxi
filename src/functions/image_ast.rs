@@ -12103,7 +12103,8 @@ pub fn component_measurements_ast(
     let Some(v) = crate::functions::math_ast::try_eval_to_f64(c) else {
       return unevaluated();
     };
-    if v == 0.0 {
+    // Labels are positive.
+    if v <= 0.0 {
       continue;
     }
     if v.fract() != 0.0 {

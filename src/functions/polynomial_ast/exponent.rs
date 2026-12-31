@@ -206,7 +206,14 @@ pub fn exponent_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       &[args[0].clone()],
     )?;
     let mut new_args = args.to_vec();
-    new_args[0] = normalized;
+    // (An invalid series stays, and is a constant.)
+    new_args[0] = if matches!(&normalized, Expr::FunctionCall { name, .. }
+      if name == "SeriesData")
+    {
+      Expr::Integer(1)
+    } else {
+      normalized
+    };
     return exponent_ast(&new_args);
   }
 

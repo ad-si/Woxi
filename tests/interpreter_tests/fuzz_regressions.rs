@@ -82783,4 +82783,1184 @@ mod mutated_test_snippets {
       ],
     );
   }
+
+  #[test]
+  fn seed_1136_1() {
+    for (input, expected) in [
+      ("Conjugate[I Infinity]", "DirectedInfinity[-I]"),
+      (
+        "Conjugate[DirectedInfinity[1+I]]",
+        "DirectedInfinity[(1 - I)/Sqrt[2]]",
+      ),
+      (
+        "Conjugate[DirectedInfinity[z]]",
+        "DirectedInfinity[Conjugate[z]]",
+      ),
+      ("Conjugate[-Infinity]", "-Infinity"),
+      ("Conjugate[x Infinity]", "Conjugate[x]*Infinity"),
+      ("Conjugate[ComplexInfinity]", "ComplexInfinity"),
+      ("Re[I Infinity]", "0"),
+      ("Im[I Infinity]", "Infinity"),
+      ("Abs[DirectedInfinity[z]]", "Infinity"),
+      ("Log[Pi^2]", "2*Log[Pi]"),
+      ("Log[Pi^(1/2)]", "Log[Pi]/2"),
+      ("Log[Pi^x]", "Log[Pi^x]"),
+      ("Log[E^2 Pi]", "Log[E^2*Pi]"),
+      ("Log[Pi^(-3)]", "-3*Log[Pi]"),
+      ("Log[Pi^Sqrt[2]]", "Sqrt[2]*Log[Pi]"),
+      ("Log[Sin[1]^2]", "2*Log[Sin[1]]"),
+      ("Log[Cos[2]^2]", "Log[Cos[2]^2]"),
+      ("Log[EulerGamma^2]", "2*Log[EulerGamma]"),
+      ("Log[GoldenRatio^3]", "3*Log[GoldenRatio]"),
+      ("Log[2^Pi]", "Pi*Log[2]"),
+      ("Log[(1+Sqrt[2])^2]", "2*Log[1 + Sqrt[2]]"),
+      ("Log[(1+Sqrt[2])^3]", "3*Log[1 + Sqrt[2]]"),
+      ("Log[(1-Sqrt[2])^3]", "Log[(1 - Sqrt[2])^3]"),
+      ("Log[Log[2]^2]", "2*Log[Log[2]]"),
+      ("Log[Pi^I]", "I*Log[Pi]"),
+      ("Log[2^(1/3)]", "Log[2]/3"),
+      ("Log[2 Pi^2]", "Log[2*Pi^2]"),
+      ("Log[x^2]", "Log[x^2]"),
+      ("Log[1/Pi]", "-Log[Pi]"),
+      ("Log[10,Pi^2]", "(2*Log[Pi])/Log[10]"),
+      ("Log[Pi^(2+I)]", "(2 + I)*Log[Pi]"),
+      ("Log[(1+Pi)^2]", "2*Log[1 + Pi]"),
+      ("Log[Gamma[1/3]^2]", "2*Log[Gamma[1/3]]"),
+      ("Head[f'[x,x]]", "Derivative[1][f]"),
+      ("Head[f'[x]]", "Derivative[1][f]"),
+      ("Head[f''[x]]", "Derivative[2][f]"),
+      ("Head[Derivative[1,1][f][x,y]]", "Derivative[1, 1][f]"),
+      ("f'[x,x][[0]]", "Derivative[1][f]"),
+      ("Head[Derivative[1,2][f][x]]", "Derivative[1, 2][f]"),
+      ("MapIndexed[f,x^2,{-1}]", "f[x, {1}]^f[2, {2}]"),
+      ("MapIndexed[f,x^2]", "f[x, {1}]^f[2, {2}]"),
+      ("MapIndexed[f,a+b]", "f[a, {1}] + f[b, {2}]"),
+      ("MapIndexed[f,a+b,{0,1}]", "f[f[a, {1}] + f[b, {2}], {}]"),
+      (
+        "MapIndexed[f,{a,{b,c}},Heads->True]",
+        "f[List, {0}][f[a, {1}], f[{b, c}, {2}]]",
+      ),
+      (
+        "MapIndexed[f,{a,{b,c}},2,Heads->True]",
+        "f[List, {0}][f[a, {1}], f[f[List, {2, 0}][f[b, {2, 1}], f[c, {2, 2}]], {2}]]",
+      ),
+      (
+        "MapIndexed[f,h[a,g[b]],{-1}]",
+        "h[f[a, {1}], g[f[b, {2, 1}]]]",
+      ),
+      (
+        "MapIndexed[f,h[a,g[b]],{-1},Heads->True]",
+        "f[h, {0}][f[a, {1}], f[g, {2, 0}][f[b, {2, 1}]]]",
+      ),
+      ("MapIndexed[f,2/3,{-1}]", "f[2/3, {}]"),
+      (
+        "MapIndexed[f,a/b,{-1}]",
+        "f[a, {1}]*f[b, {2, 1}]^f[-1, {2, 2}]",
+      ),
+      ("MapIndexed[f,a->b,{-1}]", "f[a, {1}] -> f[b, {2}]"),
+      ("MapIndexed[f,x^2,{-2}]", "f[x^2, {}]"),
+      (
+        "MapIndexed[f,x^2+1,2]",
+        "f[1, {1}] + f[f[x, {2, 1}]^f[2, {2, 2}], {2}]",
+      ),
+      ("MapIndexed[f,-x,{-1}]", "f[-1, {1}]*f[x, {2}]"),
+      ("MapIndexed[f,a==b,{-1}]", "f[a, {1}] == f[b, {2}]"),
+      ("MapIndexed[f,a&&b,{-1}]", "f[a, {1}] && f[b, {2}]"),
+      ("PowerExpand[Log[Sqrt[-x]]]", "(I*Pi + Log[x])/2"),
+      ("PowerExpand[Log[(-x)^(1/3)]]", "(I*Pi + Log[x])/3"),
+      ("PowerExpand[Log[(-x)^a]]", "a*(I*Pi + Log[x])"),
+      ("PowerExpand[Log[-x]]", "I*Pi + Log[x]"),
+      ("PowerExpand[Log[Sqrt[-x y]]]", "(I*Pi + Log[x] + Log[y])/2"),
+      ("PowerExpand[Log[Sqrt[2 x]]]", "Log[2]/2 + Log[x]/2"),
+      ("PowerExpand[Log[(I x)^2]]", "I*Pi + 2*Log[x]"),
+      ("FactorTermsList[Sqrt[x]+x,x]", "{1, Sqrt[x] + x, 1}"),
+      ("FactorTermsList[2 Sqrt[x]+4 x,x]", "{2, Sqrt[x] + 2*x, 1}"),
+      ("FactorTermsList[2 a x^2+4 a x,x]", "{2, a, 2*x + x^2}"),
+      ("FactorTermsList[2 Sin[x]+4,x]", "{2, 2 + Sin[x], 1}"),
+      (
+        "FactorTermsList[2 a Sin[x]+4 a,x]",
+        "{2, 2*a + a*Sin[x], 1}",
+      ),
+      (
+        "CharacteristicPolynomial[{{a,b},{c,d}},f[x]]",
+        "-(b*c) + a*d - a*f[x] - d*f[x] + f[x]^2",
+      ),
+      ("Differences[f[1,2]]", "Differences[f[1, 2]]"),
+      ("Differences[x]", "Differences[x]"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1136_2() {
+    for (input, expected) in [
+      ("MantissaExponent[x]", "MantissaExponent[x]"),
+      (r#"MantissaExponent["a"]"#, "MantissaExponent[a]"),
+      (
+        "TriangularDistribution[{-1,1},5]",
+        "TriangularDistribution[{-1, 1}, 5]",
+      ),
+      (
+        "TriangularDistribution[{-1,1},I]",
+        "TriangularDistribution[{-1, 1}, I]",
+      ),
+      (
+        "TriangularDistribution[{1,-1}]",
+        "TriangularDistribution[{1, -1}]",
+      ),
+      (
+        r#"TriangularDistribution[{-1,1},"a"]"#,
+        "TriangularDistribution[{-1, 1}, a]",
+      ),
+      (
+        r#"ComponentMeasurements[{{1,1,0},{0,-1,2}},"Area"]"#,
+        "{1 -> 2., 2 -> 1.}",
+      ),
+      (r#"ComponentMeasurements[{{-1,-1},{-1,-2}},"Count"]"#, "{}"),
+      (
+        r#"ComponentMeasurements[{{1,1},{-1,2}},"Centroid"]"#,
+        "{1 -> {1., 1.5}, 2 -> {1.5, 0.5}}",
+      ),
+      (
+        "Integrate[1/(t^2-Sqrt[2]),t]",
+        "-(ArcTanh[t/2^(1/4)]/2^(1/4))",
+      ),
+      (
+        "Integrate[1/(t^2+Sqrt[2])^2,t]",
+        "((2^(1/4)*t)/(Sqrt[2] + t^2) + ArcTan[t/2^(1/4)])/(2*2^(3/4))",
+      ),
+      ("Simplify[2+1/(1+a/x)]", "2 + x/(a + x)"),
+      ("Simplify[1+x/(5+x)]", "1 + x/(5 + x)"),
+      ("Simplify[1+x/(1+x)]", "1 + x/(1 + x)"),
+      ("Simplify[1-x/(5+x)]", "5/(5 + x)"),
+      ("Simplify[a+x/(5+x)]", "a + x/(5 + x)"),
+      ("FactorTermsList[x Sin[x]+x,x]", "{1, 1 + Sin[x], x}"),
+      ("FactorTermsList[2 x Sin[x],x]", "{2, Sin[x], x}"),
+      ("FactorTermsList[Sin[x],x]", "{1, Sin[x], 1}"),
+      (
+        "FactorTermsList[x^2 Sin[x]+3 x,x]",
+        "{1, 1, 3*x + x^2*Sin[x]}",
+      ),
+      (
+        "FactorTermsList[2 a x Sin[x]+4 a x^2,x]",
+        "{2, a, 2*x^2 + x*Sin[x]}",
+      ),
+      ("FactorTermsList[2^x+x,x]", "{1, 1, 2^x + x}"),
+      ("FactorTermsList[x^y+2 x,x]", "{1, 1, 2*x + x^y}"),
+      ("FactorTermsList[2 a x^y,x]", "{2, a*x^y, 1}"),
+      (
+        "FactorTermsList[(1+Sqrt[x])^2,x]",
+        "{1, 1 + 2*Sqrt[x] + x, 1}",
+      ),
+      (
+        "FactorTermsList[3 y Sqrt[x]+6 y,x]",
+        "{3, 2*y + Sqrt[x]*y, 1}",
+      ),
+      ("FactorTermsList[x+Sqrt[y],x]", "{1, 1, x + Sqrt[y]}"),
+      ("FactorTermsList[1/x+x,x]", "{1, x^(-1) + x}"),
+      ("FactorTermsList[2 a/x+4 a x,x]", "{2, a/x + 2*a*x}"),
+      ("Differences[a|b]", "Differences[a | b]"),
+      ("Differences[a;b]", "Differences[b]"),
+      ("Differences[Hold[a]]", "Differences[Hold[a]]"),
+      ("Differences[#&]", "Differences[#1 & ]"),
+      ("Differences[x_]", "Differences[x_]"),
+      ("MantissaExponent[Infinity]", "MantissaExponent[Infinity]"),
+      ("Dimensions[g[a][b,c]]", "{2}"),
+      ("Dimensions[g[a][g[a][b],g[a][c]]]", "{2, 1}"),
+      ("ArrayDepth[g[a][b,c]]", "1"),
+      ("Dimensions[g[a][b,c],1]", "{2}"),
+      ("Dimensions[g[a][]]", "{0}"),
+      (
+        "MapIndexed[f,a-b,{-1}]",
+        "f[a, {1}] + f[-1, {2, 1}]*f[b, {2, 2}]",
+      ),
+      (
+        "MapIndexed[f,(a+b)/c,{-1}]",
+        "(f[a, {1, 1}] + f[b, {1, 2}])*f[c, {2, 1}]^f[-1, {2, 2}]",
+      ),
+      ("MapIndexed[f,Sqrt[x],{-1}]", "f[x, {1}]^f[1/2, {2}]"),
+      ("MapIndexed[f,1/x,{-1}]", "f[x, {1}]^f[-1, {2}]"),
+      (
+        "MapIndexed[f,x^2,{0,Infinity}]",
+        "f[f[x, {1}]^f[2, {2}], {}]",
+      ),
+      ("MapIndexed[f,x^2,Infinity]", "f[x, {1}]^f[2, {2}]"),
+      ("MapIndexed[f,!a,{-1}]", " !f[a, {1}]"),
+      ("MapIndexed[f,g[x][y],{-1}]", "g[x][f[y, {1}]]"),
+      ("MapIndexed[f,g[x][y]]", "g[x][f[y, {1}]]"),
+      ("MapIndexed[f,x_,{-1}]", "Pattern[f[x, {1}], _]"),
+      (
+        "MapIndexed[f,<|a->1,b->{2,3}|>,{2}]",
+        "<|a -> 1, b -> {f[2, {Key[b], 1}], f[3, {Key[b], 2}]}|>",
+      ),
+      (
+        "MapIndexed[f,<|a->1,b->{2,3}|>,{-1}]",
+        "<|a -> f[1, {Key[a]}], b -> {f[2, {Key[b], 1}], f[3, {Key[b], 2}]}|>",
+      ),
+      (
+        "MapIndexed[f,x^2,Heads->True]",
+        "f[Power, {0}][f[x, {1}], f[2, {2}]]",
+      ),
+      (
+        "MapIndexed[f,x^2+1,{-1},Heads->True]",
+        "f[Plus, {0}][f[1, {1}], f[Power, {2, 0}][f[x, {2, 1}], f[2, {2, 2}]]]",
+      ),
+      ("MapIndexed[f,a:>b,{-1}]", "f[a, {1}] :> f[b, {2}]"),
+      ("Map[f,a/b,{-1}]", "f[a]*f[b]^f[-1]"),
+      (
+        "Conjugate[x DirectedInfinity[I]]",
+        "Conjugate[x]*DirectedInfinity[-I]",
+      ),
+      ("Log[(1-Sqrt[2])^2]", "Log[(1 - Sqrt[2])^2]"),
+      ("Log[(1-Sqrt[3])^5]", "Log[(1 - Sqrt[3])^5]"),
+      ("Log[Cos[2]^3]", "Log[Cos[2]^3]"),
+      ("Log[(-Pi)^3]", "I*Pi + 3*Log[Pi]"),
+      ("Log[Pi^2/2]", "Log[Pi^2/2]"),
+      ("Log[Pi^2 E]", "Log[E*Pi^2]"),
+      ("Log[(Pi^2)^(1/3)]", "(2*Log[Pi])/3"),
+      ("Log[Sqrt[Pi]^3]", "(3*Log[Pi])/2"),
+      ("Log[Zeta[3]^2]", "2*Log[Zeta[3]]"),
+      ("Log[Pi^Pi]", "Pi*Log[Pi]"),
+      ("Log[Pi^(1-Sqrt[2])]", "(1 - Sqrt[2])*Log[Pi]"),
+      ("Log[3^(Sqrt[2])]", "Sqrt[2]*Log[3]"),
+      ("Log[(1/2)^Pi]", "-(Pi*Log[2])"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1136_3() {
+    for (input, expected) in [
+      ("Log[2^(2/3) 3]", "Log[3*2^(2/3)]"),
+      ("Log[ArcTan[2]^2]", "2*Log[ArcTan[2]]"),
+      (
+        "Log[Root[#^5-#-1&,1]^2]",
+        "2*Log[Root[-1 - #1 + #1^5 & , 1, 0]]",
+      ),
+      (
+        "CharacteristicPolynomial[{{1,2},{3,4}},Subscript[x,1]]",
+        "-2 - 5*Subscript[x, 1] + Subscript[x, 1]^2",
+      ),
+      (
+        "CharacteristicPolynomial[{{1,2},{3,4}},Sin[x]]",
+        "-2 - 5*Sin[x] + Sin[x]^2",
+      ),
+      (
+        "CharacteristicPolynomial[{{1,2},{3,4}},True]",
+        "-2 - 5*True + True^2",
+      ),
+      ("FullForm[Hold[a/.b]]", "FullForm[Hold[a /. b]]"),
+      (
+        "MultinomialDistribution[5,x]",
+        "MultinomialDistribution[5, x]",
+      ),
+      ("Mean[MultinomialDistribution[5,{x,y}]]", "{5*x, 5*y}"),
+      ("Identity[-(-Infinity/s)]", "Infinity/Sign[s]"),
+      ("Identity[-(-Infinity)/s]", "Infinity/s"),
+      ("(-Infinity)/s", "-Infinity/s"),
+      ("E^0 (-Infinity)/s", "-Infinity/s"),
+      (
+        "Identity[-(x DirectedInfinity[z])]",
+        "x*DirectedInfinity[-Sign[z]]",
+      ),
+      (
+        "Identity[-(x^2 DirectedInfinity[z])]",
+        "DirectedInfinity[-Sign[z]]*Sign[x]^2",
+      ),
+      ("Identity[-(x^2 Infinity)]", "-Infinity*Sign[x]^2"),
+      ("Identity[-(x^2 (-Infinity))]", "Infinity*Sign[x]^2"),
+      ("(-1) x^2 Infinity", "-Infinity*Sign[x]^2"),
+      ("(-1) x^2 (-Infinity)", "Infinity*Sign[x]^2"),
+      ("x^2 (-1) (-1) Infinity", "x^2*Infinity"),
+      (
+        "Identity[-(x^2 DirectedInfinity[I])]",
+        "DirectedInfinity[-I]*Sign[x]^2",
+      ),
+      ("Infinity/s", "Infinity/s"),
+      ("2 Infinity/s", "Infinity/Sign[s]"),
+      (
+        "Identity[-(x DirectedInfinity[I])]",
+        "x*DirectedInfinity[-I]",
+      ),
+      ("DirectedInfinity[-z]", "DirectedInfinity[-Sign[z]]"),
+      ("DirectedInfinity[-Sign[z]]", "DirectedInfinity[-Sign[z]]"),
+      (
+        "Identity[-DirectedInfinity[z]]",
+        "DirectedInfinity[-Sign[z]]",
+      ),
+      ("2 DirectedInfinity[z]", "DirectedInfinity[z]"),
+      (
+        "DirectedInfinity[z] DirectedInfinity[y]",
+        "DirectedInfinity[y*z]",
+      ),
+      (
+        "x^2 DirectedInfinity[z] DirectedInfinity[y]",
+        "DirectedInfinity[y*z]*Sign[x]^2",
+      ),
+      ("x^2 Infinity Infinity", "Infinity*Sign[x]^2"),
+      ("x^2 Infinity (-Infinity)", "-Infinity*Sign[x]^2"),
+      ("Infinity (Infinity/s)", "Infinity/Sign[s]"),
+      (
+        "Infinity x^2 DirectedInfinity[I]",
+        "DirectedInfinity[I]*Sign[x]^2",
+      ),
+      ("x (-Infinity)/s", "(x*-Infinity)/s"),
+      ("x y (-Infinity)/(s t)", "(x*y*-Infinity)/(s*t)"),
+      ("(-Infinity)/s+1", "1 + -Infinity/s"),
+      ("1-Infinity/s", "1 + -Infinity/Sign[s]"),
+      ("x (-Infinity)/s^2+y", "y + (x*-Infinity)/s^2"),
+      ("(-Infinity)/Sqrt[s]", "-Infinity/Sqrt[s]"),
+      ("(-Infinity)/(1+s)", "-Infinity/(1 + s)"),
+      ("(-Infinity)/E^s", "-Infinity/E^s"),
+      ("(-Infinity)/2^s", "-Infinity/2^s"),
+      ("FullForm[(-Infinity)/s]", "FullForm[-Infinity/s]"),
+      ("Infinity/s-Infinity/s", "Infinity/s + -Infinity/Sign[s]"),
+      (
+        "Infinity/s-Infinity/Sign[s]",
+        "Infinity/s + -Infinity/Sign[s]",
+      ),
+      ("x Infinity-x Infinity", "x*-Infinity + x*Infinity"),
+      ("2. x^2 (-Infinity)", "-Infinity*Sign[x]^2"),
+      ("{x (-Infinity), -x Infinity}", "{x*-Infinity, x*-Infinity}"),
+      ("b-x Infinity", "b + x*-Infinity"),
+      (
+        "{List@@(x (-Infinity)/s), a (-Infinity), A (-Infinity), Sin[x] (-Infinity), Cos[x] (-Infinity),(a+b)(-Infinity),(-Infinity) a^2,(-Infinity)/s, 2^x (-Infinity),Erf[x] (-Infinity),Erf[x] Infinity,DirectedInfinity[I] a, z^2 DirectedInfinity[I]}",
+        "{{s^(-1), x, -Infinity}, a*-Infinity, A*-Infinity, -Infinity*Sin[x], Cos[x]*-Infinity, (a + b)*-Infinity, a^2*-Infinity, -Infinity/s, 2^x*-Infinity, -Infinity*Erf[x], Infinity*Erf[x], a*DirectedInfinity[I], z^2*DirectedInfinity[I]}",
+      ),
+      ("ToString[x (-Infinity)]", "x (-Infinity)"),
+      ("ToString[b+x (-Infinity)]", "b + x (-Infinity)"),
+      ("ToString[(-Infinity) Sin[x]]", "(-Infinity) Sin[x]"),
+      ("TeXForm[x (-Infinity)]", "TeXForm[x*-Infinity]"),
+      ("D[x (-Infinity),x]", "-Infinity"),
+      ("(x (-Infinity))/.x->-2", "Infinity"),
+      ("(x (-Infinity))/.x->I", "DirectedInfinity[-I]"),
+      ("Simplify[x (-Infinity),x<0]", "Infinity"),
+      ("Refine[x (-Infinity),x>0]", "-Infinity"),
+      ("(-Infinity) (-Infinity)", "Infinity"),
+      ("(-Infinity)^3 x", "x*-Infinity"),
+      ("(-Infinity) ComplexInfinity", "ComplexInfinity"),
+      ("(-Infinity) Indeterminate", "Indeterminate"),
+      ("x (-Infinity)+x (-Infinity)", "x*-Infinity"),
+      ("2 (x (-Infinity))", "x*-Infinity"),
+      ("(x (-Infinity))^2", "x^2*Infinity"),
+      ("Sqrt[x (-Infinity)]", "Sqrt[x*-Infinity]"),
+      ("MatchQ[x (-Infinity), x DirectedInfinity[_]]", "True"),
+      ("(x+1)(-Infinity)", "(1 + x)*-Infinity"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1136_4() {
+    for (input, expected) in [
+      ("Expand[(x+1)(-Infinity)]", "-Infinity + x*-Infinity"),
+      ("x Infinity+x Infinity", "x*Infinity"),
+      ("x Infinity+2 x Infinity", "x*Infinity"),
+      ("a+x Infinity+x Infinity", "a + x*Infinity"),
+      ("3 x Infinity", "x*Infinity"),
+      ("x Infinity+y Infinity", "x*Infinity + y*Infinity"),
+      (
+        "FactorTermsList[Sin[x]+Cos[x],x]",
+        "{1, Cos[x] + Sin[x], 1}",
+      ),
+      (
+        "FactorTermsList[2 Sin[x]+4 Cos[x],x]",
+        "{2, 2*Cos[x] + Sin[x], 1}",
+      ),
+      ("ExpandAll[-a Infinity]", "a*-Infinity"),
+      ("Factor[-a Infinity]", "a*-Infinity"),
+      ("Expand[x DirectedInfinity[I]]", "x*DirectedInfinity[I]"),
+      (
+        "Expand[x^2 Infinity (y+1)]",
+        "x^2*Infinity + x^2*y*Infinity",
+      ),
+      (
+        "Expand[{Infinity,(a+b)^2}]",
+        "{Infinity, a^2 + 2*a*b + b^2}",
+      ),
+      ("Expand[Infinity]", "Infinity"),
+      ("Expand[-Infinity]", "-Infinity"),
+      ("Expand[f[Infinity] (a+b)]", "a*f[Infinity] + b*f[Infinity]"),
+      ("ExpandAll[f[(x+1) Infinity]]", "f[Infinity + x*Infinity]"),
+      ("Expand[(a+Infinity)(b+1)]", "Infinity + b*Infinity"),
+      ("Expand[ComplexInfinity]", "ComplexInfinity"),
+      ("Infinity+x", "Infinity"),
+      ("Infinity+x Infinity", "Infinity + x*Infinity"),
+      ("Infinity-x Infinity", "x*-Infinity + Infinity"),
+      ("Infinity+f[Infinity]", "Infinity + f[Infinity]"),
+      ("Infinity+x^2+y", "Infinity"),
+      ("x Infinity+y", "y + x*Infinity"),
+      ("x Infinity+y+3", "3 + y + x*Infinity"),
+      ("x Infinity+y Infinity+z", "z + x*Infinity + y*Infinity"),
+      ("Infinity+x+y Infinity", "Infinity + y*Infinity"),
+      ("DirectedInfinity[I]+x", "DirectedInfinity[I]"),
+      ("DirectedInfinity[z]+x", "DirectedInfinity[z]"),
+      (
+        "DirectedInfinity[z]+x Infinity",
+        "x*Infinity + DirectedInfinity[z]",
+      ),
+      (
+        "DirectedInfinity[I]+x DirectedInfinity[I]",
+        "DirectedInfinity[I] + x*DirectedInfinity[I]",
+      ),
+      ("Infinity+Sin[x Infinity]", "Infinity + Sin[x*Infinity]"),
+      (
+        "Infinity+x DirectedInfinity[z]",
+        "Infinity + x*DirectedInfinity[z]",
+      ),
+      ("Infinity+1/x", "Infinity"),
+      ("Infinity+Infinity/x", "Infinity + Infinity/x"),
+      ("ComplexInfinity+x Infinity", "ComplexInfinity + x*Infinity"),
+      ("Infinity+Sign[x] Infinity", "Infinity + Infinity*Sign[x]"),
+      ("Infinity+3+x Infinity", "Infinity + x*Infinity"),
+      ("Infinity+{x}", "{Infinity}"),
+      (r#"Infinity+"a""#, "Infinity"),
+      ("Limit[ExpIntegralEi[t],t->Infinity]", "Infinity"),
+      ("Limit[ExpIntegralEi[-2 t],t->Infinity]", "0"),
+      ("Limit[ExpIntegralEi[t]/E^t,t->Infinity]", "0"),
+      ("Limit[t ExpIntegralEi[t]/E^t,t->Infinity]", "1"),
+      ("Limit[t E^t ExpIntegralEi[-t],t->Infinity]", "-1"),
+      (
+        "Limit[ExpIntegralEi[a t],t->Infinity,Assumptions->a>0]",
+        "Infinity",
+      ),
+      (
+        "Limit[ExpIntegralEi[-t-s t]/s,t->Infinity,Assumptions->s>0]",
+        "0",
+      ),
+      (
+        "Limit[ExpIntegralEi[t]-ExpIntegralEi[t-1],t->Infinity]",
+        "Infinity",
+      ),
+      ("Limit[ExpIntegralEi[1/t],t->Infinity]", "-Infinity"),
+      (
+        "Limit[ExpIntegralEi[1+1/t],t->Infinity]",
+        "ExpIntegralEi[1]",
+      ),
+      ("Limit[ExpIntegralEi[t],t->-Infinity]", "0"),
+      (
+        "MatrixMinimalPolynomial[{{2 I, 2}, {3, 4}}, Infinity]",
+        "Infinity + DirectedInfinity[(-2 - I)/Sqrt[5]]",
+      ),
+      ("LaplaceTransform[ExpIntegralEi[-t],t,s]", "-(Log[1 + s]/s)"),
+      ("Infinity Pi x^2", "Infinity*Sign[x]^2"),
+      ("Sqrt[2] x^2 y Infinity", "y*Infinity*Sign[x]^2"),
+      ("Pi x^2 y^3 Infinity", "Infinity*Sign[x]^2*Sign[y]^3"),
+      ("Pi Sqrt[x] Infinity", "Infinity*Sqrt[Sign[x]]"),
+      ("Pi x^-2 Infinity", "Infinity/Sign[x]^2"),
+      ("Pi 2^x Infinity", "2^(I*Im[x])*Infinity"),
+      ("Pi x^n Infinity", "x^n*Infinity"),
+      ("I Pi x^2 Infinity", "DirectedInfinity[I]*Sign[x]^2"),
+      (
+        "(1+I) x^2 Infinity",
+        "DirectedInfinity[(1 + I)/Sqrt[2]]*Sign[x]^2",
+      ),
+      (
+        "Pi x^2 y DirectedInfinity[z]",
+        "y*DirectedInfinity[z]*Sign[x]^2",
+      ),
+      ("x^2 Infinity", "x^2*Infinity"),
+      (
+        "FoldList[Times,{2,True,True,Pi,Infinity}]",
+        "{2, 2*True, 2*True^2, 2*Pi*True^2, Infinity*Sign[True]^2}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1136_messages_1() {
+    reports(
+      "First[{t,t}/.foo]",
+      "{t, t}",
+      &[
+        "ReplaceAll::reps: {foo} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+    reports(
+      "Last[{t,t}/.foo]",
+      "foo",
+      &[
+        "ReplaceAll::reps: {foo} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+    reports(
+      "Rest[{t,t}/.foo]",
+      "ReplaceAll[foo]",
+      &[
+        "ReplaceAll::reps: {foo} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+    reports(
+      "Most[{t,t}/.foo]",
+      "ReplaceAll[{t, t}]",
+      &[
+        "ReplaceAll::reps: {foo} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+    reports(
+      "({t,t}/.foo)[[1]]",
+      "{t, t}",
+      &[
+        "ReplaceAll::reps: {foo} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+    reports(
+      "Length[{t,t}/.foo]",
+      "2",
+      &[
+        "ReplaceAll::reps: {foo} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+    reports(
+      "Head[{t,t}/.foo]",
+      "ReplaceAll",
+      &[
+        "ReplaceAll::reps: {foo} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+    reports(
+      "First[a//.foo]",
+      "a",
+      &[
+        "ReplaceRepeated::reps: {foo} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+    reports(
+      "Exponent[SeriesData[x,0,{1,2,3},0,3,1,1],x]",
+      "0",
+      &[
+        "SeriesData::argb: SeriesData called with 7 arguments; between 3 and 6 arguments are expected.",
+      ],
+    );
+    reports(
+      "Exponent[SeriesData[x,0],x]",
+      "0",
+      &[
+        "SeriesData::argb: SeriesData called with 2 arguments; between 3 and 6 arguments are expected.",
+      ],
+    );
+    reports(
+      "Coefficient[SeriesData[x,0,{1,2,3},0,3,1,1],x]",
+      "0",
+      &[
+        "SeriesData::argb: SeriesData called with 7 arguments; between 3 and 6 arguments are expected.",
+      ],
+    );
+    reports(
+      "Normal[SeriesData[x,0,{1,2,3},0,3,1,1]]",
+      "SeriesData[x, 0, {1, 2, 3}, 0, 3, 1, 1]",
+      &[
+        "SeriesData::argb: SeriesData called with 7 arguments; between 3 and 6 arguments are expected.",
+      ],
+    );
+    reports(
+      "SeriesData[x,0,{1,2,3},0,3,1,1]+x",
+      "x + SeriesData[x, 0, {1, 2, 3}, 0, 3, 1, 1]",
+      &[
+        "SeriesData::argb: SeriesData called with 7 arguments; between 3 and 6 arguments are expected.",
+      ],
+    );
+    reports(
+      "SeriesData[x,0,{1,2,3},0,3,1,1]^2",
+      "SeriesData[x, 0, {1, 2, 3}, 0, 3, 1, 1]^2",
+      &[
+        "SeriesData::argb: SeriesData called with 7 arguments; between 3 and 6 arguments are expected.",
+      ],
+    );
+    reports(
+      "Factor[SeriesData[x,0,{1,2,3},0,3,1,1]]",
+      "SeriesData[x, 0, {1, 2, 3}, 0, 3, 1, 1]",
+      &[
+        "SeriesData::argb: SeriesData called with 7 arguments; between 3 and 6 arguments are expected.",
+      ],
+    );
+    reports(
+      "Variance[MultinomialDistribution[5,Log[r]]]",
+      "Variance[MultinomialDistribution[5, Log[r]]]",
+      &[
+        "MultinomialDistribution::vprobprm: The value Log[r] at position 2 in MultinomialDistribution[5, Log[r]] is expected to be a list of non-negative numbers summing to 1.",
+      ],
+    );
+    reports(
+      "Mean[MultinomialDistribution[5,Log[r]]]",
+      "Mean[MultinomialDistribution[5, Log[r]]]",
+      &[
+        "MultinomialDistribution::vprobprm: The value Log[r] at position 2 in MultinomialDistribution[5, Log[r]] is expected to be a list of non-negative numbers summing to 1.",
+      ],
+    );
+    reports(
+      "Mean[MultinomialDistribution[5,x]]",
+      "Mean[MultinomialDistribution[5, x]]",
+      &[
+        "MultinomialDistribution::vprobprm: The value x at position 2 in MultinomialDistribution[5, x] is expected to be a list of non-negative numbers summing to 1.",
+      ],
+    );
+    reports(
+      "PDF[MultinomialDistribution[5,x],{1,2}]",
+      "PDF[MultinomialDistribution[5, x], {1, 2}]",
+      &[
+        "MultinomialDistribution::vprobprm: The value x at position 2 in MultinomialDistribution[5, x] is expected to be a list of non-negative numbers summing to 1.",
+      ],
+    );
+    reports(
+      "Skewness[MultinomialDistribution[5,2]]",
+      "Skewness[MultinomialDistribution[5, 2]]",
+      &[
+        "MultinomialDistribution::vprobprm: The value 2 at position 2 in MultinomialDistribution[5, 2] is expected to be a list of non-negative numbers summing to 1.",
+      ],
+    );
+    reports(
+      "CharacteristicFunction[MultinomialDistribution[5,x],{t}]",
+      "CharacteristicFunction[MultinomialDistribution[5, x], {t}]",
+      &[
+        "MultinomialDistribution::vprobprm: The value x at position 2 in MultinomialDistribution[5, x] is expected to be a list of non-negative numbers summing to 1.",
+      ],
+    );
+    reports(
+      "CharacteristicPolynomial[{{a,b},{c,d}},2 x]",
+      "CharacteristicPolynomial[{{a, b}, {c, d}}, 2*x]",
+      &["General::ivar: 2 x is not a valid variable."],
+    );
+    reports(
+      "CharacteristicPolynomial[{{a,b},{c,d}},x+1]",
+      "CharacteristicPolynomial[{{a, b}, {c, d}}, 1 + x]",
+      &["General::ivar: 1 + x is not a valid variable."],
+    );
+    reports(
+      "CharacteristicPolynomial[{{a,b},{c,d}},3]",
+      "CharacteristicPolynomial[{{a, b}, {c, d}}, 3]",
+      &["General::ivar: 3 is not a valid variable."],
+    );
+    reports(
+      "CharacteristicPolynomial[{{a,b},{c,d}},Pi]",
+      "CharacteristicPolynomial[{{a, b}, {c, d}}, Pi]",
+      &["General::ivar: Pi is not a valid variable."],
+    );
+    reports(
+      r#"CharacteristicPolynomial[{{a,b},{c,d}},"x"]"#,
+      "CharacteristicPolynomial[{{a, b}, {c, d}}, x]",
+      &["General::ivar: x is not a valid variable."],
+    );
+    reports(
+      "Differences[a||b]",
+      "Differences[a || b]",
+      &[
+        "Differences::listrp: List, SparseArray object or structured array expected at position 1 in Differences[a || b].",
+      ],
+    );
+    reports(
+      "Differences[a+b]",
+      "Differences[a + b]",
+      &[
+        "Differences::listrp: List, SparseArray object or structured array expected at position 1 in Differences[a + b].",
+      ],
+    );
+    reports(
+      "Differences[5]",
+      "Differences[5]",
+      &[
+        "Differences::listrp: List, SparseArray object or structured array expected at position 1 in Differences[5].",
+      ],
+    );
+    reports(
+      "Differences[a&&b,2]",
+      "Differences[a && b, 2]",
+      &[
+        "Differences::listrp: List, SparseArray object or structured array expected at position 1 in Differences[a && b, 2].",
+      ],
+    );
+    reports(
+      "Differences[a->b]",
+      "Differences[a -> b]",
+      &[
+        "Differences::listrp: List, SparseArray object or structured array expected at position 1 in Differences[a -> b].",
+      ],
+    );
+    reports(
+      "Differences[a<b]",
+      "Differences[a < b]",
+      &[
+        "Differences::listrp: List, SparseArray object or structured array expected at position 1 in Differences[a < b].",
+      ],
+    );
+    reports(
+      "MantissaExponent[2.5+I]",
+      "MantissaExponent[2.5 + 1.*I]",
+      &["MantissaExponent::realx: The value 2.5 + 1. I is not a real number."],
+    );
+    reports(
+      "MantissaExponent[1+I]",
+      "MantissaExponent[1 + I]",
+      &["MantissaExponent::realx: The value 1 + I is not a real number."],
+    );
+    reports(
+      "MantissaExponent[I]",
+      "MantissaExponent[I]",
+      &["MantissaExponent::realx: The value I is not a real number."],
+    );
+    reports(
+      "MantissaExponent[1.5 I,2]",
+      "MantissaExponent[0. + 1.5*I, 2]",
+      &["MantissaExponent::realx: The value 0. + 1.5 I is not a real number."],
+    );
+    reports(
+      "TriangularDistribution[{-1,1},{-1,1}]",
+      "TriangularDistribution[{-1, 1}, {-1, 1}]",
+      &[
+        "TriangularDistribution::arg2: The second argument {-1, 1} is expected to be a number or symbol.",
+      ],
+    );
+    reports(
+      "TriangularDistribution[3]",
+      "TriangularDistribution[3]",
+      &[
+        "TriangularDistribution::arg1: The first argument 3 is expected to be a list of length 2.",
+      ],
+    );
+    reports(
+      r#"PolyhedronData["Cube","Volume",x]"#,
+      "PolyhedronData[Cube, Volume, x]",
+      &[
+        "PolyhedronData::notdef: Arguments provided do not correspond to a valid PolyhedronData syntax.",
+      ],
+    );
+    reports(
+      r#"PolyhedronData["Cube","Foo"]"#,
+      "PolyhedronData[Cube, Foo]",
+      &[
+        r#"PolyhedronData::notprop: Foo is not a known property or size specification for PolyhedronData. Use PolyhedronData["Properties"] for a list of properties."#,
+      ],
+    );
+    reports(
+      "Differences[!a]",
+      "Differences[ !a]",
+      &[
+        "Differences::listrp: List, SparseArray object or structured array expected at position 1 in Differences[!a].",
+      ],
+    );
+    reports(
+      "Differences[Xor[a,b]]",
+      "Differences[Xor[a, b]]",
+      &[
+        "Differences::listrp: List, SparseArray object or structured array expected at position 1 in Differences[Xor[a, b]].",
+      ],
+    );
+    reports(
+      "Differences[Element[a,b]]",
+      "Differences[Element[a, b]]",
+      &[
+        "Differences::listrp: List, SparseArray object or structured array expected at position 1 in Differences[a ∈ b].",
+      ],
+    );
+    reports(
+      "Differences[a==b]",
+      "Differences[a == b]",
+      &[
+        "Differences::listrp: List, SparseArray object or structured array expected at position 1 in Differences[a == b].",
+      ],
+    );
+    reports(
+      "Differences[a!=b]",
+      "Differences[a != b]",
+      &[
+        "Differences::listrp: List, SparseArray object or structured array expected at position 1 in Differences[a != b].",
+      ],
+    );
+    reports(
+      "Differences[Implies[a,b]]",
+      "Differences[Implies[a, b]]",
+      &[
+        "Differences::listrp: List, SparseArray object or structured array expected at position 1 in Differences[Implies[a, b]].",
+      ],
+    );
+    reports(
+      "Differences[Not[a]]",
+      "Differences[ !a]",
+      &[
+        "Differences::listrp: List, SparseArray object or structured array expected at position 1 in Differences[!a].",
+      ],
+    );
+    reports(
+      "Ratios[a||b]",
+      "Ratios[a || b]",
+      &[
+        "Ratios::listrp: List, SparseArray object or structured array expected at position 1 in Ratios[a || b].",
+      ],
+    );
+    reports(
+      "Ratios[a<b]",
+      "Ratios[a < b]",
+      &[
+        "Ratios::listrp: List, SparseArray object or structured array expected at position 1 in Ratios[a < b].",
+      ],
+    );
+    reports(
+      "Ratios[a+b]",
+      "Ratios[a + b]",
+      &[
+        "Ratios::listrp: List, SparseArray object or structured array expected at position 1 in Ratios[a + b].",
+      ],
+    );
+    reports(
+      "Differences[a<=b<c]",
+      "Differences[Inequality[a, LessEqual, b, Less, c]]",
+      &[
+        "Differences::listrp: List, SparseArray object or structured array expected at position 1 in Differences[a <= b < c].",
+      ],
+    );
+    reports(
+      "MantissaExponent[Sqrt[2] I]",
+      "MantissaExponent[I*Sqrt[2]]",
+      &["MantissaExponent::realx: The value I Sqrt[2] is not a real number."],
+    );
+    reports(
+      "MantissaExponent[Pi+I]",
+      "MantissaExponent[I + Pi]",
+      &["MantissaExponent::realx: The value I + Pi is not a real number."],
+    );
+    reports(
+      "MantissaExponent[1+I,3]",
+      "MantissaExponent[1 + I, 3]",
+      &["MantissaExponent::realx: The value 1 + I is not a real number."],
+    );
+    reports(
+      "Coefficient[SeriesData[x,0,{1,2,3},0,3,1,1],x,0]",
+      "SeriesData[x, 0, {1, 2, 3}, 0, 3, 1, 1]",
+      &[
+        "SeriesData::argb: SeriesData called with 7 arguments; between 3 and 6 arguments are expected.",
+      ],
+    );
+    reports(
+      "Coefficient[SeriesData[x,0],x,0]",
+      "SeriesData[x, 0]",
+      &[
+        "SeriesData::argb: SeriesData called with 2 arguments; between 3 and 6 arguments are expected.",
+      ],
+    );
+    reports(
+      "Exponent[SeriesData[x,0],x,List]",
+      "{0}",
+      &[
+        "SeriesData::argb: SeriesData called with 2 arguments; between 3 and 6 arguments are expected.",
+      ],
+    );
+    reports(
+      "Exponent[SeriesData[x,0],x,Min]",
+      "0",
+      &[
+        "SeriesData::argb: SeriesData called with 2 arguments; between 3 and 6 arguments are expected.",
+      ],
+    );
+    reports(
+      "Exponent[SeriesData[x,0],y]",
+      "0",
+      &[
+        "SeriesData::argb: SeriesData called with 2 arguments; between 3 and 6 arguments are expected.",
+      ],
+    );
+    reports(
+      "CoefficientList[SeriesData[x,0],x]",
+      "{SeriesData[x, 0]}",
+      &[
+        "SeriesData::argb: SeriesData called with 2 arguments; between 3 and 6 arguments are expected.",
+      ],
+    );
+    reports(
+      "PolynomialQ[SeriesData[x,0],x]",
+      "False",
+      &[
+        "SeriesData::argb: SeriesData called with 2 arguments; between 3 and 6 arguments are expected.",
+      ],
+    );
+    reports(
+      "CharacteristicPolynomial[{{1,2},{3,4}},x+1]",
+      "CharacteristicPolynomial[{{1, 2}, {3, 4}}, 1 + x]",
+      &["General::ivar: 1 + x is not a valid variable."],
+    );
+    reports(
+      "CharacteristicPolynomial[{{1,2},{3,4}},3]",
+      "CharacteristicPolynomial[{{1, 2}, {3, 4}}, 3]",
+      &["General::ivar: 3 is not a valid variable."],
+    );
+    reports(
+      "CharacteristicPolynomial[{{1,2},{3,4}},I]",
+      "CharacteristicPolynomial[{{1, 2}, {3, 4}}, I]",
+      &["General::ivar: I is not a valid variable."],
+    );
+    reports(
+      "CharacteristicPolynomial[{{1,2},{3,4}},{x}]",
+      "CharacteristicPolynomial[{{1, 2}, {3, 4}}, {x}]",
+      &["General::ivar: {x} is not a valid variable."],
+    );
+    reports(
+      "CharacteristicPolynomial[{{1,2},{3,4}},x y]",
+      "CharacteristicPolynomial[{{1, 2}, {3, 4}}, x*y]",
+      &["General::ivar: x y is not a valid variable."],
+    );
+    reports(
+      "CharacteristicPolynomial[{{1.,2},{3,4}},2 x]",
+      "CharacteristicPolynomial[{{1., 2}, {3, 4}}, 2*x]",
+      &["General::ivar: 2 x is not a valid variable."],
+    );
+    reports(
+      "CharacteristicPolynomial[{{1,2},{3,4}},Sqrt[x]]",
+      "CharacteristicPolynomial[{{1, 2}, {3, 4}}, Sqrt[x]]",
+      &["General::ivar: Sqrt[x] is not a valid variable."],
+    );
+    reports(
+      "CharacteristicPolynomial[{1,2},2 x]",
+      "CharacteristicPolynomial[{1, 2}, 2*x]",
+      &["General::ivar: 2 x is not a valid variable."],
+    );
+    reports(
+      "CharacteristicPolynomial[{{1,2},{3,4}},E]",
+      "CharacteristicPolynomial[{{1, 2}, {3, 4}}, E]",
+      &["General::ivar: E is not a valid variable."],
+    );
+  }
+
+  #[test]
+  fn seed_1136_messages_2() {
+    reports(
+      "CharacteristicPolynomial[{{1,2},{3,4}},x->1]",
+      "CharacteristicPolynomial[{{1, 2}, {3, 4}}, x -> 1]",
+      &["General::ivar: x -> 1 is not a valid variable."],
+    );
+    reports(
+      "CharacteristicPolynomial[{{1,2},{3,4}},Infinity]",
+      "CharacteristicPolynomial[{{1, 2}, {3, 4}}, Infinity]",
+      &["General::ivar: Infinity is not a valid variable."],
+    );
+    reports(
+      "FullForm[a/.b]",
+      "FullForm[a /. b]",
+      &[
+        "ReplaceAll::reps: {b} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+    reports(
+      "ReplaceAll[a,b]",
+      "a /. b",
+      &[
+        "ReplaceAll::reps: {b} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+    reports(
+      "Cases[a/.b,_Symbol]",
+      "{a, b}",
+      &[
+        "ReplaceAll::reps: {b} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+    reports(
+      "Reverse[a/.b]",
+      "b /. a",
+      &[
+        "ReplaceAll::reps: {b} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+        "ReplaceAll::reps: {a} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+    reports(
+      "Map[f,a/.b]",
+      "f[a] /. f[b]",
+      &[
+        "ReplaceAll::reps: {b} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+        "ReplaceAll::reps: {f[b]} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+    reports(
+      "Apply[f,a/.b]",
+      "f[a, b]",
+      &[
+        "ReplaceAll::reps: {b} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+    reports(
+      "Level[a/.b,1]",
+      "{a, b}",
+      &[
+        "ReplaceAll::reps: {b} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+    reports(
+      "Position[a/.b,a]",
+      "{{1}}",
+      &[
+        "ReplaceAll::reps: {b} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+    reports(
+      "AtomQ[a/.b]",
+      "False",
+      &[
+        "ReplaceAll::reps: {b} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+    reports(
+      "LeafCount[a/.b]",
+      "3",
+      &[
+        "ReplaceAll::reps: {b} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+    reports(
+      "Depth[a/.b]",
+      "2",
+      &[
+        "ReplaceAll::reps: {b} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+    reports(
+      "Take[a/.b,1]",
+      "ReplaceAll[a]",
+      &[
+        "ReplaceAll::reps: {b} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+    reports(
+      "CDF[MultinomialDistribution[5,x],{1,2}]",
+      "CDF[MultinomialDistribution[5, x], {1, 2}]",
+      &[
+        "MultinomialDistribution::vprobprm: The value x at position 2 in MultinomialDistribution[5, x] is expected to be a list of non-negative numbers summing to 1.",
+      ],
+    );
+    reports(
+      "Covariance[MultinomialDistribution[5,x]]",
+      "Covariance[MultinomialDistribution[5, x]]",
+      &[
+        "MultinomialDistribution::vprobprm: The value x at position 2 in MultinomialDistribution[5, x] is expected to be a list of non-negative numbers summing to 1.",
+      ],
+    );
+    reports(
+      "Kurtosis[MultinomialDistribution[5,x]]",
+      "Kurtosis[MultinomialDistribution[5, x]]",
+      &[
+        "MultinomialDistribution::vprobprm: The value x at position 2 in MultinomialDistribution[5, x] is expected to be a list of non-negative numbers summing to 1.",
+      ],
+    );
+    reports(
+      "Mean[NegativeMultinomialDistribution[5,x]]",
+      "Mean[NegativeMultinomialDistribution[5, x]]",
+      &[
+        "NegativeMultinomialDistribution::vssprobprm: The value x at position 2 in NegativeMultinomialDistribution[5, x] is expected to be a list of non-negative numbers summing to less than 1.",
+      ],
+    );
+    reports(
+      "Variance[NegativeMultinomialDistribution[5,x]]",
+      "Variance[NegativeMultinomialDistribution[5, x]]",
+      &[
+        "NegativeMultinomialDistribution::vssprobprm: The value x at position 2 in NegativeMultinomialDistribution[5, x] is expected to be a list of non-negative numbers summing to less than 1.",
+      ],
+    );
+    reports(
+      "Mean[MultivariateHypergeometricDistribution[5,x]]",
+      "Mean[MultivariateHypergeometricDistribution[5, x]]",
+      &[
+        "MultivariateHypergeometricDistribution::vnnintprm: The value x at position 2 in MultivariateHypergeometricDistribution[5, x] is expected to be a list of non-negative integers.",
+      ],
+    );
+    reports(
+      "Mean[DirichletDistribution[x]]",
+      "Mean[DirichletDistribution[x]]",
+      &[
+        "DirichletDistribution::vrpos: The value x at position 1 in DirichletDistribution[x] is expected to be a list of positive numbers.",
+      ],
+    );
+    reports(
+      "Mean[MultivariatePoissonDistribution[1,x]]",
+      "Mean[MultivariatePoissonDistribution[1, x]]",
+      &[
+        "MultivariatePoissonDistribution::vrpos: The value x at position 2 in MultivariatePoissonDistribution[1, x] is expected to be a list of positive numbers.",
+      ],
+    );
+    reports(
+      "Variance[HypoexponentialDistribution[x]]",
+      "Variance[HypoexponentialDistribution[x]]",
+      &[
+        "HypoexponentialDistribution::vrpos: The value x at position 1 in HypoexponentialDistribution[x] is expected to be a list of positive numbers.",
+      ],
+    );
+    reports(
+      "0 x Infinity",
+      "Indeterminate",
+      &["Infinity::indet: Indeterminate expression 0 x Infinity encountered."],
+    );
+    reports(
+      "0. (-Infinity)",
+      "Indeterminate",
+      &[
+        "Infinity::indet: Indeterminate expression 0. (-Infinity) encountered.",
+      ],
+    );
+    reports(
+      "(x (-Infinity))/.x->0",
+      "Indeterminate",
+      &["Infinity::indet: Indeterminate expression 0 (-Infinity) encountered."],
+    );
+    reports(
+      "Mean[TriangularDistribution[{1, 2}, {3}]]",
+      "Mean[TriangularDistribution[{1, 2}, {3}]]",
+      &[
+        "TriangularDistribution::arg2: The second argument {3} is expected to be a number or symbol.",
+        "TriangularDistribution::arg2: The second argument {3} is expected to be a number or symbol.",
+        "TriangularDistribution::grteq: Parameter 2 at position {1, 2} in TriangularDistribution[{1, 2}, {3}] is expected to be greater than or equal to {3}.",
+      ],
+    );
+    reports(
+      "{TriangularDistribution[{1, 2}, {3}],2}",
+      "{TriangularDistribution[{1, 2}, {3}], 2}",
+      &[
+        "TriangularDistribution::arg2: The second argument {3} is expected to be a number or symbol.",
+      ],
+    );
+    reports(
+      "TriangularDistribution[{1, 2}, {3}]",
+      "TriangularDistribution[{1, 2}, {3}]",
+      &[
+        "TriangularDistribution::arg2: The second argument {3} is expected to be a number or symbol.",
+      ],
+    );
+    reports(
+      "PDF[TriangularDistribution[{1, 2}, {3}],x]",
+      "PDF[TriangularDistribution[{1, 2}, {3}], x]",
+      &[
+        "TriangularDistribution::arg2: The second argument {3} is expected to be a number or symbol.",
+        "TriangularDistribution::arg2: The second argument {3} is expected to be a number or symbol.",
+        "TriangularDistribution::grteq: Parameter 2 at position {1, 2} in TriangularDistribution[{1, 2}, {3}] is expected to be greater than or equal to {3}.",
+      ],
+    );
+    reports(
+      "(a/.b)[c]",
+      "(a /. b)[c]",
+      &[
+        "ReplaceAll::reps: {b} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+        "ReplaceAll::argx: ReplaceAll called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "ReplaceAll[a,b][c]",
+      "(a /. b)[c]",
+      &[
+        "ReplaceAll::reps: {b} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+        "ReplaceAll::argx: ReplaceAll called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "ReplaceRepeated[a,b][c]",
+      "(a //. b)[c]",
+      &[
+        "ReplaceRepeated::reps: {b} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+        "ReplaceRepeated::argx: ReplaceRepeated called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+  }
 }

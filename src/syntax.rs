@@ -13639,39 +13639,14 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
             .iter()
             .position(|a| matches!(a, Expr::Identifier(s) if s == "Infinity"));
           if let Some(idx) = infinity_pos {
-            let abs_pos = idx + 1; // position inside `args`
-            let mut merged: Vec<Expr> = Vec::with_capacity(args.len() - 1);
-            for (i, a) in args.iter().enumerate() {
-              if i == 0 || i == abs_pos {
-                continue;
-              }
-              merged.push(a.clone());
-            }
-            let rest_str = merged
-              .iter()
-              .map(|a| {
-                let s = fmt(a);
-                if matches!(a, Expr::FunctionCall { name, args } if name == "Plus" && args.len() >= 2)
-                  || matches!(
-                    a,
-                    Expr::BinaryOp {
-                      op: BinaryOperator::Plus | BinaryOperator::Minus,
-                      ..
-                    }
-                  )
-                  || is_looser_than_times_infix(a)
-                {
-                  format!("({s})")
-                } else {
-                  s
-                }
-              })
-              .collect::<Vec<_>>()
-              .join("*");
-            return if merged.is_empty() {
+            // The infinity in its place among the others, in a quotient
+            // too: `(x*-Infinity)/s`.
+            let mut merged = args[1..].to_vec();
+            merged[idx] = id_expr("-Infinity");
+            return if merged.len() == 1 {
               "-Infinity".to_string()
             } else {
-              format!("{rest_str}*-Infinity")
+              fmt(&call("Times", merged))
             };
           }
           // A held `-1*6` keeps its literal factors apart: printing `-6`
@@ -16581,14 +16556,15 @@ fn flatten_times_recursive(expr: &Expr, out: &mut Vec<Expr>) {
     }
     // `-x` inside a product is `(-1)*x`; split out the `-1` so an imaginary
     // operand (`-I`) is exposed to the coefficient handling. Don't split a
-    // bare negative literal (`-2`) — that is already a numeric coefficient.
+    // bare negative literal (`-2`) — that is already a numeric coefficient —
+    // or `-Infinity`, which is one factor.
     Expr::UnaryOp {
       op: UnaryOperator::Minus,
       operand,
     } if !matches!(
       operand.as_ref(),
       Expr::Integer(_) | Expr::Real(_) | Expr::BigInteger(_)
-    ) =>
+    ) && !crate::functions::math_ast::is_neg_infinity(expr) =>
     {
       out.push(Expr::Integer(-1));
       flatten_times_recursive(operand, out);
@@ -17088,7 +17064,11 @@ fn neg_times_coeff(e: &Expr) -> Option<Option<Expr>> {
 /// not `0.05 - x /. sol`, which re-parses as `(0.05 - x) /. sol`.
 fn input_form_subtracted_term(term: &Expr) -> String {
   let s = expr_to_input_form(term);
-  if plus_term_needs_parens(term) {
+  // (`ReplaceAll[x, y]` prints as the operator too.)
+  if plus_term_needs_parens(term)
+    || operator_call_node(term)
+      .is_some_and(|node| plus_term_needs_parens(&node))
+  {
     format!("({s})")
   } else {
     s
@@ -22627,6 +22607,8 @@ fn p_is_one_local(c: Option<&Expr>) -> bool {
 /// when the row has company: ToString[2*(2 + y)] shows `2 (2 + y)`,
 /// while a LONE sum filling a fraction's numerator stays bare
 /// ((1 + x)/(1 - x) has no parens).
+/// The boxes of the factors of a product, bracketed where they bind looser:
+/// `x (a + b)`, `x (-Infinity)`.
 fn factor_boxes(factors: &[&Expr], extra_boxes: usize) -> Vec<TextBox> {
   let row_len = factors.len() + extra_boxes;
   factors
@@ -22636,6 +22618,7 @@ fn factor_boxes(factors: &[&Expr], extra_boxes: usize) -> Vec<TextBox> {
       if row_len > 1
         && (is_plus_expr(e)
           || is_looser_than_times_infix(e)
+          || crate::functions::math_ast::is_neg_infinity(e)
           || output_only_infix_operand(e, 400.0))
       {
         parenthesize(&tb)

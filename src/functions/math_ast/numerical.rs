@@ -7219,6 +7219,18 @@ fn power_expand_recursive(expr: &Expr, scope: &PowerExpansion) -> Expr {
     // Log[a*b*...] -> Log[a] + Log[b] + ...
     // Log[a^b] -> b*Log[a]
     Expr::FunctionCall { name, args } if name == "Log" && args.len() == 1 => {
+      // The logarithm of a power of a product or power keeps the exponent
+      // in front of the sum: `Log[Sqrt[-x]]` is `(I Pi + Log[x])/2`.
+      if !scope.phases
+        && scope.variables.is_none()
+        && let Some((base, exponent)) = extract_power(&args[0])
+        && (extract_times(&base).is_some() || extract_power(&base).is_some())
+      {
+        let logarithm = power_expand_recursive(&call1("Log", base), scope);
+        let exponent = power_expand_recursive(&exponent, scope);
+        return times_ast(&[exponent, logarithm])
+          .unwrap_or_else(|_| expr.clone());
+      }
       // First, recursively expand the argument
       let expanded_arg = power_expand_recursive(&args[0], scope);
 

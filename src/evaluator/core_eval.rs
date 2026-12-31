@@ -5577,10 +5577,10 @@ fn evaluate_expr_to_expr_uncached(
         return results;
       }
       if reject_invalid_replace_rules("ReplaceAll", unwrapped) {
-        return Ok(Expr::ReplaceAll {
-          expr: Box::new(evaluated_expr),
-          rules: Box::new(evaluated_rules),
-        });
+        return Ok(unevaluated(
+          "ReplaceAll",
+          &[evaluated_expr, evaluated_rules],
+        ));
       }
       let result = match crate::functions::expr_form::complex_factor_call(
         "ReplaceAll",
@@ -5615,10 +5615,10 @@ fn evaluate_expr_to_expr_uncached(
         return results;
       }
       if reject_invalid_replace_rules("ReplaceRepeated", unwrapped) {
-        return Ok(Expr::ReplaceRepeated {
-          expr: Box::new(evaluated_expr),
-          rules: Box::new(evaluated_rules),
-        });
+        return Ok(unevaluated(
+          "ReplaceRepeated",
+          &[evaluated_expr, evaluated_rules],
+        ));
       }
       match crate::functions::expr_form::complex_factor_call(
         "ReplaceRepeated",

@@ -4633,10 +4633,45 @@ body,
         new_args.extend(args.iter().cloned());
         if matches!(name.as_str(), "Derivative" | "Take" | "Drop" | "MapThread")
         {
-          evaluate_function_call_ast(name, &new_args)
+          let result = evaluate_function_call_ast(name, &new_args)?;
+          // Only a call with one argument is held flat: `f'[x, y]` is
+          // `Derivative[1][f][x, y]`.
+          if let (
+            "Derivative",
+            [order, target],
+            [_, _, ..],
+            Expr::FunctionCall { name: head, args: kept },
+          ) = (name.as_str(), func_args.as_slice(), args, &result)
+            && head == "Derivative"
+            && kept.len() == new_args.len()
+          {
+            return Ok(Expr::CurriedCall {
+              func: Box::new(Expr::CurriedCall {
+                func: Box::new(call("Derivative", vec![order.clone()])),
+                args: vec![target.clone()],
+              }),
+              args: args.to_vec(),
+            });
+          }
+          Ok(result)
         } else {
           apply_operator_form(func, args, name, &new_args)
         }
+      } else if matches!(
+        name.as_str(),
+        "ReplaceAll" | "ReplaceRepeated"
+      ) && args.len() == 1
+        && func_args.len() == 2
+      {
+        // A failed replacement is no operator.
+        crate::emit_message(&format!(
+          "{name}::argx: {name} called with 2 arguments; 1 argument is \
+           expected."
+        ));
+        Ok(Expr::CurriedCall {
+          func: Box::new(func.clone()),
+          args: args.to_vec(),
+        })
       } else if matches!(
         name.as_str(),
         "Replace" | "ReplaceAll" | "ReplaceRepeated"

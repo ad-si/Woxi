@@ -121,6 +121,17 @@ fn coefficient_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Normal",
       &[args[0].clone()],
     )?;
+    // (An invalid series stays, and is a constant.)
+    if matches!(&normalized, Expr::FunctionCall { name, .. }
+      if name == "SeriesData")
+    {
+      let constant = matches!(args.get(2), Some(Expr::Integer(0)));
+      return Ok(if constant {
+        normalized
+      } else {
+        Expr::Integer(0)
+      });
+    }
     let mut new_args = args.to_vec();
     new_args[0] = normalized;
     return coefficient_ast(&new_args);

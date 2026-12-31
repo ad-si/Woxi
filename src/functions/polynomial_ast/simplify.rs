@@ -3003,21 +3003,11 @@ fn is_known_negative_expr(expr: &Expr, info: &AssumptionInfo) -> bool {
   }
 }
 
-/// The direction of an infinite factor: `Infinity` → `Some(1)`,
-/// `-Infinity` (either `DirectedInfinity[-1]` or `Times[-1, Infinity]`) →
-/// `Some(-1)`. `None` for any finite expression.
+/// The sign of a real infinite factor, `None` for any other expression.
 fn infinity_direction(expr: &Expr) -> Option<i64> {
-  match expr {
-    Expr::Identifier(n) if n == "Infinity" => Some(1),
-    Expr::FunctionCall { name, args }
-      if name == "DirectedInfinity" && args.len() == 1 =>
-    {
-      match &args[0] {
-        Expr::Integer(1) => Some(1),
-        Expr::Integer(-1) => Some(-1),
-        _ => None,
-      }
-    }
+  match crate::functions::math_ast::infinity_direction(expr)?? {
+    Expr::Integer(1) => Some(1),
+    Expr::Integer(-1) => Some(-1),
     _ => None,
   }
 }

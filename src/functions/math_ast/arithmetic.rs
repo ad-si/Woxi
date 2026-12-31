@@ -1630,6 +1630,31 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let infinite: Vec<Option<Expr>> =
       flat_args.iter().filter_map(infinity_direction).collect();
     if !infinite.is_empty() {
+      // Terms with an infinity inside are not finite: `Infinity + x Infinity`
+      // stays.
+      let (kept, absorbed): (Vec<Expr>, Vec<Expr>) = flat_args
+        .iter()
+        .cloned()
+        .partition(|a| infinity_direction(a).is_none() && mentions_infinity(a));
+      if !kept.is_empty() {
+        let mut terms = Vec::new();
+        for part in [plus_ast(&absorbed)?, plus_ast(&kept)?] {
+          match &part {
+            Expr::FunctionCall { name, args } if name == "Plus" => {
+              terms.extend(args.iter().cloned());
+            }
+            Expr::Identifier(n) if n == "Indeterminate" => {
+              return Ok(id_expr("Indeterminate"));
+            }
+            _ => terms.push(part),
+          }
+        }
+        crate::functions::list_helpers_ast::sort_by_tolerant(
+          &mut terms,
+          compare_plus_terms,
+        );
+        return Ok(unevaluated("Plus", &terms));
+      }
       let complex_inf = infinite.iter().any(std::option::Option::is_none);
       let mut directions: Vec<Expr> = Vec::new();
       for dir in infinite.iter().flatten() {
@@ -3024,6 +3049,16 @@ fn collect_like_terms(terms: &[Expr]) -> Vec<Expr> {
         _ => {
           times_args.push(base);
         }
+      }
+      // An infinity takes the coefficient up: `x Infinity + x Infinity` is
+      // `x Infinity`.
+      if times_args[1..]
+        .iter()
+        .any(|f| infinity_direction(f).is_some())
+        && let Ok(product) = times_ast(&times_args)
+      {
+        result.push(product);
+        continue;
       }
       // A coefficient merged onto a numeric radical (`x/Sqrt[3] -
       // x/(4 Sqrt[3])` is `3/4 x 3^(-1/2)`) folds into it, as in any
@@ -4625,6 +4660,28 @@ fn scaled_string(e: &Expr) -> Option<&Expr> {
   }
 }
 
+/// `Infinity`, `-Infinity` or `ComplexInfinity` as the `DirectedInfinity[…]`
+/// call it orders as.
+fn infinity_call(e: &Expr) -> Option<Expr> {
+  let direction = match e {
+    Expr::Identifier(s) | Expr::Constant(s) if s == "Infinity" => {
+      vec![Expr::Integer(1)]
+    }
+    Expr::Identifier(s) | Expr::Constant(s) if s == "ComplexInfinity" => {
+      vec![]
+    }
+    _ if is_neg_infinity(e) => vec![Expr::Integer(-1)],
+    _ => return None,
+  };
+  Some(call("DirectedInfinity", direction))
+}
+
+/// Whether an infinity is anywhere in `e`.
+fn mentions_infinity(e: &Expr) -> bool {
+  infinity_direction(e).is_some()
+    || crate::syntax::any_child(e, mentions_infinity)
+}
+
 fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   // `#n` orders as the call `Slot[n]` it is: `-#1 + x*#1^3`.
   if has_slot_factor(a) || has_slot_factor(b) {
@@ -4633,23 +4690,6 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   // An infinite factor orders as the `DirectedInfinity[…]` call it is:
   // `y + x*Infinity`, `x*Infinity + f[x]`.
   {
-    fn infinity_call(e: &Expr) -> Option<Expr> {
-      match e {
-        Expr::Identifier(s) | Expr::Constant(s) if s == "Infinity" => {
-          Some(Expr::FunctionCall {
-            name: "DirectedInfinity".to_string(),
-            args: vec![Expr::Integer(1)].into(),
-          })
-        }
-        Expr::Identifier(s) | Expr::Constant(s) if s == "ComplexInfinity" => {
-          Some(Expr::FunctionCall {
-            name: "DirectedInfinity".to_string(),
-            args: vec![].into(),
-          })
-        }
-        _ => None,
-      }
-    }
     fn as_call(e: &Expr) -> Option<Expr> {
       if let Some(call) = infinity_call(e) {
         return Some(call);
@@ -9358,22 +9398,7 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   // An infinity orders as the `DirectedInfinity[…]` call it is: after `x`,
   // `x^2` and `(1 + x)`, before `f[x]`.
   {
-    let as_call = |e: &Expr| match e {
-      Expr::Identifier(s) | Expr::Constant(s) if s == "Infinity" => {
-        Some(Expr::FunctionCall {
-          name: "DirectedInfinity".to_string(),
-          args: vec![Expr::Integer(1)].into(),
-        })
-      }
-      Expr::Identifier(s) | Expr::Constant(s) if s == "ComplexInfinity" => {
-        Some(Expr::FunctionCall {
-          name: "DirectedInfinity".to_string(),
-          args: vec![].into(),
-        })
-      }
-      _ => None,
-    };
-    match (as_call(a), as_call(b)) {
+    match (infinity_call(a), infinity_call(b)) {
       (Some(ca), None) => return times_factor_order(&ca, b),
       (None, Some(cb)) => return times_factor_order(a, &cb),
       _ => {}
@@ -13821,6 +13846,22 @@ fn fold_complex_coefficient(
   times_ast(&rest).map(Some)
 }
 
+/// The symbolic factors of an infinity that has taken up a number: each
+/// stands for its direction, so `Pi x^2 Infinity` is `Infinity Sign[x]^2`.
+/// Where only the sign of a factor is left, the factor stands for it.
+fn signs_of_factors(factors: Vec<Expr>) -> Result<Vec<Expr>, InterpreterError> {
+  factors
+    .into_iter()
+    .map(|factor| {
+      let sign = sign_ast(std::slice::from_ref(&factor))?;
+      Ok(match &sign {
+        Expr::FunctionCall { name, args } if name == "Sign" => args[0].clone(),
+        _ => sign,
+      })
+    })
+    .collect()
+}
+
 /// A zero (exact or machine) times an infinity is Indeterminate, reported
 /// as wolframscript writes the product: the zero, the other factors in
 /// canonical order, then the infinity.
@@ -14157,10 +14198,11 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
         flatten_times(left, out);
         out.push(pow2(*right.clone(), Expr::Integer(-1)));
       }
+      // (`-Infinity` is one factor, the infinity in that direction.)
       Expr::UnaryOp {
         op: UnaryOperator::Minus,
         operand,
-      } => {
+      } if !is_neg_infinity(expr) => {
         // -x → (-1) * x
         out.push(Expr::Integer(-1));
         flatten_times(operand, out);
@@ -14242,6 +14284,28 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
         "DirectedInfinity",
         &[combined],
       );
+    }
+    // Next to symbolic factors, only the numbers turn the infinity:
+    // `I Pi x Infinity` is `x DirectedInfinity[I]`.
+    let is_nonzero_numeric = |r: &Expr| matches!(try_extract_complex_float(r), Some((re, im)) if re != 0.0 || im != 0.0);
+    if !complex_inf
+      && !dirs.is_empty()
+      && (general
+        || rest.iter().any(|r| {
+          matches!(try_extract_complex_float(r), Some((_, im)) if im != 0.0)
+        }))
+    {
+      let (mut numbers, symbolic): (Vec<Expr>, Vec<Expr>) =
+        rest.into_iter().partition(is_nonzero_numeric);
+      numbers.append(&mut dirs);
+      if numbers.len() > 1 && !symbolic.is_empty() {
+        let mut factors = signs_of_factors(symbolic)?;
+        factors.push(crate::evaluator::evaluate_function_call_ast(
+          "DirectedInfinity",
+          &[times_ast(&numbers)?],
+        )?);
+        return times_ast(&factors);
+      }
     }
   }
 
@@ -14394,16 +14458,24 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // `-2 x Infinity` is `x (-Infinity)`.
       let (known, symbolic): (Vec<&Expr>, Vec<&Expr>) =
         others.iter().partition(|a| real_factor_sign(a).is_some());
-      // (A lone -1 already is the direction of `x (-Infinity)`.)
-      if !known.is_empty()
-        && !symbolic.is_empty()
-        && !matches!(known.as_slice(), [Expr::Integer(-1)])
-      {
+      // (Numbers that multiply to 1 are gone before they meet it.)
+      let unit = !known.is_empty()
+        && matches!(
+          times_ast(&known.iter().map(|a| (*a).clone()).collect::<Vec<_>>())?,
+          Expr::Integer(1)
+        );
+      if unit && !symbolic.is_empty() {
+        let mut rest: Vec<Expr> = symbolic.into_iter().cloned().collect();
+        rest.push(flat_args[ii].clone());
+        return times_ast(&rest);
+      }
+      if !known.is_empty() && !symbolic.is_empty() {
         let sign = known
           .iter()
           .fold(inf_sign, |acc, a| acc * real_factor_sign(a).unwrap_or(1));
         let inf = id_expr("Infinity");
-        let mut rest: Vec<Expr> = symbolic.into_iter().cloned().collect();
+        let mut rest =
+          signs_of_factors(symbolic.into_iter().cloned().collect())?;
         rest.push(if sign > 0 { inf } else { neg1(inf) });
         return times_ast(&rest);
       }

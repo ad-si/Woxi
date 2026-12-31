@@ -573,7 +573,7 @@ impl Parameters {
                    ok: &dyn Fn(&Expr, f64) -> bool,
                    sum: &dyn Fn(f64) -> bool| {
         let Expr::List(items) = &self.slots[i].1 else {
-          return matches!(known(&self.slots[i].1), Known::Symbolic);
+          return false;
         };
         let mut total = Some(0.0);
         !items.is_empty()
@@ -975,13 +975,13 @@ pub(crate) fn reject_bad_distribution_params(dist: &Expr) -> bool {
     && let [_, high] = &bounds[..]
     && !matches!(ends, Expr::List(b) if b.iter().any(|e| matches!(e, Expr::List(_))))
   {
-    for _ in 0..2 {
-      crate::emit_message(&crate::syntax::format_message_slots(
-        "TriangularDistribution::arg2: The second argument {} is expected to \
-         be a number or symbol.",
-        &[mode],
-      ));
-    }
+    // (The distribution has reported it, and its property does so again.)
+    let _unsettled = crate::UnsettledMessages::new();
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "TriangularDistribution::arg2: The second argument {} is expected to \
+       be a number or symbol.",
+      &[mode],
+    ));
     crate::emit_message(
       &crate::syntax::format_message_slots(
         "TriangularDistribution::grteq: Parameter {} at position {1, 2} in {} \

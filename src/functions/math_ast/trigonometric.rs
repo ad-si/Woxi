@@ -3834,8 +3834,23 @@ pub fn log_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                 im != 0.0 && (im * b.ln()).abs() < std::f64::consts::PI
               })
           };
+          // So does a real one of any positive number: `Log[Pi^2]` is
+          // `2 Log[Pi]`. A power of a negative number stays as it is.
+          let exact_real = |e: &Expr| {
+            crate::functions::predicate_ast::is_numeric_q(e)
+              && !crate::syntax::contains_inexact(e)
+          };
+          let real_power = (exact_real(base) && exact_real(exp))
+            .then(|| try_eval_to_f64(base).zip(try_eval_to_f64(exp)))
+            .flatten();
+          if real_power.is_some_and(|(b, _)| b < 0.0)
+            && matches!(exp, Expr::Integer(_) | Expr::BigInteger(_))
+          {
+            return Ok(unevaluated("Log", args));
+          }
           if base_is_positive_real && exp_is_noninteger_rational
             || on_principal_branch()
+            || real_power.is_some_and(|(b, _)| b > 0.0)
           {
             // `Log[(1/2)^I]` counts in `Log[2]`.
             let unit = match crate::functions::math_ast::expr_to_rational(base)
