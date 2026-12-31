@@ -21101,7 +21101,9 @@ mod plot3d {
     // Regression: the surface plots (`Plot3D`, `ListPlot3D`, …) ignored
     // `ImagePadding` and filled the whole picture. Like `Graphics3D` they
     // lay the scene out in the region inside the band and keep their full
-    // `ImageSize`.
+    // `ImageSize`. (Without axes: an explicit band is the room the axes'
+    // labels get, so they do not shrink the scene inside it as they shrink
+    // an unpadded picture.)
     #[test]
     fn surface_plot_image_padding_lays_out_the_scene_inside_the_band() {
       fn polygon_extent(svg: &str) -> (f64, f64, f64, f64) {
@@ -21117,9 +21119,10 @@ mod plot3d {
         ext
       }
       for plot in [
-        "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, Mesh -> None, PlotPoints -> 5",
+        "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, Mesh -> None, PlotPoints -> 5, \
+         Axes -> False",
         "ListPlot3D[Flatten[Table[{x, y, Sin[x y]}, {x, 0., 3, 0.5}, \
-         {y, 0., 3, 0.5}], 1], Mesh -> None",
+         {y, 0., 3, 0.5}], 1], Mesh -> None, Axes -> False",
       ] {
         let padded = export_svg(&format!(
           "{plot}, ImageSize -> {{300, 200}}, \
@@ -21144,10 +21147,13 @@ mod plot3d {
       }
       // A single number pads every side of a picture whose height follows
       // the box: the picture grows by the bands.
-      let padded =
-        export_svg("Plot3D[x y, {x, 0, 1}, {y, 0, 1}, ImagePadding -> 20]");
-      let inner =
-        export_svg("Plot3D[x y, {x, 0, 1}, {y, 0, 1}, ImageSize -> 320]");
+      let padded = export_svg(
+        "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, Axes -> False, \
+           ImagePadding -> 20]",
+      );
+      let inner = export_svg(
+        "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, Axes -> False, ImageSize -> 320]",
+      );
       let size = |svg: &str| -> (u32, u32) {
         let attr = |name: &str| -> u32 {
           let start = svg.find(&format!("{name}=\"")).unwrap() + name.len() + 2;

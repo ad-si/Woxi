@@ -451,6 +451,22 @@ impl Conditions {
       Some(0 | -1) if is_zero(&imaginary) => return None,
       _ => {}
     }
+    // Assumptions on real parts (`Re[a] > 0`) settle it as well.
+    if is_zero(&imaginary)
+      && let Some(assumptions) =
+        crate::functions::polynomial_ast::current_assumptions()
+    {
+      let claim = Expr::Comparison {
+        operands: vec![call1("Re", real.clone()), Expr::Integer(0)],
+        operators: vec![ComparisonOp::Greater],
+      };
+      if matches!(
+        evaluate(&call("Refine", vec![claim, assumptions])),
+        Expr::Identifier(ref t) if t == "True"
+      ) {
+        return Some(());
+      }
+    }
     self.open.push(Positive { real, imaginary });
     Some(())
   }
@@ -1026,6 +1042,8 @@ struct BetaKernel {
   /// `(a, b, k, q)`.
   base: Option<(Expr, Expr, Rat, Expr)>,
   logs: i128,
+  /// `c` of a further factor `E^(c x)`.
+  rate: Expr,
 }
 
 fn beta_kernel(f: &Expr, var: &str) -> Option<BetaKernel> {
@@ -1034,6 +1052,7 @@ fn beta_kernel(f: &Expr, var: &str) -> Option<BetaKernel> {
     power: Expr::Integer(0),
     base: None,
     logs: 0,
+    rate: Expr::Integer(0),
   };
   let mut factors: Vec<Expr> = Vec::new();
   let mut queue = vec![f.clone()];
@@ -1069,10 +1088,11 @@ fn beta_kernel(f: &Expr, var: &str) -> Option<BetaKernel> {
   for factor in factors {
     if let Some(terms) = terms_of(&factor, var)
       && let [t] = &terms[..]
-      && t.rates.is_empty()
+      && let Some(rate) = t.linear_rate()
     {
       out.coefficient = multiply(&out.coefficient, &t.coefficient);
       out.power = add(&out.power, &t.power);
+      out.rate = add(&out.rate, &rate);
       continue;
     }
     let (base, exponent) =
@@ -1142,6 +1162,15 @@ fn beta(a: &Expr, b: &Expr) -> Expr {
 
 fn beta_integral(f: &Expr, var: &str, hi: &Expr) -> Option<KernelIntegral> {
   let kernel = beta_kernel(f, var)?;
+  // An exponential factor is only taken over a finite range with a linear
+  // `a + b x` (see below).
+  if !is_zero(&kernel.rate)
+    && (kernel.logs != 0
+      || is_infinity(hi)
+      || !matches!(kernel.base, Some((_, _, (1, 1), _))))
+  {
+    return None;
+  }
   let mut conditions = Conditions::new();
   let p = add(&kernel.power, &Expr::Integer(1));
   conditions.require(&p)?;
@@ -1209,8 +1238,31 @@ fn beta_integral(f: &Expr, var: &str, hi: &Expr) -> Option<KernelIntegral> {
   conditions.require(&r)?;
   let scale = evaluate(&call1(
     "PowerExpand",
-    times2(pow2(a, q), pow2(hi.clone(), p)),
+    times2(pow2(a, q), pow2(hi.clone(), p.clone())),
   ));
+  // (Whole exponents give elementary functions, by expansion.)
+  let whole = |e: &Expr| matches!(e, Expr::Integer(_));
+  if !is_zero(&kernel.rate) && whole(&p) && whole(&r) {
+    return None;
+  }
+  if !is_zero(&kernel.rate) {
+    // Kummer's integral: `E^(c x)` over `x = h s` adds the factor
+    // `Hypergeometric1F1[p, p + r, c h]` to the beta function, which with
+    // its `Gamma[p + r]` is the regularized one.
+    let (p, r) = (joined(&p), joined(&r));
+    let sum = evaluate(&call1("Expand", plus2(p.clone(), r.clone())));
+    let value = evaluate(&times(vec![
+      kernel.coefficient,
+      scale,
+      call1("Gamma", p.clone()),
+      call1("Gamma", r),
+      call(
+        "Hypergeometric1F1Regularized",
+        vec![p, sum, multiply(&kernel.rate, hi)],
+      ),
+    ]));
+    return Some(KernelIntegral::Value(value, conditions.written()));
+  }
   let value = evaluate(&times(vec![
     kernel.coefficient,
     make_rational(k.1, k.0),

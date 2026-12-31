@@ -7968,9 +7968,13 @@ fn generate_svg(
   let look = AxesLook::from_options(options);
   // The frame is fitted to the axes exactly as they are drawn below — the
   // same ticks and label size — so wide or large tick labels stay inside.
+  // An explicit `ImagePadding` is the room the tick and axis labels get, as
+  // in `Graphics3D`: the scene fills the region inside it rather than
+  // shrinking until its labels fit there too.
+  let explicit_padding = image_padding.is_some();
   let axes_extent =
     |(scale, scale_y): (f64, f64), cx: f64, cy: f64| -> Option<AxesExtent> {
-      show_axes.then(|| {
+      (show_axes && !explicit_padding).then(|| {
         let to_svg = |px: f64, py: f64| {
           (cx + (px - p_cx) * scale, cy - (py - p_cy) * scale_y)
         };
@@ -8003,10 +8007,12 @@ fn generate_svg(
     svg_height = svg_height.saturating_sub(pad_h).max(1);
   }
   // An explicit `AspectRatio -> r` stretches the projected box of an unboxed
-  // plot to the picture's shape, as in `Graphics3D` (unless a `ViewAngle`
-  // fixes the scale instead).
-  let stretch =
-    !show_box && aspect_ratio.is_some() && view_angle_option(options).is_none();
+  // plot, or of any plot inside an explicit `ImagePadding`, to the
+  // picture's shape, as in `Graphics3D` (unless a `ViewAngle` fixes the
+  // scale instead).
+  let stretch = (!show_box || explicit_padding)
+    && aspect_ratio.is_some()
+    && view_angle_option(options).is_none();
   let ((scale, scale_y), mut cx, mut cy, w, h) = fit_3d_frame(
     svg_width,
     (!auto_height || full_width).then_some(svg_height),
@@ -25443,8 +25449,14 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // of a picture of that shape: Wolfram's snapshots of a Demonstration's
   // boxed `SphericalPlot3D` at `AspectRatio -> 1` show a tall, narrow body in
   // a tall, narrow box and a flat one in a flat box.
+  // An explicit `ImagePadding` fixes the plot region, and the projected
+  // scene fills it whether or not its box is drawn, as a 2-D plot fills
+  // the region inside its padding: Wolfram's snapshot of a Demonstration's
+  // boxed `Plot3D` with `BoxRatios -> {1.8, 1, 1}`, `AspectRatio -> 0.4`,
+  // `ImageSize -> 580` and `ImagePadding -> {{60, 20}, {60, 40}}` draws
+  // the 1.8 : 1 front face of the box about 4.5 times as wide as tall.
   let stretch = aspect_ratio.is_some()
-    && (aspect_full || !show_box)
+    && (aspect_full || !show_box || explicit_padding)
     && view_angle.is_none()
     && !spherical_region
     && !perspective;
