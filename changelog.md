@@ -2,6 +2,8 @@
 
 # Unreleased
 
+- Woxi Studio shows `\[ImaginaryI]`, `\[ExponentialE]` and the typeset
+    differentials in code cells by name, where it used to draw a blank box.
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)
