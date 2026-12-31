@@ -616,10 +616,11 @@ fn image_constructor_base(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
-  // `Image[Graphics[…]]` is the rasterized graphic; options such as
-  // `ImageSize` only affect how it is displayed, not its pixel data.
-  // An explicit `ImageSize -> {w, h}` pins both dimensions, so the graphic
-  // is laid out at exactly that pixel size.
+  // `Image[Graphics[…]]` is the rasterized graphic. An `ImageSize` given to
+  // `Image` is the size the graphic is laid out at — its text and point
+  // sizes stay true to that size, as in Wolfram's notebook (a 500-point
+  // banner with 12-point labels is a 500-pixel-wide raster with 12-pixel
+  // labels, not a 360-pixel one blown up).
   #[cfg(not(target_arch = "wasm32"))]
   {
     let graphics_call = match &args[0] {
@@ -636,7 +637,9 @@ fn image_constructor_base(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => None,
     };
     if let Some(call) = graphics_call {
-      if let Some(size) = pixel_size_option(&args[opt_start..])
+      if let Some(size) = option_value(&args[opt_start..], "ImageSize")
+        .filter(|v| !matches!(v, Expr::Identifier(n) if n == "Automatic"))
+        .cloned()
         && let Expr::FunctionCall { name, args: gargs } = &call
       {
         let mut gargs: Vec<Expr> = gargs
@@ -16038,30 +16041,6 @@ pub(crate) fn coerce_graphics_to_image(expr: &Expr) -> Option<Expr> {
   }
 }
 
-/// The `ImageSize -> {w, h}` option among `opts` when it names an explicit
-/// positive integer pixel size (a scalar width leaves the height to the
-/// graphic's aspect ratio, which only affects display).
-#[cfg(not(target_arch = "wasm32"))]
-fn pixel_size_option(opts: &[Expr]) -> Option<Expr> {
-  opts.iter().find_map(|opt| match opt {
-    Expr::Rule {
-      pattern,
-      replacement,
-    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ImageSize") => {
-      match replacement.as_ref() {
-        Expr::List(dims)
-          if dims.len() == 2
-            && dims.iter().all(|d| matches!(d, Expr::Integer(n) if *n > 0)) =>
-        {
-          Some(replacement.as_ref().clone())
-        }
-        _ => None,
-      }
-    }
-    _ => None,
-  })
-}
-
 /// Rasterize[expr] or Rasterize[expr, ImageResolution -> n]
 /// Converts a Graphics, Grid, or other visual expression to a raster image.
 #[cfg(not(target_arch = "wasm32"))]
@@ -16187,6 +16166,18 @@ fn rasterize_on_white(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
   }
 
+  // `Background -> None` (or `Transparent`) given to Rasterize, or a
+  // graphic drawn on a `Transparent` background, leaves the uncovered
+  // pixels clear: the image gets an alpha channel.
+  let transparent = match option_value(&args[1..], "Background") {
+    Some(bg) => is_clear_background(bg),
+    None => graphics_call_options(&args[0])
+      .and_then(|opts| option_value(opts, "Background"))
+      .is_some_and(
+        |bg| matches!(bg, Expr::Identifier(n) if n == "Transparent"),
+      ),
+  };
+
   // Get SVG string from the expression
   let graphics = graphics_svg(&args[0]);
   // A styled graphic (`Style[Graphics[…], Antialiasing -> True]`) is still a
@@ -16248,6 +16239,7 @@ fn rasterize_on_white(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Some((w, Some(h))),
         RasterFit::Natural,
         None,
+        transparent,
       )
     }
     // Without a RasterSize, typeset content keeps its natural size too,
@@ -16256,10 +16248,41 @@ fn rasterize_on_white(args: &[Expr]) -> Result<Expr, InterpreterError> {
     (None, Some((w, h))) if !is_graphics => {
       let scale = dpi / 72.0;
       let canvas = (w as f64 / scale, h.map(|h| h as f64 / scale));
-      rasterize_svg_with(&svg_str, dpi, None, RasterFit::Stretch, Some(canvas))
+      rasterize_svg_with(
+        &svg_str,
+        dpi,
+        None,
+        RasterFit::Stretch,
+        Some(canvas),
+        transparent,
+      )
     }
-    (None, Some(size)) => rasterize_svg_fit(&svg_str, dpi, size),
-    _ => rasterize_svg_to(&svg_str, dpi, raster_size),
+    (None, Some(size)) => rasterize_svg_fit(&svg_str, dpi, size, transparent),
+    _ => rasterize_svg_to(&svg_str, dpi, raster_size, transparent),
+  }
+}
+
+/// `None` or `Transparent`: a background that paints nothing.
+#[cfg(not(target_arch = "wasm32"))]
+fn is_clear_background(bg: &Expr) -> bool {
+  matches!(bg, Expr::Identifier(n) if n == "None" || n == "Transparent")
+}
+
+/// The arguments of a two-dimensional `Graphics[…]`, whether still a call
+/// or already rendered with its symbolic form kept.
+#[cfg(not(target_arch = "wasm32"))]
+fn graphics_call_options(expr: &Expr) -> Option<&[Expr]> {
+  let call = match expr {
+    Expr::Graphics {
+      structure: Some(s),
+      is_3d: false,
+      ..
+    } => s.as_ref(),
+    other => other,
+  };
+  match call {
+    Expr::FunctionCall { name, args } if name == "Graphics" => Some(args),
+    _ => None,
   }
 }
 
@@ -16284,11 +16307,19 @@ fn rasterize_svg_fit(
   svg_str: &str,
   dpi: f64,
   (w, h): (u32, Option<u32>),
+  transparent: bool,
 ) -> Result<Expr, InterpreterError> {
   let Some(h) = h else {
-    return rasterize_svg_to(svg_str, dpi, Some((w, None)));
+    return rasterize_svg_to(svg_str, dpi, Some((w, None)), transparent);
   };
-  rasterize_svg_with(svg_str, dpi, Some((w, Some(h))), RasterFit::Contain, None)
+  rasterize_svg_with(
+    svg_str,
+    dpi,
+    Some((w, Some(h))),
+    RasterFit::Contain,
+    None,
+    transparent,
+  )
 }
 
 /// Rasterize an SVG string to an Expr::Image at the given DPI.
@@ -16297,7 +16328,7 @@ pub fn rasterize_svg(
   svg_str: &str,
   dpi: f64,
 ) -> Result<Expr, InterpreterError> {
-  rasterize_svg_to(svg_str, dpi, None)
+  rasterize_svg_to(svg_str, dpi, None, false)
 }
 
 /// [`rasterize_svg`] at an explicit pixel size: `(w, None)` scales the
@@ -16308,15 +16339,24 @@ fn rasterize_svg_to(
   svg_str: &str,
   dpi: f64,
   raster_size: Option<(u32, Option<u32>)>,
+  transparent: bool,
 ) -> Result<Expr, InterpreterError> {
-  rasterize_svg_with(svg_str, dpi, raster_size, RasterFit::Stretch, None)
+  rasterize_svg_with(
+    svg_str,
+    dpi,
+    raster_size,
+    RasterFit::Stretch,
+    None,
+    transparent,
+  )
 }
 
 /// [`rasterize_svg_to`], where `fit` decides how the drawing is placed in
 /// a `(w, Some(h))` raster. A `canvas` of `(w, h)` printer's points (`h`
 /// defaulting to the drawing's height) places the drawing unscaled at the
 /// center of a canvas of that size, cropping what overflows; the canvas is
-/// what gets rasterized.
+/// what gets rasterized. A `transparent` raster starts out clear instead of
+/// white and keeps its coverage as an alpha channel.
 #[cfg(not(target_arch = "wasm32"))]
 fn rasterize_svg_with(
   svg_str: &str,
@@ -16324,6 +16364,7 @@ fn rasterize_svg_with(
   raster_size: Option<(u32, Option<u32>)>,
   fit: RasterFit,
   canvas: Option<(f64, Option<f64>)>,
+  transparent: bool,
 ) -> Result<Expr, InterpreterError> {
   use std::sync::Arc as StdArc;
 
@@ -16388,14 +16429,17 @@ fn rasterize_svg_with(
   // wolframscript (`ImageResolution -> -1` is a 1×1 image).
   let (pix_w, pix_h) = (pix_w.max(1), pix_h.max(1));
 
-  // Create pixmap and fill with white background
+  // Create pixmap and fill with white background (a transparent one
+  // starts out clear).
   let mut pixmap =
     resvg::tiny_skia::Pixmap::new(pix_w, pix_h).ok_or_else(|| {
       InterpreterError::EvaluationError(
         "Rasterize: failed to create pixel buffer".into(),
       )
     })?;
-  pixmap.fill(resvg::tiny_skia::Color::WHITE);
+  if !transparent {
+    pixmap.fill(resvg::tiny_skia::Color::WHITE);
+  }
 
   // Render SVG into pixmap
   // A fitted drawing is centered in the leftover space.
@@ -16410,6 +16454,37 @@ fn rasterize_svg_with(
   .post_scale(scale_x as f32, scale_y as f32)
   .post_translate(dx as f32, dy as f32);
   resvg::render(&tree, transform, &mut pixmap.as_mut());
+
+  // On a transparent background the coverage is kept as an alpha channel;
+  // the pixmap holds premultiplied colors, which are divided back out.
+  if transparent {
+    let data: Vec<f64> = pixmap
+      .data()
+      .as_chunks::<4>()
+      .0
+      .iter()
+      .flat_map(|px| {
+        let a = px[3] as f64 / 255.0;
+        let color = |v: u8| {
+          if a > 0.0 {
+            ((v as f64 / 255.0) / a).min(1.0)
+          } else {
+            0.0
+          }
+        };
+        [color(px[0]), color(px[1]), color(px[2]), a]
+      })
+      .collect();
+    return Ok(Expr::Image {
+      color_space: Some("RGB"),
+      display_size: None,
+      width: pix_w,
+      height: pix_h,
+      channels: 4,
+      data: Arc::new(data),
+      image_type: ImageType::Byte,
+    });
+  }
 
   // The drawing sits on an opaque white background, so the alpha channel
   // carries nothing: like Wolfram's Rasterize the result is an RGB image.

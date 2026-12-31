@@ -7825,6 +7825,13 @@ display's scale), and `SetAlphaChannel[Graphics[…], mask]` is rasterized the
 same way. Woxi rasterizes at the requested size. **Not reproducible** across
 machines (compare "HighlightImage returns the image at its own size").
 
+### Height of a wide graphic laid out at an `ImageSize`
+
+A notebook stores `Image[Graphics[{…, Rectangle[{0, 0}, {24, 2}], …}],
+ImageSize -> 500]` as a 500 × 60 raster; Woxi's is 500 × 61, its graphic
+padding being a fraction of a point taller. The width, and with it the
+size of the graphic's text, agree.
+
 ### Chart functions: symbolic primitives
 
 `PieChart`, `BarChart` and friends return `Graphics[{…}]`, but only some
