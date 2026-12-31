@@ -81,7 +81,10 @@ pub fn dispatch_boolean_functions(
     // A bare BooleanMinterms[spec] / BooleanMaxterms[spec] is the inert
     // representation of a Boolean function; its spec is a list.
     "BooleanMinterms" | "BooleanMaxterms" if args.len() == 1 => {
-      if !matches!(&args[0], Expr::List(_)) {
+      // (Vectors of exponents may still get their variables.)
+      if !matches!(&args[0], Expr::List(rows) if !rows.is_empty()
+        && rows.iter().all(|r| matches!(r, Expr::List(_))))
+      {
         crate::emit_message(&crate::syntax::format_message_with_expr(
           &format!("{name}::bspec: "),
           &unevaluated(name, args),

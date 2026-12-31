@@ -291,6 +291,47 @@ impl Integrand {
     )))
   }
 
+  /// The same for an order that is no number, with the regularized function.
+  fn of_symbolic_order(&self) -> Option<Expr> {
+    if try_eval_to_f64(&self.order).is_some()
+      || as_integer(&self.power).is_none_or(|m| m < 0)
+      || !crate::functions::predicate_ast::is_numeric_q(&self.slope)
+    {
+      return None;
+    }
+    let degree = add(&add(&self.power, &self.order), &int(1));
+    let n = &self.order;
+    // `(1 + n)/2`, but `1 + n/2`.
+    let half = |k: i128| {
+      let whole = eval(&div2(add(&degree, &int(k)), int(2)));
+      let split = ev("Expand", vec![whole.clone()]);
+      let halves =
+        crate::functions::polynomial_ast::collect_additive_terms(&split)
+          .iter()
+          .filter(|t| {
+            let (_, d) =
+              crate::functions::polynomial_ast::together::extract_num_den(t);
+            !matches!(d, Expr::Integer(1))
+          })
+          .count();
+      if halves < 2 { split } else { whole }
+    };
+    Some(eval(&times(vec![
+      pow2(int(2), eval(&minus2(int(-1), n.clone()))),
+      pow2(self.slope.clone(), n.clone()),
+      pow2(self.x.clone(), degree.clone()),
+      call1("Gamma", half(0)),
+      call(
+        "HypergeometricPFQRegularized",
+        vec![
+          Expr::List(vec![half(0)].into()),
+          Expr::List(vec![add(n, &int(1)), half(2)].into()),
+          self.quarter_square(),
+        ],
+      ),
+    ])))
+  }
+
   /// `x B[n, k x]^2`, and `BesselJ[1, k x]^2/x`.
   fn squared(&self) -> Option<Expr> {
     match self.power {
@@ -351,7 +392,9 @@ pub(crate) fn bessel_primitive(f: &Expr, var: &str) -> Option<Expr> {
   };
   let value = match value {
     Some(value) => value,
-    None if g.is_regular() => g.hypergeometric()?,
+    None if g.is_regular() => {
+      g.hypergeometric().or_else(|| g.of_symbolic_order())?
+    }
     None => return None,
   };
   Some(g.scaled(value))

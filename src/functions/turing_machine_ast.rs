@@ -270,39 +270,78 @@ fn parse_rule(expr: &Expr) -> Option<MachineRule> {
   if explicit {
     return Some(MachineRule::Rules(expr.clone()));
   }
-  let (rule_num, num_states, num_colors) = parse_rule_spec(expr)?;
+  let (rule_num, num_states, num_colors, offsets) = parse_rule_spec(expr)?;
   Some(MachineRule::Numbered {
     rule_num,
-    transitions: decode_rule(rule_num, num_states, num_colors),
+    transitions: decode_rule(rule_num, num_states, num_colors, &offsets),
     num_states,
     num_colors,
   })
 }
 
-/// A numbered rule `n`, `{n}`, `{n, s}` or `{n, s, k}` as (n, s, k).
-fn parse_rule_spec(expr: &Expr) -> Option<(u64, usize, usize)> {
+/// A numbered rule `n`, `{n}`, `{n, s}`, `{n, s, k}` or `{n, s, k, r}` as
+/// (n, s, k, offsets): the head moves by up to `r` cells.
+fn parse_rule_spec(expr: &Expr) -> Option<(u64, usize, usize, Vec<i32>)> {
   let int = |e: &Expr| match e {
     Expr::Integer(n) => u64::try_from(*n).ok(),
     _ => None,
   };
+  let by_one = || vec![-1, 1];
   let parsed = match expr {
     Expr::List(items) => {
+      if let [n, s, k, range] = &items[..]
+        && let (Some(n), Some(s), Some(k)) = (int(n), int(s), int(k))
+      {
+        let offsets: Vec<i32> = match range {
+          Expr::Integer(r @ 1..=1000) => {
+            let r = *r as i32;
+            (-r..=r).filter(|o| *o != 0).collect()
+          }
+          // (Tapes of several dimensions are not run.)
+          Expr::Integer(0..) => return None,
+          Expr::List(ranges)
+            if !ranges.is_empty()
+              && (ranges.iter().all(|r| matches!(r, Expr::Integer(0..)))
+                || ranges.iter().all(|r| matches!(r, Expr::List(_)))) =>
+          {
+            return None;
+          }
+          _ => {
+            crate::emit_message(&crate::syntax::format_message_slots(
+              "TuringMachine::rspec: Position 4 in rule specification {} \
+               must be a non-negative integer, a nonempty list of \
+               non-negative integers or a nonempty list of offsets. In the \
+               latter case, each offset must be a nonempty list of integers \
+               and all offsets must have the same length.",
+              &[expr],
+            ));
+            return None;
+          }
+        };
+        return Some((n, s as usize, k as usize, offsets));
+      }
       let ns: Option<Vec<u64>> = items.iter().map(int).collect();
       match ns.as_deref() {
-        Some([n]) => Some((*n, 2, 2)),
-        Some([n, s]) => Some((*n, *s as usize, 2)),
-        Some([n, s, k]) => Some((*n, *s as usize, *k as usize)),
-        // `{n, s, k, r}` (neighborhood) is a valid form Woxi does not run.
-        _ if items.len() == 4
-          && items[..3].iter().all(|e| int(e).is_some()) =>
-        {
-          return None;
-        }
+        Some([n]) => Some((*n, 2, 2, by_one())),
+        Some([n, s]) => Some((*n, *s as usize, 2, by_one())),
+        Some([n, s, k]) => Some((*n, *s as usize, *k as usize, by_one())),
         _ => None,
       }
     }
-    other => int(other).map(|n| (n, 2, 2)),
+    other => int(other).map(|n| (n, 2, 2, by_one())),
   };
+  let number = match expr {
+    Expr::List(items) if (1..=4).contains(&items.len()) => &items[0],
+    other => other,
+  };
+  if parsed.is_none() && matches!(number, Expr::Integer(..0)) {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "TuringMachine::rneg: The specified rule number {} should be \
+       non-negative.",
+      &[number],
+    ));
+    return None;
+  }
   if parsed.is_none() {
     crate::emit_message(&crate::syntax::format_message_pieces(&[
 crate::syntax::MessagePiece::Text("TuringMachine::nspec: The rule specification ".to_string()),
@@ -363,7 +402,7 @@ fn head_displacement(init: &Expr) -> i64 {
 }
 
 /// Transition output: (new_state, new_color, direction)
-/// direction: -1 (left) or +1 (right)
+/// direction: by how many cells the head moves
 struct Transition {
   new_state: usize,
   new_color: u8,
@@ -376,8 +415,10 @@ fn decode_rule(
   rule_num: u64,
   num_states: usize,
   num_colors: usize,
+  offsets: &[i32],
 ) -> Vec<Transition> {
-  let base = (2 * num_states * num_colors) as u64;
+  let moves = offsets.len() as u64;
+  let base = moves * (num_states * num_colors) as u64;
   let num_transitions = num_states * num_colors;
   let mut transitions = Vec::with_capacity(num_transitions);
   let mut n = rule_num;
@@ -386,11 +427,10 @@ fn decode_rule(
     let digit = if base > 0 { n % base } else { 0 };
     n /= if base > 0 { base } else { 1 };
 
-    let dir_bit = digit % 2;
-    let new_color = ((digit / 2) % num_colors as u64) as u8;
+    let direction = offsets[(digit % moves) as usize];
+    let new_color = ((digit / moves) % num_colors as u64) as u8;
     let new_state =
-      ((digit / (2 * num_colors as u64)) % num_states as u64) as usize + 1;
-    let direction = if dir_bit == 1 { 1 } else { -1 };
+      ((digit / (moves * num_colors as u64)) % num_states as u64) as usize + 1;
 
     transitions.push(Transition {
       new_state,

@@ -631,8 +631,10 @@ woxi eval 'ToString[FullForm[-2 I x]]'
 Wolfram multiplies all numeric factors of a product into one coefficient,
 complex ones included; Woxi keeps the real coefficient and the imaginary
 unit apart whenever a symbolic factor is present (`-I` alone is
-`Complex[0, -1]` in both). The printed form agrees, but `Length`, `Part` and
-patterns see three factors instead of two. Held printing compensates: a held
+`Complex[0, -1]` in both). The printed form agrees, and `Length`, `Part`,
+`Map`, `Apply` and patterns read the two numbers as one; `FullForm` shows
+them apart, and deeper levels (`Map[f, 2 I x + y, {2}]`) and
+`ReplacePart[2 I x, 1 -> z]` see them so. Held printing compensates: a held
 `Times[-1, I, x]` prints `-I*x` (Wolfram brackets the literal call as
 `-(I*x)`) because in Woxi it is also the evaluated form of `-I x`.
 
@@ -2495,17 +2497,6 @@ woxi eval 'Integrate[2 (1 + 3 x)^(-1/2), {x, 0, t}]'
 ```
 
 Woxi returns `F[t] - F[0]` unconditionally and does not collect it.
-
-### A definite integral across a branch-cut step keeps the stepping form
-
-```sh
-wolframscript -code 'Integrate[Sec[x], {x, -1, 1}]'   # 2*ArcTanh[Sin[1]]
-woxi eval 'Integrate[Sec[x], {x, -1, 1}]'             # I*Pi + 2*ArcCoth[Sin[1]]
-```
-
-The antiderivative `ArcCoth[Sin[x]]` steps by `-I Pi` at `x = 0`, and Woxi
-takes that step out, so the value is right; wolframscript then rewrites
-`ArcCoth[y] + I Pi/2` (for `0 < y < 1`) as `ArcTanh[y]`, which Woxi does not.
 
 ### A divergent integral of `Abs[u]` is sometimes `Infinity`
 
@@ -14557,11 +14548,6 @@ where only the last digit differs).
   is `2*Pi + 14*Sin[Pi/14]*Sin[Pi/7]` in wolframscript and
   `2*Pi + 7*Cos[Pi/14] - 7*Cos[(3*Pi)/14]` in Woxi (equal values, same leaf
   count class).
-- **Definite integrals keep the grouping of the antiderivative**:
-  `Integrate[(1 + a z^2)/Sqrt[1 - z^2], {z, 0, 1}]` is `((2 + a)*Pi)/4` in
-  wolframscript, whose antiderivative collects `(2 + a)*ArcTan[…]`; Woxi
-  integrates term by term (`a*(… + ArcSin[z]/2) + ArcSin[z]`) and gives
-  `Pi/2 + (a*Pi)/4`.
 - **`ToString` of a string with embedded boxes**: `ToString[s]` with
   `s = ToString[a^2 + b, TraditionalForm]` typesets the boxes into 2D
   OutputForm text in wolframscript (`" 2\na  + b"`); Woxi returns the box
@@ -17126,3 +17112,602 @@ Found with seed 1115:
 - `FourierCoefficient` and `FourierSeries` are linear in what they leave
   unevaluated.
 - `Likelihood` with symbolic data is a single `Piecewise`.
+
+Found with seed 1116:
+
+- Constants iterate: `Table[Pi, {Pi, 0, 3}]` is `{0, 1, 2, 3}`, and likewise
+  with `E`, `I` and `Degree` and in `Do`, `Sum` and `Product`.
+- Neither of `f[{a, ___}]` and `f[{_, _}]` is more specific, so the order of
+  the definitions decides.
+- `Integrate[x^3 AiryAi[x], x]` and `Integrate[x AiryAiPrime[x], x]` are
+  written with `HypergeometricPFQ`.
+- `Integrate[x/(x^6 + 2), x]` is written with radicals instead of `RootSum`,
+  and `Integrate[x/(x^8 - 1), x]` with `ArcTan[x^(-2)]`.
+- `Integrate[ArcTan[2, x], x]` is `x*ArcTan[x/2] - Log[4 + x^2]`.
+- `SurvivalFunction` and `HazardFunction` of `ProductDistribution` with
+  components of limited support, and of `DirichletDistribution`.
+- `Solve[(1 + y)^(3/2) == c, y]` lists three solutions, and
+  `Solve[y^(3/2) == -8, y]` gives `-2 + (2*I)*Sqrt[3]`.
+- `Solve` reports `Solve::nsmet` for every equation it leaves, such as
+  `Sin[x] + x == Exp[x]`, and `Solve::ratnz` for inexact systems over the
+  integers.
+- `Simplify[1/a == 1/b]` is `b^(-1) == a^(-1)`, `Simplify[1/a + 1/b == c]` is
+  `c == a^(-1) + b^(-1)` and `Simplify[1/a < -1/b]` is `a*b*(a + b) < 0`.
+- Rows and columns of `BlockDiagonalMatrix` are sparse arrays.
+- `CoefficientRules[x^2 + y, {x, y^2}]` keeps the exponents of `y^2`.
+- `AsymptoticLess[x^a, 1/x, x -> Infinity]` is
+  `ConditionalExpression[False, a > -1]`.
+- `Product[k/2, {k, 1, n, k}]` is written with `Gamma` and `Sinh`.
+- `FactorSquareFree` of polynomials with machine numbers takes out the
+  leading coefficient.
+- `DSolve[{y'[m] == y[x], y[0] == 7}, y[x], x]` reports `DSolve::litarg`.
+- `FullSimplify[Gamma[x + 1] == x Gamma[x]]` is `True`, and equations keep
+  their terms positive on both sides: `FullSimplify[1/a - 1/b == c]` is
+  `b^(-1) + c == a^(-1)`.
+
+Found with seed 1117:
+
+- `LinearSolve[m]` and `LinearSolve[m, {}]` give a `LinearSolveFunction`.
+- `Thread::tdlen` for a sparse array and a list of other length is reported
+  once, and a sum of two sparse arrays of different dimensions is computed
+  instead of reported.
+- `GraphEmbedding` with `"CircularEmbedding"` puts two vertices at
+  `{1., 0.}` and `{-1., 0.}`.
+- The last digit of `RealDigits` of machine numbers in bases such as 5 and 8.
+- `Integrate[Sin[x^(-3)], x]`, `Integrate[Cos[x^(-3)], x]` and higher powers
+  are written with `Gamma`.
+- `Integrate[1/((x - 1)^2 (x + 1)), x]` has `Log[-1 + x]`, and
+  `Integrate[1/(x^3 + 2)^2, x]` radicals instead of `RootSum`.
+- `Integrate[1/((1 + x^2)^2 Sqrt[1 - x^2]), x]` is over a common denominator.
+- `Integrate[InverseGudermannian[x], x]` is written with `PolyLog`.
+- `LogLikelihood` of `ParetoDistribution`, of
+  `InverseGaussianDistribution` and the order of the terms for
+  `MaxwellDistribution` and `LogNormalDistribution`.
+- `HazardFunction` of `NegativeMultinomialDistribution` and
+  `MultivariatePoissonDistribution` at the origin.
+- `BooleanCountingFunction[{1, 2}, {a, b, c}]` has four terms.
+- `NSolve` with machine numbers in equations and inequalities reports
+  `NSolve::ratnz`.
+- `FoldPair` reports `FoldPair::pair` for functions giving no pair.
+- `SolveAlways[a Sin[x] == 0, x]` also gives `Sin[x] -> 0`.
+- `DSolve[{y'[x] == Csc[x] y[x]^2, y[0] == 1}, y[x], x]` is `{}` with
+  `DSolve::bvnul`.
+- `Activate[Inactive[Integrate, Integrate][x^12, x]]` integrates.
+
+Found with seed 1118:
+
+- `Solve[Sqrt[a x + 2] == x, x]` keeps both roots with `Solve::nongen`.
+- `Hypergeometric2F1[1, 1, 5, x]`, `Hypergeometric2F1[2, 2, 4, x]` and the
+  signs of similar closed forms.
+- Definite integrals with symbolic bounds are a `ConditionalExpression`.
+- `IntegerPart`, `Floor` and `Round` of numbers of low precision use their
+  guard digits: `Floor[N[Pi, 9]*10^25]`.
+- `HilbertCurve` beyond order 10.
+- `Fibonacci` and `LucasL` of inexact order with a symbol or a complex
+  number.
+- `Arg[(2 + 2 I) x]` is `Arg[(1 + I) x]`, and `Arg[BesselJ[0, I]]` is `0`.
+- `CDF[LaplaceDistribution[2, 1], 3]` is `(2 - E^(-1))/2`.
+- `TrigReduce[Sinh[2 + x]]` and `TrigReduce[Sinh[1 + Log[2]]]` have powers of
+  `E`.
+- `Rescale[x, {a, a}]` names `ComplexInfinity` in `Infinity::indet`, and
+  `Rescale[5, {Pi, Pi}]` is `ComplexInfinity`.
+- `Simplify[x Pi + x Pi^2]` is `Pi*(1 + Pi)*x`: sums in constants are
+  factored only where they are the whole expression.
+- `Limit[a, x -> 2, 5]` is `a`.
+- `Reduce[x^10 + y^I == 1, x, Integers]` reports `Reduce::nddc`.
+- `Expectation[x y, Distributed[{x, y}, BinormalDistribution[1/3]]]`.
+- `Solve` over the integers with the unknowns in the modulus of `Mod`.
+- `Solve[x^2 == 2, y, Modulus -> 7]` reports `Solve::fdimc`.
+- `Median` of a `MixtureDistribution`.
+- `DirichletConvolve[n, 1, 3, m]` with a number as variable.
+- `BooleanMaxterms[{{1, 1, 1}}]` is a `BooleanFunction`.
+- `KnotData` for `"Genus"` and the other invariants.
+- `DiscreteRatio[f[n], f[n]]` shifts `f[n]`.
+- `DSolve[y'[x] == 1, y[x, x], x]` reports `DSolve::ivar2`.
+- `StringEndsQ[BioSequence["DNA", "TGA"], n]` is `False`.
+- `DayCount[{2024, 1, 1/2}, {2024, 1, 5}]` and `DayMatchQ` with text that is
+  no date.
+- `Integrate[Gudermannian[x], x]`, `Integrate[x/(x^12 + 4)^2, x]`.
+- `RSolve` of order 12, and `Exception` as an operator.
+- `Apart[1/(n (1 + n)) + 1/n^Pi, n]` and `Apart[n^Pi/(n (1 + n)), n]` split
+  the fractions.
+
+Found with seed 1119:
+
+- `DSolve` of linear systems with conditions at other points than 0 writes the
+  solution differently, and with too few conditions it keeps `C[2]` only.
+- `FindMinimum[(x - 1)^2, {x, a}]` reports `::fmgz`, `FindMinimum[{a x^2,
+  x > 1}, x]` `::nrnum`, and constrained minima are slightly off the border
+  (`1.000000013282579`).
+- `ArcTan[I, 2]` is `Pi - I*ArcTanh[2]`.
+- `Reduce[x > Pi, m, Integers]` takes the parameter for an integer, too.
+- `EdgeList` of an invalid `Graph` shows the call as it was written.
+- `AngleBisector` with symbolic coordinates uses `Sqrt[(1 - a)^2]`.
+- `Cancel[(x^2 - 2)/(x - Sqrt[3]), Extension -> Sqrt[2]]` stays unevaluated.
+- `Tabular[5]` and `Tabular[<|"x" -> {1, 2, 3}|>]` report `::ndata` and
+  `::rlist`.
+- `HarmonicNumber[Infinity, -2]` shows the sum of infinities it comes from.
+- `Sum[HarmonicNumber[k], {k, a, m}]` and `Sum[HarmonicNumber[k, 2], {k, 2,
+  m}]` have closed forms.
+- `Sum[1/n^2, {n, 0, Infinity}]` stays unevaluated after one `Power::infy`;
+  `Sum[1/(n - 3)^2, {n, 0, Infinity}]` is `ComplexInfinity`.
+- `GroupOrder[CyclicGroup[5, 5]]` also reports `CyclicGroup::grep`, which has
+  no text.
+- `MeanDegreeConnectivity[g, "In"]` and `"Out"`.
+- `TriangleCenter` and `Area` of a `Triangle` with lists for coordinates.
+- `Max[Abs[2, 2], Abs[1, 1]]` reports `Max::nord2`.
+- `Series[Sqrt[x^2 - 2 x + 1], {x, 1, 2}]` has the coefficient
+  `Sqrt[(-1 + x)^2]/(-1 + x)`.
+- `ToString[Subscript[x, 2, 1]]` and `ToString[OutputForm[f'''[x]]]` are
+  written over two lines.
+- `HazardFunction` of a `NegativeMultinomialDistribution`.
+- `MandelbrotSetIterationCount[3 + 4 I, x]` is 0 after
+  `CompiledFunction::cfsa`.
+- `Factor[x^(-1.5) + 3 x^2 + 3 x + 1]` takes the power out.
+- `Sqrt[2]/Sqrt[25 - 12 Sqrt[2]]` is `Sqrt[2/(25 - 12*Sqrt[2])]`.
+- `Integrate[Tanh[x + 1]^3, x]`, `Integrate[Tan[a x]^3, x]`,
+  `Integrate[2 (3 - 2 z)^3, z]`, `Integrate[(1 - z)^2/7, z]` and
+  `Integrate[3/(1 - z)^2, z]` are written differently.
+- `TrigFactor[Cosh[x]^2 - Sinh[y]^2]` is `(2 + Cosh[2*x] - Cosh[2*y])/2`.
+- `Solve[y == f[x], {x, y}]` reports `::ifun`, and `Solve[{y == f[x], x == 2},
+  {x, y}]` also `::incnst`.
+- `NSolve[{x + y == 2, x - Cos[x] == 1}, {x, y}]` finds complex solutions.
+- `Solve` writes `(-5*(-1 + E))/(E*(1 + E))` for `(-5*(-1 + E))/(E + E^2)`.
+- `PolynomialReduce` with a `MonomialOrder`.
+- `Simplify[(a + b)^2 == a^2 + b^2]`, `Dt` with respect to a number, messages
+  of `FindFit`, `EventSeries` and `KnotData`, `AsymptoticLess` in several
+  variables, and `CDF[BetaBinomialDistribution[a, b, n]]` as a pure function.
+
+Found with seed 1120:
+
+- `Rationalize[x, dx]` with a `dx` about as large as `x`: `Rationalize[0.142857,
+  0.142857]` is `1/7`, `Rationalize[0.35, 0.35]` is `0`.
+- `PiecewiseExpand` combines the pieces of all parts of a list or a sum:
+  `PiecewiseExpand[{Ramp[x], 5}]` is `Piecewise[{{{0, 5}, x < 0}}, {x, 5}]`.
+- `Piecewise[{{Undefined, x > 1}}, 2]` is `ConditionalExpression[2, x <= 1]`.
+- `Series` at a point on a branch cut gives a `Piecewise` by the sign of
+  `Im[x]`: `Series[Log[x], {x, -1, 1}]`.
+- `Series[E^x, {x, 0, a}] + Series[Sin[x], {x, -1, 3}]` keeps both terms.
+- `Insphere` of triangles with irrational sides writes the radicals
+  differently.
+- `SurvivalFunction[HotellingTSquareDistribution[p, m], x]` is written as
+  `1 - BetaRegularized[…]`.
+- `Area` of a polygon with a hole that crosses its border.
+- `InverseJacobiCD[-1, m]`, `Hyperfactorial[1/4]` and `AppellF1` at `Infinity`.
+- `PolyGamma[nu, z]` of a fractional order for negative and complex `z`,
+  complex `nu`, and more than machine precision.
+- `ArcCos[Cos[-7 + 2*I]]` is `(7 - 2*I) - 2*Pi`, and `ArcCosh[Cosh[-1 +
+  5*I]]` likewise.
+- `InverseLaplaceTransform[E^(-2/s)/Sqrt[s], s, t]` is a `Cosh`.
+- `Together` with machine numbers takes the leading coefficient out.
+- `Integrate[Sec[x], {x, 0, Pi/4}]` is `-1/2*Log[3 - 2*Sqrt[2]]`, and
+  `Integrate[Sech[x], {x, 0, 1}]` is `(Pi - 2*ArcCot[Sinh[1]])/2`.
+- `Integrate[(x + 1) (x^2 + 2 x)^a, x]` stays unevaluated.
+- `Solve[{x + y == 10, x >= 0, y >= 0}, x, Integers]` lists the values under
+  conditions on `y`; `Solve[x, False, x, Integers]` shows its variables as
+  written.
+- `ComplexExpand[Re[Sqrt[x]]]` is `(x^2)^(1/4)*Cos[Arg[x]/2]`.
+- `NMaximize[-(x - 1)^(2/3), x]` reports `::nrnum` where the function is
+  complex.
+- `DSolveValue` with `y'[1/2]` among the equations reports `::bvnul`.
+- `DirichletConvolve` with a number that is no integer reports
+  `DivisorSum::exact`, and `BaseForm[0, -3]` inside of a message
+  `BaseForm::intpm`.
+- `Inverse[{{1, 2}, {3, 3}}, Modulus -> 12]` names `2/3` in `::nmod`.
+- `D[Limit[Sin[x], {x, 4, 10}], x]` stays unevaluated.
+- `x*Sqrt[2, 2]` keeps `x` in front.
+
+Found with seed 1121:
+
+- `CenteredInterval` stays as it is; wolframscript stores the center and the
+  radius as scaled integers (`CenteredInterval[{{5, 0, 0, -30}, 63}]`).
+- `SinDegrees[x + I]` is `I*Sinh[Pi/180 - I/180*Pi*x]`; the integrals of
+  `TanDegrees` and `SecDegrees` are written differently.
+- `Simplify[4 Sqrt[2] - 8 Sqrt[31]]` takes the 4 out.
+- `Series[(Sin[x] - x)/x^3, x -> 0]` has one order more.
+- `Maximize[1/x, x, Integers]` is `{Infinity, {x -> 0}}` after `::natt`.
+- `LaplaceTransform[Cosh[a t], t, Sqrt[2]/x]` simplifies the result.
+- `Solve` with a `Modulus` and parameters in the equations.
+- `Sum[(k + 1)/k, {k, 9, n}]` is one fraction, and `Sum[k (1/3)^k, {k, 2.5,
+  Infinity}]` is evaluated.
+- `Integrate[f, x, x]` simplifies the second integral.
+- `FactorSquareFree` with an `Extension` keeps the content.
+- `Accumulate[a <= b < c]` adds up the operators as well.
+- `EigenvectorCentrality` differs in the last digits.
+- `FindRoot` with inconsistent start values repeats `::scdims`.
+- `FullSimplify[(1 + Sin[t])^2 + Cos[t]^4]` keeps the square of the sum.
+- `DiscreteAsymptotic[2^n, 2^n, n -> Infinity]` reports `::optx`,
+  `NSum` of an unknown function `::nsnum`, and `MusicChord` with invalid
+  arguments `::passc` and `::pvinv2`.
+- `ConnectedComponents` starts a component at another vertex.
+- `Solve[Cos[t] == Sin[t + 2 Pi/5], t]` writes the solutions with `ArcTan`.
+
+Found with seed 1122:
+
+- `NumberFieldSignature` with a second argument, `FactorList` and
+  `FactorSquareFreeList` with `Trig -> True`, `Select` with `BitVectorMask`
+  or `All`, and `DifferenceDelta[Cos[x], {x, n}]` are not evaluated.
+- `Reduce[Conjugate[x] < 1, a, Reals]` keeps the condition on another
+  variable.
+- `DSolve` of `D[u[x, y], x, x] + D[u[x, y], y, y] == x` adds `x^3/6`.
+- `NMinimize[I x, x]` reports `::nrnum`, `Minimize[x, 2 > 3, x]` `::infeas`,
+  `Format[Expand[(a + b)^3], OutputForm, 10]` `::toobig`.
+- `Insphere` of a square, of `Triangle[]` and of a triangle of symbols.
+- `GeneratingFunction[1/(n - 1/2), n, x]` is written with `ArcTanh`,
+  `GeneratingFunction[1/(n (n + 1)), n, x]` is taken apart, and
+  `ContinuedFractionK[1, {k, a}]` has a closed form.
+- `SurvivalFunction[StudentTDistribution[3], 3/2]` is written with `ArcTan`.
+- `Integrate[Sec[x] - Cos[x], x]` is written with `ArcTanh`.
+- `PseudoInverse` of matrices with irrational numbers and `FunctionExpand` of
+  `ExpIntegralE[2, z]` are arranged differently.
+- `Solve[Sqrt[-1.5] == x, x]` prints a product with -1.
+- `HypergeometricU[1, 2, Infinity]` is `Indeterminate`.
+- `Simplify[Sign[x a], x < 0]` stays, while `Refine` takes the sign out.
+- `VertexComponent[{1 -> 2, 2 -> 3}, 3, {-1}]` names the list in its message.
+- A function with an invalid number of arguments in `Limit` is reported three
+  times, and the limit stays.
+- Products of incompatible sparse arrays multiply the entries by the array;
+  `DistanceMatrix` of points and numbers compares them as they are.
+- `AsymptoticIntegrate[Exp[Pi x], {t, 0, 1}, x -> 3]` has one order more.
+- `FindRoot::srect` for symbolic start values and
+  `ContinuousWaveletTransform::nvec`.
+
+Found with seed 1123:
+
+- `BooleanMaxterms` and `BooleanMinterms` without variables give a
+  `BooleanFunction`.
+- `Integrate[Sqrt[a - x^2], {x, 0, 1}]` has a condition on `a`, and
+  `Integrate[Sqrt[a - x], {x, 0, 1}]` takes the common factor out.
+- `CDF` of `HoytDistribution` is written with `MarcumQ`; `PDF` and `Variance`
+  of `EmpiricalDistribution` with symbols are evaluated further.
+- `Interpolation` of scattered points in two dimensions, `ClusteringTree`,
+  `FindShortestCurve` of an annulus and `Exception` with two arguments.
+- `Series` of `EllipticK` at the branch point.
+- `RSolve` of recurrences of degree 5 with symbols gives `Root` objects;
+  `RSolve::bvnul` and `NDSolveValue::noout` are not reported.
+- `Refresh` with an invalid second argument keeps the first one held, and
+  `PaddedForm::npad` is not reported.
+- `Solve[1.5 x^3 + a x == 1, x]` lists the roots in another order.
+- `D[Ramp[x, 9], x]` stays, as other calls with a wrong number of arguments.
+- `Integrate[Log[Tan[x]], {x, 2/3, Pi/2}]` has a closed form.
+- `ToString[Overscript[x, 2]]` sets the script above, and
+  `ToString[Series[Log[x], {x, a, 1}]]` puts parentheses around `-a + x`.
+- `MapIndexed` passes the rows of a sparse matrix as sparse arrays.
+- `Reduce` and `Solve` with a domain in the place of the variables.
+- `InverseZTransform[z/(z - 1)^8, z, n]` is a binomial coefficient.
+- The last guard digits of `N[2 x Pi, 20]`.
+
+Found with seed 1124:
+
+- `FindSequenceFunction` does not fit rational functions, and
+  `FindLinearRecurrence` of zeros differs.
+- `BooleanFunction[7, a]` and `ReverseSortBy[list, Most, Greater]`, whose ties
+  keep their order.
+- `Series` of `Csc`, `Sec` and `Tan` at symbolic points shows the
+  coefficients in another form.
+- `Interpolation` with complex values, or with derivatives for some points
+  only.
+- `IntervalIntersection` with symbols, `CenteredInterval` of numbers.
+- `Minimize[Log[x], x]`, `Maximize[b x - x^-3, x]`, the point reported for an
+  unbounded problem of several variables, and the choice among equal optima
+  in `LinearOptimization`.
+- `Integrate` of `If` with conditions such as `x^2 < 1` or `1/x < 1`; the
+  factors of `Integrate[x^3 Cos[2 x + 1], x]` keep their content.
+- `TrigFactor[Csc[4 t]]` and `TrigFactor[a Sin[x]^2 - a b]`.
+- `Asymptotic[n!, n -> Infinity]`, `Reduce[x^n == 4, x]`,
+  `Simplify[E^(1 - 4/x)]`, `Sum[a r^k, {k, 0.5, Infinity}]`.
+- `InverseLaplaceTransform[f, s, 5/2]` and derivatives of calls that were
+  invalid, such as `D[VandermondeMatrix[{1, 2}, 0], x]`, stay.
+- `D[ArcSin[3 x, 3 x], x]` is `6/Sqrt[1 - 9 x^2]`.
+- `RowReduce::nmod` shows the matrix as it was when the reduction failed, and
+  `CauchyMatrix` with a zero sum reports `Power::infy` and `Infinity::indet`.
+- `FindHamiltonianPath[CycleGraph[5]]` starts at another vertex.
+- `Fold[f, 0, assoc]` with a delayed entry reports `Fold::normal`, and
+  `Select` tests its evaluated value.
+- `Convolve` of exponentials of `Abs[x]`; `FourierTransform` of a `Piecewise`
+  with different rates on the two sides, and of functions shifted along the
+  axis, whose phase is written `Cos[w] + I*Sin[w]`; `FourierCosTransform` of
+  functions of `Abs[x]`.
+- `PDF` of `OrderDistribution` with a symbolic sample size,
+  `PDF[TransformedDistribution[2 x, …]]` of a `LaplaceDistribution`, and
+  truncated or mixed distributions whose cases are ordered the other way.
+- `MathieuCharacteristicExponent[1.*^-300, 10^30]` does not finish.
+
+Found with seed 1125:
+
+- `Series` of a `Piecewise` expands each case, and `DSolveValue` of integral
+  equations is unevaluated.
+- `Sqrt[2, 3] Infinity` is `DirectedInfinity[Sqrt[2, 3]]`, and
+  `DirectedInfinity[I, I]` in a sum shows as `Infinity`.
+- `FindEulerianCycle[CycleGraph[4], All]` finds one cycle, not both directions.
+- `Round[x, x]` with an inexact unevaluated `x` returns `x`.
+- `HypergeometricU[a, b, z]` with integer `b` other than 1 and 2 has closed
+  forms (`HypergeometricU[2, 0, z]`, `HypergeometricU[2, 4, z]`).
+- `Solve[(x + 1)^4 == a^2, x]` lists the roots of `-a` first.
+- `HararyGraph[5, 4]` still is a graph for `EdgeCount`.
+- `Subresultants[x^2 - 4, Sin[x], x]` takes `Sin[x]` as a constant, and
+  `ShiftRegisterSequence` accepts an option before the polynomial.
+- `MedianFilter` of lists with strings stays unevaluated.
+- `D[Nand[a, x], x]` stays unevaluated.
+- `InverseLaplaceTransform[s/(s^3 + 1), s, -2]` is written with exponentials.
+- `Reduce[x^(1/2) + 3 x^500 + 2 == 0, x, Reals]` does not finish.
+- `Table[i, InverseJacobiCS[x, 0]]` keeps the iterator as written.
+
+Found with seed 1126:
+
+- `TopologicalSort` of graphs with isolated vertices or several sources lists
+  them in another order, and `HararyGraph` has no `GraphLayout` option.
+- `Simplify` leaves `1 + a E^x + b E^x`, `a + x (b + c + (d + e) x)`,
+  `(1/2 + a) x`, `2 + x (y - a y)` and `Log[4 a]` in other forms.
+- Definite integrals over symbolic bounds come without their conditions
+  (`Integrate[x^n, {x, a, 1}]`), `Integrate[E^(-x), {x, a, b}]` is not
+  written with `Cosh` and `Sinh`, and those of `BesselJ[n, x]` and
+  `ChebyshevT[n, x]` for symbolic `n` stay or keep their values at the ends.
+- `Integrate` of `Hypergeometric1F1[a, b, x]`, `Hypergeometric2F1`,
+  `StruveH[0, x]`, `Fibonacci[n, x]` and `x HermiteH[n, x]`;
+  `Integrate[1/(x^(-1.5) - 1/2), x]`.
+- `D[Subfactorial[x], x]`, `D[RiemannSiegelZ[x], x]` and derivatives of
+  `ChebyshevT` in the order; `D[LegendreP[n, x], {x, 2}]` is not collected.
+- `Together[s^(-1.5) - 5/2]` is written `-1/2*(-2 + 5*s^1.5)/s^1.5`,
+  `Together[1 + E^(-1.5 x)]` and `Apart[1/(1 + x^(-1.5))]` stay, and `Solve`
+  reports `Solve::ifun` for negative machine-number exponents.
+- `InverseLaplaceTransform[s/(s^(3/2) - 1), s, t]` and other quotients of
+  fractional powers.
+- `MaxLimit` of products and sums of several waves
+  (`Sin[x] Cos[x]`, `Sin[x] + Cos[x]`).
+- `Moment` and `FactorialMoment` of `ParetoDistribution` with orders past its
+  parameter.
+- Sums and multiples of `MusicInterval` objects, whose `"CentDeviation"` is
+  dropped from pitches; `MusicInterval::args`.
+- `MovingMap` of data that is no list reports `MovingMap::tsdata`.
+- `WeberE[v, m, 0]` has a closed form, and `Series[LegendreP[n, x], {x, 0, 2}]`
+  keeps `LegendreP[n, 0]`.
+- `FindMinimum[ProductLog[x]^2, {x, 1}]` stops at the start value.
+
+Found with seed 1127:
+
+- `Solve` with inequalities that leave a variable free
+  (`Solve[{x + y == 1, x > 0}, {x, y}]`) solves for the last variable and
+  drops the condition; `Modulus` with a parameter stays.
+- `FactorInteger[z, k]` of Gaussian integers for `k > 1` stays.
+- `SymmetricReduction` of terms with machine-number exponents,
+  `Product[1 + x^k, {k, 1, Infinity}]`, `Reduce[x^3 > a, x]`,
+  `Reduce[x^2 > a b, x]` and `Reduce[x^2 > Sqrt[a], x]`.
+- `InverseLaplaceTransform[s/(1 - a s), s, t]` stays, and that of
+  `s/(1 - 2 s)` is written as one fraction.
+- `ConvexPolygonQ` of a triangle with a symbolic corner is `False`;
+  `Area[Disk[{0, 0}, I]]` lacks `Greater::nord`.
+- `FunctionExpand[GammaRegularized[5/2, z]]` stays.
+- `TransitiveClosureGraph::optrs` and the second message of
+  `MinimalPolynomial[{2, 3}, x, {}]` are missing.
+- `FindFit` with a bound that is reached gives the bound itself.
+- `Skewness` of `DirichletDistribution`, `Eigenvectors` of matrices with
+  complex eigenvalues of irrational parts, and
+  `AsymptoticSolve` with parameters are written in other forms.
+- `GraphAssortativity::graph`, `ShiftRegisterSequence::intnm`,
+  `FunctionRange::isvar`, `NumberFieldDiscriminant::nalg`,
+  `BooleanFunction::argr`, `Solve::bdomv` and `Integrate::idiv` for
+  `E^(-2 x^(-Pi))` are not reported.
+
+Found with seed 1128:
+
+- `Hold[Rational[-3, 5]]` shows the number instead of the call as written,
+  which `SortBy` of held numbers notices too.
+- `Integrate[1/((x + 1) (x + 2) (2 x + 3)), x]` keeps its logarithms apart;
+  `Integrate[Log[Sin[x]], {x, 2, Pi/2}]` stays; the constant of
+  `Integrate[Piecewise[{{x^2, x < 0}, {Sec[x], x > 0}}], x]` has the other
+  sign.
+- `Product[k + a, {k, 1, n, 2}]` and `Product[1/k, {k, 1, n, 2}]` are written
+  in other forms; `Sum[x^2, f[x]]` stays.
+- `SeriesCoefficient` at a symbolic order of `a Sech[x]`, `3 Tan[x]` and
+  `2/(Exp[x] + 1)`.
+- `SurvivalFunction[MultivariatePoissonDistribution[1, {2, 3}], {1, 2}]`.
+- `ExpToTrig` does not distribute `1/Sqrt[2]` over a sum;
+  `Derivative[2][#^2 + # &]` is `2 &` instead of `2*1 &`.
+- `Confirm` outside `Enclose` and the text of a failed `Confirm`.
+- `Interpolation[{{0}, {1, 1}, {2, 4}}]` is refused.
+- `RecurrenceTable` of a system with too few values gives the part it can.
+- `BooleanCountingFunction[{1, 2}, {c, b, a}]` selects other terms.
+- `AdjacencyList::inv` shows the graph instead of the list of edges;
+  `CyclicGroup::grep`, `Solve::ratnz` for rational equations and
+  `Infinity::indet` in `MatrixPower[m, Infinity]` are missing.
+
+Found with seed 1129:
+
+- `Reduce` of inequalities with `Sin` over the reals (families with `C[1]`),
+  of `Exists[x, a x == 1]` for `a` and of `Exists[{x, y}, x y > 1]`.
+- Higher derivatives of Bessel functions (`D[BesselI[0, x], {x, 2}]` is
+  `BesselI[0, x] - BesselI[1, x]/x`), and the series of `HankelH1` and
+  `BesselJ[-1, x]` away from 0, are written with other orders.
+- `GeneratingFunction[n f[n], n, x]` and `ZTransform[n f[n], n, z]` stay
+  instead of becoming derivatives.
+- `PadeApproximant` of unknown functions and
+  `RotationMatrix[t, {1, 0, x}]` stay.
+- `Product[1 + 1/n^2, {n, 1, Infinity, 2}]` stays.
+- `Factor[2. x y + x]` and `FactorSquareFree` of several variables with
+  machine numbers do not take the content out.
+- `NSolve` of systems gives the solutions in another order.
+- `Integrate[Log[2 x + 4], x]` writes `Log[4 + 2*x]`, not `Log[2*(2 + x)]`;
+  `ArcCurvature[{t, t^n}, t]` and `SolveAlways` have other forms.
+- `Exp[2.*^9]` is past the largest arbitrary-precision number.
+- `Rationalize[0.3, 0.3]` is `1/2` instead of `1/3`.
+- `Refine[ArcTan[Tan[x]], 0 < Re[x] < Pi/2]` stays.
+- `Depth[LUDecomposition[m]]` looks into the structured matrices.
+- `I < b <= c` does not report `Less::nord`; `Play::write`-like errors of
+  `Play[Sin[x], {f[x], 0, 1}]` and `MandelbrotSetMemberQ[I, I]` are missing;
+  `MeanGraphDistance[g, 3]` reports `nonopt` instead of `argx`.
+- `{1, 2} + Transpose[x] - Transpose[x]` keeps both calls.
+- `Maximize` and `Root::npoly` with infinite coefficients or negative
+  machine-number exponents.
+
+Found with seed 1130:
+
+- `Factor[…, Trig -> True]` and `TrigFactor` do not factor sums such as
+  `Sin[2 x] + Sin[x]` or `Cos[x]^2 + 2 Cos[x] + 1`, and give
+  `Csc[x] Sin[2 x]` instead of `2 Cos[x]`.
+- `Interpolation` of pairs next to a longer item reads each item as a value
+  with its derivatives; Woxi leaves the call.
+- `CaputoD[t^a, {t, n}]` with a symbolic exponent stays.
+- `PolynomialExtendedGCD` gives reduced cofactors.
+- `Integrate[Cos[x]^2, {x, 0, 2}]` and `Integrate[x^2 E^-x^2, {x, 1,
+  Infinity}]` are written with other common factors, and the logarithms of
+  `Integrate[2 x/(3 - x^2), x]` have the opposite sign inside.
+- `Solve[x/a + 1 == y, x]` is `a (-1 + y)`, not `-a + a y`; solutions inside
+  of `ConditionalExpression` or with symbolic denominators do not get their
+  common number in front. `Reduce[x == 2 y + 4, x]` is `x == 4 + 2 y`.
+- `Reduce[0 < a < b, x]` and `Reduce[a > b, x]` (ranges of several
+  parameters), and inequalities between lists.
+- `Eigenvectors` with complex entries are not cleared of denominators.
+- `DiscreteAsymptotic` of trigonometric functions stays.
+- `GraphAssortativity[g, h]` of two graphs, `Accumulate` of ragged lists and
+  `-<|a -> 1|>` stay.
+- `Solve[Sqrt[x] == Sqrt[3 z - 2], x]` misses `Solve::ifun`.
+- `Round[N[Gamma[1507/10], 40], 10^-8]` shows decimal guard digits, WL binary
+  ones.
+
+Found with seed 1131:
+
+- `Simplify` does not turn `Sec[x] - Cos[x]` into `Sin[x]*Tan[x]` or
+  `Tan[x] + Cot[x]` into `Csc[x]*Sec[x]`.
+- `Integrate[x^m Sin[x^a], x]` and the cosine with a symbolic `a` (incomplete
+  gamma functions) stay.
+- `Together[4 Sqrt[2] Sqrt[Pi]]` is `4*Sqrt[2*Pi]`, and the constant of
+  `SphericalHarmonicY[2, -2, t, 2]` is written with `Sqrt[15/Pi]/Sqrt[2]`.
+- `Solve[x^4 - 2 x^(1/2) == 0, x]` gives the complex solutions, which hold but
+  which WL leaves out.
+- `Series` of `BesselI[9, 2 Sqrt[x]]` around 0 has an order more, and
+  `Series[Sqrt[x] x^3, {x, 0, 2}]` is empty in WL.
+- `Derivative[1, 1][Log]` stays; `Derivative[4, 4][Sin]` misses `Sin::argx`.
+- `Exp[1.5*^9]` and powers past `10^646456993` overflow (WL goes to
+  `10^1355718576299609`).
+- `HarmonicNumber[m] + (-10 - HarmonicNumber[m])/3` and
+  `Sin[x] + (1 + Sin[x])/3` are ordered the other way round.
+- Logarithms of arbitrary-precision ones (`Log[N[1, 20], 2]`) show the zero
+  without its accuracy in `Power::infy`.
+- A finite `Product` past a pole goes on multiplying: the messages name all
+  factors.
+- `PageRankCentrality[g, 2]` accepts damping factors past 1.
+- `LinearSolve` of a rectangular matrix alone stays, `FindDistribution` is not
+  implemented.
+- `SolveValues[eqn, Reals, x]` (a domain as the variable) stays.
+- `MinLimit[Conjugate[Csc[x]], x -> Infinity]` stays.
+- `BooleanMinterms[{{0, 1, 1}, {1, 0, 1}}]` without variables stays (WL gives
+  a `BooleanFunction[BDD -> …]`).
+
+Found with seed 1132:
+
+- `BooleanFunction[7, 2, {a}]` (fewer arguments than variables) stays without
+  `BooleanFunction::argr`.
+- `TrigFactor` of sums of multiple angles (`Sin[2 x] + Sin[4 x]`) and of
+  `Sin[4 x]` stays.
+- `Sum[k Binomial[n, k], {k, 9, n}]` has another form.
+- `AsymptoticLess` of several variables and `AnglePath3D` with an initial
+  state stay.
+- `CDF` of Dirichlet distributions with three and more parameters stays.
+- `JordanReduce` orders its blocks differently, and machine eigenvectors of
+  complex matrices can differ by a phase.
+- `Max` of nested lists with complex entries names the lists in `Max::nord`.
+- `Reduce` with machine numbers solves the system without `Reduce::ratnz` and
+  without its rationalized form (`Reduce[y == 1/x + 1.5, y]`).
+- `FullSimplify[2 Log[100]]` is `Log[10000]` (WL: `4*Log[10]`).
+- `Tabular` of an association of columns gives a `Failure` instead of
+  `Tabular::rlist`.
+- `MandelbrotSetMemberQ[c, n]` with an `n` that is no integer stays.
+- `EdgeAdd` puts a new edge of a generated graph at the end.
+- `Factor` of sums with inexact exponents (`(1 + x^0.5) (1 + x)`) expands,
+  and `Factor[2 I y + 1.]` has another constant.
+- `RotationMatrix[t, {a, 1, 0}]` with a symbolic axis stays.
+- `N[Pi - 3, 0]` has another precision.
+- `Limit[(a 0.5 + 2)/(x + 1), x -> Infinity]` is `0.` (WL: `0`).
+- `DSolve` with machine numbers writes the constants differently.
+- `PolynomialReduce` by `Infinity` or `0` stays or differs.
+- `RegionMeasure` of a degenerate triangle is `Undefined` (WL: the length).
+- `Apart` without a variable keeps the sign of an irreducible denominator
+  (`Apart[1/(x - y^2)]` is `-(-x + y^2)^(-1)` in WL).
+- `O[a]^(-2)` stays a power (WL: `SeriesData[a, 0, {}, -2, -2, 1]` with
+  `Series::sbyc`).
+- `Together` does not take a complex content out of the numerator
+  (`Together[a/(1 - 2 I) + a/(a - 1)]`), so `LinearSolve` leaves common
+  factors.
+- `TreeLeaves` of a tree with a tree as data stays.
+- `RootApproximant[x, n, digits]` without an exact relation stays.
+- `Solve[E^(x^2) == E^x, x]` stays, and `Solve[3^x == 2^x, x]` misses
+  `Solve::ifun`.
+- `Solve[Abs[x] + Min[x, a] == 1, x]` (an extremum of a parameter next to
+  other functions) stays.
+- `Integrate[Tanh[x]^(1/3), x]`, `Integrate[Sqrt[Cos[x + 1]], x]` and
+  `Integrate[Csc[3 x - 1]^p, x]` stay or are hypergeometric.
+- `Convolve` of normal densities with a symbolic deviation stays.
+- `EmpiricalDistribution` with symbolic or negative weights stays.
+
+Found with seed 1133:
+
+- `Integrate[1/(b + x^n), x]` with a symbolic `b` and `n = 3`, `5`, `6`, `8`
+  stays, and `Integrate[1/(1 + x^8), x]` is a `RootSum`.
+- `Integrate` of rational functions with machine numbers keeps other
+  logarithms or exact parts in some cases (three linear factors, `1/(x^3 - x)`,
+  numerators with the variable, a symbolic factor in front).
+- `EdgeAdd` puts new edges last (WL: by their first vertex).
+- `HazardFunction[FRatioDistribution[2, 4], x]` has the complementary
+  `Piecewise` condition.
+- `ReverseSortBy[list, f, p]` with an invalid ordering function reverses.
+- `Accumulate` of `_Integer` or `x_` reports (WL: works on the pattern).
+- `FrobeniusReduce` with `Pi` stays.
+- `DSolve[y'[-1] == Sin[x y[x]], y[x], x]` stays.
+- `FunctionRange` with `FromLetterNumber`, and `RSolve` with a condition at a
+  non-integer point, differ.
+- `PolygonAngle` of a self-intersecting polygon and the choice of
+  `FindClique[g, 2]` differ.
+- `Sum[a/(n (n + 1)), {n, 2, Infinity, 2}]` is `a - a Log[2]` (WL: with
+  `Log[4]`).
+- `Solve[a + 11 x == 9 && 0 < x <= 10 && Arg[a] < 80, {x, a}, Integers]` stays.
+- `ParametricNDSolveValue` has no `ParametricNDSolveValue::dvlen`.
+- `D[f'[x, x], x]` differentiates the `Derivative` operator itself.
+- `FourierTransform` of `Coth[2 t]`, `Sech[t - 1]`, `Log[t]`, `Sinc[t]^2`,
+  `BesselJ[n, t]`, `Sin[a t^2]`, `E^(a t^3)`, `ArcTan[a t]` and `Erf[2 t]` with
+  symbolic or other scales stays or has another form.
+- `Limit[Zeta[n, n], n -> Infinity]` is 0 (WL: stays), and
+  `Limit[HarmonicNumber[n, k], n -> Infinity]` stays (WL: a
+  `ConditionalExpression`).
+- `FunctionContinuous` of `Floor` stays, and `FunctionExpand` of
+  `Cos[ArcTan[x]/2]` does too.
+- `Reduce[Sin[t] == Sin[t + 3 Pi/5] && 0 <= t < 12 Pi, t, Reals]` differs.
+- `5 += f[x]` reports without evaluating the right side.
+- `TakeSmallest` with a list as its second argument reports as
+  `TakeSmallestBy`.
+- `Series[f, x -> 1]` keeps one more order.
+- `NIntegrate::maxp` for a two-dimensional integral with few points is
+  `NIntegrate::ncvb`.
+- `SeriesData` with a list as its variable, or with seven arguments, is still
+  taken as a series by `Normal` and `SeriesCoefficient`.
+- `Reduce[x^2 - 3 x + Sqrt[2] < 0, x]` has its bounds over a common
+  denominator (WL: `3/2 - Sqrt[9 - 4 Sqrt[2]]/2`).
+
+Found with seed 1134:
+
+- `Reduce` over `Integers` with a parameter treats it as a constant:
+  `x^2 - y^2 == a`, `x y == a`, `2^x == a` and `x^a == 15` are not
+  parametrized, and `a^x == 5` or `x^a - y == 15` lacks `Reduce::nsmet`.
+- `Reduce[x + y > 1 && n < 2, {x, y}]` is solved for `x` rather than `y`.
+- `Table` with inner bounds that turn out bad only for some values of an outer
+  variable (`Table[a, {b, 2, 6}, {a, 1, b - 2 I}]`) keeps the good rows instead
+  of staying as a whole. `Sum` reports nothing there.
+- `FindMinimum` with `MaxIterations` takes other steps and lacks
+  `FindMinimum::cvmit`.
+- `Integrate` of `Sin[1/x]` and `Cos[1/x]` times higher powers (three or more
+  reduction steps), `Sinh[1/x]`, `Sin[1/(x + 1)]`, `(a/(2 x + 1))^n`,
+  `Hypergeometric1F1[2, b, x]`, `Hypergeometric1F1[a, b, x^2]` and of
+  `Log[a (b + x)^a]` over `b` stays; some others have another form.
+- `Solve[(1/2 + y)^3 == c, y]` puts its first root over a common denominator.
+- `Series` of `Max`, `Abs` or a `Piecewise` with a symbolic boundary has no
+  cases, and a side that vanishes to the requested order is an empty series.
+- `Limit[Sin[x, x], x -> 1]` puts the value in instead of staying.
+- `DSolve[{y'[x] == y[x]^3, y[0] == a}, y[x], x]` stays, and `DSolve::bvnul`
+  is missing where a branch has no solution. `y'[x] == Sqrt[y[x]]` with a
+  starting value reports a `Solve::nongen` too many.
+- `Solve[f[x, x] == 2.5, x]` reports `Solve::nsmet` rather than `Solve::inex`,
+  and `Solve[Re[x] == 2.5, x]` lacks `Solve::ratnz`.
+- `Dataset[{1, 2, 3}][5]` is `Missing` rather than a failure.
+- `Factor[Expand[(x - I) (y + 2 I)]]` does not find the factors.
+- `Mean` of a `StandbyDistribution` with a symbolic uniform bound lacks its
+  case distinction, and `MeijerG[{{0}, {}}, {{I, 1}, {}}, 1.5]` stays.

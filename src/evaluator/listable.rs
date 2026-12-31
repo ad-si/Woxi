@@ -339,6 +339,25 @@ pub fn fold_scalar_numbers(
   ))
 }
 
+/// Whether `e` is a call that may be a matrix or a vector itself, or a
+/// Listable function of one.
+pub(crate) fn is_nonthreadable(e: &Expr) -> bool {
+  use crate::evaluator::attributes::{Attributes, get_builtin_attributes};
+  match e {
+    Expr::FunctionCall { name, args } if name != "NumericArray" => {
+      let attributes = get_builtin_attributes(name);
+      attributes.contains(Attributes::NonThreadable)
+        || attributes.contains(Attributes::Listable)
+          && args.iter().any(is_nonthreadable)
+    }
+    Expr::BinaryOp { left, right, .. } => {
+      is_nonthreadable(left) || is_nonthreadable(right)
+    }
+    Expr::UnaryOp { operand, .. } => is_nonthreadable(operand),
+    _ => false,
+  }
+}
+
 /// Thread a Listable function over list arguments.
 /// Returns Some(result) if threading was applied, None otherwise.
 pub fn thread_listable(
@@ -388,6 +407,30 @@ pub fn thread_listable(
   }
   let folded = fold_scalar_numbers(name, args)?;
   let args = folded.as_deref().unwrap_or(args);
+
+  // Lists do not thread over what may be a matrix or a vector itself:
+  // `{1, 2} + Transpose[x]` stays, `{1, 2} + {3, 4} + Transpose[x]` is
+  // `{4, 6} + Transpose[x]`.
+  if args.iter().any(is_nonthreadable) {
+    if !matches!(name, "Plus" | "Times") {
+      return Ok(Some(crate::helpers::unevaluated(name, args)));
+    }
+    let (mut whole, rest): (Vec<Expr>, Vec<Expr>) =
+      args.iter().cloned().partition(is_nonthreadable);
+    whole.push(if rest.len() == 1 {
+      rest[0].clone()
+    } else {
+      crate::evaluator::evaluate_function_call_ast(name, &rest)?
+    });
+    let sorted = crate::evaluator::evaluate_function_call_ast(
+      "Sort",
+      &[Expr::List(whole.into())],
+    )?;
+    let Expr::List(operands) = &sorted else {
+      return Ok(None);
+    };
+    return Ok(Some(crate::helpers::unevaluated(name, operands)));
+  }
 
   // A `Threaded[…]` operand broadcasts right-aligned, which Plus and Times
   // implement themselves (`try_threaded_op`); splitting the lists apart here
@@ -667,6 +710,16 @@ fn thread_over_associations(
   }
   let mut result = Vec::with_capacity(keys.len());
   for key in keys {
+    // The value of a delayed entry (`key :> value`).
+    let delayed = |value: &Expr| match value {
+      Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } if crate::syntax::assoc_marker_matches(key, pattern) => {
+        Some(replacement.as_ref().clone())
+      }
+      _ => None,
+    };
     let threaded: Vec<Expr> = args
       .iter()
       .map(|a| match a {
@@ -677,6 +730,21 @@ fn thread_over_associations(
         other => other.clone(),
       })
       .collect();
+    // A delayed entry stays delayed, with the call around its held value.
+    if threaded.iter().any(|v| delayed(v).is_some()) {
+      let held = threaded
+        .iter()
+        .map(|v| delayed(v).unwrap_or_else(|| v.clone()))
+        .collect::<Vec<_>>();
+      result.push((
+        key.clone(),
+        Expr::RuleDelayed {
+          pattern: Box::new(key.clone()),
+          replacement: Box::new(crate::helpers::call(name, held)),
+        },
+      ));
+      continue;
+    }
     result.push((key.clone(), evaluate_function_call_ast(name, &threaded)?));
   }
   Ok(Some(Expr::Association(result)))

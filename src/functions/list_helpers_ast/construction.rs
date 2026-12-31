@@ -393,7 +393,14 @@ fn table_iterator_failure_message(
         }
         // A number or string in the variable's place.
         if matches!(name, "Table" | "Do") && !is_iterator_variable(&items[0]) {
-          return Some(iterator_variable_message(name, &items[0]));
+          let message = iterator_variable_message(name, &items[0]);
+          // (A protected head only counts once the bounds are known.)
+          let known = matches!(items[1], Expr::List(_))
+            || items[1..].iter().all(|b| resolves(b, &bound_vars));
+          if message.contains("::write: ") && !known {
+            return iterb(iter);
+          }
+          return Some(message);
         }
         // `{i, ...}`: items[0] is the iterator variable (introduced for later
         // iterators). The remaining entries must be a single list, or all
@@ -465,7 +472,7 @@ fn table_iterator_failure_message(
         return Some(format!(
           "{}::nliter: Nonlist iterator {} at position {} does not evaluate to a real numeric value.",
           name,
-          expr_to_string(iter),
+          crate::syntax::format_expr(iter, crate::syntax::ExprForm::Output),
           position
         ));
       }
@@ -1442,10 +1449,32 @@ pub fn power_range_ast(
     }
     crate::functions::math_ast::try_eval_to_f64(e)
   };
+  // Symbolic bounds in a numeric proportion: the powers up to it, times the
+  // lower one.
+  if call_args.len() == 2
+    && !is_numeric_q(min)
+    && !matches!(min, Expr::List(_))
+    && let Ok(ratio) = eval(call1("Simplify", div2(max.clone(), min.clone())))
+    && real_value(&ratio).is_some_and(|r| r > 0.0)
+  {
+    let powers = [Expr::Integer(1), ratio];
+    let powers = power_range_ast(&powers, &powers)?;
+    let Expr::List(terms) = &powers else {
+      return range_message();
+    };
+    return terms
+      .iter()
+      .map(|t| eval(times2(t.clone(), min.clone())))
+      .collect::<Result<Vec<_>, _>>()
+      .map(|terms| Expr::List(terms.into()));
+  }
   // The bounds are real numbers of one sign; the factor any number.
   let (Some(lo), Some(hi)) = (real_value(min), real_value(max)) else {
     return range_message();
   };
+  if crate::functions::calculus_ast::is_infinity(&factor) && lo * hi > 0.0 {
+    return Ok(Expr::List(vec![min.clone()].into()));
+  }
   if !is_numeric_q(&factor)
     || lo == 0.0
     || hi == 0.0
@@ -2659,7 +2688,10 @@ fn expand_band_rules(data: &Expr, dims: &[usize]) -> Option<Expr> {
       && !args.is_empty()
     {
       let start = list_of_positive_ints(&args[0], dims)?;
-      let end: Vec<usize> = if args.len() >= 2 {
+      let named_end = args.get(1).is_some_and(
+        |e| !matches!(e, Expr::Identifier(name) if name == "Automatic"),
+      );
+      let end: Vec<usize> = if named_end {
         list_of_positive_ints(&args[1], dims)?
           .into_iter()
           .enumerate()
@@ -2692,7 +2724,7 @@ fn expand_band_rules(data: &Expr, dims: &[usize]) -> Option<Expr> {
             v,
           ));
         };
-        let explicit_end = args.len() >= 2;
+        let explicit_end = named_end;
         let single = matches!(blocks.as_slice(), [(_, b)] if std::ptr::eq(*b, replacement.as_ref()));
         if single {
           let (shape, block) = &blocks[0];
@@ -2796,6 +2828,27 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           }
           _ => None,
         };
+      if let Some(vals) = per_position_value
+        && vals.len() > steps_possible
+      {
+        let ints = |v: &[usize]| {
+          Expr::List(v.iter().map(|&x| Expr::Integer(x as i128)).collect())
+        };
+        let band = call(
+          "Band",
+          vec![ints(&start), ints(&end), ints(&vec![1; start.len()])],
+        );
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "SparseArray::bndtr: There are insufficient positions available in \
+           the {} to fit all the values {} so some of the values will be \
+           omitted in the specification {}.",
+          &[
+            &band,
+            replacement,
+            &rule_expr(band.clone(), replacement.as_ref().clone()),
+          ],
+        ));
+      }
       let steps_possible = match per_position_value {
         Some(vals) => steps_possible.min(vals.len()),
         None => steps_possible,
@@ -3769,6 +3822,15 @@ pub fn sparse_array_normalize_ast(
   if args.is_empty() || args.len() > 3 {
     return Ok(unevaluated("SparseArray", args));
   }
+  // Values outside of the array make no array.
+  if args.len() >= 2
+    && crate::evaluator::dispatch::list_operations::sparse_array_misplaced_rule(
+      &args[0], &args[1],
+    )
+    .is_some()
+  {
+    return Ok(unevaluated("SparseArray", args));
+  }
 
   // No rules with explicit dimensions: the empty array is built directly,
   // never as a dense list (`SparseArray[{}, {8192, 8192}]`).
@@ -3786,6 +3848,27 @@ pub fn sparse_array_normalize_ast(
         &[],
       ),
     );
+  }
+
+  // `{} -> v` gives the value of the array of no dimensions.
+  {
+    let no_positions = |e: &Expr| match e {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::List(k) if k.is_empty()) => {
+        Some(replacement.as_ref().clone())
+      }
+      _ => None,
+    };
+    let value = match args {
+      [Expr::List(rules)] if rules.len() == 1 => no_positions(&rules[0]),
+      [rule] | [rule, Expr::Integer(_)] => no_positions(rule),
+      _ => None,
+    };
+    if let Some(value) = value {
+      return Ok(value);
+    }
   }
 
   // `{} -> v` names no positions: no rules at all.
@@ -4431,10 +4514,36 @@ fn map_single_sparse_array(head: &str, args: &[Expr]) -> Option<Expr> {
 /// densified, or when a dense list is involved.
 pub fn try_sparse_array_arithmetic(head: &str, args: &[Expr]) -> Option<Expr> {
   let is_sparse = |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "SparseArray");
-  if !args.iter().any(is_sparse)
-    || args.iter().any(|a| matches!(a, Expr::List(_)))
-  {
+  if !args.iter().any(is_sparse) {
     return None;
+  }
+  if args.iter().any(|a| matches!(a, Expr::List(_))) {
+    // Lists of other lengths are combined as lists, in vain.
+    let lengths: Vec<usize> = args
+      .iter()
+      .filter_map(|a| match a {
+        Expr::List(items) => Some(items.len()),
+        sparse if is_sparse(sparse) => match densify_sparse_array(sparse)? {
+          Expr::List(ref rows) => Some(rows.len()),
+          _ => None,
+        },
+        _ => None,
+      })
+      .collect();
+    if lengths.iter().all(|l| *l == lengths[0]) {
+      return None;
+    }
+    let dense: Vec<Expr> = args
+      .iter()
+      .map(|a| {
+        if is_sparse(a) {
+          densify_sparse_array(a)
+        } else {
+          Some(a.clone())
+        }
+      })
+      .collect::<Option<_>>()?;
+    return crate::evaluator::evaluate_function_call_ast(head, &dense).ok();
   }
 
   if let Some(mapped) = map_single_sparse_array(head, args) {
@@ -4452,6 +4561,22 @@ pub fn try_sparse_array_arithmetic(head: &str, args: &[Expr]) -> Option<Expr> {
     } else {
       dense_args.push(None);
       background_args.push(a.clone());
+    }
+  }
+
+  // Arrays of different dimensions do not combine.
+  if matches!(head, "Plus" | "Times") {
+    let mut shapes = dense_args.iter().flatten().filter_map(nested_list_dims);
+    if let Some(first) = shapes.next()
+      && shapes.any(|dims| !crate::evaluator::expr_equal(&dims, &first))
+    {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Thread::tdlen: Objects of unequal length in {} cannot be combined.",
+        &[&call(head, args.to_vec())],
+      ));
+      let mut sorted = args.to_vec();
+      sorted.sort_by(crate::functions::list_helpers_ast::canonical_cmp);
+      return Some(call(head, sorted));
     }
   }
 

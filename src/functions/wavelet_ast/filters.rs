@@ -753,7 +753,10 @@ pub(crate) fn wavelet_filter_coefficients_ast(args: &[Expr]) -> Expr {
   }
   let Some(spec) = parse_discrete_wavelet(positional[0]) else {
     // A symbol may still name a wavelet later.
-    if !matches!(positional[0], Expr::Identifier(_) | Expr::Constant(_)) {
+    if !matches!(positional[0], Expr::Identifier(_) | Expr::Constant(_))
+      && !crate::functions::predicate_ast::is_numeric_q(positional[0])
+      && !super::data::report_wavelet_order(positional[0])
+    {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "WaveletFilterCoefficients::bbdwave: The specification ",
         positional[0],
@@ -766,6 +769,23 @@ pub(crate) fn wavelet_filter_coefficients_ast(args: &[Expr]) -> Expr {
   let filt_spec = positional.get(1).copied().unwrap_or(&default_spec);
 
   // A list of filter specifications maps to a list of results.
+  let no_property = |e: &Expr| match e {
+    Expr::String(s) => !WAVELET_FILTER_NAMES.contains(&s.as_str()),
+    Expr::Identifier(_) => true,
+    _ => false,
+  };
+  if no_property(filt_spec)
+    || matches!(filt_spec, Expr::List(specs) if specs
+      .iter()
+      .any(|s| no_property(s) || !matches!(s, Expr::String(_))))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "WaveletFilterCoefficients::noprop: ",
+      filt_spec,
+      " is not a valid property.",
+    ));
+    return unevaluated("WaveletFilterCoefficients", args);
+  }
   if let Expr::List(specs) = filt_spec {
     let mut out = Vec::new();
     for s in specs {
@@ -775,6 +795,18 @@ pub(crate) fn wavelet_filter_coefficients_ast(args: &[Expr]) -> Expr {
   }
   single_filter_result(&spec, filt_spec, exact_requested, args)
 }
+
+/// Every filter specification of WaveletFilterCoefficients.
+const WAVELET_FILTER_NAMES: &[&str] = &[
+  "PrimalLowpass",
+  "PrimalHighpass",
+  "DualLowpass",
+  "DualHighpass",
+  "LiftingFilter",
+  "AllLiftingFilter",
+  "BestLiftingFilter",
+  "Properties",
+];
 
 /// The filter specifications available for a wavelet: orthogonal wavelets
 /// have only primal filters, biorthogonal ones also dual filters, and the
@@ -809,11 +841,6 @@ fn single_filter_result(
   orig_args: &[Expr],
 ) -> Expr {
   let Expr::String(kind) = filt_spec else {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      "WaveletFilterCoefficients::invspec: ",
-      filt_spec,
-      " is not a valid filter specification.",
-    ));
     return unevaluated("WaveletFilterCoefficients", orig_args);
   };
   if kind == "LiftingFilter" {

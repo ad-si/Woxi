@@ -3266,9 +3266,6 @@ function main() {
     // ArcCoth-based value of an integral across the branch step (equal to
     // wolframscript's 2*ArcTanh[Sin[1]]).
     "Integrate[Sec[x], {x, -1, 1}]",
-    // A definite integral keeps the term-by-term grouping of Woxi's
-    // antiderivative (Pi/2 + (a*Pi)/4 against ((2 + a)*Pi)/4).
-    "Integrate[(1 + a z^2)/Sqrt[1 - z^2], {z, 0, 1}]",
     // The InterpolatingFunction prints WL's internal spline state.
     "{f'[0.5] == f'[3.5] == f'[-5.5], f}",
     // Wolfram's glycine record has its own atom order and depiction

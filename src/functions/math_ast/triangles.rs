@@ -36,52 +36,6 @@ fn side_ok(e: &Expr) -> bool {
   }
 }
 
-/// Split an angle into (numerator, denominator) display strings when it is
-/// fraction-shaped — a Rational or a product with a Rational coefficient —
-/// so the ::asm message can typeset it as a 2D fraction like wolframscript.
-fn fraction_parts(e: &Expr) -> Option<(String, String)> {
-  match e {
-    Expr::FunctionCall { name, args }
-      if name == "Rational" && args.len() == 2 =>
-    {
-      Some((expr_to_output(&args[0]), expr_to_output(&args[1])))
-    }
-    // A product with a Rational coefficient — Times may appear either as a
-    // FunctionCall or as an infix BinaryOp node.
-    Expr::FunctionCall { name, args } if name == "Times" && args.len() == 2 => {
-      rational_times(&args[0], &args[1])
-    }
-    Expr::BinaryOp {
-      op: BinaryOperator::Times,
-      left,
-      right,
-    } => rational_times(left, right),
-    Expr::BinaryOp {
-      op: BinaryOperator::Divide,
-      left,
-      right,
-    } => Some((expr_to_output(left), expr_to_output(right))),
-    _ => None,
-  }
-}
-
-/// The (numerator, denominator) strings of `coeff * rest` when `coeff` is a
-/// Rational p/q: "p rest" over "q" (the coefficient 1 is not written).
-fn rational_times(coeff: &Expr, rest: &Expr) -> Option<(String, String)> {
-  if let Expr::FunctionCall { name, args } = coeff
-    && name == "Rational"
-    && args.len() == 2
-  {
-    let rest = expr_to_output(rest);
-    let num = match &args[0] {
-      Expr::Integer(1) => rest,
-      p => format!("{} {}", expr_to_output(p), rest),
-    };
-    return Some((num, expr_to_output(&args[1])));
-  }
-  None
-}
-
 /// Emit `Head::asm` with wolframscript's layout: fraction angles are
 /// typeset over three lines,
 /// ```text
@@ -91,58 +45,12 @@ fn rational_times(coeff: &Expr, rest: &Expr) -> Option<(String, String)> {
 /// ```
 /// while inline angles (reals, integers) keep the message on one line.
 fn emit_asm(head: &str, a1: &Expr, a2: &Expr) {
-  let mut top = String::new();
-  let mut mid = String::new();
-  let mut bot = String::new();
-  let mut any_fraction = false;
-  let push_text =
-    |top: &mut String, bot: &mut String, mid: &mut String, s: &str| {
-      mid.push_str(s);
-      top.push_str(&" ".repeat(s.chars().count()));
-      bot.push_str(&" ".repeat(s.chars().count()));
-    };
-  let mut push_angle =
-    |top: &mut String, bot: &mut String, mid: &mut String, e: &Expr| {
-      if let Some((num, den)) = fraction_parts(e) {
-        any_fraction = true;
-        let w = num.chars().count().max(den.chars().count());
-        let center = |s: &str| {
-          let pad = (w - s.chars().count()) / 2;
-          let mut out = " ".repeat(pad);
-          out.push_str(s);
-          out.push_str(&" ".repeat(w - pad - s.chars().count()));
-          out
-        };
-        top.push_str(&center(&num));
-        mid.push_str(&"-".repeat(w));
-        bot.push_str(&center(&den));
-      } else {
-        let s = expr_to_output(e);
-        mid.push_str(&s);
-        top.push_str(&" ".repeat(s.chars().count()));
-        bot.push_str(&" ".repeat(s.chars().count()));
-      }
-    };
-  push_text(
-    &mut top,
-    &mut bot,
-    &mut mid,
-    &format!("{head}::asm: The sum of angles "),
-  );
-  push_angle(&mut top, &mut bot, &mut mid, a1);
-  push_text(&mut top, &mut bot, &mut mid, " and ");
-  push_angle(&mut top, &mut bot, &mut mid, a2);
-  push_text(&mut top, &mut bot, &mut mid, " should be less than Pi.");
-  if any_fraction {
-    crate::emit_message(&format!(
-      "{}\n{}\n{}",
-      top.trim_end(),
-      mid,
-      bot.trim_end()
-    ));
-  } else {
-    crate::emit_message(&mid);
-  }
+  crate::emit_message(&crate::syntax::format_message_slots(
+    &format!(
+      "{head}::asm: The sum of angles {{}} and {{}} should be less than Pi."
+    ),
+    &[a1, a2],
+  ));
 }
 
 /// A symbolic (non-numeric) angle expression that can still plausibly

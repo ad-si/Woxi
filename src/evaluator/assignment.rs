@@ -667,12 +667,7 @@ fn pattern_specificity_score(
   // literal among blanks (`f[l_, None, o___]`) only counts as one more
   // constraint below, or it would tie with `f[{}, None, o___]` and leave
   // the order to the definitions'.
-  let is_literal = !conditions.is_empty()
-    && conditions.iter().all(|c| {
-      c.as_ref()
-        .is_some_and(|c| condition_is_literal_arg(params, c))
-    });
-  if is_literal {
+  if has_only_literals(params, conditions) {
     return 0;
   }
   // Use the maximum blank_type as primary score (higher = less specific),
@@ -782,6 +777,15 @@ fn pattern_specificity_score(
     .count() as u32;
   // Score: higher blank_type dominates, head/condition constraints reduce score
   level.saturating_sub(head_bonus + cond_bonus + rule_cond_bonus + repeat_bonus)
+}
+
+/// Whether every argument of a rule is a literal (`f[0, "a"]`).
+fn has_only_literals(params: &[String], conditions: &[Option<Expr>]) -> bool {
+  !conditions.is_empty()
+    && conditions.iter().all(|c| {
+      c.as_ref()
+        .is_some_and(|c| condition_is_literal_arg(params, c))
+    })
 }
 
 /// Whether a rule carries a user-written `/;` guard, as opposed to only the
@@ -1491,7 +1495,21 @@ pub fn rule_dominates(
     {
       return false;
     }
-    return pattern_specificity_score(a_params, a_bt, a_heads, a_conds, a_body)
+    let a_score =
+      pattern_specificity_score(a_params, a_bt, a_heads, a_conds, a_body);
+    // Definitions for different numbers of arguments have nothing in common;
+    // only one without any pattern still goes ahead.
+    let fixed = |bt: &[u8], defaults: &[Option<Expr>]| {
+      bt.iter().all(|b| *b <= 1) && defaults.iter().all(Option::is_none)
+    };
+    if !has_only_literals(a_params, a_conds)
+      && a_params.len() != b_params.len()
+      && fixed(a_bt, a_defaults)
+      && fixed(b_bt, b_defaults)
+    {
+      return false;
+    }
+    return a_score
       < pattern_specificity_score(b_params, b_bt, b_heads, b_conds, b_body);
   }
   if !positions_cover(&b_pos, &a_pos) {
@@ -2309,7 +2327,7 @@ pub fn get_attributes(expr: &Expr) -> Option<u32> {
       }
     } else {
       // Non-symbol attribute — emit warning
-      let attr_str = expr_to_string(attr_expr);
+      let attr_str = crate::syntax::expr_to_output(attr_expr);
       crate::emit_message(&format!(
         "Attributes::attnf: {attr_str} is not a known attribute."
       ));
@@ -2338,7 +2356,7 @@ fn set_attributes_from_value(sym_name: &str, rhs_value: &Expr) -> Expr {
   }
 
   let Some(valid_attrs) = get_attributes(rhs_value) else {
-    return fail_expr();
+    return rhs_value.clone();
   };
 
   // The assignment replaces every attribute, built-in ones included:
@@ -2515,6 +2533,35 @@ fn set_upvalues_from_rules(
 
 /// Install `rules` as the own value of `sym` — the single
 /// `HoldPattern[sym] :> value` rule `OwnValues` reports.
+/// Report a value that is no list of rules where `head[sym] = value` needs
+/// one.
+fn refuses_rule_list(head: &str, sym: &str, value: &Expr) -> bool {
+  let target = call1(head, id_expr(sym));
+  let Expr::List(items) = value else {
+    if crate::syntax::is_rule_expr(value) {
+      return false;
+    }
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "{head}::vlist: Cannot set {{}} to {{}}; value must be a list of rules."
+      ),
+      &[&target, value],
+    ));
+    return true;
+  };
+  let Some(bad) = items.iter().find(|i| !crate::syntax::is_rule_expr(i)) else {
+    return false;
+  };
+  crate::emit_message(&crate::syntax::format_message_slots(
+    &format!(
+      "{head}::vrule: Cannot set {{}} to {{}}; value contains {{}}, which is \
+       not a rule."
+    ),
+    &[&target, value, bad],
+  ));
+  true
+}
+
 fn set_ownvalues_from_rules(
   sym: &str,
   value: &Expr,
@@ -4715,6 +4762,9 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     && let Expr::Identifier(sym_name) = &lhs_args[0]
   {
     let rhs_value = evaluate_expr_to_expr(rhs)?;
+    if refuses_rule_list(func_name, sym_name, &rhs_value) {
+      return Ok(rhs_value);
+    }
     let clear_head = clear_replaced_values(func_name, sym_name);
     return set_downvalues_from_rules(&rhs_value, clear_head);
   }
@@ -4750,7 +4800,29 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     && let Expr::Identifier(sym) = &lhs_args[0]
   {
     let rhs_value = evaluate_expr_to_expr(rhs)?;
-    return set_upvalues_from_rules(sym, &rhs_value);
+    if !refuses_rule_list(func_name, sym, &rhs_value) {
+      set_upvalues_from_rules(sym, &rhs_value)?;
+    }
+    return Ok(rhs_value);
+  }
+
+  // `DownValues[sym, 8] = rules` defines nothing.
+  if let Expr::FunctionCall {
+    name: func_name,
+    args: lhs_args,
+  } = lhs
+    && matches!(
+      func_name.as_str(),
+      "DownValues" | "OwnValues" | "UpValues" | "SubValues"
+    )
+    && lhs_args.len() > 1
+  {
+    crate::emit_message(&format!(
+      "{func_name}::argx: {func_name} called with {} arguments; 1 argument is \
+       expected.",
+      lhs_args.len()
+    ));
+    return evaluate_expr_to_expr(rhs);
   }
 
   // Handle OwnValues[sym] = rules — the value the single rule carries
@@ -4764,7 +4836,10 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     && let Expr::Identifier(sym) = &lhs_args[0]
   {
     let rhs_value = evaluate_expr_to_expr(rhs)?;
-    return set_ownvalues_from_rules(sym, &rhs_value);
+    if !refuses_rule_list(func_name, sym, &rhs_value) {
+      set_ownvalues_from_rules(sym, &rhs_value)?;
+    }
+    return Ok(rhs_value);
   }
 
   // Handle DefaultValues[sym] = rules — same machinery as DownValues but
@@ -4799,6 +4874,9 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     && let Expr::Identifier(sym_name) = &lhs_args[0]
   {
     let rhs_value = evaluate_expr_to_expr(rhs)?;
+    if refuses_rule_list(func_name, sym_name, &rhs_value) {
+      return Ok(rhs_value);
+    }
     // Filter MessageName DownValues, keeping only entries whose slot-0
     // SameQ literal does NOT equal `sym_name`.
     crate::FUNC_DEFS.with(|m| {
@@ -4895,6 +4973,9 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
   {
     let wrapped_rhs = wrap_rule_lhs_in_holdpattern(rhs);
     let rhs_value = evaluate_expr_to_expr(&wrapped_rhs)?;
+    if refuses_rule_list(func_name, sym_name, &rhs_value) {
+      return Ok(rhs_value);
+    }
     let rule_items: Vec<Expr> = match &rhs_value {
       Expr::List(items) => items.to_vec(),
       _ => vec![],
@@ -5295,9 +5376,9 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
   if raw || get_builtin_attributes(&head).contains(Attributes::Protected) {
     let rhs_value = evaluate_expr_to_expr(rhs)?;
     crate::emit_message(&if raw {
-      format!(
+      crate::syntax::format_message_slots(
         "Set::setraw: Cannot assign to raw object {}.",
-        expr_to_string(lhs)
+        &[lhs],
       )
     } else {
       crate::syntax::format_message_with_expr(
@@ -5596,11 +5677,12 @@ fn store_definition(
   {
     // SetDelayed still evaluates the RHS for Attributes
     let rhs_value = evaluate_expr_to_expr(body)?;
+    // SetDelayed returns Null, or $Failed where the value names no
+    // attributes.
+    let known = crate::quietly(|| get_attributes(&rhs_value)).is_some();
     let result = set_attributes_from_value(sym_name, &rhs_value);
-    // On success, SetDelayed returns Null (no visible output) — matching
-    // wolframscript. Error paths (`$Failed`) are preserved as-is.
-    if matches!(&result, Expr::Identifier(s) if s == "$Failed") {
-      return Ok(result);
+    if !known || matches!(&result, Expr::Identifier(s) if s == "$Failed") {
+      return Ok(fail_expr());
     }
     return Ok(null_expr());
   }

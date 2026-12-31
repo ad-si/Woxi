@@ -2556,6 +2556,11 @@ fn is_uninterpretable_date_spec(e: &Expr) -> bool {
             && !crate::syntax::contains_inexact(i)
             && crate::functions::math_ast::expr_to_rational(i).is_none()
         })
+        // Only days and what is below them come in fractions.
+        || items.iter().take(2).any(|i| {
+          crate::functions::math_ast::try_eval_to_f64(i)
+            .is_some_and(|v| v.fract() != 0.0)
+        })
     }
     Expr::Identifier(name) => {
       !matches!(name.as_str(), "Today" | "Now" | "Yesterday" | "Tomorrow")
@@ -2594,10 +2599,39 @@ pub fn date_spec_error(
   // Every argument that is no date is reported, as in wolframscript
   // (`DateDifference[x, y]` names both).
   let mut failed = false;
+  // Text that names no date.
+  let is_unreadable = |e: &Expr| {
+    matches!(e, Expr::String(_))
+      && matches!(head, "DayCount" | "DayRange" | "DateDifference")
+      && crate::quietly(|| date_list_ast(std::slice::from_ref(e)))
+        .is_ok_and(|parsed| !matches!(parsed, Expr::List(_)))
+  };
+  if head == "DateDifference" {
+    for text in date_args.iter().filter(|a| is_unreadable(a)) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "DateDifference::str: -- Message text not found -- ({}) (Automatic)",
+        &[text],
+      ));
+    }
+    // After a date, text can be an increment as well.
+    if let [first, second] = date_args
+      && args.len() == 2
+      && is_unreadable(second)
+      && !is_unreadable(first)
+      && !is_uninterpretable_date_spec(first)
+    {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "DateDifference::inc: {} is not a recognized calendar increment \
+         specification for DateDifference.",
+        &[second],
+      ));
+      return Some(unevaluated(head, args));
+    }
+  }
   for a in date_args {
     let ev =
       crate::evaluator::evaluate_expr_to_expr(a).unwrap_or_else(|_| a.clone());
-    if is_uninterpretable_date_spec(&ev) {
+    if is_uninterpretable_date_spec(&ev) || is_unreadable(&ev) {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         &format!("{head}::date: Expression "),
         &ev,
@@ -4329,6 +4363,11 @@ pub fn day_range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     Some(out)
   };
+  if let Some(unevaluated) =
+    date_spec_error("DayRange", args, &args[..args.len().min(2)])
+  {
+    return Ok(unevaluated);
+  }
   let unevaluated = || Ok(unevaluated("DayRange", args));
 
   let Some(start_comp) = extract_date_components(&start_arg).and_then(pad_date)

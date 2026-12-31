@@ -30,6 +30,26 @@ pub fn together_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Together expects 1 or 2 arguments".into(),
     ));
   }
+  if let Some(combined) =
+    super::real_powers::with_real_powers_as_symbols(&args[0], |e| {
+      together_ast(std::slice::from_ref(e))
+    })
+  {
+    return combined;
+  }
+  if !matches!(args[0], Expr::List(_))
+    && let Some(combined) =
+      super::reciprocal_functions::with_reciprocals_as_powers(&args[0], |e| {
+        together_ast(std::slice::from_ref(e))
+      })
+  {
+    return combined;
+  }
+  if let Some(product) =
+    super::machine_fractions::machine_sum_of_fractions(&args[0])
+  {
+    return Ok(product);
+  }
   if let Some(threaded) = super::through_statements(&args[0], &|e| {
     together_ast(std::slice::from_ref(e))
   }) {
@@ -228,6 +248,93 @@ fn multiplied_out(expr: &Expr) -> Option<Expr> {
   Some(expanded)
 }
 
+/// The largest power `b^e` with a symbolic exponent that divides every term:
+/// `E^x` of `E^x + E^(2 x)`, `x^n` of `x^n + x^(2 n)`. The exponents share
+/// the parts that occur in all of them with positive integer coefficients.
+fn common_symbolic_power(terms: &[Expr]) -> Option<Expr> {
+  use crate::evaluator::expr_equal;
+  // The exponent as integers times symbolic parts.
+  let parts = |e: &Expr| -> Option<Vec<(i128, Expr)>> {
+    collect_additive_terms(e)
+      .iter()
+      .map(|part| {
+        let factors = flatten_times_args(std::slice::from_ref(part));
+        match factors.split_first() {
+          Some((Expr::Integer(n), rest)) if !rest.is_empty() => {
+            Some((*n, times(rest.to_vec())))
+          }
+          Some((Expr::FunctionCall { name, .. }, _)) if name == "Rational" => {
+            None
+          }
+          _ => Some((1, times(factors))),
+        }
+      })
+      .collect()
+  };
+  let powers = |t: &Expr| -> Vec<(Expr, Expr)> {
+    flatten_times_args(std::slice::from_ref(t))
+      .iter()
+      .filter_map(crate::functions::symbolic_sums::as_power)
+      .filter(|(_, e)| !crate::functions::predicate_ast::is_numeric_q(e))
+      .map(|(base, e)| match base {
+        // `4^x` is `2^(2 x)`.
+        Expr::Integer(b) => {
+          match super::minimal_polynomial::perfect_power_root(b) {
+            Some((root, k)) => {
+              let scaled = crate::evaluator::evaluate_expr_to_expr(&times2(
+                Expr::Integer(k),
+                e.clone(),
+              ));
+              (Expr::Integer(root), scaled.unwrap_or(e))
+            }
+            None => (base, e),
+          }
+        }
+        _ => (base, e),
+      })
+      .collect()
+  };
+  powers(terms.first()?)
+    .into_iter()
+    .find_map(|(base, exponent)| {
+      let of_base = |t: &Expr| {
+        powers(t)
+          .into_iter()
+          .find(|(b, _)| expr_equal(b, &base))
+          .map(|(_, e)| e)
+      };
+      let exponents = terms.iter().map(of_base).collect::<Option<Vec<_>>>()?;
+      if exponents.iter().all(|e| expr_equal(e, &exponent)) {
+        return Some(pow(base, exponent));
+      }
+      let mut shared = parts(&exponent)?;
+      for e in &exponents[1..] {
+        let other = parts(e)?;
+        shared.retain_mut(|(n, part)| {
+          let found = other.iter().find(|(_, q)| {
+            crate::syntax::expr_to_string(q)
+              == crate::syntax::expr_to_string(part)
+          });
+          match found {
+            Some((m, _)) if *m > 0 && *n > 0 => {
+              *n = (*n).min(*m);
+              true
+            }
+            _ => false,
+          }
+        });
+      }
+      if shared.is_empty() {
+        return None;
+      }
+      let sum = shared
+        .into_iter()
+        .map(|(n, part)| times2(Expr::Integer(n), part))
+        .collect();
+      crate::evaluator::evaluate_expr_to_expr(&pow(base, plus(sum))).ok()
+    })
+}
+
 /// A numerator whose terms all carry the same exponential `E^g` has it
 /// taken out, as wolframscript's Together does:
 /// `Together[E^x Cos[x]^2/2 + E^x Sin[x]^2/2]` is
@@ -235,47 +342,19 @@ fn multiplied_out(expr: &Expr) -> Option<Expr> {
 /// `(a + b)*E^x`. `None` when there is no such shared factor.
 fn pull_common_exponential(expr: &Expr) -> Option<Expr> {
   let (num, den) = extract_num_den(expr);
-  let Expr::FunctionCall { name, args: terms } = &num else {
+  // (A number may have been taken out of the numerator already.)
+  let parts = flatten_times_args(std::slice::from_ref(&num));
+  let (numbers, sums): (Vec<Expr>, Vec<Expr>) = parts
+    .into_iter()
+    .partition(crate::functions::predicate_ast::is_numeric_q);
+  let [sum] = &sums[..] else {
     return None;
   };
-  if name != "Plus" || terms.len() < 2 {
+  let terms = &collect_additive_terms(sum)[..];
+  if terms.len() < 2 || !is_sum(sum) {
     return None;
   }
-  let exponentials = |t: &Expr| -> Vec<Expr> {
-    let factors = match t {
-      Expr::FunctionCall { name, args } if name == "Times" => args.to_vec(),
-      other => vec![other.clone()],
-    };
-    factors
-      .into_iter()
-      .filter(|f| {
-        let (base, exp) = match f {
-          Expr::FunctionCall { name, args }
-            if name == "Power" && args.len() == 2 =>
-          {
-            (&args[0], &args[1])
-          }
-          Expr::BinaryOp {
-            op: BinaryOperator::Power,
-            left,
-            right,
-          } => (left.as_ref(), right.as_ref()),
-          _ => return false,
-        };
-        (matches!(base, Expr::Constant(c) if c == "E")
-          || matches!(base, Expr::Identifier(c) if c == "E"))
-          && !crate::functions::predicate_ast::is_numeric_q(exp)
-      })
-      .collect()
-  };
-  let first = exponentials(&terms[0]);
-  let shared = first.into_iter().find(|e| {
-    terms.iter().all(|t| {
-      exponentials(t)
-        .iter()
-        .any(|g| crate::evaluator::pattern_matching::expr_equal(g, e))
-    })
-  })?;
+  let shared = common_symbolic_power(terms)?;
   let inner: Vec<Expr> = terms
     .iter()
     .map(|t| {
@@ -287,7 +366,59 @@ fn pull_common_exponential(expr: &Expr) -> Option<Expr> {
     .collect::<Result<_, _>>()
     .ok()?;
   let inner = crate::evaluator::evaluate_expr_to_expr(&plus(inner)).ok()?;
-  let mut factors = vec![shared, inner];
+  // What is left may have a symbol in common, too: `E^x*x*(1 + E^x*x)`.
+  let mut factors = numbers;
+  factors.push(shared);
+  // The higher power leads with a positive sign: `-(E^x*(-1 + E^x))`.
+  let inner = match &collect_additive_terms(&inner)[..] {
+    [low, high]
+      if crate::functions::predicate_ast::is_numeric_q(low)
+        && !crate::functions::math_ast::term_is_negative(low)
+        && crate::functions::math_ast::term_is_negative(high) =>
+    {
+      factors.push(Expr::Integer(-1));
+      let negated = plus2(neg(low.clone()), neg(high.clone()));
+      crate::evaluator::evaluate_expr_to_expr(&negated).ok()?
+    }
+    _ => inner,
+  };
+  let left = collect_additive_terms(&inner);
+  let symbols: Vec<Expr> = match left.first() {
+    Some(first) if left.len() > 1 => {
+      flatten_times_args(std::slice::from_ref(first))
+        .into_iter()
+        .filter(|f| {
+          matches!(f, Expr::Identifier(s) if s != "I")
+            && left.iter().all(|t| {
+              flatten_times_args(std::slice::from_ref(t)).iter().any(|g| {
+                let base = crate::functions::symbolic_sums::as_power(g)
+                  .filter(|(_, e)| matches!(e, Expr::Integer(1..)))
+                  .map_or_else(|| g.clone(), |(b, _)| b);
+                crate::evaluator::expr_equal(&base, f)
+              })
+            })
+        })
+        .collect()
+    }
+    _ => Vec::new(),
+  };
+  if symbols.is_empty() {
+    factors.push(inner);
+  } else {
+    let inverse = pow(times(symbols.clone()), Expr::Integer(-1));
+    let divided = left
+      .iter()
+      .map(|t| {
+        crate::evaluator::evaluate_expr_to_expr(&times(vec![
+          t.clone(),
+          inverse.clone(),
+        ]))
+      })
+      .collect::<Result<Vec<_>, _>>()
+      .ok()?;
+    factors.extend(symbols);
+    factors.push(plus(divided));
+  }
   if !matches!(den, Expr::Integer(1)) {
     factors.push(pow(den, Expr::Integer(-1)));
   }
@@ -2467,6 +2598,13 @@ fn rationalize_numeric_radical_denominator(
 pub fn together_expr(expr: &Expr) -> Expr {
   if crate::evaluator::limit_reached() {
     return expr.clone();
+  }
+  if let Some(Ok(combined)) =
+    super::real_powers::with_real_powers_as_symbols(expr, |e| {
+      Ok(together_expr(e))
+    })
+  {
+    return combined;
   }
   // First recursively apply Together to sub-expressions so that nested
   // fractions (e.g. `1/(1 + 1/x)` or continued-fraction-like forms) get

@@ -46,6 +46,10 @@ pub fn resultant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(unevaluated("Resultant", args));
       }
       let base = resultant_ast(&pos)?;
+      if matches!(&base, Expr::FunctionCall { name, .. } if name == "Resultant")
+      {
+        return Ok(unevaluated("Resultant", args));
+      }
       return reduce_coeffs_modulus(&base, p);
     }
   }
@@ -70,6 +74,30 @@ pub fn resultant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => return Ok(unevaluated("Resultant", args)),
   };
 
+  // Of quotients it is the quotient of those of their parts.
+  let parts = [poly1, poly2].map(|poly| {
+    super::together::extract_num_den(&super::together::together_expr(poly))
+  });
+  if parts.iter().any(|(_, den)| super::contains_var(den, &var))
+    && parts.iter().all(|(num, den)| {
+      [num, den]
+        .into_iter()
+        .all(|p| !super::contains_var(p, &var) || super::is_polynomial(p, &var))
+    })
+  {
+    let of = |a: &Expr, b: &Expr| {
+      resultant_ast(&[a.clone(), b.clone(), args[2].clone()])
+    };
+    let [(n1, d1), (n2, d2)] = &parts;
+    let below = [of(n1, d2)?, of(d1, n2)?];
+    if below.iter().any(|b| matches!(b, Expr::Integer(0))) {
+      return Ok(unevaluated("Resultant", args));
+    }
+    return crate::evaluator::evaluate_expr_to_expr(&div2(
+      times2(of(n1, n2)?, of(d1, d2)?),
+      times(below.to_vec()),
+    ));
+  }
   // Only polynomials in the variable have a resultant.
   for poly in [poly1, poly2] {
     if !super::contains_var(poly, &var) || super::is_polynomial(poly, &var) {
@@ -203,6 +231,15 @@ pub(super) fn reduce_coeffs_modulus(
 /// reproduces wolframscript for every degree combination (m < n needs
 /// no swap or sign factor).
 pub fn subresultants_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // The coefficients are given as polynomials multiplied out.
+  let result = principal_subresultants(args)?;
+  if matches!(&result, Expr::List(_)) {
+    return super::expand_ast(&[result]);
+  }
+  Ok(result)
+}
+
+fn principal_subresultants(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = |args: &[Expr]| unevaluated("Subresultants", args);
   // A `Modulus -> p` option computes over GF(p) with the reduced inputs
   // (degrees drop where leading coefficients vanish mod p). Entries are
@@ -532,6 +569,42 @@ pub fn subresultant_polynomials_ast(
   let int_coeffs2: Option<Vec<i128>> =
     coeff2.iter().map(expr_to_i128).collect();
   let integer_path = int_coeffs1.is_some() && int_coeffs2.is_some();
+  // Fractions have a value modulo a prime.
+  if let Some(p) = modulus
+    && !integer_path
+  {
+    let whole = |c: &Expr| -> Option<Expr> {
+      let (n, d) = crate::functions::math_ast::expr_to_rational(c)?;
+      let d = d.rem_euclid(p);
+      if d == 0 {
+        return None;
+      }
+      let inverse = mod_inverse(d, p);
+      Some(Expr::Integer((n.rem_euclid(p) * inverse).rem_euclid(p)))
+    };
+    let polynomial = |coefficients: &[Expr]| -> Option<Expr> {
+      let terms = coefficients
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+          Some(times2(
+            whole(c)?,
+            pow2(Expr::Identifier(var.clone()), Expr::Integer(i as i128)),
+          ))
+        })
+        .collect::<Option<Vec<_>>>()?;
+      crate::evaluator::evaluate_expr_to_expr(&crate::helpers::plus(terms)).ok()
+    };
+    if let (Some(p1), Some(p2)) = (polynomial(&coeff1), polynomial(&coeff2))
+      && max_power_int(&p1, &var) == Some(m as i128)
+      && max_power_int(&p2, &var) == Some(n as i128)
+    {
+      let mut whole_args = args.to_vec();
+      whole_args[pos_idx[0]] = p1;
+      whole_args[pos_idx[1]] = p2;
+      return subresultant_polynomials_ast(&whole_args);
+    }
+  }
   // Modular arithmetic on symbolic coefficients is not supported.
   if modulus.is_some() && !integer_path {
     return Ok(unevaluated(&rebuilt));

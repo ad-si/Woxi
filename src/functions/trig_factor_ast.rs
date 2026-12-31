@@ -15,7 +15,140 @@ pub fn trig_factor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Ok(unevaluated("TrigFactor", args));
   }
-  Ok(factor(&args[0]).unwrap_or_else(|| args[0].clone()))
+  if let Some(powers) =
+    crate::functions::math_ast::trig_powers::trig_sum_as_powers(&args[0], false)
+  {
+    return Ok(powers);
+  }
+  if let Some(product) = factor_squares(&args[0]) {
+    return Ok(product);
+  }
+  if let Some(factored) = factor(&args[0]) {
+    return Ok(factored);
+  }
+  if let Some(factored) = factor_reciprocal(&args[0]) {
+    return Ok(factored);
+  }
+  // A sum without circular functions is an ordinary polynomial.
+  if crate::functions::polynomial_ast::collect_additive_terms(&args[0]).len()
+    > 1
+    && !holds_circular(&args[0])
+  {
+    return crate::evaluator::evaluate_function_call_ast("Factor", args);
+  }
+  Ok(args[0].clone())
+}
+
+/// Whether `e` holds a circular or hyperbolic function of one argument.
+fn holds_circular(e: &Expr) -> bool {
+  matches!(e, Expr::FunctionCall { name, args }
+  if args.len() == 1
+    && matches!(
+      name.as_str(),
+      "Sin" | "Cos" | "Tan" | "Cot" | "Sec" | "Csc" | "Sinh" | "Cosh"
+        | "Tanh" | "Coth" | "Sech" | "Csch"
+    ))
+    || crate::syntax::expr_children(e)
+      .into_iter()
+      .any(holds_circular)
+}
+
+/// A quotient of circular functions of an even multiple by its factored parts:
+/// `Csc[2 t]` is `(Csc[t] Sec[t])/2`, and so for its powers.
+fn factor_reciprocal(e: &Expr) -> Option<Expr> {
+  if let Some((base, exponent)) = crate::functions::symbolic_sums::as_power(e)
+    && matches!(&exponent, Expr::Integer(n) if *n != 1)
+  {
+    let base = factor_reciprocal(&base)?;
+    return eval(&pow2(base, exponent));
+  }
+  let Expr::FunctionCall { name, args } = e else {
+    return None;
+  };
+  let [u] = &args[..] else {
+    return None;
+  };
+  let (above, below) = match name.as_str() {
+    "Csc" => (None, "Sin"),
+    "Sec" => (None, "Cos"),
+    "Csch" => (None, "Sinh"),
+    "Tan" => (Some("Sin"), "Cos"),
+    "Cot" => (Some("Cos"), "Sin"),
+    _ => return None,
+  };
+  let denominator = factor(&call1(below, u.clone()))?;
+  let mut parts = vec![pow2(denominator, Expr::Integer(-1))];
+  if let Some(above) = above {
+    parts.push(factor(&call1(above, u.clone()))?);
+  }
+  eval(&times(parts))
+}
+
+/// The sum or difference of two squares of circular or hyperbolic functions
+/// of independent arguments as a product: `Sin[x]^2 - Sin[y]^2` is
+/// `Sin[x - y] Sin[x + y]`.
+fn factor_squares(sum: &Expr) -> Option<Expr> {
+  use crate::functions::polynomial_ast::{
+    collect_additive_terms, collect_multiplicative_factors,
+  };
+  let terms = collect_additive_terms(sum);
+  let [first, second] = &terms[..] else {
+    return None;
+  };
+  // The coefficient, the head and the argument of a term.
+  let split = |term: &Expr| -> Option<(Expr, String, Expr)> {
+    let mut coefficient = collect_multiplicative_factors(term);
+    let i = coefficient.iter().position(|f| {
+      crate::functions::symbolic_sums::as_power(f).is_some_and(|(base, e)| {
+        matches!(e, Expr::Integer(2))
+          && matches!(&base, Expr::FunctionCall { name, args }
+            if args.len() == 1
+              && matches!(name.as_str(), "Sin" | "Cos" | "Sinh" | "Cosh"))
+      })
+    })?;
+    let square = coefficient.remove(i);
+    let (Expr::FunctionCall { name, args }, _) =
+      &crate::functions::symbolic_sums::as_power(&square)?
+    else {
+      return None;
+    };
+    let coefficient = eval(&times(coefficient))?;
+    Some((coefficient, name.clone(), args[0].clone()))
+  };
+  let (mut a, mut b) = (split(first)?, split(second)?);
+  let names = |e: &Expr| {
+    let mut found = std::collections::HashSet::new();
+    crate::functions::polynomial_ast::collect_variables(e, &mut found);
+    found
+  };
+  if !names(&a.2).is_disjoint(&names(&b.2)) {
+    return None;
+  }
+  if crate::functions::list_helpers_ast::canonical_cmp(&a.2, &b.2).is_gt() {
+    std::mem::swap(&mut a, &mut b);
+  }
+  // `c` times the first square plus `c` or `-c` times the second.
+  let same = crate::evaluator::expr_equal(&a.0, &b.0);
+  let opposite = crate::evaluator::expr_equal(&a.0, &eval(&neg1(b.0.clone()))?);
+  let (head, sign) = match (a.1.as_str(), b.1.as_str()) {
+    ("Sin", "Sin") if opposite => ("Sin", 1),
+    ("Cos", "Cos") if opposite => ("Sin", -1),
+    ("Cos", "Sin") if opposite => ("Cos", 1),
+    ("Sin", "Cos") if opposite => ("Cos", -1),
+    ("Sinh", "Sinh") | ("Cosh", "Cosh") if opposite => ("Sinh", 1),
+    ("Sinh", "Cosh") | ("Cosh", "Sinh") if same => ("Cosh", 1),
+    _ => return None,
+  };
+  eval(&times(vec![
+    Expr::Integer(sign),
+    a.0,
+    call1(head, plus(vec![a.2.clone(), neg1(b.2.clone())])),
+    call1(head, plus(vec![a.2, b.2])),
+  ]))
+}
+
+fn eval(e: &Expr) -> Option<Expr> {
+  crate::evaluator::evaluate_expr_to_expr(e).ok()
 }
 
 fn div(a: Expr, b: i128) -> Expr {

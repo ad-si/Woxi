@@ -3665,6 +3665,13 @@ pub fn log_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(id_expr("Indeterminate"));
   }
+  // Nothing inexact has a base 0.
+  if let [Expr::Integer(0), value] = args
+    && crate::syntax::contains_inexact(value)
+    && crate::functions::predicate_ast::is_numeric_q(value)
+  {
+    return Ok(id_expr("Indeterminate"));
+  }
   // Log is monotonic increasing on (0, ∞): map it over each interval span.
   if args.len() == 1
     && let Some(r) =
@@ -3817,7 +3824,32 @@ pub fn log_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             Expr::FunctionCall { name, args: ra }
               if name == "Rational" && ra.len() == 2
           );
-          if base_is_positive_real && exp_is_noninteger_rational {
+          // An exact complex exponent comes out as long as that stays on the
+          // principal branch.
+          let on_principal_branch = || {
+            let base = try_eval_to_f64(base).filter(|b| *b > 0.0);
+            let turn = numeric_complex_value(exp).map(|(_, im)| im);
+            !crate::syntax::contains_inexact(&args[0])
+              && base.zip(turn).is_some_and(|(b, im)| {
+                im != 0.0 && (im * b.ln()).abs() < std::f64::consts::PI
+              })
+          };
+          if base_is_positive_real && exp_is_noninteger_rational
+            || on_principal_branch()
+          {
+            // `Log[(1/2)^I]` counts in `Log[2]`.
+            let unit = match crate::functions::math_ast::expr_to_rational(base)
+            {
+              Some((1, q)) if q > 1 && !exp_is_noninteger_rational => Some(q),
+              _ => None,
+            };
+            if let Some(q) = unit {
+              return crate::evaluator::evaluate_expr_to_expr(&times(vec![
+                Expr::Integer(-1),
+                exp.clone(),
+                call1("Log", Expr::Integer(q)),
+              ]));
+            }
             let log_base = call1("Log", base.clone());
             return crate::evaluator::evaluate_function_call_ast(
               "Times",
@@ -4412,7 +4444,13 @@ fn fold_inverse_of_forward(name: &str, arg: &Expr) -> Option<Expr> {
   //                                 `ArcCot[Cot[Pi/2]]` come back `Pi/2`
   // Computing it through `Floor`/`Ceiling` rather than in f64 keeps the
   // reduction exact however many turns out the argument is.
-  let ratio = div2(u.clone(), pi());
+  // (The real part of a complex number decides.)
+  let real_part = if crate::functions::predicate_ast::is_complex_number(u) {
+    crate::evaluator::evaluate_expr_to_expr(&call1("Re", u.clone())).ok()?
+  } else {
+    u.clone()
+  };
+  let ratio = div2(real_part, pi());
   let (rounder, shifted_ratio) = match range {
     'C' => ("Floor", ratio),
     'O' => ("Ceiling", minus2(ratio, half())),
@@ -4477,6 +4515,9 @@ fn fold_inverse_of_hyperbolic(name: &str, arg: &Expr) -> Option<Expr> {
     return None;
   };
   let [u] = &args[..] else { return None };
+  if !negated && crate::functions::predicate_ast::is_complex_number(u) {
+    return fold_inverse_of_complex_hyperbolic(name, forward, u);
+  }
   let template = match (name, forward.as_str(), negated) {
     ("ArcSinh", "Sinh", false)
     | ("ArcTanh", "Tanh", false)
@@ -4494,6 +4535,41 @@ fn fold_inverse_of_hyperbolic(name: &str, arg: &Expr) -> Option<Expr> {
     return None;
   }
   Some(form(template, &[("u$", u)]))
+}
+
+/// `ArcSinh[Sinh[u]]` and its like at an exact complex `u`, whose imaginary
+/// part is reduced by multiples of `Pi`.
+fn fold_inverse_of_complex_hyperbolic(
+  name: &str,
+  forward: &str,
+  u: &Expr,
+) -> Option<Expr> {
+  if contains_inexact_real(u) {
+    return None;
+  }
+  let (re, im) = (
+    try_eval_to_f64(&call1("Re", u.clone()))?,
+    try_eval_to_f64(&call1("Im", u.clone()))?,
+  );
+  let pi = std::f64::consts::PI;
+  let half_turns = (im / pi + 0.5).floor() as i128;
+  let (turns, reflected) = match (name, forward) {
+    ("ArcSinh", "Sinh") | ("ArcCsch", "Csch") => {
+      (half_turns, half_turns % 2 != 0)
+    }
+    ("ArcTanh", "Tanh") | ("ArcCoth", "Coth") => (half_turns, false),
+    ("ArcCosh", "Cosh") | ("ArcSech", "Sech") if re != 0.0 => {
+      (2 * (im / (2.0 * pi) + 0.5).floor() as i128, re < 0.0)
+    }
+    _ => return None,
+  };
+  let shift = times(vec![id_expr("I"), Expr::Integer(turns), const_expr("Pi")]);
+  crate::evaluator::evaluate_expr_to_expr(&if reflected {
+    minus2(shift, u.clone())
+  } else {
+    minus2(u.clone(), shift)
+  })
+  .ok()
 }
 
 pub fn arcsin_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -4959,7 +5035,10 @@ pub fn arctan2_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Real(arctan2_f64(fx, fy)));
   }
   // A machine complex argument: ArcTan[x, y] = -I Log[(x + I y)/Sqrt[x^2 + y^2]].
-  if (machine_complex_parts(x).is_some() || machine_complex_parts(y).is_some())
+  if (machine_complex_parts(x).is_some()
+    || machine_complex_parts(y).is_some()
+    || has_real(x)
+    || has_real(y))
     && let (Some((xr, xi)), Some((yr, yi))) =
       (try_extract_complex_float(x), try_extract_complex_float(y))
   {
@@ -5270,7 +5349,7 @@ fn hyperbolic_of_log(
     }
     _ => return None,
   };
-  // When `u` is a power with a non-integer exponent (e.g. Sqrt[2] =
+  // When `u` is a power of a number with a non-integer exponent (e.g. Sqrt[2] =
   // 2^(1/2)), wolframscript first rewrites Log[u] = exponent*Log[base]
   // (so Sinh[Log[Sqrt[2]]] stays as Sinh[Log[2]/2]). Woxi does not perform
   // that Log-of-power extraction, so firing here would yield a value-correct
@@ -5278,16 +5357,17 @@ fn hyperbolic_of_log(
   let exponent = match u {
     Expr::BinaryOp {
       op: B::Power,
+      left,
       right,
-      ..
-    } => Some(right.as_ref()),
+    } => Some((left.as_ref(), right.as_ref())),
     Expr::FunctionCall { name: n, args } if n == "Power" && args.len() == 2 => {
-      Some(&args[1])
+      Some((&args[0], &args[1]))
     }
     _ => None,
   };
-  if let Some(exp) = exponent
-    && !matches!(exp, Expr::Integer(_))
+  if let Some((base, exponent)) = exponent
+    && !matches!(exponent, Expr::Integer(_))
+    && crate::functions::predicate_ast::is_numeric_q(base)
   {
     return None;
   }
@@ -6657,10 +6737,19 @@ fn negate_negative_coeff(c: &Expr) -> Option<Expr> {
   }
 }
 
+/// [`negate_negative_coeff`] for a factor of a product, which may be a
+/// machine number.
+fn negate_negative_factor(c: &Expr) -> Option<Expr> {
+  match c {
+    Expr::Real(v) if *v < 0.0 => Some(Expr::Real(-v)),
+    _ => negate_negative_coeff(c),
+  }
+}
+
 /// If `e` is a negation of some subexpression — a negative number, `-x`,
 /// `Times[-1, x]`, or `Times[c, x]` with a negative numeric coefficient `c` —
 /// return the corresponding positive expression. Used for odd/even parity
-/// reductions `f[-x] = ±f[x]`. Machine reals are intentionally excluded (their
+/// reductions `f[-x] = ±f[x]`. Bare machine reals are excluded (their
 /// numeric paths are already sign-correct).
 pub fn strip_negation(e: &Expr) -> Option<Expr> {
   match e {
@@ -6676,7 +6765,7 @@ pub fn strip_negation(e: &Expr) -> Option<Expr> {
       if matches!(left.as_ref(), Expr::Integer(-1)) {
         return Some((**right).clone());
       }
-      let pos = negate_negative_coeff(left)?;
+      let pos = negate_negative_factor(left)?;
       Some(times2(pos, *right.clone()))
     }
     Expr::FunctionCall { name, args } if name == "Times" && args.len() >= 2 => {
@@ -6687,7 +6776,7 @@ pub fn strip_negation(e: &Expr) -> Option<Expr> {
           times(args[1..].to_vec())
         });
       }
-      let pos = negate_negative_coeff(&args[0])?;
+      let pos = negate_negative_factor(&args[0])?;
       let mut new_args = args.to_vec();
       new_args[0] = pos;
       Some(times(new_args))
@@ -7000,7 +7089,15 @@ fn trig_degrees_ast(
   {
     return Ok(unevaluated(degrees_name, args));
   }
-  Ok(to_degree_form(&result))
+  // A hyperbolic function of an imaginary number of degrees takes radians.
+  let result = to_degree_form(&result);
+  if ["Sinh", "Cosh", "Tanh", "Coth", "Sech", "Csch"]
+    .iter()
+    .any(|h| super::numeric_utils::expr_contains_head(&result, h))
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&replace_degree(&result));
+  }
+  Ok(result)
 }
 
 /// `{name[e1], name[e2], …}`: the degree functions have no `Listable`
@@ -7053,32 +7150,63 @@ fn strip_degree_factor(call: &Expr) -> Option<Expr> {
 /// `f[u Degree]` becomes `fDegrees[u]` and a remaining `Degree` factor
 /// `Pi/180`, as wolframscript writes `D[SinDegrees[x], x]`.
 pub(crate) fn from_radian_form(e: &Expr) -> Result<Expr, InterpreterError> {
-  fn replace_degree(e: &Expr) -> Expr {
-    match e {
-      Expr::Constant(s) | Expr::Identifier(s) if s == "Degree" => times(vec![
-        div2(Expr::Integer(1), Expr::Integer(180)),
-        const_expr("Pi"),
-      ]),
-      Expr::FunctionCall { name, args } if !name.ends_with("Degrees") => {
-        Expr::FunctionCall {
-          name: name.clone(),
-          args: args.iter().map(replace_degree).collect::<Vec<_>>().into(),
-        }
-      }
-      Expr::BinaryOp { op, left, right } => Expr::BinaryOp {
-        op: *op,
-        left: Box::new(replace_degree(left)),
-        right: Box::new(replace_degree(right)),
-      },
-      Expr::UnaryOp { op, operand } => Expr::UnaryOp {
-        op: *op,
-        operand: Box::new(replace_degree(operand)),
-      },
-      _ => e.clone(),
-    }
-  }
   let e = crate::evaluator::evaluate_expr_to_expr(e)?;
   crate::evaluator::evaluate_expr_to_expr(&replace_degree(&to_degree_form(&e)))
+}
+
+/// Writes `Pi/180` for every `Degree` outside the degree functions.
+fn replace_degree(e: &Expr) -> Expr {
+  match e {
+    Expr::Constant(s) | Expr::Identifier(s) if s == "Degree" => times(vec![
+      div2(Expr::Integer(1), Expr::Integer(180)),
+      const_expr("Pi"),
+    ]),
+    Expr::FunctionCall { name, args } if !name.ends_with("Degrees") => {
+      Expr::FunctionCall {
+        name: name.clone(),
+        args: args.iter().map(replace_degree).collect::<Vec<_>>().into(),
+      }
+    }
+    Expr::BinaryOp { op, left, right } => Expr::BinaryOp {
+      op: *op,
+      left: Box::new(replace_degree(left)),
+      right: Box::new(replace_degree(right)),
+    },
+    Expr::UnaryOp { op, operand } => Expr::UnaryOp {
+      op: *op,
+      operand: Box::new(replace_degree(operand)),
+    },
+    _ => e.clone(),
+  }
+}
+
+/// Writes `f[u Degree]` for every degree function `fDegrees[u]` in `e`;
+/// `None` when there is none.
+pub(crate) fn to_radian_form(e: &Expr) -> Option<Expr> {
+  fn rewrite(e: &Expr, found: &std::cell::Cell<bool>) -> Expr {
+    if let Expr::FunctionCall { name, args } = e
+      && matches!(
+        name.as_str(),
+        "SinDegrees"
+          | "CosDegrees"
+          | "TanDegrees"
+          | "CotDegrees"
+          | "SecDegrees"
+          | "CscDegrees"
+      )
+      && let [u] = &args[..]
+    {
+      found.set(true);
+      return call1(
+        name.trim_end_matches("Degrees"),
+        times2(u.clone(), const_expr("Degree")),
+      );
+    }
+    crate::syntax::map_children(e, &|c| rewrite(c, found))
+  }
+  let found = std::cell::Cell::new(false);
+  let radians = rewrite(e, &found);
+  found.get().then_some(radians)
 }
 
 /// Rewrites every `f[u Degree]` (f a circular function) in `e` as
@@ -8065,9 +8193,113 @@ fn build_sum(terms: &[Expr]) -> Expr {
 
 /// TrigReduce[expr] — rewrite products and powers of trig functions as
 /// sums of trig functions with linear arguments.
+/// Hyperbolic functions of rational numbers become powers of `E` in
+/// `TrigReduce`, where there are no others: `TrigReduce[Tanh[4]]` is
+/// `(-1 + E^8)/(1 + E^8)`.
+fn trig_reduce_hyperbolic_numbers(
+  e: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  /// Whether there is such a function, unless there are others too.
+  fn scan(e: &Expr, found: &mut bool) -> bool {
+    if let Expr::FunctionCall { name, args } = e
+      && let [x] = args.as_slice()
+    {
+      match name.as_str() {
+        "Sinh" | "Cosh" | "Tanh" | "Coth" | "Sech" | "Csch" => {
+          *found = true;
+          return expr_to_rational(x).is_some();
+        }
+        "Sin" | "Cos" | "Tan" | "Cot" | "Sec" | "Csc" => return false,
+        _ => {}
+      }
+    }
+    crate::syntax::expr_children(e)
+      .into_iter()
+      .all(|c| scan(c, found))
+  }
+  let mut found = false;
+  if !scan(e, &mut found) || !found {
+    return Ok(None);
+  }
+  fn exponential(e: &Expr) -> Expr {
+    if let Expr::FunctionCall { name, args } = e
+      && let [x] = args.as_slice()
+      && matches!(
+        name.as_str(),
+        "Sinh" | "Cosh" | "Tanh" | "Coth" | "Sech" | "Csch"
+      )
+    {
+      let twice = pow2(const_expr("E"), times2(Expr::Integer(2), x.clone()));
+      let once = times2(Expr::Integer(2), pow2(const_expr("E"), x.clone()));
+      let below = plus2(Expr::Integer(-1), twice.clone());
+      let above = plus2(Expr::Integer(1), twice);
+      return match name.as_str() {
+        "Sinh" => div2(below, once),
+        "Cosh" => div2(above, once),
+        "Tanh" => div2(below, above),
+        "Coth" => div2(above, below),
+        "Sech" => div2(once, above),
+        _ => div2(once, below),
+      };
+    }
+    crate::syntax::map_children(e, &exponential)
+  }
+  crate::evaluator::evaluate_expr_to_expr(&call1(
+    "ExpandNumerator",
+    call1("Together", exponential(e)),
+  ))
+  .map(Some)
+}
+
 pub fn trig_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Ok(unevaluated("TrigReduce", args));
+  }
+  if let Expr::List(items) = &args[0] {
+    return Ok(Expr::List(
+      items
+        .iter()
+        .map(|item| trig_reduce_ast(std::slice::from_ref(item)))
+        .collect::<Result<Vec<_>, _>>()?
+        .into(),
+    ));
+  }
+  // Without circular functions there is nothing to reduce, but a quotient
+  // still gets its usual signs.
+  if ![
+    "Sin",
+    "Cos",
+    "Tan",
+    "Cot",
+    "Sec",
+    "Csc",
+    "Sinh",
+    "Cosh",
+    "Tanh",
+    "Coth",
+    "Sech",
+    "Csch",
+    "Haversine",
+    "SinDegrees",
+    "CosDegrees",
+    "TanDegrees",
+    "CotDegrees",
+    "SecDegrees",
+    "CscDegrees",
+    "Sinc",
+  ]
+  .iter()
+  .any(|head| crate::functions::dsolve_tools::mentions_head(&args[0], head))
+    && crate::functions::polynomial_ast::collect_additive_terms(
+      &crate::functions::polynomial_ast::together::extract_num_den(&args[0]).1,
+    )
+    .len()
+      == 1
+  {
+    return Ok(args[0].clone());
+  }
+  if let Some(result) = trig_reduce_hyperbolic_numbers(&args[0])? {
+    return Ok(result);
   }
   if let Some(result) = trig_reduce_reciprocal_quotient(&args[0])? {
     return Ok(result);

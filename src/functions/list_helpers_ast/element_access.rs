@@ -762,6 +762,10 @@ pub fn seq_spec_shape_ok(spec: &Expr) -> bool {
 fn spec_range(n: &Expr) -> Option<(i128, i128)> {
   match n {
     Expr::Integer(v) if *v >= 0 => Some((1, *v)),
+    Expr::FunctionCall { name, args } if name == "UpTo" => match &args[..] {
+      [Expr::Integer(v)] if *v >= 0 => Some((1, *v)),
+      _ => None,
+    },
     Expr::Identifier(s) if s == "None" => Some((1, 0)),
     Expr::Identifier(s) if s == "All" => Some((1, -1)),
     Expr::Integer(v) => Some((*v, -1)),
@@ -829,6 +833,13 @@ pub fn take_multi_ast(
         args: parts.into(),
       })
     }
+    Expr::Association(pairs) => {
+      let (keys, values): (Vec<Expr>, Vec<Expr>) =
+        pairs.iter().cloned().unzip();
+      take_parts(&values)?.map_or_else(refused, |parts| {
+        Expr::Association(keys.into_iter().zip(parts).collect())
+      })
+    }
     _ => result,
   })
 }
@@ -892,7 +903,14 @@ fn take_ast(list: &Expr, n: &Expr) -> Result<Expr, InterpreterError> {
       .iter()
       .map(|(k, v)| rule_expr(k.clone(), v.clone()))
       .collect();
-    let result = take_ast(&Expr::List(rules.into()), n)?;
+    let entries = Expr::List(rules.into());
+    let result = crate::quietly(|| take_ast(&entries, n))?;
+    if matches!(&result, Expr::FunctionCall { name, .. } if name == "Take") {
+      if let Some((from, to)) = spec_range(n) {
+        take_drop_message("Take", from, to, list);
+      }
+      return Ok(call("Take", vec![list.clone(), n.clone()]));
+    }
     // Convert result back to association
     if let Expr::List(items) = &result {
       let mut new_pairs = Vec::new();
@@ -979,7 +997,13 @@ fn take_ast(list: &Expr, n: &Expr) -> Result<Expr, InterpreterError> {
           ));
         }
         if step != 0 {
-          take_drop_message("Take", start, end, list);
+          let written = |e: &Expr, at: i128| upto_count(e).unwrap_or(at);
+          take_drop_message(
+            "Take",
+            written(&spec[0], start),
+            written(&spec[1], end),
+            list,
+          );
           return Ok(call("Take", vec![list.clone(), n.clone()]));
         }
       }
@@ -1131,7 +1155,9 @@ pub fn drop_ast(list: &Expr, n: &Expr) -> Result<Expr, InterpreterError> {
     };
     if let Some((m, n_end, step)) = bounds {
       let Some(positions) = step_range_positions(len, m, n_end, step) else {
-        take_drop_message("Drop", m, n_end, list);
+        let written =
+          |i: usize, at: i128| spec.get(i).and_then(upto_count).unwrap_or(at);
+        take_drop_message("Drop", written(0, m), written(1, n_end), list);
         return Ok(call("Drop", vec![list.clone(), n.clone()]));
       };
       let to_drop: std::collections::HashSet<usize> =
@@ -1183,6 +1209,13 @@ pub fn drop_multi_ast(
   if let Expr::FunctionCall { name, args } = list
     && name != "SparseArray"
   {
+    // (A range that does not fit is reported for the expression itself.)
+    if !matches!(rows, Expr::Identifier(s) if s == "None")
+      && matches!(&drop_ast(list, rows)?,
+        Expr::FunctionCall { name, .. } if name == "Drop")
+    {
+      return Ok(call("Drop", vec![list.clone(), rows.clone(), cols.clone()]));
+    }
     if let Expr::List(parts) =
       &drop_multi_ast(&Expr::List(args.clone()), rows, cols)?
     {
@@ -1223,6 +1256,23 @@ pub fn drop_multi_ast(
     }
     _ => Ok(call("Drop", vec![list.clone(), rows.clone(), cols.clone()])),
   }
+}
+
+/// Whether the integers at the start of a position lead to an association.
+fn ends_in_association(list: &Expr, path: &[Expr]) -> bool {
+  let steps: Vec<Expr> = path
+    .iter()
+    .take_while(|p| expr_to_i128(p).is_some())
+    .cloned()
+    .collect();
+  let mut part = vec![list.clone()];
+  part.extend(steps);
+  matches!(
+    crate::quietly(|| {
+      crate::evaluator::evaluate_function_call_ast("Part", &part)
+    }),
+    Ok(Expr::Association(_))
+  )
 }
 
 /// A single position as the list of parts that `Insert::ins` shows.
@@ -1601,9 +1651,14 @@ pub fn insert_ast(
             return Ok(unevaluated());
           }
           _ => {
+            // The positions before it are checked first.
+            if let Err(failing) = insert_paths(list, elem, &ps) {
+              insert_ins_message(&failing, list);
+              return Ok(unevaluated());
+            }
             crate::emit_message(&crate::syntax::format_message_pieces(&[
 crate::syntax::MessagePiece::Text("Insert::psl: Position specification ".to_string()),
-crate::syntax::MessagePiece::Expr(pos),
+crate::syntax::MessagePiece::Expr(sub),
 crate::syntax::MessagePiece::Text(" in ".to_string()),
 crate::syntax::MessagePiece::Expr(&unevaluated()),
 crate::syntax::MessagePiece::Text(" is not a machine-sized integer or a list of machine-sized integers.".to_string()),
@@ -1621,6 +1676,12 @@ crate::syntax::MessagePiece::Text(" is not a machine-sized integer or a list of 
         .collect::<Option<Vec<i128>>>()
       {
         vec![p]
+      } else if ends_in_association(list, inner) {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "Insert::psl1: Position specification {} in {} is not applicable.",
+          &[pos, &unevaluated()],
+        ));
+        return Ok(unevaluated());
       } else {
         crate::emit_message(&crate::syntax::format_message_pieces(&[
 crate::syntax::MessagePiece::Text("Insert::psl: Position specification ".to_string()),
@@ -1673,6 +1734,8 @@ enum ExtractOutcome {
   Partw,
   /// Path descends below the depth of the object.
   Partd,
+  /// A key is looked up in what is no association.
+  Pspec1,
   /// Missing association key (with the inner association it was
   /// looked up in); the result is Missing[KeyAbsent, Key[k]].
   Keyw(Expr, Expr),
@@ -1761,7 +1824,7 @@ fn extract_resolve(subject: &Expr, path: &[ExtractComp]) -> ExtractOutcome {
       }
       ExtractComp::Key(key) => {
         let Expr::Association(pairs) = current.as_ref() else {
-          return ExtractOutcome::Partd;
+          return ExtractOutcome::Pspec1;
         };
         let key_str = expr_to_string(key);
         match pairs.iter().find(|(k, _)| expr_to_string(k) == key_str) {
@@ -1812,10 +1875,9 @@ pub fn extract_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
   let psl1 = || {
-    crate::emit_message(&format!(
+    crate::emit_message(&crate::syntax::format_message_slots(
       "Extract::psl1: Position specification {} in {} is not applicable.",
-      show(spec),
-      show(&original())
+      &[spec, &original()],
     ));
     Ok(original())
   };
@@ -1945,14 +2007,31 @@ pub fn extract_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           Some(ExtractComp::Key(k)) => call1("Key", k.clone()),
           None => Expr::Integer(0),
         };
-        crate::emit_message(&format!(
+        crate::emit_message(&crate::syntax::format_message_slots(
           "Extract::partw: Part {} of {} does not exist.",
-          show(&first),
-          show(subject)
+          &[&first, subject],
         ));
         Ok(None)
       }
-      ExtractOutcome::Partd => {
+      // A key looks nothing up outside an association.
+      ExtractOutcome::Pspec1
+        if let Some(ExtractComp::Key(key)) =
+          path.iter().find(|c| matches!(c, ExtractComp::Key(_))) =>
+      {
+        let shown = if matches!(key, Expr::String(_))
+          && !crate::functions::dsolve_tools::mentions_head(spec, "Key")
+        {
+          key.clone()
+        } else {
+          call1("Key", key.clone())
+        };
+        crate::emit_message(&format!(
+          "Extract::pspec1: Part specification {} is not applicable.",
+          show(&shown)
+        ));
+        Ok(None)
+      }
+      ExtractOutcome::Partd | ExtractOutcome::Pspec1 => {
         let path_expr = Expr::List(
           path
             .iter()
@@ -1974,8 +2053,14 @@ pub fn extract_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           show(&key),
           show(&container)
         ));
-        let missing =
-          call("Missing", vec![str_expr("KeyAbsent"), call1("Key", key)]);
+        let key = if matches!(key, Expr::String(_))
+          && !crate::functions::dsolve_tools::mentions_head(spec, "Key")
+        {
+          key
+        } else {
+          call1("Key", key)
+        };
+        let missing = call("Missing", vec![str_expr("KeyAbsent"), key]);
         Ok(Some(missing))
       }
     }
@@ -2697,6 +2782,16 @@ pub fn delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }
         }
       }
+      Expr::FunctionCall { name, args: key }
+        if name == "Key" && key.len() != 1 =>
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "Delete::pkspec: The expression {} cannot be used as a part \
+           specification. Use {} instead.",
+          &[&args[1], &call1("Key", args[1].clone())],
+        ));
+        return Ok(unevaluated("Delete", args));
+      }
       other => {
         if let Some(i) = assoc_position_index(other, pairs) {
           indices.push(i);
@@ -2774,8 +2869,8 @@ pub fn delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
       let is_bad = |i: &Expr| match i {
         Expr::Identifier(s) => s != "All",
-        Expr::Real(_) => true,
-        _ => false,
+        Expr::Integer(_) | Expr::BigInteger(_) => false,
+        other => crate::functions::predicate_ast::is_numeric_q(other),
       };
       let bad = if is_multiple_positions {
         pos_list.iter().find_map(|p| match p {
@@ -2915,6 +3010,13 @@ pub fn delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }
         }
       }
+    }
+    Expr::String(_) => {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Delete::psl: Position specification {} in {} is not a \
+         machine-sized integer or a list of machine-sized integers.",
+        &[&args[1], &args[0]],
+      ));
     }
     _ => {
       crate::emit_message(&crate::syntax::format_message_pieces(&[

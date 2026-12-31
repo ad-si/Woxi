@@ -146,6 +146,9 @@ pub fn not_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   match as_bool(&evaluated) {
     Some(true) => Ok(bool_expr(false)),
     Some(false) => Ok(bool_expr(true)),
+    None if matches!(&evaluated, Expr::Identifier(s) if s == "Undefined") => {
+      Ok(evaluated)
+    }
     None => {
       // Double negation: Not[Not[x]] → x. The inner operand is already in
       // normal form (it was produced by evaluating the inner Not).
@@ -911,9 +914,15 @@ fn exact_difference_vanishes(
     a.clone(),
     crate::helpers::times2(Expr::Integer(-1), b.clone()),
   );
-  if algebraic(&difference) {
+  // With other constants (`E - 1/E`), only values that nearly agree need it.
+  let is_algebraic = algebraic(&difference);
+  if is_algebraic || (fa - fb).abs() <= 1e-6 * fa.abs().max(fb.abs()).max(1.0) {
     use crate::functions::math_ast::{NumericSign, numeric_real_sign};
-    match quietly_sign(&difference) {
+    // (Nothing proves values of special functions equal.)
+    let provable = is_algebraic || is_elementary_number(&difference);
+    match quietly_sign(&difference).filter(|sign| {
+      provable || matches!(sign, NumericSign::Known(s) if *s != 0)
+    }) {
       Some(NumericSign::Known(s)) => return Some(s == 0),
       Some(NumericSign::Undecidable) => return Some(true),
       None => {}
@@ -1925,59 +1934,64 @@ pub fn boolean_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(values.into()));
   }
 
-  let groups: Vec<Vec<String>> = if args.len() == 1 {
-    // BooleanTable[bf] varies every variable of bf, in BooleanVariables order.
+  if args.len() == 1 {
+    // BooleanTable[bf] varies every variable of bf, in BooleanVariables
+    // order. Whatever is no Boolean expression is a variable of its own.
     let mut vars = Vec::new();
     collect_boolean_variable_exprs(body, &mut vars);
     crate::functions::list_helpers_ast::stable_sort_by(&mut vars, |a, b| {
       (-crate::functions::list_helpers_ast::compare_exprs(a, b)).cmp(&0)
     });
-    vec![
-      vars
-        .iter()
-        .filter_map(|v| match v {
-          Expr::Identifier(name) => Some(name.clone()),
-          _ => None,
-        })
-        .collect(),
-    ]
-  } else {
-    // Indexed variables (`x[1]`) are renamed to fresh symbols in the body,
-    // so the substitution below works on names alone.
-    let mut renamed_body = body.clone();
-    let mut fresh_count = 0usize;
-    let mut groups = Vec::with_capacity(args.len() - 1);
-    for spec in &args[1..] {
-      let mut names = Vec::new();
-      for var in boolean_table_group(spec)? {
-        if is_connective(&var) {
-          crate::emit_message(&crate::syntax::format_message_with_expr(
-            "BooleanTable::bvar: ",
-            &var,
-            " is not a valid Boolean variable.",
-          ));
-          return Ok(unevaluated("BooleanTable", args));
-        }
-        match &var {
-          Expr::Identifier(name) => names.push(name.clone()),
-          other => {
-            let fresh = format!("$BooleanTableVar{fresh_count}$");
-            fresh_count += 1;
-            renamed_body = crate::functions::polynomial_ast::substitute_expr(
-              &renamed_body,
-              other,
-              &Expr::Identifier(fresh.clone()),
-            );
-            names.push(fresh);
-          }
+    let mut renamed = body.clone();
+    let mut names = Vec::with_capacity(vars.len());
+    for (i, var) in vars.iter().enumerate() {
+      if let Expr::Identifier(name) = var {
+        names.push(name.clone());
+      } else {
+        let fresh = format!("$BooleanTableVar{i}$");
+        renamed = crate::functions::polynomial_ast::substitute_expr(
+          &renamed,
+          var,
+          &Expr::Identifier(fresh.clone()),
+        );
+        names.push(fresh);
+      }
+    }
+    return boolean_table_levels(&renamed, &[names]);
+  }
+  // Indexed variables (`x[1]`) are renamed to fresh symbols in the body,
+  // so the substitution below works on names alone.
+  let mut renamed_body = body.clone();
+  let mut fresh_count = 0usize;
+  let mut groups = Vec::with_capacity(args.len() - 1);
+  for spec in &args[1..] {
+    let mut names = Vec::new();
+    for var in boolean_table_group(spec)? {
+      if is_connective(&var) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "BooleanTable::bvar: ",
+          &var,
+          " is not a valid Boolean variable.",
+        ));
+        return Ok(unevaluated("BooleanTable", args));
+      }
+      match &var {
+        Expr::Identifier(name) => names.push(name.clone()),
+        other => {
+          let fresh = format!("$BooleanTableVar{fresh_count}$");
+          fresh_count += 1;
+          renamed_body = crate::functions::polynomial_ast::substitute_expr(
+            &renamed_body,
+            other,
+            &Expr::Identifier(fresh.clone()),
+          );
+          names.push(fresh);
         }
       }
-      groups.push(names);
     }
-    return boolean_table_levels(&renamed_body, &groups);
-  };
-
-  boolean_table_levels(body, &groups)
+    groups.push(names);
+  }
+  boolean_table_levels(&renamed_body, &groups)
 }
 
 /// LogicalExpand[expr] - expand logical expression to disjunctive normal form
@@ -4905,9 +4919,14 @@ fn cover_to_expr(
   // pattern, reading the variables left to right and ranking a positive
   // literal above a negative one and a variable that does not appear at all
   // below both: `(a && b) || (a && c) || (b && c)`, `(a && b) || (!a && !b)`.
+  let mut order: Vec<usize> = (0..vars.len()).collect();
+  order.sort_by(|&a, &b| {
+    crate::functions::list_helpers_ast::canonical_cmp(&vars[a], &vars[b])
+  });
   let rank = |imp: &Implicant| -> Vec<i8> {
-    (0..vars.len())
-      .map(|i| {
+    order
+      .iter()
+      .map(|&i| {
         let bit = 1u64 << i;
         if imp.mask & bit == 0 {
           -1
@@ -4925,10 +4944,10 @@ fn cover_to_expr(
   let mut terms: Vec<Expr> = Vec::new();
   for imp in implicants {
     let mut literals: Vec<Expr> = Vec::new();
-    for (i, var) in vars.iter().enumerate() {
+    for &i in &order {
       let bit = 1u64 << i;
       if imp.mask & bit != 0 {
-        let var = var.clone();
+        let var = vars[i].clone();
         if (imp.value & bit != 0) == negated {
           literals.push(Expr::UnaryOp {
             op: UnaryOperator::Not,
@@ -4978,17 +4997,6 @@ pub fn boolean_counting_function_ast(
   if args.len() < 2 || args.len() > 3 {
     return Ok(unevaluated("BooleanCountingFunction", args));
   }
-  // A third argument names the form the expression is written in, exactly as
-  // `BooleanConvert` writes it.
-  if args.len() == 3 {
-    let built = boolean_counting_function_ast(&args[..2])?;
-    if matches!(&built, Expr::FunctionCall { name, .. }
-      if name == "BooleanCountingFunction")
-    {
-      return Ok(unevaluated("BooleanCountingFunction", args));
-    }
-    return boolean_convert_ast(&[built, args[2].clone()]);
-  }
   // A spec read against a count of variables or an explicit variable list
   // must be well-formed. Whether it is does not depend on how many variables
   // there are (counts past them simply never match), so it is checked
@@ -5005,6 +5013,45 @@ pub fn boolean_counting_function_ast(
     return Ok(unevaluated("BooleanCountingFunction", args));
   }
 
+  // Any expressions but the truth values may stand for the variables.
+  // They are taken in canonical order.
+  if let Expr::List(given) = &args[1]
+    && let sorted = crate::evaluator::evaluate_function_call_ast(
+      "Sort",
+      std::slice::from_ref(&args[1]),
+    )?
+    && let Expr::List(items) = &sorted
+    && (given.iter().any(|i| !matches!(i, Expr::Identifier(_)))
+      || !crate::evaluator::expr_equal(&args[1], &sorted))
+  {
+    let names: Vec<String> = (0..items.len())
+      .map(|i| format!("woxi$count{i:04}"))
+      .collect();
+    let mut renamed = args.to_vec();
+    renamed[1] = Expr::List(names.iter().map(|n| id_expr(n)).collect());
+    let built = boolean_counting_function_ast(&renamed)?;
+    if crate::functions::dsolve_tools::mentions_head(
+      &built,
+      "BooleanCountingFunction",
+    ) {
+      return Ok(unevaluated("BooleanCountingFunction", args));
+    }
+    let back = names.iter().zip(items).fold(built, |e, (name, item)| {
+      crate::syntax::substitute_variable(&e, name, item)
+    });
+    return crate::evaluator::evaluate_expr_to_expr(&back);
+  }
+  // A third argument names the form the expression is written in, exactly as
+  // `BooleanConvert` writes it.
+  if args.len() == 3 {
+    let built = boolean_counting_function_ast(&args[..2])?;
+    if matches!(&built, Expr::FunctionCall { name, .. }
+      if name == "BooleanCountingFunction")
+    {
+      return Ok(unevaluated("BooleanCountingFunction", args));
+    }
+    return boolean_convert_ast(&[built, args[2].clone()]);
+  }
   let vars: Vec<String> = match &args[1] {
     Expr::List(items) => {
       let mut out = Vec::with_capacity(items.len());

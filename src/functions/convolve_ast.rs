@@ -38,7 +38,56 @@ fn frac_to_expr(f: Frac) -> Expr {
   }
 }
 
+/// `Convolve[f, g, x, y]`; what has no closed form of its own is taken apart
+/// term by term.
 pub fn convolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if args.len() >= 4 && args[..2].iter().any(|f| matches!(f, Expr::Integer(0)))
+  {
+    return Ok(Expr::Integer(0));
+  }
+  // At a point or an expression, the function is found first.
+  if args.len() >= 4
+    && matches!(args[2], Expr::Identifier(_))
+    && !matches!(args[3], Expr::Identifier(_) | Expr::List(_))
+    && !crate::syntax::is_rule_expr(&args[3])
+  {
+    const POINT: &str = "Convolve$y";
+    let mut general = args.to_vec();
+    general[3] = Expr::Identifier(POINT.into());
+    let value = convolve_ast(&general)?;
+    if crate::functions::dsolve_tools::mentions_head(&value, "Convolve") {
+      return Ok(unevaluated("Convolve", args));
+    }
+    return crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::substitute_variable(&value, POINT, &args[3]),
+    );
+  }
+  let result = convolve_whole(args)?;
+  if args.len() < 4
+    || !matches!(&result, Expr::FunctionCall { name, .. } if name == "Convolve")
+  {
+    return Ok(result);
+  }
+  for i in 0..2 {
+    let terms =
+      crate::functions::polynomial_ast::collect_additive_terms(&args[i]);
+    if terms.len() < 2 {
+      continue;
+    }
+    let parts = terms
+      .into_iter()
+      .map(|term| {
+        let mut part = args.to_vec();
+        part[i] = term;
+        crate::evaluator::evaluate_function_call_ast("Convolve", &part)
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+    return crate::evaluator::evaluate_function_call_ast("Plus", &parts);
+  }
+  Ok(result)
+}
+
+fn convolve_whole(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = |args: &[Expr]| unevaluated("Convolve", args);
   if args.len() < 4 {
     return Ok(unevaluated(args));
@@ -117,7 +166,19 @@ pub fn convolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     });
     constants.extend(free);
   }
+  // (The constants of two normal densities join the root of the result.)
+  let of_densities = !constants.is_empty() && {
+    let mut scaled = constants.clone();
+    scaled.push(const_expr("Pi"));
+    let scaled = crate::evaluator::evaluate_expr_to_expr(&times(scaled))?;
+    crate::functions::math_ast::expr_to_rational(&scaled)
+      .is_some_and(|(n, _)| n > 0)
+      && args[..2]
+        .iter()
+        .all(|f| gaussian_shape(f, &x_var).is_some())
+  };
   if !constants.is_empty()
+    && !of_densities
     && !kept
       .iter()
       .any(|f| crate::functions::calculus_ast::is_constant_wrt(f, &x_var))
@@ -190,6 +251,29 @@ pub fn convolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       (p, 1) => times(vec![Expr::Integer(p), y_sq]),
       (p, r) => div2(times(vec![Expr::Integer(p), y_sq]), Expr::Integer(r)),
     };
+    // Normalized densities have the common root below: `1/Sqrt[52 Pi]`.
+    let constant = crate::evaluator::evaluate_expr_to_expr(&times(vec![
+      k_f.clone(),
+      k_g.clone(),
+      const_expr("Pi"),
+    ]))?;
+    if let Some((n, d)) =
+      crate::functions::math_ast::expr_to_rational(&constant)
+      && n > 0
+    {
+      let square = frac(n * n * s.1, d * d * s.0);
+      let root = call1(
+        "Sqrt",
+        times(vec![
+          frac_to_expr(frac(square.1, square.0)),
+          const_expr("Pi"),
+        ]),
+      );
+      return crate::evaluator::evaluate_expr_to_expr(&div2(
+        Expr::Integer(1),
+        times2(pow2(e_sym(), exponent), root),
+      ));
+    }
     let gaussian_part = div2(sqrt_part, pow2(e_sym(), exponent));
     let result = times(vec![k_f, k_g, gaussian_part]);
     return crate::evaluator::evaluate_expr_to_expr(&result);

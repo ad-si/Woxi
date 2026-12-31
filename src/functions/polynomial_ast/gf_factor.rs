@@ -596,18 +596,18 @@ pub fn primitive_polynomial_q_ast(
       " is not a polynomial with exact coefficients.",
     );
   }
-  let list = crate::evaluator::evaluate_function_call_ast(
-    "CoefficientList",
-    &[expanded.clone(), var.clone()],
-  )?;
   let is_polynomial = crate::evaluator::evaluate_function_call_ast(
     "PolynomialQ",
+    &[expanded.clone(), var.clone()],
+  )?;
+  if !matches!(&is_polynomial, Expr::Identifier(t) if t == "True") {
+    return no_polynomial();
+  }
+  let list = crate::evaluator::evaluate_function_call_ast(
+    "CoefficientList",
     &[expanded, var],
   )?;
-  let (Expr::List(coefficients), true) = (
-    &list,
-    matches!(&is_polynomial, Expr::Identifier(t) if t == "True"),
-  ) else {
+  let Expr::List(coefficients) = &list else {
     return no_polynomial();
   };
   // A fraction is its value in GF(p).

@@ -61,7 +61,14 @@ pub fn eliminate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   if let Some(result) = eliminate_by_basis(&equations, &vars_to_eliminate) {
-    return Ok(result);
+    // An equation in one other variable alone is solved for it.
+    let given = |x: &str| {
+      equations.iter().any(|e| {
+        contains_var(e, x)
+          && !vars_to_eliminate.iter().any(|v| contains_var(e, v))
+      })
+    };
+    return Ok(solved_for_symbol(&result, given).unwrap_or(result));
   }
 
   let mut eqs = equations;
@@ -90,6 +97,30 @@ pub fn eliminate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Multiple equations: join with And
     Ok(call("And", eqs))
   }
+}
+
+/// `c x == d` with rational numbers as `x == d/c`.
+fn solved_for_symbol(
+  equation: &Expr,
+  given: impl Fn(&str) -> bool,
+) -> Option<Expr> {
+  let (lhs, rhs) = extract_eq_sides(equation)?;
+  let factors = collect_multiplicative_factors(&lhs);
+  let [scale, x @ Expr::Identifier(name)] = factors.as_slice() else {
+    return None;
+  };
+  if !given(name) {
+    return None;
+  }
+  let (p, q) = crate::functions::math_ast::expr_to_rational(scale)?;
+  let (r, s) = crate::functions::math_ast::expr_to_rational(&rhs)?;
+  Some(self::equation(
+    x.clone(),
+    crate::functions::math_ast::make_rational(
+      r.checked_mul(q)?,
+      s.checked_mul(p)?,
+    ),
+  ))
 }
 
 /// The single equations of a system written with lists, `&&` and equations
@@ -1015,7 +1046,28 @@ fn vanishing_coefficients(
       vec![Expr::List(equations.into()), Expr::List(unknowns)],
     ))
   })?;
-  Ok(matches!(&solved, Expr::List(_)).then_some(solved))
+  let Expr::List(solutions) = &solved else {
+    return Ok(None);
+  };
+  // A solution that asks for more than another one says nothing new.
+  let rules = |s: &Expr| -> Vec<String> {
+    match s {
+      Expr::List(rules) => rules.iter().map(expr_to_string).collect(),
+      other => vec![expr_to_string(other)],
+    }
+  };
+  let all: Vec<Vec<String>> = solutions.iter().map(rules).collect();
+  let kept: Vec<Expr> = solutions
+    .iter()
+    .zip(&all)
+    .filter(|(_, own)| {
+      !all.iter().any(|other| {
+        other.len() < own.len() && other.iter().all(|r| own.contains(r))
+      })
+    })
+    .map(|(s, _)| s.clone())
+    .collect();
+  Ok(Some(Expr::List(kept.into())))
 }
 
 /// SolveAlways[eqn, vars] - find conditions on parameters for equation to hold for all values of vars
@@ -1102,7 +1154,8 @@ fn extract_leaf_coefficients(
 
   let var = &vars[var_idx];
   let coeffs_code = format!("CoefficientList[{poly_str}, {var}]");
-  let coeffs_str = crate::interpret(&coeffs_code)?;
+  // (What is no polynomial counts as a coefficient itself.)
+  let coeffs_str = crate::quietly(|| crate::interpret(&coeffs_code))?;
   let coeffs_expr = crate::syntax::string_to_expr(&coeffs_str)
     .unwrap_or(Expr::Identifier(coeffs_str));
 

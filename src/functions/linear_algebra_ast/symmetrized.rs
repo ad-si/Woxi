@@ -827,6 +827,14 @@ pub fn tensor_symmetry_ast(expr: &Expr) -> Result<Expr, InterpreterError> {
   if let Some(array) = Symmetrized::parse(expr) {
     return Ok(array.symmetry.tag());
   }
+  if matches!(expr, Expr::FunctionCall { name, args }
+    if name == "IdentityMatrix" && args.len() == 1)
+  {
+    return Ok(call1(
+      "Symmetric",
+      Expr::List(vec![Expr::Integer(1), Expr::Integer(2)].into()),
+    ));
+  }
   let nothing = || Expr::List(Vec::new().into());
   let dense = if matches!(expr, Expr::FunctionCall { name, .. }
     if name == "SparseArray")
@@ -876,6 +884,13 @@ pub fn symmetrize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       crate::emit_message(
         "Symmetrize::rect: Nonrectangular array encountered.",
       );
+      if args.len() == 1 {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "SymmetrizedArray::rect: Rectangular array or list of rules of \
+           homogeneous rank expected instead of {}.",
+          &[&dense],
+        ));
+      }
       // Only the levels at which it is an array have slots.
       let widths: Vec<Option<usize>> = rows
         .iter()

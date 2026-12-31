@@ -879,6 +879,13 @@ pub fn beta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // Gamma has a pole at 0.
+  if args.iter().any(|a| {
+    matches!(a, Expr::Integer(0)) || matches!(a, Expr::Real(r) if *r == 0.0)
+  }) {
+    return Ok(id_expr("ComplexInfinity"));
+  }
+
   // Try to evaluate for positive integer arguments
   // Beta[m, n] = (m-1)! * (n-1)! / (m+n-1)!
   if let (Expr::Integer(a), Expr::Integer(b)) = (&args[0], &args[1])
@@ -1113,6 +1120,14 @@ fn incomplete_beta_ast(
         Expr::Integer(*a),
       ));
     }
+    return Ok(id_expr("ComplexInfinity"));
+  }
+  // So it does for these parameters as machine numbers, at 0 only.
+  if (matches!(z, Expr::Integer(0)) || matches!(z, Expr::Real(f) if *f == 0.0))
+    && matches!(a, Expr::Integer(_) | Expr::Real(_))
+    && try_eval_to_f64(a).is_some_and(|a| a <= 0.0 && a.fract() == 0.0)
+    && try_eval_to_f64(b).is_some()
+  {
     return Ok(id_expr("ComplexInfinity"));
   }
   // Special case: Beta[1, a, b] = Beta[a, b] (complete). wolframscript only
@@ -1380,6 +1395,15 @@ pub fn log_gamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let z = &args[0];
+  if crate::functions::calculus_ast::is_infinity(z) {
+    return Ok(z.clone());
+  }
+  if matches!(z, Expr::FunctionCall { name, args } if name == "DirectedInfinity"
+    && matches!(&args[..], [Expr::Integer(-1)]))
+    || expr_to_string(z) == "-Infinity"
+  {
+    return Ok(id_expr("Indeterminate"));
+  }
 
   // Handle exact integer cases
   if let Some(n) = expr_to_i128(z) {
@@ -2619,6 +2643,7 @@ pub fn inverse_gamma_regularized_ast(
       expr_to_f64(&args[1]),
       expr_to_f64(&args[2]),
     ) && av > 0.0
+      && z0v >= 0.0
     {
       // For a == 1, Q(1, z) = E^-z inverts in closed form, which is exact
       // where the bisection on a computed Q loses digits:
@@ -2669,6 +2694,14 @@ pub fn inverse_gamma_regularized_ast(
     }
     if inexact && !(0.0..=1.0).contains(&qv) {
       return symbolic();
+    }
+    // The logarithm of `a == 1` stays at the ends.
+    let elementary = matches!(&args[0], Expr::Integer(1));
+    if elementary && qv > 1.0 {
+      return Ok(Expr::Integer(0));
+    }
+    if elementary && qv < 0.0 {
+      return Ok(id_expr("Infinity"));
     }
   }
 

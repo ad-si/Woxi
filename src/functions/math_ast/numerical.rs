@@ -64,6 +64,16 @@ pub fn n_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let precision_f64 = match &args[1] {
       Expr::Integer(n) if *n > 0 => *n as f64,
       other => {
+        // Without a goal for the accuracy the precision stands alone.
+        let other = match other {
+          Expr::List(goals)
+            if goals.len() == 2
+              && matches!(&goals[1], Expr::Identifier(s) if s == "Infinity") =>
+          {
+            &goals[0]
+          }
+          _ => other,
+        };
         let (min_precision, _) = crate::precision_bounds();
         if let Some(v) = try_eval_to_f64(other)
           && v.is_finite()
@@ -129,6 +139,15 @@ crate::syntax::MessagePiece::Text(" instead. $MaxPrecision = Infinity specifies 
 /// a zero whose accuracy is -Log10 of its absolute value (`N[Pi, 0]` is
 /// ``0``-0.497…``). An exact zero stays exact.
 fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
+  // The magnitudes are read off a value of a few more digits than a
+  // machine number has.
+  let value = n_eval_arbitrary_precision_form(expr, 20.0)?;
+  Ok(only_magnitudes(value))
+}
+
+/// Every arbitrary-precision number of `e` as a zero with the accuracy of its
+/// magnitude.
+fn only_magnitudes(e: Expr) -> Expr {
   fn zero(e: Expr) -> Expr {
     match &e {
       Expr::BigFloat(..) | Expr::Real(_) => {
@@ -169,10 +188,7 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
       _ => e,
     }
   }
-  // The magnitudes are read off a value of a few more digits than a
-  // machine number has.
-  let value = n_eval_arbitrary_precision_form(expr, 20.0)?;
-  Ok(zero(value))
+  zero(e)
 }
 
 /// `Log10` of the absolute value of a stored digit string, rounded once
@@ -180,7 +196,7 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
 /// themselves: the machine number nearest the value and then the platform's
 /// `log10` round twice, which leaves the last digit off on some systems
 /// (`N[1/3, 0]`). `None` for a zero.
-fn log10_abs_of_digits(digits: &str) -> Option<f64> {
+pub(super) fn log10_abs_of_digits(digits: &str) -> Option<f64> {
   use astro_float::RoundingMode;
   let abs_digits = digits.strip_prefix('-').unwrap_or(digits);
   let mantissa = split_compact_digits(abs_digits)
@@ -2176,7 +2192,8 @@ pub fn set_precision_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // A precision is a real number.
   if !matches!(target, Expr::Identifier(s) | Expr::Constant(s) if s == "Infinity")
-    && !crate::functions::predicate_ast::is_numeric_q(target)
+    && (!crate::functions::predicate_ast::is_numeric_q(target)
+      || crate::functions::predicate_ast::is_complex_number(target))
   {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "SetPrecision::precbd: Requested precision ",
@@ -2202,6 +2219,22 @@ pub fn set_precision_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && v > 0.0
       {
         v
+      } else if try_eval_to_f64(other).is_some() {
+        // No precision at all leaves the magnitude of each number.
+        if !matches!(other, Expr::Integer(0) | Expr::Real(0.0)) {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "SetPrecision::precsm: Requested precision ",
+            other,
+            " is smaller than $MinPrecision. Using $MinPrecision instead.",
+          ));
+        }
+        let digits = crate::evaluator::evaluate_function_call_ast(
+          "SetPrecision",
+          &[expr.clone(), Expr::Integer(20)],
+        )?;
+        return crate::evaluator::evaluate_expr_to_expr(&only_magnitudes(
+          digits,
+        ));
       } else {
         return Ok(unevaluated("SetPrecision", args));
       }
@@ -3627,6 +3660,35 @@ fn n_eval_arbitrary_partial(
     && let Some(result) = n_complex_value(expr, precision, bits, rm, cc)
   {
     return result;
+  }
+  // The numbers of a product are one number: `-(x/Pi)` has as many digits
+  // as `x/Pi`.
+  if !crate::syntax::contains_inexact(expr)
+    && matches!(
+      expr,
+      Expr::FunctionCall { .. } | Expr::BinaryOp { .. } | Expr::UnaryOp { .. }
+    )
+  {
+    let (numbers, others): (Vec<Expr>, Vec<Expr>) =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(expr)
+        .into_iter()
+        .partition(crate::functions::predicate_ast::is_numeric_q);
+    let quotient = matches!(
+      expr,
+      Expr::BinaryOp {
+        op: BinaryOperator::Divide,
+        ..
+      }
+    );
+    if (numbers.len() > 1 || quotient && !numbers.is_empty())
+      && !others.is_empty()
+    {
+      let number = crate::functions::math_ast::times_ast(&numbers)?;
+      let number = n_eval_arbitrary(&number, precision)?;
+      let others = crate::functions::math_ast::times_ast(&others)?;
+      let others = n_eval_arbitrary_partial(&others, precision, bits, rm, cc)?;
+      return crate::functions::math_ast::times_ast(&[number, others]);
+    }
   }
 
   match expr {
@@ -5379,9 +5441,25 @@ fn rescale_symbolic_numeric_list(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let mut leaves = Vec::new();
-  if collect_numeric_leaves(&args[0], &mut leaves).is_none()
-    || leaves.is_empty()
-  {
+  if collect_numeric_leaves(&args[0], &mut leaves).is_none() {
+    // Symbols are rescaled over the symbolic range.
+    fn symbolic(e: &Expr) -> bool {
+      match e {
+        Expr::List(items) => items.iter().all(symbolic),
+        Expr::String(_) | Expr::Association(_) | Expr::Rule { .. } => false,
+        _ => true,
+      }
+    }
+    if !symbolic(&args[0]) {
+      return Ok(unevaluated("Rescale", args));
+    }
+    let end = |head: &str| {
+      crate::evaluator::evaluate_function_call_ast(head, &args[..1])
+    };
+    let range = Expr::List(vec![end("Min")?, end("Max")?].into());
+    return rescale_ast(&[args[0].clone(), range]);
+  }
+  if leaves.is_empty() {
     return Ok(unevaluated("Rescale", args));
   }
   let (mut min_e, mut min_v) = leaves[0];
@@ -5455,6 +5533,68 @@ fn rescale_symbolic(
     inv_span,
   ]);
   crate::evaluator::evaluate_expr_to_expr(&plus(vec![constant, slope_term]))
+}
+
+/// `Rescale[x, {a, a}, {c, d}]`: `c` at `a` itself, and elsewhere what
+/// `(d - c)/0 x - (a d - a c)/0` comes to.
+fn rescale_over_point(
+  x: &Expr,
+  a: &Expr,
+  c: &Expr,
+  d: &Expr,
+) -> Result<Expr, InterpreterError> {
+  use crate::evaluator::evaluate_expr_to_expr as ev;
+  let inexact = [x, a, c, d]
+    .into_iter()
+    .any(super::numeric_utils::contains_inexact_real);
+  let shown = |e: Expr| {
+    let e = ev(&e)?;
+    if inexact { ev(&call1("N", e)) } else { Ok(e) }
+  };
+  let is_zero =
+    |e: &Expr| matches!(e, Expr::Integer(0)) || matches!(e, Expr::Real(0.0));
+  let offset = shown(minus2(x.clone(), a.clone()))?;
+  if is_zero(&offset) {
+    return shown(c.clone());
+  }
+  let span = minus2(d.clone(), c.clone());
+  let numerators = [shown(span.clone())?, shown(times2(a.clone(), span))?];
+  let zero = shown(Expr::Integer(0))?;
+  for numerator in &numerators {
+    let quotient = Expr::BinaryOp {
+      op: BinaryOperator::Divide,
+      left: Box::new(numerator.clone()),
+      right: Box::new(zero.clone()),
+    };
+    let text = if is_zero(numerator) {
+      "Divide::indet: Indeterminate expression {} encountered."
+    } else {
+      "Divide::infy: Infinite expression {} encountered."
+    };
+    crate::emit_message(&crate::syntax::format_message_slots(
+      text,
+      &[&quotient],
+    ));
+  }
+  let indeterminate = || Ok(Expr::Identifier("Indeterminate".to_string()));
+  if numerators.iter().any(is_zero) {
+    return indeterminate();
+  }
+  if is_zero(x) {
+    crate::emit_message(
+      "Infinity::indet: Indeterminate expression 0 ComplexInfinity \
+       encountered.",
+    );
+    return indeterminate();
+  }
+  if expr_to_rational(x).is_none() && !matches!(x, Expr::Real(_)) {
+    crate::emit_message(
+      "Infinity::indet: Indeterminate expression ComplexInfinity + \
+       ComplexInfinity encountered.",
+    );
+    return indeterminate();
+  }
+  Ok(Expr::Identifier("ComplexInfinity".to_string()))
 }
 
 pub fn rescale_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -5616,6 +5756,9 @@ pub fn rescale_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
   if empty_range {
+    if range.iter().chain([ymin, ymax]).all(is_numeric_literal) {
+      return rescale_over_point(&args[0], &range[0], ymin, ymax);
+    }
     // A value sitting on an empty range maps to the lower end of the target,
     // like the equal elements of `Rescale[{2, 2}]`; inexact input gives an
     // inexact result.
@@ -6190,6 +6333,16 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 pub fn normalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let [Expr::List(items)] = args
+    && items.iter().any(|e| matches!(e, Expr::List(_)))
+  {
+    crate::emit_message(
+      "Normalize::nlnmt2: The first argument is not a number or a vector, or \
+       the second argument is not a norm function that always returns a \
+       non-negative real number for any numeric argument.",
+    );
+    return Ok(unevaluated("Normalize", args));
+  }
   if args.len() == 2 {
     // Normalize[v, f] — divides v by f[v]
     let norm_val =
@@ -7265,7 +7418,7 @@ pub fn variables_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // For List input, sort in canonical order (alphabetical);
   // for non-List input, preserve first-appearance order (matching Wolfram).
   if matches!(&args[0], Expr::List(_)) {
-    vars.sort_by_key(expr_to_string);
+    vars.sort_by(crate::functions::list_helpers_ast::canonical_cmp);
   }
   Ok(Expr::List(vars.into()))
 }
@@ -7363,6 +7516,9 @@ fn collect_variables(expr: &Expr, vars: &mut Vec<Expr>) {
             collect_variables(arg, vars);
           }
         }
+        // An interval or a quantity counts as a number.
+        "Interval" | "Quantity" => {}
+        "DirectedEdge" | "UndirectedEdge" => {}
         _ => {
           // Non-polynomial function (like Sin, Cos) — treat as variable
           vars.push(expr.clone());
@@ -7388,7 +7544,20 @@ fn collect_power_variables(
   vars: &mut Vec<Expr>,
 ) {
   if crate::functions::predicate_ast::is_numeric_q(exp) {
-    collect_variables(base, vars);
+    // Only a rational power is one of a polynomial in roots.
+    if expr_to_rational(exp).is_some()
+      || crate::functions::predicate_ast::is_numeric_q(base)
+    {
+      collect_variables(base, vars);
+    } else if try_eval_to_f64(exp).is_some_and(|v| v < 0.0) {
+      let up = crate::evaluator::evaluate_expr_to_expr(&pow2(
+        base.clone(),
+        neg(exp.clone()),
+      ));
+      vars.push(up.unwrap_or_else(|_| expr.clone()));
+    } else {
+      vars.push(expr.clone());
+    }
   } else if !crate::functions::predicate_ast::is_numeric_q(base) {
     vars.push(expr.clone());
   }
@@ -9117,6 +9286,87 @@ fn degenerate_iteration(head: &str, args: &[Expr]) -> Option<Expr> {
   (steps < -0.5).then(|| Expr::Integer(i128::from(head != "NSum")))
 }
 
+/// `{i, n}` runs from 1 to `n`.
+fn iteration_from_one(args: &[Expr]) -> Option<Vec<Expr>> {
+  let Expr::List(items) = &args[1] else {
+    return None;
+  };
+  let [var @ Expr::Identifier(_), end] = &items[..] else {
+    return None;
+  };
+  let mut written = args.to_vec();
+  written[1] =
+    Expr::List(vec![var.clone(), Expr::Integer(1), end.clone()].into());
+  Some(written)
+}
+
+/// The messages about a term that is no number: at the start of a sum, and
+/// at the end of the first 15 factors of a product.
+fn report_symbolic_terms(head: &str, args: &[Expr]) {
+  let [body, Expr::List(range)] = args else {
+    return;
+  };
+  let Some((var @ Expr::Identifier(name), lo)) =
+    range.first().zip(range.get(1))
+  else {
+    return;
+  };
+  // (A sum over other steps reports with its own points.)
+  if name == "NumericIterationStep$" {
+    return;
+  }
+  let Some(start) = try_eval_to_f64(lo) else {
+    return;
+  };
+  let step = range.get(3).map_or(Some(1.0), try_eval_to_f64);
+  let (Some(step), Some(hi)) = (step, range.get(2)) else {
+    return;
+  };
+  let point = if head == "NSum" {
+    start
+  } else {
+    let last = if is_infinite_upper(hi) {
+      f64::INFINITY
+    } else {
+      match try_eval_to_f64(hi) {
+        Some(hi) => ((hi - start) / step).floor(),
+        None => return,
+      }
+    };
+    step.mul_add(last.min(14.0), start)
+  };
+  if point.fract() != 0.0 {
+    return;
+  }
+  let point = Expr::Integer(point as i128);
+  let term = substitute_variable(body, name, &point);
+  let symbolic = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call1("N", term))
+  })
+  .is_ok_and(|v| {
+    !crate::functions::predicate_ast::is_numeric_q(&v)
+      && infinity_direction(&v).is_none()
+      && !matches!(&v, Expr::Identifier(s) if s == "Indeterminate")
+      && !matches!(&v, Expr::List(items)
+        if items.iter().all(crate::functions::predicate_ast::is_numeric_q))
+  });
+  if !symbolic {
+    return;
+  }
+  let text = if head == "NSum" {
+    "NSum::nsnum: Summand (or its derivative) {} is not numerical at point \
+     {} = {}."
+  } else {
+    "NProduct::npnum: Multiplicand {} is not numerical at point {} = {}."
+  };
+  for _ in 0..4 {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      text,
+      &[body, var, &point],
+    ));
+  }
+}
+
 fn unit_step_iteration(args: &[Expr]) -> Option<Vec<Expr>> {
   let Expr::List(items) = &args[1] else {
     return None;
@@ -9369,10 +9619,23 @@ const NSUM_MAX_TERMS: usize = 64_000;
 const NSUM_MAX_OUTER_TERMS: usize = 1_000;
 
 pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let value = nsum_value(args)?;
+  // What cannot be found is given back as it was written.
+  if matches!(&value, Expr::FunctionCall { name, .. } if name == "NSum") {
+    report_symbolic_terms("NSum", args);
+    return Ok(unevaluated("NSum", args));
+  }
+  Ok(value)
+}
+
+fn nsum_value(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Machine underflow in the evaluated function is silent here.
   let _silent_underflow = crate::SilentMachineUnderflow::new();
   if args.len() < 2 {
     return Ok(unevaluated("NSum", args));
+  }
+  if let Some(from_one) = iteration_from_one(args) {
+    return nsum_ast(&from_one);
   }
   if let Some(result) = degenerate_iteration("NSum", args) {
     return Ok(result);
@@ -9680,10 +9943,23 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// NProduct[f, {i, imin, imax}] - Numerical product
 pub fn nproduct_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let value = nproduct_value(args)?;
+  // What cannot be found is given back as it was written.
+  if matches!(&value, Expr::FunctionCall { name, .. } if name == "NProduct") {
+    report_symbolic_terms("NProduct", args);
+    return Ok(unevaluated("NProduct", args));
+  }
+  Ok(value)
+}
+
+fn nproduct_value(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Machine underflow in the evaluated function is silent here.
   let _silent_underflow = crate::SilentMachineUnderflow::new();
   if args.len() < 2 {
     return Ok(unevaluated("NProduct", args));
+  }
+  if let Some(from_one) = iteration_from_one(args) {
+    return nproduct_ast(&from_one);
   }
   if let Some(result) = degenerate_iteration("NProduct", args) {
     return Ok(result);
@@ -11301,10 +11577,14 @@ pub fn tukey_window_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let inexact = contains_real(x) || contains_real(&alpha);
 
+  // (The constant pieces are exact unless both arguments are not.)
+  let constant_inexact =
+    contains_real(x) && (args.len() == 1 || contains_real(&alpha));
+
   let ax = xf.abs();
   // Outside the window.
   if ax > 0.5 {
-    return Ok(if inexact {
+    return Ok(if constant_inexact {
       Expr::Real(0.0)
     } else {
       Expr::Integer(0)
@@ -11312,7 +11592,7 @@ pub fn tukey_window_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // Flat top.
   if ax <= (1.0 - af) / 2.0 {
-    return Ok(if inexact {
+    return Ok(if constant_inexact {
       Expr::Real(1.0)
     } else {
       Expr::Integer(1)
@@ -11466,6 +11746,9 @@ pub fn gaussian_window_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   else {
     return Ok(unevaluated());
   };
+  if sf == 0.0 {
+    return Ok(unevaluated());
+  }
   let inexact = window_arg_inexact(x) || window_arg_inexact(&sigma);
   let ax = xf.abs();
   if ax > 0.5 {
@@ -11636,12 +11919,16 @@ pub fn bandpass_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // Symbolic path: convolve symbolically
-  let result = convolve_edge_padded_symbolic(items, &kernel);
+  let result = convolve_edge_padded_symbolic(items, &kernel)?;
   Ok(Expr::List(result.into()))
 }
 
 /// Compute the bandpass FIR kernel of length n using windowed-sinc with exact Hamming window.
 fn bandpass_kernel(n: usize, omega1: f64, omega2: f64) -> Vec<f64> {
+  // No frequencies lie between the two.
+  if omega1 >= omega2 {
+    return vec![0.0; n];
+  }
   let mut kernel = Vec::with_capacity(n);
   for j in 0..n {
     let t = j as f64 - (n as f64 - 1.0) / 2.0;
@@ -11695,7 +11982,14 @@ pub fn convolve_edge_padded(data: &[f64], kernel: &[f64]) -> Vec<f64> {
 
 /// Symbolic convolution: for each output position, compute a symbolic sum of kernel[j] * data[idx].
 /// Uses edge-padding (repeat boundary values) like the numeric version.
-fn convolve_edge_padded_symbolic(data: &[Expr], kernel: &[f64]) -> Vec<Expr> {
+fn convolve_edge_padded_symbolic(
+  data: &[Expr],
+  kernel: &[f64],
+) -> Result<Vec<Expr>, InterpreterError> {
+  let data = data
+    .iter()
+    .map(|e| n_ast(std::slice::from_ref(e)))
+    .collect::<Result<Vec<_>, _>>()?;
   let n = kernel.len();
   let len = data.len();
   let left_pad = n / 2;
@@ -11736,7 +12030,7 @@ fn convolve_edge_padded_symbolic(data: &[Expr], kernel: &[f64]) -> Vec<Expr> {
       Err(_) => result.push(expr),
     }
   }
-  result
+  Ok(result)
 }
 
 /// LowpassFilter[data, omega_c] or LowpassFilter[data, omega_c, n]
@@ -11842,11 +12136,12 @@ pub fn lowpass_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let order = explicit_order.unwrap_or(items.len());
 
   let data: Vec<f64> = items.iter().filter_map(try_eval_to_f64).collect();
-  if data.len() != items.len() {
-    return Ok(unevaluated("LowpassFilter", args));
-  }
-
   let kernel = lowpass_kernel(order, wc);
+  if data.len() != items.len() {
+    return Ok(Expr::List(
+      convolve_edge_padded_symbolic(items, &kernel)?.into(),
+    ));
+  }
   let result = convolve_edge_padded(&data, &kernel);
 
   Ok(Expr::List(result.into_iter().map(Expr::Real).collect()))
@@ -12029,6 +12324,10 @@ pub fn bandstop_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let Some(o2) = try_eval_to_f64(&freqs[1]) else {
         return Ok(unevaluated("BandstopFilter", args));
       };
+      // An empty band stops nothing.
+      if o1 > o2 {
+        return n_ast(&args[..1]);
+      }
       (o1, o2)
     }
     _ => {

@@ -121,6 +121,32 @@ pub fn resolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if !has_quantifier(&args[0]) {
     return Ok(args[0].clone());
   }
+  // A condition on the variables is part of the statement.
+  if let Expr::FunctionCall { name, args: parts } = &args[0]
+    && matches!(name.as_str(), "Exists" | "ForAll")
+    && let [variables, condition, statement] = &parts[..]
+  {
+    let whole = if name == "Exists" {
+      call("And", vec![condition.clone(), statement.clone()])
+    } else {
+      call(
+        "Or",
+        vec![call1("Not", condition.clone()), statement.clone()],
+      )
+    };
+    let whole = crate::evaluator::evaluate_expr_to_expr(&whole)?;
+    let mut simpler = args.to_vec();
+    simpler[0] = call(name, vec![variables.clone(), whole]);
+    let resolved = resolve_ast(&simpler)?;
+    return Ok(
+      if matches!(&resolved, Expr::FunctionCall { name, .. } if name == "Resolve")
+      {
+        unevaluated(args)
+      } else {
+        resolved
+      },
+    );
+  }
   // Quantifiers over variables used only as truth values (no domain, or the
   // domain `Booleans`) are eliminated by expanding them over True and False.
   if (args.len() == 1
@@ -173,6 +199,10 @@ pub fn resolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => return Ok(unevaluated(args)),
   };
+
+  if let Some(result) = parametric_bound(head, &vars, &cond, over_reals) {
+    return Ok(result);
+  }
 
   // Several bound variables: use the separable-interval decision procedure.
   if vars.len() > 1 {
@@ -681,6 +711,191 @@ struct Interval {
   hi: Option<(Q, bool)>,
 }
 
+/// A quantified inequality between a polynomial in the bound variables, each
+/// in terms of its own, and an expression of parameters: the condition on the
+/// parameters from the range of the polynomial.
+fn parametric_bound(
+  head: &str,
+  vars: &[String],
+  cond: &Expr,
+  over_reals: bool,
+) -> Option<Expr> {
+  use crate::functions::polynomial_ast::{
+    collect_additive_terms, contains_var, is_polynomial,
+  };
+  let eval = |name: &str, args: &[Expr]| {
+    crate::quietly(|| crate::evaluator::evaluate_function_call_ast(name, args))
+      .ok()
+  };
+  let Expr::Comparison {
+    operands,
+    operators,
+  } = cond
+  else {
+    return None;
+  };
+  let ([lhs, rhs], [op]) = (&operands[..], &operators[..]) else {
+    return None;
+  };
+  let difference = eval("Expand", &[minus2(lhs.clone(), rhs.clone())])?;
+  // A term of parameters goes to `free`, one of a bound variable to `bound`,
+  // a number to neither.
+  let mut parameters: Vec<String> = Vec::new();
+  let mut free = Vec::new();
+  let mut constant = Vec::new();
+  let mut bound: Vec<Vec<Expr>> = vec![Vec::new(); vars.len()];
+  for term in collect_additive_terms(&difference) {
+    let used: Vec<usize> = (0..vars.len())
+      .filter(|&i| contains_var(&term, &vars[i]))
+      .collect();
+    match &used[..] {
+      [] if crate::functions::predicate_ast::is_numeric_q(&term) => {
+        constant.push(term);
+      }
+      [] => {
+        let variables = eval("Variables", std::slice::from_ref(&term))?;
+        let Expr::List(names) = &variables else {
+          return None;
+        };
+        for name in names {
+          let Expr::Identifier(name) = name else {
+            return None;
+          };
+          if !parameters.contains(name) {
+            parameters.push(name.clone());
+          }
+        }
+        free.push(term);
+      }
+      [i] => {
+        if !is_polynomial(&term, &vars[*i]) || has_free_symbol(&term, &vars[*i])
+        {
+          return None;
+        }
+        bound[*i].push(term);
+      }
+      _ => return None,
+    }
+  }
+  if parameters.is_empty() || bound.iter().any(Vec::is_empty) {
+    return None;
+  }
+  parameters.sort();
+  let truth = |b: bool| Some(bool_expr(b));
+  // Over the complex numbers a polynomial takes every value.
+  let equation = matches!(op, ComparisonOp::Equal | ComparisonOp::NotEqual);
+  if equation && !over_reals {
+    return truth(head == "Exists");
+  }
+  if matches!((head, op), ("Exists", ComparisonOp::NotEqual))
+    || matches!((head, op), ("ForAll", ComparisonOp::Equal))
+  {
+    return truth(head == "Exists");
+  }
+  let end = |name: &str| -> Option<Expr> {
+    let ends = vars
+      .iter()
+      .zip(&bound)
+      .map(|(v, terms)| eval(name, &[plus(terms.clone()), id_expr(v)]))
+      .collect::<Option<Vec<_>>>()?;
+    let total = eval("Plus", &ends)?;
+    (crate::functions::predicate_ast::is_numeric_q(&total)
+      || crate::functions::calculus_ast::is_infinity(&total)
+      || crate::functions::calculus_ast::is_negative_infinity(&total))
+    .then_some(total)
+  };
+  // The relation that has to hold between the end of the range and 0.
+  let (name, relation) = match (head, op) {
+    ("Exists", ComparisonOp::Less | ComparisonOp::LessEqual)
+    | ("ForAll", ComparisonOp::Greater | ComparisonOp::GreaterEqual) => {
+      ("MinValue", *op)
+    }
+    ("Exists", ComparisonOp::Greater | ComparisonOp::GreaterEqual)
+    | ("ForAll", ComparisonOp::Less | ComparisonOp::LessEqual) => {
+      ("MaxValue", *op)
+    }
+    // (Every value on one side of the polynomial's.)
+    ("ForAll", ComparisonOp::NotEqual) => {
+      let (low, high) = (end("MinValue")?, end("MaxValue")?);
+      let bounded_below =
+        !crate::functions::calculus_ast::is_negative_infinity(&low);
+      let bounded_above = !crate::functions::calculus_ast::is_infinity(&high);
+      match (bounded_below, bounded_above) {
+        (false, false) => return truth(false),
+        (true, false) => ("MinValue", ComparisonOp::Greater),
+        (false, true) => ("MaxValue", ComparisonOp::Less),
+        (true, true) => return None,
+      }
+    }
+    _ => return None,
+  };
+  let at_end = end(name)?;
+  if !crate::functions::predicate_ast::is_numeric_q(&at_end) {
+    if head == "ForAll" {
+      return truth(false);
+    }
+    return Some(if over_reals {
+      bool_expr(true)
+    } else {
+      reals_of(&parameters)
+    });
+  }
+  let mut side = free;
+  side.push(at_end);
+  side.extend(constant);
+  let side = eval("Plus", &side)?;
+  let condition = Expr::Comparison {
+    operands: vec![side.clone(), Expr::Integer(0)],
+    operators: vec![relation],
+  };
+  let upper = matches!(relation, ComparisonOp::Less | ComparisonOp::LessEqual);
+  if let [parameter] = &parameters[..]
+    && (vars.len() == 1 || !upper)
+  {
+    let reduced =
+      eval("Reduce", &[condition, id_expr(parameter), id_expr("Reals")])?;
+    return Some(
+      if matches!(&reduced, Expr::Identifier(t) if t == "True") && !over_reals {
+        reals_of(&parameters)
+      } else {
+        reduced
+      },
+    );
+  }
+  // wolframscript writes the condition as `… < 0`.
+  let condition = if upper {
+    condition
+  } else {
+    Expr::Comparison {
+      operands: vec![
+        eval("Expand", &[times2(Expr::Integer(-1), side)])?,
+        Expr::Integer(0),
+      ],
+      operators: vec![if matches!(relation, ComparisonOp::Greater) {
+        ComparisonOp::Less
+      } else {
+        ComparisonOp::LessEqual
+      }],
+    }
+  };
+  Some(if over_reals {
+    condition
+  } else {
+    call("And", vec![reals_of(&parameters), condition])
+  })
+}
+
+/// `Element[a | b, Reals]`
+fn reals_of(parameters: &[String]) -> Expr {
+  let mut names: Vec<Expr> = parameters.iter().map(|p| id_expr(p)).collect();
+  let of = if names.len() == 1 {
+    names.remove(0)
+  } else {
+    call("Alternatives", names)
+  };
+  call("Element", vec![of, id_expr("Reals")])
+}
+
 fn resolve_multivar(
   head: &str,
   vars: &[String],
@@ -734,6 +949,12 @@ fn separable_range(expr: &Expr, vars: &[String]) -> Option<Interval> {
   let mut lo: Option<(Q, bool)> = Some((Q::int(0), true));
   let mut hi: Option<(Q, bool)> = Some((Q::int(0), true));
   let mut used: Vec<String> = Vec::new();
+
+  // (Several irrational numbers may cancel.)
+  let numbers = |t: &&&Expr| crate::functions::predicate_ast::is_numeric_q(t);
+  if terms.iter().filter(numbers).count() > 1 {
+    return None;
+  }
 
   for t in terms {
     let (coeff, vp) = monomial(t, vars)?;
@@ -808,6 +1029,14 @@ fn walk_monomial(
 ) -> Option<()> {
   if let Some((n, d)) = expr_to_rational(e) {
     *coeff = coeff.mul(Q::new(n, d));
+    return Some(());
+  }
+  // Only the sign of a number such as Pi matters.
+  if crate::functions::predicate_ast::is_numeric_q(e)
+    && let Some(value) = crate::functions::math_ast::try_eval_to_f64(e)
+    && (1e-3..1e6).contains(&value.abs())
+  {
+    *coeff = coeff.mul(Q::new((value * 1e6).round() as i128, 1_000_000));
     return Some(());
   }
   match e {
@@ -1188,15 +1417,44 @@ pub fn evaluate_quantifier(
     .iter()
     .map(|s| crate::evaluator::symbol_values::take_symbol_values(s))
     .collect();
+  // The messages of a condition are summed up in one of the quantifier's.
   let evaluated: Result<Vec<Expr>, InterpreterError> = args[1..]
     .iter()
-    .map(crate::evaluator::evaluate_expr_to_expr)
+    .map(|condition| {
+      let mut names: Vec<String> = Vec::new();
+      let value = crate::quietly(|| {
+        let before = crate::message_list_names().len();
+        let value = crate::evaluator::evaluate_expr_to_expr(condition);
+        for name in crate::message_list_names().into_iter().skip(before) {
+          if !names.contains(&name) {
+            names.push(name);
+          }
+        }
+        value
+      });
+      if !names.is_empty() {
+        names.sort();
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{name}::msgs: Evaluation of "),
+          condition,
+          &format!(" generated message(s) {{{}}}.", names.join(", ")),
+        ));
+      }
+      value
+    })
     .collect();
   for values in saved.into_iter().rev() {
     crate::evaluator::symbol_values::restore_symbol_values(values);
   }
   let mut new_args = vec![args[0].clone()];
   new_args.extend(evaluated?);
+  // Several conditions on the variables hold together.
+  if new_args.len() == 3
+    && let Expr::List(conditions) = &new_args[1]
+  {
+    new_args[1] =
+      crate::evaluator::evaluate_function_call_ast("And", conditions)?;
+  }
   Ok(
     quantifier_ast(name, &new_args).unwrap_or(Expr::FunctionCall {
       name: name.to_string(),

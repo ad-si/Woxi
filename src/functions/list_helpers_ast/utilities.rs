@@ -40,6 +40,12 @@ pub fn passes_same_test(
   match &result {
     Expr::Identifier(s) if s == "True" => return Ok(true),
     Expr::Identifier(s) if s == "False" => return Ok(false),
+    // An equation that is not decided does not hold, without a message.
+    Expr::Comparison { operators, .. }
+      if operators.as_slice() == [crate::syntax::ComparisonOp::Equal] =>
+    {
+      return Ok(false);
+    }
     _ => {}
   }
   let pair = vec![a.clone(), b.clone()];
@@ -72,7 +78,7 @@ pub fn apply_func_to_args(
       crate::evaluator::evaluate_function_call_ast(name, call_args)
     }
     Expr::Function { body } => {
-      let substituted = crate::syntax::substitute_slots(body, call_args);
+      let substituted = crate::syntax::apply_slots(func, body, call_args);
       crate::evaluator::evaluate_expr_to_expr(&substituted)
     }
     Expr::NamedFunction { params, body, .. } => {

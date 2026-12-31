@@ -396,6 +396,13 @@ pub fn dispatch_predicate_functions(
             false
           }
         });
+        if all_comparisons
+          && crate::evaluator::core_eval::chain_is_contradictory(
+            &operands, &operators,
+          )
+        {
+          return Some(Ok(bool_expr(false)));
+        }
         if all_comparisons && operators.windows(2).any(|w| w[0] != w[1]) {
           return Some(Ok(Expr::Comparison {
             operands,
@@ -572,6 +579,12 @@ pub fn dispatch_predicate_functions(
     "Accuracy" if args.len() == 1 => {
       return Some(crate::functions::math_ast::accuracy_ast(args));
     }
+    "O"
+      if (args.len() == 1 || args.len() == 2)
+        && crate::functions::predicate_ast::is_numeric_q(&args[0]) =>
+    {
+      return Some(Ok(unevaluated("O", args)));
+    }
     "O" if args.len() == 1 || args.len() == 2 => {
       // O[x] -> SeriesData[x, 0, {}, 1, 1, 1]
       // O[x, x0] -> SeriesData[x, x0, {}, 1, 1, 1]
@@ -742,6 +755,15 @@ pub fn dispatch_predicate_functions(
         Expr::List(vs) => vs.to_vec(),
         x => vec![x.clone()],
       };
+      // Nothing is square free in a sum or a product, or a power of a sum.
+      let head = crate::evaluator::pattern_matching::get_expr_head;
+      if vars.iter().any(|v| {
+        matches!(head(v).as_str(), "Plus" | "Times")
+          || crate::functions::integrate_kernels::as_power(v)
+            .is_some_and(|(base, _)| head(base) == "Plus")
+      }) {
+        return Some(Ok(bool_expr(false)));
+      }
       for x in &vars {
         let derivative = match crate::evaluator::evaluate_function_call_ast(
           "D",
@@ -1304,6 +1326,32 @@ pub fn dispatch_predicate_functions(
     }
     "Divisible" if args.len() == 2 => {
       return Some(crate::functions::predicate_ast::divisible_ast(args));
+    }
+    // Divisible[n, m1, m2, …]: divisible by all of them.
+    "Divisible" if args.len() > 2 => {
+      if let Some(inexact) = args
+        .iter()
+        .find(|a| matches!(a, Expr::Real(_) | Expr::BigFloat(..)))
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "Divisible::exact: Argument {} in {} is not an exact number.",
+          &[inexact, &unevaluated("Divisible", args)],
+        ));
+        return Some(Ok(unevaluated("Divisible", args)));
+      }
+      let mut all = true;
+      for divisor in &args[1..] {
+        match crate::functions::predicate_ast::divisible_ast(&[
+          args[0].clone(),
+          divisor.clone(),
+        ]) {
+          Ok(Expr::Identifier(ref b)) if b == "True" => {}
+          Ok(Expr::Identifier(ref b)) if b == "False" => all = false,
+          Ok(_) => return Some(Ok(unevaluated("Divisible", args))),
+          Err(e) => return Some(Err(e)),
+        }
+      }
+      return Some(Ok(bool_expr(all)));
     }
     "SubsetQ" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::predicate_ast::subset_q_ast(args));
@@ -2003,6 +2051,7 @@ pub fn dispatch_predicate_functions(
       // Also note whether we're inside any OptionsPattern context at all —
       // when we are, an unresolved name falls back to the bare symbol
       // (Wolfram behavior); outside any context, OptionValue stays unevaluated.
+      let mut unknown: Option<Expr> = None;
       let (result, in_context) = crate::OPTION_VALUE_CONTEXT.with(|ctx| {
         let stack = ctx.borrow();
         let own = || {
@@ -2011,15 +2060,28 @@ pub fn dispatch_predicate_functions(
           })
         };
         let in_context = own().next().is_some();
-        for (_func_name, bindings) in own() {
-          for (key, val) in bindings {
-            if *key == opt_name {
-              return (Some(val.clone()), in_context);
-            }
-          }
-        }
-        (None, in_context)
+        let holder = own()
+          .find(|(_, bindings)| bindings.iter().any(|(k, _)| *k == opt_name));
+        unknown = holder.or_else(|| own().next()).and_then(|(_, b)| {
+          b.iter()
+            .find(|(k, _)| k == UNKNOWN_OPTIONS)
+            .map(|(_, v)| v.clone())
+        });
+        let value = holder.and_then(|(_, bindings)| {
+          bindings
+            .iter()
+            .find(|(k, _)| *k == opt_name)
+            .map(|(_, v)| v.clone())
+        });
+        (value, in_context)
       });
+      if let Some(Expr::List(parts)) = &unknown
+        && let [target, names @ ..] = parts.as_slice()
+      {
+        for name in names {
+          report_unknown_option(name, target);
+        }
+      }
       match result {
         // Evaluate the looked-up value: option rules from `:>` (RuleDelayed)
         // store the RHS held, so `OptionValue[a]` for `a :> Print["x"]`
@@ -2044,10 +2106,6 @@ pub fn dispatch_predicate_functions(
     // of rules may stand in for `f` when there is no head to fall back on, the
     // name may be a symbol or a string, and a list of names gives a list of
     // values. A fourth argument wraps each value in that head.
-    //
-    // Not implemented: the `::rep` message for an element of `opts` that is not
-    // a replacement rule. Such elements are ignored, which gives the value
-    // wolframscript gives; only the message is missing.
     "OptionValue" if (2..=4).contains(&args.len()) => {
       let mut evaluated = Vec::with_capacity(args.len());
       // (Evaluated already: their messages are not repeated.)
@@ -2142,6 +2200,14 @@ pub fn dispatch_predicate_functions(
           .unwrap_or_else(|| builtin_default_options(name)),
         None => Vec::new(),
       };
+      // Of several lists of rules the last one that has the option counts.
+      let mut by_priority: Vec<Expr> = Vec::new();
+      for (i, e) in evaluated.iter().enumerate().rev() {
+        match e {
+          Expr::Identifier(_) if i == 0 => {}
+          other => collect(other, &mut by_priority),
+        }
+      }
       let value_of = |rules: &[Expr], key: &str| -> Option<Expr> {
         rules.iter().find_map(|rule| match rule {
           Expr::Rule {
@@ -2166,15 +2232,58 @@ pub fn dispatch_predicate_functions(
         crate::syntax::ExprForm::Output,
       );
       let quiet = matches!(evaluated.first(), Some(Expr::List(items)) if items.is_empty());
+      // Options that the head does not have, and elements that are no rules.
+      let given = evaluated.len() > 1;
+      for rule in &explicit {
+        match rule {
+          Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+            if given
+              && !quiet
+              && !head.as_ref().is_some_and(|h| {
+                defaults.is_empty()
+                  && crate::evaluator::functions::is_builtin_symbol(h)
+              })
+              && let Expr::Identifier(key) | Expr::String(key) =
+                pattern.as_ref()
+              && value_of(&defaults, key).is_none()
+              && !matches!(&evaluated[0], Expr::List(own)
+                if value_of(own, key).is_some())
+            {
+              report_unknown_option(pattern, &evaluated[0]);
+            }
+          }
+          Expr::List(_) | Expr::Identifier(_) if !given => {}
+          // (In a list of defaults a symbol names the head it belongs to.)
+          Expr::Identifier(_)
+            if matches!(evaluated.first(), Some(Expr::List(own))
+            if own.iter().any(|o| {
+              crate::evaluator::pattern_matching::expr_equal(o, rule)
+            })) => {}
+          Expr::List(_) => {}
+          other => crate::emit_message(&crate::syntax::format_message_slots(
+            "OptionValue::rep: {} is not a valid replacement rule.",
+            &[other],
+          )),
+        }
+      }
       let resolve = |name: &Expr| -> Result<Expr, InterpreterError> {
         let key = match name {
           Expr::Identifier(n) => n.clone(),
           Expr::String(s) => s.clone(),
           // A name that is neither a symbol nor a string resolves to itself.
-          other => return Ok(other.clone()),
+          other => {
+            if given && !quiet {
+              crate::emit_message(&crate::syntax::format_message_slots(
+                "OptionValue::optnf: Option name {} not found in defaults for \
+                 {}.",
+                &[other, evaluated.first().unwrap_or(&name_arg)],
+              ));
+            }
+            return Ok(other.clone());
+          }
         };
         if let Some(v) =
-          value_of(&explicit, &key).or_else(|| value_of(&defaults, &key))
+          value_of(&by_priority, &key).or_else(|| value_of(&defaults, &key))
         {
           let v = evaluate_expr_to_expr(&v)?;
           Ok(match &wrapper {
@@ -2279,6 +2388,7 @@ fn vector_order_ast(name: &str, arg: &Expr) -> Result<Expr, InterpreterError> {
   if vecs.len() < 2 {
     return unevaluated();
   }
+  let is_number = crate::functions::predicate_ast::is_numeric_q;
   let mut any_false = false;
   let mut any_symbolic = false;
   // Compare a single scalar pair, recording whether it is False or symbolic.
@@ -2302,6 +2412,10 @@ fn vector_order_ast(name: &str, arg: &Expr) -> Result<Expr, InterpreterError> {
       // Two vectors: compare element-wise (mismatched lengths are False).
       (Expr::List(u), Expr::List(v)) => {
         if u.len() != v.len() {
+          // Symbols may still stand for something of the right length.
+          if u.iter().chain(v.iter()).any(|e| !is_number(e)) {
+            return unevaluated();
+          }
           any_false = true;
           continue;
         }
@@ -2309,8 +2423,21 @@ fn vector_order_ast(name: &str, arg: &Expr) -> Result<Expr, InterpreterError> {
           compare(a, b, &mut any_false, &mut any_symbolic)?;
         }
       }
-      // A mix of a vector and a scalar is not a valid comparison.
-      (Expr::List(_), _) | (_, Expr::List(_)) => return unevaluated(),
+      // A number is compared with every element of a vector of numbers.
+      (Expr::List(u), number) | (number, Expr::List(u)) => {
+        if !is_number(number) || !u.iter().all(is_number) {
+          return unevaluated();
+        }
+        let vector_first = matches!(&window[0], Expr::List(_));
+        for a in u {
+          let (left, right) = if vector_first {
+            (a, number)
+          } else {
+            (number, a)
+          };
+          compare(left, right, &mut any_false, &mut any_symbolic)?;
+        }
+      }
       // Two scalars: a chained scalar comparison.
       (a, b) => compare(a, b, &mut any_false, &mut any_symbolic)?,
     }
@@ -2347,6 +2474,17 @@ fn make_rule_delayed(name: &str, value: Expr) -> Expr {
 }
 
 /// Return built-in default options for known functions.
+/// The key under which an option frame lists what `OptionValue` was given but
+/// the function does not have: the source of the defaults, then the names.
+pub(crate) const UNKNOWN_OPTIONS: &str = "\u{0}unknown";
+
+fn report_unknown_option(name: &Expr, target: &Expr) {
+  crate::emit_message(&crate::syntax::format_message_slots(
+    "OptionValue::nodef: Unknown option {} for {}.",
+    &[name, target],
+  ));
+}
+
 pub fn builtin_default_options(func_name: &str) -> Vec<Expr> {
   let id = |s: &str| id_expr(s);
   let real = |f: f64| Expr::Real(f);

@@ -668,6 +668,27 @@ pub fn exp_integral_e_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // E_ν(0) = 1/(ν − 1) converges only for ν > 1.
       Expr::Real(nu) if *nu > 1.0 => return Ok(Expr::Real(1.0 / (nu - 1.0))),
       Expr::Real(_) => return Ok(id_expr("ComplexInfinity")),
+      other if crate::functions::predicate_ast::is_numeric_q(other) => {
+        let real_part = crate::evaluator::evaluate_function_call_ast(
+          "Re",
+          std::slice::from_ref(other),
+        )?;
+        if let Some(re) = try_eval_to_f64(&real_part) {
+          if re <= 1.0 {
+            return Ok(id_expr("ComplexInfinity"));
+          }
+          let value =
+            pow2(plus2(other.clone(), Expr::Integer(-1)), Expr::Integer(-1));
+          return crate::evaluator::evaluate_expr_to_expr(&if matches!(
+            z_expr,
+            Expr::Real(_)
+          ) {
+            call1("N", value)
+          } else {
+            value
+          });
+        }
+      }
       _ => {}
     }
   }

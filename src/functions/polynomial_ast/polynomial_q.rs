@@ -16,8 +16,26 @@ pub fn polynomial_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(bool_expr(is_polynomial_in_its_variables(&args[0])));
   }
 
+  // A number is no unknown, and a sum or a product cannot be one.
+  let variables = match &args[1] {
+    Expr::List(vars) => &vars[..],
+    one => std::slice::from_ref(one),
+  };
+  let number = crate::functions::predicate_ast::is_numeric_q;
+  if let Some(bad) = variables.iter().find(|v| {
+    !number(v)
+      && (matches!(v, Expr::FunctionCall { name, .. }
+        if name == "Plus" || name == "Times")
+        || matches!(v, Expr::BinaryOp { op, .. }
+          if *op != crate::syntax::BinaryOperator::Power))
+  }) {
+    crate::functions::calculus_ast::emit_invalid_variable("General", bad);
+    return Ok(crate::helpers::unevaluated("PolynomialQ", args));
+  }
+
   match &args[1] {
     Expr::Identifier(name) => Ok(bool_expr(is_polynomial(&args[0], name))),
+    one if number(one) => Ok(bool_expr(true)),
     Expr::List(vars) => {
       // PolynomialQ[expr, {v1, v2, ...}] — polynomial in all listed vars.
       // Each vi may be a symbol or a sub-expression treated as an atomic variable.

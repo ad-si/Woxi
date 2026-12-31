@@ -699,6 +699,20 @@ pub(crate) const FUNCTIONS: &[Row] = &[
     "Indeterminate",
   ),
   (
+    "HotellingTSquareDistribution",
+    "",
+    2,
+    "Skewness",
+    "Piecewise[{{(2*(-1 + par2$ + par1$)*Sqrt[(6 - 2*par2$ + 2*par1$)/(par1$ - par2$*par1$)])/(-5 + par2$ - par1$), par2$ > 5 + par1$}}, Indeterminate]",
+  ),
+  (
+    "HotellingTSquareDistribution",
+    "",
+    2,
+    "Kurtosis",
+    "Piecewise[{{(3*(-3 + par2$ - par1$)*(4*(-1 + par2$)^2 + (-1 + par2$)*(3 + par2$)*par1$ - (-5 + par2$)*par1$^2))/((-1 + par2$)*(-7 + par2$ - par1$)*(-5 + par2$ - par1$)*par1$), par2$ > 7 + par1$}}, Indeterminate]",
+  ),
+  (
     "ExpGammaDistribution",
     "",
     3,

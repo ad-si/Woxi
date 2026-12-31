@@ -89,8 +89,20 @@ fn rejects_estimation(head: &str, args: &[Expr]) -> bool {
   let known = |name: &str| {
     name.ends_with("Distribution") && crate::evaluator::is_builtin_symbol(name)
   };
+  let insufficient = || {
+    crate::emit_message(&format!(
+      "{head}::insffdt: There is insufficient data to proceed with the \
+       computation. The data must contain at least 1 elements."
+    ));
+    true
+  };
   match distribution {
     Expr::FunctionCall { name, .. } if known(name) => {}
+    _ if !matches!(data, Expr::List(_))
+      && values.is_some_and(<[Expr]>::is_empty) =>
+    {
+      return insufficient();
+    }
     // Processes are fitted to paths.
     Expr::FunctionCall { name, .. } if name.ends_with("Process") => {
       return false;
@@ -108,11 +120,7 @@ fn rejects_estimation(head: &str, args: &[Expr]) -> bool {
     return false;
   };
   if values.is_empty() {
-    crate::emit_message(&format!(
-      "{head}::insffdt: There is insufficient data to proceed with the \
-       computation. The data must contain at least 1 elements."
-    ));
-    return true;
+    return insufficient();
   }
   let Expr::FunctionCall { name, args: parts } = distribution else {
     return false;

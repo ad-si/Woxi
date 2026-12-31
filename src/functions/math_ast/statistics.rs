@@ -42,6 +42,18 @@ pub(crate) fn array_dimensions(e: &Expr) -> Option<Vec<usize>> {
   }
 }
 
+/// Whether all `rows` are lists of one length.
+pub fn is_rectangular_rows(rows: &[Expr]) -> bool {
+  let length = |r: &Expr| match r {
+    Expr::List(items) => Some(items.len()),
+    _ => None,
+  };
+  rows
+    .first()
+    .and_then(length)
+    .is_some_and(|n| rows.iter().all(|r| length(r) == Some(n)))
+}
+
 /// Whether `e` is a rectangular array — a list whose elements all share the
 /// same dimensions (recursively). Scalars are trivially rectangular.
 fn is_rectangular_array(e: &Expr) -> bool {
@@ -347,6 +359,10 @@ pub fn total_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       new_args[0] = dense;
       return total_ast(&new_args);
     }
+    // One that could not be made is totaled as any other call.
+    if args.len() == 1 {
+      return crate::evaluator::evaluate_function_call_ast("Plus", sa);
+    }
   }
 
   // The number of nested list levels of `e` — the maximum valid Total level.
@@ -387,6 +403,14 @@ pub fn total_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         args[0].clone()
       },
     );
+  }
+  // Nor are there levels down to one above it.
+  if let Some(Expr::Integer(n)) = args.get(1)
+    && *n < 0
+    && *n + i128::from(depth) + 1 < 0
+    && matches!(&args[0], Expr::List(_))
+  {
+    return Ok(args[0].clone());
   }
   let resolve_level = |e: &Expr| -> Option<usize> {
     if matches!(e, Expr::Identifier(s) if s == "Infinity") {
@@ -1308,6 +1332,30 @@ pub(crate) fn holds_only_empty_rows(rows: &[Expr]) -> bool {
     })
 }
 
+/// The variance of `JohnsonDistribution["SU", g, d, m, s]`.
+fn johnson_su_variance(g: &Expr, d: &Expr, s: &Expr) -> Expr {
+  let int = Expr::Integer;
+  let exp = |e: Expr| pow2(const_expr("E"), e);
+  let twice = div2(times2(int(2), g.clone()), d.clone());
+  let spread = pow2(d.clone(), int(-2));
+  let last = div2(
+    plus2(int(1), times(vec![int(4), d.clone(), g.clone()])),
+    pow2(d.clone(), int(2)),
+  );
+  div2(
+    times(vec![
+      plus2(int(-1), exp(spread.clone())),
+      plus(vec![
+        exp(spread),
+        times2(int(2), exp(twice.clone())),
+        exp(last),
+      ]),
+      pow2(s.clone(), int(2)),
+    ]),
+    times2(int(4), exp(twice)),
+  )
+}
+
 pub fn variance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let [dist] = args
     && let Some(value) =
@@ -1560,6 +1608,14 @@ pub fn variance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       name: dist_name,
       args: dargs,
     } if dist_name == "JohnsonDistribution" => {
+      if let [Expr::String(kind), g, d, _, s] = &dargs[..]
+        && kind == "SU"
+        && distribution_mean_variance(dist_name, dargs).is_ok()
+      {
+        return crate::evaluator::evaluate_expr_to_expr(&johnson_su_variance(
+          g, d, s,
+        ));
+      }
       match distribution_mean_variance(dist_name, dargs) {
         Ok((_, variance)) => crate::evaluator::evaluate_expr_to_expr(&variance),
         Err(_) => Ok(call1(
@@ -2424,7 +2480,9 @@ pub fn absolute_correlation_ast(
   let ys_is_matrix =
     !ys.is_empty() && ys.iter().all(|e| matches!(e, Expr::List(_)));
   if xs_is_matrix && ys_is_matrix {
-    if xs.len() != ys.len() {
+    if xs.len() != ys.len()
+      || args.iter().any(crate::functions::calculus_ast::is_ragged)
+    {
       crate::emit_message(
         "AbsoluteCorrelation::vctmat: The arguments to AbsoluteCorrelation are not a pair of vectors or a pair of matrices of equal length.",
       );
@@ -2580,7 +2638,15 @@ fn covariance_two(xs: &[Expr], ys: &[Expr]) -> Result<Expr, InterpreterError> {
 /// distribution or a time series is a call and has rules of its own.)
 fn refuse_unpaired_data(name: &str, args: &[Expr]) -> bool {
   let unpaired = match args {
-    [Expr::List(a), Expr::List(b)] => a.len() != b.len(),
+    [Expr::List(a), Expr::List(b)] => {
+      let ragged = |rows: &[Expr]| {
+        rows.windows(2).any(|w| match (&w[0], &w[1]) {
+          (Expr::List(x), Expr::List(y)) => x.len() != y.len(),
+          _ => false,
+        })
+      };
+      a.len() != b.len() || ragged(a) || ragged(b)
+    }
     [a, b] => ![a, b]
       .iter()
       .any(|e| matches!(e, Expr::FunctionCall { .. })),
@@ -2731,20 +2797,12 @@ pub fn covariance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let Some(cols) = transpose_rows(rows) else {
       return unevaluated();
     };
-    // Only the numeric covariance matrix is closed-formed here. The symbolic
-    // matrix form is left unevaluated: its lower-triangle entries multiply a
-    // plain difference by a Conjugate-difference, and Woxi's Times ordering of
-    // those two factors diverges from wolframscript's (e.g. it prints
-    // (Conjugate[a] - Conjugate[c])*(b - d) where WL keeps (b - d) first).
-    if !cols.iter().all(|c| all_numeric_scalars(c)) {
-      return unevaluated();
-    }
     // Build the symmetric p×p covariance matrix.
     let mut matrix_rows = Vec::with_capacity(cols.len());
     for ci in &cols {
       let mut row = Vec::with_capacity(cols.len());
       for cj in &cols {
-        row.push(covariance_pair(ci, cj)?);
+        row.push(covariance_two(ci, cj)?);
       }
       matrix_rows.push(Expr::List(row.into()));
     }
@@ -2768,18 +2826,11 @@ pub fn covariance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     else {
       return unevaluated();
     };
-    // Only the numeric form is closed-formed here; the symbolic form has the
-    // same Times-ordering divergence noted for the single-matrix case.
-    if !cols1.iter().all(|c| all_numeric_scalars(c))
-      || !cols2.iter().all(|c| all_numeric_scalars(c))
-    {
-      return unevaluated();
-    }
     let mut matrix_rows = Vec::with_capacity(cols1.len());
     for ci in &cols1 {
       let mut row = Vec::with_capacity(cols2.len());
       for cj in &cols2 {
-        row.push(covariance_pair(ci, cj)?);
+        row.push(covariance_two(ci, cj)?);
       }
       matrix_rows.push(Expr::List(row.into()));
     }
@@ -3220,11 +3271,20 @@ pub fn hoeffding_d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       };
       let entries: Vec<Expr> = data
         .iter()
-        .map(|(ci, ri)| {
+        .enumerate()
+        .map(|(i, (ci, ri))| {
           Expr::List(
             data
               .iter()
-              .map(|(cj, rj)| pair_d(ci, cj, !(ri | rj)))
+              .enumerate()
+              .map(|(j, (cj, rj))| {
+                // A column depends on itself, ties or not.
+                match (i == j, ri | rj) {
+                  (true, false) => Expr::Integer(1),
+                  (true, true) => Expr::Real(1.0),
+                  (false, inexact) => pair_d(ci, cj, !inexact),
+                }
+              })
               .collect::<Vec<_>>()
               .into(),
           )
@@ -3458,16 +3518,21 @@ pub fn blomqvist_beta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         0
       }
     };
-    let mut num: i128 = 0;
-    let mut a: i128 = 0;
-    let mut b: i128 = 0;
+    // The correlation of the signs, which need not add up to zero.
+    let count = xf.len() as i128;
+    let [mut xy, mut xx, mut yy, mut x_sum, mut y_sum] = [0i128; 5];
     for i in 0..xf.len() {
       let sx = sgn(xf[i] - mx);
       let sy = sgn(yf[i] - my);
-      num += sx * sy;
-      a += sx * sx;
-      b += sy * sy;
+      xy += sx * sy;
+      xx += sx * sx;
+      yy += sy * sy;
+      x_sum += sx;
+      y_sum += sy;
     }
+    let num = count * xy - x_sum * y_sum;
+    let a = count * xx - x_sum * x_sum;
+    let b = count * yy - y_sum * y_sum;
     // Constant data divides 0 by Sqrt[0]; evaluating that through the
     // infix-division path reproduces wolframscript's Power::infy /
     // Infinity::indet messages and Indeterminate (the Divide head would
@@ -3689,7 +3754,10 @@ pub fn correlation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Symbolic two-element vectors collapse to a clean closed form:
     //   r = (v0-v1)(Conj(w0)-Conj(w1)) /
     //       (Sqrt[(v0-v1)(Conj(v0)-Conj(v1))] * Sqrt[(w0-w1)(Conj(w0)-Conj(w1))])
-    if xs.len() == 2 && ys.len() == 2 {
+    if xs.len() == 2
+      && ys.len() == 2
+      && !xs.iter().chain(ys.iter()).any(is_numeric)
+    {
       let v0 = xs[0].clone();
       let v1 = xs[1].clone();
       let w0 = ys[0].clone();
@@ -3711,7 +3779,23 @@ pub fn correlation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // reorder differently than wolframscript for some variable names).
       return Ok(div2(numer, denom));
     }
-    return Ok(unevaluated("Correlation", args));
+    if crate::evaluator::expr_equal(&args[0], &args[1]) {
+      return Ok(Expr::Integer(1));
+    }
+    let n = xs.len() as i128;
+    let scaled = |a: &[Expr], b: &[Expr]| {
+      crate::evaluator::evaluate_expr_to_expr(&times2(
+        Expr::Integer(n * (n - 1)),
+        covariance_two(a, b)?,
+      ))
+    };
+    return crate::evaluator::evaluate_expr_to_expr(&div2(
+      scaled(xs, ys)?,
+      times2(
+        call1("Sqrt", scaled(xs, xs)?),
+        call1("Sqrt", scaled(ys, ys)?),
+      ),
+    ));
   }
   // If any input is a machine-precision Real, fall through to a direct
   // f64 computation: the result is a machine number either way, and the
@@ -4240,6 +4324,21 @@ pub fn central_moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Some(dist) = as_distribution(&args[0])
     && let Some(result) = distribution_moment(dist, &args[1], true)?
   {
+    // The moments of the gamma family are written as products.
+    let factored = match &args[0] {
+      Expr::FunctionCall { name, .. } if name == "ChiSquareDistribution" => {
+        "FactorTerms"
+      }
+      Expr::FunctionCall { name, .. } if name == "GammaDistribution" => {
+        "Factor"
+      }
+      _ => return Ok(result),
+    };
+    if matches!(&args[1], Expr::Integer(_))
+      && !crate::syntax::contains_inexact(&result)
+    {
+      return crate::evaluator::evaluate_function_call_ast(factored, &[result]);
+    }
     return Ok(result);
   }
 
@@ -4389,6 +4488,15 @@ fn general_cumulant(name: &str, params: &[Expr], r: &Expr) -> Option<Expr> {
   ))
 }
 
+/// The Cauchy distribution, also as a Student one, has not even a mean.
+fn has_no_moments(dist: &Expr) -> bool {
+  matches!(dist, Expr::FunctionCall { name, args } if matches!(
+    (name.as_str(), &args[..]),
+    ("CauchyDistribution", [_, _] | [])
+      | ("StudentTDistribution", [Expr::Integer(1)])
+  ))
+}
+
 /// Cumulant[list, r] - the r-th (sample) cumulant of the data in `list`.
 ///
 /// Computed from the raw moments mu'_j = (1/n) Sum[x_i^j] via the standard
@@ -4400,6 +4508,11 @@ pub fn cumulant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let symbolic = || Ok(unevaluated("Cumulant", args));
   if args.len() != 2 {
     return symbolic();
+  }
+  if has_no_moments(&args[0])
+    && matches!(args[1], Expr::Integer(r) if (1..=64).contains(&r))
+  {
+    return Ok(id_expr("Indeterminate"));
   }
   // An order past the machine integers cannot be iterated to:
   // wolframscript's moment recursion reports its `Table` iterator (twice)
@@ -5459,6 +5572,9 @@ pub fn moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return Ok(unevaluated("Moment", args));
   }
+  if has_no_moments(&args[0]) && matches!(args[1], Expr::Integer(r) if r > 0) {
+    return Ok(id_expr("Indeterminate"));
+  }
 
   // The mixed moment of independent components is the product of theirs.
   if let Some(components) = independent_components(&args[0]) {
@@ -5665,6 +5781,10 @@ pub fn factorial_moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       return crate::evaluator::evaluate_expr_to_expr(&result);
     }
+    // Without one of the moments there is no factorial moment either.
+    if *r > 0 && (has_no_moments(&args[0]) || dist_name == "LevyDistribution") {
+      return Ok(id_expr("Indeterminate"));
+    }
     // General fallback for any other distribution (continuous or discrete):
     // E[X(X-1)...(X-r+1)] = Expectation[FallingFactorial(x, r), x ~ dist].
     // The falling factorial is expanded into a monomial sum first so that
@@ -5687,9 +5807,16 @@ pub fn factorial_moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // wolframscript's FactorialMoment output; a plain FactorialPower[a, 2] call
   // would stay unevaluated. Non-integer or negative orders fall back to
   // FactorialPower, which handles them (or stays symbolic).
+  let is_high = |r: &Expr| matches!(r, Expr::Integer(r) if *r >= 5);
+  let keeps_powers = match &args[1] {
+    Expr::List(orders) => orders.iter().any(is_high),
+    order => is_high(order),
+  };
   let factorial_power = |x: &Expr, r: &Expr| {
+    // (From the fifth on, those of symbols stay `FactorialPower`s.)
     if let Expr::Integer(rr) = r
       && *rr >= 0
+      && (!keeps_powers || crate::functions::predicate_ast::is_numeric_q(x))
     {
       if *rr == 0 {
         return Ok(Expr::Integer(1));
@@ -6905,6 +7032,33 @@ pub fn likelihood_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Check if all data is numeric (for forcing numerical evaluation)
   let all_numeric = data.iter().all(|x| try_eval_to_f64(x).is_some());
 
+  // The distances of a Laplace distribution as `d Sign[d]`.
+  if let Expr::FunctionCall {
+    name,
+    args: parameters,
+  } = dist
+    && name == "LaplaceDistribution"
+    && let [m, b] = &parameters[..]
+    && censored.iter().all(|c| !c)
+    && !(all_numeric
+      && [m, b].into_iter().all(|p| try_eval_to_f64(p).is_some()))
+  {
+    let distances = data
+      .iter()
+      .map(|x| {
+        let d = minus2(x.clone(), m.clone());
+        neg1(times2(d.clone(), call1("Sign", d)))
+      })
+      .collect();
+    return crate::evaluator::evaluate_expr_to_expr(&div2(
+      pow2(const_expr("E"), div2(plus(distances), b.clone())),
+      pow2(
+        times2(Expr::Integer(2), b.clone()),
+        Expr::Integer(data.len() as i128),
+      ),
+    ));
+  }
+
   // Compute PDF[dist, xi] (or SurvivalFunction[dist, xi]) for each point
   let mut pdf_values = Vec::with_capacity(data.len());
   for (xi, &is_censored) in data.iter().zip(&censored) {
@@ -7308,10 +7462,10 @@ fn abelian_factors(expr: &Expr) -> Option<Vec<usize>> {
     let mut out = Vec::with_capacity(items.len());
     for item in items {
       if let Expr::Integer(n) = item
-        && *n >= 1
+        && *n >= 0
         && let Ok(n) = usize::try_from(*n)
       {
-        out.push(n);
+        out.push(n.max(1));
       } else {
         return None;
       }
@@ -7620,12 +7774,15 @@ pub fn group_orbits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated());
   };
   let mut seeds: Vec<i128> = Vec::with_capacity(points.len());
+  // What is no integer is moved by nothing.
+  let mut fixed: Vec<Expr> = Vec::new();
   for p in points {
-    let Expr::Integer(v) = p else {
-      return Ok(unevaluated());
-    };
-    seeds.push(*v);
+    match p {
+      Expr::Integer(v) => seeds.push(*v),
+      other => fixed.push(other.clone()),
+    }
   }
+  fixed.sort_by(crate::functions::list_helpers_ast::canonical_cmp);
   // Group elements as a list of Cycles; anything else leaves the call
   // unevaluated (e.g. groups GroupElements does not expand).
   let elems = group_elements_ast(std::slice::from_ref(&args[0]))?;
@@ -7658,6 +7815,7 @@ pub fn group_orbits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .map(|o| {
       Expr::List(o.into_iter().map(Expr::Integer).collect::<Vec<_>>().into())
     })
+    .chain(fixed.into_iter().map(|p| Expr::List(vec![p].into())))
     .collect();
   Ok(Expr::List(result.into()))
 }
@@ -10294,6 +10452,16 @@ pub fn cycle_index_polynomial_ast(
   if order == 0 {
     return Ok(uneval());
   }
+  // The trivial group moves nothing.
+  if order == 1 {
+    return Ok(Expr::Integer(1));
+  }
+  // `DihedralGroup[1]` swaps two points.
+  let degree = element_list
+    .iter()
+    .filter_map(cycles_expr_lengths)
+    .map(|lengths| lengths.iter().sum())
+    .fold(degree, usize::max);
 
   // Aggregate cycle types: counts of (multiplicity per cycle length)
   let mut type_counts: std::collections::BTreeMap<Vec<usize>, i128> =
@@ -11455,6 +11623,17 @@ crate::syntax::MessagePiece::Text(" is expected to be a non-negative number less
     return Ok(Expr::List(results.into()));
   }
 
+  if head.starts_with("Trimmed")
+    && elems.iter().any(|e| try_eval_to_f64(e).is_none())
+    && !elems.iter().all(|e| matches!(e, Expr::List(_)))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::arg1: The first argument "),
+      &args[0],
+      " is expected to be a real numeric vector or matrix.",
+    ));
+    return uneval();
+  }
   let mut sorted: Vec<Expr> = elems.to_vec();
   sorted.sort_by(|a, b| {
     let (a, b) = (

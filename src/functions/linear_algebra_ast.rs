@@ -249,6 +249,43 @@ pub fn pseudo_inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // Irrational numbers: the inverse of a Gram matrix times the conjugate
+  // transpose.
+  if matrix
+    .iter()
+    .flatten()
+    .all(crate::functions::predicate_ast::is_numeric_q)
+    && !matrix.iter().flatten().all(|e| {
+      crate::functions::math_ast::expr_to_rational(e).is_some()
+        || crate::functions::predicate_ast::is_complex_number(e)
+    })
+    && !matrix
+      .iter()
+      .flatten()
+      .any(crate::functions::math_ast::contains_inexact_real)
+  {
+    let adjoint = adjoint_matrix(&matrix);
+    let tall = ncols <= nrows;
+    let gram = if tall {
+      mat_mul(&adjoint, &matrix)
+    } else {
+      mat_mul(&matrix, &adjoint)
+    };
+    let regular =
+      crate::functions::math_ast::try_eval_to_f64(&determinant(&gram))
+        .is_some_and(|d| d.abs() > 1e-9);
+    if regular
+      && let Some(inverse) =
+        expr_to_matrix(&inverse_ast(&[matrix_to_expr(gram)])?)
+    {
+      return Ok(matrix_to_expr(if tall {
+        mat_mul(&inverse, &adjoint)
+      } else {
+        mat_mul(&adjoint, &inverse)
+      }));
+    }
+  }
+
   // Complex matrices need the conjugate transpose throughout — with the
   // plain transpose the Gram products degenerate (C.Transpose[C] of the
   // row (1, I) is 1 + I² = 0) and rank-deficient complex matrices stayed
@@ -3430,6 +3467,14 @@ fn diagonal_element(expr: &Expr, i: usize, depth: usize) -> Option<Expr> {
 /// `array[[i, i, ..., i]]` for i = 1..min(dimensions). For a rank-1 vector
 /// this is the sum of all entries; for a matrix it is the usual trace. With a
 /// second argument f, the combining head f is used in place of Plus.
+/// The length of a row, `None` for an element that is no list.
+fn row_length(row: &Expr) -> Option<usize> {
+  match row {
+    Expr::List(items) => Some(items.len()),
+    _ => None,
+  }
+}
+
 pub fn tr_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 3 {
     return Err(InterpreterError::EvaluationError(
@@ -3488,6 +3533,21 @@ pub fn tr_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // `n` levels (default: all levels), i = 1..min(first n dimensions). For
     // n < rank each diagonal entry is the remaining sub-array (slice). A
     // rank-2 matrix with the default level reduces to the usual trace.
+    // The elements of a ragged list are combined as they are.
+    if args.len() <= 2
+      && let Expr::List(rows) = &args[0]
+      && let Some(length) = rows
+        .iter()
+        .map(row_length)
+        .reduce(|a, b| if a == b { a } else { Some(usize::MAX) })
+      && length == Some(usize::MAX)
+    {
+      crate::emit_message("Tr::rect: Nonrectangular tensor encountered.");
+      return crate::evaluator::evaluate_expr_to_expr(&Expr::CurriedCall {
+        func: Box::new(combine_head),
+        args: rows.to_vec(),
+      });
+    }
     let shape = array_shape(&args[0]);
     if shape.len() < 2 {
       return Ok(unevaluated());
@@ -3573,6 +3633,21 @@ pub fn identity_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// says otherwise, and n below that point is `::lowlen`.
 pub fn permutation_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("PermutationMatrix", args));
+  if let [Expr::FunctionCall { name, .. }, size] = args
+    && name == "Cycles"
+    && !matches!(size, Expr::Integer(1..))
+    && !matches!(size, Expr::Identifier(s) if s == "Automatic")
+    && !matches!(size, Expr::Rule { .. })
+  {
+    let held = call("PermutationMatrix", args.to_vec());
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "PermutationMatrix::intpa: Positive integer or Automatic expected at \
+       position 2 in ",
+      &held,
+      ".",
+    ));
+    return Ok(held);
+  }
   let (cycles, n) = match args {
     [list @ Expr::List(items)] => {
       if items.is_empty()
@@ -4095,7 +4170,10 @@ pub fn companion_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if matches!(&args[0], Expr::Integer(0)) {
         return unevaluated();
       }
-      if crate::functions::calculus_ast::is_invalid_variable(var) {
+      if crate::functions::calculus_ast::is_invalid_variable(var)
+        || matches!(var, Expr::Identifier(name)
+          if !crate::functions::polynomial_ast::is_polynomial(&args[0], name))
+      {
         clorpoly();
         return unevaluated();
       }
@@ -4789,6 +4867,26 @@ fn emit_fit_data_failure(head: &str, data: &Expr) {
   ]));
 }
 
+/// Whether a fit's data points have different numbers of coordinates, or
+/// some of the coordinates are lists and others are not.
+fn is_ragged_data(data: &[Expr]) -> bool {
+  let size = |d: &Expr| match d {
+    Expr::List(items) => Some(items.len()),
+    _ => None,
+  };
+  if data.iter().any(|d| size(d) != size(&data[0])) {
+    return true;
+  }
+  let mut coordinates = data.iter().flat_map(|d| match d {
+    Expr::List(items) => items.to_vec(),
+    _ => vec![],
+  });
+  let is_list = |e: &Expr| matches!(e, Expr::List(_));
+  coordinates
+    .next()
+    .is_some_and(|first| coordinates.any(|c| is_list(&c) != is_list(&first)))
+}
+
 /// The first of a fit's variables (one, or a list of them) that is none.
 fn first_invalid_fit_variable(vars: &Expr) -> Option<&Expr> {
   let invalid = crate::functions::calculus_ast::is_invalid_variable;
@@ -4805,7 +4903,7 @@ pub fn fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
-  if !matches!(&args[0], Expr::List(_)) {
+  if !matches!(&args[0], Expr::List(data) if !is_ragged_data(data)) {
     emit_fit_data_failure("Fit", &args[0]);
     return Ok(unevaluated("Fit", args));
   }
@@ -6345,6 +6443,63 @@ pub fn eigenvalues_for_display(
   Ok(Expr::List(items.into()))
 }
 
+/// The eigenvalues of a machine matrix with complex entries by decreasing
+/// absolute value: Hessenberg reduction and shifted complex QR.
+fn complex_machine_eigenvalues(matrix: &[Vec<Expr>]) -> Option<Expr> {
+  let n = matrix.len();
+  if matrix.iter().flatten().any(|c| {
+    crate::functions::math_ast::try_extract_complex_float(c)
+      .is_some_and(|(_, im)| im != 0.0)
+  }) && matrix
+    .iter()
+    .flatten()
+    .any(crate::functions::math_ast::contains_inexact_real)
+    && let Some(entries) = matrix
+      .iter()
+      .map(|row| {
+        row
+          .iter()
+          .map(|c| {
+            crate::functions::math_ast::try_extract_complex_float(c)
+              .or_else(|| try_eval_to_f64(c).map(|re| (re, 0.0)))
+          })
+          .collect::<Option<Vec<_>>>()
+      })
+      .collect::<Option<Vec<_>>>()
+    && let hermitian = (0..n).all(|i| {
+      (0..n).all(|j| entries[i][j] == (entries[j][i].0, -entries[j][i].1))
+    })
+    && let Some(mut values) = complex_matrix_eigenvalues(entries)
+  {
+    let modulus = |v: &(f64, f64)| v.0.hypot(v.1);
+    values.sort_by(|a, b| {
+      let (x, y) = (modulus(a), modulus(b));
+      if n == 2 && (x - y).abs() <= 1e-14 * x.max(y) {
+        a.1.total_cmp(&b.1)
+      } else {
+        y.total_cmp(&x)
+      }
+    });
+    return Some(Expr::List(
+      values
+        .into_iter()
+        .map(|(re, im)| {
+          // A Hermitian matrix has real eigenvalues.
+          if hermitian {
+            Expr::Real(re)
+          } else {
+            crate::functions::math_ast::build_complex_float_expr_keep_real(
+              re, im,
+            )
+          }
+        })
+        .collect::<Vec<_>>()
+        .into(),
+    ));
+  }
+  None
+}
+
 pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(inner) = unwrap_single_matrix_list(args) {
     return eigenvalues_ast(&inner);
@@ -6474,6 +6629,10 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(Expr::List(diag.into()));
     }
     return Ok(Expr::List(sort_with_canonical(diag).into()));
+  }
+
+  if let Some(values) = complex_machine_eigenvalues(&matrix) {
+    return Ok(values);
   }
 
   // Symbolic 2×2 rotation-matrix shortcut: `[[a, b], [-b, a]]` has
@@ -6620,53 +6779,6 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       sort_eigenvalues(&mut values);
       return Ok(Expr::List(values.into()));
     }
-  }
-
-  // A machine matrix with complex entries (n ≥ 3): Hessenberg reduction and
-  // shifted complex QR, the eigenvalues by decreasing absolute value.
-  if n >= 3
-    && matrix.iter().flatten().any(|c| {
-      crate::functions::math_ast::try_extract_complex_float(c)
-        .is_some_and(|(_, im)| im != 0.0)
-    })
-    && matrix
-      .iter()
-      .flatten()
-      .any(crate::functions::math_ast::contains_inexact_real)
-    && let Some(entries) = matrix
-      .iter()
-      .map(|row| {
-        row
-          .iter()
-          .map(|c| {
-            crate::functions::math_ast::try_extract_complex_float(c)
-              .or_else(|| try_eval_to_f64(c).map(|re| (re, 0.0)))
-          })
-          .collect::<Option<Vec<_>>>()
-      })
-      .collect::<Option<Vec<_>>>()
-    && let hermitian = (0..n).all(|i| {
-      (0..n).all(|j| entries[i][j] == (entries[j][i].0, -entries[j][i].1))
-    })
-    && let Some(mut values) = complex_matrix_eigenvalues(entries)
-  {
-    values.sort_by(|a, b| b.0.hypot(b.1).total_cmp(&a.0.hypot(a.1)));
-    return Ok(Expr::List(
-      values
-        .into_iter()
-        .map(|(re, im)| {
-          // A Hermitian matrix has real eigenvalues.
-          if hermitian {
-            Expr::Real(re)
-          } else {
-            crate::functions::math_ast::build_complex_float_expr_keep_real(
-              re, im,
-            )
-          }
-        })
-        .collect::<Vec<_>>()
-        .into(),
-    ));
   }
 
   // Float-valued n×n matrix (n ≥ 3): compute eigenvalues numerically
@@ -11353,11 +11465,30 @@ pub fn linear_solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let b = match &args[1] {
+    // Nothing on the right side leaves the function that solves for any.
+    Expr::List(items) if items.is_empty() => {
+      return Ok(unevaluated("LinearSolve", args));
+    }
     Expr::List(items) => items.clone(),
     _ => {
       return Ok(unevaluated("LinearSolve", args));
     }
   };
+  let widths: Vec<Option<usize>> = b
+    .iter()
+    .map(|row| match row {
+      Expr::List(row) => Some(row.len()),
+      _ => None,
+    })
+    .collect();
+  if widths.iter().any(|w| *w != widths[0]) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "LinearSolve::matrix: Argument ",
+      &args[1],
+      " at position 2 is not a nonempty rectangular matrix.",
+    ));
+    return Ok(unevaluated("LinearSolve", args));
+  }
 
   let n = matrix.len();
   if n == 0 {
@@ -12498,7 +12629,7 @@ fn contains_inexact(e: &Expr) -> bool {
 }
 
 pub fn root_approximant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.is_empty() || args.len() > 2 {
+  if args.is_empty() || args.len() > 3 {
     return Ok(unevaluated("RootApproximant", args));
   }
 
@@ -12593,6 +12724,9 @@ pub fn root_approximant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Some(result) = build_root_from_coeffs(&coeffs, x) {
       return Ok(result);
     }
+  }
+  if args.len() == 3 {
+    return Ok(unevaluated("RootApproximant", args));
   }
 
   // No algebraic relation within the degree budget: fall back to the exact
@@ -12797,7 +12931,10 @@ pub fn find_fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 4 {
     return Ok(unevaluated("FindFit", args));
   }
-  if !matches!(args[0], Expr::List(_)) {
+  let ragged = matches!(&args[0], Expr::List(rows)
+    if rows.iter().any(|r| matches!(r, Expr::List(_)))
+      && !crate::functions::math_ast::is_rectangular_rows(rows));
+  if ragged || !matches!(args[0], Expr::List(_)) {
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       crate::syntax::MessagePiece::Text(
         "FindFit::fitd: The first argument ".to_string(),
@@ -14178,7 +14315,12 @@ pub fn dihedral_angle_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   // All four entries must be length-3 vectors.
   let is_vec3 = |e: &Expr| matches!(e, Expr::List(items) if items.len() == 3);
-  if ![&p1, &p2, &v1, &v2].iter().all(|e| is_vec3(e)) {
+  if ![&p1, &p2, &v1, &v2].iter().all(|e| {
+    is_vec3(e)
+      && !crate::syntax::expr_children(e)
+        .into_iter()
+        .any(crate::functions::predicate_ast::is_complex_number)
+  }) {
     return unevaluated();
   }
   // Edge direction e = p2 - p1.
@@ -14393,6 +14535,14 @@ pub fn linear_model_fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => &[],
   };
   if rows.is_empty() {
+    return unevaluated_with(
+      "notdata",
+      "The first argument is not a vector, a matrix or a list containing a \
+       design matrix and response vector.",
+    );
+  }
+  // (A vector of numbers and one-element rows is one of responses.)
+  if is_ragged_data(rows) {
     return unevaluated_with(
       "notdata",
       "The first argument is not a vector, a matrix or a list containing a \
@@ -16813,6 +16963,15 @@ pub fn cholesky_decomposition_ast(
     if let Some(v) = try_eval_to_f64(&radicand)
       && v <= 0.0
     {
+      if crate::syntax::contains_inexact(&args[0]) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "CholeskyDecomposition::posdef: The matrix ",
+          &crate::functions::math_ast::n_ast(&args[..1])?,
+          " is not sufficiently positive definite to complete the Cholesky \
+           decomposition to reasonable accuracy.",
+        ));
+        return Ok(unevaluated());
+      }
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "CholeskyDecomposition::npdef: The matrix ",
         &args[0],
@@ -18112,11 +18271,7 @@ pub fn design_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // The data points have the same number of coordinates.
-  let size = |d: &Expr| match d {
-    Expr::List(items) => Some(items.len()),
-    _ => None,
-  };
-  if data.iter().any(|d| size(d) != size(&data[0])) {
+  if is_ragged_data(data) {
     emit_fit_data_failure("DesignMatrix", &args[0]);
     return Ok(unevaluated("DesignMatrix", args));
   }
@@ -18179,6 +18334,23 @@ pub fn design_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return design_matrix_ast(&new_args);
   }
 
+  // Data points without a coordinate cannot carry the variables.
+  let count = match &args[2] {
+    Expr::List(vs) => vs.len(),
+    _ => 1,
+  };
+  if data
+    .iter()
+    .all(|row| matches!(row, Expr::List(r) if r.is_empty()))
+    && !data.is_empty()
+  {
+    crate::emit_message(&format!(
+      "DesignMatrix::fitc: The number of coordinates (-1) is not equal to the \
+       number of variables ({count})."
+    ));
+    return Ok(unevaluated("DesignMatrix", args));
+  }
+
   // Parse basis functions - can be single function or list
   let fns: Vec<Expr> = match &args[1] {
     Expr::List(fs) => fs.to_vec(),
@@ -18191,8 +18363,16 @@ pub fn design_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     single => vec![single.clone()],
   };
 
-  // Check if first function is already 1 (constant term)
-  let has_constant = matches!(&fns[0], Expr::Integer(1));
+  // A constant term is added unless one of the functions is constant.
+  let has_constant = fns.iter().any(|f| {
+    vars.iter().all(|v| {
+      crate::evaluator::evaluate_function_call_ast(
+        "FreeQ",
+        &[f.clone(), v.clone()],
+      )
+      .is_ok_and(|free| matches!(free, Expr::Identifier(ref t) if t == "True"))
+    })
+  });
   let basis_fns: Vec<Expr> = if has_constant {
     fns.clone()
   } else {
@@ -20090,6 +20270,19 @@ pub fn ldl_decomposition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             Expr::String(s) if s == "Structured" => Target::Structured,
             Expr::Identifier(a) if a == "Automatic" => Target::Structured,
             other => {
+              // (The matrix is looked at first.)
+              if let Expr::List(rows) = &args[0]
+                && rows.iter().any(|r| {
+                  !matches!(r, Expr::List(cells) if cells.len() == rows.len())
+                })
+              {
+                crate::emit_message(&crate::syntax::format_message_with_expr(
+                  "LDLDecomposition::matsq: Argument ",
+                  &args[0],
+                  " at position 1 is not a nonempty square matrix.",
+                ));
+                return Ok(unevaluated());
+              }
               let shown = match other {
                 Expr::String(s) => s.clone(),
                 e => expr_to_string(e),
@@ -20139,6 +20332,13 @@ pub fn ldl_decomposition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   };
   if matrix.iter().flatten().any(crate::syntax::contains_inexact) {
+    let hermitian = crate::evaluator::evaluate_function_call_ast(
+      "HermitianMatrixQ",
+      std::slice::from_ref(&args[0]),
+    )?;
+    if matches!(&hermitian, Expr::Identifier(t) if t == "False") {
+      not_hermitian();
+    }
     return Ok(unevaluated());
   }
   let rational: Option<Vec<Vec<GQNum>>> = matrix
@@ -20366,6 +20566,14 @@ pub fn coordinate_transform_ast(
   if args.len() != 2 {
     return Ok(unevaluated(args));
   }
+  if !matches!(args[1], Expr::List(_)) {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "CoordinateTransform::rectt: Rectangular array expected at position 2 \
+       in {}.",
+      &[&unevaluated(args)],
+    ));
+    return Ok(unevaluated(args));
+  }
   // CoordinateTransform[t, {pt1, pt2, …}] transforms each point (and an
   // array of points at any depth, element by element). The whole call
   // stays unevaluated when any point cannot be transformed.
@@ -20447,6 +20655,30 @@ pub fn coordinate_transform_ast(
   let Expr::List(pt) = &args[1] else {
     return Ok(unevaluated(args));
   };
+  // A radius is positive, an azimuth in (-Pi, Pi] and a polar angle in
+  // (0, Pi).
+  let outside = |e: &Expr, low: f64, high: f64, closed: bool| {
+    crate::functions::math_ast::try_eval_to_f64(e)
+      .is_some_and(|v| v <= low || v > high || !closed && v >= high)
+  };
+  let pi = std::f64::consts::PI;
+  let radius = |e: &Expr| outside(e, 0.0, f64::INFINITY, true);
+  let azimuth = |e: &Expr| outside(e, -pi, pi, true);
+  let incompatible = match (src.as_str(), &pt[..]) {
+    ("Polar", [r, t]) | ("Cylindrical", [r, t, _]) => radius(r) || azimuth(t),
+    ("Spherical", [r, t, p]) => {
+      radius(r) || outside(t, 0.0, pi, false) || azimuth(p)
+    }
+    _ => false,
+  };
+  if incompatible {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "CoordinateTransform::bdpt: Evaluation point {} is incompatible with \
+       the coordinate assumptions of the specified coordinate chart.",
+      &[&args[1]],
+    ));
+    return Ok(unevaluated(args));
+  }
 
   let sq = |e: &Expr| pow2(e.clone(), Expr::Integer(2));
   let norm = |coords: &[&Expr]| {
@@ -20927,9 +21159,12 @@ pub fn hermite_decomposition_ast(
 // ─── Modulus -> m support for Det / Inverse / RowReduce / NullSpace /
 //     MatrixRank / LinearSolve ────────────────────────────────────────
 
-/// Extract `Modulus -> m` (m >= 0) from an option argument.
+/// Extract `Modulus -> m` from an option argument; the sign of `m` does not
+/// matter.
 pub fn extract_modulus_option_la(opt: &Expr) -> Option<i128> {
-  let value = |v: &Expr| crate::functions::math_ast::expr_to_i128(v);
+  let value = |v: &Expr| {
+    crate::functions::math_ast::expr_to_i128(v).and_then(i128::checked_abs)
+  };
   if let Expr::Rule {
     pattern,
     replacement,
@@ -20937,7 +21172,7 @@ pub fn extract_modulus_option_la(opt: &Expr) -> Option<i128> {
     && let Expr::Identifier(s) = pattern.as_ref()
     && s == "Modulus"
   {
-    return value(replacement).filter(|&m| m >= 0);
+    return value(replacement);
   }
   if let Expr::FunctionCall { name, args } = opt
     && (name == "Rule" || name == "RuleDelayed")
@@ -20945,7 +21180,7 @@ pub fn extract_modulus_option_la(opt: &Expr) -> Option<i128> {
     && let Expr::Identifier(s) = &args[0]
     && s == "Modulus"
   {
-    return value(&args[1]).filter(|&m| m >= 0);
+    return value(&args[1]);
   }
   None
 }
@@ -21137,12 +21372,156 @@ fn la_unevaluated(name: &str, args: &[Expr]) -> Expr {
   unevaluated(name, args)
 }
 
+/// The rows of a matrix of integers, or of fractions whose denominators have
+/// an inverse modulo `m`, as residues.
+fn la_residue_matrix(expr: &Expr, m: i128) -> Option<Vec<Vec<i128>>> {
+  if let Some(rows) = la_int_matrix(expr) {
+    return Some(rows);
+  }
+  let rows = expr_to_matrix(expr)?;
+  rows
+    .iter()
+    .map(|row| {
+      row
+        .iter()
+        .map(|e| {
+          let (num, den) = crate::functions::math_ast::expr_to_rational(e)?;
+          (gcd_i128(den.rem_euclid(m), m) == 1).then(|| {
+            la_mul_mod(num.rem_euclid(m), la_mod_inv(den.rem_euclid(m), m), m)
+          })
+        })
+        .collect()
+    })
+    .collect()
+}
+
+/// The rows of a square matrix of polynomials in one variable, and that
+/// variable; only a prime modulus has inverses for all their coefficients.
+fn la_polynomial_matrix(
+  expr: &Expr,
+  m: i128,
+) -> Option<(Vec<Vec<Expr>>, String)> {
+  if !la_is_prime(m) {
+    return None;
+  }
+  let rows = expr_to_matrix(expr)?;
+  if rows.is_empty() || rows.iter().any(|r| r.len() != rows.len()) {
+    return None;
+  }
+  let mut names = std::collections::HashSet::new();
+  crate::syntax::collect_identifier_names(expr, &mut names);
+  let [var] = &names.into_iter().collect::<Vec<_>>()[..] else {
+    return None;
+  };
+  let polynomial = |e: &Expr| {
+    crate::evaluator::evaluate_function_call_ast(
+      "CoefficientList",
+      &[e.clone(), id_expr(var)],
+    )
+    .is_ok_and(|list| {
+      matches!(list, Expr::List(ref items) if items.iter().all(|c| {
+        matches!(c, Expr::Integer(_))
+      }))
+    })
+  };
+  let all = rows.iter().flatten().all(polynomial);
+  let var = var.clone();
+  all.then_some((rows, var))
+}
+
+/// The determinant of a matrix of polynomials modulo `m`.
+fn la_polynomial_det(
+  rows: &[Vec<Expr>],
+  m: i128,
+) -> Result<Expr, InterpreterError> {
+  crate::evaluator::evaluate_function_call_ast(
+    "PolynomialMod",
+    &[call1("Expand", determinant(rows)), Expr::Integer(m)],
+  )
+}
+
+/// The inverse of a matrix of polynomials modulo a prime `m`: cofactors over
+/// a determinant with the leading coefficient 1.
+fn la_polynomial_inverse(
+  rows: &[Vec<Expr>],
+  var: &str,
+  m: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::evaluator::evaluate_function_call_ast as eval_call;
+  let n = rows.len();
+  let modulus = || rule_expr(id_expr("Modulus"), Expr::Integer(m));
+  let det = la_polynomial_det(rows, m)?;
+  let Expr::List(ref coefficients) =
+    eval_call("CoefficientList", &[det.clone(), id_expr(var)])?
+  else {
+    return Ok(None);
+  };
+  let Some(Expr::Integer(lead)) = coefficients.last() else {
+    return Ok(None);
+  };
+  let scale = Expr::Integer(la_mod_inv(lead.rem_euclid(m), m));
+  let scaled = |e: Expr| {
+    eval_call(
+      "PolynomialMod",
+      &[call1("Expand", times2(scale.clone(), e)), Expr::Integer(m)],
+    )
+  };
+  let det = scaled(det)?;
+  let mut out = vec![vec![Expr::Integer(0); n]; n];
+  for i in 0..n {
+    for j in 0..n {
+      let minor: Vec<Vec<Expr>> = rows
+        .iter()
+        .enumerate()
+        .filter(|(r, _)| *r != i)
+        .map(|(_, row)| {
+          row
+            .iter()
+            .enumerate()
+            .filter(|(c, _)| *c != j)
+            .map(|(_, e)| e.clone())
+            .collect()
+        })
+        .collect();
+      let mut cofactor = if n == 1 {
+        Expr::Integer(1)
+      } else {
+        determinant(&minor)
+      };
+      if (i + j) % 2 == 1 {
+        cofactor = times2(Expr::Integer(-1), cofactor);
+      }
+      let cofactor = scaled(cofactor)?;
+      let common = eval_call(
+        "PolynomialGCD",
+        &[cofactor.clone(), det.clone(), modulus()],
+      )?;
+      let reduced = |e: &Expr| {
+        if matches!(common, Expr::Integer(_)) {
+          Ok(e.clone())
+        } else {
+          eval_call(
+            "PolynomialQuotient",
+            &[e.clone(), common.clone(), id_expr(var), modulus()],
+          )
+        }
+      };
+      out[j][i] =
+        evaluate_expr_to_expr(&div2(reduced(&cofactor)?, reduced(&det)?))?;
+    }
+  }
+  Ok(Some(matrix_to_expr(out)))
+}
+
 /// Det[m, Modulus -> p]
 pub fn det_modulus_ast(
   args: &[Expr],
   m: i128,
 ) -> Result<Expr, InterpreterError> {
-  let Some(mat) = la_int_matrix(&args[0]) else {
+  let Some(mat) = la_residue_matrix(&args[0], m) else {
+    if let Some((rows, _)) = la_polynomial_matrix(&args[0], m) {
+      return la_polynomial_det(&rows, m);
+    }
     return Ok(la_unevaluated("Det", args));
   };
   if mat.len() != mat[0].len() {
@@ -21162,7 +21541,18 @@ pub fn inverse_modulus_ast(
   args: &[Expr],
   m: i128,
 ) -> Result<Expr, InterpreterError> {
-  let Some(mat) = la_int_matrix(&args[0]) else {
+  let Some(mat) = la_residue_matrix(&args[0], m) else {
+    if let Some((rows, var)) = la_polynomial_matrix(&args[0], m)
+      && let Some(inverse) = la_polynomial_inverse(&rows, &var, m)?
+    {
+      return Ok(inverse);
+    }
+    crate::emit_message(
+      "Inverse::lanmod: Nonzero modulus may be specified only for integer or \
+       rational matrices, or for matrices of univariate rational functions \
+       with rational number coefficients. In the latter case, the modulus \
+       needs to be a machine-sized prime number.",
+    );
     return Ok(la_unevaluated("Inverse", args));
   };
   let n = mat.len();
@@ -21293,9 +21683,6 @@ pub fn linear_solve_modulus_ast(
   let Some(a) = la_int_matrix(&args[0]) else {
     return Ok(la_unevaluated("LinearSolve", args));
   };
-  if !la_is_prime(m) {
-    return Ok(la_unevaluated("LinearSolve", args));
-  }
   let (b_cols, matrix_rhs): (Vec<Vec<i128>>, bool) =
     if let Some(v) = la_int_vector(&args[1]) {
       (vec![v], false)
@@ -21330,14 +21717,21 @@ pub fn linear_solve_modulus_ast(
         r
       })
       .collect();
-    let pivots = la_rref(&mut aug, m).expect("prime modulus always reduces");
-    if pivots.contains(&cols) {
+    let pivots = la_rref(&mut aug, m);
+    if pivots.is_none() {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "RowReduce::nmod: ",
+        &la_matrix_expr(&aug),
+        &format!(" cannot be reduced in non-prime modulus {m}."),
+      ));
+    }
+    let Some(pivots) = pivots.filter(|pivots| !pivots.contains(&cols)) else {
       crate::emit_message(
         "LinearSolve::nosol: Linear equation encountered that has no \
          solution.",
       );
       return Ok(la_unevaluated("LinearSolve", args));
-    }
+    };
     let mut x = vec![0i128; cols];
     for (r, &pc) in pivots.iter().enumerate() {
       x[pc] = aug[r][cols];
@@ -21496,6 +21890,13 @@ pub fn savitzky_golay_matrix_exact_ast(
         return unevaluated();
       };
       outer(sg_kernel_exact(r1, k1)?, sg_kernel_exact(r2, k2)?)
+    }
+    // One order serves both directions.
+    (Expr::List(rs), Expr::Integer(_)) if rs.len() == 2 => {
+      savitzky_golay_matrix_exact_ast(&[
+        args[0].clone(),
+        Expr::List(vec![args[1].clone(); 2].into()),
+      ])
     }
     (rexpr, kexpr) => {
       let (Some(r), Some(k)) = (as_int(rexpr), as_int(kexpr)) else {

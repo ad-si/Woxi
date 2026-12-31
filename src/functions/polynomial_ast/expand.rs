@@ -56,7 +56,7 @@ fn expand_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Parse options from second argument
   let modulus = if args.len() == 2 {
-    extract_modulus_option(&args[1])
+    super::polynomial_gcd::extract_modulus_option(&args[1])
   } else {
     None
   };
@@ -123,7 +123,9 @@ fn expand_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut expanded = match polynomial {
     // Exact rational coefficients only: no radicals or numeric factors to fold.
     Some(polynomial) => polynomial,
-    None => fold_term_numerics(&expand_and_combine(&args[0])),
+    None => fold_term_numerics(&splitting_fractional_powers(|| {
+      expand_and_combine(&args[0])
+    })),
   };
   if trig {
     // Apply trig expansion: Sin[a+b] → Sin[a]Cos[b] + Cos[a]Sin[b], etc.
@@ -463,32 +465,6 @@ fn extract_trig_option(opt: &Expr) -> bool {
   false
 }
 
-/// Extract Modulus -> n from an option argument
-fn extract_modulus_option(opt: &Expr) -> Option<i128> {
-  // Handle Expr::Rule { pattern, replacement } form (from -> syntax)
-  if let Expr::Rule {
-    pattern,
-    replacement,
-  } = opt
-    && let Expr::Identifier(s) = pattern.as_ref()
-    && s == "Modulus"
-  {
-    return crate::functions::math_ast::expr_to_i128(replacement)
-      .filter(|&m| m > 1);
-  }
-  // Handle FunctionCall form (Rule[...])
-  if let Expr::FunctionCall { name, args } = opt
-    && (name == "Rule" || name == "RuleDelayed")
-    && args.len() == 2
-    && let Expr::Identifier(s) = &args[0]
-    && s == "Modulus"
-  {
-    return crate::functions::math_ast::expr_to_i128(&args[1])
-      .filter(|&m| m > 1);
-  }
-  None
-}
-
 /// Reduce all integer coefficients in an expression modulo m,
 /// dropping terms where coefficient becomes 0. Recurses into Times and Power
 /// arguments so `Modulus -> m` also applies to denominator coefficients
@@ -749,7 +725,13 @@ pub fn expand_expr(expr: &Expr) -> Expr {
       }
     }
 
-    // A power with a non-integer exponent is no product to multiply out:
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } if let Some(expanded) = expand_fractional_power(left, right) => expanded,
+
+    // Any other power with a non-integer exponent is no product to multiply out:
     // its base stays as written (`((1 - p)/p)^n`, `Sqrt[a (b + c)]`), and
     // nor is a denominator, a negative power (`(2 (a + b) + c)^-2`).
     Expr::BinaryOp {
@@ -876,6 +858,13 @@ pub fn expand_expr(expr: &Expr) -> Expr {
           result = distribute_product(&result, a);
         }
         result
+      }
+      "Power"
+        if args.len() == 2
+          && let Some(expanded) =
+            expand_fractional_power(&args[0], &args[1]) =>
+      {
+        expanded
       }
       "Power"
         if args.len() == 2
@@ -1278,6 +1267,46 @@ pub(super) fn claim_power_expansion(n: u128) -> bool {
       .saturating_mul(std::mem::size_of::<Expr>() as u128),
   )
   .is_ok()
+}
+
+thread_local! {
+  /// Whether [`expand_fractional_power`] applies: only `Expand` itself takes
+  /// fractional powers apart, not the functions that collect terms by it.
+  static SPLIT_FRACTIONAL_POWERS: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+fn splitting_fractional_powers<T>(expand: impl FnOnce() -> T) -> T {
+  let before = SPLIT_FRACTIONAL_POWERS.with(|s| s.replace(true));
+  let result = expand();
+  SPLIT_FRACTIONAL_POWERS.with(|s| s.set(before));
+  result
+}
+
+/// `(1 + s)^(9/4)` as `(1 + s)^2 (1 + s)^(1/4)`, multiplied out: the whole
+/// part of a fractional exponent beyond 1 of a sum.
+fn expand_fractional_power(base: &Expr, exponent: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = exponent else {
+    return None;
+  };
+  let ("Rational", [Expr::Integer(p), Expr::Integer(q)]) =
+    (name.as_str(), args.as_slice())
+  else {
+    return None;
+  };
+  if p <= q || !SPLIT_FRACTIONAL_POWERS.with(std::cell::Cell::get) {
+    return None;
+  }
+  let base = expand_expr(base);
+  if !is_sum(&base) {
+    return None;
+  }
+  let root = crate::evaluator::evaluate_expr_to_expr(&pow2(
+    base.clone(),
+    crate::functions::math_ast::make_rational(p % q, *q),
+  ))
+  .ok()?;
+  Some(distribute_product(&expand_power(&base, p / q), &root))
 }
 
 /// Expand (sum)^n by repeated distribution.
@@ -1729,7 +1758,7 @@ pub fn expand_all_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   let modulus = if args.len() == 2 {
-    extract_modulus_option(&args[1])
+    super::polynomial_gcd::extract_modulus_option(&args[1])
   } else {
     None
   };
@@ -1738,7 +1767,8 @@ pub fn expand_all_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let pattern =
     (args.len() == 2 && modulus.is_none() && !trig && is_pattern_arg(&args[1]))
       .then(|| &args[1]);
-  let mut expanded = expand_all_recursive(&args[0], pattern);
+  let mut expanded =
+    splitting_fractional_powers(|| expand_all_recursive(&args[0], pattern));
   if trig {
     // After the recursive Power/Times expansion, apply trig identities
     // to every Sin/Cos/Tan etc. that survives. Re-expand the result so
@@ -2038,21 +2068,13 @@ fn expand_numerator_recursive(expr: &Expr) -> Expr {
       div2(expanded_num, *right.clone())
     }
 
-    // a * b : expand factors with positive power
+    // a * b : multiply out what is above the fraction bar
     Expr::BinaryOp {
       op: BinaryOperator::Times,
-      left,
-      right,
-    } => {
-      let left_result = expand_numerator_in_product(left);
-      let right_result = expand_numerator_in_product(right);
-      times2(left_result, right_result)
-    }
-
-    Expr::FunctionCall { name, args } if name == "Times" => {
-      let new_args: Vec<Expr> =
-        args.iter().map(expand_numerator_in_product).collect();
-      times(new_args)
+      ..
+    } => expand_numerator_of_product(expr),
+    Expr::FunctionCall { name, .. } if name == "Times" => {
+      expand_numerator_of_product(expr)
     }
 
     // base^n where n > 0: expand
@@ -2076,41 +2098,33 @@ fn expand_numerator_recursive(expr: &Expr) -> Expr {
   }
 }
 
-/// Expand numerator parts in a product factor.
-fn expand_numerator_in_product(factor: &Expr) -> Expr {
-  match factor {
-    // base^n where n > 0: expand
-    Expr::BinaryOp {
-      op: BinaryOperator::Power,
-      left: _base,
-      right: exp,
-    } if matches!(exp.as_ref(), Expr::Integer(n) if *n > 0) => {
-      expand_and_combine(factor)
-    }
-    Expr::FunctionCall { name, args }
-      if name == "Power"
-        && args.len() == 2
-        && matches!(&args[1], Expr::Integer(n) if *n > 0) =>
+/// The factors of a product that are no reciprocals multiplied out together:
+/// `(-1 + a) x/(1 + a)` is `(-x + a x)/(1 + a)`.
+fn expand_numerator_of_product(product: &Expr) -> Expr {
+  let mut above = Vec::new();
+  let mut below = Vec::new();
+  for factor in super::collect_multiplicative_factors(product) {
+    if let Some((n, d)) = crate::functions::math_ast::expr_to_rational(&factor)
     {
-      expand_and_combine(factor)
+      above.push(Expr::Integer(n));
+      if d != 1 {
+        below.push(crate::functions::math_ast::make_rational(1, d));
+      }
+      continue;
     }
-    // base^(-n): leave as-is (this is a denominator)
-    Expr::BinaryOp {
-      op: BinaryOperator::Power,
-      left: _,
-      right: exp,
-    } if is_negative_integer(exp) => factor.clone(),
-    // Nested product
-    Expr::BinaryOp {
-      op: BinaryOperator::Times,
-      left,
-      right,
-    } => times2(
-      expand_numerator_in_product(left),
-      expand_numerator_in_product(right),
-    ),
-    _ => factor.clone(),
+    let exponent = crate::functions::symbolic_sums::as_power(&factor)
+      .and_then(|(_, e)| crate::functions::math_ast::expr_to_rational(&e));
+    if exponent.is_some_and(|(n, d)| (n < 0) != (d < 0)) {
+      below.push(factor);
+    } else {
+      above.push(factor);
+    }
   }
+  if below.is_empty() {
+    return expand_and_combine(product);
+  }
+  below.insert(0, expand_and_combine(&times(above)));
+  times(below)
 }
 
 // ─── ExpandDenominator ─────────────────────────────────────────────

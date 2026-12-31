@@ -517,6 +517,11 @@ pub fn numerical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
         .unwrap_or(Ordering::Equal)
     });
   }
+  if let Some(order @ (Ordering::Less | Ordering::Greater)) =
+    crate::evaluator::core_eval::exact_real_ord(a, b)
+  {
+    return order;
+  }
   match (value(a), value(b)) {
     (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
     (Some(_), None) => Ordering::Less,
@@ -1181,9 +1186,24 @@ pub fn sort_by_with_ordering_ast(
       .iter()
       .map(|i| sort_key(func, key_of(i)))
       .collect::<Result<_, InterpreterError>>()?;
+    // Elements with the same place come in reversed canonical order when `p`
+    // is `False` both ways, and in canonical order when it is no truth value.
+    let is_false = |e: &Expr| matches!(e, Expr::Identifier(s) if s == "False");
     let mut idx: Vec<usize> = (0..items.len()).collect();
     crate::functions::list_helpers_ast::stable_sort_by(&mut idx, |&a, &b| {
-      comparator_cmp(p, &keys[a], &keys[b])
+      comparator_cmp(p, &keys[a], &keys[b]).then_with(|| {
+        let order = crate::functions::list_helpers_ast::canonical_cmp(
+          key_of(&items[a]),
+          key_of(&items[b]),
+        );
+        if matches!(apply_func_to_two_args(p, &keys[a], &keys[b]),
+          Ok(ref r) if is_false(r))
+        {
+          order.reverse()
+        } else {
+          order
+        }
+      })
     });
     Ok(idx)
   };
@@ -2105,8 +2125,12 @@ pub fn is_atomic_arg(e: &Expr) -> bool {
   ) || matches!(e, Expr::FunctionCall { name, args }
       if (name == "Rational" || name == "Complex") && args.len() == 2)
     || crate::functions::predicate_ast::is_complex_number(e)
-    || matches!(e, Expr::FunctionCall { name, .. } if name == "Graph")
+    || matches!(e, Expr::FunctionCall { name, .. }
+      if name == "Graph" || name == "Tree")
       && crate::functions::predicate_ast::is_fully_atomic_object(e)
+    || matches!(e, Expr::FunctionCall { name, .. }
+      if name == "NumericArray" || name == "ByteArray")
+      && crate::functions::predicate_ast::is_atomic_object(e)
 }
 
 /// Emit `<F>::normal: Nonatomic expression expected at position 1 in <call>.`,

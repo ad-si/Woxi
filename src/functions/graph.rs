@@ -6786,7 +6786,6 @@ pub fn contract_vertices_in_graph(
   to_contract: &[Expr],
 ) -> Option<Expr> {
   use crate::evaluator::pattern_matching::expr_equal;
-  use crate::functions::list_helpers_ast::sorting::canonical_cmp;
   if gargs.len() < 2 {
     return None;
   }
@@ -6836,13 +6835,15 @@ pub fn contract_vertices_in_graph(
     }
   }
 
-  let new_vertices: Vec<Expr> = vertices
-    .iter()
-    .filter(|v| {
-      expr_equal(v, &survivor) || !to_contract.iter().any(|d| expr_equal(v, d))
-    })
-    .cloned()
-    .collect();
+  // The contracted vertex goes where the first of the set was.
+  let mut new_vertices: Vec<Expr> = Vec::new();
+  for v in vertices {
+    let v = remap(v);
+    if !new_vertices.iter().any(|w| expr_equal(w, &v)) {
+      new_vertices.push(v);
+    }
+  }
+  let position = |v: &Expr| new_vertices.iter().position(|w| expr_equal(w, v));
 
   let mut new_edges: Vec<Expr> = Vec::new();
   for e in edges {
@@ -6854,7 +6855,7 @@ pub fn contract_vertices_in_graph(
     // Undirected endpoints are stored canonically as (min, max).
     let (na, nb) = {
       let (ra, rb) = (remap(&a), remap(&b));
-      if !directed && canonical_cmp(&ra, &rb) == std::cmp::Ordering::Greater {
+      if !directed && position(&ra) > position(&rb) {
         (rb, ra)
       } else {
         (ra, rb)
@@ -6886,9 +6887,9 @@ pub fn contract_vertices_in_graph(
   crate::functions::list_helpers_ast::stable_sort_by(
     &mut new_edges,
     |e1, e2| match (edge_parts(e1), edge_parts(e2)) {
-      (Some((_, a1, b1)), Some((_, a2, b2))) => {
-        canonical_cmp(&a1, &a2).then_with(|| canonical_cmp(&b1, &b2))
-      }
+      (Some((_, a1, b1)), Some((_, a2, b2))) => position(&a1)
+        .cmp(&position(&a2))
+        .then_with(|| position(&b1).cmp(&position(&b2))),
       _ => std::cmp::Ordering::Equal,
     },
   );
@@ -9098,6 +9099,23 @@ pub fn find_shortest_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let start = expr_to_string(&args[1]);
   let goal = expr_to_string(&args[2]);
+  // (A vertex without edges is in the list of vertices alone.)
+  let listed = |key: &str| {
+    matches!(graph_args.first(), Some(Expr::List(vertices))
+      if vertices.iter().any(|v| expr_to_string(v) == key))
+  };
+  for (key, vertex) in [(&start, &args[1]), (&goal, &args[2])] {
+    if !vexpr.contains_key(key)
+      && !listed(key)
+      && matches!(vertex, Expr::Integer(_) | Expr::String(_))
+    {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "FindShortestPath::inv: The argument {} in {} is not a valid vertex.",
+        &[vertex, &unevaluated("FindShortestPath", args)],
+      ));
+      return inert();
+    }
+  }
   if !vexpr.contains_key(&start) || !vexpr.contains_key(&goal) {
     return Ok(Expr::List(vec![].into()));
   }
@@ -10203,11 +10221,31 @@ pub fn vertex_reach_component_ast(
   if args.len() < 2 || args.len() > 3 {
     return Ok(unevaluated());
   }
-  // Path-length bound (integer k). The exact-length `{k}` form is not handled.
-  let max_depth: usize = match args.get(2) {
-    None => usize::MAX,
-    Some(Expr::Integer(k)) if *k >= 0 => *k as usize,
-    Some(_) => return Ok(unevaluated()),
+  // Path-length bound `k`, or the exact length `{k}`.
+  let (max_depth, exact): (usize, bool) = match args.get(2) {
+    None => (usize::MAX, false),
+    Some(Expr::Integer(k)) if *k >= 0 => (*k as usize, false),
+    Some(e) if crate::functions::calculus_ast::is_infinity(e) => {
+      (usize::MAX, false)
+    }
+    Some(Expr::List(items)) if matches!(&items[..], [Expr::Integer(k)] if *k >= 0) => {
+      match &items[0] {
+        Expr::Integer(k) => (*k as usize, true),
+        _ => unreachable!(),
+      }
+    }
+    Some(rule) if crate::syntax::is_rule_expr(rule) => {
+      return Ok(unevaluated());
+    }
+    Some(bad) => {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!(
+          "{name}::inv: The argument {{}} in {{}} is not a valid parameter."
+        ),
+        &[bad, &unevaluated()],
+      ));
+      return Ok(unevaluated());
+    }
   };
 
   let graph = match &args[0] {
@@ -10284,6 +10322,30 @@ pub fn vertex_reach_component_ast(
 
   let mut visited = vec![false; n];
   let mut order: Vec<usize> = Vec::new();
+  // The vertices at the exact distance from one of the seeds.
+  let mut reached = vec![!exact; n];
+  if exact {
+    for &start in &seed_indices {
+      let mut seen = vec![false; n];
+      seen[start] = true;
+      let mut layer = vec![start];
+      for _ in 0..max_depth.min(n) {
+        let mut next = Vec::new();
+        for &v in &layer {
+          for &u in &nbrs[v] {
+            if !seen[u] {
+              seen[u] = true;
+              next.push(u);
+            }
+          }
+        }
+        layer = next;
+      }
+      for v in layer {
+        reached[v] = true;
+      }
+    }
+  }
   for &start in &seed_indices {
     if visited[start] {
       continue;
@@ -10303,7 +10365,11 @@ pub fn vertex_reach_component_ast(
     }
   }
   Ok(Expr::List(
-    order.into_iter().map(|i| vertices[i].clone()).collect(),
+    order
+      .into_iter()
+      .filter(|&i| reached[i])
+      .map(|i| vertices[i].clone())
+      .collect(),
   ))
 }
 

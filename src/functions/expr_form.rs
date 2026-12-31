@@ -849,3 +849,248 @@ fn format_real_full_form(f: f64) -> String {
     format!("{f}`")
   }
 }
+
+/// The factors of `2 I x` with its complex coefficient as one of them,
+/// `{2 I, x}`. A product keeps the real coefficient and the imaginary unit
+/// apart (`Times[2, I, x]`), but its parts are those of
+/// `Times[Complex[0, 2], x]`. `None` when there is nothing to merge.
+pub fn with_complex_coefficient(args: &[Expr]) -> Option<Vec<Expr>> {
+  let [number, Expr::Identifier(unit), rest @ ..] = args else {
+    return None;
+  };
+  if unit != "I" || rest.is_empty() {
+    return None;
+  }
+  let real = matches!(
+    number,
+    Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_) | Expr::BigFloat(..)
+  ) || matches!(number, Expr::FunctionCall { name, .. } if name == "Rational");
+  if !real {
+    return None;
+  }
+  let coefficient = crate::functions::math_ast::times_ast(&args[..2]).ok()?;
+  crate::functions::predicate_ast::is_complex_number(&coefficient).then(|| {
+    std::iter::once(coefficient)
+      .chain(rest.iter().cloned())
+      .collect()
+  })
+}
+
+/// Whether the walks below go into `expr` (a held product keeps the factors
+/// that were written, tabulated data has none).
+fn may_hold_complex_factors(expr: &Expr) -> bool {
+  !matches!(expr, Expr::FunctionCall { name, .. } if matches!(name.as_str(),
+    "Hold" | "HoldForm" | "HoldComplete" | "Unevaluated"
+      | "InterpolatingFunction"))
+}
+
+fn has_split_complex_factors(expr: &Expr) -> bool {
+  match expr {
+    Expr::Integer(_)
+    | Expr::Real(_)
+    | Expr::String(_)
+    | Expr::Identifier(_)
+    | Expr::Constant(_) => false,
+    Expr::List(items) => items.iter().any(has_split_complex_factors),
+    Expr::FunctionCall { name, args } => {
+      name == "Times" && with_complex_coefficient(args).is_some()
+        || may_hold_complex_factors(expr)
+          && args.iter().any(has_split_complex_factors)
+    }
+    _ => crate::syntax::expr_children(expr)
+      .into_iter()
+      .any(has_split_complex_factors),
+  }
+}
+
+/// `expr` with the complex coefficient of every product as one factor, for
+/// the functions that look at the parts of an expression; `None` when it has
+/// no such product. See [`with_complex_coefficient`].
+pub fn join_complex_factors(expr: &Expr) -> Option<Expr> {
+  fn join(expr: &Expr) -> Expr {
+    if !may_hold_complex_factors(expr) {
+      return expr.clone();
+    }
+    if let Expr::FunctionCall { name, args } = expr
+      && name == "Times"
+      && let Some(factors) = with_complex_coefficient(args)
+    {
+      return crate::helpers::call(name, factors.iter().map(join).collect());
+    }
+    crate::syntax::map_children(expr, &join)
+  }
+  has_split_complex_factors(expr).then(|| join(expr))
+}
+
+/// The products of `expr` the way evaluation leaves them, after
+/// [`join_complex_factors`].
+pub fn split_complex_factors(expr: &Expr) -> Expr {
+  let expr = crate::syntax::map_children(expr, &split_complex_factors);
+  match &expr {
+    Expr::FunctionCall { name, args } if name == "Times" => {
+      let [first, rest @ ..] = &args[..] else {
+        return expr;
+      };
+      let factors = match first {
+        Expr::FunctionCall { name, args } if name == "Times" => args.to_vec(),
+        Expr::BinaryOp {
+          op: BinaryOperator::Times,
+          ..
+        } => collect_children(first, BinaryOperator::Times),
+        _ => return expr,
+      };
+      if rest.is_empty()
+        || !crate::functions::predicate_ast::is_complex_number(first)
+      {
+        return expr;
+      }
+      crate::helpers::call(
+        "Times",
+        factors.into_iter().chain(rest.iter().cloned()).collect(),
+      )
+    }
+    _ => expr,
+  }
+}
+
+/// Whether a position (or one of a list of them) leads into a product such as
+/// `2 I x`. Anything but a list of integers may.
+fn positions_meet_complex_factors(subject: &Expr, positions: &Expr) -> bool {
+  let step = |node: &Expr, index: i128| -> Option<Expr> {
+    let args = match node {
+      Expr::List(items) => items,
+      Expr::FunctionCall { args, .. } => args,
+      _ => return None,
+    };
+    let index = if index < 0 {
+      usize::try_from(index + args.len() as i128 + 1)
+    } else {
+      usize::try_from(index)
+    };
+    args.get(index.ok()?.checked_sub(1)?).cloned()
+  };
+  let meets = |path: &[Expr]| -> bool {
+    let mut node: Option<Expr> = None;
+    for index in path {
+      let current = node.as_ref().unwrap_or(subject);
+      if matches!(current, Expr::FunctionCall { name, args }
+        if name == "Times" && with_complex_coefficient(args).is_some())
+      {
+        return true;
+      }
+      let Expr::Integer(i) = index else {
+        return true;
+      };
+      match step(current, *i) {
+        Some(next) => node = Some(next),
+        None => return false,
+      }
+    }
+    false
+  };
+  match positions {
+    Expr::Integer(_) => meets(std::slice::from_ref(positions)),
+    Expr::List(items) if items.iter().all(|i| matches!(i, Expr::List(_))) => {
+      items
+        .iter()
+        .any(|i| matches!(i, Expr::List(path) if meets(path)))
+    }
+    Expr::List(path) => meets(path),
+    _ => true,
+  }
+}
+
+/// A call of a function that looks at the parts of an expression with a
+/// product such as `2 I x` among its arguments; `None` for any other call.
+pub fn complex_factor_call(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, crate::InterpreterError>> {
+  // `_` and `_h` do not look inside, and are often asked of large lists.
+  if name == "MatchQ"
+    && let [Expr::List(_), Expr::Pattern { .. } | Expr::Identifier(_)] = args
+  {
+    return None;
+  }
+  // `Extract` only looks along its positions.
+  if name == "Extract"
+    && let [subject, positions, ..] = args
+    && !positions_meet_complex_factors(subject, positions)
+  {
+    return None;
+  }
+  // The first ones only look at the factors of a product itself.
+  let shallow = matches!(
+    name,
+    "Length"
+      | "First"
+      | "Last"
+      | "Rest"
+      | "Most"
+      | "Take"
+      | "Drop"
+      | "Append"
+      | "Prepend"
+      | "Reverse"
+      | "Fold"
+      | "FoldList"
+      | "Select"
+      | "Partition"
+  );
+  let deep = matches!(
+    name,
+    "Level"
+      | "Cases"
+      | "FirstCase"
+      | "Position"
+      | "FirstPosition"
+      | "Count"
+      | "FreeQ"
+      | "MemberQ"
+      | "DeleteCases"
+      | "Map"
+      | "MapAll"
+      | "MapIndexed"
+      | "MapAt"
+      | "Apply"
+      | "Scan"
+      | "Insert"
+      | "Delete"
+      | "Extract"
+      | "ReplacePart"
+      | "ReplaceAt"
+      | "MatchQ"
+      | "Replace"
+      | "ReplaceAll"
+      | "ReplaceRepeated"
+      | "ReplaceList"
+  );
+  let joined: Vec<Option<Expr>> = if shallow {
+    args
+      .iter()
+      .map(|a| match a {
+        Expr::FunctionCall { name, args } if name == "Times" => {
+          with_complex_coefficient(args)
+            .map(|factors| crate::helpers::call(name, factors))
+        }
+        _ => None,
+      })
+      .collect()
+  } else if deep {
+    args.iter().map(join_complex_factors).collect()
+  } else {
+    return None;
+  };
+  if joined.iter().all(Option::is_none) {
+    return None;
+  }
+  let args: Vec<Expr> = joined
+    .into_iter()
+    .zip(args)
+    .map(|(joined, arg)| joined.unwrap_or_else(|| arg.clone()))
+    .collect();
+  Some(
+    crate::evaluator::evaluate_function_call_ast(name, &args)
+      .map(|result| split_complex_factors(&result)),
+  )
+}

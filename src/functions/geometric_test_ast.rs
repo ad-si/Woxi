@@ -798,6 +798,10 @@ fn classify_polygon_points(expr: &Expr) -> PolyPoints {
   }
   let mut pts = Vec::with_capacity(items.len());
   let mut higher_dim = false;
+  let first_dimension = match &items[0] {
+    Expr::List(coords) => coords.len(),
+    _ => 0,
+  };
   for item in items {
     let Expr::List(coords) = item else {
       return PolyPoints::Invalid;
@@ -807,6 +811,7 @@ fn classify_polygon_points(expr: &Expr) -> PolyPoints {
       .map(super::math_ast::try_eval_to_f64)
       .collect();
     match nums {
+      _ if coords.len() != first_dimension => return PolyPoints::Invalid,
       Some(v) if v.len() == 2 => pts.push((v[0], v[1])),
       Some(v) if v.len() >= 3 => higher_dim = true,
       _ => return PolyPoints::Invalid,
@@ -873,6 +878,10 @@ pub fn convex_polygon_q_ast(
       if (name == "Polygon" || name == "Triangle") && !pargs.is_empty() =>
     {
       match classify_polygon_points(&pargs[0]) {
+        // (A second triangle is no option of the first.)
+        PolyPoints::TwoD(_) if name == "Triangle" && pargs.len() > 1 => {
+          Some(Ok(bool_expr(false)))
+        }
         PolyPoints::TwoD(pts) => Some(Ok(bool_expr(convex_polygon(&pts)))),
         PolyPoints::HigherDim => None, // unevaluated — 3D not handled here
         PolyPoints::Invalid => Some(Ok(bool_expr(false))),

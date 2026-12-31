@@ -297,6 +297,20 @@ pub fn dispatch_math_functions(
     {
       return Some(Ok(value.unwrap_or_else(|| unevaluated(name, args))));
     }
+    "PDF" | "CDF" | "SurvivalFunction" | "HazardFunction"
+      if let [
+        Expr::FunctionCall {
+          name: distribution, ..
+        },
+        x,
+      ] = args
+        && distribution == "SuzukiDistribution"
+        && crate::functions::math_ast::try_eval_to_f64(x).is_some_and(
+          |x| x < 0.0 || x == 0.0 && matches!(name, "CDF" | "SurvivalFunction"),
+        ) =>
+    {
+      return Some(Ok(Expr::Integer(i128::from(name == "SurvivalFunction"))));
+    }
     "Quantile" | "Quartiles" | "InterquartileRange" | "QuartileDeviation"
     | "QuartileSkewness" | "MedianDeviation"
       if super::arg_count::get_arg_count_range(name)
@@ -461,9 +475,15 @@ pub fn dispatch_math_functions(
         dispatch_math_functions("Quartiles", args)
         && qs.len() == 3
       {
-        let half_iqr =
-          div2(minus2(qs[2].clone(), qs[0].clone()), Expr::Integer(2));
-        return Some(crate::evaluator::evaluate_expr_to_expr(&half_iqr));
+        let half = |e: Expr| {
+          crate::evaluator::evaluate_expr_to_expr(&e).and_then(|e| {
+            crate::evaluator::evaluate_expr_to_expr(&div2(e, Expr::Integer(2)))
+          })
+        };
+        return Some(half(qs[2].clone()).and_then(|upper| {
+          let lower = half(neg(qs[0].clone()))?;
+          crate::evaluator::evaluate_expr_to_expr(&plus2(upper, lower))
+        }));
       }
     }
     // QuartileSkewness = (Q1 - 2 Q2 + Q3) / (Q3 - Q1), the Bowley skewness.
@@ -782,7 +802,9 @@ pub fn dispatch_math_functions(
     "InverseFourier" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::math_ast::inverse_fourier_ast(args));
     }
-    "FourierSequenceTransform" if args.len() >= 3 => {
+    "FourierSequenceTransform"
+      if args.len() >= 3 && !matches!(args[2], Expr::Rule { .. }) =>
+    {
       return Some(crate::functions::math_ast::fourier_sequence_transform_ast(
         args,
       ));
@@ -1567,6 +1589,19 @@ pub fn dispatch_math_functions(
         args,
       ));
     }
+    "MathieuCharacteristicB"
+      if matches!(args, [Expr::Integer(0), q]
+        if crate::functions::predicate_ast::is_numeric_q(q)) =>
+    {
+      if matches!(args[1], Expr::Integer(0)) {
+        return Some(Ok(Expr::Integer(0)));
+      }
+      crate::emit_message(
+        "MathieuCharacteristicB::zord: There is no zero-order \
+         MathieuCharacteristicB.",
+      );
+      return Some(Ok(unevaluated(name, args)));
+    }
     "MathieuCharacteristicB" if args.len() == 2 => {
       return Some(crate::functions::math_ast::mathieu_characteristic_b_ast(
         args,
@@ -1918,6 +1953,9 @@ pub fn dispatch_math_functions(
     // evaluates it (exactly or numerically) when every argument is a number,
     // and otherwise keeps the 4-argument form symbolic.
     "BetaRegularized" if args.len() == 4 => {
+      if args[2..].iter().any(|p| matches!(p, Expr::Integer(0))) {
+        return Some(Ok(Expr::Integer(0)));
+      }
       if args.iter().all(is_numeric_literal) {
         let f = |z: &Expr| {
           call(
@@ -2233,6 +2271,26 @@ pub fn dispatch_math_functions(
     "RiemannR" if args.len() == 1 => {
       return Some(crate::functions::math_ast::riemann_r_ast(args));
     }
+    // A list of points gives a list of values.
+    "HypergeometricPFQ" | "HypergeometricPFQRegularized"
+      if args.len() == 3 && matches!(&args[2], Expr::List(_)) =>
+    {
+      let Expr::List(points) = &args[2] else {
+        unreachable!()
+      };
+      return Some(
+        points
+          .iter()
+          .map(|z| {
+            crate::evaluator::evaluate_function_call_ast(
+              name,
+              &[args[0].clone(), args[1].clone(), z.clone()],
+            )
+          })
+          .collect::<Result<Vec<_>, _>>()
+          .map(|values| Expr::List(values.into())),
+      );
+    }
     "HypergeometricPFQ" if args.len() == 3 => {
       return Some(crate::functions::math_ast::hypergeometric_pfq_ast(args));
     }
@@ -2290,6 +2348,15 @@ pub fn dispatch_math_functions(
     }
     "WeberE" if args.len() == 2 => {
       return Some(crate::functions::math_ast::weber_e_ast(args));
+    }
+    "AngerJ" | "WeberE"
+      if args.len() == 3
+        && matches!(args[1], Expr::Integer(0) | Expr::Real(0.0)) =>
+    {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name,
+        &[args[0].clone(), args[2].clone()],
+      ));
     }
     "AngerJ" | "WeberE" if args.len() == 3 => {
       return Some(crate::functions::math_ast::associated_anger_weber_ast(
@@ -2434,7 +2501,7 @@ crate::syntax::MessagePiece::Text(" should be a list of non-negative machine-siz
       return Some(crate::functions::math_ast::cdf_ast(args));
     }
     "SurvivalFunction" if !args.is_empty() && args.len() <= 2 => {
-      return Some(crate::functions::math_ast::survival_function_ast(args));
+      return Some(crate::functions::math_ast::survival_function_call(args));
     }
     "HazardFunction" | "InverseSurvivalFunction" | "InverseCDF"
       if args.len() == 1 =>
@@ -3258,6 +3325,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         && let Expr::Identifier(flag) = replacement.as_ref()
         && (flag == "True" || flag == "False") =>
     {
+      if matches!(&args[0], Expr::Integer(0) | Expr::Identifier(_)) {
+        return Some(Ok(unevaluated(name, args)));
+      }
       if flag == "False" {
         return dispatch_math_functions(name, &args[..1]);
       }
@@ -3564,6 +3634,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
             ok = false;
             break;
           }
+        }
+        if ok && !targets.is_empty() && gcd_i128(*k, *n) != 1 {
+          return Some(Ok(unevaluated("MultiplicativeOrder", args)));
         }
         if ok && !targets.is_empty() {
           let k_mod = ((*k % *n) + *n) % *n;
@@ -4148,6 +4221,15 @@ crate::syntax::MessagePiece::Text("].".to_string()),
     "EulerE" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::math_ast::euler_e_ast(args));
     }
+    "BellB"
+      if matches!(args, [_, Expr::Integer(1)])
+        && !crate::syntax::contains_inexact(&args[0]) =>
+    {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name,
+        &args[..1],
+      ));
+    }
     "BellB" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::math_ast::bell_b_ast(args));
     }
@@ -4667,17 +4749,18 @@ crate::syntax::MessagePiece::Text("].".to_string()),
         && !elems.is_empty()
       {
         let alpha = &args[1];
-        let one_minus_alpha = minus2(Expr::Integer(1), alpha.clone());
-        let one_minus_alpha_eval =
-          crate::evaluator::evaluate_expr_to_expr(&one_minus_alpha)
-            .unwrap_or(one_minus_alpha);
+        // (Written `-((-1 + a)*x)`, like wolframscript.)
+        let alpha_minus_one = plus2(Expr::Integer(-1), alpha.clone());
+        let alpha_minus_one =
+          crate::evaluator::evaluate_expr_to_expr(&alpha_minus_one)
+            .unwrap_or(alpha_minus_one);
         let mut ema = elems[0].clone();
         let mut result = vec![ema.clone()];
         for elem in &elems[1..] {
           // ema = alpha * x + (1 - alpha) * ema
           let new_ema = plus2(
             times2(alpha.clone(), elem.clone()),
-            times2(one_minus_alpha_eval.clone(), ema),
+            times(vec![Expr::Integer(-1), alpha_minus_one.clone(), ema]),
           );
           ema = crate::evaluator::evaluate_expr_to_expr(&new_ema)
             .unwrap_or(new_ema);
@@ -5985,7 +6068,8 @@ crate::syntax::MessagePiece::Text("].".to_string()),
         let ord = primary_key(s1)
           .cmp(&primary_key(s2))
           .then_with(|| s1.to_lowercase().cmp(&s2.to_lowercase()))
-          .then_with(|| s1.cmp(s2));
+          // (A lowercase letter comes before its capital.)
+          .then_with(|| s2.cmp(s1));
         let result = match ord {
           std::cmp::Ordering::Less => 1,
           std::cmp::Ordering::Greater => -1,
@@ -6033,6 +6117,13 @@ crate::syntax::MessagePiece::Text("].".to_string()),
     "ApplySides" if matches!(args, [_, Expr::Identifier(t)] if t == "True" || t == "False") =>
     {
       return Some(Ok(args[1].clone()));
+    }
+    "AddSides" | "SubtractSides" | "MultiplySides" | "DivideSides"
+      if let [relation, second] = args
+        && let Some(message) = sides_refused(name, relation, second) =>
+    {
+      crate::emit_message(&message);
+      return Some(Ok(unevaluated(name, args)));
     }
     // AddSides[rel, expr] — add expr to both sides of a relation
     "AddSides" if args.len() == 2 => {
@@ -6811,7 +6902,9 @@ fn find_linear_recurrence_impl(seq: &[Expr]) -> Expr {
     // Check if recurrence of order d works for all positions d..n-1
     // Build system: for each i in d..n: a[i] = c1*a[i-1] + c2*a[i-2] + ... + cd*a[i-d]
     // We need at least d equations to solve for d unknowns.
-    if n < 2 * d {
+    // One more term than unknowns has to confirm a recurrence of a higher
+    // order.
+    if n < 2 * d || (d > 1 && n == 2 * d) {
       continue;
     }
 
@@ -8048,13 +8141,38 @@ fn is_negative_exact_rational(e: &Expr) -> bool {
 }
 
 fn complex_fractional_power(base: &Expr, exp: &Expr) -> Option<Expr> {
-  let Expr::FunctionCall { name, args } = exp else {
-    return None;
-  };
-  if name != "Rational" || args.len() != 2 {
+  // (A symbolic exponent only goes with a real base.)
+  let fractional = matches!(exp, Expr::FunctionCall { name, args }
+    if name == "Rational" && args.len() == 2)
+    || matches!(exp, Expr::Real(p) if p.fract() != 0.0);
+  let symbolic = matches!(exp, Expr::Identifier(p) if p != "I");
+  if !fractional
+    && (!symbolic || crate::functions::predicate_ast::is_numeric_q(base))
+  {
     return None;
   }
   let (re, im) = split_real_imag(base)?;
+  if matches!(im, Expr::Integer(0))
+    && !crate::functions::predicate_ast::is_numeric_q(base)
+  {
+    // `|w|` of a real `w` of unknown sign is `Sqrt[w^2]`; that of a square
+    // or a positive sum of squares is itself.
+    if as_even_sum(base) {
+      return None;
+    }
+    let modulus = pow2(
+      pow2(re, Expr::Integer(2)),
+      div2(exp.clone(), Expr::Integer(2)),
+    );
+    let angle = times2(exp.clone(), call1("Arg", base.clone()));
+    return Some(ce_simplify(plus2(
+      times2(modulus.clone(), call1("Cos", angle.clone())),
+      times2(id_expr("I"), times2(modulus, call1("Sin", angle))),
+    )));
+  }
+  if symbolic {
+    return None;
+  }
   // A real base only expands when it is an explicit negative rational,
   // whose argument is Pi: ComplexExpand[(-1)^(1/3)] = 1/2 + I Sqrt[3]/2.
   if matches!(im, Expr::Integer(0)) && !is_negative_exact_rational(base) {
@@ -8072,6 +8190,20 @@ fn complex_fractional_power(base: &Expr, exp: &Expr) -> Option<Expr> {
     times2(modulus.clone(), call1("Cos", angle.clone())),
     times2(id_expr("I"), times2(modulus, call1("Sin", angle))),
   )))
+}
+
+/// Whether a real `e` is a sum of even powers and nonnegative numbers.
+fn as_even_sum(e: &Expr) -> bool {
+  crate::functions::polynomial_ast::collect_additive_terms(e)
+    .iter()
+    .all(|term| {
+      crate::functions::math_ast::try_eval_to_f64(term)
+        .is_some_and(|v| v >= 0.0)
+        || matches!(
+          crate::functions::symbolic_sums::as_power(term),
+          Some((_, Expr::Integer(k))) if k % 2 == 0
+        )
+    })
 }
 
 fn complex_expand_recursive(expr: &Expr) -> Expr {
@@ -9430,9 +9562,11 @@ fn pair_sides(relation: &Expr, second: &Expr, op: SideOp) -> Option<Expr> {
   if operands.len() != 2 || v_ops.len() != 2 {
     return None;
   }
-  // The second argument must be an equation for the pairing to be meaningful.
-  if v_operators.first() != Some(&ComparisonOp::Equal) {
-    return None;
+  if v_operators.first() != Some(&ComparisonOp::Equal)
+    || matches!(op, SideOp::Multiply)
+      && operators.first() != Some(&ComparisonOp::Equal)
+  {
+    return pair_with_inequality(relation, second, op);
   }
   // Multiplying/dividing an inequality requires sign-dependent reasoning
   // (the direction can flip), which Wolfram expresses with a larger
@@ -9479,6 +9613,159 @@ fn pair_sides(relation: &Expr, second: &Expr, op: SideOp) -> Option<Expr> {
     }
     _ => Some(paired),
   }
+}
+
+/// The message for two relations whose sides cannot be combined, if any.
+fn sides_refused(name: &str, relation: &Expr, second: &Expr) -> Option<String> {
+  let (
+    Expr::Comparison {
+      operands,
+      operators,
+    },
+    Expr::Comparison {
+      operands: others,
+      operators: other_operators,
+    },
+  ) = (relation, second)
+  else {
+    return None;
+  };
+  let ordered = |op: &ComparisonOp| {
+    !matches!(op, ComparisonOp::Equal | ComparisonOp::NotEqual)
+  };
+  let verb = match name {
+    "AddSides" => "added",
+    "SubtractSides" => "subtracted",
+    "MultiplySides" if operators.iter().chain(other_operators).all(ordered) => {
+      return Some(
+        "MultiplySides::ineq: Cannot multiply inequalities unless all terms \
+         have equal nonzero signs."
+          .to_string(),
+      );
+    }
+    "DivideSides" if other_operators.iter().all(ordered) => {
+      return Some(
+        "DivideSides::ineq: Cannot divide by an inequality unless all terms \
+         have equal nonzero signs."
+          .to_string(),
+      );
+    }
+    _ => return None,
+  };
+  if operands.len() != others.len() {
+    return Some(crate::syntax::format_message_slots(
+      &format!(
+        "{name}::eqlen: Equations or inequalities {{}} and {{}} have \
+         different lengths and cannot be {verb}."
+      ),
+      &[relation, second],
+    ));
+  }
+  let unequal = |ops: &[ComparisonOp]| ops.contains(&ComparisonOp::NotEqual);
+  (unequal(operators) && other_operators.iter().all(ordered)
+    || unequal(other_operators) && operators.iter().all(ordered))
+  .then(|| {
+    "AddSides::iuneq: Cannot add sides of an inequation and an inequality."
+      .to_string()
+  })
+}
+
+/// Two relations of which one at least is an inequality, side by side.
+/// `AddSides[c < d, a > b]` is `b + c < a + d`, and multiplying an equation
+/// and an inequality depends on the sign of the equal sides.
+fn pair_with_inequality(
+  relation: &Expr,
+  second: &Expr,
+  op: SideOp,
+) -> Option<Expr> {
+  use ComparisonOp::{Equal, Greater, GreaterEqual, Less, LessEqual, NotEqual};
+  let (
+    Expr::Comparison {
+      operands,
+      operators,
+    },
+    Expr::Comparison {
+      operands: others,
+      operators: other_operators,
+    },
+  ) = (relation, second)
+  else {
+    return None;
+  };
+  let (&[first], &[other]) = (&operators[..], &other_operators[..]) else {
+    return None;
+  };
+  let (left, right) = (operands[0].clone(), operands[1].clone());
+  let (a, b) = (others[0].clone(), others[1].clone());
+  let compare = |l: Expr, op: ComparisonOp, r: Expr| Expr::Comparison {
+    operands: vec![l, r],
+    operators: vec![op],
+  };
+  if matches!(op, SideOp::Multiply) {
+    // The equal sides decide.
+    let (c, d, a, b, order) = if first == Equal {
+      (left, right, a, b, other)
+    } else if other == Equal {
+      (a, b, left, right, first)
+    } else {
+      return None;
+    };
+    if !matches!(order, Less | LessEqual | Greater | GreaterEqual) {
+      return None;
+    }
+    let (ac, bd) = (times2(a, c.clone()), times2(b, d));
+    let zero = Expr::Integer(0);
+    let case = |value: Expr, sign: ComparisonOp| {
+      Expr::List(vec![value, compare(c.clone(), sign, zero.clone())].into())
+    };
+    return Some(call(
+      "Piecewise",
+      vec![
+        Expr::List(
+          vec![
+            case(compare(ac.clone(), order, bd.clone()), Greater),
+            case(compare(bd.clone(), order, ac.clone()), Less),
+          ]
+          .into(),
+        ),
+        compare(ac, Equal, bd),
+      ],
+    ));
+  }
+  let direction = |op: ComparisonOp| match op {
+    Less | LessEqual => Some(true),
+    Greater | GreaterEqual => Some(false),
+    _ => None,
+  };
+  let subtract = match op {
+    SideOp::Add => false,
+    SideOp::Subtract => true,
+    _ => return None,
+  };
+  let combined = match (first, other) {
+    (Equal, o) | (o, Equal) => o,
+    (NotEqual, _) | (_, NotEqual) => return None,
+    (LessEqual, Less) => Less,
+    (GreaterEqual, Greater) => Greater,
+    // A strict relation makes the result strict.
+    (Less | LessEqual, Less | Greater) => Less,
+    (Greater | GreaterEqual, Less | Greater) => Greater,
+    (o, _) => o,
+  };
+  // The sides of the second relation change places when it runs the other
+  // way.
+  let swap = match (direction(first), direction(other)) {
+    (Some(x), Some(y)) => (x != y) != subtract,
+    (None, Some(_)) => subtract,
+    _ => false,
+  };
+  let (a, b) = if swap { (b, a) } else { (a, b) };
+  let signed = |e: Expr| if subtract { neg(e) } else { e };
+  Some(compare(
+    plus2(left, signed(a)),
+    combined,
+    plus2(right, signed(b)),
+  ))
 }
 
 /// Apply a per-channel min (`use_min = true`) or max filter to an
@@ -9785,7 +10072,7 @@ fn modulus_option(opt: &Expr) -> Option<i128> {
       replacement,
     } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Modulus") => {
       match replacement.as_ref() {
-        Expr::Integer(m) if *m > 0 => Some(*m),
+        Expr::Integer(m) if *m != 0 => m.checked_abs(),
         _ => None,
       }
     }
@@ -9861,6 +10148,12 @@ fn pairwise_column_statistic(
   };
   let uneval = || Ok(call1(name, m.clone()));
   let Expr::List(rows) = &dense else {
+    if name == "SpearmanRho" && !matches!(m, Expr::Identifier(_)) {
+      crate::emit_message(
+        "SpearmanRho::rctneqln: The arguments to SpearmanRho are not a pair \
+         of vectors or matrices of equal length.",
+      );
+    }
     return uneval();
   };
   // A vector goes with itself.
@@ -10521,6 +10814,14 @@ fn ranked_element(name: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => return stay(),
   };
   let Some(rank) = expr_to_i128(&args[1]) else {
+    if crate::functions::predicate_ast::is_numeric_q(&args[1]) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!(
+          "{name}::intm: Machine-sized integer expected at position {{}} in 2."
+        ),
+        &[&unevaluated(name, args)],
+      ));
+    }
     return stay();
   };
   let count = items.len() as i128;
@@ -10594,10 +10895,7 @@ fn continued_fraction_iterator_message(args: &[Expr]) -> Option<String> {
         " cannot be used as an iterator.",
       )
     }),
-    Expr::List(items) if items.len() > 3 => itform(),
-    Expr::List(_) => None,
-    _ if position == 3 => itform(),
-    _ => None,
+    _ => itform(),
   }
 }
 

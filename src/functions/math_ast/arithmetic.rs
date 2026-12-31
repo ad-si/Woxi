@@ -927,9 +927,9 @@ pub fn try_threaded_op(
   }
   // A list with parts of different depths or lengths takes no threading.
   if args.iter().any(|a| {
-    as_threaded(a).is_none()
-      && matches!(a, Expr::List(_))
-      && crate::functions::calculus_ast::is_ragged(a)
+    let array = as_threaded(a).unwrap_or(a);
+    matches!(array, Expr::List(_))
+      && crate::functions::calculus_ast::is_ragged(array)
   }) {
     let name = match op {
       ThreadedOp::Plus => "Plus",
@@ -1617,6 +1617,9 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(id_expr("Indeterminate"));
     }
   }
+  if flat_args.iter().any(is_undefined) {
+    return Ok(id_expr("Undefined"));
+  }
 
   // An infinite term swallows every finite one. Two infinities in the same
   // direction collapse to that direction, exactly opposite ones (and any
@@ -1648,10 +1651,17 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           Ok(Expr::Integer(0))
         );
       if complex_inf || opposite {
-        crate::emit_message(
+        let unit = opposite
+          && directions
+            .iter()
+            .all(crate::functions::predicate_ast::is_complex_number);
+        crate::emit_message(if unit {
+          "Infinity::indet: Indeterminate expression -I Infinity + I Infinity \
+           encountered."
+        } else {
           "Infinity::indet: Indeterminate expression -Infinity + Infinity \
-           encountered.",
-        );
+           encountered."
+        });
         return Ok(id_expr("Indeterminate"));
       }
       if directions.len() == 1 {
@@ -1661,8 +1671,20 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ));
       }
       // Several unrelated directions: leave the sum alone.
+      // (Finite terms are gone all the same.)
       if directions.len() > 1 {
-        return Ok(unevaluated("Plus", &flat_args));
+        directions
+          .sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+        let terms = directions
+          .into_iter()
+          .map(|d| {
+            crate::evaluator::evaluate_expr_to_expr(&call1(
+              "DirectedInfinity",
+              d,
+            ))
+          })
+          .collect::<Result<Vec<_>, _>>()?;
+        return Ok(unevaluated("Plus", &terms));
       }
     }
   }
@@ -2025,7 +2047,11 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               }
               remaining_symbolic.push(times2(Expr::Real(im), id_expr("I")));
             }
-            _ => remaining_symbolic.push(n_val),
+            // A call that gives no number (`Sin[1, 2]`) stays exact.
+            _ => remaining_symbolic.push(match n_val {
+              Expr::BigFloat(..) => n_val,
+              _ => arg,
+            }),
           }
         } else {
           remaining_symbolic.push(arg);
@@ -4564,6 +4590,41 @@ fn has_slot_factor(e: &Expr) -> bool {
   }
 }
 
+/// The symbol `Undefined`, which every arithmetic operation passes on.
+pub(crate) fn is_undefined(e: &Expr) -> bool {
+  matches!(e, Expr::Identifier(s) if s == "Undefined")
+}
+
+/// The string of `"s"`, `-"s"` or `2 "s"`.
+fn scaled_string(e: &Expr) -> Option<&Expr> {
+  match e {
+    Expr::String(_) => Some(e),
+    Expr::FunctionCall { name, args } if name == "Times" => match &args[..] {
+      [number, string @ Expr::String(_)]
+        if crate::functions::predicate_ast::is_atomic_number(number)
+          || matches!(number, Expr::Integer(_) | Expr::Real(_)) =>
+      {
+        Some(string)
+      }
+      _ => None,
+    },
+    Expr::BinaryOp {
+      op: BinaryOperator::Times,
+      left,
+      right,
+    } if matches!(left.as_ref(), Expr::Integer(_) | Expr::Real(_))
+      && matches!(right.as_ref(), Expr::String(_)) =>
+    {
+      Some(right)
+    }
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => scaled_string(operand),
+    _ => None,
+  }
+}
+
 fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   // `#n` orders as the call `Slot[n]` it is: `-#1 + x*#1^3`.
   if has_slot_factor(a) || has_slot_factor(b) {
@@ -4616,10 +4677,16 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   }
   // A relation orders as the call it is (`Equal[a, b]`): `(a == b) + f[x]`,
   // `f[x] + (a > b)`, `x + (a == b)`.
-  if matches!(a, Expr::Comparison { .. })
-    || matches!(b, Expr::Comparison { .. })
-  {
-    let as_call = |e: &Expr| match e {
+  // (Also with a coefficient: `-(x == 1) + (x == 2)`.)
+  let has_relation = |e: &Expr| match e {
+    Expr::Comparison { .. } => true,
+    Expr::FunctionCall { name, args } if name == "Times" => {
+      args.iter().any(|f| matches!(f, Expr::Comparison { .. }))
+    }
+    _ => false,
+  };
+  if has_relation(a) || has_relation(b) {
+    let relation_call = |e: &Expr| match e {
       Expr::Comparison {
         operands,
         operators,
@@ -4633,6 +4700,12 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       }
       other => other.clone(),
     };
+    let as_call = |e: &Expr| match e {
+      Expr::FunctionCall { name, .. } if name == "Times" => {
+        crate::syntax::map_children(e, &relation_call)
+      }
+      other => relation_call(other),
+    };
     return compare_plus_terms(&as_call(a), &as_call(b));
   }
   // Underflow[] always sorts to the front of a Plus, ahead of constants
@@ -4645,14 +4718,14 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   // A string comes after the numbers but before every symbolic term, as in
   // `Sort`: `1 + "s"`, `"s" + x`, `"s" + 2*x`, `"s" + f[x]`.
   let numeric = |e: &Expr| crate::functions::predicate_ast::is_numeric_q(e);
-  match (a, b) {
-    (Expr::String(_), Expr::String(_)) => {
-      return crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
+  match (scaled_string(a), scaled_string(b)) {
+    (Some(x), Some(y)) => {
+      return crate::functions::list_helpers_ast::sorting::canonical_cmp(x, y);
     }
-    (Expr::String(_), other) if !numeric(other) => {
+    (Some(_), None) if !numeric(b) => {
       return std::cmp::Ordering::Less;
     }
-    (other, Expr::String(_)) if !numeric(other) => {
+    (None, Some(_)) if !numeric(a) => {
       return std::cmp::Ordering::Greater;
     }
     _ => {}
@@ -10636,6 +10709,10 @@ fn combine_reciprocal_trig(
     } else {
       continue;
     };
+    // (Powers that are no whole numbers are `absorb_into_trig_powers`'.)
+    if !matches!(exp.as_ref(), Expr::Integer(_)) {
+      continue;
+    }
     let signed = if is_recip {
       negate_exp(&exp)
     } else {
@@ -10706,6 +10783,149 @@ fn combine_reciprocal_trig(
     }
   }
   out.extend(combined);
+  Ok(out)
+}
+
+/// Whole powers of circular (or hyperbolic) functions go into a power of the
+/// same argument that is none: `Sec[x]^(3/2) Tan[x]` is
+/// `Sec[x]^(5/2)*Sin[x]`, `Sqrt[Cos[x]] Sec[x]` is `1/Sqrt[Cos[x]]` and
+/// `Sqrt[Csc[x]] Tan[x]` `Sec[x]/Sqrt[Csc[x]]`. Such powers of different
+/// functions stay apart.
+fn absorb_into_trig_powers(
+  args: Vec<Expr>,
+) -> Result<Vec<Expr>, InterpreterError> {
+  const FAMILIES: [[&str; 6]; 2] = [
+    ["Sin", "Cos", "Tan", "Csc", "Sec", "Cot"],
+    ["Sinh", "Cosh", "Tanh", "Csch", "Sech", "Coth"],
+  ];
+  struct Group {
+    family: usize,
+    arg: Expr,
+    key: String,
+    members: Vec<usize>,
+    powers: Vec<(usize, Expr)>,
+    sine: i128,
+    cosine: i128,
+  }
+  let classify = |f: &Expr| -> Option<(usize, usize, Expr, Expr)> {
+    let (base, exp) = extract_base_exponent_ref(f);
+    let Expr::FunctionCall { name, args } = base.as_ref() else {
+      return None;
+    };
+    let [arg] = args.as_slice() else {
+      return None;
+    };
+    FAMILIES.iter().enumerate().find_map(|(family, heads)| {
+      let head = heads.iter().position(|h| h == name)?;
+      Some((family, head, arg.clone(), exp.as_ref().clone()))
+    })
+  };
+  let classified: Vec<_> = args.iter().map(classify).collect();
+  let fractional = classified
+    .iter()
+    .flatten()
+    .any(|(_, _, _, exp)| !matches!(exp, Expr::Integer(_)));
+  if !fractional || classified.iter().flatten().nth(1).is_none() {
+    return Ok(args);
+  }
+  let mut groups: Vec<Group> = Vec::new();
+  for (i, entry) in classified.into_iter().enumerate() {
+    let Some((family, head, arg, exp)) = entry else {
+      continue;
+    };
+    let key = expr_to_string(&arg);
+    let at = groups
+      .iter()
+      .position(|g| g.family == family && g.key == key)
+      .unwrap_or_else(|| {
+        groups.push(Group {
+          family,
+          arg,
+          key,
+          members: Vec::new(),
+          powers: Vec::new(),
+          sine: 0,
+          cosine: 0,
+        });
+        groups.len() - 1
+      });
+    let group = &mut groups[at];
+    group.members.push(i);
+    let Expr::Integer(n) = exp else {
+      if let Some((_, total)) =
+        group.powers.iter_mut().find(|(h, _)| *h == head)
+      {
+        *total = plus_ast(&[total.clone(), exp])?;
+      } else {
+        group.powers.push((head, exp));
+      }
+      continue;
+    };
+    let n = if head > 2 { -n } else { n };
+    match head % 3 {
+      0 => group.sine += n,
+      1 => group.cosine += n,
+      _ => {
+        group.sine += n;
+        group.cosine -= n;
+      }
+    }
+  }
+  let mut replaced = vec![false; args.len()];
+  let mut added: Vec<Expr> = Vec::new();
+  for mut group in groups {
+    let mut changed = false;
+    for kind in 0..3 {
+      let share = match kind {
+        0 => group.sine,
+        1 => group.cosine,
+        _ if group.sine == -group.cosine => group.sine,
+        _ => 0,
+      };
+      let Some((head, exp)) =
+        group.powers.iter_mut().find(|(h, _)| h % 3 == kind)
+      else {
+        continue;
+      };
+      if share == 0 {
+        continue;
+      }
+      let share = if *head > 2 { -share } else { share };
+      *exp = plus_ast(&[exp.clone(), Expr::Integer(share)])?;
+      changed = true;
+      match kind {
+        0 => group.sine = 0,
+        1 => group.cosine = 0,
+        _ => (group.sine, group.cosine) = (0, 0),
+      }
+    }
+    if !changed {
+      continue;
+    }
+    for i in group.members {
+      replaced[i] = true;
+    }
+    let heads = FAMILIES[group.family];
+    for (head, exp) in group.powers {
+      added.push(power_two(&call1(heads[head], group.arg.clone()), &exp)?);
+    }
+    for (kind, n) in [(0, group.sine), (1, group.cosine)] {
+      if n != 0 {
+        let head = heads[if n > 0 { kind } else { kind + 3 }];
+        added.push(power_two(
+          &call1(head, group.arg.clone()),
+          &Expr::Integer(n.abs()),
+        )?);
+      }
+    }
+  }
+  let mut out: Vec<Expr> = args
+    .into_iter()
+    .zip(replaced)
+    .filter(|(_, gone)| !gone)
+    .map(|(f, _)| f)
+    .collect();
+  out.extend(added.into_iter().filter(|f| !matches!(f, Expr::Integer(1))));
   Ok(out)
 }
 
@@ -11659,6 +11879,419 @@ pub(crate) fn root_of_constant_powers(
   times_ast(&parts).map(Some)
 }
 
+thread_local! {
+  /// Set while [`regroup_sum_radicals`] multiplies its regrouped factors.
+  static REGROUPING_SUM_RADICALS: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+/// A product with a root of a positive numeric sum, its numbers, constants
+/// and sums collected by their total exponents: those of the same or the
+/// opposite fractional exponent share one root with the sum, so that
+/// `Sqrt[2 (1 + Sqrt[2])]/2` is `Sqrt[(1 + Sqrt[2])/2]` and
+/// `Sqrt[2 (1 + Sqrt[2])]*Sqrt[2]` is `2*Sqrt[1 + Sqrt[2]]`. `None` when no
+/// such root meets another factor.
+fn regroup_sum_radicals(
+  numerator: i128,
+  denominator: i128,
+  factors: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let is_sum =
+    |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "Plus");
+  let is_product = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, .. } if name == "Times")
+      || matches!(
+        e,
+        Expr::BinaryOp {
+          op: BinaryOperator::Times | BinaryOperator::Divide,
+          ..
+        }
+      )
+  };
+  // (Roots of a sum and of a product with one; other powers of numbers.)
+  let (mut composite, mut roots, mut others) = (false, false, 0);
+  for f in factors {
+    let (base, exp) = extract_base_exponent_ref(f);
+    if is_sum(&base) {
+      roots |= rational_parts(&exp).is_some();
+      others += 1;
+    } else if rational_parts(&exp).is_some() {
+      others += 1;
+      composite |= is_product(&base)
+        && crate::functions::polynomial_ast::collect_multiplicative_factors(
+          &base,
+        )
+        .iter()
+        .any(|g| is_sum(&extract_base_exponent_ref(g).0));
+    }
+  }
+  if !(composite && (factors.len() > 1 || (numerator, denominator) != (1, 1))
+    || roots && others > 1)
+    || numerator == 0
+    || REGROUPING_SUM_RADICALS.with(std::cell::Cell::get)
+  {
+    return Ok(None);
+  }
+  // Primes, and everything else, with their total exponents.
+  let mut primes: Vec<(u128, (i128, i128))> = Vec::new();
+  let mut atoms: Vec<(Expr, (i128, i128))> = Vec::new();
+  let mut rest: Vec<Expr> = Vec::new();
+  let add = |(a, b): (i128, i128), (c, d): (i128, i128)| {
+    Some(rat_reduce(
+      a.checked_mul(d)?.checked_add(c.checked_mul(b)?)?,
+      b.checked_mul(d)?,
+    ))
+  };
+  let mut count = |n: i128, (a, b): (i128, i128)| -> Option<()> {
+    for (prime, k) in small_prime_factors(n.unsigned_abs())? {
+      let share = (k.checked_mul(a)?, b);
+      if let Some((_, m)) = primes.iter_mut().find(|(r, _)| *r == prime) {
+        *m = add(*m, share)?;
+      } else {
+        primes.push((prime, rat_reduce(share.0, share.1)));
+      }
+    }
+    Some(())
+  };
+  let counted =
+    count(numerator, (1, 1)).is_some() && count(denominator, (-1, 1)).is_some();
+  if !counted {
+    return Ok(None);
+  }
+  for f in factors {
+    let (base, exp) = extract_base_exponent_ref(f);
+    let numeric = crate::functions::predicate_ast::is_numeric_q(&base)
+      && !super::numeric_utils::contains_inexact_real(&base);
+    let Some((p, q)) = expr_to_rational(&exp).filter(|_| numeric) else {
+      rest.push(f.clone());
+      continue;
+    };
+    let parts = if is_product(&base) {
+      crate::functions::polynomial_ast::collect_multiplicative_factors(&base)
+    } else {
+      vec![base.into_owned()]
+    };
+    let positive = parts
+      .iter()
+      .all(|g| try_eval_to_f64(g).is_some_and(|v| v > 0.0));
+    if !positive {
+      if parts.iter().any(is_sum) {
+        return Ok(None);
+      }
+      rest.push(f.clone());
+      continue;
+    }
+    for g in parts {
+      let (inner, power) = extract_base_exponent(&g);
+      let Some((a, b)) = expr_to_rational(&power) else {
+        return Ok(None);
+      };
+      let (Some(n), Some(d)) = (a.checked_mul(p), b.checked_mul(q)) else {
+        return Ok(None);
+      };
+      let total = rat_reduce(n, d);
+      if let Some((n, d)) = expr_to_rational(&inner) {
+        if n <= 0
+          || count(n, total).is_none()
+          || count(d, (-total.0, total.1)).is_none()
+        {
+          return Ok(None);
+        }
+        continue;
+      }
+      if let Some((_, m)) = atoms.iter_mut().find(|(e, _)| {
+        crate::evaluator::pattern_matching::expr_equal(e, &inner)
+      }) {
+        let Some(sum) = add(*m, total) else {
+          return Ok(None);
+        };
+        *m = sum;
+      } else {
+        atoms.push((inner, total));
+      }
+    }
+  }
+  let mut parts = rest;
+  let (mut whole_n, mut whole_d) = (numerator.signum(), 1i128);
+  // What stays under a root: the bases with the exponents below one.
+  let mut under: Vec<(Expr, (i128, i128))> = Vec::new();
+  for (prime, (n, d)) in primes {
+    let Ok(prime) = i128::try_from(prime) else {
+      return Ok(None);
+    };
+    let whole = n / d;
+    let Some(power) = u32::try_from(whole.unsigned_abs())
+      .ok()
+      .and_then(|k| prime.checked_pow(k))
+    else {
+      return Ok(None);
+    };
+    let side = if whole > 0 {
+      &mut whole_n
+    } else {
+      &mut whole_d
+    };
+    let Some(product) = side.checked_mul(power) else {
+      return Ok(None);
+    };
+    *side = product;
+    if n % d != 0 {
+      under.push((Expr::Integer(prime), (n % d, d)));
+    }
+  }
+  parts.push(make_rational(whole_n, whole_d));
+  for (atom, (n, d)) in atoms {
+    if n == 0 {
+      continue;
+    }
+    if d > 1 && n.abs() < d {
+      under.push((atom, (n, d)));
+    } else {
+      parts.push(power_two(&atom, &make_rational(n, d))?);
+    }
+  }
+  let is_shared = |(n, d): (i128, i128)| {
+    under
+      .iter()
+      .any(|(e, (m, k))| is_sum(e) && m.abs() == n.abs() && *k == d)
+  };
+  let mut done: Vec<(i128, i128)> = Vec::new();
+  for (base, (n, d)) in &under {
+    if !is_shared((*n, *d)) {
+      parts.push(power_two(base, &make_rational(*n, *d))?);
+      continue;
+    }
+    if done.contains(&(n.abs(), *d)) {
+      continue;
+    }
+    done.push((n.abs(), *d));
+    let group: Vec<&(Expr, (i128, i128))> = under
+      .iter()
+      .filter(|(_, (m, k))| m.abs() == n.abs() && k == d)
+      .collect();
+    let positive = group.iter().any(|(_, (m, _))| *m > 0);
+    let bases = group
+      .iter()
+      .map(|(e, (m, _))| {
+        if positive && *m < 0 {
+          power_two(e, &Expr::Integer(-1))
+        } else {
+          Ok(e.clone())
+        }
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+    let exponent = make_rational(if positive { n.abs() } else { -n.abs() }, *d);
+    parts.push(match &bases[..] {
+      [one] => power_two(one, &exponent)?,
+      _ => pow2(times_ast(&bases)?, exponent),
+    });
+  }
+  REGROUPING_SUM_RADICALS.with(|r| r.set(true));
+  let product = times_ast(&parts);
+  REGROUPING_SUM_RADICALS.with(|r| r.set(false));
+  product.map(Some)
+}
+
+/// A root of a product of numbers with a numeric sum or a radical in it,
+/// `(12 (1 + Sqrt[2]))^(3/4)` or `(6 Sqrt[2])^(1/3)`. The primes that occur
+/// once stay with the sums, the others come out:
+/// `2*Sqrt[2]*(3*(1 + Sqrt[2]))^(3/4)`, `Sqrt[2]*3^(1/3)`; beyond an exponent
+/// of 1 all of them come out. A sum below zero is negated, and a square root
+/// takes `I` out: `Sqrt[2 (1 - Sqrt[2])]` is `I*Sqrt[2*(-1 + Sqrt[2])]`.
+/// `None` for any other base.
+pub(crate) fn root_of_scaled_numeric_sum(
+  base: &Expr,
+  exp: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  if !matches!(
+    base,
+    Expr::FunctionCall { name, .. } if name == "Times"
+  ) && !matches!(
+    base,
+    Expr::BinaryOp {
+      op: BinaryOperator::Times | BinaryOperator::Divide,
+      ..
+    }
+  ) {
+    return Ok(None);
+  }
+  let Some((p, q)) = rational_parts(exp) else {
+    return Ok(None);
+  };
+  if q < 2 || p == 0 {
+    return Ok(None);
+  }
+  let is_sum =
+    |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "Plus");
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(base);
+  let mut negative = false;
+  // The primes with their multiplicities, as fractions.
+  let mut primes: Vec<(u128, (i128, i128))> = Vec::new();
+  let mut rest: Vec<Expr> = Vec::new();
+  let mut special = false;
+  let mut inverted = false;
+  let mut count = |n: i128, (a, b): (i128, i128)| -> Option<()> {
+    for (prime, k) in small_prime_factors(n.unsigned_abs())? {
+      let share = (k.checked_mul(a)?, b);
+      if let Some((_, m)) = primes.iter_mut().find(|(r, _)| *r == prime) {
+        *m = rat_reduce(
+          m.0
+            .checked_mul(share.1)?
+            .checked_add(share.0.checked_mul(m.1)?)?,
+          m.1.checked_mul(share.1)?,
+        );
+      } else {
+        primes.push((prime, rat_reduce(share.0, share.1)));
+      }
+    }
+    Some(())
+  };
+  for f in &factors {
+    if let Some((n, d)) = expr_to_rational(f) {
+      if n == 0 {
+        return Ok(None);
+      }
+      negative ^= (n < 0) != (d < 0);
+      if count(n, (1, 1)).is_none() || count(d, (-1, 1)).is_none() {
+        return Ok(None);
+      }
+      continue;
+    }
+    let (inner, power) = extract_base_exponent_ref(f);
+    let power = expr_to_rational(&power);
+    if let (Some((n, d)), Some((a, b))) = (expr_to_rational(&inner), power)
+      && n > 0
+      && d > 0
+      && b > 1
+    {
+      if count(n, (a, b)).is_none() || count(d, (-a, b)).is_none() {
+        return Ok(None);
+      }
+      special = true;
+      continue;
+    }
+    if !crate::functions::predicate_ast::is_numeric_q(f)
+      || super::numeric_utils::contains_inexact_real(f)
+    {
+      return Ok(None);
+    }
+    let Some(value) = try_eval_to_f64(f) else {
+      return Ok(None);
+    };
+    if is_sum(&inner)
+      && let Some((k, 1)) = power
+    {
+      special = true;
+      inverted |= k < 0;
+      if try_eval_to_f64(&inner).is_some_and(|v| v < 0.0) {
+        negative ^= k % 2 != 0;
+        let negated = times_ast(&[Expr::Integer(-1), inner.into_owned()])?;
+        rest.push(power_two(&negated, &Expr::Integer(k))?);
+        continue;
+      }
+    }
+    if value <= 0.0 {
+      return Ok(None);
+    }
+    rest.push(f.clone());
+  }
+  if !special || (primes.is_empty() && !negative) {
+    return Ok(None);
+  }
+  let below_one = p.abs() < q;
+  let mut outside: Vec<Expr> = Vec::new();
+  let (mut numerator, mut denominator) = (1i128, 1i128);
+  let mut taken = false;
+  for (prime, (a, b)) in primes {
+    if a == 0 {
+      taken = true;
+      continue;
+    }
+    let (Ok(prime), Some(ap), Some(bq)) =
+      (i128::try_from(prime), a.checked_mul(p), b.checked_mul(q))
+    else {
+      return Ok(None);
+    };
+    let (n, d) = rat_reduce(ap, bq);
+    // What is left of the exponent past whole powers.
+    let whole = n / d;
+    let single = b == 1 && a.abs() == 1;
+    let residue = rat_reduce(n - whole * d, d);
+    let side = if single && (below_one || rest.is_empty()) {
+      a
+    } else if residue == rat_reduce(p, q) && below_one {
+      taken = true;
+      outside.push(power_two(&Expr::Integer(prime), &Expr::Integer(whole))?);
+      1
+    } else if residue == rat_reduce(-p, q) && below_one {
+      taken = true;
+      outside.push(power_two(&Expr::Integer(prime), &Expr::Integer(whole))?);
+      -1
+    } else {
+      taken = true;
+      outside.push(power_two(&Expr::Integer(prime), &make_rational(n, d))?);
+      continue;
+    };
+    let into = if side > 0 {
+      &mut numerator
+    } else {
+      &mut denominator
+    };
+    let Some(product) = into.checked_mul(prime) else {
+      return Ok(None);
+    };
+    *into = product;
+  }
+  if negative && q == 2 {
+    outside.push(power_two(&id_expr("I"), &Expr::Integer(p))?);
+    negative = false;
+    taken = true;
+  }
+  let content =
+    make_rational(if negative { -numerator } else { numerator }, denominator);
+  if rest.is_empty() {
+    outside.push(power_two(&content, exp)?);
+    return times_ast(&outside).map(Some);
+  }
+  if matches!(content, Expr::Integer(1))
+    || negative && numerator == 1 && denominator == 1 && below_one
+  {
+    rest.push(content);
+    let product = times_ast(&rest)?;
+    // (A lone `-(1 + Sqrt[2])` is a sum again.)
+    if !taken && crate::evaluator::pattern_matching::expr_equal(&product, base)
+    {
+      return Ok(None);
+    }
+    outside.push(power_two(&product, exp)?);
+    return times_ast(&outside).map(Some);
+  }
+  if !below_one {
+    outside.push(power_two(&content, exp)?);
+    for factor in rest {
+      outside.push(power_two(&factor, exp)?);
+    }
+    return times_ast(&outside).map(Some);
+  }
+  rest.push(content);
+  let product = times_ast(&rest)?;
+  // A negative root of a quotient is the root of the inverse.
+  let root = if p < 0 && (denominator > 1 || inverted) {
+    pow2(
+      power_two(&product, &Expr::Integer(-1))?,
+      make_rational(-p, q),
+    )
+  } else {
+    pow2(product, make_rational(p, q))
+  };
+  if outside.is_empty() {
+    return Ok(Some(root));
+  }
+  outside.push(root);
+  times_ast(&outside).map(Some)
+}
+
 /// Whether `e` is a power, however it is written.
 fn is_power_call(e: &Expr) -> bool {
   matches!(e, Expr::FunctionCall { name, args }
@@ -11693,6 +12326,7 @@ fn combine_like_bases_depth(
     args
   };
   let args = absorb_powers_into_their_radicals(args)?;
+  let args = absorb_into_trig_powers(args)?;
   let args = combine_reciprocal_trig(args)?;
   let args = combine_trig_pairs(args);
   if args.len() <= 1 {
@@ -11849,7 +12483,10 @@ fn combine_like_bases_depth(
       // `2^(3/2)` and spin forever.
       let merged_factors = product_factors_of(&merged);
       if merged_factors.len() > 1
-        && product_factors_of(&base).len() > 1
+        && (product_factors_of(&base).len() > 1
+          // (`E^(-Log[2] - Log[Pi])` is `1/(2 Pi)`.)
+          || matches!(&base, Expr::Constant(e) | Expr::Identifier(e)
+            if e == "E"))
         && depth < COMBINE_LIKE_BASES_MAX_ROUNDS
       {
         split_into_factors = true;
@@ -11899,6 +12536,16 @@ fn combine_like_bases_depth(
     // A positive numeric sum (`1 + Sqrt[5]`) joins a radical too:
     // Sqrt[2] Sqrt[1 + Sqrt[5]] is Sqrt[2 (1 + Sqrt[5])].
     // (Not while such a merge is being built: its radical may split again.)
+    fn numeric_sum(e: &Expr) -> bool {
+      !SUM_RADICAL_MERGE.with(std::cell::Cell::get)
+        && matches!(e, Expr::FunctionCall { name, .. } if name == "Plus")
+        && crate::functions::predicate_ast::is_numeric_q(e)
+        && try_eval_to_f64(e).is_some_and(|v| v != 0.0)
+    }
+    let is_negative = |e: &Expr| {
+      negative_number_magnitude(e).is_some()
+        || numeric_sum(e) && try_eval_to_f64(e).is_some_and(|v| v < 0.0)
+    };
     fn positive_numeric_sum(e: &Expr) -> bool {
       !SUM_RADICAL_MERGE.with(std::cell::Cell::get)
         && matches!(e, Expr::FunctionCall { name, .. } if name == "Plus")
@@ -11906,7 +12553,7 @@ fn combine_like_bases_depth(
         && try_eval_to_f64(e).is_some_and(|v| v > 0.0)
     }
     let is_combinable_base = is_numeric_like(&base_i)
-      || positive_numeric_sum(&base_i)
+      || numeric_sum(&base_i)
       || numeric_like_with_idents(&base_i);
     let is_rational_exp = matches!(
       exp_i.as_ref(),
@@ -11982,21 +12629,36 @@ fn combine_like_bases_depth(
     // a^r b^r = (a b)^r only holds while the arguments of the principal
     // values still add up inside (-Pi, Pi], so at most one of the bases may
     // be negative. (-1)^(1/3) (-1)^(1/3) is (-1)^(2/3), not 1^(1/3).
-    let mut negative_bases =
-      usize::from(negative_number_magnitude(&base_i).is_some());
+    let mut negative_bases = usize::from(is_negative(&base_i));
     let exp_i = exp_i.into_owned();
     let mut bases_to_multiply = vec![base_i.into_owned()];
     let mut merged_js: Vec<usize> = Vec::new();
+    // A sum also joins a radical of the opposite exponent:
+    // `Sqrt[2]/Sqrt[1 + Sqrt[2]]` is `Sqrt[2/(1 + Sqrt[2])]`.
+    let opposite_key = rational_parts(&exp_i)
+      .map(|(p, q)| expr_to_string(&make_rational(-p, q)));
     for j in (i + 1)..result.len() {
       if used[j] {
         continue;
       }
       let (base_j, exp_j) = extract_base_exponent(&result[j]);
+      if (positive_numeric_sum(&base_j)
+        || positive_numeric_sum(&bases_to_multiply[0]))
+        && (is_pos_numeric(&base_j) || positive_numeric_sum(&base_j))
+        && (is_pos_numeric(&bases_to_multiply[0])
+          || positive_numeric_sum(&bases_to_multiply[0]))
+        && opposite_key.as_ref() == Some(&expr_to_string(&exp_j))
+      {
+        bases_to_multiply.push(power_two(&base_j, &Expr::Integer(-1))?);
+        used[j] = true;
+        merged_js.push(j);
+        continue;
+      }
       let combinable_j = is_numeric_like(&base_j)
-        || positive_numeric_sum(&base_j)
+        || numeric_sum(&base_j)
         || numeric_like_with_idents(&base_j);
       if combinable_j && expr_to_string(&exp_j) == exp_key {
-        if negative_number_magnitude(&base_j).is_some() {
+        if is_negative(&base_j) {
           if negative_bases > 0 {
             continue;
           }
@@ -12132,9 +12794,10 @@ fn combine_like_bases_depth(
         (Some(e), _) => combined.push(e),
         (None, Some(e)) => combined.push(e),
         (None, None)
-          if bases_to_multiply.iter().any(
-            |b| matches!(b, Expr::FunctionCall { name, .. } if name == "Plus"),
-          ) =>
+          if bases_to_multiply.iter().any(|b| {
+            matches!(&*extract_base_exponent_ref(b).0,
+              Expr::FunctionCall { name, .. } if name == "Plus")
+          }) =>
         {
           // A merged sum stands only as one radical of the product; when
           // the power splits it again, the factors stay as they were.
@@ -12142,14 +12805,14 @@ fn combine_like_bases_depth(
           let merged = power_two(&product, &exp_i);
           SUM_RADICAL_MERGE.with(|m| m.set(false));
           let merged = merged?;
-          let (merged_base, merged_exp) = extract_base_exponent_ref(&merged);
-          if crate::evaluator::pattern_matching::expr_equal(
-            &merged_base,
-            &product,
-          ) && crate::evaluator::pattern_matching::expr_equal(
-            &merged_exp,
-            &exp_i,
-          ) {
+          let merged_exp = extract_base_exponent_ref(&merged).1;
+          let equal = crate::evaluator::pattern_matching::expr_equal;
+          let inverse = || {
+            rational_parts(&exp_i).is_some_and(|(p, q)| {
+              p < 0 && equal(&merged_exp, &make_rational(-p, q))
+            })
+          };
+          if equal(&merged_exp, &exp_i) || inverse() {
             combined.push(merged);
           } else {
             combined.push(result[i].clone());
@@ -13515,6 +14178,9 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(id_expr("Indeterminate"));
     }
   }
+  if flat_args.iter().any(is_undefined) {
+    return Ok(id_expr("Undefined"));
+  }
 
   // ComplexInfinity * x = ComplexInfinity (a zero factor is handled first)
   let has_complex_inf = flat_args
@@ -13915,7 +14581,17 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
           a.clone()
         });
       }
-      if numeric.iter().all(|a| !hidden_complex(a)) {
+      // (A call that gives no number, `Sin[1, 2]`, stays exact.)
+      let same_call = |a: &Expr, b: &Expr| {
+        matches!((a, b),
+          (Expr::FunctionCall { name: f, .. }, Expr::FunctionCall { name: g, .. })
+            if f == g && !matches!(f.as_str(), "Plus" | "Times" | "Power"))
+      };
+      let unknown = args
+        .iter()
+        .zip(&numeric)
+        .any(|(a, n)| hidden_complex(a) && same_call(a, n));
+      if !unknown && numeric.iter().all(|a| !hidden_complex(a)) {
         return crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
           name: "Times".to_string(),
           args: numeric.into(),
@@ -14804,6 +15480,11 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(times(final_args));
   };
   let combined_denom = rat_denom;
+  if let Some(product) =
+    regroup_sum_radicals(combined_numer, combined_denom, &symbolic_args)?
+  {
+    return Ok(product);
+  }
   let mut coeff = if has_rational || (has_int && combined_denom != 1) {
     make_rational(combined_numer, combined_denom)
   } else {
@@ -16726,7 +17407,7 @@ pub fn inner_exp_abs_lt_one(exp: &Expr) -> bool {
 ///                                         0
 /// Power::indet: Indeterminate expression 0  encountered.
 /// ```
-fn emit_power_indet(tag: &str, base: &str, exp: &str) {
+pub(super) fn emit_power_indet(tag: &str, base: &str, exp: &str) {
   // A base that is not a single positive atom is parenthesized, the way it
   // would be typeset: `(-1)^Infinity`, not `-1^Infinity`.
   let needs_parens = !base.starts_with('(')
@@ -17310,8 +17991,189 @@ pub(crate) fn negative_content_into_sum(
   Ok((!still_negative).then_some(flipped))
 }
 
+/// `(r^e)^(p/q t)` for a rational number to a multiple of something that is
+/// no rational number: every prime of the base takes its multiplicity into
+/// the exponent, so `4^(n/2)` is `2^n` and `12^(n/3)` `2^((2 n)/3) 3^(n/3)`.
+/// The sign of the base becomes a power of `I` in a square root, and else
+/// goes with the primes that occur once. `None` when nothing changes.
+fn split_rational_base(base: &Expr, exp: &Expr) -> Option<Vec<(Expr, Expr)>> {
+  use super::numeric_utils::{contains_inexact_real, expr_to_rational};
+  if !matches!(exp, Expr::FunctionCall { .. } | Expr::BinaryOp { .. }) {
+    return None;
+  }
+  let (above, below) = match base {
+    Expr::Integer(n) => (*n, 1),
+    Expr::FunctionCall { name, .. } if name == "Rational" => {
+      expr_to_rational(base)?
+    }
+    _ => return None,
+  };
+  if above == 0 {
+    return None;
+  }
+  let (mut p, mut q) = (1i128, 1i128);
+  let mut rest = Vec::new();
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(exp)
+  {
+    match expr_to_rational(&factor) {
+      Some((n, d)) => {
+        p = p.checked_mul(n)?;
+        q = q.checked_mul(d)?;
+      }
+      None => rest.push(factor),
+    }
+  }
+  let common = super::numeric_utils::gcd_i128(p, q).abs().max(1);
+  let (p, q) = (p / common, q / common);
+  if q < 2 || rest.is_empty() || contains_inexact_real(exp) {
+    return None;
+  }
+  let rest = if rest.len() == 1 {
+    rest.remove(0)
+  } else {
+    times_ast(&rest).ok()?
+  };
+  if crate::functions::predicate_ast::is_numeric_q(&rest)
+    && try_eval_to_f64(&rest).is_none()
+  {
+    return None;
+  }
+  // The primes by how often they occur, those of the denominator below.
+  let mut groups: std::collections::BTreeMap<i128, (i128, i128)> =
+    std::collections::BTreeMap::new();
+  for (number, is_above) in [(above.abs(), true), (below.abs(), false)] {
+    let mut left = number;
+    let mut take = |prime: i128, times: i128| {
+      let group = groups.entry(times).or_insert((1, 1));
+      let side = if is_above { &mut group.0 } else { &mut group.1 };
+      *side *= prime;
+    };
+    let mut d = 2i128;
+    while d < 1000 && d * d <= left {
+      let mut times = 0;
+      while left % d == 0 {
+        left /= d;
+        times += 1;
+      }
+      if times > 0 {
+        take(d, times);
+      }
+      d += 1;
+    }
+    if left > 1 {
+      let root = (left as f64).sqrt().round() as i128;
+      if root.checked_mul(root) == Some(left) {
+        take(root, 2);
+      } else {
+        take(left, 1);
+      }
+    }
+  }
+  let negative = (above < 0) != (below < 0);
+  if groups.keys().all(|times| *times == 1) && !(negative && q == 2) {
+    return None;
+  }
+  let signed_group = if q == 2 { 2 } else { 1 };
+  if negative {
+    groups.entry(signed_group).or_insert((1, 1));
+  }
+  groups
+    .into_iter()
+    .map(|(times, (n, d))| {
+      let mut share = make_rational(p.checked_mul(times)?, q);
+      let base = if negative && times == signed_group {
+        let number = make_rational(n, d);
+        if q == 2 {
+          times_ast(&[number, Expr::Identifier("I".to_string())]).ok()?
+        } else {
+          times_ast(&[Expr::Integer(-1), number]).ok()?
+        }
+      } else if n < d {
+        share = make_rational(-p.checked_mul(times)?, q);
+        make_rational(d, n)
+      } else {
+        make_rational(n, d)
+      };
+      Some((base, times_ast(&[share, rest.clone()]).ok()?))
+    })
+    .collect()
+}
+
+/// The positive numbers in a product raised to a power that is no integer,
+/// and what is left: `(-1.5 p)^n` is `1.5^n*(-p)^n` and `(Pi p)^n` is
+/// `p^n*Pi^n`. Products of rational numbers alone are [`power_two`]'s own.
+fn inexact_or_constant_factor(base: &Expr, exp: &Expr) -> Option<(Expr, Expr)> {
+  if matches!(
+    exp,
+    Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_) | Expr::BigFloat(..)
+  ) {
+    return None;
+  }
+  let Expr::FunctionCall {
+    name,
+    args: factors,
+  } = base
+  else {
+    return None;
+  };
+  if name != "Times" {
+    return None;
+  }
+  let is_rational = |e: &Expr| {
+    matches!(e, Expr::Integer(_) | Expr::BigInteger(_))
+      || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+  };
+  let mut numbers = Vec::new();
+  let mut rest = Vec::new();
+  let mut beyond_rational = false;
+  for factor in factors {
+    let value = crate::functions::predicate_ast::is_numeric_q(factor)
+      .then(|| try_eval_to_f64(factor))
+      .flatten();
+    match value {
+      Some(v) if v > 0.0 => {
+        beyond_rational |= !is_rational(factor);
+        numbers.push(factor.clone());
+      }
+      None if crate::functions::predicate_ast::is_numeric_q(factor) => {
+        return None;
+      }
+      Some(v)
+        if v < 0.0
+          && (is_rational(factor) || matches!(factor, Expr::Real(_))) =>
+      {
+        beyond_rational |= !is_rational(factor);
+        rest.push(Expr::Integer(-1));
+        if !matches!(factor, Expr::Integer(-1)) {
+          numbers.push(times_ast(&[Expr::Integer(-1), factor.clone()]).ok()?);
+        }
+      }
+      _ => rest.push(factor.clone()),
+    }
+  }
+  if !beyond_rational
+    || !rest
+      .iter()
+      .any(|f| !crate::functions::predicate_ast::is_numeric_q(f))
+  {
+    return None;
+  }
+  Some((times_ast(&numbers).ok()?, times_ast(&rest).ok()?))
+}
+
 pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
   crate::evaluator::check_limits()?;
+  if is_undefined(base) || is_undefined(exp) {
+    // (`Indeterminate^Undefined` keeps its base.)
+    let indeterminate =
+      matches!(base, Expr::Identifier(s) if s == "Indeterminate");
+    return Ok(id_expr(if indeterminate {
+      "Indeterminate"
+    } else {
+      "Undefined"
+    }));
+  }
   // An inexact real base makes an exact numeric exponent inexact at its
   // precision: `2.^Pi` is `8.824977827076287`, `2.``30^Pi` keeps 30 digits'
   // worth of it.
@@ -17402,6 +18264,50 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
         power_two(&Expr::Real(factor.abs()), exp)?,
         power_two(&rest, exp)?,
       ]);
+    }
+  }
+  // So does the positive rational content for an exact exponent that is
+  // numeric but not rational: `(x/2)^Pi` is `x^Pi/2^Pi`.
+  if matches!(
+    base,
+    Expr::FunctionCall { name, .. } if name == "Times"
+  ) || matches!(
+    base,
+    Expr::BinaryOp {
+      op: BinaryOperator::Times | BinaryOperator::Divide,
+      ..
+    } | Expr::UnaryOp { .. }
+  ) {
+    let irrational = !matches!(exp, Expr::Integer(_) | Expr::BigInteger(_))
+      && expr_to_rational(exp).is_none()
+      && !matches!(exp, Expr::FunctionCall { name, .. } if name == "Rational")
+      && !super::numeric_utils::contains_inexact_real(exp)
+      && crate::functions::predicate_ast::is_numeric_q(exp);
+    if irrational {
+      let (numbers, mut rest): (Vec<Expr>, Vec<Expr>) =
+        crate::functions::polynomial_ast::collect_multiplicative_factors(base)
+          .into_iter()
+          .partition(|f| try_eval_to_f64(f).is_some_and(|v| v != 0.0));
+      let mut content = times_ast(&numbers)?;
+      let negative = try_eval_to_f64(&content).is_some_and(|v| v < 0.0);
+      if negative {
+        content = times_ast(&[Expr::Integer(-1), content])?;
+      }
+      // A product of positive numbers alone stays as it is.
+      if rest.is_empty() && !negative {
+        return Ok(pow2(base.clone(), exp.clone()));
+      }
+      if !rest
+        .iter()
+        .all(crate::functions::predicate_ast::is_numeric_q)
+        && !matches!(content, Expr::Integer(1))
+      {
+        if negative {
+          rest.insert(0, Expr::Integer(-1));
+        }
+        let rest = times_ast(&rest)?;
+        return times_ast(&[power_two(&content, exp)?, power_two(&rest, exp)?]);
+      }
     }
   }
   // The machine complex zero, like any inexact zero, has no reciprocal and
@@ -17688,10 +18594,21 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     return Ok(id_expr("ComplexInfinity"));
   }
   // E raised to a power series is a power series (`Exp[s]`).
-  if matches!(base, Expr::Constant(c) | Expr::Identifier(c) if c == "E")
-    && matches!(exp, Expr::FunctionCall { name, .. } if name == "SeriesData")
-    && let Some(series) =
+  let is_series = |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "SeriesData");
+  if is_series(exp)
+    && let Some(series) = if matches!(base, Expr::Constant(c) | Expr::Identifier(c) if c == "E")
+    {
       crate::functions::calculus_ast::function_of_series("Exp", exp)
+    } else {
+      crate::functions::calculus_ast::power_to_series(base, exp)
+    }
+  {
+    return Ok(series);
+  }
+  if is_series(base)
+    && !matches!(exp, Expr::Integer(n) if *n >= 0)
+    && let Some(series) =
+      crate::functions::calculus_ast::power_of_series(base, exp)
   {
     return Ok(series);
   }
@@ -17754,8 +18671,8 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     return Ok(result);
   }
   if let Some((value, sides)) = symbolic_around(base)
-    && let [side] = sides[..]
-    && around_literal(&value).is_none()
+    && let [side] = &sides[..]
+    && (around_literal(&value).is_none() || around_literal(side).is_none())
     && around_literal(exp).is_some()
   {
     let slope = call1(
@@ -17770,7 +18687,11 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
       vec![
         power_two(&value, exp)?,
         crate::evaluator::evaluate_expr_to_expr(&times2(
-          Expr::Real(side),
+          if around_literal(side).is_some() {
+            side.clone()
+          } else {
+            call1("Abs", side.clone())
+          },
           slope,
         ))?,
       ],
@@ -18378,6 +19299,20 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     }
   }
 
+  if let Some(powers) = split_rational_base(base, exp) {
+    let powers = powers
+      .iter()
+      .map(|(base, exp)| power_two(base, exp))
+      .collect::<Result<Vec<_>, _>>()?;
+    return match &powers[..] {
+      [one] => Ok(one.clone()),
+      _ => times_ast(&powers),
+    };
+  }
+  if let Some((number, rest)) = inexact_or_constant_factor(base, exp) {
+    return times_ast(&[power_two(&number, exp)?, power_two(&rest, exp)?]);
+  }
+
   // (c * rest)^n for a symbolic n and a rational c: c^n * rest^n, a negative
   // c leaving its sign with the rest — `(2 p)^n` is `2^n*p^n`, `(-2 p)^n`
   // is `2^n*(-p)^n` — when the rest is not a number (`(2 Pi)^n` stays).
@@ -18460,6 +19395,9 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     return power_two(b, &make_rational(-p, *q));
   }
 
+  if let Some(root) = root_of_scaled_numeric_sum(base, exp)? {
+    return Ok(root);
+  }
   if let Some(split) = root_of_constant_powers(base, exp)? {
     return Ok(split);
   }
@@ -19338,6 +20276,23 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     return power_two(&flipped_base, &make_rational(-*n, *d));
   }
 
+  // The same for a fraction whose parts do not both fit a machine integer.
+  if let Expr::FunctionCall { name, args: parts } = base
+    && name == "Rational"
+    && let [p, q] = &parts[..]
+    && parts.iter().any(|e| matches!(e, Expr::BigInteger(_)))
+    && let (Some(p), Some(q)) = (expr_to_bigint(p), expr_to_bigint(q))
+    && p > BigInt::from(0)
+    && q > BigInt::from(0)
+    && let Expr::FunctionCall { name, args: parts } = exp
+    && name == "Rational"
+    && let [Expr::Integer(n), Expr::Integer(d)] = &parts[..]
+    && *d > 2
+    && let Some(result) = rational_base_radical(&p, &q, *n, *d)
+  {
+    return result;
+  }
+
   // Special case: Rational^Rational — keep the result exact/symbolic
   // rather than falling through to numeric evaluation.
   if let Expr::FunctionCall {
@@ -19364,7 +20319,8 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     }
     if *p > 0
       && *d > 2
-      && let Some(result) = rational_base_radical(*p, *q, *n, *d)
+      && let Some(result) =
+        rational_base_radical(&BigInt::from(*p), &BigInt::from(*q), *n, *d)
     {
       return result;
     }
@@ -19460,6 +20416,26 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     return negative_base_rational_power(&magnitude, *numer, *denom);
   }
 
+  // A positive base beyond i128 splits like any other, `(10^41)^(1/3)` is
+  // `10^13 10^(2/3)`.
+  if let Expr::BigInteger(b) = base
+    && let Expr::FunctionCall { name, args: rargs } = exp
+    && name == "Rational"
+    && let [Expr::Integer(numer), Expr::Integer(denom)] = &rargs[..]
+    && *denom > 0
+    && let Some(split) = integer_radical(b, numer.abs(), *denom)
+  {
+    let split = split?;
+    return if *numer > 0 {
+      Ok(split)
+    } else {
+      crate::evaluator::evaluate_function_call_ast(
+        "Power",
+        &[split, Expr::Integer(-1)],
+      )
+    };
+  }
+
   // Special case: Integer^Rational — keep symbolic unless result is exact integer
   if let Expr::Integer(b) = base
     && let Expr::FunctionCall { name, args: rargs } = exp
@@ -19511,151 +20487,12 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
         return Ok(pow2(new_base.clone(), make_rational(-*en, *ed)));
       }
     }
-    // Simplify n^(p/q) by prime factorization
-    // n = p1^k1 * p2^k2 * ...
-    // n^(p/q) = product of p_i^(k_i*p/q)
-    // Each p_i^(k_i*p/q) = p_i^floor_i * p_i^(rem_i/q)
-    // The prime factorization of the base works in u64, so only run it when
-    // the base fits in u64 (perfect powers of larger bases are already handled
-    // exactly above). Casting a larger i128 to u64 truncates and corrupts the
-    // factorization (e.g. 2^90 as u64 == 0). The *exponent* stays i128 — a
-    // numerator past u64::MAX used to wrap, so `2^(29904177082838066039/10^18)`
-    // simplified as if the exponent were 11.457… instead of 29.904… — and the
-    // extracted integer part is a BigInt, because it outgrows i128 quickly
-    // (`2^(1000/7)` pulls out 2^142 and used to panic on overflow).
-    if *numer > 0 && *denom > 0 && *b > 0 && *b <= u64::MAX as i128 {
-      // Above this the extracted factor is too large to be worth
-      // materializing; the power stays symbolic instead.
-      const MAX_EXTRACTED_EXPONENT: i128 = 100_000;
-      let d = *denom;
-      let n = *numer;
-      let mut outside = BigInt::from(1);
-      // Collect (prime, remainder_exponent) pairs for the radical part
-      let mut radical_factors: Vec<(i128, i128)> = Vec::new();
-      let mut remaining = *b as u64;
-      let mut factor = 2u64;
-      let mut too_large = false;
-      let extract = |count: i128,
-                     prime: u64,
-                     outside: &mut BigInt,
-                     radical_factors: &mut Vec<(i128, i128)>|
-       -> bool {
-        let Some(total) = count.checked_mul(n) else {
-          return false;
-        };
-        let extracted = total / d;
-        let leftover = total % d;
-        if extracted > MAX_EXTRACTED_EXPONENT {
-          return false;
-        }
-        if extracted > 0 {
-          *outside *= BigInt::from(prime).pow(extracted as u32);
-        }
-        if leftover > 0 {
-          radical_factors.push((i128::from(prime), leftover));
-        }
-        true
-      };
-      // Trial division is bounded: a base whose remaining cofactor has no
-      // factor below this is left whole. `(10^19 - 1)^(1/19)` is
-      // 3^2 * 1111111111111111111, and grinding the second (prime) factor out
-      // by trial division takes ~3*10^9 steps for a result that is the same
-      // either way — a cofactor kept whole splits into the identical
-      // extracted and radical parts.
-      const TRIAL_DIVISION_BOUND: u64 = 1_000_000;
-      while factor <= TRIAL_DIVISION_BOUND && factor * factor <= remaining {
-        let mut count: i128 = 0;
-        while remaining.is_multiple_of(factor) {
-          remaining /= factor;
-          count += 1;
-        }
-        if count > 0
-          && !extract(count, factor, &mut outside, &mut radical_factors)
-        {
-          too_large = true;
-          break;
-        }
-        factor += 1;
-      }
-      if !too_large
-        && remaining > 1
-        && !extract(1, remaining, &mut outside, &mut radical_factors)
-      {
-        too_large = true;
-      }
-      if too_large {
-        return Ok(pow2(base.clone(), exp.clone()));
-      }
-
-      let has_radical = !radical_factors.is_empty();
-      let has_outside = outside > BigInt::from(1);
-
-      if !has_radical {
-        // Fully simplified
-        return Ok(bigint_to_expr(outside));
-      }
-
-      // Only simplify if we actually extracted something outside,
-      // OR the prime factors' reduced exponents differ.
-      // If all factors share the same reduced (leftover/d), splitting them
-      // and recombining would just reproduce the original (e.g. 6^(1/3)
-      // would loop as 2^(1/3)*3^(1/3) → 6^(1/3) → ...).
-      let mut reduced: Vec<(i128, i128)> = radical_factors
-        .iter()
-        .map(|(_, rem_exp)| rat_reduce(*rem_exp, d))
-        .collect();
-      reduced.sort_unstable();
-      reduced.dedup();
-      let all_same_reduced_exp = reduced.len() == 1;
-      if !has_outside && radical_factors.len() > 1 && all_same_reduced_exp {
-        // Every radical prime shares one reduced exponent rn/rd, so the radical
-        // part is ∏ p_i^(rn/rd) = (∏ p_i)^(rn/rd). When the combined base equals
-        // the original (e.g. squarefree `6^(1/3)` → `2^(1/3)*3^(1/3)` →
-        // `6^(1/3)`), keep the original to avoid an infinite simplification
-        // loop. When the original base was a perfect power its primes collapse
-        // to a smaller base (e.g. `100 = 2^2*5^2` → `10`), which IS a real
-        // simplification: `100^(1/3)` → `10^(2/3)`, `100^(1/4)` → `Sqrt[10]`.
-        let combined_base: i128 =
-          radical_factors.iter().map(|(p, _)| *p).product();
-        if combined_base == *b {
-          return Ok(pow2(base.clone(), exp.clone()));
-        }
-        let (rn, rd) = reduced[0];
-        if rn == 1 && rd == 2 {
-          return Ok(make_sqrt(Expr::Integer(combined_base)));
-        }
-        return Ok(pow2(Expr::Integer(combined_base), make_rational(rn, rd)));
-      }
-
-      // Build radical part: product of p_i^(rem_i/q)
-      let mut rad_parts: Vec<Expr> = Vec::new();
-      for (prime, rem_exp) in &radical_factors {
-        let (reduced_num, reduced_den) = rat_reduce(*rem_exp, d);
-        if reduced_den == 1 {
-          // Integer power
-          rad_parts
-            .push(bigint_to_expr(BigInt::from(*prime).pow(reduced_num as u32)));
-        } else if reduced_num == 1 && reduced_den == 2 {
-          rad_parts.push(make_sqrt(Expr::Integer(*prime)));
-        } else {
-          rad_parts.push(pow2(
-            Expr::Integer(*prime),
-            make_rational(reduced_num, reduced_den),
-          ));
-        }
-      }
-
-      // Combine: outside * rad_parts
-      let mut all_factors: Vec<Expr> = Vec::new();
-      if has_outside {
-        all_factors.push(bigint_to_expr(outside));
-      }
-      all_factors.extend(rad_parts);
-
-      if all_factors.len() == 1 {
-        return Ok(all_factors.remove(0));
-      }
-      return times_ast(&all_factors);
+    if *numer > 0
+      && *denom > 0
+      && *b > 0
+      && let Some(split) = integer_radical(&BigInt::from(*b), *numer, *denom)
+    {
+      return split;
     }
 
     // Not exact — keep symbolic
@@ -20054,8 +20891,8 @@ fn try_around_times(args: &[Expr]) -> Option<Expr> {
 }
 
 /// The value and the sides of the uncertainty of `Around[value, δ]` or
-/// `Around[value, {δ₋, δ₊}]`, whose value may be symbolic.
-fn symbolic_around(e: &Expr) -> Option<(Expr, Vec<f64>)> {
+/// `Around[value, {δ₋, δ₊}]`, each of which may be symbolic.
+fn symbolic_around(e: &Expr) -> Option<(Expr, Vec<Expr>)> {
   let Expr::FunctionCall { name, args } = e else {
     return None;
   };
@@ -20066,19 +20903,20 @@ fn symbolic_around(e: &Expr) -> Option<(Expr, Vec<f64>)> {
     return None;
   }
   let sides = match uncertainty {
-    Expr::List(sides) if sides.len() == 2 => sides
-      .iter()
-      .map(around_literal)
-      .collect::<Option<Vec<f64>>>()?,
-    one => vec![around_literal(one)?],
+    Expr::List(sides) if sides.len() == 2 => sides.to_vec(),
+    Expr::List(_) | Expr::String(_) => return None,
+    one => vec![one.clone()],
   };
   Some((value.clone(), sides))
 }
 
-/// Whether any of `args` is an `Around` of a symbolic value.
+/// Whether any of `args` is an `Around` with a symbolic value or uncertainty.
 fn has_symbolic_around(args: &[Expr]) -> bool {
   args.iter().any(|a| {
-    symbolic_around(a).is_some_and(|(v, _)| around_literal(&v).is_none())
+    symbolic_around(a).is_some_and(|(v, sides)| {
+      around_literal(&v).is_none()
+        || sides.iter().any(|s| around_literal(s).is_none())
+    })
   })
 }
 
@@ -20091,7 +20929,7 @@ fn symbolic_around_plus(
     return None;
   }
   let mut values = Vec::with_capacity(args.len());
-  let mut variances: Vec<Vec<f64>> = Vec::new();
+  let mut variances: Vec<Vec<Expr>> = Vec::new();
   for a in args {
     if let Some((value, sides)) = symbolic_around(a) {
       values.push(value);
@@ -20104,18 +20942,18 @@ fn symbolic_around_plus(
   let sides = variances.iter().map(Vec::len).max()?;
   let total: Vec<Expr> = (0..sides)
     .map(|i| {
-      let side = |v: &Vec<f64>| v.get(i).copied().unwrap_or(v[0]);
-      Expr::Real(if let [only] = &variances[..] {
-        side(only)
-      } else {
-        variances
-          .iter()
-          .map(|v| side(v) * side(v))
-          .sum::<f64>()
-          .sqrt()
-      })
+      let side = |v: &Vec<Expr>| v.get(i).unwrap_or(&v[0]).clone();
+      if let [only] = &variances[..] {
+        return Ok(side(only));
+      }
+      let squares = variances
+        .iter()
+        .map(|v| pow2(side(v), Expr::Integer(2)))
+        .collect();
+      crate::evaluator::evaluate_expr_to_expr(&call1("Sqrt", plus(squares)))
     })
-    .collect();
+    .collect::<Result<_, InterpreterError>>()
+    .ok()?;
   let uncertainty = match &total[..] {
     [one] => one.clone(),
     _ => Expr::List(total.into()),
@@ -20131,31 +20969,32 @@ fn symbolic_around_times(
   if args.len() < 2 || !has_symbolic_around(args) {
     return None;
   }
-  let mut factor = 1.0;
   let mut numbers = Vec::new();
-  let mut arounds = Vec::new();
+  let mut arounds: Vec<(Expr, Expr)> = Vec::new();
   for a in args {
     match symbolic_around(a) {
       Some((value, sides)) if sides.len() == 1 => {
-        arounds.push((value, sides[0]));
+        arounds.push((value, sides[0].clone()));
       }
       Some(_) => return None,
       None => {
-        factor *= around_literal(a)?;
+        around_literal(a)?;
         numbers.push(a.clone());
       }
     }
   }
+  let factor = times_ast(&numbers).ok()?;
   let mut values = numbers;
   values.extend(arounds.iter().map(|(v, _)| v.clone()));
   let uncertainty = if let [(_, d)] = &arounds[..] {
-    Expr::Real((factor * d).abs())
+    times2(call1("Abs", factor), d.clone())
   } else {
     let squares = arounds
       .iter()
       .enumerate()
       .map(|(i, (_, d))| {
-        let mut factors = vec![Expr::Real((factor * d) * (factor * d))];
+        let square = |e: &Expr| pow2(e.clone(), Expr::Integer(2));
+        let mut factors = vec![square(&factor), square(d)];
         factors.extend(
           arounds
             .iter()
@@ -20711,6 +21550,58 @@ fn negative_number_magnitude(expr: &Expr) -> Option<Expr> {
   }
 }
 
+/// `b^(n/d)` with a positive exponent for an integer above 1, its powers
+/// taken out of the radical: `n = p1^k1 p2^k2 …` gives each prime the
+/// exponent `k n/d`, the whole part of which leaves the radical, and the
+/// factors with the same remaining exponent share one. `None` when that is
+/// the power as it stands (or its whole part is too large to write out).
+fn integer_radical(
+  b: &BigInt,
+  n: i128,
+  d: i128,
+) -> Option<Result<Expr, InterpreterError>> {
+  const MAX_EXTRACTED_EXPONENT: i128 = 100_000;
+  let mut outside = BigInt::from(1);
+  let mut radicals: Vec<((i128, i128), BigInt)> = Vec::new();
+  for (factor, count) in super::numeric_utils::radicand_factors(b) {
+    let total = i128::from(count).checked_mul(n)?;
+    let (whole, rest) = (total / d, total % d);
+    if whole > MAX_EXTRACTED_EXPONENT {
+      return None;
+    }
+    outside *= factor.pow(whole as u32);
+    if rest == 0 {
+      continue;
+    }
+    let exponent = rat_reduce(rest, d);
+    if let Some((_, base)) = radicals.iter_mut().find(|(e, _)| *e == exponent) {
+      *base *= factor;
+    } else {
+      radicals.push((exponent, factor));
+    }
+  }
+  if let [(_, radicand)] = &radicals[..]
+    && radicand == b
+    && outside == BigInt::from(1)
+  {
+    return None;
+  }
+  let mut factors = Vec::new();
+  if outside > BigInt::from(1) || radicals.is_empty() {
+    factors.push(bigint_to_expr(outside));
+  }
+  factors.extend(
+    radicals
+      .into_iter()
+      .map(|((n, d), base)| pow2(bigint_to_expr(base), make_rational(n, d))),
+  );
+  Some(if factors.len() == 1 {
+    Ok(factors.remove(0))
+  } else {
+    times_ast(&factors)
+  })
+}
+
 /// Canonical form of `(-m)^(p/q)` for a positive `magnitude`.
 ///
 /// wolframscript splits the sign off as `(-1)^(p/q)` and then lets the
@@ -20728,42 +21619,25 @@ fn negative_number_magnitude(expr: &Expr) -> Option<Expr> {
 /// `(3/4)^(2/3)` is `3^(2/3)/(2*2^(1/3))`. `None` for factors too large to
 /// split by trial division.
 fn rational_base_radical(
-  p: i128,
-  q: i128,
+  p: &BigInt,
+  q: &BigInt,
   n: i128,
   d: i128,
 ) -> Option<Result<Expr, InterpreterError>> {
-  const TRIAL_DIVISION_BOUND: i128 = 1_000_000;
-  fn factor(mut m: i128) -> Option<Vec<(i128, i128)>> {
-    let mut out = Vec::new();
-    let mut f = 2i128;
-    while f * f <= m {
-      if f > TRIAL_DIVISION_BOUND {
-        return None;
-      }
-      let mut k = 0;
-      while m % f == 0 {
-        m /= f;
-        k += 1;
-      }
-      if k > 0 {
-        out.push((f, k));
-      }
-      f += 1;
-    }
-    if m > 1 {
-      out.push((m, 1));
-    }
-    Some(out)
-  }
-  let mut primes: Vec<(i128, i128)> = factor(p)?;
-  primes.extend(factor(q)?.into_iter().map(|(f, k)| (f, -k)));
+  let primes = super::numeric_utils::radicand_factors(p)
+    .into_iter()
+    .map(|(f, k)| (f, i128::from(k)))
+    .chain(
+      super::numeric_utils::radicand_factors(q)
+        .into_iter()
+        .map(|(f, k)| (f, -i128::from(k))),
+    );
 
   // The integer parts form an exact rational; the fractional parts group by
   // magnitude into (numerator, denominator) radicands.
   let mut outside_num = BigInt::from(1);
   let mut outside_den = BigInt::from(1);
-  let mut groups: Vec<((i128, i128), i128, i128)> = Vec::new();
+  let mut groups: Vec<((i128, i128), BigInt, BigInt)> = Vec::new();
   for (prime, k) in primes {
     let total = k.checked_mul(n)?;
     let whole = total / d; // truncates toward zero
@@ -20771,7 +21645,7 @@ fn rational_base_radical(
     if whole.unsigned_abs() > 10_000 {
       return None;
     }
-    let factor = BigInt::from(prime).pow(whole.unsigned_abs() as u32);
+    let factor = prime.pow(whole.unsigned_abs() as u32);
     if whole > 0 {
       outside_num *= factor;
     } else {
@@ -20784,13 +21658,13 @@ fn rational_base_radical(
     let idx = if let Some(i) = groups.iter().position(|(k, _, _)| *k == key) {
       i
     } else {
-      groups.push((key, 1, 1));
+      groups.push((key, BigInt::from(1), BigInt::from(1)));
       groups.len() - 1
     };
     if fn_ > 0 {
-      groups[idx].1 = groups[idx].1.checked_mul(prime)?;
+      groups[idx].1 *= prime;
     } else {
-      groups[idx].2 = groups[idx].2.checked_mul(prime)?;
+      groups[idx].2 *= prime;
     }
   }
   // A single radical with nothing outside is the input itself.
@@ -20798,9 +21672,9 @@ fn rational_base_radical(
     && outside_num == BigInt::from(1)
     && outside_den == BigInt::from(1)
   {
-    let ((en, ed), num, den) = groups[0];
-    if num == p && den == q && en == n && ed == d {
-      return Some(Ok(pow2(make_rational(p, q), make_rational(n, d))));
+    let ((en, ed), num, den) = &groups[0];
+    if num == p && den == q && *en == n && *ed == d {
+      return Some(Ok(pow2(make_rational_expr(p, q), make_rational(n, d))));
     }
   }
   let mut factors: Vec<Expr> = Vec::new();
@@ -20812,12 +21686,12 @@ fn rational_base_radical(
   }
   for ((en, ed), num, den) in groups {
     let e = make_rational(en, ed);
-    factors.push(if den == 1 {
-      pow2(Expr::Integer(num), e)
-    } else if num == 1 {
-      pow2(Expr::Integer(den), make_rational(-en, ed))
+    factors.push(if den == BigInt::from(1) {
+      pow2(bigint_to_expr(num), e)
+    } else if num == BigInt::from(1) {
+      pow2(bigint_to_expr(den), make_rational(-en, ed))
     } else {
-      pow2(make_rational(num, den), e)
+      pow2(make_rational_expr(&num, &den), e)
     });
   }
   let factors: Vec<Expr> = factors
@@ -21022,6 +21896,12 @@ where
     return Err(InterpreterError::EvaluationError(
       "Binary operation expects 2 arguments".into(),
     ));
+  }
+  if args
+    .iter()
+    .any(crate::evaluator::listable::is_nonthreadable)
+  {
+    return Ok(unevaluated("Power", args));
   }
 
   match (&args[0], &args[1]) {
@@ -21636,8 +22516,16 @@ fn extremum_ast(args: &[Expr], is_max: bool) -> Result<Expr, InterpreterError> {
     if let Some(n) = try_eval_to_f64_with_infinity(item) {
       let better = match (best_val, best_expr) {
         (Some(m), Some(e)) => {
-          (if is_max { n > m } else { n < m })
-            || (orderless_ties && n == m && breaks_tie(item, e, is_max))
+          use std::cmp::Ordering::{Greater, Less};
+          let exact = crate::evaluator::core_eval::exact_real_ord(item, e);
+          match (exact, is_max) {
+            (Some(Greater), _) => is_max,
+            (Some(Less), _) => !is_max,
+            _ => {
+              (if is_max { n > m } else { n < m })
+                || (orderless_ties && n == m && breaks_tie(item, e, is_max))
+            }
+          }
         }
         _ => true,
       };

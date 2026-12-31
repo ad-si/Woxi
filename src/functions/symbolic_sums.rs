@@ -367,6 +367,29 @@ impl Range<'_> {
       let bracket = eval(&plus2(neg(raise(before)), raise(n.clone())))?;
       return eval(&times(vec![lead, bracket, below]));
     }
+    // From a negative start, the powers alone go over the lowest of them and
+    // the others split off what comes before zero.
+    if let Some(first) = self.min_int().filter(|m| (-8..0).contains(m)) {
+      if is_int(c, 1) {
+        let top = eval(&plus2(self.above(), int(-first)))?;
+        return eval(&times(vec![
+          plus2(int(-1), raise(top)),
+          below,
+          raise(int(first)),
+        ]));
+      }
+      if expr_to_rational(c).is_none() {
+        let before = (first..0)
+          .map(|j| eval(&times2(c.clone(), raise(int(j)))))
+          .collect::<Option<Vec<_>>>()?;
+        let rest = eval(&times(vec![
+          c.clone(),
+          plus2(int(-1), raise(eval(&self.above())?)),
+          below,
+        ]))?;
+        return eval(&plus2(plus(before), rest));
+      }
+    }
     let bracket =
       eval(&plus2(neg(raise(m.clone())), raise(eval(&self.above())?)))?;
     let whole = eval(&times(vec![c.clone(), bracket.clone(), below]))?;
@@ -1614,10 +1637,15 @@ fn power_product(f: &Expr, var: &str, min: &Expr, max: &Expr) -> Option<Expr> {
   if crate::functions::math_ast::expr_contains_head(&sum, "Sum") {
     return None;
   }
+  let sum = if try_eval_to_f64(min).is_some() {
+    sum
+  } else {
+    by("Together", by("Expand", sum)?)?
+  };
   eval(&pow(base, sum))
 }
 
-/// `Product[c k^p, {k, m, n}]` from a symbolic `m`.
+/// `Product[c (a k + b)^p, {k, m, n}]` from a symbolic `m`.
 fn monomial_product(
   f: &Expr,
   var: &str,
@@ -1627,24 +1655,32 @@ fn monomial_product(
   if try_eval_to_f64(min).is_some() {
     return None;
   }
+  let count = eval(&minus2(plus2(int(1), max.clone()), min.clone()))?;
   let mut scale = Vec::new();
-  let mut power = None;
+  let mut parts = Vec::new();
   for factor in collect_multiplicative_factors(f) {
     if is_constant_wrt(&factor, var) {
       scale.push(factor);
       continue;
     }
     let (base, e) = as_power(&factor).unwrap_or((factor.clone(), int(1)));
-    if power.is_some() || !matches!(&base, Expr::Identifier(v) if v == var) {
-      return None;
-    }
-    power = Some(as_int(&e)?);
+    let e = int(as_int(&e)?);
+    let (a, b) = linear(&base, var)?;
+    let first = eval(&plus2(min.clone(), eval(&div2(b, a.clone()))?))?;
+    scale.push(pow(a, e.clone()));
+    parts.push(pow(call("Pochhammer", vec![first, count.clone()]), e));
   }
-  let count = eval(&minus2(plus2(int(1), max.clone()), min.clone()))?;
-  eval(&times2(
-    pow(times(scale), count.clone()),
-    pow(call("Pochhammer", vec![min.clone(), count]), int(power?)),
-  ))
+  if parts.is_empty() {
+    return None;
+  }
+  let scale = eval(&times(scale))?;
+  if is_int(&scale, -1) {
+    let exponent = eval(&minus2(count, int(1)))?;
+    parts.push(pow(scale, exponent));
+    return eval(&neg(eval(&times(parts))?));
+  }
+  parts.push(pow(scale, count));
+  eval(&times(parts))
 }
 
 /// A rational function with linear factors, as a quotient of `Gamma`s.

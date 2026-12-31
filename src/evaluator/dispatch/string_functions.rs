@@ -377,7 +377,11 @@ fn dispatch_resolved(
     "IntegerString" if !args.is_empty() && args.len() <= 3 => {
       return Some(crate::functions::string_ast::integer_string_ast(args));
     }
-    "Alphabet" if args.len() <= 1 => {
+    "Alphabet"
+      if args.len() <= 1
+        || args.len() == 2
+          && args.iter().all(|a| matches!(a, Expr::String(_))) =>
+    {
       return Some(crate::functions::string_ast::alphabet_ast(args));
     }
     "FromLetterNumber" if args.len() == 1 || args.len() == 2 => {

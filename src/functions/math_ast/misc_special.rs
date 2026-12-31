@@ -65,7 +65,12 @@ pub fn q_pochhammer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // (a; q)_0 = 1, and (a; q)_1 = 1 - a, as is every count when q = 0.
   if n == 0 {
-    return Ok(Expr::Integer(1));
+    let inexact = args.iter().any(crate::syntax::contains_inexact);
+    return Ok(if inexact {
+      Expr::Real(1.0)
+    } else {
+      Expr::Integer(1)
+    });
   }
   if n > 0 && is_zero(a) {
     return eval(plus(vec![
@@ -1014,6 +1019,22 @@ fn meijer_g_closed_form(
   }
   let m = make_rational(m_num, m_den);
   let unit = m_num == 1 && m_den == 1;
+  // G^{0,1}_{1,0}(z | a) = z^(a - 1) E^(-1/z).
+  if unit
+    && let [a] = &an[..]
+    && ap.is_empty()
+    && bm.is_empty()
+    && bq.is_empty()
+  {
+    return eval(&times2(
+      pow(z.clone(), plus2(Expr::Integer(-1), a.clone())),
+      pow(
+        const_expr("E"),
+        times2(Expr::Integer(-1), pow(z.clone(), Expr::Integer(-1))),
+      ),
+    ))
+    .map(Some);
+  }
   // z^(m k).
   let zpow = |k: Expr| -> Expr {
     if unit {
@@ -1090,6 +1111,38 @@ fn meijer_g_closed_form(
   Ok(Some(eval(&result)?))
 }
 
+/// The value of `G^{1,0}_{0,1}` and `G^{1,1}_{1,1}` at a machine number, from
+/// their closed forms: the residue series diverges for `|z| >= 1`.
+fn meijer_g_machine_closed_form(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let sizes = |e: &Expr| match e {
+    Expr::List(v) => match &v[..] {
+      [Expr::List(x), Expr::List(y)] => Some((x.len(), y.len())),
+      _ => None,
+    },
+    _ => None,
+  };
+  let one_or_none = matches!(sizes(&args[0]), Some((0 | 1, 0)))
+    && sizes(&args[1]) == Some((1, 0));
+  if !one_or_none || !matches!(&args[2], Expr::Real(z) if *z > 0.0) {
+    return Ok(None);
+  }
+  let z = "MeijerG$z";
+  let Some(closed) =
+    meijer_g_closed_form(&args[0], &args[1], &id_expr(z), (1, 1))?
+  else {
+    return Ok(None);
+  };
+  let value = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call1(
+      "N",
+      crate::syntax::substitute_variable(&closed, z, &args[2]),
+    ))
+  })?;
+  Ok(try_extract_complex_float(&value).map(|_| value))
+}
+
 pub fn meijer_g_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() == 4 {
     return meijer_g_scaled(args);
@@ -1097,10 +1150,29 @@ pub fn meijer_g_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return Ok(unevaluated("MeijerG", args));
   }
+  // `z^b E^(-z)` at the origin is the power alone.
+  if let [Expr::List(a), Expr::List(b), Expr::Integer(0)] = args
+    && matches!(&a[..], [Expr::List(p), Expr::List(q)]
+      if p.is_empty() && q.is_empty())
+    && let [Expr::List(first), Expr::List(second)] = &b[..]
+    && let [exponent] = &first[..]
+    && second.is_empty()
+    && !matches!(exponent, Expr::Integer(0))
+  {
+    return crate::quietly(|| {
+      crate::evaluator::evaluate_expr_to_expr(&pow2(
+        Expr::Integer(0),
+        exponent.clone(),
+      ))
+    });
+  }
   if let Some(closed) =
     meijer_g_closed_form(&args[0], &args[1], &args[2], (1, 1))?
   {
     return Ok(closed);
+  }
+  if let Some(value) = meijer_g_machine_closed_form(args)? {
+    return Ok(value);
   }
   // wolframscript emits `MeijerG::hdiv` when the upper/lower parameter
   // arguments aren't both nested length-2 lists. Trigger the same warning
@@ -1108,7 +1180,12 @@ pub fn meijer_g_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // matching message.
   let upper_ok = matches!(&args[0], Expr::List(v) if v.len() == 2 && matches!(&v[0], Expr::List(_)) && matches!(&v[1], Expr::List(_)));
   let lower_ok = matches!(&args[1], Expr::List(v) if v.len() == 2 && matches!(&v[0], Expr::List(_)) && matches!(&v[1], Expr::List(_)));
-  if !upper_ok || !lower_ok {
+  // Without a parameter in either first list there is no contour.
+  let no_contour = |e: &Expr| {
+    matches!(e, Expr::List(v)
+      if matches!(v.first(), Some(Expr::List(l)) if l.is_empty()))
+  };
+  if !upper_ok || !lower_ok || no_contour(&args[0]) && no_contour(&args[1]) {
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       crate::syntax::MessagePiece::Text("MeijerG::hdiv: MeijerG[".to_string()),
       crate::syntax::MessagePiece::Expr(&args[0]),
@@ -2547,17 +2624,15 @@ fn weber_e_integer_closed_form(
 fn anger_j_at_zero_symbolic(nu: &Expr) -> Expr {
   let pi = const_expr("Pi");
   let nu_pi = times2(nu.clone(), pi.clone());
-  let sin_nu_pi = call1("Sin", nu_pi.clone());
-  div2(sin_nu_pi, nu_pi)
+  call1("Sinc", nu_pi)
 }
 
-/// WeberE[ν, 0] closed form: (1 - Cos[ν*Pi]) / (ν*Pi).
+/// WeberE[ν, 0] closed form: (1 - Cos[ν*Pi]) / (ν*Pi), written with `Sinc`.
 fn weber_e_at_zero_symbolic(nu: &Expr) -> Expr {
   let pi = const_expr("Pi");
   let nu_pi = times2(nu.clone(), pi.clone());
-  let cos_nu_pi = call1("Cos", nu_pi.clone());
-  let one_minus_cos = minus2(Expr::Integer(1), cos_nu_pi);
-  div2(one_minus_cos, nu_pi)
+  let half = div2(nu_pi, Expr::Integer(2));
+  times2(half.clone(), pow2(call1("Sinc", half), Expr::Integer(2)))
 }
 
 /// Compute WeberE[nu, z] numerically using Gauss-Legendre quadrature.
@@ -3026,6 +3101,8 @@ fn norlund_b_poly_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let a = &args[1];
   let x = &args[2];
 
+  // The coefficients of every order up to n, each in k^2 steps.
+  crate::evaluator::reserve_memory((n as u128 + 1).saturating_pow(3) * 16)?;
   let mut terms: Vec<Expr> = Vec::with_capacity(n + 1);
   for k in 0..=n {
     let binom = call(
@@ -4013,6 +4090,14 @@ pub fn entropy_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
+  if let Some(base @ Expr::List(_)) = base {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Entropy::scalar: Argument ",
+      base,
+      " at position 1 is not a scalar.",
+    ));
+    return Ok(unevaluated("Entropy", args));
+  }
   let Expr::List(items) = list else {
     // A sparse array has the entropy of its elements, a string that of
     // its characters.

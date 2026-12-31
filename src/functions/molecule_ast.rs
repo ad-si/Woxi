@@ -1275,6 +1275,12 @@ pub fn molecule_value_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(unevaluated("MoleculeValue", args))
 }
 
+/// `Molecule["name"]` for a name that is not known has no atoms or bonds.
+pub(crate) fn is_uninterpreted(mol: &Expr) -> bool {
+  matches!(mol, Expr::FunctionCall { name, args }
+    if name == "Molecule" && args.len() == 1)
+}
+
 /// Property access on a molecule expression. Returns None when the
 /// expression is not a valid molecule or the property is unsupported,
 /// leaving the call unevaluated.

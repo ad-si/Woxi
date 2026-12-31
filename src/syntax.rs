@@ -1723,6 +1723,37 @@ pub enum UnaryOperator {
   Not,
 }
 
+/// Whether a list of edge weights does not have one for each of the edges,
+/// which makes the graph an invalid one.
+pub(crate) fn graph_weights_mismatch(options: &[Expr], edges: usize) -> bool {
+  options.iter().any(|option| {
+    matches!(option, Expr::Rule { pattern, replacement }
+      if matches!(pattern.as_ref(), Expr::Identifier(o) if o == "EdgeWeight")
+        && matches!(replacement.as_ref(), Expr::List(weights)
+          if weights.len() != edges
+            && !weights.iter().any(|w| matches!(w, Expr::Rule { .. }))))
+  })
+}
+
+/// What of an option of `Graph` is none: something else than a rule, a rule
+/// for no symbol or string, or one for an unknown name.
+pub(crate) fn invalid_graph_option(option: &Expr) -> Option<&Expr> {
+  match option {
+    Expr::List(items) => items.iter().find_map(invalid_graph_option),
+    Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+      match pattern.as_ref() {
+        Expr::Identifier(name)
+          if crate::evaluator::functions::is_builtin_symbol(name) =>
+        {
+          None
+        }
+        _ => Some(option),
+      }
+    }
+    _ => Some(option),
+  }
+}
+
 /// Immutable children of an expression node, for generic traversals.
 pub(crate) fn expr_children(expr: &Expr) -> Vec<&Expr> {
   match expr {
@@ -3508,6 +3539,18 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
         func: Box::new(call("Derivative", vec![Expr::Integer(order as i128)])),
         args: vec![positive_value],
       };
+      // `1'[3]` applies the derivative of the constant.
+      let curried = inner_pairs[2..].iter().fold(curried, |head, brackets| {
+        Expr::CurriedCall {
+          func: Box::new(head),
+          args: brackets
+            .clone()
+            .into_inner()
+            .filter(|p| p.as_str() != ",")
+            .map(pair_to_expr)
+            .collect(),
+        }
+      });
       if negative { neg1(curried) } else { curried }
     }
     Rule::Slot => {
@@ -4650,6 +4693,13 @@ fn splits_implicit_product(op: &str) -> bool {
   operator_precedence(op) > operator_precedence("*")
 }
 
+/// Whether the operator of `a ~op~ b` is a call such as `f[x]`, rather than
+/// a string, a number or an expression in parentheses.
+fn tilde_operator_is_call(op: &Expr) -> bool {
+  matches!(op, Expr::FunctionCall { name, .. }
+    if !matches!(name.as_str(), "Plus" | "Times" | "Power" | "Rational"))
+}
+
 /// Marks a term written with a prefix `!` until `apply_prefix_nots` knows
 /// how far the `Not` reaches.
 const PREFIX_NOT_MARK: &str = "\u{1}PrefixNot";
@@ -5634,6 +5684,9 @@ fn parse_expression_inner(
         // Store as "~<encoded>~" for make_binary_op to handle
         let func_str = match &func_expr {
           Expr::Identifier(name) => format!("~{name}~"),
+          other if !tilde_operator_is_call(other) => {
+            format!("~({})~", expr_to_input_form(other))
+          }
           _ => format!("~{}~", expr_to_string(&func_expr)),
         };
         operators.push(func_str);
@@ -6173,6 +6226,9 @@ fn apply_anon_continuation(
       let func_expr = pair_to_expr(inner);
       let func_str = match &func_expr {
         Expr::Identifier(name) => format!("~{name}~"),
+        other if !tilde_operator_is_call(other) => {
+          format!("~({})~", expr_to_input_form(other))
+        }
         _ => format!("~{}~", expr_to_string(&func_expr)),
       };
       post_ops.push(func_str);
@@ -7706,6 +7762,15 @@ fn make_binary_op(left: &Expr, op_str: &str, right: &Expr) -> Expr {
     s if s.starts_with('~') && s.ends_with('~') && s.len() > 2 => {
       // Tilde infix: a ~f~ b → f[a, b], a ~f[x]~ b → f[x][a, b]
       let func_name = &s[1..s.len() - 1];
+      // Anything else was written out in parentheses.
+      if func_name.starts_with('(')
+        && let Ok(func) = string_to_expr(func_name)
+      {
+        return Expr::CurriedCall {
+          func: Box::new(func),
+          args: vec![left.clone(), right.clone()],
+        };
+      }
       // Check if it's a function call like f[x] by looking for brackets
       if let Some(bracket_idx) = func_name.find('[') {
         // Parse as CurriedCall: f[x][a, b]
@@ -9952,15 +10017,21 @@ pub fn singularize_unit_if_one(mag: &Expr, unit_str: &str) -> String {
 /// Check if an expression is Power[base, negative_integer] where base is symbolic
 /// (contains variables, not a purely numeric expression like Sqrt[2]).
 /// Symbols and Plus/Times expressions containing identifiers are considered symbolic.
-/// A negative fractional radical of an integer other than a square root:
-/// wolframscript keeps its exponent under a minus (`-5^(-1/3)`), but writes
-/// `-(1/Sqrt[5])`.
+/// A negative fractional power other than a reciprocal square root:
+/// wolframscript keeps its exponent under a minus (`-5^(-1/3)`,
+/// `-x^(-3/2)`), but writes `-(1/Sqrt[5])`.
 fn is_integer_neg_fractional_radical(base: &Expr, exp: &Expr) -> bool {
-  matches!(base, Expr::Integer(b) if *b > 1)
+  !matches!(base, Expr::Integer(b) if *b <= 1)
+    && !matches!(
+      base,
+      Expr::BigInteger(_) | Expr::Real(_) | Expr::BigFloat(..)
+    )
+    && !matches!(base, Expr::FunctionCall { name, .. }
+      if name == "Rational" || name == "Complex")
     && matches!(exp, Expr::FunctionCall { name, args: r }
       if name == "Rational"
         && matches!((&r[0], &r[1]), (Expr::Integer(n), Expr::Integer(d))
-          if *n < 0 && *d > 2))
+          if *n < 0 && (*d > 2 || *n < -1 && !matches!(base, Expr::Integer(_)))))
 }
 
 fn is_symbolic_neg_int_power(expr: &Expr) -> bool {
@@ -11918,6 +11989,8 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
         && args.len() >= 2
         && let (Expr::List(verts), Expr::List(edges)) = (&args[0], &args[1])
         && !edges.iter().any(|e| matches!(e, Expr::List(_)))
+        && !graph_weights_mismatch(&args[2..], edges.len())
+        && args[2..].iter().all(|o| invalid_graph_option(o).is_none())
         && !(verts.is_empty()
           && edges.is_empty()
           && crate::context_path_contains("Combinatorica`"))
@@ -12013,7 +12086,11 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
             return format!("ByteArray[<{}>]", decoded.len());
           }
         }
-        if let Expr::List(items) = &args[0] {
+        if let Expr::List(items) = &args[0]
+          && items
+            .iter()
+            .all(|b| matches!(b, Expr::Integer(n) if (0..=255).contains(n)))
+        {
           return format!("ByteArray[<{}>]", items.len());
         }
       }
@@ -16679,8 +16756,10 @@ fn in_held_format() -> bool {
 struct HeldFormatGuard(bool);
 impl HeldFormatGuard {
   fn enter(expr: &Expr) -> Option<Self> {
-    if matches!(expr, Expr::FunctionCall { name, .. } if matches!(name.as_str(),
-      "Hold" | "HoldForm" | "HoldComplete" | "HoldPattern" | "Unevaluated" | "Defer" | "Verbatim" | "Function"))
+    if matches!(expr, Expr::RuleDelayed { .. })
+      || matches!(expr, Expr::FunctionCall { name, .. } if matches!(name.as_str(),
+      "RuleDelayed" | "Hold" | "HoldForm" | "HoldComplete" | "HoldPattern" | "Unevaluated" | "Defer" | "Verbatim" | "Function"
+        | "Table" | "Do" | "Switch" | "Which" | "If" | "While" | "For" | "Module" | "Block" | "With"))
     {
       Some(Self(IN_HELD_FORMAT.with(|state| state.replace(true))))
     } else {
@@ -17282,7 +17361,27 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
       } else {
         lhs_str
       };
-      let rules_str = expr_to_input_form(rules);
+      let rules_str = match rules.as_ref() {
+        Expr::FunctionCall { name, args }
+          if name == "Span"
+            && (args.len() == 2 || args.len() == 3)
+            && !in_full_form() =>
+        {
+          args
+            .iter()
+            .map(|a| {
+              let text = expr_to_input_form(a);
+              if span_operand_bracketed(a) || prints_as_not(a) {
+                format!("({text})")
+              } else {
+                text
+              }
+            })
+            .collect::<Vec<_>>()
+            .join(" ;; ")
+        }
+        other => expr_to_input_form(other),
+      };
       let rules_str = if looser(rules)
         || matches!(
           rules.as_ref(),
@@ -18992,6 +19091,16 @@ fn curried_head_needs_parens(func: &Expr) -> bool {
 
 pub fn substitute_slots(expr: &Expr, values: &[Expr]) -> Expr {
   substitute_slots_impl(expr, values)
+}
+
+/// The body of the pure function `func` applied to `values`: `#0` in it is
+/// the function itself.
+pub fn apply_slots(func: &Expr, body: &Expr, values: &[Expr]) -> Expr {
+  if contains_slot_zero(body) {
+    substitute_slots(&substitute_slot_zero_with_self(body, func), values)
+  } else {
+    substitute_slots(body, values)
+  }
 }
 
 /// Returns `true` if `expr` contains a `Slot(0)` / `Slot[0]` reference
@@ -21162,6 +21271,35 @@ fn scientific_textbox(text: &str) -> TextBox {
   }
 }
 
+/// A term `c (x - x0)^n` of a power series with a fraction as coefficient
+/// as one product in canonical order: `x^2 f''[0]/2`.
+fn joined_series_term(term: &Expr) -> Expr {
+  let Expr::FunctionCall { name, args } = term else {
+    return term.clone();
+  };
+  let [
+    Expr::FunctionCall {
+      name: inner,
+      args: factors,
+    },
+    power,
+  ] = args.as_slice()
+  else {
+    return term.clone();
+  };
+  if name != "Times" || inner != "Times" {
+    return term.clone();
+  }
+  let mut all = factors.to_vec();
+  all.push(power.clone());
+  if matches!(&factors[0], Expr::FunctionCall { name, .. } if name == "Rational")
+  {
+    return crate::functions::math_ast::times_ast(&all)
+      .unwrap_or_else(|_| term.clone());
+  }
+  call("Times", all)
+}
+
 fn expr_to_textbox(expr: &Expr) -> TextBox {
   if let Expr::FunctionCall { name, args } = expr
     && is_factorial_call(expr)
@@ -21218,6 +21356,33 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
         name: "Times".to_string(),
         args: factors.into(),
       })
+    }
+    // A power series shows as the sum it is: `1 + x + O[x]^2`.
+    Expr::FunctionCall { name, args }
+      if name == "SeriesData"
+        && let Some((mut terms, base, order)) =
+          crate::evaluator::dispatch::complex_and_special::series_data_terms(args) =>
+    {
+      // (`x - x0` is written in the order of a sum: `-1 + x`.)
+      let shown_base = crate::evaluator::evaluate_expr_to_expr(&base)
+        .unwrap_or_else(|_| base.clone());
+      for term in &mut terms {
+        *term = joined_series_term(term);
+        *term = crate::functions::calculus_ast::replace_subexpr_simple(
+          term, &base, &shown_base,
+        );
+      }
+      let remainder = call("O", vec![shown_base]);
+      terms.push(if matches!(order, Expr::Integer(1)) {
+        remainder
+      } else {
+        call("Power", vec![remainder, order])
+      });
+      if let [only] = &terms[..] {
+        expr_to_textbox(only)
+      } else {
+        expr_to_textbox(&call("Plus", terms))
+      }
     }
     // `HoldForm` is invisible in 2D OutputForm at any depth:
     // `ToString[OutputForm[Hold[HoldForm[1/3]]]]` sets `Hold[1/3]` as a
@@ -21320,6 +21485,64 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     } => {
       let base = expr_to_textbox_base(left);
       TextBox::superscript(&base, &exponent_textbox(right))
+    }
+
+    // Scripts and patterns of strings are set as they are written:
+    // `Subscript[x, a, b]` with `a,b` below, `"a"~~x_`.
+    Expr::FunctionCall { name, args }
+      if name == "Subscript" && args.len() >= 2 =>
+    {
+      let mut script = Vec::new();
+      for (i, arg) in args[1..].iter().enumerate() {
+        if i > 0 {
+          script.push(TextBox::atom(","));
+        }
+        script.push(expr_to_textbox(arg));
+      }
+      TextBox::subscript(
+        &expr_to_textbox_base(&args[0]),
+        &TextBox::hconcat(&script),
+      )
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Superscript" && args.len() == 2 =>
+    {
+      TextBox::superscript(
+        &expr_to_textbox_base(&args[0]),
+        &expr_to_textbox(&args[1]),
+      )
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Subsuperscript" && args.len() == 3 =>
+    {
+      let base = expr_to_textbox_base(&args[0]);
+      let below = TextBox::subscript(&base, &expr_to_textbox(&args[1]));
+      let above = TextBox::superscript(&base, &expr_to_textbox(&args[2]));
+      // Both scripts start right of the base.
+      let width = below.width().max(above.width());
+      let mut lines: Vec<String> = above.lines
+        [..above.baseline.saturating_sub(base.baseline)]
+        .to_vec();
+      let baseline = above.baseline;
+      lines.extend(below.lines);
+      for line in &mut lines {
+        let pad = width.saturating_sub(line.chars().count());
+        line.push_str(&" ".repeat(pad));
+      }
+      TextBox { lines, baseline }
+    }
+    Expr::FunctionCall { name, args }
+      if name == "StringExpression" && args.len() >= 2 =>
+    {
+      let mut parts = Vec::new();
+      for (i, arg) in args.iter().enumerate() {
+        if i > 0 {
+          parts.push(TextBox::atom("~~"));
+        }
+        let part = expr_to_textbox(arg);
+        parts.push(if is_rule_expr(arg) { parenthesize(&part) } else { part });
+      }
+      TextBox::hconcat(&parts)
     }
 
     // `SuperPlus[x]`, `SubStar[x]`, …: the mark set as a script.

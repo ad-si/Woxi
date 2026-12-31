@@ -270,6 +270,73 @@ fn is_multiple_of_inverse_trig(arg: &Expr) -> bool {
   }
 }
 
+/// `Sin`, `Cos` and so on of `n ArcTan[z]` or `n ArcCot[z]`, from the real
+/// and the imaginary part of `(1 + I z)^n/(1 + z^2)^(n/2)`. An odd multiple
+/// of `ArcCot[z]` would need the sign of `z`.
+fn trig_of_multiple_arctan(name: &str, arg: &Expr) -> Option<Expr> {
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(arg);
+  let (n, inverse) = match factors.as_slice() {
+    [Expr::Integer(n), inverse] if (2..=64).contains(n) => (*n, inverse),
+    _ => return None,
+  };
+  let Expr::FunctionCall {
+    name: head,
+    args: point,
+  } = inverse
+  else {
+    return None;
+  };
+  let run = |head: &str, e: Expr| {
+    crate::evaluator::evaluate_function_call_ast(head, &[e]).ok()
+  };
+  let z = match (head.as_str(), point.as_slice()) {
+    ("ArcTan", [z]) => z.clone(),
+    ("ArcCot", [z]) if n % 2 == 0 => mk_div(mk_int(1), z.clone()),
+    ("ArcSec", [z]) if n % 2 == 0 && name == "Cos" => {
+      let polynomial = crate::evaluator::evaluate_function_call_ast(
+        "ChebyshevT",
+        &[mk_int(n), mk_div(mk_int(1), z.clone())],
+      )
+      .ok()?;
+      return run("Together", polynomial);
+    }
+    _ => return None,
+  };
+  // The binomial terms of even and odd powers of `I z`.
+  let part = |odd: i128| {
+    let mut terms = Vec::new();
+    let mut binomial: i128 = 1;
+    for k in 0..=n {
+      if k % 2 == odd {
+        let sign = if (k / 2) % 2 == 0 { 1 } else { -1 };
+        terms
+          .push(mk_times(mk_int(sign * binomial), pow(z.clone(), mk_int(k))));
+      }
+      binomial = binomial.checked_mul(n - k)? / (k + 1);
+    }
+    Some(plus(terms))
+  };
+  let (re, im) = (part(0)?, part(1)?);
+  let square = plus(vec![mk_int(1), pow(z.clone(), mk_int(2))]);
+  let norm = pow(square.clone(), mk_ratio(n, 2));
+  let quotient = match name {
+    "Sin" => (im, norm),
+    "Cos" => (re, norm),
+    "Tan" => (im, re),
+    "Cot" => (re, im),
+    "Sec" => (norm, re),
+    _ => (norm, im),
+  };
+  if n % 2 == 0 || matches!(name, "Tan" | "Cot") {
+    return run("Together", mk_div(quotient.0, quotient.1));
+  }
+  if !matches!(name, "Sin" | "Cos") || !is_clean_polynomial(&z) {
+    return None;
+  }
+  crate::evaluator::evaluate_expr_to_expr(&mk_div(quotient.0, quotient.1)).ok()
+}
+
 /// Whether `e` is a polynomial with non-negative integer powers and numeric
 /// coefficients — i.e. free of Sqrt, negative/fractional powers, division, and
 /// any residual (inverse-)trig heads.
@@ -670,6 +737,9 @@ fn try_expand_function(name: &str, args: &[Expr]) -> Option<Expr> {
     && args.len() == 1
     && is_multiple_of_inverse_trig(&args[0])
   {
+    if let Some(value) = trig_of_multiple_arctan(name, &args[0]) {
+      return Some(value);
+    }
     let trig = call1("TrigExpand", call1(name, args[0].clone()));
     let expanded = call1("Expand", trig);
     if let Ok(mut result) = crate::evaluator::evaluate_expr_to_expr(&expanded) {
@@ -796,6 +866,27 @@ fn try_expand_function(name: &str, args: &[Expr]) -> Option<Expr> {
     // negative-order recurrence. A symbolic order stops at the Gamma.
     "ExpIntegralE" if args.len() == 2 => {
       let (n, z) = (&args[0], &args[1]);
+      // `E_n = (E^-z - z E_(n-1))/(n - 1)` from the second order on.
+      if let Expr::Integer(k) = n
+        && (2..=64).contains(k)
+        && !crate::functions::predicate_ast::is_numeric_q(z)
+      {
+        let first =
+          try_expand_function("ExpIntegralE", &[mk_int(1), z.clone()])?;
+        // The elementary terms, and the factor of `E_1`.
+        let mut terms: Vec<Expr> = Vec::new();
+        let mut factor = mk_int(1);
+        for order in (1..*k).rev() {
+          let share = mk_times(factor, mk_ratio(1, order));
+          terms.push(mk_times(
+            share.clone(),
+            pow(id_expr("E"), mk_times(mk_int(-1), z.clone())),
+          ));
+          factor = mk_times(mk_int(-1), mk_times(z.clone(), share));
+        }
+        terms.push(mk_times(factor, first));
+        return Some(plus(terms));
+      }
       let (gamma_order, power_exp) = match n {
         Expr::Integer(k) => (mk_int(1 - *k), mk_int(*k - 1)),
         _ => match half_integer_numerator(n) {
@@ -905,8 +996,36 @@ fn try_expand_function(name: &str, args: &[Expr]) -> Option<Expr> {
             pow(z.clone(), mk_ratio(p - 2, 2)),
           ]);
           Some(mk_plus(elementary_part, mk_times(share, complement)))
-        } else {
+        } else if p <= 3 {
           Some(acc)
+        } else {
+          // One term each here too: the elementary part as `(polynomial)
+          // E^-z z^(-1/2)`.
+          let mut polynomial = vec![pow(z.clone(), mk_ratio(p - 1, 2))];
+          let mut share = mk_int(1);
+          for a in (1..p - 1).rev().step_by(2) {
+            share = mk_times(share, mk_ratio(a, 2));
+            if a > 1 {
+              polynomial.push(mk_times(
+                share.clone(),
+                pow(z.clone(), mk_ratio(a - 1, 2)),
+              ));
+            }
+          }
+          let share = crate::evaluator::evaluate_expr_to_expr(&share).ok()?;
+          let elementary_part = times(vec![
+            plus(polynomial),
+            exp_neg_z,
+            pow(z.clone(), mk_ratio(-1, 2)),
+          ]);
+          let complement = mk_times(
+            call1("Sqrt", id_expr("Pi")),
+            mk_plus(
+              mk_int(1),
+              mk_times(mk_int(-1), call1("Erf", call1("Sqrt", z.clone()))),
+            ),
+          );
+          Some(mk_plus(elementary_part, mk_times(share, complement)))
         };
       };
       // Order zero is the exponential integral rather than a polynomial:
@@ -1339,6 +1458,26 @@ fn try_expand_function(name: &str, args: &[Expr]) -> Option<Expr> {
     // HarmonicNumber[n, r] -> Zeta[r] - HurwitzZeta[r, 1 + n]. For an integer
     // order r >= 2 the HurwitzZeta is itself reduced to a PolyGamma (reusing the
     // HurwitzZeta rule above), giving e.g. Pi^2/6 - PolyGamma[1, 1 + n].
+    // A whole n gives the sum itself: 1 + 2^(-r) + 3^(-r) + ….
+    "HarmonicNumber"
+      if args.len() == 2
+        && let Expr::Integer(n @ 1..=100) = &args[0]
+        && matches!(&args[1], Expr::Identifier(_)) =>
+    {
+      let terms: Vec<Expr> = (1..=*n)
+        .map(|k| {
+          if k == 1 {
+            Expr::Integer(1)
+          } else {
+            crate::helpers::pow2(
+              Expr::Integer(k),
+              crate::helpers::neg(args[1].clone()),
+            )
+          }
+        })
+        .collect();
+      Some(crate::helpers::plus(terms))
+    }
     "HarmonicNumber" if args.len() == 2 => {
       let r = &args[1];
       let arg = mk_plus(mk_int(1), args[0].clone());

@@ -722,7 +722,12 @@ pub fn dispatch_evaluation_control(
       return Some(Ok(unevaluated("DirichletDistribution", args)));
     }
     // HalfSpace[n] normalizes to HalfSpace[n, 0] (wolframscript-verified).
-    "HalfSpace" if args.len() == 1 && matches!(&args[0], Expr::List(_)) => {
+    // (Without a direction there is nothing to normalize.)
+    "HalfSpace"
+      if args.len() == 1
+        && matches!(&args[0], Expr::List(n)
+          if !n.iter().all(|c| matches!(c, Expr::Integer(0)))) =>
+    {
       return Some(Ok(call(
         "HalfSpace",
         vec![args[0].clone(), Expr::Integer(0)],

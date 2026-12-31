@@ -39,6 +39,52 @@ fn num(e: &Expr) -> Option<f64> {
   crate::functions::math_ast::expr_to_num(e)
 }
 
+/// The message of a wavelet with an order that is none: whether there was
+/// something to report.
+pub(super) fn report_wavelet_order(wavelet: &Expr) -> bool {
+  let Expr::FunctionCall { name, args } = wavelet else {
+    return false;
+  };
+  let Some(order) = args.first() else {
+    return false;
+  };
+  let text = match (name.as_str(), order) {
+    ("SymletWavelet", Expr::Integer(1..=20))
+    | ("CoifletWavelet", Expr::Integer(1..=5))
+    | ("BattleLemarieWavelet", Expr::Integer(1..=15))
+    | ("DaubechiesWavelet" | "MeyerWavelet", Expr::Integer(1..)) => {
+      return false;
+    }
+    ("SymletWavelet" | "CoifletWavelet" | "BattleLemarieWavelet", _) => {
+      let highest = match name.as_str() {
+        "SymletWavelet" => 20,
+        "CoifletWavelet" => 5,
+        _ => 15,
+      };
+      format!(
+        "word: The specified order {{}} should be a positive machine integer \
+         less than or equal to {highest}."
+      )
+    }
+    // (wolframscript has no text for these.)
+    // (That these take no argument is reported by their own.)
+    ("HaarWavelet", _) => return true,
+    ("ShannonWavelet", _) => {
+      "lim: The specified limit {} should be a positive machine integer."
+        .to_string()
+    }
+    ("DaubechiesWavelet" | "MeyerWavelet", _) => {
+      "ord: -- Message text not found -- ({})".to_string()
+    }
+    _ => return false,
+  };
+  crate::emit_message(&crate::syntax::format_message_slots(
+    &format!("{name}::{text}"),
+    &[order],
+  ));
+  true
+}
+
 pub fn wind_to_expr(wind: &[u8]) -> Expr {
   Expr::List(
     wind
@@ -579,6 +625,16 @@ pub fn wavelet_transform_ast(
     None => default_wavelet,
   };
   let Some(spec) = parse_discrete_wavelet(&wavelet_expr) else {
+    report_wavelet_order(&wavelet_expr);
+    if matches!(wavelet_expr, Expr::List(_)) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!(
+          "{fname}::bbdwave: The specification {{}} is not a valid wavelet \
+           specification recognized by the system."
+        ),
+        &[&wavelet_expr],
+      ));
+    }
     crate::emit_message(&crate::syntax::format_message_slots(
       &format!(
         "{fname}::bdwave: The wavelet specification {{}} cannot be used to \
@@ -721,6 +777,16 @@ pub fn inverse_wavelet_transform_ast(
     Some(w) => (*w).clone(),
   };
   let Some(spec) = parse_discrete_wavelet(&wavelet_expr) else {
+    report_wavelet_order(&wavelet_expr);
+    if matches!(wavelet_expr, Expr::List(_)) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!(
+          "{fname}::bbdwave: The specification {{}} is not a valid wavelet \
+           specification recognized by the system."
+        ),
+        &[&wavelet_expr],
+      ));
+    }
     crate::emit_message(&crate::syntax::format_message_slots(
       &format!(
         "{fname}::bdwave: The wavelet specification {{}} cannot be used to \
@@ -1082,7 +1148,16 @@ pub fn apply_dwd(func: &Expr, args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // String properties.
   if let Expr::String(prop) = &args[0] {
-    return Ok(dwd_property(&dwd, prop));
+    return Ok(dwd_property(&dwd, prop).unwrap_or_else(|| {
+      crate::emit_message(&format!(
+        "DiscreteWaveletData::idxprop: {prop} should be one of valid wavelet \
+         index, index pattern, property name or a list of these."
+      ));
+      Expr::CurriedCall {
+        func: Box::new(func.clone()),
+        args: args.to_vec(),
+      }
+    }));
   }
 
   let winds: Vec<Vec<u8>> = match &args[0] {
@@ -1095,9 +1170,9 @@ pub fn apply_dwd(func: &Expr, args: &[Expr]) -> Result<Expr, InterpreterError> {
         w
       } else {
         crate::emit_message(&crate::syntax::format_message_with_expr(
-          "DiscreteWaveletData::wind: ",
+          "DiscreteWaveletData::bdindex: The specified index pattern ",
           &args[0],
-          " is not a valid wavelet index specification.",
+          " is invalid.",
         ));
         return Ok(Expr::CurriedCall {
           func: Box::new(func.clone()),
@@ -1153,8 +1228,8 @@ pub fn apply_dwd(func: &Expr, args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(Expr::List(out.into()))
 }
 
-fn dwd_property(dwd: &Dwd, prop: &str) -> Expr {
-  match prop {
+fn dwd_property(dwd: &Dwd, prop: &str) -> Option<Expr> {
+  Some(match prop {
     "Properties" => Expr::List(
       [
         "BasisIndex",
@@ -1213,7 +1288,7 @@ fn dwd_property(dwd: &Dwd, prop: &str) -> Expr {
         .map(|a| a.energy())
         .sum();
       if total <= 0.0 {
-        return Expr::List(vec![].into());
+        return Some(Expr::List(vec![].into()));
       }
       Expr::List(
         dwd
@@ -1232,13 +1307,8 @@ fn dwd_property(dwd: &Dwd, prop: &str) -> Expr {
       .threshold_values
       .clone()
       .unwrap_or_else(|| Expr::List(vec![].into())),
-    _ => {
-      crate::emit_message(&format!(
-        "DiscreteWaveletData::prop: {prop} is not a valid property."
-      ));
-      call1("Missing", str_expr("NotAvailable"))
-    }
-  }
+    _ => return None,
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -1700,7 +1770,8 @@ pub fn wavelet_best_basis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if !dwd.kind.is_packet() {
     crate::emit_message(&format!(
-      "{fname}::invtrans: The wavelet data should come from a wavelet packet transform."
+      "{fname}::wtrans: DiscreteWaveletData was not computed using a wavelet \
+       packet transform."
     ));
     return Ok(unevaluated(fname, args));
   }

@@ -770,11 +770,23 @@ fn pdf_ast_direct(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // of the component PDFs: Σ w_i PDF[d_i, x] / Σ w_i.
   if dist_name == "MixtureDistribution" && dargs.len() == 2 {
     let x = args[1].clone();
-    return Ok(
-      mixture_weighted_component_quantity(dargs, |d| {
-        pdf_ast(&[d.clone(), x.clone()])
-      })?
-      .unwrap_or_else(|| unevaluated("PDF", args)),
+    return mixture_weighted_component_quantity(dargs, |d| {
+      pdf_ast(&[d.clone(), x.clone()])
+    })?
+    .map_or_else(
+      || Ok(unevaluated("PDF", args)),
+      |density| {
+        if crate::functions::math_ast::expr_contains_head(&density, "Piecewise")
+          && matches!(x, Expr::Identifier(_))
+        {
+          crate::evaluator::evaluate_function_call_ast(
+            "PiecewiseExpand",
+            &[density],
+          )
+        } else {
+          Ok(density)
+        }
+      },
     );
   }
 
@@ -858,6 +870,17 @@ fn pdf_ast_direct(args: &[Expr]) -> Result<Expr, InterpreterError> {
     "PoissonConsulDistribution" => pdf_poisson_consul(dargs, &x),
     "MeixnerDistribution" => pdf_meixner(dargs, x),
     "LogGammaDistribution" => pdf_loggamma(dargs, x),
+    "ExpGammaDistribution" if dargs.len() == 3 => {
+      Ok(crate::functions::primitive_rules::form(
+        "E^(-E^((x$ - m$)/t$) + k$ (x$ - m$)/t$)/(t$ Gamma[k$])",
+        &[
+          ("k$", &dargs[0]),
+          ("t$", &dargs[1]),
+          ("m$", &dargs[2]),
+          ("x$", &x),
+        ],
+      ))
+    }
     "SkellamDistribution" => pdf_skellam(dargs, x),
     "HypoexponentialDistribution" => pdf_hypoexponential(dargs, x),
     "CoxianDistribution" => pdf_coxian(dargs, x),
@@ -944,6 +967,48 @@ fn pdf_ast_direct(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// The components of a joint distribution of independent variables, each with
+/// its coordinate of `x`.
+fn components_at_point(
+  distribution: &Expr,
+  x: &Expr,
+) -> Option<Vec<(Expr, Expr)>> {
+  let (Expr::FunctionCall { name, args }, Expr::List(point)) =
+    (distribution, x)
+  else {
+    return None;
+  };
+  let components: Vec<Expr> = match (name.as_str(), args.as_slice()) {
+    ("ProductDistribution", _) => independent_components(distribution)?,
+    ("MultinormalDistribution", [Expr::List(means), Expr::List(rows)])
+      if means.len() == rows.len()
+        && matrix_symmetric_positive_definite(rows) != Some(false) =>
+    {
+      let mut components = Vec::with_capacity(rows.len());
+      for (i, (mean, row)) in means.iter().zip(rows).enumerate() {
+        let Expr::List(row) = row else {
+          return None;
+        };
+        if row.len() != rows.len()
+          || !row
+            .iter()
+            .enumerate()
+            .all(|(j, c)| i == j || is_expr_zero(c))
+        {
+          return None;
+        }
+        let deviation = eval(&call1("Sqrt", row[i].clone())).ok()?;
+        components
+          .push(call("NormalDistribution", vec![mean.clone(), deviation]));
+      }
+      components
+    }
+    _ => return None,
+  };
+  (components.len() == point.len() && !components.is_empty())
+    .then(|| components.into_iter().zip(point.iter().cloned()).collect())
+}
+
 /// `SurvivalFunction[dist, x] = 1 - CDF[dist, x]`.
 pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
@@ -957,6 +1022,29 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       &args[0],
       survival_function_ast,
     );
+  }
+  if let Some(parts) = components_at_point(&args[0], &args[1]) {
+    let factors = parts
+      .iter()
+      .map(|(component, x)| {
+        survival_function_ast(&[component.clone(), x.clone()])
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+    let closed = !factors.iter().any(|f| {
+      matches!(f, Expr::FunctionCall { name, .. }
+        if name == "SurvivalFunction" || name == "Piecewise")
+    });
+    return if closed {
+      eval(&times(factors))
+    } else {
+      Ok(unevaluated("SurvivalFunction", args))
+    };
+  }
+  if let Some(beta) = one_component_dirichlet(args) {
+    return survival_function_ast(&beta);
+  }
+  if let Some(value) = joint_survival(&args[0], &args[1])? {
+    return Ok(value);
   }
   // wolframscript has no survivors below the range of this one.
   if matches!(&args[0], Expr::FunctionCall { name, .. }
@@ -1071,7 +1159,11 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Expr::FunctionCall { name, args: dargs } = &args[0]
     && name == "StudentTDistribution"
     && matches!(dargs.len(), 1 | 3)
-    && matches!(&args[1], Expr::Identifier(_))
+    && (matches!(&args[1], Expr::Identifier(_))
+      || dargs.len() == 1
+        && crate::functions::predicate_ast::is_numeric_q(&args[1])
+        && !contains_inexact_real(&args[1])
+        && !contains_inexact_real(&args[0]))
   {
     let mut mirrored = dargs.to_vec();
     if mirrored.len() == 3 {
@@ -1140,6 +1232,10 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         if name == "HyperexponentialDistribution")
       {
         int(0)
+      } else if matches!(&args[0], Expr::FunctionCall { name, .. }
+        if name == "CoxianDistribution")
+      {
+        int(1)
       } else {
         complement_cdf_value(&default)?
       };
@@ -1159,6 +1255,25 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   complement_cdf_value(&cdf)
+}
+
+/// `SurvivalFunction[dist, x]` as it is asked for: at an exact number the
+/// complement of a normal distribution is not worked out,
+/// `1 - Erfc[-(1/Sqrt[2])]/2`.
+pub fn survival_function_call(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let [dist, x] = args
+    && matches!(dist, Expr::FunctionCall { name, .. }
+      if name == "NormalDistribution")
+    && crate::functions::predicate_ast::is_numeric_q(x)
+    && !contains_inexact_real(x)
+    && !contains_inexact_real(dist)
+  {
+    let cdf = cdf_ast(args)?;
+    if match_erfc_half(&cdf).is_some() {
+      return eval(&minus2(int(1), cdf));
+    }
+  }
+  survival_function_ast(args)
 }
 
 /// The survival function of a distribution on a bounded range. Its CDF ends
@@ -1460,6 +1575,35 @@ pub fn hazard_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => return Ok(unevaluated(args)),
   };
   let x = args[1].clone();
+  if components_at_point(&args[0], &x).is_some()
+    || dist_name == "NegativeMultinomialDistribution"
+      && joint_survival(&args[0], &x)?.is_some()
+  {
+    // (Of whole numbers, those from the point on survive.)
+    let survival = match &x {
+      Expr::List(xs) if joint_survival(&args[0], &x)?.is_some() => {
+        let before = xs
+          .iter()
+          .map(|x| minus2(x.clone(), int(1)))
+          .collect::<Vec<_>>();
+        survival_function_ast(&[
+          args[0].clone(),
+          eval(&Expr::List(before.into()))?,
+        ])?
+      }
+      _ => survival_function_ast(args)?,
+    };
+    let density = crate::evaluator::evaluate_function_call_ast("PDF", args)?;
+    let closed = |e: &Expr, head: &str| {
+      !matches!(e, Expr::FunctionCall { name, .. }
+        if name == head || name == "Piecewise")
+    };
+    return if closed(&survival, "SurvivalFunction") && closed(&density, "PDF") {
+      eval(&div2(density, survival))
+    } else {
+      Ok(unevaluated(args))
+    };
+  }
 
   // Standard normal: Sqrt[2/Pi]/(E^(x^2/2)*Erfc[x/Sqrt[2]])
   let is_std_normal = dist_name == "NormalDistribution"
@@ -1755,6 +1899,9 @@ pub fn quantile_distribution_closed_form(
     return None;
   }
   let is_exact_q = !crate::syntax::contains_inexact(q);
+  if dist_name == "HypoexponentialDistribution" {
+    return hypoexponential_quantile(dargs, q);
+  }
   // The ends of the range are open while the parameter is a symbol.
   if (dist_name == "PoissonDistribution" && (q_num == 0.0 || q_num == 1.0)
     || dist_name == "GeometricDistribution" && q_num == 0.0)
@@ -3618,6 +3765,141 @@ fn uniform_box_value(
   )))
 }
 
+/// A Dirichlet distribution with two parameters at `{x}` is a beta
+/// distribution at `x`.
+fn one_component_dirichlet(args: &[Expr]) -> Option<[Expr; 2]> {
+  let [Expr::FunctionCall { name, args: params }, Expr::List(point)] = args
+  else {
+    return None;
+  };
+  let ([Expr::List(shapes)], [x]) = (&params[..], &point[..]) else {
+    return None;
+  };
+  (name == "DirichletDistribution" && shapes.len() == 2)
+    .then(|| [call("BetaDistribution", shapes.to_vec()), x.clone()])
+}
+
+/// The probability that every component of a multinomial or negative
+/// multinomial variable exceeds its bound, for numbers throughout.
+fn joint_survival(
+  dist: &Expr,
+  x: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let (Expr::FunctionCall { name, args }, Expr::List(xs)) = (dist, x) else {
+    return Ok(None);
+  };
+  let [n, Expr::List(probs)] = &args[..] else {
+    return Ok(None);
+  };
+  let numeric = |e: &Expr| crate::functions::predicate_ast::is_numeric_q(e);
+  if xs.len() != probs.len()
+    || xs.len() > 8
+    || !numeric(n)
+    || !probs.iter().chain(xs.iter()).all(numeric)
+  {
+    return Ok(None);
+  }
+  let Some(bounds) = xs
+    .iter()
+    .map(|x| try_eval_to_f64(x).map(f64::floor))
+    .collect::<Option<Vec<f64>>>()
+  else {
+    return Ok(None);
+  };
+  match (name.as_str(), n) {
+    (
+      "MultinomialDistribution" | "MultivariateHypergeometricDistribution",
+      Expr::Integer(total @ 0..=60),
+    ) => {
+      // Every way to share the trials with each count over its bound.
+      fn share(
+        left: i128,
+        lows: &[i128],
+        counts: &mut Vec<i128>,
+        out: &mut Vec<Vec<i128>>,
+      ) {
+        let Some((low, rest)) = lows.split_first() else {
+          return;
+        };
+        if rest.is_empty() {
+          if left >= *low {
+            counts.push(left);
+            out.push(counts.clone());
+            counts.pop();
+          }
+          return;
+        }
+        for k in *low..=left {
+          counts.push(k);
+          share(left - k, rest, counts, out);
+          counts.pop();
+        }
+      }
+      let lows: Vec<i128> =
+        bounds.iter().map(|b| (*b + 1.0).max(0.0) as i128).collect();
+      let mut points = Vec::new();
+      share(*total, &lows, &mut Vec::new(), &mut points);
+      let terms = points
+        .into_iter()
+        .map(|p| {
+          if name == "MultivariateHypergeometricDistribution" {
+            let choose =
+              |m: Expr, k: i128| call("Binomial", vec![m, Expr::Integer(k)]);
+            let ways = probs
+              .iter()
+              .zip(p)
+              .map(|(m, k)| choose(m.clone(), k))
+              .collect();
+            return eval(&div2(
+              times(ways),
+              choose(plus(probs.to_vec()), *total),
+            ));
+          }
+          let point = Expr::List(p.into_iter().map(Expr::Integer).collect());
+          crate::evaluator::evaluate_function_call_ast(
+            "PDF",
+            &[dist.clone(), point],
+          )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+      eval(&plus(terms)).map(Some)
+    }
+    ("NegativeMultinomialDistribution", _) => {
+      let bounded: Vec<usize> =
+        (0..xs.len()).filter(|&i| bounds[i] >= 0.0).collect();
+      // Inclusion and exclusion over the components below their bounds.
+      let mut terms = vec![int(1)];
+      for mask in 1u32..1 << bounded.len() {
+        let chosen: Vec<usize> = bounded
+          .iter()
+          .enumerate()
+          .filter(|(bit, _)| mask >> bit & 1 == 1)
+          .map(|(_, i)| *i)
+          .collect();
+        let others = (0..xs.len())
+          .filter(|i| !chosen.contains(i))
+          .map(|i| neg(probs[i].clone()));
+        let rest = plus(std::iter::once(int(1)).chain(others).collect());
+        let marginal = chosen
+          .iter()
+          .map(|&i| eval(&div2(probs[i].clone(), rest.clone())))
+          .collect::<Result<Vec<_>, _>>()?;
+        let value = cdf_negative_multinomial(
+          &[n.clone(), Expr::List(marginal.into())],
+          Expr::List(chosen.iter().map(|&i| xs[i].clone()).collect()),
+        )?;
+        terms.push(if chosen.len() % 2 == 1 {
+          neg(value)
+        } else {
+          value
+        });
+      }
+      eval(&plus(terms)).map(Some)
+    }
+    _ => Ok(None),
+  }
+}
+
 fn is_multivariate_distribution(name: &str) -> bool {
   matches!(
     name,
@@ -3637,6 +3919,13 @@ pub fn cdf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 fn cdf_ast_at_point(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // (A ratio of squares is never negative.)
+  if let [Expr::FunctionCall { name, .. }, x] = args
+    && name == "NoncentralFRatioDistribution"
+    && try_eval_to_f64(x).is_some_and(|x| x <= 0.0)
+  {
+    return Ok(int(0));
+  }
   if let [dist, x] = args
     && let Some(value) =
       crate::functions::math_ast::process_slices::probability(dist, x, true)
@@ -3653,6 +3942,9 @@ fn cdf_ast_at_point(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return distribution_operator_form("CDF", &args[0], cdf_ast);
   }
 
+  if let Some(beta) = one_component_dirichlet(args) {
+    return cdf_ast(&beta);
+  }
   let dist = &args[0];
   if let Expr::FunctionCall { name, args: params } = dist
     && let Some(found) =
@@ -4442,7 +4734,15 @@ fn cdf_log_series(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
     "Beta",
     vec![t, plus2(int(1), call1("Floor", x.clone())), int(0)],
   );
-  let value = plus2(int(1), div2(beta, log_1mt));
+  // At a number everything is over the common logarithm.
+  let value = if crate::functions::predicate_ast::is_numeric_q(&x)
+    && crate::functions::predicate_ast::is_numeric_q(&dargs[0])
+  {
+    let log = eval(&neg(log_1mt))?;
+    div2(plus2(neg(beta), log.clone()), log)
+  } else {
+    plus2(int(1), div2(beta, log_1mt))
+  };
   let cond = comparison(x, ComparisonOp::GreaterEqual, int(1));
   eval(&piecewise(vec![(value, cond)], int(0)))
 }
@@ -6455,7 +6755,12 @@ pub fn probability_family_arguments(head: &str, args: &[Expr]) -> Option<Expr> {
     "Expectation" | "Probability" | "NProbability" | "NExpectation"
   ) && !spec(&args[1], head)
   {
-    input();
+    // (`Distributed` has reported a missing argument itself.)
+    if !matches!(&args[1], Expr::FunctionCall { name, args }
+      if name == "Distributed" && args.len() == 1)
+    {
+      input();
+    }
     return Some(held);
   }
   if let Some(culprit) = args[2..].iter().find(|a| !is_option(a)) {
@@ -6481,6 +6786,7 @@ pub fn probability_family_arguments(head: &str, args: &[Expr]) -> Option<Expr> {
         !items.is_empty() && items.iter().all(|i| spec(i, head))
       }
       Expr::FunctionCall { name, args } => match name.as_str() {
+        "Distributed" if args.len() > 2 && head == "Expectation" => true,
         "Distributed" if args.len() == 2 => match head {
           "NProbability" => {
             names_distribution(&args[1]) || matches!(&args[1], Expr::List(_))
@@ -7274,7 +7580,11 @@ pub fn distribution_mean_variance(
         k,
         div2(times2(int(2), pow2(g_kp1, int(2))), pow2(g_k, int(2))),
       );
-      let var = eval(&call1("Simplify", var_raw))?;
+      let var = if crate::functions::predicate_ast::is_numeric_q(&dargs[0]) {
+        eval(&var_raw)?
+      } else {
+        eval(&call1("Simplify", var_raw))?
+      };
       Ok((mean, var))
     }
     "BinomialDistribution" => {
@@ -9540,15 +9850,20 @@ fn pdf_laplace(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   }
   let mu = dargs[0].clone();
   let b = dargs[1].clone();
-  let abs_diff = call1("Abs", minus2(x, mu));
-  let pdf_val = div2(
-    pow2(e(), neg1(div2(abs_diff, b.clone()))),
-    times2(int(2), b),
-  );
-  eval(&pdf_val)
+  let branch = |distance: Expr| {
+    div2(
+      pow2(e(), div2(distance, b.clone())),
+      times2(int(2), b.clone()),
+    )
+  };
+  let high = branch(minus2(mu.clone(), x.clone()));
+  let low = branch(minus2(x.clone(), mu.clone()));
+  let cond = comparison(x, ComparisonOp::GreaterEqual, mu);
+  eval(&piecewise(vec![(high, cond)], low))
 }
 
-/// CDF[LaplaceDistribution[mu, b], x] = Piecewise[{{E^((x-mu)/b)/2, x < mu}}, 1 - E^(-(x-mu)/b)/2]
+/// CDF[LaplaceDistribution[mu, b], x]
+///   = Piecewise[{{1 - E^((mu-x)/b)/2, x >= mu}}, E^((x-mu)/b)/2]
 fn cdf_laplace(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   if dargs.len() != 2 {
     return Err(InterpreterError::EvaluationError(
@@ -9558,10 +9873,13 @@ fn cdf_laplace(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   let mu = dargs[0].clone();
   let b = dargs[1].clone();
   let diff = minus2(x.clone(), mu.clone());
-  let low_val = div2(pow2(e(), div2(diff.clone(), b.clone())), int(2));
-  let high_val = minus2(int(1), div2(pow2(e(), neg1(div2(diff, b))), int(2)));
-  let cond = comparison(x, ComparisonOp::Less, mu);
-  eval(&piecewise(vec![(low_val, cond)], high_val))
+  let low_val = div2(pow2(e(), div2(diff, b.clone())), int(2));
+  let high_val = minus2(
+    int(1),
+    div2(pow2(e(), div2(minus2(mu.clone(), x.clone()), b)), int(2)),
+  );
+  let cond = comparison(x, ComparisonOp::GreaterEqual, mu);
+  eval(&piecewise(vec![(high_val, cond)], low_val))
 }
 
 /// PDF[RayleighDistribution[sigma], x] = (x/sigma^2) * E^(-x^2/(2*sigma^2)), x > 0
@@ -12719,6 +13037,81 @@ fn hypoexponential_coefficients(
   Ok(coeffs)
 }
 
+/// `Quantile[HypoexponentialDistribution[{n1, …}], q]` for distinct positive
+/// integer rates: with `w = E^x` the survival function `Σ c_i w^-n_i` is
+/// `1 - q`, whose root above 1 is the quantile's exponential.
+pub(crate) fn hypoexponential_quantile(
+  dargs: &[Expr],
+  q: &Expr,
+) -> Option<Expr> {
+  if let Expr::Real(level) = q
+    && *level > 0.0
+    && *level < 1.0
+  {
+    let exact = eval(&call("Rationalize", vec![q.clone(), int(0)])).ok()?;
+    return eval(&call1("N", hypoexponential_quantile(dargs, &exact)?)).ok();
+  }
+  let rates = hypoexponential_rates(dargs)?;
+  let whole: Vec<i128> = rates
+    .iter()
+    .map(|r| match r {
+      Expr::Integer(n @ 1..=64) => Some(*n),
+      _ => None,
+    })
+    .collect::<Option<_>>()?;
+  let distinct: std::collections::HashSet<&i128> = whole.iter().collect();
+  let inside = try_eval_to_f64(q).is_some_and(|q| q > 0.0 && q < 1.0);
+  if distinct.len() != whole.len()
+    || !inside
+    || crate::functions::math_ast::expr_to_rational(q).is_none()
+  {
+    return None;
+  }
+  if let [rate] = &rates[..] {
+    return eval(&div2(
+      neg(call1("Log", minus2(int(1), q.clone()))),
+      rate.clone(),
+    ))
+    .ok();
+  }
+  let highest = *whole.iter().max()?;
+  let w = id_expr("Hypoexponential$w");
+  let mut terms = vec![times2(
+    minus2(int(1), q.clone()),
+    pow2(w.clone(), int(highest)),
+  )];
+  for (c, n) in hypoexponential_coefficients(&rates)
+    .ok()?
+    .iter()
+    .zip(&whole)
+  {
+    terms.push(times(vec![
+      int(-1),
+      c.clone(),
+      pow2(w.clone(), int(highest - n)),
+    ]));
+  }
+  let polynomial =
+    eval(&call1("Numerator", call1("Together", plus(terms)))).ok()?;
+  let equation = comparison(polynomial, ComparisonOp::Equal, int(0));
+  let above = comparison(w.clone(), ComparisonOp::Greater, int(1));
+  let found = crate::quietly(|| {
+    eval(&call(
+      "Solve",
+      vec![call("And", vec![equation, above]), w, id_expr("Reals")],
+    ))
+  })
+  .ok()?;
+  let Expr::List(solutions) = &found else {
+    return None;
+  };
+  let [Expr::List(rules)] = &solutions[..] else {
+    return None;
+  };
+  let (_, root, _) = crate::functions::expr_form::rule_parts(rules.first()?)?;
+  eval(&call1("Log", root.clone())).ok()
+}
+
 /// PDF[HypoexponentialDistribution[{λ1, …}], x]: for distinct rates
 /// Piecewise[{{Σ c_i λ_i E^(-λ_i x), x > 0}}, 0].
 fn pdf_hypoexponential(
@@ -14405,6 +14798,181 @@ fn toeplitz_gaussian_log_likelihood(gamma: &[f64], x: &[f64]) -> Option<f64> {
 /// distributions; symbolic observations (which wolframscript wraps in
 /// domain Piecewise conditions) stay unevaluated.
 pub fn log_likelihood_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  log_likelihood(args)
+}
+
+fn sum_over(data: &[Expr], term: impl Fn(Expr) -> Expr) -> Expr {
+  plus(data.iter().map(|x| term(x.clone())).collect())
+}
+
+/// The log-likelihood under a distribution on all the reals.
+fn log_likelihood_on_line(
+  distribution: &str,
+  parameters: &[Expr],
+  data: &[Expr],
+) -> Option<Expr> {
+  let log = |e: Expr| call1("Log", e);
+  let e_to = |e: Expr| pow2(const_expr("E"), e);
+  let n = int(data.len() as i128);
+  if distribution == "StudentTDistribution"
+    && let [degrees] = parameters
+  {
+    let half = |e: Expr| div2(e, int(2));
+    return Some(plus2(
+      half(times2(
+        minus2(int(-1), degrees.clone()),
+        sum_over(data, |x| log(plus2(degrees.clone(), pow2(x, int(2))))),
+      )),
+      times2(
+        n,
+        minus2(
+          half(times2(degrees.clone(), log(degrees.clone()))),
+          log(call(
+            "Beta",
+            vec![half(degrees.clone()), make_rational(1, 2)],
+          )),
+        ),
+      ),
+    ));
+  }
+  let (m, b) = match parameters {
+    [] => (int(0), int(1)),
+    [m, b] => (m.clone(), b.clone()),
+    _ => return None,
+  };
+  let total = sum_over(data, |x| x);
+  let scaled = |from: Expr, to: Expr| div2(minus2(from, to), b.clone());
+  Some(match distribution {
+    "LaplaceDistribution" => minus2(
+      times2(neg(n), log(times2(int(2), b.clone()))),
+      div2(
+        sum_over(data, |x| {
+          let distance = minus2(x, m.clone());
+          times2(distance.clone(), call1("Sign", distance))
+        }),
+        b.clone(),
+      ),
+    ),
+    "CauchyDistribution" => plus2(
+      sum_over(data, |x| {
+        log(pow2(
+          plus2(int(1), pow2(scaled(x, m.clone()), int(2))),
+          int(-1),
+        ))
+      }),
+      times2(neg(n), plus2(log(b.clone()), log(pi()))),
+    ),
+    "LogisticDistribution" => plus(vec![
+      neg(div2(total, b.clone())),
+      times2(n, minus2(div2(m.clone(), b.clone()), log(b.clone()))),
+      times2(
+        int(-2),
+        sum_over(data, |x| log(plus2(int(1), e_to(scaled(m.clone(), x))))),
+      ),
+    ]),
+    "GumbelDistribution" => plus(vec![
+      div2(total, b.clone()),
+      neg(sum_over(data, |x| e_to(scaled(x, m.clone())))),
+      times2(n, minus2(neg(div2(m.clone(), b.clone())), log(b.clone()))),
+    ]),
+    "ExtremeValueDistribution" => plus(vec![
+      neg(div2(total, b.clone())),
+      neg(sum_over(data, |x| e_to(scaled(m.clone(), x)))),
+      times2(n, minus2(div2(m.clone(), b.clone()), log(b.clone()))),
+    ]),
+    _ => return None,
+  })
+}
+
+/// The log-likelihood of positive numbers under a distribution on them.
+fn log_likelihood_of_positive(
+  distribution: &str,
+  parameters: &[Expr],
+  data: &[Expr],
+) -> Option<Expr> {
+  let log = |e: Expr| call1("Log", e);
+  let square = |e: Expr| pow2(e, int(2));
+  let half = |e: Expr| div2(e, int(2));
+  let n = int(data.len() as i128);
+  let logs = sum_over(data, log);
+  let squares = sum_over(data, square);
+  let less_one = |e: &Expr| plus2(int(-1), e.clone());
+  Some(match (distribution, parameters) {
+    ("MaxwellDistribution", [s]) => plus(vec![
+      neg(div2(squares, times2(int(2), square(s.clone())))),
+      times2(int(2), logs),
+      times2(
+        n,
+        minus2(
+          half(minus2(log(int(2)), log(pi()))),
+          times2(int(3), log(s.clone())),
+        ),
+      ),
+    ]),
+    ("RayleighDistribution", [s]) => plus(vec![
+      neg(div2(squares, times2(int(2), square(s.clone())))),
+      logs,
+      times(vec![int(-2), n, log(s.clone())]),
+    ]),
+    ("HalfNormalDistribution", [s]) => plus2(
+      neg(div2(times2(squares, square(s.clone())), pi())),
+      times2(n, plus(vec![log(int(2)), neg(log(pi())), log(s.clone())])),
+    ),
+    ("GammaDistribution", [a, b]) => plus(vec![
+      neg(div2(sum_over(data, |x| x), b.clone())),
+      times2(less_one(a), logs),
+      times2(
+        neg(n),
+        plus2(
+          times2(a.clone(), log(b.clone())),
+          call1("LogGamma", a.clone()),
+        ),
+      ),
+    ]),
+    ("WeibullDistribution", [a, b]) => plus(vec![
+      neg(div2(
+        sum_over(data, |x| pow2(x, a.clone())),
+        pow2(b.clone(), a.clone()),
+      )),
+      times2(less_one(a), logs),
+      times2(n, log(div2(a.clone(), pow2(b.clone(), a.clone())))),
+    ]),
+    ("LogNormalDistribution", [a, b]) => plus(vec![
+      neg(logs.clone()),
+      neg(div2(
+        plus(vec![
+          times2(n.clone(), square(a.clone())),
+          times(vec![int(-2), a.clone(), logs]),
+          sum_over(data, |x| square(log(x))),
+        ]),
+        times2(int(2), square(b.clone())),
+      )),
+      times2(
+        neg(n),
+        plus2(log(b.clone()), half(plus2(log(int(2)), log(pi())))),
+      ),
+    ]),
+    ("ChiSquareDistribution", [k]) => plus(vec![
+      neg(half(sum_over(data, |x| x))),
+      times2(less_one(&half(k.clone())), logs),
+      times2(
+        n,
+        minus2(
+          neg(half(times2(k.clone(), log(int(2))))),
+          call1("LogGamma", half(k.clone())),
+        ),
+      ),
+    ]),
+    ("BetaDistribution", [a, b]) => plus(vec![
+      times2(less_one(b), sum_over(data, |x| log(minus2(int(1), x)))),
+      times2(less_one(a), logs),
+      times2(neg(n), log(call("Beta", vec![a.clone(), b.clone()]))),
+    ]),
+    _ => return None,
+  })
+}
+
+fn log_likelihood(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let uneval = || unevaluated("LogLikelihood", args);
   if args.len() != 2 {
     return Ok(uneval());
@@ -14422,6 +14990,9 @@ pub fn log_likelihood_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
   };
   let n = data.len() as i128;
+  if let Some(value) = log_likelihood_on_line(dist_name, dargs, data) {
+    return eval(&value);
+  }
   // Symbolic data has to lie where the distribution does.
   if !data.iter().all(is_numeric) {
     let symbolic: Vec<&Expr> = data.iter().filter(|x| !is_numeric(x)).collect();
@@ -14564,6 +15135,10 @@ pub fn log_likelihood_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       densities.push(density);
     }
+  }
+
+  if let Some(value) = log_likelihood_of_positive(dist_name, dargs, data) {
+    return eval(&value);
   }
 
   let log_of = |e: Expr| call1("Log", e);
@@ -15373,6 +15948,55 @@ pub fn empirical_distribution_ast(
     },
     _ => return Ok(unevaluated(args)),
   };
+  // Outcomes that are no numbers stand in the canonical order.
+  if data.iter().any(|v| try_eval_to_f64(v).is_none())
+    && weights
+      .iter()
+      .all(|w| try_eval_to_f64(w).is_some_and(|w| w >= 0.0))
+  {
+    let mut entries: Vec<(Expr, Expr)> =
+      data.iter().cloned().zip(weights).collect();
+    crate::functions::list_helpers_ast::sort_by_tolerant(
+      &mut entries,
+      |a, b| {
+        crate::functions::list_helpers_ast::sorting::canonical_cmp(&a.0, &b.0)
+      },
+    );
+    let mut merged: Vec<(Expr, Expr)> = Vec::new();
+    for (value, weight) in entries {
+      match merged.last_mut() {
+        Some((v, w)) if crate::evaluator::expr_equal(v, &value) => {
+          *w = eval(&plus2(w.clone(), weight))?;
+        }
+        _ => merged.push((value, weight)),
+      }
+    }
+    let total = eval(&call(
+      "Plus",
+      merged.iter().map(|(_, w)| w.clone()).collect(),
+    ))?;
+    let (values, shares): (Vec<Expr>, Vec<Expr>) = merged.into_iter().unzip();
+    let shares = shares
+      .into_iter()
+      .map(|w| eval(&div2(w, total.clone())))
+      .collect::<Result<Vec<_>, _>>()?;
+    return Ok(call(
+      "DataDistribution",
+      vec![
+        Expr::String("Empirical".to_string()),
+        Expr::List(
+          vec![
+            Expr::List(shares.into()),
+            Expr::List(values.into()),
+            bool_expr(false),
+          ]
+          .into(),
+        ),
+        Expr::Integer(1),
+        Expr::Integer(data.len() as i128),
+      ],
+    ));
+  }
   // (numeric key for ordering, value as given, weight)
   let mut entries: Vec<(f64, Expr, Expr)> = Vec::with_capacity(data.len());
   for (value, weight) in data.iter().zip(weights) {
@@ -15980,6 +16604,8 @@ fn pdf_product_general(dargs: &[Expr], x: &Expr) -> Expr {
   }
   let mut values = Vec::new();
   let mut conds = Vec::new();
+  // Densities with a branch on either side of a point.
+  let mut two_sided: Vec<[Expr; 3]> = Vec::new();
   for (comp, v) in comps.iter().zip(vars.iter()) {
     if distribution_kind(comp).is_none() {
       return unevaluated_call();
@@ -16000,14 +16626,53 @@ fn pdf_product_general(dargs: &[Expr], x: &Expr) -> Expr {
         let [Expr::List(piece)] = pieces.as_slice() else {
           return unevaluated_call();
         };
-        if piece.len() != 2 || !matches!(&args[1], Expr::Integer(0)) {
+        if piece.len() != 2 {
           return unevaluated_call();
+        }
+        if !matches!(&args[1], Expr::Integer(0)) {
+          two_sided.push([piece[0].clone(), args[1].clone(), piece[1].clone()]);
+          continue;
         }
         values.push(piece[0].clone());
         conds.push(piece[1].clone());
       }
       _ => values.push(density),
     }
+  }
+  if !two_sided.is_empty() {
+    if !conds.is_empty() || two_sided.len() > 4 {
+      return unevaluated_call();
+    }
+    // Every choice of sides, the first component changing fastest; all on
+    // the other side is what is left.
+    let last = (1usize << two_sided.len()) - 1;
+    let mut pieces = Vec::with_capacity(last);
+    let mut default = int(0);
+    for choice in 0..=last {
+      let mut product = values.clone();
+      let mut held = Vec::with_capacity(two_sided.len());
+      for (i, [on, off, cond]) in two_sided.iter().enumerate() {
+        if choice >> i & 1 == 0 {
+          product.push(on.clone());
+          held.push(cond.clone());
+        } else {
+          product.push(off.clone());
+          held.push(call1("Not", cond.clone()));
+        }
+      }
+      let product = times(product);
+      if choice == last {
+        default = product;
+      } else if held.len() == 1 {
+        pieces.push((product, held.remove(0)));
+      } else {
+        pieces.push((product, call("And", held)));
+      }
+    }
+    return crate::evaluator::evaluate_expr_to_expr(&piecewise(
+      pieces, default,
+    ))
+    .unwrap_or_else(|_| unevaluated_call());
   }
   let Ok(value) = crate::evaluator::evaluate_expr_to_expr(&times(values))
   else {
@@ -17284,8 +17949,7 @@ pub fn rice_mean_variance(
       }
     };
     let sum = plus(vec![sum_term(qd + pn, 0), sum_term(pn, 1)]);
-    // Mean = (b/q) Sqrt[Pi/2] sum / e^(k/2), assembled raw so the
-    // factored sum is not re-canonicalized
+    // Mean = (b/q) Sqrt[Pi/2] sum / e^(k/2)
     let r = eval(&div2(b.clone(), int(qd)))?;
     let (rn, rd) = match &r {
       Expr::Integer(v) => (*v, 1i128),
@@ -17310,27 +17974,17 @@ pub fn rice_mean_variance(
     } else {
       eval(&times2(int(rd), e_half))?
     };
-    // Single-factor denominators print without parentheses
-    let den_str = expr_to_string(&denominator);
-    let den_str = if den_str.contains('*') {
-      format!("({den_str})")
-    } else {
-      den_str
-    };
-    let mean =
-      Expr::Raw(format!("({})/{}", expr_to_string(&numerator), den_str));
+    let mean = eval(&div2(numerator, denominator))?;
     // Var = base - Pi sum^2 / (q^2 2 e^k / b^2)
     let base = eval(&plus2(square(a), times2(int(2), square(b))))?;
     let denom = eval(&div2(
       times2(int(2 * qd * qd), pow2(e(), k.clone())),
       square(b),
     ))?;
-    let var = Expr::Raw(format!(
-      "{} - (Pi*({})^2)/({})",
-      expr_to_string(&base),
-      expr_to_string(&sum),
-      expr_to_string(&denom)
-    ));
+    let var = eval(&minus2(
+      base,
+      div2(times2(const_expr("Pi"), pow2(sum, int(2))), denom),
+    ))?;
     return Ok((mean, var));
   }
   // Symbolic: LaguerreL[1/2, -a^2/(2 b^2)]
@@ -17957,6 +18611,27 @@ fn triangular_params(
   Ok(Some((a, b, c)))
 }
 
+/// Where the peak `c` of a triangle over `a` to `b` is: at its lower end
+/// (`Less`), at its upper end (`Greater`) or in between.
+fn triangular_peak(a: &Expr, b: &Expr, c: &Expr) -> std::cmp::Ordering {
+  use crate::evaluator::pattern_matching::expr_equal;
+  if expr_equal(a, c) {
+    std::cmp::Ordering::Less
+  } else if expr_equal(b, c) {
+    std::cmp::Ordering::Greater
+  } else {
+    std::cmp::Ordering::Equal
+  }
+}
+
+/// The scale `num/den` of a side of a triangle, 0 for a side without width.
+fn triangular_scale(num: Expr, den: &Expr) -> Result<Expr, InterpreterError> {
+  if matches!(eval(den)?, Expr::Integer(0)) {
+    return Ok(int(0));
+  }
+  eval(&div2(num, den.clone()))
+}
+
 /// PDF[TriangularDistribution[{a, b}, c], x]: rising piece
 /// 2(x-a)/((b-a)(c-a)) on a <= x <= c and falling piece
 /// 2(b-x)/((b-a)(b-c)) on c < x <= b, with the numeric coefficient
@@ -17976,20 +18651,20 @@ fn pdf_triangular(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
     && ms_numeric(&c).is_some();
   let (p1, p2) = if numeric {
     // Times[coef, factor] keeps the linear factor unexpanded
-    let coef1 = eval(&div2(
+    let coef1 = triangular_scale(
       int(2),
-      times2(
+      &times2(
         plus2(b.clone(), times2(int(-1), a.clone())),
         plus2(c.clone(), times2(int(-1), a.clone())),
       ),
-    ))?;
-    let coef2 = eval(&div2(
+    )?;
+    let coef2 = triangular_scale(
       int(2),
-      times2(
+      &times2(
         plus2(b.clone(), times2(int(-1), a.clone())),
         plus2(b.clone(), times2(int(-1), c.clone())),
       ),
-    ))?;
+    )?;
     (
       eval(&times(vec![coef1, diff_xa]))?,
       eval(&times(vec![coef2, diff_bx]))?,
@@ -18020,10 +18695,10 @@ fn pdf_triangular(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
     if !numeric {
       return Ok(unevaluated(dargs, x));
     }
-    if xv >= av && xv <= cv {
+    if xv >= av && xv <= cv && cv > av {
       return eval(&p1);
     }
-    if xv > cv && xv <= bv {
+    if xv >= cv && xv <= bv {
       return eval(&p2);
     }
     return Ok(int(0));
@@ -18031,15 +18706,28 @@ fn pdf_triangular(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   if !matches!(&x, Expr::Identifier(_)) {
     return Ok(unevaluated(dargs, x));
   }
-  let cond1 = comparison3(
-    a,
-    ComparisonOp::LessEqual,
-    x.clone(),
-    ComparisonOp::LessEqual,
-    c.clone(),
-  );
-  let cond2 = comparison3(c, ComparisonOp::Less, x, ComparisonOp::LessEqual, b);
-  Ok(piecewise(vec![(p1, cond1), (p2, cond2)], int(0)))
+  let within = |low: &Expr, from, high: &Expr| {
+    comparison3(
+      low.clone(),
+      from,
+      x.clone(),
+      ComparisonOp::LessEqual,
+      high.clone(),
+    )
+  };
+  let pieces = match triangular_peak(&a, &b, &c) {
+    std::cmp::Ordering::Less => {
+      vec![(p2, within(&a, ComparisonOp::LessEqual, &b))]
+    }
+    std::cmp::Ordering::Greater => {
+      vec![(p1, within(&a, ComparisonOp::LessEqual, &b))]
+    }
+    std::cmp::Ordering::Equal => vec![
+      (p1, within(&a, ComparisonOp::LessEqual, &c)),
+      (p2, within(&c, ComparisonOp::Less, &b)),
+    ],
+  };
+  Ok(piecewise(pieces, int(0)))
 }
 
 /// CDF[TriangularDistribution[{a, b}, c], x] with the quadratic pieces
@@ -18057,20 +18745,20 @@ fn cdf_triangular(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
     && ms_numeric(&b).is_some()
     && ms_numeric(&c).is_some();
   let (p1, p2) = if numeric {
-    let coef1 = eval(&div2(
+    let coef1 = triangular_scale(
       int(1),
-      times2(
+      &times2(
         plus2(b.clone(), times2(int(-1), a.clone())),
         plus2(c.clone(), times2(int(-1), a.clone())),
       ),
-    ))?;
-    let coef2 = eval(&div2(
+    )?;
+    let coef2 = triangular_scale(
       int(1),
-      times2(
+      &times2(
         plus2(b.clone(), times2(int(-1), a.clone())),
         plus2(b.clone(), times2(int(-1), c.clone())),
       ),
-    ))?;
+    )?;
     (
       eval(&times(vec![coef1, sq_xa]))?,
       plus(vec![
@@ -18109,7 +18797,7 @@ fn cdf_triangular(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
     if xv > bv {
       return Ok(int(1));
     }
-    if xv <= cv {
+    if xv <= cv && cv > av {
       return eval(&p1);
     }
     return eval(&p2);
@@ -18117,25 +18805,29 @@ fn cdf_triangular(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   if !matches!(&x, Expr::Identifier(_)) {
     return Ok(unevaluated(dargs, x));
   }
-  let cond1 = comparison3(
-    a,
-    ComparisonOp::LessEqual,
-    x.clone(),
-    ComparisonOp::LessEqual,
-    c.clone(),
-  );
-  let cond2 = comparison3(
-    c,
-    ComparisonOp::Less,
-    x.clone(),
-    ComparisonOp::LessEqual,
-    b.clone(),
-  );
-  let cond3 = comparison(x, ComparisonOp::Greater, b);
-  Ok(piecewise(
-    vec![(p1, cond1), (p2, cond2), (int(1), cond3)],
-    int(0),
-  ))
+  let within = |low: &Expr, from, high: &Expr| {
+    comparison3(
+      low.clone(),
+      from,
+      x.clone(),
+      ComparisonOp::LessEqual,
+      high.clone(),
+    )
+  };
+  let mut pieces = match triangular_peak(&a, &b, &c) {
+    std::cmp::Ordering::Less => {
+      vec![(p2, within(&a, ComparisonOp::LessEqual, &b))]
+    }
+    std::cmp::Ordering::Greater => {
+      vec![(p1, within(&a, ComparisonOp::LessEqual, &b))]
+    }
+    std::cmp::Ordering::Equal => vec![
+      (p1, within(&a, ComparisonOp::LessEqual, &c)),
+      (p2, within(&c, ComparisonOp::Less, &b)),
+    ],
+  };
+  pieces.push((int(1), comparison(x, ComparisonOp::Greater, b)));
+  Ok(piecewise(pieces, int(0)))
 }
 
 /// Mean (a + b + c)/3 and variance
@@ -19157,6 +19849,13 @@ fn cdf_moyal(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
     _ => return Ok(unevaluated(dargs, x)),
   };
   let body = |at: &Expr| -> Result<Expr, InterpreterError> {
+    if !matches!(&m, Expr::Integer(0)) && try_eval_to_f64(&s).is_some() {
+      let fall = div2(
+        minus2(m.clone(), at.clone()),
+        eval(&times2(int(2), s.clone()))?,
+      );
+      return Ok(call1("Erfc", div2(pow2(e(), fall), call1("Sqrt", int(2)))));
+    }
     let diff = if matches!(&m, Expr::Integer(0)) {
       at.clone()
     } else {
@@ -19738,6 +20437,15 @@ fn cdf_skew_normal(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
       ),
       int(2),
     );
+    // `T(z, 1)` is a product of normal distribution functions, which makes a
+    // square of the whole; mirrored for -1.
+    match &a {
+      Expr::Integer(1) => return eval(&pow2(phi, int(2))),
+      Expr::Integer(-1) => {
+        return eval(&minus2(int(1), pow2(minus2(int(1), phi), int(2))));
+      }
+      _ => {}
+    }
     let owen = call(
       "OwenT",
       vec![div2(minus2(at.clone(), m.clone()), s.clone()), a.clone()],

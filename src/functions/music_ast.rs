@@ -260,6 +260,16 @@ pub fn music_pitch(args: &[Expr]) -> Option<Expr> {
       let (letter, accidental, octave) = parse_pitch_spelled(name)?;
       Some(note_pitch_object(letter, accidental, octave))
     }
+    // A small negative number is an accidental, any other an octave.
+    Expr::Integer(n @ (-2 | -1)) => Some(music_assoc(
+      "MusicPitch",
+      vec![("Accidental", Expr::Integer(*n))],
+    )),
+    Expr::Integer(n) if *n < 0 => Some(music_assoc(
+      "MusicPitch",
+      vec![("Octave", Expr::Integer(*n))],
+    )),
+    Expr::Integer(n) if *n > 127 => None,
     // MIDI note number (middle C = 60): no spelling, keep the number.
     Expr::Integer(midi) => Some(midi_number_pitch(*midi)),
     // Already canonical (any association form).
@@ -615,6 +625,27 @@ fn axes_to_music_interval(dia: i128, semi: i128) -> Expr {
       ("CompoundOctaves", Expr::Integer(compound)),
     ],
   )
+}
+
+/// `MusicInterval[size]` for a number of semitones, whose fraction is given
+/// in cents.
+pub fn music_interval(size: &Expr) -> Option<Expr> {
+  if let Expr::Integer(_) = size {
+    return Some(music_assoc(
+      "MusicInterval",
+      vec![("Semitones", size.clone())],
+    ));
+  }
+  let value = crate::functions::math_ast::try_eval_to_f64(size)
+    .filter(|v| v.is_finite() && v.abs() < 1e15)?;
+  let semitones = value.trunc();
+  Some(music_assoc(
+    "MusicInterval",
+    vec![
+      ("Semitones", Expr::Integer(semitones as i128)),
+      ("CentDeviation", Expr::Real(100.0 * (value - semitones))),
+    ],
+  ))
 }
 
 /// The `(diatonic step, semitone)` span of a bare-semitone interval such as
@@ -1197,6 +1228,13 @@ fn resolve_duration_value(spec: &Expr) -> Option<Expr> {
   }
 }
 
+/// [`resolve_duration_object`] for a rest, which cannot be negative.
+pub(crate) fn resolve_rest_duration(spec: &Expr) -> Option<Expr> {
+  let negative =
+    crate::functions::math_ast::try_eval_to_f64(spec).is_some_and(|d| d < 0.0);
+  resolve_duration_object(spec).filter(|_| !negative)
+}
+
 /// The canonical `MusicDuration[<|…|>]` object for any duration specification:
 /// a bare number, a named duration string, or a `MusicDuration[…]` object in
 /// any of those forms. A named duration keeps its spelled `"Name"` alongside
@@ -1234,6 +1272,25 @@ fn resolve_duration_object(spec: &Expr) -> Option<Expr> {
 /// association form `MusicDuration[<|"Duration" -> value, …|>]`. The
 /// already-canonical association form is left untouched (`None`).
 pub fn music_duration(args: &[Expr]) -> Option<Expr> {
+  // A named duration may be multiplied.
+  if let [name @ Expr::String(_), multiplier] = args
+    && try_eval_to_f64(multiplier).is_some_and(|m| m > 0.0)
+  {
+    let Expr::FunctionCall { name: head, args } =
+      &resolve_duration_object(name)?
+    else {
+      return None;
+    };
+    let [Expr::Association(pairs)] = &args[..] else {
+      return None;
+    };
+    let mut pairs = pairs.clone();
+    pairs.insert(
+      pairs.len().min(1),
+      (Expr::String("Multiplier".to_string()), multiplier.clone()),
+    );
+    return Some(call1(head, Expr::Association(pairs)));
+  }
   let [spec] = args else {
     return None;
   };
@@ -1673,8 +1730,32 @@ pub fn music_property_access(
       _ => {}
     }
   }
+  if key != "Properties" && !MUSIC_PROPERTIES.contains(&key.as_str()) {
+    crate::emit_message(&format!(
+      "{head}::invprp: The argument {key} is not a valid property. Specify \
+       \"Properties\" to obtain a list of valid properties."
+    ));
+  }
   None
 }
+
+/// Properties some music object has, whether they are computed or not.
+const MUSIC_PROPERTIES: &[&str] = &[
+  "Accidental",
+  "CentDeviation",
+  "Duration",
+  "Frequency",
+  "Key",
+  "MIDINumber",
+  "Name",
+  "NameWithOctave",
+  "Octave",
+  "Pitch",
+  "PitchClass",
+  "Root",
+  "SoundNoteNumber",
+  "TuningStandardA",
+];
 
 /// Interpret one summand of a duration sum as `(coefficient, value)`, where the
 /// value is the summand's `MusicDuration` rhythmic value and the coefficient is
@@ -1880,7 +1961,16 @@ pub fn music_rest(args: &[Expr]) -> Option<Expr> {
   match args {
     [] => Some(music_assoc("MusicRest", vec![])),
     [spec] => {
-      let duration = resolve_duration_object(spec)?;
+      let Some(duration) = resolve_rest_duration(spec) else {
+        if !matches!(spec, Expr::Association(_)) {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "MusicRest::pvinv2: {} is not a valid value for the \"Duration\" \
+             property.",
+            &[spec],
+          ));
+        }
+        return None;
+      };
       Some(music_assoc("MusicRest", vec![("Duration", duration)]))
     }
     _ => None,

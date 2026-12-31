@@ -960,6 +960,34 @@ fn discrete_asymptotic(expr: &Expr, var: &str, goal: usize) -> Option<Expr> {
   merge_rational_exponentials(result, var)
 }
 
+/// The first `goal` terms of the power series of `expr` at Infinity.
+fn leading_term_at_infinity(
+  expr: &Expr,
+  var: &str,
+  goal: usize,
+) -> Option<Expr> {
+  if goal != 1 || crate::functions::calculus_ast::is_constant_wrt(expr, var) {
+    return None;
+  }
+  let infinity = id_expr("Infinity");
+  for order in [3i128, 8] {
+    let spec = Expr::List(
+      vec![id_expr(var), infinity.clone(), Expr::Integer(order)].into(),
+    );
+    let series = crate::evaluator::evaluate_function_call_ast(
+      "Series",
+      &[expr.clone(), spec],
+    )
+    .ok()?;
+    if let Some(term) = crate::functions::calculus_ast::leading_series_term(
+      &series, var, &infinity,
+    ) {
+      return crate::evaluator::evaluate_expr_to_expr(&term).ok();
+    }
+  }
+  None
+}
+
 /// `DiscreteAsymptotic[expr, n -> Infinity]`,
 /// `DiscreteAsymptotic[expr, n -> Infinity, SeriesTermGoal -> m]` and
 /// `DiscreteAsymptotic[expr, {n, Infinity, m}]`.
@@ -972,6 +1000,11 @@ pub fn discrete_asymptotic_ast(
   }
   let is_infinity =
     |e: &Expr| matches!(e, Expr::Identifier(s) if s == "Infinity");
+  // A number for the limit changes nothing.
+  if args.len() == 2 && crate::functions::predicate_ast::is_numeric_q(&args[1])
+  {
+    return Ok(args[0].clone());
+  }
   let positive_goal = |e: &Expr| match e {
     Expr::Integer(m) if *m >= 1 => Some(*m as usize),
     _ => None,
@@ -1019,7 +1052,8 @@ pub fn discrete_asymptotic_ast(
   // Intermediate Solve/Series steps may warn; the answer does not depend
   // on them.
   let snapshot = crate::snapshot_warnings();
-  let result = discrete_asymptotic(&args[0], &var, goal);
+  let result = discrete_asymptotic(&args[0], &var, goal)
+    .or_else(|| leading_term_at_infinity(&args[0], &var, goal));
   crate::restore_warnings(snapshot);
   match result {
     Some(r) => Ok(r),

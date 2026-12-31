@@ -2481,6 +2481,7 @@ static FUNCTIONS_WITH_OPTIONS: std::sync::LazyLock<
 /// Functions without options that still read a surplus argument as a
 /// malformed option (`nonopt`), as wolframscript does.
 const NONOPT_WITHOUT_OPTIONS: &[&str] = &[
+  "MovingMap",
   "SmoothHistogram3D",
   "SubsetPosition",
   "UnixTime",
@@ -2587,6 +2588,8 @@ fn reads_options(name: &str) -> bool {
 /// (found by calling every option-taking function in the table above with
 /// one argument too many in wolframscript).
 const COUNT_BEFORE_OPTIONS: &[&str] = &[
+  "TransitiveClosureGraph",
+  "GraphPower",
   "VertexContract",
   "ReverseGraph",
   "Cells",
@@ -3155,6 +3158,11 @@ pub(crate) fn check_arg_count_with_message(
     if n >= min && (max == usize::MAX || n <= max) {
       return None; // arg count is valid
     }
+    // The forms these evaluate to, looked at again.
+    if name == "BezierFunction" && n == 7 || name == "BSplineFunction" && n == 9
+    {
+      return None;
+    }
     max
   };
 
@@ -3223,13 +3231,45 @@ pub(crate) fn check_arg_count_with_message(
         ),
       ]));
     }
+    // Cancel goes to the terms and the bases before it looks at options.
+    if name == "Cancel" {
+      let with = |e: Expr| {
+        let mut inner = args.to_vec();
+        inner[0] = e;
+        call(name, inner)
+      };
+      if let Some((base, exponent)) =
+        crate::functions::symbolic_sums::as_power(&args[0])
+        && !crate::functions::predicate_ast::is_numeric_q(&args[0])
+      {
+        return Some(crate::evaluator::evaluate_expr_to_expr(&call(
+          "Power",
+          vec![with(base), exponent],
+        )));
+      }
+      let terms =
+        crate::functions::polynomial_ast::collect_additive_terms(&args[0]);
+      if terms.len() > 1 {
+        return Some(crate::evaluator::evaluate_expr_to_expr(&call(
+          "Plus",
+          terms.into_iter().map(with).collect(),
+        )));
+      }
+    }
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       MessagePiece::Text(format!(
         "{name}::nonopt: Options expected (instead of "
       )),
       MessagePiece::Expr(culprit),
       MessagePiece::Text(format!(") beyond position {max} in ")),
-      MessagePiece::Expr(&held),
+      // (A tree would show as its drawing.)
+      if name == "Tree" {
+        let shown: Vec<String> =
+          args.iter().map(crate::syntax::expr_to_output).collect();
+        MessagePiece::Text(format!("Tree[{}]", shown.join(", ")))
+      } else {
+        MessagePiece::Expr(&held)
+      },
       MessagePiece::Text(
         ". An option must be a rule or a list of rules.".to_string(),
       ),
@@ -3479,7 +3519,7 @@ fn machine_int_position(
     ("HankelMatrix", 1) => (1, Positive),
     ("DiagonalMatrix" | "BitShiftLeft" | "BitShiftRight", 2) => (2, Machine),
     ("PadLeft" | "PadRight", 2..=4) => (2, MachineList),
-    ("HilbertMatrix" | "IdentityMatrix", 1) => (1, Dims),
+    ("HilbertMatrix", 1) | ("IdentityMatrix", 1 | 2) => (1, Dims),
     ("FourierDCTMatrix" | "FourierDSTMatrix", 1 | 2) => (1, Arg1),
     ("HighpassFilter" | "LowpassFilter", 3) => (3, Length),
     ("ArrayPad", 2 | 3) => (2, PadAmount),
@@ -4185,7 +4225,11 @@ pub fn check_argument_kind(
         }
       }
       let a = &args[0];
-      let ok = nested_numbers(a, &real_number);
+      let ok = nested_numbers(a, &|e| {
+        real_number(e)
+          || crate::functions::predicate_ast::is_numeric_q(e)
+            && crate::functions::math_ast::try_eval_to_f64(e).is_some()
+      });
       (!ok).then(|| a.clone())
     }
     "RemoveDiacritics" | "WordFrequency" if !args.is_empty() => {
@@ -4207,6 +4251,7 @@ pub fn check_argument_kind(
     "AddSides" | "SubtractSides" | "MultiplySides" | "DivideSides"
     | "ApplySides"
       if args.len() == 2
+        || args.len() == 1 && matches!(name, "SubtractSides" | "DivideSides")
         || args.len() == 3 && name != "ApplySides" && is_option_arg(&args[2]) =>
     {
       let pos = if name == "ApplySides" { 2 } else { 1 };
@@ -4261,7 +4306,18 @@ pub fn check_argument_kind(
       .then(|| a.clone())
     }
     // A list must hold real numbers only, in a vector or a matrix.
-    "TrimmedMean" | "WinsorizedMean" if !args.is_empty() => {
+    "TrimmedMean" | "WinsorizedMean" | "TrimmedVariance"
+    | "WinsorizedVariance"
+      if !args.is_empty() =>
+    {
+      // (The rows have one length.)
+      let ragged = matches!(&args[0], Expr::List(rows)
+        if rows.iter().any(|r| matches!(r, Expr::List(_)))
+          && rows.windows(2).any(|w| match (&w[0], &w[1]) {
+            (Expr::List(a), Expr::List(b)) => a.len() != b.len(),
+            _ => true,
+          }));
+
       fn real_array(e: &Expr) -> bool {
         match e {
           Expr::List(items) => items.iter().all(real_array),
@@ -4269,7 +4325,11 @@ pub fn check_argument_kind(
         }
       }
       let a = &args[0];
-      (matches!(a, Expr::List(_)) && !real_array(a)).then(|| a.clone())
+      (ragged
+        || name.ends_with("Mean")
+          && matches!(a, Expr::List(_))
+          && !real_array(a))
+      .then(|| a.clone())
     }
     // A location is a position, a list of them, an entity or another Geo
     // object.
@@ -4988,9 +5048,30 @@ pub fn check_argument_kind(
     // Positions are an index, a list of them, a span or All.
     "SubsetMap"
       if args.len() == 3
-        && !matches!(&args[2], Expr::Integer(_) | Expr::List(_))
+        && !matches!(&args[2], Expr::List(_))
         && !matches!(&args[2], Expr::Identifier(s) if s == "All")
-        && !matches!(&args[2], Expr::FunctionCall { name, .. } if name == "Span") =>
+        && !matches!(&args[2], Expr::FunctionCall { name, .. } if name == "Span")
+        || args.len() == 3
+          && matches!(&args[2], Expr::List(_))
+          && matches!(&args[1], Expr::Integer(_) | Expr::FunctionCall { .. })
+          && !matches!(&args[1], Expr::FunctionCall { name, .. }
+            if name != "Span")
+        || args.len() == 3
+          && matches!(&args[1], Expr::List(_))
+          && matches!(&args[2], Expr::List(positions) if positions.iter().any(
+            |p| !matches!(p, Expr::Integer(_))
+              && !matches!((p, &args[1]), (Expr::List(place), Expr::List(items))
+                if place.iter().enumerate().all(|(level, i)| match i {
+                  Expr::Integer(i) if level == 0 => {
+                    i.unsigned_abs() <= items.len() as u128
+                  }
+                  Expr::Real(_) => false,
+                  _ => true,
+                }))
+              && !matches!(p, Expr::Identifier(s) if s == "All")
+              && !matches!(p, Expr::FunctionCall { name, .. }
+                if name == "Span" || name == "Key"),
+          )) =>
     {
       return {
         crate::emit_message(&crate::syntax::format_message_pieces(&[
@@ -5359,9 +5440,13 @@ pub fn check_argument_kind(
       .then(|| args[0].clone())
     }
     "ComposeSeries" if args.len() >= 2 => {
-      (!matches!(&args[0], Expr::FunctionCall { name, .. }
-        if name == "SeriesData"))
-      .then(|| args[0].clone())
+      args
+        .iter()
+        .find(|a| {
+          !matches!(a, Expr::FunctionCall { name, .. }
+            if name == "SeriesData")
+        })
+        .cloned()
     }
     // ScalingTransform[s, v, p] scales by s along the vector v.
     "ScalingTransform" if args.len() == 3 => {
@@ -5598,7 +5683,7 @@ pub fn check_argument_kind(
     "RotationMatrix" if args.len() == 2 => {
       let axis = &args[1];
       let plane = matches!(axis, Expr::List(p)
-        if p.len() == 2 && p.iter().all(is_list));
+        if p.len() == 2 && p.iter().any(is_list));
       (!plane && matches!(axis, Expr::List(v) if v.len() != 3))
         .then(|| axis.clone())
     }
@@ -5617,8 +5702,9 @@ pub fn check_argument_kind(
           && !is_option_arg(o)
       });
       orientation.cloned().or_else(|| {
-        crate::functions::list_helpers_ast::sorting::is_atomic_arg(&args[0])
-          .then(|| args[0].clone())
+        (crate::functions::list_helpers_ast::sorting::is_atomic_arg(&args[0])
+          || matches!(&args[0], Expr::List(items) if items.len() < 2))
+        .then(|| args[0].clone())
       })
     }
     "Inpaint" if args.len() == 2 => {
@@ -5947,9 +6033,12 @@ pub fn check_argument_kind(
       (!matches!(&args[0], Expr::String(_) | Expr::List(_)))
         .then(|| args[0].clone())
     }
-    // The two words compared are strings.
+    // The two words compared are strings (or Null, which equals itself).
     "AlphabeticOrder"
       if args.len() >= 2
+        && !args[..2]
+          .iter()
+          .all(|a| matches!(a, Expr::Identifier(s) if s == "Null"))
         && let Some(word) =
           args[..2].iter().find(|a| !matches!(a, Expr::String(_))) =>
     {
@@ -6043,6 +6132,7 @@ pub fn check_argument_kind(
     // An arity is a count or a list of counts.
     // An arity is a count or a list of positions.
     "Curry" if args.len() == 2 => (!matches!(&args[1], Expr::Integer(_))
+      && !crate::functions::calculus_ast::is_infinity(&args[1])
       && !matches!(&args[1], Expr::List(items)
         if items.iter().all(|i| matches!(i, Expr::Integer(n) if *n > 0))))
     .then(|| args[1].clone()),
@@ -6170,12 +6260,12 @@ pub fn check_argument_kind(
         && !crate::functions::predicate_ast::is_numeric_q(a))
       .then(|| a.clone())
     }
-    // A single argument is a matrix, or no vector of five or fewer.
+    // A single argument is a matrix, or no vector of fewer than five.
     "HoeffdingD" if args.len() == 1 => {
       let a = &args[0];
       let short = match a {
         Expr::List(items) => {
-          items.len() <= 5 && !items.iter().any(|i| matches!(i, Expr::List(_)))
+          items.len() < 5 && !items.iter().any(|i| matches!(i, Expr::List(_)))
         }
         _ => true,
       };
@@ -6496,7 +6586,8 @@ pub fn check_argument_kind(
         " is not a valid dataset or list of datasets.".to_string(),
       ),
     ],
-    "TrimmedMean" | "WinsorizedMean" => vec![
+    "TrimmedMean" | "WinsorizedMean" | "TrimmedVariance"
+    | "WinsorizedVariance" => vec![
       MessagePiece::Text(format!("{name}::arg1: The first argument ")),
       MessagePiece::Expr(&bad),
       MessagePiece::Text(

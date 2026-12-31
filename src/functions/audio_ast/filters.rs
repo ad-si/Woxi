@@ -58,9 +58,30 @@ fn rows_to_expr(rows: Vec<Vec<f64>>, is_2d: bool) -> Expr {
 // WienerFilter
 // ---------------------------------------------------------------------------
 
-/// Local means and variances over a clipped neighborhood of radius `r`
-/// around each element of a matrix (square neighborhood for 2D input,
-/// pass the data as one row for 1D).
+/// The indices within `radius` of `center` in a row of `len` elements that
+/// goes on with its ends, each with how often it occurs.
+fn clamped_window(
+  center: usize,
+  radius: usize,
+  len: usize,
+) -> impl Iterator<Item = (usize, f64)> {
+  let low = center.saturating_sub(radius);
+  let high = (center + radius).min(len - 1);
+  (low..=high).map(move |i| {
+    let mut times = 1;
+    if i == 0 {
+      times += radius.saturating_sub(center);
+    }
+    if i == len - 1 {
+      times += (center + radius).saturating_sub(len - 1);
+    }
+    (i, times as f64)
+  })
+}
+
+/// Local means and variances over a neighborhood of radius `r` around each
+/// element of a matrix whose borders are repeated outside (square
+/// neighborhood for 2D input, pass the data as one row for 1D).
 fn local_stats(
   rows: &[Vec<f64>],
   ry: usize,
@@ -72,17 +93,15 @@ fn local_stats(
   let mut vars = vec![vec![0.0; w]; h];
   for y in 0..h {
     for x in 0..w {
-      let y0 = y.saturating_sub(ry);
-      let y1 = (y + ry + 1).min(h);
-      let x0 = x.saturating_sub(rx);
-      let x1 = (x + rx + 1).min(w);
-      let count = ((y1 - y0) * (x1 - x0)) as f64;
+      let count = ((2 * ry + 1) * (2 * rx + 1)) as f64;
       let mut sum = 0.0;
       let mut sum_sq = 0.0;
-      for row in rows.iter().take(y1).skip(y0) {
-        for v in row.iter().take(x1).skip(x0) {
-          sum += v;
-          sum_sq += v * v;
+      for (j, times_y) in clamped_window(y, ry, h) {
+        for (i, times_x) in clamped_window(x, rx, w) {
+          let v = rows[j][i];
+          let weight = times_y * times_x;
+          sum += weight * v;
+          sum_sq += weight * v * v;
         }
       }
       let mean = sum / count;
@@ -118,7 +137,9 @@ fn wiener_rows(
         .map(|(x, &v)| {
           let var = vars[y][x];
           if var > 0.0 {
-            means[y][x] + ((var - noise).max(0.0) / var) * (v - means[y][x])
+            means[y][x]
+              + ((var - noise).max(0.0) / (var + f64::EPSILON.sqrt()))
+                * (v - means[y][x])
           } else {
             means[y][x]
           }

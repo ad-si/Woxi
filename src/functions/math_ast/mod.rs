@@ -16,6 +16,7 @@ use num_bigint::{BigInt, Sign};
 
 mod airy;
 mod arithmetic;
+
 pub(crate) mod bessel;
 pub(crate) mod bessel_bigfloat;
 pub(crate) mod bigfloat_fast;
@@ -63,6 +64,7 @@ mod random;
 mod statistics;
 pub mod symbolic_quantiles;
 mod triangles;
+pub(crate) mod trig_powers;
 mod trigonometric;
 mod weierstrass;
 mod weierstrass_lattice;

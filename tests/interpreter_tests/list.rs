@@ -14369,12 +14369,12 @@ mod array_filter {
     );
   }
 
-  // A list-valued radius is left unevaluated.
+  // A list gives the radius of each dimension.
   #[test]
-  fn list_radius_unevaluated() {
+  fn list_radius() {
     assert_eq!(
       interpret("ArrayFilter[Mean, {1, 2, 3, 4}, {1}]").unwrap(),
-      "ArrayFilter[Mean, {1, 2, 3, 4}, {1}]"
+      "{4/3, 2, 3, 11/3}"
     );
   }
 }

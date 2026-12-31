@@ -1504,7 +1504,7 @@ fn rad_scale(p: &RadPoly, c: Rat) -> RadPoly {
 /// None when b cannot be fully factored quickly (then the radical is left
 /// to the generic machinery — a partially reduced base could make x^q - m
 /// reducible and the characteristic polynomial no longer a pure power).
-fn perfect_power_root(b: i128) -> Option<(i128, i128)> {
+pub(super) fn perfect_power_root(b: i128) -> Option<(i128, i128)> {
   let mut n = b;
   let mut factors: Vec<(i128, i128)> = Vec::new();
   let mut d = 2i128;

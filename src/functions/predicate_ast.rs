@@ -489,8 +489,10 @@ pub fn string_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn is_atomic_object(expr: &Expr) -> bool {
   matches!(expr, Expr::FunctionCall { name, .. }
     if name == "ByteArray"
-      || name == "NumericArray"
       || name == "SparseArray")
+    // (Without a type it holds no valid data.)
+    || matches!(expr, Expr::FunctionCall { name, args }
+      if name == "NumericArray" && args.len() == 2)
     || crate::functions::linear_algebra_ast::is_structured_matrix(expr)
     || is_fully_atomic_object(expr)
     || crate::functions::boolean_ast::bdd_from_object(expr).is_some()
@@ -962,6 +964,31 @@ fn is_nonnegative_abs_form(expr: &Expr) -> bool {
   has_abs
 }
 
+/// The undecided sign test `name[product]`: the numbers of a product leave
+/// nothing but their sign, so `Positive[-3 x]` is `Positive[-x]`.
+fn sign_test_of_symbols(name: &str, product: &Expr) -> Expr {
+  let (numbers, symbols): (Vec<Expr>, Vec<Expr>) =
+    super::polynomial_ast::collect_multiplicative_factors(product)
+      .into_iter()
+      .partition(is_numeric_q);
+  let kept = || call1(name, product.clone());
+  if numbers.is_empty() || symbols.is_empty() {
+    return kept();
+  }
+  let value = numbers
+    .iter()
+    .map(super::math_ast::try_eval_to_f64)
+    .try_fold(1.0, |product, factor| Some(product * factor?));
+  let mut rest = match value {
+    Some(v) if v > 0.0 => vec![],
+    Some(v) if v < 0.0 => vec![Expr::Integer(-1)],
+    _ => return kept(),
+  };
+  rest.extend(symbols);
+  crate::evaluator::evaluate_expr_to_expr(&times(rest))
+    .map_or_else(|_| kept(), |e| call1(name, e))
+}
+
 /// Positive[x] - Tests if x is a positive number
 pub fn positive_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
@@ -983,7 +1010,7 @@ pub fn positive_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(b) = sign_via_numeric(&args[0], |f| f > 0.0) {
     return Ok(bool_expr(b));
   }
-  Ok(unevaluated("Positive", args))
+  Ok(sign_test_of_symbols("Positive", &args[0]))
 }
 
 /// Negative[x] - Tests if x is a negative number
@@ -1010,7 +1037,7 @@ pub fn negative_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(b) = sign_via_numeric(&args[0], |f| f < 0.0) {
     return Ok(bool_expr(b));
   }
-  Ok(unevaluated("Negative", args))
+  Ok(sign_test_of_symbols("Negative", &args[0]))
 }
 
 /// NonPositive[x] - Tests if x is <= 0
@@ -1039,7 +1066,7 @@ pub fn non_positive_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(b) = sign_via_numeric(&args[0], |f| f <= 0.0) {
     return Ok(bool_expr(b));
   }
-  Ok(unevaluated("NonPositive", args))
+  Ok(sign_test_of_symbols("NonPositive", &args[0]))
 }
 
 /// NonNegative[x] - Tests if x is >= 0
@@ -1072,7 +1099,7 @@ pub fn non_negative_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(b) = sign_via_numeric(&args[0], |f| f >= 0.0) {
     return Ok(bool_expr(b));
   }
-  Ok(unevaluated("NonNegative", args))
+  Ok(sign_test_of_symbols("NonNegative", &args[0]))
 }
 
 fn is_zero(expr: &Expr) -> bool {
@@ -1283,6 +1310,13 @@ pub fn prime_power_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         " in PrimePowerQ is not an exact number.",
       ));
       return Ok(unevaluated("PrimePowerQ", args));
+    }
+    // The reciprocal of a prime power is one as well.
+    Expr::FunctionCall { name, args: parts }
+      if name == "Rational"
+        && matches!(parts.first(), Some(Expr::Integer(1 | -1))) =>
+    {
+      return prime_power_q_ast(&parts[1..]);
     }
     // A Gaussian integer is tested over the Gaussian integers.
     other if is_complex_number(other) => {
@@ -2088,6 +2122,23 @@ fn multivariate_square_free_q(
   Ok(Some(matches!(&free, Expr::Identifier(t) if t == "True")))
 }
 
+/// Whether a factor of a term of `e` is a negative power of something that
+/// is no number.
+fn has_symbolic_denominator(e: &Expr) -> bool {
+  use crate::functions::polynomial_ast::{
+    collect_additive_terms, collect_multiplicative_factors,
+  };
+  collect_additive_terms(e).iter().any(|term| {
+    collect_multiplicative_factors(term).iter().any(|factor| {
+      crate::functions::symbolic_sums::as_power(factor).is_some_and(
+        |(base, exponent)| {
+          matches!(exponent, Expr::Integer(n) if n < 0) && !is_numeric_q(&base)
+        },
+      )
+    })
+  })
+}
+
 pub fn square_free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(
@@ -2107,10 +2158,21 @@ pub fn square_free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Ok(unevaluated("SquareFreeQ", args))
       }
     }
+    // A complex number that is no Gaussian integer is not either.
+    e if is_complex_number(e)
+      && !matches!(
+        crate::functions::math_ast::try_extract_complex_exact(e),
+        Some(((_, 1), (_, 1)))
+      ) =>
+    {
+      Ok(bool_expr(false))
+    }
     // An explicit real number is never square-free (SquareFreeQ[5.0] -> False).
     Expr::Real(_) => Ok(bool_expr(false)),
     // A string is an atom with no square factor, like a symbol.
     Expr::String(_) => Ok(bool_expr(true)),
+    // What has a variable in a denominator is no polynomial.
+    e if has_symbolic_denominator(e) => Ok(bool_expr(false)),
     Expr::BigInteger(n) => {
       use num_traits::Zero;
       let mut num = if n < &BigInt::from(0) {
@@ -2718,6 +2780,13 @@ pub fn length_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::List(items) => items.len() as i128,
     Expr::Association(items) => items.len() as i128,
     Expr::FunctionCall { name, .. } if name == "Rational" => 0,
+    Expr::FunctionCall { name, args }
+      if name == "NumericArray"
+        && args.len() == 1
+        && matches!(args[0], Expr::List(_)) =>
+    {
+      1
+    }
     // ByteArray["base64"] — length is number of bytes
     Expr::FunctionCall { name, args }
       if name == "ByteArray" && args.len() == 1 =>
@@ -2730,7 +2799,9 @@ pub fn length_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         } else {
           1
         }
-      } else if let Expr::List(items) = &args[0] {
+      } else if let Expr::List(items) = &args[0]
+        && items.iter().all(|e| matches!(e, Expr::Integer(0..=255)))
+      {
         items.len() as i128
       } else {
         1
@@ -2929,6 +3000,14 @@ pub fn leaf_count_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
   fn count_leaves(expr: &Expr, heads: bool) -> i128 {
+    // (A `ByteArray` of something else than bytes is an ordinary call.)
+    if let Expr::FunctionCall { name, args } = expr
+      && name == "ByteArray"
+      && !matches!(args.first(), Some(Expr::List(_) | Expr::String(_)))
+    {
+      return heads as i128
+        + args.iter().map(|a| count_leaves(a, heads)).sum::<i128>();
+    }
     // A packed array object, a tree or a dataset is a single leaf.
     if is_atomic_traversal_object(expr) {
       return 1;
@@ -3999,7 +4078,13 @@ pub fn option_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   fn is_option(expr: &Expr) -> bool {
     match expr {
-      Expr::Rule { .. } | Expr::RuleDelayed { .. } => true,
+      // An option is named by a symbol or a string.
+      Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+        matches!(
+          pattern.as_ref(),
+          Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_)
+        )
+      }
       Expr::List(items) => items.iter().all(is_option),
       _ => false,
     }

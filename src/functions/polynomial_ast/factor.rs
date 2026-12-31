@@ -42,7 +42,65 @@ fn unknown_option_fallback(head: &str, args: &[Expr]) -> Expr {
 }
 
 pub fn factor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  canonical_factored_result(factor_ast_impl(args)?)
+  if let [e] = args
+    && let Some(factored) =
+      super::real_powers::with_real_powers_as_symbols(e, |e| {
+        factor_ast(std::slice::from_ref(e))
+      })
+  {
+    return factored;
+  }
+  if let [e] = args
+    && !matches!(e, Expr::List(_))
+    && let Some(factored) =
+      super::reciprocal_functions::with_reciprocals_as_powers(e, |e| {
+        factor_ast(std::slice::from_ref(e))
+      })
+  {
+    return factored;
+  }
+  if let [e] = args
+    && let Some(product) =
+      super::machine_fractions::machine_factors(e, |base| {
+        factor_ast(std::slice::from_ref(base))
+      })?
+  {
+    return Ok(product);
+  }
+  canonical_factored_result(without_leading_sign(factor_ast_impl(args)?))
+}
+
+/// `-(I - 2 x) (x - y)` as `(-I + 2 x) (x - y)`: a sum that is a complex
+/// number less other terms takes the sign in front of the product.
+fn without_leading_sign(product: Expr) -> Expr {
+  let mut factors = collect_multiplicative_factors(&product);
+  let Some(sign) = factors.iter().position(|f| matches!(f, Expr::Integer(-1)))
+  else {
+    return product;
+  };
+  let less = |f: &Expr| {
+    let terms = collect_additive_terms(f);
+    let (numbers, others): (Vec<&Expr>, Vec<&Expr>) = terms
+      .iter()
+      .partition(|t| crate::functions::math_ast::has_nonreal_numeric_value(t));
+    numbers.len() == 1
+      && !others.is_empty()
+      && others
+        .iter()
+        .all(|t| crate::functions::math_ast::strip_negation(t).is_some())
+  };
+  let Some(sum) = factors.iter().position(less) else {
+    return product;
+  };
+  factors[sum] = crate::helpers::plus(
+    collect_additive_terms(&factors[sum])
+      .iter()
+      .map(|t| crate::helpers::neg(t.clone()))
+      .collect(),
+  );
+  factors.remove(sign);
+  crate::evaluator::evaluate_expr_to_expr(&crate::helpers::times(factors))
+    .unwrap_or(product)
 }
 
 /// A polynomial in named constants alone, such as `E + E^2` or
@@ -1241,6 +1299,9 @@ fn factor_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() == 2
     && let Some(d) = quadratic_extension_option(&args[1])
   {
+    if crate::functions::math_ast::expr_to_rational(&args[0]).is_some() {
+      return Ok(args[0].clone());
+    }
     let Some((constants, factors)) =
       quadratic_extension_factor_list(&args[0], d)?
     else {
@@ -2797,6 +2858,13 @@ pub fn irreducible_polynomial_q_ast(
     ));
   }
 
+  // Sums of powers with machine numbers do not factor.
+  if super::real_powers::has_real_powers(&args[0])
+    && collect_additive_terms(&args[0]).len() > 1
+  {
+    return Ok(bool_expr(true));
+  }
+
   if has_non_polynomial_power(&args[0]) {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "IrreduciblePolynomialQ::poly: ",
@@ -3662,6 +3730,8 @@ fn extract_non_numeric_factors(term: &Expr) -> Vec<Expr> {
 /// multiplicity and re-expand each multiplicity group, so only repeated
 /// factors stay split out — a^2 + 2ab + b^2 → (a + b)^2, while the
 /// square-free a^2 + 3ab + 2b^2 stays expanded (matching wolframscript).
+/// The content in every variable comes out before, so only factors in the
+/// same variables stay together: 1 + a + b + a b → (1 + a) (1 + b).
 fn multivariate_square_free(
   original: &Expr,
   expanded: &Expr,
@@ -3680,7 +3750,8 @@ fn multivariate_square_free(
   // (-1+x)^2*(1+x)^2 becomes (-1+x^2)^2 without disturbing the order of
   // the remaining factors.
   let mut out: Vec<Option<Expr>> = Vec::new();
-  let mut groups: Vec<(i128, usize, Vec<Expr>)> = Vec::new();
+  type Group = (i128, usize, Vec<Expr>, std::collections::BTreeSet<String>);
+  let mut groups: Vec<Group> = Vec::new();
   let mut any_repeat = false;
   // A bare negation is not content: FactorSquareFree[-x - y] stays
   // -x - y. Only numeric/monomial factors (or repeats) commit a rebuild.
@@ -3771,11 +3842,18 @@ fn multivariate_square_free(
       }));
       continue;
     }
-    if let Some(entry) = groups.iter_mut().find(|(e, _, _)| *e == exp) {
+    let mut symbols = std::collections::HashSet::new();
+    super::simplify::collect_variables(&base, &mut symbols);
+    let symbols: std::collections::BTreeSet<String> =
+      symbols.into_iter().collect();
+    if let Some(entry) = groups
+      .iter_mut()
+      .find(|(e, _, _, among)| *e == exp && *among == symbols)
+    {
       entry.2.push(base);
     } else {
       out.push(None);
-      groups.push((exp, out.len() - 1, vec![base]));
+      groups.push((exp, out.len() - 1, vec![base], symbols));
     }
   }
 
@@ -3783,11 +3861,11 @@ fn multivariate_square_free(
   // the input is square-free with unit content: return it untouched
   // (not the re-expanded form, whose term order may differ) rather than
   // exposing the full factorization.
-  if !any_repeat && !any_content {
+  if !any_repeat && !any_content && groups.len() < 2 {
     return Ok(original.clone());
   }
 
-  for (e, slot, bases) in groups {
+  for (e, slot, bases, _) in groups {
     let prod = if bases.len() == 1 {
       bases.into_iter().next().unwrap()
     } else {
@@ -4188,6 +4266,30 @@ pub fn factor_square_free_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       factor_square_free_ast(&[denominator])?,
     ));
   }
+  // With machine numbers it is Factor's own numerical factorization where
+  // roots repeat; other polynomials only lose their leading coefficient.
+  if let [e] = args
+    && !matches!(e, Expr::List(_))
+    && crate::syntax::contains_inexact(e)
+  {
+    if let Some(product) =
+      super::machine_fractions::machine_factors(e, |base| {
+        factor_square_free_ast(std::slice::from_ref(base))
+      })?
+    {
+      return Ok(product);
+    }
+    let factored = factor_ast(args)?;
+    let repeats = collect_multiplicative_factors(&factored).iter().any(|f| {
+      crate::functions::symbolic_sums::as_power(f).is_some()
+        || matches!(f, Expr::Identifier(_))
+    });
+    return Ok(if repeats {
+      factored
+    } else {
+      super::machine_fractions::machine_monic(e).unwrap_or(factored)
+    });
+  }
   // Monomial factors take their canonical position against sum factors
   // (x*(-5 + 3*x), not (-5 + 3*x)*x), exactly like factor_ast.
   let result = factor_square_free_ast_impl(args)?;
@@ -4508,6 +4610,13 @@ pub fn factor_square_free_list_ast(
   if crate::functions::predicate_ast::is_complex_number(&args[0]) {
     let factor = vec![args[0].clone(), Expr::Integer(1)];
     return Ok(Expr::List(vec![Expr::List(factor.into())].into()));
+  }
+  // An association is a factor of its own.
+  if matches!(&args[0], Expr::Association(_)) {
+    let pair = |e: Expr| Expr::List(vec![e, Expr::Integer(1)].into());
+    return Ok(Expr::List(
+      vec![pair(Expr::Integer(1)), pair(args[0].clone())].into(),
+    ));
   }
 
   if square_free_fraction(&args[0])?.is_some() {

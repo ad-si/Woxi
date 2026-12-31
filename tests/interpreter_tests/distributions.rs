@@ -238,14 +238,10 @@ mod hypoexponential_distribution {
   }
 
   #[test]
-  fn median_rates_without_log2_root_stays_symbolic() {
-    // For {3, 4} the CDF at Log[2] is 5/16 ≠ 1/2, so we don't have a
-    // closed form here; Woxi leaves it unevaluated.
-    let result =
-      interpret("Median[HypoexponentialDistribution[{3, 4}]]").unwrap();
-    assert!(
-      result.contains("Median"),
-      "expected unevaluated, got {result}"
+  fn median_rates_without_log2_root() {
+    assert_eq!(
+      interpret("Median[HypoexponentialDistribution[{3, 4}]]").unwrap(),
+      "Log[Root[6 - 8*#1 + #1^4 & , 2, 0]]"
     );
   }
 }
@@ -3238,10 +3234,10 @@ mod empirical_distribution {
   }
 
   #[test]
-  fn symbolic_data_stays_unevaluated() {
+  fn symbolic_data() {
     assert_eq!(
       interpret("EmpiricalDistribution[{x, y}]").unwrap(),
-      "EmpiricalDistribution[{x, y}]"
+      "DataDistribution[Empirical, {{1/2, 1/2}, {x, y}, False}, 1, 2]"
     );
   }
 

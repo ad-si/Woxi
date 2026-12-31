@@ -1380,126 +1380,88 @@ pub fn rat_reduce_bigint(n: &BigInt, d: &BigInt) -> (BigInt, BigInt) {
   if d.is_negative() { (-n, -d) } else { (n, d) }
 }
 
-/// Primes up to here are stripped by trial division before anything more
-/// expensive is tried.
-const SQUARE_FACTOR_TRIAL_BOUND: u64 = 100_000;
+/// Radicands are split by the primes up to here; what is left of them is
+/// only looked at for being a perfect power.
+const RADICAND_TRIAL_BOUND: u32 = 1 << 16;
 
-/// Past this size the leftover cofactor is left inside the radical rather
-/// than handed to the general factorizer: the work Pollard's rho needs grows
-/// as the fourth root of the number, so a bound keeps a stray big radicand
-/// from stalling an evaluation.
-const SQUARE_FACTOR_FACTORIZE_BITS: u64 = 80;
-
-/// Extract the largest perfect-square factor from a positive integer:
-/// returns `(outside, inside)` with `n == outside^2 * inside`, so
-/// `Sqrt[n] = outside * Sqrt[inside]`. Small primes come out by trial
-/// division, and whatever survives is factored properly, so a square factor
-/// too large to reach by trial division (`100003^2 * 115` →
-/// `100003 * Sqrt[115]`) still comes out. Only a cofactor past
-/// [`SQUARE_FACTOR_FACTORIZE_BITS`] stays in `inside` unexamined.
+/// The factors `(b, k)` of a positive integer as far as wolframscript takes
+/// a radicand apart: its primes below [`RADICAND_TRIAL_BOUND`], and a last
+/// one for the rest, written as the highest power it is.
 ///
-/// This is the one place a radical is reduced. Every caller — `Sqrt` of an
-/// integer, of a rational, and the `c * Sqrt[r]` merge in `times_ast` —
-/// goes through it, so they always agree on how far a radical reduces.
-/// While they disagreed the merge rewrote a radical that `Sqrt` promptly
-/// reduced further, and the two rewrote each other forever.
+/// This is the one place a radical is reduced. Every caller goes through it,
+/// so they always agree on how far a radical reduces. While they disagreed
+/// one rewrote a radical that another promptly reduced further, and the two
+/// rewrote each other forever.
+pub fn radicand_factors(n: &BigInt) -> Vec<(BigInt, u32)> {
+  static PRIMES: std::sync::LazyLock<Vec<u32>> =
+    std::sync::LazyLock::new(|| {
+      let bound = RADICAND_TRIAL_BOUND as usize;
+      let mut composite = vec![false; bound + 1];
+      let mut primes = Vec::new();
+      for f in 2..=bound {
+        if composite[f] {
+          continue;
+        }
+        primes.push(f as u32);
+        for multiple in (f * f..=bound).step_by(f) {
+          composite[multiple] = true;
+        }
+      }
+      primes
+    });
+  let mut factors = Vec::new();
+  let mut rest = n.clone();
+  let mut small = rest.to_u64();
+  for &prime in PRIMES.iter() {
+    if small.is_some_and(|r| u64::from(prime) * u64::from(prime) > r) {
+      break;
+    }
+    let mut count = 0;
+    while match small {
+      Some(r) => r % u64::from(prime) == 0,
+      None => (&rest % prime).is_zero(),
+    } {
+      if let Some(r) = &mut small {
+        *r /= u64::from(prime);
+      } else {
+        rest /= prime;
+        small = rest.to_u64();
+      }
+      count += 1;
+    }
+    if count > 0 {
+      factors.push((BigInt::from(prime), count));
+    }
+  }
+  let rest = small.map_or(rest, BigInt::from);
+  if rest > BigInt::from(1) {
+    // No factor below 2^16 is left, so the exponent is below bits/16.
+    let highest = (rest.bits() / 16) as u32;
+    let power = (2..=highest).rev().find_map(|k| {
+      let root = rest.nth_root(k);
+      (root.pow(k) == rest).then_some((root, k))
+    });
+    factors.push(power.unwrap_or((rest, 1)));
+  }
+  factors
+}
+
+/// Extract the perfect-square factor from a positive integer: returns
+/// `(outside, inside)` with `n == outside^2 * inside`, so `Sqrt[n] = outside
+/// * Sqrt[inside]`, as far as [`radicand_factors`] finds it.
 pub fn extract_square_factor_big(n: &BigInt) -> (BigInt, BigInt) {
   let one = BigInt::from(1);
   if n <= &one {
     return (one, n.clone());
   }
-  if let Some(small) = n.to_u64() {
-    let (outside, inside) = extract_square_factor_u64(small);
-    return (BigInt::from(outside), BigInt::from(inside));
-  }
-  let mut outside = BigInt::from(1);
-  let mut inside = BigInt::from(1);
-  let mut rest = n.clone();
-
-  let mut f: u64 = 2;
-  while f <= SQUARE_FACTOR_TRIAL_BOUND {
-    let fb = BigInt::from(f);
-    if &fb * &fb > rest {
-      // No factor up to `sqrt(rest)` is left, so `rest` is 1 or a prime.
-      return (outside, inside * rest);
-    }
-    let mut count: u32 = 0;
-    while (&rest % &fb).is_zero() {
-      rest /= &fb;
-      count += 1;
-    }
+  let mut outside = one.clone();
+  let mut inside = one;
+  for (factor, count) in radicand_factors(n) {
     if count >= 2 {
-      outside *= fb.pow(count / 2);
+      outside *= factor.pow(count / 2);
     }
     if count % 2 == 1 {
-      inside *= &fb;
-    }
-    f += 1;
-  }
-
-  if rest > one {
-    let r = rest.sqrt();
-    if &r * &r == rest {
-      outside *= r;
-    } else if rest.bits() <= SQUARE_FACTOR_FACTORIZE_BITS {
-      let Some(rest_uint) = rest.to_biguint() else {
-        return (outside, inside * rest);
-      };
-      for (prime, exponent) in num_prime::nt_funcs::factorize(rest_uint) {
-        let prime = BigInt::from(prime);
-        if exponent >= 2 {
-          outside *= prime.pow(exponent as u32 / 2);
-        }
-        if exponent % 2 == 1 {
-          inside *= &prime;
-        }
-      }
-    } else {
-      inside *= rest;
-    }
-  }
-  (outside, inside)
-}
-
-/// [`extract_square_factor_big`] for a radicand that fits a `u64`, by
-/// native trial division. Once the trial factor passes `sqrt(rest)` the
-/// cofactor is 1 or a prime, so the general factorizer is only consulted
-/// for a cofactor whose smallest prime factor exceeds the trial bound.
-fn extract_square_factor_u64(n: u64) -> (u64, u64) {
-  let mut outside: u64 = 1;
-  let mut inside: u64 = 1;
-  let mut rest = n;
-  let mut f: u64 = 2;
-  while f <= SQUARE_FACTOR_TRIAL_BOUND {
-    if f * f > rest {
-      return (outside, inside * rest);
-    }
-    let mut count: u32 = 0;
-    while rest.is_multiple_of(f) {
-      rest /= f;
-      count += 1;
-    }
-    if count >= 2 {
-      outside *= f.pow(count / 2);
-    }
-    if count % 2 == 1 {
-      inside *= f;
-    }
-    f += if f == 2 { 1 } else { 2 };
-  }
-  if rest > 1 {
-    let r = rest.isqrt();
-    if r * r == rest {
-      outside *= r;
-    } else {
-      for (prime, exponent) in num_prime::nt_funcs::factorize64(rest) {
-        if exponent >= 2 {
-          outside *= prime.pow(exponent as u32 / 2);
-        }
-        if exponent % 2 == 1 {
-          inside *= prime;
-        }
-      }
+      inside *= factor;
     }
   }
   (outside, inside)
@@ -2460,6 +2422,13 @@ pub fn regularized_beta_inc(x: f64, a: f64, b: f64) -> f64 {
 }
 
 /// Check if an expression contains Infinity (used for Abs)
+pub fn contains_complex_infinity(expr: &Expr) -> bool {
+  matches!(expr, Expr::Identifier(s) if s == "ComplexInfinity")
+    || crate::syntax::expr_children(expr)
+      .iter()
+      .any(|c| contains_complex_infinity(c))
+}
+
 pub fn contains_infinity(expr: &Expr) -> bool {
   match expr {
     Expr::Identifier(name)

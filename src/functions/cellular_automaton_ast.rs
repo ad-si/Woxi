@@ -666,8 +666,13 @@ fn legacy_offset_form(args: &[Expr]) -> Result<Expr, InterpreterError> {
     3
   } else {
     match parse_rule(&args[0]) {
-      Ok(rule) if rule.two_d => 2,
-      Ok(_) => 1,
+      Ok(rule) => {
+        if let Some(message) = init_message(&args[1], rule.colors, rule.two_d) {
+          crate::emit_message(&message);
+          return unevaluated();
+        }
+        if rule.two_d { 2 } else { 1 }
+      }
       Err(msg) => {
         crate::emit_message(&msg);
         return unevaluated();
@@ -850,7 +855,10 @@ fn steps_message(spec: &Expr, dimension: usize) -> Option<String> {
     );
   }
   if parse_tspec(time).is_none()
-    && matches!(time, Expr::List(items) if items.iter().any(no_step)
+    && matches!(time, Expr::List(items) if matches!(&items[..], [Expr::List(inner)] if inner.len() != 1)
+        || items.iter().any(|t| no_step(t)
+        || (!matches!(t, Expr::Integer(_))
+          && crate::functions::predicate_ast::is_numeric_q(t)))
       || matches!(&items[..], [_, _, Expr::Integer(..=0)]))
   {
     return say(
@@ -1090,8 +1098,9 @@ fn parse_rule(expr: &Expr) -> Result<RuleSpec, String> {
   if let Expr::List(items) = expr
     && let [Expr::Integer(_) | Expr::BigInteger(_), colors, ..] = items.as_ref()
     && items.len() <= 3
-    && !matches!(colors, Expr::List(_))
     && !matches!(colors, Expr::Integer(k) if *k > 1)
+    && !matches!(colors, Expr::List(parts)
+      if parts.get(1).is_none_or(nonnegative_weights))
   {
     return Err(crate::syntax::format_message_slots(
       "CellularAutomaton::kspec: Since position 1 of rule specification {} \
@@ -1289,6 +1298,14 @@ fn growth_rule(pairs: &[(Expr, Expr)]) -> Option<RuleSpec> {
     two_d: dimension == 2,
     colors: 2,
   })
+}
+
+/// Whether weights are nonnegative integers or an array of them.
+fn nonnegative_weights(weights: &Expr) -> bool {
+  match weights {
+    Expr::List(items) => items.iter().all(nonnegative_weights),
+    _ => as_nonneg_int(weights).is_some(),
+  }
 }
 
 /// Weight part of a rule spec, in neighborhood order: a uniform weight, or

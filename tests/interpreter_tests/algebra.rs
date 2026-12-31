@@ -7577,19 +7577,19 @@ Sign[Round[s[[All, 2]], 0.001]]}}"
     );
   }
 
-  /// With machine-number coefficients each root is distributed over `2 a`
-  /// and no stray input coefficient survives, so a later numeric rule (here
+  /// An equation with machine numbers and symbols is solved exactly and
+  /// numericized: no stray input coefficient survives, so a later numeric rule (here
   /// `0.25 -> 0.1`) leaves the roots alone.
   #[test]
   fn symbolic_quadratic_machine_coefficients_distributed() {
     assert_eq!(
       interpret("Solve[x (1 - x) (x - 0.25) == 0.5 e x, x]").unwrap(),
-      "{{x -> 0.}, {x -> 0.625 - 0.5*Sqrt[0.5625 - 2.*e]}, \
-{x -> 0.625 + 0.5*Sqrt[0.5625 - 2.*e]}}"
+      "{{x -> 0.}, {x -> 0.125*(5. - 1.*Sqrt[9. - 32.*e])}, \
+{x -> 0.125*(5. + Sqrt[9. - 32.*e])}}"
     );
     assert_eq!(
       interpret("Solve[-2. x^2 + x + a == 0, x]").unwrap(),
-      "{{x -> 0.25 - 0.25*Sqrt[1 + 8.*a]}, {x -> 0.25 + 0.25*Sqrt[1 + 8.*a]}}"
+      "{{x -> 0.25*(1. - 1.*Sqrt[1. + 8.*a])}, {x -> 0.25*(1. + Sqrt[1. + 8.*a])}}"
     );
     assert_eq!(
       interpret(
@@ -12641,20 +12641,29 @@ mod nsolve {
   // back-substituted root is a large canceling sum of radicals whose
   // machine value drifts by ~1e-12, which the exact check in `Equal` used
   // to take for a mismatch, so the only solution was dropped.
+  // (One test per system: each takes seconds in a debug build.)
+  fn radical_system_root(angle: &str, expected: &str) {
+    let code = format!(
+      "sols = NSolve[{{y == Sqrt[1 - x^2], \
+       y == Sqrt[2 - (x - (Sqrt[2] + Cos[{angle}]))^2] - Sin[{angle}]}}, \
+       {{x, y}}]; \
+       {{Length[sols], Chop[({{x, y}} /. First[sols]) - {expected}, 10^-10]}}"
+    );
+    assert_eq!(interpret(&code).unwrap(), "{1, {0, 0}}", "{angle}");
+  }
+
   #[test]
-  fn radical_system_with_small_exact_angle_keeps_its_root() {
-    for (angle, expected) in [
-      ("Pi/50", "{0.99994185663, 0.01078347615}"),
-      ("Pi/25", "{0.99976698683, 0.02158638546}"),
-    ] {
-      let code = format!(
-        "sols = NSolve[{{y == Sqrt[1 - x^2], \
-         y == Sqrt[2 - (x - (Sqrt[2] + Cos[{angle}]))^2] - Sin[{angle}]}}, \
-         {{x, y}}]; \
-         {{Length[sols], Chop[({{x, y}} /. First[sols]) - {expected}, 10^-10]}}"
-      );
-      assert_eq!(interpret(&code).unwrap(), "{1, {0, 0}}", "{angle}");
-    }
+  fn radical_system_with_angle_pi_50_keeps_its_root() {
+    radical_system_root("Pi/50", "{0.99994185663, 0.01078347615}");
+  }
+
+  #[test]
+  fn radical_system_with_angle_pi_25_keeps_its_root() {
+    radical_system_root("Pi/25", "{0.99976698683, 0.02158638546}");
+  }
+
+  #[test]
+  fn exact_radical_system_with_small_angle_keeps_its_root() {
     assert_eq!(
       interpret(
         "Length[Solve[{y == Sqrt[1 - x^2], \
@@ -20119,7 +20128,7 @@ mod function_expand {
     );
     assert_eq!(
       interpret("FunctionExpand[ExpIntegralE[2, z]]").unwrap(),
-      "z*(1/(E^z*z) + ExpIntegralEi[-z] + (Log[-z^(-1)] - Log[-z])/2 + Log[z])"
+      "E^(-z) - z*(-ExpIntegralEi[-z] + (-Log[-z^(-1)] + Log[-z])/2 - Log[z])"
     );
     assert_eq!(
       interpret("FunctionExpand[ExpIntegralE[1/2, z]]").unwrap(),
@@ -30470,8 +30479,11 @@ mod coefficient_list_non_polynomial {
       match message {
         None => assert!(poly.is_empty(), "{code}: {poly:?}"),
         Some(expr) => {
-          let expected =
-            format!("CoefficientList::poly: {expr} is not a polynomial.");
+          let expected = woxi::syntax::format_message_with_expr(
+            "CoefficientList::poly: ",
+            &woxi::syntax::string_to_expr(expr).unwrap(),
+            " is not a polynomial.",
+          );
           assert!(
             poly.len() == 1 && poly[0].contains(&expected),
             "{code}: expected {expected:?}, got {msgs:?}"
@@ -33314,7 +33326,7 @@ mod gcd_with_monomials_and_strings {
          __, (9*b)/\"a\"^2, -\"x\"]]"
       )
       .unwrap(),
-      "2 + Pi + a + Hold[a] + ((#^(-2))^n)^E^__ - x + __ + (9*b)/a^2"
+      "2 + Pi + a - x + Hold[a] + ((#^(-2))^n)^E^__ + __ + (9*b)/a^2"
     );
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
   }

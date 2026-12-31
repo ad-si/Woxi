@@ -351,6 +351,11 @@ fn solve_argument_in(
 }
 
 /// Whether `e` is built from `var` by arithmetic and numeric powers alone.
+fn algebraic_exponent(e: &Expr) -> bool {
+  crate::functions::math_ast::expr_to_rational(e).is_some()
+    || crate::syntax::contains_inexact(e)
+}
+
 fn is_algebraic_in(e: &Expr, var: &str) -> bool {
   if !contains_var(e, var) {
     return true;
@@ -362,19 +367,14 @@ fn is_algebraic_in(e: &Expr, var: &str) -> bool {
       op: BinaryOperator::Power,
       left,
       right,
-    } => {
-      is_algebraic_in(left, var)
-        && crate::functions::predicate_ast::is_numeric_q(right)
-    }
+    } => is_algebraic_in(left, var) && algebraic_exponent(right),
     Expr::BinaryOp { left, right, .. } => {
       is_algebraic_in(left, var) && is_algebraic_in(right, var)
     }
     Expr::FunctionCall { name, args } => match name.as_str() {
+      "Sqrt" if args.len() != 1 => false,
       "Plus" | "Times" | "Sqrt" => args.iter().all(|a| is_algebraic_in(a, var)),
-      "Power" => {
-        is_algebraic_in(&args[0], var)
-          && crate::functions::predicate_ast::is_numeric_q(&args[1])
-      }
+      "Power" => is_algebraic_in(&args[0], var) && algebraic_exponent(&args[1]),
       _ => false,
     },
     _ => false,
@@ -1135,7 +1135,7 @@ pub(super) fn solve_system_stepwise(
 
 /// Whether some equation holds an unknown in anything but arithmetic and
 /// numeric powers.
-pub(super) fn is_transcendental_system(
+pub(crate) fn is_transcendental_system(
   equations: &[Expr],
   unknowns: &[String],
 ) -> bool {

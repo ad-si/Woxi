@@ -166,6 +166,21 @@ fn general_z_transform(f: &Expr, n: &str, z: &str) -> Option<Expr> {
     };
     return scaled(evaluate(&value));
   }
+  // `n^p` sums to a polylogarithm, or for a symbolic `p` to a Lerch
+  // transcendent.
+  if let Some((Expr::Identifier(index), p)) = as_power(&rest).as_ref()
+    && index == n
+    && is_constant_wrt(p, n)
+    && !matches!(p, Expr::Integer(_))
+  {
+    let ratio = evaluate(&div2(base, z_expr));
+    let order = evaluate(&neg1(p.clone()));
+    return scaled(if is_number(p) {
+      call("PolyLog", vec![order, ratio])
+    } else {
+      call("HurwitzLerchPhi", vec![ratio, order, Expr::Integer(0)])
+    });
+  }
   if one(&base) {
     return if one(&constant) || one(&rest) {
       None
@@ -824,6 +839,39 @@ fn split_fraction(expr: &Expr) -> (i128, Expr, Expr) {
 pub fn inverse_z_transform_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
+  let mut result = inverse_z_transform_any(args)?;
+  // The power of `n` common to the terms of a polynomial comes out.
+  if let [_, _, Expr::Identifier(n)] = args {
+    let factors =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(&result);
+    let split: Vec<Expr> = factors
+      .iter()
+      .map(|f| {
+        let terms = crate::functions::polynomial_ast::collect_additive_terms(f);
+        let divisible = terms.len() > 1
+          && crate::functions::polynomial_ast::is_polynomial(f, n)
+          && terms
+            .iter()
+            .all(|t| crate::functions::polynomial_ast::contains_var(t, n));
+        if divisible {
+          crate::evaluator::evaluate_function_call_ast(
+            "Factor",
+            std::slice::from_ref(f),
+          )
+          .unwrap_or_else(|_| f.clone())
+        } else {
+          f.clone()
+        }
+      })
+      .collect();
+    if factors.len() > 1 {
+      result = crate::evaluator::evaluate_expr_to_expr(&times(split))?;
+    }
+  }
+  Ok(result)
+}
+
+fn inverse_z_transform_any(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let result = inverse_z_transform_closed_form(args)?;
   if let [f, Expr::Identifier(z), Expr::Identifier(n)] = args
     && matches!(&result, Expr::FunctionCall { name, .. }

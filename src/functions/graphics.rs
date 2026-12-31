@@ -90848,6 +90848,24 @@ pub fn hilbert_curve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return unevaluated();
     }
   };
+  // The range of the data holds one interval for each dimension.
+  if let Some(
+    option @ Expr::Rule {
+      pattern,
+      replacement,
+    },
+  ) = args[1..].iter().find(|a| matches!(a, Expr::Rule { .. }))
+    && matches!(pattern.as_ref(), Expr::Identifier(o) if o == "DataRange")
+    && !matches!(replacement.as_ref(), Expr::Identifier(_))
+    && !matches!(replacement.as_ref(), Expr::List(ranges)
+      if ranges.len() == dimension as usize)
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "HilbertCurve::inv: The argument {} in {} is not a valid parameter.",
+      &[option, &call("HilbertCurve", args.to_vec())],
+    ));
+    return unevaluated();
+  }
   let n = n as u32;
   if n * dimension > 24 {
     return unevaluated();

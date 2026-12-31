@@ -2128,11 +2128,10 @@ mod definite_integral_singular_points {
   fn branch_cut_step_of_arccoth_is_taken_out() {
     // ∫ Sec[x] dx = ArcCoth[Sin[x]] steps by -I Pi at 0, inside the range
     // and at its lower end (where ArcCoth[0] = I Pi/2 is not the value
-    // from above). wolframscript prints 2*ArcTanh[Sin[1]] and
-    // ArcTanh[Sin[1]] (conformance_gaps.md); the values agree.
+    // from above), which its real form ArcTanh[Sin[x]] does not have.
     assert_eq!(
       interpret("Integrate[Sec[x], {x, -1, 1}]").unwrap(),
-      "I*Pi + 2*ArcCoth[Sin[1]]"
+      "2*ArcTanh[Sin[1]]"
     );
     assert_eq!(
       interpret("Chop[N[Integrate[Sec[x], {x, -1, 1}] - 2*ArcTanh[Sin[1]]]]")
@@ -26828,7 +26827,7 @@ mod integrate_polynomial_over_sqrt_quadratic {
       ("Integrate[z^4/Sqrt[1 - z^2], {z, 0, 1}]", "(3*Pi)/16"),
       (
         "Integrate[(1 + a z^2)/Sqrt[1 - z^2], {z, 0, 1}]",
-        "Pi/2 + (a*Pi)/4",
+        "((2 + a)*Pi)/4",
       ),
     ] {
       assert_eq!(interpret(input).unwrap(), expected, "{input}");
@@ -33608,7 +33607,7 @@ mod integrate_interior_singularity {
   fn symbolic_parameter_is_not_examined() {
     assert_eq!(
       interpret("Integrate[(1 + a z^2)/Sqrt[1 - z^2], {z, 0, 1}]").unwrap(),
-      "Pi/2 + (a*Pi)/4"
+      "((2 + a)*Pi)/4"
     );
   }
 

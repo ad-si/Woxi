@@ -606,7 +606,60 @@ fn density_at(base: &Expr, x: &Expr) -> Option<Expr> {
 }
 
 fn order_density(base: &Expr, n: &Expr, k: &Expr, x: &Expr) -> Option<Expr> {
-  let below = cumulative(base, x)?;
+  order_density_of(cumulative(base, x)?, density_at(base, x)?, n, k)
+}
+
+/// The two sides of a distribution given by a case and an `else` that is not
+/// zero, as `(value, else, condition)` of `head`.
+fn two_sides(head: &str, base: &Expr, x: &Expr) -> Option<(Expr, Expr, Expr)> {
+  let value = evaluated(&call(head, vec![base.clone(), x.clone()]))?;
+  let Expr::FunctionCall { name, args } = &value else {
+    return None;
+  };
+  if name != "Piecewise" {
+    return None;
+  }
+  let [Expr::List(cases), other] = args.as_slice() else {
+    return None;
+  };
+  let [Expr::List(case)] = cases.as_slice() else {
+    return None;
+  };
+  let [inside, condition] = case.as_slice() else {
+    return None;
+  };
+  (!matches!(other, Expr::Integer(0)))
+    .then(|| (inside.clone(), other.clone(), condition.clone()))
+}
+
+/// A quantity of `OrderDistribution[{base, n}, k]` from its form on either
+/// side; for the largest value the lower side comes first.
+fn order_two_sided(
+  high: &Expr,
+  low: &Expr,
+  condition: &Expr,
+  n: &Expr,
+  k: &Expr,
+) -> Option<Expr> {
+  let largest = crate::evaluator::expr_equal(n, k) && !is_int(n, 1);
+  let (first, other, condition) = if largest {
+    (low, high, evaluated(&call1("Not", condition.clone()))?)
+  } else {
+    (high, low, condition.clone())
+  };
+  let case = Expr::List(vec![first.clone(), condition].into());
+  evaluated(&call(
+    "Piecewise",
+    vec![Expr::List(vec![case].into()), other.clone()],
+  ))
+}
+
+fn order_density_of(
+  below: Expr,
+  density: Expr,
+  n: &Expr,
+  k: &Expr,
+) -> Option<Expr> {
   let above = evaluated(&minus2(int(1), below.clone()))?;
   let one = || int(1);
   let after = evaluated(&minus2(n.clone(), k.clone()))?;
@@ -617,7 +670,7 @@ fn order_density(base: &Expr, n: &Expr, k: &Expr, x: &Expr) -> Option<Expr> {
     ),
     pow2(below, minus2(k.clone(), one())),
     pow2(above, after),
-    density_at(base, x)?,
+    density,
   ]))
 }
 
@@ -701,6 +754,17 @@ pub(super) fn derived_density(
   match head {
     "OrderDistribution" => {
       let (base, n, k) = order_parts(params)?;
+      if let (Some((high, low, condition)), Some((below, below_low, _))) =
+        (two_sides("PDF", base, x), two_sides("CDF", base, x))
+      {
+        return order_two_sided(
+          &order_density_of(below, high, n, k)?,
+          &order_density_of(below_low, low, n, k)?,
+          &condition,
+          n,
+          k,
+        );
+      }
       let value = order_density(base, n, k, x)?;
       match support_condition(base, x)? {
         Some(condition) => piecewise(vec![(value, condition)]),
@@ -735,21 +799,31 @@ pub(super) fn derived_cumulative(
   match head {
     "OrderDistribution" => {
       let (base, n, k) = order_parts(params)?;
-      let below = cumulative(base, x)?;
-      let value = if is_int(k, 1) {
-        let above = evaluated(&minus2(int(1), below.clone()))?;
-        minus2(int(1), pow2(above, n.clone()))
-      } else {
-        call(
-          "BetaRegularized",
-          vec![
-            below,
-            k.clone(),
-            plus2(int(1), minus2(n.clone(), k.clone())),
-          ],
-        )
+      let ranked = |below: Expr| {
+        evaluated(&if is_int(k, 1) {
+          let above = evaluated(&minus2(int(1), below))?;
+          minus2(int(1), pow2(above, n.clone()))
+        } else {
+          call(
+            "BetaRegularized",
+            vec![
+              below,
+              k.clone(),
+              plus2(int(1), minus2(n.clone(), k.clone())),
+            ],
+          )
+        })
       };
-      let value = evaluated(&value)?;
+      if let Some((high, low, condition)) = two_sides("CDF", base, x) {
+        return order_two_sided(
+          &ranked(high)?,
+          &ranked(low)?,
+          &condition,
+          n,
+          k,
+        );
+      }
+      let value = ranked(cumulative(base, x)?)?;
       let Some(condition) = support_condition(base, x)? else {
         return Some(value);
       };

@@ -38,6 +38,13 @@ pub fn collect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(collected.into()));
   }
 
+  // Nothing is collected in a number that is not real.
+  if args.len() == 2
+    && crate::functions::predicate_ast::is_complex_number(&args[1])
+  {
+    return Ok(args[0].clone());
+  }
+
   // Extract optional head function (3rd argument)
   let head = if args.len() == 3 {
     Some(&args[2])

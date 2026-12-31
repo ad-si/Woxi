@@ -3248,7 +3248,23 @@ pub fn thumbnail_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("Thumbnail", args));
   }
   let size_arg = if args.len() == 2 {
-    expr_to_f64(&args[1])? as i64
+    if matches!(&args[1], Expr::Identifier(s)
+      if matches!(s.as_str(), "Tiny" | "Small" | "Medium" | "Large" | "All"
+        | "Automatic" | "Full"))
+    {
+      return Ok(unevaluated("Thumbnail", args));
+    }
+    match crate::functions::math_ast::try_eval_to_f64(&args[1]) {
+      Some(size) if size > 0.0 && size.is_finite() => size as i64,
+      _ => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Thumbnail::imgrssz: The size ",
+          &args[1],
+          " is not a valid image size specification.",
+        ));
+        return Ok(unevaluated("Thumbnail", args));
+      }
+    }
   } else {
     150
   };
@@ -13188,6 +13204,37 @@ pub fn threshold_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // be a bare numeric threshold (Hard) or a method spec
   // {"Hard"|"Soft"|"PiecewiseGarrote", delta}. The "Firm" method and any
   // unknown spec are left unevaluated. The threshold value must be numeric.
+  // A method is known by its name; any other word or thing is none.
+  if let Some(spec) = args.get(1)
+    && crate::functions::math_ast::try_eval_to_f64(spec).is_none()
+    && let Some(name) = match spec {
+      Expr::List(items) => items.first(),
+      other => Some(other),
+    }
+    && !matches!(name, Expr::String(s) if matches!(
+      s.as_str(),
+      "Hard" | "Firm" | "Soft" | "PiecewiseGarrote" | "Hyperbola"
+        | "SmoothGarrote" | "LargestValues"
+    ))
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "Threshold::method: Method \"{}\" is not a valid method.",
+      &[name],
+    ));
+    return Ok(unevaluated());
+  }
+  // The name alone goes with the default threshold.
+  let named_only = match args.get(1) {
+    Some(name @ Expr::String(_)) => Some(name),
+    Some(Expr::List(spec)) if spec.len() == 1 => spec.first(),
+    _ => None,
+  };
+  if let Some(name @ Expr::String(method)) = named_only
+    && method != "LargestValues"
+  {
+    let spec = Expr::List(vec![name.clone(), Expr::Real(1e-10)].into());
+    return threshold_ast(&[args[0].clone(), spec]);
+  }
   let (method, threshold): (ThreshMethod, Expr) = if args.len() == 2 {
     if let Expr::List(spec) = &args[1] {
       let number =
@@ -13343,6 +13390,12 @@ enum ThreshMethod {
 /// `Sqrt[7]/2`) and inexact inputs reduce to a machine real — matching
 /// wolframscript. The caller (`apply`) handles real-promotion of the array.
 fn threshold_one_method(x: &Expr, t: &Expr, method: ThreshMethod) -> Expr {
+  // Nothing lies below a negative threshold.
+  if matches!(method, ThreshMethod::Hard)
+    && crate::functions::math_ast::try_eval_to_f64(t).is_some_and(|t| t < 0.0)
+  {
+    return x.clone();
+  }
   // Helper constructors for the symbolic forms.
   let pow = |b: Expr, e: i128| pow(b, Expr::Integer(e));
   let abs_x = call1("Abs", x.clone());
@@ -17582,6 +17635,20 @@ pub fn crossing_detect_ast(
   }
   let args = &all_args[..n_args];
   if args.is_empty() || args.len() > 2 {
+    return unevaluated();
+  }
+  fn holds_complex(e: &Expr) -> bool {
+    match e {
+      Expr::List(items) => items.iter().any(holds_complex),
+      _ => crate::functions::predicate_ast::is_complex_number(e),
+    }
+  }
+  if matches!(&args[0], Expr::List(_)) && holds_complex(&args[0]) {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "CrossingDetect::arg1: The specified argument {} should be either an \
+       image or an array of rank 1, 2 or 3 with machine-sized numbers.",
+      &[&args[0]],
+    ));
     return unevaluated();
   }
   let delta = match args.get(1) {

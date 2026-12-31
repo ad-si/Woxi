@@ -91,6 +91,10 @@ fn holds_symbolic_entries(e: &Expr) -> bool {
           s.as_str(),
           "Infinity" | "Indeterminate" | "ComplexInfinity" | "Overflow"
         ))
+        || matches!(i, Expr::FunctionCall { .. } | Expr::String(_))
+          && !crate::functions::predicate_ast::is_numeric_q(i)
+          && !matches!(i, Expr::FunctionCall { name, .. }
+            if name == "DirectedInfinity")
     }),
     _ => false,
   }
@@ -259,12 +263,50 @@ fn foreign_equations_message(
       }
       f.as_str()
     }
+    // (The solver names a function of another symbol.)
+    Expr::FunctionCall { args, .. } if matches!(args.as_slice(), [Expr::Identifier(v)] if v != var) =>
+    {
+      return None;
+    }
+    // A value of the sequence is no sequence to solve for.
+    Expr::FunctionCall { args, .. }
+      if !args.iter().any(|a| contains_var(a, var))
+        || args
+          .iter()
+          .any(crate::functions::predicate_ast::is_numeric_q) =>
+    {
+      return foreign();
+    }
     Expr::FunctionCall { name: f, .. } => f.as_str(),
     _ => return None,
   };
   let listed = crate::functions::polynomial_ast::comparisons_of(equations);
   if listed.is_empty() {
     return None;
+  }
+  // Values at single points alone make no equation.
+  fn varies(e: &Expr, head: &str, var: &str) -> bool {
+    match e {
+      Expr::Identifier(f) => f == head,
+      Expr::FunctionCall { name, args } => {
+        (name == head && args.iter().any(|a| contains_var(a, var)))
+          || args.iter().any(|a| varies(a, head, var))
+      }
+      Expr::CurriedCall { func, args } => {
+        (contains_var(func, head) && args.iter().any(|a| contains_var(a, var)))
+          || args.iter().any(|a| varies(a, head, var))
+      }
+      _ => crate::syntax::expr_children(e)
+        .into_iter()
+        .any(|c| varies(c, head, var)),
+    }
+  }
+  if name == "DSolve"
+    && !listed
+      .iter()
+      .any(|(equation, _)| varies(equation, head, var))
+  {
+    return foreign();
   }
   listed
     .iter()
@@ -274,6 +316,20 @@ fn foreign_equations_message(
     })
     .then(foreign)
     .flatten()
+}
+
+/// Whether a band can end at `end` in an array of the dimensions `sizes`.
+pub(super) fn is_band_end(end: &Expr, sizes: &[i128]) -> bool {
+  match end {
+    Expr::Identifier(name) => name == "Automatic",
+    Expr::List(position) => {
+      position.len() == sizes.len()
+        && position.iter().zip(sizes).all(
+          |(p, d)| matches!(p, Expr::Integer(i) if (1..=*d).contains(&i.abs())),
+        )
+    }
+    _ => false,
+  }
 }
 
 pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
@@ -325,6 +381,14 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
     }
     ("CoefficientRules" | "MonomialList", [_, variable, ..])
       if matches!(variable, Expr::Rule { .. } | Expr::BinaryOp { .. })
+        && !(name == "CoefficientRules"
+          && matches!(
+            variable,
+            Expr::BinaryOp {
+              op: BinaryOperator::Power,
+              ..
+            }
+          ))
         && !matches!(variable, Expr::Rule { pattern, .. }
           if matches!(pattern.as_ref(), Expr::Identifier(_)))
         || matches!(variable, Expr::FunctionCall { name, .. }
@@ -493,6 +557,68 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[pattern],
       ))
     }
+    (
+      "AsymptoticLess"
+      | "AsymptoticLessEqual"
+      | "AsymptoticGreater"
+      | "AsymptoticGreaterEqual"
+      | "AsymptoticEqual"
+      | "AsymptoticEquivalent",
+      [_, _, Expr::Rule { pattern, .. }, ..],
+    ) if let Expr::List(variables) = pattern.as_ref()
+      && let Some(bad) = variables
+        .iter()
+        .find(|v| crate::functions::calculus_ast::is_invalid_variable(v)) =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::ivar: {{}} is not a valid variable."),
+        &[bad],
+      ))
+    }
+    (
+      "AsymptoticLess"
+      | "AsymptoticLessEqual"
+      | "AsymptoticGreater"
+      | "AsymptoticGreaterEqual"
+      | "AsymptoticEqual"
+      | "AsymptoticEquivalent",
+      [
+        _,
+        _,
+        limit @ Expr::Rule {
+          pattern,
+          replacement,
+        },
+        ..,
+      ],
+    ) if let (Expr::List(variables), Expr::List(points)) =
+      (pattern.as_ref(), replacement.as_ref())
+      && variables.len() != points.len() =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "{name}::lim: Limit specification {{}} is not of the form x -> x0."
+        ),
+        &[limit],
+      ))
+    }
+    // An array of variables.
+    ("D", [_, Expr::List(array)])
+      if let [Expr::List(_), ..] = &array[..]
+        && array.iter().all(|row| matches!(row, Expr::List(_)))
+        && let Some(bad) = array.first().and_then(|row| match row {
+          Expr::List(row) => row.iter().find(|v| {
+            !matches!(v, Expr::List(_))
+              && crate::functions::calculus_ast::is_invalid_variable(v)
+          }),
+          _ => None,
+        }) =>
+    {
+      Some(format_message_slots(
+        "D::ivar: {} is not a valid variable.",
+        &[bad],
+      ))
+    }
     ("StringCases", [subject, _, ..])
       if crate::syntax::is_rule_expr(subject) =>
     {
@@ -503,7 +629,11 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       ))
     }
     ("EventData", [Expr::List(events), censoring @ Expr::List(flags)])
-      if events.len() != flags.len() =>
+      if events.len() != flags.len()
+        || flags.iter().any(|f| {
+          !matches!(f, Expr::Integer(-1..=1))
+            && !matches!(f, Expr::List(_) | Expr::String(_))
+        }) =>
     {
       Some(format_message_slots(
         "EventData::cnsmsg: The argument {} is not a valid censoring \
@@ -762,6 +892,39 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
        argument is expected."
         .to_string(),
     ),
+    ("DiscreteLyapunovSolve", [matrix @ Expr::List(rows), _, ..])
+      if rows.is_empty()
+        || !rows.iter().all(
+          |r| matches!(r, Expr::List(cells) if cells.len() == rows.len()),
+        ) =>
+    {
+      Some(format_message_slots(
+        "DiscreteLyapunovSolve::matsq: Argument {} at position 1 is not a \
+         nonempty square matrix.",
+        &[matrix],
+      ))
+    }
+    ("DifferenceDelta", [_, spec @ Expr::List(items), ..])
+      if matches!(items.len(), 2 | 3)
+        && crate::functions::predicate_ast::is_numeric_q(&items[1])
+        && !matches!(items[1], Expr::Integer(n) if n >= 0) =>
+    {
+      Some(format_message_slots(
+        "DifferenceDelta::dvar: Difference specifier {} does not have the \
+         form {variable, n} or {variable, n, h}, where n is a non-negative \
+         machine integer.",
+        &[spec],
+      ))
+    }
+    ("HermiteDecomposition", [Expr::List(_), ..])
+      if let Some(infinite) = infinite_or_indeterminate_entry(&args[0]) =>
+    {
+      Some(if infinite {
+        format!("{name}::inf: Input matrix contains an infinite entry.")
+      } else {
+        format!("{name}::mindet: Input matrix contains an indeterminate entry.")
+      })
+    }
     (
       "LyapunovSolve" | "DiscreteLyapunovSolve" | "LinearSolve",
       [Expr::List(_), ..],
@@ -780,6 +943,23 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       Some(format_message_slots(
         "LinearProgramming::lprank1: {} is not a vector.",
         &[cost],
+      ))
+    }
+    (
+      "CholeskyDecomposition",
+      [
+        _,
+        ..,
+        Expr::Rule {
+          pattern: option, ..
+        },
+      ],
+    ) if matches!(option.as_ref(), Expr::Identifier(o)
+      if !crate::evaluator::functions::is_builtin_symbol(o)) =>
+    {
+      Some(format_message_slots(
+        "CholeskyDecomposition::optx: Unknown option {} in {}.",
+        &[option, &call()],
       ))
     }
     ("CholeskyDecomposition", [matrix @ Expr::List(rows), _, ..])
@@ -816,6 +996,17 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       &format!("{name}::ivar: {{}} is not a valid variable."),
       &[var],
     )),
+    ("LinearProgramming", [_, matrix @ Expr::List(rows), _, ..])
+      if let Some(Expr::List(first)) = rows.first()
+        && rows.iter().any(
+          |r| !matches!(r, Expr::List(cells) if cells.len() == first.len()),
+        ) =>
+    {
+      Some(format_message_slots(
+        "LinearProgramming::lprank2: {} is not a matrix.",
+        &[matrix],
+      ))
+    }
     ("LinearProgramming", [_, _, bounds @ Expr::List(rows), ..])
       if rows.iter().any(|row| {
         matches!(row, Expr::List(pair) if pair.len() == 2
@@ -853,6 +1044,23 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
     }
     (
       "SubresultantPolynomials" | "SubresultantPolynomialRemainders",
+      [_, _, _, option],
+    ) if let Some((Expr::Identifier(o), Expr::Integer(p), _)) =
+      crate::functions::expr_form::rule_parts(option)
+      && o == "Modulus"
+      && *p != 0
+      && !crate::functions::math_ast::is_prime_i128(p.abs()) =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "{name}::modp: The value of the option {{}} should be a prime \
+           number or zero."
+        ),
+        &[option],
+      ))
+    }
+    (
+      "SubresultantPolynomials" | "SubresultantPolynomialRemainders",
       [_, _, var, ..],
     ) if crate::functions::calculus_ast::is_invalid_variable(var) => {
       Some(format_message_slots(
@@ -860,16 +1068,267 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[var],
       ))
     }
-    ("MusicPitch", [_, properties])
+    ("BSplineFunction", [Expr::List(points), dimension, ..])
+      if !super::arg_count::is_option_arg(dimension)
+        && !points.is_empty()
+        && !matches!(dimension, Expr::Integer(n)
+          if (1..=list_depth(&args[0])).contains(n)) =>
+    {
+      let depth = list_depth(&args[0]);
+      Some(format_message_slots(
+        &format!(
+          "BSplineFunction::invlvl: Argument {{}} at position 2 should be a \
+           positive integer that should not exceed {depth}, the depth of the \
+           given array."
+        ),
+        &[dimension],
+      ))
+    }
+    ("DSolve", [_, function, _, ..])
+      if matches!(
+        function,
+        Expr::Comparison { .. }
+          | Expr::Integer(_)
+          | Expr::Real(_)
+          | Expr::String(_)
+      ) =>
+    {
+      Some(format_message_slots(
+        "DSolve::dsfun: {} cannot be used as a function.",
+        &[function],
+      ))
+    }
+    ("Asymptotic" | "DiscreteAsymptotic", [_, middle, last])
+      if (crate::functions::predicate_ast::is_numeric_q(middle)
+        || matches!(middle, Expr::Rule { .. }))
+        && let Some((option @ Expr::Identifier(o), _, _)) =
+          crate::functions::expr_form::rule_parts(last)
+        && !crate::evaluator::functions::is_builtin_symbol(o) =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::optx: Unknown option {{}} in {{}}."),
+        &[option, &call()],
+      ))
+    }
+    ("Nearest", [data @ Expr::List(items)]) if items.is_empty() => {
+      Some(format_message_slots(
+        "Nearest::near1: {} is neither a list of real points nor a valid \
+         list of rules.",
+        &[data],
+      ))
+    }
+    ("SparseArray", [array @ Expr::List(items)])
+      if items.iter().all(|i| matches!(i, Expr::List(_)))
+        && crate::functions::calculus_ast::is_ragged(array) =>
+    {
+      Some(format_message_slots(
+        "SparseArray::rect: List of rules or nonempty rectangular array \
+         expected at position 1 in {}.",
+        &[&call()],
+      ))
+    }
+    ("Orthogonalize", [array @ Expr::List(_), ..])
+      if crate::functions::calculus_ast::is_ragged(array) =>
+    {
+      Some(format_message_slots(
+        "Orthogonalize::ornt: The first argument {} is incorrect. It should \
+         be a vector, matrix or tensor.",
+        &[array],
+      ))
+    }
+    ("FindEulerianCycle", [Expr::FunctionCall { name: graph, .. }, count])
+      if graph == "Graph"
+        && !super::arg_count::is_option_arg(count)
+        && !matches!(count, Expr::Integer(1..))
+        && !matches!(count, Expr::Identifier(a) if a == "All" || a == "Infinity") =>
+    {
+      Some(format_message_slots(
+        "FindEulerianCycle::inv: The argument {} in {} is not a valid \
+         parameter.",
+        &[count, &call()],
+      ))
+    }
+    (
+      "GraphUnion" | "GraphIntersection" | "GraphDifference"
+      | "GraphDisjointUnion" | "GraphSum" | "GraphJoin" | "GraphProduct",
+      [Expr::FunctionCall { name: graph, .. }, others @ ..],
+    ) if graph == "Graph"
+      && let Some(at) = others.iter().position(|o| {
+        !super::arg_count::is_option_arg(o)
+          && !matches!(o, Expr::String(_) | Expr::List(_) | Expr::Identifier(_))
+          && !matches!(o, Expr::FunctionCall { name, .. } if name == "Graph")
+      }) =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "{name}::graph: A graph object is expected at position {} in {{}}.",
+          at + 2
+        ),
+        &[&call()],
+      ))
+    }
+    ("GraphPower", [Expr::FunctionCall { .. }, _, extra, ..])
+      if !super::arg_count::is_option_arg(extra) =>
+    {
+      Some(format!(
+        "GraphPower::argt: GraphPower called with {} arguments; 1 or 2 \
+         arguments are expected.",
+        args.len()
+      ))
+    }
+    (
+      "AtomCount" | "BondCount" | "MoleculeValue" | "AtomList" | "BondList",
+      [
+        molecule @ Expr::FunctionCall {
+          name: head,
+          args: parts,
+        },
+        ..,
+      ],
+    ) if head == "Molecule"
+      && matches!(&parts[..], [Expr::String(_), other, ..]
+        if !super::arg_count::is_option_arg(other)) =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::mol: Argument {{}} is not a valid molecule."),
+        &[molecule],
+      ))
+    }
+    (
+      "NumericArray",
+      [
+        Expr::FunctionCall { .. } | Expr::String(_),
+        Expr::String(_),
+        ..,
+      ],
+    ) => Some(format_message_slots(
+      "NumericArray::lend: The argument at position 1 in {} should be a \
+         list of data.",
+      &[&call()],
+    )),
+    ("WienerFilter", [array @ Expr::List(_), ..])
+      if !entries_all(array, &|e: &Expr| {
+        try_eval_to_f64(e).is_some()
+          && !crate::functions::predicate_ast::is_complex_number(e)
+      }) =>
+    {
+      Some(format_message_slots(
+        "WienerFilter::imginv: Expecting an image or a nonempty real numeric \
+         array instead of {}.",
+        &[array],
+      ))
+    }
+    ("ComponentMeasurements", [labels @ Expr::List(rows), _, ..])
+      if rows.iter().all(|r| matches!(r, Expr::List(_)))
+        && !entries_all(labels, &|e: &Expr| matches!(e, Expr::Integer(_))) =>
+    {
+      Some(format_message_slots(
+        "ComponentMeasurements::invsegs: Expecting a label matrix of machine \
+         integers instead of {}.",
+        &[labels],
+      ))
+    }
+    ("RotationTransform", [_, _, axis])
+      if matches!(axis, Expr::List(rows)
+        if !rows.is_empty() && rows.iter().all(|r| matches!(r, Expr::List(_)))) =>
+    {
+      Some(format_message_slots(
+        "RotationTransform::inpv: {} is not a vector.",
+        &[axis],
+      ))
+    }
+    ("NRoots", [equation, variable])
+      if matches!(variable, Expr::FunctionCall { name, .. }
+        if !crate::evaluator::functions::is_builtin_symbol(name))
+        && matches!(equation, Expr::Comparison { .. })
+        && !crate::syntax::any_child(equation, &mut |side: &Expr| {
+          crate::functions::dsolve_tools::mentions_head(
+            side,
+            match variable {
+              Expr::FunctionCall { name, .. } => name,
+              _ => "",
+            },
+          )
+        }) =>
+    {
+      Some(format_message_slots(
+        "NRoots::nnumeq: {} is expected to be a polynomial equation in the \
+         variable {} with numeric coefficients.",
+        &[equation, variable],
+      ))
+    }
+    ("RecurrenceTable", [_, Expr::List(functions), ..])
+      if let Some(bad) = functions
+        .iter()
+        .find(|f| matches!(f, Expr::Integer(_) | Expr::Real(_))) =>
+    {
+      Some(format_message_slots(
+        "RecurrenceTable::dsfun: {} cannot be used as a function.",
+        &[bad],
+      ))
+    }
+    ("MusicPitch" | "MusicInterval", [_, properties])
       if !matches!(properties, Expr::List(_) | Expr::Association(_)) =>
     {
       Some(format_message_slots(
-        "MusicPitch::passc: {} is not a valid property association.",
+        &format!("{name}::passc: {{}} is not a valid property association."),
         &[properties],
       ))
     }
+    ("MusicNote", [Expr::String(_), beats])
+      if crate::functions::predicate_ast::is_numeric_q(beats)
+        && crate::functions::math_ast::try_eval_to_f64(beats)
+          .is_none_or(|b| b <= 0.0) =>
+    {
+      Some(format_message_slots(
+        "MusicNote::pvinv2: {} is not a valid value for the \"Duration\" \
+         property.",
+        &[beats],
+      ))
+    }
+    ("MusicDuration", [Expr::String(_), beats] | [beats])
+      if !matches!(beats, Expr::String(_) | Expr::Association(_))
+        || args.len() == 2 =>
+    {
+      let positive = crate::functions::math_ast::try_eval_to_f64(beats)
+        .is_some_and(|b| b > 0.0);
+      (!positive
+        && !matches!(beats, Expr::FunctionCall { name, .. }
+          if name.starts_with("Music"))
+        && (args.len() == 2
+          || crate::functions::predicate_ast::is_numeric_q(beats)))
+      .then(|| {
+        format_message_slots(
+          "MusicDuration::pvinv2: {} is not a valid value for the \
+           \"Beats\" property.",
+          &[beats],
+        )
+      })
+    }
+    ("MusicPitch", [midi @ Expr::Integer(n)]) if *n > 127 => {
+      Some(format_message_slots(
+        "MusicPitch::pvinv2: {} is not a valid value for the \
+         \"MIDINumber\" property.",
+        &[midi],
+      ))
+    }
+    ("MusicInterval", [size])
+      if !matches!(size, Expr::String(_) | Expr::Association(_))
+        && !matches!(size, Expr::FunctionCall { name, .. }
+          if name.starts_with("Music"))
+        && crate::functions::math_ast::try_eval_to_f64(size)
+          .is_none_or(f64::is_infinite) =>
+    {
+      Some(format_message_slots(
+        "MusicInterval::pvinv2: {} is not a valid value for the \
+         \"Semitones\" property.",
+        &[size],
+      ))
+    }
     ("PadeApproximant", [_, Expr::List(spec)]) if spec.len() == 3 => {
-      if crate::functions::calculus_ast::is_invalid_variable(&spec[0]) {
+      if matches!(&spec[0], Expr::List(_))
+        || crate::functions::calculus_ast::is_invalid_variable(&spec[0])
+      {
         return Some(format_message_slots(
           "PadeApproximant::ivar: {} is not a valid variable.",
           &[&spec[0]],
@@ -954,7 +1413,8 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       })
     }
     ("StringTake" | "StringDrop", [Expr::String(_) | Expr::List(_), spec])
-      if string_part_expected(spec) =>
+      if string_part_expected(spec)
+        || name == "StringTake" && string_parts_mixed(spec) =>
     {
       let (tag, or_list) = if name == "StringTake" {
         ("mseqs", " or a list of sequence specifications")
@@ -974,7 +1434,11 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       [_, _, count, ..],
     ) if !matches!(count, Expr::Integer(n) if *n >= 0)
       && !matches!(count, Expr::Identifier(s) if s == "Infinity")
-      && !super::arg_count::is_option_arg(count)
+      && (!super::arg_count::is_option_arg(count)
+        || matches!(
+          crate::functions::expr_form::rule_parts(count),
+          Some((Expr::String(_), _, _))
+        ))
       && (name != "StringCount" || args.len() == 3) =>
     {
       Some(format_message_slots(
@@ -1006,8 +1470,35 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[curve],
       ))
     }
+    (
+      "SetAccuracy" | "SetPrecision",
+      [
+        _,
+        Expr::FunctionCall {
+          name: form,
+          args: shown,
+        },
+      ],
+    ) if form == "DecimalForm" && !shown.is_empty() => {
+      Some(format_message_slots(
+        if name == "SetAccuracy" {
+          "SetAccuracy::accbd: Requested accuracy {} is not a real number \
+           within the allowable range."
+        } else {
+          "SetPrecision::precbd: Requested precision {} is not a \
+           machine-sized real number between $MinPrecision and $MaxPrecision."
+        },
+        &[&shown[0]],
+      ))
+    }
     ("SetAccuracy", [_, accuracy])
-      if (symbol(accuracy) || matches!(accuracy, Expr::List(_)))
+      if (symbol(accuracy)
+        || matches!(
+          accuracy,
+          Expr::FunctionCall { .. } | Expr::BinaryOp { .. }
+        ) && !crate::functions::predicate_ast::is_numeric_q(accuracy)
+        || matches!(accuracy, Expr::List(_) | Expr::String(_))
+        || crate::functions::predicate_ast::is_complex_number(accuracy))
         && !matches!(accuracy, Expr::Identifier(s) | Expr::Constant(s)
           if s == "Infinity" || s == "MachinePrecision")
         && try_eval_to_f64(accuracy).is_none() =>
@@ -1050,6 +1541,31 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
           "BooleanFunction::bspec: {} is not a valid BooleanFunction \
            specification.",
           &[&call()],
+        )
+      })
+    }
+    ("BSplineBasis", [Expr::List(spec), index, ..])
+      if spec.len() == 2 && {
+        let invalid = |e: &Expr| {
+          crate::functions::predicate_ast::is_numeric_q(e)
+            && !matches!(e, Expr::Integer(0..))
+        };
+        invalid(&spec[0]) || args.len() == 3 && invalid(index)
+      } =>
+    {
+      let bad_degree = crate::functions::predicate_ast::is_numeric_q(&spec[0])
+        && !matches!(spec[0], Expr::Integer(0..));
+      Some(if bad_degree {
+        format_message_slots(
+          "BSplineBasis::invdeg: Degree {} should be a non-negative \
+           machine-sized integer.",
+          &[&spec[0]],
+        )
+      } else {
+        format_message_slots(
+          "BSplineBasis::invidx: Index {} should be a non-negative \
+           machine-sized integer.",
+          &[index],
         )
       })
     }
@@ -1118,12 +1634,21 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
             matches!(p, Expr::Integer(i) if (1..=*d).contains(&i.abs()))
           });
         let symbolic = position.iter().any(symbol);
-        (!inside && !symbolic).then(|| {
-          format_message_slots(
+        if !inside && !symbolic {
+          return Some(format_message_slots(
             "SparseArray::bndstd: The starting position {} for the band {} \
              is not an explicit element position in an array with dimensions \
              {}.",
             &[start, pattern, &args[1]],
+          ));
+        }
+        let end = band.get(1)?;
+        (!is_band_end(end, &sizes)).then(|| {
+          format_message_slots(
+            "SparseArray::bndendd: The ending position {} for the band {} \
+             is not Automatic or an explicit element position in an array \
+             with dimensions {}.",
+            &[end, pattern, &args[1]],
           )
         })
       })
@@ -1232,6 +1757,75 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[bad, equations],
       ))
     }
+    ("Reduce", [system, ..])
+      if crate::functions::math_ast::contains_complex_infinity(system) =>
+    {
+      Some(format_message_slots(
+        "Reduce::infc: The system {} contains an infinite object {}.",
+        &[system, &Expr::Identifier("ComplexInfinity".to_string())],
+      ))
+    }
+    ("NearestTo", [_, count])
+      if !matches!(count, Expr::Integer(0..))
+        && !matches!(count, Expr::Identifier(s) if s == "All" || s == "Infinity")
+        && !matches!(count, Expr::List(pair) if pair.len() == 2)
+        && !super::arg_count::is_option_arg(count) =>
+    {
+      Some(format_message_slots(
+        "NearestTo::near3: {} is neither a non-negative integer nor a list \
+         of the form {n, r} with n a positive integer and r a non-negative \
+         search radius.",
+        &[count],
+      ))
+    }
+    ("SolveAlways", [equations, variables])
+      if !elements(variables).iter().any(|v| {
+        crate::functions::calculus_ast::is_invalid_variable(v)
+          || matches!(v, Expr::Comparison { .. } | Expr::List(_))
+      }) && let Some(bad) =
+        elements(equations).iter().find(|e| match e {
+          Expr::Identifier(s) => !matches!(s.as_str(), "True" | "False"),
+          Expr::FunctionCall { name, .. } => {
+            matches!(name.as_str(), "Plus" | "Times" | "Power")
+          }
+          Expr::BinaryOp { op, .. } => !matches!(
+            op,
+            crate::syntax::BinaryOperator::And
+              | crate::syntax::BinaryOperator::Or
+          ),
+          _ => false,
+        }) =>
+    {
+      let negated = crate::helpers::call1("Not", (*bad).clone());
+      Some(format_message_slots(
+        "SolveAlways::eqf: {} is not a well-formed equation.",
+        &[&negated],
+      ))
+    }
+    ("SolveAlways", [_, variables])
+      if let Some(bad) = elements(variables).iter().find(|v| {
+        crate::functions::calculus_ast::is_invalid_variable(v)
+          || matches!(v, Expr::Comparison { .. } | Expr::List(_))
+      }) =>
+    {
+      Some(format_message_slots(
+        "General::ivar: {} is not a valid variable.",
+        &[bad],
+      ))
+    }
+    (
+      "NumberFieldSignature"
+      | "NumberFieldDiscriminant"
+      | "AlgebraicNumberNorm"
+      | "AlgebraicNumberTrace"
+      | "MinimalPolynomial",
+      [root, ..],
+    ) if crate::functions::polynomial_ast::is_missing_root(root) => {
+      Some(format_message_slots(
+        &format!("{name}::nalg: {{}} is not an explicit algebraic number."),
+        &[root],
+      ))
+    }
     ("DSolve" | "RSolve", [equations, target, Expr::Identifier(var)])
       if let Some(message) =
         foreign_equations_message(name, equations, target, var) =>
@@ -1268,9 +1862,10 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         Expr::List(items) => items.to_vec(),
         one => vec![one.clone()],
       };
-      let bad = listed
-        .iter()
-        .find(|v| crate::functions::calculus_ast::is_invalid_variable(v))?;
+      let bad = listed.iter().find(|v| {
+        matches!(v, Expr::List(_))
+          || crate::functions::calculus_ast::is_invalid_variable(v)
+      })?;
       Some(format_message_slots(
         "Reduce::ivar: {} is not a valid variable.",
         &[bad],
@@ -1303,6 +1898,82 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         "AlphabeticOrder::nalph: The alphabet {} is not known or not \
          available.",
         &[language],
+      ))
+    }
+    ("BSplineBasis", [degree, _] | [degree, _, _])
+      if {
+        let degree = match degree {
+          Expr::List(spec) if spec.len() == 2 => &spec[0],
+          other => other,
+        };
+        crate::functions::predicate_ast::is_numeric_q(degree)
+          && !matches!(degree, Expr::Integer(d) if *d >= 0)
+      } =>
+    {
+      let degree = match degree {
+        Expr::List(spec) if spec.len() == 2 => &spec[0],
+        other => other,
+      };
+      Some(format_message_slots(
+        "BSplineBasis::invdeg: Degree {} should be a non-negative \
+         machine-sized integer.",
+        &[degree],
+      ))
+    }
+    (
+      "Commonest",
+      [
+        Expr::List(_),
+        limit @ Expr::FunctionCall { name: head, args },
+      ],
+    ) if head == "UpTo"
+      && !matches!(args.as_slice(), [Expr::Integer(n)] if *n >= 0)
+      && !matches!(args.as_slice(), [Expr::Identifier(s)] if s == "Infinity") =>
+    {
+      Some(format_message_slots(
+        "Commonest::arg2: The second argument {} is expected to be a \
+         non-negative integer.",
+        &[limit],
+      ))
+    }
+    (
+      "SavitzkyGolayMatrix",
+      [radius @ (Expr::Identifier(_) | Expr::String(_)), _, ..],
+    ) => Some(format_message_slots(
+      "SavitzkyGolayMatrix::bdrad: {} is not a valid neighborhood range \
+         specification.",
+      &[radius],
+    )),
+    ("RootApproximant", [number, degree])
+      if crate::functions::predicate_ast::is_numeric_q(number)
+        && crate::functions::expr_form::rule_parts(degree).is_none()
+        && !matches!(degree, Expr::List(_))
+        && !matches!(degree, Expr::Integer(d) if *d >= 1) =>
+    {
+      Some(format_message_slots(
+        "RootApproximant::bdeg: The degree {} should be an integer between 1 \
+         and $MaxRootDegree.",
+        &[degree],
+      ))
+    }
+    ("PowerMod", [Expr::Identifier(s), _, Expr::Integer(0)])
+      if s == "Infinity" =>
+    {
+      Some(format_message_slots(
+        "PowerMod::divz: The argument 0 in {} should be nonzero.",
+        &[&crate::helpers::unevaluated(name, args)],
+      ))
+    }
+    ("CoordinateTransform", [_, Expr::List(points)])
+      if points.iter().all(|p| matches!(p, Expr::List(_)))
+        && points.windows(2).any(
+          |w| matches!(w, [Expr::List(a), Expr::List(b)] if a.len() != b.len()),
+        ) =>
+    {
+      Some(format_message_slots(
+        "CoordinateTransform::rectt: Rectangular array expected at position \
+         2 in {}.",
+        &[&crate::helpers::unevaluated(name, args)],
       ))
     }
     ("BSplineBasis", [_, index, _])
@@ -1456,6 +2127,13 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[bad],
       ))
     }
+    // (A numeric power is taken as a variable.)
+    ("PolynomialReduce", [_, Expr::List(_), vars])
+      if crate::functions::symbolic_sums::as_power(vars).is_some()
+        && crate::functions::predicate_ast::is_numeric_q(vars) =>
+    {
+      None
+    }
     ("PolynomialReduce", [_, _, vars, ..])
       if !super::arg_count::is_option_arg(vars) =>
     {
@@ -1478,6 +2156,16 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       Some(format_message_slots(
         "General::ivar: {} is not a valid variable.",
         &[bad],
+      ))
+    }
+    // A fourth list of sizes, alignments or paddings asks for as many levels.
+    ("Partition", [Expr::List(items), _, Expr::List(_), overhang])
+      if matches!(overhang, Expr::Identifier(_))
+        && !items.iter().any(|i| matches!(i, Expr::List(_))) =>
+    {
+      Some(format_message_slots(
+        "Partition::pdep: Depth 2 requested in object with dimensions {}.",
+        &[&Expr::List(vec![Expr::Integer(items.len() as i128)].into())],
       ))
     }
     ("Partition", [Expr::List(_), _, _, overhang, ..])
@@ -1518,6 +2206,25 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       Some(format_message_slots(
         "ContinuedFraction::realx: The value {} is not a real number.",
         &[x],
+      ))
+    }
+    ("IntegerString", [Expr::Integer(_), base, ..])
+      if matches!(base, Expr::FunctionCall { name, .. }
+        if name == "Rational") =>
+    {
+      Some(format_message_slots(
+        "IntegerString::basf: Requested base {} should be an integer between \
+         2 and 36.",
+        &[base],
+      ))
+    }
+    ("IntegerDigits", [Expr::Integer(_), base])
+      if matches!(base, Expr::FunctionCall { name, .. }
+        if name == "Rational") =>
+    {
+      Some(format_message_slots(
+        "IntegerDigits::ibase: Base {} is not an integer greater than 1.",
+        &[base],
       ))
     }
     ("IntegerDigits", [Expr::Integer(_), base, _])
@@ -1591,9 +2298,38 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[data],
       ))
     }
+    ("Graph", [Expr::List(_), Expr::List(_), .., option])
+      if args.len() > 2
+        && let Some(rule) = crate::syntax::invalid_graph_option(option)
+        && let Some((left, _, _)) =
+          crate::functions::expr_form::rule_parts(rule) =>
+    {
+      if matches!(left, Expr::Identifier(_) | Expr::String(_)) {
+        return Some(format_message_slots(
+          "Graph::optx: Unknown option {} in {}.",
+          &[&left.clone(), &call()],
+        ));
+      }
+      Some(format_message_slots(
+        "Graph::optrs: Option specification {} in {} is not a rule for a \
+         symbol or string.",
+        &[rule, &call()],
+      ))
+    }
+    ("Partition", [Expr::List(_), _, Expr::Integer(..=0), _, ..]) => {
+      Some(format_message_slots(
+        "Partition::ilsmp: Single or list of positive machine-sized integers \
+         expected at position 3 of {}.",
+        &[&call()],
+      ))
+    }
     ("IntegerDigits" | "IntegerLength", [_, radix, ..])
       if matches!(radix, Expr::FunctionCall { name, args }
-        if name == "MixedRadix" && !matches!(&args[..], [Expr::List(_)])) =>
+        if name == "MixedRadix"
+          && !matches!(&args[..], [Expr::List(bases)]
+            if bases
+              .iter()
+              .all(|b| matches!(b, Expr::Integer(n) if *n > 0)))) =>
     {
       Some(format_message_slots(
         &format!(
@@ -1603,12 +2339,25 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[radix],
       ))
     }
+    ("MeanDegreeConnectivity", [graph, parameter])
+      if matches!(graph, Expr::FunctionCall { name, .. } if name == "Graph")
+        && !crate::syntax::is_rule_expr(parameter)
+        && !matches!(parameter, Expr::String(s) if s == "In" || s == "Out")
+        && !matches!(parameter, Expr::List(_)) =>
+    {
+      Some(format_message_slots(
+        "MeanDegreeConnectivity::inv: The argument {} in {} is not a valid \
+         parameter.",
+        &[parameter, &call()],
+      ))
+    }
     ("AngleBisector", [points])
       if matches!(points, Expr::Integer(_) | Expr::Real(_))
         || matches!(points, Expr::List(items)
           if items.len() != 3
             || items.iter().any(|p| {
-              !matches!(p, Expr::List(c) if c.len() == 2)
+              !matches!(p, Expr::List(c) if c.len() == 2
+                && !c.iter().any(is_not_real))
             })
             || crate::evaluator::expr_equal(&items[0], &items[1])
             || crate::evaluator::expr_equal(&items[1], &items[2])) =>
@@ -1690,7 +2439,10 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       ],
     ) if let (Expr::List(weights), Expr::List(data)) =
       (pattern.as_ref(), replacement.as_ref())
-      && weights.len() != data.len() =>
+      && (weights.len() != data.len()
+        || weights
+          .iter()
+          .any(crate::functions::predicate_ast::is_complex_number)) =>
     {
       Some(format_message_slots(
         "EmpiricalDistribution::wtspc: The argument at position {1, 1} in {} \
@@ -1711,6 +2463,36 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         "Nearest::near1: {} is neither a list of real points nor a valid \
          list of rules.",
         &[data],
+      ))
+    }
+    ("BooleanFunction", [Expr::Integer(_), count, variables])
+      if matches!(count, Expr::Integer(n) if *n < 0)
+        || !matches!(
+          variables,
+          Expr::List(_) | Expr::String(_) | Expr::Rule { .. }
+        ) =>
+    {
+      Some(format_message_slots(
+        "BooleanFunction::bspec: {} is not a valid BooleanFunction \
+         specification.",
+        &[&call()],
+      ))
+    }
+    (
+      "ButterworthFilterModel"
+      | "Chebyshev1FilterModel"
+      | "Chebyshev2FilterModel"
+      | "EllipticFilterModel"
+      | "BesselFilterModel",
+      [spec, variable],
+    ) if (matches!(spec, Expr::List(_))
+      || crate::functions::predicate_ast::is_numeric_q(spec))
+      && (!matches!(variable, Expr::Rule { .. } | Expr::Identifier(_))
+        || matches!(variable, Expr::Identifier(s) if s == "Infinity")) =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::ivar: {{}} is not a valid variable."),
+        &[variable],
       ))
     }
     ("BooleanFunction", [Expr::Integer(_), count, Expr::List(_)])
@@ -1770,20 +2552,57 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         point.len()
       ))
     }
+    ("AngleVector", [Expr::List(center), _]) if center.len() != 2 => {
+      Some(format_message_slots(
+        "AngleVector::dim: {} is not a vector of dimension 2.",
+        &[&args[0]],
+      ))
+    }
+    (
+      "AngleVector",
+      [angle @ Expr::List(parts)] | [_, angle @ Expr::List(parts)],
+    ) if parts.len() != 2 => Some(format_message_slots(
+      &format!(
+        "AngleVector::ara: {{}} is not a valid angle or {}radius, angle{} \
+           specification.",
+        '{', '}'
+      ),
+      &[angle],
+    )),
+    ("FindRoot", [_, spec @ Expr::List(parts), ..])
+      if parts.len() > 2
+        && parts[1..].iter().any(|v| matches!(v, Expr::List(_)))
+        && !parts[1..].iter().all(|v| matches!(v, Expr::List(_))) =>
+    {
+      Some(format_message_slots(
+        "FindRoot::scdims: Values given in search specification {} do not \
+         have consistent dimensions.",
+        &[spec],
+      ))
+    }
     ("ListConvolve" | "ListCorrelate", [_, _, overhang, ..])
-      if overhang_zero(overhang) =>
+      if overhang_zero(overhang)
+        || matches!(args, [Expr::List(_), Expr::List(_), ..])
+          && !super::arg_count::is_option_arg(overhang)
+          && overhang_invalid(overhang) =>
     {
       // ListConvolve states them as those of the ListCorrelate it does.
+      let negated = |e: &Expr| {
+        crate::evaluator::evaluate_expr_to_expr(&crate::helpers::neg(e.clone()))
+          .unwrap_or_else(|_| e.clone())
+      };
       let shown = match overhang {
         Expr::List(items) if name == "ListConvolve" => Expr::List(
           items
             .iter()
             .map(|e| match e {
               Expr::Integer(n) => Expr::Integer(-n),
-              other => other.clone(),
+              other => negated(other),
             })
             .collect(),
         ),
+        Expr::Identifier(_) | Expr::Integer(_) => overhang.clone(),
+        other if name == "ListConvolve" => negated(other),
         other => other.clone(),
       };
       Some(format_message_slots(
@@ -1823,14 +2642,19 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[coefficients, &call()],
       ))
     }
-    ("Differences", [data, ..])
-      if matches!(data, Expr::BinaryOp { .. })
+    ("Differences" | "Ratios", [data, ..])
+      if name == "Differences"
+        && (matches!(data, Expr::BinaryOp { .. })
+          || matches!(data, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Plus" | "Times" | "Power")))
         || matches!(data, Expr::FunctionCall { name, .. }
-          if matches!(name.as_str(), "Plus" | "Times" | "Power")) =>
+          if name == "Interval") =>
     {
       Some(format_message_slots(
-        "Differences::listrp: List, SparseArray object or structured array \
-         expected at position 1 in {}.",
+        &format!(
+          "{name}::listrp: List, SparseArray object or structured array \
+           expected at position 1 in {{}}."
+        ),
         &[&call()],
       ))
     }
@@ -1899,6 +2723,85 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[labels],
       ))
     }
+    ("CellularAutomaton", [_, _, Expr::List(times)])
+      if let [Expr::List(range)] = &times[..]
+        && let [Expr::Integer(from), Expr::Integer(to)] = &range[..]
+        && to < from =>
+    {
+      Some(format_message_slots(
+        "CellularAutomaton::offts: The number of steps {} requested by \
+         temporal offset specification {} must be a positive machine integer.",
+        &[&Expr::Integer(to - from + 1), &times[0]],
+      ))
+    }
+    ("InterpolatingPolynomial", [data @ Expr::List(points), _])
+      if let Some(bad) = points
+        .iter()
+        .find(|p| matches!(p, Expr::List(c) if c.len() == 1)) =>
+    {
+      Some(format_message_slots(
+        "InterpolatingPolynomial::ipnd: No function or derivative value was \
+         specified with {} in {}.",
+        &[bad, data],
+      ))
+    }
+    ("FunctionRange", [_, variables @ ..])
+      if let Some(bad) = variables.iter().take(2).find(|v| {
+        !super::arg_count::is_option_arg(v)
+          && !matches!(v, Expr::List(_))
+          && crate::functions::calculus_ast::is_invalid_variable(v)
+      }) =>
+    {
+      Some(format_message_slots(
+        "FunctionRange::isvar: {} is not a valid scalar variable.",
+        &[bad],
+      ))
+    }
+    ("Resolve", [Expr::Identifier(domain), variable])
+      if domain == "Reals"
+        && !super::arg_count::is_option_arg(variable)
+        && !matches!(variable, Expr::Identifier(_) | Expr::List(_)) =>
+    {
+      Some(format_message_slots(
+        "Resolve::ivar: {} is not a valid variable.",
+        &[variable],
+      ))
+    }
+    ("MaxLimit" | "MinLimit", [f, Expr::Rule { replacement, .. }])
+      if crate::functions::predicate_ast::is_numeric_q(replacement)
+        && crate::functions::math_ast::try_eval_to_f64(replacement)
+          .is_none()
+        && !crate::functions::predicate_ast::is_numeric_q(f)
+        && !matches!(&args[1], Expr::Rule { pattern, .. }
+        if matches!(pattern.as_ref(), Expr::Identifier(x)
+          if crate::quietly(|| {
+            crate::evaluator::evaluate_expr_to_expr(
+              &crate::syntax::substitute_variable(f, x, replacement),
+            )
+          })
+          .is_ok_and(|v| {
+            crate::functions::math_ast::try_eval_to_f64(&v).is_some()
+          }))) =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::compl: {{}} is not real valued for {{}}."),
+        &[f, &args[1]],
+      ))
+    }
+    ("VertexInComponent" | "VertexOutComponent", [graph, _, ..])
+      if matches!(
+        graph,
+        Expr::Integer(_) | Expr::String(_) | Expr::Identifier(_)
+      ) || matches!(graph, Expr::List(items) if !items.is_empty()
+          && items.iter().all(|i| matches!(i, Expr::Integer(_)))) =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "{name}::graph: A graph object is expected at position 1 in {{}}."
+        ),
+        &[&unevaluated(name, args)],
+      ))
+    }
     ("FunctionRange", [_, _, _, domain])
     | (
       "FunctionContinuous"
@@ -1956,6 +2859,35 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
           &[bad],
         ));
       }
+      let compound = |v: &&Expr| {
+        matches!(v, Expr::BinaryOp { .. })
+          || matches!(v, Expr::FunctionCall { name, .. }
+            if matches!(name.as_str(), "Plus" | "Times" | "Power"))
+      };
+      if let Some(bad) = variables.iter().find(compound) {
+        return match name {
+          "DSolve" | "RSolve" => Some(format_message_slots(
+            &format!("{name}::dsvar: {{}} cannot be used as a variable."),
+            &[bad],
+          )),
+          "DSolveValue" => Some(
+            "DSolveValue::dsvar: The variable specification is not valid."
+              .to_string(),
+          ),
+          _ => None,
+        };
+      }
+      // `y[x]` is no function of a variable such as `x[1]`.
+      if name == "DSolve"
+        && matches!(&variables[..], [Expr::FunctionCall { .. }])
+        && matches!(functions, Expr::FunctionCall { args, .. }
+          if matches!(&args[..], [Expr::Identifier(_)]))
+      {
+        return Some(format_message_slots(
+          "DSolve::dvnoarg: The function {} appears with no arguments.",
+          &[functions],
+        ));
+      }
       if !variables.iter().all(|v| matches!(v, Expr::Identifier(_))) {
         return None;
       }
@@ -1995,6 +2927,22 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
           &[misused],
         ),
       })
+    }
+    ("Curl", [vector @ Expr::List(components), Expr::List(vars), metric])
+      if components.len() != vars.len()
+        && !components.iter().any(|c| matches!(c, Expr::List(_)))
+        && !vars.is_empty()
+        && no_metric(metric, vars.len()) =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "Curl::ndimv: There is no {}-dimensional curl for the \
+           {}-dimensional vector {{}}.",
+          vars.len(),
+          components.len()
+        ),
+        &[vector],
+      ))
     }
     ("Grad" | "Laplacian" | "Div" | "Curl", [_, Expr::List(vars), metric])
       if !vars.is_empty() && no_metric(metric, vars.len()) =>
@@ -2149,6 +3097,61 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[zero],
       ))
     }
+    ("RotationTransform", [angle @ Expr::List(items), ..])
+      if !items.iter().any(|v| matches!(v, Expr::List(_))) =>
+    {
+      Some(format_message_slots(
+        "RotationTransform::inpf: {} is not a scalar or a list of two \
+         vectors.",
+        &[angle],
+      ))
+    }
+    ("RotationMatrix", [angle @ Expr::List(items), _])
+      if !items.iter().any(|v| matches!(v, Expr::List(_))) =>
+    {
+      Some(format_message_slots(
+        "RotationMatrix::inps: {} is not a scalar.",
+        &[angle],
+      ))
+    }
+    ("SquaresR", [count, number]) => {
+      let invalid = |e: &Expr| {
+        crate::functions::predicate_ast::is_numeric_q(e)
+          && !matches!(e, Expr::Integer(_) | Expr::BigInteger(_))
+      };
+      if invalid(count) || matches!(count, Expr::Integer(k) if *k < 0) {
+        Some(format_message_slots(
+          "SquaresR::pint: The value {} for argument 1 must be a \
+           non-negative integer.",
+          &[count],
+        ))
+      } else if invalid(number) {
+        Some(format_message_slots(
+          "SquaresR::nint: The value {} for argument 2 must be an integer.",
+          &[number],
+        ))
+      } else {
+        None
+      }
+    }
+    ("RotationMatrix", [_, axis @ Expr::List(pair)])
+      if pair.iter().any(|v| matches!(v, Expr::List(_)))
+        && !pair.iter().all(|v| matches!(v, Expr::List(_))) =>
+    {
+      Some(format_message_slots(
+        "RotationMatrix::inpf2: {} is not a vector or a list of two vectors.",
+        &[axis],
+      ))
+    }
+    ("RotationMatrix", [_, Expr::List(pair)])
+      if let [u @ Expr::List(a), v @ Expr::List(b)] = &pair[..]
+        && a.len() != b.len() =>
+    {
+      Some(format_message_slots(
+        "RotationMatrix::idim: {} and {} must have the same length.",
+        &[u, v],
+      ))
+    }
     ("RotationMatrix", [_, axis @ Expr::List(items)])
       if items.len() == 3 && is_zero_vector(axis) =>
     {
@@ -2247,6 +3250,15 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
     {
       Some(format_message_slots(
         "RotationTransform::idir: Direction vector {} has zero magnitude.",
+        &[axis],
+      ))
+    }
+    ("RotationTransform", [_, axis @ Expr::List(items)])
+      if !matches!(items.len(), 2 | 3)
+        && !items.iter().any(|v| matches!(v, Expr::List(_))) =>
+    {
+      Some(format_message_slots(
+        "RotationTransform::v3d: {} is not a vector of length 3.",
         &[axis],
       ))
     }
@@ -2493,6 +3505,7 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
     }
     ("Downsample" | "Upsample", [data, _, ..])
       if matches!(data, Expr::Identifier(_) | Expr::String(_))
+        || crate::functions::predicate_ast::is_numeric_q(data)
         || matches!(data, Expr::List(items) if items.is_empty())
         || matches!(data, Expr::FunctionCall { name, .. }
           if !crate::evaluator::is_builtin_symbol(name)) =>
@@ -2550,6 +3563,70 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
           position + 2
         ),
         &[&call()],
+      ))
+    }
+    ("ShearingMatrix", [angle @ Expr::List(_), _, _]) => {
+      Some(format_message_slots(
+        "ShearingMatrix::inps: {} is not a scalar.",
+        &[angle],
+      ))
+    }
+    ("ShearingMatrix", [_, first @ Expr::List(_), second])
+      if crate::functions::predicate_ast::is_numeric_q(second) =>
+    {
+      Some(format_message_slots(
+        "ShearingMatrix::idim: {} and {} must have the same length.",
+        &[first, second],
+      ))
+    }
+    ("O", [variable, ..])
+      if crate::functions::predicate_ast::is_numeric_q(variable) =>
+    {
+      Some(format_message_slots(
+        "Series::ivar: {} is not a valid variable.",
+        &[variable],
+      ))
+    }
+    ("Vectors", [dimension @ Expr::Identifier(domain), _])
+      if matches!(domain.as_str(), "Reals" | "Complexes" | "Integers") =>
+    {
+      Some(format_message_slots(
+        "Vectors::nodim: Invalid dimension specification {}.",
+        &[dimension],
+      ))
+    }
+    ("Vectors", [Expr::Integer(1..) | Expr::Identifier(_), domain])
+      if crate::functions::predicate_ast::is_numeric_q(domain) =>
+    {
+      Some(format_message_slots(
+        "Vectors::nodom: Invalid domain specification {}.",
+        &[domain],
+      ))
+    }
+    ("NMinimize" | "NMaximize", [_, Expr::Identifier(b)])
+      if matches!(b.as_str(), "True" | "False") =>
+    {
+      Some(format!("{name}::ivar: {b} is not a valid variable."))
+    }
+    ("Alphabet", [Expr::String(_), property])
+      if crate::functions::predicate_ast::is_numeric_q(property) =>
+    {
+      Some(format_message_slots(
+        "Alphabet::noprop: The property {} is not known or not available.",
+        &[property],
+      ))
+    }
+    ("Alphabet", [Expr::List(items)])
+      if let Some((option, ..)) = items.iter().find_map(|i| match i {
+        Expr::List(inner) => inner
+          .first()
+          .and_then(crate::functions::expr_form::rule_parts),
+        _ => None,
+      }) =>
+    {
+      Some(format_message_slots(
+        "Alphabet::optx: Unknown option {} in {}.",
+        &[option, &call()],
       ))
     }
     ("ShearingTransform" | "ShearingMatrix", [_, first, second, ..])
@@ -2620,6 +3697,8 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
     )),
     ("CardinalBSplineBasis", [degree, _])
       if matches!(degree, Expr::Real(_) | Expr::String(_) | Expr::List(_))
+        || (crate::functions::predicate_ast::is_numeric_q(degree)
+          && !matches!(degree, Expr::Integer(_)))
         || matches!(degree, Expr::FunctionCall { name, .. }
           if name == "Rational" || name == "Complex") =>
     {
@@ -2668,13 +3747,18 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       "Root",
       [
         number @ (Expr::Integer(_) | Expr::Real(_)),
-        Expr::Function { .. },
-        ..,
+        polynomial,
+        rest @ ..,
       ],
-    ) => Some(format_message_slots(
-      "Root::nup: {} is not a univariate polynomial.",
-      &[number],
-    )),
+    ) if matches!(polynomial, Expr::Function { .. })
+      || rest.is_empty()
+        && !matches!(polynomial, Expr::Integer(_) | Expr::List(_)) =>
+    {
+      Some(format_message_slots(
+        "Root::nup: {} is not a univariate polynomial.",
+        &[number],
+      ))
+    }
     (
       "Root",
       [f @ Expr::Function { .. }, index @ Expr::Function { .. }, ..],
@@ -2711,6 +3795,33 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         },
       }
     }
+    ("Subresultants", [_, _, _, option])
+      if let Some((Expr::Identifier(o), Expr::Integer(p), _)) =
+        crate::functions::expr_form::rule_parts(option)
+        && o == "Modulus"
+        && *p != 0
+        && !crate::functions::math_ast::is_prime_i128(p.abs()) =>
+    {
+      Some(format_message_slots(
+        "Subresultants::modp: The value of the option {} should be a prime \
+         number or zero.",
+        &[option],
+      ))
+    }
+    ("Subresultants", [p, q, Expr::Identifier(var), ..])
+      if [p, q].into_iter().any(|e| {
+        let (_, below) =
+          crate::functions::polynomial_ast::together::extract_num_den(
+            &crate::functions::polynomial_ast::together::together_expr(e),
+          );
+        crate::functions::polynomial_ast::contains_var(&below, var)
+      }) =>
+    {
+      Some(format_message_slots(
+        "Subresultants::npolys: {} and {} should be polynomials.",
+        &[p, q],
+      ))
+    }
     ("Subresultants", [_, _, var, ..])
       if !matches!(var, Expr::Identifier(_))
         && crate::functions::calculus_ast::is_invalid_variable(var) =>
@@ -2737,6 +3848,7 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       | "PolynomialRemainder"
       | "PolynomialQuotientRemainder"
       | "Factor"
+      | "FactorSquareFree"
       | "Cancel"
       | "Together",
       [_, .., option],
@@ -2801,6 +3913,37 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         "StringReplacePart::psl: Position specification {} in {} is not a \
          machine-sized integer or a list of machine-sized integers.",
         &[spec, &Expr::List(vec![spec.clone()].into())],
+      ))
+    }
+    ("Correlation" | "Covariance", [Expr::List(items)])
+      if items.len() > 1
+        && items.iter().any(|r| matches!(r, Expr::List(_)))
+        && !crate::functions::math_ast::is_rectangular_rows(items) =>
+    {
+      Some(format!(
+        "{name}::arg1: The first argument must be a vector, a matrix or a \
+         multivariate distribution."
+      ))
+    }
+    ("Correlation", [data])
+      if crate::functions::predicate_ast::is_numeric_q(data)
+        || matches!(data, Expr::String(_)) =>
+    {
+      Some(format_message_slots(
+        "Correlation::shlen: The argument {} should have at least two \
+         elements.",
+        &[data],
+      ))
+    }
+    ("AngleBisector", [_, kind])
+      if matches!(kind, Expr::List(_) | Expr::Integer(_) | Expr::Real(_))
+        || matches!(kind, Expr::String(k)
+          if k != "Interior" && k != "Exterior") =>
+    {
+      Some(format_message_slots(
+        "AngleBisector::spec: Specification {} in {} should be either \
+         \"Interior\" or \"Exterior\".",
+        &[kind, &unevaluated(name, args)],
       ))
     }
     ("Correlation", [data @ Expr::List(items)])
@@ -3008,6 +4151,14 @@ fn uneven_points(points: &[Expr]) -> bool {
 }
 
 /// Is there a zero among the overhangs of a list convolution?
+fn overhang_invalid(overhang: &Expr) -> bool {
+  match overhang {
+    Expr::Integer(n) => *n == 0 || i64::try_from(*n).is_err(),
+    Expr::List(items) => items.iter().any(overhang_invalid),
+    _ => true,
+  }
+}
+
 fn overhang_zero(overhang: &Expr) -> bool {
   match overhang {
     Expr::Integer(0) => true,
@@ -3202,12 +4353,24 @@ fn application_with_other_count<'a>(
 }
 
 /// Is `group` a named group whose degree is no integer?
+/// Whether `e` is a number that is not real.
+fn is_not_real(e: &Expr) -> bool {
+  crate::functions::predicate_ast::is_numeric_q(e)
+    && crate::functions::math_ast::try_eval_to_f64(e).is_none()
+    && crate::functions::math_ast::try_extract_complex_float(e)
+      .is_some_and(|(_, im)| im != 0.0)
+}
+
 fn is_invalid_named_group(group: &Expr) -> bool {
   let Expr::FunctionCall { name, args } = group else {
     return false;
   };
+  if name.starts_with("MathieuGroup") {
+    return !args.is_empty();
+  }
   if name == "AbelianGroup" {
-    return !matches!(args.as_slice(), [Expr::List(_)]);
+    return !matches!(args.as_slice(), [Expr::List(orders)]
+      if orders.iter().all(|n| matches!(n, Expr::Integer(0..))));
   }
   matches!(
     name.as_str(),
@@ -3279,7 +4442,7 @@ fn string_part_expected(spec: &Expr) -> bool {
     Expr::Identifier(s) => !matches!(s.as_str(), "All" | "None"),
     Expr::Real(_) | Expr::Constant(_) => true,
     Expr::FunctionCall { name, .. } => {
-      matches!(name.as_str(), "Rational" | "Plus" | "Times" | "Power")
+      !matches!(name.as_str(), "UpTo" | "Span" | "Key")
     }
     Expr::BinaryOp { .. } => true,
     _ => false,
@@ -3294,6 +4457,20 @@ fn string_part_expected(spec: &Expr) -> bool {
     }
     one => wrong(one),
   }
+}
+
+/// A list of sequence specifications with something in it that is none.
+fn string_parts_mixed(spec: &Expr) -> bool {
+  fn wrong(e: &Expr) -> bool {
+    match e {
+      Expr::List(parts) => parts
+        .iter()
+        .any(|p| !matches!(p, Expr::List(_)) && wrong(p)),
+      Expr::FunctionCall { name, .. } => name != "UpTo" && name != "Span",
+      other => string_part_expected(other),
+    }
+  }
+  matches!(spec, Expr::List(items) if items.iter().any(wrong))
 }
 
 /// A nonnegative real number.
@@ -3336,5 +4513,13 @@ fn no_numeric_distance(point: &Expr, target: &Expr) -> bool {
         || matches!(p, Expr::FunctionCall { name, .. } if name != "NumericArray")
     }
     (p, t) => symbolic(p) && symbolic(t) && !crate::evaluator::expr_equal(p, t),
+  }
+}
+
+/// The depth of nested lists along their first elements.
+fn list_depth(e: &Expr) -> i128 {
+  match e {
+    Expr::List(items) => 1 + items.first().map_or(0, list_depth),
+    _ => 0,
   }
 }

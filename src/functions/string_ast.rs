@@ -218,9 +218,40 @@ fn emit_strse(fname: &str, args: &[Expr]) {
     &format!(
       "{fname}::strse: A string or list of strings is expected at position 1 in "
     ),
-    &unevaluated(fname, args),
+    &with_written_patterns(fname, args),
     ".",
   ));
+}
+
+/// `nonopt` for the pattern of a string operator beyond its one argument.
+pub(crate) fn emit_operator_options(fname: &str, args: &[Expr]) {
+  let shown = with_written_patterns(fname, args);
+  let Expr::FunctionCall { args: written, .. } = &shown else {
+    return;
+  };
+  crate::emit_message(&crate::syntax::format_message_slots(
+    &format!(
+      "{fname}::nonopt: Options expected (instead of {{}}) beyond position 1 \
+       in {{}}. An option must be a rule or a list of rules."
+    ),
+    &[&written[1], &shown],
+  ));
+}
+
+/// The call as messages show it, with string patterns written `a~~_`.
+fn with_written_patterns(name: &str, args: &[Expr]) -> Expr {
+  unevaluated(
+    name,
+    &args
+      .iter()
+      .map(|a| match a {
+        Expr::FunctionCall { name, .. } if name == "StringExpression" => {
+          Expr::Raw(string_pattern_message_form(a))
+        }
+        other => other.clone(),
+      })
+      .collect::<Vec<_>>(),
+  )
 }
 
 /// Is `e` a valid string subject: a string, or a list whose elements are all
@@ -321,7 +352,7 @@ pub fn guard_string_subject(
   }
   crate::emit_message(&crate::syntax::format_message_with_expr(
     &format!("{name}::{message} in "),
-    &unevaluated(name, args),
+    &with_written_patterns(name, args),
     ".",
   ));
   Some(Ok(unevaluated(name, args)))
@@ -571,12 +602,42 @@ pub fn guard_string_pattern(
     }
     if let Some(bad) = invalid_string_pattern_element(lhs) {
       let show = string_pattern_message_form;
-      crate::emit_message(&format!(
-        "StringExpression::invld: Element {} is not a valid string or \
-         pattern element in {}.",
-        show(bad),
-        show(top)
-      ));
+      // Functions that test one pattern name the whole list.
+      let (bad, top) = if matches!(pattern, Expr::List(_))
+        && matches!(
+          name,
+          "StringMatchQ"
+            | "StringFreeQ"
+            | "StringContainsQ"
+            | "StringStartsQ"
+            | "StringEndsQ"
+        ) {
+        (pattern, pattern)
+      } else if name == "StringCount" && crate::syntax::is_rule_expr(top) {
+        (top, top)
+      } else {
+        (bad, top)
+      };
+      // (Whatever has no `~~` in it is laid out as in any other message.)
+      let plain = |e: &Expr| {
+        matches!(e, Expr::BinaryOp { .. } | Expr::UnaryOp { .. })
+          || matches!(e, Expr::FunctionCall { name, .. }
+            if matches!(name.as_str(), "Plus" | "Times" | "Power"))
+      };
+      crate::emit_message(&if plain(bad) && plain(top) {
+        crate::syntax::format_message_slots(
+          "StringExpression::invld: Element {} is not a valid string or \
+           pattern element in {}.",
+          &[bad, top],
+        )
+      } else {
+        format!(
+          "StringExpression::invld: Element {} is not a valid string or \
+           pattern element in {}.",
+          show(bad),
+          show(top)
+        )
+      });
       return Some(Ok(unevaluated(name, args)));
     }
   }
@@ -679,7 +740,16 @@ fn is_valid_string_pattern(e: &Expr) -> bool {
     | Expr::BigInteger(_)
     | Expr::Real(_)
     | Expr::BigFloat(..)
-    | Expr::Constant(_) => false,
+    | Expr::Constant(_)
+    | Expr::BinaryOp {
+      op:
+        BinaryOperator::Plus
+        | BinaryOperator::Times
+        | BinaryOperator::Power
+        | BinaryOperator::Divide
+        | BinaryOperator::Minus,
+      ..
+    } => false,
     Expr::Pattern { head, .. } | Expr::PatternTest { head, .. } => {
       head.is_none()
     }
@@ -1902,6 +1972,21 @@ pub fn string_replace_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     emit_strse("StringReplace", args);
     return Ok(unevaluated("StringReplace", args));
   }
+  // A rule in the place of the limit is one only if it is the option.
+  if args.get(2).is_some_and(|a| {
+    matches!(a, Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
+      if !matches!(pattern.as_ref(), Expr::Identifier(o)
+        if matches!(o.as_str(), "IgnoreCase" | "MetaCharacters")))
+  }) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "StringReplace::innf: Non-negative integer or Infinity expected at \
+       position 3 in ",
+      &unevaluated("StringReplace", args),
+      ".",
+    ));
+    return Ok(unevaluated("StringReplace", args));
+  }
+
   // Every rule must be a rule: `StringReplace::srep` names the first that
   // is not, and the call stays unevaluated.
   let is_rule =
@@ -1915,21 +2000,6 @@ pub fn string_replace_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "StringReplace::srep: ",
       bad,
       " is not a valid string replacement rule.",
-    ));
-    return Ok(unevaluated("StringReplace", args));
-  }
-
-  // A rule in the place of the limit is one only if it is the option.
-  if args.get(2).is_some_and(|a| {
-    matches!(a, Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
-      if !matches!(pattern.as_ref(), Expr::Identifier(o)
-        if matches!(o.as_str(), "IgnoreCase" | "MetaCharacters")))
-  }) {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      "StringReplace::innf: Non-negative integer or Infinity expected at \
-       position 3 in ",
-      &unevaluated("StringReplace", args),
-      ".",
     ));
     return Ok(unevaluated("StringReplace", args));
   }
@@ -5955,6 +6025,28 @@ fn report_form_arguments(e: &Expr) {
           args.len()
         ));
       }
+      "NumberForm" | "ScientificForm" | "EngineeringForm"
+      | "AccountingForm" | "PaddedForm"
+        if args.iter().skip(2).any(|a| !crate::syntax::is_rule_expr(a)) =>
+      {
+        crate::emit_message(&format!(
+          "{name}::argct: {name} called with {} arguments.",
+          args.len()
+        ));
+      }
+      "BaseForm" if args.len() == 1 => {
+        crate::emit_message(
+          "BaseForm::argr: BaseForm called with 1 argument; 2 arguments are \
+           expected.",
+        );
+      }
+      "BaseForm" if args.len() > 2 => {
+        crate::emit_message(&format!(
+          "BaseForm::argrx: BaseForm called with {} arguments; 2 arguments \
+           are expected.",
+          args.len()
+        ));
+      }
       _ => args.iter().for_each(report_form_arguments),
     }
   } else if let Expr::List(items) = e {
@@ -6322,32 +6414,6 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::String(rendered));
   }
 
-  // Subscript[base, sub] / Superscript[base, sup] — under ToString these
-  // render in 2D OutputForm: the script sits on a separate line, indented by
-  // the width of the base. `ToString[Subscript[x, 2]]` → "x\n 2";
-  // `ToString[Superscript[x, 2]]` → " 2\nx" (script above the base). The
-  // InputForm target keeps the head literal (`"Subscript[x, 2]"`) and falls
-  // through to the generic path below.
-  if let Expr::FunctionCall {
-    name,
-    args: inner_args,
-  } = &args[0]
-    && (name == "Subscript" || name == "Superscript")
-    && !is_input_form
-    && !typesets
-    && inner_args.len() == 2
-  {
-    let base_str = to_string_default_form(&inner_args[0]);
-    let script_str = to_string_default_form(&inner_args[1]);
-    let indent = " ".repeat(base_str.chars().count());
-    let rendered = if name == "Subscript" {
-      format!("{base_str}\n{indent}{script_str}")
-    } else {
-      format!("{indent}{script_str}\n{base_str}")
-    };
-    return Ok(Expr::String(rendered));
-  }
-
   // Style[content, directives...] — the directives (font size, weight, color)
   // are display-only and carry no plain-text form, so ToString renders just
   // the inner content. Recurse through ToString (preserving any explicit form
@@ -6563,10 +6629,23 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
         _ => None,
       },
-      Some(Expr::Integer(n)) => {
+      Some(Expr::Integer(n @ 1..)) => {
         number_form_to_string(&inner_args[0], *n as i64)
       }
-      _ => None,
+      // Without digits asked for in any sense they are the usual ones.
+      Some(specification) => {
+        if !matches!(specification, Expr::Integer(0)) {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "DecimalForm::iprf: Formatting specification ",
+            specification,
+            " should be a positive integer or a pair of positive integers.",
+          ));
+        }
+        match &inner_args[0] {
+          Expr::Real(f) => Some(decimal_form_default(*f)),
+          other => Some(crate::syntax::expr_to_output(other)),
+        }
+      }
     };
     if let Some(rendered) = rendered {
       // DecimalForm drops a trailing decimal point when there is no
@@ -12817,6 +12896,13 @@ pub fn from_character_code_ast(
     ]));
   };
 
+  if let Expr::List(codes) = &args[0]
+    && !codes.iter().any(|c| matches!(c, Expr::List(_)))
+    && let Some(at) = codes.iter().position(|c| char_of(c).is_err())
+  {
+    not_unicode(at + 1, &args[0]);
+    return Ok(crate::helpers::unevaluated("FromCharacterCode", args));
+  }
   match &args[0] {
     single @ (Expr::Integer(_) | Expr::BigInteger(_)) => {
       if let Ok(c) = char_of(single) {
@@ -13212,6 +13298,17 @@ pub fn alphabet_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
+  // The table holds no properties of an alphabet.
+  if let [_, property @ Expr::String(name)] = args {
+    if name != "Lowercase" && name != "Uppercase" {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Alphabet::noprop: The property {} is not known or not available.",
+        &[property],
+      ));
+    }
+    return Ok(unevaluated("Alphabet", args));
+  }
+
   let ascii: Vec<Expr> =
     ('a'..='z').map(|c| Expr::String(c.to_string())).collect();
 
@@ -13531,6 +13628,9 @@ fn character_name(c: char) -> Option<String> {
   }
   let raw = match c {
     '\t' => "RawTab",
+    '\n' => "NewLine",
+    '\r' => "RawReturn",
+    '\u{1b}' => "RawEscape",
     ' ' => "RawSpace",
     '!' => "RawExclamation",
     '"' => "RawDoubleQuote",
@@ -15136,7 +15236,14 @@ pub fn string_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let mut per_string = Vec::with_capacity(items.len());
     for item in items {
       let part = string_part_ast(&[item.clone(), args[1].clone()])?;
-      if matches!(&args[1], Expr::String(_))
+      // What can be no part at all is no part of any of them.
+      let is_part = matches!(
+        &args[1],
+        Expr::Integer(_) | Expr::List(_) | Expr::BigInteger(_)
+      ) || matches!(&args[1], Expr::FunctionCall { name, .. }
+          if name == "Span" || name == "UpTo")
+        || matches!(&args[1], Expr::Identifier(s) if s == "All");
+      if !is_part
         && matches!(&part, Expr::FunctionCall { name, .. } if name == "StringPart")
       {
         return Ok(unevaluated("StringPart", args));
@@ -15628,6 +15735,45 @@ pub fn word_frequency_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let ignore_case = extract_ignore_case(&args[2..]);
   let words = text_word_tokens(&s);
   let total = words.len();
+  // The third argument asks for each spelling of the words on its own.
+  match args.get(2) {
+    None => {}
+    Some(e) if crate::syntax::is_rule_expr(e) => {}
+    Some(Expr::String(kind)) if kind == "CaseVariants" => {
+      let targets: Vec<&Expr> = match &args[1] {
+        Expr::List(items) => items.iter().collect(),
+        one => vec![one],
+      };
+      let mut spellings: Vec<(String, usize)> = Vec::new();
+      for target in targets {
+        let Expr::String(target) = target else {
+          return unevaluated();
+        };
+        for w in &words {
+          if w.to_lowercase() != target.to_lowercase() {
+            continue;
+          }
+          match spellings.iter_mut().find(|(s, _)| s == w) {
+            Some(found) => found.1 += 1,
+            None => spellings.push((w.clone(), 1)),
+          }
+        }
+      }
+      return Ok(Expr::Association(
+        spellings
+          .into_iter()
+          .map(|(w, n)| (Expr::String(w), Expr::Real(n as f64 / total as f64)))
+          .collect(),
+      ));
+    }
+    Some(_) => {
+      crate::emit_message(
+        "WordFrequency::arg3: The third argument is expected to be a \
+         string: \"CaseVariants\".",
+      );
+      return unevaluated();
+    }
+  }
 
   let frequency = |target: &str| -> f64 {
     if total == 0 {
@@ -16230,9 +16376,14 @@ pub fn alphabetic_sort_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let lang = match args {
     [_] => "English",
     [_, Expr::String(lang)] => lang.as_str(),
+    [_, Expr::List(_) | Expr::Integer(_) | Expr::Real(_)] => "",
     _ => return Ok(unevaluated("AlphabeticSort", args)),
   };
   let Some(tailoring) = collation_tailoring(lang) else {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "AlphabeticSort::nalph: The alphabet {} is not known or not available.",
+      &[&args[1]],
+    ));
     return Ok(unevaluated("AlphabeticSort", args));
   };
   match &args[0] {
@@ -18618,9 +18769,32 @@ pub fn string_partition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // call unevaluated — matching wolframscript, rather than raising an error.
   // `UpTo[n]` takes blocks of n characters, or the fewer that remain at
   // the end (`StringPartition["abcdefg", UpTo[3]]` is `{abc, def, g}`).
+  // With an offset, the block need only not be negative, and is looked at
+  // first.
+  let count = match &args[1] {
+    Expr::FunctionCall { name, args: up }
+      if name == "UpTo" && up.len() == 1 =>
+    {
+      &up[0]
+    }
+    n => n,
+  };
   let bad_offset = args
     .get(2)
     .is_some_and(|d| !matches!(d, Expr::Integer(d) if *d > 0));
+  if args.len() >= 3
+    && !matches!(count, Expr::Integer(n) if *n > 0 || *n == 0 && bad_offset)
+  {
+    if !matches!(count, Expr::Integer(0)) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "StringPartition::intnm: Non-negative machine-sized integer expected \
+         at position 2 in ",
+        &unevaluated(),
+        ".",
+      ));
+    }
+    return Ok(unevaluated());
+  }
   let (n, up_to) = match &args[1] {
     // (An offset out of place is reported first.)
     _ if bad_offset => (1, false),
@@ -21418,6 +21592,7 @@ pub(crate) fn with_valid_digit_spec(
     Expr::List(items) => match &items[..] {
       [] => (None, false),
       [n] => (positive(n).then(|| n.clone()), true),
+      items if items.iter().any(|i| matches!(i, Expr::List(_))) => (None, true),
       [n, f] if positive(n) && natural(f) => return None,
       [Expr::Identifier(n), f]
         if n == "Infinity" && natural(f) && head != "PaddedForm" =>
@@ -22044,6 +22219,12 @@ fn expand_template_parts(
         let [key] = positional else {
           return Ok(Err(expr.clone()));
         };
+        if !matches!(
+          key,
+          Expr::Integer(_) | Expr::String(_) | Expr::Identifier(_)
+        ) {
+          return Ok(Err(expr.clone()));
+        }
         let value = match template_slot_value(key, args)? {
           Some(value) => value,
           None => match template_option(opts, "DefaultValue") {
@@ -22172,6 +22353,12 @@ fn split_template_options(parts: &[Expr]) -> (&[Expr], &[Expr]) {
 pub fn snippet_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let original = || unevaluated("Snippet", args);
   if args.is_empty() || args.len() > 2 {
+    return Ok(original());
+  }
+  if args.len() == 2
+    && (!matches!(args[0], Expr::String(_))
+      || matches!(args[1], Expr::Identifier(_)))
+  {
     return Ok(original());
   }
   let Expr::String(text) = &args[0] else {

@@ -3032,14 +3032,10 @@ mod covariance {
   }
 
   #[test]
-  fn covariance_symbolic_matrix_unevaluated() {
-    // The symbolic covariance *matrix* is still left unevaluated: its
-    // lower-triangle entries multiply a plain difference by a Conjugate
-    // difference, and Woxi's Times ordering of those factors diverges from
-    // wolframscript's.
+  fn covariance_symbolic_matrix() {
     assert_eq!(
       interpret("Covariance[{{a, b}, {c, d}}]").unwrap(),
-      "Covariance[{{a, b}, {c, d}}]"
+      "{{((a - c)*(Conjugate[a] - Conjugate[c]))/2, ((a - c)*(Conjugate[b] - Conjugate[d]))/2}, {((b - d)*(Conjugate[a] - Conjugate[c]))/2, ((b - d)*(Conjugate[b] - Conjugate[d]))/2}}"
     );
   }
 
@@ -7822,7 +7818,7 @@ mod johnson_distribution {
         r#"Variance[JohnsonDistribution["SU", gamma, delta, mu, sigma]]"#
       )
       .unwrap(),
-      "((-1 + E^delta^(-2))*sigma^2*(1 + E^delta^(-2)*Cosh[(2*gamma)/delta]))/2"
+      "((-1 + E^delta^(-2))*(E^delta^(-2) + 2*E^((2*gamma)/delta) + E^((1 + 4*delta*gamma)/delta^2))*sigma^2)/(4*E^((2*gamma)/delta))"
     );
   }
 
@@ -7830,7 +7826,7 @@ mod johnson_distribution {
   fn variance_su_numeric() {
     assert_eq!(
       interpret(r#"Variance[JohnsonDistribution["SU", 1, 2, 3, 4]]"#).unwrap(),
-      "8*(-1 + E^(1/4))*(1 + E^(1/4)*Cosh[1])"
+      "(4*(-1 + E^(1/4))*(E^(1/4) + 2*E + E^(9/4)))/E"
     );
   }
 

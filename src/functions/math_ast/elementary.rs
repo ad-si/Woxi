@@ -1364,6 +1364,12 @@ pub fn sqrt_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         crate::functions::polynomial_ast::collect_multiplicative_factors(
           &args[0],
         );
+      if let Some(root) = super::arithmetic::root_of_scaled_numeric_sum(
+        &args[0],
+        &make_rational(1, 2),
+      )? {
+        return Ok(root);
+      }
       if let Some(split) = split_numeric_radicand(&factors) {
         return split;
       }
@@ -2376,9 +2382,16 @@ fn rounded_to_infinite_step(
       )
       .map(Some)
     }
+    // An unknown step leaves the infinite value open.
+    [x, step]
+      if infinite(x)
+        && !crate::functions::predicate_ast::is_numeric_q(step) =>
+    {
+      Ok(None)
+    }
     // `x/0` is infinite and `0 ComplexInfinity` indeterminate.
     [x, step]
-      if crate::functions::predicate_ast::is_numeric_q(x)
+      if (crate::functions::predicate_ast::is_numeric_q(x) || infinite(x))
         && matches!(try_eval_to_f64(step), Some(s) if s == 0.0) =>
     {
       let quotient = crate::evaluator::evaluate_function_call_ast(
@@ -2407,7 +2420,11 @@ pub fn floor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(indeterminate) = rounded_to_infinite_step(args)? {
     return Ok(indeterminate);
   }
-  if let Some(inf) = infinity_passthrough(&args[0]) {
+  if args
+    .get(1)
+    .is_none_or(crate::functions::predicate_ast::is_numeric_q)
+    && let Some(inf) = infinity_passthrough(&args[0])
+  {
     return Ok(inf);
   }
   if args.len() == 1
@@ -2498,7 +2515,11 @@ pub fn ceiling_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(indeterminate) = rounded_to_infinite_step(args)? {
     return Ok(indeterminate);
   }
-  if let Some(inf) = infinity_passthrough(&args[0]) {
+  if args
+    .get(1)
+    .is_none_or(crate::functions::predicate_ast::is_numeric_q)
+    && let Some(inf) = infinity_passthrough(&args[0])
+  {
     return Ok(inf);
   }
   if args.len() == 1
@@ -2689,7 +2710,10 @@ fn floor_ceil_two_arg(
   }
   // Complex x: apply componentwise to the real and imaginary parts, e.g.
   // Floor[a + b I, c] = Floor[a, c] + Floor[b, c] I.
-  if let Some((re, im)) = complex_parts_for_rounding(x) {
+  if crate::functions::predicate_ast::is_numeric_q(x)
+    && crate::functions::predicate_ast::is_numeric_q(a)
+    && let Some((re, im)) = complex_parts_for_rounding(x)
+  {
     let re_r = floor_ceil_two_arg(&re, a, is_floor)?;
     let im_r = floor_ceil_two_arg(&im, a, is_floor)?;
     return build_complex_result(re_r, im_r);
@@ -2854,7 +2878,11 @@ pub fn round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(indeterminate) = rounded_to_infinite_step(args)? {
     return Ok(indeterminate);
   }
-  if let Some(inf) = infinity_passthrough(&args[0]) {
+  if args
+    .get(1)
+    .is_none_or(crate::functions::predicate_ast::is_numeric_q)
+    && let Some(inf) = infinity_passthrough(&args[0])
+  {
     return Ok(inf);
   }
   if args.len() == 1
@@ -2867,6 +2895,9 @@ pub fn round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Round[x, a] - round x to nearest multiple of a
     let eval_a = crate::evaluator::evaluate_expr_to_expr(&args[1])?;
     let eval_x = crate::evaluator::evaluate_expr_to_expr(&args[0])?;
+    if let Some(rounded) = round_bigfloat(&eval_x, Some(&eval_a)) {
+      return Ok(rounded);
+    }
     // An exact multiple of the step stays.
     if crate::functions::predicate_ast::is_numeric_q(&eval_a)
       && !crate::syntax::contains_inexact(&eval_a)
@@ -2889,6 +2920,7 @@ pub fn round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // A machine complex goes through `a Round[x/a]` instead, so a part that
     // rounds to zero vanishes: `Round[0.3 + 0.0001 I, 0.001]` is `0.3`.
     if !is_complex_number(&eval_a)
+      && crate::functions::predicate_ast::is_numeric_q(&eval_a)
       && !has_inexact_imag_term(&eval_x)
       && let Some((re, im)) = complex_parts_for_rounding(&eval_x)
     {
@@ -2898,6 +2930,12 @@ pub fn round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
 
     // Complex step or machine complex x: Round[x, a] = a * Round[x/a]
+    if !crate::functions::predicate_ast::is_numeric_q(&eval_a)
+      && crate::functions::predicate_ast::is_numeric_q(&eval_x)
+      && try_eval_to_f64(&eval_x).is_none()
+    {
+      return Ok(unevaluated("Round", &[eval_x, eval_a]));
+    }
     if is_complex_number(&eval_a)
       || is_complex_number(&eval_x)
       || has_inexact_imag_term(&eval_x)
@@ -3040,6 +3078,9 @@ pub fn round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       return Ok(f64_to_int_expr(bankers_round(n)));
     }
+    if let Some(r) = round_bigfloat(&args[0], None) {
+      return Ok(r);
+    }
     if let Some(r) = round_exact(&args[0])? {
       return Ok(r);
     }
@@ -3066,6 +3107,48 @@ pub fn round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     Ok(unevaluated("Round", args))
   }
+}
+
+/// `Round[x]` or `Round[x, a]` of an arbitrary-precision number, whose stored
+/// digits (guard digits included) are taken as they are.
+fn round_bigfloat(x: &Expr, step: Option<&Expr>) -> Option<Expr> {
+  use num_traits::{Signed, Zero};
+  let Expr::BigFloat(digits, _) = x else {
+    return None;
+  };
+  let (mut num, mut den) = super::complex::bigfloat_exact_ratio(digits)?;
+  let (step_num, step_den) = match step {
+    Some(a) => expr_to_big_rational(a)?,
+    None => (BigInt::from(1), BigInt::from(1)),
+  };
+  if step_num.is_zero() {
+    return None;
+  }
+  num *= &step_den;
+  den *= &step_num;
+  if den.is_negative() {
+    (num, den) = (-num, -den);
+  }
+  // Floor[(2 num + den)/(2 den)], back to the even neighbor on a tie.
+  let (top, bottom) = (&num * 2 + &den, &den * 2);
+  let mut n = &top / &bottom;
+  let rest: BigInt = &top - &n * &bottom;
+  if rest.is_negative() {
+    n -= 1;
+  }
+  if rest.is_zero() && (&n % 2) != BigInt::zero() {
+    n -= 1;
+  }
+  let (value, den): (BigInt, BigInt) = (n * step_num, step_den);
+  let left: BigInt = &value % &den;
+  if left.is_zero() {
+    return Some(bigint_to_expr(value / den));
+  }
+  crate::evaluator::evaluate_expr_to_expr(&div2(
+    bigint_to_expr(value),
+    bigint_to_expr(den),
+  ))
+  .ok()
 }
 
 /// `Round[x]` for a real `x` via the exact `Floor[x + 1/2]`, stepping back
@@ -3139,7 +3222,8 @@ fn infinite_mod_quotient(
   if m_inf {
     // An infinite divisor as well leaves nothing determined either way.
     if n_inf || !quotient {
-      crate::emit_message(&if quotient {
+      let endless = crate::functions::calculus_ast::is_infinity(n);
+      crate::emit_message(&if quotient || endless {
         "Infinity::indet: Indeterminate expression 0 Infinity encountered."
           .to_string()
       } else {
@@ -3227,6 +3311,31 @@ pub fn mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if is_infinite_expr(&args[0]) && !is_infinite_expr(&args[2]) {
       return infinite_mod_quotient(false, &args[0], &args[1])
         .unwrap_or_else(|| Ok(unevaluated("Mod", args)));
+    }
+    // An infinite modulus takes nothing off, and an infinite offset is all
+    // there is.
+    let endless = crate::functions::calculus_ast::is_infinity(&args[1])
+      || crate::functions::calculus_ast::is_negative_infinity(&args[1]);
+    let finite = |e: &Expr| try_eval_to_f64(e).is_some_and(f64::is_finite);
+    if endless && finite(&args[0]) && finite(&args[2]) {
+      return Ok(args[0].clone());
+    }
+    if endless
+      && finite(&args[0])
+      && crate::functions::calculus_ast::is_infinity(&args[2])
+    {
+      crate::emit_message(
+        "Infinity::indet: Indeterminate expression 0 (-Infinity) encountered.",
+      );
+      return Ok(id_expr("Indeterminate"));
+    }
+    if (crate::functions::calculus_ast::is_infinity(&args[2])
+      || crate::functions::calculus_ast::is_negative_infinity(&args[2]))
+      && args[..2]
+        .iter()
+        .all(|e| try_eval_to_f64(e).is_some_and(f64::is_finite))
+    {
+      return Ok(args[2].clone());
     }
     return mod3_ast(&args[0], &args[1], &args[2]);
   }
@@ -3670,7 +3779,15 @@ pub fn quotient_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           "Quotient: division by zero".into(),
         ))
       } else {
-        Ok(Expr::Integer((a / b).floor() as i128))
+        let quotient = (a / b).floor();
+        // An exact quotient that machine numbers cannot decide.
+        let exact = div2(args[0].clone(), args[1].clone());
+        if quotient.abs() >= 1e15 || is_ambiguous_near_integer(&exact, a / b) {
+          return floor_ast(&[crate::evaluator::evaluate_expr_to_expr(
+            &exact,
+          )?]);
+        }
+        Ok(Expr::Integer(quotient as i128))
       }
     } else if let (Some((_, a_im)), Some((c_re, c_im))) = (
       numeric_complex_value(&args[0]),
@@ -3968,14 +4085,19 @@ pub fn integer_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if is_integer_valued_rounding(&args[0]) {
     return Ok(args[0].clone());
   }
-  if let Some(inf) = infinity_passthrough(&args[0]) {
+  if args
+    .get(1)
+    .is_none_or(crate::functions::predicate_ast::is_numeric_q)
+    && let Some(inf) = infinity_passthrough(&args[0])
+  {
     return Ok(inf);
   }
   // Complex number: IntegerPart[a + b I] = IntegerPart[a] + IntegerPart[b] I,
   // truncating each component toward zero. Covers numeric/Real components;
   // symbolic-constant components (Pi + E I) extract no float and fall through.
   if let Some((re, im)) = numeric_complex_value(&args[0])
-    && im != 0.0
+    && (im != 0.0
+      || crate::functions::predicate_ast::is_complex_number(&args[0]))
   {
     return build_complex_result(
       Expr::Integer(re.trunc() as i128),
@@ -4026,7 +4148,9 @@ pub fn integer_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // An exact sum whose terms cancel has a machine value too inexact
         // for its sign or integer part: truncate through the exact Floor,
         // and through Ceiling when that shows the value is negative.
-        if cancellation_error(&args[0]) >= f.abs().min(f.fract().abs()) {
+        if is_ambiguous_near_integer(&args[0], f)
+          || cancellation_error(&args[0]) >= f.abs().min(f.fract().abs())
+        {
           let fl = floor_ast(std::slice::from_ref(&args[0]))?;
           let negative = match &fl {
             Expr::Integer(n) => Some(*n < 0),
@@ -4193,7 +4317,8 @@ pub fn fractional_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if contains_inexact_real(&args[0])
     && let Some((re, im)) = try_extract_complex_float(&args[0])
-    && im != 0.0
+    && (im != 0.0
+      || crate::functions::predicate_ast::is_complex_number(&args[0]))
   {
     return build_complex_result(
       Expr::Real(re - re.trunc()),
@@ -4924,7 +5049,7 @@ pub fn find_divisions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let (min, max) = (rat_reduce(min.0, min.1), rat_reduce(max.0, max.1));
   // The ends may come in either order, and a single point is its own division.
-  if min == max && matches!(range[0], Expr::Integer(_)) {
+  if min == max {
     return Ok(Expr::List(vec![range[0].clone()].into()));
   }
   if rat_to_f64(min) > rat_to_f64(max) {
@@ -5281,9 +5406,13 @@ pub fn unit_step_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     // Exact rationals and real-valued symbolic numerics (Sqrt[2] - 2, …):
     // UnitStep[x] = 1 for x >= 0, else 0.
-    other => match is_nonnegative_number(other) {
-      Some(nonnegative) => Ok(Expr::Integer(i128::from(nonnegative))),
-      None => Ok(unevaluated("UnitStep", args)),
+    other => match crate::quietly(|| numeric_real_sign(other)) {
+      Some(NumericSign::Known(..0)) => Ok(Expr::Integer(0)),
+      Some(_) => Ok(Expr::Integer(1)),
+      None => match try_eval_to_f64(other) {
+        Some(v) => Ok(Expr::Integer(i128::from(v >= 0.0))),
+        None => Ok(unevaluated("UnitStep", args)),
+      },
     },
   }
 }
@@ -5297,31 +5426,23 @@ pub fn heaviside_theta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Multi-arg: HeavisideTheta[x1, x2, ...] = product, 0 if any xi < 0
   if args.len() > 1 {
-    let mut has_zero = false;
+    let mut has_zero = args.iter().any(|a| {
+      matches!(a, Expr::Integer(0)) || matches!(a, Expr::Real(x) if *x == 0.0)
+    });
     let mut remaining = Vec::new();
     for arg in args {
-      match arg {
-        Expr::Integer(n) => {
-          if *n < 0 {
-            return Ok(Expr::Integer(0));
-          }
-          if *n == 0 {
-            has_zero = true;
+      match try_eval_to_f64(arg).filter(|_| !has_zero) {
+        Some(value) if value < 0.0 => return Ok(Expr::Integer(0)),
+        // A positive number contributes 1.
+        Some(value) if value > 0.0 => {}
+        value => {
+          has_zero |= value.is_some();
+          if !remaining
+            .iter()
+            .any(|seen| crate::evaluator::expr_equal(seen, arg))
+          {
             remaining.push(arg.clone());
           }
-          // n > 0: contributes 1, skip
-        }
-        Expr::Real(f) => {
-          if *f < 0.0 {
-            return Ok(Expr::Integer(0));
-          }
-          if *f == 0.0 {
-            has_zero = true;
-            remaining.push(arg.clone());
-          }
-        }
-        _ => {
-          remaining.push(arg.clone());
         }
       }
     }
@@ -5466,7 +5587,12 @@ fn dirac_delta_scale(arg: &Expr) -> Option<(Expr, Expr)> {
   }
   let (consts, rest): (Vec<Expr>, Vec<Expr>) =
     factors.into_iter().partition(is_real_constant);
-  if consts.is_empty() || rest.is_empty() {
+  if consts.is_empty()
+    || rest.is_empty()
+    || rest
+      .iter()
+      .any(crate::functions::predicate_ast::is_complex_number)
+  {
     return None;
   }
   let c = if consts.len() == 1 {
@@ -5503,6 +5629,11 @@ pub fn dirac_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::Identifier(name) if name == "Infinity" => {
         return Ok(Expr::Integer(0));
       }
+      _ if args.len() > 1
+        && try_eval_to_f64(arg).is_some_and(|v| v.abs() > 1e-12) =>
+      {
+        return Ok(Expr::Integer(0));
+      }
       _ => {}
     }
   }
@@ -5510,12 +5641,19 @@ pub fn dirac_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Scaling law: DiracDelta[c g] = DiracDelta[g] / Abs[c] (single-argument
   // form). Pulls a nonzero real constant out of the argument, e.g.
   // DiracDelta[2 x] -> DiracDelta[x]/2 and DiracDelta[-x] -> DiracDelta[x].
-  if args.len() == 1
-    && let Some((abs_c, g)) = dirac_delta_scale(&args[0])
-  {
+  // With several arguments each gives its own constant.
+  let mut constants = Vec::new();
+  let mut reduced = args.to_vec();
+  for arg in &mut reduced {
+    if let Some((abs_c, g)) = dirac_delta_scale(arg) {
+      constants.push(abs_c);
+      *arg = g;
+    }
+  }
+  if !constants.is_empty() {
     return crate::evaluator::evaluate_expr_to_expr(&div2(
-      unevaluated("DiracDelta", std::slice::from_ref(&g)),
-      abs_c,
+      unevaluated("DiracDelta", &reduced),
+      times(constants),
     ));
   }
 

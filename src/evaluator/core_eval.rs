@@ -21,6 +21,16 @@ fn emit_rvalue(fname: &str, target: &Expr) {
   ]));
 }
 
+/// `I` and `Infinity` are symbols with values of their own
+/// (`Complex[0, 1]`, `DirectedInfinity[1]`) that no assignment changes.
+fn is_protected_value(name: &str) -> bool {
+  matches!(name, "I" | "Infinity")
+}
+
+fn emit_protected_symbol(name: &str) {
+  crate::emit_message(&format!("Set::wrsym: Symbol {name} is Protected."));
+}
+
 /// A compound-assignment call target with its arguments evaluated:
 /// `f[1 + 1] += 2` reads and writes `f[2]`. Building it once keeps the
 /// "does the target have a value?" comparison honest — the target only
@@ -81,6 +91,36 @@ fn abort_deferred() -> bool {
   ABORT_HANDLERS.with(|h| h.borrow().last() == Some(&true))
 }
 
+/// The order of two real numbers where their machine values cannot tell it.
+pub(crate) fn exact_real_ord(a: &Expr, b: &Expr) -> Option<std::cmp::Ordering> {
+  exact_integer_ord(a, b).or_else(|| big_range_ord(a, b))
+}
+
+/// The order of two exact numbers with (almost) the same machine value,
+/// `(10^20 - 1)^(1/20)` and 10, by the sign of their difference. Numbers no
+/// precision tells apart are equal.
+fn near_exact_ord(
+  a: &Expr,
+  b: &Expr,
+  ma: f64,
+  mb: f64,
+) -> Option<std::cmp::Ordering> {
+  use crate::functions::math_ast::{NumericSign, numeric_real_sign};
+  if !ma.is_finite()
+    || !mb.is_finite()
+    || (ma - mb).abs() > 1e-10 * ma.abs().max(mb.abs())
+    || crate::syntax::contains_inexact(a)
+    || crate::syntax::contains_inexact(b)
+  {
+    return None;
+  }
+  let difference = plus2(a.clone(), times2(Expr::Integer(-1), b.clone()));
+  Some(match crate::quietly(|| numeric_real_sign(&difference))? {
+    NumericSign::Known(sign) => sign.cmp(&0),
+    NumericSign::Undecidable => std::cmp::Ordering::Equal,
+  })
+}
+
 /// The order of two real numbers at least one of which is an
 /// arbitrary-precision number outside the machine range, where the f64
 /// values both overflow (`1.*^400 > 10^399`) or underflow. Compared in
@@ -135,7 +175,7 @@ pub(crate) fn big_range_ord(a: &Expr, b: &Expr) -> Option<std::cmp::Ordering> {
     }
   }
   if !any_out_of_range && !has_bigfloat {
-    return None;
+    return near_exact_ord(a, b, ma?, mb?);
   }
   for (e, v) in [(a, ma), (b, mb)] {
     let comparable = is_literal(e)
@@ -1486,7 +1526,7 @@ fn malformed_sum_iterators(name: &str, args: &[Expr]) -> Option<Expr> {
   }
   // A number is no iterator: the summand of a call without one is evaluated.
   if matches!(name, "Sum" | "Product")
-    && args[1..].iter().any(|a| {
+    && args.iter().skip(1).any(|a| {
       matches!(a, Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_))
     })
   {
@@ -1618,6 +1658,15 @@ fn unusable_sum_variable(
         }
         Expr::List(_) => None,
         Expr::String(_) | Expr::Rule { .. } | Expr::RuleDelayed { .. } => {
+          Some((i, spec, None))
+        }
+        // A function of the system takes no values either.
+        Expr::Function { .. } => Some((i, spec, None)),
+        Expr::FunctionCall { name, args }
+          if !args.is_empty()
+            && crate::evaluator::functions::is_builtin_symbol(name)
+            && !matches!(name.as_str(), "Subscript" | "Sequence") =>
+        {
           Some((i, spec, None))
         }
         other => arithmetic(other).then_some((i, other, None)),
@@ -3024,6 +3073,17 @@ fn evaluate_expr_to_expr_uncached(
           return assuming_ast(args);
         }
         // Special handling for Set - first arg must be identifier or Part, second gets evaluated
+        // Any other number of values makes a sequence of them.
+        if matches!(name.as_str(), "Set" | "SetDelayed")
+          && (args.len() == 1 || args.len() > 2)
+        {
+          let values = call("Sequence", args[1..].to_vec());
+          return if name == "Set" {
+            set_ast(&unwrap_top_level_evaluate(&args[0])?, &values)
+          } else {
+            set_delayed_ast(&args[0], &values)
+          };
+        }
         if name == "Set" && args.len() == 2 {
           // Set has HoldFirst, but Evaluate[...] still forces evaluation of
           // the LHS even through the hold — the standard idiom for
@@ -3097,12 +3157,25 @@ fn evaluate_expr_to_expr_uncached(
           || name == "PreDecrement")
           && args.len() == 1
         {
-          if let Expr::Identifier(var_name) = &args[0] {
+          if let Expr::Identifier(var_name) | Expr::Constant(var_name) =
+            &args[0]
+          {
             let current = ENV.with(|e| e.borrow().get(var_name).cloned());
             let current_val = match current {
               Some(StoredValue::ExprVal(e)) => e,
               Some(StoredValue::Raw(s)) => {
                 crate::syntax::string_to_expr(&s).unwrap_or(Expr::Integer(0))
+              }
+              _ if is_protected_value(var_name) => {
+                emit_protected_symbol(var_name);
+                let up = matches!(name.as_str(), "Increment" | "PreIncrement");
+                let old = evaluate_expr_to_expr(&args[0])?;
+                return if name.starts_with("Pre") {
+                  let step = Expr::Integer(if up { 1 } else { -1 });
+                  evaluate_expr_to_expr(&plus2(old, step))
+                } else {
+                  Ok(old)
+                };
               }
               _ => {
                 // Match Mathematica: unset variable → emit rvalue warning
@@ -3600,6 +3673,7 @@ fn evaluate_expr_to_expr_uncached(
           if !matches!(
             &args[0],
             Expr::Identifier(_)
+              | Expr::Constant(_)
               | Expr::Part { .. }
               | Expr::FunctionCall { .. }
               | Expr::CurriedCall { .. }
@@ -3628,12 +3702,21 @@ fn evaluate_expr_to_expr_uncached(
             crate::evaluator::assignment::set_ast(&args[0], &new_val)?;
             return Ok(new_val);
           }
-          if let Expr::Identifier(var_name) = &args[0] {
+          if let Expr::Identifier(var_name) | Expr::Constant(var_name) =
+            &args[0]
+          {
             let current = ENV.with(|e| e.borrow().get(var_name).cloned());
             let current_val = match current {
               Some(StoredValue::ExprVal(e)) => e,
               Some(StoredValue::Raw(s)) => {
                 crate::syntax::string_to_expr(&s).unwrap_or(Expr::Integer(0))
+              }
+              _ if is_protected_value(var_name) => {
+                let rhs = evaluate_expr_to_expr(&args[1])?;
+                let new_val =
+                  evaluate_expr_to_expr(&binop(op, args[0].clone(), rhs))?;
+                emit_protected_symbol(var_name);
+                return Ok(new_val);
               }
               _ => {
                 crate::emit_message(&format!(
@@ -4450,6 +4533,8 @@ fn evaluate_expr_to_expr_uncached(
           };
           return match failure {
             Some(f) => Err(confirm_ast::throw_failure(f)),
+            // An assertion that holds has no value.
+            None if name == "ConfirmAssert" => Ok(null_expr()),
             None => Ok(value),
           };
         }
@@ -5506,7 +5591,13 @@ fn evaluate_expr_to_expr_uncached(
           rules: Box::new(evaluated_rules),
         });
       }
-      let result = apply_replace_all_ast(&evaluated_expr, unwrapped)?;
+      let result = match crate::functions::expr_form::complex_factor_call(
+        "ReplaceAll",
+        &[evaluated_expr.clone(), unwrapped.clone()],
+      ) {
+        Some(result) => result?,
+        None => apply_replace_all_ast(&evaluated_expr, unwrapped)?,
+      };
       Err(InterpreterError::TailCall(Box::new(result)))
     }
     Expr::ReplaceRepeated { expr: e, rules } => {
@@ -5538,7 +5629,13 @@ fn evaluate_expr_to_expr_uncached(
           rules: Box::new(evaluated_rules),
         });
       }
-      apply_replace_repeated_ast(&evaluated_expr, unwrapped)
+      match crate::functions::expr_form::complex_factor_call(
+        "ReplaceRepeated",
+        &[evaluated_expr.clone(), unwrapped.clone()],
+      ) {
+        Some(result) => result,
+        None => apply_replace_repeated_ast(&evaluated_expr, unwrapped),
+      }
     }
     // `f /@ x` is `Map[f, x]`: one implementation, so the operator form
     // cannot drift from the bracket form (it evaluates its head too, so
@@ -5554,7 +5651,13 @@ fn evaluate_expr_to_expr_uncached(
       // rather than mis-associating as `f + g[1, 2]`.
       let evaluated_func = evaluate_expr_to_expr(func)?;
       let evaluated_list = evaluate_expr_to_expr(list)?;
-      apply_apply_ast(&evaluated_func, &evaluated_list)
+      match crate::functions::expr_form::complex_factor_call(
+        "Apply",
+        &[evaluated_func.clone(), evaluated_list.clone()],
+      ) {
+        Some(result) => result,
+        None => apply_apply_ast(&evaluated_func, &evaluated_list),
+      }
     }
     Expr::MapApply { func, list } => {
       let evaluated_list = evaluate_expr_to_expr(list)?;
@@ -5840,6 +5943,12 @@ fn evaluate_expr_to_expr_uncached(
           index: Box::new(idx),
         }));
       }
+      if indices.len() > 1
+        && let Some(call) =
+          part_extraction::sparse_part_missing(&base_val, &indices)
+      {
+        return Ok(call);
+      }
       let mut lifted_piece = false;
       // A piece taken out of a held part of the object (`{Hold[1 + 1]}[[1,
       // 1]]`) leaves the wrapper that kept it unevaluated.
@@ -5904,7 +6013,15 @@ fn evaluate_expr_to_expr_uncached(
               hit_atom_mid = true;
               break;
             }
-            let taken = extract_part_ast(&result, idx)?;
+            // (The rows of a sparse array are lists.)
+            let taken = if matches!(idx, Expr::Integer(0))
+              && matches!(&result, Expr::FunctionCall { name, .. }
+                if name == "SparseArray")
+            {
+              Expr::Identifier("List".to_string())
+            } else {
+              extract_part_ast(&result, idx)?
+            };
             if part_extraction::part_failed(&result, &taken, idx) {
               part_too_deep = true;
             } else if head_holds_arguments(&result) {
@@ -6009,7 +6126,17 @@ fn evaluate_expr_to_expr_uncached(
             fn spans_as_text(e: &Expr) -> Expr {
               match e {
                 Expr::Part { expr, index } => Expr::Part {
-                  expr: Box::new(spans_as_text(expr)),
+                  expr: Box::new(match expr.as_ref() {
+                    span @ Expr::FunctionCall { name, .. }
+                      if name == "Span" =>
+                    {
+                      Expr::Identifier(format!(
+                        "({})",
+                        crate::syntax::expr_to_input_form(span)
+                      ))
+                    }
+                    other => spans_as_text(other),
+                  }),
                   index: Box::new(match index.as_ref() {
                     span @ Expr::FunctionCall { name, .. }
                       if name == "Span" =>
@@ -6394,6 +6521,48 @@ fn evaluate_flat_chain(
     Some(new_head) => evaluate_function_call_ast(&new_head, &terms),
     None => evaluate_function_call_ast(head, &terms),
   }
+}
+
+/// Whether numbers in a chain that runs one way contradict each other:
+/// `10 < x <= 10` cannot hold, whatever `x` is.
+pub(crate) fn chain_is_contradictory(
+  values: &[Expr],
+  operators: &[ComparisonOp],
+) -> bool {
+  use ComparisonOp::{Equal, Greater, GreaterEqual, Less, LessEqual};
+  let upward = operators
+    .iter()
+    .all(|o| matches!(o, Less | LessEqual | Equal));
+  let downward = operators
+    .iter()
+    .all(|o| matches!(o, Greater | GreaterEqual | Equal));
+  if !upward && !downward {
+    return false;
+  }
+  let numbers: Vec<usize> = (0..values.len())
+    .filter(|&i| {
+      crate::functions::math_ast::try_eval_to_f64(&values[i]).is_some()
+    })
+    .collect();
+  numbers.windows(2).any(|pair| {
+    let between = &operators[pair[0]..pair[1]];
+    let operator = if between.iter().all(|o| matches!(o, Equal)) {
+      Equal
+    } else if between.iter().any(|o| matches!(o, Less | Greater)) {
+      if upward { Less } else { Greater }
+    } else if upward {
+      LessEqual
+    } else {
+      GreaterEqual
+    };
+    let ends = Expr::Comparison {
+      operands: vec![values[pair[0]].clone(), values[pair[1]].clone()],
+      operators: vec![operator],
+    };
+    pair[1] > pair[0] + 1
+      && matches!(evaluate_expr_to_expr(&ends),
+        Ok(Expr::Identifier(ref s)) if s == "False")
+  })
 }
 
 /// Fold the already-evaluated operands of a `+`/`-` or `*`/`/` chain
@@ -7238,8 +7407,7 @@ pub fn compare_values(
       // short-circuit to False. Use the BigInt path when both
       // endpoints are exact integers; let the f64 fallback handle
       // any pair that mixes a non-integer.
-      let exact = exact_integer_ord(&values[w[0].0], &values[w[1].0])
-        .or_else(|| big_range_ord(&values[w[0].0], &values[w[1].0]));
+      let exact = exact_real_ord(&values[w[0].0], &values[w[1].0]);
       let ok = match (exact, op) {
         (Some(o), ComparisonOp::Less) => {
           matches!(o, std::cmp::Ordering::Less)
@@ -7455,6 +7623,15 @@ pub fn compare_values(
     }
   }
 
+  // A comparison with something undefined is undefined itself.
+  if operators
+    .iter()
+    .all(|op| !matches!(op, ComparisonOp::SameQ | ComparisonOp::UnsameQ))
+    && values.iter().any(crate::functions::math_ast::is_undefined)
+  {
+    return Ok(crate::helpers::id_expr("Undefined"));
+  }
+
   // UnsameQ with 3+ operands is NOT transitive: it requires ALL pairs
   // to be distinct, not just adjacent ones. Delegate to unsame_q_ast,
   // which implements the correct all-pairs check.
@@ -7502,6 +7679,10 @@ pub fn compare_values(
       operands: values[start..=end + 1].to_vec(),
       operators: operators[start..=end].to_vec(),
     });
+  }
+
+  if operators.len() >= 2 && chain_is_contradictory(&values, operators) {
+    return Ok(bool_expr(false));
   }
 
   // Evaluate comparison chain
@@ -7888,9 +8069,7 @@ pub fn compare_values(
         }
       }
       ComparisonOp::Less => {
-        if let Some(ord) =
-          exact_integer_ord(left, right).or_else(|| big_range_ord(left, right))
-        {
+        if let Some(ord) = exact_real_ord(left, right) {
           matches!(ord, std::cmp::Ordering::Less)
         } else if let (Some(l), Some(r)) =
           (try_eval_to_f64(left), try_eval_to_f64(right))
@@ -7911,9 +8090,7 @@ pub fn compare_values(
         }
       }
       ComparisonOp::LessEqual => {
-        if let Some(ord) =
-          exact_integer_ord(left, right).or_else(|| big_range_ord(left, right))
-        {
+        if let Some(ord) = exact_real_ord(left, right) {
           !matches!(ord, std::cmp::Ordering::Greater)
         } else if let (Some(l), Some(r)) =
           (try_eval_to_f64(left), try_eval_to_f64(right))
@@ -7933,9 +8110,7 @@ pub fn compare_values(
         }
       }
       ComparisonOp::Greater => {
-        if let Some(ord) =
-          exact_integer_ord(left, right).or_else(|| big_range_ord(left, right))
-        {
+        if let Some(ord) = exact_real_ord(left, right) {
           matches!(ord, std::cmp::Ordering::Greater)
         } else if let (Some(l), Some(r)) =
           (try_eval_to_f64(left), try_eval_to_f64(right))
@@ -7955,9 +8130,7 @@ pub fn compare_values(
         }
       }
       ComparisonOp::GreaterEqual => {
-        if let Some(ord) =
-          exact_integer_ord(left, right).or_else(|| big_range_ord(left, right))
-        {
+        if let Some(ord) = exact_real_ord(left, right) {
           !matches!(ord, std::cmp::Ordering::Less)
         } else if let (Some(l), Some(r)) =
           (try_eval_to_f64(left), try_eval_to_f64(right))

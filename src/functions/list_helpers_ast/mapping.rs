@@ -304,18 +304,7 @@ pub fn map_with_level_heads_ast(
 
   // If any level bound is negative, we need depth-aware traversal
   if min_level < 0 || max_level < 0 {
-    if heads {
-      return Ok(call(
-        "Map",
-        vec![
-          func.clone(),
-          expr.clone(),
-          level_spec.clone(),
-          rule_expr(id_expr("Heads"), id_expr("True")),
-        ],
-      ));
-    }
-    map_at_depth_negative(func, expr, 0, min_level, max_level)
+    map_at_depth_negative(func, expr, 0, min_level, max_level, heads)
   } else if heads {
     map_at_depth_heads(func, expr, 0, min_level, max_level)
   } else {
@@ -527,8 +516,13 @@ fn map_at_depth_negative(
   current_depth: i64,
   min_level: i64,
   max_level: i64,
+  heads: bool,
 ) -> Result<Expr, InterpreterError> {
   let neg_level = -(expr_depth(expr));
+  let selected = |depth: i64, neg_level: i64| {
+    let at = |bound: i64| if bound >= 0 { depth } else { neg_level };
+    at(min_level) >= min_level && at(max_level) <= max_level
+  };
 
   // Atoms (incl. Rational/Complex) and Associations are not descended into;
   // operator/special forms are decomposed to their canonical FullForm.
@@ -542,10 +536,19 @@ fn map_at_depth_negative(
           current_depth + 1,
           min_level,
           max_level,
+          heads,
         )
       })
       .collect();
-    rewrap(&head, mapped?)
+    // A head is a part of the next level.
+    if heads && selected(current_depth + 1, -expr_depth(&head)) {
+      Expr::CurriedCall {
+        func: Box::new(apply_func_ast(func, &head)?),
+        args: mapped?,
+      }
+    } else {
+      rewrap(&head, mapped?)
+    }
   } else {
     expr.clone()
   };
@@ -555,18 +558,7 @@ fn map_at_depth_negative(
   // a negative level (neg_level = -depth, counting from leaves).
   // A node matches if its level falls within [min_level, max_level]
   // using the appropriate sign convention for each bound.
-  let meets_min = if min_level >= 0 {
-    current_depth >= min_level
-  } else {
-    neg_level >= min_level
-  };
-  let meets_max = if max_level >= 0 {
-    current_depth <= max_level
-  } else {
-    neg_level <= max_level
-  };
-
-  if meets_min && meets_max {
+  if selected(current_depth, neg_level) {
     apply_func_ast(func, &result)
   } else {
     Ok(result)
@@ -894,6 +886,94 @@ fn map_at_rebuilt(
        2 or 3 machine-sized integers separated by ;;. (Any of the integers \
        can be omitted or replaced with All.)",
     ));
+    return Ok(unevaluated());
+  }
+
+  // An atom has no parts.
+  if let Expr::List(steps) = pos_spec
+    && let Some(first) = steps.first()
+    && matches!(
+      list,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::Identifier(_)
+        | Expr::Constant(_)
+    )
+  {
+    let path = if matches!(first, Expr::List(_)) {
+      first
+    } else {
+      pos_spec
+    };
+    if !matches!(path, Expr::List(p) if p.is_empty()) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!("{caller}::partw: Part {{}} of {{}} does not exist."),
+        &[path, list],
+      ));
+      return Ok(unevaluated());
+    }
+  }
+
+  // Paths and numbers do not go together: the first part that does not
+  // exist is named, or else the whole specification.
+  if let Expr::List(paths) = pos_spec
+    && !matches!(list, Expr::Association(_))
+    && paths.iter().any(|p| matches!(p, Expr::List(_)))
+    && paths.iter().any(|p| matches!(p, Expr::Integer(_)))
+    && paths
+      .iter()
+      .all(|p| matches!(p, Expr::List(_) | Expr::Integer(_)))
+  {
+    let missing = |path: &Expr| {
+      let Expr::List(steps) = path else {
+        return false;
+      };
+      let mut at = list.clone();
+      for step in steps {
+        let children = match &at {
+          Expr::List(items) => items.to_vec(),
+          Expr::FunctionCall { args, .. } => args.to_vec(),
+          _ => return true,
+        };
+        let Expr::Integer(k) = step else {
+          return false;
+        };
+        let n = children.len() as i128;
+        let k = if *k < 0 { n + 1 + k } else { *k };
+        if k == 0 {
+          return false;
+        }
+        if k < 0 || k > n {
+          return true;
+        }
+        at = children[(k - 1) as usize].clone();
+      }
+      false
+    };
+    let absent = if matches!(paths[0], Expr::Integer(_)) {
+      Some(pos_spec)
+    } else {
+      paths.iter().find(|p| missing(p))
+    };
+    crate::emit_message(&if let Some(part) = absent {
+      crate::syntax::format_message_slots(
+        &format!("{caller}::partw: Part {{}} of {{}} does not exist."),
+        &[part, list],
+      )
+    } else {
+      let sorted = crate::evaluator::evaluate_function_call_ast(
+        "Sort",
+        std::slice::from_ref(pos_spec),
+      )?;
+      crate::syntax::format_message_slots(
+        &format!(
+          "{caller}::psl: Position specification {{}} in {{}} is not a \
+           machine-sized integer or a list of machine-sized integers."
+        ),
+        &[&sorted, &unevaluated()],
+      )
+    });
     return Ok(unevaluated());
   }
 

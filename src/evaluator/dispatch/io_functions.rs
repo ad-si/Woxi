@@ -1625,9 +1625,13 @@ pub fn dispatch_io_functions(
         // Evaluate MessageName[sym, tag]. If it resolves to a String, use it
         // as the text; otherwise treat the text as unset.
         let resolved = crate::evaluator::evaluate_expr_to_expr(&args[0]);
-        let text = match &resolved {
-          Ok(Expr::String(s)) => s.clone(),
-          _ => "-- Message text not found --".to_string(),
+        let text = if let Ok(Expr::String(s)) = &resolved {
+          s.clone()
+        } else {
+          // The arguments are listed after it.
+          let slots: Vec<String> =
+            (1..args.len()).map(|i| format!(" (`{i}`)")).collect();
+          format!("-- Message text not found --{}", slots.concat())
         };
         // Fill the template slots with the extra arguments the way
         // `StringForm` does — `` `` `` takes them in turn and `` `n` `` picks

@@ -336,15 +336,83 @@ fn round_half_even_div(p: i128, d: i128) -> i128 {
 /// Remainder of the Gaussian division a / b (a, b as (re, im) integer pairs):
 /// r = a - b*Round[a/b], with the quotient rounded component-wise. `b` must be
 /// nonzero.
-fn gaussian_rem(a: (i128, i128), b: (i128, i128)) -> (i128, i128) {
+/// `None` when the numbers are too large for machine arithmetic.
+fn gaussian_rem(a: (i128, i128), b: (i128, i128)) -> Option<(i128, i128)> {
   let (ar, ai) = a;
   let (br, bi) = b;
-  let denom = br * br + bi * bi;
+  let denom = br.checked_mul(br)?.checked_add(bi.checked_mul(bi)?)?;
   // a * conj(b) = (ar*br + ai*bi) + (ai*br - ar*bi) i
-  let q_re = round_half_even_div(ar * br + ai * bi, denom);
-  let q_im = round_half_even_div(ai * br - ar * bi, denom);
+  let (qr, qi) = gaussian_mul_checked(a, (br, bi.checked_neg()?))?;
+  let q_re = round_half_even_div(qr, denom);
+  let q_im = round_half_even_div(qi, denom);
   // b*q = (br*q_re - bi*q_im) + (br*q_im + bi*q_re) i
-  (ar - (br * q_re - bi * q_im), ai - (br * q_im + bi * q_re))
+  let (pr, pi) = gaussian_mul_checked(b, (q_re, q_im))?;
+  Some((ar.checked_sub(pr)?, ai.checked_sub(pi)?))
+}
+
+/// `gaussian_rem` for numbers of any size.
+fn gaussian_rem_big(
+  a: &(BigInt, BigInt),
+  b: &(BigInt, BigInt),
+) -> (BigInt, BigInt) {
+  let denom: BigInt = &b.0 * &b.0 + &b.1 * &b.1;
+  // Round[n/d] = Floor[(2 n + d)/(2 d)]; ties do not matter for a gcd.
+  let nearest = |n: BigInt| -> BigInt {
+    num_traits::Euclid::div_euclid(&(n * 2 + &denom), &(&denom * 2))
+  };
+  let q_re = nearest(&a.0 * &b.0 + &a.1 * &b.1);
+  let q_im = nearest(&a.1 * &b.0 - &a.0 * &b.1);
+  (
+    &a.0 - (&b.0 * &q_re - &b.1 * &q_im),
+    &a.1 - (&b.0 * &q_im + &b.1 * &q_re),
+  )
+}
+
+/// `gaussian_gcd` for numbers whose products leave the machine range. The
+/// gcd is no larger than either number.
+fn gaussian_gcd_big(
+  mut a: (BigInt, BigInt),
+  mut b: (BigInt, BigInt),
+) -> (BigInt, BigInt) {
+  let zero = (BigInt::from(0), BigInt::from(0));
+  while b != zero {
+    let r = gaussian_rem_big(&a, &b);
+    a = b;
+    b = r;
+  }
+  a
+}
+
+fn gaussian_to_big(z: (i128, i128)) -> (BigInt, BigInt) {
+  (BigInt::from(z.0), BigInt::from(z.1))
+}
+
+/// LCM of Gaussian integers: (a / gcd(a, b)) * b, normalized to the
+/// canonical associate (Re > 0, Im >= 0). `(0, 0)` if any is zero.
+fn gaussian_lcm(numbers: &[(i128, i128)]) -> (BigInt, BigInt) {
+  let zero = (BigInt::from(0), BigInt::from(0));
+  let mut lcm = (BigInt::from(1), BigInt::from(0));
+  for &z in numbers {
+    let z = gaussian_to_big(z);
+    if z == zero {
+      return zero;
+    }
+    let g = gaussian_gcd_big(lcm.clone(), z.clone());
+    let norm: BigInt = &g.0 * &g.0 + &g.1 * &g.1;
+    let quotient = (
+      (&lcm.0 * &g.0 + &lcm.1 * &g.1) / &norm,
+      (&lcm.1 * &g.0 - &lcm.0 * &g.1) / &norm,
+    );
+    lcm = (
+      &quotient.0 * &z.0 - &quotient.1 * &z.1,
+      &quotient.0 * &z.1 + &quotient.1 * &z.0,
+    );
+  }
+  let nil = BigInt::from(0);
+  while !(lcm.0 > nil && lcm.1 >= nil) {
+    lcm = (-lcm.1, lcm.0); // multiply by i
+  }
+  lcm
 }
 
 /// Normalize a nonzero Gaussian integer to its canonical associate with
@@ -367,7 +435,13 @@ fn gaussian_normalize(mut g: (i128, i128)) -> (i128, i128) {
 /// GCD of two Gaussian integers via the Euclidean algorithm over Z[i].
 fn gaussian_gcd(mut a: (i128, i128), mut b: (i128, i128)) -> (i128, i128) {
   while b != (0, 0) {
-    let r = gaussian_rem(a, b);
+    let Some(r) = gaussian_rem(a, b) else {
+      let g = gaussian_gcd_big(gaussian_to_big(a), gaussian_to_big(b));
+      return match (i128::try_from(&g.0), i128::try_from(&g.1)) {
+        (Ok(re), Ok(im)) => gaussian_normalize((re, im)),
+        _ => (1, 0),
+      };
+    };
     a = b;
     b = r;
   }
@@ -385,7 +459,7 @@ fn gaussian_inverse(a: (i128, i128), m: (i128, i128)) -> Option<(i128, i128)> {
   let (mut r0, mut r1) = (a, m);
   let (mut s0, mut s1) = ((1i128, 0i128), (0i128, 0i128));
   while r1 != (0, 0) {
-    let rem = gaussian_rem(r0, r1);
+    let rem = gaussian_rem(r0, r1)?;
     // q = (r0 - rem) / r1, exact.
     let q = gaussian_exact_div(sub(r0, rem)?, r1);
     let s2 = sub(s0, gaussian_mul_checked(q, s1)?)?;
@@ -416,13 +490,6 @@ pub(crate) fn gaussian_square_free(z: (i128, i128)) -> Option<bool> {
   Some(factors.iter().all(|(_, e)| *e <= 1))
 }
 
-/// Product of two Gaussian integers.
-fn gaussian_mul(a: (i128, i128), b: (i128, i128)) -> (i128, i128) {
-  let (ar, ai) = a;
-  let (br, bi) = b;
-  (ar * br - ai * bi, ar * bi + ai * br)
-}
-
 /// Exact Gaussian division a / b, assuming b divides a evenly (b nonzero).
 fn gaussian_exact_div(a: (i128, i128), b: (i128, i128)) -> (i128, i128) {
   let (ar, ai) = a;
@@ -430,16 +497,6 @@ fn gaussian_exact_div(a: (i128, i128), b: (i128, i128)) -> (i128, i128) {
   let denom = br * br + bi * bi;
   // a * conj(b) / denom
   ((ar * br + ai * bi) / denom, (ai * br - ar * bi) / denom)
-}
-
-/// LCM of two Gaussian integers: (a / gcd(a, b)) * b, normalized to the
-/// canonical associate. `(0, 0)` if either operand is zero.
-fn gaussian_lcm(a: (i128, i128), b: (i128, i128)) -> (i128, i128) {
-  if a == (0, 0) || b == (0, 0) {
-    return (0, 0);
-  }
-  let g = gaussian_gcd(a, b);
-  gaussian_normalize(gaussian_mul(gaussian_exact_div(a, g), b))
 }
 
 /// Extract a Gaussian integer (re, im) from an expression, or None if it is not
@@ -686,7 +743,7 @@ fn gaussian_extended_gcd(
       std::mem::swap(&mut t0, &mut t1);
     }
     while r1 != (0, 0) {
-      let rem = gaussian_rem(r0, r1);
+      let rem = gaussian_rem(r0, r1)?;
       let q = gaussian_exact_div(sub(r0, rem)?, r1);
       (s0, s1) = (s1, sub(s0, gaussian_mul_checked(q, s1)?)?);
       (t0, t1) = (t1, sub(t0, gaussian_mul_checked(q, t1)?)?);
@@ -735,15 +792,11 @@ pub fn lcm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .collect::<Option<Vec<_>>>()
     && gs.iter().any(|(_, im)| *im != 0)
   {
-    let mut g = gs[0];
-    for &z in &gs[1..] {
-      g = gaussian_lcm(g, z);
+    let (re, im) = gaussian_lcm(&gs);
+    if im == BigInt::from(0) {
+      return Ok(bigint_to_expr(re));
     }
-    let (re, im) = gaussian_normalize(g);
-    if im == 0 {
-      return Ok(Expr::Integer(re));
-    }
-    let complex = call("Complex", vec![Expr::Integer(re), Expr::Integer(im)]);
+    let complex = call("Complex", vec![bigint_to_expr(re), bigint_to_expr(im)]);
     return crate::evaluator::evaluate_expr_to_expr(&complex);
   }
 
@@ -1169,7 +1222,10 @@ pub fn lucas_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Two-argument form: Lucas polynomial in x.
     // Negative index uses the reflection LucasL[-n, x] = (-1)^n LucasL[n, x].
     let Some(n_raw) = expr_to_i128(&args[0]) else {
-      return Ok(unevaluated("LucasL", args));
+      return Ok(
+        super::orthogonal_bigfloat::inexact_orthogonal_value("LucasL", args)
+          .unwrap_or_else(|| unevaluated("LucasL", args)),
+      );
     };
     if n_raw.unsigned_abs() > 2 && numeric_non_number(&args[1]) {
       return Ok(unevaluated("LucasL", args));
@@ -1270,9 +1326,15 @@ pub fn chinese_remainder_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   // Mismatched lengths are a reported argument error, not a hard failure.
   if remainders.len() != moduli.len() {
-    crate::emit_message(
-      "ChineseRemainder::pilist: The arguments to ChineseRemainder must be two lists of integers of identical length, with the second list containing only positive integers.",
-    );
+    if remainders
+      .iter()
+      .chain(moduli.iter())
+      .all(crate::functions::predicate_ast::is_numeric_q)
+    {
+      crate::emit_message(
+        "ChineseRemainder::pilist: The arguments to ChineseRemainder must be two lists of integers of identical length, with the second list containing only positive integers.",
+      );
+    }
     return uneval();
   }
   // No congruences means nothing to solve.
@@ -1290,7 +1352,17 @@ pub fn chinese_remainder_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         r_vals.push(rv);
         m_vals.push(mv);
       }
-      _ => return uneval(),
+      _ => {
+        if [r, m]
+          .iter()
+          .all(|e| crate::functions::predicate_ast::is_numeric_q(e))
+        {
+          crate::emit_message(
+            "ChineseRemainder::pilist: The arguments to ChineseRemainder must be two lists of integers of identical length, with the second list containing only positive integers.",
+          );
+        }
+        return uneval();
+      }
     }
   }
 
@@ -1346,6 +1418,36 @@ pub fn chinese_remainder_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// DivisorSum[n, form] — applies form to each divisor and sums
 /// DivisorSum[n, form, cond] — also filters by cond[div]
+/// The sums of `1`, `d^k` and `MoebiusMu[d]` over the divisors of a symbol.
+fn divisor_sum_of_symbol(n: &Expr, f: &Expr) -> Option<Expr> {
+  let d = "DivisorSum`d";
+  let summand = crate::quietly(|| {
+    crate::functions::list_helpers_ast::apply_func_ast(f, &id_expr(d))
+  })
+  .ok()?;
+  let is_divisor = |e: &Expr| matches!(e, Expr::Identifier(s) if s == d);
+  let order = match &summand {
+    Expr::Integer(1) => Expr::Integer(0),
+    e if is_divisor(e) => Expr::Integer(1),
+    Expr::FunctionCall { name, args }
+      if name == "MoebiusMu" && is_divisor(&args[0]) =>
+    {
+      return Some(call1(
+        "KroneckerDelta",
+        minus2(Expr::Integer(1), n.clone()),
+      ));
+    }
+    e => {
+      let (base, exponent) = crate::functions::symbolic_sums::as_power(e)?;
+      if !is_divisor(&base) || !matches!(exponent, Expr::Integer(_)) {
+        return None;
+      }
+      exponent
+    }
+  };
+  Some(call("DivisorSigma", vec![order, n.clone()]))
+}
+
 pub fn divisor_sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 2 || args.len() > 3 {
     return Err(InterpreterError::EvaluationError(
@@ -1355,6 +1457,20 @@ pub fn divisor_sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let n = match expr_to_i128(&args[0]) {
     Some(n) if n > 0 => n,
     _ => {
+      if crate::functions::predicate_ast::is_complex_number(&args[0])
+        || matches!(&args[0], Expr::Real(_) | Expr::BigFloat(..))
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "DivisorSum::exact: Argument {} in {} is not an exact number.",
+          &[&args[0], &unevaluated("DivisorSum", args)],
+        ));
+      }
+      if args.len() == 2
+        && matches!(&args[0], Expr::Identifier(_))
+        && let Some(value) = divisor_sum_of_symbol(&args[0], &args[1])
+      {
+        return crate::evaluator::evaluate_expr_to_expr(&value);
+      }
       return Ok(unevaluated("DivisorSum", args));
     }
   };
@@ -2452,6 +2568,9 @@ pub fn harmonic_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       } else if s >= 0.0 {
         return Ok(id_expr("Infinity"));
       }
+      if matches!(args[1], Expr::Integer(-1)) {
+        super::arithmetic::emit_power_indet("Infinity", "Infinity", "0");
+      }
       return Ok(id_expr("Indeterminate"));
     }
     // Symbolic order: stay unevaluated.
@@ -2657,10 +2776,12 @@ pub fn multiple_harmonic_number_ast(
 ) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("MultipleHarmonicNumber", args);
   if let Some(weights) = args.get(1) {
-    // A symbol may still become a list or an integer.
+    // A symbol may still become a list or an integer (a string is let be).
     let undecided = |e: &Expr| {
-      matches!(e, Expr::Identifier(_) | Expr::FunctionCall { .. })
-        && !crate::functions::predicate_ast::is_numeric_q(e)
+      matches!(
+        e,
+        Expr::Identifier(_) | Expr::String(_) | Expr::FunctionCall { .. }
+      ) && !crate::functions::predicate_ast::is_numeric_q(e)
     };
     let listed = matches!(weights, Expr::List(_));
     if !listed && !undecided(weights) {
@@ -2685,6 +2806,14 @@ pub fn multiple_harmonic_number_ast(
   }
   if args.is_empty() || args.len() > 3 {
     return Ok(unevaluated());
+  }
+  // Factors of 1 change nothing.
+  if let [n, Expr::List(weights), Expr::List(factors)] = args
+    && weights.len() == factors.len()
+    && factors.iter().all(|x| matches!(x, Expr::Integer(1)))
+  {
+    let plain = [n.clone(), args[1].clone()];
+    return crate::quietly(|| multiple_harmonic_number_ast(&plain));
   }
   // `n` must be a non-negative integer; otherwise a single weight r makes
   // it HarmonicNumber[n, r] (HarmonicNumber[n] for r = 1).
@@ -2897,6 +3026,19 @@ pub fn alternating_harmonic_number_ast(
     || matches!(&args[0], Expr::BigInteger(_))
   {
     return Ok(unevaluated);
+  }
+
+  // Order 1 is the harmonic number of one argument, and a negative order
+  // is not summed.
+  if let [n, order @ Expr::Integer(r)] = args
+    && !matches!(n, Expr::Identifier(s) if s == "Infinity")
+  {
+    if *r < -1 && !matches!(n, Expr::Integer(0..=4)) {
+      return Ok(unevaluated);
+    }
+    if matches!(order, Expr::Integer(1)) {
+      return alternating_harmonic_number_ast(std::slice::from_ref(n));
+    }
   }
 
   // n = Infinity: closed forms via DirichletEta / PolyLog.
@@ -3876,9 +4018,10 @@ fn sum_of_two_squares_big(p: &BigInt) -> Option<(BigInt, BigInt)> {
 /// `{{5, 1}, {12, 1}}`. `k = 1` returns `{{n, 1}}` (no factoring). When the
 /// number already has `≤ k` distinct primes the full factorization is returned.
 ///
-/// Only non-negative `n` is handled: for negative `n` wolframscript's choice of
-/// which prime the sign attaches to is internal to its factoring algorithm and
-/// not reproducible, so that case is left unevaluated.
+/// The sign of a negative number goes to the cofactor when there is one and to
+/// the last prime power otherwise (`FactorInteger[-12, 3]` is
+/// `{{-3, 1}, {2, 2}}`). The numerator and the denominator of a fraction are
+/// factored on their own.
 fn factor_integer_partial(
   n_expr: &Expr,
   k_expr: &Expr,
@@ -3892,18 +4035,79 @@ fn factor_integer_partial(
     _ => return unevaluated(),
   };
 
-  // n must be a non-negative machine integer.
-  let n = match n_expr {
-    Expr::Integer(n) if *n >= 0 => *n,
-    _ => return unevaluated(),
+  let list_of = |pairs: Vec<(Expr, i128)>| {
+    Expr::List(
+      pairs
+        .into_iter()
+        .map(|(p, e)| Expr::List(vec![p, Expr::Integer(e)].into()))
+        .collect(),
+    )
   };
-
   // k == 1 never factors: report the number itself.
-  if k == 1 {
-    return Ok(Expr::List(
-      vec![Expr::List(vec![Expr::Integer(n), Expr::Integer(1)].into())].into(),
-    ));
+  if k == 1
+    && (matches!(n_expr, Expr::Integer(_))
+      || extract_gaussian_integer_big(n_expr).is_some()
+      || matches!(n_expr, Expr::FunctionCall { name, .. } if name == "Rational"))
+  {
+    return Ok(list_of(vec![(n_expr.clone(), 1)]));
   }
+  if let Expr::FunctionCall { name, args } = n_expr
+    && name == "Rational"
+    && let [Expr::Integer(p), Expr::Integer(q)] = &args[..]
+    && *q > 1
+  {
+    let part = |n: i128| -> Option<Vec<(i128, i128)>> {
+      let factored =
+        factor_integer_partial(&Expr::Integer(n), &Expr::Integer(k)).ok()?;
+      let Expr::List(items) = &factored else {
+        return None;
+      };
+      items
+        .iter()
+        .map(|item| match item {
+          Expr::List(pair) => match &pair[..] {
+            [Expr::Integer(p), Expr::Integer(e)] => Some((*p, *e)),
+            _ => None,
+          },
+          _ => None,
+        })
+        .collect()
+    };
+    let (Some(above), Some(below)) = (part(p.abs()), part(*q)) else {
+      return unevaluated();
+    };
+    let mut pairs: Vec<(Expr, i128)> = above
+      .into_iter()
+      .filter(|(p, _)| *p != 1)
+      .map(|(p, e)| (Expr::Integer(p), e))
+      .collect();
+    let count = below.len();
+    let p_negative = *p < 0;
+    for (i, (p, e)) in below.into_iter().enumerate() {
+      if p_negative && i + 1 == count {
+        let Some(value) = u32::try_from(e).ok().and_then(|e| p.checked_pow(e))
+        else {
+          return unevaluated();
+        };
+        pairs.push((make_rational(-1, value), 1));
+      } else {
+        pairs.push((Expr::Integer(p), -e));
+      }
+    }
+    pairs.sort_by(|(a, _), (b, _)| {
+      let value = |e: &Expr| {
+        crate::functions::math_ast::try_eval_to_f64(e).unwrap_or(f64::NAN)
+      };
+      value(a).total_cmp(&value(b))
+    });
+    return Ok(list_of(pairs));
+  }
+  let Expr::Integer(signed) = n_expr else {
+    return unevaluated();
+  };
+  let Some(n) = signed.checked_abs() else {
+    return unevaluated();
+  };
 
   // Fully factor, then extract the (prime, exponent) pairs (sorted ascending by
   // prime, which `factor_integer_i128` already guarantees).
@@ -3929,7 +4133,7 @@ fn factor_integer_partial(
   };
 
   let m = pairs.len() as i128;
-  let result_pairs: Vec<(i128, i128)> = if m <= k {
+  let mut result_pairs: Vec<(i128, i128)> = if m <= k {
     // Already few enough distinct primes — full factorization.
     pairs
   } else {
@@ -3943,9 +4147,18 @@ fn factor_integer_partial(
     }
     let mut out = vec![(cofactor, 1)];
     out.extend_from_slice(&pairs[n_combine..]);
+    if *signed < 0 {
+      out[0].0 = -cofactor;
+    }
     out.sort_by_key(|&(p, _)| p);
     out
   };
+  if *signed < 0
+    && m <= k
+    && let Some((p, e)) = result_pairs.pop()
+  {
+    result_pairs.insert(0, (-p.pow(e as u32), 1));
+  }
 
   Ok(Expr::List(
     result_pairs
@@ -4344,6 +4557,80 @@ pub fn integer_partitions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(
       parts.iter().skip(skip).cloned().collect::<Vec<_>>().into(),
     ));
+  }
+  let not_rational = |e: &Expr| expr_to_rational(e).is_none();
+  if let Some(parts) = args.get(2)
+    && !matches!(parts, Expr::Identifier(s) if s == "All")
+    && !not_rational(&args[0])
+    && match parts {
+      Expr::List(items) => items.iter().any(not_rational),
+      single => not_rational(single),
+    }
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "IntegerPartitions::rseq: Position 3 of ",
+      &unevaluated("IntegerPartitions", args),
+      " must be All, a rational number or a list of rational numbers.",
+    ));
+    return Ok(unevaluated("IntegerPartitions", args));
+  }
+  // A single number is the largest part.
+  if let Some(part) = args.get(2)
+    && !matches!(part, Expr::List(_) | Expr::Identifier(_))
+  {
+    let mut listed = args.to_vec();
+    listed[2] = crate::evaluator::evaluate_function_call_ast(
+      "Range",
+      std::slice::from_ref(part),
+    )?;
+    let sums = integer_partitions_ast(&listed)?;
+    return Ok(if matches!(sums, Expr::List(_)) {
+      sums
+    } else {
+      unevaluated("IntegerPartitions", args)
+    });
+  }
+  // Parts that cancel out can be repeated forever.
+  if let Some(Expr::List(parts)) = args.get(2)
+    && let Some(length) = args.get(1)
+    && {
+      let endless = |e: &Expr| matches!(e, Expr::Identifier(s) if s == "All" || s == "Infinity");
+      endless(length)
+        || matches!(length, Expr::List(l) if l.get(1).is_some_and(endless))
+    }
+  {
+    let signs: Vec<i128> = parts
+      .iter()
+      .filter_map(expr_to_rational)
+      .map(|(n, _)| n.signum())
+      .collect();
+    if signs.contains(&0) || signs.contains(&1) && signs.contains(&-1) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "IntegerPartitions::undef: ",
+        &unevaluated("IntegerPartitions", args),
+        " contains partitions that are undefined because they are infinitely \
+         large.",
+      ));
+      return Ok(unevaluated("IntegerPartitions", args));
+    }
+  }
+  // A negative number is a sum of negative parts.
+  if let (Some((..0, _)), Some(Expr::List(parts))) =
+    (expr_to_rational(&args[0]), args.get(2))
+    && parts
+      .iter()
+      .all(|p| expr_to_rational(p).is_some_and(|(n, _)| n < 0))
+  {
+    let mut opposite = args.to_vec();
+    opposite[0] =
+      crate::evaluator::evaluate_expr_to_expr(&neg(args[0].clone()))?;
+    opposite[2] =
+      crate::evaluator::evaluate_expr_to_expr(&neg(args[2].clone()))?;
+    let sums = integer_partitions_ast(&opposite)?;
+    if !matches!(sums, Expr::List(_)) {
+      return Ok(unevaluated("IntegerPartitions", args));
+    }
+    return crate::evaluator::evaluate_expr_to_expr(&neg(sums));
   }
   // Parse n
   let fraction = |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "Rational");
@@ -6823,9 +7110,16 @@ pub fn modular_inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     );
   }
 
-  // Both arguments must be ordinary integers.
-  let (Some(a), Some(m)) = (expr_to_bigint(&args[0]), expr_to_bigint(&args[1]))
-  else {
+  // Both arguments must be ordinary integers (a zero modulus is refused
+  // before that).
+  let first = if matches!(args[1], Expr::Integer(0))
+    && crate::functions::predicate_ast::is_numeric_q(&args[0])
+  {
+    Some(BigInt::from(1))
+  } else {
+    expr_to_bigint(&args[0])
+  };
+  let (Some(a), Some(m)) = (first, expr_to_bigint(&args[1])) else {
     crate::emit_message(
       "ModularInverse::minv: The two arguments to ModularInverse must be \
        ordinary or Gaussian integers.",
@@ -7680,6 +7974,7 @@ pub fn prime_omega_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Nothing numeric (a symbol, a quantity) is waited on silently.
     || matches!(&args[0], Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_))
     || matches!(&args[0], Expr::FunctionCall { name, .. } if name != "Complex")
+    || crate::syntax::is_rule_expr(&args[0])
   {
     return Ok(unevaluated("PrimeOmega", args));
   }
@@ -7744,6 +8039,7 @@ pub fn prime_nu_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Nothing numeric (a symbol, a quantity) is waited on silently.
     || matches!(&args[0], Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_))
     || matches!(&args[0], Expr::FunctionCall { name, .. } if name != "Complex")
+    || crate::syntax::is_rule_expr(&args[0])
   {
     return Ok(unevaluated("PrimeNu", args));
   }
@@ -7990,7 +8286,42 @@ pub fn hyperfactorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     return Ok(Expr::Real(h));
   }
+  if let Some(closed) = hyperfactorial_of_fraction(&args[0])? {
+    return Ok(closed);
+  }
   Ok(unevaluated("Hyperfactorial", args))
+}
+
+/// `Hyperfactorial[n/2]` in terms of `Glaisher`, stepped from the value at
+/// 1/2 by `H(z) = z^z H(z - 1)`.
+fn hyperfactorial_of_fraction(
+  z: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let Expr::FunctionCall { name, args } = z else {
+    return Ok(None);
+  };
+  let ("Rational", [Expr::Integer(p), Expr::Integer(q @ 2)]) =
+    (name.as_str(), &args[..])
+  else {
+    return Ok(None);
+  };
+  if p.abs() > 200 {
+    return Ok(None);
+  }
+  let form = crate::functions::primitive_rules::form;
+  let mut value = form("Glaisher^(3/2)/(2^(13/24)*E^(1/8))", &[]);
+  let mut at = 1;
+  while at < *p {
+    at += q;
+    let step = make_rational(at, *q);
+    value = times2(value, pow2(step.clone(), step));
+  }
+  while at > *p {
+    let step = make_rational(at, *q);
+    value = div2(value, pow2(step.clone(), step));
+    at -= q;
+  }
+  crate::evaluator::evaluate_expr_to_expr(&value).map(Some)
 }
 
 /// DeBruijnSequence[alphabet, n] - De Bruijn sequence
@@ -8180,6 +8511,24 @@ pub fn bell_y_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 pub fn bell_y_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if args.len() == 3
+    && let Some(position) = args[..2].iter().position(|a| {
+      crate::functions::predicate_ast::is_numeric_q(a)
+        && !matches!(a, Expr::Integer(n) if *n >= 0)
+    })
+  {
+    let held = unevaluated("BellY", args);
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!(
+        "BellY::intnm: Non-negative machine-sized integer expected at \
+         position {} in ",
+        position + 1
+      ),
+      &held,
+      ".",
+    ));
+    return Ok(held);
+  }
   // BellY[n, k, m] with a matrix m: the generalized partial polynomial.
   if args.len() == 3
     && let Some(cols) = matrix_columns(&args[2])
@@ -8606,6 +8955,23 @@ fn three_j_vanishes(two_j: [i128; 3], two_m: [i128; 3]) -> bool {
   true
 }
 
+/// 0 with a message when a projection is a fraction other than a half-integer.
+fn unphysical_projection(pairs: &[Expr]) -> Option<Expr> {
+  let fine = pairs.iter().all(|p| {
+    matches!(p, Expr::List(items) if items.len() == 2
+      && two_half_int(&items[0]).is_some()
+      && try_eval_to_f64(&items[1]).is_some())
+  });
+  if !fine {
+    return None;
+  }
+  crate::emit_message(&crate::syntax::format_message_slots(
+    "ClebschGordan::phy: {} is not physical.",
+    &[&call("ThreeJSymbol", pairs.to_vec())],
+  ));
+  Some(Expr::Integer(0))
+}
+
 pub fn three_j_symbol_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return Err(InterpreterError::EvaluationError(
@@ -8625,6 +8991,9 @@ pub fn three_j_symbol_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let (Some(j2), Some(m2)) =
       (two_half_int(&items[0]), two_half_int_signed(&items[1]))
     else {
+      if let Some(zero) = unphysical_projection(args) {
+        return Ok(zero);
+      }
       return Ok(unchanged());
     };
     two_j[i] = j2;
@@ -9155,6 +9524,16 @@ pub fn clebsch_gordan_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       symbolic_m = Some((i, name.clone()));
       // Placeholder until we solve the constraint below.
       two_m[i] = i128::MIN;
+    } else if let [a, b, Expr::List(last)] = args
+      && let [j, m] = &last[..]
+      && let Ok(m) = crate::evaluator::evaluate_expr_to_expr(&neg1(m.clone()))
+      && let Some(zero) = unphysical_projection(&[
+        a.clone(),
+        b.clone(),
+        Expr::List(vec![j.clone(), m].into()),
+      ])
+    {
+      return Ok(zero);
     } else {
       return Ok(unchanged());
     }

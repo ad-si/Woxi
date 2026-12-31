@@ -536,21 +536,36 @@ fn rf_exact(
     )));
   }
   // Two equal nonzero arguments collapse to R_C[distinct, repeated].
-  if is_exact_num(a) && is_exact_num(b) && is_exact_num(c) {
-    let rc = |dist: &Expr, rep: &Expr| {
-      Some(carlson_rc_ast(&[dist.clone(), rep.clone()]))
-    };
-    if expr_equal(a, b) {
-      return rc(c, a);
-    }
-    if expr_equal(a, c) {
-      return rc(b, a);
-    }
-    if expr_equal(b, c) {
-      return rc(a, b);
-    }
-  }
-  None
+  let (distinct, repeated) = repeated_number(a, b, c)?;
+  Some(carlson_rc_ast(&[distinct.clone(), repeated.clone()]))
+}
+
+/// The number that stands twice among the three arguments, after the other.
+fn repeated_number<'a>(
+  a: &'a Expr,
+  b: &'a Expr,
+  c: &'a Expr,
+) -> Option<(&'a Expr, &'a Expr)> {
+  [(c, a, b), (b, a, c), (a, b, c)]
+    .into_iter()
+    .find(|(_, p, q)| is_exact_num(p) && expr_equal(p, q))
+    .map(|(distinct, p, _)| (distinct, p))
+}
+
+/// `R_J(x, y, y, y) = R_D(x, y, y)` for different numbers `x` and `y`:
+/// `-3/(2 (y - x)) (Sqrt[x]/y - R_C(x, y))`.
+fn rd_of_repeated(x: &Expr, y: &Expr) -> Result<Expr, InterpreterError> {
+  let factor = div2(
+    Expr::Integer(-3),
+    times2(Expr::Integer(2), minus2(y.clone(), x.clone())),
+  );
+  eval_expr(&times2(
+    eval_expr(&factor)?,
+    minus2(
+      div2(sqrt_of(x), y.clone()),
+      call("CarlsonRC", vec![x.clone(), y.clone()]),
+    ),
+  ))
 }
 
 fn rd_exact(
@@ -565,6 +580,27 @@ fn rd_exact(
   // R_D is singular when its first two arguments both vanish.
   if is_zero(x) && is_zero(y) {
     return Some(Ok(cinf()));
+  }
+  if [x, y, z].iter().all(|e| is_exact_num(e) && !is_zero(e))
+    && !expr_equal(x, y)
+  {
+    if expr_equal(y, z) {
+      return Some(rd_of_repeated(x, y));
+    }
+    if expr_equal(x, z) {
+      return Some(rd_of_repeated(y, x));
+    }
+  }
+  // R_D(x, x, z) = 3/(z - x) (R_C(z, x) - 1/Sqrt[z]).
+  if [x, z].iter().all(|e| is_exact_num(e) && !is_zero(e)) && expr_equal(x, y) {
+    let factor = div2(Expr::Integer(3), minus2(z.clone(), x.clone()));
+    return Some(eval_expr(&times2(
+      eval_expr(&factor).ok()?,
+      minus2(
+        call("CarlsonRC", vec![z.clone(), x.clone()]),
+        div2(Expr::Integer(1), sqrt_of(z)),
+      ),
+    )));
   }
   None
 }
@@ -612,6 +648,34 @@ fn rj_exact(
     && expr_equal(z, p)
   {
     return Some(recip_sqrt_cubed(x));
+  }
+  if is_zero(p) && [x, y, z].iter().all(|e| is_exact_num(e)) {
+    return Some(Ok(cinf()));
+  }
+  if ![x, y, z, p].iter().all(|e| is_exact_num(e) && !is_zero(e)) {
+    return None;
+  }
+  // R_J(x, y, y, p) = 3/(p - y) (R_C(x, y) - R_C(x, p)).
+  if let Some((distinct, repeated)) = repeated_number(x, y, z) {
+    if expr_equal(repeated, p) {
+      return Some(rd_of_repeated(distinct, repeated));
+    }
+    let rc = |q: &Expr| call("CarlsonRC", vec![distinct.clone(), q.clone()]);
+    let factor = div2(Expr::Integer(3), minus2(p.clone(), repeated.clone()));
+    return Some(eval_expr(&times2(
+      eval_expr(&factor).ok()?,
+      minus2(rc(repeated), rc(p)),
+    )));
+  }
+  // R_J(x, y, p, p) = R_D(x, y, p).
+  let others: Vec<Expr> = [x, y, z]
+    .into_iter()
+    .filter(|e| !expr_equal(e, p))
+    .cloned()
+    .collect();
+  if others.len() == 2 {
+    let [a, b] = &others[..] else { return None };
+    return Some(carlson_rd_ast(&[a.clone(), b.clone(), p.clone()]));
   }
   None
 }

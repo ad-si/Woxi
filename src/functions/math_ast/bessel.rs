@@ -147,7 +147,7 @@ pub fn bessel_j_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some((n_num, n_den)) = expr_to_rational(n_expr)
     && n_den == 2
     && (n_num.unsigned_abs() <= 51)
-    && try_eval_to_f64(z_expr).is_none()
+    && !crate::functions::predicate_ast::is_numeric_q(z_expr)
     && let Some(result) = half_int_bessel_j(n_num, z_expr)?
   {
     return Ok(result);
@@ -778,7 +778,7 @@ pub fn bessel_i_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some((n_num, n_den)) = expr_to_rational(n_expr)
     && n_den == 2
     && (n_num.unsigned_abs() <= 51)
-    && try_eval_to_f64(z_expr).is_none()
+    && !crate::functions::predicate_ast::is_numeric_q(z_expr)
     && let Some(result) = half_int_bessel_i(n_num, z_expr)?
   {
     return Ok(result);
@@ -868,7 +868,7 @@ pub fn bessel_k_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some((n_num, n_den)) = expr_to_rational(n_expr)
     && n_den == 2
     && (n_num.unsigned_abs() <= 51)
-    && try_eval_to_f64(z_expr).is_none()
+    && !crate::functions::predicate_ast::is_numeric_q(z_expr)
     && let Some(result) = half_int_bessel_k(n_num, z_expr)?
   {
     return Ok(result);
@@ -1031,7 +1031,7 @@ pub fn bessel_y_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && n_den == 2
     && (n_num.unsigned_abs() <= 51)
     && (-n_num) % 2 != 0
-    && try_eval_to_f64(z_expr).is_none()
+    && !crate::functions::predicate_ast::is_numeric_q(z_expr)
   {
     let k = (n_num - 1).div_euclid(2);
     let sign: i128 = if k.rem_euclid(2) == 0 { -1 } else { 1 };
@@ -1321,6 +1321,10 @@ pub fn spherical_bessel_j_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  if let Some(value) = spherical_reflection("SphericalBesselJ", args) {
+    return value;
+  }
+
   // For numeric evaluation, compute Sqrt[Pi/(2z)] * BesselJ[n + 1/2, z]
   let has_real =
     matches!(n_expr, Expr::Real(_)) || matches!(z_expr, Expr::Real(_));
@@ -1448,6 +1452,37 @@ fn is_complex_argument(e: &Expr) -> bool {
 }
 
 /// Helper to build a Hankel-type function from two Bessel-type results
+/// A spherical Bessel function of an integer order at an argument with a
+/// minus sign: `j[n, -z] = (-1)^n j[n, z]`, `y[n, -z] = -(-1)^n y[n, z]` and
+/// `h1[n, -z] = (-1)^n h2[n, z]`. `None` for anything else.
+fn spherical_reflection(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let [Expr::Integer(n), z] = args else {
+    return None;
+  };
+  if contains_inexact_real(z) {
+    return None;
+  }
+  let positive = strip_negation(z)?;
+  let (reflected, odd) = match name {
+    "SphericalBesselJ" => (name, false),
+    "SphericalBesselY" => (name, true),
+    "SphericalHankelH1" => ("SphericalHankelH2", false),
+    "SphericalHankelH2" => ("SphericalHankelH1", false),
+    _ => return None,
+  };
+  let value = call(reflected, vec![args[0].clone(), positive]);
+  Some(crate::evaluator::evaluate_expr_to_expr(
+    &if (n % 2 != 0) == odd {
+      value
+    } else {
+      neg(value)
+    },
+  ))
+}
+
 fn build_hankel(
   name: &str,
   j_name: &str,
@@ -1480,6 +1515,9 @@ fn build_hankel(
       times(vec![Expr::Integer(-1), reflected])
     };
     return crate::evaluator::evaluate_expr_to_expr(&value);
+  }
+  if let Some(value) = spherical_reflection(name, args) {
+    return value;
   }
   // Only an inexact argument evaluates: `HankelH1[1, 2]` stays as it is.
   if !args.iter().any(contains_inexact_real) {
@@ -1542,6 +1580,15 @@ pub fn spherical_bessel_y_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let z_expr = &args[1];
   if matches!(z_expr, Expr::Integer(0)) {
     return Ok(id_expr("ComplexInfinity"));
+  }
+  if let Some(value) = spherical_reflection("SphericalBesselY", args) {
+    return value;
+  }
+  // (Orders this large leave every range.)
+  if args.iter().any(contains_inexact_real)
+    && try_eval_to_f64(n_expr).is_some_and(|n| n.abs() > 1e15)
+  {
+    return Ok(unevaluated("SphericalBesselY", args));
   }
 
   let has_real =

@@ -40,6 +40,25 @@ pub fn rsolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       (name.clone(), true)
     }
+    // The unknown is a function of something else.
+    Expr::FunctionCall { name, args: fargs }
+      if matches!(&fargs[..], [Expr::Identifier(_)]) =>
+    {
+      let mentioned =
+        crate::functions::polynomial_ast::contains_var(&args[0], &var_name)
+          && crate::functions::dsolve_tools::mentions_head(&args[0], name);
+      crate::emit_message(&if mentioned {
+        "RSolve::deqx: Supplied equations are not difference equations of the \
+         given functions."
+          .to_string()
+      } else {
+        crate::syntax::format_message_slots(
+          "RSolve::dvnoarg: The function {} appears with no arguments.",
+          &[&args[1]],
+        )
+      });
+      return Ok(unevaluated());
+    }
     _ => return Ok(unevaluated()),
   };
 
@@ -127,6 +146,29 @@ pub fn rsolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Some((rec_lhs, rec_rhs)) = recurrence else {
     return Ok(unevaluated());
   };
+  // `a[n] == f[n]` is its own solution.
+  if equations.len() == 1
+    && let Some(solution) = [(&rec_lhs, &rec_rhs), (&rec_rhs, &rec_lhs)]
+      .into_iter()
+      .find_map(|(term, value)| {
+        let bare = matches!(term, Expr::FunctionCall { name, args }
+          if *name == func_name
+            && matches!(&args[..], [Expr::Identifier(v)] if *v == var_name));
+        let free =
+          !crate::functions::dsolve_tools::mentions_head(value, &func_name)
+            && !crate::functions::polynomial_ast::contains_var(
+              value, &func_name,
+            );
+        (bare && free).then(|| value.clone())
+      })
+  {
+    return Ok(wrap_rsolve_result(
+      solution,
+      &func_name,
+      &var_name,
+      return_as_func_call,
+    ));
+  }
   // A condition at a symbolic index only the symbolic solver can use.
   let symbolic_conditions = conditions.len() > initial_conditions.len();
 
@@ -373,12 +415,33 @@ fn solve_symbolic_const_coeff_linear(
     return None;
   };
   let mut roots: Vec<(Expr, i128)> = Vec::new();
+  let inner = coefficients.len() - 1;
+  let binomial = coefficients[1..inner]
+    .iter()
+    .all(crate::functions::dsolve_tools::is_zero)
+    .then(|| crate::functions::dsolve_constant::symbolic_roots(&coefficients))
+    .flatten();
+  if let Some(found) = &binomial {
+    roots.extend(found.iter().map(|root| (root.clone(), 1)));
+  }
+  let factors = if binomial.is_some() {
+    &[][..]
+  } else {
+    &factors[..]
+  };
   for f in factors.iter().rev() {
     let Expr::List(pair) = f else { return None };
     let [factor, Expr::Integer(m)] = pair.as_slice() else {
       return None;
     };
     if !crate::functions::polynomial_ast::contains_var(factor, "r$RSolve") {
+      continue;
+    }
+    if let Some(found) =
+      crate::functions::dsolve_tools::coefficients(factor, "r$RSolve")
+        .and_then(|c| crate::functions::dsolve_constant::symbolic_roots(&c))
+    {
+      roots.extend(found.into_iter().map(|root| (root, *m)));
       continue;
     }
     let solved = crate::functions::polynomial_ast::solve_ast(&[
@@ -689,12 +752,54 @@ fn solve_logistic_map(
     return None; // only first-order maps a[n+1] = f(a[n])
   }
 
+  let n_var = id_expr(var_name);
+  let cos = |arg: Expr| call1("Cos", arg);
+  let eval = crate::functions::dsolve_tools::eval;
+  // Only the inverse of the cosine at the start is not unique.
+  let inverted = || {
+    crate::emit_message(
+      "Solve::ifun: Inverse functions are being used by Solve, so some \
+       solutions may not be found; use Reduce for complete solution \
+       information.",
+    );
+  };
+  // `2^(n - k0) ArcCos[start]`
+  let turned = |k0: i128, start: Expr| {
+    let exponent = plus2(Expr::Integer(-k0), n_var.clone());
+    eval(&cos(times2(
+      pow2(Expr::Integer(2), exponent),
+      call1("ArcCos", start),
+    )))
+  };
+
+  // `a[n + 1] == 2 a[n]^2 - 1` doubles the angle of a cosine.
+  let here = call1(func_name, n_var.clone());
+  let doubled = plus2(
+    times2(Expr::Integer(2), pow2(here, Expr::Integer(2))),
+    Expr::Integer(-1),
+  );
+  if crate::functions::dsolve_tools::is_zero(
+    &crate::functions::dsolve_tools::ev(
+      "Expand",
+      vec![minus2(poly_side.clone(), doubled)],
+    ),
+  ) {
+    return match ics {
+      [] => Some(eval(&cos(times2(
+        pow2(Expr::Integer(2), n_var.clone()),
+        call1("C", Expr::Integer(1)),
+      )))),
+      [(k0, c)] => {
+        inverted();
+        Some(turned(*k0, c.clone()))
+      }
+      _ => None,
+    };
+  }
+
   if logistic_parameter(poly_side, func_name, var_name)? != 4 {
     return None;
   }
-
-  let n_var = id_expr(var_name);
-  let cos = |arg: Expr| call1("Cos", arg);
 
   match ics.len() {
     0 => {
@@ -709,25 +814,18 @@ fn solve_logistic_map(
     }
     1 => {
       let (k0, c) = &ics[0];
-      // theta = ArcCos[1 - 2 c], evaluated so e.g. 1 - 2*(1/10) -> 4/5.
-      let inner = crate::evaluator::evaluate_expr_to_expr(&plus2(
+      inverted();
+      // (1 - Cos[2^(n-k0)*ArcCos[1 - 2 c]]) / 2
+      let start = eval(&plus2(
         Expr::Integer(1),
         times2(Expr::Integer(-2), c.clone()),
-      ))
-      .ok()?;
-      let theta =
-        crate::evaluator::evaluate_expr_to_expr(&call1("ArcCos", inner))
-          .ok()?;
-      // Exponent n (k0 == 0) or `-k0 + n` (constant first, matching display).
-      let exponent = if *k0 == 0 {
-        n_var.clone()
+      ));
+      let numerator = eval(&plus2(Expr::Integer(1), neg1(turned(*k0, start))));
+      Some(if matches!(numerator, Expr::Integer(0)) {
+        numerator
       } else {
-        plus2(Expr::Integer(-k0), n_var.clone())
-      };
-      let exp2 = pow2(Expr::Integer(2), exponent);
-      // (1 - Cos[2^(n-k0)*theta]) / 2
-      let numerator = plus2(Expr::Integer(1), neg1(cos(times2(exp2, theta))));
-      Some(div2(numerator, Expr::Integer(2)))
+        div2(numerator, Expr::Integer(2))
+      })
     }
     _ => None, // over-determined
   }
@@ -2660,6 +2758,43 @@ pub fn recurrence_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     backward = Some((first, expr));
   }
+  // The order of a system is that of its functions together; too few values
+  // leave the table where they end.
+  let mut incomplete = false;
+  if is_system {
+    let steps: Vec<&Expr> = equations
+      .iter()
+      .filter(|eq| {
+        extract_equation(eq).is_some_and(|(lhs, rhs)| {
+          extract_func_at_integer(&lhs).is_none()
+            && extract_func_at_integer(&rhs).is_none()
+        })
+      })
+      .collect();
+    let mut order = 0;
+    for name in &func_names {
+      let mut found = Vec::new();
+      for step in &steps {
+        function_offsets(step, name, &var_name, &mut found);
+      }
+      if let (Some(low), Some(high)) = (found.iter().min(), found.iter().max())
+      {
+        order += (high - low) as usize;
+      }
+    }
+    let given = values.len();
+    if given < order {
+      crate::emit_message(&format!(
+        "RecurrenceTable::rtnc: The number of constraints or initial \
+         conditions given, {given}, should be the same as the total order of \
+         the system, {order}."
+      ));
+      if given == 0 {
+        return Ok(unevaluated());
+      }
+      incomplete = true;
+    }
+  }
   if let (Some((first, expr)), [name]) = (&backward, func_names.as_slice()) {
     let earliest = values.keys().map(|(_, idx)| *idx).min().unwrap_or(nmin);
     for n in (nmin..earliest).rev() {
@@ -2706,9 +2841,11 @@ pub fn recurrence_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let resolved = substitute_func_values(&substituted, &func_names, &values);
       let val = crate::evaluator::evaluate_expr_to_expr(&resolved)?;
       // A value that is not determined ends the table.
-      if backward.is_some()
+      if (backward.is_some() || incomplete)
         && n >= nmin
-        && crate::functions::dsolve_tools::mentions_head(&val, name)
+        && func_names
+          .iter()
+          .any(|f| crate::functions::dsolve_tools::mentions_head(&val, f))
       {
         return Ok(Expr::List(results.into()));
       }
@@ -2726,6 +2863,17 @@ pub fn recurrence_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   Ok(Expr::List(results.into()))
+}
+
+/// The offsets `k` at which `e` holds `name[var + k]`.
+fn function_offsets(e: &Expr, name: &str, var: &str, out: &mut Vec<i128>) {
+  if let Some(k) = extract_single_func_offset(e, name, var) {
+    out.push(k);
+    return;
+  }
+  for child in crate::syntax::expr_children(e) {
+    function_offsets(child, name, var, out);
+  }
 }
 
 /// A system `RecurrenceTable` whose equations do not each define one
