@@ -1439,6 +1439,71 @@ mod gamma_and_beta_integrals {
       assert_eq!(interpret(code).unwrap(), expected, "{code}");
     }
   }
+
+  // Regression: assumptions on the real parts of the exponents left the
+  // conditions they settle in a `ConditionalExpression`.
+  #[test]
+  fn real_part_assumptions_settle_the_conditions() {
+    assert_eq!(
+      interpret(
+        "Integrate[x^(a - 1) (1 - x)^(b - 1), {x, 0, 1}, \
+         Assumptions -> Re[a] > 0 && Re[b] > 0]"
+      )
+      .unwrap(),
+      "(Gamma[a]*Gamma[b])/Gamma[a + b]"
+    );
+    assert_eq!(
+      interpret(
+        "Integrate[x^(a - 1) E^(-x), {x, 0, Infinity}, Assumptions -> Re[a] > 0]"
+      )
+      .unwrap(),
+      "Gamma[a]"
+    );
+    // A weaker assumption leaves the condition standing.
+    assert_eq!(
+      interpret(
+        "Integrate[x^(a - 1) E^(-x), {x, 0, Infinity}, Assumptions -> Re[a] > -1]"
+      )
+      .unwrap(),
+      "ConditionalExpression[Gamma[a], Re[a] > 0]"
+    );
+  }
+
+  // Regression: a further factor `E^(c x)` left the beta integral
+  // unevaluated. Kummer's integral gives the regularized confluent
+  // hypergeometric function.
+  #[test]
+  fn exponential_factor_gives_kummer_function() {
+    assert_eq!(
+      interpret(
+        "Integrate[E^(-k x) x^(a - 1) (1 - x)^(b - 1), {x, 0, 1}, \
+         Assumptions -> Re[a] > 0 && Re[b] > 0]"
+      )
+      .unwrap(),
+      "Gamma[a]*Gamma[b]*Hypergeometric1F1Regularized[a, a + b, -k]"
+    );
+    assert_eq!(
+      interpret("Integrate[E^(-k x) x^(a - 1) (1 - x)^(b - 1), {x, 0, 1}]")
+        .unwrap(),
+      "ConditionalExpression[Gamma[a]*Gamma[b]*\
+       Hypergeometric1F1Regularized[a, a + b, -k], Re[a] > 0 && Re[b] > 0]"
+    );
+    // It agrees with the numerical integral.
+    assert_eq!(
+      interpret(
+        "Round[10^10 (N[Integrate[E^(-2 x) x^(3/10) (1 - x)^(8/5), \
+         {x, 0, 1}]] - NIntegrate[E^(-2 x) x^(3/10) (1 - x)^(8/5), \
+         {x, 0, 1}])]"
+      )
+      .unwrap(),
+      "0"
+    );
+    // Whole exponents still give elementary functions.
+    assert_eq!(
+      interpret("Integrate[E^(-k x) x^2 (1 - x)^3, {x, 0, 1}]").unwrap(),
+      "(2*(-60 + 36*k - 9*k^2 + k^3 + (60 + 24*k + 3*k^2)/E^k))/k^6"
+    );
+  }
 }
 
 mod exponentials_cancelling_in_sines {

@@ -30363,6 +30363,47 @@ mod dsolve_single_variable_pde {
     );
   }
 
+  // Regression: a condition at a point of the differentiated variable left
+  // the PDE unevaluated. It is an initial value of the ODE in that
+  // variable, given as a function of the other ones.
+  #[test]
+  fn conditions_at_a_point_are_initial_values() {
+    assert_eq!(
+      interpret(
+        "DSolve[{y[v, 0] == g[v], D[y[v, t], t] == -v r y[v, t]}, \
+         y[v, t], {v, t}]"
+      )
+      .unwrap(),
+      "{{y[v, t] -> g[v]/E^(r*t*v)}}"
+    );
+    assert_eq!(
+      interpret(
+        "DSolve[{D[u[x, t], {t, 2}] == -u[x, t], u[x, 0] == Sin[x], \
+         Derivative[0, 1][u][x, 0] == 0}, u[x, t], {x, t}]"
+      )
+      .unwrap(),
+      "{{u[x, t] -> Cos[t]*Sin[x]}}"
+    );
+    // The initial values may be any expression in the other variables.
+    assert_eq!(
+      interpret(
+        "f = DSolveValue[{D[y[v, t], t] == -v y[v, t], \
+         y[v, 0] == Piecewise[{{v, 0 < v < 1}}, 0]}, y, {v, t}]; \
+         {f[1/2, 2], f[2, 1]}"
+      )
+      .unwrap(),
+      "{1/(2*E), 0}"
+    );
+    // A condition along another variable is not an initial value.
+    assert_eq!(
+      interpret(
+        "DSolve[{D[u[x, y], x] == x y, u[x, 1] == 0}, u[x, y], {x, y}]"
+      )
+      .unwrap(),
+      "DSolve[{Derivative[1, 0][u][x, y] == x*y, u[x, 1] == 0}, u[x, y], {x, y}]"
+    );
+  }
+
   // Variables may come with their ranges, one argument each.
   #[test]
   fn variables_with_ranges() {
@@ -38359,5 +38400,36 @@ mod exponentials_and_error_functions {
         "{input}"
       );
     }
+  }
+}
+
+mod dsolve_contradictory_conditions {
+  use super::*;
+
+  // Regression: more conditions than constants were ignored, leaving the
+  // general solution with its constants free.
+  #[test]
+  fn overdetermined_conditions_must_agree() {
+    assert_eq!(
+      interpret("DSolve[{y'[x] == y[x], y[0] == 1, y[1] == 2}, y[x], x]")
+        .unwrap(),
+      "{}"
+    );
+    assert_eq!(
+      interpret("DSolve[{y'[x] == y[x], y[0] == 1, y[1] == E}, y[x], x]")
+        .unwrap(),
+      "{{y[x] -> E^x}}"
+    );
+  }
+
+  // Regression: boundary values no solution meets gave the general
+  // solution.
+  #[test]
+  fn unmet_boundary_values_give_no_solution() {
+    assert_eq!(
+      interpret("DSolve[{y''[x] + y[x] == 0, y[0] == 0, y[Pi] == 1}, y[x], x]")
+        .unwrap(),
+      "{}"
+    );
   }
 }

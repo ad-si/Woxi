@@ -2368,6 +2368,53 @@ mod framing {
     }
   }
 
+  /// Regression: inside an explicit `ImagePadding` a boxed scene given an
+  /// `AspectRatio` kept its own proportions, and a surface plot also
+  /// shrank until its tick and axis labels fit inside the padded region,
+  /// so a wide, flat picture showed a small box in its middle. The scene
+  /// fills the region inside the padding, stretched to its shape, and the
+  /// labels go into the padding band.
+  #[test]
+  fn explicit_padding_and_aspect_ratio_fill_the_padded_region() {
+    let extent = |s: &str| {
+      s.split("<polygon points=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .flat_map(str::split_whitespace)
+        .filter_map(|pair| {
+          let (x, y) = pair.split_once(',')?;
+          Some((x.parse::<f64>().ok()?, y.parse::<f64>().ok()?))
+        })
+        .fold(
+          (f64::MAX, f64::MIN, f64::MAX, f64::MIN),
+          |(x0, x1, y0, y1), (x, y)| {
+            (x0.min(x), x1.max(x), y0.min(y), y1.max(y))
+          },
+        )
+    };
+    let options = "ImageSize -> 580, AspectRatio -> 0.4, \
+       ImagePadding -> {{60, 20}, {60, 40}}, BoxRatios -> {1.8, 1, 1}, \
+       ViewPoint -> {1, -3, 1}";
+    for scene in [
+      format!(
+        "Plot3D[x y, {{x, 0, 1}}, {{y, 0, 30}}, Mesh -> None, \
+         PlotPoints -> 8, AxesLabel -> {{\"x\", \"y\", \"z\"}}, {options}]"
+      ),
+      format!(
+        "Graphics3D[Cuboid[{{0, 0, 0}}, {{1, 1, 1}}], Axes -> True, {options}]"
+      ),
+    ] {
+      let s = svg(&scene);
+      assert_eq!(size(&s), (580.0, 232.0), "{scene}");
+      let (x0, x1, y0, y1) = extent(&s);
+      // The region inside the padding is 500 x 132, from (60, 40).
+      assert!(x0 >= 59.0 && x1 <= 561.0, "{scene}: x {x0}..{x1}\n{s}");
+      assert!(x1 - x0 > 400.0, "{scene}: x {x0}..{x1}\n{s}");
+      assert!(y0 >= 39.0 && y1 <= 173.0, "{scene}: y {y0}..{y1}\n{s}");
+      assert!(y1 - y0 > 90.0, "{scene}: y {y0}..{y1}\n{s}");
+    }
+  }
+
   /// Regression: a surface plot given an `AspectRatio` drew a square
   /// picture whatever the ratio, even for `AspectRatio -> Automatic`.
   #[test]

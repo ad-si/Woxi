@@ -262,8 +262,9 @@ fn freeze_unknown_values(
 /// A PDE in which the unknown is differentiated with respect to one variable
 /// only is an ODE in that variable with the others as parameters:
 /// `D[u[x, y], x] == x y` gives `u -> x^2 y/2 + C[1][y]`, every constant of
-/// integration becoming a function of the other variables. `None` when the
-/// equations are not of that shape (or carry conditions).
+/// integration becoming a function of the other variables. Conditions at a
+/// point of that variable (`u[x, 0] == f[x]`) are the ODE's initial values.
+/// `None` when the equations are not of that shape.
 fn dsolve_single_variable_pde(
   args: &[Expr],
 ) -> Result<Option<Expr>, InterpreterError> {
@@ -339,25 +340,106 @@ fn dsolve_single_variable_pde(
         .all(|c| scan(c, fname, same_args, axis)),
     }
   }
+  // The equations are the parts in which the unknown appears only at the
+  // variables themselves; the rest must be conditions on it (see below).
+  let items: Vec<Expr> = match eqns {
+    Expr::List(items) => items.to_vec(),
+    one => vec![one.clone()],
+  };
   let mut axis = None;
-  if !scan(eqns, &fname, &same_args, &mut axis) {
-    return Ok(None);
-  }
+  let (equations, conditions): (Vec<Expr>, Vec<Expr>) =
+    items.into_iter().partition(|item| {
+      let mut probe = axis;
+      let ok = scan(item, &fname, &same_args, &mut probe);
+      if ok {
+        axis = probe;
+      }
+      ok
+    });
   let Some(axis) = axis else {
     return Ok(None);
   };
+  if equations.is_empty() {
+    return Ok(None);
+  }
   let x = vars[axis].clone();
+  let Expr::Identifier(x_name) = &x else {
+    return Ok(None);
+  };
+  // A condition gives the unknown (or its derivatives along the solved
+  // variable) at a fixed point of that variable, as a function of the
+  // others: `u[x, 0] == f[x]` for an equation in `t` is the initial value
+  // `g[0] == f[x]` of the ODE in `t`, with `x` a parameter.
+  let at_point = |a: &[Expr]| {
+    a.len() == vars.len()
+      && a.iter().zip(vars.iter()).enumerate().all(|(i, (arg, v))| {
+        if i == axis {
+          crate::functions::calculus_ast::is_constant_wrt(arg, x_name)
+        } else {
+          matches!((arg, v), (Expr::Identifier(a), Expr::Identifier(v)) if a == v)
+        }
+      })
+  };
+  fn condition_ok(
+    e: &Expr,
+    fname: &str,
+    axis: usize,
+    at_point: &dyn Fn(&[Expr]) -> bool,
+    found: &mut bool,
+  ) -> bool {
+    match e {
+      Expr::FunctionCall { name, args } if name == fname => {
+        *found = true;
+        at_point(args)
+      }
+      Expr::CurriedCall { func, args } => {
+        if let Expr::CurriedCall {
+          func: d,
+          args: inner,
+        } = func.as_ref()
+          && matches!(inner.as_slice(), [Expr::Identifier(n)] if n == fname)
+          && let Expr::FunctionCall { name, args: orders } = d.as_ref()
+          && name == "Derivative"
+        {
+          *found = true;
+          return at_point(args)
+            && matches!(orders.get(axis), Some(Expr::Integer(_)))
+            && orders
+              .iter()
+              .enumerate()
+              .all(|(i, o)| i == axis || matches!(o, Expr::Integer(0)));
+        }
+        condition_ok(func, fname, axis, at_point, found)
+          && args
+            .iter()
+            .all(|a| condition_ok(a, fname, axis, at_point, found))
+      }
+      Expr::Identifier(n) if n == fname => false,
+      other => expr_children(other)
+        .into_iter()
+        .all(|c| condition_ok(c, fname, axis, at_point, found)),
+    }
+  }
+  for condition in &conditions {
+    let mut found = false;
+    if !condition_ok(condition, &fname, axis, &at_point, &mut found) || !found {
+      return Ok(None);
+    }
+  }
   let g = format!("{fname}$pde");
   // u[vars…] → g[x] and Derivative[…, n, …][u][vars…] → Derivative[n][g][x].
+  // (In a condition the solved variable's slot holds the point instead.)
   fn reduce(e: &Expr, fname: &str, g: &str, axis: usize, x: &Expr) -> Expr {
     match e {
-      Expr::FunctionCall { name, .. } if name == fname => {
-        call(g, vec![x.clone()])
-      }
-      Expr::CurriedCall { func, .. }
+      Expr::FunctionCall { name, args } if name == fname => call(
+        g,
+        vec![args.get(axis).cloned().unwrap_or_else(|| x.clone())],
+      ),
+      Expr::CurriedCall { func, args }
         if matches!(func.as_ref(), Expr::CurriedCall { args: inner, .. }
           if matches!(inner.as_slice(), [Expr::Identifier(n)] if n == fname)) =>
       {
+        let point = args.get(axis).cloned().unwrap_or_else(|| x.clone());
         let Expr::CurriedCall { func: d, .. } = func.as_ref() else {
           unreachable!()
         };
@@ -369,13 +451,20 @@ fn dsolve_single_variable_pde(
             func: Box::new(call("Derivative", vec![orders[axis].clone()])),
             args: vec![Expr::Identifier(g.to_string())],
           }),
-          args: vec![x.clone()],
+          args: vec![point],
         }
       }
       other => map_children(other, &|c| reduce(c, fname, g, axis, x)),
     }
   }
-  let reduced = reduce(eqns, &fname, &g, axis, &x);
+  let reduced = Expr::List(
+    equations
+      .iter()
+      .chain(conditions.iter())
+      .map(|e| reduce(e, &fname, &g, axis, &x))
+      .collect::<Vec<_>>()
+      .into(),
+  );
   let solved = dsolve_ast(&[reduced, call(&g, vec![x.clone()]), x.clone()])?;
   let Expr::List(solutions) = &solved else {
     return Ok(None);
@@ -984,13 +1073,21 @@ fn dsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let solution = if initial_conditions.is_empty() {
     general_solution
   } else {
-    apply_initial_conditions(
+    if let Some(solution) = apply_initial_conditions(
       &general_solution,
       &initial_conditions,
       &y_name,
       &x_name,
       max_order as usize,
-    )?
+    )? {
+      solution
+    } else {
+      crate::emit_message(
+        "DSolve::bvnul: For some branches of the general solution, the \
+         given boundary conditions lead to an empty solution.",
+      );
+      return Ok(Expr::List(vec![].into()));
+    }
   };
 
   // Simplify the solution
@@ -17480,13 +17577,15 @@ fn find_particular_solution(
 // ─── Initial Condition Application ─────────────────────────────────────
 
 /// Apply initial conditions to determine constants C[1], C[2], ...
+/// `None` when no choice of the constants meets them all: contradictory
+/// conditions (`y'[x] == y[x], y[0] == 1, y[1] == 2`) leave no solution.
 fn apply_initial_conditions(
   general_solution: &Expr,
   ics: &[Expr],
   y_name: &str,
   x_name: &str,
   max_order: usize,
-) -> Result<Expr, InterpreterError> {
+) -> Result<Option<Expr>, InterpreterError> {
   // Replace C[i] with placeholder identifiers for Solve compatibility
   let placeholders: Vec<String> =
     (1..=max_order).map(|i| format!("__C{i}")).collect();
@@ -17576,24 +17675,26 @@ fn apply_initial_conditions(
     }
   }
 
-  if equations.is_empty() || equations.len() > max_order {
-    return Ok(general_solution.clone());
+  if equations.is_empty() {
+    return Ok(Some(general_solution.clone()));
   }
 
   // Solve for __C1, __C2, ... — with fewer conditions than constants, for
   // the last constants the conditions involve, as many as there are
   // conditions (`y'[0] == 0` fixes the sine's constant of
   // `C[1] Cos[x] + C[2] Sin[x]`; `y[0] + y'[0] == 1` solves for `C[2]`),
-  // the others staying free.
+  // the others staying free. With more conditions than the constants they
+  // involve, all of them are solved for at once, and must agree.
   let k = equations.len();
   let involved: Vec<&String> = placeholders
     .iter()
     .filter(|name| equations.iter().any(|e| expr_contains_ident(e, name)))
     .collect();
-  if involved.len() < k {
-    return Ok(general_solution.clone());
+  if involved.is_empty() {
+    return Ok(Some(general_solution.clone()));
   }
-  let c_id_exprs: Vec<Expr> = involved[involved.len() - k..]
+  let solved_for = &involved[involved.len().saturating_sub(k)..];
+  let c_id_exprs: Vec<Expr> = solved_for
     .iter()
     .map(|name| Expr::Identifier((*name).clone()))
     .collect();
@@ -17602,6 +17703,9 @@ fn apply_initial_conditions(
   let vars_list = Expr::List(c_id_exprs.into());
 
   let solve_result = crate::functions::solve_ast(&[eqs_list, vars_list])?;
+  if matches!(&solve_result, Expr::List(outer) if outer.is_empty()) {
+    return Ok(None);
+  }
 
   // Extract solutions: {{__C1 -> val1, __C2 -> val2, ...}}
   if let Expr::List(outer) = &solve_result
@@ -17627,11 +17731,11 @@ fn apply_initial_conditions(
     // Simplify the result
     let result =
       crate::evaluator::evaluate_expr_to_expr(&result).unwrap_or(result);
-    return Ok(result);
+    return Ok(Some(result));
   }
 
   // Solve failed — return general solution
-  Ok(general_solution.clone())
+  Ok(Some(general_solution.clone()))
 }
 
 /// Substitute a C[n] constant in an expression

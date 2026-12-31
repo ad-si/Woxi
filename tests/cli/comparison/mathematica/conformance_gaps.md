@@ -101,6 +101,29 @@ about 141 px from the left edge for a 5.75 × 1.5 × 1.5 box and about 169 px
 for a 5.75 × 1 × 1 one, where Woxi puts it at 74 px. The rule behind these
 positions is not recovered yet.
 
+### A boxed 3D scene with an explicit `AspectRatio` and `ImagePadding`
+
+With an explicit `ImagePadding` Woxi stretches the projected scene to fill
+the region inside the padding, box drawn or not, and draws the axes'
+labels into the band. This rests on one Demonstration snapshot: a boxed
+`Plot3D` with `BoxRatios -> {1.8, 1, 1}`, `ImageSize -> 580`,
+`AspectRatio -> 0.4` and `ImagePadding -> {{60, 20}, {60, 40}}` draws the
+front face of its box about 4.5 times as wide as tall, and Woxi about 4.8
+times. Without the padding Woxi keeps a boxed scene's proportions (see
+`explicit_aspect_ratio_keeps_the_proportions_of_a_boxed_scene`). Whether
+the padding is really what turns the stretch on is unverified. In the
+snapshot the box also leaves about a tenth of the padded width free on the
+right, which Woxi fills. The top line of a two-line axis label at the top
+of the band is cut off in Woxi, where Wolfram shows both lines.
+
+### Kummer's integral is not checked against wolframscript
+
+`Integrate[E^(c x) x^(a - 1) (1 - x)^(b - 1), {x, 0, 1}]` gives
+`Gamma[a]*Gamma[b]*Hypergeometric1F1Regularized[a, a + b, c]`, the form
+Woxi's beta integrals take (`Gamma[a]*Gamma[b]/Gamma[a + b]`). The value
+agrees with `NIntegrate`. The way wolframscript writes it (for example
+`Beta[a, b] Hypergeometric1F1[a, a + b, c]`) is unverified.
+
 ### The minimum script size is not honored in every label
 
 The front end never sets a sub- or superscript below 9 points
