@@ -12883,6 +12883,9 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }
         }
       }
+      if let Some(roots) = roots_of_shifted_quartic(&coeffs) {
+        return Ok(Expr::List(roots.into_iter().map(make_rule).collect()));
+      }
       if let Some(mut roots) = roots_of_quadratic_in_power(&coeffs) {
         sort_roots_of_unity(&mut roots);
         return Ok(Expr::List(roots.into_iter().map(make_rule).collect()));
@@ -12940,6 +12943,86 @@ fn in_order_of_nested_radicals(solutions: Vec<Expr>) -> Vec<Expr> {
     numbers.into_iter().zip(solutions).collect();
   keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
   keyed.into_iter().map(|(_, sol)| sol).collect()
+}
+
+/// The roots of a quartic that is a quadratic in `(x - s)^2` for rational
+/// coefficients, such as `(x + 1)^4 - 3`.
+fn roots_of_shifted_quartic(coeffs: &[Expr]) -> Option<Vec<Expr>> {
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let rational = crate::functions::math_ast::expr_to_rational;
+  if coeffs.len() != 5
+    || matches!(coeffs[3], Expr::Integer(0))
+    || !coeffs.iter().all(|c| rational(c).is_some())
+  {
+    return None;
+  }
+  let shift = eval(div2(
+    coeffs[3].clone(),
+    times2(Expr::Integer(-4), coeffs[4].clone()),
+  ))?;
+  let t = "Solve$t";
+  let shifted = plus(
+    coeffs
+      .iter()
+      .enumerate()
+      .map(|(k, c)| {
+        times2(
+          c.clone(),
+          pow2(plus2(id_expr(t), shift.clone()), Expr::Integer(k as i128)),
+        )
+      })
+      .collect(),
+  );
+  let depressed = eval(call1("Expand", shifted))?;
+  let linear = eval(call("Coefficient", vec![depressed.clone(), id_expr(t)]))?;
+  if !matches!(linear, Expr::Integer(0)) {
+    return None;
+  }
+  let constant = eval(call(
+    "Coefficient",
+    vec![depressed.clone(), id_expr(t), Expr::Integer(0)],
+  ))?;
+  let square = eval(call(
+    "Coefficient",
+    vec![depressed.clone(), id_expr(t), Expr::Integer(2)],
+  ))?;
+  let equation = Expr::Comparison {
+    operands: vec![depressed, Expr::Integer(0)],
+    operators: vec![ComparisonOp::Equal],
+  };
+  let solved = crate::quietly(|| solve_ast(&[equation, id_expr(t)])).ok()?;
+  let mut values = super::solve_periodic::rule_values(&solved)?;
+  // The fourth roots of a negative number: `(-3)^(1/4)` and
+  // `(-1)^(3/4) 3^(1/4)` with both signs.
+  let ratio = eval(div2(constant, coeffs[4].clone()))?;
+  if matches!(square, Expr::Integer(0))
+    && rational(&ratio).is_some_and(|(n, _)| n > 0)
+    && !values.iter().any(|v| {
+      crate::functions::math_ast::try_extract_complex_exact(v).is_some()
+    })
+  {
+    let fraction = |n| crate::functions::math_ast::make_rational(n, 4);
+    let first = pow2(neg(ratio.clone()), fraction(1));
+    let second = times2(
+      pow2(Expr::Integer(-1), fraction(3)),
+      pow2(ratio, fraction(1)),
+    );
+    values = [neg(first.clone()), first, neg(second.clone()), second]
+      .into_iter()
+      .map(eval)
+      .collect::<Option<_>>()?;
+  }
+  if values.len() != 4
+    || values
+      .iter()
+      .any(|v| crate::functions::dsolve_tools::mentions_head(v, "Root"))
+  {
+    return None;
+  }
+  values
+    .into_iter()
+    .map(|v| eval(call1("Together", plus2(shift.clone(), v))))
+    .collect()
 }
 
 /// Puts roots that are all `±(-1)^p` in the order of `p`.

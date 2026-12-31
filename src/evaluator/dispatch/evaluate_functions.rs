@@ -4518,6 +4518,17 @@ fn evaluate_function_call_ast_inner(
   {
     return Ok(result);
   }
+  if name == "Blend"
+    && let [colors, _] = args
+    && !matches!(colors, Expr::List(_) | Expr::String(_))
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "Blend::arg: {} is not a valid list of colors or images, or pairs of a \
+       real number and a color or an image.",
+      &[colors],
+    ));
+    return Ok(unevaluated(name, args));
+  }
 
   // PlotRange[g] — the range a graphic is drawn over (before padding).
   if name == "PlotRange"
@@ -10019,6 +10030,60 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     && (args.len() == 1 || args.len() == 3)
   {
     return crate::functions::graph::connectivity_ast(name, args);
+  }
+
+  // The second argument of a centrality is the kind of edges that count, or
+  // a number.
+  if matches!(
+    name,
+    "DegreeCentrality" | "EigenvectorCentrality" | "PageRankCentrality"
+  ) && let [graph @ Expr::FunctionCall { name: head, .. }, kind] = args
+    && head == "Graph"
+    && !super::arg_count::is_option_arg(kind)
+    && match name {
+      "PageRankCentrality" => {
+        !crate::functions::predicate_ast::is_numeric_q(kind)
+      }
+      _ => !matches!(kind, Expr::String(s) if s == "In" || s == "Out"),
+    }
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "{name}::inv: The argument {{}} in {{}} is not a valid {}.",
+        if name == "PageRankCentrality" {
+          "Parameter"
+        } else {
+          "parameter"
+        }
+      ),
+      &[kind, &call(name, vec![graph.clone(), kind.clone()])],
+    ));
+    return Ok(unevaluated(name, args));
+  }
+  if name == "HITSCentrality"
+    && let [graph @ Expr::FunctionCall { name: head, .. }, extra] = args
+    && head == "Graph"
+    && !super::arg_count::is_option_arg(extra)
+  {
+    let call = call(name, vec![graph.clone(), extra.clone()]);
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "HITSCentrality::nonopt: Options expected (instead of {}) beyond \
+       position 1 in {}. An option must be a rule or a list of rules.",
+      &[extra, &call],
+    ));
+    return Ok(unevaluated(name, args));
+  }
+  // The centrality of outgoing edges is that of the reversed graph.
+  if name == "EigenvectorCentrality"
+    && let [graph, Expr::String(kind)] = args
+    && (kind == "In" || kind == "Out")
+  {
+    let graph = if kind == "In" {
+      graph.clone()
+    } else {
+      evaluate_function_call_ast("ReverseGraph", std::slice::from_ref(graph))?
+    };
+    return evaluate_function_call_ast(name, &[graph]);
   }
 
   // DegreeCentrality[graph] — degree centrality of each vertex

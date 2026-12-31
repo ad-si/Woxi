@@ -248,6 +248,12 @@ pub fn polynomial_extended_gcd_ast(
   let s_norm = poly_divide_by_const(&old_s, &lead, &var)?;
   let t_norm = poly_divide_by_const(&old_t, &lead, &var)?;
 
+  if let Some((g, s, t)) =
+    over_resultant(&p, &q, &g_norm, &s_norm, &t_norm, &var)
+  {
+    return Ok(Expr::List(vec![g, Expr::List(vec![s, t].into())].into()));
+  }
+
   // wolframscript collapses common rational denominators into a single factor,
   // e.g. `1/2 - x/2` is displayed as `(1 - x)/2`. `Together` reproduces this.
   let g_norm = together(&g_norm)?;
@@ -257,6 +263,87 @@ pub fn polynomial_extended_gcd_ast(
   Ok(Expr::List(
     vec![g_norm, Expr::List(vec![s_norm, t_norm].into())].into(),
   ))
+}
+
+/// The greatest common divisor and the cofactors of polynomials with rational
+/// coefficients the way the subresultant algorithm leaves them: the divisor
+/// primitive, and integer polynomials over the resultant of what is left of
+/// `p` and `q`, `(2 + 2 x)/20`, not reduced any further.
+fn over_resultant(
+  p: &Expr,
+  q: &Expr,
+  g: &Expr,
+  s: &Expr,
+  t: &Expr,
+  var: &str,
+) -> Option<(Expr, Expr, Expr)> {
+  use crate::functions::math_ast::{expr_to_rational, make_rational};
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let coefficients = |e: &Expr| -> Option<Vec<(i128, i128)>> {
+    let list = coefficient_list_quiet(&[e.clone(), id_expr(var)]).ok()?;
+    let Expr::List(ref items) = list else {
+      return None;
+    };
+    items.iter().map(expr_to_rational).collect()
+  };
+  for e in [p, q, g, s, t] {
+    coefficients(e)?;
+  }
+  // The content and the primitive part.
+  let split = |e: &Expr| -> Option<(Expr, Expr)> {
+    let list = eval(call1("FactorTermsList", e.clone()))?;
+    match list {
+      Expr::List(ref parts) => match parts.as_slice() {
+        [content, primitive] => Some((content.clone(), primitive.clone())),
+        _ => None,
+      },
+      _ => None,
+    }
+  };
+  let ((of_p, p), (of_q, q), (_, g)) = (split(p)?, split(q)?, split(g)?);
+  let rest = |e: &Expr| {
+    eval(call(
+      "PolynomialQuotient",
+      vec![e.clone(), g.clone(), id_expr(var)],
+    ))
+  };
+  let (p, q) = (rest(&p)?, rest(&q)?);
+  let degree = |c: &[(i128, i128)]| c.len() as i128 - 1;
+  let (dp, dq) = (degree(&coefficients(&p)?), degree(&coefficients(&q)?));
+  if dp < 1 || dq < 1 {
+    return None;
+  }
+  let lead = coefficients(&g)?.last()?.0;
+  let resultant =
+    eval(call("Resultant", vec![p.clone(), q.clone(), id_expr(var)]))?;
+  let (resultant, 1) = expr_to_rational(&resultant)? else {
+    return None;
+  };
+  let below = lead
+    .checked_pow(u32::try_from(dp + dq - 1).ok()?)?
+    .checked_mul(resultant)?
+    .checked_abs()?;
+  if below == 0 {
+    return None;
+  }
+  let cofactor = |s: &Expr, content: &Expr| -> Option<Expr> {
+    let whole = eval(call1(
+      "Expand",
+      times(vec![
+        Expr::Integer(below),
+        Expr::Integer(lead),
+        content.clone(),
+        s.clone(),
+      ]),
+    ))?;
+    if coefficients(&whole)?.iter().any(|(_, d)| *d != 1) {
+      return None;
+    }
+    let (n, d) = expr_to_rational(content)?;
+    let (n, d) = if n < 0 { (-n, -d) } else { (n, d) };
+    eval(times2(make_rational(d, n.checked_mul(below)?), whole))
+  };
+  Some((g.clone(), cofactor(s, &of_p)?, cofactor(t, &of_q)?))
 }
 
 /// Apply `Together` to collapse common rational denominators.

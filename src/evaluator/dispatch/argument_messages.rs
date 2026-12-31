@@ -3206,6 +3206,17 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         .collect::<Option<Vec<String>>>()?;
       let misused = application_with_other_count(equations, &unknown, count)?;
       Some(match name {
+        // (An operator that does not fit its own function.)
+        "DSolve" | "DSolveValue"
+          if let Some((operator, function)) =
+            operator_of_other_length(misused, count) =>
+        {
+          format_message_slots(
+            "DSolve::derlen: The length of the derivative operator {} in {} \
+             is not the same as the number of arguments.",
+            &[&operator, &function],
+          )
+        }
         "RSolveValue" => "RSolveValue::dvlen: The dependent function has an \
                           incorrect number of arguments."
           .to_string(),
@@ -4686,6 +4697,33 @@ fn no_metric(metric: &Expr, dimension: usize) -> bool {
 
 /// The first application of one of `functions`, or of one of their
 /// derivatives, to another number of arguments than `count`.
+/// The operator of a derivative such as `Derivative[0, 0, 2][u][x, x, y]`,
+/// and the derivative, when it is for another number of variables than
+/// `count`.
+fn operator_of_other_length(e: &Expr, count: usize) -> Option<(Expr, Expr)> {
+  let length = |operator: &Expr| matches!(operator, Expr::FunctionCall { args, .. } if args.len() != count);
+  match e {
+    Expr::FunctionCall { name, args } if name == "Derivative" => {
+      let orders: Vec<Expr> = args
+        .iter()
+        .take_while(|a| matches!(a, Expr::Integer(_)))
+        .cloned()
+        .collect();
+      (orders.len() != count)
+        .then(|| (crate::helpers::call("Derivative", orders), e.clone()))
+    }
+    Expr::CurriedCall { func, .. } => match func.as_ref() {
+      Expr::CurriedCall { func: operator, .. } if length(operator) => {
+        Some(((**operator).clone(), e.clone()))
+      }
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// The first application in `e` of one of the functions to another number of
+/// arguments than `count`.
 fn application_with_other_count<'a>(
   e: &'a Expr,
   functions: &[String],
@@ -4722,7 +4760,9 @@ fn application_with_other_count<'a>(
         && matches!(head.as_ref(), Expr::FunctionCall { name, .. }
           if name == "Derivative")
         && matches!(f.as_slice(), [Expr::Identifier(name)] if is_unknown(name))
-        && args.len() != count
+        && (args.len() != count
+          || matches!(head.as_ref(), Expr::FunctionCall { args, .. }
+            if args.len() != count))
       {
         return Some(e);
       }

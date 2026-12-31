@@ -17969,3 +17969,34 @@ Found with seed 1143:
   string.
 - `Unset` of a call of a protected symbol applied again (`Missing["a"][2] =.`)
   is not reported.
+
+Found with seed 1144:
+
+- `CDF[CoxianDistribution[{1/2, 1/3}, {2, 2, 3}], x]` with partly repeated
+  rates stays in Woxi.
+- Derivatives of calls that stay after a message about their size
+  (`D[DiagonalMatrix[-4], x]`, `D[IdentityMatrix[-4], x]`,
+  `D[Inverse[{{1, 2}}], x]`) are 0; wolframscript keeps the derivative or
+  answers with a `SymbolicZerosArray`.
+- The last digits of `EigenvectorCentrality` and of `Sqrt[2] Sqrt[1. + I]`
+  differ.
+- `Drop[e, 2, 2, 4]` with a level that runs out has no `Drop::drop`.
+- Definite integrals of `x ArcSinh[x]` and `x ArcCosh[x]` come as a sum of
+  terms, not over a common denominator; `x ArcSin[x] + Sqrt[1 - x^2]` keeps
+  the `ArcTan[x/Sqrt[1 - x^2]]` that is `ArcSin[x]`.
+- `InverseLaplaceTransform[E^(a/s)/s^(5/2), s, t]` and higher half-integer
+  orders stay.
+- `NMinimize[{x^2, x > 1 || y > 2}, x]` has no `NMinimize::bcons` about the
+  alternative without a variable.
+- `NSolve[x^2 - 3 == 0, x, y]` gives the roots in ascending order;
+  wolframscript puts the positive one first.
+- `PolynomialExtendedGCD[a x + 2, x + 2, x]` divides the 2 out of
+  `a/(-2 + 2*a)`.
+- `ShearingMatrix` and `ShearingTransform` with arbitrary-precision numbers
+  give machine or exact entries.
+- `Solve` of a shifted power with a symbol (`(x - 1)^4 == a`, expanded) stays,
+  and that of degree 6 gives `Root` objects of the whole polynomial.
+- `Solve[Re[x + I] == 2, x, Reals]` does not see that `x` is real.
+- `2^x (1 + I)^x` does not become `(2 + 2*I)^x`, and
+  `Together[1 + Sqrt[1/2 + I/2]]` is over 2 instead of `Sqrt[2]`.
+- `ToString[Derivative[n][u][x]]` with a symbolic order is on one line.

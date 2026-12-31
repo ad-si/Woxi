@@ -13813,7 +13813,10 @@ pub fn times_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(product);
   }
-  let product = times_ast_inner(args)?;
+  let mut product = times_ast_inner(args)?;
+  if let Some(merged) = merge_into_nonreal_radical(&product)? {
+    product = merged;
+  }
   // Finite machine reals whose product overflows the machine range promote
   // to an arbitrary-precision number (`1.*^200 * 1.*^200` is `1.*^400`)
   // rather than becoming `Infinity`.
@@ -14031,6 +14034,160 @@ fn zero_times_infinity(args: &[Expr]) -> Option<Expr> {
     words.join(" ")
   ));
   Some(id_expr("Indeterminate"))
+}
+
+thread_local! {
+  /// Set while a product with a merged radical is put together.
+  static NONREAL_RADICAL_MERGE: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+/// The positive factors of a product under the exponent `r` or `-r` join the
+/// first number under `r` that is not real, for a fraction `r`:
+/// `Sqrt[2] Sqrt[1 + I]` is `Sqrt[2 + 2 I]`, `Sqrt[Pi]/Sqrt[1 + I Sqrt[3]]` is
+/// `1/Sqrt[(1 + I Sqrt[3])/Pi]`. `None` when there is nothing to join.
+fn merge_into_nonreal_radical(
+  product: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::functions::math_ast::{
+    build_complex_expr, expr_to_rational, try_extract_complex_exact,
+    try_extract_complex_float,
+  };
+  use crate::functions::predicate_ast::is_numeric_q;
+  let may_be_nonreal = |e: &Expr| {
+    let (base, exponent) = extract_base_exponent_ref(e);
+    rational_parts(&exponent).is_some_and(|(_, q)| q > 1)
+      && matches!(base.as_ref(), Expr::FunctionCall { name, .. }
+        if matches!(name.as_str(), "Plus" | "Times" | "Complex"))
+  };
+  let candidate = match product {
+    Expr::FunctionCall { name, args } if name == "Times" => {
+      args.iter().any(may_be_nonreal)
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Times | BinaryOperator::Divide,
+      ..
+    } => true,
+    _ => false,
+  };
+  if !candidate || NONREAL_RADICAL_MERGE.with(std::cell::Cell::get) {
+    return Ok(None);
+  }
+  let factors = product_factors_of(product);
+  if factors.len() < 2 || !factors.iter().any(may_be_nonreal) {
+    return Ok(None);
+  }
+  let nonreal = |e: &Expr| {
+    (matches!(e, Expr::FunctionCall { name, .. } if name == "Plus")
+      || try_extract_complex_exact(e).is_some_and(|(_, (im, _))| im != 0))
+      && is_numeric_q(e)
+      && !crate::syntax::contains_inexact(e)
+      && try_extract_complex_float(e).is_some_and(|(_, im)| im.abs() > 1e-12)
+  };
+  let positive = |e: &Expr| {
+    is_pos_numeric(e)
+      || is_numeric_q(e)
+        && !crate::syntax::contains_inexact(e)
+        && try_eval_to_f64(e).is_some_and(|v| v > 0.0)
+  };
+  // The nonreal factor of the radicand, and its positive ones.
+  let mut found = None;
+  for (i, factor) in factors.iter().enumerate() {
+    if !may_be_nonreal(factor) {
+      continue;
+    }
+    let (base, exponent) = extract_base_exponent_ref(factor);
+    let parts = product_factors_of(&base);
+    let (mut numbers, rest): (Vec<Expr>, Vec<Expr>) =
+      parts.into_iter().partition(|p| nonreal(p));
+    if numbers.len() == 1 && rest.iter().all(positive) {
+      found = Some((i, numbers.remove(0), rest, exponent.into_owned()));
+      break;
+    }
+  }
+  let Some((place, number, mut radicand, r)) = found else {
+    return Ok(None);
+  };
+  let Some((p, q)) = rational_parts(&r) else {
+    return Ok(None);
+  };
+  let mut others: Vec<Expr> = Vec::new();
+  let already = radicand.len();
+  for (i, factor) in factors.iter().enumerate() {
+    if i == place {
+      continue;
+    }
+    let (base, exponent) = extract_base_exponent_ref(factor);
+    match rational_parts(&exponent) {
+      Some((n, d)) if d == q && n.abs() == p.abs() && positive(&base) => {
+        for part in product_factors_of(&base) {
+          radicand.push(if n == p {
+            part
+          } else {
+            power_two(&part, &Expr::Integer(-1))?
+          });
+        }
+      }
+      _ => others.push(factor.clone()),
+    }
+  }
+  if radicand.len() == already {
+    return Ok(None);
+  }
+  // What a rational `c` leaves outside of `c^r`, and what stays under `r`.
+  let split =
+    |power: &Expr| -> Result<(Vec<Expr>, Option<Expr>), InterpreterError> {
+      let mut outside = Vec::new();
+      let mut inside = None;
+      for factor in product_factors_of(power) {
+        let (base, exponent) = extract_base_exponent_ref(&factor);
+        match rational_parts(&exponent) {
+          Some((n, d)) if d == q && n.abs() == p.abs() && inside.is_none() => {
+            inside = Some(if n == p {
+              base.into_owned()
+            } else {
+              power_two(&base, &Expr::Integer(-1))?
+            });
+          }
+          _ => outside.push(factor.clone()),
+        }
+      }
+      Ok((outside, inside))
+    };
+  let was = NONREAL_RADICAL_MERGE.with(|m| m.replace(true));
+  let merged = (|| {
+    let (rational, constants): (Vec<Expr>, Vec<Expr>) = radicand
+      .into_iter()
+      .partition(|e| expr_to_rational(e).is_some());
+    let content = times_ast(&rational)?;
+    let (outside, inside) = if let Some(((a, b), (c, d))) =
+      try_extract_complex_exact(&number)
+      && let Some((n, m)) = expr_to_rational(&content)
+    {
+      let number = build_complex_expr(a * n, b * m, c * n, d * m);
+      split(&power_two(&number, &r)?)?
+    } else {
+      let (outside, inside) = split(&power_two(&content, &r)?)?;
+      let inside = match inside {
+        Some(c) => times_ast(&[c, number.clone()])?,
+        None => number.clone(),
+      };
+      (outside, Some(inside))
+    };
+    let Some(inside) = inside else {
+      return Ok(None);
+    };
+    let mut under = vec![inside];
+    under.extend(constants);
+    others.extend(outside);
+    others.push(crate::helpers::unevaluated(
+      "Power",
+      &[times_ast(&under)?, r.clone()],
+    ));
+    times_ast(&others).map(Some)
+  })();
+  NONREAL_RADICAL_MERGE.with(|m| m.set(was));
+  merged
 }
 
 fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {

@@ -576,9 +576,12 @@ pub fn subsets_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Some(e) => nonneg(e).map(|n| (0..=n.min(len)).collect()),
   };
   let Some(sizes) = sizes else {
-    crate::emit_message(&format!(
-      "Subsets::nninfseq: Position 2 of {} must be All, Infinity, nmax, {{nmin}}, {{nmin, nmax}} or {{nmin, nmax, dn}}, where nmin is a non-negative integer, nmax is a non-negative integer or Infinity, and dn is a nonzero integer.",
-      show(&original())
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Subsets::nninfseq: Position 2 of ",
+      &original(),
+      " must be All, Infinity, nmax, {nmin}, {nmin, nmax} or {nmin, nmax, \
+       dn}, where nmin is a non-negative integer, nmax is a non-negative \
+       integer or Infinity, and dn is a nonzero integer.",
     ));
     return Ok(original());
   };
@@ -691,9 +694,11 @@ pub fn subsets_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }),
     };
     let Some(parsed) = parsed else {
-      crate::emit_message(&format!(
-        "Subsets::seq: Position 3 of {} must be All, None, m, {{m}}, {{m, n}} or {{m, n, s}}, where m and n are integers, and s is a nonzero integer.",
-        show(&original())
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Subsets::seq: Position 3 of ",
+        &original(),
+        " must be All, None, m, {m}, {m, n} or {m, n, s}, where m and n are \
+         integers and s is a nonzero integer.",
       ));
       return Ok(original());
     };

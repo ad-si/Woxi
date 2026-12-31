@@ -6041,7 +6041,29 @@ pub(crate) fn nonreal_constant(condition: &Expr) -> Option<Expr> {
       .chain(coefficients)
       .filter_map(|c| crate::evaluator::evaluate_expr_to_expr(&c).ok())
       .find(crate::functions::predicate_ast::is_complex_number)
+      .or_else(|| {
+        super::coefficient::collect_additive_terms(&difference)
+          .iter()
+          .find_map(nonreal_number_in_function)
+      })
   })
+}
+
+/// The first nonreal number in an exponent or an argument of a function that
+/// is not itself a number, as `I` in `E^(I x)` and `Abs[x + I]`.
+fn nonreal_number_in_function(e: &Expr) -> Option<Expr> {
+  use crate::functions::predicate_ast::{is_complex_number, is_numeric_q};
+  if is_numeric_q(e) {
+    return is_complex_number(e).then(|| e.clone());
+  }
+  if matches!(e, Expr::FunctionCall { name, .. }
+    if matches!(name.as_str(), "Re" | "Im" | "Conjugate"))
+  {
+    return None;
+  }
+  crate::syntax::expr_children(e)
+    .into_iter()
+    .find_map(nonreal_number_in_function)
 }
 
 /// The rational polynomials that go with each irrational number in `poly`.

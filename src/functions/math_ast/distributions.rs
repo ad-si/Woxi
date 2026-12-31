@@ -12891,7 +12891,28 @@ fn pdf_coxian(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   let Some((alphas, rates)) = coxian_checked(dargs) else {
     return unevaluated(x);
   };
-  let Some(distinct) = coxian_rate_layout(&alphas, &rates) else {
+  let layout = coxian_rate_layout(&alphas, &rates);
+  if layout.is_none()
+    && alphas.iter().all(coxian_exact)
+    && rates.iter().all(coxian_exact)
+  {
+    // Some rates are the same: the densities of the sums of the first ones,
+    // weighted.
+    let symbol = id_expr("System`Private`x");
+    let terms = coxian_weights(&alphas)
+      .into_iter()
+      .enumerate()
+      .map(|(k, weight)| {
+        let density = repeated_rates_density(&rates[..=k], &symbol)?;
+        eval(&times2(weight, density))
+      })
+      .collect::<Result<Vec<_>, InterpreterError>>()?;
+    let value =
+      crate::syntax::substitute_variable(&plus(terms), "System`Private`x", &x);
+    let cond = comparison(x, ComparisonOp::GreaterEqual, int(0));
+    return eval(&piecewise(vec![(value, cond)], int(0)));
+  }
+  let Some(distinct) = layout else {
     return unevaluated(x);
   };
   let terms: Vec<Expr> = if distinct {
@@ -19113,7 +19134,17 @@ fn cdf_maxwell(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
           times2(int(2), pow2(s.clone(), int(2))),
         ))?,
       );
-      let term1 = neg1(maxwell_term(sq, sp, at.clone(), e_part));
+      // (`-1/7` stays together.)
+      let term1 = if sp % 2 == 1 {
+        eval(&times(vec![
+          make_rational(-sq, sp),
+          sqrt_2_pi.clone(),
+          at.clone(),
+          pow2(e_part, int(-1)),
+        ]))?
+      } else {
+        neg1(maxwell_term(sq, sp, at.clone(), e_part))
+      };
       let erf = call(
         "Erf",
         vec![eval(&div2(

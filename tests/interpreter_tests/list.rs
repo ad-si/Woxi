@@ -22797,7 +22797,7 @@ mod subsets_specs_and_messages {
     let msgs = woxi::get_captured_messages_raw();
     assert!(
       msgs.iter().any(|m| m.contains(
-        "Subsets::seq: Position 3 of Subsets[{a, b, c}, {2}, x] must be All, None, m, {m}, {m, n} or {m, n, s}, where m and n are integers, and s is a nonzero integer."
+        "Subsets::seq: Position 3 of Subsets[{a, b, c}, {2}, x] must be All, None, m, {m}, {m, n} or {m, n, s}, where m and n are integers and s is a nonzero integer."
       )),
       "expected seq message, got {msgs:?}"
     );

@@ -7346,12 +7346,12 @@ mod coxian_distribution {
       .unwrap(),
       "{1, 0, 1 - 2/E^2}"
     );
-    // Mixed repeated/distinct rates stay unevaluated (hypoexponential
-    // Erlang-form gap).
+    // Of partly repeated rates the terms stay apart.
     clear_state();
     assert_eq!(
       interpret("PDF[CoxianDistribution[{1/2, 1/3}, {2, 2, 3}], x]").unwrap(),
-      "PDF[CoxianDistribution[{1/2, 1/3}, {2, 2, 3}], x]"
+      "Piecewise[{{E^(-2*x) + (4*x)/(3*E^(2*x)) + \
+       (2*(1 - E^x + E^x*x))/E^(3*x), x >= 0}}, 0]"
     );
   }
 

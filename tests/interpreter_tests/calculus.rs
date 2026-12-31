@@ -3569,19 +3569,19 @@ mod derivative_prime_notation {
   }
 
   #[test]
-  fn output_form_renders_higher_derivative_as_primes() {
+  fn output_form_raises_the_third_derivative() {
     assert_eq!(
       interpret("ToString[OutputForm[Derivative[3][g][y]]]").unwrap(),
-      "g'''[y]"
+      " (3)\ng   [y]"
     );
   }
 
   #[test]
   fn output_form_renders_fourth_derivative_as_superscript() {
-    // n >= 4 uses f^(n)[args] notation.
+    // From the third on the order is raised in parentheses.
     assert_eq!(
       interpret("ToString[OutputForm[Derivative[4][f][x]]]").unwrap(),
-      "f^(4)[x]"
+      " (4)\nf   [x]"
     );
   }
 

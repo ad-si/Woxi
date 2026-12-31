@@ -3122,7 +3122,9 @@ pub fn zeta_zero_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   if args.len() <= 2
     && !nonzero_integer
-    && crate::functions::predicate_ast::is_numeric_q(k)
+    // (Not for `Sqrt[2]` or `Pi`.)
+    && (matches!(k, Expr::Integer(_) | Expr::Real(_))
+      || crate::functions::predicate_ast::is_atomic_number(k))
   {
     crate::emit_message(
       "ZetaZero::intnz: Nonzero integer expected at position 1 in ZetaZero.",

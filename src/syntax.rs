@@ -21283,6 +21283,77 @@ pub(crate) fn derivative_call_args(expr: &Expr) -> Option<Vec<Expr>> {
   }
 }
 
+/// A derivative other than the first or second in one variable, with its
+/// orders raised: `Derivative[0, 1][u][x, y]` is `u^(0,1)[x, y]` over two
+/// rows.
+fn raised_derivative_textbox(expr: &Expr) -> Option<TextBox> {
+  let is_operator = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, args }
+      if name == "Derivative" && !args.is_empty())
+  };
+  let (orders, function, arguments): (&[Expr], &Expr, Option<&[Expr]>) =
+    match expr {
+      Expr::CurriedCall { func, args } => match func.as_ref() {
+        Expr::FunctionCall { args: orders, .. }
+          if is_operator(func) && args.len() == 1 =>
+        {
+          (orders, &args[0], None)
+        }
+        Expr::CurriedCall {
+          func: operator,
+          args: f,
+        } if is_operator(operator) && f.len() == 1 => {
+          let Expr::FunctionCall { args: orders, .. } = operator.as_ref()
+          else {
+            return None;
+          };
+          (orders, &f[0], Some(args))
+        }
+        _ => return None,
+      },
+      // The flat `Derivative[0, 1, u, x, y]` of evaluation.
+      Expr::FunctionCall { name, args } if name == "Derivative" => {
+        let count = args
+          .iter()
+          .take_while(|a| matches!(a, Expr::Integer(_)))
+          .count();
+        if count == 0
+          || args.len() != 2 * count + 1
+          || !matches!(args[count], Expr::Identifier(_))
+        {
+          return None;
+        }
+        (&args[..count], &args[count], Some(&args[count + 1..]))
+      }
+      _ => return None,
+    };
+  if matches!(orders, [Expr::Integer(1 | 2)]) {
+    return None;
+  }
+  let separated = |items: &[Expr], separator: &str, ends: [&str; 2]| {
+    let mut parts = vec![TextBox::atom(ends[0])];
+    for (i, item) in items.iter().enumerate() {
+      if i > 0 {
+        parts.push(TextBox::atom(separator));
+      }
+      parts.push(expr_to_textbox(item));
+    }
+    parts.push(TextBox::atom(ends[1]));
+    TextBox::hconcat(&parts)
+  };
+  let mut base = expr_to_textbox(function);
+  if !matches!(function, Expr::Identifier(_) | Expr::Constant(_)) {
+    base = parenthesize(&base);
+  }
+  let raised = TextBox::superscript(&base, &separated(orders, ",", ["(", ")"]));
+  Some(match arguments {
+    Some(arguments) => {
+      TextBox::hconcat(&[raised, separated(arguments, ", ", ["[", "]"])])
+    }
+    None => raised,
+  })
+}
+
 /// `[n, f]` for the curried `Derivative[n][f]` and `[n, f, args…]` for
 /// `Derivative[n][f][args…]` (one order only).
 fn flatten_curried_derivative(expr: &Expr) -> Option<Vec<Expr>> {
@@ -21363,6 +21434,9 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
       };
     let suffix = if name == "Factorial2" { "!!" } else { "!" };
     return TextBox::hconcat(&[operand, TextBox::atom(suffix)]);
+  }
+  if let Some(raised) = raised_derivative_textbox(expr) {
+    return raised;
   }
   // Derivative[n][f][args] → f'[args], f''[args], ... in OutputForm.
   if let Some(short) = derivative_shorthand(expr) {

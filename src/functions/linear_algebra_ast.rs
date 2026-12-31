@@ -16954,22 +16954,12 @@ pub fn cholesky_decomposition_ast(
   }
 
   let Some(matrix) = expr_to_matrix(&args[0]) else {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      "CholeskyDecomposition::matsq: Argument ",
-      &args[0],
-      " at position 1 is not a nonempty square matrix.",
-    ));
-    return Ok(unevaluated());
+    return Ok(matsq_unevaluated("CholeskyDecomposition", args));
   };
 
   let n = matrix.len();
   if n == 0 || matrix.iter().any(|row| row.len() != n) {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      "CholeskyDecomposition::matsq: Argument ",
-      &args[0],
-      " at position 1 is not a nonempty square matrix.",
-    ));
-    return Ok(unevaluated());
+    return Ok(matsq_unevaluated("CholeskyDecomposition", args));
   }
 
   // U is upper triangular; A = U^* . U, so for j <= i:
@@ -21682,7 +21672,7 @@ pub fn inverse_modulus_ast(
   };
   let n = mat.len();
   if n != mat[0].len() {
-    return Ok(la_unevaluated("Inverse", args));
+    return Ok(matsq_unevaluated("Inverse", args));
   }
   let reduced: Vec<Vec<i128>> = mat
     .iter()

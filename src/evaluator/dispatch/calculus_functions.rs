@@ -3467,6 +3467,59 @@ fn inverse_laplace_fractional_pole(
   Some(times(factors))
 }
 
+/// The transform of `E^(k/s)/s^q` for a `q` that is no integer:
+/// `Cosh[2 Sqrt[k t]]/(Sqrt[Pi] Sqrt[t])` for 1/2,
+/// `Sinh[2 Sqrt[k t]]/(Sqrt[k] Sqrt[Pi])` for 3/2 and Bessel functions of
+/// order `q - 1` in general.
+fn inverse_laplace_fractional_bessel(
+  k: &Expr,
+  q: &Expr,
+  t: &str,
+) -> Option<Expr> {
+  let ratio = crate::functions::math_ast::make_rational;
+  let time = id_expr(t);
+  let sqrt = |e: Expr| pow(e, ratio(1, 2));
+  match crate::functions::math_ast::expr_to_rational(q) {
+    Some((n, _)) if n <= 0 => return None,
+    Some((n @ (1 | 3), 2)) => {
+      let argument =
+        times2(Expr::Integer(2), sqrt(times2(k.clone(), time.clone())));
+      let below = if n == 1 { time } else { k.clone() };
+      return Some(div2(
+        call1(if n == 1 { "Cosh" } else { "Sinh" }, argument),
+        times2(sqrt(const_expr("Pi")), sqrt(below)),
+      ));
+    }
+    // (Those of higher order are written with both.)
+    Some((_, 2)) => return None,
+    _ => {}
+  }
+  let (head, a) = if crate::functions::math_ast::term_is_negative(k) {
+    (
+      "BesselJ",
+      crate::evaluator::evaluate_expr_to_expr(&neg1(k.clone())).ok()?,
+    )
+  } else {
+    ("BesselI", k.clone())
+  };
+  let half = |e: Expr| {
+    crate::evaluator::evaluate_expr_to_expr(&call1(
+      "Expand",
+      div2(e, Expr::Integer(2)),
+    ))
+    .ok()
+  };
+  let less = minus2(q.clone(), Expr::Integer(1));
+  Some(times(vec![
+    pow(a.clone(), half(minus2(Expr::Integer(1), q.clone()))?),
+    pow(time.clone(), div2(less.clone(), Expr::Integer(2))),
+    call(
+      head,
+      vec![less, times(vec![Expr::Integer(2), sqrt(a), sqrt(time)])],
+    ),
+  ]))
+}
+
 /// `c E^(-a/s)/s^n` for an integer `n` of at least 1 transforms to
 /// `c (t/a)^((n - 1)/2) BesselJ[n - 1, 2 Sqrt[a t]]`, and `c E^(a/s)/s^n` to
 /// the same with `BesselI`.
@@ -3474,6 +3527,7 @@ fn inverse_laplace_bessel(expr: &Expr, s: &str, t: &str) -> Option<Expr> {
   use crate::functions::symbolic_sums::as_power;
   let mut rest = Vec::new();
   let mut order = None;
+  let mut fractional = None;
   let mut scale = None;
   for factor in
     crate::functions::polynomial_ast::collect_multiplicative_factors(expr)
@@ -3485,6 +3539,12 @@ fn inverse_laplace_bessel(expr: &Expr, s: &str, t: &str) -> Option<Expr> {
     match as_power(&factor)? {
       (Expr::Identifier(ref v), Expr::Integer(n)) if v == s && n < 0 => {
         order = Some(-n);
+      }
+      (Expr::Identifier(ref v), exponent)
+        if v == s && !depends_on(&exponent, s) && fractional.is_none() =>
+      {
+        fractional =
+          Some(crate::evaluator::evaluate_expr_to_expr(&neg1(exponent)).ok()?);
       }
       (Expr::Constant(ref e) | Expr::Identifier(ref e), exponent)
         if e == "E" && scale.is_none() =>
@@ -3501,6 +3561,13 @@ fn inverse_laplace_bessel(expr: &Expr, s: &str, t: &str) -> Option<Expr> {
       }
       _ => return None,
     }
+  }
+  if let Some(order_) = fractional {
+    if order.is_some() {
+      return None;
+    }
+    rest.push(inverse_laplace_fractional_bessel(&scale?, &order_, t)?);
+    return Some(times(rest));
   }
   let (scale, order) = (scale?, order.unwrap_or(0));
   let (head, a) = if crate::functions::math_ast::term_is_negative(&scale) {

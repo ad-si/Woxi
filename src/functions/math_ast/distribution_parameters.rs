@@ -995,6 +995,20 @@ pub(crate) fn reject_bad_distribution_params(dist: &Expr) -> bool {
     return true;
   }
   if name == "MultinormalDistribution"
+    && let [means, _] = args.as_slice()
+    && match means {
+      Expr::List(m) => m.iter().any(|e| matches!(e, Expr::List(_))),
+      other => crate::functions::predicate_ast::is_numeric_q(other),
+    }
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "MultinormalDistribution::vrprm: The value {} at position 1 in {} is \
+       expected to be a list of real numbers.",
+      &[means, dist],
+    ));
+    return true;
+  }
+  if name == "MultinormalDistribution"
     && let [means @ Expr::List(m), covariance @ Expr::List(rows)] =
       args.as_slice()
     && m.len() != rows.len()

@@ -311,6 +311,40 @@ fn reject_invalid_constraints(
     return None;
   }
   let constraints = optimization_constraints(name, args);
+  // Nor one with another symbol besides the variables.
+  let plain_variables: Vec<Expr> = match vars {
+    Expr::List(items) => items.to_vec(),
+    one => vec![one.clone()],
+  };
+  let undetermined = |c: &Expr| {
+    if !numerical
+      || !matches!(c, Expr::Comparison { .. })
+      || !plain_variables.iter().all(|v| {
+        matches!(v, Expr::Identifier(_) | Expr::FunctionCall { .. })
+          && !matches!(v, Expr::FunctionCall { name, .. } if name == "Element")
+      })
+    {
+      return false;
+    }
+    let rules = plain_variables
+      .iter()
+      .map(|v| rule_expr(v.clone(), Expr::Real(0.6180339887)))
+      .collect();
+    let Ok(at_a_point) = crate::quietly(|| {
+      crate::evaluator::evaluate_expr_to_expr(&call(
+        "ReplaceAll",
+        vec![c.clone(), Expr::List(rules)],
+      ))
+    }) else {
+      return false;
+    };
+    // (Only a polynomial relation; a function may wait for its argument.)
+    matches!(at_a_point, Expr::Comparison { ref operands, .. }
+      if operands.iter().all(is_plain_arithmetic)
+        && !crate::evaluator::contexts::symbols_in(&at_a_point)
+          .iter()
+          .all(|s| crate::evaluator::functions::is_builtin_symbol(s)))
+  };
   // The numerical optimizers accept none with a symbol but no variable.
   let mut variables = std::collections::HashSet::new();
   crate::functions::polynomial_ast::collect_variables(vars, &mut variables);
@@ -340,7 +374,7 @@ fn reject_invalid_constraints(
   };
   let bad = constraints
     .iter()
-    .find(|c| !is_valid_constraint(c) || foreign(c))?;
+    .find(|c| !is_valid_constraint(c) || foreign(c) || undetermined(c))?;
   // The exact optimizers name all the constraints together
   // (`x^2 <= 4 && y`), not the part of them that is bad.
   let written = match args.first() {
@@ -1611,8 +1645,13 @@ pub fn dispatch_polynomial_functions(
       };
       crate::emit_message(&crate::syntax::format_message_slots(
         &format!(
-          "{name}::nddc: The system {{}} contains a nonreal constant {{}}. \
-           With the domain {domain} specified, all constants should be real."
+          "{}::nddc: The system {{}} contains a nonreal constant {{}}. \
+           With the domain {domain} specified, all constants should be real.",
+          if name == "Solve" {
+            crate::functions::polynomial_ast::solve::solver_head()
+          } else {
+            name
+          }
         ),
         &[&system, &constant],
       ));
@@ -1735,6 +1774,29 @@ pub fn dispatch_polynomial_functions(
         Ok(None) => return Some(Ok(unevaluated(name, args))),
         Err(e) => return Some(Err(e)),
       }
+    }
+    // A coefficient with a denominator that the modulus divides.
+    "Together" | "Cancel"
+      if let [expr, option] = args
+        && let Some(p) =
+          crate::functions::linear_algebra_ast::extract_modulus_option_la(
+            option,
+          )
+        && p > 1
+        && (2..p).take_while(|d| d * d <= p).all(|d| p % d != 0)
+        && let Some(bad) = part_not_valid_modulo(expr, p) =>
+    {
+      let head = if crate::functions::math_ast::expr_to_rational(&bad).is_some()
+      {
+        "PolynomialMod"
+      } else {
+        "Together"
+      };
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!("{head}::nmod: {{}} is not valid modulo {p}."),
+        &[&bad],
+      ));
+      return Some(Ok(expr.clone()));
     }
     // The sides of a relation and the values of rules one by one.
     "Together" | "Cancel" | "Apart"
@@ -1997,6 +2059,18 @@ pub fn dispatch_polynomial_functions(
          $MaxPrecision.",
       ));
       return Some(Ok(unevaluated("NSolve", args)));
+    }
+    "NSolve"
+      if let [equations, variables, Expr::Identifier(eliminated)] = args
+        && !solve_domain_name(eliminated)
+        && !matches!(
+          eliminated.as_str(),
+          "Automatic" | "MachinePrecision" | "Infinity"
+        )
+        && let Some(result) =
+          nsolve_eliminating(equations, variables, eliminated) =>
+    {
+      return Some(result);
     }
     "NSolve"
       if args.len() == 3
@@ -5057,6 +5131,108 @@ fn radical_borders_as_roots(args: &[Expr], reduced: Expr) -> Expr {
 fn eliminates_invalid_variable(eliminated: &Expr) -> bool {
   let head = crate::functions::polynomial_ast::solve::solver_head();
   reports_invalid_elimination(head, eliminated)
+}
+
+/// Whether `e` consists of numbers, symbols and arithmetic.
+fn is_plain_arithmetic(e: &Expr) -> bool {
+  match e {
+    Expr::FunctionCall { name, args } => {
+      matches!(name.as_str(), "Plus" | "Times" | "Power" | "Rational")
+        && args.iter().all(is_plain_arithmetic)
+    }
+    Expr::BinaryOp { left, right, .. } => {
+      is_plain_arithmetic(left) && is_plain_arithmetic(right)
+    }
+    Expr::UnaryOp { operand, .. } => is_plain_arithmetic(operand),
+    Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_)
+    | Expr::Identifier(_)
+    | Expr::Constant(_) => true,
+    _ => false,
+  }
+}
+
+/// The first factor of `expr`, those below the fraction first, that has a
+/// coefficient with a denominator divisible by `p`.
+fn part_not_valid_modulo(expr: &Expr, p: i128) -> Option<Expr> {
+  use crate::functions::polynomial_ast as pa;
+  let mut parts: [Vec<Expr>; 2] = [Vec::new(), Vec::new()];
+  for factor in pa::collect_multiplicative_factors(expr) {
+    let (base, exponent) = pa::extract_base_and_exp(&factor);
+    match exponent {
+      Expr::Integer(n) if n < 0 => parts[0].push(base),
+      Expr::Integer(_) => parts[1].push(base),
+      _ => return None,
+    }
+  }
+  let divisible = |e: &Expr| {
+    crate::functions::math_ast::expr_to_rational(e)
+      .is_some_and(|(_, d)| d % p == 0)
+  };
+  parts.into_iter().flatten().find(|part| {
+    pa::collect_additive_terms(part).iter().any(|term| {
+      pa::collect_multiplicative_factors(term)
+        .iter()
+        .any(divisible)
+    })
+  })
+}
+
+/// `NSolve[eqns, vars, v]` with a variable `v` to eliminate: reported, and
+/// refused when it is one of the variables. `None` without `v` in `eqns`.
+fn nsolve_eliminating(
+  equations: &Expr,
+  variables: &Expr,
+  eliminated: &str,
+) -> Option<Result<Expr, InterpreterError>> {
+  let wanted = match variables {
+    Expr::List(items) => items.to_vec(),
+    one => vec![one.clone()],
+  };
+  let named = |v: &Expr| matches!(v, Expr::Identifier(v) if v == eliminated);
+  let among = wanted.iter().any(named);
+  if !among
+    && !crate::evaluator::contexts::symbols_in(equations)
+      .iter()
+      .any(|s| s == eliminated)
+  {
+    return None;
+  }
+  crate::emit_message(&format!(
+    "NSolve::bdomv: Warning: {eliminated} is not a valid domain \
+     specification. Assuming it is a variable to eliminate."
+  ));
+  let eliminated = Expr::List(vec![id_expr(eliminated)].into());
+  if among {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "NSolve::disj: Variable lists {} and {} should be disjoint.",
+      &[&Expr::List(wanted.into()), &eliminated],
+    ));
+    return Some(Ok(unevaluated(
+      "NSolve",
+      &[
+        equations.clone(),
+        variables.clone(),
+        wanted_back(&eliminated),
+      ],
+    )));
+  }
+  Some(crate::evaluator::evaluate_expr_to_expr(&call1(
+    "N",
+    call(
+      "Solve",
+      vec![equations.clone(), variables.clone(), eliminated],
+    ),
+  )))
+}
+
+/// The one element of a list.
+fn wanted_back(list: &Expr) -> Expr {
+  match list {
+    Expr::List(items) if items.len() == 1 => items[0].clone(),
+    other => other.clone(),
+  }
 }
 
 fn reports_invalid_elimination(head: &str, eliminated: &Expr) -> bool {

@@ -3083,6 +3083,11 @@ fn condition_as_sign(cond: &Expr, var: &str) -> Expr {
 
 pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let [f, Expr::Identifier(var)] = args
+    && let Some(primitive) = integral_of_power_times_arc(f, var)
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&primitive.together());
+  }
+  if let [f, Expr::Identifier(var)] = args
     && let Some(result) = integral_with_complex_constant(f, var)
       .or_else(|| integral_of_arctanh_of_square(f, var))
       .or_else(|| integral_over_sextic(f, var))
@@ -17526,7 +17531,334 @@ fn try_integrate_step_product(expr: &Expr, var: &str) -> Option<Expr> {
   ]))
 }
 
+/// `(P root + Q arc + R second)/d`, the primitive of a power of the variable
+/// times an inverse hyperbolic function, with integer polynomials.
+struct ArcPrimitive {
+  /// The coefficients of `P`, from the constant one on.
+  of_root: Vec<i128>,
+  of_arc: Vec<i128>,
+  of_second: i128,
+  denominator: i128,
+  root: Expr,
+  arc: Expr,
+  /// `2 ArcTanh[Sqrt[(k x - 1)/(k x + 1)]]`, which is `ArcCosh[k x]`.
+  second: Expr,
+  factor: Expr,
+  var: Expr,
+}
+
+impl ArcPrimitive {
+  fn terms(&self, coefficients: &[i128], over: i128) -> Vec<Expr> {
+    coefficients
+      .iter()
+      .enumerate()
+      .filter(|(_, c)| **c != 0)
+      .map(|(n, c)| {
+        times2(
+          crate::functions::math_ast::make_rational(*c, over),
+          pow2(self.var.clone(), Expr::Integer(n as i128)),
+        )
+      })
+      .collect()
+  }
+
+  /// Every term over the denominator of its own.
+  fn expanded(&self) -> Expr {
+    let d = self.denominator;
+    let mut terms = Vec::new();
+    for (coefficients, of) in
+      [(&self.of_root, &self.root), (&self.of_arc, &self.arc)]
+    {
+      for term in self.terms(coefficients, d) {
+        terms.push(times2(term, of.clone()));
+      }
+    }
+    if self.of_second != 0 {
+      terms.push(times2(
+        crate::functions::math_ast::make_rational(self.of_second, d),
+        self.second.clone(),
+      ));
+    }
+    times2(self.factor.clone(), plus(terms))
+  }
+
+  /// The root times its polynomial, the lowest power of the variable and a
+  /// minus sign in front.
+  fn root_part(&self) -> Expr {
+    let lowest = self.of_root.iter().position(|c| *c != 0).unwrap_or(0);
+    let rest: Vec<i128> = self.of_root[lowest..].to_vec();
+    let several = rest.iter().filter(|c| **c != 0).count() > 1;
+    let negative =
+      several && (rest.iter().all(|c| *c <= 0) || rest.last() == Some(&-1));
+    let sign = if negative { -1 } else { 1 };
+    let content = rest.iter().fold(0, |g, c| gcd_i128(g, *c)).max(1);
+    let rest: Vec<i128> = rest.iter().map(|c| c * sign / content).collect();
+    times(vec![
+      Expr::Integer(sign * content),
+      pow2(self.var.clone(), Expr::Integer(lowest as i128)),
+      plus(self.terms(&rest, 1)),
+      self.root.clone(),
+    ])
+  }
+
+  /// All of it over the common denominator.
+  fn together(&self) -> Expr {
+    let power = self.of_arc.len() as i128 - 2;
+    let content = self.of_arc.iter().fold(0, |g, c| gcd_i128(g, *c)).max(1);
+    // (Of these the terms stay apart.)
+    let of_scaled = matches!(&self.arc, Expr::FunctionCall { args, .. }
+      if !matches!(args[0], Expr::Identifier(_)));
+    if power == 0
+      || self.of_second == 0
+        && self.of_arc[0] == 0
+        && (power >= 4 || of_scaled)
+        && matches!(&self.arc, Expr::FunctionCall { name, .. }
+          if name == "ArcCosh")
+    {
+      let ratio = crate::functions::math_ast::make_rational;
+      return times2(
+        self.factor.clone(),
+        plus2(
+          times2(ratio(1, self.denominator), self.root_part()),
+          times2(
+            plus(self.terms(&self.of_arc, self.denominator)),
+            self.arc.clone(),
+          ),
+        ),
+      );
+    }
+    let mut terms = vec![self.root_part()];
+    if self.of_arc[0] == 1
+      && matches!(&self.arc, Expr::FunctionCall { args, .. }
+        if matches!(args[0], Expr::Identifier(_)))
+    {
+      for term in self.terms(&self.of_arc, 1) {
+        terms.push(times2(term, self.arc.clone()));
+      }
+    } else {
+      terms.push(times(vec![
+        Expr::Integer(content),
+        plus(self.terms(&self.of_arc, content)),
+        self.arc.clone(),
+      ]));
+    }
+    if self.of_second != 0 {
+      terms.push(times2(Expr::Integer(self.of_second), self.second.clone()));
+    }
+    div2(
+      times2(self.factor.clone(), plus(terms)),
+      Expr::Integer(self.denominator),
+    )
+  }
+}
+
+/// The primitive `x f^2 - 2 root f/k + 2 x` of the square of
+/// `f = ArcSinh[k x]` or `ArcCosh[k x]`.
+fn integral_of_squared_arc(expr: &Expr, var: &str) -> Option<Expr> {
+  let (base, Expr::Integer(2)) = base_and_exponent(expr)? else {
+    return None;
+  };
+  // (That of `ArcSinh[k x]` has the root in it, over `k`.)
+  let k = match &base {
+    Expr::FunctionCall { name, args }
+      if args.len() == 1
+        && matches!(name.as_str(), "ArcSinh" | "ArcCosh")
+        && !is_constant_wrt(&args[0], var) =>
+    {
+      let k = crate::functions::polynomial_ast::collect_multiplicative_factors(
+        &args[0],
+      );
+      match k.as_slice() {
+        [Expr::Identifier(v)] if v == var => 1,
+        [Expr::Integer(k), Expr::Identifier(v)] if v == var && *k > 0 => *k,
+        _ => return None,
+      }
+    }
+    _ => return None,
+  };
+  let x = id_expr(var);
+  let scaled = times2(Expr::Integer(k), x.clone());
+  let root = if matches!(&base, Expr::FunctionCall { name, .. } if name == "ArcSinh")
+  {
+    call1(
+      "Sqrt",
+      plus2(
+        Expr::Integer(1),
+        times2(
+          Expr::Integer(k.checked_mul(k)?),
+          pow2(x.clone(), Expr::Integer(2)),
+        ),
+      ),
+    )
+  } else {
+    times2(
+      call1("Sqrt", plus2(Expr::Integer(-1), scaled.clone())),
+      call1("Sqrt", plus2(Expr::Integer(1), scaled)),
+    )
+  };
+  Some(plus(vec![
+    times2(Expr::Integer(2), x.clone()),
+    times(vec![
+      crate::functions::math_ast::make_rational(-2, k),
+      root,
+      base.clone(),
+    ]),
+    times2(x, pow2(base, Expr::Integer(2))),
+  ]))
+}
+
+/// The primitive of `c x^n ArcSinh[k x]` and `c x^n ArcCosh[k x]` for a
+/// positive integer `k`: `x^(n+1)/(n+1)` times the function less what its
+/// derivative leaves, `J(m) = Integrate[x^m/root]` with
+/// `m k^2 J(m) = x^(m-1) root -+ (m-1) J(m-2)`.
+fn integral_of_power_times_arc(expr: &Expr, var: &str) -> Option<ArcPrimitive> {
+  let mut constants = Vec::new();
+  let mut power = 0i128;
+  let mut arc = None;
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(expr)
+  {
+    if is_constant_wrt(&factor, var) {
+      constants.push(factor);
+      continue;
+    }
+    match &factor {
+      Expr::Identifier(_) => power += 1,
+      Expr::FunctionCall { name, args }
+        if arc.is_none()
+          && args.len() == 1
+          && matches!(name.as_str(), "ArcSinh" | "ArcCosh") =>
+      {
+        arc = Some(factor.clone());
+      }
+      other => {
+        let (base, exponent) = base_and_exponent(other)?;
+        match (&base, &exponent) {
+          (Expr::Identifier(v), Expr::Integer(n)) if v == var && *n > 0 => {
+            power += n;
+          }
+          _ => return None,
+        }
+      }
+    }
+  }
+  let arc = arc?;
+  let Expr::FunctionCall { name, args } = &arc else {
+    return None;
+  };
+  let hyperbolic_sine = name == "ArcSinh";
+  let x = id_expr(var);
+  let k = match &args[0] {
+    Expr::Identifier(v) if v == var => 1,
+    other => {
+      match crate::functions::polynomial_ast::collect_multiplicative_factors(
+        other,
+      )
+      .as_slice()
+      {
+        [Expr::Integer(k), Expr::Identifier(v)] if v == var && *k > 0 => *k,
+        _ => return None,
+      }
+    }
+  };
+  // (`ArcSinh[x]` alone is known.)
+  if power > 12 || k > 1000 || power == 0 && k == 1 {
+    return None;
+  }
+  let m = power + 1;
+  // J(m) as rational coefficients of `x^j root`, and of J(0) or J(1).
+  let ratio = |n: i128, d: i128| {
+    let g = gcd_i128(n, d).max(1);
+    let s = if d < 0 { -1 } else { 1 };
+    (s * n / g, s * d / g)
+  };
+  let mut of_root = vec![(0i128, 1i128); m as usize];
+  let mut scale = (1i128, 1i128);
+  let mut order = m;
+  while order > 1 {
+    let step = order.checked_mul(k)?.checked_mul(k)?;
+    of_root[order as usize - 1] = ratio(scale.0, scale.1.checked_mul(step)?);
+    let sign = if hyperbolic_sine { -1 } else { 1 };
+    scale = ratio(
+      scale.0.checked_mul(sign * (order - 1))?,
+      scale.1.checked_mul(step)?,
+    );
+    order -= 2;
+  }
+  // J(1) is `root/k^2`, J(0) the function over `k`.
+  let mut left_over = (0i128, 1i128);
+  if order == 1 {
+    of_root[0] = ratio(scale.0, scale.1.checked_mul(k * k)?);
+  } else {
+    left_over = ratio(scale.0, scale.1.checked_mul(k)?);
+  }
+  // `(x^m arc - k J(m))/m`
+  let mut denominator = m;
+  let times_k = |r: (i128, i128)| ratio(-r.0 * k, r.1 * m);
+  let of_root: Vec<(i128, i128)> = of_root.into_iter().map(times_k).collect();
+  let left_over = times_k(left_over);
+  for (_, d) in of_root.iter().chain(std::iter::once(&left_over)) {
+    denominator = (denominator / gcd_i128(denominator, *d)).checked_mul(*d)?;
+  }
+  let whole = |r: (i128, i128)| r.0 * (denominator / r.1);
+  let mut of_arc = vec![0; m as usize + 1];
+  of_arc[m as usize] = denominator / m;
+  if hyperbolic_sine {
+    of_arc[0] = whole(left_over);
+  }
+  let radical = |c: i128| {
+    call1(
+      "Sqrt",
+      plus2(Expr::Integer(c), times2(Expr::Integer(k), x.clone())),
+    )
+  };
+  let root = if hyperbolic_sine {
+    call1(
+      "Sqrt",
+      plus2(
+        Expr::Integer(1),
+        times2(Expr::Integer(k * k), pow2(x.clone(), Expr::Integer(2))),
+      ),
+    )
+  } else {
+    times2(radical(-1), radical(1))
+  };
+  let shifted =
+    |c: i128| plus2(Expr::Integer(c), times2(Expr::Integer(k), x.clone()));
+  let of_root: Vec<i128> = of_root.into_iter().map(whole).collect();
+  let of_second = if hyperbolic_sine {
+    0
+  } else {
+    2 * whole(left_over)
+  };
+  let common = of_root
+    .iter()
+    .chain(&of_arc)
+    .chain([&of_second, &denominator])
+    .fold(0, |g, c| gcd_i128(g, *c))
+    .max(1);
+  let reduced =
+    |of: Vec<i128>| of.into_iter().map(|c| c / common).collect::<Vec<_>>();
+  Some(ArcPrimitive {
+    of_root: reduced(of_root),
+    of_arc: reduced(of_arc),
+    of_second: of_second / common,
+    denominator: denominator / common,
+    root,
+    second: call1("ArcTanh", call1("Sqrt", div2(shifted(-1), shifted(1)))),
+    arc: arc.clone(),
+    factor: times(constants),
+    var: x.clone(),
+  })
+}
+
 fn integrate_by_rules(expr: &Expr, var: &str) -> Option<Expr> {
+  if let Some(primitive) = integral_of_power_times_arc(expr, var) {
+    return crate::evaluator::evaluate_expr_to_expr(&primitive.expanded()).ok();
+  }
+  if let Some(primitive) = integral_of_squared_arc(expr, var) {
+    return crate::evaluator::evaluate_expr_to_expr(&primitive).ok();
+  }
   if let Some(result) = integrate_unknown_function(expr, var) {
     return Some(result);
   }
@@ -24118,6 +24450,14 @@ pub fn limit_call_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             if matches!(pattern.as_ref(), Expr::List(_))))
     })
   {
+    // (What does not depend on the variable is its own limit all the same.)
+    if let Expr::Rule { pattern, .. } = &args[1]
+      && let Expr::Identifier(var) = pattern.as_ref()
+      && valid_limit_specification("Limit", &args[1])
+      && is_constant_wrt(&args[0], var)
+    {
+      return Ok(args[0].clone());
+    }
     return Ok(unevaluated("Limit", args));
   }
   if let Some(settled) = limit_of_condition(args) {
