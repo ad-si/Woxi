@@ -379,15 +379,12 @@ fn projected_bounds(atoms: &[Atom], target: &Variable) -> Projection {
     ));
   }
 
-  loop {
-    let Some(eliminated) = rows
-      .iter()
-      .flat_map(|(coefficients, _)| coefficients.keys())
-      .find(|variable| *variable != target)
-      .cloned()
-    else {
-      break;
-    };
+  while let Some(eliminated) = rows
+    .iter()
+    .flat_map(|(coefficients, _)| coefficients.keys())
+    .find(|variable| *variable != target)
+    .cloned()
+  {
     let mut positive = Vec::new();
     let mut negative = Vec::new();
     let mut next = BTreeSet::new();
