@@ -5347,6 +5347,113 @@ baseline-shift=\"sub\" font-size=\"70%\">max</tspan>"
       );
     }
 
+    /// `GraphElementData[name]` and `GraphElementData[{name, opts…}]` are
+    /// the functions drawing that named shape, so they draw what the bare
+    /// name does — also in the `{GraphElementData[…]}` form a graph's
+    /// options are stored in.
+    #[test]
+    fn edge_shape_function_accepts_graph_element_data() {
+      let by_name =
+        svg_of(r#"Graph[{1 -> 2, 2 -> 3}, EdgeShapeFunction -> "Line"]"#);
+      for spec in [
+        r#"GraphElementData["Line"]"#,
+        r#"GraphElementData[{"Line"}]"#,
+        r#"{GraphElementData["Line"]}"#,
+      ] {
+        let svg = svg_of(&format!(
+          "Graph[{{1 -> 2, 2 -> 3}}, EdgeShapeFunction -> {spec}]"
+        ));
+        assert_eq!(svg, by_name, "{spec} draws as \"Line\"");
+        assert_eq!(svg.matches("<polyline").count(), 2, "{spec}: {svg}");
+      }
+    }
+
+    /// `VertexShapeFunction -> GraphElementData[name]` draws the named
+    /// vertex shape.
+    #[test]
+    fn vertex_shape_function_accepts_graph_element_data() {
+      let by_name =
+        svg_of(r#"Graph[{1 -> 2}, VertexShapeFunction -> "Square"]"#);
+      let by_data = svg_of(
+        r#"Graph[{1 -> 2}, VertexShapeFunction -> GraphElementData["Square"]]"#,
+      );
+      assert_eq!(by_data, by_name);
+    }
+
+    /// The `"ArrowSize"` setting of an arrow shape sizes its head: the
+    /// default is the 4 % head of a plain `"Arrow"`, and an arrow shape
+    /// drawn as the plain arrow keeps the size it asks for.
+    #[test]
+    fn edge_shape_arrow_size_sizes_the_head() {
+      let shape = |spec: &str| {
+        svg_of(&format!(
+          "Graph[{{1 -> 2}}, EdgeShapeFunction -> {spec}, ImageSize -> 200]"
+        ))
+      };
+      let plain = shape(r#""Arrow""#);
+      assert_eq!(shape(r#"{"Arrow", "ArrowSize" -> 0.04}"#), plain);
+      let big = shape(r#"{"Arrow", "ArrowSize" -> 0.2}"#);
+      assert_ne!(big, plain, "a larger head draws differently");
+      assert_eq!(
+        shape(r#"GraphElementData[{"HalfFilledArrow", "ArrowSize" -> 0.2}]"#),
+        big,
+        "another arrow shape keeps the head size it asks for"
+      );
+      let filled = shape(r#""FilledArrow""#);
+      assert_eq!(shape(r#"{"FilledArrow", "ArrowSize" -> 0.04}"#), filled);
+      assert_ne!(shape(r#"{"FilledArrow", "ArrowSize" -> 0.2}"#), filled);
+    }
+
+    /// `VertexShape -> {v -> Tooltip[picture, tip]}` draws the picture in
+    /// place of the vertex's disk.
+    #[test]
+    fn vertex_shape_tooltip_draws_its_picture() {
+      let svg = svg_of(
+        r#"Graph[{1 -> 2},
+           VertexShape -> {1 -> Tooltip[Graphics[{Red, Rectangle[]}], "one"]}]"#,
+      );
+      assert_eq!(
+        svg.matches(r#"fill="rgb(255,0,0)""#).count(),
+        1,
+        "vertex 1 is drawn as its picture: {svg}"
+      );
+      assert_eq!(
+        circle_centers(&svg).len(),
+        1,
+        "only vertex 2 keeps its disk: {svg}"
+      );
+    }
+
+    /// A highlight laid over an edge the graph already styles on its own
+    /// keeps that style beneath it: the edge's own thickness stays and
+    /// the highlight color is laid over it.
+    #[test]
+    fn highlight_keeps_an_edge_style_of_its_own() {
+      let base = r#"Graph[{1 -> 2, 2 -> 3},
+           EdgeStyle -> {DirectedEdge[1, 2] -> Thickness[0.02]}, ImageSize -> 200]"#;
+      let plain = svg_of(base);
+      let highlighted = svg_of(&format!(
+        "HighlightGraph[{base}, {{Style[{{DirectedEdge[1, 2]}}, Red]}}]"
+      ));
+      assert_eq!(
+        highlighted.matches(r#"stroke="rgb(255,0,0)""#).count(),
+        1,
+        "the styled edge takes the highlight color: {highlighted}"
+      );
+      let width = |svg: &str| {
+        svg
+          .split("stroke-width=\"")
+          .skip(1)
+          .filter_map(|w| w.split('"').next()?.parse::<f64>().ok())
+          .fold(0.0, f64::max)
+      };
+      assert_eq!(
+        width(&highlighted),
+        width(&plain),
+        "and keeps its own thickness: {highlighted}"
+      );
+    }
+
     /// `VertexRenderingFunction -> f` draws every vertex with
     /// `f[{x, y}, name]` instead of the built-in disk. A Demonstration
     /// uses this to swap the plain node for a colored point.

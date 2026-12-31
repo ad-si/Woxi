@@ -988,22 +988,24 @@ fn graph_render(
             !matches!(replacement, Expr::Identifier(s) if s == "False");
         }
         // A shape name, a function, or `{v -> name, …}` per vertex.
-        "VertexShapeFunction" => match replacement {
-          Expr::String(s) => vertex_shape = Some(s.clone()),
-          Expr::Identifier(s) if s == "None" || s == "Automatic" => {}
-          Expr::List(_) => {
-            let (rules, defaults) = split_style_rules(replacement);
-            for (v, s) in rules {
-              if let Expr::String(s) = &s {
-                vertex_shape_name_rules.push((v, s.clone()));
+        "VertexShapeFunction" => {
+          match graph_element_data_spec(replacement).unwrap_or(replacement) {
+            Expr::String(s) => vertex_shape = Some(s.clone()),
+            Expr::Identifier(s) if s == "None" || s == "Automatic" => {}
+            list @ Expr::List(_) => {
+              let (rules, defaults) = split_style_rules(list);
+              for (v, s) in rules {
+                if let Expr::String(s) = &s {
+                  vertex_shape_name_rules.push((v, s.clone()));
+                }
+              }
+              if let Some(Expr::String(s)) = defaults.first() {
+                vertex_shape = Some(s.clone());
               }
             }
-            if let Some(Expr::String(s)) = defaults.first() {
-              vertex_shape = Some(s.clone());
-            }
+            other => vertex_shape_func = Some(other.clone()),
           }
-          other => vertex_shape_func = Some(other.clone()),
-        },
+        }
         "VertexShape" => {
           let (rules, directives) = split_style_rules(replacement);
           vertex_shape_rules = rules;
@@ -1723,29 +1725,23 @@ fn graph_render(
         "Line" | "UndirectedLine" => {
           primitives.push(line_or_arrow(false, &shape_pts));
         }
-        // A plain arrow with a head 4 % of the plot wide.
+        // A plain arrow with a head 4 % of the plot wide, or as wide as
+        // its `"ArrowSize"` setting says.
         "Arrow" | "DirectedLine" => {
-          primitives.push(Expr::List(
-            vec![
-              call1(
-                "Arrowheads",
-                Expr::List(
-                  vec![Expr::List(
-                    vec![Expr::Real(0.04), Expr::Integer(1)].into(),
-                  )]
-                  .into(),
-                ),
-              ),
-              line_or_arrow(true, &shape_pts),
-            ]
-            .into(),
+          primitives.push(plain_arrow(
+            shape_setting(&settings, "ArrowSize").unwrap_or(0.04),
+            &shape_pts,
           ));
         }
         "FilledArrow" | "UnfilledArrow" | "ShortFilledArrow"
         | "ShortUnfilledArrow" => {
+          let size = shape_setting(&settings, "ArrowSize").unwrap_or(0.04);
           primitives.push(Expr::List(
-            vec![named_arrowheads(&name), line_or_arrow(true, &shape_pts)]
-              .into(),
+            vec![
+              named_arrowheads(&name, size),
+              line_or_arrow(true, &shape_pts),
+            ]
+            .into(),
           ));
         }
         // A quadratic Bézier bowing out to the left of the edge's
@@ -1753,18 +1749,7 @@ fn graph_render(
         // straight line (Curvature 0.3 unless given). Wolfram draws it
         // without a head even on a directed edge.
         "CurvedArc" if shape_pts.len() >= 2 => {
-          let curvature = settings
-            .iter()
-            .find_map(|s| match s {
-              Expr::Rule {
-                pattern,
-                replacement,
-              } if matches!(pattern.as_ref(), Expr::String(n) if n == "Curvature") => {
-                crate::functions::math_ast::try_eval_to_f64(replacement)
-              }
-              _ => None,
-            })
-            .unwrap_or(0.3);
+          let curvature = shape_setting(&settings, "Curvature").unwrap_or(0.3);
           let k = curvature / 2.0;
           let ctrl_of = |a: (f64, f64), b: (f64, f64)| {
             let (dx, dy) = (b.0 - a.0, b.1 - a.1);
@@ -1791,7 +1776,16 @@ fn graph_render(
             points_expr(&[sa, ctrl_of(sa, sb), sb]),
           ));
         }
-        _ => primitives.push(line_or_arrow(edge_data.directed, &default_pts)),
+        // Any other arrow shape keeps the size its `"ArrowSize"` setting
+        // asks for on the plain arrow.
+        _ => match shape_setting(&settings, "ArrowSize") {
+          Some(size) if edge_data.directed && name.ends_with("Arrow") => {
+            primitives.push(plain_arrow(size, &default_pts));
+          }
+          _ => {
+            primitives.push(line_or_arrow(edge_data.directed, &default_pts));
+          }
+        },
       },
       Some((EdgeShape::Func(f), edge_expr, label)) => {
         // The function sees the layout in the caller's own units.
@@ -2549,18 +2543,50 @@ fn points_expr(pts: &[(f64, f64)]) -> Expr {
   )
 }
 
+/// The numeric value of the `"name" -> value` setting given after a
+/// named edge shape (`{"CurvedArc", "Curvature" -> 2}`).
+fn shape_setting(settings: &[Expr], name: &str) -> Option<f64> {
+  settings.iter().find_map(|s| match s {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::String(n) if n == name) => {
+      crate::functions::math_ast::try_eval_to_f64(replacement)
+    }
+    _ => None,
+  })
+}
+
+/// `{Arrowheads[{{size, 1}}], Arrow[pts]}`: an arrow whose plain head is
+/// `size` of the plot wide.
+fn plain_arrow(size: f64, pts: &[(f64, f64)]) -> Expr {
+  Expr::List(
+    vec![
+      call1(
+        "Arrowheads",
+        Expr::List(
+          vec![Expr::List(vec![Expr::Real(size), Expr::Integer(1)].into())]
+            .into(),
+        ),
+      ),
+      line_or_arrow(true, pts),
+    ]
+    .into(),
+  )
+}
+
 /// `Arrow[pts]` or `Line[pts]` — how an edge is drawn when no shape
 /// function takes over.
 fn line_or_arrow(directed: bool, pts: &[(f64, f64)]) -> Expr {
   call1(if directed { "Arrow" } else { "Line" }, points_expr(pts))
 }
 
-/// The `Arrowheads[{{0.04, 1, {Graphics[FilledCurve[…]], rpos}}}]` Wolfram
+/// The `Arrowheads[{{size, 1, {Graphics[FilledCurve[…]], rpos}}}]` Wolfram
 /// sets for the named arrow edge shapes (`"FilledArrow"`,
 /// `"UnfilledArrow"`, `"ShortFilledArrow"`, `"ShortUnfilledArrow"`): the
 /// head outline, tip at the origin, and where along it the shaft stops.
 /// Coordinates read off wolframscript's own head graphics.
-fn named_arrowheads(name: &str) -> Expr {
+fn named_arrowheads(name: &str, size: f64) -> Expr {
   let (pts, stop): (&[(f64, f64)], f64) = match name {
     "UnfilledArrow" => (
       &[
@@ -2618,7 +2644,7 @@ fn named_arrowheads(name: &str) -> Expr {
   );
   let head = Expr::List(
     vec![
-      Expr::Real(0.04),
+      Expr::Real(size),
       int(1),
       Expr::List(
         vec![
@@ -3074,18 +3100,39 @@ fn parse_edge_shape(
   (Some(edge_shape_value(value)), Vec::new())
 }
 
+/// The shape a `GraphElementData[name]` or
+/// `GraphElementData[{name, "opt" -> value, …}]` stands for. Wolfram turns
+/// it into the function drawing that named shape, so as an
+/// `EdgeShapeFunction` / `VertexShapeFunction` it draws exactly what the
+/// bare name (with its settings) does.
+fn graph_element_data_spec(value: &Expr) -> Option<&Expr> {
+  match value {
+    Expr::FunctionCall { name, args }
+      if name == "GraphElementData" && args.len() == 1 =>
+    {
+      Some(&args[0])
+    }
+    _ => None,
+  }
+}
+
 /// A single `EdgeShapeFunction` value: `None`, a shape name (optionally
 /// heading a list of sub-options), or a function.
 fn edge_shape_value(value: &Expr) -> EdgeShape {
+  if let Some(inner) = graph_element_data_spec(value) {
+    return edge_shape_value(inner);
+  }
   match value {
     Expr::Identifier(s) if s == "None" => EdgeShape::Hidden,
     Expr::String(s) => EdgeShape::Named(s.clone(), Vec::new()),
-    // `{{"CurvedArc", "Curvature" -> 2}}`: the one setting every edge
-    // shares.
+    // `{{"CurvedArc", "Curvature" -> 2}}` or `{GraphElementData[…]}`
+    // (the form a graph's options are stored in): the one setting every
+    // edge shares.
     Expr::List(items)
       if items.len() == 1
-        && matches!(&items[0], Expr::List(inner)
-          if matches!(inner.first(), Some(Expr::String(_)))) =>
+        && (matches!(&items[0], Expr::List(inner)
+          if matches!(inner.first(), Some(Expr::String(_))))
+          || graph_element_data_spec(&items[0]).is_some()) =>
     {
       edge_shape_value(&items[0])
     }
@@ -6159,6 +6206,16 @@ fn vertex_shape_inset(
   explicit_size: bool,
 ) -> Option<(Expr, f64)> {
   let evaluated = crate::evaluator::evaluate_expr_to_expr(shape).ok()?;
+  // `Tooltip[picture, tip]` draws the picture, and shows the tip while
+  // the pointer is over it.
+  if let Expr::FunctionCall { name, args } = &evaluated
+    && name == "Tooltip"
+    && args.len() == 2
+  {
+    let (inset, half_size) =
+      vertex_shape_inset(&args[0], x, y, radius, explicit_size)?;
+    return Some((call("Tooltip", vec![inset, args[1].clone()]), half_size));
+  }
   // `Graph[…]`/`Graphics[…]` stay symbolic under ordinary evaluation (the
   // same way a bare `Graph[…]` typed at top level does) — rendering them
   // to a picture is a separate, explicit step, normally taken only for
@@ -11833,10 +11890,16 @@ pub fn highlight_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Merge with any style the graph already carries: existing values come
   // first so the highlight rules override them for the parts they name.
+  // A part the graph already styles on its own keeps that style beneath
+  // the highlight (an edge's own thickness stays, the highlight color is
+  // laid over it), since the first rule naming a part is the one drawn.
   let mut merged: Vec<Expr> = Vec::new();
-  for (name, rules) in
-    [("VertexStyle", vertex_rules), ("EdgeStyle", edge_rules)]
-  {
+  let vertex_match: fn(&Expr, &Expr) -> bool = vertex_matches_rule;
+  let edge_match: fn(&Expr, &Expr) -> bool = same_edge;
+  for (name, rules, matches) in [
+    ("VertexStyle", vertex_rules, vertex_match),
+    ("EdgeStyle", edge_rules, edge_match),
+  ] {
     if rules.is_empty() {
       continue;
     }
@@ -11845,6 +11908,31 @@ pub fn highlight_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Some(existing) => vec![existing],
       None => Vec::new(),
     };
+    for existing in &mut value {
+      let Expr::Rule {
+        pattern: target,
+        replacement: own,
+      } = existing
+      else {
+        continue;
+      };
+      let looks: Vec<Expr> = rules
+        .iter()
+        .filter_map(|r| match r {
+          Expr::Rule {
+            pattern,
+            replacement,
+          } if matches(pattern, target) => Some((**replacement).clone()),
+          _ => None,
+        })
+        .collect();
+      if !looks.is_empty() {
+        let mut directives = vec![(**own).clone()];
+        directives.extend(looks);
+        *existing =
+          rule_expr((**target).clone(), call("Directive", directives));
+      }
+    }
     value.extend(rules);
     merged.push(rule_expr(id_expr(name), Expr::List(value.into())));
   }
