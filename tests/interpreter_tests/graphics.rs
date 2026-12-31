@@ -89579,6 +89579,93 @@ mod popup_menu_in_layout_tests {
     assert!(with_choice.contains(">7</text>"), "{with_choice}");
   }
 
+  /// The `(width, height)` of each button or menu plate drawn in `svg`.
+  fn plate_sizes(svg: &str) -> Vec<(String, String)> {
+    svg
+      .lines()
+      .filter(|l| l.contains("rx=\"4\""))
+      .map(|l| {
+        let attr = |name: &str| {
+          let start = l.find(name).unwrap() + name.len();
+          l[start..].split('"').next().unwrap().to_string()
+        };
+        (attr(" width=\""), attr(" height=\""))
+      })
+      .collect()
+  }
+
+  /// A menu takes its `ImageSize` and is grayed out while it is disabled,
+  /// like a button, even when it is blank.
+  #[test]
+  fn popup_menu_honors_image_size_and_enabled() {
+    clear_state();
+    let size = |w: &str, h: &str| vec![(w.to_string(), h.to_string())];
+    for wrap in ["", "Grid[{{#}}]&@", "Column[{\"q\", #}]&@"] {
+      let svg = export_svg(&format!(
+        "{wrap}PopupMenu[{{}}, {{{{}} -> \"\"}}, ImageSize -> {{180, 34}}]"
+      ));
+      assert_eq!(plate_sizes(&svg), size("179.0", "33.0"), "{wrap}: {svg}");
+      let svg = export_svg(&format!(
+        "{wrap}PopupMenu[4, {{4, 5}}, ImageSize -> 90, Enabled -> 1 > 2]"
+      ));
+      assert_eq!(plate_sizes(&svg), size("89.0", "25.0"), "{wrap}: {svg}");
+      assert!(svg.contains("fill=\"#9F9F9F\""), "{wrap} is gray: {svg}");
+    }
+    let enabled = export_svg("PopupMenu[4, {4, 5}, Enabled -> True]");
+    assert!(!enabled.contains("#9F9F9F"), "{enabled}");
+  }
+
+  /// A menu whose items are `value -> label` rules shows the label of the
+  /// value it holds.
+  #[test]
+  fn popup_menu_shows_the_label_of_a_rule_item() {
+    clear_state();
+    for (code, label) in [
+      ("PopupMenu[2, {1 -> \"one\", 2 -> \"two\"}]", "two"),
+      (
+        "PopupMenu[{1, 2}, {{1, 2} -> Row[{\"a\", \"b\"}], 3}]",
+        "ab",
+      ),
+      ("PopupMenu[3, {{1, 2} -> \"pair\", 3}]", "3"),
+      ("Grid[{{PopupMenu[1, {1 :> \"uno\"}]}}]", "uno"),
+    ] {
+      let svg = export_svg(code);
+      assert!(svg.contains(&format!(">{label}</text>")), "{code}: {svg}");
+    }
+  }
+
+  /// The action of a `Button` may be left out: it still draws as a plate,
+  /// its options hold, and there is nothing to press.
+  #[test]
+  fn button_without_action_draws_with_its_options() {
+    clear_state();
+    for wrap in [
+      "",
+      "Grid[{{#}}]&@",
+      "GraphicsGrid[{{#}}]&@",
+      "Style[Row[{\"q\", #}], Bold]&@",
+    ] {
+      let svg = export_svg(&format!("{wrap}Button[\"go\"]"));
+      assert!(svg.contains(">go</text>"), "{wrap}: {svg}");
+      assert_eq!(plate_sizes(&svg).len(), 1, "{wrap}: {svg}");
+      assert!(!svg.contains("woxi-btn-"), "{wrap}: {svg}");
+    }
+    let svg = export_svg(
+      "Grid[{{Button[\"\", ImageSize -> {180, 34}, Background -> Red]}}]",
+    );
+    assert_eq!(
+      plate_sizes(&svg),
+      vec![("179.0".to_string(), "33.0".to_string())]
+    );
+    assert!(svg.contains("rgb(255,0,0)"), "{svg}");
+    assert!(!svg.contains("woxi-btn-"), "{svg}");
+    let disabled = export_svg("Button[\"go\", Enabled -> False]");
+    assert!(disabled.contains("#9F9F9F"), "{disabled}");
+    // With an action, the button stays pressable.
+    let live = export_svg("Button[\"go\", x = 1, ImageSize -> {180, 34}]");
+    assert!(live.contains("woxi-btn-"), "{live}");
+  }
+
   /// A static `PopupMenu[value, items]` draws as its menu plate showing the
   /// chosen item, blank while `value` is none of the items — also inside a
   /// `Style`d or `Text` layout, which pushes its styling onto each item.

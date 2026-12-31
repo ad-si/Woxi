@@ -8137,7 +8137,7 @@ pub(crate) fn hoist_text_label_wrapper(text_args: &[Expr]) -> Option<Expr> {
 fn is_drawn_button(expr: &Expr) -> bool {
   matches!(
     strip_style_wrappers(expr),
-    Expr::FunctionCall { name, args } if name == "Button" && args.len() >= 2
+    Expr::FunctionCall { name, args } if name == "Button" && !args.is_empty()
   )
 }
 
@@ -9150,18 +9150,33 @@ fn spacer_gap_text(expr: &Expr) -> Option<String> {
 
 /// A static `PopupMenu[Dynamic[var], items, opts…]` cell: the chosen item as
 /// text, set in the `BaseStyle` color, inside a menu plate unless
-/// `Appearance -> None` asks for the bare value. While `var` holds none of
-/// the items the menu is blank, as it is in a notebook.
+/// `Appearance -> None` asks for the bare value. An item `value -> label`
+/// shows its label. While `var` holds none of the items the menu is blank,
+/// as it is in a notebook. The plate takes a requested `ImageSize`, and is
+/// grayed out while `Enabled` is false, as a `Button`'s is.
 pub(crate) fn popup_menu_cell_svg(args: &[Expr]) -> String {
   let current = dynamic_current_value(&args[0]);
   let show =
     |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Input);
-  let chosen = matches!(&args[1], Expr::List(items) if items.iter().any(|i| show(i) == show(&current)));
-  let label = if chosen {
-    graphics_text_content(&current)
-  } else {
-    String::new()
+  let current_form = show(&current);
+  let chosen: Option<Expr> = match &args[1] {
+    Expr::List(items) => items.iter().find_map(|item| {
+      let (value, label) = match item {
+        Expr::Rule {
+          pattern,
+          replacement,
+        }
+        | Expr::RuleDelayed {
+          pattern,
+          replacement,
+        } => (pattern.as_ref(), replacement.as_ref()),
+        other => (other, other),
+      };
+      (show(value) == current_form).then(|| label.clone())
+    }),
+    _ => None,
   };
+  let label = chosen.as_ref().map_or_default(graphics_text_content);
   let mut bare = false;
   let mut fill = String::from("#000000");
   for (key, value) in args[2..].iter().filter_map(option_kv) {
@@ -9184,11 +9199,10 @@ pub(crate) fn popup_menu_cell_svg(args: &[Expr]) -> String {
   // A chosen item that typesets as stacked math (`Pi/3`, `Sqrt[2]`) shows
   // as that formula, the way the menu's item list draws it, not as the
   // multi-line text its plain-text form would be.
-  let typeset = if chosen && !matches!(current, Expr::String(_)) {
-    structured_legend_label_svg(&current)
-  } else {
-    None
-  };
+  let typeset = chosen
+    .as_ref()
+    .filter(|c| !matches!(c, Expr::String(_)))
+    .and_then(structured_legend_label_svg);
   let typeset_size = typeset.as_deref().map(parse_svg_wh);
   let (plate_w, h) = match typeset_size {
     Some((tw, th)) => (
@@ -9202,11 +9216,21 @@ pub(crate) fn popup_menu_cell_svg(args: &[Expr]) -> String {
     (true, None) => (label.chars().count().max(1) as f64 * 8.4).max(10.0),
     (false, _) => plate_w,
   };
+  let (w, h) = match button_image_size(args) {
+    Some((iw, ih)) => (iw, ih.unwrap_or(h)),
+    None => (w, h),
+  };
+  let stroke = if button_is_enabled(args) {
+    "#BFBFBF"
+  } else {
+    fill = BUTTON_DISABLED_LABEL.to_string();
+    BUTTON_DISABLED_STROKE
+  };
   let plate = if bare {
     String::new()
   } else {
     format!(
-      "<rect x=\"0.5\" y=\"0.5\" width=\"{:.1}\" height=\"{:.1}\" rx=\"4\" ry=\"4\" fill=\"#FDFDFD\" stroke=\"#BFBFBF\" stroke-width=\"1\"/>\n",
+      "<rect x=\"0.5\" y=\"0.5\" width=\"{:.1}\" height=\"{:.1}\" rx=\"4\" ry=\"4\" fill=\"#FDFDFD\" stroke=\"{stroke}\" stroke-width=\"1\"/>\n",
       w - 1.0,
       h - 1.0
     )
@@ -9262,11 +9286,28 @@ fn button_plate_size(label: &str) -> (f64, f64) {
 /// The horizontal padding between a button plate's edge and its label.
 const BUTTON_PLATE_PAD_X: f64 = 12.0;
 
+/// The options of a `Button[label, action, opts…]`. The action may be left
+/// out (`Button[label, ImageSize -> 100]`), in which case they start right
+/// after the label.
+fn button_options(button_args: &[Expr]) -> &[Expr] {
+  let start = match button_args.get(1) {
+    Some(second) if option_kv(second).is_some() => 1,
+    _ => 2,
+  };
+  button_args.get(start..).unwrap_or_default()
+}
+
+/// The action of a `Button[label, action, opts…]`, `None` when it has none
+/// (see [`button_options`]).
+fn button_action(button_args: &[Expr]) -> Option<&Expr> {
+  button_args.get(1).filter(|a| option_kv(a).is_none())
+}
+
 /// The pixel size a `Button[label, action, ImageSize -> …]` option asks
 /// for: a single number is the width (the height follows the content, so it
 /// is reported as `None`), `{w, h}` fixes both.
 fn button_image_size(button_args: &[Expr]) -> Option<(f64, Option<f64>)> {
-  let value = button_args.iter().skip(2).find_map(|o| match o {
+  let value = button_options(button_args).iter().find_map(|o| match o {
     Expr::Rule {
       pattern,
       replacement,
@@ -9350,15 +9391,13 @@ fn button_cell_svg(args: &[Expr]) -> String {
   // A `"Frameless"` button shows no plate either until the pointer is over
   // it, so a static rendering draws just its label (an empty label leaves
   // the cell blank).
-  if args.len() >= 2
-    && args[2..].iter().any(|o| {
-      matches!(
-        option_kv(o),
-        Some(("Appearance", Expr::Identifier(v) | Expr::String(v)))
-          if v == "None" || v == "Frameless"
-      )
-    })
-  {
+  if button_options(args).iter().any(|o| {
+    matches!(
+      option_kv(o),
+      Some(("Appearance", Expr::Identifier(v) | Expr::String(v)))
+        if v == "None" || v == "Frameless"
+    )
+  }) {
     let label = evaluate_expr_to_expr(&args[0]).unwrap_or(args[0].clone());
     // A button face sets its label in the same proportional text face as
     // the plate's, not the monospace face of a printed string; it is laid
@@ -9377,12 +9416,7 @@ fn button_cell_svg(args: &[Expr]) -> String {
   // A text label (a keyboard of letter keys, a "SPACE"/"BACKSPACE" pair)
   // draws as the plate, which carries the same hit region so a live
   // widget can press it.
-  let plate = button_text_plate_svg(args);
-  if args.len() >= 2 {
-    with_button_cell_chrome(plate, args)
-  } else {
-    plate
-  }
+  with_button_cell_chrome(button_text_plate_svg(args), args)
 }
 
 /// A `Button[label, action, opts…]` exported on its own: the plate (or
@@ -9406,7 +9440,7 @@ pub(crate) fn styled_button_args(expr: &Expr) -> Option<Vec<Expr>> {
   match current {
     Expr::FunctionCall { name, args }
       if name == "Button"
-        && args.len() >= 2
+        && !args.is_empty()
         && !std::ptr::eq(current, expr) =>
     {
       let mut button = args.to_vec();
@@ -9486,9 +9520,8 @@ fn button_text_plate_svg(args: &[Expr]) -> String {
     column,
     button_is_enabled(args),
   );
-  let background = args
+  let background = button_options(args)
     .iter()
-    .skip(2)
     .find_map(|o| match o {
       Expr::Rule {
         pattern,
@@ -9626,7 +9659,7 @@ const BUTTON_PRESSED_FILL: &str = "#EDEDED";
 /// the rest of the button, and a `Dynamic[…]` anywhere in it stands for its
 /// current value (`Enabled -> Dynamic[s != ""] && ready`).
 fn button_is_enabled(button_args: &[Expr]) -> bool {
-  !button_args.iter().skip(2).any(|o| {
+  !button_options(button_args).iter().any(|o| {
     matches!(option_kv(o), Some(("Enabled", value))
     if evaluate_expr_to_expr(&release_dynamics(value))
       .is_ok_and(|r| enabled_result_disables(&r)))
@@ -9644,7 +9677,7 @@ const BUTTON_DISABLED_STROKE: &str = "#DFDFDF";
 /// condition (`If[MemberQ[picked, k], "Pressed", Automatic]`) is evaluated
 /// here.
 fn button_is_pressed(button_args: &[Expr]) -> bool {
-  button_args.iter().skip(2).any(|o| {
+  button_options(button_args).iter().any(|o| {
     matches!(option_kv(o), Some(("Appearance", value))
     if matches!(
       evaluate_expr_to_expr(value),
@@ -45274,7 +45307,7 @@ fn grid_cell_graphic(cell: &Expr) -> Option<(String, f64, f64)> {
     // `Grid`/`TableForm`) draws as its plate — the same as when it sits
     // inside `Inset[…]` — rather than printing its raw source text.
     Expr::FunctionCall { name, args }
-      if name == "Button" && args.len() >= 2 =>
+      if name == "Button" && !args.is_empty() =>
     {
       button_cell_svg(args)
     }
@@ -53604,7 +53637,7 @@ fn with_button_cell_chrome(svg: String, button_args: &[Expr]) -> String {
     return svg;
   };
   let option = |wanted: &str| {
-    button_args.iter().skip(2).find_map(|o| match o {
+    button_options(button_args).iter().find_map(|o| match o {
       Expr::Rule {
         pattern,
         replacement,
@@ -53637,10 +53670,12 @@ fn with_button_cell_chrome(svg: String, button_args: &[Expr]) -> String {
     ));
   }
   out.push_str(&svg[open_end..]);
-  if enabled {
-    with_hit_region(out, &crate::syntax::expr_to_source_form(&button_args[1]))
-  } else {
-    out
+  // A button without an action has nothing to run when it is pressed.
+  match button_action(button_args) {
+    Some(action) if enabled => {
+      with_hit_region(out, &crate::syntax::expr_to_source_form(action))
+    }
+    _ => out,
   }
 }
 
@@ -54826,7 +54861,7 @@ fn render_items_at_widths(
       // picture to wrap, so it draws as its plate.
       if let Expr::FunctionCall { name, args } = &target
         && name == "Button"
-        && args.len() >= 2
+        && !args.is_empty()
         && !matches!(
           &args[0],
           Expr::FunctionCall { name: inner, .. }
@@ -54842,7 +54877,7 @@ fn render_items_at_widths(
       let target = match &target {
         Expr::FunctionCall { name, args }
           if name == "Button"
-            && args.len() >= 2
+            && !args.is_empty()
             && matches!(
               &args[0],
               Expr::FunctionCall { name: inner, .. }
@@ -58773,7 +58808,7 @@ fn nested_layout_svg(expr: &Expr) -> Option<String> {
       // draws as its plate, carrying a hit region a live widget presses
       // (see `with_button_cell_chrome`). Without this a `Column`/`Row` item holding one
       // printed as its raw `Button[…]` source text instead of a button.
-      "Button" if args.len() >= 2 => {
+      "Button" if !args.is_empty() => {
         return Some(button_cell_svg(&args));
       }
       // A `TogglerBar[Dynamic[var], choices]` item draws as its row of
@@ -60350,7 +60385,7 @@ fn column_layout_svg(
       let resolved = resolve_display_item(item);
       match (&cell, styled_button(&resolved)) {
         (Cell::Svg { width, .. }, Some((args, styles)))
-          if args.len() >= 2
+          if !args.is_empty()
             && *width < stretched_width(i)
             && button_image_size(args).is_none()
             && !matches!(args[0], Expr::Image { .. })
@@ -88039,10 +88074,14 @@ fn display_expr_to_node(
       }
       // `Button[label, action]` — the action is held, so its source is
       // taken verbatim and evaluated only when the button is pressed.
-      "Button" if args.len() >= 2 => DisplayNode::Button {
+      // Without an action there is nothing to run.
+      "Button" if !args.is_empty() => DisplayNode::Button {
         label: Box::new(display_expr_to_node(&args[0], bindings, probes, ons)),
-        action: crate::syntax::expr_to_source_form(&args[1]),
-        background: display_button_background(&args[2..], bindings),
+        action: button_action(args).map_or_else(
+          || "Null".to_string(),
+          crate::syntax::expr_to_source_form,
+        ),
+        background: display_button_background(button_options(args), bindings),
       },
       // `ButtonBar[{label :> action, …}]` written inside a display element
       // (a `Grid` cell next to its caption): a row of pressable buttons,
