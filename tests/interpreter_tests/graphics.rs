@@ -2466,6 +2466,36 @@ mod graphics {
       assert_eq!(svg.matches("<path").count(), 2, "{svg}");
     }
 
+    /// `JoinedCurve[segments, coords]` strokes the same compact form; it
+    /// used to draw nothing.
+    #[test]
+    fn joined_curve_segment_specs_stroke_one_path_per_component() {
+      let curve = |segments: &str, options: &str| {
+        export_svg(&format!(
+          "Graphics[{{Red, JoinedCurve[{segments}, \
+           {{{{0, 0}}, {{1, 0}}, {{1, 1}}, {{0, 1}}, {{-1, 1}}, {{-1, 0}}, \
+           {{-2, 0}}}}{options}]}}]"
+        ))
+      };
+      let svg = curve("{{{1, 4, 3}, {1, 3, 3}}}", "");
+      assert_eq!(svg.matches("<path").count(), 1, "{svg}");
+      assert_eq!(svg.matches(" C").count(), 2, "{svg}");
+      assert!(svg.contains("stroke=\"rgb(255,0,0)\""), "{svg}");
+      assert!(svg.contains("fill=\"none\""), "{svg}");
+      // Closing adds a straight piece back to the start.
+      for closed in ["True", "{1}", "{True}"] {
+        let options = format!(", CurveClosed -> {closed}");
+        let svg = curve("{{{1, 4, 3}, {1, 3, 3}}}", &options);
+        assert_eq!(svg.matches(" C").count(), 3, "{closed}: {svg}");
+      }
+      let svg = curve("{{{1, 4, 3}, {1, 3, 3}}}", ", CurveClosed -> False");
+      assert_eq!(svg.matches(" C").count(), 2, "{svg}");
+      // Each component is closed by its own entry.
+      let svg = curve("{{{1, 4, 3}}, {{0, 3, 0}}}", ", CurveClosed -> {1, 0}");
+      assert_eq!(svg.matches("<path").count(), 2, "{svg}");
+      assert_eq!(svg.matches(" C").count(), 4, "{svg}");
+    }
+
     #[test]
     fn filled_curve_line_segments_become_filled_polygon() {
       let svg = export_svg(
@@ -54026,6 +54056,84 @@ mod graphics_list {
       .unwrap(),
       "{Graphics, True, True}"
     );
+  }
+
+  /// `GraphicsGrid[…, Background -> {columns, rows, cells}]` shades the
+  /// bands it names up to the frame lines around them. Only one color for
+  /// the whole grid used to be drawn.
+  #[test]
+  fn graphics_grid_background_shades_columns_rows_and_cells() {
+    // The `[x, y, width, height]` of each rectangle of the given color.
+    let shaded = |background: &str, color: &str| -> Vec<[f64; 4]> {
+      clear_state();
+      let svg = interpret_with_stdout(&format!(
+        "GraphicsGrid[Table[Graphics[Circle[], ImageSize -> 40], {{3}}, \
+         {{2}}], Frame -> All, Background -> {background}]"
+      ))
+      .unwrap()
+      .graphics
+      .expect("grid should render");
+      svg
+        .lines()
+        .filter(|l| {
+          l.starts_with("<rect") && l.contains(&format!("fill=\"{color}\""))
+        })
+        .map(|l| {
+          ["x", "y", "width", "height"].map(|name| {
+            let key = format!(" {name}=\"");
+            let start = l.find(&key).unwrap() + key.len();
+            let end = l[start..].find('"').unwrap() + start;
+            l[start..end].parse().unwrap()
+          })
+        })
+        .collect()
+    };
+    let red = "rgb(255,0,0)";
+    let blue = "rgb(0,0,255)";
+    let row = |i: f64| [0.0, 40.0 * i, 80.0, 40.0];
+    let col = |j: f64| [40.0 * j, 0.0, 40.0, 120.0];
+    let close = |got: Vec<[f64; 4]>, want: &[[f64; 4]], what: &str| {
+      assert_eq!(got.len(), want.len(), "{what}: {got:?}");
+      for (g, w) in got.iter().zip(want) {
+        for (a, b) in g.iter().zip(w) {
+          assert!((a - b).abs() < 1.5, "{what}: {got:?} vs {want:?}");
+        }
+      }
+    };
+    // A rule names one row (bare or in a list), a list goes by position.
+    for spec in [
+      "{None, 2 -> Red}",
+      "{None, {2 -> Red}}",
+      "{None, {None, Red}}",
+    ] {
+      close(shaded(spec, red), &[row(1.0)], spec);
+    }
+    close(shaded("{2 -> Red, None}", red), &[col(1.0)], "column");
+    // An inner list cycles, a bare color shades every band.
+    close(
+      shaded("{None, {{Red, Blue}}}", red),
+      &[row(0.0), row(2.0)],
+      "cycle",
+    );
+    close(shaded("{None, {{Red, Blue}}}", blue), &[row(1.0)], "cycle");
+    close(
+      shaded("{None, Red}", red),
+      &[row(0.0), row(1.0), row(2.0)],
+      "all rows",
+    );
+    // Single cells, and blocks of them.
+    close(
+      shaded("{None, None, {{3, 2} -> Red}}", red),
+      &[[40.0, 80.0, 40.0, 40.0]],
+      "cell",
+    );
+    close(
+      shaded("{None, None, {{{1, 2}, {1, 2}} -> Red}}", red),
+      &[[0.0, 0.0, 80.0, 80.0]],
+      "block",
+    );
+    // Positions outside the grid shade nothing.
+    close(shaded("{None, 7 -> Red}", red), &[], "outside");
   }
 
   /// Regression: a `Disk` in a `GraphicsRow`/`GraphicsGrid` cell used to be

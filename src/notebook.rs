@@ -6451,33 +6451,41 @@ pub fn box_source_to_graphics_expr(s: &str) -> String {
     }
   }
 
-  if let Some(args) = box_call("FilledCurveBox")
-    && args.len() >= 2
-  {
-    // The first argument's tags describe how the point run is split into
-    // line/Bezier segments; approximating every segment as a straight
-    // line keeps this a general decoder rather than one tuned to a
-    // specific curve, at the cost of corner-cutting through Bezier
-    // control points instead of curving smoothly between them. The
-    // points themselves — the second argument — already trace the
-    // boundary in order, so a straight-edged `Polygon` through them is a
-    // reasonable approximation of the filled curve.
-    let points = box_source_to_graphics_expr(&args[1]);
-    return format!("Polygon[{points}]");
-  }
-
-  // `JoinedCurveBox` is the unfilled counterpart of `FilledCurveBox`
-  // (an open or closed multi-segment curve, e.g. a Demonstration's
-  // toolbar/hint glyph icon): same `{tags}, {points}, CurveClosed -> …`
-  // shape, but stroked rather than filled. Reuse the same
-  // straight-line approximation and rename to the evaluable `JoinedCurve`
-  // primitive `graphics_ast` already understands, wrapping the point run
-  // in `Line[…]` the way `JoinedCurve[{Line[…], …}]` expects its pieces.
-  if let Some(args) = box_call("JoinedCurveBox")
-    && args.len() >= 2
-  {
-    let points = box_source_to_graphics_expr(&args[1]);
-    return format!("JoinedCurve[{{Line[{points}]}}]");
+  // `FilledCurveBox[segments, points]` and its stroked counterpart
+  // `JoinedCurveBox` are the compact forms of `FilledCurve` and
+  // `JoinedCurve`: the first argument splits the run of points into lines
+  // and Bezier curves. A spec with other kinds of segments is approximated
+  // by straight lines through the points, which trace the outline in order.
+  for (box_head, curve_head) in [
+    ("FilledCurveBox", "FilledCurve"),
+    ("JoinedCurveBox", "JoinedCurve"),
+  ] {
+    if let Some(args) = box_call(box_head)
+      && args.len() >= 2
+    {
+      let points = box_source_to_graphics_expr(&args[1]);
+      let segments = box_source_to_graphics_expr(&args[0]);
+      if crate::parse_to_expr(&segments).is_ok_and(|spec| {
+        crate::functions::graphics::curve_segments_are_supported(&spec)
+      }) {
+        // Only a stroked curve can be left open.
+        let closed = args[2..].iter().find(|a| {
+          curve_head == "JoinedCurve"
+            && a.trim_start().starts_with("CurveClosed")
+        });
+        return match closed {
+          Some(option) => {
+            format!("{curve_head}[{segments}, {points}, {}]", option.trim())
+          }
+          None => format!("{curve_head}[{segments}, {points}]"),
+        };
+      }
+      return if curve_head == "FilledCurve" {
+        format!("Polygon[{points}]")
+      } else {
+        format!("JoinedCurve[{{Line[{points}]}}]")
+      };
+    }
   }
 
   // `NCache[exact, approximate]` keeps the exact value a numeric box was
@@ -9015,6 +9023,24 @@ Cell["Chapter 2", "Chapter"]
          CurveClosed -> {1}]"
       ),
       "Polygon[{{{0, 0}, {1, 0}, {1, 1}}}]"
+    );
+  }
+
+  /// Curves made of lines and Bezier pieces keep their shape: they used to
+  /// be straightened into the polygon through their control points.
+  #[test]
+  fn test_box_source_to_graphics_expr_keeps_bezier_segments() {
+    let pts = "{{{0, 0}, {1, 0}, {1, 1}, {0, 1}, {0, 0}}}";
+    let spec = "{{{1, 4, 3}, {0, 1, 0}}}";
+    assert_eq!(
+      box_source_to_graphics_expr(&format!("FilledCurveBox[{spec}, {pts}]")),
+      format!("FilledCurve[{spec}, {pts}]")
+    );
+    assert_eq!(
+      box_source_to_graphics_expr(&format!(
+        "JoinedCurveBox[{spec}, {pts}, CurveClosed -> {{1}}]"
+      )),
+      format!("JoinedCurve[{spec}, {pts}, CurveClosed -> {{1}}]")
     );
   }
 
