@@ -5922,6 +5922,37 @@ mod graphics {
       assert!(svg.contains(">-x<"), "{svg}");
     }
 
+    /// A plot's label keeps the canonical order of the terms of a sum
+    /// with the same power, a negative one first, as the front end draws
+    /// `FrameLabel -> {x, y - x}` (`-x + y`), whereas
+    /// `ToBoxes[-x + y, TraditionalForm]` moves the positive term first.
+    /// Numbers still go last and higher powers first.
+    #[test]
+    fn plot_label_two_term_sum_keeps_leading_negative_term() {
+      for code in [
+        "Plot[x, {x, 0, 1}, Frame -> True, FrameLabel -> {x, y - x}]",
+        "Plot[x, {x, 0, 1}, AxesLabel -> {x, b - a}]",
+        "Plot[x, {x, 0, 1}, PlotLabel -> q - p]",
+      ] {
+        let svg = without_italics(&export_svg(code));
+        assert!(
+          svg.contains(">-x + y<")
+            || svg.contains(">-a + b<")
+            || svg.contains(">-p + q<"),
+          "{code}: {svg}"
+        );
+      }
+      let svg = without_italics(&export_svg(
+        "Plot[x, {x, 0, 1}, Frame -> True, FrameLabel -> {1 + n, 1 + x + x^2}]",
+      ));
+      assert!(svg.contains(">n + 1<"), "{svg}");
+      assert!(svg.contains(" + x + 1<"), "{svg}");
+      assert_eq!(
+        interpret("ToBoxes[-x + y, TraditionalForm]").unwrap(),
+        "FormBox[RowBox[{y, -, x}], TraditionalForm]"
+      );
+    }
+
     /// A quotient under a form wrapper (`TraditionalForm[b/8]`), alone or
     /// as a part of a `Row`, stacks in a label instead of running its
     /// numerator and denominator together as `b8`.

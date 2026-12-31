@@ -8685,7 +8685,9 @@ fn tf_order_sum_terms(
       None => (*neg, tf_sum_term(term), term.clone()),
     })
     .collect();
-  if signed.len() > 1 && !large {
+  // A graphic's label keeps the older order (see
+  // [`with_graphic_label_typesetting`]).
+  if signed.len() > 1 && !large && !TF_GRAPHIC_LABEL.get() {
     // `TraditionalFormDump`ordplus`.
     let boxes: Vec<(bool, Expr)> =
       signed.iter().map(|(n, b, _)| (*n, b.clone())).collect();
@@ -8803,6 +8805,9 @@ fn tf_sort_by_degree(terms: &mut [(bool, Expr)]) {
   // explicit number does not go last: every term ranks by its box, so
   // `4 + √3` keeps the number first, as Wolfram sets it.
   let all_constant = terms.iter().all(|(_, t)| tf_is_constant_term(t));
+  // A graphic's label sets terms of the same power in canonical order and
+  // may lead with a negative one (see [`with_graphic_label_typesetting`]).
+  let label = TF_GRAPHIC_LABEL.get();
   let mut keyed: Vec<((bool, f64), Option<Expr>, (bool, Expr))> = terms
     .iter()
     .map(|(neg, t)| {
@@ -8817,7 +8822,7 @@ fn tf_sort_by_degree(terms: &mut [(bool, Expr)]) {
         && keyed[j].0.0 == keyed[i].0.0
         && keyed[j].0.1.total_cmp(&keyed[i].0.1).is_eq()
     });
-    if tied && !keyed[i].0.0 {
+    if tied && !keyed[i].0.0 && !label {
       keyed[i].1 = Some(tf_numerals_as_numbers(&tf(
         &tf_without_numeric_coefficient(&keyed[i].2.1),
       )));
@@ -8844,7 +8849,7 @@ fn tf_sort_by_degree(terms: &mut [(bool, Expr)]) {
     *slot = term;
   }
   let negative = |(neg, t): &(bool, Expr)| *neg != negated_term(t).is_some();
-  if terms.len() == 2 && negative(&terms[0]) && !negative(&terms[1]) {
+  if !label && terms.len() == 2 && negative(&terms[0]) && !negative(&terms[1]) {
     terms.swap(0, 1);
   }
 }
@@ -11883,6 +11888,30 @@ fn with_tf_text_alignment<T>(side: String, f: impl FnOnce() -> T) -> T {
     }
   }
   let _reset = Reset(TF_TEXT_ALIGNMENT.with(|a| a.replace(Some(side))));
+  f()
+}
+
+thread_local! {
+  /// Set while typesetting a graphic's axis, frame or plot label (see
+  /// [`with_graphic_label_typesetting`]).
+  static TF_GRAPHIC_LABEL: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` typesetting a graphic's label, whose sums keep the older
+/// TraditionalForm order: by descending power and numbers last, but terms
+/// of the same power in canonical order, a negative one possibly first. The
+/// front end draws a plot's `FrameLabel -> y - x` as `-x + y` (where
+/// `ToBoxes[-x + y, TraditionalForm]` is `y - x`), `ω - Subscript[ω, σ]` as
+/// it is and `1 + n` as `n + 1`.
+pub(crate) fn with_graphic_label_typesetting<R>(f: impl FnOnce() -> R) -> R {
+  struct Reset(bool);
+  impl Drop for Reset {
+    fn drop(&mut self) {
+      TF_GRAPHIC_LABEL.set(self.0);
+    }
+  }
+  let _reset = Reset(TF_GRAPHIC_LABEL.replace(true));
   f()
 }
 
