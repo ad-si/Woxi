@@ -5181,6 +5181,43 @@ fn solve_inequalities(args: &[Expr]) -> Result<Option<Expr>, InterpreterError> {
       operators: vec![ComparisonOp::GreaterEqual],
     }));
   }
+  // A bounded region of the integer lattice has its points enumerated
+  // directly, even when they are only bounded jointly (`-3 < x + y < 3 &&
+  // -3 < x - y < 3`), which `Reduce` leaves as inequalities.
+  if integral {
+    use super::reduce_backend::FiniteIntegerSolve;
+    let names_list = Expr::List(names.clone().into());
+    match super::reduce_backend::solve_finite_integer(
+      &call("And", parts.clone()),
+      &names_list,
+    ) {
+      FiniteIntegerSolve::Solved(solutions) => {
+        return Ok(Some(Expr::List(
+          solutions
+            .into_iter()
+            .map(|values| {
+              Expr::List(
+                names
+                  .iter()
+                  .zip(values)
+                  .map(|(name, value)| {
+                    rule_expr(
+                      name.clone(),
+                      super::reduce_backend::integer_expr(value),
+                    )
+                  })
+                  .collect(),
+              )
+            })
+            .collect(),
+        )));
+      }
+      FiniteIntegerSolve::Infeasible => {
+        return Ok(Some(Expr::List(vec![].into())));
+      }
+      FiniteIntegerSolve::Unsupported | FiniteIntegerSolve::NotApplicable => {}
+    }
+  }
   let reduced = crate::quietly(|| {
     crate::evaluator::evaluate_function_call_ast(
       "Reduce",

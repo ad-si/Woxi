@@ -12423,6 +12423,46 @@ mod reduce {
     );
   }
 
+  // Linear inequalities that bound the variables only jointly (a slanted
+  // parallelogram) have their lattice points enumerated.
+  #[test]
+  fn jointly_bounded_linear_integer_solve() {
+    assert_eq!(
+      interpret("Solve[-3 < x + y < 3 && -3 < x - y < 3, {x, y}, Integers]")
+        .unwrap(),
+      "{{x -> -2, y -> 0}, {x -> -1, y -> -1}, {x -> -1, y -> 0}, \
+       {x -> -1, y -> 1}, {x -> 0, y -> -2}, {x -> 0, y -> -1}, \
+       {x -> 0, y -> 0}, {x -> 0, y -> 1}, {x -> 0, y -> 2}, \
+       {x -> 1, y -> -1}, {x -> 1, y -> 0}, {x -> 1, y -> 1}, \
+       {x -> 2, y -> 0}}"
+    );
+    assert_eq!(
+      interpret("Solve[0 < x + 2 y < 4 && 0 <= x - y <= 1, {x, y}, Integers]")
+        .unwrap(),
+      "{{x -> 1, y -> 0}, {x -> 1, y -> 1}}"
+    );
+    assert_eq!(
+      interpret(
+        "Solve[-3/2 < x/10 + 19 y/10 && x/10 + 19 y/10 < 3 && \
+         -3/2 < 13 x/10 + 4 y/5 && 13 x/10 + 4 y/5 < 3, {x, y}, Integers]"
+      )
+      .unwrap(),
+      "{{x -> -1, y -> 0}, {x -> -1, y -> 1}, {x -> 0, y -> 0}, \
+       {x -> 0, y -> 1}, {x -> 1, y -> 0}, {x -> 1, y -> 1}, {x -> 2, y -> 0}}"
+    );
+    // The open strip between two consecutive integers holds no point.
+    assert_eq!(
+      interpret("Solve[2 < x + y < 3 && 0 < x - y < 9, {x, y}, Integers]")
+        .unwrap(),
+      "{}"
+    );
+    // A half-plane cone is still unbounded.
+    assert_eq!(
+      interpret("Solve[x + y > 0 && x - y > 0, {x, y}, Integers]").unwrap(),
+      "Solve[x + y > 0 && x - y > 0, {x, y}, Integers]"
+    );
+  }
+
   // A parametric answer that no enumeration covers is not filtered down
   // to an empty list.
   #[test]
