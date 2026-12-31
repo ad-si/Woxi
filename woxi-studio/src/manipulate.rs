@@ -8747,6 +8747,82 @@ mod tests {
     assert!(svg.contains(">11<tspan"), "{svg}");
   }
 
+  /// A body that lays out a menu of remembered entries among its buttons:
+  /// the menu keeps its size while it is empty, an actionless placeholder
+  /// button is not pressable, and picking a remembered entry hands it back
+  /// to the body, which resets the menu's variable.
+  #[test]
+  fn body_menu_of_remembered_entries_recalls_a_pick() {
+    woxi::clear_state();
+    let code = r#"Manipulate[
+      Dynamic@Grid[{
+        {PopupMenu[Dynamic@pick,
+          Flatten[{(# -> Row[#]) & /@ stored, {} -> ""}],
+          Enabled -> (Length[stored] > 0), ImageSize -> {210, 32}]},
+        {If[pick === {} || pick === entry, {}, entry = pick; pick = {};];
+          If[entry === {}, Button["", ImageSize -> {210, 32}],
+            Button[Row[entry], Null, ImageSize -> {210, 32}]]},
+        {Button["add", entry = Append[entry, Length[entry] + 5]]},
+        {Button["store", stored = Append[stored, entry]]},
+        {Button["clear", entry = {}]}}],
+      {{stored, {}}, ControlType -> None},
+      {{entry, {}}, ControlType -> None},
+      {{pick, {}}, ControlType -> None}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None);
+    let svg = state.current_svg().unwrap().to_string();
+    assert_eq!(svg.matches("width=\"209.0\"").count(), 2, "{svg}");
+    assert_eq!(state.button_regions.len(), 3);
+
+    let press = |state: &mut ManipulateState, stem: &str| {
+      let action = state
+        .button_regions
+        .iter()
+        .map(|r| r.action.clone())
+        .find(|a| a.starts_with(stem))
+        .expect("button");
+      state.apply_button_action(&action);
+      assert_eq!(state.error, None);
+    };
+    let entry = |state: &ManipulateState| {
+      state
+        .state
+        .iter()
+        .find(|(n, _)| n == "entry")
+        .map(|(_, v)| v.clone())
+        .unwrap()
+    };
+    press(&mut state, "entry = Append");
+    press(&mut state, "entry = Append");
+    press(&mut state, "stored = Append");
+    press(&mut state, "entry = {}");
+    assert_eq!(entry(&state), "{}");
+    let menu = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "pick")
+      .expect("menu control");
+    let ControlState::Discrete {
+      values,
+      value_labels,
+      current_index,
+      ..
+    } = &mut state.controls[menu]
+    else {
+      panic!("the menu is a pick list");
+    };
+    assert_eq!(*values, ["{5, 6}", "{}"]);
+    assert_eq!(*value_labels, ["56", ""]);
+    *current_index = 0;
+    state.apply_tracking(menu);
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    assert_eq!(entry(&state), "{5, 6}");
+    assert_eq!(state.controls[menu].current_code(), "{}");
+  }
+
   /// The keys of a keypad drawn by the body follow their `Enabled`
   /// conditions as the widget's variables change: a key whose condition
   /// (with a `Dynamic` operand) is false is grayed out and has no region to

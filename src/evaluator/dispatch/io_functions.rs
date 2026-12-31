@@ -8292,7 +8292,7 @@ fn wrap_pane_text_at(
       if args.len() == 1
         && matches!(&args[0], Expr::List(items)
           if items.len() > 1 && items.iter().all(|i| matches!(i,
-            Expr::FunctionCall { name, args } if name == "Button" && args.len() >= 2))) =>
+            Expr::FunctionCall { name, args } if name == "Button" && !args.is_empty()))) =>
     {
       let Expr::List(items) = &args[0] else {
         return None;
@@ -9378,7 +9378,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     }
     // `Button[label, action, …]` draws as its button, not its source.
     Expr::FunctionCall { name, args }
-      if name == "Button" && args.len() >= 2 =>
+      if name == "Button" && !args.is_empty() =>
     {
       crate::functions::graphics::button_svg(args)
     }
@@ -10239,7 +10239,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
         && (args.len() >= 2
           || matches!(&args[0], Expr::List(items) if items.iter().any(|it| {
             matches!(it, Expr::FunctionCall { name, args }
-              if name == "Button" && args.len() >= 2)
+              if name == "Button" && !args.is_empty())
           })))
         && let Some(svg) = crate::column_svg_with_rendered_items(args)
       {
