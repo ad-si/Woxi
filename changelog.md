@@ -385,6 +385,9 @@
     was taken out of the sum but also left in its term.
 - `Solve` of a linear system with an equation such as `5 x/Sqrt[7] == 0` no
     longer reports `Solve::ifun`.
+- `\[NoBreak]`, `\[InvisibleSpace]` and the other characters without a glyph
+    take no room when they are parts of a `Row` or belong to its strings,
+    instead of leaving gaps between the parts around them.
 
 # 2026-12-07 - 0.5.0
 
