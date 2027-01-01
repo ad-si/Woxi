@@ -377,6 +377,9 @@
     given later blends on top only when it is wound toward the viewer, as in
     Wolfram. It always used to, which gave the faces shared by nested
     translucent solids the wrong tint.
+- Calls to a memoized curried function (`f[i_][x_] := f[i][x] = …`) stay
+    fast with many stored values, which makes widgets built on such
+    functions respond several times faster.
 
 # 2026-12-07 - 0.5.0
 
