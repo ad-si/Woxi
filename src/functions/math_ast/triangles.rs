@@ -421,7 +421,11 @@ pub fn triangle_measurement_ast(
         crate::functions::polynomial_ast::collect_additive_terms(&halves)
           .iter()
           .any(|t| matches!(t, Expr::Integer(_)));
-      if whole { halves } else { over_numbers(&halves)? }
+      if whole {
+        halves
+      } else {
+        over_numbers(&halves)?
+      }
     }
     // r = Area / s
     "Inradius" => times(vec![
