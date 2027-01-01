@@ -1016,6 +1016,47 @@ mod default_values {
 mod compile {
   use super::*;
 
+  // The machine program of a compiled function is kept between calls, but
+  // the body still sees the current value of every global symbol it reads,
+  // and the current definition of every function it calls.
+  #[test]
+  fn repeated_calls_follow_global_changes() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "f = Compile[{{x, _Real}}, k x]; k = 2.; r = {f[3.], f[3.]}; \
+         k = 5.; AppendTo[r, f[3.]]; k = {1., 2.}; AppendTo[r, f[3.]]; \
+         Table[k = j; AppendTo[r, f[1.]], {j, 2}]; Clear[k]; \
+         AppendTo[r, f[3.]]; r"
+      )
+      .unwrap(),
+      "{6., 6., 15., {3., 6.}, 1., 2., 3.*k}"
+    );
+    assert_eq!(
+      interpret(
+        "h[x_] := x + 1.; g = Compile[{{x, _Real}}, h[x]]; r = {g[1.]}; \
+         h[x_] := x + 2.; AppendTo[r, g[1.]]"
+      )
+      .unwrap(),
+      "{2., 3.}"
+    );
+  }
+
+  // A complex result keeps both machine parts, whichever is zero.
+  #[test]
+  fn complex_results_keep_both_parts() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "f = Compile[{{x, _Real}}, {{Exp[I x], I x}, {-I x, x}}]; \
+         {f[0.], f[1.][[1, 2]], f[2.][[2]]}"
+      )
+      .unwrap(),
+      "{{{1. + 0.*I, 0. + 0.*I}, {0. + 0.*I, 0. + 0.*I}}, 0. + 1.*I, \
+       {0. - 2.*I, 2. + 0.*I}}"
+    );
+  }
+
   // Compiled code that meets a singularity or overflows stops with a
   // numerical error and reruns uncompiled, so the result is the exact
   // symbolic value rather than a machine infinity that passes as `_Real`.
@@ -1456,6 +1497,40 @@ mod compile {
     );
   }
 
+  // A body that Compile types as integer stays exact even when some
+  // arguments are real: only the result type decides, not the signature.
+  #[test]
+  fn compile_integer_typed_body_with_real_arguments() {
+    clear_state();
+    assert_eq!(interpret("Compile[{x}, If[x < 2, 1, 0]][1.]").unwrap(), "1");
+    assert_eq!(
+      interpret("Compile[{x}, If[x < 2, 1, x]][1.]").unwrap(),
+      "1."
+    );
+    assert_eq!(
+      interpret(
+        "Compile[{a, b}, Table[If[a i + b j < 2, 1, 0], {i, -1, 1}, {j, -1, 1}]][0.5, 1]"
+      )
+      .unwrap(),
+      "{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}}"
+    );
+    assert_eq!(
+      interpret("Compile[{x}, Module[{s = 0}, Do[s += 1, {3}]; s]][2.]")
+        .unwrap(),
+      "3"
+    );
+    assert_eq!(interpret("Compile[{x}, Floor[x] + 1][2.5]").unwrap(), "3");
+    assert_eq!(interpret("Compile[{x}, Boole[x > 1]][2.5]").unwrap(), "1");
+    // Integer entries feed integer-only consumers such as CellularAutomaton.
+    assert_eq!(
+      interpret(
+        "f = Compile[{a, r}, Table[If[Abs[a i - j] < 1 && i^2 + j^2 < r^2, 1, 0], {i, -2, 2}, {j, -2, 2}]]; Total[Last[CellularAutomaton[{746, {2, {{2, 2, 2}, {2, 1, 2}, {2, 2, 2}}}, {1, 1}}, f[0.5, 2], {{1}}]], 2]"
+      )
+      .unwrap(),
+      "5"
+    );
+  }
+
   // A rank-n `_Real` argument arrives numeric throughout, so an exact
   // sample grid is converted before the body sees it.
   #[test]
@@ -1766,7 +1841,8 @@ mod compile {
          f[{{{1., 1.}, {2., 2.}}, {{3., 3.}, {4., 4.}}, {{5., 5.}, {6., 6.}}}]"#,
     )
     .unwrap();
-    assert_eq!(r.result, "{2., 2., 2.}");
+    // `Length` is integer-typed in compiled code, whatever the argument.
+    assert_eq!(r.result, "{2, 2, 2}");
     assert!(
       r.warnings.is_empty(),
       "unexpected messages: {:?}",

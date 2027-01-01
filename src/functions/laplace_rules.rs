@@ -41,7 +41,22 @@ pub(crate) fn transform(f: &Expr, t: &str, s: &Expr) -> Option<Expr> {
     .or_else(|| of_tables(f, t))
     .or_else(|| by_integral(f, t))
     .or_else(|| by_derivative(f, t))?;
-  Some(eval(&substitute_variable(&value, S, s)))
+  let value = eval(&substitute_variable(&value, S, s));
+  // (At a number the digammas are elementary.)
+  Some(
+    if crate::functions::math_ast::expr_to_rational(s).is_some()
+      && mentions_head(&value, "PolyGamma")
+    {
+      let known = eval(&call1("FunctionExpand", value.clone()));
+      if mentions_head(&known, "PolyGamma") {
+        value
+      } else {
+        eval(&call1("Expand", call1("PowerExpand", known)))
+      }
+    } else {
+      value
+    },
+  )
 }
 
 /// `c f[a t]` as `(c, a)` for `f == head`.
@@ -186,6 +201,67 @@ fn of_tables(f: &Expr, t: &str) -> Option<Expr> {
   let decay = |a: &Expr| {
     exponential(neg(div2(pow2(a.clone(), int(2)), times2(int(4), s()))))
   };
+  // `Tanh[a t]`, `Sech[a t]` and `1/(1 + E^(a t))`.
+  if let [g] = &moving[..] {
+    let psi = |n: i128, a: &Expr| {
+      let four = times2(int(4), a.clone());
+      let place = if crate::functions::math_ast::try_eval_to_f64(a).is_some() {
+        call1(
+          "Together",
+          div2(plus2(times2(int(n), a.clone()), s()), four),
+        )
+      } else if n <= 1 {
+        div2(plus2(times2(int(n), a.clone()), s()), four)
+      } else {
+        div2(plus2(int(n), div2(s(), a.clone())), int(4))
+      };
+      call("PolyGamma", vec![int(0), place])
+    };
+    let number = |a: &Expr| {
+      crate::functions::math_ast::expr_to_rational(a)
+        .is_some_and(|(n, _)| n > 0)
+        || matches!(a, Expr::Identifier(_))
+    };
+    if let Some(a) = scaled(g, "Tanh", t).filter(number) {
+      let twice = times2(int(2), a.clone());
+      if matches!(a, Expr::Identifier(_)) {
+        let top = plus(vec![
+          neg(twice.clone()),
+          neg(times2(s(), psi(0, &a))),
+          times2(s(), psi(2, &a)),
+        ]);
+        return scale(div2(top, times2(twice, s())));
+      }
+      let top = plus(vec![
+        neg(div2(twice.clone(), s())),
+        neg(psi(0, &a)),
+        psi(2, &a),
+      ]);
+      return scale(div2(top, twice));
+    }
+    if let Some(a) = scaled(g, "Sech", t).filter(number) {
+      let top = plus2(neg(psi(1, &a)), psi(3, &a));
+      return scale(div2(top, times2(int(2), a)));
+    }
+    if let Some((base, Expr::Integer(-1))) = as_power(g)
+      && let [one, power] = &collect_additive_terms(&base)[..]
+      && matches!(one, Expr::Integer(1))
+      && let Some((e, exponent)) = as_power(power)
+      && matches!(&e, Expr::Constant(c) | Expr::Identifier(c) if c == "E")
+      && let Some((a, b)) = linear(&exponent, t)
+      && is_zero(&b)
+      && let Expr::Integer(a @ 1..) = a
+    {
+      let number = |n: i128| {
+        call1(
+          "HarmonicNumber",
+          call1("Together", div2(plus2(int(n), s()), int(2 * a))),
+        )
+      };
+      let top = plus2(neg(number(-a)), number(0));
+      return scale(div2(top, int(2 * a)));
+    }
+  }
   match &moving[..] {
     [g] => {
       if let Some(a) = unary(g, "Sin").and_then(root) {
@@ -319,7 +395,7 @@ fn mentions_symbol(e: &Expr, symbols: &[&str]) -> bool {
 /// `Erf`, powers of `s` joined, a quotient of expanded polynomials or, where
 /// it is a derivative of one, of factored ones.
 fn formed(value: &Expr, f: &Expr, t: &str) -> Expr {
-  let value = ev("PowerExpand", vec![value.clone()]);
+  let value = ev("PowerExpand$Inner", vec![value.clone()]);
   if mentions_head(&value, "Erf") {
     let swapped = map_erf(&value);
     return simplify(ev("Expand", vec![swapped]));
@@ -493,7 +569,7 @@ pub(crate) fn inverse_of_repeated_quadratic(
     return None;
   }
   let w = ev(
-    "PowerExpand",
+    "PowerExpand$Inner",
     vec![crate::functions::math_ast::make_sqrt(square.clone())],
   );
   let time = || id_expr(t);
@@ -589,7 +665,7 @@ pub(crate) fn inverse_of_tables(f: &Expr, s: &str, t: &str) -> Option<Expr> {
                     "Cos",
                     times2(
                       ev(
-                        "PowerExpand",
+                        "PowerExpand$Inner",
                         vec![crate::functions::math_ast::make_sqrt(b.clone())],
                       ),
                       time(),

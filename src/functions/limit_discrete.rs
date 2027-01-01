@@ -28,6 +28,46 @@ pub fn discrete_limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(current)
 }
 
+/// The limit at infinity of a quotient of two polynomials with machine
+/// numbers in the denominator, when it is an exact number: 0, or 1 for equal
+/// coefficients of the highest powers.
+pub(crate) fn leading_quotient(args: &[Expr]) -> Option<Expr> {
+  let [
+    f,
+    Expr::Rule {
+      pattern,
+      replacement,
+    },
+  ] = args
+  else {
+    return None;
+  };
+  let Expr::Identifier(n) = pattern.as_ref() else {
+    return None;
+  };
+  if !crate::functions::calculus_ast::is_infinity(replacement)
+    || !crate::syntax::contains_inexact(f)
+  {
+    return None;
+  }
+  let (above, below) =
+    crate::functions::polynomial_ast::together::extract_num_den(f);
+  if !contains_var(&below, n) || crate::syntax::contains_inexact(&above) {
+    return None;
+  }
+  let above = crate::functions::symbolic_sums::polynomial(&above, n)?;
+  let below = crate::functions::symbolic_sums::polynomial(&below, n)?;
+  match above.len().cmp(&below.len()) {
+    std::cmp::Ordering::Less => Some(Expr::Integer(0)),
+    std::cmp::Ordering::Equal => {
+      let limit =
+        ev("Divide", vec![above.last()?.clone(), below.last()?.clone()]);
+      matches!(limit, Expr::Integer(1)).then_some(limit)
+    }
+    std::cmp::Ordering::Greater => None,
+  }
+}
+
 fn one_discrete_limit(
   f: &Expr,
   rule: &Expr,

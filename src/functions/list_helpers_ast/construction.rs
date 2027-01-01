@@ -26,13 +26,86 @@ pub fn table_multi_ast(
   }
   // Nest: the body for the outer iterator is Table[body, inner_iters...]
   // We build from the innermost outward
-  let inner_body = call(
-    "Table",
-    std::iter::once(body.clone())
-      .chain(iters[1..].iter().cloned())
-      .collect(),
+  let inner: Vec<Expr> = std::iter::once(body.clone())
+    .chain(iters[1..].iter().cloned())
+    .collect();
+  let nested = is_nested_table(body, &iters[0]);
+  INNER_TABLES.with(|t| t.borrow_mut().push(inner.clone()));
+  let result = table_ast(&call("Table", inner), &iters[0]);
+  INNER_TABLES.with(|t| t.borrow_mut().pop());
+  match result {
+    Err(InterpreterError::EvaluationError(e))
+      if e == INNER_ITERATOR_FAILED && !nested =>
+    {
+      Ok(call(
+        "Table",
+        std::iter::once(body.clone())
+          .chain(iters.iter().cloned())
+          .collect(),
+      ))
+    }
+    other => other,
+  }
+}
+
+thread_local! {
+  /// The arguments of the inner `Table` of each running one with several
+  /// iterators.
+  static INNER_TABLES: std::cell::RefCell<Vec<Vec<Expr>>> =
+    const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// What ends the loops around an inner iterator that cannot run.
+const INNER_ITERATOR_FAILED: &str = "Table: inner iterator failed";
+
+/// Whether the `Table` of `body` with the first iterator `iter` (evaluated)
+/// is the inner one of a running `Table` with several iterators.
+fn is_nested_table(body: &Expr, iter: &Expr) -> bool {
+  inner_iterator(body, iter).is_some()
+}
+
+/// The iterator as written in the running `Table`.
+fn inner_iterator(body: &Expr, iter: &Expr) -> Option<Expr> {
+  let variable = |it: &Expr| match it {
+    Expr::List(items) if items.len() > 1 => Some(items[0].clone()),
+    _ => None,
+  };
+  INNER_TABLES.with(|t| {
+    let tables = t.borrow();
+    let inner = tables.last()?;
+    let written = inner.get(1)?;
+    (matches!((variable(written), variable(iter)), (Some(a), Some(b))
+      if crate::evaluator::expr_equal(&a, &b))
+      && crate::evaluator::expr_equal(inner.first()?, body))
+    .then(|| written.clone())
+  })
+}
+
+/// The first iterator of an inner `Table` has no bounds to run through for
+/// the values of the outer ones: wolframscript gives up on the whole `Table`,
+/// having tried four times and quoting the iterator as written.
+pub fn inner_table_failure(
+  body: &Expr,
+  iter: &Expr,
+) -> Option<InterpreterError> {
+  let written = inner_iterator(body, iter)?;
+  let message = crate::syntax::format_message_with_expr(
+    "Table::iterb: Iterator ",
+    &written,
+    " does not have appropriate bounds.",
   );
-  table_ast(&inner_body, &iters[0])
+  crate::emit_message(&message);
+  for _ in 1..4 {
+    if let Expr::List(items) = &written {
+      for bound in &items[1..] {
+        let _ = crate::evaluator::evaluate_expr_to_expr(bound);
+      }
+    }
+    crate::emit_message(&message);
+  }
+  Some(InterpreterError::EvaluationError(
+    INNER_ITERATOR_FAILED.to_string(),
+  ))
 }
 
 /// A count/bound value: an exact integer, or a real/rational truncated toward
@@ -151,9 +224,19 @@ pub fn table_evaluate_iterators(iters: &[Expr]) -> Vec<Expr> {
       }
       Expr::List(_) => iter.clone(),
       other if expr_references_any(other, &bound_vars) => other.clone(),
-      other => eval(other),
+      // An iterator is a list as it is written: one that only evaluates to
+      // a list (`Range[2]`) is reported as `::nliter`.
+      other => match eval(other) {
+        Expr::List(_) if !written_as_evaluated(other) => other.clone(),
+        value => value,
+      },
     })
     .collect()
+}
+
+/// Whether `e` asks to be evaluated where it stands (`Evaluate[…]`).
+fn written_as_evaluated(e: &Expr) -> bool {
+  matches!(e, Expr::FunctionCall { name, .. } if name == "Evaluate")
 }
 
 pub fn table_iterators_invalid(name: &str, iters: &[Expr]) -> Option<String> {
@@ -179,7 +262,65 @@ pub fn iterator_failure_reports(
   {
     return None;
   }
-  Some(if message.contains("::iterb:") { 4 } else { 1 })
+  let repeated = message.contains("::iterb:") || message.contains("::write:");
+  Some(if repeated { 4 } else { 1 })
+}
+
+/// Whether `var` can take the values of an iterator: a symbol, or a call
+/// whose head is not protected.
+pub(crate) fn is_iterator_variable(var: &Expr) -> bool {
+  match var {
+    Expr::Identifier(_) | Expr::Constant(_) | Expr::CurriedCall { .. } => true,
+    Expr::FunctionCall { name, .. } => {
+      !crate::evaluator::pattern_matching::is_symbol_protected(name)
+    }
+    _ => false,
+  }
+}
+
+/// What `name` reports about `var` in the place of an iterator's variable:
+/// a number or a string is a raw object, and the head of anything else is
+/// protected.
+pub(crate) fn iterator_variable_message(name: &str, var: &Expr) -> String {
+  if matches!(
+    var,
+    Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::BigFloat(..)
+      | Expr::String(_)
+  ) {
+    return crate::syntax::format_message_with_expr(
+      &format!("{name}::itraw: Raw object "),
+      var,
+      " cannot be used as an iterator.",
+    );
+  }
+  let head = match var {
+    Expr::BinaryOp { op, .. } => {
+      use crate::syntax::BinaryOperator as B;
+      match op {
+        B::Plus | B::Minus => "Plus",
+        B::Times | B::Divide => "Times",
+        B::Power => "Power",
+        B::And => "And",
+        B::Or => "Or",
+        B::StringJoin => "StringJoin",
+        B::Alternatives => "Alternatives",
+      }
+      .to_string()
+    }
+    Expr::UnaryOp {
+      op: crate::syntax::UnaryOperator::Minus,
+      ..
+    } => "Times".to_string(),
+    _ => crate::evaluator::pattern_matching::get_expr_head(var),
+  };
+  crate::syntax::format_message_with_expr(
+    &format!("{name}::write: Tag {head} in "),
+    var,
+    " is Protected.",
+  )
 }
 
 /// Like [`table_iterators_invalid`], with the position of the offending
@@ -304,6 +445,8 @@ fn table_iterator_failure_message(
     match iter {
       // A bare count `Table[expr, n]`: valid when it resolves.
       _ if !matches!(iter, Expr::List(_))
+        && (bound_vars.is_empty()
+          || !expr_references_any(iter, &bound_vars))
         && resolves_count(iter, &bound_vars) => {}
       Expr::List(items) => {
         if items.is_empty() || items.len() > 4 {
@@ -324,20 +467,15 @@ fn table_iterator_failure_message(
           continue;
         }
         // A number or string in the variable's place.
-        if matches!(
-          &items[0],
-          Expr::Integer(_)
-            | Expr::BigInteger(_)
-            | Expr::Real(_)
-            | Expr::BigFloat(..)
-            | Expr::String(_)
-        ) && matches!(name, "Table" | "Do")
-        {
-          return Some(crate::syntax::format_message_with_expr(
-            &format!("{name}::itraw: Raw object "),
-            &items[0],
-            " cannot be used as an iterator.",
-          ));
+        if matches!(name, "Table" | "Do") && !is_iterator_variable(&items[0]) {
+          let message = iterator_variable_message(name, &items[0]);
+          // (A protected head only counts once the bounds are known.)
+          let known = matches!(items[1], Expr::List(_))
+            || items[1..].iter().all(|b| resolves(b, &bound_vars));
+          if message.contains("::write: ") && !known {
+            return iterb(iter);
+          }
+          return Some(message);
         }
         // `{i, ...}`: items[0] is the iterator variable (introduced for later
         // iterators). The remaining entries must be a single list, or all
@@ -369,6 +507,10 @@ fn table_iterator_failure_message(
         if matches!(second, Expr::List(_))
           || iterable_array_parts(&second).is_some()
         {
+          // (A list is no first bound.)
+          if name == "Table" && items.len() > 2 {
+            return iterb(iter);
+          }
           continue;
         }
         // `Do` may run towards an infinite bound, but never from or towards
@@ -406,11 +548,12 @@ fn table_iterator_failure_message(
       }
       // A non-list, non-numeric iterator such as the `i` in `Table[i, i]`.
       _ => {
-        return Some(format!(
-          "{}::nliter: Nonlist iterator {} at position {} does not evaluate to a real numeric value.",
-          name,
-          expr_to_string(iter),
-          position
+        return Some(crate::syntax::format_message_slots(
+          &format!(
+            "{name}::nliter: Nonlist iterator {{}} at position {position} \
+             does not evaluate to a real numeric value."
+          ),
+          &[iter],
         ));
       }
     }
@@ -580,7 +723,7 @@ pub fn table_ast(
         };
         let mut results = Vec::new();
         for _ in 0..n {
-          let val = crate::evaluator::evaluate_value(body)?;
+          let val = crate::evaluator::evaluate_expr_to_expr(body)?;
           crate::evaluator::listable::push_list_element(&mut results, val);
         }
         return Ok(Expr::List(results.into()));
@@ -593,11 +736,7 @@ pub fn table_ast(
           // A non-symbol iterator (Table[i, {3, 1, 5}]) is a raw object that
           // cannot be used as an iterator: wolframscript emits Table::itraw
           // and returns the call unevaluated rather than raising an error.
-          crate::emit_message(&crate::syntax::format_message_with_expr(
-            "Table::itraw: Raw object ",
-            other,
-            " cannot be used as an iterator.",
-          ));
+          crate::emit_message(&iterator_variable_message("Table", other));
           return Ok(call("Table", vec![body.clone(), iter_spec.clone()]));
         }
       };
@@ -648,10 +787,10 @@ fn table_over_iterator(
     if substitute {
       let substituted =
         crate::syntax::substitute_variable(body, var_name, current);
-      crate::evaluator::evaluate_value(&substituted)
+      crate::evaluator::evaluate_expr_to_expr(&substituted)
     } else {
       bind_loop_var(var_name, current.clone());
-      crate::evaluator::evaluate_value(body)
+      crate::evaluator::evaluate_expr_to_expr(body)
     }
   };
 
@@ -828,7 +967,8 @@ fn table_over_iterator(
     for k in 0..count {
       // `min + k*step`: a machine-real step makes even the first value a
       // machine real (`{i, 1, 2, 1.}` starts at `1.`).
-      let current_expr = nth_iterator_value(&min_expr, &step_expr, k as usize)?;
+      let current_expr =
+        nth_iterator_value(&min_expr, &step_expr, max_num, k as usize)?;
       let val = eval_at(&current_expr)?;
       crate::evaluator::listable::push_list_element(&mut results, val);
     }
@@ -849,20 +989,21 @@ use crate::functions::math_ast::expr_to_rational;
 pub(crate) fn nth_iterator_value(
   min_expr: &Expr,
   step_expr: &Expr,
+  max: f64,
   k: usize,
 ) -> Result<Expr, InterpreterError> {
   // Machine reals: one fused multiply-add, as Wolfram computes it
   // (`{c, 0.1, 3.1, 0.1}` reaches 1.8, not 1.8000000000000003), an exact
-  // rational bound or step numericized first. A value that cancels to
-  // within the rounding error of `min` and `k*step` is zero: `{x, -1, 0,
-  // 0.01}` ends at `0.`, not at `2.0816681711721685*^-17` (whose `Sqrt[-x]`
-  // would turn complex), while `{t, 0.25, 0.95, 0.05}` still ends just past
-  // `max`, at `0.9500000000000001`.
+  // rational bound or step numericized first. An iterator that ends at zero
+  // ends there exactly: the last value of `{x, -1, 0, 0.01}` is `0.`, not
+  // `2.0816681711721685*^-17` (whose `Sqrt[-x]` would turn complex), while
+  // `{t, 0.25, 0.95, 0.05}` still ends just past `max`, at
+  // `0.9500000000000001`.
   let machine = super::utilities::numeric_expr_to_f64;
   if (matches!(min_expr, Expr::Real(_)) || matches!(step_expr, Expr::Real(_)))
     && let (Some(min), Some(step)) = (machine(min_expr), machine(step_expr))
   {
-    return Ok(Expr::Real(machine_iterator_value(min, step, k)));
+    return Ok(Expr::Real(machine_iterator_value(min, step, max, k)));
   }
   // Machine-size integers: `min + k*step` directly, without evaluating a
   // symbolic `Plus` per value (a million-step iterator with a real bound
@@ -890,14 +1031,23 @@ pub(crate) fn nth_iterator_value(
 
 /// The machine-real `k`-th iterator value `min + k*step`, shared by `Range`
 /// and the `Table`/`Do`/`Sum` iterators: one fused multiply-add, except that
-/// a value cancelling to within the rounding error of `min` and `k*step` is
-/// exactly zero, as in Wolfram (`Range[-1, 1, 0.1][[11]]` is `0.`, not
-/// `5.551115123125783*^-17`).
-pub(crate) fn machine_iterator_value(min: f64, step: f64, k: usize) -> f64 {
+/// the last value of a range up to zero is exactly zero (`Range[-1, 0, 0.01]`).
+/// A zero crossed on the way keeps its rounding error, as in Wolfram:
+/// `Range[-1, 1, 0.1][[11]]` is `5.551115123125783*^-17`.
+pub(crate) fn machine_iterator_value(
+  min: f64,
+  step: f64,
+  max: f64,
+  k: usize,
+) -> f64 {
   let k = k as f64;
   let val = k.mul_add(step, min);
   let rounding = f64::EPSILON * min.abs().max((k * step).abs());
-  if val.abs() <= rounding { 0.0 } else { val }
+  if val.abs() <= rounding && max.abs() <= rounding {
+    0.0
+  } else {
+    val
+  }
 }
 
 /// Number of steps from `min` to `max` implied by `ratio = (max - min) /
@@ -1003,6 +1153,18 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => false,
   }) {
     return Ok(range_bounds_failure(args));
+  }
+  // An infinite step leaves the range at its start.
+  if let [min, max, step] = args
+    && let (Some(lo), Some(hi), Some(step)) = (
+      try_eval_to_f64(min),
+      try_eval_to_f64(max),
+      crate::functions::math_ast::try_eval_to_f64_with_infinity(step),
+    )
+    && step.is_infinite()
+    && (hi - lo) * step.signum() >= 0.0
+  {
+    return Ok(Expr::List(vec![min.clone()].into()));
   }
   let numeric: Option<Vec<f64>> = args.iter().map(try_eval_to_f64).collect();
   if let Some(v) = numeric {
@@ -1304,7 +1466,7 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Reserving the elements can already exceed a MemoryConstrained budget.
   crate::evaluator::check_limits()?;
   for k in 0..count {
-    let mut val = machine_iterator_value(min, step, k);
+    let mut val = machine_iterator_value(min, step, max, k);
     if (step > 0.0 && val > max) || (step < 0.0 && val < max) {
       val = max;
     }
@@ -1367,10 +1529,32 @@ pub fn power_range_ast(
     }
     crate::functions::math_ast::try_eval_to_f64(e)
   };
+  // Symbolic bounds in a numeric proportion: the powers up to it, times the
+  // lower one.
+  if call_args.len() == 2
+    && !is_numeric_q(min)
+    && !matches!(min, Expr::List(_))
+    && let Ok(ratio) = eval(call1("Simplify", div2(max.clone(), min.clone())))
+    && real_value(&ratio).is_some_and(|r| r > 0.0)
+  {
+    let powers = [Expr::Integer(1), ratio];
+    let powers = power_range_ast(&powers, &powers)?;
+    let Expr::List(terms) = &powers else {
+      return range_message();
+    };
+    return terms
+      .iter()
+      .map(|t| eval(times2(t.clone(), min.clone())))
+      .collect::<Result<Vec<_>, _>>()
+      .map(|terms| Expr::List(terms.into()));
+  }
   // The bounds are real numbers of one sign; the factor any number.
   let (Some(lo), Some(hi)) = (real_value(min), real_value(max)) else {
     return range_message();
   };
+  if crate::functions::calculus_ast::is_infinity(&factor) && lo * hi > 0.0 {
+    return Ok(Expr::List(vec![min.clone()].into()));
+  }
   if !is_numeric_q(&factor)
     || lo == 0.0
     || hi == 0.0
@@ -1506,7 +1690,10 @@ pub fn constant_array_ast(
       // A concrete but invalid dimension (negative, non-integer, too large)
       // makes wolframscript emit `::ilsmn` and leave the call unevaluated; a
       // symbolic dimension yields a SymbolicZeros/OnesArray placeholder.
-      if crate::functions::predicate_ast::is_numeric_q(d) {
+      // (Nor is there a symbolic array of lists.)
+      if crate::functions::predicate_ast::is_numeric_q(d)
+        || matches!(elem, Expr::List(_))
+      {
         crate::emit_message(&crate::syntax::format_message_with_expr(
           "ConstantArray::ilsmn: Single or list of non-negative machine-sized integers expected at position 2 of ",
           &call("ConstantArray", vec![elem.clone(), dims.clone()]),
@@ -1679,11 +1866,11 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
       let mut done: i128 = 0;
       while n.is_none_or(|n| done < n) {
         done += 1;
-        match crate::evaluator::evaluate_expr_to_expr(body) {
-          Ok(_) => {}
+        match evaluate_do_body(body) {
+          Ok(None) => {}
           Err(InterpreterError::BreakSignal) => break,
           Err(InterpreterError::ContinueSignal) => {}
-          Err(InterpreterError::ReturnValue(val)) => return Ok(*val),
+          Ok(Some(val)) => return Ok(val),
           Err(e) => return Err(e),
         }
       }
@@ -1696,11 +1883,7 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
           // A non-symbol iterator (Do[body, {3, 1, 5}]) is a raw object that
           // cannot be used as an iterator: wolframscript emits Do::itraw and
           // returns the call unevaluated rather than raising an error.
-          crate::emit_message(&crate::syntax::format_message_with_expr(
-            "Do::itraw: Raw object ",
-            other,
-            " cannot be used as an iterator.",
-          ));
+          crate::emit_message(&iterator_variable_message("Do", other));
           return Ok(call("Do", vec![body.clone(), iter_spec.clone()]));
         }
       };
@@ -1731,12 +1914,12 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
             for ch in s.chars() {
               let cs = ch.encode_utf8(&mut buf).to_string();
               bind_loop_var(&var_name, Expr::String(cs));
-              match crate::evaluator::evaluate_expr_to_expr(body) {
-                Ok(_) => {}
+              match evaluate_do_body(body) {
+                Ok(None) => {}
                 Err(InterpreterError::BreakSignal) => break,
                 Err(InterpreterError::ContinueSignal) => {}
-                Err(InterpreterError::ReturnValue(val)) => {
-                  early_return = Some(*val);
+                Ok(Some(val)) => {
+                  early_return = Some(val);
                   break;
                 }
                 Err(e) => {
@@ -1776,12 +1959,12 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
             let mut error: Option<InterpreterError> = None;
             for item in list_items {
               bind_loop_var(&var_name, item.clone());
-              match crate::evaluator::evaluate_expr_to_expr(body) {
-                Ok(_) => {}
+              match evaluate_do_body(body) {
+                Ok(None) => {}
                 Err(InterpreterError::BreakSignal) => break,
                 Err(InterpreterError::ContinueSignal) => {}
-                Err(InterpreterError::ReturnValue(val)) => {
-                  early_return = Some(*val);
+                Ok(Some(val)) => {
+                  early_return = Some(val);
                   break;
                 }
                 Err(e) => {
@@ -1803,11 +1986,11 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
           for item in list_items {
             let substituted =
               crate::syntax::substitute_variable(body, &var_name, item);
-            match crate::evaluator::evaluate_expr_to_expr(&substituted) {
-              Ok(_) => {}
+            match evaluate_do_body(&substituted) {
+              Ok(None) => {}
               Err(InterpreterError::BreakSignal) => break,
               Err(InterpreterError::ContinueSignal) => {}
-              Err(InterpreterError::ReturnValue(val)) => return Ok(*val),
+              Ok(Some(val)) => return Ok(val),
               Err(e) => return Err(e),
             }
           }
@@ -1843,12 +2026,12 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
           |current| {
             let substituted =
               crate::syntax::substitute_variable(body, &var_name, &current);
-            match crate::evaluator::evaluate_expr_to_expr(&substituted) {
-              Ok(_) => Ok(true),
+            match evaluate_do_body(&substituted) {
+              Ok(None) => Ok(true),
               Err(InterpreterError::BreakSignal) => Ok(false),
               Err(InterpreterError::ContinueSignal) => Ok(true),
-              Err(InterpreterError::ReturnValue(val)) => {
-                early_return = Some(*val);
+              Ok(Some(val)) => {
+                early_return = Some(val);
                 Ok(false)
               }
               Err(e) => Err(e),
@@ -1873,12 +2056,12 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
             e.borrow_mut_own_value(&var_name)
               .insert(var_name.clone(), crate::StoredValue::ExprVal(current));
           });
-          match crate::evaluator::evaluate_expr_to_expr(body) {
-            Ok(_) => Ok(true),
+          match evaluate_do_body(body) {
+            Ok(None) => Ok(true),
             Err(InterpreterError::BreakSignal) => Ok(false),
             Err(InterpreterError::ContinueSignal) => Ok(true),
-            Err(InterpreterError::ReturnValue(val)) => {
-              early_return = Some(*val);
+            Ok(Some(val)) => {
+              early_return = Some(val);
               Ok(false)
             }
             Err(e) => Err(e),
@@ -1905,14 +2088,22 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// One pass through the body of a `Do`: the value of a `Return` that ends it.
+fn evaluate_do_body(body: &Expr) -> Result<Option<Expr>, InterpreterError> {
+  let value = crate::evaluator::evaluate_expr_to_expr(body)?;
+  Ok(
+    crate::evaluator::is_literal_return(&value)
+      .then(|| crate::evaluator::take_return(value)),
+  )
+}
+
 /// Multi-iterator Do: `Do[body, iter1, iter2, ...]`.
 ///
 /// In Wolfram, a multi-iterator `Do` is a single construct: `Break[]` and
 /// `Return[]` exit the entire `Do`, not just the innermost iterator. We
 /// implement this by recursing over the iterator list, evaluating `body`
-/// at the innermost level. The recursion is performed on a special inner
-/// helper that does NOT catch `Break`/`Return`; only this outer wrapper
-/// catches them so they propagate through all levels.
+/// at the innermost level. The inner helper does not catch `Break` (which a
+/// `Return` ends the loops by as well); only this outer wrapper does.
 pub fn do_multi_ast(
   body: &Expr,
   iter_specs: &[Expr],
@@ -1938,10 +2129,19 @@ pub fn do_multi_ast(
       ));
     }
   }
-  match do_multi_inner(body, iter_specs) {
-    Ok(()) => Ok(null_expr()),
-    Err(InterpreterError::BreakSignal) => Ok(null_expr()),
-    Err(InterpreterError::ReturnValue(val)) => Ok(*val),
+  let mut returned = None;
+  match do_multi_inner(body, iter_specs, false, &mut returned) {
+    Err(InterpreterError::EvaluationError(e)) if e == INNER_ITERATOR_FAILED => {
+      Ok(call(
+        "Do",
+        std::iter::once(body.clone())
+          .chain(iter_specs.iter().cloned())
+          .collect(),
+      ))
+    }
+    Ok(()) | Err(InterpreterError::BreakSignal) => {
+      Ok(returned.unwrap_or_else(null_expr))
+    }
     Err(e) => Err(e),
   }
 }
@@ -1949,18 +2149,61 @@ pub fn do_multi_ast(
 fn do_multi_inner(
   body: &Expr,
   iter_specs: &[Expr],
+  inner: bool,
+  returned: &mut Option<Expr>,
 ) -> Result<(), InterpreterError> {
   if iter_specs.is_empty() {
-    // Evaluate body; let Break/Return/Continue propagate up.
-    match crate::evaluator::evaluate_expr_to_expr(body) {
-      Ok(_) => Ok(()),
+    match evaluate_do_body(body) {
+      Ok(None) => Ok(()),
+      Ok(value) => {
+        *returned = value;
+        Err(InterpreterError::BreakSignal)
+      }
       Err(InterpreterError::ContinueSignal) => Ok(()),
       Err(e) => Err(e),
     }
   } else {
     let iter_spec = &iter_specs[0];
     let rest = &iter_specs[1..];
-    iterate_spec(iter_spec, &mut |_| do_multi_inner(body, rest))
+    let mut ran = false;
+    let iterated = iterate_spec(iter_spec, &mut |_| {
+      ran = true;
+      do_multi_inner(body, rest, true, returned)
+    });
+    // Bounds that are no numbers for the values of the outer iterators fail
+    // the whole loop, on each of four attempts.
+    if inner
+      && !ran
+      && let Expr::List(items) = iter_spec
+      && let Some(bounds) = match items.len() {
+        0 => None,
+        1 => Some(&items[..]),
+        _ => Some(&items[1..]),
+      }
+      && bounds.iter().any(|bound| {
+        crate::evaluator::evaluate_expr_to_expr(bound).is_ok_and(|b| {
+          !matches!(b, Expr::List(_))
+            && iterable_array_parts(&b).is_none()
+            && crate::functions::math_ast::try_eval_to_f64_with_infinity(&b)
+              .is_none()
+        })
+      })
+      && !(items.len() > 2
+        && symbolic_count_definite(&items[1], &items[2], items.get(3)))
+    {
+      let message = crate::syntax::format_message_with_expr(
+        "Do::iterb: Iterator ",
+        iter_spec,
+        " does not have appropriate bounds.",
+      );
+      for _ in 0..4 {
+        crate::emit_message(&message);
+      }
+      return Err(InterpreterError::EvaluationError(
+        INNER_ITERATOR_FAILED.to_string(),
+      ));
+    }
+    iterated
   }
 }
 
@@ -2287,12 +2530,7 @@ pub fn array_multi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               crate::syntax::substitute_variables(body, &bindings);
             crate::evaluator::evaluate_expr_to_expr(&substituted)
           }
-          _ => {
-            // Fall back to invoking the function via the standard call form
-            // (e.g. Composition, named symbols stored as values, …).
-            let func_str = expr_to_string(func);
-            crate::evaluator::evaluate_function_call_ast(&func_str, &index_args)
-          }
+          _ => crate::evaluator::apply_curried_call(func, &index_args),
         }
       }
     } else {
@@ -2579,9 +2817,12 @@ fn expand_band_rules(data: &Expr, dims: &[usize]) -> Option<Expr> {
       && name == "Band"
       && !args.is_empty()
     {
-      let start = list_of_positive_ints(&args[0], dims.len())?;
-      let end: Vec<usize> = if args.len() >= 2 {
-        list_of_positive_ints(&args[1], dims.len())?
+      let start = list_of_positive_ints(&args[0], dims)?;
+      let named_end = args.get(1).is_some_and(
+        |e| !matches!(e, Expr::Identifier(name) if name == "Automatic"),
+      );
+      let end: Vec<usize> = if named_end {
+        list_of_positive_ints(&args[1], dims)?
           .into_iter()
           .enumerate()
           .map(|(i, v)| v.min(dims[i]))
@@ -2613,7 +2854,7 @@ fn expand_band_rules(data: &Expr, dims: &[usize]) -> Option<Expr> {
             v,
           ));
         };
-        let explicit_end = args.len() >= 2;
+        let explicit_end = named_end;
         let single = matches!(blocks.as_slice(), [(_, b)] if std::ptr::eq(*b, replacement.as_ref()));
         if single {
           let (shape, block) = &blocks[0];
@@ -2717,6 +2958,27 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           }
           _ => None,
         };
+      if let Some(vals) = per_position_value
+        && vals.len() > steps_possible
+      {
+        let ints = |v: &[usize]| {
+          Expr::List(v.iter().map(|&x| Expr::Integer(x as i128)).collect())
+        };
+        let band = call(
+          "Band",
+          vec![ints(&start), ints(&end), ints(&vec![1; start.len()])],
+        );
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "SparseArray::bndtr: There are insufficient positions available in \
+           the {} to fit all the values {} so some of the values will be \
+           omitted in the specification {}.",
+          &[
+            &band,
+            replacement,
+            &rule_expr(band.clone(), replacement.as_ref().clone()),
+          ],
+        ));
+      }
       let steps_possible = match per_position_value {
         Some(vals) => steps_possible.min(vals.len()),
         None => steps_possible,
@@ -3282,7 +3544,10 @@ fn band_candidates(
   // the two indices. One that reads data (`w[[i]] == S`) or calls a
   // function would be evaluated with symbolic indices and come back with
   // no solutions, silently dropping positions that do match.
-  if !is_index_arithmetic(cond, &[a, b]) {
+  // (A condition on `a` alone says nothing of `b`.)
+  if !is_index_arithmetic(cond, &[a, b])
+    || !crate::syntax::mentions_symbol(cond, b)
+  {
     return None;
   }
   let solved = {
@@ -3423,14 +3688,16 @@ fn expr_contains_pattern(expr: &Expr) -> bool {
   crate::evaluator::pattern_matching::contains_pattern(expr)
 }
 
-fn list_of_positive_ints(e: &Expr, rank: usize) -> Option<Vec<usize>> {
+fn list_of_positive_ints(e: &Expr, dims: &[usize]) -> Option<Vec<usize>> {
   let Expr::List(items) = e else { return None };
-  if items.len() != rank {
+  if items.len() != dims.len() {
     return None;
   }
-  let mut out = Vec::with_capacity(rank);
-  for it in items {
+  let mut out = Vec::with_capacity(dims.len());
+  for (it, dim) in items.iter().zip(dims) {
     let n = expr_to_i128(it)?;
+    // A negative index counts from the end.
+    let n = if n < 0 { n + *dim as i128 + 1 } else { n };
     if n < 1 {
       return None;
     }
@@ -3688,6 +3955,15 @@ pub fn sparse_array_normalize_ast(
   if args.is_empty() || args.len() > 3 {
     return Ok(unevaluated("SparseArray", args));
   }
+  // Values outside of the array make no array.
+  if args.len() >= 2
+    && crate::evaluator::dispatch::list_operations::sparse_array_misplaced_rule(
+      &args[0], &args[1],
+    )
+    .is_some()
+  {
+    return Ok(unevaluated("SparseArray", args));
+  }
 
   // No rules with explicit dimensions: the empty array is built directly,
   // never as a dense list (`SparseArray[{}, {8192, 8192}]`).
@@ -3705,6 +3981,27 @@ pub fn sparse_array_normalize_ast(
         &[],
       ),
     );
+  }
+
+  // `{} -> v` gives the value of the array of no dimensions.
+  {
+    let no_positions = |e: &Expr| match e {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::List(k) if k.is_empty()) => {
+        Some(replacement.as_ref().clone())
+      }
+      _ => None,
+    };
+    let value = match args {
+      [Expr::List(rules)] if rules.len() == 1 => no_positions(&rules[0]),
+      [rule] | [rule, Expr::Integer(_)] => no_positions(rule),
+      _ => None,
+    };
+    if let Some(value) = value {
+      return Ok(value);
+    }
   }
 
   // `{} -> v` names no positions: no rules at all.
@@ -3875,10 +4172,11 @@ pub fn sparse_array_normalize_ast(
   // the same position appears more than once, the *first* rule wins — this
   // matches wolframscript:
   //   Normal[SparseArray[{1 -> 5, 1 -> 9}, 3]] == {5, 0, 0}
-  // BTreeMap gives us deterministic lexicographic ordering.
+  // The rules of a row keep the order they are given in.
   let default_str = expr_to_string(&default);
-  let mut dedup: std::collections::BTreeMap<Vec<i128>, Expr> =
-    std::collections::BTreeMap::new();
+  let mut seen: std::collections::HashSet<Vec<i128>> =
+    std::collections::HashSet::new();
+  let mut sorted: Vec<(Vec<i128>, Expr)> = Vec::new();
   for (pos, val) in parsed_rules {
     if pos.len() != dims.len() {
       continue;
@@ -3893,7 +4191,16 @@ pub fn sparse_array_normalize_ast(
     if expr_to_string(&val) == default_str {
       continue;
     }
-    dedup.entry(pos).or_insert(val);
+    if seen.insert(pos.clone()) {
+      sorted.push((pos, val));
+    }
+  }
+  if matches!(args.first(), Some(Expr::FunctionCall { name, .. })
+    if name == "SparseArray")
+  {
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+  } else if dims.len() > 1 {
+    sorted.sort_by_key(|(pos, _)| pos[0]);
   }
 
   // Build the CSR-style fourth argument that wolframscript exposes for
@@ -3901,7 +4208,6 @@ pub fn sparse_array_normalize_ast(
   //   {1, {row_ptr, inner_positions}, values}
   // where `row_ptr` groups entries by their first coordinate and
   // `inner_positions` lists the remaining coordinates for each entry.
-  let sorted: Vec<(Vec<i128>, Expr)> = dedup.into_iter().collect();
   let dims_expr =
     Expr::List(dims.iter().map(|&n| Expr::Integer(n as i128)).collect());
   let rank = dims.len();
@@ -4341,10 +4647,36 @@ fn map_single_sparse_array(head: &str, args: &[Expr]) -> Option<Expr> {
 /// densified, or when a dense list is involved.
 pub fn try_sparse_array_arithmetic(head: &str, args: &[Expr]) -> Option<Expr> {
   let is_sparse = |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "SparseArray");
-  if !args.iter().any(is_sparse)
-    || args.iter().any(|a| matches!(a, Expr::List(_)))
-  {
+  if !args.iter().any(is_sparse) {
     return None;
+  }
+  if args.iter().any(|a| matches!(a, Expr::List(_))) {
+    // Lists of other lengths are combined as lists, in vain.
+    let lengths: Vec<usize> = args
+      .iter()
+      .filter_map(|a| match a {
+        Expr::List(items) => Some(items.len()),
+        sparse if is_sparse(sparse) => match densify_sparse_array(sparse)? {
+          Expr::List(ref rows) => Some(rows.len()),
+          _ => None,
+        },
+        _ => None,
+      })
+      .collect();
+    if lengths.iter().all(|l| *l == lengths[0]) {
+      return None;
+    }
+    let dense: Vec<Expr> = args
+      .iter()
+      .map(|a| {
+        if is_sparse(a) {
+          densify_sparse_array(a)
+        } else {
+          Some(a.clone())
+        }
+      })
+      .collect::<Option<_>>()?;
+    return crate::evaluator::evaluate_function_call_ast(head, &dense).ok();
   }
 
   if let Some(mapped) = map_single_sparse_array(head, args) {
@@ -4362,6 +4694,22 @@ pub fn try_sparse_array_arithmetic(head: &str, args: &[Expr]) -> Option<Expr> {
     } else {
       dense_args.push(None);
       background_args.push(a.clone());
+    }
+  }
+
+  // Arrays of different dimensions do not combine.
+  if matches!(head, "Plus" | "Times") {
+    let mut shapes = dense_args.iter().flatten().filter_map(nested_list_dims);
+    if let Some(first) = shapes.next()
+      && shapes.any(|dims| !crate::evaluator::expr_equal(&dims, &first))
+    {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Thread::tdlen: Objects of unequal length in {} cannot be combined.",
+        &[&call(head, args.to_vec())],
+      ));
+      let mut sorted = args.to_vec();
+      sorted.sort_by(crate::functions::list_helpers_ast::canonical_cmp);
+      return Some(call(head, sorted));
     }
   }
 
@@ -4936,6 +5284,74 @@ pub fn distance_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     return Ok(Expr::List(rows.into()));
   }
+  // Strings and truth values among numbers differ or do not: next to each
+  // other they are 0 and 1 apart.
+  let nominal = |e: &Expr| {
+    matches!(e, Expr::String(_))
+      || matches!(e, Expr::Identifier(s) if s == "True" || s == "False")
+  };
+  let has_nominal = |e: &Expr| match e {
+    Expr::List(v) => v.iter().any(nominal),
+    e => nominal(e),
+  };
+  let all_items = || us.iter().chain(vs.iter().flatten());
+  let has_number = all_items().any(|e| match e {
+    Expr::List(v) => v.iter().any(|e| !nominal(e)),
+    e => !nominal(e),
+  });
+  let truth =
+    |e: &Expr| matches!(e, Expr::Identifier(s) if s == "True" || s == "False");
+  let single_truths = all_items().all(truth);
+  if dist_fn.is_none()
+    && (has_number || single_truths)
+    && all_items().any(has_nominal)
+  {
+    let width = all_items()
+      .map(|e| if let Expr::List(v) = e { v.len() } else { 0 })
+      .min()
+      .unwrap_or(0);
+    let measured = (0..width).any(|k| {
+      all_items().all(|e| matches!(e, Expr::List(v) if !nominal(&v[k])))
+    });
+    let gap = |a: &Expr, b: &Expr| {
+      if nominal(a) || nominal(b) {
+        let differ = !crate::evaluator::pattern_matching::expr_equal(a, b);
+        Expr::Integer(i128::from(differ))
+      } else {
+        minus2(a.clone(), b.clone())
+      }
+    };
+    let entry = |a: &Expr, b: &Expr| {
+      let gaps = match (a, b) {
+        (Expr::List(a), Expr::List(b)) if a.len() == b.len() => {
+          a.iter().zip(b).map(|(a, b)| gap(a, b)).collect()
+        }
+        _ => vec![gap(a, b)],
+      };
+      let gaps = gaps
+        .iter()
+        .map(crate::evaluator::evaluate_expr_to_expr)
+        .collect::<Result<Vec<_>, _>>()?;
+      // With no numbers to measure the differences are counted.
+      let head = if measured { "Norm" } else { "Total" };
+      crate::evaluator::evaluate_function_call_ast(
+        head,
+        &[Expr::List(gaps.into())],
+      )
+    };
+    let rows = us
+      .iter()
+      .map(|u| {
+        vs.as_ref()
+          .unwrap_or(&us)
+          .iter()
+          .map(|v| entry(u, v))
+          .collect::<Result<Vec<_>, _>>()
+          .map(|r| Expr::List(r.into()))
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+    return Ok(Expr::List(rows.into()));
+  }
   let dist_fn = if let Some(f) = dist_fn {
     f
   } else {
@@ -5028,6 +5444,13 @@ fn default_distance_function(items: &[&Expr]) -> &'static str {
     } else {
       "HammingDistance"
     };
+  }
+  let truths = lists.iter().all(|l| {
+    l.iter()
+      .all(|e| matches!(e, Expr::Identifier(s) if s == "True" || s == "False"))
+  });
+  if truths && !ragged {
+    return "JaccardDissimilarity";
   }
   let all_numeric = lists.iter().all(|l| {
     l.iter()
