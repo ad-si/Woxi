@@ -18493,3 +18493,8 @@ Found with seed 1168:
 - `Integrate[1/(Sqrt[-1 + x^2]*Sqrt[8 - 4*x^2]), x]` is over the root of the product.
 - `MusicDuration[1/8, {14, 17}]` is refused with `MusicDuration::pvinv2`.
 - Quotients of polynomials in `FullSimplify` keep the expanded form where the nested one is as long.
+
+`Sqrt[1/(3 (1 + Sqrt[5]))]` stays one radical in Woxi; WL gives the
+reciprocal radical `1/Sqrt[3*(1 + Sqrt[5])]`, as it does for
+`Sqrt[4/(3 (1 + Sqrt[5]))]` (`2/Sqrt[3*(1 + Sqrt[5])]`). The collection of a
+product's numbers by total exponent catches a unit coefficient first.
