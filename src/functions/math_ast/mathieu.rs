@@ -544,6 +544,10 @@ fn mathieu_characteristic_ast(name: &str, sine: bool, args: &[Expr]) -> Expr {
   let (Expr::Integer(r), Some(q)) = (&args[0], try_real_f64(&args[1])) else {
     return unevaluated(name, args);
   };
+  // The order counts by its size.
+  let Some(r) = &r.checked_abs() else {
+    return unevaluated(name, args);
+  };
   // Only machine-precision `q` is evaluated numerically; exact `q` stays
   // symbolic, except for the trivial q = 0 where a_r = r² (b_r likewise).
   if matches!(args[1], Expr::Integer(0)) && *r >= i128::from(sine) {

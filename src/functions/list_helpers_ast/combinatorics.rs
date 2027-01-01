@@ -95,9 +95,12 @@ pub fn permutations_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Some(e) => nonneg(e).map(|n| (0..=n.min(len)).collect()),
   };
   let Some(sizes) = sizes else {
-    crate::emit_message(&format!(
-      "Permutations::nninfseq: Position 2 of {} must be All, Infinity, nmax, {{nmin}}, {{nmin, nmax}} or {{nmin, nmax, dn}}, where nmin is a non-negative integer, nmax is a non-negative integer or Infinity, and dn is a nonzero integer.",
-      show(&original())
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Permutations::nninfseq: Position 2 of ",
+      &original(),
+      " must be All, Infinity, nmax, {nmin}, {nmin, nmax} or {nmin, nmax, \
+       dn}, where nmin is a non-negative integer, nmax is a non-negative \
+       integer or Infinity, and dn is a nonzero integer.",
     ));
     return Ok(original());
   };
@@ -576,9 +579,12 @@ pub fn subsets_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Some(e) => nonneg(e).map(|n| (0..=n.min(len)).collect()),
   };
   let Some(sizes) = sizes else {
-    crate::emit_message(&format!(
-      "Subsets::nninfseq: Position 2 of {} must be All, Infinity, nmax, {{nmin}}, {{nmin, nmax}} or {{nmin, nmax, dn}}, where nmin is a non-negative integer, nmax is a non-negative integer or Infinity, and dn is a nonzero integer.",
-      show(&original())
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Subsets::nninfseq: Position 2 of ",
+      &original(),
+      " must be All, Infinity, nmax, {nmin}, {nmin, nmax} or {nmin, nmax, \
+       dn}, where nmin is a non-negative integer, nmax is a non-negative \
+       integer or Infinity, and dn is a nonzero integer.",
     ));
     return Ok(original());
   };
@@ -691,9 +697,11 @@ pub fn subsets_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }),
     };
     let Some(parsed) = parsed else {
-      crate::emit_message(&format!(
-        "Subsets::seq: Position 3 of {} must be All, None, m, {{m}}, {{m, n}} or {{m, n, s}}, where m and n are integers, and s is a nonzero integer.",
-        show(&original())
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Subsets::seq: Position 3 of ",
+        &original(),
+        " must be All, None, m, {m}, {m, n} or {m, n, s}, where m and n are \
+         integers and s is a nonzero integer.",
       ));
       return Ok(original());
     };
@@ -728,8 +736,15 @@ pub fn subsets_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           i += s;
         }
         if clipped {
+          // (A single count from the end runs up to the last one.)
+          let last = if matches!(take, Expr::List(_)) || m >= 0 {
+            n
+          } else {
+            total
+          };
           let spec_display = Expr::List(
-            vec![Expr::Integer(m), Expr::Integer(n), Expr::Integer(s)].into(),
+            vec![Expr::Integer(m), Expr::Integer(last), Expr::Integer(s)]
+              .into(),
           );
           let two_arg = call("Subsets", vec![args[0].clone(), args[1].clone()]);
           crate::emit_message(&format!(
@@ -968,7 +983,7 @@ fn parse_grouping_ops(arg: &Expr) -> Option<Vec<GroupingOp>> {
   match arg {
     // Plain integer k -> single anonymous arity-k operator.
     // An arity past usize saturates: no grouping has that many children.
-    Expr::Integer(k) if *k >= 2 => Some(vec![GroupingOp {
+    Expr::Integer(k) if *k >= 1 => Some(vec![GroupingOp {
       head: None,
       arity: usize::try_from(*k).unwrap_or(usize::MAX),
     }]),
@@ -986,9 +1001,15 @@ fn parse_grouping_ops(arg: &Expr) -> Option<Vec<GroupingOp>> {
           replacement,
         } = it
         {
-          ops.push(parse_single_rule(pattern, replacement)?);
+          let op = parse_single_rule(pattern, replacement)?;
+          // (The same operator twice makes nothing new.)
+          if !ops.iter().any(|known: &GroupingOp| {
+            known.head == op.head && known.arity == op.arity
+          }) {
+            ops.push(op);
+          }
         } else {
-          return None;
+          ops.extend(parse_grouping_ops(it)?);
         }
       }
       Some(ops)
@@ -1003,7 +1024,7 @@ fn parse_single_rule(pattern: &Expr, replacement: &Expr) -> Option<GroupingOp> {
     _ => return None,
   };
   let arity = match replacement {
-    Expr::Integer(k) if *k >= 2 => usize::try_from(*k).unwrap_or(usize::MAX),
+    Expr::Integer(k) if *k >= 1 => usize::try_from(*k).unwrap_or(usize::MAX),
     _ => return None,
   };
   Some(GroupingOp {
@@ -1015,13 +1036,57 @@ fn parse_single_rule(pattern: &Expr, replacement: &Expr) -> Option<GroupingOp> {
 /// Groupings[n, k], Groupings[list, k], Groupings[list, f -> k],
 /// Groupings[list, {f -> k, ...}].
 pub fn groupings_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.len() != 2 {
-    return Err(InterpreterError::EvaluationError(
-      "Groupings expects 2 arguments".into(),
-    ));
+  if args.len() < 2 {
+    return Ok(unevaluated("Groupings", args));
   }
 
+  if matches!(&args[1], Expr::List(ops) if ops.is_empty())
+    && matches!(&args[0], Expr::List(items) if items.len() > 1)
+  {
+    return Ok(Expr::List(Vec::new().into()));
+  }
   let Some(ops) = parse_grouping_ops(&args[1]) else {
+    let message = match &args[1] {
+      Expr::Identifier(_) | Expr::FunctionCall { .. } => {
+        "arity: Invalid arity specification {}."
+      }
+      e if crate::functions::math_ast::is_number_literal(e) => {
+        "arity: Invalid arity specification {}."
+      }
+      Expr::Rule { replacement, .. }
+        if !matches!(replacement.as_ref(), Expr::List(_)) =>
+      {
+        "arity: Invalid arity specification {}."
+      }
+      // The first rule of a list that is none is named on its own.
+      Expr::List(rules)
+        if let Some(bad) = rules.iter().find(|r| match r {
+          Expr::Rule {
+            pattern,
+            replacement,
+          } => {
+            !matches!(replacement.as_ref(), Expr::List(_))
+              && parse_single_rule(pattern, replacement).is_none()
+          }
+          other => {
+            !matches!(other, Expr::List(_))
+              && parse_grouping_ops(other).is_none()
+          }
+        }) =>
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "Groupings::arity: Invalid arity specification {}.",
+          &[bad],
+        ));
+        return Ok(unevaluated("Groupings", args));
+      }
+      Expr::List(_) => "arities: Invalid list of arity specifications {}.",
+      _ => return Ok(unevaluated("Groupings", args)),
+    };
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!("Groupings::{message}"),
+      &[&args[1]],
+    ));
     return Ok(unevaluated("Groupings", args));
   };
 
@@ -1029,9 +1094,23 @@ pub fn groupings_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::Integer(n) if *n >= 1 => (1..=*n).map(Expr::Integer).collect(),
     Expr::List(items) => items.to_vec(),
     _ => {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Groupings::ilst: Argument 1 of ",
+        &unevaluated("Groupings", args),
+        " is expected to be a non-negative integer, a list or a list of lists.",
+      ));
       return Ok(unevaluated("Groupings", args));
     }
   };
+
+  if elements.is_empty() {
+    return Ok(Expr::List(vec![].into()));
+  }
+
+  // An operator of one argument may stand around any part.
+  if ops.iter().any(|op| op.arity == 1) {
+    return Ok(Expr::List(groupings_multi(&elements, &ops).into()));
+  }
 
   // Single anonymous arity: use the existing optimized path so the
   // canonical output of `Groupings[list, k]` is byte-identical.
@@ -1082,11 +1161,20 @@ fn rewrap_lists(expr: &Expr, head: &str) -> Expr {
 /// regardless of the order rules were written in.
 fn groupings_multi(elements: &[Expr], ops: &[GroupingOp]) -> Vec<Expr> {
   let n = elements.len();
+  let with_unary = |tree: Expr| {
+    let wrapped: Vec<Expr> = ops
+      .iter()
+      .filter(|op| op.arity == 1)
+      .map(|op| op.wrap(vec![tree.clone()]))
+      .collect();
+    std::iter::once(tree).chain(wrapped)
+  };
   if n == 1 {
-    return vec![elements[0].clone()];
+    return with_unary(elements[0].clone()).collect();
   }
 
-  let mut sorted_ops: Vec<&GroupingOp> = ops.iter().collect();
+  let mut sorted_ops: Vec<&GroupingOp> =
+    ops.iter().filter(|op| op.arity > 1).collect();
   sorted_ops.sort_by_key(|op| std::cmp::Reverse(op.arity));
 
   let mut results = Vec::new();
@@ -1095,7 +1183,7 @@ fn groupings_multi(elements: &[Expr], ops: &[GroupingOp]) -> Vec<Expr> {
       continue;
     }
     let op_trees = groupings_op_at_root(elements, op, ops);
-    results.extend(op_trees);
+    results.extend(op_trees.into_iter().flat_map(with_unary));
   }
   results
 }
@@ -1200,6 +1288,27 @@ fn build_trees_for_composition(
       }
     }
     acc = next;
+  }
+  // Unary operators make several trees of one leaf: those with the choices
+  // of the children being the same up to order stand together.
+  if all_ops.iter().any(|op| op.arity == 1) {
+    let sizes: Vec<usize> = child_groupings.iter().map(Vec::len).collect();
+    let choice_key = |mut index: usize| {
+      let mut choices = vec![0; sizes.len()];
+      for (slot, size) in choices.iter_mut().zip(&sizes).rev() {
+        *slot = index % size;
+        index /= size;
+      }
+      choices.sort_unstable();
+      choices
+    };
+    let mut keyed: Vec<(Vec<usize>, Vec<Expr>)> = acc
+      .into_iter()
+      .enumerate()
+      .map(|(i, kids)| (choice_key(i), kids))
+      .collect();
+    keyed.sort_by(|a, b| a.0.cmp(&b.0));
+    acc = keyed.into_iter().map(|(_, kids)| kids).collect();
   }
   acc.into_iter().map(|kids| op.wrap(kids)).collect()
 }
