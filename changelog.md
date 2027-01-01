@@ -2,6 +2,22 @@
 
 # Unreleased
 
+- A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
+    drawn as a clean stroke, where it used to be cut up by the facets of the
+    surface into short pieces with visible seams and notches. (#4371)
+- In `Graphics3D`, the outline edges of an opaque `Polygon` are drawn over a
+    face in front of them only where it lies within about 1 % of the box
+    diagonal, as in the Wolfram front end. They used to reach as far as a
+    `Line` does (1.5 %), so dashes of the far sheet's edges showed through
+    the near sheet of a thin shell.
+- `Graphics3D` scenes built from stacks of touching `Cylinder` disks render
+    several times faster: end disks pressed against another opaque cylinder
+    are no longer drawn, and facets that only touch a cylinder are no longer
+    clipped against it.
+- `PadeApproximant` evaluates at orders where several approximants coincide
+    (`PadeApproximant[Cos[x], {x, 0, {3, 3}}]`), for symbolic coefficients
+    and about logarithmic singularities. `Series` expands `BesselY` and
+    `BesselK` of integer order about 0, which used to run very long.
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)
@@ -302,6 +318,14 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Woxi Studio: the card behind a stored checkbox output is as wide as its
+    text. Long labels used to run past the right edge and were cut off.
+- Woxi Studio: a `Trigger` control draws the `"FasterSlowerButtons"` named
+    in its `AppearanceElements`, which double or halve the speed of the
+    animation. A `DefaultDuration` or a range that follows another control
+    (`{t, 0, tmax, 0.01, Trigger, DefaultDuration -> tmax}`) sets its pace
+    at any moment instead of being ignored, and an exactly stepped
+    `Trigger` binds only the values of its step grid at any pace.
 - A fixed-width `Pane` breaks the labels of plate-less buttons
     (`Appearance -> None`) and the content of a `Tooltip` at its width, also
     inside a `Panel` or `Framed` and next to an `ItemSize` wider than the

@@ -192,6 +192,21 @@ pub fn caputo_d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
       }
     }
+    // A whole order differentiates: p (p - 1) … (p - α + 1) var^(p - α).
+    if whole_power.is_none()
+      && let Expr::Integer(n) = order
+      && *n > 0
+    {
+      let mut factors = vec![coefficient];
+      factors
+        .extend((0..*n).map(|j| plus(vec![Expr::Integer(-j), power.clone()])));
+      factors.push(pow2(
+        Expr::Identifier(var.clone()),
+        plus(vec![Expr::Integer(-n), power]),
+      ));
+      terms.push(crate::evaluator::evaluate_expr_to_expr(&times(factors))?);
+      continue;
+    }
     // Gamma[p + 1] / Gamma[p - α + 1] * var^(p - α).
     let plus = |a: Expr, b: Expr| plus(vec![a, b]);
     let shifted = eval_call(

@@ -27,6 +27,20 @@ jobs:
       - name: Setup Pages
         uses: actions/configure-pages@v6
 
+      # The release builds of the library (fat LTO, one codegen unit) need
+      # more memory than the runner has, which then shuts down mid-build
+      # ("The runner has received a shutdown signal"). Give it swap to spill
+      # into.
+      - name: Enlarge swap
+        run: |
+          sudo swapoff -a
+          sudo rm -f /mnt/swapfile /swapfile
+          sudo fallocate -l 16G /mnt/swapfile
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon /mnt/swapfile
+          free -h
+
       - name: Cache WASM build output
         id: wasm-cache
         uses: actions/cache@v6
