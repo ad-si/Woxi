@@ -358,6 +358,10 @@
     black outline of its surfaces. 3D axes follow the `FontFamily` of
     `TicksStyle`, `AxesStyle` and `LabelStyle`, and a `Grid` cell the
     `ItemSize` of its own `Item`.
+- In `Graphics3D`, where two translucent faces lie in one plane, the one
+    given later blends on top only when it is wound toward the viewer, as in
+    Wolfram. It always used to, which gave the faces shared by nested
+    translucent solids the wrong tint.
 
 # 2026-12-07 - 0.5.0
 
