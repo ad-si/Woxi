@@ -253,6 +253,9 @@ pub fn transfer_function_model_ast(
   let Expr::Identifier(var) = &args[1] else {
     return Ok(unevaluated("TransferFunctionModel", args));
   };
+  if let Some(model) = crate::functions::state_space::transfer_function(args) {
+    return Ok(model);
+  }
   // Already in normal form.
   if normal_form(&args[0]).is_some() {
     return Ok(unevaluated("TransferFunctionModel", args));
@@ -1235,6 +1238,9 @@ pub fn output_response_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if !(2..=3).contains(&args.len()) {
     return unevaluated_call();
   }
+  if let Some(y) = crate::functions::state_space::response(args, true) {
+    return Ok(y);
+  }
   let Some(tf) = TfModel::from_expr(&args[0]) else {
     return unevaluated_call();
   };
@@ -1355,7 +1361,14 @@ fn symbolic_response(
     } else {
       y
     };
-    outputs.push(ev(&call("Together", vec![y]))?);
+    let y = ev(&call("Together", vec![y]))?;
+    // A step at the origin stays a factor of its response.
+    let step = call("UnitStep", vec![time.clone()]);
+    outputs.push(if inputs.iter().all(|u| contains_head(u, "UnitStep")) {
+      ev(&call("Times", vec![y, step]))?
+    } else {
+      y
+    });
   }
   Ok(Expr::List(outputs.into()))
 }

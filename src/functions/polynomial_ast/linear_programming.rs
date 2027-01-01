@@ -426,6 +426,26 @@ enum VarMap {
   Free { pos: usize, neg: usize },
 }
 
+/// `::lpnn` for three arguments that are no numbers in the right shape.
+fn report_invalid_input(args: &[Expr]) {
+  let empty = || Expr::List(Vec::new().into());
+  crate::emit_message(&crate::syntax::format_message_slots(
+    "LinearProgramming::lpnn: Input data to linear programming algorithm \
+         {} contains elements that are empty matrices, invalid vectors or \
+         matrices or not real numbers.",
+    &[&Expr::List(
+      vec![
+        args[0].clone(),
+        args[1].clone(),
+        args[2].clone(),
+        Expr::List(vec![empty()].into()),
+        empty(),
+      ]
+      .into(),
+    )],
+  ));
+}
+
 pub fn linear_programming_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let call = || Ok(unevaluated("LinearProgramming", args));
   let lpdim = || {
@@ -461,8 +481,106 @@ pub fn linear_programming_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (Expr::List(c_items), Expr::List(m_rows), Expr::List(b_items)) =
     (&args[0], &args[1], &args[2])
   else {
+    let list = |e: &Expr| matches!(e, Expr::List(_));
+    let message = if !list(&args[0]) {
+      "LinearProgramming::lprank1: {} is not a vector."
+    } else if !list(&args[1]) {
+      "LinearProgramming::lprank2: {} is not a matrix."
+    } else {
+      "LinearProgramming::lprank12: {} must be a vector or a matrix with 2 \
+       columns."
+    };
+    let bad = args[..3].iter().find(|a| !list(a)).unwrap_or(&args[2]);
+    crate::emit_message(&crate::syntax::format_message_slots(message, &[bad]));
     return call();
   };
+  if !m_rows.is_empty() && !m_rows.iter().any(|r| matches!(r, Expr::List(_))) {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "LinearProgramming::lprank2: {} is not a matrix.",
+      &[&args[1]],
+    ));
+    return call();
+  }
+  let rows = b_items
+    .iter()
+    .filter(|b| matches!(b, Expr::List(_)))
+    .count();
+  if rows > 0 {
+    let message = if rows < b_items.len() {
+      None
+    } else if b_items
+      .iter()
+      .any(|b| matches!(b, Expr::List(pair) if pair.len() != 2))
+    {
+      Some(crate::syntax::format_message_slots(
+        "LinearProgramming::lprank12: {} must be a vector or a matrix with 2 \
+         columns.",
+        &[&args[2]],
+      ))
+    } else {
+      Some(String::new())
+    };
+    match message {
+      Some(text) if text.is_empty() => {}
+      Some(text) => {
+        crate::emit_message(&text);
+        return call();
+      }
+      None if args.len() == 3 => {
+        report_invalid_input(args);
+        return call();
+      }
+      None => return call(),
+    }
+  }
+  // Symbols are no coefficients.
+  let symbolic = |e: &Expr| {
+    let entries: Vec<&Expr> = match e {
+      Expr::List(items) => items.iter().collect(),
+      one => vec![one],
+    };
+    entries
+      .into_iter()
+      .any(|e| !matches!(e, Expr::List(_)) && try_eval_to_f64(e).is_none())
+  };
+  if c_items
+    .iter()
+    .chain(m_rows.iter())
+    .chain(b_items.iter())
+    .any(symbolic)
+  {
+    if args.len() == 3 {
+      report_invalid_input(args);
+    }
+    return call();
+  }
+  if matches!(args.get(3), Some(Expr::Identifier(n))
+    if !matches!(n.as_str(), "Automatic" | "None" | "Infinity"))
+  {
+    crate::emit_message(
+      "LinearProgramming::lpbd: The input that specifies lower/upper bounds \
+       contains elements that are not real numbers, Infinity or -Infinity.",
+    );
+    return call();
+  }
+
+  let widths: Vec<Option<usize>> = m_rows
+    .iter()
+    .map(|row| match row {
+      Expr::List(entries) => Some(entries.len()),
+      _ => None,
+    })
+    .collect();
+  if widths.iter().any(Option::is_some)
+    && widths.iter().any(|width| *width != widths[0])
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "LinearProgramming::lprank2: ",
+      &args[1],
+      " is not a matrix.",
+    ));
+    return call();
+  }
 
   // `{{}}` with no right-hand sides is the empty constraint matrix.
   let no_constraints = m_rows.len() == 1
@@ -475,6 +593,19 @@ pub fn linear_programming_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return call();
   }
   if b_items.len() != k {
+    // (The warning about the numbers comes first.)
+    if args
+      .get(4)
+      .is_some_and(|d| parse_domains(d, n).contains(&true))
+      && !args[..args.len() - 1]
+        .iter()
+        .any(crate::functions::predicate_ast::contains_real_literal)
+    {
+      crate::emit_message(
+        "LinearProgramming::lpip: Warning: integer linear programming will \
+         use a machine-precision approximation of the inputs.",
+      );
+    }
     lpdim();
     return call();
   }
@@ -1302,93 +1433,390 @@ pub fn linear_optimization_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let call = || Ok(unevaluated("LinearOptimization", args));
-  let densify = |e: &Expr| -> Expr {
-    crate::functions::list_helpers_ast::densify_sparse_array(e)
-      .unwrap_or_else(|| e.clone())
-  };
-  // `{matrix, vector}` with as many rows as entries.
-  let pair = |e: &Expr| -> Option<(Vec<Expr>, Vec<Expr>)> {
-    let Expr::List(p) = e else { return None };
-    if p.len() != 2 {
-      return None;
+  let (operands, property) = match args {
+    [first @ .., last]
+      if first.len() >= 2
+        && (matches!(last, Expr::String(_))
+          || matches!(last, Expr::List(names) if !names.is_empty()
+            && names.iter().all(|n| matches!(n, Expr::String(_))))) =>
+    {
+      (first, Some(last))
     }
-    let (Expr::List(ref rows), Expr::List(ref rhs)) =
-      (densify(&p[0]), densify(&p[1]))
+    _ => (args, None),
+  };
+  let program = match operands {
+    [c, rest @ ..] if matches!(densified(c), Expr::List(_)) => {
+      matrix_program(c, rest)
+    }
+    [f, constraints, vars] => symbolic_program(f, constraints, vars, args),
+    _ => None,
+  };
+  let Some(program) = program else {
+    return call();
+  };
+  let n = program.c.len();
+  let infinity = |sign: i128| {
+    crate::functions::math_ast::times_ast(&[
+      Expr::Integer(sign),
+      id_expr("Infinity"),
+    ])
+  };
+  let free: Vec<Expr> = (0..n)
+    .map(|_| Ok(Expr::List(vec![infinity(-1)?, infinity(1)?].into())))
+    .collect::<Result<_, InterpreterError>>()?;
+  // Without constraints a row that always holds stands in.
+  let (rows, b) = if program.rows.is_empty() {
+    (
+      vec![Expr::List(vec![Expr::Integer(0); n].into())],
+      vec![Expr::Integer(0)],
+    )
+  } else {
+    (program.rows.clone(), program.b.clone())
+  };
+  let domains: Vec<Expr> = program
+    .integer
+    .iter()
+    .map(|i| id_expr(if *i { "Integers" } else { "Reals" }))
+    .collect();
+  let mixed = program.integer.contains(&true)
+    && (program.integer.contains(&false)
+      || rows.iter().chain(&b).any(contains_real));
+  let solve = |c: Vec<Expr>| {
+    crate::quietly(|| {
+      linear_programming_ast(&[
+        Expr::List(c.into()),
+        Expr::List(rows.clone().into()),
+        Expr::List(b.clone().into()),
+        Expr::List(free.clone().into()),
+        Expr::List(domains.clone().into()),
+      ])
+    })
+  };
+  let result = solve(program.c.clone())?;
+  let mut point = match &result {
+    Expr::List(point) => point.to_vec(),
+    // Numbers beyond the simplex are left alone; else there is no solution.
+    _ if program
+      .c
+      .iter()
+      .chain(&rows)
+      .chain(&b)
+      .all(is_rational_data) =>
+    {
+      vec![id_expr("Indeterminate"); n]
+    }
+    _ => return call(),
+  };
+  let undecided =
+    |p: &[Expr]| matches!(p, [Expr::Identifier(s), ..] if s == "Indeterminate");
+  let mut minimum = None;
+  if undecided(&point) {
+    // Without an objective only an empty set of points has no solution.
+    let feasible = solve(vec![Expr::Integer(0); n])?;
+    let empty = !matches!(&feasible, Expr::List(p) if !undecided(p));
+    crate::emit_message(if empty {
+      "LinearOptimization::nsolc: There are no points that satisfy the constraints."
+    } else {
+      "LinearOptimization::ubnd: The problem is unbounded."
+    });
+    minimum = Some(infinity(if empty { 1 } else { -1 })?);
+  } else if mixed {
+    crate::emit_message(
+      "LinearOptimization::lpip: Warning: integer linear programming will use a machine-precision approximation of the inputs.",
+    );
+    for (value, integer) in point.iter_mut().zip(&program.integer) {
+      if !integer {
+        *value = crate::evaluator::evaluate_function_call_ast(
+          "N",
+          std::slice::from_ref(value),
+        )?;
+      }
+    }
+  }
+  let rules = || {
+    Expr::List(
+      program
+        .vars
+        .iter()
+        .zip(&point)
+        .map(|(v, x)| rule_expr(v.clone(), x.clone()))
+        .collect::<Vec<_>>()
+        .into(),
+    )
+  };
+  let vector = || Expr::List(point.clone().into());
+  let value = |name: &Expr| -> Result<Option<Expr>, InterpreterError> {
+    let Expr::String(text) = name else {
+      return Ok(None);
+    };
+    Ok(Some(match text.as_str() {
+      "PrimalMinimizer" | "PrimalMinimizerVector" => vector(),
+      "PrimalMinimizerRules" if !program.vars.is_empty() => rules(),
+      "PrimalMinimumValue" | "DualMaximumValue" => {
+        if let Some(m) = &minimum {
+          m.clone()
+        } else {
+          let mut terms = vec![program.constant.clone()];
+          terms.extend(
+            program
+              .c
+              .iter()
+              .zip(&point)
+              .map(|(c, x)| times2(c.clone(), x.clone())),
+          );
+          crate::evaluator::evaluate_expr_to_expr(&plus(terms))?
+        }
+      }
+      "DualityGap" if minimum.is_none() => Expr::Integer(0),
+      "DualMaximizer"
+      | "DualityGap"
+      | "Slack"
+      | "ConstraintSensitivity"
+      | "ObjectiveVector"
+      | "ConicOptimizationSensitivity"
+      | "ObjectiveFunction"
+      | "PrimalMinimizerRules" => return Ok(None),
+      _ => {
+        crate::emit_message(&format!(
+          "LinearOptimization::bdprop: {text} is not a solution property"
+        ));
+        crate::helpers::call("Missing", vec![str_expr("Unknown"), name.clone()])
+      }
+    }))
+  };
+  match property {
+    None if program.vars.is_empty() => Ok(vector()),
+    None => Ok(rules()),
+    Some(Expr::List(names)) => {
+      let values: Option<Vec<Expr>> =
+        names.iter().map(value).collect::<Result<_, _>>()?;
+      values.map_or_else(call, |v| Ok(Expr::List(v.into())))
+    }
+    Some(name) => value(name)?.map_or_else(call, Ok),
+  }
+}
+
+/// A linear program with free variables: minimize `c.x + constant` subject
+/// to the rows, whose right sides are `{value, sign}` as `LinearProgramming`
+/// reads them. The matrix forms have no names for the variables.
+struct Program {
+  c: Vec<Expr>,
+  constant: Expr,
+  rows: Vec<Expr>,
+  b: Vec<Expr>,
+  vars: Vec<Expr>,
+  integer: Vec<bool>,
+}
+
+fn densified(e: &Expr) -> Expr {
+  crate::functions::list_helpers_ast::densify_sparse_array(e)
+    .unwrap_or_else(|| e.clone())
+}
+
+fn is_rational_data(e: &Expr) -> bool {
+  match e {
+    Expr::List(items) => items.iter().all(is_rational_data),
+    _ => expr_to_rat(e).is_some(),
+  }
+}
+
+fn contains_real(e: &Expr) -> bool {
+  match e {
+    Expr::Real(_) => true,
+    Expr::List(items) => items.iter().any(contains_real),
+    _ => false,
+  }
+}
+
+/// `LinearOptimization[c, {a, b}]` with `a.x + b >= 0`, and a pair with
+/// `aeq.x + beq == 0`.
+fn matrix_program(c: &Expr, pairs: &[Expr]) -> Option<Program> {
+  let c = densified(c);
+  let Expr::List(ref c) = c else {
+    return None;
+  };
+  if c.is_empty() || !(1..=2).contains(&pairs.len()) {
+    return None;
+  }
+  let mut rows = Vec::new();
+  let mut b = Vec::new();
+  for (pair, sign) in pairs.iter().zip([1, 0]) {
+    let Expr::List(pair) = pair else { return None };
+    let [matrix, vector] = pair.as_slice() else {
+      return None;
+    };
+    // `{matrix, vector}` with as many rows as entries.
+    let (Expr::List(ref m), Expr::List(ref v)) =
+      (densified(matrix), densified(vector))
     else {
       return None;
     };
-    (rows.len() == rhs.len()).then(|| {
-      (
-        rows.iter().cloned().collect(),
-        rhs.iter().cloned().collect(),
-      )
-    })
-  };
-  let c = densify(&args[0]);
-  let Expr::List(ref c_items) = c else {
-    return call();
-  };
-  let n = c_items.len();
-  let (Some(ineq), eq) = (args.get(1).and_then(pair), args.get(2).map(pair))
-  else {
-    return call();
-  };
-  let eq = match eq {
-    None => (Vec::new(), Vec::new()),
-    Some(Some(e)) => e,
-    Some(None) => return call(),
-  };
-  if args.len() > 3 || n == 0 {
-    return call();
+    if m.len() != v.len() {
+      return None;
+    }
+    rows.extend(m.iter().cloned());
+    for value in v {
+      let opposite = crate::functions::math_ast::times_ast(&[
+        Expr::Integer(-1),
+        value.clone(),
+      ])
+      .ok()?;
+      b.push(Expr::List(vec![opposite, Expr::Integer(sign)].into()));
+    }
   }
-  let negate = |v: &Expr| {
-    crate::functions::math_ast::times_ast(&[Expr::Integer(-1), v.clone()])
-      .unwrap_or_else(|_| v.clone())
-  };
-  let mut rows = ineq.0;
-  let mut b: Vec<Expr> = ineq
-    .1
+  (!rows.is_empty()).then(|| Program {
+    c: c.to_vec(),
+    constant: Expr::Integer(0),
+    integer: vec![false; c.len()],
+    rows,
+    b,
+    vars: Vec::new(),
+  })
+}
+
+/// The coefficients of `vars` in `e` and its constant, when it is linear
+/// with numeric coefficients.
+fn linear_form(e: &Expr, vars: &[Expr]) -> Option<(Vec<Expr>, Expr)> {
+  let zeros: Vec<Expr> = vars
     .iter()
-    .map(|v| Expr::List(vec![negate(v), Expr::Integer(1)].into()))
+    .map(|v| rule_expr(v.clone(), Expr::Integer(0)))
     .collect();
-  rows.extend(eq.0);
-  b.extend(
-    eq.1
-      .iter()
-      .map(|v| Expr::List(vec![negate(v), Expr::Integer(0)].into())),
-  );
-  if rows.is_empty() {
-    return call();
+  let numeric =
+    |e: Expr| crate::functions::predicate_ast::is_numeric_q(&e).then_some(e);
+  let eval = |name: &str, args: &[Expr]| {
+    crate::evaluator::evaluate_function_call_ast(name, args).ok()
+  };
+  let coefficients = vars
+    .iter()
+    .map(|v| numeric(eval("D", &[e.clone(), v.clone()])?))
+    .collect::<Option<Vec<_>>>()?;
+  let constant =
+    numeric(eval("ReplaceAll", &[e.clone(), Expr::List(zeros.into())])?)?;
+  Some((coefficients, constant))
+}
+
+/// `LinearOptimization[f, constraints, vars]`, the variables possibly as
+/// `Element[x, Integers]`.
+fn symbolic_program(
+  f: &Expr,
+  constraints: &Expr,
+  vars: &Expr,
+  whole: &[Expr],
+) -> Option<Program> {
+  let specs: Vec<Expr> = match vars {
+    Expr::List(items) => items.to_vec(),
+    other => vec![other.clone()],
+  };
+  let mut names = Vec::new();
+  let mut integer = Vec::new();
+  for spec in specs {
+    let (variables, whole_numbers) = match &spec {
+      Expr::FunctionCall { name, args }
+        if name == "Element" && args.len() == 2 =>
+      {
+        let whole_numbers = match &args[1] {
+          Expr::Identifier(d) if d == "Integers" => true,
+          Expr::Identifier(d) if d == "Reals" => false,
+          _ => return None,
+        };
+        let variables = match &args[0] {
+          Expr::FunctionCall { name, args } if name == "Alternatives" => {
+            args.to_vec()
+          }
+          Expr::BinaryOp {
+            op: BinaryOperator::Alternatives,
+            left,
+            right,
+          } => {
+            let mut parts = vec![right.as_ref().clone()];
+            let mut rest = left.as_ref().clone();
+            while let Expr::BinaryOp {
+              op: BinaryOperator::Alternatives,
+              left,
+              right,
+            } = &rest
+            {
+              parts.push(right.as_ref().clone());
+              rest = left.as_ref().clone();
+            }
+            parts.push(rest);
+            parts.reverse();
+            parts
+          }
+          Expr::List(items) => items.to_vec(),
+          one => vec![one.clone()],
+        };
+        (variables, whole_numbers)
+      }
+      _ => (vec![spec.clone()], false),
+    };
+    for v in variables {
+      if crate::functions::predicate_ast::is_numeric_q(&v)
+        || matches!(v, Expr::String(_) | Expr::List(_))
+      {
+        return None;
+      }
+      names.push(v);
+      integer.push(whole_numbers);
+    }
   }
-  let free = Expr::List(
-    (0..n)
-      .map(|_| {
-        Expr::List(
-          vec![
-            crate::functions::math_ast::times_ast(&[
-              Expr::Integer(-1),
-              id_expr("Infinity"),
-            ])
-            .unwrap_or(id_expr("Infinity")),
-            id_expr("Infinity"),
-          ]
-          .into(),
-        )
-      })
-      .collect::<Vec<_>>()
-      .into(),
-  );
-  let result = linear_programming_ast(&[
-    c.clone(),
-    Expr::List(rows.into()),
-    Expr::List(b.into()),
-    free,
-  ])?;
-  if matches!(&result, Expr::FunctionCall { name, .. } if name == "LinearProgramming")
-  {
-    return call();
+  if names.is_empty() {
+    return None;
   }
-  Ok(result)
+  let Some((c, constant)) = linear_form(f, &names) else {
+    use crate::syntax::MessagePiece::{Expr as Shown, Text};
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      Text("LinearOptimization::linobj: The objective function ".into()),
+      Shown(f),
+      Text(" is not a numeric-valued linear function of the variables ".into()),
+      Shown(whole.get(2).unwrap_or(vars)),
+      Text(".".into()),
+    ]));
+    return None;
+  };
+  let mut rows = Vec::new();
+  let mut b = Vec::new();
+  let mut open = vec![constraints.clone()];
+  while let Some(constraint) = open.pop() {
+    match &constraint {
+      Expr::List(items) => open.extend(items.iter().rev().cloned()),
+      Expr::FunctionCall { name, args } if name == "And" => {
+        open.extend(args.iter().rev().cloned());
+      }
+      Expr::Identifier(t) if t == "True" => {}
+      Expr::Comparison {
+        operands,
+        operators,
+      } => {
+        for (pair, op) in operands.windows(2).zip(operators) {
+          let sign = match op {
+            ComparisonOp::GreaterEqual | ComparisonOp::Greater => 1,
+            ComparisonOp::LessEqual | ComparisonOp::Less => -1,
+            ComparisonOp::Equal => 0,
+            _ => return None,
+          };
+          let difference = minus2(pair[0].clone(), pair[1].clone());
+          let (row, constant) = linear_form(&difference, &names)?;
+          let value = crate::functions::math_ast::times_ast(&[
+            Expr::Integer(-1),
+            constant,
+          ])
+          .ok()?;
+          rows.push(Expr::List(row.into()));
+          b.push(Expr::List(vec![value, Expr::Integer(sign)].into()));
+        }
+      }
+      _ => return None,
+    }
+  }
+  Some(Program {
+    c,
+    constant,
+    rows,
+    b,
+    vars: names,
+    integer,
+  })
 }
 
 /// DualLinearProgramming[c, m, b, l] — `{x, y, z, w}`: `x` solves the

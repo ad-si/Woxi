@@ -137,7 +137,7 @@ fn is_negative(e: &Expr) -> bool {
 
 /// `z^(1/k)`, the root of a square taken without its sign.
 fn root(z: &Expr, k: i128) -> Option<Expr> {
-  by("PowerExpand", eval(&pow(z.clone(), ratio(1, k)))?)
+  by("PowerExpand$Inner", eval(&pow(z.clone(), ratio(1, k)))?)
 }
 
 /// Whether a series of this radius converges at `z`; a symbolic argument
@@ -281,7 +281,7 @@ fn logarithm_sum(r: &Expr, var: &str, min: i128) -> Option<Expr> {
   if !try_eval_to_f64(&product).is_some_and(|value| value > 0.0) {
     return None;
   }
-  by("PowerExpand", call1("Log", product))
+  by("PowerExpand$Inner", call1("Log", product))
 }
 
 // ---- Dirichlet series ----------------------------------------------------
@@ -643,6 +643,13 @@ fn sequence_radius(factor: &Expr, var: &str, exponential: bool) -> Option<f64> {
       let golden = f64::midpoint(1.0, 5f64.sqrt());
       golden.powi(-(p as i32))
     }
+    // `F_n(c)` grows like the larger root of `t^2 = c t + 1`.
+    "Fibonacci" | "LucasL"
+      if args.len() == 2 && !exponential && is_var(&args[0], var) =>
+    {
+      let c = crate::functions::math_ast::try_eval_to_f64(&args[1])?.abs();
+      2.0 / (c + c.hypot(2.0))
+    }
     "BernoulliB" if exponential => std::f64::consts::TAU,
     "HermiteH" if exponential => f64::INFINITY,
     "CatalanNumber" if !exponential => 0.25,
@@ -668,6 +675,33 @@ fn sequence_function(
   };
   let z = || z.clone();
   let square = || pow(z(), int(2));
+  if let ("Fibonacci" | "LucasL", [_, c]) = (name.as_str(), &args[..]) {
+    if matches!(c, Expr::FunctionCall { name, .. } if name == "Rational") {
+      let numerator = if name == "Fibonacci" {
+        neg(z())
+      } else {
+        plus2(int(-2), times2(c.clone(), z()))
+      };
+      return by(
+        "Together",
+        div2(
+          numerator,
+          plus(vec![int(-1), times2(c.clone(), z()), square()]),
+        ),
+      );
+    }
+    return eval(&if name == "Fibonacci" {
+      neg(div2(
+        z(),
+        plus(vec![int(-1), times2(c.clone(), z()), square()]),
+      ))
+    } else {
+      div2(
+        plus2(int(-2), times2(c.clone(), z())),
+        plus2(int(-1), times2(z(), plus2(c.clone(), z()))),
+      )
+    });
+  }
   if name == "Fibonacci" || name == "LucasL" {
     // F(p k + q): the recurrence x^2 = L_p x - (-1)^p
     let (p, q) = linear(&args[0], var)?;

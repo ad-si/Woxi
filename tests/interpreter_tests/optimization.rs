@@ -1429,3 +1429,66 @@ mod invalid_optimization_variables {
     );
   }
 }
+
+/// `{x, y, z, …}` names variables without starting values, however many
+/// there are, also as indexed variables and under constraints.
+mod variable_lists {
+  use super::*;
+
+  #[test]
+  fn three_or_more_bare_variables() {
+    for (code, expected) in [
+      (
+        "FindMaximum[-(x - 1)^2 - (y - 2)^2 - (z - 3)^2, {x, y, z}]",
+        "{0., {x -> 1., y -> 2., z -> 3.}}",
+      ),
+      (
+        "FindMinimum[(c[1] - 1)^2 + (c[2] + 2)^2 + (c[3] - 3)^2 + c[4]^2, \
+         {c[1], c[2], c[3], c[4]}]",
+        "{0., {c[1] -> 1., c[2] -> -2., c[3] -> 3., c[4] -> 0.}}",
+      ),
+    ] {
+      assert_near(code, expected, 1e-6);
+    }
+  }
+
+  #[test]
+  fn constraints_from_thread() {
+    for (code, expected) in [
+      (
+        "FindMinimum[{(x - 1)^2 + (y - 2)^2 + (z + 1)^2, x + y + z == 1, \
+         Thread[{x, y, z} >= 0]}, {x, y, z}]",
+        "{3., {x -> 0., y -> 1., z -> 0.}}",
+      ),
+      (
+        "FindMinimum[{(a[1] - 1)^2 + (a[2] - 2)^2 + (a[3] + 1)^2, \
+         a[1] + a[2] + a[3] == 1, Thread[Array[a, 3] >= 0]}, Array[a, 3]]",
+        "{3., {a[1] -> 0., a[2] -> 1., a[3] -> 0.}}",
+      ),
+    ] {
+      assert_near(code, expected, 1e-6);
+    }
+  }
+
+  /// The dual problem of a support vector regression: a concave quadratic
+  /// in 32 variables under an equation and nonnegativity. The local search
+  /// must reach the optimum the global search finds.
+  #[test]
+  fn quadratic_program_in_many_variables() {
+    let problem = "d = Table[{4.5 + 0.21 i, \
+      8 - 0.3 (4.5 + 0.21 i - 6)^2 + 0.25 Sin[3 i]}, {i, 16}]; \
+      aa = Array[a, 16]; bb = Array[b, 16]; \
+      obj = -Total[(aa - bb) d[[All, 2]]] - 0.2 Total[aa + bb] - \
+      Total[aa^2 + bb^2]/20 - 0.5 Sum[(a[i] - b[i]) (a[j] - b[j]) \
+      (1 + d[[i, 1]] d[[j, 1]])^2, {i, 16}, {j, 16}]; ";
+    assert_near(
+      &format!(
+        "{problem} First[FindMaximum[{{obj, Total[aa - bb] == 0, \
+         Thread[aa >= 0], Thread[bb >= 0]}}, Join[aa, bb], \
+         Method -> {{\"InteriorPoint\", \"Scaling\" -> False}}]]"
+      ),
+      "1.25937005237",
+      1e-10,
+    );
+  }
+}

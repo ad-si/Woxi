@@ -595,8 +595,7 @@ mod city_data_tests {
     // The 50 U.S. states and the District of Columbia, alphabetically.
     assert_eq!(
       interpret("CountryData[\"UnitedStates\", \"Regions\"][[;; 2]]").unwrap(),
-      "{Entity[AdministrativeDivision, {Alabama, UnitedStates}], \
-       Entity[AdministrativeDivision, {Alaska, UnitedStates}]}"
+      "{Alabama, Alaska}"
     );
     assert_eq!(
       interpret("Length[CountryData[Entity[\"Country\", \"UnitedStates\"], \"Regions\"]]")
@@ -604,7 +603,7 @@ mod city_data_tests {
       "51"
     );
     // `{All, region, country}` lists the region's cities, largest first;
-    // the region may be a name or an AdministrativeDivision entity.
+    // the region is a name, an AdministrativeDivision entity matches none.
     assert_eq!(
       interpret("CityData[{All, \"NewHampshire\", \"UnitedStates\"}][[;; 2]]")
         .unwrap(),
@@ -614,8 +613,7 @@ mod city_data_tests {
     assert_eq!(
       interpret(
         "CityData[{All, Entity[\"AdministrativeDivision\", \
-           {\"Wyoming\", \"UnitedStates\"}], \"UnitedStates\"}] === \
-         CityData[{All, \"Wyoming\", \"UnitedStates\"}] && \
+           {\"Wyoming\", \"UnitedStates\"}], \"UnitedStates\"}] === {} && \
          AllTrue[CityData[{All, \"Wyoming\", \"UnitedStates\"}], \
            #[[2, 2]] === \"Wyoming\" &]"
       )
@@ -637,7 +635,7 @@ mod city_data_tests {
            \"UnitedStates\"}], \"FullName\"]"
       )
       .unwrap(),
-      "Nashua, New Hampshire, United States"
+      "Nashua, New Hampshire"
     );
     assert_eq!(
       interpret(
@@ -645,7 +643,7 @@ mod city_data_tests {
            \"UnitedStates\"}], \"FullName\"]"
       )
       .unwrap(),
-      "Washington, District of Columbia, United States"
+      "Washington, District of Columbia"
     );
     // A secondary identity without bundled data still has a full name.
     assert_eq!(
@@ -654,7 +652,7 @@ mod city_data_tests {
            \"UnitedStates\"}], \"FullName\"]"
       )
       .unwrap(),
-      "Washington, New Hampshire, United States"
+      "Washington, New Hampshire"
     );
   }
 
@@ -1172,6 +1170,42 @@ mod country_data_tests {
     clear_state();
     assert_eq!(interpret("Length[CountryData[\"EU\"]]").unwrap(), "27");
     assert_eq!(
+      interpret("CountryData[\"G8\"]").unwrap(),
+      "{Entity[Country, Canada], Entity[Country, France], \
+       Entity[Country, Germany], Entity[Country, Italy], \
+       Entity[Country, Japan], Entity[Country, Russia], \
+       Entity[Country, UnitedKingdom], Entity[Country, UnitedStates]}"
+    );
+    assert_eq!(
+      interpret("Complement[CountryData[\"G8\"], CountryData[\"G7\"]]")
+        .unwrap(),
+      "{Entity[Country, Russia]}"
+    );
+    // The euro area is a proper subset of the EU.
+    assert_eq!(
+      interpret(
+        "{Complement[CountryData[\"EconomicAndMonetaryUnion\"], \
+         CountryData[\"EU\"]], \
+         MemberQ[CountryData[\"EconomicAndMonetaryUnion\"], \
+         Entity[\"Country\", \"Poland\"]]}"
+      )
+      .unwrap(),
+      "{{}, False}"
+    );
+    assert_eq!(
+      interpret(
+        "MemberQ[CountryData[\"OrganizationOfPetroleumExportingCountries\"], \
+         Entity[\"Country\", \"SaudiArabia\"]]"
+      )
+      .unwrap(),
+      "True"
+    );
+    // A class with a property maps it over the members.
+    assert_eq!(
+      interpret("CountryData[\"G7\", \"Name\"]").unwrap(),
+      "{Canada, France, Germany, Italy, Japan, United Kingdom, United States}"
+    );
+    assert_eq!(
       interpret(
         "MemberQ[CountryData[\"EU\"], Entity[\"Country\", \"CzechRepublic\"]]"
       )
@@ -1319,6 +1353,61 @@ mod country_data_tests {
   }
 
   #[test]
+  fn country_data_international_organizations() {
+    clear_state();
+    // The organizations a country is a member of, as strings.
+    assert_eq!(
+      interpret(
+        "SubsetQ[CountryData[\"France\", \"InternationalOrganizations\"], \
+         {\"EU\", \"NATO\", \"UN\", \"GroupOf7\"}]"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "Union[StringQ /@ \
+         Entity[\"Country\", \"Japan\"][\"InternationalOrganizations\"]]"
+      )
+      .unwrap(),
+      "{True}"
+    );
+    // Observers and partners are no members: France only observes the OAS.
+    assert_eq!(
+      interpret(
+        "MemberQ[CountryData[\"France\", \"InternationalOrganizations\"], \
+         \"OAS\"]"
+      )
+      .unwrap(),
+      "False"
+    );
+    // Each organization appears once.
+    assert_eq!(
+      interpret(
+        "DuplicateFreeQ /@ \
+         {CountryData[\"Afghanistan\", \"InternationalOrganizations\"], \
+          CountryData[\"Germany\", \"InternationalOrganizations\"]}"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+    // Membership tests across all countries, as in a Venn-style comparison.
+    assert_eq!(
+      interpret(
+        "Length[Select[CountryData[], \
+         MemberQ[CountryData[#, \"InternationalOrganizations\"], \"EU\"] &]]"
+      )
+      .unwrap(),
+      "27"
+    );
+    assert_eq!(
+      interpret("CountryData[\"Reunion\", \"InternationalOrganizations\"]")
+        .unwrap(),
+      "Missing[NotAvailable, InternationalOrganizations]"
+    );
+  }
+
+  #[test]
   fn country_data_flags_have_their_own_shape_and_colors() {
     clear_state();
     // Flags keep their proportions: the US flag is wider than tall,
@@ -1439,6 +1528,71 @@ mod entity_display_name_tests {
       )
       .unwrap(),
       r#"TemplateBox[{"\"smoky breakfast\"", RowBox[{"Entity", "[", RowBox[{"\"TeaBlend\"", ",", "\"SmokyBreakfast\""}], "]"}], "\"Entity[\\\"TeaBlend\\\", \\\"SmokyBreakfast\\\"]\"", "\"tea blend\""}, "Entity"]"#
+    );
+  }
+
+  /// A country of the bundled knowledge base typesets as its icon under
+  /// its common name without any notebook having shown it.
+  #[test]
+  fn country_entity_typesets_as_its_icon() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"ToString[ToBoxes[Entity["Country", "UnitedKingdom"]], InputForm]"#
+      )
+      .unwrap(),
+      r#"TemplateBox[{"\"United Kingdom\"", RowBox[{"Entity", "[", RowBox[{"\"Country\"", ",", "\"UnitedKingdom\""}], "]"}], "\"Entity[\\\"Country\\\", \\\"UnitedKingdom\\\"]\"", "\"country\""}, "Entity"]"#
+    );
+    // The output form still prints the entity itself.
+    assert_eq!(
+      interpret(r#"Entity["Country", "UnitedKingdom"]"#).unwrap(),
+      "Entity[Country, UnitedKingdom]"
+    );
+  }
+
+  #[test]
+  fn country_entity_typesets_as_its_common_name() {
+    clear_state();
+    // A country is labeled with its common name without any notebook
+    // having shown it before.
+    assert_eq!(
+      interpret(
+        r#"ToString[ToBoxes[Entity["Country", "UnitedStates"]], InputForm]"#
+      )
+      .unwrap(),
+      r#"TemplateBox[{"\"United States\"", RowBox[{"Entity", "[", RowBox[{"\"Country\"", ",", "\"UnitedStates\""}], "]"}], "\"Entity[\\\"Country\\\", \\\"UnitedStates\\\"]\"", "\"country\""}, "Entity"]"#
+    );
+    // As do the entities CountryData lists.
+    assert_eq!(
+      interpret(r#"ToBoxes[Style[First[CountryData[]], Red]][[1, 2]]"#)
+        .unwrap(),
+      "Entity"
+    );
+    // An unknown country keeps its source boxes.
+    assert_eq!(
+      interpret(r#"Head[ToBoxes[Entity["Country", "NoSuchLand"]]]"#).unwrap(),
+      "RowBox"
+    );
+  }
+
+  #[test]
+  fn country_entity_draws_as_its_name_inside_styles_and_rows() {
+    clear_state();
+    // A styled country in a row of a grid shows its name, not its
+    // `Entity[…]` source, and is measured by that name.
+    assert_eq!(
+      interpret(
+        r#"svg = ExportString[Grid[{{Row[{Style[Entity["Country", "Peru"], Red], Entity["Country", "Chile"]}, " | "]}}], "SVG"]; {StringContainsQ[svg, ">Peru<"], StringContainsQ[svg, " | Chile<"], StringContainsQ[svg, "Entity"]}"#
+      )
+      .unwrap(),
+      "{True, True, False}"
+    );
+    assert_eq!(
+      interpret(
+        r#"ToExpression[First[StringCases[ExportString[Style[Entity["Country", "Peru"], Red], "SVG"], "<svg width=\"" ~~ w : DigitCharacter .. ~~ "\"" :> w]]] < 60"#
+      )
+      .unwrap(),
+      "True"
     );
   }
 

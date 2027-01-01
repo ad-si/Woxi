@@ -1625,9 +1625,31 @@ pub fn dispatch_io_functions(
         // Evaluate MessageName[sym, tag]. If it resolves to a String, use it
         // as the text; otherwise treat the text as unset.
         let resolved = crate::evaluator::evaluate_expr_to_expr(&args[0]);
-        let text = match &resolved {
-          Ok(Expr::String(s)) => s.clone(),
-          _ => "-- Message text not found --".to_string(),
+        let text = if let Ok(Expr::String(s)) = &resolved {
+          s.clone()
+        } else if let Some(general) =
+          super::evaluate_functions::builtin_message_text(
+            &id_expr("General"),
+            &mn_args[1],
+          )
+        {
+          // (A message of every symbol; the slots of it beyond the arguments
+          // are reported.)
+          let slots =
+            (1..=9).take_while(|i| general.contains(&format!("`{i}`")));
+          for i in slots.filter(|i| *i >= args.len()) {
+            crate::emit_message(&format!(
+              "StringForm::sfr: Item {i} requested in \"{general}\" out of \
+               range; {} items available.",
+              args.len() - 1
+            ));
+          }
+          general.to_string()
+        } else {
+          // The arguments are listed after it.
+          let slots: Vec<String> =
+            (1..args.len()).map(|i| format!(" (`{i}`)")).collect();
+          format!("-- Message text not found --{}", slots.concat())
         };
         // Fill the template slots with the extra arguments the way
         // `StringForm` does — `` `` `` takes them in turn and `` `n` `` picks
@@ -2426,7 +2448,7 @@ pub fn dispatch_io_functions(
               items.len(),
             );
           for item in items {
-            let svg = expr_to_svg(item);
+            let svg = crate::with_light_mode(|| expr_to_svg(item));
             match crate::functions::image_ast::rasterize_svg(&svg, dpi) {
               Ok(Expr::Image {
                 width,
@@ -2456,7 +2478,7 @@ pub fn dispatch_io_functions(
           return Some(Ok(Expr::String(filename)));
         }
 
-        let svg = expr_to_svg(&args[1]);
+        let svg = crate::with_light_mode(|| expr_to_svg(&args[1]));
         match crate::functions::image_ast::rasterize_svg(&svg, dpi) {
           Ok(Expr::Image {
             width,
@@ -7052,6 +7074,56 @@ fn locator_marker_units(
   }
 }
 
+/// Whether `name` is a display wrapper whose first argument is the picture
+/// it shows, the rest only captioning, framing or styling it.
+fn wraps_displayed_picture(name: &str) -> bool {
+  matches!(
+    name,
+    "Labeled"
+      | "Legended"
+      | "Framed"
+      | "Panel"
+      | "Pane"
+      | "Deploy"
+      | "Style"
+      | "Tooltip"
+      | "Item"
+  )
+}
+
+/// The picture shown inside any display wrappers around it
+/// (`Labeled[Framed[plot], …]` → `plot`), or `expr` itself.
+fn displayed_picture(expr: &Expr) -> &Expr {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if !args.is_empty() && wraps_displayed_picture(name) =>
+    {
+      displayed_picture(&args[0])
+    }
+    other => other,
+  }
+}
+
+/// The display wrappers around `expr`'s picture put back around `f` of it.
+fn map_displayed_picture(
+  expr: &Expr,
+  f: &mut dyn FnMut(&Expr) -> Expr,
+) -> Expr {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if !args.is_empty() && wraps_displayed_picture(name) =>
+    {
+      let mut new_args = args.clone();
+      new_args[0] = map_displayed_picture(&args[0], f);
+      Expr::FunctionCall {
+        name: name.clone(),
+        args: new_args,
+      }
+    }
+    other => f(other),
+  }
+}
+
 /// The per-axis data extents (see [`locator_marker_units`]) a
 /// `LocatorPane` marker's default size is scaled against, for a body that
 /// only exists as a rendered picture (so there is no `PlotRange` option
@@ -7075,18 +7147,24 @@ fn rendered_graphic_units(body: &Expr) -> (f64, f64) {
     return locator_marker_units(x_extent, y_extent, aspect);
   }
   // A combination (`Show[plot, Graphics[…]]`) keeps no plot source, only
-  // its symbolic `Graphics[prims, opts]`: it is measured by that, as
+  // its symbolic `Graphics[prims, opts]` — the form a drawing inside a
+  // display wrapper has as well: it is measured by that, as
   // `PlotRange[g]` is, with an explicit numeric `AspectRatio` (its options
   // given one by one or as one list) or else `Automatic`.
-  if let Expr::Graphics {
-    structure: Some(structure),
-    is_3d: false,
-    ..
-  } = body
+  let structure = match body {
+    Expr::Graphics {
+      structure: Some(structure),
+      is_3d: false,
+      ..
+    } => Some(structure.as_ref()),
+    Expr::FunctionCall { name, .. } if name == "Graphics" => Some(body),
+    _ => None,
+  };
+  if let Some(structure) = structure
     && let Some(((x0, x1), (y0, y1))) =
       crate::functions::graphics::absolute_plot_range(structure)
   {
-    let aspect = match structure.as_ref() {
+    let aspect = match structure {
       Expr::FunctionCall { args, .. } => args
         .iter()
         .skip(1)
@@ -7206,8 +7284,10 @@ fn with_epilog(
 /// Recursively add `Epilog -> markers` to every graphics-producing call
 /// reachable through pure control-flow wrappers (`If`, `Which`, `Switch`,
 /// `With`, `Module`, `Block`, the trailing statement of a
-/// `CompoundExpr`) — without evaluating anything, so whichever branch such
-/// a body picks at evaluation time already draws the given markers. A
+/// `CompoundExpr`) and display wrappers (`Labeled[plot, …]`, see
+/// [`wraps_displayed_picture`]) — without evaluating anything, so whichever
+/// branch such a body picks at evaluation time already draws the given
+/// markers. A
 /// `LocatorPane` body written `Which[cond1, Show[…], cond2, Show[…], …]`
 /// (a Demonstration switching between plotted methods over the same
 /// locator) is the motivating case: only the branch a `Which`/`If`
@@ -7297,6 +7377,13 @@ fn inject_epilog_through_control_flow(
       );
       Expr::CompoundExpr(new_items)
     }
+    Expr::FunctionCall { name, args }
+      if !args.is_empty() && wraps_displayed_picture(name) =>
+    {
+      map_displayed_picture(expr, &mut |picture| {
+        inject_epilog_through_control_flow(picture, markers, inherited, reached)
+      })
+    }
     Expr::FunctionCall { name, args } if accepts_epilog_option(name) => {
       *reached = true;
       with_epilog(name, args, markers, inherited)
@@ -7326,7 +7413,10 @@ fn locator_pane_graphic_via_epilog(
   if !lays_out_a_graphic(body) {
     return None;
   }
-  let units = rendered_graphic_units(body);
+  // A captioned or framed picture (`Labeled[Plot[…], …]`) carries the
+  // locators on the picture itself.
+  let picture = displayed_picture(body);
+  let units = rendered_graphic_units(picture);
   let markers: Vec<Expr> = points
     .iter()
     .enumerate()
@@ -7336,7 +7426,7 @@ fn locator_pane_graphic_via_epilog(
   if markers.is_empty() {
     return Some(body.clone());
   }
-  let inherited = rendered_graphic_epilog(body);
+  let inherited = rendered_graphic_epilog(picture);
   let markers = Expr::List(markers.into());
   let mut reached = false;
   let augmented = inject_epilog_through_control_flow(
@@ -7352,12 +7442,14 @@ fn locator_pane_graphic_via_epilog(
   let augmented = if reached {
     augmented
   } else {
-    with_epilog(
-      "Show",
-      std::slice::from_ref(body),
-      &markers,
-      inherited.as_ref(),
-    )
+    map_displayed_picture(body, &mut |picture| {
+      with_epilog(
+        "Show",
+        std::slice::from_ref(picture),
+        &markers,
+        inherited.as_ref(),
+      )
+    })
   };
   Some(
     crate::evaluator::evaluate_expr_to_expr(&augmented)
@@ -7851,6 +7943,7 @@ fn is_written_out_atom(expr: &Expr) -> bool {
     Expr::Integer(_)
     | Expr::BigInteger(_)
     | Expr::Real(_)
+    | Expr::BigFloat(_, _)
     | Expr::Identifier(_) => true,
     Expr::List(items) => items.iter().all(is_written_out_atom),
     _ => false,
@@ -7981,6 +8074,60 @@ pub(crate) fn wrap_pane_text(
   wrap_pane_text_at(content, width, font_size, None, false, false)
 }
 
+/// The margin a layout keeps left of the label of a plate-less button.
+const BUTTON_LABEL_MARGIN: f64 = 6.0;
+
+/// The room a `Grid` cell keeps beside its text, left and right together.
+const GRID_CELL_PADDING: f64 = 6.0;
+
+/// Whether `Grid[args…]` has a single column that leaves its width to its
+/// cells (no `ItemSize`), at least one of them text under a hover wrapper
+/// or in a plate-less button.
+fn is_one_column_grid_of_wrapped_text(args: &[Expr]) -> bool {
+  let holds_wrapper = |cell: &Expr| {
+    matches!(crate::functions::graphics::strip_style_wrappers(cell),
+      Expr::FunctionCall { name, args }
+        if crate::functions::graphics::is_hover_wrapper(name)
+          || (name == "Button"
+            && crate::functions::graphics::is_plateless_button(args)))
+  };
+  let Some(Expr::List(rows)) = args.first() else {
+    return false;
+  };
+  let one_column = rows
+    .iter()
+    .all(|r| matches!(r, Expr::List(cells) if cells.len() == 1));
+  one_column
+    && rows
+      .iter()
+      .any(|r| matches!(r, Expr::List(cells) if holds_wrapper(&cells[0])))
+    && !args[1..].iter().any(|o| {
+      matches!(o, Expr::Rule { pattern, .. }
+        if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "ItemSize"))
+    })
+}
+
+/// One item of a stacked layout (a `Column`, a one-column `Grid`) or the
+/// content of a display wrapper re-flowed to `width`, breaking at spaces
+/// only: a piece of text on its own flows as the `Row` of it. `None` for an
+/// item that fits, is no text or holds a word wider than `width`.
+fn wrap_pane_item(
+  item: &Expr,
+  width: f64,
+  font_size: f64,
+  family: Option<&str>,
+  proportional: bool,
+) -> Option<Expr> {
+  let row;
+  let content = if pane_row_piece(item).is_some() {
+    row = call1("Row", Expr::List(vec![item.clone()].into()));
+    &row
+  } else {
+    item
+  };
+  wrap_pane_text_at(content, width, font_size, family, true, proportional)
+}
+
 /// `wrap_pane_text`, which with `whole_words` gives up (`None`) rather than
 /// break a word too long for a line in two. `family` is the `FontFamily`
 /// an enclosing `Style` sets (`None`: the monospace default). With
@@ -8084,25 +8231,8 @@ fn wrap_pane_text_at(
       let wrapped: Vec<Expr> = items
         .iter()
         .map(|item| {
-          let flowed = if pane_row_piece(item).is_some() {
-            wrap_pane_text_at(
-              &call1("Row", Expr::List(vec![item.clone()].into())),
-              width,
-              font_size,
-              family,
-              true,
-              proportional,
-            )
-          } else {
-            wrap_pane_text_at(
-              item,
-              width,
-              font_size,
-              family,
-              true,
-              proportional,
-            )
-          };
+          let flowed =
+            wrap_pane_item(item, width, font_size, family, proportional);
           changed |= flowed.is_some();
           flowed.unwrap_or_else(|| item.clone())
         })
@@ -8113,6 +8243,86 @@ fn wrap_pane_text_at(
       let mut new_args = vec![Expr::List(wrapped.into())];
       new_args.extend(args[1..].iter().cloned());
       Some(call("Column", new_args))
+    }
+    // The cells of a one-column `Grid` share the full width like the items
+    // of a `Column`. A grid of plain text, of several columns or one that
+    // sizes its own items is fitted as a table instead (see
+    // `grid_wrapped_to_pane_width`), which looks inside no hover wrapper
+    // and no button.
+    "Grid" if is_one_column_grid_of_wrapped_text(args) => {
+      let Expr::List(rows) = &args[0] else {
+        return None;
+      };
+      let mut changed = false;
+      let wrapped: Vec<Expr> = rows
+        .iter()
+        .map(|row| {
+          let Expr::List(cells) = row else {
+            return row.clone();
+          };
+          match wrap_pane_item(
+            &cells[0],
+            width - GRID_CELL_PADDING,
+            font_size,
+            family,
+            proportional,
+          ) {
+            Some(lines) => {
+              changed = true;
+              Expr::List(vec![lines].into())
+            }
+            None => row.clone(),
+          }
+        })
+        .collect();
+      if !changed {
+        return None;
+      }
+      let mut new_args = vec![Expr::List(wrapped.into())];
+      new_args.extend(args[1..].iter().cloned());
+      Some(call("Grid", new_args))
+    }
+    // `Tooltip[content, tip]` (and the other hover wrappers) shows only its
+    // content, which re-flows under the wrapper.
+    _ if crate::functions::graphics::is_hover_wrapper(name)
+      && !args.is_empty() =>
+    {
+      let mut new_args = vec![wrap_pane_item(
+        &args[0],
+        width,
+        font_size,
+        family,
+        proportional,
+      )?];
+      new_args.extend(args[1..].iter().cloned());
+      Some(call(name, new_args))
+    }
+    // A `Button` without a plate shows only its label, set in the
+    // proportional text face beside the margin of the layout it sits in.
+    "Button" if crate::functions::graphics::is_plateless_button(args) => {
+      let line_width = (width - BUTTON_LABEL_MARGIN)
+        / crate::functions::graphics::drawn_text_spread(&args[0]);
+      // A word too long for a line of its own is broken only when no
+      // breaking between words will do.
+      let label = [true, false].into_iter().find_map(|whole_words| {
+        let row = call1("Row", Expr::List(vec![args[0].clone()].into()));
+        let content = if pane_row_piece(&args[0]).is_some() {
+          &row
+        } else {
+          &args[0]
+        };
+        wrap_pane_text_at(
+          content,
+          line_width,
+          font_size,
+          family,
+          whole_words,
+          true,
+        )
+      })?;
+      let mut new_args = vec![label];
+      new_args.extend(args[1..].iter().cloned());
+      Some(call("Button", new_args))
     }
     // An inner size-less `Pane` (e.g. a `Switch` branch under a sized outer
     // `Pane[Text[…], {w, h}]`) is looked through; its options are kept.
@@ -8363,6 +8573,14 @@ fn wrap_pane_text_at(
       } else {
         per_line as f64 * mono
       };
+      // Text beside a number (or another item kept whole) is drawn item by
+      // item in the exported text face, each item as wide as it is there.
+      let set_item_by_item = proportional && atoms.iter().any(Option::is_some);
+      let drawn_text_width = |markup: &str| {
+        (crate::functions::plot_padding::exported_text_extent(markup, 1.0).1
+          + crate::functions::plot_padding::tspan_shift_em(markup))
+          * line_size
+      };
       for u in &mut units {
         // A number, a symbol or a flat list of them is written out as text
         // on the line, so under `Text[…]` it is as wide as its glyphs in
@@ -8372,11 +8590,14 @@ fn wrap_pane_text_at(
           && let Some(atom) = atoms[u.idx].as_ref()
           && is_written_out_atom(atom)
         {
-          u.width = crate::syntax::expr_to_output(atom)
-            .chars()
-            .map(crate::functions::plot_padding::char_width_em)
-            .sum::<f64>()
-            * line_size;
+          // An arbitrary-precision real shows the digits of its precision,
+          // not the full mantissa and backtick marker of its OutputForm.
+          // (The markup holds the gaps between the digit groups of a long
+          // number.)
+          u.width =
+            drawn_text_width(&crate::functions::graphics::expr_to_svg_markup(
+              &crate::to_display_precision(atom),
+            ));
           continue;
         }
         // An item that is no plain text is as wide as it is drawn: a
@@ -8413,12 +8634,12 @@ fn wrap_pane_text_at(
           && atoms[u.idx].is_none()
           && u.text.chars().count() == u.cols
         {
-          u.width = u
-            .text
-            .chars()
-            .map(crate::functions::plot_padding::char_width_em)
-            .sum::<f64>()
-            * line_size;
+          let advance = if set_item_by_item {
+            crate::functions::plot_padding::atkinson_width_em
+          } else {
+            crate::functions::plot_padding::char_width_em
+          };
+          u.width = u.text.chars().map(advance).sum::<f64>() * line_size;
           continue;
         }
         let piece_family = styles[u.idx]
@@ -8443,7 +8664,13 @@ fn wrap_pane_text_at(
         };
       }
       let is_newline = |u: &PaneTextUnit| u.text == "\n";
-      let total: f64 = units.iter().map(|u| u.width).sum();
+      // A blank at the end of the text draws nothing that could overflow.
+      let total: f64 = units
+        .iter()
+        .rev()
+        .skip_while(|u| u.text == " ")
+        .map(|u| u.width)
+        .sum();
       if total <= capacity + 1e-9 && !units.iter().any(is_newline) {
         return None;
       }
@@ -8461,8 +8688,9 @@ fn wrap_pane_text_at(
             used += u.width;
             fit += 1;
           }
-          if fit == rest.len() {
-            lines.push(rest.to_vec());
+          // Blanks at the end of the text take no line of their own.
+          if rest[fit..].iter().all(|u| u.text == " ") {
+            lines.push(rest[..fit].to_vec());
             break;
           }
           // The FrontEnd breaks a row between its items before it breaks
@@ -9008,6 +9236,14 @@ fn is_display_box(expr: &Expr) -> bool {
     if matches!(name.as_str(), "Framed" | "Panel" | "Text") && !args.is_empty())
 }
 
+/// Whether the `lines` a sized `Pane` broke its `content` into are drawn as
+/// a `Column` that insets them from the pane's edges. A `Column` the content
+/// already is keeps the inset it has in any pane.
+pub(crate) fn pane_lines_are_inset(content: &Expr, lines: &Expr) -> bool {
+  !pane_content_is_column(content)
+    && crate::functions::graphics::is_inset_text_column(lines)
+}
+
 /// The lines a sized `Pane` broke its text into follow the pane's
 /// horizontal `Alignment`: `Alignment -> Center` (or `{Center, Top}`)
 /// centers every line in the pane, `Right` sets them flush right.
@@ -9093,6 +9329,42 @@ fn traditional_style_merged(expr: &Expr) -> Option<Expr> {
   Some(call1("TraditionalForm", call("Style", directives)))
 }
 
+/// `Style[Style[layout, inner…], outer…]` around a `Row`, `Column`, `Grid`
+/// or `TextGrid` as the one `Style[layout, outer…, inner…]` it amounts to,
+/// the nearer directives last so they win: the layout then typesets its
+/// items (a stacked fraction in a row) as it does under a single `Style`.
+/// `None` for any other expression, and when the inner `Style` names a
+/// style (`Style[…, "Section"]`), which must stay its first directive.
+fn nested_layout_style_merged(expr: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = expr else {
+    return None;
+  };
+  if name != "Style" || args.len() < 2 {
+    return None;
+  }
+  let Expr::FunctionCall {
+    name: style,
+    args: inner,
+  } = &args[0]
+  else {
+    return None;
+  };
+  if style != "Style"
+    || inner.len() < 2
+    || inner[1..].iter().any(|d| matches!(d, Expr::String(_)))
+    || !matches!(&inner[0], Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Grid" | "TextGrid" | "Column" | "Row")
+        && matches!(args.first(), Some(Expr::List(_))))
+  {
+    return None;
+  }
+  let directives = std::iter::once(inner[0].clone())
+    .chain(args[1..].iter().cloned())
+    .chain(inner[1..].iter().cloned())
+    .collect();
+  Some(call("Style", directives))
+}
+
 /// Whether pane content is a `Column` of its own, looking through the
 /// `Style`/`Text`/`TraditionalForm`/`Pane` wrappers `wrap_pane_text`
 /// re-flows through.
@@ -9165,6 +9437,9 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     return svg;
   }
   if let Some(merged) = traditional_style_merged(expr) {
+    return expr_to_svg(&merged);
+  }
+  if let Some(merged) = nested_layout_style_merged(expr) {
     return expr_to_svg(&merged);
   }
   // A text `Row[…, ImageSize -> w]` is a paragraph `w` points wide, its
@@ -9363,6 +9638,9 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
           }),
         _ => None,
       };
+      let flush_lines = wrapped
+        .as_ref()
+        .is_some_and(|lines| pane_lines_are_inset(&args[0], lines));
       // A list in a grid or column wider than the pane breaks into lines
       // that fit it.
       let wrapped =
@@ -9477,6 +9755,14 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
         });
         let inner_svg = expr_to_svg(wrapped.as_ref().unwrap_or(&args[0]));
         if inner_svg.starts_with("<svg") {
+          let inner_svg = if wrapped
+            .as_ref()
+            .is_some_and(|lines| pane_lines_are_inset(&args[0], lines))
+          {
+            crate::functions::graphics::without_text_column_inset(&inner_svg)
+          } else {
+            inner_svg
+          };
           let (_, h) = crate::functions::graphics::parse_svg_wh(&inner_svg);
           return crate::functions::graphics::clip_svg_to_pane_box(
             &inner_svg,
@@ -9504,6 +9790,11 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
           })
         }
         None => expr_to_svg(wrapped.as_ref().unwrap_or(&args[0])),
+      };
+      let inner_svg = if flush_lines && inner_svg.starts_with("<svg") {
+        crate::functions::graphics::without_text_column_inset(&inner_svg)
+      } else {
+        inner_svg
       };
       match (name.as_str(), pane_size.as_ref()) {
         ("Pane", Some(size)) => {
@@ -9570,8 +9861,11 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     // static export. (Without this arm a
     // Demonstration's `GraphicsGrid` of tooltipped plots, or a column of
     // tooltipped buttons, was set as the source text of each `Tooltip`.)
+    // `EventHandler[content, rules…]` likewise displays its content; the
+    // rules only wait for input.
     Expr::FunctionCall { name, args }
-      if name == "Tooltip" && !args.is_empty() =>
+      if matches!(name.as_str(), "Tooltip" | "EventHandler")
+        && !args.is_empty() =>
     {
       expr_to_svg(&args[0])
     }
@@ -9676,7 +9970,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     Expr::FunctionCall { name, args } if name == "Text" && args.len() == 1 => {
       crate::functions::graphics::with_inline_text_math(|| {
         crate::functions::graphics::with_text_display_grids(|| {
-          expr_to_svg(&crate::functions::graphics::in_text_face(
+          expr_to_svg(&crate::functions::graphics::text_display_face(
             &unquoted_display_string(&args[0]),
           ))
         })
@@ -10142,7 +10436,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
             .iter()
             .flatten()
             .all(lays_out_a_graphic))
-          || crate::functions::graphics::has_item_alignment(args))
+          || crate::functions::graphics::has_item_layout(args))
         && let Ok(svg) =
           crate::functions::graphics::grid_svg_with_gaps(args, &[])
       {
@@ -10188,14 +10482,20 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
               // A grid's `BaseStyle` font family reaches the captions of
               // its `Labeled` pictures.
               None if name == "Grid" => {
-                expr_to_svg(&unquoted_display_string(
-                  &crate::functions::graphics::labeled_cell_in_grid_options(
-                    c,
-                    &args[1..],
-                  ),
-                ))
+                crate::functions::graphics::flush_layout_cell_svg(
+                  c,
+                  expr_to_svg(&unquoted_display_string(
+                    &crate::functions::graphics::labeled_cell_in_grid_options(
+                      c,
+                      &args[1..],
+                    ),
+                  )),
+                )
               }
-              None => expr_to_svg(&unquoted_display_string(c)),
+              None => crate::functions::graphics::flush_layout_cell_svg(
+                c,
+                expr_to_svg(&unquoted_display_string(c)),
+              ),
             })
             .collect()
         })
@@ -11244,6 +11544,7 @@ fn embed_used_fonts(svg: &str) -> String {
   if !svg.contains("<svg") || !svg.contains("<text") {
     return svg.to_string();
   }
+  let svg = &*crate::functions::graphics::pin_outlined_letter_colors(svg);
 
   // Sans-serif (Atkinson Hyperlegible Next) is the default for every text
   // element, so it is always embedded once there is any text.

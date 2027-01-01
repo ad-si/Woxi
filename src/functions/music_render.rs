@@ -415,6 +415,13 @@ fn collect(
               _ => None,
             })
             .unwrap_or((Dur::Quarter, 0.25)),
+          // What is no duration has left the call as it was written.
+          Some(spec)
+            if crate::functions::music_ast::resolve_rest_duration(spec)
+              .is_none() =>
+          {
+            return false;
+          }
           Some(spec) => parse_length(spec),
           None => (Dur::Quarter, 0.25),
         };

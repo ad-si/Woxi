@@ -24,7 +24,7 @@ pub fn horner_form_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .iter()
       .any(crate::functions::predicate_ast::is_numeric_q)
   {
-    return Ok(f.clone());
+    return horner_in_number(f, args);
   }
   let vars = given(0);
   if matches!(f, Expr::List(_))
@@ -52,6 +52,41 @@ pub fn horner_form_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     nested(&numerator, vars)?,
     nested(&denominator, denominator_vars)?,
   ))
+}
+
+/// `HornerForm[f, number]`: a machine number makes the coefficients of the
+/// numerator inexact, an integer is refused.
+fn horner_in_number(f: &Expr, args: &[Expr]) -> Result<Expr, InterpreterError> {
+  match &args[1] {
+    Expr::Integer(_) => {
+      let denominator = evaluate(&call1("Denominator", f.clone()));
+      let named = if crate::functions::predicate_ast::is_numeric_q(&denominator)
+      {
+        f
+      } else {
+        &denominator
+      };
+      // (Only a sum has anything to nest.)
+      if crate::functions::polynomial_ast::collect_additive_terms(named).len()
+        < 2
+      {
+        return Ok(f.clone());
+      }
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "HornerForm::poly: ",
+        named,
+        " is not a polynomial.",
+      ));
+      Ok(unevaluated("HornerForm", args))
+    }
+    Expr::Real(_) if !matches!(f, Expr::Integer(0)) => {
+      crate::evaluator::evaluate_expr_to_expr(&times2(
+        Expr::Real(1.0),
+        f.clone(),
+      ))
+    }
+    _ => Ok(f.clone()),
+  }
 }
 
 /// Whether `f` has a power of `var` with a symbol in the exponent.
