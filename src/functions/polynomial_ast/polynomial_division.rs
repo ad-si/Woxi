@@ -245,7 +245,10 @@ pub(super) fn is_polynomial_in(
 
 /// Whether the rational function `e` keeps a denominator in `var`. Only one
 /// written with a reciprocal is put over a common denominator to see.
-fn has_denominator_in(e: &Expr, var: &str) -> Result<bool, InterpreterError> {
+pub(super) fn has_denominator_in(
+  e: &Expr,
+  var: &str,
+) -> Result<bool, InterpreterError> {
   fn has_reciprocal(e: &Expr, var: &str) -> bool {
     let reciprocal = match e {
       Expr::BinaryOp {
@@ -410,8 +413,42 @@ fn divide_polynomials(
     operands.push(plain);
   }
   let (p, q) = (&operands[0], &operands[1]);
+  // Coefficients with symbols are divided first and reduced after.
+  fn has_other_symbol(e: &Expr, var: &str) -> bool {
+    match e {
+      Expr::Identifier(s) => s != var,
+      // (Other calls and irrational numbers are no residues either.)
+      Expr::Constant(_) => true,
+      Expr::FunctionCall { name, .. }
+        if !matches!(
+          name.as_str(),
+          "Plus" | "Times" | "Power" | "Rational"
+        ) =>
+      {
+        true
+      }
+      _ if crate::functions::math_ast::is_sqrt(e).is_some() => true,
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        right: exponent,
+        ..
+      } if !matches!(exponent.as_ref(), Expr::Integer(0..)) => true,
+      Expr::FunctionCall { name, args }
+        if name == "Power"
+          && !matches!(args.get(1), Some(Expr::Integer(0..))) =>
+      {
+        true
+      }
+      _ => crate::syntax::expr_children(e)
+        .iter()
+        .any(|c| has_other_symbol(c, var)),
+    }
+  }
+  let symbolic = modulus.is_some()
+    && !rational
+    && (has_other_symbol(p, &var) || has_other_symbol(q, &var));
   let zero = match modulus {
-    Some(m) if m != 0 && !rational => {
+    Some(m) if m != 0 && !rational && !symbolic => {
       poly_to_coeffs_mod(q, &var, m)?.iter().all(|&c| c == 0)
     }
     _ => {
@@ -433,6 +470,17 @@ fn divide_polynomials(
   let (quotient, remainder) = match modulus {
     // No residue classes of rational functions: nothing is divided.
     Some(_) if rational => (Expr::Integer(0), p.clone()),
+    Some(m) if symbolic => {
+      let residue = |e: &Expr| {
+        super::polynomial_mod::polynomial_mod_by_terms(&[
+          e.clone(),
+          Expr::Integer(m),
+        ])
+      };
+      let (quotient, remainder) =
+        poly_divide_symbolic(&residue(p)?, &residue(q)?, &var)?;
+      (residue(&quotient)?, residue(&remainder)?)
+    }
     Some(m) if head == "PolynomialRemainder" => {
       (Expr::Integer(0), poly_remainder_mod_expr(p, q, &var, m)?)
     }
@@ -491,6 +539,96 @@ pub fn polynomial_quotient_remainder_ast(
 /// lexicographic multivariate division; a single variable given that way
 /// falls through to the single-variable path below.
 pub fn polynomial_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let found = polynomial_reduce_parts(args)?;
+  // The remainder is shown over the common denominator of its numbers, the
+  // quotients over that of the polynomial that is reduced.
+  let of_dividend = args
+    .first()
+    .and_then(|p| {
+      let p =
+        crate::evaluator::evaluate_expr_to_expr(&call1("Expand", p.clone()));
+      common_number_denominator(&p.ok()?)
+    })
+    .unwrap_or(1);
+  let Expr::List(ref parts) = found else {
+    return Ok(found);
+  };
+  let [Expr::List(quotients), remainder] = &parts[..] else {
+    return Ok(found);
+  };
+  // Among machine numbers a plain number is one too.
+  if args[..2].iter().any(crate::syntax::contains_inexact) {
+    let machine = |e: &Expr| match e {
+      Expr::Integer(n) => Expr::Real(*n as f64),
+      other => other.clone(),
+    };
+    return Ok(Expr::List(
+      vec![
+        Expr::List(quotients.iter().map(machine).collect::<Vec<_>>().into()),
+        machine(remainder),
+      ]
+      .into(),
+    ));
+  }
+  Ok(Expr::List(
+    vec![
+      Expr::List(
+        quotients
+          .iter()
+          .map(|q| over_number(q, of_dividend))
+          .collect::<Vec<_>>()
+          .into(),
+      ),
+      over_number(remainder, common_number_denominator(remainder).unwrap_or(1)),
+    ]
+    .into(),
+  ))
+}
+
+/// The common denominator of the numbers in a sum; `None` for a polynomial
+/// of machine numbers.
+fn common_number_denominator(e: &Expr) -> Option<i128> {
+  if crate::syntax::contains_inexact(e) {
+    return None;
+  }
+  let mut common = 1i128;
+  for term in collect_additive_terms(e) {
+    for factor in collect_multiplicative_factors(&term) {
+      let denominator = match expr_to_rational(&factor) {
+        Some((_, d)) => d,
+        None => match crate::functions::symbolic_sums::as_power(&factor) {
+          Some((Expr::Integer(base), exponent))
+            if base > 1
+              && expr_to_rational(&exponent)
+                .is_some_and(|(n, d)| n < 0 && d > 1) =>
+          {
+            base
+          }
+          _ => 1,
+        },
+      };
+      let g = gcd_i128(common, denominator);
+      common = (common / g).checked_mul(denominator)?;
+    }
+  }
+  Some(common)
+}
+
+/// `e` as `(common e)/common`: `1 - x/3 - x^2/Sqrt[3]` over 3 is
+/// `(3 - x - Sqrt[3]*x^2)/3`.
+fn over_number(e: &Expr, common: i128) -> Expr {
+  if common == 1 || collect_additive_terms(e).len() < 2 {
+    return e.clone();
+  }
+  let numerator = call1("Expand", times2(Expr::Integer(common), e.clone()));
+  crate::evaluator::evaluate_expr_to_expr(&div2(
+    numerator,
+    Expr::Integer(common),
+  ))
+  .unwrap_or_else(|_| e.clone())
+}
+
+fn polynomial_reduce_parts(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("PolynomialReduce", args);
   if args.len() != 3 {
     return Ok(unevaluated());
@@ -503,6 +641,38 @@ pub fn polynomial_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::List(items) => items.to_vec(),
     other => vec![other.clone()],
   };
+  // Divisors of a single term take precedence over the others.
+  let is_sum = |d: &Expr| {
+    let expanded =
+      crate::evaluator::evaluate_expr_to_expr(&call1("Expand", d.clone()))
+        .unwrap_or_else(|_| d.clone());
+    collect_additive_terms(&expanded).len() > 1
+  };
+  let (sums, monomials): (Vec<usize>, Vec<usize>) =
+    (0..divisors.len()).partition(|i| is_sum(&divisors[*i]));
+  let order: Vec<usize> = monomials.into_iter().chain(sums).collect();
+  if !order.is_sorted() {
+    let reordered: Vec<Expr> =
+      order.iter().map(|i| divisors[*i].clone()).collect();
+    let result = polynomial_reduce_parts(&[
+      args[0].clone(),
+      Expr::List(reordered.into()),
+      args[2].clone(),
+    ])?;
+    let Expr::List(parts) = &result else {
+      return Ok(unevaluated());
+    };
+    let [Expr::List(quotients), remainder] = parts.as_slice() else {
+      return Ok(unevaluated());
+    };
+    let mut in_order = vec![Expr::Integer(0); divisors.len()];
+    for (quotient, i) in quotients.iter().zip(&order) {
+      in_order[*i] = quotient.clone();
+    }
+    return Ok(Expr::List(
+      vec![Expr::List(in_order.into()), remainder.clone()].into(),
+    ));
+  }
   // Multivariate form: {x1, x2, …} with two or more variables uses
   // lexicographic multivariate division. A "variable" need not be a bare
   // identifier — `p[a]`, say, is just as valid an indeterminate to real
@@ -1025,6 +1195,13 @@ pub fn poly_divide_symbolic(
       let sub = crate::evaluator::evaluate_expr_to_expr(&sub)?;
       let new_val = build_sub(&remainder[i + j], &sub);
       remainder[i + j] = crate::evaluator::evaluate_expr_to_expr(&new_val)?;
+    }
+  }
+
+  // Coefficients with symbols are multiplied out.
+  for coefficient in quotient_coeffs.iter_mut().chain(&mut remainder) {
+    if !crate::functions::predicate_ast::is_numeric_q(coefficient) {
+      *coefficient = expand_and_combine(coefficient);
     }
   }
 

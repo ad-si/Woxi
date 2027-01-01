@@ -19,9 +19,189 @@ use crate::syntax::{Expr, expr_children, substitute_variable};
 /// arranged as a function of `v`. `None` for a function of no known class.
 pub(crate) fn fourier_pair(f: &Expr, t: &str, w: &Expr) -> Option<Expr> {
   let target = Target::new(w);
-  exponential_pieces(f, t, &target)
+  hyperbolic_wave(f, t, &target)
+    .or_else(|| exponential_pieces(f, t, &target))
     .or_else(|| gaussian(f, t, &target))
+    .or_else(|| band_limited(f, t, &target))
     .or_else(|| rational_function(f, t, &target))
+}
+
+/// Transforms of single functions of `a$ t`, `w$` the point: the head, the
+/// power, the function itself being even, and the form. (`a$` is symbolic or
+/// positive.)
+const WAVES: &[(&str, i128, bool, &str)] = &[
+  ("Sech", 1, true, "Sqrt[Pi/2] Sech[Pi w$/(2 a$)]/a$"),
+  ("Sech", 2, true, "Sqrt[Pi/2] w$ Csch[Pi w$/(2 a$)]/a$^2"),
+  ("Tanh", 1, false, "I Sqrt[Pi/2] Csch[Pi w$/(2 a$)]/a$"),
+  ("Csch", 1, false, "I Sqrt[Pi/2] Tanh[Pi w$/(2 a$)]/a$"),
+  ("Coth", 1, false, "I Sqrt[Pi/2] Coth[Pi w$/(2 a$)]/a$"),
+  ("Erf", 1, false, "I Sqrt[2/Pi]/(E^(w$^2/(4 a$^2)) w$)"),
+];
+
+/// The transform of `c f[a t]^n` for the functions in [`WAVES`], and of
+/// `ArcTan`, `Log[Abs[t]]` and the cosine and the sine of `a t^2`.
+fn hyperbolic_wave(f: &Expr, t: &str, target: &Target) -> Option<Expr> {
+  wave_with_parity(f, t, target).map(|(value, _)| value)
+}
+
+/// [`hyperbolic_wave`] with whether the function is even.
+fn wave_with_parity(
+  f: &Expr,
+  t: &str,
+  target: &Target,
+) -> Option<(Expr, bool)> {
+  let (waves, mut constants): (Vec<Expr>, Vec<Expr>) =
+    factors(f).into_iter().partition(|e| depends(e, t));
+  let [wave] = waves.as_slice() else {
+    return None;
+  };
+  let (base, exponent) =
+    crate::functions::math_ast::extract_base_exponent(wave);
+  let Expr::FunctionCall { name, args } = &base else {
+    return None;
+  };
+  let ([argument], Expr::Integer(exponent)) = (args.as_slice(), &exponent)
+  else {
+    return None;
+  };
+  let point = target.point();
+  let form = |template: &str, rate: &Expr| {
+    crate::functions::primitive_rules::form(
+      template,
+      &[("a$", rate), ("w$", &point)],
+    )
+  };
+  let one = int(1);
+  let (value, even) = if name == "Log" {
+    let magnitude = matches!(argument, Expr::FunctionCall { name, args }
+      if name == "Abs"
+        && matches!(args.as_slice(), [Expr::Identifier(v)] if v == t));
+    if !magnitude || *exponent != 1 {
+      return None;
+    }
+    let value = form(
+      "-Sqrt[Pi/2]/Abs[w$] - EulerGamma Sqrt[2 Pi] DiracDelta[w$]",
+      &one,
+    );
+    (value, true)
+  } else {
+    let line = coefficients(argument, t)?;
+    match (name.as_str(), line.as_slice()) {
+      ("Cos" | "Sin", [zero, middle, rate])
+        if *exponent == 1
+          && is_zero(zero)
+          && is_zero(middle)
+          && try_eval_to_f64(rate).is_some_and(|a| a > 0.0) =>
+      {
+        let value = form(
+          if name == "Cos" {
+            "(Cos[w$^2/(4 a$)] + Sin[w$^2/(4 a$)])/(2 Sqrt[a$])"
+          } else {
+            "(Cos[w$^2/(4 a$)] - Sin[w$^2/(4 a$)])/(2 Sqrt[a$])"
+          },
+          rate,
+        );
+        (value, true)
+      }
+      (_, [zero, rate]) if is_zero(zero) => {
+        let numeric = try_eval_to_f64(rate);
+        if numeric.is_some_and(|a| a <= 0.0) {
+          return None;
+        }
+        if name == "ArcTan" && *exponent == 1 && numeric.is_some() {
+          let value = form("I Sqrt[Pi/2]/(E^(Abs[w$]/a$) w$)", rate);
+          (value, false)
+        } else {
+          let (_, _, even, template) = WAVES
+            .iter()
+            .find(|(head, power, ..)| head == name && power == exponent)?;
+          (form(template, rate), *even)
+        }
+      }
+      _ => return None,
+    }
+  };
+  constants.push(value);
+  Some((eval(&times(constants)), even))
+}
+
+/// The cosine transform of an even and the sine transform of an odd function
+/// in [`WAVES`]: the Fourier transform, for the sine one without its `I`.
+pub(crate) fn half_line_wave(
+  f: &Expr,
+  t: &str,
+  w: &Expr,
+  is_sin: bool,
+) -> Option<Expr> {
+  let (value, even) = wave_with_parity(f, t, &Target::new(w))?;
+  if even == is_sin
+    || crate::functions::dsolve_tools::mentions_head(&value, "DiracDelta")
+  {
+    return None;
+  }
+  Some(if is_sin {
+    eval(&div2(value, const_expr("I")))
+  } else {
+    value
+  })
+}
+
+/// `c Sin[a t]/t` and `c Sinc[a t]`, constant on `-a < w < a`, and the
+/// triangle `UnitTriangle[t]`, whose transform is a squared `Sinc`.
+fn band_limited(f: &Expr, t: &str, target: &Target) -> Option<Expr> {
+  let mut constant = Vec::new();
+  let mut wave = None;
+  let mut over_t = false;
+  for factor in factors(f) {
+    if !depends(&factor, t) {
+      constant.push(factor);
+      continue;
+    }
+    if let Some((base, Expr::Integer(-1))) =
+      crate::functions::symbolic_sums::as_power(&factor)
+      && matches!(&base, Expr::Identifier(v) if v == t)
+      && !over_t
+    {
+      over_t = true;
+      continue;
+    }
+    match &factor {
+      Expr::FunctionCall { name, args }
+        if args.len() == 1 && wave.is_none() =>
+      {
+        wave = Some((name.clone(), args[0].clone()));
+      }
+      _ => return None,
+    }
+  }
+  let (name, argument) = wave?;
+  let rate = ev("Divide", vec![argument, crate::helpers::id_expr(t)]);
+  if depends(&rate, t) {
+    return None;
+  }
+  let w = target.variable.clone();
+  let value = match (name.as_str(), over_t) {
+    ("UnitTriangle", false) if matches!(rate, Expr::Integer(1)) => div2(
+      power(call1("Sinc", div2(w, int(2))), 2),
+      sqrt(times2(int(2), const_expr("Pi"))),
+    ),
+    ("Sin", true) | ("Sinc", false) => {
+      if name == "Sinc" {
+        constant.push(power(rate.clone(), -1));
+      }
+      times(vec![
+        make_rational(1, 2),
+        sqrt(div2(const_expr("Pi"), int(2))),
+        plus2(
+          call1("Sign", minus2(rate.clone(), w.clone())),
+          call1("Sign", plus2(rate, w)),
+        ),
+      ])
+    }
+    _ => return None,
+  };
+  constant.push(value);
+  Some(eval(&times(constant)))
 }
 
 /// `DiracDelta[a + w]`, for `w == -v` turned around to `DiracDelta[v - a]`.
@@ -525,20 +705,47 @@ fn on_side(e: &Expr, t: &str, side: f64) -> Expr {
 
 /// Whether `E^(rate t)` decays (`Some(true)`), stays bounded (`Some(false)`)
 /// or grows (`None`) towards the end of the given side. A symbolic rate is
-/// taken to decay, as wolframscript does.
+/// taken to decay, as wolframscript does, and `I` times a symbol to be
+/// imaginary.
 fn decays(rate: &Expr, side: f64) -> Option<bool> {
   match try_eval_to_f64(&ev("Re", vec![rate.clone()])) {
     Some(re) if re * side < 0.0 => Some(true),
     Some(0.0) => Some(false),
     Some(_) => None,
-    None => Some(true),
+    None => {
+      let turned =
+        ev("Expand", vec![times2(neg(const_expr("I")), rate.clone())]);
+      Some(mentions_i(&turned))
+    }
   }
+}
+
+fn mentions_i(e: &Expr) -> bool {
+  matches!(e, Expr::Identifier(n) | Expr::Constant(n) if n == "I")
+    || crate::functions::predicate_ast::is_complex_number(e)
+    || expr_children(e).into_iter().any(mentions_i)
+}
+
+/// Whether nothing but `Sinh` and `Cosh` of symbols, with constants and
+/// powers of `t`, is to be transformed: they grow on both sides.
+fn only_grows(f: &Expr, t: &str) -> bool {
+  factors(f).iter().any(|factor| {
+    matches!(factor, Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Sinh" | "Cosh")
+        && args.iter().any(|a| depends(a, t)))
+  })
 }
 
 /// Polynomials times exponentials on the two half lines.
 fn exponential_pieces(f: &Expr, t: &str, w: &Target) -> Option<Expr> {
   let mut points = Vec::new();
   switching_points(f, t, &mut points)?;
+  // Without a step, no exponential decays on both sides; every one is a
+  // DiracDelta, at a complex point if need be.
+  let everywhere = points.is_empty();
+  if everywhere && only_grows(f, t) {
+    return None;
+  }
   let shift = match points.as_slice() {
     [] => int(0),
     [p] => p.clone(),
@@ -569,10 +776,22 @@ fn exponential_pieces(f: &Expr, t: &str, w: &Target) -> Option<Expr> {
   let mut poles: Vec<(Expr, usize, Expr)> = Vec::new();
   for (pieces, side) in [(&right, 1), (&left, -1)] {
     for piece in pieces {
-      if !decays(&piece.rate, side as f64)? {
+      let steady = if everywhere {
+        let growth = crate::functions::predicate_ast::is_numeric_q(&piece.rate)
+          && try_eval_to_f64(&piece.rate).is_some_and(|r| r != 0.0);
+        if growth {
+          return None;
+        }
+        true
+      } else {
+        !decays(&piece.rate, side as f64)?
+      };
+      if steady {
         let n = piece.degree as i128;
-        let frequency =
-          ev("Times", vec![const_expr("I"), neg(piece.rate.clone())]);
+        let frequency = ev(
+          "Expand",
+          vec![times2(const_expr("I"), neg(piece.rate.clone()))],
+        );
         // w + frequency, turned around to start with the variable.
         let argument =
           plus2(w.variable.clone(), times2(int(w.sign), frequency));
@@ -657,6 +876,25 @@ fn pole_sum(
       continue;
     }
     for (c, n, rate) in group {
+      // An imaginary rate `I k`, over `(k + w)^(n + 1)`.
+      if Gauss::from_expr(&rate).is_none() && decays(&rate, 1.0) == Some(false)
+      {
+        let frequency =
+          ev("Expand", vec![times2(neg(const_expr("I")), rate.clone())]);
+        let order = n as i128 + 1;
+        out.push(eval(&div2(
+          times(vec![
+            c,
+            call1("Factorial", int(n as i128)),
+            power(const_expr("I"), order),
+          ]),
+          times2(
+            sqrt(times2(int(2), const_expr("Pi"))),
+            power(plus2(frequency, w.point()), order),
+          ),
+        )));
+        continue;
+      }
       // The coefficient carries the sign of the side.
       let left = decays(&rate, 1.0).is_none()
         || matches!(factors(&rate).first(), Some(Expr::Identifier(_)));
@@ -752,6 +990,9 @@ fn exact_pole_sum(poles: &[(Gauss, usize, Gauss)], w: &Target) -> Option<Expr> {
 
 /// A polynomial times `E^(-a t^2)`.
 fn gaussian(f: &Expr, t: &str, w: &Target) -> Option<Expr> {
+  if let Some(moved) = moved_gaussian(f, t, w) {
+    return Some(moved);
+  }
   let mut a = None;
   let mut polynomial = Vec::new();
   for factor in factors(f) {
@@ -827,6 +1068,72 @@ fn gaussian(f: &Expr, t: &str, w: &Target) -> Option<Expr> {
   }
   let sum = ev("Factor", vec![plus(sum)]);
   Some(eval(&times2(sum, bell)))
+}
+
+/// The transform of a polynomial times `E^(-a t^2 + b t + c)`: that without
+/// `b t` at `w - I b`.
+fn moved_gaussian(f: &Expr, t: &str, w: &Target) -> Option<Expr> {
+  let (bells, rest): (Vec<Expr>, Vec<Expr>) =
+    factors(f).into_iter().partition(|factor| {
+      let (base, exponent) =
+        crate::functions::math_ast::extract_base_exponent(factor);
+      matches!(&base, Expr::Constant(e) | Expr::Identifier(e) if e == "E")
+        && depends(&exponent, t)
+    });
+  let [bell] = bells.as_slice() else {
+    return None;
+  };
+  let (_, exponent) = crate::functions::math_ast::extract_base_exponent(bell);
+  let line = coefficients(&exponent, t)?;
+  let [zero, one, two] = line.as_slice() else {
+    return None;
+  };
+  if is_zero(one) {
+    return None;
+  }
+  let a = eval(&neg(two.clone()));
+  if try_eval_to_f64(&a).is_some_and(|a| a <= 0.0) {
+    return None;
+  }
+  let plain = rest.iter().all(|e| !depends(e, t));
+  let point = w.point();
+  let over_root = |exponent: Expr| {
+    let mut parts = rest.clone();
+    parts.push(exponential(exponent));
+    parts.push(power(sqrt(times2(int(2), a.clone())), -1));
+    Some(eval(&times(parts)))
+  };
+  let four_a = times2(int(4), a.clone());
+  let square = |e: Expr| power(e, 2);
+  // `E^(-a (t - c)^2)` is one at `c`.
+  let offset = together(plus2(
+    div2(square(one.clone()), four_a.clone()),
+    zero.clone(),
+  ));
+  if plain && is_zero(&offset) {
+    let center = ev("Divide", vec![one.clone(), times2(int(2), a.clone())]);
+    return over_root(plus2(
+      times(vec![const_expr("I"), center, point.clone()]),
+      neg(div2(square(point), four_a)),
+    ));
+  }
+  let numeric = crate::functions::predicate_ast::is_numeric_q(one);
+  if plain && !numeric && !mentions_i(one) {
+    return over_root(plus2(
+      zero.clone(),
+      div2(square(plus2(one.clone(), i_times(point))), four_a),
+    ));
+  }
+  const POINT: &str = "Fourier$w";
+  let mut centered = rest.clone();
+  centered.push(exponential(plus2(
+    zero.clone(),
+    times2(two.clone(), power(id_expr(t), 2)),
+  )));
+  let value =
+    gaussian(&eval(&times(centered)), t, &Target::new(&id_expr(POINT)))?;
+  let moved = minus2(point, i_times(one.clone()));
+  Some(eval(&substitute_variable(&value, POINT, &eval(&moved))))
 }
 
 /// `-I (s P' + step v P)`, with `d/dw == s d/dv` and `step == -s/(2 a)`.

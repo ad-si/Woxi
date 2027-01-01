@@ -148,7 +148,15 @@ mod rosetta_script_fixes {
 
     #[test]
     fn assign_via_symbol_then_read_bare() {
-      assert_eq!(interpret("Set[Symbol[\"xy\"], 99]; xy").unwrap(), "99");
+      assert_eq!(
+        interpret("Set[Evaluate[Symbol[\"xy\"]], 99]; xy").unwrap(),
+        "99"
+      );
+    }
+
+    #[test]
+    fn symbol_itself_is_protected() {
+      assert_eq!(interpret("Set[Symbol[\"xy\"], 99]; xy").unwrap(), "xy");
     }
 
     #[test]

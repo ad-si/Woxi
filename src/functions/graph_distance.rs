@@ -192,7 +192,7 @@ fn report_invalid_vertex(name: &str, args: &[Expr], vertex: &Expr) {
     MessagePiece::Text(format!("{name}::inv: The argument ")),
     MessagePiece::Expr(vertex),
     MessagePiece::Text(" in ".to_string()),
-    MessagePiece::Expr(&unevaluated(name, args)),
+    MessagePiece::Expr(&crate::functions::graph::call_as_given(name, args)),
     MessagePiece::Text(" is not a valid vertex.".to_string()),
   ]));
 }

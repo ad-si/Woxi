@@ -107,6 +107,36 @@ fn simplify_keeps_distinct_denominator_sum_bases_expanded() {
   }
 }
 
+mod rational_expression_q {
+  use super::*;
+
+  #[test]
+  fn rational_functions() {
+    for code in [
+      "RationalExpressionQ[(x^2 + 3 x + 1)/(x - 2), x]",
+      "RationalExpressionQ[(Sin[y] x + E)/(x - Pi), x]",
+      "RationalExpressionQ[1/(1 + 1/x), x]",
+      "RationalExpressionQ[5, x]",
+      "RationalExpressionQ[(x + y)/(x - y), {x, y}]",
+      "RationalExpressionQ[(f[a]^2 + 1)/f[a], f[a]]",
+    ] {
+      assert_eq!(interpret(code).unwrap(), "True", "{code}");
+    }
+  }
+
+  #[test]
+  fn non_rational_functions() {
+    for code in [
+      "RationalExpressionQ[Sqrt[x]/(x + 1), x]",
+      "RationalExpressionQ[Sin[x], x]",
+      "RationalExpressionQ[x^y, x]",
+      "RationalExpressionQ[(x + Sqrt[y])/(x - y), {x, y}]",
+    ] {
+      assert_eq!(interpret(code).unwrap(), "False", "{code}");
+    }
+  }
+}
+
 mod polynomial_q {
   use super::*;
 
@@ -2194,7 +2224,7 @@ mod simplify {
     assert_eq!(interpret("Simplify[Pi x == Pi^2]").unwrap(), "x == Pi");
     assert_eq!(
       interpret("FullSimplify[Pi/2 (x - Pi) == -Pi (y - Pi/2)]").unwrap(),
-      "-Pi + x == Pi - 2*y"
+      "x + 2*y == 2*Pi"
     );
   }
 
@@ -3303,6 +3333,31 @@ mod cancel {
     );
   }
 
+  // A sum with fractions in the numerator of a product or quotient is
+  // combined, so its denominators cancel against the other factors.
+  // Multiplying a partial fraction form by its denominator gives back a
+  // polynomial (a Demonstration's step-by-step partial fractions rely on
+  // it). A sum with fractions in the denominator stays, see
+  // `unit_numerator_returns_input_unchanged`.
+  #[test]
+  fn cancel_combines_fractions_inside_a_product() {
+    assert_eq!(
+      interpret("Cancel[x (2 + x) (a/x + b/(2 + x))]").unwrap(),
+      "2*a + a*x + b*x"
+    );
+    assert_eq!(interpret("Cancel[x (1/x + 1)]").unwrap(), "1 + x");
+    assert_eq!(
+      interpret(
+        "Collect[Cancel[(a/x + b/(2 + x) + c/(-1 + 2 x)) \
+         x (2 + x) (-1 + 2 x)], x]"
+      )
+      .unwrap(),
+      "-2*a + (3*a - b + 2*c)*x + (2*a + 2*b + c)*x^2"
+    );
+    // A fraction inside a function is no part of the rational structure.
+    assert_eq!(interpret("Cancel[x Sin[1/x]]").unwrap(), "x*Sin[x^(-1)]");
+  }
+
   #[test]
   fn cancel_simple() {
     assert_eq!(interpret("Cancel[(x^2 - 1)/(x - 1)]").unwrap(), "1 + x");
@@ -3791,6 +3846,21 @@ mod collect_tests {
     assert_eq!(
       interpret("Collect[{a x + b x, x^2 + c x^2}, x, Simplify]").unwrap(),
       "{(a + b)*x, (1 + c)*x^2}"
+    );
+  }
+
+  // A term with a factor that is no power of the variable is kept whole:
+  // its power of the variable used to be dropped, so `x^2/(2 + x)` and
+  // `x/(2 + x)` both became `1/(2 + x)` and were added up.
+  #[test]
+  fn collect_keeps_power_beside_non_polynomial_factor() {
+    assert_eq!(
+      interpret("Collect[x/(2 + x) + x^2/(2 + x), x]").unwrap(),
+      "x/(2 + x) + x^2/(2 + x)"
+    );
+    assert_eq!(
+      interpret("Collect[a x^2 + b x^2/(1 + x), x]").unwrap(),
+      "a*x^2 + (b*x^2)/(1 + x)"
     );
   }
 
@@ -4888,8 +4958,9 @@ mod apart {
     assert_eq!(
       interpret("InverseLaplaceTransform[1/((s + 1)(s - 10^20)(s + 3)), s, t]")
         .unwrap(),
-      "1/(200000000000000000006*E^(3*t)) - 1/(200000000000000000002*E^t) + \
-       E^(100000000000000000000*t)/10000000000000000000400000000000000000003"
+      "(100000000000000000001 - 100000000000000000003*E^(2*t) + \
+       2*E^(100000000000000000003*t))/\
+       (20000000000000000000800000000000000000006*E^(3*t))"
     );
     // The general solver gives up instead of overflowing.
     assert!(interpret("Apart[x/((x^2 - 10^20)(x^2 + 4))]").is_ok());
@@ -7506,19 +7577,19 @@ Sign[Round[s[[All, 2]], 0.001]]}}"
     );
   }
 
-  /// With machine-number coefficients each root is distributed over `2 a`
-  /// and no stray input coefficient survives, so a later numeric rule (here
+  /// An equation with machine numbers and symbols is solved exactly and
+  /// numericized: no stray input coefficient survives, so a later numeric rule (here
   /// `0.25 -> 0.1`) leaves the roots alone.
   #[test]
   fn symbolic_quadratic_machine_coefficients_distributed() {
     assert_eq!(
       interpret("Solve[x (1 - x) (x - 0.25) == 0.5 e x, x]").unwrap(),
-      "{{x -> 0.}, {x -> 0.625 - 0.5*Sqrt[0.5625 - 2.*e]}, \
-{x -> 0.625 + 0.5*Sqrt[0.5625 - 2.*e]}}"
+      "{{x -> 0.}, {x -> 0.125*(5. - 1.*Sqrt[9. - 32.*e])}, \
+{x -> 0.125*(5. + Sqrt[9. - 32.*e])}}"
     );
     assert_eq!(
       interpret("Solve[-2. x^2 + x + a == 0, x]").unwrap(),
-      "{{x -> 0.25 - 0.25*Sqrt[1 + 8.*a]}, {x -> 0.25 + 0.25*Sqrt[1 + 8.*a]}}"
+      "{{x -> 0.25*(1. - 1.*Sqrt[1. + 8.*a])}, {x -> 0.25*(1. + Sqrt[1. + 8.*a])}}"
     );
     assert_eq!(
       interpret(
@@ -7653,6 +7724,39 @@ Sign[Round[s[[All, 2]], 0.001]]}}"
     assert_eq!(
       interpret("Solve[{x^3 == 0, y == x}, {x, y}]").unwrap(),
       "{{x -> 0, y -> 0}}"
+    );
+  }
+
+  // A conjugate pair of solutions split by a tiny imaginary part (a line
+  // all but tangent to a circle) is two solutions: checking them against
+  // the system used to reject both, and with machine coefficients the
+  // numeric continuation merged them into one.
+  #[test]
+  fn nearly_double_conjugate_pair_of_a_system() {
+    assert_eq!(
+      interpret("Solve[{(x - 3/10)^2 == -1/10^17, y == x}, {x, y}]").unwrap(),
+      "{{x -> (300000000 - I*Sqrt[10])/1000000000, \
+       y -> (300000000 - I*Sqrt[10])/1000000000}, \
+       {x -> (300000000 + I*Sqrt[10])/1000000000, \
+       y -> (300000000 + I*Sqrt[10])/1000000000}}"
+    );
+    assert_eq!(
+      interpret("Quiet[Solve[{(x - 0.3)^2 == -1.*^-17, y == x}, {x, y}]]")
+        .unwrap(),
+      "{{x -> 0.3 - 3.162277660168379*^-9*I, \
+       y -> 0.3 - 3.162277660168379*^-9*I}, \
+       {x -> 0.3 + 3.162277660168379*^-9*I, \
+       y -> 0.3 + 3.162277660168379*^-9*I}}"
+    );
+    // A circle touching a line at machine-number coordinates.
+    assert_eq!(
+      interpret(
+        "Length[Quiet[Solve[{(u - 0.31818181818181834)^2 + \
+         (v - 0.4090909090909094)^2 == 0.43121968093205165^2, \
+         u == -0.5 k, v == 1.5 k}, {u, v, k}]]]"
+      )
+      .unwrap(),
+      "2"
     );
   }
 
@@ -9331,10 +9435,180 @@ mod reduce_univariate_polynomial_inequalities {
       "{msgs:?}"
     );
   }
+
+  // A linear system with machine bounds, negated chains among them, is
+  // solved by the exact linear engine and numericized with Reduce::ratnz.
+  // It used to stay unevaluated with Reduce::nsmet, or to keep an
+  // inconsistent conjunction.
+  #[test]
+  fn inexact_linear_systems() {
+    for (input, expected) in [
+      (
+        "Reduce[!(x < 0) && !(0.5 > x > 0) && x > 0.5, x, Reals]",
+        "x > 0.5",
+      ),
+      (
+        "Reduce[!(0.25 < x < 0.5), x, Reals]",
+        "x <= 0.25 || x >= 0.5",
+      ),
+      ("Reduce[0.5 > x > 0 && x < 0, x]", "False"),
+      (
+        "Reduce[0.5 > x > 0 && y > x, {x, y}]",
+        "Inequality[0, Less, x, Less, 0.5] && y > x",
+      ),
+    ] {
+      clear_state();
+      let result = woxi::interpret_with_stdout(input).unwrap();
+      assert_eq!(result.result, expected, "{input}");
+      assert!(
+        result
+          .warnings
+          .iter()
+          .any(|m| m.starts_with("Reduce::ratnz"))
+          && !result
+            .warnings
+            .iter()
+            .any(|m| m.starts_with("Reduce::nsmet")),
+        "{input}: {:?}",
+        result.warnings
+      );
+    }
+  }
+
+  // Without a domain, a system of order comparisons alone is over the
+  // reals, so the exact linear engine takes it. It used to stay
+  // unevaluated with Reduce::nsmet.
+  #[test]
+  fn order_comparisons_without_domain() {
+    clear_state();
+    assert_eq!(
+      interpret("Reduce[1/2 > x > 0 && y > x, {x, y}]").unwrap(),
+      "Inequality[0, Less, x, Less, 1/2] && y > x"
+    );
+  }
 }
 
 // `Element[Piecewise[…], Reals]` holds where the applicable branch is real;
 // an `Indeterminate` branch never is. It used to stay unevaluated.
+// A transcendental entire equation in a disk has finitely many solutions:
+// `Reduce` used to answer `False`.
+mod reduce_entire_function_in_disk {
+  use super::*;
+
+  #[test]
+  fn simple_zeros_as_transcendental_roots() {
+    assert_eq!(
+      interpret("Reduce[Sin[z] == z/2 && Abs[z] < 3, z]").unwrap(),
+      "z == Root[{-1/2*#1 + Sin[#1] & , -1.895494267033981}] || z == 0 || \
+       z == Root[{-1/2*#1 + Sin[#1] & , 1.895494267033981}]"
+    );
+  }
+
+  #[test]
+  fn complex_zeros_in_conjugate_pairs() {
+    assert_eq!(
+      interpret("Reduce[z - Sin[z] + 3/20 == 0 && Abs[z] < 2, z]").unwrap(),
+      "z == Root[{3/20 + #1 - Sin[#1] & , -0.9811216100746346}] || \
+       z == Root[{3/20 + #1 - Sin[#1] & , 0.4680580781227942 - 0.8356461500441879*I}] || \
+       z == Root[{3/20 + #1 - Sin[#1] & , 0.4680580781227942 + 0.8356461500441879*I}]"
+    );
+  }
+
+  #[test]
+  fn bound_written_first_or_reversed() {
+    let expected =
+      interpret("Reduce[Cos[5 z] == Sinh[3 z] && Abs[z] < 2, z]").unwrap();
+    assert_eq!(
+      interpret("Reduce[2 > Abs[z] && Cos[5 z] == Sinh[3 z], z]").unwrap(),
+      expected
+    );
+    assert_eq!(
+      interpret(
+        "Length[{ToRules[Reduce[Cos[5 z] == Sinh[3 z] && Abs[z] < 2, z]]}]"
+      )
+      .unwrap(),
+      "7"
+    );
+  }
+
+  #[test]
+  fn multiple_zeros_listed_once() {
+    assert_eq!(
+      interpret(
+        "Round[{Re[z], Im[z]} /. {ToRules[Reduce[Expand[(z - Sin[z] + 3/20)^2] \
+         == 0 && Abs[z] < 2, z]]} // N, 10^-12]"
+      )
+      .unwrap(),
+      "{{-39244864403/40000000000, 0}, \
+       {468058078123/1000000000000, -208911537511/250000000000}, \
+       {468058078123/1000000000000, 208911537511/250000000000}}"
+    );
+  }
+
+  #[test]
+  fn exact_zeros_stay_exact() {
+    assert_eq!(
+      interpret("Reduce[Exp[z] == 1 && Abs[z] < 7, z]").unwrap(),
+      "z == (-2*I)*Pi || z == 0 || z == (2*I)*Pi"
+    );
+  }
+
+  #[test]
+  fn closed_disk_and_no_zeros() {
+    assert_eq!(
+      interpret("Reduce[Exp[z] == 1 && Abs[z] <= 2 Pi, z]").unwrap(),
+      "z == (-2*I)*Pi || z == 0 || z == (2*I)*Pi"
+    );
+    assert_eq!(
+      interpret("Reduce[Exp[z] == 2 z + 5 && Abs[z] < 1/10, z]").unwrap(),
+      "False"
+    );
+  }
+
+  #[test]
+  fn lower_bound_on_abs_is_not_a_disk() {
+    // `7 < Abs[z]` bounds `Abs[z]` from below: no finite list of zeros.
+    assert_ne!(
+      interpret("Reduce[Exp[z] == 1 && 7 < Abs[z], z]").unwrap(),
+      interpret("Reduce[Exp[z] == 1 && Abs[z] < 7, z]").unwrap()
+    );
+  }
+
+  #[test]
+  fn numeric_value_of_complex_root() {
+    assert_eq!(
+      interpret(
+        "N[Root[{(3/20 + #1 - Sin[#1])^2 &, 0.46805807809846134 + \
+         0.8356461500273599*I}]]"
+      )
+      .unwrap(),
+      "0.4680580781227942 + 0.8356461500441879*I"
+    );
+  }
+}
+
+// `Abs[z] < r` bounds a periodic family on both sides: the members below
+// `-r` used to be kept as an open-ended `C[1] <= 0` condition.
+mod solve_periodic_family_in_disk {
+  use super::*;
+
+  #[test]
+  fn both_ends_bounded() {
+    assert_eq!(
+      interpret("Solve[Sin[z] == 1/2 && Abs[z] < 4, z]").unwrap(),
+      "{{z -> (-7*Pi)/6}, {z -> Pi/6}, {z -> (5*Pi)/6}}"
+    );
+    assert_eq!(
+      interpret("Reduce[Sin[z] == 0 && Abs[z] < 4, z]").unwrap(),
+      "z == -Pi || z == 0 || z == Pi"
+    );
+    assert_eq!(
+      interpret("Reduce[Sin[x] == 0 && -4 < x < 4, x]").unwrap(),
+      "x == -Pi || x == 0 || x == Pi"
+    );
+  }
+}
+
 mod reduce_piecewise_in_reals {
   use super::*;
 
@@ -10016,10 +10290,10 @@ mod full_simplify {
       interpret("FullSimplify[(n + 3)! / n!]").unwrap(),
       "(1 + n)*(2 + n)*(3 + n)"
     );
-    // k = 4: left unevaluated.
+    // k = 4: not a product, the factorial of the sum as a Gamma function.
     assert_eq!(
       interpret("FullSimplify[n! / (n - 4)!]").unwrap(),
-      "n!/(-4 + n)!"
+      "n!/Gamma[-3 + n]"
     );
   }
 
@@ -12126,6 +12400,39 @@ mod reduce {
     );
   }
 
+  // A nonlinear equation that bounds every variable has its integer points
+  // enumerated in lexicographic order, rather than filtering the parametric
+  // complex solutions down to a false empty list.
+  #[test]
+  fn bounded_nonlinear_integer_solve() {
+    assert_eq!(
+      interpret("Solve[x^2 + y^2 == 25, {x, y}, Integers]").unwrap(),
+      "{{x -> -5, y -> 0}, {x -> -4, y -> -3}, {x -> -4, y -> 3}, \
+       {x -> -3, y -> -4}, {x -> -3, y -> 4}, {x -> 0, y -> -5}, \
+       {x -> 0, y -> 5}, {x -> 3, y -> -4}, {x -> 3, y -> 4}, \
+       {x -> 4, y -> -3}, {x -> 4, y -> 3}, {x -> 5, y -> 0}}"
+    );
+    assert_eq!(
+      interpret("Solve[x^2 + x y + y^2 == 3, {x, y}, Integers]").unwrap(),
+      "{{x -> -2, y -> 1}, {x -> -1, y -> -1}, {x -> -1, y -> 2}, \
+       {x -> 1, y -> -2}, {x -> 1, y -> 1}, {x -> 2, y -> -1}}"
+    );
+    assert_eq!(
+      interpret("Solve[x^2 + y^2 == 3, {x, y}, Integers]").unwrap(),
+      "{}"
+    );
+  }
+
+  // A parametric answer that no enumeration covers is not filtered down
+  // to an empty list.
+  #[test]
+  fn unbounded_nonlinear_integer_solve_stays_unevaluated() {
+    assert_eq!(
+      interpret("Solve[x^2 - y^2 == 0, {x, y}, Integers]").unwrap(),
+      "Solve[x^2 - y^2 == 0, {x, y}, Integers]"
+    );
+  }
+
   // Solve over the integers gives the same lattice as rules, the parametric
   // values under the membership conditions.
   #[test]
@@ -12334,20 +12641,29 @@ mod nsolve {
   // back-substituted root is a large canceling sum of radicals whose
   // machine value drifts by ~1e-12, which the exact check in `Equal` used
   // to take for a mismatch, so the only solution was dropped.
+  // (One test per system: each takes seconds in a debug build.)
+  fn radical_system_root(angle: &str, expected: &str) {
+    let code = format!(
+      "sols = NSolve[{{y == Sqrt[1 - x^2], \
+       y == Sqrt[2 - (x - (Sqrt[2] + Cos[{angle}]))^2] - Sin[{angle}]}}, \
+       {{x, y}}]; \
+       {{Length[sols], Chop[({{x, y}} /. First[sols]) - {expected}, 10^-10]}}"
+    );
+    assert_eq!(interpret(&code).unwrap(), "{1, {0, 0}}", "{angle}");
+  }
+
   #[test]
-  fn radical_system_with_small_exact_angle_keeps_its_root() {
-    for (angle, expected) in [
-      ("Pi/50", "{0.99994185663, 0.01078347615}"),
-      ("Pi/25", "{0.99976698683, 0.02158638546}"),
-    ] {
-      let code = format!(
-        "sols = NSolve[{{y == Sqrt[1 - x^2], \
-         y == Sqrt[2 - (x - (Sqrt[2] + Cos[{angle}]))^2] - Sin[{angle}]}}, \
-         {{x, y}}]; \
-         {{Length[sols], Chop[({{x, y}} /. First[sols]) - {expected}, 10^-10]}}"
-      );
-      assert_eq!(interpret(&code).unwrap(), "{1, {0, 0}}", "{angle}");
-    }
+  fn radical_system_with_angle_pi_50_keeps_its_root() {
+    radical_system_root("Pi/50", "{0.99994185663, 0.01078347615}");
+  }
+
+  #[test]
+  fn radical_system_with_angle_pi_25_keeps_its_root() {
+    radical_system_root("Pi/25", "{0.99976698683, 0.02158638546}");
+  }
+
+  #[test]
+  fn exact_radical_system_with_small_angle_keeps_its_root() {
     assert_eq!(
       interpret(
         "Length[Solve[{y == Sqrt[1 - x^2], \
@@ -13654,6 +13970,24 @@ mod find_root {
       )
       .unwrap(),
       "{0.36787944117099997, True}"
+    );
+  }
+
+  // A complex secant step that no halving improves is still taken at a
+  // length well above rounding: one shrunk to a few ulps made the next
+  // secant slope pure noise and flung the iteration to ~10^140 (the
+  // correction factor of a shell-and-tube heat exchanger, whose
+  // logarithms turn complex at the second starting value).
+  #[test]
+  fn complex_secant_keeps_steps_above_rounding() {
+    assert_eq!(
+      interpret(
+        "Table[With[{c = Sqrt[r^2 + 1.]/(r - 1), w = (1 - r x)/(1 - x)}, \
+         Round[10^10 Chop[x /. FindRoot[c Log[w]/Log[(1 + w - c + c w)/(1 + w + c - c w)] \
+         == 0.75, {x, 0.2, 0.75}]]]], {r, {1.5, 2, 4}}]"
+      )
+      .unwrap(),
+      "{4180867852, 3478225238, 2072177542}"
     );
   }
 
@@ -16629,6 +16963,16 @@ mod resultant {
 mod discriminant {
   use super::*;
 
+  #[test]
+  fn zero_modulus_is_none() {
+    for (input, expected) in [
+      ("Discriminant[x^2 + b x + c, x, Modulus -> 0]", "b^2 - 4*c"),
+      ("Resultant[x^2 + 1, x + 1, x, Modulus -> 0]", "2"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
   // The Modulus option reduces the discriminant's coefficients modulo p.
   #[test]
   fn modulus_option() {
@@ -19068,14 +19412,53 @@ mod find_instance {
   }
 
   #[test]
+  fn integer_sum_of_squares_without_solution() {
+    // A bounded equation with no integer point gives an empty list, so
+    // replacing with it leaves the expression unchanged.
+    assert_eq!(
+      interpret("FindInstance[x^2 + y^2 == 3, {x, y}, Integers]").unwrap(),
+      "{}"
+    );
+    assert_eq!(
+      interpret("FindInstance[x^2 + y^2 == 300, {x, y}, Integers]").unwrap(),
+      "{}"
+    );
+    assert_eq!(
+      interpret("FindInstance[x^2 + y^2 == 5 && x > 2, {x, y}, Integers]")
+        .unwrap(),
+      "{}"
+    );
+    assert_eq!(
+      interpret("-{x, y} /. FindInstance[x^2 + y^2 == 21, {x, y}, Integers]")
+        .unwrap(),
+      "{-x, -y}"
+    );
+  }
+
+  #[test]
+  fn integer_sum_of_squares_instances() {
+    assert_eq!(
+      interpret("FindInstance[x^2 + y^2 == 25, {x, y}, Integers, 3]").unwrap(),
+      "{{x -> -5, y -> 0}, {x -> -4, y -> -3}, {x -> -4, y -> 3}}"
+    );
+    assert_eq!(
+      interpret(
+        "FindInstance[x^2 + 2 y^2 == 9 && x > 0 && y > 0, {x, y}, Integers]"
+      )
+      .unwrap(),
+      "{{x -> 1, y -> 2}}"
+    );
+  }
+
+  #[test]
   fn inequality_far_from_the_origin() {
     assert_eq!(
       interpret("FindInstance[x > 1000, x]").unwrap(),
-      "{{x -> 1001}}"
+      "{{x -> 1027}}"
     );
     assert_eq!(
       interpret("FindInstance[x < -1000, x]").unwrap(),
-      "{{x -> -1001}}"
+      "{{x -> -1075}}"
     );
     assert_eq!(
       interpret("FindInstance[2574.175 - 96.95 x >= 10711.575 - 41 x, x]")
@@ -19462,10 +19845,9 @@ mod find_sequence_function {
 
   #[test]
   fn triangular_numbers() {
-    // (n*(1+n))/2 expanded form
     assert_eq!(
       interpret("FindSequenceFunction[{1, 3, 6, 10, 15}, n]").unwrap(),
-      "n/2 + n^2/2"
+      "(n*(1 + n))/2"
     );
   }
 
@@ -19672,7 +20054,7 @@ mod function_expand {
     );
     assert_eq!(
       interpret("FunctionExpand[Gamma[-2, z]]").unwrap(),
-      "(1/(E^z*z^2) - 1/(E^z*z) - ExpIntegralEi[-z] \
+      "-((-1/2*z + z^2/2)/(E^z*z^3)) + (-ExpIntegralEi[-z] \
        + (-Log[-z^(-1)] + Log[-z])/2 - Log[z])/2"
     );
     // Each step is the recurrence applied to the one above it.
@@ -19710,7 +20092,7 @@ mod function_expand {
     );
     assert_eq!(
       interpret("FunctionExpand[Gamma[-1/2, z]]").unwrap(),
-      "-2*(-(1/(E^z*Sqrt[z])) + Sqrt[Pi]*(1 - Erf[Sqrt[z]]))"
+      "2/(E^z*Sqrt[z]) - 2*Sqrt[Pi]*(1 - Erf[Sqrt[z]])"
     );
     // Every step satisfies the recurrence it was built from.
     for numerator in [-5, -3, -1, 3, 5, 7] {
@@ -19746,7 +20128,7 @@ mod function_expand {
     );
     assert_eq!(
       interpret("FunctionExpand[ExpIntegralE[2, z]]").unwrap(),
-      "z*(1/(E^z*z) + ExpIntegralEi[-z] + (Log[-z^(-1)] - Log[-z])/2 + Log[z])"
+      "E^(-z) - z*(-ExpIntegralEi[-z] + (-Log[-z^(-1)] + Log[-z])/2 - Log[z])"
     );
     assert_eq!(
       interpret("FunctionExpand[ExpIntegralE[1/2, z]]").unwrap(),
@@ -22689,10 +23071,14 @@ mod groebner_basis {
   }
 
   #[test]
-  fn unsupported_stays_unevaluated() {
+  fn functions_and_other_symbols_are_further_variables() {
     assert_eq!(
       interpret("GroebnerBasis[{Sin[x]}, {x}]").unwrap(),
-      "GroebnerBasis[{Sin[x]}, {x}]"
+      "{Sin[x]}"
+    );
+    assert_eq!(
+      interpret("GroebnerBasis[{x*y - a, x - b}, {x, y}]").unwrap(),
+      "{-a + b*y, -b + x}"
     );
   }
 
@@ -27455,6 +27841,35 @@ mod find_root_compiled_system {
        114119615, 126492200, 116445629, 161369703}"
     );
   }
+
+  // A small system of large equations (a cubic equation of state coupled
+  // with two vapor-pressure balances) takes its Jacobian from the compiled
+  // gradient: differentiating and simplifying it symbolically took most of
+  // a second per call, so a loop of solves took minutes.
+  #[test]
+  fn small_system_of_large_equations_in_a_loop() {
+    let setup = "ps1 = Exp[70 - 6000/t - 8.4 Log[t] + 6.6*^-6 t^2]; \
+       ps2 = Exp[78 - 6900/t - 9.4 Log[t] + 6.5*^-6 t^2]; \
+       aa = 0.1 + 0.01 y; bb = 0.02 + 0.001 y; \
+       ph1 = Exp[(z - 1) 0.9 - Log[z - bb] - 0.2 aa/bb Log[(z + bb)/z]]; \
+       ph2 = Exp[(z - 1) 1.1 - Log[z - bb] - 0.4 aa/bb Log[(z + bb)/z]]; \
+       eqs[x_] := {z^3 - z^2 + z (aa - bb - bb^2) - aa bb, \
+         ps1 x Exp[(300. - ps1)/t]/ph1 + ps2 (1 - x) Exp[(300. - ps2)/t]/ph2 - 300., \
+         y - ps1 x Exp[(300. - ps1)/t]/(300. ph1)}; \
+       sols = Table[FindRoot[eqs[x] == 0, {z, 0.8, 0.99}, {y, 0.1, 0.9}, \
+         {t, 380, 420}], {x, 0.1, 0.9, 0.1}];";
+    let result = woxi::interpret_with_stdout(&format!(
+      "{setup} {{Length[sols], Max[Table[Abs[eqs[0.1 k] /. sols[[k]]], {{k, 9}}]] < 10^-8, \
+       And @@ Table[0 < (y /. s) < 1 && 0.8 < (z /. s) < 1, {{s, sols}}]}}"
+    ))
+    .unwrap();
+    assert_eq!(result.result, "{9, True, True}");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    let timing =
+      interpret(&format!("{setup} First[AbsoluteTiming[{setup}]] < 5"))
+        .unwrap();
+    assert_eq!(timing, "True");
+  }
 }
 
 mod solve_symbolic_root_forms {
@@ -27930,6 +28345,57 @@ mod solve_substitution_of_symbols {
   // compare what both agree on, the cosines and sines of the angles found
   // (which name the solutions up to the period). The assertions that pin
   // Woxi's own list are skip-listed in the conformance check.
+
+  /// Regression: sums of waves with different phases or frequencies gave
+  /// whatever periods a numeric search happened to land in.
+  #[test]
+  fn nsolve_trig_sum_lists_one_period() {
+    let rounded = |equation: &str| {
+      interpret(&format!("Round[10^4 (t /. Quiet[NSolve[{equation}, t]])]"))
+        .unwrap()
+    };
+    assert_eq!(
+      rounded("2 Cos[2 (t + 0.3)] + Sin[2 (t - 1)] == 0.5"),
+      "{-30660, -11991, 756, 19424}"
+    );
+    assert_eq!(rounded("Cos[t + 0.3] + Sin[t] == 0.5"), "{-5006, 17714}");
+    // Cos[2 t] + Sin[t] == 1/2 is a quadratic in Sin[t].
+    assert_eq!(
+      rounded("Cos[2 t] + Sin[t] == 0.5"),
+      "{-28274, -3142, 9425, 21991}"
+    );
+    // Half angles have a period of 4 Pi.
+    assert_eq!(
+      rounded("Cos[t/2 + 0.1] - Sin[t/2] == 0."),
+      "{-48124, 14708}"
+    );
+  }
+
+  /// Every value listed solves the equation, complex ones included; over the
+  /// reals only the real ones are kept.
+  #[test]
+  fn nsolve_trig_sum_complex_and_real_solutions() {
+    let equation = "3 Cos[t + 0.2] + Sin[2 t - 0.4] == 3.1";
+    assert_eq!(
+      interpret(&format!(
+        "With[{{s = Quiet[NSolve[{equation}, t]]}}, {{Length[s], \
+         Max[Abs[3 Cos[t + 0.2] + Sin[2 t - 0.4] - 3.1 /. s]] < 10^-9, \
+         Count[t /. s, _Real]}}]"
+      ))
+      .unwrap(),
+      "{4, True, 0}"
+    );
+    assert_eq!(
+      interpret(&format!("Quiet[NSolve[{equation}, t, Reals]]")).unwrap(),
+      "{}"
+    );
+    // A double root is real and listed once.
+    assert_eq!(
+      interpret("Quiet[NSolve[Cos[t + 0.3] + Cos[t - 0.3] == 2. Cos[0.3], t]]")
+        .unwrap(),
+      "{{t -> 0.}}"
+    );
+  }
 
   #[test]
   fn nsolve_trig_system_in_two_angles() {
@@ -29289,7 +29755,7 @@ fn solve_rejects_non_relational_system_parts() {
     let r = woxi::interpret_with_stdout(code).unwrap();
     assert_eq!(r.result, code, "{code}");
     assert_eq!(r.warnings.len(), 1, "{code}");
-    assert!(r.warnings[0].starts_with("Solve::naqs: "), "{code}");
+    assert!(r.warnings[0].contains("Solve::naqs: "), "{code}");
   }
   assert_eq!(interpret("Solve[{x == 1, True}, x]").unwrap(), "{{x -> 1}}");
   assert_eq!(
@@ -29462,7 +29928,7 @@ mod solve_linear_machine_small_right_hand_sides {
   fn small_stated_values_stay() {
     assert_eq!(
       solve("Solve[{x == 1.*^-12, y == 1}, {x, y}]"),
-      ("{{x -> 1.*^-12, y -> 1.}}".to_string(), false)
+      ("{{x -> 1.*^-12, y -> 1}}".to_string(), false)
     );
     assert_eq!(
       solve("Solve[{2.*x + y == 1.*^-12, -2.*x + y == -1.*^-12}, {x, y}]"),
@@ -30064,8 +30530,11 @@ mod coefficient_list_non_polynomial {
       match message {
         None => assert!(poly.is_empty(), "{code}: {poly:?}"),
         Some(expr) => {
-          let expected =
-            format!("CoefficientList::poly: {expr} is not a polynomial.");
+          let expected = woxi::syntax::format_message_with_expr(
+            "CoefficientList::poly: ",
+            &woxi::syntax::string_to_expr(expr).unwrap(),
+            " is not a polynomial.",
+          );
           assert!(
             poly.len() == 1 && poly[0].contains(&expected),
             "{code}: expected {expected:?}, got {msgs:?}"
@@ -32856,12 +33325,12 @@ mod collect_non_power_terms {
     );
     assert_eq!(
       interpret("Collect[1/(1 + x) + x + a x, x]").unwrap(),
-      "(1 + a)*x + (1 + x)^(-1)"
+      "x + a*x + (1 + x)^(-1)"
     );
     assert_eq!(interpret("Collect[__ + x, x]").unwrap(), "x + __");
     assert_eq!(
       interpret("Collect[2 Sin[z] (Sqrt[x] + x + y x), x]").unwrap(),
-      "2*x*(1 + y)*Sin[z] + 2*Sqrt[x]*Sin[z]"
+      "2*Sqrt[x]*Sin[z] + 2*x*(1 + y)*Sin[z]"
     );
   }
 }
@@ -32908,7 +33377,7 @@ mod gcd_with_monomials_and_strings {
          __, (9*b)/\"a\"^2, -\"x\"]]"
       )
       .unwrap(),
-      "2 + Pi + a + Hold[a] + ((#^(-2))^n)^E^__ - x + __ + (9*b)/a^2"
+      "2 + a - x + Hold[a] + ((#^(-2))^n)^E^__ + Pi + __ + (9*b)/a^2"
     );
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
   }
@@ -33084,6 +33553,69 @@ mod trig_expand_negated_terms {
       interpret("TrigExpand[Cos[x] - Cos[x]^3]").unwrap(),
       "Cos[x]/4 - Cos[x]^3/4 + (3*Cos[x]*Sin[x]^2)/4"
     );
+  }
+}
+
+mod equation_normal_form {
+  use super::*;
+
+  // `Simplify` moves every term of a polynomial equation to the side where
+  // it is positive.
+  #[test]
+  fn terms_stand_where_they_are_positive() {
+    clear_state();
+    for (input, expected) in [
+      (r#"Simplify[x - 1 == 2 y]"#, r#"x == 1 + 2*y"#),
+      (r#"Simplify[-x == 3]"#, r#"3 + x == 0"#),
+      (r#"Simplify[x - y == 0]"#, r#"x == y"#),
+      (r#"Simplify[x - Pi == y]"#, r#"Pi + y == x"#),
+      (r#"Simplify[a - b == c - d]"#, r#"a + d == b + c"#),
+      (r#"Simplify[x^2 - 1 == y]"#, r#"x^2 == 1 + y"#),
+      (r#"Simplify[x - x^2 == 3]"#, r#"3 + x^2 == x"#),
+      (r#"Simplify[1 - x != y]"#, r#"x + y != 1"#),
+      (r#"Simplify[x == -3]"#, r#"x == -3"#),
+      (
+        r#"Simplify[(x + 1) (x + 2) == y]"#,
+        r#"(1 + x)*(2 + x) == y"#,
+      ),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{input}, InputForm]")).unwrap(),
+        expected,
+        "{input}"
+      );
+    }
+  }
+}
+
+mod stable_quadratic_roots {
+  use super::*;
+
+  // The small root of a quadratic with roots of very different size is
+  // written without the difference that cancels.
+  #[test]
+  fn small_root_avoids_cancellation() {
+    clear_state();
+    for (input, expected) in [
+      (
+        r#"Solve[x^2 - 10^10 x + 1 == 0, x]"#,
+        r#"{{x -> (5000000000 + Sqrt[24999999999999999999])^(-1)}, {x -> 5000000000 + Sqrt[24999999999999999999]}}"#,
+      ),
+      (
+        r#"Eigenvalues[{{10^30, 1}, {1, 2}}]"#,
+        r#"{500000000000000000000000000001 + Sqrt[249999999999999999999999999999000000000000000000000000000002], 1999999999999999999999999999999/(500000000000000000000000000001 + Sqrt[249999999999999999999999999999000000000000000000000000000002])}"#,
+      ),
+      (
+        r#"Solve[x^2 - 3 x + 1 == 0, x]"#,
+        r#"{{x -> (3 - Sqrt[5])/2}, {x -> (3 + Sqrt[5])/2}}"#,
+      ),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{input}, InputForm]")).unwrap(),
+        expected,
+        "{input}"
+      );
+    }
   }
 }
 

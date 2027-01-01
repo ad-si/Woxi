@@ -2,7 +2,7 @@ use super::utilities::expr_to_f64;
 #[allow(unused_imports)]
 use super::utilities::*;
 use super::*;
-use crate::functions::math_ast::{gcd_i128, rat_reduce};
+use crate::functions::math_ast::gcd_i128;
 
 /// Shared AllTrue/AnyTrue/NoneTrue implementation: apply the predicate
 /// to every element at exactly the requested level (default 1) and
@@ -79,6 +79,8 @@ fn collect_at_level(expr: &Expr, level: usize, result: &mut Vec<Expr>) {
         collect_at_level(value, level - 1, result);
       }
     }
+    // The body of a pure function.
+    Expr::Function { body } => collect_at_level(body, level - 1, result),
     // The parts of any other head (`x -> 1`, `x^2`), atoms having none.
     _ => {
       for item in expr_children(expr).unwrap_or_default() {
@@ -379,6 +381,23 @@ fn distribution_median(name: &str, dargs: &[Expr]) -> Option<Expr> {
     return r.ok();
   }
   match name {
+    "ErlangDistribution" | "TruncatedDistribution" | "CensoredDistribution" => {
+      crate::functions::math_ast::quantile_ast(&[
+        call(name, dargs.to_vec()),
+        crate::functions::math_ast::make_rational(1, 2),
+      ])
+      .ok()
+      .filter(
+        |q| !matches!(q, Expr::FunctionCall { name, .. } if name == "Quantile"),
+      )
+    }
+    "SinghMaddalaDistribution" | "BenktanderWeibullDistribution" => {
+      crate::functions::quantile_distribution_closed_form(
+        name,
+        dargs,
+        &crate::functions::math_ast::make_rational(1, 2),
+      )
+    }
     "PowerDistribution" if dargs.len() == 2 => {
       // Median[PowerDistribution[k, a]] = 1/(2^(1/a) k).
       let (k, a) = (dargs[0].clone(), dargs[1].clone());
@@ -439,7 +458,10 @@ fn distribution_median(name: &str, dargs: &[Expr]) -> Option<Expr> {
       Some(dargs[0].clone())
     }
     "HypoexponentialDistribution" if dargs.len() == 1 => {
-      hypoexponential_median(&dargs[0])
+      crate::functions::math_ast::hypoexponential_quantile(
+        dargs,
+        &crate::functions::math_ast::make_rational(1, 2),
+      )
     }
     "NormalDistribution" if dargs.len() == 2 => {
       // Median[NormalDistribution[mu, sigma]] = mu (symmetric about mu)
@@ -608,86 +630,6 @@ fn distribution_median(name: &str, dargs: &[Expr]) -> Option<Expr> {
       )
     }
   }
-}
-
-/// `Median[HypoexponentialDistribution[{lambda_1, ..., lambda_n}]]`.
-///
-/// The CDF F(x) of a hypoexponential with distinct positive rates is
-///   F(x) = 1 - Σ_i c_i e^(-lambda_i x),  c_i = Π_{j ≠ i} lambda_j/(lambda_j - lambda_i).
-/// The median is the solution of F(x) = 1/2. For a single rate the
-/// distribution collapses to ExponentialDistribution[lambda] (median
-/// Log[2]/lambda). For integer-rate cases we additionally check whether
-/// x = Log[2] (i.e. u = 1/2) is a root — when so, F has the closed-form
-/// median Log[2].
-fn hypoexponential_median(arg: &Expr) -> Option<Expr> {
-  let Expr::List(rates) = arg else {
-    return None;
-  };
-  if rates.is_empty() {
-    return None;
-  }
-  // Single-rate case: HypoexponentialDistribution[{lambda}] = Exp(lambda).
-  if rates.len() == 1 {
-    let lambda = rates[0].clone();
-    let log2 = call1("Log", Expr::Integer(2));
-    let med = div2(log2, lambda);
-    return crate::evaluator::evaluate_expr_to_expr(&med).ok();
-  }
-
-  // Multi-rate case: only handle distinct positive-integer rates and test
-  // whether u = 1/2 is a root of the CDF polynomial Σ_i c_i u^lambda_i = 1/2.
-  let mut int_rates: Vec<i128> = Vec::with_capacity(rates.len());
-  for r in rates {
-    let Expr::Integer(n) = r else { return None };
-    if *n <= 0 {
-      return None;
-    }
-    int_rates.push(*n);
-  }
-  // Distinct rates required for the simple partial-fraction formula.
-  let mut sorted = int_rates.clone();
-  sorted.sort_unstable();
-  for w in sorted.windows(2) {
-    if w[0] == w[1] {
-      return None;
-    }
-  }
-
-  // Compute Σ_i c_i / 2^lambda_i as an exact rational p/q (with q > 0).
-  // We accumulate as (num, den) in lowest terms.
-  let n = int_rates.len();
-  let mut sum_num: i128 = 0;
-  let mut sum_den: i128 = 1;
-  for i in 0..n {
-    let li = int_rates[i];
-    // c_i = Π_{j ≠ i} lambda_j / (lambda_j - lambda_i).
-    let mut ci_num: i128 = 1;
-    let mut ci_den: i128 = 1;
-    for j in 0..n {
-      if j == i {
-        continue;
-      }
-      let lj = int_rates[j];
-      ci_num = ci_num.checked_mul(lj)?;
-      let diff = lj - li;
-      ci_den = ci_den.checked_mul(diff)?;
-    }
-    // term = c_i / 2^lambda_i = ci_num / (ci_den * 2^li)
-    let pow_two = 1i128.checked_shl(li.try_into().ok()?)?;
-    let term_den = ci_den.checked_mul(pow_two)?;
-    let term_num = ci_num;
-    // Add term_num/term_den to sum_num/sum_den.
-    let new_num =
-      sum_num.checked_mul(term_den)? + term_num.checked_mul(sum_den)?;
-    let new_den = sum_den.checked_mul(term_den)?;
-    (sum_num, sum_den) = rat_reduce(new_num, new_den);
-  }
-
-  // sum equals 1/2 iff 2 * sum_num == sum_den.
-  if sum_num.checked_mul(2)? == sum_den {
-    return Some(call1("Log", Expr::Integer(2)));
-  }
-  None
 }
 
 /// Numeric ordering key for a Median element. Handles plain numbers and
@@ -915,74 +857,63 @@ fn take_expr_to_f64(expr: &Expr) -> Option<f64> {
   }
 }
 
-/// TakeLargest/TakeSmallest over an association: rank entries by their
-/// (numeric) value and return an association of the `n` extreme key -> value
-/// pairs, sorted by value (descending for largest, ascending for smallest;
-/// stable, so ties keep their original order).
-fn take_extreme_assoc(
-  pairs: &[(Expr, Expr)],
-  n: i128,
-  largest: bool,
-) -> Option<Result<Expr, InterpreterError>> {
-  // Require every value to be numeric; otherwise let the caller leave the
-  // call unevaluated.
-  let mut keyed: Vec<((Expr, Expr), f64)> = Vec::with_capacity(pairs.len());
-  for (k, v) in pairs {
-    let val = take_expr_to_f64(v)?;
-    keyed.push(((k.clone(), v.clone()), val));
+/// The entries `TakeLargest` and `TakeSmallest` leave out by default.
+pub(crate) fn is_excluded_by_default(item: &Expr) -> bool {
+  match item {
+    Expr::Identifier(name) => {
+      matches!(name.as_str(), "None" | "Null" | "Indeterminate")
+    }
+    Expr::FunctionCall { name, .. } => name == "Missing",
+    _ => false,
   }
-  if n < 0 || n as usize > keyed.len() {
-    return None;
-  }
-  keyed.sort_by(|a, b| {
-    let o = a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal);
-    if largest { o.reverse() } else { o }
-  });
-  let result: Vec<(Expr, Expr)> = keyed
-    .into_iter()
-    .take(n as usize)
-    .map(|(kv, _)| kv)
-    .collect();
-  Some(Ok(Expr::Association(result)))
 }
 
-/// AST-based TakeLargest: take n largest elements.
-///
-/// Non-numeric elements (like `Missing[...]`) are silently dropped,
-/// matching Wolfram's default ExcludedForms -> {_Missing} behavior.
+/// `TakeLargest` (or, if not `largest`, `TakeSmallest`) with the count
+/// already checked against the length of `list`: its `n` extreme entries in
+/// the order of `NumericalSort`, ties in the order of the list. Fewer than
+/// `n` are given when entries like `Missing[…]` are left out. An association
+/// is ranked by its values and keeps its keys.
+fn take_extreme(name: &str, list: &Expr, n: i128, largest: bool) -> Expr {
+  use super::sorting::numerical_cmp;
+  let order = |a: &Expr, b: &Expr| {
+    if largest {
+      numerical_cmp(b, a)
+    } else {
+      numerical_cmp(a, b)
+    }
+  };
+  let count = usize::try_from(n).unwrap_or(0);
+  match list {
+    Expr::Association(pairs) if count <= pairs.len() => {
+      let mut kept: Vec<(Expr, Expr)> = pairs
+        .iter()
+        .filter(|(_, value)| !is_excluded_by_default(value))
+        .cloned()
+        .collect();
+      super::sort_by_tolerant(&mut kept, |a, b| order(&a.1, &b.1));
+      kept.truncate(count);
+      Expr::Association(kept)
+    }
+    Expr::List(items) => {
+      let mut kept: Vec<Expr> = items
+        .iter()
+        .filter(|item| !is_excluded_by_default(item))
+        .cloned()
+        .collect();
+      super::sort_by_tolerant(&mut kept, order);
+      kept.truncate(count);
+      Expr::List(kept.into())
+    }
+    _ => call(name, vec![list.clone(), Expr::Integer(n)]),
+  }
+}
+
+/// `TakeLargest[list, n]`.
 pub fn take_largest_ast(
   list: &Expr,
   n: i128,
 ) -> Result<Expr, InterpreterError> {
-  if let Expr::Association(pairs) = list
-    && let Some(result) = take_extreme_assoc(pairs, n, true)
-  {
-    return result;
-  }
-  let Expr::List(items) = list else {
-    return Ok(call("TakeLargest", vec![list.clone(), Expr::Integer(n)]));
-  };
-
-  // Extract numeric values, skipping non-numeric entries.
-  let mut keyed: Vec<(f64, Expr)> = Vec::new();
-  for item in items {
-    if let Some(v) = take_expr_to_f64(item) {
-      keyed.push((v, item.clone()));
-    }
-  }
-
-  // Only fail if we'd need more numeric values than the list contains.
-  if n as usize > keyed.len() {
-    return Ok(call("TakeLargest", vec![list.clone(), Expr::Integer(n)]));
-  }
-
-  keyed
-    .sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-
-  let result: Vec<Expr> =
-    keyed.into_iter().take(n as usize).map(|(_, e)| e).collect();
-
-  Ok(Expr::List(result.into()))
+  Ok(take_extreme("TakeLargest", list, n, true))
 }
 
 /// AST-based TakeLargest with explicit ExcludedForms option.
@@ -1054,42 +985,12 @@ pub fn take_smallest_excluded_ast(
   Ok(Expr::List(sorted.into()))
 }
 
-/// AST-based TakeSmallest: take n smallest elements.
-///
-/// Non-numeric elements (like `Missing[...]`) are silently dropped,
-/// matching Wolfram's default ExcludedForms -> {_Missing} behavior.
+/// `TakeSmallest[list, n]`.
 pub fn take_smallest_ast(
   list: &Expr,
   n: i128,
 ) -> Result<Expr, InterpreterError> {
-  if let Expr::Association(pairs) = list
-    && let Some(result) = take_extreme_assoc(pairs, n, false)
-  {
-    return result;
-  }
-  let Expr::List(items) = list else {
-    return Ok(call("TakeSmallest", vec![list.clone(), Expr::Integer(n)]));
-  };
-
-  // Extract numeric values, skipping non-numeric entries.
-  let mut keyed: Vec<(f64, Expr)> = Vec::new();
-  for item in items {
-    if let Some(v) = take_expr_to_f64(item) {
-      keyed.push((v, item.clone()));
-    }
-  }
-
-  if n as usize > keyed.len() {
-    return Ok(call("TakeSmallest", vec![list.clone(), Expr::Integer(n)]));
-  }
-
-  keyed
-    .sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-
-  let result: Vec<Expr> =
-    keyed.into_iter().take(n as usize).map(|(_, e)| e).collect();
-
-  Ok(Expr::List(result.into()))
+  Ok(take_extreme("TakeSmallest", list, n, false))
 }
 
 /// AST-based MinMax: return {min, max} of a list.
@@ -1224,9 +1125,7 @@ pub fn gather_with_test_ast(
   let mut groups: Vec<Vec<Expr>> = Vec::new();
   'outer: for item in items {
     for group in &mut groups {
-      let result =
-        super::utilities::apply_func_to_two_args(test, &group[0], item)?;
-      if matches!(result, Expr::Identifier(ref s) if s == "True") {
+      if super::utilities::passes_same_test("Gather", test, &group[0], item)? {
         group.push(item.clone());
         continue 'outer;
       }
@@ -1576,6 +1475,7 @@ fn dimension_bins(
   head: &str,
   values: &[f64],
   spec: Option<&Expr>,
+  dimension: usize,
 ) -> Option<DimBins> {
   let covering = |dx: f64| -> (f64, f64, f64) {
     let data_min = values.iter().copied().fold(f64::INFINITY, f64::min);
@@ -1606,16 +1506,38 @@ fn dimension_bins(
     }
     Some(Expr::List(outer))
       if outer.len() == 1
-        && matches!(&outer[0], Expr::List(edges) if edges.len() >= 2) =>
+        && matches!(&outer[0], Expr::List(edges) if edges.len() >= 2
+          || edges.iter().any(|e| edge_to_f64(e).is_none())) =>
     {
       let Expr::List(edges) = &outer[0] else {
         unreachable!()
       };
-      let edges: Vec<f64> =
-        edges.iter().map(edge_to_f64).collect::<Option<_>>()?;
-      return Some(DimBins::Edges(edges));
+      let values: Option<Vec<f64>> = edges.iter().map(edge_to_f64).collect();
+      if values.is_none() {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{head}::cvals: The bin specification "),
+          &Expr::List(outer.clone()),
+          " is not a list containing real values, Infinity and -Infinity.",
+        ));
+      }
+      let mut cutoffs = values?;
+      let given = cutoffs.len();
+      cutoffs.sort_by(f64::total_cmp);
+      cutoffs.dedup();
+      let repeated = given - cutoffs.len();
+      if repeated > 0 {
+        crate::emit_message(&format!(
+          "{head}::dpct: The number of unique cutoffs is {repeated} fewer than \
+           the number of cutoffs specified in dimension {dimension}. Binning \
+           will be done using the unique cutoffs."
+        ));
+      }
+      return Some(DimBins::Edges(cutoffs));
     }
-    Some(Expr::List(spec)) if spec.len() == 2 || spec.len() == 3 => {
+    Some(Expr::List(spec))
+      if (spec.len() == 2 || spec.len() == 3)
+        && spec.iter().all(|e| numeric_expr_to_f64(e).is_some()) =>
+    {
       let min_v = numeric_expr_to_f64(&spec[0])?;
       let max_v = numeric_expr_to_f64(&spec[1])?;
       let dx = match spec.get(2) {
@@ -1687,7 +1609,7 @@ fn bin_points_nd(
   let mut bins_per_dim = Vec::with_capacity(specs.len());
   for (d, spec) in specs.iter().enumerate() {
     let column: Vec<f64> = points.iter().map(|(v, _)| v[d]).collect();
-    bins_per_dim.push(dimension_bins(head, &column, Some(spec))?);
+    bins_per_dim.push(dimension_bins(head, &column, Some(spec), d + 1)?);
   }
   let dims: Vec<usize> = bins_per_dim.iter().map(DimBins::len).collect();
   let total = dims
@@ -1795,7 +1717,7 @@ fn bin_lists_1d(
     return None;
   }
   let column: Vec<f64> = values.iter().map(|(v, _)| *v).collect();
-  let dim = dimension_bins(head, &column, spec)?;
+  let dim = dimension_bins(head, &column, spec, 1)?;
   let mut bins: Vec<Vec<Expr>> = vec![Vec::new(); dim.len()];
   for &(v, expr) in &values {
     if let Some(i) = dim.index(v) {

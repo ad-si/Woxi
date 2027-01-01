@@ -13,6 +13,7 @@
 use crate::InterpreterError;
 use crate::evaluator::evaluate_expr_to_expr;
 use crate::functions::math_ast::try_eval_to_f64;
+use crate::helpers::{minus2, plus2};
 use crate::syntax::{ComparisonOp, Expr};
 
 /// Largest number of integer points the box may hold.
@@ -100,7 +101,7 @@ struct PolyConstraint {
   is_equation: bool,
 }
 
-fn flatten_conjuncts(expr: &Expr, out: &mut Vec<Expr>) {
+pub(super) fn flatten_conjuncts(expr: &Expr, out: &mut Vec<Expr>) {
   match expr {
     Expr::FunctionCall { name, args } if name == "And" => {
       for a in args {
@@ -224,6 +225,81 @@ fn poly_constraint(expr: &Expr, vars: &[String]) -> Option<PolyConstraint> {
     range,
     is_equation: *op == ComparisonOp::Equal,
   })
+}
+
+/// Adds what follows for the other variables when two linear constraints are
+/// combined so that one variable drops out: `x == 3 y + 1` and
+/// `4 <= x + 2 y <= 7` bound `y` only together.
+fn combine_linear(polys: &mut Vec<PolyConstraint>, variables: usize) {
+  const MAX_DERIVED: usize = 200;
+  // The coefficients of the variables and the range of their sum.
+  let mut rows: Vec<(Vec<f64>, Interval)> = polys
+    .iter()
+    .filter(|p| p.terms.iter().all(|(e, _)| e.iter().sum::<u32>() <= 1))
+    .map(|p| {
+      let mut row = vec![0.0; variables];
+      let mut constant = 0.0;
+      for (exps, c) in &p.terms {
+        match exps.iter().position(|&e| e > 0) {
+          Some(v) => row[v] += c,
+          None => constant += c,
+        }
+      }
+      let shift = Interval {
+        lo: -constant,
+        hi: -constant,
+      };
+      (row, p.range.add(shift))
+    })
+    .collect();
+  let given = rows.len();
+  let mut first = 1;
+  for _ in 1..variables {
+    let known = rows.len();
+    for j in first..known {
+      for i in 0..j {
+        for v in 0..variables {
+          let (a, b) = (rows[i].0[v], rows[j].0[v]);
+          if a == 0.0 || b == 0.0 || rows.len() - given >= MAX_DERIVED {
+            continue;
+          }
+          let mut row: Vec<f64> = rows[i]
+            .0
+            .iter()
+            .zip(&rows[j].0)
+            .map(|(x, y)| b * x - a * y)
+            .collect();
+          row[v] = 0.0;
+          let range = rows[i].1.scale(b).add(rows[j].1.scale(-a));
+          if row.iter().all(|c| *c == 0.0)
+            || !(range.lo.is_finite() || range.hi.is_finite())
+          {
+            continue;
+          }
+          rows.push((row, range));
+        }
+      }
+    }
+    first = known;
+  }
+  for (row, range) in rows.drain(given..) {
+    let terms = row
+      .iter()
+      .enumerate()
+      .filter(|(_, c)| **c != 0.0)
+      .map(|(v, c)| {
+        let mut exps = vec![0; variables];
+        exps[v] = 1;
+        (exps, *c)
+      })
+      .collect();
+    polys.push(PolyConstraint {
+      terms,
+      exact: None,
+      range,
+      is_equation: false,
+    });
+  }
 }
 
 fn term_interval(exps: &[u32], c: f64, boxes: &[Interval]) -> Interval {
@@ -543,6 +619,17 @@ pub(super) fn reduce_bounded_integer_box(
   cond: &Expr,
   vars: &[String],
 ) -> Option<Result<Expr, InterpreterError>> {
+  bounded_integer_points(cond, vars)
+    .map(|points| points.map(|points| solutions_expr(vars, &points)))
+}
+
+/// Every integer point satisfying `cond`, in lexicographic order, when
+/// `cond` bounds every variable to a small box; `None` when it does not.
+/// The list is complete, so an empty one proves there is no solution.
+pub(super) fn bounded_integer_points(
+  cond: &Expr,
+  vars: &[String],
+) -> Option<Result<Vec<Vec<i128>>, InterpreterError>> {
   if vars.is_empty() {
     return None;
   }
@@ -656,7 +743,25 @@ pub(super) fn reduce_bounded_integer_box(
     }
     let bound = (c / content).unsigned_abs() as i128;
     linear_factor_box(&polynomial_factors, bound as f64, vars, &mut boxes);
-    for f in polynomial_factors {
+    // The sum and the difference of two factors are bounded as well.
+    let combinations: Vec<Expr> = polynomial_factors
+      .iter()
+      .enumerate()
+      .flat_map(|(i, f)| {
+        polynomial_factors[..i].iter().flat_map(move |g| {
+          [plus2(f.clone(), g.clone()), minus2(f.clone(), g.clone())]
+        })
+      })
+      .filter_map(|e| {
+        evaluate_expr_to_expr(&crate::helpers::call1("Expand", e)).ok()
+      })
+      .collect();
+    let twice = bound.saturating_mul(2);
+    let bounded = polynomial_factors
+      .into_iter()
+      .map(|f| (f, bound))
+      .chain(combinations.into_iter().map(|f| (f, twice)));
+    for (f, bound) in bounded {
       for (op, side) in [
         (ComparisonOp::GreaterEqual, -bound),
         (ComparisonOp::LessEqual, bound),
@@ -672,13 +777,14 @@ pub(super) fn reduce_bounded_integer_box(
     }
   }
   polys.extend(factor_bounds);
+  combine_linear(&mut polys, vars.len());
   for _ in 0..50 {
     let mut changed = false;
     for p in &polys {
       changed |= propagate(p, &mut boxes);
     }
     if boxes.iter().any(|b| b.lo > b.hi) {
-      return Some(Ok(Expr::Identifier("False".into())));
+      return Some(Ok(Vec::new()));
     }
     if !changed {
       break;
@@ -768,7 +874,7 @@ pub(super) fn reduce_bounded_integer_box(
     let mut k = last;
     loop {
       if k == 0 {
-        return Some(Ok(solutions_expr(vars, &solutions)));
+        return Some(Ok(solutions));
       }
       k -= 1;
       if point[k] < hi[k] {

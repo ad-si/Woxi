@@ -338,7 +338,7 @@ fn univariate_int_coeffs(
     },
     _ => return Ok(None),
   };
-  let Some(deg) = super::max_power_int(&expanded, &var) else {
+  let Some(deg @ 0..) = super::max_power_int(&expanded, &var) else {
     return Ok(None);
   };
   let var_expr = Expr::Identifier(var.clone());
@@ -401,8 +401,61 @@ fn gf_factored_expr(
   crate::evaluator::evaluate_expr_to_expr(&product)
 }
 
+/// A factored residue polynomial: its leading coefficient and the monic
+/// factors with their multiplicities.
+type Factored = (i128, Vec<(Vec<i128>, usize)>);
+
+/// A quotient of polynomials over GF(p) in lowest terms as its numerator and
+/// denominator; a polynomial comes back as it is, over 1.
+fn residue_quotient(
+  expr: &Expr,
+  p: i128,
+) -> Result<(Expr, Expr), InterpreterError> {
+  let mut names = std::collections::HashSet::new();
+  super::collect_variables(expr, &mut names);
+  if names
+    .iter()
+    .all(|v| super::polynomial_q::is_polynomial(expr, v))
+  {
+    return Ok((expr.clone(), Expr::Integer(1)));
+  }
+  let reduced = crate::with_messages_dropped(&["PolynomialMod::nmod"], || {
+    together_modulus(expr, p)
+  })?;
+  Ok(match &reduced {
+    Some(reduced) => super::together::extract_num_den(reduced),
+    None => (expr.clone(), Expr::Integer(1)),
+  })
+}
+
+/// The factors of a quotient over GF(p) in lowest terms, with the constant of
+/// both in the numerator. `None` for a polynomial and for what cannot be
+/// reduced.
+fn factored_quotient(
+  num: &Expr,
+  den: &Expr,
+  p: i128,
+) -> Result<Option<(Factored, Factored, String)>, InterpreterError> {
+  if matches!(den, Expr::Integer(1)) {
+    return Ok(None);
+  }
+  let (Some((_, above)), Some((var, below))) =
+    (univariate_int_coeffs(num)?, univariate_int_coeffs(den)?)
+  else {
+    return Ok(None);
+  };
+  let (Some((a, above)), Some((b, below))) =
+    (gf_factor_coeffs(&above, p), gf_factor_coeffs(&below, p))
+  else {
+    return Ok(None);
+  };
+  let constant = (a * mod_inv(b, p)).rem_euclid(p);
+  Ok(Some(((constant, above), (1, below), var)))
+}
+
 /// Factor[poly, Modulus -> p] — None when the input is not a univariate
-/// integer polynomial (the caller then leaves the call unevaluated).
+/// integer polynomial (the caller then leaves the call unevaluated) or a
+/// quotient of them.
 pub fn factor_modulus(
   expr: &Expr,
   p: i128,
@@ -410,7 +463,19 @@ pub fn factor_modulus(
   if !(2..=MAX_MODULUS).contains(&p) {
     return Ok(None);
   }
-  let Some((var, coeffs)) = univariate_int_coeffs(expr)? else {
+  let (num, den) = residue_quotient(expr, p)?;
+  if let Some(((c, above), (d, below), var)) = factored_quotient(&num, &den, p)?
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&div2(
+      gf_factored_expr(c, &above, &var)?,
+      gf_factored_expr(d, &below, &var)?,
+    ))
+    .map(Some);
+  }
+  if !matches!(&den, Expr::Integer(1)) {
+    return Ok(None);
+  }
+  let Some((var, coeffs)) = univariate_int_coeffs(&num)? else {
     return Ok(None);
   };
   let Some((constant, factors)) = gf_factor_coeffs(&coeffs, p) else {
@@ -455,10 +520,25 @@ pub fn factor_list_modulus(
   if !(2..=MAX_MODULUS).contains(&p) {
     return Ok(None);
   }
-  let Some((var, coeffs)) = univariate_int_coeffs(expr)? else {
+  let pair = |a: Expr, m: i128| Expr::List(vec![a, Expr::Integer(m)].into());
+  let (num, den) = residue_quotient(expr, p)?;
+  if let Some(((c, above), (_, below), var)) = factored_quotient(&num, &den, p)?
+  {
+    let mut items = vec![pair(Expr::Integer(c), 1)];
+    for (f, m) in &above {
+      items.push(pair(gf_poly_to_expr(f, &var)?, *m as i128));
+    }
+    for (f, m) in &below {
+      items.push(pair(gf_poly_to_expr(f, &var)?, -(*m as i128)));
+    }
+    return Ok(Some(Expr::List(items.into())));
+  }
+  if !matches!(&den, Expr::Integer(1)) {
+    return Ok(None);
+  }
+  let Some((var, coeffs)) = univariate_int_coeffs(&num)? else {
     return Ok(None);
   };
-  let pair = |a: Expr, m: i128| Expr::List(vec![a, Expr::Integer(m)].into());
   let Some((constant, factors)) = gf_factor_coeffs(&coeffs, p) else {
     return Ok(Some(Expr::List(vec![pair(Expr::Integer(0), 1)].into())));
   };
@@ -541,18 +621,18 @@ pub fn primitive_polynomial_q_ast(
       " is not a polynomial with exact coefficients.",
     );
   }
-  let list = crate::evaluator::evaluate_function_call_ast(
-    "CoefficientList",
-    &[expanded.clone(), var.clone()],
-  )?;
   let is_polynomial = crate::evaluator::evaluate_function_call_ast(
     "PolynomialQ",
+    &[expanded.clone(), var.clone()],
+  )?;
+  if !matches!(&is_polynomial, Expr::Identifier(t) if t == "True") {
+    return no_polynomial();
+  }
+  let list = crate::evaluator::evaluate_function_call_ast(
+    "CoefficientList",
     &[expanded, var],
   )?;
-  let (Expr::List(coefficients), true) = (
-    &list,
-    matches!(&is_polynomial, Expr::Identifier(t) if t == "True"),
-  ) else {
+  let Expr::List(coefficients) = &list else {
     return no_polynomial();
   };
   // A fraction is its value in GF(p).
@@ -665,8 +745,12 @@ pub fn polynomial_lcm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       None => Ok(unevaluated()),
     };
   }
-  if pos.len() < 2 {
+  if pos.is_empty() {
     return Ok(unevaluated());
+  }
+  // Nothing but 0 is a multiple of 0.
+  if pos.iter().any(|p| matches!(p, Expr::Integer(0))) {
+    return Ok(Expr::Integer(0));
   }
   // LCM(p1, p2) = (p1 / gcd) * p2, kept as an unexpanded product to match
   // Wolfram's factored display (e.g. (-1 + x)*(1 + x), not -1 + x^2).
@@ -674,10 +758,40 @@ pub fn polynomial_lcm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut result = pos[0].clone();
   for arg in &pos[1..] {
     let gcd = call("PolynomialGCD", vec![result.clone(), arg.clone()]);
-    let quotient = call(
-      "Cancel",
-      vec![times(vec![result, pow(gcd, Expr::Integer(-1))])],
-    );
+    let gcd = crate::evaluator::evaluate_expr_to_expr(&gcd)?;
+    let numeric = crate::functions::math_ast::expr_to_rational(&gcd).is_some();
+    let factors = collect_multiplicative_factors(&result)
+      .iter()
+      .filter(|f| crate::functions::math_ast::expr_to_rational(f).is_none())
+      .count();
+    // A product keeps its factors, and so does what it shares with the next.
+    if factors > 1 {
+      let cancelled = |e: &Expr| {
+        crate::evaluator::evaluate_expr_to_expr(&call1(
+          "Cancel",
+          div2(e.clone(), gcd.clone()),
+        ))
+      };
+      let product = if numeric {
+        times(vec![
+          result.clone(),
+          pow(gcd, Expr::Integer(-1)),
+          arg.clone(),
+        ])
+      } else {
+        let shared = call1("FactorTerms", gcd.clone());
+        times(vec![cancelled(&result)?, shared, cancelled(arg)?])
+      };
+      result = crate::evaluator::evaluate_expr_to_expr(&product)?;
+      continue;
+    }
+    let quotient = times(vec![result, pow(gcd, Expr::Integer(-1))]);
+    // (A numeric divisor leaves the terms of the first polynomial.)
+    let quotient = if numeric {
+      call1("Expand", quotient)
+    } else {
+      call1("Expand", call1("Cancel", quotient))
+    };
     let quotient = crate::evaluator::evaluate_expr_to_expr(&quotient)
       .unwrap_or_else(|_| quotient.clone());
     let lcm = times(vec![quotient, arg.clone()]);
@@ -745,8 +859,73 @@ pub fn together_modulus(
     Expr::FunctionCall { name, args } if name == "Plus" && args.len() >= 2 => {
       together_modulus_sum(args, p)
     }
-    _ => together_modulus_fraction(expr, p),
+    _ => match reduced_factors(expr, p)? {
+      Some(reduced) => Ok(Some(reduced)),
+      None => together_modulus_fraction(expr, p),
+    },
   }
+}
+
+/// A product of powers with each sum in it reduced mod `p` on its own
+/// (`(4 + a)^2` is `(1 + a)^2` mod 3), where nothing cancels: `None` for a
+/// fraction whose parts may share a factor.
+fn reduced_factors(
+  expr: &Expr,
+  p: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  let eval = crate::evaluator::evaluate_expr_to_expr;
+  let factors = super::collect_multiplicative_factors(expr);
+  let powers: Vec<(Expr, Expr)> = factors
+    .iter()
+    .map(|f| match crate::functions::integrate_kernels::as_power(f) {
+      Some((b, e)) => (b.clone(), e.clone()),
+      None => (f.clone(), Expr::Integer(1)),
+    })
+    .collect();
+  let is_sum = |e: &Expr| super::collect_additive_terms(e).len() > 1;
+  if !powers.iter().any(|(b, _)| is_sum(b))
+    || powers.iter().any(|(b, e)| {
+      !matches!(e, Expr::Integer(_))
+        || !is_sum(b) && !matches!(b, Expr::Identifier(_))
+    })
+  {
+    return Ok(None);
+  }
+  let modulus = || rule_expr(id_expr("Modulus"), Expr::Integer(p));
+  let mut parts = [Vec::new(), Vec::new()];
+  for (base, exponent) in &powers {
+    let base =
+      eval(&call("PolynomialMod", vec![base.clone(), Expr::Integer(p)]))?;
+    // (A number in the sum is shown in front of it.)
+    let content = eval(&call1("FactorTermsList", base.clone()))?;
+    if matches!(base, Expr::Integer(_))
+      || !matches!(content, Expr::List(ref parts)
+        if matches!(parts.first(), Some(Expr::Integer(1))))
+    {
+      return Ok(None);
+    }
+    let below = matches!(exponent, Expr::Integer(n) if *n < 0);
+    parts[usize::from(below)].push((base, exponent.clone()));
+  }
+  for (above, _) in &parts[0] {
+    for (below, _) in &parts[1] {
+      let shared = eval(&call(
+        "PolynomialGCD",
+        vec![above.clone(), below.clone(), modulus()],
+      ))?;
+      if !matches!(shared, Expr::Integer(1)) {
+        return Ok(None);
+      }
+    }
+  }
+  eval(&times(
+    parts
+      .into_iter()
+      .flatten()
+      .map(|(b, e)| pow2(b, e))
+      .collect(),
+  ))
+  .map(Some)
 }
 
 /// A term's numerator and denominator after Together over Q, as
@@ -1030,6 +1209,232 @@ fn poly_inverse_mod(a: &[i128], m: &[i128], p: i128) -> Option<Vec<i128>> {
   Some(poly_rem(&s, m, p))
 }
 
+/// Whether the denominator is written as a product of several powers of
+/// linear polynomials.
+fn is_product_of_linear(expr: &Expr, var: &str) -> bool {
+  let (_, denominator) = super::together::extract_num_den(expr);
+  let factors: Vec<Expr> = collect_multiplicative_factors(&denominator)
+    .into_iter()
+    .filter(|f| super::contains_var(f, var))
+    .collect();
+  factors.len() > 1
+    && factors.iter().all(|f| {
+      let base = crate::functions::symbolic_sums::as_power(f)
+        .map_or_else(|| f.clone(), |(b, _)| b);
+      crate::functions::symbolic_sums::linear(&base, var).is_some()
+    })
+}
+
+/// A fraction in lowest terms with a positive denominator.
+#[derive(Clone, Copy, PartialEq)]
+struct Fraction(i128, i128);
+
+impl Fraction {
+  fn new(n: i128, d: i128) -> Option<Self> {
+    if d == 0 {
+      return None;
+    }
+    let g = crate::functions::math_ast::gcd_i128(n, d).max(1);
+    let (n, d) = (n / g, d / g);
+    if d < 0 {
+      Some(Self(n.checked_neg()?, d.checked_neg()?))
+    } else {
+      Some(Self(n, d))
+    }
+  }
+  fn minus_product(self, a: Self, b: Self) -> Option<Self> {
+    let product = Self::new(a.0.checked_mul(b.0)?, a.1.checked_mul(b.1)?)?;
+    Self::new(
+      self
+        .0
+        .checked_mul(product.1)?
+        .checked_sub(product.0.checked_mul(self.1)?)?,
+      self.1.checked_mul(product.1)?,
+    )
+  }
+  fn over(self, b: Self) -> Option<Self> {
+    Self::new(self.0.checked_mul(b.1)?, self.1.checked_mul(b.0)?)
+  }
+}
+
+type FractionPoly = Vec<Fraction>;
+
+/// The inverse of a coefficient that is not 0.
+fn mod_inv_checked(a: i128, p: i128) -> Option<i128> {
+  (a.rem_euclid(p) != 0).then(|| mod_inv(a.rem_euclid(p), p))
+}
+
+fn trimmed(mut a: FractionPoly) -> FractionPoly {
+  while a.last().is_some_and(|c| c.0 == 0) {
+    a.pop();
+  }
+  a
+}
+
+/// `a - b c` for polynomials with rational coefficients.
+fn minus_product_of(
+  a: &[Fraction],
+  b: &[Fraction],
+  c: &[Fraction],
+) -> Option<FractionPoly> {
+  let mut out = a.to_vec();
+  out.resize(
+    a.len().max((b.len() + c.len()).saturating_sub(1)),
+    Fraction(0, 1),
+  );
+  for (i, x) in b.iter().enumerate() {
+    for (j, y) in c.iter().enumerate() {
+      out[i + j] = out[i + j].minus_product(*x, *y)?;
+    }
+  }
+  Some(trimmed(out))
+}
+
+fn fraction_divmod(
+  a: &[Fraction],
+  b: &[Fraction],
+) -> Option<(FractionPoly, FractionPoly)> {
+  let mut rest = trimmed(a.to_vec());
+  let mut quotient =
+    vec![Fraction(0, 1); (rest.len() + 1).saturating_sub(b.len())];
+  while rest.len() >= b.len() {
+    let shift = rest.len() - b.len();
+    let c = rest.last()?.over(*b.last()?)?;
+    quotient[shift] = c;
+    for (i, y) in b.iter().enumerate() {
+      rest[shift + i] = rest[shift + i].minus_product(c, *y)?;
+    }
+    rest = trimmed(rest);
+  }
+  Some((trimmed(quotient), rest))
+}
+
+/// The partial fractions of `n` over the product of the `parts`, found over
+/// the rationals for the factors as they are written: with simple linear
+/// factors the numerators stay the rational numbers they are, otherwise
+/// numerator and denominator of the constant in front of each are reduced
+/// on their own.
+fn lifted_partial_fractions(
+  n: &[i128],
+  parts: &[(Vec<i128>, usize)],
+  p: i128,
+  var: &str,
+) -> Result<Option<Vec<Expr>>, InterpreterError> {
+  let lift = |f: &[i128]| -> FractionPoly {
+    f.iter().map(|&c| Fraction(c, 1)).collect()
+  };
+  let one = vec![Fraction(1, 1)];
+  let product = |a: &[Fraction], b: &[Fraction]| -> Option<FractionPoly> {
+    let negated: FractionPoly = a.iter().map(|c| Fraction(-c.0, c.1)).collect();
+    minus_product_of(&[], &negated, b)
+  };
+  let power = |f: &[i128], e: usize| -> Option<FractionPoly> {
+    (0..e).try_fold(one.clone(), |all, _| product(&all, &lift(f)))
+  };
+  // (The leading coefficient of the numerator is taken out first.)
+  let lead = *n.last().unwrap_or(&1);
+  let Some(monic) = mod_inv_checked(lead, p) else {
+    return Ok(None);
+  };
+  let n: Vec<i128> =
+    n.iter().map(|c| (c * monic).rem_euclid(p) * lead).collect();
+  let n = n.as_slice();
+  let simple = parts.iter().all(|(f, e)| f.len() == 2 && *e == 1);
+  let numerators = || -> Option<Vec<(usize, usize, FractionPoly)>> {
+    let mut found = Vec::new();
+    for (at, (f, e)) in parts.iter().enumerate() {
+      let modulus = power(f, *e)?;
+      let mut cofactor = one.clone();
+      for (other, (g, k)) in parts.iter().enumerate() {
+        if other != at {
+          cofactor = product(&cofactor, &power(g, *k)?)?;
+        }
+      }
+      // The inverse of the cofactor, by the Euclidean algorithm.
+      let (mut r0, mut r1) =
+        (modulus.clone(), fraction_divmod(&cofactor, &modulus)?.1);
+      let (mut s0, mut s1) = (Vec::new(), one.clone());
+      while r1.len() > 1 {
+        let (q, r) = fraction_divmod(&r0, &r1)?;
+        let s = minus_product_of(&s0, &q, &s1)?;
+        (r0, r1) = (r1, r);
+        (s0, s1) = (s1, s);
+      }
+      let unit = *r1.first()?;
+      let inverse: FractionPoly =
+        s1.iter().map(|c| c.over(unit)).collect::<Option<_>>()?;
+      let mut a = fraction_divmod(&product(&lift(n), &inverse)?, &modulus)?.1;
+      for k in 0..*e {
+        let (q, c) = fraction_divmod(&a, &lift(f))?;
+        if !c.is_empty() {
+          found.push((at, *e - k, c));
+        }
+        a = q;
+      }
+    }
+    Some(found)
+  };
+  let Some(numerators) = numerators() else {
+    return Ok(None);
+  };
+  let mut terms = Vec::new();
+  for (at, k, c) in numerators {
+    let content = c.iter().try_fold(Fraction(0, 1), |g, x| {
+      let n = crate::functions::math_ast::gcd_i128(g.0, x.0);
+      let common = crate::functions::math_ast::gcd_i128(g.1, x.1).max(1);
+      Some(Fraction(n, (g.1 / common).checked_mul(x.1)?))
+    });
+    let Some(content) = content else {
+      return Ok(None);
+    };
+    let content = if c.last().is_some_and(|l| l.0 < 0) {
+      Fraction(-content.0, content.1)
+    } else {
+      content
+    };
+    let Some(primitive) = c
+      .iter()
+      .map(|x| x.over(content).filter(|x| x.1 == 1).map(|x| x.0))
+      .collect::<Option<Vec<_>>>()
+    else {
+      return Ok(None);
+    };
+    let (numerator, denominator) = if simple {
+      (Expr::Integer(content.0), content.1)
+    } else {
+      let Some(reduced) =
+        Fraction::new(content.0.rem_euclid(p), content.1.rem_euclid(p))
+      else {
+        return Ok(None);
+      };
+      let scaled: Vec<i128> = primitive
+        .iter()
+        .map(|&x| x.rem_euclid(p) * reduced.0)
+        .collect();
+      let scaled = reduce_mod(&scaled, p);
+      if is_zero(&scaled) {
+        continue;
+      }
+      (gf_poly_to_expr(&scaled, var)?, reduced.1)
+    };
+    let f = gf_poly_to_expr(&parts[at].0, var)?;
+    let f = if k == 1 {
+      f
+    } else {
+      pow2(f, Expr::Integer(k as i128))
+    };
+    terms.push(div2(
+      numerator,
+      if denominator == 1 {
+        f
+      } else {
+        times2(Expr::Integer(denominator), f)
+      },
+    ));
+  }
+  Ok(Some(terms))
+}
+
 /// Apart[expr, Modulus -> p] (`square_free` false) and
 /// ApartSquareFree[expr, Modulus -> p] (true): the polynomial part plus
 /// one term c/f^k for each irreducible (or square-free) factor f of the
@@ -1070,7 +1475,20 @@ pub fn apart_modulus(
   if !is_zero(&quotient) {
     terms.push(gf_poly_to_expr(&quotient, &var)?);
   }
-  if !is_zero(&remainder) {
+  if !is_zero(&remainder)
+    && let Some((_, parts)) = gf_factor_coeffs(&d, p)
+    // (Everything is reduced beside a polynomial, and with a numerator that
+    // is none of the numbers over three factors or more.)
+    && is_zero(&quotient)
+    && (deg(&remainder) == 0
+      || parts.len() < 3
+      || parts.iter().any(|(f, e)| f.len() > 2 || *e > 1))
+    // (Only the square-free parts tell the two apart.)
+    && (!square_free || is_product_of_linear(expr, &var))
+    && let Some(lifted) = lifted_partial_fractions(&remainder, &parts, p, &var)?
+  {
+    terms.extend(lifted);
+  } else if !is_zero(&remainder) {
     let parts: Vec<(Vec<i128>, usize)> = if square_free {
       squarefree_decomposition(&d, p)
     } else {
