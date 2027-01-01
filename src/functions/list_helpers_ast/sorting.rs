@@ -2678,7 +2678,47 @@ fn sum_terms_list(e: &Expr) -> Option<Vec<Expr>> {
   }
   let mut out = Vec::new();
   collect(e, false, &mut out);
+  // `1 - I` is one number, whatever it is written as.
+  let numbers = out.iter().filter(|t| is_written_number(t)).count();
+  if numbers > 1 {
+    let (numbers, others): (Vec<Expr>, Vec<Expr>) =
+      out.into_iter().partition(is_written_number);
+    let sum =
+      crate::evaluator::evaluate_expr_to_expr(&crate::helpers::plus(numbers))
+        .ok()?;
+    out = vec![sum];
+    out.extend(others);
+  }
   if out.len() >= 2 { Some(out) } else { None }
+}
+
+/// Whether `e` is a number: an integer, a fraction, a decimal or a complex
+/// number.
+fn is_written_number(e: &Expr) -> bool {
+  matches!(
+    e,
+    Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_) | Expr::BigFloat(..)
+  ) || matches!(e, Expr::FunctionCall { name, args }
+      if name == "Rational" && args.len() == 2)
+    || crate::functions::predicate_ast::is_complex_number(e)
+}
+
+/// The order of two sums that both have a number that is not real among
+/// their terms. `None` for other expressions.
+pub(crate) fn complex_sums_order(
+  a: &Expr,
+  b: &Expr,
+) -> Option<std::cmp::Ordering> {
+  let nonreal = |terms: &[Expr]| {
+    terms
+      .first()
+      .is_some_and(crate::functions::predicate_ast::is_complex_number)
+  };
+  if !mentions_imaginary_unit(a) || !mentions_imaginary_unit(b) {
+    return None;
+  }
+  let (a, b) = (sum_terms_list(a)?, sum_terms_list(b)?);
+  (nonreal(&a) && nonreal(&b)).then(|| cmp_sum_terms(&a, &b))
 }
 
 /// A symbol or a named constant (`Pi`, `E`; not `I`), which order alike

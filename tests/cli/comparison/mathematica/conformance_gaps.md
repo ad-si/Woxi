@@ -18095,3 +18095,44 @@ Found with seed 1147:
 - `(x -> 1) + (x -> -Sqrt[7])` orders the rules by their values, integers
   first.
 - `Maximize[{x^3 - x, x^12 <= 4}, x]` gives `-(1/Sqrt[3])`.
+
+Found with seed 1148:
+
+- `Factor` with a radical and `I`: `Factor[(x - I Sqrt[2])^3]` is
+  `I*(Sqrt[2] + I*x)^3`, `Factor[(x - Sqrt[2])^3 (x - I)]`.
+- `Factor` of an expanded polynomial over its radicals:
+  `Factor[(x - Sqrt[2])^10 + 1]`, `Factor[(x - Sqrt[2])^3 + (x - Sqrt[2])^2]`.
+- `Factor[a Sqrt[2] + b Sqrt[6]]` and `Factor[2 + 2 Sqrt[2]]` take the common
+  number out; `FactorList[x^2 - 2 Sqrt[2] x + 2]` starts with `{-1, 1}`.
+- `Factor[(x - GoldenRatio)^3]` is `-(GoldenRatio - x)^3`.
+- `Factor[I (x - 3 I) (x - I) (x + 1)]` gives the unit to the smaller root.
+- `Factor[x^6 + 1 + 0. I]` has six linear factors.
+- `TrigFactor[Tan[x]^2 + 1 + I]`.
+- Integrals over distinct Gaussian roots, `Integrate[1/((x - I) (x - 2 I)), x]`,
+  are written with `ArcTan` and real logarithms.
+- `Integrate[x^(1/3) (1 - x)^(1/4), {x, 0, 1}]` has `Gamma[-1/4]`.
+- Derivatives of pure functions with roots keep the steps of the chain rule:
+  `(#^(2/3) &)'` is `2/(3*#1^(1/3))*1 &`.
+- `PDF[MeixnerDistribution[1, 0, 0, 1], 2]` is `4*Csch[2*Pi]`; its `CDF`,
+  `SurvivalFunction` and `HazardFunction` at machine numbers.
+- `Quantile[CensoredDistribution[{1, 3}, dist], q]` is a `Piecewise`.
+- `Adjugate` of machine numbers differs in the last digits.
+- `Convergents[{1, {2, 3}}]` is `{1, 3/2, (-1 + Sqrt[15])/2}`.
+- `ArcLength[{3 Cos[t], 3 Sin[t]}, {f[t], 0, Pi}]` is 0.
+- `PositionSmallest` and `PositionLargest` of complex numbers with a count
+  compare them, with `Less::nord`.
+- `FindRoot[x == 1, {3, 0}]` reports the difference of the sides.
+- `FindInstance` picks other solutions for `{a, b, b}`.
+- `Reduce` with indexed variables and `{}`, `Reduce[z == 2 || x == 1, {}]`
+  orders by variable, `Reduce[x^2 != 2.5, x]`, and
+  `Reduce[x^2 == 2.5 || x == 1, x]` orders exact and machine numbers together.
+- `Reduce[x + y == 2.5 && z == 1, {x, z}]` is `x == 2.5 - 1.*y && z == 1`.
+- `Solve[y > z, x]` names `z ∈ Reals && y > z`; `Solve[y != 3, x]` gives
+  `{{}}` with `Solve::fulldim`.
+- `RSolve` of a first-order recurrence with a rational ratio and a value away
+  from 0 has another form.
+- `RSolve[a[n + 1, m] == c a[n, m], a[n, n], {n, m}]` has `RSolve::ivar2`.
+- `TemplateApply["ab", {10}, x]` holds the `TemplateObject`; `TimeSeries` and
+  `EventSeries` with times that are no numbers have `::numdate` and `::tsconv`.
+- `SeriesCoefficient[Limit[Sin[x], {x, 0, 10}], {x, 12, 2}]` stays.
+- `Series[x Cos[x, 1], {x, 0, 2}]` leaves the wrong call in front.

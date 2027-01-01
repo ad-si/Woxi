@@ -951,6 +951,31 @@ pub fn beta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // Any other exact numbers: Gamma[a] Gamma[b]/Gamma[a + b].
+  {
+    let number = |e: &Expr| {
+      crate::functions::math_ast::try_extract_complex_exact(e).is_some()
+    };
+    if number(&args[0])
+      && number(&args[1])
+      && !args.iter().any(|a| matches!(a, Expr::Integer(_)))
+    {
+      let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e);
+      let sum = eval(plus2(args[0].clone(), args[1].clone()))?;
+      // (At a pole of the denominator it is zero.)
+      if matches!(&sum, Expr::Integer(n) if *n <= 0) {
+        return Ok(Expr::Integer(0));
+      }
+      return eval(div2(
+        times2(
+          call1("Gamma", args[0].clone()),
+          call1("Gamma", args[1].clone()),
+        ),
+        call1("Gamma", sum),
+      ));
+    }
+  }
+
   // A machine Beta with one huge argument, where Γ(a + b) overflows:
   // B(a, b) = Γ(a) b^-a (1 - a (a - 1)/(2 b) + O(b^-2)), exact to a machine
   // ulp once b passes 10^8 (for a moderate a).

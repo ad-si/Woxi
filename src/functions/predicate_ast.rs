@@ -3911,14 +3911,20 @@ pub fn mandelbrot_set_member_q_ast(
     && points.len() == counts.len()
     && !counts.iter().any(crate::syntax::is_rule_expr)
   {
-    return points
-      .iter()
-      .zip(counts)
-      .map(|(point, count)| {
-        mandelbrot_set_member_q_ast(&[point.clone(), count.clone()])
-      })
-      .collect::<Result<Vec<_>, _>>()
-      .map(|all| Expr::List(all.into()));
+    // (Nothing is said about reaching the given number of iterations.)
+    return crate::with_messages_dropped(
+      &["MandelbrotSetMemberQ::maxiter"],
+      || {
+        points
+          .iter()
+          .zip(counts)
+          .map(|(point, count)| {
+            mandelbrot_set_member_q_ast(&[point.clone(), count.clone()])
+          })
+          .collect::<Result<Vec<_>, _>>()
+      },
+    )
+    .map(|all| Expr::List(all.into()));
   }
 
   let mut max_iter: usize = 1000;

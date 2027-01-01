@@ -1194,19 +1194,22 @@ pub fn string_join_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 /// Extract IgnoreCase option from rule arguments (args after the delimiter)
+/// (the first one given counts).
 fn extract_ignore_case(options: &[Expr]) -> bool {
-  for opt in options {
-    if let Expr::Rule {
-      pattern,
-      replacement,
-    } = opt
-      && matches!(pattern.as_ref(), Expr::Identifier(s) if s == "IgnoreCase")
-      && matches!(replacement.as_ref(), Expr::Identifier(s) if s == "True")
-    {
-      return true;
-    }
-  }
-  false
+  options
+    .iter()
+    .find_map(|option| match option {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "IgnoreCase") => {
+        Some(
+          matches!(replacement.as_ref(), Expr::Identifier(s) if s == "True"),
+        )
+      }
+      _ => None,
+    })
+    .unwrap_or(false)
 }
 
 /// Check if an Expr is a RegularExpression[pattern] and extract the pattern string
@@ -1871,18 +1874,7 @@ pub fn string_contains_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// Check if args contain IgnoreCase -> True option
 fn has_ignore_case_option(args: &[Expr]) -> bool {
-  for arg in args.iter().skip(2) {
-    if let Expr::Rule {
-      pattern,
-      replacement,
-    } = arg
-      && expr_to_string(pattern) == "IgnoreCase"
-      && expr_to_string(replacement) == "True"
-    {
-      return true;
-    }
-  }
-  false
+  extract_ignore_case(args.get(2..).unwrap_or_default())
 }
 
 /// StringReplace[s, pattern -> replacement] - replaces occurrences
@@ -14576,12 +14568,12 @@ fn levenshtein_table<T: PartialEq>(a: &[T], b: &[T]) -> usize {
 }
 
 pub fn edit_distance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.len() < 2 || args.len() > 3 {
+  if args.len() < 2 {
     return Err(InterpreterError::EvaluationError(
-      "EditDistance expects 2 or 3 arguments".into(),
+      "EditDistance expects at least 2 arguments".into(),
     ));
   }
-  let ignore_case = args.len() == 3 && extract_ignore_case(&args[2..]);
+  let ignore_case = extract_ignore_case(&args[2..]);
 
   fn to_tokens(expr: &Expr, lower: bool) -> std::vec::Vec<std::string::String> {
     match expr {
@@ -14838,12 +14830,12 @@ pub fn smith_waterman_similarity_ast(
 pub fn damerau_levenshtein_distance_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  if args.len() < 2 || args.len() > 3 {
+  if args.len() < 2 {
     return Err(InterpreterError::EvaluationError(
-      "DamerauLevenshteinDistance expects 2 or 3 arguments".into(),
+      "DamerauLevenshteinDistance expects at least 2 arguments".into(),
     ));
   }
-  let ignore_case = args.len() == 3 && extract_ignore_case(&args[2..]);
+  let ignore_case = extract_ignore_case(&args[2..]);
 
   fn to_tokens(expr: &Expr, lower: bool) -> std::vec::Vec<std::string::String> {
     match expr {
@@ -15484,9 +15476,9 @@ pub fn string_take_drop_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// HammingDistance[s1, s2] - number of positions where characters differ.
 /// Also accepts an IgnoreCase -> True option.
 pub fn hamming_distance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.len() < 2 || args.len() > 3 {
+  if args.len() < 2 {
     return Err(InterpreterError::EvaluationError(
-      "HammingDistance expects 2 or 3 arguments".into(),
+      "HammingDistance expects at least 2 arguments".into(),
     ));
   }
   if let Some(extra) = args[2..].iter().find(|e| {

@@ -226,10 +226,18 @@ fn dispatch_resolved(
     "InsertLinebreaks" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::string_ast::insert_linebreaks_ast(args));
     }
-    "EditDistance" if args.len() == 2 || args.len() == 3 => {
+    "EditDistance"
+      if args.len() == 2
+        || args.len() > 2
+          && args[3..].iter().all(crate::syntax::is_rule_expr) =>
+    {
       return Some(crate::functions::string_ast::edit_distance_ast(args));
     }
-    "DamerauLevenshteinDistance" if args.len() == 2 || args.len() == 3 => {
+    "DamerauLevenshteinDistance"
+      if args.len() == 2
+        || args.len() > 2
+          && args[3..].iter().all(crate::syntax::is_rule_expr) =>
+    {
       return Some(
         crate::functions::string_ast::damerau_levenshtein_distance_ast(args),
       );
@@ -442,7 +450,11 @@ fn dispatch_resolved(
     "StringTakeDrop" if args.len() == 2 => {
       return Some(crate::functions::string_ast::string_take_drop_ast(args));
     }
-    "HammingDistance" if args.len() == 2 || args.len() == 3 => {
+    "HammingDistance"
+      if args.len() == 2
+        || args.len() > 2
+          && args[3..].iter().all(crate::syntax::is_rule_expr) =>
+    {
       return Some(crate::functions::string_ast::hamming_distance_ast(args));
     }
     // CharacterCounts / LetterCounts count the characters of a string or

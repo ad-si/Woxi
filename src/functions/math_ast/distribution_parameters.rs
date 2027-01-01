@@ -1091,6 +1091,13 @@ pub(crate) fn reject_bad_distribution_params(dist: &Expr) -> bool {
   if name == "UniformSumDistribution" && slot == Some(0) {
     return true;
   }
+  // (Nor about a pair of numbers that is none.)
+  if matches!(tag, "vrlnprm" | "vrposln")
+    && !matches!(slot.and_then(|i| args.get(i)), Some(Expr::List(pair))
+      if pair.len() == 2)
+  {
+    return true;
+  }
   let text = |s: String| MessagePiece::Text(s);
   let Some(slot) = slot else {
     crate::emit_message(&crate::syntax::format_message_with_expr(

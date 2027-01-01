@@ -953,6 +953,40 @@ fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
     rewritten[0] = reduced;
     return reduce_ast(&rewritten);
   }
+  // No variables at all: every one of the condition is solved for, the
+  // last one first. Conjuncts without a common variable stay in order.
+  if let [condition, Expr::List(none), rest @ ..] = args
+    && none.is_empty()
+  {
+    let mut conjuncts = Vec::new();
+    super::reduce_integer_box::flatten_conjuncts(condition, &mut conjuncts);
+    let groups = group_by_shared_variables(&conjuncts);
+    if !groups.is_empty() && groups.iter().all(|(_, v)| !v.is_empty()) {
+      let mut parts = Vec::new();
+      for (group, mut vars) in groups {
+        crate::functions::list_helpers_ast::stable_sort_by(
+          &mut vars,
+          |a, b| {
+            crate::functions::list_helpers_ast::sorting::canonical_cmp(
+              &id_expr(b),
+              &id_expr(a),
+            )
+          },
+        );
+        vars.dedup();
+        let mut rewritten = vec![
+          crate::evaluator::evaluate_expr_to_expr(&call("And", group))?,
+          Expr::List(vars.into_iter().map(Expr::Identifier).collect()),
+        ];
+        rewritten.extend_from_slice(rest);
+        parts.push(reduce_ast(&rewritten)?);
+      }
+      return crate::evaluator::evaluate_expr_to_expr(&call("And", parts));
+    }
+  }
+  if let Some(result) = reduce_rationalized_nonlinear(args)? {
+    return Ok(result);
+  }
   // Reduce[expr, dom]: a domain in the variable slot reduces over every
   // variable of `expr`, listed in canonical order.
   if args.len() == 2
@@ -1071,7 +1105,40 @@ fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(numeric) = reduce_rationalized_linear(args) {
     return Ok(numeric);
   }
-  reduce_internal_ast(args)
+  let reduced = reduce_internal_ast(args)?;
+  // The solution `2.5 - y` of an equation with machine numbers is all
+  // machine numbers: `2.5 - 1.*y`.
+  let inexact = crate::functions::math_ast::contains_inexact_real;
+  if !args.first().is_some_and(inexact) {
+    return Ok(reduced);
+  }
+  let is_equation = |e: &Expr| {
+    matches!(e, Expr::Comparison { operators, .. }
+      if matches!(operators[..], [ComparisonOp::Equal]))
+  };
+  let mut conjuncts = Vec::new();
+  super::reduce_integer_box::flatten_conjuncts(&reduced, &mut conjuncts);
+  if !conjuncts.iter().all(is_equation) {
+    return Ok(reduced);
+  }
+  let mut equations = conjuncts
+    .iter()
+    .map(|e| {
+      if inexact(e) {
+        crate::evaluator::evaluate_function_call_ast(
+          "N",
+          std::slice::from_ref(e),
+        )
+      } else {
+        Ok(e.clone())
+      }
+    })
+    .collect::<Result<Vec<_>, _>>()?;
+  Ok(if equations.len() == 1 {
+    equations.remove(0)
+  } else {
+    call("And", equations)
+  })
 }
 
 /// The linear system of `args` decomposed over the reals, when it is one:
@@ -2083,7 +2150,7 @@ pub(crate) fn inequalities_to_comparisons(e: &Expr) -> Expr {
 
 /// Rewrite `Inequality[a, op1, b, op2, c]` as the chained comparison
 /// `a op1 b op2 c`; any other expression is returned unchanged.
-fn inequality_to_comparison(e: &Expr) -> Expr {
+pub(super) fn inequality_to_comparison(e: &Expr) -> Expr {
   if let Expr::FunctionCall { name, args } = e
     && name == "Inequality"
     && args.len() >= 3
@@ -2611,6 +2678,107 @@ fn reduce_rationalized_linear(args: &[Expr]) -> Option<Expr> {
   let result = try_linear_rational_reduce(&over_reals_if_ordered(&rewritten))?;
   crate::emit_message(RATNZ);
   numericized(result)
+}
+
+/// `Reduce` of polynomial conditions with machine numbers that are not
+/// linear, by way of the exact ones. Inequalities and equations in several
+/// variables report it with `Reduce::ratnz`.
+fn reduce_rationalized_nonlinear(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let (system, spec) = match args {
+    [system, spec] => (system, spec),
+    [system, spec, Expr::Identifier(d)] if d == "Reals" => (system, spec),
+    _ => return Ok(None),
+  };
+  if !crate::functions::math_ast::contains_inexact_real(system) {
+    return Ok(None);
+  }
+  let comparisons = crate::functions::polynomial_ast::comparisons_of(system);
+  let mut symbols = Vec::new();
+  constraint_variables(system, &mut symbols);
+  symbols.sort();
+  symbols.dedup();
+  let named = extract_reduce_vars(spec);
+  if comparisons.is_empty() || !symbols.iter().any(|s| named.contains(s)) {
+    return Ok(None);
+  }
+  let variables = Expr::List(symbols.iter().map(|s| id_expr(s)).collect());
+  let is_polynomial = |e: &Expr| {
+    crate::evaluator::evaluate_function_call_ast(
+      "PolynomialQ",
+      &[e.clone(), variables.clone()],
+    )
+    .is_ok_and(|q| matches!(&q, Expr::Identifier(s) if s == "True"))
+  };
+  let (mut degree, mut reported) = (0, false);
+  for comparison in &comparisons {
+    let Expr::Comparison {
+      operands,
+      operators,
+    } = &comparison.0
+    else {
+      return Ok(None);
+    };
+    if operators
+      .iter()
+      .any(|op| matches!(op, ComparisonOp::NotEqual))
+      || !operands.iter().all(is_polynomial)
+    {
+      return Ok(None);
+    }
+    let own = operands
+      .iter()
+      .map(|e| total_degree(&expand_and_combine(e), &symbols))
+      .max()
+      .unwrap_or(0);
+    let several = symbols
+      .iter()
+      .filter(|s| operands.iter().any(|e| contains_var(e, s)))
+      .count()
+      > 1;
+    degree = degree.max(own);
+    reported |= own > 1
+      && (several || operators.iter().any(|op| *op != ComparisonOp::Equal));
+  }
+  // (A single condition on one variable has its own way, but for quadratic
+  // equations.)
+  let alone = comparisons.len() == 1 && symbols.len() == 1;
+  if !(2..=4).contains(&degree) || alone && (reported || degree > 2) {
+    return Ok(None);
+  }
+  let exact = crate::evaluator::evaluate_function_call_ast(
+    "Rationalize",
+    &[system.clone(), Expr::Integer(0)],
+  )?;
+  if crate::functions::math_ast::contains_inexact_real(&exact) {
+    return Ok(None);
+  }
+  let mut rewritten = args.to_vec();
+  rewritten[0] = exact;
+  let result = reduce_ast(&rewritten)?;
+  if matches!(&result, Expr::FunctionCall { name, .. } if name == "Reduce") {
+    return Ok(None);
+  }
+  if reported {
+    crate::emit_message(RATNZ);
+  }
+  Ok(numericized(result))
+}
+
+/// The greatest sum of the exponents of `symbols` in a term of the expanded
+/// polynomial `e`.
+fn total_degree(e: &Expr, symbols: &[String]) -> i128 {
+  collect_additive_terms(e)
+    .iter()
+    .map(|term| {
+      symbols
+        .iter()
+        .map(|s| max_power_int(term, s).unwrap_or(0))
+        .sum()
+    })
+    .max()
+    .unwrap_or(0)
 }
 
 /// Core reduction logic.
@@ -3501,7 +3669,7 @@ fn reduce_equation(
     }
 
     // Sort equalities for canonical output
-    equalities.sort_by(compare_root_equalities);
+    sort_root_equalities(&mut equalities);
 
     // Deduplicate
     equalities.dedup_by(|a, b| expr_to_string(a) == expr_to_string(b));
@@ -3532,7 +3700,7 @@ fn reduce_equation(
       }
     }
     if !all_equalities.is_empty() {
-      all_equalities.sort_by(compare_root_equalities);
+      sort_root_equalities(&mut all_equalities);
       all_equalities.dedup_by(|a, b| expr_to_string(a) == expr_to_string(b));
       return Ok(build_or(all_equalities));
     }
@@ -3753,9 +3921,26 @@ fn reduce_power_substitution(
   if equalities.is_empty() {
     return Ok(Some(bool_expr(false)));
   }
-  equalities.sort_by(compare_root_equalities);
+  sort_root_equalities(&mut equalities);
   equalities.dedup_by(|a, b| expr_to_string(a) == expr_to_string(b));
   Ok(Some(build_or(equalities)))
+}
+
+/// Sorts root equalities, the negative one of two opposite roots first:
+/// `-(Sqrt[y]/Sqrt[3])` before `Sqrt[y]/Sqrt[3]`.
+fn sort_root_equalities(equalities: &mut [Expr]) {
+  equalities.sort_by(compare_root_equalities);
+  let root = |e: &Expr| extract_comparison(e).map(|(_, rhs, _)| rhs);
+  for i in 1..equalities.len() {
+    if let (Some(first), Some(second)) =
+      (root(&equalities[i - 1]), root(&equalities[i]))
+      && crate::functions::math_ast::strip_negation(&first).is_none()
+      && crate::functions::math_ast::strip_negation(&second)
+        .is_some_and(|r| crate::evaluator::expr_equal(&r, &first))
+    {
+      equalities.swap(i - 1, i);
+    }
+  }
 }
 
 /// Root equalities `x == r` in the order wolframscript lists them: by the

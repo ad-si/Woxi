@@ -3087,6 +3087,26 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(primitive);
   }
+  // The reciprocal of a power of a linear term with complex numbers.
+  if let [f, Expr::Identifier(var)] = args
+    && crate::functions::polynomial_ast::gaussian_factor::has_complex_number(f)
+  {
+    use crate::functions::polynomial_ast as poly;
+    let factored = poly::factor_ast(std::slice::from_ref(f))?;
+    let rest: Vec<Expr> = poly::collect_multiplicative_factors(&factored)
+      .into_iter()
+      .filter(|e| !is_constant_wrt(e, var))
+      .collect();
+    if let [power] = &rest[..]
+      && let Some((base, Expr::Integer(n))) =
+        crate::functions::symbolic_sums::as_power(power)
+      && n < -1
+      && poly::max_power_int(&base, var) == Some(1)
+      && !crate::evaluator::expr_equal(&factored, f)
+    {
+      return integrate_ast(&[factored, args[1].clone()]);
+    }
+  }
   if let [f, Expr::Identifier(var)] = args
     && let Some(primitive) = integral_of_power_times_arc(f, var)
   {
@@ -6548,9 +6568,9 @@ fn derivative_at_boundary(
   Ok(smooth.then_some(slope))
 }
 
-/// A Taylor coefficient with derivatives of an unknown function in it: a sum
-/// with a term of no more than one factor is written term by term, any other
-/// one over a common denominator with the shared factors in front.
+/// A Taylor coefficient with derivatives of an unknown function in it: term
+/// by term if that has fewer leaves than a common denominator with the
+/// shared factors in front.
 fn unknown_derivative_terms(e: Expr) -> Expr {
   use crate::functions::polynomial_ast::collect_additive_terms;
   if !crate::functions::dsolve_tools::mentions_head(&e, "Derivative") {
@@ -6568,18 +6588,27 @@ fn unknown_derivative_terms(e: Expr) -> Expr {
   if terms.len() < 2 {
     return e;
   }
-  let single = |term: &Expr| {
-    crate::functions::polynomial_ast::collect_multiplicative_factors(term)
-      .iter()
-      .filter(|f| !crate::functions::predicate_ast::is_numeric_q(f))
-      .count()
-      <= 1
-  };
-  if terms.iter().any(single) {
-    expanded
-  } else {
-    of("Cancel", &factored).unwrap_or(factored)
+  let together = of("Cancel", &factored).unwrap_or(factored);
+  match (of("LeafCount", &expanded), of("LeafCount", &together)) {
+    (Some(Expr::Integer(a)), Some(Expr::Integer(b))) if a < b => expanded,
+    _ => together,
   }
+}
+
+/// Whether `f` is a call of a built-in function of a wrong number of
+/// arguments, or a sum with one.
+fn is_or_adds_wrong_call(f: &Expr) -> bool {
+  let terms = crate::functions::polynomial_ast::collect_additive_terms(f);
+  if terms.len() > 1 {
+    return terms.iter().any(is_or_adds_wrong_call);
+  }
+  matches!(f, Expr::FunctionCall { name, args }
+  if crate::evaluator::get_builtin_attributes(name)
+    .contains(crate::evaluator::Attributes::NumericFunction)
+    && !crate::evaluator::dispatch::arg_count::takes_arg_count(
+      name,
+      args.len(),
+    ))
 }
 
 /// A condition on several variables with its comparisons against zero, led
@@ -25725,6 +25754,7 @@ fn limit_value(args: &[Expr]) -> Result<Expr, InterpreterError> {
           name.as_str(),
           "Tr" | "Det" | "Inverse" | "Transpose" | "Total" | "Minors"
             | "StringLength" | "StringJoin" | "IntegerDigits" | "Mean"
+            | "PfaffianDet" | "Permanent" | "Eigenvalues"
         ) && args.iter().any(|a| !is_constant_wrt(a, var)))
         || crate::syntax::expr_children(e)
           .into_iter()
@@ -29898,6 +29928,18 @@ fn series_of(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ));
       return Ok(unevaluated("Series", args));
     }
+  }
+  // A call with a wrong number of arguments has no series; it stays, and is
+  // reported again.
+  if let [f, _] = args
+    && is_or_adds_wrong_call(f)
+  {
+    return match f {
+      Expr::FunctionCall { name, args } => {
+        crate::evaluator::evaluate_function_call_ast(name, args)
+      }
+      _ => Ok(f.clone()),
+    };
   }
   if let [f, spec] = args
     && let Some(result) = series_of_pieces(f, spec)

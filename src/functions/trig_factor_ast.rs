@@ -20,6 +20,16 @@ pub fn trig_factor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(powers);
   }
+  // With complex coefficients, the factors of the polynomial in the
+  // functions.
+  if crate::functions::polynomial_ast::gaussian_factor::has_complex_number(
+    &args[0],
+  ) && let Ok(factored) =
+    crate::evaluator::evaluate_function_call_ast("Factor", args)
+    && !matches!(&factored, Expr::FunctionCall { name, .. } if name == "Plus")
+  {
+    return Ok(factored);
+  }
   if let Some(product) = factor_squares(&args[0]) {
     return Ok(product);
   }

@@ -35,6 +35,12 @@ pub fn polynomial_gcd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(result);
   }
 
+  if modulus.is_none()
+    && let Some(result) = super::gaussian_factor::gaussian_gcd(&polys)
+  {
+    return Ok(result);
+  }
+
   // A radical coefficient (`Sqrt[5]`) is a generator of its own, as in
   // Wolfram without `Extension`: the gcd is taken with it as a variable,
   // which also keeps the Euclidean steps from swelling with nested

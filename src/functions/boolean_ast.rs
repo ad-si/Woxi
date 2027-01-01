@@ -4441,6 +4441,20 @@ pub fn boolean_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 && args.len() != 3 {
     return unevaluated();
   }
+  // Only a number gives the function of a number of variables.
+  if matches!(
+    &args[0],
+    Expr::List(_) | Expr::String(_) | Expr::Identifier(_)
+  ) && matches!(&args[1], Expr::Integer(_))
+  {
+    let call = unevaluated()?;
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BooleanFunction::bspec: ",
+      &call,
+      " is not a valid BooleanFunction specification.",
+    ));
+    return Ok(call);
+  }
   let (Expr::Integer(k), Expr::Integer(n)) = (
     &evaluate_expr_to_expr(&args[0])?,
     &evaluate_expr_to_expr(&args[1])?,
@@ -4466,6 +4480,15 @@ pub fn boolean_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return unevaluated();
   };
   if vars.len() < n {
+    crate::emit_message(&format!(
+      "BooleanFunction::argrx: BooleanFunction[<{n}>] called with {} \
+       argument{}; {n} arguments are expected.",
+      vars.len(),
+      if vars.len() == 1 { "" } else { "s" },
+    ));
+    if table.iter().all(|v| *v == table[0]) {
+      return Ok(bool_expr(table[0]));
+    }
     return unevaluated();
   }
   Ok(truth_table_to_expr(&table, &vars[..n]))
@@ -6153,6 +6176,49 @@ pub fn boolean_rows_object(
   )
 }
 
+/// Terms in variables of which some are truth values (`0`, `1`, `True` and
+/// `False`): those take their place in the terms of the others. `None` if all
+/// of them are variables.
+fn terms_with_constant_variables(
+  args: &[Expr],
+  terms: fn(&[Expr]) -> Result<Expr, InterpreterError>,
+) -> Option<Result<Expr, InterpreterError>> {
+  let [spec, Expr::List(vars)] = args else {
+    return None;
+  };
+  let truth = |e: &Expr| match e {
+    Expr::Integer(n @ 0..=1) => Some(*n == 1),
+    Expr::Identifier(s) if s == "True" || s == "False" => Some(s == "True"),
+    _ => None,
+  };
+  if !vars.iter().any(|v| truth(v).is_some()) {
+    return None;
+  }
+  let name = |i: usize| format!("$Term{i}$");
+  let named: Expr = Expr::List(
+    vars
+      .iter()
+      .enumerate()
+      .map(|(i, v)| truth(v).map_or_else(|| v.clone(), |_| id_expr(&name(i))))
+      .collect(),
+  );
+  let written = match terms(&[spec.clone(), named]) {
+    Ok(written) => written,
+    error => return Some(error),
+  };
+  let value =
+    vars
+      .iter()
+      .enumerate()
+      .fold(written, |e, (i, v)| match truth(v) {
+        Some(b) => {
+          crate::syntax::substitute_variable(&e, &name(i), &bool_expr(b))
+        }
+        None => e,
+      });
+  Some(evaluate_expr_to_expr(&value))
+}
+
 /// `BooleanMinterms[spec, n]` / `BooleanMaxterms[spec, n]` — the same
 /// function as the variable-list form, but of an unnamed `n` variables, so
 /// wolframscript hands back the opaque `BooleanFunction["BDD" -> …]`
@@ -6217,6 +6283,11 @@ fn boolean_terms_object(
 /// specification gives False. Boolean expressions and other malformed
 /// specifications emit ::bspec.
 pub fn boolean_minterms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(result) =
+    terms_with_constant_variables(args, boolean_minterms_ast)
+  {
+    return result;
+  }
   let args = &listed_terms(args)[..];
   if let Some(object) = boolean_terms_object("BooleanMinterms", args, true) {
     return object;
@@ -6429,6 +6500,11 @@ pub fn unate_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// empty specification is True, and covering every index collapses to
 /// False.
 pub fn boolean_maxterms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(result) =
+    terms_with_constant_variables(args, boolean_maxterms_ast)
+  {
+    return result;
+  }
   let args = &listed_terms(args)[..];
   let unevaluated = || unevaluated("BooleanMaxterms", args);
   if args.len() != 2 {

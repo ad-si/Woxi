@@ -6,6 +6,25 @@ use super::*;
 /// Together[expr, Modulus -> p] - Combines and cancels over GF(p)
 /// Threads over List.
 pub fn together_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let combined = together_over_rationals(args)?;
+  // With a complex number the common factors are those over the Gaussian
+  // integers.
+  if let [e] = args
+    && super::gaussian_factor::has_complex_number(e)
+    && !matches!(combined, Expr::List(_))
+  {
+    let (num, den) = extract_num_den(&combined);
+    if !matches!(den, Expr::Integer(1))
+      && let Some((num, den)) =
+        super::gaussian_factor::cancel_gaussian(&num, &den, true)
+    {
+      return crate::evaluator::evaluate_expr_to_expr(&div2(num, den));
+    }
+  }
+  Ok(combined)
+}
+
+fn together_over_rationals(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let _allow_split =
     AllowSplitGuard(ALLOW_SPLIT_OFFSET_EXPONENTS.with(|f| f.replace(true)));
   if args.len() == 2 {

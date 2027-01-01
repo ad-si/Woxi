@@ -263,6 +263,42 @@ fn foreign_equations_message(
       }
       f.as_str()
     }
+    Expr::FunctionCall { args, .. }
+      if args
+        .iter()
+        .filter(|a| matches!(a, Expr::Identifier(v) if v == var))
+        .count()
+        > 1 =>
+    {
+      return Some(format_message_slots(
+        &format!(
+          "{name}::ivar2: The independent variable {{}} should not appear in \
+           two different arguments of the dependent variable {{}}."
+        ),
+        &[&crate::helpers::id_expr(var), target],
+      ));
+    }
+    Expr::FunctionCall { args, .. }
+      if matches!(args.as_slice(), [a]
+        if !matches!(a, Expr::Identifier(_)) && contains_var(a, var)) =>
+    {
+      return Some(format_message_slots(
+        &format!(
+          "{name}::litarg: To avoid possible ambiguity, the arguments of the \
+           dependent variable in {{}} should literally match the independent \
+           variables."
+        ),
+        &[target],
+      ));
+    }
+    Expr::FunctionCall { args, .. }
+      if args.len() > 1
+        && args
+          .iter()
+          .any(|a| matches!(a, Expr::Identifier(v) if v != var)) =>
+    {
+      return foreign();
+    }
     // (The solver names a function of another symbol.)
     Expr::FunctionCall { args, .. } if matches!(args.as_slice(), [Expr::Identifier(v)] if v != var) =>
     {
@@ -1015,6 +1051,19 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       let indent = line.chars().count() - "   , t   }.".len();
       Some(format!("{line}\n{}min   max", " ".repeat(indent)))
     }
+    ("ArcLength" | "Area" | "Volume", [_, ranges @ ..])
+      if let Some(bad) = ranges.iter().find_map(|r| match r {
+        Expr::List(items) if items.len() == 3 => items
+          .first()
+          .filter(|v| crate::functions::calculus_ast::is_invalid_variable(v)),
+        _ => None,
+      }) =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::ivar: {{}} is not a valid variable."),
+        &[bad],
+      ))
+    }
     ("ByteArrayToString", [Expr::FunctionCall { name: h, .. }, encoding])
       if h == "ByteArray"
         && !matches!(encoding, Expr::String(_))
@@ -1421,6 +1470,29 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         "NRoots::nnumeq: {} is expected to be a polynomial equation in the \
          variable {} with numeric coefficients.",
         &[equation, variable],
+      ))
+    }
+    (
+      "RecurrenceTable",
+      [
+        _,
+        target @ Expr::FunctionCall {
+          args: arguments, ..
+        },
+        Expr::List(range),
+        ..,
+      ],
+    ) if let Some(index @ Expr::Identifier(n)) = range.first()
+      && arguments
+        .iter()
+        .filter(|a| matches!(a, Expr::Identifier(v) if v == n))
+        .count()
+        > 1 =>
+    {
+      Some(format_message_slots(
+        "RecurrenceTable::ivar2: The independent variable {} should not \
+         appear in two different arguments of the dependent variable {}.",
+        &[index, target],
       ))
     }
     ("RecurrenceTable", [_, Expr::List(functions), ..])

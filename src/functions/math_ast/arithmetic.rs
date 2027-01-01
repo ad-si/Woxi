@@ -8075,6 +8075,13 @@ fn compare_expr_canonical(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     return ord;
   }
 
+  if let Some(ord) =
+    crate::functions::list_helpers_ast::sorting::complex_sums_order(a, b)
+    && ord != Ordering::Equal
+  {
+    return ord;
+  }
+
   // Numeric radicals compare by base ascending, then exponent ascending —
   // Sqrt[5/3] + Sqrt[3] keeps Sqrt[5/3] first because 5/3 < 3
   // (wolframscript-verified). The type-tag/argument comparison below would
@@ -9457,6 +9464,13 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     if stringy(a) || stringy(b) {
       return crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
     }
+  }
+  // Sums with complex numbers: `(I + x)*(-2*I + x)`.
+  if let Some(ord) =
+    crate::functions::list_helpers_ast::sorting::complex_sums_order(a, b)
+    && ord != std::cmp::Ordering::Equal
+  {
+    return ord;
   }
   // An infinity orders as the `DirectedInfinity[…]` call it is: after `x`,
   // `x^2` and `(1 + x)`, before `f[x]`.

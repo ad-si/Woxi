@@ -10922,8 +10922,21 @@ pub fn nearest_neighbor_graph_ast(
       return Ok(unevaluated(args));
     }
   };
-  let k = match args.get(1) {
+  // `{k, r}`: at most the `k` nearest ones, no farther away than `r`.
+  let (count, radius) = match args.get(1) {
+    Some(Expr::List(spec)) if spec.len() == 2 => {
+      match crate::functions::try_eval_to_f64(&spec[1]) {
+        Some(r) if r >= 0.0 => (Some(&spec[0]), r),
+        _ => (args.get(1), f64::INFINITY),
+      }
+    }
+    other => (other, f64::INFINITY),
+  };
+  let bounded = radius.is_finite();
+  let within = |squared: f64| squared.sqrt() <= radius * (1.0 + 1e-12);
+  let k = match count {
     None => 1usize,
+    Some(Expr::Identifier(all)) if all == "All" && bounded => points.len(),
     // wolframscript asks its NearestFunction for k + 1 points (each point
     // finds itself first), which must be a machine integer.
     Some(Expr::Integer(k)) if *k >= 1 && i64::try_from(*k + 1).is_err() => {
@@ -10936,7 +10949,22 @@ pub fn nearest_neighbor_graph_ast(
       return Ok(unevaluated(args));
     }
     Some(Expr::Integer(k)) if *k >= 1 => *k as usize,
-    Some(_) => return Ok(unevaluated(args)),
+    Some(bad)
+      if !bounded
+        && (matches!(bad, Expr::Rule { .. })
+          || matches!(bad, Expr::Identifier(s) if s != "All")) =>
+    {
+      return Ok(unevaluated(args));
+    }
+    Some(Expr::Integer(_)) if bounded => return Ok(unevaluated(args)),
+    Some(_) => {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "NearestNeighborGraph::inv: The argument {} in {} is not a valid \
+         specification.",
+        &[&args[1], &unevaluated(args)],
+      ));
+      return Ok(unevaluated(args));
+    }
   };
 
   // Coordinates: scalars or equal-length numeric vectors; exact i128
@@ -11001,7 +11029,9 @@ pub fn nearest_neighbor_graph_ast(
       }
       let cutoff = ds[(k - 1).min(ds.len() - 1)].0.clone();
       for (d, j) in &ds {
-        if *d <= cutoff {
+        if *d <= cutoff
+          && within(num_traits::ToPrimitive::to_f64(d).unwrap_or(f64::MAX))
+        {
           pair_set.insert((i.min(*j), i.max(*j)));
         }
       }
@@ -11022,7 +11052,7 @@ pub fn nearest_neighbor_graph_ast(
       }
       let cutoff = ds[(k - 1).min(ds.len() - 1)].0;
       for &(d, j) in &ds {
-        if d <= cutoff {
+        if d <= cutoff && within(d) {
           pair_set.insert((i.min(j), i.max(j)));
         }
       }
@@ -13784,6 +13814,40 @@ pub fn graph_metric_ast(
 // Graph accessors: AdjacencyList, IncidenceList, EdgeIndex. Undirected
 // graphs; invalid vertices/edges emit ::inv, non-graphs stay unevaluated.
 
+thread_local! {
+  /// The arguments of a call whose list of edges has been made a graph.
+  static GRAPH_AS_GIVEN: std::cell::RefCell<Option<Vec<Expr>>> =
+    const { std::cell::RefCell::new(None) };
+}
+
+/// Evaluate `f` for a call whose arguments were given as `args`: its
+/// messages show those.
+pub fn with_graph_as_given<T>(args: &[Expr], f: impl FnOnce() -> T) -> T {
+  let before = GRAPH_AS_GIVEN.with(|g| g.replace(Some(args.to_vec())));
+  let result = f();
+  GRAPH_AS_GIVEN.with(|g| *g.borrow_mut() = before);
+  result
+}
+
+/// The call `name[args]` as it was given, for messages about it.
+pub fn call_as_given(name: &str, args: &[Expr]) -> Expr {
+  GRAPH_AS_GIVEN.with(|g| {
+    let given = g.borrow();
+    match given.as_deref() {
+      Some(given)
+        if given.len() == args.len()
+          && given[1..]
+            .iter()
+            .zip(&args[1..])
+            .all(|(a, b)| crate::evaluator::expr_equal(a, b)) =>
+      {
+        unevaluated(name, given)
+      }
+      _ => unevaluated(name, args),
+    }
+  })
+}
+
 pub fn graph_accessor_ast(
   name: &str,
   args: &[Expr],
@@ -13832,7 +13896,7 @@ pub fn graph_accessor_ast(
       crate::syntax::MessagePiece::Text(format!("{name}::inv: The argument ")),
       crate::syntax::MessagePiece::Expr(arg),
       crate::syntax::MessagePiece::Text(" in ".to_string()),
-      crate::syntax::MessagePiece::Expr(&unevaluated()),
+      crate::syntax::MessagePiece::Expr(&call_as_given(name, args)),
       crate::syntax::MessagePiece::Text(format!(" is not a valid {what}.")),
     ]));
   };

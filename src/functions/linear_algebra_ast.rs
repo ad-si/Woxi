@@ -2185,6 +2185,13 @@ pub fn array_dot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
   let (Some(da), Some(db)) = (tensor_dims(a), tensor_dims(b)) else {
+    // Contracting one level is `Dot`, which says what is wrong.
+    if k == 1 {
+      return crate::evaluator::evaluate_expr_to_expr(&call(
+        "Dot",
+        vec![a.clone(), b.clone()],
+      ));
+    }
     return unevaluated();
   };
 

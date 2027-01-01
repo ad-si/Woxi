@@ -22,6 +22,15 @@ pub fn cancel_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .collect::<Result<Vec<_>, _>>()?;
     return crate::evaluator::evaluate_function_call_ast("Plus", &canceled);
   }
+  {
+    let (num, den) = super::together::extract_num_den(&args[0]);
+    if !matches!(den, Expr::Integer(1))
+      && let Some((num, den)) =
+        super::gaussian_factor::cancel_gaussian(&num, &den, false)
+    {
+      return crate::evaluator::evaluate_expr_to_expr(&div2(num, den));
+    }
+  }
   // A unit numerator has nothing to cancel: wolframscript returns the
   // fraction unchanged — Cancel[1/(2 - 2*x)] stays (2 - 2*x)^(-1) and
   // Cancel[1/((x-1)(x+1))] keeps the factored denominator. A denominator

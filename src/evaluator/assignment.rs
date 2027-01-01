@@ -7546,6 +7546,26 @@ fn normalize_lhs_for_upset(lhs: &Expr) -> Expr {
     }
     // A list is a `List[…]` call, whose elements give the tags.
     Expr::List(items) => call("List", items.to_vec()),
+    // The arguments of a call are evaluated, but for the patterns.
+    Expr::FunctionCall { name, .. }
+      if !matches!(
+        name.as_str(),
+        "Condition" | "HoldPattern" | "Format" | "N" | "MakeBoxes"
+      ) =>
+    {
+      // (Of a sum with a pattern, `x_ + 0`, too.)
+      let evaluated = lhs_with_evaluated_args(lhs);
+      let Expr::FunctionCall { name, args } = &evaluated else {
+        return evaluated;
+      };
+      let simplified = |a: &Expr| match a {
+        Expr::BinaryOp { .. } | Expr::UnaryOp { .. } => {
+          evaluate_expr_to_expr(a).unwrap_or_else(|_| a.clone())
+        }
+        _ => a.clone(),
+      };
+      call(name, args.iter().map(simplified).collect())
+    }
     _ => lhs.clone(),
   }
 }

@@ -4231,9 +4231,18 @@ pub fn convergents_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     match elem {
       Expr::Integer(n) => ints.push(num_bigint::BigInt::from(*n)),
       Expr::BigInteger(n) => ints.push(n.clone()),
-      _ => {
+      // The period of a continued fraction that does not end.
+      Expr::List(_) if !matches!(elements.last(), Some(Expr::List(_))) => {
         return Ok(unevaluated("Convergents", args));
       }
+      Expr::List(_) => {
+        crate::emit_message(
+          "FromContinuedFraction::root: Unable to determine the appropriate \
+           root for the periodic continued fraction.",
+        );
+        return Ok(unevaluated("Convergents", args));
+      }
+      _ => return convergents_of_terms(elements),
     }
   }
 
@@ -4262,6 +4271,27 @@ pub fn convergents_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     k_prev2 = std::mem::replace(&mut k_prev1, k);
   }
 
+  Ok(Expr::List(result.into()))
+}
+
+/// The convergents of a continued fraction whose terms are any expressions,
+/// by the same recurrence.
+fn convergents_of_terms(terms: &[Expr]) -> Result<Expr, InterpreterError> {
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e);
+  let (mut h, mut k) = (Expr::Integer(1), Expr::Integer(0));
+  let (mut h_before, mut k_before) = (Expr::Integer(0), Expr::Integer(1));
+  let mut result = Vec::with_capacity(terms.len());
+  for a in terms {
+    let next_h = eval(plus2(times2(a.clone(), h.clone()), h_before))?;
+    let next_k = eval(plus2(times2(a.clone(), k.clone()), k_before))?;
+    // (Two machine numbers are divided, not multiplied by the reciprocal.)
+    result.push(match (&next_h, &next_k) {
+      (Expr::Real(h), Expr::Real(k)) => Expr::Real(h / k),
+      _ => eval(div2(next_h.clone(), next_k.clone()))?,
+    });
+    h_before = std::mem::replace(&mut h, next_h);
+    k_before = std::mem::replace(&mut k, next_k);
+  }
   Ok(Expr::List(result.into()))
 }
 

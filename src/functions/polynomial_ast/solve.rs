@@ -1651,13 +1651,8 @@ fn sort_nsolve_solutions_with(expr: Expr, by_magnitude: bool) -> Expr {
   };
   let mut items_vec: Vec<Expr> = items.iter().cloned().collect();
   if !items_vec.is_empty() && items_vec.iter().all(|it| key(it).is_some()) {
-    items_vec.sort_by(|a, b| {
-      let (ar, ai) = key(a).unwrap();
-      let (br, bi) = key(b).unwrap();
-      ar.partial_cmp(&br)
-        .unwrap_or(std::cmp::Ordering::Equal)
-        .then(ai.partial_cmp(&bi).unwrap_or(std::cmp::Ordering::Equal))
-    });
+    items_vec
+      .sort_by(|a, b| machine_root_order(&key(a).unwrap(), &key(b).unwrap()));
     return Expr::List(items_vec.into());
   }
   // Multi-variable system: every solution is a list of two or more numeric
@@ -1998,12 +1993,7 @@ fn try_nsolve_quadratic(
     None if a != 0.0 && b == 0.0 && c == 0.0 => vec![(0.0, 0.0); 2],
     None => return None,
   };
-  roots.sort_by(|x, y| {
-    x.0
-      .partial_cmp(&y.0)
-      .unwrap_or(std::cmp::Ordering::Equal)
-      .then(x.1.partial_cmp(&y.1).unwrap_or(std::cmp::Ordering::Equal))
-  });
+  roots.sort_by(machine_root_order);
   let value = |(re, im): (f64, f64)| -> Expr {
     if im == 0.0 {
       Expr::Real(re)
@@ -2074,12 +2064,7 @@ fn try_nsolve_pure_power(
     return None;
   }
   let mut roots = durand_kerner_roots(&coeffs_f64);
-  roots.sort_by(|a, b| {
-    a.0
-      .partial_cmp(&b.0)
-      .unwrap_or(std::cmp::Ordering::Equal)
-      .then(a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
-  });
+  roots.sort_by(machine_root_order);
   let rules = roots
     .into_iter()
     .map(|(re, im)| {
@@ -2156,12 +2141,7 @@ fn try_nsolve_complex_coefficients(
     return None;
   }
   let mut roots = durand_kerner_complex_roots(&coeffs);
-  roots.sort_by(|a, b| {
-    a.0
-      .partial_cmp(&b.0)
-      .unwrap_or(std::cmp::Ordering::Equal)
-      .then(a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
-  });
+  roots.sort_by(machine_root_order);
   let rules = roots
     .into_iter()
     .map(|(re, im)| {
@@ -2575,7 +2555,13 @@ fn roots_of_equation(args: &[Expr]) -> Result<Expr, InterpreterError> {
           "Plus",
           &[o1[1].clone(), o2[1].clone()],
         );
-        if matches!(sum, Ok(Expr::Integer(0))) {
+        // (Of two roots on a line parallel to the imaginary axis that are
+        // not conjugate, the one farther from the real axis is first.)
+        let parts = [&o1[1], &o2[1]]
+          .map(crate::functions::list_helpers_ast::expr_to_complex_parts);
+        let nearer_first = matches!(parts, [Some((a, p)), Some((b, q))]
+          if a == b && p != 0.0 && p.abs() < q.abs());
+        if matches!(sum, Ok(Expr::Integer(0))) || nearer_first {
           conditions.reverse();
         }
       }
@@ -2763,6 +2749,17 @@ fn roots_in_own_order(poly: &Expr, var: &str) -> Option<Vec<Expr>> {
     ])
     .ok()?;
     let mut roots = super::solve_periodic::rule_values(&solved)?;
+    // (The lower value of x^2 first: `2*I, -2*I, I, -I`.)
+    let parts: Option<Vec<(f64, f64)>> = roots
+      .iter()
+      .map(crate::functions::list_helpers_ast::expr_to_complex_parts)
+      .collect();
+    if let [(a, p), (b, _), (c, q), (d, _)] = parts.unwrap_or_default()[..]
+      && [a, b, c, d].iter().all(|re| *re == 0.0)
+      && p.abs() < q.abs()
+    {
+      roots.rotate_left(2);
+    }
     for pair in roots.chunks_mut(2) {
       let [a, b] = pair else {
         return None;
@@ -2943,6 +2940,22 @@ pub fn nroots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   // Numeric f64 coefficients (index = degree).
   let Some(coeffs) = dense_real_coefficients(&expanded, &var) else {
+    // Those with complex coefficients are what NSolve finds.
+    let complex = numeric_complex_coefficients(&expanded, &var)
+      .is_some_and(|c| c.len() > 1);
+    if complex {
+      let equation = Expr::Comparison {
+        operands: vec![expanded, Expr::Integer(0)],
+        operators: vec![ComparisonOp::Equal],
+      };
+      let solved = crate::evaluator::evaluate_function_call_ast(
+        "NSolve",
+        &[equation, id_expr(&var)],
+      )?;
+      if let Some(roots) = super::solve_periodic::rule_values(&solved) {
+        return Ok(build_or_of_roots(&var, roots));
+      }
+    }
     return Ok(unevaluated());
   };
   let degree = coeffs.len() - 1;
@@ -3013,12 +3026,7 @@ pub fn nroots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Sort by (Re, Im) ascending.
   let mut roots = roots;
-  roots.sort_by(|a, b| {
-    a.0
-      .partial_cmp(&b.0)
-      .unwrap_or(std::cmp::Ordering::Equal)
-      .then(a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
-  });
+  roots.sort_by(machine_root_order);
 
   // Build x == root_i expressions.
   let mut conds: Vec<Expr> = Vec::with_capacity(roots.len());
@@ -4448,6 +4456,120 @@ pub(crate) fn has_infinite_term(system: &Expr) -> bool {
       .any(|side| collect_additive_terms(side).iter().any(infinite)),
     _ => false,
   }
+}
+
+/// A system over the integers, or inequalities alone, that none of the
+/// variables occurs in: nothing solves it where it cannot hold, and
+/// elsewhere every value does, for some parameters.
+pub(crate) fn solve_without_variables(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let (system, vars, domain) = match args {
+    [system, vars] => (system, vars, "Complexes"),
+    [system, vars, Expr::Identifier(d)] => (system, vars, d.as_str()),
+    _ => return Ok(None),
+  };
+  let comparisons = super::comparisons_of(system);
+  let ordered = !comparisons.is_empty()
+    && comparisons.iter().all(|(c, _)| {
+      matches!(c, Expr::Comparison { operators, .. }
+      if operators.iter().all(|op| matches!(
+        op,
+        ComparisonOp::Less
+          | ComparisonOp::LessEqual
+          | ComparisonOp::Greater
+          | ComparisonOp::GreaterEqual
+      )))
+    });
+  let integers = domain == "Integers" && !comparisons.is_empty();
+  if integers || ordered && matches!(domain, "Reals" | "Complexes") {
+    let listed: Vec<&Expr> = match vars {
+      Expr::List(items) => items.iter().collect(),
+      one => vec![one],
+    };
+    let mut own = std::collections::HashSet::new();
+    for (comparison, _) in &comparisons {
+      for side in crate::syntax::expr_children(comparison) {
+        crate::functions::polynomial_ast::collect_variables(side, &mut own);
+      }
+    }
+    let absent =
+      |v: &&Expr| matches!(v, Expr::Identifier(name) if !own.contains(name));
+    let unused = !listed.is_empty() && listed.iter().all(absent);
+    let mut own: Vec<String> = own.into_iter().collect();
+    own.sort();
+    if unused && !own.is_empty() {
+      let holds = crate::quietly(|| {
+        super::reduce::reduce_ast(&[
+          system.clone(),
+          Expr::List(own.iter().map(|v| id_expr(v)).collect()),
+          id_expr(if integers { "Integers" } else { "Reals" }),
+        ])
+      })?;
+      if matches!(&holds, Expr::Identifier(b) if b == "False") {
+        return Ok(Some(Expr::List(vec![].into())));
+      }
+      if integers {
+        report_unsolvable_by(solver_head());
+        return Ok(Some(unevaluated("Solve", args)));
+      }
+      // (Equations alone are met by too few parameters to be told of.)
+      let holding = super::comparisons_of(&holds);
+      if !holding.is_empty() && holding.iter().all(|(_, ordered)| !ordered) {
+        return Ok(Some(Expr::List(vec![].into())));
+      }
+      let condition = match &holds {
+        Expr::Identifier(b) if b == "True" => {
+          let real = own
+            .iter()
+            .map(|v| call("Element", vec![id_expr(v), id_expr("Reals")]))
+            .collect();
+          crate::evaluator::evaluate_expr_to_expr(&call("And", real))?
+        }
+        Expr::FunctionCall { name, .. } if name == "Reduce" => {
+          return Ok(None);
+        }
+        _ => {
+          // (The pieces from the greatest down.)
+          fn pieces(e: &Expr, out: &mut Vec<Expr>) {
+            match e {
+              Expr::FunctionCall { name, args } if name == "Or" => {
+                args.iter().for_each(|a| pieces(a, out));
+              }
+              Expr::BinaryOp {
+                op: BinaryOperator::Or,
+                left,
+                right,
+              } => {
+                pieces(left, out);
+                pieces(right, out);
+              }
+              _ => out.push(super::reduce::inequality_to_comparison(e)),
+            }
+          }
+          let mut found = Vec::new();
+          pieces(&holds, &mut found);
+          found.reverse();
+          if found.len() == 1 {
+            found.remove(0)
+          } else {
+            call("Or", found)
+          }
+        }
+      };
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!(
+          "{}::fdimc: When parameter values satisfy the condition {{}}, the \
+           solution set contains a full-dimensional component; use Reduce \
+           for complete solution information.",
+          solver_head()
+        ),
+        &[&condition],
+      ));
+      return Ok(Some(Expr::List(vec![].into())));
+    }
+  }
+  Ok(None)
 }
 
 pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -12534,6 +12656,21 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
       } else {
         (divide(&num1), divide(&num2))
       };
+      // Of two roots on a line parallel to the imaginary axis, the one
+      // nearer to the real axis comes first.
+      if contains_complex(b) || contains_complex(c) {
+        use crate::functions::list_helpers_ast::expr_to_complex_parts;
+        if let (Some(p), Some(q)) =
+          (expr_to_complex_parts(&sol1), expr_to_complex_parts(&sol2))
+          && p.0 == q.0
+          && p.1 != 0.0
+          && q.1 != 0.0
+        {
+          let mut roots = [sol1, sol2];
+          roots.sort_by(solve_order);
+          return Ok(Expr::List(roots.into_iter().map(make_rule).collect()));
+        }
+      }
       // Wolfram convention: negative root first. When the leading coefficient
       // is negative, dividing by 2a flips the root order, so swap.
       let leading_negative = match a {
@@ -14354,12 +14491,7 @@ fn numeric_polynomial_solutions(coeffs: &[Expr], var: &str) -> Option<Expr> {
     let numeric: Vec<f64> = complex.iter().map(|c| c.0).collect();
     durand_kerner_roots(&numeric)
   };
-  roots.sort_by(|a, b| {
-    a.0
-      .partial_cmp(&b.0)
-      .unwrap_or(std::cmp::Ordering::Equal)
-      .then(a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
-  });
+  roots.sort_by(machine_root_order);
   let solutions: Vec<Expr> = roots
     .into_iter()
     .map(|(re, im)| {
@@ -19561,6 +19693,17 @@ pub fn root_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   }
 }
 
+/// Order machine roots, as `(re, im)`, by their real parts, and those of one
+/// real part by their distance from the real axis: `-I, I, -2 I, 2 I`.
+fn machine_root_order(a: &(f64, f64), b: &(f64, f64)) -> std::cmp::Ordering {
+  let equal = std::cmp::Ordering::Equal;
+  a.0
+    .partial_cmp(&b.0)
+    .unwrap_or(equal)
+    .then(a.1.abs().partial_cmp(&b.1.abs()).unwrap_or(equal))
+    .then(a.1.partial_cmp(&b.1).unwrap_or(equal))
+}
+
 /// Order solutions the way Wolfram's `Solve` does: lexicographic by
 /// (real, imag) with real (imag = 0) tied to the front of any complex
 /// group sharing the same real part. `{-1, 0, 1, -I, I}` sorts as
@@ -19583,6 +19726,11 @@ fn solve_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       match (a_real, b_real) {
         (true, false) => std::cmp::Ordering::Less,
         (false, true) => std::cmp::Ordering::Greater,
+        // The nearer to the real axis, the earlier: -I, I, -2 I, 2 I.
+        _ if (a_im.abs() - b_im.abs()).abs() > 1e-12 * a_im.abs() => a_im
+          .abs()
+          .partial_cmp(&b_im.abs())
+          .unwrap_or(std::cmp::Ordering::Equal),
         _ => a_im.partial_cmp(&b_im).unwrap_or(std::cmp::Ordering::Equal),
       }
     }
@@ -21827,6 +21975,18 @@ fn find_root_multivariate(
       });
     }
   }
+  if let Some(twice) = raw_vars.iter().enumerate().find_map(|(i, v)| {
+    raw_vars[..i]
+      .iter()
+      .any(|w| crate::evaluator::expr_equal(v, w))
+      .then_some(v)
+  }) {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "FindRoot::dupv: Duplicate variable {} found in {}.",
+      &[twice, &unevaluated("FindRoot", call_args)],
+    ));
+    return Ok(unevaluated("FindRoot", call_args));
+  }
   let n = raw_vars.len();
   let clamp_to_bounds = |v: Vec<f64>| -> Vec<f64> {
     v.into_iter()
@@ -21976,18 +22136,6 @@ fn find_root_multivariate(
     .iter()
     .map(|e| find_root_rename_vars(e, &raw_vars, &syn_idents))
     .collect();
-  if let Some(twice) = raw_vars.iter().enumerate().find_map(|(i, v)| {
-    raw_vars[..i]
-      .iter()
-      .any(|w| crate::evaluator::expr_equal(v, w))
-      .then_some(v)
-  }) {
-    crate::emit_message(&crate::syntax::format_message_slots(
-      "FindRoot::dupv: Duplicate variable {} found in {}.",
-      &[twice, &unevaluated("FindRoot", call_args)],
-    ));
-    return Ok(unevaluated("FindRoot", call_args));
-  }
   if eqns.len() != n {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "FindRoot::nveq: The number of equations does not match the number of variables in ",
@@ -33575,6 +33723,20 @@ pub fn find_instance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // A variable listed twice is one.
+  if let Expr::List(listed) = &args[1] {
+    let mut once: Vec<Expr> = Vec::with_capacity(listed.len());
+    for v in listed {
+      if !once.iter().any(|w| crate::evaluator::expr_equal(v, w)) {
+        once.push(v.clone());
+      }
+    }
+    if once.len() < listed.len() {
+      let mut args = args.to_vec();
+      args[1] = Expr::List(once.into());
+      return find_instance_ast(&args);
+    }
+  }
   let cond = &args[0];
   let vars = &args[1];
 

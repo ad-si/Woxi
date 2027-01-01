@@ -7377,6 +7377,38 @@ fn reciprocal_inside_sum_factor(e: &Expr) -> bool {
   }
 }
 
+/// A fraction with complex sums below, multiplied out where that makes it
+/// simpler.
+fn real_products_expanded(e: Expr) -> Expr {
+  if !super::gaussian_factor::has_complex_number(&e) {
+    return e;
+  }
+  let (n, d) = super::together::extract_num_den(&e);
+  if !matches!(&d, Expr::Integer(1))
+    && let (number, sums) = collect_multiplicative_factors(&d)
+      .into_iter()
+      .partition::<Vec<Expr>, _>(crate::functions::predicate_ast::is_numeric_q)
+    && sums.iter().any(|f| {
+      let base =
+        crate::functions::symbolic_sums::as_power(f).map_or(f.clone(), |p| p.0);
+      collect_additive_terms(&base).len() > 1
+        && super::gaussian_factor::has_complex_number(&base)
+    })
+    && let (Ok(n), Ok(d)) = (
+      super::expand::expand_ast(&[n]),
+      super::expand::expand_ast(&[times(sums)]),
+    )
+  {
+    let mut below = number;
+    below.push(d);
+    let expanded = div2(n, times(below));
+    if complexity_digits(&expanded) < complexity_digits(&e) {
+      return expanded;
+    }
+  }
+  e
+}
+
 /// Run `simplify_expr` and also try `together_expr`, both at the top level and
 /// recursively on sub-expressions, picking the leaf-smallest result. This lets
 /// nested fraction forms (e.g. continued fractions like `1 + 1/(1 + 1/(1 + 1/x))`
@@ -7441,6 +7473,9 @@ fn simplify_expr_with_together(expr: &Expr) -> Expr {
       None => raw,
     }
   };
+  // Complex factors whose product is real are multiplied out:
+  // `2 x/((-I + x) (I + x))` is `2 x/(1 + x^2)`.
+  let togethered = real_products_expanded(togethered);
   // Acceptance counts Wolfram's FullForm tree (complexity_digits), not the
   // display tree: leaf_count rated the content-extracted den display
   // (1+3x)/(-2*(-x+x^2)) below the expanded (1+3x)/(2x-2x^2) Wolfram
@@ -9854,7 +9889,7 @@ fn square_radical_candidates(x: &Expr) -> Vec<(Expr, bool)> {
   candidates
 }
 
-fn contains_sqrt_call(e: &Expr) -> bool {
+pub(super) fn contains_sqrt_call(e: &Expr) -> bool {
   as_sqrt(e).is_some()
     || crate::syntax::expr_children(e)
       .into_iter()

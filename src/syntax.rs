@@ -20795,11 +20795,20 @@ fn substitute_variables_impl(
         for (_, value) in bindings {
           collect_identifier_names(value, &mut value_names);
         }
-        let renames: Vec<(String, String)> = args[..spec_count]
+        // (No local is renamed after one that is filled in with a local.)
+        let binders: Vec<String> = args[..spec_count]
           .iter()
           .flat_map(scoping_binder_names)
+          .collect();
+        let clash = bindings.iter().any(|(slot, value)| {
+          binders.iter().any(|b| b == slot)
+            && matches!(value, Expr::Identifier(v) if binders.contains(v))
+        });
+        let renames: Vec<(String, String)> = binders
+          .into_iter()
           .filter(|b| {
-            value_names.contains(b.as_str())
+            !clash
+              && value_names.contains(b.as_str())
               && !bindings.iter().any(|(slot, _)| slot == b)
           })
           .map(|b| (b.clone(), format!("{b}$")))

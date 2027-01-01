@@ -3417,7 +3417,10 @@ fn band_candidates(
   // the two indices. One that reads data (`w[[i]] == S`) or calls a
   // function would be evaluated with symbolic indices and come back with
   // no solutions, silently dropping positions that do match.
-  if !is_index_arithmetic(cond, &[a, b]) {
+  // (A condition on `a` alone says nothing of `b`.)
+  if !is_index_arithmetic(cond, &[a, b])
+    || !crate::syntax::mentions_symbol(cond, b)
+  {
     return None;
   }
   let solved = {

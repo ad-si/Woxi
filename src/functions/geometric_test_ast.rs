@@ -529,6 +529,12 @@ pub fn geometric_test(args: &[Expr]) -> Option<Result<Expr, InterpreterError>> {
 // CollinearPoints — exact-arithmetic test (arbitrary dimension)
 // ---------------------------------------------------------------------------
 
+/// Whether `e` is a list of lists, and no single point.
+fn holds_points(e: &Expr) -> bool {
+  matches!(e, Expr::List(items)
+    if items.iter().any(|i| matches!(i, Expr::List(_))))
+}
+
 /// Extract a list of n-dimensional points with a common dimension. Points may
 /// carry symbolic coordinates; those are handled by the caller.
 fn extract_nd_points(expr: &Expr) -> Option<Vec<Vec<Expr>>> {
@@ -544,7 +550,7 @@ fn extract_nd_points(expr: &Expr) -> Option<Vec<Vec<Expr>>> {
     let Expr::List(coords) = item else {
       return None;
     };
-    if coords.is_empty() {
+    if coords.is_empty() || holds_points(item) {
       return None;
     }
     match dim {
@@ -630,16 +636,20 @@ pub fn collinear_points_ast(
   if args.len() != 1 {
     return None;
   }
-  // Anything but a symbol that is no nonempty list of points is pts.
   let Some(pts) = extract_nd_points(&args[0]) else {
-    if !matches!(&args[0], Expr::Identifier(_))
-      && !matches!(&args[0], Expr::List(items) if items.is_empty())
-    {
-      crate::emit_message(&crate::syntax::format_message_with_expr(
+    match &args[0] {
+      Expr::List(items) if items.is_empty() => crate::emit_message(
+        "CollinearPoints::argx: CollinearPoints called with 0 arguments; 1 \
+         argument is expected.",
+      ),
+      Expr::List(items)
+        if items.iter().all(|i| !matches!(i, Expr::List(_)))
+          || items.iter().any(holds_points) => {}
+      _ => crate::emit_message(&crate::syntax::format_message_with_expr(
         "CollinearPoints::pts: ",
         &args[0],
         " should be a nonempty list of points.",
-      ));
+      )),
     }
     return Some(Ok(unevaluated("CollinearPoints", args)));
   };

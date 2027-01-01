@@ -713,6 +713,35 @@ pub(crate) fn reject_search_spec(name: &str, args: &[Expr]) -> Option<Expr> {
   Some(unevaluated(name, args))
 }
 
+/// `::dupv` for a variable that two of the search specifications start with.
+fn repeated_variable(
+  name: &str,
+  specs: &[Expr],
+  call_expr: &Expr,
+) -> Option<String> {
+  let variables: Vec<&Expr> = specs
+    .iter()
+    .filter_map(|s| match s {
+      Expr::List(items) => items.first(),
+      v => Some(v),
+    })
+    .filter(|v| {
+      matches!(v, Expr::Identifier(_) | Expr::FunctionCall { .. })
+        && !crate::functions::predicate_ast::is_numeric_q(v)
+    })
+    .collect();
+  let twice = variables.iter().enumerate().find_map(|(i, v)| {
+    variables[..i]
+      .iter()
+      .any(|w| crate::evaluator::expr_equal(v, w))
+      .then_some(*v)
+  })?;
+  Some(crate::syntax::format_message_slots(
+    &format!("{name}::dupv: Duplicate variable {{}} found in {{}}."),
+    &[twice, call_expr],
+  ))
+}
+
 fn find_search_spec_message(
   name: &str,
   args: &[Expr],
@@ -800,6 +829,9 @@ fn find_search_spec_message(
           {
             return Some(if root { fdss(empty) } else { fdssnv(empty) });
           }
+          if let Some(message) = repeated_variable(name, items, &call_expr) {
+            return Some(message);
+          }
         } else if !root && items.len() == 1 && !is_var(&items[0]) {
           return Some(fdssnv(&items[0]));
         }
@@ -879,6 +911,9 @@ fn find_search_spec_message(
       Expr::List(items) => items.len() == 2 || items.len() == 4,
       _ => false,
     };
+    if !root && let Some(message) = repeated_variable(name, specs, &call_expr) {
+      return Some(message);
+    }
     let first = two_starts(&specs[0]);
     if let Some(odd) = specs.iter().find(|s| two_starts(s) != first) {
       // A number stands where the variable belongs.
@@ -1624,6 +1659,13 @@ pub fn dispatch_polynomial_functions(
         crate::functions::ode_ast::mentions_list(&args[0])
           .then(crate::UnsettledMessages::new);
       return Some(crate::functions::polynomial_ast::expand_ast(args));
+    }
+    "Solve"
+      if let Some(result) =
+        crate::functions::polynomial_ast::solve::solve_without_variables(args)
+          .transpose() =>
+    {
+      return Some(result);
     }
     "Reduce" | "Solve"
       if args.len() == 3
@@ -2969,6 +3011,16 @@ pub fn dispatch_polynomial_functions(
         }
         _ => {}
       }
+    }
+    "NMinimize" | "NMaximize" | "NMinValue" | "NMaxValue" | "NArgMin"
+    | "NArgMax"
+      if matches!(args.get(1), Some(Expr::List(vars))
+        if vars.iter().enumerate().any(|(i, v)| {
+          matches!(v, Expr::Identifier(_))
+            && vars[..i].iter().any(|w| crate::evaluator::expr_equal(v, w))
+        })) =>
+    {
+      return Some(Ok(unevaluated(name, args)));
     }
     "NMinimize" if args.len() >= 2 => {
       return Some(crate::functions::polynomial_ast::nminimize_ast(

@@ -3793,6 +3793,18 @@ pub fn dispatch_linear_algebra_functions(
             _ => None,
           })
           .collect();
+        if let [row] = &matrix[..]
+          && let [entry] = &row[..]
+        {
+          let one = if crate::syntax::contains_inexact(entry) {
+            Expr::Real(1.0)
+          } else {
+            Expr::Integer(1)
+          };
+          return Some(Ok(Expr::List(
+            vec![Expr::List(vec![one].into())].into(),
+          )));
+        }
         if matrix.len() == n && n > 0 {
           let mut result = Vec::with_capacity(n);
           for i in 0..n {

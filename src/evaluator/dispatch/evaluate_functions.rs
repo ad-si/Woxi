@@ -2538,7 +2538,9 @@ fn evaluate_function_call_ast_inner(
   {
     let mut new_args = args.to_vec();
     new_args[0] = canonical;
-    let result = evaluate_function_call_ast(name, &new_args)?;
+    let result = crate::functions::graph::with_graph_as_given(args, || {
+      evaluate_function_call_ast(name, &new_args)
+    })?;
     // A result still headed by the same function name means it fell
     // through to its own "can't handle this" case rather than computing an
     // answer (e.g. `VertexInDegree[g, v]` for a `v` not in `g`). Echo back

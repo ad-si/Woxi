@@ -21590,6 +21590,12 @@ pub fn truncated_distribution_value(
       }
       None => Ok(None),
     },
+    "Quantile" if let Expr::List(items) = x => {
+      quantiles_of_list(dist, items).map(Some)
+    }
+    "Quantile" if is_no_probability(x) => {
+      Ok(Some(unevaluated("Quantile", &[dist.clone(), x.clone()])))
+    }
     // Map the requested quantile onto the base distribution's scale.
     "Quantile" => {
       let base_q = eval(
@@ -21603,6 +21609,26 @@ pub fn truncated_distribution_value(
     }
     _ => Ok(None),
   }
+}
+
+/// Whether `x` is a number outside the range of a probability.
+fn is_no_probability(x: &Expr) -> bool {
+  is_infinite_bound(x, true)
+    || is_infinite_bound(x, false)
+    || matches!(x, Expr::Identifier(s) if s == "ComplexInfinity")
+    || crate::functions::math_ast::try_eval_to_f64(x)
+      .is_some_and(|p| !(0.0..=1.0).contains(&p))
+}
+
+fn quantiles_of_list(
+  dist: &Expr,
+  items: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  items
+    .iter()
+    .map(|q| quantile_ast(&[dist.clone(), q.clone()]))
+    .collect::<Result<_, _>>()
+    .map(Expr::List)
 }
 
 /// The `{lo, hi}` bounds and base distribution of a
@@ -21671,6 +21697,12 @@ pub fn censored_distribution_value(
         Some(false) => Ok(None),
         None => censored_symbolic_cdf(&lo, &hi, &base, x),
       }
+    }
+    "Quantile" if let Expr::List(items) = x => {
+      quantiles_of_list(dist, items).map(Some)
+    }
+    "Quantile" if is_no_probability(x) => {
+      Ok(Some(unevaluated("Quantile", &[dist.clone(), x.clone()])))
     }
     "Quantile" => {
       let q = quantile_ast(&[base, x.clone()])?;

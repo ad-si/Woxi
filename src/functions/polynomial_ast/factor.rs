@@ -545,6 +545,12 @@ pub fn factor_builtin_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(factored);
   }
   if let [e] = args
+    && !matches!(e, Expr::List(_) | Expr::Comparison { .. })
+    && let Some(factored) = super::written_products::factor_written_product(e)?
+  {
+    return Ok(factored);
+  }
+  if let [e] = args
     && let Some(factored) = factor_in_constants(e)?
   {
     return Ok(factored);
@@ -591,6 +597,10 @@ fn canonical_factored_result(result: Expr) -> Result<Expr, InterpreterError> {
       }
     )
   {
+    return crate::evaluator::evaluate_expr_to_expr(&result);
+  }
+  // (Sums with roots may have `x*Sqrt[2]` for `Sqrt[2]*x`.)
+  if super::simplify::contains_sqrt_call(&result) {
     return crate::evaluator::evaluate_expr_to_expr(&result);
   }
   Ok(reorder_factored_product(result))
@@ -819,17 +829,17 @@ fn quadratic_extension_option(opt: &Expr) -> Option<i128> {
 /// Exact arithmetic in a quadratic field Q(Sqrt[d]): an element a + b Sqrt[d]
 /// is a pair of rationals, each a (numerator, positive denominator) pair in
 /// lowest terms.
-mod quadratic_field {
+pub(super) mod quadratic_field {
   use num_bigint::BigInt;
   use num_traits::{One, Signed, Zero};
 
-  pub(super) type Rat = (BigInt, BigInt);
-  pub(super) type Elt = (Rat, Rat);
+  pub(in crate::functions::polynomial_ast) type Rat = (BigInt, BigInt);
+  pub(in crate::functions::polynomial_ast) type Elt = (Rat, Rat);
   /// A polynomial over the field, lowest degree first, without trailing
   /// zeros.
-  pub(super) type Poly = Vec<Elt>;
+  pub(in crate::functions::polynomial_ast) type Poly = Vec<Elt>;
 
-  pub(super) fn rat(n: BigInt, d: BigInt) -> Rat {
+  pub(in crate::functions::polynomial_ast) fn rat(n: BigInt, d: BigInt) -> Rat {
     let g = crate::functions::math_ast::gcd_bigint(&n, &d);
     let (mut n, mut d) = if g.is_zero() {
       (n, d)
@@ -851,22 +861,26 @@ mod quadratic_field {
   fn rneg(a: &Rat) -> Rat {
     (-&a.0, a.1.clone())
   }
-  pub(super) fn zero() -> Elt {
+  pub(in crate::functions::polynomial_ast) fn zero() -> Elt {
     (
       (BigInt::zero(), BigInt::one()),
       (BigInt::zero(), BigInt::one()),
     )
   }
-  pub(super) fn is_zero(a: &Elt) -> bool {
+  pub(in crate::functions::polynomial_ast) fn is_zero(a: &Elt) -> bool {
     a.0.0.is_zero() && a.1.0.is_zero()
   }
-  pub(super) fn add(a: &Elt, b: &Elt) -> Elt {
+  pub(in crate::functions::polynomial_ast) fn add(a: &Elt, b: &Elt) -> Elt {
     (radd(&a.0, &b.0), radd(&a.1, &b.1))
   }
-  pub(super) fn neg(a: &Elt) -> Elt {
+  pub(in crate::functions::polynomial_ast) fn neg(a: &Elt) -> Elt {
     (rneg(&a.0), rneg(&a.1))
   }
-  pub(super) fn mul(d: i128, a: &Elt, b: &Elt) -> Elt {
+  pub(in crate::functions::polynomial_ast) fn mul(
+    d: i128,
+    a: &Elt,
+    b: &Elt,
+  ) -> Elt {
     let dd = (BigInt::from(d), BigInt::one());
     (
       radd(&rmul(&a.0, &b.0), &rmul(&dd, &rmul(&a.1, &b.1))),
@@ -874,7 +888,7 @@ mod quadratic_field {
     )
   }
   /// 1/a = (a0 - a1 Sqrt[d]) / (a0^2 - d a1^2); a must be nonzero.
-  pub(super) fn inv(d: i128, a: &Elt) -> Elt {
+  pub(in crate::functions::polynomial_ast) fn inv(d: i128, a: &Elt) -> Elt {
     let dd = (BigInt::from(d), BigInt::one());
     let norm = radd(&rmul(&a.0, &a.0), &rneg(&rmul(&dd, &rmul(&a.1, &a.1))));
     let ninv = rat(norm.1, norm.0);
@@ -901,7 +915,11 @@ mod quadratic_field {
     r
   }
   /// The quotient and remainder of a divided by the nonzero b.
-  pub(super) fn divrem(d: i128, a: &Poly, b: &Poly) -> (Poly, Poly) {
+  pub(in crate::functions::polynomial_ast) fn divrem(
+    d: i128,
+    a: &Poly,
+    b: &Poly,
+  ) -> (Poly, Poly) {
     let mut r = trim(a.clone());
     let lead_inv = inv(d, b.last().expect("nonzero divisor"));
     let mut q = vec![zero(); r.len().saturating_sub(b.len()) + 1];
@@ -917,7 +935,10 @@ mod quadratic_field {
     (trim(q), r)
   }
   /// The derivative of p.
-  pub(super) fn derivative(d: i128, p: &Poly) -> Poly {
+  pub(in crate::functions::polynomial_ast) fn derivative(
+    d: i128,
+    p: &Poly,
+  ) -> Poly {
     trim(
       p.iter()
         .enumerate()
@@ -933,7 +954,11 @@ mod quadratic_field {
     )
   }
   /// The product of two polynomials.
-  pub(super) fn pmul(d: i128, a: &Poly, b: &Poly) -> Poly {
+  pub(in crate::functions::polynomial_ast) fn pmul(
+    d: i128,
+    a: &Poly,
+    b: &Poly,
+  ) -> Poly {
     if a.is_empty() || b.is_empty() {
       return Vec::new();
     }
@@ -946,11 +971,15 @@ mod quadratic_field {
     trim(out)
   }
   /// The conjugate a - b Sqrt[d] of every coefficient.
-  pub(super) fn conjugate(p: &Poly) -> Poly {
+  pub(in crate::functions::polynomial_ast) fn conjugate(p: &Poly) -> Poly {
     p.iter().map(|(a, b)| (a.clone(), rneg(b))).collect()
   }
   /// The monic greatest common divisor of two polynomials.
-  pub(super) fn gcd(d: i128, a: &Poly, b: &Poly) -> Poly {
+  pub(in crate::functions::polynomial_ast) fn gcd(
+    d: i128,
+    a: &Poly,
+    b: &Poly,
+  ) -> Poly {
     let (mut a, mut b) = (trim(a.clone()), trim(b.clone()));
     while !b.is_empty() {
       let r = rem(d, &a, &b);
@@ -966,7 +995,11 @@ mod quadratic_field {
     }
   }
   /// p(x + c) by Horner's rule.
-  pub(super) fn shift(d: i128, p: &Poly, c: &Elt) -> Poly {
+  pub(in crate::functions::polynomial_ast) fn shift(
+    d: i128,
+    p: &Poly,
+    c: &Elt,
+  ) -> Poly {
     let mut out: Poly = Vec::new();
     for coeff in p.iter().rev() {
       // out = out * (x + c) + coeff
@@ -1302,6 +1335,18 @@ fn factor_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if crate::functions::math_ast::expr_to_rational(&args[0]).is_some() {
       return Ok(args[0].clone());
     }
+    if d == -1
+      && let Some(factored) =
+        super::gaussian_factor::factored_fraction(&args[0])
+    {
+      return factored;
+    }
+    // Nothing comes apart.
+    if d == -1 && contains_complex(&args[0]) {
+      return crate::evaluator::evaluate_expr_to_expr(&expand_and_combine(
+        &args[0],
+      ));
+    }
     let Some((constants, factors)) =
       quadratic_extension_factor_list(&args[0], d)?
     else {
@@ -1348,6 +1393,18 @@ fn factor_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     factor_ast(std::slice::from_ref(e))
   }) {
     return crate::evaluator::evaluate_expr_to_expr(&threaded?);
+  }
+
+  // A complex number has no content to take out.
+  if try_extract_complex_exact(&args[0]).is_some_and(|(_, im)| im.0 != 0) {
+    return Ok(args[0].clone());
+  }
+
+  // A complex number makes the Gaussian integers the ring of coefficients.
+  if contains_complex(&args[0])
+    && let Some(factored) = super::gaussian_factor::factored_fraction(&args[0])
+  {
+    return factored;
   }
 
   // A positive integer power of a sum factors as its base does: expanding
@@ -6130,7 +6187,7 @@ fn single_variable(exprs: &[&Expr]) -> Result<Option<Expr>, InterpreterError> {
 /// Yun's square-free decomposition of a monic polynomial over Q(Sqrt[d]):
 /// the monic square-free a_i (with f = Π a_i^i), as (a_i, i) pairs of
 /// positive degree.
-fn square_free_parts(
+pub(super) fn square_free_parts(
   d: i128,
   f: &quadratic_field::Poly,
 ) -> Vec<(quadratic_field::Poly, usize)> {
