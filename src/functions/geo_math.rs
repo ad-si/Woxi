@@ -577,11 +577,60 @@ pub fn dms_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         prec = *n as u32;
       }
     }
-    Some(_) => {
+    // {d, n}: the number of digits alone is left to the default.
+    Some(Expr::List(spec))
+      if matches!(&args[0], Expr::List(_))
+        && matches!(
+          spec.as_slice(),
+          [Expr::Integer(_), Expr::Integer(n)] if (0..=27).contains(n)
+        ) =>
+    {
+      if let Some(Expr::Integer(n)) = spec
+        .first()
+        .filter(|n| matches!(n, Expr::Integer(n) if (0..=27).contains(n)))
+      {
+        prec = *n as u32;
+      }
+    }
+    Some(form) => {
+      let numeric = crate::functions::predicate_ast::is_numeric_q(form);
+      // (A direction that is no string is named, and for a pair the first
+      // angle.)
+      if let Expr::List(spec) = form
+        && let [Expr::String(_), bad] = spec.as_slice()
+        && !crate::functions::predicate_ast::is_numeric_q(bad)
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "DMSString::form: Invalid formatting specification ",
+          bad,
+          ".",
+        ));
+        return unevaluated();
+      }
+      let angle = match &args[0] {
+        Expr::List(pair) if pair.len() == 2 => &pair[0],
+        other => other,
+      };
+      let (message, named, reason) = match &args[0] {
+        Expr::String(_) if numeric => (
+          "DMSString::str: ",
+          &args[0],
+          " cannot be interpreted as a degree-minute-second string \
+           specification.",
+        ),
+        Expr::String(_) => (
+          "DMSString::form: Invalid formatting specification ",
+          form,
+          ".",
+        ),
+        _ => (
+          "DMSString::num: ",
+          angle,
+          " cannot be interpreted as a numerical angle specification.",
+        ),
+      };
       crate::emit_message(&crate::syntax::format_message_with_expr(
-        "DMSString::num: ",
-        &args[0],
-        " cannot be interpreted as a numerical angle specification.",
+        message, named, reason,
       ));
       return unevaluated();
     }
@@ -603,6 +652,14 @@ pub fn dms_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // A lat/lon pair: each formatted as an absolute angle plus hemisphere
   // suffix (N/E for zero), joined by two spaces.
+  if let (Expr::List(pair), Some((pos, neg))) = (&args[0], hemi)
+    && pair.len() == 2
+  {
+    crate::emit_message(&format!(
+      "DMSString::form: Invalid formatting specification {pos}{neg}."
+    ));
+    return unevaluated();
+  }
   let format_pair = |lat: &AngleVal, lon: &AngleVal| -> String {
     let side = |v: &AngleVal, pos: char, neg: char| {
       let c = if v.is_negative() { neg } else { pos };
@@ -675,10 +732,21 @@ pub fn dms_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some(v) = to_angle(other) {
         Ok(Expr::String(format_scalar(&v)))
       } else {
+        let (message, reason) =
+          if crate::functions::predicate_ast::is_complex_number(other) {
+            (
+              "DMSString::num: ",
+              " cannot be interpreted as a numerical angle specification.",
+            )
+          } else {
+            (
+              "DMSString::ang: ",
+              " cannot be interpreted as a degree-minute-second angle \
+               specification.",
+            )
+          };
         crate::emit_message(&crate::syntax::format_message_with_expr(
-          "DMSString::ang: ",
-          other,
-          " cannot be interpreted as a degree-minute-second angle specification.",
+          message, other, reason,
         ));
         unevaluated()
       }

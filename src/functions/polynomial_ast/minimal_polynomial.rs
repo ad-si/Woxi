@@ -341,18 +341,29 @@ fn refine_minimal_coeffs(alpha: &Expr, coeffs: &[i128]) -> Vec<i128> {
   if factors.len() <= 1 {
     return coeffs.to_vec();
   }
+  let Some((re, im)) = root_reduce_numeric(alpha) else {
+    return coeffs.to_vec();
+  };
+  // The factor that vanishes at `alpha`. What rounding leaves of it is small
+  // next to its terms, however large they are.
+  let mut best: Option<(f64, Vec<i128>)> = None;
   for f in &factors {
-    let subbed = substitute_identifier(f, var, alpha);
-    if let Some(v) = root_reduce_numeric(&subbed)
-      && v.0.abs() < 1e-8
-      && v.1.abs() < 1e-8
-      && let Some(c) = factor_int_coeffs(f, var)
-      && c.len() >= 2
-    {
-      return c;
+    let Some(c) = factor_int_coeffs(f, var).filter(|c| c.len() >= 2) else {
+      continue;
+    };
+    let size = re.hypot(im);
+    let (mut value, mut scale) = ((0.0, 0.0), 0.0);
+    for k in c.iter().rev() {
+      let k = *k as f64;
+      value = (value.0 * re - value.1 * im + k, value.0 * im + value.1 * re);
+      scale = scale * size + k.abs();
+    }
+    let rest = f64::hypot(value.0, value.1) / scale;
+    if rest < 1e-9 && best.as_ref().is_none_or(|(b, _)| rest < *b) {
+      best = Some((rest, c));
     }
   }
-  coeffs.to_vec()
+  best.map_or_else(|| coeffs.to_vec(), |(_, c)| c)
 }
 
 /// Collect the multiplicative factors of `expr` that involve `var` (unwrapping
@@ -391,36 +402,6 @@ fn rr_contains_identifier(expr: &Expr, name: &str) -> bool {
     }
     Expr::List(items) => items.iter().any(|a| rr_contains_identifier(a, name)),
     _ => false,
-  }
-}
-
-/// Replace every `Identifier(name)` with `replacement`.
-fn substitute_identifier(expr: &Expr, name: &str, replacement: &Expr) -> Expr {
-  match expr {
-    Expr::Identifier(n) if n == name => replacement.clone(),
-    Expr::BinaryOp { op, left, right } => binop(
-      *op,
-      substitute_identifier(left, name, replacement),
-      substitute_identifier(right, name, replacement),
-    ),
-    Expr::UnaryOp { op, operand } => Expr::UnaryOp {
-      op: *op,
-      operand: Box::new(substitute_identifier(operand, name, replacement)),
-    },
-    Expr::FunctionCall { name: fname, args } => call(
-      fname.as_str(),
-      args
-        .iter()
-        .map(|a| substitute_identifier(a, name, replacement))
-        .collect(),
-    ),
-    Expr::List(items) => Expr::List(
-      items
-        .iter()
-        .map(|a| substitute_identifier(a, name, replacement))
-        .collect(),
-    ),
-    other => other.clone(),
   }
 }
 
@@ -496,6 +477,73 @@ fn replace_identifier_with_slot1(expr: &Expr, name: &str) -> Expr {
 /// Compute the minimal polynomial coefficients [c0, c1, ..., cn] where
 /// c0 + c1*x + c2*x^2 + ... + cn*x^n = 0 and the polynomial is irreducible.
 /// Returns coefficients in ascending degree order.
+/// The minimal polynomial of a trigonometric function at `p Pi/q`: a factor
+/// of `T_q(x) - (-1)^p` for the cosine, and of the imaginary part of
+/// `(1 + I x)^q` for the tangent. `None` beyond machine integers.
+fn trig_minpoly(name: &str, p: i128, q: i128) -> Option<Vec<i128>> {
+  let angle = std::f64::consts::PI * (p as f64) / (q as f64);
+  let (coeffs, value) = match name {
+    // Sin[a] is Cos[Pi/2 - a], and the reciprocals reverse the polynomial.
+    "Sin" | "Csc" => {
+      let (num, den) = (q - 2 * p, 2 * q);
+      let g = gcd_i128(num, den);
+      return trig_minpoly(
+        if name == "Sin" { "Cos" } else { "Sec" },
+        num / g,
+        den / g,
+      );
+    }
+    "Sec" | "Cot" => {
+      let mut c =
+        trig_minpoly(if name == "Sec" { "Cos" } else { "Tan" }, p, q)?;
+      if c.first() == Some(&0) {
+        return None;
+      }
+      c.reverse();
+      if c.last().is_some_and(|l| *l < 0) {
+        for x in &mut c {
+          *x = -*x;
+        }
+      }
+      return Some(c);
+    }
+    "Cos" => {
+      let (mut before, mut t) = (vec![1i128], vec![0i128, 1]);
+      for _ in 1..q {
+        let mut next = vec![0i128; t.len() + 1];
+        for (i, c) in t.iter().enumerate() {
+          next[i + 1] = c.checked_mul(2)?;
+        }
+        for (i, c) in before.iter().enumerate() {
+          next[i] = next[i].checked_sub(*c)?;
+        }
+        before = std::mem::replace(&mut t, next);
+      }
+      t[0] -= if p % 2 == 0 { 1 } else { -1 };
+      (t, angle.cos())
+    }
+    _ => {
+      let mut binomial = 1i128;
+      let mut c = Vec::new();
+      for k in 0..=q {
+        c.push(match k % 4 {
+          1 => binomial,
+          3 => -binomial,
+          _ => 0,
+        });
+        binomial = binomial.checked_mul(q - k)? / (k + 1);
+      }
+      while c.last() == Some(&0) {
+        c.pop();
+      }
+      (c, angle.tan())
+    }
+  };
+  let refined =
+    refine_minimal_coeffs(&Expr::Real(value), &make_square_free(&coeffs));
+  Some(refined)
+}
+
 fn compute_minpoly_coeffs(
   expr: &Expr,
 ) -> Result<Option<Vec<i128>>, InterpreterError> {
@@ -535,6 +583,24 @@ fn compute_minpoly_coeffs(
       "I" => Ok(Some(vec![1, 0, 1])),             // x^2 + 1
       _ => Ok(None),
     },
+
+    // Trigonometric functions of a rational multiple of Pi
+    Expr::FunctionCall { name, args }
+      if args.len() == 1
+        && matches!(
+          name.as_str(),
+          "Sin" | "Cos" | "Tan" | "Cot" | "Sec" | "Csc"
+        ) =>
+    {
+      let turns = crate::evaluator::evaluate_expr_to_expr(&div2(
+        args[0].clone(),
+        const_expr("Pi"),
+      ))?;
+      Ok(
+        crate::functions::math_ast::expr_to_rational(&turns)
+          .and_then(|(p, q)| trig_minpoly(name, p, q).filter(|c| c.len() > 1)),
+      )
+    }
 
     // Complex I → x^2 + 1
     Expr::FunctionCall { name, args }
@@ -713,6 +779,19 @@ fn handle_power(
     // α = (a_num/a_den)^(p/q)
     // α^q = (a_num/a_den)^p
     if q > 0 && q <= 20 && p.abs() <= 20 {
+      // The factor that vanishes at the principal root, which for a negative
+      // base need not be the one with the real root: `(-1)^(2/5)` is no root
+      // of `x - 1`.
+      let irreducible = |coeffs: &[i128]| {
+        if a_num < 0 {
+          refine_minimal_coeffs(
+            &pow2(base.clone(), exp.clone()),
+            &make_square_free(coeffs),
+          )
+        } else {
+          make_primitive_and_irreducible(coeffs)
+        }
+      };
       let q_us = q as u32;
       let p_abs = p.unsigned_abs() as u32;
       if p > 0 {
@@ -722,7 +801,7 @@ fn handle_power(
         let mut coeffs = vec![0i128; q_us as usize + 1];
         coeffs[0] = -num_pow;
         coeffs[q_us as usize] = den_pow;
-        return Ok(Some(make_primitive_and_irreducible(&coeffs)));
+        return Ok(Some(irreducible(&coeffs)));
       }
       // α = (a_num/a_den)^(-|p|/q) = (a_den/a_num)^(|p|/q)
       let num_pow = a_den.pow(p_abs);
@@ -730,7 +809,7 @@ fn handle_power(
       let mut coeffs = vec![0i128; q_us as usize + 1];
       coeffs[0] = -num_pow;
       coeffs[q_us as usize] = den_pow;
-      return Ok(Some(make_primitive_and_irreducible(&coeffs)));
+      return Ok(Some(irreducible(&coeffs)));
     }
   }
 
@@ -1419,7 +1498,7 @@ fn rad_scale(p: &RadPoly, c: Rat) -> RadPoly {
 /// None when b cannot be fully factored quickly (then the radical is left
 /// to the generic machinery — a partially reduced base could make x^q - m
 /// reducible and the characteristic polynomial no longer a pure power).
-fn perfect_power_root(b: i128) -> Option<(i128, i128)> {
+pub(super) fn perfect_power_root(b: i128) -> Option<(i128, i128)> {
   let mut n = b;
   let mut factors: Vec<(i128, i128)> = Vec::new();
   let mut d = 2i128;
@@ -2285,6 +2364,22 @@ pub fn number_field_signature_ast(
 ) -> Result<Expr, InterpreterError> {
   let alpha = if args.len() == 1 {
     args[0].clone()
+  } else if let [Expr::Function { body }, index @ Expr::Integer(k)] = args
+    && let Ok(degree) = crate::evaluator::evaluate_expr_to_expr(&call(
+      "Exponent",
+      vec![
+        crate::syntax::substitute_slots(body, &[id_expr("x$Signature")]),
+        id_expr("x$Signature"),
+      ],
+    ))
+    && let Expr::Integer(degree) = degree
+    && !(1..=degree).contains(k)
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "NumberFieldSignature::rnum: {} is not a valid root number.",
+      &[index],
+    ));
+    return Ok(unevaluated("NumberFieldSignature", args));
   } else {
     // The `Root` these arguments name; its own complaints (`Root::nup`) are
     // not this call's, which reports `nalg` for it.
@@ -2296,7 +2391,9 @@ pub fn number_field_signature_ast(
     crate::restore_warnings(snapshot);
     root?
   };
-  if let Some(coeffs) = compute_minpoly_coeffs(&alpha)? {
+  let no_root = matches!(&alpha, Expr::FunctionCall { name, args }
+    if name == "Root" && matches!(args.get(1), Some(Expr::Integer(..=0))));
+  if !no_root && let Some(coeffs) = compute_minpoly_coeffs(&alpha)? {
     let coeffs = make_square_free(&coeffs);
     let deg = coeffs.len() - 1;
     if deg >= 1 {
@@ -2394,14 +2491,28 @@ pub fn algebraic_number_trace_norm_in_field(
   args: &[Expr],
   theta: &Expr,
 ) -> Result<Expr, InterpreterError> {
-  let (Some(ca), Some(ct)) =
-    (algebraic_minpoly(&args[0])?, algebraic_minpoly(theta)?)
-  else {
+  let (ca, ct) = (algebraic_minpoly(&args[0])?, algebraic_minpoly(theta)?);
+  if ct.is_none() {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::nalg: "),
+      theta,
+      " is not an explicit algebraic number.",
+    ));
+  }
+  let (Some(ca), Some(ct)) = (ca, ct) else {
     return Ok(unevaluated(head, args));
   };
   let (deg_a, deg_k) = (ca.len() - 1, ct.len() - 1);
+  let outside = || {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "ToNumberField::nnfel: {} does not belong to the algebraic number \
+       field generated by {}.",
+      &[&args[0], &root_of_unity_as_power(theta)],
+    ));
+    Ok(unevaluated(head, args))
+  };
   if deg_k % deg_a != 0 {
-    return Ok(unevaluated(head, args));
+    return outside();
   }
   // a ∈ Q(θ) exactly when θ + c a generates no larger field (checked for a
   // few c, which avoids an accidental drop in degree).
@@ -2413,7 +2524,7 @@ pub fn algebraic_number_trace_norm_in_field(
       ]))?;
       match algebraic_minpoly(&sum)? {
         Some(cs) if cs.len() - 1 <= deg_k => {}
-        _ => return Ok(unevaluated(head, args)),
+        _ => return outside(),
       }
     }
   }
@@ -2428,6 +2539,26 @@ pub fn algebraic_number_trace_norm_in_field(
   } else {
     pow(base, Expr::Integer(m))
   })
+}
+
+/// `(-1)^r` for `E^(I r Pi)`.
+fn root_of_unity_as_power(e: &Expr) -> Expr {
+  let power = || {
+    let (base, exponent) = extract_base_and_exp(e);
+    if !matches!(base, Expr::Constant(ref c) | Expr::Identifier(ref c)
+      if c == "E")
+    {
+      return None;
+    }
+    let turns = crate::evaluator::evaluate_expr_to_expr(&div2(
+      exponent,
+      times(vec![const_expr("I"), const_expr("Pi")]),
+    ))
+    .ok()?;
+    crate::functions::math_ast::expr_to_rational(&turns)?;
+    crate::evaluator::evaluate_expr_to_expr(&pow(Expr::Integer(-1), turns)).ok()
+  };
+  power().unwrap_or_else(|| e.clone())
 }
 
 /// AlgebraicNumberDenominator[a] — the smallest positive integer d such
@@ -2595,6 +2726,22 @@ pub fn number_field_discriminant_ast(
     return unevaluated();
   }
   let ev = crate::evaluator::evaluate_expr_to_expr;
+  // The powers of a root lie in the field of the root itself.
+  if let Some((base @ Expr::Integer(_), exponent)) =
+    crate::functions::symbolic_sums::as_power(&args[0])
+    && let Some((p, q)) =
+      crate::functions::math_ast::expr_to_rational(&exponent)
+    && p != 1
+    && q > 2
+  {
+    let root = pow2(base, crate::functions::math_ast::make_rational(1, q));
+    let value = number_field_discriminant_ast(&[ev(&root)?])?;
+    return if matches!(value, Expr::FunctionCall { .. }) {
+      unevaluated()
+    } else {
+      Ok(value)
+    };
+  }
   let var = id_expr("NumberFieldDiscriminant$x");
   let mp = minimal_polynomial_core(&[args[0].clone(), var.clone()])?;
   if matches!(&mp, Expr::FunctionCall { name, .. } if name == "MinimalPolynomial")
@@ -3498,6 +3645,339 @@ pub fn algebraic_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     "AlgebraicNumber",
     vec![theta, Expr::List(scaled.into())],
   ))
+}
+
+/// `ToNumberField[a, θ]`: `a` as an element of the field that θ generates.
+/// `ToNumberField[a]` and `ToNumberField[a, All]` find a generator, for the
+/// numbers of a list one for all.
+pub fn to_number_field_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let unchanged = || Ok(unevaluated("ToNumberField", args));
+  // `ToNumberField[a, f, k]` is in the field of `Root[f, k]`.
+  if let [a, function, index] = args {
+    let root = crate::quietly(|| {
+      crate::evaluator::evaluate_expr_to_expr(&call(
+        "Root",
+        vec![function.clone(), index.clone()],
+      ))
+    })?;
+    let converted = to_number_field_ast(&[a.clone(), root])?;
+    return if matches!(&converted, Expr::FunctionCall { name, .. }
+      if name == "ToNumberField")
+    {
+      unchanged()
+    } else {
+      Ok(converted)
+    };
+  }
+  let mut numbers = Vec::new();
+  fn leaves(e: &Expr, out: &mut Vec<Expr>) {
+    match e {
+      Expr::List(items) => items.iter().for_each(|i| leaves(i, out)),
+      other => out.push(other.clone()),
+    }
+  }
+  leaves(&args[0], &mut numbers);
+  let given = args
+    .get(1)
+    .filter(|t| !matches!(t, Expr::Identifier(s) if s == "All"));
+  for e in numbers.iter().chain(given) {
+    if crate::functions::math_ast::contains_inexact_real(e)
+      || matches!(e, Expr::List(_))
+      || !is_explicit_algebraic(&radical_form(e))
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ToNumberField::nalg: ",
+        e,
+        " is not an explicit algebraic number.",
+      ));
+      return unchanged();
+    }
+  }
+  let theta = match given {
+    Some(theta) => radical_form(theta),
+    None => match common_generator(&numbers)? {
+      Some(theta) => theta,
+      None => return unchanged(),
+    },
+  };
+  fn converted(
+    e: &Expr,
+    theta: &Expr,
+  ) -> Result<Option<Expr>, InterpreterError> {
+    if let Expr::List(items) = e {
+      let items: Option<Vec<Expr>> = items
+        .iter()
+        .map(|i| converted(i, theta))
+        .collect::<Result<_, _>>()?;
+      return Ok(items.map(|i| Expr::List(i.into())));
+    }
+    if crate::functions::math_ast::expr_to_rational(e).is_some() {
+      return Ok(Some(e.clone()));
+    }
+    Ok(match coordinates_in_field(&radical_form(e), theta)? {
+      Coordinates::Of(list) => Some(algebraic_number_ast(&[
+        theta.clone(),
+        Expr::List(list.into()),
+      ])?),
+      Coordinates::Outside => {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "ToNumberField::nnfel: {} does not belong to the algebraic number \
+           field generated by {}.",
+          &[e, &root_of_unity_as_power(theta)],
+        ));
+        None
+      }
+      Coordinates::Unknown => None,
+    })
+  }
+  Ok(
+    converted(&args[0], &theta)?
+      .unwrap_or_else(|| unevaluated("ToNumberField", args)),
+  )
+}
+
+/// `e` with the golden ratio and roots of unity as radicals.
+fn radical_form(e: &Expr) -> Expr {
+  if matches!(e, Expr::Identifier(c) | Expr::Constant(c) if c == "GoldenRatio")
+  {
+    return times(vec![
+      crate::functions::math_ast::make_rational(1, 2),
+      plus(vec![Expr::Integer(1), call1("Sqrt", Expr::Integer(5))]),
+    ]);
+  }
+  let power = root_of_unity_as_power(e);
+  if !crate::evaluator::expr_equal(&power, e) {
+    return power;
+  }
+  crate::syntax::map_children(e, &radical_form)
+}
+
+/// The place of a number in the field of another.
+enum Coordinates {
+  /// The coefficients of the powers of the generator.
+  Of(Vec<Expr>),
+  Outside,
+  Unknown,
+}
+
+/// The rationals `c_i` with `a == Sum[c_i θ^i]`: they solve the linear
+/// system `Sum[c_i Tr[θ^(i + j)], i] == Tr[a θ^j]` of traces.
+fn coordinates_in_field(
+  a: &Expr,
+  theta: &Expr,
+) -> Result<Coordinates, InterpreterError> {
+  const LARGEST_DEGREE: usize = 12;
+  let ev = crate::evaluator::evaluate_expr_to_expr;
+  let a = algebraic_number_value(a).unwrap_or_else(|| a.clone());
+  let theta = algebraic_number_value(theta).unwrap_or_else(|| theta.clone());
+  let (Some(ca), Some(ct)) =
+    (algebraic_minpoly(&a)?, algebraic_minpoly(&theta)?)
+  else {
+    return Ok(Coordinates::Unknown);
+  };
+  let n = ct.len() - 1;
+  if n % (ca.len() - 1) != 0 {
+    return Ok(Coordinates::Outside);
+  }
+  if n > LARGEST_DEGREE {
+    return Ok(Coordinates::Unknown);
+  }
+  // The trace of `e` over the field, whose degree is a multiple of that of
+  // `e`.
+  let trace = |e: &Expr| -> Result<Option<Expr>, InterpreterError> {
+    let e = ev(&call1("Expand", e.clone()))?;
+    let Some(c) = algebraic_minpoly(&e)? else {
+      return Ok(None);
+    };
+    let degree = c.len() - 1;
+    if n % degree != 0 {
+      return Ok(None);
+    }
+    Ok(Some(crate::functions::math_ast::make_rational(
+      -c[degree - 1] * (n / degree) as i128,
+      c[degree],
+    )))
+  };
+  let power = |i: usize| pow2(theta.clone(), Expr::Integer(i as i128));
+  let mut of_powers = vec![Expr::Integer(n as i128)];
+  for i in 1..2 * n - 1 {
+    match trace(&power(i))? {
+      Some(t) => of_powers.push(t),
+      None => return Ok(Coordinates::Unknown),
+    }
+  }
+  let mut right = Vec::new();
+  for j in 0..n {
+    match trace(&times(vec![a.clone(), power(j)]))? {
+      Some(t) => right.push(t),
+      None => return Ok(Coordinates::Outside),
+    }
+  }
+  let rows = (0..n)
+    .map(|j| Expr::List(of_powers[j..j + n].to_vec().into()))
+    .collect::<Vec<_>>();
+  let solved = ev(&call(
+    "LinearSolve",
+    vec![Expr::List(rows.into()), Expr::List(right.into())],
+  ))?;
+  let Expr::List(ref coefficients) = solved else {
+    return Ok(Coordinates::Unknown);
+  };
+  // What the traces give is the projection of `a` into the field.
+  let projection = plus(
+    coefficients
+      .iter()
+      .enumerate()
+      .map(|(i, c)| times(vec![c.clone(), power(i)]))
+      .collect(),
+  );
+  let zero = |e: Expr| -> Result<bool, InterpreterError> {
+    let Ok(value) = crate::functions::math_ast::n_eval_arbitrary(&e, 40.0)
+    else {
+      return Ok(false);
+    };
+    let size = crate::evaluator::evaluate_expr_to_expr(&call1("Abs", value))?;
+    Ok(
+      crate::functions::math_ast::try_eval_to_f64(&size)
+        .is_some_and(|v| v < 1e-20),
+    )
+  };
+  Ok(if zero(plus(vec![a.clone(), neg(projection)]))? {
+    Coordinates::Of(coefficients.to_vec())
+  } else {
+    Coordinates::Outside
+  })
+}
+
+/// A generator of the field of all `numbers`: from the roots that they are
+/// written with, `Sqrt[2] + Sqrt[3]` for `{Sqrt[2], 1 + Sqrt[3]}`.
+fn common_generator(
+  numbers: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  // The degree of the root of each integer, and the other roots.
+  fn roots(
+    e: &Expr,
+    integers: &mut Vec<(Expr, i128)>,
+    others: &mut Vec<Expr>,
+  ) -> Option<()> {
+    if crate::functions::math_ast::expr_to_rational(e).is_some() {
+      return Some(());
+    }
+    // `p + q Sqrt[d]` for a squarefree d, whatever way it is written.
+    if let Ok(Some(c)) = algebraic_minpoly(e)
+      && let [c0, c1, c2] = c[..]
+    {
+      let discriminant = c1 * c1 - 4 * c0 * c2;
+      let (_, d) = crate::functions::math_ast::extract_square_factor_i128(
+        discriminant.abs(),
+      );
+      let d = Expr::Integer(d * discriminant.signum());
+      if !integers
+        .iter()
+        .any(|(b, k)| k % 2 == 0 && crate::evaluator::expr_equal(b, &d))
+      {
+        integers.retain(|(b, _)| !crate::evaluator::expr_equal(b, &d));
+        integers.push((d, 2));
+      }
+      return Some(());
+    }
+    let mut root = |base: Expr, degree: i128| match integers
+      .iter_mut()
+      .find(|(b, _)| crate::evaluator::expr_equal(b, &base))
+    {
+      Some((_, d)) => {
+        *d = *d / crate::functions::math_ast::gcd_i128(*d, degree) * degree;
+      }
+      None => integers.push((base, degree)),
+    };
+    match e {
+      Expr::Identifier(c) | Expr::Constant(c) if c == "I" => {
+        root(Expr::Integer(-1), 2);
+        return Some(());
+      }
+      Expr::Identifier(c) | Expr::Constant(c) if c == "GoldenRatio" => {
+        root(Expr::Integer(5), 2);
+        return Some(());
+      }
+      Expr::FunctionCall { name, args } if name == "Complex" => {
+        root(Expr::Integer(-1), 2);
+        return args
+          .iter()
+          .all(|a| crate::functions::math_ast::expr_to_rational(a).is_some())
+          .then_some(());
+      }
+      Expr::FunctionCall { name, .. } if name == "Root" => {
+        others.push(e.clone());
+        return Some(());
+      }
+      Expr::FunctionCall { name, args } if name == "AlgebraicNumber" => {
+        return roots(args.first()?, integers, others);
+      }
+      _ => {}
+    }
+    let written = radical_form(e);
+    let (base, exponent) = extract_base_and_exp(&written);
+    if !matches!(exponent, Expr::Integer(1)) {
+      let (_, degree) =
+        crate::functions::math_ast::expr_to_rational(&exponent)?;
+      if degree == 1 {
+        return roots(&base, integers, others);
+      }
+      match crate::functions::math_ast::expr_to_rational(&base) {
+        Some((n, 1)) => root(Expr::Integer(n), degree),
+        Some(_) => return None,
+        None => others.push(
+          crate::evaluator::evaluate_expr_to_expr(&pow2(
+            base,
+            crate::functions::math_ast::make_rational(1, degree),
+          ))
+          .ok()?,
+        ),
+      }
+      return Some(());
+    }
+    let mut parts = collect_additive_terms(&written);
+    if parts.len() < 2 {
+      parts = collect_multiplicative_factors(&written);
+    }
+    if parts.len() < 2 {
+      return None;
+    }
+    parts.iter().try_for_each(|p| roots(p, integers, others))
+  }
+  let ev = crate::evaluator::evaluate_expr_to_expr;
+  let (mut integers, mut others) = (Vec::new(), Vec::new());
+  if numbers
+    .iter()
+    .try_for_each(|n| roots(n, &mut integers, &mut others))
+    .is_none()
+  {
+    return Ok(None);
+  }
+  let mut generator: Option<Expr> = None;
+  let integers = integers.into_iter().map(|(base, degree)| {
+    pow2(base, crate::functions::math_ast::make_rational(1, degree))
+  });
+  for next in integers.chain(others) {
+    let next = ev(&next)?;
+    let Some(known) = &generator else {
+      generator = Some(next);
+      continue;
+    };
+    if matches!(coordinates_in_field(&next, known)?, Coordinates::Of(_)) {
+      continue;
+    }
+    if matches!(coordinates_in_field(known, &next)?, Coordinates::Of(_)) {
+      generator = Some(next);
+      continue;
+    }
+    let sum = ev(&plus(vec![known.clone(), next.clone()]))?;
+    if !matches!(coordinates_in_field(&next, &sum)?, Coordinates::Of(_)) {
+      return Ok(None);
+    }
+    generator = Some(sum);
+  }
+  Ok(Some(generator.unwrap_or(Expr::Integer(1))))
 }
 
 /// The number `AlgebraicNumber[θ, {c0, c1, …}]` stands for, `c0 + c1 θ +

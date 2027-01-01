@@ -6,65 +6,12 @@ use super::*;
 /// AST-based ArrayDepth: compute depth of nested lists.
 /// Returns the depth to which the expression forms a rectangular array.
 /// At each level, all elements must be lists of the same length.
-pub fn array_depth_ast(list: &Expr) -> Result<Expr, InterpreterError> {
-  // A SparseArray is a rectangular array; its depth is the length of its
-  // dimension list (Dimensions handles the internal representation).
-  if matches!(list, Expr::FunctionCall { name, .. } if name == "SparseArray")
-    && let Ok(Expr::List(ref dims)) =
-      crate::functions::list_helpers_ast::dimensions_ast(std::slice::from_ref(
-        list,
-      ))
-  {
-    return Ok(Expr::Integer(dims.len() as i128));
-  }
-  fn compute_depth(expr: &Expr) -> i128 {
-    match expr {
-      Expr::List(items) => {
-        // Start with depth 1 (the outermost list counts)
-        let mut depth: i128 = 1;
-        // Collect the current "frontier" of elements to check
-        let mut current_level: Vec<&Expr> = items.iter().collect();
-        loop {
-          if current_level.is_empty() {
-            break;
-          }
-          // Check if all elements at this level are lists
-          let first_len = match current_level[0] {
-            Expr::List(sub) => Some(sub.len()),
-            _ => break, // Not all lists — stop
-          };
-          if let Some(len) = first_len {
-            // All must be lists with the same length
-            let all_same = current_level
-              .iter()
-              .all(|item| matches!(item, Expr::List(sub) if sub.len() == len));
-            if !all_same {
-              break;
-            }
-            // Move to the next level
-            depth += 1;
-            let next_level: Vec<&Expr> = current_level
-              .iter()
-              .flat_map(|item| {
-                if let Expr::List(sub) = item {
-                  sub.iter().collect::<Vec<_>>()
-                } else {
-                  vec![]
-                }
-              })
-              .collect();
-            current_level = next_level;
-          } else {
-            break;
-          }
-        }
-        depth
-      }
-      _ => 0,
-    }
-  }
-
-  Ok(Expr::Integer(compute_depth(list)))
+pub fn array_depth_ast(array: &Expr) -> Result<Expr, InterpreterError> {
+  // The depth of an array is its number of dimensions.
+  Ok(match dimensions_ast(std::slice::from_ref(array))? {
+    Expr::List(ref dims) => Expr::Integer(dims.len() as i128),
+    _ => unevaluated("ArrayDepth", std::slice::from_ref(array)),
+  })
 }
 
 /// ArrayComponents[array] / [array, level] / [array, level, rules]
@@ -250,6 +197,7 @@ pub fn tensor_rank_ast(expr: &Expr) -> Result<Expr, InterpreterError> {
     && args.len() == 2
     && let Expr::List(pairs) = &args[1]
     && !pairs.is_empty()
+    && !repeats_levels(&args[1])
     && pairs
       .iter()
       .all(|p| matches!(p, Expr::List(inner) if inner.len() == 2))
@@ -274,6 +222,20 @@ pub fn tensor_rank_ast(expr: &Expr) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// Whether contractions of a tensor name a level twice.
+pub fn repeats_levels(pairs: &Expr) -> bool {
+  let Expr::List(pairs) = pairs else {
+    return false;
+  };
+  let mut seen = std::collections::HashSet::new();
+  pairs.iter().any(|pair| {
+    matches!(pair, Expr::List(levels)
+    if levels.iter().any(|level| {
+      matches!(level, Expr::Integer(k) if !seen.insert(*k))
+    }))
+  })
+}
+
 /// TensorContract[T, {{i1, j1}, {i2, j2}, ...}] contracts pairs of indices
 /// of the tensor T. Each pair {i, j} of 1-indexed slots is summed over the
 /// matching dimension, leaving the free indices in their original order.
@@ -291,6 +253,7 @@ pub fn tensor_contract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // two-integer list is unambiguously one pair, since real pairs are lists.
   let single_pair = pairs_list.len() == 2
     && pairs_list.iter().all(|e| expr_as_pos_int(e).is_some());
+  let first_level = pairs_list[..].first().cloned();
   let owned_single = [Expr::List(pairs_list.clone())];
   let pairs_list: &[Expr] = if single_pair {
     &owned_single
@@ -300,6 +263,25 @@ pub fn tensor_contract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Extract the tensor's shape and ensure it's a fully rectangular list.
   let Some(shape) = tensor_shape(&args[0]) else {
+    if matches!(args[0], Expr::List(_)) {
+      crate::emit_message(
+        "TensorContract::rect: Nonrectangular array encountered.",
+      );
+      // The levels are those down to which it is an array.
+      let rank = rectangular_depth(&args[0]);
+      if let Some(level) = pairs_list.iter().find_map(|p| match p {
+        Expr::List(levels) => levels
+          .iter()
+          .filter_map(expr_as_pos_int)
+          .find(|&level| level > rank),
+        _ => None,
+      }) {
+        crate::emit_message(&format!(
+          "TensorContract::lvrank: Cannot contract level {level} because rank \
+           is {rank}."
+        ));
+      }
+    }
     return Ok(unevaluated());
   };
   let rank = shape.len();
@@ -307,49 +289,101 @@ pub fn tensor_contract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated());
   }
 
-  // Parse contraction pairs. Each must be a 2-element list of 1-indexed ints.
-  let mut pairs: Vec<(usize, usize)> = Vec::with_capacity(pairs_list.len());
+  // Parse the contractions, lists of any number of 1-indexed levels.
+  let mut groups: Vec<Vec<usize>> = Vec::with_capacity(pairs_list.len());
   let mut used = vec![false; rank];
   for p in pairs_list {
-    let Expr::List(ij) = p else {
+    let Expr::List(levels) = p else {
       return Ok(unevaluated());
     };
-    if ij.len() != 2 {
-      return Ok(unevaluated());
-    }
-    let (Some(i), Some(j)) = (expr_as_pos_int(&ij[0]), expr_as_pos_int(&ij[1]))
+    let Some(group) = levels
+      .iter()
+      .map(expr_as_pos_int)
+      .collect::<Option<Vec<usize>>>()
     else {
+      let low = levels
+        .iter()
+        .find(|e| matches!(e, Expr::Integer(level) if *level <= 0));
+      crate::emit_message(&match low {
+        Some(level) => crate::syntax::format_message_slots(
+          "TensorContract::pcontr: Contraction level {} must be positive.",
+          &[level],
+        ),
+        None => crate::syntax::format_message_slots(
+          "TensorContract::contr: Invalid contraction {}.",
+          &[p],
+        ),
+      });
       return Ok(unevaluated());
     };
-    if i == j || i == 0 || j == 0 || i > rank || j > rank {
+    let repeated = (1..group.len()).any(|i| group[..i].contains(&group[i]));
+    if single_pair
+      && (repeated || group.iter().any(|&level| level > rank))
+      && let Some(level) = &first_level
+    {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "TensorContract::contr: Invalid contraction {}.",
+        &[level],
+      ));
       return Ok(unevaluated());
     }
-    if used[i - 1] || used[j - 1] {
+    if let Some(level) = group.iter().find(|&&level| level > rank) {
+      crate::emit_message(&format!(
+        "TensorContract::lvrank: Cannot contract level {level} because rank is \
+         {rank}."
+      ));
       return Ok(unevaluated());
     }
-    used[i - 1] = true;
-    used[j - 1] = true;
-    let (a, b) = if i < j { (i, j) } else { (j, i) };
-    if shape[a - 1] != shape[b - 1] {
+    if repeated {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "TensorContract::lvrep: Contraction {} contains repeated levels.",
+        &[p],
+      ));
       return Ok(unevaluated());
     }
-    pairs.push((a, b));
+    if group.iter().any(|&level| used[level - 1]) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "TensorContract::lvreps: Contractions {} contain repeated levels.",
+        &[&args[1]],
+      ));
+      return Ok(unevaluated());
+    }
+    for &level in &group {
+      used[level - 1] = true;
+    }
+    let sizes: Vec<usize> = group.iter().map(|&l| shape[l - 1]).collect();
+    if sizes.windows(2).any(|w| w[0] != w[1]) {
+      let shown = |values: &[usize]| {
+        values
+          .iter()
+          .map(ToString::to_string)
+          .collect::<Vec<_>>()
+          .join(", ")
+      };
+      crate::emit_message(&format!(
+        "TensorContract::ctdims: Contraction levels {{{}}} have different \
+         dimensions {{{}}}.",
+        shown(&group),
+        shown(&sizes)
+      ));
+      return Ok(unevaluated());
+    }
+    if !group.is_empty() {
+      groups.push(group.into_iter().map(|level| level - 1).collect());
+    }
   }
 
-  // Index slots are 1-indexed; convert to 0-indexed.
-  let pair_slots: Vec<(usize, usize)> =
-    pairs.iter().map(|(a, b)| (a - 1, b - 1)).collect();
   let free_slots: Vec<usize> = (0..rank).filter(|i| !used[*i]).collect();
 
   // Build the result by iterating over all free-index combinations.
   let free_dims: Vec<usize> = free_slots.iter().map(|&s| shape[s]).collect();
   let contracted_dims: Vec<usize> =
-    pair_slots.iter().map(|&(a, _)| shape[a]).collect();
+    groups.iter().map(|group| shape[group[0]]).collect();
 
   let result = build_contracted(
     &args[0],
     &shape,
-    &pair_slots,
+    &groups,
     &free_slots,
     &free_dims,
     &contracted_dims,
@@ -362,7 +396,7 @@ pub fn tensor_contract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 fn build_contracted(
   tensor: &Expr,
   shape: &[usize],
-  pair_slots: &[(usize, usize)],
+  groups: &[Vec<usize>],
   free_slots: &[usize],
   free_dims: &[usize],
   contracted_dims: &[usize],
@@ -395,9 +429,10 @@ fn build_contracted(
       for (k, &s) in free_slots.iter().enumerate() {
         full[s] = free_idx[k];
       }
-      for (k, &(a, b)) in pair_slots.iter().enumerate() {
-        full[a] = c_idx[k];
-        full[b] = c_idx[k];
+      for (k, group) in groups.iter().enumerate() {
+        for &slot in group {
+          full[slot] = c_idx[k];
+        }
       }
       let elem = index_tensor(tensor, &full, shape)?;
       terms.push(elem);
@@ -475,6 +510,32 @@ fn index_tensor(
 
 /// Returns the shape of a fully rectangular nested-list tensor, or None.
 /// A scalar (non-List) has shape `[]`.
+fn rectangular_depth(expr: &Expr) -> usize {
+  let mut level = vec![expr];
+  let mut depth = 0;
+  loop {
+    let mut length = None;
+    let mut next = Vec::new();
+    for e in &level {
+      let Expr::List(items) = e else {
+        return depth;
+      };
+      if length
+        .replace(items.len())
+        .is_some_and(|l| l != items.len())
+      {
+        return depth;
+      }
+      next.extend(items.iter());
+    }
+    if next.is_empty() {
+      return depth;
+    }
+    depth += 1;
+    level = next;
+  }
+}
+
 fn tensor_shape(expr: &Expr) -> Option<Vec<usize>> {
   let Expr::List(items) = expr else {
     return Some(vec![]);
@@ -938,8 +999,24 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   };
 
   // A tree is an atom, so it has no dimensions.
-  if crate::functions::predicate_ast::is_fully_atomic_object(&args[0]) {
+  if crate::functions::predicate_ast::is_fully_atomic_object(&args[0])
+    || crate::functions::list_helpers_ast::sorting::is_atomic_arg(&args[0])
+      && crate::functions::predicate_ast::is_numeric_q(&args[0])
+  {
     return Ok(Expr::List(Vec::new().into()));
+  }
+  // Operators are calls of their heads: `1/x` is `Power[x, -1]`.
+  if let Expr::BinaryOp { .. }
+  | Expr::UnaryOp { .. }
+  | Expr::Comparison { .. }
+  | Expr::Rule { .. }
+  | Expr::RuleDelayed { .. }
+  | Expr::ReplaceAll { .. } = &args[0]
+    && let Some((parts, Some(head))) = super::parts_and_head(&args[0])
+  {
+    let mut call_args = args.to_vec();
+    call_args[0] = call(&head, parts);
+    return dimensions_ast(&call_args);
   }
 
   // A Dataset reports the dimensions of the data it wraps, and there an
@@ -1009,6 +1086,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         }
         dims
       }
+      // Exact fractions and complex numbers are atoms.
+      Expr::FunctionCall { name, .. }
+        if name == "Rational" || name == "Complex" =>
+      {
+        vec![]
+      }
       Expr::FunctionCall { name, args } => {
         let mut dims = vec![args.len() as i128];
         if !args.is_empty()
@@ -1016,6 +1099,23 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           && args.iter().all(
             |a| matches!(a, Expr::FunctionCall { name: n, .. } if n == name),
           )
+        {
+          let sub_dims: Vec<Vec<i128>> = args
+            .iter()
+            .map(|it| get_dimensions(it, child_max))
+            .collect();
+          dims.extend(common_dimensions_prefix(&sub_dims));
+        }
+        dims
+      }
+      Expr::CurriedCall { func, args } => {
+        let mut dims = vec![args.len() as i128];
+        if !args.is_empty()
+          && child_max.is_none_or(|m| m > 0)
+          && args.iter().all(|a| {
+            matches!(a, Expr::CurriedCall { func: f, .. }
+            if crate::evaluator::pattern_matching::expr_equal(f, func))
+          })
         {
           let sub_dims: Vec<Vec<i128>> = args
             .iter()

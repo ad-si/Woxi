@@ -13,9 +13,42 @@ pub fn decompose_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let var = match &args[1] {
-    Expr::Identifier(name) => name.clone(),
-    _ => {
+    Expr::Identifier(name) if name != "I" => name.clone(),
+    Expr::List(vars) => {
+      return vars
+        .iter()
+        .map(|var| decompose_ast(&[args[0].clone(), var.clone()]))
+        .collect::<Result<Vec<_>, _>>()
+        .map(|parts| Expr::List(parts.into()));
+    }
+    other
+      if matches!(
+        other,
+        Expr::Integer(_)
+          | Expr::Real(_)
+          | Expr::BigInteger(_)
+          | Expr::BigFloat(..)
+      ) || matches!(other, Expr::FunctionCall { name, .. } if name == "Rational")
+        || crate::functions::predicate_ast::is_complex_number(other) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "General::ivar: ",
+        other,
+        " is not a valid variable.",
+      ));
       return Ok(unevaluated("Decompose", args));
+    }
+    // Any other expression stands for a variable where it occurs.
+    other => {
+      let symbol = id_expr("variable$0");
+      let written = super::solve::substitute_expr(&args[0], other, &symbol);
+      if crate::evaluator::expr_equal(&written, &args[0]) {
+        return Ok(Expr::List(vec![args[0].clone()].into()));
+      }
+      let parts = decompose_ast(&[written, symbol.clone()])?;
+      return crate::evaluator::evaluate_expr_to_expr(
+        &super::solve::substitute_expr(&parts, &symbol, other),
+      );
     }
   };
 
@@ -24,8 +57,12 @@ pub fn decompose_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Extract polynomial coefficients as rationals
   let Some(coeffs) = extract_rational_poly_coeffs(&expanded, &var) else {
-    // Not a polynomial, return unevaluated
-    return Ok(unevaluated("Decompose", args));
+    if crate::syntax::contains_inexact(&args[0])
+      || DECOMPOSE_MODULUS.with(std::cell::Cell::get).is_some()
+    {
+      return Ok(unevaluated("Decompose", args));
+    }
+    return decompose_with_coefficients(args, &expanded, &var);
   };
 
   let n = poly_degree(&coeffs);
@@ -45,6 +82,175 @@ pub fn decompose_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .collect();
 
   Ok(Expr::List(exprs.into()))
+}
+
+/// The decomposition of a polynomial whose coefficients are not all rational
+/// numbers, in a power of the variable: `c + b y^3 + a y^6` is
+/// `{c + b y + a y^2, y^3}`.
+fn decompose_with_coefficients(
+  args: &[Expr],
+  expanded: &Expr,
+  var: &str,
+) -> Result<Expr, InterpreterError> {
+  let variable = id_expr(var);
+  // (A term that is no power of the variable is a coefficient.)
+  let mut terms: Vec<(i128, Expr)> = Vec::new();
+  for term in collect_additive_terms(expanded) {
+    let term = crate::evaluator::evaluate_expr_to_expr(&term)?;
+    let (power, coefficient) = match term_var_power_and_coeff(&term, var) {
+      (power, coefficient)
+        if power >= 0 && !super::contains_var(&coefficient, var) =>
+      {
+        (power, coefficient)
+      }
+      _ => {
+        let (_, den) = super::together::extract_num_den(&term);
+        let root = |e: &Expr| {
+          matches!(e, Expr::FunctionCall { name, args }
+            if (name == "Sqrt" || name == "Power" && args.len() == 2
+              && matches!(&args[1], Expr::FunctionCall { name, .. } if name == "Rational"))
+              && super::contains_var(&args[0], var))
+        };
+        if super::contains_var(&den, var)
+          || super::collect_multiplicative_factors(&term)
+            .iter()
+            .any(root)
+        {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "General::poly: ",
+            &args[0],
+            " is not a polynomial.",
+          ));
+          return Ok(unevaluated("Decompose", args));
+        }
+        (0, term)
+      }
+    };
+    terms.push((power, coefficient));
+  }
+  let common = terms.iter().fold(0, |g, (power, _)| {
+    crate::functions::math_ast::gcd_i128(g, *power)
+  });
+  let distinct = |p: i128| terms.iter().any(|(power, _)| *power != p);
+  if common < 2 || !distinct(terms[0].0) {
+    // (A single power stays.)
+    if terms.len() > 1
+      && let Some(parts) = decompose_symbolic(expanded, var)?
+    {
+      return Ok(Expr::List(parts.into()));
+    }
+    return Ok(Expr::List(vec![expanded.clone()].into()));
+  }
+  let outer = plus(
+    terms
+      .into_iter()
+      .map(|(power, coefficient)| {
+        times2(
+          coefficient,
+          pow2(variable.clone(), Expr::Integer(power / common)),
+        )
+      })
+      .collect(),
+  );
+  let outer = crate::evaluator::evaluate_expr_to_expr(&outer)?;
+  Ok(Expr::List(
+    vec![outer, pow2(variable, Expr::Integer(common))].into(),
+  ))
+}
+
+/// `poly` as a composition of polynomials in `var` with symbolic
+/// coefficients: `(x^2 + a x)^2 + 3 (x^2 + a x)` is `{3 x + x^2, a x + x^2}`.
+/// The leading coefficients of `poly` determine the inner polynomial (Kozen
+/// and Landau); it is one where all digits of `poly` to that base are
+/// constants.
+fn decompose_symbolic(
+  poly: &Expr,
+  var: &str,
+) -> Result<Option<Vec<Expr>>, InterpreterError> {
+  let run = |name: &str, args: &[Expr]| {
+    crate::evaluator::evaluate_expr_to_expr(&call(name, args.to_vec()))
+  };
+  let variable = id_expr(var);
+  let together = |e: Expr| run("Together", &[e]);
+  let Expr::List(ref coefficients) =
+    run("CoefficientList", &[poly.clone(), variable.clone()])?
+  else {
+    return Ok(None);
+  };
+  let degree = coefficients.len().saturating_sub(1);
+  let lead = &coefficients[degree];
+  for inner_degree in 2..degree {
+    if !degree.is_multiple_of(inner_degree) {
+      continue;
+    }
+    let outer_degree = degree / inner_degree;
+    // The inner polynomial, with leading coefficient 1 and no constant.
+    let mut inner = pow2(variable.clone(), Expr::Integer(inner_degree as i128));
+    for k in 1..inner_degree {
+      let power = pow2(inner.clone(), Expr::Integer(outer_degree as i128));
+      let have = run(
+        "Coefficient",
+        &[power, variable.clone(), Expr::Integer((degree - k) as i128)],
+      )?;
+      let wanted = div2(coefficients[degree - k].clone(), lead.clone());
+      let next = together(div2(
+        minus2(wanted, have),
+        Expr::Integer(outer_degree as i128),
+      ))?;
+      inner = crate::evaluator::evaluate_expr_to_expr(&plus2(
+        inner,
+        times2(
+          next,
+          pow2(variable.clone(), Expr::Integer((inner_degree - k) as i128)),
+        ),
+      ))?;
+    }
+    // … and without denominators.
+    let inner = run(
+      "Collect",
+      &[run("Numerator", &[together(inner)?])?, variable.clone()],
+    )?;
+    let mut rest = poly.clone();
+    let mut digits = Vec::new();
+    while digits.len() <= outer_degree {
+      let split = run(
+        "PolynomialQuotientRemainder",
+        &[rest.clone(), inner.clone(), variable.clone()],
+      )?;
+      let Expr::List(ref pair) = split else {
+        break;
+      };
+      let [quotient, remainder] = &pair[..] else {
+        break;
+      };
+      let digit = together(remainder.clone())?;
+      if super::contains_var(&digit, var) {
+        break;
+      }
+      digits.push(digit);
+      rest = quotient.clone();
+    }
+    if digits.len() != outer_degree + 1 {
+      continue;
+    }
+    let outer = plus(
+      digits
+        .into_iter()
+        .enumerate()
+        .map(|(k, digit)| {
+          times2(digit, pow2(variable.clone(), Expr::Integer(k as i128)))
+        })
+        .collect(),
+    );
+    let outer = run("Expand", &[outer])?;
+    let mut parts = match decompose_ast(&[outer.clone(), variable.clone()])? {
+      Expr::List(ref parts) => parts.to_vec(),
+      _ => vec![outer],
+    };
+    parts.push(inner);
+    return Ok(Some(parts));
+  }
+  Ok(None)
 }
 
 /// Decompose[poly, x, Modulus -> p] for a prime `p`: the same search as over
