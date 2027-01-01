@@ -15,6 +15,9 @@ fn contains_float(expr: &Expr) -> bool {
   }
 }
 
+/// The largest `n` for which `Zeta[n]` and `Zeta[-n]` are written out.
+const MAX_EXACT_ZETA: i128 = 20_000;
+
 /// Zeta[s] - Riemann zeta function
 /// Zeta[s, a] - Hurwitz zeta function
 pub fn zeta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -22,6 +25,31 @@ pub fn zeta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(r);
   }
   if args.len() == 2 {
+    // A shift of 0 leaves the plain zeta function.
+    if matches!(&args[1], Expr::Integer(0))
+      && !crate::functions::predicate_ast::is_numeric_q(&args[0])
+    {
+      return zeta_ast(&args[..1]);
+    }
+    // The pole at 1 for every second argument.
+    if matches!(&args[0], Expr::Real(s) if *s == 1.0) {
+      return Ok(id_expr("ComplexInfinity"));
+    }
+    if matches!(&args[0], Expr::Real(s) if *s == 0.0)
+      && matches!(try_eval_to_f64(&args[1]), Some(a) if a == 0.0)
+    {
+      return Ok(Expr::Real(0.5));
+    }
+    // Zeta[-n, a] = -BernoulliB[n + 1, a]/(n + 1)
+    if let Expr::Integer(s @ -20..=0) = &args[0]
+      && matches!(&args[1], Expr::Real(_))
+    {
+      let n = 1 - *s;
+      return crate::evaluator::evaluate_expr_to_expr(&div2(
+        call("BernoulliB", vec![Expr::Integer(n), args[1].clone()]),
+        Expr::Integer(-n),
+      ));
+    }
     if let Some(r) = integer_shift_without_closed_form("Zeta", args) {
       return r;
     }
@@ -43,7 +71,10 @@ pub fn zeta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     let k_is_pos_int =
       matches!(zz_args.first(), Some(Expr::Integer(n)) if *n > 0);
-    if zz_args.len() >= 2 || k_is_pos_int {
+    let k_is_number = zz_args
+      .first()
+      .is_some_and(crate::functions::predicate_ast::is_numeric_q);
+    if (zz_args.len() >= 2 && !k_is_number) || k_is_pos_int {
       return Ok(Expr::Integer(0));
     }
   }
@@ -81,20 +112,15 @@ pub fn zeta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       if n > 0 && n % 2 == 0 {
         // Positive even integer: Zeta[2n] = |B_{2n}| * 2^{2n-1} * Pi^{2n} / (2n)!
-        if let Some(expr) = zeta_positive_even(n as usize) {
-          return Ok(expr);
+        // (Beyond the limit the numbers have hundreds of thousands of
+        // digits.)
+        if n <= MAX_EXACT_ZETA {
+          return Ok(zeta_positive_even(n as usize));
         }
       }
-      if n < 0 {
-        let abs_n = (-n) as usize;
-        if abs_n.is_multiple_of(2) {
-          // Negative even integer: Zeta[-2k] = 0 (trivial zeros)
-          return Ok(Expr::Integer(0));
-        }
+      if n < 0 && -n <= MAX_EXACT_ZETA {
         // Negative odd integer: Zeta[-n] = (-1)^n * B_{n+1} / (n+1)
-        if let Some(expr) = zeta_negative_odd(abs_n) {
-          return Ok(expr);
-        }
+        return Ok(zeta_negative_odd((-n) as usize));
       }
       // Positive odd integer >= 3 or overflow: return unevaluated
       Ok(unevaluated("Zeta", args))
@@ -142,7 +168,8 @@ fn integer_shift_without_closed_form(
   };
   if contains_float(s)
     || matches!(s, Expr::Integer(k) if *k <= 1)
-    || !matches!(s, Expr::Identifier(_)) && !is_number_literal(s)
+    || !matches!(s, Expr::Identifier(_))
+      && !crate::functions::predicate_ast::is_numeric_q(s)
   {
     return None;
   }
@@ -329,6 +356,14 @@ pub fn hurwitz_zeta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(id_expr("ComplexInfinity"));
   }
 
+  // (At a number such as Pi that is not written out nothing is decided.)
+  if matches!(a, Expr::Integer(0))
+    && expr_to_f64(s).is_none()
+    && crate::functions::predicate_ast::is_numeric_q(s)
+  {
+    return unevaluated();
+  }
+
   if let Some(r) = zeta_bigfloat_args("HurwitzZeta", args) {
     return Ok(r);
   }
@@ -496,29 +531,17 @@ fn hurwitz_zeta_ast_inner(
         && a_int >= 2
       {
         let zeta_s = zeta_ast(&[Expr::Integer(s)])?;
-        // Compute sum_{k=1}^{a-1} 1/k^s as exact rational
-        let mut sum_num: i128 = 0;
-        let mut sum_den: i128 = 1;
-        for k in 1..a_int {
-          // Add 1/k^s to sum
-          let k_pow = k.checked_pow(s as u32);
-          if let Some(k_pow) = k_pow {
-            // sum_num/sum_den + 1/k_pow
-            let new_num = sum_num
-              .checked_mul(k_pow)
-              .and_then(|v| v.checked_add(sum_den));
-            let new_den = sum_den.checked_mul(k_pow);
-            if let (Some(new_num), Some(new_den)) = (new_num, new_den) {
-              (sum_num, sum_den) = rat_reduce(new_num, new_den);
-            } else {
-              return Ok(unevaluated("Zeta", args));
-            }
-          } else {
-            return Ok(unevaluated("Zeta", args));
-          }
-        }
-        let sum_rational = make_rational(sum_num, sum_den);
-        return Ok(plus2(times2(Expr::Integer(-1), sum_rational), zeta_s));
+        let Some(sum) = (a_int.saturating_mul(s) <= 1_000_000)
+          .then(|| harmonic_number(a_int as usize - 1, s as usize))
+          .flatten()
+        else {
+          return Ok(unevaluated("Zeta", args));
+        };
+        let sum_rational = crate::evaluator::evaluate_expr_to_expr(&times2(
+          Expr::Integer(-1),
+          sum,
+        ))?;
+        return Ok(plus2(sum_rational, zeta_s));
       }
 
       // If a is a float, evaluate numerically
@@ -749,54 +772,33 @@ pub fn bernoulli_number(n: usize) -> Option<(i128, i128)> {
 
 /// Compute Zeta[2n] for positive even integer 2n.
 /// Returns the exact expression |B_{2n}| * 2^(2n-1) * Pi^(2n) / (2n)!
-fn zeta_positive_even(two_n: usize) -> Option<Expr> {
-  let (b_num, b_den) = bernoulli_number(two_n)?;
-  if b_num == 0 {
-    return None;
-  }
-
-  // Compute coefficient: |B_{2n}| * 2^(2n-1) / (2n)!
-  let mut num = b_num.abs();
-  let mut den = b_den.abs();
-
-  // Multiply by 2^(2n-1)
-  for _ in 0..(two_n - 1) {
-    num = num.checked_mul(2)?;
-    (num, den) = rat_reduce(num, den);
-  }
-
-  // Divide by (2n)!
-  for k in 1..=two_n {
-    den = den.checked_mul(k as i128)?;
-    (num, den) = rat_reduce(num, den);
-  }
-
-  // Build: num * Pi^(2n) / den
+fn zeta_positive_even(two_n: usize) -> Expr {
+  let (b_num, b_den) = super::number_theory::bernoulli_big(two_n);
+  // |B_{2n}| * 2^(2n-1) / (2n)!
+  let factorial: BigInt = (1..=two_n as u64).product();
+  let (num, den) = super::rat_reduce_bigint(
+    &(num_traits::Signed::abs(&b_num) * (BigInt::from(1) << (two_n - 1))),
+    &(b_den * factorial),
+  );
+  let one = BigInt::from(1);
   let pi_power = pow2(id_expr("Pi"), Expr::Integer(two_n as i128));
-
-  if num == 1 && den == 1 {
-    Some(pi_power)
-  } else if num == 1 {
-    Some(div2(pi_power, Expr::Integer(den)))
-  } else if den == 1 {
-    Some(times2(Expr::Integer(num), pi_power))
+  let numerator = if num == one {
+    pi_power
   } else {
-    Some(div2(
-      times2(Expr::Integer(num), pi_power),
-      Expr::Integer(den),
-    ))
+    times2(bigint_to_expr(num), pi_power)
+  };
+  if den == one {
+    numerator
+  } else {
+    div2(numerator, bigint_to_expr(den))
   }
 }
 
 /// Compute Zeta[-n] for negative odd integer -n.
 /// Returns (-1)^n * B_{n+1} / (n+1)
-fn zeta_negative_odd(abs_n: usize) -> Option<Expr> {
-  let (b_num, b_den) = bernoulli_number(abs_n + 1)?;
-  // (-1)^n * B_{n+1} / (n+1)
-  let sign: i128 = if abs_n.is_multiple_of(2) { 1 } else { -1 };
-  let result_num = sign.checked_mul(b_num)?;
-  let result_den = b_den.checked_mul((abs_n + 1) as i128)?;
-  Some(make_rational(result_num, result_den))
+fn zeta_negative_odd(abs_n: usize) -> Expr {
+  let (num, den) = super::number_theory::bernoulli_big(abs_n + 1);
+  make_rational_expr(&-num, &(den * BigInt::from(abs_n as u64 + 1)))
 }
 
 /// Compute Zeta(s) numerically for real s using Euler-Maclaurin formula.
@@ -1135,11 +1137,17 @@ pub fn polygamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(
           polygamma_order(&args[0])
             .and_then(|n| polygamma_inexact(n, &args[0], &args[1]))
+            .or_else(|| polygamma_fractional(&args[0], &args[1]))
             .unwrap_or_else(|| unevaluated("PolyGamma", args)),
         );
       }
-      _ => {
-        return Ok(unevaluated("PolyGamma", args));
+      order => {
+        return Ok(
+          matches!(&args[1], Expr::Real(_))
+            .then(|| polygamma_fractional(order, &args[1]))
+            .flatten()
+            .unwrap_or_else(|| unevaluated("PolyGamma", args)),
+        );
       }
     },
     _ => {
@@ -1227,6 +1235,13 @@ pub fn polygamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       polygamma_reflection(n, z_expr)
     }
+    // So are complex numbers that are not to the right of the axis.
+    z if n >= 1
+      && crate::functions::math_ast::try_extract_complex_exact(z)
+        .is_some_and(|((re, _), (im, _))| re <= 0 && im != 0) =>
+    {
+      polygamma_reflection(n, z)
+    }
     // Half-integer z (Rational[odd, 2]) with odd n >= 1: use the
     // polygamma-Hurwitz relation PolyGamma[n, z] = (-1)^(n+1) n! Zeta[n+1, z].
     // For odd n, n+1 is even so Zeta[n+1, half-integer] reduces to a closed
@@ -1262,6 +1277,72 @@ pub fn polygamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// `PolyGamma[nu, z]` at machine precision for an order that is no integer
+/// and a positive `z`: the Riemann-Liouville derivative of the digamma
+/// function.
+fn polygamma_fractional(order: &Expr, z: &Expr) -> Option<Expr> {
+  if matches!(order, Expr::BigFloat(..)) || matches!(z, Expr::BigFloat(..)) {
+    return None;
+  }
+  let nu = crate::functions::math_ast::try_eval_to_f64(order)?;
+  let z = crate::functions::math_ast::try_eval_to_f64(z)?;
+  if nu.fract() == 0.0 || !nu.is_finite() || !z.is_finite() {
+    return None;
+  }
+  if z == 0.0 && nu > -1.0 {
+    return Some(id_expr("ComplexInfinity"));
+  }
+  if z <= 0.0 || nu.abs() > 50.0 {
+    return None;
+  }
+  if z > 200.0 {
+    return None;
+  }
+  // The fractional derivative of the series of `PolyGamma[0, z]`, term by
+  // term: `z^(1 - nu)/Gamma(2 - nu) Sum 2F1(1, 2; 2 - nu; -z/k)/k^2`.
+  let gamma = |x: f64| {
+    crate::functions::math_ast::try_eval_to_f64(&call1("Gamma", Expr::Real(x)))
+  };
+  let direct = (4.0 * z).ceil().max(8.0);
+  let mut terms: Vec<f64> = Vec::new();
+  let mut k = 1.0;
+  while k <= direct {
+    // Pfaff's transformation of the hypergeometric function.
+    let ratio = z / (k + z);
+    let (mut term, mut sum) = (1.0, 0.0);
+    for n in 0..20_000 {
+      let n = f64::from(n);
+      sum += term;
+      term *= (n - nu) / (2.0 - nu + n) * ratio;
+      if term.abs() < 1e-18 * f64::abs(sum) {
+        break;
+      }
+    }
+    terms.push(sum * k / (k + z) / (k * k));
+    k += 1.0;
+  }
+  // The terms from `k` on, as a series in `z` over zeta functions.
+  let mut factor = 1.0;
+  for j in 0..80 {
+    let j = f64::from(j);
+    let tail =
+      factor * crate::functions::math_ast::hurwitz_zeta_f64(j + 2.0, k, true)?;
+    terms.push(tail);
+    if tail.abs() < 1e-20 {
+      break;
+    }
+    factor *= -z * (j + 2.0) / (2.0 - nu + j);
+  }
+  terms.reverse();
+  let series: f64 = terms.iter().sum();
+  let euler = std::f64::consts::EULER_GAMMA;
+  let psi = polygamma_f64(0, -nu)?;
+  let value = series * z.powf(1.0 - nu) / gamma(2.0 - nu)?
+    - euler * z.powf(-nu) / gamma(1.0 - nu)?
+    - z.powf(-nu - 1.0) * (z.ln() - psi - euler) / gamma(-nu)?;
+  value.is_finite().then_some(Expr::Real(value))
+}
+
 /// `(-1)ⁿ PolyGamma[n, 1 - z] - π dⁿ/dzⁿ cot(πz)` for `n ≥ 1`. The
 /// derivative is taken symbolically at a fresh variable and then evaluated
 /// at `z`, so its form follows `D` and `Csc`/`Cot` at rational multiples of
@@ -1269,15 +1350,33 @@ pub fn polygamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 fn polygamma_reflection(n: usize, z: &Expr) -> Result<Expr, InterpreterError> {
   let eval = crate::evaluator::evaluate_expr_to_expr;
   let t = crate::functions::scoping::unique_symbol("t");
+  // (At a complex number the powers of Pi stand in front.)
+  let complex = !matches!(z, Expr::FunctionCall { name, .. }
+    if name == "Rational");
   let derivative = eval(&call(
     "D",
     vec![
-      call1("Cot", times2(id_expr("Pi"), id_expr(&t))),
+      if complex {
+        call1("Cot", id_expr(&t))
+      } else {
+        call1("Cot", times2(id_expr("Pi"), id_expr(&t)))
+      },
       Expr::List(vec![id_expr(&t), Expr::Integer(n as i128)].into()),
     ],
   ))?;
-  let at_z = crate::syntax::substitute_variable(&derivative, &t, z);
-  let constant = times2(times2(Expr::Integer(-1), id_expr("Pi")), at_z);
+  let (angle, power) = if complex {
+    (times2(const_expr("Pi"), z.clone()), n as i128 + 1)
+  } else {
+    (z.clone(), 1)
+  };
+  let at_z = crate::syntax::substitute_variable(&derivative, &t, &angle);
+  let constant = times2(
+    times2(
+      Expr::Integer(-1),
+      pow2(const_expr("Pi"), Expr::Integer(power)),
+    ),
+    eval(&at_z)?,
+  );
   let sign = if n.is_multiple_of(2) { 1 } else { -1 };
   let reflected = times2(
     Expr::Integer(sign),
@@ -1366,7 +1465,7 @@ fn harmonic_number(n: usize, r: usize) -> Option<Expr> {
 /// Returns n! * (zeta(n+1) - partial_sum)
 fn polygamma_odd_integer(n: usize, z: usize) -> Option<Expr> {
   // Get zeta(n+1) as a symbolic expression (raw, not multiplied by n!)
-  let zeta_expr = zeta_positive_even(n + 1)?;
+  let zeta_expr = zeta_positive_even(n + 1);
 
   // Compute n!
   let mut nfact: i128 = 1;
@@ -1487,7 +1586,61 @@ pub fn lerch_phi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Some(value) =
       crate::functions::infinite_sums::rational_alternating_zeta(*order, a)
   {
-    return Ok(value);
+    return if matches!(a, Expr::Integer(_)) {
+      crate::evaluator::evaluate_function_call_ast("Expand", &[value])
+    } else {
+      Ok(value)
+    };
+  }
+
+  // From an integer `a` on, the series is that of the polylogarithm without
+  // its first terms.
+  if let (Expr::Integer(order), Expr::Integer(start @ 2..=200)) = (s, a)
+    && *order != 0
+    && !contains_float(z)
+    && !matches!(z, Expr::Integer(1 | -1))
+  {
+    use crate::functions::primitive_rules::form;
+    let mut terms = vec![form("PolyLog[s$, z$]/z$", &[("s$", s), ("z$", z)])];
+    for k in 0..start - 1 {
+      terms.push(form(
+        "-z$^k$/(k$ + 1)^s$",
+        &[("s$", s), ("z$", z), ("k$", &Expr::Integer(k))],
+      ));
+    }
+    return crate::evaluator::evaluate_expr_to_expr(&times2(
+      pow2(z.clone(), Expr::Integer(1 - start)),
+      plus(terms),
+    ));
+  }
+  if matches!(s, Expr::Integer(1))
+    && matches!(z, Expr::Identifier(_))
+    && matches!(a, Expr::FunctionCall { name, args } if name == "Rational"
+      && matches!(args[..], [Expr::Integer(1), Expr::Integer(2)]))
+  {
+    return Ok(crate::functions::primitive_rules::form(
+      "2 ArcTanh[Sqrt[z$]]/Sqrt[z$]",
+      &[("z$", z)],
+    ));
+  }
+
+  // At a root of unity 1 or -1 and an integer order above 1, the Hurwitz zeta
+  // function without its singular term.
+  if let Expr::Integer(order) = s
+    && *order > 1
+    && matches!(a, Expr::Identifier(_))
+    && matches!(z, Expr::Integer(1 | -1))
+  {
+    let template = if matches!(z, Expr::Integer(1)) {
+      "Zeta[s$, a$, IncludeSingularTerm -> False]"
+    } else {
+      "Zeta[s$, a$/2, IncludeSingularTerm -> False]/2^s$
+        - Zeta[s$, (1 + a$)/2, IncludeSingularTerm -> False]/2^s$"
+    };
+    return Ok(crate::functions::primitive_rules::form(
+      template,
+      &[("s$", s), ("a$", a)],
+    ));
   }
 
   // A negative integer s = -k and a non-integer a: the series
@@ -1843,13 +1996,28 @@ pub fn hurwitz_lerch_phi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return symbolic();
   }
+  // At z = 0 the first term is all there is.
+  if matches!(&args[0], Expr::Integer(0))
+    && matches!(&args[2], Expr::Integer(..=0))
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&pow2(
+      args[2].clone(),
+      times2(Expr::Integer(-1), args[1].clone()),
+    ));
+  }
   // A non-positive integer third argument makes the k = -a term 0^-s,
   // which diverges for s > 0 and vanishes for s < 0 (leaving LerchPhi).
   if let Expr::Integer(a) = &args[2]
     && *a <= 0
-    && !try_eval_to_f64(&args[1]).is_some_and(|s| s < 0.0)
+    && let Some(s) = try_eval_to_f64(&args[1])
+    && s >= 0.0
   {
     return Ok(id_expr("ComplexInfinity"));
+  }
+  // For a symbolic order nothing is known about that term.
+  if matches!(&args[2], Expr::Integer(0)) && try_eval_to_f64(&args[1]).is_none()
+  {
+    return symbolic();
   }
   // z = -1 splits the alternating sum by parity of k:
   // 2^-s HurwitzZeta[s, a/2] - 2^-s HurwitzZeta[s, (1 + a)/2].
@@ -1859,7 +2027,11 @@ pub fn hurwitz_lerch_phi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       && let Some(value) =
         crate::functions::infinite_sums::rational_alternating_zeta(*order, a)
     {
-      return Ok(value);
+      return if matches!(a, Expr::Integer(_)) {
+        crate::evaluator::evaluate_function_call_ast("Expand", &[value])
+      } else {
+        Ok(value)
+      };
     }
     match s {
       Expr::Integer(0) => return Ok(make_rational(1, 2)),
@@ -2979,9 +3151,11 @@ pub fn zeta_zero_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::BigInteger(_) => true,
     _ => false,
   };
-  if args.len() == 1
+  if args.len() <= 2
     && !nonzero_integer
-    && crate::functions::predicate_ast::is_numeric_q(k)
+    // (Not for `Sqrt[2]` or `Pi`.)
+    && (matches!(k, Expr::Integer(_) | Expr::Real(_))
+      || crate::functions::predicate_ast::is_atomic_number(k))
   {
     crate::emit_message(
       "ZetaZero::intnz: Nonzero integer expected at position 1 in ZetaZero.",
@@ -3009,6 +3183,13 @@ pub fn riemann_siegel_z_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Real(riemann_siegel_z_numeric(t)));
   }
 
+  if matches!(&args[0], Expr::Integer(0)) {
+    return crate::evaluator::evaluate_expr_to_expr(&call1(
+      "Zeta",
+      crate::functions::math_ast::make_rational(1, 2),
+    ));
+  }
+
   Ok(unevaluated("RiemannSiegelZ", args))
 }
 
@@ -3029,6 +3210,10 @@ pub fn riemann_siegel_theta_ast(
     // Normalize negative zero to positive zero (theta(0) = 0).
     let v = if v == 0.0 { 0.0 } else { v };
     return Ok(Expr::Real(v));
+  }
+
+  if matches!(&args[0], Expr::Integer(0)) {
+    return Ok(Expr::Integer(0));
   }
 
   Ok(unevaluated("RiemannSiegelTheta", args))

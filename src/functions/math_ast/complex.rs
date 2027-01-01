@@ -37,7 +37,14 @@ fn distribute_re_im(
     && args.len() >= 2
   {
     let (real_f, other_f): (Vec<Expr>, Vec<Expr>) =
-      args.iter().cloned().partition(is_real_valued);
+      args.iter().cloned().partition(|a| {
+        is_real_valued(a)
+          && !matches!(a, Expr::FunctionCall { name, args }
+            if name == "Abs"
+              && args
+                .iter()
+                .any(|e| !crate::functions::predicate_ast::is_numeric_q(e)))
+      });
     if !real_f.is_empty() && !other_f.is_empty() {
       let real_prod = match times_ast(&real_f) {
         Ok(p) => p,
@@ -174,6 +181,20 @@ fn re_im_via_complex_expand(
   } else {
     im_ast(&[expanded])
   };
+  // `Re[E^(I Pi/10)]` stays when its value would be a sum of radicals.
+  let is_exponential = matches!(
+    crate::functions::polynomial_ast::extract_base_and_exp(arg).0,
+    Expr::Constant(ref c) | Expr::Identifier(ref c) if c == "E"
+  );
+  if is_exponential
+    && !contains_machine_real(arg)
+    && let Ok(value) = &result
+    && crate::functions::dsolve_tools::mentions_head(value, "Plus")
+    && !crate::functions::dsolve_tools::mentions_head(value, "Cos")
+    && !crate::functions::dsolve_tools::mentions_head(value, "Sin")
+  {
+    return None;
+  }
   // A retry that is still a stuck `Re[..]`/`Im[..]` gained nothing; keep the
   // original argument rather than the rewritten (e.g. `Log[1521]/2`) one.
   if let Ok(Expr::FunctionCall { name, .. }) = &result
@@ -378,8 +399,21 @@ pub fn re_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // A number with an uncertainty is real.
+  if super::arithmetic::is_around(&args[0]) {
+    return Ok(args[0].clone());
+  }
+
   if let Some(part) = infinity_part(&args[0], false) {
     return Ok(part);
+  }
+
+  // The zeros of the zeta function lie on the critical line.
+  if matches!(&args[0], Expr::FunctionCall { name, args: k }
+    if name == "ZetaZero"
+      && matches!(&k[..], [Expr::Integer(k)] if *k != 0))
+  {
+    return Ok(make_rational(1, 2));
   }
 
   // Re[Conjugate[x]] = Re[x]
@@ -388,6 +422,10 @@ pub fn re_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && ca.len() == 1
   {
     return re_ast(&[ca[0].clone()]);
+  }
+
+  if is_real_by_form(&args[0]) {
+    return Ok(args[0].clone());
   }
 
   if let Some(r) = minus_one_rational_power(&args[0]) {
@@ -483,6 +521,54 @@ pub fn re_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(unevaluated("Re", args))
 }
 
+/// Whether `e` is made of real and imaginary parts, absolute values,
+/// arguments and rational numbers alone, by sums, products and integer powers.
+fn is_real_by_form(e: &Expr) -> bool {
+  if super::numeric_utils::expr_to_rational(e).is_some() {
+    return true;
+  }
+  match e {
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Re" | "Im" | "Abs" | "Arg" => args.len() == 1,
+      "Plus" => args.iter().all(is_real_by_form),
+      // (Products of several such parts are not seen through.)
+      "Times" => {
+        args.iter().all(is_real_by_form)
+          && args
+            .iter()
+            .filter(|a| super::numeric_utils::expr_to_rational(a).is_none())
+            .count()
+            <= 1
+      }
+      "Power" => {
+        args.len() == 2
+          && matches!(args[1], Expr::Integer(_))
+          && is_real_by_form(&args[0])
+      }
+      _ => false,
+    },
+    Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::Power,
+      left,
+      right,
+    } => matches!(right.as_ref(), Expr::Integer(_)) && is_real_by_form(left),
+    Expr::BinaryOp {
+      op:
+        crate::syntax::BinaryOperator::Plus
+        | crate::syntax::BinaryOperator::Minus
+        | crate::syntax::BinaryOperator::Times
+        | crate::syntax::BinaryOperator::Divide,
+      left,
+      right,
+    } => is_real_by_form(left) && is_real_by_form(right),
+    Expr::UnaryOp {
+      op: crate::syntax::UnaryOperator::Minus,
+      operand,
+    } => is_real_by_form(operand),
+    _ => false,
+  }
+}
+
 /// Im[z] - Imaginary part of a complex number (for real numbers, returns 0)
 pub fn im_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
@@ -491,8 +577,17 @@ pub fn im_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // A number with an uncertainty is real.
+  if super::arithmetic::is_around(&args[0]) {
+    return Ok(Expr::Integer(0));
+  }
+
   if let Some(part) = infinity_part(&args[0], true) {
     return Ok(part);
+  }
+
+  if let Some((_, im)) = super::elementary::number_and_numeric_call(&args[0])? {
+    return crate::evaluator::evaluate_expr_to_expr(&im);
   }
 
   // Im[Conjugate[x]] = -Im[x]
@@ -502,6 +597,11 @@ pub fn im_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     let inner = im_ast(&[ca[0].clone()])?;
     return times_ast(&[Expr::Integer(-1), inner]);
+  }
+
+  // The parts of other numbers are real.
+  if is_real_by_form(&args[0]) {
+    return Ok(Expr::Integer(0));
   }
 
   if let Some(r) = minus_one_rational_power(&args[0]) {
@@ -876,6 +976,17 @@ fn conjugate_one(expr: &Expr) -> Result<Expr, InterpreterError> {
     return Ok(expr.clone());
   }
 
+  // The conjugate of an infinity has the conjugate direction.
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "DirectedInfinity"
+    && let [direction] = args.as_slice()
+  {
+    return crate::evaluator::evaluate_function_call_ast(
+      "DirectedInfinity",
+      &[conjugate_one(direction)?],
+    );
+  }
+
   // Conjugate is an involution, and Re/Im/Abs/Arg are real-valued for any
   // argument, so Conjugate of them is themselves.
   if let Expr::FunctionCall { name, args } = expr
@@ -884,6 +995,25 @@ fn conjugate_one(expr: &Expr) -> Result<Expr, InterpreterError> {
     match name.as_str() {
       "Conjugate" => return Ok(args[0].clone()),
       "Re" | "Im" | "Abs" | "Arg" => return Ok(expr.clone()),
+      // Meromorphic functions that are real on the real line.
+      "Zeta" | "Gamma" | "Erf" | "Erfc" | "Erfi" => {
+        let inner = conjugate_one(&args[0])?;
+        return crate::evaluator::evaluate_function_call_ast(name, &[inner]);
+      }
+      // So are these, but the conjugate of an argument that stays as a
+      // whole is left outside (`Conjugate[Sin[x]]`, `Sin[2 Conjugate[x]]`).
+      "Sin" | "Cos" | "Tan" | "Cot" | "Sec" | "Csc" | "Sinh" | "Cosh"
+      | "Tanh" | "Coth" | "Sech" | "Csch"
+        if !crate::functions::predicate_ast::is_numeric_q(&args[0]) =>
+      {
+        let inner =
+          crate::evaluator::evaluate_expr_to_expr(&conjugate_one(&args[0])?)?;
+        if !matches!(&inner, Expr::FunctionCall { name, .. }
+          if name == "Conjugate")
+        {
+          return crate::evaluator::evaluate_function_call_ast(name, &[inner]);
+        }
+      }
       _ => {}
     }
   }
@@ -932,9 +1062,22 @@ fn conjugate_one(expr: &Expr) -> Result<Expr, InterpreterError> {
   //   Conjugate[2 a + b + c]  -> 2 Conjugate[a] + Conjugate[b + c]
   if let Some(terms) = collect_plus_terms(expr) {
     let conj_wrap = |t: &Expr| call1("Conjugate", t.clone());
+    // A product of several symbolic factors is bare as well, whatever its
+    // coefficient is: `Conjugate[a + 2 x y]` stays.
+    let is_product = |t: &Expr| {
+      crate::functions::polynomial_ast::collect_multiplicative_factors(t)
+        .iter()
+        .filter(|f| !crate::functions::predicate_ast::is_numeric_q(f))
+        .count()
+        > 1
+    };
     let mut simplified: Vec<Expr> = Vec::new();
     let mut bare: Vec<Expr> = Vec::new();
     for t in &terms {
+      if is_product(t) {
+        bare.push(t.clone());
+        continue;
+      }
       let c = conjugate_one(t)?;
       if expr_to_string(&c) == expr_to_string(&conj_wrap(t)) {
         bare.push(t.clone());
@@ -947,13 +1090,10 @@ fn conjugate_one(expr: &Expr) -> Result<Expr, InterpreterError> {
       return Ok(conj_wrap(expr));
     }
     let mut result = simplified;
-    if !bare.is_empty() {
-      let bare_sum = if bare.len() == 1 {
-        bare.into_iter().next().unwrap()
-      } else {
-        plus_ast(&bare)?
-      };
-      result.push(conj_wrap(&bare_sum));
+    if let [alone] = bare.as_slice() {
+      result.push(conjugate_one(alone)?);
+    } else if !bare.is_empty() {
+      result.push(conj_wrap(&plus_ast(&bare)?));
     }
     return plus_ast(&result);
   }
@@ -976,7 +1116,16 @@ fn conjugate_one(expr: &Expr) -> Result<Expr, InterpreterError> {
       } else if matches!(arg, Expr::Identifier(n) if n == "I") {
         i_count += 1;
       } else {
-        symbolic_factors.push(arg.clone());
+        // A factor that conjugates by itself moves out as well.
+        let conjugated = conjugate_one(arg)?;
+        if matches!(&conjugated, Expr::FunctionCall { name, args }
+          if name == "Conjugate"
+            && expr_to_string(&args[0]) == expr_to_string(arg))
+        {
+          symbolic_factors.push(arg.clone());
+        } else {
+          real_factors.push(conjugated);
+        }
       }
     }
 
@@ -1051,6 +1200,32 @@ fn conjugate_one(expr: &Expr) -> Result<Expr, InterpreterError> {
     }
   }
 
+  if let Expr::BinaryOp {
+    op: BinaryOperator::Divide,
+    left,
+    right,
+  } = expr
+    && !crate::functions::predicate_ast::is_numeric_q(expr)
+  {
+    let mut factors =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(left);
+    for f in
+      crate::functions::polynomial_ast::collect_multiplicative_factors(right)
+    {
+      factors.push(crate::evaluator::evaluate_expr_to_expr(&pow2(
+        f,
+        Expr::Integer(-1),
+      ))?);
+    }
+    factors.retain(|f| !matches!(f, Expr::Integer(1)));
+    let conjugated = conjugate_one(&call("Times", factors.clone()))?;
+    if factors.len() > 1
+      && !matches!(&conjugated, Expr::FunctionCall { name, .. } if name == "Conjugate")
+    {
+      return Ok(conjugated);
+    }
+  }
+
   // Distribute over List (both Expr::List and FunctionCall "List")
   if let Expr::List(items) = expr {
     let conj_items: Vec<Expr> =
@@ -1110,6 +1285,11 @@ pub fn conjugate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "Conjugate expects exactly 1 argument".into(),
     ));
+  }
+
+  // A number with an uncertainty is real.
+  if super::arithmetic::is_around(&args[0]) {
+    return Ok(args[0].clone());
   }
 
   conjugate_one(&args[0])
@@ -1292,6 +1472,13 @@ pub fn arg_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       )],
     ));
   }
+  if let Some((re, im)) = super::elementary::number_and_numeric_call(&args[0])?
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&call(
+      "ArcTan",
+      vec![re, im],
+    ));
+  }
   // Arg[DirectedInfinity[z]] = Arg[z]
   if let Expr::FunctionCall { name, args: inner } = &args[0]
     && name == "DirectedInfinity"
@@ -1389,20 +1576,37 @@ pub fn arg_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     args: factors,
   } = &args[0]
     && name == "Times"
-    && factors.iter().any(is_strictly_positive_real)
+    && factors
+      .iter()
+      .any(|f| magnitude_to_strip(f, factors).is_some())
     && !factors.iter().all(is_strictly_positive_real)
   {
     let kept: Vec<Expr> = factors
       .iter()
-      .filter(|f| !is_strictly_positive_real(f))
-      .cloned()
+      .filter_map(|f| {
+        magnitude_to_strip(f, factors).unwrap_or_else(|| Some(f.clone()))
+      })
       .collect();
     let remaining = if kept.len() == 1 {
       kept.into_iter().next().unwrap()
     } else {
-      times(kept)
+      crate::evaluator::evaluate_expr_to_expr(&times(kept))?
     };
     return arg_ast(&[remaining]);
+  }
+
+  // A power between -1 and 1 takes no argument past the branch cut:
+  // Arg[s^r] = r Arg[s].
+  if let Some((base, exponent)) =
+    crate::functions::symbolic_sums::as_power(&args[0])
+    && let Some((n, d)) = expr_to_rational(&exponent)
+    && n.abs() < d.abs()
+    && !crate::functions::predicate_ast::is_numeric_q(&base)
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&times2(
+      exponent,
+      call1("Arg", base),
+    ));
   }
 
   // Try exact rational (pure real: integer or rational)
@@ -1522,6 +1726,11 @@ pub fn arg_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // A function of a complex number keeps its argument unresolved.
+  if !arg_is_inexact(&args[0]) && has_function_of_nonreal(&args[0]) {
+    return Ok(unevaluated("Arg", args));
+  }
+
   // Exact symbolic complex with real-valued (possibly surd) parts that the
   // rational extractor above can't see: Arg[z] = ArcTan[Re[z], Im[z]].
   // E.g. Arg[1 + I Sqrt[3]] = ArcTan[1, Sqrt[3]] = Pi/3.
@@ -1530,6 +1739,8 @@ pub fn arg_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::evaluator::evaluate_function_call_ast("Im", &[args[0].clone()]),
   ) && is_real_valued(&re)
     && is_real_valued(&im)
+    && !crate::functions::dsolve_tools::mentions_head(&re, "Re")
+    && !crate::functions::dsolve_tools::mentions_head(&im, "Im")
     && try_eval_to_f64(&im).is_some_and(|v| v != 0.0)
   {
     return crate::evaluator::evaluate_function_call_ast("ArcTan", &[re, im]);
@@ -1546,6 +1757,43 @@ pub fn arg_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   Ok(unevaluated("Arg", args))
+}
+
+/// What is left in the argument of `Arg` of a factor whose size does not
+/// matter there: nothing of a positive number and, next to symbols, `-1` of
+/// a negative one. `None` for a factor that stays.
+#[allow(clippy::option_option)]
+fn magnitude_to_strip(factor: &Expr, all: &[Expr]) -> Option<Option<Expr>> {
+  if is_strictly_positive_real(factor) {
+    return Some(None);
+  }
+  let beside_symbols = all
+    .iter()
+    .any(|f| !crate::functions::predicate_ast::is_numeric_q(f));
+  let negative = match factor {
+    Expr::Real(f) => *f < 0.0,
+    Expr::Integer(n) => *n < -1,
+    _ => expr_to_rational(factor).is_some_and(|(n, d)| (n < 0) == (d > 0)),
+  };
+  (beside_symbols && negative).then_some(Some(Expr::Integer(-1)))
+}
+
+/// Whether some function other than a power is applied to a number that is
+/// not real.
+fn has_function_of_nonreal(e: &Expr) -> bool {
+  let children = crate::syntax::expr_children(e);
+  if let Expr::FunctionCall { name, args } = e
+    && !matches!(
+      name.as_str(),
+      "Plus" | "Times" | "Power" | "Rational" | "Complex" | "Sqrt" | "List"
+    )
+    && args.iter().any(|a| {
+      crate::functions::predicate_ast::is_numeric_q(a) && !is_real_valued(a)
+    })
+  {
+    return true;
+  }
+  children.into_iter().any(has_function_of_nonreal)
 }
 
 /// Helper: create a rational multiple of Pi as an expression.
@@ -1828,7 +2076,7 @@ pub fn rationalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// The exact value of a stored arbitrary-precision digit string, `n/d`
 /// with `d > 0`.
-fn bigfloat_exact_ratio(digits: &str) -> Option<(BigInt, BigInt)> {
+pub(super) fn bigfloat_exact_ratio(digits: &str) -> Option<(BigInt, BigInt)> {
   let (mantissa, exponent) =
     crate::functions::math_ast::numerical::split_compact_digits(digits)
       .unwrap_or((digits, 0));
@@ -2164,6 +2412,12 @@ fn find_rational_smallest_denom(x: f64, tolerance: f64) -> (i64, i64) {
   let sign: i64 = if x < 0.0 { -1 } else { 1 };
   let x = x.abs();
 
+  // Any whole number will do: the one on the side of 0.
+  let whole = x.floor();
+  if whole < i64::MAX as f64 && x - whole < tolerance {
+    return (sign * whole as i64, 1);
+  }
+
   // p0, q0 = p_{n-2}, q_{n-2}; p1, q1 = p_{n-1}, q_{n-1}
   let mut p0: i64 = 0;
   let mut q0: i64 = 1;
@@ -2366,9 +2620,13 @@ pub fn numerator_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::FunctionCall { name, args: targs } if name == "Times" => {
       let mut num_factors: Vec<Expr> = Vec::new();
       for factor in targs {
-        if let Some(neg_exp) = get_negative_power_exponent(factor) {
+        if has_complex_number_exponent(factor) {
+          num_factors.push(factor.clone());
+        } else if let Some(neg_exp) = get_negative_power_exponent(factor) {
           // Power[base, negative] → skip (denominator factor)
           let _ = neg_exp;
+        } else if let Some((above, _)) = split_exponent_sum(factor) {
+          num_factors.push(above);
         } else if let Some((num_part, _)) = split_rational_power(factor) {
           // Sqrt[3/11] contributes Sqrt[3] to the numerator
           if !matches!(num_part, Expr::Integer(1)) {
@@ -2401,8 +2659,12 @@ pub fn numerator_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     other => {
       // A bare negative power (Power[base, -n], e.g. Numerator[x^-2]) is a
       // pure denominator, so its numerator is 1.
-      if get_negative_power_exponent(other).is_some() {
+      if has_complex_number_exponent(other) {
+        Ok(other.clone())
+      } else if get_negative_power_exponent(other).is_some() {
         Ok(Expr::Integer(1))
+      } else if let Some((above, _)) = split_exponent_sum(other) {
+        crate::evaluator::evaluate_expr_to_expr(&above)
       } else if let Some((num_part, _)) = split_rational_power(other) {
         // Numerator[Sqrt[3/11]] → Sqrt[3]
         Ok(num_part)
@@ -2459,6 +2721,9 @@ pub fn denominator_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::FunctionCall { name, args: targs } if name == "Times" => {
       let mut denom_factors: Vec<Expr> = Vec::new();
       for factor in targs {
+        if has_complex_number_exponent(factor) {
+          continue;
+        }
         if let Some((base, neg_exp)) = get_negative_power_exponent(factor) {
           // Power[base, -n] → denominator contributes Power[base, n]
           if matches!(neg_exp, Expr::Integer(1)) {
@@ -2466,6 +2731,8 @@ pub fn denominator_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           } else {
             denom_factors.push(pow2(base, neg_exp));
           }
+        } else if let Some((_, below)) = split_exponent_sum(factor) {
+          denom_factors.push(below);
         } else if let Some((_, den_part)) = split_rational_power(factor) {
           // Sqrt[3/11] contributes Sqrt[11] to the denominator
           if !matches!(den_part, Expr::Integer(1)) {
@@ -2494,12 +2761,16 @@ pub fn denominator_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     other => {
       // A bare negative power (Power[base, -n] not inside a Times, e.g.
       // Denominator[x^-2]) contributes Power[base, n] to the denominator.
-      if let Some((base, pos_exp)) = get_negative_power_exponent(other) {
+      if has_complex_number_exponent(other) {
+        Ok(Expr::Integer(1))
+      } else if let Some((base, pos_exp)) = get_negative_power_exponent(other) {
         if matches!(pos_exp, Expr::Integer(1)) {
           Ok(base)
         } else {
           Ok(pow2(base, pos_exp))
         }
+      } else if let Some((_, below)) = split_exponent_sum(other) {
+        crate::evaluator::evaluate_expr_to_expr(&below)
       } else if let Some((_, den_part)) = split_rational_power(other) {
         // Denominator[Sqrt[3/11]] → Sqrt[11]
         Ok(den_part)
@@ -2508,6 +2779,33 @@ pub fn denominator_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
   }
+}
+
+/// Whether `e` is a power with a complex number as exponent, which has no
+/// sign: `b^(-I)` stands above the fraction bar.
+fn has_complex_number_exponent(e: &Expr) -> bool {
+  crate::functions::symbolic_sums::as_power(e).is_some_and(|(_, exponent)| {
+    try_extract_complex_exact(&exponent).is_some_and(|(_, im)| im.0 != 0)
+  })
+}
+
+/// A power whose exponent is a sum with terms of either sign as what is above
+/// and below the fraction bar: `y^(1 - a)` is `y` over `y^a`.
+pub(crate) fn split_exponent_sum(factor: &Expr) -> Option<(Expr, Expr)> {
+  let (base, exponent) = crate::functions::symbolic_sums::as_power(factor)?;
+  // (With negative terms only, all of it is below.)
+  let terms =
+    crate::functions::polynomial_ast::collect_additive_terms(&exponent);
+  if terms.len() > 1 {
+    let turned: Option<Vec<Expr>> =
+      terms.iter().map(negate_if_negative).collect();
+    if let Some(turned) = turned {
+      return Some((Expr::Integer(1), pow2(base.clone(), plus(turned))));
+    }
+  }
+  crate::functions::polynomial_ast::together::exponent_sum_as_fraction(
+    &base, &exponent,
+  )
 }
 
 /// Match `Trig -> True` (or `Trig :> True`) option.

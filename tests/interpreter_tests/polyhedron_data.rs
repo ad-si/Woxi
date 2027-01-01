@@ -291,15 +291,21 @@ mod polyhedron_data_tests {
     );
   }
 
-  // The new data properties appear in the sorted "Properties" list.
+  // The listed properties are those of wolframscript, also as asked of one
+  // solid; a class as the property asks whether the solid is in it.
   #[test]
-  fn polyhedron_data_properties_include_data_properties() {
-    assert_eq!(
-      interpret(r#"PolyhedronData["Properties"]"#).unwrap(),
-      "{Circumradius, Classes, Dual, EdgeCount, EdgeIndices, Edges, FaceCount, \
-       FaceCountRules, FaceIndices, Faces, Image, Inradius, Insphere, Midradius, Name, NetCoordinates, NetFaceIndices, NetFaces, \
-       NetGraph, NetImage, Skeleton, SkeletonGraph, SkeletonImage, SkeletonRules, SurfaceArea, VertexCoordinates, VertexCount, Volume}"
-    );
+  fn polyhedron_data_properties_and_classes_of_a_solid() {
+    for (code, expected) in [
+      (r#"Length[PolyhedronData["Properties"]]"#, "111"),
+      (
+        r#"PolyhedronData["Cube", "Properties"] === PolyhedronData["Properties"]"#,
+        "True",
+      ),
+      (r#"PolyhedronData["Cube", "Convex"]"#, "True"),
+      (r#"PolyhedronData["Cube", "Johnson"]"#, "False"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
   }
 
   // "Hexahedron" is an alternative name for the cube.
