@@ -3135,29 +3135,7 @@ pub fn dispatch_list_operations(
       {
         return Some(result);
       }
-      // A window that is no whole number reaches back to the elements within
-      // it, from the first position that lies a full window in.
-      let (width, aligned) = match &args[2] {
-        Expr::List(spec) => match &spec[..] {
-          [width] => (width, false),
-          [width, Expr::Identifier(at)]
-            if matches!(at.as_str(), "Left" | "Center" | "Right") =>
-          {
-            (width, true)
-          }
-          _ => (&args[2], false),
-        },
-        width => (width, false),
-      };
-      let size = crate::functions::math_ast::try_eval_to_f64(width);
-      if !matches!(&args[2], Expr::List(_))
-        && size.is_none_or(|w| w <= 0.0)
-        && !matches!(&args[2], Expr::FunctionCall { name, .. }
-          if name == "Quantity")
-      {
-        return Some(Ok(invalid_moving_window(&args[2])));
-      }
-      if matches!(
+      let no_series = matches!(
         &args[1],
         Expr::Identifier(_)
           | Expr::Integer(_)
@@ -3165,7 +3143,36 @@ pub fn dispatch_list_operations(
           | Expr::BigInteger(_)
           | Expr::Constant(_)
           | Expr::String(_)
-      ) {
+      );
+      // A window that is no whole number reaches back to the elements within
+      // it, from the first position that lies a full window in.
+      let (width, aligned) = match &args[2] {
+        Expr::List(spec) => match &spec[..] {
+          [width] => (width, false),
+          [width, Expr::Identifier(at), ..]
+            if matches!(at.as_str(), "Left" | "Center" | "Right") =>
+          {
+            (width, true)
+          }
+          _ if no_series => return Some(Ok(no_time_series(&args[1]))),
+          _ => {
+            crate::emit_message(&crate::syntax::format_message_slots(
+              "MovingMap::bdwndwspc: The window specification {} is invalid.",
+              &[&args[2]],
+            ));
+            return Some(Ok(unevaluated("MovingMap", args)));
+          }
+        },
+        width => (width, false),
+      };
+      let size = crate::functions::math_ast::try_eval_to_f64(width);
+      if size.is_none_or(|w| w <= 0.0)
+        && !matches!(width, Expr::FunctionCall { name, .. }
+          if name == "Quantity")
+      {
+        return Some(Ok(invalid_moving_window(width)));
+      }
+      if no_series {
         return Some(Ok(no_time_series(&args[1])));
       }
       if args.len() == 3
@@ -12379,27 +12386,7 @@ fn no_time_series(data: &Expr) -> Expr {
      object.",
     &[data],
   ));
-  let template = call(
-    "MessageName",
-    vec![id_expr("MovingMap"), str_expr("tsdata")],
-  );
-  let pairs = vec![
-    (
-      str_expr("MessageTemplate"),
-      Expr::RuleDelayed {
-        pattern: Box::new(str_expr("MessageTemplate")),
-        replacement: Box::new(template),
-      },
-    ),
-    (
-      str_expr("MessageParameters"),
-      Expr::List(vec![data.clone()].into()),
-    ),
-  ];
-  call(
-    "Failure",
-    vec![str_expr("TimeSeriesData"), Expr::Association(pairs)],
-  )
+  moving_map_failure("TimeSeriesData", "tsdata", data)
 }
 
 /// `MovingMap::wsizen` and the failure that `MovingMap` returns for it.
@@ -12410,24 +12397,27 @@ fn invalid_moving_window(window: &Expr) -> Expr {
     " is expected to be a positive numeric quantity or a positive integer \
      magnitude quantity with unit \"Events\".",
   ));
-  let text = |s: &str| Expr::String(s.to_string());
-  call(
-    "Failure",
-    vec![
-      text("WindowSizeNumeric"),
-      Expr::Association(vec![
-        (
-          text("MessageTemplate"),
-          crate::syntax::string_to_expr("MovingMap::wsizen")
-            .unwrap_or_else(|_| text("wsizen")),
-        ),
-        (
-          text("MessageParameters"),
-          Expr::List(vec![window.clone()].into()),
-        ),
-      ]),
-    ],
-  )
+  moving_map_failure("WindowSizeNumeric", "wsizen", window)
+}
+
+/// The failure `tag` of `MovingMap` for the message `name` about `value`.
+fn moving_map_failure(tag: &str, name: &str, value: &Expr) -> Expr {
+  let template =
+    call("MessageName", vec![id_expr("MovingMap"), str_expr(name)]);
+  let pairs = vec![
+    (
+      str_expr("MessageTemplate"),
+      Expr::RuleDelayed {
+        pattern: Box::new(str_expr("MessageTemplate")),
+        replacement: Box::new(template),
+      },
+    ),
+    (
+      str_expr("MessageParameters"),
+      Expr::List(vec![value.clone()].into()),
+    ),
+  ];
+  call("Failure", vec![str_expr(tag), Expr::Association(pairs)])
 }
 
 /// The windows `MovingMap[f, items, n, padding]` applies `f` to: one per input

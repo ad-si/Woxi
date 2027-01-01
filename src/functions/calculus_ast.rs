@@ -252,6 +252,23 @@ pub fn d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       None
     }
   }
+  // An option before a variable is taken for one.
+  let is_rule =
+    |a: &Expr| matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. });
+  if let Some(k) = args[1..].iter().position(is_rule)
+    && !args[1 + k..].iter().all(is_rule)
+  {
+    let derived = if k == 0 {
+      args[0].clone()
+    } else {
+      emit_invalid_variable("D", &args[1 + k]);
+      d_ast(&args[..=k])?
+    };
+    emit_invalid_variable("D", &args[1 + k]);
+    let mut rest = vec![derived];
+    rest.extend_from_slice(&args[1 + k..]);
+    return Ok(unevaluated("D", &rest));
+  }
   if args[1..].iter().any(|a| option_name(a).is_some()) {
     let expr = &args[0];
     let unevaluated = || unevaluated("D", args);
@@ -1398,6 +1415,47 @@ fn arctangent_at_vanishing_root(
   at(&replaced).filter(|value| !is_nonfinite_result(value))
 }
 
+/// `f` with `Re`, `Im`, `Conjugate` and `Arg` of the real variable `var`
+/// replaced by what they are. `None` without any.
+fn parts_on_real_axis(f: &Expr, var: &str) -> Option<Expr> {
+  fn replaced(e: &Expr, var: &str, found: &std::cell::Cell<bool>) -> Expr {
+    if let Expr::FunctionCall { name, args } = e
+      && let [x @ Expr::Identifier(v)] = &args[..]
+      && v == var
+    {
+      let value = match name.as_str() {
+        "Re" | "Conjugate" => Some(x.clone()),
+        "Im" => Some(Expr::Integer(0)),
+        "Arg" => Some(call(
+          "Piecewise",
+          vec![
+            Expr::List(
+              vec![Expr::List(
+                vec![
+                  id_expr("Pi"),
+                  call("Less", vec![x.clone(), Expr::Integer(0)]),
+                ]
+                .into(),
+              )]
+              .into(),
+            ),
+            Expr::Integer(0),
+          ],
+        )),
+        _ => None,
+      };
+      if let Some(value) = value {
+        found.set(true);
+        return value;
+      }
+    }
+    crate::syntax::map_children(e, &|c| replaced(c, var, found))
+  }
+  let found = std::cell::Cell::new(false);
+  let real = replaced(f, var, &found);
+  found.get().then_some(real)
+}
+
 /// An integration spec no variable can be read from: a number, string or
 /// numeric expression (`Pi`, `Sin[2]`), an arithmetic combination (`2 x`,
 /// `x + y`, `x^2`), a list of fewer than three elements (`{x, 1}`), or a
@@ -1443,7 +1501,11 @@ fn invalid_integration_spec(spec: &Expr) -> bool {
     Expr::List(items) => {
       matches!(&items[0], Expr::List(_)) || bad_variable(&items[0])
     }
-    _ => bad_variable(spec) || is_infinity(spec),
+    _ => {
+      bad_variable(spec)
+        || is_infinity(spec)
+        || matches!(spec, Expr::Identifier(s) if s == "ComplexInfinity")
+    }
   }
 }
 
@@ -3183,6 +3245,25 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       crate::syntax::MessagePiece::Text(".".to_string()),
     ]));
     return Ok(unevaluated("Integrate", args));
+  }
+
+  // On the real axis the variable is its own real part and conjugate.
+  if let [f, Expr::List(spec)] = args
+    && let [Expr::Identifier(var), from, to] = &spec[..]
+    && [from, to].into_iter().all(|e| {
+      is_infinity(e)
+        || is_negative_infinity(e)
+        || crate::functions::math_ast::try_eval_to_f64(e).is_some()
+    })
+    && let Some(real) = parts_on_real_axis(f, var)
+  {
+    return crate::evaluator::evaluate_function_call_ast(
+      "Integrate",
+      &[
+        crate::evaluator::evaluate_expr_to_expr(&real)?,
+        args[1].clone(),
+      ],
+    );
   }
 
   if let Some(result) = integrate_parameter_switch(args) {
@@ -9407,6 +9488,34 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
         }
         // Handle Rational[n, d] as constant
         "Rational" if args.len() == 2 => Ok(Expr::Integer(0)),
+        // An integral over something that is no variable, `Integrate[f, x,
+        // 3]`: the derivative takes `x` away, or goes inside.
+        "Integrate"
+          if args.len() > 1
+            && !args[1..].iter().any(crate::syntax::is_rule_expr)
+            && args[1..].iter().any(invalid_integration_spec) =>
+        {
+          let specs = &args[1..];
+          let own =
+            |s: &Expr| matches!(s, Expr::Identifier(name) if name == var);
+          let mut inner = args.to_vec();
+          if let Some(k) = specs.iter().position(own) {
+            inner.remove(1 + k);
+          } else if specs.iter().all(|s| is_constant_wrt(s, var)) {
+            inner[0] = differentiate(&args[0], var)?;
+            if matches!(inner[0], Expr::Integer(0)) {
+              return Ok(Expr::Integer(0));
+            }
+          } else if specs.iter().any(|s| {
+            matches!(s, Expr::List(items)
+              if items.len() > 2 && items.first().is_some_and(own))
+          }) {
+            return Ok(Expr::Integer(0));
+          } else {
+            return Ok(unevaluated("D", &[expr.clone(), id_expr(var)]));
+          }
+          crate::evaluator::evaluate_function_call_ast("Integrate", &inner)
+        }
         // Handle Integrate[f, {t, a, b}] via Leibniz integral rule
         "Integrate" if args.len() == 2 => {
           if let Expr::List(spec) = &args[1]

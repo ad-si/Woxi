@@ -10812,18 +10812,22 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     for r in 0..m {
       for c in 0..n {
         let from = r * n + c + 1; // 1-indexed
-        for &(dr, dc) in &knight_moves {
-          let nr = r as i32 + dr;
-          let nc = c as i32 + dc;
-          if nr >= 0 && nr < m as i32 && nc >= 0 && nc < n as i32 {
-            let to = nr as usize * n + nc as usize + 1;
-            if from < to {
-              let edge =
-                vec![Expr::Integer(from as i128), Expr::Integer(to as i128)];
-              edges.push(call("UndirectedEdge", edge));
-            }
-          }
-        }
+        let mut reached: Vec<usize> = knight_moves
+          .iter()
+          .map(|&(dr, dc)| (r as i32 + dr, c as i32 + dc))
+          .filter(|&(nr, nc)| {
+            nr >= 0 && nr < m as i32 && nc >= 0 && nc < n as i32
+          })
+          .map(|(nr, nc)| nr as usize * n + nc as usize + 1)
+          .filter(|&to| from < to)
+          .collect();
+        reached.sort_unstable();
+        edges.extend(reached.into_iter().map(|to| {
+          call(
+            "UndirectedEdge",
+            vec![Expr::Integer(from as i128), Expr::Integer(to as i128)],
+          )
+        }));
       }
     }
     return Ok(graph_with_layout(

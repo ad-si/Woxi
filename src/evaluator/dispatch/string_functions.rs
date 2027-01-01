@@ -215,7 +215,16 @@ fn dispatch_resolved(
           vec![args[0].clone(), id_expr(form), id_expr("HoldComplete")];
         return Some(crate::functions::string_ast::to_expression_ast(&te_args));
       }
-      return Some(Ok(unevaluated("MakeExpression", args)));
+      // A number or symbol stands for itself; anything else is no box.
+      return Some(Ok(match &args[0] {
+        Expr::Identifier(_)
+        | Expr::Constant(_)
+        | Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..) => call1("HoldComplete", args[0].clone()),
+        other => call1("ErrorBox", call1("ErrorBox", other.clone())),
+      }));
     }
     "StringPadLeft" if !args.is_empty() && args.len() <= 3 => {
       return Some(crate::functions::string_ast::string_pad_left_ast(args));

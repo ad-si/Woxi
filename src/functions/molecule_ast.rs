@@ -1232,6 +1232,7 @@ pub fn atom_count_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if args.len() == 2
     && let Expr::String(elem) = &args[1]
+    && is_element_abbreviation(elem)
     && let Some(list) = molecule_property_from_expr(&args[0], "AtomList")
     && let Expr::List(atoms) = &list
   {
@@ -1246,7 +1247,71 @@ pub fn atom_count_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .count();
     return Ok(Expr::Integer(count as i128));
   }
+  if let [molecule, pattern] = args
+    && let Some(Expr::List(atoms)) =
+      molecule_property_from_expr(molecule, "AtomList").as_ref()
+  {
+    if matches!(pattern, Expr::FunctionCall { name, .. } if name == "Atom") {
+      let mut count = 0;
+      for atom in atoms {
+        if matches(atom, pattern)? {
+          count += 1;
+        }
+      }
+      return Ok(Expr::Integer(count));
+    }
+    if !matches!(pattern, Expr::Rule { .. }) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "AtomCount::atmpat: Argument {} is not a valid atom pattern.",
+        &[pattern],
+      ));
+    }
+  }
   Ok(unevaluated("AtomCount", args))
+}
+
+fn matches(e: &Expr, pattern: &Expr) -> Result<bool, InterpreterError> {
+  let found = crate::evaluator::evaluate_function_call_ast(
+    "MatchQ",
+    &[e.clone(), pattern.clone()],
+  )?;
+  Ok(matches!(found, Expr::Identifier(ref b) if b == "True"))
+}
+
+/// Whether the bond `Bond[{i, j}, type]` between two of `atoms` fits a
+/// pattern such as `Bond[{"C", "H"}]`, its ends in either order.
+fn bond_matches(
+  bond: &Expr,
+  atoms: &[Expr],
+  pattern: &Expr,
+) -> Result<bool, InterpreterError> {
+  let Expr::FunctionCall { name, args } = pattern else {
+    return matches(bond, pattern);
+  };
+  let Expr::FunctionCall { args: own, .. } = bond else {
+    return Ok(false);
+  };
+  let (true, [ends, kind @ ..], [Expr::List(indices), own_kind, ..]) =
+    (name == "Bond", &args[..], &own[..])
+  else {
+    return matches(bond, pattern);
+  };
+  if let [kind] = kind
+    && !matches(own_kind, kind)?
+  {
+    return Ok(false);
+  }
+  let element = |i: &Expr| match i {
+    Expr::Integer(i) => match atoms.get(usize::try_from(*i - 1).ok()?)? {
+      Expr::FunctionCall { args, .. } => args.first().cloned(),
+      _ => None,
+    },
+    _ => None,
+  };
+  let mut elements: Vec<Expr> = indices.iter().filter_map(element).collect();
+  let forward = Expr::List(elements.clone().into());
+  elements.reverse();
+  Ok(matches(&forward, ends)? || matches(&Expr::List(elements.into()), ends)?)
 }
 
 /// BondCount[mol] — total number of bonds; BondCount[mol, "Type"] — number of
@@ -1272,6 +1337,20 @@ pub fn bond_count_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       })
       .count();
     return Ok(Expr::Integer(count as i128));
+  }
+  if let [molecule, pattern] = args
+    && let (Some(Expr::List(bonds)), Some(Expr::List(atoms))) = (
+      molecule_property_from_expr(molecule, "BondList").as_ref(),
+      molecule_property_from_expr(molecule, "AtomList").as_ref(),
+    )
+  {
+    let mut count = 0;
+    for bond in bonds {
+      if bond_matches(bond, atoms, pattern)? {
+        count += 1;
+      }
+    }
+    return Ok(Expr::Integer(count));
   }
   Ok(unevaluated("BondCount", args))
 }

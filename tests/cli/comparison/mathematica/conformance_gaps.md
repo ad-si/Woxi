@@ -18136,3 +18136,28 @@ Found with seed 1148:
   `EventSeries` with times that are no numbers have `::numdate` and `::tsconv`.
 - `SeriesCoefficient[Limit[Sin[x], {x, 0, 10}], {x, 12, 2}]` stays.
 - `Series[x Cos[x, 1], {x, 0, 2}]` leaves the wrong call in front.
+
+Found with seed 1149:
+
+- `Solve` of transcendental systems does not report `Solve::incnst` and
+  `Solve::ifun`: `Solve[{t == p^I, p == 3}, {t, p}]`.
+- `InverseLaplaceTransform[1/Sqrt[s^3 + 1], s, 2]` is a
+  `HypergeometricPFQ` in Wolfram, and a transform without closed form is
+  computed numerically at a machine number.
+- `Integrate` over a range with symbolic or complex ends, or of `Re` and
+  `Im` of more than the variable, stays: `Integrate[Re[x], {x, 0, a}]` is
+  `(a*Re[a])/2`, `Integrate[Re[x y], {x, 0, 1}]` is `Re[y]/2`.
+- `D[x DiracDelta[x - 5], {x, a}]` is
+  `5*Derivative[a][DiracDelta][-5 + x]`.
+- `D[Integrate[f[x], {x, 0, 1}, x], x]` is 0, and the derivative of an
+  integral over several invalid specifications nests one `Integrate` per
+  specification.
+- `AsymptoticLessEqual[0, 3, x -> Infinity]` also reports `Divide::infy`.
+- `HilbertCurve` of orders 20 to 31 reports `General::nomem`.
+- `FunctionRange[a x^2, x, y]` with a symbolic coefficient stays.
+- `CellularAutomaton[<|"RuleNumber" -> 30, "Dimension" -> 2|>, …]` stays.
+- `HazardFunction` of an `EmpiricalDistribution` at a symbol stays.
+- `PolyhedronData["Cube", "Volume", "Description"]` is `"volume"`.
+- `NumberForm` of a `BaseForm` with a `NumberFormat` stays.
+- A complex machine number to a huge power does not report
+  `General::munfl`.

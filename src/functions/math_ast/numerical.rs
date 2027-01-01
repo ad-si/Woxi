@@ -319,6 +319,13 @@ pub(crate) const MACHINE_OVERFLOW_PRECISION: f64 =
 
 /// Recursively convert an expression to numeric (Real) form
 pub fn n_eval(expr: &Expr) -> Result<Expr, InterpreterError> {
+  // The positions of a part stay exact.
+  if let Expr::Part { expr: inner, index } = expr {
+    return crate::evaluator::evaluate_expr_to_expr(&Expr::Part {
+      expr: Box::new(part_base(inner, n_eval)?),
+      index: index.clone(),
+    });
+  }
   let value = n_eval_machine(expr)?;
   // An exact quantity whose parts overflow a machine number (a solution
   // formula with `Sqrt[10^400]` inside) is evaluated at higher precision.
@@ -329,6 +336,21 @@ pub fn n_eval(expr: &Expr) -> Result<Expr, InterpreterError> {
     return Ok(beyond);
   }
   Ok(value)
+}
+
+/// What `expr[[i, j, …]]`, stored as nested parts, is taken from, with `n`
+/// applied to it.
+fn part_base(
+  expr: &Expr,
+  n: impl Fn(&Expr) -> Result<Expr, InterpreterError>,
+) -> Result<Expr, InterpreterError> {
+  match expr {
+    Expr::Part { expr, index } => Ok(Expr::Part {
+      expr: Box::new(part_base(expr, n)?),
+      index: index.clone(),
+    }),
+    _ => n(expr),
+  }
 }
 
 /// `N` of a `SparseArray[Automatic, dims, background, {1, {rowptr, cols},
@@ -3515,6 +3537,12 @@ pub fn n_eval_arbitrary(
       .map(|e| n_eval_arbitrary(e, precision))
       .collect();
     return Ok(Expr::List(results?.into()));
+  }
+  if let Expr::Part { expr: inner, index } = expr {
+    return crate::evaluator::evaluate_expr_to_expr(&Expr::Part {
+      expr: Box::new(part_base(inner, |e| n_eval_arbitrary(e, precision))?),
+      index: index.clone(),
+    });
   }
 
   // Floor of the precision tag is what bit/digit budgets are sized

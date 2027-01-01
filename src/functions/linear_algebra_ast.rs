@@ -16924,6 +16924,33 @@ pub fn fitted_model_normal(
 /// positive-definite matrix `A`, returning the upper-triangular `U` such
 /// that `A == ConjugateTranspose[U].U`. Works symbolically over exact
 /// numbers (radicals kept as `Sqrt[...]`) and numerically over reals.
+/// The matrix of machine numbers `matrix` is: with one complex entry all
+/// are complex, `1. + 0. I`.
+fn machine_matrix(matrix: &[Vec<Expr>]) -> Result<Expr, InterpreterError> {
+  let complex = matrix
+    .iter()
+    .flatten()
+    .any(crate::functions::math_ast::has_nonreal_numeric_value);
+  let entry = |e: &Expr| {
+    let value = crate::functions::math_ast::n_eval(e)?;
+    Ok(match value {
+      Expr::Real(x) if complex => {
+        crate::functions::math_ast::machine_complex_expr(x, 0.0)
+      }
+      value => value,
+    })
+  };
+  let rows = matrix
+    .iter()
+    .map(|row| {
+      let row: Result<Vec<Expr>, InterpreterError> =
+        row.iter().map(entry).collect();
+      Ok(Expr::List(row?.into()))
+    })
+    .collect::<Result<Vec<Expr>, InterpreterError>>()?;
+  Ok(Expr::List(rows.into()))
+}
+
 pub fn cholesky_decomposition_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -17032,16 +17059,27 @@ pub fn cholesky_decomposition_ast(
   for i in 0..n {
     for j in 0..i {
       let (a, b) = (&matrix[i][j], &matrix[j][i]);
-      if !crate::evaluator::expr_equal(a, b)
+      let nonreal = crate::functions::math_ast::has_nonreal_numeric_value;
+      if (nonreal(a) || !crate::evaluator::expr_equal(a, b))
         && !crate::evaluator::expr_equal(a, &conj(b)?)
         && !matches!(
           (try_eval_to_f64(a), try_eval_to_f64(b)),
           (Some(x), Some(y)) if (x - y).abs() <= 1e-12 * x.abs().max(y.abs())
         )
       {
+        // (With a machine number among the entries all are shown as such.)
+        let numeric = matrix
+          .iter()
+          .flatten()
+          .all(crate::functions::predicate_ast::is_numeric_q);
+        let shown = if numeric && crate::syntax::contains_inexact(&args[0]) {
+          machine_matrix(&matrix)?
+        } else {
+          args[0].clone()
+        };
         crate::emit_message(&crate::syntax::format_message_with_expr(
           "CholeskyDecomposition::herm: The matrix ",
-          &args[0],
+          &shown,
           " is not Hermitian or real and symmetric.",
         ));
         return Ok(unevaluated());
@@ -17095,10 +17133,22 @@ pub fn cholesky_decomposition_ast(
     }
   }
 
-  let rows: Vec<Vec<Expr>> = u
+  let mut rows: Vec<Vec<Expr>> = u
     .iter()
     .map(|row| row.iter().map(simplify_radical_factor).collect())
     .collect();
+  if is_real
+    && rows
+      .iter()
+      .flatten()
+      .any(crate::functions::math_ast::has_nonreal_numeric_value)
+  {
+    for entry in rows.iter_mut().flatten() {
+      if let Expr::Real(x) = *entry {
+        *entry = crate::functions::math_ast::machine_complex_expr(x, 0.0);
+      }
+    }
+  }
   Ok(match target {
     CholeskyTarget::Dense => Expr::List(
       rows

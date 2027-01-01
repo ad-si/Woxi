@@ -21495,6 +21495,27 @@ pub(crate) fn number_form_family_to_string(
   let spec = positional.get(1).copied();
   let opts = number_form_options(head, inner);
 
+  // `Infinity` keeps every digit there is.
+  let all_digits = Expr::Integer(match value {
+    Expr::Real(_) => 16,
+    _ => 1000,
+  });
+  let spec = match spec {
+    Some(Expr::Identifier(s))
+      if s == "Infinity"
+        && matches!(
+          value,
+          Expr::Integer(_)
+            | Expr::BigInteger(_)
+            | Expr::Real(_)
+            | Expr::BigFloat(..)
+        ) =>
+    {
+      Some(&all_digits)
+    }
+    spec => spec,
+  };
+
   // A list renders element-wise; `list_form_2d_string` lifts a 2D exponent
   // line above the whole list rather than breaking it mid-element.
   if let Expr::List(_) = value {
@@ -21519,7 +21540,6 @@ pub(crate) fn number_form_family_to_string(
     // With unlimited precision (`NumberForm[BaseForm[x, b], Infinity]`) every
     // base-b digit is shown, which is exactly the plain `BaseForm` rendering.
     if head == "NumberForm"
-      && matches!(spec, Some(Expr::Identifier(s)) if s == "Infinity")
       && let Ok(Expr::String(ref rendered)) =
         to_string_ast(std::slice::from_ref(value))
     {
@@ -21695,7 +21715,9 @@ pub(crate) fn with_valid_digit_spec(
   let (usable, reported) = match &inner[at] {
     Expr::Integer(n) if *n > 0 => return None,
     Expr::Integer(_) => (None, false),
-    Expr::Identifier(s) if matches!(s.as_str(), "Automatic" | "Infinity") => {
+    Expr::Identifier(s)
+      if s == "Automatic" || s == "Infinity" && head != "PaddedForm" =>
+    {
       return None;
     }
     Expr::List(items) => match &items[..] {
@@ -21775,6 +21797,11 @@ fn exponent_form_to_string(head: &str, inner: &[Expr]) -> Option<String> {
     return None;
   }
   let spec = positional.get(1).copied();
+  let all_digits = Expr::Integer(16);
+  let spec = match spec {
+    Some(Expr::Identifier(s)) if s == "Infinity" => Some(&all_digits),
+    spec => spec,
+  };
   if !matches!(spec, None | Some(Expr::Integer(_) | Expr::List(_))) {
     return None;
   }
@@ -21932,6 +21959,7 @@ fn padded_base_form_digits(
   }
   let n = match spec {
     Expr::Integer(n) if *n >= 0 => *n,
+    Expr::Identifier(s) if s == "Infinity" => 0,
     Expr::List(parts) if parts.len() == 2 => match &parts[0] {
       Expr::Integer(n) if *n >= 0 => *n,
       _ => return None,

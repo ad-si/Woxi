@@ -2,11 +2,13 @@ use super::*;
 
 /// Create a Failure expression for Tabular/ToTabular errors.
 /// Says that `data` is no list of rows.
-fn report_no_rows(data: &Expr) {
+fn report_no_rows(head: &str, data: &Expr) {
   crate::emit_message(&crate::syntax::format_message_slots(
-    "ToTabular::rlist: Data {} cannot be converted to a Tabular object since \
-     is it not a list of rows that are all associations or lists of the same \
-     length.",
+    &format!(
+      "{head}::rlist: Data {{}} cannot be converted to a Tabular object since \
+       is it not a list of rows that are all associations or lists of the \
+       same length."
+    ),
     &[data],
   ));
 }
@@ -145,6 +147,7 @@ pub fn tabular_ast(args: &[Expr]) -> Expr {
 
     // Tabular[<|key1 -> val, ...|>] — not supported directly, return Failure
     Expr::Association(_) => {
+      report_no_rows("Tabular", &args[0]);
       make_tabular_failure("TabularRowList", "Tabular", "rlist", &args[0])
     }
 
@@ -289,7 +292,7 @@ pub fn to_tabular_ast(args: &[Expr]) -> Expr {
       && !items.is_empty()
       && items.iter().all(|item| matches!(item, Expr::Rule { .. }))
     {
-      report_no_rows(&args[0]);
+      report_no_rows("ToTabular", &args[0]);
       return make_tabular_failure(
         "TabularRowList",
         "ToTabular",
@@ -305,7 +308,7 @@ pub fn to_tabular_ast(args: &[Expr]) -> Expr {
               if a.len() != b.len())
           }) =>
       {
-        report_no_rows(&args[0]);
+        report_no_rows("ToTabular", &args[0]);
       }
       Expr::Integer(_)
       | Expr::Real(_)

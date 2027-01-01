@@ -268,7 +268,32 @@ pub fn function_range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Ok(true_expr())
       }
     }
-    _ => Ok(unevaluated(args)),
+    // One of odd degree takes every value, and one of even degree those on
+    // one side of its extreme value.
+    k if k % 2 == 1 => Ok(true_expr()),
+    k => {
+      let least = coeffs[k].0 > 0;
+      let constant =
+        crate::functions::math_ast::make_rational(coeffs[0].0, coeffs[0].1);
+      let extreme = crate::evaluator::evaluate_function_call_ast(
+        if least { "MinValue" } else { "MaxValue" },
+        &[minus2(f.clone(), constant.clone()), id_expr(&x_var)],
+      )?;
+      // (One fraction next to the constant term.)
+      let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e);
+      let fraction = eval(call1("Together", call1("Expand", extreme)))?;
+      let extreme = eval(plus2(
+        constant,
+        div2(
+          call1("Expand", call1("Numerator", fraction.clone())),
+          call1("Denominator", fraction),
+        ),
+      ))?;
+      if crate::functions::math_ast::try_eval_to_f64(&extreme).is_none() {
+        return Ok(unevaluated(args));
+      }
+      Ok(if least { y_ge(extreme) } else { y_le(extreme) })
+    }
   }
 }
 

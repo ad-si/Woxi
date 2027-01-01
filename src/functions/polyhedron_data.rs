@@ -2156,6 +2156,21 @@ pub fn polyhedron_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => {}
   }
+  if let [_, Expr::String(property), Expr::String(annotation)] = args
+    && !matches!(
+      (property.as_str(), annotation.as_str()),
+      ("Dual", "Name")
+        | ("Faces", "FaceIndices" | "GraphicsComplex" | "Polygon")
+        | ("Edges", "EdgeIndices" | "GraphicsComplex" | "Line")
+        | (_, "Description")
+    )
+  {
+    crate::emit_message(
+      "PolyhedronData::notdef: Arguments provided do not correspond to a \
+       valid PolyhedronData syntax.",
+    );
+    return unevaluated();
+  }
   match args.len() {
     1 => polyhedron_graphics(info),
     2 => {

@@ -1246,23 +1246,62 @@ pub fn dispatch_evaluation_control(
           pattern,
           replacement,
         } = &args[1]
-        && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Method")
-        && let Expr::String(method) = replacement.as_ref()
-        && matches!(
-          method.as_str(),
-          "TrialEvaluation" | "SymbolDefinitionsPresent"
-        ) =>
+        && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Method") =>
     {
-      if method == "SymbolDefinitionsPresent" {
-        return dispatch_evaluation_control("ValueQ", &args[..1]);
+      let method = match replacement.as_ref() {
+        Expr::Identifier(s) if s == "Automatic" => "SymbolDefinitionsPresent",
+        Expr::String(s) => s.as_str(),
+        _ => "",
+      };
+      match method {
+        "SymbolDefinitionsPresent" => {
+          return dispatch_evaluation_control("ValueQ", &args[..1]);
+        }
+        "TrialEvaluation" | "Legacy" => {}
+        // (Only a symbol has a value of its own.)
+        "OwnValuesPresent" => {
+          return match &args[0] {
+            Expr::Identifier(_) => {
+              dispatch_evaluation_control("ValueQ", &args[..1])
+            }
+            _ => Some(Ok(bool_expr(false))),
+          };
+        }
+        "TrialReplacement"
+          if !matches!(
+            args[0],
+            Expr::Integer(_) | Expr::Real(_) | Expr::String(_)
+          ) =>
+        {
+          return Some(Ok(bool_expr(false)));
+        }
+        _ => {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "ValueQ::bdmtd: The value of the option {} is not Automatic, \
+             \"SymbolDefinitionsPresent\", \"OwnValuesPresent\", \
+             \"TrialEvaluation\", \"TrialReplacement\" or \"Legacy\".",
+            &[&args[1]],
+          ));
+          return Some(Ok(unevaluated("ValueQ", args)));
+        }
       }
-      let evaluated = match evaluate_expr_to_expr(&args[0]) {
+      let evaluated = match crate::quietly(|| evaluate_expr_to_expr(&args[0])) {
         Ok(v) => v,
         Err(e) => return Some(Err(e)),
       };
       return Some(Ok(bool_expr(
         !crate::evaluator::pattern_matching::expr_equal(&args[0], &evaluated),
       )));
+    }
+    "ValueQ"
+      if args.len() == 2
+        && let Expr::Rule { pattern, .. } = &args[1]
+        && let Expr::Identifier(option) = pattern.as_ref() =>
+    {
+      crate::emit_message(&format!(
+        "OptionValue::nodef: Unknown option {option} for ValueQ."
+      ));
+      return dispatch_evaluation_control("ValueQ", &args[..1]);
     }
     "ValueQ" if args.len() == 1 => {
       return Some(Ok(bool_expr(has_definition(&args[0]))));

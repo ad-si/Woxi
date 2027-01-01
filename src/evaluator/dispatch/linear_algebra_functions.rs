@@ -2767,6 +2767,22 @@ pub fn dispatch_linear_algebra_functions(
     // cos = (u.v)/(|u||v|), sin = (ux vy - uy vx)/(|u||v|). Higher-dimensional
     // vector pairs are left unevaluated rather than mishandled as an angle.
     "RotationMatrix"
+      if let [Expr::List(pair)] = args
+        && let [u @ Expr::List(us), v @ Expr::List(vs)] = &pair[..]
+        && us.len() == vs.len()
+        && us.len() > 1
+        && us
+          .iter()
+          .chain(vs)
+          .all(crate::functions::predicate_ast::is_numeric_q)
+        && us
+          .iter()
+          .chain(vs)
+          .any(crate::functions::math_ast::has_nonreal_numeric_value) =>
+    {
+      return Some(unitary_rotation(u, v));
+    }
+    "RotationMatrix"
       if args.len() == 1
         && matches!(&args[0], Expr::List(p)
           if p.len() == 2 && p.iter().all(|e| matches!(e, Expr::List(_)))) =>
@@ -6336,6 +6352,71 @@ fn rotation_transform_3d_axis(
     "TransformationFunction",
     Expr::List(rows.into()),
   )))
+}
+
+/// The special unitary matrix that takes the direction of the vector `u` to
+/// that of `v`, at least one of them complex, within the plane they span.
+fn unitary_rotation(u: &Expr, v: &Expr) -> Result<Expr, InterpreterError> {
+  let eval = |e: Expr| evaluate_expr_to_expr(&e);
+  let conjugate = |e: &Expr| call1("Conjugate", e.clone());
+  let n = match u {
+    Expr::List(items) => items.len(),
+    _ => 0,
+  };
+  let e1 = eval(call1("Normalize", u.clone()))?;
+  let to = eval(call1("Normalize", v.clone()))?;
+  let along = eval(call("Dot", vec![conjugate(&e1), to.clone()]))?;
+  let rest = eval(call1(
+    "Together",
+    call("Subtract", vec![to, times2(along.clone(), e1.clone())]),
+  ))?;
+  let across = eval(call1("Norm", rest.clone()))?;
+  let is_zero = crate::functions::math_ast::try_eval_to_f64(&across)
+    .is_some_and(|x| x.abs() < 1e-14);
+  let (e2, across) = if is_zero {
+    if n > 2 && !crate::evaluator::expr_equal(u, v) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "RotationMatrix::spln: Vectors {} and {} do not define a plane.",
+        &[u, v],
+      ));
+    }
+    let row = Expr::List(vec![conjugate(&e1)].into());
+    let Expr::List(ref basis) = eval(call1("NullSpace", row))? else {
+      return Ok(unevaluated(
+        "RotationMatrix",
+        &[Expr::List(vec![u.clone(), v.clone()].into())],
+      ));
+    };
+    let Some(first) = basis.first() else {
+      return Ok(Expr::List(vec![Expr::List(vec![along].into())].into()));
+    };
+    (eval(call1("Normalize", first.clone()))?, Expr::Integer(0))
+  } else {
+    (eval(call1("Normalize", rest))?, across)
+  };
+  let outer = |a: &Expr, b: &Expr| {
+    call("Outer", vec![id_expr("Times"), a.clone(), conjugate(b)])
+  };
+  let less_one = |e: Expr| plus(vec![e, Expr::Integer(-1)]);
+  let matrix = plus(vec![
+    call1("IdentityMatrix", Expr::Integer(n as i128)),
+    times2(less_one(along.clone()), outer(&e1, &e1)),
+    times2(across.clone(), outer(&e2, &e1)),
+    times2(neg(across), outer(&e1, &e2)),
+    times2(less_one(conjugate(&along)), outer(&e2, &e2)),
+  ]);
+  let matrix = eval(matrix)?;
+  if crate::syntax::contains_inexact(&matrix) {
+    return Ok(matrix);
+  }
+  eval(call(
+    "Map",
+    vec![
+      id_expr("Simplify"),
+      matrix,
+      Expr::List(vec![Expr::Integer(2)].into()),
+    ],
+  ))
 }
 
 /// Rotation matrix by `theta` in the plane spanned by vectors `u` and `v`.

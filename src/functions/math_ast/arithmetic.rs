@@ -18143,6 +18143,30 @@ fn try_power_overflow(base: &Expr, exp: &Expr) -> Option<Expr> {
   if !(magnitude.abs() > limit) {
     return None;
   }
+  // A machine number this small is 0.
+  if magnitude < 0.0
+    && matches!((base, exp), (Expr::Real(_), _) | (_, Expr::Real(_)))
+    && !matches!(base, Expr::BigFloat(..))
+    && !matches!(exp, Expr::BigFloat(..))
+  {
+    super::trigonometric::emit_machine_underflow(&pow(
+      base.clone(),
+      exp.clone(),
+    ));
+    return Some(Expr::Real(0.0));
+  }
+  // The numerator and the denominator of a fraction overflow apart.
+  if let Expr::FunctionCall { name, args } = base
+    && name == "Rational"
+    && let Some(Expr::Integer(numerator)) = args.first()
+    && numerator.unsigned_abs() > 1
+    && !inexact(exp)
+    && e.abs() * (numerator.unsigned_abs() as f64).log10() > limit
+  {
+    crate::emit_message("General::ovfl: Overflow occurred in computation.");
+    crate::emit_message("General::ovfl: Overflow occurred in computation.");
+    return Some(call0("Overflow"));
+  }
   let (head, message) = if magnitude > 0.0 {
     (
       "Overflow",
@@ -18151,7 +18175,12 @@ fn try_power_overflow(base: &Expr, exp: &Expr) -> Option<Expr> {
   } else {
     (
       "Underflow",
-      "General::unfl: Underflow occurred in computation.",
+      // (An exact power overflows in its denominator.)
+      if inexact(base) || inexact(exp) {
+        "General::unfl: Underflow occurred in computation."
+      } else {
+        "General::ovfl: Overflow occurred in computation."
+      },
     )
   };
   crate::emit_message(message);

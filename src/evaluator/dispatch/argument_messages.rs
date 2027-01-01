@@ -1697,6 +1697,30 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         )
       })
     }
+    ("FindFit" | "NonlinearModelFit", [_, _, Expr::List(_), var, ..])
+      if matches!(var, Expr::BinaryOp { .. } | Expr::UnaryOp { .. })
+        || matches!(var, Expr::FunctionCall { name, .. }
+        if matches!(name.as_str(), "Plus" | "Times" | "Power")) =>
+    {
+      Some(format_message_slots(
+        "General::ivar: {} is not a valid variable.",
+        &[var],
+      ))
+    }
+    ("FindFit" | "NonlinearModelFit", [_, _, Expr::List(parameters), ..])
+      if let Some(bad) = parameters.iter().find(|p| {
+        matches!(
+          p,
+          Expr::BinaryOp { .. } | Expr::UnaryOp { .. } | Expr::Integer(_)
+        ) || matches!(p, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Plus" | "Times" | "Power"))
+      }) =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::ivar: {{}} is not a valid variable."),
+        &[bad],
+      ))
+    }
     (
       "LinearModelFit" | "NonlinearModelFit",
       [data @ Expr::List(points), ..],

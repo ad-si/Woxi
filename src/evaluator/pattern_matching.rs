@@ -5592,6 +5592,14 @@ fn canonicalize_pattern(pattern: &Expr) -> Expr {
     }
     // Optional[p] / Optional[p, default] over a simple blank pattern.
     Expr::FunctionCall { name, args }
+      if name == "Optional"
+        && args.len() == 2
+        && !contains_pattern(&args[0]) =>
+    {
+      // (Without a pattern in it there is nothing to leave out.)
+      canonicalize_pattern(&args[0])
+    }
+    Expr::FunctionCall { name, args }
       if name == "Optional" && (args.len() == 1 || args.len() == 2) =>
     {
       let default = args.get(1).map(|d| Box::new(canonicalize_pattern(d)));

@@ -90829,7 +90829,7 @@ fn hilbert_points(n: u32, d: u32) -> impl Iterator<Item = Vec<i128>> {
 /// HilbertCurve[n, d] is the curve in d dimensions.
 pub fn hilbert_curve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("HilbertCurve", args));
-  let Some(n) = curve_order("HilbertCurve", args, 10) else {
+  let Some(n) = curve_order("HilbertCurve", args, i64::MAX as i128) else {
     return unevaluated();
   };
   // The dimension, 2 unless given.
@@ -90864,6 +90864,12 @@ pub fn hilbert_curve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "HilbertCurve::inv: The argument {} in {} is not a valid parameter.",
       &[option, &call("HilbertCurve", args.to_vec())],
     ));
+    return unevaluated();
+  }
+  if n.saturating_mul(i128::from(dimension)) >= 64 {
+    crate::emit_message(
+      "HilbertCurve::oflow: Machine overflow encountered during computations.",
+    );
     return unevaluated();
   }
   let n = n as u32;

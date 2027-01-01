@@ -1076,6 +1076,12 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .unwrap_or_else(|| unevaluated("SurvivalFunction", args)),
     );
   }
+  if let Some((_, above)) = empirical_weights(&args[0], &args[1])?
+    && matches!(above, Expr::Integer(0))
+  {
+    return Ok(above);
+  }
+
   // With machine numbers, `1 - CDF` rounds to 0 deep in the upper tail.
   // Build the survival function symbolically against a dummy variable —
   // where the complement is rewritten into the upper-tail closed form
@@ -1565,6 +1571,55 @@ fn at_compound_point(
 /// wolframscript's closed form (Exponential, Pareto) plus the standard
 /// normal. Other distributions stay unevaluated rather than risking a
 /// differently-shaped (though equivalent) answer.
+/// The weights an empirical distribution of numbers gives to `x` and to what
+/// is above it; a sum of none is the exact 0, but at `x` a machine number
+/// like the weights.
+fn empirical_weights(
+  dist: &Expr,
+  x: &Expr,
+) -> Result<Option<(Expr, Expr)>, InterpreterError> {
+  let Expr::FunctionCall { name, args } = dist else {
+    return Ok(None);
+  };
+  let (
+    true,
+    [
+      Expr::String(kind) | Expr::Identifier(kind),
+      Expr::List(spec),
+      Expr::Integer(1),
+      _,
+    ],
+  ) = (name == "DataDistribution", &args[..])
+  else {
+    return Ok(None);
+  };
+  let ("Empirical", [Expr::List(weights), Expr::List(values), _], Some(at)) = (
+    kind.as_str(),
+    &spec[..],
+    crate::functions::math_ast::try_eval_to_f64(x),
+  ) else {
+    return Ok(None);
+  };
+  let (mut here, mut above) = (Vec::new(), Vec::new());
+  for (weight, value) in weights.iter().zip(values.iter()) {
+    let Some(v) = crate::functions::math_ast::try_eval_to_f64(value) else {
+      return Ok(None);
+    };
+    if v == at {
+      here.push(weight.clone());
+    } else if v > at {
+      above.push(weight.clone());
+    }
+  }
+  let inexact = weights.iter().any(crate::syntax::contains_inexact);
+  let here = if here.is_empty() && inexact {
+    Expr::Real(0.0)
+  } else {
+    eval(&plus(here))?
+  };
+  Ok(Some((here, eval(&plus(above))?)))
+}
+
 pub fn hazard_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = |args: &[Expr]| unevaluated("HazardFunction", args);
   if args.len() != 2 {
@@ -1575,6 +1630,18 @@ pub fn hazard_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => return Ok(unevaluated(args)),
   };
   let x = args[1].clone();
+  // The weight at a point over that from the point on.
+  if let Some((here, above)) = empirical_weights(&args[0], &x)? {
+    return if matches!(above, Expr::Integer(0))
+      && matches!(here, Expr::Real(0.0))
+    {
+      Ok(above)
+    } else if matches!(here, Expr::Integer(0) | Expr::Real(0.0)) {
+      Ok(here)
+    } else {
+      eval(&div2(here.clone(), plus2(here, above)))
+    };
+  }
   if components_at_point(&args[0], &x).is_some()
     || dist_name == "NegativeMultinomialDistribution"
       && joint_survival(&args[0], &x)?.is_some()

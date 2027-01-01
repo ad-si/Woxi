@@ -1205,6 +1205,21 @@ fn parse_rule(expr: &Expr) -> Result<RuleSpec, String> {
       (n, k, neighbors, nbhd.two_d)
     }
     Expr::Association(pairs) => {
+      if let Some(rule) = coded_rule(expr, pairs) {
+        // (The rules are counted here, not numbered from 0.)
+        return parse_rule(&rule?).map_err(|message| {
+          let count = message
+            .strip_prefix("CellularAutomaton::rsize: ")
+            .and_then(|m| m.strip_suffix(").")?.rsplit_once('('))
+            .and_then(|(_, n)| n.parse::<BigInt>().ok());
+          match count {
+            Some(n) => {
+              message.replace(&format!("({n})"), &format!("({})", n + 1))
+            }
+            None => message,
+          }
+        });
+      }
       return growth_rule(pairs).ok_or_else(nspecnl);
     }
     _ => return Err(nspecnl()),
@@ -1245,6 +1260,121 @@ fn parse_rule(expr: &Expr) -> Result<RuleSpec, String> {
     two_d,
     colors: k,
   })
+}
+
+/// The rule an association gives by a number under `"RuleNumber"`,
+/// `"TotalisticCode"` or `"OuterTotalisticCode"`, as a list. `None` for an
+/// association of another kind; `Err` carries the message about a value.
+fn coded_rule(
+  rule: &Expr,
+  pairs: &[(Expr, Expr)],
+) -> Option<Result<Expr, String>> {
+  let value = |name: &str| {
+    pairs
+      .iter()
+      .find(|(k, _)| matches!(k, Expr::String(k) if k == name))
+      .map(|(_, v)| v)
+  };
+  let known = |k: &Expr| {
+    matches!(k, Expr::String(k) if matches!(
+      k.as_str(),
+      "Dimension"
+        | "Neighborhood"
+        | "GrowthCases"
+        | "GrowthSurvivalCases"
+        | "GrowthDecayCases"
+        | "RuleNumber"
+        | "TotalisticCode"
+        | "OuterTotalisticCode"
+        | "Colors"
+        | "Range"
+    ))
+  };
+  let message = |text: &str, slots: &[&Expr]| {
+    Some(Err(crate::syntax::format_message_slots(text, slots)))
+  };
+  if !pairs.iter().all(|(k, _)| known(k)) {
+    return message(
+      "CellularAutomaton::invk: Invalid keys in rule specification {}.",
+      &[rule],
+    );
+  }
+  let dimension = value("Dimension").cloned().unwrap_or(Expr::Integer(1));
+  if !matches!(dimension, Expr::Integer(1..)) {
+    return message(
+      "CellularAutomaton::invd: Value {} of key \"Dimension\" should be a \
+       positive integer.",
+      &[&dimension],
+    );
+  }
+  let (kind, number) = ["RuleNumber", "TotalisticCode", "OuterTotalisticCode"]
+    .into_iter()
+    .find_map(|kind| Some((kind, value(kind)?)))?;
+  let whole = matches!(number, Expr::Integer(0..))
+    || matches!(number, Expr::BigInteger(n)
+      if n.sign() == num_bigint::Sign::Plus);
+  if !whole {
+    return message(
+      &format!(
+        "CellularAutomaton::invrn: Value {{}} of key \"{kind}\" should be a \
+         non-negative integer."
+      ),
+      &[number],
+    );
+  }
+  let colors = value("Colors").cloned().unwrap_or(Expr::Integer(2));
+  let Expr::Integer(k @ 2..) = colors else {
+    return message(
+      &format!(
+        "CellularAutomaton::invc: For a rule specified by {kind}, value {{}} \
+         of key \"Colors\" should be a machine integer greater than 1."
+      ),
+      &[&colors],
+    );
+  };
+  let list = |items: Vec<Expr>| Expr::List(items.into());
+  let square = || list(vec![Expr::Integer(1), Expr::Integer(1)]);
+  let range = value("Range").cloned();
+  let plane = matches!(dimension, Expr::Integer(2));
+  let weighted = |weights: Expr, range: Expr| {
+    list(vec![
+      number.clone(),
+      list(vec![Expr::Integer(k), weights]),
+      range,
+    ])
+  };
+  Some(Ok(match (kind, &dimension, &range) {
+    ("RuleNumber", Expr::Integer(1), _) => list(vec![
+      number.clone(),
+      colors,
+      range.unwrap_or(Expr::Integer(1)),
+    ]),
+    ("TotalisticCode", Expr::Integer(1), _) => {
+      weighted(Expr::Integer(1), range.unwrap_or(Expr::Integer(1)))
+    }
+    ("TotalisticCode", Expr::Integer(2), None) => {
+      weighted(Expr::Integer(1), square())
+    }
+    (
+      "OuterTotalisticCode",
+      Expr::Integer(1),
+      None | Some(Expr::Integer(1)),
+    ) => weighted(
+      list([k, 1, k].map(Expr::Integer).to_vec()),
+      Expr::Integer(1),
+    ),
+    ("OuterTotalisticCode", _, None) if plane => {
+      let corner = match value("Neighborhood") {
+        None | Some(Expr::Integer(9)) => k,
+        Some(Expr::Integer(5)) => 0,
+        _ => return None,
+      };
+      let row = |cells: [i128; 3]| list(cells.map(Expr::Integer).to_vec());
+      let outer = row([corner, k, corner]);
+      weighted(list(vec![outer.clone(), row([k, 1, k]), outer]), square())
+    }
+    _ => return None,
+  }))
 }
 
 /// A two-color growth rule given as an association with one of the keys

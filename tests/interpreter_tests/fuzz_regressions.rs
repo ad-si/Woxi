@@ -104761,4 +104761,973 @@ mod mutated_test_snippets {
       ],
     );
   }
+
+  #[test]
+  fn seed_1149_1() {
+    for (input, expected) in [
+      ("AsymptoticEqual[0, 0, x -> Infinity]", "True"),
+      ("AsymptoticEquivalent[0, 0, x -> Infinity]", "True"),
+      ("AsymptoticLess[0, 0, x -> Infinity]", "True"),
+      ("AsymptoticLess[0, x, x -> Infinity]", "True"),
+      (r#"AtomCount[Molecule["ethanol"], "C"]"#, "2"),
+      (r#"AtomCount[Molecule["ethanol"], Atom["H"]]"#, "6"),
+      (r#"BondCount[Molecule["ethane"], Molecule["methane"]]"#, "0"),
+      (r#"BondCount[Molecule["ethanol"], Bond[_, "Single"]]"#, "8"),
+      (
+        r#"BondCount[Molecule["ethanol"], Bond[{"C", "C"}, "Double"]]"#,
+        "0",
+      ),
+      (r#"BondCount[Molecule["ethanol"], Bond[{"C", "H"}]]"#, "5"),
+      (
+        r#"BondCount[Molecule["ethanol"], Bond[{"H", "C"}, "Single"]]"#,
+        "5",
+      ),
+      (r#"BondCount[Molecule["ethylene"], "Double"]"#, "1"),
+      (
+        r#"BondCount[Molecule["ethylene"], Bond[{"C", _}, "Double"]]"#,
+        "1",
+      ),
+      (r#"BondCount[Molecule["ethylene"], _]"#, "5"),
+      (r#"BondCount[Molecule["water"], Bond[{"O", "H"}]]"#, "2"),
+      (r#"BondCount[Molecule["water"], Molecule["water"]]"#, "0"),
+      (r#"BondCount[Molecule["water"], x]"#, "0"),
+      (r#"BondCount[Molecule["water"]]"#, "2"),
+      ("CDF[EmpiricalDistribution[{30., 40., 50.}], 20]", "0"),
+      ("CDF[EmpiricalDistribution[{30., 40., 50.}], 60]", "1"),
+      (
+        r#"CellularAutomaton[<|"Dimension" -> 1, "RuleNumber" -> 30|>, {{1}, 0}, 2]"#,
+        "{{0, 0, 1, 0, 0}, {0, 1, 1, 1, 0}, {1, 1, 0, 0, 1}}",
+      ),
+      (
+        r#"CellularAutomaton[<|"OuterTotalisticCode" -> 30|>, {{1}, 0}, 2]"#,
+        "{{0, 0, 1, 0, 0}, {0, 1, 1, 1, 0}, {1, 1, 0, 1, 1}}",
+      ),
+      (
+        r#"CellularAutomaton[<|"OuterTotalisticCode" -> 942, "Dimension" -> 2, "Neighborhood" -> 5|>, {{{1}}, 0}, 1]"#,
+        "{{{0, 0, 0}, {0, 1, 0}, {0, 0, 0}}, {{0, 1, 0}, {1, 1, 1}, {0, 1, 0}}}",
+      ),
+      (
+        r#"CellularAutomaton[<|"OuterTotalisticCode" -> 942, "Dimension" -> 2, "Neighborhood" -> 9|>, {{{1}}, 0}, 1]"#,
+        "{{{0, 0, 0}, {0, 1, 0}, {0, 0, 0}}, {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}}}",
+      ),
+      (
+        r#"CellularAutomaton[<|"RuleNumber" -> 30, "Colors" -> 3|>, {{1}, 0}, 2]"#,
+        "{{0, 0, 1}, {0, 1, 1}, {1, 0, 0}}",
+      ),
+      (
+        r#"CellularAutomaton[<|"RuleNumber" -> 30, "Range" -> 2|>, {{1}, 0}, 2]"#,
+        "{{0, 0, 0, 0, 1}, {0, 0, 1, 1, 1}, {1, 1, 0, 0, 0}}",
+      ),
+      (
+        r#"CellularAutomaton[<|"RuleNumber" -> 30|>, {{1}, 0}, 2]"#,
+        "{{0, 0, 1, 0, 0}, {0, 1, 1, 1, 0}, {1, 1, 0, 0, 1}}",
+      ),
+      (
+        r#"CellularAutomaton[<|"TotalisticCode" -> 30, "Dimension" -> 2|>, {{{1}}, 0}, 1]"#,
+        "{{{0, 0, 0}, {0, 1, 0}, {0, 0, 0}}, {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}}}",
+      ),
+      (
+        r#"CellularAutomaton[<|"TotalisticCode" -> 777, "Colors" -> 3|>, {{1}, 0}, 2]"#,
+        "{{0, 0, 1, 0, 0}, {0, 1, 1, 1, 0}, {1, 2, 1, 2, 1}}",
+      ),
+      (
+        "CholeskyDecomposition[{{2, I}, {-I, 3}}]",
+        "{{Sqrt[2], I/Sqrt[2]}, {0, Sqrt[5/2]}}",
+      ),
+      (
+        "CholeskyDecomposition[{{2, a}, {a, 3}}]",
+        "{{Sqrt[2], a/Sqrt[2]}, {0, Sqrt[3 - (a*Conjugate[a])/2]}}",
+      ),
+      (
+        "CholeskyDecomposition[{{2., I}, {-I, 3}}]",
+        "{{1.4142135623730951 + 0.*I, 0. + 0.7071067811865475*I}, {0. + 0.*I, 1.5811388300841898 + 0.*I}}",
+      ),
+      (
+        "D[DiracDelta[x - 5] x, x]",
+        "5*Derivative[1][DiracDelta][-5 + x]",
+      ),
+      ("D[DiracDelta[x - 5] x, {x, 0}]", "5*DiracDelta[-5 + x]"),
+      ("D[x^2, NonConstants -> {a}]", "x^2"),
+      (
+        "D[x^3 a, x, NonConstants -> {a}]",
+        "3*a*x^2 + x^3*D[a, x, NonConstants -> {a}]",
+      ),
+      ("DiracDelta[x - 5] x", "x*DiracDelta[-5 + x]"),
+      ("DiracDelta[x - 5] x^2 + 1", "1 + x^2*DiracDelta[-5 + x]"),
+      (
+        "EdgeList[KnightTourGraph[2, 5]]",
+        "{1  8, 2  9, 3  6, 3  10, 4  7, 5  8}",
+      ),
+      (
+        "EdgeList[KnightTourGraph[3, 3]]",
+        "{1  6, 1  8, 2  7, 2  9, 3  4, 3  8, 4  9, 6  7}",
+      ),
+      (
+        "EdgeList[KnightTourGraph[3, 4]]",
+        "{1  7, 1  10, 2  8, 2  9, 2  11, 3  5, 3  10, 3  12, 4  6, 4  11, 5  11, 6  12, 7  9, 8  10}",
+      ),
+      (
+        "EdgeList[KnightTourGraph[4, 3]]",
+        "{1  6, 1  8, 2  7, 2  9, 3  4, 3  8, 4  9, 4  11, 5  10, 5  12, 6  7, 6  11, 7  12, 9  10}",
+      ),
+      (
+        "EdgeList[KnightTourGraph[4, 4]]",
+        "{1  7, 1  10, 2  8, 2  9, 2  11, 3  5, 3  10, 3  12, 4  6, 4  11, 5  11, 5  14, 6  12, 6  13, 6  15, 7  9, 7  14, 7  16, 8  10, 8  15, 9  15, 10  16, 11  13, 12  14}",
+      ),
+      (
+        "EdgeList[KnightTourGraph[5, 3]]",
+        "{1  6, 1  8, 2  7, 2  9, 3  4, 3  8, 4  9, 4  11, 5  10, 5  12, 6  7, 6  11, 7  12, 7  14, 8  13, 8  15, 9  10, 9  14, 10  15, 12  13}",
+      ),
+      ("FunctionRange[-3 x^4 + 1, x, y]", "y <= 1"),
+      ("FunctionRange[-x^4 + 4 x, x, y]", "y <= 3"),
+      ("FunctionRange[2 x^4, x, y]", "y >= 0"),
+      ("FunctionRange[x^2, x, y]", "y >= 0"),
+      ("FunctionRange[x^3 - 3 x, x, y]", "True"),
+      ("FunctionRange[x^4 + 1, x, y]", "y >= 1"),
+      ("FunctionRange[x^4 + x, x, y]", "y >= -3/(4*2^(2/3))"),
+      (
+        "FunctionRange[x^4 + x^2 + x, x, y]",
+        "y >= Root[1 + 2*#1 + 4*#1^3 & , 1, 0] + Root[1 + 2*#1 + 4*#1^3 & , 1, 0]^2 + Root[1 + 2*#1 + 4*#1^3 & , 1, 0]^4",
+      ),
+      ("FunctionRange[x^4 + x^3, x, y]", "y >= -27/256"),
+      ("FunctionRange[x^4 - 2 x^3 + x, x, y]", "y >= -1/4"),
+      ("FunctionRange[x^4 - 3 x^2 + 1, x, y]", "y >= -5/4"),
+      (
+        "FunctionRange[x^4 - 5 x^3 + 2 x, x, y]",
+        "y >= 2*Root[2 - 15*#1^2 + 4*#1^3 & , 3, 0] - 5*Root[2 - 15*#1^2 + 4*#1^3 & , 3, 0]^3 + Root[2 - 15*#1^2 + 4*#1^3 & , 3, 0]^4",
+      ),
+      (
+        "FunctionRange[x^4 - x^3 - 3 x^2 + 1, x, y]",
+        "y >= 1 + (-1611 - 105*Sqrt[105])/512",
+      ),
+      ("FunctionRange[x^5 + 2, x, y]", "True"),
+      ("FunctionRange[x^6 + x^2 + 1, x, y]", "y >= 1"),
+      ("FunctionRange[x^6 - 3 x, x, y]", "y >= -5/(2*2^(1/5))"),
+      (
+        "FunctionRange[x^8 + 2 x + 3, x, y]",
+        "y >= 3 - 7/(4*2^(2/7))",
+      ),
+      (
+        "HazardFunction[EmpiricalDistribution[{1, 1, 2, 5}], 1]",
+        "1/2",
+      ),
+      (
+        "HazardFunction[EmpiricalDistribution[{1, 1, 2, 5}], 5]",
+        "1",
+      ),
+      (
+        "HazardFunction[EmpiricalDistribution[{1, 1, 2, 5}], 6]",
+        "0",
+      ),
+      (
+        "HazardFunction[EmpiricalDistribution[{30, 40, 50}], 39]",
+        "0",
+      ),
+      (
+        "HazardFunction[EmpiricalDistribution[{30, 40, 50}], 40]",
+        "1/2",
+      ),
+      (
+        "HazardFunction[EmpiricalDistribution[{30, 40, 50}], 60]",
+        "0",
+      ),
+      (
+        "HazardFunction[EmpiricalDistribution[{30., 40., 50.}], 39.]",
+        "0.",
+      ),
+      (
+        "HazardFunction[EmpiricalDistribution[{30., 40., 50.}], 39]",
+        "0.",
+      ),
+      (
+        "HazardFunction[EmpiricalDistribution[{30., 40., 50.}], 40]",
+        "0.5",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1149_2() {
+    for (input, expected) in [
+      (
+        "HazardFunction[EmpiricalDistribution[{30., 40., 50.}], 60]",
+        "0",
+      ),
+      ("Integrate[1/Re[x], {x, 1, 2}]", "Log[2]"),
+      ("Integrate[Abs[x] + Re[x], {x, -1, 2}]", "4"),
+      ("Integrate[Abs[x], {x, -1, 1}]", "1"),
+      ("Integrate[Arg[x], {x, -2, 2}]", "2*Pi"),
+      ("Integrate[Boole[Re[x] > 0], {x, -2, 3}]", "3"),
+      ("Integrate[Conjugate[x] E^-x, {x, 0, Infinity}]", "1"),
+      ("Integrate[Conjugate[x], {x, 0, 2}]", "2"),
+      (
+        "Integrate[Conjugate[x]^2 + Arg[x], {x, -1, 1}]",
+        "(2 + 3*Pi)/3",
+      ),
+      ("Integrate[Im[x], {x, 0, 2}]", "0"),
+      ("Integrate[Piecewise[{{1, Re[x] < 1}}], {x, -2, 2}]", "3"),
+      ("Integrate[Piecewise[{{x, Im[x] == 0}}], {x, 0, 2}]", "2"),
+      ("Integrate[Re[2 x], {x, 0, 2}]", "4"),
+      (
+        "Integrate[Re[E^(I x)], {x, 0, Pi/2}]",
+        "Integrate[Re[E^(I*x)], {x, 0, Pi/2}]",
+      ),
+      ("Integrate[Re[x + I], {x, 0, 2}]", "2"),
+      ("Integrate[Re[x] + x^2, x]", "Integrate[x^2 + Re[x], x]"),
+      ("Integrate[Re[x] Exp[-x^2], {x, -Infinity, Infinity}]", "0"),
+      ("Integrate[Re[x] Im[x], {x, 0, Infinity}]", "0"),
+      ("Integrate[Re[x], {x, 0, 2}]", "2"),
+      (
+        "Integrate[Re[x]^2, {x, a, b}]",
+        "Integrate[Re[x]^2, {x, a, b}]",
+      ),
+      ("Integrate[Re[y], {x, 0, 1}]", "Re[y]"),
+      (
+        "InverseLaplaceTransform[1/(s^3 + 1), s, 1.5]",
+        "1.0623522239554681",
+      ),
+      (
+        "InverseLaplaceTransform[f[s], s, 1.5]",
+        "InverseLaplaceTransform[f[s], s, 1.5]",
+      ),
+      (r#"MakeExpression["1+x"]"#, "HoldComplete[1 + x]"),
+      ("MakeExpression[1 + x]", "ErrorBox[ErrorBox[1 + x]]"),
+      ("MakeExpression[1/2]", "ErrorBox[ErrorBox[1/2]]"),
+      ("MakeExpression[2 + 3 I]", "ErrorBox[ErrorBox[2 + 3*I]]"),
+      ("MakeExpression[2.5 x]", "ErrorBox[ErrorBox[2.5*x]]"),
+      ("MakeExpression[2.5]", "HoldComplete[2.5]"),
+      ("MakeExpression[2]", "HoldComplete[2]"),
+      ("MakeExpression[Null]", "HoldComplete[Null]"),
+      (
+        r#"MakeExpression[RowBox[{"1", "+", "x"}]]"#,
+        "HoldComplete[1 + x]",
+      ),
+      ("MakeExpression[f[x]]", "ErrorBox[ErrorBox[f[x]]]"),
+      ("MakeExpression[x]", "HoldComplete[x]"),
+      (
+        "MakeExpression[{1, x + 1}]",
+        "{HoldComplete[1], ErrorBox[ErrorBox[1 + x]]}",
+      ),
+      ("MatchQ[f[1], f[1, Optional[2]]]", "False"),
+      ("MatchQ[f[2], f[Optional[1, 2]]]", "False"),
+      ("MatchQ[f[], f[Optional[(1 | 2), 2]]]", "True"),
+      ("MatchQ[f[], f[Optional[1, 2]]]", "False"),
+      ("MatchQ[f[], f[Optional[_, 2]]]", "True"),
+      ("MatchQ[f[], f[Optional[_Integer, 2]]]", "True"),
+      ("MatchQ[f[], f[Optional[a : 1, 2]]]", "True"),
+      ("MatchQ[f[a, 1], f[x_, Optional[1, 2]]]", "True"),
+      ("MatchQ[f[a, 1], f[x_, Optional[1, y_]]]", "True"),
+      ("MatchQ[f[a, b], f[x_, Optional[1, y_]]]", "False"),
+      ("MatchQ[f[a], f[x_, Optional[1, 2]]]", "False"),
+      ("MatchQ[f[a], f[x_, Optional[1, y_]]]", "False"),
+      ("MatchQ[f[a], f[x_, Optional[y_, 1]]]", "True"),
+      ("MatchQ[f[a], f[x_, Optional[z, 2]]]", "False"),
+      (
+        "MovingMap[Total, {1, 2, 3, 3, 5, 6}, {2, Center}]",
+        "{6, 8, 11, 14}",
+      ),
+      (
+        "MovingMap[Total, {1, 2, 3, 3, 5, 6}, {2, Left, 1}]",
+        "{6, 8, 11, 14}",
+      ),
+      (
+        "MovingMap[Total, {1, 2, 3, 3, 5, 6}, {2, Left}]",
+        "{6, 8, 11, 14}",
+      ),
+      (
+        "MovingMap[Total, {1, 2, 3, 3, 5, 6}, {2, Right}]",
+        "{6, 8, 11, 14}",
+      ),
+      (
+        "MovingMap[Total, {1, 2, 3, 3, 5, 6}, {2}]",
+        "{6, 8, 11, 14}",
+      ),
+      ("PDF[EmpiricalDistribution[{30., 40., 50.}], 39]", "0"),
+      (
+        "PDF[EmpiricalDistribution[{30., 40., 50.}], 40]",
+        "0.3333333333333333",
+      ),
+      (
+        r#"PolyhedronData["Cube", "Faces", "Polygon"]"#,
+        "{Polygon[{{1/2, 1/2, 1/2}, {-1/2, 1/2, 1/2}, {-1/2, -1/2, 1/2}, {1/2, -1/2, 1/2}}], Polygon[{{1/2, 1/2, 1/2}, {1/2, -1/2, 1/2}, {1/2, -1/2, -1/2}, {1/2, 1/2, -1/2}}], Polygon[{{1/2, 1/2, 1/2}, {1/2, 1/2, -1/2}, {-1/2, 1/2, -1/2}, {-1/2, 1/2, 1/2}}], Polygon[{{-1/2, 1/2, 1/2}, {-1/2, 1/2, -1/2}, {-1/2, -1/2, -1/2}, {-1/2, -1/2, 1/2}}], Polygon[{{-1/2, -1/2, -1/2}, {-1/2, 1/2, -1/2}, {1/2, 1/2, -1/2}, {1/2, -1/2, -1/2}}], Polygon[{{-1/2, -1/2, 1/2}, {-1/2, -1/2, -1/2}, {1/2, -1/2, -1/2}, {1/2, -1/2, 1/2}}]}",
+      ),
+      (
+        "RotationMatrix[{{1, 0, 0}, {I, 1, 0}}]",
+        "{{I/Sqrt[2], -(1/Sqrt[2]), 0}, {1/Sqrt[2], -I/Sqrt[2], 0}, {0, 0, 1}}",
+      ),
+      (
+        "RotationMatrix[{{1, 0}, {1 + I, 1}}]",
+        "{{(1 + I)/Sqrt[3], -(1/Sqrt[3])}, {1/Sqrt[3], (1 - I)/Sqrt[3]}}",
+      ),
+      ("RotationMatrix[{{1, 0}, {I, 0}}]", "{{I, 0}, {0, -I}}"),
+      (
+        "RotationMatrix[{{1, 0}, {I, 1}}]",
+        "{{I/Sqrt[2], -(1/Sqrt[2])}, {1/Sqrt[2], -I/Sqrt[2]}}",
+      ),
+      (
+        "RotationMatrix[{{1, 0}, {I, 2}}]",
+        "{{I/Sqrt[5], -2/Sqrt[5]}, {2/Sqrt[5], -I/Sqrt[5]}}",
+      ),
+      (
+        "RotationMatrix[{{1, 2 I}, {3, 4}}]",
+        "{{(3/5 + (8*I)/5)/Sqrt[5], (-4/5 - (6*I)/5)/Sqrt[5]}, {(4/5 - (6*I)/5)/Sqrt[5], (3/5 - (8*I)/5)/Sqrt[5]}}",
+      ),
+      (
+        "RotationMatrix[{{1, I, 0}, {0, 1, 1}}]",
+        "{{1/3 + I/3, -1/3 + I/3, -2/3 - I/3}, {1/3 - I/3, 1/3 - (2*I)/3, -1/3 - I/3}, {2/3 + I/3, -1/3 - I/3, 1/3 + I/3}}",
+      ),
+      (
+        "RotationMatrix[{{1, I}, {1, 1}}]",
+        "{{1/2 + I/2, -1/2 - I/2}, {1/2 - I/2, 1/2 - I/2}}",
+      ),
+      ("RotationMatrix[{{1, I}, {1, I}}]", "{{1, 0}, {0, 1}}"),
+      ("RotationMatrix[{{1, I}, {I, 1}}]", "{{I, 0}, {0, -I}}"),
+      (
+        "RotationMatrix[{{1., 0}, {I, 1}}]",
+        "{{0. + 0.7071067811865475*I, -0.7071067811865475 + 0.*I}, {0.7071067811865475 + 0.*I, 0. - 0.7071067811865475*I}}",
+      ),
+      (
+        "Solve[{a t == (b p)^(1/3), c == d p}, {t, p}]",
+        "{{t -> ((b*c)/d)^(1/3)/a, p -> c/d}}",
+      ),
+      ("SurvivalFunction[EmpiricalDistribution[{1, 2, 3}], 5]", "0"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1149_3() {
+    for (input, expected) in [
+      (
+        "SurvivalFunction[EmpiricalDistribution[{1.5, 2.5, 7, 9, 11, 13}], 20]",
+        "0",
+      ),
+      (
+        "SurvivalFunction[EmpiricalDistribution[{30., 40., 50.}], 60]",
+        "0",
+      ),
+      (r#"Tabular[{<|"x" -> n|>}] // Normal"#, "{<|x -> n|>}"),
+      ("ToString[EngineeringForm[2.5, Infinity]]", "2.5"),
+      ("ToString[NumberForm[1.5 x, Infinity]]", "1.5 x"),
+      ("ToString[NumberForm[2.5, -3]]", "2.5"),
+      ("ToString[NumberForm[2.5, 0]]", "2.5"),
+      ("ToString[NumberForm[2.5, Infinity]]", "2.5"),
+      ("ToString[NumberForm[3.14159, Infinity]]", "3.14159"),
+      ("ToString[NumberForm[64, Infinity]]", "64"),
+      (
+        "ToString[NumberForm[BaseForm[200, 16], 1, NumberFormat -> (#1 &)]]",
+        "c8",
+      ),
+      (
+        "ToString[NumberForm[BaseForm[64, 8], Infinity, NumberFormat -> (#1 &)]]",
+        "100",
+      ),
+      ("ToString[NumberForm[{1.5, 2}, Infinity]]", "{1.5, 2}"),
+      ("ToString[PaddedForm[2.5, -3]]", " 2.5"),
+      ("ToString[PaddedForm[2.5, 0]]", " 2.5"),
+      ("ToString[ScientificForm[2.5, Infinity]]", "2.5"),
+      (r#"ValueQ[1/0, Method -> "TrialEvaluation"]"#, "True"),
+      (r#"ValueQ[Sin[1.], Method -> "OwnValuesPresent"]"#, "False"),
+      (r#"ValueQ[Sin[1.], Method -> "TrialReplacement"]"#, "False"),
+      ("ValueQ[Sin[1.], Method -> Automatic]", "True"),
+      (
+        r#"ValueQ[Sin[2., 2.], Method -> "TrialEvaluation"]"#,
+        "False",
+      ),
+      ("ValueQ[Sin[2., 2.]]", "True"),
+      (r#"ValueQ[Sin[2.], Method -> "Legacy"]"#, "True"),
+      (r#"ValueQ[Sin[2.], Method -> "TrialEvaluation"]"#, "True"),
+      (r#"ValueQ[f[1], Method -> "Legacy"]"#, "False"),
+      (r#"ValueQ[f[2], Method -> "TrialReplacement"]"#, "False"),
+      (r#"ValueQ[x, Method -> "Legacy"]"#, "False"),
+      (r#"ValueQ[x, Method -> "OwnValuesPresent"]"#, "False"),
+      (r#"ValueQ[x, Method -> "TrialReplacement"]"#, "False"),
+      ("f[a] /. f[x_, Optional[1, y_]] :> {x, y}", "f[a]"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1149_messages_1() {
+    reports(
+      "(-1/3)^2^63",
+      "Underflow[]",
+      &["General::ovfl: Overflow occurred in computation."],
+    );
+    reports(
+      "(1 - (2/3))^2^63",
+      "Underflow[]",
+      &["General::ovfl: Overflow occurred in computation."],
+    );
+    reports(
+      "(1/2)^2^80",
+      "Underflow[]",
+      &["General::ovfl: Overflow occurred in computation."],
+    );
+    reports(
+      "(1/3)^(2^63 + 1)",
+      "Underflow[]",
+      &["General::ovfl: Overflow occurred in computation."],
+    );
+    reports(
+      "(1/3)^-2^63",
+      "Overflow[]",
+      &["General::ovfl: Overflow occurred in computation."],
+    );
+    reports(
+      "(1/3)^2^63",
+      "Underflow[]",
+      &["General::ovfl: Overflow occurred in computation."],
+    );
+    reports(
+      "(2/3)^2^63",
+      "Overflow[]",
+      &[
+        "General::ovfl: Overflow occurred in computation.",
+        "General::ovfl: Overflow occurred in computation.",
+      ],
+    );
+    reports(
+      "(3/2)^2^63",
+      "Overflow[]",
+      &[
+        "General::ovfl: Overflow occurred in computation.",
+        "General::ovfl: Overflow occurred in computation.",
+      ],
+    );
+    reports(
+      "1.5^(10^20)",
+      "Overflow[]",
+      &["General::ovfl: Overflow occurred in computation."],
+    );
+    reports(
+      "3^2^63",
+      "Overflow[]",
+      &["General::ovfl: Overflow occurred in computation."],
+    );
+    reports(
+      r#"AtomCount[Molecule["ethanol"], "Xx"]"#,
+      "AtomCount[Molecule[{C, C, O, H, H, H, H, H, H}, {Bond[{1, 2}, Single], Bond[{2, 3}, Single], Bond[{1, 4}, Single], Bond[{1, 5}, Single], Bond[{1, 6}, Single], Bond[{2, 7}, Single], Bond[{2, 8}, Single], Bond[{3, 9}, Single]}, {}], Xx]",
+      &["AtomCount::atmpat: Argument Xx is not a valid atom pattern."],
+    );
+    reports(
+      r#"AtomCount[Molecule["ethanol"], 3]"#,
+      "AtomCount[Molecule[{C, C, O, H, H, H, H, H, H}, {Bond[{1, 2}, Single], Bond[{2, 3}, Single], Bond[{1, 4}, Single], Bond[{1, 5}, Single], Bond[{1, 6}, Single], Bond[{2, 7}, Single], Bond[{2, 8}, Single], Bond[{3, 9}, Single]}, {}], 3]",
+      &["AtomCount::atmpat: Argument 3 is not a valid atom pattern."],
+    );
+    reports(
+      r#"AtomCount[Molecule["ethanol"], _]"#,
+      "AtomCount[Molecule[{C, C, O, H, H, H, H, H, H}, {Bond[{1, 2}, Single], Bond[{2, 3}, Single], Bond[{1, 4}, Single], Bond[{1, 5}, Single], Bond[{1, 6}, Single], Bond[{2, 7}, Single], Bond[{2, 8}, Single], Bond[{3, 9}, Single]}, {}], _]",
+      &["AtomCount::atmpat: Argument _ is not a valid atom pattern."],
+    );
+    reports(
+      r#"AtomCount[Molecule["ethanol"], x]"#,
+      "AtomCount[Molecule[{C, C, O, H, H, H, H, H, H}, {Bond[{1, 2}, Single], Bond[{2, 3}, Single], Bond[{1, 4}, Single], Bond[{1, 5}, Single], Bond[{1, 6}, Single], Bond[{2, 7}, Single], Bond[{2, 8}, Single], Bond[{3, 9}, Single]}, {}], x]",
+      &["AtomCount::atmpat: Argument x is not a valid atom pattern."],
+    );
+    reports(
+      r#"AtomCount[Molecule["ethanol"], {"C", "O"}]"#,
+      "AtomCount[Molecule[{C, C, O, H, H, H, H, H, H}, {Bond[{1, 2}, Single], Bond[{2, 3}, Single], Bond[{1, 4}, Single], Bond[{1, 5}, Single], Bond[{1, 6}, Single], Bond[{2, 7}, Single], Bond[{2, 8}, Single], Bond[{3, 9}, Single]}, {}], {C, O}]",
+      &["AtomCount::atmpat: Argument {C, O} is not a valid atom pattern."],
+    );
+    reports(
+      "CellularAutomaton[300, {{1}, 0}, 2]",
+      "CellularAutomaton[300, {{1}, 0}, 2]",
+      &[
+        "CellularAutomaton::rsize: The specified rule number 300 is greater than the largest possible rule number (255).",
+      ],
+    );
+    reports(
+      r#"CellularAutomaton[<|"Dimension" -> -1, "RuleNumber" -> 30|>, {{1}, 0}, 2]"#,
+      "CellularAutomaton[<|Dimension -> -1, RuleNumber -> 30|>, {{1}, 0}, 2]",
+      &[
+        r#"CellularAutomaton::invd: Value -1 of key "Dimension" should be a positive integer."#,
+      ],
+    );
+    reports(
+      r#"CellularAutomaton[<|"Dimension" -> 0, "GrowthCases" -> {1}|>, {{{1}}, 0}, 2]"#,
+      "CellularAutomaton[<|Dimension -> 0, GrowthCases -> {1}|>, {{{1}}, 0}, 2]",
+      &[
+        r#"CellularAutomaton::invd: Value 0 of key "Dimension" should be a positive integer."#,
+      ],
+    );
+    reports(
+      r#"CellularAutomaton[<|"Dimension" -> 1.5, "RuleNumber" -> 30|>, {{1}, 0}, 2]"#,
+      "CellularAutomaton[<|Dimension -> 1.5, RuleNumber -> 30|>, {{1}, 0}, 2]",
+      &[
+        r#"CellularAutomaton::invd: Value 1.5 of key "Dimension" should be a positive integer."#,
+      ],
+    );
+    reports(
+      r#"CellularAutomaton[<|"Dimension" -> 2 I, "GrowthCases" -> {1}, "Neighborhood" -> 5|>, {{{1}}, 0}, 2]"#,
+      "CellularAutomaton[<|Dimension -> 2*I, GrowthCases -> {1}, Neighborhood -> 5|>, {{{1}}, 0}, 2]",
+      &[
+        r#"CellularAutomaton::invd: Value 2 I of key "Dimension" should be a positive integer."#,
+      ],
+    );
+    reports(
+      r#"CellularAutomaton[<|"Dimension" -> x, "RuleNumber" -> 30|>, {{1}, 0}, 2]"#,
+      "CellularAutomaton[<|Dimension -> x, RuleNumber -> 30|>, {{1}, 0}, 2]",
+      &[
+        r#"CellularAutomaton::invd: Value x of key "Dimension" should be a positive integer."#,
+      ],
+    );
+    reports(
+      r#"CellularAutomaton[<|"Foo" -> x|>, {{1}, 0}, 2]"#,
+      "CellularAutomaton[<|Foo -> x|>, {{1}, 0}, 2]",
+      &[
+        "CellularAutomaton::invk: Invalid keys in rule specification <|Foo -> x|>.",
+      ],
+    );
+    reports(
+      r#"CellularAutomaton[<|"RuleNumber" -> -1|>, {{1}, 0}, 2]"#,
+      "CellularAutomaton[<|RuleNumber -> -1|>, {{1}, 0}, 2]",
+      &[
+        r#"CellularAutomaton::invrn: Value -1 of key "RuleNumber" should be a non-negative integer."#,
+      ],
+    );
+    reports(
+      r#"CellularAutomaton[<|"RuleNumber" -> 30, "Colors" -> x|>, {{1}, 0}, 2]"#,
+      "CellularAutomaton[<|RuleNumber -> 30, Colors -> x|>, {{1}, 0}, 2]",
+      &[
+        r#"CellularAutomaton::invc: For a rule specified by RuleNumber, value x of key "Colors" should be a machine integer greater than 1."#,
+      ],
+    );
+    reports(
+      r#"CellularAutomaton[<|"RuleNumber" -> 30, "Foo" -> x|>, {{1}, 0}, 2]"#,
+      "CellularAutomaton[<|RuleNumber -> 30, Foo -> x|>, {{1}, 0}, 2]",
+      &[
+        "CellularAutomaton::invk: Invalid keys in rule specification <|RuleNumber -> 30, Foo -> x|>.",
+      ],
+    );
+    reports(
+      r#"CellularAutomaton[<|"RuleNumber" -> 30, "Range" -> 1/2|>, {{1}, 0}, 2]"#,
+      "CellularAutomaton[<|RuleNumber -> 30, Range -> 1/2|>, {{1}, 0}, 2]",
+      &[
+        "CellularAutomaton::rsize: The specified rule number 30 is greater than the largest possible rule number (16).",
+      ],
+    );
+    reports(
+      r#"CellularAutomaton[<|"RuleNumber" -> x|>, {{1}, 0}, 2]"#,
+      "CellularAutomaton[<|RuleNumber -> x|>, {{1}, 0}, 2]",
+      &[
+        r#"CellularAutomaton::invrn: Value x of key "RuleNumber" should be a non-negative integer."#,
+      ],
+    );
+    reports(
+      r#"CellularAutomaton[<|"TotalisticCode" -> 30|>, {{1}, 0}, 2]"#,
+      "CellularAutomaton[<|TotalisticCode -> 30|>, {{1}, 0}, 2]",
+      &[
+        "CellularAutomaton::rsize: The specified rule number 30 is greater than the largest possible rule number (16).",
+      ],
+    );
+    reports(
+      "CellularAutomaton[{30, {2, 1}}, {{1}, 0}, 2]",
+      "CellularAutomaton[{30, {2, 1}}, {{1}, 0}, 2]",
+      &[
+        "CellularAutomaton::rsize: The specified rule number 30 is greater than the largest possible rule number (15).",
+      ],
+    );
+    reports(
+      "CellularAutomaton[{300, 2, 1}, {{1}, 0}, 2]",
+      "CellularAutomaton[{300, 2, 1}, {{1}, 0}, 2]",
+      &[
+        "CellularAutomaton::rsize: The specified rule number 300 is greater than the largest possible rule number (255).",
+      ],
+    );
+    reports(
+      "CholeskyDecomposition[{{1, I}, {I, 2}}]",
+      "CholeskyDecomposition[{{1, I}, {I, 2}}]",
+      &[
+        "CholeskyDecomposition::herm: The matrix {{1, I}, {I, 2}} is not Hermitian or real and symmetric.",
+      ],
+    );
+    reports(
+      "CholeskyDecomposition[{{1., I}, {I, 2}}]",
+      "CholeskyDecomposition[{{1., I}, {I, 2}}]",
+      &[
+        "CholeskyDecomposition::herm: The matrix {{1. + 0. I, 0. + 1. I}, {0. + 1. I, 2. + 0. I}} is not Hermitian or real and symmetric.",
+      ],
+    );
+    reports(
+      "CholeskyDecomposition[{{2, 1 + I}, {1 + I, 3}}]",
+      "CholeskyDecomposition[{{2, 1 + I}, {1 + I, 3}}]",
+      &[
+        "CholeskyDecomposition::herm: The matrix {{2, 1 + I}, {1 + I, 3}} is not Hermitian or real and symmetric.",
+      ],
+    );
+    reports(
+      "CholeskyDecomposition[{{2, 1.}, {0, 1/3}}]",
+      "CholeskyDecomposition[{{2, 1.}, {0, 1/3}}]",
+      &[
+        "CholeskyDecomposition::herm: The matrix {{2., 1.}, {0., 0.333333}} is not Hermitian or real and symmetric.",
+      ],
+    );
+    reports(
+      "CholeskyDecomposition[{{2., a}, {b, 3}}]",
+      "CholeskyDecomposition[{{2., a}, {b, 3}}]",
+      &[
+        "CholeskyDecomposition::herm: The matrix {{2., a}, {b, 3}} is not Hermitian or real and symmetric.",
+      ],
+    );
+    reports(
+      "CholeskyDecomposition[{{25, 15, 1.5}, {15, 18, 0}, {-5, 0, 11}}]",
+      "CholeskyDecomposition[{{25, 15, 1.5}, {15, 18, 0}, {-5, 0, 11}}]",
+      &[
+        "CholeskyDecomposition::herm: The matrix {{25., 15., 1.5}, {15., 18., 0.}, {-5., 0., 11.}} is not Hermitian or real and symmetric.",
+      ],
+    );
+    reports(
+      "CholeskyDecomposition[{{25, 15, 2}, {15, 18, 0}, {-5, 0, 11}}]",
+      "CholeskyDecomposition[{{25, 15, 2}, {15, 18, 0}, {-5, 0, 11}}]",
+      &[
+        "CholeskyDecomposition::herm: The matrix {{25, 15, 2}, {15, 18, 0}, {-5, 0, 11}} is not Hermitian or real and symmetric.",
+      ],
+    );
+    reports(
+      "CholeskyDecomposition[{{25, 15.}, {x, 18}}]",
+      "CholeskyDecomposition[{{25, 15.}, {x, 18}}]",
+      &[
+        "CholeskyDecomposition::herm: The matrix {{25, 15.}, {x, 18}} is not Hermitian or real and symmetric.",
+      ],
+    );
+    reports(
+      "D[2 + 3 x, {x, 0, 1}]",
+      "D[2 + 3*x, {x, 0, 1}]",
+      &[
+        "D::dvar: Multiple derivative specifier {x, 0, 1} does not have the form {variable, n}, where n is symbolic or a non-negative integer.",
+      ],
+    );
+    reports(
+      "D[Integrate[f[x], x, 3], y]",
+      "0",
+      &["Integrate::ilim: Invalid integration variable or limit(s) in 3."],
+    );
+    reports(
+      "D[Integrate[f[x], {x, 0, 1}, 3], x]",
+      "0",
+      &["Integrate::ilim: Invalid integration variable or limit(s) in 3."],
+    );
+    reports(
+      "D[Integrate[f[x], {x, 2}], x]",
+      "D[Integrate[f[x], {x, 2}], x]",
+      &["Integrate::ilim: Invalid integration variable or limit(s) in {x, 2}."],
+    );
+    reports(
+      "D[Sin[x], {x, 0, 1}]",
+      "D[Sin[x], {x, 0, 1}]",
+      &[
+        "D::dvar: Multiple derivative specifier {x, 0, 1} does not have the form {variable, n}, where n is symbolic or a non-negative integer.",
+      ],
+    );
+    reports(
+      "D[x^2 x^3, {x, 0, 1}]",
+      "D[x^5, {x, 0, 1}]",
+      &[
+        "D::dvar: Multiple derivative specifier {x, 0, 1} does not have the form {variable, n}, where n is symbolic or a non-negative integer.",
+      ],
+    );
+    reports(
+      "D[x^3, NonConstants -> {a, b}, x]",
+      "D[x^3, NonConstants -> {a, b}, x]",
+      &["D::ivar: NonConstants -> {a, b} is not a valid variable."],
+    );
+    reports(
+      "D[x^3, NonConstants -> {a}, {x, 2}]",
+      "D[x^3, NonConstants -> {a}, {x, 2}]",
+      &["D::ivar: NonConstants -> {a} is not a valid variable."],
+    );
+    reports(
+      "D[x^3, foo -> 1, x]",
+      "D[x^3, foo -> 1, x]",
+      &["D::ivar: foo -> 1 is not a valid variable."],
+    );
+    reports(
+      "D[x^3, x, NonConstants -> {a}, x]",
+      "D[3*x^2, NonConstants -> {a}, x]",
+      &[
+        "D::ivar: NonConstants -> {a} is not a valid variable.",
+        "D::ivar: NonConstants -> {a} is not a valid variable.",
+      ],
+    );
+    reports(
+      "D[x^3, x, a -> b, x]",
+      "D[3*x^2, a -> b, x]",
+      &[
+        "D::ivar: a -> b is not a valid variable.",
+        "D::ivar: a -> b is not a valid variable.",
+      ],
+    );
+    reports(
+      "HilbertCurve[0]",
+      "HilbertCurve[0]",
+      &[
+        "HilbertCurve::intpm: Positive machine-sized integer expected at position 1 in HilbertCurve[0].",
+      ],
+    );
+    reports(
+      "HilbertCurve[100]",
+      "HilbertCurve[100]",
+      &[
+        "HilbertCurve::oflow: Machine overflow encountered during computations.",
+      ],
+    );
+    reports(
+      "HilbertCurve[22, 3]",
+      "HilbertCurve[22, 3]",
+      &[
+        "HilbertCurve::oflow: Machine overflow encountered during computations.",
+      ],
+    );
+    reports(
+      "HilbertCurve[2^70]",
+      "HilbertCurve[1180591620717411303424]",
+      &[
+        "HilbertCurve::intpm: Positive machine-sized integer expected at position 1 in HilbertCurve[1180591620717411303424].",
+      ],
+    );
+    reports(
+      "HilbertCurve[32]",
+      "HilbertCurve[32]",
+      &[
+        "HilbertCurve::oflow: Machine overflow encountered during computations.",
+      ],
+    );
+    reports(
+      "HilbertCurve[33]",
+      "HilbertCurve[33]",
+      &[
+        "HilbertCurve::oflow: Machine overflow encountered during computations.",
+      ],
+    );
+    reports(
+      "HilbertCurve[64]",
+      "HilbertCurve[64]",
+      &[
+        "HilbertCurve::oflow: Machine overflow encountered during computations.",
+      ],
+    );
+    reports(
+      "Integrate[f[x], 3]",
+      "Integrate[f[x], 3]",
+      &["Integrate::ilim: Invalid integration variable or limit(s) in 3."],
+    );
+    reports(
+      "Integrate[f[x], x, 3]",
+      "Integrate[f[x], x, 3]",
+      &["Integrate::ilim: Invalid integration variable or limit(s) in 3."],
+    );
+    reports(
+      "Integrate[x, Infinity]",
+      "Integrate[x, Infinity]",
+      &[
+        "Integrate::ilim: Invalid integration variable or limit(s) in Infinity.",
+      ],
+    );
+    reports(
+      "Integrate[x, x, ComplexInfinity]",
+      "Integrate[x, x, ComplexInfinity]",
+      &[
+        "Integrate::ilim: Invalid integration variable or limit(s) in ComplexInfinity.",
+      ],
+    );
+    reports(
+      "Integrate[x, {x, 0, 1}, 3]",
+      "Integrate[x, {x, 0, 1}, 3]",
+      &["Integrate::ilim: Invalid integration variable or limit(s) in 3."],
+    );
+    reports(
+      "LUDecomposition[{{1., 2}, {3}}]",
+      "LUDecomposition[{{1., 2}, {3}}]",
+      &[
+        "LUDecomposition::matrix: Argument {{1., 2}, {3}} at position 1 is not a nonempty rectangular matrix.",
+      ],
+    );
+    reports(
+      "MovingMap[Total, {1, 2, 3, 3, 5, 6}, {1, 1}]",
+      "MovingMap[Total, {1, 2, 3, 3, 5, 6}, {1, 1}]",
+      &["MovingMap::bdwndwspc: The window specification {1, 1} is invalid."],
+    );
+    reports(
+      "MovingMap[Total, {1, 2, 3, 3, 5, 6}, {2, 1}]",
+      "MovingMap[Total, {1, 2, 3, 3, 5, 6}, {2, 1}]",
+      &["MovingMap::bdwndwspc: The window specification {2, 1} is invalid."],
+    );
+    reports(
+      "MovingMap[Total, {1, 2, 3, 3, 5, 6}, {2, x}]",
+      "MovingMap[Total, {1, 2, 3, 3, 5, 6}, {2, x}]",
+      &["MovingMap::bdwndwspc: The window specification {2, x} is invalid."],
+    );
+    reports(
+      "MovingMap[Total, {1, 2, 3, 3, 5, 6}, {x, y, z}]",
+      "MovingMap[Total, {1, 2, 3, 3, 5, 6}, {x, y, z}]",
+      &["MovingMap::bdwndwspc: The window specification {x, y, z} is invalid."],
+    );
+    reports(
+      "MovingMap[Total, {1, 2, 3, 3, 5, 6}, {}]",
+      "MovingMap[Total, {1, 2, 3, 3, 5, 6}, {}]",
+      &["MovingMap::bdwndwspc: The window specification {} is invalid."],
+    );
+    reports(
+      r#"PolyhedronData["Cube", "Faces", "Foo"]"#,
+      "PolyhedronData[Cube, Faces, Foo]",
+      &[
+        "PolyhedronData::notdef: Arguments provided do not correspond to a valid PolyhedronData syntax.",
+      ],
+    );
+    reports(
+      r#"PolyhedronData["Cube", "Faces", "Volume"]"#,
+      "PolyhedronData[Cube, Faces, Volume]",
+      &[
+        "PolyhedronData::notdef: Arguments provided do not correspond to a valid PolyhedronData syntax.",
+      ],
+    );
+    reports(
+      r#"PolyhedronData["Cube", "Foo"]"#,
+      "PolyhedronData[Cube, Foo]",
+      &[
+        r#"PolyhedronData::notprop: Foo is not a known property or size specification for PolyhedronData. Use PolyhedronData["Properties"] for a list of properties."#,
+      ],
+    );
+  }
+
+  #[test]
+  fn seed_1149_messages_2() {
+    reports(
+      r#"PolyhedronData["Cube", "Volume", "Faces"]"#,
+      "PolyhedronData[Cube, Volume, Faces]",
+      &[
+        "PolyhedronData::notdef: Arguments provided do not correspond to a valid PolyhedronData syntax.",
+      ],
+    );
+    reports(
+      r#"PolyhedronData["Cube", "Volume", 3]"#,
+      "PolyhedronData[Cube, Volume, 3]",
+      &[
+        "PolyhedronData::notdef: Arguments provided do not correspond to a valid PolyhedronData syntax.",
+      ],
+    );
+    reports(
+      r#"PolyhedronData["Cube", "Volume", x]"#,
+      "PolyhedronData[Cube, Volume, x]",
+      &[
+        "PolyhedronData::notdef: Arguments provided do not correspond to a valid PolyhedronData syntax.",
+      ],
+    );
+    reports(
+      r#"PolyhedronData["Hexahedron", "Volume", "Volume"]"#,
+      "PolyhedronData[Hexahedron, Volume, Volume]",
+      &[
+        "PolyhedronData::notdef: Arguments provided do not correspond to a valid PolyhedronData syntax.",
+      ],
+    );
+    reports(
+      "RotationMatrix[{{I, 0, 0}, {1, 0, 0}}]",
+      "{{-I, 0, 0}, {0, 1, 0}, {0, 0, I}}",
+      &[
+        "RotationMatrix::spln: Vectors {I, 0, 0} and {1, 0, 0} do not define a plane.",
+      ],
+    );
+    reports(
+      r#"Tabular[<|"x" -> 1, "y" -> 2|>] // Normal"#,
+      "Failure[TabularRowList, {MessageParameters -> {<|x -> 1, y -> 2|>}, MessageTemplate :> MessageName[Tabular, rlist]}]",
+      &[
+        "Tabular::rlist: Data <|x -> 1, y -> 2|> cannot be converted to a Tabular object since is it not a list of rows that are all associations or lists of the same length.",
+      ],
+    );
+    reports(
+      r#"Tabular[<|"x" -> {1, 2}, "y" -> {3, 4}|>] // Normal"#,
+      "Failure[TabularRowList, {MessageParameters -> {<|x -> {1, 2}, y -> {3, 4}|>}, MessageTemplate :> MessageName[Tabular, rlist]}]",
+      &[
+        "Tabular::rlist: Data <|x -> {1, 2}, y -> {3, 4}|> cannot be converted to a Tabular object since is it not a list of rows that are all associations or lists of the same length.",
+      ],
+    );
+    reports(
+      "ToString[NumberForm[2.5, x]]",
+      "2.5",
+      &[
+        "NumberForm::iprf: Formatting specification x should be a positive integer or a pair of positive integers.",
+      ],
+    );
+    reports(
+      "ToString[PaddedForm[2, Infinity]]",
+      " 2",
+      &[
+        "PaddedForm::iprf: Formatting specification Infinity should be a positive integer or a pair of positive integers.",
+      ],
+    );
+    reports(
+      "ToString[PaddedForm[2.5, 1.5]]",
+      " 2.5",
+      &[
+        "PaddedForm::iprf: Formatting specification 1.5 should be a positive integer or a pair of positive integers.",
+      ],
+    );
+    reports(
+      "ToString[PaddedForm[2.5, Infinity]]",
+      " 2.5",
+      &[
+        "PaddedForm::iprf: Formatting specification Infinity should be a positive integer or a pair of positive integers.",
+      ],
+    );
+    reports(
+      "ToString[PaddedForm[2.5, {3, x}]]",
+      "  2.5",
+      &[
+        "PaddedForm::iprf: Formatting specification {3, x} should be a positive integer or a pair of positive integers.",
+      ],
+    );
+    reports(
+      r#"Union[Normal[Tabular[<|"x" -> {n, 2}, "y" -> {3, 4}|>]]]"#,
+      "Failure[TabularRowList, {MessageParameters -> {<|x -> {n, 2}, y -> {3, 4}|>}, MessageTemplate :> MessageName[Tabular, rlist]}]",
+      &[
+        "Tabular::rlist: Data <|x -> {n, 2}, y -> {3, 4}|> cannot be converted to a Tabular object since is it not a list of rows that are all associations or lists of the same length.",
+      ],
+    );
+    reports(
+      r#"ValueQ[1, Method -> "TrialReplacement"]"#,
+      "ValueQ[1, Method -> TrialReplacement]",
+      &[
+        r#"ValueQ::bdmtd: The value of the option Method -> TrialReplacement is not Automatic, "SymbolDefinitionsPresent", "OwnValuesPresent", "TrialEvaluation", "TrialReplacement" or "Legacy"."#,
+      ],
+    );
+    reports(
+      r#"ValueQ[Sin[1.], Method -> "Foo"]"#,
+      "ValueQ[Sin[1.], Method -> Foo]",
+      &[
+        r#"ValueQ::bdmtd: The value of the option Method -> Foo is not Automatic, "SymbolDefinitionsPresent", "OwnValuesPresent", "TrialEvaluation", "TrialReplacement" or "Legacy"."#,
+      ],
+    );
+    reports(
+      "ValueQ[Sin[1], foo -> 1]",
+      "True",
+      &["OptionValue::nodef: Unknown option foo for ValueQ."],
+    );
+    reports(
+      "ValueQ[Sin[2], Method -> foo]",
+      "ValueQ[Sin[2], Method -> foo]",
+      &[
+        r#"ValueQ::bdmtd: The value of the option Method -> foo is not Automatic, "SymbolDefinitionsPresent", "OwnValuesPresent", "TrialEvaluation", "TrialReplacement" or "Legacy"."#,
+      ],
+    );
+    reports(
+      "ValueQ[x, 2]",
+      "ValueQ[x, 2]",
+      &[
+        "ValueQ::nonopt: Options expected (instead of 2) beyond position 1 in ValueQ[x, 2]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "ValueQ[x, foo -> 1]",
+      "False",
+      &["OptionValue::nodef: Unknown option foo for ValueQ."],
+    );
+  }
 }
