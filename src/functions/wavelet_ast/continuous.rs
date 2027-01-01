@@ -366,6 +366,30 @@ pub fn continuous_wavelet_transform_ast(
     let vals: Option<Vec<f64>> = items.iter().map(num).collect();
     match vals {
       Some(v) if v.len() >= 2 => v,
+      Some(v) if v.is_empty() => {
+        crate::emit_message(&format!(
+          "{fname}::nvec: Argument {{}} is not a nonempty list or vector of \
+           numeric quantities, sound or sampled sound list."
+        ));
+        return Ok(unevaluated(fname, args));
+      }
+      Some(_) => {
+        let wavelet = positional
+          .get(1)
+          .filter(|w| matches!(w, Expr::FunctionCall { .. }))
+          .map_or_else(
+            || call1("MexicanHatWavelet", Expr::Integer(1)),
+            |w| (*w).clone(),
+          );
+        crate::emit_message(&crate::syntax::format_message_slots(
+          &format!(
+            "{fname}::datl: Insufficient data length to perform wavelet \
+             decomposition using {{}}."
+          ),
+          &[&wavelet],
+        ));
+        return Ok(unevaluated(fname, args));
+      }
       _ => {
         crate::emit_message(&format!(
           "{fname}::invdata: The data should be a list of at least two real numbers."

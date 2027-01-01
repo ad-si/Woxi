@@ -177,7 +177,13 @@ fn graph_tour(
   let (vertices, edges) = crate::functions::graph::fc_parse_input(graph)?;
   let n = vertices.len();
   if n == 0 {
-    return Some(Expr::List(Vec::new().into()));
+    return Some(held.clone());
+  }
+  // A single vertex is a tour of its own.
+  if n == 1 && edges.is_empty() && ends.is_none() {
+    return Some(Expr::List(
+      vec![Expr::Integer(0), Expr::List(vec![Expr::Integer(1)].into())].into(),
+    ));
   }
   let weights: Vec<Expr> = gargs
     .iter()
@@ -205,6 +211,7 @@ fn graph_tour(
   // cost[i][j]: cheapest edge i → j; weight_expr keeps its exact value.
   let mut cost = vec![vec![f64::INFINITY; n]; n];
   let mut exact: Vec<Vec<Option<Expr>>> = vec![vec![None; n]; n];
+  let mut parallel = false;
   for (k, e) in edges.iter().enumerate() {
     let Some((u, v, directed)) = crate::functions::graph::edge_endpoints(e)
     else {
@@ -224,6 +231,7 @@ fn graph_tour(
       w_expr
     };
     let w = crate::functions::math_ast::try_eval_to_f64(&w_expr)?;
+    parallel |= cost[i][j].is_finite();
     let mut put = |a: usize, b: usize| {
       if w < cost[a][b] {
         cost[a][b] = w;
@@ -236,9 +244,11 @@ fn graph_tour(
     }
   }
 
-  if edges.iter().any(|e| {
-    crate::functions::graph::edge_endpoints(e).is_some_and(|(_, _, d)| d)
-  }) {
+  if parallel
+    || edges.iter().any(|e| {
+      crate::functions::graph::edge_endpoints(e).is_some_and(|(_, _, d)| d)
+    })
+  {
     crate::emit_message(&crate::syntax::format_message_slots(
       "FindShortestTour::ngen: The generalized {} is not implemented.",
       &[held],
@@ -324,7 +334,8 @@ fn graph_tour(
 /// none. The visit order of ties is deterministic (lowest index first).
 fn min_cost_cycle(cost: &[Vec<f64>]) -> Option<Vec<usize>> {
   let n = cost.len();
-  if n < 3 {
+  // (Between two vertices the tour goes back the way it came.)
+  if n < 2 {
     return None;
   }
   // Cheapest edge leaving each vertex bounds the remaining cost from below.

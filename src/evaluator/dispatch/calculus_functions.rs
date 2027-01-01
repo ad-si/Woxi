@@ -1708,6 +1708,7 @@ pub fn dispatch_calculus_functions(
       }
       let constant = match variable {
         Expr::Identifier(t) => !depends_on(function, t),
+        Expr::String(_) => true,
         other => crate::functions::predicate_ast::is_numeric_q(other),
       };
       if constant
@@ -1725,7 +1726,14 @@ pub fn dispatch_calculus_functions(
               make_power(frequency.clone(), Expr::Integer(-1)),
             ])
           }
-          "FourierTransform" | "FourierCosTransform" => Some(vec![
+          "InverseFourierTransform"
+            if matches!(variable, Expr::Identifier(_)) =>
+          {
+            None
+          }
+          "FourierTransform"
+          | "FourierCosTransform"
+          | "InverseFourierTransform" => Some(vec![
             function.clone(),
             two_pi,
             make_dirac_delta(frequency.clone()),

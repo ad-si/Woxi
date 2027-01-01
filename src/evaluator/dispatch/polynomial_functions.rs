@@ -2193,6 +2193,7 @@ pub fn dispatch_polynomial_functions(
     "Simplify" | "FullSimplify" | "Refine"
       if args.len() >= 2
         && let facts = assumed_facts(&args[1])
+        && !crate::functions::assumption_conflicts::holds_opposites(&args[1])
         && facts.iter().any(|f| contains_subexpression(&args[0], f)) =>
     {
       let rules: Vec<Expr> = facts
@@ -2215,12 +2216,23 @@ pub fn dispatch_polynomial_functions(
       return Some(crate::evaluator::evaluate_function_call_ast(name, &kept));
     }
     // Contradictory assumptions are reported; Refine does nothing then.
+    // From them every statement follows.
     "Simplify" | "FullSimplify" | "Refine"
       if !args.is_empty()
         && crate::functions::assumption_conflicts::report_conflicting_assumptions(name, args)
-        && name == "Refine" =>
+        && (name == "Refine" || holds_statement(&args[0])) =>
     {
-      return Some(Ok(args[0].clone()));
+      if name == "Refine" {
+        return Some(Ok(args[0].clone()));
+      }
+      let mut kept = args.to_vec();
+      kept[0] = with_statements_true(&args[0]);
+      if matches!(&kept[0], Expr::Identifier(t) if t == "True") {
+        return Some(Ok(kept.remove(0)));
+      }
+      return Some(crate::quietly(|| {
+        crate::evaluator::evaluate_function_call_ast(name, &kept)
+      }));
     }
     // The complexity Simplify and FullSimplify minimize.
     "Simplify`SimplifyCount" if args.len() == 1 => {
@@ -3369,10 +3381,12 @@ pub fn dispatch_polynomial_functions(
           ) {
             return r;
           }
-          crate::functions::polynomial_ast::machine_fractions::machine_fraction(
-            &r,
-          )
-          .unwrap_or(r)
+          let r =
+            crate::functions::polynomial_ast::machine_fractions::machine_fraction(
+              &r,
+            )
+            .unwrap_or(r);
+          over_roots_and_powers(&r).unwrap_or(r)
         },
       ));
     }
@@ -5787,4 +5801,88 @@ fn reduce_separate_alternatives(
     reduced.push(part);
   }
   Some(crate::evaluator::evaluate_function_call_ast("Or", &reduced))
+}
+
+/// Whether `e` is a statement or a list that holds one.
+fn holds_statement(e: &Expr) -> bool {
+  match e {
+    Expr::List(items) => items.iter().any(holds_statement),
+    _ => is_statement(e),
+  }
+}
+
+fn is_statement(e: &Expr) -> bool {
+  matches!(
+    e,
+    Expr::Comparison { .. }
+      | Expr::BinaryOp {
+        op: crate::syntax::BinaryOperator::And
+          | crate::syntax::BinaryOperator::Or,
+        ..
+      }
+      | Expr::UnaryOp {
+        op: crate::syntax::UnaryOperator::Not,
+        ..
+      }
+  ) || matches!(e, Expr::FunctionCall { name, .. } if matches!(
+    name.as_str(),
+    "And" | "Or" | "Not" | "Equal" | "Unequal" | "Less" | "LessEqual"
+      | "Greater" | "GreaterEqual" | "Inequality"
+  ))
+}
+
+/// `e` with `True` for its statements, also in lists.
+fn with_statements_true(e: &Expr) -> Expr {
+  match e {
+    Expr::List(items) => Expr::List(
+      items
+        .iter()
+        .map(with_statements_true)
+        .collect::<Vec<_>>()
+        .into(),
+    ),
+    _ if is_statement(e) => id_expr("True"),
+    _ => e.clone(),
+  }
+}
+
+/// A product with a sum over roots or symbolic powers, `(a + 1/Sqrt[x])/y`,
+/// as one fraction. `None` for anything else.
+fn over_roots_and_powers(e: &Expr) -> Option<Expr> {
+  use crate::functions::polynomial_ast::{
+    collect_additive_terms, collect_multiplicative_factors,
+  };
+  use crate::functions::symbolic_sums::as_power;
+  let factors = collect_multiplicative_factors(e);
+  let (numerator, denominator) =
+    crate::functions::polynomial_ast::together::extract_num_den(e);
+  if factors.len() < 2 && matches!(denominator, Expr::Integer(1)) {
+    return None;
+  }
+  let divides = |factor: &Expr| {
+    as_power(factor).is_some_and(|(base, exponent)| {
+      !crate::functions::predicate_ast::is_numeric_q(&base)
+        && !matches!(exponent, Expr::Integer(_))
+        && crate::functions::math_ast::expr_to_rational(&exponent)
+          .is_some_and(|(n, _)| n < 0)
+        || !crate::functions::predicate_ast::is_numeric_q(&exponent)
+          && collect_multiplicative_factors(&exponent).iter().any(|f| {
+            crate::functions::math_ast::try_eval_to_f64(f)
+              .is_some_and(|v| v < 0.0)
+          })
+    })
+  };
+  let sums_over = collect_multiplicative_factors(&numerator).iter().any(|f| {
+    let terms = collect_additive_terms(f);
+    terms.len() > 1
+      && terms
+        .iter()
+        .any(|t| collect_multiplicative_factors(t).iter().any(divides))
+  });
+  sums_over
+    .then(|| {
+      crate::functions::polynomial_ast::together_ast(std::slice::from_ref(e))
+        .ok()
+    })
+    .flatten()
 }

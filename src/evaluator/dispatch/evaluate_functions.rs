@@ -5578,9 +5578,12 @@ fn evaluate_function_call_ast_inner(
               }
               if indices.len() >= 2 {
                 for i in 0..indices.len() - 1 {
-                  images.insert(indices[i], indices[i + 1]);
+                  valid_perm &=
+                    images.insert(indices[i], indices[i + 1]).is_none();
                 }
-                images.insert(indices[indices.len() - 1], indices[0]);
+                valid_perm &= images
+                  .insert(indices[indices.len() - 1], indices[0])
+                  .is_none();
               }
             } else {
               valid_perm = false;
@@ -8733,6 +8736,22 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       return Ok(call("Graph", kept));
     }
     return Ok(result);
+  }
+
+  if name == "DirectedGraph"
+    && let [graph, way] = args
+    && matches!(graph, Expr::FunctionCall { name, .. } if name == "Graph")
+    && !matches!(way, Expr::String(s) if matches!(
+      s.as_str(),
+      "Acyclic" | "Random"
+    ))
+    && !matches!(way, Expr::Identifier(_))
+  {
+    crate::emit_message(
+      "DirectedGraph::inv: The argument 2 in DirectedGraph is not a valid \
+       argument.",
+    );
+    return Ok(unevaluated(name, args));
   }
 
   // FindHamiltonianPath[graph] / [graph, s, t] → one Hamiltonian path
@@ -13962,8 +13981,10 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     } else {
       0
     };
-    // A symbolic coordinate stays unevaluated.
-    if crate::functions::math_ast::try_eval_to_f64(x_arg).is_none() {
+    // A symbolic coordinate stays unevaluated, like an exact irrational one.
+    if !crate::functions::math_ast::is_number_literal(x_arg)
+      || crate::functions::math_ast::try_eval_to_f64(x_arg).is_none()
+    {
       return Ok(unevaluated("BSplineBasis", args));
     }
     // arg = (d + 1) * (x - 1/2) - i

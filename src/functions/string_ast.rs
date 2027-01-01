@@ -1054,13 +1054,34 @@ fn span_to_list_arg(span: &Expr) -> Option<Expr> {
   Some(Expr::List(list.into()))
 }
 
+/// The result for a span: where nothing could be taken it stays a span.
+fn with_span_kept(name: &str, taken: Expr, args: &[Expr]) -> Expr {
+  match taken {
+    Expr::FunctionCall {
+      name: ref head,
+      args: ref kept,
+    } if head == name && kept.len() == 2 => {
+      call(name, vec![kept[0].clone(), args[1].clone()])
+    }
+    Expr::List(ref items) => Expr::List(
+      items
+        .iter()
+        .map(|i| with_span_kept(name, i.clone(), args))
+        .collect::<Vec<_>>()
+        .into(),
+    ),
+    other => other,
+  }
+}
+
 pub fn string_take_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return Ok(unevaluated("StringTake", args));
   }
   // StringTake[s, i;;j] — a Span spec maps to the {i, j} list form.
   if let Some(list) = span_to_list_arg(&args[1]) {
-    return string_take_drop("StringTake", &[args[0].clone(), list]);
+    return string_take_drop("StringTake", &[args[0].clone(), list])
+      .map(|taken| with_span_kept("StringTake", taken, args));
   }
   string_take_drop("StringTake", args)
 }
@@ -1073,7 +1094,8 @@ pub fn string_drop_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // StringDrop[s, i;;j] — a Span spec maps to the {i, j} list form.
   if let Some(list) = span_to_list_arg(&args[1]) {
-    return string_take_drop("StringDrop", &[args[0].clone(), list]);
+    return string_take_drop("StringDrop", &[args[0].clone(), list])
+      .map(|taken| with_span_kept("StringDrop", taken, args));
   }
   string_take_drop("StringDrop", args)
 }
@@ -21776,8 +21798,7 @@ pub(crate) fn with_valid_digit_spec(
         )
       }
       [n, _] if positive(n) => (Some(n.clone()), true),
-      [_, _] => (None, true),
-      _ => return None,
+      _ => (None, true),
     },
     _ => (None, true),
   };

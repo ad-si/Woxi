@@ -19167,6 +19167,47 @@ fn integrate_by_rules(expr: &Expr, var: &str) -> Option<Expr> {
             slope,
           )))
         }
+        // ∫ Beta[u, a, b] dx = (u Beta[u, a, b] - Beta[u, 1 + a, b])/c for
+        // u = c x + d; a number for the slope is divided out.
+        "Beta"
+          if args.len() == 3
+            && is_constant_wrt(&args[1], var)
+            && is_constant_wrt(&args[2], var) =>
+        {
+          let u = &args[0];
+          let slope = extract_linear_coefficient(u, var)?;
+          let next = call(
+            "Beta",
+            vec![
+              u.clone(),
+              plus2(Expr::Integer(1), args[1].clone()),
+              args[2].clone(),
+            ],
+          );
+          // (With a number beside `c x` it is one fraction.)
+          let offset = crate::evaluator::evaluate_expr_to_expr(&minus2(
+            u.clone(),
+            times2(slope.clone(), id_expr(var)),
+          ))
+          .ok()?;
+          if crate::functions::predicate_ast::is_numeric_q(&offset)
+            && !matches!(offset, Expr::Integer(0))
+          {
+            return Some(div2(
+              minus2(times2(u.clone(), call_expr("Beta", args)), next),
+              slope,
+            ));
+          }
+          let position = crate::evaluator::evaluate_expr_to_expr(&call1(
+            "Expand",
+            div2(u.clone(), slope.clone()),
+          ))
+          .ok()?;
+          Some(minus2(
+            times2(position, call_expr("Beta", args)),
+            div2(next, slope),
+          ))
+        }
         // ∫ LogIntegral[a x] dx = x LogIntegral[a x] - Ei[2 Log[a x]]/a, and
         // with an offset b also b Ei[Log[a x + b]]/a.
         "LogIntegral" if args.len() == 1 => {
@@ -25008,6 +25049,24 @@ fn limit_of_condition(args: &[Expr]) -> Option<Expr> {
   })
 }
 
+/// Whether `e` is or holds a pattern.
+fn holds_unnamed_or_plain_pattern(e: &Expr) -> bool {
+  matches!(
+    e,
+    Expr::Pattern { .. }
+      | Expr::PatternOptional { .. }
+      | Expr::PatternTest { .. }
+  ) || crate::syntax::any_child(e, &mut holds_unnamed_or_plain_pattern)
+}
+
+/// Whether `e` holds a pattern of the name `var`.
+fn any_pattern_named(e: &Expr, var: &str) -> bool {
+  matches!(e, Expr::Pattern { name, .. }
+    | Expr::PatternOptional { name, .. }
+    | Expr::PatternTest { name, .. } if name == var)
+    || crate::syntax::any_child(e, &mut |c: &Expr| any_pattern_named(c, var))
+}
+
 pub fn limit_call_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // No limit to take leaves the expression as it is.
   if matches!(args, [_, Expr::List(specs)] if specs.is_empty()) {
@@ -25032,6 +25091,18 @@ pub fn limit_call_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(args[0].clone());
     }
     return Ok(unevaluated("Limit", args));
+  }
+  // A pattern without the variable stays what it is.
+  if let Expr::Rule { pattern, .. } = &args[1]
+    && let Expr::Identifier(var) = pattern.as_ref()
+    && !crate::syntax::mentions_symbol(&args[0], var)
+    && crate::syntax::any_child(
+      &Expr::List(vec![args[0].clone()].into()),
+      &mut holds_unnamed_or_plain_pattern,
+    )
+    && !any_pattern_named(&args[0], var)
+  {
+    return Ok(args[0].clone());
   }
   if let Some(settled) = limit_of_condition(args) {
     return Ok(settled);
@@ -33134,6 +33205,27 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && try_eval_to_f64(hi) == Some(lo)
   {
     return Ok(Expr::Real(0.0));
+  }
+
+  // From a higher to a lower end, one of them infinite: the other way round.
+  if let Expr::List(range) = &args[1]
+    && let [variable @ Expr::Identifier(_), lo, hi] = &range[..]
+    && !matches!(args.get(2), Some(Expr::List(_)))
+    && let (Some(from), Some(to)) = (expr_to_bound(lo), expr_to_bound(hi))
+    && from > to
+    && (from.is_infinite() || to.is_infinite())
+  {
+    let mut forward = args.to_vec();
+    forward[1] =
+      Expr::List(vec![variable.clone(), hi.clone(), lo.clone()].into());
+    let value = nintegrate_ast_impl(&forward)?;
+    return if matches!(&value, Expr::FunctionCall { name, .. }
+      if name == "NIntegrate")
+    {
+      Ok(unevaluated("NIntegrate", args))
+    } else {
+      crate::evaluator::evaluate_expr_to_expr(&neg(value))
+    };
   }
 
   // A list-valued integrand is integrated component-wise.

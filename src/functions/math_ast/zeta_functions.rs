@@ -25,6 +25,12 @@ pub fn zeta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(r);
   }
   if args.len() == 2 {
+    // A shift of 0 leaves the plain zeta function.
+    if matches!(&args[1], Expr::Integer(0))
+      && !crate::functions::predicate_ast::is_numeric_q(&args[0])
+    {
+      return zeta_ast(&args[..1]);
+    }
     // The pole at 1 for every second argument.
     if matches!(&args[0], Expr::Real(s) if *s == 1.0) {
       return Ok(id_expr("ComplexInfinity"));

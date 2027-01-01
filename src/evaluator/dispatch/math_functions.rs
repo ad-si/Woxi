@@ -1071,6 +1071,17 @@ pub fn dispatch_math_functions(
     "GroupElements" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::math_ast::group_elements_ast(args));
     }
+    "GroupOrbits"
+      if let [_, points, ..] = args
+        && !matches!(points, Expr::List(_)) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "GroupOrbits::galist: {} is not a valid list of expressions for \
+         group action.",
+        &[points],
+      ));
+      return Some(Ok(unevaluated(name, args)));
+    }
     // GroupOrbits[group] — the orbits of the points 1 … n, where n is the
     // largest point moved by a generator (fixed points are orbits of their
     // own).
@@ -4490,6 +4501,10 @@ crate::syntax::MessagePiece::Text("].".to_string()),
       let outer = COMPLEX_VARIABLES.with(|v| v.replace(vars));
       let expanded = complex_expand_with_expand(&substituted);
       COMPLEX_VARIABLES.with(|v| v.replace(outer));
+      // (What was held inside is put in order.)
+      if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+        return Some(crate::evaluator::evaluate_expr_to_expr(&expanded));
+      }
       return Some(Ok(expanded));
     }
     "TrigReduce" if args.len() == 1 => {

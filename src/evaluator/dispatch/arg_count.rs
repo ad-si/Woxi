@@ -5408,7 +5408,14 @@ pub fn check_argument_kind(
         .then(|| args[0].clone())
     }
     // A padding is an integer, a pair of them or a list of pairs.
-    "ArrayPad" if args.len() >= 2 => {
+    // (What is no array to pad is reported before the amount.)
+    "ArrayPad"
+      if args.len() >= 2
+        && (matches!(&args[0], Expr::List(_))
+          || crate::functions::list_helpers_ast::is_sparse_array_object(
+            &args[0],
+          )) =>
+    {
       let int = |e: &Expr| matches!(e, Expr::Integer(_));
       let pair = |e: &Expr| {
         matches!(e, Expr::List(p)

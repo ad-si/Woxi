@@ -1047,6 +1047,25 @@ pub fn discrete_asymptotic_ast(
   }
   let is_infinity =
     |e: &Expr| matches!(e, Expr::Identifier(s) if s == "Infinity");
+  if let Expr::List(items) = &args[0] {
+    let each = items
+      .iter()
+      .map(|item| {
+        let mut of_item = args.to_vec();
+        of_item[0] = item.clone();
+        discrete_asymptotic_ast(&of_item)
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+    let open = each.iter().any(|e| {
+      matches!(e, Expr::FunctionCall { name, .. }
+        if name == "DiscreteAsymptotic")
+    });
+    return if open {
+      unevaluated()
+    } else {
+      Ok(Expr::List(each.into()))
+    };
+  }
   // A number for the limit changes nothing.
   if args.len() == 2 && crate::functions::predicate_ast::is_numeric_q(&args[1])
   {

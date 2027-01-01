@@ -2825,14 +2825,22 @@ fn roots_with_options(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   if modulus > 0 {
-    return eval(call(
-      "Reduce",
-      vec![
-        args[0].clone(),
-        args[1].clone(),
-        rule_expr(Expr::Identifier("Modulus".into()), Expr::Integer(modulus)),
-      ],
-    ));
+    let solved = crate::quietly(|| {
+      eval(call(
+        "Reduce",
+        vec![
+          args[0].clone(),
+          args[1].clone(),
+          rule_expr(Expr::Identifier("Modulus".into()), Expr::Integer(modulus)),
+        ],
+      ))
+    })?;
+    return Ok(match solved {
+      Expr::FunctionCall { ref name, .. } if name == "Reduce" => {
+        unevaluated("Roots", args)
+      }
+      other => other,
+    });
   }
 
   let result = roots_ast(&args[..2])?;

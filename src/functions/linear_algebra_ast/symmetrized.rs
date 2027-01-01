@@ -304,7 +304,21 @@ impl Symmetry {
         let mut slots: Vec<usize> = match &args[..] {
           [Expr::Identifier(all)] if all == "All" => (0..rank).collect(),
           [Expr::List(items)] => {
-            items.iter().map(slot).collect::<Result<_, _>>()?
+            let (mut slots, mut beyond) = (Vec::new(), None);
+            for item in items {
+              match slot(item) {
+                Ok(s) => slots.push(s),
+                // (The highest one is reported.)
+                Err(SymmetryError::BeyondRank(s)) => {
+                  beyond = beyond.max(Some(s));
+                }
+                Err(invalid) => return Err(invalid),
+              }
+            }
+            if let Some(s) = beyond {
+              return Err(SymmetryError::BeyondRank(s));
+            }
+            slots
           }
           _ => return Err(SymmetryError::Invalid),
         };

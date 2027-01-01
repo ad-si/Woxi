@@ -2154,6 +2154,7 @@ pub fn pad_ast(fname: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
           _ => strict_int(e),
         })
         .collect::<Option<Vec<i128>>>()
+        .filter(|ns| !ns.is_empty())
       {
         (ns, true)
       } else {

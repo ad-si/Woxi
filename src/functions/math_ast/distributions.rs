@@ -1040,6 +1040,17 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Ok(unevaluated("SurvivalFunction", args))
     };
   }
+  // At each of several points.
+  if let (Expr::FunctionCall { name, .. }, Expr::List(points)) =
+    (&args[0], &args[1])
+    && name == "PoissonDistribution"
+  {
+    let values = points
+      .iter()
+      .map(|x| survival_function_ast(&[args[0].clone(), x.clone()]))
+      .collect::<Result<Vec<_>, _>>()?;
+    return Ok(Expr::List(values.into()));
+  }
   if let Some(beta) = one_component_dirichlet(args) {
     return survival_function_ast(&beta);
   }
@@ -1137,6 +1148,21 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ),
         int(1),
       ],
+    ));
+  }
+
+  // `SurvivalFunction[PoissonDistribution[m], n]` stays the regularized gamma
+  // function, also where that could be written out.
+  if let Expr::FunctionCall { name, args: dargs } = &args[0]
+    && name == "PoissonDistribution"
+    && let [m] = &dargs[..]
+    && !contains_inexact_real(m)
+    && crate::functions::predicate_ast::is_numeric_q(m)
+    && let Some(x) = try_eval_to_f64(&args[1]).filter(|x| *x >= 1.0)
+  {
+    return Ok(call(
+      "GammaRegularized",
+      vec![int(x.floor() as i128 + 1), int(0), m.clone()],
     ));
   }
 
@@ -11720,12 +11746,6 @@ fn tsallis_qgaussian_pdf(
     return unevaluated(x);
   };
   let (m, b, q) = (dargs[0].clone(), dargs[1].clone(), dargs[2].clone());
-  if dargs
-    .iter()
-    .any(|e| !coxian_exact(e) && try_eval_to_f64(e).is_some())
-  {
-    return unevaluated(x);
-  }
   let parts = tsallis_parts(&m, &b, &q, &x);
   match try_eval_to_f64(&q) {
     Some(1.0) => eval(&parts.gaussian),

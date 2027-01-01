@@ -1072,7 +1072,12 @@ pub fn dispatch_evaluation_control(
     // and AtomQ already returns True for the head; OutputForm then renders
     // it as `NumericArray[<dim>, type]` to match wolframscript.
     "NumericArray" if args.len() == 1 || args.len() == 2 => {
-      let payload = &args[0];
+      if args.len() == 1
+        && matches!(&args[0], Expr::List(items) if items.is_empty())
+      {
+        return Some(Ok(args[0].clone()));
+      }
+      let mut payload = args[0].clone();
       let dtype: Option<String> = if args.len() == 2 {
         if let Expr::String(s) = &args[1] {
           if !NUMERIC_ARRAY_TYPES.contains(&s.as_str()) {
@@ -1088,7 +1093,10 @@ pub fn dispatch_evaluation_control(
           None
         }
       } else {
-        detect_numeric_array_dtype(payload)
+        detect_numeric_array_dtype(&payload).map(|(kind, data)| {
+          payload = data;
+          kind
+        })
       };
       match dtype {
         Some(t) => {
@@ -1427,33 +1435,95 @@ fn release_hold_rec(e: &Expr) -> Expr {
   }
 }
 
-/// Pick the smallest NumericArray dtype that fits every element in the
-/// (possibly nested) list `e`. Currently recognizes only
-/// `UnsignedInteger8` — the type wolframscript uses by default for
-/// integer matrices in the 0..=255 range. Returns None when the payload
-/// isn't a list of suitable values.
-fn detect_numeric_array_dtype(e: &Expr) -> Option<String> {
-  fn walk(e: &Expr, all_uint8: &mut bool) -> bool {
+/// The type that holds all numbers of the (nested) list `e`, and the list
+/// with its numbers as that type has them: the smallest one for integers,
+/// machine numbers as soon as one of them is.
+fn detect_numeric_array_dtype(e: &Expr) -> Option<(String, Expr)> {
+  use crate::functions::math_ast::{
+    build_complex_float_expr_keep_real, expr_to_rational, machine_complex_parts,
+  };
+  fn entries<'a>(e: &'a Expr, all: &mut Vec<&'a Expr>) {
     match e {
-      Expr::List(items) => items.iter().all(|i| walk(i, all_uint8)),
-      Expr::Integer(n) => {
-        if !(0..=255).contains(n) {
-          *all_uint8 = false;
-        }
-        true
-      }
-      _ => false,
+      Expr::List(items) => items.iter().for_each(|i| entries(i, all)),
+      one => all.push(one),
     }
   }
-  let mut all_uint8 = true;
-  if !walk(e, &mut all_uint8) {
+  fn convert(e: &Expr, to: &dyn Fn(&Expr) -> Expr) -> Expr {
+    match e {
+      Expr::List(items) => Expr::List(
+        items
+          .iter()
+          .map(|i| convert(i, to))
+          .collect::<Vec<_>>()
+          .into(),
+      ),
+      one => to(one),
+    }
+  }
+  let mut all = Vec::new();
+  entries(e, &mut all);
+  if all.is_empty() || !matches!(e, Expr::List(_)) {
     return None;
   }
-  if all_uint8 {
-    Some("UnsignedInteger8".to_string())
-  } else {
-    None
+  let integers: Option<Vec<i128>> = all
+    .iter()
+    .map(|n| match n {
+      Expr::Integer(n) => Some(*n),
+      _ => None,
+    })
+    .collect();
+  if let Some(integers) = integers {
+    let (low, high) = (*integers.iter().min()?, *integers.iter().max()?);
+    let (prefix, bits) = if low >= 0 {
+      (
+        "UnsignedInteger",
+        [8, 16, 32, 64].into_iter().find(|b| high < 1i128 << b),
+      )
+    } else {
+      (
+        "Integer",
+        [8, 16, 32, 64]
+          .into_iter()
+          .find(|b| low >= -(1i128 << (b - 1)) && high < 1i128 << (b - 1)),
+      )
+    };
+    return Some((format!("{prefix}{}", bits?), e.clone()));
   }
+  if !all.iter().any(|n| crate::syntax::contains_inexact(n)) {
+    return None;
+  }
+  let parts = |n: &Expr| -> Option<(f64, f64)> {
+    match n {
+      Expr::Real(x) => Some((*x, 0.0)),
+      _ => expr_to_rational(n)
+        .map(|(p, q)| (p as f64 / q as f64, 0.0))
+        .or_else(|| machine_complex_parts(n))
+        .or_else(|| {
+          crate::functions::math_ast::try_extract_complex_float(n)
+            .filter(|_| {
+              !crate::syntax::any_child(n, &mut |c: &Expr| {
+                matches!(c, Expr::Constant(_))
+              })
+            })
+            .filter(|(_, im)| *im != 0.0)
+        }),
+    }
+  };
+  let values: Vec<(f64, f64)> =
+    all.iter().map(|n| parts(n)).collect::<Option<_>>()?;
+  let complex = all
+    .iter()
+    .zip(&values)
+    .any(|(n, (_, im))| *im != 0.0 || machine_complex_parts(n).is_some());
+  let machine = |n: &Expr| match parts(n) {
+    Some((re, im)) if complex => build_complex_float_expr_keep_real(re, im),
+    Some((re, _)) => Expr::Real(re),
+    None => n.clone(),
+  };
+  Some((
+    if complex { "ComplexReal64" } else { "Real64" }.to_string(),
+    convert(e, &machine),
+  ))
 }
 
 /// Helper to check if a numeric expression is a positive integer.

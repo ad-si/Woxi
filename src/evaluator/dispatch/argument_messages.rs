@@ -1175,14 +1175,25 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[matrix],
       ))
     }
-    ("Threshold", [_, Expr::List(spec)])
-      if let [Expr::String(method), delta @ Expr::Identifier(_)] =
-        &spec[..]
-        && matches!(method.as_str(), "Hard" | "Soft") =>
+    ("Threshold", [data, Expr::List(spec)])
+      if let [Expr::String(method), delta] = &spec[..]
+        && matches!(method.as_str(), "Hard" | "Soft")
+        && (matches!(
+          delta,
+          Expr::Identifier(_) | Expr::String(_) | Expr::List(_)
+        ) || crate::functions::predicate_ast::is_numeric_q(delta)
+          && try_eval_to_f64(delta).is_none()) =>
     {
       Some(format_message_slots(
         "Threshold::bdelta: {} is not a valid threshold value or method.",
-        &[delta],
+        &[&if crate::syntax::contains_inexact(data)
+          && crate::functions::predicate_ast::is_numeric_q(delta)
+        {
+          crate::functions::math_ast::n_eval(delta)
+            .unwrap_or_else(|_| delta.clone())
+        } else {
+          delta.clone()
+        }],
       ))
     }
     (
@@ -4039,6 +4050,77 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[offset],
       ))
     }
+    ("LeastSquares", [matrix @ Expr::List(_), _, ..])
+      if matrix_rows(matrix).is_none() =>
+    {
+      Some(format_message_slots(
+        "LeastSquares::matrix: Argument {} at position 1 is not a nonempty \
+         rectangular matrix.",
+        &[matrix],
+      ))
+    }
+    ("LeastSquares", [matrix, Expr::List(target), ..])
+      if matrix_rows(matrix).is_some_and(|rows| rows != target.len()) =>
+    {
+      Some(
+        "LeastSquares::lslc: Coefficient matrix and target vector(s) or \
+         matrix do not have the same dimensions."
+          .to_string(),
+      )
+    }
+    // Integers beyond the longest type.
+    ("NumericArray", [data @ Expr::List(items)])
+      if !items.is_empty()
+        && entries_all(data, &|e| {
+          matches!(e, Expr::Integer(_) | Expr::BigInteger(_))
+        })
+        && let signed = !entries_all(data, &|e| {
+          try_eval_to_f64(e).is_some_and(|v| v >= 0.0)
+        })
+        && !entries_all(data, &|e| match e {
+          Expr::Integer(n) if signed => i64::try_from(*n).is_ok(),
+          Expr::Integer(n) => u64::try_from(*n).is_ok(),
+          _ => false,
+        }) =>
+    {
+      Some(format_message_slots(
+        if signed {
+          "NumericArray::nata: Elements in {} are inconsistent with all \
+           supported types."
+        } else {
+          "NumericArray::nconvaa: Elements of {} cannot be stored as a \
+           single type without loss of information. Specify a target type or \
+           try using one of the following conversion methods: \"Coerce\", \
+           \"Round\", \"ClipAndCoerce\" or \"ClipAndRound\"."
+        },
+        &[data],
+      ))
+    }
+    // Neither fractions nor exact numbers off the real line have a type.
+    ("NumericArray", [data @ Expr::List(_)])
+      if {
+        // (Nor have named constants beside machine numbers.)
+        let fits: &dyn Fn(&Expr) -> bool =
+          if crate::syntax::contains_inexact(data) {
+            &|e| {
+              !matches!(e, Expr::Constant(_) | Expr::Identifier(_))
+                || matches!(e, Expr::Identifier(i) if i == "I")
+            }
+          } else {
+            &|e| matches!(e, Expr::Integer(_) | Expr::BigInteger(_))
+          };
+        entries_all(data, &|e| {
+          crate::functions::predicate_ast::is_numeric_q(e)
+            || matches!(e, Expr::Identifier(i) if i == "Infinity")
+        }) && !entries_all(data, fits)
+      } =>
+    {
+      Some(format_message_slots(
+        "NumericArray::nata: Elements in {} are inconsistent with all \
+         supported types.",
+        &[data],
+      ))
+    }
     ("NumericArray", [data]) if holds_symbolic_entries(data) => {
       Some(format_message_slots(
         "NumericArray::nata: Elements in {} are inconsistent with all \
@@ -4724,12 +4806,14 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         ))
       }
     }
-    ("RealExponent", [_, base])
+    ("RealExponent" | "MantissaExponent", [_, base])
       if crate::functions::predicate_ast::is_numeric_q(base)
         && !try_eval_to_f64(base).is_some_and(|b| b > 1.0) =>
     {
       Some(format_message_slots(
-        "RealExponent::rbase: Base {} is not a real number greater than 1.",
+        &format!(
+          "{name}::rbase: Base {{}} is not a real number greater than 1."
+        ),
         &[base],
       ))
     }

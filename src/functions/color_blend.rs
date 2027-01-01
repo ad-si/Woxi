@@ -81,9 +81,8 @@ fn parse_color(e: &Expr) -> Option<Color> {
   let mut comps: Vec<Expr> = args.iter().take(n).cloned().collect();
   match name.as_str() {
     // `Hue[h]` is full saturation and brightness.
-    "Hue" if comps.len() == 1 => {
-      comps.push(Expr::Integer(1));
-      comps.push(Expr::Integer(1));
+    "Hue" if (1..=3).contains(&comps.len()) => {
+      comps.resize(3, Expr::Integer(1));
     }
     _ if comps.len() != n => return None,
     _ => {}
@@ -330,7 +329,14 @@ pub fn blend_color_list(items: &[Expr], spec: Option<&Expr>) -> Option<Expr> {
       } else {
         eval(call("Plus", vec![pos, Expr::Integer(-(seg as i128))]))
       };
-      Some(lerp_colors(&colors[seg], &colors[seg + 1], &u))
+      let mut ends = [colors[seg].clone(), colors[seg + 1].clone()];
+      // (One color with an opacity gives all of them one.)
+      if colors.iter().any(|c| c.alpha.is_some()) {
+        for end in &mut ends {
+          end.alpha = Some(alpha_or_one(end));
+        }
+      }
+      Some(lerp_colors(&ends[0], &ends[1], &u))
     }
   }
 }

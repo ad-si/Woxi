@@ -126,6 +126,31 @@ fn conflict(all: &Expr) -> Option<Conflict> {
   verdict
 }
 
+/// Whether the assumptions have a fact beside its opposite, `a && !a`.
+pub fn holds_opposites(assumptions: &Expr) -> bool {
+  let mut facts = Vec::new();
+  collect(assumptions, &mut facts);
+  opposed(&facts)
+}
+
+fn opposed(facts: &[Expr]) -> bool {
+  let stated = |e: &Expr| {
+    facts
+      .iter()
+      .any(|fact| crate::evaluator::expr_equal(fact, e))
+  };
+  facts.iter().any(|fact| match fact {
+    Expr::FunctionCall { name, args } => {
+      name == "Not" && args.len() == 1 && stated(&args[0])
+    }
+    Expr::UnaryOp {
+      op: crate::syntax::UnaryOperator::Not,
+      operand,
+    } => stated(operand),
+    _ => false,
+  })
+}
+
 fn find_conflict(all: &Expr) -> Option<Conflict> {
   let is_false = |e: &Expr| matches!(e, Expr::Identifier(b) if b == "False");
   let evaluated = crate::evaluator::evaluate_expr_to_expr(all).ok()?;
@@ -134,6 +159,9 @@ fn find_conflict(all: &Expr) -> Option<Conflict> {
   }
   let mut facts = Vec::new();
   collect(&evaluated, &mut facts);
+  if opposed(&facts) {
+    return Some(Conflict::Contradiction);
+  }
   let mut kernels = Kernels::default();
   let mut conditions: Vec<Expr> = facts
     .iter()

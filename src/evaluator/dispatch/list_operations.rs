@@ -6710,6 +6710,15 @@ pub fn dispatch_list_operations(
         }
       }
       // Empty list, non-list, or non-numeric entries: leave unevaluated.
+      if crate::functions::calculus_ast::is_ragged(&args[0]) {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          &format!(
+            "{name}::arg1: The first argument {{}} should be a rectangular \
+             array, image or video."
+          ),
+          &args.iter().collect::<Vec<_>>(),
+        ));
+      }
       return Some(Ok(unevaluated(name, args)));
     }
     // The third argument is the kind of array to make.
@@ -6916,7 +6925,9 @@ pub fn dispatch_list_operations(
     "Tree" if args.len() == 2 => {
       let is_tree = |e: &Expr| {
         matches!(e, Expr::FunctionCall { name, args: ta }
-          if name == "Tree" && ta.len() == 2)
+          if name == "Tree" && ta.len() == 2
+            && (matches!(&ta[1], Expr::List(_))
+              || matches!(&ta[1], Expr::Identifier(n) if n == "None")))
       };
       if let Expr::List(children) = &args[1] {
         let canon: Vec<Expr> = children
@@ -13273,10 +13284,13 @@ fn list_convolve_overhang(
 
   let out_len = n as i128 + kr - kl;
   if out_len <= 0 {
-    crate::emit_message(
-      "ListConvolve::nlen: The end conditions cannot be satisfied. A zero-length \
-       list will be returned.",
-    );
+    // (Just no room for the kernel is no failure.)
+    if out_len < 0 {
+      crate::emit_message(
+        "ListConvolve::nlen: The end conditions cannot be satisfied. A zero-length \
+         list will be returned.",
+      );
+    }
     return Ok(Expr::List(vec![].into()));
   }
 
@@ -13389,10 +13403,13 @@ fn list_correlate_overhang(
 
   let out_len = n as i128 + kl - kr;
   if out_len <= 0 {
-    crate::emit_message(
-      "ListCorrelate::nlen: The end conditions cannot be satisfied. A zero-length \
-       list will be returned.",
-    );
+    // (Just no room for the kernel is no failure.)
+    if out_len < 0 {
+      crate::emit_message(
+        "ListCorrelate::nlen: The end conditions cannot be satisfied. A zero-length \
+         list will be returned.",
+      );
+    }
     return Ok(Expr::List(vec![].into()));
   }
 

@@ -21693,7 +21693,7 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
         if i > 0 {
           script.push(TextBox::atom(","));
         }
-        script.push(expr_to_textbox(arg));
+        script.push(exponent_textbox(arg));
       }
       TextBox::subscript(
         &expr_to_textbox_base(&args[0]),

@@ -1163,6 +1163,22 @@ fn incomplete_beta_ast(
       matches!(e, Expr::Integer(_) | Expr::Real(_) | Expr::BigInteger(_))
         || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
     };
+    // (Off the real line the gamma functions are written out.)
+    let complex = |e: &Expr| {
+      crate::functions::predicate_ast::is_numeric_q(e)
+        && try_eval_to_f64(e).is_none()
+    };
+    if matches!(z, Expr::Integer(1))
+      && !contains_inexact_real(a)
+      && !contains_inexact_real(b)
+      && (complex(a) && is_num(b) || complex(b) && is_num(a))
+    {
+      let gamma = |e: Expr| call1("Gamma", e);
+      return crate::evaluator::evaluate_expr_to_expr(&div2(
+        times2(gamma(a.clone()), gamma(b.clone())),
+        gamma(plus2(a.clone(), b.clone())),
+      ));
+    }
     let machine_numeric = (contains_inexact_real(z)
       || contains_inexact_real(a)
       || contains_inexact_real(b))

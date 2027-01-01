@@ -2590,9 +2590,9 @@ fn recurrence_argument_message(
        arguments."
     ));
   }
-  let shifted = |argument: &Expr| {
-    matches!(argument, Expr::Integer(_))
-      || matches!(
+  let moved = |argument: &Expr| {
+    crate::syntax::mentions_symbol(argument, var)
+      && matches!(
         crate::evaluator::evaluate_expr_to_expr(&minus2(
           argument.clone(),
           Expr::Identifier(var.to_string()),
@@ -2600,6 +2600,8 @@ fn recurrence_argument_message(
         Ok(Expr::Integer(_))
       )
   };
+  let shifted =
+    |argument: &Expr| matches!(argument, Expr::Integer(_)) || moved(argument);
   // (A multiple of the index is another kind of equation.)
   let multiple = |argument: &Expr| {
     crate::functions::integrate_kernels::linear(argument, var).is_some_and(
@@ -2610,14 +2612,41 @@ fn recurrence_argument_message(
     )
   };
   for equation in equations {
+    // (Beside `a[n + 1]` a fixed or a multiple argument is out of place.)
+    fn any_part(e: &Expr, test: &dyn Fn(&Expr) -> bool) -> bool {
+      test(e) || crate::syntax::any_child(e, &mut |c: &Expr| any_part(c, test))
+    }
+    let moves = any_part(equation, &|e| {
+      matches!(e, Expr::FunctionCall { name, args }
+        if functions.contains(name) && args.len() == 1
+          && moved(&args[0])
+          && !matches!(&args[0], Expr::Identifier(_)))
+    });
+    // (Without it nothing recurs beside `a[n]` and a fixed one.)
+    let at = |test: &dyn Fn(&Expr) -> bool| {
+      any_part(equation, &|e| {
+        matches!(e, Expr::FunctionCall { name, args }
+          if functions.contains(name) && args.len() == 1 && test(&args[0]))
+      })
+    };
+    if !moves
+      && at(&|a| matches!(a, Expr::Integer(_)))
+      && at(&|a| matches!(a, Expr::Identifier(n) if n == var))
+    {
+      return Some(crate::syntax::format_message_slots(
+        "RecurrenceTable::rtde: Equations {} are not recognized as simple \
+         difference equations.",
+        &[equation],
+      ));
+    }
     let mut stack = vec![equation.clone()];
     while let Some(e) = stack.pop() {
       if let Expr::FunctionCall { name, args } = &e
         && functions.contains(name)
         && let [argument] = &args[..]
-        && !shifted(argument)
+        && (!shifted(argument) || moves && matches!(argument, Expr::Integer(_)))
       {
-        return Some(if multiple(argument) {
+        return Some(if multiple(argument) && !moves {
           crate::syntax::format_message_slots(
             "RecurrenceTable::rtde: Equations {} are not recognized as \
              simple difference equations.",

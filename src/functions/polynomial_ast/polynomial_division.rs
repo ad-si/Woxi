@@ -556,6 +556,20 @@ pub fn polynomial_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let [Expr::List(quotients), remainder] = &parts[..] else {
     return Ok(found);
   };
+  // Among machine numbers a plain number is one too.
+  if args[..2].iter().any(crate::syntax::contains_inexact) {
+    let machine = |e: &Expr| match e {
+      Expr::Integer(n) => Expr::Real(*n as f64),
+      other => other.clone(),
+    };
+    return Ok(Expr::List(
+      vec![
+        Expr::List(quotients.iter().map(machine).collect::<Vec<_>>().into()),
+        machine(remainder),
+      ]
+      .into(),
+    ));
+  }
   Ok(Expr::List(
     vec![
       Expr::List(

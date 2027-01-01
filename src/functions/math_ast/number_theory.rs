@@ -2853,6 +2853,35 @@ pub fn multiple_harmonic_number_ast(
       };
     }
   };
+  // Weights that are other numbers: each index is followed by the sum over
+  // the smaller ones, `1/4 + (1 + 1/Sqrt[2])/9` for the weights 2 and 1/2.
+  if let [_, Expr::List(weights)] = args
+    && weights.len() > 1
+    && n <= 1000
+    && weights.iter().any(|w| expr_to_i128(w).is_none())
+    && weights
+      .iter()
+      .all(crate::functions::predicate_ast::is_numeric_q)
+  {
+    let reciprocal = |k: i128, w: &Expr| {
+      div2(Expr::Integer(1), pow2(Expr::Integer(k), w.clone()))
+    };
+    // The sums up to each bound, from the last weight on.
+    let mut inner: Vec<Expr> = vec![Expr::Integer(1); n as usize + 1];
+    for weight in weights.iter().rev() {
+      let mut sums = vec![Expr::Integer(0)];
+      let mut terms: Vec<Expr> = Vec::new();
+      for k in 1..=n {
+        terms
+          .push(times2(reciprocal(k, weight), inner[k as usize - 1].clone()));
+        sums.push(crate::evaluator::evaluate_expr_to_expr(&plus(
+          terms.clone(),
+        ))?);
+      }
+      inner = sums;
+    }
+    return Ok(inner.pop().unwrap_or(Expr::Integer(0)));
+  }
   // Weight list: {1} for the one-argument form, otherwise a list of
   // integers.
   let exps: Vec<i32> = if args.len() == 1 {

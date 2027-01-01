@@ -1475,6 +1475,21 @@ pub fn monomial_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "MonomialList expects 2 arguments".into(),
     ));
   }
+  // A string second argument names a monomial order, not a variable.
+  if let [polynomial, order @ Expr::String(_)] = args {
+    let variables = crate::evaluator::evaluate_expr_to_expr(&call1(
+      "Variables",
+      polynomial.clone(),
+    ))?;
+    let listed =
+      monomial_list_ast(&[polynomial.clone(), variables, order.clone()])?;
+    return Ok(match listed {
+      Expr::FunctionCall { ref name, .. } if name == "MonomialList" => {
+        unevaluated("MonomialList", args)
+      }
+      other => other,
+    });
+  }
 
   let order = match args.get(2) {
     None => MonomialOrder::Lexicographic,

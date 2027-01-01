@@ -3715,8 +3715,19 @@ pub fn day_match_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return unevaluated();
   }
+  // What is no date falls on no day of the week.
+  let weekday = matches!(&args[1], Expr::Identifier(s) | Expr::String(s)
+    if WEEKDAY_NAMES.contains(&s.as_str()))
+    || matches!(&args[1], Expr::String(s) if s == "Weekend" || s == "Weekday");
+  if weekday && matches!(&args[0], Expr::List(parts) if parts.is_empty()) {
+    return Ok(bool_expr(false));
+  }
   let Some(date_list) = resolve_date_to_list(&args[0]) else {
-    return unevaluated();
+    return if weekday {
+      Ok(bool_expr(false))
+    } else {
+      unevaluated()
+    };
   };
   let Some(comps) = extract_date_components(&date_list) else {
     return unevaluated();
@@ -4218,6 +4229,14 @@ pub fn day_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && matches!(&date_arg, Expr::FunctionCall { name, .. }
       if !is_uninterpretable_date_spec(&call(name, vec![])))
   {
+    return Ok(unevaluated("DayPlus", args));
+  }
+  // (The number of days is checked first.)
+  if components.is_empty()
+    && days.is_none()
+    && !matches!(&date_arg, Expr::Identifier(_))
+  {
+    refuse_days();
     return Ok(unevaluated("DayPlus", args));
   }
   if components.is_empty() {

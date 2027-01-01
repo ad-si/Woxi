@@ -1001,7 +1001,13 @@ fn parse_grouping_ops(arg: &Expr) -> Option<Vec<GroupingOp>> {
           replacement,
         } = it
         {
-          ops.push(parse_single_rule(pattern, replacement)?);
+          let op = parse_single_rule(pattern, replacement)?;
+          // (The same operator twice makes nothing new.)
+          if !ops.iter().any(|known: &GroupingOp| {
+            known.head == op.head && known.arity == op.arity
+          }) {
+            ops.push(op);
+          }
         } else {
           ops.extend(parse_grouping_ops(it)?);
         }

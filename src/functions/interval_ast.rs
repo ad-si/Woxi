@@ -673,7 +673,8 @@ fn arg_interval(expr: &Expr) -> Option<Expr> {
     } else if bf < 0.0 {
       (pi(), pi())
     } else {
-      (Expr::Integer(0), pi())
+      // (wolframscript has no answer across 0.)
+      return None;
     });
   }
   Some(make_interval(normalize_intervals(out)))

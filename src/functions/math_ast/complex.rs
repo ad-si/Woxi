@@ -1000,6 +1000,20 @@ fn conjugate_one(expr: &Expr) -> Result<Expr, InterpreterError> {
         let inner = conjugate_one(&args[0])?;
         return crate::evaluator::evaluate_function_call_ast(name, &[inner]);
       }
+      // So are these, but the conjugate of an argument that stays as a
+      // whole is left outside (`Conjugate[Sin[x]]`, `Sin[2 Conjugate[x]]`).
+      "Sin" | "Cos" | "Tan" | "Cot" | "Sec" | "Csc" | "Sinh" | "Cosh"
+      | "Tanh" | "Coth" | "Sech" | "Csch"
+        if !crate::functions::predicate_ast::is_numeric_q(&args[0]) =>
+      {
+        let inner =
+          crate::evaluator::evaluate_expr_to_expr(&conjugate_one(&args[0])?)?;
+        if !matches!(&inner, Expr::FunctionCall { name, .. }
+          if name == "Conjugate")
+        {
+          return crate::evaluator::evaluate_function_call_ast(name, &[inner]);
+        }
+      }
       _ => {}
     }
   }

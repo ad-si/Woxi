@@ -18257,3 +18257,38 @@ Found with seed 1153:
 - `FactorTerms[2 Sqrt[2] x - 4 x^2, x]` takes out `-2`; Woxi takes out `2`.
 - `Simplify[1/2 - 3/(4 E)]` stays as it is; Woxi combines it to
   `(-3 + 2*E)/(4*E)`.
+
+Found with seeds 1154 and 1155:
+
+- `Cancel[(x^2 - 2)/(x - Sqrt[2])]` is `(2 - x^2)/(Sqrt[2] - x)` in
+  wolframscript; Woxi makes the leading coefficient of the denominator positive.
+- `DiscreteAsymptotic[n/(0.5 + n), n -> Infinity]` is `1 - 0.5/n`; with machine
+  numbers wolframscript gives more terms than the leading one.
+- `InverseLaplaceTransform[1/(s (s + 2) (s + 3)), s, 1]` is
+  `(2 - 3*E + E^3)/(6*E^3)`; Woxi factors the numerator.
+- `Product[-x r^k, {k, 1, Infinity}]` reports `Product::div`.
+- `Simplify[2 x/7 - 2 Cos[y]]` is `(2*(x - 7*Cos[y]))/7`.
+- `Simplify[Sqrt[x^2], a && !a]` is `x`: everything follows from a
+  contradiction.
+- `Sum[Binomial[n, k], {k, 6, n}]` is written as a multiple of
+  `Binomial[n, 6]`, from `k = 11` on with `Hypergeometric2F1`.
+- `Sum[k^i, {i, a, 0, -q}]` has a closed form with `Floor[a/q]`.
+- `Integrate[x^-3, {x, c, Infinity}]` is a `ConditionalExpression`
+  (`Im[c] != 0 || Re[c] > 0`).
+- `Integrate[BetaRegularized[x, a, b], x]` stays unevaluated in Woxi.
+- `Minimize[{x^2 + y^2, x + y == Sqrt[2]}, {x, y}]` gives `y -> 1/Sqrt[2]`;
+  Woxi leaves `-(1/Sqrt[2]) + Sqrt[2]`. Values of an objective with roots are
+  expanded (`11 + 1/Sqrt[2] - 3*Sqrt[2]`).
+- `CDF[TsallisQGaussianDistribution[0, 1, 2.5], 1.]` stays unevaluated in Woxi.
+- `Solve[Abs[x, x] > 1, x]` and `Solve[Arg[x] <= 2, x, Integers]` report
+  `Solve::nsmet`; Woxi reports `naqs` and `fulldim`.
+- `Reduce[Exists[{x, y}, x^2 + y^3 <= 1 && x - y >= 12], a]` is `True`; Woxi
+  has no quantifier elimination for cubics in two variables.
+- `Series[Limit[E^x, {x, 0, 4}], {x, 0, 2}]` stays unevaluated.
+- `2*Colon[a]` is written `2*(Colon[a])`.
+- `MaxDetect` of an array with three levels works on volumes.
+- `StringTake["hello", {1 ;; 10}]` reports each span of the list.
+- `NIntegrate` over infinite ranges differs from wolframscript in the last
+  digits it does not guarantee (`-1.0000000000532958` for `E^-x` from
+  `Infinity` to 0).
+- `FindDistribution` is not implemented, so its `wrgfmt` message is missing too.
