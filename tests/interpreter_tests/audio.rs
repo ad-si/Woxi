@@ -461,10 +461,11 @@ fn wiener_filter_constant_signal_unchanged() {
 }
 
 #[test]
-fn wiener_filter_zero_noise_returns_signal() {
+fn wiener_filter_zero_noise_nearly_returns_signal() {
+  // (The variance is regularized by the square root of the machine epsilon.)
   assert_eq!(
     interpret("WienerFilter[{1., 2., 3., 4.}, 1, 0]").unwrap(),
-    "{1., 2., 3., 4.}"
+    "{1.0000000223517402, 2., 3., 3.9999999776482595}"
   );
 }
 

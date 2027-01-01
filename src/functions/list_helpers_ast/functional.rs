@@ -223,6 +223,9 @@ fn peak_parameter(
 ) -> Option<(f64, f64)> {
   let value = |e: &Expr| {
     if value_must_be_non_negative {
+      if matches!(e, Expr::Identifier(s) if s == "Infinity") {
+        return Some(f64::INFINITY);
+      }
       non_negative_real(e)
     } else {
       crate::functions::math_ast::try_eval_to_f64(e)
@@ -422,6 +425,18 @@ pub fn find_peaks_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
     Ok(unevaluated())
   };
+
+  if !matches!(list, Expr::List(items) if items
+    .iter()
+    .all(|e| crate::functions::math_ast::try_eval_to_f64(e).is_some()))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "FindPeaks::arg: The argument ",
+      list,
+      " at position 1 is not a consistent list of real values.",
+    ));
+    return Ok(unevaluated());
+  }
 
   // The smoothing scale, and the sharpness / threshold cut-offs together with
   // the scale each is measured at. A bare sharpness inherits the smoothing
@@ -647,12 +662,73 @@ fn quadratic_spline_peaks(vals: &[f64]) -> Vec<(f64, f64)> {
 }
 
 pub fn accumulate_ast(list: &Expr) -> Result<Expr, InterpreterError> {
+  // (`Infinity` is `DirectedInfinity[1]`, an expression with one part.)
+  if matches!(list, Expr::Identifier(s)
+    if s == "Infinity" || s == "ComplexInfinity")
+    || crate::functions::calculus_ast::is_negative_infinity(list)
+  {
+    return Ok(list.clone());
+  }
+  // The two sides of a rule are its elements.
+  if let Expr::Rule {
+    pattern,
+    replacement,
+  } = list
+  {
+    return Ok(rule_expr(
+      pattern.as_ref().clone(),
+      plus2(pattern.as_ref().clone(), replacement.as_ref().clone()),
+    ));
+  }
+  if let Expr::RuleDelayed {
+    pattern,
+    replacement,
+  } = list
+  {
+    return Ok(Expr::RuleDelayed {
+      pattern: pattern.clone(),
+      replacement: Box::new(crate::evaluator::evaluate_expr_to_expr(&plus2(
+        pattern.as_ref().clone(),
+        replacement.as_ref().clone(),
+      ))?),
+    });
+  }
+  // So are the sides of a relation, and the base and the exponent of a
+  // power.
+  let parts: Option<Vec<Expr>> = match list {
+    Expr::Comparison {
+      operands,
+      operators,
+    } if operators.windows(2).all(|w| w[0] == w[1]) => Some(operands.clone()),
+    Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::Power,
+      left,
+      right,
+    } => Some(vec![left.as_ref().clone(), right.as_ref().clone()]),
+    _ => None,
+  };
+  if let Some(parts) = parts {
+    let sums = accumulate_ast(&Expr::List(parts.into()))?;
+    let Expr::List(sums) = &sums else {
+      return Ok(call1("Accumulate", list.clone()));
+    };
+    return crate::evaluator::evaluate_expr_to_expr(&match list {
+      Expr::Comparison { operators, .. } => Expr::Comparison {
+        operands: sums.to_vec(),
+        operators: operators.clone(),
+      },
+      _ => call("Power", sums.to_vec()),
+    });
+  }
   // Determine the head to wrap the result in and the items to accumulate over.
   let (items, head): (&[Expr], Option<String>) = match list {
     Expr::List(items) => (items.as_slice(), None),
     // Rational/Complex are atoms — their internal args must not accumulate.
     Expr::FunctionCall { name, args }
-      if !crate::functions::list_helpers_ast::sorting::is_atomic_arg(list) =>
+      if name != "NumericArray"
+        && !crate::functions::list_helpers_ast::sorting::is_atomic_arg(
+          list,
+        ) =>
     {
       (args.as_slice(), Some(name.clone()))
     }
@@ -811,13 +887,27 @@ pub fn successive_ast(
   }
 }
 
+/// Applies the function of a `Scan`: the value of a `Return` that ends it.
+fn scan_step(
+  func: &Expr,
+  item: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let value = apply_func_ast(func, item)?;
+  Ok(
+    crate::evaluator::is_literal_return(&value)
+      .then(|| crate::evaluator::take_return(value)),
+  )
+}
+
 /// AST-based Scan: apply function to each element for side effects.
 /// Returns Null but evaluates function on each element.
 pub fn scan_ast(func: &Expr, list: &Expr) -> Result<Expr, InterpreterError> {
   match list {
     Expr::List(items) => {
       for item in items {
-        apply_func_ast(func, item)?;
+        if let Some(value) = scan_step(func, item)? {
+          return Ok(value);
+        }
       }
     }
     // Rational / Complex are atoms — no parts to scan over.
@@ -830,7 +920,9 @@ pub fn scan_ast(func: &Expr, list: &Expr) -> Result<Expr, InterpreterError> {
       match decompose_expr(list) {
         ExprForm::Composite { children, .. } => {
           for child in &children {
-            apply_func_ast(func, child)?;
+            if let Some(value) = scan_step(func, child)? {
+              return Ok(value);
+            }
           }
         }
         ExprForm::Atom(_) => {
@@ -857,7 +949,9 @@ pub fn scan_levelspec_ast(
   match parts {
     Expr::List(ref items) => {
       for item in items {
-        apply_func_ast(func, item)?;
+        if let Some(value) = scan_step(func, item)? {
+          return Ok(value);
+        }
       }
       Ok(null_expr())
     }
@@ -948,13 +1042,13 @@ pub fn sequence_fold_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return unevaluated();
   };
   let n = x_init.len();
-  if n == 0 {
+  if n == 0 && args.len() == 3 {
     return unevaluated();
   }
   // Window of a-values consumed per step: k - n, default 1 (k = n + 1).
   let window: usize = if args.len() == 4 {
     match expr_to_i128(&args[3]) {
-      Some(k) if k > n as i128 => (k - n as i128) as usize,
+      Some(k) if k >= n as i128 => (k - n as i128) as usize,
       _ => return unevaluated(),
     }
   } else {
@@ -1312,10 +1406,11 @@ pub fn apply_ast(func: &Expr, list: &Expr) -> Result<Expr, InterpreterError> {
       })
     }
     Expr::Function { body } => {
-      let substituted = crate::syntax::substitute_slots(body, &items);
+      let substituted = crate::syntax::apply_slots(func, body, &items);
       crate::evaluator::evaluate_expr_to_expr(&substituted)
     }
-    Expr::NamedFunction { params, body, .. } => {
+    // Too few arguments (`Function::fpct`) are left to the general call.
+    Expr::NamedFunction { params, body, .. } if items.len() >= params.len() => {
       let bindings: Vec<(&str, &Expr)> = params
         .iter()
         .zip(items.iter())
@@ -1331,7 +1426,20 @@ pub fn apply_ast(func: &Expr, list: &Expr) -> Result<Expr, InterpreterError> {
     //   Apply[Composition[f, g], {1, 2}] -> f[g[1, 2]]
     // Build the curried application and evaluate it so applicable heads
     // (Composition, pure functions, …) reduce while inert heads stay symbolic.
-    _ => crate::evaluator::apply_curried_call(func, &items),
+    // (Which evaluates the parts that a holding head kept.)
+    _ => {
+      let holds = matches!(func, Expr::NamedFunction { .. })
+        || matches!(func, Expr::FunctionCall { name, .. } if name == "Function");
+      let items = if holds {
+        items
+      } else {
+        items
+          .iter()
+          .map(crate::evaluator::evaluate_expr_to_expr)
+          .collect::<Result<Vec<_>, _>>()?
+      };
+      crate::evaluator::apply_curried_call(func, &items)
+    }
   }
 }
 
@@ -1365,6 +1473,8 @@ pub fn apply_at_level_heads_ast(
       if levels.len() == 1 {
         if let Some(n) = expr_to_i128(&levels[0]) {
           (n, n)
+        } else if matches!(&levels[0], Expr::Identifier(s) if s == "Infinity") {
+          (i128::MAX, i128::MAX)
         } else {
           (1, 1)
         }
@@ -1610,10 +1720,11 @@ fn apply_func_as_head(
       crate::evaluator::evaluate_function_call_ast(name, items)
     }
     Expr::Function { body } => {
-      let substituted = crate::syntax::substitute_slots(body, items);
+      let substituted = crate::syntax::apply_slots(func, body, items);
       crate::evaluator::evaluate_expr_to_expr(&substituted)
     }
-    Expr::NamedFunction { params, body, .. } => {
+    // Too few arguments (`Function::fpct`) are left to the general call.
+    Expr::NamedFunction { params, body, .. } if items.len() >= params.len() => {
       let bindings: Vec<(&str, &Expr)> = params
         .iter()
         .zip(items.iter())
@@ -2447,16 +2558,51 @@ struct RepeatSameTest<'a> {
   keys: Vec<String>,
   items: Vec<Expr>,
   test: Option<&'a Expr>,
+  /// The function that asks, and the pairs without an answer that it has
+  /// reported.
+  asking: &'static str,
+  reported: std::cell::RefCell<std::collections::HashSet<String>>,
 }
 
 impl RepeatSameTest<'_> {
   fn same(&self, i: usize, j: usize) -> bool {
     match self.test {
       None => self.keys[i] == self.keys[j],
-      Some(f) => matches!(
-        apply_func_to_two_args(f, &self.items[i], &self.items[j]),
-        Ok(Expr::Identifier(ref t)) if t == "True"
-      ),
+      Some(f) => {
+        let Ok(answer) =
+          apply_func_to_two_args(f, &self.items[i], &self.items[j])
+        else {
+          return false;
+        };
+        let is =
+          |value: &str| matches!(&answer, Expr::Identifier(t) if t == value);
+        if !is("True")
+          && !is("False")
+          && let pair = [&self.items[i], &self.items[j]].map(Expr::clone)
+          && self
+            .reported
+            .borrow_mut()
+            .insert(pair.each_ref().map(expr_to_string).join("\u{1}"))
+        {
+          let application = match f {
+            Expr::Identifier(name) => call(name, pair.to_vec()),
+            other => Expr::CurriedCall {
+              func: Box::new(other.clone()),
+              args: pair.to_vec(),
+            },
+          };
+          crate::emit_message(&crate::syntax::format_message_slots(
+            &format!(
+              "{}::smtst: Application of the SameTest function yielded {{}}, \
+               which evaluates to {{}}. The SameTest function must evaluate \
+               to True or False at every pair of elements.",
+              self.asking
+            ),
+            &[&application, &answer],
+          ));
+        }
+        is("True")
+      }
     }
   }
   fn len(&self) -> usize {
@@ -2483,6 +2629,7 @@ fn split_same_test(args: &[Expr]) -> Result<(&[Expr], Option<&Expr>), ()> {
 /// The elements of a FindRepeat sequence (list items, characters or
 /// association values) wrapped with the element test.
 fn repeat_elements<'a>(
+  asking: &'static str,
   seq: &Expr,
   test: Option<&'a Expr>,
 ) -> Option<RepeatSameTest<'a>> {
@@ -2497,7 +2644,13 @@ fn repeat_elements<'a>(
   } else {
     Vec::new()
   };
-  Some(RepeatSameTest { keys, items, test })
+  Some(RepeatSameTest {
+    keys,
+    items,
+    test,
+    asking,
+    reported: Default::default(),
+  })
 }
 
 /// Smallest period `p` in `[1, len]` such that element `i` equals element
@@ -2506,7 +2659,7 @@ fn repeat_elements<'a>(
 fn find_repeat_period(elems: &RepeatSameTest, min_reps: i128) -> Option<usize> {
   let len = elems.len();
   for p in 1..=len {
-    let tiles = (0..len).all(|i| elems.same(i, i % p));
+    let tiles = (p..len).all(|i| elems.same(i % p, i));
     if tiles && (len / p) as i128 >= min_reps {
       return Some(p);
     }
@@ -2558,7 +2711,7 @@ pub fn find_repeat_ast(all_args: &[Expr]) -> Result<Expr, InterpreterError> {
     1
   };
 
-  let Some(elems) = repeat_elements(arg, test) else {
+  let Some(elems) = repeat_elements("FindRepeat", arg, test) else {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "FindRepeat::arg1: The first argument ",
       arg,
@@ -2654,33 +2807,25 @@ fn find_repeat_in_levels(
 }
 
 /// Split the sequence into `(transient_len, period)` for FindTransientRepeat:
-/// `period` is the length of the shortest end-cycle that repeats at least `n`
-/// whole times; the choice minimizes the transient length, tie-breaking on
-/// the smallest period. `period == 0` means no cycle repeats `n` times (the
-/// whole sequence is the transient).
+/// behind the transient the sequence repeats with `period`, at least `n`
+/// whole times and possibly a part of one more; the choice minimizes the
+/// transient length, tie-breaking on the smallest period. `period == 0` means
+/// no cycle repeats `n` times (the whole sequence is the transient).
 fn transient_repeat_split(elems: &RepeatSameTest, n: i128) -> (usize, usize) {
   let len = elems.len();
-  let mut best: Option<(usize, usize)> = None; // (transient_len, period)
-  for p in 1..=len {
-    // Count how many whole copies of the final p-length block tile the end.
-    let mut k = 1usize;
-    while (k + 1) * p <= len {
-      let blk = len - (k + 1) * p;
-      let c = len - p;
-      if (0..p).all(|j| elems.same(blk + j, c + j)) {
-        k += 1;
-      } else {
-        break;
-      }
-    }
-    if k as i128 >= n {
-      let cand = (len - k * p, p);
-      if best.is_none_or(|b| cand < b) {
-        best = Some(cand);
-      }
-    }
-  }
-  best.unwrap_or((len, 0))
+  // (Longer periods do not fit `n` times, and are not compared at all.)
+  let longest = usize::try_from(n).map_or(0, |n| len / n);
+  (1..=longest)
+    .filter_map(|p| {
+      let transient = (0..len - p)
+        .rev()
+        .find(|&i| !elems.same(i, i + p))
+        .map_or(0, |i| i + 1);
+      let whole = (len - transient) / p;
+      (whole as i128 >= n).then_some((transient, p))
+    })
+    .min()
+    .unwrap_or((len, 0))
 }
 
 /// FindTransientRepeat[seq, n] splits `seq` into `{transient, repeat}` where the
@@ -2710,7 +2855,8 @@ pub fn find_transient_repeat_ast(
     }
   };
 
-  let Some(elems) = repeat_elements(&args[0], test) else {
+  let Some(elems) = repeat_elements("FindTransientRepeat", &args[0], test)
+  else {
     return Ok(unevaluated());
   };
   let (t, p) = transient_repeat_split(&elems, n);

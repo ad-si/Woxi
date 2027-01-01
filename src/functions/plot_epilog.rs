@@ -665,7 +665,8 @@ fn apply_directive(expr: &Expr, style: &mut EpilogStyle) -> bool {
     },
     Expr::FunctionCall { name, args } => match name.as_str() {
       "Directive" => {
-        for a in args {
+        // `Directive[{Red, Dashed}]` is `Directive[Red, Dashed]`.
+        for a in crate::functions::graphics::splice_directives(args) {
           if !apply_directive(a, style) {
             apply_font_directive(a, style);
           }
@@ -1772,8 +1773,20 @@ fn render_item(
           crate::functions::graphics::plot_inset_at_width(&object, w)
         });
         let was_relaid = relaid.is_some();
+        // Without a size, a picture of automatic `ImageSize` is laid out at
+        // the smaller width an inset picture takes.
+        let mut unsized_args = args.to_vec();
+        unsized_args[0] = object.clone();
+        let small = width
+          .is_none()
+          .then(|| {
+            crate::functions::graphics::sizeless_inset_picture(&unsized_args)
+          })
+          .flatten();
         let svg = if let Some((svg, _, _)) = relaid {
           svg
+        } else if let Some(svg) = small {
+          crate::functions::graphics::strip_plot_background_plate(&svg)
         } else {
           let svg = crate::evaluator::expr_to_svg(&shown);
           match &object {
@@ -1869,9 +1882,24 @@ fn render_item(
         }
         render_item(&args[0], &mut scoped, area, out);
       }
-      // `Tooltip[prim, tip]` draws `prim`; the tip only shows on hover.
+      // `Tooltip[prim, tip]` draws `prim`; the tip only shows on hover. As
+      // in `Graphics`, its text is recorded on a group around the drawing,
+      // where a live widget finds it.
       "Tooltip" if !args.is_empty() => {
-        render_item(&args[0], style, area, out);
+        let label = args
+          .get(1)
+          .map_or_default(crate::functions::graphics::tooltip_label_text);
+        if label.trim().is_empty() {
+          render_item(&args[0], style, area, out);
+        } else {
+          out.push_str(&format!(
+            "<g id=\"{}{}\">\n",
+            crate::functions::graphics::TOOLTIP_HIT_ID_PREFIX,
+            crate::functions::graphics::hex_encode(&label)
+          ));
+          render_item(&args[0], style, area, out);
+          out.push_str("</g>\n");
+        }
       }
       // `Button[prim, action, …]` draws `prim` and is pressable: as in
       // `Graphics`, its held action is recorded on a group around the
