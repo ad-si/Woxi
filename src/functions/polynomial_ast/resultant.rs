@@ -231,6 +231,42 @@ pub(super) fn reduce_coeffs_modulus(
 /// reproduces wolframscript for every degree combination (m < n needs
 /// no swap or sign factor).
 pub fn subresultants_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // A power with a symbolic exponent is a coefficient like any other.
+  if let [f, g, Expr::Identifier(x), ..] = args {
+    let mut powers: Vec<Expr> = Vec::new();
+    fn collect(e: &Expr, x: &str, powers: &mut Vec<Expr>) {
+      if let Some((base, exponent)) =
+        crate::functions::symbolic_sums::as_power(e)
+        && matches!(&base, Expr::Identifier(b) if b == x)
+        && matches!(&exponent, Expr::Identifier(_))
+        && !powers.iter().any(|p| crate::evaluator::expr_equal(p, e))
+      {
+        powers.push(e.clone());
+      }
+      for child in crate::syntax::expr_children(e) {
+        collect(child, x, powers);
+      }
+    }
+    collect(f, x, &mut powers);
+    collect(g, x, &mut powers);
+    if !powers.is_empty() {
+      let named = |k: usize| id_expr(&format!("power${k}"));
+      let mut plain = args.to_vec();
+      for (k, power) in powers.iter().enumerate() {
+        for side in &mut plain[..2] {
+          *side = super::solve::substitute_expr(side, power, &named(k));
+        }
+      }
+      let found = subresultants_ast(&plain)?;
+      if !matches!(&found, Expr::List(_)) {
+        return Ok(unevaluated("Subresultants", args));
+      }
+      let written = powers.iter().enumerate().fold(found, |e, (k, power)| {
+        super::solve::substitute_expr(&e, &named(k), power)
+      });
+      return crate::evaluator::evaluate_expr_to_expr(&written);
+    }
+  }
   // The coefficients are given as polynomials multiplied out.
   let result = principal_subresultants(args)?;
   if matches!(&result, Expr::List(_)) {

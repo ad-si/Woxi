@@ -9780,7 +9780,42 @@ fn compiled_summand(
 const NSUM_MAX_TERMS: usize = 64_000;
 const NSUM_MAX_OUTER_TERMS: usize = 1_000;
 
+/// What `NSum` and `NProduct` say about a specification that is no list.
+fn not_an_iterator(name: &str, args: &[Expr]) -> Option<String> {
+  let specs = args.get(1..)?;
+  let (i, spec) = specs
+    .iter()
+    .take_while(|s| !crate::syntax::is_rule_expr(s))
+    .enumerate()
+    .find(|(_, s)| !matches!(s, Expr::List(_)))?;
+  if i == 0 {
+    return Some(crate::syntax::format_message_slots(
+      &format!(
+        "{name}::itfn: {{}} does not have the correct form for an iterator."
+      ),
+      &[spec],
+    ));
+  }
+  let bounded = matches!(&specs[0], Expr::List(items) if items.len() > 1
+    && items[1..].iter().all(crate::functions::predicate_ast::is_numeric_q));
+  (bounded && matches!(spec, Expr::Identifier(_) | Expr::FunctionCall { .. }))
+    .then(|| {
+      crate::syntax::format_message_slots(
+        &format!(
+          "{name}::nliter: Nonlist iterator {{}} at position {} does not \
+         evaluate to a real numeric value.",
+          i + 2
+        ),
+        &[spec],
+      )
+    })
+}
+
 pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(message) = not_an_iterator("NSum", args) {
+    crate::emit_message(&message);
+    return Ok(unevaluated("NSum", args));
+  }
   // A call of a built-in function takes no values.
   if let [_, Expr::List(spec), ..] = args
     && let [var @ Expr::FunctionCall { name, .. }, _, _, ..] = &spec[..]
@@ -10118,6 +10153,10 @@ fn nsum_value(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// NProduct[f, {i, imin, imax}] - Numerical product
 pub fn nproduct_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(message) = not_an_iterator("NProduct", args) {
+    crate::emit_message(&message);
+    return Ok(unevaluated("NProduct", args));
+  }
   // A call of a built-in function takes no values.
   if let [_, Expr::List(spec), ..] = args
     && let [var @ Expr::FunctionCall { name, .. }, _, _, ..] = &spec[..]

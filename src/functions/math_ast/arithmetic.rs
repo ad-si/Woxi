@@ -4749,12 +4749,22 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   // A relation orders as the call it is (`Equal[a, b]`): `(a == b) + f[x]`,
   // `f[x] + (a > b)`, `x + (a == b)`.
   // (Also with a coefficient: `-(x == 1) + (x == 2)`.)
+  // So does `!a`.
+  let is_relation = |e: &Expr| {
+    matches!(
+      e,
+      Expr::Comparison { .. }
+        | Expr::UnaryOp {
+          op: UnaryOperator::Not,
+          ..
+        }
+    )
+  };
   let has_relation = |e: &Expr| match e {
-    Expr::Comparison { .. } => true,
     Expr::FunctionCall { name, args } if name == "Times" => {
-      args.iter().any(|f| matches!(f, Expr::Comparison { .. }))
+      args.iter().any(is_relation)
     }
-    _ => false,
+    _ => is_relation(e),
   };
   if has_relation(a) || has_relation(b) {
     let relation_call = |e: &Expr| match e {
@@ -4769,6 +4779,10 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
           args: args.into(),
         }
       }
+      Expr::UnaryOp {
+        op: UnaryOperator::Not,
+        operand,
+      } => call1("Not", (**operand).clone()),
       other => other.clone(),
     };
     let as_call = |e: &Expr| match e {
@@ -9471,6 +9485,25 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     && ord != std::cmp::Ordering::Equal
   {
     return ord;
+  }
+  // `!a` orders as the call it is: `x*(!a)`.
+  {
+    let call = |e: &Expr| match e {
+      Expr::UnaryOp {
+        op: UnaryOperator::Not,
+        operand,
+      } => Some(call1("Not", (**operand).clone())),
+      _ => None,
+    };
+    match (call(a), call(b)) {
+      (None, None) => {}
+      (ca, cb) => {
+        return times_factor_order(
+          ca.as_ref().unwrap_or(a),
+          cb.as_ref().unwrap_or(b),
+        );
+      }
+    }
   }
   // An infinity orders as the `DirectedInfinity[…]` call it is: after `x`,
   // `x^2` and `(1 + x)`, before `f[x]`.

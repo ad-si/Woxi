@@ -7123,12 +7123,14 @@ fn try_telescoping_rational_sum(
   // non-zero coefficient (rational root theorem, integer candidates only).
   let mut roots: Vec<i128> = Vec::new();
   // Strip integer denominators so the candidate search works on integers.
-  let lcm_den = den.iter().fold(1i128, |acc, &(_, d)| {
+  let lcm_den = den.iter().try_fold(1i128, |acc, &(_, d)| {
     let g = gcd_i128(acc, d);
-    acc / g * d
-  });
-  let int_coeffs: Vec<i128> =
-    den.iter().map(|&(n, d)| n * (lcm_den / d)).collect();
+    (acc / g).checked_mul(d)
+  })?;
+  let int_coeffs: Vec<i128> = den
+    .iter()
+    .map(|&(n, d)| n.checked_mul(lcm_den / d))
+    .collect::<Option<_>>()?;
   // Roots at 0 (trailing zero constant terms).
   let mut lowest = 0usize;
   while lowest < int_coeffs.len() && int_coeffs[lowest] == 0 {
@@ -7149,10 +7151,10 @@ fn try_telescoping_rational_sum(
     }
     for r in [cand, -cand] {
       // Horner test on the integer polynomial.
-      let mut acc = 0i128;
-      for c in reduced.iter().rev() {
-        acc = acc * r + c;
-      }
+      let acc = reduced
+        .iter()
+        .rev()
+        .try_fold(0i128, |acc, c| acc.checked_mul(r)?.checked_add(*c))?;
       if acc == 0 {
         roots.push(r);
       }

@@ -1100,6 +1100,68 @@ fn meijer_g_closed_form(
           ])
         }
       }
+      // One series of residues, in a regularized hypergeometric function.
+      (an, ap, [b], bq)
+        if (1..=2).contains(&bq.len())
+          && an.len() + ap.len() <= 1 + bq.len()
+          && (ap.is_empty() && !an.is_empty()
+            || an.is_empty() && ap.len() == 1) =>
+      {
+        let from = |c: &Expr| {
+          eval(&plus(vec![Expr::Integer(1), b.clone(), neg(c.clone())]))
+        };
+        let upper = an
+          .iter()
+          .chain(ap)
+          .map(from)
+          .collect::<Result<Vec<_>, _>>()?;
+        let lower = bq.iter().map(from).collect::<Result<Vec<_>, _>>()?;
+        let argument = if an.is_empty() { w } else { neg(w) };
+        // (The Gamma function of a number is taken out.)
+        let regular = lower.iter().all(|c| {
+          try_eval_to_f64(c).is_some_and(|v| v > 0.0 || v.fract() != 0.0)
+        });
+        let function = match (&upper[..], &lower[..]) {
+          ([a], [c]) if regular => div2(
+            call("Hypergeometric1F1", vec![a.clone(), c.clone(), argument]),
+            call1("Gamma", c.clone()),
+          ),
+          ([a, d], [c]) if regular => div2(
+            call(
+              "Hypergeometric2F1",
+              vec![a.clone(), d.clone(), c.clone(), argument],
+            ),
+            call1("Gamma", c.clone()),
+          ),
+          ([a], [c]) => call(
+            "Hypergeometric1F1Regularized",
+            vec![a.clone(), c.clone(), argument],
+          ),
+          ([a, d], [c]) => call(
+            "Hypergeometric2F1Regularized",
+            vec![a.clone(), d.clone(), c.clone(), argument],
+          ),
+          _ => call(
+            "HypergeometricPFQRegularized",
+            vec![
+              Expr::List(upper.clone().into()),
+              Expr::List(lower.into()),
+              argument,
+            ],
+          ),
+        };
+        let mut factors = vec![zpow(b.clone())];
+        if an.is_empty() {
+          factors.push(pow2(
+            call1("Gamma", plus(vec![ap[0].clone(), neg(b.clone())])),
+            Expr::Integer(-1),
+          ));
+        } else {
+          factors.extend(upper.iter().map(|a| call1("Gamma", a.clone())));
+        }
+        factors.push(function);
+        times(factors)
+      }
       _ => return Ok(None),
     };
   Ok(Some(eval(&result)?))

@@ -529,7 +529,7 @@ fn pole_sum(
   let expanded = if alternating {
     min == 0 || places.len() > 1
   } else {
-    consecutive && !zeta
+    (consecutive || matches!(places[..], [(_, 2)])) && !zeta
   };
   Some(if expanded { sum } else { whole })
 }

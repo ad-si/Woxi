@@ -95,13 +95,21 @@ fn rewrite(e: &Expr, replace: &dyn Fn(&Expr) -> Option<Expr>) -> Expr {
 /// The primitive of `f` in `u`, if `Integrate` finds one, with a numeric
 /// factor multiplied into a sum: `2 (u - ArcTan[u])` is `2 u - 2 ArcTan[u]`.
 fn primitive(f: &Expr, u: &str) -> Option<Expr> {
+  without_constants(&distributed(found_primitive(f, u, false)?), u)
+}
+
+/// What `Integrate` finds for `f`, with a `RootSum` in it only if `sums`.
+fn found_primitive(f: &Expr, u: &str, sums: bool) -> Option<Expr> {
   let depths = crate::functions::calculus_ast::integration_depths();
-  let found = unless_refused(Search::Reentry, f, u, depths, || {
+  let search = || {
     eval(&call("Integrate", vec![f.clone(), id_expr(u)])).filter(|found| {
-      !mentions(found, "Integrate") && !mentions(found, "RootSum")
+      !mentions(found, "Integrate") && (sums || !mentions(found, "RootSum"))
     })
-  })?;
-  without_constants(&distributed(found), u)
+  };
+  if sums {
+    return search();
+  }
+  unless_refused(Search::Reentry, f, u, depths, search)
 }
 
 /// The sum without the terms free of `u`, which an antiderivative may drop.
@@ -538,7 +546,22 @@ fn by_root(f: &Expr, var: &str) -> Option<Expr> {
   {
     return Some(product);
   }
-  let found = with_area_tangents(&primitive(&rational, &u_name)?, &u_name);
+  let found = match primitive(&rational, &u_name) {
+    Some(found) => with_area_tangents(&found, &u_name),
+    // A rational function of the root has one over the roots of its
+    // denominator.
+    None
+      if depth() == 1
+        && ["Numerator", "Denominator"].into_iter().all(|part| {
+          apply(part, rational.clone()).is_some_and(|p| {
+            crate::functions::polynomial_ast::is_polynomial(&p, &u_name)
+          })
+        }) =>
+    {
+      found_primitive(&rational, &u_name, true)?
+    }
+    None => return None,
+  };
   let root = pow(
     base.clone(),
     call("Rational", vec![Expr::Integer(1), Expr::Integer(q)]),

@@ -8107,10 +8107,10 @@ fn for_each_euler_circuit(
 /// (a closed walk using every edge exactly once) as a list of edges, or `{}`
 /// when the graph has no Eulerian cycle. The traversal is Hierholzer's
 /// algorithm starting at the first vertex and always taking the
-/// highest-ranked available neighbor, which reproduces wolframscript's
-/// chosen cycle. FindEulerianCycle[g, k] (or `All`) returns up to `k`
-/// distinct Eulerian cycles: the one above, followed by further cycles from
-/// the first vertex found by backtracking in the same neighbor order.
+/// highest-ranked available neighbor (the lowest-ranked one along directed
+/// edges), which reproduces wolframscript's chosen cycle.
+/// FindEulerianCycle[g, k] (or `All`) returns up to `k` distinct Eulerian
+/// cycles that start with the same edge, found by backtracking.
 pub fn find_eulerian_cycle_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -8173,8 +8173,14 @@ pub fn find_eulerian_cycle_ast(
     return Ok(empty);
   }
   // Highest-ranked neighbor first (wolframscript's tie-break).
+  // A single cycle of directed edges takes the lowest-ranked one first.
+  let ascending = limit == 1 && edges.iter().any(|edge| edge.2);
   for a in &mut adj {
-    a.sort_by_key(|x| std::cmp::Reverse(x.0));
+    if ascending {
+      a.sort_by_key(|x| x.0);
+    } else {
+      a.sort_by_key(|x| std::cmp::Reverse(x.0));
+    }
   }
 
   if limit == 0 {
@@ -8199,14 +8205,25 @@ pub fn find_eulerian_cycle_ast(
         .into(),
     )
   };
-  let first = to_cycle(&circuit);
-  let mut cycles = vec![first];
-  if limit > 1 {
+  let mut cycles = Vec::new();
+  if limit == 1 {
+    cycles.push(to_cycle(&circuit));
+  } else {
+    // Every cycle passes the first edge at the first vertex, where it is
+    // started (and an undirected one is followed in one direction only).
+    if let Some(&start) = adj[0].last() {
+      adj[0].push(start);
+      adj[0].rotate_right(1);
+    }
     // Parallel edges give circuits that differ only in edge ids, which
     // print identically; keep each distinct cycle once.
     let mut seen: std::collections::HashSet<String> =
       cycles.iter().map(expr_to_string).collect();
+    let start = adj[0].first().map(|edge| edge.0);
     for_each_euler_circuit(&adj, num_edges, &mut |c| {
+      if c.get(1).copied() != start {
+        return false;
+      }
       let cycle = to_cycle(c);
       if seen.insert(expr_to_string(&cycle)) {
         cycles.push(cycle);

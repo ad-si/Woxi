@@ -2364,6 +2364,22 @@ pub fn number_field_signature_ast(
 ) -> Result<Expr, InterpreterError> {
   let alpha = if args.len() == 1 {
     args[0].clone()
+  } else if let [Expr::Function { body }, index @ Expr::Integer(k)] = args
+    && let Ok(degree) = crate::evaluator::evaluate_expr_to_expr(&call(
+      "Exponent",
+      vec![
+        crate::syntax::substitute_slots(body, &[id_expr("x$Signature")]),
+        id_expr("x$Signature"),
+      ],
+    ))
+    && let Expr::Integer(degree) = degree
+    && !(1..=degree).contains(k)
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "NumberFieldSignature::rnum: {} is not a valid root number.",
+      &[index],
+    ));
+    return Ok(unevaluated("NumberFieldSignature", args));
   } else {
     // The `Root` these arguments name; its own complaints (`Root::nup`) are
     // not this call's, which reports `nalg` for it.
@@ -2375,7 +2391,9 @@ pub fn number_field_signature_ast(
     crate::restore_warnings(snapshot);
     root?
   };
-  if let Some(coeffs) = compute_minpoly_coeffs(&alpha)? {
+  let no_root = matches!(&alpha, Expr::FunctionCall { name, args }
+    if name == "Root" && matches!(args.get(1), Some(Expr::Integer(..=0))));
+  if !no_root && let Some(coeffs) = compute_minpoly_coeffs(&alpha)? {
     let coeffs = make_square_free(&coeffs);
     let deg = coeffs.len() - 1;
     if deg >= 1 {

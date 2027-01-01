@@ -12022,6 +12022,13 @@ fn tukey_lambda_pdf_cdf(
     evaled.into_iter().collect::<Vec<_>>(),
     eval(&default)?,
   ))?;
+  if want_pdf && contains_inexact_real(&x) && try_eval_to_f64(&pw).is_some() {
+    return crate::functions::math_ast::n_eval(&if scaled {
+      div2(pw, dargs[2].clone())
+    } else {
+      pw
+    });
+  }
   if want_pdf && scaled {
     Ok(times2(pw, pow2(dargs[2].clone(), int(-1))))
   } else {

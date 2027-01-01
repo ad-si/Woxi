@@ -4021,12 +4021,11 @@ crate::syntax::MessagePiece::Text("].".to_string()),
       else {
         return Some(Ok(unevaluated()));
       };
+      if d == 0 && n == 0 {
+        return Some(Ok(Expr::Integer(1)));
+      }
       let Some(xf) = crate::functions::math_ast::try_eval_to_f64(&args[2])
       else {
-        // Symbolic x: only d == n == 0 collapses to the constant 1.
-        if d == 0 && n == 0 {
-          return Some(Ok(Expr::Integer(1)));
-        }
         return Some(Ok(unevaluated()));
       };
       // Out-of-range index keeps the expression unevaluated (with a message).

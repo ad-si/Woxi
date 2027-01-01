@@ -1713,7 +1713,10 @@ pub fn rename_compound_iterators(
   let compound_var = |it: &Expr| match it {
     Expr::List(items)
       if items.len() >= 2
-        && matches!(items[0], Expr::FunctionCall { .. })
+        && matches!(
+          items[0],
+          Expr::FunctionCall { .. } | Expr::Constant(_)
+        )
         && crate::functions::list_helpers_ast::is_iterator_variable(
           &items[0],
         ) =>
@@ -3995,6 +3998,19 @@ fn evaluate_expr_to_expr_uncached(
           && args.len() == 2
           && !matches!(&args[0], Expr::Identifier(_) | Expr::Part { .. })
         {
+          // A list that is another one once evaluated takes the new value
+          // as an assignment would.
+          if matches!(&args[0], Expr::List(_)) {
+            let value = evaluate_expr_to_expr(&args[0])?;
+            if !crate::evaluator::pattern_matching::expr_equal(&value, &args[0])
+            {
+              let longer = evaluate_expr_to_expr(&call(
+                name.trim_end_matches("To"),
+                vec![value, args[1].clone()],
+              ))?;
+              return crate::evaluator::assignment::set_ast(&args[0], &longer);
+            }
+          }
           emit_rvalue(name, &args[0]);
           return Ok(unevaluated(
             name,

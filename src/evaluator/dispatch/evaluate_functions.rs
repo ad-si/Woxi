@@ -3324,6 +3324,36 @@ fn evaluate_function_call_ast_inner(
     );
   }
 
+  // Functions of a number out of range.
+  if let [
+    Expr::FunctionCall {
+      name: range,
+      args: none,
+    },
+  ] = args
+    && none.is_empty()
+    && matches!(range.as_str(), "Overflow" | "Underflow")
+  {
+    let large = range == "Overflow";
+    let value = match name {
+      "Abs" | "Re" | "Log" => Some(args[0].clone()),
+      "Conjugate" | "Exp" | "Sqrt" | "Floor" | "Round" | "Gamma" if large => {
+        Some(args[0].clone())
+      }
+      "Sin" if !large => Some(args[0].clone()),
+      "Cos" | "Exp" if !large => {
+        Some(call("Plus", vec![Expr::Integer(1), args[0].clone()]))
+      }
+      "Arg" | "Im" if large => Some(Expr::Integer(0)),
+      "Sign" if large => Some(Expr::Integer(1)),
+      "Sin" | "Cos" | "ArcTan" | "Tanh" => Some(id_expr("Indeterminate")),
+      _ => None,
+    };
+    if let Some(value) = value {
+      return Ok(value);
+    }
+  }
+
   // A function curried for no arguments is called at once.
   if let ("Curry" | "CurryApplied", [f, arity]) = (name, args)
     && (matches!(arity, Expr::Integer(0))

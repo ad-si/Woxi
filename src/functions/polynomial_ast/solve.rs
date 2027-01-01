@@ -4600,6 +4600,44 @@ pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
     return Ok(Expr::List(vec![Expr::List(vec![].into())].into()));
   }
+  // Over the reals no inverse of an unknown function is used.
+  if let [
+    system @ Expr::Comparison { .. },
+    Expr::Identifier(x),
+    Expr::Identifier(domain),
+  ] = args
+    && domain == "Reals"
+  {
+    fn holds(e: &Expr, x: &str) -> bool {
+      is_undefined_call(e) && contains_var(e, x)
+        || crate::syntax::expr_children(e)
+          .into_iter()
+          .any(|c| holds(c, x))
+    }
+    if holds(system, x) {
+      report_unsolvable_by(solver_head());
+      return Ok(unevaluated("Solve", args));
+    }
+  }
+  // `a[Infinity]` is a name like `a[1]`.
+  if args.iter().any(names_infinity) {
+    let (infinity, symbol) = (id_expr("Infinity"), id_expr("infinity$Name"));
+    let exchange = |e: &Expr, from: &Expr, to: &Expr| {
+      fn go(e: &Expr, from: &Expr, to: &Expr, inside: bool) -> Expr {
+        if inside && crate::evaluator::expr_equal(e, from) {
+          return to.clone();
+        }
+        let inside = inside || is_undefined_call(e);
+        crate::syntax::map_children(e, &|c| go(c, from, to, inside))
+      }
+      go(e, from, to, false)
+    };
+    let named: Vec<Expr> = args
+      .iter()
+      .map(|a| exchange(a, &infinity, &symbol))
+      .collect();
+    return Ok(exchange(&solve_ast(&named)?, &symbol, &infinity));
+  }
   if let [system, ..] = args
     && (equation_with_infinity(system) || has_infinite_term(system))
   {
@@ -4608,6 +4646,14 @@ pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::List(parts) if parts.len() > 1 => call("And", parts.to_vec()),
       _ => system.clone(),
     };
+    if args.len() == 1 {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Solve::naqs: {} is not a quantified system of equations and \
+         inequalities.",
+        &[system],
+      ));
+      return Ok(unevaluated("Solve", args));
+    }
     crate::emit_message(&crate::syntax::format_message_slots(
       &format!(
         "{}::infc: The system {{}} contains an infinite object {{}}.",
@@ -4626,11 +4672,28 @@ pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   solve_ast_any(args)
 }
 
+fn is_undefined_call(e: &Expr) -> bool {
+  matches!(e, Expr::FunctionCall { name, .. }
+    if !crate::evaluator::functions::is_builtin_symbol(name))
+}
+
+/// Whether `Infinity` is an argument of a function without a definition.
+fn names_infinity(e: &Expr) -> bool {
+  let children = crate::syntax::expr_children(e);
+  is_undefined_call(e)
+    && children
+      .iter()
+      .any(|c| matches!(c, Expr::Identifier(s) if s == "Infinity"))
+    || children.into_iter().any(names_infinity)
+}
+
 /// Whether an equation of the system holds `Infinity`.
 fn equation_with_infinity(system: &Expr) -> bool {
+  // (`a[Infinity]` is a name.)
   fn holds(e: &Expr) -> bool {
     matches!(e, Expr::Identifier(s) if s == "Infinity")
-      || crate::syntax::expr_children(e).into_iter().any(holds)
+      || !is_undefined_call(e)
+        && crate::syntax::expr_children(e).into_iter().any(holds)
   }
   match system {
     Expr::List(parts) => parts.iter().any(equation_with_infinity),
@@ -22765,6 +22828,9 @@ pub fn minimize_ast(
   if let Some(found) = optimize_pieces(args, maximize) {
     return Ok(found);
   }
+  if let Some(found) = optimize_under_parameters(args, maximize)? {
+    return Ok(found);
+  }
   let result = minimize_ast_inner(args, maximize)?;
   let result = minimize_with_reduced_constraints(args, maximize, &result)?
     .unwrap_or(result);
@@ -22773,6 +22839,114 @@ pub fn minimize_ast(
   }
   warn_on_strict_boundary(args, maximize, &result);
   Ok(result)
+}
+
+/// The optimum under conditions some of which are on parameters only: where
+/// those hold it is the one without them, elsewhere nothing is feasible.
+fn optimize_under_parameters(
+  args: &[Expr],
+  maximize: bool,
+) -> Result<Option<Expr>, InterpreterError> {
+  let [Expr::List(system), variables] = args else {
+    return Ok(None);
+  };
+  let names: Option<Vec<&str>> = match variables {
+    Expr::List(vs) => vs.iter().collect(),
+    one => vec![one],
+  }
+  .into_iter()
+  .map(|v| match v {
+    Expr::Identifier(name) => Some(name.as_str()),
+    _ => None,
+  })
+  .collect();
+  let (Some(names), Some((goal, conditions))) = (names, system.split_first())
+  else {
+    return Ok(None);
+  };
+  let mut flat: Vec<Expr> = Vec::new();
+  for condition in conditions {
+    match condition {
+      Expr::FunctionCall { name, args } if name == "And" => {
+        flat.extend(args.iter().cloned());
+      }
+      other => flat.push(other.clone()),
+    }
+  }
+  let (own, foreign): (Vec<Expr>, Vec<Expr>) = flat
+    .into_iter()
+    .partition(|c| names.iter().any(|x| contains_var(c, x)));
+  let compares = |c: &Expr| {
+    matches!(c, Expr::Comparison { operands, .. }
+      if operands.iter().any(|o| try_eval_to_f64(o).is_none()))
+  };
+  if foreign.is_empty() || !foreign.iter().all(compares) {
+    return Ok(None);
+  }
+  let own_is_open = own.iter().any(|c| {
+    matches!(c, Expr::Comparison { operators, .. }
+    if operators.iter().any(|op| {
+      matches!(op, ComparisonOp::Less | ComparisonOp::Greater)
+    }))
+  });
+  let condition = match &foreign[..] {
+    [one] => one.clone(),
+    all => call("And", all.to_vec()),
+  };
+  let rest = if own.is_empty() {
+    goal.clone()
+  } else {
+    let mut all = vec![goal.clone()];
+    all.extend(own);
+    Expr::List(all.into())
+  };
+  // (A least value that is not attained is described otherwise.)
+  if own_is_open {
+    return Ok(None);
+  }
+  let found =
+    crate::quietly(|| minimize_ast(&[rest, variables.clone()], maximize))?;
+  let Expr::List(ref parts) = found else {
+    return Ok(None);
+  };
+  let [value, Expr::List(places)] = &parts[..] else {
+    return Ok(None);
+  };
+  let unlimited = crate::functions::math_ast::is_infinite_expr(value);
+  let infinity = id_expr("Infinity");
+  let nowhere = if maximize {
+    times2(Expr::Integer(-1), infinity)
+  } else {
+    infinity
+  };
+  let piece = |value: Expr, default: Expr| {
+    let case = Expr::List(vec![value, condition.clone()].into());
+    call("Piecewise", vec![Expr::List(vec![case].into()), default])
+  };
+  let places: Vec<Expr> = places
+    .iter()
+    .map(|place| match place {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } => {
+        let indeterminate = id_expr("Indeterminate");
+        rule_expr(
+          pattern.as_ref().clone(),
+          if unlimited {
+            indeterminate
+          } else {
+            piece(replacement.as_ref().clone(), indeterminate)
+          },
+        )
+      }
+      other => other.clone(),
+    })
+    .collect();
+  crate::evaluator::evaluate_expr_to_expr(&Expr::List(
+    vec![piece(value.clone(), nowhere), Expr::List(places.into())].into(),
+  ))
+  .map(Some)
 }
 
 /// The optimum of `Piecewise[{{f, c}}, g]` in one variable, from the optimum

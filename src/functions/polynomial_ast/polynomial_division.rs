@@ -539,6 +539,82 @@ pub fn polynomial_quotient_remainder_ast(
 /// lexicographic multivariate division; a single variable given that way
 /// falls through to the single-variable path below.
 pub fn polynomial_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let found = polynomial_reduce_parts(args)?;
+  // The remainder is shown over the common denominator of its numbers, the
+  // quotients over that of the polynomial that is reduced.
+  let of_dividend = args
+    .first()
+    .and_then(|p| {
+      let p =
+        crate::evaluator::evaluate_expr_to_expr(&call1("Expand", p.clone()));
+      common_number_denominator(&p.ok()?)
+    })
+    .unwrap_or(1);
+  let Expr::List(ref parts) = found else {
+    return Ok(found);
+  };
+  let [Expr::List(quotients), remainder] = &parts[..] else {
+    return Ok(found);
+  };
+  Ok(Expr::List(
+    vec![
+      Expr::List(
+        quotients
+          .iter()
+          .map(|q| over_number(q, of_dividend))
+          .collect::<Vec<_>>()
+          .into(),
+      ),
+      over_number(remainder, common_number_denominator(remainder).unwrap_or(1)),
+    ]
+    .into(),
+  ))
+}
+
+/// The common denominator of the numbers in a sum; `None` for a polynomial
+/// of machine numbers.
+fn common_number_denominator(e: &Expr) -> Option<i128> {
+  if crate::syntax::contains_inexact(e) {
+    return None;
+  }
+  let mut common = 1i128;
+  for term in collect_additive_terms(e) {
+    for factor in collect_multiplicative_factors(&term) {
+      let denominator = match expr_to_rational(&factor) {
+        Some((_, d)) => d,
+        None => match crate::functions::symbolic_sums::as_power(&factor) {
+          Some((Expr::Integer(base), exponent))
+            if base > 1
+              && expr_to_rational(&exponent)
+                .is_some_and(|(n, d)| n < 0 && d > 1) =>
+          {
+            base
+          }
+          _ => 1,
+        },
+      };
+      let g = gcd_i128(common, denominator);
+      common = (common / g).checked_mul(denominator)?;
+    }
+  }
+  Some(common)
+}
+
+/// `e` as `(common e)/common`: `1 - x/3 - x^2/Sqrt[3]` over 3 is
+/// `(3 - x - Sqrt[3]*x^2)/3`.
+fn over_number(e: &Expr, common: i128) -> Expr {
+  if common == 1 || collect_additive_terms(e).len() < 2 {
+    return e.clone();
+  }
+  let numerator = call1("Expand", times2(Expr::Integer(common), e.clone()));
+  crate::evaluator::evaluate_expr_to_expr(&div2(
+    numerator,
+    Expr::Integer(common),
+  ))
+  .unwrap_or_else(|_| e.clone())
+}
+
+fn polynomial_reduce_parts(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("PolynomialReduce", args);
   if args.len() != 3 {
     return Ok(unevaluated());
@@ -564,7 +640,7 @@ pub fn polynomial_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if !order.is_sorted() {
     let reordered: Vec<Expr> =
       order.iter().map(|i| divisors[*i].clone()).collect();
-    let result = polynomial_reduce_ast(&[
+    let result = polynomial_reduce_parts(&[
       args[0].clone(),
       Expr::List(reordered.into()),
       args[2].clone(),

@@ -204,6 +204,28 @@ fn reduce_values_of_functions(
       collect(child, found);
     }
   }
+  // Over a domain no condition on such a value is solved.
+  if let [condition, Expr::Identifier(var), Expr::Identifier(domain)] = args
+    && matches!(domain.as_str(), "Reals" | "Integers")
+  {
+    let mut found = Vec::new();
+    collect(condition, &mut found);
+    if found.iter().any(|f| {
+      matches!(f, Expr::FunctionCall { name, .. } if !is_builtin_symbol(name))
+        && contains_var(f, var)
+    }) {
+      let (head, advice) = if super::solve::inside_solve() {
+        ("Solve", " Try Reduce or FindInstance instead.")
+      } else {
+        ("Reduce", "")
+      };
+      crate::emit_message(&format!(
+        "{head}::nsmet: This system cannot be solved with the methods \
+         available to {head}.{advice}"
+      ));
+      return Some(Ok(unevaluated("Reduce", args)));
+    }
+  }
   if let [condition, Expr::Identifier(var)] = args {
     let sides = match condition {
       Expr::Comparison {

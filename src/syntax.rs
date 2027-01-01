@@ -11650,6 +11650,11 @@ fn subtraction_minuend(left: &Expr) -> String {
   }
 }
 
+/// [`plus_term_needs_parens`] in OutputForm: `x + (a -> b)`.
+fn loose_in_sum(e: &Expr) -> bool {
+  plus_term_needs_parens(e) && !prints_as_call(&expr_to_output(e))
+}
+
 fn plus_term_needs_parens(e: &Expr) -> bool {
   is_bare_pattern(e)
     || is_prefix_plus_minus(e)
@@ -21806,7 +21811,7 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
         let tb = expr_to_textbox(e);
         if is_plus_expr(e)
           || output_only_infix_operand(e, 310.0)
-          || is_bare_pattern(e)
+          || loose_in_sum(e)
         {
           parenthesize(&tb)
         } else {
@@ -21832,7 +21837,7 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     } => {
       let render_term = |e: &Expr| {
         let tb = expr_to_textbox(e);
-        if is_bare_pattern(e) {
+        if loose_in_sum(e) && !is_plus_expr(e) {
           parenthesize(&tb)
         } else {
           tb
@@ -21851,13 +21856,13 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
       right,
     } => {
       let r = expr_to_textbox(right);
-      let r = if is_plus_expr(right) || is_bare_pattern(right) {
+      let r = if is_plus_expr(right) || loose_in_sum(right) {
         parenthesize(&r)
       } else {
         r
       };
       let l = expr_to_textbox(left);
-      let l = if is_bare_pattern(left) {
+      let l = if loose_in_sum(left) && !is_plus_expr(left) {
         parenthesize(&l)
       } else {
         l

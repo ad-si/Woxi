@@ -3143,7 +3143,79 @@ fn condition_as_sign(cond: &Expr, var: &str) -> Expr {
   }
 }
 
+/// `-c/(p - q x)` with positive `c` and `q`: the logarithm of the line turned
+/// to rise, `(c/q) Log[-p + q x]`, without its content where that leaves `x`
+/// without a factor. `None` for any other integrand.
+fn integral_over_falling_line(
+  f: &Expr,
+  var: &str,
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::functions::math_ast::{expr_to_rational, strip_negation};
+  let falls = |e: &Expr| match expr_to_rational(e) {
+    Some((n, _)) => n < 0,
+    None => strip_negation(e).is_some(),
+  };
+  if crate::syntax::contains_inexact(f) {
+    return Ok(None);
+  }
+  let (constant, moving): (Vec<Expr>, Vec<Expr>) =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(f)
+      .into_iter()
+      .partition(|e| is_constant_wrt(e, var));
+  let [line] = &moving[..] else {
+    return Ok(None);
+  };
+  let Some((line, Expr::Integer(-1))) =
+    crate::functions::symbolic_sums::as_power(line)
+  else {
+    return Ok(None);
+  };
+  let Some((slope, start)) =
+    crate::functions::symbolic_sums::linear(&line, var)
+  else {
+    return Ok(None);
+  };
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e);
+  let constant = eval(times(constant))?;
+  if !falls(&constant) || !falls(&slope) || falls(&start) {
+    return Ok(None);
+  }
+  // What the line is divided by.
+  let divisor = match (expr_to_rational(&slope), expr_to_rational(&start)) {
+    (Some((a, b)), Some((p, q))) => {
+      let content = |x: i128, y: i128| crate::functions::gcd_i128(x, y).abs();
+      let (top, bottom) = (content(a * q, p * b), b * q);
+      if top == bottom {
+        Expr::Integer(1)
+      } else if (a * q).abs() == top || top < bottom {
+        crate::functions::math_ast::make_rational(top, bottom)
+      } else if expr_to_rational(&constant).is_none() {
+        Expr::Integer(1)
+      } else {
+        return Ok(None);
+      }
+    }
+    _ if expr_to_rational(&slope).is_some()
+      && crate::functions::polynomial_ast::collect_multiplicative_factors(
+        &start,
+      )
+      .iter()
+      .any(|e| expr_to_rational(e).is_some()) =>
+    {
+      return Ok(None);
+    }
+    _ => Expr::Integer(1),
+  };
+  let rising = eval(call1("Expand", div2(neg(line), divisor)))?;
+  eval(times2(div2(constant, slope), call1("Log", rising))).map(Some)
+}
+
 pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let [f, Expr::Identifier(var)] = args
+    && let Some(primitive) = integral_over_falling_line(f, var)?
+  {
+    return Ok(primitive);
+  }
   if let [f, Expr::Identifier(var)] = args
     && let Some(primitive) = integral_of_inexact_quotient(f, var)?
   {
@@ -8276,7 +8348,8 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
           if matches!(df, Expr::Integer(1)) {
             Ok(power_neg_one)
           } else {
-            crate::functions::math_ast::times_ast(&[df, power_neg_one])
+            // (Evaluated, a constant in both cancels: `Log[3 x]`.)
+            crate::evaluator::evaluate_expr_to_expr(&times2(df, power_neg_one))
           }
         }
         // Handle evaluated Plus[a, b, ...] (FunctionCall form of +)
@@ -39885,6 +39958,9 @@ fn repeated_trig_delta(
 /// Whether an expression does not contain a compound "variable" such as
 /// `1/(2 n + 1)`, so that a shift in it changes nothing.
 fn shifts_nothing(expr: &Expr, var: &Expr) -> bool {
+  if let Expr::Identifier(name) = var {
+    return !crate::functions::polynomial_ast::contains_var(expr, name);
+  }
   matches!(var, Expr::BinaryOp { .. } | Expr::FunctionCall { .. })
     && !crate::functions::predicate_ast::is_numeric_q(var)
     && !crate::syntax::expr_to_string(expr)
@@ -39902,7 +39978,7 @@ pub fn discrete_shift_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   if args[1..].iter().all(|var| shifts_nothing(&args[0], var)) {
-    return crate::evaluator::evaluate_expr_to_expr(&args[0]);
+    return Ok(args[0].clone());
   }
 
   if let Some(bad) = args[1..].iter().find(|spec| {

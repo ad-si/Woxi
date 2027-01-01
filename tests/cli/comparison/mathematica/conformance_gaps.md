@@ -18161,3 +18161,27 @@ Found with seed 1149:
 - `NumberForm` of a `BaseForm` with a `NumberFormat` stays.
 - A complex machine number to a huge power does not report
   `General::munfl`.
+
+Found with seed 1150:
+
+- `Integrate[-1/(10 - 4 x), x]` keeps `Log[10 - 4*x]` in Wolfram, and
+  `Integrate[1/(4 x - 10), {x, 3, 4}]` is `Log[3]/4`.
+- `Sum[1/n^3, {n, 7/3, Infinity}]` and the other sums from thirds and
+  quarters are in `Zeta[3]` and `Pi^3`; here they are `PolyGamma[2, 7/3]`.
+- `LaplaceTransform` of `Tanh[t]^2`, `Tanh[a t + b]`, `E^(-t) Tanh[t]`,
+  `t Sech[t]` and `Coth[t] - 1/t` stays.
+- `MeijerG[{{c, d}, {}}, {{a, b}, {}}, z]` with two series of residues stays.
+- `Simplify[u^2 f[u] - 4 u g[u] + u^2 g[u] + 4 h]` is
+  `4*h + u^2*f[u] + (-4 + u)*u*g[u]`.
+- `Minimize[{x, k >= 1 && x > 0}, x]`, a bound that is not attained under a
+  condition on a parameter, stays.
+- `Solve[Integrate[x, {x, 2}] == 0, x]` is `{{}}`.
+- `NumberFieldSignature` of a `Root` with a second argument stays.
+- `TrigReduce` and `TrigExpand` do not check options that are no rules for a
+  name (`TrigReduce::optrs`).
+- `SequenceForm` in `InputForm` shows its strings in quotes.
+- `(-1/2)^2 &` is `(-2^(-1))^2 &` in `InputForm`.
+- `PolynomialReduce` does not bring quotients over symbolic denominators.
+- `Max[Overflow[], 1]` does not report `Max::nord`.
+- `ToString[HoldForm[(a - b) - c]]` and `ToString[HoldForm[a + (b + c)]]`
+  drop the written parentheses.

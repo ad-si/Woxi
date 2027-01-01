@@ -5744,19 +5744,20 @@ mod graph_predicates {
   // vertex, starting with the single-cycle result.
   #[test]
   fn find_eulerian_cycle_multiple() {
-    // A doubled star: every ordering of the three leaves is a cycle.
+    // A doubled star: a cycle starts with the first edge, so the other two
+    // leaves can be in either order.
     let star = "Graph[{1 -> 2, 2 -> 1, 1 -> 3, 3 -> 1, 1 -> 4, 4 -> 1}]";
     assert_eq!(
       interpret(&format!("Length[FindEulerianCycle[{star}, All]]")).unwrap(),
-      "6"
+      "2"
     );
     assert_eq!(
       interpret(&format!("Length[FindEulerianCycle[{star}, 4]]")).unwrap(),
-      "4"
+      "2"
     );
     assert_eq!(
       interpret(&format!(
-        "First[FindEulerianCycle[{star}, 3]] === \
+        "Last[FindEulerianCycle[{star}, 3]] === \
          First[FindEulerianCycle[{star}]]"
       ))
       .unwrap(),
@@ -5765,14 +5766,12 @@ mod graph_predicates {
     assert_eq!(
       interpret(&format!("Length[Union[FindEulerianCycle[{star}, All]]]"))
         .unwrap(),
-      "6"
+      "2"
     );
-    // A triangle has two cycles from vertex 1 (one per direction), so a
-    // larger k returns just those two.
+    // A triangle has one cycle, whatever the direction.
     assert_eq!(
       interpret("FindEulerianCycle[CompleteGraph[3], 5]").unwrap(),
-      "{{1 \u{f3d4} 3, 3 \u{f3d4} 2, 2 \u{f3d4} 1}, \
-       {1 \u{f3d4} 2, 2 \u{f3d4} 3, 3 \u{f3d4} 1}}"
+      "{{1 \u{f3d4} 2, 2 \u{f3d4} 3, 3 \u{f3d4} 1}}"
     );
     // A doubled path has a single cycle.
     assert_eq!(

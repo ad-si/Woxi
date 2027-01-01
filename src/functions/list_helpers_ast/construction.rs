@@ -197,7 +197,7 @@ pub fn iterator_failure_reports(
 /// whose head is not protected.
 pub(crate) fn is_iterator_variable(var: &Expr) -> bool {
   match var {
-    Expr::Identifier(_) | Expr::CurriedCall { .. } => true,
+    Expr::Identifier(_) | Expr::Constant(_) | Expr::CurriedCall { .. } => true,
     Expr::FunctionCall { name, .. } => {
       !crate::evaluator::pattern_matching::is_symbol_protected(name)
     }

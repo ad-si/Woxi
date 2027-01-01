@@ -9737,6 +9737,15 @@ fn full_simplify_expr_with_together(expr: &Expr) -> Expr {
     let _ = best_c;
   }
 
+  // (What Simplify factors may be shorter than its full factorization.)
+  if collect_additive_terms(&best).len() > 1
+    && crate::evaluator::expr_equal(&best, expr)
+    && let Ok(simple) = simplify_ast(std::slice::from_ref(expr))
+    && wl_simplify_count(&simple) <= wl_simplify_count(&best)
+  {
+    best = simple;
+  }
+
   let best = simplify_call_arguments(&best, &full_simplify_expr_with_together);
   // FullSimplify tries at least everything Simplify does, including the
   // double-angle fold `2 Cos[x] Sin[x]` → `Sin[2 x]` and the trig expansion.

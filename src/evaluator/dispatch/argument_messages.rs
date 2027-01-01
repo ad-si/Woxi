@@ -1707,6 +1707,59 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[var],
       ))
     }
+    (
+      "Variance" | "StandardDeviation" | "Skewness" | "Kurtosis",
+      [data @ Expr::Association(pairs)],
+    ) if pairs.len() == 1 && !matches!(pairs[0].1, Expr::List(_)) => {
+      Some(format_message_slots(
+        &format!(
+          "{name}::shlen: The argument {{}} should have at least two elements."
+        ),
+        &[data],
+      ))
+    }
+    ("Limit", [_, spec, ..])
+      if let Some(variables) = match spec {
+        Expr::List(rules) => rules
+          .iter()
+          .map(|r| match r {
+            Expr::Rule { pattern, .. } => Some(pattern.as_ref().clone()),
+            _ => None,
+          })
+          .collect::<Option<Vec<_>>>(),
+        Expr::Rule { pattern, .. } => match pattern.as_ref() {
+          Expr::List(variables) => Some(variables.to_vec()),
+          _ => None,
+        },
+        _ => None,
+      } && variables.iter().enumerate().any(|(i, v)| {
+        variables[..i]
+          .iter()
+          .any(|w| crate::evaluator::expr_equal(v, w))
+      }) =>
+    {
+      Some(format_message_slots(
+        "Limit::repv: Variable list {} contains repeated variables.",
+        &[&Expr::List(variables.into())],
+      ))
+    }
+    ("Minimize" | "Maximize" | "NMinimize" | "NMaximize", [_, vars, ..])
+      if let Some(bad) = match vars {
+        Expr::List(vars) => vars.iter().collect(),
+        one => vec![one],
+      }
+      .into_iter()
+      .find(|v| {
+        matches!(v, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Tree" | "Graph"))
+          || matches!(v, Expr::Association(_))
+      }) =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::ivar: {{}} is not a valid variable."),
+        &[bad],
+      ))
+    }
     ("FindFit" | "NonlinearModelFit", [_, _, Expr::List(parameters), ..])
       if let Some(bad) = parameters.iter().find(|p| {
         matches!(
@@ -2285,6 +2338,23 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
          different arguments of the dependent variable {}.",
         &[twice, target],
       ))
+    }
+    ("DSolve", [equations, target, Expr::List(variables)])
+      if variables.len() > 1
+        && let Some(head) = match target {
+          Expr::Identifier(u) => Some(u),
+          Expr::FunctionCall { name, .. } if name != "List" => Some(name),
+          _ => None,
+        }
+        && crate::functions::polynomial_ast::comparisons_of(equations)
+          .iter()
+          .any(|(e, _)| !crate::syntax::mentions_symbol(e, head)) =>
+    {
+      Some(
+        "DSolve::deqx: Supplied equations are not differential or integral \
+         equations of the given functions."
+          .to_string(),
+      )
     }
     ("DSolve" | "RSolve", [equations, target, Expr::Identifier(var)])
       if let Some(message) =
@@ -3496,7 +3566,11 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       ))
     }
     ("Grad" | "Laplacian" | "Div" | "Curl", [_, Expr::List(vars), metric])
-      if !vars.is_empty() && no_metric(metric, vars.len()) =>
+      if !vars.is_empty()
+        && no_metric(metric, vars.len())
+        && !vars.iter().any(
+          crate::functions::calculus_ast::is_invalid_calculus_variable,
+        ) =>
     {
       Some(format_message_slots(
         &format!(

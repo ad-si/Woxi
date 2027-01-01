@@ -105730,4 +105730,1078 @@ mod mutated_test_snippets {
       &["OptionValue::nodef: Unknown option foo for ValueQ."],
     );
   }
+
+  #[test]
+  fn seed_1150_1() {
+    for (input, expected) in [
+      ("2 Overflow[]", "Overflow[]"),
+      ("Abs[Overflow[]]", "Overflow[]"),
+      ("Abs[Underflow[]]", "Underflow[]"),
+      ("ArcTan[Overflow[]]", "Indeterminate"),
+      ("ArgMax[{x, k >= 1}, x]", "Indeterminate"),
+      (
+        "ArgMin[{x^2, k >= 1}, x]",
+        "Piecewise[{{0, k >= 1}}, Indeterminate]",
+      ),
+      ("Arg[Overflow[]]", "0"),
+      ("ArrayDepth[a/(b c)]", "1"),
+      ("BernsteinBasis[0, 0, -1]", "1"),
+      ("BernsteinBasis[0, 0, 0.5]", "1"),
+      ("BernsteinBasis[0, 0, 3.]", "1"),
+      ("BernsteinBasis[0, 0, 3]", "1"),
+      ("BernsteinBasis[0, 0, x]", "1"),
+      ("BernsteinBasis[1, 1, 3]", "0"),
+      ("CDF[TukeyLambdaDistribution[1], -5.]", "0"),
+      ("CDF[TukeyLambdaDistribution[1], 0.5]", "0.75"),
+      ("CDF[TukeyLambdaDistribution[1], 5.]", "1"),
+      ("CDF[UniformDistribution[{0, 1}], 5.]", "1"),
+      ("Conjugate[Overflow[]]", "Overflow[]"),
+      ("Cos[Overflow[]]", "Indeterminate"),
+      ("D[Log[2 x^2], x]", "2/x"),
+      ("D[Log[3 x], x]", "x^(-1)"),
+      ("D[Log[a x], x]", "x^(-1)"),
+      ("D[Log[x/3], x]", "x^(-1)"),
+      ("Dimensions[(a + b)/(c d)]", "{3}"),
+      ("Dimensions[-a]", "{2}"),
+      ("Dimensions[1/2]", "{}"),
+      ("Dimensions[1/a]", "{2}"),
+      ("Dimensions[2 a/b]", "{3}"),
+      ("Dimensions[3 + I]", "{}"),
+      ("Dimensions[a b + c d]", "{2}"),
+      ("Dimensions[a b c/(d e)]", "{5}"),
+      ("Dimensions[a/(b c)]", "{3}"),
+      ("Dimensions[a/b + c/d]", "{2}"),
+      ("Dimensions[a/b]", "{2}"),
+      (
+        "DiscreteShift[(3 - x)^(1 + k)/(-1 - k), n]",
+        "(3 - x)^(1 + k)/(-1 - k)",
+      ),
+      (
+        "DiscreteShift[-((3 - x)^(1 + k)/(1 + k)), n]",
+        "-((3 - x)^(1 + k)/(1 + k))",
+      ),
+      (
+        "DiscreteShift[Integrate[(3 - x)^k, x], n]",
+        "(3 - x)^(1 + k)/(-1 - k)",
+      ),
+      ("DiscreteShift[a/(1 + k) n, n]", "(a*(1 + n))/(1 + k)"),
+      ("Exp[Overflow[]]", "Overflow[]"),
+      (
+        "FindEulerianCycle[CompleteGraph[3], 6]",
+        "{{1  2, 2  3, 3  1}}",
+      ),
+      (
+        "FindEulerianCycle[CompleteGraph[3], All]",
+        "{{1  2, 2  3, 3  1}}",
+      ),
+      (
+        "FindEulerianCycle[CompleteGraph[5], 2]",
+        "{{1  2, 2  5, 5  4, 4  3, 3  5, 5  1, 1  4, 4  2, 2  3, 3  1}, {1  2, 2  5, 5  4, 4  3, 3  5, 5  1, 1  3, 3  2, 2  4, 4  1}}",
+      ),
+      (
+        "FindEulerianCycle[CycleGraph[4], 3]",
+        "{{1  2, 2  3, 3  4, 4  1}}",
+      ),
+      (
+        "FindEulerianCycle[Graph[{1 -> 2, 2 -> 3, 3 -> 1, 1 -> 4, 4 -> 1}], 3]",
+        "{{1  2, 2  3, 3  1, 1  4, 4  1}}",
+      ),
+      (
+        "FindEulerianCycle[Graph[{1 <-> 2, 2 <-> 3, 3 <-> 1, 3 <-> 4, 4 <-> 5, 5 <-> 3}], All]",
+        "{{1  2, 2  3, 3  5, 5  4, 4  3, 3  1}, {1  2, 2  3, 3  4, 4  5, 5  3, 3  1}}",
+      ),
+      (
+        "FindEulerianCycle[Graph[{1 <-> 2, 2 <-> 3, 3 <-> 1, 3 <-> 4, 4 <-> 5, 5 <-> 3}]]",
+        "{{1  3, 3  5, 5  4, 4  3, 3  2, 2  1}}",
+      ),
+      ("Floor[Overflow[]]", "Overflow[]"),
+      ("FullForm[x y z, x y z]", "FullForm[x*y*z, x*y*z]"),
+      ("FullForm[x, 2]", "FullForm[x, 2]"),
+      ("FullSimplify[a x^2 - a z^6]", "a*(x^2 - z^6)"),
+      ("FullSimplify[a x^4 - a y^2]", "a*(x^4 - y^2)"),
+      ("FullSimplify[x^2 - y^4]", "x^2 - y^4"),
+      ("FullSimplify[x^2 - z^6]", "x^2 - z^6"),
+      ("FullSimplify[x^2 y + y^5]", "y*(x^2 + y^4)"),
+      ("FullSimplify[x^2 y - y^3]", "(x - y)*y*(x + y)"),
+      ("FullSimplify[x^3 y - y^5]", "y*(x^3 - y^4)"),
+      ("FullSimplify[x^4 - x^2 y^2]", "x^2*(x - y)*(x + y)"),
+      ("FullSimplify[y x^2 - y z^4]", "y*(x^2 - z^4)"),
+      ("Gamma[Overflow[]]", "Overflow[]"),
+      (
+        r#"Grad[r^2, {x^2, t}, "Bogus"]"#,
+        "Grad[r^2, {x^2, t}, Bogus]",
+      ),
+      (
+        "GroupBy[<|a -> 1, b -> 2, c -> 4|>, EvenQ, Mean]",
+        "<|False -> 1, True -> 3|>",
+      ),
+      (
+        "GroupBy[<|a -> 1, b -> 2, c -> 4|>, EvenQ, f]",
+        "<|False -> f[<|a -> 1|>], True -> f[<|b -> 2, c -> 4|>]|>",
+      ),
+      ("Hold[(-1/2)^2]", "Hold[(-2^(-1))^2]"),
+      ("Hold[(-1/2)^x]", "Hold[(-2^(-1))^x]"),
+      ("Hold[(-1/a)^x]", "Hold[(-a^(-1))^x]"),
+      ("Hold[(-2)^x]", "Hold[(-2)^x]"),
+      ("Hold[(-3/2)^2]", "Hold[(-3/2)^2]"),
+      ("Hold[(-a/2)^x]", "Hold[(-a/2)^x]"),
+      ("Hold[(1/2)^x]", "Hold[(1/2)^x]"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1150_2() {
+    for (input, expected) in [
+      ("Hold[(3/2)^2]", "Hold[(3/2)^2]"),
+      ("Hold[-1/2]", "Hold[-2^(-1)]"),
+      ("Hold[-3/2]", "Hold[-3/2]"),
+      ("Im[Overflow[]]", "0"),
+      ("InputForm[x, 2]", "InputForm[x, 2]"),
+      ("Integrate[(3 - x)^k, x]", "(3 - x)^(1 + k)/(-1 - k)"),
+      ("Integrate[-1/(-3 - 2 x), x]", "Log[3 + 2*x]/2"),
+      ("Integrate[-1/(-4 - 2 x), x]", "Log[4 + 2*x]/2"),
+      ("Integrate[-1/(1/2 - x), x]", "Log[-1 + 2*x]"),
+      ("Integrate[-1/(2 a - 4 x), x]", "Log[2*a - 4*x]/4"),
+      ("Integrate[-1/(3 - 2 x), x]", "Log[-3 + 2*x]/2"),
+      ("Integrate[-1/(4 - 2 x), x]", "Log[-2 + x]/2"),
+      ("Integrate[-1/(5 - x), x]", "Log[-5 + x]"),
+      ("Integrate[-1/(6 - 4 x), x]", "Log[-6 + 4*x]/4"),
+      ("Integrate[-1/(9 - 3 x), x]", "Log[-3 + x]/3"),
+      ("Integrate[-1/(a - 4 x), x]", "Log[-a + 4*x]/4"),
+      ("Integrate[-1/(a - b x), x]", "Log[-a + b*x]/b"),
+      ("Integrate[-1/(a - x), x]", "Log[-a + x]"),
+      ("Integrate[-2/(3 - 2 x), x]", "Log[-3 + 2*x]"),
+      ("Integrate[-3/(1 - x), x]", "3*Log[-1 + x]"),
+      ("Integrate[-3/(9 - 3 x), x]", "Log[-3 + x]"),
+      ("Integrate[-a/(10 - 4 x), x]", "(a*Log[-10 + 4*x])/4"),
+      ("Integrate[-a/(3 - 2 x), x]", "(a*Log[-3 + 2*x])/2"),
+      (
+        "Integrate[-x/(10 - 4 x), x]",
+        "(-5 + 2*x + 5*Log[-10 + 4*x])/8",
+      ),
+      ("Integrate[1/(-10 + 4 x), x]", "Log[-10 + 4*x]/4"),
+      ("Integrate[1/(-3 - 2 x), x]", "-1/2*Log[-3 - 2*x]"),
+      (
+        "Integrate[1/(1 + x + x^(3/2)), x]",
+        "2*RootSum[1 + #1^2 + #1^3 & , Log[Sqrt[x] - #1]/(2 + 3*#1) & ]",
+      ),
+      (
+        "Integrate[1/(1 + x^(1/3) + x), x]",
+        "3*RootSum[1 + #1 + #1^3 & , (Log[x^(1/3) - #1]*#1^2)/(1 + 3*#1^2) & ]",
+      ),
+      ("Integrate[1/(10 - 4 x), x]", "-1/4*Log[10 - 4*x]"),
+      ("Integrate[1/(2 - 4 x), x]", "-1/4*Log[2 - 4*x]"),
+      ("Integrate[1/(3 - 2 x), x]", "-1/2*Log[3 - 2*x]"),
+      (
+        "Integrate[1/(5 + 5 x + 3 x^(5/2)), x]",
+        "(2*RootSum[5 + 5*#1^2 + 3*#1^5 & , Log[Sqrt[x] - #1]/(2 + 3*#1^3) & ])/5",
+      ),
+      ("Integrate[1/(a - 4 x), x]", "-1/4*Log[a - 4*x]"),
+      ("Integrate[1/(a - x), x]", "-Log[a - x]"),
+      ("Integrate[5/(10 - 4 x), x]", "(-5*Log[10 - 4*x])/4"),
+      (
+        "Integrate[Sqrt[x]/(1 + x + x^(5/2)), x]",
+        "2*RootSum[1 + #1^2 + #1^5 & , (Log[Sqrt[x] - #1]*#1)/(2 + 5*#1^3) & ]",
+      ),
+      ("Integrate[a/(10 - 4 x), x]", "-1/4*(a*Log[10 - 4*x])"),
+      (
+        "Integrate[x/(5 + 5 x + 3 x^(5/2)), x]",
+        "(2*RootSum[5 + 5*#1^2 + 3*#1^5 & , (Log[Sqrt[x] - #1]*#1^2)/(2 + 3*#1^3) & ])/5",
+      ),
+      (
+        "LaplaceTransform[1/(1 + E^(2 t)), t, s]",
+        "(-HarmonicNumber[(-2 + s)/4] + HarmonicNumber[s/4])/4",
+      ),
+      (
+        "LaplaceTransform[1/(1 + E^t), t, s]",
+        "(-HarmonicNumber[(-1 + s)/2] + HarmonicNumber[s/2])/2",
+      ),
+      (
+        "LaplaceTransform[3 Tanh[t], t, s]",
+        "(3*(-2/s - PolyGamma[0, s/4] + PolyGamma[0, (2 + s)/4]))/2",
+      ),
+      (
+        "LaplaceTransform[Coth[t], t, s]",
+        "LaplaceTransform[Coth[t], t, s]",
+      ),
+      (
+        "LaplaceTransform[Sech[2 t], t, s]",
+        "(-PolyGamma[0, (2 + s)/8] + PolyGamma[0, (6 + s)/8])/4",
+      ),
+      (
+        "LaplaceTransform[Sech[a t], t, s]",
+        "(-PolyGamma[0, (a + s)/(4*a)] + PolyGamma[0, (3 + s/a)/4])/(2*a)",
+      ),
+      (
+        "LaplaceTransform[Sech[t], t, s]",
+        "(-PolyGamma[0, (1 + s)/4] + PolyGamma[0, (3 + s)/4])/2",
+      ),
+      (
+        "LaplaceTransform[Tanh[2 t], t, s]",
+        "(-4/s - PolyGamma[0, s/8] + PolyGamma[0, (4 + s)/8])/4",
+      ),
+      (
+        "LaplaceTransform[Tanh[a*t], t, s]",
+        "(-2*a - s*PolyGamma[0, s/(4*a)] + s*PolyGamma[0, (2 + s/a)/4])/(2*a*s)",
+      ),
+      (
+        "LaplaceTransform[Tanh[t/2], t, s]",
+        "-s^(-1) - PolyGamma[0, s/2] + PolyGamma[0, (1 + s)/2]",
+      ),
+      (
+        "LaplaceTransform[Tanh[t], t, s]",
+        "(-2/s - PolyGamma[0, s/4] + PolyGamma[0, (2 + s)/4])/2",
+      ),
+      (
+        r#"Laplacian[r^2, {x^2, t}, "Bogus"]"#,
+        "Laplacian[r^2, {x^2, t}, Bogus]",
+      ),
+      (
+        r#"Laplacian[r^2, {x^2, t}, "Polar"]"#,
+        "Laplacian[r^2, {x^2, t}, Polar]",
+      ),
+      ("Laplacian[r^2, {x^2, t}]", "Laplacian[r^2, {x^2, t}]"),
+      ("Length[a/(b c)]", "3"),
+      ("Log[Overflow[]]", "Overflow[]"),
+      ("Log[Underflow[]]", "Underflow[]"),
+      (
+        "MaxValue[{-x^2, k >= 1}, x]",
+        "Piecewise[{{0, k >= 1}}, -Infinity]",
+      ),
+      (
+        "Maximize[{-x^2, k >= 1}, x]",
+        "{Piecewise[{{0, k >= 1}}, -Infinity], {x -> Piecewise[{{0, k >= 1}}, Indeterminate]}}",
+      ),
+      (
+        "Maximize[{x, k >= 1}, x]",
+        "{Piecewise[{{Infinity, k >= 1}}, -Infinity], {x -> Indeterminate}}",
+      ),
+      (
+        "MeijerG[{{1, 2}, {}}, {{a}, {b}}, z, 1/4]",
+        "z^(4*a)*Gamma[-1 + a]*Gamma[a]*Hypergeometric2F1Regularized[-1 + a, a, 1 + a - b, -z^4]",
+      ),
+      (
+        "MeijerG[{{1/3, 1/2}, {}}, {{0}, {0}}, z]",
+        "Sqrt[Pi]*Gamma[2/3]*Hypergeometric2F1[1/2, 2/3, 1, -z]",
+      ),
+      (
+        "MeijerG[{{1/3, 1/2}, {}}, {{1/4}, {1}}, 1/3]",
+        "(Gamma[3/4]*Gamma[11/12]*Hypergeometric2F1[3/4, 11/12, 1/4, -1/3])/(3^(1/4)*Gamma[1/4])",
+      ),
+      (
+        "MeijerG[{{1/3, 1/2}, {}}, {{1/4}, {1}}, z]",
+        "(z^(1/4)*Gamma[3/4]*Gamma[11/12]*Hypergeometric2F1[3/4, 11/12, 1/4, -z])/Gamma[1/4]",
+      ),
+      (
+        "MeijerG[{{c, c}, {}}, {{a}, {b}}, z, 1/4]",
+        "z^(4*a)*Gamma[1 + a - c]^2*Hypergeometric2F1Regularized[1 + a - c, 1 + a - c, 1 + a - b, -z^4]",
+      ),
+      (
+        "MeijerG[{{c, c}, {}}, {{a}, {b}}, z]",
+        "z^a*Gamma[1 + a - c]^2*Hypergeometric2F1Regularized[1 + a - c, 1 + a - c, 1 + a - b, -z]",
+      ),
+      (
+        "MeijerG[{{c, d}, {}}, {{a}, {b, e}}, z]",
+        "z^a*Gamma[1 + a - c]*Gamma[1 + a - d]*HypergeometricPFQRegularized[{1 + a - c, 1 + a - d}, {1 + a - b, 1 + a - e}, -z]",
+      ),
+      (
+        "MeijerG[{{c, d}, {}}, {{a}, {b}}, z, 1/4]",
+        "z^(4*a)*Gamma[1 + a - c]*Gamma[1 + a - d]*Hypergeometric2F1Regularized[1 + a - c, 1 + a - d, 1 + a - b, -z^4]",
+      ),
+      (
+        "MeijerG[{{c, d}, {}}, {{a}, {b}}, z]",
+        "z^a*Gamma[1 + a - c]*Gamma[1 + a - d]*Hypergeometric2F1Regularized[1 + a - c, 1 + a - d, 1 + a - b, -z]",
+      ),
+      (
+        "MeijerG[{{c}, {d}}, {{a}, {b}}, z]",
+        "MeijerG[{{c}, {d}}, {{a}, {b}}, z]",
+      ),
+      (
+        "MeijerG[{{c}, {}}, {{a}, {b}}, z]",
+        "z^a*Gamma[1 + a - c]*Hypergeometric1F1Regularized[1 + a - c, 1 + a - b, -z]",
+      ),
+      (
+        "MeijerG[{{}, {c}}, {{a}, {b}}, z]",
+        "(z^a*Hypergeometric1F1Regularized[1 + a - c, 1 + a - b, z])/Gamma[-a + c]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1150_3() {
+    for (input, expected) in [
+      (
+        "MinValue[{x, k >= 1}, x]",
+        "Piecewise[{{-Infinity, k >= 1}}, Infinity]",
+      ),
+      ("Minimize[x^2, Sin[x]]", "{x^2, {Sin[x] -> -12/5}}"),
+      ("Minimize[x^2, f[x]]", "{x^2, {f[x] -> -12/5}}"),
+      (
+        "Minimize[{(x - 1)^2 + 3, k > 2}, x]",
+        "{Piecewise[{{3, k > 2}}, Infinity], {x -> Piecewise[{{1, k > 2}}, Indeterminate]}}",
+      ),
+      (
+        "Minimize[{x, k >= 1}, x]",
+        "{Piecewise[{{-Infinity, k >= 1}}, Infinity], {x -> Indeterminate}}",
+      ),
+      (
+        "Minimize[{x^2 + y^2, k > 2 && j < 1}, {x, y}]",
+        "{Piecewise[{{0, k > 2 && j < 1}}, Infinity], {x -> Piecewise[{{0, k > 2 && j < 1}}, Indeterminate], y -> Piecewise[{{0, k > 2 && j < 1}}, Indeterminate]}}",
+      ),
+      (
+        "Minimize[{x^2, k == 1}, x]",
+        "{Piecewise[{{0, k == 1}}, Infinity], {x -> Piecewise[{{0, k == 1}}, Indeterminate]}}",
+      ),
+      (
+        "Minimize[{x^2, k >= 1, x == 1}, x]",
+        "{Piecewise[{{1, k >= 1}}, Infinity], {x -> Piecewise[{{1, k >= 1}}, Indeterminate]}}",
+      ),
+      (
+        "Minimize[{x^2, k >= 1, x >= 1}, x]",
+        "{Piecewise[{{1, k >= 1}}, Infinity], {x -> Piecewise[{{1, k >= 1}}, Indeterminate]}}",
+      ),
+      (
+        "Minimize[{x^2, k >= 1}, x]",
+        "{Piecewise[{{0, k >= 1}}, Infinity], {x -> Piecewise[{{0, k >= 1}}, Indeterminate]}}",
+      ),
+      ("NSum[x, {x, 1}]", "1."),
+      ("NumberFieldSignature[#^2 - 2 &, 1]", "{2, 0}"),
+      ("NumberFieldSignature[2]", "{1, 0}"),
+      ("NumberFieldSignature[Root[#^2 - 1 &, 2]]", "{1, 0}"),
+      ("NumberFieldSignature[x, 1]", "{1, 0}"),
+      ("OutputForm[x, 2]", "OutputForm[x, 2]"),
+      ("Overflow[] + 1", "Overflow[]"),
+      ("Overflow[] - Overflow[]", "Overflow[]"),
+      ("Overflow[] Underflow[]", "Indeterminate"),
+      ("PDF[TriangularDistribution[{0, 1}], 5.]", "0"),
+      ("PDF[TukeyLambdaDistribution[0], 0.5]", "0.2350037122015945"),
+      ("PDF[TukeyLambdaDistribution[1/1], 0.5]", "0.5"),
+      ("PDF[TukeyLambdaDistribution[1], 0.5]", "0.5"),
+      ("PDF[TukeyLambdaDistribution[1], 1/2]", "1/2"),
+      ("PDF[TukeyLambdaDistribution[1], 5.]", "0."),
+      ("PDF[TukeyLambdaDistribution[2], 0.25]", "1."),
+      ("PDF[TukeyLambdaDistribution[2], 1/4]", "1"),
+      ("PDF[UniformDistribution[{0, 1}], 0.5]", "1"),
+      ("PDF[UniformDistribution[{0, 1}], 5.]", "0"),
+      (
+        "PolynomialReduce[x^2 - a x/3, {x - 1}, {x}]",
+        "{{(3 - a + 3*x)/3}, (3 - a)/3}",
+      ),
+      (
+        "PolynomialReduce[x^2 - x*y/Sqrt[3] + y^2 - k, {x^1 + y^2 - k}, {x, y}]",
+        "{{(3*k + 3*x - Sqrt[3]*y - 3*y^2)/3}, (-3*k + 3*k^2 - Sqrt[3]*k*y + 3*y^2 - 6*k*y^2 + Sqrt[3]*y^3 + 3*y^4)/3}",
+      ),
+      (
+        "PolynomialReduce[x^2 - x/3, {x - 1}, {x}]",
+        "{{(2 + 3*x)/3}, 2/3}",
+      ),
+      (
+        "PolynomialReduce[x^2 - x/Sqrt[3], {x - 1}, {x}]",
+        "{{(3 - Sqrt[3] + 3*x)/3}, (3 - Sqrt[3])/3}",
+      ),
+      (
+        "PolynomialReduce[x^2/2 - x y/3, {x - y}, {x, y}]",
+        "{{(3*x + y)/6}, y^2/6}",
+      ),
+      (
+        "Product[1/n^2, {E, 1, Infinity}]",
+        "Product[n^(-2), {E, 1, Infinity}]",
+      ),
+      ("Product[1/n^2, {Pi, 1, 3}]", "n^(-6)"),
+      (
+        "Product[1/n^2, {Pi, 1, Infinity}]",
+        "Product[n^(-2), {Pi, 1, Infinity}]",
+      ),
+      ("Product[Pi, {Pi, 1, 4}]", "24"),
+      ("Re[Overflow[]]", "Overflow[]"),
+      ("Re[Underflow[]]", "Underflow[]"),
+      ("Reduce[f[y] == 2, x, Reals]", "f[y] == 2"),
+      ("Round[Overflow[]]", "Overflow[]"),
+      (r#"SequenceForm["a", b, 1/2]"#, "ab1/2"),
+      (r#"SequenceForm[56, "x = ", "[", "]"]"#, "56x = []"),
+      ("Sign[Overflow[]]", "1"),
+      (
+        "Simplify[u^2 Piecewise[{{1, 0 <= u < 1}}, 0] - 4 u Piecewise[{{1, 1 <= u < 2}}, 0] + u^2 Piecewise[{{1, 1 <= u < 2}}, 0]]",
+        "Piecewise[{{(-4 + u)*u, Inequality[1, LessEqual, u, Less, 2]}, {u^2, Inequality[0, LessEqual, u, Less, 1]}}, 0]",
+      ),
+      (
+        "Simplify[u^2 f[u] - 4 u g[u] + u^2 g[u]]",
+        "u*(u*f[u] + (-4 + u)*g[u])",
+      ),
+      ("Simplify[x^2 y - y^3]", "y*(x^2 - y^2)"),
+      ("Simplify[x^2 y - y^5]", "y*(x^2 - y^4)"),
+      ("Sin[Overflow[]]", "Indeterminate"),
+      ("Sin[Underflow[]]", "Underflow[]"),
+      ("Solve[a[Infinity] == 2]", "{{a[Infinity] -> 2}}"),
+      ("Solve[a[Infinity] == x, x]", "{{x -> a[Infinity]}}"),
+      (
+        "Solve[{a[1] + a[2] == 0, a[Infinity] == 2}]",
+        "{{a[2] -> -a[1], a[Infinity] -> 2}}",
+      ),
+      (
+        "Solve[{x + a[Infinity] == 2, x == 3}]",
+        "{{x -> 3, a[Infinity] -> -1}}",
+      ),
+      ("Sqrt[Overflow[]]", "Overflow[]"),
+      (r#"StringTake["abcde", {3, 1, 0}]"#, "{abc, a, }"),
+      (
+        "Subresultants[x^2 - 1, x^a + 1, x]",
+        "{1 + 2*x^a + x^(2*a)}",
+      ),
+      (
+        "Subresultants[x^2 - 4, x^a - 5 x + 6, x]",
+        "{-64 + 12*x^a + x^(2*a), -5}",
+      ),
+      (
+        "Sum[1/n^12, {n, 11, Infinity}]",
+        "-65601436631214464262511916787863660889937/65585296971568246764230148096000000000000 + (691*Pi^12)/638512875",
+      ),
+      (
+        "Sum[1/n^12, {n, 5/2, Infinity}]",
+        "-2176786432/531441 + (691*Pi^12)/155925",
+      ),
+      (
+        "Sum[1/n^12, {n, 7/2, Infinity}]",
+        "-531442002176782336/129746337890625 + (691*Pi^12)/155925",
+      ),
+      ("Sum[1/n^2, {Pi, 1, 3}]", "3/n^2"),
+      ("Sum[1/n^2, {n, 1/2, Infinity}]", "Pi^2/2"),
+      ("Sum[1/n^2, {n, 5/2, Infinity}]", "-40/9 + Pi^2/2"),
+      ("Sum[1/n^2, {n, 5/4, Infinity}]", "-16 + 8*Catalan + Pi^2"),
+      ("Sum[1/n^2, {n, 7/3, Infinity}]", "PolyGamma[1, 7/3]"),
+      (
+        "Sum[1/n^20, {n, 9/2, Infinity}]",
+        "-27821842952674673575327156066667063796853374976/26532977051444201339454307651519775390625 + (221930581*Pi^20)/1856156927625",
+      ),
+      (
+        "Sum[1/n^3, {n, 5/2, Infinity}]",
+        "(7*(-32 + 27*Zeta[3]))/27",
+      ),
+      ("Sum[1/n^3, {n, 6/5, Infinity}]", "-1/2*PolyGamma[2, 6/5]"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1150_4() {
+    for (input, expected) in [
+      ("Sum[1/n^4, {n, 3/2, Infinity}]", "-16 + Pi^4/6"),
+      ("Sum[1/n^4, {n, 7/3, Infinity}]", "PolyGamma[3, 7/3]/6"),
+      ("Sum[1/n^5, {n, 1/2, Infinity}]", "31*Zeta[5]"),
+      ("Sum[Degree, {Degree, 3}]", "6"),
+      ("Sum[Pi, {Pi, 1, 3}]", "6"),
+      ("Sum[Pi, {Pi, 3}]", "6"),
+      ("Sum[Pi^2 + n, {Pi, 1, 3}]", "14 + 3*n"),
+      ("Sum[x, {I, 1, 3}]", "3*x"),
+      ("Sum[x, {Infinity, 1, 3}]", "3*x"),
+      ("Sum[x, {Sin, 1, 3}]", "3*x"),
+      ("Sum[x, {True, 1, 3}]", "3*x"),
+      ("Table[Pi^2, {Pi, 1, 3}]", "{1, 4, 9}"),
+      ("Tanh[Overflow[]]", "Indeterminate"),
+      (
+        "ToString[2 - DirectedEdge[a, b], InputForm]",
+        "2 - (DirectedEdge[a, b])",
+      ),
+      ("ToString[2 - DirectedEdge[a, b]]", "2 - (a  b)"),
+      ("ToString[D[Log[3 x], x], InputForm]", "x^(-1)"),
+      ("ToString[HoldForm[(a -> b) + c]]", "(a -> b) + c"),
+      ("ToString[HoldForm[a + (b /. c)]]", "a + (b /. c)"),
+      ("ToString[HoldForm[a + (b <> c)]]", "a + b<>c"),
+      ("ToString[HoldForm[a - (b + c)]]", "a - (b + c)"),
+      ("ToString[HoldForm[a - (b - c)]]", "a - (b - c)"),
+      ("ToString[HoldForm[x + (a = b)]]", "x + (a = b)"),
+      ("ToString[x + (# &)]", "x + (#1 & )"),
+      ("ToString[x + (a && b)]", "x + (a && b)"),
+      ("ToString[x + (a -> b)]", "x + (a -> b)"),
+      ("ToString[x + (a /; b)]", "x + (a /; b)"),
+      ("ToString[x + (a :> b)]", "x + (a :> b)"),
+      ("ToString[x + (a <-> b)]", "x + (a <-> b)"),
+      ("ToString[x + (a == b)]", "x + (a == b)"),
+      ("ToString[x + (a > b)]", "x + (a > b)"),
+      ("ToString[x + (a | b)]", "x + (a | b)"),
+      ("ToString[x + (a || b)]", "x + (a || b)"),
+      ("ToString[x + (a; b)]", "b + x"),
+      ("ToString[x + Element[a, Reals]]", "x + (a ∈ Reals)"),
+      (
+        "ToString[x + UndirectedEdge[a, b], InputForm]",
+        "x + (UndirectedEdge[a, b])",
+      ),
+      ("ToString[x + UndirectedEdge[a, b]]", "x + (a  b)"),
+      ("ToString[x + Xor[a, b]]", "x + Xor[a, b]"),
+      ("ToString[x + f /@ a]", "a + x"),
+      ("ToString[x - (a -> b)]", "x - (a -> b)"),
+      (
+        "Together[a/b + c/d] // FullForm",
+        "FullForm[(b*c + a*d)/(b*d)]",
+      ),
+      (
+        "TrigReduce[(UndirectedEdge[1, 2] + UndirectedEdge[1, 3])/3]",
+        "((1  2) + (1  3))/3",
+      ),
+      (
+        "UndirectedEdge[1, 2] + UndirectedEdge[1, 3]",
+        "(1  2) + (1  3)",
+      ),
+      ("Variance[<|a -> 1, b -> 2|>]", "1/2"),
+      ("FullSimplify[x^2 y - y^5]", "y*(x^2 - y^4)"),
+      ("LaplaceTransform[Tanh[t], t, 2]", "-1/2 + Log[2]"),
+      ("LaplaceTransform[Sech[t], t, 1]", "Log[2]"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1150_messages_1() {
+    reports(
+      "Abs[Exp[10.*^20]]",
+      "Overflow[]",
+      &["General::ovfl: Overflow occurred in computation."],
+    );
+    reports(
+      "AppendTo[{a, 1 + 1}, 0]",
+      "{a, 2, 0}",
+      &["Set::shape: Lists {a, 1 + 1} and {a, 2, 0} are not the same shape."],
+    );
+    reports(
+      "DSolve[0 == 0, y[x], x]",
+      "DSolve[True, y[x], x]",
+      &[
+        "DSolve::deqn: Equation or list of equations expected instead of True in the first argument True.",
+      ],
+    );
+    reports(
+      "DSolve[0 == 1, y[x], x]",
+      "DSolve[False, y[x], x]",
+      &[
+        "DSolve::deqn: Equation or list of equations expected instead of False in the first argument False.",
+      ],
+    );
+    reports(
+      "DSolve[0 == Sin[x], u[x, y], {x, y}]",
+      "DSolve[0 == Sin[x], u[x, y], {x, y}]",
+      &[
+        "DSolve::deqx: Supplied equations are not differential or integral equations of the given functions.",
+      ],
+    );
+    reports(
+      "DSolve[0 == Sin[x], y[x], x]",
+      "DSolve[0 == Sin[x], y[x], x]",
+      &[
+        "DSolve::deqx: Supplied equations are not differential or integral equations of the given functions.",
+      ],
+    );
+    reports(
+      "DSolve[D[u[x, 10], y] == Sin[x], u[x, y], {x, y}]",
+      "DSolve[0 == Sin[x], u[x, y], {x, y}]",
+      &[
+        "DSolve::deqx: Supplied equations are not differential or integral equations of the given functions.",
+      ],
+    );
+    reports(
+      "DSolve[a == 2, y[x], x]",
+      "DSolve[a == 2, y[x], x]",
+      &[
+        "DSolve::deqx: Supplied equations are not differential or integral equations of the given functions.",
+      ],
+    );
+    reports(
+      "DSolve[x == 2, y[x], x]",
+      "DSolve[x == 2, y[x], x]",
+      &[
+        "DSolve::deqx: Supplied equations are not differential or integral equations of the given functions.",
+      ],
+    );
+    reports(
+      "DSolve[{y'[x] == 1, x == 2}, y[x], x]",
+      "DSolve[{Derivative[1][y][x] == 1, x == 2}, y[x], x]",
+      &[
+        "DSolve::deqx: Supplied equations are not differential or integral equations of the given functions.",
+      ],
+    );
+    reports(
+      "EccentricityCentrality[CompleteGraph[4], CompleteGraph[3]]",
+      "EccentricityCentrality[Graph[<4>, <6>], Graph[<3>, <3>]]",
+      &[
+        "EccentricityCentrality::nonopt: Options expected (instead of Graph[<3>, <3>]) beyond position 1 in EccentricityCentrality[Graph[<4>, <6>], Graph[<3>, <3>]]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "GroupBy[<|a -> 1, b -> 2, c -> 4|>, EvenQ, Variance]",
+      "<|False -> Variance[<|a -> 1|>], True -> 2|>",
+      &[
+        "Variance::shlen: The argument <|a -> 1|> should have at least two elements.",
+      ],
+    );
+    reports(
+      "Im[Limit[x y, {x -> 2, y -> 3, y -> 3}], 1]",
+      "Im[Limit[x*y, {x -> 2, y -> 3, y -> 3}], 1]",
+      &[
+        "Limit::repv: Variable list {x, y, y} contains repeated variables.",
+        "Im::argx: Im called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      r#"Laplacian[r^2, {x, t}, "Bogus"]"#,
+      "Laplacian[r^2, {x, t}, Bogus]",
+      &["Laplacian::bdmtrc: Bogus does not define a metric in 2 dimensions."],
+    );
+    reports(
+      "Limit[x y, {x -> 2, x -> 3}]",
+      "Limit[x*y, {x -> 2, x -> 3}]",
+      &["Limit::repv: Variable list {x, x} contains repeated variables."],
+    );
+    reports(
+      "Limit[x y, {x -> 2, y -> 3, y -> 3}]",
+      "Limit[x*y, {x -> 2, y -> 3, y -> 3}]",
+      &["Limit::repv: Variable list {x, y, y} contains repeated variables."],
+    );
+    reports(
+      "Limit[x y, {x, y, y} -> {1, 2, 3}]",
+      "Limit[x*y, {x, y, y} -> {1, 2, 3}]",
+      &["Limit::repv: Variable list {x, y, y} contains repeated variables."],
+    );
+    reports(
+      "Limit[x, {x -> 1, x -> 2}]",
+      "Limit[x, {x -> 1, x -> 2}]",
+      &["Limit::repv: Variable list {x, x} contains repeated variables."],
+    );
+    reports(
+      "Limit[x, {x, x} -> {1, 1}]",
+      "Limit[x, {x, x} -> {1, 1}]",
+      &["Limit::repv: Variable list {x, x} contains repeated variables."],
+    );
+    reports(
+      "Maximize[x^2, Tree[2, {5}]]",
+      "Maximize[x^2, Tree[2, {Tree[5, None]}]]",
+      &["Maximize::ivar: -Tree- is not a valid variable."],
+    );
+    reports(
+      "Minimize[Abs[2*x - 4], Tree[2, {5}]]",
+      "Minimize[Abs[-4 + 2*x], Tree[2, {Tree[5, None]}]]",
+      &["Minimize::ivar: -Tree- is not a valid variable."],
+    );
+    reports(
+      "Minimize[x^2, 3]",
+      "Minimize[x^2, 3]",
+      &["Minimize::ivar: 3 is not a valid variable."],
+    );
+    reports(
+      "Minimize[x^2, <|a -> 1|>]",
+      "Minimize[x^2, <|a -> 1|>]",
+      &["Minimize::ivar: <|a -> 1|> is not a valid variable."],
+    );
+    reports(
+      "Minimize[x^2, Graph[{1 -> 2}]]",
+      "Minimize[x^2, Graph[<2>, <1>]]",
+      &["Minimize::ivar: Graph[<2>, <1>] is not a valid variable."],
+    );
+    reports(
+      "Minimize[x^2, {x, Tree[2, {5}]}]",
+      "Minimize[x^2, {x, Tree[2, {Tree[5, None]}]}]",
+      &["Minimize::ivar: -Tree- is not a valid variable."],
+    );
+    reports(
+      "Minimize[x^2, {}]",
+      "Minimize[x^2, {}]",
+      &["Minimize::vlist: The variable list {} should be nonempty."],
+    );
+    reports(
+      "NProduct[x, 3]",
+      "NProduct[x, 3]",
+      &["NProduct::itfn: 3 does not have the correct form for an iterator."],
+    );
+    reports(
+      "NProduct[x, f[x]]",
+      "NProduct[x, f[x]]",
+      &["NProduct::itfn: f[x] does not have the correct form for an iterator."],
+    );
+    reports(
+      "NSum[1/x^2, {x, 1, 5}, f[x]]",
+      "NSum[1/x^2, {x, 1, 5}, f[x]]",
+      &[
+        "NSum::nliter: Nonlist iterator f[x] at position 3 does not evaluate to a real numeric value.",
+      ],
+    );
+    reports(
+      "NSum[1/x^2, {x, 1, 5}, y]",
+      "NSum[1/x^2, {x, 1, 5}, y]",
+      &[
+        "NSum::nliter: Nonlist iterator y at position 3 does not evaluate to a real numeric value.",
+      ],
+    );
+    reports(
+      "NSum[x, 3]",
+      "NSum[x, 3]",
+      &["NSum::itfn: 3 does not have the correct form for an iterator."],
+    );
+    reports(
+      "NSum[x, f[x]]",
+      "NSum[x, f[x]]",
+      &["NSum::itfn: f[x] does not have the correct form for an iterator."],
+    );
+    reports(
+      "NSum[x, f]",
+      "NSum[x, f]",
+      &["NSum::itfn: f does not have the correct form for an iterator."],
+    );
+    reports(
+      "NSum[x, x]",
+      "NSum[x, x]",
+      &["NSum::itfn: x does not have the correct form for an iterator."],
+    );
+    reports(
+      "NSum[x, {x, a, b}, 3]",
+      "NSum[x, {x, a, b}, 3]",
+      &[
+        "NSum::nslim: Limit of summation a is not a number.",
+        "NSum::nslim: Limit of summation a is not a number.",
+        "NSum::nslim: Limit of summation a is not a number.",
+        "General::stop: Further output of NSum::nslim will be suppressed during this calculation.",
+      ],
+    );
+    reports(
+      "NSum[{x, 1, Infinity}, f[x]]",
+      "NSum[{x, 1, Infinity}, f[x]]",
+      &["NSum::itfn: f[x] does not have the correct form for an iterator."],
+    );
+    reports(
+      "NumberFieldSignature[#^2 - 2 &, -2]",
+      "NumberFieldSignature[#1^2 - 2 & , -2]",
+      &["NumberFieldSignature::rnum: -2 is not a valid root number."],
+    );
+    reports(
+      "NumberFieldSignature[#^2 - 2 &, 3]",
+      "NumberFieldSignature[#1^2 - 2 & , 3]",
+      &["NumberFieldSignature::rnum: 3 is not a valid root number."],
+    );
+    reports(
+      "NumberFieldSignature[Root[#^2 - 2 &, 1], 1]",
+      "NumberFieldSignature[-Sqrt[2], 1]",
+      &[
+        "NumberFieldSignature::nalg: Root[-Sqrt[2], 1] is not an explicit algebraic number.",
+      ],
+    );
+    reports(
+      "NumberFieldSignature[Sqrt[2], Sqrt[3]]",
+      "NumberFieldSignature[Sqrt[2], Sqrt[3]]",
+      &[
+        "NumberFieldSignature::niupf: Sqrt[2] &  is not an irreducible univariate polynomial function with rational coefficients.",
+      ],
+    );
+    reports(
+      "NumberFieldSignature[x]",
+      "NumberFieldSignature[x]",
+      &["NumberFieldSignature::nalg: x is not an explicit algebraic number."],
+    );
+    reports(
+      "PrependTo[f[x], 0]",
+      "PrependTo[f[x], 0]",
+      &[
+        "PrependTo::rvalue: f[x] is not a variable with a value, so its value cannot be changed.",
+      ],
+    );
+    reports(
+      "PrependTo[{1, 1 + 1}, 0]",
+      "{0, 1, 2}",
+      &["Set::shape: Lists {1, 1 + 1} and {0, 1, 2} are not the same shape."],
+    );
+    reports(
+      "PrependTo[{1, 2}, 0]",
+      "PrependTo[{1, 2}, 0]",
+      &[
+        "PrependTo::rvalue: {1, 2} is not a variable with a value, so its value cannot be changed.",
+      ],
+    );
+    reports(
+      "Reduce[Abs[x, 7] == 2, x, Reals]",
+      "Reduce[Abs[x, 7] == 2, x, Reals]",
+      &[
+        "Abs::argx: Abs called with 2 arguments; 1 argument is expected.",
+        "Reduce::nsmet: This system cannot be solved with the methods available to Reduce.",
+      ],
+    );
+    reports(
+      "Reduce[Abs[x, 7] == 2, x]",
+      "Reduce[Abs[x, 7] == 2, x]",
+      &[
+        "Abs::argx: Abs called with 2 arguments; 1 argument is expected.",
+        "Reduce::nsmet: This system cannot be solved with the methods available to Reduce.",
+      ],
+    );
+    reports(
+      "Reduce[f[x] != 2, x, Reals]",
+      "Reduce[f[x] != 2, x, Reals]",
+      &[
+        "Reduce::nsmet: This system cannot be solved with the methods available to Reduce.",
+      ],
+    );
+    reports(
+      "Reduce[f[x] == 2 && x > 1, x, Reals]",
+      "Reduce[f[x] == 2 && x > 1, x, Reals]",
+      &[
+        "Reduce::nsmet: This system cannot be solved with the methods available to Reduce.",
+      ],
+    );
+    reports(
+      "Reduce[f[x] == 2, x, Integers]",
+      "Reduce[f[x] == 2, x, Integers]",
+      &[
+        "Reduce::nsmet: This system cannot be solved with the methods available to Reduce.",
+      ],
+    );
+    reports(
+      "Reduce[f[x] == 2, x, Reals]",
+      "Reduce[f[x] == 2, x, Reals]",
+      &[
+        "Reduce::nsmet: This system cannot be solved with the methods available to Reduce.",
+      ],
+    );
+    reports(
+      "Reduce[f[x] > 2, x, Reals]",
+      "Reduce[f[x] > 2, x, Reals]",
+      &[
+        "Reduce::nsmet: This system cannot be solved with the methods available to Reduce.",
+      ],
+    );
+    reports(
+      "Reduce[x + f[x] == 2, x, Reals]",
+      "Reduce[x + f[x] == 2, x, Reals]",
+      &[
+        "Reduce::nsmet: This system cannot be solved with the methods available to Reduce.",
+      ],
+    );
+    reports(
+      "Skewness[<|a -> 1|>]",
+      "Skewness[<|a -> 1|>]",
+      &[
+        "Skewness::shlen: The argument <|a -> 1|> should have at least two elements.",
+      ],
+    );
+    reports(
+      "Solve[Integrate[x, {x, 2}] == 0, y]",
+      "{}",
+      &["Integrate::ilim: Invalid integration variable or limit(s) in {x, 2}."],
+    );
+    reports(
+      "Solve[f[x] == 2, x, Reals]",
+      "Solve[f[x] == 2, x, Reals]",
+      &[
+        "Solve::nsmet: This system cannot be solved with the methods available to Solve. Try Reduce or FindInstance instead.",
+      ],
+    );
+    reports(
+      "Solve[f[x] == Infinity, x]",
+      "Solve[f[x] == Infinity, x]",
+      &[
+        "Solve::infc: The system f[x] == Infinity contains an infinite object Infinity.",
+      ],
+    );
+    reports(
+      "Solve[x == Infinity && y == 1]",
+      "Solve[x == Infinity && y == 1]",
+      &[
+        "Solve::naqs: x == Infinity && y == 1 is not a quantified system of equations and inequalities.",
+      ],
+    );
+    reports(
+      "Solve[x == Infinity, x]",
+      "Solve[x == Infinity, x]",
+      &[
+        "Solve::infc: The system x == Infinity contains an infinite object Infinity.",
+      ],
+    );
+    reports(
+      "Solve[x == Infinity]",
+      "Solve[x == Infinity]",
+      &[
+        "Solve::naqs: x == Infinity is not a quantified system of equations and inequalities.",
+      ],
+    );
+    reports(
+      "StandardDeviation[<|a -> 1|>]",
+      "StandardDeviation[<|a -> 1|>]",
+      &[
+        "StandardDeviation::shlen: The argument <|a -> 1|> should have at least two elements.",
+      ],
+    );
+    reports(
+      "Sum[1/n^2, {Pi, 1, Infinity}]",
+      "Sum[n^(-2), {Pi, 1, Infinity}]",
+      &["Sum::div: Sum does not converge."],
+    );
+    reports(
+      "Sum[x, {2, 1, 3}]",
+      "Sum[x, {2, 1, 3}]",
+      &[
+        "Sum::itraw: Raw object 2 cannot be used as an iterator.",
+        "Sum::vloc: The variable 2 cannot be localized so that it can be assigned to numerical values.",
+      ],
+    );
+    reports(
+      "Variance[<|a -> 1|>]",
+      "Variance[<|a -> 1|>]",
+      &[
+        "Variance::shlen: The argument <|a -> 1|> should have at least two elements.",
+      ],
+    );
+    reports(
+      "Variance[<|a -> x|>]",
+      "Variance[<|a -> x|>]",
+      &[
+        "Variance::shlen: The argument <|a -> x|> should have at least two elements.",
+      ],
+    );
+  }
+
+  #[test]
+  fn seed_1150_not_1() {
+    for (input, expected) in [
+      ("x*Not[a]", "x*( !a)"),
+      ("x + Not[a] + f[a]", "x + f[a] + ( !a)"),
+      ("b + Not[a] + g[a]", "b + g[a] + ( !a)"),
+      ("x + (a && b)", "x + (a && b)"),
+      ("x + (a -> b)", "x + (a -> b)"),
+      ("x*(a -> b)", "x*(a -> b)"),
+      ("x^2 + Not[a]", "x^2 + ( !a)"),
+      ("Sort[{Not[a], x}]", "{x,  !a}"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1150_reduce_1() {
+    for (input, expected) in [
+      ("Length[FindEulerianCycle[CompleteGraph[3], All]]", "1"),
+      ("Length[FindEulerianCycle[CompleteGraph[5], 2]]", "2"),
+      ("Length[FindEulerianCycle[CompleteGraph[5], 6]]", "6"),
+      ("Length[FindEulerianCycle[CompleteGraph[5], All]]", "132"),
+      (
+        "PolynomialReduce[a x^2, {3 x + 1}, x]",
+        "{{-1/9*a + (a*x)/3}, a/9}",
+      ),
+      (
+        "PolynomialReduce[x^2 + a, {3 x + 1}, x]",
+        "{{-1/9 + x/3}, (1 + 9*a)/9}",
+      ),
+      (
+        "PolynomialReduce[x^2 + y, {3 x + 1, y}, {x, y}]",
+        "{{-1/9 + x/3, 1}, 1/9}",
+      ),
+      (
+        "PolynomialReduce[x^2 - 3 x/2 + 1/2, {x - 5}, {x}]",
+        "{{(7 + 2*x)/2}, 18}",
+      ),
+      (
+        "PolynomialReduce[x^2 - a x + 1/2, {x - a}, {x}]",
+        "{{x}, 1/2}",
+      ),
+      (
+        "PolynomialReduce[x^2 - a x/3, {x - 1}, {x}]",
+        "{{(3 - a + 3*x)/3}, (3 - a)/3}",
+      ),
+      (
+        "PolynomialReduce[x^2 - x*y/Sqrt[3] + y^2 - k, {x^1 + y^2 - k}, {x, y}]",
+        "{{(3*k + 3*x - Sqrt[3]*y - 3*y^2)/3}, (-3*k + 3*k^2 - Sqrt[3]*k*y + 3*y^2 - 6*k*y^2 + Sqrt[3]*y^3 + 3*y^4)/3}",
+      ),
+      (
+        "PolynomialReduce[x^2 - x/3, {x - 1}, {x}]",
+        "{{(2 + 3*x)/3}, 2/3}",
+      ),
+      (
+        "PolynomialReduce[x^2 - x/Sqrt[3], {x - 1}, {x}]",
+        "{{(3 - Sqrt[3] + 3*x)/3}, (3 - Sqrt[3])/3}",
+      ),
+      ("PolynomialReduce[x^2, {3 x + 1}, x]", "{{-1/9 + x/3}, 1/9}"),
+      (
+        "PolynomialReduce[x^2/2 + 1, {3 x + 1}, x]",
+        "{{(-1/9 + x/3)/2}, 19/18}",
+      ),
+      (
+        "PolynomialReduce[x^2/2 - x y/3, {x - y}, {x, y}]",
+        "{{(3*x + y)/6}, y^2/6}",
+      ),
+      ("PolynomialReduce[x^3 + 1, {5}, {x}]", "{{1/5 + x^3/5}, 0}"),
+      (
+        "PolynomialReduce[x^3 + a/3, {2 x + 1}, {x}]",
+        "{{(3/8 - (3*x)/4 + (3*x^2)/2)/3}, (-3 + 8*a)/24}",
+      ),
+      (
+        "PolynomialReduce[x^3 + y/3, {2 x + 1}, {x}]",
+        "{{(3/8 - (3*x)/4 + (3*x^2)/2)/3}, (-3 + 8*y)/24}",
+      ),
+      (
+        "PolynomialReduce[x^3, {2 x + 1}, {x}]",
+        "{{1/8 - x/4 + x^2/2}, -1/8}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1150_cycles_1() {
+    for (input, expected) in [
+      (
+        "FindEulerianCycle[CompleteGraph[3], 5]",
+        "{{1  2, 2  3, 3  1}}",
+      ),
+      (
+        "FindEulerianCycle[CompleteGraph[3], 1]",
+        "{{1  3, 3  2, 2  1}}",
+      ),
+      (
+        "FindEulerianCycle[Graph[{1 -> 2, 2 -> 1, 1 -> 3, 3 -> 1, 1 -> 4, 4 -> 1}], All]",
+        "{{1  2, 2  1, 1  4, 4  1, 1  3, 3  1}, {1  2, 2  1, 1  3, 3  1, 1  4, 4  1}}",
+      ),
+      (
+        "FindEulerianCycle[Graph[{1 -> 2, 2 -> 1, 1 -> 3, 3 -> 1, 1 -> 4, 4 -> 1}], 4]",
+        "{{1  2, 2  1, 1  4, 4  1, 1  3, 3  1}, {1  2, 2  1, 1  3, 3  1, 1  4, 4  1}}",
+      ),
+      (
+        "FindEulerianCycle[Graph[{1 -> 2, 2 -> 3, 3 -> 1, 1 -> 4, 4 -> 1}], All]",
+        "{{1  2, 2  3, 3  1, 1  4, 4  1}}",
+      ),
+      (
+        "FindEulerianCycle[Graph[{1 -> 2, 2 -> 1, 2 -> 3, 3 -> 2}], 3]",
+        "{{1  2, 2  3, 3  2, 2  1}}",
+      ),
+      (
+        "FindEulerianCycle[Graph[{2 -> 1, 1 -> 2, 2 -> 3, 3 -> 2, 2 -> 4, 4 -> 2}], All]",
+        "{{2  1, 1  2, 2  4, 4  2, 2  3, 3  2}, {2  1, 1  2, 2  3, 3  2, 2  4, 4  2}}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1150_directed_1() {
+    for (input, expected) in [
+      (
+        "FindEulerianCycle[Graph[{1 -> 2, 2 -> 1, 1 -> 3, 3 -> 1, 1 -> 4, 4 -> 1}]]",
+        "{{1  2, 2  1, 1  3, 3  1, 1  4, 4  1}}",
+      ),
+      (
+        "FindEulerianCycle[Graph[{1 -> 2, 2 -> 3, 3 -> 1, 1 -> 4, 4 -> 1}]]",
+        "{{1  2, 2  3, 3  1, 1  4, 4  1}}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
 }
