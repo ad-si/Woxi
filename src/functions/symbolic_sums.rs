@@ -313,6 +313,38 @@ impl Range<'_> {
       }
       Some((1, s)) if s > 1 => {
         let top = eval(&minus2(self.above(), m.clone()))?;
+        // A constant that shares a factor with the base stands apart from
+        // the powers: `4/2^k` from 1 on adds up to `4*(1 - 2^(-n))`.
+        let factors =
+          crate::functions::polynomial_ast::collect_multiplicative_factors(c);
+        if let Some(start) = self.min_int().filter(|m| *m >= 0)
+          && let Some(number) = factors.iter().find_map(|f| match f {
+            Expr::Integer(k) if *k > 1 => Some(*k),
+            _ => None,
+          })
+          && crate::functions::gcd_i128(number, s) > 1
+          && !crate::functions::polynomial_ast::collect_additive_terms(n)
+            .iter()
+            .any(|t| matches!(t, Expr::Integer(_)))
+        {
+          if start < 2 {
+            let first = if start == 0 { s } else { 1 };
+            return scaled(times2(
+              plus2(int(first), neg(pow(int(s), neg(n.clone())))),
+              ratio(1, s - 1),
+            ));
+          }
+          if let Some(shift) =
+            u32::try_from(start - 1).ok().and_then(|k| s.checked_pow(k))
+          {
+            return eval(&times(vec![
+              eval(&times2(c.clone(), ratio(1, shift)))?,
+              ratio(1, s - 1),
+              pow(int(s), neg(n.clone())),
+              plus2(int(-shift), pow(int(s), n.clone())),
+            ]));
+          }
+        }
         return scaled(times(vec![
           plus2(int(-1), pow(int(s), top)),
           ratio(1, s - 1),

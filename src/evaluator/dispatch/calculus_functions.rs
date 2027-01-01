@@ -1322,6 +1322,20 @@ pub fn dispatch_calculus_functions(
     "RSolveValue" if args.len() == 3 => {
       return Some(crate::functions::rsolve_ast::rsolve_value_ast(args));
     }
+    // In a variable that is no symbol everything is constant.
+    "GeneratingFunction" | "ExponentialGeneratingFunction" | "ZTransform"
+    | "LaplaceTransform"
+      if args.len() == 3
+        && !matches!(args[1], Expr::Identifier(_) | Expr::List(_))
+        && !crate::functions::predicate_ast::is_numeric_q(&args[1])
+        && !contains_subexpression(&args[0], &args[1]) =>
+    {
+      let mut in_symbol = args.to_vec();
+      in_symbol[1] = id_expr("Global`TransformVariable$");
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name, &in_symbol,
+      ));
+    }
     // The first term of `0^n` is no number.
     "GeneratingFunction" | "ExponentialGeneratingFunction"
       if args.len() == 3
@@ -3359,6 +3373,12 @@ fn inverse_laplace_transform(
   s_expr: &Expr,
   t_expr: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  if let (Expr::Identifier(s), Expr::Identifier(t)) = (s_expr, t_expr)
+    && !depends_on(expr, t)
+    && let Some(result) = inverse_laplace_raised_wave(expr, s, t)?
+  {
+    return Ok(result);
+  }
   // A number in place of `s` leaves `F` a constant.
   let numbers = |e: &Expr| match e {
     Expr::List(items) => {
@@ -10392,4 +10412,87 @@ fn without_constant_factors(integral: Expr) -> Result<Expr, InterpreterError> {
   let mut factors = constants;
   factors.push(unevaluated("Integrate", &[rest, args[1].clone()]));
   crate::evaluator::evaluate_function_call_ast("Times", &factors)
+}
+
+/// Whether `part` is `e` or occurs in it.
+fn contains_subexpression(e: &Expr, part: &Expr) -> bool {
+  crate::evaluator::expr_equal(e, part)
+    || crate::syntax::expr_children(e)
+      .iter()
+      .any(|child| contains_subexpression(child, part))
+}
+
+/// The inverse transform of `c/(s (a s^2 + b))`: the wave `c (1 - Cos[w t])/b`
+/// with `w^2 = b/a`, a square of a sine where that is rational.
+fn inverse_laplace_raised_wave(
+  expr: &Expr,
+  s: &str,
+  t: &str,
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::functions::polynomial_ast as poly;
+  let eval = crate::evaluator::evaluate_expr_to_expr;
+  let (constant, denominator) = poly::together::extract_num_den(expr);
+  if depends_on(&constant, s) || crate::syntax::contains_inexact(expr) {
+    return Ok(None);
+  }
+  let Expr::List(ref coefficients) = eval(&call(
+    "CoefficientList",
+    vec![call1("Expand", denominator), id_expr(s)],
+  ))?
+  else {
+    return Ok(None);
+  };
+  let [Expr::Integer(0), low, Expr::Integer(0), high] = &coefficients[..]
+  else {
+    return Ok(None);
+  };
+  if depends_on(low, s) || depends_on(high, s) {
+    return Ok(None);
+  }
+  let square = eval(&div2(low.clone(), high.clone()))?;
+  let positive = crate::functions::math_ast::try_eval_to_f64(&square)
+    .is_some_and(|w| w > 0.0);
+  if positive && crate::functions::math_ast::expr_to_rational(&square).is_some()
+  {
+    let half_turn = eval(&times(vec![
+      call("Rational", vec![Expr::Integer(1), Expr::Integer(2)]),
+      call1("Sqrt", square),
+      id_expr(t),
+    ]))?;
+    let squared = eval(&times(vec![
+      Expr::Integer(2),
+      constant.clone(),
+      pow2(low.clone(), Expr::Integer(-1)),
+      pow2(call1("Sin", half_turn.clone()), Expr::Integer(2)),
+    ]))?;
+    let turn = times2(Expr::Integer(2), half_turn);
+    let plain = eval(&times(vec![
+      constant,
+      pow2(low.clone(), Expr::Integer(-1)),
+      minus2(Expr::Integer(1), call1("Cos", turn)),
+    ]))?;
+    let count = poly::simplify::wl_simplify_count;
+    return Ok(Some(if count(&plain) < count(&squared) {
+      plain
+    } else {
+      squared
+    }));
+  }
+  let frequency = if positive {
+    eval(&call1("Sqrt", square))?
+  } else if let Some((base, Expr::Integer(2))) =
+    crate::functions::symbolic_sums::as_power(&square)
+    && matches!(base, Expr::Identifier(_))
+  {
+    base
+  } else {
+    return Ok(None);
+  };
+  let wave = call1("Cos", times2(frequency, id_expr(t)));
+  eval(&times(vec![
+    constant,
+    pow2(low.clone(), Expr::Integer(-1)),
+    minus2(Expr::Integer(1), wave),
+  ]))
+  .map(Some)
 }

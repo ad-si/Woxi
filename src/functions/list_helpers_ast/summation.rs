@@ -3988,6 +3988,29 @@ fn over_symbolic_steps(head: &str, args: &[Expr]) -> Option<Expr> {
 }
 
 pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // Infinite sums are taken from each of several starts, finite ones not.
+  if let [body, Expr::List(spec)] = args
+    && let [index @ Expr::Identifier(_), Expr::List(starts), end] = &spec[..]
+  {
+    if !crate::functions::calculus_ast::is_infinity(end) {
+      return Ok(unevaluated("Sum", args));
+    }
+    let mut sums = Vec::with_capacity(starts.len());
+    for start in starts {
+      let sum = crate::evaluator::evaluate_expr_to_expr(&call(
+        "Sum",
+        vec![
+          body.clone(),
+          Expr::List(vec![index.clone(), start.clone(), end.clone()].into()),
+        ],
+      ))?;
+      if crate::functions::dsolve_tools::mentions_head(&sum, "Sum") {
+        return Ok(unevaluated("Sum", args));
+      }
+      sums.push(sum);
+    }
+    return Ok(Expr::List(sums.into()));
+  }
   if let Some(value) = over_symbolic_steps("Sum", args) {
     return Ok(value);
   }

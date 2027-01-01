@@ -9164,11 +9164,48 @@ fn unphysical_projection(pairs: &[Expr]) -> Option<Expr> {
   Some(Expr::Integer(0))
 }
 
+/// The zero of a symbol of which some `j` is a number but no half of a
+/// natural one, reported as `head::tri` about `symbol`.
+fn no_triangle(head: &str, symbol: &Expr, js: &[&Expr]) -> Option<Expr> {
+  let numeric = crate::functions::predicate_ast::is_numeric_q;
+  if !js.iter().all(|j| numeric(j))
+    || js.iter().all(|j| two_half_int(j).is_some_and(|j| j >= 0))
+  {
+    return None;
+  }
+  crate::emit_message(&crate::syntax::format_message_slots(
+    &format!("{head}::tri: {{}} is not triangular."),
+    &[symbol],
+  ));
+  Some(Expr::Integer(0))
+}
+
+/// `no_triangle` for the pairs `{j, m}` of `ThreeJSymbol`, all of numbers.
+fn no_triangle_of_pairs(pairs: &[Expr]) -> Option<Expr> {
+  let mut js = Vec::new();
+  for pair in pairs {
+    let Expr::List(items) = pair else {
+      return None;
+    };
+    let [j, m] = &items[..] else {
+      return None;
+    };
+    if !crate::functions::predicate_ast::is_numeric_q(m) {
+      return None;
+    }
+    js.push(j);
+  }
+  no_triangle("ClebschGordan", &call("ThreeJSymbol", pairs.to_vec()), &js)
+}
+
 pub fn three_j_symbol_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return Err(InterpreterError::EvaluationError(
       "ThreeJSymbol expects exactly 3 arguments".into(),
     ));
+  }
+  if let Some(zero) = no_triangle_of_pairs(args) {
+    return Ok(zero);
   }
   let unchanged = || unevaluated("ThreeJSymbol", args);
   let mut two_j = [0i128; 3];
@@ -9336,6 +9373,14 @@ pub fn six_j_symbol_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   let unchanged = || unevaluated("SixJSymbol", args);
+  if let [Expr::List(upper), Expr::List(lower)] = args
+    && upper.len() == 3
+    && lower.len() == 3
+    && let js = upper.iter().chain(lower.iter()).collect::<Vec<_>>()
+    && let Some(zero) = no_triangle("SixJSymbol", &unchanged(), &js)
+  {
+    return Ok(zero);
+  }
   let mut two_j = [0i128; 6];
   // Track exactly-one symbolic j-index for the Piecewise fallback.
   let mut symbolic: Option<(usize, String)> = None;
@@ -9690,6 +9735,17 @@ pub fn clebsch_gordan_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   let unchanged = || unevaluated("ClebschGordan", args);
+  if let [first, second, Expr::List(last)] = args
+    && let [j, m] = &last[..]
+    && let Ok(m) = crate::evaluator::evaluate_expr_to_expr(&neg1(m.clone()))
+    && let Some(zero) = no_triangle_of_pairs(&[
+      first.clone(),
+      second.clone(),
+      Expr::List(vec![j.clone(), m].into()),
+    ])
+  {
+    return Ok(zero);
+  }
   let mut two_j = [0i128; 3];
   let mut two_m = [0i128; 3];
   // Track which `m_i` (if any) is symbolic so we can fall through to the

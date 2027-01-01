@@ -1042,13 +1042,13 @@ pub fn sequence_fold_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return unevaluated();
   };
   let n = x_init.len();
-  if n == 0 {
+  if n == 0 && args.len() == 3 {
     return unevaluated();
   }
   // Window of a-values consumed per step: k - n, default 1 (k = n + 1).
   let window: usize = if args.len() == 4 {
     match expr_to_i128(&args[3]) {
-      Some(k) if k > n as i128 => (k - n as i128) as usize,
+      Some(k) if k >= n as i128 => (k - n as i128) as usize,
       _ => return unevaluated(),
     }
   } else {

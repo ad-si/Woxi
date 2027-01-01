@@ -5896,7 +5896,9 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         } else {
           settle_quotient_form(
             item,
-            finishing_passes(item, simplify_expr_with_together(item)),
+            Some(finishing_passes(item, simplify_expr_with_together(item)))
+              .filter(|e| !is_product_as_short_as(item, e))
+              .unwrap_or_else(|| item.clone()),
           )
         }
       })
@@ -5977,6 +5979,14 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let assumed = current_assumptions()
     .and_then(|a| merge_positive_logs(&assumed, &extract_assumption_info(&a)))
     .unwrap_or(assumed);
+  // A product multiplied out to something no simpler stays as it is.
+  let assumed = if current_assumptions().is_none()
+    && is_product_as_short_as(&args[0], &assumed)
+  {
+    args[0].clone()
+  } else {
+    assumed
+  };
   // If simplification exposed a singularity like `0^(-1)` (e.g. after
   // canceling `Sin[x]^2 + Cos[x]^2 − 1`), re-evaluate so it collapses to
   // `ComplexInfinity`. Limited to this pattern to avoid re-canonicalizing
@@ -17310,4 +17320,17 @@ fn simplify_piecewise_values(pw: &Expr, sort: bool) -> Expr {
   new_args.extend(args[1..].iter().map(simplify));
   crate::evaluator::evaluate_expr_to_expr(&call("Piecewise", new_args))
     .unwrap_or_else(|_| pw.clone())
+}
+
+/// Whether `product` has several sums as its factors and `expanded` is a sum
+/// of no smaller `SimplifyCount`.
+fn is_product_as_short_as(product: &Expr, expanded: &Expr) -> bool {
+  let factors = super::collect_multiplicative_factors(product);
+  factors.len() > 1
+    && factors
+      .iter()
+      .all(|f| super::coefficient::collect_additive_terms(f).len() > 1)
+    && super::coefficient::collect_additive_terms(expanded).len() > 1
+    && polynomial_like(product)
+    && wl_simplify_count(product) <= wl_simplify_count(expanded)
 }

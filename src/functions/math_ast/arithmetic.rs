@@ -21220,7 +21220,11 @@ fn as_around(e: &Expr) -> Option<AroundNum> {
   let Expr::FunctionCall { name, args } = e else {
     return None;
   };
-  if name != "Around" || args.len() != 2 {
+  // (A name behind the uncertainty is lost in sums, products and powers.)
+  if name != "Around"
+    || !(args.len() == 2
+      || args.len() == 3 && matches!(args[2], Expr::String(_)))
+  {
     return None;
   }
   let value = around_literal(&args[0])?;
@@ -21594,7 +21598,9 @@ pub fn try_around_unary(
   if args.len() != 1 {
     return None;
   }
-  let ar = as_around(&args[0])?;
+  let ar = as_around(&args[0]).filter(
+    |_| matches!(&args[0], Expr::FunctionCall { args, .. } if args.len() == 2),
+  )?;
   let (fa, fpa) = around_func_and_deriv(name, ar.value)?;
   if !fa.is_finite() || !fpa.is_finite() {
     return None;

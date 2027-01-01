@@ -2752,6 +2752,92 @@ fn has_malformed_piecewise(e: &Expr) -> bool {
       .any(|child| has_malformed_piecewise(child))
 }
 
+/// `f` with the conditions of its conditionals solved for the variable:
+/// `2 x > 1` becomes `x > 1/2`. `None` where nothing is to be solved.
+fn with_solved_conditions(f: &Expr, var: &str) -> Option<Expr> {
+  fn is_bound(e: &Expr, var: &str) -> bool {
+    match e {
+      Expr::Comparison { operands, .. } => operands.iter().all(|side| {
+        matches!(side, Expr::Identifier(v) if v == var)
+          || is_constant_wrt(side, var)
+      }),
+      Expr::BinaryOp {
+        op:
+          crate::syntax::BinaryOperator::And | crate::syntax::BinaryOperator::Or,
+        left,
+        right,
+      } => is_bound(left, var) && is_bound(right, var),
+      Expr::FunctionCall { name, args } => match name.as_str() {
+        "And" | "Or" | "Not" => args.iter().all(|a| is_bound(a, var)),
+        "Inequality" => args.iter().step_by(2).all(|side| {
+          matches!(side, Expr::Identifier(v) if v == var)
+            || is_constant_wrt(side, var)
+        }),
+        _ => is_constant_wrt(e, var),
+      },
+      _ => is_constant_wrt(e, var),
+    }
+  }
+  let solve = |condition: &Expr| -> Option<Expr> {
+    if is_bound(condition, var) || crate::syntax::contains_inexact(condition) {
+      return None;
+    }
+    let mut names = std::collections::BTreeSet::new();
+    crate::functions::assumed_sign::parameters(condition, &mut names);
+    if names.iter().any(|n| n != var) {
+      return None;
+    }
+    crate::quietly(|| {
+      crate::evaluator::evaluate_function_call_ast(
+        "Reduce",
+        &[condition.clone(), id_expr(var), id_expr("Reals")],
+      )
+    })
+    .ok()
+    .filter(|solved| is_bound(solved, var))
+  };
+  let changed = std::cell::Cell::new(false);
+  let solved = crate::functions::string_ast::map_expr_tree(f, &|e: &Expr| {
+    if !is_conditional_in(e, var) {
+      return None;
+    }
+    let Expr::FunctionCall { name, args } = e else {
+      return None;
+    };
+    let mut parts = args.to_vec();
+    match (name.as_str(), &args[0]) {
+      ("If", condition) => parts[0] = solve(condition)?,
+      ("Piecewise", Expr::List(pieces)) => {
+        let mut any = false;
+        let pieces: Vec<Expr> = pieces
+          .iter()
+          .map(|piece| match piece {
+            Expr::List(pair) if pair.len() == 2 => match solve(&pair[1]) {
+              Some(condition) => {
+                any = true;
+                Expr::List(vec![pair[0].clone(), condition].into())
+              }
+              None => piece.clone(),
+            },
+            other => other.clone(),
+          })
+          .collect();
+        if !any {
+          return None;
+        }
+        parts[0] = Expr::List(pieces.into());
+      }
+      _ => return None,
+    }
+    changed.set(true);
+    Some(call(name, parts))
+  });
+  changed
+    .get()
+    .then(|| crate::evaluator::evaluate_expr_to_expr(&solved).ok())
+    .flatten()
+}
+
 /// `If[c, a, b]`, times other factors, with a condition free of the variable:
 /// the integrals of both formulas as a `Piecewise`.
 fn integrate_parameter_switch(args: &[Expr]) -> Option<Expr> {
@@ -3418,6 +3504,15 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // (A `Piecewise` whose pieces are no pairs has no integral.)
   if args.first().is_some_and(has_malformed_piecewise) {
     return Ok(unevaluated("Integrate", args));
+  }
+  if let [f, spec] = args
+    && let Some(Expr::Identifier(var)) = match spec {
+      Expr::List(range) => range.first(),
+      other => Some(other),
+    }
+    && let Some(solved) = with_solved_conditions(f, var)
+  {
+    return integrate_ast(&[solved, spec.clone()]);
   }
   if let [f, Expr::Identifier(var)] = args
     && let Some(primitive) = integral_of_power_exponential(f, var)?
@@ -7182,24 +7277,30 @@ fn with_factors_at_deltas(expr: &Expr) -> Option<Expr> {
         shift.push(part);
         continue;
       }
-      let (sign, name) = match eval(&part)? {
-        Expr::Identifier(ref v) => (1, v.clone()),
-        negated => match eval(&neg1(negated))? {
-          Expr::Identifier(ref v) => (-1, v.clone()),
-          _ => return None,
-        },
+      let of_part = collect_multiplicative_factors(&eval(&part)?);
+      let (numbers, symbols): (Vec<Expr>, Vec<Expr>) = of_part
+        .into_iter()
+        .partition(crate::functions::predicate_ast::is_numeric_q);
+      let [Expr::Identifier(name)] = &symbols[..] else {
+        return None;
       };
-      if variable.replace((sign, name)).is_some() {
+      let slope = eval(&times(numbers))?;
+      if variable.replace((slope, name.clone())).is_some() {
         return None;
       }
     }
-    let (sign, name) = variable?;
+    let (slope, name) = variable?;
+    let scaled = !matches!(slope, Expr::Integer(1 | -1));
     let rest = times(others);
-    if is_constant_wrt(&rest, &name) {
+    let shift = plus(shift);
+    // (A multiple of the variable stands behind a positive number.)
+    let below = scaled
+      && crate::functions::math_ast::try_eval_to_f64(&shift)
+        .is_some_and(|b| b < 0.0);
+    if is_constant_wrt(&rest, &name) && !below {
       return None;
     }
-    let shift = plus(shift);
-    let zero = eval(&times2(Expr::Integer(-sign), shift))?;
+    let zero = eval(&div2(neg1(shift), slope))?;
     let value = crate::quietly(|| {
       eval(&crate::syntax::substitute_variable(&rest, &name, &zero))
     })?;
@@ -7218,7 +7319,13 @@ fn with_factors_at_deltas(expr: &Expr) -> Option<Expr> {
     {
       return None;
     }
-    let argument = minus2(id_expr(&name), zero);
+    let argument = if !scaled {
+      minus2(id_expr(&name), zero)
+    } else if below {
+      call1("Expand", neg1(args[0].clone()))
+    } else {
+      args[0].clone()
+    };
     Some(times2(value, call1("DiracDelta", argument)))
   };
   let mut changed = false;

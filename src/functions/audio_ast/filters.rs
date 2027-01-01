@@ -315,6 +315,16 @@ fn total_variation_image(
 pub fn total_variation_filter_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
+  if let Some(Expr::FunctionCall { name, .. }) = args.first()
+    && name == "SparseArray"
+    && let dense =
+      crate::evaluator::evaluate_function_call_ast("Normal", &args[..1])?
+    && matches!(dense, Expr::List(_))
+  {
+    let mut args = args.to_vec();
+    args[0] = dense;
+    return total_variation_filter_ast(&args);
+  }
   let positional = args
     .iter()
     .position(|a| matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
@@ -351,6 +361,11 @@ pub fn total_variation_filter_ast(
     }));
   }
   let Some((rows, is_2d)) = numeric_rows(&args[0]) else {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "TotalVariationFilter::arg1: Expecting an image or a nonempty real \
+       numeric array instead of {}.",
+      &[&args[0]],
+    ));
     return Ok(unevaluated("TotalVariationFilter", args));
   };
   Ok(rows_to_expr(tv_rows(&rows, lambda, is_2d), is_2d))

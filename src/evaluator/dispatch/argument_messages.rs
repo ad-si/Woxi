@@ -1409,13 +1409,44 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       | "FromSphericalCoordinates"
       | "ToSphericalCoordinates",
       [coordinates],
-    ) if !matches!(coordinates, Expr::List(_)) => Some(format_message_slots(
-      &format!(
-        "{name}::rectt: Rectangular array expected at position 1 in \
+    ) if !matches!(coordinates, Expr::List(items)
+      if items.iter().all(|e| !matches!(e, Expr::List(_)))
+        || matches!(&items[0], Expr::List(first)
+          if items.iter().all(|e| matches!(e, Expr::List(row)
+            if row.len() == first.len())))) =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "{name}::rectt: Rectangular array expected at position 1 in \
          ToPolarCoordinates[{{}}]."
-      ),
-      &[coordinates],
-    )),
+        ),
+        &[coordinates],
+      ))
+    }
+    // A radius is not negative, the angle around the axis goes from -Pi to
+    // Pi and the others from 0 to Pi.
+    (
+      "FromPolarCoordinates" | "FromSphericalCoordinates",
+      [coordinates @ Expr::List(items)],
+    ) if let Some(point) = if matches!(items.first(), Some(Expr::List(_))) {
+      items.iter().find(|p| is_beyond_polar_range(p))
+    } else {
+      Some(coordinates).filter(|p| is_beyond_polar_range(p))
+    } =>
+    {
+      let kind = if name == "FromPolarCoordinates" {
+        "polar or hyperspherical"
+      } else {
+        "spherical"
+      };
+      Some(format_message_slots(
+        &format!(
+          "{name}::bdpt: Evaluation point {{}} is not a valid set of {kind} \
+           coordinates."
+        ),
+        &[point],
+      ))
+    }
     ("HankelMatrix", [column, row])
       if !super::arg_count::is_option_arg(row)
         && (crate::functions::predicate_ast::is_numeric_q(column)
@@ -3305,6 +3336,78 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         "Nearest::near1: {} is neither a list of real points nor a valid \
          list of rules.",
         &[data],
+      ))
+    }
+    // The number of arguments is at least that of the starting values.
+    ("SequenceFold" | "SequenceFoldList", [_, Expr::List(seed), _, count])
+      if !matches!(count, Expr::Integer(k) if *k >= seed.len() as i128) =>
+    {
+      Some(if matches!(count, Expr::Integer(0..)) {
+        format_message_slots(
+          &format!(
+            "{name}::nargs: The number of arguments {{}} cannot be smaller \
+             than the length {{}} of the seed."
+          ),
+          &[count, &Expr::Integer(seed.len() as i128)],
+        )
+      } else {
+        format_message_slots(
+          &format!(
+            "{name}::nargt: The argument {{}} is not a non-negative integer."
+          ),
+          &[count],
+        )
+      })
+    }
+    ("PrimitiveRoot", [modulus, least])
+      if crate::functions::predicate_ast::is_numeric_q(least)
+        && !matches!(least, Expr::Integer(1..) | Expr::BigInteger(_))
+        && matches!(modulus, Expr::Integer(_) | Expr::BigInteger(_)) =>
+    {
+      Some(format_message_slots(
+        "PrimitiveRoot::intg: Integer greater than 0 expected at position 2 \
+         in {}.",
+        &[&call()],
+      ))
+    }
+    ("BooleanFunction", [spec, Expr::Integer(_), Expr::List(_)])
+      if !matches!(
+        spec,
+        Expr::Integer(_)
+          | Expr::BigInteger(_)
+          | Expr::Identifier(_)
+          | Expr::String(_)
+          | Expr::List(_)
+      ) && (crate::functions::predicate_ast::is_numeric_q(spec)
+        || crate::functions::polynomial_ast::collect_additive_terms(spec)
+          .len()
+          > 1) =>
+    {
+      Some(format_message_slots(
+        "BooleanFunction::bspec: {} is not a valid BooleanFunction \
+         specification.",
+        &[&call()],
+      ))
+    }
+    // What is to be eliminated is not solved for.
+    (
+      "Solve" | "SolveValues" | "NSolve" | "NSolveValues",
+      [_, wanted, Expr::List(eliminated), ..],
+    ) if elements(wanted).iter().any(|v| {
+      matches!(v, Expr::Identifier(_))
+        && eliminated
+          .iter()
+          .any(|e| crate::evaluator::expr_equal(v, e))
+    }) =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "{name}::disj: Variable lists {{}} and {{}} should be disjoint."
+        ),
+        &[
+          &Expr::List(elements(wanted).into()),
+          &Expr::List(eliminated.clone()),
+        ],
       ))
     }
     ("BooleanFunction", [Expr::Integer(_), count, variables])
@@ -5710,4 +5813,21 @@ fn list_depth(e: &Expr) -> i128 {
     Expr::List(items) => 1 + items.first().map_or(0, list_depth),
     _ => 0,
   }
+}
+
+/// Whether a point `{r, t_1, …, t_n}` has a number out of its range.
+fn is_beyond_polar_range(point: &Expr) -> bool {
+  use std::f64::consts::PI;
+  let Expr::List(coordinates) = point else {
+    return false;
+  };
+  let last = coordinates.len().saturating_sub(1);
+  last > 0
+    && coordinates.iter().enumerate().any(|(k, e)| {
+      crate::functions::math_ast::try_eval_to_f64(e).is_some_and(|x| match k {
+        0 => x < 0.0,
+        _ if k == last => x <= -PI || x > PI,
+        _ => !(0.0..=PI).contains(&x),
+      })
+    })
 }

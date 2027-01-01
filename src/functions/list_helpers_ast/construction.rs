@@ -507,6 +507,10 @@ fn table_iterator_failure_message(
         if matches!(second, Expr::List(_))
           || iterable_array_parts(&second).is_some()
         {
+          // (A list is no first bound.)
+          if name == "Table" && items.len() > 2 {
+            return iterb(iter);
+          }
           continue;
         }
         // `Do` may run towards an infinite bound, but never from or towards

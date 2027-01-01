@@ -14620,12 +14620,21 @@ pub fn solid_angle_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let norm = |a: &Expr| call1("Norm", a.clone());
       let (v1, v2, v3) = (&vecs[0], &vecs[1], &vecs[2]);
       let matrix = Expr::List(vec![v1.clone(), v2.clone(), v3.clone()].into());
-      let num = call1("Abs", call1("Det", matrix));
+      // (Over the product of the lengths.)
+      let lengths = [norm(v1), norm(v2), norm(v3)];
+      let num =
+        call1("Abs", div2(call1("Det", matrix), times(lengths.to_vec())));
+      let cosine = |a: usize, b: usize| {
+        div2(
+          dot(&vecs[a], &vecs[b]),
+          times2(lengths[a].clone(), lengths[b].clone()),
+        )
+      };
       let den = plus(vec![
-        times(vec![norm(v1), norm(v2), norm(v3)]),
-        times(vec![dot(v1, v2), norm(v3)]),
-        times(vec![dot(v1, v3), norm(v2)]),
-        times(vec![dot(v2, v3), norm(v1)]),
+        Expr::Integer(1),
+        cosine(0, 1),
+        cosine(0, 2),
+        cosine(1, 2),
       ]);
       evaluate_expr_to_expr(&times(vec![
         Expr::Integer(2),

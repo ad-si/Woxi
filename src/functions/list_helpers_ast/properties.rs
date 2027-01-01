@@ -263,6 +263,25 @@ pub fn tensor_contract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Extract the tensor's shape and ensure it's a fully rectangular list.
   let Some(shape) = tensor_shape(&args[0]) else {
+    if matches!(args[0], Expr::List(_)) {
+      crate::emit_message(
+        "TensorContract::rect: Nonrectangular array encountered.",
+      );
+      // The levels are those down to which it is an array.
+      let rank = rectangular_depth(&args[0]);
+      if let Some(level) = pairs_list.iter().find_map(|p| match p {
+        Expr::List(levels) => levels
+          .iter()
+          .filter_map(expr_as_pos_int)
+          .find(|&level| level > rank),
+        _ => None,
+      }) {
+        crate::emit_message(&format!(
+          "TensorContract::lvrank: Cannot contract level {level} because rank \
+           is {rank}."
+        ));
+      }
+    }
     return Ok(unevaluated());
   };
   let rank = shape.len();
@@ -491,6 +510,32 @@ fn index_tensor(
 
 /// Returns the shape of a fully rectangular nested-list tensor, or None.
 /// A scalar (non-List) has shape `[]`.
+fn rectangular_depth(expr: &Expr) -> usize {
+  let mut level = vec![expr];
+  let mut depth = 0;
+  loop {
+    let mut length = None;
+    let mut next = Vec::new();
+    for e in &level {
+      let Expr::List(items) = e else {
+        return depth;
+      };
+      if length
+        .replace(items.len())
+        .is_some_and(|l| l != items.len())
+      {
+        return depth;
+      }
+      next.extend(items.iter());
+    }
+    if next.is_empty() {
+      return depth;
+    }
+    depth += 1;
+    level = next;
+  }
+}
+
 fn tensor_shape(expr: &Expr) -> Option<Vec<usize>> {
   let Expr::List(items) = expr else {
     return Some(vec![]);

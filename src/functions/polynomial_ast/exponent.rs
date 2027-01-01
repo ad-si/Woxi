@@ -180,6 +180,37 @@ pub fn exponent_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       zeroth
     });
   }
+  // The exponents of a power `b^n` are those of `b` over `n`; a function of
+  // them is applied before that: `Exponent[5, x^3, h]` is `h[0]/3`.
+  if let Some((base, power)) =
+    crate::functions::symbolic_sums::as_power(&args[1])
+    && let Some((n, d)) = crate::functions::math_ast::expr_to_rational(&power)
+    && n != 0
+    && super::coefficient::collect_additive_terms(&base).len() == 1
+    && !crate::functions::predicate_ast::is_numeric_q(&base)
+  {
+    let mut of_base = args.to_vec();
+    of_base[1] = base;
+    // (A negative power turns the order.)
+    if n < 0 {
+      match args.get(2) {
+        None => of_base.push(id_expr("Min")),
+        Some(Expr::Identifier(h)) if h == "Max" => of_base[2] = id_expr("Min"),
+        Some(Expr::Identifier(h)) if h == "Min" => of_base[2] = id_expr("Max"),
+        _ => {}
+      }
+    }
+    let exponents = exponent_ast(&of_base)?;
+    if matches!(&exponents, Expr::FunctionCall { name, .. } if name == "Exponent")
+    {
+      return Ok(unevaluated("Exponent", args));
+    }
+    return crate::evaluator::evaluate_expr_to_expr(&crate::helpers::times2(
+      exponents,
+      crate::functions::math_ast::make_rational(d, n),
+    ));
+  }
+
   // Exponent[expr, form, h] applies h to the list of the distinct
   // exponents: `Exponent[x^-2 + x, x, Plus]` is -1, and `h[]` for 0.
   if let Some(h) = args.get(2)

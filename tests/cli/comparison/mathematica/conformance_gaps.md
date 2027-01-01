@@ -18427,3 +18427,25 @@ Found with seed 1164:
 - `Solve[x^2 == a, x, PositiveReals]` is `{{x -> ConditionalExpression[Sqrt[a], a > 0]}}`; `Resolve` knows no domains of one sign.
 - `Reduce[Tan[x] == 1 && x > 0, x, Reals]` is written with `-2*ArcTan[1 - Sqrt[2]] + 2*Pi*C[1]`.
 - `LinearSolve` of rectangular machine matrices differs in the last digits.
+
+Found with seed 1165:
+
+- `Minimize[x^2, y, Integers]` picks an arbitrary integer (`{x^2, {y -> -24}}`) where the objective does not mention the variable.
+- `FindShortestTour` with a distance function that is not symmetric picks another tour of the same length.
+- `TotalVariationFilter` of lists gives other numbers.
+- `Simplify[Sqrt[(3 + 2 x) (1 + 3 x)]]` multiplies the radicand out, and `Simplify[(3 + 11 x + 6 x^2)/(x + y)]` leaves the numerator.
+- `D[x DiracDelta[x^2 - 1], x]` splits the impulse at the roots of its argument.
+- `SolidAngle` of symbolic vectors; `Integrate[If[a x > 0, x, -x], {x, -1, 1}]` and conditions such as `Sin[x] > 0`.
+- `Solve[{1, 2} == 3, x]` is `{}`.
+
+Found with seed 1166:
+
+- `InverseLaplaceTransform` of `s/(s^4 + 1)` and `1/(s^4 + 4)` is one product of complex exponentials.
+- `PDF` and `CDF` outside of the domain are `0.` for some distributions with machine numbers (`GammaDistribution[2., 3]`), 0 for others (`ExponentialDistribution[2.]`).
+- `Sum[4/2^i, {i, a, k}]` is `2^(3 - a) - 2^(2 - k)`, and `Sum[4/2^i, {i, 1, k - 1}]` is `4 - 2^(3 - k)`.
+- `WeightedData[{1, 2, 3}]` is `WeightedData[Automatic, {{1, 2, 3}, {1, 1, 1}}]`.
+- `Sin[Around[5, 0.1, "ab"]]` carries the name on.
+- `DiscreteAsymptotic[ArcSech[3 n], n -> Infinity]` is `I/2*Pi`.
+- `MoleculeValue::elmntav` is missing for properties that are no strings.
+- `CholeskyDecomposition` with `TargetStructure -> "Structured"` is no `UpperTriangularMatrix`.
+- `BooleanFunction[2, 3, {a, b}]` is a `BooleanConvert` of a decision diagram after `BooleanFunction::argrx`.

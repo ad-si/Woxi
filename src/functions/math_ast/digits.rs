@@ -2850,6 +2850,34 @@ pub fn from_digits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // A list of bases reads the digits in each.
+  if let [digits @ Expr::List(items), Expr::List(bases)] = args
+    && !(items.is_empty() && bases.is_empty())
+  {
+    return bases
+      .iter()
+      .map(|base| from_digits_ast(&[digits.clone(), base.clone()]))
+      .collect::<Result<Vec<_>, _>>()
+      .map(|numbers| Expr::List(numbers.into()));
+  }
+  // Digits and an exponent in a symbolic base.
+  if let [Expr::List(form), base] = args
+    && let [Expr::List(digits), exponent] = &form[..]
+    && !digits.is_empty()
+    && !digits.iter().any(|d| matches!(d, Expr::List(_)))
+    && (crate::evaluator::has_free_symbols(base)
+      || crate::evaluator::has_free_symbols(exponent))
+  {
+    let number = from_digits_ast(&[Expr::List(digits.clone()), base.clone()])?;
+    return crate::evaluator::evaluate_expr_to_expr(&times2(
+      number,
+      pow2(
+        base.clone(),
+        plus2(exponent.clone(), Expr::Integer(-(digits.len() as i128))),
+      ),
+    ));
+  }
+
   // No digits in each of no bases are no numbers.
   if let [Expr::List(digits), Expr::List(bases)] = args
     && digits.is_empty()
